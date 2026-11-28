@@ -288,6 +288,20 @@ exports.handler = async (event) => {
       return ok(await engine.counts(event));
     }
 
+    // ---- retry-failed (spam-filter recovery, Nov 28, 2026) ----
+    // Re-queues enrollments whose first text was delivery-blocked
+    // (all outbound failed, no inbound, no seal) so the tick sends
+    // them again with the current template. dryRun defaults TRUE —
+    // a dry run lists the phones that would re-queue; only an
+    // explicit dryRun:false executes. The re-send itself still
+    // needs Troy's word (it texts real sellers).
+    if (action === 'retry-failed') {
+      const market = (body && body.market) || params.market || '';
+      if (!market) return bad('market is required.');
+      const dryRun = !(body && body.dryRun === false);
+      return ok(await engine.retryFailedSends(market, event, { dryRun }));
+    }
+
     // ---- Contacts page actions (see header) ----
     if (action === 'list') {
       const s = makeStore(event);

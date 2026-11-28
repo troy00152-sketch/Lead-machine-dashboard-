@@ -180,6 +180,30 @@ function mergeDealFacts(threadFacts, deal) {
   return merged;
 }
 
+// LOI missing-facts check — IN CODE, never left to the model. The
+// list is the whole answer when the facts are incomplete, and the
+// Nov 28 live check proved a model-generated list is
+// non-deterministic: five identical clicks gave five different
+// lists (one still named the seller as missing, one failed outright)
+// because a different fallback model answered each time. The rule
+// mirrors the LOI prompt exactly: address and offer price must be
+// confirmed before any letter is drafted, and terms must be given
+// too — a bare seller number ("325k") is never an offer price.
+// Returns the missing labels in display order, or [] when the LOI
+// can be drafted. The caller returns this list verbatim with no
+// model call at all.
+function loiMissingFacts(facts) {
+  const f = facts || {};
+  const missing = [];
+  if (!f.address && !f.propertyAddress) missing.push('Property address');
+  if (!f.offerAmount && !f.price) missing.push('Confirmed offer price');
+  if (!f.terms) missing.push('Offer terms');
+  return missing;
+}
+function loiMissingFactsText(missing) {
+  return 'Facts needed:\n- ' + missing.join('\n- ');
+}
+
 // OpenRouter bills from prepaid credits: an unfunded key surfaces as
 // HTTP 402, or occasionally a 400/403 whose message names credits.
 function isBillingError(httpStatus, bodyText) {
@@ -302,15 +326,32 @@ exports.handler = async (event) => {
   if (!text.trim()) {
     return json(400, corsHeaders, { status: 'error', error: 'Body needs the conversation text' });
   }
-  const deal = (action === 'check' || action === 'loi')
+  const mergedFacts = (action === 'check' || action === 'loi')
     // Thread-stated facts (seller name, property address) fill gaps
     // the deal block doesn't have — the page only sends {sellerName,
     // phone} and the contact panel is often blank, so without this
     // the LOI lists the name/address as missing even when the thread
     // states them. The deal block always wins; a bare number in a
     // seller reply ("325k") is never treated as an offer price.
-    ? formatDeal(mergeDealFacts(extractThreadFacts(text), body.deal))
-    : '';
+    ? mergeDealFacts(extractThreadFacts(text), body.deal)
+    : null;
+  const deal = mergedFacts ? formatDeal(mergedFacts) : '';
+
+  // LOI missing facts are decided HERE, deterministically — never
+  // by whichever fallback model happens to answer. When the address,
+  // offer price or terms are missing, the function returns the exact
+  // list with no model call at all, so repeated clicks give the
+  // identical answer every time (Nov 28: the model-generated list
+  // changed on every click).
+  if (action === 'loi') {
+    const missing = loiMissingFacts(mergedFacts);
+    if (missing.length) {
+      return json(200, corsHeaders, {
+        status: 'ok', action, model: 'rules', provider: 'local',
+        fallback: false, result: loiMissingFactsText(missing),
+      });
+    }
+  }
 
   const a = ACTIONS[action];
   const result = await router.complete({
@@ -344,4 +385,4 @@ exports.handler = async (event) => {
 };
 
 // Offline checks (no network): node -e "const o=require('./openrouter-assist.js'); console.log(Object.keys(o._test.ACTIONS))"
-exports._test = { ACTIONS, SELFTEST_MODEL, SELFTEST_URL, buildMessages, isBillingError, formatDeal, extractThreadFacts, mergeDealFacts, MAX_TEXT_CHARS, SELFTEST_TEXT };
+exports._test = { ACTIONS, SELFTEST_MODEL, SELFTEST_URL, buildMessages, isBillingError, formatDeal, extractThreadFacts, mergeDealFacts, loiMissingFacts, loiMissingFactsText, MAX_TEXT_CHARS, SELFTEST_TEXT };

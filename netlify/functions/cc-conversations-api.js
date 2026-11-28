@@ -269,7 +269,13 @@ function groupNotifFlags(flags) {
   const groups = [];
   for (const [groupKey, list] of byPhone.entries()) {
     const sorted = list.slice().sort((a, b) => atOf(b) - atOf(a));
-    const open = sorted.filter((f) => f.status !== 'resolved');
+    // 'open' means OPEN only (Nov 28, 2026): a dismissed flag used
+    // to count as an open alert forever, so a stale engine-stall
+    // flag dismissed before 11 AM kept the bell lit all day.
+    // Dismissed / resolved flags are history — the row still shows
+    // (sorted after open ones) but counts 0. A flag with NO status
+    // field is unprocessed, so it still counts as open.
+    const open = sorted.filter((f) => f.status === 'open' || f.status == null);
     const rep = open[0] || sorted[0];
     const ids = sorted.map((f) => f.id).filter(Boolean);
     const preview = String(rep.preview || '');
@@ -458,39 +464,48 @@ exports.handler = async (event) => {
         perMarket[m][field] += 1;
         totals[field] += 1;
       };
-      for (const key of Object.keys(idx.threads)) {
-        const thread = await loadThread(s, key);
-        for (const m of thread.messages) {
-          if (etDateString(m.at) !== today) continue;
-          if (m.dir === 'in') bump(thread.market, 'replies');
-          else if (m.status === 'delivered' || m.status === 'sent') bump(thread.market, 'sent');
-          else if (m.status === 'queued') bump(thread.market, 'queued');
-          else if (m.status === 'failed') bump(thread.market, 'failed');
+      // Thread loads run in batches of 10 in parallel (Nov 28,
+      // 2026): the sequential scan of every thread in one call was
+      // slow enough to hit Netlify's 10s synchronous-function
+      // timeout, so the header froze at the page-load count while
+      // sends kept going ("5 sent when 60 had gone out").
+      const keys = Object.keys(idx.threads);
+      const BATCH = 10;
+      for (let i = 0; i < keys.length; i += BATCH) {
+        const batch = await Promise.all(keys.slice(i, i + BATCH).map((key) => loadThread(s, key)));
+        for (const thread of batch) {
+          for (const m of thread.messages) {
+            if (etDateString(m.at) !== today) continue;
+            if (m.dir === 'in') bump(thread.market, 'replies');
+            else if (m.status === 'delivered' || m.status === 'sent') bump(thread.market, 'sent');
+            else if (m.status === 'queued') bump(thread.market, 'queued');
+            else if (m.status === 'failed') bump(thread.market, 'failed');
+          }
         }
       }
-      // §4: `sent` comes from the engine's daily counter
-      // (counter-<ET date> in the cc-enrollments store), NOT from
-      // message statuses. Engine sends sit at status 'queued' until a
-      // Telnyx message.sent/finalized webhook advances them — zero
-      // have ever advanced, so the status-derived count read "0 SENT
-      // TODAY" while sends were landing. The status-derived 'queued'
-      // bucket is left as-is (the page relabels it "Awaiting delivery
-      // confirmation"); only `sent` is replaced — as the MAX of the
-      // counter and the status-derived count, so a manual
-      // Conversations send (which never touches the engine counter)
-      // is still counted once its delivery confirms. Fail-soft: an
-      // unreadable enrollments store keeps the status-derived count
-      // rather than failing stats.
+      // §4: `sent` is the CONFIRMED-delivered count. The engine
+      // counter counts every Telnyx-ACCEPTED send — including the
+      // ones the carrier later spam-blocks (status 'failed') and the
+      // ones still awaiting delivery confirmation (status 'queued')
+      // — so taking it raw double-counted: sent+failed+queued
+      // exceeded the attempts. Confirmed = counter − failed −
+      // queued, floored at 0, and still MAX'd with the
+      // status-derived count so a manual Conversations send (which
+      // never touches the engine counter) is counted once its
+      // delivery confirms. Fail-soft: an unreadable enrollments
+      // store keeps the status-derived count rather than failing
+      // stats. (Nov 28, 2026: 125 accepted = 56 failed + 10
+      // awaiting + 59 confirmed.)
       try {
         const es = enrollStore(event);
         const counter = (await readJson(es, 'counter-' + today)) || null;
         const markets = (counter && counter.markets) || {};
-        let sentTotal = 0;
         for (const [m, n] of Object.entries(markets)) {
           const count = Number(n) || 0;
           if (!perMarket[m]) perMarket[m] = { sent: 0, queued: 0, failed: 0, replies: 0 };
-          perMarket[m].sent = Math.max(perMarket[m].sent, count);
+          perMarket[m].sent = Math.max(perMarket[m].sent, count - perMarket[m].failed - perMarket[m].queued, 0);
         }
+        let sentTotal = 0;
         for (const m of Object.keys(perMarket)) sentTotal += perMarket[m].sent;
         totals.sent = sentTotal;
       } catch (e) { /* keep status-derived sent */ }
@@ -533,6 +548,7 @@ exports.handler = async (event) => {
 // Test hooks (not part of the deployed surface).
 exports._test = {
   etDateString,
+  groupNotifFlags,
   setStoreFactory(fn) {
     storeFactory = fn;
   },

@@ -23,7 +23,13 @@
 //   -> ONE first-text SMS (per-path body below) -> END
 //
 // First-text bodies are verbatim from HL with placeholders normalized to
-// {{first_name}} / {{address1}} / {{city}}.
+// {{first_name}} / {{address1}} / {{city}} — EXCEPT paths B and D.
+// Nov 28, 2026: the B ("talk numbers") and D ("sell as-is / no fix-up
+// needed") bodies were blocked by the carrier spam filter on ~45% of
+// Carolina sends while the Riley soft opener delivered clean, so B and
+// D now use that opener with each path's own name. HighLevel's copies
+// still carry the old B/D bodies (HL is Draft, not sending); if HL
+// ever resumes, update them there too.
 //
 // FLORIDA: HL's own controls disagree (Wait resumes Mon–Fri, Settings
 // window is Tue–Sat). Per the build plan we do NOT replicate that —
@@ -86,9 +92,9 @@ const WORKFLOWS = {
     telnyxMarket: 'indianapolis',
     firstTexts: {
       A: "Hi {{first_name}}, Alex with Direct Property Buyers. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
-      B: "Hey {{first_name}}, Jordan here. Not sure if you're thinking about moving on from {{address1}}, but I'd like to talk numbers if you are.",
+      B: "Hey {{first_name}}, Jordan here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       C: PATH_C,
-      D: "Hi {{first_name}}, Morgan here — I help folks in {{city}} sell as-is with no fix-up needed. Worth a 2-min call?",
+      D: "Hi {{first_name}}, Morgan here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       E: PATH_E,
     },
   }),
@@ -103,9 +109,9 @@ const WORKFLOWS = {
     telnyxMarket: 'carolina',
     firstTexts: {
       A: "Hi {{first_name}}, Riley with Direct Property Buyers. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
-      B: "Hey {{first_name}}, Avery here. Not sure if you're thinking about moving on from {{address1}}, but I'd like to talk numbers if you are.",
+      B: "Hey {{first_name}}, Avery here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       C: PATH_C,
-      D: "Hi {{first_name}}, Casey here — I help folks in {{city}} sell as-is with no fix-up needed. Worth a 2-min call?",
+      D: "Hi {{first_name}}, Casey here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       E: PATH_E,
     },
   }),
@@ -120,9 +126,9 @@ const WORKFLOWS = {
     telnyxMarket: 'kansascity',
     firstTexts: {
       A: "Hi {{first_name}}, Casey with Direct Property Buyers. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
-      B: "Hey {{first_name}}, Morgan here. Not sure if you're thinking about moving on from {{address1}}, but I'd like to talk numbers if you are.",
+      B: "Hey {{first_name}}, Morgan here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       C: PATH_C,
-      D: "Hi {{first_name}}, Jordan here — I help folks in {{city}} sell as-is with no fix-up needed. Worth a 2-min call?",
+      D: "Hi {{first_name}}, Jordan here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       E: PATH_E,
     },
   }),
@@ -137,9 +143,9 @@ const WORKFLOWS = {
     telnyxMarket: 'cleveland',
     firstTexts: {
       A: "Hi {{first_name}}, Jordan with Direct Property Buyers. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
-      B: "Hey {{first_name}}, Casey here. Not sure if you're thinking about moving on from {{address1}}, but I'd like to talk numbers if you are.",
+      B: "Hey {{first_name}}, Casey here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       C: PATH_C,
-      D: "Hi {{first_name}}, Parker here — I help folks in {{city}} sell as-is with no fix-up needed. Worth a 2-min call?",
+      D: "Hi {{first_name}}, Parker here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       E: PATH_E,
     },
   }),
@@ -157,9 +163,9 @@ const WORKFLOWS = {
     // an HL inconsistency, not a rule. See header comment.
     firstTexts: {
       A: "Hi {{first_name}}, Avery with Direct Property Buyers. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
-      B: "Hey {{first_name}}, Taylor here. Not sure if you're thinking about moving on from {{address1}}, but I'd like to talk numbers if you are.",
+      B: "Hey {{first_name}}, Taylor here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       C: PATH_C,
-      D: "Hi {{first_name}}, Riley here — I help folks in {{city}} sell as-is with no fix-up needed. Worth a 2-min call?",
+      D: "Hi {{first_name}}, Riley here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       E: PATH_E,
     },
   }),

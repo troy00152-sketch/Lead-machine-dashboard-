@@ -127,6 +127,10 @@
             <option value="charlotte">Charlotte, NC</option>
           </select>
         </div>
+        <div><label>Title company</label>
+          <select class="field" id="f-title"></select>
+          <div class="note" id="f-title-info" style="margin-top:4px">Pick a market to see its title company.</div>
+        </div>
         <div><label>Contract price ($)</label><input class="field" id="f-price" type="number" min="0" step="1" placeholder="60000"></div>
         <div><label>EMD ($)</label><input class="field" id="f-emd" type="number" min="0" step="1" placeholder="100"></div>
         <div><label>Contract date</label><input class="field" id="f-contract-date" type="date"></div>
@@ -170,7 +174,8 @@
 'use strict';
 /* Title companies — mirror of ~/workspace/title-companies/defaults.md.
    carolina sms -> greenville (NOT Charlotte). Charlotte/Harry Marsh is
-   manual-only, no tag. Keep this in sync with defaults.md + tracker-api.js. */
+   manual-only, no tag. Keep this in sync with defaults.md + tracker-api.js.
+   Backups live in TITLE_BACKUPS below (same list as tracker-api.js). */
 const TITLE_COMPANIES = {
   indianapolis: { market: 'Indianapolis, IN', company: 'Momentum Title Agency (formerly Hocker Title)', phone: '(317) 578-1630', emailOrders: 'ci.orders@momentumclosings.com' },
   cleveland: { market: 'Cleveland, OH', company: 'Ohio Real Title Agency', phone: '(216) 373-9900', emailOrders: 'info@ohiorealtitle.com' },
@@ -180,6 +185,46 @@ const TITLE_COMPANIES = {
   jacksonville: { market: 'Jacksonville, FL', company: 'Mockingbird Title Agency LLC', phone: '973-800-4818', emailOrders: 'francesca@mockingbirdtitlellc.com' },
   dayton: { market: 'Dayton, OH', company: 'CLOSED Title', phone: '800-405-7150', emailOrders: 'orders@closedtitle.com' },
   charlotte: { market: 'Charlotte, NC', company: 'Harry Marsh Law', phone: '(704) 743-6387', emailOrders: 'Closings@HarryMarshLaw.com' },
+};
+
+/* Title-company backups — mirror of ~/workspace/title-companies/defaults.md.
+   Same list as tracker-api.js TITLE_BACKUPS: 14 unique companies (15
+   listings — CLOSED Title is the Dayton primary and is also listed as a
+   Cleveland backup). emailOrders is null for phone-only backups (no
+   published orders inbox — never invent one); those can be picked as a
+   deal's title company but the title order can't be emailed to them.
+   Do NOT re-add the do-not-use list here: Empora Title, Alpha Title (KC),
+   Title Company of Florida. */
+const TITLE_BACKUPS = {
+  indianapolis: [
+    { key: 'investors-title-service', company: 'Investors Title Service, Inc.', phone: '(317) 755-1000', emailOrders: 'info@itsclosing.com' },
+    { key: 'monument-title', company: 'Monument Title Insurance Company', phone: '(317) 218-9908', emailOrders: null },
+  ],
+  cleveland: [
+    { key: 'titleco', company: 'TitleCo Title Agency Ltd', phone: '(440) 239-1540', emailOrders: 'service@titlecotitle.com' },
+    { key: 'closed-title', company: 'CLOSED Title', phone: '800-405-7150', emailOrders: 'orders@closedtitle.com' },
+  ],
+  kansas_city: [
+    { key: 'trulink', company: 'TruLink Title', phone: '(816) 962-0009', emailOrders: 'info@trulinktitlellc.com' },
+    { key: 'tallgrass', company: 'Tallgrass Title', phone: '(913) 427-6364', emailOrders: 'order@tallgrasstitleks.com' },
+    { key: 'kc-real-estate-lawyer', company: 'KC Real Estate Lawyer (Mark A. Roy)', phone: '(816) 545-9708', emailOrders: null },
+  ],
+  dayton: [
+    { key: 'nwi-title', company: 'NWI Title (Nationwide Investment Title)', phone: '(734) 32-CLOSE / 586-256-1125', emailOrders: 'frank@nwi-title.com' },
+    { key: 'rise-title', company: 'Rise Title and Escrow', phone: '330-899-2111', emailOrders: null },
+    { key: 'title-inc', company: 'Title, Inc.', phone: '(248) 665-8800', emailOrders: 'title@title-inc.com' },
+  ],
+  greenville: [
+    { key: 'taylor-law', company: 'The Taylor Law Firm', phone: '919-867-4530', emailOrders: 'info@taylorlawfirmnc.com' },
+    { key: 'cloud-law', company: 'The Cloud Law Firm, LLC', phone: '(803) 693-5721', emailOrders: 'admin@cloudlawsc.com' },
+  ],
+  charlotte: [
+    { key: 'montgomery-hart', company: 'Law Office of Montgomery and Hart, PLLC', phone: '(980) 372-1575', emailOrders: 'closings@montgomeryandhart.com' },
+    { key: 'mcmillan', company: 'McMillan, Psaroudis & Markey, P.A.', phone: '(704) 552-9997', emailOrders: 'info@mplawcarolinas.com' },
+  ],
+  jacksonville: [
+    { key: 'marina-title', company: 'Marina Title', phone: '(855) 513-5880', emailOrders: 'info@marinatitle.com' },
+  ],
 };
 
 const TRACKER_API = '/.netlify/functions/tracker-api';
@@ -214,15 +259,102 @@ function fullAddress(d) {
   const parts = [d.address, d.city, (d.state || '') + (d.zip ? ' ' + d.zip : '')].filter(function (p) { return p && String(p).trim(); });
   return parts.join(', ');
 }
-function resolveTitleCompany(market) {
+/* Resolve a title company: the market default, or the backup named by
+   titleKey ('<market>:<key>'). Unknown market, unknown key, or a key for
+   a different market all fall back to the default. */
+function resolveTitleCompany(market, titleKey) {
   if (!market) return null;
-  return TITLE_COMPANIES[String(market).toLowerCase()] || null;
+  const m = String(market).toLowerCase();
+  const t = TITLE_COMPANIES[m];
+  if (!t) return null;
+  if (titleKey) {
+    const parts = /^([a-z_]+):([a-z0-9-]+)$/.exec(String(titleKey));
+    if (parts && parts[1] === m) {
+      const list = TITLE_BACKUPS[m] || [];
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].key === parts[2]) return list[i];
+      }
+    }
+  }
+  return t;
+}
+/* Per-market title options for the picker: the market default first
+   (key ''), then the backups (key '<market>:<backup-key>'). Phone-only
+   backups carry emailOrders null. */
+function titleOptions(market) {
+  const t = resolveTitleCompany(market);
+  if (!t) return [];
+  const m = String(market).toLowerCase();
+  const opts = [{ key: '', company: t.company, phone: t.phone, emailOrders: t.emailOrders, isPrimary: true }];
+  const list = TITLE_BACKUPS[m] || [];
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i];
+    opts.push({ key: m + ':' + b.key, company: b.company, phone: b.phone, emailOrders: b.emailOrders || null, isPrimary: false });
+  }
+  return opts;
+}
+/* The deal's title company: the per-deal pick (titleKey) wins, then the
+   deal's stored fields (stamped server-side at create/update), then the
+   market default — so deals created before titleKey existed still show
+   their stamped company. */
+function dealTitle(d) {
+  if (!d) return null;
+  if (d.titleKey) {
+    const t = resolveTitleCompany(d.market, d.titleKey);
+    if (t) return t;
+  }
+  if (d.titleCompany) return { company: d.titleCompany, phone: d.titlePhone || null, emailOrders: d.titleEmail || null };
+  return resolveTitleCompany(d.market, null);
+}
+/* Rebuild the Title company picker for the current market and show the
+   selected company's phone + orders email under the form — so the market
+   default is visible on the form before any deal exists. keepKey (a
+   titleKey) preserves the current pick when it still belongs to the
+   market; anything else falls back to the default. */
+function refreshTitleField(keepKey) {
+  const market = document.getElementById('f-market').value;
+  const sel = document.getElementById('f-title');
+  const opts = titleOptions(market);
+  while (sel.options.length) sel.remove(0);
+  if (!opts.length) {
+    const o = document.createElement('option');
+    o.value = '';
+    o.textContent = '— Pick a market first —';
+    sel.appendChild(o);
+    sel.value = '';
+    sel.disabled = true;
+    refreshTitleInfo();
+    return;
+  }
+  sel.disabled = false;
+  for (let i = 0; i < opts.length; i++) {
+    const o = document.createElement('option');
+    o.value = opts[i].key;
+    o.textContent = opts[i].company + (opts[i].isPrimary ? ' — default' : ' — backup') + (opts[i].emailOrders ? '' : ' (phone only — no email)');
+    sel.appendChild(o);
+  }
+  let found = false;
+  for (let i = 0; i < opts.length; i++) { if (opts[i].key === (keepKey || '')) { found = true; break; } }
+  sel.value = found ? keepKey : '';
+  refreshTitleInfo();
+}
+function refreshTitleInfo() {
+  const market = document.getElementById('f-market').value;
+  const sel = document.getElementById('f-title');
+  const info = document.getElementById('f-title-info');
+  const opts = titleOptions(market);
+  let cur = null;
+  for (let i = 0; i < opts.length; i++) { if (opts[i].key === sel.value) { cur = opts[i]; break; } }
+  if (!cur) { info.textContent = 'Pick a market to see its title company.'; return; }
+  info.textContent = 'Title company: ' + cur.company + ' — ' + cur.phone +
+    (cur.emailOrders ? ' · ' + cur.emailOrders : ' · no orders email on file — call to open title') +
+    (cur.isPrimary ? ' (market default)' : ' (backup)');
 }
 /* Compose the title-order email for a deal. Missing values show as TBD —
    never invented. Returns {to, subject, body, missing[]} — to is null when
    the deal has no market with a title-company match. */
 function composeTitleOrder(d) {
-  const tc = resolveTitleCompany(d.market);
+  const tc = dealTitle(d);
   const missing = [];
   if (!d.city) missing.push('City');
   if (!d.state) missing.push('State');
@@ -261,6 +393,7 @@ function composeTitleOrder(d) {
     subject: 'Title order — ' + fullAddress(d),
     body: body,
     missing: missing,
+    title: tc || null,
   };
 }
 
@@ -319,12 +452,14 @@ function fact(label, value, isTbd) {
   return '<div class="fact"><div class="k">' + esc(label) + '</div><div class="v' + (isTbd ? ' tbd' : '') + '">' + esc(value) + '</div></div>';
 }
 function dealCard(d) {
-  const tc = resolveTitleCompany(d.market);
+  const tc = dealTitle(d);
   const done = (d.milestones || []).filter(function (m) { return m.done; }).length;
   const total = (d.milestones || []).length;
   const sent = d.titleOrderSentAt ? '<div class="sent">✓ Title order sent ' + esc(fmtDateShort(d.titleOrderSentAt)) + ' to ' + esc(d.titleOrderSentTo || '') + '</div>' : '';
-  const canSend = !!tc;
-  const sendNote = canSend ? '' : '<div class="note" style="margin-top:6px">Title order unavailable — set a market on this deal first.</div>';
+  const canSend = !!(tc && tc.emailOrders);
+  const sendNote = tc
+    ? (tc.emailOrders ? '' : '<div class="note" style="margin-top:6px">No orders email on file for ' + esc(tc.company) + ' — call ' + esc(tc.phone || '') + ' to open title. Email send unavailable.</div>')
+    : '<div class="note" style="margin-top:6px">Title order unavailable — set a market on this deal first.</div>';
   const ms = (d.milestones || []).map(function (m) {
     return '<div class="milestone' + (m.done ? ' done' : '') + '">' +
       '<input type="checkbox" data-ms="' + esc(m.id) + '" data-deal="' + esc(d.id) + '" ' + (m.done ? 'checked' : '') + '>' +
@@ -373,7 +508,7 @@ function dealCard(d) {
       sent +
       '<div class="row" style="margin-top:' + (sent ? '8px' : '0') + '">' +
         '<button class="btn primary" data-send="' + esc(d.id) + '"' + (canSend ? '' : ' disabled') + '>' + (d.titleOrderSentAt ? 'Send again' : 'Send title order') + '</button>' +
-        (d.titleOrderSentAt ? '<span class="note">Last sent ' + esc(fmtDateShort(d.titleOrderSentAt)) + '</span>' : '<span class="note">Sends from troy00152@gmail.com to ' + (tc ? esc(tc.emailOrders) : 'the market default') + '</span>') +
+        (d.titleOrderSentAt ? '<span class="note">Last sent ' + esc(fmtDateShort(d.titleOrderSentAt)) + '</span>' : '<span class="note">' + (tc && tc.emailOrders ? 'Sends from troy00152@gmail.com to ' + esc(tc.emailOrders) : (tc ? 'Title order by phone — ' + esc(tc.company) + ' (' + esc(tc.phone || '') + ')' : 'Set a market to see the title company')) + '</span>') +
       '</div>' +
       sendNote +
     '</div>' +
@@ -419,6 +554,7 @@ function fillForm(d) {
   document.getElementById('f-closing-date').value = d.closingDate ? String(d.closingDate).slice(0, 10) : '';
   document.getElementById('f-apn').value = d.apn || '';
   document.getElementById('f-legal').value = d.legalDescription || '';
+  refreshTitleField(d.titleKey || '');
 }
 function readForm() {
   return {
@@ -428,6 +564,7 @@ function readForm() {
     zip: document.getElementById('f-zip').value.trim(),
     seller: document.getElementById('f-seller').value.trim(),
     market: document.getElementById('f-market').value,
+    titleKey: document.getElementById('f-title').value || null,
     contractPrice: document.getElementById('f-price').value,
     emdAmount: document.getElementById('f-emd').value,
     contractDate: document.getElementById('f-contract-date').value,
@@ -439,6 +576,7 @@ function readForm() {
 function resetForm() {
   editingId = null;
   document.getElementById('dealForm').reset();
+  refreshTitleField('');
   document.getElementById('formTitle').textContent = 'Add a deal';
   document.getElementById('formSubmitBtn').textContent = 'Add deal';
   document.getElementById('formCancelBtn').classList.add('hidden');
@@ -449,7 +587,7 @@ function resetForm() {
 function openTitleModal(deal) {
   modalDealId = deal.id;
   modalComposed = composeTitleOrder(deal);
-  document.getElementById('pv-to').textContent = modalComposed.to || 'No title company — set a market on this deal first.';
+  document.getElementById('pv-to').textContent = modalComposed.to || (modalComposed.title ? 'No orders email on file for ' + modalComposed.title.company + ' — call ' + (modalComposed.title.phone || '') + '. The title order can’t be emailed.' : 'No title company — set a market on this deal first.');
   document.getElementById('pv-subject').textContent = modalComposed.subject;
   document.getElementById('pv-body').textContent = modalComposed.body;
   const warn = document.getElementById('titleWarn');
@@ -516,6 +654,9 @@ function init() {
     document.getElementById('dealForm').classList.add('hidden');
     document.getElementById('toggleFormBtn').textContent = 'Show form';
   });
+  document.getElementById('f-market').addEventListener('change', function () { refreshTitleField(''); });
+  document.getElementById('f-title').addEventListener('change', refreshTitleInfo);
+  refreshTitleField('');
   document.getElementById('dealForm').addEventListener('submit', async function (ev) {
     ev.preventDefault();
     hideError('formError');
