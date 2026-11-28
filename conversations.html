@@ -427,7 +427,7 @@ var state = {
   selectedDnd: null,
   grok: { busy: false, status: null, text: '' },
   gemini: { busy: false, status: null, text: '' },
-  openrouter: { busy: false, status: null, text: '' },
+  openrouter: { busy: false, status: null, text: '', offerPrice: '', offerTerms: '' },
   stats: null,
   flags: [],
 };
@@ -687,6 +687,13 @@ function renderContactPanel() {
     el.innerHTML = '<div class="empty"><div>Select a conversation to see the contact and property details.</div></div>';
     return;
   }
+  // The 30s refresh re-renders this panel — if Troy is mid-typing
+  // in a LOI price/terms field, hand focus (and caret) back to the
+  // fresh input so his typing is never interrupted (Nov 28, 2026).
+  var ae = (typeof document !== 'undefined' && document.activeElement) || null;
+  var aeId = (ae && (ae.id === 'loiOfferPrice' || ae.id === 'loiTerms')) ? ae.id : null;
+  var aePos = null;
+  if (aeId && ae.selectionStart != null) { try { aePos = ae.selectionStart; } catch (e) { aePos = null; } }
   var msgs = t.messages || [];
   var first = msgs[0];
   var last = msgs[msgs.length - 1];
@@ -707,6 +714,13 @@ function renderContactPanel() {
     grokSection() +
     geminiSection() +
     openrouterSection();
+  if (aeId) {
+    var nf = document.getElementById(aeId);
+    if (nf) {
+      nf.focus();
+      if (aePos != null) { try { nf.setSelectionRange(aePos, aePos); } catch (e) {} }
+    }
+  }
 }
 /* Manual DND — same panel Troy uses in the HighLevel app: per-channel
    toggles (Text Messages / Email / Calls & voicemail) plus one-action
@@ -812,6 +826,11 @@ function threadText() {
   }).join('\n');
 }
 async function runGrok(action) {
+  // In-flight guard (Nov 28, 2026): the buttons disable on
+  // re-render, but a fast second tap before the re-render lands
+  // fires a second fetch — overlapping calls resolve out of order
+  // and the panel shows whichever lands last. One call at a time.
+  if (state.grok && state.grok.busy) return;
   var text = threadText();
   if (!text) { toast('No messages in this thread yet.'); return; }
   state.grok = { busy: true, status: null, text: '' };
@@ -863,6 +882,10 @@ function geminiSection() {
     '<div class="gemini-note">Drafts only — nothing sends from here. You review it, you send it.</div></div>';
 }
 async function runGemini(action) {
+  // In-flight guard — same race as runGrok/runOpenRouter (Nov 28,
+  // 2026): a second tap before the re-render disables the buttons
+  // fires a second fetch and the panel shows whichever lands last.
+  if (state.gemini && state.gemini.busy) return;
   var text = threadText();
   if (!text) { toast('No messages in this thread yet.'); return; }
   state.gemini = { busy: true, status: null, text: '' };
@@ -915,22 +938,41 @@ function openrouterSection() {
     '<button type="button" class="btn small" data-openrouter-action="draft"' + busy + '>Draft follow-up</button>' +
     '<button type="button" class="btn small" data-openrouter-action="check"' + busy + '>Check deal</button>' +
     '<button type="button" class="btn small" data-openrouter-action="loi"' + busy + '>Draft LOI</button>' +
+    '</div>' +
+    // Offer price + terms for Draft LOI (Nov 28, 2026): the LOI
+    // never invents a price or a term, so without these fields it
+    // can only ever list them as missing — the draft needs Troy's
+    // numbers typed here first. Kept in state (not the DOM) so the
+    // 30s refresh never wipes what he typed.
+    '<div class="openrouter-loi-fields">' +
+    '<label>Offer price <input type="text" id="loiOfferPrice" data-loi-field="offerPrice" placeholder="e.g. 17000" value="' + esc(g.offerPrice || '') + '"' + busy + '></label>' +
+    '<label>Terms <input type="text" id="loiTerms" data-loi-field="offerTerms" placeholder="e.g. 30-day close" value="' + esc(g.offerTerms || '') + '"' + busy + '></label>' +
     '</div>' + panel +
     '<div class="openrouter-note">Drafts only — nothing sends from here. You review it, you send it.</div></div>';
 }
 async function runOpenRouter(action) {
+  // In-flight guard — same race as runGrok/runGemini (Nov 28,
+  // 2026): five rapid Draft LOI taps fired five overlapping calls
+  // and the panel showed a different answer per click.
+  if (state.openrouter && state.openrouter.busy) return;
   var text = threadText();
   if (!text) { toast('No messages in this thread yet.'); return; }
-  state.openrouter = { busy: true, status: null, text: '' };
+  state.openrouter = { busy: true, status: null, text: '', offerPrice: (state.openrouter && state.openrouter.offerPrice) || '', offerTerms: (state.openrouter && state.openrouter.offerTerms) || '' };
   renderContactPanel();
   try {
     // Check deal / Draft LOI ride on the thread plus the contact's
     // name and phone; the server lists the missing facts (address,
-    // offer price) instead of inventing them.
+    // offer price) instead of inventing them. Offer price + terms
+    // come from the Deep read fields above — without them the LOI
+    // can only ever list them as missing.
     var payload = { action: action, text: text };
     if (action === 'check' || action === 'loi') {
       var t = state.selectedThread;
       payload.deal = { sellerName: (t && t.name) || '', phone: (t && t.phone) || '' };
+      var op = (state.openrouter && state.openrouter.offerPrice) || '';
+      var ot = (state.openrouter && state.openrouter.offerTerms) || '';
+      if (op) payload.deal.offerAmount = op;
+      if (ot) payload.deal.terms = ot;
     }
     var r = await fetch(OPENROUTER_API, {
       method: 'POST',
@@ -941,14 +983,14 @@ async function runOpenRouter(action) {
     var data = {};
     try { data = await r.json(); } catch (e) { data = {}; }
     if (data.status === 'ok') {
-      state.openrouter = { busy: false, status: 'ok', text: data.result || '' };
+      state.openrouter = { busy: false, status: 'ok', text: data.result || '', offerPrice: (state.openrouter && state.openrouter.offerPrice) || '', offerTerms: (state.openrouter && state.openrouter.offerTerms) || '' };
     } else if (data.status === 'not_configured' || data.status === 'no_credit') {
-      state.openrouter = { busy: false, status: 'dormant', text: '' };
+      state.openrouter = { busy: false, status: 'dormant', text: '', offerPrice: (state.openrouter && state.openrouter.offerPrice) || '', offerTerms: (state.openrouter && state.openrouter.offerTerms) || '' };
     } else {
-      state.openrouter = { busy: false, status: 'error', text: data.error || 'Deep read request failed — try again in a moment.' };
+      state.openrouter = { busy: false, status: 'error', text: data.error || 'Deep read request failed — try again in a moment.', offerPrice: (state.openrouter && state.openrouter.offerPrice) || '', offerTerms: (state.openrouter && state.openrouter.offerTerms) || '' };
     }
   } catch (e) {
-    state.openrouter = { busy: false, status: 'error', text: 'Deep read request failed — try again in a moment.' };
+    state.openrouter = { busy: false, status: 'error', text: 'Deep read request failed — try again in a moment.', offerPrice: (state.openrouter && state.openrouter.offerPrice) || '', offerTerms: (state.openrouter && state.openrouter.offerTerms) || '' };
   }
   renderContactPanel();
 }
@@ -987,7 +1029,7 @@ async function selectThread(key, opts) {
   state.selectedDnd = data.dnd || null;
   state.grok = { busy: false, status: null, text: '' };
   state.gemini = { busy: false, status: null, text: '' };
-  state.openrouter = { busy: false, status: null, text: '' };
+  state.openrouter = { busy: false, status: null, text: '', offerPrice: '', offerTerms: '' };
   renderThreadHead();
   renderMessages({ atTop: !!(opts && opts.atTop), toBottom: !!(opts && opts.toBottom) });
   renderContactPanel();
@@ -2488,7 +2530,13 @@ async function refreshAll() {
   try {
     document.getElementById('authError').classList.add('hidden');
     hideError('loadError');
-    await loadStats();
+    // Stats ride in their own try/catch (Nov 28, 2026): the stats
+    // scan used to throw on a slow/large store and abort the whole
+    // refresh, freezing the header at the page-load count while
+    // sends kept going — the "5 sent when 60 had gone out" bug. A
+    // failed stats load now keeps the last header and the threads
+    // still refresh.
+    try { await loadStats(); } catch (e) { /* keep last stats */ }
     await loadThreads();
     if (state.selectedKey) {
       var entry = state.threads.find(function (t) { return t.key === state.selectedKey; });
@@ -2667,6 +2715,14 @@ function init() {
     var obtn = ev.target.closest ? ev.target.closest('[data-openrouter-action]') : null;
     if (!obtn) return;
     runOpenRouter(obtn.getAttribute('data-openrouter-action'));
+  });
+  // LOI price/terms fields (Nov 28, 2026): typed values live in
+  // state so the 30s refresh re-render never wipes them; no
+  // re-render on input, so typing is never interrupted.
+  contactPanel.addEventListener('input', function (ev) {
+    var f = ev.target.closest ? ev.target.closest('[data-loi-field]') : null;
+    if (!f) return;
+    state.openrouter[f.getAttribute('data-loi-field')] = f.value;
   });
   // Push deep link (?thread=<phoneKey>): a tapped reply notification
   // opens this page with the thread in the URL — select it once the
