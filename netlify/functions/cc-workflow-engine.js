@@ -327,7 +327,7 @@ async function verifyQueuedEntries(s, market, idx) {
 async function loadEnrollIndex(s) {
   return (await readJson(s, ENROLL_INDEX_KEY)) || { updatedAt: 0, enrollments: {} };
 }
-async function saveEnrollment(s, rec, idxOpt) {
+async function saveEnrollment(s, rec, idxOpt, opts) {
   // Merge-atomic record write (§3): re-read immediately before
   // writing and preserve any newer seal / send-audit markers, so a
   // stale whole-record write can never wipe a seal that landed after
@@ -336,6 +336,14 @@ async function saveEnrollment(s, rec, idxOpt) {
     const fresh = await readJson(s, rec.key);
     if (fresh) preserveNewerMarkers(rec, fresh);
   } catch (e) { /* best-effort: the write below still happens */ }
+  if (opts && opts.clearSendAudit) {
+    // Retry path ONLY: the old send-audit is the thing being
+    // cleared (the send never arrived), and the re-read above just
+    // resurrected it from the store copy — re-clear it here.
+    // Seals are never cleared by this flag.
+    rec.sentAt = null;
+    rec.messageId = null;
+  }
   await writeJson(s, rec.key, rec);
   // idxOpt (the tick's in-memory index): use it instead of re-reading.
   // A re-read here can return a snapshot older than a repair written
@@ -931,6 +939,11 @@ async function tick(now, event) {
       //   2. the conversation thread already holds ANY outbound
       //      message (a manual Conversations send, a bot reply — the
       //      person is already being talked to).
+      // A 'failed' outbound is NEITHER proof (Nov 28, 2026): the
+      // carrier blocked the delivery, so the seller never got a
+      // first text at all — a failed send is not "already texted".
+      // (A still-'queued' manual send still ends it: the delivery
+      // has not been decided yet.)
       if (rec.sentAt != null) {
         rec.stage = 'ended-already-texted';
         await saveEnrollment(es, rec, idx);
@@ -941,12 +954,12 @@ async function tick(now, event) {
       if (
         priorThread &&
         Array.isArray(priorThread.messages) &&
-        priorThread.messages.some((m) => m && m.dir === 'out')
+        priorThread.messages.some((m) => m && m.dir === 'out' && m.status !== 'failed')
       ) {
         // The record read lagged the send: keep the send's audit trail
         // (sentAt / messageId) from the thread's outbound message
         // instead of letting the stale snapshot wipe it.
-        const firstOut = priorThread.messages.find((m) => m && m.dir === 'out');
+        const firstOut = priorThread.messages.find((m) => m && m.dir === 'out' && m.status !== 'failed');
         if (firstOut) {
           if (rec.sentAt == null) rec.sentAt = firstOut.at || ts;
           if (!rec.messageId) rec.messageId = firstOut.id;
@@ -1044,6 +1057,66 @@ async function tick(now, event) {
   return ret;
 }
 
+// ---- retryFailedSends (spam-filter recovery, Nov 28, 2026) ----
+// Re-queues enrollments whose first text was delivery-blocked
+// (carrier spam filter) so the tick can send them again with the
+// CURRENT template. Nov 28 Carolina: 56 sends accepted by Telnyx
+// then blocked as spam — the records sat at stage 'sent' with a
+// failed thread message, and the duplicate-send lock ended any
+// re-enrollment as 'ended-already-texted', so the sellers were
+// unreachable without a code path.
+//
+// Eligibility is deliberately strict — a record is re-queued ONLY
+// when EVERY outbound message in its thread has status 'failed'
+// (a delivery failure the webhook recorded, never a send that
+// landed or is still awaiting confirmation), the thread holds no
+// inbound message at all (the seller is not already talking to
+// us), and the record carries no seal (dnc / isSealedRecord).
+// dryRun (default true) lists what WOULD re-queue without writing.
+// Nothing here sends: re-queued records drip out through the normal
+// tick (1/min, window + cap enforced there), rendered from the
+// current config — a B-path lead retries with the fixed B body.
+// The cleared sentAt/messageId need saveEnrollment's clearSendAudit
+// flag: the merge-atomic re-read would otherwise resurrect them.
+async function retryFailedSends(market, event, opts) {
+  const dryRun = !opts || opts.dryRun !== false;
+  const ts = Date.now();
+  const es = enrollStore(event);
+  const cs = convStore(event);
+  const idx = await loadEnrollIndex(es);
+  const requeued = [];
+  const skipped = [];
+  for (const [key, entry] of Object.entries(idx.enrollments)) {
+    if (!entry || entry.market !== market || entry.stage !== 'sent') continue;
+    const rec = await loadEnrollment(es, key);
+    if (!rec) { skipped.push({ key, phone: (entry && entry.phone) || '', reason: 'record-gone' }); continue; }
+    const lt = lowerTags(rec.tags);
+    if (lt.includes('dnc') || isSealedRecord(rec)) { skipped.push({ key, phone: rec.phone || '', reason: 'sealed' }); continue; }
+    const thread = await readJson(cs, key);
+    const msgs = (thread && Array.isArray(thread.messages)) ? thread.messages : [];
+    const outs = msgs.filter((m) => m && m.dir === 'out');
+    if (!outs.length) { skipped.push({ key, phone: rec.phone || '', reason: 'no-outbound' }); continue; }
+    if (msgs.some((m) => m && m.dir === 'in')) { skipped.push({ key, phone: rec.phone || '', reason: 'has-inbound' }); continue; }
+    if (!outs.every((m) => m.status === 'failed')) { skipped.push({ key, phone: rec.phone || '', reason: 'not-all-failed' }); continue; }
+    const failedIds = outs.map((m) => m.id).filter(Boolean);
+    if (!dryRun) {
+      rec.stage = 'queued';
+      rec.sentAt = null;
+      rec.messageId = null;
+      rec.lastError = null;
+      rec.retriedAt = ts;
+      rec.retryReason = 'delivery-failed';
+      rec.failedMessageIds = failedIds;
+      await saveEnrollment(es, rec, idx, { clearSendAudit: true });
+    }
+    requeued.push({ key, phone: rec.phone || '', failedMessageIds: failedIds });
+  }
+  if (!dryRun) {
+    try { await flushEnrollIndex(es, idx); } catch (e) { /* records are truth; next tick repairs the index */ }
+  }
+  return { market, dryRun, requeued, skipped, at: ts };
+}
+
 // ---- stampPricing (the auto-pricing writer's write path) ----
 // stampPricing(phoneOrKey, pricing, event?, opts?) -> {ok:true,
 // enrollment} | {ok:false, reason}. Merges normalized pricing fields
@@ -1084,7 +1157,7 @@ async function counts(event) {
   return { byMarket, totals, total };
 }
 
-module.exports = { enroll, tick, counts, stampPricing };
+module.exports = { enroll, tick, counts, stampPricing, retryFailedSends };
 
 // Test hooks (not part of the deployed surface).
 module.exports._test = {

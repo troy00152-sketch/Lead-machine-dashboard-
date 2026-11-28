@@ -872,10 +872,15 @@ async function scan(opts, event) {
           queuedByMarket[e.market] = (queuedByMarket[e.market] || 0) + 1;
         }
       }
-      // Auto-resolve open stall flags: a send landed after the
-      // flag, or the queue drained (both end the stall episode).
+      // Auto-resolve open AND dismissed stall flags: a send landed
+      // after the flag, or the queue drained (both end the stall
+      // episode). Dismissed counts too (Nov 28, 2026): Troy
+      // dismissed the pre-11 AM stall flag, so the open-only
+      // resolver never touched it and it sat as an "open" alert
+      // all day — a dismissal means "I saw it", not "the stall
+      // is still happening".
       for (const f of flags) {
-        if (f.type !== 'engine-stall' || f.status !== 'open') continue;
+        if (f.type !== 'engine-stall' || (f.status !== 'open' && f.status !== 'dismissed')) continue;
         const lastSend = lastOut[f.market];
         const q = queuedByMarket[f.market] || 0;
         const sendLanded =

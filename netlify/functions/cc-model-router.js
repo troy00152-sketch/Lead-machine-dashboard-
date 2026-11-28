@@ -409,6 +409,14 @@ async function complete(opts) {
         engine: candidate.engine,
         tried,
         fallback: i > 0,
+        // Attempts ride on success too: the Gemini self-test's
+        // engine-strict 502 reads result.attempts off a SUCCESSFUL
+        // fallback answer (Grok served it) — without this the field
+        // is undefined, JSON drops it, and the live failure carries
+        // no Google HTTP status to diagnose (Nov 28: the 502 named
+        // the fallback model but not whether flash/lite 401'd or
+        // 503'd). Never omit it again.
+        attempts,
       };
     }
     if (attempt.billing) sawBilling = true;
@@ -437,6 +445,7 @@ async function complete(opts) {
           engine: candidate.engine,
           tried,
           fallback: i > 0,
+          attempts,
         };
       }
       if (retry.billing) sawBilling = true;

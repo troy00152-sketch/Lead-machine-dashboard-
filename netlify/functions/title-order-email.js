@@ -13,8 +13,9 @@
 //      his dashboard password into the tracker once and it is kept only in
 //      that browser's localStorage, sent only to this function over HTTPS.
 // No other caller can send: the recipient is restricted to an allowlist
-// (the 7 market-default title-company orders emails + troy00152@gmail.com
-// as the only test recipient).
+// (the 7 market-default title-company orders emails + the approved backup
+// title companies' orders emails + troy00152@gmail.com as the only test
+// recipient).
 //
 // Gmail credentials come ONLY from Netlify env vars:
 //   GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN
@@ -47,15 +48,31 @@ const OPERATOR_EMAIL = require('./lib-client').defaultOperator().email;
 const COOKIE_NAME = 'lm_auth';
 
 // Recipient allowlist — the market-default title companies' orders emails
-// (source of truth: ~/workspace/title-companies/defaults.md) plus Troy
-// himself as the only permitted test recipient. Any other To is rejected.
+// plus the approved backup title companies' orders emails (source of
+// truth: ~/workspace/title-companies/defaults.md), plus Troy himself as
+// the only permitted test recipient. Any other To is rejected. Phone-only
+// backups (Monument Title, KC Real Estate Lawyer, Rise Title) have no
+// published orders inbox and are NOT here — never invent one.
 const ALLOWED_RECIPIENTS = new Set([
-  'contracts@hockerlaw.com',          // Indianapolis — Hocker Title
+  'ci.orders@momentumclosings.com',   // Indianapolis — Momentum Title (formerly Hocker)
   'info@ohiorealtitle.com',           // Cleveland — Ohio Real Title Agency
   'orders@mycleartitle.com',          // Kansas City — Clear Title Nationwide
-  'order@closedtitle.com',            // Dayton — CLOSED Title
+  'orders@closedtitle.com',           // Dayton — CLOSED Title
   'orders@innovativeclosingsolutions.com', // Greenville — Innovative Closing Solutions
+  'francesca@mockingbirdtitlellc.com', // Jacksonville — Mockingbird Title Agency
   'closings@harrymarshlaw.com',       // Charlotte — Harry Marsh Law
+  // Approved backups — the orders inbox published by each firm.
+  'info@itsclosing.com',              // Indianapolis backup — Investors Title Service, Inc.
+  'service@titlecotitle.com',         // Cleveland backup — TitleCo Title Agency Ltd
+  'info@trulinktitlellc.com',         // Kansas City backup — TruLink Title
+  'order@tallgrasstitleks.com',       // Kansas City backup — Tallgrass Title (alt kcclosings@tallgrasstitleks.com NOT allowlisted)
+  'frank@nwi-title.com',              // Dayton backup — NWI Title (alt sales@nwi-title.com NOT allowlisted)
+  'title@title-inc.com',              // Dayton backup — Title, Inc.
+  'info@taylorlawfirmnc.com',         // Greenville backup — The Taylor Law Firm
+  'admin@cloudlawsc.com',             // Greenville backup — The Cloud Law Firm, LLC
+  'closings@montgomeryandhart.com',   // Charlotte backup — Law Office of Montgomery and Hart, PLLC
+  'info@mplawcarolinas.com',          // Charlotte backup — McMillan, Psaroudis & Markey, P.A.
+  'info@marinatitle.com',             // Jacksonville backup — Marina Title (published as Info@MarinaTitle.com)
   OPERATOR_EMAIL,                     // test recipient ONLY — never a title company
 ]);
 
@@ -234,7 +251,7 @@ exports.handler = async (event) => {
     }
     if (!ALLOWED_RECIPIENTS.has(to)) {
       return bad(
-        'That recipient is not a default title company. Title orders only go to the market default — or to ' + OPERATOR_EMAIL + ' for a test.',
+        'That recipient is not an approved title company. Title orders only go to a market default or backup title company — or to ' + OPERATOR_EMAIL + ' for a test.',
       );
     }
     if (!subject) return bad('Subject is required.');
