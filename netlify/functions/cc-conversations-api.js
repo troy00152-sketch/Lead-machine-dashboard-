@@ -27,7 +27,15 @@
 //   GET  ?action=stats                           today's queue stats per
 //                                                market (America/New_York):
 //                                                {sent, queued, failed,
-//                                                replies} + totals
+//                                                replies, attempts} +
+//                                                totals (attempts = sent +
+//                                                failed + queued, after the
+//                                                engine-counter adjustment)
+//   GET  ?action=notifications                   grouped watchdog flags:
+//                                                {flags: open groups only,
+//                                                resolvedFlags:
+//                                                resolved-only groups,
+//                                                openCount: flags.length}
 //
 // ALL actions require the dashboard lm_auth cookie (verified in-function,
 // same HMAC as gate.ts / buyer-verify.js).
@@ -455,12 +463,27 @@ exports.handler = async (event) => {
 
     if (action === 'stats') {
       const today = etDateString(Date.now());
+      // Short-TTL stats cache (Nov 28, 2026): the scan below loads
+      // every thread (264 conversations, batches of 10) and takes
+      // ~10s, blocking the page. A Blobs-backed entry in this same
+      // store, keyed by ET date, serves repeats for 20s. Fail-soft:
+      // any cache read error falls through to a live compute, never
+      // fails stats (readJson already returns null on error).
+      const cacheKey = 'stats-cache-' + today;
+      try {
+        const cached = await readJson(s, cacheKey);
+        if (cached && cached.payload && cached.payload.date === today &&
+            typeof cached.savedAt === 'number' &&
+            Date.now() - cached.savedAt < 20000) {
+          return ok(cached.payload);
+        }
+      } catch (e) { /* fall through to a live compute */ }
       const idx = await loadIndex(s);
       const perMarket = {};
-      const totals = { sent: 0, queued: 0, failed: 0, replies: 0 };
+      const totals = { sent: 0, queued: 0, failed: 0, replies: 0, attempts: 0 };
       const bump = (market, field) => {
         const m = market || 'unknown';
-        if (!perMarket[m]) perMarket[m] = { sent: 0, queued: 0, failed: 0, replies: 0 };
+        if (!perMarket[m]) perMarket[m] = { sent: 0, queued: 0, failed: 0, replies: 0, attempts: 0 };
         perMarket[m][field] += 1;
         totals[field] += 1;
       };
@@ -502,14 +525,30 @@ exports.handler = async (event) => {
         const markets = (counter && counter.markets) || {};
         for (const [m, n] of Object.entries(markets)) {
           const count = Number(n) || 0;
-          if (!perMarket[m]) perMarket[m] = { sent: 0, queued: 0, failed: 0, replies: 0 };
+          if (!perMarket[m]) perMarket[m] = { sent: 0, queued: 0, failed: 0, replies: 0, attempts: 0 };
           perMarket[m].sent = Math.max(perMarket[m].sent, count - perMarket[m].failed - perMarket[m].queued, 0);
         }
         let sentTotal = 0;
         for (const m of Object.keys(perMarket)) sentTotal += perMarket[m].sent;
         totals.sent = sentTotal;
       } catch (e) { /* keep status-derived sent */ }
-      return ok({ date: today, perMarket, totals });
+      // Attempts identity (Nov 28, 2026): attempts = sent + failed +
+      // queued, computed AFTER the counter adjustment above so the
+      // identity holds by construction — one attempts figure, from a
+      // single message-status census. The live Nov 28 Carolina
+      // numbers (104 sent, 107 failed, 0 awaiting) implied 211
+      // attempts with no total displayed anywhere.
+      let attemptsTotal = 0;
+      for (const m of Object.keys(perMarket)) {
+        perMarket[m].attempts = perMarket[m].sent + perMarket[m].failed + perMarket[m].queued;
+        attemptsTotal += perMarket[m].attempts;
+      }
+      totals.attempts = attemptsTotal;
+      const payload = { date: today, perMarket, totals };
+      try {
+        await writeJson(s, cacheKey, { payload, savedAt: Date.now() });
+      } catch (e) { /* fail-soft: stats still return the live payload */ }
+      return ok(payload);
     }
 
     if (action === 'notifications') {
@@ -520,10 +559,17 @@ exports.handler = async (event) => {
       const result = await wd.listFlags(event);
       const flags = result && Array.isArray(result.flags) ? result.flags : [];
       const grouped = groupNotifFlags(flags);
-      // Badge counts grouped rows with open alerts, so it matches the
-      // number of rows the panel shows.
-      const openCount = grouped.reduce((n, g) => n + (g.count > 0 ? 1 : 0), 0);
-      return ok({ flags: grouped, openCount });
+      // Split (Nov 28, 2026): `flags` is open groups ONLY, so the
+      // badge (openCount) and the panel list (flags.length) can never
+      // disagree again — the old shape returned resolved-only groups
+      // inside flags, so the badge (8) and the panel list (13)
+      // counted different things. Resolved-only groups ride
+      // separately in `resolvedFlags` (panel history). openCount is
+      // flags.length by construction. groupNotifFlags() itself is
+      // unchanged (open groups first).
+      const openFlags = grouped.filter((g) => g.count > 0);
+      const resolvedFlags = grouped.filter((g) => g.count === 0);
+      return ok({ flags: openFlags, resolvedFlags, openCount: openFlags.length });
     }
 
     if (action === 'notification-dismiss') {

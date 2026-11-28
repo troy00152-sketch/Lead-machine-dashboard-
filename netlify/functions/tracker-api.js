@@ -427,11 +427,28 @@ async function adminUpdateDeal(s, body) {
 async function adminDeleteDeal(s, body) {
   const id = cleanStr(body.id, 64);
   if (!id) return bad('Missing id.');
-  const d = await loadDeal(s, id);
-  if (!d) return notFound('Deal not found.');
-  try { await s.delete(dealKey(id)); } catch (e) { /* ignore */ }
-  await indexRemove(s, id);
-  return ok({ ok: true });
+  // Idempotent: already gone means the delete already landed — report
+  // success, not "not found" (Nov 28: Troy's first tap had deleted the
+  // deal; the second tap's 404 made it look like the delete failed).
+  if (!(await loadDeal(s, id))) return ok({ ok: true, deleted: id, alreadyDeleted: true });
+  let deleteErr = null;
+  try { await s.delete(dealKey(id)); } catch (e) { deleteErr = e; }
+  // Index cleanup is best-effort: a failure here must not report the
+  // delete as failed once the blob itself is gone (Nov 28: indexRemove
+  // throwing after s.delete() made the handler 500 even though the deal
+  // was already deleted).
+  let indexErr = null;
+  try { await indexRemove(s, id); } catch (e) { indexErr = e; }
+  // Verify against the record itself, not the index (stale-read rule:
+  // pass fresh data through, do not trust a lagging re-read).
+  const stillThere = await loadDeal(s, id);
+  if (!stillThere) {
+    const out = { ok: true, deleted: id };
+    if (indexErr) out.indexCleanupFailed = true;
+    return ok(out);
+  }
+  const msg = (deleteErr && deleteErr.message) || (indexErr && indexErr.message) || 'delete did not remove the deal';
+  return json(500, { error: 'Delete failed: ' + String(msg).slice(0, 200) });
 }
 
 async function adminMarkTitleOrderSent(s, body) {

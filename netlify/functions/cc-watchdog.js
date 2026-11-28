@@ -58,12 +58,26 @@
 //                      window, on an empty queue, at the daily cap,
 //                      or for a 'draft' workflow (draft never sends).
 //                      AUTO-RESOLVE: a send landing after the flag,
-//                      or the queue draining. A dismissed flag is
-//                      not re-raised for the same stall episode
-//                      (episode = since the last send). BEST-EFFORT:
-//                      the whole pass is wrapped so a dead workflows
-//                      store or enroll store can never break the
-//                      unanswered-inbound / stuck-call passes.
+//                      the queue draining, or (Nov 28, 2026) the
+//                      market's send window CLOSING at scan time —
+//                      after the window closes no send can land and
+//                      the stale enrollment index never drains, so
+//                      neither of the first two conditions can ever
+//                      fire and the flag would sit stale overnight.
+//                      A dismissed flag is not re-raised for the same
+//                      stall episode (episode = since the last send).
+//                      REFRESH (Nov 28, 2026): an open flag's preview
+//                      is rebuilt every scan from current data —
+//                      `queued` is the MESSAGE-STATUS census (today's
+//                      outbound messages still 'queued', the number
+//                      the stats endpoint reports as Awaiting Delivery
+//                      Confirmation), `waiting` is the enrollment
+//                      pending count (the stale-prone index number),
+//                      so the bell never shows a stale age/count.
+//                      BEST-EFFORT: the whole pass is wrapped so a
+//                      dead workflows store or enroll store can never
+//                      break the unanswered-inbound / stuck-call
+//                      passes.
 //                    * BOT NOT CONFIGURED (Nov 27, 2026, §2): a
 //                      'bot-skipped: no transport configured' decision
 //                      in thread.botLog — which nobody watches —
@@ -872,13 +886,45 @@ async function scan(opts, event) {
           queuedByMarket[e.market] = (queuedByMarket[e.market] || 0) + 1;
         }
       }
+      // Message-status census per market (Nov 28, 2026): today's
+      // outbound messages still 'queued' across the threads already
+      // loaded — the same etDateString/today logic the stats endpoint
+      // uses for "Awaiting Delivery Confirmation". This is the
+      // DISPLAYED queued number on a stall flag; the enrollment
+      // index count above (queuedByMarket) is the engine's work
+      // queue and is kept separately as `waiting` — the two sources
+      // diverge whenever the index goes stale, and showing the
+      // index count as "queued" was the Nov 28 false "210 queued".
+      const todayStr = etDateString(now);
+      const queuedCensusByMarket = {};
+      for (const t of threads) {
+        const m = t.market || '';
+        if (!m) continue;
+        const msgs = Array.isArray(t.messages) ? t.messages : [];
+        for (const m2 of msgs) {
+          if (
+            m2 &&
+            m2.dir === 'out' &&
+            m2.status === 'queued' &&
+            typeof m2.at === 'number' &&
+            etDateString(m2.at) === todayStr
+          ) {
+            queuedCensusByMarket[m] = (queuedCensusByMarket[m] || 0) + 1;
+          }
+        }
+      }
       // Auto-resolve open AND dismissed stall flags: a send landed
       // after the flag, or the queue drained (both end the stall
       // episode). Dismissed counts too (Nov 28, 2026): Troy
       // dismissed the pre-11 AM stall flag, so the open-only
       // resolver never touched it and it sat as an "open" alert
       // all day — a dismissal means "I saw it", not "the stall
-      // is still happening".
+      // is still happening". Third condition (Nov 28, 2026): the
+      // market's send window is CLOSED at scan time — after the
+      // 5 PM close no send can land and the stale enrollment index
+      // never drains, so neither of the first two can ever fire.
+      // A missing or draft workflow counts as closed here: it
+      // cannot send, so its stall episode is over.
       for (const f of flags) {
         if (f.type !== 'engine-stall' || (f.status !== 'open' && f.status !== 'dismissed')) continue;
         const lastSend = lastOut[f.market];
@@ -892,7 +938,69 @@ async function scan(opts, event) {
           f.resolvedAt = now;
           f.resolvedReason = q === 0 && !sendLanded ? 'queue-drained' : 'send-landed';
           resolved += 1;
+          continue;
         }
+        const wf = eff.list.find((w) => w && w.id === f.market);
+        const win =
+          wf && wf.window && typeof wf.window === 'object' ? wf.window : DEFAULT_WINDOW;
+        const windowClosed =
+          !wf || wf.status === 'draft' || !windowOpen(win, now);
+        if (windowClosed) {
+          f.status = 'resolved';
+          f.resolvedAt = now;
+          f.resolvedReason = 'window-closed';
+          resolved += 1;
+        }
+      }
+      // Refresh every still-open stall flag's preview from CURRENT
+      // data (Nov 28, 2026): the preview was built once at creation
+      // and never updated, so the bell kept showing the creation
+      // age ("119 min") and the enrollment-index count ("210
+      // queued") long after both were false. Recompute age from the
+      // current last send, queued from the message-status census,
+      // waiting from the enrollment pending count, and re-probe the
+      // stale index via stallDetail() (once per open flag). The
+      // probe result goes in the preview text ONLY — it never
+      // auto-resolves: a phantom queue still stalls the engine (the
+      // tick idles on stale index entries), so the flag is true,
+      // just with a known cause.
+      for (const f of flags) {
+        if (f.type !== 'engine-stall' || f.status !== 'open') continue;
+        const wf = eff.list.find((w) => w && w.id === f.market);
+        const label = marketLabel(wf || { id: f.market });
+        const lastSend = lastOut[f.market] != null ? lastOut[f.market] : null;
+        const census = queuedCensusByMarket[f.market] || 0;
+        const waiting = queuedByMarket[f.market] || 0;
+        const detail = await stallDetail(es, enrollments, f.market);
+        const ageMin =
+          lastSend == null ? null : Math.floor((now - lastSend) / 60000);
+        const staleBit =
+          detail.finished > 0
+            ? ' — ' +
+              detail.finished +
+              ' of ' +
+              detail.checked +
+              ' already finished in records (index stale)'
+            : '';
+        const errorBit = detail.lastError
+          ? ' — last error: ' + detail.lastError
+          : '';
+        f.preview = (
+          label +
+          ': no send in ' +
+          (ageMin == null ? 'the window so far' : ageMin + ' min') +
+          ', ' +
+          census +
+          ' queued' +
+          staleBit +
+          errorBit
+        ).slice(0, 200);
+        f.queued = census;
+        f.waiting = waiting;
+        f.lastSendAt = lastSend;
+        f.staleFinished = detail.finished;
+        f.staleChecked = detail.checked;
+        f.lastError = detail.lastError || '';
       }
       for (const w of eff.list) {
         if (!w || !w.id) continue;
@@ -902,8 +1010,11 @@ async function scan(opts, event) {
         const win =
           w.window && typeof w.window === 'object' ? w.window : DEFAULT_WINDOW;
         if (!windowOpen(win, now)) continue;
-        const queued = queuedByMarket[w.id] || 0;
-        if (!queued) continue;
+        // Creation CONDITION (unchanged, Nov 28, 2026): the detector
+        // watches the engine's work queue, so the enrollment pending
+        // count gates the flag — only the DISPLAYED number changes.
+        const waiting = queuedByMarket[w.id] || 0;
+        if (!waiting) continue;
         const cap =
           typeof w.dripPerDay === 'number' ? w.dripPerDay : DEFAULT_DRIP_PER_DAY;
         if ((sentToday[w.id] || 0) >= cap) continue;
@@ -932,6 +1043,10 @@ async function scan(opts, event) {
         if (dup) continue;
         const detail = await stallDetail(es, enrollments, w.id);
         const label = marketLabel(w);
+        // DISPLAYED queued = the message-status census (Nov 28,
+        // 2026), NOT the enrollment count: `waiting` below carries
+        // the enrollment pending count separately.
+        const queued = queuedCensusByMarket[w.id] || 0;
         const ageMin =
           lastSend == null ? null : Math.floor((now - lastSend) / 60000);
         const staleBit =
@@ -970,6 +1085,7 @@ async function scan(opts, event) {
           name: label + ' — engine stalled',
           market: w.id,
           queued,
+          waiting,
           lastSendAt: lastSend,
           staleFinished: detail.finished,
           staleChecked: detail.checked,
