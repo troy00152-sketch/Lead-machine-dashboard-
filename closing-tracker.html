@@ -131,8 +131,8 @@
           <select class="field" id="f-title"></select>
           <div class="note" id="f-title-info" style="margin-top:4px">Pick a market to see its title company.</div>
         </div>
-        <div><label>Contract price ($)</label><input class="field" id="f-price" type="number" min="0" step="1" placeholder="60000"></div>
-        <div><label>EMD ($)</label><input class="field" id="f-emd" type="number" min="0" step="1" placeholder="100"></div>
+        <div><label>Contract price ($)</label><input class="field" id="f-price" type="number" min="0" step="1" placeholder="60000" value="60000"></div>
+        <div><label>EMD ($)</label><input class="field" id="f-emd" type="number" min="0" step="1" placeholder="100" value="100"></div>
         <div><label>Contract date</label><input class="field" id="f-contract-date" type="date"></div>
         <div><label>Closing date</label><input class="field" id="f-closing-date" type="date"></div>
         <div><label>APN</label><input class="field" id="f-apn" placeholder="APN"></div>
@@ -350,6 +350,22 @@ function refreshTitleInfo() {
     (cur.emailOrders ? ' · ' + cur.emailOrders : ' · no orders email on file — call to open title') +
     (cur.isPrimary ? ' (market default)' : ' (backup)');
 }
+/* Market change: update city/state from the new market, but only when
+   blank or still matching the PREVIOUS market's city/state — a deliberate
+   user edit is preserved. Then rebuild the title picker. */
+function onMarketChange() {
+  const newMarket = document.getElementById('f-market').value;
+  const prev = MARKET_CITY_STATE[prevMarket] || null;
+  const next = MARKET_CITY_STATE[newMarket] || null;
+  if (next) {
+    const cityEl = document.getElementById('f-city');
+    const stateEl = document.getElementById('f-state');
+    if (!cityEl.value.trim() || (prev && cityEl.value.trim() === prev[0])) cityEl.value = next[0];
+    if (!stateEl.value.trim() || (prev && stateEl.value.trim() === prev[1])) stateEl.value = next[1];
+  }
+  prevMarket = newMarket;
+  refreshTitleField('');
+}
 /* Compose the title-order email for a deal. Missing values show as TBD —
    never invented. Returns {to, subject, body, missing[]} — to is null when
    the deal has no market with a title-company match. */
@@ -401,6 +417,30 @@ let board = [];
 let editingId = null;
 let modalDealId = null;
 let modalComposed = null;
+
+/* Market -> city/state defaults. On a market change, city/state are set
+   from the new market only when blank or still matching the PREVIOUS
+   market's city/state — a deliberate user edit is preserved. */
+const MARKET_CITY_STATE = {
+  indianapolis: ['Indianapolis', 'IN'],
+  cleveland: ['Cleveland', 'OH'],
+  kansas_city: ['Kansas City', 'MO'],
+  greenville: ['Greenville', 'NC'],
+  jacksonville: ['Jacksonville', 'FL'],
+  dayton: ['Dayton', 'OH'],
+  charlotte: ['Charlotte', 'NC'],
+};
+let prevMarket = '';
+
+/* Upsert the server-returned deal into the local board (stale-read rule:
+   trust the fresh response, do not re-read the board after a write — a
+   Blobs read-after-write can return the pre-save copy). */
+function upsertDeal(deal) {
+  if (!deal || !deal.id) return false;
+  const i = board.findIndex(function (d) { return d.id === deal.id; });
+  if (i >= 0) board[i] = deal; else board.unshift(deal);
+  return true;
+}
 
 function toast(msg) {
   const t = document.getElementById('toast');
@@ -548,12 +588,15 @@ function fillForm(d) {
   document.getElementById('f-zip').value = d.zip || '';
   document.getElementById('f-seller').value = d.seller || '';
   document.getElementById('f-market').value = d.market || '';
+  /* The deal's actual values (or blank when null) — never invent the
+     60000/100 new-deal defaults on an edit-save for a null-price deal. */
   document.getElementById('f-price').value = d.contractPrice == null ? '' : d.contractPrice;
   document.getElementById('f-emd').value = d.emdAmount == null ? '' : d.emdAmount;
   document.getElementById('f-contract-date').value = d.contractDate ? String(d.contractDate).slice(0, 10) : '';
   document.getElementById('f-closing-date').value = d.closingDate ? String(d.closingDate).slice(0, 10) : '';
   document.getElementById('f-apn').value = d.apn || '';
   document.getElementById('f-legal').value = d.legalDescription || '';
+  prevMarket = d.market || '';
   refreshTitleField(d.titleKey || '');
 }
 function readForm() {
@@ -576,6 +619,10 @@ function readForm() {
 function resetForm() {
   editingId = null;
   document.getElementById('dealForm').reset();
+  /* .reset() restores the value="60000" / value="100" defaults on
+     #f-price / #f-emd (real values, not placeholders), and clears the
+     market — so prevMarket resets with it. */
+  prevMarket = document.getElementById('f-market').value || '';
   refreshTitleField('');
   document.getElementById('formTitle').textContent = 'Add a deal';
   document.getElementById('formSubmitBtn').textContent = 'Add deal';
@@ -631,10 +678,21 @@ async function sendTitleOrder() {
     let data = {};
     try { data = JSON.parse(text); } catch (e) { data = {}; }
     if (!r.ok) throw new Error((data && data.error) || ('Send failed (HTTP ' + r.status + ')'));
-    await api('markTitleOrderSent', { id: modalDealId, to: modalComposed.to });
+    const sent = await api('markTitleOrderSent', { id: modalDealId, to: modalComposed.to });
+    /* Trust the server response: stamp the local deal and render at once.
+       Do NOT loadBoard() here — a lagging re-read can revert the card. */
+    const sentTo = (sent && sent.titleOrderSentTo) || modalComposed.to;
+    const sentAt = (sent && sent.titleOrderSentAt) || new Date().toISOString();
+    const sentDealId = modalDealId;
     closeTitleModal();
-    await loadBoard();
-    toast('Title order sent to ' + modalComposed.to);
+    const stamped = board.find(function (d) { return d.id === sentDealId; });
+    if (stamped) {
+      stamped.titleOrderSentAt = sentAt;
+      stamped.titleOrderSentTo = sentTo;
+      stamped.updatedAt = Date.now();
+    }
+    renderBoard();
+    toast('Title order sent to ' + sentTo);
   } catch (e) {
     showError('pv-error', e && e.message ? e.message : String(e));
   } finally {
@@ -654,8 +712,9 @@ function init() {
     document.getElementById('dealForm').classList.add('hidden');
     document.getElementById('toggleFormBtn').textContent = 'Show form';
   });
-  document.getElementById('f-market').addEventListener('change', function () { refreshTitleField(''); });
+  document.getElementById('f-market').addEventListener('change', onMarketChange);
   document.getElementById('f-title').addEventListener('change', refreshTitleInfo);
+  prevMarket = document.getElementById('f-market').value || '';
   refreshTitleField('');
   document.getElementById('dealForm').addEventListener('submit', async function (ev) {
     ev.preventDefault();
@@ -665,17 +724,31 @@ function init() {
     const btn = document.getElementById('formSubmitBtn');
     btn.disabled = true;
     try {
+      let saved = null;
       if (editingId) {
-        await api('updateDeal', Object.assign({ id: editingId }, vals));
+        const res = await api('updateDeal', Object.assign({ id: editingId }, vals));
+        saved = res && res.deal ? res.deal : null;
         toast('Deal updated.');
       } else {
-        await api('createDeal', vals);
+        const res = await api('createDeal', vals);
+        saved = res && res.deal ? res.deal : null;
         toast('Deal added to the board.');
+      }
+      /* Trust the server-returned deal: upsert it into the local board
+         and render immediately. Do NOT loadBoard() here — a Blobs
+         read-after-write can return the pre-save copy and revert the
+         card (and the stale board then fills the next edit form with
+         pre-edit values, losing the second edit). Only if the server
+         returned no deal do we fall back to a re-read. */
+      if (saved) {
+        upsertDeal(saved);
+        renderBoard();
+      } else {
+        await loadBoard();
       }
       resetForm();
       document.getElementById('dealForm').classList.add('hidden');
       document.getElementById('toggleFormBtn').textContent = 'Show form';
-      await loadBoard();
     } catch (e) {
       showError('formError', e && e.message ? e.message : String(e));
     } finally {
@@ -712,18 +785,38 @@ function init() {
       if (!confirm('Delete this deal (' + deal.address + ') and its checklist?')) return;
       try {
         await api('deleteDeal', { id: deal.id });
+        /* Trust the response: drop it locally and render at once. No
+           loadBoard() here — the card must never resurrect. */
+        board = board.filter(function (d) { return d.id !== deal.id; });
+        renderBoard();
         toast('Deal deleted.');
-        await loadBoard();
       } catch (e) {
-        toast('Delete failed: ' + (e && e.message ? e.message : e));
+        /* The delete may still have landed (e.g. index cleanup failed
+           server-side) — re-check the board before crying failure. */
+        await loadBoard();
+        if (!board.some(function (d) { return d.id === deal.id; })) {
+          toast('Deal deleted.');
+        } else {
+          toast('Delete failed: ' + (e && e.message ? e.message : e));
+        }
       }
       return;
     }
     const msDel = t.closest ? t.closest('[data-ms-del]') : null;
     if (msDel) {
       try {
-        await api('deleteMilestone', { id: msDel.getAttribute('data-deal'), milestoneId: msDel.getAttribute('data-ms-del') });
-        await loadBoard();
+        const msId = msDel.getAttribute('data-ms-del');
+        const msDealId = msDel.getAttribute('data-deal');
+        await api('deleteMilestone', { id: msDealId, milestoneId: msId });
+        /* Trust the response: drop the step locally and render. No
+           loadBoard() — a lagging re-read can resurrect the step. */
+        const d = board.find(function (x) { return x.id === msDealId; });
+        if (d) {
+          d.milestones = (d.milestones || []).filter(function (x) { return x.id !== msId; });
+          renderBoard();
+        } else {
+          await loadBoard();
+        }
       } catch (e) {
         toast('Could not remove step: ' + (e && e.message ? e.message : e));
       }
@@ -736,8 +829,17 @@ function init() {
       const label = input ? input.value.trim() : '';
       if (!label) return;
       try {
-        await api('addMilestone', { id: dealId, label: label });
-        await loadBoard();
+        const res = await api('addMilestone', { id: dealId, label: label });
+        /* Trust the server-returned milestone: push it locally and
+           render. No loadBoard() — a lagging re-read can drop it. */
+        const d = board.find(function (x) { return x.id === dealId; });
+        if (d && res && res.milestone) {
+          d.milestones = Array.isArray(d.milestones) ? d.milestones : [];
+          d.milestones.push(res.milestone);
+          renderBoard();
+        } else {
+          await loadBoard();
+        }
       } catch (e) {
         toast('Could not add step: ' + (e && e.message ? e.message : e));
       }
@@ -765,8 +867,11 @@ function init() {
     if (t.matches('[data-status]')) {
       try {
         await api('setDealStatus', { id: t.getAttribute('data-status'), status: t.value });
+        /* Trust the response: update local state and render. No
+           loadBoard() — a lagging re-read can revert the status. */
+        const d = board.find(function (x) { return x.id === t.getAttribute('data-status'); });
+        if (d) { d.status = t.value; renderBoard(); } else { await loadBoard(); }
         toast('Status updated.');
-        await loadBoard();
       } catch (e) {
         toast('Could not update status: ' + (e && e.message ? e.message : e));
         loadBoard();
@@ -776,8 +881,11 @@ function init() {
     if (t.matches('[data-emd]')) {
       try {
         await api('setEmdStatus', { id: t.getAttribute('data-emd'), emdStatus: t.value });
+        /* Trust the response: update local state and render. No
+           loadBoard() — a lagging re-read can revert the EMD status. */
+        const d = board.find(function (x) { return x.id === t.getAttribute('data-emd'); });
+        if (d) { d.emdStatus = t.value; renderBoard(); } else { await loadBoard(); }
         toast('EMD status updated.');
-        await loadBoard();
       } catch (e) {
         toast('Could not update EMD status: ' + (e && e.message ? e.message : e));
         loadBoard();

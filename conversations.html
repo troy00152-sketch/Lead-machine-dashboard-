@@ -174,6 +174,9 @@
   .notif-item .n-time{color:var(--muted2);font-size:11px}
   .notif-item .n-go{color:var(--muted2);font-size:18px;line-height:1;padding:4px 0 0 2px}
   .notif-item .n-x{background:none;border:1px solid var(--line);border-radius:6px;color:var(--text);cursor:pointer;padding:2px 8px}
+  .notif-head{display:flex;justify-content:space-between;align-items:center;padding:4px 8px 8px;font-weight:700}
+  .notif-resolved-head{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding:10px 8px 4px}
+  .notif-item.resolved{opacity:.55}
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />
@@ -415,8 +418,6 @@ var MARKET_LABELS = { indianapolis: 'Indianapolis', carolina: 'Carolina', kansas
 
 var CALL_API = '/.netlify/functions/cc-call-api';
 var VOICE_TOKEN_API = '/.netlify/functions/cc-voice-token?client=conversations';
-var GROK_API = '/.netlify/functions/grok-assist';
-var GEMINI_API = '/.netlify/functions/gemini-assist';
 var OPENROUTER_API = '/.netlify/functions/openrouter-assist';
 
 var state = {
@@ -425,11 +426,10 @@ var state = {
   selectedKey: null,
   selectedThread: null,
   selectedDnd: null,
-  grok: { busy: false, status: null, text: '' },
-  gemini: { busy: false, status: null, text: '' },
   openrouter: { busy: false, status: null, text: '', offerPrice: '', offerTerms: '' },
   stats: null,
   flags: [],
+  resolvedFlags: [],
 };
 
 var rtcClient = null;
@@ -510,17 +510,34 @@ function handleLoadError(e) {
 /* ---------- header market cards ---------- */
 function statCard(label, s) {
   s = s || { sent: 0, queued: 0, failed: 0, replies: 0 };
+  // Attempts = every send tried today (sent + failed + queued). The
+  // server sends it as s.attempts; compute it here when it is missing
+  // so an older payload still shows the total.
+  var attempts = (s.attempts != null) ? s.attempts : ((s.sent || 0) + (s.failed || 0) + (s.queued || 0));
   return '<div class="statcard"><div class="mkt">' + esc(label) + '</div><div class="nums">' +
     '<div><div class="n green">' + s.sent + '</div><div class="k">Sent today</div></div>' +
     '<div><div class="n">' + s.queued + '</div><div class="k">Awaiting delivery confirmation</div></div>' +
     '<div><div class="n blue">' + s.replies + '</div><div class="k">Replies</div></div>' +
     '<div><div class="n red">' + s.failed + '</div><div class="k">Failed</div></div>' +
+    '<div><div class="n">' + attempts + '</div><div class="k">Attempts</div></div>' +
     '</div></div>';
 }
 function renderStats() {
   var el = document.getElementById('statCards');
-  var per = (state.stats && state.stats.perMarket) || {};
-  var html = statCard('All markets — today', state.stats && state.stats.totals);
+  var html;
+  // Not loaded yet: placeholders, not zeros — init renders before the
+  // first stats scan lands and the page used to flash 0s for ~10s.
+  if (!state.stats) {
+    var ph = { sent: '\u2026', queued: '\u2026', failed: '\u2026', replies: '\u2026', attempts: '\u2026' };
+    html = statCard('All markets \u2014 today', ph);
+    ['indianapolis', 'carolina', 'kansascity', 'cleveland', 'florida'].forEach(function (m) {
+      html += statCard(MARKET_LABELS[m], ph);
+    });
+    el.innerHTML = html;
+    return;
+  }
+  var per = state.stats.perMarket || {};
+  html = statCard('All markets \u2014 today', state.stats.totals);
   ['indianapolis', 'carolina', 'kansascity', 'cleveland', 'florida'].forEach(function (m) {
     html += statCard(MARKET_LABELS[m], per[m]);
   });
@@ -711,8 +728,6 @@ function renderContactPanel() {
     fact('First message', first ? fmtTime(first.at) : '') +
     fact('Last activity', last ? fmtTime(last.at) : '') +
     dndSection() +
-    grokSection() +
-    geminiSection() +
     openrouterSection();
   if (aeId) {
     var nf = document.getElementById(aeId);
@@ -786,30 +801,6 @@ async function setDnd(channels) {
   else if (state.selectedDnd && !state.selectedDnd.anyOn) toast('DND removed — all channels open.');
   else toast('DND updated.');
 }
-/* Grok assist — summarize this thread or draft a follow-up for Troy's
-   review. Draft only: the function never sends anything; results land in
-   a read-only panel. With no XAI key or no xAI credit the panel shows
-   one calm dormant line instead of an error. */
-function grokSection() {
-  var g = state.grok;
-  var busy = g.busy ? ' disabled' : '';
-  var panel = '';
-  if (g.status === 'ok' && g.text) {
-    panel = '<div class="grok-result">' + esc(g.text) + '</div>';
-  } else if (g.status === 'dormant') {
-    panel = '<div class="grok-note">AI assist isn\u2019t set up yet — it turns on when the assistant service is configured.</div>';
-  } else if (g.status === 'error' && g.text) {
-    panel = '<div class="grok-note">' + esc(g.text) + '</div>';
-  } else if (g.busy) {
-    panel = '<div class="grok-note">AI assist is thinking\u2026</div>';
-  }
-  return '<div class="grok-box"><h3>\u{1F916} AI assist</h3>' +
-    '<div class="grok-actions">' +
-    '<button type="button" class="btn small" data-grok-action="summarize"' + busy + '>Summarize thread</button>' +
-    '<button type="button" class="btn small" data-grok-action="draft"' + busy + '>Draft follow-up</button>' +
-    '</div>' + panel +
-    '<div class="grok-note">Drafts only — nothing sends from here. You review it, you send it.</div></div>';
-}
 function threadText() {
   var t = state.selectedThread;
   if (!t) return '';
@@ -825,100 +816,14 @@ function threadText() {
     return (m.dir === 'out' ? 'Us' : 'Seller') + ': ' + (m.body || '');
   }).join('\n');
 }
-async function runGrok(action) {
-  // In-flight guard (Nov 28, 2026): the buttons disable on
-  // re-render, but a fast second tap before the re-render lands
-  // fires a second fetch — overlapping calls resolve out of order
-  // and the panel shows whichever lands last. One call at a time.
-  if (state.grok && state.grok.busy) return;
-  var text = threadText();
-  if (!text) { toast('No messages in this thread yet.'); return; }
-  state.grok = { busy: true, status: null, text: '' };
-  renderContactPanel();
-  try {
-    var r = await fetch(GROK_API, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: action, text: text }),
-    });
-    var data = {};
-    try { data = await r.json(); } catch (e) { data = {}; }
-    if (data.status === 'ok') {
-      state.grok = { busy: false, status: 'ok', text: data.result || '' };
-    } else if (data.status === 'not_configured' || data.status === 'no_credit') {
-      state.grok = { busy: false, status: 'dormant', text: '' };
-    } else {
-      state.grok = { busy: false, status: 'error', text: data.error || 'AI assist request failed — try again in a moment.' };
-    }
-  } catch (e) {
-    state.grok = { busy: false, status: 'error', text: 'AI assist request failed — try again in a moment.' };
-  }
-  renderContactPanel();
-}
-/* Gemini assist — same shape as Grok assist: summarize this thread or
-   draft a follow-up for Troy's review. Draft only: the function never
-   sends anything; results land in a read-only panel. With no Gemini key
-   (or the free tier's limit hit) the panel shows one calm dormant line
-   instead of an error. */
-function geminiSection() {
-  var g = state.gemini;
-  var busy = g.busy ? ' disabled' : '';
-  var panel = '';
-  if (g.status === 'ok' && g.text) {
-    panel = '<div class="gemini-result">' + esc(g.text) + '</div>';
-  } else if (g.status === 'dormant') {
-    panel = '<div class="gemini-note">AI assist isn\u2019t configured yet — add the API key in the dashboard settings and this wakes up on its own.</div>';
-  } else if (g.status === 'error' && g.text) {
-    panel = '<div class="gemini-note">' + esc(g.text) + '</div>';
-  } else if (g.busy) {
-    panel = '<div class="gemini-note">AI assist is thinking\u2026</div>';
-  }
-  return '<div class="gemini-box"><h3>\u2728 AI assist</h3>' +
-    '<div class="gemini-actions">' +
-    '<button type="button" class="btn small" data-gemini-action="summarize"' + busy + '>Summarize thread</button>' +
-    '<button type="button" class="btn small" data-gemini-action="draft_reply"' + busy + '>Draft follow-up</button>' +
-    '</div>' + panel +
-    '<div class="gemini-note">Drafts only — nothing sends from here. You review it, you send it.</div></div>';
-}
-async function runGemini(action) {
-  // In-flight guard — same race as runGrok/runOpenRouter (Nov 28,
-  // 2026): a second tap before the re-render disables the buttons
-  // fires a second fetch and the panel shows whichever lands last.
-  if (state.gemini && state.gemini.busy) return;
-  var text = threadText();
-  if (!text) { toast('No messages in this thread yet.'); return; }
-  state.gemini = { busy: true, status: null, text: '' };
-  renderContactPanel();
-  try {
-    var r = await fetch(GEMINI_API, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: action, text: text }),
-    });
-    var data = {};
-    try { data = await r.json(); } catch (e) { data = {}; }
-    if (data.status === 'ok') {
-      state.gemini = { busy: false, status: 'ok', text: data.result || '' };
-    } else if (data.status === 'not_configured' || data.status === 'quota') {
-      state.gemini = { busy: false, status: 'dormant', text: '' };
-    } else {
-      state.gemini = { busy: false, status: 'error', text: data.error || 'AI assist request failed — try again in a moment.' };
-    }
-  } catch (e) {
-    state.gemini = { busy: false, status: 'error', text: 'AI assist request failed — try again in a moment.' };
-  }
-  renderContactPanel();
-}
-/* Deep read — third engine, same shape as the other assists: summarize
-   this thread, draft a follow-up, check the deal (flags only, never
-   prices) or draft an LOI, all for Troy's review. The model for each
-   job comes from cc-model-router.js — best reader first, best free
-   model while the OpenRouter balance is $0. Draft only: the function
-   never sends anything and never prices; results land in a read-only
-   panel. With no key or no credit the panel shows one calm dormant
-   line instead of an error. */
+/* AI assist — the single assist box (Nov 28, 2026 consolidation: the
+   duplicate Grok + Gemini boxes are gone). Summarize this thread, draft
+   a follow-up, check the deal (flags only, never prices) or draft an LOI,
+   all for Troy's review. The model for each job comes from
+   cc-model-router.js — best reader first, best free model while the
+   OpenRouter balance is $0. Draft only: the function never sends anything
+   and never prices; results land in a read-only panel. With no key or no
+   credit the panel shows one calm dormant line instead of an error. */
 function openrouterSection() {
   var g = state.openrouter;
   var busy = g.busy ? ' disabled' : '';
@@ -926,13 +831,13 @@ function openrouterSection() {
   if (g.status === 'ok' && g.text) {
     panel = '<div class="openrouter-result">' + esc(g.text) + '</div>';
   } else if (g.status === 'dormant') {
-    panel = '<div class="openrouter-note">Deep read isn\u2019t set up yet — it turns on when the assistant service is configured.</div>';
+    panel = '<div class="openrouter-note">AI assist isn\u2019t set up yet — it turns on when the assistant service is configured.</div>';
   } else if (g.status === 'error' && g.text) {
     panel = '<div class="openrouter-note">' + esc(g.text) + '</div>';
   } else if (g.busy) {
-    panel = '<div class="openrouter-note">Deep read is thinking\u2026</div>';
+    panel = '<div class="openrouter-note">AI assist is thinking\u2026</div>';
   }
-  return '<div class="openrouter-box"><h3>\u{1F50E} Deep read</h3>' +
+  return '<div class="openrouter-box"><h3>🤖 AI assist</h3>' +
     '<div class="openrouter-actions">' +
     '<button type="button" class="btn small" data-openrouter-action="summarize"' + busy + '>Summarize thread</button>' +
     '<button type="button" class="btn small" data-openrouter-action="draft"' + busy + '>Draft follow-up</button>' +
@@ -951,7 +856,7 @@ function openrouterSection() {
     '<div class="openrouter-note">Drafts only — nothing sends from here. You review it, you send it.</div></div>';
 }
 async function runOpenRouter(action) {
-  // In-flight guard — same race as runGrok/runGemini (Nov 28,
+  // In-flight guard — same race as the old duplicate assists (Nov 28,
   // 2026): five rapid Draft LOI taps fired five overlapping calls
   // and the panel showed a different answer per click.
   if (state.openrouter && state.openrouter.busy) return;
@@ -1027,8 +932,6 @@ async function selectThread(key, opts) {
   var data = await api('?action=thread&phone=' + encodeURIComponent(phone));
   state.selectedThread = data.thread;
   state.selectedDnd = data.dnd || null;
-  state.grok = { busy: false, status: null, text: '' };
-  state.gemini = { busy: false, status: null, text: '' };
   state.openrouter = { busy: false, status: null, text: '', offerPrice: '', offerTerms: '' };
   renderThreadHead();
   renderMessages({ atTop: !!(opts && opts.atTop), toBottom: !!(opts && opts.toBottom) });
@@ -2461,22 +2364,38 @@ async function sendNewThread() {
 function renderNotifPanel() {
   var panel = document.getElementById('notifPanel');
   var flags = state.flags || [];
-  if (!flags.length) {
-    panel.innerHTML = '<div class="empty">No open alerts.</div>';
-    return;
-  }
-  panel.innerHTML = flags.map(function (f) {
+  var resolved = state.resolvedFlags || [];
+  // Header with an explicit close button (Nov 28, 2026 — defect 5d):
+  // the bell toggle was the only close path; the panel now also closes
+  // on outside-click, Escape, and this close button.
+  var head = '<div class="notif-head"><span>Alerts</span><button type="button" class="n-x" data-notif-close="1" title="Close alerts">\u2715</button></div>';
+  function notifRow(f, muted) {
     var who = f.name || (f.phone ? fmtPhone(f.phone) : '') || 'Alert';
     var prev = f.preview || f.message || f.reason || '';
     var when = f.at || f.createdAt || f.updatedAt || 0;
     // Tap anywhere on the row opens its conversation (Nov 27, 2026 —
     // Troy: rows were dead on tap; GoHighLevel opens the thread on
-    // tap). data-notif-key/phone carry the thread; the ✕ still dismisses.
-    return '<div class="notif-item" role="button" tabindex="0" data-notif-key="' + esc(f.key || '') + '" data-notif-phone="' + esc(f.phone || '') + '" data-notif-type="' + esc(f.type || '') + '" data-notif-preview="' + esc(prev) + '" title="Tap to open conversation"><div class="n-body"><div class="n-name">' + esc(who) + '</div>' +
+    // tap). data-notif-key/phone carry the thread; the close button
+    // still dismisses.
+    return '<div class="notif-item' + (muted ? ' resolved' : '') + '" role="button" tabindex="0" data-notif-key="' + esc(f.key || '') + '" data-notif-phone="' + esc(f.phone || '') + '" data-notif-type="' + esc(f.type || '') + '" data-notif-preview="' + esc(prev) + '" title="Tap to open conversation"><div class="n-body"><div class="n-name">' + esc(who) + '</div>' +
       (prev ? '<div class="n-prev">' + esc(prev) + '</div>' : '') +
       (when ? '<div class="n-time">' + esc(fmtTime(when)) + '</div>' : '') +
-      '</div><span class="n-go" aria-hidden="true">›</span><button type="button" class="n-x" data-dismiss="' + esc(f.id) + '" title="Dismiss">✕</button></div>';
-  }).join('');
+      '</div><span class="n-go" aria-hidden="true">\u203a</span><button type="button" class="n-x" data-dismiss="' + esc(f.id) + '" title="Dismiss">\u2715</button></div>';
+  }
+  // The main list is open flags only, so its row count equals the bell
+  // badge (openCount). Resolved flags render below, muted.
+  var html = head;
+  if (!flags.length && !resolved.length) {
+    html += '<div class="empty">No open alerts.</div>';
+  } else {
+    if (!flags.length) html += '<div class="empty">No open alerts.</div>';
+    html += flags.map(function (f) { return notifRow(f, false); }).join('');
+    if (resolved.length) {
+      html += '<div class="notif-resolved-head">Resolved</div>' +
+        resolved.map(function (f) { return notifRow(f, true); }).join('');
+    }
+  }
+  panel.innerHTML = html;
 }
 /* Tapping a notification opens its conversation. A flag always carries
    the thread key and/or the phone, and the thread API returns an empty
@@ -2517,6 +2436,17 @@ async function loadNotifications() {
   try {
     var data = await api('?action=notifications');
     state.flags = Array.isArray(data.flags) ? data.flags : [];
+    // Resolved groups ride alongside the open ones (Nov 28, 2026):
+    // the server sends resolvedFlags; without it, split the flags
+    // client-side — a group with an explicit count of 0 is resolved,
+    // anything else (count > 0, or no count field in the old shape)
+    // stays open, so the badge still equals the main-list rows.
+    if (Array.isArray(data.resolvedFlags)) {
+      state.resolvedFlags = data.resolvedFlags;
+    } else {
+      state.resolvedFlags = state.flags.filter(function (f) { return f.count === 0; });
+      state.flags = state.flags.filter(function (f) { return f.count !== 0; });
+    }
     var n = typeof data.openCount === 'number' ? data.openCount : state.flags.length;
     var c = document.getElementById('notifCount');
     c.textContent = n ? String(n) : '';
@@ -2536,8 +2466,14 @@ async function refreshAll() {
     // sends kept going — the "5 sent when 60 had gone out" bug. A
     // failed stats load now keeps the last header and the threads
     // still refresh.
-    try { await loadStats(); } catch (e) { /* keep last stats */ }
+    // Stats and threads load in parallel (Nov 28, 2026): the stats
+    // scan takes ~10s and used to block the thread list — the list now
+    // renders as soon as the threads arrive, and the stats land when
+    // they land. The stats try/catch stays: a failed scan keeps the
+    // last header and never blocks the threads.
+    var statsP = (async function () { try { await loadStats(); } catch (e) { /* keep last stats */ } })();
     await loadThreads();
+    await statsP;
     if (state.selectedKey) {
       var entry = state.threads.find(function (t) { return t.key === state.selectedKey; });
       if (entry) {
@@ -2553,6 +2489,26 @@ async function refreshAll() {
   } catch (e) {
     handleLoadError(e);
   }
+}
+
+/* Notifications panel close paths (Nov 28, 2026 — defect 5d): the
+   bell toggle was the ONLY close path. The panel now also closes on an
+   outside click, on Escape, and on its own close button. */
+function closeNotifPanel() {
+  var p = document.getElementById('notifPanel');
+  if (p) p.classList.add('hidden');
+}
+function wireNotifPanelClose() {
+  document.addEventListener('click', function (ev) {
+    var panel = document.getElementById('notifPanel');
+    if (!panel || panel.classList.contains('hidden')) return;
+    var t = ev.target;
+    if (t && t.closest && (t.closest('#notifPanel') || t.closest('#notifBtn'))) return;
+    panel.classList.add('hidden');
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') closeNotifPanel();
+  });
 }
 
 function init() {
@@ -2653,7 +2609,10 @@ function init() {
   document.getElementById('notifBtn').addEventListener('click', function () {
     document.getElementById('notifPanel').classList.toggle('hidden');
   });
+  wireNotifPanelClose();
   document.getElementById('notifPanel').addEventListener('click', function (ev) {
+    var closeBtn = ev.target.closest ? ev.target.closest('[data-notif-close]') : null;
+    if (closeBtn) { closeNotifPanel(); return; }
     var btn = ev.target.closest ? ev.target.closest('[data-dismiss]') : null;
     if (btn) {
       var id = btn.getAttribute('data-dismiss');
@@ -2700,16 +2659,6 @@ function init() {
       toast('DND update failed: ' + (e && e.message ? e.message : e));
       renderContactPanel();
     });
-  });
-  contactPanel.addEventListener('click', function (ev) {
-    var gbtn = ev.target.closest ? ev.target.closest('[data-grok-action]') : null;
-    if (!gbtn) return;
-    runGrok(gbtn.getAttribute('data-grok-action'));
-  });
-  contactPanel.addEventListener('click', function (ev) {
-    var mbtn = ev.target.closest ? ev.target.closest('[data-gemini-action]') : null;
-    if (!mbtn) return;
-    runGemini(mbtn.getAttribute('data-gemini-action'));
   });
   contactPanel.addEventListener('click', function (ev) {
     var obtn = ev.target.closest ? ev.target.closest('[data-openrouter-action]') : null;

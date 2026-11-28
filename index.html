@@ -614,7 +614,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <div style="display:flex;align-items:center;gap:12px;position:relative">
         <h2 style="margin-bottom:0;flex:1">Where would you like to invest?</h2>
         <button class="crm-btn" data-crm-btn title="Open CRM">← Back to CRM</button>
-        <button class="btn" id="ccNotifBtn" type="button" title="Notifications — open Conversations">🔔 <span id="ccNotifCount"></span></button>
+        <button class="btn" id="ccNotifBtn" type="button" title="Notifications — open Conversations">🔔 <span id="ccNotifCount" style="display:none"></span></button>
         <span id="ccPushHealth" style="font-size:12px;color:var(--muted)">Push: checking…</span>
         <button class="theme-toggle" id="themeToggleTop" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       </div>
@@ -6915,12 +6915,17 @@ async function loadCcPushHealth(){
   } catch (e) { el.textContent = 'Push not configured'; }
 }
 document.addEventListener('DOMContentLoaded', function(){
+  // Bell first (Nov 28, 2026): it used to be called after the render
+  // calls below, so any throw earlier in this handler starved it and
+  // the empty #ccNotifCount span rendered as a bare orange dot.
+  // loadCcBell/loadCcPushHealth are async + fail-soft, so calling them
+  // first costs nothing and nothing else can starve them.
+  loadCcBell(); loadCcPushHealth();
   applyTheme(); // theme before anything renders
   loadState();
   updateProviderStatus();
   document.querySelectorAll('.defview-btn').forEach(b=>b.classList.toggle('active', b.dataset.mode===getDefaultImgView()));
   buildSignalFilter(); renderSignalChips(); renderLeads(); renderRecentLeads(); renderRecentSearches(); renderTraceHistory(); updateStats();
-  loadCcBell(); loadCcPushHealth();
   var nb = document.getElementById('ccNotifBtn');
   if (nb) nb.addEventListener('click', function(){ window.location.href = '/conversations.html'; });
 });
@@ -7482,6 +7487,7 @@ function pipelineStripRenderData(zone, d, stale){
   const num = function(v){ return (v === null || v === undefined) ? '—' : v; };
   let h = '<div class="sec-title">📡 Today\'s Pipeline ' + liveBadge + '</div><div class="cards" style="margin-bottom:8px">';
   h += '<div class="card"><div class="num">' + num(d.repliesToday) + '</div><div class="lbl">💬 Seller replies today</div></div>';
+  h += '<div class="card"><div class="num">' + num(d.messagesToday) + '</div><div class="lbl">💬 Messages today</div></div>';
   let bookedDetail = '';
   if(d.bookedToday && d.bookedToday.length){
     bookedDetail = '<div style="font-size:12px;color:var(--muted);margin-top:8px">' + d.bookedToday.map(function(b){
@@ -7507,6 +7513,7 @@ function pipelineStripRenderData(zone, d, stale){
   if(stale) h += '<div style="font-size:11px;color:var(--muted);margin:-2px 0 8px">⚠ Live refresh failed — showing the last known numbers as of ' + esc(pipelineStripTime(d.generatedAt) || '') + ' ET.</div>';
   zone.innerHTML = h;
 }
+var pipelineStripGen = 0;
 async function renderPipelineStrip(){
   const zone = ccEl('pipelineStripZone'); if(!zone) return;
   // No browser key: the proxy function holds PIPELINE_STRIP_KEY server-side.
@@ -7535,6 +7542,28 @@ async function renderPipelineStrip(){
   if(result.kind === 'ok'){
     pipelineStripSaveCache(result.d);
     pipelineStripRenderData(zone, result.d, false);
+    // Authoritative SMS figures live in the Conversations stats, not
+    // the HL-side feed (Nov 28, 2026): the feed's repliesToday reads 0
+    // while Conversations sees the real replies, because it never sees
+    // the Command Center's own Telnyx sends. Merge the stats in when
+    // they land — non-blocking (the ~10s stats scan must not hold up
+    // the strip) and fail-soft (a failed scan keeps the CRM numbers).
+    // Generation-guarded: a Retry while a scan is in flight must not
+    // let the stale scan repaint over the fresh strip.
+    var gen = ++pipelineStripGen;
+    fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials: 'include' })
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(s){
+        if(gen !== pipelineStripGen) return;
+        if(!s || !s.totals) return;
+        if(typeof s.totals.replies === 'number') result.d.repliesToday = s.totals.replies;
+        result.d.messagesToday = (typeof s.totals.attempts === 'number')
+          ? s.totals.attempts
+          : ((s.totals.sent || 0) + (s.totals.failed || 0) + (s.totals.queued || 0));
+        pipelineStripSaveCache(result.d);
+        pipelineStripRenderData(zone, result.d, false);
+      })
+      .catch(function(){ /* keep the CRM numbers */ });
     return;
   }
   // Every attempt failed: never blank a strip that has known-good numbers.
