@@ -168,6 +168,22 @@
   </div>
 </div>
 
+<!-- Delete-confirm modal (in-page). Native confirm() is auto-cancelled in
+     some browsers and automation — the delete then silently never fires:
+     no dialog, no request, no toast, card stays (Nov 28 live verification
+     I1, 7 clicks). An in-page modal can never be auto-cancelled. -->
+<div class="modal-overlay" id="deleteModal">
+  <div class="modal">
+    <h3>Delete this deal?</h3>
+    <div class="prev"><div id="del-preview"></div></div>
+    <div class="note" style="margin-top:10px">This deletes the deal and its closing checklist. This can't be undone.</div>
+    <div class="actions">
+      <button class="btn" id="del-cancel" type="button">Cancel</button>
+      <button class="btn danger" id="del-confirm" type="button">Delete deal</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast"></div>
 
 <script>
@@ -567,7 +583,10 @@ function renderBoard() {
 async function loadBoard() {
   try {
     const data = await api('getBoard');
-    board = Array.isArray(data.deals) ? data.deals : [];
+    /* Filter tombstoned ids: Blobs list/index reads lag writes by
+       ~1–2 min, so a re-read right after a delete can still return
+       the deleted deal — it must never resurrect on the board. */
+    board = applyTombstones(Array.isArray(data.deals) ? data.deals : []);
     document.getElementById('authError').classList.add('hidden');
     hideError('loadError');
     renderBoard();
@@ -652,6 +671,103 @@ function closeTitleModal() {
   document.getElementById('titleModal').classList.remove('open');
   modalDealId = null;
   modalComposed = null;
+}
+
+/* ---- delete-confirm modal + delete tombstones ---- */
+// Deleted ids stay filtered out of loadBoard() results for 10 minutes
+// (in-memory + localStorage, so a reload can't resurrect them either).
+// Blobs list/index reads lag writes by ~1–2 min; without this, a
+// reload right after a delete can show the deal again from a stale
+// snapshot — which is exactly what the Nov 28 verification saw.
+var DELETE_TOMBSTONE_KEY = 'cc-tracker-deleted';
+var DELETE_TOMBSTONE_TTL_MS = 10 * 60 * 1000;
+var deletedTombstones = {}; // id -> timestamp (in-memory mirror)
+var pendingDeleteId = null;
+function tombstoneStore() {
+  try { return (typeof localStorage !== 'undefined' && localStorage) ? localStorage : null; }
+  catch (e) { return null; }
+}
+function readTombstones() {
+  var out = {};
+  var store = tombstoneStore();
+  if (store) {
+    try { out = JSON.parse(store.getItem(DELETE_TOMBSTONE_KEY) || '{}') || {}; } catch (e) { out = {}; }
+  }
+  for (var k in deletedTombstones) out[k] = deletedTombstones[k];
+  var now = Date.now();
+  var pruned = {};
+  for (var id in out) {
+    if (out[id] && (now - out[id]) < DELETE_TOMBSTONE_TTL_MS) pruned[id] = out[id];
+  }
+  return pruned;
+}
+function addTombstone(id) {
+  deletedTombstones[id] = Date.now();
+  var store = tombstoneStore();
+  if (store) {
+    try { store.setItem(DELETE_TOMBSTONE_KEY, JSON.stringify(readTombstones())); } catch (e) {}
+  }
+}
+function applyTombstones(deals) {
+  var tombs = readTombstones();
+  return deals.filter(function (d) { return !tombs[d.id]; });
+}
+function openDeleteModal(deal) {
+  pendingDeleteId = deal.id;
+  document.getElementById('del-preview').textContent = deal.address + (deal.seller ? ' — ' + deal.seller : '');
+  document.getElementById('del-confirm').disabled = false;
+  document.getElementById('deleteModal').classList.add('open');
+}
+function closeDeleteModal() {
+  document.getElementById('deleteModal').classList.remove('open');
+  pendingDeleteId = null;
+}
+function applyDeleteLocal(id) {
+  board = board.filter(function (d) { return d.id !== id; });
+  addTombstone(id);
+  renderBoard();
+}
+async function confirmDelete() {
+  var id = pendingDeleteId;
+  if (!id) return;
+  var deal = board.find(function (d) { return d.id === id; });
+  closeDeleteModal();
+  if (!deal) { toast('Deal deleted.'); return; } // already gone locally
+  var btn = document.getElementById('del-confirm');
+  btn.disabled = true;
+  try {
+    var err = null;
+    try {
+      await api('deleteDeal', { id: id });
+    } catch (e) {
+      err = e;
+      /* Retry once: the server is idempotent — if the first call
+         actually landed, the retry returns alreadyDeleted:true
+         instead of a 500. (A lagging verification read can fool the
+         server's own post-delete check into a false 500.) */
+      try {
+        await api('deleteDeal', { id: id });
+        err = null;
+      } catch (e2) { err = e2; }
+    }
+    if (!err) {
+      // Success (or already-deleted): the blob is confirmed gone.
+      applyDeleteLocal(id);
+      toast('Deal deleted.');
+      return;
+    }
+    /* The delete may still have landed — re-check the board before
+       crying failure. loadBoard() already filters tombstoned ids. */
+    await loadBoard();
+    if (!board.some(function (d) { return d.id === id; })) {
+      applyDeleteLocal(id);
+      toast('Deal deleted.');
+    } else {
+      toast('Delete failed: ' + (err && err.message ? err.message : err));
+    }
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 async function sendTitleOrder() {
@@ -782,24 +898,12 @@ function init() {
     if (delBtn) {
       const deal = board.find(function (d) { return d.id === delBtn.getAttribute('data-del'); });
       if (!deal) return;
-      if (!confirm('Delete this deal (' + deal.address + ') and its checklist?')) return;
-      try {
-        await api('deleteDeal', { id: deal.id });
-        /* Trust the response: drop it locally and render at once. No
-           loadBoard() here — the card must never resurrect. */
-        board = board.filter(function (d) { return d.id !== deal.id; });
-        renderBoard();
-        toast('Deal deleted.');
-      } catch (e) {
-        /* The delete may still have landed (e.g. index cleanup failed
-           server-side) — re-check the board before crying failure. */
-        await loadBoard();
-        if (!board.some(function (d) { return d.id === deal.id; })) {
-          toast('Deal deleted.');
-        } else {
-          toast('Delete failed: ' + (e && e.message ? e.message : e));
-        }
-      }
+      /* In-page confirm, NOT native confirm(): native confirm() is
+         auto-cancelled in some browsers and automation — the delete
+         then silently never fires (no dialog, no request, no toast),
+         which is exactly what the Nov 28 live verification saw (I1).
+         The in-page modal can never be auto-cancelled. */
+      openDeleteModal(deal);
       return;
     }
     const msDel = t.closest ? t.closest('[data-ms-del]') : null;
@@ -898,6 +1002,14 @@ function init() {
   document.getElementById('pv-send').addEventListener('click', sendTitleOrder);
   document.getElementById('titleModal').addEventListener('click', function (ev) {
     if (ev.target === this) closeTitleModal();
+  });
+  document.getElementById('del-cancel').addEventListener('click', closeDeleteModal);
+  document.getElementById('del-confirm').addEventListener('click', confirmDelete);
+  document.getElementById('deleteModal').addEventListener('click', function (ev) {
+    if (ev.target === document.getElementById('deleteModal')) closeDeleteModal();
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && pendingDeleteId) closeDeleteModal();
   });
 
   loadBoard();
