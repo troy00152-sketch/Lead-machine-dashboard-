@@ -310,6 +310,16 @@ body{background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,-ap
    opens this panel in place, listing each open watchdog flag — the
    same open/resolved split as the Conversations panel, so the badge
    always equals the rows in the main list. */
+/* L5 ROOT CAUSE (Nov 28, 2026 — PR #123 verification): this panel was
+   broken two ways at once, and conversations.html has neither defect:
+   (1) index.html had NO `.hidden` CSS rule at all, so the bell toggle
+   / ✕ / Escape / outside-click all "closed" the panel by adding a
+   class that hid nothing — the panel was always rendered; (2) the
+   panel sits inside .topbar, which had `overflow:hidden`, so every
+   row below the header was clipped off at the topbar's bottom edge —
+   header-only with the rows in the DOM but invisible. Both are fixed
+   here: the rule below, and .topbar overflow:visible. */
+.hidden{display:none}
 #ccNotifPanel{position:absolute;top:52px;right:16px;z-index:50;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px;min-width:280px;max-width:360px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 .ccn-head{display:flex;justify-content:space-between;align-items:center;padding:4px 8px 8px;font-weight:700;color:var(--text)}
 .ccn-item{display:flex;gap:8px;align-items:flex-start;padding:8px;border-bottom:1px solid var(--line);cursor:pointer}
@@ -326,7 +336,7 @@ body{background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,-ap
 .ccn-empty{padding:12px 8px;color:var(--muted);font-size:13px}
 .main{flex:1;margin-left:230px;min-width:0;display:flex;flex-direction:column}
 /* Top search bar */
-.topbar{background:linear-gradient(135deg,#0a1628 0%,#12233d 60%,#0d1a2e 100%);border-bottom:1px solid var(--line);padding:22px 24px;position:relative;overflow:hidden}
+.topbar{background:linear-gradient(135deg,#0a1628 0%,#12233d 60%,#0d1a2e 100%);border-bottom:1px solid var(--line);padding:22px 24px;position:relative;overflow:visible} /* L5 (Nov 28, 2026): was overflow:hidden, which clipped the #ccNotifPanel rows below the header — the panel must escape the topbar. The ::before gradient is inset:0 so nothing bleeds. */
 .topbar::before{content:'';position:absolute;top:0;left:0;right:0;bottom:0;background:radial-gradient(ellipse at 20% 0%,rgba(255,107,26,.08),transparent 60%);pointer-events:none}
 .topbar h2{font-size:20px;font-weight:700;margin-bottom:14px;position:relative}
 .search-row{display:flex;gap:10px;position:relative;max-width:700px}

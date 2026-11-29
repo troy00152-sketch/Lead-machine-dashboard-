@@ -31,6 +31,7 @@
   .msg.user{align-self:flex-end; background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#001220; font-weight:500; box-shadow:var(--glow)}
   .msg.bread{align-self:flex-start; background:var(--panel); border:1px solid var(--border); backdrop-filter:blur(8px)}
   .msg.bread.thinking{opacity:.6; font-style:italic}
+  .msg .model-tag{font-size:11px; color:var(--ink-dim); margin-top:6px}
   .msg .confirm-box{margin-top:10px; padding:10px; border:1px solid rgba(255,180,0,.4); border-radius:10px; background:rgba(255,180,0,.06)}
   .msg .confirm-box p{font-size:13px; margin-bottom:8px; color:#ffd27f}
   .msg .confirm-box button{
@@ -101,6 +102,21 @@
     return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   }
 
+  // Model tag (L15, Nov 28, 2026): every AI reply shows the model that
+  // actually answered it ("· <model>", small, muted) — the model comes
+  // from the server response, never hardcoded. Local-only messages
+  // (the greeting, errors) carry no model and get no tag.
+  function addBreadReply(text, model){
+    const d = addMsg('bread', esc(text).replace(/\n/g, '<br>'));
+    if (model) {
+      const tag = document.createElement('div');
+      tag.className = 'model-tag';
+      tag.textContent = '· ' + model;
+      d.appendChild(tag);
+    }
+    return d;
+  }
+
   // Greeting
   addMsg('bread', 'Hey Troy — I\'m in your CRM now. Ask me about any contact, conversation, or workflow. I can look things up, tag leads, create deals, and draft texts. What do you need?');
 
@@ -113,7 +129,7 @@
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status) + (data.detail ? ': ' + data.detail : ''));
-    return data.reply;
+    return data; // { reply, model } — model is what the router returned
   }
 
   // Check if the reply contains an SMS confirmation request
@@ -141,7 +157,8 @@
     const thinking = addMsg('bread', '…', 'thinking');
 
     try {
-      const reply = await callBread();
+      const data = await callBread();
+      const reply = data.reply;
       thinking.remove();
       history.push({ role: 'assistant', content: reply });
 
@@ -155,6 +172,12 @@
           '<p style="color:var(--ink)">To: ' + esc(sms.contactId) + '<br>"' + esc(sms.message) + '"</p>' +
           '<button id="cf-send">Send SMS</button><button id="cf-cancel" class="cancel">Cancel</button>';
         const wrap = addMsg('bread', esc(sms.raw));
+        if (data.model) {
+          const tag = document.createElement('div');
+          tag.className = 'model-tag';
+          tag.textContent = '· ' + data.model;
+          wrap.appendChild(tag);
+        }
         wrap.appendChild(box);
         document.getElementById('cf-send').onclick = confirmSms;
         document.getElementById('cf-cancel').onclick = function(){
@@ -162,7 +185,7 @@
           box.innerHTML = '<p style="color:var(--ink-dim)">Cancelled — nothing sent.</p>';
         };
       } else {
-        addMsg('bread', esc(reply).replace(/\n/g, '<br>'));
+        addBreadReply(reply, data.model);
       }
     } catch (err) {
       thinking.remove();
@@ -181,10 +204,11 @@
     // Ask the backend to send with confirmed=true via a follow-up message
     history.push({ role: 'user', content: '[SYSTEM: Troy tapped Send. Resend the SMS now with confirmed=true.]' });
     try {
-      const reply = await callBread();
+      const data = await callBread();
+      const reply = data.reply;
       thinking.remove();
       history.push({ role: 'assistant', content: reply });
-      addMsg('bread', esc(reply).replace(/\n/g, '<br>'));
+      addBreadReply(reply, data.model);
     } catch (err) {
       thinking.remove();
       addMsg('bread', '<span class="err">Send failed: ' + esc(err.message) + '</span>');

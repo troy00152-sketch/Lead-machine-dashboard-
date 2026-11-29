@@ -162,6 +162,7 @@
   .openrouter-actions{display:flex;gap:8px;flex-wrap:wrap}
   .openrouter-result{margin-top:10px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:14px;white-space:pre-wrap;word-break:break-word}
   .openrouter-note{font-size:13px;color:var(--muted);margin-top:8px}
+  .openrouter-model{font-size:12px;color:var(--muted);margin-top:6px}
   /* notifications dropdown */
   .topbar{position:relative}
   #notifPanel{position:absolute;top:52px;right:16px;z-index:50;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px;min-width:280px;max-width:360px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
@@ -427,7 +428,7 @@ var state = {
   selectedThread: null,
   selectedContact: null,
   selectedDnd: null,
-  openrouter: { busy: false, status: null, text: '', offerPrice: '', offerTerms: '' },
+  openrouter: { busy: false, status: null, text: '', model: '', provider: '', offerPrice: '', offerTerms: '' },
   stats: null,
   statsError: false,
   flags: [],
@@ -652,11 +653,33 @@ async function loadThreads() {
 }
 
 /* ---------- center: open thread ---------- */
+/* Carrier error code on a failed bubble (L14(5), Nov 28, 2026):
+   the API normalizes "30003: <detail>" into failureCode + prose and
+   recovers the code for older prose-only records — but a bubble must
+   read right from a raw record too, so the parse lives here as well.
+   A prose-only reason shows prose with no bracket: the code is never
+   invented, and a delivered bubble is untouched. */
+function failureCodeFromReason(reason) {
+  var s = String(reason == null ? '' : reason);
+  var m = /^(\d{5})\s*:\s*/.exec(s);
+  if (m) return { code: m[1], prose: s.slice(m[0].length).trim() };
+  var stripped = s.replace(/^Telnyx send failed:\s*/i, '');
+  if (stripped !== s) {
+    m = /^(\d{5})\s*:\s*/.exec(stripped);
+    if (m) return { code: m[1], prose: stripped.slice(m[0].length).trim() };
+  }
+  return { code: '', prose: s };
+}
 function statusTick(m) {
   if (m.dir === 'in') return '';
   if (m.status === 'delivered') return '<span>✓✓ Delivered</span>';
   if (m.status === 'sent') return '<span>✓ Sent</span>';
-  if (m.status === 'failed') return '<span class="st-failed">✗ Failed' + (m.failureReason ? ' — ' + esc(m.failureReason) : '') + '</span>';
+  if (m.status === 'failed') {
+    var parsed = failureCodeFromReason(m.failureReason || '');
+    var code = (m.failureCode && /^\d{5}$/.test(String(m.failureCode).trim())) ? String(m.failureCode).trim() : parsed.code;
+    var prose = parsed.code ? parsed.prose : (m.failureReason || '');
+    return '<span class="st-failed">✗ Failed' + (code ? ' [' + esc(code) + ']' : '') + (prose ? ' — ' + esc(prose) : '') + '</span>';
+  }
   return '<span>Queued</span>';
 }
 /* Thread opens at the TOP, like GoHighLevel (Nov 28, 2026 — Troy: the
@@ -922,6 +945,12 @@ function openrouterSection() {
   var panel = '';
   if (g.status === 'ok' && g.text) {
     panel = '<div class="openrouter-result">' + esc(g.text) + '</div>';
+    // L14(5) Deep Read: label the answering model on screen. The
+    // server returns it (openrouter-assist `model`, from
+    // cc-model-router) and the page used to drop it — no AI surface
+    // showed which model answered. Verbatim, never invented; the
+    // local rules path answers with no model call at all.
+    if (g.model) panel += '<div class="openrouter-model">· ' + esc(g.model) + (g.provider === 'local' ? ' (local)' : '') + '</div>';
   } else if (g.status === 'dormant') {
     panel = '<div class="openrouter-note">AI assist isn\u2019t set up yet — it turns on when the assistant service is configured.</div>';
   } else if (g.status === 'error' && g.text) {
@@ -947,6 +976,54 @@ function openrouterSection() {
     '</div>' + panel +
     '<div class="openrouter-note">Drafts only — nothing sends from here. You review it, you send it.</div></div>';
 }
+/* Deal facts for Check deal / Draft LOI (L14(5) Deep Read minor,
+   Nov 28, 2026): Check deal claimed "Missing: property address"
+   although the contact panel showed 1406 Rondo Dr. The old payload
+   sent only {sellerName, phone} and the server could only find an
+   address in the thread TEXT — the panel's address lives on the
+   thread / enrollment contact, not in the text. The deal block now
+   comes from resolvedThreadContact() — the same record the panel
+   renders — so check/loi see the address the panel shows. Offer
+   price + terms still come from the Deep Read fields above. */
+function buildAssistDeal() {
+  var t = state.selectedThread || {};
+  var rc = resolvedThreadContact();
+  var deal = { sellerName: rc.name || '', phone: rc.phone || t.phone || '' };
+  if (rc.address1) deal.address = rc.address1;
+  if (rc.city) deal.city = rc.city;
+  if (rc.state) deal.state = rc.state;
+  var op = (state.openrouter && state.openrouter.offerPrice) || '';
+  var ot = (state.openrouter && state.openrouter.offerTerms) || '';
+  if (op) deal.offerAmount = op;
+  if (ot) deal.terms = ot;
+  return deal;
+}
+/* Draft sanitize (L14(5) Deep Read minor, Nov 28, 2026): a Draft
+   follow-up echoes the thread it was drafted from, so when the
+   original first text carried a banned phrase ("as-is with no
+   fix-up needed") the draft repeated it. The server prompt already
+   says "no spam-trigger phrasing", but the model still echoes the
+   thread — so the draft path rephrases the same trigger list the
+   send site scans (cc-workflows-store.js SPAM_TRIGGER_PATTERNS)
+   before the draft ever reaches the panel. Draft-only: summaries
+   and LOI letters are not rewritten, and nothing here sends. */
+var DRAFT_BANNED_REPHRASE = [
+  { re: /as-is with no fix-?up needed/gi, rep: 'in its current condition' },
+  { re: /sell as-is/gi, rep: 'sell in its current condition' },
+  { re: /\bas-is\b/gi, rep: 'in its current condition' },
+  { re: /no fix-?up needed/gi, rep: 'no repairs needed' },
+  { re: /no fix-?up/gi, rep: 'no repairs' },
+  { re: /talk numbers/gi, rep: 'have a quick chat' },
+  { re: /moving on from/gi, rep: 'selling' },
+  { re: /we buy houses for cash/gi, rep: 'we buy homes directly' },
+];
+function sanitizeDraftText(text) {
+  var out = String(text == null ? '' : text);
+  for (var i = 0; i < DRAFT_BANNED_REPHRASE.length; i++) {
+    out = out.replace(DRAFT_BANNED_REPHRASE[i].re, DRAFT_BANNED_REPHRASE[i].rep);
+  }
+  return out;
+}
 async function runOpenRouter(action) {
   // In-flight guard — same race as the old duplicate assists (Nov 28,
   // 2026): five rapid Draft LOI taps fired five overlapping calls
@@ -954,7 +1031,10 @@ async function runOpenRouter(action) {
   if (state.openrouter && state.openrouter.busy) return;
   var text = threadText();
   if (!text) { toast('No messages in this thread yet.'); return; }
-  state.openrouter = { busy: true, status: null, text: '', offerPrice: (state.openrouter && state.openrouter.offerPrice) || '', offerTerms: (state.openrouter && state.openrouter.offerTerms) || '' };
+  // The answering model rides in state like offerPrice/offerTerms:
+  // the 30s refresh re-renders this panel from state, so a model
+  // kept only in the DOM would vanish on the next tick.
+  state.openrouter = { busy: true, status: null, text: '', model: (state.openrouter && state.openrouter.model) || '', provider: (state.openrouter && state.openrouter.provider) || '', offerPrice: (state.openrouter && state.openrouter.offerPrice) || '', offerTerms: (state.openrouter && state.openrouter.offerTerms) || '' };
   renderContactPanel();
   try {
     // Check deal / Draft LOI ride on the thread plus the contact's
@@ -964,12 +1044,7 @@ async function runOpenRouter(action) {
     // can only ever list them as missing.
     var payload = { action: action, text: text };
     if (action === 'check' || action === 'loi') {
-      var t = state.selectedThread;
-      payload.deal = { sellerName: (t && t.name) || '', phone: (t && t.phone) || '' };
-      var op = (state.openrouter && state.openrouter.offerPrice) || '';
-      var ot = (state.openrouter && state.openrouter.offerTerms) || '';
-      if (op) payload.deal.offerAmount = op;
-      if (ot) payload.deal.terms = ot;
+      payload.deal = buildAssistDeal();
     }
     var r = await fetch(OPENROUTER_API, {
       method: 'POST',
@@ -980,14 +1055,16 @@ async function runOpenRouter(action) {
     var data = {};
     try { data = await r.json(); } catch (e) { data = {}; }
     if (data.status === 'ok') {
-      state.openrouter = { busy: false, status: 'ok', text: data.result || '', offerPrice: (state.openrouter && state.openrouter.offerPrice) || '', offerTerms: (state.openrouter && state.openrouter.offerTerms) || '' };
+      var resultText = data.result || '';
+      if (action === 'draft') resultText = sanitizeDraftText(resultText);
+      state.openrouter = { busy: false, status: 'ok', text: resultText, model: data.model || '', provider: data.provider || '', offerPrice: (state.openrouter && state.openrouter.offerPrice) || '', offerTerms: (state.openrouter && state.openrouter.offerTerms) || '' };
     } else if (data.status === 'not_configured' || data.status === 'no_credit') {
-      state.openrouter = { busy: false, status: 'dormant', text: '', offerPrice: (state.openrouter && state.openrouter.offerPrice) || '', offerTerms: (state.openrouter && state.openrouter.offerTerms) || '' };
+      state.openrouter = { busy: false, status: 'dormant', text: '', model: (state.openrouter && state.openrouter.model) || '', provider: (state.openrouter && state.openrouter.provider) || '', offerPrice: (state.openrouter && state.openrouter.offerPrice) || '', offerTerms: (state.openrouter && state.openrouter.offerTerms) || '' };
     } else {
-      state.openrouter = { busy: false, status: 'error', text: data.error || 'Deep read request failed — try again in a moment.', offerPrice: (state.openrouter && state.openrouter.offerPrice) || '', offerTerms: (state.openrouter && state.openrouter.offerTerms) || '' };
+      state.openrouter = { busy: false, status: 'error', text: data.error || 'Deep read request failed — try again in a moment.', model: (state.openrouter && state.openrouter.model) || '', provider: (state.openrouter && state.openrouter.provider) || '', offerPrice: (state.openrouter && state.openrouter.offerPrice) || '', offerTerms: (state.openrouter && state.openrouter.offerTerms) || '' };
     }
   } catch (e) {
-    state.openrouter = { busy: false, status: 'error', text: 'Deep read request failed — try again in a moment.', offerPrice: (state.openrouter && state.openrouter.offerPrice) || '', offerTerms: (state.openrouter && state.openrouter.offerTerms) || '' };
+    state.openrouter = { busy: false, status: 'error', text: 'Deep read request failed — try again in a moment.', model: (state.openrouter && state.openrouter.model) || '', provider: (state.openrouter && state.openrouter.provider) || '', offerPrice: (state.openrouter && state.openrouter.offerPrice) || '', offerTerms: (state.openrouter && state.openrouter.offerTerms) || '' };
   }
   renderContactPanel();
 }
@@ -1030,7 +1107,7 @@ async function selectThread(key, opts) {
   state.selectedThread = data.thread;
   state.selectedContact = data.contact || null;
   state.selectedDnd = data.dnd || null;
-  state.openrouter = { busy: false, status: null, text: '', offerPrice: '', offerTerms: '' };
+  state.openrouter = { busy: false, status: null, text: '', model: '', provider: '', offerPrice: '', offerTerms: '' };
   renderThreadHead();
   renderMessages({ atTop: !!(opts && opts.atTop), toBottom: !!(opts && opts.toBottom) });
   renderContactPanel();

@@ -57,7 +57,7 @@
   <p class="muted" id="pipeStatus"></p>
   <div id="board"></div>
   <p class="muted">Search filters the board by deal name, address, or phone. Move a deal with the "Move to…" menu on its card — it writes the new stage to HighLevel, the same as dragging the card in the CRM, and the board re-renders in place. Deals come from the dedicated cc-data getOpportunities feed, which returns every pipeline and stage from HighLevel (including empty stages), every fetched opportunity with its stage name resolved server-side, value, contact phone + contact id, pipeline, and dates. Closed deals render as rows in their Closed / Sold / Won stage columns like any other deal — no longer count + volume only.</p>
-  <p class="muted">Honest limit: HighLevel holds far more opportunities than one function call can fetch (12,917 total on Nov 28 — the live total is labelled above), so the board shows the newest fetched slice (20-page / 2,000-opp per-call cap), labelled above with the exact live total and the per-pipeline counts. The total is the GLOBAL count from the lightweight counts read — the same number the KPI snapshot shows — with any opportunities in no listed pipeline named, never hidden. Empty stages render as empty columns, not missing ones. Contact phones are enriched for up to 200 fetched deals per load (deal pipelines first); if the phone lookup hits its 8s budget the board still renders and says how many phones it has.</p>
+  <p class="muted">Honest limit: HighLevel holds far more opportunities than one function call can fetch (12,917 total on Nov 28 — the live total is labelled above), so the board shows the newest fetched slice (20-page / 2,000-opp per-call cap), labelled above with the exact live total and the per-pipeline counts. The total is the GLOBAL count from the lightweight counts read — the same number the KPI snapshot shows — with any opportunities in no listed pipeline named, never hidden. Empty stages render as empty columns, not missing ones. Contact phones are enriched for up to 200 fetched deals per load (deal pipelines first); the phones line above always states how many lookups were attempted and whether the 8s budget cut the lookup short — if the budget hits, the board still renders and says how many phones it has.</p>
 </div>
 
 <script>
@@ -209,8 +209,15 @@ function buildPipelineColumns(pipelines, opps) {
    KPI snapshot shows — never a per-pipeline figure and never the
    fetched count passed off as the total. When the fetch is capped
    the line says so with the cap; opportunities in no listed
-   pipeline are named (d.unassigned), never hidden; a phone lookup
-   that hit its 8s budget says how many phones it has so far.
+   pipeline are named (d.unassigned for the global total,
+   d.unmatchedFetched for the fetched slice — those rows render in
+   the Unmatched bucket), never hidden; duplicate rows removed by
+   the server dedupe are named (d.duplicatesRemoved); a partial
+   feed (d.partial) says so instead of passing off a short count.
+   The phones line ALWAYS states its basis: how many lookups were
+   even attempted (200-deal cap), how many landed, and whether the
+   8s budget cut the lookup short — a bare "82 of 1,100" with no
+   budget note hid that only 200 were attempted at all.
    Returns the full meta line. Pure. */
 function pipeMetaText(d) {
   d = d || {};
@@ -221,11 +228,21 @@ function pipeMetaText(d) {
     var p = d.perPipeline[id];
     return p.name + ' ' + p.fetched + '/' + p.total + (p.capped ? ' (capped)' : '');
   }).join(' · ');
+  var phonesNote = '';
+  if (d.phonesTotal) {
+    var attempted = (typeof d.phonesAttempted === 'number') ? d.phonesAttempted : null;
+    phonesNote = ' · phones on ' + (d.phonesEnriched || 0) + ' of ' + d.phonesTotal + ' fetched deals with contacts' +
+      ' (lookup attempted ' + (attempted == null ? 'up to 200' : attempted) + ' of ' + d.phonesTotal +
+      ', 200-deal cap, 8s budget' +
+      (d.phonesPartial ? ' — phone lookup hit its 8s budget, reload for more phones' : ' — finished inside the 8s budget') + ')';
+  }
   var line = 'Showing ' + opps.length + ' deals of ' + total + ' total opportunities' +
     (d.capped ? ' — fetch capped at the newest ' + opps.length + ' (20-page / 2,000-opp per-call cap)' : '') +
-    (Number(d.unassigned) > 0 ? ' · ' + Number(d.unassigned) + ' in no listed pipeline' : '') +
-    (d.phonesTotal ? ' · phones on ' + (d.phonesEnriched || 0) + ' of ' + d.phonesTotal + ' fetched deals with contacts' : '') +
-    (d.phonesPartial ? ' (phone lookup hit its 8s budget — reload for more phones)' : '') +
+    (Number(d.unassigned) > 0 ? ' · ' + Number(d.unassigned) + ' in no listed pipeline (global total)' : '') +
+    (Number(d.unmatchedFetched) > 0 ? ' · ' + Number(d.unmatchedFetched) + ' fetched deals in no listed pipeline — shown under Unmatched' : '') +
+    (Number(d.duplicatesRemoved) > 0 ? ' · ' + Number(d.duplicatesRemoved) + ' duplicate rows removed (page boundaries shifted mid-fetch)' : '') +
+    (d.partial ? ' · partial feed — some opportunity pages failed to load, fetched count is short' : '') +
+    phonesNote +
     '. Closed (fetched): ' + closed.count + ' deals · ' + pipeMoney(closed.volume) + ' gross volume.';
   if (perPipe) line += ' Per pipeline (fetched/total): ' + perPipe + '.';
   line += (d.fetchedAt ? ' As of ' + new Date(d.fetchedAt).toLocaleString() + '.' : '') +
@@ -313,6 +330,23 @@ function renderBoard() {
   var d = PIPE_DATA;
   if (!d) { board.innerHTML = ''; return; }
   var cols = buildPipelineColumns(d.pipelines || [], pipeFilteredOpps());
+  /* L9 guard (Nov 28, 2026): the column counts must sum to the
+     fetched count — every fetched opp lands in a visible column
+     (buildPipelineColumns routes unknown-pipeline rows to the
+     Unmatched bucket). If they ever disagree, say so on the page
+     instead of silently showing a short board. */
+  var colSum = 0;
+  cols.forEach(function (pipe) {
+    pipe.stages.forEach(function (c) { colSum += c.deals.length; });
+  });
+  var fetchedN = (d.opportunities || []).length;
+  var status = document.getElementById('pipeStatus');
+  if (!PIPE_FILTER && colSum !== fetchedN) {
+    if (status) status.textContent = 'Board shows ' + colSum + ' of ' + fetchedN +
+      ' fetched deals — ' + (fetchedN - colSum) + ' in no visible column. Reload to re-fetch.';
+  } else if (status && !PIPE_FILTER) {
+    status.textContent = '';
+  }
   var html = cols.map(function (pipe) {
     var pipeTotal = (d.perPipeline && d.perPipeline[pipe.pipelineId])
       ? d.perPipeline[pipe.pipelineId]

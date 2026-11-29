@@ -679,6 +679,7 @@
     DEAL_FIELD_IDS: DEAL_FIELD_IDS, isDealDraftKey: isDealDraftKey,
     isNonDealDraftKey: isNonDealDraftKey, normalizeAddress: normalizeAddress,
     isSameAddress: isSameAddress, shouldClearDraftForDeal: shouldClearDraftForDeal,
+    shouldApplyServerDraft: shouldApplyServerDraft,
     cleanDraftForNewDeal: cleanDraftForNewDeal, blankDealFields: blankDealFields,
     ADDRESS_FIELD_IDS: ADDRESS_FIELD_IDS, blankAddressFields: blankAddressFields,
     resolveLookupArv: resolveLookupArv, lookupSourceLabel: lookupSourceLabel,
@@ -811,7 +812,18 @@
     // writes city/state/ZIP every time it speaks. The old setIfBlank left
     // the previous address's city/state/ZIP on the form (live test Nov 6
     // 9:24 PM: Greenville/NC/06710 survived a Waterbury lookup).
-    setWhenPresent('city', deal.city); setWhenPresent('state', deal.state); setWhenPresent('zip', deal.zip);
+    // Address facts (city/state/ZIP) are written with set-or-blank: on a
+    // NEW address a missing value blanks the field instead of leaving the
+    // previous address's facts on the form (L15, Nov 28: a Greenville
+    // lookup left Waterbury ZIP 06710 on the prep card). On a SAME-address
+    // re-lookup the previous values are Troy's for THIS address, so absent
+    // values are left alone — never clobber his hand-typed facts.
+    var setFact = function (id, v) {
+      var el = $(id); if (!el) return;
+      if (v != null && String(v) !== '') el.value = String(v);
+      else if (o.addressChanged) el.value = '';
+    };
+    setFact('city', deal.city); setFact('state', deal.state); setFact('zip', deal.zip);
     setWhenPresent('ownerName', deal.ownerName);
     setWhenPresent('bedsBaths', deal.bedsBaths);
     setWhenPresent('sqft', deal.sqft);
@@ -1171,12 +1183,29 @@
   }
   // Restore from the server when its draft is newer than the local one.
   // Runs AFTER the local restore + auto-fill, so it can never clobber a
-  // deal the URL just filled: a server draft is applied only when no
-  // auto-fill resolved, or when it is the SAME address as the form
-  // (same call, newer notes/fields). A server draft for another address
-  // is an older/other call — ignored; the next local save overwrites it
-  // (one draft per account, last writer wins). When the local copy is
-  // newer (edited while offline), it is pushed up instead.
+  // deal the URL just filled — or any deal already on the form: a server
+  // draft is applied only when it is the SAME address as the form (same
+  // call, newer notes/fields), or when either side has no address to
+  // compare (see shouldApplyServerDraft). A server draft for another
+  // address is an older/other call — ignored; the next local save
+  // overwrites it (one draft per account, last writer wins). When the
+  // local copy is newer (edited while offline), it is pushed up instead.
+  // (autoFillSource is kept for the call signature; the guard no longer
+  // depends on it — a filled form is protected whether it came from a
+  // URL, a local restore, or typing.)
+  // Pure: may a newer server draft be applied over the form? Never when
+  // the form already holds a DIFFERENT address — the server draft is
+  // another call's draft, and applying it would clobber the filled deal
+  // (L15, Nov 28: a Waterbury server draft re-applied ZIP 06710 over a
+  // Greenville form after the user had typed the new address, because the
+  // old guard only ran when an auto-fill had resolved). A blank on either
+  // side means "cannot tell" — apply (the form is empty, or the draft
+  // carries no address facts to clobber with).
+  function shouldApplyServerDraft(serverAddress, formAddress) {
+    var sa = String(serverAddress || '').trim(), fa = String(formAddress || '').trim();
+    if (!sa || !fa) return true;
+    return isSameAddress(sa, fa);
+  }
   function loadDraftFromServer(autoFillSource) {
     if (typeof fetch === 'undefined' || draftServerLoadDone) return;
     draftServerLoadDone = true;
@@ -1193,9 +1222,13 @@
       var localAt = (localData && typeof localData.updatedAt === 'number') ? localData.updatedAt : 0;
       var serverAt = typeof server.updatedAt === 'number' ? server.updatedAt : (body.updatedAt || 0);
       var formAddress = $('address') ? $('address').value.trim() : '';
-      if (autoFillSource && server.address && formAddress && !isSameAddress(server.address, formAddress)) return; // other call — do not clobber
+      if (!shouldApplyServerDraft(server.address, formAddress)) return; // other call — do not clobber
       if (serverAt > localAt) {
         applyDraftData(server);
+        // Seed the lookup's "current address" from the applied draft: the
+        // next typed address must register as a change, or the draft's
+        // stale facts survive the first lookup (L15, Nov 28).
+        if (server.address) lookupState.lastAddress = String(server.address).trim();
         try { localStorage.setItem('liveCallDraft.v1', JSON.stringify(server)); } catch (e) {}
         draftLastServerJson = draftStableJson(server);
         if (server.address) buildPrep();

@@ -133,7 +133,12 @@
     }
     box.innerHTML = hist.map(function (m) {
       if (m.role === 'user') return '<div class="ai-row user"><div class="ai-bubble user">' + esc(m.content) + '</div></div>';
-      return '<div class="ai-row ai"><div class="ai-avatar">' + assistantFace(28) + '</div><div class="ai-bubble ai">' + fmt(m.content) + '</div></div>';
+      // L15 (Nov 28, 2026): every AI reply shows the model that actually
+      // answered it ("· <model>", small, muted) — the model rides on the
+      // stored message from the dashboard-ai response, never hardcoded.
+      // Older stored replies predate the field and simply show no tag.
+      var tag = m.model ? '<div class="ai-model" style="font-size:11px;color:var(--muted2,#7a9cc6);margin-top:4px">· ' + esc(m.model) + '</div>' : '';
+      return '<div class="ai-row ai"><div class="ai-avatar">' + assistantFace(28) + '</div><div class="ai-bubble ai">' + fmt(m.content) + tag + '</div></div>';
     }).join('') + (busy ? '<div class="ai-row ai"><div class="ai-avatar">' + assistantFace(28) + '</div><div class="ai-bubble ai ai-typing"><span></span><span></span><span></span></div></div>' : '');
     box.scrollTop = box.scrollHeight;
   }
@@ -158,7 +163,7 @@
         var msg = (data && (data.setup || data.error)) || ('Request failed (' + resp.status + ')');
         hist.push({ role: 'assistant', content: '⚠️ ' + msg });
       } else {
-        hist.push({ role: 'assistant', content: data.reply });
+        hist.push({ role: 'assistant', content: data.reply, model: data.model || null });
       }
     } catch (e) {
       hist.push({ role: 'assistant', content: '⚠️ Could not reach the AI service. Check your connection and try again.' });

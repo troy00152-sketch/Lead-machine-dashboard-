@@ -465,7 +465,7 @@ a{color:var(--accent)}
 
     <!-- RECENT REPLIES -->
     <div class="panel">
-      <h2>💬 Recent Seller Replies</h2>
+      <h2>💬 Recent Seller Replies <span style="font-weight:400;color:var(--muted);font-size:12px" id="replyCountLabel"></span></h2>
       <div id="replyList"><div class="loading">Loading…</div></div>
     </div>
   </div>
@@ -863,8 +863,13 @@ async function loadOverview(){
     renderHitList(window._ccLeadCards || []);
     // Appointments
     renderAppointments(d.todayAppointments || []);
-    // Recent replies
-    renderReplies(d.recentReplies || []);
+    // Recent replies — the LIST comes from the overview (thread
+    // previews), but the COUNT is the stats census (same as
+    // Conversations): renderReplies gets the stats replies total so
+    // an empty preview list on a day with replies never reads "No
+    // seller replies" again (Nov 28, 2026 — L12: 24 replies today,
+    // list empty because every one had been answered).
+    renderReplies(d.recentReplies || [], statsReplies, statsReplies == null ? d.sellerReplies : null);
     // Map pins
     updateMapPins(d.newLeads || []);
   } catch (e) {
@@ -916,6 +921,18 @@ function computeKpis(feed){
   const cr=ccCloseRate(closed,fetched,totalOpps);
   const closeRate=cr.value;
   const closedVolume=hasFeed?Number(f.closedVolume)||0:null;
+  // Snapshot accounting (Nov 28, 2026 — L12): the stage bars must
+  // sum to the fetched basis (minus lost, labelled). The old code
+  // counted newLeads AFTER the Hot Leads contact-dedupe and had no
+  // bucket for open opps whose stage matched none of the three
+  // buckets, so the bars summed ~900 against a 1,000 fetched basis
+  // and 100 opps sat in no bucket. The feed now sends the pre-dedupe
+  // newLeadsCount plus oppsUnclassified + oppsLost, and the identity
+  // is: isNew + underContract + closed + unclassified + lost ===
+  // fetched. Older feeds without the new fields fall back to 0 and
+  // the bars simply show the three buckets (labelled by the cap).
+  const unclassified=Number(f.oppsUnclassified)||0;
+  const lost=Number(f.oppsLost)||0;
   // Leads by distress-signal tag, from the loaded leads only.
   const sigCounts={};
   (f.newLeads||[]).forEach(function(l){
@@ -933,7 +950,7 @@ function computeKpis(feed){
     closeRate:{value:closeRate,capped:cr.capped,fetched:fetched,total:totalOpps,label:cr.label,needs:(!hasFeed?'Opportunity feed did not load.':(totalOpps===0?'Opportunity feed returned no deals.':null))},
     closedVolume:{value:closedVolume,needs:!hasFeed?'Opportunity feed did not load.':null},
     closedCount:{value:hasFeed?closed:null,needs:!hasFeed?'Opportunity feed did not load.':null},
-    dealsByStage:{isNew:leads,underContract:under,closed:closed,total:totalOpps,fetched:fetched,capped:capped},
+    dealsByStage:{isNew:leads,underContract:under,closed:closed,unclassified:unclassified,lost:lost,total:totalOpps,fetched:fetched,capped:capped},
     perSource:perSource,
     perRep:{value:null,needs:'Needs per-rep attribution — no owner/rep field exists on opportunities or contacts in the CRM, and the dashboard has no roles/permissions.'},
     knownCosts:'Known fixed costs (billing facts, not a live feed): Property data service $129/mo. SMS ≈ $0.021/msg. Cost per lead/deal still needs actual spend over a period.'
@@ -959,12 +976,14 @@ function renderKpis(feed,kIn){
   const cap=document.getElementById('stageCapLabel');
   if(bars){
     const s=k.dealsByStage;
-    const max=Math.max(1,s.isNew,s.underContract,s.closed);
+    const max=Math.max(1,s.isNew,s.underContract,s.closed,s.unclassified||0);
     function row(label,n){
       const w=Math.round(n/max*100);
       return '<div class="stage-bar"><span>'+esc(label)+'</span><span class="track"><span class="fill" style="display:block;width:'+w+'%"></span></span><span class="cnt">'+n+'</span></div>';
     }
-    bars.innerHTML=row('New Leads',s.isNew)+row('Under Contract',s.underContract)+row('Closed',s.closed);
+    bars.innerHTML=row('New Leads',s.isNew)+row('Under Contract',s.underContract)+row('Closed',s.closed)
+      +((s.unclassified||0)>0?row('Other / unclassified',s.unclassified):'')
+      +((s.lost||0)>0?'<div class="na" style="font-size:11px">Excluded: '+s.lost+' lost / abandoned (not counted in any bucket).</div>':'');
   }
   if(cap)cap.textContent=k.dealsByStage.capped?('· first '+k.dealsByStage.fetched+' of '+k.dealsByStage.total+' opps'):(k.dealsByStage.total?'· '+k.dealsByStage.total+' opps':'');
   // Per-source table
@@ -979,7 +998,7 @@ function renderKpis(feed,kIn){
     }
   }
   const foot=document.getElementById('kpiFootnotes');
-  if(foot)foot.textContent=k.knownCosts+(k.dealsByStage.capped?(' Close rate and stage counts cover the first '+k.dealsByStage.fetched+' of '+k.dealsByStage.total+' opportunities — the feed fetches the newest 1,000 (100 per call, 10 calls); the total is the global count from the lightweight counts read, the same number the Pipeline board shows.'):'');
+  if(foot)foot.textContent=k.knownCosts+(k.dealsByStage.capped?(' Close rate and stage counts cover the first '+k.dealsByStage.fetched+' of '+k.dealsByStage.total+' opportunities — this snapshot reads the overview\u2019s 1,000-opp slice (100 per call, 10 calls); the Pipeline board shows the newest up to 2,000 from its own feed, so the two samples differ by design and each labels its own basis. The stage bars sum to the fetched basis (minus lost / abandoned, labelled above).'):'');
 }
 
 /* ============ UNDER CONTRACT STRIP (Nov 11) ============
@@ -1602,10 +1621,36 @@ function renderAppointments(appts){
   }).join('');
 }
 
-function renderReplies(replies){
+/* Recent Seller Replies — the list is thread previews from the
+   overview, but the COUNT is the Conversations stats census
+   (totals.replies: every inbound message today). The two must never
+   contradict again (Nov 28, 2026 — L12): the old code rendered "No
+   seller replies in the last 24h." whenever the preview list was
+   empty, even on a day with 24 replies — because the old server rule
+   listed only UNANSWERED threads. Now:
+   - previews present → render them, header shows the census count.
+   - no previews but census count > 0 → "N replies today — all
+     answered" (the previews only cover the first 30 fresh threads).
+   - census count 0 → "No seller replies today."
+   - census unavailable (stats fetch failed) → fall back to the
+     overview's own count when it has one, else say the feed is
+     unavailable — never a bare "No seller replies". */
+function renderReplies(replies, repliesToday, overviewReplies){
   const el=document.getElementById('replyList');
-  if(!replies.length){el.innerHTML='<div class="empty">No seller replies in the last 24h.</div>';return;}
-  el.innerHTML=replies.map(r=>'<div class="alert-item"><strong>'+esc(r.contactName)+'</strong><div style="margin-top:4px">'+esc(r.preview)+'</div><div class="time">'+timeAgo(r.date)+'</div></div>').join('');
+  const label=document.getElementById('replyCountLabel');
+  var count=(typeof repliesToday==='number')?repliesToday:((typeof overviewReplies==='number')?overviewReplies:null);
+  if(label)label.textContent=(count==null?'':'· '+count+' today');
+  if(!el)return;
+  if(replies&&replies.length){
+    el.innerHTML=replies.map(r=>'<div class="alert-item"><strong>'+esc(r.contactName)+'</strong><div style="margin-top:4px">'+esc(r.preview)+'</div><div class="time">'+timeAgo(r.date)+'</div></div>').join('');
+    return;
+  }
+  if(count!=null&&count>0){
+    el.innerHTML='<div class="empty">'+count+' seller repl'+(count===1?'y':'ies')+' today — all answered. Open Conversations for the threads.</div>';
+    return;
+  }
+  if(count===0){el.innerHTML='<div class="empty">No seller replies today.</div>';return;}
+  el.innerHTML='<div class="empty">Seller-reply feed unavailable — could not confirm today\u2019s replies. Open Conversations to check.</div>';
 }
 
 /* ============ SUBJECT PROPERTY ============ */
