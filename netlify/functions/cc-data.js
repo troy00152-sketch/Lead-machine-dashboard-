@@ -126,15 +126,26 @@ async function hlFetch(path, method, body, version, token) {
   }
 }
 
-// Count conversations with an unanswered inbound SMS in the last 24h.
-// Mirrors the working pipeline-activity.js pattern: GET conversations
-// search under 2021-04-15, then per-thread messages (newest first).
-// A thread counts when its newest inbound has no outbound after it.
+// Recent seller replies — SAME definition as the Conversations stats
+// census (cc-conversations-api ?action=stats, totals.replies), never a
+// separate feed. The old rule counted only threads whose NEWEST
+// message was an inbound inside a rolling 24h — an "unanswered"
+// count. Every reply the bot (or Troy) had already answered fell out,
+// so the list read "No seller replies in the last 24h" on a day the
+// Conversations census counted 24 replies (Nov 28, 2026). The rule
+// now: any thread with an inbound message dated TODAY (ET day, the
+// stats window — not a rolling 24h) counts, and `recent` carries the
+// newest inbound per thread even when it was answered afterwards.
 // ctx = { locationId, calendarId, token } from resolveClientData().
 // Every getter below takes ctx — no hardcoded location/calendar.
+// NOTE the remaining limits, labelled not hidden: the conversations
+// search caps at 100 threads and only the first 30 fresh threads get
+// a message read, so `recent` is a preview list (max 8) while the
+// authoritative reply COUNT lives on the stats endpoint — the page
+// header reads that count, never this list's length.
 async function getSellerReplies(ctx) {
   try {
-    const sinceMs = Date.now() - 24 * 3600 * 1000;
+    const todayEt = etDateStr(Date.now());
     const data = await hlFetch(
       `/conversations/search?locationId=${ctx.locationId}&limit=100`,
       'GET', null, HL_VERSION_CONVERSATIONS, ctx && ctx.token
@@ -146,25 +157,31 @@ async function getSellerReplies(ctx) {
     // loop took up to 30 round-trips per overview.
     const fresh = convos.filter((c) => {
       const lastMs = c.lastMessageDate ? new Date(c.lastMessageDate).getTime() : 0;
-      return lastMs && lastMs >= sinceMs;
+      return lastMs && etDateStr(lastMs) === todayEt;
     }).slice(0, 30);
     for (let i = 0; i < fresh.length; i += 8) {
       const chunk = fresh.slice(i, i + 8);
       const results = await Promise.all(chunk.map(async (c) => {
-        const msgs = await hlFetch(`/conversations/${c.id}/messages?limit=5`, 'GET', null, HL_VERSION_CONVERSATIONS, ctx && ctx.token).catch(() => null);
+        const msgs = await hlFetch(`/conversations/${c.id}/messages?limit=10`, 'GET', null, HL_VERSION_CONVERSATIONS, ctx && ctx.token).catch(() => null);
         return { c, msgs };
       }));
       for (const { c, msgs } of results) {
         const list = (msgs && msgs.messages && msgs.messages.messages) || (msgs && msgs.messages) || [];
         if (!Array.isArray(list) || !list.length) continue;
-        // HL returns newest first: the thread counts when its NEWEST
-        // message is an inbound within 24h (an unanswered seller reply).
-        const newest = list[0];
-        if (!newest || newest.direction !== 'inbound') continue;
-        const inboundMs = newest.dateAdded ? new Date(newest.dateAdded).getTime() : (c.lastMessageDate ? new Date(c.lastMessageDate).getTime() : 0);
-        if (!inboundMs || inboundMs < sinceMs) continue;
+        // HL returns newest first: the thread counts when ANY message
+        // in the read window is an inbound dated today — answered
+        // replies count exactly like unanswered ones, matching the
+        // stats census. The preview is the newest such inbound, not
+        // the newest message overall (which is often our own reply).
+        const inboundToday = list.filter((m) => {
+          if (!m || m.direction !== 'inbound') return false;
+          const ms = m.dateAdded ? new Date(m.dateAdded).getTime() : 0;
+          return ms && etDateStr(ms) === todayEt;
+        });
+        if (!inboundToday.length) continue;
         inboundCount++;
         if (recent.length < 8) {
+          const newest = inboundToday[0];
           recent.push({
             contactName: c.fullName || c.contactName || 'Unknown',
             preview: String(newest.body || '').slice(0, 80),
@@ -339,6 +356,12 @@ async function getOpportunities(ctx) {
     ]);
     let opps = (first && (first.opportunities || first.data)) || [];
     const total = Number(first && first.total) || 0;
+    // A null page is a FAILED page (searchOppsPage swallows HL errors
+    // to null) — it silently contributed 0 rows, so a single dead page
+    // shrank `fetched` by exactly 100 with no error anywhere (Nov 28:
+    // the snapshot read "first 900" against a 1,000-opp feed). Count
+    // failed pages and surface them in `error` instead.
+    let pagesFailed = first ? 0 : 1;
     // Remaining pages in parallel, up to the hard cap.
     const pageCount = total > opps.length
       ? Math.min(Math.ceil(total / OPP_PAGE_SIZE), MAX_OPP_PAGES)
@@ -348,7 +371,8 @@ async function getOpportunities(ctx) {
         Array.from({ length: pageCount - 1 }, (_, i) => searchOppsPage(ctx, i + 1))
       );
       for (const pg of rest) {
-        const rows = (pg && (pg.opportunities || pg.data)) || [];
+        if (!pg) { pagesFailed += 1; continue; }
+        const rows = (pg.opportunities || pg.data) || [];
         opps = opps.concat(rows);
       }
     }
@@ -371,10 +395,19 @@ async function getOpportunities(ctx) {
     const underContract = [];
     const newLeads = [];
     const closed = [];
+    // Buckets must account for EVERY fetched opp: lost/abandoned are
+    // excluded by design (counted in `lost`), and an open opp whose
+    // stage matches no bucket (Warm / Follow Up / Offer Sent … — the
+    // old code had only 3 buckets) is counted in `unclassified`
+    // instead of vanishing from the snapshot sum. The overview
+    // handler exposes both counts so the snapshot bars sum to the
+    // fetched basis (minus lost, labelled).
+    let lost = 0;
+    let unclassified = 0;
     const recentMs = Date.now() - 14 * 24 * 3600 * 1000;
     for (const o of opps) {
       const status = String(o.status || '').toLowerCase();
-      if (status === 'lost' || status === 'abandoned') continue;
+      if (status === 'lost' || status === 'abandoned') { lost += 1; continue; }
       const stage = stageMap
         ? String(stageMap.get(String(o.pipelineStageId || o.pipeline_stage_id || '')) || o.pipelineStageName || o.stageName || o.stage || '').toLowerCase()
         : String(o.pipelineStageName || o.stageName || o.stage || '').toLowerCase();
@@ -395,11 +428,22 @@ async function getOpportunities(ctx) {
         // No stage names available: only recent open opps count as leads.
         const createdMs = item.createdAt ? new Date(item.createdAt).getTime() : 0;
         if (createdMs >= recentMs) newLeads.push(item);
+        else unclassified += 1;
+      } else {
+        // Open, stage known, matched no bucket — counted, never dropped.
+        unclassified += 1;
       }
     }
-    return { underContract, newLeads, closed, total: oppsTotal, fetched: opps.length, capped, error: stageError };
+    // A failed page is a feed error, not a smaller pipeline: surface
+    // it alongside any stage-map error so the overview never labels a
+    // partial slice as the whole fetched basis.
+    const pageError = pagesFailed > 0
+      ? pagesFailed + ' opportunity page(s) failed to load — fetched count is partial'
+      : null;
+    const error = [stageError, pageError].filter(Boolean).join('; ') || null;
+    return { underContract, newLeads, closed, total: oppsTotal, fetched: opps.length, capped, error, lost, unclassified, pagesFailed };
   } catch (e) {
-    return { underContract: [], newLeads: [], closed: [], total: 0, fetched: 0, capped: false, error: String(e).slice(0, 100) };
+    return { underContract: [], newLeads: [], closed: [], total: 0, fetched: 0, capped: false, error: String(e).slice(0, 100), lost: 0, unclassified: 0, pagesFailed: 0 };
   }
 }
 
@@ -659,6 +703,10 @@ async function getFullOpportunities(ctx, onlyPipelineId) {
   let rawRows = [];
   let pipelineTotal = 0;
   let globalTotal = 0;
+  // Phase-2 page failures (a dead search page silently shrank the
+  // fetched count — see below). Declared here so the return payload
+  // can report `partial` from either branch.
+  let phase2Failures = 0;
   if (pipelines.length) {
     const wanted = onlyPipelineId
       ? pipelines.filter((p) => String(p.id) === String(onlyPipelineId))
@@ -666,8 +714,8 @@ async function getFullOpportunities(ctx, onlyPipelineId) {
     if (onlyPipelineId && !wanted.length) {
       return {
         pipelines, opportunities: [], total: 0, fetched: 0, capped: false,
-        perPipeline, phonesEnriched: 0, phonesTotal: 0, phonesPartial: false,
-        pipelineTotal: 0, unassigned: 0,
+        perPipeline, phonesEnriched: 0, phonesTotal: 0, phonesAttempted: 0, phonesPartial: false,
+        pipelineTotal: 0, unassigned: 0, unmatchedFetched: 0, duplicatesRemoved: 0, partial: false, pageFailures: 0,
         errors: { pipelines: errors.pipelines, opps: 'unknown pipeline: ' + String(onlyPipelineId).slice(0, 60) },
       };
     }
@@ -726,8 +774,17 @@ async function getFullOpportunities(ctx, onlyPipelineId) {
           .then((pg) => ({ item, pg }))
       )
     );
+    // A null phase-2 page is a FAILED page, not an empty one: the old
+    // code concatenated nothing and said nothing, so a dead page
+    // silently shrank `fetched` by 100 while per-pipeline totals still
+    // claimed the full count. Count failures and surface them.
     for (const { item, pg } of pages) {
-      item.rows = item.rows.concat((pg && (pg.opportunities || pg.data)) || []);
+      if (!pg) { phase2Failures += 1; continue; }
+      item.rows = item.rows.concat((pg.opportunities || pg.data) || []);
+    }
+    if (phase2Failures > 0) {
+      errors.opps = (errors.opps ? errors.opps + '; ' : '')
+        + phase2Failures + ' opportunity page(s) failed to load — fetched count is partial';
     }
     for (const item of items) {
       perPipeline[item.p.id].fetched = item.rows.length;
@@ -752,7 +809,11 @@ async function getFullOpportunities(ctx, onlyPipelineId) {
   // count). `unassigned` names opps in no listed pipeline.
   const total = Math.max(globalTotal, pipelineTotal);
   const unassigned = Math.max(0, total - pipelineTotal);
-  // Normalize, dedupe, newest first.
+  // Normalize, dedupe, newest first. Page boundaries can shift while
+  // the pull is in flight (a new opp lands mid-fetch), so the same
+  // id can arrive on two pages — dedupe MUST happen before any
+  // fetched count is final.
+  const rawCount = rawRows.length;
   const seen = new Set();
   const opps = [];
   for (const o of rawRows) {
@@ -762,6 +823,35 @@ async function getFullOpportunities(ctx, onlyPipelineId) {
     if (n) opps.push(n);
   }
   opps.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+  // L9 ROOT CAUSE (Nov 28, 2026): perPipeline[].fetched was set from
+  // the RAW per-pipeline rows above — BEFORE this dedupe. The board
+  // columns count the deduped opps, so whenever page boundaries
+  // shifted mid-fetch the Lead column claimed 1,200 fetched while the
+  // columns summed 1,103 (100 duplicate rows removed after the count
+  // was frozen). Recompute every per-pipeline fetched/capped from the
+  // DEDUPED rows, so fetched == sum(perPipeline.fetched) +
+  // unmatchedFetched == opportunities.length, by construction. The
+  // removed rows are labelled (duplicatesRemoved), never silently
+  // dropped from the arithmetic.
+  const duplicatesRemoved = Math.max(0, rawCount - opps.length);
+  if (pipelines.length) {
+    for (const id of Object.keys(perPipeline)) perPipeline[id].fetched = 0;
+    for (const o of opps) {
+      const entry = perPipeline[o.pipelineId];
+      if (entry) entry.fetched += 1;
+    }
+    for (const id of Object.keys(perPipeline)) {
+      perPipeline[id].capped = perPipeline[id].total > perPipeline[id].fetched;
+    }
+  }
+  const unmatchedFetched = pipelines.length
+    ? opps.filter((o) => !perPipeline[o.pipelineId]).length
+    : 0;
+  // Partial feed: any failed page, or a failed pipelines read that
+  // forced the unfiltered fallback, means the fetched slice is
+  // incomplete — clients must fail-soft on it, never render the
+  // partial count as the final number.
+  const partial = phase2Failures > 0 || !!errors.opps || !!errors.pipelines;
   // Phone enrichment, bounded: smallest pipelines first (deal pipelines
   // complete first), then newest — so the 3 Acquisitions deals always
   // carry phones while the Lead firehose is capped.
@@ -802,8 +892,13 @@ async function getFullOpportunities(ctx, onlyPipelineId) {
     perPipeline,
     pipelineTotal,
     unassigned,
+    unmatchedFetched,
+    duplicatesRemoved,
+    partial,
+    pageFailures: phase2Failures,
     phonesEnriched,
     phonesTotal: withContact.length,
+    phonesAttempted: toEnrich.length,
     phonesPartial,
     errors,
   };
@@ -1222,7 +1317,7 @@ exports._test = {
   normalizeCustomFieldDefs, normalizeDndSettings, normalizeContactLookup,
   enrichHotLeads, cheapScoreFor, mapWithConcurrency,
   bookedTodayWindowMs, filterBookedTodayEvents,
-  getStageMap, searchOppsPage, getOpportunities,
+  getStageMap, searchOppsPage, getOpportunities, getSellerReplies,
   normalizePipelineList, stageDetailMap, normalizeFullOpp,
   getPipelineList, pageThrough, searchOppsPageFiltered, getContactPhone,
   getFullOpportunities, getOppCounts,
@@ -1301,6 +1396,13 @@ exports.handler = async (event) => {
       // — identity cannot be proven for them here. The page dedupes
       // again as a backstop (renderHotLeads), so a feed change cannot
       // re-open it.
+      // SNAPSHOT CENSUS (Nov 28, 2026 — L12): the stage census MUST
+      // be counted BEFORE this display dedupe. The old code counted
+      // newLeads AFTER deduping, so the snapshot's New Leads bar
+      // (900) sat 100 short of the fetched basis (1,000) and 100
+      // opps sat in no bucket. newLeadsCount below is the pre-dedupe
+      // count; hotLeadsCount is the deduped display count.
+      const newLeadsCount = (opps.newLeads || []).length;
       {
         const seenLead = new Set();
         opps.newLeads = (opps.newLeads || []).filter((l) => {
@@ -1340,7 +1442,17 @@ exports.handler = async (event) => {
         underContract: opps.underContract.length,
         underContractDeals: opps.underContract.slice(0, 10),
         newLeads: opps.newLeads.slice(0, 9),
-        newLeadsCount: opps.newLeads.length,
+        newLeadsCount,
+        hotLeadsCount: opps.newLeads.length,
+        // Snapshot accounting (Nov 28, 2026 — L12): with the
+        // pre-dedupe newLeadsCount above, the stage bars sum to
+        // fetched − lost; `oppsUnclassified` is the bucket for open
+        // opps whose stage matched no bucket, `oppsLost` the
+        // lost/abandoned rows excluded by design. Identity:
+        // newLeadsCount + underContract + closedCount +
+        // oppsUnclassified + oppsLost === oppsFetched.
+        oppsLost: opps.lost || 0,
+        oppsUnclassified: opps.unclassified || 0,
         closedCount: opps.closed.length,
         closedVolume,
         closeRate,

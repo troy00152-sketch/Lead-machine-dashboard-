@@ -17,6 +17,61 @@
 
 const BUYERS = require('./buyers-data.js');
 
+// ---- Location normalization (L15, Nov 28, 2026) ----
+// Same helpers as dashboard-ai.js — keep in sync. A malformed state
+// ("NC, NC", "Greenville, NC", "North Carolina") collapses to one valid
+// 2-letter code, and a bare state code is never treated as a city, so a
+// "City, ST" string from any caller (Dashboard AI tool, buyer tab, blast)
+// normalizes to the same subject. See dashboard-ai.js for the full
+// root-cause note (parseAddress "Greenville, NC" -> city "NC" + the
+// substring city match that ranked Winchester/Cincinnati OH above NC).
+const US_STATES = new Set(['AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'DC', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ', 'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY']);
+const US_STATE_NAMES = {
+  alabama: 'AL', alaska: 'AK', arizona: 'AZ', arkansas: 'AR', california: 'CA',
+  colorado: 'CO', connecticut: 'CT', delaware: 'DE', 'district of columbia': 'DC',
+  florida: 'FL', georgia: 'GA', hawaii: 'HI', idaho: 'ID', illinois: 'IL',
+  indiana: 'IN', iowa: 'IA', kansas: 'KS', kentucky: 'KY', louisiana: 'LA',
+  maine: 'ME', maryland: 'MD', massachusetts: 'MA', michigan: 'MI', minnesota: 'MN',
+  mississippi: 'MS', missouri: 'MO', montana: 'MT', nebraska: 'NE', nevada: 'NV',
+  'new hampshire': 'NH', 'new jersey': 'NJ', 'new mexico': 'NM', 'new york': 'NY',
+  'north carolina': 'NC', 'north dakota': 'ND', ohio: 'OH', oklahoma: 'OK',
+  oregon: 'OR', pennsylvania: 'PA', 'rhode island': 'RI', 'south carolina': 'SC',
+  'south dakota': 'SD', tennessee: 'TN', texas: 'TX', utah: 'UT', vermont: 'VT',
+  virginia: 'VA', washington: 'WA', 'west virginia': 'WV', wisconsin: 'WI',
+  wyoming: 'WY',
+};
+function normalizeState(raw) {
+  if (raw == null) return '';
+  const s = String(raw).trim();
+  if (!s) return '';
+  const named = US_STATE_NAMES[s.toLowerCase()];
+  if (named) return named;
+  const found = [];
+  s.toUpperCase().split(/[^A-Z]+/).forEach((tok) => {
+    if (tok.length === 2 && US_STATES.has(tok) && found.indexOf(tok) === -1) found.push(tok);
+  });
+  return found.length ? found[0] : '';
+}
+function normalizeCity(raw, state) {
+  let c = String(raw == null ? '' : raw).trim();
+  if (!c) return '';
+  if (c.indexOf(',') !== -1) c = c.split(',')[0].trim();
+  if (/^[A-Za-z]{2}$/.test(c) && US_STATES.has(c.toUpperCase())) return '';
+  if (state && c.toUpperCase() === state) return '';
+  return c;
+}
+function normalizeSubject(subj) {
+  const s = subj || {};
+  let state = normalizeState(s.state || '');
+  let city = s.city || '';
+  if (!state && typeof city === 'string' && city.indexOf(',') !== -1) {
+    state = normalizeState(city.split(',').slice(1).join(','));
+  }
+  city = normalizeCity(city, state);
+  const zip = String(s.zip == null ? '' : s.zip).replace(/\D/g, '').slice(0, 5);
+  return { city, state, zip };
+}
+
 // ---- Verified buyer tier (see buyer-verify.js) ----
 // Verified buyers get +20 match score so they rank first. Loaded fresh per
 // request from the Blobs store — best-effort, never blocks matching.
@@ -39,11 +94,17 @@ async function loadVerifiedMap(event) {
 }
 
 function geoScore(b, subj) {
-  const zip = subj.zip || '';
-  const city = (subj.city || '').toLowerCase().trim();
-  const state = (subj.state || '').toUpperCase().trim();
+  // Subject is normalized at the handler, but normalize defensively so a
+  // direct caller passing state "NC, NC" or city "NC" gets the same fix.
+  const s = normalizeSubject(subj);
+  const zip = s.zip || '';
+  const city = (s.city || '').toLowerCase().trim();
+  const state = s.state || '';
   if (zip && b.z && zip === b.z) return 40;
-  if (city && b.ct.includes(city)) return 34;
+  // City match is an exact element of the buyer's city list (b.ct is an
+  // array of lowercase cities). A city match in the RIGHT state (38)
+  // outranks the same city name in another state (Greenville NC vs SC).
+  if (city && b.ct.includes(city)) return (state && b.st.includes(state)) ? 38 : 34;
   if (state && b.st.includes(state)) {
     if (zip && b.z && zip.slice(0, 3) === b.z.slice(0, 3)) return 24;
     return 14;
@@ -91,7 +152,11 @@ exports.handler = async (event) => {
   }
   let req;
   try { req = JSON.parse(event.body || '{}'); } catch { req = {}; }
-  const subj = { zip: (req.zip || '').toString().slice(0, 5), city: req.city || '', state: req.state || '' };
+  // L15: normalize the subject at the door — "NC, NC" / "Greenville, NC"
+  // / "North Carolina" all collapse to state "NC", a bare state code is
+  // never a city. Every caller benefits; geoScore normalizes again
+  // defensively for direct callers.
+  const subj = normalizeSubject({ zip: req.zip || '', city: req.city || '', state: req.state || '' });
   const price = +req.price || 0;
   const filters = req.filters || {};
   const vmap = await loadVerifiedMap(event);
@@ -130,3 +195,6 @@ exports.handler = async (event) => {
     body: JSON.stringify({ total: scored.length, database: BUYERS.length, buyers: top }),
   };
 };
+
+// Offline checks (no network): node -e "const b=require('./buyer-match.js'); console.log(b._test.normalizeState('NC, NC'))"
+exports._test = { geoScore, normalizeState, normalizeCity, normalizeSubject };

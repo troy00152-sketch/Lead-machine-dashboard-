@@ -184,6 +184,85 @@ RULE: the effective multiplier is min(calibrated, tier) — calibration can only
 // it is a real US state abbreviation; otherwise fall back to ZIP-only.
 const US_STATES = new Set(['AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'DC', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ', 'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY']);
 
+// Full state names -> code (for "North Carolina" in a state/city field).
+const US_STATE_NAMES = {
+  alabama: 'AL', alaska: 'AK', arizona: 'AZ', arkansas: 'AR', california: 'CA',
+  colorado: 'CO', connecticut: 'CT', delaware: 'DE', 'district of columbia': 'DC',
+  florida: 'FL', georgia: 'GA', hawaii: 'HI', idaho: 'ID', illinois: 'IL',
+  indiana: 'IN', iowa: 'IA', kansas: 'KS', kentucky: 'KY', louisiana: 'LA',
+  maine: 'ME', maryland: 'MD', massachusetts: 'MA', michigan: 'MI', minnesota: 'MN',
+  mississippi: 'MS', missouri: 'MO', montana: 'MT', nebraska: 'NE', nevada: 'NV',
+  'new hampshire': 'NH', 'new jersey': 'NJ', 'new mexico': 'NM', 'new york': 'NY',
+  'north carolina': 'NC', 'north dakota': 'ND', ohio: 'OH', oklahoma: 'OK',
+  oregon: 'OR', pennsylvania: 'PA', 'rhode island': 'RI', 'south carolina': 'SC',
+  'south dakota': 'SD', tennessee: 'TN', texas: 'TX', utah: 'UT', vermont: 'VT',
+  virginia: 'VA', washington: 'WA', 'west virginia': 'WV', wisconsin: 'WI',
+  wyoming: 'WY',
+};
+
+// ---- Location normalization (L15, Nov 28, 2026) ----
+// The Dashboard AI buyer-match run failed with the tool reading the state
+// as "NC, NC" and returning zero North Carolina buyers in the top 10.
+// Root cause, reproduced offline against the real buyer index:
+//   1. parseAddress("Greenville, NC") (no ZIP) treated the last comma-part
+//      as the CITY, so city="NC", state="". matchBuyersLookup then let that
+//      parsed city override the explicitly-passed city="Greenville", and
+//      the state fell back to "NC" -> subject {city:"NC", state:"NC"},
+//      which the tool result printed as "BUYER MATCH for NC, NC".
+//   2. buyerGeoScore matched cities by SUBSTRING: "nc" is inside
+//      "Winchester" and "Cincinnati", so Ohio buyers scored the 34-point
+//      city tier while real NC buyers (Greenville, Charlotte, Raleigh —
+//      none containing "nc") scored only the 14-point state tier and were
+//      pushed out of the top 10 entirely.
+// The fix lives here, at the parse/normalize layer, so every caller
+// (match_buyers tool, buyer-match.js tab, buyer blast) benefits:
+// normalizeState() collapses "NC, NC" / "Greenville, NC" / "North
+// Carolina" to one valid code; normalizeCity() never treats a bare state
+// code as a city; parseAddress() treats a trailing "City, ST" part as the
+// state; buyerGeoScore() matches cities exactly, never by substring.
+// Keep in sync with the identical helpers in buyer-match.js.
+function normalizeState(raw) {
+  if (raw == null) return '';
+  const s = String(raw).trim();
+  if (!s) return '';
+  const named = US_STATE_NAMES[s.toLowerCase()];
+  if (named) return named;
+  // Distinct valid 2-letter codes present as whole tokens, in order.
+  // "NC, NC" -> ["NC"]; "Greenville, NC" -> ["NC"]; "NC 27834" -> ["NC"].
+  // If several distinct codes appear, the FIRST wins — never return a
+  // joined "NC, NC" string, which matches no buyer's state list.
+  const found = [];
+  s.toUpperCase().split(/[^A-Z]+/).forEach((tok) => {
+    if (tok.length === 2 && US_STATES.has(tok) && found.indexOf(tok) === -1) found.push(tok);
+  });
+  return found.length ? found[0] : '';
+}
+
+function normalizeCity(raw, state) {
+  let c = String(raw == null ? '' : raw).trim();
+  if (!c) return '';
+  // "City, ST" passed as the city value -> "City".
+  if (c.indexOf(',') !== -1) c = c.split(',')[0].trim();
+  // A bare state code is not a city ("NC" from the old parseAddress
+  // mis-parse, or a city field that IS the state) -> drop it.
+  if (/^[A-Za-z]{2}$/.test(c) && US_STATES.has(c.toUpperCase())) return '';
+  if (state && c.toUpperCase() === state) return '';
+  return c;
+}
+
+function normalizeSubject(subj) {
+  const s = subj || {};
+  let state = normalizeState(s.state || '');
+  let city = s.city || '';
+  // State empty but the city carries "City, ST" -> split it.
+  if (!state && typeof city === 'string' && city.indexOf(',') !== -1) {
+    state = normalizeState(city.split(',').slice(1).join(','));
+  }
+  city = normalizeCity(city, state);
+  const zip = String(s.zip == null ? '' : s.zip).replace(/\D/g, '').slice(0, 5);
+  return { city, state, zip };
+}
+
 function parseAddress(full) {
   const out = { street: '', city: '', state: '', zip: '' };
   if (!full) return out;
@@ -200,11 +279,44 @@ function parseAddress(full) {
       head = head.slice(0, z.index).replace(/,\s*$/, '').trim();
     }
   }
+  // L15 (Nov 28, 2026): a trailing bare state code with no ZIP is the
+  // STATE, not the city — "Greenville, NC" used to parse as city="NC",
+  // which broke buyer matching ("NC, NC"). Strip it when the address is
+  // comma-structured or is exactly "City ST" (two words, second a valid
+  // code). "123 Main St" is safe: 3 words, no comma, and "St" is not a
+  // state code. NOT stripped on ZIP alone: when the ZIP branch ran
+  // without finding a state ("Indianapolis 46237"), the trailing word is
+  // the city, not a state. A street suffix can never be the trailing
+  // token here — the strip only fires on a valid code.
+  if (!out.state) {
+    const words = head.split(/\s+/).filter(Boolean);
+    const commaStructured = head.indexOf(',') !== -1;
+    if ((commaStructured || words.length === 2) && words.length >= 2) {
+      const last = words[words.length - 1].replace(/,$/, '');
+      if (/^[A-Za-z]{2}$/.test(last) && US_STATES.has(last.toUpperCase())) {
+        out.state = last.toUpperCase();
+        head = head.slice(0, head.lastIndexOf(last)).replace(/,\s*$/, '').trim();
+      }
+    }
+  }
   const parts = head.split(',').map((s) => s.trim()).filter(Boolean);
   if (parts.length >= 2) {
     out.city = parts[parts.length - 1];
     out.street = parts.slice(0, -1).join(', ');
     return out;
+  }
+  if (parts.length === 1 && out.state) {
+    // Only one part left after the state was stripped: with no street
+    // suffix anywhere in it, it is the city ("Greenville, NC" -> city
+    // Greenville). With a street suffix present ("4405 E edgewood ave
+    // Indianapolis" — state came from the ZIP branch), fall through to
+    // the suffix loop below so the street/city split still works.
+    const SUF1 = ['ave', 'avenue', 'st', 'street', 'rd', 'road', 'dr', 'drive', 'ln', 'lane', 'blvd', 'boulevard', 'ct', 'court', 'way', 'pl', 'place', 'ter', 'terrace', 'cir', 'circle', 'hwy', 'highway', 'pkwy', 'parkway', 'aly', 'alley', 'trl', 'trail', 'sq', 'square', 'xing', 'crossing', 'pt', 'point', 'cove', 'cv', 'row', 'run', 'walk', 'path', 'ext'];
+    const hasSuffix = parts[0].split(/\s+/).some((w) => SUF1.includes(w.toLowerCase().replace(/\.$/, '')));
+    if (!hasSuffix) {
+      out.city = parts[0];
+      return out;
+    }
   }
   const SUF = ['ave', 'avenue', 'st', 'street', 'rd', 'road', 'dr', 'drive', 'ln', 'lane', 'blvd', 'boulevard', 'ct', 'court', 'way', 'pl', 'place', 'ter', 'terrace', 'cir', 'circle', 'hwy', 'highway', 'pkwy', 'parkway', 'aly', 'alley', 'trl', 'trail', 'sq', 'square', 'xing', 'crossing', 'pt', 'point', 'cove', 'cv', 'row', 'run', 'walk', 'path', 'ext'];
   const words = head.split(/\s+/);
@@ -540,19 +652,27 @@ function loadBuyerIndex() {
 }
 
 // Scoring mirrors netlify/functions/buyer-match.js:
-// geo (zip 40 / city 34 / state+zip3 24 / state 14) + price (≤30)
+// geo (zip 40 / city 34 / state+zip3 24 / zip3 24 / state 14) + price (≤30)
 // + activity (≤20) + strategy (≤10). Cutoff ≥ 35.
+// L15: city matches EXACTLY (lowercased) — the old substring check let
+// a subject city of "NC" score 34 against "Winchester"/"Cincinnati"
+// (both contain "nc") while real NC cities scored state-only 14.
+// ZIP-3 fallback (24) covers ZIP-only lookups with no city/state hit.
 function buyerGeoScore(b, subj) {
   const zip = subj.zip || '';
   const city = (subj.city || '').toLowerCase().trim();
   const state = (subj.state || '').toUpperCase().trim();
   const bz = b[4] || '', bc = (b[2] || '').toLowerCase().trim(), bs = (b[3] || '').toUpperCase().trim();
   if (zip && bz && zip === bz) return 40;
-  if (city && bc && (bc === city || bc.includes(city) || city.includes(bc))) return 34;
+  // L15: a city match in the RIGHT state outranks the same city name in
+  // another state (Greenville NC vs Greenville SC) — both used to score
+  // an identical 34, so SC buyers topped an NC deal's list.
+  if (city && bc && bc === city) return (state && bs && bs === state) ? 38 : 34;
   if (state && bs && bs === state) {
     if (zip && bz && zip.slice(0, 3) === bz.slice(0, 3)) return 24;
     return 14;
   }
+  if (zip && bz && zip.slice(0, 3) === bz.slice(0, 3)) return 24;
   return 0;
 }
 function buyerPriceScore(b, price) {
@@ -574,14 +694,18 @@ function buyerStrategyScore(b) {
 }
 
 function matchBuyersLookup({ address, city, state, zip, price, property_type, verifiedMap = {} }) {
-  let subj = { city: city || '', state: state || '', zip: (zip || '').toString().slice(0, 5) };
+  // L15: normalize first, and explicitly-passed city/state/ZIP WIN over
+  // the parsed address — the old code let parseAddress("Greenville, NC")
+  // (city="NC") clobber the model's explicit city="Greenville". The
+  // parse only fills blanks.
+  let subj = normalizeSubject({ city: city || '', state: state || '', zip: (zip || '').toString().slice(0, 5) });
   if (address) {
     const p = parseAddress(address);
-    subj = {
-      city: p.city || subj.city,
-      state: p.state || subj.state,
-      zip: (p.zip || subj.zip).toString().slice(0, 5),
-    };
+    subj = normalizeSubject({
+      city: subj.city || p.city,
+      state: subj.state || p.state,
+      zip: subj.zip || p.zip,
+    });
   }
   if (!subj.zip && !subj.city && !subj.state) {
     return { ok: false, summary: 'No location to match against — give me a city/state/ZIP or a full property address.' };
@@ -769,7 +893,8 @@ exports.handler = async (event) => {
 // Offline checks (no network): node -e "const a=require('./dashboard-ai.js'); console.log(a._test.offerMath(290000,40000))"
 exports._test = {
   tierFor, offerMath, money, SYSTEM_PROMPT, loadCalibration, systemPromptWithCalibration,
-  parseAddress, normalizePrComp, prBodyOk, isoDaysAgo,
+  parseAddress, normalizeState, normalizeCity, normalizeSubject,
+  normalizePrComp, prBodyOk, isoDaysAgo,
   COMPS_TOOL_DEF, MATCH_BUYERS_TOOL_DEF, MAX_TOOL_ITERATIONS,
   matchBuyersLookup, buyerGeoScore, buyerPriceScore, buyerActivityScore, buyerStrategyScore,
   DASHBOARD_JOB, runChat,
