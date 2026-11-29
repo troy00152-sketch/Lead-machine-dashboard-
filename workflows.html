@@ -70,6 +70,10 @@
   #toast{ position:fixed; left:50%; bottom:22px; transform:translateX(-50%) translateY(20px); background:#0f1725; border:1px solid var(--accent); color:var(--text); padding:10px 16px; border-radius:999px; font-size:13px; opacity:0; pointer-events:none; transition:all .25s; z-index:60; max-width:92vw; text-align:center; }
   #toast.show{ opacity:1; transform:translateX(-50%) translateY(0); }
   .hidden{ display:none !important; }
+  /* Loading skeleton (Nov 28, 2026): grey rows while the list loads,
+     so the page never sits on a bare "Loading…" for 20s. */
+  .skel{ border-radius:10px; background:linear-gradient(90deg,var(--panel2) 25%,var(--panel) 50%,var(--panel2) 75%); background-size:200% 100%; animation:skelsh 1.2s infinite linear; }
+  @keyframes skelsh{ from{ background-position:200% 0; } to{ background-position:-200% 0; } }
 </style>
 </head>
 <body>
@@ -153,19 +157,37 @@ function showToast(msg){
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
 }
-async function api(path, opts){
-  const res = await fetch('/.netlify/functions/' + path, Object.assign({ credentials:'include' }, opts || {}));
-  let data = null;
-  try { data = await res.json(); } catch(e) {}
-  if (!res.ok){
-    const err = new Error((data && data.error) || ('Request failed (' + res.status + ')'));
-    err.status = res.status; err.data = data;
-    throw err;
+async function api(path, opts, timeoutMs){
+  // Timeout (Nov 28, 2026): a hung function used to hold the page on
+  // "Loading…" forever. Default 12s for reads; callers pass more for
+  // user-initiated saves. An aborted fetch throws a plain-English
+  // timeout error the list loader turns into a Retry state.
+  const ms = Number(timeoutMs) || 12000;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    const res = await fetch('/.netlify/functions/' + path, Object.assign({ credentials:'include', signal: controller.signal }, opts || {}));
+    let data = null;
+    try { data = await res.json(); } catch(e) {}
+    if (!res.ok){
+      const err = new Error((data && data.error) || ('Request failed (' + res.status + ')'));
+      err.status = res.status; err.data = data;
+      throw err;
+    }
+    return data;
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      const err = new Error('Request timed out after ' + Math.round(ms / 1000) + 's — the server did not answer. Check the connection and retry.');
+      err.status = 0;
+      throw err;
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
   }
-  return data;
 }
 function post(body){
-  return api('cc-workflows-api', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(body) });
+  return api('cc-workflows-api', { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(body) }, 30000);
 }
 function handleErr(e){
   if (e.status === 401){
@@ -241,16 +263,56 @@ function renderList(){
     </div>`;
   }).join('');
 }
+/* Loading skeleton (Nov 28, 2026): three grey rows while the list
+   loads — the page shows structure immediately instead of a bare
+   "Loading…" that sat for ~20s. */
+function renderSkeleton(){
+  $('wfList').innerHTML =
+    '<div class="skel" style="height:52px;margin:8px 0"></div>' +
+    '<div class="skel" style="height:52px;margin:8px 0"></div>' +
+    '<div class="skel" style="height:52px;margin:8px 0"></div>' +
+    '<div class="muted small">Loading workflows…</div>';
+}
+/* Parallel loads (Nov 28, 2026): the old code awaited the workflow
+   list and THEN the enrollment counts, so the two server round-trips
+   ran back-to-back and the page sat on "Loading…" ~20s. Both fire
+   together now; the list renders as soon as it lands and the counts
+   merge in when they land. Either fetch timing out (12s) or failing
+   ends in an honest error + Retry — never an endless spinner. A
+   counts failure alone leaves the rows unadorned (existing
+   behavior) with a warning, never a blocked list. */
 async function loadList(){
-  try {
-    const data = await api('cc-workflows-api?action=list');
-    workflows = data.workflows || [];
-    try {
-      const c = await api('cc-enroll-api?action=counts');
-      wfCounts = (c && c.byMarket) || {};
-    } catch (e) { wfCounts = null; }
+  renderSkeleton();
+  $('loadError').className = 'banner';
+  $('loadError').textContent = '';
+  const settled = await Promise.allSettled([
+    api('cc-workflows-api?action=list'),
+    api('cc-enroll-api?action=counts'),
+  ]);
+  if (settled[0].status === 'fulfilled') {
+    workflows = (settled[0].value && settled[0].value.workflows) || [];
     renderList();
-  } catch(e){ handleErr(e); }
+  } else {
+    const e = settled[0].reason || new Error('Unknown load error');
+    $('wfList').innerHTML = '';
+    if (e.status === 401 || e.status === 403) {
+      handleErr(e);
+    } else {
+      $('loadError').className = 'banner err';
+      $('loadError').innerHTML = '⚠️ Workflows could not be loaded: ' + esc(e.message || e) +
+        ' <button onclick="loadList()" style="margin-left:8px">Retry</button>';
+    }
+    return;
+  }
+  if (settled[1].status === 'fulfilled') {
+    const c = settled[1].value;
+    wfCounts = (c && c.byMarket) || {};
+    renderList();
+  } else {
+    wfCounts = null;
+    $('loadError').className = 'banner warn';
+    $('loadError').textContent = '⚠️ Enrollment counts unavailable — rows show without enrolled/active numbers. Retry reloads them.';
+  }
 }
 async function togglePublish(id, to){
   try {

@@ -305,6 +305,25 @@ body{background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,-ap
 .nav-item .ico{width:20px;text-align:center;font-size:16px}
 .nav-item .cnt{margin-left:auto;background:var(--accent);color:#fff;font-size:10px;font-weight:700;border-radius:99px;padding:2px 8px}
 #ccNotifCount{background:var(--accent);color:#fff;font-size:11px;font-weight:700;border-radius:99px;padding:1px 7px;margin-left:4px}
+/* Dashboard alerts panel (Nov 28, 2026 — sweep defect 5): the bell
+   used to navigate away to Conversations with no alert list. It now
+   opens this panel in place, listing each open watchdog flag — the
+   same open/resolved split as the Conversations panel, so the badge
+   always equals the rows in the main list. */
+#ccNotifPanel{position:absolute;top:52px;right:16px;z-index:50;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px;min-width:280px;max-width:360px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.ccn-head{display:flex;justify-content:space-between;align-items:center;padding:4px 8px 8px;font-weight:700;color:var(--text)}
+.ccn-item{display:flex;gap:8px;align-items:flex-start;padding:8px;border-bottom:1px solid var(--line);cursor:pointer}
+.ccn-item:hover{background:var(--panel)}
+.ccn-item:last-child{border-bottom:0}
+.ccn-item .n-body{flex:1;min-width:0}
+.ccn-item .n-name{font-weight:700;color:var(--text)}
+.ccn-item .n-prev{color:var(--muted);font-size:13px;word-break:break-word}
+.ccn-item .n-time{color:var(--muted2);font-size:11px}
+.ccn-item .n-go{color:var(--muted2);font-size:18px;line-height:1;padding:4px 0 0 2px}
+.ccn-item .n-x{background:none;border:1px solid var(--line);border-radius:6px;color:var(--text);cursor:pointer;padding:2px 8px}
+.ccn-resolved-head{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding:10px 8px 4px}
+.ccn-item.resolved{opacity:.55}
+.ccn-empty{padding:12px 8px;color:var(--muted);font-size:13px}
 .main{flex:1;margin-left:230px;min-width:0;display:flex;flex-direction:column}
 /* Top search bar */
 .topbar{background:linear-gradient(135deg,#0a1628 0%,#12233d 60%,#0d1a2e 100%);border-bottom:1px solid var(--line);padding:22px 24px;position:relative;overflow:hidden}
@@ -573,6 +592,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <div class="nav-sec">Main</div>
       <button class="nav-item active" data-nav="dashboard"><span class="ico">🏠</span> Dashboard</button>
       <a class="nav-item" href="/command-center.html" style="text-decoration:none"><span class="ico">🎯</span> Command Center</a>
+      <a class="nav-item" href="/kpi.html" style="text-decoration:none"><span class="ico">📈</span> KPI Dashboard</a>
       <a class="nav-item" href="/conversations.html" style="text-decoration:none"><span class="ico">📱</span> Conversations</a>
       <a class="nav-item" href="/contacts.html" style="text-decoration:none"><span class="ico">👥</span> Contacts</a>
       <a class="nav-item" href="/pipeline.html" style="text-decoration:none"><span class="ico">📊</span> Pipeline</a>
@@ -614,7 +634,8 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <div style="display:flex;align-items:center;gap:12px;position:relative">
         <h2 style="margin-bottom:0;flex:1">Where would you like to invest?</h2>
         <button class="crm-btn" data-crm-btn title="Open CRM">← Back to CRM</button>
-        <button class="btn" id="ccNotifBtn" type="button" title="Notifications — open Conversations">🔔 <span id="ccNotifCount" style="display:none"></span></button>
+        <button class="btn" id="ccNotifBtn" type="button" title="Notifications — open alerts">🔔 <span id="ccNotifCount">…</span></button>
+        <div id="ccNotifPanel" class="hidden"></div>
         <span id="ccPushHealth" style="font-size:12px;color:var(--muted)">Push: checking…</span>
         <button class="theme-toggle" id="themeToggleTop" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       </div>
@@ -648,11 +669,16 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
         </div>
         <div class="sec-title">🗺️ Markets</div>
         <div class="mkts">
-          <div class="mkt"><div class="mkt-name">Indianapolis</div><span class="pill pill-live">● RELAUNCHING FRI OCT 23</span></div>
-          <div class="mkt"><div class="mkt-name">Cleveland</div><span class="pill pill-draft">DRAFT</span></div>
-          <div class="mkt"><div class="mkt-name">Kansas City</div><span class="pill pill-draft">DRAFT</span></div>
-          <div class="mkt"><div class="mkt-name">Charlotte · Carolina</div><span class="pill pill-draft">DRAFT</span></div>
-          <div class="mkt"><div class="mkt-name">Jacksonville</div><span class="pill pill-draft">DRAFT</span></div>
+          <!-- Market pills are LIVE, not labels (Nov 28, 2026 — sweep
+               defect 6): each pill is derived on load from the CC
+               workflows list (Published → ● LIVE, otherwise DRAFT;
+               "…" while loading, "—" when the list cannot be read).
+               No hardcoded status and no date ever lives here again. -->
+          <div class="mkt"><div class="mkt-name">Indianapolis</div><span class="pill pill-draft" id="mktPill-indianapolis">…</span></div>
+          <div class="mkt"><div class="mkt-name">Cleveland</div><span class="pill pill-draft" id="mktPill-cleveland">…</span></div>
+          <div class="mkt"><div class="mkt-name">Kansas City</div><span class="pill pill-draft" id="mktPill-kansascity">…</span></div>
+          <div class="mkt"><div class="mkt-name">Charlotte · Carolina</div><span class="pill pill-draft" id="mktPill-carolina">…</span></div>
+          <div class="mkt"><div class="mkt-name">Jacksonville</div><span class="pill pill-draft" id="mktPill-florida">…</span></div>
         </div>
         <div id="spotlightZone"></div>
         <div id="hitListZone"></div>
@@ -873,7 +899,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 
       <!-- MASTER BUYERS TAB -->
       <div class="tab-page" id="page-masterbuyers">
-        <div class="sec-title">📋 Master Buyers <span class="badge blue" style="font-size:10px" id="mbCount">34,683 BUYERS</span></div>
+        <div class="sec-title">📋 Master Buyers <span class="badge blue" style="font-size:10px" id="mbCount">…</span></div>
         <div class="card" style="margin-bottom:14px">
           <p style="color:var(--muted);font-size:13px;margin-bottom:12px">Search all buyers by name, city, state, or ZIP. The full database — not just the 3+ property filter.</p>
           <div style="display:flex;gap:10px;margin-bottom:12px">
@@ -2675,15 +2701,23 @@ function renderRecentLeads(){
 function refreshBuyerStat(){
   const el = document.getElementById('statBuyers');
   if(!el) return;
+  // The Master Buyers badge (#mbCount) reads the SAME live file
+  // (Nov 28, 2026 — sweep defect 7): it used to hardcode a stale
+  // buyer count while the verified file holds 11,718 real buyers.
+  const badge = document.getElementById('mbCount');
+  const setBadge = function(txt){ if(badge) badge.textContent = txt; };
   const data = (typeof mbData !== 'undefined' && mbData) || window.MASTER_BUYERS || null;
   if(data && data.length){
     el.textContent = data.length.toLocaleString();
+    setBadge(data.length.toLocaleString() + ' BUYERS');
     el.removeAttribute('title');
     return;
   }
   el.textContent = '…';
+  setBadge('…');
   loadMasterBuyers().then((d)=>{
     el.textContent = (d && d.length) ? d.length.toLocaleString() : '—';
+    setBadge((d && d.length) ? d.length.toLocaleString() + ' BUYERS' : '—');
     if(!d || !d.length) el.title = 'Buyer data failed to load';
     else el.removeAttribute('title');
   });
@@ -3944,8 +3978,6 @@ function loadMasterBuyers(){
     s.src = '/assets/master-buyers.js';
     s.onload = () => {
       mbData = window.MASTER_BUYERS || [];
-      const badge = document.getElementById('mbCount');
-      if(badge) badge.textContent = mbData.length.toLocaleString() + ' BUYERS';
       refreshBuyerStat();
       resolve(mbData);
     };
@@ -6880,22 +6912,136 @@ if(window.matchMedia){ try{ window.matchMedia('(prefers-color-scheme: light)').a
 /* ============ INIT ============ */
 /* ---------- notification bell + push health (mirrors
    conversations.html) ---------- */
-/* Bell badge: open-alert count from cc-conversations-api
-   ?action=notifications (same endpoint + grouping as the
-   Conversations panel). Tap goes to Conversations, where the
-   notifications panel lives. Fail-soft: the badge never breaks
-   the page. */
+/* Bell badge + alerts panel (Nov 28, 2026 — sweep defect 5): the
+   badge used to navigate away to Conversations, which opens with no
+   alert list — so a "6" nobody could verify looked stale. The bell
+   now opens an alerts panel IN PLACE listing each open watchdog
+   flag, exactly like the Conversations panel (open rows in the main
+   list, resolved rows muted below, "No open alerts" when zero).
+   The badge ALWAYS shows a number: it is recomputed from the live
+   notifications endpoint on every load and every refresh, and on a
+   failed fetch — or when there are no open flags — it shows 0,
+   never a stale number from an earlier load. It NEVER navigates to
+   Conversations on its own; tapping a row opens that conversation
+   (engine-stall rows have no thread, so they toast their preview). */
+var ccNotifFlags = [];
+var ccNotifResolvedFlags = [];
+function ccNotifTime(ts){
+  if(!ts) return '';
+  try{ return new Date(ts).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
+  catch(e){ return ''; }
+}
+function renderCcNotifPanel(){
+  var panel = document.getElementById('ccNotifPanel');
+  if(!panel) return;
+  var flags = ccNotifFlags || [];
+  var resolved = ccNotifResolvedFlags || [];
+  function row(f, muted){
+    var who = f.name || (f.phone ? f.phone : '') || 'Alert';
+    var prev = f.preview || f.message || f.reason || '';
+    var when = f.at || f.createdAt || f.updatedAt || 0;
+    return '<div class="ccn-item' + (muted ? ' resolved' : '') + '" role="button" tabindex="0" data-ccn-key="' + esc(f.key || '') + '" data-ccn-phone="' + esc(f.phone || '') + '" data-ccn-type="' + esc(f.type || '') + '" data-ccn-preview="' + esc(prev) + '" title="Tap to open conversation"><div class="n-body"><div class="n-name">' + esc(who) + '</div>' +
+      (prev ? '<div class="n-prev">' + esc(prev) + '</div>' : '') +
+      (when ? '<div class="n-time">' + esc(ccNotifTime(when)) + '</div>' : '') +
+      '</div><span class="n-go" aria-hidden="true">›</span><button type="button" class="n-x" data-ccn-dismiss="' + esc(f.id || '') + '" title="Dismiss">✕</button></div>';
+  }
+  var html = '<div class="ccn-head"><span>Alerts</span><button type="button" class="n-x" data-ccn-close="1" title="Close alerts">✕</button></div>';
+  if(!flags.length && !resolved.length){
+    html += '<div class="ccn-empty">No open alerts.</div>';
+  } else {
+    if(!flags.length) html += '<div class="ccn-empty">No open alerts.</div>';
+    html += flags.map(function(f){ return row(f, false); }).join('');
+    if(resolved.length){
+      html += '<div class="ccn-resolved-head">Resolved</div>' +
+        resolved.map(function(f){ return row(f, true); }).join('');
+    }
+  }
+  panel.innerHTML = html;
+}
+function closeCcNotifPanel(){
+  var p = document.getElementById('ccNotifPanel');
+  if(p) p.classList.add('hidden');
+}
 async function loadCcBell(){
   var btn = document.getElementById('ccNotifBtn');
   var c = document.getElementById('ccNotifCount');
   if (!btn || !c) return;
   try {
     var res = await fetch('/.netlify/functions/cc-conversations-api?action=notifications', { credentials: 'include' });
+    if(!res.ok) throw new Error('HTTP ' + res.status);
     var d = await res.json();
-    var n = (d && typeof d.openCount === 'number') ? d.openCount : (Array.isArray(d && d.flags) ? d.flags.length : 0);
-    c.textContent = n ? String(n) : '';
-    c.style.display = n ? '' : 'none';
-  } catch (e) { c.textContent = ''; c.style.display = 'none'; }
+    // Badge === open flags, by construction: the endpoint returns
+    // open groups in `flags` and resolved-only groups separately,
+    // with openCount === flags.length. Fall back to counting the
+    // open groups ourselves if openCount is absent.
+    var open = Array.isArray(d && d.flags) ? d.flags : [];
+    var n = (d && typeof d.openCount === 'number') ? d.openCount : open.length;
+    ccNotifFlags = open;
+    ccNotifResolvedFlags = Array.isArray(d && d.resolvedFlags) ? d.resolvedFlags : [];
+    c.textContent = String(n);
+    c.style.display = '';
+    renderCcNotifPanel();
+  } catch (e) {
+    // Fail-soft, but honest: no number is shown as a stale number.
+    // Zero open flags is the only safe reading of a failed fetch.
+    ccNotifFlags = [];
+    ccNotifResolvedFlags = [];
+    c.textContent = '0';
+    c.style.display = '';
+    renderCcNotifPanel();
+  }
+}
+function openCcNotifThread(item){
+  if((item.getAttribute('data-ccn-type') || '') === 'engine-stall'){
+    toast(item.getAttribute('data-ccn-preview') || 'Engine stalled for this market.');
+    return;
+  }
+  var phone = item.getAttribute('data-ccn-phone') || '';
+  var key = item.getAttribute('data-ccn-key') || '';
+  var target = phone || key;
+  if(!target){ toast('No conversation attached to this alert.'); return; }
+  window.location.href = '/conversations.html?thread=' + encodeURIComponent(target);
+}
+/* Market pills from the live CC workflows list (Nov 28, 2026 —
+   sweep defect 6): Published → ● LIVE, otherwise DRAFT; "—" when
+   the list cannot be read, never a stale hardcoded label. The
+   read-only Custom Bot Reply rows (kind 'bot-reply') are NOT SMS
+   workflows and never set a pill. Jacksonville is the Florida
+   market; Charlotte · Carolina is the Carolina workflow. */
+var MARKET_PILL_MAP = [
+  { id: 'indianapolis', wf: 'indianapolis' },
+  { id: 'cleveland', wf: 'cleveland' },
+  { id: 'kansascity', wf: 'kansascity' },
+  { id: 'carolina', wf: 'carolina' },
+  { id: 'florida', wf: 'florida' },
+];
+async function loadMarketPills(){
+  function setPill(id, text, live){
+    var el = document.getElementById('mktPill-' + id);
+    if(!el) return;
+    el.textContent = text;
+    el.className = 'pill ' + (live ? 'pill-live' : 'pill-draft');
+  }
+  var data = null;
+  try {
+    var res = await fetch('/.netlify/functions/cc-workflows-api?action=list', { credentials: 'include' });
+    if(!res.ok) throw new Error('HTTP ' + res.status);
+    data = await res.json();
+  } catch (e) {
+    MARKET_PILL_MAP.forEach(function(m){ setPill(m.id, '—', false); });
+    return;
+  }
+  var wfs = (data && Array.isArray(data.workflows)) ? data.workflows : [];
+  MARKET_PILL_MAP.forEach(function(m){
+    var wf = null;
+    for(var i = 0; i < wfs.length; i++){
+      var w = wfs[i] || {};
+      if(w.kind === 'bot-reply') continue;
+      if(w.id === m.wf || w.telnyxMarket === m.wf || w.market === m.wf){ wf = w; break; }
+    }
+    if(wf && String(wf.status || '').toLowerCase() === 'published') setPill(m.id, '● LIVE', true);
+    else setPill(m.id, 'DRAFT', false);
+  });
 }
 /* Push-health line: cc-push-api ?action=status reports whether
    VAPID push is configured. Any failure (including not signed
@@ -6920,14 +7066,53 @@ document.addEventListener('DOMContentLoaded', function(){
   // the empty #ccNotifCount span rendered as a bare orange dot.
   // loadCcBell/loadCcPushHealth are async + fail-soft, so calling them
   // first costs nothing and nothing else can starve them.
-  loadCcBell(); loadCcPushHealth();
+  loadCcBell(); loadCcPushHealth(); loadMarketPills();
+  // The badge is recomputed on a tick, not just on load (Nov 28,
+  // 2026 — sweep defect 5): a badge read once at 8 PM is stale by
+  // 9 PM. A failed tick reads as 0, never as the old number.
+  setInterval(loadCcBell, 60000);
   applyTheme(); // theme before anything renders
   loadState();
   updateProviderStatus();
   document.querySelectorAll('.defview-btn').forEach(b=>b.classList.toggle('active', b.dataset.mode===getDefaultImgView()));
   buildSignalFilter(); renderSignalChips(); renderLeads(); renderRecentLeads(); renderRecentSearches(); renderTraceHistory(); updateStats();
+  // Bell opens the alerts panel IN PLACE (Nov 28, 2026 — sweep
+  // defect 5): it must NEVER navigate to Conversations. Close paths:
+  // bell toggle, the panel ✕, Escape, or a click outside the panel.
   var nb = document.getElementById('ccNotifBtn');
-  if (nb) nb.addEventListener('click', function(){ window.location.href = '/conversations.html'; });
+  if (nb) nb.addEventListener('click', function(){
+    var p = document.getElementById('ccNotifPanel');
+    if(p) p.classList.toggle('hidden');
+  });
+  document.addEventListener('click', function(ev){
+    var panel = document.getElementById('ccNotifPanel');
+    if(!panel || panel.classList.contains('hidden')) return;
+    var t = ev.target;
+    if(t && t.closest && (t.closest('#ccNotifPanel') || t.closest('#ccNotifBtn'))) return;
+    panel.classList.add('hidden');
+  });
+  document.addEventListener('keydown', function(ev){
+    if(ev.key === 'Escape') closeCcNotifPanel();
+  });
+  var ccp = document.getElementById('ccNotifPanel');
+  if (ccp) ccp.addEventListener('click', function(ev){
+    var closeBtn = ev.target.closest ? ev.target.closest('[data-ccn-close]') : null;
+    if(closeBtn){ closeCcNotifPanel(); return; }
+    var dis = ev.target.closest ? ev.target.closest('[data-ccn-dismiss]') : null;
+    if(dis){
+      var id = dis.getAttribute('data-ccn-dismiss');
+      if(id){
+        fetch('/.netlify/functions/cc-conversations-api', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'notification-dismiss', id: id }) })
+          .then(function(){ loadCcBell(); })
+          .catch(function(e){ toast('Could not dismiss: ' + (e && e.message ? e.message : e)); });
+      }
+      return;
+    }
+    var item = ev.target.closest ? ev.target.closest('.ccn-item') : null;
+    if(!item) return;
+    closeCcNotifPanel();
+    openCcNotifThread(item);
+  });
 });
 
 /* ============ XLEADS-STYLE FILTER DRAWER ============ */
@@ -7463,7 +7648,17 @@ function pipelineStripLoadCache(){
   }catch(e){ return null; }
 }
 function pipelineStripSaveCache(d){
-  try{ localStorage.setItem(PIPELINE_STRIP_CACHE_KEY, JSON.stringify({ payload: d, savedAt: new Date().toISOString() })); }
+  // The cache holds ONLY the CRM figures (booked / under contract).
+  // Replies + messages are stats-owned and are NEVER cached (Nov 28,
+  // 2026 — sweep defect 1): the old save wrote the merged CC numbers
+  // back into the cache, so the next load rendered yesterday's
+  // figures under the feed's old timestamp as if they were live.
+  try{
+    const clean = Object.assign({}, d);
+    delete clean.repliesToday;
+    delete clean.messagesToday;
+    localStorage.setItem(PIPELINE_STRIP_CACHE_KEY, JSON.stringify({ payload: clean, savedAt: new Date().toISOString() }));
+  }
   catch(e){ /* storage blocked/full — the live render still stands */ }
 }
 function pipelineStripUnavailable(zone, msg){
@@ -7482,12 +7677,61 @@ async function pipelineStripFetchOnce(){
   if(!d || (d.outcome !== 'ok' && d.outcome !== 'partial')) return { kind: 'fail', reason: 'unexpected' };
   return { kind: 'ok', d: d };
 }
+/* ---- SMS figures: ONE source (Nov 28, 2026 — sweep defect 1) ----
+   Root cause of the flipping tiles: the strip rendered from TWO
+   sources that raced every load. The localStorage cache (no expiry —
+   savedAt was stored but never checked) painted the HL feed's
+   repliesToday = 0 immediately, with a LIVE badge and the feed's
+   lagged generatedAt timestamp (5:37 PM, then 6:10 PM, at 8:41 PM);
+   the CC stats fetch then overwrote it with the real 24/211 ~10s
+   later — or never did, when the stats fetch failed, leaving the
+   cached 0 on screen. Across 4 loads the race resolved differently
+   each time. Now the two SMS cards read ONE source only: the CC
+   stats action (same endpoint Conversations reads). They show "…"
+   while loading and "—" (never 0) when the stats fetch fails, and
+   the timestamp is the actual stats-fetch time. The HL feed and its
+   cache supply ONLY the CRM figures (booked / under contract). */
+var pipelineStripStats = { state: 'loading', replies: null, messages: null, asOf: null };
+var pipelineStripLastData = null;
+var pipelineStripLastStale = false;
+function pipelineStripStatsCell(v){
+  if(pipelineStripStats.state === 'ok') return (v === null || v === undefined) ? '—' : v;
+  if(pipelineStripStats.state === 'fail') return '—';
+  return '…';
+}
+function pipelineStripFetchStats(gen){
+  fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials: 'include' })
+    .then(function(r){ return r.ok ? r.json() : null; })
+    .then(function(s){
+      if(gen !== pipelineStripGen) return;
+      if(!s || !s.totals) throw new Error('bad stats payload');
+      pipelineStripStats = {
+        state: 'ok',
+        replies: (typeof s.totals.replies === 'number') ? s.totals.replies : null,
+        messages: (typeof s.totals.attempts === 'number')
+          ? s.totals.attempts
+          : ((s.totals.sent || 0) + (s.totals.failed || 0) + (s.totals.queued || 0)),
+        asOf: new Date().toISOString(),
+      };
+      var zone = ccEl('pipelineStripZone');
+      if(zone && pipelineStripLastData) pipelineStripRenderData(zone, pipelineStripLastData, pipelineStripLastStale);
+    })
+    .catch(function(){
+      if(gen !== pipelineStripGen) return;
+      // Fail-soft, but honest: the real replies must never read as
+      // 0 anywhere, so a failed stats fetch shows "—", not the
+      // feed's 0 and not a stale cached figure.
+      pipelineStripStats = { state: 'fail', replies: null, messages: null, asOf: null };
+      var zone = ccEl('pipelineStripZone');
+      if(zone && pipelineStripLastData) pipelineStripRenderData(zone, pipelineStripLastData, pipelineStripLastStale);
+    });
+}
 function pipelineStripRenderData(zone, d, stale){
   const liveBadge = d.partial ? '<span class="badge orange" style="font-size:10px">PARTIAL</span>' : '<span class="badge green" style="font-size:10px">LIVE FROM CRM</span>';
   const num = function(v){ return (v === null || v === undefined) ? '—' : v; };
   let h = '<div class="sec-title">📡 Today\'s Pipeline ' + liveBadge + '</div><div class="cards" style="margin-bottom:8px">';
-  h += '<div class="card"><div class="num">' + num(d.repliesToday) + '</div><div class="lbl">💬 Seller replies today</div></div>';
-  h += '<div class="card"><div class="num">' + num(d.messagesToday) + '</div><div class="lbl">💬 Messages today</div></div>';
+  h += '<div class="card"><div class="num">' + pipelineStripStatsCell(pipelineStripStats.replies) + '</div><div class="lbl">💬 Seller replies today</div></div>';
+  h += '<div class="card"><div class="num">' + pipelineStripStatsCell(pipelineStripStats.messages) + '</div><div class="lbl">💬 Messages today</div></div>';
   let bookedDetail = '';
   if(d.bookedToday && d.bookedToday.length){
     bookedDetail = '<div style="font-size:12px;color:var(--muted);margin-top:8px">' + d.bookedToday.map(function(b){
@@ -7505,7 +7749,14 @@ function pipelineStripRenderData(zone, d, stale){
   }
   h += '<div class="card"><div class="num">' + num(d.underContractCount) + '</div><div class="lbl">📝 Under Contract — CRM</div>' + ucDetail + '</div>';
   h += '</div>';
-  let foot = 'As of ' + esc(pipelineStripTime(d.generatedAt) || '') + ' ET';
+  // Timestamp is the ACTUAL stats-fetch time (Nov 28, 2026): the old
+  // foot used the feed's generatedAt, which lagged hours behind the
+  // load. While loading it says so; on a failed stats fetch it says
+  // the figures are unavailable instead of stamping a stale time.
+  let foot;
+  if(pipelineStripStats.state === 'ok') foot = 'As of ' + esc(pipelineStripTime(pipelineStripStats.asOf) || '') + ' ET';
+  else if(pipelineStripStats.state === 'fail') foot = 'Seller replies / messages unavailable — stats fetch failed';
+  else foot = 'Updating seller replies / messages…';
   if(d.notes && d.notes.length) foot += ' · ' + esc(d.notes.join(' · '));
   h += '<div style="display:flex;gap:10px;align-items:center;margin:-2px 0 8px;flex-wrap:wrap"><span style="font-size:11px;color:var(--muted2)">' + foot + '</span>'
     + '<button class="btn small ghost" onclick="renderPipelineStrip()">🔄 Refresh</button>'
@@ -7516,11 +7767,23 @@ function pipelineStripRenderData(zone, d, stale){
 var pipelineStripGen = 0;
 async function renderPipelineStrip(){
   const zone = ccEl('pipelineStripZone'); if(!zone) return;
+  // The stats fetch starts FIRST and in parallel with the feed
+  // (Nov 28, 2026): the two SMS cards must never wait on the CRM
+  // feed, and the feed must never paint their numbers. Generation-
+  // guarded: a Retry while a fetch is in flight must not let the
+  // stale fetch repaint over the fresh strip.
+  var gen = ++pipelineStripGen;
+  pipelineStripStats = { state: 'loading', replies: null, messages: null, asOf: null };
+  pipelineStripFetchStats(gen);
   // No browser key: the proxy function holds PIPELINE_STRIP_KEY server-side.
   const cached = pipelineStripLoadCache();
   if(cached){
-    // Last known numbers render immediately — no LOADING flash — while the
-    // live fetch below refreshes them in the background.
+    // Last known CRM numbers render immediately — no LOADING flash —
+    // while the live fetch below refreshes them in the background.
+    // The SMS cards stay "…" until the stats fetch lands: a cached
+    // strip never shows a stale replies/messages figure as live.
+    pipelineStripLastData = cached.payload;
+    pipelineStripLastStale = false;
     pipelineStripRenderData(zone, cached.payload, false);
   } else {
     zone.innerHTML = '<div class="sec-title">📡 Today\'s Pipeline <span class="badge gray" style="font-size:10px">LOADING…</span></div>';
@@ -7541,33 +7804,15 @@ async function renderPipelineStrip(){
   }
   if(result.kind === 'ok'){
     pipelineStripSaveCache(result.d);
+    pipelineStripLastData = result.d;
+    pipelineStripLastStale = false;
     pipelineStripRenderData(zone, result.d, false);
-    // Authoritative SMS figures live in the Conversations stats, not
-    // the HL-side feed (Nov 28, 2026): the feed's repliesToday reads 0
-    // while Conversations sees the real replies, because it never sees
-    // the Command Center's own Telnyx sends. Merge the stats in when
-    // they land — non-blocking (the ~10s stats scan must not hold up
-    // the strip) and fail-soft (a failed scan keeps the CRM numbers).
-    // Generation-guarded: a Retry while a scan is in flight must not
-    // let the stale scan repaint over the fresh strip.
-    var gen = ++pipelineStripGen;
-    fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials: 'include' })
-      .then(function(r){ return r.ok ? r.json() : null; })
-      .then(function(s){
-        if(gen !== pipelineStripGen) return;
-        if(!s || !s.totals) return;
-        if(typeof s.totals.replies === 'number') result.d.repliesToday = s.totals.replies;
-        result.d.messagesToday = (typeof s.totals.attempts === 'number')
-          ? s.totals.attempts
-          : ((s.totals.sent || 0) + (s.totals.failed || 0) + (s.totals.queued || 0));
-        pipelineStripSaveCache(result.d);
-        pipelineStripRenderData(zone, result.d, false);
-      })
-      .catch(function(){ /* keep the CRM numbers */ });
     return;
   }
   // Every attempt failed: never blank a strip that has known-good numbers.
   if(cached){
+    pipelineStripLastData = cached.payload;
+    pipelineStripLastStale = true;
     pipelineStripRenderData(zone, cached.payload, true);
     return;
   }

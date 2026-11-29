@@ -35,6 +35,12 @@
   .pill{ display:inline-block; border:1px solid var(--line); background:var(--panel2); color:var(--muted); border-radius:20px; padding:2px 9px; font-size:11px; font-weight:600; }
   .pill.green{ border-color:var(--green); color:#7ee2a0; }
   .pill.amber{ border-color:var(--amber); color:#f2cd8a; }
+  button{ font:inherit; cursor:pointer; border-radius:9px; border:1px solid var(--line); background:var(--panel2); color:var(--text); padding:8px 13px; font-size:13px; }
+  button:hover{ border-color:var(--accent); }
+  /* Loading skeleton (Nov 28, 2026): grey columns while the board
+     loads, so the page never sits on a bare "Loading pipeline…" */
+  .skel{ border-radius:10px; background:linear-gradient(90deg,var(--panel2) 25%,var(--panel) 50%,var(--panel2) 75%); background-size:200% 100%; animation:skelsh 1.2s infinite linear; }
+  @keyframes skelsh{ from{ background-position:200% 0; } to{ background-position:-200% 0; } }
 </style>
 </head>
 <body>
@@ -51,7 +57,7 @@
   <p class="muted" id="pipeStatus"></p>
   <div id="board"></div>
   <p class="muted">Search filters the board by deal name, address, or phone. Move a deal with the "Move to…" menu on its card — it writes the new stage to HighLevel, the same as dragging the card in the CRM, and the board re-renders in place. Deals come from the dedicated cc-data getOpportunities feed, which returns every pipeline and stage from HighLevel (including empty stages), every fetched opportunity with its stage name resolved server-side, value, contact phone + contact id, pipeline, and dates. Closed deals render as rows in their Closed / Sold / Won stage columns like any other deal — no longer count + volume only.</p>
-  <p class="muted">Honest limit: HighLevel holds far more opportunities than one function call can fetch (12,917 total on Nov 27 vs a 20-page / 2,000-opp per-call cap), so the board shows the newest fetched slice, labelled above with the exact total and the per-pipeline counts. Empty stages render as empty columns, not missing ones. Contact phones are enriched for up to 200 fetched deals per load (deal pipelines first); the rest show no phone until enriched.</p>
+  <p class="muted">Honest limit: HighLevel holds far more opportunities than one function call can fetch (12,917 total on Nov 28 — the live total is labelled above), so the board shows the newest fetched slice (20-page / 2,000-opp per-call cap), labelled above with the exact live total and the per-pipeline counts. The total is the GLOBAL count from the lightweight counts read — the same number the KPI snapshot shows — with any opportunities in no listed pipeline named, never hidden. Empty stages render as empty columns, not missing ones. Contact phones are enriched for up to 200 fetched deals per load (deal pipelines first); if the phone lookup hits its 8s budget the board still renders and says how many phones it has.</p>
 </div>
 
 <script>
@@ -198,6 +204,34 @@ function buildPipelineColumns(pipelines, opps) {
   if (unmatched.stages.length) pipes.push(unmatched);
   return pipes;
 }
+/* The "Showing N of M" line for the board header (Nov 28, 2026).
+   M is the GLOBAL total from the counts read — the same number the
+   KPI snapshot shows — never a per-pipeline figure and never the
+   fetched count passed off as the total. When the fetch is capped
+   the line says so with the cap; opportunities in no listed
+   pipeline are named (d.unassigned), never hidden; a phone lookup
+   that hit its 8s budget says how many phones it has so far.
+   Returns the full meta line. Pure. */
+function pipeMetaText(d) {
+  d = d || {};
+  var opps = d.opportunities || [];
+  var total = Number(d.total) || opps.length;
+  var closed = pipeClosedSummary(opps);
+  var perPipe = Object.keys(d.perPipeline || {}).map(function (id) {
+    var p = d.perPipeline[id];
+    return p.name + ' ' + p.fetched + '/' + p.total + (p.capped ? ' (capped)' : '');
+  }).join(' · ');
+  var line = 'Showing ' + opps.length + ' deals of ' + total + ' total opportunities' +
+    (d.capped ? ' — fetch capped at the newest ' + opps.length + ' (20-page / 2,000-opp per-call cap)' : '') +
+    (Number(d.unassigned) > 0 ? ' · ' + Number(d.unassigned) + ' in no listed pipeline' : '') +
+    (d.phonesTotal ? ' · phones on ' + (d.phonesEnriched || 0) + ' of ' + d.phonesTotal + ' fetched deals with contacts' : '') +
+    (d.phonesPartial ? ' (phone lookup hit its 8s budget — reload for more phones)' : '') +
+    '. Closed (fetched): ' + closed.count + ' deals · ' + pipeMoney(closed.volume) + ' gross volume.';
+  if (perPipe) line += ' Per pipeline (fetched/total): ' + perPipe + '.';
+  line += (d.fetchedAt ? ' As of ' + new Date(d.fetchedAt).toLocaleString() + '.' : '') +
+    ((d.errors && (d.errors.pipelines || d.errors.opps)) ? ' Feed issue: ' + (d.errors.pipelines || d.errors.opps) : '');
+  return line;
+}
 /* ==/PURE== */
 </script>
 
@@ -331,11 +365,30 @@ async function pipeMoveStage(oppId, fromStageId, sel) {
     if (status) status.textContent = 'Could not move the deal: ' + (e.message || e);
   }
 }
+/* Loading skeleton (Nov 28, 2026): grey columns while the board
+   loads, so the page shows structure immediately instead of sitting
+   on a bare "Loading pipeline…" for ~20s. */
+function pipeSkeletonHtml(){
+  var col = '<div class="col"><div class="skel" style="height:18px;width:55%;margin-bottom:8px"></div>' +
+    '<div class="skel" style="height:12px;width:35%;margin-bottom:12px"></div>' +
+    '<div class="skel" style="height:64px;margin-bottom:8px"></div>' +
+    '<div class="skel" style="height:64px;margin-bottom:8px"></div></div>';
+  return '<div class="board">' + col + col + col + '</div>';
+}
 async function loadPipeline() {
   var meta = document.getElementById('pipeMeta');
   var board = document.getElementById('board');
+  meta.textContent = 'Loading pipeline…';
+  board.innerHTML = pipeSkeletonHtml();
+  // Timeout (Nov 28, 2026): the old load awaited the feed with no
+  // deadline — a slow server held the page on "Loading…" ~20s. 15s
+  // now ends in an honest error + Retry, never an endless spinner.
+  // The server side also got faster: phase-2 pages fire in one
+  // parallel batch and phone enrichment has an 8s budget.
+  var controller = new AbortController();
+  var timer = setTimeout(function () { controller.abort(); }, 15000);
   try {
-    var res = await fetch('/.netlify/functions/cc-data?action=getOpportunities', { credentials: 'include' });
+    var res = await fetch('/.netlify/functions/cc-data?action=getOpportunities', { credentials: 'include', signal: controller.signal });
     var d = await res.json();
     if (!d || d.ok === false) throw new Error((d && d.error) || ('HTTP ' + res.status));
     PIPE_DATA = d;
@@ -345,24 +398,17 @@ async function loadPipeline() {
         return { id: String(s.id || ''), name: String(s.name || '') };
       });
     });
-    var opps = d.opportunities || [];
-    var closed = pipeClosedSummary(opps);
-    var perPipe = Object.keys(d.perPipeline || {}).map(function (id) {
-      var p = d.perPipeline[id];
-      return p.name + ' ' + p.fetched + '/' + p.total;
-    }).join(' · ');
-    var metaLine = 'Showing ' + opps.length + ' deals of ' + (d.total || opps.length) + ' total opportunities' +
-      (d.capped ? ' — fetch capped at the newest ' + opps.length + ' (20-page / 2,000-opp per-call cap)' : '') +
-      (d.phonesTotal ? ' · phones on ' + (d.phonesEnriched || 0) + ' of ' + d.phonesTotal + ' fetched deals with contacts' : '') +
-      '. Closed (fetched): ' + closed.count + ' deals · ' + pipeMoney(closed.volume) + ' gross volume.';
-    if (perPipe) metaLine += ' Per pipeline (fetched/total): ' + perPipe + '.';
-    metaLine += (d.fetchedAt ? ' As of ' + new Date(d.fetchedAt).toLocaleString() + '.' : '') +
-      ((d.errors && (d.errors.pipelines || d.errors.opps)) ? ' Feed issue: ' + (d.errors.pipelines || d.errors.opps) : '');
-    meta.textContent = metaLine;
+    meta.textContent = pipeMetaText(d);
     renderBoard();
   } catch (e) {
+    var msg = (e && e.name === 'AbortError')
+      ? 'The pipeline feed timed out after 15s — the server did not answer.'
+      : (e.message || e);
     meta.textContent = 'Pipeline could not be loaded.';
-    board.innerHTML = '<div class="empty">Could not load the pipeline: ' + esc(e.message || e) + '</div>';
+    board.innerHTML = '<div class="empty">Could not load the pipeline: ' + esc(msg) +
+      ' <button type="button" onclick="loadPipeline()">Retry</button></div>';
+  } finally {
+    clearTimeout(timer);
   }
 }
 loadPipeline();

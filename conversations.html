@@ -425,9 +425,11 @@ var state = {
   threads: [],
   selectedKey: null,
   selectedThread: null,
+  selectedContact: null,
   selectedDnd: null,
   openrouter: { busy: false, status: null, text: '', offerPrice: '', offerTerms: '' },
   stats: null,
+  statsError: false,
   flags: [],
   resolvedFlags: [],
 };
@@ -527,8 +529,14 @@ function renderStats() {
   var html;
   // Not loaded yet: placeholders, not zeros — init renders before the
   // first stats scan lands and the page used to flash 0s for ~10s.
+  // A failed scan (after the retry in loadStats) shows "—", never 0
+  // and never a stuck "…" — Nov 28, 2026: the sweep found the cards
+  // frozen at "…" until a manual Refresh, because a failed load was
+  // swallowed with no error state at all. A later good load clears
+  // the error; a failed refresh keeps the last good numbers.
   if (!state.stats) {
-    var ph = { sent: '\u2026', queued: '\u2026', failed: '\u2026', replies: '\u2026', attempts: '\u2026' };
+    var mark = state.statsError ? '\u2014' : '\u2026';
+    var ph = { sent: mark, queued: mark, failed: mark, replies: mark, attempts: mark };
     html = statCard('All markets \u2014 today', ph);
     ['indianapolis', 'carolina', 'kansascity', 'cleveland', 'florida'].forEach(function (m) {
       html += statCard(MARKET_LABELS[m], ph);
@@ -544,7 +552,26 @@ function renderStats() {
   el.innerHTML = html;
 }
 async function loadStats() {
-  state.stats = await api('?action=stats');
+  // One automatic retry (Nov 28, 2026): the ~10s stats scan can
+  // trip a slow first load, and the old code swallowed that failure
+  // with no error state — the cards sat at "…" until Troy hit
+  // Refresh. A second attempt 2s later lands on the warm scan; if
+  // it also fails, the cards show "—" (never 0) and the 30s tick
+  // retries. A failed refresh never wipes numbers already on screen.
+  try {
+    state.stats = await api('?action=stats');
+    state.statsError = false;
+  } catch (e) {
+    await new Promise(function (resolve) { setTimeout(resolve, 2000); });
+    try {
+      state.stats = await api('?action=stats');
+      state.statsError = false;
+    } catch (e2) {
+      state.statsError = true;
+      renderStats();
+      throw e2;
+    }
+  }
   renderStats();
 }
 
@@ -555,14 +582,44 @@ function renderChips() {
     return '<button type="button" class="chip' + (state.market === m.id ? ' active' : '') + '" data-market="' + esc(m.id) + '">' + esc(m.label) + '</button>';
   }).join('');
 }
+/* Search haystack for one list row: name + phone (raw, formatted and
+   digits-only) + property address + preview — plus the open thread's
+   resolved contact when this row is the open one, so a search never
+   misses the thread Troy is looking at because the list entry is
+   thinner than the thread record. */
+function threadSearchHay(t) {
+  var parts = [t.name || '', t.phone || '', fmtPhone(t.phone) || '', t.address1 || '', t.address || '', t.preview || ''];
+  if (state.selectedThread && state.selectedThread.key === t.key) {
+    var st = state.selectedThread;
+    parts.push(st.name || '', st.address1 || '', st.address || '');
+    if (state.selectedContact) parts.push(state.selectedContact.name || '', state.selectedContact.address1 || '');
+  }
+  return parts.join(' ').toLowerCase();
+}
 function visibleThreads() {
-  var q = document.getElementById('searchBox').value.trim().toLowerCase();
+  var rawQ = document.getElementById('searchBox').value.trim().toLowerCase();
+  // Text query with punctuation stripped ("Sylvia", "oak street");
+  // digit query kept separate, because a phone fragment is typed
+  // WITH its punctuation ("341-1375", "(252) 341-1375") while the
+  // stored phone has none ("+12523411375") — the old code compared
+  // the raw strings, so every hyphenated phone search missed.
+  var q = rawQ.replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+  var qDigits = rawQ.replace(/\D/g, '');
   var unreadOnly = document.getElementById('unreadOnly').checked;
   return state.threads.filter(function (t) {
     if (unreadOnly && !(t.unread > 0)) return false;
-    if (!q) return true;
-    var hay = ((t.name || '') + ' ' + (t.phone || '') + ' ' + (t.preview || '')).toLowerCase();
-    return hay.indexOf(q) !== -1;
+    if (!q && qDigits.length < 3) return true;
+    var hayNorm = threadSearchHay(t).replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (q && hayNorm.indexOf(q) !== -1) return true;
+    if (qDigits.length >= 3) {
+      var phoneDigits = String(t.phone || '').replace(/\D/g, '');
+      if (phoneDigits.indexOf(qDigits) !== -1) return true;
+      if (state.selectedThread && state.selectedThread.key === t.key) {
+        var openDigits = String(state.selectedThread.phone || '').replace(/\D/g, '');
+        if (openDigits.indexOf(qDigits) !== -1) return true;
+      }
+    }
+    return false;
   });
 }
 function renderThreads() {
@@ -697,6 +754,40 @@ function scrollThreadIntoView() {
   if (!needsScroll) return;
   if (typeof pane.scrollIntoView === 'function') pane.scrollIntoView({ behavior: 'auto', block: 'start' });
 }
+/* Resolved contact for the open thread (Nov 28, 2026 — sweep
+   defect 4): the header showed Contact name "—" and Property
+   address "—" because thread.name / thread.address1 are blank for
+   most threads. Resolve, in order: the thread record, the
+   server-resolved contact (enrollment record, carried on
+   state.selectedContact), and the street address named in the
+   message text itself. Nothing here invents a name or an address —
+   when none of those has one, the field stays "—". */
+function threadAddressFromMessages(t) {
+  var msgs = (t && t.messages) || [];
+  var re = /\b\d{1,6}\s+(?:[A-Za-z0-9.'-]+\s+){0,4}?(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Ct|Court|Blvd|Boulevard|Way|Ter|Terrace|Pl|Place)\b/i;
+  for (var i = 0; i < msgs.length; i++) {
+    var b = msgs[i] && msgs[i].body;
+    if (typeof b !== 'string') continue;
+    var hit = b.match(re);
+    if (hit) return hit[0];
+  }
+  return '';
+}
+function resolvedThreadContact() {
+  var t = state.selectedThread || {};
+  var c = state.selectedContact || {};
+  var name = ((t.name || '').trim()) || ((c.name || '').trim()) || '';
+  var address1 = t.address1 || t.address || c.address1 || '';
+  if (!address1) address1 = threadAddressFromMessages(t);
+  return {
+    name: name,
+    address1: address1,
+    city: t.city || c.city || '',
+    state: t.state || c.state || '',
+    market: t.market || c.market || '',
+    phone: t.phone || c.phone || '',
+  };
+}
 function renderContactPanel() {
   var el = document.getElementById('contactPanel');
   var t = state.selectedThread;
@@ -718,12 +809,13 @@ function renderContactPanel() {
     var tbd = v == null || v === '';
     return '<div class="fact"><div class="k">' + esc(k) + '</div><div class="v' + (tbd ? ' tbd' : '') + '">' + esc(tbd ? '—' : v) + '</div></div>';
   }
+  var rc = resolvedThreadContact();
   el.innerHTML =
-    fact('Name', t.name) +
+    fact('Name', rc.name) +
     fact('Phone', fmtPhone(t.phone)) +
     fact('Texting from', t.ourNumber ? fmtPhone(t.ourNumber) : '') +
     fact('Market', t.market ? (MARKET_LABELS[t.market] || t.market) : '') +
-    fact('Property address', t.address1 || t.address) +
+    fact('Property address', rc.address1) +
     fact('Messages', String(msgs.length)) +
     fact('First message', first ? fmtTime(first.at) : '') +
     fact('Last activity', last ? fmtTime(last.at) : '') +
@@ -914,9 +1006,14 @@ function renderThreadHead() {
     sub.textContent = '';
     return;
   }
-  title.textContent = t.name || fmtPhone(t.phone) || t.phone;
+  // Header: resolved name + address (Nov 28, 2026 — sweep defect 4).
+  // A bare phone is the last resort for the title, never "—"; the
+  // property address rides in the subtitle when one is known.
+  var rc = resolvedThreadContact();
+  title.textContent = rc.name || fmtPhone(t.phone) || t.phone;
   sub.textContent = fmtPhone(t.phone) + (t.market ? ' · ' + (MARKET_LABELS[t.market] || t.market) : '') +
-    (t.ourNumber ? ' · Texting from: ' + fmtPhone(t.ourNumber) : '');
+    (t.ourNumber ? ' · Texting from: ' + fmtPhone(t.ourNumber) : '') +
+    (rc.address1 ? ' · ' + rc.address1 : '');
 }
 async function selectThread(key, opts) {
   // A notification tap hands us a phone, not a thread key (a stuck-call
@@ -931,6 +1028,7 @@ async function selectThread(key, opts) {
   var phone = entry ? entry.phone : key;
   var data = await api('?action=thread&phone=' + encodeURIComponent(phone));
   state.selectedThread = data.thread;
+  state.selectedContact = data.contact || null;
   state.selectedDnd = data.dnd || null;
   state.openrouter = { busy: false, status: null, text: '', offerPrice: '', offerTerms: '' };
   renderThreadHead();
@@ -2471,15 +2569,23 @@ async function refreshAll() {
     // renders as soon as the threads arrive, and the stats land when
     // they land. The stats try/catch stays: a failed scan keeps the
     // last header and never blocks the threads.
+    // Both start before either is awaited (Nov 28, 2026 — sweep
+    // defect 2): the old shape awaited loadThreads() first, so a
+    // slow or failing thread load delayed the stats render past
+    // the point where the cards looked stuck at "…". Neither load
+    // gates the other now; a threads failure still surfaces via
+    // handleLoadError below.
     var statsP = (async function () { try { await loadStats(); } catch (e) { /* keep last stats */ } })();
-    await loadThreads();
-    await statsP;
+    var threadsP = loadThreads();
+    var settled = await Promise.allSettled([statsP, threadsP]);
+    if (settled[1].status === 'rejected') throw settled[1].reason;
     if (state.selectedKey) {
       var entry = state.threads.find(function (t) { return t.key === state.selectedKey; });
       if (entry) {
         var data = await api('?action=thread&phone=' + encodeURIComponent(entry.phone));
         var before = state.selectedThread ? state.selectedThread.messages.length : 0;
         state.selectedThread = data.thread;
+        state.selectedContact = data.contact || null;
         state.selectedDnd = data.dnd || null;
         renderThreadHead();
         renderContactPanel();

@@ -2179,14 +2179,23 @@ async function loadServerConfig() {
   if (TENANT !== 'troy') return;
   var tenantAtFetch = TENANT;
   setSaveState('Loading…', 'amber');
+  // Timeout (Nov 28, 2026): the old fetch had no deadline, so a hung
+  // config read left the "Loading…" pill beside the title forever
+  // even though the rest of the page had rendered. 15s now ends in
+  // the Offline state below — never a stuck pill.
+  var controller = new AbortController();
+  var loadTimer = setTimeout(function () { controller.abort(); }, 15000);
   try {
-    var res = await fetch(CAI_CONFIG_URL, { credentials: 'same-origin', cache: 'no-store' });
+    var res = await fetch(CAI_CONFIG_URL, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     var data = await res.json();
     if (!data || !data.config) throw new Error('empty config');
     /* The branding hook may have switched tenants mid-flight — never
-       apply one account's config to another account's cache. */
-    if (TENANT !== 'troy' || TENANT !== tenantAtFetch) return;
+       apply one account's config to another account's cache. The
+       pill must clear on this return too (Nov 28, 2026): it used to
+       sit on "Loading…" forever, because this was the one exit that
+       never touched the save state. */
+    if (TENANT !== 'troy' || TENANT !== tenantAtFetch) { setSaveState(null); return; }
     var patch = caiApplyServerToState(data.config, BRAND_NAME);
     caiApplyingServer = true;
     try {
@@ -2229,6 +2238,8 @@ async function loadServerConfig() {
   } catch (e) {
     /* Offline: keep the localStorage fallback cache, say so. */
     setSaveState('Offline — using saved copy on this device', 'amber');
+  } finally {
+    clearTimeout(loadTimer);
   }
 }
 /* The hook the pure storage layer calls after every local save. */
