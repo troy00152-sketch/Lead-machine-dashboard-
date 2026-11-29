@@ -9,7 +9,12 @@
 //   GET  ?action=thread&phone=<digits|e164>      one thread; marks it read;
 //                                                the response also carries
 //                                                the contact's DND state
-//                                                (cc-dnd) as `dnd`
+//                                                (cc-dnd) as `dnd` and the
+//                                                resolved contact (name +
+//                                                property address from the
+//                                                enrollment record, else
+//                                                the address named in the
+//                                                messages) as `contact`
 //   POST {action:'dnd-set', phone, channels}     manual DND: set the
 //                                                per-channel DND state
 //                                                {sms, email, call} on the
@@ -246,6 +251,65 @@ function cleanStr(v, max) {
   return s.length > max ? s.slice(0, max) : s;
 }
 
+// ---- contact resolution (Nov 28, 2026 — sweep defects 3 + 4) ----
+// A thread record almost never carries a name or an address: the
+// webhook creates threads with name '' and no address1. The name +
+// property address live on the ENROLLMENT record in the
+// cc-enrollments store (same store the stats action already reads
+// for the engine counter), keyed by the same phone digits. The
+// Conversations list, the thread header and the contact panel all
+// read through here, so a seller's name is searchable and the header
+// never shows "—" for a thread whose enrollment knows who they are.
+// Fail-soft: any store/read failure returns null and the caller
+// keeps whatever the thread itself carries — a missing enrollment
+// never breaks the list or the thread view.
+async function loadEnrollmentContact(event, key) {
+  try {
+    const es = enrollStore(event);
+    const rec = await readJson(es, key);
+    if (!rec || typeof rec !== 'object') return null;
+    const first = cleanStr(rec.firstName, 100);
+    const last = cleanStr(rec.lastName, 100);
+    const name = cleanStr(rec.name, 200) || [first, last].filter(Boolean).join(' ');
+    return {
+      name: name || '',
+      address1: cleanStr(rec.address1 || rec.address, 300),
+      city: cleanStr(rec.city, 100),
+      state: cleanStr(rec.state, 40),
+      market: cleanStr(rec.market, 40),
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+// Last-resort address: the sweep found threads whose header showed
+// "—" even though the property address sits in the message text
+// itself (the seller's own reply names it). A house number + street
+// suffix is a real street address; anything weaker is not guessed.
+const STREET_ADDRESS_RE = /\b\d{1,6}\s+(?:[A-Za-z0-9.'-]+\s+){0,4}?(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Ct|Court|Blvd|Boulevard|Way|Ter|Terrace|Pl|Place)\b/i;
+function extractAddressFromMessages(messages) {
+  for (const m of messages || []) {
+    if (!m || typeof m.body !== 'string') continue;
+    const hit = m.body.match(STREET_ADDRESS_RE);
+    if (hit) return cleanStr(hit[0], 120);
+  }
+  return '';
+}
+
+// Enrich one list entry (or thread) with the enrollment contact:
+// thread fields win when present; the enrollment fills blanks only.
+// Returns the contact used (null when nothing was found).
+function applyEnrollmentContact(entry, contact) {
+  if (!contact) return null;
+  if (!entry.name && contact.name) entry.name = contact.name;
+  if (!entry.address1 && contact.address1) entry.address1 = contact.address1;
+  if (!entry.city && contact.city) entry.city = contact.city;
+  if (!entry.state && contact.state) entry.state = contact.state;
+  if (!entry.market && contact.market) entry.market = contact.market;
+  return contact;
+}
+
 // Notifications panel: one row per conversation (phone), like GoHighLevel —
 // NOT one row per flag. The watchdog can raise several flags for the same
 // phone (e.g. an unreplied text + a completed-call entry + a stuck-call
@@ -323,6 +387,19 @@ exports.handler = async (event) => {
       let list = Object.entries(idx.threads).map(([key, t]) => ({ key, ...t }));
       if (market) list = list.filter((t) => (t.market || '') === market);
       list.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+      // Name/address enrichment (Nov 28, 2026 — sweep defect 3):
+      // the index holds name '' for most threads, so a name search
+      // ("Sylvia") could never match the list even though the
+      // enrollment knows her. Fill blanks from the enrollment
+      // record, in batches of 10 like the stats scan; a missing
+      // enrollment (or an unreadable store) leaves the entry as-is.
+      const needsContact = list.filter((t) => !t.name || !t.address1);
+      for (let i = 0; i < needsContact.length; i += 10) {
+        await Promise.all(needsContact.slice(i, i + 10).map(async (t) => {
+          const contact = await loadEnrollmentContact(event, t.key);
+          applyEnrollmentContact(t, contact);
+        }));
+      }
       const unreadTotal = list.reduce((n, t) => n + (t.unread || 0), 0);
       return ok({ threads: list, count: list.length, unreadTotal });
     }
@@ -371,7 +448,35 @@ exports.handler = async (event) => {
           dndState = null;
         }
       }
-      return ok({ thread, markedRead: wasUnread, dnd: dndState });
+      // Contact resolution (Nov 28, 2026 — sweep defect 4): the
+      // thread header showed Contact name "—" and Property address
+      // "—" because thread.name / thread.address1 are blank for
+      // most threads. Resolve from the enrollment record first
+      // (name + address1 + city/state), then from the address named
+      // in the message text itself. Thread fields win when present;
+      // nothing here invents a name or an address.
+      const contact = {
+        name: thread.name || '',
+        address1: thread.address1 || thread.address || '',
+        city: thread.city || '',
+        state: thread.state || '',
+        market: thread.market || '',
+        phone: thread.phone || '',
+      };
+      const enrolled = await loadEnrollmentContact(event, key);
+      if (enrolled) {
+        if (!contact.name && enrolled.name) contact.name = enrolled.name;
+        if (!contact.address1 && enrolled.address1) contact.address1 = enrolled.address1;
+        if (!contact.city && enrolled.city) contact.city = enrolled.city;
+        if (!contact.state && enrolled.state) contact.state = enrolled.state;
+        if (!contact.market && enrolled.market) contact.market = enrolled.market;
+      }
+      if (!contact.address1) contact.address1 = extractAddressFromMessages(thread.messages);
+      if (contact.name) thread.name = contact.name;
+      if (contact.address1) thread.address1 = contact.address1;
+      if (contact.city) thread.city = contact.city;
+      if (contact.state) thread.state = contact.state;
+      return ok({ thread, markedRead: wasUnread, dnd: dndState, contact });
     }
 
     if (action === 'dnd-set') {
@@ -595,6 +700,9 @@ exports.handler = async (event) => {
 exports._test = {
   etDateString,
   groupNotifFlags,
+  loadEnrollmentContact,
+  extractAddressFromMessages,
+  applyEnrollmentContact,
   setStoreFactory(fn) {
     storeFactory = fn;
   },

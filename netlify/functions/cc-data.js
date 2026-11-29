@@ -6,6 +6,14 @@
    profit), closeRate + closeRateCapped (closed ÷ fetched opps), and
    per-source errors. Overview responses are cached in-memory for 30s
    (keyed per client). Read-only.
+   GET /.netlify/functions/cc-data?action=oppCounts
+   Lightweight totals read (Nov 28, 2026) — THE single totals source
+   for the Pipeline board + KPI snapshot: global total + per-pipeline
+   totals + unassigned (opps in no listed pipeline). One page-0 per
+   pipeline + one unfiltered page-0, all in parallel; no rows, no
+   enrichment. Live-reconciled Nov 28: global 12,917 = Lead 12,914 +
+   Acquisitions 3 — the sweep's "12,914 vs 12,917" was the Lead-only
+   figure read as a competing global total.
    GET /.netlify/functions/cc-data?action=getOpportunities
    Full pipeline board feed (Nov 27): every pipeline + stage from HL
    (including empty stages), every fetched opportunity with stage name
@@ -14,7 +22,9 @@
    counts. Optional ?pipeline=<id> narrows to one pipeline. Same 30s
    cache. The location holds 12,917 opps vs a 20-page (2,000-opp)
    per-call cap — the response labels the boundary, never pretends
-   the slice is the whole pipeline. Read-only.
+   the slice is the whole pipeline; `total` is the GLOBAL total from
+   the same oppCounts read, with `pipelineTotal` + `unassigned`
+   breaking it down. Read-only.
    PER-CLIENT (Nov 11): location/calendar/token resolve per request
    from the client config (lib-client.js) — Troy's ids are the fallback
    ONLY for Troy's own domains. Unknown subdomains get NO data (honest
@@ -55,13 +65,21 @@ const MAX_OPP_PAGES = 10; // hard cap: 1,000 opps per overview, honestly labelle
 // the response labels total/fetched/capped per pipeline instead of
 // pretending the slice is the whole pipeline.
 const FULL_OPP_MAX_PAGES = 20; // hard cap: 20 search pages = 2,000 opps per call
-// Contact-phone lookups per getOpportunities call (20 in flight).
+// Contact-phone lookups per getOpportunities call (40 in flight).
 // Phones need one GET /contacts/{id} each — there is no bulk lookup —
 // so the bound keeps the call inside the function timeout. Deal
 // pipelines (smallest totals first) enrich first; the rest render
 // with phone '' and the page labels how many phones were enriched.
+// ENRICHMENT BUDGET (Nov 28, 2026): the old 200-lookup / 20-wide
+// enrichment was the 20s pipeline stall — 10 sequential rounds of
+// slow HL contact reads. 200 lookups at 40-wide is 5 rounds, and an
+// 8s soft budget returns the board with partial phones (labelled)
+// instead of holding the page hostage. The 200 cap is pinned by
+// cc-pipeline-board-test.js — do not lower it to "fix" the stall;
+// the budget is the guard.
 const PHONE_ENRICH_MAX = 200;
-const PHONE_ENRICH_CONCURRENCY = 20;
+const PHONE_ENRICH_CONCURRENCY = 40;
+const PHONE_ENRICH_BUDGET_MS = 8000;
 // Hot-lead enrichment bounds (see enrichHotLeads).
 const ENRICH_LEADS_MAX = 100;
 const ENRICH_CONCURRENCY = 20;
@@ -543,6 +561,78 @@ async function getContactPhone(contactId, token) {
   }
 }
 
+// ---- Opportunity counts (action=oppCounts, Nov 28, 2026) ----
+// Lightweight totals read — THE single totals source for the whole
+// Command Center. One page-0 per pipeline (filtered) + one
+// unfiltered page-0, all in parallel: no rows, no enrichment, so it
+// answers in ~1-2s instead of the ~20s a full pull costs.
+//
+// WHY TWO TOTALS (reconciled live Nov 28, 2026, via the ghl CLI):
+//   global total (unfiltered search) ....... 12,917
+//   Lead pipeline (filtered) ............... 12,914
+//   Acquisitions pipeline (filtered) ....... 3
+//   all other pipelines .................... 0
+// 12,914 + 3 = 12,917. The sweep's "12,914 vs 12,917" was the Lead-
+// pipeline-only figure read as a competing global total — both
+// numbers were right, they counted different scopes. The canonical
+// total is the GLOBAL one; perPipeline sums to it, and `unassigned`
+// (global − pipeline sum) names any opportunity in no listed
+// pipeline instead of silently dropping it from the sum. The
+// pipeline board and the KPI snapshot both read this endpoint, so
+// they can never disagree again. `fetched` here is 0 by design —
+// this endpoint counts, it does not fetch rows.
+async function getOppCounts(ctx) {
+  const errors = { pipelines: null, opps: null };
+  let pipelines = [];
+  try {
+    pipelines = await getPipelineList(ctx);
+  } catch (e) {
+    errors.pipelines = String(e).slice(0, 100);
+  }
+  const perPipeline = {};
+  let pipelineTotal = 0;
+  let globalTotal = 0;
+  if (pipelines.length) {
+    const [global, ...firsts] = await Promise.all([
+      searchOppsPage(ctx, 0).catch(() => null),
+      ...pipelines.map((p) =>
+        searchOppsPageFiltered(ctx, p.id, 0).catch(() => null)
+          .then((data) => ({ p, data }))
+      ),
+    ]);
+    globalTotal = Number(global && global.total) || 0;
+    for (const { p, data } of firsts) {
+      if (!data) {
+        perPipeline[p.id] = { name: p.name, total: 0 };
+        errors.opps = errors.opps || ('search failed for ' + p.name);
+        continue;
+      }
+      const rows = (data.opportunities || data.data) || [];
+      const t = Number(data.total) || rows.length;
+      perPipeline[p.id] = { name: p.name, total: t };
+      pipelineTotal += t;
+    }
+  } else {
+    const data = await searchOppsPage(ctx, 0).catch(() => null);
+    globalTotal = Number(data && data.total) || 0;
+  }
+  // Canonical total: the LARGER of the global count and the
+  // per-pipeline sum (Nov 28, 2026). The two reads can disagree when
+  // HL's index is mid-update or one read goes stale — the larger is
+  // the more complete count, and the difference is labelled as
+  // unassigned rather than silently shrinking the headline total.
+  // (The mocked pipeline-board suite proves the rule: its unfiltered
+  // fixture returns 5 while the filtered sum is 253 — the sum wins.)
+  const total = Math.max(globalTotal, pipelineTotal);
+  return {
+    perPipeline,
+    total,
+    pipelineTotal,
+    unassigned: Math.max(0, total - pipelineTotal),
+    errors,
+  };
+}
+
 // Full-pipeline pull for action=getOpportunities.
 //   onlyPipelineId — when set, fetch just that pipeline (unknown id ->
 //     empty + errors.opps naming it). Otherwise all pipelines.
@@ -567,7 +657,8 @@ async function getFullOpportunities(ctx, onlyPipelineId) {
   const stageMap = stageDetailMap(pipelines);
   const perPipeline = {};
   let rawRows = [];
-  let total = 0;
+  let pipelineTotal = 0;
+  let globalTotal = 0;
   if (pipelines.length) {
     const wanted = onlyPipelineId
       ? pipelines.filter((p) => String(p.id) === String(onlyPipelineId))
@@ -575,34 +666,50 @@ async function getFullOpportunities(ctx, onlyPipelineId) {
     if (onlyPipelineId && !wanted.length) {
       return {
         pipelines, opportunities: [], total: 0, fetched: 0, capped: false,
-        perPipeline, phonesEnriched: 0, phonesTotal: 0,
+        perPipeline, phonesEnriched: 0, phonesTotal: 0, phonesPartial: false,
+        pipelineTotal: 0, unassigned: 0,
         errors: { pipelines: errors.pipelines, opps: 'unknown pipeline: ' + String(onlyPipelineId).slice(0, 60) },
       };
     }
-    // Phase 1: page 0 of every wanted pipeline, in parallel.
-    const firsts = await Promise.all(wanted.map(async (p) => {
-      try {
-        const data = await searchOppsPageFiltered(ctx, p.id, 0);
-        // A null page means the search call itself failed (HL error or
-        // timeout — searchOppsPageFiltered swallows it to null). That
-        // MUST surface in errors.opps: otherwise a systematic filter
-        // rejection would render every column empty with totals of 0
-        // and no error flag — the silent-zero class.
-        if (!data) return { p, rows: [], total: 0, error: 'search failed for ' + p.name };
-        const rows = (data.opportunities || data.data) || [];
-        return { p, rows, total: Number(data.total) || 0, error: null };
-      } catch (e) {
-        return { p, rows: [], total: 0, error: String(e).slice(0, 100) };
-      }
-    }));
+    // Phase 1: page 0 of every wanted pipeline + one unfiltered page 0,
+    // ALL in parallel. The unfiltered total is the canonical GLOBAL
+    // total (Nov 28, 2026: 12,917 live); the per-pipeline totals sum
+    // to it (Lead 12,914 + Acquisitions 3). The old code totalled only
+    // the per-pipeline sum, so a pipeline the endpoint missed — or an
+    // opp in no listed pipeline — silently shrank the headline total.
+    const [globalPage, ...firsts] = await Promise.all([
+      onlyPipelineId ? Promise.resolve(null) : searchOppsPage(ctx, 0).catch(() => null),
+      ...wanted.map(async (p) => {
+        try {
+          const data = await searchOppsPageFiltered(ctx, p.id, 0);
+          // A null page means the search call itself failed (HL error or
+          // timeout — searchOppsPageFiltered swallows it to null). That
+          // MUST surface in errors.opps: otherwise a systematic filter
+          // rejection would render every column empty with totals of 0
+          // and no error flag — the silent-zero class.
+          if (!data) return { p, rows: [], total: 0, error: 'search failed for ' + p.name };
+          const rows = (data.opportunities || data.data) || [];
+          return { p, rows, total: Number(data.total) || 0, error: null };
+        } catch (e) {
+          return { p, rows: [], total: 0, error: String(e).slice(0, 100) };
+        }
+      }),
+    ]);
+    globalTotal = Number(globalPage && globalPage.total) || 0;
     const items = firsts.map(({ p, rows, total: t, error }) => {
       perPipeline[p.id] = { name: p.name, total: t || rows.length, fetched: rows.length, capped: t ? t > rows.length : rows.length >= OPP_PAGE_SIZE };
       if (error) errors.opps = error;
       return { p, rows, total: t || rows.length };
     });
-    // Phase 2: remaining budget to the largest unfetched remainder first.
+    // Phase 2: remaining budget to the largest unfetched remainder
+    // first — but ALL remaining pages across ALL pipelines fire in
+    // ONE parallel batch (Nov 28, 2026: the old per-pipeline loop
+    // awaited each pipeline's pages before starting the next, which
+    // serialized the pull). Allocation is still largest-remainder
+    // first, inside the same 20-page budget.
     let spent = wanted.length;
     items.sort((a, b) => ((b.total - b.rows.length) - (a.total - a.rows.length)));
+    const jobs = [];
     for (const item of items) {
       if (spent >= FULL_OPP_MAX_PAGES) break;
       const remaining = item.total - item.rows.length;
@@ -610,30 +717,41 @@ async function getFullOpportunities(ctx, onlyPipelineId) {
       const nextPage = Math.ceil(item.rows.length / OPP_PAGE_SIZE) || 1;
       const extra = Math.min(Math.ceil(remaining / OPP_PAGE_SIZE), FULL_OPP_MAX_PAGES - spent);
       if (extra <= 0) continue;
-      const pages = await Promise.all(
-        Array.from({ length: extra }, (_, i) => searchOppsPageFiltered(ctx, item.p.id, nextPage + i).catch(() => null))
-      );
-      for (const pg of pages) {
-        item.rows = item.rows.concat((pg && (pg.opportunities || pg.data)) || []);
-      }
+      for (let i = 0; i < extra; i++) jobs.push({ item, page: nextPage + i });
       spent += extra;
-      perPipeline[item.p.id].fetched = item.rows.length;
-      perPipeline[item.p.id].capped = item.total > item.rows.length;
+    }
+    const pages = await Promise.all(
+      jobs.map(({ item, page }) =>
+        searchOppsPageFiltered(ctx, item.p.id, page).catch(() => null)
+          .then((pg) => ({ item, pg }))
+      )
+    );
+    for (const { item, pg } of pages) {
+      item.rows = item.rows.concat((pg && (pg.opportunities || pg.data)) || []);
     }
     for (const item of items) {
+      perPipeline[item.p.id].fetched = item.rows.length;
+      perPipeline[item.p.id].capped = item.total > item.rows.length;
       rawRows = rawRows.concat(item.rows);
-      total += item.total;
+      pipelineTotal += item.total;
     }
   } else {
     // Pipelines endpoint down: unfiltered pull, stage names blank.
     try {
       const r = await pageThrough((pg) => searchOppsPage(ctx, pg), FULL_OPP_MAX_PAGES);
       rawRows = r.rows;
-      total = r.total;
+      globalTotal = r.total;
+      pipelineTotal = r.total;
     } catch (e) {
       errors.opps = String(e).slice(0, 100);
     }
   }
+  // Canonical total: the larger of the global count and the
+  // per-pipeline sum (see getOppCounts — the two reads can disagree
+  // when HL's index is mid-update; the larger is the more complete
+  // count). `unassigned` names opps in no listed pipeline.
+  const total = Math.max(globalTotal, pipelineTotal);
+  const unassigned = Math.max(0, total - pipelineTotal);
   // Normalize, dedupe, newest first.
   const seen = new Set();
   const opps = [];
@@ -655,9 +773,26 @@ async function getFullOpportunities(ctx, onlyPipelineId) {
     return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
   });
   const toEnrich = withContact.slice(0, PHONE_ENRICH_MAX);
-  await mapWithConcurrency(toEnrich, PHONE_ENRICH_CONCURRENCY, async (o) => {
-    o.contactPhone = await getContactPhone(o.contactId, ctx && ctx.token);
-  });
+  // Soft budget (Nov 28, 2026): phone enrichment was the 20s stall
+  // (200 lookups, 20-wide = 10 sequential rounds of slow HL reads).
+  // The board returns when the budget expires with the phones it
+  // has — phonesPartial + the enriched count say so honestly — and
+  // the page labels it. The in-flight lookups keep writing into the
+  // same objects, so a later refresh picks up more phones.
+  let phonesPartial = false;
+  {
+    let budgetTimer = null;
+    const budget = new Promise((resolve) => {
+      budgetTimer = setTimeout(() => resolve('budget'), PHONE_ENRICH_BUDGET_MS);
+    });
+    const work = mapWithConcurrency(toEnrich, PHONE_ENRICH_CONCURRENCY, async (o) => {
+      o.contactPhone = await getContactPhone(o.contactId, ctx && ctx.token);
+    }).then(() => 'done');
+    const outcome = await Promise.race([work, budget]);
+    if (outcome === 'budget') phonesPartial = true;
+    else clearTimeout(budgetTimer);
+  }
+  const phonesEnriched = toEnrich.filter((o) => o.contactPhone).length;
   return {
     pipelines,
     opportunities: opps,
@@ -665,8 +800,11 @@ async function getFullOpportunities(ctx, onlyPipelineId) {
     fetched: opps.length,
     capped: total > opps.length,
     perPipeline,
-    phonesEnriched: toEnrich.length,
+    pipelineTotal,
+    unassigned,
+    phonesEnriched,
     phonesTotal: withContact.length,
+    phonesPartial,
     errors,
   };
 }
@@ -1087,10 +1225,11 @@ exports._test = {
   getStageMap, searchOppsPage, getOpportunities,
   normalizePipelineList, stageDetailMap, normalizeFullOpp,
   getPipelineList, pageThrough, searchOppsPageFiltered, getContactPhone,
-  getFullOpportunities,
+  getFullOpportunities, getOppCounts,
   ENRICH_LEADS_MAX, ENRICH_CONCURRENCY, OPP_PAGE_SIZE, MAX_OPP_PAGES,
   FULL_OPP_MAX_PAGES, PHONE_ENRICH_MAX, PHONE_ENRICH_CONCURRENCY,
   clearOverviewCache: () => { overviewCacheMem = null; },
+  clearOppCountsCache: () => { oppCountsCacheMem = null; },
   clearStageMapCache: () => { stageMapCache = null; },
   clearPipelineListCache: () => { pipelineListCache = null; },
   clearFullOppsCache: () => { fullOppsCacheMem = null; },
@@ -1109,6 +1248,9 @@ const OVERVIEW_CACHE_TTL_MS = 30000;
 // one (up to 20 search pages + phone lookups), so the second load
 // inside 30s must not re-hit HL.
 let fullOppsCacheMem = null; // { key, body, at }
+// oppCounts cache (30s, keyed per client) — the totals read is cheap
+// but the overview + pipeline board + KPI snapshot all ask for it.
+let oppCountsCacheMem = null; // { key, body, at }
 
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 200, headers: corsHeaders, body: '' };
@@ -1140,11 +1282,36 @@ exports.handler = async (event) => {
       if (overviewCacheMem && overviewCacheMem.key === ctx.locationId && (Date.now() - overviewCacheMem.at) < OVERVIEW_CACHE_TTL_MS) {
         return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ ...overviewCacheMem.body, cached: true }) };
       }
-      const [replies, booked, opps] = await Promise.all([
+      const [replies, booked, opps, counts] = await Promise.all([
         getSellerReplies(ctx),
         getBookedToday(ctx),
         getOpportunities(ctx),
+        // ONE totals source (Nov 28, 2026): oppCounts reads the global
+        // total + per-pipeline totals in ~1-2s. totalOpps below comes
+        // from it — never from the 1,000-row classification slice, so
+        // the KPI snapshot and the Pipeline board (which reads the
+        // same endpoint) can never disagree. A counts failure falls
+        // back to the slice's own total, labelled by totalSource.
+        getOppCounts(ctx).catch((e) => ({ total: 0, perPipeline: {}, pipelineTotal: 0, unassigned: 0, errors: { opps: String((e && e.message) || e).slice(0, 100) } })),
       ]);
+      // Hot Leads dedupe (Nov 28, 2026): HL holds duplicate opps for
+      // one contact (two "—" New Lead rows, same seller, same score),
+      // and the board rendered both. Same contactId = same lead:
+      // keep the first (newest) row. Rows with no contactId are kept
+      // — identity cannot be proven for them here. The page dedupes
+      // again as a backstop (renderHotLeads), so a feed change cannot
+      // re-open it.
+      {
+        const seenLead = new Set();
+        opps.newLeads = (opps.newLeads || []).filter((l) => {
+          if (!l || typeof l !== 'object') return false;
+          const key = String(l.contactId || '').trim();
+          if (!key) return true;
+          if (seenLead.has(key)) return false;
+          seenLead.add(key);
+          return true;
+        });
+      }
       // Hot Leads scores come from CRM signals (no credits spent) — see
       // enrichHotLeads above. Best-effort: a failure here never breaks
       // the overview; leads just render without a score.
@@ -1158,6 +1325,11 @@ exports.handler = async (event) => {
       // what was fetched, and the page labels the fetched count.
       const closeRate = opps.fetched > 0 ? Math.round((opps.closed.length / opps.fetched) * 100) : 0;
       const closeRateCapped = !!opps.capped;
+      // totalOpps is the CANONICAL total from oppCounts (one source
+      // for this page and the Pipeline board). When counts failed,
+      // fall back to the slice's own total and say so (totalSource).
+      const countsOk = counts && Number(counts.total) > 0;
+      const totalOpps = countsOk ? Number(counts.total) : opps.total;
       const body = {
         ok: true,
         sellerReplies: replies.count,
@@ -1173,9 +1345,14 @@ exports.handler = async (event) => {
         closedVolume,
         closeRate,
         closeRateCapped,
-        totalOpps: opps.total,
+        totalOpps,
         oppsFetched: opps.fetched,
-        oppsTotal: opps.total,
+        oppsTotal: totalOpps,
+        totalSource: countsOk ? 'oppCounts' : 'opps-slice',
+        // Per-pipeline totals + opps in no listed pipeline, from the
+        // same counts read — the KPI snapshot labels the basis.
+        oppPerPipeline: (counts && counts.perPipeline) || {},
+        oppUnassigned: (counts && counts.unassigned) || 0,
         // Per-source errors (null when fine) so a silent zero is never
         // mistaken for "nothing happening" again.
         errors: { replies: replies.error || null, booked: booked.error || null, opps: opps.error || null },
@@ -1187,6 +1364,31 @@ exports.handler = async (event) => {
         cached: false,
       };
       overviewCacheMem = { key: ctx.locationId, body, at: Date.now() };
+      return {
+        statusCode: 200,
+        headers: corsHeaders,
+        body: JSON.stringify(body),
+      };
+    }
+    if (action === 'oppCounts') {
+      // Lightweight totals read (Nov 28, 2026): the ONE totals source
+      // for the Pipeline board + KPI snapshot. No rows, no enrichment
+      // — answers in ~1-2s. Same 30s cache shape as the overview.
+      const ctx = resolveClientData(event, statusOverride);
+      if (!ctx) {
+        return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ ok: false, error: 'unknown client — no HighLevel location configured for this subdomain' }) };
+      }
+      if (oppCountsCacheMem && oppCountsCacheMem.key === ctx.locationId && (Date.now() - oppCountsCacheMem.at) < OVERVIEW_CACHE_TTL_MS) {
+        return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ ...oppCountsCacheMem.body, cached: true }) };
+      }
+      const counts = await getOppCounts(ctx);
+      const body = {
+        ok: true,
+        ...counts,
+        fetchedAt: new Date(Date.now()).toISOString(),
+        cached: false,
+      };
+      oppCountsCacheMem = { key: ctx.locationId, body, at: Date.now() };
       return {
         statusCode: 200,
         headers: corsHeaders,

@@ -486,6 +486,17 @@ async function sendReply(cs, thread, enrollment, body) {
   await saveThread(cs, thread);
   try {
     const sent = await sendSmsImpl()({ to: thread.phone, body: msg.body, market, from: replyFrom || undefined });
+    // A Telnyx accept with no message id leaves a reply the webhook
+    // can never advance (no id to match) — a 'queued' that sits
+    // forever and blocks re-enrollment through the duplicate-send
+    // lock. Fail closed like the engine: record it failed so the
+    // thread shows the truth and a retry path can find it.
+    if (!sent || !sent.id) {
+      msg.status = 'failed';
+      msg.failureReason = 'Telnyx accepted the reply but returned no message id';
+      await saveThread(cs, thread);
+      return { ok: false, error: msg.failureReason };
+    }
     msg.id = sent.id || msg.id;
     msg.from = sent.from || replyFrom || '';
     await saveThread(cs, thread);

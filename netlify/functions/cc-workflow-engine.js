@@ -60,6 +60,8 @@
 //                      id/from; the webhook advances the status).
 'use strict';
 
+const crypto = require('crypto');
+
 let blobs = null;
 try {
   blobs = require('@netlify/blobs');
@@ -190,6 +192,24 @@ function counterKey(ts) {
 // finds — a scan can never resurrect a send.
 const INDEX_SCAN_MS = 2 * 60 * 1000;
 const SCAN_CAP = 2000;
+
+// ---- send claim (Nov 28, 2026 — cross-tick double-send) ----
+// Two ticks overlapping (a slow tick + the next cron fire, or a manual
+// double-fire) can both load the same queued record, both pass the
+// duplicate-send lock, and both text the seller. The pre-send re-read
+// below closes the sequential case; the claim closes the simultaneous
+// one: the tick stamps {token, at} on the record and re-reads to prove
+// its token is the one in the store before sending. A claim is live
+// for CLAIM_TTL_MS — long enough for a slow send to finish, short
+// enough that a crashed tick's claim never wedges the record (the
+// next tick reclaims it once stale).
+const CLAIM_TTL_MS = 5 * 60 * 1000;
+function isLiveClaim(claim, now) {
+  if (!claim || typeof claim !== 'object') return false;
+  const at = Number(claim.at);
+  if (!Number.isFinite(at)) return false;
+  return now - at < CLAIM_TTL_MS;
+}
 const lastIndexScanAt = {};
 async function scanQueuedRecords(s, market, idx) {
   const known = new Set(Object.keys((idx && idx.enrollments) || (await loadEnrollIndex(s)).enrollments || {}));
@@ -289,6 +309,14 @@ function preserveNewerMarkers(rec, fresh) {
   // was loaded must survive — it is what the duplicate-send lock reads.
   if (fresh.sentAt != null && rec.sentAt == null) rec.sentAt = fresh.sentAt;
   if (fresh.messageId != null && !rec.messageId) rec.messageId = fresh.messageId;
+  // Send claim: a NEWER rival claim (another tick stamped later) wins
+  // over this copy's claim — the writer carrying the older claim must
+  // see the rival's token, not overwrite it with its own. Only when
+  // this copy carries a claim: a deliberate clear (send done / send
+  // failed, claim set to null) must never resurrect a stale one.
+  if (rec.sendClaim && fresh.sendClaim && typeof fresh.sendClaim === 'object' && fresh.sendClaim.at != null) {
+    if (Number(fresh.sendClaim.at) > Number(rec.sendClaim.at || 0)) rec.sendClaim = fresh.sendClaim;
+  }
   return rec;
 }
 
@@ -430,8 +458,26 @@ function listingVerifiedOf(c, lt) {
   return c.listingVerified === true || lt.includes('listing-verified') || lt.includes('priced-verified');
 }
 
+// Contact facts the Contacts page renders (Nov 28, 2026): the enroll
+// record is the Contacts-table source (cc-enroll-api.js normalizeContact
+// reads rec.email / rec.state / rec.postalCode), but enroll() never
+// stored them — the Email column read "—" throughout. Caps match the
+// `update` action's editable map in cc-enroll-api.js. postalCode accepts
+// the `zip` alias, as the CSV/enroll payloads use both.
+function contactFactsOf(c) {
+  const out = {};
+  const email = c && c.email != null ? String(c.email).trim().slice(0, 200) : '';
+  if (email) out.email = email;
+  const state = c && c.state != null ? String(c.state).trim().slice(0, 40) : '';
+  if (state) out.state = state;
+  const zipRaw = c ? (c.postalCode != null ? c.postalCode : c.zip) : null;
+  const zip = zipRaw != null ? String(zipRaw).trim().slice(0, 20) : '';
+  if (zip) out.postalCode = zip;
+  return out;
+}
+
 // enroll(contact, event?) -> {ok:true, enrollment} | {ok:false, reason}
-// contact: {phone, name, firstName?, address1, city, market?, tags: []}
+// contact: {phone, name, firstName?, address1, city, state?, postalCode?/zip?, email?, market?, tags: []}
 async function enroll(contact, event) {
   const c = contact || {};
   let key;
@@ -498,6 +544,10 @@ async function enroll(contact, event) {
       const mergedPricing = { ...extractPricing(existing), ...newPricing };
       if (Object.keys(mergedPricing).length) merged.pricing = mergedPricing;
       else delete merged.pricing;
+      // Contact facts (Nov 28, 2026): incoming non-blank email/state/zip
+      // win, matching the pricing merge; absent fields keep existing.
+      const mergedFacts = contactFactsOf(c);
+      for (const k of ['email', 'state', 'postalCode']) if (mergedFacts[k] != null) merged[k] = mergedFacts[k];
       if (listingVerified || existing.listingVerified === true) merged.listingVerified = true;
       if (c.phoneType != null && c.phoneType !== '') merged.phoneType = c.phoneType;
       if (c.legalDescription != null && String(c.legalDescription).trim() !== '') merged.legalDescription = String(c.legalDescription);
@@ -544,6 +594,12 @@ async function enroll(contact, event) {
   };
   if (Object.keys(newPricing).length) rec.pricing = newPricing;
   if (listingVerified) rec.listingVerified = true;
+  // Contact facts (Nov 28, 2026): persist email/state/zip on the fresh
+  // record — the Contacts page reads them from here.
+  const freshFacts = contactFactsOf(c);
+  if (freshFacts.email) rec.email = freshFacts.email;
+  if (freshFacts.state) rec.state = freshFacts.state;
+  if (freshFacts.postalCode) rec.postalCode = freshFacts.postalCode;
   if (c.phoneType != null && c.phoneType !== '') rec.phoneType = c.phoneType;
   // Legal description (Nov 27): cc-enroll-api.js carries it on the
   // contact record and the drawer edits it — the fresh enrollment
@@ -557,6 +613,13 @@ async function enroll(contact, event) {
     }
     if (rec.legalDescription == null && terminalExisting.legalDescription != null && String(terminalExisting.legalDescription).trim() !== '') {
       rec.legalDescription = String(terminalExisting.legalDescription);
+    }
+    // Contact facts (Nov 28, 2026): carry forward the terminal record's
+    // email/state/zip when the new contact carries none — same
+    // preservation rule as pricing/legalDescription above.
+    const keptFacts = contactFactsOf(terminalExisting);
+    for (const k of ['email', 'state', 'postalCode']) {
+      if (rec[k] == null && keptFacts[k] != null) rec[k] = keptFacts[k];
     }
     if (terminalSealed) {
       rec.dnd = true;
@@ -983,6 +1046,26 @@ async function tick(now, event) {
         res.action = 'ended-dnc';
         continue;
       }
+      // DUPLICATE-SEND RE-CHECK (Nov 28, 2026 — the cross-tick hole):
+      // the lock above ran on the tick-start copy. A concurrent tick
+      // may have SENT this record since — the fresh re-read just
+      // carried its sentAt/stage onto this copy, so re-check them
+      // here. Without this, two overlapping ticks both pass the lock
+      // and text the same seller twice.
+      if (rec.sentAt != null || (freshBeforeSend && freshBeforeSend.stage && freshBeforeSend.stage !== 'queued')) {
+        rec.stage = 'ended-already-texted';
+        rec.sendClaim = null;
+        await saveEnrollment(es, rec, idx);
+        res.action = 'ended-already-texted';
+        continue;
+      }
+      // A live claim means another tick owns this record's send right
+      // now — skip it (do NOT end it; its claim goes stale and the
+      // record becomes sendable again). Move to the next candidate.
+      if (freshBeforeSend && freshBeforeSend.sendClaim && isLiveClaim(freshBeforeSend.sendClaim, ts)) {
+        res.action = 'claim-held';
+        continue;
+      }
       // Fresh cap check: a concurrent tick may have spent the daily
       // cap since this tick's start-of-tick read — never send past it.
       const freshCounter = await loadCounter(es, ts);
@@ -998,6 +1081,47 @@ async function tick(now, event) {
         city: rec.city,
       });
 
+      // SPAM-TRIGGER GUARD (Nov 28, 2026): the rendered body is
+      // scanned at the send site — a builder override that reintroduced
+      // a trigger phrase must never go out. The record stays queued
+      // with the reason recorded (a fixed template sends it later);
+      // move to the next candidate, whose path may be clean.
+      const triggers = typeof wfStore.scanTemplate === 'function' ? wfStore.scanTemplate(body) : [];
+      if (triggers.length) {
+        rec.lastError = 'template blocked: ' + triggers.join(', ');
+        rec.lastAttemptAt = ts;
+        await saveEnrollment(es, rec, idx);
+        res.action = 'template-blocked';
+        res.error = rec.lastError;
+        continue;
+      }
+
+      // CLAIM + VERIFY (Nov 28, 2026): stamp this tick's claim, then
+      // re-read to prove OUR token is the one in the store. The
+      // stamp's save re-reads fresh first (preserving a newer rival
+      // claim), so if a concurrent tick's claim won the race the
+      // verify sees its token and this tick aborts without sending.
+      // Verify-to-send has no await between them, so the residual
+      // double-send window is one storage round-trip.
+      rec.sendClaim = { token: crypto.randomBytes(8).toString('hex'), at: ts };
+      await saveEnrollment(es, rec, idx);
+      const verifyClaim = await loadEnrollment(es, rec.key);
+      const sentMeanwhile =
+        verifyClaim && (verifyClaim.sentAt != null || (verifyClaim.stage && verifyClaim.stage !== 'queued'));
+      if (sentMeanwhile) {
+        rec.stage = 'ended-already-texted';
+        rec.sendClaim = null;
+        await saveEnrollment(es, rec, idx);
+        res.action = 'ended-already-texted';
+        continue;
+      }
+      const claimLost =
+        !verifyClaim || !verifyClaim.sendClaim || verifyClaim.sendClaim.token !== rec.sendClaim.token;
+      if (claimLost) {
+        res.action = 'claim-lost';
+        continue;
+      }
+
       let sent;
       try {
         sent = await sendSmsImpl()({ to: rec.phone, body, market: workflow.telnyxMarket });
@@ -1005,7 +1129,22 @@ async function tick(now, event) {
         // FAIL CLOSED: stay queued, record the error, append nothing.
         // Break, not continue — a provider error likely hits every
         // candidate this minute; retry next tick.
+        rec.sendClaim = null;
         rec.lastError = String((e && e.message) || e);
+        rec.lastAttemptAt = ts;
+        await saveEnrollment(es, rec, idx);
+        res.action = 'send-error';
+        res.error = rec.lastError;
+        break;
+      }
+
+      // A Telnyx 200 with no message id leaves a message the webhook
+      // can never advance (no id to match; reconcile skips pending-*
+      // ids) — a send that vanishes from every status view. Fail
+      // closed instead: stay queued, record why, retry next tick.
+      if (!sent || !sent.id) {
+        rec.sendClaim = null;
+        rec.lastError = 'Telnyx accepted the send but returned no message id — not marked sent, will retry';
         rec.lastAttemptAt = ts;
         await saveEnrollment(es, rec, idx);
         res.action = 'send-error';
@@ -1027,6 +1166,7 @@ async function tick(now, event) {
       rec.stage = 'sent';
       rec.sentAt = ts;
       rec.messageId = msg.id;
+      rec.sendClaim = null; // claim spent — the send landed
       rec.lastError = null;
       rec.lastAttemptAt = ts;
       await saveEnrollment(es, rec, idx);
@@ -1086,18 +1226,19 @@ async function retryFailedSends(market, event, opts) {
   const idx = await loadEnrollIndex(es);
   const requeued = [];
   const skipped = [];
-  for (const [key, entry] of Object.entries(idx.enrollments)) {
-    if (!entry || entry.market !== market || entry.stage !== 'sent') continue;
-    const rec = await loadEnrollment(es, key);
-    if (!rec) { skipped.push({ key, phone: (entry && entry.phone) || '', reason: 'record-gone' }); continue; }
+  let indexRecovered = 0;
+
+  // Shared eligibility + (when executing) re-queue for one record.
+  // Returns nothing; appends to requeued / skipped.
+  async function consider(key, rec, recoveredFromScan) {
     const lt = lowerTags(rec.tags);
-    if (lt.includes('dnc') || isSealedRecord(rec)) { skipped.push({ key, phone: rec.phone || '', reason: 'sealed' }); continue; }
+    if (lt.includes('dnc') || isSealedRecord(rec)) { skipped.push({ key, phone: rec.phone || '', reason: 'sealed' }); return; }
     const thread = await readJson(cs, key);
     const msgs = (thread && Array.isArray(thread.messages)) ? thread.messages : [];
     const outs = msgs.filter((m) => m && m.dir === 'out');
-    if (!outs.length) { skipped.push({ key, phone: rec.phone || '', reason: 'no-outbound' }); continue; }
-    if (msgs.some((m) => m && m.dir === 'in')) { skipped.push({ key, phone: rec.phone || '', reason: 'has-inbound' }); continue; }
-    if (!outs.every((m) => m.status === 'failed')) { skipped.push({ key, phone: rec.phone || '', reason: 'not-all-failed' }); continue; }
+    if (!outs.length) { skipped.push({ key, phone: rec.phone || '', reason: 'no-outbound' }); return; }
+    if (msgs.some((m) => m && m.dir === 'in')) { skipped.push({ key, phone: rec.phone || '', reason: 'has-inbound' }); return; }
+    if (!outs.every((m) => m.status === 'failed')) { skipped.push({ key, phone: rec.phone || '', reason: 'not-all-failed' }); return; }
     const failedIds = outs.map((m) => m.id).filter(Boolean);
     if (!dryRun) {
       rec.stage = 'queued';
@@ -1109,12 +1250,45 @@ async function retryFailedSends(market, event, opts) {
       rec.failedMessageIds = failedIds;
       await saveEnrollment(es, rec, idx, { clearSendAudit: true });
     }
-    requeued.push({ key, phone: rec.phone || '', failedMessageIds: failedIds });
+    const entry = { key, phone: rec.phone || '', failedMessageIds: failedIds };
+    if (recoveredFromScan) entry.indexRecovered = true;
+    requeued.push(entry);
   }
+
+  for (const [key, entry] of Object.entries(idx.enrollments)) {
+    if (!entry || entry.market !== market || entry.stage !== 'sent') continue;
+    const rec = await loadEnrollment(es, key);
+    if (!rec) { skipped.push({ key, phone: (entry && entry.phone) || '', reason: 'record-gone' }); continue; }
+    await consider(key, rec, false);
+  }
+
+  // INDEX-ORPHAN SCAN (Nov 28, 2026): the index can lose a 'sent'
+  // entry while the record survives (the same read-lag loss the
+  // tick's record scan repairs for 'queued' records) — a spam-failed
+  // seller invisible to the index would never appear in the retry
+  // list. Scan the records the index does not know and evaluate
+  // stage-'sent' records for this market the same way. A re-queued
+  // orphan is written back into the threaded index by saveEnrollment
+  // and the flush below, so it is an index entry again afterwards.
+  if (typeof es.list === 'function') {
+    try {
+      const res = await es.list();
+      const listed = (res && (res.blobs || res.keys)) || [];
+      for (const b of listed) {
+        const k = typeof b === 'string' ? b : (b && b.key);
+        if (!k || k === ENROLL_INDEX_KEY || idx.enrollments[k]) continue;
+        const rec = await loadEnrollment(es, k);
+        if (!rec || rec.market !== market || rec.stage !== 'sent') continue;
+        indexRecovered += 1;
+        await consider(k, rec, true);
+      }
+    } catch (e) { /* index-only fallback: the index loop above still ran */ }
+  }
+
   if (!dryRun) {
     try { await flushEnrollIndex(es, idx); } catch (e) { /* records are truth; next tick repairs the index */ }
   }
-  return { market, dryRun, requeued, skipped, at: ts };
+  return { market, dryRun, requeued, skipped, indexRecovered, at: ts };
 }
 
 // ---- stampPricing (the auto-pricing writer's write path) ----

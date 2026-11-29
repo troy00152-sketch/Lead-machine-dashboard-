@@ -1,14 +1,26 @@
 // coach-suggest.js — Live Call Coach suggestion endpoint (Ginn #4, live coach).
 // POST { system, user } -> { suggestions: [up to 3 short spoken replies] }.
-// The client (live-call.js) builds the prompt: deal facts + transcript +
-// the matched vetted line, with the grounding rules in the system prompt
-// (open at LAO, never above MAO, walk away gracefully, silence on opt-out).
-// This function is a thin LLM call: same OpenAI key/env pattern as
-// dashboard-ai.js (DASHBOARD_AI_API_KEY / LLM_API_KEY), 10s timeout —
-// a suggestion that takes longer is useless mid-call. Cost per call is a
-// few hundred tokens, fractions of a cent; it draws on the same OpenAI
-// balance as the SMS bot. No property data, no credits, no writes.
-const DEFAULT_MODEL = 'gpt-4.1';
+// The client (live-call.js / coach.html) builds the prompt: deal facts +
+// transcript + the matched vetted line, with the grounding rules in the
+// system prompt (open at LAO, never above MAO, walk away gracefully,
+// silence on opt-out). This function is a thin routed LLM call: 10s
+// timeout — a suggestion that takes longer is useless mid-call. Cost per
+// call is a few hundred tokens, fractions of a cent. No property data,
+// no credits, no writes.
+//
+// Models come from cc-model-router.js ('coach-suggest') — this file
+// hardcodes no model for the job. The chain is latency-first: Grok
+// direct first (non-reasoning, answers in seconds), then Gemini flash /
+// flash-lite, then the best small free model; paid top-of-the-line sits
+// last as a backstop only. The old direct-OpenAI call (dashboard OpenAI
+// key + base URL) is gone. The router carries the JSON requirement:
+// response_format json_object on the OpenRouter/xAI legs, a JSON-only
+// instruction on Google legs; the line-split fallback below still
+// covers a model that ignores the shape.
+// The seller bot is untouched — it still runs its own model in
+// bot/src/llm.js by design.
+const router = require('./cc-model-router');
+const COACH_JOB = 'coach-suggest';
 const TIMEOUT_MS = 10000;
 const MAX_TOKENS = 300;
 
@@ -26,17 +38,11 @@ exports.handler = async (event) => {
     return { statusCode: 405, headers: corsHeaders, body: JSON.stringify({ error: 'Method Not Allowed' }) };
   }
 
-  const apiKey = process.env.DASHBOARD_AI_API_KEY || process.env.LLM_API_KEY;
-  if (!apiKey) {
-    return {
-      statusCode: 503,
-      headers: corsHeaders,
-      body: JSON.stringify({ error: 'AI not wired yet' }),
-    };
-  }
-  const baseUrl = process.env.DASHBOARD_AI_BASE_URL || process.env.LLM_BASE_URL || 'https://api.openai.com/v1';
-  const model = process.env.DASHBOARD_AI_MODEL || process.env.LLM_MODEL || DEFAULT_MODEL;
-
+  // No API-key gate here any more: the router reports 'not_configured'
+  // itself when none of OPENROUTER_API_KEY / XAI_API_KEY / GEMINI_API_KEY
+  // is set, and complete() surfaces it as result.status (mapped below).
+  // The old DASHBOARD_AI_API_KEY / LLM_API_KEY gate belonged to the
+  // direct-OpenAI call and is gone with it.
   let body;
   try {
     body = JSON.parse(event.body || '{}');
@@ -50,37 +56,38 @@ exports.handler = async (event) => {
   }
 
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-    let res;
-    try {
-      res = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model,
-          temperature: 0.4,
-          max_tokens: MAX_TOKENS,
-          response_format: { type: 'json_object' },
-          messages: [
-            { role: 'system', content: system },
-            { role: 'user', content: user },
-          ],
-        }),
-      });
-    } finally {
-      clearTimeout(timer);
+    const result = await router.complete({
+      job: COACH_JOB,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ],
+      maxTokens: MAX_TOKENS,
+      timeoutMs: TIMEOUT_MS,
+      json: true,
+    });
+    if (!result.ok) {
+      if (result.status === 'not_configured') {
+        return {
+          statusCode: 503,
+          headers: corsHeaders,
+          body: JSON.stringify({
+            error: 'AI not wired yet',
+            setup: 'Add OPENROUTER_API_KEY, XAI_API_KEY or GEMINI_API_KEY to this Netlify site\u2019s environment variables (Functions scope), then redeploy.',
+          }),
+        };
+      }
+      if (result.status === 'no_credit') {
+        return {
+          statusCode: 402,
+          headers: corsHeaders,
+          body: JSON.stringify({ error: 'AI has no credit yet', detail: 'No funded provider answered — add prepaid credits and the coach wakes up on its own. Free models still work.' }),
+        };
+      }
+      throw new Error(result.error || 'AI request failed');
     }
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`LLM ${res.status}: ${text.slice(0, 200)}`);
-    }
-    const data = await res.json();
-    const content = String((data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '').trim();
+    const content = String(result.content || '').trim();
+    const model = result.model;
     let suggestions = [];
     try {
       const parsed = JSON.parse(content);
@@ -104,3 +111,6 @@ exports.handler = async (event) => {
     };
   }
 };
+
+// Offline checks (no network): node -e "const c=require('./coach-suggest.js'); console.log(c._test.COACH_JOB)"
+exports._test = { COACH_JOB, TIMEOUT_MS, MAX_TOKENS };

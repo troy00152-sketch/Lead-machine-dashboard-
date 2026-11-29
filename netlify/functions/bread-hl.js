@@ -4,9 +4,12 @@
 // as a Custom Menu Link ("Bread AI"), letting him talk to contacts, pull deals,
 // check workflows, and take action — all from one chat.
 //
-// Same pattern as dashboard-ai.js (OpenAI-compatible chat completions via a
-// Netlify function). The HighLevel Private Integration token lives ONLY in
-// Netlify env vars (HL_API_TOKEN) — never in browser code.
+// Models come from cc-model-router.js ('bread-hl') — Claude first, Grok
+// next, best free while the OpenRouter balance is $0. The LLM keys live
+// ONLY in Netlify env vars (OPENROUTER_API_KEY / XAI_API_KEY /
+// GEMINI_API_KEY) — never in browser code. The HighLevel Private
+// Integration token lives ONLY in Netlify env vars (HL_API_TOKEN) —
+// never in browser code.
 //
 // Frontend calls: POST /.netlify/functions/bread-hl
 //   { messages: [{ role: "user"|"assistant", content: "..." }] }
@@ -26,7 +29,6 @@
 // explicit review. No deploy until he says go.
 'use strict';
 
-const DEFAULT_MODEL = 'gpt-4.1';
 const TIMEOUT_MS = 25000;
 const HL_TIMEOUT_MS = 20000;
 const MAX_TOKENS = 900;          // keeps replies tight and cheap
@@ -630,37 +632,37 @@ HARD RULES:
 7. Timezones: Kansas City sellers are Central; all other markets Eastern.`;
 
 // ---- LLM chat with function calling ----
+// Models come from cc-model-router.js ('bread-hl') — this file
+// hardcodes no model for the job. The old direct-OpenAI call
+// (dashboard OpenAI key + base URL) is gone: the router walks Claude -> Grok -> best free, so Bread answers
+// while the OpenRouter balance is $0 and the paid primary wakes with
+// zero code change when Troy loads credits. DASHBOARD_AI_MODEL /
+// LLM_MODEL no longer affect this function. The seller bot is untouched
+// — it still runs its own model in bot/src/llm.js by design.
+// A router failure throws an Error carrying .routerStatus
+// ('not_configured' / 'no_credit' / 'error') so the handler can answer
+// 503 / 402 instead of a bare 502.
+const router = require('./cc-model-router');
+const BREAD_JOB = 'bread-hl';
 
-async function callLlm({ baseUrl, apiKey, model, messages, tools }) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  try {
-    const res = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.4,
-        max_tokens: MAX_TOKENS,
-        messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...messages],
-        ...(tools ? { tools } : {}),
-      }),
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`LLM ${res.status}: ${text.slice(0, 200)}`);
-    }
-    const data = await res.json();
-    const msg = data && data.choices && data.choices[0] && data.choices[0].message;
-    if (!msg) throw new Error('LLM returned no message');
-    return msg;
-  } finally {
-    clearTimeout(timer);
+async function callLlm({ messages, tools }) {
+  const result = await router.complete({
+    job: BREAD_JOB,
+    messages,
+    tools,
+    maxTokens: MAX_TOKENS,
+    timeoutMs: TIMEOUT_MS,
+  });
+  if (!result.ok) {
+    const err = new Error(result.error || 'LLM request failed');
+    err.routerStatus = result.status;
+    err.tried = result.tried;
+    throw err;
   }
+  return {
+    msg: { content: result.content || null, tool_calls: result.toolCalls || [] },
+    model: result.model,
+  };
 }
 
 const TOOL_HANDLERS = {
@@ -698,18 +700,23 @@ const TOOL_HANDLERS = {
   }),
 };
 
-async function runChat({ baseUrl, apiKey, model, hlToken, messages }) {
-  const convo = messages.slice();
+async function runChat({ hlToken, messages }) {
+  // The system prompt rides in the message list now: the router takes
+  // the whole conversation (it splits system/user itself on Google
+  // legs), where the old direct call prepended it inside callLlm.
+  const convo = [{ role: 'system', content: SYSTEM_PROMPT }, ...messages.slice()];
   const seenFailures = new Set(); // circuit breaker: don't retry the same failed tool+args
+  let lastModel = null;
   for (let iter = 0; iter <= MAX_TOOL_ITERATIONS; iter++) {
-    const msg = await callLlm({ baseUrl, apiKey, model, messages: convo, tools: HL_TOOLS });
+    const { msg, model } = await callLlm({ messages: convo, tools: HL_TOOLS });
+    lastModel = model;
     const toolCalls = (msg.tool_calls || []).filter(
       (tc) => tc && tc.type === 'function' && tc.function && TOOL_HANDLERS[tc.function.name]
     );
     if (!toolCalls.length) {
       const content = String(msg.content || '').trim();
       if (!content) throw new Error('LLM returned empty content');
-      return { reply: content };
+      return { reply: content, model: lastModel };
     }
     convo.push({ role: 'assistant', content: msg.content || null, tool_calls: msg.tool_calls });
     for (const tc of toolCalls.slice(0, MAX_TOOL_ITERATIONS)) {
@@ -763,17 +770,12 @@ exports.handler = async (event) => {
     return { statusCode: 405, headers: corsHeaders, body: JSON.stringify({ error: 'Method Not Allowed' }) };
   }
 
-  const apiKey = process.env.DASHBOARD_AI_API_KEY || process.env.LLM_API_KEY;
-  if (!apiKey) {
-    return {
-      statusCode: 503,
-      headers: corsHeaders,
-      body: JSON.stringify({
-        error: 'AI not wired yet',
-        setup: 'Add DASHBOARD_AI_API_KEY to this Netlify site\u2019s environment variables (Functions scope), then redeploy.',
-      }),
-    };
-  }
+  // No LLM API-key gate here any more: the router reports
+  // 'not_configured' itself when none of OPENROUTER_API_KEY /
+  // XAI_API_KEY / GEMINI_API_KEY is set, and runChat surfaces it as
+  // err.routerStatus (mapped to 503 below). The old
+  // DASHBOARD_AI_API_KEY / LLM_API_KEY gate belonged to the direct-
+  // OpenAI call and is gone with it. The HL token gate stays.
   const hlToken = process.env.HL_API_TOKEN;
   if (!hlToken) {
     return {
@@ -785,9 +787,6 @@ exports.handler = async (event) => {
       }),
     };
   }
-
-  const baseUrl = process.env.DASHBOARD_AI_BASE_URL || process.env.LLM_BASE_URL || 'https://api.openai.com/v1';
-  const model = process.env.DASHBOARD_AI_MODEL || process.env.LLM_MODEL || DEFAULT_MODEL;
 
   let body;
   try {
@@ -805,7 +804,7 @@ exports.handler = async (event) => {
   }
 
   try {
-    const { reply } = await runChat({ baseUrl, apiKey, model, hlToken, messages });
+    const { reply, model } = await runChat({ hlToken, messages });
     return {
       statusCode: 200,
       headers: corsHeaders,
@@ -813,6 +812,23 @@ exports.handler = async (event) => {
     };
   } catch (err) {
     console.error('[bread-hl]', err.message);
+    if (err.routerStatus === 'not_configured') {
+      return {
+        statusCode: 503,
+        headers: corsHeaders,
+        body: JSON.stringify({
+          error: 'AI not wired yet',
+          setup: 'Add OPENROUTER_API_KEY, XAI_API_KEY or GEMINI_API_KEY to this Netlify site\u2019s environment variables (Functions scope), then redeploy.',
+        }),
+      };
+    }
+    if (err.routerStatus === 'no_credit') {
+      return {
+        statusCode: 402,
+        headers: corsHeaders,
+        body: JSON.stringify({ error: 'AI has no credit yet', detail: 'No funded provider answered — add prepaid credits and Bread wakes up on its own. Free models still work.' }),
+      };
+    }
     return {
       statusCode: 502,
       headers: corsHeaders,
@@ -824,5 +840,5 @@ exports.handler = async (event) => {
 // Offline checks (no network): node -e "const b=require('./bread-hl.js'); console.log(Object.keys(b._test.TOOL_HANDLERS))"
 exports._test = {
   SYSTEM_PROMPT, HL_TOOLS, TOOL_HANDLERS, MAX_TOOL_ITERATIONS,
-  HL_LOCATION_ID, HL_API_BASE,
+  HL_LOCATION_ID, HL_API_BASE, BREAD_JOB, runChat,
 };

@@ -229,7 +229,14 @@ function failureReasonFrom(payload) {
   const errs = to.errors || payload.errors || [];
   if (errs.length) {
     const e = errs[0] || {};
-    return e.detail || e.title || e.code || 'Delivery failed';
+    // The carrier error CODE (30003 / 30005 / 30006 …) is recorded
+    // alongside the detail text (Nov 28, 2026): a bare detail string
+    // loses the code the retry triage and the failure census read
+    // by. Detail without a code still records as before.
+    const code = e.code != null ? String(e.code) : '';
+    const detail = e.detail || e.title || '';
+    if (code && detail) return code + ': ' + detail;
+    return detail || code || 'Delivery failed';
   }
   return 'Delivery failed';
 }
@@ -243,6 +250,12 @@ function finalizedStatus(payload) {
     return { status: 'failed', failureReason: failureReasonFrom(payload) };
   }
   if (st === 'sent') return { status: 'sent' };
+  // delivery_unverified (Nov 28, 2026): Telnyx accepted the message
+  // but the carrier never confirmed delivery. It WAS sent — leaving
+  // it 'queued' would hold it in "awaiting delivery" forever (and
+  // the reconcile sweep could never map it either). 'sent' is the
+  // honest terminal-ish state; it is not a failure.
+  if (st === 'delivery_unverified') return { status: 'sent' };
   return null;
 }
 
