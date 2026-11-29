@@ -48,6 +48,33 @@ const PATHS = ['A', 'B', 'C', 'D', 'E'];
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const ID_RE = /^[a-z0-9][a-z0-9-]*$/;
 
+// ---- spam-trigger scan (Nov 28, 2026) ----
+// The carrier spam filter blocked the old B ("talk numbers") and D
+// ("sell as-is / no fix-up needed") first texts on ~45% of Carolina
+// sends while the Riley soft opener delivered clean. These patterns
+// must never appear in a first text again — in a seed, in a
+// builder-stored override, or in a rendered body. scanTemplate(body)
+// returns the matched trigger labels (empty = clean). The engine
+// checks every rendered body at the send site (tick) and refuses to
+// send a tripped body, so even a builder edit that reintroduces a
+// trigger can never go out; the standalone tests fail the suite if
+// any seed or effective body ever trips the scan again.
+const SPAM_TRIGGER_PATTERNS = [
+  { re: /talk numbers/i, label: 'talk numbers' },
+  { re: /sell as-is/i, label: 'sell as-is' },
+  { re: /\bas-is\b/i, label: 'as-is' },
+  { re: /no fix-?up/i, label: 'no fix-up' },
+  { re: /moving on from/i, label: 'moving on from' },
+];
+function scanTemplate(body) {
+  const s = String(body == null ? '' : body);
+  const hits = [];
+  for (const p of SPAM_TRIGGER_PATTERNS) {
+    if (p.re.test(s)) hits.push(p.label);
+  }
+  return hits;
+}
+
 // ---- store plumbing (same pattern as cc-dnd.js / the engine) ----
 let storeFactory = null; // tests only: (name) -> store
 function makeStore(event) {
@@ -305,6 +332,8 @@ module.exports = {
   STORE_NAME,
   DOC_KEY,
   PATHS,
+  SPAM_TRIGGER_PATTERNS,
+  scanTemplate,
   sanitizeWorkflow,
   resolveWorkflows,
   workflowByTagFrom,

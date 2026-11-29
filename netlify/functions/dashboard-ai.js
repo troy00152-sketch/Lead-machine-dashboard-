@@ -1,13 +1,13 @@
 // netlify/functions/dashboard-ai.js
 // Dashboard AI assistant for Troy's Acquisition Command Center.
-// Same pattern as the SMS bot (custom-bot/src/llm.js): OpenAI-compatible
-// chat completions via a Netlify function, pennies per chat. The API key
-// lives ONLY in Netlify env vars (DASHBOARD_AI_API_KEY, falling back to
-// LLM_API_KEY) — never in browser code.
+// Models come from cc-model-router.js ('dashboard-assist') — Claude
+// first, Grok next, best free while the OpenRouter balance is $0.
+// The API keys live ONLY in Netlify env vars (OPENROUTER_API_KEY /
+// XAI_API_KEY / GEMINI_API_KEY) — never in browser code.
 //
 // Dashboard calls: POST /.netlify/functions/dashboard-ai
 //   { messages: [{ role: "user"|"assistant", content: "..." }] }
-// Responds: { reply: "..." }  or  { error: "..." }
+// Responds: { reply: "...", model: "..." }  or  { error: "..." }
 //
 // data provider comps wiring (Troy approved Nov 2, 2026 — replaces DealMachine):
 //   The model gets a get_comps tool. When Troy asks for ARV/comps/offer
@@ -27,7 +27,6 @@
 // explicit review. No deploy until he says go.
 'use strict';
 
-const DEFAULT_MODEL = 'gpt-4.1';
 const TIMEOUT_MS = 25000;
 const PR_TIMEOUT_MS = 20000;
 const MAX_TOKENS = 900;          // keeps replies tight and cheap
@@ -408,6 +407,38 @@ async function prCompsLookup({ prApiKey, address, apn }) {
 }
 
 // ---- LLM chat with function calling ----
+// Models come from cc-model-router.js ('dashboard-assist') — this file
+// hardcodes no model for the job. The old direct-OpenAI call
+// (dashboard OpenAI key + base URL) is gone: the router walks Claude -> Grok -> best free, so the assistant
+// answers while the OpenRouter balance is $0 and the paid primary wakes
+// with zero code change when Troy loads credits. DASHBOARD_AI_MODEL /
+// LLM_MODEL no longer affect this function. The seller bot is untouched
+// — it still runs its own model in bot/src/llm.js by design.
+// A router failure throws an Error carrying .routerStatus
+// ('not_configured' / 'no_credit' / 'error') so the handler can answer
+// 503 / 402 instead of a bare 502.
+const router = require('./cc-model-router');
+const DASHBOARD_JOB = 'dashboard-assist';
+
+async function callLlm({ messages, tools }) {
+  const result = await router.complete({
+    job: DASHBOARD_JOB,
+    messages,
+    tools,
+    maxTokens: MAX_TOKENS,
+    timeoutMs: TIMEOUT_MS,
+  });
+  if (!result.ok) {
+    const err = new Error(result.error || 'LLM request failed');
+    err.routerStatus = result.status;
+    err.tried = result.tried;
+    throw err;
+  }
+  return {
+    msg: { content: result.content || null, tool_calls: result.toolCalls || [] },
+    model: result.model,
+  };
+}
 
 const COMPS_TOOL_DEF = {
   type: 'function',
@@ -596,48 +627,20 @@ function matchBuyersLookup({ address, city, state, zip, price, property_type, ve
   return { ok: true, count: scored.length, summary };
 }
 
-async function callLlm({ baseUrl, apiKey, model, messages, tools }) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  try {
-    const res = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.4,
-        max_tokens: MAX_TOKENS,
-        messages: [{ role: 'system', content: systemPromptWithCalibration() }, ...messages],
-        ...(tools ? { tools } : {}),
-      }),
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`LLM ${res.status}: ${text.slice(0, 200)}`);
-    }
-    const data = await res.json();
-    const msg = data && data.choices && data.choices[0] && data.choices[0].message;
-    if (!msg) throw new Error('LLM returned no message');
-    return msg;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function runChat({ baseUrl, apiKey, model, prApiKey, messages, verifiedMap = {} }) {
-  const convo = messages.slice();
+async function runChat({ prApiKey, messages, verifiedMap = {} }) {
+  // The system prompt rides in the message list now: the router takes
+  // the whole conversation (it splits system/user itself on Google
+  // legs), where the old direct call prepended it inside callLlm.
+  const convo = [{ role: 'system', content: systemPromptWithCalibration() }, ...messages.slice()];
   const tools = [MATCH_BUYERS_TOOL_DEF, ...(prApiKey ? [COMPS_TOOL_DEF] : [])];
   let totalCredits = 0;
+  let lastModel = null;
   for (let iter = 0; iter <= MAX_TOOL_ITERATIONS; iter++) {
-    const msg = await callLlm({
-      baseUrl, apiKey, model,
+    const { msg, model } = await callLlm({
       messages: convo,
       tools,
     });
+    lastModel = model;
     const toolCalls = (msg.tool_calls || []).filter(
       (tc) => tc && tc.type === 'function' && tc.function &&
         (tc.function.name === 'get_comps' || tc.function.name === 'match_buyers')
@@ -645,7 +648,7 @@ async function runChat({ baseUrl, apiKey, model, prApiKey, messages, verifiedMap
     if (!toolCalls.length) {
       const content = String(msg.content || '').trim();
       if (!content) throw new Error('LLM returned empty content');
-      return { reply: content, compsCredits: totalCredits };
+      return { reply: content, compsCredits: totalCredits, model: lastModel };
     }
     // Execute the tool call(s), feed results back, and let the model continue.
     convo.push({ role: 'assistant', content: msg.content || null, tool_calls: msg.tool_calls });
@@ -706,19 +709,11 @@ exports.handler = async (event) => {
     return { statusCode: 405, headers: corsHeaders, body: JSON.stringify({ error: 'Method Not Allowed' }) };
   }
 
-  const apiKey = process.env.DASHBOARD_AI_API_KEY || process.env.LLM_API_KEY;
-  if (!apiKey) {
-    return {
-      statusCode: 503,
-      headers: corsHeaders,
-      body: JSON.stringify({
-        error: 'AI not wired yet',
-        setup: 'Add DASHBOARD_AI_API_KEY to this Netlify site\u2019s environment variables (Functions scope), then redeploy. Same OpenAI key pattern as the SMS bot.',
-      }),
-    };
-  }
-  const baseUrl = process.env.DASHBOARD_AI_BASE_URL || process.env.LLM_BASE_URL || 'https://api.openai.com/v1';
-  const model = process.env.DASHBOARD_AI_MODEL || process.env.LLM_MODEL || DEFAULT_MODEL;
+  // No API-key gate here any more: the router reports 'not_configured'
+  // itself when none of OPENROUTER_API_KEY / XAI_API_KEY / GEMINI_API_KEY
+  // is set, and runChat surfaces it as err.routerStatus (mapped to 503
+  // below). The old DASHBOARD_AI_API_KEY / LLM_API_KEY gate belonged to
+  // the direct-OpenAI call and is gone with it.
   const prApiKey = process.env.PROPERTYREACH_API_KEY || null;
 
   let body;
@@ -738,7 +733,7 @@ exports.handler = async (event) => {
 
   try {
     const verifiedMap = await loadVerifiedMap(event);
-    const { reply, compsCredits } = await runChat({ baseUrl, apiKey, model, prApiKey, messages, verifiedMap });
+    const { reply, compsCredits, model } = await runChat({ prApiKey, messages, verifiedMap });
     return {
       statusCode: 200,
       headers: corsHeaders,
@@ -746,6 +741,23 @@ exports.handler = async (event) => {
     };
   } catch (err) {
     console.error('[dashboard-ai]', err.message);
+    if (err.routerStatus === 'not_configured') {
+      return {
+        statusCode: 503,
+        headers: corsHeaders,
+        body: JSON.stringify({
+          error: 'AI not wired yet',
+          setup: 'Add OPENROUTER_API_KEY, XAI_API_KEY or GEMINI_API_KEY to this Netlify site\u2019s environment variables (Functions scope), then redeploy.',
+        }),
+      };
+    }
+    if (err.routerStatus === 'no_credit') {
+      return {
+        statusCode: 402,
+        headers: corsHeaders,
+        body: JSON.stringify({ error: 'AI has no credit yet', detail: 'No funded provider answered — add prepaid credits and the assistant wakes up on its own. Free models still work.' }),
+      };
+    }
     return {
       statusCode: 502,
       headers: corsHeaders,
@@ -760,4 +772,5 @@ exports._test = {
   parseAddress, normalizePrComp, prBodyOk, isoDaysAgo,
   COMPS_TOOL_DEF, MATCH_BUYERS_TOOL_DEF, MAX_TOOL_ITERATIONS,
   matchBuyersLookup, buyerGeoScore, buyerPriceScore, buyerActivityScore, buyerStrategyScore,
+  DASHBOARD_JOB, runChat,
 };

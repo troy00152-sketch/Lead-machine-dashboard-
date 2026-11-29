@@ -182,6 +182,25 @@ a{color:var(--accent)}
 }
 .mini-btn:hover{background:rgba(0,212,255,.22)}
 #ccNotifCount{background:var(--accent);color:#fff;font-size:11px;font-weight:700;border-radius:99px;padding:1px 7px;margin-left:4px}
+/* ============ NOTIFICATIONS PANEL (Nov 28, 2026) ============
+   The bell used to navigate to Conversations with no alert list.
+   It now opens this in-page panel (same open/resolved split as
+   Conversations): badge === open rows, click never navigates. */
+.cc-notif-panel{position:absolute;top:calc(100% + 6px);right:16px;z-index:150;background:var(--panel2,#161e2b);border:1px solid var(--line);border-radius:10px;padding:8px;min-width:300px;max-width:380px;box-shadow:0 8px 24px rgba(0,0,0,.5);color:var(--text);font-size:13px}
+.cc-notif-panel .notif-head{display:flex;align-items:center;justify-content:space-between;font-weight:700;padding:2px 4px 8px}
+.cc-notif-panel .n-x{background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px;padding:2px 6px;border-radius:6px}
+.cc-notif-panel .n-x:hover{color:var(--text);background:rgba(255,255,255,.08)}
+.cc-notif-panel .notif-item{display:flex;gap:8px;align-items:flex-start;padding:8px;border-radius:8px;cursor:pointer;border:1px solid transparent}
+.cc-notif-panel .notif-item:hover{background:rgba(255,255,255,.05);border-color:var(--line)}
+.cc-notif-panel .notif-item.resolved{opacity:.55;cursor:default}
+.cc-notif-panel .n-body{flex:1;min-width:0}
+.cc-notif-panel .n-name{font-weight:700}
+.cc-notif-panel .n-prev{color:var(--muted);font-size:12px;margin-top:2px;word-break:break-word}
+.cc-notif-panel .n-time{color:var(--muted);font-size:11px;margin-top:2px}
+.cc-notif-panel .n-go{color:var(--muted);font-size:16px;line-height:1.2}
+.cc-notif-panel .notif-resolved-head{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;padding:8px 4px 4px}
+.cc-notif-panel .empty{color:var(--muted);padding:12px 8px;text-align:center;font-size:13px}
+#ccToast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#0f1725;border:1px solid var(--accent);color:var(--text);padding:10px 16px;border-radius:999px;font-size:13px;z-index:300;max-width:92vw;text-align:center}
 /* ============ MODALS: OFFER MODE + DEAL SHEET (Nov 11) ============ */
 .cc-modal{
   display:none;position:fixed;inset:0;z-index:200;background:rgba(2,6,16,.82);
@@ -321,9 +340,10 @@ a{color:var(--accent)}
     <span class="live-dot" id="liveDot"></span> <span id="liveLabel">LIVE</span>
     <span id="ccBrandName">Direct Property Buyers</span>
     <span id="ccClock"></span>
-    <button class="mini-btn" id="ccNotifBtn" type="button" title="Notifications — open Conversations">🔔 <span id="ccNotifCount"></span></button>
+    <button class="mini-btn" id="ccNotifBtn" type="button" title="Notifications — open alerts">🔔 <span id="ccNotifCount">0</span></button>
     <span style="margin-left:auto"><a href="/index.html" style="color:var(--muted);font-size:13px">← Back to Dashboard</a></span>
   </div>
+  <div id="ccNotifPanel" class="cc-notif-panel" hidden></div>
 </div>
 <nav class="cc-nav">
   <a href="/index.html">🏠 Dashboard</a>
@@ -331,6 +351,7 @@ a{color:var(--accent)}
   <a href="/pipeline.html">📊 Pipeline</a>
   <a href="/closing-tracker.html">📝 Closing Tracker</a>
   <a href="/live-call.html">📞 Live Call</a>
+  <a href="/kpi.html">📈 KPI Dashboard</a>
   <a href="/index.html" title="Master Buyers lives on the dashboard">📋 Master Buyers</a>
   <a href="/index.html" title="Deal Rooms live on the dashboard">🏘️ Deal Rooms</a>
   <a href="/bread-hl.html">🍞 Bread AI</a>
@@ -340,7 +361,7 @@ a{color:var(--accent)}
 <div id="feedErrors" class="err" style="display:none;padding:12px 28px 0"></div>
 
 <div class="pipe-row" id="pipeRow">
-  <div class="pipe-card"><div class="label">💬 Seller Replies (24h)</div><div class="num" id="pipeReplies">—</div><div class="hint" id="pipeRepliesHint">Loading…</div></div>
+  <div class="pipe-card"><div class="label">💬 Seller Replies (today)</div><div class="num" id="pipeReplies">—</div><div class="hint" id="pipeRepliesHint">Loading…</div></div>
   <div class="pipe-card"><div class="label">📅 Booked Today</div><div class="num" id="pipeBooked">—</div><div class="hint" id="pipeBookedHint">Loading…</div></div>
   <div class="pipe-card"><div class="label">🤝 Under Contract</div><div class="num" id="pipeContract">—</div><div class="hint" id="pipeContractHint">Loading…</div></div>
   <div class="pipe-card"><div class="label">🔥 New Leads</div><div class="num" id="pipeLeads">—</div><div class="hint">In pipeline</div></div>
@@ -383,7 +404,7 @@ a{color:var(--accent)}
       <div class="stat"><div class="n" id="statClosedVolume">$—</div><div class="l">Closed Volume</div></div>
       <div class="stat"><div class="n" id="statCloseRate">—%</div><div class="l" id="statCloseRateLabel">Close Rate</div></div>
       <div class="stat"><div class="n" id="statClosed">—</div><div class="l">Deals Closed</div></div>
-      <div class="stat"><div class="n">34,683</div><div class="l">Active Buyers</div></div>
+      <div class="stat"><div class="n" id="statBuyers">…</div><div class="l">Active Buyers</div></div>
     </div>
 
     <!-- HOT LEADS -->
@@ -484,7 +505,7 @@ a{color:var(--accent)}
 <div id="cmdkOverlay" onclick="if(event.target===this)cmdkClose()">
   <div id="cmdkBox">
     <input id="cmdkInput" type="text" placeholder="Search leads, deals, buyers…  (Esc to close)" autocomplete="off" oninput="cmdkOnInput()">
-    <div id="cmdkResults"><div class="cmdk-group">Type to search — leads &amp; deals from this page, buyers from the 28,670-buyer index (loads once, on first search).</div></div>
+    <div id="cmdkResults"><div class="cmdk-group">Type to search — leads &amp; deals from this page, buyers from the 11,718-buyer index (loads once, on first search).</div></div>
   </div>
 </div>
 
@@ -566,12 +587,98 @@ function setFeedHealth(errors){
   banner.textContent='⚠️ Feed issue ('+bad.join(', ')+') — numbers below may be stale. '+(errors[bad[0]]||'');
 }
 
+/* ==PURE== */
+/* Pure Command Center helpers — no DOM access in this block.
+   cc-sweep-test.js extracts and unit-tests these functions. */
+/* Hot Leads dedupe (Nov 28, 2026): HL holds duplicate opps for one
+   seller (two "— 🎯 50" rows, same contact, same score) and the
+   grid rendered both. Same lead id / phone / address / name = same
+   lead: keep the first row. A row with NO identity at all (no
+   contact, no phone, no address, no name) is kept — two blank rows
+   are indistinguishable on screen but are distinct records, and
+   collapsing them would hide real leads. */
+function dedupeHotLeads(leads) {
+  // Multi-signal dedupe (Nov 28, 2026): the strip listed the same
+  // unnamed lead ("— 🎯 50") twice. A row is a dupe when ANY of its
+  // identity signals (contactId, phone, address, name) was already
+  // seen — first-signal-wins missed the common case where one opp
+  // carries the contactId and its duplicate only the phone. Kept
+  // rows register ALL their signals. Two fully-blank rows (name
+  // "—", nothing else) are indistinguishable, so they collapse to
+  // one here; the Pipeline board still lists every opp, so nothing
+  // is lost — the strip is a top-9 highlight, not the record.
+  var seen = {};
+  var out = [];
+  (leads || []).forEach(function (l) {
+    if (!l || typeof l !== 'object') return;
+    var phone = String(l.phone || l.contactPhone || '').replace(/\D/g, '');
+    if (phone.length === 11 && phone.charAt(0) === '1') phone = phone.slice(1);
+    var signals = [];
+    var cid = String(l.contactId || '').trim();
+    if (cid) signals.push('c:' + cid);
+    if (phone) signals.push('p:' + phone);
+    var addr = String(l.address || '').trim().toLowerCase();
+    if (addr) signals.push('a:' + addr);
+    var name = String(l.name || '').trim().toLowerCase();
+    if (name) signals.push('n:' + name);
+    if (!signals.length) { out.push(l); return; }
+    for (var i = 0; i < signals.length; i++) if (seen[signals[i]]) return;
+    for (var j = 0; j < signals.length; j++) seen[signals[j]] = true;
+    out.push(l);
+  });
+  return out;
+}
+/* Bell badge count from a notifications payload (Nov 28, 2026).
+   The badge is the OPEN count only: payload.openCount when it is a
+   number, else the open flags' length. A null / malformed payload
+   (fetch failure) returns count 0 — never a stale number. */
+function ccNotifBadgeCount(payload) {
+  var p = payload || {};
+  var flags = Array.isArray(p.flags) ? p.flags : [];
+  var resolved = Array.isArray(p.resolvedFlags) ? p.resolvedFlags : [];
+  var count = (typeof p.openCount === 'number') ? p.openCount : flags.length;
+  if (!Number.isFinite(count) || count < 0) count = flags.length;
+  return { count: count, flags: flags, resolved: resolved };
+}
+/* Close rate over the FETCHED basis whenever the feed is capped
+   (Nov 28, 2026): closed deals only exist inside the fetched slice,
+   so dividing by the 12,917 global total read 0% forever — the
+   sweep's "Close rate 0%". Uncapped, the fetched basis IS the
+   total. The label always names the basis, never a bare %. */
+function ccCloseRate(closed, fetched, total) {
+  var c = Number(closed) || 0;
+  var f = Number(fetched) || 0;
+  var t = Number(total) || 0;
+  var capped = t > f && f > 0;
+  var basis = capped ? f : (t || f);
+  return {
+    value: basis > 0 ? Math.round((c / basis) * 100) : null,
+    capped: capped,
+    fetched: f,
+    total: t,
+    label: capped ? ('Close Rate · first ' + f + ' of ' + t + ' opps') : 'Close Rate'
+  };
+}
+/* ==/PURE== */
+
 /* ---------- notification bell (mirrors conversations.html) ----------
-   Badge: open-alert count from cc-conversations-api
-   ?action=notifications (same endpoint + grouping as the
-   Conversations panel). Tap goes to Conversations, where the
-   notifications panel lives. Fail-soft: the badge never breaks
-   the page. */
+   Badge === number of actually-open watchdog flags, from
+   cc-conversations-api ?action=notifications (same endpoint +
+   grouping as the Conversations panel). Recomputed on load and on
+   every 60s refresh; 0 when none OR on fetch failure — never a
+   stale number. Clicking the bell opens the in-page alerts panel
+   listing each open flag (or "No open alerts") — it NEVER navigates
+   to Conversations (Nov 28, 2026: the bell showed 6 and opened
+   Conversations with no alert list). */
+let ccNotifState = { count: 0, flags: [], resolved: [] };
+function ccToast(msg) {
+  var t = document.getElementById('ccToast');
+  if (!t) return;
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(ccToast._h);
+  ccToast._h = setTimeout(function () { t.hidden = true; }, 4200);
+}
 async function loadCcBell(){
   var btn=document.getElementById('ccNotifBtn');
   var c=document.getElementById('ccNotifCount');
@@ -579,57 +686,192 @@ async function loadCcBell(){
   try{
     var r=await fetch('/.netlify/functions/cc-conversations-api?action=notifications',{credentials:'include'});
     var d=await r.json();
-    var n=(d&&typeof d.openCount==='number')?d.openCount:(Array.isArray(d&&d.flags)?d.flags.length:0);
-    c.textContent=n?String(n):'';
-    c.style.display=n?'':'none';
-  }catch(e){c.textContent='';c.style.display='none';}
+    var b=ccNotifBadgeCount(d);
+    ccNotifState=b;
+    // Always show the number, including 0: a hidden badge used to
+    // read as a bare orange dot, and a stale count used to linger.
+    c.textContent=String(b.count);
+    c.style.display='';
+    if(!document.getElementById('ccNotifPanel').hidden)renderCcNotifPanel();
+  }catch(e){
+    // Fetch failure is 0, never the last good number.
+    ccNotifState={count:0,flags:[],resolved:[]};
+    c.textContent='0';
+    c.style.display='';
+    if(!document.getElementById('ccNotifPanel').hidden)renderCcNotifPanel();
+  }
+}
+function ccNotifTime(ms){
+  try{
+    var d=new Date(Number(ms)||0);
+    return isNaN(d.getTime())?'':d.toLocaleString();
+  }catch(e){return '';}
+}
+function renderCcNotifPanel(){
+  var panel=document.getElementById('ccNotifPanel');
+  if(!panel)return;
+  var flags=ccNotifState.flags||[];
+  var resolved=ccNotifState.resolved||[];
+  function row(f,muted){
+    var who=f.name||(f.phone?f.phone:'')||'Alert';
+    var prev=f.preview||f.message||f.reason||'';
+    var when=f.at||f.createdAt||f.updatedAt||0;
+    var key=String(f.phone||'').replace(/\D/g,'');
+    if(key.length===11&&key.charAt(0)==='1')key=key.slice(1);
+    var thread=key.length===10?('/conversations.html?thread=1'+key):'';
+    return '<div class="notif-item'+(muted?' resolved':'')+'" data-ccnotif-type="'+esc(f.type||'')+'" data-ccnotif-thread="'+esc(thread)+'" data-ccnotif-preview="'+esc(prev).replace(/"/g,'&quot;')+'" data-ccnotif-id="'+esc(f.id||'')+'">'
+      +'<div class="n-body"><div class="n-name">'+esc(who)+'</div>'
+      +(prev?'<div class="n-prev">'+esc(prev)+'</div>':'')
+      +(when?'<div class="n-time">'+esc(ccNotifTime(when))+'</div>':'')
+      +'</div><span class="n-go" aria-hidden="true">›</span>'
+      +(!muted&&f.id?'<button type="button" class="n-x" data-ccnotif-dismiss="'+esc(f.id)+'" title="Dismiss">✕</button>':'')
+      +'</div>';
+  }
+  // The main list is open flags only, so its row count equals the
+  // bell badge (openCount). Resolved flags render below, muted.
+  var html='<div class="notif-head"><span>Alerts</span><button type="button" class="n-x" data-ccnotif-close="1" title="Close alerts">✕</button></div>';
+  if(!flags.length&&!resolved.length){
+    html+='<div class="empty">No open alerts.</div>';
+  }else{
+    if(!flags.length)html+='<div class="empty">No open alerts.</div>';
+    html+=flags.map(function(f){return row(f,false);}).join('');
+    if(resolved.length){
+      html+='<div class="notif-resolved-head">Resolved</div>'+
+        resolved.map(function(f){return row(f,true);}).join('');
+    }
+  }
+  panel.innerHTML=html;
+}
+function closeCcNotifPanel(){
+  var p=document.getElementById('ccNotifPanel');
+  if(p)p.hidden=true;
+}
+function openCcNotifPanel(){
+  var p=document.getElementById('ccNotifPanel');
+  if(!p)return;
+  renderCcNotifPanel();
+  p.hidden=false;
+}
+async function ccNotifDismiss(id){
+  try{
+    await fetch('/.netlify/functions/cc-conversations-api?action=notification-dismiss',{
+      method:'POST',credentials:'include',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({id:id}),
+    });
+  }catch(e){/* dismiss is best-effort; the reload below re-reads */}
+  await loadCcBell();
+}
+function wireCcNotifPanel(){
+  var btn=document.getElementById('ccNotifBtn');
+  var panel=document.getElementById('ccNotifPanel');
+  if(!btn||!panel)return;
+  // Bell toggles the panel — NEVER navigates (Nov 28, 2026).
+  btn.addEventListener('click',function(ev){
+    ev.stopPropagation();
+    if(panel.hidden)openCcNotifPanel();else closeCcNotifPanel();
+  });
+  panel.addEventListener('click',function(ev){
+    var t=ev.target;
+    if(t&&t.closest&&t.closest('[data-ccnotif-close]')){closeCcNotifPanel();return;}
+    var dis=t&&t.closest?t.closest('[data-ccnotif-dismiss]'):null;
+    if(dis){ev.stopPropagation();ccNotifDismiss(dis.getAttribute('data-ccnotif-dismiss'));return;}
+    var item=t&&t.closest?t.closest('.notif-item'):null;
+    if(!item||item.classList.contains('resolved'))return;
+    // Engine-stall flags are market-level, not a conversation: show
+    // what stalled instead of opening a junk thread (same rule as
+    // conversations.html openNotifThread).
+    if((item.getAttribute('data-ccnotif-type')||'')==='engine-stall'){
+      ccToast(item.getAttribute('data-ccnotif-preview')||'Engine stalled for this market.');
+      return;
+    }
+    var thread=item.getAttribute('data-ccnotif-thread')||'';
+    if(thread){window.location.href=thread;return;}
+    ccToast(item.getAttribute('data-ccnotif-preview')||'No conversation attached to this alert.');
+  });
+  document.addEventListener('click',function(ev){
+    if(panel.hidden)return;
+    var t=ev.target;
+    if(t&&(t.closest&&((t.closest('#ccNotifPanel')||t.closest('#ccNotifBtn')))))return;
+    closeCcNotifPanel();
+  });
+  document.addEventListener('keydown',function(ev){
+    if(ev.key==='Escape')closeCcNotifPanel();
+  });
 }
 
 /* ============ OVERVIEW DATA ============ */
 let overviewCache=null;
 async function loadOverview(){
-  try{
-    const r=await fetch('/.netlify/functions/cc-data?action=overview');
-    const d=await r.json();
-    if(!d.ok)throw new Error(d.error||'Failed');
-    overviewCache=d;
-    setFeedHealth(d.errors||null);
+  // The Seller Replies tile reads the SAME stats source as the
+  // Dashboard strip and Conversations (cc-conversations-api ?action=
+  // stats, totals.replies) — not the overview's own unanswered-thread
+  // count, which is a different definition and read 0 while the
+  // strip read 24 (Nov 28, 2026). The two fetches run in parallel;
+  // a stats failure falls back to the overview count with the hint
+  // saying so, never a silent 0. The Recent Seller Replies list
+  // still comes from the overview (thread previews — stats has none).
+  var ovP = fetch('/.netlify/functions/cc-data?action=overview').then(function (r) { return r.json(); });
+  var statsP = fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials: 'include' }).then(function (r) { return r.json(); }).catch(function () { return null; });
+  var settled = await Promise.allSettled([ovP, statsP]);
+  if (settled[0].status === 'rejected' || !settled[0].value) {
+    var e = settled[0].status === 'rejected' ? settled[0].reason : new Error('empty overview');
+    setFeedHealth({ overview: String((e && e.message) || e).slice(0, 100) });
+    document.getElementById('leadsGrid').innerHTML = '<div class="err">Could not load pipeline data: ' + esc((e && e.message) || e) + '</div>';
+    renderKpis(null);
+    renderContractStrip([], 'overview failed: ' + String((e && e.message) || e).slice(0, 80));
+    renderHitList([]);
+    return;
+  }
+  try {
+    const d = settled[0].value;
+    if (!d.ok) throw new Error(d.error || 'Failed');
+    overviewCache = d;
+    setFeedHealth(d.errors || null);
     // Pipeline cards
-    document.getElementById('pipeReplies').textContent=d.sellerReplies;
-    document.getElementById('pipeRepliesHint').textContent=d.sellerReplies===1?'conversation':'conversations';
-    document.getElementById('pipeBooked').textContent=d.bookedToday;
-    document.getElementById('pipeBookedHint').textContent=d.bookedToday===1?'appointment':'appointments';
-    document.getElementById('pipeContract').textContent=d.underContract;
-    document.getElementById('pipeContractHint').textContent='active deals';
-    document.getElementById('pipeLeads').textContent=d.newLeadsCount;
+    var stats = (settled[1].status === 'fulfilled') ? settled[1].value : null;
+    var statsReplies = (stats && stats.totals && typeof stats.totals.replies === 'number') ? stats.totals.replies : null;
+    if (statsReplies != null) {
+      document.getElementById('pipeReplies').textContent = statsReplies;
+      document.getElementById('pipeRepliesHint').textContent = 'today · same count as Conversations';
+    } else {
+      document.getElementById('pipeReplies').textContent = d.sellerReplies;
+      document.getElementById('pipeRepliesHint').textContent = 'unanswered (24h) — stats unavailable';
+    }
+    document.getElementById('pipeBooked').textContent = d.bookedToday;
+    document.getElementById('pipeBookedHint').textContent = d.bookedToday === 1 ? 'appointment' : 'appointments';
+    document.getElementById('pipeContract').textContent = d.underContract;
+    document.getElementById('pipeContractHint').textContent = 'active deals';
+    document.getElementById('pipeLeads').textContent = d.newLeadsCount;
     // Stats — "Closed Volume" is gross closed volume (sum of closed
     // monetaryValue), NOT profit: no fee/cost data exists to compute
-    // real profit, so the label says what it is. Close Rate is closed ÷
-    // fetched opps (cc-data.js pages up to 1,000 now) — labelled with
-    // the fetched count whenever HL's total exceeds what was fetched.
-    document.getElementById('statClosedVolume').textContent=fmtMoney(d.closedVolume);
-    document.getElementById('statCloseRate').textContent=d.closeRate+'%';
-    document.getElementById('statCloseRateLabel').textContent=d.closeRateCapped?('Close Rate · first '+(d.oppsFetched||d.totalOpps||100)+' opps'):'Close Rate';
-    document.getElementById('statClosed').textContent=d.closedCount;
+    // real profit, so the label says what it is. Close Rate comes
+    // from computeKpis (one definition for the tile and the KPI
+    // snapshot — closed ÷ fetched basis when capped, labelled).
+    const kpis = computeKpis(d);
+    document.getElementById('statClosedVolume').textContent = fmtMoney(d.closedVolume);
+    document.getElementById('statCloseRate').textContent = kpis.closeRate.value == null ? '—%' : kpis.closeRate.value + '%';
+    document.getElementById('statCloseRateLabel').textContent = kpis.closeRate.label;
+    document.getElementById('statClosed').textContent = d.closedCount;
     // Hot leads — renders from the feed + cached enrichment only. The
     // 60s refresh NEVER triggers a property lookup.
-    renderHotLeads(d.newLeads||[]);
+    renderHotLeads(d.newLeads || []);
     // KPI dashboard, Under Contract strip, Hit List — all from the same
     // feed payload, no extra calls.
-    renderKpis(d);
-    renderContractStrip(d.underContractDeals||[], (d.errors||{}).opps);
-    renderHitList(window._ccLeadCards||[]);
+    renderKpis(d, kpis);
+    renderContractStrip(d.underContractDeals || [], (d.errors || {}).opps);
+    renderHitList(window._ccLeadCards || []);
     // Appointments
-    renderAppointments(d.todayAppointments||[]);
+    renderAppointments(d.todayAppointments || []);
     // Recent replies
-    renderReplies(d.recentReplies||[]);
+    renderReplies(d.recentReplies || []);
     // Map pins
-    updateMapPins(d.newLeads||[]);
-  }catch(e){
-    setFeedHealth({overview:String(e.message||e).slice(0,100)});
-    document.getElementById('leadsGrid').innerHTML='<div class="err">Could not load pipeline data: '+esc(e.message)+'</div>';
+    updateMapPins(d.newLeads || []);
+  } catch (e) {
+    setFeedHealth({ overview: String(e.message || e).slice(0, 100) });
+    document.getElementById('leadsGrid').innerHTML = '<div class="err">Could not load pipeline data: ' + esc(e.message) + '</div>';
     renderKpis(null);
-    renderContractStrip([], 'overview failed: '+String(e.message||e).slice(0,80));
+    renderContractStrip([], 'overview failed: ' + String(e.message || e).slice(0, 80));
     renderHitList([]);
   }
 }
@@ -648,9 +890,12 @@ async function loadOverview(){
      source exists, so ROI is "—"; lead counts by signal ARE computable
      from the loaded leads (labelled top-9-only).
    - Close rate / deals by stage: computable from the feed, labelled
-     "first N opps" (N = the feed's fetched count) whenever the feed
-     hit its fetch cap. The feed pages opportunities (100/call, up to
-     1,000), so N is the real fetched basis — never a hardcoded 100. */
+     "first N of M opps" (N = the feed's fetched count, M = the global
+     total from the oppCounts read — one source for this page and the
+     Pipeline board) whenever the feed hit its fetch cap. The close
+     rate divides by the fetched basis when capped, never by the
+     global total (which read 0% forever). N is the real fetched
+     basis — never a hardcoded 100. */
 function computeKpis(feed){
   const hasFeed=!!feed;
   const f=feed||{};
@@ -663,7 +908,13 @@ function computeKpis(feed){
   const closed=Number(f.closedCount)||0;
   const under=Number(f.underContract)||0;
   const leads=Number(f.newLeadsCount)||0;
-  const closeRate=(hasFeed&&totalOpps>0)?Math.round(closed/totalOpps*100):null;
+  // Close rate — ONE definition for the KPI card and the stat tile
+  // (Nov 28, 2026): closed ÷ fetched basis when capped (closed deals
+  // only exist inside the fetched slice — ÷ the 12,917 global total
+  // read 0% forever), closed ÷ total when uncapped. The label always
+  // names the basis: "first N of M opps", never a bare %.
+  const cr=ccCloseRate(closed,fetched,totalOpps);
+  const closeRate=cr.value;
   const closedVolume=hasFeed?Number(f.closedVolume)||0:null;
   // Leads by distress-signal tag, from the loaded leads only.
   const sigCounts={};
@@ -679,7 +930,7 @@ function computeKpis(feed){
   return {
     costPerLead:{value:null,needs:'Needs a marketing spend feed — CRM wallet transactions + SMS volume for the same period. No spend data reaches this page today.'},
     costPerDeal:{value:null,needs:'Needs a marketing spend feed + closed deals over the same period. Neither exists on this page yet.'},
-    closeRate:{value:closeRate,capped:capped,fetched:fetched,label:capped?('Close Rate · first '+fetched+' opps'):'Close Rate',needs:(!hasFeed?'Opportunity feed did not load.':(totalOpps===0?'Opportunity feed returned no deals.':null))},
+    closeRate:{value:closeRate,capped:cr.capped,fetched:fetched,total:totalOpps,label:cr.label,needs:(!hasFeed?'Opportunity feed did not load.':(totalOpps===0?'Opportunity feed returned no deals.':null))},
     closedVolume:{value:closedVolume,needs:!hasFeed?'Opportunity feed did not load.':null},
     closedCount:{value:hasFeed?closed:null,needs:!hasFeed?'Opportunity feed did not load.':null},
     dealsByStage:{isNew:leads,underContract:under,closed:closed,total:totalOpps,fetched:fetched,capped:capped},
@@ -688,8 +939,8 @@ function computeKpis(feed){
     knownCosts:'Known fixed costs (billing facts, not a live feed): Property data service $129/mo. SMS ≈ $0.021/msg. Cost per lead/deal still needs actual spend over a period.'
   };
 }
-function renderKpis(feed){
-  const k=computeKpis(feed);
+function renderKpis(feed,kIn){
+  const k=kIn||computeKpis(feed);
   const grid=document.getElementById('kpiGrid');
   if(!grid)return;
   function card(label,valHtml,note){
@@ -715,7 +966,7 @@ function renderKpis(feed){
     }
     bars.innerHTML=row('New Leads',s.isNew)+row('Under Contract',s.underContract)+row('Closed',s.closed);
   }
-  if(cap)cap.textContent=k.dealsByStage.capped?('· first '+k.dealsByStage.fetched+' opps'):(k.dealsByStage.total?'· '+k.dealsByStage.total+' opps':'');
+  if(cap)cap.textContent=k.dealsByStage.capped?('· first '+k.dealsByStage.fetched+' of '+k.dealsByStage.total+' opps'):(k.dealsByStage.total?'· '+k.dealsByStage.total+' opps':'');
   // Per-source table
   const tbody=document.getElementById('sourceRows');
   if(tbody){
@@ -728,7 +979,7 @@ function renderKpis(feed){
     }
   }
   const foot=document.getElementById('kpiFootnotes');
-  if(foot)foot.textContent=k.knownCosts+(k.dealsByStage.capped?(' Close rate and stage counts cover the first '+k.dealsByStage.fetched+' of '+k.dealsByStage.total+' opportunities — the feed pages 100 at a time up to 1,000, and this pipeline is larger than what was fetched.'):'');
+  if(foot)foot.textContent=k.knownCosts+(k.dealsByStage.capped?(' Close rate and stage counts cover the first '+k.dealsByStage.fetched+' of '+k.dealsByStage.total+' opportunities — the feed fetches the newest 1,000 (100 per call, 10 calls); the total is the global count from the lightweight counts read, the same number the Pipeline board shows.'):'');
 }
 
 /* ============ UNDER CONTRACT STRIP (Nov 11) ============
@@ -913,7 +1164,9 @@ function offerModeToDealSheet(){
    One-deal summary: address, ARV (+source), MAO/LAO, comps, buyer
    matches. Comps come from the last Analyze on the same address —
    otherwise "—". Buyer matches are scored client-side from the
-   28,670-buyer index (assets/master-buyers.js, lazy-loaded once)
+   filtered real-buyer index (assets/master-buyers.js, lazy-loaded
+   once — 11,718 records, verified Nov 28, 2026; the old 28,670
+   figure was the pre-filter count and is NOT the buyer count)
    with the dashboard's own buyer-match-score.js — $0, no credits,
    no live lookups. Verified status is NOT passed (no verified map
    is loaded on this page), so the Verified bucket scores 0 and the
@@ -940,6 +1193,29 @@ function loadMasterBuyersCc(){
     }catch(e){resolve([]);}
   });
   return _ccBuyersPromise;
+}
+/* Active Buyers stat (Nov 28, 2026): the tile used to hardcode
+   34,683 — a stale pre-filter count. It now reads the live master
+   buyers file (assets/master-buyers.js, 11,718 verified real buyers
+   Nov 28) the same way index.html's refreshBuyerStat() does: the
+   loaded file's length, refreshed automatically when the weekly
+   pull rebuilds the file. "…" until the file loads, "—" on load
+   failure — never a hardcoded number, never invented. MUST be kept
+   in step with the file rebuild (per AGENTS.md: the tile reads the
+   file, so no hand update is needed — but if this page ever stops
+   loading the file, update the fallback literal, not the count). */
+function refreshCcBuyerStat(){
+  var el=document.getElementById('statBuyers');
+  if(!el)return;
+  loadMasterBuyersCc().then(function(d){
+    if(d&&d.length){
+      el.textContent=d.length.toLocaleString();
+      el.removeAttribute('title');
+    }else{
+      el.textContent='—';
+      el.title='Buyer data failed to load';
+    }
+  });
 }
 async function matchBuyersForSheet(deal){
   try{
@@ -1118,7 +1394,7 @@ function closeDealSheet(){
 
 /* ============ ⌘K SEARCH (Nov 11) ============
    Quick search over data already on the page — leads, under-contract
-   deals — plus buyers from the 28,670-buyer index, which loads once
+   deals — plus buyers from the 11,718-buyer index, which loads once
    (assets/master-buyers.js, ~4.7MB) on first use. Client-side only:
    no new live lookups, no credits. Cmd/Ctrl+K opens, Esc closes. */
 function cmdkSearch(query, idx){
@@ -1172,7 +1448,7 @@ function renderCmdk(res,q){
   if(!box)return;
   const hasQ=String(q||'').trim().length>=2;
   if(!hasQ){
-    box.innerHTML='<div class="cmdk-group">Type to search — leads &amp; deals from this page, buyers from the 28,670-buyer index'+(window._ccCmdkBuyers?' (loaded).': ' (loading in the background…).')+'</div>';
+    box.innerHTML='<div class="cmdk-group">Type to search — leads &amp; deals from this page, buyers from the 11,718-buyer index'+(window._ccCmdkBuyers?' (loaded).': ' (loading in the background…).')+'</div>';
     return;
   }
   const total=(res.leads.length+res.deals.length+res.buyers.length);
@@ -1220,8 +1496,9 @@ function renderHotLeads(leads){
   const cache=renderHotLeads._cache||(renderHotLeads._cache=new Map());
   // Hottest first — by the feed's CRM score (cc-data.js sorts too; this
   // is the client-side backstop so the claim holds whatever the feed
-  // order is).
-  const sorted=(leads||[]).slice().sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
+  // order is). Deduped first (Nov 28, 2026): duplicate opps for one
+  // seller rendered the same lead twice.
+  const sorted=dedupeHotLeads(leads).sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
   window._ccLeadCards=sorted;
   const allCount=document.getElementById('enrichAllCount');
   if(allCount)allCount.textContent=String(Math.min(9,sorted.length));
@@ -1627,8 +1904,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   loadOverview();
   loadAlerts();
   loadCcBell();
-  var ccNb=document.getElementById('ccNotifBtn');
-  if(ccNb)ccNb.addEventListener('click',function(){window.location.href='/conversations.html';});
+  wireCcNotifPanel();
+  refreshCcBuyerStat();
   // Refresh every 60s
   setInterval(()=>{loadOverview();loadAlerts();loadCcBell();},60000);
   // ⌘K / Ctrl+K opens quick search; Esc closes overlays.
@@ -1649,5 +1926,6 @@ document.addEventListener('DOMContentLoaded',()=>{
   });
 });
 </script>
+<div id="ccToast" hidden></div>
 </body>
 </html>

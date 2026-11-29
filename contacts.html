@@ -64,6 +64,10 @@
   .tbl tbody tr{ cursor:pointer; }
   .tbl tbody tr:hover td{ background:var(--panel2); }
   .tbl .name{ font-weight:700; }
+  /* Loading skeleton (Nov 28, 2026): shimmer rows while the parallel
+     loads run, so the page never sits on a bare "Loading…" line. */
+  .skel{ border-radius:6px; height:14px; background:linear-gradient(90deg,var(--panel2) 25%,var(--panel) 50%,var(--panel2) 75%); background-size:200% 100%; animation:skelsh 1.2s infinite linear; }
+  @keyframes skelsh{ from{ background-position:200% 0; } to{ background-position:-200% 0; } }
   .tagchip{ display:inline-block; background:var(--panel2); border:1px solid var(--line); border-radius:14px; padding:1px 8px; font-size:11px; margin:0 4px 3px 0; white-space:nowrap; }
   .tagchip .x{ background:none; border:none; color:var(--muted); cursor:pointer; font-size:12px; padding:0 0 0 4px; }
   /* drawer */
@@ -263,6 +267,97 @@ function leadOwnerName(lead) {
   return String((lead && (lead.ownerName || lead.owner1Name)) || '');
 }
 
+/* ---- real markets (Nov 28, 2026) ----
+   The Market filter used to offer every workflow id as a "market"
+   (the options were built from state.workflows), so it listed
+   workflow names — "Custom Bot Reply — Carolina", "Carolina sms" —
+   as if they were markets. The filter offers ONLY the six real
+   markets now. A row resolves to a market slug through its
+   workflow id (bot-reply rows carry .market; an SMS workflow's id
+   IS its market; a custom workflow resolves by name when it names
+   one), its trigger tag, or — for lead rows, whose market is a city
+   — the unambiguous market city. Anything else resolves to '' and
+   shows under All only, never as a phantom market. */
+var REAL_MARKETS = [
+  { id: 'indianapolis', label: 'Indianapolis' },
+  { id: 'carolina', label: 'Carolina' },
+  { id: 'kansascity', label: 'Kansas City' },
+  { id: 'cleveland', label: 'Cleveland' },
+  { id: 'florida', label: 'Florida' },
+  { id: 'dayton', label: 'Dayton' },
+];
+var CT_MARKET_BY_TAG = {
+  'indianapolis sms': 'indianapolis',
+  'carolina sms': 'carolina',
+  'kansas city sms': 'kansascity',
+  'oh sms': 'cleveland',
+  'florida sms': 'florida',
+  'dayton sms': 'dayton',
+};
+var CT_MARKET_BY_CITY = {
+  'greenville': 'carolina',
+  'indianapolis': 'indianapolis',
+  'kansas city': 'kansascity',
+  'cleveland': 'cleveland',
+  'dayton': 'dayton',
+};
+/* One raw string -> market slug: workflow id, display name, trigger
+   tag, or city. '' when it names no real market. */
+function ctMarketSlug(s) {
+  s = String(s || '').trim().toLowerCase();
+  if (!s) return '';
+  if (s.indexOf('bot-reply-') === 0) s = s.slice('bot-reply-'.length);
+  if (s === 'indianapolis' || s === 'carolina' || s === 'kansascity' ||
+      s === 'cleveland' || s === 'florida' || s === 'dayton') return s;
+  if (s === 'kansas city') return 'kansascity';
+  if (CT_MARKET_BY_TAG[s]) return CT_MARKET_BY_TAG[s];
+  // A workflow display name ("Carolina sms", "FLORIDA SMS") names
+  // its market by its first word.
+  var first = s.split(/\s+/)[0];
+  if (first === 'indianapolis' || first === 'carolina' || first === 'kansascity' ||
+      first === 'cleveland' || first === 'florida' || first === 'dayton') return first;
+  // A "Custom Bot Reply — <Market>" display name stored as the market
+  // (the pollution pattern itself) names its market after the dash.
+  var dash = s.split(/[—-]/);
+  if (dash.length > 1) {
+    var tail = dash[dash.length - 1].trim();
+    if (tail && tail !== s) return ctMarketSlug(tail);
+  }
+  return '';
+}
+/* One contact row -> real-market slug ('' = no real market). The
+   optional workflows list resolves workflow ids (see above); without
+   it the static rules on the row itself apply. */
+function ctMarketKey(r, workflows) {
+  r = r || {};
+  var raw = String(r.market || '').trim().toLowerCase();
+  if (raw && Array.isArray(workflows)) {
+    for (var i = 0; i < workflows.length; i++) {
+      var w = workflows[i] || {};
+      if (String(w.id || '').toLowerCase() === raw) {
+        if (w.market) return ctMarketSlug(String(w.market));
+        return ctMarketSlug(String(w.name || ''));
+      }
+    }
+  }
+  var slug = ctMarketSlug(raw);
+  if (slug) return slug;
+  var tags = Array.isArray(r.tags) ? r.tags : [];
+  for (var j = 0; j < tags.length; j++) {
+    var t = CT_MARKET_BY_TAG[String(tags[j] || '').trim().toLowerCase()];
+    if (t) return t;
+  }
+  var city = String(r.city || '').trim().toLowerCase();
+  if (CT_MARKET_BY_CITY[city]) return CT_MARKET_BY_CITY[city];
+  return '';
+}
+function ctMarketLabel(key) {
+  for (var i = 0; i < REAL_MARKETS.length; i++) {
+    if (REAL_MARKETS[i].id === key) return REAL_MARKETS[i].label;
+  }
+  return '—';
+}
+
 /* A My Leads row (index.html acc_leads) in Contacts-table shape. */
 function contactFromLead(lead) {
   lead = lead || {};
@@ -352,6 +447,14 @@ function mergeContacts(crmRows, leadRows, threadRows) {
     if (d && byPhone[d]) {
       byPhone[d].source = 'both';
       byPhone[d].leadId = lead.id || '';
+      // Email rescue (Nov 28, 2026): enrollment records never store
+      // an email (the engine drops it at enroll time — see the
+      // deploy-prep note), so the Email column reads "—" even when
+      // the same seller exists as a My Lead WITH an email. Fill the
+      // blank from the matched lead; a lead with no email changes
+      // nothing. This rescues display only — the record itself still
+      // holds no email until the engine stores one.
+      if (!byPhone[d].email && row.email) byPhone[d].email = row.email;
       return;
     }
     out.push(row);
@@ -369,13 +472,16 @@ function mergeContacts(crmRows, leadRows, threadRows) {
   return out;
 }
 
-/* f = { q, market, tag, stage, dnd: '' | 'on' | 'off' } */
-function applyFilters(list, f) {
+/* f = { q, market, tag, stage, dnd: '' | 'on' | 'off' }
+   `market` is a REAL-market slug (REAL_MARKETS); a row matches when
+   its resolved market key equals it. `workflows` is the optional
+   workflow list for resolving workflow ids (see ctMarketKey). */
+function applyFilters(list, f, workflows) {
   f = f || {};
   var q = String(f.q || '').trim().toLowerCase();
   var qd = ctDigits10(f.q || '');
   return (list || []).filter(function (r) {
-    if (f.market && r.market !== f.market) return false;
+    if (f.market && ctMarketKey(r, workflows) !== f.market) return false;
     if (f.stage && r.stage !== f.stage) return false;
     if (f.tag) {
       var want = String(f.tag).toLowerCase();
@@ -495,17 +601,35 @@ function showAuth(msg) {
   b.textContent = msg;
   b.classList.add('show');
 }
-async function api(path, opts) {
-  var res = await fetch('/.netlify/functions/' + path, Object.assign({ credentials: 'include' }, opts || {}));
-  var data = null;
-  try { data = await res.json(); } catch (e) { /* non-JSON */ }
-  if (res.status === 401 || res.status === 403) {
-    showAuth('Sign in as admin to use Contacts — this browser session is not authorized.');
-    var err = new Error('auth');
-    err.auth = true;
-    throw err;
+async function api(path, opts, timeoutMs) {
+  // Timeout (Nov 28, 2026): a hung function used to hold the page on
+  // "Loading contacts…" for ~20s with no way out. Reads time out at
+  // 15s, user-initiated writes at 30s; the caller turns the timeout
+  // into an honest error + Retry instead of an endless spinner.
+  var isWrite = opts && opts.method && String(opts.method).toUpperCase() !== 'GET';
+  var ms = Number(timeoutMs) || (isWrite ? 30000 : 15000);
+  var controller = new AbortController();
+  var timer = setTimeout(function () { controller.abort(); }, ms);
+  try {
+    var res = await fetch('/.netlify/functions/' + path, Object.assign({ credentials: 'include', signal: controller.signal }, opts || {}));
+    var data = null;
+    try { data = await res.json(); } catch (e) { /* non-JSON */ }
+    if (res.status === 401 || res.status === 403) {
+      showAuth('Sign in as admin to use Contacts — this browser session is not authorized.');
+      var err = new Error('auth');
+      err.auth = true;
+      throw err;
+    }
+    return { status: res.status, data: data || {} };
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      var terr = new Error('Request timed out after ' + Math.round(ms / 1000) + 's — the server did not answer.');
+      throw terr;
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
   }
-  return { status: res.status, data: data || {} };
 }
 function enrollGet(action) { return api('cc-enroll-api?action=' + encodeURIComponent(action)); }
 function enrollPost(body) {
@@ -578,35 +702,61 @@ function addressOf(r) {
 }
 
 async function loadContacts() {
+  // Parallel loads (Nov 28, 2026): the enrollments list and the
+  // threads index are independent — the old code awaited one and
+  // then the other, and the enroll list itself read records one by
+  // one server-side (now parallel there too). Either failing still
+  // renders the other source instead of a blank page.
+  var meta = document.getElementById('listMeta');
+  var body = document.getElementById('contactsBody');
+  meta.textContent = 'Loading contacts…';
+  body.innerHTML = [1, 2, 3].map(function () {
+    return '<tr><td colspan="10"><div class="skel" style="width:92%"></div><div class="skel" style="width:64%;margin-top:8px"></div></td></tr>';
+  }).join('');
+  var settled = await Promise.allSettled([
+    enrollGet('list'),
+    api('cc-conversations-api?action=threads'),
+  ]);
   var crm = [];
-  try {
-    var r = await enrollGet('list');
+  var loadErr = '';
+  if (settled[0].status === 'fulfilled') {
+    var r = settled[0].value;
     crm = (r.data && r.data.contacts) || [];
-  } catch (e) {
-    if (!e.auth) document.getElementById('listMeta').textContent = 'Could not load Command Center contacts.';
+  } else if (!(settled[0].reason && settled[0].reason.auth)) {
+    loadErr = 'Could not load Command Center contacts: ' + esc(String((settled[0].reason && settled[0].reason.message) || settled[0].reason || 'unknown error')) +
+      ' <button class="btn small" type="button" onclick="loadContacts()">Retry</button>';
   }
-  // Third source: conversation threads. Fail-soft — a threads read
-  // failure never blocks the enrollments + leads list.
   var threads = [];
-  try {
-    var tr = await api('cc-conversations-api?action=threads');
+  if (settled[1].status === 'fulfilled') {
+    var tr = settled[1].value;
     threads = (tr.data && tr.data.threads) || [];
-  } catch (e) { threads = []; }
+  }
+  // A total failure (both sources down) leaves an honest error, not
+  // an empty table pretending there are no contacts.
+  if (settled[0].status === 'rejected' && settled[1].status === 'rejected' &&
+      !(settled[0].reason && settled[0].reason.auth)) {
+    loadErr = 'Could not load contacts — both sources failed. ' +
+      '<button class="btn small" type="button" onclick="loadContacts()">Retry</button>';
+  }
   state.contacts = mergeContacts(crm, readLeads(), threads);
   populateFilterOptions();
   populateTaskContacts();
   renderSmartChips();
   renderList();
+  // renderList() rewrites the meta line with the counts — the load
+  // error goes in front of it, not instead of a blank page.
+  if (loadErr) {
+    var m = document.getElementById('listMeta');
+    m.innerHTML = loadErr + ' ' + esc(m.textContent);
+  }
 }
 
 function populateFilterOptions() {
-  var markets = {}, tags = {}, stages = {};
+  var tags = {}, stages = {};
   state.contacts.forEach(function (r) {
-    if (r.market) markets[r.market] = true;
     (r.tags || []).forEach(function (t) { tags[t] = true; });
     if (r.stage) stages[r.stage] = true;
   });
-  state.workflows.forEach(function (w) { markets[w.id] = true; });
   function fill(id, values, label) {
     var sel = document.getElementById(id);
     var cur = sel.value;
@@ -617,8 +767,12 @@ function populateFilterOptions() {
   }
   var mSel = document.getElementById('fMarket');
   var mCur = mSel.value;
-  mSel.innerHTML = '<option value="">All markets</option>' + Object.keys(markets).sort().map(function (m) {
-    return '<option value="' + esc(m) + '">' + esc(workflowName(m) || m) + '</option>';
+  // Real markets ONLY (Nov 28, 2026): the old options were built
+  // from contact rows + every workflow id, so workflow names
+  // ("Custom Bot Reply — Carolina", "Carolina sms") polluted the
+  // filter. The six real markets, nothing else.
+  mSel.innerHTML = '<option value="">All markets</option>' + REAL_MARKETS.map(function (m) {
+    return '<option value="' + esc(m.id) + '">' + esc(m.label) + '</option>';
   }).join('');
   mSel.value = mCur;
   fill('fTag', Object.keys(tags).sort(), 'All tags');
@@ -633,7 +787,7 @@ function populateFilterOptions() {
 
 function renderList() {
   var f = currentFilters();
-  state.filtered = applyFilters(state.contacts, f);
+  state.filtered = applyFilters(state.contacts, f, state.workflows);
   var body = document.getElementById('contactsBody');
   body.innerHTML = state.filtered.map(function (r) {
     var checked = state.selected.has(r.id) ? ' checked' : '';
@@ -648,7 +802,7 @@ function renderList() {
       '<td>' + esc(r.email || '—') + '</td>' +
       '<td>' + addressOf(r) + '</td>' +
       '<td>' + (tagHtml || '<span class="muted">—</span>') + '</td>' +
-      '<td>' + esc(workflowName(r.market) || '—') + '</td>' +
+      '<td>' + esc(ctMarketLabel(ctMarketKey(r, state.workflows))) + '</td>' +
       '<td>' + esc(r.stage || '—') + '</td>' +
       '<td>' + dndPill(r) + '</td>' +
       '<td>' + fmtDate(r.enrolledAt) + '</td></tr>';
@@ -829,7 +983,7 @@ function renderSmartListTab() {
     var f = l.filters || {};
     var bits = [];
     if (f.q) bits.push('search “' + f.q + '”');
-    if (f.market) bits.push('market: ' + workflowName(f.market));
+    if (f.market) bits.push('market: ' + (ctMarketLabel(f.market) !== '—' ? ctMarketLabel(f.market) : workflowName(f.market)));
     if (f.tag) bits.push('tag: ' + f.tag);
     if (f.stage) bits.push('stage: ' + f.stage);
     if (f.dnd) bits.push('DND: ' + f.dnd);
@@ -1664,8 +1818,9 @@ async function syncTaskDelete(id) {
 /* ================= BOOT ================= */
 (async function init() {
   try { state.workflows = await wfList(); } catch (e) { state.workflows = []; }
-  await loadContacts();
-  await syncTasksFromServer();
+  // Contacts + tasks load in parallel (Nov 28, 2026): they are
+  // independent, and the old sequential boot added their waits.
+  await Promise.allSettled([loadContacts(), syncTasksFromServer()]);
   renderTasks();
   // Deep link from the Pipeline board (?phone=): open that contact's
   // drawer once the list has loaded (Nov 27 audit — the link used to

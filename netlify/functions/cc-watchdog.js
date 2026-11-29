@@ -1109,20 +1109,30 @@ async function scan(opts, event) {
   return { flagged, resolved, open, engineStalls, hlSyncFailed };
 }
 
+// 'Open' means OPEN only — and a flag with NO status field is
+// unprocessed, so it still counts as open (Nov 28, 2026: the
+// grouping layer in cc-conversations-api already treats a missing
+// status as open, and the bell badge must equal the open-flag count
+// at EVERY layer — a status-less flag counted open by the panel but
+// not by this count would light the badge and the panel differently).
+function isOpenFlag(f) {
+  return !f || f.status === 'open' || f.status == null;
+}
+
 async function listFlags(event) {
   const ns = notifStore(event);
   const flags = await loadFlags(ns);
-  const rank = (f) => (f.status === 'open' ? 0 : 1);
+  const rank = (f) => (isOpenFlag(f) ? 0 : 1);
   const sorted = flags
     .slice()
     .sort((a, b) => rank(a) - rank(b) || (b.flaggedAt || 0) - (a.flaggedAt || 0));
-  return { flags: sorted, openCount: flags.filter((f) => f.status === 'open').length };
+  return { flags: sorted, openCount: flags.filter(isOpenFlag).length };
 }
 
 async function dismissFlag(id, event) {
   const ns = notifStore(event);
   const flags = await loadFlags(ns);
-  const openCount = () => flags.filter((f) => f.status === 'open').length;
+  const openCount = () => flags.filter(isOpenFlag).length;
   const f = flags.find((x) => x.id === id);
   if (!f) return { ok: false, openCount: openCount() };
   f.status = 'dismissed';
@@ -1171,6 +1181,7 @@ exports.handler = handler;
 // Test hooks (not part of the deployed surface).
 exports._test = {
   capFlags,
+  isOpenFlag,
   setStores(stores) {
     deps.convStoreFactory =
       stores && stores.conversations ? () => stores.conversations : null;

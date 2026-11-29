@@ -6,9 +6,16 @@
 // kept where they fit. This file is the single place that decides
 // job -> model. No other function hardcodes a model for a job: the three
 // Conversations assist functions (grok-assist, gemini-assist,
-// openrouter-assist) all call router.complete() here, and any future
-// agent (e.g. the inbound agent) picks its model by calling
+// openrouter-assist) all call router.complete() here, as do the three
+// rewired assistants — dashboard-ai ('dashboard-assist'), bread-hl
+// ('bread-hl') and coach-suggest ('coach-suggest', latency-first chain).
+// Any future agent (e.g. the inbound agent) picks its model by calling
 // complete('agent-default', ...) with a job name — no new wiring.
+// Tool-loop jobs pass their OpenAI-shape tools through complete():
+// they ride verbatim on OpenRouter/xAI and are converted to Gemini
+// functionDeclarations on Google legs, and a tool call comes back as
+// result.toolCalls in OpenAI shape. The seller bot (Sam/Amber) is NOT
+// routed — it stays on OpenAI gpt-4.1 in bot/src/llm.js by design.
 //
 // HOW IT WORKS
 // Each job has an ordered candidate chain, best first. complete() walks
@@ -145,6 +152,61 @@ const ROUTES = {
     { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
     { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash-lite', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
   ],
+  // Dashboard AI assistant (dashboard-ai.js): general deal Q&A, text
+  // drafts, buyer matching, and Troy's canonical offer math — MAO/LAO
+  // from an ARV Troy gave or verified PR comps the code averaged
+  // (never an invented ARV; see dashboard-ai.js hard rules 1-2, 10-11).
+  // FLAG (Nov 28 audit): this is the ONE pre-existing Troy-approved
+  // pricing path (Nov 2) — the router itself never prices anything,
+  // and 'deal-check' stays FLAGS ONLY. No NEW pricing job was created
+  // here. Best tool-user first (Claude), then Grok, then the best free
+  // reader — the chain is a tool loop, so every leg must be able to
+  // call functions (the router converts OpenAI tool defs to Gemini
+  // functionDeclarations on Google legs).
+  'dashboard-assist': [
+    { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5', paid: true, reasoning: 'low' },
+    { engine: 'grok', provider: 'xai', model: 'grok-4.20-0309-non-reasoning', paid: false },
+    { engine: 'deepread', provider: 'openrouter', model: 'x-ai/grok-4.20', paid: true, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'google/gemma-4-31b-it:free', paid: false },
+    { engine: 'deepread', provider: 'openrouter', model: 'particle-ai/particle-1:free', paid: false, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'openrouter/free', paid: false, reasoning: 'low' },
+    { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
+    { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash-lite', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
+  ],
+  // Bread AI in HighLevel (bread-hl.js): CRM chat with HL tools
+  // (look up / tag / note / opportunity / contract-prep, SMS draft
+  // only until Troy confirms). Best tool-discipline first (Claude),
+  // then Grok, then the best free reader. It never prices a deal:
+  // monetaryValue on an opportunity comes from Troy, never computed.
+  'bread-hl': [
+    { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5', paid: true, reasoning: 'low' },
+    { engine: 'grok', provider: 'xai', model: 'grok-4.20-0309-non-reasoning', paid: false },
+    { engine: 'deepread', provider: 'openrouter', model: 'x-ai/grok-4.20', paid: true, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'google/gemma-4-31b-it:free', paid: false },
+    { engine: 'deepread', provider: 'openrouter', model: 'particle-ai/particle-1:free', paid: false, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'openrouter/free', paid: false, reasoning: 'low' },
+    { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
+    { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash-lite', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
+  ],
+  // Live Call Coach (coach-suggest.js): spoken replies mid-call, so
+  // LATENCY beats depth — fastest funded first (Grok direct,
+  // non-reasoning, answers in seconds), then the fastest free legs
+  // (Gemini flash, then flash-lite at ~1s), then the best small free
+  // model. Paid top-of-the-line sits LAST as a backstop only: a live
+  // coach that waits on Claude has already missed the moment. It
+  // never prices: the client prompt says "never quote a figure" and
+  // the client-side guard drops any $ figure (no MAO known = any $
+  // fails closed). The caller passes timeoutMs 10000 — the chain
+  // walks on the same budget, it never overruns the call.
+  'coach-suggest': [
+    { engine: 'grok', provider: 'xai', model: 'grok-4.20-0309-non-reasoning', paid: false },
+    { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
+    { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash-lite', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
+    { engine: 'deepread', provider: 'openrouter', model: 'google/gemma-4-26b-a4b-it:free', paid: false },
+    { engine: 'deepread', provider: 'openrouter', model: 'openrouter/free', paid: false, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'x-ai/grok-4.20', paid: true, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5', paid: true, reasoning: 'low' },
+  ],
 };
 
 const JOBS = Object.keys(ROUTES);
@@ -236,23 +298,84 @@ async function fetchWithTimeout(url, opts, timeoutMs) {
 // Pull the reply text out of an OpenAI-shape or Google-shape response.
 // Returns '' when there is no text to pull (empty reply, not a crash).
 function extractText(data) {
-  if (!data || typeof data !== 'object') return '';
+  return extractMessage(data).content;
+}
+
+// Pull the full reply out of an OpenAI-shape or Google-shape response:
+// { content, toolCalls }. A tool call arrives as an OpenAI-shape
+// tool_calls entry either way — on Google legs the router converts the
+// Gemini functionCall part back into that shape, so tool-loop callers
+// (dashboard-ai, bread-hl) read one format from every provider.
+// Returns { content: '', toolCalls: [] } when there is nothing to pull.
+function extractMessage(data) {
+  if (!data || typeof data !== 'object') return { content: '', toolCalls: [] };
   const parts = data.candidates && data.candidates[0] &&
     data.candidates[0].content && data.candidates[0].content.parts;
   if (Array.isArray(parts)) {
-    return parts.map((p) => (p && p.text) || '').join('').trim();
+    const content = parts.map((p) => (p && p.text) || '').join('').trim();
+    const toolCalls = [];
+    parts.forEach((p, i) => {
+      const fc = p && p.functionCall;
+      if (!fc || !fc.name) return;
+      toolCalls.push({
+        id: 'call_' + i,
+        type: 'function',
+        function: { name: String(fc.name), arguments: JSON.stringify(fc.args || {}) },
+      });
+    });
+    return { content, toolCalls };
   }
-  const content = data.choices && data.choices[0] &&
-    data.choices[0].message && data.choices[0].message.content;
-  return String(content || '').trim();
+  const msg = data.choices && data.choices[0] && data.choices[0].message;
+  if (!msg) return { content: '', toolCalls: [] };
+  const toolCalls = Array.isArray(msg.tool_calls)
+    ? msg.tool_calls.filter((tc) => tc && tc.type === 'function' && tc.function && tc.function.name)
+      .map((tc, i) => ({
+        id: tc.id || ('call_' + i),
+        type: 'function',
+        function: {
+          name: String(tc.function.name),
+          arguments: typeof tc.function.arguments === 'string'
+            ? tc.function.arguments
+            : JSON.stringify(tc.function.arguments || {}),
+        },
+      }))
+    : [];
+  return { content: String(msg.content || '').trim(), toolCalls };
 }
 
-// One attempt at one candidate. Returns { ok, content } on success or
-// { ok:false, billing, transient, status, error } on failure. Never
-// throws for an HTTP-level failure — the caller walks on to the next
-// candidate. transient = a 429 / 5xx / timeout / network failure, worth
-// one retry; billing failures and empty replies are not transient.
-async function tryCandidate(candidate, messages, maxTokens, timeoutMs) {
+// Convert OpenAI-shape tool definitions to Gemini functionDeclarations.
+// Gemini takes the same JSON-schema parameters object, minus the
+// OpenAI wrapper ({type:'function', function:{...}}) and the
+// additionalProperties flag (not in Gemini's schema subset — leaving
+// it in risks a 400). Anything else passes through untouched.
+function toGeminiTools(tools) {
+  if (!Array.isArray(tools)) return null;
+  const decls = [];
+  tools.forEach((t) => {
+    const fn = t && t.function;
+    if (!fn || !fn.name) return;
+    const params = (fn.parameters && typeof fn.parameters === 'object')
+      ? Object.assign({}, fn.parameters) : { type: 'object', properties: {} };
+    delete params.additionalProperties;
+    decls.push({ name: String(fn.name), description: String(fn.description || ''), parameters: params });
+  });
+  return decls.length ? { functionDeclarations: decls } : null;
+}
+
+// One attempt at one candidate. Returns { ok, content, toolCalls } on
+// success or { ok:false, billing, transient, status, error } on failure.
+// Never throws for an HTTP-level failure — the caller walks on to the
+// next candidate. transient = a 429 / 5xx / timeout / network failure,
+// worth one retry; billing failures and empty replies are not transient.
+// opts.tools = OpenAI-shape tool definitions (tool-loop jobs only):
+// passed through verbatim to OpenAI-compatible providers and converted
+// to Gemini functionDeclarations on Google legs. opts.json = the caller
+// needs a JSON object back (coach-suggest): response_format json_object
+// on OpenAI-compatible providers, a "JSON object only" instruction on
+// Google legs (which has no response_format for generateContent).
+async function tryCandidate(candidate, messages, maxTokens, timeoutMs, opts) {
+  const tools = (opts && opts.tools) || null;
+  const jsonMode = !!(opts && opts.json);
   const provider = candidate.provider;
   const apiKey = keyFor(provider);
   if (!apiKey) return { ok: false, billing: false, skipped: 'no_key' };
@@ -264,8 +387,11 @@ async function tryCandidate(candidate, messages, maxTokens, timeoutMs) {
     let raw = '';
     if (provider === 'google') {
       const parts = splitMessages(messages);
+      const systemText = jsonMode
+        ? (parts.system ? parts.system + '\n' : '') + 'Reply with a JSON object only — no other text.'
+        : parts.system;
       const body = {
-        system_instruction: { parts: [{ text: parts.system }] },
+        system_instruction: { parts: [{ text: systemText }] },
         contents: [{ role: 'user', parts: [{ text: parts.user }] }],
         // Floor, not the raw budget: Gemini 3.5 Flash reasoning is
         // mandatory and its thinking tokens count against
@@ -273,6 +399,8 @@ async function tryCandidate(candidate, messages, maxTokens, timeoutMs) {
         // nothing for the visible answer.
         generationConfig: { temperature: 0.4, maxOutputTokens: Math.max(maxTokens, GOOGLE_MIN_TOKENS) },
       };
+      const geminiTools = toGeminiTools(tools);
+      if (geminiTools) body.tools = geminiTools;
       res = await fetchWithTimeout(
         GOOGLE_URL_BASE + encodeURIComponent(candidate.model) + ':generateContent',
         {
@@ -297,9 +425,9 @@ async function tryCandidate(candidate, messages, maxTokens, timeoutMs) {
       }
       let data = null;
       try { data = JSON.parse(raw); } catch (e) { /* below */ }
-      const content = extractText(data);
-      if (!content) return { ok: false, billing: false, status: res.status, retryable: false, error: 'empty reply' };
-      return { ok: true, content };
+      const reply = extractMessage(data);
+      if (!reply.content && !reply.toolCalls.length) return { ok: false, billing: false, status: res.status, retryable: false, error: 'empty reply' };
+      return { ok: true, content: reply.content, toolCalls: reply.toolCalls };
     }
     // OpenAI-compatible providers: OpenRouter + xAI.
     const url = provider === 'openrouter' ? OPENROUTER_URL : XAI_URL;
@@ -310,6 +438,8 @@ async function tryCandidate(candidate, messages, maxTokens, timeoutMs) {
       messages,
     };
     if (candidate.reasoning) body.reasoning = { effort: candidate.reasoning };
+    if (tools) body.tools = tools;
+    if (jsonMode) body.response_format = { type: 'json_object' };
     res = await fetchWithTimeout(
       url,
       {
@@ -328,9 +458,9 @@ async function tryCandidate(candidate, messages, maxTokens, timeoutMs) {
     }
     let data = null;
     try { data = JSON.parse(raw); } catch (e) { /* below */ }
-    const content = extractText(data);
-    if (!content) return { ok: false, billing: false, status: res.status, retryable: false, error: 'empty reply' };
-    return { ok: true, content };
+    const reply = extractMessage(data);
+    if (!reply.content && !reply.toolCalls.length) return { ok: false, billing: false, status: res.status, retryable: false, error: 'empty reply' };
+    return { ok: true, content: reply.content, toolCalls: reply.toolCalls };
   } catch (err) {
     // Timeout / network failure: transient — the chain walks on — but
     // NEVER retried. A model that hangs for its whole attempt will
@@ -341,7 +471,7 @@ async function tryCandidate(candidate, messages, maxTokens, timeoutMs) {
 }
 
 // Run one AI job through its routed chain.
-//   complete({ job, messages, engine, maxTokens, timeoutMs, attemptTimeoutMs })
+//   complete({ job, messages, engine, maxTokens, timeoutMs, attemptTimeoutMs, tools, json })
 // engine pins a Conversations box's own engine first (falls back across
 // engines after that); omit it for the canonical best-first chain (the
 // inbound-agent hook calls it this way). timeoutMs is the total budget
@@ -351,7 +481,13 @@ async function tryCandidate(candidate, messages, maxTokens, timeoutMs) {
 // failure (429 / 5xx) is retried once on the same candidate after a 1s
 // pause, only when the budget still holds a full attempt after the
 // pause; a timeout / network failure is never retried.
-// Returns { ok:true, content, model, provider, engine, tried, fallback }
+// tools = OpenAI-shape tool definitions (dashboard-assist / bread-hl
+// tool loops): passed through to OpenAI-compatible providers, converted
+// to Gemini functionDeclarations on Google legs; a tool call comes back
+// as result.toolCalls in OpenAI shape. json = the caller needs a JSON
+// object back (coach-suggest): response_format json_object where the
+// provider supports it, a JSON-only instruction on Google legs.
+// Returns { ok:true, content, toolCalls, model, provider, engine, tried, fallback }
 // or { ok:false, status:'no_credit'|'error'|'not_configured', error, tried }.
 // status 'no_credit' = every attempted candidate failed on billing (or
 // every paid candidate was skipped unfunded and no free candidate was
@@ -366,6 +502,7 @@ async function complete(opts) {
   const maxTokens = (opts && opts.maxTokens) || 500;
   const timeoutMs = (opts && opts.timeoutMs) || DEFAULT_TIMEOUT_MS;
   const attemptTimeoutMs = (opts && opts.attemptTimeoutMs) || ATTEMPT_TIMEOUT_MS;
+  const callOpts = { tools: (opts && opts.tools) || null, json: !!(opts && opts.json) };
   if (!ROUTES[job]) {
     return { ok: false, status: 'error', error: 'Unknown job: ' + job, tried: [], quotaHit: false };
   }
@@ -397,13 +534,14 @@ async function complete(opts) {
     // default 15s attempt and leave the chain no time for lite.
     const candTimeout = Math.min(remaining, candidate.attemptTimeoutMs || attemptTimeoutMs);
     sawAttempt = true;
-    const attempt = await tryCandidate(candidate, messages, maxTokens, candTimeout);
+    const attempt = await tryCandidate(candidate, messages, maxTokens, candTimeout, callOpts);
     tried.push(candidate.model);
     attempts.push({ model: candidate.model, status: attempt.ok ? 'ok' : 'error', httpStatus: attempt.status || null, error: attempt.error || null });
     if (attempt.ok) {
       return {
         ok: true,
         content: attempt.content,
+        toolCalls: attempt.toolCalls || [],
         model: candidate.model,
         provider: candidate.provider,
         engine: candidate.engine,
@@ -433,13 +571,14 @@ async function complete(opts) {
       await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
       const retryRemaining = deadline - Date.now();
       const retryTimeout = Math.min(retryRemaining, candTimeout);
-      const retry = await tryCandidate(candidate, messages, maxTokens, retryTimeout);
+      const retry = await tryCandidate(candidate, messages, maxTokens, retryTimeout, callOpts);
       tried.push(candidate.model + ' (retry)');
       attempts.push({ model: candidate.model + ' (retry)', status: retry.ok ? 'ok' : 'error', httpStatus: retry.status || null, error: retry.error || null });
       if (retry.ok) {
         return {
           ok: true,
           content: retry.content,
+          toolCalls: retry.toolCalls || [],
           model: candidate.model,
           provider: candidate.provider,
           engine: candidate.engine,
@@ -475,8 +614,10 @@ module.exports = {
   complete,
   isBillingError,
   extractText,
+  extractMessage,
+  toGeminiTools,
   resetFundingCache,
 };
 
 // Offline checks (no network): node -e "const r=require('./cc-model-router.js'); console.log(r.JOBS)"
-exports._test = { ROUTES, JOBS, routeFor, complete, isBillingError, extractText, resetFundingCache };
+exports._test = { ROUTES, JOBS, routeFor, complete, isBillingError, extractText, extractMessage, toGeminiTools, resetFundingCache };

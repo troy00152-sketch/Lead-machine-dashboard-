@@ -306,11 +306,18 @@ exports.handler = async (event) => {
     if (action === 'list') {
       const s = makeStore(event);
       const keys = await allRecordKeys(s);
+      // Parallel reads (Nov 28, 2026): the old sequential loop did
+      // one Blobs read per record — 274 sequential reads was the ~20s
+      // Contacts stall. 20 in flight keeps the same read pattern,
+      // just concurrent; the sort below restores newest-first order.
       const contacts = [];
-      for (const k of keys) {
-        const rec = await loadRecord(s, k);
-        const n = normalizeContact(rec);
-        if (n && n.key) contacts.push(n);
+      for (let i = 0; i < keys.length; i += 20) {
+        const chunk = keys.slice(i, i + 20);
+        const recs = await Promise.all(chunk.map((k) => loadRecord(s, k)));
+        for (const rec of recs) {
+          const n = normalizeContact(rec);
+          if (n && n.key) contacts.push(n);
+        }
       }
       contacts.sort((a, b) => (b.enrolledAt || b.updatedAt || 0) - (a.enrolledAt || a.updatedAt || 0));
       return ok({ contacts, count: contacts.length });
