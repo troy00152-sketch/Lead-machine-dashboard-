@@ -13,7 +13,8 @@
 //
 // Frontend calls: POST /.netlify/functions/bread-hl
 //   { messages: [{ role: "user"|"assistant", content: "..." }] }
-// Responds: { reply: "..." }  or  { error: "..." }
+// Responds: { reply: "...", model: "..." }  or  { error: "..." }
+// The model is the one cc-model-router actually returned — never hardcoded.
 //
 // SECURITY RULES (hard):
 // - hl_send_sms NEVER fires without explicit user confirmation in the UI.
@@ -84,6 +85,77 @@ async function hlFetch(token, method, path, body) {
 
 // ---- Tool backends ----
 
+// Custom-field labels (L15 minor, Nov 28, 2026): hl_get_contact used to
+// print raw field IDs ("cOE6XmJNOdVKsDNpiGqR: 100000") because HL's
+// contact search returns customFields as {id, value} with NO name.
+// Labels resolve in order: (1) a name already on the entry, (2) the live
+// field definitions from GET /locations/{id}/customFields (cached 10 min,
+// best-effort — a failed fetch never blocks the lookup), (3) the static
+// map of known production field IDs below (same IDs as esign.js
+// FIELD_IDS / cc-data.js CF_*_ID), (4) a humanized key ("contact.lao" ->
+// "LAO"). A raw ID is NEVER shown: an unmapped field renders as
+// "Custom field" rather than its UUID.
+const CUSTOM_FIELD_LABELS = {
+  cOE6XmJNOdVKsDNpiGqR: 'ARV',
+  B8Mfg1TQfjjo4Dl214A2: 'MAO',
+  JUPzLFhe7VG0PCJqL0n8: 'LAO',
+  QJD2apbA7gWN64WtJqZP: 'County',
+  OlLVVtGELgLyze9No9XM: 'Contract Price',
+  vUZZ7T7olTS8BmxPF2Vc: 'EMD',
+  eXnXIC0WLOh0ffBC9oGe: 'APN',
+  gsa3WEzQhQvYyQ3zmEBm: 'Legal Description',
+  '0vy9CpoFwZqral2vuHs6': 'Closing Date',
+};
+function looksLikeFieldId(s) {
+  const v = String(s || '');
+  return v.length >= 16 && /[A-Z]/.test(v) && /[a-z]/.test(v) && /[0-9]/.test(v) && /^[A-Za-z0-9_-]+$/.test(v);
+}
+function humanizeKey(k) {
+  const clean = String(k || '').replace(/^contact\./i, '').trim();
+  if (!clean) return '';
+  const words = clean.replace(/[_-]+/g, ' ').split(/\s+/).filter(Boolean);
+  return words.map((w) => (/^[a-z]{2,4}$/.test(w) && ['arv', 'mao', 'lao', 'apn', 'emd'].includes(w.toLowerCase()))
+    ? w.toUpperCase()
+    : w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
+function customFieldLabel(f, defs) {
+  const id = String((f && (f.id || f.customFieldId || f.fieldId)) || '');
+  const rawName = String((f && f.name) || '').trim();
+  if (rawName && !looksLikeFieldId(rawName)) return rawName;
+  if (defs && id && defs[id]) return defs[id];
+  if (id && CUSTOM_FIELD_LABELS[id]) return CUSTOM_FIELD_LABELS[id];
+  const key = String((f && f.key) || '').trim();
+  if (key) return humanizeKey(key);
+  if (rawName) return humanizeKey(rawName);
+  return 'Custom field';
+}
+function formatCustomFields(fields, defs) {
+  const list = Array.isArray(fields) ? fields : [];
+  return list.slice(0, 8).map((f) => {
+    const value = (f && f.fieldValue != null) ? f.fieldValue : ((f && f.value != null) ? f.value : '');
+    return `  ${customFieldLabel(f, defs)}: ${value}`;
+  }).join('\n');
+}
+// Live field definitions, cached per process. Best-effort: any failure
+// returns {} and the static map above still labels the known fields.
+let _fieldDefsCache = { at: 0, map: null };
+async function getCustomFieldDefs(hlToken) {
+  const now = Date.now();
+  if (_fieldDefsCache.map && (now - _fieldDefsCache.at) < 10 * 60 * 1000) return _fieldDefsCache.map;
+  try {
+    const data = await hlFetch(hlToken, 'GET', `/locations/${encodeURIComponent(HL_LOCATION_ID)}/customFields`);
+    const list = (data && (data.customFields || data.data)) || [];
+    const map = {};
+    for (const f of list) {
+      if (f && f.id && f.name) map[String(f.id)] = String(f.name);
+    }
+    _fieldDefsCache = { at: now, map };
+    return map;
+  } catch (e) {
+    return _fieldDefsCache.map || {};
+  }
+}
+
 // hl_get_contact: search by name, phone, or email
 async function hlGetContact({ hlToken, query }) {
   const q = String(query || '').trim();
@@ -96,13 +168,12 @@ async function hlGetContact({ hlToken, query }) {
   if (!contacts.length) {
     return { ok: true, count: 0, summary: `No contacts found for "${q}".` };
   }
+  const defs = await getCustomFieldDefs(hlToken);
   const lines = contacts.slice(0, 5).map((c, i) => {
     const tags = (c.tags || []).join(', ') || 'no tags';
     const dnd = c.dnd ? 'DND ON' : 'no DND';
     const cf = c.customFields || c.customField || [];
-    const cfLines = Array.isArray(cf)
-      ? cf.slice(0, 8).map((f) => `  ${f.name || f.key || f.id}: ${f.value ?? ''}`).join('\n')
-      : '';
+    const cfLines = formatCustomFields(cf, defs);
     return [
       `${i + 1}. ${c.contactName || c.name || '(no name)'} — ID ${c.id}`,
       `   Phone: ${c.phone || 'n/a'} | Email: ${c.email || 'n/a'}`,
@@ -841,4 +912,5 @@ exports.handler = async (event) => {
 exports._test = {
   SYSTEM_PROMPT, HL_TOOLS, TOOL_HANDLERS, MAX_TOOL_ITERATIONS,
   HL_LOCATION_ID, HL_API_BASE, BREAD_JOB, runChat,
+  CUSTOM_FIELD_LABELS, customFieldLabel, formatCustomFields, humanizeKey,
 };

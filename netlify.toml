@@ -37,3 +37,29 @@
 # (agent-leg timeout call.hangup) is the fast path.
 [functions."cc-inbound-sweep"]
   schedule = "* * * * *"
+
+# Workflow-engine tick (Nov 28, 2026, L14(3) fix): every minute this
+# fires ONE tick of the Phase 3 workflow engine (cc-workflow-tick.js
+# -> cc-workflow-engine.tick) — the 1/min drip that sends the next due
+# first text per market. This replaces the documented-but-never-wired
+# "external cron once a minute": until this binding existed the tick
+# only ran when someone called the endpoint by hand, and the endpoint
+# 503'd because CC_TICK_SECRET was never set.
+#
+# Auth: the handler reads CC_TICK_SECRET from the environment (set it
+# in the Netlify UI, Production scope only — NEVER in code). A direct
+# HTTP call must present it as the `x-cc-tick-secret` header; Netlify's
+# own scheduler sends no secret header, so the handler recognises the
+# scheduler's invocation by its documented shape (header
+# `x-nf-event: schedule` + a JSON body carrying `next_run`). A
+# scheduled function has no public URL, so no outside caller can
+# reach it to spoof that shape. If CC_TICK_SECRET is unset the
+# endpoint refuses everything with 503, scheduled fires included.
+#
+# Send window is NOT enforced here: engine.tick enforces Mon–Sat
+# 11:00–17:00 America/New_York per workflow and returns
+# `window-closed` outside it, sending nothing — so the 1/min fire
+# outside the window is a cheap no-op tick. Schedules are UTC; the
+# engine converts to ET itself.
+[functions."cc-workflow-tick"]
+  schedule = "* * * * *"

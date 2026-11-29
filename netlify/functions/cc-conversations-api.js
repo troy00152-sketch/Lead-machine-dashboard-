@@ -310,6 +310,86 @@ function applyEnrollmentContact(entry, contact) {
   return contact;
 }
 
+// ---- carrier error code on failed bubbles (L14(5), Nov 28, 2026) ----
+// Root cause: the failure reason was recorded as prose only. The
+// webhook's failureReasonFrom (telnyx-webhook.js, E5 fix, deployed
+// PR #123 9:30 PM Nov 28) now writes "30003: <detail>", but the two
+// cited bubbles failed at 2:24/2:28 PM — hours BEFORE that deploy —
+// so their stored failureReason has no code at all. And the send-time
+// path drops the code entirely: telnyx-lib's sendSms throws
+// 'Telnyx send failed: <detail>' (errors[0].code never reaches the
+// throw), so the send catch in this file could only ever store prose.
+// Fix, in this file only (the webhook + lib are out of scope):
+//  (1) the send catch preserves any code the error DOES carry in a
+//      structured `failureCode` field at the write;
+//  (2) the thread action normalizes every failed outbound message on
+//      READ — a leading "NNNNN: " prefix in failureReason becomes
+//      `failureCode` + bare prose — and recovers the code for older
+//      prose-only records with a bounded, fail-soft Telnyx lookup by
+//      message id (the Telnyx message object carries errors[].code).
+//      Response-only: nothing here is written back to the store, and
+//      the stats action (status counts only) is untouched.
+const FAILURE_CODE_RE = /^(\d{5})\s*:\s*/;
+const SEND_FAILED_PREFIX_RE = /^Telnyx send failed:\s*/i;
+function parseFailureCode(reason) {
+  const s = String(reason == null ? '' : reason);
+  let m = FAILURE_CODE_RE.exec(s);
+  if (m) return { code: m[1], prose: s.slice(m[0].length).trim() };
+  const stripped = s.replace(SEND_FAILED_PREFIX_RE, '');
+  if (stripped !== s) {
+    m = FAILURE_CODE_RE.exec(stripped);
+    if (m) return { code: m[1], prose: stripped.slice(m[0].length).trim() };
+  }
+  return { code: '', prose: s };
+}
+function normalizeFailedMessage(m) {
+  if (!m || typeof m !== 'object' || m.dir !== 'out' || m.status !== 'failed') return m;
+  const copy = Object.assign({}, m);
+  const existing = typeof copy.failureCode === 'string' && /^\d{5}$/.test(copy.failureCode.trim())
+    ? copy.failureCode.trim() : '';
+  const parsed = parseFailureCode(copy.failureReason || '');
+  copy.failureCode = existing || parsed.code || '';
+  copy.failureReason = parsed.code ? parsed.prose : (copy.failureReason || '');
+  return copy;
+}
+function failureCodeFromTelnyx(msgObj) {
+  const o = msgObj || {};
+  const errs = (Array.isArray(o.errors) && o.errors.length ? o.errors : null)
+    || (o.to && Array.isArray(o.to) && o.to[0] && Array.isArray(o.to[0].errors) && o.to[0].errors.length ? o.to[0].errors : null)
+    || [];
+  const e = errs[0] || {};
+  const code = e.code != null ? String(e.code).trim() : '';
+  return /^\d{5}$/.test(code) ? code : '';
+}
+// Test seams (same pattern as setStoreFactory): the SMS sender and the
+// Telnyx message lookup. Production uses lib.sendSms / lib.getMessage.
+let smsSenderOverride = null;
+let messageLookupOverride = null;
+function smsSender() { return smsSenderOverride || lib.sendSms; }
+function messageLookup(opts) { return (messageLookupOverride || lib.getMessage)(opts); }
+async function enrichFailureCodes(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  let budget = 3; // at most 3 Telnyx lookups per thread open, read-only
+  const out = [];
+  for (const raw of list) {
+    const m = normalizeFailedMessage(raw);
+    if (m && m.dir === 'out' && m.status === 'failed' && !m.failureCode && budget > 0) {
+      const id = typeof m.id === 'string' ? m.id : '';
+      // A 'pending-*' id never reached Telnyx — there is no record
+      // to look up, and a lookup would throw (fail-soft, but pointless).
+      if (id && id.indexOf('pending-') !== 0) {
+        budget -= 1;
+        try {
+          const code = failureCodeFromTelnyx(await messageLookup({ id }));
+          if (code) m.failureCode = code;
+        } catch (e) { /* fail-soft: prose-only bubble, thread still opens */ }
+      }
+    }
+    out.push(m);
+  }
+  return out;
+}
+
 // Notifications panel: one row per conversation (phone), like GoHighLevel —
 // NOT one row per flag. The watchdog can raise several flags for the same
 // phone (e.g. an unreplied text + a completed-call entry + a stuck-call
@@ -476,6 +556,11 @@ exports.handler = async (event) => {
       if (contact.address1) thread.address1 = contact.address1;
       if (contact.city) thread.city = contact.city;
       if (contact.state) thread.state = contact.state;
+      // L14(5): every failed bubble must show the carrier error code.
+      // Normalize + recover codes on READ (see enrichFailureCodes):
+      // response-only, after the last saveThread above, so no
+      // recovered code is ever written back to the stored record.
+      thread.messages = await enrichFailureCodes(thread.messages);
       return ok({ thread, markedRead: wasUnread, dnd: dndState, contact });
     }
 
@@ -543,7 +628,7 @@ exports.handler = async (event) => {
       await saveThread(s, thread);
 
       try {
-        const sent = await lib.sendSms({ to: toE164, body: text, market: market || undefined });
+        const sent = await smsSender()({ to: toE164, body: text, market: market || undefined });
         msg.id = sent.id || msg.id;
         msg.from = sent.from;
         if (sent.from) thread.ourNumber = sent.from;
@@ -552,6 +637,13 @@ exports.handler = async (event) => {
       } catch (e) {
         msg.status = 'failed';
         msg.failureReason = String((e && e.message) || e);
+        // L14(5): preserve the carrier code at the send-result write.
+        // telnyx-lib's throw keeps only the detail text, so a plain
+        // prose error has no code to keep — but when the error DOES
+        // carry one ("30003: ..." / "Telnyx send failed: 30003: ..."),
+        // record it in its own field instead of losing it again.
+        const parsed = parseFailureCode(msg.failureReason);
+        if (parsed.code) msg.failureCode = parsed.code;
         await saveThread(s, thread);
         return json(502, { error: msg.failureReason, message: msg });
       }
@@ -703,6 +795,10 @@ exports._test = {
   loadEnrollmentContact,
   extractAddressFromMessages,
   applyEnrollmentContact,
+  parseFailureCode,
+  normalizeFailedMessage,
+  failureCodeFromTelnyx,
+  enrichFailureCodes,
   setStoreFactory(fn) {
     storeFactory = fn;
   },
@@ -714,5 +810,11 @@ exports._test = {
   },
   setDnd(d) {
     dndOverride = d || null;
+  },
+  setSmsSender(fn) {
+    smsSenderOverride = fn || null;
+  },
+  setMessageLookup(fn) {
+    messageLookupOverride = fn || null;
   },
 };

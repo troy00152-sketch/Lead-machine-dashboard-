@@ -72,6 +72,17 @@
   .tagchip .x{ background:none; border:none; color:var(--muted); cursor:pointer; font-size:12px; padding:0 0 0 4px; }
   /* drawer */
   .overlay{ position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:60; }
+  /* delete-confirm modal (in-page, Nov 28, 2026 — PR #123 L16):
+     native confirm() is auto-cancelled in the cloud browser, so both
+     deletes silently never fired. An in-page modal can never be
+     auto-cancelled. Sits above the drawer (z 61). */
+  .modal-overlay{ position:fixed; inset:0; background:rgba(0,0,0,.65); display:none; align-items:flex-start; justify-content:center; padding:24px 12px; z-index:80; overflow-y:auto; }
+  .modal-overlay.open{ display:flex; }
+  .modal{ background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:18px; width:min(480px, 100%); margin-top:8vh; }
+  .modal h3{ margin:0 0 10px; font-size:17px; }
+  .modal .note{ color:var(--muted); font-size:13px; margin-top:10px; }
+  .modal .actions{ display:flex; gap:8px; justify-content:flex-end; margin-top:16px; }
+  #delPreview{ font-size:14px; white-space:pre-line; }
   .drawer{ position:fixed; top:0; right:0; bottom:0; width:min(480px, 96vw); background:var(--panel); border-left:1px solid var(--line); z-index:61; overflow-y:auto; padding:18px; }
   .drawer h2{ margin:0 0 4px; font-size:19px; }
   .drawer h3{ margin:18px 0 8px; font-size:14px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
@@ -212,6 +223,22 @@
   <button class="close-x" id="drawerClose" type="button" title="Close">✕</button>
   <div id="drawerBody"></div>
 </aside>
+
+<!-- Delete-confirm modal (in-page). Native confirm() is auto-cancelled in
+     some browsers and automation — the delete then silently never fires:
+     no dialog, no request, no toast, row stays (PR #123 L16, Nov 28).
+     An in-page modal can never be auto-cancelled. -->
+<div class="modal-overlay" id="deleteModal">
+  <div class="modal">
+    <h3 id="delTitle">Delete this contact?</h3>
+    <div id="delPreview"></div>
+    <div class="note">This removes the Command Center record only — it never deletes the CRM contact. This can't be undone.</div>
+    <div class="actions">
+      <button class="btn" id="delCancel" type="button">Cancel</button>
+      <button class="btn danger" id="delConfirm" type="button">Delete contact</button>
+    </div>
+  </div>
+</div>
 
 <div id="toast" class="toast" hidden></div>
 
@@ -739,6 +766,10 @@ async function loadContacts() {
       '<button class="btn small" type="button" onclick="loadContacts()">Retry</button>';
   }
   state.contacts = mergeContacts(crm, readLeads(), threads);
+  // Deleted rows stay gone (Nov 28, 2026 — PR #122 tombstone pattern):
+  // Blobs list reads lag writes by ~1–2 min, so a re-read right after
+  // a delete can still return the deleted row from a stale snapshot.
+  state.contacts = applyDeleteTombstones(state.contacts);
   populateFilterOptions();
   populateTaskContacts();
   renderSmartChips();
@@ -1159,23 +1190,154 @@ async function deleteRow(row) {
     writeLeads(leads);
     return true;
   }
+  // The delete API reads the phone from the POST body only — a GET
+  // ?action=delete&phone=… returns {"error":"Missing phone."} — so
+  // this must stay a POST (Nov 28, 2026).
   var r = await enrollPost({ action: 'delete', phone: row.phone });
   return r.status === 200 && r.data && r.data.ok;
 }
-document.getElementById('bulkDelete').addEventListener('click', async function () {
+
+/* ---- delete tombstones (PR #122 pattern, Nov 28, 2026) ----
+   Blobs list reads lag writes by ~1–2 min: a loadContacts() re-read
+   right after a delete can still return the deleted row from a stale
+   snapshot and resurrect it. Deleted row ids are recorded in-memory
+   + localStorage (10-minute TTL) and filtered out of every merged
+   list, so a deleted contact stays gone. */
+var DELETE_TOMBSTONE_KEY = 'cc-contacts-deleted';
+var DELETE_TOMBSTONE_TTL_MS = 10 * 60 * 1000;
+var deletedTombstones = {};
+function readDeleteTombstones() {
+  var out = {};
+  var now = Date.now();
+  try {
+    var raw = localStorage.getItem(DELETE_TOMBSTONE_KEY);
+    var stored = raw ? JSON.parse(raw) : {};
+    Object.keys(stored || {}).forEach(function (id) {
+      if (stored[id] && (now - stored[id]) < DELETE_TOMBSTONE_TTL_MS) out[id] = stored[id];
+    });
+  } catch (e) { /* no stored tombstones */ }
+  Object.keys(deletedTombstones).forEach(function (id) {
+    if ((now - deletedTombstones[id]) < DELETE_TOMBSTONE_TTL_MS) out[id] = deletedTombstones[id];
+  });
+  return out;
+}
+function addDeleteTombstone(id) {
+  deletedTombstones[id] = Date.now();
+  try { localStorage.setItem(DELETE_TOMBSTONE_KEY, JSON.stringify(readDeleteTombstones())); } catch (e) {}
+}
+function applyDeleteTombstones(list) {
+  var tombs = readDeleteTombstones();
+  return (list || []).filter(function (r) { return !tombs[r.id]; });
+}
+
+/* ---- delete-confirm modal (in-page, PR #123 L16, Nov 28, 2026) ----
+   Both deletes used to gate on native confirm(). In the cloud browser
+   (headless Chromium automation) native confirm() dialogs are
+   auto-dismissed — confirm() returns false with no dialog ever shown,
+   so the handler returned silently: no API request, no toast, no
+   state change (the L16 verification: bulk Delete + drawer Delete
+   produced no visible effect). An in-page modal can never be
+   auto-cancelled. The request fires only on the modal's Delete
+   button; Cancel / overlay click / Escape close without deleting;
+   the confirm button is disabled while the delete is in flight. */
+var pendingDelete = null; // { rows: [...], fromDrawer: bool }
+function deleteRowLabel(row) {
+  var label = (row.name || '(no name)') + (row.phone ? ' — ' + row.phone : '');
+  if (row.source === 'thread') label += ' (thread only — not deleted)';
+  return label;
+}
+function openDeleteModal(rows, opts) {
+  opts = opts || {};
+  pendingDelete = { rows: rows.slice(), fromDrawer: !!opts.fromDrawer };
+  var n = rows.length;
+  document.getElementById('delTitle').textContent = n === 1 ? 'Delete this contact?' : 'Delete ' + n + ' contacts?';
+  document.getElementById('delPreview').textContent = rows.map(deleteRowLabel).join('\n');
+  var btn = document.getElementById('delConfirm');
+  btn.textContent = n === 1 ? 'Delete contact' : 'Delete ' + n + ' contacts';
+  btn.disabled = false;
+  document.getElementById('deleteModal').classList.add('open');
+}
+function closeDeleteModal() {
+  document.getElementById('deleteModal').classList.remove('open');
+  pendingDelete = null;
+}
+function applyDeleteLocal(rows) {
+  var ids = {};
+  rows.forEach(function (r) { ids[r.id] = true; addDeleteTombstone(r.id); });
+  state.contacts = state.contacts.filter(function (r) { return !ids[r.id]; });
+  rows.forEach(function (r) { state.selected.delete(r.id); });
+  renderList();
+}
+async function confirmDelete() {
+  var pending = pendingDelete;
+  if (!pending || !pending.rows.length) return;
+  var rows = pending.rows;
+  var fromDrawer = pending.fromDrawer;
+  closeDeleteModal();
+  var btn = document.getElementById('delConfirm');
+  btn.disabled = true;
+  try {
+    var ok = 0, fail = 0, skippedThread = 0;
+    var deleted = [];
+    var failed = [];
+    for (var i = 0; i < rows.length; i++) {
+      // Thread-only rows live in Conversations; nothing to delete here —
+      // say so instead of counting them as silent failures (Nov 27 audit).
+      if (rows[i].source === 'thread') { skippedThread++; continue; }
+      try {
+        if (await deleteRow(rows[i])) { ok++; deleted.push(rows[i]); }
+        else failed.push(rows[i]);
+      } catch (e) {
+        failed.push(rows[i]);
+        if (e.auth) {
+          // Auth stops the batch — the rows never attempted are failed,
+          // not silently skipped, so the toast stays truthful.
+          for (var j = i + 1; j < rows.length; j++) failed.push(rows[j]);
+          break;
+        }
+      }
+    }
+    if (deleted.length) applyDeleteLocal(deleted);
+    if (failed.length) {
+      // The delete may still have landed despite the error (a lagging
+      // read-after-delete can fool the server's own check) — re-check
+      // the list before crying failure, and only count rows that are
+      // still present as failed. Tombstones keep confirmed-deleted
+      // rows gone through the re-read.
+      await loadContacts();
+      var stillThere = [];
+      failed.forEach(function (row) {
+        var gone = !state.contacts.some(function (x) { return x.id === row.id; });
+        if (gone) { ok++; addDeleteTombstone(row.id); }
+        else stillThere.push(row);
+      });
+      fail = stillThere.length;
+    }
+    if (fromDrawer) {
+      var drawerGone = rows.every(function (row) {
+        return !state.contacts.some(function (x) { return x.id === row.id; });
+      });
+      if (drawerGone) closeDetail();
+    }
+    var plural = function (n) { return n === 1 ? '' : 's'; };
+    if (fail) toast('Deleted ' + ok + ' contact' + plural(ok) + ' — ' + fail + ' failed' + (skippedThread ? ' — ' + skippedThread + ' skipped (thread-only: lives in Conversations)' : '') + '.');
+    else toast('Deleted ' + ok + ' contact' + plural(ok) + (skippedThread ? ' — ' + skippedThread + ' skipped (thread-only: lives in Conversations)' : '') + '.');
+  } finally {
+    btn.disabled = false;
+  }
+}
+document.getElementById('delCancel').addEventListener('click', closeDeleteModal);
+document.getElementById('delConfirm').addEventListener('click', confirmDelete);
+document.getElementById('deleteModal').addEventListener('click', function (ev) {
+  if (ev.target === document.getElementById('deleteModal')) closeDeleteModal();
+});
+document.addEventListener('keydown', function (ev) {
+  if (ev.key === 'Escape' && pendingDelete) closeDeleteModal();
+});
+document.getElementById('bulkDelete').addEventListener('click', function () {
   var rows = selectedRows();
   if (!rows.length) return;
-  if (!confirm('Delete ' + rows.length + ' contact' + (rows.length === 1 ? '' : 's') + ' from the Command Center?\n\nThis removes the standalone record (or local lead). It does NOT delete the CRM contact.')) return;
-  var ok = 0, fail = 0, skippedThread = 0;
-  for (var i = 0; i < rows.length; i++) {
-    // Thread-only rows live in Conversations; nothing to delete here —
-    // say so instead of counting them as silent failures (Nov 27 audit).
-    if (rows[i].source === 'thread') { skippedThread++; continue; }
-    try { if (await deleteRow(rows[i])) ok++; else fail++; } catch (e) { fail++; if (e.auth) break; }
-  }
-  state.selected.clear();
-  toast('Deleted ' + ok + ' contact' + (ok === 1 ? '' : 's') + (fail ? ' — ' + fail + ' failed' : '') + (skippedThread ? ' — ' + skippedThread + ' skipped (thread-only: lives in Conversations)' : '') + '.');
-  await loadContacts();
+  openDeleteModal(rows, { fromDrawer: false });
 });
 </script>
 
@@ -1395,17 +1557,11 @@ function wireDrawer() {
     toast('Task added.');
     syncTaskAdd(dt);
   });
-  document.getElementById('btnDeleteDetail').addEventListener('click', async function () {
+  document.getElementById('btnDeleteDetail').addEventListener('click', function () {
     if (r.source === 'thread') { toast('Thread-only contacts live in Conversations — there is no Command Center record to delete.'); return; }
-    if (!confirm('Delete this contact from the Command Center?\n\nThis removes the standalone record (or local lead). It does NOT delete the CRM contact.')) return;
-    if (await deleteRow(r)) {
-      state.selected.delete(r.id);
-      closeDetail();
-      toast('Contact deleted.');
-      await loadContacts();
-    } else {
-      toast('Could not delete the contact.');
-    }
+    // In-page confirm (PR #123 L16): native confirm() is auto-cancelled
+    // in the cloud browser, so this delete silently never fired.
+    openDeleteModal([r], { fromDrawer: true });
   });
 }
 async function saveDetailFields() {

@@ -59,12 +59,33 @@ const ID_RE = /^[a-z0-9][a-z0-9-]*$/;
 // send a tripped body, so even a builder edit that reintroduces a
 // trigger can never go out; the standalone tests fail the suite if
 // any seed or effective body ever trips the scan again.
+//
+// L14(1) ROOT CAUSE (Nov 28, 2026, PR #123 verification): the Nov 28
+// audit rewrote B/D to the Riley opener in the static seeds
+// (cc-workflows-config.js), but the LIVE site kept serving the old
+// Florida B ("talk numbers") and D ("sell as-is / no fix-up").
+// The live copy is NOT the seed: resolveWorkflows() lets a stored
+// Blobs document (store 'cc-workflows', key 'definitions') override
+// the seed, and sanitizeWorkflow() used to overlay stored firstTexts
+// verbatim — no spam check. Any stored Florida definition saved
+// before the rewrite (a builder save, or setStatus() materializing
+// the then-effective def into the store) froze the banned bodies in
+// Blobs, and every later seed fix was silently shadowed. Other
+// markets had no stored override, so they served the clean seeds.
+// FIX: cleanFirstTexts() now falls back to the base (seed) text for
+// any path whose stored value trips scanTemplate(), and strips a
+// stored "Reply OUT to opt out." line (that line is appended at
+// render time, never stored). The clean text is what gets served —
+// list, get, enroll, and tick all resolve through here — even while
+// the stale Blobs document still holds the old strings. The next
+// builder save / status flip rewrites the stored doc clean.
 const SPAM_TRIGGER_PATTERNS = [
   { re: /talk numbers/i, label: 'talk numbers' },
   { re: /sell as-is/i, label: 'sell as-is' },
   { re: /\bas-is\b/i, label: 'as-is' },
   { re: /no fix-?up/i, label: 'no fix-up' },
   { re: /moving on from/i, label: 'moving on from' },
+  { re: /we buy houses for cash/i, label: 'we buy houses for cash' },
 ];
 function scanTemplate(body) {
   const s = String(body == null ? '' : body);
@@ -118,11 +139,26 @@ function cleanWindow(w, base) {
   if (!days.length || start >= end) return clone(b);
   return { timezone: b.timezone || 'America/New_York', days, start, end };
 }
+// The opt-out line is appended at render time (renderFirstText /
+// renderFirstTextFrom) and must never live inside a stored template
+// field. Strip it if a stored value carries it.
+const STORED_OPT_OUT_RE = /\s*Reply OUT to opt out\.\s*$/i;
 function cleanFirstTexts(ft, base) {
   const out = {};
   for (const p of PATHS) {
     const v = ft && typeof ft === 'object' ? ft[p] : undefined;
-    out[p] = typeof v === 'string' ? v.slice(0, 1600) : (base && typeof base[p] === 'string' ? base[p] : '');
+    let candidate = typeof v === 'string' ? v.slice(0, 1600) : (base && typeof base[p] === 'string' ? base[p] : '');
+    candidate = candidate.replace(STORED_OPT_OUT_RE, '').trim();
+    // L14(1): a stored value that trips the spam scan never gets
+    // served — fall back to the base (seed) text for that path.
+    // This is what heals a stale pre-rewrite Blobs document: the
+    // old Florida B/D stay in storage but resolve to the clean
+    // Riley-opener seeds on every read, until a later save rewrites
+    // the stored doc itself.
+    if (candidate && scanTemplate(candidate).length) {
+      candidate = base && typeof base[p] === 'string' ? base[p] : '';
+    }
+    out[p] = candidate;
   }
   return out;
 }

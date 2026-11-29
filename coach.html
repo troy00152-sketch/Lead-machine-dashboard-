@@ -303,6 +303,17 @@ footer b{color:var(--text)}
     return out.slice(0, 3);
   }
 
+  // Model tag (L15, Nov 28, 2026): an AI suggestion round shows the model
+  // that actually answered it ("· <model>", small, muted) — the model
+  // comes from the coach-suggest response, never hardcoded. Vetted lines
+  // are local, not AI, so a vetted-only round carries no model tag.
+  function formatCoachFooter(source, model) {
+    var foot = 'Tap a reply to mark it used.';
+    if (source) foot += ' · ' + source;
+    if (source === 'AI' && model) foot += ' · ' + model;
+    return foot;
+  }
+
   // Throttle: suggest at most once per 4s, only on a real utterance
   // (>= 3 words). The mic fires many finals per sentence; without this
   // the coach would re-suggest on every fragment.
@@ -366,7 +377,7 @@ footer b{color:var(--text)}
     buildCoachPrompt: buildCoachPrompt, parseCoachResponse: parseCoachResponse,
     shouldSuggestCoach: shouldSuggestCoach, COACH_SUGGEST_COOLDOWN_MS: COACH_SUGGEST_COOLDOWN_MS,
     buildSummaryPrompt: buildSummaryPrompt, parseSummaryResponse: parseSummaryResponse,
-    renderReply: renderReply,
+    renderReply: renderReply, formatCoachFooter: formatCoachFooter,
     coachSuggestUrl: coachSuggestUrl, COACH_SUGGEST_URL: COACH_SUGGEST_URL
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -443,7 +454,7 @@ footer b{color:var(--text)}
     box.scrollTop = box.scrollHeight;
   }
 
-  function renderCoachSuggestions(suggestions, matched, latencyMs, source) {
+  function renderCoachSuggestions(suggestions, matched, latencyMs, source, model) {
     var box = $('coachSuggestions');
     if (!box) return;
     var cards = [];
@@ -456,7 +467,7 @@ footer b{color:var(--text)}
     box.innerHTML = cards.slice(0, 3).map(function (c, i) {
       return '<div class="obj coach-sug' + (i === 0 ? ' hero' : '') + '" data-i="' + i + '"><div class="obj-t">' +
         (c.vetted ? 'Vetted line' : 'Coach suggestion') + '</div><div class="obj-r">' + esc(c.text) + '</div></div>';
-    }).join('') + '<div class="muted">Tap a reply to mark it used.' + (source ? ' · ' + esc(source) : '') + '</div>';
+    }).join('') + '<div class="muted">' + esc(formatCoachFooter(source, model)) + '</div>';
     coachSetLatency(latencyMs);
     box.querySelectorAll('.coach-sug').forEach(function (el) {
       el.addEventListener('click', function () {
@@ -495,10 +506,10 @@ footer b{color:var(--text)}
       // The matched vetted line is rendered first by renderCoachSuggestions;
       // drop any AI suggestion that duplicates it.
       if (used) suggestions = suggestions.filter(function (s) { return s !== used; });
-      renderCoachSuggestions(suggestions, matched, Date.now() - t0, 'AI');
+      renderCoachSuggestions(suggestions, matched, Date.now() - t0, 'AI', body.model || null);
       coach.lastSuggestedAt = Date.now();
     } catch (e) {
-      renderCoachSuggestions([], matched, null, 'vetted line only — AI unreachable');
+      renderCoachSuggestions([], matched, null, 'vetted line only — AI unreachable', null);
       coach.lastSuggestedAt = Date.now();
     }
   }
@@ -597,7 +608,7 @@ footer b{color:var(--text)}
           return i === 0
             ? '<div class="outcome">' + esc(it) + '</div>'
             : '<div class="note">• ' + esc(it) + '</div>';
-        }).join('');
+        }).join('') + (callSummary.model ? '<div class="muted">· ' + esc(callSummary.model) + '</div>' : '');
       } else if (callSummary.state === 'failed') {
         sum.innerHTML = '<p class="muted">Summary unavailable — the transcript below is the record. Copy it as-is.</p>';
       } else {
@@ -632,9 +643,9 @@ footer b{color:var(--text)}
       if (!res.ok) throw new Error('coach-suggest HTTP ' + res.status);
       var body = await res.json();
       var items = parseSummaryResponse(body);
-      callSummary = items.length ? { state: 'done', items: items } : { state: 'failed', items: [] };
+      callSummary = items.length ? { state: 'done', items: items, model: body.model || null } : { state: 'failed', items: [], model: null };
     } catch (e) {
-      callSummary = { state: 'failed', items: [] };
+      callSummary = { state: 'failed', items: [], model: null };
     }
     renderCallEnd();
   }
@@ -653,6 +664,7 @@ footer b{color:var(--text)}
       lines.push(callSummary.items[0]);
       lines.push('Summary:');
       callSummary.items.slice(1).forEach(function (it) { lines.push('- ' + it); });
+      if (callSummary.model) lines.push('Model: ' + callSummary.model);
     } else {
       lines.push('Summary unavailable.');
     }
