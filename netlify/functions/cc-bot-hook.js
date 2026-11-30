@@ -59,6 +59,12 @@ try {
 
 const lib = require('./telnyx-lib');
 
+// Deep fix (Nov 30, 2026): shared bot-failure alerting — the hook
+// flags 'bot-no-transport' on the bell when it has no transport at
+// all (log-only mode). Never throws; flagging is best-effort.
+const alerts = require('./cc-bot-alerts');
+const BOT_FIX_VERSION = alerts.BOT_FIX_VERSION;
+
 // cc-dnd owns the per-channel DND shapes a seal must write
 // (dndChannels). Guarded: a seal must still land its legacy markers
 // even if that module cannot load.
@@ -231,7 +237,28 @@ function logBotEvent(thread, entry) {
 //       two different texts with the same body inside the window are
 //       the known false-positive — it fails toward a skipped
 //       re-evaluation, never toward a double reply);
-//   (c) a bot outbound already sits after this inbound on the thread.
+//   (c) a bot outbound is THIS inbound's reply — either linked
+//       exactly (replyTo === msg.id) or the FIRST bot outbound after
+//       the inbound, sent within 30s of it. The 30s window is the
+//       webhook's 22s hook budget + clock skew: a genuine reply
+//       lands within ~25s of the inbound (pre-fix replies too — the
+//       webhook has awaited the hook since Nov 26). An outbound 60s+
+//       later is a reply to something else, or a stale/future-dated
+//       record, and must never swallow this inbound.
+//       Deep fix (Nov 30, 2026): the old clause (c) — ANY bot
+//       outbound stamped at/after the inbound, at ANY age — silently
+//       killed inbounds whenever a stale, future-dated, or
+//       mis-ordered bot outbound sat on the thread (the R8 shape: a
+//       bot outbound stamped 60s AFTER the inbound, answering
+//       nothing, made the hook return 'already-evaluated' with no
+//       botLog, no reply, no retry — the exact Nov 30 silence). The
+//       window + replyTo link make dedupe exact instead of heuristic,
+//       while still deduping a Telnyx redelivery of a pre-fix reply
+//       (D3: outbound 5s after the inbound, no botLog — still counts).
+//       Every bot outbound carries replyTo from here on (stamped by
+//       sendReply and by the local branch after a runner reply);
+//       legacy outbounds carry no replyTo and are judged by the
+//       30s window only. The only other legacy fallback is (b).
 // Nov 30 hole closed: an entry only counts when it is a DECISION
 // (replied / sealed / stayed silent on a guard / skipped as sealed /
 // log-only). Error trails are NOT decisions — 'bot-error', 'bot-missed',
@@ -250,15 +277,33 @@ function isBotDecisionEntry(e) {
   if (/error|failed/i.test(d)) return false;
   return e.type === 'bot-local' || e.type === 'bot-actions' || e.type === 'bot-skipped' || e.type === 'opt-out-seal';
 }
-function hasBotDecisionFor(thread, msg) {
-  if (!thread || !msg || !msg.id) return false;
+// decisionClause(thread, msg) -> 'a' | 'b' | 'c' | null: WHICH clause
+// says the bot already decided this inbound. hasBotDecisionFor is
+// !!decisionClause. The clause is recorded on the 'already-evaluated'
+// botLog entry (step 0.5) so a dedupe skip is visible on the thread,
+// never a mystery.
+function decisionClause(thread, msg) {
+  if (!thread || !msg || !msg.id) return null;
   const log = Array.isArray(thread.botLog) ? thread.botLog : [];
-  if (log.some((e) => e && e.messageId && String(e.messageId) === String(msg.id) && isBotDecisionEntry(e))) return true;
+  if (log.some((e) => e && e.messageId && String(e.messageId) === String(msg.id) && isBotDecisionEntry(e))) return 'a';
   const body = String(msg.body || '');
   const at = msg.at || 0;
-  if (body && log.some((e) => e && !e.messageId && String(e.inbound || '') === body && Math.abs((e.at || 0) - at) <= 5 * 60 * 1000 && isBotDecisionEntry(e))) return true;
-  if (Array.isArray(thread.messages) && thread.messages.some((m) => m && m.dir === 'out' && m.via === 'bot' && (m.at || 0) >= at)) return true;
-  return false;
+  if (body && log.some((e) => e && !e.messageId && String(e.inbound || '') === body && Math.abs((e.at || 0) - at) <= 5 * 60 * 1000 && isBotDecisionEntry(e))) return 'b';
+  if (Array.isArray(thread.messages)) {
+    // Exact link (post-fix replies always carry it).
+    if (thread.messages.some((m) => m && m.dir === 'out' && m.via === 'bot' && m.replyTo && String(m.replyTo) === String(msg.id))) return 'c';
+    // Legacy fallback: the FIRST bot outbound after the inbound, if it
+    // landed within the 30s reply window. Later outbounds are replies
+    // to something else (or stale records) and never count.
+    const after = thread.messages
+      .filter((m) => m && m.dir === 'out' && m.via === 'bot' && (m.at || 0) >= at)
+      .sort((a, b) => (a.at || 0) - (b.at || 0));
+    if (after.length && (after[0].at || 0) - at <= 30 * 1000) return 'c';
+  }
+  return null;
+}
+function hasBotDecisionFor(thread, msg) {
+  return decisionClause(thread, msg) !== null;
 }
 
 // ---- enrollment helpers ----
@@ -497,7 +542,7 @@ function normalizeActions(resp) {
 // latest inbound's destination) whenever we know it — the conversation
 // stays on one number, exactly like HL. The market round-robin pool is
 // only the fallback when no inbound destination is on the thread.
-async function sendReply(cs, thread, enrollment, body) {
+async function sendReply(cs, thread, enrollment, body, inboundId) {
   const market = (enrollment && enrollment.market) || thread.market || undefined;
   let replyFrom = '';
   for (let i = thread.messages.length - 1; i >= 0; i--) {
@@ -519,6 +564,9 @@ async function sendReply(cs, thread, enrollment, body) {
     from: replyFrom,
     to: thread.phone,
     via: 'bot',
+    // Deep fix (Nov 30, 2026): link the reply to the inbound it
+    // answers. hasBotDecisionFor clause (c) trusts ONLY this link.
+    replyTo: inboundId || null,
   };
   thread.messages.push(msg);
   thread.updatedAt = Date.now();
@@ -587,7 +635,23 @@ async function processInbound(key, event, knownInbound) {
       from: knownInbound.from || ('+' + key),
       to: knownInbound.to || '',
     };
-    if (!thread.messages.some((m) => m && m.id === inbound.id)) thread.messages.push(inbound);
+    if (!thread.messages.some((m) => m && m.id === inbound.id)) {
+      thread.messages.push(inbound);
+      // Deep fix (Nov 30, 2026): the hook was handed this inbound —
+      // persist it NOW. Every return path below that reloads a fresh
+      // copy (bot-error, bot-local) would otherwise save a thread
+      // WITHOUT the inbound it just decided about. In the webhook
+      // path this is a no-op (applyEvent already stored it); it only
+      // fires for direct replays / sweep retries whose thread lacks
+      // the message. Best-effort: a save failure must not fail the
+      // evaluation itself.
+      try {
+        thread.updatedAt = Date.now();
+        await saveThread(cs, thread);
+      } catch (e) {
+        console.error('[cc-bot-hook] could not persist handed inbound for ' + key + ':', String((e && e.message) || e));
+      }
+    }
   } else {
     for (let attempt = 1; attempt <= 3; attempt++) {
       for (let i = thread.messages.length - 1; i >= 0; i--) {
@@ -636,7 +700,27 @@ async function processInbound(key, event, knownInbound) {
   // root-cause fix: the hook had no idempotency of its own; the only
   // dedupe lived in the webhook's applyEvent, so no sweep could ever
   // safely retry a missed inbound.)
-  if (hasBotDecisionFor(thread, inbound)) {
+  const clause = decisionClause(thread, inbound);
+  if (clause) {
+    // Deep fix (Nov 30, 2026): the silent return is gone. A dedupe
+    // skip writes an 'already-evaluated' entry naming the clause that
+    // fired, so "inbound landed, no reply, no botLog" can never again
+    // be a dedupe — the skip is visible on the thread. Reload first
+    // (same pattern as the bot-error path): the loaded copy may be
+    // stale and saveThread must not wipe a newer botLog.
+    try {
+      const freshDedupe = await loadThread(cs, key);
+      logBotEvent(freshDedupe, {
+        type: 'already-evaluated',
+        decision: 'already-evaluated: clause ' + clause + ' (bot already decided this inbound)',
+        inbound: String(inbound.body || ''),
+        messageId: inbound.id || null,
+      });
+      freshDedupe.updatedAt = Date.now();
+      await saveThread(cs, freshDedupe);
+    } catch (e) {
+      console.error('[cc-bot-hook] could not persist already-evaluated trail for ' + key + ':', String((e && e.message) || e));
+    }
     return { handled: true, action: 'already-evaluated', botCalled: false };
   }
 
@@ -755,6 +839,21 @@ async function processInbound(key, event, knownInbound) {
           ? { guardrailsBypassed: result.guardrailsBypassed }
           : {}),
       });
+      // Deep fix (Nov 30, 2026): link this run's reply to the inbound
+      // it answered. hasBotDecisionFor clause (c) trusts ONLY a
+      // replyTo link — a bare "bot outbound after the inbound" used
+      // to silently kill later inbounds. Stamp only when the runner
+      // actually replied (outcome ends in '-replied'); a silence
+      // stamps nothing, so a stale outbound can never be mis-linked.
+      if (result && typeof result.outcome === 'string' && /replied$/.test(result.outcome)) {
+        for (let i = fresh.messages.length - 1; i >= 0; i--) {
+          const m = fresh.messages[i];
+          if (m && m.dir === 'out' && m.via === 'bot' && !m.replyTo && (m.at || 0) >= (inbound.at || 0)) {
+            m.replyTo = inbound.id || null;
+            break;
+          }
+        }
+      }
       fresh.updatedAt = Date.now();
       await saveThread(cs, fresh);
       return { handled: true, action: 'bot-local', outcome: result.outcome, botCalled: true };
@@ -766,16 +865,50 @@ async function processInbound(key, event, knownInbound) {
   const url = process.env.CC_BOT_WEBHOOK_URL;
 
   // 3) LOG-ONLY mode — no transport configured. Record and stay silent.
+  // Deep fix (Nov 30, 2026): log-only means the bot can NEVER reply,
+  // so a per-message trail is not enough — raise a 'bot-no-transport'
+  // watchdog flag (deduped daily) so a wiped env var is a bell, not
+  // a quiet pile of skipped threads. The decision names the wanted
+  // transport and the missing VAR NAMES only (never values).
   if (!url) {
+    let why = 'CC_BOT_LOCAL unset and CC_BOT_WEBHOOK_URL unset';
+    if (localWanted) {
+      let runnerCheck = null;
+      let loadErr = null;
+      try {
+        runnerCheck = require('./cc-bot-runner');
+      } catch (e) {
+        loadErr = e;
+      }
+      if (loadErr) {
+        why = 'CC_BOT_LOCAL=1 but cc-bot-runner failed to load: ' + String((loadErr && loadErr.message) || loadErr);
+      } else if (runnerCheck && !runnerCheck.configured()) {
+        const missing = [];
+        if (!process.env.CC_BOT_SECRET && !process.env.CC_TICK_SECRET) missing.push('CC_BOT_SECRET/CC_TICK_SECRET');
+        if (!process.env.LLM_API_KEY && !process.env.OPENAI_API_KEY) missing.push('LLM_API_KEY/OPENAI_API_KEY');
+        why = 'CC_BOT_LOCAL=1 but runner not configured (missing ' + (missing.join(' and ') || 'unknown') + ')';
+      }
+    }
+    const decision = 'bot-skipped: no transport configured (' + why + ')';
     logBotEvent(thread, {
       type: 'bot-skipped',
-      decision: 'bot-skipped: no transport configured',
+      decision,
       inbound: String(inbound.body || ''),
       messageId: inbound.id || null,
     });
     thread.updatedAt = Date.now();
     await saveThread(cs, thread);
-    return { handled: true, action: 'log-only', decision: 'bot-skipped: no transport configured', botCalled: false };
+    try {
+      await alerts.flagNotification(event, {
+        type: 'bot-no-transport',
+        key,
+        phone: thread.phone || ('+' + key),
+        name: thread.name || '',
+        market: thread.market || '',
+        preview: 'Bot has no transport — inbound skipped, no reply possible (' + why + ')',
+      }, { dedupeMs: 24 * 60 * 60 * 1000 });
+    } catch (e) { /* flag is best-effort; the trail above is the record */ }
+    return { handled: true, action: 'log-only', decision, botCalled: false };
   }
 
   // 4) Transport: POST to the bot, apply returned actions.
@@ -811,7 +944,7 @@ async function processInbound(key, event, knownInbound) {
   for (const a of actions) {
     if (!a || typeof a !== 'object') continue;
     if (a.type === 'reply' && a.body) {
-      const r = await sendReply(cs, thread, currentEnrollment, a.body);
+      const r = await sendReply(cs, thread, currentEnrollment, a.body, inbound.id);
       applied.push({ type: 'reply', ok: r.ok, messageId: r.messageId || null, error: r.error || null });
     } else if (a.type === 'addTags' && Array.isArray(a.tags)) {
       currentEnrollment = (await addTagsToEnrollment(es, key, a.tags)) || currentEnrollment;
@@ -888,19 +1021,22 @@ exports.handler = async (event) => {
     : null;
   try {
     const result = await processInbound(key, event, knownInbound);
-    return json(200, { ok: true, ...result });
+    return json(200, { ok: true, botFixVersion: BOT_FIX_VERSION, ...result });
   } catch (e) {
     return json(500, { error: String((e && e.message) || e) });
   }
 };
 
+exports.BOT_FIX_VERSION = BOT_FIX_VERSION;
 exports.processInbound = processInbound;
 exports.hasBotDecisionFor = hasBotDecisionFor;
+exports.decisionClause = decisionClause;
 exports.isBotDecisionEntry = isBotDecisionEntry;
 
 // Test hooks (not part of the deployed surface).
 exports._test = {
   hasBotDecisionFor,
+  decisionClause,
   isBotDecisionEntry,
   optOutKeyword,
   assembleBotInput,
