@@ -57,6 +57,15 @@
 // directly, bounded per tick. Same pattern as the watchdog and the
 // workflow tick below: no new schedule, no new secret, no new cron.
 //
+// Opt-out sweep (F-5, Nov 30 2026): the CC-thread equivalent of
+// playbook-system/optout-sweep.py — new inbound SMS since the last
+// watermark is matched against the Python script's exact opt-out
+// pattern list and sealed via cc-dnd (native DND + `dnc` tag).
+// Seals ONLY on a real inbound opt-out message; a failed send /
+// 30006 landline DND artifact with no inbound message is counted
+// and never sealed. Runs fail-soft on every tick, same as the
+// watchdog and the drains below.
+//
 // 30s Netlify limit for scheduled functions: a sweep is a handful of
 // Blobs reads + at most a few Telnyx calls — well inside it.
 'use strict';
@@ -66,8 +75,14 @@ const webhook = require('./telnyx-voice-webhook');
 const msgWebhook = require('./telnyx-webhook');
 const voiceDefault = require('./telnyx-voice-lib');
 
+// Deep fix (Nov 30, 2026): shared bot-failure alerting + the sweep
+// heartbeat (the webhook flags a stale/missing heartbeat on the
+// bell). Never throws; heartbeat/flagging is best-effort.
+const alerts = require('./cc-bot-alerts');
+const BOT_FIX_VERSION = alerts.BOT_FIX_VERSION;
+
 // ---- injectable voice actions (tests) ----
-const deps = { voiceLib: null, botRetryStores: null };
+const deps = { voiceLib: null, botRetryStores: null, optOutStores: null };
 function voiceLib() {
   return deps.voiceLib || voiceDefault;
 }
@@ -162,7 +177,9 @@ async function sweepBotRetries(event, opts) {
     return { checked: 0, retried: 0, dropped: 0, error: String((e && e.message) || e) };
   }
   const summary = { checked: 0, retried: 0, dropped: 0, alreadyDecided: 0, exhausted: 0, errors: [] };
-  for (const key of keys.slice(0, BOT_RETRY_MAX_PER_TICK)) {
+  // Deep fix (Nov 30, 2026): '__heartbeat' is the sweep's own
+  // liveness key in this store, not a retry entry — never drain it.
+  for (const key of keys.filter((k) => !String(k).startsWith('__')).slice(0, BOT_RETRY_MAX_PER_TICK)) {
     try {
       const raw = await q.get(key);
       if (!raw) { try { await q.delete(key); } catch (e) {} continue; }
@@ -239,6 +256,395 @@ async function sweepBotRetries(event, opts) {
     } catch (e) {
       summary.errors.push(key + ': ' + String((e && e.message) || e));
     }
+  }
+  return summary;
+}
+
+// ---- Unevaluated-inbound scan (Nov 30, 2026 deep fix) ----
+// The sweep is the safety net for the WEBHOOK itself, not just the
+// queue. If the webhook stored an inbound but never ran the hook
+// (stale deploy, gate skip, enqueue failure), no queue entry and no
+// trail exist — the message is invisible. This scan finds recent
+// inbounds (2–15 min old) with no bot decision and no queue entry,
+// enqueues them for the normal retry drain, and leaves a 'bot-missed'
+// trail. The 2-min lower bound keeps it from racing a webhook hook
+// still in flight (22s budget + LLM 15s + send). Bounds: 50 threads
+// per tick (index order, most recent first), 2 enqueues per tick,
+// only threads updated in the last 15 min. The hook itself enforces
+// seals/hours/guards on the retry — this scan only rescues the
+// unevaluated, it never decides anything.
+const UNEVALUATED_MIN_AGE_MS = 2 * 60 * 1000;
+const UNEVALUATED_MAX_AGE_MS = 15 * 60 * 1000;
+const UNEVALUATED_MAX_THREADS = 50;
+const UNEVALUATED_MAX_ENQUEUE = 2;
+
+async function sweepUnevaluatedInbounds(event, opts) {
+  const o = opts || {};
+  const now = typeof o.now === 'number' ? o.now : Date.now();
+  const botHook = require('./cc-bot-hook');
+  const q = botRetryQueueStore(event);
+  const conv = botRetryConvStore(event);
+  const summary = { scanned: 0, found: 0, enqueued: 0, errors: [] };
+  const queueKeys = new Set();
+  try {
+    const res = await q.list();
+    const list = (res && (res.blobs || res.keys)) || [];
+    for (const b of list) {
+      const k = typeof b === 'string' ? b : (b && b.key);
+      if (k) queueKeys.add(String(k));
+    }
+  } catch (e) {
+    summary.errors.push('queue list: ' + String((e && e.message) || e));
+    return summary;
+  }
+  let idx = null;
+  try {
+    idx = await conv.get('index', { type: 'json' });
+  } catch (e) {
+    idx = null;
+  }
+  const threads = (idx && idx.threads && typeof idx.threads === 'object') ? idx.threads : {};
+  const keys = Object.keys(threads)
+    .filter((k) => ((threads[k] || {}).lastAt || 0) > now - UNEVALUATED_MAX_AGE_MS)
+    .sort((a, b) => (((threads[b] || {}).lastAt || 0) - ((threads[a] || {}).lastAt || 0)))
+    .slice(0, UNEVALUATED_MAX_THREADS);
+  for (const key of keys) {
+    if (summary.enqueued >= UNEVALUATED_MAX_ENQUEUE) break;
+    try {
+      const thread = await conv.get(key, { type: 'json' });
+      if (!thread || !Array.isArray(thread.messages)) continue;
+      summary.scanned += 1;
+      for (const m of thread.messages) {
+        if (summary.enqueued >= UNEVALUATED_MAX_ENQUEUE) break;
+        if (!m || m.dir !== 'in' || !m.id) continue;
+        const at = m.at || 0;
+        if (!at || now - at < UNEVALUATED_MIN_AGE_MS || now - at > UNEVALUATED_MAX_AGE_MS) continue;
+        if (queueKeys.has(String(m.id))) continue;
+        if (botHook.hasBotDecisionFor(thread, m)) continue;
+        const entry = {
+          key,
+          messageId: String(m.id),
+          body: m.body || '',
+          from: m.from || '',
+          to: m.to || '',
+          at,
+          attempts: 0,
+          enqueuedAt: now,
+          lastError: 'sweep found unevaluated inbound (webhook never ran the hook or the enqueue failed)',
+        };
+        try {
+          await q.set(String(m.id), JSON.stringify(entry));
+        } catch (e) {
+          summary.errors.push(m.id + ': enqueue failed: ' + String((e && e.message) || e));
+          continue;
+        }
+        queueKeys.add(String(m.id));
+        try {
+          if (!Array.isArray(thread.botLog)) thread.botLog = [];
+          thread.botLog.push({
+            at: now,
+            type: 'bot-missed',
+            decision: 'bot-missed: sweep found unevaluated inbound — queued for retry',
+            inbound: m.body || '',
+            messageId: String(m.id),
+          });
+          thread.updatedAt = now;
+          await conv.set(key, JSON.stringify(thread));
+        } catch (e) { /* trail is best-effort; the queue entry is the retry */ }
+        summary.found += 1;
+        summary.enqueued += 1;
+      }
+    } catch (e) {
+      summary.errors.push(key + ': ' + String((e && e.message) || e));
+    }
+  }
+  return summary;
+}
+
+// ---- F-5 opt-out sweep (Nov 30, 2026) ----
+// CC-thread equivalent of playbook-system/optout-sweep.py (the HL
+// inbound-SMS backstop). The Python script scanned HL inbound SMS
+// for opt-out intent and applied native DND + `dnc` tag; this step
+// scans the CC conversation threads (`cc-conversations` store) for
+// new inbound SMS since the last sweep watermark, using the EXACT
+// pattern list from the Python script (copied below — do not invent
+// new patterns), and seals via cc-dnd.setChannels (master OFF +
+// per-channel all-ON + inbound block + `dnc` tag — NEVER the master
+// "DND All Channels" toggle; see cc-dnd.js and the Nov 14/15/22
+// regressions).
+//
+// Standing rules carried over from the Python sweep:
+//   * A failed send + DND event with NO inbound opt-out message is
+//     an ARTIFACT, not an opt-out — never seal on the event alone.
+//     A 30006 landline/non-mobile failed send that auto-generates a
+//     DND event is the same artifact (Nov 19–20: Roy Pilgreen,
+//     June Anderson, James Gorham, et al. — left alone, correctly).
+//     This scan seals ONLY on an actual inbound message matching an
+//     opt-out pattern. Threads with a failed outbound and no inbound
+//     opt-out are counted as artifactsSkipped (30006 ones as
+//     landlineArtifactsSkipped) so the rule is visible in the
+//     summary instead of silent.
+//   * Reactions quoting the outbound footer must never seal
+//     (Martha Morrical false positive, Nov 11): the compliance
+//     footer is stripped before matching, and a body with no letters
+//     after stripping (a bare emoji reaction) never matches.
+//   * Idempotent: a contact already sealed (dnd / `dnc` tag /
+//     thread.dnd) or already carrying an 'opt-out-seal' trail for
+//     the message is counted alreadySealed and never re-touched.
+//   * Bounded per tick (50 threads, 10 seals) inside the sweep's
+//     30s scheduled-function budget. The watermark advances ONLY
+//     when the scan completed without error and without hitting a
+//     cap — otherwise the next tick re-scans the same window, so a
+//     missed opt-out can never be skipped past.
+//   * Every seal is logged three ways: a botLog 'opt-out-seal'
+//     entry on the thread (same shape as the bot hook's hot-path
+//     seal), a sealReason stamp on the enrollment record, and a
+//     rolling seal log (last 100) in the sweep state doc.
+const OPTOUT_STORE = 'cc-optout-sweep';
+const OPTOUT_STATE_KEY = 'state';
+const OPTOUT_FIRST_WINDOW_MS = 24 * 60 * 60 * 1000; // first run: last 24h (optout-sweep.py --hours default)
+const OPTOUT_MAX_THREADS_PER_TICK = 50;
+const OPTOUT_MAX_SEALS_PER_TICK = 10;
+const OPTOUT_MAX_SEAL_LOG = 100;
+
+// Exact pattern list from optout-sweep.py PATTERNS (copied
+// 2026-11-30). Compiled case-insensitively; the first match in list
+// order wins, exactly like the Python loop.
+const OPTOUT_PATTERNS = [
+  // canonical opt-outs
+  '\\bstop\\b', '\\bunsubscribe\\b', '\\bopt.?out\\b', '\\bdo not (text|call|contact|message)',
+  "\\bdon'?t (text|call|contact|message)", '\\bstop (texting|messaging|calling)\\b',
+  '\\btake me off', '\\bremove me', '\\bno more (texts|calls|messages)',
+  // typo / mangled variants (real-world)
+  '\\bdo text this number again\\b', "\\bdont text (me|this number)",
+  '\\bnever (text|call|contact|message) (me|this number)\\b',
+  '\\bquit (texting|calling) me\\b', '\\bleave me alone\\b',
+  "\\bdont (ever )?contact me\\b",
+  // never-selling + do-not-contact combo
+  '\\bnever be sold\\b', '\\bwill never sell\\b', "\\bnot for sale\\b.*\\b(don'?t|do not|stop)\\b",
+  // wrong number + rejection
+  '\\bwrong number\\b', "\\bnot (frank|mine)\\b.*\\b(don'?t|do not|stop|never)\\b",
+  // hostility at the sender
+  '\\bfuck off\\b', '\\bfuck you\\b', '\\bscam\\b', '\\bspam\\b',
+];
+
+// Strip the auto-appended compliance footer before matching (the
+// footer is present in any quoted outbound text, and matching on it
+// DNDs engaged contacts who never opted out — Martha Morrical,
+// Nov 11). HL footer: "Reply OUT to Unsubscribe". CC footer:
+// "Reply OUT to opt out." (cc-workflows-config.js).
+function stripOptOutFooter(raw) {
+  return String(raw || '').replace(/\n?reply out to (unsubscribe|opt out)\b.*$/is, '');
+}
+
+// Match one inbound body against the opt-out patterns. Returns
+// { pattern, excerpt } on a hit, null otherwise. A body with no
+// letters after footer-strip (a bare emoji reaction) never matches.
+function matchOptOut(body) {
+  const stripped = stripOptOutFooter(body).trim();
+  if (!/[a-z]/i.test(stripped)) return null;
+  // Normalize elongated characters: "Fuuuuuuuck" -> "fuck", exactly
+  // like the Python sweep, so typo'd/mangled opt-outs still match.
+  const norm = stripped.replace(/(.)\1{2,}/g, '$1');
+  for (const src of OPTOUT_PATTERNS) {
+    const re = new RegExp(src, 'i');
+    if (re.test(stripped) || re.test(norm)) {
+      return { pattern: src, excerpt: stripped.slice(0, 120) };
+    }
+  }
+  return null;
+}
+
+function isLandlineFailure(m) {
+  return m && m.dir === 'out' && m.status === 'failed' && /30006/.test(String(m.failureReason || ''));
+}
+
+// Same sealed shape cc-bot-hook.isSealed reads (dnd flag or `dnc`
+// tag on the enrollment), plus the thread.dnd flag the bot's seal
+// writes. A master-ON-only reading is NOT a seal — there is no
+// master toggle in the CC model at all.
+function isSealedRecord(rec, thread) {
+  if (thread && thread.dnd === true) return true;
+  if (!rec) return false;
+  if (rec.dnd === true) return true;
+  const tags = Array.isArray(rec.tags) ? rec.tags : [];
+  return tags.some((t) => String(t).trim().toLowerCase() === 'dnc');
+}
+
+// Already trailed for this exact message (same messageId, or same
+// body within 5 minutes — the hasBotDecisionFor rule): a re-scan
+// after a watermark that did not advance must never re-seal.
+function hasOptOutSealTrail(thread, msg) {
+  if (!thread || !Array.isArray(thread.botLog)) return false;
+  const id = msg && msg.id != null ? String(msg.id) : null;
+  const body = String((msg && msg.body) || '');
+  const at = (msg && msg.at) || 0;
+  return thread.botLog.some((e) => {
+    if (!e || e.type !== 'opt-out-seal') return false;
+    if (id && e.messageId != null && String(e.messageId) === id) return true;
+    if (body && String(e.inbound || '') === body && Math.abs((e.at || 0) - at) <= 5 * 60 * 1000) return true;
+    return false;
+  });
+}
+
+// Opt-out stores (tests inject mem stores via _test.setOptOutStores;
+// production uses the real Blobs stores through the Lambda event).
+function optOutConvStore(event) {
+  if (deps.optOutStores && deps.optOutStores.conversations) return deps.optOutStores.conversations;
+  const blobs = require('@netlify/blobs');
+  if (typeof blobs.connectLambda === 'function' && event) blobs.connectLambda(event);
+  return blobs.getStore('cc-conversations');
+}
+function optOutEnrollStore(event) {
+  if (deps.optOutStores && deps.optOutStores.enrollments) return deps.optOutStores.enrollments;
+  const blobs = require('@netlify/blobs');
+  if (typeof blobs.connectLambda === 'function' && event) blobs.connectLambda(event);
+  return blobs.getStore('cc-enrollments');
+}
+function optOutStateStore(event) {
+  if (deps.optOutStores && deps.optOutStores.state) return deps.optOutStores.state;
+  const blobs = require('@netlify/blobs');
+  if (typeof blobs.connectLambda === 'function' && event) blobs.connectLambda(event);
+  return blobs.getStore(OPTOUT_STORE);
+}
+
+async function sweepOptOuts(event, opts) {
+  const o = opts || {};
+  const now = typeof o.now === 'number' ? o.now : Date.now();
+  const scanStart = now;
+  const cs = optOutConvStore(event);
+  const es = optOutEnrollStore(event);
+  const ss = optOutStateStore(event);
+  const summary = { checked: 0, matched: 0, sealed: 0, alreadySealed: 0, artifactsSkipped: 0, landlineArtifactsSkipped: 0, seals: [], errors: [] };
+  let state = {};
+  try {
+    const raw = await ss.get(OPTOUT_STATE_KEY);
+    if (raw) state = JSON.parse(raw);
+    if (!state || typeof state !== 'object') state = {};
+  } catch (e) { state = {}; }
+  const watermark = typeof state.watermarkMs === 'number' ? state.watermarkMs : scanStart - OPTOUT_FIRST_WINDOW_MS;
+  // Candidate threads: index lastAt past the watermark (the index is
+  // maintained by telnyx-webhook saveThread on every write). No
+  // index at all -> fall back to listing the store.
+  let keys = [];
+  let indexPresent = false;
+  try {
+    const idx = await cs.get('index', { type: 'json' });
+    const threads = (idx && idx.threads) || {};
+    if (idx && typeof idx === 'object') indexPresent = true;
+    keys = Object.keys(threads).filter((k) => (threads[k] && (threads[k].lastAt || 0)) > watermark);
+  } catch (e) { keys = []; }
+  if (!indexPresent && typeof cs.list === 'function') {
+    try {
+      const res = await cs.list();
+      const list = (res && (res.blobs || res.keys)) || [];
+      keys = list.map((b) => (typeof b === 'string' ? b : (b && b.key))).filter((k) => k && k !== 'index' && /^\d{10,11}$/.test(String(k)));
+    } catch (e) { /* no fallback — the scan reports zero checked */ }
+  }
+  let truncated = false;
+  let hadError = false;
+  for (const key of keys) {
+    if (summary.checked >= OPTOUT_MAX_THREADS_PER_TICK) { truncated = true; break; }
+    let thread = null;
+    try {
+      thread = await cs.get(key, { type: 'json' });
+    } catch (e) {
+      hadError = true;
+      summary.errors.push(key + ': thread read failed: ' + String((e && e.message) || e));
+      continue;
+    }
+    if (!thread || !Array.isArray(thread.messages)) continue;
+    summary.checked += 1;
+    const inWindow = (m) => m && (m.at || 0) > watermark && (m.at || 0) <= scanStart;
+    const inbound = thread.messages.filter((m) => m && m.dir === 'in' && inWindow(m));
+    const failedOut = thread.messages.filter((m) => m && m.dir === 'out' && m.status === 'failed' && inWindow(m));
+    let hit = null;
+    for (const m of inbound) {
+      const found = matchOptOut(m.body);
+      if (found) { hit = { msg: m, pattern: found.pattern, excerpt: found.excerpt }; break; }
+    }
+    if (!hit) {
+      // No inbound opt-out in the window: a failed send here is an
+      // artifact, never a seal — count it so the rule is auditable.
+      if (failedOut.length) {
+        summary.artifactsSkipped += 1;
+        if (failedOut.some(isLandlineFailure)) summary.landlineArtifactsSkipped += 1;
+      }
+      continue;
+    }
+    summary.matched += 1;
+    // Idempotent: already sealed, or already trailed for this
+    // message — never re-touch.
+    let rec = null;
+    try { rec = await es.get(key, { type: 'json' }); } catch (e) { rec = null; }
+    if (isSealedRecord(rec, thread) || hasOptOutSealTrail(thread, hit.msg)) {
+      summary.alreadySealed += 1;
+      continue;
+    }
+    if (summary.sealed >= OPTOUT_MAX_SEALS_PER_TICK) {
+      // Seal cap hit: do NOT advance the watermark past this hit —
+      // the next tick must re-scan it.
+      truncated = true;
+      continue;
+    }
+    try {
+      const dndMod = require('./cc-dnd');
+      await dndMod.setChannels(key, { sms: true, email: true, call: true }, event);
+    } catch (e) {
+      hadError = true;
+      summary.errors.push(key + ': seal failed: ' + String((e && e.message) || e));
+      continue;
+    }
+    // Stamp the real reason on the enrollment (cc-dnd stamps
+    // 'manual-dnd' by default) — best-effort, the seal stands
+    // without it.
+    try {
+      const freshRec = await es.get(key, { type: 'json' });
+      if (freshRec && freshRec.sealReason === 'manual-dnd') {
+        freshRec.sealReason = 'opt-out-sweep:' + hit.pattern;
+        await es.set(key, JSON.stringify(freshRec), { contentType: 'application/json' });
+      }
+    } catch (e) { /* stamp is best-effort */ }
+    // Trail on the thread, same 'opt-out-seal' shape as the bot
+    // hook's hot-path seal (re-read first: setChannels rewrote
+    // thread.dnd through its own store read).
+    try {
+      const freshThread = await cs.get(key, { type: 'json' });
+      const t = freshThread || thread;
+      if (!Array.isArray(t.botLog)) t.botLog = [];
+      t.botLog.push({
+        at: scanStart,
+        type: 'opt-out-seal',
+        decision: 'sealed: opt-out ' + hit.pattern + ' (sweep)',
+        inbound: String(hit.msg.body || '').slice(0, 120),
+        messageId: hit.msg.id || null,
+      });
+      t.updatedAt = Math.max(t.updatedAt || 0, scanStart);
+      await cs.set(key, JSON.stringify(t), { contentType: 'application/json' });
+    } catch (e) { /* trail is best-effort */ }
+    summary.sealed += 1;
+    summary.seals.push({
+      key,
+      phone: thread.phone || ('+' + key),
+      pattern: hit.pattern,
+      inbound: String(hit.msg.body || '').slice(0, 120),
+      messageId: hit.msg.id || null,
+      at: scanStart,
+    });
+  }
+  // Advance the watermark ONLY on a clean, untruncated scan — a
+  // capped or errored scan leaves it so the next tick re-scans the
+  // same window instead of skipping past a missed opt-out.
+  if (!hadError && !truncated) state.watermarkMs = scanStart;
+  if (summary.seals.length) {
+    const prev = Array.isArray(state.seals) ? state.seals : [];
+    state.seals = prev.concat(summary.seals).slice(-OPTOUT_MAX_SEAL_LOG);
+  }
+  state.updatedAt = scanStart;
+  try {
+    await ss.set(OPTOUT_STATE_KEY, JSON.stringify(state), { contentType: 'application/json' });
+  } catch (e) {
+    summary.errors.push('state save failed: ' + String((e && e.message) || e));
   }
   return summary;
 }
@@ -474,6 +880,15 @@ async function sweep(event, opts) {
   } catch (e) {
     summary.hlSyncQueueError = String((e && e.message) || e);
   }
+  // Unevaluated-inbound scan (Nov 30, 2026 deep fix): the safety net
+  // for the webhook itself — see sweepUnevaluatedInbounds. Runs
+  // BEFORE the retry drain so a freshly enqueued message can be
+  // retried by the same tick when the drain has capacity.
+  try {
+    summary.unevaluated = await sweepUnevaluatedInbounds(event, { now });
+  } catch (e) {
+    summary.unevaluatedError = String((e && e.message) || e);
+  }
   // Bot retry drain (Nov 30, 2026 — Sean Pumphrey root-cause fix):
   // the webhook enqueues inbound messages whose bot hook timed out,
   // threw, or returned unhandled. Same fail-soft pattern as the
@@ -485,6 +900,31 @@ async function sweep(event, opts) {
   } catch (e) {
     summary.botRetryError = String((e && e.message) || e);
   }
+  // F-5 opt-out sweep (Nov 30, 2026): the CC-thread equivalent of
+  // playbook-system/optout-sweep.py — scans new inbound SMS since
+  // the last watermark for opt-out intent and seals via cc-dnd.
+  // Same fail-soft pattern as the drains above: a scan failure is
+  // reported on the summary and must never fail the sweep response.
+  // The sweep already runs 1/min, so opt-outs are caught within a
+  // minute of landing — far inside the Python script's daily window.
+  try {
+    summary.optOut = await sweepOptOuts(event, { now });
+  } catch (e) {
+    summary.optOutError = String((e && e.message) || e);
+  }
+  // Heartbeat (Nov 30, 2026 deep fix): proves the 1/min sweep is
+  // alive. The webhook flags a stale/missing heartbeat on the bell.
+  // Written LAST so it proves the tick COMPLETED. Also resolves any
+  // open 'sweep-stale' flags — a live sweep clears its own alarm.
+  try {
+    summary.botFixVersion = BOT_FIX_VERSION;
+    await alerts.writeSweepHeartbeat(event, {
+      botRetry: summary.botRetry || null,
+      unevaluated: summary.unevaluated || null,
+      optOut: summary.optOut || null,
+    });
+    await alerts.resolveFlags(event, 'sweep-stale');
+  } catch (e) { /* best-effort */ }
   return summary;
 }
 
@@ -507,9 +947,14 @@ exports.handler = async (event) => {
   }
 };
 
+exports.BOT_FIX_VERSION = BOT_FIX_VERSION;
+
 exports._test = {
   sweep,
   sweepBotRetries,
+  sweepUnevaluatedInbounds,
+  sweepOptOuts,
+  matchOptOut,
   setVoiceLib(v) {
     deps.voiceLib = v || null;
   },
@@ -518,8 +963,14 @@ exports._test = {
   setBotRetryStores(s) {
     deps.botRetryStores = s || null;
   },
+  // Test-only opt-out stores: {conversations, enrollments, state} mem
+  // stores (null restores the real Blobs stores).
+  setOptOutStores(s) {
+    deps.optOutStores = s || null;
+  },
   reset() {
     deps.voiceLib = null;
     deps.botRetryStores = null;
+    deps.optOutStores = null;
   },
 };

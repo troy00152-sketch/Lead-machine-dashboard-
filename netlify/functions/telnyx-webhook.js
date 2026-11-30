@@ -52,6 +52,12 @@ const lib = require('./telnyx-lib');
 const botHook = require('./cc-bot-hook');
 const push = require('./cc-push');
 
+// Deep fix (Nov 30, 2026): shared bot-failure alerting — a failed
+// retry enqueue or an unwritable 'bot-missed' trail raises a bell
+// flag instead of dying in a console line. Never throws.
+const alerts = require('./cc-bot-alerts');
+const BOT_FIX_VERSION = alerts.BOT_FIX_VERSION;
+
 const STORE_NAME = 'cc-conversations';
 const INDEX_KEY = 'index';
 const MAX_MESSAGES_PER_THREAD = 500;
@@ -138,25 +144,58 @@ async function enqueueBotRetry(event, key, message, lastError) {
     }));
   } catch (e) {
     console.error('[telnyx-webhook] could not enqueue bot retry for ' + key + ':', String((e && e.message) || e));
+    // Deep fix (Nov 30, 2026): an unenqueued miss has no retry and
+    // no trail — flag it on the bell so it is never invisible. The
+    // sweep's unevaluated-inbound scan is the backstop, but the flag
+    // is the immediate alarm.
+    try {
+      await alerts.flagNotification(event, {
+        type: 'bot-retry-enqueue-failed',
+        key: String(key),
+        phone: '+' + String(key),
+        preview: 'Bot retry could not be queued for an inbound — no retry will fire (' + String((e && e.message) || e).slice(0, 80) + ')',
+        messageId: (message && message.id) || null,
+      });
+    } catch (flagErr) { /* flag is best-effort */ }
   }
 }
 async function appendBotMissedTrail(event, key, message, reason) {
-  try {
-    const s = convStore(event);
-    const thread = await loadThread(s, key);
-    if (!Array.isArray(thread.botLog)) thread.botLog = [];
-    thread.botLog.push({
-      at: Date.now(),
-      type: 'bot-missed',
-      decision: 'bot-missed: ' + reason,
-      inbound: (message && message.body) || '',
-      messageId: (message && message.id) || null,
-    });
-    thread.updatedAt = Date.now();
-    await saveThread(s, thread);
-  } catch (e) {
-    console.error('[telnyx-webhook] could not write bot-missed trail for ' + key + ':', String((e && e.message) || e));
+  // Deep fix (Nov 30, 2026): the trail is the only record the sweep
+  // can see — retry the write 3 times instead of failing once, and
+  // if it still cannot be written, flag it on the bell. A miss with
+  // no trail and no queue entry used to be completely invisible.
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const s = convStore(event);
+      const thread = await loadThread(s, key);
+      if (!Array.isArray(thread.botLog)) thread.botLog = [];
+      thread.botLog.push({
+        at: Date.now(),
+        type: 'bot-missed',
+        decision: 'bot-missed: ' + reason,
+        inbound: (message && message.body) || '',
+        messageId: (message && message.id) || null,
+      });
+      thread.updatedAt = Date.now();
+      await saveThread(s, thread);
+      return { ok: true };
+    } catch (e) {
+      lastErr = e;
+    }
   }
+  console.error('[telnyx-webhook] could not write bot-missed trail for ' + key + ' after 3 attempts:', String((lastErr && lastErr.message) || lastErr));
+  try {
+    await alerts.flagNotification(event, {
+      type: 'bot-missed-no-trail',
+      key: String(key),
+      phone: '+' + String(key),
+      preview: 'Bot miss could not be recorded on the thread (' + String(reason || '').slice(0, 80) + ') — check the retry queue',
+      messageId: (message && message.id) || null,
+      reason: String(reason || ''),
+    });
+  } catch (flagErr) { /* flag is best-effort */ }
+  return { ok: false, error: String((lastErr && lastErr.message) || lastErr) };
 }
 
 // ---- store access (overridable for tests) ----
@@ -606,7 +645,33 @@ exports.handler = async (event) => {
         console.error('[telnyx-webhook] push failed:', e);
       }
     }
-    return respond(200, { received: true, ...result });
+    // Deep fix (Nov 30, 2026): the sweep is the safety net for every
+    // queued retry — if it stops running, the queue never drains and
+    // nobody knows. On every inbound, check the sweep heartbeat the
+    // sweep writes each tick; a missing/stale heartbeat (>10 min)
+    // raises a 'sweep-stale' flag on the bell. Best-effort, never
+    // blocks the 200. The sweep resolves the flag itself when it
+    // writes a fresh heartbeat, so a first-inbound flag on deploy
+    // day self-clears within a minute.
+    if (
+      evt && evt.event_type === 'message.received' &&
+      result && result.handled && result.thread
+    ) {
+      try {
+        const hb = await alerts.readSweepHeartbeat(event);
+        const stale = !hb || !hb.at || (Date.now() - hb.at > alerts.SWEEP_STALE_MS);
+        if (stale) {
+          await alerts.flagNotification(event, {
+            type: 'sweep-stale',
+            key: String(result.thread),
+            phone: result.phone || ('+' + String(result.thread)),
+            preview: 'Bot retry sweep heartbeat stale/missing — queued bot retries may never drain',
+          });
+        }
+      } catch (e) { /* best-effort */ }
+    }
+
+    return respond(200, { received: true, botFixVersion: BOT_FIX_VERSION, ...result });
   } catch (e) {
     console.error('[telnyx-webhook]', e);
     // 200 on internal errors would hide real bugs during the build phase;
@@ -615,6 +680,7 @@ exports.handler = async (event) => {
   }
 };
 
+exports.BOT_FIX_VERSION = BOT_FIX_VERSION;
 exports.reconcileQueuedStatuses = reconcileQueuedStatuses;
 
 // Test hooks (not part of the deployed surface).
