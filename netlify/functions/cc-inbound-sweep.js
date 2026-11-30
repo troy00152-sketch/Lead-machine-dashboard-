@@ -147,7 +147,7 @@ function withTimeout(promise, ms) {
   return Promise.race([wrapped, timeout]).finally(() => { if (timer) clearTimeout(timer); });
 }
 
-async function appendBotRetryExhausted(conv, entry) {
+async function appendBotRetryExhausted(event, conv, entry) {
   try {
     const t = await conv.get(entry.key, { type: 'json' });
     if (!t) return;
@@ -162,6 +162,19 @@ async function appendBotRetryExhausted(conv, entry) {
     t.updatedAt = Date.now();
     await conv.set(entry.key, JSON.stringify(t));
   } catch (e) { /* trail is best-effort */ }
+  // Deep fix 2 (Nov 30, 2026): the trail above is invisible in the
+  // UI — a dead retry loop used to end in silence. Flag it (deduped
+  // hourly per thread) so the bell carries "the bot gave up on this
+  // inbound".
+  try {
+    await alerts.flagNotification(event, {
+      type: 'bot-retry-exhausted',
+      key: String(entry.key || ''),
+      phone: '+' + String(entry.key || ''),
+      preview: 'Bot retry gave up after 3 attempts — no reply will come from the retry path for "' + String(entry.body || '').slice(0, 60) + '"',
+      messageId: entry.messageId || null,
+    });
+  } catch (flagErr) { /* flag is best-effort */ }
 }
 
 async function sweepBotRetries(event, opts) {
@@ -211,7 +224,7 @@ async function sweepBotRetries(event, opts) {
         if (entry.attempts >= BOT_RETRY_MAX_ATTEMPTS) {
           try { await q.delete(key); } catch (e) {}
           summary.dropped += 1; summary.exhausted += 1;
-          await appendBotRetryExhausted(conv, entry);
+          await appendBotRetryExhausted(event, conv, entry);
         } else {
           try { await q.set(key, JSON.stringify(entry)); } catch (e) {}
         }
@@ -249,7 +262,7 @@ async function sweepBotRetries(event, opts) {
       if (entry.attempts >= BOT_RETRY_MAX_ATTEMPTS) {
         try { await q.delete(key); } catch (e) {}
         summary.dropped += 1; summary.exhausted += 1;
-        await appendBotRetryExhausted(conv, entry);
+        await appendBotRetryExhausted(event, conv, entry);
       } else {
         try { await q.set(key, JSON.stringify(entry)); } catch (e) {}
       }
@@ -652,7 +665,20 @@ async function sweepOptOuts(event, opts) {
 async function sweep(event, opts) {
   const o = opts || {};
   const now = typeof o.now === 'number' ? o.now : Date.now();
-  const pairings = await callApi._thread.loadPairings(event);
+  // Deep fix 2 (Nov 30, 2026): the pairings load was the ONE
+  // unprotected await before every bot section — if it threw, the
+  // whole tick died: no rescue, no drain, no opt-out scan, and no
+  // heartbeat, with nothing on the bell. The voice backstop must
+  // never be able to kill the bot safety net (or its liveness
+  // proof). Fail soft with empty pairings and record it.
+  let pairings = null;
+  let pairingsError = null;
+  try {
+    pairings = await callApi._thread.loadPairings(event);
+  } catch (e) {
+    pairingsError = String((e && e.message) || e);
+    console.error('[cc-inbound-sweep] pairings load failed, continuing with empty pairings:', pairingsError);
+  }
   const calls = (pairings && pairings.calls) || {};
   let fallbackAttempted = 0;
   let fallbackBridged = 0;
@@ -786,14 +812,28 @@ async function sweep(event, opts) {
     // (b) Ring budget spent with no answer and no fallback attempted:
     // the browser legs are dead (past their 20s timeout) whether or
     // not their hangup events arrived -> PSTN fallback (forced).
+    // Deep fix 2 (Nov 30, 2026): this was the LAST unprotected
+    // await in the voice section — a throwing fallback (or a
+    // throwing pairings re-read) killed the whole tick before the
+    // bot sections and the heartbeat. A voice failure must never
+    // kill the bot safety net: fail soft and move on.
     if (!rec.fallbackAttempted && ageMs > RING_BUDGET_MS) {
-      const result = await webhook.attemptPstnFallback(event, callId, { force: true });
-      if (result && result.attempted) fallbackAttempted += 1;
-      else skipped += 1;
+      try {
+        const result = await webhook.attemptPstnFallback(event, callId, { force: true });
+        if (result && result.attempted) fallbackAttempted += 1;
+        else skipped += 1;
+      } catch (e) {
+        console.error('[cc-inbound-sweep] PSTN fallback failed for ' + callId + ':', (e && e.message) || e);
+        skipped += 1;
+      }
       // attemptPstnFallback re-loads + saves; re-read our copy so
       // the final save below does not clobber its mutations.
-      const fresh = await callApi._thread.loadPairings(event);
-      if (fresh && fresh.calls && fresh.calls[callId]) pairings.calls[callId] = fresh.calls[callId];
+      try {
+        const fresh = await callApi._thread.loadPairings(event);
+        if (fresh && fresh.calls && fresh.calls[callId]) pairings.calls[callId] = fresh.calls[callId];
+      } catch (e) {
+        console.error('[cc-inbound-sweep] pairings re-read after fallback failed:', (e && e.message) || e);
+      }
     }
   }
   // (e) Bridged past 2 hours with no update: no real seller call
@@ -823,8 +863,17 @@ async function sweep(event, opts) {
     } catch (e) { /* thread logging never fails a sweep close */ }
     bridgedEnded += 1;
   }
-  await callApi._thread.savePairings(pairings, event);
-  const summary = { ok: true, fallbackAttempted, fallbackBridged, answerRetried, bridgeRetried, skipped, ringEnded, bridgedEnded };
+  // Deep fix 2: never save a null pairings record (a failed load
+  // must not wipe the store), and a failed save must not kill the
+  // bot sections below.
+  if (pairings) {
+    try {
+      await callApi._thread.savePairings(pairings, event);
+    } catch (e) {
+      console.error('[cc-inbound-sweep] pairings save failed:', String((e && e.message) || e));
+    }
+  }
+  const summary = { ok: true, fallbackAttempted, fallbackBridged, answerRetried, bridgeRetried, skipped, ringEnded, bridgedEnded, ...(pairingsError ? { pairingsError } : {}) };
   // Watchdog (stuck-call + unanswered-inbound flags) runs after every
   // sweep, FAIL-SOFT — the sweep already runs 1/min, so this wires
   // the watchdog with no new schedule, no new secret, no new cron
@@ -922,6 +971,10 @@ async function sweep(event, opts) {
       botRetry: summary.botRetry || null,
       unevaluated: summary.unevaluated || null,
       optOut: summary.optOut || null,
+      // Deep fix 2: the heartbeat is the only liveness proof the
+      // webhook can read — a failed pairings load must be visible
+      // there, not just in the (unread) console log.
+      ...(summary.pairingsError ? { pairingsError: summary.pairingsError } : {}),
     });
     await alerts.resolveFlags(event, 'sweep-stale');
   } catch (e) { /* best-effort */ }
@@ -938,11 +991,30 @@ exports.handler = async (event) => {
       body: JSON.stringify(summary),
     };
   } catch (e) {
+    // Deep fix 2 (Nov 30, 2026): a tick that throws used to leave
+    // NOTHING — no heartbeat, no rescue, no flag — so a dead sweep
+    // looked identical to a live one with nothing to do. The
+    // heartbeat is still written (carrying the error, so it never
+    // masquerades as a healthy tick) and a 'sweep-error' flag goes
+    // on the bell. The scheduler firing is itself evidence; the
+    // flag is the alarm.
+    const errText = String((e && e.message) || e);
     console.error('[cc-inbound-sweep]', e);
+    try {
+      await alerts.writeSweepHeartbeat(event, { ok: false, error: errText });
+    } catch (hbErr) { /* heartbeat is best-effort */ }
+    try {
+      await alerts.flagNotification(event, {
+        type: 'sweep-error',
+        key: 'sweep',
+        phone: '',
+        preview: 'Inbound sweep tick failed: ' + errText.slice(0, 120),
+      });
+    } catch (flagErr) { /* flag is best-effort */ }
     return {
       statusCode: 500,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ error: String((e && e.message) || e) }),
+      body: JSON.stringify({ error: errText }),
     };
   }
 };
