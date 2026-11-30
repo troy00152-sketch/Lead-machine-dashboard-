@@ -67,9 +67,24 @@ const msgWebhook = require('./telnyx-webhook');
 const voiceDefault = require('./telnyx-voice-lib');
 
 // ---- injectable voice actions (tests) ----
-const deps = { voiceLib: null };
+const deps = { voiceLib: null, botRetryStores: null };
 function voiceLib() {
   return deps.voiceLib || voiceDefault;
+}
+
+// Bot-retry stores (tests inject mem stores via _test.setBotRetryStores;
+// production uses the real Blobs stores through the Lambda event).
+function botRetryQueueStore(event) {
+  if (deps.botRetryStores && deps.botRetryStores.retryQueue) return deps.botRetryStores.retryQueue;
+  const blobs = require('@netlify/blobs');
+  if (typeof blobs.connectLambda === 'function' && event) blobs.connectLambda(event);
+  return blobs.getStore(BOT_RETRY_STORE);
+}
+function botRetryConvStore(event) {
+  if (deps.botRetryStores && deps.botRetryStores.conversations) return deps.botRetryStores.conversations;
+  const blobs = require('@netlify/blobs');
+  if (typeof blobs.connectLambda === 'function' && event) blobs.connectLambda(event);
+  return blobs.getStore('cc-conversations');
 }
 
 const RING_BUDGET_MS = 25000; // ring budget spent (20s leg timeout + slack)
@@ -83,6 +98,150 @@ const RING_END_MS = 120000; // case (d): ringing this long with no answer
 // Telnyx timeout, so the pairing is definitively dead.
 const BRIDGED_END_MS = 120 * 60 * 1000; // case (e): bridged this long
 // with no update — no real seller call lasts 2 hours.
+
+// Bot retry drain (Nov 30, 2026 — Sean Pumphrey root-cause fix): the
+// webhook enqueues inbound messages whose bot hook timed out, threw,
+// or returned unhandled (it still acks Telnyx 200, so no redelivery
+// ever comes and FIX D never fires). This step re-runs the hook for
+// each queued message. One entry per tick: a full bot round (LLM +
+// send) can take ~20s and a scheduled function gets 30s — the queue
+// drains one a minute, which is fast enough for a retry (the seller
+// waits minutes, not never). The hook itself dedupes on 'already
+// evaluated', so a late first run that actually completed can never
+// double-reply; error trails are NOT decisions, so a failed run
+// stays queued. Entries that fail 3 times are dropped with a
+// 'bot-retry-exhausted' trail on the thread — never silently.
+const BOT_RETRY_STORE = 'cc-bot-retry-queue';
+const BOT_RETRY_MAX_PER_TICK = 1;
+const BOT_RETRY_PER_RUN_MS = 20000;
+const BOT_RETRY_MAX_ATTEMPTS = 3;
+
+// Bounded await (same race pattern as telnyx-webhook withTimeout):
+// the timeout resolves {timedOut:true} while the underlying promise
+// keeps running — a slow bot run stays queued for the next tick
+// instead of blowing the sweep's 30s scheduled-function budget.
+function withTimeout(promise, ms) {
+  let timer = null;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve({ timedOut: true }), ms);
+  });
+  const wrapped = Promise.resolve(promise).then(
+    (value) => ({ timedOut: false, value }),
+    (error) => ({ timedOut: false, error })
+  );
+  return Promise.race([wrapped, timeout]).finally(() => { if (timer) clearTimeout(timer); });
+}
+
+async function appendBotRetryExhausted(conv, entry) {
+  try {
+    const t = await conv.get(entry.key, { type: 'json' });
+    if (!t) return;
+    if (!Array.isArray(t.botLog)) t.botLog = [];
+    t.botLog.push({
+      at: Date.now(),
+      type: 'bot-retry-exhausted',
+      decision: 'bot-retry-exhausted: no bot decision after ' + BOT_RETRY_MAX_ATTEMPTS + ' attempts',
+      inbound: entry.body || '',
+      messageId: entry.messageId || null,
+    });
+    t.updatedAt = Date.now();
+    await conv.set(entry.key, JSON.stringify(t));
+  } catch (e) { /* trail is best-effort */ }
+}
+
+async function sweepBotRetries(event, opts) {
+  const botHook = require('./cc-bot-hook');
+  const q = botRetryQueueStore(event);
+  const conv = botRetryConvStore(event);
+  let keys = [];
+  try {
+    const res = await q.list();
+    const list = (res && (res.blobs || res.keys)) || [];
+    keys = list.map((b) => (typeof b === 'string' ? b : (b && b.key))).filter(Boolean);
+  } catch (e) {
+    return { checked: 0, retried: 0, dropped: 0, error: String((e && e.message) || e) };
+  }
+  const summary = { checked: 0, retried: 0, dropped: 0, alreadyDecided: 0, exhausted: 0, errors: [] };
+  for (const key of keys.slice(0, BOT_RETRY_MAX_PER_TICK)) {
+    try {
+      const raw = await q.get(key);
+      if (!raw) { try { await q.delete(key); } catch (e) {} continue; }
+      let entry = null;
+      try { entry = JSON.parse(raw); } catch (e) { entry = null; }
+      if (!entry || !entry.key || !entry.messageId) {
+        try { await q.delete(key); } catch (e) {}
+        summary.dropped += 1;
+        continue;
+      }
+      summary.checked += 1;
+      const msg = { id: entry.messageId, body: entry.body || '', at: entry.at || 0, from: entry.from || '', to: entry.to || '' };
+      // Already decided (the late first run completed after all)?
+      // Drop the queue entry without re-running the bot.
+      let thread = null;
+      try { thread = await conv.get(entry.key, { type: 'json' }); } catch (e) { thread = null; }
+      if (thread && botHook.hasBotDecisionFor(thread, msg)) {
+        try { await q.delete(key); } catch (e) {}
+        summary.dropped += 1; summary.alreadyDecided += 1;
+        continue;
+      }
+      const timed = await withTimeout(botHook.processInbound(entry.key, event, msg), BOT_RETRY_PER_RUN_MS);
+      if (timed.timedOut) {
+        // The in-flight run may still complete and log its own
+        // decision — leave the entry queued; the next tick's
+        // pre-check drops it if a decision landed.
+        entry.attempts = (entry.attempts || 0) + 1;
+        entry.lastError = 'bot hook timed out after ' + BOT_RETRY_PER_RUN_MS + 'ms';
+        if (entry.attempts >= BOT_RETRY_MAX_ATTEMPTS) {
+          try { await q.delete(key); } catch (e) {}
+          summary.dropped += 1; summary.exhausted += 1;
+          await appendBotRetryExhausted(conv, entry);
+        } else {
+          try { await q.set(key, JSON.stringify(entry)); } catch (e) {}
+        }
+        continue;
+      }
+      if (timed.error) throw timed.error;
+      const res = timed.value || {};
+      // Ground truth is the thread: a decision now exists (or a reply
+      // was sent)? The result action is only a fallback when the
+      // fresh read fails — and 'bot-error' / 'opt-out-seal-failed'
+      // outcomes are NOT decisions, so they stay queued.
+      let fresh = null;
+      try { fresh = await conv.get(entry.key, { type: 'json' }); } catch (e) { fresh = null; }
+      const decidedByResult = res && res.handled && (
+        res.action === 'already-evaluated'
+        || res.action === 'sealed-opt-out'
+        || res.action === 'skipped-sealed'
+        || res.action === 'log-only'
+        || res.action === 'bot-actions'
+        // 'bot-local' is a decision only when its outcome is one:
+        // 'generation-failed' / 'error' outcomes are failures, not
+        // decisions — judge them by the SAME rule hasBotDecisionFor
+        // uses (isBotDecisionEntry), never by a hardcoded list.
+        || (res.action === 'bot-local' && botHook.isBotDecisionEntry({ type: 'bot-local', decision: 'bot-local: ' + (res.outcome || '') }))
+      );
+      const decided = (fresh && botHook.hasBotDecisionFor(fresh, msg)) || decidedByResult;
+      if (decided) {
+        try { await q.delete(key); } catch (e) {}
+        summary.dropped += 1; summary.retried += 1;
+        continue;
+      }
+      // Still no decision — keep queued, count the attempt.
+      entry.attempts = (entry.attempts || 0) + 1;
+      entry.lastError = (res && (res.reason || res.error)) || 'no bot decision';
+      if (entry.attempts >= BOT_RETRY_MAX_ATTEMPTS) {
+        try { await q.delete(key); } catch (e) {}
+        summary.dropped += 1; summary.exhausted += 1;
+        await appendBotRetryExhausted(conv, entry);
+      } else {
+        try { await q.set(key, JSON.stringify(entry)); } catch (e) {}
+      }
+    } catch (e) {
+      summary.errors.push(key + ': ' + String((e && e.message) || e));
+    }
+  }
+  return summary;
+}
 
 async function sweep(event, opts) {
   const o = opts || {};
@@ -315,6 +474,17 @@ async function sweep(event, opts) {
   } catch (e) {
     summary.hlSyncQueueError = String((e && e.message) || e);
   }
+  // Bot retry drain (Nov 30, 2026 — Sean Pumphrey root-cause fix):
+  // the webhook enqueues inbound messages whose bot hook timed out,
+  // threw, or returned unhandled. Same fail-soft pattern as the
+  // watchdog and the drains above: a drain failure is reported on
+  // the summary and must never fail the sweep response (the voice
+  // safety net above is the priority).
+  try {
+    summary.botRetry = await sweepBotRetries(event, { now });
+  } catch (e) {
+    summary.botRetryError = String((e && e.message) || e);
+  }
   return summary;
 }
 
@@ -339,10 +509,17 @@ exports.handler = async (event) => {
 
 exports._test = {
   sweep,
+  sweepBotRetries,
   setVoiceLib(v) {
     deps.voiceLib = v || null;
   },
+  // Test-only bot-retry stores: {retryQueue, conversations} mem stores
+  // (null restores the real Blobs stores).
+  setBotRetryStores(s) {
+    deps.botRetryStores = s || null;
+  },
   reset() {
     deps.voiceLib = null;
+    deps.botRetryStores = null;
   },
 };

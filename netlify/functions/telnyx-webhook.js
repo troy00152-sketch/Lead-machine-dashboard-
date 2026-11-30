@@ -75,28 +75,14 @@ let botHookOverride = null;
 // reconciliation sweep calls lib.getMessage with it when set.
 const deps = { telnyxFetch: null };
 
-// hasBotDecisionFor (FIX D, Nov 27 2026): did the bot already
-// evaluate this inbound? True when ANY of these hold:
-//   (a) a botLog entry carries this message's id (every entry the
-//       hook writes now carries messageId — FIX A/B/C);
-//   (b) a PRE-FIX botLog entry matches by body + recency (entries
-//       land within seconds of processing, so a 5-minute window is
-//       generous; two different texts with the same body inside the
-//       window are the known false-positive — it fails toward a
-//       skipped re-evaluation, never toward a double reply);
-//   (c) a bot outbound already sits after this inbound on the thread.
-// Anything else means "not yet evaluated" — a Telnyx retry must
-// re-run the hook instead of being dropped as a duplicate.
-function hasBotDecisionFor(thread, msg) {
-  if (!thread || !msg || !msg.id) return false;
-  const log = Array.isArray(thread.botLog) ? thread.botLog : [];
-  if (log.some((e) => e && e.messageId && String(e.messageId) === String(msg.id))) return true;
-  const body = String(msg.body || '');
-  const at = msg.at || 0;
-  if (body && log.some((e) => e && !e.messageId && String(e.inbound || '') === body && Math.abs((e.at || 0) - at) <= 5 * 60 * 1000)) return true;
-  if (Array.isArray(thread.messages) && thread.messages.some((m) => m && m.dir === 'out' && m.via === 'bot' && (m.at || 0) >= at)) return true;
-  return false;
-}
+// hasBotDecisionFor (FIX D, Nov 27 2026; error-exclusion Nov 30 2026):
+// did the bot already evaluate this inbound? Single source of truth
+// lives in cc-bot-hook.js (same module the webhook already requires)
+// — the webhook, the hook's own step 0.5 guard, and the sweep retry
+// all share it, so "already evaluated" can never drift between them.
+// Error trails are NOT decisions (see the hook): a bot error stays
+// retryable instead of permanently blocking the FIX D redelivery.
+const hasBotDecisionFor = botHook.hasBotDecisionFor;
 
 // Bounded await — same race pattern as cc-push.withTimeout: the
 // timeout resolves {timedOut:true} while the underlying promise keeps
@@ -113,6 +99,64 @@ function withTimeout(promise, ms) {
     (error) => ({ timedOut: false, error })
   );
   return Promise.race([wrapped, timeout]).finally(() => { if (timer) clearTimeout(timer); });
+}
+
+// Bot retry queue (Nov 30, 2026 — Sean Pumphrey root-cause fix): when
+// the hook times out, throws, or returns unhandled, the webhook still
+// acks Telnyx 200 — so Telnyx never redelivers, FIX D never fires, and
+// the message is lost forever with nothing visible anywhere. Enqueue
+// the message for the 1/min cc-inbound-sweep retry and leave a visible
+// 'bot-missed' trail on the thread. Best-effort only: a queue failure
+// must never fail the webhook response. The sweep drops the entry the
+// moment the thread shows a bot decision, and the hook's own step 0.5
+// guard ('already evaluated') means a late first run that actually
+// completed can never double-reply.
+const BOT_RETRY_STORE = 'cc-bot-retry-queue';
+let retryStoreFactory = null;
+function botRetryStore(event) {
+  if (retryStoreFactory) return retryStoreFactory();
+  if (!blobs) throw new Error('The @netlify/blobs module is not installed.');
+  try {
+    if (typeof blobs.connectLambda === 'function') blobs.connectLambda(event);
+  } catch (e) { /* best-effort */ }
+  return blobs.getStore(BOT_RETRY_STORE);
+}
+async function enqueueBotRetry(event, key, message, lastError) {
+  try {
+    const store = botRetryStore(event);
+    const id = (message && message.id) || ('in-' + Date.now());
+    await store.set(String(id), JSON.stringify({
+      key,
+      messageId: String(id),
+      body: (message && message.body) || '',
+      from: (message && message.from) || '',
+      to: (message && message.to) || '',
+      at: (message && message.at) || Date.now(),
+      attempts: 0,
+      enqueuedAt: Date.now(),
+      lastError: String(lastError || ''),
+    }));
+  } catch (e) {
+    console.error('[telnyx-webhook] could not enqueue bot retry for ' + key + ':', String((e && e.message) || e));
+  }
+}
+async function appendBotMissedTrail(event, key, message, reason) {
+  try {
+    const s = convStore(event);
+    const thread = await loadThread(s, key);
+    if (!Array.isArray(thread.botLog)) thread.botLog = [];
+    thread.botLog.push({
+      at: Date.now(),
+      type: 'bot-missed',
+      decision: 'bot-missed: ' + reason,
+      inbound: (message && message.body) || '',
+      messageId: (message && message.id) || null,
+    });
+    thread.updatedAt = Date.now();
+    await saveThread(s, thread);
+  } catch (e) {
+    console.error('[telnyx-webhook] could not write bot-missed trail for ' + key + ':', String((e && e.message) || e));
+  }
 }
 
 // ---- store access (overridable for tests) ----
@@ -514,8 +558,14 @@ exports.handler = async (event) => {
         const timed = await withTimeout(hook(result.thread, event, result.message || null), BOT_HOOK_TIMEOUT_MS);
         if (timed.timedOut) {
           console.error('[telnyx-webhook] bot hook timed out after ' + BOT_HOOK_TIMEOUT_MS + 'ms — reply may not have sent');
+          // Nov 30: the 200 below means Telnyx never redelivers — queue
+          // the message for the sweep retry and leave a visible trail.
+          await enqueueBotRetry(event, result.thread, result.message, 'bot hook timed out after ' + BOT_HOOK_TIMEOUT_MS + 'ms');
+          await appendBotMissedTrail(event, result.thread, result.message, 'bot hook timed out after ' + BOT_HOOK_TIMEOUT_MS + 'ms — queued for sweep retry');
         } else if (timed.error) {
           console.error('[telnyx-webhook] bot hook failed:', timed.error);
+          await enqueueBotRetry(event, result.thread, result.message, timed.error);
+          await appendBotMissedTrail(event, result.thread, result.message, 'bot hook failed: ' + String((timed.error && timed.error.message) || timed.error) + ' — queued for sweep retry');
         } else if (timed.value && timed.value.handled === false) {
           // FIX A: an unhandled hook result used to vanish — the Nov 27
           // 'no inbound message on thread' silence had no trail here
@@ -523,9 +573,17 @@ exports.handler = async (event) => {
           console.error('[telnyx-webhook] bot hook returned unhandled for thread ' + result.thread
             + ' message ' + (result.message && result.message.id)
             + ' — reason: ' + (timed.value.reason || 'unknown'));
+          // Nov 30: queue it too — the replica may have caught up by
+          // the next sweep tick. No trail here: the hook already wrote
+          // 'bot-missed' itself for this path.
+          await enqueueBotRetry(event, result.thread, result.message, 'bot hook returned unhandled: ' + (timed.value.reason || 'unknown'));
         }
       } catch (e) {
         console.error('[telnyx-webhook] bot hook failed:', e);
+        if (result && result.thread) {
+          await enqueueBotRetry(event, result.thread, result.message, e);
+          await appendBotMissedTrail(event, result.thread, result.message, 'bot hook failed: ' + String((e && e.message) || e) + ' — queued for sweep retry');
+        }
       }
     }
     // Phone push: seller reply — same gate as the bot hook (handled,
@@ -570,6 +628,11 @@ exports._test = {
   setStoreFactory(fn) {
     storeFactory = fn;
   },
+  // Test-only bot-retry-queue store factory (null restores the real
+  // Blobs store). Lets tests prove the timeout path enqueues.
+  setRetryStoreFactory(fn) {
+    retryStoreFactory = typeof fn === 'function' ? fn : null;
+  },
   // Test-only Telnyx lookup fetch for the reconciliation sweep
   // (null restores global fetch).
   setTelnyxFetch(fn) {
@@ -584,6 +647,7 @@ exports._test = {
   },
   reset() {
     storeFactory = null;
+    retryStoreFactory = null;
     deps.telnyxFetch = null;
     botHookOverride = null;
   },

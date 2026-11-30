@@ -222,6 +222,45 @@ function logBotEvent(thread, entry) {
   thread.lastBotDecision = entry.decision || entry.type || '';
 }
 
+// hasBotDecisionFor (FIX D, Nov 27 2026; error-exclusion Nov 30 2026):
+// did the bot already evaluate this inbound? True when ANY of these hold:
+//   (a) a botLog entry carries this message's id (every entry the hook
+//       writes now carries messageId — FIX A/B/C);
+//   (b) a PRE-FIX botLog entry matches by body + recency (entries land
+//       within seconds of processing, so a 5-minute window is generous;
+//       two different texts with the same body inside the window are
+//       the known false-positive — it fails toward a skipped
+//       re-evaluation, never toward a double reply);
+//   (c) a bot outbound already sits after this inbound on the thread.
+// Nov 30 hole closed: an entry only counts when it is a DECISION
+// (replied / sealed / stayed silent on a guard / skipped as sealed /
+// log-only). Error trails are NOT decisions — 'bot-error', 'bot-missed',
+// 'opt-out-seal-failed', and any 'bot-local: error' outcome mean the
+// message was never evaluated, so a retry must still run. The old
+// version treated ANY entry with the message id as evaluated, so a
+// bot error permanently blocked the FIX D redelivery retry — the
+// exact shape of the Sean Pumphrey miss (Nov 29). This function is
+// the single source of truth: the webhook and the sweep retry both
+// use this export, and processInbound itself checks it below (step
+// 0.5) so a re-run can never double-evaluate.
+function isBotDecisionEntry(e) {
+  if (!e || typeof e !== 'object') return false;
+  if (e.type === 'bot-error' || e.type === 'bot-missed' || e.type === 'opt-out-seal-failed') return false;
+  const d = String(e.decision || '');
+  if (/error|failed/i.test(d)) return false;
+  return e.type === 'bot-local' || e.type === 'bot-actions' || e.type === 'bot-skipped' || e.type === 'opt-out-seal';
+}
+function hasBotDecisionFor(thread, msg) {
+  if (!thread || !msg || !msg.id) return false;
+  const log = Array.isArray(thread.botLog) ? thread.botLog : [];
+  if (log.some((e) => e && e.messageId && String(e.messageId) === String(msg.id) && isBotDecisionEntry(e))) return true;
+  const body = String(msg.body || '');
+  const at = msg.at || 0;
+  if (body && log.some((e) => e && !e.messageId && String(e.inbound || '') === body && Math.abs((e.at || 0) - at) <= 5 * 60 * 1000 && isBotDecisionEntry(e))) return true;
+  if (Array.isArray(thread.messages) && thread.messages.some((m) => m && m.dir === 'out' && m.via === 'bot' && (m.at || 0) >= at)) return true;
+  return false;
+}
+
 // ---- enrollment helpers ----
 function lowerTags(tags) {
   return (Array.isArray(tags) ? tags : []).map((t) => String(t).trim().toLowerCase());
@@ -585,6 +624,22 @@ async function processInbound(key, event, knownInbound) {
     return { handled: false, reason: 'no inbound message on thread' };
   }
 
+  // 0.5) Already evaluated — the bot already decided this exact message
+  // (replied / sealed / stayed silent on a guard). Never evaluate the
+  // same inbound twice: a Telnyx redelivery, a sweep retry, and the
+  // webhook's own FIX D path all funnel through here, and a second run
+  // would send a second reply. Error trails ('bot-error', 'bot-local:
+  // error') are NOT decisions — hasBotDecisionFor excludes them, so a
+  // failed first run still retries. No botLog write here: the decision
+  // is already on the thread, and writing to a possibly-stale loaded
+  // copy would only add noise. (Nov 30, 2026 — Sean Pumphrey
+  // root-cause fix: the hook had no idempotency of its own; the only
+  // dedupe lived in the webhook's applyEvent, so no sweep could ever
+  // safely retry a missed inbound.)
+  if (hasBotDecisionFor(thread, inbound)) {
+    return { handled: true, action: 'already-evaluated', botCalled: false };
+  }
+
   // 1) Opt-out seal — adapter-level, mirrors the HL platform behavior.
   const keyword = optOutKeyword(inbound.body);
   if (keyword) {
@@ -643,14 +698,40 @@ async function processInbound(key, event, knownInbound) {
       // silently no-op — the Nov 26 Amber repeat-question +
       // missing-outbound bug). telnyx-webhook already passes this
       // invocation's event to processInbound; it must not stop here.
-      const result = await runner.runBot({
-        contactId: key,
-        conversationId: key,
-        messageId: inbound.id || null,
-        body: String(inbound.body || ''),
-        type: 'SMS',
-        toNumber: inbound.to || null,
-      }, undefined, event);
+      // runBot is supposed to catch its own errors and return outcome
+      // 'error' — but a throw here (module load, handler build, the
+      // client) used to escape processInbound entirely, so the webhook
+      // saw only a console line and the thread got NO botLog trail
+      // (the Nov 29 Pumphrey shape). Catch it, record 'bot-error' on
+      // the thread, and return handled — the entry is retryable, not
+      // a decision (hasBotDecisionFor excludes error entries), so the
+      // sweep retry still picks the message up.
+      let result = null;
+      try {
+        result = await runner.runBot({
+          contactId: key,
+          conversationId: key,
+          messageId: inbound.id || null,
+          body: String(inbound.body || ''),
+          type: 'SMS',
+          toNumber: inbound.to || null,
+        }, undefined, event);
+      } catch (e) {
+        const freshErr = await loadThread(cs, key);
+        logBotEvent(freshErr, {
+          type: 'bot-error',
+          decision: 'bot-error: ' + String((e && e.message) || e),
+          inbound: String(inbound.body || ''),
+          messageId: inbound.id || null,
+        });
+        freshErr.updatedAt = Date.now();
+        try {
+          await saveThread(cs, freshErr);
+        } catch (saveErr) {
+          console.error('[cc-bot-hook] could not persist bot-error trail for ' + key + ':', String((saveErr && saveErr.message) || saveErr));
+        }
+        return { handled: true, action: 'bot-error', error: String((e && e.message) || e), botCalled: true };
+      }
       // The bot wrote to the same stores through cc-client — reload
       // before logging so we never overwrite its messages with the
       // stale in-memory copy.
@@ -814,9 +895,13 @@ exports.handler = async (event) => {
 };
 
 exports.processInbound = processInbound;
+exports.hasBotDecisionFor = hasBotDecisionFor;
+exports.isBotDecisionEntry = isBotDecisionEntry;
 
 // Test hooks (not part of the deployed surface).
 exports._test = {
+  hasBotDecisionFor,
+  isBotDecisionEntry,
   optOutKeyword,
   assembleBotInput,
   normalizeActions,
