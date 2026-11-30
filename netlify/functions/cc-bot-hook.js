@@ -814,6 +814,22 @@ async function processInbound(key, event, knownInbound) {
         } catch (saveErr) {
           console.error('[cc-bot-hook] could not persist bot-error trail for ' + key + ':', String((saveErr && saveErr.message) || saveErr));
         }
+        // Deep fix 2 (Nov 30, 2026): same visibility as the other
+        // bot-error paths — a throwing runner left only a store
+        // trail the UI never renders. Flag it (deduped hourly per
+        // thread) so the bell carries a dead bot the same day it
+        // starts. The sweep retry still re-runs it — the flag is the
+        // alarm, not the decision.
+        try {
+          await alerts.flagNotification(event, {
+            type: 'bot-error',
+            key,
+            phone: thread.phone || ('+' + key),
+            name: thread.name || '',
+            market: thread.market || '',
+            preview: 'Bot run threw (' + String((e && e.message) || e).slice(0, 80) + ') — no reply sent for inbound "' + String(inbound.body || '').slice(0, 60) + '"',
+          });
+        } catch (flagErr) { /* flag is best-effort; the trail above is the record */ }
         return { handled: true, action: 'bot-error', error: String((e && e.message) || e), botCalled: true };
       }
       // The bot wrote to the same stores through cc-client — reload
@@ -856,6 +872,25 @@ async function processInbound(key, event, knownInbound) {
       }
       fresh.updatedAt = Date.now();
       await saveThread(cs, fresh);
+      // Deep fix 2 (Nov 30, 2026): a failed bot run left only a
+      // 'bot-local: error' entry the UI never renders — the Nov 30
+      // silence could be exactly this shape (LLM/key failure on
+      // every inbound) with zero bell signal. An error outcome is
+      // NOT a decision, so the sweep retry still picks it up — but
+      // the bell must carry it now, deduped hourly per thread, or
+      // the failure stays invisible until someone reads the store.
+      if (result && !isBotDecisionEntry({ type: 'bot-local', decision: 'bot-local: ' + (result.outcome || '') })) {
+        try {
+          await alerts.flagNotification(event, {
+            type: 'bot-error',
+            key,
+            phone: fresh.phone || thread.phone || ('+' + key),
+            name: fresh.name || thread.name || '',
+            market: fresh.market || thread.market || '',
+            preview: 'Bot run failed (' + String(result.outcome || 'error') + ') — no reply sent for inbound "' + String(inbound.body || '').slice(0, 60) + '"',
+          });
+        } catch (e) { /* flag is best-effort; the trail above is the record */ }
+      }
       return { handled: true, action: 'bot-local', outcome: result.outcome, botCalled: true };
     }
     // Wanted but not configured: fall through — the log-only branch
@@ -935,6 +970,20 @@ async function processInbound(key, event, knownInbound) {
     });
     thread.updatedAt = Date.now();
     await saveThread(cs, thread);
+    // Deep fix 2 (Nov 30, 2026): same visibility as the local
+    // runner — a dead bot transport left only a store trail the UI
+    // never renders. Flag it (deduped hourly per thread) so the
+    // bell carries a transport failure the same day it starts.
+    try {
+      await alerts.flagNotification(event, {
+        type: 'bot-error',
+        key,
+        phone: thread.phone || ('+' + key),
+        name: thread.name || '',
+        market: thread.market || '',
+        preview: 'Bot transport failed (' + String((e && e.message) || e).slice(0, 80) + ') — no reply sent',
+      });
+    } catch (flagErr) { /* flag is best-effort; the trail above is the record */ }
     return { handled: true, action: 'bot-error', error: String((e && e.message) || e), botCalled: true };
   }
 

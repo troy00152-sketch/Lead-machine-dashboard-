@@ -30,14 +30,31 @@
 //     configured): the bot can NEVER reply until env is fixed.
 //     Deduped per day, not per hour.
 //   sweep-stale          — sweep heartbeat missing/stale >10 min.
+//   bot-error            — (deep fix 2) the bot ran and FAILED
+//     (LLM/transport error outcome): the run left only a botLog
+//     entry the UI never renders, so the bell must carry it.
+//     Deduped per hour per thread.
+//   bot-retry-exhausted  — (deep fix 2) the sweep gave up on a
+//     queued inbound after 3 attempts: no reply will ever come
+//     from the retry path. Deduped per hour per thread.
+//   sweep-error          — (deep fix 2) a sweep tick threw before
+//     completing: the safety net itself is down. Deduped hourly.
 //
 // The flag `key` is the phone digits (thread key) unless noted;
 // `preview` is the bell text (<=200 chars).
+//
+// HTTP handler (deep fix 2): this file lives in netlify/functions/
+// (it is required by the webhook, the hook, and the sweep), so
+// Netlify exposes it as a function endpoint — and a bare GET used
+// to crash with Runtime.HandlerNotFound. The handler answers a
+// signed-in GET with the version (a second version probe behind
+// the gate, next to the sweep endpoint); anything else is 405.
+// It never sends, spends, or touches bot state.
 'use strict';
 
 const crypto = require('crypto');
 
-const BOT_FIX_VERSION = '2026-11-30-deep';
+const BOT_FIX_VERSION = '2026-11-30-deep2';
 
 const NOTIF_STORE = 'cc-notifications';
 const FLAGS_KEY = 'flags';
@@ -204,4 +221,34 @@ module.exports = {
       deps.retryStoreFactory = null;
     },
   },
+};
+
+// HTTP handler (deep fix 2, Nov 30 2026): this module lives in
+// netlify/functions/ because the webhook, the hook, and the sweep
+// require it — so Netlify exposes it as an endpoint, and a bare
+// GET crashed with Runtime.HandlerNotFound. A signed-in GET now
+// answers the version (a second version probe behind the gate,
+// next to the sweep endpoint); anything else is 405. Read-only:
+// it never sends, spends, or touches bot state.
+module.exports.handler = async (event) => {
+  const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+  if (!event || event.httpMethod !== 'GET') {
+    return { statusCode: 405, headers, body: JSON.stringify({ error: 'GET only' }) };
+  }
+  let heartbeat = null;
+  try {
+    heartbeat = await readSweepHeartbeat(event);
+  } catch (e) {
+    heartbeat = null;
+  }
+  return {
+    statusCode: 200,
+    headers,
+    body: JSON.stringify({
+      ok: true,
+      module: 'cc-bot-alerts',
+      botFixVersion: BOT_FIX_VERSION,
+      heartbeat: heartbeat ? { at: heartbeat.at, version: heartbeat.version, ageMs: Date.now() - (heartbeat.at || 0) } : null,
+    }),
+  };
 };
