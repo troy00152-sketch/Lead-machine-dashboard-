@@ -62,6 +62,12 @@ const NOT_OWNER_PATTERNS = [
   // Nov 6: Shelby Martinez "No longer my property" drew a bot reply —
   // the seller does not own it any more. Seals like any not-owner signal.
   /\bno longer (my|our|the) (property|house|place|home|condo|lot)\b/,
+  // Nov 29: Sean Pumphrey "This isn't who you think it is and I don't
+  // have any property on Surrey Ln" drew NO seal — neither half matched:
+  // "isn't who you think it is" names no name, and "don't have any
+  // property" is not "don't own". Both are wrong-person declarations.
+  /\bthis isn'?t who you think it is\b/,
+  /\b(don'?t|do not) have any (property|house|place|home)\b/,
 ];
 
 // Sold language that still means "not an owner any more". Kept separate
@@ -232,6 +238,12 @@ function isClearWrongPerson(rawText) {
   if (/\bi (don'?t|do not) own\b/.test(text)) return true;
   if (/\bthis is not (my|the)\b[^.]*\b(place|house|property)\b/.test(text)) return true;
   if (/\bnot my (place|house|property)\b/.test(text)) return true;
+  // Nov 29: Sean Pumphrey — "This isn't who you think it is" names no
+  // name and "I don't have any property on Surrey Ln" is not "don't own",
+  // but both are clear wrong-person declarations. They seal, even in a
+  // live negotiation — never the bare-"wrong number" frustration path.
+  if (/\bthis isn'?t who you think it is\b/.test(text)) return true;
+  if (/\b(don'?t|do not) have any (property|house|place|home)\b/.test(text)) return true;
   if (/\bi rent\b[^.]*\bnot (the )?owner\b/.test(text)) return true;
   if (/\bno longer (my|our|the) (property|house|place|home|condo|lot)\b/.test(text)) return true;
   return NOT_OWNER_SOLD_PATTERNS.some((re) => re.test(text));
