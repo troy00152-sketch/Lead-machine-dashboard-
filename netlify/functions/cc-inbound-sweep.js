@@ -887,20 +887,20 @@ async function sweep(event, opts) {
   } catch (e) {
     summary.watchdogError = String((e && e.message) || e);
   }
-  // Workflow engine tick (Nov 27, 2026, NC test run): same pattern as
-  // the watchdog above — the sweep already runs 1/min, so this wires
-  // the workflow tick with no new schedule, no new secret, no new
-  // cron. The tick had no caller in production (no Netlify schedule,
-  // no cron job), so enrolled contacts queued forever and nothing ever
-  // sent. The tick's HTTP endpoint stays secret-gated for external
-  // callers; this in-process call needs no header. A tick failure is
-  // reported on the summary and must never fail the sweep response.
-  try {
-    const engine = require('./cc-workflow-engine');
-    summary.workflowTick = await engine.tick(now, event);
-  } catch (e) {
-    summary.workflowTickError = String((e && e.message) || e);
-  }
+  // Workflow engine tick — REMOVED Dec 1, 2026 (Carolina stall round 3).
+  // The sweep's in-process engine.tick call was a Nov 27 stopgap for a
+  // tick with no caller. The scheduled cc-workflow-tick is now proven
+  // live ({"ok":true} every minute since Dec 1 11:52), so TWO drivers
+  // raced the same ordered candidate list every minute: each stamped a
+  // send claim the other then overwrote before verify (claim-lost),
+  // while the winner's send could hang or the invocation be killed
+  // inside the 10s Netlify budget, leaving a live 5-min claim with no
+  // error trail — the market stalled with "claim-held on the same key
+  // every minute" and counts frozen at 251. The scheduled tick is now
+  // the SOLE driver; this sweep must never call engine.tick again.
+  // The marker below keeps the summary shape (and any log reader)
+  // honest about that instead of silently dropping the field.
+  summary.workflowTick = { disabled: 'single-driver: scheduled cc-workflow-tick owns sends' };
   // Delivery reconciliation (FIX E, Nov 27 2026 — "0 SENT TODAY"):
   // stored outbounds never advance past 'queued' when the
   // message.sent / message.finalized webhook never lands (likely
