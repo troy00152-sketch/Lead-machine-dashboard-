@@ -80,6 +80,33 @@ async function loadThread(s, key) {
   return { phone: '+' + key, key, name: '', market: '', unread: 0, updatedAt: 0, messages: [] };
 }
 
+// Word-safe preview (Dec 1, 2026 — Conversations parity): same rule
+// as cc-conversations-api.js / telnyx-webhook.js — duplicated, not
+// imported, like the ET helpers.
+function previewText(text, max) {
+  const s = String(text == null ? '' : text).trim().replace(/\s+/g, ' ');
+  if (!s || s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const lastSpace = cut.lastIndexOf(' ');
+  const head = lastSpace > max / 2 ? cut.slice(0, lastSpace) : cut;
+  return head + '…';
+}
+// Last MANUAL outbound timestamp (Dec 1, 2026 — Conversations
+// parity, "Manual Messages" sort): the newest message with
+// dir 'out' AND kind 'manual' — the kind the Conversations
+// composer stamps on a human send (cc-conversations-api.js).
+// Imported HL messages carry no such kind, so an import never
+// invents a manual timestamp — it preserves whatever the stored
+// thread already carries. Same helper shape as
+// cc-conversations-api.js — duplicated, not imported, like
+// previewText. 0 when none.
+function lastManualAtOf(messages) {
+  let at = 0;
+  for (const m of messages || []) {
+    if (m && m.dir === 'out' && m.kind === 'manual' && typeof m.at === 'number' && m.at > at) at = m.at;
+  }
+  return at;
+}
 async function saveThread(s, thread) {
   await writeJson(s, thread.key, thread);
   const idx = await loadIndex(s);
@@ -88,9 +115,14 @@ async function saveThread(s, thread) {
     phone: thread.phone,
     name: thread.name || '',
     market: thread.market || '',
-    preview: last ? String(last.body || '').slice(0, 120) : '',
+    preview: last ? previewText(last.body, 120) : '',
     lastAt: last ? last.at : thread.updatedAt || 0,
     lastDir: last ? last.dir : null,
+    // Dec 1, 2026 — Conversations parity ("Manual Messages" sort):
+    // ms epoch of the last MANUAL outbound (kind 'manual'), else 0.
+    // (No lastStatus line in this writer — the line sits after
+    // lastDir, same shape as the other writers.)
+    lastManualAt: lastManualAtOf(thread.messages),
     unread: thread.unread || 0,
   };
   idx.updatedAt = Date.now();
@@ -200,4 +232,5 @@ exports._test = {
     storeFactory = fn;
   },
   importThread,
+  lastManualAtOf,
 };

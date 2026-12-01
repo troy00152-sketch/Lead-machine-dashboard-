@@ -56,8 +56,14 @@
 //                                         {<marketId>: sendsToday}}
 //   'cc-conversations' — the Phase 2 store; sends append to it exactly
 //                      like cc-conversations-api's send action does
-//                      (message stored 'queued' with the real Telnyx
-//                      id/from; the webhook advances the status).
+//                      (message stored 'sent' with the real Telnyx
+//                      id/from — Telnyx accepted it, so it IS sent;
+//                      the webhook advances sent -> delivered/failed).
+//                      Dec 1, 2026 (status truth): 'queued' here made
+//                      the thread show "Queued" for a text that had
+//                      already gone out. 'queued' now means only
+//                      "not yet sent" (the pre-send store, or a send
+//                      that failed closed before Telnyx accepted it).
 'use strict';
 
 const crypto = require('crypto');
@@ -849,6 +855,50 @@ async function createLeadOpportunity(rec, workflow) {
   return { created: true, opportunityId: String(id) };
 }
 
+// Word-safe preview (Dec 1, 2026 — Conversations parity): the
+// thread-list preview is user-facing text, so a hard slice(0, 120)
+// that cuts a word in half ("Anal") is a visible defect. Same rule as
+// cc-conversations-api.js / telnyx-webhook.js — duplicated, not
+// imported, like the ET helpers.
+function previewText(text, max) {
+  const s = String(text == null ? '' : text).trim().replace(/\s+/g, ' ');
+  if (!s || s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const lastSpace = cut.lastIndexOf(' ');
+  const head = lastSpace > max / 2 ? cut.slice(0, lastSpace) : cut;
+  return head + '…';
+}
+
+// Word-safe preview (Dec 1, 2026 — Conversations parity): the
+// thread-list preview is user-facing text, so a hard slice(0, 120)
+// that cuts a word in half ("Anal") is a visible defect. Same rule as
+// cc-conversations-api.js / telnyx-webhook.js — duplicated, not
+// imported, like the ET helpers.
+function convPreviewText(text, max) {
+  const s = String(text == null ? '' : text).trim().replace(/\s+/g, ' ');
+  if (!s || s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const lastSpace = cut.lastIndexOf(' ');
+  const head = lastSpace > max / 2 ? cut.slice(0, lastSpace) : cut;
+  return head + '…';
+}
+
+// Last MANUAL outbound timestamp (Dec 1, 2026 — Conversations
+// parity, "Manual Messages" sort): the newest message with
+// dir 'out' AND kind 'manual' — the kind the Conversations
+// composer stamps on a human send (cc-conversations-api.js).
+// Engine first texts carry no kind and never count, so an
+// automated drip never poses as a manual message. Same helper
+// shape as cc-conversations-api.js — duplicated, not imported,
+// like previewText. 0 when none.
+function lastManualAtOf(messages) {
+  let at = 0;
+  for (const m of messages || []) {
+    if (m && m.dir === 'out' && m.kind === 'manual' && typeof m.at === 'number' && m.at > at) at = m.at;
+  }
+  return at;
+}
+
 // ---- conversation store append (mirrors cc-conversations-api send) ----
 async function appendOutbound(cs, key, phoneE164, market, msg) {
   const thread = (await readJson(cs, key)) || {
@@ -860,6 +910,15 @@ async function appendOutbound(cs, key, phoneE164, market, msg) {
   // The Conversations screen shows "Texting from" this number.
   if (msg && msg.from) thread.ourNumber = msg.from;
   thread.messages.push(msg);
+  // Dec 1, 2026 (status truth): a delivery receipt can land before
+  // this append (Telnyx is fast, the Blobs write is not) — the
+  // webhook stashes it as a pending receipt instead of dropping it.
+  // Apply it now so the stored message never shows a stale status;
+  // the reconcile sweep is the backstop if this read fails.
+  try {
+    const pending = await lib.takePendingReceipt(cs, msg.id);
+    if (pending) lib.applyReceiptStatus(msg, pending);
+  } catch (e) { /* fail-soft: reconcile applies it next tick */ }
   if (thread.messages.length > MAX_MESSAGES_PER_THREAD) {
     thread.messages = thread.messages.slice(-MAX_MESSAGES_PER_THREAD);
   }
@@ -888,9 +947,13 @@ async function appendOutbound(cs, key, phoneE164, market, msg) {
     phone: thread.phone,
     name: thread.name || '',
     market: thread.market || '',
-    preview: last ? String(last.body || '').slice(0, 120) : '',
+    preview: last ? previewText(last.body, 120) : '',
     lastAt: last ? last.at : thread.updatedAt || 0,
     lastDir: last ? last.dir : null,
+    lastStatus: last ? (last.status || '') : '',
+    // Dec 1, 2026 — Conversations parity ("Manual Messages" sort):
+    // ms epoch of the last MANUAL outbound (kind 'manual'), else 0.
+    lastManualAt: lastManualAtOf(thread.messages),
     unread: thread.unread || 0,
   };
   idx.updatedAt = Date.now();
@@ -1320,7 +1383,11 @@ async function tick(now, event) {
         id: sent.id || 'pending-' + ts + '-' + Math.random().toString(36).slice(2, 8),
         dir: 'out',
         body,
-        status: 'queued', // webhook advances to sent/delivered/failed
+        status: 'sent', // Dec 1, 2026 (status truth): Telnyx accepted
+        // the send (sendSms returned an id), so the message IS sent.
+        // 'queued' here made the thread show "Queued" for a text
+        // that already went out. The webhook advances sent ->
+        // delivered/failed; 'queued' now means only "not yet sent".
         at: ts,
         from: sent.from || '',
         to: rec.phone,
@@ -1583,6 +1650,7 @@ module.exports._test = {
   bumpCounter,
   loadEnrollment,
   saveEnrollment,
+  lastManualAtOf,
   setStores(stores) {
     deps.enrollStoreFactory = stores && stores.enrollments ? () => stores.enrollments : null;
     deps.convStoreFactory = stores && stores.conversations ? () => stores.conversations : null;

@@ -63,3 +63,17 @@
 # engine converts to ET itself.
 [functions."cc-workflow-tick"]
   schedule = "* * * * *"
+
+# Always-on monitoring watchers (Dec 1, 2026 — Troy's standing
+# order: the system must ALWAYS be monitored, every part, every
+# time). Every minute this fires one scan of all five dedicated
+# watchers in netlify/functions/cc-watch-lib.js (send-gap 2-min
+# early warning, stale-status, failure-rate, bot-silence,
+# conv-sync). Watch + alert ONLY: it never sends messages, enrolls
+# contacts, or changes drip settings/tags/workflows. Flags land in
+# the 'cc-notifications' store (bell) and push LOUD via cc-push on
+# new flags. Auth mirrors cc-workflow-tick (CC_TICK_SECRET +
+# x-nf-event: schedule shape). Schedules are UTC; the watchers
+# convert to ET themselves.
+[functions."cc-watch"]
+  schedule = "* * * * *"

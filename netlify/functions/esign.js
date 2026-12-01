@@ -92,6 +92,7 @@
 
 const crypto = require('crypto');
 const https = require('https');
+const contractFields = require('./contract-fields');
 
 let blobs = null;
 try { blobs = require('@netlify/blobs'); } catch (e) { blobs = null; }
@@ -361,6 +362,14 @@ function contractFieldCheck(contact, opts) {
     }
   }
   const legal = buildLegalDescription(apn, legalRaw);
+  // Assignment branch (Mission C P9, Dec 1): an Assignment Agreement
+  // also needs the assignee named and priced. Same contact record
+  // carries the assignee fields (deal-contact assumption, flagged for
+  // the post-deploy check — see the patch §4 open question).
+  if (/^Assignment Agreement/i.test(String(o.templateName || ''))) {
+    if (!customField(contact, FIELD_IDS.assigneeName)) missing.push('assignee_name');
+    if (!customField(contact, FIELD_IDS.assigneeTotalPrice)) missing.push('assignee_total_price');
+  }
   return {
     ok: missing.length === 0,
     missing,
@@ -381,9 +390,22 @@ function contractFieldCheck(contact, opts) {
 // second seller cannot be added through the template-send API (one
 // contactId); co-sellers must already be recipients in the HL template,
 // and prepare lists the draft's recipients so Troy can confirm them.
-function buildSigners(contact) {
+function buildSigners(contact, templateName) {
   const s = contactSummary(contact);
   const signers = [];
+  // Assignment branch (Mission C P9, Dec 1): signers are the assignor
+  // (the HL contact the sheet opened for) + the assignee (from the
+  // assignee fields on that same contact) + the Troy copy. The assignee
+  // seat lives in the HL template — listed here so Troy can see it,
+  // never added by the dashboard (same rule as Paula's buyer seat on
+  // purchase agreements: one contactId per template send).
+  if (/^Assignment Agreement/i.test(String(templateName || ''))) {
+    if (s) signers.push({ role: 'assignor', kind: 'contact', id: s.id, name: s.name, email: s.email, phone: s.phone });
+    const assigneeName = customField(contact, FIELD_IDS.assigneeName) || '';
+    signers.push({ role: 'assignee', kind: 'hl-template', id: '', name: assigneeName || 'Assignee (name on the buyer record)', email: '', phone: '', note: 'Assignee signer — seat lives in the HL template, not added by the dashboard.' });
+    signers.push({ role: 'copy', kind: 'troy', id: '', name: OPERATOR.name, email: OPERATOR.email, phone: OPERATOR.phone, note: 'Receives the send at the same time as the seller (dual-signer rule).' });
+    return signers;
+  }
   if (s) signers.push({ role: 'seller', kind: 'contact', id: s.id, name: s.name, email: s.email, phone: s.phone });
   signers.push({ role: 'buyer', kind: 'hl-user', id: '', name: BUYER_SIGNER_NAME, email: '', phone: '', note: 'Buyer signer — seat lives in the HL template, not added by the dashboard.' });
   signers.push({ role: 'copy', kind: 'troy', id: '', name: OPERATOR.name, email: OPERATOR.email, phone: OPERATOR.phone, note: 'Receives the send at the same time as the seller (dual-signer rule).' });
@@ -1095,6 +1117,10 @@ async function enrichDocuments(token, docs, impl) {
         // as the raw field string; docPrice() normalizes it.
         const price = customField(contact, FIELD_IDS.contractPrice);
         if (price) projected.contractPrice = price;
+        const apn = customField(contact, FIELD_IDS.apn);
+        if (apn) projected.sellerApn = apn;
+        const legalRaw = customField(contact, FIELD_IDS.legal);
+        if (legalRaw) projected.sellerLegal = legalRaw;
         if (contact.state) projected.sellerState = String(contact.state);
       }
     }
@@ -1174,6 +1200,7 @@ exports.handler = async (event) => {
   if (action === 'prepare' || body.action === 'prepare') {
     const contactId = body.contactId || body.ghlContactId || '';
     const templateId = body.templateId || '';
+    const templateName = (KNOWN_TEMPLATES.find((t) => t.id === templateId) || {}).name || '';
     const contractDate = body.contractDate || new Date().toISOString().slice(0, 10);
     if (!contactId) return bad('A HighLevel contact id is required.');
     if (!templateId) return bad('A contract template id is required.');
@@ -1183,7 +1210,26 @@ exports.handler = async (event) => {
     let contact;
     try { contact = await hlGetContact(token, contactId); } catch (e) { return unavailable('HighLevel contact lookup failed: ' + (e.message || 'unknown error')); }
     if (!contact) return json(404, { error: 'HighLevel contact not found.' });
-    const check = contractFieldCheck(contact, { contractDate });
+    // Manual overrides (Mission C, Dec 1): Troy types the contract
+    // fields by hand in the sheet — they are written to the HL contact
+    // FIRST (fail closed: an HL write failure prepares nothing), then
+    // merged into the in-memory contact so the check below reads the
+    // typed values, not stale stored ones.
+    if (body.contractFields && typeof body.contractFields === 'object') {
+      const norm = contractFields.normalizeContractFields(body.contractFields);
+      if (norm.errors.length) return bad('Contract fields are not valid: ' + norm.errors.join('; '));
+      const writes = [];
+      for (const def of contractFields.CONTRACT_FIELD_DEFS) {
+        const v = norm.fields[def.key];
+        if (v !== '' && customField(contact, def.fieldId) !== v) writes.push({ id: def.fieldId, fieldValue: v });
+      }
+      if (writes.length) {
+        try { await hlUpdateContactFields(token, contactId, writes); } catch (e) { return unavailable('Could not write contract fields to the HighLevel contact: ' + (e.message || 'unknown error')); }
+        contact = await hlGetContact(token, contactId);
+        if (!contact) return json(404, { error: 'HighLevel contact not found after field write.' });
+      }
+    }
+    const check = contractFieldCheck(contact, { contractDate, templateName });
     if (!check.ok) return bad('Contract is not ready to prepare.', { missing: check.missing });
     // Write any computed closing date / legal description back to the
     // contact so the HL template merge tokens render them.
@@ -1221,7 +1267,6 @@ exports.handler = async (event) => {
     }
     // Create the draft (sendDocument:false). UNVERIFIED at build time:
     // if HL ignores the flag and sends, the deploy check must catch it.
-    const templateName = (KNOWN_TEMPLATES.find((t) => t.id === templateId) || {}).name || '';
     const prepareStartedAt = Date.now();
     let created;
     try {
@@ -1259,6 +1304,13 @@ exports.handler = async (event) => {
       }
     }
     const fields = draft ? fieldsReadyCheck(draft) : advisoryFieldsCheck(['Could not read the draft back from HighLevel — its fields could not be checked at all.'], [], 'Draft created, but HighLevel did not return it in the document list, so no field view exists at all. The send stays locked until Troy confirms in the sheet that he checked the Signature fields on this draft in HighLevel.');
+    // Legal read-back (Nov 17 hard lock, as code): the created draft
+    // is read back and the legal text must be PROVEN rendered in it.
+    // HL exposes Text/Date fillableFields only; when no values are
+    // exposed the mode is no-values/no-fields (advisory, never proof).
+    const legalCheck = draft
+      ? contractFields.verifyLegalRendered(draft, customField(contact, FIELD_IDS.legal), check.contract.apn)
+      : { verified: false, mode: 'no-fields', detail: 'No draft was read back, so the legal description could not be checked against it.', checkedFields: 0 };
     const envelope = {
       id: newEnvelopeId(),
       leadId: body.leadId || '',
@@ -1270,7 +1322,12 @@ exports.handler = async (event) => {
       draftResolution: { via: resolvedVia || (draft ? 'list-match' : 'unresolved'), at: new Date().toISOString() },
       state: (fields.ready || fields.advisory) ? 'draft' : 'fields-blocked',
       contract: check.contract,
-      signers: buildSigners(contact),
+      pricing: (body.pricing && typeof body.pricing === 'object')
+        ? contractFields.normalizePricingFields(body.pricing).fields
+        : { arv: '', mao: '', lao: '' },
+      legalVerified: legalCheck.mode,
+      legalVerification: legalCheck,
+      signers: buildSigners(contact, templateName),
       draftRecipients: draft ? (draft.recipients || []) : [],
       fieldsCheck: fields,
       fieldsConfirmedByTroy: false,
@@ -1290,6 +1347,79 @@ exports.handler = async (event) => {
     }
     await writeEnvelope(store, envelope);
     return ok({ envelope, fieldsCheck: fields, hlDocumentsUrl: hlDocumentsUrl(), disclosureReminder: needsDisclosureReminder(contactSummary(contact).state), disclosure });
+  }
+
+  // ---- save-contract-fields: hand-typed contract fields -> HL contact.
+  // No document is created, nothing is sent. Used by the sheet, the
+  // contact drawer and the conversation side panel. Validates first;
+  // an HL write failure returns 503 and nothing is stored as saved.
+  if (action === 'save-contract-fields' || body.action === 'save-contract-fields') {
+    const contactId = body.contactId || '';
+    if (!contactId) return bad('A HighLevel contact id is required.');
+    const norm = contractFields.normalizeContractFields(body.contractFields || {});
+    if (norm.errors.length) return bad('Contract fields are not valid: ' + norm.errors.join('; '));
+    const priceNorm = contractFields.normalizePricingFields(body.pricing || {});
+    if (priceNorm.errors.length) return bad('Pricing fields are not valid: ' + priceNorm.errors.join('; '));
+    let contact;
+    try { contact = await hlGetContact(token, contactId); } catch (e) { return unavailable('HighLevel contact lookup failed: ' + (e.message || 'unknown error')); }
+    if (!contact) return json(404, { error: 'HighLevel contact not found.' });
+    const writes = [];
+    for (const def of contractFields.CONTRACT_FIELD_DEFS) {
+      const v = norm.fields[def.key];
+      if (v !== '' && customField(contact, def.fieldId) !== v) writes.push({ id: def.fieldId, fieldValue: v });
+    }
+    for (const def of contractFields.PRICING_FIELD_DEFS) {
+      const v = priceNorm.fields[def.key];
+      if (v !== '' && customField(contact, def.fieldId) !== v) writes.push({ id: def.fieldId, fieldValue: v });
+    }
+    // Buyer side (Mission C P9, Dec 1): the buyer profile saves the
+    // assignee fields through this same action. Same contact record
+    // (deal-contact assumption); only written when assigneeFields is
+    // present, so seller-side saves are untouched.
+    if (body.assigneeFields && typeof body.assigneeFields === 'object') {
+      const assigneeNorm = contractFields.normalizeAssigneeFields(body.assigneeFields);
+      if (assigneeNorm.errors.length) return bad('Assignee fields are not valid: ' + assigneeNorm.errors.join('; '));
+      for (const def of contractFields.ASSIGNEE_FIELD_DEFS) {
+        const v = assigneeNorm.fields[def.key];
+        if (v !== '' && customField(contact, def.fieldId) !== v) writes.push({ id: def.fieldId, fieldValue: v });
+      }
+    }
+    if (writes.length) {
+      try { await hlUpdateContactFields(token, contactId, writes); } catch (e) { return unavailable('Could not write contract fields to the HighLevel contact: ' + (e.message || 'unknown error')); }
+    }
+    const fresh = await hlGetContact(token, contactId);
+    const recheck = contractFieldCheck(fresh || contact, { contractDate: body.contractDate || '' });
+    return ok({ ok: true, contactId, written: writes.length, missing: recheck.missing, contract: recheck.contract, storedDisplayDates: norm.storedDisplayDates });
+  }
+
+  // ---- save-custom-fields: arbitrary HL custom fields -> HL contact.
+  // Used by the conversation side panel for the Additional Info fields
+  // that live outside the contract/pricing/assignee def lists (Your
+  // website, Inspection Period, Mortgage Balance, ...). No document is
+  // created, nothing is sent. Field ids come from the panel's HL
+  // lookup / custom-field defs — never guessed.
+  if (action === 'save-custom-fields' || body.action === 'save-custom-fields') {
+    const contactId = body.contactId || '';
+    if (!contactId) return bad('A HighLevel contact id is required.');
+    const fields = Array.isArray(body.fields) ? body.fields : [];
+    const writes = [];
+    for (const f of fields) {
+      const id = String((f && f.id) || '').trim();
+      const value = String((f && f.value) == null ? '' : f.value).trim();
+      if (!id || value === '') continue;
+      if (id.length > 64 || value.length > 2000) continue;
+      writes.push({ id, fieldValue: value });
+    }
+    if (!writes.length) return ok({ ok: true, contactId, written: 0 });
+    let contact;
+    try { contact = await hlGetContact(token, contactId); } catch (e) { return unavailable('HighLevel contact lookup failed: ' + (e.message || 'unknown error')); }
+    if (!contact) return json(404, { error: 'HighLevel contact not found.' });
+    // Skip values HL already holds (same rule as save-contract-fields).
+    const fresh = writes.filter(function (w) { return customField(contact, w.id) !== w.fieldValue; });
+    if (fresh.length) {
+      try { await hlUpdateContactFields(token, contactId, fresh); } catch (e) { return unavailable('Could not write custom fields to the HighLevel contact: ' + (e.message || 'unknown error')); }
+    }
+    return ok({ ok: true, contactId, written: fresh.length });
   }
 
   // ---- send: draft must exist, fields must be ready, Troy must confirm. ----
@@ -1313,6 +1443,17 @@ exports.handler = async (event) => {
       return bad(gate.error, { missing: gate.missing || (envelope.fieldsCheck && envelope.fieldsCheck.missing) || [] });
     }
     envelope.fieldsGateMode = gate.mode;
+    // Legal gate (Nov 17 hard lock): no contract goes out without the
+    // legal description proven rendered. A mismatch or missing legal
+    // never sends; an API that exposed no values needs Troy's explicit
+    // confirmation that he saw the legal text on the draft in HL.
+    const legalGate = contractFields.legalGateDecision(envelope, body);
+    if (!legalGate.allowed) {
+      appendEvent(envelope, 'send-blocked-legal', legalGate.error, 'dashboard');
+      await writeEnvelope(store, envelope);
+      return json(409, { error: legalGate.error, code: 'legal_not_verified', missing: legalGate.missing || [] });
+    }
+    envelope.legalGateMode = legalGate.mode;
     // Ohio SB 155 ENFORCEMENT (Nov 11 cleanup): a purchase contract
     // for an Ohio seller cannot send until the seller's wholesaler
     // disclosure shows signed/completed in HighLevel. Seller state was
@@ -1439,6 +1580,18 @@ exports.handler = async (event) => {
     try { contact = await hlGetContact(token, String(seller.id)); } catch (e) { return unavailable('HighLevel contact lookup failed: ' + (e.message || 'unknown error')); }
     if (!contact) return json(404, { error: 'HighLevel contact not found for the seller on this document.' });
     const fieldsCheck = fieldsReadyCheck(doc);
+    // Legal gate, same as the sheet send: a draft resend must prove
+    // the legal description rendered (or carry Troy's confirmation
+    // when the API exposed no values). Already-sent/viewed docs were
+    // proven at their first send; drafts were not.
+    if (String(doc.status || '').toLowerCase() === 'draft') {
+      const legalRaw = customField(contact, FIELD_IDS.legal);
+      const legalCheck = contractFields.verifyLegalRendered(doc, legalRaw, customField(contact, FIELD_IDS.apn));
+      const legalGate = contractFields.legalGateDecision({ contract: { legal: contractFields.buildLegalDescription(customField(contact, FIELD_IDS.apn), legalRaw) }, legalVerified: legalCheck.mode }, body);
+      if (!legalGate.allowed) {
+        return json(409, { error: legalGate.error, code: 'legal_not_verified', missing: legalGate.missing || [] });
+      }
+    }
     const disclosure = await readDisclosureStatus(token, (contactSummary(contact) || {}).state || '', doc.name || '', String(seller.id));
     const gate = resendGateDecision({ doc, fieldsCheck, disclosure, confirmations: body });
     if (!gate.allowed) {
@@ -1460,7 +1613,7 @@ exports.handler = async (event) => {
         draftResolution: { via: 'contracts-page-resend', at: new Date().toISOString() },
         state: HL_STATUS_TO_STATE[String(doc.status || '').toLowerCase()] || 'draft',
         contract: { price: (price || '').replace(/[$,\s]/g, ''), emd: '', apn: '', legal: '', county: '', closingDate: '', contractDate: '' },
-        signers: buildSigners(contact),
+        signers: buildSigners(contact, doc.name || ''),
         draftRecipients: doc.recipients || [],
         fieldsCheck,
         fieldsConfirmedByTroy: false,

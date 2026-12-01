@@ -480,6 +480,8 @@ function detailHtml(d) {
     '<table class="kv">' +
     '<tr><th>Seller</th><td>' + esc(seller.name || '—') + (others.length ? '<div class="sub">Also on doc: ' + esc(others.join(', ')) + '</div>' : '') + '</td></tr>' +
     '<tr><th>Property</th><td>' + (d.sellerAddress ? esc(d.sellerAddress) : '—') + '</td></tr>' +
+    '<tr><th>APN</th><td>' + (d.sellerApn ? esc(d.sellerApn) : '—') + '</td></tr>' +
+    '<tr><th>Legal description</th><td>' + (d.sellerLegal ? esc(d.sellerLegal) : '—') + '</td></tr>' +
     '<tr><th>Price</th><td>' + (price.amount != null ? esc(fmtMoney(price.amount)) + ' <span class="sub">(from the ' + (price.source === 'contact' ? 'seller contact’s contract price' : 'document') + ')</span>' : '—') + '</td></tr>' +
     '<tr><th>Sent</th><td>' + esc(fmtDate(d.createdAt)) + '</td></tr>' +
     '<tr><th>Viewed</th><td>' + (vi.date ? esc(fmtDate(vi.date)) : '—') + ' <span class="sub">(' + esc(vi.note) + ')</span></td></tr>' +
@@ -555,7 +557,8 @@ function sendConfirmHtml(d) {
       'HighLevel’s API cannot show signature fields, so before you confirm: open this contract in HighLevel and check the Signature field for every signer is placed.' +
       (String(d.sellerState || '').toUpperCase() === 'OH' ? ' <b>Ohio:</b> this send stays blocked until the seller’s wholesaler disclosure shows signed in HighLevel (SB 155).' : '') + '</p>' +
       '<label><input type="checkbox" id="sendFieldsConfirmed"> I checked in HighLevel — the Signature field for every signer is placed on this contract.</label>' +
-      '<label><input type="checkbox" id="sendAdvisoryAccepted"> I understand HighLevel’s API cannot show signature fields, so this confirmation is the check.</label>';
+      '<label><input type="checkbox" id="sendAdvisoryAccepted"> I understand HighLevel’s API cannot show signature fields, so this confirmation is the check.</label>' +
+      '<label><input type="checkbox" id="sendLegalConfirmed"> I checked in HighLevel — the legal description is rendered on this draft.</label>';
   } else {
     html += '<b>Re-send the signing link?</b><p>This re-emails the signing link to ' + esc(seller.name || 'the seller') + ' and CCs Troy. Nothing else changes.</p>';
   }
@@ -582,10 +585,12 @@ function wireSend(d) {
     if (isDraft) {
       var c1 = document.getElementById('sendFieldsConfirmed');
       var c2 = document.getElementById('sendAdvisoryAccepted');
+      var c3 = document.getElementById('sendLegalConfirmed');
       var confirmBtn = document.getElementById('sendConfirmBtn');
-      var sync = function () { confirmBtn.disabled = !(c1.checked && c2.checked); };
+      var sync = function () { confirmBtn.disabled = !(c1.checked && c2.checked && c3.checked); };
       c1.addEventListener('change', sync);
       c2.addEventListener('change', sync);
+      c3.addEventListener('change', sync);
     }
     document.getElementById('sendCancelBtn').addEventListener('click', function () {
       box.style.display = 'none';
@@ -607,6 +612,7 @@ async function doResend(d) {
   if (isDraft) {
     body.fieldsConfirmed = !!(document.getElementById('sendFieldsConfirmed') || {}).checked;
     body.fieldsAdvisoryAccepted = !!(document.getElementById('sendAdvisoryAccepted') || {}).checked;
+    body.legalConfirmed = !!(document.getElementById('sendLegalConfirmed') || {}).checked;
   }
   try {
     var res = await fetch('/.netlify/functions/esign?action=resend', {

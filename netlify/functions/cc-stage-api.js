@@ -136,6 +136,12 @@ function buildStageRecord(c, workflow) {
     lastAttemptAt: null,
     source: cleanStr(c.source, 120) || 'cc-stage-api',
     parcelNumber: cleanStr(c.parcelNumber || c.parcel_number, 60),
+    // Mission C, Dec 1: staged records carried the APN
+    // (parcelNumber) but no legal description, while enroll records
+    // carried legal but no APN — so neither shape could render both.
+    // Both shapes now carry both, under the same keys.
+    apn: cleanStr(c.apn || c.parcelNumber || c.parcel_number, 64),
+    legalDescription: cleanStr(c.legalDescription || c.legal_description, 2000),
     phoneType: cleanStr(c.phoneType, 40),
     smsCapable: c.smsCapable !== false,
     alternatePhones: Array.isArray(c.alternatePhones) ? c.alternatePhones : [],

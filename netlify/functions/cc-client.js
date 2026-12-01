@@ -293,6 +293,31 @@ async function writeJson(s, key, obj) {
   await s.set(key, JSON.stringify(obj), { contentType: 'application/json' });
 }
 
+// Word-safe preview (Dec 1, 2026 — Conversations parity): same rule
+// as cc-conversations-api.js / telnyx-webhook.js — duplicated, not
+// imported, like the ET helpers.
+function previewText(text, max) {
+  const s = String(text == null ? '' : text).trim().replace(/\s+/g, ' ');
+  if (!s || s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const lastSpace = cut.lastIndexOf(' ');
+  const head = lastSpace > max / 2 ? cut.slice(0, lastSpace) : cut;
+  return head + '…';
+}
+// Last MANUAL outbound timestamp (Dec 1, 2026 — Conversations
+// parity, "Manual Messages" sort): the newest message with
+// dir 'out' AND kind 'manual' — the kind the Conversations
+// composer stamps on a human send (cc-conversations-api.js).
+// This client's sends carry via 'bot' and no kind, so they
+// never count. Same helper shape as cc-conversations-api.js —
+// duplicated, not imported, like previewText. 0 when none.
+function lastManualAtOf(messages) {
+  let at = 0;
+  for (const m of messages || []) {
+    if (m && m.dir === 'out' && m.kind === 'manual' && typeof m.at === 'number' && m.at > at) at = m.at;
+  }
+  return at;
+}
 class CcClient {
   constructor(opts) {
     const o = opts || {};
@@ -370,9 +395,14 @@ class CcClient {
       phone: thread.phone,
       name: thread.name || '',
       market: thread.market || '',
-      preview: last ? String(last.body || '').slice(0, 120) : '',
+      preview: last ? previewText(last.body, 120) : '',
       lastAt: last ? last.at : thread.updatedAt || 0,
       lastDir: last ? last.dir : null,
+      // Dec 1, 2026 — Conversations parity ("Manual Messages" sort):
+      // ms epoch of the last MANUAL outbound (kind 'manual'), else 0.
+      // (No lastStatus line in this writer — the line sits after
+      // lastDir, same shape as the other writers.)
+      lastManualAt: lastManualAtOf(thread.messages),
       unread: thread.unread || 0,
     };
     idx.updatedAt = Date.now();
@@ -855,5 +885,6 @@ module.exports = {
 // Test hooks (not part of the deployed surface).
 module.exports._test = {
   PIPELINES,
+  lastManualAtOf,
   reset() { /* per-instance injection — nothing global to reset */ },
 };

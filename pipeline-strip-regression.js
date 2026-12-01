@@ -47,11 +47,11 @@ function extractFn(src, name) {
   throw new Error('unbalanced braces in ' + name);
 }
 
-const varLines = html.split('\n').filter((l) => l.startsWith('var PIPELINE_STRIP_')).join('\n');
+const varLines = html.split('\n').filter((l) => l.startsWith('var PIPELINE_STRIP_') || l.startsWith('var pipelineStripGen') || l.startsWith('var pipelineStripLast') || l.startsWith('var pipelineStripStats')).join('\n');
 const STRIP_CODE = varLines + '\n' + [
   'esc', 'pipelineStripUrl', 'pipelineStripTime', 'pipelineStripConnectNote',
   'pipelineStripLoadCache', 'pipelineStripSaveCache', 'pipelineStripUnavailable',
-  'pipelineStripFetchOnce', 'pipelineStripRenderData', 'renderPipelineStrip',
+  'pipelineStripFetchOnce', 'pipelineStripFetchStats', 'pipelineStripStatsCell', 'pipelineStripRenderData', 'renderPipelineStrip',
 ].map((n) => extractFn(html, n)).join('\n');
 
 const CACHE_KEY = 'cc_pipeline_strip_last_good';
@@ -256,6 +256,76 @@ function makeSandbox(fetchImpl, storage) {
     const { sandbox } = makeSandbox(f, storage);
     await sandbox.renderPipelineStrip(); // same call the Refresh button makes
     check('11 manual refresh updates the last-good cache', JSON.parse(storage.getItem(CACHE_KEY)).payload.repliesToday === 21);
+  }
+
+  // ---------- 12. Notification bell + push health (index.html) ----------
+  {
+    const conv = html.indexOf('href="/conversations.html"');
+    const contacts = html.indexOf('href="/contacts.html"');
+    const pipe = html.indexOf('href="/pipeline.html"');
+    const cal = html.indexOf('href="/calendar.html"');
+    check('12 Pipeline nav-item sits after Contacts, before Calendar', conv > -1 && contacts > conv && pipe > contacts && cal > pipe, 'conv=' + conv + ' contacts=' + contacts + ' pipe=' + pipe + ' cal=' + cal);
+    const anchor = html.slice(html.lastIndexOf('<a', pipe), html.indexOf('</a>', pipe));
+    check('12 Pipeline entry is a sidebar nav-item like Contacts', anchor.includes('class="nav-item"') && anchor.includes('📊'), anchor.slice(0, 160));
+    check('12 bell button + badge + push-health line in the topbar', html.includes('id="ccNotifBtn"') && html.includes('id="ccNotifCount"') && html.includes('id="ccPushHealth"'), '');
+    check('12 bell reads the conversations notifications endpoint', html.includes('cc-conversations-api?action=notifications') && html.includes('openCount'));
+    check('12 bell tap goes to Conversations (panel lives there)', html.includes("window.location.href = '/conversations.html'"));
+    check('12 push health reads the cc-push-api status endpoint', html.includes('cc-push-api?action=status') && html.includes('Push on') && html.includes('Push not configured'));
+    check('12 bell + push health load on boot, fail-soft', html.includes('loadCcBell(); loadCcPushHealth();') && html.includes('catch (e) { c.textContent'));
+  }
+  // VM-driven: the extracted bell/push functions against stub DOM + fetch.
+  function makeBellSandbox(fetchImpl) {
+    const els = {
+      ccNotifBtn: { addEventListener() {} },
+      ccNotifCount: { textContent: '', style: {} },
+      ccPushHealth: { textContent: '' },
+    };
+    const sandbox = {
+      console,
+      document: { getElementById: (id) => els[id] || null },
+      fetch: fetchImpl,
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(extractFn(html, 'esc') + '\n' + extractFn(html, 'ccNotifDirLabel') + '\n' + extractFn(html, 'ccNotifTime') + '\n' + extractFn(html, 'renderCcNotifPanel') + '\n' + extractFn(html, 'loadCcBell') + '\n' + extractFn(html, 'loadCcPushHealth'), sandbox);
+    return { sandbox, els };
+  }
+  {
+    const f = async (url) => {
+      if (String(url).includes('cc-conversations-api')) return { json: async () => ({ openCount: 3, flags: [{}, {}, {}] }) };
+      throw new Error('unexpected url ' + url);
+    };
+    const { sandbox, els } = makeBellSandbox(f);
+    await sandbox.loadCcBell();
+    check('12 bell shows the open count from openCount', els.ccNotifCount.textContent === '3' && els.ccNotifCount.style.display === '', 'text=' + els.ccNotifCount.textContent);
+  }
+  {
+    const f = async () => ({ json: async () => ({ openCount: 0, flags: [] }) });
+    const { sandbox, els } = makeBellSandbox(f);
+    await sandbox.loadCcBell();
+    check('12 bell hides the badge at zero', els.ccNotifCount.textContent === '' && els.ccNotifCount.style.display === 'none');
+  }
+  {
+    const f = async () => { throw new Error('network down'); };
+    const { sandbox, els } = makeBellSandbox(f);
+    await sandbox.loadCcBell();
+    check('12 bell failure is fail-soft (no badge, no throw)', els.ccNotifCount.textContent === '' && els.ccNotifCount.style.display === 'none');
+    await sandbox.loadCcPushHealth();
+    check('12 push-health failure reads as not configured', els.ccPushHealth.textContent === 'Push not configured');
+  }
+  {
+    const f = async (url) => {
+      if (String(url).includes('cc-push-api')) return { ok: true, json: async () => ({ configured: true, subscriptions: 2 }) };
+      throw new Error('unexpected url ' + url);
+    };
+    const { sandbox, els } = makeBellSandbox(f);
+    await sandbox.loadCcPushHealth();
+    check('12 push health shows Push on with phone count', els.ccPushHealth.textContent === 'Push on · 2 phones', els.ccPushHealth.textContent);
+  }
+  {
+    const f = async () => ({ ok: true, json: async () => ({ configured: false, subscriptions: 0 }) });
+    const { sandbox, els } = makeBellSandbox(f);
+    await sandbox.loadCcPushHealth();
+    check('12 push health shows not configured when VAPID is unset', els.ccPushHealth.textContent === 'Push not configured');
   }
 
   if (failures) { console.log(failures + ' FAILURE(S)'); process.exit(1); }

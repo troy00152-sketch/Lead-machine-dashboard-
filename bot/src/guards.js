@@ -17,7 +17,7 @@
 
 const { extractMoneyFigures } = require('./wordfilter');
 // booking.js requires nothing from guards.js — no import cycle.
-const { resolveAvailabilityWindow } = require('./booking');
+const { resolveAvailabilityWindow, resolveNamedDay, findDatePick } = require('./booking');
 
 /** Collapse elongated spellings: 3+ repeated letters → 1 ("stooop" → "stop"). */
 function collapseElongated(text) {
@@ -782,6 +782,16 @@ function detectDecline(rawText, offeredSlots = []) {
   return { declined: true, days: offeredDays };
 }
 
+/** Decline wording without the offered-slots requirement: the
+ * offer-idempotency guard has the offer's text but not its slots, so it
+ * asks only whether the seller's words decline — which days is the
+ * decline block's job, not this one's. */
+function isDeclineText(rawText) {
+  const text = normalize(rawText);
+  if (!text) return false;
+  return DECLINE_PATTERNS.some((re) => re.test(text));
+}
+
 // Pure acknowledgments after a booking ("Great! 🙌", "Thanks!"). Normalized:
 // emoji/punctuation stripped, so "Great! 🙌" reads as "great".
 const ACK_SET = new Set([
@@ -866,6 +876,96 @@ function lastOutboundInfo(history = []) {
     };
   }
   return null;
+}
+
+/* ── Call-confirmation scoping (Dec 1, 2026, Michael Wilson) ─────────
+ * "Perfect — my partner will give you a quick call this afternoon" is
+ * a confirmation even though no appointment sits on the calendar — the
+ * seller's bare "okay" after it closes the turn. BOOKING_CONFIRM_PHRASES
+ * (above) only matches "all set / booked / talk then" shapes, so the
+ * partner-will-call shapes live here. An offer ("Want to set up a quick
+ * call?") is never a confirmation — an ack answering it is an answer
+ * and still reaches the model. */
+const CALL_CONFIRM_PHRASES = [
+  /partner will (give you a )?(quick )?call/i,
+  /will call you/i,
+  /will give you a (quick )?call/i,
+  /he'?ll (call|reach out)/i,
+  /he will (call|reach out)/i,
+  /call you (this|today|tonight|tomorrow)/i,
+];
+
+function lastOutboundConfirmedCall(history = []) {
+  const msgs = Array.isArray(history) ? history : [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (!m || !m.body) continue;
+    if (m.direction === 'inbound') continue;
+    const body = String(m.body);
+    return BOOKING_CONFIRM_PHRASES.some((re) => re.test(body)) ||
+      CALL_CONFIRM_PHRASES.some((re) => re.test(body));
+  }
+  return false;
+}
+
+/** True when the text carries a time offer (Ashley's question shape) or
+ * one of the rejected-pick prefixes that precede it. Scopes the §12
+ * idempotency guard to offers — other repeated text is not a loop. */
+function isTimeOfferText(text) {
+  const t = String(text || '');
+  return /work for a quick chat\?/i.test(t) ||
+    /which works for you\?/i.test(t) ||
+    /^\s*that time isn't open/i.test(t) ||
+    /^\s*i couldn't lock that one in/i.test(t);
+}
+
+/** Normalize an offer for identity comparison: case + whitespace only.
+ * The loop text was byte-identical; this also catches case/space drift
+ * without ever equating two different offers. */
+function normalizeOfferText(text) {
+  return String(text || '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * True when the seller's message re-engages the times — a decline, a
+ * newly named day, a clock time, an explicit date, or a repeat request
+ * ("what time was that again?"). A bare "okay" is none of these: the
+ * turn is closed and an identical offer must not go out again.
+ */
+function inboundReengagesTimes(text) {
+  const t = String(text || '');
+  if (!t.trim()) return false;
+  if (isDeclineText(t)) return true;
+  if (resolveNamedDay(t)) return true;
+  if (/\b\d{1,2}:\d{2}\b/.test(t)) return true;
+  if (/\b\d{1,2}\s*([ap])\.?m\.?\b/i.test(t)) return true;
+  if (findDatePick(t)) return true;
+  return /\b(what time|which time|remind me|again)\b/i.test(t);
+}
+
+/**
+ * Offer idempotency (Dec 1, 2026, Michael Wilson): true when the
+ * text-to-send is the SAME time offer the bot already sent in this
+ * thread — the 1:53 PM "okay" re-fired the byte-identical 1:51 PM
+ * offer because nothing remembered it. Compares against the most
+ * recent outbound time offer only: an older identical offer the seller
+ * has since declined, re-picked, or asked to repeat is a NEW offer,
+ * not a loop — inboundReengagesTimes above is what tells the two
+ * apart. Non-offers never match (isTimeOfferText gates it).
+ */
+function offerAlreadySent(text, history, currentText) {
+  if (!isTimeOfferText(text)) return false;
+  if (inboundReengagesTimes(currentText)) return false;
+  const target = normalizeOfferText(text);
+  if (!target) return false;
+  const msgs = Array.isArray(history) ? history : [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (!m || m.direction !== 'outbound' || !m.body) continue;
+    if (!isTimeOfferText(m.body)) continue;
+    return normalizeOfferText(m.body) === target;
+  }
+  return false;
 }
 
 // Price-ask patterns (Ginn #3, 3-strike escalation, Nov 5): the seller
@@ -1221,6 +1321,12 @@ module.exports = {
   detectDecline,
   isAcknowledgment,
   lastOutboundWasBookingConfirmation,
+  lastOutboundConfirmedCall,
+  isTimeOfferText,
+  normalizeOfferText,
+  inboundReengagesTimes,
+  offerAlreadySent,
+  isDeclineText,
   lastOutboundInfo,
   historyTailDebug,
   weekdayOf,

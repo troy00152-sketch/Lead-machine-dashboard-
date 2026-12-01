@@ -162,21 +162,6 @@ async function sendSms(opts) {
   };
 }
 
-module.exports = {
-  TELNYX_API_URL,
-  MESSAGING_PROFILE_ID,
-  SENDER_POOLS,
-  MARKET_AREA_CODES,
-  digitsOnly,
-  toE164,
-  phoneKey,
-  pickSender,
-  isGsm7,
-  countSegments,
-  sendSms,
-  getMessage,
-};
-
 // ---- status lookup (delivery reconciliation, FIX E, Nov 27 2026) ----
 // getMessage({id, fetchImpl?, apiKey?}) -> the Telnyx message object
 // ({id, to: [{phone_number, status, ...}], ...}).
@@ -218,3 +203,116 @@ async function getMessage(opts) {
   }
   return (data && data.data) || {};
 }
+
+// ---- pending delivery receipts (Dec 1, 2026 — status truth) ----
+// A delivery receipt (message.sent / message.finalized /
+// message.failed) can arrive BEFORE the send is stored: Telnyx is
+// fast and the Blobs write is not. Until now the webhook logged
+// "message not in store yet" and returned 200 — Telnyx never
+// redelivered, so the receipt was LOST and the message sat "Queued"
+// until the reconcile sweep re-checked it (10 min later, at best).
+// The webhook now STASHES such a receipt here instead of dropping
+// it; the send path (engine appendOutbound, manual Conversations
+// send) and the reconcile sweep TAKE it and apply it the moment the
+// message exists. One shared implementation (key + shape) so the
+// writer and the three readers can never disagree silently.
+//   store: a Blobs-like store {get(key,{type:'json'}), set(key,val)}
+//   doc:   { updatedAt, receipts: { [telnyxMessageId]:
+//            { status, failureReason?, receivedAt } } }
+// Fail-soft throughout: a receipt-store failure must never break a
+// send or a webhook response — the reconcile sweep is the backstop.
+const PENDING_RECEIPTS_KEY = 'pending-receipts';
+const PENDING_RECEIPT_TTL_MS = 48 * 60 * 60 * 1000;
+const PENDING_RECEIPTS_MAX = 200;
+
+async function readPendingReceipts(store) {
+  try {
+    const doc = await store.get(PENDING_RECEIPTS_KEY, { type: 'json' });
+    if (doc && typeof doc === 'object' && doc.receipts && typeof doc.receipts === 'object') return doc;
+  } catch (e) { /* fail-soft: treat as empty */ }
+  return { updatedAt: 0, receipts: {} };
+}
+async function writePendingReceipts(store, doc) {
+  await store.set(PENDING_RECEIPTS_KEY, JSON.stringify(doc), { contentType: 'application/json' });
+}
+function prunePendingReceipts(doc, now) {
+  const entries = Object.entries(doc.receipts || {});
+  const fresh = entries.filter(([, r]) => r && typeof r.receivedAt === 'number' && now - r.receivedAt <= PENDING_RECEIPT_TTL_MS);
+  fresh.sort((a, b) => (a[1].receivedAt || 0) - (b[1].receivedAt || 0));
+  const kept = fresh.slice(-PENDING_RECEIPTS_MAX);
+  doc.receipts = {};
+  for (const [id, r] of kept) doc.receipts[id] = r;
+  return doc;
+}
+async function stashPendingReceipt(store, msgId, target) {
+  const id = String(msgId || '');
+  if (!id || !target || !target.status) return false;
+  try {
+    const doc = prunePendingReceipts(await readPendingReceipts(store), Date.now());
+    doc.receipts[id] = {
+      status: target.status,
+      ...(target.failureReason ? { failureReason: target.failureReason } : {}),
+      receivedAt: Date.now(),
+    };
+    doc.updatedAt = Date.now();
+    await writePendingReceipts(store, doc);
+    return true;
+  } catch (e) {
+    console.error('[telnyx-lib] stashPendingReceipt failed for ' + id + ':', String((e && e.message) || e));
+    return false;
+  }
+}
+async function takePendingReceipt(store, msgId) {
+  const id = String(msgId || '');
+  if (!id) return null;
+  try {
+    const doc = await readPendingReceipts(store);
+    const entry = doc.receipts[id];
+    if (!entry) return null;
+    delete doc.receipts[id];
+    doc.updatedAt = Date.now();
+    await writePendingReceipts(store, doc);
+    return entry;
+  } catch (e) {
+    console.error('[telnyx-lib] takePendingReceipt failed for ' + id + ':', String((e && e.message) || e));
+    return null;
+  }
+}
+
+// Rank-guarded receipt application (shared by the engine append,
+// the manual send, and the reconcile sweep): a receipt never moves
+// a message backwards, and a 'delivered' message is terminal.
+// Returns true only when the stored status actually moved.
+const RECEIPT_STATUS_RANK = { queued: 0, sent: 1, delivered: 2, failed: 2 };
+function applyReceiptStatus(msg, receipt) {
+  if (!msg || !receipt || !receipt.status) return false;
+  if (msg.status === 'delivered') return false;
+  const cur = RECEIPT_STATUS_RANK[msg.status] != null ? RECEIPT_STATUS_RANK[msg.status] : 0;
+  const nxt = RECEIPT_STATUS_RANK[receipt.status];
+  if (nxt == null || nxt < cur) return false;
+  const moved = msg.status !== receipt.status;
+  msg.status = receipt.status;
+  if (receipt.status === 'failed' && receipt.failureReason) msg.failureReason = receipt.failureReason;
+  return moved;
+}
+
+module.exports = {
+  TELNYX_API_URL,
+  MESSAGING_PROFILE_ID,
+  SENDER_POOLS,
+  MARKET_AREA_CODES,
+  digitsOnly,
+  toE164,
+  phoneKey,
+  pickSender,
+  isGsm7,
+  countSegments,
+  sendSms,
+  getMessage,
+  PENDING_RECEIPTS_KEY,
+  PENDING_RECEIPT_TTL_MS,
+  PENDING_RECEIPTS_MAX,
+  stashPendingReceipt,
+  takePendingReceipt,
+  applyReceiptStatus,
+};

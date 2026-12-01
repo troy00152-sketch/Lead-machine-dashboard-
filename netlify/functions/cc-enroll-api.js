@@ -120,6 +120,16 @@ function normalizeContact(rec) {
     phone: String(rec.phone || ''),
     name: String(rec.name || ''),
     firstName: String(rec.firstName || ''),
+    // Contact / General Info fields (Dec 1, 2026 — fresh parity, HL
+    // panel): the side panel edits them; the local record is their
+    // home (HL sync stays contract+pricing-only, like the drawer).
+    lastName: String(rec.lastName || ''),
+    businessName: String(rec.businessName || ''),
+    website: String(rec.website || ''),
+    country: String(rec.country || ''),
+    dob: String(rec.dob || rec.dateOfBirth || ''),
+    contactSource: String(rec.contactSource || ''),
+    contactType: String(rec.contactType || ''),
     email: String(rec.email || ''),
     address1: String(rec.address1 || rec.address || ''),
     city: String(rec.city || ''),
@@ -139,6 +149,15 @@ function normalizeContact(rec) {
     // the Contacts drawer can show/edit it; HL custom fields carry
     // their own copy through the CRM-record box.
     legalDescription: String(rec.legalDescription || rec.legal_description || ''),
+    // APN + contract fields (Mission C, Dec 1): the CC record never
+    // carried them, so the drawer could not render them even though
+    // the CRM defines them. `apn` aliases the staged record's
+    // parcelNumber so both record shapes read the same way.
+    apn: String(rec.apn || rec.parcelNumber || rec.parcel_number || ''),
+    contractPrice: String(rec.contractPrice || ''),
+    emd: String(rec.emd || rec.emdDeposit || ''),
+    county: String(rec.county || ''),
+    closingDate: String(rec.closingDate || ''),
     dnd: ccDnd.stateFrom(rec, null),
     source: 'crm',
   };
@@ -157,6 +176,34 @@ async function loadRecord(s, key) {
 // (create the thread when none exists yet). Fail-soft: returns
 // false on any thread-store failure so the enrollment note itself
 // (already saved) still succeeds.
+// Word-safe preview (Dec 1, 2026 — Conversations parity, P7d): same rule
+// as cc-conversations-api.js / telnyx-webhook.js — duplicated, not
+// imported, like the ET helpers. Verified Dec 1: line 191 IS a
+// thread-list preview (conversations index entry), not a diagnostic.
+function previewText(text, max) {
+  const s = String(text == null ? '' : text).trim().replace(/\s+/g, ' ');
+  if (!s || s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const lastSpace = cut.lastIndexOf(' ');
+  const head = lastSpace > max / 2 ? cut.slice(0, lastSpace) : cut;
+  return head + '…';
+}
+// Last MANUAL outbound timestamp (Dec 1, 2026 — Conversations
+// parity, "Manual Messages" sort): the newest message with
+// dir 'out' AND kind 'manual' — the kind the Conversations
+// composer stamps on a human send (cc-conversations-api.js).
+// A note (kind 'note') never counts; the scan over the loaded
+// thread preserves a manual timestamp already on the thread
+// instead of wiping it when a note lands. Same helper shape as
+// cc-conversations-api.js — duplicated, not imported, like
+// previewText. 0 when none.
+function lastManualAtOf(messages) {
+  let at = 0;
+  for (const m of messages || []) {
+    if (m && m.dir === 'out' && m.kind === 'manual' && typeof m.at === 'number' && m.at > at) at = m.at;
+  }
+  return at;
+}
 async function appendNoteToThread(event, rec, text) {
   try {
     const key = phoneKeyOf(rec.phone);
@@ -188,9 +235,16 @@ async function appendNoteToThread(event, rec, text) {
       phone: thread.phone,
       name: thread.name || '',
       market: thread.market || '',
-      preview: String(text).slice(0, 120),
+      preview: previewText(text, 120),
       lastAt: entry.at,
       lastDir: null,
+      // Dec 1, 2026 — Conversations parity ("Manual Messages" sort):
+      // ms epoch of the last MANUAL outbound (kind 'manual'), else 0.
+      // Scanned from the loaded thread so a note never wipes a
+      // manual timestamp already on the thread. (No lastStatus
+      // line in this writer — the line sits after lastDir, same
+      // shape as the other writers.)
+      lastManualAt: lastManualAtOf(thread.messages),
       unread: thread.unread || 0,
     };
     idx.updatedAt = Date.now();
@@ -267,6 +321,41 @@ function isAdmin(event) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+const HL_API_BASE = 'https://services.leadconnectorhq.com';
+// HL custom-field ids for the contract + pricing fields (verified live
+// Dec 1, 2026 — same ids as esign.js FIELD_IDS / contract-fields.js).
+// Uses HL_API_TOKEN (same env var esign.js reads, esign.js:1123).
+const HL_CONTRACT_FIELD_IDS = {
+  apn: 'eXnXIC0WLOh0ffBC9oGe', legal: 'gsa3WEzQhQvYyQ3zmEBm',
+  contractPrice: 'OlLVVtGELgLyze9No9XM', emd: 'vUZZ7T7olTS8BmxPF2Vc',
+  county: 'QJD2apbA7gWN64WtJqZP', closingDate: '0vy9CpoFwZqral2vuHs6',
+  arv: 'cOE6XmJNOdVKsDNpiGqR', mao: 'B8Mfg1TQfjjo4Dl214A2', lao: 'JUPzLFhe7VG0PCJqL0n8',
+};
+async function syncContractFieldsToHl(hlContactId, rec) {
+  const token = process.env.HL_API_TOKEN || '';
+  if (!token) return 'skipped-no-config';
+  const writes = [];
+  const pairs = [
+    ['apn', rec.apn], ['legal', rec.legalDescription],
+    ['contractPrice', rec.contractPrice], ['emd', rec.emd],
+    ['county', rec.county], ['closingDate', rec.closingDate],
+  ];
+  for (const [k, v] of pairs) {
+    if (v !== undefined && String(v).trim() !== '') writes.push({ id: HL_CONTRACT_FIELD_IDS[k], fieldValue: String(v).trim() });
+  }
+  const p = rec.pricing || {};
+  for (const k of ['arv', 'mao', 'lao']) {
+    if (p[k] !== undefined && String(p[k]).trim() !== '') writes.push({ id: HL_CONTRACT_FIELD_IDS[k], fieldValue: String(p[k]).trim() });
+  }
+  if (!writes.length) return 'ok-nothing-to-write';
+  const res = await fetch(HL_API_BASE + '/contacts/' + encodeURIComponent(hlContactId), {
+    method: 'PUT',
+    headers: { Authorization: 'Bearer ' + token, Version: '2021-07-28', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ customFields: writes }),
+  });
+  if (!res.ok) return 'failed';
+  return 'ok';
+}
 exports.handler = async (event) => {
   try {
     if (event.httpMethod === 'OPTIONS') return json(200, {});
@@ -367,15 +456,39 @@ exports.handler = async (event) => {
       if (action === 'update') {
         const f = (body && body.fields) || {};
         const editable = {
-          name: 200, firstName: 100, email: 200, address1: 300,
+          name: 200, firstName: 100, lastName: 100, email: 200, address1: 300,
           city: 100, state: 40, postalCode: 20, legalDescription: 2000,
+          apn: 64, contractPrice: 32, emd: 32, county: 100, closingDate: 40,
+          businessName: 200, website: 300, country: 100, dob: 40,
+          contactSource: 100, contactType: 40,
         };
         for (const [field, max] of Object.entries(editable)) {
           if (f[field] !== undefined) rec[field] = cleanStr(f[field], max);
         }
+        if (f.pricing && typeof f.pricing === 'object') {
+          const p = rec.pricing && typeof rec.pricing === 'object' ? rec.pricing : {};
+          for (const k of ['arv', 'mao', 'lao']) {
+            if (f.pricing[k] !== undefined) p[k] = cleanStr(f.pricing[k], 32);
+          }
+          rec.pricing = p;
+        }
         rec.updatedAt = Date.now();
         await writeJson(s, key, rec);
-        return ok({ ok: true, key, contact: normalizeContact(rec) });
+        // HL sync (Mission C, Dec 1): the drawer used to save legal
+        // locally ONLY, so the HL contact the e-sign sheet reads never
+        // saw it. Sync the contract + pricing fields to HL when the
+        // caller supplies the HL contact id (the drawer carries it as
+        // state.detailHlId from the CRM-record lookup). Fail-soft:
+        // the local save stands; the response reports hlSync so the
+        // drawer can say whether HL actually holds the values.
+        let hlSync = 'skipped-no-contact';
+        const hlContactId = String((body && body.hlContactId) || (f && f.hlContactId) || '');
+        if (hlContactId) {
+          try {
+            hlSync = await syncContractFieldsToHl(hlContactId, rec);
+          } catch (e) { hlSync = 'failed'; }
+        }
+        return ok({ ok: true, key, hlSync, contact: normalizeContact(rec) });
       }
 
       // delete: standalone record only — HighLevel is never touched.
@@ -455,6 +568,7 @@ exports.handler = async (event) => {
 exports._test = {
   normalizeContact,
   appendNoteToThread,
+  lastManualAtOf,
   setStoreFactory(fn) {
     storeFactory = fn || null;
   },

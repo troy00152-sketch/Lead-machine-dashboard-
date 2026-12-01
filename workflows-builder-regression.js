@@ -264,7 +264,7 @@ const MON_1200_ET = Date.UTC(2026, 10, 16, 17, 0, 0);
     assert.strictEqual(sent[0].market, 'carolina');
     assert.strictEqual(
       sent[0].body,
-      "Hi Sam, Riley with Direct Property Buyers. I came across 12 Oak St and wanted to see if you'd be open to a quick chat about it."
+      "Hi Sam, Riley with Direct Property Buyers. I came across 12 Oak St and wanted to see if you'd be open to a quick chat about it. Reply OUT to opt out."
     );
   });
 
@@ -285,7 +285,7 @@ const MON_1200_ET = Date.UTC(2026, 10, 16, 17, 0, 0);
     const before = sent.length;
     await engine.tick(MON_0930_ET, {}); // 9:30 AM — open ONLY under the override window
     assert.strictEqual(sent.length, before + 1);
-    assert.strictEqual(sent[sent.length - 1].body, 'OVERRIDE Pat');
+    assert.strictEqual(sent[sent.length - 1].body, 'OVERRIDE Pat Reply OUT to opt out.');
 
     await engine.tick(MON_1200_ET, {}); // noon — open under the seed window, closed under the override
     assert.strictEqual(sent.length, before + 1, 'override window must keep noon closed');
@@ -311,7 +311,7 @@ const MON_1200_ET = Date.UTC(2026, 10, 16, 17, 0, 0);
     );
     assert.strictEqual(enr.ok, true);
     await engine.tick(MON_0930_ET, {}); // sends the still-queued 'Jo' first (oldest)
-    assert.strictEqual(sent[sent.length - 1].body, 'OVERRIDE Jo');
+    assert.strictEqual(sent[sent.length - 1].body, 'OVERRIDE Jo Reply OUT to opt out.');
     const before = sent.length;
     await engine.tick(MON_0930_ET, {}); // now the bad-number enrollment is due
     assert.strictEqual(sent.length, before, 'bad-number contact must not be texted');
