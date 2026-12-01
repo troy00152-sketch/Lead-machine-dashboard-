@@ -154,6 +154,31 @@ async function loadThread(s, key) {
   if (t && Array.isArray(t.messages)) return t;
   return { phone: '+' + key, key, name: '', market: '', unread: 0, updatedAt: 0, messages: [] };
 }
+// Word-safe preview (Dec 1, 2026 — Conversations parity): same rule
+// as cc-conversations-api.js / telnyx-webhook.js — duplicated, not
+// imported, like the ET helpers.
+function previewText(text, max) {
+  const s = String(text == null ? '' : text).trim().replace(/\s+/g, ' ');
+  if (!s || s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const lastSpace = cut.lastIndexOf(' ');
+  const head = lastSpace > max / 2 ? cut.slice(0, lastSpace) : cut;
+  return head + '…';
+}
+// Last MANUAL outbound timestamp (Dec 1, 2026 — Conversations
+// parity, "Manual Messages" sort): the newest message with
+// dir 'out' AND kind 'manual' — the kind the Conversations
+// composer stamps on a human send (cc-conversations-api.js).
+// Bot replies (sendReply: via 'bot', no kind) never count.
+// Same helper shape as cc-conversations-api.js — duplicated,
+// not imported, like previewText. 0 when none.
+function lastManualAtOf(messages) {
+  let at = 0;
+  for (const m of messages || []) {
+    if (m && m.dir === 'out' && m.kind === 'manual' && typeof m.at === 'number' && m.at > at) at = m.at;
+  }
+  return at;
+}
 async function saveThread(s, thread) {
   // Merge-atomic (§3): re-read immediately before writing and union
   // messages by id + botLog entries, so a concurrent writer's messages
@@ -166,8 +191,28 @@ async function saveThread(s, thread) {
     const byId = new Map();
     for (const m of fresh.messages) if (m && m.id) byId.set(m.id, m);
     for (const m of thread.messages) if (m && m.id) byId.set(m.id, m);
-    const merged = [...byId.values()];
     const tripleOf = (m) => (m.dir || '') + '|' + (m.at || '') + '|' + String(m.body || '');
+    // Dec 1, 2026 (status truth — pending-ghost fix, mirrored from
+    // cc-conversations-api.js): sendReply stores the reply first
+    // under a 'pending-*' id, then renames it to the real Telnyx id
+    // after the send lands. The id-based union above keeps BOTH — a
+    // stale 'queued' ghost bubble beside the real sent reply,
+    // forever. A stored 'pending-*' entry whose (dir|at|body|to)
+    // matches an in-memory message carrying a real id IS that reply
+    // before its rename: drop the ghost. The four-field match (same
+    // send instant + same body + same recipient) is what makes this
+    // safe — a genuinely different pending message never shares
+    // all four. A failed send keeps its pending id (no rename), so
+    // its record is never dropped by this. This also heals ghosts
+    // already stored: the next save of the thread drops them.
+    const realKeys = new Set();
+    for (const m of thread.messages) {
+      if (m && m.id && !String(m.id).startsWith('pending-')) realKeys.add(tripleOf(m) + '|' + String(m.to || ''));
+    }
+    for (const [id, m] of [...byId.entries()]) {
+      if (String(id).startsWith('pending-') && realKeys.has(tripleOf(m) + '|' + String(m.to || ''))) byId.delete(id);
+    }
+    const merged = [...byId.values()];
     const seenTriples = new Set(merged.map(tripleOf));
     for (const src of [fresh.messages, thread.messages]) {
       for (const m of src) {
@@ -209,14 +254,25 @@ async function saveThread(s, thread) {
   }
   await writeJson(s, thread.key, thread);
   const idx = (await readJson(s, 'index')) || { updatedAt: 0, threads: {} };
-  const last = thread.messages[thread.messages.length - 1] || null;
+  // Preview/lastDir come from the last REAL message, never a note —
+  // the api saveThread and cc-sam-store already skip notes; this one
+  // did not, so a note could become the thread preview.
+  let last = null;
+  for (let i = thread.messages.length - 1; i >= 0; i--) {
+    const cand = thread.messages[i];
+    if (cand && cand.kind !== 'note' && cand.kind !== 'suggestion') { last = cand; break; }
+  }
   idx.threads[thread.key] = {
     phone: thread.phone,
     name: thread.name || '',
     market: thread.market || '',
-    preview: last ? String(last.body || '').slice(0, 120) : '',
+    preview: last ? previewText(last.body, 120) : '',
     lastAt: last ? last.at : thread.updatedAt || 0,
     lastDir: last ? last.dir : null,
+    lastStatus: last ? (last.status || '') : '',
+    // Dec 1, 2026 — Conversations parity ("Manual Messages" sort):
+    // ms epoch of the last MANUAL outbound (kind 'manual'), else 0.
+    lastManualAt: lastManualAtOf(thread.messages),
     unread: thread.unread || 0,
   };
   idx.updatedAt = Date.now();
@@ -586,6 +642,19 @@ async function sendReply(cs, thread, enrollment, body, inboundId) {
     }
     msg.id = sent.id || msg.id;
     msg.from = sent.from || replyFrom || '';
+    // Dec 1, 2026 (status truth — mirrored from
+    // cc-conversations-api.js): Telnyx accepted the reply — it IS
+    // sent, not queued. The webhook then advances sent ->
+    // delivered/failed. A receipt that landed before this save is
+    // applied from the pending receipts stash instead of being
+    // dropped (same race as the engine's append / the manual send).
+    // A failed send below keeps its pending id, so its record is
+    // never dropped by the saveThread ghost-drop.
+    msg.status = 'sent';
+    try {
+      const pending = await lib.takePendingReceipt(cs, msg.id);
+      if (pending) lib.applyReceiptStatus(msg, pending);
+    } catch (e) { /* fail-soft: the reconcile sweep applies it next tick */ }
     await saveThread(cs, thread);
     return { ok: true, messageId: msg.id };
   } catch (e) {
@@ -1092,6 +1161,11 @@ exports._test = {
   normalizeActions,
   isSealed,
   sealWithRetry,
+  // Dec 1, 2026 (status truth): sendReply + saveThread are exported
+  // for the bot-hook status-truth tests only.
+  sendReply,
+  saveThread,
+  lastManualAtOf,
   setStores(stores) {
     deps.convStoreFactory = stores && stores.conversations ? () => stores.conversations : null;
     deps.enrollStoreFactory = stores && stores.enrollments ? () => stores.enrollments : null;

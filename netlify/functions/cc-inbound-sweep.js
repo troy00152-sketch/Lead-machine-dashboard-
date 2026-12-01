@@ -662,6 +662,117 @@ async function sweepOptOuts(event, opts) {
   return summary;
 }
 
+// ---- Conversations-index repair (Dec 1, 2026 — Conversations parity,
+// Kevin Johnson) ----
+// The `threads` action reads ONLY the `index` doc, but five writers
+// maintain it with naive read-modify-write (api saveThread, webhook
+// saveThread, bot-hook saveThread, engine appendOutbound, call-api
+// logCallToThread) — two concurrent writes drop one thread's entry
+// from the index while its record survives. The thread then vanishes
+// from the list AND from search, although `?action=thread&phone=`
+// still finds it (the Dec 1 Kevin symptom: record stage "sent", no
+// thread in Conversations search). Same class as the Nov 27 enrollment
+// index loss (Aaron Bower), which got a repair; the conversations
+// index never did. This step re-adds index-missing threads, bounded
+// (25/tick, newest first). Self-healing: a repair write that races a
+// concurrent writer just gets repaired again next tick. Word-safe
+// preview, same rule as cc-conversations-api.js previewText.
+function convPreviewText(text, max) {
+  const s = String(text == null ? '' : text).trim().replace(/\s+/g, ' ');
+  if (!s || s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const lastSpace = cut.lastIndexOf(' ');
+  const head = lastSpace > max / 2 ? cut.slice(0, lastSpace) : cut;
+  return head + '…';
+}
+async function repairConversationIndex(event, opts) {
+  const o = opts || {};
+  const now = typeof o.now === 'number' ? o.now : Date.now();
+  const summary = { checked: 0, repaired: 0, errors: [] };
+  try {
+    const blobs = require('@netlify/blobs');
+    if (typeof blobs.connectLambda === 'function' && event) blobs.connectLambda(event);
+    const cs = blobs.getStore('cc-conversations');
+    let idx = null;
+    try { idx = await cs.get('index', { type: 'json' }); } catch (e) { idx = null; }
+    if (!idx || typeof idx !== 'object') idx = { updatedAt: 0, threads: {} };
+    if (!idx.threads || typeof idx.threads !== 'object') idx.threads = {};
+    let keys = [];
+    try {
+      const res = await cs.list();
+      const list = (res && (res.blobs || res.keys)) || [];
+      keys = list.map((b) => (typeof b === 'string' ? b : (b && b.key))).filter((k) => k && /^\d{10,11}$/.test(String(k)));
+    } catch (e) {
+      summary.errors.push('store list failed: ' + String((e && e.message) || e));
+      return summary;
+    }
+    const missing = keys.filter((k) => !idx.threads[k]);
+    // Newest first — a thread orphaned minutes ago is the one Troy
+    // is looking for; cap the work per tick.
+    const scored = [];
+    for (const k of missing) {
+      try {
+        const t = await cs.get(k, { type: 'json' });
+        if (t && Array.isArray(t.messages)) scored.push({ key: k, at: t.updatedAt || 0, thread: t });
+      } catch (e) { /* unreadable record stays missing; next tick retries */ }
+      summary.checked += 1;
+      if (scored.length >= 25) break;
+    }
+    scored.sort((a, b) => (b.at || 0) - (a.at || 0));
+    for (const item of scored.slice(0, 25)) {
+      try {
+        const thread = item.thread;
+        let last = null;
+        for (let i = thread.messages.length - 1; i >= 0; i--) {
+          const m = thread.messages[i];
+          if (m && m.kind !== 'note' && m.kind !== 'suggestion') { last = m; break; }
+        }
+        // Re-read the index immediately before writing: a concurrent
+        // writer may have repaired it already — never clobber that.
+        let fresh = null;
+        try { fresh = await cs.get('index', { type: 'json' }); } catch (e) { fresh = null; }
+        if (fresh && fresh.threads && fresh.threads[item.key]) continue;
+        const base = (fresh && typeof fresh === 'object') ? fresh : idx;
+        if (!base.threads || typeof base.threads !== 'object') base.threads = {};
+        base.threads[item.key] = {
+          phone: thread.phone,
+          name: thread.name || '',
+          market: thread.market || '',
+          preview: last ? convPreviewText(last.body, 120) : '',
+          lastAt: last ? last.at : thread.updatedAt || 0,
+          lastDir: last ? last.dir : null,
+          unread: thread.unread || 0,
+        };
+        base.updatedAt = now;
+        await cs.set('index', JSON.stringify(base), { contentType: 'application/json' });
+        idx = base;
+        summary.repaired += 1;
+      } catch (e) {
+        summary.errors.push(item.key + ': ' + String((e && e.message) || e));
+      }
+    }
+  } catch (e) {
+    summary.errors.push('repair failed: ' + String((e && e.message) || e));
+  }
+  return summary;
+}
+
+// ---- Conversations-index repair (Dec 1, 2026 — Conversations parity,
+// Kevin Johnson) ----
+// The `threads` action reads ONLY the `index` doc, but five writers
+// maintain it with naive read-modify-write (api saveThread, webhook
+// saveThread, bot-hook saveThread, engine appendOutbound, call-api
+// logCallToThread) — two concurrent writes drop one thread's entry
+// from the index while its record survives. The thread then vanishes
+// from the list AND from search, although `?action=thread&phone=`
+// still finds it (the Dec 1 Kevin symptom: record stage "sent", no
+// thread in Conversations search). Same class as the Nov 27 enrollment
+// index loss (Aaron Bower), which got a repair; the conversations
+// index never did. This step re-adds index-missing threads, bounded
+// (25/tick, newest first). Self-healing: a repair write that races a
+// concurrent writer just gets repaired again next tick. Word-safe
+// preview, same rule as cc-conversations-api.js previewText.
+
 async function sweep(event, opts) {
   const o = opts || {};
   const now = typeof o.now === 'number' ? o.now : Date.now();
@@ -915,6 +1026,26 @@ async function sweep(event, opts) {
   } catch (e) {
     summary.deliveryReconcileError = String((e && e.message) || e);
   }
+  // Conversations-index repair (Dec 1, 2026 — Kevin Johnson): a thread
+  // whose record survived but whose index entry was lost by a
+  // concurrent write is invisible in the list/search. Fail-soft, same
+  // pattern as the reconcile above: a repair failure is reported on
+  // the summary and must never fail the sweep response.
+  try {
+    summary.conversationIndexRepair = await repairConversationIndex(event, { now });
+  } catch (e) {
+    summary.conversationIndexRepairError = String((e && e.message) || e);
+  }
+  // Conversations-index repair (Dec 1, 2026 — Kevin Johnson): a thread
+  // whose record survived but whose index entry was lost by a
+  // concurrent write is invisible in the list/search. Fail-soft, same
+  // pattern as the reconcile above: a repair failure is reported on
+  // the summary and must never fail the sweep response.
+  try {
+    summary.conversationIndexRepair = await repairConversationIndex(event, { now });
+  } catch (e) {
+    summary.conversationIndexRepairError = String((e && e.message) || e);
+  }
   // HighLevel DND mirror drain (Nov 27 2026): auto opt-out seals
   // enqueue in cc-bot-hook (the hot path cannot afford synchronous
   // HL calls) and this sweep drains them, bounded per tick (2
@@ -1026,6 +1157,8 @@ exports._test = {
   sweepBotRetries,
   sweepUnevaluatedInbounds,
   sweepOptOuts,
+  repairConversationIndex,
+  convPreviewText,
   matchOptOut,
   setVoiceLib(v) {
     deps.voiceLib = v || null;

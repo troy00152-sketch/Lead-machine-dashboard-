@@ -44,6 +44,38 @@
   .keypad .btn{padding:10px 0;font-size:16px}
   #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:10px 18px;font-size:14px;display:none;z-index:60;box-shadow:0 8px 24px rgba(0,0,0,.4)}
   .pill{display:inline-block;font-size:11px;font-weight:700;border-radius:99px;padding:2px 10px;background:var(--chip);color:var(--text)}
+  /* Dec 1, 2026 — Conversations parity (HL): the open thread warns
+     in place when the contact is DND — "Inbound DND has been activated
+     for this contact. Unblock" — with a one-tap Unblock. The DND box
+     in the right panel is below the fold on a phone; this is not. */
+  .dnd-banner{display:flex;gap:10px;align-items:center;margin-top:10px;padding:10px 12px;border:1px solid var(--red);border-radius:10px;background:rgba(231,76,60,.12);font-size:13px}
+  .dnd-banner .db-main{flex:1;min-width:0}
+  .dnd-banner .db-x{background:none;border:0;color:var(--muted);cursor:pointer;font-size:16px;line-height:1}
+  /* Dec 1, 2026 — Conversations parity (HL initials avatars): a
+     colored initials circle on every row + the thread header + the
+     contact panel. Hue is deterministic from the phone digits, so the
+     same seller keeps the same color everywhere. */
+  .avatar{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;color:#fff;font-weight:700;flex:none}
+  .avatar.row{width:34px;height:34px;font-size:13px;margin-right:10px}
+  .avatar.head{width:38px;height:38px;font-size:15px;margin-right:10px}
+  .t-rowwrap{display:flex;align-items:flex-start}
+  .t-col{flex:1;min-width:0}
+  /* Dec 1, 2026 — Conversations parity (HL): the open thread warns
+     in place when the contact is DND — "Inbound DND has been activated
+     for this contact. Unblock" — with a one-tap Unblock. The DND box
+     in the right panel is below the fold on a phone; this is not. */
+  .dnd-banner{display:flex;gap:10px;align-items:center;margin-top:10px;padding:10px 12px;border:1px solid var(--red);border-radius:10px;background:rgba(231,76,60,.12);font-size:13px}
+  .dnd-banner .db-main{flex:1;min-width:0}
+  .dnd-banner .db-x{background:none;border:0;color:var(--muted);cursor:pointer;font-size:16px;line-height:1}
+  /* Dec 1, 2026 — Conversations parity (HL initials avatars): a
+     colored initials circle on every row + the thread header + the
+     contact panel. Hue is deterministic from the phone digits, so the
+     same seller keeps the same color everywhere. */
+  .avatar{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;color:#fff;font-weight:700;flex:none}
+  .avatar.row{width:34px;height:34px;font-size:13px;margin-right:10px}
+  .avatar.head{width:38px;height:38px;font-size:15px;margin-right:10px}
+  .t-rowwrap{display:flex;align-items:flex-start}
+  .t-col{flex:1;min-width:0}
   /* ---- header market cards ---- */
   .statcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:16px}
   .statcard{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px}
@@ -69,11 +101,16 @@
   .thread-item:hover{background:var(--panel2)}
   .thread-item.active{background:var(--panel2);box-shadow:inset 3px 0 0 var(--accent)}
   .thread-item .t-top{display:flex;align-items:baseline;gap:8px}
-  .thread-item .t-name{font-weight:700;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .thread-item .t-name{font-weight:400;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .thread-item .t-name.unread{font-weight:700}
   .thread-item .t-time{font-size:11px;color:var(--muted2);white-space:nowrap}
-  .thread-item .t-preview{color:var(--muted);font-size:13px;margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word}
+  .thread-item .t-preview{color:var(--muted);font-size:13px;margin-top:2px;display:flex;gap:6px;align-items:flex-start}
+  .thread-item .t-prev-text{flex:1;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word}
+  .row-check{margin:12px 2px 0 0;flex:none}
   .thread-item .t-meta{display:flex;align-items:center;gap:8px;margin-top:4px}
   .unread-badge{background:var(--accent);color:#fff;font-size:11px;font-weight:700;border-radius:99px;min-width:20px;height:20px;line-height:20px;text-align:center;padding:0 6px;margin-left:auto}
+  .star-btn{background:none;border:0;color:var(--muted);font-size:15px;cursor:pointer;padding:0 2px;line-height:1}
+  .star-btn:hover{color:var(--accent2)}
   /* center: thread */
   .messages{overflow-y:auto;height:calc(100vh - 420px);min-height:280px;padding:16px 14px;display:flex;flex-direction:column;gap:4px;background:var(--hl-bg)}
   .msg{max-width:75%;padding:9px 12px;border-radius:14px;white-space:pre-wrap;word-break:break-word}
@@ -165,7 +202,7 @@
   .openrouter-model{font-size:12px;color:var(--muted);margin-top:6px}
   /* notifications dropdown */
   .topbar{position:relative}
-  #notifPanel{position:absolute;top:52px;right:16px;z-index:50;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px;min-width:280px;max-width:360px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+  #notifPanel{position:absolute;top:52px;right:16px;z-index:50;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px;min-width:280px;max-width:360px;max-height:calc(100vh - 80px);overflow-y:auto;box-shadow:0 8px 24px rgba(0,0,0,.4)}
   .notif-item{display:flex;gap:8px;align-items:flex-start;padding:8px;border-bottom:1px solid var(--line);cursor:pointer}
   .notif-item:hover{background:var(--panel)}
   .notif-item:last-child{border-bottom:0}
@@ -180,6 +217,116 @@
   .notif-head{display:flex;justify-content:space-between;align-items:center;padding:4px 8px 8px;font-weight:700;cursor:pointer} /* L5 round 3 (Nov 28, 2026): the whole header row closes the panel — see renderNotifPanel. */
   .notif-resolved-head{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding:10px 8px 4px}
   .notif-item.resolved{opacity:.55}
+  /* ---- Fresh parity pass (Dec 1, 2026 — live-HL inventory) ---- */
+  /* FP1 DND banner: text + X on line 1, Unblock link centred line 2. */
+  .dnd-banner{display:block}
+  .dnd-banner .db-line1{display:flex;gap:10px;align-items:center}
+  .dnd-banner .db-main{flex:1;min-width:0}
+  .dnd-banner .db-unblock{text-align:center;margin-top:6px}
+  .dnd-banner .db-link{background:none;border:0;color:#2563eb;cursor:pointer;font-weight:700;font-size:13px;text-decoration:underline;padding:0}
+  /* FP2 New divider (blue) + centred system line. */
+  .new-sep{display:flex;align-items:center;gap:8px;color:#2563eb;font-size:12px;font-weight:700;margin:10px 0}
+  .new-sep:before,.new-sep:after{content:'';flex:1;height:1px;background:#2563eb;opacity:.4}
+  .sys-line{align-self:center;color:#75808c;font-size:12px;margin:8px 0;text-align:center}
+  /* FP5 tab badge above the label. */
+  .chip.tab-chip{display:inline-flex;flex-direction:column;align-items:center;line-height:1.15;padding:6px 10px}
+  .tab-badge{background:#2563eb;color:#fff;font-size:10px;font-weight:700;border-radius:99px;padding:1px 7px;margin-bottom:2px}
+  /* FP3 bubble wrapper + avatar + ⋮ button. */
+  .msg-wrap{display:flex;gap:8px;align-items:flex-start;max-width:78%}
+  .msg-wrap.in{align-self:flex-start}
+  .msg-wrap.out{align-self:flex-end;flex-direction:row-reverse}
+  .msg-wrap .msg{flex:1;min-width:0;max-width:none}
+  .msg-wrap .msg-av{flex:none;margin-top:2px}
+  .avatar.msg{width:28px;height:28px;font-size:11px}
+  .msg-menu-btn{background:none;border:0;color:inherit;cursor:pointer;font-size:14px;line-height:1;padding:0 2px;opacity:.7}
+  .msg-menu-btn:hover{opacity:1}
+  /* FP4 Details modal + message menu. */
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:90}
+  .modal.hidden{display:none}
+  .modal-card{background:var(--panel);border:1px solid var(--line);border-radius:12px;min-width:320px;max-width:480px;width:90%;padding:16px}
+  .modal-head{display:flex;align-items:center;justify-content:space-between;font-weight:700;font-size:15px;margin-bottom:10px}
+  .msg-menu{position:fixed;z-index:95;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.18);padding:4px;min-width:120px}
+  .msg-menu.hidden{display:none}
+  .msg-menu button{display:block;width:100%;text-align:left;background:none;border:0;padding:8px 10px;cursor:pointer;color:var(--text);font-size:13px;border-radius:6px}
+  .msg-menu button:hover{background:var(--panel2)}
+  /* FP6 select-all row. */
+  #selectAllRow{margin-top:4px}
+  /* FP7 Filters slide-over (right). */
+  .filter-slide{position:fixed;top:0;right:0;bottom:0;width:320px;max-width:90vw;background:var(--panel);border-left:1px solid var(--line);z-index:90;padding:16px;display:flex;flex-direction:column;box-shadow:-4px 0 16px rgba(0,0,0,.15)}
+  .filter-slide.hidden{display:none}
+  .filter-head{display:flex;align-items:center;justify-content:space-between;font-weight:700;font-size:15px;margin-bottom:12px}
+  .filter-body{display:flex;flex-direction:column;gap:8px;flex:1;overflow:auto}
+  .filter-foot{display:flex;gap:8px;align-items:center;margin-top:12px}
+  /* FP8 green Call button. */
+  .call-green{background:#16a34a;color:#fff;border-color:#16a34a}
+  .call-green:disabled{opacity:.5}
+  /* FP9 composer (two states). */
+  .composer-collapsed{display:flex;gap:8px;align-items:flex-end;width:100%}
+  .composer-collapsed .composer-channel{flex:none;max-width:110px}
+  .composer-collapsed textarea{flex:1}
+  .composer-expanded{display:flex;flex-direction:column;gap:10px;width:100%}
+  .composer-toprow{display:flex;gap:8px;align-items:center}
+  .composer-toprow .btn.active{background:var(--accent);color:#fff}
+  .composer-fromto{display:flex;gap:16px;align-items:center;font-size:13px;flex-wrap:wrap}
+  .composer-fromto select{max-width:260px}
+  .composer-textslot textarea{width:100%;min-height:180px;resize:vertical}
+  .composer-toolbar{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .composer-sendrow{display:flex;gap:8px;align-items:center}
+  #threadPane.composer-full .composer-expanded{position:fixed;inset:0;z-index:80;background:var(--panel);padding:16px;overflow:auto}
+  #threadPane.composer-full .composer-textslot textarea{min-height:40vh}
+  /* FP10 top tabs + panels. */
+  .cc-top-tabs{display:flex;gap:4px;padding:10px 14px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .cc-tab{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);cursor:pointer;font-size:14px;font-weight:600;padding:8px 12px}
+  .cc-tab.active{color:var(--text);border-bottom-color:var(--accent)}
+  .cc-tab-panel{padding:16px 20px;max-width:1100px}
+  .cc-tab-panel h2{font-size:18px;margin-bottom:6px}
+  .cc-tab-panel h3{font-size:15px;margin:14px 0 6px}
+  .cc-table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+  .cc-table th,.cc-table td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+  .cc-table th{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+  /* FP12 opportunity chip + modal. */
+  .opp-chip-btn{background:none;border:1px solid var(--line);border-radius:8px;color:var(--accent);cursor:pointer;font-size:13px;font-weight:600;padding:6px 10px;margin-top:8px;text-align:left}
+  .opp-chip-btn:hover{background:var(--panel2)}
+  .opp-modal{min-width:640px;max-width:860px;width:92%}
+  .opp-layout{display:flex;gap:16px;min-height:320px}
+  .opp-nav{display:flex;flex-direction:column;gap:2px;flex:none;width:210px;border-right:1px solid var(--line);padding-right:12px}
+  .opp-nav button{background:none;border:0;text-align:left;padding:8px 10px;cursor:pointer;color:var(--text);font-size:13px;border-radius:6px}
+  .opp-nav button.active{background:var(--panel2);font-weight:700}
+  .opp-body{flex:1;min-width:0}
+  .opp-foot{display:flex;gap:8px;align-items:center;margin-top:14px}
+  /* FP11 panel (HL Contact Details). */
+  .panel-head{display:flex;align-items:center;justify-content:space-between;font-weight:700;font-size:15px;padding:14px 14px 0}
+  .panel-person{display:flex;gap:10px;align-items:center;padding:12px 14px 4px}
+  .panel-person-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+  .panel-name{font-weight:700;color:var(--text);text-decoration:none}
+  .panel-name:hover{text-decoration:underline}
+  .panel-view{font-size:12px;color:var(--accent);text-decoration:none}
+  .panel-owner-row{display:flex;gap:8px;align-items:center;padding:6px 14px}
+  .panel-owner{background:none;border:0;color:var(--text);cursor:pointer;font-size:13px;font-weight:600;padding:0}
+  .panel-strip{position:absolute;right:0;top:120px;display:flex;flex-direction:column;gap:2px;padding:4px 2px;border-left:1px solid var(--line)}
+  .strip-btn{background:none;border:0;cursor:pointer;font-size:16px;padding:6px 4px;line-height:1;opacity:.75}
+  .strip-btn:hover{opacity:1}
+  .panel-tabs{display:flex;gap:2px;padding:10px 14px 0;border-bottom:1px solid var(--line)}
+  .panel-tab{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);cursor:pointer;font-size:13px;font-weight:600;padding:6px 10px}
+  .panel-tab.active{color:var(--text);border-bottom-color:var(--accent)}
+  .panel-search{padding:10px 14px 0}
+  .panel-tab-body{padding:6px 14px 14px}
+  .panel-folder{margin-top:10px;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+  .panel-folder summary{cursor:pointer;font-weight:700;font-size:13px}
+  .panel-folder-body{margin-top:8px}
+  .panel-subfolder{margin-top:8px}
+  .panel-subfolder summary{cursor:pointer;font-weight:600;font-size:13px;color:var(--accent)}
+  .panel-sec{font-size:13px;font-weight:700;margin:14px 0 6px}
+  .panel-add{color:var(--accent);text-decoration:none;font-weight:600}
+  .opp-card{border:1px solid var(--line);border-radius:8px;padding:10px}
+  .opp-card-top{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:12px}
+  .opp-card-name{font-weight:700;margin-top:4px}
+  .panel-foot{padding:0 14px 14px}
+  .dnd-or{text-align:center;color:var(--muted);font-size:12px;margin:6px 0}
+  /* FP13 bell tabs. */
+  .notif-tabs{display:flex;gap:2px;padding:8px 10px 0;border-bottom:1px solid var(--line)}
+  .notif-tab{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);cursor:pointer;font-size:13px;font-weight:600;padding:6px 10px}
+  .notif-tab.active{color:var(--text);border-bottom-color:var(--accent)}
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />
@@ -226,11 +373,28 @@
 
   <section class="statcards" id="statCards" aria-label="Today by market"></section>
 
+  <!-- Top tabs (Dec 1, 2026 — fresh parity, HL): Conversations /
+       Manual Actions / Snippets / Trigger Links / Analytics / Settings. -->
+  <nav class="cc-top-tabs" id="ccTopTabs">
+    <button type="button" class="cc-tab active" data-top-tab="conversations">Conversations</button>
+    <button type="button" class="cc-tab" data-top-tab="manual-actions">Manual Actions</button>
+    <button type="button" class="cc-tab" data-top-tab="snippets">Snippets</button>
+    <button type="button" class="cc-tab" data-top-tab="trigger-links">Trigger Links</button>
+    <button type="button" class="cc-tab" data-top-tab="analytics">Analytics</button>
+    <button type="button" class="cc-tab" data-top-tab="settings">Settings</button>
+  </nav>
+
   <main class="panes">
     <!-- LEFT: thread list -->
     <section class="pane" aria-label="Conversation list">
       <div class="pane-head">
         <div class="chips" id="marketChips"></div>
+        <!-- Dec 1, 2026 — Conversations parity (HL Team inbox):
+             Unread / All / Recent / Starred tabs with an unread count,
+             plus a sort-direction toggle (↑↓). HL: Unread (1.1K) | All |
+             Recent | Starred. -->
+        <div class="chips" id="listTabs" style="margin-top:8px"></div>
+        <div id="selectAllRow"></div>
         <input class="field" id="searchBox" type="search" placeholder="Search name, phone, or message…">
         <label class="note" style="display:flex;gap:6px;align-items:center;margin-top:8px">
           <input type="checkbox" id="unreadOnly"> Unread only
@@ -270,10 +434,19 @@
       <div class="pane-head">
         <h2 id="threadTitle">No conversation selected</h2>
         <div class="note" id="threadSub"></div>
-        <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
-          <button class="btn small" id="callBtn" type="button" disabled>📞 Call</button>
+        <div id="dndBanner" class="dnd-banner hidden"></div>
+        <div id="oppChip"></div>
+        <div style="display:flex;gap:6px;align-items:center;margin-top:8px;flex-wrap:wrap">
+          <button class="btn small" id="threadFilterBtn" type="button" disabled title="Filter messages">💬⌄</button>
+          <button class="btn small call-green" id="callBtn" type="button" disabled>📞 Call</button>
+          <button class="btn small hidden" id="threadArchiveBtn" type="button" disabled title="Archive conversation">🗀 Archive</button>
+          <button class="btn small" id="threadStarBtn" type="button" disabled title="Add to Favorites">☆</button>
+          <button class="btn small" id="markUnreadBtn" type="button" disabled title="Mark as read / unread">✉ Mark unread</button>
+          <button class="btn small" id="threadDeleteBtn" type="button" disabled title="Delete Conversation">🗑</button>
+          <button class="btn small hidden" id="contactPanelReopen" type="button" title="Show contact details">Contact details ›</button>
           <span class="note" id="callStatus"></span>
         </div>
+        <div id="threadMsgFilterRow" class="hidden" style="margin-top:6px"><span class="note" id="threadMsgFilterLabel"></span> <button type="button" class="btn small" id="threadMsgFilterClear">Show all</button></div>
         <!-- Connect audio (same softphone as the Dialer page): connect once
              per browser and answered sellers ring in here. Without it the
              call still dials, but this tab has nowhere to hear the seller. -->
@@ -308,9 +481,40 @@
         <div class="empty"><div class="big">💬</div><div>Pick a conversation on the left to read it here.</div></div>
       </div>
       <form class="sendbox" id="sendForm">
-        <textarea class="field" id="sendText" placeholder="Type a text…" disabled></textarea>
-        <button class="btn primary" id="sendBtn" type="submit" disabled>Send</button>
+        <div class="composer-collapsed" id="composerCollapsed">
+          <select class="field composer-channel" id="msgChannel" title="Change message channel, current: SMS">
+            <option value="sms" selected>SMS</option>
+            <option value="email" disabled>Email — not connected</option>
+            <option value="whatsapp" disabled>WhatsApp — not connected</option>
+          </select>
+          <textarea class="field" id="sendText" placeholder="Type a message" disabled></textarea>
+          <button class="btn primary" id="sendBtn" type="submit" disabled>➤ Send</button>
+          <button class="btn" id="sendOptionsBtn" type="button" disabled title="Send Options">⌄</button>
+        </div>
+        <div class="composer-expanded hidden" id="composerExpanded">
+          <div class="composer-toprow">
+            <span class="note" id="composerChannelSlot"></span>
+            <button type="button" class="btn small" id="internalCommentBtn" title="Internal Comment — saved as a note, never sent">👁 Internal Comment</button>
+            <span style="flex:1"></span>
+            <button type="button" class="btn small" id="composerCollapseBtn" title="Collapse">–</button>
+            <button type="button" class="btn small" id="composerFullBtn" title="Fullscreen">⛶</button>
+          </div>
+          <div class="composer-fromto"><span>From: <select class="field" id="composerFrom"></select></span><span>To: <span id="composerTo">—</span></span></div>
+          <div class="composer-textslot" id="composerTextSlot"></div>
+          <div class="composer-toolbar">
+            <button type="button" class="btn small" id="emojiBtn" title="Insert Emoji">😊</button>
+            <button type="button" class="btn small" id="attachBtn" title="Attach File">📎 Attach File</button>
+            <input type="file" id="attachInput" class="hidden">
+            <button type="button" class="btn small" id="snippetsBtn" title="Snippets">Snippets ⌄</button>
+            <button type="button" class="btn small" id="triggerLinksBtn" title="Trigger Links">Trigger Links ⌄</button>
+            <button type="button" class="btn small" id="customValuesBtn" title="Custom Values">Custom Values ⌄</button>
+            <button type="button" class="btn small" id="requestPaymentBtn" title="Request Payment">$</button>
+            <button type="button" class="btn small" id="clearComposerBtn" title="Clear Composer">Clear Composer</button>
+          </div>
+          <div class="composer-sendrow"><span class="note" id="composerModeNote"></span><span style="flex:1"></span><span id="composerSendSlot"></span></div>
+        </div>
       </form>
+      <div class="note" id="segCount" style="padding:0 14px 10px;text-align:right"></div>
       <!-- Dialer pod (GoHighLevel-style): dial any number from the
            thread, pick which of our numbers it goes out from, keypad
            for DTMF while on a call. Hidden until a thread is open.
@@ -374,13 +578,131 @@
     </section>
 
     <!-- RIGHT: contact / property panel -->
-    <aside class="pane pane-side" aria-label="Contact details">
+    <aside class="pane pane-side" id="contactPane" aria-label="Contact details">
       <div class="pane-head"><h2>Contact</h2></div>
       <div class="facts" id="contactPanel">
         <div class="empty"><div>Select a conversation to see the contact and property details.</div></div>
       </div>
     </aside>
   </main>
+
+  <!-- Top-tab panels (Dec 1, 2026 — fresh parity, HL). Only
+       Conversations is a live screen; the rest mirror HL's tabs with
+       the data the Command Center actually has (empty states where it
+       has none — never invented rows). -->
+  <section class="cc-tab-panel hidden" id="ccTab-manual-actions" aria-label="Manual Actions">
+    <h2>Manual Actions</h2>
+    <p class="note">Manual Actions are tasks that need to be completed manually. Assign a workflow to a contact and it shows up here until someone marks it done.</p>
+    <div style="display:flex;gap:8px;align-items:center;margin:12px 0;flex-wrap:wrap">
+      <button type="button" class="btn primary" disabled title="No pending tasks">Let's Start</button>
+      <select class="field" id="maWorkflow" style="max-width:280px"></select>
+      <select class="field" id="maAssignee" style="max-width:220px"><option value="">Select Assignee</option></select>
+    </div>
+    <table class="cc-table"><thead><tr><th>Contact</th><th>Workflow</th><th>Assigned To</th><th>Type</th><th>Status</th><th>Date Added</th></tr></thead><tbody id="maTableBody"></tbody></table>
+    <div class="empty" id="maEmpty">Good Work! You have no pending tasks.</div>
+  </section>
+
+  <section class="cc-tab-panel hidden" id="ccTab-snippets" aria-label="Snippets">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <h2 style="margin-right:auto">Snippets</h2>
+      <button type="button" class="btn small" id="snipNewFolder">New Folder</button>
+      <button type="button" class="btn small primary" id="snipNew">+ New Snippet</button>
+    </div>
+    <div class="chips" style="margin:10px 0"><button type="button" class="chip active">All Snippets</button><button type="button" class="chip">Folders</button></div>
+    <input class="field" id="snipSearch" type="search" placeholder="Search snippets…" style="max-width:320px;margin-bottom:10px">
+    <table class="cc-table"><thead><tr><th>Name</th><th>Body</th><th>Folder</th><th>Type</th><th>Date Updated</th></tr></thead><tbody id="snipTableBody"></tbody></table>
+    <div class="note" style="margin-top:8px">Bodies live only in HighLevel — the Command Center has no snippet read path yet, so bodies show "—" until one is built.</div>
+  </section>
+
+  <section class="cc-tab-panel hidden" id="ccTab-trigger-links" aria-label="Trigger Links">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <h2 style="margin-right:auto">Trigger Links</h2>
+      <button type="button" class="btn small primary" id="tlAdd">Add Link</button>
+    </div>
+    <div class="chips" style="margin:10px 0"><button type="button" class="chip active">Link</button><button type="button" class="chip">Analyze</button></div>
+    <table class="cc-table"><thead><tr><th>Name</th><th>Link URL</th><th>Link Key</th><th>Date Added</th></tr></thead><tbody></tbody></table>
+    <div class="empty">No links available.</div>
+  </section>
+
+  <section class="cc-tab-panel hidden" id="ccTab-analytics" aria-label="Analytics">
+    <h2>Analytics</h2>
+    <div class="chips" style="margin:10px 0"><button type="button" class="chip active">SLA performance</button></div>
+    <h3>SLA overview</h3>
+    <p class="note">No SLA are set.</p>
+  </section>
+
+  <section class="cc-tab-panel hidden" id="ccTab-settings" aria-label="Settings">
+    <h2>Settings</h2>
+    <div class="chips" style="margin:10px 0"><button type="button" class="chip active">SLA Settings</button></div>
+    <label class="note" style="display:flex;gap:8px;align-items:center"><input type="checkbox" disabled> SLA enabled</label>
+    <p class="note" style="margin-top:8px">No SLA are set.</p>
+    <button type="button" class="btn small primary" id="slaSetBtn" style="margin-top:8px">Set SLA</button>
+  </section>
+
+  <!-- Opportunity Edit modal (Dec 1, 2026 — fresh parity, HL): the
+       chip in the thread pane opens it. Only the Stage saves — the
+       Command Center's opportunity write path is stage-only
+       (cc-data updateOpportunity); the rest are read-only here. -->
+  <div id="oppModal" class="modal hidden" role="dialog" aria-label="Opportunity details">
+    <div class="modal-card opp-modal">
+      <div class="modal-head"><span>Opportunity</span><button type="button" class="n-x" id="oppModalClose" title="Close">✕</button></div>
+      <div class="opp-layout">
+        <div class="opp-nav">
+          <button type="button" data-opp-nav="details" class="active">Opportunity details</button>
+          <button type="button" data-opp-nav="appointment">Book or update appointment</button>
+          <button type="button" data-opp-nav="tasks">Tasks</button>
+          <button type="button" data-opp-nav="notes">Notes</button>
+          <button type="button" data-opp-nav="payments">Payments</button>
+          <button type="button" data-opp-nav="objects">Associated objects</button>
+          <button type="button" data-opp-nav="fields">Manage fields</button>
+        </div>
+        <div class="opp-body" id="oppModalBody"></div>
+      </div>
+      <div class="opp-foot"><span class="note" id="oppModalNote"></span><span style="flex:1"></span><button type="button" class="btn" id="oppModalCancel">Cancel</button><button type="button" class="btn primary" id="oppModalUpdate">Update</button></div>
+    </div>
+  </div>
+
+  <!-- Message Details modal (Dec 1, 2026 — fresh parity, HL ⋮ menu):
+       one item ("Details") → From / To / direction / date-time / zone. -->
+  <div id="msgDetailsModal" class="modal hidden" role="dialog" aria-label="Message details">
+    <div class="modal-card">
+      <div class="modal-head"><span>Message Details</span><button type="button" class="n-x" id="msgDetailsClose" title="Close">✕</button></div>
+      <div id="msgDetailsBody"></div>
+    </div>
+  </div>
+  <div id="msgMenu" class="msg-menu hidden"></div>
+  <div id="sortMenu" class="msg-menu hidden"></div>
+
+  <!-- Filters slide-over (Dec 1, 2026 — fresh parity, HL): Filter Type
+       / Is / Value, AND/OR disabled, Cancel + Apply. Tag filtering
+       needs the list index to carry tags — it does not yet. -->
+  <div id="filterPanel" class="filter-slide hidden" role="dialog" aria-label="Filters">
+    <div class="filter-head"><span>Filters</span><button type="button" class="n-x" id="filterClose" title="Close">✕</button></div>
+    <div class="filter-body">
+      <label class="lbl" for="filterType">Filter Type</label>
+      <select class="field" id="filterType">
+        <option value="">Select…</option>
+        <option value="market">Market</option>
+        <option value="status">Status</option>
+        <option value="unread">Unread</option>
+      </select>
+      <label class="lbl" for="filterOp">Is</label>
+      <select class="field" id="filterOp">
+        <option value="is">Is</option>
+        <option value="not">Is not</option>
+      </select>
+      <label class="lbl" for="filterValue">Value</label>
+      <select class="field" id="filterValue"><option value="">Select a type first…</option></select>
+      <div class="note" style="margin-top:10px">AND / OR — disabled (a single filter row is supported).</div>
+      <div class="note">Tag filtering needs the list index to carry tags — not available yet.</div>
+    </div>
+    <div class="filter-foot">
+      <button type="button" class="btn small" id="filterClear">Clear filter</button>
+      <span style="flex:1"></span>
+      <button type="button" class="btn small" id="filterCancel">Cancel</button>
+      <button type="button" class="btn small primary" id="filterApply" disabled>Apply</button>
+    </div>
+  </div>
 </div>
 
 <div id="toast"></div>
@@ -425,6 +747,32 @@ var OPENROUTER_API = '/.netlify/functions/openrouter-assist';
 
 var state = {
   market: '',
+  listTab: 'all',
+  /* Fresh parity (Dec 1, 2026 — live HL): sortMode replaces the
+     sortAsc toggle (six-option sort menu); selectedKeys drives the
+     select-all checkboxes; listFilter the Filters slide-over;
+     threadMsgFilter the thread-header message filter; panelTab the
+     contact-panel tabs; topTab the top tab bar; notifTab the bell
+     System/Alert tabs; composerExpanded/composerComment the
+     composer's two states. */
+  sortMode: 'latest-all',
+  selectedKeys: {},
+  listFilter: null,
+  threadMsgFilter: 'all',
+  panelTab: 'all-fields',
+  topTab: 'conversations',
+  notifTab: 'alert',
+  composerExpanded: false,
+  composerComment: false,
+  /* Fresh parity (Dec 1, 2026 — HL panel): the HL contact + its
+     custom-field values/ids, loaded once per thread (fail-soft) and
+     cached for the 30 s refresh. panelSearch is the Field Search box. */
+  selectedHlContact: null,
+  selectedHlCustom: {},
+  selectedHlCustomIds: {},
+  panelSearch: '',
+  searchActive: false,
+  allThreads: null,
   threads: [],
   selectedKey: null,
   selectedThread: null,
@@ -471,6 +819,33 @@ function showError(id, msg) {
 }
 function hideError(id) { document.getElementById(id).classList.add('hidden'); }
 
+/* Initials avatar (Dec 1, 2026 — Conversations parity, HL): "Robert
+   Dancy" -> "RD"; a bare number falls back to the last two digits.
+   Hue is deterministic from the phone digits. Pure functions — the
+   test suite runs them against the real page source. */
+function avatarInitials(name, phone) {
+  var n = String(name || '').trim();
+  if (n) {
+    var parts = n.split(/\s+/).filter(Boolean);
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0].charAt(0) + parts[parts.length - 1].charAt(0)).toUpperCase();
+  }
+  var d = String(phone || '').replace(/\D/g, '');
+  return d.slice(-2) || '??';
+}
+function avatarHue(phone) {
+  var d = String(phone || '').replace(/\D/g, '');
+  var h = 0;
+  for (var i = 0; i < d.length; i++) h = (h * 31 + d.charCodeAt(i)) % 360;
+  return h;
+}
+function avatarHtml(name, phone, cls) {
+  return '<span class="avatar ' + cls + '" style="background:hsl(' + avatarHue(phone) + ',55%,45%)">' + esc(avatarInitials(name, phone)) + '</span>';
+}
+/* Initials avatar (Dec 1, 2026 — Conversations parity, HL): "Robert
+   Dancy" -> "RD"; a bare number falls back to the last two digits.
+   Hue is deterministic from the phone digits. Pure functions — the
+   test suite runs them against the real page source. */
 function fmtPhone(e164) {
   var d = String(e164 || '').replace(/\D/g, '');
   if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
@@ -485,12 +860,114 @@ function fmtTime(ts) {
     }).format(new Date(ts));
   } catch (e) { return new Date(ts).toLocaleString(); }
 }
-function fmtDay(ts) {
+/* List-row time (Dec 1, 2026 — Conversations parity, HL Team inbox):
+   time only for today ("2:18 PM"), date only otherwise ("Nov 30").
+   Bubbles keep fmtTime (full "Dec 1, 2:18 PM"). */
+function fmtListTime(ts) {
+  if (!ts) return '';
   try {
+    var day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ts));
+    var today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    if (day === today) {
+      return new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }).format(new Date(ts));
+    }
+    return new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' }).format(new Date(ts));
+  } catch (e) { return fmtTime(ts); }
+}
+/* List-row time (Dec 1, 2026 — Conversations parity, HL Team inbox):
+   time only for today ("2:18 PM"), date only otherwise ("Nov 30").
+   Bubbles keep fmtTime (full "Dec 1, 2:18 PM"). */
+function fmtDay(ts) {
+  // Dec 1, 2026 — Conversations parity (HL): "Today" / "Yesterday" /
+  // "Nov 5" — no weekday, like the Team inbox separators.
+  try {
+    var fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
+    var day = fmt.format(new Date(ts));
+    var today = fmt.format(new Date());
+    if (day === today) return 'Today';
+    var y = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    if (day === fmt.format(y)) return 'Yesterday';
     return new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric',
+      timeZone: 'America/New_York', month: 'short', day: 'numeric',
     }).format(new Date(ts));
   } catch (e) { return ''; }
+}
+/* Bubble / system-line clock (Dec 1, 2026 — fresh parity, live HL):
+   HighLevel shows only the time under a bubble ("11:01 AM") and on
+   the DND system line ("11:03 AM") — never the full "Dec 1, 2:18 PM".
+   This supersedes the Dec 1 parity note that bubbles keep fmtTime. */
+function fmtClock(ts) {
+  if (!ts) return '';
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit',
+    }).format(new Date(ts));
+  } catch (e) { return ''; }
+}
+/* Tab badge count (Dec 1, 2026 — fresh parity, live HL): the Unread
+   tab carries a blue "1.1K" badge — 1,100 renders as 1.1K, 999 as 999. */
+function fmtCount(n) {
+  n = Math.round(Number(n) || 0);
+  if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'K';
+  return String(n);
+}
+/* Thread-header message filter (Dec 1, 2026 — fresh parity, HL):
+   All / Inbound only / Outbound only / Notes & calls. The New divider
+   is re-indexed inside the filtered view (see renderMessages). */
+function filterThreadMessages(msgs) {
+  var f = state.threadMsgFilter || 'all';
+  if (f === 'all') return msgs;
+  if (f === 'in') return msgs.filter(function (m) { return m.dir === 'in'; });
+  if (f === 'out') return msgs.filter(function (m) { return m.dir === 'out'; });
+  if (f === 'notes') return msgs.filter(function (m) { return m.kind === 'note' || m.kind === 'suggestion' || m.kind === 'call' || m.kind === 'dnd-event'; });
+  return msgs;
+}
+/* Message Details (Dec 1, 2026 — fresh parity, HL): the ⋮ menu on a
+   bubble has exactly one item, "Details" — From / To / Inbound (SMS) /
+   date-time / GMT-05:00 America/New_York (EDT). From/To fall back to
+   the thread's numbers when the message itself carries none. */
+function msgDetailRows(m) {
+  var t = state.selectedThread || {};
+  var contactPhone = fmtPhone(t.phone) || '';
+  var from, to;
+  if (m && m.dir === 'in') {
+    from = contactPhone;
+    to = (m.to ? fmtPhone(m.to) : '') || fmtPhone(t.ourNumber) || '';
+  } else {
+    from = (m && m.from ? fmtPhone(m.from) : '') || fmtPhone(t.ourNumber) || '';
+    to = contactPhone;
+  }
+  return [
+    ['From', from || '—'],
+    ['To', to || '—'],
+    ['Direction', (m && m.dir === 'in' ? 'Inbound' : 'Outbound') + ' (SMS)'],
+    ['Date', fmtTime(m && m.at)],
+    ['Time zone', 'GMT-05:00 America/New_York (EDT)'],
+  ];
+}
+function openMsgDetails(i) {
+  var t = state.selectedThread;
+  if (!t || !t.messages) return;
+  var msgs = filterThreadMessages(t.messages);
+  if (!msgs[i]) return;
+  var rows = msgDetailRows(msgs[i]);
+  document.getElementById('msgDetailsBody').innerHTML = rows.map(function (r) {
+    return '<div class="fact"><div class="k">' + esc(r[0]) + '</div><div class="v">' + esc(r[1]) + '</div></div>';
+  }).join('');
+  document.getElementById('msgDetailsModal').classList.remove('hidden');
+}
+function showMsgMenu(btn, i) {
+  var menu = document.getElementById('msgMenu');
+  if (!menu) return;
+  var r = btn.getBoundingClientRect();
+  menu.innerHTML = '<button type="button" data-msg-details="' + i + '">Details</button>';
+  menu.classList.remove('hidden');
+  menu.style.top = (r.bottom + 4) + 'px';
+  menu.style.left = Math.max(8, r.left - 60) + 'px';
+}
+function hideMsgMenu() {
+  var m = document.getElementById('msgMenu');
+  if (m) m.classList.add('hidden');
 }
 
 async function api(path, body) {
@@ -557,6 +1034,12 @@ function renderStats() {
   }
   var per = state.stats.perMarket || {};
   html = statCard('All markets \u2014 today', state.stats.totals);
+  if (state.statsAt) {
+    html += '<div class="note" style="grid-column:1 / -1">Updated ' + esc(fmtTime(state.statsAt)) + '</div>';
+  }
+  if (state.statsAt) {
+    html += '<div class="note" style="grid-column:1 / -1">Updated ' + esc(fmtTime(state.statsAt)) + '</div>';
+  }
   ['indianapolis', 'carolina', 'kansascity', 'cleveland', 'florida'].forEach(function (m) {
     html += statCard(MARKET_LABELS[m], per[m]);
   });
@@ -572,6 +1055,7 @@ async function loadStats() {
   try {
     state.stats = await api('?action=stats');
     state.statsError = false;
+    state.statsAt = Date.now();
   } catch (e) {
     await new Promise(function (resolve) { setTimeout(resolve, 2000); });
     try {
@@ -587,6 +1071,84 @@ async function loadStats() {
 }
 
 /* ---------- left: thread list ---------- */
+/* List tabs (Dec 1, 2026 — Conversations parity, HL Team inbox):
+   Unread (count badge) / All / Recent / Starred. Recent is the
+   newest-first sort; the sort toggle flips it to oldest-first. */
+var LIST_TABS = [
+  { id: 'all', label: 'All' },
+  { id: 'unread', label: 'Unread' },
+  { id: 'recent', label: 'Recent' },
+  { id: 'starred', label: 'Starred' },
+];
+function unreadCount() {
+  var list = state.allThreads || state.threads || [];
+  return list.reduce(function (n, t) { return n + (t.unread > 0 ? 1 : 0); }, 0);
+}
+/* Sort menu (Dec 1, 2026 — fresh parity, HL): Latest/Oldest ×
+   All/Manual messages. The two SLA sorts are disabled — "SLA has not
+   been set" — and never reach the sort. Manual sorts use lastManualAt
+   (server-set on composer sends), falling back to lastAt. */
+var SORT_MODES = [
+  { id: 'latest-all', label: 'Latest - All Messages', short: '↓ Latest - All' },
+  { id: 'oldest-all', label: 'Oldest - All Messages', short: '↑ Oldest - All' },
+  { id: 'latest-manual', label: 'Latest - Manual Messages', short: '↓ Latest - Manual' },
+  { id: 'oldest-manual', label: 'Oldest - Manual Messages', short: '↑ Oldest - Manual' },
+  { id: 'sla-overdue', label: 'Longest SLA Overdue', short: 'SLA Overdue', disabled: true, note: 'SLA has not been set' },
+  { id: 'sla-next', label: 'Next SLA Target', short: 'Next SLA', disabled: true, note: 'SLA has not been set' },
+];
+function sortLabel() {
+  var m = SORT_MODES.find(function (x) { return x.id === (state.sortMode || 'latest-all'); });
+  return m ? m.short : '↓ Latest - All';
+}
+function showSortMenu(btn) {
+  var menu = document.getElementById('sortMenu');
+  if (!menu) return;
+  menu.innerHTML = SORT_MODES.map(function (m) {
+    var cur = (state.sortMode || 'latest-all') === m.id;
+    return '<button type="button" data-sort-mode="' + m.id + '"' + (m.disabled ? ' disabled' : '') +
+      ' title="' + esc(m.disabled ? m.note : m.label) + '"' +
+      ' style="' + (m.disabled ? 'opacity:.5;cursor:not-allowed' : '') + '">' +
+      (cur ? '✓ ' : '') + esc(m.label) + (m.disabled ? ' — ' + esc(m.note) : '') + '</button>';
+  }).join('');
+  menu.classList.remove('hidden');
+  var r = btn.getBoundingClientRect();
+  menu.style.top = (r.bottom + 4) + 'px';
+  menu.style.left = Math.max(8, r.left) + 'px';
+}
+function hideSortMenu() {
+  var m = document.getElementById('sortMenu');
+  if (m) m.classList.add('hidden');
+}
+function openFilterPanel() {
+  var p = document.getElementById('filterPanel');
+  if (!p) return;
+  if (state.listFilter) {
+    document.getElementById('filterType').value = state.listFilter.type;
+    document.getElementById('filterType').dispatchEvent(new Event('change'));
+    document.getElementById('filterValue').value = state.listFilter.value;
+    document.getElementById('filterOp').value = state.listFilter.op || 'is';
+    document.getElementById('filterApply').disabled = false;
+  }
+  p.classList.remove('hidden');
+}
+function closeFilterPanel() {
+  var p = document.getElementById('filterPanel');
+  if (p) p.classList.add('hidden');
+}
+function renderListTabs() {
+  var el = document.getElementById('listTabs');
+  if (!el) return;
+  var n = unreadCount();
+  el.innerHTML = LIST_TABS.map(function (t) {
+    var badge = t.id === 'unread' && n ? '<span class="tab-badge">' + esc(fmtCount(n)) + '</span>' : '';
+    return '<button type="button" class="chip tab-chip' + (state.listTab === t.id ? ' active' : '') + '" data-list-tab="' + t.id + '">' + badge + '<span>' + esc(t.label) + '</span></button>';
+  }).join('') +
+  '<button type="button" class="chip" id="sortBtn" title="Sort conversations">' + esc(sortLabel()) + '</button>' +
+  '<button type="button" class="chip" id="listFilterBtn" title="Filter conversations">Filter' + (state.listFilter ? ' •' : '') + '</button>';
+}
+/* List tabs (Dec 1, 2026 — Conversations parity, HL Team inbox):
+   Unread (count badge) / All / Recent / Starred. Recent is the
+   newest-first sort; the sort toggle flips it to oldest-first. */
 function renderChips() {
   var el = document.getElementById('marketChips');
   el.innerHTML = MARKETS.map(function (m) {
@@ -617,7 +1179,44 @@ function visibleThreads() {
   var q = rawQ.replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
   var qDigits = rawQ.replace(/\D/g, '');
   var unreadOnly = document.getElementById('unreadOnly').checked;
-  return state.threads.filter(function (t) {
+  // Dec 1, 2026 — Conversations parity: the list tab filters before
+  // the search box does. Unread = unread only; Starred = starred only
+  // (P15); Recent/All = everything, sorted below. Server search
+  // results (P4) are already matches — they bypass the client query
+  // filter (their match may live in a body the client never loaded)
+  // but still honor the tab + the Unread-only checkbox.
+  var tab = state.listTab || 'all';
+  var tabbed = state.threads.filter(function (t) {
+    if (tab === 'unread' && !(t.unread > 0)) return false;
+    if (tab === 'starred' && !t.starred) return false;
+    return true;
+  });
+  // Sort (Dec 1, 2026 — fresh parity, HL sort menu): Latest/Oldest ×
+  // All/Manual. Manual sorts read lastManualAt (0 → falls back to
+  // lastAt). The SLA sorts are disabled in the menu and never reach
+  // this switch.
+  var mode = state.sortMode || 'latest-all';
+  tabbed.sort(function (a, b) {
+    var manual = mode.indexOf('manual') !== -1;
+    var am = manual ? ((a.lastManualAt || 0) || (a.lastAt || 0)) : (a.lastAt || 0);
+    var bm = manual ? ((b.lastManualAt || 0) || (b.lastAt || 0)) : (b.lastAt || 0);
+    return mode.indexOf('oldest') === 0 ? (am - bm) : (bm - am);
+  });
+  // List filter (Dec 1, 2026 — fresh parity, HL Filters slide-over).
+  if (state.listFilter) {
+    var lf = state.listFilter;
+    tabbed = tabbed.filter(function (t) {
+      var hit = false;
+      if (lf.type === 'market') hit = (t.market || '') === lf.value;
+      else if (lf.type === 'status') hit = (t.lastStatus || '') === lf.value;
+      else if (lf.type === 'unread') hit = lf.value === 'unread' ? (t.unread > 0) : !(t.unread > 0);
+      return lf.op === 'not' ? !hit : hit;
+    });
+  }
+  if (state.searchActive) {
+    return tabbed.filter(function (t) { return !unreadOnly || (t.unread > 0); });
+  }
+  return tabbed.filter(function (t) {
     if (unreadOnly && !(t.unread > 0)) return false;
     if (!q && qDigits.length < 3) return true;
     var hayNorm = threadSearchHay(t).replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -635,8 +1234,14 @@ function visibleThreads() {
 }
 function renderThreads() {
   var el = document.getElementById('threadList');
+  // Dec 1, 2026 — Conversations parity: the 30 s tick re-renders this
+  // list — preserve the scroll position, or the list jumps to the top
+  // under Troy while he is scrolled down it (HL preserves scroll).
+  var keepScroll = el ? el.scrollTop : 0;
   var list = visibleThreads();
   document.getElementById('threadCount').textContent = list.length + ' conversation' + (list.length === 1 ? '' : 's');
+  renderListTabs();
+  renderSelectAllRow(list);
   if (!state.threads.length) {
     el.innerHTML = '<div class="empty"><div class="big">📭</div><div>No conversations yet.</div><div class="note">Threads appear here as soon as the first text is sent or received on our own numbers.</div></div>';
     return;
@@ -649,16 +1254,73 @@ function renderThreads() {
     var name = t.name || fmtPhone(t.phone) || t.phone;
     var arrow = t.lastDir === 'out' ? '↗ ' : (t.lastDir === 'in' ? '↙ ' : '');
     return '<div class="thread-item' + (state.selectedKey === t.key ? ' active' : '') + '" data-key="' + esc(t.key) + '">' +
-      '<div class="t-top"><span class="t-name">' + esc(name) + '</span><span class="t-time">' + esc(fmtTime(t.lastAt)) + '</span></div>' +
-      '<div class="t-preview">' + esc(arrow + (t.preview || '')) + '</div>' +
+      '<div class="t-rowwrap">' +
+      '<input type="checkbox" class="row-check" data-check-key="' + esc(t.key) + '"' + (state.selectedKeys[t.key] ? ' checked' : '') + ' title="Select conversation">' +
+      avatarHtml(t.name, t.phone, 'row') + '<div class="t-col">' +
+      '<div class="t-top"><span class="t-name' + (t.unread > 0 ? ' unread' : '') + '">' + esc(name) + '</span><span class="t-time">' + esc(fmtListTime(t.lastAt)) + '</span>' +
+      (t.unread > 0 ? '<span class="unread-badge">' + t.unread + '</span>' : '') + '</div>' +
+      '<div class="t-preview"><span class="t-prev-text">' + esc(arrow + (t.preview || '')) + '</span>' +
+      '<button type="button" class="star-btn" data-star-key="' + esc(t.key) + '" title="' + (t.starred ? 'Unstar' : 'Star') + '">' + (t.starred ? '★' : '☆') + '</button></div>' +
       '<div class="t-meta">' + (t.market ? '<span class="pill">' + esc(MARKET_LABELS[t.market] || t.market) + '</span>' : '') +
-      (t.unread > 0 ? '<span class="unread-badge">' + t.unread + '</span>' : '') + '</div></div>';
+      (t.lastStatus === 'failed' ? '<span class="pill" style="background:rgba(231,76,60,.18);color:#ff8a7a">✗ Failed</span>' : '') + '</div></div></div></div>';
   }).join('');
+  if (el) el.scrollTop = keepScroll;
+}
+/* Select-all + bulk actions (Dec 1, 2026 — fresh parity, HL):
+   a checkbox at the top of the list and one at each row's left edge.
+   Delete / Archive run the server actions per selected thread. */
+function renderSelectAllRow(list) {
+  var row = document.getElementById('selectAllRow');
+  if (!row) return;
+  var keys = list.map(function (t) { return t.key; });
+  var sel = keys.filter(function (k) { return state.selectedKeys[k]; });
+  var all = keys.length > 0 && sel.length === keys.length;
+  var html = '<label style="display:flex;gap:8px;align-items:center;margin-top:8px;font-size:13px">' +
+    '<input type="checkbox" id="selectAllCheck"' + (all ? ' checked' : '') + '> Select all' +
+    (sel.length ? '<span class="note">' + sel.length + ' selected</span>' : '') + '</label>';
+  if (sel.length) {
+    html += '<div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="btn small" id="bulkArchiveBtn">Archive</button>' +
+      '<button type="button" class="btn small danger" id="bulkDeleteBtn">Delete</button>' +
+      '<button type="button" class="btn small" id="bulkClearBtn">Clear</button></div>';
+  }
+  row.innerHTML = html;
+}
+async function bulkArchiveSelected() {
+  var keys = Object.keys(state.selectedKeys).filter(function (k) { return state.selectedKeys[k]; });
+  for (var i = 0; i < keys.length; i++) {
+    var t = (state.allThreads || state.threads).find(function (x) { return x.key === keys[i]; });
+    if (!t) continue;
+    try { await api('', { action: 'archive-thread', phone: t.phone, archived: true }); } catch (e) { /* per-thread, keep going */ }
+  }
+  state.selectedKeys = {};
+  await loadThreads();
+}
+async function bulkDeleteSelected() {
+  var keys = Object.keys(state.selectedKeys).filter(function (k) { return state.selectedKeys[k]; });
+  if (!keys.length) return;
+  if (!window.confirm('Delete ' + keys.length + ' conversation' + (keys.length === 1 ? '' : 's') + '? This removes the thread from the Command Center. The contact and its enrollment are untouched.')) return;
+  for (var i = 0; i < keys.length; i++) {
+    var t = (state.allThreads || state.threads).find(function (x) { return x.key === keys[i]; });
+    if (!t) continue;
+    try { await api('', { action: 'delete-thread', phone: t.phone }); } catch (e) { /* per-thread, keep going */ }
+  }
+  state.selectedKeys = {};
+  if (state.selectedKey && keys.indexOf(state.selectedKey) !== -1) {
+    state.selectedKey = null;
+    state.selectedThread = null;
+    state.selectedContact = null;
+    state.selectedDnd = null;
+    renderContactPanel();
+    renderThreadHead();
+    renderMessages();
+  }
+  await loadThreads();
 }
 async function loadThreads() {
   var q = state.market ? '?action=threads&market=' + encodeURIComponent(state.market) : '?action=threads';
   var data = await api(q);
   state.threads = Array.isArray(data.threads) ? data.threads : [];
+  if (!state.searchActive) state.allThreads = state.threads;
   renderThreads();
 }
 
@@ -690,6 +1352,15 @@ function statusTick(m) {
     var prose = parsed.code ? parsed.prose : (m.failureReason || '');
     return '<span class="st-failed">✗ Failed' + (code ? ' [' + esc(code) + ']' : '') + (prose ? ' — ' + esc(prose) : '') + '</span>';
   }
+  // Dec 1, 2026 — Conversations parity (Kevin Johnson): a message
+  // sent hours ago must never read "Queued" — that word means "not
+  // sent yet". Past the 10-minute delivery-confirmation window it
+  // reads as what it is: sent, awaiting confirmation. Never
+  // "Delivered" — only the webhook/reconcile may claim that.
+  // A message with no status field at all (old record) is stale by
+  // the same rule when it carries an old timestamp.
+  var ageMs = (m.at ? (Date.now() - m.at) : Infinity);
+  if ((m.status === 'queued' || m.status == null) && ageMs > 10 * 60 * 1000) return '<span>Sent — awaiting confirmation</span>';
   return '<span>Queued</span>';
 }
 /* Thread opens at the TOP, like GoHighLevel (Nov 28, 2026 — Troy: the
@@ -703,6 +1374,26 @@ function statusTick(m) {
      call): the reader keeps their place. Was at the bottom? Stays at
      the bottom for the new message. Was reading up the thread? Stays
      exactly where they were — the tick never yanks them to the end. */
+/* Index of the first unread message at open time (Dec 1, 2026 —
+   Conversations parity, HL "New" divider). markedRead counts the
+   inbound messages that were unread when the thread was opened; the
+   divider goes above the oldest of them. 0 / none → -1 (no divider). */
+function newDividerIndex(t, markedRead) {
+  if (!t || !t.messages || !markedRead || markedRead <= 0) return -1;
+  var count = 0;
+  for (var i = t.messages.length - 1; i >= 0; i--) {
+    var m = t.messages[i];
+    if (m && m.dir === 'in' && m.kind !== 'note' && m.kind !== 'suggestion' && m.kind !== 'dnd-event') {
+      count += 1;
+      if (count === markedRead) return i;
+    }
+  }
+  return -1;
+}
+/* Index of the first unread message at open time (Dec 1, 2026 —
+   Conversations parity, HL "New" divider). markedRead counts the
+   inbound messages that were unread when the thread was opened; the
+   divider goes above the oldest of them. 0 / none → -1 (no divider). */
 function renderMessages(opts) {
   var box = document.getElementById('messages');
   var t = state.selectedThread;
@@ -724,10 +1415,19 @@ function renderMessages(opts) {
   } catch (e) { wasAtBottom = true; }
   var html = '';
   var lastDay = '';
-  t.messages.forEach(function (m, i) {
+  // The message filter (thread header) narrows the view; the New
+  // divider is re-indexed inside the filtered list.
+  var msgs = filterThreadMessages(t.messages || []);
+  var divAt = (state.threadMsgFilter || 'all') === 'all' ? state.newDividerAt : newDividerIndex({ messages: msgs }, state.markedRead || 0);
+  if (!msgs.length && (t.messages || []).length) {
+    box.innerHTML = '<div class="empty"><div>No messages match this filter.</div></div>';
+    return;
+  }
+  msgs.forEach(function (m, i) {
+    if (divAt === i) html += '<div class="new-sep"><span>New</span></div>';
     var day = fmtDay(m.at);
     if (day && day !== lastDay) {
-      html += '<div class="day-sep">' + esc(day) + '</div>';
+      html += '<div class="day-sep">📅 ' + esc(day) + '</div>';
       lastDay = day;
     }
     if (m.kind === 'call') {
@@ -737,6 +1437,13 @@ function renderMessages(opts) {
       var label = m.callStatus === 'missed' ? 'Missed call' : m.callStatus === 'voicemail' ? 'Voicemail' : 'Call completed';
       html += '<div class="msg call" data-call-idx="' + i + '"><div class="m-body">📞 ' + esc(label) + '</div>' +
         '<div class="m-meta"><span>' + esc(fmtTime(m.at)) + '</span><span>Details ›</span></div></div>';
+      return;
+    }
+    // DND timeline event (Dec 1, 2026 — Conversations parity, HL):
+    // "DnD enabled by customer for SMS, Email and …" — a centered
+    // grey system line like a call entry, never a bubble.
+    if (m.kind === 'dnd-event') {
+      html += '<div class="sys-line">🔔 ' + esc(m.body) + ' ' + esc(fmtClock(m.at)) + '</div>';
       return;
     }
     // System notes come FIRST (before any dir-based branch): a Sam
@@ -756,8 +1463,20 @@ function renderMessages(opts) {
     // via 'bot' is Amber (the text bot), via 'sam' is Sam (voice).
     // Manual sends carry no via and show no label.
     var viaLabel = m.via === 'bot' ? 'Amber' : m.via === 'sam' ? 'Sam' : '';
-    html += '<div class="msg ' + (m.dir === 'out' ? 'out' : 'in') + '"><div class="m-dir">' + (m.dir === 'out' ? 'Outgoing' : 'Incoming') + (viaLabel ? ' · ' + viaLabel : '') + '</div><div class="m-body">' + esc(m.body) + '</div>' +
-      '<div class="m-meta"><span>' + esc(fmtTime(m.at)) + '</span>' + statusTick(m) + '</div></div>';
+    // HighLevel bubbles carry an avatar (inbound: the contact's
+    // initials; outbound: the sender's "US" mark, teal, as seen in
+    // the live HL thread) and the delivery status BEFORE the time
+    // ("Delivered 10:00 AM"). A message with no delivery info at
+    // all (no status AND no Telnyx id — an HL-sent message, e.g.
+    // Stanley's outbound-only thread) shows only the time.
+    var av = m.dir === 'out'
+      ? '<span class="avatar msg-av" style="background:#0e7490">US</span>'
+      : avatarHtml(t.name || '', t.phone, 'msg');
+    var meta = (m.dir === 'out' && m.id ? statusTick(m) + ' ' : '') + '<span>' + esc(fmtClock(m.at)) + '</span>' +
+      '<button type="button" class="msg-menu-btn" data-msg-idx="' + i + '" title="Message details">⋮</button>';
+    html += '<div class="msg-wrap ' + (m.dir === 'out' ? 'out' : 'in') + '">' + av +
+      '<div class="msg ' + (m.dir === 'out' ? 'out' : 'in') + '"><div class="m-dir">' + (m.dir === 'out' ? 'Outgoing' : 'Incoming') + (viaLabel ? ' · ' + viaLabel : '') + '</div><div class="m-body">' + esc(m.body) + '</div>' +
+      '<div class="m-meta">' + meta + '</div></div></div>';
   });
   box.innerHTML = html;
   if (opts && opts.atTop) box.scrollTop = 0;
@@ -821,6 +1540,71 @@ function resolvedThreadContact() {
     phone: t.phone || c.phone || '',
   };
 }
+/* HighLevel contact for the panel (Dec 1, 2026 — fresh parity, HL):
+   the enrollment record carries contract fields, but the panel's
+   Contact / General Info / Additional Info folders read the HL
+   contact (customFields by name) for everything else, plus the field
+   ids the Save needs. Loaded once per thread, fail-soft; the 30 s
+   refresh re-renders from the cache, never refetches. */
+async function loadHlContactForPanel(phone) {
+  try {
+    var res = await fetch('/.netlify/functions/cc-data?action=contactlookup&query=' + encodeURIComponent(phone), { credentials: 'include' });
+    var data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (!res.ok || !data || !data.ok || !data.contact) return;
+    var c = data.contact;
+    state.selectedHlContact = c;
+    var vals = {};
+    var ids = {};
+    (Array.isArray(c.customFields) ? c.customFields : []).forEach(function (f) {
+      if (!f || f.name == null) return;
+      var key = String(f.name).toLowerCase();
+      vals[key] = f.value == null ? '' : String(f.value);
+      if (f.id) ids[key] = String(f.id);
+    });
+    state.selectedHlCustom = vals;
+    state.selectedHlCustomIds = ids;
+    // Field defs fill in the ids for custom fields with no value yet
+    // (the lookup only returns fields that hold a value).
+    try {
+      var defsRes = await fetch('/.netlify/functions/cc-data?action=customfields', { credentials: 'include' });
+      var defsData = null;
+      try { defsData = await defsRes.json(); } catch (e2) { defsData = null; }
+      if (defsRes.ok && defsData && Array.isArray(defsData.fields)) {
+        defsData.fields.forEach(function (d) {
+          if (d && d.name && d.id) {
+            var k = String(d.name).toLowerCase();
+            if (!ids[k]) ids[k] = String(d.id);
+          }
+        });
+        state.selectedHlCustomIds = ids;
+      }
+    } catch (e3) { /* defs are a save-time nicety, not a render blocker */ }
+    renderContactPanel();
+  } catch (e) { /* panel renders from the enrollment record alone */ }
+}
+/* Icon-strip actions (Dec 1, 2026 — fresh parity, HL screenshot).
+   The 11th strip icon could not be identified from the photo. The
+   Payments strip item has no CC page — it says so honestly. */
+function handleStripAction(action) {
+  if (action === 'profile' || action === 'all-fields') { state.panelTab = 'all-fields'; renderContactPanel(); return; }
+  if (action === 'history' || action === 'share' || action === 'tasks' || action === 'actions') { state.panelTab = 'actions'; renderContactPanel(); return; }
+  if (action === 'people' || action === 'followers') { toast("Followers aren't tracked in the Command Center yet."); return; }
+  if (action === 'edit') {
+    state.panelTab = 'all-fields'; renderContactPanel();
+    var f = document.getElementById('pFirstName'); if (f) f.focus();
+    return;
+  }
+  if (action === 'calendar') { window.open('calendar.html', '_blank'); return; }
+  if (action === 'contracts') { window.open('contracts.html', '_blank'); return; }
+  if (action === 'payments') { toast('Payments live in HighLevel for now — no payments page in the Command Center yet.'); return; }
+  if (action === 'ai') {
+    state.panelTab = 'all-fields'; renderContactPanel();
+    var cp = document.getElementById('contactPanel');
+    if (cp) cp.scrollTop = cp.scrollHeight; // AI assist is last in All fields
+    return;
+  }
+}
 function renderContactPanel() {
   var el = document.getElementById('contactPanel');
   var t = state.selectedThread;
@@ -828,13 +1612,129 @@ function renderContactPanel() {
     el.innerHTML = '<div class="empty"><div>Select a conversation to see the contact and property details.</div></div>';
     return;
   }
-  // The 30s refresh re-renders this panel — if Troy is mid-typing
-  // in a LOI price/terms field, hand focus (and caret) back to the
-  // fresh input so his typing is never interrupted (Nov 28, 2026).
+  // The 30s refresh re-renders this panel — if Troy is mid-typing in
+  // a field, hand focus (and caret) back to the fresh input so his
+  // typing is never interrupted (Nov 28, 2026). The list covers every
+  // panel input id.
   var ae = (typeof document !== 'undefined' && document.activeElement) || null;
-  var aeId = (ae && (ae.id === 'loiOfferPrice' || ae.id === 'loiTerms')) ? ae.id : null;
+  var PANEL_FOCUS_IDS = ['loiOfferPrice', 'loiTerms', 'tagAddInput', 'panelFieldSearch',
+    'pFirstName', 'pLastName', 'pEmail', 'pPhone', 'pDob', 'pSource', 'pType',
+    'pBusiness', 'pStreet', 'pCity', 'pState', 'pPostal', 'pWebsite', 'pCountry',
+    'pYourWebsite', 'pOrigAgreement', 'pAssigneeName', 'pCounty', 'pPrice', 'pEmd',
+    'pAssignmentFee', 'pAssigneeTotal', 'pAssigneeEmd', 'pLao', 'pMao', 'pLegal',
+    'pInspection', 'pApn', 'pContractDate', 'pMortgage', 'pLender', 'pRate', 'pArv',
+    'pListSources', 'pStackCount', 'pStackTier', 'pPropCounty', 'pPropState', 'pClosing',
+    'pConsent', 'pMarketingConsent'];
+  var aeId = (ae && PANEL_FOCUS_IDS.indexOf(ae.id) !== -1) ? ae.id : null;
   var aePos = null;
   if (aeId && ae.selectionStart != null) { try { aePos = ae.selectionStart; } catch (e) { aePos = null; } }
+  var tab = state.panelTab || 'all-fields';
+  var html = panelHead() + panelIconStrip() +
+    '<div class="panel-tabs">' +
+    '<button type="button" class="panel-tab' + (tab === 'all-fields' ? ' active' : '') + '" data-panel-tab="all-fields">All fields</button>' +
+    '<button type="button" class="panel-tab' + (tab === 'dnd' ? ' active' : '') + '" data-panel-tab="dnd">DND</button>' +
+    '<button type="button" class="panel-tab' + (tab === 'actions' ? ' active' : '') + '" data-panel-tab="actions">Actions</button>' +
+    '</div>' +
+    '<div class="panel-search"><input class="field" id="panelFieldSearch" type="search" placeholder="Search fields and folders" value="' + esc(state.panelSearch || '') + '"></div>';
+  if (tab === 'dnd') html += '<div class="panel-tab-body">' + dndSection() + '</div>';
+  else if (tab === 'actions') html += '<div class="panel-tab-body">' + actionsSection() + '</div>';
+  else html += '<div class="panel-tab-body">' + allFieldsSection() + '</div>';
+  html += '<div class="panel-foot">' + panelFooter() + '</div>';
+  el.innerHTML = html;
+  if (aeId) {
+    var nf = document.getElementById(aeId);
+    if (nf) {
+      nf.focus();
+      if (aePos != null) { try { nf.setSelectionRange(aePos, aePos); } catch (e) {} }
+    }
+  }
+  filterPanelFields();
+  var saveBtn = document.getElementById('btnSavePanelFields');
+  if (saveBtn) saveBtn.addEventListener('click', savePanelFields);
+  var sendBtn = document.getElementById('btnPanelSendContract');
+  if (sendBtn) sendBtn.addEventListener('click', function () {
+    if (typeof window.esignOpenSheetForContact === 'function') {
+      var c = state.selectedContact || {};
+      window.esignOpenSheetForContact({
+        contactId: c.hlContactId || null, phone: t.phone, name: c.name || '',
+        email: c.email || '', address1: c.address1 || '', city: c.city || '',
+        state: c.state || '', postalCode: c.postalCode || '',
+        contractFields: panelContractFields(), pricing: panelPricing(),
+      });
+    } else {
+      toast('Contract sheet is not loaded on this page yet.');
+    }
+  });
+  var masterCheck = document.getElementById('dndMasterCheck');
+  if (masterCheck) masterCheck.addEventListener('change', function () {
+    var v = masterCheck.checked;
+    setDnd({ sms: v, email: v, call: v }).catch(function (e) {
+      toast('DND update failed: ' + (e && e.message ? e.message : e));
+      renderContactPanel();
+    });
+  });
+  var ownerBtn = document.getElementById('panelOwnerBtn');
+  if (ownerBtn) ownerBtn.addEventListener('click', function () {
+    toast("Owner assignment lives in HighLevel — the Command Center doesn't track owners yet.");
+  });
+  var folBtn = document.getElementById('panelFollowersBtn');
+  if (folBtn) folBtn.addEventListener('click', function () {
+    toast("Followers aren't tracked in the Command Center yet.");
+  });
+  var closeBtn = document.getElementById('panelCloseBtn');
+  if (closeBtn) closeBtn.addEventListener('click', function () {
+    document.getElementById('contactPane').classList.add('hidden');
+    document.getElementById('contactPanelReopen').classList.remove('hidden');
+  });
+}
+/* Panel head (Dec 1, 2026 — fresh parity, HL): avatar, bold clickable
+   name, "View contact details", Owner + Followers. Owner/Followers
+   values are NOT available from the CC's HL read path — the panel
+   says Unassigned / — honestly and flags the gap. */
+function panelHead() {
+  var t = state.selectedThread;
+  var rc = resolvedThreadContact();
+  var phoneDigits = String(t.phone || '').replace(/\D/g, '');
+  var link = 'contacts.html?phone=' + encodeURIComponent(phoneDigits);
+  return '<div class="panel-head"><span>Contact Details</span><button type="button" class="n-x" id="panelCloseBtn" title="Hide contact details">✕</button></div>' +
+    '<div class="panel-person">' + avatarHtml(rc.name, t.phone, 'head') +
+    '<div class="panel-person-main"><a href="' + esc(link) + '" class="panel-name">' + esc(rc.name || fmtPhone(t.phone) || t.phone) + '</a>' +
+    '<a href="' + esc(link) + '" class="panel-view">View contact details</a></div></div>' +
+    '<div class="panel-owner-row"><span class="note">Owner</span><button type="button" class="panel-owner" id="panelOwnerBtn" title="Owner assignment lives in HighLevel">Unassigned ⌄</button>' +
+    '<button type="button" class="btn small" id="panelFollowersBtn" title="Followers">Followers</button></div>';
+}
+/* Icon strip (Dec 1, 2026 — fresh parity, HL screenshot): 10
+   icon-only buttons on the panel's far right edge. The 11th icon in
+   the inventory could not be identified from the photo — flagged. */
+function panelIconStrip() {
+  var items = [
+    ['profile', '👤', 'Contact details', 'all-fields'],
+    ['history', '🕐', 'Activities', 'actions'],
+    ['share', '🔗', 'Associated objects', 'actions'],
+    ['people', '👥', 'Followers', 'followers'],
+    ['tasks', '☑', 'Tasks', 'actions'],
+    ['edit', '✏️', 'Edit name', 'edit'],
+    ['calendar', '📅', 'Calendars', 'calendar'],
+    ['docs', '📄', 'Contracts', 'contracts'],
+    ['payments', '💲', 'Payments', 'payments'],
+    ['ai', '✨', 'AI assist', 'ai'],
+  ];
+  return '<div class="panel-strip">' + items.map(function (it) {
+    return '<button type="button" class="strip-btn" data-strip-action="' + it[0] + '" title="' + esc(it[2]) + '">' + it[1] + '</button>';
+  }).join('') + '</div>';
+}
+/* All fields tab (Dec 1, 2026 — fresh parity, HL): the facts row,
+   tags, then the folders in HL order — Contact, General Info,
+   Additional Info (LAO before MAO), Form | Cash Offer Form. The
+   Additional Info folder holds the contract fields (same p* ids as
+   before, so savePanelFields / the Send Contract sheet keep working)
+   and defaults OPEN — Troy asked for APN/legal/ARV/MAO/LAO to be
+   visible without digging. */
+function allFieldsSection() {
+  var t = state.selectedThread;
+  var c = state.selectedContact || {};
+  var hl = state.selectedHlContact || {};
+  var p = (c.pricing && typeof c.pricing === 'object') ? c.pricing : {};
   var msgs = t.messages || [];
   var first = msgs[0];
   var last = msgs[msgs.length - 1];
@@ -843,8 +1743,12 @@ function renderContactPanel() {
     return '<div class="fact"><div class="k">' + esc(k) + '</div><div class="v' + (tbd ? ' tbd' : '') + '">' + esc(tbd ? '—' : v) + '</div></div>';
   }
   var rc = resolvedThreadContact();
-  el.innerHTML =
-    fact('Name', rc.name) +
+  var nameParts = String(rc.name || '').trim().split(/\s+/);
+  var firstName = hl.firstName || c.firstName || (nameParts[0] || '');
+  var lastName = hl.lastName || c.lastName || (nameParts.length > 1 ? nameParts.slice(1).join(' ') : '');
+  var legal = c.legalDescription || '';
+  var contactType = hl.type || c.contactType || 'Lead';
+  var html =
     fact('Phone', fmtPhone(t.phone)) +
     fact('Texting from', t.ourNumber ? fmtPhone(t.ourNumber) : '') +
     fact('Market', t.market ? (MARKET_LABELS[t.market] || t.market) : '') +
@@ -852,16 +1756,264 @@ function renderContactPanel() {
     fact('Messages', String(msgs.length)) +
     fact('First message', first ? fmtTime(first.at) : '') +
     fact('Last activity', last ? fmtTime(last.at) : '') +
-    dndSection() +
+    tagsSection() +
+    '<details class="panel-folder" open><summary>Contact</summary><div class="panel-folder-body">' +
+    panelField('pFirstName', 'First name', firstName) +
+    panelField('pLastName', 'Last name', lastName) +
+    panelField('pEmail', 'Email', hl.email || c.email || '') +
+    panelField('pPhone', 'Phone', hl.phone || t.phone || '') +
+    panelSelect('pType', 'Contact type', contactType, ['Lead', 'Customer', 'Prospect', 'Other']) +
+    '<details class="panel-subfolder"><summary>View More</summary><div class="panel-folder-body">' +
+    panelField('pDob', 'Date of birth', hl.dateOfBirth || c.dob || '') +
+    panelField('pSource', 'Contact source', hl.source || c.contactSource || '') +
+    '</div></details>' +
+    '</div></details>' +
+    '<details class="panel-folder"><summary>General Info</summary><div class="panel-folder-body">' +
+    panelField('pBusiness', 'Business name', panelVal(c, 'business name', c.businessName)) +
+    panelField('pStreet', 'Street address', hl.address1 || c.address1 || '') +
+    panelField('pCity', 'City', hl.city || c.city || '') +
+    panelField('pState', 'State', hl.state || c.state || '') +
+    panelField('pPostal', 'Postal code', hl.postalCode || c.postalCode || '') +
+    panelField('pWebsite', 'Website', panelVal(c, 'website', c.website)) +
+    panelField('pCountry', 'Country', hl.country || c.country || '') +
+    '</div></details>' +
+    '<details class="panel-folder" open><summary>Additional Info</summary><div class="panel-folder-body">' +
+    panelField('pYourWebsite', 'Your website', panelVal(c, 'your website', '')) +
+    panelField('pOrigAgreement', 'original_agreement_date', panelVal(c, 'original_agreement_date', '')) +
+    panelField('pAssigneeName', 'assignee_name', panelVal(c, 'assignee_name', '')) +
+    panelField('pCounty', 'county', c.county || '') +
+    panelField('pPrice', 'contract_price', c.contractPrice || '') +
+    panelField('pEmd', 'emd_deposit', c.emd || '') +
+    panelField('pAssignmentFee', 'assignment_fee', panelVal(c, 'assignment_fee', '')) +
+    panelField('pAssigneeTotal', 'assignee_total_price', panelVal(c, 'assignee_total_price', '')) +
+    panelField('pAssigneeEmd', 'assignee_emd', panelVal(c, 'assignee_emd', '')) +
+    panelField('pLao', 'LAO', p.lao) +
+    panelField('pMao', 'MAO', p.mao) +
+    panelField('pLegal', 'Legal Description', legal) +
+    panelField('pInspection', 'Inspection Period', panelVal(c, 'inspection period', '')) +
+    panelField('pApn', 'APN', c.apn) +
+    panelField('pContractDate', 'Contract Date', panelVal(c, 'contract date', c.contractDate)) +
+    panelField('pMortgage', 'Mortgage Balance', panelVal(c, 'mortgage balance', '')) +
+    panelField('pLender', 'Lender Name', panelVal(c, 'lender name', '')) +
+    panelField('pRate', 'Interest Rate', panelVal(c, 'interest rate', '')) +
+    panelField('pArv', 'ARV', p.arv) +
+    panelField('pListSources', 'List Sources', panelVal(c, 'list sources', '')) +
+    panelField('pStackCount', 'Stack Count', panelVal(c, 'stack count', '')) +
+    panelField('pStackTier', 'Stack Tier', panelVal(c, 'stack tier', '')) +
+    panelField('pPropCounty', 'Property County', panelVal(c, 'property county', c.county)) +
+    panelField('pPropState', 'Property State', panelVal(c, 'property state', c.state)) +
+    panelField('pClosing', 'Closing Date', c.closingDate || '') +
+    '</div>' +
+    '<div class="dnd-state">' + (legal
+      ? 'Legal description on file — contract send is available.'
+      : '⛔ No legal description on file — type it here and save before any contract goes out.') + '</div>' +
+    '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">' +
+    '<button type="button" class="btn small primary" id="btnSavePanelFields">Save fields</button>' +
+    '<button type="button" class="btn small" id="btnPanelSendContract">✍️ Send contract</button>' +
+    '</div>' +
+    '<div class="dnd-state" id="panelFieldsMsg"></div>' +
+    '</details>' +
+    '<details class="panel-folder"><summary>Form | Cash Offer Form - Website</summary><div class="panel-folder-body">' +
+    panelSelect('pConsent', 'Consent', panelVal(c, 'consent', ''), ['', 'Yes', 'No']) +
+    panelSelect('pMarketingConsent', 'Marketing Consent', panelVal(c, 'marketing consent', ''), ['', 'Yes', 'No']) +
+    '</div></details>' +
     openrouterSection();
-  if (aeId) {
-    var nf = document.getElementById(aeId);
-    if (nf) {
-      nf.focus();
-      if (aePos != null) { try { nf.setSelectionRange(aePos, aePos); } catch (e) {} }
-    }
-  }
+  return html;
 }
+/* Actions tab (Dec 1, 2026 — fresh parity, HL): Opportunities (+ Add),
+   Workflows (Active = this market's SMS workflow; Past = the bot /
+   watchdog / opt-out workflows), Client portal. */
+function actionsSection() {
+  var t = state.selectedThread;
+  var o = t && t.opportunity;
+  var market = t ? t.market : '';
+  var marketLabel = market ? (MARKET_LABELS[market] || market) : '';
+  var oppCard = '';
+  if (o) {
+    oppCard = '<div class="opp-card"><div class="opp-card-top"><span>' + esc((o.pipeline || 'Lead') + ' > ' + (o.stage || 'New Lead')) + '</span>' +
+      '<button type="button" class="btn small" id="panelOppMenuBtn" title="Opportunity options">⋮</button></div>' +
+      '<div class="opp-card-name">' + esc(o.name || '') + '</div>' +
+      '<div class="note">' + esc(o.status ? ('Status: ' + o.status) : 'Status: Open') + ' · ' + esc(o.value != null && o.value !== '' ? ('$' + Number(o.value).toLocaleString()) : '$0.00') + '</div>' +
+      '<div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="btn small" id="panelOppView">View</button>' +
+      '<button type="button" class="btn small" id="panelOppEdit">Edit</button></div></div>';
+  } else {
+    oppCard = '<div class="note">No opportunities yet.</div>';
+  }
+  var past = marketLabel
+    ? ['Watchdog Check — ' + marketLabel, 'Custom Bot Reply — ' + marketLabel, 'Legal Keyword Opt-Out']
+    : ['Watchdog Check', 'Custom Bot Reply', 'Legal Keyword Opt-Out'];
+  return '<h3 class="panel-sec">Opportunities <a href="pipeline.html" class="panel-add" title="Add opportunity">+ Add</a></h3>' +
+    oppCard +
+    '<h3 class="panel-sec">Workflows</h3>' +
+    '<div class="fact"><div class="k">Active</div><div class="v">' + (market ? '<span class="pill">' + esc(market + ' sms') + '</span>' : '—') + '</div></div>' +
+    '<div class="fact"><div class="k">Past</div><div class="v">' + past.map(function (w) { return esc(w); }).join('<br>') + '</div></div>' +
+    '<h3 class="panel-sec">Client portal</h3>' +
+    '<div class="fact"><div class="k">Course Access</div><div class="v tbd">—</div></div>' +
+    '<div class="fact"><div class="k">Community groups</div><div class="v tbd">—</div></div>' +
+    '<div class="note">Client portal data isn\'t in the Command Center yet.</div>';
+}
+/* Panel footer (Dec 1, 2026 — fresh parity, HL): Created by/on from
+   the HL contact (dateAdded) when known, else the enrollment record. */
+function panelFooter() {
+  var hl = state.selectedHlContact || {};
+  var c = state.selectedContact || {};
+  var createdBy = hl.createdBy || c.source || '';
+  var createdAt = hl.dateAdded || hl.createdAt || c.enrolledAt || c.createdAt || null;
+  var audit = '';
+  if (hl.id && hl.locationId) {
+    audit = '<a class="btn small" href="https://app.gohighlevel.com/v2/location/' + encodeURIComponent(hl.locationId) + '/contacts/detail/' + encodeURIComponent(hl.id) + '" target="_blank" rel="noopener">Audit logs</a>';
+  } else if (hl.id) {
+    audit = '<button type="button" class="btn small" disabled title="HighLevel location is not linked">Audit logs</button>';
+  } else {
+    audit = '<button type="button" class="btn small" disabled title="No HighLevel contact linked">Audit logs</button>';
+  }
+  return '<div class="note">Created by: ' + esc(createdBy || '—') + '</div>' +
+    '<div class="note">Created on: ' + esc(createdAt ? fmtTime(createdAt) : '—') + '</div>' +
+    '<div style="margin-top:8px">' + audit + '</div>';
+}
+/* Field Search (Dec 1, 2026 — fresh parity, HL): filters the folder
+   fields client-side by label + value. */
+function filterPanelFields() {
+  var q = String(state.panelSearch || '').trim().toLowerCase();
+  document.querySelectorAll('#contactPanel .panel-field').forEach(function (row) {
+    if (!q) { row.classList.remove('hidden'); return; }
+    var hay = row.getAttribute('data-label') || '';
+    row.classList.toggle('hidden', hay.indexOf(q) === -1);
+  });
+}
+
+function panelField(id, label, value) {
+  return '<div class="panel-field" data-label="' + esc((label + ' ' + (value || '')).toLowerCase()) + '"><label style="display:block;margin-bottom:8px">' + esc(label) +
+    '<input type="text" id="' + id + '" value="' + esc(value || '') + '"' +
+    ' style="width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:13px;margin-top:3px"></label></div>';
+}
+function panelSelect(id, label, value, options) {
+  var opts = options.map(function (o) {
+    return '<option value="' + esc(o) + '"' + (String(value) === String(o) ? ' selected' : '') + '>' + esc(o) + '</option>';
+  }).join('');
+  return '<div class="panel-field" data-label="' + esc((label + ' ' + (value || '')).toLowerCase()) + '"><label style="display:block;margin-bottom:8px">' + esc(label) +
+    '<select id="' + id + '" style="width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:13px;margin-top:3px">' + opts + '</select></label></div>';
+}
+/* Panel value resolution (Dec 1, 2026 — fresh parity, HL): the
+   enrollment record wins for contract fields; the HL custom-field
+   map (by lowercase name) wins for everything else; blank is '' —
+   the input shows empty, the way HL shows "--". */
+function panelVal(c, hlKey, fallback) {
+  var v = (state.selectedHlCustom || {})[String(hlKey).toLowerCase()];
+  if (v != null && v !== '') return v;
+  if (fallback != null && fallback !== '') return fallback;
+  return '';
+}
+/* Manual contract fields (Mission C, Dec 1) — the HL Contact Details
+   panel, same layout: General Info above (name/phone/address facts,
+   already rendered), Additional Info collapsible here. Values come
+   from state.selectedContact, which the thread action fills from the
+   enrollment record (P5b) — a thread with no enrollment shows blanks,
+   never invented values. ONE legal input on this panel (pLegal); the
+   drawer keeps its own (dLegal). Draft LOI is untouched. */
+
+function panelContractFields() {
+  function v(id) { var el = document.getElementById(id); return el ? el.value : ''; }
+  return {
+    contractPrice: v('pPrice'), emd: v('pEmd'), apn: v('pApn'),
+    legal: v('pLegal'), county: v('pCounty'), closingDate: v('pClosing'),
+  };
+}
+function panelPricing() {
+  function v(id) { var el = document.getElementById(id); return el ? el.value : ''; }
+  return { arv: v('pArv'), mao: v('pMao'), lao: v('pLao') };
+}
+async function savePanelFields() {
+  var t = state.selectedThread;
+  var msg = document.getElementById('panelFieldsMsg');
+  if (!t || !t.phone) { if (msg) msg.textContent = 'No conversation selected.'; return; }
+  function v(id) { var el = document.getElementById(id); return el ? el.value : ''; }
+  var cf = {
+    firstName: v('pFirstName'), lastName: v('pLastName'),
+    email: v('pEmail'), address1: v('pStreet'), city: v('pCity'), state: v('pState'),
+    postalCode: v('pPostal'), businessName: v('pBusiness'), website: v('pWebsite'),
+    country: v('pCountry'), dob: v('pDob'), contactSource: v('pSource'), contactType: v('pType'),
+    apn: v('pApn'), legalDescription: v('pLegal'),
+    contractPrice: v('pPrice'), emd: v('pEmd'), county: v('pCounty'), closingDate: v('pClosing'),
+    pricing: { arv: v('pArv'), mao: v('pMao'), lao: v('pLao') },
+  };
+  cf.name = (cf.firstName + ' ' + cf.lastName).trim();
+  var notes = [];
+  try {
+    var res = await fetch('/.netlify/functions/cc-enroll-api', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'update', phone: t.phone, fields: cf,
+        hlContactId: (state.selectedContact && state.selectedContact.hlContactId) || '',
+      }),
+    });
+    var data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || ('Save failed (HTTP ' + res.status + ').'));
+    // Keep the panel's own copy in sync so the 30s refresh shows the
+    // saved values instead of the pre-save ones.
+    var c = state.selectedContact || {};
+    Object.keys(cf).forEach(function (k) { if (k !== 'pricing') c[k] = cf[k]; });
+    c.pricing = cf.pricing;
+    notes.push('Saved.' + (data.hlSync && data.hlSync !== 'ok' && data.hlSync !== 'ok-nothing-to-write' ? ' HighLevel sync: ' + data.hlSync + '.' : ' Synced to HighLevel.'));
+  } catch (e) {
+    if (msg) msg.textContent = 'Could not save the fields: ' + (e.message || 'unknown error');
+    return;
+  }
+  // Assignee + extra custom fields (Additional Info + Form folders)
+  // save to the HL contact via esign save-custom-fields, by HL field
+  // id from the lookup/defs map. Contact/contract fields above stay
+  // on the enroll-api path (its HL sync covers contract + pricing).
+  var hlId = (state.selectedHlContact && state.selectedHlContact.id) || (state.selectedContact && state.selectedContact.hlContactId) || '';
+  if (hlId) {
+    var EXTRA = [
+      ['pAssigneeName', 'assignee_name'], ['pAssigneeEmd', 'assignee_emd'],
+      ['pAssigneeTotal', 'assignee_total_price'], ['pAssignmentFee', 'assignment_fee'],
+      ['pYourWebsite', 'your website'], ['pOrigAgreement', 'original_agreement_date'],
+      ['pInspection', 'inspection period'], ['pContractDate', 'contract date'],
+      ['pMortgage', 'mortgage balance'], ['pLender', 'lender name'], ['pRate', 'interest rate'],
+      ['pListSources', 'list sources'], ['pStackCount', 'stack count'], ['pStackTier', 'stack tier'],
+      ['pPropCounty', 'property county'], ['pPropState', 'property state'],
+      ['pConsent', 'consent'], ['pMarketingConsent', 'marketing consent'],
+    ];
+    var ids = state.selectedHlCustomIds || {};
+    var vals = state.selectedHlCustom || {};
+    var writes = [];
+    var missingIds = [];
+    EXTRA.forEach(function (pair) {
+      var val = String(v(pair[0]) || '').trim();
+      if (!val) return;
+      var id = ids[String(pair[1]).toLowerCase()];
+      if (id) writes.push({ id: id, value: val });
+      else missingIds.push(pair[1]);
+    });
+    if (writes.length) {
+      try {
+        var r3 = await fetch('/.netlify/functions/esign?action=save-custom-fields', {
+          method: 'POST', credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'save-custom-fields', contactId: hlId, fields: writes }),
+        });
+        var d3 = null; try { d3 = await r3.json(); } catch (e3) { d3 = null; }
+        if (r3.ok && d3 && d3.ok) {
+          notes.push('Custom fields synced to HighLevel (' + (d3.written || 0) + ' written).');
+          writes.forEach(function (w) {
+            var key = Object.keys(ids).find(function (k) { return ids[k] === w.id; });
+            if (key) vals[key] = w.value;
+          });
+          state.selectedHlCustom = vals;
+        } else notes.push('Custom fields could not sync to HighLevel.');
+      } catch (e4) { notes.push('Custom fields could not sync to HighLevel.'); }
+    }
+    if (missingIds.length) notes.push('No HighLevel field id for: ' + missingIds.join(', ') + ' — those values saved locally only.');
+  } else {
+    notes.push('No HighLevel contact linked — assignee/custom fields saved locally only.');
+  }
+  if (msg) msg.textContent = notes.join(' ');
+  renderContactPanel();
+}
+
 /* Manual DND — same panel Troy uses in the HighLevel app: per-channel
    toggles (Text Messages / Email / Calls & voicemail) plus one-action
    seal and clear. State comes from the server (cc-dnd) on every
@@ -887,6 +2039,26 @@ function hlSyncLine(d) {
   else return '';
   return '<div class="dnd-state">' + esc(line) + '</div>';
 }
+/* Tags (Dec 1, 2026 — Conversations parity, HL "Tags (4) +"): the
+   enrollment tags as removable pills + an add box. The `dnc` tag is
+   never removable here — the DND panel owns the seal (P30c refuses
+   it server-side too); it renders with a lock note instead of an ×. */
+function tagsSection() {
+  var c = state.selectedContact || {};
+  var tags = Array.isArray(c.tags) ? c.tags : [];
+  var pills = tags.map(function (tag) {
+    var locked = String(tag).trim().toLowerCase() === 'dnc';
+    return '<span class="pill">' + esc(tag) + (locked ? ' 🔒' : ' <button type="button" data-tag-remove="' + esc(tag) + '" style="background:none;border:0;color:inherit;cursor:pointer" title="Remove tag">×</button>') + '</span>';
+  }).join(' ');
+  return '<div class="fact"><div class="k">Tags (' + tags.length + ')</div><div class="v" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+    (pills || '<span class="note">No tags.</span>') +
+    '<span style="display:inline-flex;gap:6px;align-items:center"><input class="field" id="tagAddInput" type="text" placeholder="Add tag…" style="width:110px;padding:5px 8px;font-size:13px"><button type="button" class="btn small" id="tagAddBtn">+</button></span>' +
+    '</div></div>';
+}
+/* Tags (Dec 1, 2026 — Conversations parity, HL "Tags (4) +"): the
+   enrollment tags as removable pills + an add box. The `dnc` tag is
+   never removable here — the DND panel owns the seal (P30c refuses
+   it server-side too); it renders with a lock note instead of an ×. */
 function dndSection() {
   var d = state.selectedDnd;
   if (!d || !d.channels) return '';
@@ -903,15 +2075,19 @@ function dndSection() {
     pill = '<span class="pill">Not on DND</span>';
     line = 'All channels open.';
   }
+  var master = '<label class="dnd-row"><input type="checkbox" id="dndMasterCheck"' + (d.allOn ? ' checked' : '') + '> DND All Channels</label><div class="dnd-or">OR</div>';
   var rows = DND_CHANNELS.map(function (c) {
     return '<label class="dnd-row"><input type="checkbox" data-dnd-channel="' + c.id + '"' +
       (ch[c.id] ? ' checked' : '') + '> ' + esc(c.label) + '</label>';
   }).join('');
+  // Inbound Calls and SMS (HL DND tab): the CC's inbound block is ON
+  // iff the SMS channel is sealed, so this row mirrors Text Messages.
+  var inboundRow = '<label class="dnd-row"><input type="checkbox" data-dnd-channel="sms"' + (ch.sms ? ' checked' : '') + '> Inbound Calls and SMS <span class="note" title="Inbound calls and texts are blocked while Text Messages is sealed">ⓘ</span></label>';
   var actions = '';
   if (!d.allOn) actions += '<button type="button" class="btn small danger" data-dnd-action="all">DNC this contact</button>';
   if (d.anyOn) actions += '<button type="button" class="btn small" data-dnd-action="none">Remove DND</button>';
   return '<div class="dnd-box"><h3>🚫 Do Not Contact</h3>' + pill +
-    '<div class="dnd-state">' + esc(line) + '</div>' + rows +
+    '<div class="dnd-state">' + esc(line) + '</div>' + master + rows + inboundRow +
     (actions ? '<div class="dnd-actions">' + actions + '</div>' : '') +
     hlSyncLine(d) +
     '<div class="dnd-state">Same as the DND panel in the CRM — takes effect right away.</div></div>';
@@ -1082,9 +2258,25 @@ function renderThreadHead() {
   var t = state.selectedThread;
   var title = document.getElementById('threadTitle');
   var sub = document.getElementById('threadSub');
-  var canSend = !!t;
+  // Dec 1, 2026 — Conversations parity (P21): the composer is disabled
+  // while the SMS channel is DND — Troy cannot type a text to a sealed
+  // contact; the DND banner (P20) carries the Unblock.
+  var smsDnd = !!(state.selectedDnd && state.selectedDnd.channels && state.selectedDnd.channels.sms);
+  var canSend = !!t && !smsDnd;
   document.getElementById('sendText').disabled = !canSend;
   document.getElementById('sendBtn').disabled = !canSend;
+  COMPOSER_TOOLBAR_IDS.forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.disabled = !canSend;
+  });
+  var toEl = document.getElementById('composerTo');
+  if (toEl) toEl.textContent = t ? fmtPhone(t.phone) : '—';
+  document.getElementById('markUnreadBtn').disabled = !t;
+  document.getElementById('threadFilterBtn').disabled = !t;
+  document.getElementById('threadStarBtn').disabled = !t;
+  document.getElementById('threadDeleteBtn').disabled = !t;
+  document.getElementById('threadArchiveBtn').disabled = !t;
+  document.getElementById('sendText').placeholder = smsDnd ? 'DND is on for text messages — unblock SMS to send.' : 'Type a text…';
   if (!callState.active) setCallButtons(!canSend, false);
   if (!callState.active) hideCallBox();
   renderDialPod();
@@ -1097,10 +2289,88 @@ function renderThreadHead() {
   // A bare phone is the last resort for the title, never "—"; the
   // property address rides in the subtitle when one is known.
   var rc = resolvedThreadContact();
-  title.textContent = rc.name || fmtPhone(t.phone) || t.phone;
+  // Dec 1, 2026 — Conversations parity (HL): the thread header carries
+  // the initials avatar, like the list row.
+  title.innerHTML = avatarHtml(rc.name, t.phone, 'head') + esc(rc.name || fmtPhone(t.phone) || t.phone);
   sub.textContent = fmtPhone(t.phone) + (t.market ? ' · ' + (MARKET_LABELS[t.market] || t.market) : '') +
     (t.ourNumber ? ' · Texting from: ' + fmtPhone(t.ourNumber) : '') +
     (rc.address1 ? ' · ' + rc.address1 : '');
+  renderDndBanner();
+  renderThreadHeaderIcons();
+  renderOppChip();
+}
+/* Thread header icons (Dec 1, 2026 — fresh parity, HL): Call carries
+   the number ("Call: +1…"), the envelope reads Mark as read on an
+   unread thread and Mark as unread on a read one, Archive shows ONLY
+   on read threads, and a sealed contact's Call button warns that DND
+   is on for calls & voicemails. */
+function renderThreadHeaderIcons() {
+  var t = state.selectedThread;
+  var callBtn = document.getElementById('callBtn');
+  var starBtn = document.getElementById('threadStarBtn');
+  var envBtn = document.getElementById('markUnreadBtn');
+  var archBtn = document.getElementById('threadArchiveBtn');
+  var filterRow = document.getElementById('threadMsgFilterRow');
+  if (!t) {
+    if (callBtn) callBtn.textContent = '📞 Call';
+    if (starBtn) starBtn.textContent = '☆';
+    if (envBtn) envBtn.textContent = '✉ Mark unread';
+    if (archBtn) archBtn.classList.add('hidden');
+    if (filterRow) filterRow.classList.add('hidden');
+    return;
+  }
+  var row = (state.threads || []).find(function (x) { return x.key === state.selectedKey; });
+  var unread = row ? (row.unread || 0) : 0;
+  if (callBtn) {
+    callBtn.textContent = '📞 Call: ' + fmtPhone(t.phone);
+    var callDnd = !!(state.selectedDnd && state.selectedDnd.channels && state.selectedDnd.channels.call);
+    callBtn.title = callDnd ? 'DND is enabled for Calls & Voicemails' : 'Call ' + fmtPhone(t.phone);
+  }
+  if (starBtn) {
+    var starred = !!(row && row.starred);
+    starBtn.textContent = starred ? '★' : '☆';
+    starBtn.title = starred ? 'Remove from Favorites' : 'Add to Favorites';
+  }
+  if (envBtn) {
+    envBtn.textContent = unread > 0 ? '✉ Mark as read' : '✉ Mark unread';
+    envBtn.title = unread > 0 ? 'Mark as read' : 'Mark as unread';
+  }
+  // Archive appears ONLY on read threads (HL) — absent while unread.
+  if (archBtn) archBtn.classList.toggle('hidden', !(t && unread === 0));
+  var f = state.threadMsgFilter || 'all';
+  if (filterRow) {
+    filterRow.classList.toggle('hidden', f === 'all');
+    var lbl = document.getElementById('threadMsgFilterLabel');
+    if (lbl) lbl.textContent = f === 'in' ? 'Showing inbound only' : f === 'out' ? 'Showing outbound only' : f === 'notes' ? 'Showing notes & calls only' : '';
+  }
+}
+/* DND banner for the open thread (Dec 1, 2026 — Conversations parity,
+   HL). All-channels sealed: the HL wording, verbatim-ish, + Unblock.
+   Partial: names the off-limits channels. Dismiss (×) hides it for
+   this view only — the next thread load shows it again while sealed. */
+var dndBannerDismissedFor = null;
+function renderDndBanner() {
+  var b = document.getElementById('dndBanner');
+  if (!b) return;
+  var t = state.selectedThread;
+  var d = state.selectedDnd;
+  if (!t || !d || !d.anyOn || dndBannerDismissedFor === t.key) { b.classList.add('hidden'); b.innerHTML = ''; return; }
+  var main = d.allOn
+    ? 'ⓘ Inbound DND has been activated for this contact.'
+    : 'ⓘ DND is on for this contact: ' + DND_CHANNELS.filter(function (c) { return d.channels[c.id]; }).map(function (c) { return c.label; }).join(', ') + '.';
+  b.innerHTML = '<div class="db-line1"><div class="db-main">' + esc(main) + '</div>' +
+    '<button type="button" class="db-x" id="dndBannerX" title="Dismiss">✕</button></div>' +
+    '<div class="db-unblock"><button type="button" class="db-link" id="dndUnblockBtn">Unblock</button></div>';
+  b.classList.remove('hidden');
+  document.getElementById('dndUnblockBtn').addEventListener('click', function () {
+    setDnd({ sms: false, email: false, call: false }).catch(function (e) {
+      toast('Unblock failed: ' + (e && e.message ? e.message : e));
+    });
+  });
+  document.getElementById('dndBannerX').addEventListener('click', function () {
+    dndBannerDismissedFor = t.key;
+    b.classList.add('hidden');
+  });
 }
 async function selectThread(key, opts) {
   // A notification tap hands us a phone, not a thread key (a stuck-call
@@ -1126,7 +2396,22 @@ async function selectThread(key, opts) {
   state.selectedThread = data.thread;
   state.selectedContact = data.contact || null;
   state.selectedDnd = data.dnd || null;
+  state.selectedHlContact = null;
+  state.selectedHlCustom = {};
+  state.selectedHlCustomIds = {};
+  // Guarded: selectThread is also driven in vm sandboxes (the
+  // second-click tests) that extract it alone — a missing helper
+  // must not crash the thread open.
+  if (typeof loadHlContactForPanel === 'function') loadHlContactForPanel(phone).catch(function () { /* panel renders from the enrollment record alone */ });
   state.openrouter = { busy: false, status: null, text: '', model: '', provider: '', offerPrice: '', offerTerms: '' };
+  dndBannerDismissedFor = null;
+  // Dec 1, 2026 — Conversations parity (HL "New" divider): the
+  // thread action returns markedRead (how many were unread when this
+  // open cleared them). The divider sits above the first of those
+  // inbound messages and stays for this view — a later 30 s refresh
+  // (markedRead 0) never moves it.
+  state.markedRead = data.markedRead || 0;
+  state.newDividerAt = newDividerIndex(data.thread, state.markedRead);
   renderThreadHead();
   renderMessages({ atTop: !!(opts && opts.atTop), toBottom: !!(opts && opts.toBottom) });
   renderContactPanel();
@@ -1146,6 +2431,242 @@ async function selectThread(key, opts) {
   renderThreads();
 }
 
+/* Segment counter (Dec 1, 2026 — fresh parity, HL): "Chars: 0 |
+   Segs: 0", right-aligned below the composer. */
+function updateSegCount() {
+  var el = document.getElementById('segCount');
+  if (!el) return;
+  var len = (document.getElementById('sendText').value || '').length;
+  if (!len) { el.textContent = ''; return; }
+  var segs = Math.max(1, Math.ceil(len / 160));
+  el.textContent = 'Chars: ' + len + ' | Segs: ' + segs + (len > 1600 ? ' — over the 1,600 limit, trim before sending' : '');
+}
+/* Composer (Dec 1, 2026 — fresh parity, HL): collapsed row =
+   channel + textbox + Send (+ Send Options); expanded = channel +
+   Internal Comment + Collapse + fullscreen on top, From/To row,
+   large textbox, toolbar, Send bottom-right. The channel, textbox
+   and Send nodes MOVE between the two states (listeners ride the
+   nodes, so they survive the move). */
+var COMPOSER_TOOLBAR_IDS = ['msgChannel', 'composerFrom', 'sendOptionsBtn', 'internalCommentBtn', 'emojiBtn', 'attachBtn', 'snippetsBtn', 'triggerLinksBtn', 'customValuesBtn', 'requestPaymentBtn', 'clearComposerBtn', 'composerCollapseBtn', 'composerFullBtn'];
+/* Snippet names (Dec 1, 2026 — live HL, Snippets tab): 23 total.
+   Bodies live only in HighLevel — no read path exists in the CC or
+   the ghl connector — so the menu lists names and says so honestly. */
+var SNIPPET_NAMES = ['Appt - Confirm', 'Appt - Reminder', 'Appt - Reschedule', 'Blast - Carolina', 'Blast - Cleveland', 'Blast - Indianapolis', 'Blast - Jacksonville', 'Blast - Kansas City', 'Callback request', 'Check-in - General', 'Do you have any promotions?', 'Do you offer consultations?', 'Follow-up - Bump', 'Follow-up - Check-in', 'Follow-up - Last try', 'Not interested', 'Seller Intro - Direct', 'Seller Intro - Drive-by', 'Seller Intro - Local', 'Seller Intro - Numbers', 'Seller Intro - Soft', 'Thank you', 'Wrong number'];
+/* Top tabs (Dec 1, 2026 — fresh parity, HL). Conversations is the
+   live screen; the other tabs show HL's panels with the data the CC
+   actually has (empty states where it has none). */
+function setTopTab(name) {
+  state.topTab = name;
+  document.querySelectorAll('#ccTopTabs .cc-tab').forEach(function (b) {
+    b.classList.toggle('active', b.getAttribute('data-top-tab') === name);
+  });
+  var panes = document.querySelector('.panes');
+  if (panes) panes.classList.toggle('hidden', name !== 'conversations');
+  ['manual-actions', 'snippets', 'trigger-links', 'analytics', 'settings'].forEach(function (n) {
+    var p = document.getElementById('ccTab-' + n);
+    if (p) p.classList.toggle('hidden', n !== name);
+  });
+  if (name === 'snippets') renderSnippetsTable('');
+  if (name === 'manual-actions') renderManualActions();
+}
+function renderSnippetsTable(q) {
+  var body = document.getElementById('snipTableBody');
+  if (!body) return;
+  var query = String(q || '').trim().toLowerCase();
+  var rows = SNIPPET_NAMES.filter(function (n) { return !query || n.toLowerCase().indexOf(query) !== -1; });
+  body.innerHTML = rows.map(function (n) {
+    return '<tr><td>' + esc(n) + '</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>';
+  }).join('') || '<tr><td colspan="5">No snippets match.</td></tr>';
+}
+function renderManualActions() {
+  var sel = document.getElementById('maWorkflow');
+  if (sel && !sel.options.length) {
+    var opts = ['<option value="">Select Workflow</option>'];
+    MARKETS.filter(function (m) { return m.id; }).forEach(function (m) {
+      var label = MARKET_LABELS[m.id] || m.id;
+      opts.push('<option value="' + esc(m.id + ' sms') + '">' + esc(m.id + ' sms') + '</option>');
+      opts.push('<option value="' + esc('Custom Bot Reply — ' + label) + '">' + esc('Custom Bot Reply — ' + label) + '</option>');
+      opts.push('<option value="' + esc('Watchdog Check — ' + label) + '">' + esc('Watchdog Check — ' + label) + '</option>');
+    });
+    opts.push('<option value="Legal Keyword Opt-Out">Legal Keyword Opt-Out</option>');
+    sel.innerHTML = opts.join('');
+  }
+  var empty = document.getElementById('maEmpty');
+  if (empty) empty.classList.remove('hidden');
+}
+/* Opportunity chip + Edit modal (Dec 1, 2026 — fresh parity, HL).
+   The chip rides in the thread pane-head ("Opportunity ROBERT DANCY
+   - 63… Details Nov 05, 2026"). The modal's left nav mirrors HL's;
+   only the Stage saves (cc-data updateOpportunity is stage-only) —
+   the other fields are read-only here, with the note saying so. */
+function renderOppChip() {
+  var el = document.getElementById('oppChip');
+  if (!el) return;
+  var t = state.selectedThread;
+  var o = t && t.opportunity;
+  if (!o) { el.innerHTML = ''; el.classList.add('hidden'); return; }
+  var name = o.name || '';
+  var addr = o.address || '';
+  var created = o.createdAt ? fmtDay(o.createdAt) : '';
+  el.innerHTML = '<button type="button" class="opp-chip-btn" id="oppChipBtn" title="Open opportunity details">Opportunity ' +
+    esc(name) + (addr ? ' — ' + esc(addr) : '') + (created ? ' · Details ' + esc(created) : '') + '</button>';
+  el.classList.remove('hidden');
+  document.getElementById('oppChipBtn').addEventListener('click', openOppModal);
+}
+function oppFieldRow(k, v) {
+  return '<div class="fact"><div class="k">' + esc(k) + '</div><div class="v">' + esc(v == null || v === '' ? '—' : v) + '</div></div>';
+}
+function renderOppModalBody(section) {
+  var t = state.selectedThread;
+  var o = t && t.opportunity;
+  var body = document.getElementById('oppModalBody');
+  if (!body) return;
+  document.querySelectorAll('#oppModal .opp-nav button').forEach(function (b) {
+    b.classList.toggle('active', b.getAttribute('data-opp-nav') === section);
+  });
+  if (!o) { body.innerHTML = '<div class="empty"><div>No opportunity on this conversation yet.</div></div>'; return; }
+  if (section === 'appointment') {
+    body.innerHTML = '<p class="note">Book or update the appointment on the Calendars page.</p><p><a class="btn small primary" href="calendar.html">Open Calendars</a></p>';
+    return;
+  }
+  if (section !== 'details') {
+    var labels = { tasks: 'Tasks', notes: 'Notes', payments: 'Payments', objects: 'Associated objects', fields: 'Manage fields' };
+    body.innerHTML = '<p class="note">' + esc(labels[section] || section) + ' for this opportunity ' + (section === 'fields' ? 'are managed in HighLevel — the Command Center has no field manager yet.' : "aren't in the Command Center yet.") + '</p>';
+    return;
+  }
+  var stages = Array.isArray(o.stages) ? o.stages : [];
+  var stageOpts = stages.map(function (s) {
+    return '<option value="' + esc(s.id) + '"' + (String(s.id) === String(o.stageId) ? ' selected' : '') + '>' + esc(s.name) + '</option>';
+  }).join('') || '<option value="">' + esc(o.stage || '—') + '</option>';
+  body.innerHTML =
+    oppFieldRow('Primary contact', (t && t.name) || '') +
+    oppFieldRow('Opportunity name', o.name || '') +
+    oppFieldRow('Pipeline', o.pipeline || '') +
+    '<div class="fact"><div class="k">Stage</div><div class="v"><select class="field" id="oppStageSel" style="max-width:260px">' + stageOpts + '</select></div></div>' +
+    oppFieldRow('Status', o.status || '') +
+    oppFieldRow('Value', (o.value != null && o.value !== '') ? ('$' + Number(o.value).toLocaleString()) : '—') +
+    oppFieldRow('Owner', o.owner || 'Unassigned') +
+    oppFieldRow('Followers', o.followers || '—') +
+    oppFieldRow('Business name', o.businessName || '—') +
+    oppFieldRow('Source', o.source || '—') +
+    oppFieldRow('Expected Close Date', o.expectedCloseDate || '—') +
+    oppFieldRow('Tags', (Array.isArray(o.tags) && o.tags.length) ? o.tags.join(', ') : '—') +
+    '<div class="note" style="margin-top:10px">Created by: ' + esc(o.createdBy || 'Workflow') + ' · Created on: ' + esc(o.createdAt ? fmtTime(o.createdAt) : '—') + '</div>' +
+    '<div class="note">Only the Stage saves from here — the Command Center\'s opportunity write path is stage-only. Other changes go in HighLevel.</div>';
+  var note = document.getElementById('oppModalNote');
+  if (note) note.textContent = '';
+}
+function openOppModal() {
+  renderOppModalBody('details');
+  document.getElementById('oppModal').classList.remove('hidden');
+}
+function closeOppModal() {
+  document.getElementById('oppModal').classList.add('hidden');
+}
+async function saveOppStage() {
+  var t = state.selectedThread;
+  var o = t && t.opportunity;
+  var sel = document.getElementById('oppStageSel');
+  if (!o || !sel || !sel.value) { closeOppModal(); return; }
+  if (String(sel.value) === String(o.stageId)) { closeOppModal(); return; }
+  try {
+    var res = await fetch('/.netlify/functions/cc-data?action=updateOpportunity', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: o.id, pipelineStageId: sel.value }),
+    });
+    var data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (!res.ok || !data || data.ok === false) throw new Error((data && data.error) || ('Stage save failed (HTTP ' + res.status + ').'));
+    toast('Stage updated.');
+    closeOppModal();
+    await selectThread(state.selectedKey, { atTop: false });
+  } catch (e) {
+    var note = document.getElementById('oppModalNote');
+    if (note) note.textContent = 'Could not save the stage: ' + (e.message || 'unknown error');
+  }
+}
+function setComposerExpanded(on) {
+  state.composerExpanded = !!on;
+  var collapsed = document.getElementById('composerCollapsed');
+  var expanded = document.getElementById('composerExpanded');
+  var channel = document.getElementById('msgChannel');
+  var text = document.getElementById('sendText');
+  var send = document.getElementById('sendBtn');
+  var opts = document.getElementById('sendOptionsBtn');
+  if (state.composerExpanded) {
+    document.getElementById('composerChannelSlot').appendChild(channel);
+    document.getElementById('composerTextSlot').appendChild(text);
+    var slot = document.getElementById('composerSendSlot');
+    slot.appendChild(send);
+    slot.appendChild(opts);
+    collapsed.classList.add('hidden');
+    expanded.classList.remove('hidden');
+    text.style.minHeight = '180px';
+  } else {
+    collapsed.appendChild(send);
+    collapsed.appendChild(opts);
+    collapsed.insertBefore(text, send);
+    collapsed.insertBefore(channel, collapsed.firstChild);
+    expanded.classList.add('hidden');
+    collapsed.classList.remove('hidden');
+    text.style.minHeight = '';
+    document.getElementById('threadPane').classList.remove('composer-full');
+  }
+  updateSegCount();
+}
+function setComposerComment(on) {
+  state.composerComment = !!on;
+  var btn = document.getElementById('internalCommentBtn');
+  var text = document.getElementById('sendText');
+  var note = document.getElementById('composerModeNote');
+  if (btn) btn.classList.toggle('active', state.composerComment);
+  if (text) text.placeholder = state.composerComment ? 'Internal comment — visible to your team only, never sent' : 'Type a message';
+  if (note) note.textContent = state.composerComment ? 'Internal comment — saved as a note, not sent.' : '';
+}
+function insertAtCaret(textarea, insert) {
+  if (!textarea) return;
+  var start = textarea.selectionStart != null ? textarea.selectionStart : textarea.value.length;
+  var end = textarea.selectionEnd != null ? textarea.selectionEnd : textarea.value.length;
+  textarea.value = textarea.value.slice(0, start) + insert + textarea.value.slice(end);
+  var pos = start + insert.length;
+  try { textarea.setSelectionRange(pos, pos); } catch (e) {}
+  textarea.focus();
+  updateSegCount();
+}
+var composerFromSig = null;
+function renderComposerFrom() {
+  var sel = document.getElementById('composerFrom');
+  if (!sel) return;
+  var t = state.selectedThread;
+  var opts = [];
+  if (ourNumbers && Array.isArray(ourNumbers.flat) && ourNumbers.flat.length) {
+    opts = ourNumbers.flat.map(function (n) {
+      return { value: n.number, label: fmtPhone(n.number) + (n.market ? ' · ' + (MARKET_LABELS[n.market] || n.market) : '') + ' · Local' };
+    });
+  } else if (t && t.ourNumber) {
+    opts = [{ value: t.ourNumber, label: fmtPhone(t.ourNumber) }];
+  }
+  var sig = opts.map(function (o) { return o.value; }).join('|');
+  if (sig === composerFromSig) return;
+  composerFromSig = sig;
+  if (!opts.length) { sel.innerHTML = '<option value="">Select a from number</option>'; return; }
+  sel.innerHTML = opts.map(function (o) { return '<option value="' + esc(o.value) + '">' + esc(o.label) + '</option>'; }).join('');
+  applyComposerFromDefault();
+}
+function applyComposerFromDefault() {
+  var sel = document.getElementById('composerFrom');
+  if (!sel || !sel.options.length) return;
+  var t = state.selectedThread;
+  var want = null;
+  if (t && t.ourNumber) want = t.ourNumber;
+  else if (ourNumbers && t && t.market && ourNumbers.numbers && ourNumbers.numbers[t.market] && ourNumbers.numbers[t.market].length) want = ourNumbers.numbers[t.market][0];
+  if (want) {
+    for (var i = 0; i < sel.options.length; i++) {
+      if (sel.options[i].value === want) { sel.selectedIndex = i; return; }
+    }
+  }
+}
 async function sendCurrent(ev) {
   ev.preventDefault();
   var t = state.selectedThread;
@@ -1157,16 +2678,35 @@ async function sendCurrent(ev) {
   btn.disabled = true;
   hideError('sendError');
   try {
-    await api('', { action: 'send', phone: t.phone, body: body, market: t.market || state.market || 'carolina' });
+    // Internal Comment mode (Dec 1, 2026 — fresh parity, HL): the
+    // text is saved as a thread note, never sent.
+    if (state.composerComment) {
+      await api('', { action: 'note', phone: t.phone, body: body });
+      input.value = '';
+      updateSegCount();
+      await selectThread(state.selectedKey, { toBottom: true });
+      return;
+    }
+    var fromSel = document.getElementById('composerFrom');
+    var from = (fromSel && fromSel.value) ? fromSel.value : undefined;
+    await api('', { action: 'send', phone: t.phone, body: body, market: t.market || state.market || 'carolina', from: from });
     input.value = '';
+    updateSegCount();
     await selectThread(state.selectedKey, { toBottom: true });
     await loadThreads();
     await loadStats();
   } catch (e) {
     // cc-conversations-api stores the message as 'failed' with the
     // reason when the send itself throws — show it and reload so the
-    // failed bubble is visible, never silently dropped.
-    showError('sendError', 'Send failed: ' + (e && e.message ? e.message : e));
+    // failed bubble is visible, never silently dropped. A 409 is a
+    // DND refusal, not a send failure — say so plainly.
+    if (e && e.status === 409) {
+      showError('sendError', (e && e.message ? e.message : 'This contact is Do Not Contact for text messages.'));
+      try { await selectThread(state.selectedKey, { toBottom: true }); } catch (e2) { /* keep the error visible */ }
+    } else {
+      showError('sendError', 'Send failed: ' + (e && e.message ? e.message : e));
+      try { await selectThread(state.selectedKey, { toBottom: true }); } catch (e2) { /* keep the error visible */ }
+    }
     try { await selectThread(state.selectedKey, { toBottom: true }); } catch (e2) { /* keep the error visible */ }
   } finally {
     btn.disabled = false;
@@ -2453,6 +3993,7 @@ async function loadOurNumbers() {
   } catch (e) { ourNumbers = null; }
   renderDialFrom();
   applyDialFromDefault();
+  renderComposerFrom();
 }
 function renderDialFrom() {
   var sel = document.getElementById('dialFrom');
@@ -2588,16 +4129,19 @@ function renderNotifPanel() {
   var panel = document.getElementById('notifPanel');
   var flags = state.flags || [];
   var resolved = state.resolvedFlags || [];
+  var tab = state.notifTab || 'alert';
+  // HighLevel's bell has System / Alert tabs. The CC maps them:
+  // Alert = EVERY open flag — the stall is the most urgent thing in
+  // the panel and must never hide behind a tab Troy never opens;
+  // System = engine health (engine-stall) + Resolved.
+  var sysFlags = flags.filter(function (f) { return (f.type || '') === 'engine-stall'; });
+  var alertFlags = flags;
   // Header with an explicit close button (Nov 28, 2026 — defect 5d):
   // the bell toggle was the only close path; the panel now also closes
   // on outside-click, Escape, and this close button.
-  // L5 round 3 (Nov 28, 2026): the header row itself carries
-  // data-notif-close — the old markup put it only on the ✕ button, so
-  // clicking the "Alerts" text had NO close path (the panel click
-  // handler only closed on [data-notif-close], and the outside-click
-  // handler ignores clicks inside the panel). Close-only: the header
-  // is only reachable while the panel is open, so it can never open it.
-  var head = '<div class="notif-head" data-notif-close="1" title="Close alerts"><span>Alerts</span><button type="button" class="n-x" data-notif-close="1" title="Close alerts">\u2715</button></div>';
+  var head = '<div class="notif-head" data-notif-close="1" title="Close alerts"><span>Alerts</span><button type="button" class="n-x" data-notif-close="1" title="Close alerts">\u2715</button></div>' +
+    '<div class="notif-tabs"><button type="button" class="notif-tab' + (tab === 'alert' ? ' active' : '') + '" data-notif-tab="alert">Alert' + (alertFlags.length ? ' (' + alertFlags.length + ')' : '') + '</button>' +
+    '<button type="button" class="notif-tab' + (tab === 'system' ? ' active' : '') + '" data-notif-tab="system">System' + ((sysFlags.length + resolved.length) ? ' (' + (sysFlags.length + resolved.length) + ')' : '') + '</button></div>';
   function notifRow(f, muted) {
     var who = f.name || (f.phone ? fmtPhone(f.phone) : '') || 'Alert';
     var prev = f.preview || f.message || f.reason || '';
@@ -2623,20 +4167,24 @@ function renderNotifPanel() {
       '</div><span class="n-go" aria-hidden="true">\u203a</span><button type="button" class="n-x" data-dismiss="' + esc(f.id) + '" title="Dismiss">\u2715</button></div>';
   }
   // The main list is open flags only, so its row count equals the bell
-  // badge (openCount). Resolved flags render below, muted.
+  // badge (openCount). Resolved flags render below, muted — on BOTH
+  // tabs: they are history, not a System-tab exclusive.
+  var shown = tab === 'system' ? sysFlags : alertFlags;
+  var shownResolved = resolved;
   var html = head;
-  if (!flags.length && !resolved.length) {
-    html += '<div class="empty">No open alerts.</div>';
+  if (!shown.length && !shownResolved.length) {
+    html += '<div class="empty">' + (tab === 'system' ? 'No system notifications.' : 'No open alerts.') + '</div>';
   } else {
-    if (!flags.length) html += '<div class="empty">No open alerts.</div>';
-    html += flags.map(function (f) { return notifRow(f, false); }).join('');
-    if (resolved.length) {
+    if (!shown.length) html += '<div class="empty">' + (tab === 'system' ? 'No system notifications.' : 'No open alerts.') + '</div>';
+    html += shown.map(function (f) { return notifRow(f, false); }).join('');
+    if (shownResolved.length) {
       html += '<div class="notif-resolved-head">Resolved</div>' +
-        resolved.map(function (f) { return notifRow(f, true); }).join('');
+        shownResolved.map(function (f) { return notifRow(f, true); }).join('');
     }
   }
   panel.innerHTML = html;
 }
+
 /* Tapping a notification opens its conversation. A flag always carries
    the thread key and/or the phone, and the thread API returns an empty
    thread (never an error) for a number with no messages yet — so the
@@ -2702,6 +4250,39 @@ async function loadNotifications() {
   } catch (e) { /* fail-soft: the badge never breaks the page */ }
 }
 
+/* Re-fetch just the open thread (no thread switch, no stats) — the
+   10 s threads tick calls this when the selected entry's lastAt moved,
+   so an inbound reply lands in the open thread within ~10 s instead
+   of waiting for the 30 s refreshAll. Same generation guard as
+   selectThread (defect 6); same status-aware re-render guard as P1 —
+   a delivery receipt flips a bubble without a new message. */
+async function refreshOpenThread() {
+  if (!state.selectedKey) return;
+  var entry = state.threads.find(function (t) { return t.key === state.selectedKey; });
+  if (!entry) return;
+  var myGen = (state.threadGen = (state.threadGen || 0) + 1);
+  var data = await api('?action=thread&phone=' + encodeURIComponent(entry.phone));
+  if (myGen !== state.threadGen) return; // a newer load started — its response owns the pane
+  var before = state.selectedThread ? state.selectedThread.messages.length : 0;
+  var beforeSig = state.selectedThread ? (state.selectedThread.messages || []).map(function (m) { return (m.id || '') + ':' + (m.status || ''); }).join('|') : '';
+  // The "New" divider belongs to the open, not the refresh — a refresh
+  // re-render keeps the stored index (P23); only a fresh open recomputes it.
+  var keepDivider = state.newDividerAt;
+  state.selectedThread = data.thread;
+  state.selectedContact = data.contact || null;
+  state.selectedDnd = data.dnd || null;
+  state.newDividerAt = keepDivider;
+  renderThreadHead();
+  renderContactPanel();
+  var afterSig = (data.thread.messages || []).map(function (m) { return (m.id || '') + ':' + (m.status || ''); }).join('|');
+  if (!data.thread.messages || data.thread.messages.length !== before || afterSig !== beforeSig) renderMessages();
+}
+/* Re-fetch just the open thread (no thread switch, no stats) — the
+   10 s threads tick calls this when the selected entry's lastAt moved,
+   so an inbound reply lands in the open thread within ~10 s instead
+   of waiting for the 30 s refreshAll. Same generation guard as
+   selectThread (defect 6); same status-aware re-render guard as P1 —
+   a delivery receipt flips a bubble without a new message. */
 async function refreshAll() {
   loadNotifications();
   try {
@@ -2728,25 +4309,7 @@ async function refreshAll() {
     var threadsP = loadThreads();
     var settled = await Promise.allSettled([statsP, threadsP]);
     if (settled[1].status === 'rejected') throw settled[1].reason;
-    if (state.selectedKey) {
-      var entry = state.threads.find(function (t) { return t.key === state.selectedKey; });
-      if (entry) {
-        // Same generation guard as selectThread (defect 6): this
-        // re-select shares state.threadGen with row taps, so a
-        // re-select of the previously open thread can never overwrite
-        // a tap that landed while it was in flight.
-        var myGen = (state.threadGen = (state.threadGen || 0) + 1);
-        var data = await api('?action=thread&phone=' + encodeURIComponent(entry.phone));
-        if (myGen !== state.threadGen) return; // a newer load started — its response owns the pane
-        var before = state.selectedThread ? state.selectedThread.messages.length : 0;
-        state.selectedThread = data.thread;
-        state.selectedContact = data.contact || null;
-        state.selectedDnd = data.dnd || null;
-        renderThreadHead();
-        renderContactPanel();
-        if (!data.thread.messages || data.thread.messages.length !== before) renderMessages();
-      }
-    }
+    await refreshOpenThread();
   } catch (e) {
     handleLoadError(e);
   }
@@ -2783,7 +4346,46 @@ function init() {
     renderChips();
     loadThreads().catch(handleLoadError);
   });
-  document.getElementById('searchBox').addEventListener('input', renderThreads);
+  document.getElementById('listTabs').addEventListener('click', function (ev) {
+    var tab = ev.target.closest ? ev.target.closest('[data-list-tab]') : null;
+    if (tab) {
+      state.listTab = tab.getAttribute('data-list-tab') || 'all';
+      renderThreads();
+      return;
+    }
+    if (ev.target.closest && ev.target.closest('#sortBtn')) {
+      showSortMenu(ev.target.closest('#sortBtn'));
+      return;
+    }
+    if (ev.target.closest && ev.target.closest('#listFilterBtn')) {
+      openFilterPanel();
+    }
+  });
+  // Dec 1, 2026 — Conversations parity: a query of 3+ chars searches
+  // full message bodies server-side (?action=search); shorter queries
+  // keep the instant client-side filter. Server results bypass the
+  // client filter (state.searchActive) — they matched on bodies the
+  // client never loaded, so re-filtering would drop them.
+  var searchTimer = null;
+  document.getElementById('searchBox').addEventListener('input', function () {
+    var q = document.getElementById('searchBox').value.trim();
+    if (searchTimer) clearTimeout(searchTimer);
+    if (q.length < 3) {
+      state.searchActive = false;
+      state.threads = state.allThreads || state.threads;
+      renderThreads();
+      return;
+    }
+    searchTimer = setTimeout(function () {
+      api('?action=search&q=' + encodeURIComponent(q)).then(function (data) {
+        if (document.getElementById('searchBox').value.trim() !== q) return; // a newer query owns the box
+        if (!state.allThreads) state.allThreads = state.threads;
+        state.searchActive = true;
+        state.threads = Array.isArray(data.threads) ? data.threads : [];
+        renderThreads();
+      }).catch(function () { renderThreads(); });
+    }, 300);
+  });
   document.getElementById('unreadOnly').addEventListener('change', renderThreads);
   // Tap-to-open (Nov 28, 2026 — Troy: tapping a row on his phone did
   // nothing). Rows opened ONLY on the browser's synthesized click, and
@@ -2804,6 +4406,7 @@ function init() {
     touchStartPos = t ? { x: t.clientX, y: t.clientY } : null;
   }, { passive: true });
   threadListEl.addEventListener('touchend', function (ev) {
+    if (ev.target.closest && ev.target.closest('.row-check')) return; // a checkbox tap selects, never opens
     var item = ev.target.closest ? ev.target.closest('[data-key]') : null;
     if (!item) return;
     var t = ev.changedTouches && ev.changedTouches[0];
@@ -2813,23 +4416,351 @@ function init() {
     selectThread(item.getAttribute('data-key'), { atTop: true }).catch(handleLoadError);
   });
   threadListEl.addEventListener('click', function (ev) {
+    var chk = ev.target.closest ? ev.target.closest('.row-check') : null;
+    if (chk) {
+      ev.stopPropagation();
+      var ck = chk.getAttribute('data-check-key');
+      state.selectedKeys[ck] = !state.selectedKeys[ck];
+      if (!state.selectedKeys[ck]) delete state.selectedKeys[ck];
+      renderThreads();
+      return;
+    }
+    var star = ev.target.closest ? ev.target.closest('[data-star-key]') : null;
+    if (star) {
+      ev.stopPropagation();
+      var sk = star.getAttribute('data-star-key');
+      var row = state.threads.find(function (t) { return t.key === sk; });
+      var want = !(row && row.starred);
+      api('', { action: 'star-set', phone: sk, starred: want }).then(function () {
+        if (row) row.starred = want;
+        if (state.allThreads) {
+          var all = state.allThreads.find(function (t) { return t.key === sk; });
+          if (all) all.starred = want;
+        }
+        renderThreads();
+      }).catch(function (e) { toast('Could not star: ' + (e && e.message ? e.message : e)); });
+      return;
+    }
     var item = ev.target.closest ? ev.target.closest('[data-key]') : null;
     if (!item) return;
     if (Date.now() - lastTouchOpenAt < 600) return; // the tap already opened it on touchend
     selectThread(item.getAttribute('data-key'), { atTop: true }).catch(handleLoadError);
   });
   document.getElementById('sendForm').addEventListener('submit', sendCurrent);
+  // Per-message ⋮ menu (Dec 1, 2026 — fresh parity, HL): one item,
+  // "Details". Delegated on #messages so re-renders keep working.
+  document.getElementById('messages').addEventListener('click', function (ev) {
+    var btn = ev.target.closest ? ev.target.closest('.msg-menu-btn') : null;
+    if (btn) {
+      ev.stopPropagation();
+      showMsgMenu(btn, Number(btn.getAttribute('data-msg-idx')));
+      return;
+    }
+    var item = ev.target.closest ? ev.target.closest('[data-msg-details]') : null;
+    if (item) {
+      hideMsgMenu();
+      openMsgDetails(Number(item.getAttribute('data-msg-details')));
+    }
+  });
+  document.addEventListener('click', function (ev) {
+    if (!ev.target.closest || (!ev.target.closest('#msgMenu') && !ev.target.closest('.msg-menu-btn'))) hideMsgMenu();
+  });
+  document.getElementById('msgDetailsClose').addEventListener('click', function () {
+    document.getElementById('msgDetailsModal').classList.add('hidden');
+  });
+  document.getElementById('msgDetailsModal').addEventListener('click', function (ev) {
+    if (ev.target === document.getElementById('msgDetailsModal')) document.getElementById('msgDetailsModal').classList.add('hidden');
+  });
+  // Sort menu pick (Dec 1, 2026 — fresh parity, HL).
+  document.getElementById('sortMenu').addEventListener('click', function (ev) {
+    var item = ev.target.closest ? ev.target.closest('[data-sort-mode]') : null;
+    if (!item || item.disabled) return;
+    state.sortMode = item.getAttribute('data-sort-mode');
+    hideSortMenu();
+    renderThreads();
+  });
+  document.addEventListener('click', function (ev) {
+    if (!ev.target.closest || (!ev.target.closest('#sortMenu') && !ev.target.closest('#sortBtn'))) hideSortMenu();
+  });
+  // Select-all row (Dec 1, 2026 — fresh parity, HL): the checkbox
+  // toggles every visible row; the bulk buttons run the server
+  // actions per selected thread.
+  document.getElementById('selectAllRow').addEventListener('change', function (ev) {
+    if (!ev.target || ev.target.id !== 'selectAllCheck') return;
+    var list = visibleThreads();
+    var on = ev.target.checked;
+    list.forEach(function (t) {
+      if (on) state.selectedKeys[t.key] = true;
+      else delete state.selectedKeys[t.key];
+    });
+    renderThreads();
+  });
+  document.getElementById('selectAllRow').addEventListener('click', function (ev) {
+    if (ev.target.closest && ev.target.closest('#bulkArchiveBtn')) { bulkArchiveSelected().catch(handleLoadError); return; }
+    if (ev.target.closest && ev.target.closest('#bulkDeleteBtn')) { bulkDeleteSelected().catch(handleLoadError); return; }
+    if (ev.target.closest && ev.target.closest('#bulkClearBtn')) { state.selectedKeys = {}; renderThreads(); }
+  });
+  // Filters slide-over (Dec 1, 2026 — fresh parity, HL).
+  document.getElementById('filterType').addEventListener('change', function () {
+    var type = document.getElementById('filterType').value;
+    var val = document.getElementById('filterValue');
+    var opts = [];
+    if (type === 'market') opts = MARKETS.filter(function (m) { return m.id; }).map(function (m) { return { v: m.id, l: m.label }; });
+    else if (type === 'status') opts = [{ v: 'failed', l: 'Failed' }, { v: 'sent', l: 'Sent' }, { v: 'queued', l: 'Queued' }, { v: 'delivered', l: 'Delivered' }];
+    else if (type === 'unread') opts = [{ v: 'unread', l: 'Unread' }, { v: 'read', l: 'Read' }];
+    val.innerHTML = opts.length
+      ? '<option value="">Select…</option>' + opts.map(function (o) { return '<option value="' + esc(o.v) + '">' + esc(o.l) + '</option>'; }).join('')
+      : '<option value="">Select a type first…</option>';
+    document.getElementById('filterApply').disabled = true;
+  });
+  document.getElementById('filterValue').addEventListener('change', function () {
+    document.getElementById('filterApply').disabled = !(document.getElementById('filterType').value && document.getElementById('filterValue').value);
+  });
+  document.getElementById('filterApply').addEventListener('click', function () {
+    var type = document.getElementById('filterType').value;
+    var value = document.getElementById('filterValue').value;
+    if (!type || !value) return;
+    state.listFilter = { type: type, op: document.getElementById('filterOp').value || 'is', value: value };
+    closeFilterPanel();
+    renderThreads();
+  });
+  document.getElementById('filterCancel').addEventListener('click', closeFilterPanel);
+  document.getElementById('filterClose').addEventListener('click', closeFilterPanel);
+  document.getElementById('filterClear').addEventListener('click', function () {
+    state.listFilter = null;
+    closeFilterPanel();
+    renderThreads();
+  });
+  // Thread header icons (Dec 1, 2026 — fresh parity, HL).
+  document.getElementById('threadFilterBtn').addEventListener('click', function (ev) {
+    var menu = document.getElementById('sortMenu');
+    var opts = [
+      { id: 'all', label: 'All messages' },
+      { id: 'in', label: 'Inbound only' },
+      { id: 'out', label: 'Outbound only' },
+      { id: 'notes', label: 'Notes & calls' },
+    ];
+    menu.innerHTML = opts.map(function (o) {
+      return '<button type="button" data-thread-filter="' + o.id + '">' + ((state.threadMsgFilter || 'all') === o.id ? '✓ ' : '') + esc(o.label) + '</button>';
+    }).join('');
+    menu.classList.remove('hidden');
+    var r = ev.currentTarget.getBoundingClientRect();
+    menu.style.top = (r.bottom + 4) + 'px';
+    menu.style.left = Math.max(8, r.left) + 'px';
+    menu.setAttribute('data-menu-kind', 'thread-filter');
+  });
+  document.getElementById('sortMenu').addEventListener('click', function (ev) {
+    var item = ev.target.closest ? ev.target.closest('[data-thread-filter]') : null;
+    if (!item) return;
+    state.threadMsgFilter = item.getAttribute('data-thread-filter') || 'all';
+    hideSortMenu();
+    renderThreadHeaderIcons();
+    renderMessages();
+  });
+  document.getElementById('threadMsgFilterClear').addEventListener('click', function () {
+    state.threadMsgFilter = 'all';
+    renderThreadHeaderIcons();
+    renderMessages();
+  });
+  document.getElementById('threadStarBtn').addEventListener('click', function () {
+    var t = state.selectedThread;
+    if (!t) return;
+    var row = state.threads.find(function (x) { return x.key === state.selectedKey; });
+    var want = !(row && row.starred);
+    api('', { action: 'star-set', phone: t.phone, starred: want }).then(function () {
+      if (row) row.starred = want;
+      if (state.allThreads) {
+        var all = state.allThreads.find(function (x) { return x.key === state.selectedKey; });
+        if (all) all.starred = want;
+      }
+      renderThreads();
+      renderThreadHeaderIcons();
+    }).catch(function (e) { toast('Could not star: ' + (e && e.message ? e.message : e)); });
+  });
+  // The envelope toggles: unread → mark read (re-open the thread,
+  // which clears unread server-side); read → mark unread (P40).
+  document.getElementById('markUnreadBtn').addEventListener('click', function () {
+    var t = state.selectedThread;
+    if (!t) return;
+    var row = state.threads.find(function (x) { return x.key === state.selectedKey; });
+    var unread = row ? (row.unread || 0) : 0;
+    if (unread > 0) {
+      selectThread(state.selectedKey, { atTop: true }).then(function () { loadThreads(); }).catch(handleLoadError);
+      return;
+    }
+    api('', { action: 'mark-unread', phone: t.phone }).then(function () {
+      var local = state.threads.find(function (x) { return x.key === state.selectedKey; });
+      if (local) local.unread = Math.max(local.unread || 0, 1);
+      renderThreads();
+      renderThreadHeaderIcons();
+      toast('Marked unread.');
+    }).catch(function (e) { toast('Could not mark unread: ' + (e && e.message ? e.message : e)); });
+  });
+  document.getElementById('threadDeleteBtn').addEventListener('click', function () {
+    var t = state.selectedThread;
+    if (!t) return;
+    if (!window.confirm('Delete this conversation? The thread is removed from the Command Center. The contact and its enrollment are untouched.')) return;
+    api('', { action: 'delete-thread', phone: t.phone }).then(function () {
+      state.selectedKey = null;
+      state.selectedThread = null;
+      state.selectedContact = null;
+      state.selectedDnd = null;
+      renderContactPanel();
+      renderThreadHead();
+      renderMessages();
+      return loadThreads();
+    }).catch(function (e) { toast('Could not delete: ' + (e && e.message ? e.message : e)); });
+  });
+  document.getElementById('threadArchiveBtn').addEventListener('click', function () {
+    var t = state.selectedThread;
+    if (!t) return;
+    api('', { action: 'archive-thread', phone: t.phone, archived: true }).then(function () {
+      state.selectedKey = null;
+      state.selectedThread = null;
+      state.selectedContact = null;
+      state.selectedDnd = null;
+      renderContactPanel();
+      renderThreadHead();
+      renderMessages();
+      toast('Archived. Reopen it with the direct link (?thread=' + encodeURIComponent(t.phone) + ').');
+      return loadThreads();
+    }).catch(function (e) { toast('Could not archive: ' + (e && e.message ? e.message : e)); });
+  });
+  // Composer (Dec 1, 2026 — fresh parity, HL).
+  document.getElementById('composerCollapseBtn').addEventListener('click', function () { setComposerExpanded(false); });
+  document.getElementById('composerFullBtn').addEventListener('click', function () {
+    document.getElementById('threadPane').classList.toggle('composer-full');
+  });
+  document.getElementById('internalCommentBtn').addEventListener('click', function () { setComposerComment(!state.composerComment); });
+  document.getElementById('msgChannel').addEventListener('change', function (ev) {
+    if (ev.target.value !== 'sms') { ev.target.value = 'sms'; toast('Only SMS is connected in the Command Center.'); }
+  });
+  document.getElementById('sendOptionsBtn').addEventListener('click', function (ev) {
+    var menu = document.getElementById('sortMenu');
+    menu.innerHTML = '<button type="button" data-send-opt="now">Send now</button>' +
+      '<button type="button" disabled style="opacity:.5;cursor:not-allowed" title="Not available in the Command Center">Schedule send — not available</button>';
+    menu.classList.remove('hidden');
+    var r = ev.currentTarget.getBoundingClientRect();
+    menu.style.top = (r.top - 90) + 'px';
+    menu.style.left = Math.max(8, r.left - 120) + 'px';
+    menu.setAttribute('data-menu-kind', 'send-options');
+  });
+  document.getElementById('sortMenu').addEventListener('click', function (ev) {
+    var item = ev.target.closest ? ev.target.closest('[data-send-opt]') : null;
+    if (!item) return;
+    hideSortMenu();
+    if (item.getAttribute('data-send-opt') === 'now') document.getElementById('sendForm').requestSubmit();
+  });
+  document.getElementById('emojiBtn').addEventListener('click', function (ev) {
+    var menu = document.getElementById('sortMenu');
+    var emojis = ['😊', '👍', '🙏', '👋', '🏠', '💰', '📞', '📅', '✅', '❤️', '🎉', '🤝'];
+    menu.innerHTML = emojis.map(function (e) { return '<button type="button" data-emoji="' + e + '" style="display:inline-block;width:36px;text-align:center;font-size:18px">' + e + '</button>'; }).join('');
+    menu.classList.remove('hidden');
+    var r = ev.currentTarget.getBoundingClientRect();
+    menu.style.top = (r.top - 120) + 'px';
+    menu.style.left = Math.max(8, r.left) + 'px';
+    menu.setAttribute('data-menu-kind', 'emoji');
+  });
+  document.getElementById('sortMenu').addEventListener('click', function (ev) {
+    var item = ev.target.closest ? ev.target.closest('[data-emoji]') : null;
+    if (!item) return;
+    hideSortMenu();
+    insertAtCaret(document.getElementById('sendText'), item.getAttribute('data-emoji'));
+  });
+  document.getElementById('attachBtn').addEventListener('click', function () { document.getElementById('attachInput').click(); });
+  document.getElementById('attachInput').addEventListener('change', function (ev) {
+    ev.target.value = '';
+    toast("Attachments aren't supported yet — the Command Center sends text only (no MMS path).");
+  });
+  document.getElementById('snippetsBtn').addEventListener('click', function (ev) {
+    var menu = document.getElementById('sortMenu');
+    menu.innerHTML = SNIPPET_NAMES.map(function (n) { return '<button type="button" data-snippet-name="' + esc(n) + '">' + esc(n) + '</button>'; }).join('');
+    menu.classList.remove('hidden');
+    var r = ev.currentTarget.getBoundingClientRect();
+    menu.style.top = Math.max(8, r.top - 320) + 'px';
+    menu.style.left = Math.max(8, r.left) + 'px';
+    menu.setAttribute('data-menu-kind', 'snippets');
+  });
+  document.getElementById('sortMenu').addEventListener('click', function (ev) {
+    var item = ev.target.closest ? ev.target.closest('[data-snippet-name]') : null;
+    if (!item) return;
+    hideSortMenu();
+    toast("Snippet bodies aren't in the Command Center yet — paste the text from HighLevel.");
+  });
+  document.getElementById('triggerLinksBtn').addEventListener('click', function (ev) {
+    var menu = document.getElementById('sortMenu');
+    menu.innerHTML = '<button type="button" disabled style="opacity:.6;cursor:default">No links available</button>';
+    menu.classList.remove('hidden');
+    var r = ev.currentTarget.getBoundingClientRect();
+    menu.style.top = (r.top - 60) + 'px';
+    menu.style.left = Math.max(8, r.left) + 'px';
+    menu.setAttribute('data-menu-kind', 'trigger-links');
+  });
+  document.getElementById('customValuesBtn').addEventListener('click', function (ev) {
+    var menu = document.getElementById('sortMenu');
+    var vals = ['{{contact.name}}', '{{contact.first_name}}', '{{contact.phone}}', '{{contact.address}}'];
+    menu.innerHTML = vals.map(function (v) { return '<button type="button" data-custom-value="' + esc(v) + '">' + esc(v) + '</button>'; }).join('');
+    menu.classList.remove('hidden');
+    var r = ev.currentTarget.getBoundingClientRect();
+    menu.style.top = (r.top - 160) + 'px';
+    menu.style.left = Math.max(8, r.left) + 'px';
+    menu.setAttribute('data-menu-kind', 'custom-values');
+  });
+  document.getElementById('sortMenu').addEventListener('click', function (ev) {
+    var item = ev.target.closest ? ev.target.closest('[data-custom-value]') : null;
+    if (!item) return;
+    hideSortMenu();
+    insertAtCaret(document.getElementById('sendText'), item.getAttribute('data-custom-value'));
+  });
+  document.getElementById('requestPaymentBtn').addEventListener('click', function () {
+    var amt = window.prompt('Amount to request (USD)?');
+    if (amt == null || String(amt).trim() === '') return;
+    toast("Payment requests aren't set up in the Command Center yet — no payment provider is wired to Conversations.");
+  });
+  document.getElementById('clearComposerBtn').addEventListener('click', function () {
+    document.getElementById('sendText').value = '';
+    updateSegCount();
+  });
+  // Top tabs (Dec 1, 2026 — fresh parity, HL).
+  document.getElementById('ccTopTabs').addEventListener('click', function (ev) {
+    var tab = ev.target.closest ? ev.target.closest('[data-top-tab]') : null;
+    if (!tab) return;
+    setTopTab(tab.getAttribute('data-top-tab'));
+  });
+  document.getElementById('snipSearch').addEventListener('input', function (ev) { renderSnippetsTable(ev.target.value); });
+  document.getElementById('snipNewFolder').addEventListener('click', function () { toast('Snippet folders are managed in HighLevel for now — bodies aren\'t in the Command Center yet.'); });
+  document.getElementById('snipNew').addEventListener('click', function () { toast('New snippets are created in HighLevel for now — bodies aren\'t in the Command Center yet.'); });
+  document.getElementById('tlAdd').addEventListener('click', function () { toast('Trigger links aren\'t in the Command Center yet.'); });
+  document.getElementById('slaSetBtn').addEventListener('click', function () { toast("SLA isn't configured in the Command Center yet."); });
+  // Opportunity modal (Dec 1, 2026 — fresh parity, HL).
+  document.getElementById('oppModalClose').addEventListener('click', closeOppModal);
+  document.getElementById('oppModalCancel').addEventListener('click', closeOppModal);
+  document.getElementById('oppModalUpdate').addEventListener('click', function () { saveOppStage().catch(function (e) { toast('Could not save: ' + (e && e.message ? e.message : e)); }); });
+  document.getElementById('oppModal').addEventListener('click', function (ev) {
+    if (ev.target === document.getElementById('oppModal')) closeOppModal();
+  });
+  document.querySelectorAll('#oppModal .opp-nav button').forEach(function (b) {
+    b.addEventListener('click', function () { renderOppModalBody(b.getAttribute('data-opp-nav')); });
+  });
   document.getElementById('sendText').addEventListener('keydown', function (ev) {
     if (ev.key === 'Enter' && !ev.shiftKey) {
       ev.preventDefault();
       document.getElementById('sendForm').requestSubmit();
     }
   });
+  // Dec 1, 2026 — Conversations parity: a long text splits into
+  // billable segments — show the count live (160 chars per segment,
+  // server cap 1,600). Pure character math, not carrier truth.
+  // Fresh parity (Dec 1): HighLevel's counter reads "Chars: 0 | Segs: 0".
+  document.getElementById('sendText').addEventListener('input', updateSegCount);
+  document.getElementById('sendText').addEventListener('focus', function () {
+    if (state.selectedThread && !state.composerExpanded) setComposerExpanded(true);
+  });
   document.getElementById('refreshBtn').addEventListener('click', refreshAll);
   document.getElementById('callBtn').addEventListener('click', function () {
     onCallClick().catch(function (e) { toast('Call failed: ' + (e && e.message ? e.message : e)); });
   });
-  document.getElementById('dialCallBtn').addEventListener('click', function () {
+    document.getElementById('dialCallBtn').addEventListener('click', function () {
     onDialCallClick().catch(function (e) { toast('Call failed: ' + (e && e.message ? e.message : e)); });
   });
   document.getElementById('audioBtn').addEventListener('click', function () { connectAudioNow(); });
@@ -2873,6 +4804,8 @@ function init() {
   });
   wireNotifPanelClose();
   document.getElementById('notifPanel').addEventListener('click', function (ev) {
+    var ntab = ev.target.closest ? ev.target.closest('[data-notif-tab]') : null;
+    if (ntab) { state.notifTab = ntab.getAttribute('data-notif-tab') || 'alert'; renderNotifPanel(); return; }
     var closeBtn = ev.target.closest ? ev.target.closest('[data-notif-close]') : null;
     if (closeBtn) { closeNotifPanel(); return; }
     var btn = ev.target.closest ? ev.target.closest('[data-dismiss]') : null;
@@ -2922,6 +4855,52 @@ function init() {
       renderContactPanel();
     });
   });
+  // Panel tabs / icon strip / opportunity card (Dec 1, 2026 — fresh
+  // parity, HL). Delegated on #contactPanel — the panel re-renders
+  // every 30 s, so per-element listeners would die.
+  contactPanel.addEventListener('click', function (ev) {
+    var tab = ev.target.closest ? ev.target.closest('[data-panel-tab]') : null;
+    if (tab) { state.panelTab = tab.getAttribute('data-panel-tab'); renderContactPanel(); return; }
+    var strip = ev.target.closest ? ev.target.closest('[data-strip-action]') : null;
+    if (strip) { handleStripAction(strip.getAttribute('data-strip-action')); return; }
+    if (ev.target.closest && ev.target.closest('#panelOppView')) { window.open('pipeline.html', '_blank'); return; }
+    if (ev.target.closest && (ev.target.closest('#panelOppEdit') || ev.target.closest('#panelOppMenuBtn'))) { openOppModal(); return; }
+  });
+  contactPanel.addEventListener('input', function (ev) {
+    if (ev.target && ev.target.id === 'panelFieldSearch') {
+      state.panelSearch = ev.target.value;
+      filterPanelFields();
+    }
+  });
+  document.getElementById('contactPanelReopen').addEventListener('click', function () {
+    document.getElementById('contactPane').classList.remove('hidden');
+    document.getElementById('contactPanelReopen').classList.add('hidden');
+  });
+  // Tags: remove (×) / add (+) — re-render the panel from the
+  // server-returned tag list so the pills never lie about the store.
+  contactPanel.addEventListener('click', function (ev) {
+    var rm = ev.target.closest ? ev.target.closest('[data-tag-remove]') : null;
+    if (rm) {
+      var tag = rm.getAttribute('data-tag-remove');
+      var t = state.selectedThread;
+      if (!t) return;
+      api('', { action: 'tag-set', phone: t.phone, tag: tag, remove: true }).then(function (data) {
+        if (state.selectedContact) state.selectedContact.tags = data.tags || [];
+        renderContactPanel();
+      }).catch(function (e) { toast('Could not remove tag: ' + (e && e.message ? e.message : e)); });
+      return;
+    }
+    if (ev.target.closest && ev.target.closest('#tagAddBtn')) {
+      var input = document.getElementById('tagAddInput');
+      var val = input ? input.value.trim() : '';
+      var th = state.selectedThread;
+      if (!val || !th) return;
+      api('', { action: 'tag-set', phone: th.phone, tag: val }).then(function (data) {
+        if (state.selectedContact) state.selectedContact.tags = data.tags || [];
+        renderContactPanel();
+      }).catch(function (e) { toast('Could not add tag: ' + (e && e.message ? e.message : e)); });
+    }
+  });
   contactPanel.addEventListener('click', function (ev) {
     var obtn = ev.target.closest ? ev.target.closest('[data-openrouter-action]') : null;
     if (!obtn) return;
@@ -2959,6 +4938,34 @@ function init() {
   document.addEventListener('visibilitychange', function () { if (!document.hidden) { sendPresenceHeartbeat(); scheduleAudioReconnect(0); } });
   if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('online', function () { scheduleAudioReconnect(0); });
   setInterval(refreshAll, 30000);
+  // Dec 1, 2026 — Conversations parity: the thread LIST is cheap
+  // (index-only) so it polls every 10 s — an inbound reply surfaces
+  // in the list within ~10 s, like HighLevel, instead of waiting for
+  // the 30 s full refresh. The open thread refreshes on the same tick
+  // when its entry moved (new message or status change). Stats stay on
+  // the 30 s tick: the stats scan is the ~10 s expensive one.
+  setInterval(function () {
+    var openAt = state.selectedThread && state.selectedThread.messages && state.selectedThread.messages.length
+      ? state.selectedThread.messages[state.selectedThread.messages.length - 1].at : 0;
+    loadThreads().then(function () {
+      var entry = state.selectedKey ? state.threads.find(function (t) { return t.key === state.selectedKey; }) : null;
+      if (entry && (entry.lastAt || 0) > (openAt || 0)) refreshOpenThread().catch(function () { /* next tick retries */ });
+    }).catch(function () { /* the 30 s tick retries */ });
+  }, 10000);
+  // Dec 1, 2026 — Conversations parity: the thread LIST is cheap
+  // (index-only) so it polls every 10 s — an inbound reply surfaces
+  // in the list within ~10 s, like HighLevel, instead of waiting for
+  // the 30 s full refresh. The open thread refreshes on the same tick
+  // when its entry moved (new message or status change). Stats stay on
+  // the 30 s tick: the stats scan is the ~10 s expensive one.
+  setInterval(function () {
+    var openAt = state.selectedThread && state.selectedThread.messages && state.selectedThread.messages.length
+      ? state.selectedThread.messages[state.selectedThread.messages.length - 1].at : 0;
+    loadThreads().then(function () {
+      var entry = state.selectedKey ? state.threads.find(function (t) { return t.key === state.selectedKey; }) : null;
+      if (entry && (entry.lastAt || 0) > (openAt || 0)) refreshOpenThread().catch(function () { /* next tick retries */ });
+    }).catch(function () { /* the 30 s tick retries */ });
+  }, 10000);
 }
 
 if (typeof document !== 'undefined' && document.readyState === 'loading') {

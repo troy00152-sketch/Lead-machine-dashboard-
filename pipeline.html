@@ -9,6 +9,7 @@
 <link rel="apple-touch-icon" href="/assets/icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <script src="/assets/pwa.js" defer></script>
+<script src="/assets/esign.js" defer></script>
 <style>
   :root{ --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --line:#2b3444; --text:#e8eef4; --muted:#9aa7b5; --accent:#ff6b1a; --green:#2ea043; --red:#e5534b; --amber:#e0a53a; }
   *{ box-sizing:border-box; }
@@ -290,7 +291,18 @@ function dealCardHtml(o) {
     moveHtml +
     '<div style="margin-top:6px">' +
     (thread ? '<a href="' + esc(thread) + '">Open thread →</a> · ' : '') +
-    '<a href="' + esc(pipeContactsLink(o.contactPhone)) + '">View in Contacts →</a></div></div>';
+    '<a href="' + esc(pipeContactsLink(o.contactPhone)) + '">View in Contacts →</a></div>' +
+    (o.contactId || o.contactPhone
+      ? '<div style="margin-top:6px"><button class="btn small" type="button" onclick="pipeSendContract(' + esc(JSON.stringify({ id: o.contactId || '', phone: o.contactPhone || '', name: o.name || '', state: o.state || '' })) + ')">✍️ Send contract</button></div>'
+      : '<div class="sub" style="margin-top:6px">No contact on file — no contract to send.</div>') +
+    '</div>';
+}
+function pipeSendContract(d) {
+  if (typeof window.esignOpenSheetForContact !== 'function') { alert('Contract sheet is not loaded on this page yet.'); return; }
+  window.esignOpenSheetForContact({
+    contactId: d.id || null, phone: d.phone || '', name: d.name || '', state: d.state || '',
+    contractFields: null, pricing: null,
+  });
 }
 function stageColumnHtml(c) {
   var part = columnDealsForRender(c.deals, PIPE_COLUMN_RENDER_MAX);
@@ -447,5 +459,11 @@ async function loadPipeline() {
 }
 loadPipeline();
 </script>
+<div class="modal-overlay" id="esignModal">
+  <div class="modal" style="max-width:680px">
+    <div class="modal-head"><h3 id="esignTitle">✍️ Send for Signature</h3><button class="modal-x" onclick="esignCloseSheet()">✕</button></div>
+    <div class="modal-body" id="esignBody"></div>
+  </div>
+</div>
 </body>
 </html>

@@ -248,6 +248,20 @@ function previewText(text, max) {
   const head = lastSpace > max / 2 ? cut.slice(0, lastSpace) : cut;
   return head + '…';
 }
+// Last MANUAL outbound timestamp (Dec 1, 2026 — Conversations
+// parity, "Manual Messages" sort): the newest message with
+// dir 'out' AND kind 'manual' — the kind the Conversations
+// composer stamps on a human send (cc-conversations-api.js).
+// Webhook receipt updates and inbound messages never count.
+// Same helper shape as cc-conversations-api.js — duplicated,
+// not imported, like previewText. 0 when none.
+function lastManualAtOf(messages) {
+  let at = 0;
+  for (const m of messages || []) {
+    if (m && m.dir === 'out' && m.kind === 'manual' && typeof m.at === 'number' && m.at > at) at = m.at;
+  }
+  return at;
+}
 async function saveThread(s, thread) {
   // Merge-atomic (§3): re-read immediately before writing and union
   // messages by id, so a concurrent writer's messages (e.g. the bot
@@ -287,9 +301,17 @@ async function saveThread(s, thread) {
     thread.messages = thread.messages.slice(-MAX_MESSAGES_PER_THREAD);
   }
   await writeJson(s, thread.key, thread);
-  // refresh index entry
+  // refresh index entry — from the last REAL message, never a note:
+  // a Sam note / draft suggestion must never become the thread
+  // preview (the api saveThread and cc-sam-store already skip notes;
+  // this one did not, so a later webhook write could overwrite a good
+  // preview with a note).
   const idx = (await readJson(s, INDEX_KEY)) || { updatedAt: 0, threads: {} };
-  const last = thread.messages[thread.messages.length - 1] || null;
+  let last = null;
+  for (let i = thread.messages.length - 1; i >= 0; i--) {
+    const cand = thread.messages[i];
+    if (cand && cand.kind !== 'note' && cand.kind !== 'suggestion') { last = cand; break; }
+  }
   idx.threads[thread.key] = {
     phone: thread.phone,
     name: thread.name || '',
@@ -297,6 +319,10 @@ async function saveThread(s, thread) {
     preview: last ? previewText(last.body, 120) : '',
     lastAt: last ? last.at : thread.updatedAt || 0,
     lastDir: last ? last.dir : null,
+    lastStatus: last ? (last.status || '') : '',
+    // Dec 1, 2026 — Conversations parity ("Manual Messages" sort):
+    // ms epoch of the last MANUAL outbound (kind 'manual'), else 0.
+    lastManualAt: lastManualAtOf(thread.messages),
     unread: thread.unread || 0,
   };
   idx.updatedAt = Date.now();
@@ -435,16 +461,6 @@ async function applyEvent(s, evt) {
     const key = lib.phoneKey(to0);
     const thread = await loadThread(s, key);
     const msg = thread.messages.find((m) => m.id === msgId);
-    if (!msg) {
-      // Log, don't swallow (§4): an unmatched status event means a
-      // delivery receipt arrived for a message the store never saw —
-      // a send that raced the webhook, or an id that was never stored
-      // — and until Nov 27 this returned handled:false in silence, so
-      // "0 SENT TODAY" had no trail at all. The return shape is
-      // unchanged (handled:false); only the silence is gone.
-      console.error('[telnyx-webhook] ' + type + ' for unknown message id ' + msgId + ' to ' + to0 + ' — message not in store yet');
-      return { handled: false, reason: 'message not in store yet', thread: key };
-    }
     let target = null;
     if (type === 'message.sent') target = { status: 'sent' };
     else if (type === 'message.failed') target = { status: 'failed', failureReason: failureReasonFrom(payload) };
@@ -452,6 +468,24 @@ async function applyEvent(s, evt) {
     if (!target) {
       console.error('[telnyx-webhook] ' + type + ' for message id ' + msgId + ' to ' + to0 + ' — unmapped finalized status: ' + JSON.stringify((payload.to && payload.to[0] && payload.to[0].status) || payload.status || ''));
       return { handled: false, reason: 'unmapped finalized status' };
+    }
+    if (!msg) {
+      // Dec 1, 2026 (status truth): the receipt arrived before the
+      // send was stored — a race, not a bad id. STASH it as a
+      // pending receipt (telnyx-lib) instead of dropping it: the
+      // send path applies it the moment the message exists, and
+      // the reconcile sweep is the backstop. The return shape is
+      // unchanged apart from the additive receiptStashed flag, and
+      // the handler still answers 200 (Telnyx must not retry a
+      // receipt that is now safely stashed).
+      let stashed = false;
+      try {
+        stashed = await lib.stashPendingReceipt(s, msgId, target);
+      } catch (e) {
+        console.error('[telnyx-webhook] stashPendingReceipt failed for ' + msgId + ':', String((e && e.message) || e));
+      }
+      console.error('[telnyx-webhook] ' + type + ' for unknown message id ' + msgId + ' to ' + to0 + ' — message not in store yet, receipt ' + (stashed ? 'stashed' : 'NOT stashed'));
+      return { handled: false, reason: 'message not in store yet', receiptStashed: stashed, thread: key };
     }
     const changed = applyStatus(msg, target.status, target.failureReason);
     if (changed) {
@@ -464,25 +498,37 @@ async function applyEvent(s, evt) {
   return { handled: false, reason: 'unhandled event type: ' + type };
 }
 
-// ---- delivery reconciliation (FIX E, Nov 27 2026) ----
-// Stored outbounds never advance past 'queued' when the
+// ---- delivery reconciliation (FIX E, Nov 27 2026; extended Dec 1 2026) ----
+// Stored outbounds never advance past 'queued'/'sent' when the
 // message.sent / message.finalized webhook never lands — the "0
 // SENT TODAY" class. The status branch above is verified correct in
 // code, so the likely break is upstream (the webhook URL configured
 // on the Telnyx messaging profile — that portal check is still owed
 // and cannot be fixed from code) plus a race with no retry: a
-// receipt that arrives before the send is stored, or a lost webhook,
-// leaves the message 'queued' forever. This sweep re-checks
-// stuck-queued messages against Telnyx directly (GET /v2/messages/{id})
-// and advances them through the same finalizedStatus/applyStatus path
-// the webhook uses. Bounded per tick (the 1/min cc-inbound-sweep
-// calls it): only messages 'queued' longer than STALE_MS, only
-// recent traffic, at most MAX_PER_TICK lookups, and a message is not
-// re-asked more often than RECHECK_MS — a Telnyx-side 'queued' that
-// never terminalizes must not burn a lookup every minute forever.
-// Messages whose id never reached Telnyx ('pending-*' / 'in-*'
-// placeholders) are skipped — there is nothing to look up.
-const RECONCILE_STALE_MS = 10 * 60 * 1000;
+// receipt that arrives before the send is stored is now STASHED as
+// a pending receipt (telnyx-lib) instead of dropped, and this sweep
+// applies it. This sweep re-checks unconfirmed outbounds against
+// Telnyx directly (GET /v2/messages/{id}) and advances them through
+// the same finalizedStatus/applyStatus path the webhook uses.
+//
+// Dec 1, 2026 (status truth): sends are now appended 'sent', so the
+// sweep covers status 'sent' too — an unconfirmed 'sent' is a
+// message awaiting delivery confirmation, and Troy wants it
+// Delivered promptly, not 10 minutes later. STALE_MS drops 10 min
+// -> 3 min (the webhook normally confirms in seconds; 3 min stale
+// means it missed). 'advanced' counts only messages whose stored
+// status actually MOVED (a Telnyx 'sent' on an already-'sent'
+// message is not progress). Bounded per tick (the 1/min
+// cc-inbound-sweep calls it): only messages unconfirmed longer than
+// STALE_MS, only recent traffic, at most MAX_PER_TICK lookups, and a
+// message is not re-asked more often than RECHECK_MS — a Telnyx-side
+// 'queued' that never terminalizes must not burn a lookup every
+// minute forever. Messages whose id never reached Telnyx ('pending-*'
+// / 'in-*' placeholders) are skipped — there is nothing to look up.
+// stillQueued counts messages STILL awaiting delivery confirmation
+// (queued or sent) after this pass — the field name is kept for the
+// sweep summary / watcher readers.
+const RECONCILE_STALE_MS = 3 * 60 * 1000;
 const RECONCILE_RECHECK_MS = 60 * 60 * 1000;
 const RECONCILE_MAX_PER_TICK = 10;
 const RECONCILE_WINDOW_MS = 48 * 60 * 60 * 1000;
@@ -493,7 +539,7 @@ async function reconcileQueuedStatuses(event, opts) {
   const maxPerTick = typeof o.maxPerTick === 'number' ? o.maxPerTick : RECONCILE_MAX_PER_TICK;
   const fetchImpl = o.fetchImpl || deps.telnyxFetch || globalThis.fetch;
   const apiKey = o.apiKey || process.env.TELNYX_API_KEY;
-  if (!apiKey) return { ok: false, reason: 'TELNYX_API_KEY not configured', checked: 0, advanced: 0, stillQueued: 0, failed: 0, checkedIds: [] };
+  if (!apiKey) return { ok: false, reason: 'TELNYX_API_KEY not configured', checked: 0, advanced: 0, stillQueued: 0, failed: 0, pendingApplied: 0, checkedIds: [] };
   const s = convStore(event);
   const idx = (await readJson(s, INDEX_KEY)) || { threads: {} };
   const keys = Object.keys(idx.threads || {});
@@ -501,6 +547,7 @@ async function reconcileQueuedStatuses(event, opts) {
   let advanced = 0;
   let stillQueued = 0;
   let failed = 0;
+  let pendingApplied = 0;
   const checkedIds = [];
   for (const key of keys) {
     if (checked >= maxPerTick) break;
@@ -508,7 +555,7 @@ async function reconcileQueuedStatuses(event, opts) {
     let dirty = false;
     for (const m of thread.messages) {
       if (checked >= maxPerTick) break;
-      if (!m || m.dir !== 'out' || m.status !== 'queued') continue;
+      if (!m || m.dir !== 'out' || (m.status !== 'queued' && m.status !== 'sent')) continue;
       if (!m.id || /^(pending|in)-/.test(String(m.id))) continue;
       const at = m.at || 0;
       if (!at || now - at < RECONCILE_STALE_MS) continue;
@@ -516,25 +563,43 @@ async function reconcileQueuedStatuses(event, opts) {
       if (m.reconciledAt && now - m.reconciledAt < RECONCILE_RECHECK_MS) continue;
       checked += 1;
       checkedIds.push(m.id);
+      const prevStatus = m.status;
+      // (a) A receipt stashed while the message was not in the store
+      // yet resolves it with NO Telnyx lookup. A consumed receipt
+      // counts as resolved even when the status did not move (e.g.
+      // a 'sent' receipt on an already-'delivered' message).
+      let pending = null;
       try {
-        const data = await lib.getMessage({ id: m.id, apiKey, fetchImpl });
-        m.reconciledAt = now;
-        const target = finalizedStatus(data);
-        if (target && applyStatus(m, target.status, target.failureReason)) {
-          advanced += 1;
-        } else {
-          // Telnyx still says queued/sending (or an unmapped state):
-          // leave the message queued — the re-check backoff below
-          // keeps this from burning a lookup every minute.
-          stillQueued += 1;
-        }
+        pending = await lib.takePendingReceipt(s, m.id);
       } catch (e) {
-        // A failed lookup (auth, outage, deleted message) is logged
-        // and stamped too — retrying it every minute cannot fix it,
-        // and it must not starve the rest of the batch.
+        pending = null;
+      }
+      if (pending && pending.status) {
         m.reconciledAt = now;
-        failed += 1;
-        console.error('[telnyx-webhook] reconcile lookup failed for ' + m.id + ':', String((e && e.message) || e));
+        pendingApplied += 1;
+        if (lib.applyReceiptStatus(m, pending)) advanced += 1;
+      } else {
+        try {
+          const data = await lib.getMessage({ id: m.id, apiKey, fetchImpl });
+          m.reconciledAt = now;
+          const target = finalizedStatus(data);
+          if (target && applyStatus(m, target.status, target.failureReason) && m.status !== prevStatus) {
+            advanced += 1;
+          } else {
+            // Telnyx still says queued/sending/sent (or an unmapped
+            // state): leave the message unconfirmed — the re-check
+            // backoff below keeps this from burning a lookup every
+            // minute.
+            stillQueued += 1;
+          }
+        } catch (e) {
+          // A failed lookup (auth, outage, deleted message) is logged
+          // and stamped too — retrying it every minute cannot fix it,
+          // and it must not starve the rest of the batch.
+          m.reconciledAt = now;
+          failed += 1;
+          console.error('[telnyx-webhook] reconcile lookup failed for ' + m.id + ':', String((e && e.message) || e));
+        }
       }
       dirty = true;
     }
@@ -543,7 +608,7 @@ async function reconcileQueuedStatuses(event, opts) {
       await saveThread(s, thread);
     }
   }
-  return { ok: true, checked, advanced, stillQueued, failed, checkedIds };
+  return { ok: true, checked, advanced, stillQueued, failed, pendingApplied, checkedIds };
 }
 
 // ---- signature verification (Ed25519) ----
@@ -653,9 +718,27 @@ exports.handler = async (event) => {
       result && result.handled && result.thread && !result.duplicate
     ) {
       try {
+        // Dec 1, 2026 — Conversations parity: the banner must name
+        // the seller ("Gary Arnold"), not a bare number. result.name
+        // is the raw thread.name (usually '') — fill it from the
+        // enrollment record, the same enrichment the notifications
+        // action does. Fail-soft: a missing enrollment leaves the
+        // number (the push falls back to the formatted phone).
+        let replyName = result.name || '';
+        if (!replyName || !/[A-Za-z]/.test(replyName)) {
+          try {
+            if (typeof blobs.connectLambda === 'function') blobs.connectLambda(event);
+            const es = blobs.getStore('cc-enrollments');
+            const rec = await es.get(String(result.thread), { type: 'json' });
+            if (rec && typeof rec === 'object') {
+              const full = [String(rec.firstName || '').trim(), String(rec.lastName || '').trim()].filter(Boolean).join(' ');
+              replyName = String(rec.name || full || '').trim() || replyName;
+            }
+          } catch (e) { /* name stays as-is; the push still fires */ }
+        }
         await push.notifyReply({
           threadKey: result.thread,
-          name: result.name,
+          name: replyName,
           phone: result.phone,
           preview: result.preview,
           at: Date.now(),
@@ -663,6 +746,20 @@ exports.handler = async (event) => {
       } catch (e) {
         console.error('[telnyx-webhook] push failed:', e);
       }
+      // Dec 1, 2026 — Conversations parity: the bell must light the
+      // moment a seller replies (HL shows new messages immediately);
+      // the watchdog's unreplied flag only fires after 30 minutes.
+      // Best-effort, never blocks the 200. Resolved on thread open
+      // (P11b) so the bell clears the moment Troy reads it.
+      try {
+        await alerts.flagNotification(event, {
+          type: 'new-reply',
+          key: String(result.thread),
+          phone: result.phone || ('+' + String(result.thread)),
+          preview: result.preview || '',
+          dir: 'in',
+        });
+      } catch (e) { /* flag is best-effort */ }
     }
     // Deep fix (Nov 30, 2026): the sweep is the safety net for every
     // queued retry — if it stops running, the queue never drains and
@@ -708,6 +805,7 @@ exports._test = {
   finalizedStatus,
   applyStatus,
   previewText,
+  lastManualAtOf,
   verifySignature,
   hasBotDecisionFor,
   reconcileQueuedStatuses,

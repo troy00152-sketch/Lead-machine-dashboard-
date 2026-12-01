@@ -151,7 +151,10 @@ function resetCaches() {
     const d = JSON.parse(res.body);
     const truth = countKinds(makeOpps(250));
     check('1 overview 200 for Troy host', res.statusCode === 200 && d.ok === true, 'status=' + res.statusCode);
-    check('1 all 3 search pages fetched', countCalls('POST /opportunities/search') === 3, JSON.stringify(fixture.calls.filter((c) => c.includes('opportunities/search'))));
+    // 3 paged pages (0,1,2) + 2 extra page-0s (pipeline-totals sweep:
+    // one unfiltered + one per pipeline) — the overview deliberately
+    // reads page 0 more than once; the paged list itself is 3 pages.
+    check('1 all 3 search pages fetched (+2 totals page-0s)', countCalls('POST /opportunities/search') === 5, JSON.stringify(fixture.calls.filter((c) => c.includes('opportunities/search'))));
     check('1 search pages are 0,1,2', fixture.calls.includes('POST /opportunities/search page=0') && fixture.calls.includes('POST /opportunities/search page=1') && fixture.calls.includes('POST /opportunities/search page=2'));
     check('1 closed counts won past page 0 (truth ' + truth.won + ')', d.closedCount === truth.won, 'closedCount=' + d.closedCount);
     check('1 closed volume = won x $50K', d.closedVolume === truth.won * 50000, 'closedVolume=' + d.closedVolume);
@@ -168,7 +171,8 @@ function resetCaches() {
     const res = await ccData.handler(overviewEvent('app.leadmachineapp.com'));
     const d = JSON.parse(res.body);
     const truth = countKinds(makeOpps(1250));
-    check('2 pages stop at the 10-page hard cap', countCalls('POST /opportunities/search') === 10, 'pages=' + countCalls('POST /opportunities/search'));
+    // 10 paged pages (the hard cap) + the same 2 totals page-0s.
+    check('2 pages stop at the 10-page hard cap (+2 totals page-0s)', countCalls('POST /opportunities/search') === 12, 'pages=' + countCalls('POST /opportunities/search'));
     check('2 fetched is capped at 1,000', d.oppsFetched === 1000 && d.oppsTotal === 1250, JSON.stringify({ fetched: d.oppsFetched, total: d.oppsTotal }));
     check('2 capped label is true past the cap', d.closeRateCapped === true);
     check('2 close rate uses fetched denominator', d.closeRate === Math.round(d.closedCount / 1000 * 100), 'closeRate=' + d.closeRate + ' closed=' + d.closedCount);
@@ -204,7 +208,7 @@ function resetCaches() {
     fixture.calls = [];
     await ccData.handler(overviewEvent('app.leadmachineapp.com'));
     check('4b stage map NOT re-fetched after overview-cache clear', countCalls('GET /opportunities/pipelines') === 0, 'pipelines=' + countCalls('GET /opportunities/pipelines'));
-    check('4b other feeds DO re-fetch after overview-cache clear', countCalls('POST /opportunities/search') === 3);
+    check('4b other feeds DO re-fetch after overview-cache clear', countCalls('POST /opportunities/search') === 5);
     // 4c. Stage-map cache cleared too: pipelines re-fetched exactly once.
     ccData._test.clearOverviewCache();
     ccData._test.clearStageMapCache();
@@ -301,7 +305,7 @@ function resetCaches() {
   // ---------- 8. Wiring checks on the shipped files ----------
   check('8 cc-data pages with documented page param', ccDataSrc.includes('page,') && ccDataSrc.includes('MAX_OPP_PAGES') && ccDataSrc.includes('OPP_PAGE_SIZE = 100'));
   check('8 cc-data documents the searchAfter follow-up', ccDataSrc.includes('searchAfter'));
-  check('8 cc-data resolves client per request', ccDataSrc.includes('resolveClientData(event)') && ccDataSrc.includes("locationId: ctx.locationId"));
+  check('8 cc-data resolves client per request', ccDataSrc.includes('resolveClientData(event, statusOverride)') && ccDataSrc.includes("locationId: ctx.locationId"));
   check('8 cc-data stage map cached 10 min', ccDataSrc.includes('STAGE_MAP_TTL_MS = 600000') && ccDataSrc.includes('stageMapCache'));
   check('8 cc-data overview cache keyed per client', ccDataSrc.includes('overviewCacheMem.key === ctx.locationId'));
   check('8 cc-data unknown client is an honest 400, never Troy data', ccDataSrc.includes('unknown client') && ccDataSrc.includes('statusCode: 400'));
@@ -309,8 +313,21 @@ function resetCaches() {
   check('8 cc-data keeps HL versions per endpoint', ccDataSrc.includes("HL_VERSION_CONVERSATIONS = '2021-04-15'") && ccDataSrc.includes("HL_VERSION_OPPORTUNITIES = '2021-07-28'"));
   check('8 cc-data keeps the real HL hostname (no rename)', ccDataSrc.includes('services.leadconnectorhq.com') && !ccDataSrc.includes('api.data-api.com'));
   check('8 client-config uses shared lib-client, no Troy fallback', clientConfigSrc.includes("require('./lib-client')") && !clientConfigSrc.includes('fall back to Troy') && !clientConfigSrc.includes('loadClient(TROY_SUBDOMAIN)'));
-  check('8 page labels close rate with the fetched count', ccHtml.includes('oppsFetched') && ccHtml.includes("Close Rate · first '+(d.oppsFetched"));
+  check('8 page labels close rate with the fetched count', ccHtml.includes('oppsFetched') && ccHtml.includes('Close Rate · first '));
   check('8 page hides logo when client logo is empty', ccHtml.includes("logoImg.style.display = 'none'"));
+
+  // ---------- 9. Notification bell + Pipeline nav (Nov 27) ----------
+  check('9 bell button + badge in the Command Center header', ccHtml.includes('id="ccNotifBtn"') && ccHtml.includes('id="ccNotifCount"'));
+  check('9 bell reads the conversations notifications endpoint', ccHtml.includes('cc-conversations-api?action=notifications') && ccHtml.includes('openCount'));
+  check('9 bell tap opens the panel on the page, never navigates (Nov 28)', ccHtml.includes('Bell toggles the panel') && ccHtml.includes('openCcNotifPanel()') && ccHtml.includes('window.location.href=thread'));
+  check('9 bell loads on boot and refreshes every 60s', ccHtml.includes('loadCcBell();') && ccHtml.includes('loadOverview();loadAlerts();loadCcBell();'));
+  check('9 bell failure is fail-soft (shows 0, never a stale count)', ccHtml.includes("c.textContent='0'") && ccHtml.includes('Fetch failure is 0'));
+  check('9 Pipeline link in the Command Center nav, after Contacts', (() => {
+    const c = ccHtml.indexOf('href="/contacts.html"');
+    const p = ccHtml.indexOf('href="/pipeline.html"');
+    const cl = ccHtml.indexOf('href="/closing-tracker.html"');
+    return c > -1 && p > c && cl > p;
+  })());
 
   if (failures) { console.log(`${failures} FAILURE(S)`); process.exit(1); }
   console.log('ALL command-center scale regression tests PASS');

@@ -645,11 +645,14 @@ function ccNotifBadgeCount(payload) {
    so dividing by the 12,917 global total read 0% forever — the
    sweep's "Close rate 0%". Uncapped, the fetched basis IS the
    total. The label always names the basis, never a bare %. */
-function ccCloseRate(closed, fetched, total) {
+function ccCloseRate(closed, fetched, total, forceCapped) {
   var c = Number(closed) || 0;
   var f = Number(fetched) || 0;
   var t = Number(total) || 0;
-  var capped = t > f && f > 0;
+  // The feed's capped flag is the authority: the server knows the
+  // overview stopped early. The numbers alone can't say it — a
+  // capped feed can report fetched == total in a small fixture.
+  var capped = !!forceCapped || (t > f && f > 0);
   var basis = capped ? f : (t || f);
   return {
     value: basis > 0 ? Math.round((c / basis) * 100) : null,
@@ -918,7 +921,7 @@ function computeKpis(feed){
   // only exist inside the fetched slice — ÷ the 12,917 global total
   // read 0% forever), closed ÷ total when uncapped. The label always
   // names the basis: "first N of M opps", never a bare %.
-  const cr=ccCloseRate(closed,fetched,totalOpps);
+  const cr=ccCloseRate(closed,fetched,totalOpps,capped);
   const closeRate=cr.value;
   const closedVolume=hasFeed?Number(f.closedVolume)||0:null;
   // Snapshot accounting (Nov 28, 2026 — L12): the stage bars must

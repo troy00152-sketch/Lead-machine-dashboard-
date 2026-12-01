@@ -81,11 +81,11 @@
  */
 'use strict';
 
-const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, stripForeignMonth } = require('./guards');
+const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, stripForeignMonth } = require('./guards');
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
-const { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, resolveNamedDay, resolveNamedMonth, resolveSchedulingMonth, findDatePick, findInboundPickSlot, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion } = require('./booking');
+const { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, resolveNamedDay, resolveDayFromHistory, findBareTimePickSlot, buildInSchedulePickSlot, resolveNamedMonth, resolveSchedulingMonth, findDatePick, findInboundPickSlot, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion } = require('./booking');
 const { ensureLeadOpportunity } = require('./pipeline');
 const wf = require('./wordfilter');
 
@@ -808,6 +808,24 @@ function createHandler(deps) {
       }
     }
 
+    // 7.6.5 — POST-CONFIRMATION ACK SILENCE (Dec 1, 2026, Michael
+    // Wilson): the bot already confirmed the call ("my partner will
+    // give you a quick call this afternoon") and the seller answers
+    // with a bare acknowledgment ("okay"). The turn is closed —
+    // silence, never a re-offer. Without this, the model path below
+    // re-reads the still-unresolved pick ("9:30 could work") and
+    // offers the same times again — the exact loop that ran Wilson
+    // off at 1:53 PM. Runs after the guards and the booked-silence
+    // rule (a booked seller is already silent there), and only on a
+    // bare ack answering a CONFIRMATION — an ack answering an OFFER
+    // ("Would today at 3:00...?") is an acceptance-shaped reply and
+    // still reaches the model (the §12 idempotency guard stops any
+    // identical re-offer there). No DND, no tag: the thread stays live.
+    if (!existing.length && isAcknowledgment(inboundText) && lastOutboundConfirmedCall(history)) {
+      log(`ack-after-confirmation silence for ${evt.contactId} — turn already closed`);
+      return respond(200, 'ack-after-confirmation-silent');
+    }
+
     // 7.7 — NO-PROPERTY GATE (Nov 20, 2026, Troy — the 30007 fix): the
     // bot sells ONE place — the property on the contact's file. When no
     // property is known (address1 empty, or only a PO Box, which is a
@@ -957,7 +975,20 @@ function createHandler(deps) {
     // move timeline; a month the seller directs the call to ("check
     // back in February", "talk in December") still resolves.
     const namedMonth = resolveSchedulingMonth(inboundText, now(), config.timezone);
-    const namedDay = !existing.length ? resolveNamedDay(inboundText, now(), config.timezone) : null;
+    // Dec 1, 2026, Michael Wilson: the seller's stated day lives in an
+    // EARLIER message ("Friday is my day off") — the current message
+    // ("9:30 could work") names no day, so the old code fell back to the
+    // generic today list and offered weekday times to a Friday-only
+    // seller. Recover the day from the thread ONLY when the current
+    // message carries a clock time (a pick attempt): a day-less,
+    // time-less message ("Can we do afternoon?") must NOT inherit a
+    // stale offered day — same no-stale-inheritance rule as the
+    // availability window (Nov 9 Charday round 2). The current
+    // message's own day still wins.
+    const hasBareTime = /\b\d{1,2}:\d{2}\b/.test(inboundText)
+      || /\b\d{1,2}\s*([ap])\.?m\.?\b/i.test(inboundText);
+    const historyDay = !existing.length && hasBareTime ? resolveDayFromHistory(history, now(), config.timezone) : null;
+    const namedDay = !existing.length ? (resolveNamedDay(inboundText, now(), config.timezone) || historyDay) : null;
     if (namedDay && !declinedSet.has(namedDay.weekday) && !namedMonth) {
       const dayLabel = namedDay.weekday[0].toUpperCase() + namedDay.weekday.slice(1);
       if (namedDay.weekday === 'sunday') {
@@ -985,7 +1016,24 @@ function createHandler(deps) {
           slots = daySlots;
           extraNote += `The seller asked about ${dayLabel} — offer ONLY these ${dayLabel} times below. Do NOT fall back to other days, and do NOT defer ${dayLabel} to Troy. `;
         } else if (dayFetchOk) {
-          extraNote += `The seller asked about ${dayLabel}, but ${dayLabel} is fully booked — say so plainly and offer the next available times below instead. `;
+          // Dec 1, 2026, Michael Wilson: zero slots on the seller's
+          // stated day hands off to Troy — never offer other days (same
+          // rule as a zero-slot availability window, Nov 9 Charday
+          // round 2). A non-booking message in the same thread still
+          // gets its answer, with no times at all. Booking talk here is
+          // the current message naming the day, carrying a clock time,
+          // or using booking words — a price question from a
+          // Friday-thread seller is not booking talk.
+          const dayBookingTalk = !!resolveNamedDay(inboundText, now(), config.timezone)
+            || /\b\d{1,2}:\d{2}\b/.test(inboundText)
+            || /\b\d{1,2}\s*([ap])\.?m\.?\b/i.test(inboundText)
+            || /\b(call|talk|chat|set ?up|schedule|book|appointment|meet)\b/i.test(inboundText)
+            || decline.declined;
+          if (dayBookingTalk) {
+            return flagForTroy(evt.contactId, 'no-slots-on-day', dayLabel);
+          }
+          slots = [];
+          extraNote += `The seller asked about ${dayLabel}, but ${dayLabel} is fully booked — do NOT offer times outside ${dayLabel}. `;
         }
       }
     }
@@ -1145,11 +1193,45 @@ function createHandler(deps) {
     const pickPool = window
       ? [...new Map([...windowSlots, ...daySlots, ...monthSlots, ...dateDaySlots].map((s) => [s.startISO, s])).values()]
       : [...new Map([...bookable, ...daySlots, ...monthSlots, ...dateDaySlots, ...windowSlots].map((s) => [s.startISO, s])).values()];
-    const pickSlot = datePickSlot || findInboundPickSlot(inboundText, pickPool, {
+    let pickSlot = datePickSlot || findInboundPickSlot(inboundText, pickPool, {
       declinedDays: decline.days || [],
       now: now(),
       timeZone: config.timezone,
     });
+    // Dec 1, 2026, Michael Wilson: a bare time ("9:30 could work")
+    // names no weekday, so the pick parser above returns null — but the
+    // seller is answering the stated day's offer (Friday, recovered
+    // from the thread above). Match the bare time against that day's
+    // own slots (or the window's, when a window is active); a unique
+    // match books it, an ambiguous one falls through to the model.
+    // NEVER on a decline: "3:00 doesn't work for me" names the time
+    // being REFUSED, and the bare-time branch booked it live in the
+    // first Wilson battery run. A decline — even one naming a time —
+    // falls through to the model, which has the decline context.
+    if (!pickSlot && !decline.declined && daySlots.length) {
+      pickSlot = findBareTimePickSlot(inboundText, daySlots);
+    }
+    if (!pickSlot && !decline.declined && windowSlots.length) {
+      pickSlot = findBareTimePickSlot(inboundText, windowSlots);
+    }
+    // Same-day offers: the generic offer list is the pick pool — a bare
+    // time matching exactly one offered slot is a pick, not a question.
+    if (!pickSlot && !decline.declined && slots.length) {
+      pickSlot = findBareTimePickSlot(inboundText, slots);
+    }
+    // Dec 1, 2026, Troy (hard lock) — BOT BOOKS IN-SCHEDULE TIMES: a
+    // seller-named time inside the work schedule is NEVER rejected
+    // because it matched no slot list. Friday 9:30 AM was inside work
+    // hours and the bot said "that time isn't open" — that cost the
+    // seller. Construct the slot from the resolved day + time and let
+    // the calendar create decide; only a real create failure falls
+    // through to the model. Skipped on a declined day (the day block
+    // already refused it), on a decline (same rule as the bare-time
+    // branches above), and on explicit date picks (a feed that HAS
+    // the date but not the time means the time is genuinely taken).
+    if (!pickSlot && !decline.declined && namedDay && !datePick && !declinedSet.has(namedDay.weekday)) {
+      pickSlot = buildInSchedulePickSlot(inboundText, namedDay, now(), config.timezone, config.slotDaysAhead || 5);
+    }
     if (pickSlot) {
       // NO-RESCHEDULE RULE: a booked seller naming a new time is a move
       // request, not a booking — acknowledge and leave the calendar alone.
@@ -1664,6 +1746,19 @@ function createHandler(deps) {
       // Last-resort empty-send guard: offer real times rather than a
       // deferral (Nov 9, Troy); the handoff question when none exist.
       text = offerOrHandoff(slots);
+    }
+    // Dec 1, 2026, Michael Wilson — OFFER IDEMPOTENCY: the 1:53 PM
+    // "okay" re-fired the byte-identical 1:51 PM offer ("That time
+    // isn't open. Would today at 3:00, 3:30, or 4:00 PM work...") because
+    // nothing remembered the offer had already been sent. A time offer
+    // identical to one already sent in this thread is NEVER sent again —
+    // the loop ends here and the lead hands off to Troy instead of
+    // re-offering. A seller who declines, re-picks, or asks for the
+    // times again is re-engaging, not looping — those still go out (see
+    // offerAlreadySent).
+    if (text && offerAlreadySent(text, history, inboundText)) {
+      log(`duplicate-offer suppressed for ${evt.contactId} — identical offer already sent in this thread`);
+      return flagForTroy(evt.contactId, 'duplicate-offer-suppressed');
     }
     try {
       await hl.sendSms({ contactId: evt.contactId, conversationId, message: text, fromNumber: replyFromNumber });

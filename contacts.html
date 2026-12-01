@@ -413,9 +413,14 @@ function contactFromLead(lead) {
     market: String(lead.market || ''),
     stage: String(lead.status || ''),
     enrolledAt: lead.addedAt ? (Date.parse(lead.addedAt) || 0) : 0,
-    pricing: null,
+    pricing: (lead.pricing && typeof lead.pricing === 'object') ? lead.pricing : null,
     notes: Array.isArray(lead.notes) ? lead.notes : [],
     legalDescription: String(lead.legalDescription || ''),
+    apn: String(lead.apn || ''),
+    contractPrice: String(lead.contractPrice || ''),
+    emd: String(lead.emd || ''),
+    county: String(lead.county || ''),
+    closingDate: String(lead.closingDate || ''),
     dnd: null,
   };
 }
@@ -1445,6 +1450,7 @@ function renderDrawer() {
     '<h2>' + esc(r.name || '(no name)') + '</h2>' +
     '<div>' + pills + '</div>' +
     '<h3>Contact details</h3>' +
+    '<h3>General Info</h3>' +
     '<div class="field-grid">' +
       fieldInput('dName', 'Name', r.name, true) +
       fieldInput('dPhone', 'Phone', r.phone) +
@@ -1454,10 +1460,25 @@ function renderDrawer() {
       fieldInput('dState', 'State', r.state) +
       fieldInput('dZip', 'ZIP', r.postalCode) +
       fieldInput('dFirst', 'First name', r.firstName) +
+    '</div>' +
+    '<details><summary><h3 style="display:inline">Additional Info</h3></summary>' +
+    '<div class="field-grid">' +
+      fieldInput('dApn', 'APN', r.apn, true) +
       fieldInput('dLegal', 'Legal description', r.legalDescription, true) +
+      fieldInput('dPrice', 'Contract Price', r.contractPrice) +
+      fieldInput('dEmd', 'EMD Deposit', r.emd) +
+      fieldInput('dCounty', 'County', r.county) +
+      fieldInput('dClosing', 'Closing Date', r.closingDate) +
+      fieldInput('dArv', 'ARV', r.pricing && r.pricing.arv) +
+      fieldInput('dMao', 'MAO', r.pricing && r.pricing.mao) +
+      fieldInput('dLao', 'LAO', r.pricing && r.pricing.lao) +
     '</div>' +
     '<div class="muted" style="margin-top:6px">Legal description is required before any contract goes out — the contract-send hard lock. It renders in the contract from this field.</div>' +
-    '<div style="margin-top:10px"><button class="btn small primary" id="btnSaveFields" type="button">Save details</button></div>' +
+    '<div class="muted" style="margin-top:4px">APN, ARV, MAO and LAO were missing from this detail — they now save to the CRM custom fields of the same names.</div>' +
+    '</details>' +
+    '<div style="margin-top:10px"><button class="btn small primary" id="btnSaveFields" type="button">Save details</button> ' +
+    '<button class="btn small" id="btnSendContract" type="button">✍️ Send contract</button></div>' +
+    '<div class="muted" id="contractGateLine" style="margin-top:6px"></div>' +
     '<h3>Tags</h3><div id="detailTags">' + tagChips + '</div>' +
     '<div class="filters" style="margin-top:8px"><input id="dTagInput" type="text" placeholder="New tag" style="flex:1">' +
     '<button class="btn small" id="btnAddTagDetail" type="button">Add tag</button></div>' +
@@ -1490,6 +1511,32 @@ function renderDrawer() {
 function wireDrawer() {
   var r = state.detail;
   document.getElementById('btnSaveFields').addEventListener('click', saveDetailFields);
+  // Manual Send Contract (Mission C, Dec 1): opens the e-sign sheet
+  // for THIS contact — the legal gate line says whether it can go.
+  // The sheet itself re-checks the gate at prepare and at send.
+  var gateLine = document.getElementById('contractGateLine');
+  if (gateLine) {
+    gateLine.textContent = r.legalDescription
+      ? 'Legal description on file — contract send is available.'
+      : '⛔ No legal description on file — type it in Additional Info and save before any contract goes out.';
+  }
+  document.getElementById('btnSendContract').addEventListener('click', function () {
+    if (typeof window.esignOpenSheetForContact === 'function') {
+      window.esignOpenSheetForContact({
+        contactId: state.detailHlId || null, phone: r.phone, name: r.name,
+        email: r.email, address1: r.address1, city: r.city, state: r.state,
+        postalCode: r.postalCode,
+        contractFields: {
+          contractPrice: r.contractPrice || '', emd: r.emd || '',
+          apn: r.apn || '', legal: r.legalDescription || '',
+          county: r.county || '', closingDate: r.closingDate || '',
+        },
+        pricing: r.pricing || {},
+      });
+    } else {
+      toast('Contract sheet is not loaded on this page yet — open the seller lead on the Dashboard to send.');
+    }
+  });
   document.getElementById('btnAddTagDetail').addEventListener('click', async function () {
     var t = document.getElementById('dTagInput').value.trim();
     if (!t) return;
@@ -1576,7 +1623,18 @@ async function saveDetailFields() {
     state: document.getElementById('dState').value,
     postalCode: document.getElementById('dZip').value,
     legalDescription: document.getElementById('dLegal').value,
+    apn: document.getElementById('dApn').value,
+    contractPrice: document.getElementById('dPrice').value,
+    emd: document.getElementById('dEmd').value,
+    county: document.getElementById('dCounty').value,
+    closingDate: document.getElementById('dClosing').value,
+    pricing: {
+      arv: document.getElementById('dArv').value,
+      mao: document.getElementById('dMao').value,
+      lao: document.getElementById('dLao').value,
+    },
   };
+  var hlContactId = state.detailHlId || null;
   var okSave = false;
   if (r.source === 'lead') {
     okSave = mutateLead(r.leadId, function (lead) {
@@ -1590,10 +1648,19 @@ async function saveDetailFields() {
       lead.state = fields.state;
       lead.zip = fields.postalCode;
       lead.legalDescription = fields.legalDescription;
+      lead.apn = fields.apn;
+      lead.contractPrice = fields.contractPrice;
+      lead.emd = fields.emd;
+      lead.county = fields.county;
+      lead.closingDate = fields.closingDate;
+      lead.pricing = fields.pricing;
     });
   } else {
-    var res = await enrollPost({ action: 'update', phone: r.phone, fields: fields });
+    var res = await enrollPost({ action: 'update', phone: r.phone, fields: fields, hlContactId: hlContactId });
     okSave = res.status === 200 && res.data && res.data.ok;
+    if (okSave && res.data && res.data.hlSync && res.data.hlSync !== 'ok' && res.data.hlSync !== 'ok-nothing-to-write') {
+      toast('Details saved locally — HighLevel sync ' + res.data.hlSync + '. Check the CRM record box below.');
+    }
   }
   if (okSave) { toast('Details saved.'); await refreshDetail(); }
   else toast('Could not save the details.');
@@ -1657,6 +1724,113 @@ async function loadDetailAppointments() {
 /* HighLevel record (read-only): identity, tags, DND settings and
    custom-field VALUES via cc-data contactlookup. Labels for values
    come from the field definitions when they're loaded. */
+
+/* Custom-field labels (contacts drawer, Nov 28, 2026 — same class as
+   bread-hl.js L15(2), same resolver, same maps): HL carries the
+   snake_case field KEY as the entry's `name` (cc-data
+   normalizeContactLookup maps name: f.name || f.key), and the live
+   field definitions can carry the same key as their `name`. Returning
+   either verbatim printed raw "contract_price" / "county" /
+   "emd_deposit" in the drawer. A name/defs value is returned verbatim
+   ONLY when it looks like a real display label (starts uppercase, no
+   underscores); anything key-shaped goes through the static ID map,
+   then the snake_case key map, then the humanizer. A raw ID is NEVER
+   shown: an unmapped field renders as "Custom field" rather than its
+   UUID. Dedupe (same rule as bread-hl.js formatCustomFields): the
+   same field under two labels with the same value ("County" vs
+   "Property County", both Marion) renders once, keeping the more
+   specific label. One deliberate divergence: NO 8-row cap here — the
+   drawer shows the full CRM record, and capping could hide fields
+   Troy reads. */
+const CUSTOM_FIELD_LABELS = {
+  cOE6XmJNOdVKsDNpiGqR: 'ARV',
+  B8Mfg1TQfjjo4Dl214A2: 'MAO',
+  JUPzLFhe7VG0PCJqL0n8: 'LAO',
+  QJD2apbA7gWN64WtJqZP: 'County',
+  OlLVVtGELgLyze9No9XM: 'Contract Price',
+  vUZZ7T7olTS8BmxPF2Vc: 'EMD Deposit',
+  eXnXIC0WLOh0ffBC9oGe: 'APN',
+  gsa3WEzQhQvYyQ3zmEBm: 'Legal Description',
+  '0vy9CpoFwZqral2vuHs6': 'Closing Date',
+};
+// Snake_case field keys -> display labels. Grounded in real field names
+// (esign.js contractFieldCheck missing.push strings + FIELD_IDS):
+// contract_price / emd_deposit / county / legal_description /
+// closing_date; listing_verified from cc-client.js / bot key hints.
+// humanizeKey produces the same labels for most of these — the map pins
+// them explicitly so a humanizer change can't regress them.
+const CUSTOM_FIELD_KEY_LABELS = {
+  contract_price: 'Contract Price',
+  emd_deposit: 'EMD Deposit',
+  county: 'County',
+  legal_description: 'Legal Description',
+  closing_date: 'Closing Date',
+  listing_verified: 'Listing Verified',
+};
+function looksLikeFieldId(s) {
+  const v = String(s || '');
+  return v.length >= 16 && /[A-Z]/.test(v) && /[a-z]/.test(v) && /[0-9]/.test(v) && /^[A-Za-z0-9_-]+$/.test(v);
+}
+// A string shaped like a raw field KEY, not a display label: snake_case
+// / kebab-case, camelCase, or a bare lowercase word ("contract_price",
+// "emd_deposit", "county", "contractPrice"). A real display label starts
+// uppercase and has no underscores ("County", "Property County",
+// "Contract Date", "APN").
+function looksLikeRawKey(s) {
+  const v = String(s || '').trim();
+  if (!v) return false;
+  if (/[_-]/.test(v)) return true;
+  if (/^[a-z]/.test(v)) return true;
+  return false;
+}
+function isDisplayLabel(s) {
+  const v = String(s || '').trim();
+  return !!v && !looksLikeFieldId(v) && !looksLikeRawKey(v);
+}
+function normalizeFieldKey(k) {
+  return String(k || '').replace(/^contact\./i, '').trim().toLowerCase();
+}
+function humanizeKey(k) {
+  const clean = String(k || '').replace(/^contact\./i, '').trim();
+  if (!clean) return '';
+  const words = clean.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').split(/\s+/).filter(Boolean);
+  return words.map((w) => (/^[a-z]{2,4}$/.test(w) && ['arv', 'mao', 'lao', 'apn', 'emd'].includes(w.toLowerCase()))
+    ? w.toUpperCase()
+    : w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
+function customFieldLabel(f, defs) {
+  const id = String((f && (f.id || f.customFieldId || f.fieldId)) || '');
+  const rawName = String((f && f.name) || '').trim();
+  const key = String((f && (f.key || f.fieldKey || f.field_key)) || '').trim();
+  const defName = (defs && id && defs[id]) ? String(defs[id]).trim() : '';
+  // (1) a real display label wins verbatim — entry name first, then live defs.
+  if (isDisplayLabel(rawName)) return rawName;
+  if (isDisplayLabel(defName)) return defName;
+  // (2) static map by production field ID.
+  if (id && CUSTOM_FIELD_LABELS[id]) return CUSTOM_FIELD_LABELS[id];
+  // (3) key map: the snake_case key itself, from key/fieldKey, or from a
+  // raw-key name/defs value that fell through (1). Never returns a raw key.
+  const keyCandidate = key || rawName || defName;
+  const normKey = normalizeFieldKey(keyCandidate);
+  if (normKey && CUSTOM_FIELD_KEY_LABELS[normKey]) return CUSTOM_FIELD_KEY_LABELS[normKey];
+  // (4) humanize the best key candidate; an opaque ID is not a label.
+  if (keyCandidate && !looksLikeFieldId(keyCandidate)) return humanizeKey(keyCandidate);
+  return 'Custom field';
+}
+// Two rows are the same field when one's label words are a subset of the
+// other's ("County" vs "Property County"). Never merges genuinely
+// different fields that happen to share a value.
+function labelTokens(label) {
+  return String(label || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
+function sameCustomFieldLabel(a, b) {
+  const ta = labelTokens(a);
+  const tb = labelTokens(b);
+  if (!ta.length || !tb.length) return false;
+  const short = ta.length <= tb.length ? ta : tb;
+  const long = ta.length <= tb.length ? tb : ta;
+  return short.every((tok) => long.includes(tok));
+}
 async function loadDetailHl() {
   var box = document.getElementById('hlBox');
   var r = state.detail;
@@ -1687,9 +1861,32 @@ async function loadDetailHl() {
       '<div class="kv"><b>CRM tags</b>' + ((c.tags || []).map(function (t) { return '<span class="tagchip">' + esc(t) + '</span>'; }).join('') || '—') + '</div>' +
       '<div class="kv"><b>CRM DND</b>' + (dndBits.length ? 'On for: ' + esc(dndBits.join(', ')) : (c.dnd ? 'Master DND on' : 'Not on DND')) + '</div>';
     if ((c.customFields || []).length) {
-      html += '<h3>Custom field values</h3>' + c.customFields.map(function (f) {
-        var label = f.name || defs[f.id] || f.id || '(field)';
-        return '<div class="kv"><b>' + esc(label) + '</b>' + esc(f.value || '—') + '</div>';
+      var rows = c.customFields.map(function (f) {
+        var value = (f && f.fieldValue != null) ? f.fieldValue : ((f && f.value != null) ? f.value : '');
+        return { label: customFieldLabel(f, defs), value: String(value != null ? value : '') };
+      });
+      // Dedupe (same rule as bread-hl.js formatCustomFields): the same
+      // field under two labels with the same value ("County" vs
+      // "Property County", both Marion) renders once — keep the more
+      // specific (longer) label. Blank values never dedupe: two empty
+      // rows are not proof of one field.
+      var deduped = [];
+      rows.forEach(function (row) {
+        var v = row.value.trim();
+        var dup = null;
+        if (v !== '') {
+          deduped.forEach(function (d) {
+            if (!dup && d.value.trim() === v && sameCustomFieldLabel(d.label, row.label)) dup = d;
+          });
+        }
+        if (dup) {
+          if (row.label.length > dup.label.length) dup.label = row.label;
+          return;
+        }
+        deduped.push({ label: row.label, value: row.value });
+      });
+      html += '<h3>Custom field values</h3>' + deduped.map(function (r) {
+        return '<div class="kv"><b>' + esc(r.label) + '</b>' + esc(r.value || '—') + '</div>';
       }).join('');
     }
     box.innerHTML = html;

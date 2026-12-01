@@ -139,7 +139,7 @@ function makeSandbox(extra) {
 
   // ---------- 4. renderHotLeads: zero fetches, hottest first, enrich gated ----------
   {
-    const fns = ['esc', 'fmtMoney', 'timeAgo', 'scoreClass', 'calcMAO', 'resolveLeadValues', 'renderHotLeads']
+    const fns = ['esc', 'fmtMoney', 'timeAgo', 'scoreClass', 'calcMAO', 'resolveLeadValues', 'dedupeHotLeads', 'renderHotLeads']
       .map((n) => extractFn(ccHtml, n)).join('\n');
     const sb = makeSandbox();
     vm.runInContext(fns, sb);
@@ -251,7 +251,7 @@ function makeSandbox(extra) {
   // ---------- 7. Wiring checks on the shipped files ----------
   check('7 Closed Volume label, no Net Profit', ccHtml.includes('Closed Volume') && !ccHtml.includes('Net Profit'));
   check('7 statClosedVolume id, no statProfit', ccHtml.includes('statClosedVolume') && !ccHtml.includes('statProfit'));
-  check('7 close-rate cap labelled with fetched count', ccHtml.includes('closeRateCapped') && ccHtml.includes("Close Rate · first '+(d.oppsFetched") && ccHtml.includes('oppsFetched'));
+  check('7 close-rate cap labelled with fetched count', ccHtml.includes('closeRateCapped') && ccHtml.includes('Close Rate · first ') && ccHtml.includes('oppsFetched'));
   check('7 feed errors surfaced + LIVE dot wired', ccHtml.includes('feedErrors') && ccHtml.includes('setFeedHealth') && ccHtml.includes('liveDot') && ccHtml.includes('liveLabel') && ccHtml.includes('DEGRADED'));
   check('7 enrich-all button + cost note present', ccHtml.includes('Enrich all visible leads') && ccHtml.includes('asks first, never auto-runs') && ccHtml.includes('Enriched this session'));
   const rhStart = ccHtml.indexOf('function renderHotLeads');
@@ -349,20 +349,20 @@ function makeSandbox(extra) {
 
     // 8a. computeKpis — pure; missing data is null + a "needs" note.
     {
-      const fns = ['computeKpis'].map((n) => extractFn(ccHtml, n)).join('\n');
+      const fns = ['ccCloseRate', 'computeKpis'].map((n) => extractFn(ccHtml, n)).join('\n');
       const sb = makeSandbox();
       vm.runInContext(fns, sb);
       const k = sb.computeKpis(kpiFeed);
       check('8a cost per lead is null + names the missing spend feed', k.costPerLead.value === null && /spend feed/i.test(k.costPerLead.needs), JSON.stringify(k.costPerLead));
       check('8a cost per deal is null + names the missing feed', k.costPerDeal.value === null && /spend feed/i.test(k.costPerDeal.needs));
       check('8a per-rep is null + names the missing rep field', k.perRep.value === null && /rep/i.test(k.perRep.needs) && /no owner\/rep field/i.test(k.perRep.needs), JSON.stringify(k.perRep));
-      check('8a close rate computed + capped', k.closeRate.value === 4 && k.closeRate.capped === true && /first 100 opps/.test(k.closeRate.label));
+      check('8a close rate computed + capped', k.closeRate.value === 4 && k.closeRate.capped === true && /first 100 of \d+ opps/.test(k.closeRate.label));
       // Label cleanup (Nov 11 late): the capped label basis is the
       // feed's FETCHED count, never a hardcoded 100 — a 900-fetched
       // feed must label "first 900 opps".
       const k900 = sb.computeKpis(Object.assign({}, kpiFeed, { oppsFetched: 900, totalOpps: 1250 }));
       check('8a capped label uses the real fetched count (900, not hardcoded 100)',
-        k900.closeRate.label === 'Close Rate · first 900 opps' && k900.dealsByStage.fetched === 900 && k900.dealsByStage.total === 1250,
+        k900.closeRate.label === 'Close Rate · first 900 of 1250 opps' && k900.dealsByStage.fetched === 900 && k900.dealsByStage.total === 1250,
         k900.closeRate.label);
       check('8a deals by stage from feed counts', k.dealsByStage.isNew === 3 && k.dealsByStage.underContract === 2 && k.dealsByStage.closed === 4 && k.dealsByStage.total === 100);
       check('8a per-source counts by signal (no ROI invented)', k.perSource.length === 3 && k.perSource[0].signal === 'pre-foreclosure' && k.perSource[0].leads === 2 && k.perSource.every((r) => r.spend === null && r.roi === null), JSON.stringify(k.perSource));
@@ -374,7 +374,7 @@ function makeSandbox(extra) {
 
     // 8b. renderKpis — "—" not $0 when data is missing.
     {
-      const fns = ['esc', 'fmtMoney', 'computeKpis', 'renderKpis'].map((n) => extractFn(ccHtml, n)).join('\n');
+      const fns = ['esc', 'fmtMoney', 'ccCloseRate', 'computeKpis', 'renderKpis'].map((n) => extractFn(ccHtml, n)).join('\n');
       const sb = makeSandbox();
       vm.runInContext(fns, sb);
       sb.renderKpis(null);
@@ -386,10 +386,10 @@ function makeSandbox(extra) {
       check('8b live feed renders close rate + closed volume', html2.includes('4%') && html2.includes('$612,000'));
       check('8b live feed still dashes cost per lead/deal', (html2.match(/Cost per Lead[\s\S]{0,200}?—/) || []).length === 1 && (html2.match(/Cost per Deal[\s\S]{0,200}?—/) || []).length === 1);
       check('8b stage bars show counts', sb._elCache.stageBars.innerHTML.includes('>3<') && sb._elCache.stageBars.innerHTML.includes('>2<') && sb._elCache.stageBars.innerHTML.includes('>4<'));
-      check('8b stage cap labelled first 100 opps', String(sb._elCache.stageCapLabel.textContent).includes('first 100 opps'));
+      check('8b stage cap labelled first 100 opps', String(sb._elCache.stageCapLabel.textContent).includes('first 100 of 100 opps'));
       sb.renderKpis(Object.assign({}, kpiFeed, { oppsFetched: 900, totalOpps: 1250 }));
       check('8b stage cap label follows the fetched count (900)',
-        String(sb._elCache.stageCapLabel.textContent).includes('first 900 opps')
+        String(sb._elCache.stageCapLabel.textContent).includes('first 900 of 1250 opps')
         && String(sb._elCache.kpiFootnotes.textContent).includes('first 900 of 1250 opportunities'),
         String(sb._elCache.stageCapLabel.textContent) + ' | ' + String(sb._elCache.kpiFootnotes.textContent));
       check('8b source rows list signals, spend/ROI dashed', sb._elCache.sourceRows.innerHTML.includes('pre-foreclosure') && sb._elCache.sourceRows.innerHTML.includes('no spend feed'));
@@ -558,7 +558,7 @@ function makeSandbox(extra) {
     check('8i ⌘K overlay + shortcut listener present', ccHtml.includes('id="cmdkOverlay"') && ccHtml.includes('id="cmdkInput"') && ccHtml.includes("toLowerCase()==='k'") && ccHtml.includes('cmdkOpen()'));
     check('8i buyer-match-score.js loaded', ccHtml.includes('<script src="assets/buyer-match-score.js"></script>'));
     check('8i buyer index lazy-loads (no page-load fetch of it)', ccHtml.includes("s.src='assets/master-buyers.js'") && !ccHtml.includes('<script src="assets/master-buyers.js">'));
-    check('8i loadOverview wires KPI + strip + Hit List', ccHtml.includes('renderKpis(d)') && ccHtml.includes('renderContractStrip(d.underContractDeals') && ccHtml.includes('renderHitList(window._ccLeadCards'));
+    check('8i loadOverview wires KPI + strip + Hit List', ccHtml.includes('renderKpis(d, kpis)') && ccHtml.includes('renderContractStrip(d.underContractDeals') && ccHtml.includes('renderHitList(window._ccLeadCards'));
     check('8i no new live lookups in the new renderers', !ccHtml.slice(ccHtml.indexOf('function renderKpis'), ccHtml.indexOf('function renderContractStrip')).includes('fetch('));
     check('8i honesty: no Net Profit anywhere', !ccHtml.includes('Net Profit'));
   }

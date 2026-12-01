@@ -24,7 +24,58 @@
 //                                                telnyx-lib; stored as
 //                                                'queued', the webhook
 //                                                moves it sent/delivered/
-//                                                failed
+//                                                failed. An optional
+//                                                body.from passes through
+//                                                to sendSms (the composer
+//                                                "Texting from" number);
+//                                                when absent the server
+//                                                picks the sender. The
+//                                                stored message carries
+//                                                kind:'manual' — the
+//                                                "Manual Messages" sort
+//                                                reads it (lastManualAt)
+//   POST {action:'note', phone, body}            internal comment: appends
+//                                                {kind:'note', body, at,
+//                                                via:'manual'} to the
+//                                                thread. Sends nothing,
+//                                                bumps no unread, changes
+//                                                no preview (saveThread
+//                                                skips kind 'note' for
+//                                                the preview). A phone
+//                                                with no thread gets
+//                                                {ok:false, error:'No
+//                                                thread for this
+//                                                number.'} — a note
+//                                                never creates a thread
+//   POST {action:'delete-thread', phone}         delete the thread
+//                                                record AND its index
+//                                                entry (never the
+//                                                enrollment/contact)
+//   POST {action:'archive-thread', phone,        set thread.archived +
+//         archived:true/false}                   mirror it onto the
+//                                                index entry
+//   GET  ?action=threads[&includeArchived=1]     archived threads are
+//                                                EXCLUDED by default;
+//                                                includeArchived=1
+//                                                includes them. The
+//                                                single thread action
+//                                                still returns an
+//                                                archived thread.
+//   GET  ?action=thread&phone=...                also attaches
+//                                                `opportunity` (the
+//                                                contact's row from the
+//                                                live cc-data
+//                                                getOpportunities feed,
+//                                                or null — the local
+//                                                'cc-opportunities'
+//                                                store is NOT read: the
+//                                                board never reads it
+//                                                and nothing writes it)
+//                                                every index entry
+//                                                carries `lastManualAt`
+//                                                (ms epoch of the last
+//                                                manual outbound, 0
+//                                                when none)
 //   GET  ?action=numbers                         our Telnyx numbers per
 //                                                market (SENDER_POOLS) —
 //                                                the dialer pod's
@@ -154,6 +205,12 @@ function enrollStore(event) {
   } catch (e) { /* best-effort */ }
   return blobs.getStore(ENROLL_STORE_NAME);
 }
+// cc-opportunities store (Dec 1, 2026 — Conversations parity,
+// REVISED per S2, Dec 1): NOT used. The local 'cc-opportunities'
+// Blobs store (CcClient OPP_STORE) exists, but the Pipeline board
+// never reads it and nothing writes to it — it holds no deals.
+// The thread action reads the LIVE HighLevel feed instead, through
+// cc-data's own handler (see loadOpportunity below).
 async function readJson(s, key) {
   try {
     const v = await s.get(key, { type: 'json' });
@@ -171,24 +228,48 @@ async function loadIndex(s) {
 async function loadThread(s, key) {
   const t = await readJson(s, key);
   if (t && Array.isArray(t.messages)) return t;
-  return { phone: '+' + key, key, name: '', market: '', unread: 0, updatedAt: 0, messages: [] };
+  return { phone: '+' + key, key, name: '', market: '', unread: 0, updatedAt: 0, archived: false, messages: [] };
 }
-async function saveThread(s, thread) {
+async function saveThread(s, thread, opts) {
   // Merge-atomic (§3): re-read immediately before writing and union
   // messages by id, so a concurrent writer's messages (e.g. a webhook
   // inbound landing while the operator sends) are never wiped by this
   // write. In-memory entries win on an id conflict; dnd is OR (a seal
-  // is never unwritten here). `unread` is intentionally NOT maxed:
-  // the thread action marks a thread read by setting unread=0, and a
-  // max() would resurrect the pre-read count — the writer's unread
-  // value stands; a concurrent bump is re-surfaced on the next load.
+  // is never unwritten here). `unread` is MAXED — a concurrent bump
+  // (an inbound landing while this write was in flight) is never
+  // wiped. The ONE exception is the thread action marking read: it
+  // passes { markRead: true } and writes 0 explicitly, after the max.
   const fresh = await readJson(s, thread.key);
   if (fresh && Array.isArray(fresh.messages)) {
     const byId = new Map();
     for (const m of fresh.messages) if (m && m.id) byId.set(m.id, m);
     for (const m of thread.messages) if (m && m.id) byId.set(m.id, m);
-    const merged = [...byId.values()];
     const tripleOf = (m) => (m.dir || '') + '|' + (m.at || '') + '|' + String(m.body || '');
+    // Dec 1, 2026 (status truth — pending-ghost fix): the manual
+    // send stores the message first under a 'pending-*' id, then
+    // renames it to the real Telnyx id after the send lands. The
+    // id-based union above keeps BOTH — a stale 'queued' ghost
+    // bubble beside the real sent message, forever. A stored
+    // 'pending-*' entry whose (dir|at|body|to) matches an
+    // in-memory message carrying a real id IS that message before
+    // its rename: drop the ghost. The four-field match (same send
+    // instant + same body + same recipient) is what makes this
+    // safe — a genuinely different pending message never shares
+    // all four. A failed send keeps its pending id (no rename), so
+    // its record is never dropped by this. This also heals ghosts
+    // already stored: the next save of the thread (e.g. opening it)
+    // drops them. (The bot hook's sendReply renames the same way;
+    // its own saveThread copy needs the identical fix — flagged to
+    // the Wilson fix, not changed here: bot reply logic is out of
+    // this fix's scope.)
+    const realKeys = new Set();
+    for (const m of thread.messages) {
+      if (m && m.id && !String(m.id).startsWith('pending-')) realKeys.add(tripleOf(m) + '|' + String(m.to || ''));
+    }
+    for (const [id, m] of [...byId.entries()]) {
+      if (String(id).startsWith('pending-') && realKeys.has(tripleOf(m) + '|' + String(m.to || ''))) byId.delete(id);
+    }
+    const merged = [...byId.values()];
     const seenTriples = new Set(merged.map(tripleOf));
     for (const src of [fresh.messages, thread.messages]) {
       for (const m of src) {
@@ -204,10 +285,17 @@ async function saveThread(s, thread) {
     thread.messages = merged;
     if (fresh.dnd === true) thread.dnd = true;
     thread.updatedAt = Math.max(fresh.updatedAt || 0, thread.updatedAt || 0);
+    if (opts && opts.markRead) thread.unread = 0;
+    else thread.unread = Math.max(fresh.unread || 0, thread.unread || 0);
     if (!thread.phone && fresh.phone) thread.phone = fresh.phone;
     if (!thread.market && fresh.market) thread.market = fresh.market;
     if (!thread.name && fresh.name) thread.name = fresh.name;
     if (!thread.ourNumber && fresh.ourNumber) thread.ourNumber = fresh.ourNumber;
+    // Dec 1, 2026 (archive): a stored archived flag survives a
+    // save that never set it — but an EXPLICIT in-memory value
+    // always wins, so an unarchive is never undone by the re-read
+    // (an OR here would re-archive every unarchive).
+    if (thread.archived == null && fresh.archived != null) thread.archived = fresh.archived;
   }
   await writeJson(s, thread.key, thread);
   const idx = await loadIndex(s);
@@ -217,7 +305,7 @@ async function saveThread(s, thread) {
   let last = null;
   for (let i = thread.messages.length - 1; i >= 0; i--) {
     const m = thread.messages[i];
-    if (m && m.kind !== 'note' && m.kind !== 'suggestion') {
+    if (m && m.kind !== 'note' && m.kind !== 'suggestion' && m.kind !== 'dnd-event') {
       last = m;
       break;
     }
@@ -229,6 +317,16 @@ async function saveThread(s, thread) {
     preview: last ? previewText(last.body, 120) : '',
     lastAt: last ? last.at : thread.updatedAt || 0,
     lastDir: last ? last.dir : null,
+    lastStatus: last ? (last.status || '') : '',
+    // Dec 1, 2026 — Conversations parity ("Manual Messages" sort):
+    // ms epoch of the thread's last MANUAL outbound (kind 'manual'),
+    // else 0. Every index writer carries the same line, computed
+    // from its own thread.messages by lastManualAtOf below.
+    lastManualAt: lastManualAtOf(thread.messages),
+    // Dec 1, 2026 — Conversations parity (HL Archive): mirrored
+    // here so the threads list can exclude archived threads
+    // without loading every record.
+    archived: thread.archived === true,
     unread: thread.unread || 0,
   };
   idx.updatedAt = Date.now();
@@ -270,6 +368,37 @@ function previewText(text, max) {
   return head + '…';
 }
 
+// Last MANUAL outbound timestamp (Dec 1, 2026 — Conversations
+// parity, "Manual Messages" sort): the newest message with
+// dir 'out' AND kind 'manual' — the kind the Conversations
+// composer stamps on a human send (the send action below). Bot
+// replies carry via 'bot' and no kind; engine first texts carry
+// neither kind nor via; the missed-call text-back carries kind
+// 'missed-call-texter' on its summary, not on the message —
+// none of them count. 0 when the thread has no manual outbound.
+// Kind conventions found Dec 1 (no writer distinguished manual
+// sends before this pass):
+//   cc-bot-hook.js sendReply ......... no kind, via 'bot'
+//   cc-workflow-engine.js first text . no kind, no via
+//   cc-conversations-api.js composer . kind 'manual' (this pass)
+//   cc-client.js sendSms ............ no kind, via 'bot'
+//   cc-missed-call-texter.js ........ no kind on the message
+//   cc-enroll-api.js notes ........... kind 'note'
+// Legacy composer sends (pre-pass, no kind) read 0 — they cannot
+// be told apart from legacy engine first texts, and guessing
+// would mis-sort the list. The same helper shape is duplicated
+// in every other index writer (telnyx-webhook, cc-bot-hook,
+// cc-workflow-engine, cc-sam-store, cc-client,
+// cc-missed-call-texter, cc-mirror-import, cc-enroll-api),
+// like previewText — duplicated, not imported.
+function lastManualAtOf(messages) {
+  let at = 0;
+  for (const m of messages || []) {
+    if (m && m.dir === 'out' && m.kind === 'manual' && typeof m.at === 'number' && m.at > at) at = m.at;
+  }
+  return at;
+}
+
 // A flag/group name that is really a phone number (digits +
 // punctuation only, no letters) is a missing name, not a name —
 // the enrollment record fills it. A market flag name ('Carolina
@@ -307,6 +436,22 @@ async function loadEnrollmentContact(event, key) {
       city: cleanStr(rec.city, 100),
       state: cleanStr(rec.state, 40),
       market: cleanStr(rec.market, 40),
+      // Dec 1, 2026 — Conversations parity (HL Tags): the panel shows
+      // the enrollment tags (code violation, dayton sms, dnc …).
+      tags: Array.isArray(rec.tags) ? rec.tags.map((t) => String(t)) : [],
+      // Contract fields (Mission C, Dec 1): the side panel reads them
+      // from here. The HL contact id is NOT on the enrollment record —
+      // the panel resolves it via the CRM-record lookup when saving
+      // (P5a passes hlContactId when known, else local-only).
+      email: cleanStr(rec.email, 200),
+      postalCode: cleanStr(rec.postalCode || rec.zip, 20),
+      apn: cleanStr(rec.apn || rec.parcelNumber || rec.parcel_number, 64),
+      legalDescription: cleanStr(rec.legalDescription || rec.legal_description, 2000),
+      contractPrice: cleanStr(rec.contractPrice, 32),
+      emd: cleanStr(rec.emd || rec.emdDeposit, 32),
+      county: cleanStr(rec.county, 100),
+      closingDate: cleanStr(rec.closingDate, 40),
+      pricing: (rec.pricing && typeof rec.pricing === 'object') ? rec.pricing : null,
     };
   } catch (e) {
     return null;
@@ -338,6 +483,174 @@ function applyEnrollmentContact(entry, contact) {
   if (!entry.state && contact.state) entry.state = contact.state;
   if (!entry.market && contact.market) entry.market = contact.market;
   return contact;
+}
+
+// ---- opportunity lookup (Dec 1, 2026 — Conversations parity,
+// REVISED per S2, Dec 1) ----
+// The thread view attaches the contact's opportunity, like HL's
+// opportunity chip on the thread. Source: LIVE HighLevel via
+// cc-data?action=getOpportunities — the same feed the Pipeline
+// board reads (getFullOpportunities, cc-data.js:693; rows
+// normalized by normalizeFullOpp, cc-data.js:508-527, with stage
+// names resolved via GET /opportunities/pipelines).
+// Wiring: the feed is read IN-PROCESS through cc-data's own
+// handler with a synthesized {action:'getOpportunities'} event,
+// so the thread action shares the board's 30s fullOppsCacheMem
+// (same module instance, same cache key `locationId|all`) instead
+// of firing its own 20-page pull (20 search pages = 2,000 opps +
+// up to 200 contact-phone lookups, 8s enrichment budget) on every
+// thread open. A warm cache costs zero HL calls; a cold pull is
+// bounded by a 5s race — the thread must still open when the feed
+// is slow, so a timeout returns opportunity:null, never a failed
+// thread open. Fail-soft throughout: any feed failure (unknown
+// client, no HL token, HL error, timeout) returns null.
+// Match: by contactPhone digits (the thread key) or by contactId
+// when one is known (passed as ?contactId= / body.contactId; the
+// enrollment record carries no HL contact id, so phone is the
+// usual match). Among matches the newest OPEN opportunity wins;
+// a closed one attaches only when no open one exists.
+// LIMITS (reported, not papered over): the feed returns the
+// newest fetched slice (2,000-op cap over 12,917 live opps), and
+// contactPhone is enriched for only 200 rows (deal pipelines
+// first — Acquisitions deals always carry phones; most
+// Lead-pipeline rows have contactPhone '' and can only match by
+// contactId). A null here means "no matching row in the fetched
+// feed", never "no deal".
+// FIELDS (per S2): the feed carries name, pipeline, pipelineId,
+// stage, stageId, status (lowercased), monetaryValue, createdAt,
+// plus the payload's `pipelines` array (id + stages) for the Edit
+// modal's Stage dropdown. It does NOT carry owner, source,
+// expectedCloseDate, tags or createdBy — those are returned as
+// null, never invented.
+// cc-data is required lazily (same pattern as watchdog/dnd) so
+// this module still loads if it is absent; tests inject a fake
+// via _test.setCcData.
+let ccDataOverride = null;
+function ccData() {
+  if (ccDataOverride) return ccDataOverride;
+  try {
+    return require('./cc-data');
+  } catch (e) {
+    return null;
+  }
+}
+const OPP_FEED_TIMEOUT_MS = 5000;
+let oppFeedTimeoutMsOverride = null;
+function oppFeedTimeoutMs() {
+  return typeof oppFeedTimeoutMsOverride === 'number' ? oppFeedTimeoutMsOverride : OPP_FEED_TIMEOUT_MS;
+}
+function oppFeedDigits(v) {
+  const d = String(v == null ? '' : v).replace(/\D/g, '');
+  return d.length === 11 && d.startsWith('1') ? d.slice(1) : d;
+}
+function oppFeedPhoneKey(v) {
+  const d10 = oppFeedDigits(v);
+  return d10 ? '1' + d10 : '';
+}
+const OPP_FEED_TERMINAL_STATUSES = ['won', 'lost', 'closed', 'abandoned'];
+function oppFeedIsOpen(row) {
+  const st = String(row.status || '').trim().toLowerCase();
+  if (st && OPP_FEED_TERMINAL_STATUSES.includes(st)) return false;
+  const stage = String(row.stage || '').toLowerCase();
+  if (stage === 'closed' || stage === 'sold') return false;
+  return true;
+}
+function oppFeedMsOf(row) {
+  for (const v of [row.updatedAt, row.createdAt]) {
+    if (v == null) continue;
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+    const t = Date.parse(String(v));
+    if (Number.isFinite(t)) return t;
+  }
+  return 0;
+}
+function formatOpportunity(row, pipelines) {
+  if (!row || typeof row !== 'object') return null;
+  const pipelineId = String(row.pipelineId || '');
+  const stageId = String(row.stageId || '');
+  // Edit-modal Stage dropdown (Dec 1, 2026, follow-up): the full
+  // stage list for this opportunity's pipeline — {id, name} pairs
+  // from the same getOpportunities payload's `pipelines` array
+  // (normalizePipelineList shape: {id, name, stages: [{id, name,
+  // position}]}). No stages on the payload means stages: [] — a
+  // stage name is never invented here.
+  let stages = [];
+  for (const p of Array.isArray(pipelines) ? pipelines : []) {
+    if (p && String(p.id || '') === pipelineId && Array.isArray(p.stages)) {
+      stages = p.stages
+        .filter((s) => s && s.id)
+        .map((s) => ({ id: String(s.id), name: String(s.name || '') }));
+      break;
+    }
+  }
+  return {
+    name: String(row.name || ''),
+    pipeline: String(row.pipeline || ''),
+    pipelineId,
+    stage: String(row.stage || ''),
+    stageId,
+    stages,
+    status: String(row.status || ''),
+    value: Number(row.monetaryValue) || 0,
+    // NOT carried by the cc-data feed — null, never invented.
+    owner: null,
+    source: null,
+    expectedCloseDate: null,
+    tags: null,
+    createdBy: null,
+    createdAt: row.createdAt || null,
+  };
+}
+async function loadOppFeed(event) {
+  const mod = ccData();
+  if (!mod || typeof mod.handler !== 'function') return null;
+  // The synthesized event carries the REAL request headers so
+  // cc-data resolves the same client (Troy's location + token)
+  // the browser's own board call resolves.
+  const fakeEvent = {
+    httpMethod: 'GET',
+    headers: (event && event.headers) || {},
+    queryStringParameters: { action: 'getOpportunities' },
+  };
+  const call = Promise.resolve()
+    .then(() => mod.handler(fakeEvent))
+    .catch(() => null);
+  const timeout = new Promise((resolve) => setTimeout(() => resolve(null), oppFeedTimeoutMs()));
+  const res = await Promise.race([call, timeout]);
+  if (!res || res.statusCode !== 200) return null;
+  try {
+    const body = JSON.parse(res.body);
+    return body && body.ok ? body : null;
+  } catch (e) {
+    return null;
+  }
+}
+async function loadOpportunity(event, key, contactId) {
+  try {
+    const feed = await loadOppFeed(event);
+    const rows = (feed && Array.isArray(feed.opportunities)) ? feed.opportunities : [];
+    const wantContact = contactId ? String(contactId) : '';
+    let best = null;
+    let bestOpen = false;
+    let bestAt = -1;
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      let match = false;
+      if (wantContact && String(row.contactId || '') === wantContact) match = true;
+      if (!match && row.contactPhone && oppFeedPhoneKey(row.contactPhone) === key) match = true;
+      if (!match) continue;
+      const open = oppFeedIsOpen(row);
+      const at = oppFeedMsOf(row);
+      if (!best || (open && !bestOpen) || (open === bestOpen && at > bestAt)) {
+        best = row;
+        bestOpen = open;
+        bestAt = at;
+      }
+    }
+    return formatOpportunity(best, feed && feed.pipelines);
+  } catch (e) {
+    return null;
+  }
 }
 
 // ---- carrier error code on failed bubbles (L14(5), Nov 28, 2026) ----
@@ -478,6 +791,18 @@ function groupNotifFlags(flags) {
   return groups;
 }
 
+// Channel names for the DND timeline entry (P22): "SMS, Email and Calls".
+function DND_CHANNEL_LABELS(channels) {
+  const names = { sms: 'SMS', email: 'Email', call: 'Calls' };
+  return ['sms', 'email', 'call'].filter((c) => channels && channels[c] === true).map((c) => names[c]);
+}
+
+// Channel names for the DND timeline entry (P22): "SMS, Email and Calls".
+function DND_CHANNEL_LABELS(channels) {
+  const names = { sms: 'SMS', email: 'Email', call: 'Calls' };
+  return ['sms', 'email', 'call'].filter((c) => channels && channels[c] === true).map((c) => names[c]);
+}
+
 exports.handler = async (event) => {
   try {
     if (event.httpMethod === 'OPTIONS') return json(200, {});
@@ -493,9 +818,17 @@ exports.handler = async (event) => {
 
     if (action === 'threads') {
       const market = cleanStr(params.market || body.market, 40).toLowerCase();
+      // Dec 1, 2026 — Conversations parity (HL Archive): archived
+      // threads are EXCLUDED by default; ?includeArchived=1 (or
+      // body.includeArchived) includes them. The flag rides the
+      // index entry (saveThread mirrors it), so the filter needs
+      // no per-thread load; entries written before this pass carry
+      // no flag and read as not-archived.
+      const includeArchived = params.includeArchived === '1' || body.includeArchived === true;
       const idx = await loadIndex(s);
       let list = Object.entries(idx.threads).map(([key, t]) => ({ key, ...t }));
       if (market) list = list.filter((t) => (t.market || '') === market);
+      if (!includeArchived) list = list.filter((t) => !t.archived);
       list.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
       // Name/address enrichment (Nov 28, 2026 — sweep defect 3):
       // the index holds name '' for most threads, so a name search
@@ -510,6 +843,18 @@ exports.handler = async (event) => {
           applyEnrollmentContact(t, contact);
         }));
       }
+      // Dec 1, 2026 — Conversations parity (HL star): attach the
+      // starred flag from the `stars` doc; a missing doc means none.
+      try {
+        const stars = (await readJson(s, 'stars')) || {};
+        for (const t of list) t.starred = !!stars[t.key];
+      } catch (e) { /* no stars — the list still renders */ }
+      // Dec 1, 2026 — Conversations parity (HL star): attach the
+      // starred flag from the `stars` doc; a missing doc means none.
+      try {
+        const stars = (await readJson(s, 'stars')) || {};
+        for (const t of list) t.starred = !!stars[t.key];
+      } catch (e) { /* no stars — the list still renders */ }
       const unreadTotal = list.reduce((n, t) => n + (t.unread || 0), 0);
       return ok({ threads: list, count: list.length, unreadTotal });
     }
@@ -528,8 +873,24 @@ exports.handler = async (event) => {
       if (wasUnread > 0) {
         thread.unread = 0;
         thread.updatedAt = Date.now();
-        await saveThread(s, thread);
+        await saveThread(s, thread, { markRead: true });
       }
+      // Dec 1, 2026 — Conversations parity (P11): a fresh-reply bell
+      // flag for this phone resolves the moment the thread is opened
+      // — the bell clears when Troy reads it, like HL. Fail-soft: a
+      // resolve failure never breaks the thread view.
+      try {
+        const wd = watchdog();
+        if (wd && typeof wd.listFlags === 'function' && typeof wd.dismissFlag === 'function') {
+          const listed = await wd.listFlags(event);
+          const flags = (listed && Array.isArray(listed.flags)) ? listed.flags : [];
+          for (const f of flags) {
+            if (f && f.type === 'new-reply' && String(f.phone || '').replace(/\D/g, '') === key) {
+              await wd.dismissFlag(f.id, event);
+            }
+          }
+        }
+      } catch (e) { /* resolve is best-effort */ }
       // Backfill ourNumber for older records: the number WE texted
       // from is the last inbound message's `to` (they wrote to us on
       // it), else the last outbound message's `from`.
@@ -572,6 +933,7 @@ exports.handler = async (event) => {
         state: thread.state || '',
         market: thread.market || '',
         phone: thread.phone || '',
+        tags: [],
       };
       const enrolled = await loadEnrollmentContact(event, key);
       if (enrolled) {
@@ -580,6 +942,19 @@ exports.handler = async (event) => {
         if (!contact.city && enrolled.city) contact.city = enrolled.city;
         if (!contact.state && enrolled.state) contact.state = enrolled.state;
         if (!contact.market && enrolled.market) contact.market = enrolled.market;
+        if (Array.isArray(enrolled.tags)) contact.tags = enrolled.tags;
+        // Contract fields ride along for the side panel (P5a). They
+        // are the enrollment record's own values — never HL values,
+        // never invented; blanks stay blank.
+        contact.email = enrolled.email || '';
+        contact.postalCode = enrolled.postalCode || '';
+        contact.apn = enrolled.apn || '';
+        contact.legalDescription = enrolled.legalDescription || '';
+        contact.contractPrice = enrolled.contractPrice || '';
+        contact.emd = enrolled.emd || '';
+        contact.county = enrolled.county || '';
+        contact.closingDate = enrolled.closingDate || '';
+        contact.pricing = enrolled.pricing || null;
       }
       if (!contact.address1) contact.address1 = extractAddressFromMessages(thread.messages);
       if (contact.name) thread.name = contact.name;
@@ -591,7 +966,13 @@ exports.handler = async (event) => {
       // response-only, after the last saveThread above, so no
       // recovered code is ever written back to the stored record.
       thread.messages = await enrichFailureCodes(thread.messages);
-      return ok({ thread, markedRead: wasUnread, dnd: dndState, contact });
+      // Dec 1, 2026 — Conversations parity: the contact's
+      // opportunity rides the thread view (HL opportunity chip),
+      // read live from the cc-data getOpportunities feed.
+      // Null when no feed row matches — that means "no matching
+      // row in the fetched feed", never an invented deal.
+      const opportunity = await loadOpportunity(event, key, params.contactId || body.contactId || null);
+      return ok({ thread, markedRead: wasUnread, dnd: dndState, contact, opportunity });
     }
 
     if (action === 'dnd-set') {
@@ -618,6 +999,25 @@ exports.handler = async (event) => {
         call: body.channels.call === true,
       };
       const state = await d.setChannels(key, channels, event);
+      // Dec 1, 2026 — Conversations parity (HL): a DND change is a
+      // timeline event ("DnD enabled by customer for SMS, Email and
+      // …"), not a silent panel flip. Write it as a `dnd-event`
+      // message — kind, not dir — so it renders as a centered system
+      // line, never as a text, never the preview, never an unread
+      // bump (api saveThread skips it for the preview; see P22b).
+      try {
+        const thread = await loadThread(s, key);
+        const on = DND_CHANNEL_LABELS(channels);
+        thread.messages.push({
+          id: 'dnd-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+          dir: 'sys',
+          kind: 'dnd-event',
+          body: on.length ? ('DND enabled for ' + on.join(', ')) : 'DND removed — all channels open',
+          at: Date.now(),
+        });
+        thread.updatedAt = Date.now();
+        await saveThread(s, thread);
+      } catch (e) { /* the seal stands without the timeline entry */ }
       return ok({ ok: true, dnd: state });
     }
 
@@ -634,19 +1034,44 @@ exports.handler = async (event) => {
       } catch (e) {
         return bad('Invalid phone number.');
       }
+      // Dec 1, 2026 — Conversations parity: never text a contact whose
+      // SMS channel is DND — the engine tick already refuses sealed
+      // records, the manual composer path did not (a sealed contact
+      // could be texted straight from the thread). SMS-channel only:
+      // an email/call DND must not stop a text.
+      const dndMod = dnd();
+      if (dndMod && typeof dndMod.getState === 'function') {
+        try {
+          const dndState = await dndMod.getState(key, event);
+          if (dndState && dndState.channels && dndState.channels.sms === true) {
+            return json(409, { error: 'This contact is Do Not Contact for text messages — unblock SMS before sending.', dnd: dndState });
+          }
+        } catch (e) { /* a DND read failure never blocks a send — the panel still shows the state */ }
+      }
       const thread = await loadThread(s, key);
       thread.phone = toE164;
       const market =
         cleanStr(body.market, 40).toLowerCase() || thread.market || '';
       if (market && !thread.market) thread.market = market;
 
-      // Store first as 'queued' — the Telnyx webhook moves the status to
-      // sent/delivered/failed. If the send itself throws (no API key, no
+      // Store first as 'queued' — the message has not been sent yet.
+      // Dec 1, 2026 (status truth): a successful send flips it to
+      // 'sent' immediately (Telnyx accepted it — it IS sent); the
+      // webhook then advances sent -> delivered/failed. A receipt
+      // that landed before this save is applied from the pending
+      // receipts stash instead of being dropped (same race as the
+      // engine's append). If the send itself throws (no API key, no
       // numbers yet, Telnyx rejection), the stored message is marked
       // 'failed' with the reason — never silently dropped.
       const msg = {
         id: 'pending-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
         dir: 'out',
+        // Dec 1, 2026 — Conversations parity ("Manual Messages"
+        // sort): a human-composer send carries kind 'manual'. Bot
+        // replies (via 'bot') and engine first texts (no kind)
+        // never carry it, so the index lastManualAt scan can tell
+        // a manual send from an automated one.
+        kind: 'manual',
         body: text,
         status: 'queued',
         at: Date.now(),
@@ -658,10 +1083,23 @@ exports.handler = async (event) => {
       await saveThread(s, thread);
 
       try {
-        const sent = await smsSender()({ to: toE164, body: text, market: market || undefined });
+        // Dec 1, 2026 — Conversations parity (composer "Texting
+        // from"): an optional body.from passes straight through to
+        // sendSms, which accepts {from} (telnyx-lib.js:109) and
+        // normalizes it to E164. When absent, behavior is unchanged
+        // — the server picks the sender from the market pool.
+        const sendOpts = { to: toE164, body: text, market: market || undefined };
+        const from = cleanStr(body.from, 32);
+        if (from) sendOpts.from = from;
+        const sent = await smsSender()(sendOpts);
         msg.id = sent.id || msg.id;
         msg.from = sent.from;
         if (sent.from) thread.ourNumber = sent.from;
+        msg.status = 'sent';
+        try {
+          const pending = await lib.takePendingReceipt(s, msg.id);
+          if (pending) lib.applyReceiptStatus(msg, pending);
+        } catch (e) { /* fail-soft: the reconcile sweep applies it next tick */ }
         await saveThread(s, thread);
         return ok({ ok: true, message: msg, segments: sent.segments });
       } catch (e) {
@@ -677,6 +1115,337 @@ exports.handler = async (event) => {
         await saveThread(s, thread);
         return json(502, { error: msg.failureReason, message: msg });
       }
+    }
+
+    if (action === 'note') {
+      // Dec 1, 2026 — Conversations parity (composer Internal
+      // Comment mode): appends an internal note to the thread
+      // timeline. Sends NOTHING (no Telnyx call, no smsSender),
+      // bumps NO unread, and changes NO preview: the write goes
+      // through this file's saveThread, whose preview pick skips
+      // kind 'note' (like the 'dnd-event' and 'suggestion' skips),
+      // whose unread is MAXED never bumped, and whose lastManualAt
+      // scan only counts dir 'out' + kind 'manual' — so the index
+      // entry keeps its old preview / lastAt / lastDir /
+      // lastStatus / lastManualAt / unread. The note itself is
+      // {kind:'note', body, at, via:'manual'} — no dir, like the
+      // enroll-api note and the Sam note (a note is not an inbound
+      // seller text and not an outbound send). A note NEVER creates
+      // a thread: a phone with no conversation gets
+      // {ok:false, error:'No thread for this number.'} and nothing
+      // is stored.
+      const rawPhone = body.phone;
+      const text = cleanStr(body.body, 1600);
+      if (!rawPhone) return bad('Missing phone.');
+      if (!text) return bad('Message body is empty.');
+      let key;
+      try {
+        key = lib.phoneKey(rawPhone);
+      } catch (e) {
+        return bad('Invalid phone number.');
+      }
+      const existing = await readJson(s, key);
+      if (!existing || !Array.isArray(existing.messages)) {
+        return json(400, { ok: false, error: 'No thread for this number.' });
+      }
+      const thread = await loadThread(s, key);
+      thread.messages.push({
+        id: 'note-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+        kind: 'note',
+        body: text,
+        at: Date.now(),
+        via: 'manual',
+      });
+      thread.updatedAt = Date.now();
+      await saveThread(s, thread);
+      return ok({ ok: true });
+    }
+
+    if (action === 'search') {
+      // Dec 1, 2026 — Conversations parity: HL searches full
+      // conversation content; the page's client-side search only sees
+      // the 120-char list preview. Bounded: index hits first (free),
+      // then thread-record scan until 20 matches or 150 loads.
+      const rawQ = cleanStr(params.q || body.q, 200).toLowerCase();
+      if (!rawQ || rawQ.length < 3) return ok({ threads: [], count: 0 });
+      const idx = await loadIndex(s);
+      const entries = Object.entries(idx.threads).map(([key, t]) => ({ key, ...t }));
+      const hit = (t) => {
+        const hay = [t.name || '', t.phone || '', t.address1 || '', t.address || '', t.preview || ''].join(' ').toLowerCase();
+        return hay.indexOf(rawQ) !== -1;
+      };
+      const found = [];
+      const seen = new Set();
+      for (const t of entries) {
+        if (found.length >= 20) break;
+        if (hit(t)) { found.push(t); seen.add(t.key); }
+      }
+      if (found.length < 20) {
+        const sorted = entries.slice().sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+        let loads = 0;
+        for (const t of sorted) {
+          if (found.length >= 20 || loads >= 150) break;
+          if (seen.has(t.key)) continue;
+          loads += 1;
+          const thread = await loadThread(s, t.key);
+          const bodyHit = (thread.messages || []).find((m) => m && typeof m.body === 'string' && m.body.toLowerCase().indexOf(rawQ) !== -1);
+          if (bodyHit) {
+            seen.add(t.key);
+            const at = bodyHit.body.toLowerCase().indexOf(rawQ);
+            const start = Math.max(0, at - 40);
+            found.push({ ...t, preview: (start > 0 ? '…' : '') + bodyHit.body.slice(start, start + 120) });
+          }
+        }
+      }
+      found.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+      // Name/address enrichment, same as the threads action (batches
+      // of 10); a missing enrollment leaves the entry as-is.
+      const needsContact = found.filter((t) => !t.name || !t.address1);
+      for (let i = 0; i < needsContact.length; i += 10) {
+        await Promise.all(needsContact.slice(i, i + 10).map(async (t) => {
+          const contact = await loadEnrollmentContact(event, t.key);
+          applyEnrollmentContact(t, contact);
+        }));
+      }
+      return ok({ threads: found, count: found.length });
+    }
+
+    if (action === 'star-set') {
+      // Dec 1, 2026 — Conversations parity (HL star on every row).
+      const rawPhone = body.phone;
+      if (!rawPhone) return bad('Missing phone.');
+      let key;
+      try {
+        key = lib.phoneKey(rawPhone);
+      } catch (e) {
+        return bad('Invalid phone number.');
+      }
+      const stars = (await readJson(s, 'stars')) || {};
+      if (body.starred === true) stars[key] = true;
+      else delete stars[key];
+      await writeJson(s, 'stars', stars);
+      return ok({ ok: true, starred: !!stars[key] });
+    }
+
+    if (action === 'tag-set') {
+      // Dec 1, 2026 — Conversations parity (HL Tags × / +): remove or
+      // add one tag on the enrollment record. The `dnc` tag is never
+      // removed here — unsealing goes through the DND panel (P20/P21),
+      // which owns the seal; removing `dnc` by hand would desync the
+      // seal from its tag.
+      const rawPhone = body.phone;
+      const tag = cleanStr(body.tag, 100);
+      if (!rawPhone || !tag) return bad('Missing phone or tag.');
+      if (String(tag).trim().toLowerCase() === 'dnc') return bad('The dnc tag is managed by the DND panel — unblock there.');
+      let key;
+      try {
+        key = lib.phoneKey(rawPhone);
+      } catch (e) {
+        return bad('Invalid phone number.');
+      }
+      const es = enrollStore(event);
+      const rec = (await readJson(es, key)) || null;
+      if (!rec) return bad('No enrollment record for this contact.');
+      const tags = Array.isArray(rec.tags) ? rec.tags.map((t) => String(t)) : [];
+      const lower = tags.map((t) => t.toLowerCase());
+      if (body.remove === true) {
+        const at = lower.indexOf(tag.toLowerCase());
+        if (at !== -1) tags.splice(at, 1);
+      } else if (lower.indexOf(tag.toLowerCase()) === -1) {
+        tags.push(tag);
+      }
+      rec.tags = tags;
+      await writeJson(es, key, rec);
+      return ok({ ok: true, tags });
+    }
+
+    if (action === 'mark-unread') {
+      // Dec 1, 2026 — Conversations parity (HL "Mark as unread"): the
+      // thread action auto-marks read on open with no way back. Sets
+      // unread=1 on the thread + index so the row badges again.
+      const rawPhone = body.phone;
+      if (!rawPhone) return bad('Missing phone.');
+      let key;
+      try {
+        key = lib.phoneKey(rawPhone);
+      } catch (e) {
+        return bad('Invalid phone number.');
+      }
+      const thread = await loadThread(s, key);
+      thread.unread = Math.max(thread.unread || 0, 1);
+      thread.updatedAt = Date.now();
+      await saveThread(s, thread);
+      return ok({ ok: true, unread: thread.unread });
+    }
+
+    if (action === 'search') {
+      // Dec 1, 2026 — Conversations parity: HL searches full
+      // conversation content; the page's client-side search only sees
+      // the 120-char list preview. Bounded: index hits first (free),
+      // then thread-record scan until 20 matches or 150 loads.
+      const rawQ = cleanStr(params.q || body.q, 200).toLowerCase();
+      if (!rawQ || rawQ.length < 3) return ok({ threads: [], count: 0 });
+      const idx = await loadIndex(s);
+      const entries = Object.entries(idx.threads).map(([key, t]) => ({ key, ...t }));
+      const hit = (t) => {
+        const hay = [t.name || '', t.phone || '', t.address1 || '', t.address || '', t.preview || ''].join(' ').toLowerCase();
+        return hay.indexOf(rawQ) !== -1;
+      };
+      const found = [];
+      const seen = new Set();
+      for (const t of entries) {
+        if (found.length >= 20) break;
+        if (hit(t)) { found.push(t); seen.add(t.key); }
+      }
+      if (found.length < 20) {
+        const sorted = entries.slice().sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+        let loads = 0;
+        for (const t of sorted) {
+          if (found.length >= 20 || loads >= 150) break;
+          if (seen.has(t.key)) continue;
+          loads += 1;
+          const thread = await loadThread(s, t.key);
+          const bodyHit = (thread.messages || []).find((m) => m && typeof m.body === 'string' && m.body.toLowerCase().indexOf(rawQ) !== -1);
+          if (bodyHit) {
+            seen.add(t.key);
+            const at = bodyHit.body.toLowerCase().indexOf(rawQ);
+            const start = Math.max(0, at - 40);
+            found.push({ ...t, preview: (start > 0 ? '…' : '') + bodyHit.body.slice(start, start + 120) });
+          }
+        }
+      }
+      found.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+      // Name/address enrichment, same as the threads action (batches
+      // of 10); a missing enrollment leaves the entry as-is.
+      const needsContact = found.filter((t) => !t.name || !t.address1);
+      for (let i = 0; i < needsContact.length; i += 10) {
+        await Promise.all(needsContact.slice(i, i + 10).map(async (t) => {
+          const contact = await loadEnrollmentContact(event, t.key);
+          applyEnrollmentContact(t, contact);
+        }));
+      }
+      return ok({ threads: found, count: found.length });
+    }
+
+    if (action === 'star-set') {
+      // Dec 1, 2026 — Conversations parity (HL star on every row).
+      const rawPhone = body.phone;
+      if (!rawPhone) return bad('Missing phone.');
+      let key;
+      try {
+        key = lib.phoneKey(rawPhone);
+      } catch (e) {
+        return bad('Invalid phone number.');
+      }
+      const stars = (await readJson(s, 'stars')) || {};
+      if (body.starred === true) stars[key] = true;
+      else delete stars[key];
+      await writeJson(s, 'stars', stars);
+      return ok({ ok: true, starred: !!stars[key] });
+    }
+
+    if (action === 'tag-set') {
+      // Dec 1, 2026 — Conversations parity (HL Tags × / +): remove or
+      // add one tag on the enrollment record. The `dnc` tag is never
+      // removed here — unsealing goes through the DND panel (P20/P21),
+      // which owns the seal; removing `dnc` by hand would desync the
+      // seal from its tag.
+      const rawPhone = body.phone;
+      const tag = cleanStr(body.tag, 100);
+      if (!rawPhone || !tag) return bad('Missing phone or tag.');
+      if (String(tag).trim().toLowerCase() === 'dnc') return bad('The dnc tag is managed by the DND panel — unblock there.');
+      let key;
+      try {
+        key = lib.phoneKey(rawPhone);
+      } catch (e) {
+        return bad('Invalid phone number.');
+      }
+      const es = enrollStore(event);
+      const rec = (await readJson(es, key)) || null;
+      if (!rec) return bad('No enrollment record for this contact.');
+      const tags = Array.isArray(rec.tags) ? rec.tags.map((t) => String(t)) : [];
+      const lower = tags.map((t) => t.toLowerCase());
+      if (body.remove === true) {
+        const at = lower.indexOf(tag.toLowerCase());
+        if (at !== -1) tags.splice(at, 1);
+      } else if (lower.indexOf(tag.toLowerCase()) === -1) {
+        tags.push(tag);
+      }
+      rec.tags = tags;
+      await writeJson(es, key, rec);
+      return ok({ ok: true, tags });
+    }
+
+    if (action === 'mark-unread') {
+      // Dec 1, 2026 — Conversations parity (HL "Mark as unread"): the
+      // thread action auto-marks read on open with no way back. Sets
+      // unread=1 on the thread + index so the row badges again.
+      const rawPhone = body.phone;
+      if (!rawPhone) return bad('Missing phone.');
+      let key;
+      try {
+        key = lib.phoneKey(rawPhone);
+      } catch (e) {
+        return bad('Invalid phone number.');
+      }
+      const thread = await loadThread(s, key);
+      thread.unread = Math.max(thread.unread || 0, 1);
+      thread.updatedAt = Date.now();
+      await saveThread(s, thread);
+      return ok({ ok: true, unread: thread.unread });
+    }
+
+    if (action === 'delete-thread') {
+      // Dec 1, 2026 — Conversations parity (HL Delete Conversation):
+      // removes the thread record from the conversations store AND
+      // its entry from the 'index' doc. The enrollment / contact
+      // record lives in the cc-enrollments store and is never
+      // touched — deleting a conversation deletes no contact and
+      // no enrollment. Idempotent: deleting a phone with no thread
+      // still returns ok (the end state is the same). Same
+      // signed-in auth as the other mutating actions (checked at
+      // the top of the handler).
+      const rawPhone = body.phone;
+      if (!rawPhone) return bad('Missing phone.');
+      let key;
+      try {
+        key = lib.phoneKey(rawPhone);
+      } catch (e) {
+        return bad('Invalid phone number.');
+      }
+      await s.delete(key);
+      const idx = await loadIndex(s);
+      delete idx.threads[key];
+      idx.updatedAt = Date.now();
+      await writeJson(s, INDEX_KEY, idx);
+      return ok({ ok: true });
+    }
+
+    if (action === 'archive-thread') {
+      // Dec 1, 2026 — Conversations parity (HL Archive): sets
+      // thread.archived on the stored thread record and mirrors
+      // the flag onto its index entry (saveThread does the
+      // mirroring), so the threads list can exclude it without
+      // loading the record. Unarchive with {archived:false}. The
+      // single thread action still returns an archived thread
+      // (direct open / ?thread= link). Archiving a phone with no
+      // conversation is a caller error — no empty archived shell
+      // is created.
+      const rawPhone = body.phone;
+      if (!rawPhone) return bad('Missing phone.');
+      let key;
+      try {
+        key = lib.phoneKey(rawPhone);
+      } catch (e) {
+        return bad('Invalid phone number.');
+      }
+      const existing = await readJson(s, key);
+      if (!existing || !Array.isArray(existing.messages)) return bad('No conversation for this phone.');
+      const thread = await loadThread(s, key);
+      thread.archived = body.archived === true;
+      thread.updatedAt = Date.now();
+      await saveThread(s, thread);
+      return ok({ ok: true, archived: thread.archived });
     }
 
     if (action === 'numbers') {
@@ -714,6 +1483,18 @@ exports.handler = async (event) => {
         perMarket[m][field] += 1;
         totals[field] += 1;
       };
+      // Dec 1, 2026 (status truth — failure census): the counts above
+      // say HOW MANY failed / await delivery, never WHY or WHICH.
+      // Collect today's per-record detail in the same scan (no extra
+      // store reads): failures carry the carrier code + reason +
+      // sender number + body preview, so the cause is readable from
+      // the dashboard instead of a mystery; awaiting carries the age
+      // so a stuck confirmation is distinguishable from a message
+      // sent 2 minutes ago. Capped at 300 each (a day's drip); newest
+      // first. The census rides the 20s stats cache below.
+      const failures = [];
+      const awaiting = [];
+      const censusBody = (t) => previewText(String(t || ''), 120);
       // Thread loads run in batches of 10 in parallel (Nov 28,
       // 2026): the sequential scan of every thread in one call was
       // slow enough to hit Netlify's 10s synchronous-function
@@ -727,29 +1508,72 @@ exports.handler = async (event) => {
           for (const m of thread.messages) {
             if (etDateString(m.at) !== today) continue;
             if (m.dir === 'in') bump(thread.market, 'replies');
-            else if (m.status === 'delivered' || m.status === 'sent') bump(thread.market, 'sent');
-            else if (m.status === 'queued') bump(thread.market, 'queued');
-            else if (m.status === 'failed') bump(thread.market, 'failed');
+            else if (m.status === 'delivered' || m.status === 'sent') {
+              bump(thread.market, 'sent');
+              if (m.status === 'sent' && awaiting.length < 300) {
+                // 'sent' = accepted by Telnyx, delivery unconfirmed.
+                // Delivered = sent − awaiting; the awaiting list IS
+                // the unconfirmed set, with ages, so a stuck
+                // confirmation is distinguishable from a message sent
+                // 2 minutes ago.
+                awaiting.push({
+                  phone: thread.phone || '', name: thread.name || '', market: thread.market || '',
+                  status: 'sent', at: m.at,
+                  ageMin: Math.max(0, Math.round((Date.now() - (m.at || 0)) / 60000)),
+                  from: m.from || '', body: censusBody(m.body),
+                });
+              }
+            } else if (m.status === 'queued') {
+              bump(thread.market, 'queued');
+              if (awaiting.length < 300) {
+                // 'queued' = not yet sent (pre-send store). Engine
+                // sends never sit here; a non-zero count is itself a
+                // signal (manual send mid-flight, or a stale record).
+                awaiting.push({
+                  phone: thread.phone || '', name: thread.name || '', market: thread.market || '',
+                  status: 'queued', at: m.at,
+                  ageMin: Math.max(0, Math.round((Date.now() - (m.at || 0)) / 60000)),
+                  from: m.from || '', body: censusBody(m.body),
+                });
+              }
+            } else if (m.status === 'failed') {
+              bump(thread.market, 'failed');
+              if (failures.length < 300) {
+                const nm = normalizeFailedMessage(m);
+                failures.push({
+                  phone: thread.phone || '', name: thread.name || '', market: thread.market || '',
+                  at: m.at, failureCode: nm.failureCode || '',
+                  failureReason: nm.failureReason || '',
+                  from: m.from || '', body: censusBody(m.body),
+                });
+              }
+            }
           }
         }
       }
-      // §4: `sent` is the CONFIRMED-delivered count. The engine
-      // counter counts every Telnyx-ACCEPTED send — including the
-      // ones the carrier later spam-blocks (status 'failed') and the
-      // ones still awaiting delivery confirmation (status 'queued')
-      // — so taking it raw double-counted: sent+failed+queued
-      // exceeded the attempts. Confirmed = counter − failed −
-      // queued, floored at 0, and still MAX'd with the
-      // status-derived count so a manual Conversations send (which
-      // never touches the engine counter) is counted once its
-      // delivery confirms. Fail-soft: an unreadable enrollments
-      // store keeps the status-derived count rather than failing
-      // stats. (Nov 28, 2026: 125 accepted = 56 failed + 10
-      // awaiting + 59 confirmed.)
+      // §4: `sent` is the ACCEPTED count — status 'sent' (Telnyx
+      // accepted, delivery unconfirmed) or 'delivered'. Dec 1, 2026:
+      // sends are appended 'sent', so the status-derived count rises
+      // the moment a send lands instead of only when the delivery
+      // receipt arrives; the confirmed-delivered subset is sent −
+      // awaiting (the awaiting census below). The engine counter
+      // counts every Telnyx-ACCEPTED send — including the ones the
+      // carrier later spam-blocks (status 'failed') and the ones
+      // still awaiting delivery confirmation (status 'sent') — so
+      // taking it raw double-counted: sent+failed+queued exceeded
+      // the attempts. Confirmed = counter − failed − queued, floored
+      // at 0, and still MAX'd with the status-derived count so a
+      // manual Conversations send (which never touches the engine
+      // counter) is counted once its delivery confirms. Fail-soft:
+      // an unreadable enrollments store keeps the status-derived
+      // count rather than failing stats. (Nov 28, 2026: 125 accepted
+      // = 56 failed + 10 awaiting + 59 confirmed.)
+      let engineCounter = {};
       try {
         const es = enrollStore(event);
         const counter = (await readJson(es, 'counter-' + today)) || null;
         const markets = (counter && counter.markets) || {};
+        engineCounter = markets;
         for (const [m, n] of Object.entries(markets)) {
           const count = Number(n) || 0;
           if (!perMarket[m]) perMarket[m] = { sent: 0, queued: 0, failed: 0, replies: 0, attempts: 0 };
@@ -771,7 +1595,16 @@ exports.handler = async (event) => {
         attemptsTotal += perMarket[m].attempts;
       }
       totals.attempts = attemptsTotal;
-      const payload = { date: today, perMarket, totals };
+      // Census lists, newest first (the scan visits threads in index
+      // order, not time order). engineCounter is the raw per-market
+      // ACCEPTED count from the enrollments store — the "312 vs 63"
+      // question Dec 1: that cumulative-looking figure lives in the
+      // enrollment store, while perMarket/totals here are today's
+      // conversation-store census. Both are shown so neither is
+      // mistaken for the other.
+      failures.sort((a, b) => (b.at || 0) - (a.at || 0));
+      awaiting.sort((a, b) => (b.at || 0) - (a.at || 0));
+      const payload = { date: today, perMarket, totals, failures, awaiting, engineCounter };
       try {
         await writeJson(s, cacheKey, { payload, savedAt: Date.now() });
       } catch (e) { /* fail-soft: stats still return the live payload */ }
@@ -846,6 +1679,9 @@ exports._test = {
   etDateString,
   groupNotifFlags,
   previewText,
+  lastManualAtOf,
+  loadOpportunity,
+  formatOpportunity,
   nameIsPhoneLike,
   loadEnrollmentContact,
   extractAddressFromMessages,
@@ -859,6 +1695,12 @@ exports._test = {
   },
   setEnrollStoreFactory(fn) {
     enrollStoreFactory = fn || null;
+  },
+  setCcData(mod) {
+    ccDataOverride = mod || null;
+  },
+  setOppFeedTimeoutMs(ms) {
+    oppFeedTimeoutMsOverride = typeof ms === 'number' ? ms : null;
   },
   setWatchdog(wd) {
     watchdogOverride = wd || null;

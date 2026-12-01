@@ -1,3 +1,4 @@
+
 /**
  * booking.js — specific open times from the "Paula Thomas" calendar.
  *
@@ -143,27 +144,6 @@ async function getDaySlots(hl, config, namedDay, now = new Date()) {
  * opts.excludeDays: weekday names (e.g. ['Monday']) to skip — used when the
  * seller just declined those days, so the next offer is genuinely new days.
  */
-/**
- * Space offer slots by the HL booking rule (Nov 27 mirror, Conversation AI
- * booking rules: N slots, each at least minGapHours apart). Greedy from the
- * earliest slot: keep a slot only if it starts at least minGapHours after
- * the last kept slot. A missing gap defaults to 3 (the HL rule); an
- * explicit 0 disables spacing. Applied ONLY to offers (getOfferSlots /
- * getWindowSlots) — NEVER to getBookableSlots, which is the pick-
- * verification window and must accept any free slot the seller names.
- */
-function spaceSlots(isoList, minGapHours) {
-  const gapMs = (minGapHours == null ? 3 : minGapHours) * 60 * 60 * 1000;
-  if (!gapMs) return (isoList || []).slice();
-  const kept = [];
-  let last = -Infinity;
-  for (const iso of isoList || []) {
-    const t = new Date(iso).getTime();
-    if (t - last >= gapMs) { kept.push(iso); last = t; }
-  }
-  return kept;
-}
-
 async function getOfferSlots(hl, config, now = new Date(), opts = {}) {
   if (!config.calendarId) return [];
   const start = now.getTime();
@@ -188,6 +168,27 @@ async function getOfferSlots(hl, config, now = new Date(), opts = {}) {
     endISO: new Date(new Date(iso).getTime() + 30 * 60 * 1000).toISOString(),
     label: formatSlot(iso, config.timezone, now),
   }));
+}
+
+/**
+ * Space offer slots by the HL booking rule (Nov 27 mirror, Conversation AI
+ * booking rules: N slots, each at least minGapHours apart). Greedy from the
+ * earliest slot: keep a slot only if it starts at least minGapHours after
+ * the last kept slot. A missing gap defaults to 3 (the HL rule); an
+ * explicit 0 disables spacing. Applied ONLY to offers (getOfferSlots /
+ * getWindowSlots) — NEVER to getBookableSlots, which is the pick-
+ * verification window and must accept any free slot the seller names.
+ */
+function spaceSlots(isoList, minGapHours) {
+  const gapMs = (minGapHours == null ? 3 : minGapHours) * 60 * 60 * 1000;
+  if (!gapMs) return (isoList || []).slice();
+  const kept = [];
+  let last = -Infinity;
+  for (const iso of isoList || []) {
+    const t = new Date(iso).getTime();
+    if (t - last >= gapMs) { kept.push(iso); last = t; }
+  }
+  return kept;
 }
 
 /**
@@ -843,6 +844,156 @@ async function getWindowSlots(hl, config, window, now = new Date(), opts = {}) {
   }));
 }
 
+/**
+ * Build a bookable slot from a seller-named day + time that matched NO
+ * slot list (Dec 1, 2026, Michael Wilson — Troy's BOT BOOKS
+ * IN-SCHEDULE TIMES hard lock): when a seller names a time inside the
+ * work schedule, the bot just schedules it — NEVER "that time isn't
+ * open." Friday 9:30 AM was inside work hours and the bot rejected it
+ * because the time matched no slot in the feed; that cost the seller.
+ * The calendar create is the authority — this only constructs the
+ * slot; the handler still attempts createAppointment and only a real
+ * create failure falls through to the model. Out-of-schedule times
+ * (evenings, Sundays, past, or past the offer horizon) return null:
+ * those still get the model's offer. A bare hour ("9") is deliberately
+ * not parsed (same exclusion as findInboundPickSlot). A colon time
+ * without meridiem tries AM first, then PM — the first in-schedule
+ * reading wins ("9:30" = 9:30 AM; "4:30" = 4:30 PM).
+ */
+function buildInSchedulePickSlot(text, namedDay, now, timeZone, daysAhead = 5) {
+  if (!namedDay || !namedDay.date) return null;
+  const t = String(text || '');
+  const tryBuild = (hh, mm) => {
+    if (hh == null || mm == null || mm > 59) return null;
+    const { y, m: mo, d } = etDateParts(namedDay.date, timeZone);
+    const start = zonedTimeToUtc(y, mo - 1, d, hh, mm, timeZone);
+    const startISO = new Date(start).toISOString();
+    if (!inBookingWindow(startISO, timeZone)) return null;
+    if (start <= now.getTime() + 60 * 60 * 1000) return null;
+    if (start > now.getTime() + daysAhead * 24 * 60 * 60 * 1000) return null;
+    return {
+      startISO,
+      endISO: new Date(start + 30 * 60 * 1000).toISOString(),
+      label: formatSlot(startISO, timeZone, now),
+      synthetic: true,
+    };
+  };
+  const colonMeridiem = t.match(/\b(\d{1,2}):(\d{2})\s*([ap])\.?m\.?\b/i);
+  if (colonMeridiem) {
+    let hh = parseInt(colonMeridiem[1], 10);
+    const mm = parseInt(colonMeridiem[2], 10);
+    const ap = colonMeridiem[3].toLowerCase();
+    if (ap === 'p' && hh < 12) hh += 12;
+    if (ap === 'a' && hh === 12) hh = 0;
+    return tryBuild(hh, mm);
+  }
+  const colonBare = t.match(/\b(\d{1,2}):(\d{2})\b/);
+  if (colonBare) {
+    const h = parseInt(colonBare[1], 10);
+    const mm = parseInt(colonBare[2], 10);
+    if (h < 1 || h > 12) return null;
+    return tryBuild(h % 12, mm) || tryBuild((h % 12) + 12, mm);
+  }
+  const hourMeridiem = t.match(/\b(\d{1,2})\s*([ap])\.?m\.?\b/i);
+  if (hourMeridiem) {
+    let hh = parseInt(hourMeridiem[1], 10);
+    const ap = hourMeridiem[2].toLowerCase();
+    if (ap === 'p' && hh < 12) hh += 12;
+    if (ap === 'a' && hh === 12) hh = 0;
+    return tryBuild(hh, 0);
+  }
+  return null;
+}
+
+// ── Stated-day recovery + bare-time picks (Dec 1, 2026, Michael Wilson) ──
+
+/**
+ * The seller's stated DAY, recovered from the THREAD — not just the
+ * current message (same history recovery as resolveWindowFromHistory,
+ * Nov 9 Charday round 2). The seller says "Friday is my day off" in
+ * one message and "9:30 could work" in the next — the day lives in the
+ * earlier message, and the bare time only makes sense against it. Scans
+ * inbound messages newest → oldest; the most recent named day wins (a
+ * seller can change their day). Falls back to the day of the most
+ * recent outbound time offer — the seller answering "9:30 could work"
+ * to a Friday offer named Friday by answering it. Outbound text never
+ * states the seller's day on its own; it only echoes the offer the
+ * seller is answering. Returns the resolveNamedDay shape
+ * { weekday, date } or null.
+ */
+function resolveDayFromHistory(messages, now = new Date(), timeZone) {
+  const msgs = Array.isArray(messages) ? messages : [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (!m || m.direction !== 'inbound' || !m.body) continue;
+    const day = resolveNamedDay(m.body, now, timeZone);
+    if (day) return day;
+  }
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (!m || m.direction !== 'outbound' || !m.body) continue;
+    // Concrete weekday names only: an outbound "today" is the offer's
+    // own day, not a stated day — recovering it would turn every
+    // same-day offer into a day override and hijack the window path
+    // (it did exactly that to the Charday window tests: a "Would today
+    // at 5:30..." offer became a Monday day-override and the evening
+    // window never ran). "tomorrow" is excluded for the same reason.
+    const found = new Set();
+    for (const w of String(m.body).toLowerCase().matchAll(
+      /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday|mon|tue|tues|wed|thu|thur|thurs|fri)\b/g
+    )) {
+      found.add(WEEKDAY_ALIASES[w[1]] || w[1]);
+    }
+    if (found.size !== 1) continue;
+    // Reuse the day resolver on the single weekday word found.
+    const day = resolveNamedDay([...found][0], now, timeZone);
+    if (day) return day;
+  }
+  return null;
+}
+
+/**
+ * Bare-time pick (Dec 1, 2026, Michael Wilson): the seller answers a
+ * day's offer with just the time ("9:30 could work") — no weekday in
+ * the message, so findInboundPickSlot (weekday+time) returns null and
+ * the pick fell through to the model, which re-tried it and got
+ * "That time isn't open". Match the bare time against the stated day's
+ * own slots (recovered from the thread by resolveDayFromHistory): a
+ * clock time with a colon ("9:30") or a meridiem ("9am") is a pick; a
+ * bare hour ("9") is not — the same deliberate exclusion as
+ * findInboundPickSlot. Exactly one distinct time matching exactly one
+ * slot books; anything ambiguous (two times, AM+PM both present) is
+ * null and falls through to the model.
+ */
+function findBareTimePickSlot(text, daySlots) {
+  const raw = String(text || '');
+  const cleaned = raw
+    .replace(/\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}\b/gi, ' ')
+    .replace(/\b\d{1,2}(?:st|nd|rd|th)\b/gi, ' ');
+  const times = new Map(); // "h:mm" -> { hour, minute, meridiem|null }
+  for (const m of cleaned.matchAll(/\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?\b/gi)) {
+    const h = parseInt(m[1], 10);
+    if (h < 1 || h > 12) continue;
+    const mm = m[2] || '00';
+    times.set(`${h}:${mm}`, { hour: h, minute: mm, meridiem: m[3].toUpperCase() });
+  }
+  for (const m of cleaned.matchAll(/\b(\d{1,2}):(\d{2})\b/g)) {
+    const h = parseInt(m[1], 10);
+    if (h < 1 || h > 12) continue;
+    const key = `${h}:${m[2]}`;
+    if (!times.has(key)) times.set(key, { hour: h, minute: m[2], meridiem: null });
+  }
+  if (times.size !== 1) return null;
+  const { hour, minute, meridiem } = [...times.values()][0];
+  const candidates = meridiem
+    ? [`${hour}:${minute} ${meridiem}M`]
+    : [`${hour}:${minute} AM`, `${hour}:${minute} PM`];
+  const matches = (daySlots || []).filter((s) =>
+    s && s.label && candidates.some((c) => s.label.includes(c))
+  );
+  return matches.length === 1 ? matches[0] : null;
+}
+
 // Ashley's offer, composed from real slots (never invented): same day →
 // "Would {day} at {t1}, {t2}, or {t3} work for a quick chat?"; mixed days →
 // "I have {short labels} — which works for you?" (the month offer's shape).
@@ -871,4 +1022,4 @@ function formatOfferQuestion(slots) {
   return `I have ${listed} — which works for you?`;
 }
 
-module.exports = { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, zonedTimeToUtc, resolveNamedDay, resolveNamedMonth, resolveSchedulingMonth, isMoveMonthMention, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, formatSlot, inBookingWindow, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, spaceSlots };
+module.exports = { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, zonedTimeToUtc, resolveNamedDay, resolveNamedMonth, resolveSchedulingMonth, isMoveMonthMention, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, findBareTimePickSlot, buildInSchedulePickSlot, resolveDayFromHistory, formatSlot, inBookingWindow, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, spaceSlots };

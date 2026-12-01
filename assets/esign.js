@@ -19,7 +19,9 @@
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
   function money(v) {
-    var n = Number(String(v || '').replace(/[$,\s]/g, ''));
+    var raw = String(v == null ? '' : v).replace(/[$,\s]/g, '');
+    if (raw === '') return '';
+    var n = Number(raw);
     if (!Number.isFinite(n)) return String(v || '—');
     return '$' + n.toLocaleString('en-US', { maximumFractionDigits: 0 });
   }
@@ -84,19 +86,45 @@
       html += '<option value="' + esc(t.id) + '"' + sel + '>' + esc(t.name) + '</option>';
     });
     html += '</select>';
-    // Contract summary (read-only — edits happen on the HL contact)
+    // Contract summary — EDITABLE (Mission C, Dec 1). The values are
+    // pre-filled from the HighLevel contact (or from the drawer/panel
+    // that opened the sheet); Troy types any of them by hand, and
+    // Prepare writes the typed values to the HL contact first (P2b)
+    // before validating. ARV/MAO/LAO are shown for reference only —
+    // they price the deal, they never go into the document.
     if (env && env.contract) {
       var c = env.contract;
-      html += '<div class="sec-title" style="font-size:14px;margin-top:14px">🧾 Contract — auto-filled from the HighLevel contact</div>';
+      var pf = current.prefillContractFields || {};
+      var pp = current.prefillPricing || {};
+      function cfVal(key, fallback) {
+        var v = pf[key];
+        return (v !== undefined && v !== null && String(v) !== '') ? String(v) : (fallback || '');
+      }
+      html += '<div class="sec-title" style="font-size:14px;margin-top:14px">🧾 Contract — type any field by hand, then Prepare</div>';
       html += '<table style="width:100%;font-size:14px;border-collapse:collapse">'
-        + '<tr><td style="padding:4px 0;color:var(--muted)">Price</td><td style="text-align:right"><b>' + esc(money(c.price)) + '</b></td></tr>'
-        + '<tr><td style="padding:4px 0;color:var(--muted)">EMD</td><td style="text-align:right"><b>' + esc(money(c.emd)) + '</b></td></tr>'
-        + '<tr><td style="padding:4px 0;color:var(--muted)">APN</td><td style="text-align:right">' + esc(c.apn) + '</td></tr>'
-        + '<tr><td style="padding:4px 0;color:var(--muted)">Legal description</td><td style="text-align:right">' + esc(c.legal) + '</td></tr>'
-        + '<tr><td style="padding:4px 0;color:var(--muted)">County</td><td style="text-align:right">' + esc(c.county) + '</td></tr>'
+        + '<tr><td style="padding:4px 0;color:var(--muted)">Price</td><td style="text-align:right"><input id="esignPrice" type="text" value="' + esc(money(cfVal('contractPrice', c.price))) + '" style="width:140px;padding:6px;border:1px solid #ddd;border-radius:6px;text-align:right"></td></tr>'
+        + '<tr><td style="padding:4px 0;color:var(--muted)">EMD</td><td style="text-align:right"><input id="esignEmd" type="text" value="' + esc(money(cfVal('emd', c.emd))) + '" style="width:140px;padding:6px;border:1px solid #ddd;border-radius:6px;text-align:right"></td></tr>'
+        + '<tr><td style="padding:4px 0;color:var(--muted)">APN</td><td style="text-align:right"><input id="esignApn" type="text" value="' + esc(cfVal('apn', c.apn)) + '" style="width:180px;padding:6px;border:1px solid #ddd;border-radius:6px;text-align:right"></td></tr>'
+        + '<tr><td style="padding:4px 0;color:var(--muted)">Legal description</td><td style="text-align:right"><input id="esignLegal" type="text" value="' + esc(cfVal('legal', (c.legal || '').replace(/^\S+ \(/, '').replace(/\)$/, ''))) + '" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:6px"></td></tr>'
+        + '<tr><td style="padding:4px 0;color:var(--muted)">County</td><td style="text-align:right"><input id="esignCounty" type="text" value="' + esc(cfVal('county', c.county)) + '" style="width:140px;padding:6px;border:1px solid #ddd;border-radius:6px;text-align:right"></td></tr>'
         + '<tr><td style="padding:4px 0;color:var(--muted)">Contract date</td><td style="text-align:right">' + esc(c.contractDate || '—') + '</td></tr>'
-        + '<tr><td style="padding:4px 0;color:var(--muted)">Closing date (contract + 30 days)</td><td style="text-align:right"><b>' + esc(c.closingDate || '—') + '</b></td></tr>'
+        + '<tr><td style="padding:4px 0;color:var(--muted)">Closing date (contract + 30 days)</td><td style="text-align:right"><input id="esignClosing" type="text" value="' + esc(cfVal('closingDate', c.closingDate)) + '" style="width:140px;padding:6px;border:1px solid #ddd;border-radius:6px;text-align:right"></td></tr>'
+        + '<tr><td style="padding:4px 0;color:var(--muted)">ARV (reference)</td><td style="text-align:right">' + esc(pp.arv || '—') + '</td></tr>'
+        + '<tr><td style="padding:4px 0;color:var(--muted)">MAO (reference)</td><td style="text-align:right">' + esc(pp.mao || '—') + '</td></tr>'
+        + '<tr><td style="padding:4px 0;color:var(--muted)">LAO (reference)</td><td style="text-align:right">' + esc(pp.lao || '—') + '</td></tr>'
         + '</table>';
+      // Legal read-back line (Nov 17 hard lock): what the draft
+      // actually proved, in plain words.
+      if (env.legalVerified) {
+        if (env.legalVerified === 'verified') {
+          html += '<p style="color:#1a7f37;font-size:13px;font-weight:600">✅ Legal description PROVEN rendered in the created draft (read back from HighLevel).</p>';
+        } else if (env.legalVerified === 'mismatch') {
+          html += '<p style="color:#d33;font-size:13px;font-weight:600">⛔ The created draft does NOT show the legal description — send is BLOCKED. Re-prepare after fixing the fields in HighLevel.</p>';
+        } else {
+          html += '<p style="color:#a60;font-size:13px;font-weight:600">⚠️ HighLevel’s API could not prove the legal description rendered in this draft. Open the draft in HighLevel, check the legal text is there, then tick the confirmation below to unlock Send.</p>';
+          html += '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;width:100%"><input type="checkbox" id="esignLegalConfirmed" style="margin-top:3px"> I checked in HighLevel — the legal description is rendered on this draft.</label>';
+        }
+      }
       if (current.disclosure && current.disclosure.required) {
         // Ohio SB 155 ENFORCEMENT (Nov 11 cleanup): the server blocks
         // the contract send until the signed disclosure shows in
@@ -151,7 +179,7 @@
     }
     // Missing contract fields
     if (current.missing && current.missing.length) {
-      html += '<p style="color:#d33;font-weight:600">⛔ Contract is not ready — fill these on the HighLevel contact first:</p>';
+      html += '<p style="color:#d33;font-weight:600">⛔ Contract is not ready — type the missing fields right here, then Prepare again:</p>';
       html += '<ul style="margin:0;padding-left:18px;font-size:13px;color:#d33">';
       current.missing.forEach(function (m) { html += '<li>' + esc(m) + '</li>'; });
       html += '</ul>';
@@ -228,6 +256,51 @@
       renderError(e.message || 'Could not load templates.');
     }
   };
+  // Manual send from the contact drawer / side panel / Pipeline card
+  // (Mission C, Dec 1). Takes a contact object, not a lead id — the
+  // sheet works the same once open. contactId may be null: the sheet's
+  // manual contact-ID field (Nov 11 fix) covers it, and prepare still
+  // fails closed without one. contractFields/pricing pre-fill the form.
+  window.esignOpenSheetForContact = async function (contact) {
+    var c = contact || {};
+    var lead = {
+      id: 'contact:' + String(c.phone || c.contactId || ''),
+      ghlContactId: c.contactId || null,
+      state: c.state || '',
+      propertyState: c.state || '',
+    };
+    current = { leadId: lead.id, lead: lead, contactId: c.contactId || null, templates: [], envelope: null, fieldsCheck: null, missing: [], staleTemplates: false, disclosureReminder: false, disclosure: null, hlDocumentsUrl: '' };
+    current.manualContactId = '';
+    current.prefillContractFields = c.contractFields || null;
+    current.prefillPricing = c.pricing || null;
+    var modal = document.getElementById('esignModal');
+    if (modal) modal.classList.add('open');
+    var b = document.getElementById('esignBody');
+    if (b) b.innerHTML = '<p style="color:var(--muted)">Loading your HighLevel templates…</p>';
+    try {
+      var tpl = await callEsign('templates');
+      current.templates = tpl.templates || [];
+      current.staleTemplates = Boolean(tpl.stale);
+      var st = String((c.state || '')).toUpperCase();
+      var match = null;
+      current.templates.forEach(function (t) {
+        var name = String(t.name || '').toUpperCase();
+        if (!match && st && name.indexOf(st) !== -1) match = t;
+        if (!match && st === 'MO' && name.indexOf(' KC') !== -1) match = t;
+        if (!match && st === 'KS' && name.indexOf(' KC') !== -1) match = t;
+      });
+      if (match) current.preferredTemplateId = match.id;
+      // Assignment send (Mission C P9, Dec 1): an explicit templateId
+      // wins over the state match — the buyer profile passes the
+      // Assignment Agreement template id.
+      if (c.templateId) current.preferredTemplateId = c.templateId;
+      renderSheet();
+      var sel = document.getElementById('esignTemplate');
+      if (sel && current.preferredTemplateId) sel.value = current.preferredTemplateId;
+    } catch (e) {
+      renderError(e.message || 'Could not load templates.');
+    }
+  };
 
   window.esignPrepare = async function (retry) {
     if (!current) return;
@@ -245,6 +318,18 @@
     var b = document.getElementById('esignBody');
     if (b) b.innerHTML = '<p style="color:var(--muted)">Preparing the draft — validating contract fields and checking signature fields. Nothing is being sent…</p>';
     try {
+      // Typed values ride along (P2b writes them to HL first, then
+      // validates). Read from the summary inputs when they exist
+      // (sheet reopened on an existing envelope); prefill values
+      // cover the first prepare, when no envelope exists yet.
+      function sheetVal(id) { var el = document.getElementById(id); return el ? String(el.value || '').trim() : ''; }
+      var typed = {
+        contractPrice: sheetVal('esignPrice'), emd: sheetVal('esignEmd'),
+        apn: sheetVal('esignApn'), legal: sheetVal('esignLegal'),
+        county: sheetVal('esignCounty'), closingDate: sheetVal('esignClosing'),
+      };
+      var hasTyped = Object.keys(typed).some(function (k) { return typed[k] !== ''; });
+      if (!hasTyped && current.prefillContractFields) typed = current.prefillContractFields;
       var res = await callEsign('prepare', {
         action: 'prepare',
         contactId: contactId,
@@ -252,6 +337,8 @@
         templateId: templateId,
         contractDate: new Date().toISOString().slice(0, 10),
         forceNew: Boolean(retry),
+        contractFields: typed,
+        pricing: current.prefillPricing || null,
       });
       current.envelope = res.envelope;
       if (res.hlDocumentsUrl) current.hlDocumentsUrl = res.hlDocumentsUrl;
@@ -305,7 +392,8 @@
       // Advisory check (the API cannot see signature fields): the
       // checkbox doubles as Troy's explicit acceptance of the advisory.
       var advisory = Boolean(current.fieldsCheck && current.fieldsCheck.advisory);
-      var res = await callEsign('send', { action: 'send', envelopeId: current.envelope.id, fieldsConfirmed: true, fieldsAdvisoryAccepted: advisory });
+      var legalBox = document.getElementById('esignLegalConfirmed');
+      var res = await callEsign('send', { action: 'send', envelopeId: current.envelope.id, fieldsConfirmed: true, fieldsAdvisoryAccepted: advisory, legalConfirmed: !!(legalBox && legalBox.checked) });
       current.envelope = res.envelope;
       if (res.hlDocumentsUrl) current.hlDocumentsUrl = res.hlDocumentsUrl;
       renderSheet();

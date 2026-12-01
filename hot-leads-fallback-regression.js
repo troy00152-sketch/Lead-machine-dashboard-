@@ -97,7 +97,7 @@ function extractFn(src, name) {
   throw new Error('unbalanced braces in ' + name);
 }
 
-const fns = ['esc', 'fmtMoney', 'timeAgo', 'scoreClass', 'calcMAO', 'resolveLeadValues', 'renderHotLeads']
+const fns = ['esc', 'fmtMoney', 'timeAgo', 'scoreClass', 'calcMAO', 'resolveLeadValues', 'dedupeHotLeads', 'renderHotLeads']
   .map((n) => extractFn(ccHtml, n)).join('\n');
 
 (async () => {
