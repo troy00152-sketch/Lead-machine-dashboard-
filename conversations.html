@@ -71,7 +71,7 @@
   .thread-item .t-top{display:flex;align-items:baseline;gap:8px}
   .thread-item .t-name{font-weight:700;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .thread-item .t-time{font-size:11px;color:var(--muted2);white-space:nowrap}
-  .thread-item .t-preview{color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+  .thread-item .t-preview{color:var(--muted);font-size:13px;margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word}
   .thread-item .t-meta{display:flex;align-items:center;gap:8px;margin-top:4px}
   .unread-badge{background:var(--accent);color:#fff;font-size:11px;font-weight:700;border-radius:99px;min-width:20px;height:20px;line-height:20px;text-align:center;padding:0 6px;margin-left:auto}
   /* center: thread */
@@ -171,11 +171,13 @@
   .notif-item:last-child{border-bottom:0}
   .notif-item .n-body{flex:1;min-width:0}
   .notif-item .n-name{font-weight:700}
-  .notif-item .n-prev{color:var(--muted);font-size:13px;word-break:break-word}
+  .notif-item .n-prev{color:var(--muted);font-size:13px;overflow-wrap:break-word;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .notif-item .n-meta{display:flex;align-items:center;gap:8px;margin-top:2px}
+  .notif-item .n-dir{color:var(--muted2);font-size:11px;font-weight:600}
   .notif-item .n-time{color:var(--muted2);font-size:11px}
   .notif-item .n-go{color:var(--muted2);font-size:18px;line-height:1;padding:4px 0 0 2px}
   .notif-item .n-x{background:none;border:1px solid var(--line);border-radius:6px;color:var(--text);cursor:pointer;padding:2px 8px}
-  .notif-head{display:flex;justify-content:space-between;align-items:center;padding:4px 8px 8px;font-weight:700}
+  .notif-head{display:flex;justify-content:space-between;align-items:center;padding:4px 8px 8px;font-weight:700;cursor:pointer} /* L5 round 3 (Nov 28, 2026): the whole header row closes the panel — see renderNotifPanel. */
   .notif-resolved-head{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding:10px 8px 4px}
   .notif-item.resolved{opacity:.55}
 </style>
@@ -433,6 +435,14 @@ var state = {
   statsError: false,
   flags: [],
   resolvedFlags: [],
+  /* Generation counters (Nov 28, 2026 — defect 6, second-click):
+     every thread load bumps threadGen, every bell load bumps
+     notifGen. A response that resolves after a newer load started is
+     stale and must be dropped, never applied — otherwise the stale
+     response overwrites the latest tap (row opens the wrong thread;
+     a dismissed alert row comes back). */
+  threadGen: 0,
+  notifGen: 0,
 };
 
 var rtcClient = null;
@@ -1100,10 +1110,19 @@ async function selectThread(key, opts) {
   var entry = state.threads.find(function (t) { return t.key === key || t.phone === key; });
   var threadKey = entry ? entry.key : key;
   state.selectedKey = threadKey;
+  // Generation guard (Nov 28, 2026 — defect 6, second-click): this
+  // load owns the pane only if no newer thread load started while it
+  // was in flight. Without it, tapping row B while row A's thread
+  // load was still out let A's late response overwrite B — the tap on
+  // B "did not take" until tapped a second time. The list highlight
+  // above still follows the latest tap immediately; only the late
+  // RESPONSE is dropped below.
+  var myGen = (state.threadGen = (state.threadGen || 0) + 1);
   hideDispositions();
   renderThreads();
   var phone = entry ? entry.phone : key;
   var data = await api('?action=thread&phone=' + encodeURIComponent(phone));
+  if (myGen !== state.threadGen) return; // a newer load started — its response owns the pane
   state.selectedThread = data.thread;
   state.selectedContact = data.contact || null;
   state.selectedDnd = data.dnd || null;
@@ -2536,6 +2555,35 @@ async function sendNewThread() {
 }
 
 /* ---------- notifications (watchdog flags) ---------- */
+// Direction badge for a bell row (Dec 1, 2026 — Conversations
+// parity: HighLevel shows inbound/outbound on every row). Flags
+// created after Dec 1 carry `dir` ('in' | 'out' | 'call'); older
+// stored flags have none, so fall back to the flag type. Pure
+// functions — the test suite extracts and runs them against the
+// real page source.
+function notifDir(f) {
+  if (!f) return '';
+  var d = f.dir || '';
+  if (d === 'in' || d === 'out' || d === 'call') return d;
+  var t = f.type || '';
+  if (t === 'stuck-call') return 'call';
+  if (t === 'engine-stall' || t === 'hl-sync-failed') return '';
+  if (f.inboundId || f.inboundAt) return 'in';
+  return '';
+}
+function notifDirLabel(f) {
+  var d = notifDir(f);
+  if (d === 'in') return '\u2199 Inbound';
+  if (d === 'out') return '\u2197 Outbound';
+  if (d === 'call') return 'Call';
+  return '';
+}
+// When a bell row happened. Watchdog flags carry `flaggedAt` (not
+// `at`), so reading `at` first made every row time-less.
+function notifWhen(f) {
+  if (!f) return 0;
+  return f.flaggedAt || f.at || f.createdAt || f.updatedAt || 0;
+}
 function renderNotifPanel() {
   var panel = document.getElementById('notifPanel');
   var flags = state.flags || [];
@@ -2543,18 +2591,35 @@ function renderNotifPanel() {
   // Header with an explicit close button (Nov 28, 2026 — defect 5d):
   // the bell toggle was the only close path; the panel now also closes
   // on outside-click, Escape, and this close button.
-  var head = '<div class="notif-head"><span>Alerts</span><button type="button" class="n-x" data-notif-close="1" title="Close alerts">\u2715</button></div>';
+  // L5 round 3 (Nov 28, 2026): the header row itself carries
+  // data-notif-close — the old markup put it only on the ✕ button, so
+  // clicking the "Alerts" text had NO close path (the panel click
+  // handler only closed on [data-notif-close], and the outside-click
+  // handler ignores clicks inside the panel). Close-only: the header
+  // is only reachable while the panel is open, so it can never open it.
+  var head = '<div class="notif-head" data-notif-close="1" title="Close alerts"><span>Alerts</span><button type="button" class="n-x" data-notif-close="1" title="Close alerts">\u2715</button></div>';
   function notifRow(f, muted) {
     var who = f.name || (f.phone ? fmtPhone(f.phone) : '') || 'Alert';
     var prev = f.preview || f.message || f.reason || '';
-    var when = f.at || f.createdAt || f.updatedAt || 0;
+    var when = notifWhen(f);
+    var dirLabel = notifDirLabel(f);
+    // Direction + time meta line, the way HighLevel shows them.
+    // A row with neither (a market-level flag on an old stored
+    // record) renders no meta line at all.
+    var meta = '';
+    if (dirLabel || when) {
+      meta = '<div class="n-meta">' +
+        (dirLabel ? '<span class="n-dir">' + esc(dirLabel) + '</span>' : '') +
+        (when ? '<span class="n-time">' + esc(fmtTime(when)) + '</span>' : '') +
+        '</div>';
+    }
     // Tap anywhere on the row opens its conversation (Nov 27, 2026 —
     // Troy: rows were dead on tap; GoHighLevel opens the thread on
     // tap). data-notif-key/phone carry the thread; the close button
     // still dismisses.
     return '<div class="notif-item' + (muted ? ' resolved' : '') + '" role="button" tabindex="0" data-notif-key="' + esc(f.key || '') + '" data-notif-phone="' + esc(f.phone || '') + '" data-notif-type="' + esc(f.type || '') + '" data-notif-preview="' + esc(prev) + '" title="Tap to open conversation"><div class="n-body"><div class="n-name">' + esc(who) + '</div>' +
       (prev ? '<div class="n-prev">' + esc(prev) + '</div>' : '') +
-      (when ? '<div class="n-time">' + esc(fmtTime(when)) + '</div>' : '') +
+      meta +
       '</div><span class="n-go" aria-hidden="true">\u203a</span><button type="button" class="n-x" data-dismiss="' + esc(f.id) + '" title="Dismiss">\u2715</button></div>';
   }
   // The main list is open flags only, so its row count equals the bell
@@ -2584,7 +2649,7 @@ async function openNotifThread(item) {
   // is no thread to open. Tapping one shows what stalled instead
   // of opening a junk thread (Nov 27, 2026).
   if ((item.getAttribute('data-notif-type') || '') === 'engine-stall') {
-    toast(item.getAttribute('data-notif-preview') || 'Engine stalled for this market.');
+    toast(item.getAttribute('data-notif-preview') || 'Sends stalled for this market.');
     return;
   }
   var key = item.getAttribute('data-notif-key') || '';
@@ -2608,8 +2673,15 @@ async function openNotifThread(item) {
   }
 }
 async function loadNotifications() {
+  // Generation guard (Nov 28, 2026 — defect 6, second-click): the
+  // 30s tick's fetch may already be in flight when a dismiss fires.
+  // That fetch predates the dismiss, so its payload still carries
+  // the dismissed flag — if it resolves after the post-dismiss
+  // reload, it must not re-render the row back (badge included).
+  var myGen = (state.notifGen = (state.notifGen || 0) + 1);
   try {
     var data = await api('?action=notifications');
+    if (myGen !== state.notifGen) return; // a newer load started — its data owns the panel
     state.flags = Array.isArray(data.flags) ? data.flags : [];
     // Resolved groups ride alongside the open ones (Nov 28, 2026):
     // the server sends resolvedFlags; without it, split the flags
@@ -2659,7 +2731,13 @@ async function refreshAll() {
     if (state.selectedKey) {
       var entry = state.threads.find(function (t) { return t.key === state.selectedKey; });
       if (entry) {
+        // Same generation guard as selectThread (defect 6): this
+        // re-select shares state.threadGen with row taps, so a
+        // re-select of the previously open thread can never overwrite
+        // a tap that landed while it was in flight.
+        var myGen = (state.threadGen = (state.threadGen || 0) + 1);
         var data = await api('?action=thread&phone=' + encodeURIComponent(entry.phone));
+        if (myGen !== state.threadGen) return; // a newer load started — its response owns the pane
         var before = state.selectedThread ? state.selectedThread.messages.length : 0;
         state.selectedThread = data.thread;
         state.selectedContact = data.contact || null;
@@ -2676,7 +2754,8 @@ async function refreshAll() {
 
 /* Notifications panel close paths (Nov 28, 2026 — defect 5d): the
    bell toggle was the ONLY close path. The panel now also closes on an
-   outside click, on Escape, and on its own close button. */
+   outside click, on Escape, on its own close button, and on the
+   header row itself (L5 round 3: the "Alerts" text used to be dead). */
 function closeNotifPanel() {
   var p = document.getElementById('notifPanel');
   if (p) p.classList.add('hidden');
