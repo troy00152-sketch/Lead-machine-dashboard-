@@ -343,6 +343,25 @@ function marketLabel(w) {
   const name = String((w && w.name) || (w && w.id) || 'market');
   return name.replace(/ sms$/i, '').trim() || 'market';
 }
+// Word-safe preview (Dec 1, 2026 — Conversations parity): previews
+// are user-facing text, so a hard slice(0, N) that cuts a word in
+// half ("Anal") is a visible defect. Truncate at the last word
+// boundary inside the limit and mark the cut with an ellipsis; a
+// text that fits is returned whole (whitespace collapsed). The same
+// rule lives in cc-conversations-api.js (list previews) and
+// cc-push.js (phone banners) — duplicated, not imported, like the
+// ET helpers above.
+function previewText(text, max) {
+  const s = String(text == null ? '' : text).trim().replace(/\s+/g, ' ');
+  if (!s || s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const lastSpace = cut.lastIndexOf(' ');
+  // Only honor a boundary in the back half: a cut at the very start
+  // would gut the preview, so a boundary-less head keeps the hard
+  // cut (one unbreakable token has no word boundary to honor).
+  const head = lastSpace > max / 2 ? cut.slice(0, lastSpace) : cut;
+  return head + '…';
+}
 // Stale-index probe (Nov 27 root cause): read a sample of the
 // market's index-queued records and count how many are already in a
 // terminal stage in their record — the index says 'queued' while the
@@ -538,7 +557,8 @@ async function scan(opts, event) {
       name: t.name || '',
       market: t.market || '',
       inboundId: last.id,
-      preview: String(last.body || '').slice(0, 120),
+      preview: previewText(last.body, 120),
+      dir: 'in',
       inboundAt: last.at,
       flaggedAt: now,
       status: 'open',
@@ -610,11 +630,13 @@ async function scan(opts, event) {
       market: t.market || '',
       inboundId: null,
       inboundAt: skipAt,
-      preview: (
+      preview: previewText(
         'Bot not configured — seller text got no bot reply (' +
         String(latestSkip.decision || 'bot-skipped: no transport configured') +
-        ')'
-      ).slice(0, 200),
+        ')',
+        200
+      ),
+      dir: 'in',
       flaggedAt: now,
       status: 'open',
     });
@@ -682,13 +704,14 @@ async function scan(opts, event) {
           market: (t && t.market) || '',
           inboundId: null,
           inboundAt: e.enqueuedAt || null,
-          preview: (
+          preview: previewText(
             'HighLevel seal failed — seller opted out but HL never got the DND (' +
             (e.attempts || 0) +
             ' attempts; last error: ' +
             String(e.lastError || 'unknown') +
-            ')'
-          ).slice(0, 200),
+            ')',
+            200
+          ),
           flaggedAt: now,
           status: 'open',
         });
@@ -842,7 +865,8 @@ async function scan(opts, event) {
         lastError: rec.lastError || '',
         agentAnswered: rec.agentAnswered === true,
         sellerHuman: rec.sellerHuman === true,
-        preview: ('Call stuck unbridged ' + ageSeconds + 's — ' + detail).slice(0, 200),
+        preview: previewText('Call stuck unbridged ' + ageSeconds + 's — ' + detail, 200),
+        dir: 'call',
         flaggedAt: now,
         status: 'open',
       });
@@ -995,35 +1019,20 @@ async function scan(opts, event) {
         const detail = await stallDetail(es, enrollments, f.market);
         const ageMin =
           lastSend == null ? null : Math.floor((now - lastSend) / 60000);
-        const staleBit =
-          detail.finished > 0
-            ? ' — ' +
-              detail.finished +
-              ' of ' +
-              detail.checked +
-              ' already finished in records (index stale)'
-            : '';
-        const errorBit = detail.lastError
-          ? ' — last error: ' + detail.lastError
-          : '';
-        // Dec 1, 2026 (Carolina stall): the preview shows the
-        // ENROLLMENT waiting count, not the message-status census.
-        // The census counts today's outbound messages still
-        // 'queued' — 0 on a stalled market whose sends never went
-        // out — so the bell read "0 queued" while 786 sellers
-        // waited. `waiting` is the engine's real work queue; the
-        // census stays on the flag as `queued` for the stats
-        // meaning. The staleBit below still names a stale index
-        // when the probe finds finished records.
+        // Dec 1, 2026 (Conversations parity): the preview is
+        // user-facing plain words ONLY. The stale-index probe
+        // (staleFinished / staleChecked) and lastError stay on the
+        // flag as data for diagnostics — they never render in the
+        // text Troy reads. No internal term (index, stale, records,
+        // engine, phantom) may appear in a bell row. `waiting` is
+        // the enrollment pending count (the engine's real work
+        // queue), not the message-status census — the census reads
+        // 0 on a stalled market whose sends never went out, so the
+        // bell read "0 queued" while 786 sellers waited.
         f.preview = (
-          label +
-          ': no send in ' +
-          (ageMin == null ? 'the window so far' : ageMin + ' min') +
-          ', ' +
-          waiting +
-          ' waiting' +
-          staleBit +
-          errorBit
+          ageMin == null
+            ? label + ': no message yet in this window, ' + waiting + ' waiting'
+            : label + ': no message in ' + ageMin + ' minutes, ' + waiting + ' waiting'
         ).slice(0, 200);
         f.queued = census;
         f.waiting = waiting;
@@ -1082,27 +1091,13 @@ async function scan(opts, event) {
         const queued = queuedCensusByMarket[w.id] || 0;
         const ageMin =
           lastSend == null ? null : Math.floor((now - lastSend) / 60000);
-        const staleBit =
-          detail.finished > 0
-            ? ' — ' +
-              detail.finished +
-              ' of ' +
-              detail.checked +
-              ' already finished in records (index stale)'
-            : '';
-        const errorBit = detail.lastError
-          ? ' — last error: ' + detail.lastError
-          : '';
-        const preview = (
-          label +
-          ': no send in ' +
-          (ageMin == null ? 'the window so far' : ageMin + ' min') +
-          ', ' +
-          waiting +
-          ' waiting' +
-          staleBit +
-          errorBit
-        ).slice(0, 200);
+        // Dec 1, 2026 (Conversations parity): plain words only —
+        // same rule as the refresh path above. The probe result
+        // (staleFinished / staleChecked / lastError) stays on the
+        // flag as data, never in the text.
+        const preview = ageMin == null
+          ? label + ': no message yet in this window, ' + waiting + ' waiting'
+          : label + ': no message in ' + ageMin + ' minutes, ' + waiting + ' waiting';
         // The flag's `key` is a non-phone market key on purpose:
         // groupNotifFlags falls back to the raw key when it carries
         // no phone digits, so each stalled market gets its own bell
@@ -1115,7 +1110,7 @@ async function scan(opts, event) {
           type: 'engine-stall',
           key: 'engine-stall:' + w.id,
           phone: '',
-          name: label + ' — engine stalled',
+          name: label + ' sends stalled',
           market: w.id,
           queued,
           waiting,
@@ -1239,6 +1234,7 @@ exports.handler = handler;
 exports._test = {
   capFlags,
   isOpenFlag,
+  previewText,
   setStores(stores) {
     deps.convStoreFactory =
       stores && stores.conversations ? () => stores.conversations : null;

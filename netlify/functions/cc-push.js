@@ -117,6 +117,18 @@ function getPublicKey() {
 }
 
 // ---- notification payloads (what the service worker shows) ----
+// Word-safe preview (Dec 1, 2026 — Conversations parity): a banner
+// that cuts a word in half reads broken on the phone. Same rule as
+// cc-watchdog.js (flag previews) and cc-conversations-api.js (list
+// previews) — duplicated, not imported.
+function previewText(text, max) {
+  const s = String(text == null ? '' : text).trim().replace(/\s+/g, ' ');
+  if (!s || s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const lastSpace = cut.lastIndexOf(' ');
+  const head = lastSpace > max / 2 ? cut.slice(0, lastSpace) : cut;
+  return head + '…';
+}
 // Payload shape the SW (sw-push.js) renders:
 //   {title, body, icon, badge, tag, url, type, threadKey?, at}
 // tag collapses repeats: a second reply in the same thread replaces
@@ -125,7 +137,7 @@ function buildReplyPayload(input) {
   const r = input || {};
   const key = r.threadKey || phoneKey(r.phone);
   const name = String(r.name || '').trim();
-  const preview = String(r.preview || r.body || '').trim().slice(0, 120);
+  const preview = previewText(r.preview || r.body || '', 120);
   return {
     title: name || formatPhone(r.phone) || 'Seller reply',
     body: preview || 'New reply in the conversation.',
@@ -135,6 +147,35 @@ function buildReplyPayload(input) {
     url: '/conversations.html?thread=' + encodeURIComponent(key),
     type: 'reply',
     threadKey: key,
+    at: r.at || Date.now(),
+  };
+}
+// Outbound first text (Dec 1, 2026 — Conversations parity): Troy
+// wants his phone to pop when a message GOES OUT, the way
+// HighLevel pops on an outbound send — not only when a seller
+// replies. Same payload shape as the reply push. The tag is
+// per-SEND (message id), not per-thread: every send pops its own
+// banner instead of replacing the previous one for the same seller.
+// The title names it as a sent text so the banner never reads like
+// an inbound reply.
+function buildOutboundSendPayload(input) {
+  const r = input || {};
+  const key = r.threadKey || phoneKey(r.phone);
+  const name = String(r.name || '').trim();
+  const who = name || formatPhone(r.phone);
+  const preview = previewText(r.preview || r.body || '', 120);
+  const sendId = String(r.messageId || '').trim() || String(r.at || Date.now());
+  return {
+    title: who ? 'Text sent — ' + who : 'Text sent',
+    body: preview || 'First text sent.',
+    icon: ICON,
+    badge: ICON,
+    tag: 'cc-sent-' + key + '-' + sendId,
+    url: '/conversations.html?thread=' + encodeURIComponent(key),
+    type: 'outbound-send',
+    threadKey: key,
+    messageId: r.messageId || null,
+    market: r.market || '',
     at: r.at || Date.now(),
   };
 }
@@ -364,8 +405,17 @@ async function notifyInboundCall(input, event) {
 // Engine stall wake-up: high urgency, ~120s TTL (see
 // buildEngineStallPayload). Fail-soft like the other notifiers —
 // sendToAll never throws and never blocks past ~3s.
+// Engine stall wake-up: high urgency, ~120s TTL (see
+// buildEngineStallPayload). Fail-soft like the other notifiers —
+// sendToAll never throws and never blocks past ~3s.
 async function notifyEngineStall(input, event) {
   return sendToAll(buildEngineStallPayload(input), event, { ttl: 120, urgency: 'high' });
+}
+// Outbound-send buzz (Dec 1, 2026): normal urgency, default
+// 24h TTL like the reply push — a send is not an emergency, but
+// the banner must arrive. Fail-soft like the other notifiers.
+async function notifyOutboundSend(input, event) {
+  return sendToAll(buildOutboundSendPayload(input), event);
 }
 
 module.exports = {
@@ -374,6 +424,7 @@ module.exports = {
   buildAppointmentPayload,
   buildInboundCallPayload,
   buildEngineStallPayload,
+  buildOutboundSendPayload,
   getPublicKey,
   vapidDetails,
   validSubscription,
@@ -385,12 +436,14 @@ module.exports = {
   notifyAppointment,
   notifyInboundCall,
   notifyEngineStall,
+  notifyOutboundSend,
   formatPhone,
   formatWhen,
 };
 
 // Test hooks (not part of the deployed surface).
 module.exports._test = {
+  previewText,
   setStoreFactory(fn) {
     deps.storeFactory = fn || null;
   },

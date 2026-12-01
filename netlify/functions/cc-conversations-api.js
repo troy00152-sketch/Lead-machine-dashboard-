@@ -226,7 +226,7 @@ async function saveThread(s, thread) {
     phone: thread.phone,
     name: thread.name || '',
     market: thread.market || '',
-    preview: last ? String(last.body || '').slice(0, 120) : '',
+    preview: last ? previewText(last.body, 120) : '',
     lastAt: last ? last.at : thread.updatedAt || 0,
     lastDir: last ? last.dir : null,
     unread: thread.unread || 0,
@@ -249,6 +249,36 @@ function etDateString(ts) {
 function cleanStr(v, max) {
   const s = String(v == null ? '' : v).trim();
   return s.length > max ? s.slice(0, max) : s;
+}
+
+// Word-safe preview (Dec 1, 2026 — Conversations parity): previews
+// are user-facing text, so a hard slice(0, N) that cuts a word in
+// half ("Anal") is a visible defect. Truncate at the last word
+// boundary inside the limit and mark the cut with an ellipsis; a
+// text that fits is returned whole (whitespace collapsed). The same
+// rule lives in cc-watchdog.js (flag previews) and cc-push.js
+// (phone banners) — duplicated, not imported, like the ET helpers.
+function previewText(text, max) {
+  const s = String(text == null ? '' : text).trim().replace(/\s+/g, ' ');
+  if (!s || s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const lastSpace = cut.lastIndexOf(' ');
+  // Only honor a boundary in the back half: a cut at the very start
+  // would gut the preview, so a boundary-less head keeps the hard
+  // cut (one unbreakable token has no word boundary to honor).
+  const head = lastSpace > max / 2 ? cut.slice(0, lastSpace) : cut;
+  return head + '…';
+}
+
+// A flag/group name that is really a phone number (digits +
+// punctuation only, no letters) is a missing name, not a name —
+// the enrollment record fills it. A market flag name ('Carolina
+// sends stalled') carries letters, so it is never overwritten.
+function nameIsPhoneLike(name) {
+  const n = String(name || '').trim();
+  if (!n) return false;
+  if (/[A-Za-z]/.test(n)) return false;
+  return n.replace(/\D/g, '').length >= 10;
 }
 
 // ---- contact resolution (Nov 28, 2026 — sweep defects 3 + 4) ----
@@ -756,6 +786,29 @@ exports.handler = async (event) => {
       const result = await wd.listFlags(event);
       const flags = result && Array.isArray(result.flags) ? result.flags : [];
       const grouped = groupNotifFlags(flags);
+      // Dec 1, 2026 (Conversations parity): bell rows showed raw
+      // phone numbers — flags carry no name (the thread record
+      // rarely has one either). Fill blank or phone-like names from
+      // the enrollment record, in batches of 10 like the threads
+      // action; a missing enrollment leaves the row as-is (the page
+      // falls back to the formatted number). Fail-soft: any store
+      // failure leaves the row as-is, never the panel.
+      const needsName = grouped.filter(
+        (g) => !String(g.name || '').trim() || nameIsPhoneLike(g.name)
+      );
+      for (let i = 0; i < needsName.length; i += 10) {
+        await Promise.all(needsName.slice(i, i + 10).map(async (g) => {
+          let key = '';
+          try {
+            key = lib.phoneKey(g.phone || g.key);
+          } catch (e) {
+            key = String(g.phone || g.key || '').replace(/\D/g, '');
+          }
+          if (!key) return;
+          const contact = await loadEnrollmentContact(event, key);
+          if (contact && contact.name) g.name = contact.name;
+        }));
+      }
       // Split (Nov 28, 2026): `flags` is open groups ONLY, so the
       // badge (openCount) and the panel list (flags.length) can never
       // disagree again — the old shape returned resolved-only groups
@@ -792,6 +845,8 @@ exports.handler = async (event) => {
 exports._test = {
   etDateString,
   groupNotifFlags,
+  previewText,
+  nameIsPhoneLike,
   loadEnrollmentContact,
   extractAddressFromMessages,
   applyEnrollmentContact,
