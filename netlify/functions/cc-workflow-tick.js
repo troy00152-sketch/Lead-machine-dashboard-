@@ -75,29 +75,71 @@ function getHeader(event, name) {
 
 // True when the invocation is Netlify's own scheduler (the
 // Functions-page "Run now" button rides the same internal path):
-// the documented scheduled shape is BOTH markers together — the
-// `x-nf-event: schedule` header AND a JSON body carrying `next_run`.
-// One marker alone is not a scheduler call (a stray header, or a
-// body that merely mentions next_run) and is refused below.
-function isScheduledInvocation(event) {
-  if (String(getHeader(event, 'x-nf-event') || '').toLowerCase() !== 'schedule') return false;
-  try {
-    const body = JSON.parse(event.body || '');
-    return !!(body && typeof body.next_run === 'string' && body.next_run);
-  } catch (e) {
-    return false;
+// EITHER Netlify marker is enough — the `x-nf-event: schedule`
+// header OR a JSON body carrying `next_run`.
+//
+// Dec 1, 2026 (Carolina stall): the handler used to demand BOTH
+// markers, and every scheduled fire 401'd silently in ~3ms — no
+// log, no send — because production evidently sends only one of
+// them. (The header appears only in a 2022 CLI-emulation event
+// dump; current Netlify docs mention ONLY the `next_run` body.)
+// The Nov 28 L14(3) verification only ever confirmed the schedule
+// FIRES (Duration lines), never a 200 or a send, so the two-marker
+// rule was never proven live — Nov 28's sends ran on the sweep's
+// in-process tick, not this endpoint. One marker is enough: a
+// scheduled function has NO public URL in production (schedule is
+// mutually exclusive with path), so a body carrying next_run cannot
+// arrive from outside — the only callers are Netlify's scheduler
+// and "Run now". A direct HTTP call — local `netlify dev`,
+// `functions:invoke`, or any external cron — must still present
+// the shared-secret header.
+function bodyNextRun(event) {
+  let raw = event.body || '';
+  if (typeof raw !== 'string') raw = String(raw);
+  if (event.isBase64Encoded) {
+    try { raw = Buffer.from(raw, 'base64').toString('utf8'); } catch (e) { return ''; }
   }
+  try {
+    const body = JSON.parse(raw);
+    return body && typeof body.next_run === 'string' && body.next_run ? body.next_run : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function isScheduledInvocation(event) {
+  if (String(getHeader(event, 'x-nf-event') || '').toLowerCase() === 'schedule') return true;
+  return !!bodyNextRun(event);
 }
 
 exports.handler = async (event) => {
   event = event || {};
   const secret = process.env.CC_TICK_SECRET;
   if (!secret) {
+    // Dec 1, 2026 (Carolina stall): a 503 here used to return
+    // silently — the function log showed only a Duration line, so
+    // a missing secret looked identical to a healthy no-op tick.
+    // Log it LOUD: the log is the only place a scheduled fire is
+    // visible at all.
+    console.error('[cc-workflow-tick] 503: CC_TICK_SECRET is not configured — tick endpoint disabled.');
     return json(503, { error: 'CC_TICK_SECRET is not configured — tick endpoint disabled.' });
   }
   const provided = getHeader(event, 'x-cc-tick-secret');
-  const authed = (provided && safeEqual(provided, secret)) || isScheduledInvocation(event);
+  const scheduled = isScheduledInvocation(event);
+  const authed = (provided && safeEqual(provided, secret)) || scheduled;
   if (!authed) {
+    // Same loud-failure rule as the 503 above. Log WHICH markers
+    // were present (never the secret value, never the body) so a
+    // shape mismatch is diagnosable from the log in one minute.
+    console.error(
+      '[cc-workflow-tick] 401: unauthorized tick call (secret header ' +
+        (provided ? 'present but wrong' : 'absent') +
+        '; scheduled markers: header=' +
+        (String(getHeader(event, 'x-nf-event') || '').toLowerCase() === 'schedule') +
+        ' next_run=' +
+        !!bodyNextRun(event) +
+        ').'
+    );
     return json(401, { error: 'Unauthorized.' });
   }
   try {

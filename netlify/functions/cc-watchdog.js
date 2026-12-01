@@ -1006,13 +1006,22 @@ async function scan(opts, event) {
         const errorBit = detail.lastError
           ? ' — last error: ' + detail.lastError
           : '';
+        // Dec 1, 2026 (Carolina stall): the preview shows the
+        // ENROLLMENT waiting count, not the message-status census.
+        // The census counts today's outbound messages still
+        // 'queued' — 0 on a stalled market whose sends never went
+        // out — so the bell read "0 queued" while 786 sellers
+        // waited. `waiting` is the engine's real work queue; the
+        // census stays on the flag as `queued` for the stats
+        // meaning. The staleBit below still names a stale index
+        // when the probe finds finished records.
         f.preview = (
           label +
           ': no send in ' +
           (ageMin == null ? 'the window so far' : ageMin + ' min') +
           ', ' +
-          census +
-          ' queued' +
+          waiting +
+          ' waiting' +
           staleBit +
           errorBit
         ).slice(0, 200);
@@ -1064,9 +1073,12 @@ async function scan(opts, event) {
         if (dup) continue;
         const detail = await stallDetail(es, enrollments, w.id);
         const label = marketLabel(w);
-        // DISPLAYED queued = the message-status census (Nov 28,
-        // 2026), NOT the enrollment count: `waiting` below carries
-        // the enrollment pending count separately.
+        // DISPLAYED number = the enrollment waiting count (Dec 1,
+        // 2026): the message-status census reads 0 on a stalled
+        // market whose sends never went out, so the bell read
+        // "0 queued" while hundreds waited. `waiting` below carries
+        // the enrollment pending count; the census stays on the
+        // flag as `queued` for the stats meaning.
         const queued = queuedCensusByMarket[w.id] || 0;
         const ageMin =
           lastSend == null ? null : Math.floor((now - lastSend) / 60000);
@@ -1086,8 +1098,8 @@ async function scan(opts, event) {
           ': no send in ' +
           (ageMin == null ? 'the window so far' : ageMin + ' min') +
           ', ' +
-          queued +
-          ' queued' +
+          waiting +
+          ' waiting' +
           staleBit +
           errorBit
         ).slice(0, 200);
