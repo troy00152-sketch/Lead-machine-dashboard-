@@ -185,6 +185,37 @@ function buildInboundCallPayload(input) {
   };
 }
 
+// Engine stall (Dec 1, 2026 — Carolina stall): the send engine has
+// gone quiet inside the window with a non-empty queue. A bell flag
+// alone is not enough — Troy was on a live call while the queue sat
+// still for 8 minutes. This is a WAKE-UP push like the inbound-call
+// one: high urgency, short TTL (~120s). One tag per market, so a
+// fresh stall episode for the same market replaces the old banner
+// instead of stacking; different markets never collapse each other.
+function buildEngineStallPayload(input) {
+  const r = input || {};
+  const market = String(r.market || 'unknown');
+  const label = String(r.label || market);
+  const ageMin = Math.max(1, Math.round(r.ageMin || 0));
+  const waiting = r.waiting != null ? r.waiting : null;
+  const lastError = String(r.lastError || '').trim().slice(0, 120);
+  return {
+    title: 'Sends stalled — ' + label,
+    body:
+      'No send in ' + ageMin + ' min' +
+      (waiting != null ? ', ' + waiting + ' waiting' : '') +
+      (lastError ? ' — ' + lastError : '') +
+      '. Tap to open the dashboard.',
+    icon: ICON,
+    badge: ICON,
+    tag: 'cc-engine-stall-' + market,
+    url: '/index.html',
+    type: 'engine-stall',
+    market,
+    at: r.at || Date.now(),
+  };
+}
+
 // ---- subscriptions ----
 function validSubscription(sub) {
   if (!sub || typeof sub !== 'object') return false;
@@ -330,12 +361,19 @@ async function notifyAppointment(input, event) {
 async function notifyInboundCall(input, event) {
   return sendToAll(buildInboundCallPayload(input), event, { ttl: 120, urgency: 'high' });
 }
+// Engine stall wake-up: high urgency, ~120s TTL (see
+// buildEngineStallPayload). Fail-soft like the other notifiers —
+// sendToAll never throws and never blocks past ~3s.
+async function notifyEngineStall(input, event) {
+  return sendToAll(buildEngineStallPayload(input), event, { ttl: 120, urgency: 'high' });
+}
 
 module.exports = {
   STORE_NAME,
   buildReplyPayload,
   buildAppointmentPayload,
   buildInboundCallPayload,
+  buildEngineStallPayload,
   getPublicKey,
   vapidDetails,
   validSubscription,
@@ -346,6 +384,7 @@ module.exports = {
   notifyReply,
   notifyAppointment,
   notifyInboundCall,
+  notifyEngineStall,
   formatPhone,
   formatWhen,
 };

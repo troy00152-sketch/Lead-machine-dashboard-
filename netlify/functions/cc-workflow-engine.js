@@ -191,6 +191,17 @@ function counterKey(ts) {
 // (sentAt / prior outbound thread) still guards every record the scan
 // finds — a scan can never resurrect a send.
 const INDEX_SCAN_MS = 2 * 60 * 1000;
+// QUEUE_LOAD_CAP (Dec 1, 2026 — Carolina stall): a tick sends at most
+// one enrollment and ends a few per market per minute, so it never
+// needs the whole queue loaded. Loading all 786 queued records
+// sequentially every minute risks the 30s scheduled-function budget
+// before the loop even starts. Load the oldest window only; consumed
+// records fall off and the window slides forward. Paths are assigned
+// randomly at enrollment, so a sendable candidate sits within the
+// first few dozen with overwhelming probability; if every loaded
+// candidate is template-blocked the tick ends cheaply (see the
+// template-blocked skip below) and the 5-minute stall flag names it.
+const QUEUE_LOAD_CAP = 150;
 const SCAN_CAP = 2000;
 
 // ---- send claim (Nov 28, 2026 — cross-tick double-send) ----
@@ -862,7 +873,7 @@ async function bumpCounter(s, ts, market) {
 // tick already sent/ended them) are not queued and are skipped.
 async function loadQueuedRecs(s, keys) {
   const recs = [];
-  for (const k of keys) {
+  for (const k of keys.slice(0, QUEUE_LOAD_CAP)) {
     const r = await loadEnrollment(s, k);
     if (r && r.stage === 'queued') recs.push(r);
   }
@@ -969,6 +980,14 @@ async function tick(now, event) {
     for (const rec of recs) {
       res.key = rec.key;
       res.path = rec.path;
+      // Dec 1, 2026 (Carolina stall): the whole per-candidate region
+      // — guards, re-reads, render, claim — runs inside this try.
+      // Before this, renderFirstTextFrom threw `Unknown path` OUTSIDE
+      // any per-record catch, so one poisoned record 500'd the whole
+      // tick every minute and zero sends went out. A faulted candidate
+      // is stamped and skipped; the loop keeps scanning. The body is
+      // deliberately NOT re-indented (minimal diff for a hot fix).
+      try {
       const lt = lowerTags(rec.tags);
 
       // Opt-out seal: a dnc tag means never send, ever.
@@ -1088,11 +1107,18 @@ async function tick(now, event) {
       // move to the next candidate, whose path may be clean.
       const triggers = typeof wfStore.scanTemplate === 'function' ? wfStore.scanTemplate(body) : [];
       if (triggers.length) {
-        rec.lastError = 'template blocked: ' + triggers.join(', ');
+        const blockReason = 'template blocked: ' + triggers.join(', ');
+        res.action = 'template-blocked';
+        res.error = blockReason;
+        // Dec 1, 2026 (Carolina stall): a record already stamped
+        // with this same block reason is a known-bad candidate —
+        // the Nov 28 "fix the template later" design. Skip the
+        // re-save: it removes the per-minute write burn while the
+        // record still stays out of the send path.
+        if (rec.lastError === blockReason) continue;
+        rec.lastError = blockReason;
         rec.lastAttemptAt = ts;
         await saveEnrollment(es, rec, idx);
-        res.action = 'template-blocked';
-        res.error = rec.lastError;
         continue;
       }
 
@@ -1127,14 +1153,30 @@ async function tick(now, event) {
         sent = await sendSmsImpl()({ to: rec.phone, body, market: workflow.telnyxMarket });
       } catch (e) {
         // FAIL CLOSED: stay queued, record the error, append nothing.
-        // Break, not continue — a provider error likely hits every
-        // candidate this minute; retry next tick.
         rec.sendClaim = null;
         rec.lastError = String((e && e.message) || e);
-        rec.lastAttemptAt = ts;
-        await saveEnrollment(es, rec, idx);
         res.action = 'send-error';
         res.error = rec.lastError;
+        // Dec 1, 2026 (Carolina stall): split send failures by fault
+        // origin. A per-record fault (bad phone, empty body) poisons
+        // ONLY this record — keep scanning so a poisoned head-of-queue
+        // record cannot stall the whole market; after 3 consecutive
+        // faults the record is ended (terminal, reason visible in
+        // lastError). A provider fault (Telnyx error, no message id,
+        // missing key) is market-wide, so keep the old behaviour:
+        // break and stay queued for the next tick.
+        if (/^Not a valid US phone number|^Message body is empty/.test(rec.lastError)) {
+          rec.errorCount = (rec.errorCount || 0) + 1;
+          rec.lastAttemptAt = ts;
+          if (rec.errorCount >= 3 && rec.stage === 'queued') {
+            rec.stage = 'ended-error';
+            rec.lastError = 'send-error: ' + rec.lastError;
+          }
+          await saveEnrollment(es, rec, idx);
+          continue;
+        }
+        rec.lastAttemptAt = ts;
+        await saveEnrollment(es, rec, idx);
         break;
       }
 
@@ -1177,6 +1219,29 @@ async function tick(now, event) {
       res.action = 'sent';
       res.messageId = msg.id;
       break;
+      } catch (err) {
+        // Dec 1, 2026 (Carolina stall): a fault in the pre-send
+        // region — guards, re-reads, render, claim — used to 500
+        // the whole tick. Stamp the candidate and keep scanning;
+        // after 3 consecutive faults the record is ended (terminal,
+        // reason visible in lastError) instead of retried forever.
+        // Only end a record still queued — a guard that already
+        // ended it keeps its stage.
+        const msg = err && err.message ? err.message : String(err);
+        res.action = 'candidate-error';
+        res.error = msg;
+        try {
+          rec.errorCount = (rec.errorCount || 0) + 1;
+          rec.lastError = msg;
+          rec.lastAttemptAt = ts;
+          if (rec.errorCount >= 3 && rec.stage === 'queued') {
+            rec.stage = 'ended-error';
+            rec.lastError = 'candidate-error: ' + msg;
+          }
+          await saveEnrollment(es, rec, idx);
+        } catch (e) { }
+        continue;
+      }
     }
     results.push(res);
   }
