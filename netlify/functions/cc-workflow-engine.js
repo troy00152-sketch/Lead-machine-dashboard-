@@ -215,6 +215,12 @@ const SCAN_CAP = 2000;
 // enough that a crashed tick's claim never wedges the record (the
 // next tick reclaims it once stale).
 const CLAIM_TTL_MS = 5 * 60 * 1000;
+// Verify-retry pause (Dec 1, 2026, round 4): after stamping a claim,
+// the verify re-read can return a stale pre-stamp snapshot
+// (eventually-consistent Blobs). One re-read after this propagation
+// pause distinguishes a stale read (our token is there — send) from
+// a real rival claim (still claim-lost — no double-send).
+const CLAIM_VERIFY_RETRY_MS = 300;
 function isLiveClaim(claim, now) {
   if (!claim || typeof claim !== 'object') return false;
   const at = Number(claim.at);
@@ -374,6 +380,26 @@ async function saveEnrollment(s, rec, idxOpt, opts) {
   try {
     const fresh = await readJson(s, rec.key);
     if (fresh) preserveNewerMarkers(rec, fresh);
+    // Dec 1, 2026 (Carolina stall round 4): a landed 'sent' stage must
+    // survive a stale copy's write. preserveNewerMarkers carries
+    // sentAt/messageId but NOT stage, so a stale 'queued' copy saved
+    // after a send reverted the record to 'queued' — the send vanished
+    // from the record while the index kept 'sent', and the next tick
+    // re-sent to an already-texted seller (live Dec 1: Bradshaw's
+    // 12:01 send, whose stage never landed in the index). A fresh
+    // 'sent' always wins over a 'queued' copy — and over an
+    // 'ended-already-texted' copy, which is how a concurrent tick's
+    // sentMeanwhile branch used to overwrite a landed 'sent' (live:
+    // two concurrent ticks, the loser overwrote the winner's send).
+    // A 'sent' stage is only real if it carries a messageId (proof a
+    // send landed); without one it is a stale/doctored read and the
+    // copy's stage stands. Scoped to 'sent' only: ended-* stages keep
+    // enroll()'s re-queue semantics, and the deliberate re-queue
+    // (retryFailedSends, clearSendAudit) is exempt.
+    if (!(opts && opts.clearSendAudit) && fresh && fresh.stage === 'sent' && fresh.messageId &&
+        (rec.stage === 'queued' || rec.stage === 'ended-already-texted')) {
+      rec.stage = 'sent';
+    }
   } catch (e) { /* best-effort: the write below still happens */ }
   if (opts && opts.clearSendAudit) {
     // Retry path ONLY: the old send-audit is the thing being
@@ -871,14 +897,43 @@ async function bumpCounter(s, ts, market) {
 // Load the queued records for a set of index keys, oldest first.
 // Records whose stage moved on since the index was read (a concurrent
 // tick already sent/ended them) are not queued and are skipped.
-async function loadQueuedRecs(s, keys) {
+//
+// Dec 1, 2026 (Carolina stall round 4): a skipped record is a
+// PHANTOM — terminal in the record store ('sent'/ended-*) but still
+// 'queued' in the index, the killed-tick aftermath (the send's record
+// write landed, its index flush never did). Phantoms used to be
+// skipped silently, so a window clogged with them left the tick with
+// almost no genuinely-queued candidates — it idled on a claim-held
+// head while hundreds of queued index entries were already sent
+// (live Dec 1: 12:13–12:17, claim-held on Hignite every minute, zero
+// sends). When the tick's threaded index is passed (idxOpt), correct
+// each phantom in it (true stage, or deletion when the record is
+// gone) and mark it touched, so the end-of-tick flush repairs the
+// stored index. Every tick repairs up to QUEUE_LOAD_CAP phantoms, so
+// the index converges onto the record store within a few ticks and
+// the load window slides forward onto genuinely-queued records.
+// verifyQueuedEntries already does this repair, but ONLY when the
+// loaded list is empty and throttled to 2 minutes — far too late
+// when the list is non-empty but phantom-clogged. Returns
+// { recs, repaired }.
+async function loadQueuedRecs(s, keys, idxOpt) {
   const recs = [];
+  let repaired = 0;
   for (const k of keys.slice(0, QUEUE_LOAD_CAP)) {
     const r = await loadEnrollment(s, k);
-    if (r && r.stage === 'queued') recs.push(r);
+    if (!r || r.stage !== 'queued') {
+      if (idxOpt && idxOpt.enrollments && idxOpt.enrollments[k] && idxOpt.enrollments[k].stage === 'queued') {
+        if (!r) delete idxOpt.enrollments[k];
+        else idxOpt.enrollments[k] = { market: r.market || idxOpt.enrollments[k].market, stage: r.stage };
+        markIndexTouched(idxOpt, k);
+        repaired += 1;
+      }
+      continue;
+    }
+    recs.push(r);
   }
   recs.sort((a, b) => (a.enrolledAt || 0) - (b.enrolledAt || 0) || (a.key < b.key ? -1 : 1));
-  return recs;
+  return { recs, repaired };
 }
 
 // ---- tick ----
@@ -942,7 +997,9 @@ async function tick(now, event) {
         continue;
       }
     }
-    let recs = await loadQueuedRecs(es, queuedKeys);
+    let loaded = await loadQueuedRecs(es, queuedKeys, idx);
+    let recs = loaded.recs;
+    if (loaded.repaired) res.phantomsRepaired = (res.phantomsRepaired || 0) + loaded.repaired;
     if (!recs.length) {
       // §1 (Nov 27, 2026): an index that CLAIMS queued entries whose
       // records are all terminal (or gone) idled the tick with NO scan
@@ -964,13 +1021,22 @@ async function tick(now, event) {
         queuedKeys = Object.keys(idx.enrollments).filter(
           (k) => idx.enrollments[k].market === market && idx.enrollments[k].stage === 'queued'
         );
-        recs = await loadQueuedRecs(es, queuedKeys);
+        loaded = await loadQueuedRecs(es, queuedKeys, idx);
+        recs = loaded.recs;
+        if (loaded.repaired) res.phantomsRepaired = (res.phantomsRepaired || 0) + loaded.repaired;
       }
       if (!recs.length) {
         results.push(res);
         continue;
       }
     }
+    // Round-4 diagnostics: how many candidates this tick actually
+    // scanned (and how many were claim-held — counted in the loop
+    // below). The Dec 1 stall was invisible in the log because the
+    // result only ever showed the LAST candidate; a tick that scans
+    // 1 candidate is a very different failure from one that scans
+    // 150.
+    res.scanned = recs.length;
     // v3 (Nov 27, 2026): work through the queue in one tick. A stale
     // index/record read can hand us a candidate the prior minute
     // already texted (live 1:08 + 1:14 PM: the lock ended it, but the
@@ -1072,7 +1138,21 @@ async function tick(now, event) {
       // here. Without this, two overlapping ticks both pass the lock
       // and text the same seller twice.
       if (rec.sentAt != null || (freshBeforeSend && freshBeforeSend.stage && freshBeforeSend.stage !== 'queued')) {
-        rec.stage = 'ended-already-texted';
+        // Round 4: a concurrent tick may have already SENT (or ended)
+        // this record — keep ITS terminal stage. Overwriting a landed
+        // 'sent' with 'ended-already-texted' lost the send from the
+        // index (the Dec 1 undercount) and lied about the record
+        // (live: two concurrent ticks, the loser overwrote the
+        // winner's 'sent'). A 'sent' stage is only real if it carries
+        // a messageId (proof a send landed); a 'sent' without one is
+        // a stale/doctored read, and 'ended-already-texted' stays the
+        // safe no-double-send outcome there.
+        const freshStage = freshBeforeSend && freshBeforeSend.stage;
+        if (freshStage && freshStage !== 'queued' && !(freshStage === 'sent' && !freshBeforeSend.messageId)) {
+          rec.stage = freshStage;
+        } else {
+          rec.stage = 'ended-already-texted';
+        }
         rec.sendClaim = null;
         await saveEnrollment(es, rec, idx);
         res.action = 'ended-already-texted';
@@ -1082,6 +1162,7 @@ async function tick(now, event) {
       // now — skip it (do NOT end it; its claim goes stale and the
       // record becomes sendable again). Move to the next candidate.
       if (freshBeforeSend && freshBeforeSend.sendClaim && isLiveClaim(freshBeforeSend.sendClaim, ts)) {
+        res.claimHeld = (res.claimHeld || 0) + 1;
         res.action = 'claim-held';
         continue;
       }
@@ -1131,11 +1212,32 @@ async function tick(now, event) {
       // double-send window is one storage round-trip.
       rec.sendClaim = { token: crypto.randomBytes(8).toString('hex'), at: ts };
       await saveEnrollment(es, rec, idx);
-      const verifyClaim = await loadEnrollment(es, rec.key);
+      let verifyClaim = await loadEnrollment(es, rec.key);
+      // Dec 1, 2026 (round 4): the verify re-read can return a stale
+      // pre-stamp snapshot (eventually-consistent Blobs) — the claim
+      // IS in the store but the read does not show it yet, so the tick
+      // reports claim-lost and leaves its own live claim behind for
+      // the next 5 minutes of claim-held ticks (live Dec 1 12:16).
+      // One re-read after a short propagation pause: if OUR token is
+      // there, the first read was stale — send. A newer rival token
+      // still means claim-lost (no double-send).
+      if (!verifyClaim || !verifyClaim.sendClaim || verifyClaim.sendClaim.token !== rec.sendClaim.token) {
+        await new Promise((r) => setTimeout(r, CLAIM_VERIFY_RETRY_MS));
+        verifyClaim = await loadEnrollment(es, rec.key);
+      }
       const sentMeanwhile =
         verifyClaim && (verifyClaim.sentAt != null || (verifyClaim.stage && verifyClaim.stage !== 'queued'));
       if (sentMeanwhile) {
-        rec.stage = 'ended-already-texted';
+        // Round 4: same stage-adoption as the pre-send re-check above
+        // — a landed 'sent' (with a messageId proving the send) must
+        // survive; overwriting it with 'ended-already-texted' lost
+        // the send from the index.
+        const verifyStage = verifyClaim && verifyClaim.stage;
+        if (verifyStage && verifyStage !== 'queued' && !(verifyStage === 'sent' && !verifyClaim.messageId)) {
+          rec.stage = verifyStage;
+        } else {
+          rec.stage = 'ended-already-texted';
+        }
         rec.sendClaim = null;
         await saveEnrollment(es, rec, idx);
         res.action = 'ended-already-texted';
@@ -1240,6 +1342,24 @@ async function tick(now, event) {
         const msg = err && err.message ? err.message : String(err);
         res.action = 'candidate-error';
         res.error = msg;
+        // Dec 1, 2026 (round 4): a fault AFTER the claim stamp (the
+        // stamp's save or the verify read throwing) used to leave the
+        // stamped claim live on the record — 5 minutes of claim-held
+        // ticks on a record this tick will never send. Release ONLY
+        // our own claim: re-read and clear it solely when the stored
+        // token is ours, so a newer rival claim is never wiped
+        // (wiping it could let another tick double-send). The
+        // claim-lost branch deliberately does NOT clear: there the
+        // stored claim may be a rival's, and its 5-minute expiry is
+        // bounded while the loop keeps sending other records.
+        if (rec.sendClaim && rec.sendClaim.token) {
+          try {
+            const stored = await loadEnrollment(es, rec.key);
+            if (stored && stored.sendClaim && stored.sendClaim.token === rec.sendClaim.token) {
+              rec.sendClaim = null;
+            }
+          } catch (e) { /* leave the claim; it expires in 5 min */ }
+        }
         try {
           rec.errorCount = (rec.errorCount || 0) + 1;
           rec.lastError = msg;
@@ -1416,6 +1536,8 @@ module.exports._test = {
   counterKey,
   loadCounter,
   bumpCounter,
+  loadEnrollment,
+  saveEnrollment,
   setStores(stores) {
     deps.enrollStoreFactory = stores && stores.enrollments ? () => stores.enrollments : null;
     deps.convStoreFactory = stores && stores.conversations ? () => stores.conversations : null;
