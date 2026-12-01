@@ -229,6 +229,25 @@ async function loadThread(s, key) {
   if (t && Array.isArray(t.messages)) return t;
   return emptyThread('+' + key, key);
 }
+// Word-safe preview (Dec 1, 2026 — Conversations parity): the
+// thread-list preview is user-facing text, so a hard slice(0, 120)
+// that cuts a word in half ("Anal") is a visible defect. Truncate
+// at the last word boundary inside the limit and mark the cut with
+// an ellipsis; a text that fits is returned whole (whitespace
+// collapsed). Same rule as cc-conversations-api.js (list previews),
+// cc-watchdog.js (flag previews) and cc-push.js (phone banners) —
+// duplicated, not imported, like the ET helpers.
+function previewText(text, max) {
+  const s = String(text == null ? '' : text).trim().replace(/\s+/g, ' ');
+  if (!s || s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const lastSpace = cut.lastIndexOf(' ');
+  // Only honor a boundary in the back half: a cut at the very start
+  // would gut the preview, so a boundary-less head keeps the hard
+  // cut (one unbreakable token has no word boundary to honor).
+  const head = lastSpace > max / 2 ? cut.slice(0, lastSpace) : cut;
+  return head + '…';
+}
 async function saveThread(s, thread) {
   // Merge-atomic (§3): re-read immediately before writing and union
   // messages by id, so a concurrent writer's messages (e.g. the bot
@@ -275,7 +294,7 @@ async function saveThread(s, thread) {
     phone: thread.phone,
     name: thread.name || '',
     market: thread.market || '',
-    preview: last ? String(last.body || '').slice(0, 120) : '',
+    preview: last ? previewText(last.body, 120) : '',
     lastAt: last ? last.at : thread.updatedAt || 0,
     lastDir: last ? last.dir : null,
     unread: thread.unread || 0,
@@ -403,7 +422,7 @@ async function applyEvent(s, evt) {
       thread: key,
       name: thread.name,
       phone: thread.phone,
-      preview: String(payload.text || '').slice(0, 120),
+      preview: previewText(payload.text, 120),
       // FIX A: the exact inbound just stored — processInbound trusts
       // this instead of re-reading a possibly lagging replica.
       message: { id: appended.id, body: appended.body, at: appended.at, to: appended.to, from: appended.from },
@@ -688,6 +707,7 @@ exports._test = {
   applyEvent,
   finalizedStatus,
   applyStatus,
+  previewText,
   verifySignature,
   hasBotDecisionFor,
   reconcileQueuedStatuses,
