@@ -736,7 +736,7 @@ function isSamCall(fromStr, toStr) {
   } catch (e) {
     return false;
   }
-  const pool = (telnyxLib.SENDER_POOLS && telnyxLib.SENDER_POOLS.carolina) || [];
+  const pool = [...((telnyxLib.SENDER_POOLS && telnyxLib.SENDER_POOLS.carolina) || []), ...((telnyxLib.SENDER_POOLS && telnyxLib.SENDER_POOLS.indianapolis) || [])];
   const samKeys = pool.map((n) => {
     try {
       return telnyxLib.phoneKey(n);
