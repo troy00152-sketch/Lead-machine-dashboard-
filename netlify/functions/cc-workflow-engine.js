@@ -1216,6 +1216,16 @@ async function tick(now, event) {
       // write — never write back a tick-start snapshot that would lose
       // a concurrent tick's bump.
       res.sentToday = await bumpCounter(es, ts, market);
+      // Dec 1, 2026 (Carolina stall round 3): flush the index NOW,
+      // not only at end of tick. The send's stage ('sent') lives in
+      // the threaded in-memory index until flushEnrollIndex runs at
+      // the end of the tick — if this invocation is killed after the
+      // counter bump (10s Netlify budget), the counter says the send
+      // happened but the index still says 'queued' (live Dec 1:
+      // sentToday 2 vs 251 sent in the index), and a later tick ends
+      // the record as 'ended-already-texted' — a send the counts
+      // never show. Fail-soft: the end-of-tick flush still runs.
+      try { await flushEnrollIndex(es, idx); } catch (e) { /* end-of-tick flush still runs */ }
       res.action = 'sent';
       res.messageId = msg.id;
       break;
