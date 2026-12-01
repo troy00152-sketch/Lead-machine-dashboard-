@@ -321,13 +321,15 @@ body{background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,-ap
    here: the rule below, and .topbar overflow:visible. */
 .hidden{display:none}
 #ccNotifPanel{position:absolute;top:52px;right:16px;z-index:50;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px;min-width:280px;max-width:360px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
-.ccn-head{display:flex;justify-content:space-between;align-items:center;padding:4px 8px 8px;font-weight:700;color:var(--text)}
+.ccn-head{display:flex;justify-content:space-between;align-items:center;padding:4px 8px 8px;font-weight:700;color:var(--text);cursor:pointer} /* L5 round 3 (Nov 28, 2026): the whole header row closes the panel — see renderCcNotifPanel. */
 .ccn-item{display:flex;gap:8px;align-items:flex-start;padding:8px;border-bottom:1px solid var(--line);cursor:pointer}
 .ccn-item:hover{background:var(--panel)}
 .ccn-item:last-child{border-bottom:0}
 .ccn-item .n-body{flex:1;min-width:0}
 .ccn-item .n-name{font-weight:700;color:var(--text)}
-.ccn-item .n-prev{color:var(--muted);font-size:13px;word-break:break-word}
+.ccn-item .n-prev{color:var(--muted);font-size:13px;overflow-wrap:break-word;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ccn-item .n-meta{display:flex;align-items:center;gap:8px;margin-top:2px}
+.ccn-item .n-dir{color:var(--muted2);font-size:11px;font-weight:600}
 .ccn-item .n-time{color:var(--muted2);font-size:11px}
 .ccn-item .n-go{color:var(--muted2);font-size:18px;line-height:1;padding:4px 0 0 2px}
 .ccn-item .n-x{background:none;border:1px solid var(--line);border-radius:6px;color:var(--text);cursor:pointer;padding:2px 8px}
@@ -6941,6 +6943,26 @@ function ccNotifTime(ts){
   try{ return new Date(ts).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
   catch(e){ return ''; }
 }
+// Direction badge for a bell row (Dec 1, 2026 — Conversations
+// parity, same as conversations.html's notifDir): flags created
+// after Dec 1 carry `dir`; older stored flags fall back to type.
+function ccNotifDir(f){
+  if(!f) return '';
+  var d = f.dir || '';
+  if(d === 'in' || d === 'out' || d === 'call') return d;
+  var t = f.type || '';
+  if(t === 'stuck-call') return 'call';
+  if(t === 'engine-stall' || t === 'hl-sync-failed') return '';
+  if(f.inboundId || f.inboundAt) return 'in';
+  return '';
+}
+function ccNotifDirLabel(f){
+  var d = ccNotifDir(f);
+  if(d === 'in') return '↙ Inbound';
+  if(d === 'out') return '↗ Outbound';
+  if(d === 'call') return 'Call';
+  return '';
+}
 function renderCcNotifPanel(){
   var panel = document.getElementById('ccNotifPanel');
   if(!panel) return;
@@ -6949,13 +6971,31 @@ function renderCcNotifPanel(){
   function row(f, muted){
     var who = f.name || (f.phone ? f.phone : '') || 'Alert';
     var prev = f.preview || f.message || f.reason || '';
-    var when = f.at || f.createdAt || f.updatedAt || 0;
+    // Dec 1, 2026 (Conversations parity): watchdog flags carry
+    // `flaggedAt`, not `at` — reading `at` first made every row
+    // time-less. Direction + time render on the meta line, the way
+    // HighLevel shows them.
+    var when = f.flaggedAt || f.at || f.createdAt || f.updatedAt || 0;
+    var dirLabel = ccNotifDirLabel(f);
+    var meta = '';
+    if(dirLabel || when){
+      meta = '<div class="n-meta">' +
+        (dirLabel ? '<span class="n-dir">' + esc(dirLabel) + '</span>' : '') +
+        (when ? '<span class="n-time">' + esc(ccNotifTime(when)) + '</span>' : '') +
+        '</div>';
+    }
     return '<div class="ccn-item' + (muted ? ' resolved' : '') + '" role="button" tabindex="0" data-ccn-key="' + esc(f.key || '') + '" data-ccn-phone="' + esc(f.phone || '') + '" data-ccn-type="' + esc(f.type || '') + '" data-ccn-preview="' + esc(prev) + '" title="Tap to open conversation"><div class="n-body"><div class="n-name">' + esc(who) + '</div>' +
       (prev ? '<div class="n-prev">' + esc(prev) + '</div>' : '') +
-      (when ? '<div class="n-time">' + esc(ccNotifTime(when)) + '</div>' : '') +
+      meta +
       '</div><span class="n-go" aria-hidden="true">›</span><button type="button" class="n-x" data-ccn-dismiss="' + esc(f.id || '') + '" title="Dismiss">✕</button></div>';
   }
-  var html = '<div class="ccn-head"><span>Alerts</span><button type="button" class="n-x" data-ccn-close="1" title="Close alerts">✕</button></div>';
+  // L5 round 3 (Nov 28, 2026): the header row itself carries
+  // data-ccn-close — the old markup put it only on the ✕ button, so
+  // clicking the "Alerts" text had NO close path (the panel click
+  // handler only closed on [data-ccn-close], and the outside-click
+  // handler ignores clicks inside the panel). Close-only: the header
+  // is only reachable while the panel is open, so it can never open it.
+  var html = '<div class="ccn-head" data-ccn-close="1" title="Close alerts"><span>Alerts</span><button type="button" class="n-x" data-ccn-close="1" title="Close alerts">✕</button></div>';
   if(!flags.length && !resolved.length){
     html += '<div class="ccn-empty">No open alerts.</div>';
   } else {
@@ -6973,6 +7013,14 @@ function closeCcNotifPanel(){
   if(p) p.classList.add('hidden');
 }
 async function loadCcBell(){
+  // Generation guard (Nov 28, 2026 — defect 6, second-click): the
+  // 60s tick's fetch may already be in flight when a dismiss fires.
+  // That fetch predates the dismiss, so its payload still carries
+  // the dismissed flag — if it resolves after the post-dismiss
+  // reload, it must not re-render the row back (badge included).
+  // The counter lives on the function itself (no new global) so a
+  // stale response is dropped, never applied.
+  var myGen = (loadCcBell.gen = (loadCcBell.gen || 0) + 1);
   var btn = document.getElementById('ccNotifBtn');
   var c = document.getElementById('ccNotifCount');
   if (!btn || !c) return;
@@ -6980,6 +7028,7 @@ async function loadCcBell(){
     var res = await fetch('/.netlify/functions/cc-conversations-api?action=notifications', { credentials: 'include' });
     if(!res.ok) throw new Error('HTTP ' + res.status);
     var d = await res.json();
+    if (myGen !== loadCcBell.gen) return; // a newer load started — its data owns the panel
     // Badge === open flags, by construction: the endpoint returns
     // open groups in `flags` and resolved-only groups separately,
     // with openCount === flags.length. Fall back to counting the
@@ -6992,6 +7041,7 @@ async function loadCcBell(){
     c.style.display = '';
     renderCcNotifPanel();
   } catch (e) {
+    if (myGen !== loadCcBell.gen) return; // a stale failure must not zero the badge while a newer load is in flight
     // Fail-soft, but honest: no number is shown as a stale number.
     // Zero open flags is the only safe reading of a failed fetch.
     ccNotifFlags = [];
@@ -7003,7 +7053,7 @@ async function loadCcBell(){
 }
 function openCcNotifThread(item){
   if((item.getAttribute('data-ccn-type') || '') === 'engine-stall'){
-    toast(item.getAttribute('data-ccn-preview') || 'Engine stalled for this market.');
+    toast(item.getAttribute('data-ccn-preview') || 'Sends stalled for this market.');
     return;
   }
   var phone = item.getAttribute('data-ccn-phone') || '';
@@ -7088,7 +7138,8 @@ document.addEventListener('DOMContentLoaded', function(){
   buildSignalFilter(); renderSignalChips(); renderLeads(); renderRecentLeads(); renderRecentSearches(); renderTraceHistory(); updateStats();
   // Bell opens the alerts panel IN PLACE (Nov 28, 2026 — sweep
   // defect 5): it must NEVER navigate to Conversations. Close paths:
-  // bell toggle, the panel ✕, Escape, or a click outside the panel.
+  // bell toggle, the panel header row, the panel ✕, Escape, or a click
+  // outside the panel.
   var nb = document.getElementById('ccNotifBtn');
   if (nb) nb.addEventListener('click', function(){
     var p = document.getElementById('ccNotifPanel');
