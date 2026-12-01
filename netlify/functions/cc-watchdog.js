@@ -97,7 +97,9 @@
 // FAIL CLOSED — 503 when the env var is unset, 401 on mismatch). On
 // success it runs one scan and returns {ok: true, ...summary}.
 // cc-workflow-tick.js also calls scan() directly (fail-soft) after each
-// engine tick. This module sends NOTHING — it only writes flags.
+// engine tick. This module writes flags — and, since Dec 1, 2026, it
+// also PUSHES on a new engine-stall flag (cc-push.notifyEngineStall,
+// fail-soft, once per stall episode). Everything else is bell-only.
 'use strict';
 
 const crypto = require('crypto');
@@ -121,6 +123,17 @@ try {
   wfStore = null;
 }
 
+// Stall push (Dec 1, 2026 — Carolina stall): a bell flag alone is
+// not enough — the watchdog also pushes LOUD on a new engine-stall
+// flag via cc-push.notifyEngineStall (see scan()). Guarded like
+// wfStore: a missing module must never break the watchdog.
+let pushModule = null;
+try {
+  pushModule = require('./cc-push');
+} catch (e) {
+  pushModule = null;
+}
+
 const CONV_STORE = 'cc-conversations';
 const ENROLL_STORE = 'cc-enrollments';
 const ENROLL_INDEX_KEY = 'index';
@@ -134,14 +147,19 @@ const SYNC_QUEUE_STORE = 'cc-hl-sync-queue';
 const HL_SYNC_MAX_ATTEMPTS = 5; // must match cc-hl-sync-queue.js
 const DEFAULT_STUCK_CALL_SECONDS = 60;
 // Engine-stall watch (Nov 27, 2026): the tick sends at most ONE
-// enrollment per market per minute while a queue exists, so 15
-// minutes with a non-empty queue and no send is 15 consecutive
+// enrollment per market per minute while a queue exists, so N
+// minutes with a non-empty queue and no send is N consecutive
 // missed ticks — far beyond Blobs read lag or one send-error retry,
 // and short enough to catch a stall inside the 11:00–17:00 window
-// the same day it happens. The window/cap defaults below mirror
+// the same day it happens. Threshold was 15 min; Dec 1, 2026
+// (Carolina stall) tightened it to 5 — the 15-min flag would not
+// have fired until ~11:15, eight minutes after Troy was already
+// watching a dead queue on a live call. A healthy market sends
+// within 1–2 min of window open, so 5 silent minutes with a
+// non-empty queue is a stall. The window/cap defaults below mirror
 // cc-workflows-config.js (WAIT_WINDOW / dripPerDay 300); the live
 // per-market values always come from the effective workflow defs.
-const DEFAULT_ENGINE_STALL_MINUTES = 15;
+const DEFAULT_ENGINE_STALL_MINUTES = 5;
 const DEFAULT_WINDOW = {
   days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
   start: '11:00',
@@ -164,6 +182,9 @@ const deps = {
   // Tests only: () => ({ list: [workflow defs] }). Production uses
   // cc-workflows-store.loadEffective(event) instead.
   workflowsProvider: null,
+  // Tests only: (payload, event) => Promise<result>. Production uses
+  // pushModule.notifyEngineStall. Null means "bell only".
+  pushNotify: null,
 };
 
 function makeStore(name, factory, event) {
@@ -1096,6 +1117,30 @@ async function scan(opts, event) {
         });
         flagged += 1;
         engineStalls += 1;
+        // Dec 1, 2026 (Carolina stall): push LOUD on the new flag,
+        // once per episode — creation is deduped above, so this fires
+        // once per stall, not every minute. Fail-soft: a dead push
+        // never breaks the scan or the flag.
+        try {
+          const notify =
+            deps.pushNotify ||
+            (pushModule && typeof pushModule.notifyEngineStall === 'function'
+              ? (payload, eventArg) => pushModule.notifyEngineStall(payload, eventArg)
+              : null);
+          if (notify) {
+            await notify(
+              {
+                market: w.id,
+                label,
+                ageMin: ageMin == null ? Math.floor(stallMs / 60000) : ageMin,
+                waiting,
+                lastError: detail.lastError || '',
+                at: now,
+              },
+              event
+            );
+          }
+        } catch (e) { }
       }
     }
   } catch (e) {
@@ -1196,6 +1241,9 @@ exports._test = {
     deps.workflowsProvider =
       stores && typeof stores.workflows === 'function' ? stores.workflows : null;
   },
+  setPushNotify(fn) {
+    deps.pushNotify = fn || null;
+  },
   reset() {
     deps.convStoreFactory = null;
     deps.enrollStoreFactory = null;
@@ -1203,5 +1251,6 @@ exports._test = {
     deps.dialerStoreFactory = null;
     deps.syncQueueStoreFactory = null;
     deps.workflowsProvider = null;
+    deps.pushNotify = null;
   },
 };
