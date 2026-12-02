@@ -1490,6 +1490,22 @@ exports.handler = async (event) => {
       // dead index must not make a known seller unfindable.
       const { index: idx } = await loadIndexWithRebuild(s);
       const entries = Object.entries(idx.threads).map(([key, t]) => ({ key, ...t }));
+      // Dec 2, 2026 — R5: the index holds name '' for most threads,
+      // so a name search ("Leavy") could NEVER match the index-hit
+      // phase even though the enrollment knows her — the threads
+      // action enriches names from enrollment, the search never did.
+      // Enrich first (same parallel batches of 50 + 6 s deadline as
+      // the threads action); on timeout the search runs on whatever
+      // enriched, never dies.
+      const needsEnrich = entries.filter((t) => !t.name || !t.address1);
+      const enrichRes = await withDeadline(pmap(needsEnrich, 50, async (t) => {
+        const contact = await loadEnrollmentContact(event, t.key);
+        applyEnrollmentContact(t, contact);
+        return true;
+      }), 6000);
+      if (enrichRes.timedOut) {
+        console.error('[cc-conversations-api] search enrichment timed out after 6s — searching unenriched index');
+      }
       const hit = (t) => {
         const hay = [t.name || '', t.phone || '', t.address1 || '', t.address || '', t.preview || ''].join(' ').toLowerCase();
         return hay.indexOf(rawQ) !== -1;
