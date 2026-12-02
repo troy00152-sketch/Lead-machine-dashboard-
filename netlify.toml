@@ -22,6 +22,16 @@
 [functions."telnyx-webhook"]
   timeout = 26
 
+# Conversations feed (Dec 2, 2026 — R2 feed fix): the threads and
+# stats actions scan the whole thread store, so at production Blobs
+# latency they need more than Netlify's default 10 s synchronous
+# limit. The code is now parallel + deadline-degraded (threads ~2 s,
+# stats ~2 s, 7 s deadline, stale-cache fallback), but the 26 s
+# maximum is the backstop: a slow store must never kill the feed
+# before the degraded answer can land. Same shape as telnyx-webhook.
+[functions."cc-conversations-api"]
+  timeout = 26
+
 [functions."gmail-token-watch"]
   schedule = "0 14 * * *"
 

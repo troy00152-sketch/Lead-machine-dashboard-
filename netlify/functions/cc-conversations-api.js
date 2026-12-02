@@ -329,6 +329,44 @@ async function readJson(s, key) {
     return null;
   }
 }
+// Bounded-concurrency map (Dec 2, 2026 — R2 feed fix): the threads /
+// stats / search actions used to run their store reads in SEQUENTIAL
+// batches of 10, so at production Blobs latency (~200 ms/round-trip)
+// a 519-thread list took 11+ s and Netlify killed the function at
+// the 10 s synchronous limit — the Conversations feed never resolved
+// (empty list, stats stuck at "…"). Parallel batches of 50 cut the
+// same work to ~2 s. A rejected item resolves to null (fail-soft),
+// never aborts the batch.
+async function pmap(items, concurrency, fn) {
+  const list = Array.isArray(items) ? items : [];
+  const out = new Array(list.length);
+  let next = 0;
+  const workers = [];
+  const n = Math.max(1, Math.min(concurrency || 10, list.length || 1));
+  for (let w = 0; w < n; w++) {
+    workers.push((async () => {
+      for (;;) {
+        const i = next++;
+        if (i >= list.length) return;
+        try { out[i] = await fn(list[i], i); } catch (e) { out[i] = null; }
+      }
+    })());
+  }
+  await Promise.all(workers);
+  return out;
+}
+// Race a promise against a wall-clock deadline (Dec 2, 2026 — R2):
+// resolves { timedOut: true } instead of hanging the invocation.
+// Callers return a degraded-but-real answer (unenriched list, stale
+// stats cache) rather than letting Netlify kill the function at 10 s.
+function withDeadline(promise, ms) {
+  let timer = null;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve({ timedOut: true }), ms);
+  });
+  return Promise.race([promise.then((v) => ({ timedOut: false, value: v })), timeout])
+    .finally(() => { if (timer) clearTimeout(timer); });
+}
 async function writeJson(s, key, obj) {
   await s.set(key, JSON.stringify(obj), { contentType: 'application/json' });
 }
@@ -944,27 +982,31 @@ exports.handler = async (event) => {
       // the index holds name '' for most threads, so a name search
       // ("Sylvia") could never match the list even though the
       // enrollment knows her. Fill blanks from the enrollment
-      // record, in batches of 10 like the stats scan; a missing
-      // enrollment (or an unreadable store) leaves the entry as-is.
+      // record. Dec 2, 2026 — R2: this ran in SEQUENTIAL batches of
+      // 10, so at production Blobs latency (~200 ms/round-trip) a
+      // 519-thread list took 11+ s and Netlify killed the function
+      // at the 10 s limit — the feed never resolved. Parallel
+      // batches of 50 (~2 s) with a 6 s deadline: on timeout the
+      // list still returns unenriched (rows fall back to the phone
+      // number) instead of dying — the thread-open path enriches
+      // the contact panel from the same record. The stars read runs
+      // in parallel with the enrichment, not after it, so a slow
+      // store never stacks the two waits.
       const needsContact = list.filter((t) => !t.name || !t.address1);
-      for (let i = 0; i < needsContact.length; i += 10) {
-        await Promise.all(needsContact.slice(i, i + 10).map(async (t) => {
-          const contact = await loadEnrollmentContact(event, t.key);
-          applyEnrollmentContact(t, contact);
-        }));
+      const starsP = readJson(s, 'stars').catch(() => null);
+      const enrich = pmap(needsContact, 50, async (t) => {
+        const contact = await loadEnrollmentContact(event, t.key);
+        applyEnrollmentContact(t, contact);
+        return true;
+      });
+      const enrichRes = await withDeadline(enrich, 6000);
+      if (enrichRes.timedOut) {
+        console.error('[cc-conversations-api] threads enrichment timed out after 6s — returning unenriched list');
       }
       // Dec 1, 2026 — Conversations parity (HL star): attach the
       // starred flag from the `stars` doc; a missing doc means none.
-      try {
-        const stars = (await readJson(s, 'stars')) || {};
-        for (const t of list) t.starred = !!stars[t.key];
-      } catch (e) { /* no stars — the list still renders */ }
-      // Dec 1, 2026 — Conversations parity (HL star): attach the
-      // starred flag from the `stars` doc; a missing doc means none.
-      try {
-        const stars = (await readJson(s, 'stars')) || {};
-        for (const t of list) t.starred = !!stars[t.key];
-      } catch (e) { /* no stars — the list still renders */ }
+      const stars = (await starsP) || {};
+      for (const t of list) t.starred = !!stars[t.key];
       const unreadTotal = list.reduce((n, t) => n + (t.unread || 0), 0);
       return ok({ threads: list, count: list.length, unreadTotal });
     }
@@ -1297,32 +1339,42 @@ exports.handler = async (event) => {
         if (hit(t)) { found.push(t); seen.add(t.key); }
       }
       if (found.length < 20) {
+        // Dec 2, 2026 — R2: this scanned thread records SEQUENTIALLY
+        // (up to 150 loads) — at production Blobs latency that is
+        // ~30 s, a guaranteed 10 s function timeout, so a body-only
+        // search never answered. Parallel batches of 50 over the 150
+        // most recent unscanned threads (~1 s); pmap preserves input
+        // order, so the first 20 hits stay the most recent ones.
         const sorted = entries.slice().sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
-        let loads = 0;
+        const candidates = [];
         for (const t of sorted) {
-          if (found.length >= 20 || loads >= 150) break;
+          if (candidates.length >= 150) break;
           if (seen.has(t.key)) continue;
-          loads += 1;
+          candidates.push(t);
+        }
+        const scanned = await pmap(candidates, 50, async (t) => {
           const thread = await loadThread(s, t.key);
           const bodyHit = (thread.messages || []).find((m) => m && typeof m.body === 'string' && m.body.toLowerCase().indexOf(rawQ) !== -1);
-          if (bodyHit) {
-            seen.add(t.key);
-            const at = bodyHit.body.toLowerCase().indexOf(rawQ);
-            const start = Math.max(0, at - 40);
-            found.push({ ...t, preview: (start > 0 ? '…' : '') + bodyHit.body.slice(start, start + 120) });
-          }
+          if (!bodyHit) return null;
+          const at = bodyHit.body.toLowerCase().indexOf(rawQ);
+          const start = Math.max(0, at - 40);
+          return { ...t, preview: (start > 0 ? '…' : '') + bodyHit.body.slice(start, start + 120) };
+        });
+        for (const hitT of scanned) {
+          if (found.length >= 20) break;
+          if (hitT) { found.push(hitT); seen.add(hitT.key); }
         }
       }
       found.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
-      // Name/address enrichment, same as the threads action (batches
-      // of 10); a missing enrollment leaves the entry as-is.
+      // Name/address enrichment, same as the threads action
+      // (Dec 2, 2026 — R2: parallel batches of 50, not 10); a missing
+      // enrollment leaves the entry as-is.
       const needsContact = found.filter((t) => !t.name || !t.address1);
-      for (let i = 0; i < needsContact.length; i += 10) {
-        await Promise.all(needsContact.slice(i, i + 10).map(async (t) => {
-          const contact = await loadEnrollmentContact(event, t.key);
-          applyEnrollmentContact(t, contact);
-        }));
-      }
+      await pmap(needsContact, 50, async (t) => {
+        const contact = await loadEnrollmentContact(event, t.key);
+        applyEnrollmentContact(t, contact);
+        return true;
+      });
       return ok({ threads: found, count: found.length });
     }
 
@@ -1394,71 +1446,12 @@ exports.handler = async (event) => {
       return ok({ ok: true, unread: thread.unread });
     }
 
-    if (action === 'search') {
-      // Dec 1, 2026 — Conversations parity: HL searches full
-      // conversation content; the page's client-side search only sees
-      // the 120-char list preview. Bounded: index hits first (free),
-      // then thread-record scan until 20 matches or 150 loads.
-      const rawQ = cleanStr(params.q || body.q, 200).toLowerCase();
-      if (!rawQ || rawQ.length < 3) return ok({ threads: [], count: 0 });
-      const idx = await loadIndex(s);
-      const entries = Object.entries(idx.threads).map(([key, t]) => ({ key, ...t }));
-      const hit = (t) => {
-        const hay = [t.name || '', t.phone || '', t.address1 || '', t.address || '', t.preview || ''].join(' ').toLowerCase();
-        return hay.indexOf(rawQ) !== -1;
-      };
-      const found = [];
-      const seen = new Set();
-      for (const t of entries) {
-        if (found.length >= 20) break;
-        if (hit(t)) { found.push(t); seen.add(t.key); }
-      }
-      if (found.length < 20) {
-        const sorted = entries.slice().sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
-        let loads = 0;
-        for (const t of sorted) {
-          if (found.length >= 20 || loads >= 150) break;
-          if (seen.has(t.key)) continue;
-          loads += 1;
-          const thread = await loadThread(s, t.key);
-          const bodyHit = (thread.messages || []).find((m) => m && typeof m.body === 'string' && m.body.toLowerCase().indexOf(rawQ) !== -1);
-          if (bodyHit) {
-            seen.add(t.key);
-            const at = bodyHit.body.toLowerCase().indexOf(rawQ);
-            const start = Math.max(0, at - 40);
-            found.push({ ...t, preview: (start > 0 ? '…' : '') + bodyHit.body.slice(start, start + 120) });
-          }
-        }
-      }
-      found.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
-      // Name/address enrichment, same as the threads action (batches
-      // of 10); a missing enrollment leaves the entry as-is.
-      const needsContact = found.filter((t) => !t.name || !t.address1);
-      for (let i = 0; i < needsContact.length; i += 10) {
-        await Promise.all(needsContact.slice(i, i + 10).map(async (t) => {
-          const contact = await loadEnrollmentContact(event, t.key);
-          applyEnrollmentContact(t, contact);
-        }));
-      }
-      return ok({ threads: found, count: found.length });
-    }
+    // Dec 2, 2026 — R2: the dead duplicate `search` + `star-set`
+    // handler blocks that used to sit here were removed. They were
+    // unreachable (the live handlers above always return), so editing
+    // them changed nothing — the duplicate is why a search fix could
+    // land in the wrong copy and never take effect.
 
-    if (action === 'star-set') {
-      // Dec 1, 2026 — Conversations parity (HL star on every row).
-      const rawPhone = body.phone;
-      if (!rawPhone) return bad('Missing phone.');
-      let key;
-      try {
-        key = lib.phoneKey(rawPhone);
-      } catch (e) {
-        return bad('Invalid phone number.');
-      }
-      const stars = (await readJson(s, 'stars')) || {};
-      if (body.starred === true) stars[key] = true;
-      else delete stars[key];
-      await writeJson(s, 'stars', stars);
-      return ok({ ok: true, starred: !!stars[key] });
-    }
 
     if (action === 'tag-set') {
       // Dec 1, 2026 — Conversations parity (HL Tags × / +): remove or
@@ -1858,16 +1851,22 @@ exports.handler = async (event) => {
       const failures = [];
       const awaiting = [];
       const censusBody = (t) => previewText(String(t || ''), 120);
-      // Thread loads run in batches of 10 in parallel (Nov 28,
-      // 2026): the sequential scan of every thread in one call was
-      // slow enough to hit Netlify's 10s synchronous-function
-      // timeout, so the header froze at the page-load count while
-      // sends kept going ("5 sent when 60 had gone out").
+      // Thread loads run in parallel batches of 50 (Dec 2, 2026 —
+      // R2): the Nov 28 batches of 10 were ~52 sequential rounds at
+      // 519 threads, so at production Blobs latency (~200 ms/round)
+      // the scan took 11+ s and Netlify killed the function at the
+      // 10 s limit — the header cards sat at "…" forever while the
+      // list (same timeout) never rendered. Parallel loads (~2 s)
+      // with a 7 s deadline: on timeout the STALE stats cache (any
+      // age, flagged stale + savedAt) answers instead of nothing —
+      // real numbers, just older — and the next tick retries the
+      // full scan. No cache at all → the throw below, and the header
+      // shows "—", never a stale zero.
       const keys = Object.keys(idx.threads);
-      const BATCH = 10;
-      for (let i = 0; i < keys.length; i += BATCH) {
-        const batch = await Promise.all(keys.slice(i, i + BATCH).map((key) => loadThread(s, key)));
-        for (const thread of batch) {
+      const scan = (async () => {
+        const loaded = await pmap(keys, 50, (key) => loadThread(s, key));
+        for (const thread of loaded) {
+          if (!thread || !Array.isArray(thread.messages)) continue;
           for (const m of thread.messages) {
             if (etDateString(m.at) !== today) continue;
             if (m.dir === 'in') bump(thread.market, 'replies');
@@ -1905,8 +1904,7 @@ exports.handler = async (event) => {
                 const nm = normalizeFailedMessage(m);
                 failures.push({
                   phone: thread.phone || '', name: thread.name || '', market: thread.market || '',
-                  at: m.at, failureCode: nm.failureCode || '',
-                  failureReason: nm.failureReason || '',
+                  at: m.at, failureCode: nm.failureCode || '', failureReason: nm.failureReason || '',
                   from: m.from || '', body: censusBody(m.body),
                   archived: !!thread.archived,
                 });
@@ -1914,6 +1912,15 @@ exports.handler = async (event) => {
             }
           }
         }
+      })();
+      const scanRes = await withDeadline(scan, 7000);
+      if (scanRes.timedOut) {
+        const stale = await readJson(s, cacheKey).catch(() => null);
+        if (stale && stale.payload) {
+          console.error('[cc-conversations-api] stats scan timed out after 7s — serving stale cache');
+          return ok({ ...stale.payload, stale: true, savedAt: stale.savedAt || null });
+        }
+        throw new Error('stats scan timed out after 7s with no cached stats to serve');
       }
       // §4: `sent` is the ACCEPTED count — status 'sent' (Telnyx
       // accepted, delivery unconfirmed) or 'delivered'. Dec 1, 2026:
@@ -2071,6 +2078,8 @@ exports._test = {
   normalizeFailedMessage,
   failureCodeFromTelnyx,
   enrichFailureCodes,
+  pmap,
+  withDeadline,
   setStoreFactory(fn) {
     storeFactory = fn;
   },

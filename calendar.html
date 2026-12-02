@@ -118,7 +118,24 @@
           <option value="60">60 minutes</option>
         </select>
       </div>
+      <div>
+        <label for="apptAddress">Property address</label>
+        <input class="field" id="apptAddress" type="text" autocomplete="off" placeholder="Street address">
+      </div>
+      <div>
+        <label for="apptCity">City</label>
+        <input class="field" id="apptCity" type="text" autocomplete="off">
+      </div>
+      <div>
+        <label for="apptState">State</label>
+        <input class="field" id="apptState" type="text" autocomplete="off" placeholder="NC">
+      </div>
+      <div>
+        <label for="apptZip">ZIP</label>
+        <input class="field" id="apptZip" type="text" autocomplete="off" inputmode="numeric">
+      </div>
     </div>
+    <div class="note" style="margin-top:6px">Dec 2, 2026 — R2: a booking needs a property address — the Dec 1 fail-closed guard rejects a bare booking. Fill the address here; when the phone belongs to an enrolled lead the address fills in from the enrollment instead. A booking that cannot name its property is not confirmed.</div>
     <div style="display:flex;gap:10px;align-items:center">
       <button class="btn primary" id="apptSaveBtn" type="submit">Save</button>
       <span class="note" id="apptFormNote"></span>
@@ -262,6 +279,14 @@ function renderWeek() {
       lastDay = dayKey;
     }
     var time = fmtClock(startMs) + (a.endISO ? ' – ' + fmtClock(Date.parse(a.endISO)) : '');
+    // Dec 2, 2026 — R2: the row shows the property address when the
+    // appointment carries one (the server heals bare rows from the
+    // enrollment by phone, so an older booking like Christiana
+    // Alston's shows 306 Tyson St, Greenville, NC 27834 instead of
+    // a bare title). No address on file → no line, never a guess.
+    var addr = [a.address1 || '', a.city || '', a.state || '', a.postalCode || a.zip || '']
+      .filter(function (p) { return String(p || '').trim(); }).join(', ');
+    var addrHtml = addr ? '<span class="a-addr">' + esc(addr) + '</span>' : '';
     // Dec 1, 2026 — one-clean-fix: the row opens the seller's
     // conversation (conversations.html?thread=<phone>), same as
     // HighLevel. Buttons stop the navigation (see the click handler).
@@ -269,6 +294,7 @@ function renderWeek() {
       '<span class="a-name">' + esc(a.name || '') + '</span>' +
       '<span class="a-phone">' + esc(fmtPhone(a.phone)) + '</span>' +
       '<span class="a-title">' + esc(a.title || '') + '</span>' +
+      addrHtml +
       '<span class="spacer"></span>' +
       '<span class="pill ' + esc(a.status || '') + '">' + esc(a.status || '') + '</span>' +
       syncBadge(a) +
@@ -294,6 +320,15 @@ async function saveAppointment(ev) {
   var phone = document.getElementById('apptPhone').value.trim();
   var startVal = document.getElementById('apptStart').value;
   var minutes = parseInt(document.getElementById('apptMinutes').value, 10) || 30;
+  // Dec 2, 2026 — R2: the form never sent an address, so the Dec 1
+  // fail-closed guard rejected every manual booking ("Calendar
+  // storage is not ready yet" was the relabelled 503). Send the
+  // address when typed; the server still fills it from the enrolled
+  // lead by phone when the fields are blank.
+  var address1 = document.getElementById('apptAddress').value.trim();
+  var city = document.getElementById('apptCity').value.trim();
+  var state = document.getElementById('apptState').value.trim();
+  var postalCode = document.getElementById('apptZip').value.trim();
   var note = document.getElementById('apptFormNote');
   if (!name || !phone || !startVal) {
     note.textContent = 'Name, phone, and a start time are all required.';
@@ -307,11 +342,19 @@ async function saveAppointment(ev) {
       phone: phone,
       startISO: new Date(startVal).toISOString(),
       minutes: minutes,
+      address1: address1,
+      city: city,
+      state: state,
+      postalCode: postalCode,
     });
     document.getElementById('apptFormWrap').classList.add('hidden');
     document.getElementById('apptName').value = '';
     document.getElementById('apptPhone').value = '';
     document.getElementById('apptStart').value = '';
+    document.getElementById('apptAddress').value = '';
+    document.getElementById('apptCity').value = '';
+    document.getElementById('apptState').value = '';
+    document.getElementById('apptZip').value = '';
     toast('Appointment saved.');
     await loadWeek();
   } catch (e) {
