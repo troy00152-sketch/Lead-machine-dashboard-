@@ -39,7 +39,26 @@
   .note{color:var(--muted);font-size:13px}
   .hidden{display:none}
   /* ---- dialer pod (GoHighLevel-style keypad) ---- */
-  .dialer-pod{margin-top:10px;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--bg2)}
+  .dialer-pod{margin-top:10px;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--bg2);position:relative}
+  /* Dec 2, 2026 — Mac Conversations fix: the pod is split into a
+     compact dial bar (always visible below the composer) and a
+     keypad drawer. A viewport-height pane (~630px at 998px tall)
+     cannot hold the thread head (~240px) + messages + composer +
+     the old 415px pod, so the full keypad used to sit ~100,000px
+     below the fold (and after the layout fix would still clip).
+     The drawer pops UP above the dial bar (absolute, bottom:100%)
+     so the full 12-key grid + call box are visible on demand
+     without needing pane height the viewport does not have. It
+     opens from the Call button / keypad toggle / automatically
+     whenever the call box shows (a call starts, connects, or
+     ends). The dial bar keeps the pod's normal place below the
+     composer. */
+  .dial-bar{display:flex;gap:8px;align-items:center}
+  .dial-bar .field{flex:1;min-width:0}
+  .dial-bar #dialFromRow{display:flex;gap:6px;align-items:center;flex:0 0 auto}
+  .dial-bar #dialFromRow select{width:150px}
+  .dial-keypad-wrap{position:absolute;left:0;right:0;bottom:100%;margin-bottom:8px;background:var(--bg2);border:1px solid var(--line);border-radius:8px;padding:10px;box-shadow:0 8px 24px rgba(0,0,0,.4);z-index:20}
+  .dial-keypad-wrap[hidden]{display:none}
   .dialer-pod .lbl{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px}
   .keypad{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
   .keypad .btn{padding:10px 0;font-size:16px}
@@ -134,12 +153,50 @@
      card row and the cards were ~230px tall), so the list started
      below the fold. The calc rule above stays as the fallback; this
      block wins at desktop widths by source order. Mobile
-     (max-width:720px) keeps the old scrolling page — see that rule. */
+     (max-width:720px) keeps the old scrolling page — see that rule.
+     Dec 2, 2026 evening — Mac Conversations fix: the block above
+     NEVER actually constrained the panes. .wrap had only
+     min-height:100vh (no definite height), so flex:1 on .panes
+     sized to content: with 1,119 threads the thread list laid the
+     single grid row out ~101,000px tall, the contact panel's grid
+     rows stretched ~14,000px each (MAO sat ~70,000px below the
+     viewport — the "blank panel"), the messages area stretched to
+     ~100,000px of white, and the dial pad sat ~100,000px below the
+     fold. The fix is a DEFINITE height on .wrap (height:100vh,
+     min-height kept for the L4 pin), overflow:hidden on .panes, and
+     .messages allowed to shrink below its 280px floor so the dialer
+     pod below the composer can fit in a viewport-height pane.
+     .wrap also goes full-bleed (max-width:none) — on a 1919px
+     screen the 1440px cap left ~240px of body background on each
+     side, which read as the black strip on the right. */
   @media (min-width:721px){
     html,body{height:100%}
-    .wrap{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
-    .panes{flex:1;min-height:0;grid-template-rows:minmax(0,1fr)}
+    .wrap{min-height:100vh;min-height:100dvh;height:100vh;height:100dvh;display:flex;flex-direction:column;max-width:none}
+    .panes{flex:1;min-height:0;grid-template-rows:minmax(0,1fr);overflow:hidden}
     .pane{height:auto;min-height:0}
+    /* The messages area must be allowed to shrink below its 280px
+       floor, or the dialer pod below the composer can never fit in
+       a viewport-height pane. (Higher specificity than the base
+       .messages rule, which sits later in the file — a plain
+       .messages override here would lose to it. The center pane
+       carries id="threadPane" and no pane-center class.) */
+    #threadPane .messages{min-height:0}
+    /* The contact panel's grid rows must size to content, never
+       stretch to fill the container — belt and braces against the
+       row-stretch that hid the fields. */
+    .facts{align-content:start}
+  }
+  /* 721–1100px: the contact pane drops to a second row (its
+     grid-column:1 / -1) AND the stat cards wrap to ~400px tall, so
+     a viewport-height .panes would leave the thread row ~0px tall.
+     In this narrow range keep the old scrolling page instead: the
+     thread and the panel stay reachable by scrolling (as on the
+     phone). The panel still paints — .facts{align-content:start}
+     from the block above stops its rows stretching to the
+     1,119-thread list height even in a content-sized pane. */
+  @media (min-width:721px) and (max-width:1100px){
+    .wrap{height:auto}
+    .panes{overflow:visible;grid-template-rows:none}
   }
   .pane-head{padding:12px 14px;border-bottom:1px solid var(--line)}
   .pane-head h2{font-size:15px}
@@ -376,6 +433,16 @@
   .panel-owner-row{display:flex;gap:8px;align-items:center;padding:6px 14px}
   .panel-owner{background:none;border:0;color:var(--text);cursor:pointer;font-size:13px;font-weight:600;padding:0}
   .panel-strip{position:absolute;right:0;top:120px;display:flex;flex-direction:column;gap:2px;padding:4px 2px;border-left:1px solid var(--line)}
+  /* Dec 2, 2026 — Mac Conversations fix: the strip had NO positioned
+     ancestor (.pane, .panes and .wrap are all unpositioned), so it
+     was viewport-absolute — on a 1919px screen it pinned to the
+     viewport's right edge ~240px past the 1440px-capped panel (the
+     black strip Troy saw), and it scrolled away with the page.
+     #contactPanel is now its positioning context, so the rail sits
+     at the panel's right edge; the panel reserves 50px on the right
+     (its 14px padding + the rail's ~33px) so the rail never covers
+     the field inputs. */
+  #contactPanel{position:relative;padding-right:50px}
   .strip-btn{background:none;border:0;cursor:pointer;font-size:16px;padding:6px 4px;line-height:1;opacity:.75}
   .strip-btn:hover{opacity:1}
   .panel-tabs{display:flex;gap:2px;padding:10px 14px 0;border-bottom:1px solid var(--line)}
@@ -607,60 +674,73 @@
            the conversation ~400px down the page; it now lives below the
            send box, so the messages start at the top of the pane. The
            Call button still opens + flashes it, and the call box /
-           disposition row still live here. -->
+           disposition row still live here.
+           Dec 2, 2026 — Mac Conversations fix: the pod is split. The
+           dial bar (number + Call from + Call + keypad toggle) and the
+           audio row stay inline below the composer, always visible.
+           The 12-key grid + call box + disposition row live in the
+           keypad drawer (#dialKeypadWrap), which pops UP above the
+           dial bar on demand — a viewport-height pane cannot hold the
+           old 415px pod alongside the thread head and the messages,
+           so the keypad used to sit ~100,000px below the fold. The
+           drawer opens from the Call button / keypad toggle / whenever
+           the call box shows. All ids are unchanged. -->
       <div id="dialerPod" class="dialer-pod hidden">
-        <label class="lbl" for="dialNumber">Call</label>
-        <input class="field" id="dialNumber" type="tel" placeholder="(555) 123-4567" autocomplete="off">
-        <div id="dialFromRow" style="margin-top:8px">
-          <label class="lbl" for="dialFrom">Call from</label>
-          <select class="field" id="dialFrom"></select>
-        </div>
-        <div class="keypad" id="dialKeypad">
-          <button type="button" class="btn" data-key="1">1</button>
-          <button type="button" class="btn" data-key="2">2</button>
-          <button type="button" class="btn" data-key="3">3</button>
-          <button type="button" class="btn" data-key="4">4</button>
-          <button type="button" class="btn" data-key="5">5</button>
-          <button type="button" class="btn" data-key="6">6</button>
-          <button type="button" class="btn" data-key="7">7</button>
-          <button type="button" class="btn" data-key="8">8</button>
-          <button type="button" class="btn" data-key="9">9</button>
-          <button type="button" class="btn" data-key="*">*</button>
-          <button type="button" class="btn" data-key="0">0</button>
-          <button type="button" class="btn" data-key="#">#</button>
-        </div>
-        <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
+        <div class="dial-bar">
+          <label class="lbl" for="dialNumber">Call</label>
+          <input class="field" id="dialNumber" type="tel" placeholder="(555) 123-4567" autocomplete="off">
+          <span id="dialFromRow"><label class="lbl" for="dialFrom" style="margin-bottom:0">From</label>
+          <select class="field" id="dialFrom" aria-label="Call from"></select></span>
           <button class="btn small primary" id="dialCallBtn" type="button" disabled>📞 Call</button>
-          <span class="note">Keypad sends tones while a call is live.</span>
+          <button class="btn small" id="dialKeypadToggle" type="button" title="Show keypad" aria-expanded="false">⌨️ Keypad</button>
         </div>
-        <!-- Call box (GoHighLevel-style): opens right here under the Call
-             button when you dial — Dialing, Ringing, Connected with a live
-             timer — then the final result: Call ended (with duration),
-             Missed call, or Voicemail. -->
-        <div id="callBox" class="call-box" hidden>
-          <div class="cb-icon">📞</div>
-          <div class="cb-main">
-            <div class="cb-title" id="callBoxTitle">Dialing…</div>
-            <div class="cb-sub" id="callBoxSub"></div>
-          </div>
-          <div class="cb-dur" id="callBoxDur"></div>
-          <!-- End call, right here in the call card (Nov 26, 2026 —
-               Troy: HighLevel's call feature has it here; the Call
-               button flipping its label is not the same thing). -->
-          <button class="btn small danger" id="callBoxEndBtn" type="button">End call</button>
-          <!-- Speaker output (Dec 2, 2026 — Troy, live: no speaker
-               option when calling a seller back). Same toggle as the
-               inbound banner — routes the seller's voice to the
-               device's built-in speaker. -->
-          <button class="btn small" id="callBoxSpeakerBtn" type="button" title="Speaker">🔊 Speaker</button>
-        </div>
-        <!-- Post-call disposition (HighLevel's six custom
-             dispositions). Shows after a call ends; one tap files
-             it on the call log. -->
-        <div id="dispRow" class="disp-row" hidden></div>
         <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
           <button class="btn small" id="podAudioBtn" type="button">🎧 Connect audio</button>
           <span class="note" id="podAudioStatus"></span>
+        </div>
+        <div class="dial-keypad-wrap" id="dialKeypadWrap" hidden>
+          <div class="keypad" id="dialKeypad">
+            <button type="button" class="btn" data-key="1">1</button>
+            <button type="button" class="btn" data-key="2">2</button>
+            <button type="button" class="btn" data-key="3">3</button>
+            <button type="button" class="btn" data-key="4">4</button>
+            <button type="button" class="btn" data-key="5">5</button>
+            <button type="button" class="btn" data-key="6">6</button>
+            <button type="button" class="btn" data-key="7">7</button>
+            <button type="button" class="btn" data-key="8">8</button>
+            <button type="button" class="btn" data-key="9">9</button>
+            <button type="button" class="btn" data-key="*">*</button>
+            <button type="button" class="btn" data-key="0">0</button>
+            <button type="button" class="btn" data-key="#">#</button>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
+            <span class="note">Keypad sends tones while a call is live.</span>
+          </div>
+          <!-- Call box (GoHighLevel-style): opens right here under the Call
+               button when you dial — Dialing, Ringing, Connected with a live
+               timer — then the final result: Call ended (with duration),
+               Missed call, or Voicemail. -->
+          <div id="callBox" class="call-box" hidden>
+            <div class="cb-icon">📞</div>
+            <div class="cb-main">
+              <div class="cb-title" id="callBoxTitle">Dialing…</div>
+              <div class="cb-sub" id="callBoxSub"></div>
+            </div>
+            <div class="cb-dur" id="callBoxDur"></div>
+            <!-- End call, right here in the call card (Nov 26, 2026 —
+                 Troy: HighLevel's call feature has it here; the Call
+                 button flipping its label is not the same thing). -->
+            <button class="btn small danger" id="callBoxEndBtn" type="button">End call</button>
+            <!-- Speaker output (Dec 2, 2026 — Troy, live: no speaker
+                 option when calling a seller back). Same toggle as the
+                 inbound banner — routes the seller's voice to the
+                 device's built-in speaker. -->
+            <button class="btn small" id="callBoxSpeakerBtn" type="button" title="Speaker">🔊 Speaker</button>
+          </div>
+          <!-- Post-call disposition (HighLevel's six custom
+               dispositions). Shows after a call ends; one tap files
+               it on the call log. -->
+          <div id="dispRow" class="disp-row" hidden></div>
         </div>
       </div>
       <div id="sendError" class="error hidden" style="margin:12px 14px"></div>
@@ -3621,6 +3701,11 @@ function callBoxSub() {
 function showCallBox(title) {
   var box = document.getElementById('callBox');
   if (!box) return;
+  // Dec 2, 2026 — Mac Conversations fix: the call box lives inside
+  // the keypad drawer — open the drawer whenever the box shows, or
+  // a Dialing/Ringing/Connected/ended card would be invisible
+  // behind a closed drawer (every call path funnels through here).
+  setDialKeypad(true);
   box.hidden = false;
   document.getElementById('callBoxTitle').textContent = title;
   document.getElementById('callBoxSub').textContent = callBoxSub();
@@ -4779,13 +4864,16 @@ async function onCallClick() {
   // Like GoHighLevel, the thread's Call button does NOT dial. It
   // opens the dialer pod with the contact's number pre-filled; the
   // pod's green Call button is what places the call.
+  // Dec 2, 2026 — Mac Conversations fix: opening the dialer also
+  // opens the keypad drawer, so Troy sees the dial pad (the pod is
+  // always visible at the pane bottom now — no scrollIntoView).
   var pod = document.getElementById('dialerPod');
   if (pod) {
     pod.classList.remove('hidden');
     renderDialPod();
     var input = document.getElementById('dialNumber');
     if (input) { input.value = fmtPhone(t.phone) || t.phone; input.focus(); input.select(); }
-    if (pod.scrollIntoView) pod.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    setDialKeypad(true);
     pod.classList.add('dialer-flash');
     setTimeout(function () { pod.classList.remove('dialer-flash'); }, 1200);
   }
@@ -4998,6 +5086,22 @@ function applyDialFromDefault() {
     if (sel.options[i].value === want) { sel.selectedIndex = i; return; }
   }
 }
+/* Dec 2, 2026 — Mac Conversations fix: the keypad drawer. The dial
+   bar is always visible below the composer; the 12-key grid + call
+   box + disposition row live in #dialKeypadWrap, which pops up above
+   the dial bar. state.dialKeypadOpen is the session-level choice —
+   a thread open / 30s refresh re-renders the pod and must not
+   silently close a keypad Troy opened, nor open one he closed. */
+function setDialKeypad(open) {
+  var wrap = document.getElementById('dialKeypadWrap');
+  var btn = document.getElementById('dialKeypadToggle');
+  state.dialKeypadOpen = !!open;
+  if (wrap) wrap.hidden = !open;
+  if (btn) {
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.textContent = open ? '⌨️ Hide keypad' : '⌨️ Keypad';
+  }
+}
 function renderDialPod() {
   var pod = document.getElementById('dialerPod');
   var t = state.selectedThread;
@@ -5015,6 +5119,9 @@ function renderDialPod() {
     dialPodThreadKey = state.selectedKey;
     applyDialFromDefault();
   }
+  // Dec 2, 2026 — Mac Conversations fix: keep the keypad drawer in
+  // sync with Troy's choice across thread opens and refreshes.
+  setDialKeypad(!!state.dialKeypadOpen);
 }
 function dialKeypadPress(key) {
   var input = document.getElementById('dialNumber');
@@ -5904,6 +6011,10 @@ function init() {
   });
     document.getElementById('dialCallBtn').addEventListener('click', function () {
     onDialCallClick().catch(function (e) { toast('Call failed: ' + (e && e.message ? e.message : e)); });
+  });
+  // Dec 2, 2026 — Mac Conversations fix: the keypad drawer toggle.
+  document.getElementById('dialKeypadToggle').addEventListener('click', function () {
+    setDialKeypad(!state.dialKeypadOpen);
   });
   document.getElementById('audioBtn').addEventListener('click', function () { connectAudioNow(); });
   document.getElementById('callBoxEndBtn').addEventListener('click', function () { endCurrentCall(); });
