@@ -391,6 +391,18 @@ exports.handler = async (event) => {
       return ok(await engine.counts(event));
     }
 
+    // ---- rebuild-index (Dec 2, 2026 — Indianapolis probe) ----
+    // Deterministic repair for index loss: scans the record store and
+    // restores index entries for records the index does not know.
+    // Strictly additive — it never deletes an entry. dryRun:true
+    // previews without writing. Safe to re-run; already-indexed
+    // records are no-ops. Re-invoke while `remaining` > 0.
+    if (action === 'rebuild-index') {
+      const dryRun = !!(body && body.dryRun === true);
+      const limit = Math.min(1000, Math.max(1, Number((body && body.limit) || 500) || 500));
+      return ok(await engine.rebuildEnrollIndex(makeStore(event), { dryRun, limit }));
+    }
+
     // ---- retry-failed (spam-filter recovery, Nov 28, 2026) ----
     // Re-queues enrollments whose first text was delivery-blocked
     // (all outbound failed, no inbound, no seal) so the tick sends
@@ -553,24 +565,36 @@ exports.handler = async (event) => {
           results.push({ phone: (c && c.phone) || null, ok: false, reason: r.reason });
         }
       }
-      // INDEX REPAIR (Nov 27, 2026): per-contact read-modify-write
-      // index updates lose entries when Blobs reads lag writes — the
-      // 50-lead NC batch left only its last enrollee in the index while
-      // all 50 records survived. Write the index once from the
-      // in-memory set of enrolled keys, so the batch outcome never
-      // depends on read freshness. If this write itself misses
-      // pre-existing entries, the tick's record-scan fallback recovers
-      // them from the records; enrollments stand either way.
+      // INDEX REPAIR (Nov 27, 2026; hardened Dec 2, 2026): per-contact
+      // read-modify-write index updates lose entries when Blobs reads
+      // lag writes — the 50-lead NC batch left only its last enrollee
+      // in the index while all 50 records survived. Write the index
+      // once from the in-memory set of enrolled keys, so the batch
+      // outcome never depends on read freshness. Dec 2: the blind
+      // version of this repair itself dropped a whole 15-row batch —
+      // its base read lagged the previous batch's write — so the merge
+      // now goes through mergeIndexEntriesVerified (stabilized read +
+      // verify-after-write, up to 3 attempts). The response reports
+      // indexVerified/indexMissing so a silent loss is visible; if
+      // verification fails, the rebuild-index action is the repair
+      // (re-pasting the same rows is a no-op — enroll upserts by phone).
+      let indexVerified = true;
+      let indexRepairAttempts = 0;
+      let indexMissing = [];
       try {
         const s = makeStore(event);
-        const idx = (await readJson(s, ENROLL_INDEX_KEY)) || { enrollments: {} };
+        const entries = {};
         for (const e of enrolledRecs) {
-          if (e && e.key) idx.enrollments[e.key] = { market: e.market, stage: e.stage };
+          if (e && e.key) entries[e.key] = { market: e.market, stage: e.stage };
         }
-        idx.updatedAt = Date.now();
-        await writeJson(s, ENROLL_INDEX_KEY, idx);
-      } catch (e) { /* enrollment stands; tick scan recovers */ }
-      return ok({ enrolled, skipped, results });
+        if (Object.keys(entries).length) {
+          const w = await engine.mergeIndexEntriesVerified(s, entries, {});
+          indexVerified = w.verified;
+          indexRepairAttempts = w.attempts;
+          indexMissing = w.missing;
+        }
+      } catch (e) { /* enrollment stands; tick scan recovers */ indexVerified = false; }
+      return ok({ enrolled, skipped, results, indexVerified, indexRepairAttempts, indexMissing });
     }
 
     return bad('Unknown action.');
