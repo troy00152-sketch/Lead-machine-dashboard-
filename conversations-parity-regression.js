@@ -536,7 +536,14 @@ const LONG = 'Hi ROBERT, Jordan with Direct Property Buyers. I came across 636 Y
   });
 
   await check('D2 search filter survives the refresh — loadThreads re-runs the live query', async () => {
-    const fn = extractFn(script, 'loadThreads');
+    // Dec 2, 2026 — R3: loadThreads is now a thin wrapper (records
+    // the failure + renders the failure panel) around
+    // loadThreadsInner, which holds the fetch. The tick still calls
+    // loadThreads(), and the search re-run lives in the inner
+    // loader — assert both the delegation and the search behavior.
+    const wrapper = extractFn(script, 'loadThreads');
+    assert.ok(wrapper.includes('loadThreadsInner()'), 'loadThreads delegates to loadThreadsInner');
+    const fn = extractFn(script, 'loadThreadsInner');
     assert.ok(fn.includes("?action=search&q="), 'a live query re-runs the server search on the tick');
     assert.ok(fn.includes('searchActive = true') || fn.includes('searchActive=true'), 'searchActive stays true while the query lives');
     assert.ok(fn.includes('searchActive = false'), 'a cleared box clears searchActive and goes back to the plain list');

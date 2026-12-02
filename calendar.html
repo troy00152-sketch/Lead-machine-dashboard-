@@ -155,6 +155,23 @@ var state = {
   weekOffset: 0,
   appointments: [],
 };
+// Dec 2, 2026 — R3 (item 3): in-page delete confirm state. The old
+// native confirm dialog never fires in headless/automated browsers
+// (it returns false with no dialog), so Delete silently did nothing — 4
+// attempts + a reload during the Dec 2 live verification. Two-step
+// in-page confirm instead: first tap arms THIS button ("Confirm
+// delete?"), second tap within 10 s executes; a tap anywhere else
+// disarms. No native dialog anywhere on this page.
+var armedDeleteBtn = null;
+var armedDeleteTimer = null;
+function disarmDelete() {
+  if (armedDeleteTimer) { clearTimeout(armedDeleteTimer); armedDeleteTimer = null; }
+  if (armedDeleteBtn) {
+    armedDeleteBtn.removeAttribute('data-armed');
+    armedDeleteBtn.textContent = 'Delete';
+    armedDeleteBtn = null;
+  }
+}
 
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -247,6 +264,9 @@ function weekRange() {
 }
 
 function renderWeek() {
+  // A re-render replaces the row nodes, so an armed Delete button is
+  // gone with them — clear the armed state with the render.
+  disarmDelete();
   var range = weekRange();
   var sunday = new Date(range.monday.getFullYear(), range.monday.getMonth(), range.monday.getDate() + 6);
   document.getElementById('weekLabel').textContent = fmtDay(range.monday.getTime()) + ' – ' + fmtDay(sunday.getTime());
@@ -391,28 +411,40 @@ function init() {
   document.getElementById('apptList').addEventListener('click', function (ev) {
     var btn = ev.target.closest ? ev.target.closest('[data-cancel]') : null;
     if (btn) {
+      disarmDelete();
       var id = btn.getAttribute('data-cancel');
       api('', { action: 'cancel', id: id })
         .then(function () { toast('Appointment cancelled.'); return loadWeek(); })
         .catch(function (e) { toast('Could not cancel: ' + (e && e.message ? e.message : e)); });
       return;
     }
-    // Dec 1, 2026 — one-clean-fix: hard delete (cancels the HL event,
-    // then removes the record). Confirm first — a real booking must
-    // never vanish on a stray tap.
+    // Dec 2, 2026 — R3 (item 3): hard delete (cancels the HL event,
+    // then removes the record). Two-step in-page confirm — first tap
+    // arms this button, second tap within 10 s deletes. A tap on a
+    // different button or anywhere else disarms instead.
     var delBtn = ev.target.closest ? ev.target.closest('[data-delete]') : null;
     if (delBtn) {
       var delId = delBtn.getAttribute('data-delete');
-      if (!window.confirm('Delete this appointment? This also cancels it in HighLevel.')) return;
-      api('', { action: 'delete', id: delId })
-        .then(function () { toast('Appointment deleted.'); return loadWeek(); })
-        .catch(function (e) { toast('Could not delete: ' + (e && e.message ? e.message : e)); });
+      if (armedDeleteBtn !== delBtn) {
+        disarmDelete();
+        armedDeleteBtn = delBtn;
+        delBtn.setAttribute('data-armed', '1');
+        delBtn.textContent = 'Confirm delete?';
+        armedDeleteTimer = setTimeout(disarmDelete, 10000);
+        toast('Tap Delete again to confirm — this also cancels it in HighLevel.');
+      } else {
+        disarmDelete();
+        api('', { action: 'delete', id: delId })
+          .then(function () { toast('Appointment deleted.'); return loadWeek(); })
+          .catch(function (e) { toast('Could not delete: ' + (e && e.message ? e.message : e)); });
+      }
       return;
     }
     // Dec 1, 2026 — one-clean-fix: clicking the row (not a button)
     // opens the seller's conversation, same as HighLevel.
     var row = ev.target.closest ? ev.target.closest('[data-thread]') : null;
     if (row) {
+      disarmDelete();
       var phone = row.getAttribute('data-thread');
       if (phone) window.location.href = 'conversations.html?thread=' + encodeURIComponent(phone);
     }

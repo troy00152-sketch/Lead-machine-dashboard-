@@ -1411,6 +1411,29 @@ function fieldInput(id, label, value, full) {
   return '<div' + (full ? ' class="full"' : '') + '><label for="' + id + '">' + label + '</label>' +
     '<input id="' + id + '" type="text" value="' + esc(value || '') + '"></div>';
 }
+// Dec 2, 2026 — R3 (item 8): date-typed drawer fields render a
+// native date picker ("click in that box and the calendar opens"),
+// same as the Conversations drawer. Stored values arrive in mixed
+// shapes (YYYY-MM-DD, MM/DD/YYYY, ISO datetime) — normalize to the
+// yyyy-mm-dd the date input needs, so an old value still shows.
+// Saving writes the picker's yyyy-mm-dd back to the HL TEXT field.
+function toDateInputVal(v) {
+  var s = String(v || '').trim();
+  if (!s) return '';
+  var m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return m[1] + '-' + m[2] + '-' + m[3];
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) return m[3] + '-' + ('0' + m[1]).slice(-2) + '-' + ('0' + m[2]).slice(-2);
+  var d = new Date(s);
+  if (!isNaN(d.getTime())) {
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+  return '';
+}
+function fieldDateInput(id, label, value, full) {
+  return '<div' + (full ? ' class="full"' : '') + '><label for="' + id + '">' + label + '</label>' +
+    '<input id="' + id + '" type="date" value="' + esc(toDateInputVal(value)) + '"></div>';
+}
 function renderDrawer() {
   var r = state.detail;
   if (!r) return;
@@ -1468,6 +1491,8 @@ function renderDrawer() {
       fieldInput('dPrice', 'Contract Price', r.contractPrice) +
       fieldInput('dEmd', 'EMD Deposit', r.emd) +
       fieldInput('dCounty', 'County', r.county) +
+      fieldDateInput('dOrigAgreement', 'Original agreement date', r.originalAgreementDate) +
+      fieldDateInput('dContractDate', 'Contract date', r.contractDate) +
       fieldInput('dClosing', 'Closing Date', r.closingDate) +
       fieldInput('dArv', 'ARV', r.pricing && r.pricing.arv) +
       fieldInput('dMao', 'MAO', r.pricing && r.pricing.mao) +
@@ -1627,6 +1652,11 @@ async function saveDetailFields() {
     contractPrice: document.getElementById('dPrice').value,
     emd: document.getElementById('dEmd').value,
     county: document.getElementById('dCounty').value,
+    // Dec 2, 2026 — R3 (item 8): the contract dates save with the
+    // other contract fields (enroll-api update + its HL sync, which
+    // now carries both HL field ids). Closing Date stays plain text.
+    originalAgreementDate: document.getElementById('dOrigAgreement').value,
+    contractDate: document.getElementById('dContractDate').value,
     closingDate: document.getElementById('dClosing').value,
     pricing: {
       arv: document.getElementById('dArv').value,
@@ -1652,6 +1682,8 @@ async function saveDetailFields() {
       lead.contractPrice = fields.contractPrice;
       lead.emd = fields.emd;
       lead.county = fields.county;
+      lead.originalAgreementDate = fields.originalAgreementDate;
+      lead.contractDate = fields.contractDate;
       lead.closingDate = fields.closingDate;
       lead.pricing = fields.pricing;
     });

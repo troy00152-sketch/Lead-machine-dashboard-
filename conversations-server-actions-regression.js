@@ -605,7 +605,7 @@ const KEY_B = '12525559876'; // +1 252-555-9876
     } finally { enrollApi._test.setConvStoreFactory(null); }
   });
 
-  await check('composer send with body.from passes it through to sendSms; without it, no from is sent', async () => {
+  await check('composer send with body.from passes it through to sendSms; without it, the server picks the market pool', async () => {
     freshStores();
     try {
       await seedThread(KEY_A, [{ id: 'i1', dir: 'in', body: 'yes I want to sell', at: 4000 }]);
@@ -619,9 +619,16 @@ const KEY_B = '12525559876'; // +1 252-555-9876
       assert.strictEqual(lastSendOpts.from, '+12525551111', 'body.from must reach sendSms');
       assert.strictEqual(withFrom.body.message.from, '+12525551111', 'stored message carries the chosen sender');
       assert.strictEqual(withFrom.body.message.kind, 'manual', 'kind manual still stamped with a from');
+      // Dec 2, 2026 — R3 (item 6): the old shape passed NO from when
+      // the body carried none and let the SMS layer pick. The server
+      // now picks the thread market's pool number explicitly (so a
+      // poisoned or missing from can never leak a 317 onto a 252
+      // thread) and reports it back as fromUsed.
       const withoutFrom = await callApi({}, { action: 'send', phone: '+13175551234', body: 'Second message' });
       assert.strictEqual(withoutFrom.status, 200);
-      assert.strictEqual(lastSendOpts.from, undefined, 'no body.from -> no from passed; server picks the sender');
+      assert.strictEqual(lastSendOpts.from, '+12525387760', 'no body.from -> the server sends from the thread market pool (Carolina first number)');
+      assert.strictEqual(withoutFrom.body.fromUsed, '+12525387760', 'fromUsed reports the server pick');
+      assert.strictEqual(withoutFrom.body.fromOverridden, false, 'a server pick is not an override');
     } finally { resetApi(); }
   });
 
@@ -657,7 +664,7 @@ const KEY_B = '12525559876'; // +1 252-555-9876
     assert.ok(apiSrc.includes("action: 'getOpportunities'"), 'feed call is the board\'s getOpportunities action');
     assert.ok(!apiSrc.includes('getStore(OPP_STORE_NAME)'), 'the local cc-opportunities store is NOT read');
     assert.ok(!apiSrc.includes('setOppStoreFactory'), 'no local-opp-store test seam remains');
-    assert.ok(apiSrc.includes('sendOpts.from = from'), 'composer send passes body.from through');
+    assert.ok(apiSrc.includes('sendOpts.from = resolved.from'), 'composer send routes body.from through the market guard (R3: a cross-market from is overridden to the thread market pool)');
     assert.ok(apiSrc.includes('pipelineId,'), 'opportunity carries pipelineId');
     assert.ok(apiSrc.includes('stageId,'), 'opportunity carries stageId');
     assert.ok(apiSrc.includes('stages,'), 'opportunity carries the pipeline stage list');
@@ -1131,6 +1138,171 @@ const KEY_B = '12525559876'; // +1 252-555-9876
     assert.ok(refreshBody.includes('Promise.allSettled([threadsP])'), 'refreshAll awaits threads only');
     assert.ok(!refreshBody.includes('Promise.allSettled([statsP, threadsP])'), 'refreshAll no longer waits on stats before opening the thread');
     assert.ok(refreshBody.includes('statsP.catch'), 'the floating stats promise is still observed');
+  });
+
+  console.log('— J. R3 feed root-cause fix (Dec 2, 2026) —');
+
+  // A store wrapper with list(), like the real @netlify/blobs store
+  // (memStore has get/set/delete only). The rebuild reads keys
+  // through list(), so tests that exercise it need this shape.
+  function listable(store) {
+    return {
+      async get(key, opts) { return store.get(key, opts); },
+      async set(key, value) { return store.set(key, value); },
+      async delete(key) { return store.delete(key); },
+      async list() { return { blobs: Array.from(store._data.keys()).map((k) => ({ key: k })), directories: [] }; },
+      _data: store._data,
+    };
+  }
+  async function seedRecordOnly(key, messages, extra) {
+    // A thread record with NO index entry — the Dec 2 live shape:
+    // records present, index dead. Writes the record only.
+    const thread = Object.assign({
+      key, phone: '+1' + key, name: 'Test Seller', market: 'carolina',
+      unread: 0, updatedAt: 1000, messages: messages || [],
+    }, extra || {});
+    await conv.set(key, JSON.stringify(thread));
+    return thread;
+  }
+
+  await check('R3 threads: empty index + records present rebuilds the list and heals the index', async () => {
+    freshStores();
+    try {
+      await seedRecordOnly(KEY_A, [{ id: 'm1', dir: 'in', body: 'hello', at: 1000 }]);
+      await seedRecordOnly(KEY_B, [{ id: 'm2', dir: 'in', body: 'hi', at: 2000 }]);
+      await seedRecordOnly('12525551111', [{ id: 'm3', dir: 'out', body: 'out', at: 3000, status: 'delivered' }]);
+      api._test.setStoreFactory(() => listable(conv));
+      const res = await callApi({ action: 'threads' });
+      assert.strictEqual(res.status, 200, 'status ' + res.status + ': ' + JSON.stringify(res.body).slice(0, 200));
+      assert.strictEqual(res.body.count, 3, 'all three records return, not an empty list: ' + JSON.stringify(res.body).slice(0, 200));
+      assert.ok(res.body.diag, 'diag rides the response');
+      assert.strictEqual(res.body.diag.indexCount, 0, 'the index really was empty');
+      assert.strictEqual(res.body.diag.rebuilt, true, 'the list was rebuilt from records');
+      assert.strictEqual(res.body.diag.rebuiltCount, 3, 'three records rebuilt');
+      const idx = await readIndex();
+      assert.strictEqual(Object.keys(idx.threads || {}).length, 3, 'the rebuilt index is persisted, so the next call is fast');
+    } finally { resetApi(); }
+  });
+
+  await check('R3 threads: empty index with no list() still answers empty, never throws', async () => {
+    freshStores();
+    try {
+      await seedRecordOnly(KEY_A, [{ id: 'm1', dir: 'in', body: 'hello', at: 1000 }]);
+      const res = await callApi({ action: 'threads' });
+      assert.strictEqual(res.status, 200, 'status ' + res.status);
+      assert.strictEqual(res.body.count, 0, 'no list() means no rebuild — an honest empty, not a crash');
+      assert.strictEqual(res.body.diag.rebuilt, false, 'diag says no rebuild happened');
+    } finally { resetApi(); }
+  });
+
+  await check('R3 stats: a message with no timestamp cannot 503 the whole scan', async () => {
+    freshStores();
+    try {
+      const now = Date.now();
+      await seedThread(KEY_B, [
+        { id: 'bad', dir: 'in', body: 'no timestamp on this one' },
+        { id: 'bad2', dir: 'in', body: 'garbage timestamp', at: 'not-a-date' },
+        { id: 'good', dir: 'in', body: 'real reply today', at: now, status: 'delivered' },
+      ]);
+      const res = await callApi({ action: 'stats' });
+      assert.strictEqual(res.status, 200, 'status ' + res.status + ': ' + JSON.stringify(res.body).slice(0, 200));
+      assert.ok(res.body.totals.replies >= 1, 'the valid reply is still counted: ' + JSON.stringify(res.body.totals));
+    } finally { resetApi(); }
+  });
+
+  await check('R3 thread action: contact carries the contract dates from the enrollment', async () => {
+    freshStores();
+    try {
+      await seedThread(KEY_B, [{ id: 'm1', dir: 'in', body: 'hello', at: 1000 }]);
+      await enroll.set(KEY_B, JSON.stringify({
+        phone: '+12525559876', name: 'Christiana Alston', address1: '306 Tyson St', city: 'Greenville', state: 'NC',
+        postalCode: '27834', market: 'carolina', tags: ['carolina sms'],
+        originalAgreementDate: '2026-11-17', contractDate: '2026-11-20', closingDate: '2027-01-15',
+      }));
+      const res = await callApi({ action: 'thread', phone: '+12525559876', peek: '1' });
+      assert.strictEqual(res.status, 200, 'status ' + res.status);
+      assert.strictEqual(res.body.contact.originalAgreementDate, '2026-11-17', 'original agreement date rides the contact');
+      assert.strictEqual(res.body.contact.contractDate, '2026-11-20', 'contract date rides the contact');
+      assert.strictEqual(res.body.contact.closingDate, '2027-01-15', 'closing date still rides the contact');
+    } finally { resetApi(); }
+  });
+
+  await check('R3 send: a 317 from-number on a 252 thread is overridden to the 252 pool', async () => {
+    freshStores();
+    try {
+      await seedThread(KEY_B, [{ id: 'm1', dir: 'in', body: 'hello', at: 1000 }], { market: 'carolina' });
+      let seenOpts = null;
+      api._test.setSmsSender(async (opts) => {
+        seenOpts = opts;
+        return { id: 'sm-r3', from: opts.from || '+12525387760', segments: 1 };
+      });
+      const res = await callApi({}, { action: 'send', phone: '+12525559876', body: 'Test message', market: 'carolina', from: '+13179439205' });
+      assert.strictEqual(res.status, 200, 'status ' + res.status + ': ' + JSON.stringify(res.body).slice(0, 200));
+      assert.strictEqual(res.body.fromUsed, '+12525387760', 'the send went from the Carolina pool, not the 317: ' + JSON.stringify(res.body));
+      assert.strictEqual(res.body.fromOverridden, true, 'the override is reported back');
+      assert.strictEqual(seenOpts.from, '+12525387760', 'the SMS sender received the overridden number');
+      const stored = await conv.get(KEY_B, { type: 'json' });
+      assert.strictEqual(stored.ourNumber, '+12525387760', 'the thread remembers the 252 it actually sent from');
+    } finally { resetApi(); }
+  });
+
+  await check('R3 send: a same-market from-number passes through, and no from-number picks the market pool', async () => {
+    freshStores();
+    try {
+      await seedThread(KEY_B, [{ id: 'm1', dir: 'in', body: 'hello', at: 1000 }], { market: 'carolina' });
+      api._test.setSmsSender(async (opts) => ({ id: 'sm-r3', from: opts.from || '+12525387760', segments: 1 }));
+      const same = await callApi({}, { action: 'send', phone: '+12525559876', body: 'Test', market: 'carolina', from: '+12523243038' });
+      assert.strictEqual(same.body.fromUsed, '+12523243038', 'a Carolina number on a Carolina thread is kept');
+      assert.strictEqual(same.body.fromOverridden, false, 'no override reported');
+      const none = await callApi({}, { action: 'send', phone: '+12525559876', body: 'Test 2', market: 'carolina' });
+      assert.strictEqual(none.body.fromUsed, '+12525387760', 'no from-number picks the market pool first number');
+      assert.strictEqual(none.body.fromOverridden, false, 'a server pick is not an override');
+    } finally { resetApi(); }
+  });
+
+  await check('R3 resolveSendFrom: market inference from the seller area code, unknown numbers pass through', async () => {
+    const { resolveSendFrom } = api._test;
+    assert.strictEqual(typeof resolveSendFrom, 'function', 'resolveSendFrom exported for tests');
+    const r1 = resolveSendFrom('+13179439205', 'carolina', '+12525559876', 'carolina');
+    assert.strictEqual(r1.from, '+12525387760', '317 from on a Carolina thread -> Carolina pool');
+    assert.strictEqual(r1.overridden, true);
+    const r2 = resolveSendFrom('+12523243038', 'carolina', '+12525559876', 'carolina');
+    assert.strictEqual(r2.from, '+12523243038', 'Carolina from on a Carolina thread is kept');
+    assert.strictEqual(r2.overridden, false);
+    const r3 = resolveSendFrom('+13179439205', '', '+12525559876', 'carolina');
+    assert.strictEqual(r3.from, '+12525387760', 'no stored market: the seller 252 area code still routes to Carolina');
+    assert.strictEqual(r3.overridden, true);
+    const r4 = resolveSendFrom('+19995551234', 'carolina', '+12525559876', 'carolina');
+    assert.strictEqual(r4.from, '+19995551234', 'a number in no pool passes through unchanged (the guard only overrides a PROVEN cross-market number)');
+    assert.strictEqual(r4.overridden, false);
+    const r5 = resolveSendFrom('', 'carolina', '+12525559876', 'carolina');
+    assert.strictEqual(r5.from, '+12525387760', 'empty from picks the market pool');
+  });
+
+  await check('R3 etDateString: missing/garbage timestamps return empty, never throw', async () => {
+    const { etDateString } = api._test;
+    assert.strictEqual(etDateString(undefined), '', 'undefined at is not a date');
+    assert.strictEqual(etDateString(null), '', 'null at is not a date');
+    assert.strictEqual(etDateString('not-a-date'), '', 'garbage at is not a date');
+    assert.strictEqual(etDateString(''), '', 'empty at is not a date');
+    const today = etDateString(Date.now());
+    assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(today), 'a real timestamp still formats: ' + today);
+  });
+
+  await check('R3 conversations.html: failed loads render as failures, never as an empty list', async () => {
+    const html = fs.readFileSync(path.join(ROOT, 'conversations.html'), 'utf8');
+    assert.ok(html.includes('threadsError'), 'the page tracks a thread-load error separately from an empty list');
+    assert.ok(html.includes('Conversations could not load.'), 'a failed load says it could not load');
+    assert.ok(html.includes('threadRetryBtn'), 'a failed load offers a retry');
+    assert.ok(html.includes('Feed loaded'), 'a genuinely empty list shows the feed diag, not just an empty state');
+    assert.ok(html.includes('Conversations response stalled'), 'a stalled response body is a timeout, not a silent hang');
+    assert.ok(html.includes('analyticsRetryBtn'), 'Analytics shows a retry on stats failure, not "Loading…" forever');
+    assert.ok(html.includes('Today\\u2019s numbers could not load'), 'the stat cards say the numbers failed, not just "—" (the page source spells the apostrophe as a \\u2019 escape)');
+    assert.ok(html.includes('notifError'), 'a failed notifications fetch still renders the bell panel shell');
+    assert.ok(html.includes('Original agreement date'), 'the drawer labels the field the way HighLevel does');
+    assert.ok(html.includes('originalAgreementDate: v(\'pOrigAgreement\')'), 'the panel saves the original agreement date on the CC record');
+    assert.ok(html.includes('contractDate: v(\'pContractDate\')'), 'the panel saves the contract date on the CC record');
+    assert.ok(html.includes('ourMarket'), 'the composer default rejects a poisoned cross-market ourNumber');
   });
 
   console.log('');
