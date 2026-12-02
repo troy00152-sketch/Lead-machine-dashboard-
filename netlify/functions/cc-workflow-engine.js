@@ -390,6 +390,30 @@ async function mergeIndexEntriesVerified(s, entries, opts) {
     });
     if (!missing.length) return { attempts: used, verified: true, missing: [] };
   }
+  // Settle poll (Dec 2, 2026 — chunk-07 silent drop): the verify read
+  // above can still lag the merge write when production Blobs
+  // propagation exceeds the 300 ms pause — the repair then reports
+  // verified:false for keys that DID land (proven by test D1: 15/15
+  // keys present after propagation despite verified:false). Before
+  // giving up, poll the index a few more times; the merge already
+  // happened, this only waits for it to become visible. Failure-path
+  // only, so the common case costs nothing. Bounded (settlePolls x
+  // settleMs, default 4 x 500 ms = 2 s) — the enroll action runs
+  // under the 26 s function limit (netlify.toml) and the UI's 30 s
+  // write timeout, so this must stay small. A lag longer than the
+  // poll still reports verified:false honestly — the rows are not
+  // lost, they are just not yet visible, and the rebuild heals them.
+  const settlePolls = (opts && opts.settlePolls != null) ? opts.settlePolls : 4;
+  const settleMs = (opts && opts.settleMs != null) ? opts.settleMs : 500;
+  for (let p = 0; p < settlePolls && missing.length; p++) {
+    await sleep(settleMs);
+    const check = await loadEnrollIndex(s);
+    missing = missing.filter((k) => {
+      const e = check.enrollments && check.enrollments[k];
+      return !e || e.market !== entries[k].market || e.stage !== entries[k].stage;
+    });
+    if (!missing.length) return { attempts: used, verified: true, missing: [] };
+  }
   return { attempts: used, verified: false, missing };
 }
 async function listAllRecordKeys(s) {
