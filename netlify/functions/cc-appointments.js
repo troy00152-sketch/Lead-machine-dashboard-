@@ -757,7 +757,13 @@ async function listAppointments(range, event) {
   // stay bare — never guessed. One read per distinct phone, in
   // batches of 10; a store failure leaves the rows unhealed, never
   // empties the list.
-  const bare = merged.filter((r) => r && r.phone && !(r.address1 && String(r.address1).trim()));
+  // Dec 2, 2026 — R4: the R2 filter healed only rows with NO
+  // address1 at all. Christiana's row carries the street ("306
+  // Tyson St") but no city/state/postalCode, so it never healed and
+  // the card showed street-only. Heal any row missing ANY address
+  // field; the fill below already writes only the missing fields.
+  const missingAddr = (r) => !r.address1 || !String(r.address1).trim() || !r.city || !String(r.city).trim() || !r.state || !String(r.state).trim() || !r.postalCode || !String(r.postalCode || r.zip || '').trim();
+  const bare = merged.filter((r) => r && r.phone && missingAddr(r));
   if (bare.length) {
     const byPhone = new Map();
     for (const r of bare) {
