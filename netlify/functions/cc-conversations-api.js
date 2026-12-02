@@ -447,18 +447,28 @@ async function saveThread(s, thread, opts) {
   }
   await writeJson(s, thread.key, thread);
   const idx = await loadIndex(s);
+  idx.threads[thread.key] = indexEntryFor(thread);
+  idx.updatedAt = Date.now();
+  await writeJson(s, INDEX_KEY, idx);
+}
+
+// One index entry for one thread record — the shape every reader
+// (threads list, stats scan, search) depends on. Shared by saveThread
+// and the R3 rebuild below so a rebuilt index is byte-identical in
+// shape to a normally-written one.
+function indexEntryFor(thread) {
   // The list preview is a TEXT preview: a Sam note / draft suggestion
   // (kind 'note' / 'suggestion') is never the preview — the last real
   // message is, even when a note is newer.
   let last = null;
-  for (let i = thread.messages.length - 1; i >= 0; i--) {
+  for (let i = (thread.messages || []).length - 1; i >= 0; i--) {
     const m = thread.messages[i];
     if (m && m.kind !== 'note' && m.kind !== 'suggestion' && m.kind !== 'dnd-event') {
       last = m;
       break;
     }
   }
-  idx.threads[thread.key] = {
+  return {
     phone: thread.phone,
     name: thread.name || '',
     market: thread.market || '',
@@ -477,19 +487,99 @@ async function saveThread(s, thread, opts) {
     archived: thread.archived === true,
     unread: thread.unread || 0,
   };
-  idx.updatedAt = Date.now();
-  await writeJson(s, INDEX_KEY, idx);
+}
+
+// Dec 2, 2026 — R3, the live root-cause fix. The Dec 2 9:07 AM live
+// verification showed the feed returning 0 threads while sends kept
+// flowing — R2's parallelization had fixed the 10 s hang and
+// unmasked the layer underneath: `loadIndex` reads a single key
+// ('index'), and readJson returns null on ANY read failure, so a
+// missing/corrupt/unreadable index reads as an EMPTY store and every
+// reader (threads, stats, search) answers with nothing. The thread
+// records themselves are the truth — they are still in the store,
+// keyed by phone digits — so when the index comes back empty, rebuild
+// it from the records instead of reporting an empty business:
+//   1. list the store keys (a different Blobs API path from the
+//      failed key read, so a bad index doc does not block it),
+//   2. load the digit-keyed thread records (pmap-50, 6 s deadline —
+//      the same degraded shape as the threads action),
+//   3. rebuild + persist the index, and return it.
+// A store with genuinely no threads rebuilds to empty (correct).
+// A store without list() (older fakes) cannot rebuild — returns the
+// empty index unchanged, never throws. Capped at 1000 records so a
+// runaway store cannot blow the function budget; `truncated` says so.
+async function rebuildIndexFromRecords(s) {
+  const empty = { updatedAt: 0, threads: {} };
+  if (!s || typeof s.list !== 'function') return { index: empty, rebuilt: false, rebuiltCount: 0, truncated: false };
+  let listed = null;
+  try {
+    listed = await s.list();
+  } catch (e) {
+    console.error('[cc-conversations-api] index rebuild: store list failed:', String((e && e.message) || e).slice(0, 150));
+    return { index: empty, rebuilt: false, rebuiltCount: 0, truncated: false };
+  }
+  const blobs = (listed && Array.isArray(listed.blobs)) ? listed.blobs : [];
+  const keys = blobs.map((b) => (b && b.key) || '').filter((k) => /^\d{10,11}$/.test(k));
+  const truncated = keys.length > 1000;
+  const take = keys.slice(0, 1000);
+  const loaded = await withDeadline(pmap(take, 50, (key) => loadThread(s, key)), 6000);
+  const threads = {};
+  let count = 0;
+  const records = (loaded && !loaded.timedOut && Array.isArray(loaded.value)) ? loaded.value : [];
+  for (let i = 0; i < take.length; i++) {
+    const t = records[i];
+    if (!t || !Array.isArray(t.messages) || !t.messages.length) continue;
+    t.key = take[i];
+    threads[take[i]] = indexEntryFor(t);
+    count += 1;
+  }
+  const index = { updatedAt: Date.now(), threads };
+  try {
+    await writeJson(s, INDEX_KEY, index);
+  } catch (e) {
+    console.error('[cc-conversations-api] index rebuild: persisting the rebuilt index failed:', String((e && e.message) || e).slice(0, 150));
+  }
+  console.error('[cc-conversations-api] index rebuilt from records: ' + count + ' threads' + (truncated ? ' (truncated at 1000)' : ''));
+  return { index, rebuilt: true, rebuiltCount: count, truncated };
+}
+
+// Index read for the READ actions (threads / stats / search): the
+// plain index when it has entries, the rebuilt one when it is empty.
+// The `diag` rides the response so the page (and the Netlify logs)
+// can say WHY the list is what it is, instead of a bare 0.
+async function loadIndexWithRebuild(s) {
+  const idx = await loadIndex(s);
+  const count = Object.keys(idx.threads || {}).length;
+  if (count > 0) return { index: idx, diag: { indexCount: count, rebuilt: false, rebuiltCount: 0, truncated: false } };
+  const r = await rebuildIndexFromRecords(s);
+  const rebuiltCount = Object.keys(r.index.threads || {}).length;
+  return { index: r.index, diag: { indexCount: count, rebuilt: r.rebuilt, rebuiltCount, truncated: r.truncated } };
 }
 
 // Calendar date (YYYY-MM-DD) of a timestamp in America/New_York — the
 // "today" the Conversations header cards count against.
+// Dec 2, 2026 — R3: a message with a missing/invalid `at` used to
+// throw RangeError ("Invalid time value") out of Intl.format, which
+// rejected the whole stats scan promise — one corrupt record killed
+// every header card and the Analytics tab. An unparseable timestamp
+// is not a date: return '' and let the caller skip the message.
 function etDateString(ts) {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/New_York',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date(ts));
+  // Number(null) and Number('') are both 0 — without this guard a
+  // missing timestamp formats as 1969-12-31 and counts as a real
+  // message date. null / undefined / '' are not dates.
+  if (ts === null || ts === undefined || ts === '') return '';
+  const ms = Number(ts);
+  if (!Number.isFinite(ms)) return '';
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/New_York',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(ms));
+  } catch (e) {
+    return '';
+  }
 }
 
 function cleanStr(v, max) {
@@ -599,6 +689,13 @@ async function loadEnrollmentContact(event, key) {
       emd: cleanStr(rec.emd || rec.emdDeposit, 32),
       county: cleanStr(rec.county, 100),
       closingDate: cleanStr(rec.closingDate, 40),
+      // Dec 2, 2026 — R3 (item 8): the contract DATE fields ride
+      // along with the other contract fields, so both drawers can
+      // render them as date pickers. Stored as text in HL (TEXT-type
+      // fields) and on the enrollment record; the date inputs
+      // normalize to yyyy-mm-dd on display.
+      originalAgreementDate: cleanStr(rec.originalAgreementDate || rec.original_agreement_date, 40),
+      contractDate: cleanStr(rec.contractDate || rec.contract_date, 40),
       pricing: (rec.pricing && typeof rec.pricing === 'object') ? rec.pricing : null,
     };
   } catch (e) {
@@ -951,6 +1048,48 @@ function DND_CHANNEL_LABELS(channels) {
   return ['sms', 'email', 'call'].filter((c) => channels && channels[c] === true).map((c) => names[c]);
 }
 
+// Dec 2, 2026 — R3 (item 6, Sammy): the composer From guard.
+// A from-number belongs to exactly one market pool (SENDER_POOLS);
+// a 252 thread must never send from a 317 number, whatever the page
+// selected. The effective market is the thread's stored market
+// first, then the seller's area code (the ground truth for which
+// market a seller belongs to), then the body's market hint. A
+// from-number whose pool market differs from the effective market is
+// overridden to that market's first pool number; a from-number in no
+// pool (or no market at all) passes through unchanged — the guard
+// only ever overrides a PROVEN cross-market number.
+function marketOfNumber(number) {
+  const pools = (lib && lib.SENDER_POOLS) || {};
+  const want = String(number || '').trim();
+  if (!want) return null;
+  for (const [m, numbers] of Object.entries(pools)) {
+    if ((numbers || []).includes(want)) return m;
+  }
+  return null;
+}
+function marketFromArea(phone) {
+  const d = String(phone || '').replace(/\D/g, '');
+  const area = (d.length === 11 && d.charAt(0) === '1') ? d.slice(1, 4) : d.slice(0, 3);
+  const byArea = (lib && lib.MARKET_AREA_CODES) || {};
+  for (const [m, code] of Object.entries(byArea)) {
+    if (String(code) === area) return m;
+  }
+  return null;
+}
+function resolveSendFrom(from, threadMarket, sellerPhone, bodyMarket) {
+  const pools = (lib && lib.SENDER_POOLS) || {};
+  const market = (threadMarket && String(threadMarket).trim()) || marketFromArea(sellerPhone) || (bodyMarket && String(bodyMarket).trim()) || '';
+  const want = (market && pools[market] && pools[market][0]) || '';
+  const req = String(from || '').trim();
+  if (!req) return { from: want || '', overridden: false, market };
+  const fromMarket = marketOfNumber(req);
+  if (market && fromMarket && fromMarket !== market && want) {
+    console.error('[cc-conversations-api] send from-number overridden: ' + req + ' (' + fromMarket + ') is not the thread market ' + market + ' — using ' + want);
+    return { from: want, overridden: true, market };
+  }
+  return { from: req, overridden: false, market };
+}
+
 exports.handler = async (event) => {
   try {
     if (event.httpMethod === 'OPTIONS') return json(200, {});
@@ -973,7 +1112,14 @@ exports.handler = async (event) => {
       // no per-thread load; entries written before this pass carry
       // no flag and read as not-archived.
       const includeArchived = params.includeArchived === '1' || body.includeArchived === true;
-      const idx = await loadIndex(s);
+      // Dec 2, 2026 — R3: read through the rebuild — an empty index
+      // no longer reads as an empty business when the thread records
+      // are still in the store (the Dec 2 live failure). The diag
+      // rides the response so the page can say why the list is what
+      // it is; the log line is the Netlify-logs evidence for the
+      // next live check.
+      const { index: idx, diag } = await loadIndexWithRebuild(s);
+      console.error('[cc-conversations-api] threads: indexCount=' + diag.indexCount + ' rebuilt=' + diag.rebuilt + ' rebuiltCount=' + diag.rebuiltCount + (diag.truncated ? ' truncated' : ''));
       let list = Object.entries(idx.threads).map(([key, t]) => ({ key, ...t }));
       if (market) list = list.filter((t) => (t.market || '') === market);
       if (!includeArchived) list = list.filter((t) => !t.archived);
@@ -1008,7 +1154,7 @@ exports.handler = async (event) => {
       const stars = (await starsP) || {};
       for (const t of list) t.starred = !!stars[t.key];
       const unreadTotal = list.reduce((n, t) => n + (t.unread || 0), 0);
-      return ok({ threads: list, count: list.length, unreadTotal });
+      return ok({ threads: list, count: list.length, unreadTotal, diag });
     }
 
     if (action === 'thread') {
@@ -1112,6 +1258,11 @@ exports.handler = async (event) => {
         contact.emd = enrolled.emd || '';
         contact.county = enrolled.county || '';
         contact.closingDate = enrolled.closingDate || '';
+        // Dec 2, 2026 — R3 (item 8): the contract dates ride the
+        // thread contact so the drawer date pickers have values
+        // even before any HL custom-field lookup lands.
+        contact.originalAgreementDate = enrolled.originalAgreementDate || '';
+        contact.contractDate = enrolled.contractDate || '';
         contact.pricing = enrolled.pricing || null;
       }
       if (!contact.address1) contact.address1 = extractAddressFromMessages(thread.messages);
@@ -1247,8 +1398,17 @@ exports.handler = async (event) => {
         // normalizes it to E164. When absent, behavior is unchanged
         // — the server picks the sender from the market pool.
         const sendOpts = { to: toE164, body: text, market: market || undefined };
-        const from = cleanStr(body.from, 32);
-        if (from) sendOpts.from = from;
+        // Dec 2, 2026 — R3 (item 6, Sammy): the composer used to
+        // pass body.from straight through, so a 317 number selected
+        // on a Carolina thread actually SENT from the 317 (the Dec 1
+        // screenshot). The server is the backstop: a from-number
+        // whose pool market is not the seller's market is overridden
+        // to that market's first pool number, and the override is
+        // reported back so the UI can show what actually sent.
+        const fromReq = cleanStr(body.from, 32);
+        const resolved = resolveSendFrom(fromReq, thread.market, toE164, market);
+        if (resolved.from) sendOpts.from = resolved.from;
+        if (resolved.overridden) sendOpts.fromOverridden = true;
         const sent = await smsSender()(sendOpts);
         msg.id = sent.id || msg.id;
         msg.from = sent.from;
@@ -1259,7 +1419,7 @@ exports.handler = async (event) => {
           if (pending) lib.applyReceiptStatus(msg, pending);
         } catch (e) { /* fail-soft: the reconcile sweep applies it next tick */ }
         await saveThread(s, thread);
-        return ok({ ok: true, message: msg, segments: sent.segments });
+        return ok({ ok: true, message: msg, segments: sent.segments, fromUsed: sent.from || resolved.from || null, fromOverridden: !!resolved.overridden });
       } catch (e) {
         msg.status = 'failed';
         msg.failureReason = String((e && e.message) || e);
@@ -1326,7 +1486,9 @@ exports.handler = async (event) => {
       // then thread-record scan until 20 matches or 150 loads.
       const rawQ = cleanStr(params.q || body.q, 200).toLowerCase();
       if (!rawQ || rawQ.length < 3) return ok({ threads: [], count: 0 });
-      const idx = await loadIndex(s);
+      // Dec 2, 2026 — R3: search reads through the rebuild too — a
+      // dead index must not make a known seller unfindable.
+      const { index: idx } = await loadIndexWithRebuild(s);
       const entries = Object.entries(idx.threads).map(([key, t]) => ({ key, ...t }));
       const hit = (t) => {
         const hay = [t.name || '', t.phone || '', t.address1 || '', t.address || '', t.preview || ''].join(' ').toLowerCase();
@@ -1830,7 +1992,10 @@ exports.handler = async (event) => {
           return ok(cached.payload);
         }
       } catch (e) { /* fall through to a live compute */ }
-      const idx = await loadIndex(s);
+      // Dec 2, 2026 — R3: read through the rebuild, same as threads
+      // — a dead index must not zero the header while the records
+      // are still there. The diag rides the payload.
+      const { index: idx, diag } = await loadIndexWithRebuild(s);
       const perMarket = {};
       const totals = { sent: 0, queued: 0, failed: 0, replies: 0, attempts: 0 };
       const bump = (market, field) => {
@@ -1867,8 +2032,12 @@ exports.handler = async (event) => {
         const loaded = await pmap(keys, 50, (key) => loadThread(s, key));
         for (const thread of loaded) {
           if (!thread || !Array.isArray(thread.messages)) continue;
-          for (const m of thread.messages) {
-            if (etDateString(m.at) !== today) continue;
+          // Dec 2, 2026 — R3: one corrupt thread (a message with no
+          // `at`, a non-string body) must not reject the whole scan
+          // and 503 every card — skip that thread, count the rest.
+          try {
+            for (const m of thread.messages) {
+              if (etDateString(m.at) !== today) continue;
             if (m.dir === 'in') bump(thread.market, 'replies');
             else if (m.status === 'delivered' || m.status === 'sent') {
               bump(thread.market, 'sent');
@@ -1910,6 +2079,9 @@ exports.handler = async (event) => {
                 });
               }
             }
+            }
+          } catch (e) {
+            console.error('[cc-conversations-api] stats scan skipped a corrupt thread:', String((e && e.message) || e).slice(0, 120));
           }
         }
       })();
@@ -1992,7 +2164,7 @@ exports.handler = async (event) => {
       }
       const failedThreads = Object.values(failedByPhone).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
       totals.failedThreads = failedThreads.length;
-      const payload = { date: today, perMarket, totals, failures, failedThreads, awaiting, engineCounter };
+      const payload = { date: today, perMarket, totals, failures, failedThreads, awaiting, engineCounter, diag };
       try {
         await writeJson(s, cacheKey, { payload, savedAt: Date.now() });
       } catch (e) { /* fail-soft: stats still return the live payload */ }
@@ -2080,6 +2252,12 @@ exports._test = {
   enrichFailureCodes,
   pmap,
   withDeadline,
+  indexEntryFor,
+  rebuildIndexFromRecords,
+  loadIndexWithRebuild,
+  resolveSendFrom,
+  marketOfNumber,
+  marketFromArea,
   setStoreFactory(fn) {
     storeFactory = fn;
   },

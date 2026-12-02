@@ -98,6 +98,16 @@ function publicAppt(a) {
     endISO: a.endISO,
     status: a.status || '',
     source: a.source || '',
+    // Dec 2, 2026 — R3 (item 10): the address fields were dropped
+    // here, so the calendar card could never show the property even
+    // though listAppointments heals bare bookings from the
+    // enrollment at read time — Christiana Alston's Dec 2 card read
+    // a bare title while the record carried 306 Tyson St. Carry
+    // them through; the page renders the line when present.
+    address1: a.address1 || '',
+    city: a.city || '',
+    state: a.state || '',
+    postalCode: a.postalCode || a.zip || '',
     // HL sync state (Nov 27, P0-4): the page renders a badge from
     // these — a Blobs-only booking must be visibly different from a
     // synced one. hlSync: 'ok' | 'failed' | 'skipped-no-config' |
