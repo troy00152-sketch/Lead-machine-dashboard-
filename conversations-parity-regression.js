@@ -140,7 +140,8 @@ function makeSandbox(stateOverrides) {
   const fns = ['esc', 'fmtPhone', 'fmtTime', 'fmtListTime', 'fmtDay', 'fmtClock', 'fmtCount',
     'failureCodeFromReason', 'statusTick', 'notifDir', 'notifDirLabel', 'notifWhen',
     'avatarInitials', 'avatarHue', 'avatarHtml', 'newDividerIndex',
-    'threadSearchHay', 'visibleThreads', 'renderThreads', 'unreadCount',
+    'threadSearchHay', 'threadMatchesQuery', 'clientSearchMatches', 'mergeSearchResults',
+    'visibleThreads', 'renderThreads', 'unreadCount',
     'renderListTabs', 'LIST_TABS', 'sortLabel', 'renderSelectAllRow',
     'slaEnabled', 'slaFirstMin', 'slaDueAt',
     'renderComposerFrom', 'applyComposerFromDefault', 'renderDialFrom', 'applyDialFromDefault',
@@ -343,18 +344,29 @@ const LONG = 'Hi ROBERT, Jordan with Direct Property Buyers. I came across 636 Y
     assert.ok(html.includes('data-star-key'), 'rows carry a star button');
   });
 
-  await check('P16 no initials avatar anywhere (R4: Troy — "that\'s not supposed to be there")', async () => {
+  await check('P16 initials avatar renders the contact’s real initials (R5: HL-style circles)', async () => {
     const sb = makeSandbox();
     assert.strictEqual(runIn(sb, "avatarInitials('Robert Dancy', '+13175551234')"), 'RD');
     assert.strictEqual(runIn(sb, "avatarInitials('', '+13175551234')"), '34', 'a nameless thread falls back to the last two digits');
     assert.strictEqual(runIn(sb, "avatarInitials('Madonna', '+13175551234')"), 'MA');
     assert.ok(Number.isFinite(runIn(sb, "avatarHue('+13175551234')")), 'hue is deterministic');
-    // Dec 2, 2026 — R4: avatarHtml renders NOTHING — the initials
-    // circle is gone from the list row, the thread header and the
-    // contact panel, not just from bubbles. The helpers above stay
-    // as pure functions (tested) but nothing renders them.
-    assert.strictEqual(runIn(sb, "avatarHtml('Robert Dancy', '+13175551234', 'row')"), '', 'list-row avatar must be empty');
-    assert.strictEqual(runIn(sb, "avatarHtml('Robert Dancy', '+13175551234', 'head')"), '', 'header avatar must be empty');
+    // Dec 2, 2026 — R5 (Troy, after seeing the HL inbox: "Do we
+    // have that?"): the initials circle is BACK — list row, thread
+    // header, contact panel — built from the contact's real
+    // name/phone. R4 removed it because the pill read SF on every
+    // row; the fix is per-name initials, not no initials. The
+    // regression check is name-relative: a non-SF name must render
+    // its own initials and never SF.
+    const rd = runIn(sb, "avatarHtml('Robert Dancy', '+13175551234', 'row')");
+    assert.ok(rd.includes('>RD<'), 'list-row avatar must render RD: ' + rd);
+    assert.ok(!rd.includes('>SF<'), 'Robert Dancy must never render SF: ' + rd);
+    assert.ok(rd.includes('avatar row') && rd.includes('hsl('), 'row avatar must be a hue-colored circle: ' + rd);
+    const rr = runIn(sb, "avatarHtml('Richard Rankin', '+12524550683', 'head')");
+    assert.ok(rr.includes('>RR<'), 'header avatar must render RR: ' + rr);
+    assert.ok(!rr.includes('>SF<'), 'Richard Rankin must never render SF: ' + rr);
+    const ll = runIn(sb, "avatarHtml('Linda Leavy', '+12523418472', 'row')");
+    assert.ok(ll.includes('>LL<'), 'Linda Leavy must render LL: ' + ll);
+    assert.ok(!ll.includes('>SF<'), 'Linda Leavy must never render SF: ' + ll);
   });
 
   await check('P17 list dates read like HL (time today, "Nov 30" otherwise)', async () => {
@@ -683,14 +695,17 @@ const LONG = 'Hi ROBERT, Jordan with Direct Property Buyers. I came across 636 Y
     assert.ok(!fn.includes('msg-av'), 'no avatar span rides a bubble');
     assert.ok(!fn.includes('avatarHtml('), 'no initials avatar is rendered per message');
     assert.ok(!fn.includes('>US<'), 'no hardcoded US mark rides an outbound bubble');
-    // Dec 2, 2026 — R4: Troy's verdict extends past bubbles — the
-    // avatar is gone from the list row, the thread header and the
-    // contact panel too. The call sites remain (avatarHtml returns
-    // ''), so no layout code changes; the render itself is empty.
-    assert.strictEqual(runIn(makeSandbox(), "avatarHtml('Sammy Fly', '+12527677707', 'row')"), '', 'list-row avatar must render nothing');
-    assert.strictEqual(runIn(makeSandbox(), "avatarHtml('Sammy Fly', '+12527677707', 'head')"), '', 'header avatar must render nothing');
-    // "SF" itself is proven, not guessed: Sammy Felts, 1967 Wexford
-    // Ln — carolina.csv line 7367 — first + last initial.
+    // Dec 2, 2026 — R5: the row/header/panel circles are BACK with
+    // the contact's REAL initials (Troy: "Do we have that?" after
+    // seeing the HL inbox) — only the per-bubble pill stays gone.
+    // The anti-hardcode proof is the PAIR: Sammy Felts genuinely
+    // renders SF (her name IS Sammy Felts — carolina.csv line 7367,
+    // 1967 Wexford Ln, first + last initial) while Robert Dancy
+    // renders RD. The same function returning different initials
+    // per name is what proves nothing is hardcoded.
+    assert.ok(runIn(makeSandbox(), "avatarHtml('Sammy Felts', '+12527677707', 'row')").includes('>SF<'), 'Sammy Felts genuinely is SF');
+    const rd = runIn(makeSandbox(), "avatarHtml('Robert Dancy', '+13175551234', 'row')");
+    assert.ok(rd.includes('>RD<') && !rd.includes('>SF<'), 'Robert Dancy must render RD, never SF: ' + rd);
     assert.ok(script.includes('function avatarInitials'), 'the initials helper still exists as a pure function');
   });
 

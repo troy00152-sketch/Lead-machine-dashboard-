@@ -51,10 +51,11 @@
   .dnd-banner{display:flex;gap:10px;align-items:center;margin-top:10px;padding:10px 12px;border:1px solid var(--red);border-radius:10px;background:rgba(231,76,60,.12);font-size:13px}
   .dnd-banner .db-main{flex:1;min-width:0}
   .dnd-banner .db-x{background:none;border:0;color:var(--muted);cursor:pointer;font-size:16px;line-height:1}
-  /* Dec 1, 2026 — Conversations parity (HL initials avatars) —
-     REMOVED Dec 2, 2026 (R4, Troy: 'that's not supposed to be
-     there'). avatarHtml returns '' so no initials circle renders
-     anywhere; the .avatar rules below are now unused. */
+  /* Dec 1, 2026 — Conversations parity (HL initials avatars).
+     Removed Dec 2, 2026 (R4, Troy: 'that's not supposed to be
+     there') — the pill read SF on every row. RESTORED Dec 2, 2026
+     (R5, Troy: "Do we have that?") — avatarHtml renders the
+     contact's real initials in a hue-colored circle, like HL. */
   .avatar{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;color:#fff;font-weight:700;flex:none}
   .avatar.row{width:34px;height:34px;font-size:13px;margin-right:10px}
   .avatar.head{width:38px;height:38px;font-size:15px;margin-right:10px}
@@ -67,10 +68,11 @@
   .dnd-banner{display:flex;gap:10px;align-items:center;margin-top:10px;padding:10px 12px;border:1px solid var(--red);border-radius:10px;background:rgba(231,76,60,.12);font-size:13px}
   .dnd-banner .db-main{flex:1;min-width:0}
   .dnd-banner .db-x{background:none;border:0;color:var(--muted);cursor:pointer;font-size:16px;line-height:1}
-  /* Dec 1, 2026 — Conversations parity (HL initials avatars) —
-     REMOVED Dec 2, 2026 (R4, Troy: 'that's not supposed to be
-     there'). avatarHtml returns '' so no initials circle renders
-     anywhere; the .avatar rules below are now unused. */
+  /* Dec 1, 2026 — Conversations parity (HL initials avatars).
+     Removed Dec 2, 2026 (R4, Troy: 'that's not supposed to be
+     there') — the pill read SF on every row. RESTORED Dec 2, 2026
+     (R5, Troy: "Do we have that?") — avatarHtml renders the
+     contact's real initials in a hue-colored circle, like HL. */
   .avatar{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;color:#fff;font-weight:700;flex:none}
   .avatar.row{width:34px;height:34px;font-size:13px;margin-right:10px}
   .avatar.head{width:38px;height:38px;font-size:15px;margin-right:10px}
@@ -917,12 +919,18 @@ function avatarHue(phone) {
   return h;
 }
 function avatarHtml(name, phone, cls) {
-  // Dec 2, 2026 — R4 (Troy: "that's not supposed to be there"): the
-  // initials circle is removed EVERYWHERE — list row, thread header,
-  // contact panel — not just inside bubbles (R3 only removed the
-  // per-bubble pill). avatarInitials/avatarHue stay as pure helpers
-  // (the test suite runs them) but nothing renders them anymore.
-  return '';
+  // Dec 2, 2026 — R5 (Troy, after seeing the HL inbox: "Do we have
+  // that?"): the initials circle is BACK — list row, thread header,
+  // contact panel — built from the contact's REAL name/phone via
+  // avatarInitials/avatarHue (Richard Rankin -> RR, Robert Dancy ->
+  // RD), exactly like HighLevel's MY / EO / SW / PC. NEVER a
+  // hardcoded "SF": the R4 removal killed a pill that read SF on
+  // every row regardless of name. Sammy Felts renders SF because her
+  // name IS Sammy Felts — derivation, not a default. The per-bubble
+  // pill stays removed: renderMessages never calls this (D14).
+  var initials = avatarInitials(name, phone);
+  var hue = avatarHue(phone);
+  return '<span class="avatar ' + esc(cls || 'row') + '" style="background:hsl(' + hue + ',60%,45%)">' + esc(initials) + '</span>';
 }
 /* Initials avatar (Dec 1, 2026 — Conversations parity, HL): "Robert
    Dancy" -> "RD"; a bare number falls back to the last two digits.
@@ -1308,15 +1316,58 @@ function threadSearchHay(t) {
   }
   return parts.join(' ').toLowerCase();
 }
+/* Per-thread client match for the search box (Dec 2, 2026 — R5):
+   extracted from visibleThreads so the server-search merge can reuse
+   the exact same predicate. rawQ defaults to the live box value.
+   Text query with punctuation stripped ("Sylvia", "oak street");
+   digit query kept separate, because a phone fragment is typed WITH
+   its punctuation ("341-1375", "(252) 341-1375") while the stored
+   phone has none ("+12523411375") — the old code compared the raw
+   strings, so every hyphenated phone search missed. Empty/short
+   queries match everything. */
+function threadMatchesQuery(t, rawQ) {
+  var raw = (rawQ == null ? (document.getElementById('searchBox').value || '') : rawQ).trim().toLowerCase();
+  var q = raw.replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+  var qDigits = raw.replace(/\D/g, '');
+  if (!q && qDigits.length < 3) return true;
+  var hayNorm = threadSearchHay(t).replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (q && hayNorm.indexOf(q) !== -1) return true;
+  if (qDigits.length >= 3) {
+    var phoneDigits = String(t.phone || '').replace(/\D/g, '');
+    if (phoneDigits.indexOf(qDigits) !== -1) return true;
+    if (state.selectedThread && state.selectedThread.key === t.key) {
+      var openDigits = String(state.selectedThread.phone || '').replace(/\D/g, '');
+      if (openDigits.indexOf(qDigits) !== -1) return true;
+    }
+  }
+  return false;
+}
+/* Client matches over the already-loaded enriched list, for the
+   server-search merge below. */
+function clientSearchMatches(rawQ) {
+  var base = state.allThreads || [];
+  return base.filter(function (t) { return threadMatchesQuery(t, rawQ); });
+}
+/* Dec 2, 2026 — R5: merge server results with the client filter over
+   the loaded list (union by key, newest first). The server search
+   finds body-only matches the client never loaded; the client filter
+   finds name/phone/address matches the server index holds as '' —
+   neither side alone sees everything. A server 0 must never wipe a
+   match the page already holds. */
+function mergeSearchResults(serverThreads, boxQ) {
+  var byKey = {};
+  var merged = [];
+  function add(t) {
+    if (!t || !t.key || byKey[t.key]) return;
+    byKey[t.key] = true;
+    merged.push(t);
+  }
+  (serverThreads || []).forEach(add);
+  clientSearchMatches(boxQ).forEach(add);
+  merged.sort(function (a, b) { return (b.lastAt || 0) - (a.lastAt || 0); });
+  return merged;
+}
 function visibleThreads() {
-  var rawQ = document.getElementById('searchBox').value.trim().toLowerCase();
-  // Text query with punctuation stripped ("Sylvia", "oak street");
-  // digit query kept separate, because a phone fragment is typed
-  // WITH its punctuation ("341-1375", "(252) 341-1375") while the
-  // stored phone has none ("+12523411375") — the old code compared
-  // the raw strings, so every hyphenated phone search missed.
-  var q = rawQ.replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
-  var qDigits = rawQ.replace(/\D/g, '');
   var unreadOnly = document.getElementById('unreadOnly').checked;
   // Dec 1, 2026 — Conversations parity: the list tab filters before
   // the search box does. Unread = unread only; Starred = starred only
@@ -1370,18 +1421,7 @@ function visibleThreads() {
   }
   return tabbed.filter(function (t) {
     if (unreadOnly && !(t.unread > 0)) return false;
-    if (!q && qDigits.length < 3) return true;
-    var hayNorm = threadSearchHay(t).replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (q && hayNorm.indexOf(q) !== -1) return true;
-    if (qDigits.length >= 3) {
-      var phoneDigits = String(t.phone || '').replace(/\D/g, '');
-      if (phoneDigits.indexOf(qDigits) !== -1) return true;
-      if (state.selectedThread && state.selectedThread.key === t.key) {
-        var openDigits = String(state.selectedThread.phone || '').replace(/\D/g, '');
-        if (openDigits.indexOf(qDigits) !== -1) return true;
-      }
-    }
-    return false;
+    return threadMatchesQuery(t);
   });
 }
 function renderThreads() {
@@ -1518,7 +1558,12 @@ async function loadThreadsInner() {
     if (!state.allThreads) state.allThreads = state.threads;
     state.searchActive = true;
     state.searchQuery = boxQ;
-    state.threads = Array.isArray(sdata.threads) ? sdata.threads : [];
+    // Dec 2, 2026 — R5: MERGE, never replace — the server search
+    // alone cannot see names the index holds as '' (its index-hit
+    // phase) or threads past its 150-thread body scan; the client
+    // filter over the loaded enriched list can. A server 0 used to
+    // wipe the list, and the 30 s tick re-wiped it every 30 s.
+    state.threads = mergeSearchResults(Array.isArray(sdata.threads) ? sdata.threads : [], boxQ);
     renderThreads();
     return;
   }
@@ -1675,10 +1720,13 @@ function renderMessages(opts) {
     // supposed to be there ("Who write that SF? That's not the
     // seller."). It was the initials-avatar helper on inbound
     // (Sammy Felts -> "SF") and a hardcoded teal "US" on
-    // outbound. Nobody typed either one; both are removed. Dec 2,
-    // 2026 — R4: Troy's verdict extends to the list row, the thread
-    // header and the contact panel too — avatarHtml now returns ''
-    // everywhere, so no initials circle renders anywhere on the page.
+    // outbound. Nobody typed either one; both are removed — and
+    // they stay removed: renderMessages never calls avatarHtml.
+    // Dec 2, 2026 — R4: Troy's verdict briefly extended to the
+    // list row, the thread header and the contact panel too
+    // (avatarHtml returned ''). Dec 2, 2026 — R5: the row/header/
+    // panel circles are BACK with the contact's real initials —
+    // only the per-bubble pill stays gone.
     // Delivery status still reads BEFORE the time ("Delivered
     // 10:00 AM"). A message with no delivery info at all (no status
     // AND no Telnyx id — an HL-sent message, e.g. Stanley's
@@ -2535,8 +2583,9 @@ function renderThreadHead() {
   // property address rides in the subtitle when one is known.
   var rc = resolvedThreadContact();
   // Dec 1, 2026 — Conversations parity (HL): the thread header carries
-  // the contact name. Dec 2, 2026 — R4: no initials avatar — Troy's
-  // verdict removes it everywhere (avatarHtml returns '').
+  // the contact name. Dec 2, 2026 — R5: the initials circle is back
+  // (avatarHtml renders the contact's real initials) — R4's removal
+  // was about the SF-on-every-row pill, not initials in principle.
   title.innerHTML = avatarHtml(rc.name, t.phone, 'head') + esc(rc.name || fmtPhone(t.phone) || t.phone);
   sub.textContent = fmtPhone(t.phone) + (t.market ? ' · ' + (MARKET_LABELS[t.market] || t.market) : '') +
     (t.ourNumber ? ' · Texting from: ' + fmtPhone(t.ourNumber) : '') +
@@ -5244,9 +5293,19 @@ function init() {
         if (document.getElementById('searchBox').value.trim() !== q) return; // a newer query owns the box
         if (!state.allThreads) state.allThreads = state.threads;
         state.searchActive = true;
-        state.threads = Array.isArray(data.threads) ? data.threads : [];
+        // Dec 2, 2026 — R5: merge, never replace (see loadThreadsInner).
+        state.threads = mergeSearchResults(Array.isArray(data.threads) ? data.threads : [], q);
         renderThreads();
-      }).catch(function () { renderThreads(); });
+      }).catch(function () {
+        // Dec 2, 2026 — R5: a failed server search falls back to the
+        // client filter over the loaded list — never leave a stale
+        // (possibly empty) result on screen.
+        if (document.getElementById('searchBox').value.trim() !== q) return;
+        if (!state.allThreads) state.allThreads = state.threads;
+        state.searchActive = true;
+        state.threads = clientSearchMatches(q);
+        renderThreads();
+      });
     }, 300);
   });
   document.getElementById('unreadOnly').addEventListener('change', renderThreads);
