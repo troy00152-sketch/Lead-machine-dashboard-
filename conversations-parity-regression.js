@@ -343,14 +343,18 @@ const LONG = 'Hi ROBERT, Jordan with Direct Property Buyers. I came across 636 Y
     assert.ok(html.includes('data-star-key'), 'rows carry a star button');
   });
 
-  await check('P16 initials avatars on rows + header', async () => {
+  await check('P16 no initials avatar anywhere (R4: Troy — "that\'s not supposed to be there")', async () => {
     const sb = makeSandbox();
     assert.strictEqual(runIn(sb, "avatarInitials('Robert Dancy', '+13175551234')"), 'RD');
     assert.strictEqual(runIn(sb, "avatarInitials('', '+13175551234')"), '34', 'a nameless thread falls back to the last two digits');
     assert.strictEqual(runIn(sb, "avatarInitials('Madonna', '+13175551234')"), 'MA');
     assert.ok(Number.isFinite(runIn(sb, "avatarHue('+13175551234')")), 'hue is deterministic');
-    assert.ok(runIn(sb, "avatarHtml('Robert Dancy', '+13175551234', 'row')").includes('RD'), 'avatar markup carries the initials');
-    assert.ok(html.includes('class="avatar'), 'avatar CSS exists');
+    // Dec 2, 2026 — R4: avatarHtml renders NOTHING — the initials
+    // circle is gone from the list row, the thread header and the
+    // contact panel, not just from bubbles. The helpers above stay
+    // as pure functions (tested) but nothing renders them.
+    assert.strictEqual(runIn(sb, "avatarHtml('Robert Dancy', '+13175551234', 'row')"), '', 'list-row avatar must be empty');
+    assert.strictEqual(runIn(sb, "avatarHtml('Robert Dancy', '+13175551234', 'head')"), '', 'header avatar must be empty');
   });
 
   await check('P17 list dates read like HL (time today, "Nov 30" otherwise)', async () => {
@@ -679,12 +683,15 @@ const LONG = 'Hi ROBERT, Jordan with Direct Property Buyers. I came across 636 Y
     assert.ok(!fn.includes('msg-av'), 'no avatar span rides a bubble');
     assert.ok(!fn.includes('avatarHtml('), 'no initials avatar is rendered per message');
     assert.ok(!fn.includes('>US<'), 'no hardcoded US mark rides an outbound bubble');
-    // The avatar stays where HL puts it: list row, thread header, panel.
-    assert.ok(script.includes("avatarHtml(t.name, t.phone, 'row')"), 'list rows keep their avatar');
-    assert.ok(script.includes("avatarHtml(rc.name, t.phone, 'head')"), 'thread header keeps its avatar');
+    // Dec 2, 2026 — R4: Troy's verdict extends past bubbles — the
+    // avatar is gone from the list row, the thread header and the
+    // contact panel too. The call sites remain (avatarHtml returns
+    // ''), so no layout code changes; the render itself is empty.
+    assert.strictEqual(runIn(makeSandbox(), "avatarHtml('Sammy Fly', '+12527677707', 'row')"), '', 'list-row avatar must render nothing');
+    assert.strictEqual(runIn(makeSandbox(), "avatarHtml('Sammy Fly', '+12527677707', 'head')"), '', 'header avatar must render nothing');
     // "SF" itself is proven, not guessed: Sammy Felts, 1967 Wexford
     // Ln — carolina.csv line 7367 — first + last initial.
-    assert.ok(script.includes('function avatarInitials'), 'the initials helper still exists for rows/header/panel');
+    assert.ok(script.includes('function avatarInitials'), 'the initials helper still exists as a pure function');
   });
 
   const NUMBERS = {

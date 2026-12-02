@@ -154,6 +154,11 @@ var API = '/.netlify/functions/cc-calendar-api';
 var state = {
   weekOffset: 0,
   appointments: [],
+  // Dec 2, 2026 — R4: cancelled rows are hidden by default (clutter),
+  // but hidden must not mean unreachable — a cancelled twin could not
+  // be found or deleted at all. The "cancelled — hidden" note toggles
+  // them visible, greyed, with Delete available.
+  showCancelled: false,
 };
 // Dec 2, 2026 — R3 (item 3): in-page delete confirm state. The old
 // native confirm dialog never fires in headless/automated browsers
@@ -274,19 +279,22 @@ function renderWeek() {
   var all = state.appointments.slice().sort(function (a, b) {
     return (Date.parse(a.startISO) || 0) - (Date.parse(b.startISO) || 0);
   });
-  // Cancelled rows are clutter, not content: the cancel path already
-  // cancels all twin rows idempotently, so hide them here and say how
-  // many were hidden — never silently drop rows.
-  var cancelledCount = 0;
-  var list = all.filter(function (a) {
-    if (a.status === 'cancelled') { cancelledCount += 1; return false; }
-    return true;
-  });
-  var hiddenNote = cancelledCount
-    ? '<div class="note" style="margin-bottom:8px">' + cancelledCount + ' cancelled this week — hidden</div>'
+  // Cancelled rows are clutter, not content — hidden by default — but
+  // hidden must not mean unreachable. Dec 2, 2026 — R4: the TEST
+  // appointment's CC twin could not be found in the week view at all
+  // after its HighLevel half was cancelled, so the two-tap Delete
+  // could never reach it. The note below toggles the cancelled rows
+  // visible (greyed, Delete available, no Cancel) instead of dropping
+  // them outright. Never silently drop rows.
+  var cancelled = all.filter(function (a) { return a.status === 'cancelled'; });
+  var list = all.filter(function (a) { return a.status !== 'cancelled'; });
+  var hiddenNote = cancelled.length
+    ? '<div class="note" style="margin-bottom:8px"><button type="button" class="btn small" id="showCancelledBtn">' +
+      (state.showCancelled ? 'Hide ' : 'Show ') + cancelled.length + ' cancelled this week</button></div>'
     : '';
-  if (!list.length) {
+  if (!list.length && !(state.showCancelled && cancelled.length)) {
     el.innerHTML = hiddenNote + '<div class="empty"><div class="big">📅</div><div>No appointments this week.</div></div>';
+    wireCancelledToggle();
     return;
   }
   var html = hiddenNote;
@@ -324,7 +332,36 @@ function renderWeek() {
         : '') +
       '</div>';
   });
+  // Dec 2, 2026 — R4: cancelled rows, revealed by the toggle above.
+  // Greyed, Delete only (no Cancel — already cancelled). The Delete
+  // runs the same two-step in-page confirm via the #apptList
+  // delegated handler, so the 404-tolerant HL-cancel path applies.
+  if (state.showCancelled && cancelled.length) {
+    html += '<div class="day-head">Cancelled</div>';
+    cancelled.forEach(function (a) {
+      var startMs = Date.parse(a.startISO) || 0;
+      var time = fmtClock(startMs) + (a.endISO ? ' – ' + fmtClock(Date.parse(a.endISO)) : '');
+      var addr = [a.address1 || '', a.city || '', a.state || '', a.postalCode || a.zip || '']
+        .filter(function (p) { return String(p || '').trim(); }).join(', ');
+      var addrHtml = addr ? '<span class="a-addr">' + esc(addr) + '</span>' : '';
+      html += '<div class="appt" style="opacity:.55"' + (a.phone ? ' data-thread="' + esc(a.phone) + '" title="Open conversation"' : '') + '><span class="a-time">' + esc(time) + '</span>' +
+        '<span class="a-name">' + esc(a.name || '') + '</span>' +
+        '<span class="a-phone">' + esc(fmtPhone(a.phone)) + '</span>' +
+        '<span class="a-title">' + esc(a.title || '') + '</span>' +
+        addrHtml +
+        '<span class="spacer"></span>' +
+        '<span class="pill cancelled">' + esc(a.status || '') + '</span>' +
+        '<button class="btn small" type="button" data-delete="' + esc(a.id) + '">Delete</button>' +
+        '</div>';
+    });
+  }
   el.innerHTML = html;
+  wireCancelledToggle();
+}
+
+function wireCancelledToggle() {
+  var b = document.getElementById('showCancelledBtn');
+  if (b) b.addEventListener('click', function () { state.showCancelled = !state.showCancelled; renderWeek(); });
 }
 
 async function loadWeek() {

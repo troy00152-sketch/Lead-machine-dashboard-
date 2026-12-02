@@ -51,10 +51,10 @@
   .dnd-banner{display:flex;gap:10px;align-items:center;margin-top:10px;padding:10px 12px;border:1px solid var(--red);border-radius:10px;background:rgba(231,76,60,.12);font-size:13px}
   .dnd-banner .db-main{flex:1;min-width:0}
   .dnd-banner .db-x{background:none;border:0;color:var(--muted);cursor:pointer;font-size:16px;line-height:1}
-  /* Dec 1, 2026 — Conversations parity (HL initials avatars): a
-     colored initials circle on every row + the thread header + the
-     contact panel. Hue is deterministic from the phone digits, so the
-     same seller keeps the same color everywhere. */
+  /* Dec 1, 2026 — Conversations parity (HL initials avatars) —
+     REMOVED Dec 2, 2026 (R4, Troy: 'that's not supposed to be
+     there'). avatarHtml returns '' so no initials circle renders
+     anywhere; the .avatar rules below are now unused. */
   .avatar{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;color:#fff;font-weight:700;flex:none}
   .avatar.row{width:34px;height:34px;font-size:13px;margin-right:10px}
   .avatar.head{width:38px;height:38px;font-size:15px;margin-right:10px}
@@ -67,10 +67,10 @@
   .dnd-banner{display:flex;gap:10px;align-items:center;margin-top:10px;padding:10px 12px;border:1px solid var(--red);border-radius:10px;background:rgba(231,76,60,.12);font-size:13px}
   .dnd-banner .db-main{flex:1;min-width:0}
   .dnd-banner .db-x{background:none;border:0;color:var(--muted);cursor:pointer;font-size:16px;line-height:1}
-  /* Dec 1, 2026 — Conversations parity (HL initials avatars): a
-     colored initials circle on every row + the thread header + the
-     contact panel. Hue is deterministic from the phone digits, so the
-     same seller keeps the same color everywhere. */
+  /* Dec 1, 2026 — Conversations parity (HL initials avatars) —
+     REMOVED Dec 2, 2026 (R4, Troy: 'that's not supposed to be
+     there'). avatarHtml returns '' so no initials circle renders
+     anywhere; the .avatar rules below are now unused. */
   .avatar{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;color:#fff;font-weight:700;flex:none}
   .avatar.row{width:34px;height:34px;font-size:13px;margin-right:10px}
   .avatar.head{width:38px;height:38px;font-size:15px;margin-right:10px}
@@ -917,7 +917,12 @@ function avatarHue(phone) {
   return h;
 }
 function avatarHtml(name, phone, cls) {
-  return '<span class="avatar ' + cls + '" style="background:hsl(' + avatarHue(phone) + ',55%,45%)">' + esc(avatarInitials(name, phone)) + '</span>';
+  // Dec 2, 2026 — R4 (Troy: "that's not supposed to be there"): the
+  // initials circle is removed EVERYWHERE — list row, thread header,
+  // contact panel — not just inside bubbles (R3 only removed the
+  // per-bubble pill). avatarInitials/avatarHue stay as pure helpers
+  // (the test suite runs them) but nothing renders them anymore.
+  return '';
 }
 /* Initials avatar (Dec 1, 2026 — Conversations parity, HL): "Robert
    Dancy" -> "RD"; a bare number falls back to the last two digits.
@@ -1670,9 +1675,10 @@ function renderMessages(opts) {
     // supposed to be there ("Who write that SF? That's not the
     // seller."). It was the initials-avatar helper on inbound
     // (Sammy Felts -> "SF") and a hardcoded teal "US" on
-    // outbound. Nobody typed either one; both are removed. The
-    // initials avatar stays where HL puts it — the thread list row,
-    // the thread header, the contact panel — never inside a bubble.
+    // outbound. Nobody typed either one; both are removed. Dec 2,
+    // 2026 — R4: Troy's verdict extends to the list row, the thread
+    // header and the contact panel too — avatarHtml now returns ''
+    // everywhere, so no initials circle renders anywhere on the page.
     // Delivery status still reads BEFORE the time ("Delivered
     // 10:00 AM"). A message with no delivery info at all (no status
     // AND no Telnyx id — an HL-sent message, e.g. Stanley's
@@ -2529,7 +2535,8 @@ function renderThreadHead() {
   // property address rides in the subtitle when one is known.
   var rc = resolvedThreadContact();
   // Dec 1, 2026 — Conversations parity (HL): the thread header carries
-  // the initials avatar, like the list row.
+  // the contact name. Dec 2, 2026 — R4: no initials avatar — Troy's
+  // verdict removes it everywhere (avatarHtml returns '').
   title.innerHTML = avatarHtml(rc.name, t.phone, 'head') + esc(rc.name || fmtPhone(t.phone) || t.phone);
   sub.textContent = fmtPhone(t.phone) + (t.market ? ' · ' + (MARKET_LABELS[t.market] || t.market) : '') +
     (t.ourNumber ? ' · Texting from: ' + fmtPhone(t.ourNumber) : '') +
@@ -5648,7 +5655,15 @@ function init() {
     api('', { action: 'trigger-link-delete', id: editingTlId }).then(function () { closeTlModal(); return loadTriggerLinks(); }).catch(function (e) { toast('Could not delete: ' + (e && e.message ? e.message : e)); });
   });
   document.getElementById('tlModal').addEventListener('click', function (ev) { if (ev.target === document.getElementById('tlModal')) closeTlModal(); });
-  document.getElementById('slaSetBtn').addEventListener('click', function () { toast("SLA isn't configured in the Command Center yet."); });
+  // Dec 2, 2026 — R4 ROOT CAUSE: this wiring threw on EVERY page load
+  // since the Dec 1 deploy — no element with id slaSetBtn exists
+  // anywhere on the page (the SLA panel saves via slaSaveBtn, wired
+  // in renderSettingsPanel). The unguarded addEventListener on null
+  // killed init() before refreshAll, the bell, Refresh and the
+  // intervals, so the feed never made a single API call while three
+  // rounds of server-side fixes changed nothing live. Guard it.
+  var slaBtn = document.getElementById('slaSetBtn');
+  if (slaBtn) slaBtn.addEventListener('click', function () { toast("SLA isn't configured in the Command Center yet."); });
   // Opportunity modal (Dec 1, 2026 — fresh parity, HL).
   document.getElementById('oppModalClose').addEventListener('click', closeOppModal);
   document.getElementById('oppModalCancel').addEventListener('click', closeOppModal);
