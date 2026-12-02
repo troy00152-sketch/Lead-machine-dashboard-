@@ -932,6 +932,207 @@ const KEY_B = '12525559876'; // +1 252-555-9876
     } finally { resetApi(); }
   });
 
+  console.log('— I. R2 feed fix (Dec 2, 2026) —');
+  // The Dec 2 8:02 AM live failure: the Conversations list was empty
+  // and the header cards stuck at "…" while Contacts and Calendar
+  // loaded. Root cause: the threads enrichment (batches of 10
+  // enrollment reads), the stats full scan (batches of 10 thread
+  // loads) and the search body scan (SEQUENTIAL, up to 150 loads)
+  // all ran serially enough that at production Blobs latency
+  // (~200 ms/round-trip) a 519-thread store took 11–30 s and
+  // Netlify killed the function at the 10 s synchronous limit.
+  // The fix: parallel batches of 50 + deadlines + degraded answers
+  // (unenriched list, stale stats cache). These checks run the real
+  // handler against a latency-injected in-memory store and assert
+  // wall-clock time, not just shape.
+  function delayed(store, ms) {
+    return {
+      async get(key, opts) {
+        await new Promise((r) => setTimeout(r, ms));
+        return store.get(key, opts);
+      },
+      async set(key, value) { return store.set(key, value); },
+      async delete(key) { return store.delete(key); },
+      _data: store._data,
+    };
+  }
+  async function seedBigStore(nThreads, msgsPerThread, blankShare) {
+    // 519 threads, ~70% with a blank name/address in the index (the
+    // production shape: enrichment must fill them from enrollments).
+    const now = Date.now();
+    for (let i = 0; i < nThreads; i++) {
+      const key = '1252000' + String(1000 + i);
+      const blank = i < Math.floor(nThreads * blankShare);
+      const messages = [];
+      for (let m = 0; m < msgsPerThread; m++) {
+        messages.push({ id: 'm' + m, dir: m % 2 ? 'in' : 'out', body: 'Message ' + m + ' for thread ' + i, at: now - m * 60000, status: m % 3 === 0 ? 'failed' : 'delivered' });
+      }
+      const thread = { key, phone: '+1' + key, name: blank ? '' : 'Seller ' + i, market: 'carolina', unread: i % 5 === 0 ? 1 : 0, updatedAt: now, messages };
+      await conv.set(key, JSON.stringify(thread));
+      const idx = (await conv.get('index', { type: 'json' })) || { updatedAt: 0, threads: {} };
+      idx.threads[key] = { phone: thread.phone, name: thread.name, market: 'carolina', preview: '', lastAt: now, lastDir: 'in', lastStatus: '', unread: thread.unread };
+      idx.updatedAt = now;
+      await conv.set('index', JSON.stringify(idx));
+      await enroll.set(key, JSON.stringify({ phone: '+1' + key, name: 'Seller ' + i, address1: i + ' Main St', city: 'Greenville', state: 'NC', postalCode: '27834', market: 'carolina', tags: ['carolina sms'] }));
+    }
+  }
+
+  await check('R2 threads: 519 threads at 200ms/get answers in under 10s, enriched', async () => {
+    freshStores();
+    try {
+      await seedBigStore(519, 2, 0.7);
+      const slowEnroll = delayed(enroll, 200);
+      api._test.setEnrollStoreFactory(() => slowEnroll);
+      const t0 = Date.now();
+      const res = await callApi({ action: 'threads' });
+      const ms = Date.now() - t0;
+      assert.strictEqual(res.status, 200, 'status ' + res.status + ': ' + JSON.stringify(res.body).slice(0, 200));
+      assert.strictEqual(res.body.count, 519, 'count ' + res.body.count);
+      assert.ok(res.body.threads.length === 519, 'threads length');
+      const enriched = res.body.threads.filter((t) => t.name && t.name !== '');
+      assert.ok(enriched.length >= 500, 'enriched names ' + enriched.length + ' (expected ~519)');
+      assert.ok(ms < 9000, 'threads took ' + ms + 'ms — must answer inside the 10s function limit (was ~11s serial)');
+    } finally { resetApi(); }
+  });
+
+  await check('R2 stats: 519 threads x 8 messages at 200ms/get answers in under 10s', async () => {
+    freshStores();
+    try {
+      await seedBigStore(519, 8, 0.7);
+      const slowConv = delayed(conv, 200);
+      api._test.setStoreFactory(() => slowConv);
+      const t0 = Date.now();
+      const res = await callApi({ action: 'stats' });
+      const ms = Date.now() - t0;
+      assert.strictEqual(res.status, 200, 'status ' + res.status + ': ' + JSON.stringify(res.body).slice(0, 200));
+      assert.ok(res.body.totals, 'totals present');
+      assert.ok(res.body.totals.sent > 0, 'sent counted: ' + JSON.stringify(res.body.totals));
+      assert.ok(res.body.totals.failed > 0, 'failed counted: ' + JSON.stringify(res.body.totals));
+      assert.ok(!res.body.stale, 'fresh scan is not stale');
+      assert.ok(ms < 9000, 'stats took ' + ms + 'ms — must answer inside the 10s function limit (was ~11.6s serial)');
+    } finally { resetApi(); }
+  });
+
+  await check('R2 stats: scan past the 7s deadline serves the stale cache, flagged stale', async () => {
+    freshStores();
+    try {
+      await seedBigStore(519, 8, 0.7);
+      // Warm the cache with a fast scan first.
+      const warm = await callApi({ action: 'stats' });
+      assert.strictEqual(warm.status, 200, 'warm scan must succeed');
+      assert.ok(warm.body.totals.sent > 0, 'warm scan counted sends');
+      // Age the cache past its 20s fresh TTL (a FRESH cache answers
+      // directly without scanning — correct behavior, not the path
+      // under test). The stale-cache fallback only runs when the
+      // cache exists but is too old to serve fresh.
+      const cacheKeys = Array.from(conv._data.keys()).filter((k) => String(k).indexOf('stats-cache-') === 0);
+      assert.strictEqual(cacheKeys.length, 1, 'one stats cache entry: ' + cacheKeys.join(','));
+      const cached = JSON.parse(conv._data.get(cacheKeys[0]));
+      cached.savedAt = Date.now() - 60000;
+      await conv.set(cacheKeys[0], JSON.stringify(cached));
+      // Now make every read take 2s — the full scan cannot finish
+      // inside the 7s deadline, so the stale cache must answer.
+      const slowConv = delayed(conv, 2000);
+      api._test.setStoreFactory(() => slowConv);
+      const t0 = Date.now();
+      const res = await callApi({ action: 'stats' });
+      const ms = Date.now() - t0;
+      assert.strictEqual(res.status, 200, 'status ' + res.status);
+      assert.strictEqual(res.body.stale, true, 'stale flag must be set');
+      assert.ok(res.body.savedAt, 'savedAt carried so the UI can show when the numbers were computed');
+      assert.strictEqual(res.body.totals.sent, warm.body.totals.sent, 'stale counts equal the warm counts');
+      assert.ok(ms < 15000, 'stale-cache answer took ' + ms + 'ms (7s deadline + slow cache read — inside the 26s function ceiling)');
+    } finally { resetApi(); }
+  });
+
+  await check('R2 stats: scan past the deadline with NO cache fails honestly (no fake zeros)', async () => {
+    freshStores();
+    try {
+      await seedBigStore(519, 8, 0.7);
+      const slowConv = delayed(conv, 2000);
+      api._test.setStoreFactory(() => slowConv);
+      const res = await callApi({ action: 'stats' });
+      assert.strictEqual(res.status, 503, 'status ' + res.status + ' (no cache to serve, so an error — the header shows "—", never 0)');
+    } finally { resetApi(); }
+  });
+
+  await check('R2 threads: enrichment past the 6s deadline still returns the list unenriched', async () => {
+    freshStores();
+    try {
+      await seedBigStore(519, 2, 0.7);
+      const slowEnroll = delayed(enroll, 2000);
+      api._test.setEnrollStoreFactory(() => slowEnroll);
+      const t0 = Date.now();
+      const res = await callApi({ action: 'threads' });
+      const ms = Date.now() - t0;
+      assert.strictEqual(res.status, 200, 'status ' + res.status);
+      assert.strictEqual(res.body.count, 519, 'the list still returns all 519 threads');
+      assert.ok(ms < 12000, 'degraded list took ' + ms + 'ms (6s enrichment deadline + slow index read — inside the 26s ceiling)');
+    } finally { resetApi(); }
+  });
+
+  await check('R2 search: body-only hit in thread #140 at 200ms/get answers in under 10s', async () => {
+    freshStores();
+    try {
+      await seedBigStore(200, 3, 0.7);
+      // A body-only hit: the needle appears in no index field, only
+      // in thread #140's message body (recency order puts it late).
+      const needleKey = '1252000' + String(1000 + 140);
+      const thread = await conv.get(needleKey, { type: 'json' });
+      thread.messages.push({ id: 'needle', dir: 'in', body: 'my roof leaks and the zebra clause applies', at: Date.now(), status: 'delivered' });
+      await conv.set(needleKey, JSON.stringify(thread));
+      const slowConv = delayed(conv, 200);
+      api._test.setStoreFactory(() => slowConv);
+      const t0 = Date.now();
+      const res = await callApi({ action: 'search', q: 'zebra clause' });
+      const ms = Date.now() - t0;
+      assert.strictEqual(res.status, 200, 'status ' + res.status);
+      assert.strictEqual(res.body.count, 1, 'one hit: ' + JSON.stringify(res.body));
+      assert.strictEqual(res.body.threads[0].key, needleKey, 'the hit is thread #140');
+      assert.ok(ms < 9000, 'search took ' + ms + 'ms — the old sequential scan needed ~28s for this hit');
+    } finally { resetApi(); }
+  });
+
+  await check('R2 pmap preserves input order under varied delays; withDeadline times out cleanly', async () => {
+    const { pmap, withDeadline } = api._test;
+    assert.strictEqual(typeof pmap, 'function', 'pmap exported for tests');
+    assert.strictEqual(typeof withDeadline, 'function', 'withDeadline exported for tests');
+    const order = await pmap([1, 2, 3, 4, 5], 2, async (n) => {
+      await new Promise((r) => setTimeout(r, (6 - n) * 20));
+      return n * 10;
+    });
+    assert.deepStrictEqual(order, [10, 20, 30, 40, 50], 'results stay in input order');
+    const slow = withDeadline(new Promise((r) => setTimeout(() => r('late'), 500)), 50);
+    const slowRes = await slow;
+    assert.strictEqual(slowRes.timedOut, true, 'slow promise reports timedOut');
+    const fast = await withDeadline(Promise.resolve('quick'), 500);
+    assert.strictEqual(fast.timedOut, false, 'fast promise is not timed out');
+    assert.strictEqual(fast.value, 'quick', 'fast value passes through');
+    const failed = await pmap([1, 2, 3], 2, async (n) => { if (n === 2) throw new Error('boom'); return n; });
+    assert.deepStrictEqual(failed, [1, null, 3], 'a rejected item resolves to null, never aborts the batch');
+  });
+
+  await check('R2 netlify.toml gives cc-conversations-api the 26s maximum timeout', async () => {
+    const toml = fs.readFileSync(path.join(ROOT, 'netlify.toml'), 'utf8');
+    assert.ok(/\[functions\."cc-conversations-api"\]\s*\n\s*timeout\s*=\s*26/.test(toml), 'timeout = 26 for cc-conversations-api');
+  });
+
+  await check('R2 conversations.html: api() aborts at 15s and refreshAll opens the thread before stats land', async () => {
+    const html = fs.readFileSync(path.join(ROOT, 'conversations.html'), 'utf8');
+    assert.ok(html.includes('AbortController'), 'api() uses an AbortController');
+    assert.ok(html.includes('15000'), 'api() aborts at 15s');
+    assert.ok(html.includes('Conversations request timed out after 15s'), 'timeout surfaces as a real error');
+    // refreshAll must await the threads promise (not an allSettled of
+    // both) before opening the thread — the old shape let a slow
+    // stats scan delay the ?thread= deep link past the point where
+    // the page looked dead.
+    const refresh = html.slice(html.indexOf('async function refreshAll()'));
+    const refreshBody = refresh.slice(0, refresh.indexOf('\n}\n'));
+    assert.ok(refreshBody.includes('Promise.allSettled([threadsP])'), 'refreshAll awaits threads only');
+    assert.ok(!refreshBody.includes('Promise.allSettled([statsP, threadsP])'), 'refreshAll no longer waits on stats before opening the thread');
+    assert.ok(refreshBody.includes('statsP.catch'), 'the floating stats promise is still observed');
+  });
+
   console.log('');
   if (failed) {
     console.log('FAILED: ' + failed + ' of ' + (passed + failed) + ' checks');

@@ -1047,7 +1047,28 @@ async function api(path, body) {
     opts.headers = { 'Content-Type': 'application/json' };
     opts.body = JSON.stringify(body);
   }
-  var r = await fetch(API + path, opts);
+  // Dec 2, 2026 — R2: a hung function used to leave the page waiting
+  // forever with no error — the list sat empty and the cards sat at
+  // "…" while the fetch never resolved. Abort at 15 s so a dead call
+  // surfaces as a real error (and the 30 s tick retries) instead of
+  // a silent hang. 15 s, not 10: the server now answers in ~2 s, and
+  // a 26 s function timeout (netlify.toml) must never outlive the
+  // browser's patience by so much that the page looks dead.
+  var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  var timer = null;
+  if (controller) {
+    opts.signal = controller.signal;
+    timer = setTimeout(function () { controller.abort(); }, 15000);
+  }
+  var r;
+  try {
+    r = await fetch(API + path, opts);
+  } catch (e) {
+    if (controller && e && e.name === 'AbortError') throw new Error('Conversations request timed out after 15s — retrying');
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   var text = await r.text();
   var data = {};
   try { data = JSON.parse(text); } catch (e) { data = {}; }
@@ -1125,15 +1146,20 @@ async function loadStats() {
   // Refresh. A second attempt 2s later lands on the warm scan; if
   // it also fails, the cards show "—" (never 0) and the 30s tick
   // retries. A failed refresh never wipes numbers already on screen.
+  // Dec 2, 2026 — R2: the scan is now ~2 s with a 7 s deadline and
+  // a stale-cache fallback, so the retry is a backstop, not the
+  // normal path. A stale payload carries savedAt — the "Updated"
+  // note shows when the numbers were actually computed, not now.
   try {
     state.stats = await api('?action=stats');
     state.statsError = false;
-    state.statsAt = Date.now();
+    state.statsAt = (state.stats && state.stats.savedAt) || Date.now();
   } catch (e) {
     await new Promise(function (resolve) { setTimeout(resolve, 2000); });
     try {
       state.stats = await api('?action=stats');
       state.statsError = false;
+      state.statsAt = (state.stats && state.stats.savedAt) || Date.now();
     } catch (e2) {
       state.statsError = true;
       renderStats();
@@ -5014,11 +5040,18 @@ async function refreshAll() {
     // the point where the cards looked stuck at "…". Neither load
     // gates the other now; a threads failure still surfaces via
     // handleLoadError below.
+    // Dec 2, 2026 — R2: the old shape awaited Promise.allSettled
+    // of BOTH before opening the thread, so a slow stats scan still
+    // delayed the ?thread= deep link and the peek auto-open past the
+    // point where the page looked dead. Threads gate the open;
+    // stats land when they land (their own try/catch keeps the last
+    // header on failure) — the stats promise is never awaited here.
     var statsP = (async function () { try { await loadStats(); } catch (e) { /* keep last stats */ } })();
     var threadsP = loadThreads();
-    var settled = await Promise.allSettled([statsP, threadsP]);
-    if (settled[1].status === 'rejected') throw settled[1].reason;
+    var tSettled = await Promise.allSettled([threadsP]);
+    if (tSettled[0].status === 'rejected') throw tSettled[0].reason;
     await refreshOpenThread();
+    statsP.catch(function () { /* already swallowed inside */ });
   } catch (e) {
     handleLoadError(e);
   }

@@ -746,6 +746,40 @@ async function listAppointments(range, event) {
     const sb = b.startMs != null ? b.startMs : toMs(b.startISO || b.startTime);
     return (sa || 0) - (sb || 0);
   });
+  // Dec 2, 2026 — R2 read-time heal: bookings created before the
+  // Dec 1 fail-closed guard (and HL-native twins) can carry no
+  // address even though the enrollment by phone has it — Christiana
+  // Alston's Dec 2 8:00 AM card showed a bare title while the CC
+  // record carried 306 Tyson St, Greenville, NC 27834. Fill missing
+  // address fields from the enrollment at READ time (no writes, no
+  // backfill job, no HL call) so every surface that lists
+  // appointments shows the property. Records with no enrollment
+  // stay bare — never guessed. One read per distinct phone, in
+  // batches of 10; a store failure leaves the rows unhealed, never
+  // empties the list.
+  const bare = merged.filter((r) => r && r.phone && !(r.address1 && String(r.address1).trim()));
+  if (bare.length) {
+    const byPhone = new Map();
+    for (const r of bare) {
+      const key = digitsOnly(r.phone || '');
+      if (key && !byPhone.has(key)) byPhone.set(key, []);
+      if (key) byPhone.get(key).push(r);
+    }
+    const phones = Array.from(byPhone.keys());
+    for (let i = 0; i < phones.length; i += 10) {
+      await Promise.all(phones.slice(i, i + 10).map(async (digits) => {
+        let enrolled = null;
+        try { enrolled = await loadEnrollmentByPhone(digits, event); } catch (e) { enrolled = null; }
+        if (!enrolled) return;
+        for (const r of byPhone.get(digits)) {
+          if (!r.address1) r.address1 = enrolled.address1 || enrolled.address || '';
+          if (!r.city) r.city = enrolled.city || '';
+          if (!r.state) r.state = enrolled.state || '';
+          if (!r.postalCode) r.postalCode = enrolled.postalCode || enrolled.zip || '';
+        }
+      }));
+    }
+  }
   return merged;
 }
 

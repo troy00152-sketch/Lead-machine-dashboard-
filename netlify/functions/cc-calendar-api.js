@@ -309,6 +309,12 @@ exports.handler = async (event) => {
     // 400 was relabelled "Calendar storage is not ready yet" and cost a
     // retest round). Only genuine store failures get the 503.
     if (/^HL \d{3}:/.test(msg)) return json(502, { error: msg.slice(0, 300) });
+    // Dec 2, 2026 — R2: the booking fail-closed guard throws a
+    // validation error ("booking requires a property address…") that
+    // used to be relabelled 503 "Calendar storage is not ready yet"
+    // — the form then looked broken and the real cause (no address)
+    // was invisible. A validation error is a 400 with its own words.
+    if (/^booking requires/.test(msg)) return bad(msg.slice(0, 300));
     return serverError(msg);
   }
 };
