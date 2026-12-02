@@ -17,7 +17,7 @@
   *{box-sizing:border-box;margin:0;padding:0}
   body{background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.5}
   a{color:var(--accent2)}
-  .wrap{max-width:1440px;margin:0 auto;padding:20px 16px 40px}
+  .wrap{max-width:1440px;margin:0 auto;padding:20px 16px 16px}
   .topbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
   .topbar h1{font-size:22px}
   .topbar h1 span{color:var(--accent)}
@@ -79,10 +79,21 @@
   .t-rowwrap{display:flex;align-items:flex-start}
   .t-col{flex:1;min-width:0}
   /* ---- header market cards ---- */
-  .statcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:16px}
-  .statcard{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px}
-  .statcard .mkt{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:8px}
-  .statcard .nums{display:flex;gap:16px;flex-wrap:wrap}
+  /* Dec 2, 2026 — Mac layout (blank middle): the cards are compact so
+     the stats strip is one short row (~140px, was ~230px) and the
+     thread list starts near the top. The 5 metrics still show; only
+     padding/gaps shrank. */
+  .statcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:8px}
+  .statcard{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px}
+  .statcard .mkt{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:6px}
+  .statcard .nums{display:flex;gap:8px 14px;flex-wrap:wrap}
+  /* Dec 2, 2026 — Mac layout: the "Updated" timestamp lives here,
+     BELOW the grid. It used to be injected inside #statCards between
+     the All-markets card and the market cards with grid-column:1/-1,
+     which broke the single card row and left row 1 five-sixths empty
+     (the blank middle) — and the block was duplicated, printing the
+     note twice. renderStats writes this div once. */
+  #statsUpdated{margin:0 0 12px}
   .statcard .n{font-size:20px;font-weight:700;line-height:1.1}
   .statcard .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
   .statcard .n.green{color:var(--green)} .statcard .n.red{color:var(--red)} .statcard .n.blue{color:var(--blue)}
@@ -113,6 +124,22 @@
   @media (max-width:1100px){ .panes{grid-template-columns:300px minmax(0,1fr)} .pane-side{grid-column:1 / -1;height:auto !important;min-height:0} }
   @media (max-width:720px){ .panes{grid-template-columns:1fr} .pane{height:auto !important;min-height:0} .thread-list{max-height:55vh} .messages{height:55vh} .composer-fromto{flex-direction:column;align-items:stretch;gap:6px} .composer-fromto>span{display:flex;align-items:center;gap:6px;width:100%} .composer-fromto select{max-width:100%;flex:1;min-width:0} }
   .pane{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);display:flex;flex-direction:column;overflow:hidden;height:calc(100vh - 300px);min-height:520px}
+  /* Dec 2, 2026 — Mac layout (blank middle), desktop only: the page
+     is a full-height flex column and the panes stretch to the viewport
+     bottom, so the thread list fills the middle on first paint and
+     scrolls internally instead of the whole page scrolling past the
+     stats. The old height:calc(100vh - 300px) assumed a ~300px header;
+     the stats section alone ran ~500px (the "Updated" note broke the
+     card row and the cards were ~230px tall), so the list started
+     below the fold. The calc rule above stays as the fallback; this
+     block wins at desktop widths by source order. Mobile
+     (max-width:720px) keeps the old scrolling page — see that rule. */
+  @media (min-width:721px){
+    html,body{height:100%}
+    .wrap{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
+    .panes{flex:1;min-height:0;grid-template-rows:minmax(0,1fr)}
+    .pane{height:auto;min-height:0}
+  }
   .pane-head{padding:12px 14px;border-bottom:1px solid var(--line)}
   .pane-head h2{font-size:15px}
   /* left: thread list */
@@ -416,6 +443,13 @@
   <div id="loadError" class="error hidden"></div>
 
   <section class="statcards" id="statCards" aria-label="Today by market"></section>
+  <!-- Dec 2, 2026 — Mac layout: the "Updated" timestamp lives here,
+       BELOW the grid. It used to be injected inside #statCards between
+       the All-markets card and the market cards with grid-column:1/-1,
+       which broke the single card row and left row 1 five-sixths empty
+       (the blank middle) — and the block was duplicated, printing the
+       note twice. renderStats writes this div once. -->
+  <div class="note" id="statsUpdated"></div>
 
   <!-- Top tabs (Dec 1, 2026 — fresh parity, HL): Conversations /
        Manual Actions / Snippets / Trigger Links / Analytics / Settings. -->
@@ -1162,21 +1196,31 @@ function renderStats() {
     if (state.statsError) {
       html += '<div class="note" style="grid-column:1 / -1">Today\u2019s numbers could not load \u2014 retrying. The thread list above is unaffected.</div>';
     }
+    // Dec 2, 2026 — Mac layout: renderStats owns #statsUpdated in
+    // every branch, so it is empty (never stale) before the first
+    // stats load. The error note above stays in the grid — it is
+    // appended AFTER all six cards, so it lands on the last row and
+    // cannot break the card row.
+    var upd0 = document.getElementById('statsUpdated');
+    if (upd0) upd0.textContent = '';
     el.innerHTML = html;
     return;
   }
   var per = state.stats.perMarket || {};
   html = statCard('All markets \u2014 today', state.stats.totals);
-  if (state.statsAt) {
-    html += '<div class="note" style="grid-column:1 / -1">Updated ' + esc(fmtTime(state.statsAt)) + '</div>';
-  }
-  if (state.statsAt) {
-    html += '<div class="note" style="grid-column:1 / -1">Updated ' + esc(fmtTime(state.statsAt)) + '</div>';
-  }
   ['indianapolis', 'carolina', 'kansascity', 'cleveland', 'florida'].forEach(function (m) {
     html += statCard(MARKET_LABELS[m], per[m]);
   });
   el.innerHTML = html;
+  // Dec 2, 2026 — Mac layout (blank middle): the "Updated" note used
+  // to be injected into this grid between the All-markets card and the
+  // market cards, spanning the full grid width — it broke the single
+  // card row and left row 1 five-sixths empty (the blank middle Troy
+  // saw), and the block was duplicated so the note printed twice. The
+  // note now lives in #statsUpdated below the grid, written once.
+  // textContent, not innerHTML: no escaping needed by construction.
+  var upd = document.getElementById('statsUpdated');
+  if (upd) upd.textContent = state.statsAt ? ('Updated ' + fmtTime(state.statsAt)) : '';
   // Dec 1, 2026 — one-clean-fix: the Analytics tab reads the same
   // stats, so it refreshes with the header instead of going stale.
   if (state.topTab === 'analytics') renderAnalytics();
