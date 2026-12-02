@@ -630,6 +630,14 @@ function chunkContacts(contacts, size) {
 async function enrollInChunks(postFn, contacts, size, onProgress) {
   var chunks = chunkContacts(contacts, size);
   var enrolled = 0, skipped = 0, results = [];
+  // Verification threading (Dec 2, 2026 — chunk-07 silent drop): the
+  // server reports indexVerified/indexMissing per chunk, and merged
+  // per result (rows already enrolled). The old code dropped all of
+  // it and printed only "Enrolled X of Y", so a failed index repair
+  // looked like success and a re-paste looked like new rows. Thread
+  // it through so the result line can say whether the rows are
+  // actually visible yet.
+  var indexVerified = true, indexMissing = [], merged = 0;
   for (var i = 0; i < chunks.length; i++) {
     if (onProgress) onProgress(i + 1, chunks.length);
     var r;
@@ -643,8 +651,11 @@ async function enrollInChunks(postFn, contacts, size, onProgress) {
     enrolled += (d.enrolled != null ? d.enrolled : (Array.isArray(d.results) ? d.results.filter(function (x) { return x && x.ok; }).length : 0));
     skipped += (d.skipped || 0);
     if (Array.isArray(d.results)) results = results.concat(d.results);
+    if (d.indexVerified === false) indexVerified = false;
+    if (Array.isArray(d.indexMissing)) indexMissing = indexMissing.concat(d.indexMissing);
+    if (Array.isArray(d.results)) merged += d.results.filter(function (x) { return x && x.ok && x.merged; }).length;
   }
-  return { enrolled: enrolled, skipped: skipped, results: results, batches: chunks.length };
+  return { enrolled: enrolled, skipped: skipped, results: results, batches: chunks.length, indexVerified: indexVerified, indexMissing: indexMissing, merged: merged };
 }
 /* ==/PURE== */
 </script>
@@ -1010,9 +1021,18 @@ document.getElementById('btnEnrollCsv').addEventListener('click', async function
     var d = totals;
     var results = totals.results;
     var bad = results.filter(function (x) { return x && !x.ok; });
+    var verifyNote = '';
+    if (totals.indexVerified === false) {
+      verifyNote = ' Index not yet verified — ' + totals.indexMissing.length + ' row(s) not yet visible (Blobs lag). Re-check counts in a minute; if still short, run Rebuild Index.';
+    }
+    var mergedNote = '';
+    if (totals.merged) {
+      mergedNote = ' (' + totals.merged + ' already enrolled — re-paste, no new rows.)';
+    }
     out.textContent = 'Enrolled ' + totals.enrolled + ' of ' + parsed.contacts.length +
       ' (skipped ' + (parsed.skipped + totals.skipped) + ' rows).' +
       (bad.length ? ' Not enrolled: ' + bad.slice(0, 5).map(function (x) { return (x.phone || '') + ' — ' + (x.reason || x.error || 'rejected'); }).join('; ') + (bad.length > 5 ? ' (+' + (bad.length - 5) + ' more)' : '') : '') +
+      mergedNote + verifyNote +
       ' They queue for the 1-minute tick inside the market window.';
     loadContacts();
   } catch (e) {
