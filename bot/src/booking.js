@@ -322,19 +322,31 @@ function isMoveMonthMention(text, namedMonth) {
 }
 
 /**
- * Scheduling-month intent (Nov 14, 2026, Troy): a named month becomes a
- * SCHEDULING month only when the seller directs the call/appointment to
- * it — "talk in December", "check back with me in February", "let's set
- * a time in February", "not until February", "December works". This is
- * the override that keeps genuine month scheduling (the Oct 24/25 month
- * offers) working even when a move month is also mentioned.
+ * Scheduling-month intent (Nov 14, 2026, Troy; widened Dec 2, 2026,
+ * Daryl Jarman): a named month becomes a SCHEDULING month only when the
+ * seller directs the call/appointment to it — "talk in December",
+ * "check back with me in February", "let's set a time in February",
+ * "not until February", "December works". This is the override that
+ * keeps genuine month scheduling (the Oct 24/25 month offers) working
+ * even when a move month is also mentioned — and, since Dec 2, the ONLY
+ * way a month resolves at all: a month named for anything else (a move
+ * timeline, an appraisal date like "appraised in April", a purchase or
+ * closing date, a tenant/lease date) is never a scheduling month.
+ * Availability-until phrasings count as directing the call: a seller
+ * away until a month ("out of the country until December", "not
+ * available until April") cannot take a call before it, so the month
+ * is the call month. A DATED out-by ("I'll be out by Dec 1", Joseph
+ * Puig, Oct 28) names a concrete date, not a bare-month timeline, so
+ * it counts too — unless a move verb governs it ("moving out by Dec 1"
+ * is a move timeline). A bare "back in <month>" with no future tense
+ * ("came back in March") is a past event and does NOT count.
  */
 function hasSchedulingMonthIntent(text, namedMonth) {
   if (!namedMonth) return false;
   const lower = String(text || '').toLowerCase();
   const M = MONTH_TOKEN;
   const res = [
-    // talk / call / meet / schedule / check back / set a time ... in <month>
+    // talk / call / meet / schedule / book / check back / set a time ... in <month>
     new RegExp(`\\b(?:talk|speak|call|chat|meet|schedule|book|check\\s+back|call\\s+back|follow\\s+up|reach\\s+out|set\\s+(?:up|a\\s+time)|do\\s+it)\\b[^.!?]{0,32}?\\b(?:in|during)\\s+${M}\\b`),
     // not until / wait until / hold off until <month>
     new RegExp(`\\b(?:not\\s+until|wait\\s+until|hold\\s+off\\s+until|push\\s+(?:it\\s+)?to)\\s+${M}\\b`),
@@ -343,22 +355,53 @@ function hasSchedulingMonthIntent(text, namedMonth) {
     // can / could we ... <month>, or "do <month>"
     new RegExp(`\\b(?:can|could)\\s+we\\b[^.!?]{0,24}?\\b${M}\\b`),
     new RegExp(`\\bdo\\s+${M}\\b`),
+    // Dec 2, 2026 (Daryl widening): unavailable / away until <month>
+    new RegExp(`\\b(?:not\\s+(?:available|free|around|here)|unavailable|away)\\b[^.!?]{0,24}?\\buntil\\s+${M}\\b`),
+    // Dec 2, 2026 (Daryl widening): out of the country / town / state until <month>
+    new RegExp(`\\bout of (?:the )?(?:country|town|state)\\b[^.!?]{0,32}?\\buntil\\s+${M}\\b`),
+    // Dec 2, 2026 (Daryl widening): won't be back / return until <month>
+    new RegExp(`\\b(?:back|return(?:ing)?)\\b[^.!?]{0,24}?\\buntil\\s+${M}\\b`),
+    // Dec 2, 2026 (Daryl widening): I'll be back / available / free in <month> (future tense only)
+    new RegExp(`\\b(?:i['’]?ll be|i will be|i['’]?m|i am|we['’]?ll be|we will be)\\s+(?:back|availab\\w*|free)\\s+(?:in|by)\\s+${M}\\b`),
   ];
-  return res.some((re) => monthMentionIndex(lower, re) === namedMonth.month);
+  if (res.some((re) => monthMentionIndex(lower, re) === namedMonth.month)) return true;
+  // Dec 2, 2026 (Daryl widening): "call me next month" carries no month
+  // NAME, so the token patterns above cannot match it — but
+  // resolveNamedMonth already resolved "next month" to the next
+  // calendar month, which is the month the seller pointed the call at.
+  if (/\b(?:call|talk|chat|meet|schedule|book|check\s+back|call\s+back|follow\s+up|reach\s+out)\b[^.!?]{0,32}?\bnext\s+month\b/.test(lower)) return true;
+  // Dec 2, 2026 (Daryl widening): a DATED out-by — "I'll be out by Dec 1"
+  // (Joseph Puig, Oct 28) — names a concrete date, not a bare-month
+  // timeline, so it counts as scheduling intent. A bare "out by <month>"
+  // is still a move mention (isMoveMonthMention), and a move-governed
+  // out-by ("moving out by Dec 1") is a move timeline, not a call date.
+  const outBy = lower.match(new RegExp(`\\bout\\b[^.!?]{0,24}?\\bby\\s+${M}\\s+\\d{1,2}(?:st|nd|rd|th)?\\b`));
+  if (outBy && MONTH_NAMES[outBy[1]] === namedMonth.month) {
+    const before = lower.slice(0, outBy.index);
+    if (!/\b(?:moving|move|relocating|relocated)\b[^.!?]{0,30}$/.test(before)) return true;
+  }
+  return false;
 }
 
 /**
- * The month the seller is asking to SCHEDULE in, or null. A month named
- * only as a move timeline (isMoveMonthMention) with no scheduling intent
- * (hasSchedulingMonthIntent) resolves to null, so the handler never
- * fetches that month's slots, never fires the deterministic month
- * offer, and the seller hears the real near-term times instead — with
- * the step-11.9 guard as backstop if the model still echoes the month.
+ * The month the seller is asking to SCHEDULE in, or null. Dec 2, 2026
+ * (Daryl Jarman widening of the Nov 14 rule): a month becomes a
+ * SCHEDULING month ONLY when the seller directs the CALL to it
+ * (hasSchedulingMonthIntent) — "call me in April", "check back in
+ * February". ANY other month mention — a move timeline ("moving in
+ * February"), an appraisal date ("appraised in April"), a purchase or
+ * closing date ("bought it in June", "closed in March"), a tenant or
+ * lease date — resolves to null, so the handler never fetches that
+ * month's slots, never fires the deterministic month offer, and the
+ * seller hears the real near-term times in Ashley's exact shape instead
+ * — with the step-11.9 guard as backstop if the model still echoes the
+ * month. The old gate (null only on a move mention) let every non-move
+ * month through, which is how "appraised in April" became an April offer.
  */
 function resolveSchedulingMonth(text, now = new Date(), timeZone) {
   const named = resolveNamedMonth(text, now, timeZone);
   if (!named) return null;
-  if (isMoveMonthMention(text, named) && !hasSchedulingMonthIntent(text, named)) return null;
+  if (!hasSchedulingMonthIntent(text, named)) return null;
   return named;
 }
 
