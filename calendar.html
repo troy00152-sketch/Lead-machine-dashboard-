@@ -53,6 +53,8 @@
   .day-head{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:18px 0 8px}
   .day-head:first-child{margin-top:0}
   .appt{display:flex;gap:12px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:11px 14px;margin-bottom:8px;flex-wrap:wrap}
+  .appt[data-thread]{cursor:pointer}
+  .appt[data-thread]:hover{border-color:var(--accent)}
   .appt .a-time{font-weight:700;white-space:nowrap}
   .appt .a-name{font-weight:700}
   .appt .a-title{color:var(--muted)}
@@ -260,7 +262,10 @@ function renderWeek() {
       lastDay = dayKey;
     }
     var time = fmtClock(startMs) + (a.endISO ? ' – ' + fmtClock(Date.parse(a.endISO)) : '');
-    html += '<div class="appt"><span class="a-time">' + esc(time) + '</span>' +
+    // Dec 1, 2026 — one-clean-fix: the row opens the seller's
+    // conversation (conversations.html?thread=<phone>), same as
+    // HighLevel. Buttons stop the navigation (see the click handler).
+    html += '<div class="appt"' + (a.phone ? ' data-thread="' + esc(a.phone) + '" title="Open conversation"' : '') + '><span class="a-time">' + esc(time) + '</span>' +
       '<span class="a-name">' + esc(a.name || '') + '</span>' +
       '<span class="a-phone">' + esc(fmtPhone(a.phone)) + '</span>' +
       '<span class="a-title">' + esc(a.title || '') + '</span>' +
@@ -268,7 +273,8 @@ function renderWeek() {
       '<span class="pill ' + esc(a.status || '') + '">' + esc(a.status || '') + '</span>' +
       syncBadge(a) +
       (a.status === 'confirmed'
-        ? '<button class="btn small" type="button" data-cancel="' + esc(a.id) + '">Cancel</button>'
+        ? '<button class="btn small" type="button" data-cancel="' + esc(a.id) + '">Cancel</button>' +
+          '<button class="btn small" type="button" data-delete="' + esc(a.id) + '">Delete</button>'
         : '') +
       '</div>';
   });
@@ -341,11 +347,32 @@ function init() {
   document.getElementById('apptFormWrap').addEventListener('submit', saveAppointment);
   document.getElementById('apptList').addEventListener('click', function (ev) {
     var btn = ev.target.closest ? ev.target.closest('[data-cancel]') : null;
-    if (!btn) return;
-    var id = btn.getAttribute('data-cancel');
-    api('', { action: 'cancel', id: id })
-      .then(function () { toast('Appointment cancelled.'); return loadWeek(); })
-      .catch(function (e) { toast('Could not cancel: ' + (e && e.message ? e.message : e)); });
+    if (btn) {
+      var id = btn.getAttribute('data-cancel');
+      api('', { action: 'cancel', id: id })
+        .then(function () { toast('Appointment cancelled.'); return loadWeek(); })
+        .catch(function (e) { toast('Could not cancel: ' + (e && e.message ? e.message : e)); });
+      return;
+    }
+    // Dec 1, 2026 — one-clean-fix: hard delete (cancels the HL event,
+    // then removes the record). Confirm first — a real booking must
+    // never vanish on a stray tap.
+    var delBtn = ev.target.closest ? ev.target.closest('[data-delete]') : null;
+    if (delBtn) {
+      var delId = delBtn.getAttribute('data-delete');
+      if (!window.confirm('Delete this appointment? This also cancels it in HighLevel.')) return;
+      api('', { action: 'delete', id: delId })
+        .then(function () { toast('Appointment deleted.'); return loadWeek(); })
+        .catch(function (e) { toast('Could not delete: ' + (e && e.message ? e.message : e)); });
+      return;
+    }
+    // Dec 1, 2026 — one-clean-fix: clicking the row (not a button)
+    // opens the seller's conversation, same as HighLevel.
+    var row = ev.target.closest ? ev.target.closest('[data-thread]') : null;
+    if (row) {
+      var phone = row.getAttribute('data-thread');
+      if (phone) window.location.href = 'conversations.html?thread=' + encodeURIComponent(phone);
+    }
   });
   loadWeek().catch(handleLoadError);
 }

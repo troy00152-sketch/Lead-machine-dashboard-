@@ -205,6 +205,116 @@ function enrollStore(event) {
   } catch (e) { /* best-effort */ }
   return blobs.getStore(ENROLL_STORE_NAME);
 }
+// ---- snippets + trigger links (Dec 1, 2026 — one-clean-fix) ----
+// Snippets: HighLevel exposes NO snippet read path (zero snippet
+// operations in the 625-op catalog; Nov 28 capture: BROWSER-ONLY),
+// so bodies live in a CC Blobs store, seeded with the 23 names
+// copied verbatim from live HL — bodies EMPTY, never invented —
+// until the one-time copy pass from the HL Snippets tab fills them.
+// Trigger Links: the HL API DOES have a read/write path
+// (GET/POST /links/, GET /links/search, GET /links/id/{id},
+// PUT/DELETE /links/{id}); the CC reads and writes HL links
+// directly — no CC redirect is invented, because a CC redirect
+// would not log to the HL timeline or fire HL workflows.
+const SNIPPETS_STORE_NAME = 'cc-snippets';
+const SNIPPETS_KEY = 'snippets';
+const TRIGGER_LINKS_STORE_NAME = 'cc-trigger-links';
+const TRIGGER_LINKS_SEEN_KEY = 'seen';
+const SNIPPET_SEED_NAMES = ['Appt - Confirm', 'Appt - Reminder', 'Appt - Reschedule', 'Blast - Carolina', 'Blast - Cleveland', 'Blast - Indianapolis', 'Blast - Jacksonville', 'Blast - Kansas City', 'Callback request', 'Check-in - General', 'Do you have any promotions?', 'Do you offer consultations?', 'Follow-up - Bump', 'Follow-up - Check-in', 'Follow-up - Last try', 'Not interested', 'Seller Intro - Direct', 'Seller Intro - Drive-by', 'Seller Intro - Local', 'Seller Intro - Numbers', 'Seller Intro - Soft', 'Thank you', 'Wrong number'];
+const SNIPPET_SEED_DATE = '2026-12-01';
+function snippetsStore(event) {
+  if (storeFactory) return storeFactory();
+  if (!blobs) throw new Error('The @netlify/blobs module is not installed.');
+  try {
+    if (typeof blobs.connectLambda === 'function') blobs.connectLambda(event);
+  } catch (e) { /* best-effort */ }
+  return blobs.getStore(SNIPPETS_STORE_NAME);
+}
+function triggerLinksStore(event) {
+  if (storeFactory) return storeFactory();
+  if (!blobs) throw new Error('The @netlify/blobs module is not installed.');
+  try {
+    if (typeof blobs.connectLambda === 'function') blobs.connectLambda(event);
+  } catch (e) { /* best-effort */ }
+  return blobs.getStore(TRIGGER_LINKS_STORE_NAME);
+}
+function hlLocationId() {
+  if (process.env.HL_LOCATION_ID) return String(process.env.HL_LOCATION_ID).trim();
+  try {
+    const lc = require('./lib-client');
+    if (lc && typeof lc.defaultLocationId === 'function') return lc.defaultLocationId();
+  } catch (e) { /* fall through */ }
+  return 'krKoHLudPnn7nT0DPtwa';
+}
+// HL /links/* fetch (same pattern as cc-data.js hlFetch: Bearer
+// HL_API_TOKEN, browser User-Agent to bypass Cloudflare 403s).
+// Version 2021-07-28 first (the v2 default for /links); a 400
+// retries once on 2021-04-15. Test override via _test.setLinksFetch.
+const HL_LINKS_BASE = 'https://services.leadconnectorhq.com';
+let linksFetchImpl = null;
+async function hlFetchLinks(path, opts) {
+  if (linksFetchImpl) return linksFetchImpl(path, opts);
+  const token = String(process.env.HL_API_TOKEN || '').trim();
+  if (!token) throw new Error('HL_API_TOKEN not set');
+  const o = opts || {};
+  const method = o.method || 'GET';
+  const versions = ['2021-07-28', '2021-04-15'];
+  let lastErr = null;
+  for (const version of versions) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try {
+      const res = await fetch(HL_LINKS_BASE + path, {
+        method,
+        signal: controller.signal,
+        headers: {
+          'Authorization': 'Bearer ' + token,
+          'Version': version,
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        },
+        ...(o.body ? { body: JSON.stringify(o.body) } : {}),
+      });
+      const text = await res.text().catch(() => '');
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (e) { /* non-JSON body */ }
+      if (!res.ok) {
+        const err = new Error(`HL ${res.status}: ${(data && data.message) || text.slice(0, 150)}`);
+        if (res.status === 400 && version === versions[0]) { lastErr = err; continue; }
+        throw err;
+      }
+      return data;
+    } catch (e) {
+      if (e && /HL 400/.test(String(e.message || '')) && version === versions[0]) { lastErr = e; continue; }
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastErr || new Error('HL links request failed');
+}
+// Map one live HL link to the CC table shape. The catalog projection
+// returns name / redirectTo (the DESTINATION) / fieldKey; whether
+// the object also carries a clickable trigger URL or a date field is
+// unverified (live account holds zero links as of Dec 1, 2026) — so
+// triggerUrl and dateAdded are taken from the object ONLY when
+// present, never fabricated from fieldKey. Date Added falls back to
+// the first-seen cache below.
+function mapHlLink(link, seenAt) {
+  const l = link || {};
+  const triggerUrl = l.url || l.triggerUrl || l.trackingUrl || l.shortUrl || null;
+  const dateAdded = l.dateAdded || l.createdAt || l.created_at || seenAt || null;
+  return {
+    id: String(l.id || ''),
+    name: String(l.name || ''),
+    redirectTo: String(l.redirectTo || l.redirect_url || ''),
+    triggerUrl: triggerUrl ? String(triggerUrl) : null,
+    fieldKey: String(l.fieldKey || l.field_key || ''),
+    dateAdded,
+  };
+}
+
 // cc-opportunities store (Dec 1, 2026 — Conversations parity,
 // REVISED per S2, Dec 1): NOT used. The local 'cc-opportunities'
 // Blobs store (CcClient OPP_STORE) exists, but the Pipeline board
@@ -870,7 +980,12 @@ exports.handler = async (event) => {
       }
       const thread = await loadThread(s, key);
       const wasUnread = thread.unread || 0;
-      if (wasUnread > 0) {
+      // Dec 1, 2026 — one-clean-fix: peek=1 loads the thread WITHOUT
+      // marking it read (page-load auto-open). The unread count must
+      // not move until Troy actually opens the thread himself; the
+      // bell-flag resolve is skipped for the same reason.
+      const peek = params.peek === '1' || params.peek === 1 || body.peek === true || body.peek === '1';
+      if (!peek && wasUnread > 0) {
         thread.unread = 0;
         thread.updatedAt = Date.now();
         await saveThread(s, thread, { markRead: true });
@@ -878,10 +993,11 @@ exports.handler = async (event) => {
       // Dec 1, 2026 — Conversations parity (P11): a fresh-reply bell
       // flag for this phone resolves the moment the thread is opened
       // — the bell clears when Troy reads it, like HL. Fail-soft: a
-      // resolve failure never breaks the thread view.
+      // resolve failure never breaks the thread view. Skipped on a
+      // peek open (page-load auto-open is not a read).
       try {
         const wd = watchdog();
-        if (wd && typeof wd.listFlags === 'function' && typeof wd.dismissFlag === 'function') {
+        if (!peek && wd && typeof wd.listFlags === 'function' && typeof wd.dismissFlag === 'function') {
           const listed = await wd.listFlags(event);
           const flags = (listed && Array.isArray(listed.flags)) ? listed.flags : [];
           for (const f of flags) {
@@ -972,7 +1088,7 @@ exports.handler = async (event) => {
       // Null when no feed row matches — that means "no matching
       // row in the fetched feed", never an invented deal.
       const opportunity = await loadOpportunity(event, key, params.contactId || body.contactId || null);
-      return ok({ thread, markedRead: wasUnread, dnd: dndState, contact, opportunity });
+      return ok({ thread, markedRead: peek ? 0 : wasUnread, dnd: dndState, contact, opportunity });
     }
 
     if (action === 'dnd-set') {
@@ -1448,6 +1564,253 @@ exports.handler = async (event) => {
       return ok({ ok: true, archived: thread.archived });
     }
 
+    // ---- Conversations settings + Manual Actions (Dec 1, 2026 —
+    // one-clean-fix): the Settings tab used to be an SLA stub ("No
+    // SLA are set") and Manual Actions had no working create — both
+    // are real now, backed by two docs in this same store.
+    // settings-get returns the merged settings (defaults fill any
+    // gap, so an old doc never breaks the panel); settings-set
+    // whitelists its fields (SLA minutes, team names, notify
+    // toggles) and merges over the stored doc. Manual Actions tasks
+    // are a plain list: create appends, complete removes.
+    // Team seed: the real team (Troy, Paula, Irish) — editable in
+    // Settings, never invented names.
+    const SETTINGS_KEY = 'settings';
+    const MANUAL_ACTIONS_KEY = 'manual-actions';
+    const DEFAULT_SETTINGS = {
+      sla: { enabled: false, firstResponseMin: 15, resolutionMin: 60 },
+      team: ['Troy Thomas', 'Paula Thomas', 'Irish Manay'],
+      notify: { bellReplies: true, bellFailures: true, soundReplies: false },
+    };
+    function mergeSettings(stored) {
+      const s0 = (stored && typeof stored === 'object') ? stored : {};
+      const sla0 = (s0.sla && typeof s0.sla === 'object') ? s0.sla : {};
+      const n0 = (s0.notify && typeof s0.notify === 'object') ? s0.notify : {};
+      return {
+        sla: {
+          enabled: sla0.enabled === true,
+          firstResponseMin: clampInt(sla0.firstResponseMin, 1, 1440, DEFAULT_SETTINGS.sla.firstResponseMin),
+          resolutionMin: clampInt(sla0.resolutionMin, 1, 1440, DEFAULT_SETTINGS.sla.resolutionMin),
+        },
+        team: (Array.isArray(s0.team) && s0.team.length ? s0.team : DEFAULT_SETTINGS.team)
+          .map((n) => String(n || '').trim()).filter(Boolean).slice(0, 20),
+        notify: {
+          bellReplies: n0.bellReplies !== false,
+          bellFailures: n0.bellFailures !== false,
+          soundReplies: n0.soundReplies === true,
+        },
+      };
+    }
+    function clampInt(v, lo, hi, dflt) {
+      const n = parseInt(v, 10);
+      if (!Number.isFinite(n)) return dflt;
+      return Math.max(lo, Math.min(hi, n));
+    }
+    function newTaskId() {
+      try {
+        if (crypto && typeof crypto.randomUUID === 'function') return 'ma-' + crypto.randomUUID();
+      } catch (e) { /* fall through */ }
+      return 'ma-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36);
+    }
+
+    if (action === 'settings-get') {
+      const stored = await readJson(s, SETTINGS_KEY);
+      return ok({ settings: mergeSettings(stored) });
+    }
+
+    if (action === 'settings-set') {
+      const incoming = (body && body.settings && typeof body.settings === 'object') ? body.settings : {};
+      const stored = await readJson(s, SETTINGS_KEY);
+      const cur = mergeSettings(stored);
+      if (incoming.sla && typeof incoming.sla === 'object') {
+        if (typeof incoming.sla.enabled === 'boolean') cur.sla.enabled = incoming.sla.enabled;
+        if (incoming.sla.firstResponseMin !== undefined) cur.sla.firstResponseMin = clampInt(incoming.sla.firstResponseMin, 1, 1440, cur.sla.firstResponseMin);
+        if (incoming.sla.resolutionMin !== undefined) cur.sla.resolutionMin = clampInt(incoming.sla.resolutionMin, 1, 1440, cur.sla.resolutionMin);
+      }
+      if (Array.isArray(incoming.team)) {
+        const names = incoming.team.map((n) => String(n || '').trim()).filter(Boolean).slice(0, 20);
+        if (names.length) cur.team = names;
+      }
+      if (incoming.notify && typeof incoming.notify === 'object') {
+        if (typeof incoming.notify.bellReplies === 'boolean') cur.notify.bellReplies = incoming.notify.bellReplies;
+        if (typeof incoming.notify.bellFailures === 'boolean') cur.notify.bellFailures = incoming.notify.bellFailures;
+        if (typeof incoming.notify.soundReplies === 'boolean') cur.notify.soundReplies = incoming.notify.soundReplies;
+      }
+      await writeJson(s, SETTINGS_KEY, cur);
+      return ok({ settings: cur });
+    }
+
+    if (action === 'ma-list') {
+      const doc = (await readJson(s, MANUAL_ACTIONS_KEY)) || {};
+      const tasks = Array.isArray(doc.tasks) ? doc.tasks : [];
+      return ok({ tasks });
+    }
+
+    if (action === 'ma-create') {
+      const workflow = String((body && body.workflow) || '').trim();
+      const assignee = String((body && body.assignee) || '').trim();
+      if (!workflow) return bad('Choose a workflow first.');
+      if (!assignee) return bad('Choose an assignee first.');
+      const doc = (await readJson(s, MANUAL_ACTIONS_KEY)) || {};
+      const tasks = Array.isArray(doc.tasks) ? doc.tasks : [];
+      const task = {
+        id: newTaskId(),
+        workflow: workflow.slice(0, 120),
+        assignee: assignee.slice(0, 80),
+        contact: String((body && body.contact) || '').trim().slice(0, 120),
+        type: 'Manual',
+        status: 'Pending',
+        dateAdded: new Date().toISOString(),
+      };
+      tasks.unshift(task);
+      await writeJson(s, MANUAL_ACTIONS_KEY, { tasks: tasks.slice(0, 200) });
+      return ok({ task, tasks: tasks.slice(0, 200) });
+    }
+
+    if (action === 'ma-complete') {
+      const id = String((body && body.id) || '').trim();
+      if (!id) return bad('Missing task id.');
+      const doc = (await readJson(s, MANUAL_ACTIONS_KEY)) || {};
+      const tasks = (Array.isArray(doc.tasks) ? doc.tasks : []).filter((t) => t && t.id !== id);
+      await writeJson(s, MANUAL_ACTIONS_KEY, { tasks });
+      return ok({ tasks });
+    }
+
+    if (action === 'snippets') {
+      const ss = snippetsStore(event);
+      let doc = await readJson(ss, SNIPPETS_KEY);
+      if (!doc || !Array.isArray(doc.snippets)) {
+        // First call seeds the 23 names copied verbatim from live
+        // HL. Bodies seed EMPTY — never invented — with the row
+        // marked body-pending until the copy pass fills it.
+        const now = Date.now();
+        doc = {
+          snippets: SNIPPET_SEED_NAMES.map((name) => ({
+            id: crypto.randomUUID(), name, body: '', folder: 'General', type: 'SMS',
+            createdAt: now, updatedAt: now, bodyPending: true,
+          })),
+          folders: ['General'],
+          seededAt: SNIPPET_SEED_DATE,
+        };
+        await writeJson(ss, SNIPPETS_KEY, doc);
+      }
+      return ok({ snippets: doc.snippets || [], folders: doc.folders || ['General'], seededAt: doc.seededAt || null });
+    }
+
+    if (action === 'snippet-save') {
+      const ss = snippetsStore(event);
+      const doc = (await readJson(ss, SNIPPETS_KEY)) || { snippets: [], folders: ['General'] };
+      const snippets = Array.isArray(doc.snippets) ? doc.snippets : [];
+      const name = String((body && body.name) || '').trim();
+      if (!name) return bad('Snippet name is required.');
+      const snipBody = String((body && body.body) || '');
+      const folder = String((body && body.folder) || 'General').trim() || 'General';
+      const type = String((body && body.type) || 'SMS').trim() || 'SMS';
+      const id = String((body && body.id) || '').trim();
+      const now = Date.now();
+      let saved = null;
+      if (id) {
+        saved = snippets.find((s) => s && s.id === id) || null;
+        if (!saved) return bad('Unknown snippet.');
+        saved.name = name; saved.body = snipBody; saved.folder = folder; saved.type = type;
+        saved.updatedAt = now; saved.bodyPending = snipBody.trim() === '';
+      } else {
+        saved = { id: crypto.randomUUID(), name, body: snipBody, folder, type, createdAt: now, updatedAt: now, bodyPending: snipBody.trim() === '' };
+        snippets.push(saved);
+      }
+      if (!doc.folders.includes(folder)) doc.folders.push(folder);
+      doc.snippets = snippets;
+      await writeJson(ss, SNIPPETS_KEY, doc);
+      return ok({ snippet: saved });
+    }
+
+    if (action === 'snippet-delete') {
+      const ss = snippetsStore(event);
+      const id = String((body && body.id) || '').trim();
+      if (!id) return bad('Missing snippet id.');
+      const doc = (await readJson(ss, SNIPPETS_KEY)) || { snippets: [], folders: ['General'] };
+      doc.snippets = (Array.isArray(doc.snippets) ? doc.snippets : []).filter((s) => s && s.id !== id);
+      await writeJson(ss, SNIPPETS_KEY, doc);
+      return ok({ ok: true });
+    }
+
+    if (action === 'snippet-folder-save') {
+      const ss = snippetsStore(event);
+      const name = String((body && body.name) || '').trim();
+      if (!name) return bad('Folder name is required.');
+      const doc = (await readJson(ss, SNIPPETS_KEY)) || { snippets: [], folders: ['General'] };
+      if (!doc.folders.includes(name)) doc.folders.push(name);
+      await writeJson(ss, SNIPPETS_KEY, doc);
+      return ok({ folders: doc.folders });
+    }
+
+    if (action === 'trigger-links') {
+      let data;
+      try {
+        data = await hlFetchLinks(`/links/?locationId=${encodeURIComponent(hlLocationId())}`);
+      } catch (e) {
+        // HL read failed (no token, 403 scope/location block, network)
+        // — report it plainly so the panel never shows a fake "No
+        // links available." for a read that never happened.
+        return ok({ ok: false, links: [], error: String((e && e.message) || e).slice(0, 200) });
+      }
+      const raw = (data && (data.links || (data.data && data.data.links))) || (Array.isArray(data) ? data : []);
+      const ts = triggerLinksStore(event);
+      const seen = (await readJson(ts, TRIGGER_LINKS_SEEN_KEY)) || {};
+      const nowIso = new Date().toISOString();
+      let seenDirty = false;
+      const links = (Array.isArray(raw) ? raw : []).map((l) => {
+        const id = String((l && l.id) || '');
+        if (id && !seen[id]) { seen[id] = nowIso; seenDirty = true; }
+        return mapHlLink(l, seen[id] || null);
+      });
+      if (seenDirty) await writeJson(ts, TRIGGER_LINKS_SEEN_KEY, seen);
+      return ok({ ok: true, links });
+    }
+
+    if (action === 'trigger-link-create') {
+      const name = String((body && body.name) || '').trim();
+      const redirectTo = String((body && body.redirectTo) || '').trim();
+      if (!name) return bad('Link name is required.');
+      if (!redirectTo) return bad('Destination URL is required.');
+      let data;
+      try {
+        data = await hlFetchLinks('/links/', { method: 'POST', body: { name, redirectTo } });
+      } catch (e) {
+        return json(502, { error: String((e && e.message) || e).slice(0, 300) });
+      }
+      const created = (data && (data.link || (data.data && data.data.link))) || data || {};
+      return ok({ link: mapHlLink(created, new Date().toISOString()) });
+    }
+
+    if (action === 'trigger-link-update') {
+      const id = String((body && body.id) || '').trim();
+      const name = String((body && body.name) || '').trim();
+      const redirectTo = String((body && body.redirectTo) || '').trim();
+      if (!id) return bad('Missing link id.');
+      if (!name) return bad('Link name is required.');
+      if (!redirectTo) return bad('Destination URL is required.');
+      let data;
+      try {
+        data = await hlFetchLinks(`/links/${encodeURIComponent(id)}`, { method: 'PUT', body: { name, redirectTo } });
+      } catch (e) {
+        return json(502, { error: String((e && e.message) || e).slice(0, 300) });
+      }
+      const updated = (data && (data.link || (data.data && data.data.link))) || data || {};
+      return ok({ link: mapHlLink(updated, null) });
+    }
+
+    if (action === 'trigger-link-delete') {
+      const id = String((body && body.id) || '').trim();
+      if (!id) return bad('Missing link id.');
+      try {
+        await hlFetchLinks(`/links/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      } catch (e) {
+        return json(502, { error: String((e && e.message) || e).slice(0, 300) });
+      }
+      return ok({ ok: true });
+    }
+
     if (action === 'numbers') {
       const pools = (lib && lib.SENDER_POOLS) || {};
       const flat = [];
@@ -1545,6 +1908,7 @@ exports.handler = async (event) => {
                   at: m.at, failureCode: nm.failureCode || '',
                   failureReason: nm.failureReason || '',
                   from: m.from || '', body: censusBody(m.body),
+                  archived: !!thread.archived,
                 });
               }
             }
@@ -1604,7 +1968,24 @@ exports.handler = async (event) => {
       // mistaken for the other.
       failures.sort((a, b) => (b.at || 0) - (a.at || 0));
       awaiting.sort((a, b) => (b.at || 0) - (a.at || 0));
-      const payload = { date: today, perMarket, totals, failures, awaiting, engineCounter };
+      // Dec 1, 2026 — failures census reconciliation: the header
+      // counts failed ATTEMPTS (totals.failed, uncapped) while the
+      // list shows at most one row per attempt (capped at 300). Group
+      // by phone so the UI can say "N sends across D contacts" and
+      // reconcile against the header total even in a grouped view.
+      // failedThreads is capped by the same 300-entry failures list.
+      const failedByPhone = {};
+      for (const f of failures) {
+        const k = f.phone || '';
+        if (!failedByPhone[k]) failedByPhone[k] = { phone: f.phone || '', name: f.name || '', market: f.market || '', attempts: 0, codes: {}, lastAt: 0 };
+        const g = failedByPhone[k];
+        g.attempts += 1;
+        if (f.failureCode) g.codes[f.failureCode] = (g.codes[f.failureCode] || 0) + 1;
+        if ((f.at || 0) > (g.lastAt || 0)) { g.lastAt = f.at; if (f.name) g.name = f.name; if (f.market) g.market = f.market; }
+      }
+      const failedThreads = Object.values(failedByPhone).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+      totals.failedThreads = failedThreads.length;
+      const payload = { date: today, perMarket, totals, failures, failedThreads, awaiting, engineCounter };
       try {
         await writeJson(s, cacheKey, { payload, savedAt: Date.now() });
       } catch (e) { /* fail-soft: stats still return the live payload */ }
@@ -1713,5 +2094,8 @@ exports._test = {
   },
   setMessageLookup(fn) {
     messageLookupOverride = fn || null;
+  },
+  setLinksFetch(fn) {
+    linksFetchImpl = fn || null;
   },
 };

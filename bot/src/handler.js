@@ -1246,17 +1246,28 @@ function createHandler(deps) {
         return respond(200, 'booking-unchanged');
       }
       let pickBooked = false;
-      try {
-        await hl.createAppointment({
-          contactId: evt.contactId,
-          startISO: pickSlot.startISO,
-          endISO: pickSlot.endISO,
-          title: `Seller call — ${contact.firstName || contact.name || 'seller'} — ${pickSlot.label}`,
-          ignoreDateRange: pickSlot.synthetic === true,
-        });
-        pickBooked = true;
-      } catch (e) {
-        log(`inbound-pick booking failed for ${evt.contactId}: ${e.message}`);
+      // Dec 1, 2026 — booking-address permanent fix (Christiana
+      // Alston): never book a contact with no property address — the
+      // booking would confirm bare and comps could never run from it.
+      // The 7.7 no-property gate above normally catches this first;
+      // this is the last-chance guard at the booking site itself, so
+      // no path can confirm a bare appointment. Blocked: fall through
+      // to the model, which asks for the address instead.
+      if (!contactPropertyAddress(contact)) {
+        log(`inbound-pick booking blocked for ${evt.contactId}: no property address on the contact — asking for the address instead of confirming bare`);
+      } else {
+        try {
+          await hl.createAppointment({
+            contactId: evt.contactId,
+            startISO: pickSlot.startISO,
+            endISO: pickSlot.endISO,
+            title: `Seller call — ${contact.firstName || contact.name || 'seller'} — ${pickSlot.label}`,
+            ignoreDateRange: pickSlot.synthetic === true,
+          });
+          pickBooked = true;
+        } catch (e) {
+          log(`inbound-pick booking failed for ${evt.contactId}: ${e.message}`);
+        }
       }
       if (pickBooked) {
         // 8.5.1 — pipeline auto-move (Oct 30, 2026, Troy): the booking
@@ -1666,6 +1677,14 @@ function createHandler(deps) {
         (s) => new Date(s.startISO).getTime() === new Date(result.slotStart).getTime()
       );
       if (slot) {
+        // Dec 1, 2026 — booking-address permanent fix (see pick site
+        // above): never confirm a bare booking. Ask for the property
+        // address instead — the booking waits until the address is on
+        // the contact, and nothing is confirmed that does not exist.
+        if (!contactPropertyAddress(contact)) {
+          log(`model booking blocked for ${evt.contactId}: no property address — asking for it instead of confirming bare`);
+          text = "Before I lock that in, what's the street address of the property? I want to make sure I have the right house on the booking.";
+        } else {
         try {
           await hl.createAppointment({
             contactId: evt.contactId,
@@ -1702,6 +1721,7 @@ function createHandler(deps) {
           const remaining = (slots || []).filter((s) => s.startISO !== slot.startISO);
           text = offerOrHandoff(remaining, "I couldn't lock that one in.");
         }
+        } // end address-guard else
       } else {
         // Structured book naming a time that is not a free slot: do NOT
         // send the model's confirmation for a booking that does not exist.

@@ -396,8 +396,23 @@ const REJECTION_PATTERNS = [
   // required, so plain interest ("want to sell", "thinking of selling")
   // still proceeds.
   /\b(don'?t|do not|dont)\s+(want\s+to|wanna)\s+sell\b/i,
-  /\bnot\s+(looking|planning)\s+to\s+sell\b/i,
-  /\bnot\s+(going|gonna)\s+to\s+sell\b/i,
+  // Dec 2, Sammy (1967 Wexford Ln, (252) 767-7707): "It is mine but we
+  // arent looking to sale" drew a walkaway reply and NO seal — the family
+  // caught "not looking to sell" but not the aren't/ain't contraction
+  // ("aren't/arent/ain't looking to sell"), the noun form ("looking to
+  // sale"), or the never / no-longer negations. The negation is required,
+  // so plain interest ("looking to sell", "thinking of selling") still
+  // proceeds.
+  /\b(not|aren'?t|ain'?t|never|no longer)\s+(looking|lookin|planning)\s+to\s+(sell|sale)\b/i,
+  // Dec 2: "not gonna sell" (no "to") missed while "not going to sell"
+  // sealed — the "to" is optional in the spoken form.
+  /\bnot\s+(going|gonna)\s+(to\s+)?sell\b/i,
+  // Dec 2: "I'll never sell" / "I'm never selling this house" are
+  // rejections — but "never sell ... for <price>" is a firm-price
+  // statement for the walkaway path, not a seal, so the rest of the
+  // sentence must not carry a "for" (price condition) or a reflexive
+  // ("ourselves"/"myself" = won't undersell).
+  /\bnever\s+sell(ing)?\b(?![^.!?]*\b(for|ourselves|myself)\b)/i,
   /\bleave me alone\b/i,
   /\bstop (bothering|contacting) me\b/i,
 ];

@@ -76,9 +76,10 @@ const script = (function () {
 })();
 
 function makeEl() {
-  return {
-    innerHTML: '', textContent: '', value: '', checked: false, scrollTop: 0,
+  const el = {
+    textContent: '', value: '', checked: false, scrollTop: 0,
     disabled: false, hidden: false, placeholder: '',
+    options: [], selectedIndex: 0,
     classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
     style: {},
     addEventListener() {},
@@ -86,6 +87,20 @@ function makeEl() {
     querySelectorAll() { return []; },
     focus() {}, select() {},
   };
+  // A <select> in the sandbox parses <option value="…"> tags out of
+  // innerHTML and resets selectedIndex to 0 on rebuild, like a real
+  // browser — the From-default tests (D15/D16) depend on that.
+  let _html = '';
+  Object.defineProperty(el, 'innerHTML', {
+    get() { return _html; },
+    set(v) {
+      _html = String(v == null ? '' : v);
+      const opts = [..._html.matchAll(/<option[^>]*value="([^"]*)"[^>]*>/gi)].map((m) => ({ value: m[1] }));
+      if (opts.length) { el.options = opts; el.selectedIndex = 0; }
+    },
+    configurable: true,
+  });
+  return el;
 }
 function makeSandbox(stateOverrides) {
   const els = {};
@@ -104,10 +119,13 @@ function makeSandbox(stateOverrides) {
       threadMsgFilter: 'all', panelTab: 'all-fields', topTab: 'conversations',
       notifTab: 'alert', composerExpanded: false, composerComment: false,
       allThreads: null, threads: [], selectedKey: null, selectedThread: null,
-      selectedContact: null, selectedDnd: null, newDividerAt: -1,
+      selectedContact: null, selectedDnd: null, newDividerAt: -1, settings: null,
       openrouter: { busy: false, status: null, text: '', model: '', provider: '', offerPrice: '', offerTerms: '' },
     }, stateOverrides || {}),
     MARKET_LABELS: { indianapolis: 'Indianapolis', carolina: 'Carolina', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida' },
+    // Page-level globals the From-default fns close over.
+    ourNumbers: null, composerFromSig: null, composerFromThreadKey: null,
+    dialFromSig: null, dialPodThreadKey: null,
     DND_CHANNELS: [
       { id: 'sms', label: 'Text Messages' },
       { id: 'email', label: 'Email' },
@@ -123,7 +141,11 @@ function makeSandbox(stateOverrides) {
     'failureCodeFromReason', 'statusTick', 'notifDir', 'notifDirLabel', 'notifWhen',
     'avatarInitials', 'avatarHue', 'avatarHtml', 'newDividerIndex',
     'threadSearchHay', 'visibleThreads', 'renderThreads', 'unreadCount',
-    'renderListTabs', 'LIST_TABS', 'sortLabel', 'renderSelectAllRow'];
+    'renderListTabs', 'LIST_TABS', 'sortLabel', 'renderSelectAllRow',
+    'slaEnabled', 'slaFirstMin', 'slaDueAt',
+    'renderComposerFrom', 'applyComposerFromDefault', 'renderDialFrom', 'applyDialFromDefault',
+    'marketFromPhone', 'toDateInputVal', 'panelDateField',
+    'renderSnippetsTable', 'renderTriggerLinksTable'];
   for (const name of fns) {
     const src = name === 'LIST_TABS' ? null : extractFn(script, name);
     if (!src) continue;
@@ -498,6 +520,337 @@ const LONG = 'Hi ROBERT, Jordan with Direct Property Buyers. I came across 636 Y
     assert.ok(script.includes('id="selectAllCheck"'), 'select-all checkbox renders');
     assert.ok(script.includes('class="row-check"'), 'per-row checkbox renders');
     assert.ok(script.includes('unread-badge'), 'unread count badge renders');
+  });
+
+  // ---- Section D: one-clean-fix sweep (Dec 1, 2026) — the live
+  // 4:57 PM check found the five tabs rendering BELOW the 500-row
+  // list, the search filter dropping on refresh, search going
+  // nowhere on Enter, a white empty center, and a 21-vs-518 unread
+  // contradiction. Each check below fails with its fix disabled. ----
+  await check('D1 panes.hidden beats display:grid — tab panels replace the panes in place', async () => {
+    assert.ok(/\.panes\.hidden\s*\{\s*display\s*:\s*none\s*\}/.test(html), 'the .panes.hidden rule must exist: .hidden alone loses to .panes display:grid (same specificity, later rule)');
+    assert.ok(!/\.cc-tab-panel\s*\{[^}]*max-width\s*:\s*1100px/.test(html), 'panels are full width, not a narrow column with a void right');
+    const fn = extractFn(script, 'setTopTab');
+    assert.ok(fn.includes("panes.classList.toggle('hidden'"), 'setTopTab hides the panes for non-Conversations tabs');
+    assert.ok(fn.includes('window.scrollTo(0, 0)'), 'switching tabs scrolls to the top so the panel is in view');
+  });
+
+  await check('D2 search filter survives the refresh — loadThreads re-runs the live query', async () => {
+    const fn = extractFn(script, 'loadThreads');
+    assert.ok(fn.includes("?action=search&q="), 'a live query re-runs the server search on the tick');
+    assert.ok(fn.includes('searchActive = true') || fn.includes('searchActive=true'), 'searchActive stays true while the query lives');
+    assert.ok(fn.includes('searchActive = false'), 'a cleared box clears searchActive and goes back to the plain list');
+  });
+
+  await check('D3 search Enter opens the top match directly', async () => {
+    assert.ok(/searchBox'\)\.addEventListener\('keydown'/.test(script), 'an Enter handler exists on the search box');
+    assert.ok(script.includes("ev.key !== 'Enter'"), 'the handler keys on Enter');
+    assert.ok(/visibleThreads\(\)[\s\S]*?selectThread\(list\[0\]\.key/.test(script), 'Enter opens the first visible (best) match');
+  });
+
+  await check('D4 thread count names both numbers — no 21-vs-518 contradiction', async () => {
+    const sb = makeSandbox({
+      listTab: 'all',
+      threads: [
+        { key: 'a', phone: '+12525551234', name: 'Ann', market: 'carolina', preview: 'hi', lastAt: Date.now(), unread: 2 },
+        { key: 'b', phone: '+13175559876', name: 'Bob', market: 'indianapolis', preview: 'yo', lastAt: Date.now() - 60000, unread: 0 },
+      ],
+    });
+    runIn(sb, 'renderThreads()');
+    const label = sb.__els.threadCount.textContent;
+    assert.ok(/2 conversations/.test(label), 'visible count: ' + label);
+    assert.ok(/1 unread/.test(label), 'unread count rides the same label: ' + label);
+  });
+
+  await check('D5 peek open loads a thread without marking it read', async () => {
+    const fn = extractFn(script, 'selectThread');
+    assert.ok(fn.includes("opts.peek"), 'selectThread takes a peek option');
+    assert.ok(fn.includes('&peek=1'), 'a peek open passes peek=1 to the thread action');
+    assert.ok(fn.includes('state.peekOpen'), 'peek state is tracked');
+    assert.ok(fn.includes('if (local && !peek) local.unread = 0'), 'a peek never zeroes the local unread badge');
+    assert.ok(apiSrc.includes("params.peek === '1'"), 'the server honors peek=1');
+    assert.ok(apiSrc.includes('markedRead: peek ? 0 : wasUnread'), 'a peek returns markedRead 0');
+  });
+
+  await check('D6 auto-open on load peeks the first thread (center never a white void)', async () => {
+    assert.ok(script.includes("selectThread(first.key, { peek: true })"), 'init peeks the first visible thread when no deep link exists');
+    assert.ok(script.includes('if (deep) selectThread(deep'), 'a deep link still wins over the auto-open');
+  });
+
+  await check('D7 Analytics renders the FULL failures census from stats.failures', async () => {
+    const fn = extractFn(script, 'renderAnalytics');
+    assert.ok(fn.includes('st.failures'), 'Analytics reads the server failures census');
+    assert.ok(fn.includes('failThreads'), 'the census reconciles sends against conversations');
+    assert.ok(fn.includes('failureCode'), 'each failure shows its carrier code');
+    assert.ok(fn.includes('an-scroll'), 'a long failures list scrolls internally');
+    assert.ok(script.includes("if (state.topTab === 'analytics') renderAnalytics();"), 'Analytics refreshes with the stats tick');
+    // Dec 1 census reconciliation (failures subagent): header names
+    // sends AND contacts AND the uncapped header total, with a capped
+    // note; a row click opens the conversation; archived failures
+    // are labelled, not hidden.
+    assert.ok(fn.includes('failed total'), 'the header names the uncapped failed total');
+    assert.ok(fn.includes('showing first 300'), 'the capped note appears when the list is shorter than the total');
+    assert.ok(fn.includes('data-fail-phone'), 'each failure row carries its phone for click-to-open');
+    assert.ok(fn.includes("setTopTab('conversations')"), 'a row click returns to Conversations and opens the thread');
+    assert.ok(fn.includes('Archived'), 'archived failures are labelled');
+    assert.ok(apiSrc.includes('failedThreads'), 'the server groups failures by phone');
+    assert.ok(apiSrc.includes('totals.failedThreads = failedThreads.length'), 'the server ships the distinct-contact count');
+    assert.ok(apiSrc.includes('archived: !!thread.archived'), 'failure entries carry the archived flag');
+  });
+
+  await check('D8 Settings saves SLA + team + notifications server-side', async () => {
+    assert.ok(apiSrc.includes("action === 'settings-get'"), 'settings-get action exists');
+    assert.ok(apiSrc.includes("action === 'settings-set'"), 'settings-set action exists');
+    assert.ok(apiSrc.includes("team: ['Troy Thomas', 'Paula Thomas', 'Irish Manay']"), 'the team seed is the real team');
+    const fn = extractFn(script, 'renderSettingsPanel');
+    assert.ok(fn.includes('settings-set'), 'the panel saves through settings-set');
+    assert.ok(fn.includes('setSlaEnabled'), 'the SLA toggle is a live control');
+    assert.ok(fn.includes('setTeamAddBtn'), 'team members can be added');
+    assert.ok(fn.includes('setNotifySound'), 'the sound toggle is a live control');
+  });
+
+  await check('D9 Manual Actions: real workflow list + working create/complete', async () => {
+    assert.ok(apiSrc.includes("action === 'ma-list'"), 'ma-list action exists');
+    assert.ok(apiSrc.includes("action === 'ma-create'"), 'ma-create action exists');
+    assert.ok(apiSrc.includes("action === 'ma-complete'"), 'ma-complete action exists');
+    const fn = extractFn(script, 'renderManualActions');
+    assert.ok(fn.includes('cc-workflows-api?action=list'), 'the dropdown reads the real workflow inventory');
+    assert.ok(fn.includes("action: 'ma-create'"), "Let's Start creates a task");
+    assert.ok(fn.includes('data-ma-done'), 'tasks complete from the row');
+    assert.ok(fn.includes("empty.classList.toggle('hidden'"), 'the empty state shows only when nothing is pending');
+  });
+
+  await check('D10 SLA sorts order by due time, unread first, and enable with an SLA', async () => {
+    const now = Date.now();
+    const sb = makeSandbox({
+      listTab: 'all',
+      sortMode: 'sla-overdue',
+      settings: { sla: { enabled: true, firstResponseMin: 15, resolutionMin: 60 } },
+      threads: [
+        { key: 'a', phone: '+12525550001', name: 'A', lastAt: now - 60 * 60000, unread: 1 },
+        { key: 'b', phone: '+12525550002', name: 'B', lastAt: now - 20 * 60000, unread: 1 },
+        { key: 'c', phone: '+12525550003', name: 'C', lastAt: now - 2 * 60000, unread: 1 },
+        { key: 'd', phone: '+12525550004', name: 'D', lastAt: now - 120 * 60000, unread: 0 },
+      ],
+    });
+    const order = runIn(sb, 'visibleThreads().map(function (t) { return t.key; })');
+    assert.deepStrictEqual(order, ['a', 'b', 'c', 'd'], 'longest overdue first, read thread last: ' + order);
+    const menuFn = extractFn(script, 'showSortMenu');
+    assert.ok(menuFn.includes('slaEnabled()'), 'the sort menu enables SLA sorts from the SLA setting');
+  });
+
+  await check('D11 composer From / dialer Call-from labels no longer truncate', async () => {
+    assert.ok(!script.includes("label: fmtPhone(n.number) + (n.market ? ' · ' + (MARKET_LABELS[n.market] || n.market) : '') + ' · Local'"), 'the " · Local" suffix is off the visible label (it survives only in the title tooltip)');
+    assert.ok(script.includes("title: fmtPhone(n.number)"), 'the full label survives as a tooltip');
+    assert.ok(/\.composer-fromto select\s*\{\s*max-width\s*:\s*320px/.test(html), 'the select is wide enough for a full number + market');
+  });
+
+  await check('D12 tab panels + panes scroll internally (no 500-row page scroll)', async () => {
+    assert.ok(/\.thread-list\s*\{[^}]*flex\s*:\s*1/.test(html), 'the thread list flexes inside a fixed-height pane');
+    assert.ok(/\.messages\s*\{[^}]*flex\s*:\s*1/.test(html), 'the messages pane flexes too');
+    assert.ok(/\.pane\s*\{[^}]*height\s*:\s*calc\(100vh - 300px\)/.test(html), 'panes are viewport-height, not content-height');
+  });
+
+  // ---- Section D, round 2: the 5:11 PM phone-thread findings ----
+  // "SF" pill (Troy: "that's not supposed to be there"), the empty
+  // red bar, the doubled composer, the contact pane that never
+  // closes, and From: defaulting to a 317 on a Carolina thread.
+  await check('D13 every display rule that hides has a winning hidden rule', async () => {
+    for (const rule of [
+      '.dnd-banner.hidden{display:none}',
+      '.disp-row[hidden]{display:none}',
+      '.composer-collapsed.hidden{display:none}',
+      '.composer-expanded.hidden{display:none}',
+      '.pane.hidden{display:none}',
+    ]) assert.ok(html.includes(rule), 'missing rule: ' + rule);
+    assert.ok(html.includes('.panes.hidden{display:none}'), 'the D1 panes rule still stands');
+  });
+
+  await check('D14 no per-bubble avatar in the thread (Troy: SF is not supposed to be there)', async () => {
+    const fn = extractFn(script, 'renderMessages');
+    assert.ok(fn, 'renderMessages found');
+    assert.ok(!fn.includes('msg-av'), 'no avatar span rides a bubble');
+    assert.ok(!fn.includes('avatarHtml('), 'no initials avatar is rendered per message');
+    assert.ok(!fn.includes('>US<'), 'no hardcoded US mark rides an outbound bubble');
+    // The avatar stays where HL puts it: list row, thread header, panel.
+    assert.ok(script.includes("avatarHtml(t.name, t.phone, 'row')"), 'list rows keep their avatar');
+    assert.ok(script.includes("avatarHtml(rc.name, t.phone, 'head')"), 'thread header keeps its avatar');
+    // "SF" itself is proven, not guessed: Sammy Felts, 1967 Wexford
+    // Ln — carolina.csv line 7367 — first + last initial.
+    assert.ok(script.includes('function avatarInitials'), 'the initials helper still exists for rows/header/panel');
+  });
+
+  const NUMBERS = {
+    numbers: {
+      indianapolis: ['+13179439205', '+13177950377'],
+      carolina: ['+12525387760', '+12523243038'],
+    },
+    flat: [
+      { market: 'indianapolis', number: '+13179439205' },
+      { market: 'indianapolis', number: '+13177950377' },
+      { market: 'carolina', number: '+12525387760' },
+      { market: 'carolina', number: '+12523243038' },
+    ],
+  };
+
+  await check('D15 composer From follows the thread (no 317 on a Carolina thread)', async () => {
+    const podFn = extractFn(script, 'renderDialPod');
+    assert.ok(podFn.includes('renderComposerFrom();'), 'opening a thread re-renders the composer From — it used to run only at numbers-load');
+    const sb = makeSandbox({ selectedKey: null, selectedThread: null });
+    runIn(sb, 'ourNumbers = ' + JSON.stringify(NUMBERS));
+    const sel = () => sb.__els.composerFrom;
+    const picked = () => { const o = sel().options[sel().selectedIndex]; return o && o.value; };
+    runIn(sb, 'renderComposerFrom()');
+    assert.strictEqual(picked(), '+13179439205', 'no thread open: first flat number (index 0)');
+    runIn(sb, "state.selectedKey = 'c1'; state.selectedThread = { key: 'c1', phone: '+12527677707', name: 'Sammy Felts', market: 'carolina', ourNumber: '+12525387760' }; renderComposerFrom();");
+    assert.strictEqual(picked(), '+12525387760', 'Carolina thread defaults to its own 252 number, not the 317: ' + picked());
+    assert.strictEqual(sel().options[0].value, '+12525387760', 'the thread market leads the list');
+    runIn(sb, "state.selectedKey = 'i1'; state.selectedThread = { key: 'i1', phone: '+13175550100', name: 'Indy Seller', market: 'indianapolis', ourNumber: '+13177950377' }; renderComposerFrom();");
+    assert.strictEqual(picked(), '+13177950377', 'switching threads re-defaults to the new thread number: ' + picked());
+    runIn(sb, 'document.getElementById("composerFrom").selectedIndex = 2; renderComposerFrom();');
+    assert.strictEqual(picked(), '+12525387760', 'a manual pick (a 252 on an Indy thread) is not clobbered by a re-render on the same thread');
+  });
+
+  await check('D16 dialer Call-from follows the thread and never forces flat[0]', async () => {
+    const sb = makeSandbox({ selectedKey: 'c1', selectedThread: { key: 'c1', phone: '+12527677707', name: 'Sammy Felts', market: 'carolina', ourNumber: '+12525387760' } });
+    runIn(sb, 'ourNumbers = ' + JSON.stringify(NUMBERS));
+    runIn(sb, 'renderDialFrom();');
+    const sel = sb.__els.dialFrom;
+    assert.strictEqual(sel.options[0].value, '+12525387760', 'Carolina numbers lead the dialer list');
+    assert.strictEqual(sel.options[sel.selectedIndex].value, '+12525387760', 'Call-from defaults to the thread number');
+    // A thread with no ourNumber and no market: the default must NOT
+    // force flat[0] (a 317) — the seller's area code (252) picks the
+    // Carolina number instead (Dec 1, 2026 — one-clean-fix).
+    runIn(sb, "state.selectedThread = { key: 'x1', phone: '+12520000000', name: 'No Market', market: '', ourNumber: null }; document.getElementById('dialFrom').selectedIndex = 2; applyDialFromDefault();");
+    assert.strictEqual(sel.options[sel.selectedIndex].value, '+12525387760', 'no number + no market infers carolina from the 252 area code, never flat[0]');
+    const fn = extractFn(script, 'applyDialFromDefault');
+    assert.ok(!fn.includes('want = ourNumbers.flat[0].number'), 'the flat[0] fallback assignment is gone from the dialer default');
+  });
+
+  await check('D19 composer From infers the market from the seller area code (no market, no ourNumber)', async () => {
+    const sb = makeSandbox({ selectedKey: null, selectedThread: null });
+    runIn(sb, 'ourNumbers = ' + JSON.stringify(NUMBERS));
+    const sel = () => sb.__els.composerFrom;
+    const picked = () => { const o = sel().options[sel().selectedIndex]; return o && o.value; };
+    // Bot-made contact (Sammy's shape): no market, no ourNumber, a
+    // Carolina 252 phone — the composer must land on a 252, never
+    // the 317 flat[0].
+    runIn(sb, "state.selectedKey = 'x1'; state.selectedThread = { key: 'x1', phone: '+12527677707', name: 'Sammy Felts', market: '', ourNumber: null }; renderComposerFrom();");
+    assert.strictEqual(picked(), '+12525387760', '252 thread with no market defaults to a 252 number: ' + picked());
+    // Mirror: a 317 phone with no market lands on a 317.
+    runIn(sb, "state.selectedKey = 'x2'; state.selectedThread = { key: 'x2', phone: '+13175550100', name: 'Indy No Market', market: '', ourNumber: null }; renderComposerFrom();");
+    assert.strictEqual(picked(), '+13179439205', '317 thread with no market defaults to a 317 number: ' + picked());
+    // Unknown area code (no sender pool): nothing to infer — the
+    // list stays in flat order and the first option stands.
+    runIn(sb, "state.selectedKey = 'x3'; state.selectedThread = { key: 'x3', phone: '+12025550100', name: 'DC Seller', market: '', ourNumber: null }; renderComposerFrom();");
+    assert.strictEqual(picked(), '+13179439205', 'unknown area code leaves the flat[0] manual pick: ' + picked());
+  });
+
+  await check('D20 original agreement + contract date open a date picker (not a text box)', async () => {
+    assert.ok(html.includes("panelDateField('pOrigAgreement'"), 'original_agreement_date renders the date field');
+    assert.ok(html.includes("panelDateField('pContractDate'"), 'Contract Date renders the date field');
+    assert.ok(!html.includes("panelField('pOrigAgreement'"), 'the text-box call for original_agreement_date is gone');
+    assert.ok(!html.includes("panelField('pContractDate'"), 'the text-box call for Contract Date is gone');
+    assert.ok(html.includes("panelField('pClosing'"), 'Closing Date stays a text box — it feeds the contract flow, out of scope');
+    const sb = makeSandbox();
+    const norm = (v) => runIn(sb, 'toDateInputVal(' + JSON.stringify(v) + ')');
+    assert.strictEqual(norm('2026-12-02'), '2026-12-02');
+    assert.strictEqual(norm('12/02/2026'), '2026-12-02');
+    assert.strictEqual(norm('2/3/2026'), '2026-02-03');
+    assert.strictEqual(norm('2026-12-02T00:00:00.000Z'), '2026-12-02');
+    assert.strictEqual(norm(''), '');
+    assert.strictEqual(norm(null), '');
+    assert.strictEqual(norm('not a date'), '');
+    const field = runIn(sb, "panelDateField('pOrigAgreement', 'original_agreement_date', '12/02/2026')");
+    assert.ok(field.includes('type="date"'), 'the field is a date picker: ' + field);
+    assert.ok(field.includes('value="2026-12-02"'), 'an old MM/DD/YYYY value still shows in the picker');
+    assert.ok(field.includes('id="pOrigAgreement"'), 'the save path still reads the same id');
+  });
+
+  await check('D21 phone view: composer From select takes the full row width, no truncation', async () => {
+    // Dec 1, Sammy thread, phone view: the From label read "India..." —
+    // the select sat inside an inline <span>, so its width:100% resolved
+    // against a shrink-to-fit parent and the "(317) 943-9205 ·
+    // Indianapolis" label clipped. On phones the From/To row stacks and
+    // each span is a full-width flex row with the select flexing to fill
+    // the rest of the row, so the whole label renders.
+    assert.ok(html.includes('.composer-fromto{flex-direction:column;align-items:stretch;gap:6px}'), 'the phone row stretches full width');
+    assert.ok(html.includes('.composer-fromto>span{display:flex;align-items:center;gap:6px;width:100%}'), 'each From/To span is a full-width flex row');
+    assert.ok(html.includes('.composer-fromto select{max-width:100%;flex:1;min-width:0}'), 'the select flexes to fill the row');
+    assert.ok(!html.includes('.composer-fromto{flex-direction:column;align-items:flex-start'), 'the old shrink-to-fit phone rule is gone');
+  });
+
+  await check('D17 re-opening the open thread does not re-fetch (atTop only)', async () => {
+    const fn = extractFn(script, 'selectThread');
+    assert.ok(fn, 'selectThread found');
+    assert.ok(fn.includes('opts.atTop') && fn.includes('state.peekOpen') && fn.includes('state.selectedThread.key === threadKey'), 'an atTop re-open of the already really-open thread short-circuits');
+    assert.ok(fn.includes('renderMessages({ atTop: true })'), 'the short-circuit still re-renders + scrolls to the top');
+    assert.ok(!fn.includes('toBottom') || fn.includes("opts.atTop && !peek"), 'a post-send re-select (toBottom) never takes the short-circuit — it must fetch the sent bubble');
+    assert.ok(script.includes("selectThread(state.selectedKey, { toBottom: true })"), 'sendCurrent still re-selects after sending');
+  });
+
+  await check('D18 snippets + trigger links render from the server — no dashes, no dead controls', async () => {
+    // Source-level: the hardcoded name list and the dead toasts are gone.
+    assert.ok(!script.includes('SNIPPET_NAMES'), 'SNIPPET_NAMES is gone from the page');
+    assert.ok(!script.includes('data-snippet-name'), 'the old name-only composer menu is gone');
+    assert.ok(!script.includes('Bodies live only in HighLevel'), 'the dashes admission note is gone');
+    assert.ok(!script.includes('Snippet folders are managed in HighLevel for now'), 'the folders dead toast is gone');
+    assert.ok(!script.includes("Trigger links aren't in the Command Center yet"), 'the trigger-links dead toast is gone');
+    assert.ok(!script.includes('New snippets are created in HighLevel for now'), 'the new-snippet dead toast is gone');
+    assert.ok(script.includes('data-snippet-id'), 'composer snippet menu inserts by id from state.snippets');
+    assert.ok(script.includes('data-tl-insert'), 'composer trigger-link menu inserts a real URL');
+    assert.ok(script.includes('openTlModal(null)'), 'tlAdd opens the link modal, not a toast');
+    assert.ok(script.includes('openSnipModal(null)'), 'snipNew opens the snippet modal');
+    assert.ok(!script.includes('Analyze'), 'the dead Analyze chip is gone');
+
+    // Snippets render: a filled body shows, an empty body says Body
+    // pending — never a bare dash column.
+    const sb = makeSandbox({
+      snippets: [
+        { id: 's1', name: 'Thank you', body: 'Thanks for your time today.', folder: 'General', type: 'SMS', updatedAt: Date.now() },
+        { id: 's2', name: 'Blast - Carolina', body: '', folder: 'General', type: 'SMS', updatedAt: Date.now() },
+      ],
+      snippetFolders: ['General'], snipView: 'all', snipFolderFilter: null,
+    });
+    runIn(sb, 'renderSnippetsTable("");');
+    const html = sb.__els.snipTableBody.innerHTML;
+    assert.ok(html.includes('Thanks for your time today.'), 'a filled body renders in the table');
+    assert.ok(html.includes('Body pending'), 'an empty body is honestly labelled Body pending');
+    assert.ok(html.includes('data-snip-add-body="s2"'), 'Body pending rows offer Add body');
+    assert.ok(!/<td>—<\/td><td>—<\/td>/.test(html), 'no all-dash row: body/folder/type/date are real');
+
+    // Folders view: one row per folder with a count.
+    runIn(sb, 'state.snipView = "folders"; renderSnippetsTable("");');
+    const fhtml = sb.__els.snipTableBody.innerHTML;
+    assert.ok(fhtml.includes('General') && fhtml.includes('2 snippets'), 'folders view lists the folder + count');
+
+    // Trigger links render: destination labelled honestly, fieldKey +
+    // Copy, date shown, Edit/Delete actions present.
+    const sb2 = makeSandbox({
+      triggerLinks: [
+        { id: 'lnk_1', name: 'First tag', redirectTo: 'https://example.com/offer', triggerUrl: null, fieldKey: 'abc123', dateAdded: '2026-11-20T10:00:00.000Z' },
+      ],
+      triggerLinksError: null,
+    });
+    runIn(sb2, 'renderTriggerLinksTable();');
+    const thtml = sb2.__els.tlTableBody.innerHTML;
+    assert.ok(thtml.includes('First tag'), 'link name renders');
+    assert.ok(thtml.includes('https://example.com/offer'), 'destination renders');
+    assert.ok(thtml.includes('(destination)'), 'a redirectTo without a trigger URL is labelled destination, not passed off as the tracked URL');
+    assert.ok(thtml.includes('abc123') && thtml.includes('data-tl-copy="abc123"'), 'link key + Copy button render');
+    assert.ok(thtml.includes('data-tl-edit="lnk_1"') && thtml.includes('data-tl-del="lnk_1"'), 'Edit/Delete row actions render');
+    assert.ok(thtml.includes('Nov 20'), 'date added renders');
+
+    // Empty list: the empty state shows, no rows.
+    const sb3 = makeSandbox({ triggerLinks: [], triggerLinksError: null });
+    runIn(sb3, 'renderTriggerLinksTable();');
+    assert.strictEqual(sb3.__els.tlTableBody.innerHTML, '', 'zero links means zero rows');
+    assert.ok(sb3.__els.tlEmpty.textContent.includes('No links available'), 'the empty state is the honest one');
+
+    // HL read failure: the real error surfaces, never a fake empty state.
+    const sb4 = makeSandbox({ triggerLinks: [], triggerLinksError: 'HL 403: links.readonly not granted' });
+    runIn(sb4, 'renderTriggerLinksTable();');
+    assert.ok(sb4.__els.tlEmpty.textContent.includes('HL 403'), 'a failed HL read shows the real error');
   });
 
   console.log('');

@@ -101,32 +101,12 @@ const deps = {
   sendSms: null,
   random: null,
   hlFetch: null,
-  notifyOutboundSend: null,
 };
 function sendSmsImpl() {
   return deps.sendSms || lib.sendSms;
 }
 function randomImpl() {
   return deps.random ? deps.random() : Math.random();
-}
-// Lazy push-module loader (Dec 1, 2026 — per-send buzz patch):
-// require('./cc-push') is deferred until first use so a missing
-// push module can never break the tick's load path. Mirrors the
-// watchdog's pushModule() (same file, same pattern). Tests inject
-// the notifier directly through deps.notifyOutboundSend — see
-// _test.setNotifyOutboundSend below.
-let _pushModule = null;
-let _pushModuleTried = false;
-function pushModule() {
-  if (_pushModuleTried) return _pushModule;
-  _pushModuleTried = true;
-  try { _pushModule = require('./cc-push'); } catch (e) { _pushModule = null; }
-  return _pushModule;
-}
-function notifyOutboundSendImpl() {
-  if (deps.notifyOutboundSend) return deps.notifyOutboundSend;
-  const m = pushModule();
-  return m ? m.notifyOutboundSend : null;
 }
 
 function makeStore(name, factory, event) {
@@ -1415,31 +1395,12 @@ async function tick(now, event) {
       // the record as 'ended-already-texted' — a send the counts
       // never show. Fail-soft: the end-of-tick flush still runs.
       try { await flushEnrollIndex(es, idx); } catch (e) { /* end-of-tick flush still runs */ }
-      // Dec 1, 2026 (Conversations parity — per-send buzz): the
-      // send LANDED (record + counter + index all saved above), so
-      // buzz Troy's phone the way HighLevel pops on an outbound
-      // send. Fail-soft and bounded: sendToAll never throws and
-      // never blocks past ~3s, and a push failure must never
-      // un-send or re-queue a landed send — hence the try/catch.
-      // First texts only: this is the tick's send-success block;
-      // the manual Conversations send does NOT buzz (Troy himself
-      // sending).
-      try {
-        const notify = notifyOutboundSendImpl();
-        if (typeof notify === 'function') {
-          await notify(
-            {
-              phone: rec.phone,
-              name: rec.name || '',
-              preview: body,
-              messageId: msg.id,
-              market: market,
-              at: ts,
-            },
-            event
-          );
-        }
-      } catch (e) { /* push is best-effort; the send already landed */ }
+      // Dec 2, 2026 (inbound-only notifications, Troy): the per-send
+      // buzz that lived here is REMOVED — notifications fire on INBOUND
+      // seller replies only, never on outbound sends. The Dec 1
+      // outbound-send buzz (notifyOutboundSend + buildOutboundSendPayload
+      // in cc-push.js) is deleted with it; do not re-add a send notifier
+      // without Troy's word.
       res.action = 'sent';
       res.messageId = msg.id;
       break;
@@ -1658,9 +1619,6 @@ module.exports._test = {
   setSendSms(fn) {
     deps.sendSms = fn || null;
   },
-  setNotifyOutboundSend(fn) {
-    deps.notifyOutboundSend = fn || null;
-  },
   setRandom(fn) {
     deps.random = fn || null;
   },
@@ -1675,7 +1633,6 @@ module.exports._test = {
     deps.sendSms = null;
     deps.random = null;
     deps.hlFetch = null;
-    deps.notifyOutboundSend = null;
     for (const k of Object.keys(lastIndexScanAt)) delete lastIndexScanAt[k];
     pipelineCache.clear();
   },
