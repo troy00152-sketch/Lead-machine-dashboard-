@@ -85,7 +85,7 @@ const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, co
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
-const { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, resolveNamedDay, resolveDayFromHistory, findBareTimePickSlot, buildInSchedulePickSlot, resolveNamedMonth, resolveSchedulingMonth, findDatePick, findInboundPickSlot, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion } = require('./booking');
+const { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, resolveNamedDay, resolveDayFromHistory, findBareTimePickSlot, buildInSchedulePickSlot, resolveNamedMonth, resolveSchedulingMonth, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion } = require('./booking');
 const { ensureLeadOpportunity } = require('./pipeline');
 const wf = require('./wordfilter');
 
@@ -964,16 +964,19 @@ function createHandler(deps) {
     // this entirely — they get acknowledgments, never fresh offers.
     let daySlots = [];
     const declinedSet = new Set((decline.days || []).map((d) => String(d).toLowerCase()));
-    // SCHEDULING month only (Nov 14, 2026, Paula root cause): the raw
-    // resolveNamedMonth matched ANY month name, so "trying to move in
-    // february" — a MOVE timeline, not a scheduling request — fetched
-    // February's (synthetic) slots and step 8.6's deterministic offer
-    // sent them as "...in February", returning BEFORE the model path
-    // and its step-11.9 foreign-month guard ever ran. That is why the
-    // dfaaef4 guard, correct and deployed, never fired live (three
-    // times). resolveSchedulingMonth nulls a month named only as a
-    // move timeline; a month the seller directs the call to ("check
-    // back in February", "talk in December") still resolves.
+    // SCHEDULING month only (Nov 14, 2026, Paula root cause; widened
+    // Dec 2, 2026, Daryl Jarman): the raw resolveNamedMonth matched ANY
+    // month name, so "trying to move in february" — a MOVE timeline, not
+    // a scheduling request — fetched February's (synthetic) slots and
+    // step 8.6's deterministic offer sent them as "...in February",
+    // returning BEFORE the model path and its step-11.9 foreign-month
+    // guard ever ran. Dec 2 proved the hole was wider than moves:
+    // "I just had it appraised in April it appraised for 465k" became
+    // "Thursday at 8:00 AM ... in April". resolveSchedulingMonth now
+    // resolves a month ONLY when the seller directs the CALL to it
+    // (hasSchedulingMonthIntent) — any other month mention (move,
+    // appraisal, purchase, closing, lease) resolves to null and the
+    // seller hears the real near-term times in Ashley's exact shape.
     const namedMonth = resolveSchedulingMonth(inboundText, now(), config.timezone);
     // Dec 1, 2026, Michael Wilson: the seller's stated day lives in an
     // EARLIER message ("Friday is my day off") — the current message
@@ -1309,7 +1312,12 @@ function createHandler(deps) {
     // picks are excluded: a named date+time that failed to book (taken
     // time) stays with the model for taken-time handling, not a generic
     // month offer.
-    if (namedMonth && monthSlots.length && !existing.length && !daySlots.length && !datePick) {
+    // Dec 2, 2026 (Daryl Jarman widening): the "in <Month>" suffix below
+    // may only fire for a genuine scheduling month — the trigger re-checks
+    // call-direction intent here, so even if resolveSchedulingMonth's
+    // contract ever widens again, a non-scheduling month can never reach
+    // this template.
+    if (namedMonth && monthSlots.length && !existing.length && !daySlots.length && !datePick && hasSchedulingMonthIntent(inboundText, namedMonth)) {
       // Nov 7, Nancy Wise: the month offer listed ALL slots as a wall of
       // full timestamps ("Tuesday, December 1 at 8:00 AM, ...") — Troy:
       // "the time table looks stupid." Offer at most 3, in short
