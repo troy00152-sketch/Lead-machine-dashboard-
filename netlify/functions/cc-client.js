@@ -382,11 +382,13 @@ class CcClient {
     const idx = (await readJson(cs, 'index')) || { updatedAt: 0, threads: {} };
     if (!idx.threads || typeof idx.threads !== 'object') idx.threads = {};
     // Preview/lastDir come from the last REAL message, never a Sam
-    // note / draft suggestion (kind 'note' / 'suggestion').
+    // note / draft suggestion / DND system line (kind 'note' /
+    // 'suggestion' / 'dnd-event') — a DND seal must never become
+    // the preview or flip lastStatus.
     let last = null;
     for (let i = thread.messages.length - 1; i >= 0; i--) {
       const cand = thread.messages[i];
-      if (cand && cand.kind !== 'note' && cand.kind !== 'suggestion') {
+      if (cand && cand.kind !== 'note' && cand.kind !== 'suggestion' && cand.kind !== 'dnd-event') {
         last = cand;
         break;
       }
@@ -398,10 +400,13 @@ class CcClient {
       preview: last ? previewText(last.body, 120) : '',
       lastAt: last ? last.at : thread.updatedAt || 0,
       lastDir: last ? last.dir : null,
+      // Dec 1, 2026 — failures census: this writer used to drop
+      // lastStatus, so every bot send via cc-client wiped the thread
+      // from the Failed filter and its ✗ pill. Same shape as the
+      // other writers now.
+      lastStatus: last ? (last.status || '') : '',
       // Dec 1, 2026 — Conversations parity ("Manual Messages" sort):
       // ms epoch of the last MANUAL outbound (kind 'manual'), else 0.
-      // (No lastStatus line in this writer — the line sits after
-      // lastDir, same shape as the other writers.)
       lastManualAt: lastManualAtOf(thread.messages),
       unread: thread.unread || 0,
     };
@@ -674,13 +679,24 @@ class CcClient {
     const o = opts || {};
     const key = o.contactId ? keyOf(o.contactId) : null;
     const enrollment = key ? await this._loadEnrollment(key, event) : null;
+    // Thread fallback (Dec 1, 2026 — booking-address permanent fix):
+    // when no enrollment matches, the conversation thread is the next
+    // address source (a seller who stated the property in chat). The
+    // appointments layer still fail-closes when neither carries one.
+    const fallback = enrollment ? null : (key ? await this.getContact(key, event).catch(() => null) : null);
+    const src = enrollment || fallback || {};
     const rec = await this._appointmentsApi.createAppointment({
       calendarId: o.calendarId || appointmentsDefault.CALENDAR_ID,
       contactId: key,
-      phone: (enrollment && enrollment.phone) || (key ? e164Of(key) : ''),
-      name: (enrollment && enrollment.name) || o.name || '',
-      email: (enrollment && enrollment.email) || o.email || '',
-      address1: (enrollment && (enrollment.address1 || enrollment.address)) || o.address1 || '',
+      phone: (src && src.phone) || (key ? e164Of(key) : ''),
+      name: (src && src.name) || o.name || '',
+      email: (src && src.email) || o.email || '',
+      address1: (src && (src.address1 || src.address)) || o.address1 || '',
+      city: (src && src.city) || o.city || '',
+      state: (src && src.state) || o.state || '',
+      postalCode: (src && (src.postalCode || src.zip)) || o.postalCode || o.zip || '',
+      market: (enrollment && enrollment.market) || o.market || '',
+      tags: (src && Array.isArray(src.tags) ? src.tags.map((t) => String(t)) : (Array.isArray(o.tags) ? o.tags.map((t) => String(t)) : [])),
       title: o.title || '',
       startISO: o.startISO || o.startTime,
       endISO: o.endISO || o.endTime,

@@ -150,35 +150,6 @@ function buildReplyPayload(input) {
     at: r.at || Date.now(),
   };
 }
-// Outbound first text (Dec 1, 2026 — Conversations parity): Troy
-// wants his phone to pop when a message GOES OUT, the way
-// HighLevel pops on an outbound send — not only when a seller
-// replies. Same payload shape as the reply push. The tag is
-// per-SEND (message id), not per-thread: every send pops its own
-// banner instead of replacing the previous one for the same seller.
-// The title names it as a sent text so the banner never reads like
-// an inbound reply.
-function buildOutboundSendPayload(input) {
-  const r = input || {};
-  const key = r.threadKey || phoneKey(r.phone);
-  const name = String(r.name || '').trim();
-  const who = name || formatPhone(r.phone);
-  const preview = previewText(r.preview || r.body || '', 120);
-  const sendId = String(r.messageId || '').trim() || String(r.at || Date.now());
-  return {
-    title: who ? 'Text sent — ' + who : 'Text sent',
-    body: preview || 'First text sent.',
-    icon: ICON,
-    badge: ICON,
-    tag: 'cc-sent-' + key + '-' + sendId,
-    url: '/conversations.html?thread=' + encodeURIComponent(key),
-    type: 'outbound-send',
-    threadKey: key,
-    messageId: r.messageId || null,
-    market: r.market || '',
-    at: r.at || Date.now(),
-  };
-}
 function buildAppointmentPayload(input) {
   const r = input || {};
   const when = formatWhen(r.startMs, r.startISO);
@@ -402,20 +373,12 @@ async function notifyAppointment(input, event) {
 async function notifyInboundCall(input, event) {
   return sendToAll(buildInboundCallPayload(input), event, { ttl: 120, urgency: 'high' });
 }
-// Engine stall wake-up: high urgency, ~120s TTL (see
-// buildEngineStallPayload). Fail-soft like the other notifiers —
-// sendToAll never throws and never blocks past ~3s.
-// Engine stall wake-up: high urgency, ~120s TTL (see
-// buildEngineStallPayload). Fail-soft like the other notifiers —
-// sendToAll never throws and never blocks past ~3s.
+// Dec 2, 2026 (inbound-only notifications, Troy): the outbound-send
+// buzz (notifyOutboundSend + buildOutboundSendPayload) is DELETED —
+// notifications fire on INBOUND seller replies only, never on outbound
+// sends. Do not re-add a send notifier without Troy's word.
 async function notifyEngineStall(input, event) {
   return sendToAll(buildEngineStallPayload(input), event, { ttl: 120, urgency: 'high' });
-}
-// Outbound-send buzz (Dec 1, 2026): normal urgency, default
-// 24h TTL like the reply push — a send is not an emergency, but
-// the banner must arrive. Fail-soft like the other notifiers.
-async function notifyOutboundSend(input, event) {
-  return sendToAll(buildOutboundSendPayload(input), event);
 }
 
 module.exports = {
@@ -424,7 +387,6 @@ module.exports = {
   buildAppointmentPayload,
   buildInboundCallPayload,
   buildEngineStallPayload,
-  buildOutboundSendPayload,
   getPublicKey,
   vapidDetails,
   validSubscription,
@@ -436,7 +398,6 @@ module.exports = {
   notifyAppointment,
   notifyInboundCall,
   notifyEngineStall,
-  notifyOutboundSend,
   formatPhone,
   formatWhen,
 };

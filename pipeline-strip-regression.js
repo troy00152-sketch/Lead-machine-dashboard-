@@ -49,7 +49,7 @@ function extractFn(src, name) {
 
 const varLines = html.split('\n').filter((l) => l.startsWith('var PIPELINE_STRIP_') || l.startsWith('var pipelineStripGen') || l.startsWith('var pipelineStripLast') || l.startsWith('var pipelineStripStats')).join('\n');
 const STRIP_CODE = varLines + '\n' + [
-  'esc', 'pipelineStripUrl', 'pipelineStripTime', 'pipelineStripConnectNote',
+  'esc', 'pipelineStripUrl', 'pipelineStripTime', 'pipelineStripDayTime', 'pipelineStripConnectNote',
   'pipelineStripLoadCache', 'pipelineStripSaveCache', 'pipelineStripUnavailable',
   'pipelineStripFetchOnce', 'pipelineStripFetchStats', 'pipelineStripStatsCell', 'pipelineStripRenderData', 'renderPipelineStrip',
 ].map((n) => extractFn(html, n)).join('\n');
@@ -108,12 +108,34 @@ function sequenceFetch(impls) {
 const respOk = (payload) => async () => ({ status: 200, json: async () => payload });
 const respTimeoutPage = async () => ({ status: 200, json: async () => { throw new Error('Unexpected token < in JSON at position 0'); } });
 
-function makeSandbox(fetchImpl, storage) {
+// Nov 28, 2026 — the strip grew a stats leg: renderPipelineStrip
+// fires ONE parallel fetch to cc-conversations-api?action=stats
+// (the replies/messages tiles), separate from the strip feed. The
+// section mocks below model only the STRIP feed, so the stats fetch
+// is answered here: a stats-shaped payload ({totals:{replies,
+// attempts}}) by default, or the same failure mode when the section
+// says the network is down (opts.stats: 'throw' | 'timeout' | object).
+// The wrapper never touches the impl's own .calls counter — f.calls
+// stays the STRIP-feed count, exactly as the original checks assert —
+// and carries its own .statsCalls for the stats leg.
+const STATS_OK = { totals: { replies: 18, attempts: 25 } };
+function makeSandbox(fetchImpl, storage, opts) {
+  const o = opts || {};
+  const fetch = async (url, urlOpts) => {
+    if (String(url).includes('action=stats')) {
+      fetch.statsCalls += 1;
+      if (o.stats === 'throw') throw new Error('network unreachable');
+      if (o.stats === 'timeout') return { status: 200, ok: true, json: async () => { throw new Error('Unexpected token < in JSON at position 0'); } };
+      return { status: 200, ok: true, json: async () => (o.stats && typeof o.stats === 'object' ? o.stats : STATS_OK) };
+    }
+    return fetchImpl(url, urlOpts);
+  };
+  fetch.statsCalls = 0;
   const zone = { innerHTML: '' };
   const sandbox = {
     console,
     setTimeout,
-    fetch: fetchImpl,
+    fetch,
     localStorage: storage,
     ccEl: (id) => (id === 'pipelineStripZone' ? zone : null),
   };
@@ -121,7 +143,7 @@ function makeSandbox(fetchImpl, storage) {
   vm.runInContext(STRIP_CODE, sandbox);
   // Keep the suite fast; the production default (3000) is asserted below.
   sandbox.PIPELINE_STRIP_RETRY_DELAY_MS = 0;
-  return { sandbox, zone };
+  return { sandbox, zone, fetch };
 }
 
 (async () => {
@@ -139,11 +161,15 @@ function makeSandbox(fetchImpl, storage) {
     const out = sb.zone.innerHTML;
     check('1 live render shows LIVE FROM CRM + 18 replies', out.includes('LIVE FROM CRM') && out.includes('>18<'), out.slice(0, 300));
     check('1 live render shows the real As of footer', out.includes('As of') && out.includes('ET'));
-    check('1 success fetched exactly once (no needless retry)', f.calls === 1, 'calls=' + f.calls);
+    check('1 success: strip feed fetched once, stats leg fetched once (no needless retry)', f.calls === 1 && sb.fetch.statsCalls === 1, 'strip calls=' + f.calls + ' stats calls=' + sb.fetch.statsCalls);
     const raw = storage.getItem(CACHE_KEY);
     check('1 last-good saved under ' + CACHE_KEY, !!raw);
     const entry = raw ? JSON.parse(raw) : null;
-    check('1 last-good holds the production payload shape', !!entry && entry.payload && entry.payload.outcome === 'ok' && entry.payload.repliesToday === 18 && typeof entry.savedAt === 'string', raw && raw.slice(0, 200));
+    // Nov 28, 2026 — cache-clean rule: the cache holds ONLY the CRM
+    // figures (booked / under contract). Replies + messages are
+    // stats-owned and are NEVER cached, so repliesToday must be
+    // absent from the saved payload.
+    check('1 last-good holds the production payload shape (CRM figures only, replies never cached)', !!entry && entry.payload && entry.payload.outcome === 'ok' && entry.payload.bookedCount === 1 && entry.payload.underContractCount === 2 && !('repliesToday' in entry.payload) && typeof entry.savedAt === 'string', raw && raw.slice(0, 200));
     check('1 no vendor name in the rendered strip', !out.includes('HighLevel'));
   }
 
@@ -153,21 +179,25 @@ function makeSandbox(fetchImpl, storage) {
     const f = okFetch(GOOD);
     const { sandbox, zone } = makeSandbox(f, storage);
     const p = sandbox.renderPipelineStrip(); // not awaited: first paint must already be the cache
-    check('2 first paint is the cached numbers, no LOADING flash', zone.innerHTML.includes('>7<') && !zone.innerHTML.includes('LOADING'), zone.innerHTML.slice(0, 300));
+    // Nov 28, 2026 — replies/messages are stats-owned now: the first
+    // paint shows the cached CRM numbers (the booked detail) with the
+    // SMS cards as "…" until the stats fetch lands. The cached
+    // repliesToday (7) must NEVER leak into the render as a live figure.
+    check('2 first paint is the cached numbers, no LOADING flash', zone.innerHTML.includes('Seller call — 123 Main St') && zone.innerHTML.includes('…') && !zone.innerHTML.includes('LOADING') && !zone.innerHTML.includes('>7<'), zone.innerHTML.slice(0, 300));
     await p;
     check('2 background refresh re-renders the fresh numbers', zone.innerHTML.includes('>18<') && !zone.innerHTML.includes('last known numbers'), zone.innerHTML.slice(0, 300));
     const entry = JSON.parse(storage.getItem(CACHE_KEY));
-    check('2 refresh updated the last-good cache', entry.payload.repliesToday === 18);
+    check('2 refresh updated the last-good cache', entry.savedAt !== '2026-11-19T18:31:00.000Z' && entry.payload.outcome === 'ok' && entry.payload.bookedCount === 1, JSON.stringify(entry).slice(0, 200));
   }
 
   // ---------- 3. Timeout-page failure WITH cache: last-good stays, labeled, retried ----------
   {
     const storage = makeStorage(seedCache(CACHED_OLD));
     const f = timeoutPageFetch();
-    const { sandbox, zone } = makeSandbox(f, storage);
+    const { sandbox, zone, fetch: fw } = makeSandbox(f, storage, { stats: 'timeout' });
     await sandbox.renderPipelineStrip();
-    check('3 auto-retry: 3 attempts before falling back', f.calls === 3, 'calls=' + f.calls);
-    check('3 last-good numbers stay up on failure', zone.innerHTML.includes('>7<'), zone.innerHTML.slice(0, 300));
+    check('3 auto-retry: 3 strip attempts before falling back (stats leg fails the same way, once)', f.calls === 3 && fw.statsCalls === 1, 'strip calls=' + f.calls + ' stats calls=' + fw.statsCalls);
+    check('3 last-good numbers stay up on failure', zone.innerHTML.includes('Seller call — 123 Main St') && !zone.innerHTML.includes('UNAVAILABLE'), zone.innerHTML.slice(0, 300));
     check('3 stale note says live refresh failed + last known numbers', zone.innerHTML.includes('Live refresh failed') && zone.innerHTML.includes('last known numbers'), zone.innerHTML.slice(-300));
     check('3 NO UNAVAILABLE when a last-good exists', !zone.innerHTML.includes('UNAVAILABLE'));
   }
@@ -176,9 +206,9 @@ function makeSandbox(fetchImpl, storage) {
   {
     const storage = makeStorage();
     const f = throwFetch();
-    const { sandbox, zone } = makeSandbox(f, storage);
+    const { sandbox, zone, fetch: fw } = makeSandbox(f, storage, { stats: 'throw' });
     await sandbox.renderPipelineStrip();
-    check('4 auto-retry ran before giving up', f.calls === 3, 'calls=' + f.calls);
+    check('4 auto-retry ran before giving up', f.calls === 3 && fw.statsCalls === 1, 'strip calls=' + f.calls + ' stats calls=' + fw.statsCalls);
     check('4 UNAVAILABLE shows only with an empty cache', zone.innerHTML.includes('UNAVAILABLE') && zone.innerHTML.includes('Retry'), zone.innerHTML.slice(0, 300));
   }
 
@@ -186,11 +216,11 @@ function makeSandbox(fetchImpl, storage) {
   {
     const storage = makeStorage();
     const f = sequenceFetch([respTimeoutPage, respOk(GOOD)]);
-    const { sandbox, zone } = makeSandbox(f, storage);
+    const { sandbox, zone, fetch: fw } = makeSandbox(f, storage);
     await sandbox.renderPipelineStrip();
-    check('5 second attempt succeeds', f.calls === 2, 'calls=' + f.calls);
+    check('5 second attempt succeeds', f.calls === 2 && fw.statsCalls === 1, 'strip calls=' + f.calls + ' stats calls=' + fw.statsCalls);
     check('5 fresh numbers render, no stale note', zone.innerHTML.includes('>18<') && !zone.innerHTML.includes('last known numbers'));
-    check('5 recovered payload became the last-good', JSON.parse(storage.getItem(CACHE_KEY)).payload.repliesToday === 18);
+    check('5 recovered payload became the last-good', JSON.parse(storage.getItem(CACHE_KEY)).payload.outcome === 'ok' && JSON.parse(storage.getItem(CACHE_KEY)).payload.bookedCount === 1 && !('repliesToday' in JSON.parse(storage.getItem(CACHE_KEY)).payload));
   }
 
   // ---------- 6. Partial payload: PARTIAL badge, cached, and honored later ----------
@@ -203,7 +233,7 @@ function makeSandbox(fetchImpl, storage) {
     check('6 partial renders the PARTIAL badge', s1.zone.innerHTML.includes('PARTIAL'));
     check('6 partial payload is saved as last-good', JSON.parse(storage.getItem(CACHE_KEY)).payload.outcome === 'partial');
     const f2 = throwFetch();
-    const s2 = makeSandbox(f2, storage);
+    const s2 = makeSandbox(f2, storage, { stats: 'throw' });
     await s2.sandbox.renderPipelineStrip();
     check('6 cached partial survives a later outage (no UNAVAILABLE)', s2.zone.innerHTML.includes('PARTIAL') && s2.zone.innerHTML.includes('last known numbers') && !s2.zone.innerHTML.includes('UNAVAILABLE'), s2.zone.innerHTML.slice(0, 300));
   }
@@ -211,30 +241,30 @@ function makeSandbox(fetchImpl, storage) {
   // ---------- 7/8. 401 / 503 connect notes unchanged, no retry ----------
   {
     const f = statusFetch(401);
-    const { sandbox, zone } = makeSandbox(f, makeStorage());
+    const { sandbox, zone, fetch: fw } = makeSandbox(f, makeStorage());
     await sandbox.renderPipelineStrip();
     check('7 401 shows the key-rejected connect note', zone.innerHTML.includes('NOT CONNECTED') && zone.innerHTML.includes('strip key was rejected'), zone.innerHTML.slice(0, 300));
-    check('7 401 is not retried', f.calls === 1, 'calls=' + f.calls);
+    check('7 401 is not retried (strip once, stats once)', f.calls === 1 && fw.statsCalls === 1, 'strip calls=' + f.calls + ' stats calls=' + fw.statsCalls);
   }
   {
     const f = statusFetch(503);
-    const { sandbox, zone } = makeSandbox(f, makeStorage());
+    const { sandbox, zone, fetch: fw } = makeSandbox(f, makeStorage());
     await sandbox.renderPipelineStrip();
     check('8 503 shows the not-configured connect note', zone.innerHTML.includes('NOT CONNECTED') && zone.innerHTML.includes('not configured yet'), zone.innerHTML.slice(0, 300));
-    check('8 503 is not retried', f.calls === 1, 'calls=' + f.calls);
+    check('8 503 is not retried (strip once, stats once)', f.calls === 1 && fw.statsCalls === 1, 'strip calls=' + f.calls + ' stats calls=' + fw.statsCalls);
   }
 
   // ---------- 9. Corrupt / wrong-shape cache is treated as NO cache ----------
   {
     const f = throwFetch();
-    const { sandbox, zone } = makeSandbox(f, makeStorage({ [CACHE_KEY]: 'not-json{{{' }));
+    const { sandbox, zone } = makeSandbox(f, makeStorage({ [CACHE_KEY]: 'not-json{{{' }), { stats: 'throw' });
     await sandbox.renderPipelineStrip();
     check('9 unparseable cache ignored -> UNAVAILABLE on failure', zone.innerHTML.includes('UNAVAILABLE'));
   }
   {
     const bad = { [CACHE_KEY]: JSON.stringify({ payload: { outcome: 'bogus' }, savedAt: 'x' }) };
     const f = throwFetch();
-    const { sandbox, zone } = makeSandbox(f, makeStorage(bad));
+    const { sandbox, zone } = makeSandbox(f, makeStorage(bad), { stats: 'throw' });
     await sandbox.renderPipelineStrip();
     check('9 wrong-outcome cache ignored -> UNAVAILABLE on failure', zone.innerHTML.includes('UNAVAILABLE'));
   }
@@ -242,20 +272,24 @@ function makeSandbox(fetchImpl, storage) {
   // ---------- 10. Unexpected-outcome JSON with no cache: retries, then UNAVAILABLE ----------
   {
     const f = okFetch({ outcome: 'error', message: 'upstream broke' });
-    const { sandbox, zone } = makeSandbox(f, makeStorage());
+    const { sandbox, zone, fetch: fw } = makeSandbox(f, makeStorage());
     await sandbox.renderPipelineStrip();
-    check('10 unexpected outcome retried 3x', f.calls === 3, 'calls=' + f.calls);
+    check('10 unexpected outcome retried 3x (strip) + stats once', f.calls === 3 && fw.statsCalls === 1, 'strip calls=' + f.calls + ' stats calls=' + fw.statsCalls);
     check('10 unexpected outcome -> UNAVAILABLE with the unexpected-response wording', zone.innerHTML.includes('UNAVAILABLE') && zone.innerHTML.includes('unexpected response'), zone.innerHTML.slice(0, 300));
   }
 
   // ---------- 11. Manual Refresh path updates the cache (renderPipelineStrip is the handler) ----------
   {
     const storage = makeStorage(seedCache(CACHED_OLD));
-    const fresh = Object.assign({}, GOOD, { repliesToday: 21 });
+    // The fresh payload differs in a CRM figure (underContractCount)
+    // — repliesToday is stripped on save by the Nov 28 cache-clean
+    // rule, so it can never prove a refresh.
+    const fresh = Object.assign({}, GOOD, { repliesToday: 21, underContractCount: 3 });
     const f = okFetch(fresh);
     const { sandbox } = makeSandbox(f, storage);
     await sandbox.renderPipelineStrip(); // same call the Refresh button makes
-    check('11 manual refresh updates the last-good cache', JSON.parse(storage.getItem(CACHE_KEY)).payload.repliesToday === 21);
+    const saved = JSON.parse(storage.getItem(CACHE_KEY)).payload;
+    check('11 manual refresh updates the last-good cache', saved.underContractCount === 3 && !('repliesToday' in saved));
   }
 
   // ---------- 12. Notification bell + push health (index.html) ----------
@@ -269,9 +303,11 @@ function makeSandbox(fetchImpl, storage) {
     check('12 Pipeline entry is a sidebar nav-item like Contacts', anchor.includes('class="nav-item"') && anchor.includes('📊'), anchor.slice(0, 160));
     check('12 bell button + badge + push-health line in the topbar', html.includes('id="ccNotifBtn"') && html.includes('id="ccNotifCount"') && html.includes('id="ccPushHealth"'), '');
     check('12 bell reads the conversations notifications endpoint', html.includes('cc-conversations-api?action=notifications') && html.includes('openCount'));
-    check('12 bell tap goes to Conversations (panel lives there)', html.includes("window.location.href = '/conversations.html'"));
+    check('12 bell tap goes to Conversations (panel lives there)', html.includes("window.location.href = '/conversations.html?thread='"));
     check('12 push health reads the cc-push-api status endpoint', html.includes('cc-push-api?action=status') && html.includes('Push on') && html.includes('Push not configured'));
-    check('12 bell + push health load on boot, fail-soft', html.includes('loadCcBell(); loadCcPushHealth();') && html.includes('catch (e) { c.textContent'));
+    // Nov 28, 2026 — fail-soft is honest-zero now: a failed bell fetch
+    // shows 0, never a stale number and never a hidden badge.
+    check('12 bell + push health load on boot, fail-soft', html.includes('loadCcBell(); loadCcPushHealth();') && html.includes("c.textContent = '0'"));
   }
   // VM-driven: the extracted bell/push functions against stub DOM + fetch.
   function makeBellSandbox(fetchImpl) {
@@ -291,7 +327,7 @@ function makeSandbox(fetchImpl, storage) {
   }
   {
     const f = async (url) => {
-      if (String(url).includes('cc-conversations-api')) return { json: async () => ({ openCount: 3, flags: [{}, {}, {}] }) };
+      if (String(url).includes('cc-conversations-api')) return { ok: true, json: async () => ({ openCount: 3, flags: [{}, {}, {}] }) };
       throw new Error('unexpected url ' + url);
     };
     const { sandbox, els } = makeBellSandbox(f);
@@ -299,16 +335,18 @@ function makeSandbox(fetchImpl, storage) {
     check('12 bell shows the open count from openCount', els.ccNotifCount.textContent === '3' && els.ccNotifCount.style.display === '', 'text=' + els.ccNotifCount.textContent);
   }
   {
-    const f = async () => ({ json: async () => ({ openCount: 0, flags: [] }) });
+    const f = async () => ({ ok: true, json: async () => ({ openCount: 0, flags: [] }) });
     const { sandbox, els } = makeBellSandbox(f);
     await sandbox.loadCcBell();
-    check('12 bell hides the badge at zero', els.ccNotifCount.textContent === '' && els.ccNotifCount.style.display === 'none');
+    // Nov 28, 2026 — honest-zero: zero open flags shows 0, the badge
+    // is never hidden (a hidden badge used to read as "no flags").
+    check('12 bell shows 0 at zero (badge never hides)', els.ccNotifCount.textContent === '0' && els.ccNotifCount.style.display === '', 'text=' + els.ccNotifCount.textContent);
   }
   {
     const f = async () => { throw new Error('network down'); };
     const { sandbox, els } = makeBellSandbox(f);
     await sandbox.loadCcBell();
-    check('12 bell failure is fail-soft (no badge, no throw)', els.ccNotifCount.textContent === '' && els.ccNotifCount.style.display === 'none');
+    check('12 bell failure is fail-soft (shows 0, no throw)', els.ccNotifCount.textContent === '0' && els.ccNotifCount.style.display === '', 'text=' + els.ccNotifCount.textContent);
     await sandbox.loadCcPushHealth();
     check('12 push-health failure reads as not configured', els.ccPushHealth.textContent === 'Push not configured');
   }
@@ -326,6 +364,32 @@ function makeSandbox(fetchImpl, storage) {
     const { sandbox, els } = makeBellSandbox(f);
     await sandbox.loadCcPushHealth();
     check('12 push health shows not configured when VAPID is unset', els.ccPushHealth.textContent === 'Push not configured');
+  }
+
+  // ---------- 13. "Booked Today" shows the next upcoming appointment ----------
+  // Dec 1, 2026 — one-clean-fix: the tile counts appointments CREATED
+  // today, so a booking made yesterday for tomorrow reads as 0.
+  // Christiana Alston's shape (created Dec 1, happening Dec 2 8 AM ET)
+  // must render "Next:" with the day + time, not "Nothing booked yet".
+  {
+    const NEXT = Object.assign({}, GOOD, {
+      repliesToday: 0, bookedCount: 0, bookedToday: [], happeningToday: 0,
+      nextBooked: { title: 'Seller call — Christiana Alston — 306 Tyson St', startTime: '2026-12-02T13:00:00.000Z' },
+      underContractCount: 0, underContract: [],
+    });
+    const storage = makeStorage();
+    const f = okFetch(NEXT);
+    const sb = makeSandbox(f, storage);
+    await sb.sandbox.renderPipelineStrip();
+    const out = sb.zone.innerHTML;
+    check('13 zero booked today + a next appointment shows Next, not Nothing booked', out.includes('Next:') && out.includes('Christiana Alston') && out.includes('Wed') && out.includes('8:00 AM') && !out.includes('Nothing booked yet today'), out.slice(out.indexOf('Booked today'), out.indexOf('Booked today') + 400));
+    check('13 the tile number still reads 0 (the count itself is unchanged)', out.includes('>0<'), out.slice(0, 300));
+    const NONE = Object.assign({}, NEXT, { nextBooked: null });
+    const storage2 = makeStorage();
+    const f2 = okFetch(NONE);
+    const sb2 = makeSandbox(f2, storage2);
+    await sb2.sandbox.renderPipelineStrip();
+    check('13 with no next appointment the honest Nothing booked line stays', sb2.zone.innerHTML.includes('Nothing booked yet today'), sb2.zone.innerHTML.slice(0, 300));
   }
 
   if (failures) { console.log(failures + ' FAILURE(S)'); process.exit(1); }

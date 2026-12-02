@@ -85,10 +85,32 @@
   .statcard .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
   .statcard .n.green{color:var(--green)} .statcard .n.red{color:var(--red)} .statcard .n.blue{color:var(--blue)}
   /* ---- three-pane layout ---- */
-  .panes{display:grid;grid-template-columns:330px minmax(0,1fr) 300px;gap:16px;align-items:start}
-  @media (max-width:1100px){ .panes{grid-template-columns:300px minmax(0,1fr)} .pane-side{grid-column:1 / -1} }
-  @media (max-width:720px){ .panes{grid-template-columns:1fr} }
-  .pane{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);display:flex;flex-direction:column;overflow:hidden}
+  /* Dec 1, 2026 — one-clean-fix: the panes are a fixed viewport-height
+     grid row, so the thread list and the messages scroll INTERNALLY
+     instead of the whole page becoming one 500-row scroll. The old
+     max-height guesses (100vh - 330px / - 420px) broke whenever the
+     pane-head wrapped taller, and the page scrolled past the panes.
+     .panes.hidden MUST beat .panes' display:grid (same specificity,
+     later rule used to win) — hiding .panes did nothing, so the
+     top-tab panels rendered BELOW the full list and looked dead.
+     The SAME bug hit every other element a display rule touches
+     after .hidden (line 39): the DND banner showed as an EMPTY
+     red-outlined bar at the top of every thread (Troy's 5:11 PM
+     phone screenshot), the collapsed AND expanded composers both
+     showed at once, the contact pane never closed, and the
+     disposition row never hid. Each needs its own qualified rule —
+     see .modal.hidden / .msg-menu.hidden / .filter-slide.hidden
+     below, and the family right here. */
+  .panes{display:grid;grid-template-columns:330px minmax(0,1fr) 300px;gap:16px;align-items:stretch}
+  .panes.hidden{display:none}
+  .dnd-banner.hidden{display:none}
+  .disp-row[hidden]{display:none}
+  .composer-collapsed.hidden{display:none}
+  .composer-expanded.hidden{display:none}
+  .pane.hidden{display:none}
+  @media (max-width:1100px){ .panes{grid-template-columns:300px minmax(0,1fr)} .pane-side{grid-column:1 / -1;height:auto !important;min-height:0} }
+  @media (max-width:720px){ .panes{grid-template-columns:1fr} .pane{height:auto !important;min-height:0} .thread-list{max-height:55vh} .messages{height:55vh} .composer-fromto{flex-direction:column;align-items:stretch;gap:6px} .composer-fromto>span{display:flex;align-items:center;gap:6px;width:100%} .composer-fromto select{max-width:100%;flex:1;min-width:0} }
+  .pane{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);display:flex;flex-direction:column;overflow:hidden;height:calc(100vh - 300px);min-height:520px}
   .pane-head{padding:12px 14px;border-bottom:1px solid var(--line)}
   .pane-head h2{font-size:15px}
   /* left: thread list */
@@ -96,7 +118,8 @@
   .chip{border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:99px;padding:4px 12px;font-size:12px;font-weight:600;cursor:pointer}
   .chip:hover{border-color:var(--accent)}
   .chip.active{background:var(--accent);border-color:var(--accent);color:#fff}
-  .thread-list{overflow-y:auto;max-height:calc(100vh - 330px);min-height:200px}
+  .thread-list{overflow-y:auto;flex:1;min-height:0}
+  .facts{overflow-y:auto;flex:1;min-height:0}
   .thread-item{padding:11px 14px;border-bottom:1px solid var(--line);cursor:pointer;touch-action:manipulation}
   .thread-item:hover{background:var(--panel2)}
   .thread-item.active{background:var(--panel2);box-shadow:inset 3px 0 0 var(--accent)}
@@ -112,7 +135,7 @@
   .star-btn{background:none;border:0;color:var(--muted);font-size:15px;cursor:pointer;padding:0 2px;line-height:1}
   .star-btn:hover{color:var(--accent2)}
   /* center: thread */
-  .messages{overflow-y:auto;height:calc(100vh - 420px);min-height:280px;padding:16px 14px;display:flex;flex-direction:column;gap:4px;background:var(--hl-bg)}
+  .messages{overflow-y:auto;flex:1;min-height:280px;padding:16px 14px;display:flex;flex-direction:column;gap:4px;background:var(--hl-bg)}
   .msg{max-width:75%;padding:9px 12px;border-radius:14px;white-space:pre-wrap;word-break:break-word}
   .msg .m-body{font-size:14px}
   .msg .m-meta{font-size:11px;margin-top:4px;display:flex;gap:8px;align-items:center}
@@ -236,8 +259,6 @@
   .msg-wrap.in{align-self:flex-start}
   .msg-wrap.out{align-self:flex-end;flex-direction:row-reverse}
   .msg-wrap .msg{flex:1;min-width:0;max-width:none}
-  .msg-wrap .msg-av{flex:none;margin-top:2px}
-  .avatar.msg{width:28px;height:28px;font-size:11px}
   .msg-menu-btn{background:none;border:0;color:inherit;cursor:pointer;font-size:14px;line-height:1;padding:0 2px;opacity:.7}
   .msg-menu-btn:hover{opacity:1}
   /* FP4 Details modal + message menu. */
@@ -268,7 +289,7 @@
   .composer-toprow{display:flex;gap:8px;align-items:center}
   .composer-toprow .btn.active{background:var(--accent);color:#fff}
   .composer-fromto{display:flex;gap:16px;align-items:center;font-size:13px;flex-wrap:wrap}
-  .composer-fromto select{max-width:260px}
+  .composer-fromto select{max-width:320px}
   .composer-textslot textarea{width:100%;min-height:180px;resize:vertical}
   .composer-toolbar{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
   .composer-sendrow{display:flex;gap:8px;align-items:center}
@@ -278,7 +299,28 @@
   .cc-top-tabs{display:flex;gap:4px;padding:10px 14px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
   .cc-tab{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);cursor:pointer;font-size:14px;font-weight:600;padding:8px 12px}
   .cc-tab.active{color:var(--text);border-bottom-color:var(--accent)}
-  .cc-tab-panel{padding:16px 20px;max-width:1100px}
+  /* Dec 1, 2026 — one-clean-fix: tab panels render IN PLACE, full
+     width, replacing the panes — never a narrow column with a black
+     void to the right (the old max-width:1100px left one). */
+  .cc-tab-panel{padding:16px 20px;max-width:none}
+  /* Dec 1, 2026 — one-clean-fix (Analytics): KPI cards + bars are
+     the same visual language as the header stat cards, and the
+     failures table scrolls internally instead of making the page
+     60 rows tall. */
+  .an-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:12px 0}
+  .an-kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px}
+  .an-kpi .n{font-size:22px;font-weight:700;line-height:1.1}
+  .an-kpi .n.green{color:var(--green)} .an-kpi .n.red{color:var(--red)} .an-kpi .n.blue{color:var(--blue)}
+  .an-kpi .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+  .an-bar{height:8px;background:var(--panel2);border-radius:99px;overflow:hidden;min-width:80px}
+  .an-bar > i{display:block;height:100%;background:var(--accent)}
+  .an-bar.g > i{background:var(--green)} .an-bar.r > i{background:var(--red)}
+  .an-scroll{max-height:420px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;margin-top:8px}
+  .an-scroll .cc-table{margin-top:0}
+  .set-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
+  .set-row label{min-width:220px}
+  .set-row .field{max-width:140px}
+  .set-row .field.wide{max-width:320px}
   .cc-tab-panel h2{font-size:18px;margin-bottom:6px}
   .cc-tab-panel h3{font-size:15px;margin:14px 0 6px}
   .cc-table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
@@ -608,10 +650,11 @@
       <button type="button" class="btn small" id="snipNewFolder">New Folder</button>
       <button type="button" class="btn small primary" id="snipNew">+ New Snippet</button>
     </div>
-    <div class="chips" style="margin:10px 0"><button type="button" class="chip active">All Snippets</button><button type="button" class="chip">Folders</button></div>
+    <div class="chips" style="margin:10px 0"><button type="button" class="chip active" id="snipViewAll">All Snippets</button><button type="button" class="chip" id="snipViewFolders">Folders</button></div>
     <input class="field" id="snipSearch" type="search" placeholder="Search snippets…" style="max-width:320px;margin-bottom:10px">
+    <div class="note" id="snipFolderNote" style="margin-bottom:8px" hidden></div>
     <table class="cc-table"><thead><tr><th>Name</th><th>Body</th><th>Folder</th><th>Type</th><th>Date Updated</th></tr></thead><tbody id="snipTableBody"></tbody></table>
-    <div class="note" style="margin-top:8px">Bodies live only in HighLevel — the Command Center has no snippet read path yet, so bodies show "—" until one is built.</div>
+    <div class="note" style="margin-top:8px">Bodies live in the Command Center now. The 23 names came from HighLevel; each body is copied once from the HighLevel Snippets tab — a row with no body yet says "Body pending". Click a row to edit it.</div>
   </section>
 
   <section class="cc-tab-panel hidden" id="ccTab-trigger-links" aria-label="Trigger Links">
@@ -619,25 +662,17 @@
       <h2 style="margin-right:auto">Trigger Links</h2>
       <button type="button" class="btn small primary" id="tlAdd">Add Link</button>
     </div>
-    <div class="chips" style="margin:10px 0"><button type="button" class="chip active">Link</button><button type="button" class="chip">Analyze</button></div>
-    <table class="cc-table"><thead><tr><th>Name</th><th>Link URL</th><th>Link Key</th><th>Date Added</th></tr></thead><tbody></tbody></table>
-    <div class="empty">No links available.</div>
+    <table class="cc-table"><thead><tr><th>Name</th><th>Link URL</th><th>Link Key</th><th>Date Added</th><th></th></tr></thead><tbody id="tlTableBody"></tbody></table>
+    <div class="empty" id="tlEmpty">No links available.</div>
+    <div class="note" style="margin-top:8px" id="tlNote">Links are real HighLevel trigger links — a click logs to the contact's HighLevel timeline. Link URL shows the destination HighLevel returns; the tracked trigger URL appears here when HighLevel returns one for a link.</div>
   </section>
 
-  <section class="cc-tab-panel hidden" id="ccTab-analytics" aria-label="Analytics">
-    <h2>Analytics</h2>
-    <div class="chips" style="margin:10px 0"><button type="button" class="chip active">SLA performance</button></div>
-    <h3>SLA overview</h3>
-    <p class="note">No SLA are set.</p>
-  </section>
+  <!-- Dec 1, 2026 — one-clean-fix: Analytics + Settings render from
+       live data (renderAnalytics / renderSettingsPanel) — no more
+       SLA-only stubs. -->
+  <section class="cc-tab-panel hidden" id="ccTab-analytics" aria-label="Analytics"></section>
 
-  <section class="cc-tab-panel hidden" id="ccTab-settings" aria-label="Settings">
-    <h2>Settings</h2>
-    <div class="chips" style="margin:10px 0"><button type="button" class="chip active">SLA Settings</button></div>
-    <label class="note" style="display:flex;gap:8px;align-items:center"><input type="checkbox" disabled> SLA enabled</label>
-    <p class="note" style="margin-top:8px">No SLA are set.</p>
-    <button type="button" class="btn small primary" id="slaSetBtn" style="margin-top:8px">Set SLA</button>
-  </section>
+  <section class="cc-tab-panel hidden" id="ccTab-settings" aria-label="Settings"></section>
 
   <!-- Opportunity Edit modal (Dec 1, 2026 — fresh parity, HL): the
        chip in the thread pane opens it. Only the Stage saves — the
@@ -668,6 +703,30 @@
     <div class="modal-card">
       <div class="modal-head"><span>Message Details</span><button type="button" class="n-x" id="msgDetailsClose" title="Close">✕</button></div>
       <div id="msgDetailsBody"></div>
+    </div>
+  </div>
+  <!-- Snippet editor modal (Dec 1, 2026 — one-clean-fix): name, body,
+       folder, type — saved to the cc-snippets store, never invented. -->
+  <div id="snipModal" class="modal hidden" role="dialog" aria-label="Edit snippet">
+    <div class="modal-card">
+      <div class="modal-head"><span id="snipModalTitle">New Snippet</span><button type="button" class="n-x" id="snipModalClose" title="Close">✕</button></div>
+      <div class="m-fact"><span>Name</span><input class="field" id="snipName" style="flex:1" maxlength="120"></div>
+      <div style="margin:10px 0"><label class="note" for="snipBody">Body</label><textarea class="field" id="snipBody" rows="5" style="width:100%;margin-top:4px" placeholder="Paste the exact text from the HighLevel Snippets tab…"></textarea></div>
+      <div class="m-fact"><span>Folder</span><input class="field" id="snipFolder" list="snipFolderList" style="flex:1"><datalist id="snipFolderList"></datalist></div>
+      <div class="m-fact"><span>Type</span><select class="field" id="snipType"><option>SMS</option><option>Email</option></select></div>
+      <div class="m-row"><span class="note" id="snipModalNote"></span><span style="flex:1"></span><button type="button" class="btn" id="snipDeleteBtn" hidden>Delete</button><button type="button" class="btn" id="snipModalCancel">Cancel</button><button type="button" class="btn primary" id="snipModalSave">Save</button></div>
+    </div>
+  </div>
+  <!-- Trigger link modal (Dec 1, 2026 — one-clean-fix): creates a
+       REAL HighLevel trigger link (POST /links/) — tracked clicks,
+       timeline logging, usable in HL workflows. -->
+  <div id="tlModal" class="modal hidden" role="dialog" aria-label="Trigger link">
+    <div class="modal-card">
+      <div class="modal-head"><span id="tlModalTitle">Add Link</span><button type="button" class="n-x" id="tlModalClose" title="Close">✕</button></div>
+      <div class="m-fact"><span>Name</span><input class="field" id="tlName" style="flex:1" maxlength="120" placeholder="e.g. First tag"></div>
+      <div class="m-fact"><span>Destination URL</span><input class="field" id="tlUrl" style="flex:1" placeholder="https://…"></div>
+      <p class="note">HighLevel tracks clicks on this link and logs them to the contact's timeline. The destination is where the click lands.</p>
+      <div class="m-row"><span class="note" id="tlModalNote"></span><span style="flex:1"></span><button type="button" class="btn" id="tlDeleteBtn" hidden>Delete</button><button type="button" class="btn" id="tlModalCancel">Cancel</button><button type="button" class="btn primary" id="tlModalSave">Save</button></div>
     </div>
   </div>
   <div id="msgMenu" class="msg-menu hidden"></div>
@@ -772,6 +831,8 @@ var state = {
   selectedHlCustomIds: {},
   panelSearch: '',
   searchActive: false,
+  searchQuery: '',
+  peekOpen: false,
   allThreads: null,
   threads: [],
   selectedKey: null,
@@ -781,6 +842,15 @@ var state = {
   openrouter: { busy: false, status: null, text: '', model: '', provider: '', offerPrice: '', offerTerms: '' },
   stats: null,
   statsError: false,
+  /* Snippets + Trigger Links (Dec 1, 2026 — one-clean-fix): snippets
+     live in the cc-snippets store (HL has no snippet read path);
+     triggerLinks are real HighLevel links (GET /links/). */
+  snippets: null,
+  snippetFolders: ['General'],
+  snipView: 'all',
+  snipFolderFilter: null,
+  triggerLinks: null,
+  triggerLinksError: null,
   flags: [],
   resolvedFlags: [],
   /* Generation counters (Nov 28, 2026 — defect 6, second-click):
@@ -1044,6 +1114,9 @@ function renderStats() {
     html += statCard(MARKET_LABELS[m], per[m]);
   });
   el.innerHTML = html;
+  // Dec 1, 2026 — one-clean-fix: the Analytics tab reads the same
+  // stats, so it refreshes with the header instead of going stale.
+  if (state.topTab === 'analytics') renderAnalytics();
 }
 async function loadStats() {
   // One automatic retry (Nov 28, 2026): the ~10s stats scan can
@@ -1103,12 +1176,18 @@ function sortLabel() {
 function showSortMenu(btn) {
   var menu = document.getElementById('sortMenu');
   if (!menu) return;
+  // Dec 1, 2026 — one-clean-fix: the SLA sorts enable the moment an
+  // SLA is set in Settings (they used to be disabled forever with
+  // "SLA has not been set"). Without an SLA they stay disabled.
   menu.innerHTML = SORT_MODES.map(function (m) {
     var cur = (state.sortMode || 'latest-all') === m.id;
-    return '<button type="button" data-sort-mode="' + m.id + '"' + (m.disabled ? ' disabled' : '') +
-      ' title="' + esc(m.disabled ? m.note : m.label) + '"' +
-      ' style="' + (m.disabled ? 'opacity:.5;cursor:not-allowed' : '') + '">' +
-      (cur ? '✓ ' : '') + esc(m.label) + (m.disabled ? ' — ' + esc(m.note) : '') + '</button>';
+    var isSla = m.id === 'sla-overdue' || m.id === 'sla-next';
+    var dis = isSla ? !slaEnabled() : !!m.disabled;
+    var note = isSla && !slaEnabled() ? 'SLA has not been set' : m.note;
+    return '<button type="button" data-sort-mode="' + m.id + '"' + (dis ? ' disabled' : '') +
+      ' title="' + esc(dis ? note : m.label) + '"' +
+      ' style="' + (dis ? 'opacity:.5;cursor:not-allowed' : '') + '">' +
+      (cur ? '✓ ' : '') + esc(m.label) + (dis ? ' — ' + esc(note) : '') + '</button>';
   }).join('');
   menu.classList.remove('hidden');
   var r = btn.getBoundingClientRect();
@@ -1196,12 +1275,25 @@ function visibleThreads() {
   // lastAt). The SLA sorts are disabled in the menu and never reach
   // this switch.
   var mode = state.sortMode || 'latest-all';
-  tabbed.sort(function (a, b) {
-    var manual = mode.indexOf('manual') !== -1;
-    var am = manual ? ((a.lastManualAt || 0) || (a.lastAt || 0)) : (a.lastAt || 0);
-    var bm = manual ? ((b.lastManualAt || 0) || (b.lastAt || 0)) : (b.lastAt || 0);
-    return mode.indexOf('oldest') === 0 ? (am - bm) : (bm - am);
-  });
+  // SLA sorts (Dec 1, 2026 — one-clean-fix): enabled by an SLA in
+  // Settings. Longest overdue first = smallest due time first, unread
+  // (SLA-relevant) always ahead of read; Next target = earliest due
+  // first, unread ahead of read. Both order by due time ascending.
+  if (mode === 'sla-overdue' || mode === 'sla-next') {
+    tabbed.sort(function (a, b) {
+      var aU = (a.unread || 0) > 0, bU = (b.unread || 0) > 0;
+      if (aU !== bU) return aU ? -1 : 1;
+      var aDue = slaDueAt(a), bDue = slaDueAt(b);
+      return aDue - bDue;
+    });
+  } else {
+    tabbed.sort(function (a, b) {
+      var manual = mode.indexOf('manual') !== -1;
+      var am = manual ? ((a.lastManualAt || 0) || (a.lastAt || 0)) : (a.lastAt || 0);
+      var bm = manual ? ((b.lastManualAt || 0) || (b.lastAt || 0)) : (b.lastAt || 0);
+      return mode.indexOf('oldest') === 0 ? (am - bm) : (bm - am);
+    });
+  }
   // List filter (Dec 1, 2026 — fresh parity, HL Filters slide-over).
   if (state.listFilter) {
     var lf = state.listFilter;
@@ -1239,7 +1331,16 @@ function renderThreads() {
   // under Troy while he is scrolled down it (HL preserves scroll).
   var keepScroll = el ? el.scrollTop : 0;
   var list = visibleThreads();
-  document.getElementById('threadCount').textContent = list.length + ' conversation' + (list.length === 1 ? '' : 's');
+  // Dec 1, 2026 — one-clean-fix: the count next to "Unread only"
+  // used to read "518 conversations" while the Unread pill read 21 —
+  // Troy read it as a contradiction. The count now always names both
+  // numbers: visible / total / unread.
+  var totalN = (state.allThreads || state.threads).length;
+  var unreadN = unreadCount();
+  var countLabel = list.length + ' conversation' + (list.length === 1 ? '' : 's');
+  if (list.length !== totalN) countLabel += ' of ' + totalN;
+  countLabel += ' · ' + unreadN + ' unread';
+  document.getElementById('threadCount').textContent = countLabel;
   renderListTabs();
   renderSelectAllRow(list);
   if (!state.threads.length) {
@@ -1317,10 +1418,29 @@ async function bulkDeleteSelected() {
   await loadThreads();
 }
 async function loadThreads() {
+  // Dec 1, 2026 — one-clean-fix: a live search query survives the
+  // 10 s / 30 s refresh. The old loadThreads always fetched the plain
+  // thread list while searchActive stayed true, so visibleThreads()
+  // bypassed the query filter and the list reset to all 519 with the
+  // text still in the box. The tick now re-runs the live query; a
+  // cleared box goes back to the plain list and clears searchActive.
+  var boxQ = (document.getElementById('searchBox').value || '').trim();
+  if (boxQ.length >= 3) {
+    var sdata = await api('?action=search&q=' + encodeURIComponent(boxQ));
+    if ((document.getElementById('searchBox').value || '').trim() !== boxQ) return; // a newer query owns the box
+    if (!state.allThreads) state.allThreads = state.threads;
+    state.searchActive = true;
+    state.searchQuery = boxQ;
+    state.threads = Array.isArray(sdata.threads) ? sdata.threads : [];
+    renderThreads();
+    return;
+  }
   var q = state.market ? '?action=threads&market=' + encodeURIComponent(state.market) : '?action=threads';
   var data = await api(q);
+  state.searchActive = false;
+  state.searchQuery = '';
   state.threads = Array.isArray(data.threads) ? data.threads : [];
-  if (!state.searchActive) state.allThreads = state.threads;
+  state.allThreads = state.threads;
   renderThreads();
 }
 
@@ -1463,18 +1583,20 @@ function renderMessages(opts) {
     // via 'bot' is Amber (the text bot), via 'sam' is Sam (voice).
     // Manual sends carry no via and show no label.
     var viaLabel = m.via === 'bot' ? 'Amber' : m.via === 'sam' ? 'Sam' : '';
-    // HighLevel bubbles carry an avatar (inbound: the contact's
-    // initials; outbound: the sender's "US" mark, teal, as seen in
-    // the live HL thread) and the delivery status BEFORE the time
-    // ("Delivered 10:00 AM"). A message with no delivery info at
-    // all (no status AND no Telnyx id — an HL-sent message, e.g.
-    // Stanley's outbound-only thread) shows only the time.
-    var av = m.dir === 'out'
-      ? '<span class="avatar msg-av" style="background:#0e7490">US</span>'
-      : avatarHtml(t.name || '', t.phone, 'msg');
+    // Dec 1, 2026 — Troy: the per-bubble initials pill is NOT
+    // supposed to be there ("Who write that SF? That's not the
+    // seller."). It was the initials-avatar helper on inbound
+    // (Sammy Felts -> "SF") and a hardcoded teal "US" on
+    // outbound. Nobody typed either one; both are removed. The
+    // initials avatar stays where HL puts it — the thread list row,
+    // the thread header, the contact panel — never inside a bubble.
+    // Delivery status still reads BEFORE the time ("Delivered
+    // 10:00 AM"). A message with no delivery info at all (no status
+    // AND no Telnyx id — an HL-sent message, e.g. Stanley's
+    // outbound-only thread) shows only the time.
     var meta = (m.dir === 'out' && m.id ? statusTick(m) + ' ' : '') + '<span>' + esc(fmtClock(m.at)) + '</span>' +
       '<button type="button" class="msg-menu-btn" data-msg-idx="' + i + '" title="Message details">⋮</button>';
-    html += '<div class="msg-wrap ' + (m.dir === 'out' ? 'out' : 'in') + '">' + av +
+    html += '<div class="msg-wrap ' + (m.dir === 'out' ? 'out' : 'in') + '">' +
       '<div class="msg ' + (m.dir === 'out' ? 'out' : 'in') + '"><div class="m-dir">' + (m.dir === 'out' ? 'Outgoing' : 'Incoming') + (viaLabel ? ' · ' + viaLabel : '') + '</div><div class="m-body">' + esc(m.body) + '</div>' +
       '<div class="m-meta">' + meta + '</div></div></div>';
   });
@@ -1779,7 +1901,7 @@ function allFieldsSection() {
     '</div></details>' +
     '<details class="panel-folder" open><summary>Additional Info</summary><div class="panel-folder-body">' +
     panelField('pYourWebsite', 'Your website', panelVal(c, 'your website', '')) +
-    panelField('pOrigAgreement', 'original_agreement_date', panelVal(c, 'original_agreement_date', '')) +
+    panelDateField('pOrigAgreement', 'original_agreement_date', panelVal(c, 'original_agreement_date', '')) +
     panelField('pAssigneeName', 'assignee_name', panelVal(c, 'assignee_name', '')) +
     panelField('pCounty', 'county', c.county || '') +
     panelField('pPrice', 'contract_price', c.contractPrice || '') +
@@ -1792,7 +1914,7 @@ function allFieldsSection() {
     panelField('pLegal', 'Legal Description', legal) +
     panelField('pInspection', 'Inspection Period', panelVal(c, 'inspection period', '')) +
     panelField('pApn', 'APN', c.apn) +
-    panelField('pContractDate', 'Contract Date', panelVal(c, 'contract date', c.contractDate)) +
+    panelDateField('pContractDate', 'Contract Date', panelVal(c, 'contract date', c.contractDate)) +
     panelField('pMortgage', 'Mortgage Balance', panelVal(c, 'mortgage balance', '')) +
     panelField('pLender', 'Lender Name', panelVal(c, 'lender name', '')) +
     panelField('pRate', 'Interest Rate', panelVal(c, 'interest rate', '')) +
@@ -1885,6 +2007,32 @@ function filterPanelFields() {
 function panelField(id, label, value) {
   return '<div class="panel-field" data-label="' + esc((label + ' ' + (value || '')).toLowerCase()) + '"><label style="display:block;margin-bottom:8px">' + esc(label) +
     '<input type="text" id="' + id + '" value="' + esc(value || '') + '"' +
+    ' style="width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:13px;margin-top:3px"></label></div>';
+}
+/* Date fields (Dec 1, 2026 — one-clean-fix, Troy: "click in that box
+   and the calendar open up and we select the date from the calendar"):
+   date-typed fields render a native date picker instead of the
+   generic text panelField. Stored values arrive in mixed shapes
+   (YYYY-MM-DD, MM/DD/YYYY, ISO datetime) — normalize to the
+   yyyy-mm-dd the date input needs, so an old value still shows.
+   Saving writes the picker's yyyy-mm-dd back to the HL text field. */
+function toDateInputVal(v) {
+  var s = String(v || '').trim();
+  if (!s) return '';
+  var m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return m[1] + '-' + m[2] + '-' + m[3];
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) return m[3] + '-' + ('0' + m[1]).slice(-2) + '-' + ('0' + m[2]).slice(-2);
+  var d = new Date(s);
+  if (!isNaN(d.getTime())) {
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+  return '';
+}
+function panelDateField(id, label, value) {
+  var dv = toDateInputVal(value);
+  return '<div class="panel-field" data-label="' + esc((label + ' ' + (value || '')).toLowerCase()) + '"><label style="display:block;margin-bottom:8px">' + esc(label) +
+    '<input type="date" id="' + id + '" value="' + esc(dv) + '"' +
     ' style="width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:13px;margin-top:3px"></label></div>';
 }
 function panelSelect(id, label, value, options) {
@@ -2380,6 +2528,20 @@ async function selectThread(key, opts) {
   var entry = state.threads.find(function (t) { return t.key === key || t.phone === key; });
   var threadKey = entry ? entry.key : key;
   state.selectedKey = threadKey;
+  // Dec 1, 2026 — re-opening the thread that is already open as a
+  // REAL open must not re-fetch: the pane already holds its
+  // messages. A tap on its row, or a late synthesized click after a
+  // touch tap, just re-renders from cache and scrolls to the top.
+  // Only atTop opens short-circuit: a post-send re-select
+  // (toBottom) must still fetch the sent bubble, a stage save
+  // (atTop:false) must still fetch the fresh opportunity, and a
+  // peek-opened thread must still fetch on its first REAL open so
+  // the unread pill moves.
+  if (opts && opts.atTop && !peek && !state.peekOpen && state.selectedThread && state.selectedThread.key === threadKey) {
+    renderMessages({ atTop: true });
+    scrollThreadIntoView();
+    return;
+  }
   // Generation guard (Nov 28, 2026 — defect 6, second-click): this
   // load owns the pane only if no newer thread load started while it
   // was in flight. Without it, tapping row B while row A's thread
@@ -2391,7 +2553,15 @@ async function selectThread(key, opts) {
   hideDispositions();
   renderThreads();
   var phone = entry ? entry.phone : key;
-  var data = await api('?action=thread&phone=' + encodeURIComponent(phone));
+  // Dec 1, 2026 — one-clean-fix: peek open ({ peek: true }) loads
+  // the thread for the auto-open on page load WITHOUT marking it
+  // read — the unread pill must not move until Troy actually opens
+  // the thread himself. The server honors peek=1 (no mark-read save,
+  // no bell-flag resolve, markedRead 0).
+  var peek = !!(opts && opts.peek);
+  var data = await api('?action=thread&phone=' + encodeURIComponent(phone) + (peek ? '&peek=1' : ''));
+  if (myGen !== state.threadGen) return; // a newer load started — its response owns the pane
+  state.peekOpen = peek;
   if (myGen !== state.threadGen) return; // a newer load started — its response owns the pane
   state.selectedThread = data.thread;
   state.selectedContact = data.contact || null;
@@ -2426,8 +2596,10 @@ async function selectThread(key, opts) {
     if (btn) btn.dataset.state = cfg ? 'on' : 'off';
   });
   // The API marked the thread read — reflect that in the list.
+  // A peek open marks nothing: the unread badge stays until Troy
+  // opens the thread for real (row tap / composer focus / send).
   var local = state.threads.find(function (t) { return t.key === threadKey; });
-  if (local) local.unread = 0;
+  if (local && !peek) local.unread = 0;
   renderThreads();
 }
 
@@ -2448,10 +2620,33 @@ function updateSegCount() {
    and Send nodes MOVE between the two states (listeners ride the
    nodes, so they survive the move). */
 var COMPOSER_TOOLBAR_IDS = ['msgChannel', 'composerFrom', 'sendOptionsBtn', 'internalCommentBtn', 'emojiBtn', 'attachBtn', 'snippetsBtn', 'triggerLinksBtn', 'customValuesBtn', 'requestPaymentBtn', 'clearComposerBtn', 'composerCollapseBtn', 'composerFullBtn'];
-/* Snippet names (Dec 1, 2026 — live HL, Snippets tab): 23 total.
-   Bodies live only in HighLevel — no read path exists in the CC or
-   the ghl connector — so the menu lists names and says so honestly. */
-var SNIPPET_NAMES = ['Appt - Confirm', 'Appt - Reminder', 'Appt - Reschedule', 'Blast - Carolina', 'Blast - Cleveland', 'Blast - Indianapolis', 'Blast - Jacksonville', 'Blast - Kansas City', 'Callback request', 'Check-in - General', 'Do you have any promotions?', 'Do you offer consultations?', 'Follow-up - Bump', 'Follow-up - Check-in', 'Follow-up - Last try', 'Not interested', 'Seller Intro - Direct', 'Seller Intro - Drive-by', 'Seller Intro - Local', 'Seller Intro - Numbers', 'Seller Intro - Soft', 'Thank you', 'Wrong number'];
+/* Snippets + Trigger Links (Dec 1, 2026 — one-clean-fix): snippets
+   live in the cc-snippets store — HL exposes NO snippet read path,
+   so the 23 names were seeded from live HL and each body is copied
+   once from the HL Snippets tab, never invented. Trigger links are
+   REAL HighLevel links (?action=trigger-links reads GET /links/). */
+async function loadSnippets() {
+  try {
+    var d = await api('?action=snippets');
+    state.snippets = (d && d.snippets) || [];
+    state.snippetFolders = (d && d.folders) || ['General'];
+  } catch (e) {
+    state.snippets = [];
+    state.snippetFolders = ['General'];
+  }
+  if (state.topTab === 'snippets') renderSnippetsTable(document.getElementById('snipSearch') ? document.getElementById('snipSearch').value : '');
+}
+async function loadTriggerLinks() {
+  try {
+    var d = await api('?action=trigger-links');
+    state.triggerLinks = (d && d.links) || [];
+    state.triggerLinksError = (d && d.ok === false) ? (d.error || 'HighLevel links could not be read.') : null;
+  } catch (e) {
+    state.triggerLinks = [];
+    state.triggerLinksError = (e && e.message) || 'HighLevel links could not be read.';
+  }
+  if (state.topTab === 'trigger-links') renderTriggerLinksTable();
+}
 /* Top tabs (Dec 1, 2026 — fresh parity, HL). Conversations is the
    live screen; the other tabs show HL's panels with the data the CC
    actually has (empty states where it has none). */
@@ -2466,33 +2661,428 @@ function setTopTab(name) {
     var p = document.getElementById('ccTab-' + n);
     if (p) p.classList.toggle('hidden', n !== name);
   });
-  if (name === 'snippets') renderSnippetsTable('');
+  if (name === 'snippets') { renderSnippetsTable(''); loadSnippets(); }
+  if (name === 'trigger-links') { renderTriggerLinksTable(); loadTriggerLinks(); }
   if (name === 'manual-actions') renderManualActions();
+  if (name === 'analytics') renderAnalytics();
+  if (name === 'settings') renderSettingsPanel();
+  // The panel replaces the panes in place — scroll to the top so it
+  // is in view even when Troy was scrolled down the 500-row list.
+  window.scrollTo(0, 0);
 }
 function renderSnippetsTable(q) {
   var body = document.getElementById('snipTableBody');
   if (!body) return;
+  var list = state.snippets || [];
   var query = String(q || '').trim().toLowerCase();
-  var rows = SNIPPET_NAMES.filter(function (n) { return !query || n.toLowerCase().indexOf(query) !== -1; });
-  body.innerHTML = rows.map(function (n) {
-    return '<tr><td>' + esc(n) + '</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>';
+  var viewAll = document.getElementById('snipViewAll');
+  var viewFolders = document.getElementById('snipViewFolders');
+  if (viewAll) viewAll.classList.toggle('active', state.snipView !== 'folders');
+  if (viewFolders) viewFolders.classList.toggle('active', state.snipView === 'folders');
+  var note = document.getElementById('snipFolderNote');
+  if (state.snipView === 'folders') {
+    // One row per folder: name + count. Click a folder to filter the table.
+    var counts = {};
+    list.forEach(function (s) { var f = s.folder || 'General'; counts[f] = (counts[f] || 0) + 1; });
+    var folders = Object.keys(counts).sort();
+    if (note) note.hidden = true;
+    body.innerHTML = folders.map(function (f) {
+      return '<tr data-snip-folder="' + esc(f) + '"><td>' + esc(f) + '</td><td>' + counts[f] + ' snippet' + (counts[f] === 1 ? '' : 's') + '</td><td>—</td><td>—</td><td>—</td></tr>';
+    }).join('') || '<tr><td colspan="5">No folders yet.</td></tr>';
+    return;
+  }
+  var rows = list.filter(function (s) {
+    if (state.snipFolderFilter && (s.folder || 'General') !== state.snipFolderFilter) return false;
+    if (!query) return true;
+    return (s.name || '').toLowerCase().indexOf(query) !== -1 || (s.body || '').toLowerCase().indexOf(query) !== -1;
+  });
+  if (note) {
+    if (state.snipFolderFilter) {
+      note.hidden = false;
+      note.innerHTML = 'Folder: <strong>' + esc(state.snipFolderFilter) + '</strong> <button type="button" class="btn small" id="snipClearFolder">Show all</button>';
+      var clr = document.getElementById('snipClearFolder');
+      if (clr) clr.addEventListener('click', function () { state.snipFolderFilter = null; renderSnippetsTable(document.getElementById('snipSearch').value); });
+    } else {
+      note.hidden = true;
+    }
+  }
+  body.innerHTML = rows.map(function (s) {
+    var bodyCell = (s.body && s.body.trim())
+      ? esc(s.body.length > 120 ? s.body.slice(0, 120) + '…' : s.body)
+      : '<span class="pill">Body pending</span> <button type="button" class="btn small" data-snip-add-body="' + esc(s.id) + '">Add body</button>';
+    var updated = (s.updatedAt && Number.isFinite(Number(s.updatedAt))) ? fmtDay(Number(s.updatedAt)) : '—';
+    return '<tr data-snip-id="' + esc(s.id) + '"><td>' + esc(s.name) + '</td><td>' + bodyCell + '</td><td>' + esc(s.folder || 'General') + '</td><td>' + esc(s.type || 'SMS') + '</td><td>' + esc(updated) + '</td></tr>';
   }).join('') || '<tr><td colspan="5">No snippets match.</td></tr>';
 }
-function renderManualActions() {
+function renderTriggerLinksTable() {
+  var tbody = document.getElementById('tlTableBody');
+  var empty = document.getElementById('tlEmpty');
+  if (!tbody) return;
+  var links = state.triggerLinks || [];
+  if (state.triggerLinksError) {
+    tbody.innerHTML = '';
+    if (empty) { empty.classList.remove('hidden'); empty.textContent = 'HighLevel links could not be read: ' + state.triggerLinksError; }
+    return;
+  }
+  if (empty) { empty.classList.toggle('hidden', links.length > 0); empty.textContent = 'No links available.'; }
+  tbody.innerHTML = links.map(function (l) {
+    var url = l.triggerUrl || l.redirectTo || '';
+    var urlCell = url
+      ? '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(url) + '</a>' + (l.triggerUrl ? '' : ' <span class="note">(destination)</span>')
+      : '—';
+    var keyCell = l.fieldKey
+      ? '<span>' + esc(l.fieldKey) + '</span> <button type="button" class="btn small" data-tl-copy="' + esc(l.fieldKey) + '">Copy</button>'
+      : '—';
+    var d = null;
+    if (l.dateAdded) {
+      var parsed = (typeof l.dateAdded === 'number') ? l.dateAdded : Date.parse(l.dateAdded);
+      if (Number.isFinite(parsed)) d = parsed;
+    }
+    return '<tr data-tl-id="' + esc(l.id) + '"><td>' + esc(l.name || '—') + '</td><td>' + urlCell + '</td><td>' + keyCell + '</td><td>' + esc(d ? fmtDay(d) : '—') + '</td>' +
+      '<td><button type="button" class="btn small" data-tl-edit="' + esc(l.id) + '">Edit</button> <button type="button" class="btn small" data-tl-del="' + esc(l.id) + '">Delete</button></td></tr>';
+  }).join('');
+}
+function copyText(text) {
+  var done = function () { toast('Copied.'); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text); done(); });
+  } else {
+    fallbackCopy(text); done();
+  }
+}
+function fallbackCopy(text) {
+  try {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  } catch (e) { /* clipboard unavailable — copy by hand */ }
+}
+var editingSnipId = null;
+function openSnipModal(id) {
+  var s = id ? (state.snippets || []).find(function (x) { return x.id === id; }) : null;
+  editingSnipId = s ? s.id : null;
+  document.getElementById('snipModalTitle').textContent = s ? 'Edit Snippet' : 'New Snippet';
+  document.getElementById('snipName').value = s ? s.name : '';
+  document.getElementById('snipBody').value = s ? (s.body || '') : '';
+  document.getElementById('snipFolder').value = s ? (s.folder || 'General') : 'General';
+  document.getElementById('snipType').value = s ? (s.type || 'SMS') : 'SMS';
+  document.getElementById('snipDeleteBtn').hidden = !s;
+  document.getElementById('snipModalNote').textContent = '';
+  var dl = document.getElementById('snipFolderList');
+  if (dl) dl.innerHTML = (state.snippetFolders || ['General']).map(function (f) { return '<option value="' + esc(f) + '">'; }).join('');
+  document.getElementById('snipModal').classList.remove('hidden');
+}
+function closeSnipModal() { document.getElementById('snipModal').classList.add('hidden'); }
+async function saveSnipModal() {
+  var note = document.getElementById('snipModalNote');
+  var name = document.getElementById('snipName').value.trim();
+  if (!name) { note.textContent = 'Name is required.'; return; }
+  try {
+    await api('', { action: 'snippet-save', id: editingSnipId || undefined, name: name, body: document.getElementById('snipBody').value, folder: document.getElementById('snipFolder').value.trim() || 'General', type: document.getElementById('snipType').value });
+    closeSnipModal();
+    await loadSnippets();
+    toast('Snippet saved.');
+  } catch (e) { note.textContent = 'Could not save: ' + (e && e.message ? e.message : e); }
+}
+var editingTlId = null;
+function openTlModal(id) {
+  var l = id ? (state.triggerLinks || []).find(function (x) { return x.id === id; }) : null;
+  editingTlId = l ? l.id : null;
+  document.getElementById('tlModalTitle').textContent = l ? 'Edit Link' : 'Add Link';
+  document.getElementById('tlName').value = l ? (l.name || '') : '';
+  document.getElementById('tlUrl').value = l ? (l.redirectTo || '') : '';
+  document.getElementById('tlDeleteBtn').hidden = !l;
+  document.getElementById('tlModalNote').textContent = '';
+  document.getElementById('tlModal').classList.remove('hidden');
+}
+function closeTlModal() { document.getElementById('tlModal').classList.add('hidden'); }
+async function saveTlModal() {
+  var note = document.getElementById('tlModalNote');
+  var name = document.getElementById('tlName').value.trim();
+  var url = document.getElementById('tlUrl').value.trim();
+  if (!name) { note.textContent = 'Name is required.'; return; }
+  if (!/^https?:\/\//i.test(url)) { note.textContent = 'Destination must start with http:// or https://.'; return; }
+  try {
+    await api('', editingTlId ? { action: 'trigger-link-update', id: editingTlId, name: name, redirectTo: url } : { action: 'trigger-link-create', name: name, redirectTo: url });
+    closeTlModal();
+    await loadTriggerLinks();
+    toast('Link saved.');
+  } catch (e) { note.textContent = 'Could not save: ' + (e && e.message ? e.message : e); }
+}
+/* Conversations settings (Dec 1, 2026 — one-clean-fix): SLA +
+   team + notifications, persisted server-side (?action=settings-get
+   / settings-set). Loaded once on page init; the SLA sorts and the
+   Manual Actions assignee list read from here. */
+async function loadSettings() {
+  try {
+    var d = await api('?action=settings-get');
+    state.settings = (d && d.settings) || null;
+  } catch (e) { state.settings = null; }
+  if (state.topTab === 'settings') renderSettingsPanel();
+  renderListTabs();
+}
+function slaEnabled() {
+  return !!(state.settings && state.settings.sla && state.settings.sla.enabled);
+}
+function slaFirstMin() {
+  return (state.settings && state.settings.sla && state.settings.sla.firstResponseMin) || 15;
+}
+/* First-response due time for a thread: last message + the SLA
+   first-response target. Only unread threads can breach. */
+function slaDueAt(t) {
+  return (t.lastAt || 0) + slaFirstMin() * 60000;
+}
+async function renderManualActions() {
   var sel = document.getElementById('maWorkflow');
-  if (sel && !sel.options.length) {
+  var asel = document.getElementById('maAssignee');
+  var tbody = document.getElementById('maTableBody');
+  var empty = document.getElementById('maEmpty');
+  var startBtn = document.querySelector('#ccTab-manual-actions .btn.primary');
+  if (!sel || !asel || !tbody) return;
+  // Workflow list: the REAL Command Center workflow inventory
+  // (cc-workflows-api list — SMS workflows, bot replies, watchdog
+  // checks), not a market-derived guess. Cached per page load.
+  if (!state.maWorkflows) {
+    try {
+      var wr = await fetch('/.netlify/functions/cc-workflows-api?action=list', { credentials: 'include' });
+      var wdata = await wr.json();
+      state.maWorkflows = Array.isArray(wdata.workflows) ? wdata.workflows : [];
+    } catch (e) { state.maWorkflows = []; }
+  }
+  if (!sel.options.length) {
     var opts = ['<option value="">Select Workflow</option>'];
-    MARKETS.filter(function (m) { return m.id; }).forEach(function (m) {
-      var label = MARKET_LABELS[m.id] || m.id;
-      opts.push('<option value="' + esc(m.id + ' sms') + '">' + esc(m.id + ' sms') + '</option>');
-      opts.push('<option value="' + esc('Custom Bot Reply — ' + label) + '">' + esc('Custom Bot Reply — ' + label) + '</option>');
-      opts.push('<option value="' + esc('Watchdog Check — ' + label) + '">' + esc('Watchdog Check — ' + label) + '</option>');
+    state.maWorkflows.forEach(function (w) {
+      opts.push('<option value="' + esc(w.id) + '">' + esc(w.name) + (w.status ? ' (' + esc(w.status) + ')' : '') + '</option>');
     });
-    opts.push('<option value="Legal Keyword Opt-Out">Legal Keyword Opt-Out</option>');
+    if (!state.maWorkflows.length) opts.push('<option value="" disabled>No workflows found — check the Workflows page</option>');
     sel.innerHTML = opts.join('');
   }
-  var empty = document.getElementById('maEmpty');
-  if (empty) empty.classList.remove('hidden');
+  // Assignees: the team from Settings (seeded Troy / Paula / Irish).
+  if (!state.settings) await loadSettings();
+  var team = (state.settings && Array.isArray(state.settings.team)) ? state.settings.team : ['Troy Thomas', 'Paula Thomas', 'Irish Manay'];
+  asel.innerHTML = '<option value="">Select Assignee</option>' + team.map(function (n) {
+    return '<option value="' + esc(n) + '">' + esc(n) + '</option>';
+  }).join('');
+  // Pending tasks, newest first. "Let's Start" creates one from the
+  // two selects (both required); Done removes it. Empty state only
+  // when there is genuinely nothing pending.
+  var tasks = [];
+  try {
+    var d = await api('?action=ma-list');
+    tasks = Array.isArray(d.tasks) ? d.tasks : [];
+  } catch (e) { tasks = []; }
+  state.maTasks = tasks;
+  tbody.innerHTML = tasks.map(function (t) {
+    return '<tr><td>' + esc(t.contact || '—') + '</td><td>' + esc(t.workflow || '—') + '</td><td>' + esc(t.assignee || '—') + '</td><td>' + esc(t.type || 'Manual') + '</td><td>' + esc(t.status || 'Pending') + '</td><td>' + esc(fmtDay(t.dateAdded) || '—') + '</td><td><button type="button" class="btn small" data-ma-done="' + esc(t.id) + '">Done</button></td></tr>';
+  }).join('');
+  if (empty) empty.classList.toggle('hidden', tasks.length > 0);
+  if (startBtn) {
+    startBtn.disabled = false;
+    startBtn.removeAttribute('title');
+    startBtn.onclick = async function () {
+      var wf = sel.value;
+      var as = asel.value;
+      if (!wf) { toast('Choose a workflow first.'); return; }
+      if (!as) { toast('Choose an assignee first.'); return; }
+      var contact = '';
+      if (state.selectedThread) contact = (state.selectedThread.name || fmtPhone(state.selectedThread.phone) || state.selectedThread.phone || '');
+      try {
+        var r = await api('', { action: 'ma-create', workflow: wf, assignee: as, contact: contact });
+        state.maTasks = Array.isArray(r.tasks) ? r.tasks : [];
+        toast('Manual task assigned to ' + as + '.');
+        renderManualActions();
+      } catch (e) { toast('Could not create the task: ' + (e && e.message ? e.message : e)); }
+    };
+  }
+  tbody.onclick = async function (ev) {
+    var b = ev.target.closest ? ev.target.closest('[data-ma-done]') : null;
+    if (!b) return;
+    try {
+      var r2 = await api('', { action: 'ma-complete', id: b.getAttribute('data-ma-done') });
+      state.maTasks = Array.isArray(r2.tasks) ? r2.tasks : [];
+      renderManualActions();
+    } catch (e) { toast('Could not complete the task: ' + (e && e.message ? e.message : e)); }
+  };
+}
+/* Analytics (Dec 1, 2026 — one-clean-fix): real numbers from the
+   stats census (?action=stats) — KPIs, per-market bars, the FULL
+   failures list (every failed send today with its carrier code and
+   reason — the 60-vs-5 census gap: the old page never rendered
+   stats.failures at all, so the only "failures list" Troy could see
+   was the 5 Failed pills in the thread list), the awaiting list,
+   and SLA performance. Nothing is invented: an empty section says
+   so with its real count (0), never a blank panel. */
+function renderAnalytics() {
+  var el = document.getElementById('ccTab-analytics');
+  if (!el) return;
+  var st = state.stats;
+  if (!st) {
+    el.innerHTML = '<h2>Analytics</h2><div class="empty"><div>Loading today\u2019s numbers\u2026</div></div>';
+    return;
+  }
+  var t = st.totals || {};
+  var sent = t.sent || 0, failed = t.failed || 0, replies = t.replies || 0, attempts = t.attempts || 0, queued = t.queued || 0;
+  var replyRate = attempts ? Math.round(1000 * replies / attempts) / 10 : 0;
+  var failRate = attempts ? Math.round(1000 * failed / attempts) / 10 : 0;
+  var failures = Array.isArray(st.failures) ? st.failures : [];
+  var awaiting = Array.isArray(st.awaiting) ? st.awaiting : [];
+  var failThreads = {};
+  failures.forEach(function (f) { failThreads[f.phone || ''] = true; });
+  var dateStr = st.date || '';
+  var per = st.perMarket || {};
+  var markets = Object.keys(per).filter(function (m) { return m !== 'unknown'; });
+  var maxSent = 1;
+  markets.forEach(function (m) { maxSent = Math.max(maxSent, per[m].sent || 0); });
+  var rows = markets.map(function (m) {
+    var p = per[m];
+    var rr = p.attempts ? Math.round(1000 * (p.replies || 0) / p.attempts) / 10 : 0;
+    var fr = p.attempts ? Math.round(1000 * (p.failed || 0) / p.attempts) / 10 : 0;
+    var pct = Math.round(100 * (p.sent || 0) / maxSent);
+    return '<tr><td>' + esc(MARKET_LABELS[m] || m) + '</td><td>' + (p.sent || 0) + '</td><td>' + (p.replies || 0) + '</td><td>' + rr + '%</td><td>' + (p.failed || 0) + '</td><td>' + fr + '%</td><td>' + (p.attempts || 0) + '</td>' +
+      '<td><div class="an-bar"><i style="width:' + pct + '%"></i></div></td></tr>';
+  }).join('');
+  var failCount = (st.totals && st.totals.failedThreads != null) ? st.totals.failedThreads : Object.keys(failThreads).length;
+  var failRows = failures.map(function (f) {
+    return '<tr class="fail-row" data-fail-phone="' + esc(f.phone || '') + '"><td>' + esc(fmtTime(f.at) || '—') + '</td><td>' + esc(f.name || fmtPhone(f.phone) || f.phone || '—') + (f.archived ? ' <span class="pill">Archived</span>' : '') + '</td><td>' + esc(MARKET_LABELS[f.market] || f.market || '—') + '</td><td>' + esc(f.failureCode || '—') + '</td><td>' + esc(f.failureReason || '—') + '</td><td>' + esc(fmtPhone(f.from) || f.from || '—') + '</td><td>' + esc(f.body || '') + '</td></tr>';
+  }).join('');
+  var awaitRows = awaiting.map(function (a) {
+    return '<tr><td>' + esc(fmtTime(a.at) || '—') + '</td><td>' + esc(a.name || fmtPhone(a.phone) || a.phone || '—') + '</td><td>' + esc(a.status || '—') + '</td><td>' + (a.ageMin != null ? a.ageMin + ' min' : '—') + '</td><td>' + esc(fmtPhone(a.from) || a.from || '—') + '</td><td>' + esc(a.body || '') + '</td></tr>';
+  }).join('');
+  // SLA performance: unread threads past the first-response target
+  // are breaching, named with their wait. No SLA set = the honest
+  // state plus the button that sets one.
+  var slaHtml = '';
+  if (slaEnabled()) {
+    var now = Date.now();
+    var breaching = (state.threads || []).filter(function (th) { return th.unread > 0 && now > slaDueAt(th); })
+      .sort(function (a, b) { return slaDueAt(a) - slaDueAt(b); });
+    var bRows = breaching.slice(0, 10).map(function (th) {
+      var wait = Math.max(0, Math.round((now - (th.lastAt || 0)) / 60000));
+      return '<tr><td>' + esc(th.name || fmtPhone(th.phone) || th.phone || '—') + '</td><td>' + wait + ' min waiting</td><td>' + esc(fmtTime(th.lastAt) || '—') + '</td></tr>';
+    }).join('');
+    slaHtml = '<p class="note">SLA on: first response within ' + slaFirstMin() + ' min, resolution within ' + ((state.settings.sla && state.settings.sla.resolutionMin) || 60) + ' min.</p>' +
+      '<p class="note" style="margin-top:6px"><strong>' + breaching.length + ' conversation' + (breaching.length === 1 ? '' : 's') + '</strong> past the first-response target right now.</p>' +
+      (breaching.length ? '<div class="an-scroll"><table class="cc-table"><thead><tr><th>Conversation</th><th>Waiting</th><th>Last message</th></tr></thead><tbody>' + bRows + '</tbody></table></div>' : '<div class="empty">No conversation is past its first-response target.</div>');
+  } else {
+    slaHtml = '<p class="note">No SLA are set — set a first-response target in Settings and this section tracks every conversation against it.</p>' +
+      '<p style="margin-top:10px"><button type="button" class="btn small primary" id="anGoSettings">Set SLA in Settings</button></p>';
+  }
+  el.innerHTML =
+    '<h2>Analytics</h2>' +
+    '<div class="note">Today' + (dateStr ? ', ' + esc(dateStr) : '') + ' · Eastern' + (state.statsAt ? ' · Updated ' + esc(fmtTime(state.statsAt)) : '') + '</div>' +
+    '<div class="an-kpis">' +
+    '<div class="an-kpi"><div class="n green">' + sent + '</div><div class="k">Sent</div></div>' +
+    '<div class="an-kpi"><div class="n blue">' + replies + '</div><div class="k">Replies</div></div>' +
+    '<div class="an-kpi"><div class="n">' + replyRate + '%</div><div class="k">Reply rate</div></div>' +
+    '<div class="an-kpi"><div class="n red">' + failed + '</div><div class="k">Failed</div></div>' +
+    '<div class="an-kpi"><div class="n">' + failRate + '%</div><div class="k">Failure rate</div></div>' +
+    '<div class="an-kpi"><div class="n">' + queued + '</div><div class="k">Awaiting confirmation</div></div>' +
+    '<div class="an-kpi"><div class="n">' + attempts + '</div><div class="k">Attempts</div></div>' +
+    '</div>' +
+    '<h3>By market</h3>' +
+    '<table class="cc-table"><thead><tr><th>Market</th><th>Sent</th><th>Replies</th><th>Reply rate</th><th>Failed</th><th>Failure rate</th><th>Attempts</th><th></th></tr></thead><tbody>' + (rows || '<tr><td colspan="8">No sends today yet.</td></tr>') + '</tbody></table>' +
+    '<h3>Failures today — ' + failures.length + ' sends · ' + failCount + ' contacts · ' + failed + ' failed total' + (failures.length < failed ? ' (showing first 300)' : '') + '</h3>' +
+    '<p class="note">One row per failed send — click a row to open that conversation. The header counts failed attempts; a thread with two failed sends is two rows here but one row in the thread list.</p>' +
+    (failures.length
+      ? '<div class="an-scroll"><table class="cc-table"><thead><tr><th>Time</th><th>Contact</th><th>Market</th><th>Code</th><th>Reason</th><th>From</th><th>Message</th></tr></thead><tbody id="anFailBody">' + failRows + '</tbody></table></div>'
+      : '<div class="empty">No failures today.</div>') +
+    '<h3>Awaiting delivery — ' + awaiting.length + '</h3>' +
+    (awaiting.length
+      ? '<div class="an-scroll"><table class="cc-table"><thead><tr><th>Sent</th><th>Contact</th><th>Status</th><th>Age</th><th>From</th><th>Message</th></tr></thead><tbody>' + awaitRows + '</tbody></table></div>'
+      : '<div class="empty">Nothing awaiting delivery confirmation.</div>') +
+    '<h3>SLA performance</h3>' + slaHtml;
+  var goBtn = document.getElementById('anGoSettings');
+  if (goBtn) goBtn.addEventListener('click', function () { setTopTab('settings'); });
+  var failBody = document.getElementById('anFailBody');
+  if (failBody) failBody.addEventListener('click', function (ev) {
+    var row = ev.target.closest ? ev.target.closest('[data-fail-phone]') : null;
+    if (!row) return;
+    var phone = row.getAttribute('data-fail-phone');
+    if (phone) { setTopTab('conversations'); selectThread(phone, { atTop: true }).catch(handleLoadError); }
+  });
+}
+/* Settings (Dec 1, 2026 — one-clean-fix): SLA that actually saves,
+   the team list the assignee dropdowns read, and notification
+   toggles the client honors (bell for replies / failures, sound on
+   a new reply). Every control does something — no disabled stubs. */
+function renderSettingsPanel() {
+  var el = document.getElementById('ccTab-settings');
+  if (!el) return;
+  var s = state.settings;
+  if (!s) {
+    el.innerHTML = '<h2>Settings</h2><div class="empty"><div>Loading settings\u2026</div></div>';
+    return;
+  }
+  var teamRows = s.team.map(function (n) {
+    return '<div class="set-row" style="margin:4px 0"><span style="flex:1">' + esc(n) + '</span><button type="button" class="btn small" data-team-remove="' + esc(n) + '">Remove</button></div>';
+  }).join('');
+  el.innerHTML =
+    '<h2>Settings</h2>' +
+    '<h3>SLA Settings</h3>' +
+    '<div class="set-row"><label><input type="checkbox" id="setSlaEnabled"' + (s.sla.enabled ? ' checked' : '') + '> SLA enabled</label></div>' +
+    '<div class="set-row"><label for="setSlaFirst">First response target</label><input class="field" id="setSlaFirst" type="number" min="1" max="1440" value="' + s.sla.firstResponseMin + '"><span class="note">minutes — an unread conversation past this is breaching</span></div>' +
+    '<div class="set-row"><label for="setSlaRes">Resolution target</label><input class="field" id="setSlaRes" type="number" min="1" max="1440" value="' + s.sla.resolutionMin + '"><span class="note">minutes</span></div>' +
+    '<div class="set-row"><button type="button" class="btn small primary" id="slaSaveBtn">Save SLA</button><span class="note" id="slaSaveNote"></span></div>' +
+    '<p class="note">When SLA is on, the sort menu offers Longest SLA Overdue / Next SLA Target, and Analytics tracks every conversation against the target.</p>' +
+    '<h3>Team — assignees</h3>' +
+    '<p class="note">These names fill the Assignee dropdown in Manual Actions.</p>' +
+    '<div id="setTeamList">' + teamRows + '</div>' +
+    '<div class="set-row"><input class="field wide" id="setTeamNew" placeholder="Add a team member\u2026"><button type="button" class="btn small" id="setTeamAddBtn">Add</button><span class="note" id="teamSaveNote"></span></div>' +
+    '<h3>Notifications</h3>' +
+    '<div class="set-row"><label><input type="checkbox" id="setNotifyReplies"' + (s.notify.bellReplies ? ' checked' : '') + '> Bell for new replies</label></div>' +
+    '<div class="set-row"><label><input type="checkbox" id="setNotifyFailures"' + (s.notify.bellFailures ? ' checked' : '') + '> Bell for failures</label></div>' +
+    '<div class="set-row"><label><input type="checkbox" id="setNotifySound"' + (s.notify.soundReplies ? ' checked' : '') + '> Sound on a new reply</label></div>' +
+    '<div class="set-row"><button type="button" class="btn small primary" id="notifySaveBtn">Save notifications</button><span class="note" id="notifySaveNote"></span></div>';
+  document.getElementById('slaSaveBtn').addEventListener('click', async function () {
+    var note = document.getElementById('slaSaveNote');
+    try {
+      var d = await api('', { action: 'settings-set', settings: { sla: {
+        enabled: document.getElementById('setSlaEnabled').checked,
+        firstResponseMin: parseInt(document.getElementById('setSlaFirst').value, 10),
+        resolutionMin: parseInt(document.getElementById('setSlaRes').value, 10),
+      } } });
+      state.settings = d.settings;
+      if (note) note.textContent = 'Saved.';
+      toast('SLA saved.');
+    } catch (e) { if (note) note.textContent = 'Save failed: ' + (e && e.message ? e.message : e); }
+  });
+  document.getElementById('setTeamAddBtn').addEventListener('click', async function () {
+    var input = document.getElementById('setTeamNew');
+    var name = (input.value || '').trim();
+    if (!name) return;
+    try {
+      var d = await api('', { action: 'settings-set', settings: { team: state.settings.team.concat([name]) } });
+      state.settings = d.settings;
+      renderSettingsPanel();
+      toast('Added ' + name + '.');
+    } catch (e) { toast('Could not add: ' + (e && e.message ? e.message : e)); }
+  });
+  el.querySelectorAll('[data-team-remove]').forEach(function (b) {
+    b.addEventListener('click', async function () {
+      var name = b.getAttribute('data-team-remove');
+      try {
+        var d = await api('', { action: 'settings-set', settings: { team: state.settings.team.filter(function (n) { return n !== name; }) } });
+        state.settings = d.settings;
+        renderSettingsPanel();
+      } catch (e) { toast('Could not remove: ' + (e && e.message ? e.message : e)); }
+    });
+  });
+  document.getElementById('notifySaveBtn').addEventListener('click', async function () {
+    var note = document.getElementById('notifySaveNote');
+    try {
+      var d = await api('', { action: 'settings-set', settings: { notify: {
+        bellReplies: document.getElementById('setNotifyReplies').checked,
+        bellFailures: document.getElementById('setNotifyFailures').checked,
+        soundReplies: document.getElementById('setNotifySound').checked,
+      } } });
+      state.settings = d.settings;
+      if (note) note.textContent = 'Saved.';
+      toast('Notification settings saved.');
+    } catch (e) { if (note) note.textContent = 'Save failed: ' + (e && e.message ? e.message : e); }
+  });
 }
 /* Opportunity chip + Edit modal (Dec 1, 2026 — fresh parity, HL).
    The chip rides in the thread pane-head ("Opportunity ROBERT DANCY
@@ -2635,6 +3225,7 @@ function insertAtCaret(textarea, insert) {
   updateSegCount();
 }
 var composerFromSig = null;
+var composerFromThreadKey = null;
 function renderComposerFrom() {
   var sel = document.getElementById('composerFrom');
   if (!sel) return;
@@ -2642,17 +3233,38 @@ function renderComposerFrom() {
   var opts = [];
   if (ourNumbers && Array.isArray(ourNumbers.flat) && ourNumbers.flat.length) {
     opts = ourNumbers.flat.map(function (n) {
-      return { value: n.number, label: fmtPhone(n.number) + (n.market ? ' · ' + (MARKET_LABELS[n.market] || n.market) : '') + ' · Local' };
+      return { value: n.number, market: n.market, label: fmtPhone(n.number) + (n.market ? ' · ' + (MARKET_LABELS[n.market] || n.market) : ''), title: fmtPhone(n.number) + (n.market ? ' · ' + (MARKET_LABELS[n.market] || n.market) : '') + ' · Local' };
     });
+    // Market-first (Dec 1, 2026 — Sammy Felts thread): the open
+    // thread's market numbers lead the list, so the select can never
+    // rest on a cross-market number by default.
+    if (t && t.market) {
+      var lead = [], rest = [];
+      opts.forEach(function (o) { (o.market === t.market ? lead : rest).push(o); });
+      opts = lead.concat(rest);
+    }
   } else if (t && t.ourNumber) {
-    opts = [{ value: t.ourNumber, label: fmtPhone(t.ourNumber) }];
+    opts = [{ value: t.ourNumber, market: t.market || '', label: fmtPhone(t.ourNumber) }];
   }
   var sig = opts.map(function (o) { return o.value; }).join('|');
-  if (sig === composerFromSig) return;
-  composerFromSig = sig;
-  if (!opts.length) { sel.innerHTML = '<option value="">Select a from number</option>'; return; }
-  sel.innerHTML = opts.map(function (o) { return '<option value="' + esc(o.value) + '">' + esc(o.label) + '</option>'; }).join('');
-  applyComposerFromDefault();
+  var rebuilt = false;
+  if (sig !== composerFromSig) {
+    composerFromSig = sig;
+    if (!opts.length) { sel.innerHTML = '<option value="">Select a from number</option>'; composerFromThreadKey = state.selectedKey; return; }
+    sel.innerHTML = opts.map(function (o) { return '<option value="' + esc(o.value) + '"' + (o.title ? ' title="' + esc(o.title) + '"' : '') + '>' + esc(o.label) + '</option>'; }).join('');
+    rebuilt = true;
+  }
+  // Re-apply the default whenever the thread changes. The option
+  // list is identical across same-market threads, so the sig guard
+  // alone would leave the previous thread's number selected — that
+  // is how a Carolina thread ended up offering a 317 number, and
+  // renderComposerFrom used to run only at numbers-load time (no
+  // thread open yet), never on thread open at all. A manual pick
+  // survives refreshes: same thread, no re-apply.
+  if (rebuilt || composerFromThreadKey !== state.selectedKey) {
+    composerFromThreadKey = state.selectedKey;
+    applyComposerFromDefault();
+  }
 }
 function applyComposerFromDefault() {
   var sel = document.getElementById('composerFrom');
@@ -2661,11 +3273,29 @@ function applyComposerFromDefault() {
   var want = null;
   if (t && t.ourNumber) want = t.ourNumber;
   else if (ourNumbers && t && t.market && ourNumbers.numbers && ourNumbers.numbers[t.market] && ourNumbers.numbers[t.market].length) want = ourNumbers.numbers[t.market][0];
+  // Dec 1, 2026 — one-clean-fix: a thread with no market and no
+  // ourNumber (a bot-made contact, like Sammy's) must still never
+  // rest on a cross-market number. Infer the market from the
+  // seller's area code (252 -> carolina, 317 -> indianapolis) and
+  // take that market's first number when the pool has one.
+  if (!want) {
+    var mkt = marketFromPhone(t && t.phone);
+    if (mkt && ourNumbers && ourNumbers.numbers && ourNumbers.numbers[mkt] && ourNumbers.numbers[mkt].length) want = ourNumbers.numbers[mkt][0];
+  }
   if (want) {
     for (var i = 0; i < sel.options.length; i++) {
       if (sel.options[i].value === want) { sel.selectedIndex = i; return; }
     }
   }
+}
+// Area code -> market (mirrors telnyx-lib.js MARKET_AREA). Only a
+// market with a sender pool can supply a default; the others fall
+// through to the manual pick.
+function marketFromPhone(phone) {
+  var d = String(phone || '').replace(/\D/g, '');
+  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+  var byArea = { '252': 'carolina', '317': 'indianapolis', '816': 'kansascity', '216': 'cleveland', '904': 'florida' };
+  return byArea[d.slice(0, 3)] || null;
 }
 async function sendCurrent(ev) {
   ev.preventDefault();
@@ -4003,10 +4633,18 @@ function renderDialFrom() {
   var opts = [];
   if (ourNumbers && Array.isArray(ourNumbers.flat) && ourNumbers.flat.length) {
     opts = ourNumbers.flat.map(function (n) {
-      return { value: n.number, label: fmtPhone(n.number) + (n.market ? ' · ' + (MARKET_LABELS[n.market] || n.market) : '') + ' · Local' };
+      return { value: n.number, market: n.market, label: fmtPhone(n.number) + (n.market ? ' · ' + (MARKET_LABELS[n.market] || n.market) : ''), title: fmtPhone(n.number) + (n.market ? ' · ' + (MARKET_LABELS[n.market] || n.market) : '') + ' · Local' };
     });
+    // Market-first, same as the composer (Dec 1, 2026): the open
+    // thread's market numbers lead, so "Call from" can never rest
+    // on a cross-market number by default.
+    if (t && t.market) {
+      var dLead = [], dRest = [];
+      opts.forEach(function (o) { (o.market === t.market ? dLead : dRest).push(o); });
+      opts = dLead.concat(dRest);
+    }
   } else if (t && t.ourNumber) {
-    opts = [{ value: t.ourNumber, label: fmtPhone(t.ourNumber) }];
+    opts = [{ value: t.ourNumber, market: t.market || '', label: fmtPhone(t.ourNumber) }];
   }
   // Rebuild only when the option set changes, so a 30s refresh never
   // clobbers a "Call from" pick the user already made.
@@ -4020,8 +4658,9 @@ function renderDialFrom() {
   }
   if (row) row.classList.remove('hidden');
   sel.innerHTML = opts.map(function (o) {
-    return '<option value="' + esc(o.value) + '">' + esc(o.label) + '</option>';
+    return '<option value="' + esc(o.value) + '"' + (o.title ? ' title="' + esc(o.title) + '"' : '') + '>' + esc(o.label) + '</option>';
   }).join('');
+  applyDialFromDefault();
 }
 function applyDialFromDefault() {
   var sel = document.getElementById('dialFrom');
@@ -4030,7 +4669,18 @@ function applyDialFromDefault() {
   var want = null;
   if (t && t.ourNumber) want = t.ourNumber;
   else if (ourNumbers && t && t.market && ourNumbers.numbers && ourNumbers.numbers[t.market] && ourNumbers.numbers[t.market].length) want = ourNumbers.numbers[t.market][0];
-  else if (ourNumbers && Array.isArray(ourNumbers.flat) && ourNumbers.flat.length) want = ourNumbers.flat[0].number;
+  // Dec 1, 2026 — one-clean-fix: same area-code inference as the
+  // composer — a thread with no market/ourNumber still defaults to
+  // its own market's number (252 -> carolina) when the pool has one.
+  if (!want) {
+    var mkt = marketFromPhone(t && t.phone);
+    if (mkt && ourNumbers && ourNumbers.numbers && ourNumbers.numbers[mkt] && ourNumbers.numbers[mkt].length) want = ourNumbers.numbers[mkt][0];
+  }
+  // No flat[0] fallback (Dec 1, 2026): a thread with no ourNumber
+  // and no market must NOT be forced onto the first flat number
+  // (an Indianapolis 317 on a Carolina thread). Leave the current
+  // selection alone instead — market-first ordering already put a
+  // same-market number first whenever the market is known.
   if (!want) return;
   for (var i = 0; i < sel.options.length; i++) {
     if (sel.options[i].value === want) { sel.selectedIndex = i; return; }
@@ -4043,6 +4693,10 @@ function renderDialPod() {
   pod.classList.toggle('hidden', !t);
   if (!t) { dialPodThreadKey = null; return; }
   renderDialFrom();
+  // Dec 1, 2026 — the composer From used to render only at
+  // numbers-load time, so opening a thread never re-defaulted it.
+  // renderDialPod runs on every thread open: re-render here too.
+  renderComposerFrom();
   if (dialPodThreadKey !== state.selectedKey) {
     var input = document.getElementById('dialNumber');
     if (input) input.value = fmtPhone(t.phone) || t.phone;
@@ -4230,6 +4884,9 @@ async function loadNotifications() {
   try {
     var data = await api('?action=notifications');
     if (myGen !== state.notifGen) return; // a newer load started — its data owns the panel
+    // Dec 1, 2026 — one-clean-fix: count new-reply flags BEFORE the
+    // reload, so a rise can beep (sound toggle) below.
+    var prevReplyCount = (state.flags || []).filter(function (f) { return f.type === 'new-reply'; }).length;
     state.flags = Array.isArray(data.flags) ? data.flags : [];
     // Resolved groups ride alongside the open ones (Nov 28, 2026):
     // the server sends resolvedFlags; without it, split the flags
@@ -4242,12 +4899,62 @@ async function loadNotifications() {
       state.resolvedFlags = state.flags.filter(function (f) { return f.count === 0; });
       state.flags = state.flags.filter(function (f) { return f.count !== 0; });
     }
-    var n = typeof data.openCount === 'number' ? data.openCount : state.flags.length;
+    // Dec 1, 2026 — one-clean-fix: the Settings notification
+    // toggles are honored here, not just stored. bellReplies off
+    // hides new-reply flags; bellFailures off hides failure-rate /
+    // stale-status flags. The badge always equals the visible rows
+    // (Nov 28 invariant), so the count is recomputed after
+    // filtering instead of trusting the server openCount.
+    var notify = (state.settings && state.settings.notify) || null;
+    var filtered = false;
+    if (notify && notify.bellReplies === false) {
+      state.flags = state.flags.filter(function (f) { return f.type !== 'new-reply'; });
+      filtered = true;
+    }
+    if (notify && notify.bellFailures === false) {
+      state.flags = state.flags.filter(function (f) { return f.type !== 'failure-rate' && f.type !== 'stale-status'; });
+      filtered = true;
+    }
+    var n = filtered ? state.flags.length : (typeof data.openCount === 'number' ? data.openCount : state.flags.length);
+    // Sound on a new reply (Settings toggle): two short beeps when
+    // the new-reply count rises. The audio context unlocks on the
+    // first tap anywhere (autoplay policy) — Troy taps the page to
+    // work, so it is live in practice; silent until then.
+    if (notify && notify.soundReplies) {
+      var newReplyCount = state.flags.filter(function (f) { return f.type === 'new-reply'; }).length;
+      if (newReplyCount > prevReplyCount) beepNewReply();
+    }
     var c = document.getElementById('notifCount');
     c.textContent = n ? String(n) : '';
     c.classList.toggle('hidden', !n);
     renderNotifPanel();
   } catch (e) { /* fail-soft: the badge never breaks the page */ }
+}
+/* New-reply beep (Settings > Notifications > Sound on a new reply).
+   Two short tones; best-effort — a locked audio context just means
+   no sound until the first tap unlocks it. */
+var __audioCtx = null;
+function ensureAudio() {
+  try {
+    if (!__audioCtx) __audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (__audioCtx && __audioCtx.state === 'suspended') __audioCtx.resume();
+  } catch (e) { __audioCtx = null; }
+  return __audioCtx;
+}
+function beepNewReply() {
+  var ctx = ensureAudio();
+  if (!ctx) return;
+  try {
+    [0, 180].forEach(function (delay, i) {
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.connect(g); g.connect(ctx.destination);
+      o.frequency.value = i ? 1320 : 880;
+      g.gain.setValueAtTime(0.0001, ctx.currentTime + delay / 1000);
+      g.gain.exponentialRampToValueAtTime(0.12, ctx.currentTime + delay / 1000 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + delay / 1000 + 0.15);
+      o.start(ctx.currentTime + delay / 1000); o.stop(ctx.currentTime + delay / 1000 + 0.16);
+    });
+  } catch (e) { /* sound is best-effort */ }
 }
 
 /* Re-fetch just the open thread (no thread switch, no stats) — the
@@ -4261,7 +4968,9 @@ async function refreshOpenThread() {
   var entry = state.threads.find(function (t) { return t.key === state.selectedKey; });
   if (!entry) return;
   var myGen = (state.threadGen = (state.threadGen || 0) + 1);
-  var data = await api('?action=thread&phone=' + encodeURIComponent(entry.phone));
+  // A peek-opened thread stays a peek on refresh — the 10 s tick
+  // must not mark it read behind Troy.
+  var data = await api('?action=thread&phone=' + encodeURIComponent(entry.phone) + (state.peekOpen ? '&peek=1' : ''));
   if (myGen !== state.threadGen) return; // a newer load started — its response owns the pane
   var before = state.selectedThread ? state.selectedThread.messages.length : 0;
   var beforeSig = state.selectedThread ? (state.selectedThread.messages || []).map(function (m) { return (m.id || '') + ':' + (m.status || ''); }).join('|') : '';
@@ -4339,6 +5048,12 @@ function wireNotifPanelClose() {
 function init() {
   renderChips();
   renderStats();
+  loadSettings();
+  loadSnippets();
+  loadTriggerLinks();
+  // New-reply sound unlocks on the first tap anywhere (autoplay
+  // policy) — registered once, here, so the beep is live in practice.
+  document.addEventListener('pointerdown', function () { ensureAudio(); }, { once: true });
   document.getElementById('marketChips').addEventListener('click', function (ev) {
     var chip = ev.target.closest ? ev.target.closest('[data-market]') : null;
     if (!chip) return;
@@ -4367,6 +5082,17 @@ function init() {
   // client filter (state.searchActive) — they matched on bodies the
   // client never loaded, so re-filtering would drop them.
   var searchTimer = null;
+  // Dec 1, 2026 — one-clean-fix (Troy: search must go DIRECTLY to
+  // where you have to go): Enter opens the top match right away.
+  // No Enter handler existed at all — the search filtered the list
+  // and went nowhere, which is what "takes you somewhere else" felt
+  // like. The first visible row is the best match (most recent).
+  document.getElementById('searchBox').addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Enter') return;
+    ev.preventDefault();
+    var list = visibleThreads();
+    if (list.length) selectThread(list[0].key, { atTop: true }).catch(handleLoadError);
+  });
   document.getElementById('searchBox').addEventListener('input', function () {
     var q = document.getElementById('searchBox').value.trim();
     if (searchTimer) clearTimeout(searchTimer);
@@ -4674,7 +5400,10 @@ function init() {
   });
   document.getElementById('snippetsBtn').addEventListener('click', function (ev) {
     var menu = document.getElementById('sortMenu');
-    menu.innerHTML = SNIPPET_NAMES.map(function (n) { return '<button type="button" data-snippet-name="' + esc(n) + '">' + esc(n) + '</button>'; }).join('');
+    var list = state.snippets || [];
+    menu.innerHTML = list.length
+      ? list.map(function (s) { return '<button type="button" data-snippet-id="' + esc(s.id) + '">' + esc(s.name) + ((s.body && s.body.trim()) ? '' : ' — body pending') + '</button>'; }).join('')
+      : '<button type="button" disabled style="opacity:.6;cursor:default">Loading snippets…</button>';
     menu.classList.remove('hidden');
     var r = ev.currentTarget.getBoundingClientRect();
     menu.style.top = Math.max(8, r.top - 320) + 'px';
@@ -4682,19 +5411,35 @@ function init() {
     menu.setAttribute('data-menu-kind', 'snippets');
   });
   document.getElementById('sortMenu').addEventListener('click', function (ev) {
-    var item = ev.target.closest ? ev.target.closest('[data-snippet-name]') : null;
+    var item = ev.target.closest ? ev.target.closest('[data-snippet-id]') : null;
     if (!item) return;
     hideSortMenu();
-    toast("Snippet bodies aren't in the Command Center yet — paste the text from HighLevel.");
+    var s = (state.snippets || []).find(function (x) { return x.id === item.getAttribute('data-snippet-id'); });
+    if (!s) return;
+    if (s.body && s.body.trim()) insertAtCaret(document.getElementById('sendText'), s.body);
+    else { setTopTab('snippets'); openSnipModal(s.id); }
   });
   document.getElementById('triggerLinksBtn').addEventListener('click', function (ev) {
     var menu = document.getElementById('sortMenu');
-    menu.innerHTML = '<button type="button" disabled style="opacity:.6;cursor:default">No links available</button>';
+    var links = state.triggerLinks || [];
+    menu.innerHTML = links.length
+      ? links.map(function (l) {
+          var u = l.triggerUrl || l.redirectTo || '';
+          return '<button type="button" data-tl-insert="' + esc(u) + '">' + esc(l.name || u) + (l.triggerUrl ? '' : ' — destination, clicks not logged') + '</button>';
+        }).join('')
+      : '<button type="button" disabled style="opacity:.6;cursor:default">No links available</button>';
     menu.classList.remove('hidden');
     var r = ev.currentTarget.getBoundingClientRect();
     menu.style.top = (r.top - 60) + 'px';
     menu.style.left = Math.max(8, r.left) + 'px';
     menu.setAttribute('data-menu-kind', 'trigger-links');
+  });
+  document.getElementById('sortMenu').addEventListener('click', function (ev) {
+    var item = ev.target.closest ? ev.target.closest('[data-tl-insert]') : null;
+    if (!item) return;
+    hideSortMenu();
+    var u = item.getAttribute('data-tl-insert');
+    if (u) insertAtCaret(document.getElementById('sendText'), u);
   });
   document.getElementById('customValuesBtn').addEventListener('click', function (ev) {
     var menu = document.getElementById('sortMenu');
@@ -4728,9 +5473,51 @@ function init() {
     setTopTab(tab.getAttribute('data-top-tab'));
   });
   document.getElementById('snipSearch').addEventListener('input', function (ev) { renderSnippetsTable(ev.target.value); });
-  document.getElementById('snipNewFolder').addEventListener('click', function () { toast('Snippet folders are managed in HighLevel for now — bodies aren\'t in the Command Center yet.'); });
-  document.getElementById('snipNew').addEventListener('click', function () { toast('New snippets are created in HighLevel for now — bodies aren\'t in the Command Center yet.'); });
-  document.getElementById('tlAdd').addEventListener('click', function () { toast('Trigger links aren\'t in the Command Center yet.'); });
+  document.getElementById('snipViewAll').addEventListener('click', function () { state.snipView = 'all'; state.snipFolderFilter = null; renderSnippetsTable(document.getElementById('snipSearch').value); });
+  document.getElementById('snipViewFolders').addEventListener('click', function () { state.snipView = 'folders'; renderSnippetsTable(document.getElementById('snipSearch').value); });
+  document.getElementById('snipTableBody').addEventListener('click', function (ev) {
+    var addBtn = ev.target.closest ? ev.target.closest('[data-snip-add-body]') : null;
+    if (addBtn) { openSnipModal(addBtn.getAttribute('data-snip-add-body')); return; }
+    var folderRow = ev.target.closest ? ev.target.closest('[data-snip-folder]') : null;
+    if (folderRow) { state.snipFolderFilter = folderRow.getAttribute('data-snip-folder'); state.snipView = 'all'; renderSnippetsTable(document.getElementById('snipSearch').value); return; }
+    var row = ev.target.closest ? ev.target.closest('[data-snip-id]') : null;
+    if (row) openSnipModal(row.getAttribute('data-snip-id'));
+  });
+  document.getElementById('snipNewFolder').addEventListener('click', function () {
+    var name = window.prompt('New folder name?');
+    if (name == null || String(name).trim() === '') return;
+    api('', { action: 'snippet-folder-save', name: String(name).trim() }).then(loadSnippets).catch(function (e) { toast('Could not add folder: ' + (e && e.message ? e.message : e)); });
+  });
+  document.getElementById('snipNew').addEventListener('click', function () { openSnipModal(null); });
+  document.getElementById('snipModalClose').addEventListener('click', closeSnipModal);
+  document.getElementById('snipModalCancel').addEventListener('click', closeSnipModal);
+  document.getElementById('snipModalSave').addEventListener('click', function () { saveSnipModal().catch(function (e) { document.getElementById('snipModalNote').textContent = 'Could not save: ' + (e && e.message ? e.message : e); }); });
+  document.getElementById('snipDeleteBtn').addEventListener('click', function () {
+    if (!editingSnipId || !window.confirm('Delete this snippet?')) return;
+    api('', { action: 'snippet-delete', id: editingSnipId }).then(function () { closeSnipModal(); return loadSnippets(); }).catch(function (e) { toast('Could not delete: ' + (e && e.message ? e.message : e)); });
+  });
+  document.getElementById('snipModal').addEventListener('click', function (ev) { if (ev.target === document.getElementById('snipModal')) closeSnipModal(); });
+  document.getElementById('tlAdd').addEventListener('click', function () { openTlModal(null); });
+  document.getElementById('tlTableBody').addEventListener('click', function (ev) {
+    var copyBtn = ev.target.closest ? ev.target.closest('[data-tl-copy]') : null;
+    if (copyBtn) { copyText(copyBtn.getAttribute('data-tl-copy')); return; }
+    var editBtn = ev.target.closest ? ev.target.closest('[data-tl-edit]') : null;
+    if (editBtn) { openTlModal(editBtn.getAttribute('data-tl-edit')); return; }
+    var delBtn = ev.target.closest ? ev.target.closest('[data-tl-del]') : null;
+    if (delBtn) {
+      var id = delBtn.getAttribute('data-tl-del');
+      if (!window.confirm('Delete this trigger link from HighLevel?')) return;
+      api('', { action: 'trigger-link-delete', id: id }).then(loadTriggerLinks).catch(function (e) { toast('Could not delete: ' + (e && e.message ? e.message : e)); });
+    }
+  });
+  document.getElementById('tlModalClose').addEventListener('click', closeTlModal);
+  document.getElementById('tlModalCancel').addEventListener('click', closeTlModal);
+  document.getElementById('tlModalSave').addEventListener('click', function () { saveTlModal().catch(function (e) { document.getElementById('tlModalNote').textContent = 'Could not save: ' + (e && e.message ? e.message : e); }); });
+  document.getElementById('tlDeleteBtn').addEventListener('click', function () {
+    if (!editingTlId || !window.confirm('Delete this trigger link from HighLevel?')) return;
+    api('', { action: 'trigger-link-delete', id: editingTlId }).then(function () { closeTlModal(); return loadTriggerLinks(); }).catch(function (e) { toast('Could not delete: ' + (e && e.message ? e.message : e)); });
+  });
+  document.getElementById('tlModal').addEventListener('click', function (ev) { if (ev.target === document.getElementById('tlModal')) closeTlModal(); });
   document.getElementById('slaSetBtn').addEventListener('click', function () { toast("SLA isn't configured in the Command Center yet."); });
   // Opportunity modal (Dec 1, 2026 — fresh parity, HL).
   document.getElementById('oppModalClose').addEventListener('click', closeOppModal);
@@ -4741,6 +5528,12 @@ function init() {
   });
   document.querySelectorAll('#oppModal .opp-nav button').forEach(function (b) {
     b.addEventListener('click', function () { renderOppModalBody(b.getAttribute('data-opp-nav')); });
+  });
+  // Dec 1, 2026 — one-clean-fix: focusing the composer on a
+  // peek-opened thread converts it to a real open (marks read) —
+  // Troy is now actually reading it, so the unread pill may move.
+  document.getElementById('sendText').addEventListener('focus', function () {
+    if (state.peekOpen && state.selectedKey) selectThread(state.selectedKey).catch(function () { /* stays peeked */ });
   });
   document.getElementById('sendText').addEventListener('keydown', function (ev) {
     if (ev.key === 'Enter' && !ev.shiftKey) {
@@ -4921,6 +5714,14 @@ function init() {
     var deep = null;
     try { deep = new URLSearchParams(window.location.search).get('thread'); } catch (e) { deep = null; }
     if (deep) selectThread(deep, { atTop: true }).catch(handleLoadError);
+    else {
+      // Dec 1, 2026 — one-clean-fix: HL opens the first conversation
+      // on load, so the center pane is never a white empty area.
+      // Peek open (no mark-read) — the unread count stays put until
+      // Troy opens the thread himself.
+      var first = visibleThreads()[0];
+      if (first && !state.selectedKey) selectThread(first.key, { peek: true }).catch(function () { /* list still renders */ });
+    }
     // Bell deep link (?openNotifications=1): the index / Command
     // Center bells link here — open the notifications panel on
     // arrival, same as tapping the bell (refreshAll already kicked
@@ -4938,20 +5739,6 @@ function init() {
   document.addEventListener('visibilitychange', function () { if (!document.hidden) { sendPresenceHeartbeat(); scheduleAudioReconnect(0); } });
   if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('online', function () { scheduleAudioReconnect(0); });
   setInterval(refreshAll, 30000);
-  // Dec 1, 2026 — Conversations parity: the thread LIST is cheap
-  // (index-only) so it polls every 10 s — an inbound reply surfaces
-  // in the list within ~10 s, like HighLevel, instead of waiting for
-  // the 30 s full refresh. The open thread refreshes on the same tick
-  // when its entry moved (new message or status change). Stats stay on
-  // the 30 s tick: the stats scan is the ~10 s expensive one.
-  setInterval(function () {
-    var openAt = state.selectedThread && state.selectedThread.messages && state.selectedThread.messages.length
-      ? state.selectedThread.messages[state.selectedThread.messages.length - 1].at : 0;
-    loadThreads().then(function () {
-      var entry = state.selectedKey ? state.threads.find(function (t) { return t.key === state.selectedKey; }) : null;
-      if (entry && (entry.lastAt || 0) > (openAt || 0)) refreshOpenThread().catch(function () { /* next tick retries */ });
-    }).catch(function () { /* the 30 s tick retries */ });
-  }, 10000);
   // Dec 1, 2026 — Conversations parity: the thread LIST is cheap
   // (index-only) so it polls every 10 s — an inbound reply surfaces
   // in the list within ~10 s, like HighLevel, instead of waiting for

@@ -302,15 +302,18 @@ async function saveThread(s, thread) {
   }
   await writeJson(s, thread.key, thread);
   // refresh index entry — from the last REAL message, never a note:
-  // a Sam note / draft suggestion must never become the thread
-  // preview (the api saveThread and cc-sam-store already skip notes;
-  // this one did not, so a later webhook write could overwrite a good
-  // preview with a note).
+  // a Sam note / draft suggestion / DND system line must never become
+  // the thread preview (the api saveThread and cc-sam-store already
+  // skip notes; this one did not, so a later webhook write could
+  // overwrite a good preview with a note). Dec 1, 2026: the loop
+  // also skips kind 'dnd-event' now — a DND seal written via the
+  // webhook used to flip lastStatus to '' and hide the thread from
+  // the Failed filter.
   const idx = (await readJson(s, INDEX_KEY)) || { updatedAt: 0, threads: {} };
   let last = null;
   for (let i = thread.messages.length - 1; i >= 0; i--) {
     const cand = thread.messages[i];
-    if (cand && cand.kind !== 'note' && cand.kind !== 'suggestion') { last = cand; break; }
+    if (cand && cand.kind !== 'note' && cand.kind !== 'suggestion' && cand.kind !== 'dnd-event') { last = cand; break; }
   }
   idx.threads[thread.key] = {
     phone: thread.phone,

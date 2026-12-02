@@ -56,21 +56,87 @@
 // here ever prices a deal.
 //
 // MODEL IDs — every one verified in the live OpenRouter catalogue on
-// Nov 28, 2026 (or a verified direct-provider model). Deliberately NOT
-// routed: x-ai/grok-4.1-fast:free, x-ai/grok-4-fast, x-ai/grok-code-fast-1
+// Dec 1, 2026 (free roster re-crawled Dec 1; the Nov 28 catalogue
+// stands where unchanged). Deliberately NOT routed: x-ai/grok-4.1-fast:free, x-ai/grok-4-fast, x-ai/grok-code-fast-1
 // (listed but no provider has served them since Jul 6, 2026),
 // x-ai/grok-4.7 (reasoning is mandatory with default effort high — the
 // class of model that timed out past 25s on Nov 18; also $2/$6 paid),
 // openai/gpt-4.1 (the seller bot's brain — never routed, never touched).
 //
-// PRICES (live catalogue, Nov 28, 2026, per 1M tokens in/out):
-//   anthropic/claude-sonnet-5.5            $2 / $10,  1M ctx
-//   x-ai/grok-4.20                         $1.25 / $2.50, 2M ctx
+// FREE ROSTER (Dec 2, 2026 — verified live against the OpenRouter
+// models catalogue: 468 models listed, 13 at $0 prompt + $0
+// completion, 11 of them usable chat models — the other two are
+// Google Lyria music models. The website's "700+" counts endpoints
+// and variants beyond the API listing; routing uses the API list):
+// only ~11 :free chat models are $0-usable on the key. There are NO
+// DeepSeek, Llama or Qwen :free variants any more (all gone from the
+// Dec 2026 free lists), and gemini-2.0-flash-exp:free /
+// llama-3.3-70b:free were already gone Nov 28. Rate limit: 20
+// req/min, 50 req/day PER :free model (rises to 1,000/day only after
+// a $10 lifetime purchase) — so primaries are SPREAD across
+// different models per job; one model first everywhere would
+// exhaust its 50/day cap by mid-morning. Free-model caveat: some
+// free endpoints may use prompts for training (noted for
+// NVIDIA/LFM) — seller threads already flow to free Gemma today, so
+// this is a standing caveat, not a new exposure.
+// particle-ai/particle-1:free DELISTED Dec 2, 2026 (verified live —
+// the catalogue now carries only paid particle-ai/particle-1,
+// $0.07/1M in, $0.50/1M out; the :free legs were removed from the
+// three chains that carried them rather than routing a paid leg
+// mid-chain on a $0 balance).
+//
+// META MUSE (Dec 2, 2026 — Troy: "get the Muse API key from inside
+// OpenRouter and hook it into the Command Center so the Command
+// Center uses the Meta Muse key"). What is actually there: there is
+// NO separate Muse provider key — the Muse family lives in the
+// OpenRouter catalogue as ordinary model IDs under meta/ (Ember,
+// Spark 1.1–1.3, Spark Open, Wonder, Glimmer 30B), and the ONE
+// existing OpenRouter key (ends 59ec) already reaches them all. The
+// "Muse key" IS the OpenRouter key; the wiring is the model ID.
+// meta/muse-spark-1.3 leads the five deepread-first chains (the
+// careful jobs). There is NO free Muse — every meta/muse-* model is
+// paid, so Muse is a paid primary: asleep on the $0 balance, and the
+// existing 402 → free-fallback + 10-min unfunded flag covers it
+// exactly like Claude/Grok. HeyGen has NO model ID in the catalogue
+// (searched Dec 2) — nothing to wire. Muse reasoning note (Dec 2):
+// Muse entries carry reasoning:'low' like Claude. If OpenRouter
+// rejects 'low' for Muse it fails fast (400) and the chain walks on
+// to Claude; the attempt is visible in attempts[]. A live probe (one
+// tiny summarize call post-deploy, via the openrouter-assist
+// self-test pattern — a 402 on the $0 balance proves the key, the
+// model ID and the routing without spending) confirms which
+// behavior it has.
+//
+// PRICES (live catalogue, Dec 2, 2026, per 1M tokens in/out):
+//   meta/muse-spark-1.3                  $1.25 / $4.25, 1M ctx (PAID — asleep on $0; leads the 5 deepread chains)
+//   meta/muse-ember                      $0.10 / $0.50, 1M ctx (PAID — cheapest Muse, not routed)
+//   meta/muse-wonder                     $4 / $20, 1M ctx (PAID — priciest Muse, not routed)
+//   anthropic/claude-sonnet-5.5            $2 / $10,  1M ctx (PAID — asleep on $0)
+//   x-ai/grok-4.20                         $1.25 / $2.50, 2M ctx (PAID — asleep on $0)
+//   baidu/ernie-5.5-flash-preview:free     $0, 1M ctx
+//   nvidia/nemotron-3-ultra-550b-a55b:free $0, 1M ctx (reasoning)
+//   nvidia/nemotron-3.5-super-vl:free     $0, 1M ctx (tool-call best)
+//   nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free $0, 256K ctx (reasoning)
 //   google/gemma-4-31b-it:free             $0, 262K ctx
 //   google/gemma-4-26b-a4b-it:free         $0, 262K ctx
-//   particle-ai/particle-1:free            $0, 1M ctx
-//   nvidia/nemotron-3-ultra-550b-a55b:free $0, 262K ctx (reasoning)
+//   particle-ai/particle-1:free            DELISTED Dec 2, 2026 (paid particle-ai/particle-1 remains, $0.07/$0.50 — not routed)
+//   scaledown/toolcall:free                $0, 1M ctx (tool-call specialist)
 //   openrouter/free                        $0 (router picks a servable free model)
+//   NOT routed: nvidia/nemotron-3.5-lightning:free ($0, 1M ctx) — the
+//     fastest free model, but a reasoning model: 0/7 JSON answers at a
+//     400-token cap in the Nov benchmark, and coach-suggest runs
+//     maxTokens 300 — it cannot answer inside that budget. Do not
+//     promote it until a job runs maxTokens >= 1500.
+//   NOT routed: recursive/flint-v1.0:free (8/20 answered in Nov
+//     benchmark — fallback-only at best, skipped),
+//     liquid/lfm-3-1.7b:free (5/20 answered, too unreliable).
+//   ERNIE reasoning note (Dec 1): ERNIE entries carry reasoning:'low'
+//     like every other reasoning free model here. OpenRouter's ERNIE
+//     page lists reasoning as mandatory with only 'high' shown — if
+//     'low' is rejected it fails fast (400) and the chain walks on;
+//     the attempt is visible in attempts[]. A live probe (one tiny
+//     summarize call post-deploy, via openrouter-assist self-test
+//     pattern) confirms which behavior it has.
 // Direct (not OpenRouter): grok-4.20-0309-non-reasoning via xAI
 //   ($1.25/$2.50, billed from the $5 prepaid xAI credits) and
 //   gemini-3.5-flash via Google (free tier, quota-limited), with
@@ -95,15 +161,19 @@ const GOOGLE_URL_BASE = 'https://generativelanguage.googleapis.com/v1beta/models
 const GOOGLE_ATTEMPT_TIMEOUT_MS = 6000;
 const ROUTES = {
   // Long seller thread, faithful extraction. Best reader first
-  // (Claude, 1M ctx), then fastest funded (Grok direct), then the best
-  // free dense reader (Gemma 4 31B), then the 1M-ctx free model, then
-  // the free router, then Gemini direct — flash first, flash-lite right
-  // behind it (flash 503s under load; lite answers).
+  // (Muse Spark 1.3, 1M ctx — Dec 2, 2026, Troy: the Command Center
+  // uses Muse), then Claude, then fastest funded (Grok direct), then
+  // the best free long-context reader (ERNIE 5.5 Flash, 1M ctx — Dec 1
+  // free roster), then the 1M-ctx free model, then the best free dense
+  // reader (Gemma 4 31B), then the free router, then Gemini direct —
+  // flash first, flash-lite right behind it (flash 503s under load;
+  // lite answers).
   'thread-summarize': [
+    { engine: 'deepread', provider: 'openrouter', model: 'meta/muse-spark-1.3', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5', paid: true, reasoning: 'low' },
     { engine: 'grok', provider: 'xai', model: 'grok-4.20-0309-non-reasoning', paid: false },
+    { engine: 'deepread', provider: 'openrouter', model: 'baidu/ernie-5.5-flash-preview:free', paid: false, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'google/gemma-4-31b-it:free', paid: false },
-    { engine: 'deepread', provider: 'openrouter', model: 'particle-ai/particle-1:free', paid: false, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'openrouter/free', paid: false, reasoning: 'low' },
     { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
     { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash-lite', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
@@ -115,16 +185,21 @@ const ROUTES = {
     { engine: 'grok', provider: 'xai', model: 'grok-4.20-0309-non-reasoning', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'x-ai/grok-4.20', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'google/gemma-4-26b-a4b-it:free', paid: false },
+    { engine: 'deepread', provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'openrouter/free', paid: false, reasoning: 'low' },
     { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
     { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash-lite', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
   ],
   // Second-eyes deal check — FLAGS ONLY, never prices. Best careful
-  // reader first, then the strongest free reasoner (effort low, so it
-  // stays inside the 25s function envelope), then the best free reader.
+  // reader first (Muse Spark 1.3 — Dec 2, 2026, Troy: the Command
+  // Center uses Muse), then Claude, then the strongest free reasoner
+  // (effort low, so it stays inside the 25s function envelope), then
+  // the best free reader.
   'deal-check': [
+    { engine: 'deepread', provider: 'openrouter', model: 'meta/muse-spark-1.3', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'nvidia/nemotron-3-ultra-550b-a55b:free', paid: false, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', paid: false, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'google/gemma-4-31b-it:free', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'openrouter/free', paid: false, reasoning: 'low' },
     { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
@@ -139,14 +214,20 @@ const ROUTES = {
     { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
     { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash-lite', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
     { engine: 'deepread', provider: 'openrouter', model: 'google/gemma-4-31b-it:free', paid: false },
+    { engine: 'deepread', provider: 'openrouter', model: 'baidu/ernie-5.5-flash-preview:free', paid: false, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'openrouter/free', paid: false, reasoning: 'low' },
   ],
   // Default chain for future agent work (e.g. the inbound agent):
-  // best reasoning first, fast funded second, best free base last.
+  // best reasoning first (Muse Spark 1.3 — Dec 2, 2026, Troy: the
+  // Command Center uses Muse), fast funded second, best free
+  // all-rounder (ERNIE, 1M ctx + tools + structured outputs) third.
   'agent-default': [
+    { engine: 'deepread', provider: 'openrouter', model: 'meta/muse-spark-1.3', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5', paid: true, reasoning: 'low' },
     { engine: 'grok', provider: 'xai', model: 'grok-4.20-0309-non-reasoning', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'x-ai/grok-4.20', paid: true, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'baidu/ernie-5.5-flash-preview:free', paid: false, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'google/gemma-4-31b-it:free', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'openrouter/free', paid: false, reasoning: 'low' },
     { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
@@ -159,31 +240,44 @@ const ROUTES = {
   // FLAG (Nov 28 audit): this is the ONE pre-existing Troy-approved
   // pricing path (Nov 2) — the router itself never prices anything,
   // and 'deal-check' stays FLAGS ONLY. No NEW pricing job was created
-  // here. Best tool-user first (Claude), then Grok, then the best free
-  // reader — the chain is a tool loop, so every leg must be able to
-  // call functions (the router converts OpenAI tool defs to Gemini
-  // functionDeclarations on Google legs).
+  // here. Best tool-user first (Muse Spark 1.3 — Dec 2, 2026, Troy:
+  // the Command Center uses Muse), then Claude, then Grok, then the
+  // best free tool-callers (Super VL 7/7 correct calls in the Nov
+  // benchmark, then ERNIE, then the toolcall specialist) — the chain
+  // is a tool loop, so every leg must be able to call functions (the
+  // router converts OpenAI tool defs to Gemini functionDeclarations
+  // on Google legs).
   'dashboard-assist': [
+    { engine: 'deepread', provider: 'openrouter', model: 'meta/muse-spark-1.3', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5', paid: true, reasoning: 'low' },
     { engine: 'grok', provider: 'xai', model: 'grok-4.20-0309-non-reasoning', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'x-ai/grok-4.20', paid: true, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free', paid: false },
+    { engine: 'deepread', provider: 'openrouter', model: 'baidu/ernie-5.5-flash-preview:free', paid: false, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'scaledown/toolcall:free', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'google/gemma-4-31b-it:free', paid: false },
-    { engine: 'deepread', provider: 'openrouter', model: 'particle-ai/particle-1:free', paid: false, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'openrouter/free', paid: false, reasoning: 'low' },
     { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
     { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash-lite', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
   ],
   // Bread AI in HighLevel (bread-hl.js): CRM chat with HL tools
   // (look up / tag / note / opportunity / contract-prep, SMS draft
-  // only until Troy confirms). Best tool-discipline first (Claude),
-  // then Grok, then the best free reader. It never prices a deal:
-  // monetaryValue on an opportunity comes from Troy, never computed.
+  // only until Troy confirms). Best tool-discipline first (Muse Spark
+  // 1.3 — Dec 2, 2026, Troy: the Command Center uses Muse), then
+  // Claude, then Grok, then the best free tool-callers — ERNIE first
+  // here so the two tool loops don't share one 50/day cap
+  // (dashboard-assist leads with Super VL), then Super VL, then the
+  // toolcall specialist. It never prices a deal: monetaryValue on an
+  // opportunity comes from Troy, never computed.
   'bread-hl': [
+    { engine: 'deepread', provider: 'openrouter', model: 'meta/muse-spark-1.3', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5', paid: true, reasoning: 'low' },
     { engine: 'grok', provider: 'xai', model: 'grok-4.20-0309-non-reasoning', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'x-ai/grok-4.20', paid: true, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'baidu/ernie-5.5-flash-preview:free', paid: false, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free', paid: false },
+    { engine: 'deepread', provider: 'openrouter', model: 'scaledown/toolcall:free', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'google/gemma-4-31b-it:free', paid: false },
-    { engine: 'deepread', provider: 'openrouter', model: 'particle-ai/particle-1:free', paid: false, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'openrouter/free', paid: false, reasoning: 'low' },
     { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
     { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash-lite', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },
@@ -198,6 +292,11 @@ const ROUTES = {
   // the client-side guard drops any $ figure (no MAO known = any $
   // fails closed). The caller passes timeoutMs 10000 — the chain
   // walks on the same budget, it never overruns the call.
+  // Lightning NOT routed here (Dec 1): fastest free model, but a
+  // reasoning model — 0/7 JSON answers at a 400-token cap in the Nov
+  // benchmark, and this job runs maxTokens 300. It cannot answer
+  // inside that budget; Gemma-26B (non-reasoning, JSON-safe) stays
+  // the free leg.
   'coach-suggest': [
     { engine: 'grok', provider: 'xai', model: 'grok-4.20-0309-non-reasoning', paid: false },
     { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash', paid: false, attemptTimeoutMs: GOOGLE_ATTEMPT_TIMEOUT_MS },

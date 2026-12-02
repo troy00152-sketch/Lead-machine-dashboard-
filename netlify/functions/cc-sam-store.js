@@ -136,10 +136,12 @@ async function appendThreadMessage(key, msg, event) {
   if (!idx.threads || typeof idx.threads !== 'object') idx.threads = {};
   // Preview/lastDir come from the last REAL message, never a note —
   // a Sam note must never become the thread preview in the list.
+  // Dec 1, 2026: also skip kind 'dnd-event' — a DND seal must never
+  // flip lastStatus and hide the thread from the Failed filter.
   let last = null;
   for (let i = thread.messages.length - 1; i >= 0; i--) {
     const cand = thread.messages[i];
-    if (cand && cand.kind !== 'note' && cand.kind !== 'suggestion') {
+    if (cand && cand.kind !== 'note' && cand.kind !== 'suggestion' && cand.kind !== 'dnd-event') {
       last = cand;
       break;
     }

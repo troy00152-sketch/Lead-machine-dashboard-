@@ -6,9 +6,23 @@
 //   'index'    -> {ids: []}
 //   'appt-<id>' -> appointment record
 // Record: {id, calendarId, contactId, phone, name, email, address1,
+//          city, state, postalCode, market, tags,
 //          title, startISO, endISO, startMs, endMs, status, source,
 //          createdAt,
 //          hlEventId, hlContactId, hlSync, hlError}
+//   address1/city/state/postalCode — the property the call is about.
+//   Dec 1, 2026 (Troy: permanent fix, every market): a booking with
+//   no property address FAILS CLOSED in createAppointment below — it
+//   never confirms bare. The address is resolved from the enrolled
+//   lead by phone when the booking itself does not carry it, and it is
+//   stamped onto BOTH the HL contact and the HL event (the Dec 1
+//   Christiana Alston defect: 306 Tyson St, Greenville, NC 27834 was
+//   on the enrollment and on the CC record, but the HL contact and
+//   the HL appointment were both created bare, so comps had nothing
+//   to search and returned "no property record found").
+//   market/tags — copied from the enrollment so the HL contact
+//   carries the market tags (e.g. carolina sms / code violation /
+//   lead - sms) a bare create used to drop.
 //   hlEventId — the HighLevel event id for this booking (see below).
 //   hlSync — 'ok' | 'failed' | 'skipped-no-config' (HL write outcome).
 //   hlError — the HL failure message when hlSync is 'failed'.
@@ -42,6 +56,7 @@ const push = require('./cc-push');
 const libClient = require('./lib-client');
 
 const STORE_NAME = 'cc-appointments';
+const ENROLL_STORE_NAME = 'cc-enrollments';
 const CALENDAR_ID = 'seller-calls';
 const INDEX_KEY = 'index';
 const HL_API_BASE = 'https://services.leadconnectorhq.com';
@@ -56,7 +71,7 @@ const HL_VERSION_CONTACTS = '2021-07-28';
 const HL_TIMEOUT_MS = 20000;
 
 // ---- injectable dependencies (tests) ----
-const deps = { storeFactory: null, hlFetchImpl: null };
+const deps = { storeFactory: null, hlFetchImpl: null, enrollmentStoreFactory: null };
 
 function makeStore(event) {
   if (deps.storeFactory) return deps.storeFactory();
@@ -65,6 +80,61 @@ function makeStore(event) {
     if (typeof blobs.connectLambda === 'function' && event) blobs.connectLambda(event);
   } catch (e) { /* best-effort */ }
   return blobs.getStore(STORE_NAME);
+}
+
+// Enrollment store ('cc-enrollments', same store the engine and the
+// client read). Separate factory so tests can inject a fake without
+// touching the appointments store.
+function enrollmentStore(event) {
+  if (deps.enrollmentStoreFactory) return deps.enrollmentStoreFactory();
+  if (!blobs) return null;
+  try {
+    if (typeof blobs.connectLambda === 'function' && event) blobs.connectLambda(event);
+  } catch (e) { /* best-effort */ }
+  try { return blobs.getStore(ENROLL_STORE_NAME); } catch (e) { return null; }
+}
+
+// Phone key form: digits only, country code included
+// ('12524145954') — the same form lib.phoneKey / the engine enroll
+// path store enrollments under, so a lookup by phone always lands.
+function phoneKey(v) {
+  const d = digitsOnly(v);
+  if (!d) return '';
+  return d.length === 10 ? '1' + d : d;
+}
+
+async function loadEnrollmentByPhone(phone, event) {
+  const key = phoneKey(phone);
+  if (!key) return null;
+  let s = null;
+  try { s = enrollmentStore(event); } catch (e) { return null; }
+  if (!s) return null;
+  return readJson(s, key);
+}
+
+// A booking is usable only when it carries a real street address —
+// the property the call is about. A PO Box is a mailing address, not
+// a property (same rule as the bot's contactPropertyAddress guard).
+function hasUsableAddress(rec) {
+  if (!rec) return false;
+  const a = String(rec.address1 || rec.address || '').trim();
+  if (!a) return false;
+  if (/\b(p\.?\s?o\.?\s?box|post\s+office\s+box)\b/i.test(a)) return false;
+  if (!/^\d+\s+\S+/.test(a)) return false;
+  return true;
+}
+
+// "306 Tyson St, Greenville, NC 27834" — the one-line form the HL
+// appointment address field and the comps lookup both take.
+function fullAddressLine(rec) {
+  if (!rec) return '';
+  const street = String(rec.address1 || rec.address || '').trim();
+  if (!street) return '';
+  const city = String(rec.city || '').trim();
+  const state = String(rec.state || '').trim();
+  const zip = String(rec.postalCode || rec.zip || '').trim();
+  const tail = [city, [state, zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  return tail ? street + ', ' + tail : street;
 }
 
 async function readJson(s, key) {
@@ -240,15 +310,65 @@ async function searchHlContactByPhone(phone, cfg) {
 // 400s on duplicates means the contact exists but neither read path
 // found it — re-search once and use the match instead of failing.
 // Throws when there is no phone and no id.
+// Heal an existing HL contact with the booking's property address +
+// market tags — best-effort, NEVER throws: a heal failure is logged
+// loudly and the booking itself (which already carries the address
+// in Blobs) proceeds. Only fills fields the HL contact is missing,
+// so a manually-corrected address on the contact is never clobbered.
+// Dec 1, 2026 (Christiana Alston): the booking flow used to return
+// the found id untouched, so a contact created bare stayed bare
+// forever — comps could never run from it.
+async function healHlContact(contactId, rec, cfg) {
+  const tags = Array.isArray(rec.tags) ? rec.tags.map((t) => String(t)).filter(Boolean) : [];
+  try {
+    const current = await hlFetch(cfg, `/contacts/${encodeURIComponent(contactId)}`, { version: HL_VERSION_CONTACTS }).catch(() => null);
+    const cur = (current && (current.contact || current)) || {};
+    const missing = {};
+    if (rec.address1 && !String(cur.address1 || '').trim()) missing.address1 = rec.address1;
+    if (rec.city && !String(cur.city || '').trim()) missing.city = rec.city;
+    if (rec.state && !String(cur.state || '').trim()) missing.state = rec.state;
+    if (rec.postalCode && !String(cur.postalCode || '').trim()) missing.postalCode = rec.postalCode;
+    if (Object.keys(missing).length) {
+      await hlFetch(cfg, `/contacts/${encodeURIComponent(contactId)}`, {
+        method: 'PUT',
+        version: HL_VERSION_CONTACTS,
+        body: missing,
+      });
+    }
+  } catch (e) {
+    console.error('[cc-appointments] HL contact address heal failed for', contactId, String((e && e.message) || e).slice(0, 150));
+  }
+  if (tags.length) {
+    try {
+      await hlFetch(cfg, `/contacts/${encodeURIComponent(contactId)}/tags`, {
+        method: 'POST',
+        version: HL_VERSION_CONTACTS,
+        body: { tags },
+      });
+    } catch (e) {
+      console.error('[cc-appointments] HL contact tags heal failed for', contactId, String((e && e.message) || e).slice(0, 150));
+    }
+  }
+}
+
 async function resolveHlContactId(rec, cfg) {
-  if (looksLikeHlId(rec.hlContactId)) return String(rec.hlContactId);
-  if (looksLikeHlId(rec.contactId)) return String(rec.contactId);
+  // Already-known HL id: heal it too — a contact created bare before
+  // this fix gets its address + tags the next time it books, instead
+  // of staying bare forever.
+  if (looksLikeHlId(rec.hlContactId)) { await healHlContact(String(rec.hlContactId), rec, cfg); return String(rec.hlContactId); }
+  if (looksLikeHlId(rec.contactId)) { await healHlContact(String(rec.contactId), rec, cfg); return String(rec.contactId); }
   const phone = e164OfPhone(rec.phone);
   if (!phone) throw new Error('no phone or HL contact id to book against');
   const found = await hlFetch(cfg, `/contacts/lookup?phone=${encodeURIComponent(phone)}&locationId=${encodeURIComponent(cfg.locationId)}`, { version: HL_VERSION_CONTACTS }).catch((e) => { console.error('[cc-appointments] HL contact lookup failed (create fallback will run):', String((e && e.message) || e).slice(0, 150)); return null; });
   let hitId = extractHlContactId(found);
   if (!hitId) hitId = await searchHlContactByPhone(phone, cfg);
-  if (hitId) return hitId;
+  if (hitId) {
+    // Found: stamp the booking's address + market tags onto the
+    // contact (a bare contact created by an earlier booking gets
+    // healed here instead of staying bare forever).
+    await healHlContact(hitId, rec, cfg);
+    return hitId;
+  }
   const name = String(rec.name || '').trim();
   const parts = name ? name.split(/\s+/) : [];
   let created;
@@ -262,12 +382,25 @@ async function resolveHlContactId(rec, cfg) {
         lastName: parts.slice(1).join(' ') || '',
         phone,
         ...(rec.email ? { email: rec.email } : {}),
+        // Dec 1, 2026 (Christiana Alston — the bare-contact defect):
+        // the create used to carry name + phone + email ONLY, so a
+        // booked seller's HL contact had no property address and no
+        // market tags, and comps from the appointment found nothing.
+        // The address + tags ride the create now, from the booking
+        // record (which fail-closed on a missing address above).
+        ...(rec.address1 ? { address1: rec.address1 } : {}),
+        ...(rec.city ? { city: rec.city } : {}),
+        ...(rec.state ? { state: rec.state } : {}),
+        ...(rec.postalCode ? { postalCode: rec.postalCode } : {}),
       },
     });
   } catch (e) {
     if (/duplicat/i.test(String((e && e.message) || e))) {
       const again = await searchHlContactByPhone(phone, cfg);
-      if (again) return again;
+      if (again) {
+        await healHlContact(again, rec, cfg);
+        return again;
+      }
       console.error('[cc-appointments] contact create hit a duplicate but the re-search found nothing for', phone);
     }
     throw e;
@@ -275,6 +408,19 @@ async function resolveHlContactId(rec, cfg) {
   const c = created && (created.contact || created);
   const id = c && (c.id || c.contactId);
   if (!id) throw new Error('HL contact create returned no id');
+  // Market tags ride a separate POST (create rejects embedded tags).
+  const tags = Array.isArray(rec.tags) ? rec.tags.map((t) => String(t)).filter(Boolean) : [];
+  if (tags.length) {
+    try {
+      await hlFetch(cfg, `/contacts/${encodeURIComponent(String(id))}/tags`, {
+        method: 'POST',
+        version: HL_VERSION_CONTACTS,
+        body: { tags },
+      });
+    } catch (e) {
+      console.error('[cc-appointments] HL contact tags add failed for', String(id), String((e && e.message) || e).slice(0, 150));
+    }
+  }
   return String(id);
 }
 
@@ -294,6 +440,7 @@ async function resolveHlContactId(rec, cfg) {
 // Never throws over the assignee: the booking itself already exists.
 async function createHlAppointment(rec, cfg) {
   const contactId = await resolveHlContactId(rec, cfg);
+  const address = fullAddressLine(rec);
   const body = {
     calendarId: cfg.calendarId,
     locationId: cfg.locationId,
@@ -304,9 +451,29 @@ async function createHlAppointment(rec, cfg) {
     appointmentStatus: 'confirmed',
     ignoreDateRange: false,
     toNotify: true,
+    // Dec 1, 2026 (Christiana Alston): the event used to carry no
+    // address at all — the HL appointment showed blank even when the
+    // booking knew the property. The address rides the create now.
+    ...(address ? { address } : {}),
   };
   if (cfg.userId) body.assignedUserId = cfg.userId;
-  const created = await hlFetch(cfg, '/calendars/events/appointments', { method: 'POST', body });
+  let created;
+  try {
+    created = await hlFetch(cfg, '/calendars/events/appointments', { method: 'POST', body });
+  } catch (e) {
+    // Guard: if HL ever rejects the address field itself, the booking
+    // must not die over it — retry once without the address (the HL
+    // contact still carries it via resolveHlContactId above) and log.
+    // Any other 400 re-throws unchanged.
+    const msg = String((e && e.message) || e);
+    if (address && /HL 400/.test(msg)) {
+      console.error('[cc-appointments] HL event create rejected address, retrying without it:', msg.slice(0, 150));
+      const { address: _dropped, ...bareBody } = body;
+      created = await hlFetch(cfg, '/calendars/events/appointments', { method: 'POST', body: bareBody });
+    } else {
+      throw e;
+    }
+  }
   const c = created || {};
   const id = c.id || c.eventId || c.appointmentId;
   if (!id) throw new Error('HL appointment create returned no id');
@@ -421,6 +588,33 @@ async function listHlEventsMapped(fromMs, toMs, cfg) {
 
 async function createAppointment(rec, event) {
   const r = rec || {};
+  // Dec 1, 2026 — PERMANENT FIX (Troy: "that should never happen",
+  // "make sure that's a permanent fix... for every market"): a booking
+  // with no property address FAILS CLOSED — it throws here, before
+  // anything is saved, before any HL call, before any push. The
+  // address is resolved from the enrolled lead by phone when the
+  // booking itself does not carry it; the enrollment is the lead
+  // source, so its street/city/state/ZIP + market tags fill every
+  // missing field. Christiana Alston, Dec 1: the enrollment carried
+  // 306 Tyson St, Greenville, NC 27834 and the CC record carried it,
+  // but the HL contact + appointment were created bare — comps then
+  // had nothing to search and returned "no property record found".
+  // A booking that cannot name its property is not a booking; the
+  // caller must ask the seller for the address instead of confirming.
+  if (r.phone) {
+    const enrolled = await loadEnrollmentByPhone(r.phone, event).catch(() => null);
+    if (enrolled) {
+      if (!r.address1) r.address1 = enrolled.address1 || enrolled.address || '';
+      if (!r.city) r.city = enrolled.city || '';
+      if (!r.state) r.state = enrolled.state || '';
+      if (!r.postalCode) r.postalCode = enrolled.postalCode || enrolled.zip || '';
+      if (!r.market) r.market = enrolled.market || '';
+      if ((!r.tags || !r.tags.length) && Array.isArray(enrolled.tags)) r.tags = enrolled.tags.slice();
+    }
+  }
+  if (!hasUsableAddress(r)) {
+    throw new Error('booking requires a property address — no address on the booking or the enrolled lead for ' + (r.phone || 'this contact') + '; capture the address from the thread before confirming');
+  }
   const startMs = r.startMs != null ? Number(r.startMs) : toMs(r.startISO || r.startTime);
   const endMs = r.endMs != null ? Number(r.endMs) : toMs(r.endISO || r.endTime);
   const out = {
@@ -431,6 +625,11 @@ async function createAppointment(rec, event) {
     name: r.name || '',
     email: r.email || '',
     address1: r.address1 || '',
+    city: r.city || '',
+    state: r.state || '',
+    postalCode: r.postalCode || r.zip || '',
+    market: r.market || '',
+    tags: Array.isArray(r.tags) ? r.tags.map((t) => String(t)) : [],
     title: r.title || '',
     startISO: r.startISO || r.startTime || (startMs != null ? new Date(startMs).toISOString() : null),
     endISO: r.endISO || r.endTime || (endMs != null ? new Date(endMs).toISOString() : null),
@@ -550,33 +749,89 @@ async function listAppointments(range, event) {
   return merged;
 }
 
+// An HL event that is already gone (deleted in HL) is not a slot
+// still held — it is already cancelled. A 404 on the cancel PUT
+// clears the record instead of leaving it stuck confirmed (Nov 27,
+// Mon Nov 30 "CC Booking Test": its HL event was deleted and every
+// UI cancel 503'd on the throw). Dec 1, 2026 — the Nov 30 record
+// is STILL stuck because this fix never deployed (PR #135 excluded
+// cc-appointments.js): production still runs the throw-on-any-HL-
+// failure cancel. Broadened: HL's status for an event deleted via
+// contact-delete cascade is unverified — it could be 400/410
+// ("appointment not found" / "already cancelled"), which the
+// 404-only tolerance would still throw on. Any other HL failure
+// still throws: a live HL event must never read cancelled in
+// Blobs while HL still holds it. Shared by cancel + delete.
+async function cancelHlTolerant(hlEventId, cfg) {
+  try {
+    await cancelHlAppointment(hlEventId, cfg);
+  } catch (e) {
+    const msg = String((e && e.message) || e);
+    if (/HL (400|404|410):/.test(msg) && /not found|no longer|deleted|does not exist|gone|already cancell?ed/i.test(msg)) {
+      console.error('[cc-appointments] HL event already gone/cancelled for', hlEventId, '— clearing as cancelled');
+      return;
+    }
+    if (/HL 404/.test(msg)) {
+      console.error('[cc-appointments] HL event already gone for', hlEventId, '— clearing as cancelled');
+      return;
+    }
+    throw e;
+  }
+}
+
+// Twin matching (FIX C, Nov 27 2026 — Paula's Sat Nov 28 11 AM booking):
+// the 10:20 failed attempt left TWO confirmed Blobs records for the
+// same booking, and cancelling one left the twin live — the bot still
+// saw a booking and stayed silent (booked-silent). One cancel/delete
+// now clears EVERY row for the same booking: the same id, the same
+// HL event, or the same phone + start (a duplicate create from a
+// retried booking). The direct-read fallback target may not be in
+// `all` — include it.
+function findTwinRecords(all, target) {
+  const phone10 = digitsOnly(target.phone || '');
+  const startKey = target.startMs != null ? target.startMs : toMs(target.startISO || target.startTime);
+  const matches = (all || []).filter((r) => {
+    if (!r) return false;
+    if (String(r.id) === String(target.id)) return true;
+    if (target.hlEventId && r.hlEventId && String(r.hlEventId) === String(target.hlEventId)) return true;
+    if (phone10 && startKey != null) {
+      const rStart = r.startMs != null ? r.startMs : toMs(r.startISO || r.startTime);
+      if (digitsOnly(r.phone || '') === phone10 && rStart === startKey) return true;
+    }
+    return false;
+  });
+  if (!matches.some((m) => String(m.id) === String(target.id))) matches.push(target);
+  return matches;
+}
+
+async function deleteJson(s, key) {
+  if (s && typeof s.delete === 'function') {
+    try { await s.delete(key); } catch (e) { /* already gone */ }
+    return;
+  }
+  // Stores without delete (older fakes): blank the record; loadAll
+  // skips nulls, and deleteRecord below still drops the index entry.
+  try { await s.set(key, 'null', { contentType: 'application/json' }); } catch (e) { /* best-effort */ }
+}
+
+async function deleteRecord(s, id) {
+  await deleteJson(s, recordKey(id));
+  const idx = await loadIndex(s);
+  const next = (idx.ids || []).filter((x) => String(x) !== String(id));
+  if (next.length !== (idx.ids || []).length) await writeJson(s, INDEX_KEY, { ids: next });
+}
+
 async function cancelAppointment(id, event) {
   const s = makeStore(event);
   const bare = bareId(id);
   const cfg = hlConfig();
-  // An HL event that is already gone (deleted in HL) is not a slot
-  // still held — it is already cancelled. A 404 on the cancel PUT
-  // clears the record instead of leaving it stuck confirmed (Nov 27,
-  // Mon Nov 30 "CC Booking Test": its HL event was deleted and every
-  // UI cancel 503'd on the throw). Any other HL failure still throws.
-  async function cancelHlTolerant(hlEventId) {
-    try {
-      await cancelHlAppointment(hlEventId, cfg);
-    } catch (e) {
-      if (/HL 404/.test(String((e && e.message) || e))) {
-        console.error('[cc-appointments] HL event already gone for', hlEventId, '— clearing as cancelled');
-        return;
-      }
-      throw e;
-    }
-  }
   if (bare.startsWith('hl-')) {
     // HL-only booking (no Blobs record): cancel on HL directly.
     // HL failure throws — the slot is still held, so the caller
     // must not report it cancelled. Any Blobs twins sharing the
     // same HL event are cancelled too (FIX C idempotency).
     if (!cfg) throw new Error('HL_API_TOKEN not set — cannot cancel the HL booking');
-    await cancelHlTolerant(bare.slice(3));
+    await cancelHlTolerant(bare.slice(3), cfg);
     const twins = (await loadAll(s)).filter((r) => r && r.hlEventId && String(r.hlEventId) === bare.slice(3));
     for (const t of twins) {
       t.status = 'cancelled';
@@ -590,34 +845,12 @@ async function cancelAppointment(id, event) {
   let target = all.find((r) => r && String(r.id) === bare) || null;
   if (!target) target = await readJson(s, recordKey(bare));
   if (!target) return null;
-  // IDEMPOTENT ACROSS DUPLICATES (FIX C, Nov 27 2026 — Paula's Sat
-  // Nov 28 11 AM booking): the 10:20 failed attempt left TWO
-  // confirmed Blobs records for the same booking, and cancelling one
-  // left the twin live — the bot still saw a booking and stayed
-  // silent (booked-silent). One cancel now clears EVERY row for the
-  // same booking: the same id, the same HL event, or the same phone
-  // + start (a duplicate create from a retried booking). A re-click
-  // finds the same rows already cancelled and cancels them again
-  // (HL 404-tolerant) — it never creates or appends a record.
-  const phone10 = digitsOnly(target.phone || '');
-  const startKey = target.startMs != null ? target.startMs : toMs(target.startISO || target.startTime);
-  const matches = all.filter((r) => {
-    if (!r) return false;
-    if (String(r.id) === String(target.id)) return true;
-    if (target.hlEventId && r.hlEventId && String(r.hlEventId) === String(target.hlEventId)) return true;
-    if (phone10 && startKey != null) {
-      const rStart = r.startMs != null ? r.startMs : toMs(r.startISO || r.startTime);
-      if (digitsOnly(r.phone || '') === phone10 && rStart === startKey) return true;
-    }
-    return false;
-  });
-  // The direct-read fallback target may not be in `all` — include it.
-  if (!matches.some((m) => String(m.id) === String(target.id))) matches.push(target);
+  const matches = findTwinRecords(all, target);
   // Cancel HL once per distinct event id (never once per twin).
   const hlIds = [...new Set(matches.map((r) => r.hlEventId).filter(Boolean))];
   for (const hlId of hlIds) {
     if (!cfg) throw new Error('HL_API_TOKEN not set — cannot cancel the HL booking for ' + target.id);
-    await cancelHlTolerant(hlId);
+    await cancelHlTolerant(hlId, cfg);
   }
   for (const m of matches) {
     m.status = 'cancelled';
@@ -627,6 +860,44 @@ async function cancelAppointment(id, event) {
   // can report how many twin rows one click cleared.
   target.cancelledIds = matches.map((m) => m.id);
   return target;
+}
+
+// Delete (Dec 1, 2026 — one-clean-fix, Troy: "deleting the test
+// appointment from Monday Nov 30 throws an error"): hard-removes the
+// appointment — the HL event is cancelled first (same 404-tolerant
+// rule as cancel: an HL event already gone is not a failure), then
+// every twin Blobs record is deleted AND dropped from the index.
+// A live HL event that refuses to cancel still throws: the local
+// record must never vanish while HL still holds the slot. Returns
+// null for an unknown id (the API answers 400, never a 500).
+async function deleteAppointment(id, event) {
+  const s = makeStore(event);
+  const bare = bareId(id);
+  const cfg = hlConfig();
+  if (bare.startsWith('hl-')) {
+    const hlId = bare.slice(3);
+    if (!cfg) throw new Error('HL_API_TOKEN not set — cannot delete the HL booking');
+    await cancelHlTolerant(hlId, cfg);
+    const twins = (await loadAll(s)).filter((r) => r && r.hlEventId && String(r.hlEventId) === hlId);
+    for (const t of twins) await deleteRecord(s, t.id);
+    return { id: bare, hlEventId: hlId, status: 'deleted', deletedIds: twins.map((t) => t.id) };
+  }
+  const all = await loadAll(s);
+  let target = all.find((r) => r && String(r.id) === bare) || null;
+  if (!target) target = await readJson(s, recordKey(bare));
+  if (!target) return null;
+  const matches = findTwinRecords(all, target);
+  const hlIds = [...new Set(matches.map((r) => r.hlEventId).filter(Boolean))];
+  for (const hlId of hlIds) {
+    if (!cfg) throw new Error('HL_API_TOKEN not set — cannot delete the HL booking for ' + target.id);
+    await cancelHlTolerant(hlId, cfg);
+  }
+  const deletedIds = [];
+  for (const m of matches) {
+    await deleteRecord(s, m.id);
+    deletedIds.push(m.id);
+  }
+  return { id: target.id, status: 'deleted', deletedIds };
 }
 
 async function forContact(contactId, event) {
@@ -643,6 +914,7 @@ module.exports = {
   listBlobsAppointments,
   stampHlSync,
   cancelAppointment,
+  deleteAppointment,
   forContact,
 };
 
@@ -659,8 +931,14 @@ module.exports._test = {
   setHlFetch(fn) {
     deps.hlFetchImpl = fn || null;
   },
+  // Fake the enrollments store (cc-enrollments) for the booking
+  // address-resolution gate. Null restores the real Blobs store.
+  setEnrollmentStoreFactory(fn) {
+    deps.enrollmentStoreFactory = fn || null;
+  },
   reset() {
     deps.storeFactory = null;
     deps.hlFetchImpl = null;
+    deps.enrollmentStoreFactory = null;
   },
 };

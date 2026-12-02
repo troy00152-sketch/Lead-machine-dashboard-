@@ -614,6 +614,18 @@ function makeCaptureAppointmentsApi(memAppointments) {
     getAppointment: (id, event) => real.getAppointment(id, event),
     createAppointment: async (rec) => {
       const r = rec || {};
+      // Dec 1, 2026 — booking-address permanent fix (mirrors the real
+      // gate in cc-appointments.createAppointment): a capture must
+      // fail closed on a missing property address exactly like a real
+      // booking — a draft that would confirm bare must never be
+      // approvable. Same street-address rule (PO Box is not a
+      // property); duplicated here, not imported, like the other
+      // small helpers in this file.
+      const _addr = String(r.address1 || r.address || '').trim();
+      const _usable = _addr && !/\b(p\.?\s?o\.?\s?box|post\s+office\s+box)\b/i.test(_addr) && /^\d+\s+\S+/.test(_addr);
+      if (!_usable) {
+        throw new Error('booking requires a property address — no address on the booking or the enrolled lead for ' + (r.phone || 'this contact') + '; capture the address from the thread before confirming');
+      }
       const startMs = r.startMs != null ? Number(r.startMs) : toMs(r.startISO || r.startTime);
       const endMs = r.endMs != null ? Number(r.endMs) : toMs(r.endISO || r.endTime);
       const out = {
@@ -624,6 +636,11 @@ function makeCaptureAppointmentsApi(memAppointments) {
         name: r.name || '',
         email: r.email || '',
         address1: r.address1 || '',
+        city: r.city || '',
+        state: r.state || '',
+        postalCode: r.postalCode || r.zip || '',
+        market: r.market || '',
+        tags: Array.isArray(r.tags) ? r.tags.map((t) => String(t)) : [],
         title: r.title || '',
         startISO: r.startISO || r.startTime || (startMs != null ? new Date(startMs).toISOString() : null),
         endISO: r.endISO || r.endTime || (endMs != null ? new Date(endMs).toISOString() : null),

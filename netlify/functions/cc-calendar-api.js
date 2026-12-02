@@ -5,6 +5,7 @@
 //   CALENDAR_ID = 'seller-calls'
 //   createAppointment(rec, event) / listAppointments({fromMs, toMs},
 //   event) / getAppointment(id, event) / cancelAppointment(id, event)
+//   / deleteAppointment(id, event)
 //
 // Routing:
 //   GET  ?action=list&from=<ms>&to=<ms>   appointments overlapping the
@@ -13,6 +14,9 @@
 //         (double-booking guard: merged Blobs + HL check first;
 //          conflict -> 409 {error:'slot_taken', alternatives:[...]})
 //   POST {action:'cancel', id}
+//   POST {action:'delete', id}  hard-delete (Dec 1, 2026 —
+//         one-clean-fix): cancels the HL event, then removes the
+//         Blobs record(s) + index entries. Unknown id -> 400.
 //   POST {action:'reconcile'}  stamp hlEventId/hlSync on pre-Nov-27
 //         Blobs-only bookings that match an HL event by phone + start
 //         time; returns {matched, matchedIds, unmatched} — report only,
@@ -180,6 +184,16 @@ exports.handler = async (event) => {
           contactId,
           phone: phoneE164,
           name,
+          // Dec 1, 2026 — booking-address permanent fix: a manual
+          // booking carries the property address when the caller
+          // supplies one (the calendar form's address field, when the
+          // sweep adds it); otherwise the appointments layer resolves
+          // it from the enrolled lead by phone, and fails closed when
+          // neither has it — a manual booking never confirms bare.
+          address1: cleanStr(body.address1 || body.address, 200) || '',
+          city: cleanStr(body.city, 100) || '',
+          state: cleanStr(body.state, 40) || '',
+          postalCode: cleanStr(body.postalCode || body.zip, 20) || '',
           title: cleanStr(body.title, 200) || 'Seller call — ' + name,
           startISO,
           endISO,
@@ -267,6 +281,25 @@ exports.handler = async (event) => {
       }
       if (!result) return bad('Unknown appointment.');
       return ok({ ok: true });
+    }
+
+    if (action === 'delete') {
+      const id = body.id || params.id;
+      if (!id) return bad('Missing id.');
+      if (typeof store.deleteAppointment !== 'function') {
+        return bad('Delete is not available yet — redeploy cc-appointments.js.');
+      }
+      let result;
+      try {
+        result = await store.deleteAppointment(id, event);
+      } catch (e) {
+        if (/not found|unknown/i.test(String((e && e.message) || e))) {
+          return bad('Unknown appointment.');
+        }
+        throw e;
+      }
+      if (!result) return bad('Unknown appointment.');
+      return ok({ ok: true, deletedIds: result.deletedIds || [] });
     }
 
     return bad('Unknown action.');

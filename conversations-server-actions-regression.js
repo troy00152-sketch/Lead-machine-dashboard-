@@ -33,6 +33,18 @@
  *      no unread, changes no preview; a phone with no thread gets
  *      {ok:false, error:'No thread for this number.'} and nothing
  *      is created.
+ *   G. The failures census (Dec 1, 2026): stats groups failures
+ *      by phone (failedThreads), every index writer keeps
+ *      lastStatus and skips dnd-event lines.
+ *   H. Snippets + Trigger Links (Dec 1, 2026 — one-clean-fix):
+ *      snippets seeds the 23 live-HL names with EMPTY bodies
+ *      (never invented, bodyPending) on first call; snippet-save
+ *      / snippet-delete / snippet-folder-save round-trip; trigger
+ *      links read REAL HighLevel rows via GET /links/ (faked here),
+ *      never fabricate a trigger URL from fieldKey, and dateAdded
+ *      falls back to a first-seen cache; create/update/delete hit
+ *      the right HL paths with the right payloads; an HL read
+ *      failure returns {ok:false, error} — never fake rows.
  *
  * Run: node conversations-server-actions-regression.js
  */
@@ -150,6 +162,7 @@ function resetApi() {
   api._test.setDnd(null);
   api._test.setSmsSender(null);
   api._test.setMessageLookup(null);
+  api._test.setLinksFetch(null);
   delete process.env.GATE_SECRET;
 }
 async function callApi(query, body, headers) {
@@ -753,6 +766,169 @@ const KEY_B = '12525559876'; // +1 252-555-9876
       const idx = await readIndex();
       assert.strictEqual(idx.threads[KEY_A].preview, 'seller text', 'note must not leak into the preview via any writer');
       assert.strictEqual(idx.threads[KEY_A].lastAt, 1000);
+    } finally { resetApi(); }
+  });
+
+  // ---- Section G: failures census reconciliation (Dec 1, 2026) ----
+  // The 60-vs-5 gap: stats counts failed ATTEMPTS, the thread list
+  // shows at most one row per thread. The server now groups failures
+  // by phone (failedThreads) and every index writer keeps lastStatus
+  // and skips dnd-event lines, so a DND seal can never flip a
+  // thread's Failed pill off.
+  await check('G1 stats groups failures by phone and flags archived failures', async () => {
+    freshStores();
+    try {
+      const now = Date.now();
+      await seedThread(KEY_A, [
+        { id: 'm1', dir: 'out', body: 'First text', at: now - 300000, status: 'failed', failureReason: '30003: message flagged as SPAM' },
+        { id: 'm2', dir: 'out', body: 'Retry text', at: now - 200000, status: 'failed', failureReason: '30003: message flagged as SPAM' },
+        { id: 'm3', dir: 'out', body: 'Delivered one', at: now - 100000, status: 'delivered' },
+      ]);
+      await seedThread(KEY_B, [
+        { id: 'n1', dir: 'out', body: 'Landline try', at: now - 150000, status: 'failed', failureReason: '40001: landline number' },
+      ], { archived: true });
+      const res = await callApi({ action: 'stats' });
+      assert.strictEqual(res.status, 200, 'status ' + res.status + ': ' + JSON.stringify(res.body));
+      assert.strictEqual(res.body.totals.failed, 3, 'three failed attempts, not two threads: ' + JSON.stringify(res.body.totals));
+      assert.strictEqual(res.body.totals.failedThreads, 2, 'two distinct contacts');
+      assert.strictEqual(res.body.failures.length, 3, 'one census row per failed attempt');
+      assert.strictEqual(res.body.failedThreads.length, 2, 'grouped rows present');
+      const groupA = res.body.failedThreads.find((g) => g.attempts === 2);
+      assert.ok(groupA, 'the two-attempt group exists');
+      assert.strictEqual(groupA.codes['30003'], 2, 'codes counted per group');
+      const archivedRow = res.body.failures.find((f) => f.archived === true);
+      assert.ok(archivedRow, 'archived thread failure is in the census');
+      assert.strictEqual(archivedRow.archived, true, 'archived failures are labelled, not hidden');
+    } finally { resetApi(); }
+  });
+
+  await check('G2 every index writer keeps lastStatus and skips dnd-event lines', async () => {
+    assert.ok(clientSrc.includes("lastStatus: last ? (last.status || '') : ''"), 'cc-client _saveThread carries lastStatus (it used to wipe it on every bot send)');
+    for (const [name, src] of [['webhook', webhookSrc], ['bot-hook', botHookSrc], ['sam-store', samStoreSrc], ['cc-client', clientSrc]]) {
+      assert.ok(src.includes("cand.kind !== 'dnd-event'"), name + ' skips dnd-event when picking the last real message');
+    }
+    assert.ok(apiSrc.includes("m.kind !== 'dnd-event'"), 'the api writer skips dnd-event too (the reference behavior)');
+  });
+
+  // ---- Section H: snippets + trigger links (Dec 1, 2026) ----
+  // Snippets: HL has NO snippet read path, so the CC stores them.
+  // Trigger links: REAL HighLevel rows via GET /links/ — the panel
+  // must never show a fabricated trigger URL or a fake empty state.
+  let linksCalls = [];
+  function setLinksFake(behavior) {
+    linksCalls = [];
+    api._test.setLinksFetch(async (path, opts) => {
+      linksCalls.push({ path, method: (opts && opts.method) || 'GET', body: (opts && opts.body) || null });
+      if (behavior === 'fail') throw new Error('HL 403: links.readonly not granted');
+      if ((opts && opts.method) === 'POST') return { link: { id: 'lnk_9', name: behavior && behavior.createdName ? behavior.createdName : 'Promo', redirectTo: 'https://x.co/p', fieldKey: 'k9' } };
+      if ((opts && opts.method) === 'PUT') return { link: { id: 'lnk_9', name: 'Promo v2', redirectTo: 'https://x.co/p2', fieldKey: 'k9' } };
+      if ((opts && opts.method) === 'DELETE') return { ok: true };
+      return { links: [{ id: 'lnk_1', name: 'First tag', redirectTo: 'https://example.com/offer', fieldKey: 'abc123' }] };
+    });
+  }
+
+  await check('H1 snippets seeds the 23 live-HL names with empty bodies, never invented', async () => {
+    freshStores();
+    try {
+      const res = await callApi({ action: 'snippets' });
+      assert.strictEqual(res.status, 200, 'status ' + res.status + ': ' + JSON.stringify(res.body));
+      assert.strictEqual(res.body.snippets.length, 23, '23 seeded names');
+      assert.ok(res.body.snippets.some((s) => s.name === 'Blast - Carolina'), 'Blast - Carolina present');
+      assert.ok(res.body.snippets.some((s) => s.name === 'Wrong number'), 'Wrong number present');
+      for (const s of res.body.snippets) {
+        assert.strictEqual(s.body, '', s.name + ' body must seed EMPTY, never invented');
+        assert.strictEqual(s.bodyPending, true, s.name + ' must be marked body-pending');
+        assert.strictEqual(s.folder, 'General');
+        assert.strictEqual(s.type, 'SMS');
+        assert.ok(Number.isFinite(s.updatedAt), s.name + ' carries an updatedAt');
+      }
+      assert.deepStrictEqual(res.body.folders, ['General']);
+      assert.strictEqual(res.body.seededAt, '2026-12-01');
+    } finally { resetApi(); }
+  });
+
+  await check('H2 snippet-save / delete / folder-save round-trip', async () => {
+    freshStores();
+    try {
+      const seed = await callApi({ action: 'snippets' });
+      const first = seed.body.snippets[0];
+      const saved = await callApi(null, { action: 'snippet-save', id: first.id, name: first.name, body: 'Hi {{contact.first_name}}, this is Troy.', folder: 'Appts', type: 'SMS' });
+      assert.strictEqual(saved.status, 200, 'save status ' + JSON.stringify(saved.body));
+      assert.strictEqual(saved.body.snippet.bodyPending, false, 'a filled body is no longer pending');
+      const after = await callApi({ action: 'snippets' });
+      assert.strictEqual(after.body.snippets.find((s) => s.id === first.id).body, 'Hi {{contact.first_name}}, this is Troy.');
+      assert.strictEqual(after.body.snippets.find((s) => s.id === first.id).folder, 'Appts');
+      assert.ok(after.body.folders.includes('Appts'), 'saving into a new folder registers it');
+      const created = await callApi(null, { action: 'snippet-save', name: 'Test New', body: 'hello', folder: 'General', type: 'SMS' });
+      assert.strictEqual(created.status, 200);
+      const grown = await callApi({ action: 'snippets' });
+      assert.strictEqual(grown.body.snippets.length, 24, 'new snippet added');
+      const del = await callApi(null, { action: 'snippet-delete', id: created.body.snippet.id });
+      assert.strictEqual(del.status, 200);
+      const shrunk = await callApi({ action: 'snippets' });
+      assert.strictEqual(shrunk.body.snippets.length, 23, 'delete removes it again');
+      const folder = await callApi(null, { action: 'snippet-folder-save', name: 'Follow-ups' });
+      assert.ok(folder.body.folders.includes('Follow-ups'), 'folder-save adds the folder');
+    } finally { resetApi(); }
+  });
+
+  await check('H3 trigger-links maps live HL rows without fabricating a trigger URL', async () => {
+    freshStores();
+    try {
+      setLinksFake('ok');
+      const res = await callApi({ action: 'trigger-links' });
+      assert.strictEqual(res.status, 200, 'status ' + res.status + ': ' + JSON.stringify(res.body));
+      assert.strictEqual(res.body.ok, true);
+      assert.strictEqual(res.body.links.length, 1);
+      const link = res.body.links[0];
+      assert.strictEqual(link.id, 'lnk_1');
+      assert.strictEqual(link.name, 'First tag');
+      assert.strictEqual(link.redirectTo, 'https://example.com/offer');
+      assert.strictEqual(link.triggerUrl, null, 'no trigger URL in the HL object means null — never fabricated from fieldKey');
+      assert.strictEqual(link.fieldKey, 'abc123');
+      assert.ok(typeof link.dateAdded === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(link.dateAdded), 'dateAdded falls back to the first-seen cache: ' + link.dateAdded);
+      assert.ok(linksCalls[0].path.indexOf('/links/?locationId=') === 0, 'GET /links/?locationId=… : ' + linksCalls[0].path);
+      assert.ok(linksCalls[0].path.indexOf('krKoHLudPnn7nT0DPtwa') !== -1, 'location id on the read: ' + linksCalls[0].path);
+      const again = await callApi({ action: 'trigger-links' });
+      assert.strictEqual(again.body.links[0].dateAdded, link.dateAdded, 'first-seen date is stable across reads');
+    } finally { resetApi(); }
+  });
+
+  await check('H4 trigger-links HL failure returns ok:false with the real error, never fake rows', async () => {
+    freshStores();
+    try {
+      setLinksFake('fail');
+      const res = await callApi({ action: 'trigger-links' });
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(res.body.ok, false, 'the panel must know the read failed');
+      assert.deepStrictEqual(res.body.links, []);
+      assert.ok(/403/.test(res.body.error || ''), 'the real HL error surfaces: ' + res.body.error);
+    } finally { resetApi(); }
+  });
+
+  await check('H5 trigger-link create/update/delete hit the right HL paths with the right payloads', async () => {
+    freshStores();
+    try {
+      setLinksFake('ok');
+      const created = await callApi(null, { action: 'trigger-link-create', name: 'Promo', redirectTo: 'https://x.co/p' });
+      assert.strictEqual(created.status, 200, 'create status ' + JSON.stringify(created.body));
+      assert.strictEqual(created.body.link.id, 'lnk_9');
+      assert.strictEqual(created.body.link.name, 'Promo');
+      const createCall = linksCalls.find((c) => c.method === 'POST');
+      assert.ok(createCall, 'a POST was made');
+      assert.strictEqual(createCall.path, '/links/');
+      assert.deepStrictEqual(createCall.body, { name: 'Promo', redirectTo: 'https://x.co/p' });
+      const updated = await callApi(null, { action: 'trigger-link-update', id: 'lnk_9', name: 'Promo v2', redirectTo: 'https://x.co/p2' });
+      assert.strictEqual(updated.status, 200);
+      assert.strictEqual(updated.body.link.name, 'Promo v2');
+      const putCall = linksCalls.find((c) => c.method === 'PUT');
+      assert.ok(putCall && putCall.path === '/links/lnk_9', 'PUT /links/{id}');
+      assert.deepStrictEqual(putCall.body, { name: 'Promo v2', redirectTo: 'https://x.co/p2' });
+      const deleted = await callApi(null, { action: 'trigger-link-delete', id: 'lnk_9' });
+      assert.strictEqual(deleted.status, 200);
+      assert.deepStrictEqual(deleted.body, { ok: true });
+      const delCall = linksCalls.find((c) => c.method === 'DELETE');
+      assert.ok(delCall && delCall.path === '/links/lnk_9', 'DELETE /links/{id}');
     } finally { resetApi(); }
   });
 
