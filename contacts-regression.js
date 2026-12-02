@@ -12,7 +12,8 @@
  *      contact lookup (pure functions, fixture payloads, no network).
  *   C. contacts.html pure logic (extracted from the page): lead
  *      mapping, CRM/lead merge + dedupe, filters, CSV export,
- *      smart-list save/apply data, task create/complete/delete.
+ *      smart-list save/apply data, task create/complete/delete,
+ *      enroll CSV chunking (Dec 2, 2026 — the ~20-row cutoff).
  *   D. Page wiring: endpoints, tabs, bulk bar, drawer, DND pattern.
  *   E. THE CONTACTS BUTTON: present + linking to /contacts.html on
  *      contacts.html AND index, conversations, workflows, calendar,
@@ -66,6 +67,7 @@ const enFake = new FakeStore();
 const wfFake = new FakeStore();
 const convFake = new FakeStore();
 enrollApi._test.setStoreFactory(() => enFake);
+enrollApi._test.setConvStoreFactory(() => convFake);
 wfStore._test.setStoreFactory(() => wfFake);
 engine._test.setStores({ enrollments: enFake, conversations: convFake });
 engine._test.setSendSms(async () => ({ id: 'test', from: '+14632783964' }));
@@ -147,6 +149,30 @@ const readPage = (name) => fs.readFileSync(path.join(__dirname, name), 'utf8');
     const a = listed.find((c) => c.key === '13175550111');
     assert.ok(a.dnd && a.dnd.anyOn === false, 'Alice open');
   });
+  await check('list returns every record from a larger store (Nov 28: parallel chunked reads drop nothing)', async () => {
+    for (let i = 0; i < 10; i++) {
+      await engine.enroll({
+        phone: '+131755503' + String(10 + i), name: 'Bulk ' + i, firstName: 'Bulk',
+        address1: (100 + i) + ' Test St', city: 'Indianapolis',
+        tags: ['indianapolis sms', 'lead - sms'],
+      }, {});
+    }
+    const res = await callEnroll({ action: 'list', cookie: adminCookie() });
+    assert.strictEqual(res.statusCode, 200);
+    const all = bodyOf(res).contacts;
+    assert.strictEqual(all.length, 12, 'all 12 records return — the 20-wide parallel chunks lose none');
+    const keys = all.map((c) => c.key);
+    assert.strictEqual(new Set(keys).size, 12, 'no duplicates from the parallel read');
+    assert.ok(keys.includes('13175550310') && keys.includes('13175550319'), 'first and last bulk rows present');
+    // Self-cleaning: the checks below assume exactly Alice + Bob in
+    // the store, so remove the bulk rows through the delete action.
+    for (let i = 0; i < 10; i++) {
+      const del = await callEnroll({ method: 'POST', cookie: adminCookie(), body: { action: 'delete', phone: '+131755503' + String(10 + i) } });
+      assert.strictEqual(del.statusCode, 200, 'bulk row ' + i + ' deleted');
+    }
+    const after = await callEnroll({ action: 'list', cookie: adminCookie() });
+    assert.strictEqual(bodyOf(after).count, 2, 'store back to Alice + Bob for the checks below');
+  });
   await check('existing counts action still answers', async () => {
     const res = await callEnroll({ action: 'counts', cookie: adminCookie() });
     assert.strictEqual(res.statusCode, 200);
@@ -174,6 +200,34 @@ const readPage = (name) => fs.readFileSync(path.join(__dirname, name), 'utf8');
     assert.strictEqual(notes[0].body, 'Seller wants a callback Friday.');
     assert.ok(typeof notes[0].at === 'number');
   });
+  await check('note also mirrors into the conversation thread as kind:note', async () => {
+    // No thread existed for Alice before the note above — the note
+    // action creates it (logCallToThread pattern), with the
+    // enrollment's name + market carried over.
+    const thread = JSON.parse(convFake.data.get('13175550111'));
+    assert.ok(thread, 'thread record created');
+    assert.strictEqual(thread.key, '13175550111');
+    assert.strictEqual(thread.name, 'Alice Able');
+    assert.strictEqual(thread.market, 'indianapolis');
+    assert.strictEqual(thread.messages.length, 1);
+    assert.strictEqual(thread.messages[0].kind, 'note');
+    assert.strictEqual(thread.messages[0].body, 'Seller wants a callback Friday.');
+    assert.strictEqual(thread.messages[0].via, 'note');
+    assert.ok(typeof thread.messages[0].at === 'number');
+    const idx = JSON.parse(convFake.data.get('index'));
+    assert.ok(idx.threads['13175550111'], 'thread index entry written');
+    assert.ok(idx.threads['13175550111'].preview.includes('callback Friday'), 'index preview is the note');
+  });
+  await check('second note appends to the existing thread (no duplicate thread)', async () => {
+    const res = await callEnroll({ method: 'POST', cookie: adminCookie(), body: { action: 'note', phone: '+13175550111', body: 'Second note.' } });
+    assert.strictEqual(res.statusCode, 200);
+    assert.strictEqual(bodyOf(res).notes.length, 2);
+    assert.strictEqual(bodyOf(res).threadNote, true);
+    const thread = JSON.parse(convFake.data.get('13175550111'));
+    assert.strictEqual(thread.messages.length, 2);
+    assert.strictEqual(thread.messages[1].kind, 'note');
+    assert.strictEqual(thread.messages[1].body, 'Second note.');
+  });
   await check('update edits fields (email/state/zip land on the record)', async () => {
     const res = await callEnroll({
       method: 'POST', cookie: adminCookie(),
@@ -184,6 +238,25 @@ const readPage = (name) => fs.readFileSync(path.join(__dirname, name), 'utf8');
     assert.strictEqual(c.email, 'alice@example.com');
     assert.strictEqual(c.state, 'IN');
     assert.strictEqual(c.postalCode, '46201');
+  });
+  await check('update edits the legal description (contract-send hard lock field)', async () => {
+    const res = await callEnroll({
+      method: 'POST', cookie: adminCookie(),
+      body: { action: 'update', phone: '+13175550111', fields: { legalDescription: 'TACOMA VILLAGE L140' } },
+    });
+    assert.strictEqual(res.statusCode, 200);
+    assert.strictEqual(bodyOf(res).contact.legalDescription, 'TACOMA VILLAGE L140');
+    const rec = JSON.parse(enFake.data.get('13175550111'));
+    assert.strictEqual(rec.legalDescription, 'TACOMA VILLAGE L140', 'persisted on the engine record');
+    const listed = await callEnroll({ action: 'list', cookie: adminCookie() });
+    const a = bodyOf(listed).contacts.find((c) => c.key === '13175550111');
+    assert.strictEqual(a.legalDescription, 'TACOMA VILLAGE L140', 'list carries it to the drawer');
+  });
+  await check('normalizeContact carries legalDescription (+ legacy legal_description)', async () => {
+    const n = enrollApi._test.normalizeContact;
+    assert.strictEqual(n({ key: 'k', phone: '+13175550111', legalDescription: 'LOT 12 BLK 3' }).legalDescription, 'LOT 12 BLK 3');
+    assert.strictEqual(n({ key: 'k', phone: '+13175550111', legal_description: 'LOT 9' }).legalDescription, 'LOT 9');
+    assert.strictEqual(n({ key: 'k', phone: '+13175550111' }).legalDescription, '', 'missing -> empty string, never undefined');
   });
   await check('delete removes the record AND its index entry', async () => {
     const res = await callEnroll({ method: 'POST', cookie: adminCookie(), body: { action: 'delete', phone: '+13175550222' } });
@@ -240,7 +313,7 @@ const readPage = (name) => fs.readFileSync(path.join(__dirname, name), 'utf8');
   const html = readPage('contacts.html');
   const m = html.match(/\/\* ==PURE== \*\/([\s\S]*?)\/\* ==\/PURE== \*\//);
   assert.ok(m, 'pure block markers present');
-  const P = new Function(m[1] + '; return { contactFromLead, mergeContacts, applyFilters, contactsToCsv, loadSmartLists, addSmartList, removeSmartList, loadTasks, addTask, setTaskDone, removeTask, SMART_KEY, TASK_KEY, LEADS_KEY };')();
+  const P = new Function(m[1] + '; return { contactFromLead, contactFromThread, ctPhoneKey, ctMarketKey, ctMarketSlug, ctMarketLabel, REAL_MARKETS, mergeContacts, applyFilters, contactsToCsv, loadSmartLists, addSmartList, removeSmartList, loadTasks, addTask, setTaskDone, removeTask, SMART_KEY, TASK_KEY, LEADS_KEY, chunkContacts, enrollInChunks, ENROLL_CHUNK };')();
   function fakeStorage() {
     return {
       data: {},
@@ -286,6 +359,41 @@ const readPage = (name) => fs.readFileSync(path.join(__dirname, name), 'utf8');
     const carol = merged.find((r) => r.name === 'Carol Coe');
     assert.strictEqual(carol.source, 'lead');
   });
+  await check('ctPhoneKey: 10 digits -> 11-digit thread key', async () => {
+    assert.strictEqual(P.ctPhoneKey('(317) 555-0111'), '13175550111');
+    assert.strictEqual(P.ctPhoneKey('+13175550111'), '13175550111');
+    assert.strictEqual(P.ctPhoneKey(''), '');
+  });
+  await check('contactFromThread maps the threads index entry', async () => {
+    const r = P.contactFromThread({ key: '13175550444', phone: '+13175550444', name: 'Thread Tess', market: 'indianapolis', preview: 'hi', lastAt: 500, unread: 2 });
+    assert.strictEqual(r.id, 'thread:13175550444');
+    assert.strictEqual(r.source, 'thread');
+    assert.strictEqual(r.name, 'Thread Tess');
+    assert.strictEqual(r.phone, '+13175550444');
+    assert.strictEqual(r.market, 'indianapolis');
+    assert.strictEqual(r.enrolledAt, 500);
+  });
+  await check('mergeContacts third source: thread-only rows appear, deduped by phone', async () => {
+    const threads = [
+      { key: '13175550111', phone: '+13175550111', name: 'Alice Able', market: 'indianapolis', lastAt: 900 }, // dup of CRM Alice
+      { key: '13175550333', phone: '+13175550333', name: 'Carol Coe', market: 'gary', lastAt: 800 }, // dup of lead Carol
+      { key: '13175550444', phone: '+13175550444', name: 'Thread Tess', market: 'indianapolis', lastAt: 700 }, // thread-only
+    ];
+    const merged = P.mergeContacts(crmRows, leadRows, threads);
+    assert.strictEqual(merged.length, 4, 'only the thread-only phone adds a row');
+    const tess = merged.find((r) => r.name === 'Thread Tess');
+    assert.ok(tess, 'thread-only row present');
+    assert.strictEqual(tess.source, 'thread');
+    const alice = merged.find((r) => r.name === 'Alice Able');
+    assert.strictEqual(alice.threadKey, '13175550111', 'matched CRM row keeps its thread key for the drawer link');
+    const carol = merged.find((r) => r.name === 'Carol Coe');
+    assert.strictEqual(carol.threadKey, '13175550333', 'matched lead row keeps its thread key');
+  });
+  await check('contactFromLead carries the legal description', async () => {
+    const r = P.contactFromLead({ id: 'L5', owner: 'Legal Lou', phones: [], legalDescription: 'LOT 4 BLK 2' });
+    assert.strictEqual(r.legalDescription, 'LOT 4 BLK 2');
+    assert.strictEqual(P.contactFromLead({ id: 'L6', owner: 'No Legal', phones: [] }).legalDescription, '');
+  });
   await check('applyFilters: search, market, tag, stage, dnd', async () => {
     const merged = P.mergeContacts(crmRows, leadRows);
     assert.strictEqual(P.applyFilters(merged, { q: 'alice' }).length, 1);
@@ -296,6 +404,70 @@ const readPage = (name) => fs.readFileSync(path.join(__dirname, name), 'utf8');
     assert.strictEqual(P.applyFilters(merged, { dnd: 'on' }).length, 1);
     assert.strictEqual(P.applyFilters(merged, { dnd: 'off' }).length, 1, 'lead rows (unknown DND) excluded from both DND filters');
     assert.strictEqual(P.applyFilters(merged, {}).length, 3);
+  });
+  await check('ctMarketKey: workflow ids never leak into the Market filter (Nov 28)', async () => {
+    const workflows = [
+      { id: 'indianapolis', name: 'Indianapolis SMS' },
+      { id: 'bot-reply-carolina', name: 'Custom Bot Reply — Carolina', market: 'carolina' },
+      { id: 'carolina', name: 'Carolina sms' },
+      { id: 'bot-reply-dayton', name: 'Custom Bot Reply — Dayton', market: 'dayton' },
+    ];
+    // Plain market slug passes through.
+    assert.strictEqual(P.ctMarketKey({ market: 'indianapolis' }, workflows), 'indianapolis');
+    // Bot-reply workflow id resolves to its market, not the id itself.
+    assert.strictEqual(P.ctMarketKey({ market: 'bot-reply-carolina' }, workflows), 'carolina');
+    // A workflow name stored as the market (old pollution) resolves too.
+    assert.strictEqual(P.ctMarketKey({ market: 'Carolina sms' }, workflows), 'carolina');
+    assert.strictEqual(P.ctMarketKey({ market: 'Custom Bot Reply — Dayton' }, workflows), 'dayton');
+    // Dayton has no SMS workflow — its bot-reply row is the only source.
+    assert.strictEqual(P.ctMarketKey({ market: 'bot-reply-dayton' }, workflows), 'dayton');
+    // Unknowns resolve to '' (filter excludes them from every market).
+    assert.strictEqual(P.ctMarketKey({ market: 'Custom Bot Reply — Nowhere' }, workflows), '');
+    assert.strictEqual(P.ctMarketKey({ market: 'gary' }, workflows), '');
+    assert.strictEqual(P.ctMarketKey({}, workflows), '');
+    // No workflows list at all: slug + tag + city fallbacks still work.
+    assert.strictEqual(P.ctMarketKey({ market: 'cleveland' }), 'cleveland');
+    assert.strictEqual(P.ctMarketKey({ tags: ['oh sms'] }), 'cleveland', "Cleveland's trigger tag is 'oh sms'");
+    assert.strictEqual(P.ctMarketKey({ tags: ['carolina sms'] }), 'carolina');
+    assert.strictEqual(P.ctMarketKey({ city: 'Greenville', state: 'NC' }), 'carolina');
+    assert.strictEqual(P.ctMarketKey({ city: 'Dayton', state: 'OH' }), 'dayton');
+    assert.strictEqual(P.ctMarketKey({ market: 'Carolina SMS' }), 'carolina', 'case-insensitive slug');
+  });
+  await check('ctMarketSlug / ctMarketLabel: the six real markets only', async () => {
+    assert.deepStrictEqual(P.REAL_MARKETS.map((m) => m.id), ['indianapolis', 'carolina', 'kansascity', 'cleveland', 'florida', 'dayton']);
+    assert.strictEqual(P.ctMarketSlug('bot-reply-kansascity'), 'kansascity');
+    assert.strictEqual(P.ctMarketSlug('Custom Bot Reply — Florida'), 'florida');
+    assert.strictEqual(P.ctMarketSlug('Custom Bot Reply — Nowhere'), '');
+    assert.strictEqual(P.ctMarketLabel('carolina'), 'Carolina');
+    assert.strictEqual(P.ctMarketLabel('kansascity'), 'Kansas City');
+    assert.strictEqual(P.ctMarketLabel(''), '—');
+    assert.strictEqual(P.ctMarketLabel('gary'), '—');
+  });
+  await check('applyFilters market: bot-reply + tag + city rows match the real market', async () => {
+    const rows = [
+      { name: 'Bot Carolina', market: 'bot-reply-carolina', phone: '+19195550101' },
+      { name: 'Tagged Cleve', market: 'unknown', tags: ['oh sms'], phone: '+12165550102' },
+      { name: 'Dayton City', market: '', city: 'Dayton', state: 'OH', phone: '+19375550103' },
+      { name: 'Gary', market: 'gary', phone: '+12195550104' },
+    ];
+    assert.strictEqual(P.applyFilters(rows, { market: 'carolina' }).length, 1, 'bot-reply id matches Carolina');
+    assert.strictEqual(P.applyFilters(rows, { market: 'cleveland' }).length, 1, 'trigger tag matches Cleveland');
+    assert.strictEqual(P.applyFilters(rows, { market: 'dayton' }).length, 1, 'city fallback matches Dayton');
+    assert.strictEqual(P.applyFilters(rows, { market: 'indianapolis' }).length, 0, 'Gary and the others do not match Indianapolis');
+    assert.strictEqual(P.applyFilters(rows, {}).length, 4, 'no market filter shows all');
+  });
+  await check('mergeContacts email fill: blank CRM email rescued from the matched lead row (Nov 28)', async () => {
+    const crm = [{ name: 'No Email', phone: '+13175550111', email: '', market: 'indianapolis' }];
+    const leads = [{ id: 'L9', owner: 'No Email', email: 'seller@example.com', phones: ['+13175550111'] }];
+    const merged = P.mergeContacts(crm, leads);
+    assert.strictEqual(merged.length, 1);
+    assert.strictEqual(merged[0].email, 'seller@example.com', 'blank CRM email filled from the lead');
+    // A CRM email that exists is never overwritten; a lead with no
+    // email leaves the blank alone (missing data, not a render bug).
+    const crm2 = [{ name: 'Has Email', phone: '+13175550111', email: 'crm@example.com', market: 'indianapolis' }];
+    assert.strictEqual(P.mergeContacts(crm2, leads)[0].email, 'crm@example.com');
+    const leads3 = [{ id: 'L10', owner: 'No Email', email: '', phones: ['+13175550111'] }];
+    assert.strictEqual(P.mergeContacts(crm, leads3)[0].email, '', 'no lead email -> stays blank');
   });
   await check('contactsToCsv: header, rows, quoting', async () => {
     const csv = P.contactsToCsv([{ name: 'Doe, Jane', phone: '+13175550111', email: '', address1: '1 "A" St', city: 'Indy', state: 'IN', postalCode: '46201', tags: ['a', 'b'], market: 'indianapolis', stage: 'queued', source: 'crm' }]);
@@ -338,6 +510,58 @@ const readPage = (name) => fs.readFileSync(path.join(__dirname, name), 'utf8');
     assert.strictEqual(P.TASK_KEY, 'acc_contact_tasks');
     assert.strictEqual(P.LEADS_KEY, 'acc_leads');
   });
+  await check('enroll chunking (Dec 2, 2026 — ~20-row server cutoff): 276 contacts split into 19 batches of <=15, order kept', async () => {
+    assert.strictEqual(P.ENROLL_CHUNK, 15, 'chunk size is 15');
+    const mk = (n) => Array.from({ length: n }, (_, i) => ({ phone: '+1317555' + String(1000 + i), name: 'C' + i }));
+    const chunks = P.chunkContacts(mk(276), P.ENROLL_CHUNK);
+    assert.strictEqual(chunks.length, 19, '276 rows -> 19 batches, got ' + chunks.length);
+    assert.ok(chunks.every((c) => c.length <= 15), 'no batch over 15');
+    assert.strictEqual(chunks.slice(0, 18).every((c) => c.length === 15), true, 'first 18 batches are full 15s');
+    assert.strictEqual(chunks[18].length, 6, 'last batch holds the 6 remainder rows');
+    assert.deepStrictEqual(chunks.flat().map((c) => c.phone), mk(276).map((c) => c.phone), 'order preserved, nothing dropped or duplicated');
+    assert.deepStrictEqual(P.chunkContacts(mk(15), 15).length, 1, 'exactly 15 -> 1 batch');
+    assert.deepStrictEqual(P.chunkContacts(mk(16), 15).map((c) => c.length), [15, 1], '16 -> 15+1');
+    assert.deepStrictEqual(P.chunkContacts([], 15), [], 'empty -> no batches');
+  });
+  await check('enrollInChunks posts batches in order and sums totals + progress', async () => {
+    const seen = [];
+    const progress = [];
+    const postFn = async (body) => {
+      seen.push(body.contacts.map((c) => c.phone));
+      return { data: { enrolled: body.contacts.length, skipped: 0, results: body.contacts.map((c) => ({ phone: c.phone, ok: true })) } };
+    };
+    const contacts = Array.from({ length: 40 }, (_, i) => ({ phone: '+1317555' + String(2000 + i) }));
+    const totals = await P.enrollInChunks(postFn, contacts, 15, (i, n) => progress.push([i, n]));
+    assert.strictEqual(seen.length, 3, '40 contacts -> 3 posts');
+    assert.deepStrictEqual(seen.map((b) => b.length), [15, 15, 10], 'batches are 15/15/10');
+    assert.strictEqual(totals.enrolled, 40, 'enrolled sums across batches');
+    assert.strictEqual(totals.results.length, 40, 'results concatenate');
+    assert.strictEqual(totals.batches, 3, 'batch count reported');
+    assert.deepStrictEqual(progress, [[1, 3], [2, 3], [3, 3]], 'progress fires per batch');
+    assert.ok(seen.flat().join() === contacts.map((c) => c.phone).join(), 'order preserved across posts');
+  });
+  await check('enrollInChunks falls back to counting ok results when enrolled is missing', async () => {
+    const postFn = async (body) => ({ data: { results: body.contacts.map((c) => ({ phone: c.phone, ok: true })) } });
+    const totals = await P.enrollInChunks(postFn, [{ phone: 'a' }, { phone: 'b' }], 15);
+    assert.strictEqual(totals.enrolled, 2, 'counts ok results');
+  });
+  await check('enrollInChunks mid-loop failure keeps partials: earlier batches stand', async () => {
+    let calls = 0;
+    const postFn = async (body) => {
+      calls += 1;
+      if (calls === 3) throw new Error('function wall-clock');
+      return { data: { enrolled: body.contacts.length, skipped: 0, results: body.contacts.map((c) => ({ phone: c.phone, ok: true })) } };
+    };
+    const contacts = Array.from({ length: 40 }, (_, i) => ({ phone: '+1317555' + String(3000 + i) }));
+    let err = null;
+    try { await P.enrollInChunks(postFn, contacts, 15); } catch (e) { err = e; }
+    assert.ok(err, 'must reject');
+    assert.strictEqual(err.message, 'function wall-clock', 'original error survives');
+    assert.ok(err.partial, 'error carries partial totals');
+    assert.strictEqual(err.partial.enrolled, 30, 'first two batches (30) already landed');
+    assert.strictEqual(err.partial.batchesDone, 2, 'two batches done before the failure');
+    assert.strictEqual(calls, 3, 'third batch was attempted once');
+  });
 
   console.log('— D. contacts.html wiring —');
   await check('page loads: structure, tabs, table, bulk bar, drawer', async () => {
@@ -373,6 +597,54 @@ const readPage = (name) => fs.readFileSync(path.join(__dirname, name), 'utf8');
     assert.ok(html.includes('function renderSmartListTab('), 'renderSmartListTab');
     assert.ok(html.includes('function loadFields('), 'loadFields');
   });
+  await check('drawer: legal description field, prominent, saved via update', async () => {
+    for (const needle of ["fieldInput('dLegal', 'Legal description'", 'legalDescription', "getElementById('dLegal')", 'Legal description is required before any contract goes out']) {
+      assert.ok(html.includes(needle), 'missing ' + needle);
+    }
+    assert.ok(html.includes('cc-enroll-api') && html.includes("action: 'update'"), 'update path present');
+  });
+  await check('drawer: Conversation section (thread + Open conversation link)', async () => {
+    for (const needle of ['id="convBox"', 'function loadDetailConversation(', 'cc-conversations-api?action=thread&phone=', 'Open conversation', 'conversations.html?thread=', 'Incoming', 'Outgoing']) {
+      assert.ok(html.includes(needle), 'missing ' + needle);
+    }
+  });
+  await check('drawer: Opportunities section (stage, value, status; No opportunities)', async () => {
+    for (const needle of ['id="oppBox"', 'function loadDetailOpportunities(', "dataGet('overview')", 'No opportunities', 'Value ']) {
+      assert.ok(html.includes(needle), 'missing ' + needle);
+    }
+  });
+  await check('list merges conversation threads as a third source', async () => {
+    for (const needle of ["api('cc-conversations-api?action=threads')", 'mergeContacts(crm, readLeads(), threads)', 'Thread only', 'contactFromThread']) {
+      assert.ok(html.includes(needle), 'missing ' + needle);
+    }
+  });
+  await check('Market filter pollution fix (Nov 28): options are the six real markets only', async () => {
+    assert.ok(html.includes('REAL_MARKETS'), 'REAL_MARKETS whitelist present');
+    assert.ok(!html.includes('markets[w.id] = true'), 'workflow-id pollution line is gone');
+    assert.ok(html.includes('REAL_MARKETS.map(function (m)'), 'Market select built from REAL_MARKETS');
+    assert.ok(html.includes('ctMarketKey(r, state.workflows)'), 'Market column resolves through ctMarketKey');
+    assert.ok(html.includes('ctMarketLabel(ctMarketKey(r, state.workflows))'), 'Market column labels the resolved market');
+    assert.ok(html.includes('applyFilters(state.contacts, f, state.workflows)'), 'filters run with the workflow list');
+    // The bulk-workflow select is the ONLY place workflow names still
+    // belong; it is unchanged by the filter fix.
+    assert.ok(html.includes('id="bulkWorkflow"') || html.includes("getElementById('bulkWorkflow')"), 'bulk workflow select still present');
+  });
+  await check('20s stall fix (Nov 28): parallel enroll+threads, 15s timeout, skeleton, Retry', async () => {
+    assert.ok(html.includes('await Promise.allSettled([') && html.includes("enrollGet('list'),"), 'enroll list and threads fire together');
+    assert.ok(html.includes('Promise.allSettled([loadContacts(), syncTasksFromServer()])'), 'contacts and tasks boot in parallel');
+    assert.ok(html.includes('AbortController'), 'api() has an abort controller');
+    assert.ok(html.includes('15000'), '15s read timeout');
+    assert.ok(html.includes('class="skel"'), 'skeleton row renders while loading');
+    assert.ok(html.includes('onclick="loadContacts()"'), 'Retry button re-runs the load');
+    assert.ok(html.includes('timed out'), 'timeout ends in an honest error, not a stuck spinner');
+  });
+  await check('enroll CSV chunking (Dec 2, 2026): handler posts 15-row batches, never one big paste', async () => {
+    assert.ok(html.includes('enrollInChunks(enrollPost, parsed.contacts, ENROLL_CHUNK'), 'handler enrolls through enrollInChunks');
+    assert.ok(!html.includes("enrollPost({ action: 'enroll', contacts: parsed.contacts })"), 'single big-batch post is gone');
+    assert.ok(html.includes('ENROLL_CHUNK = 15'), 'chunk size pinned at 15');
+    assert.ok(html.includes('(batch ') && html.includes(' of '), 'progress shows the batch count');
+    assert.ok(html.includes('e.partial') && html.includes('re-paste only the rest'), 'mid-loop failure reports how many rows already landed');
+  });
 
   console.log('— E. THE CONTACTS BUTTON on every main page —');
   const NAV_PAGES = ['index.html', 'contacts.html', 'conversations.html', 'workflows.html', 'calendar.html', 'dialer.html', 'closing-tracker.html', 'command-center.html'];
@@ -396,6 +668,12 @@ const readPage = (name) => fs.readFileSync(path.join(__dirname, name), 'utf8');
   });
   await check('contacts.html: its own Contacts button is the active nav entry', async () => {
     assert.ok(html.includes('class="back active" href="/contacts.html"'), 'contacts.html topbar Contacts button');
+  });
+  await check('contacts.html topbar links to the Pipeline page', async () => {
+    assert.ok(html.includes('href="/pipeline.html"'), 'contacts.html has no link to /pipeline.html');
+    assert.ok(fs.existsSync(path.join(__dirname, 'pipeline.html')), 'pipeline.html missing');
+    const pipe = readPage('pipeline.html');
+    assert.ok(pipe.includes('href="/contacts.html"'), 'pipeline.html links back to Contacts');
   });
 
   console.log('');

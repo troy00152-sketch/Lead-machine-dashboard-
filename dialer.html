@@ -31,6 +31,7 @@
   .btn.danger:hover{background:rgba(231,76,60,.12)}
   .btn:disabled{background:var(--panel2);color:var(--muted2);border-color:var(--line);cursor:default}
   .btn.small{padding:6px 10px;font-size:13px}
+  .btn.spk-on{background:#1f9d63;border-color:#1f9d63;color:#fff}
   .field{width:100%;background:var(--bg2);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:9px 10px;font-size:14px;font-family:inherit}
   .field:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(255,107,26,.15)}
   .error{background:rgba(231,76,60,.12);border:1px solid var(--red);color:#ff8a7a;border-radius:8px;padding:12px;font-size:14px;margin-bottom:16px}
@@ -261,6 +262,11 @@
                  every tab, during ringing AND while connected. Wired
                  to endManualCall: ends BOTH legs. -->
             <button class="btn small danger hidden" id="inboundEndBtn" type="button">End call</button>
+            <!-- Speaker output (Dec 2, 2026 — Troy, live: called a seller
+                 back after Sam took the inbound and found no speaker
+                 option). Routes the seller's voice to the device's
+                 built-in speaker instead of the default output. -->
+            <button class="btn small" id="inboundSpeakerBtn" type="button" title="Speaker">🔊 Speaker</button>
           </div>
           <div class="row">
             <button class="btn primary" id="startBtn" type="button">▶ Start dialing</button>
@@ -325,6 +331,11 @@
           </div>
           <div class="row">
             <button class="btn primary" id="manualCallBtn" type="button">📞 Call</button>
+            <!-- Speaker output (Dec 2, 2026 — Troy, live: no speaker
+                 option when calling a seller back). Same toggle as the
+                 inbound banner — routes the seller's voice to the
+                 device's built-in speaker. -->
+            <button class="btn" id="manualSpeakerBtn" type="button" title="Speaker">🔊 Speaker</button>
             <span class="note" id="manualCallStatus"></span>
           </div>
           <!-- Post-call disposition (HighLevel's six custom
@@ -834,7 +845,96 @@ function answerOutboundLeg(call) {
     var p = call.answer({ remoteElement: audioEl || 'remoteAudio' });
     if (p && p.catch) p.catch(function (e) { toast('Could not answer the call: ' + ((e && e.message) || e)); });
   }
+  __spkApply();
 }
+/* ===== speaker output toggle — BEGIN (Dec 2, 2026 — Troy, live:
+   called a seller back after Sam took the inbound and found no
+   speaker option) =====
+   The seller's voice plays through <audio id="remoteAudio">, which
+   the Telnyx SDK feeds. This routes that element between the
+   browser default output and the device's built-in speaker, via
+   setSinkId (Chrome/Edge; Safari has no setSinkId, so the button
+   disables itself there and says why). One toggle, next to End
+   call — green while speaker is on. The choice persists in
+   localStorage and is re-applied whenever a call is answered, so
+   it survives a reload mid-day. */
+var __spk = { on: false, deviceId: '', deviceLabel: '', supported: false, wired: false };
+var __SPK_BTNS = ['inboundSpeakerBtn', 'manualSpeakerBtn'];
+function __spkAudioEl() { return document.getElementById('remoteAudio'); }
+function __spkPickDevice(devices) {
+  var outs = [];
+  for (var i = 0; i < (devices || []).length; i++) {
+    var d = devices[i];
+    if (d && d.kind === 'audiooutput') outs.push(d);
+  }
+  var spk = null;
+  for (var j = 0; j < outs.length; j++) {
+    if (/speaker|built-in|built in|macbook|internal/i.test(outs[j].label || '')) { spk = outs[j]; break; }
+  }
+  if (!spk) {
+    for (var k = 0; k < outs.length; k++) {
+      if (outs[k].deviceId && outs[k].deviceId !== 'default' && outs[k].deviceId !== 'communications') { spk = outs[k]; break; }
+    }
+  }
+  return spk;
+}
+function __spkRefreshButtons() {
+  for (var i = 0; i < __SPK_BTNS.length; i++) {
+    var b = document.getElementById(__SPK_BTNS[i]);
+    if (!b) continue;
+    var usable = __spk.supported && !!__spk.deviceId;
+    b.disabled = !usable;
+    if (b.classList && b.classList.toggle) b.classList.toggle('spk-on', usable && __spk.on);
+    b.textContent = (usable && __spk.on) ? '🔊 Speaker on' : '🔊 Speaker';
+    b.title = !__spk.supported ? 'Speaker switching is not supported in this browser — use Chrome, or your device volume / Bluetooth settings'
+      : (!__spk.deviceId ? 'No separate speaker output found on this device'
+      : ('Speaker output' + (__spk.deviceLabel ? ': ' + __spk.deviceLabel : '') + (__spk.on ? ' (on)' : ' (off — tap to switch)')));
+  }
+}
+function __spkApply() {
+  var audio = __spkAudioEl();
+  if (!audio || typeof audio.setSinkId !== 'function') return Promise.resolve(false);
+  var id = (__spk.on && __spk.deviceId) ? __spk.deviceId : '';
+  try {
+    var p = audio.setSinkId(id);
+    if (p && p.catch) p.catch(function () {});
+  } catch (e) { return Promise.resolve(false); }
+  return Promise.resolve(true);
+}
+function toggleSpeaker() {
+  if (!__spk.supported || !__spk.deviceId) return Promise.resolve(false);
+  __spk.on = !__spk.on;
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem('cc-speaker-on', __spk.on ? '1' : '0'); } catch (e) {}
+  __spkRefreshButtons();
+  return __spkApply();
+}
+async function initSpeakerToggle() {
+  var audio = __spkAudioEl();
+  __spk.supported = !!(audio && typeof audio.setSinkId === 'function');
+  try { __spk.on = (typeof localStorage !== 'undefined') && localStorage.getItem('cc-speaker-on') === '1'; } catch (e) { __spk.on = false; }
+  __spkRefreshButtons();
+  var md = (typeof navigator !== 'undefined' && navigator) ? navigator.mediaDevices : null;
+  if (__spk.supported && md && typeof md.enumerateDevices === 'function') {
+    try {
+      var devs = await md.enumerateDevices();
+      var spk = __spkPickDevice(devs);
+      __spk.deviceId = spk ? spk.deviceId : '';
+      __spk.deviceLabel = spk ? (spk.label || '') : '';
+    } catch (e) { __spk.deviceId = ''; __spk.deviceLabel = ''; }
+  }
+  if (!__spk.wired) {
+    __spk.wired = true;
+    for (var i = 0; i < __SPK_BTNS.length; i++) {
+      (function (id) {
+        var b = document.getElementById(id);
+        if (b) b.addEventListener('click', function () { toggleSpeaker(); });
+      })(__SPK_BTNS[i]);
+    }
+  }
+  __spkRefreshButtons();
+  if (__spk.on && __spk.deviceId) __spkApply();
+}
+/* ===== speaker output toggle — END ===== */
 /* ---------- inbound presence + ringing-inbound redial (Nov 26, 2026) ---------- */
 /* Same contract as conversations.html: presence says "this SIP URI is live
    in this tab right now"; the poll after a (re)connect catches any inbound
@@ -1113,6 +1213,7 @@ async function __answerLeg(call) {
     toast('Could not answer: ' + ((e && e.message) || e));
     return false;
   }
+  __spkApply();
   var live = __liveCallFor(call);
   if (live && live !== call) return false;
   if (__sdkRingtonePlaying()) return false;
@@ -2183,6 +2284,7 @@ function init() {
   document.getElementById('inboundAnswerBtn').addEventListener('click', function () { answerInboundCall(); });
   document.getElementById('inboundDeclineBtn').addEventListener('click', function () { declineInboundCall(); });
   document.getElementById('inboundEndBtn').addEventListener('click', function () { endManualCall(); });
+  initSpeakerToggle();
   document.getElementById('manualCallBtn').addEventListener('click', function () {
     onManualCallClick().catch(function (e) { toast('Call failed: ' + (e && e.message ? e.message : e)); });
   });
