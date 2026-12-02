@@ -311,6 +311,156 @@ async function flushEnrollIndex(s, idx) {
   return touched.size;
 }
 
+// ---- index rebuild (Dec 2, 2026 — Indianapolis probe) ----
+// The counts endpoint reads ONLY the enrollments index, and the index
+// is a single whole object written by read-modify-write. When a batch
+// enroll's repair read lags the previous batch's write (eventually-
+// consistent Blobs), the repair writes back a snapshot missing the
+// previous batch's keys — the keys are lost while the records survive
+// (Dec 2: 90 probe rows written, 15 keys missing, counts stuck at
+// 1,078 instead of 1,093; re-pasting is a no-op because enroll upserts
+// by phone). The tick's record-scan only fires when a market shows
+// zero queued, so a non-empty market never self-heals.
+//   rebuildEnrollIndex(s, opts) is the deterministic repair: it lists
+// every record key, loads ONLY the records the index does not already
+// know (in steady state that is nothing), and merges those entries
+// into the index. It is strictly additive — it never deletes an
+// existing index entry — so counts can only go up. Writes go through
+// mergeIndexEntriesVerified (stabilized read + verify-after-write),
+// the same guard the enroll repair uses.
+const REBUILD_VERIFY_MS = 300; // propagation pause, same as CLAIM_VERIFY_RETRY_MS
+const REBUILD_MAX_ATTEMPTS = 3;
+const REBUILD_DEFAULT_LIMIT = 500;
+const REBUILD_MAX_KEYS = 10000;
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+function indexKeySet(idx) {
+  return new Set(Object.keys((idx && idx.enrollments) || {}));
+}
+function indexEntriesEqual(a, b) {
+  const ka = Object.keys(a || {});
+  const kb = Object.keys(b || {});
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) {
+    const ea = a[k];
+    const eb = b[k];
+    if (!eb || ea.market !== eb.market || ea.stage !== eb.stage) return false;
+  }
+  return true;
+}
+// Stabilized index read: read, wait out the Blobs propagation window,
+// re-read; if the second read shows keys the first lacked, the first
+// was stale — repeat until two reads agree (or attempts run out) and
+// return the latest read. Two immediate reads can agree while BOTH
+// are stale, so the pause between them is the point.
+async function readIndexStable(s, attempts, pauseMs) {
+  let cur = await loadEnrollIndex(s);
+  for (let i = 1; i < attempts; i++) {
+    await sleep(pauseMs);
+    const next = await loadEnrollIndex(s);
+    if (indexEntriesEqual(cur.enrollments, next.enrollments)) return next;
+    cur = next;
+  }
+  return cur;
+}
+// Merge `entries` ({key: {market, stage}}) into the index and prove
+// the write landed: stabilize the base read, overlay only these
+// entries, write, pause, re-read and confirm every entry is present
+// with the right market/stage. Retries the whole cycle when the
+// verify read shows entries missing (write not yet propagated, or
+// the base read was stale). Returns {attempts, verified, missing}.
+async function mergeIndexEntriesVerified(s, entries, opts) {
+  const attempts = (opts && opts.attempts) || REBUILD_MAX_ATTEMPTS;
+  const pauseMs = (opts && opts.pauseMs) || REBUILD_VERIFY_MS;
+  const keys = Object.keys(entries || {});
+  let missing = keys.slice();
+  let used = 0;
+  for (let i = 0; i < attempts; i++) {
+    used = i + 1;
+    const base = await readIndexStable(s, 3, pauseMs);
+    for (const k of keys) base.enrollments[k] = entries[k];
+    base.updatedAt = Date.now();
+    await writeJson(s, ENROLL_INDEX_KEY, base);
+    await sleep(pauseMs);
+    const check = await loadEnrollIndex(s);
+    missing = keys.filter((k) => {
+      const e = check.enrollments && check.enrollments[k];
+      return !e || e.market !== entries[k].market || e.stage !== entries[k].stage;
+    });
+    if (!missing.length) return { attempts: used, verified: true, missing: [] };
+  }
+  return { attempts: used, verified: false, missing };
+}
+async function listAllRecordKeys(s) {
+  // Every blob key in the enrollments store, following list() cursors
+  // when the backend paginates. The index key itself is excluded.
+  // Caps at REBUILD_MAX_KEYS as a safety valve (reports truncated).
+  const keys = [];
+  let cursor;
+  do {
+    const res = await s.list(cursor ? { cursor } : {});
+    const blobs = (res && (res.blobs || res.keys)) || [];
+    for (const b of blobs) {
+      const k = typeof b === 'string' ? b : (b && b.key);
+      if (k && k !== ENROLL_INDEX_KEY) keys.push(String(k));
+      if (keys.length >= REBUILD_MAX_KEYS) return { keys, truncated: true };
+    }
+    cursor = res && res.cursor ? res.cursor : null;
+  } while (cursor);
+  return { keys, truncated: false };
+}
+// Rebuild the enrollments index from the records. Strictly additive:
+// entries are added for records the index does not know; existing
+// entries are never deleted or rewritten (records win on conflicts
+// only for keys being added). opts: {dryRun?, limit?} — limit caps
+// how many missing records are loaded per call (default 500);
+// `remaining` says how many are left, so the caller re-invokes until
+// it is 0. Returns {dryRun, added, loaded, skipped, missingFound,
+// remaining, byMarket, total, truncated, verified, attempts, missing}.
+async function rebuildEnrollIndex(s, opts) {
+  const dryRun = !!(opts && opts.dryRun === true);
+  const limit = Math.min(1000, Math.max(1, Number((opts && opts.limit) || REBUILD_DEFAULT_LIMIT) || REBUILD_DEFAULT_LIMIT));
+  const before = await loadEnrollIndex(s);
+  const beforeKeys = indexKeySet(before);
+  const { keys, truncated } = await listAllRecordKeys(s);
+  const missingKeys = keys.filter((k) => !beforeKeys.has(k));
+  // Load only the missing records, 20 at a time like the list action.
+  const entries = {};
+  const byMarket = {};
+  let loaded = 0;
+  let skipped = 0;
+  const toLoad = missingKeys.slice(0, limit);
+  const remaining = missingKeys.length - toLoad.length;
+  for (let i = 0; i < toLoad.length; i += 20) {
+    const chunk = toLoad.slice(i, i + 20);
+    const recs = await Promise.all(chunk.map((k) => loadEnrollment(s, k)));
+    for (let j = 0; j < chunk.length; j++) {
+      const r = recs[j];
+      const k = chunk[j];
+      if (!r || !r.key || !r.market || !r.stage) { skipped += 1; continue; }
+      entries[k] = { market: r.market, stage: r.stage };
+      byMarket[r.market] = (byMarket[r.market] || 0) + 1;
+      loaded += 1;
+    }
+  }
+  const addedKeys = Object.keys(entries);
+  if (dryRun || !addedKeys.length) {
+    return {
+      dryRun, added: 0, loaded, skipped, missingFound: missingKeys.length,
+      remaining, byMarket, total: beforeKeys.size, truncated, verified: true, attempts: 0, missing: [],
+    };
+  }
+  const w = await mergeIndexEntriesVerified(s, entries, {});
+  const after = await loadEnrollIndex(s);
+  return {
+    dryRun: false, added: addedKeys.length - w.missing.length, loaded, skipped,
+    missingFound: missingKeys.length, remaining, byMarket,
+    total: Object.keys(after.enrollments || {}).length, truncated,
+    verified: w.verified, attempts: w.attempts, missing: w.missing,
+  };
+}
+
 // Preserve any NEWER seal / send-audit markers from a freshly re-read
 // record onto the copy about to be written. Engine writers never
 // intentionally unseal (unseal is cc-dnd.setChannels, which writes
@@ -1599,7 +1749,7 @@ async function counts(event) {
   return { byMarket, totals, total };
 }
 
-module.exports = { enroll, tick, counts, stampPricing, retryFailedSends };
+module.exports = { enroll, tick, counts, stampPricing, retryFailedSends, rebuildEnrollIndex, mergeIndexEntriesVerified };
 
 // Test hooks (not part of the deployed surface).
 module.exports._test = {
