@@ -612,6 +612,40 @@ function removeTask(storage, id) {
   ctSaveJson(storage, TASK_KEY, tasks);
   return tasks;
 }
+/* ---- enroll CSV chunking (Dec 2, 2026 — the ~20-row cutoff) ----
+   The enroll API processes one contact per Blobs read-modify-write,
+   sequentially, inside a single Netlify function invocation; a big
+   paste outruns the function wall-clock and dies mid-batch (the
+   296-row batch-3 remainder attempt landed ~20). The UI splits
+   every paste into 15-row chunks and posts them one at a time, so
+   any size paste lands in full. Chunking is client-side only — the
+   API is unchanged. On a mid-loop failure the error carries the
+   partial totals, so the UI can say how many rows already landed. */
+var ENROLL_CHUNK = 15;
+function chunkContacts(contacts, size) {
+  var out = [];
+  for (var i = 0; i < contacts.length; i += size) out.push(contacts.slice(i, i + size));
+  return out;
+}
+async function enrollInChunks(postFn, contacts, size, onProgress) {
+  var chunks = chunkContacts(contacts, size);
+  var enrolled = 0, skipped = 0, results = [];
+  for (var i = 0; i < chunks.length; i++) {
+    if (onProgress) onProgress(i + 1, chunks.length);
+    var r;
+    try {
+      r = await postFn({ action: 'enroll', contacts: chunks[i] });
+    } catch (e) {
+      e.partial = { enrolled: enrolled, skipped: skipped, results: results, batchesDone: i };
+      throw e;
+    }
+    var d = (r && r.data) || {};
+    enrolled += (d.enrolled != null ? d.enrolled : (Array.isArray(d.results) ? d.results.filter(function (x) { return x && x.ok; }).length : 0));
+    skipped += (d.skipped || 0);
+    if (Array.isArray(d.results)) results = results.concat(d.results);
+  }
+  return { enrolled: enrolled, skipped: skipped, results: results, batches: chunks.length };
+}
 /* ==/PURE== */
 </script>
 
@@ -901,7 +935,10 @@ document.getElementById('btnClearFilters').addEventListener('click', function ()
    Paste or upload a CSV (header name,firstName,lastName,phone,email,
    address1,city,state,postalCode,tags — tags separated by ';'), then
    enroll in one batch. Rows must carry the market trigger tag plus a
-   send tag (lead - sms) or the tick ends them without sending. */
+   send tag (lead - sms) or the tick ends them without sending.
+   Dec 2, 2026 — chunked: enrollInChunks posts 15-row batches one at
+   a time (the ~20-row server cutoff: a 296-row single paste landed
+   ~20 when the function wall-clock killed it mid-batch). */
 function parseCsvText(text) {
   var rows = [];
   var row = [];
@@ -964,18 +1001,24 @@ document.getElementById('btnEnrollCsv').addEventListener('click', async function
   var btn = document.getElementById('btnEnrollCsv');
   btn.disabled = true;
   out.textContent = 'Enrolling ' + parsed.contacts.length + ' contacts…';
+  var done = 0;
   try {
-    var r = await enrollPost({ action: 'enroll', contacts: parsed.contacts });
-    var d = r.data || {};
-    var results = Array.isArray(d.results) ? d.results : [];
+    var totals = await enrollInChunks(enrollPost, parsed.contacts, ENROLL_CHUNK, function (i, n) {
+      out.textContent = 'Enrolling ' + parsed.contacts.length + ' contacts… (batch ' + i + ' of ' + n + ')';
+    });
+    done = totals.enrolled;
+    var d = totals;
+    var results = totals.results;
     var bad = results.filter(function (x) { return x && !x.ok; });
-    out.textContent = 'Enrolled ' + (d.enrolled != null ? d.enrolled : results.filter(function (x) { return x && x.ok; }).length) + ' of ' + parsed.contacts.length +
-      ' (skipped ' + (parsed.skipped + (d.skipped || 0)) + ' rows).' +
+    out.textContent = 'Enrolled ' + totals.enrolled + ' of ' + parsed.contacts.length +
+      ' (skipped ' + (parsed.skipped + totals.skipped) + ' rows).' +
       (bad.length ? ' Not enrolled: ' + bad.slice(0, 5).map(function (x) { return (x.phone || '') + ' — ' + (x.reason || x.error || 'rejected'); }).join('; ') + (bad.length > 5 ? ' (+' + (bad.length - 5) + ' more)' : '') : '') +
       ' They queue for the 1-minute tick inside the market window.';
     loadContacts();
   } catch (e) {
-    out.textContent = 'Enroll failed: ' + String((e && e.message) || e);
+    var partial = (e && e.partial) || null;
+    var landed = partial ? partial.enrolled : done;
+    out.textContent = 'Enroll failed' + (landed ? ' after ' + landed + ' of ' + parsed.contacts.length + ' enrolled' : '') + ': ' + String((e && e.message) || e) + (landed ? ' — the enrolled rows landed; re-paste only the rest.' : '');
   } finally { btn.disabled = false; }
 });
 
