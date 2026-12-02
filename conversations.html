@@ -842,6 +842,13 @@ var state = {
   openrouter: { busy: false, status: null, text: '', model: '', provider: '', offerPrice: '', offerTerms: '' },
   stats: null,
   statsError: false,
+  // Dec 2, 2026 — R3: the thread list must tell a failed load from
+  // an empty one — the Dec 2 live page showed "No conversations yet"
+  // for a feed that had never loaded. threadsError carries the last
+  // load failure (null = loaded); threadsDiag carries the server's
+  // index diagnostics (indexCount / rebuilt) for the empty state.
+  threadsError: null,
+  threadsDiag: null,
   /* Snippets + Trigger Links (Dec 1, 2026 — one-clean-fix): snippets
      live in the cc-snippets store (HL has no snippet read path);
      triggerLinks are real HighLevel links (GET /links/). */
@@ -1069,7 +1076,22 @@ async function api(path, body) {
   } finally {
     if (timer) clearTimeout(timer);
   }
-  var text = await r.text();
+  // Dec 2, 2026 — R3: aborting the fetch does NOT cancel a response
+  // body already in flight — a function killed mid-write can leave
+  // r.text() hanging forever while the 15 s abort already fired, so
+  // a dead stats call used to sit at "…" past every retry. Bound the
+  // body read too: a stalled body is a timeout, same as a stalled
+  // fetch, and the 30 s tick retries.
+  var text;
+  if (typeof r.text === 'function') {
+    var bodyTimer = null;
+    var bodyTimeout = new Promise(function (resolve) { bodyTimer = setTimeout(function () { resolve(null); }, 10000); });
+    text = await Promise.race([r.text().catch(function () { return ''; }), bodyTimeout]);
+    if (bodyTimer) clearTimeout(bodyTimer);
+    if (text === null) throw new Error('Conversations response stalled — retrying');
+  } else {
+    text = '';
+  }
   var data = {};
   try { data = JSON.parse(text); } catch (e) { data = {}; }
   if (!r.ok) {
@@ -1114,12 +1136,19 @@ function renderStats() {
   // swallowed with no error state at all. A later good load clears
   // the error; a failed refresh keeps the last good numbers.
   if (!state.stats) {
-    var mark = state.statsError ? '\u2014' : '\u2026';
+    var mark = state.statsError ? '—' : '…';
     var ph = { sent: mark, queued: mark, failed: mark, replies: mark, attempts: mark };
-    html = statCard('All markets \u2014 today', ph);
+    html = statCard('All markets — today', ph);
     ['indianapolis', 'carolina', 'kansascity', 'cleveland', 'florida'].forEach(function (m) {
       html += statCard(MARKET_LABELS[m], ph);
     });
+    // Dec 2, 2026 — R3: a failed stats scan used to leave the cards
+    // at "—" with no word about why — Troy read the stuck marks as
+    // the numbers never loading. Say it plainly; the 30 s tick
+    // retries.
+    if (state.statsError) {
+      html += '<div class="note" style="grid-column:1 / -1">Today\u2019s numbers could not load \u2014 retrying. The thread list above is unaffected.</div>';
+    }
     el.innerHTML = html;
     return;
   }
@@ -1369,8 +1398,26 @@ function renderThreads() {
   document.getElementById('threadCount').textContent = countLabel;
   renderListTabs();
   renderSelectAllRow(list);
+  if (state.threadsError) {
+    // Dec 2, 2026 — R3: a failed load is NOT an empty list. The Dec 2
+    // live page showed "No conversations yet" for a feed that had
+    // never loaded — Troy read it as "no conversations exist". Show
+    // the failure plainly, with a retry; the 30 s tick retries too.
+    el.innerHTML = '<div class="empty"><div class="big">⚠️</div><div>Conversations could not load.</div><div class="note">' + esc(state.threadsError) + '</div><div style="margin-top:10px"><button type="button" class="btn small primary" id="threadRetryBtn">Retry</button></div></div>';
+    var retryBtn = document.getElementById('threadRetryBtn');
+    if (retryBtn) retryBtn.addEventListener('click', function () { refreshAll(); });
+    return;
+  }
   if (!state.threads.length) {
-    el.innerHTML = '<div class="empty"><div class="big">📭</div><div>No conversations yet.</div><div class="note">Threads appear here as soon as the first text is sent or received on our own numbers.</div></div>';
+    // Loaded, genuinely zero — and the diag says why, so a 0 that
+    // comes from a rebuilt index (or a store with no threads) is
+    // readable instead of mysterious.
+    var diagLine = '';
+    if (state.threadsDiag) {
+      diagLine = '<div class="note">Feed loaded · ' + (state.threadsDiag.indexCount || 0) + ' in index' +
+        (state.threadsDiag.rebuilt ? ' · index rebuilt from ' + (state.threadsDiag.rebuiltCount || 0) + ' records' : '') + '</div>';
+    }
+    el.innerHTML = '<div class="empty"><div class="big">📭</div><div>No conversations yet.</div><div class="note">Threads appear here as soon as the first text is sent or received on our own numbers.</div>' + diagLine + '</div>';
     return;
   }
   if (!list.length) {
@@ -1444,12 +1491,21 @@ async function bulkDeleteSelected() {
   await loadThreads();
 }
 async function loadThreads() {
-  // Dec 1, 2026 — one-clean-fix: a live search query survives the
-  // 10 s / 30 s refresh. The old loadThreads always fetched the plain
-  // thread list while searchActive stayed true, so visibleThreads()
-  // bypassed the query filter and the list reset to all 519 with the
-  // text still in the box. The tick now re-runs the live query; a
-  // cleared box goes back to the plain list and clears searchActive.
+  // Dec 2, 2026 — R3: a failed load must surface in the LIST, not
+  // just the top banner — the banner is easy to miss and the list
+  // used to render "No conversations yet" for a load that never
+  // happened. Record the failure, render the failure panel, and
+  // rethrow so refreshAll still shows the banner too.
+  try {
+    await loadThreadsInner();
+  } catch (e) {
+    state.threadsError = (e && e.message) ? e.message : String(e || 'Load failed');
+    renderThreads();
+    throw e;
+  }
+  state.threadsError = null;
+}
+async function loadThreadsInner() {
   var boxQ = (document.getElementById('searchBox').value || '').trim();
   if (boxQ.length >= 3) {
     var sdata = await api('?action=search&q=' + encodeURIComponent(boxQ));
@@ -1467,6 +1523,7 @@ async function loadThreads() {
   state.searchQuery = '';
   state.threads = Array.isArray(data.threads) ? data.threads : [];
   state.allThreads = state.threads;
+  state.threadsDiag = data.diag || null;
   renderThreads();
 }
 
@@ -1927,7 +1984,7 @@ function allFieldsSection() {
     '</div></details>' +
     '<details class="panel-folder" open><summary>Additional Info</summary><div class="panel-folder-body">' +
     panelField('pYourWebsite', 'Your website', panelVal(c, 'your website', '')) +
-    panelDateField('pOrigAgreement', 'original_agreement_date', panelVal(c, 'original_agreement_date', '')) +
+    panelDateField('pOrigAgreement', 'Original agreement date', panelVal(c, 'original_agreement_date', c.originalAgreementDate)) +
     panelField('pAssigneeName', 'assignee_name', panelVal(c, 'assignee_name', '')) +
     panelField('pCounty', 'county', c.county || '') +
     panelField('pPrice', 'contract_price', c.contractPrice || '') +
@@ -2109,6 +2166,11 @@ async function savePanelFields() {
     country: v('pCountry'), dob: v('pDob'), contactSource: v('pSource'), contactType: v('pType'),
     apn: v('pApn'), legalDescription: v('pLegal'),
     contractPrice: v('pPrice'), emd: v('pEmd'), county: v('pCounty'), closingDate: v('pClosing'),
+    // Dec 2, 2026 — R3 (item 8): the contract dates save on the CC
+    // record (enroll-api update) and sync to HL from there — the
+    // old path only wrote them via the EXTRA custom-field save below,
+    // which silently dropped them whenever no HL contact was linked.
+    originalAgreementDate: v('pOrigAgreement'), contractDate: v('pContractDate'),
     pricing: { arv: v('pArv'), mao: v('pMao'), lao: v('pLao') },
   };
   cf.name = (cf.firstName + ' ' + cf.lastName).trim();
@@ -2144,13 +2206,16 @@ async function savePanelFields() {
     var EXTRA = [
       ['pAssigneeName', 'assignee_name'], ['pAssigneeEmd', 'assignee_emd'],
       ['pAssigneeTotal', 'assignee_total_price'], ['pAssignmentFee', 'assignment_fee'],
-      ['pYourWebsite', 'your website'], ['pOrigAgreement', 'original_agreement_date'],
-      ['pInspection', 'inspection period'], ['pContractDate', 'contract date'],
+      ['pYourWebsite', 'your website'],
+      ['pInspection', 'inspection period'],
       ['pMortgage', 'mortgage balance'], ['pLender', 'lender name'], ['pRate', 'interest rate'],
       ['pListSources', 'list sources'], ['pStackCount', 'stack count'], ['pStackTier', 'stack tier'],
       ['pPropCounty', 'property county'], ['pPropState', 'property state'],
       ['pConsent', 'consent'], ['pMarketingConsent', 'marketing consent'],
     ];
+    // Dec 2, 2026 — R3: pOrigAgreement + pContractDate are NOT in
+    // EXTRA anymore — they ride `cf` above (enroll-api update +
+    // its HL sync), so one write path owns them instead of two.
     var ids = state.selectedHlCustomIds || {};
     var vals = state.selectedHlCustom || {};
     var writes = [];
@@ -2946,7 +3011,16 @@ function renderAnalytics() {
   if (!el) return;
   var st = state.stats;
   if (!st) {
-    el.innerHTML = '<h2>Analytics</h2><div class="empty"><div>Loading today\u2019s numbers\u2026</div></div>';
+    // Dec 2, 2026 — R3: "Loading…" forever was the Dec 2 live
+    // symptom — a failed stats scan never resolved to an error
+    // state here. A failure now says so, with a retry.
+    if (state.statsError) {
+      el.innerHTML = '<h2>Analytics</h2><div class="empty"><div>Today\u2019s numbers could not load.</div><div class="note">The stats scan failed — the 30 s tick retries automatically.</div><div style="margin-top:10px"><button type="button" class="btn small primary" id="analyticsRetryBtn">Retry now</button></div></div>';
+      var retryBtn = document.getElementById('analyticsRetryBtn');
+      if (retryBtn) retryBtn.addEventListener('click', function () { loadStats().catch(function () { /* stays failed until the tick lands it */ }); });
+    } else {
+      el.innerHTML = '<h2>Analytics</h2><div class="empty"><div>Loading today\u2019s numbers\u2026</div></div>';
+    }
     return;
   }
   var t = st.totals || {};
@@ -3297,8 +3371,15 @@ function applyComposerFromDefault() {
   if (!sel || !sel.options.length) return;
   var t = state.selectedThread;
   var want = null;
-  if (t && t.ourNumber) want = t.ourNumber;
-  else if (ourNumbers && t && t.market && ourNumbers.numbers && ourNumbers.numbers[t.market] && ourNumbers.numbers[t.market].length) want = ourNumbers.numbers[t.market][0];
+  // Dec 2, 2026 — R3 (item 6, Sammy): a thread's stored ourNumber
+  // can be poisoned from the old bug (a 317 number on a 252 thread)
+  // — the number's own area code says which market it belongs to,
+  // and a cross-market ourNumber must never be the default. Fall
+  // through to the thread market's pool instead. An ourNumber whose
+  // area code maps to no market cannot be proven wrong, so it stays.
+  var ourMarket = (t && t.ourNumber) ? marketFromPhone(t.ourNumber) : null;
+  if (t && t.ourNumber && !(t.market && ourMarket && ourMarket !== t.market)) want = t.ourNumber;
+  if (!want && ourNumbers && t && t.market && ourNumbers.numbers && ourNumbers.numbers[t.market] && ourNumbers.numbers[t.market].length) want = ourNumbers.numbers[t.market][0];
   // Dec 1, 2026 — one-clean-fix: a thread with no market and no
   // ourNumber (a bot-made contact, like Sammy's) must still never
   // rest on a cross-market number. Infer the market from the
@@ -4693,8 +4774,12 @@ function applyDialFromDefault() {
   if (!sel || sel.classList.contains('hidden')) return;
   var t = state.selectedThread;
   var want = null;
-  if (t && t.ourNumber) want = t.ourNumber;
-  else if (ourNumbers && t && t.market && ourNumbers.numbers && ourNumbers.numbers[t.market] && ourNumbers.numbers[t.market].length) want = ourNumbers.numbers[t.market][0];
+  // Dec 2, 2026 — R3 (item 6, Sammy): same poisoned-ourNumber guard
+  // as the composer — a 317 stored on a 252 thread must never be
+  // the "Call from" default. Fall through to the market pool.
+  var ourMarket = (t && t.ourNumber) ? marketFromPhone(t.ourNumber) : null;
+  if (t && t.ourNumber && !(t.market && ourMarket && ourMarket !== t.market)) want = t.ourNumber;
+  if (!want && ourNumbers && t && t.market && ourNumbers.numbers && ourNumbers.numbers[t.market] && ourNumbers.numbers[t.market].length) want = ourNumbers.numbers[t.market][0];
   // Dec 1, 2026 — one-clean-fix: same area-code inference as the
   // composer — a thread with no market/ourNumber still defaults to
   // its own market's number (252 -> carolina) when the pool has one.
@@ -4852,6 +4937,11 @@ function renderNotifPanel() {
   var shown = tab === 'system' ? sysFlags : alertFlags;
   var shownResolved = resolved;
   var html = head;
+  // Dec 2, 2026 — R3: a failed notifications fetch still renders the
+  // shell, with the failure noted — never an empty box.
+  if (state.notifError) {
+    html += '<div class="empty">Notifications could not load: ' + esc(state.notifError) + '</div>';
+  }
   if (!shown.length && !shownResolved.length) {
     html += '<div class="empty">' + (tab === 'system' ? 'No system notifications.' : 'No open alerts.') + '</div>';
   } else {
@@ -4953,8 +5043,15 @@ async function loadNotifications() {
     var c = document.getElementById('notifCount');
     c.textContent = n ? String(n) : '';
     c.classList.toggle('hidden', !n);
+    state.notifError = null;
     renderNotifPanel();
-  } catch (e) { /* fail-soft: the badge never breaks the page */ }
+  } catch (e) {
+    // Dec 2, 2026 — R3: fail-soft used to mean "render nothing" —
+    // the bell then opened an EMPTY panel, which Troy read as "no
+    // panel". Render the shell with the failure noted instead.
+    state.notifError = (e && e.message) ? e.message : 'Notifications could not load.';
+    renderNotifPanel();
+  }
 }
 /* New-reply beep (Settings > Notifications > Sound on a new reply).
    Two short tones; best-effort — a locked audio context just means

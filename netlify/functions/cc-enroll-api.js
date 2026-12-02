@@ -158,6 +158,13 @@ function normalizeContact(rec) {
     emd: String(rec.emd || rec.emdDeposit || ''),
     county: String(rec.county || ''),
     closingDate: String(rec.closingDate || ''),
+    // Dec 2, 2026 — R3 (item 8): the contract DATE fields — the
+    // Contacts drawer could not render them because the list
+    // projection never carried them, even though HL defines both
+    // as TEXT custom fields. Same shape as the other contract
+    // fields; blanks stay blank.
+    originalAgreementDate: String(rec.originalAgreementDate || rec.original_agreement_date || ''),
+    contractDate: String(rec.contractDate || rec.contract_date || ''),
     dnd: ccDnd.stateFrom(rec, null),
     source: 'crm',
   };
@@ -324,11 +331,17 @@ function isAdmin(event) {
 const HL_API_BASE = 'https://services.leadconnectorhq.com';
 // HL custom-field ids for the contract + pricing fields (verified live
 // Dec 1, 2026 — same ids as esign.js FIELD_IDS / contract-fields.js).
+// Date-field ids from the Nov 27 HL custom-field inventory
+// (standalone-build/hl-inventory.md §5): Contract Date
+// ITha2Bx80vDnyOfs6jY3 (contact.contract_date), Original agreement
+// date 9lI34RubuUoH8foDGPO0 (contact.original_agreement_date) — both
+// TEXT type, so the date picker's yyyy-mm-dd writes back verbatim.
 // Uses HL_API_TOKEN (same env var esign.js reads, esign.js:1123).
 const HL_CONTRACT_FIELD_IDS = {
   apn: 'eXnXIC0WLOh0ffBC9oGe', legal: 'gsa3WEzQhQvYyQ3zmEBm',
   contractPrice: 'OlLVVtGELgLyze9No9XM', emd: 'vUZZ7T7olTS8BmxPF2Vc',
   county: 'QJD2apbA7gWN64WtJqZP', closingDate: '0vy9CpoFwZqral2vuHs6',
+  originalAgreementDate: '9lI34RubuUoH8foDGPO0', contractDate: 'ITha2Bx80vDnyOfs6jY3',
   arv: 'cOE6XmJNOdVKsDNpiGqR', mao: 'B8Mfg1TQfjjo4Dl214A2', lao: 'JUPzLFhe7VG0PCJqL0n8',
 };
 async function syncContractFieldsToHl(hlContactId, rec) {
@@ -339,6 +352,7 @@ async function syncContractFieldsToHl(hlContactId, rec) {
     ['apn', rec.apn], ['legal', rec.legalDescription],
     ['contractPrice', rec.contractPrice], ['emd', rec.emd],
     ['county', rec.county], ['closingDate', rec.closingDate],
+    ['originalAgreementDate', rec.originalAgreementDate], ['contractDate', rec.contractDate],
   ];
   for (const [k, v] of pairs) {
     if (v !== undefined && String(v).trim() !== '') writes.push({ id: HL_CONTRACT_FIELD_IDS[k], fieldValue: String(v).trim() });
@@ -459,6 +473,7 @@ exports.handler = async (event) => {
           name: 200, firstName: 100, lastName: 100, email: 200, address1: 300,
           city: 100, state: 40, postalCode: 20, legalDescription: 2000,
           apn: 64, contractPrice: 32, emd: 32, county: 100, closingDate: 40,
+          originalAgreementDate: 40, contractDate: 40,
           businessName: 200, website: 300, country: 100, dob: 40,
           contactSource: 100, contactType: 40,
         };
