@@ -526,6 +526,9 @@
   .opp-chip-btn{background:none;border:1px solid var(--line);border-radius:8px;color:var(--accent);cursor:pointer;font-size:13px;font-weight:600;padding:6px 10px;margin-top:8px;text-align:left}
   .opp-chip-btn:hover{background:var(--panel2)}
   .opp-modal{min-width:640px;max-width:860px;width:92%}
+  /* Dec 3, 2026 — Alabama contracts sheet: wide card like opp-modal,
+     scrollable, so the prepared document preview is readable. */
+  .al-modal{min-width:640px;max-width:860px;width:92%;max-height:88vh;overflow:auto}
   .opp-layout{display:flex;gap:16px;min-height:320px}
   .opp-nav{display:flex;flex-direction:column;gap:2px;flex:none;width:210px;border-right:1px solid var(--line);padding-right:12px}
   .opp-nav button{background:none;border:0;text-align:left;padding:8px 10px;cursor:pointer;color:var(--text);font-size:13px;border-radius:6px}
@@ -586,6 +589,7 @@
 <link rel="apple-touch-icon" href="/assets/icons/icon-192.png" />
 <script src="/assets/pwa.js" defer></script>
 <script src="/assets/push.js" defer></script>
+<script src="/assets/alabama-contracts.js" defer></script>
 <script>
   /* Telnyx WebRTC SDK load guard: bundle.js is the real file (the old
      dist/telnyx-rtc.min.js path 404s). If the CDN fails, flag it so the
@@ -982,6 +986,19 @@
     </div>
   </div>
   <div id="msgMenu" class="msg-menu hidden"></div>
+  <!-- Alabama contracts sheet (Dec 3, 2026 — CC-native, no
+       HighLevel): the three locked Alabama documents (purchase
+       agreement, assignment agreement, notice of assignment).
+       The sheet renders into #alabamaBody from
+       /assets/alabama-contracts.js. Opens only on Alabama deals —
+       the Send contract button routes AL state here; every other
+       state keeps the HighLevel sheet. -->
+  <div id="alabamaModal" class="modal hidden" role="dialog" aria-label="Alabama contracts">
+    <div class="modal-card al-modal">
+      <div class="modal-head"><span>Alabama contracts — Command Center native</span><button type="button" class="n-x" onclick="alabamaCloseSheet()" title="Close">✕</button></div>
+      <div id="alabamaBody"></div>
+    </div>
+  </div>
   <div id="sortMenu" class="msg-menu hidden"></div>
 
   <!-- Filters slide-over (Dec 1, 2026 — fresh parity, HL): Filter Type
@@ -2115,42 +2132,105 @@ function resolvedThreadContact() {
    contact (customFields by name) for everything else, plus the field
    ids the Save needs. Loaded once per thread, fail-soft; the 30 s
    refresh re-renders from the cache, never refetches. */
+/* HL contact lookup cache (Dec 3, 2026 — HL 429 fix): one thread
+   open used to fire contactlookup + customfields EVERY time — peek
+   open, real open, post-send re-select, composer-focus conversion —
+   so a single thread cost 4-6 HL calls, and a tap landing in an
+   overview burst window 429d twice in one second (Dec 3, 12:50 PM,
+   Madelyn Hiatt). The lookup is now:
+   - deduped in flight: overlapping opens of the same phone share one
+     fetch (the same promise), never two;
+   - cached per phone for the page session: a re-open restores the
+     panel from the cache, no fetch;
+   - applied only while the thread is still open (selectedKey guard),
+     so a slow lookup for thread A never paints thread B's panel;
+   - field DEFINITIONS fetched once per page load (they are
+     location-wide, identical for every contact) and shared.
+   The cache entry for a phone is dropped after a successful panel
+   Save, so the next open re-reads the saved values. Nothing the user
+   sees changes — same panel, same data, fewer HL hits. */
+var hlContactCache = {}; // digits -> { contact, custom, customIds }
+var hlContactInflight = {}; // digits -> promise of the cached entry
+var hlCustomFieldDefsPromise = null; // one defs fetch per page load
+function hlContactDigits(phone) { return String(phone || '').replace(/\D/g, '').slice(-10); }
+function invalidateHlContactCache(phone) {
+  var key = hlContactDigits(phone);
+  if (key) { delete hlContactCache[key]; delete hlContactInflight[key]; }
+}
 async function loadHlContactForPanel(phone) {
-  try {
+  var key = hlContactDigits(phone);
+  if (!key) return;
+  // The thread this lookup belongs to: selectThread sets selectedKey
+  // synchronously before calling us, so capture it now (before the
+  // first await) and only paint while it is still the open thread.
+  var myKey = (typeof state !== 'undefined' && state) ? state.selectedKey : null;
+  function applyHlContact(entry) {
+    if (!entry || !entry.contact) return;
+    if (typeof state === 'undefined' || !state) return;
+    if (myKey !== null && state.selectedKey !== myKey) return; // a newer thread owns the pane now
+    state.selectedHlContact = entry.contact;
+    state.selectedHlCustom = entry.custom || {};
+    state.selectedHlCustomIds = entry.customIds || {};
+    renderContactPanel();
+  }
+  // Session cache: a re-open of this phone restores the panel with no
+  // fetch at all (peek -> real, post-send re-select, focus convert).
+  var cached = hlContactCache[key];
+  if (cached) { applyHlContact(cached); return; }
+  // In-flight dedupe: an overlapping open of the same phone awaits
+  // the one fetch already out instead of firing a second.
+  var inflight = hlContactInflight[key];
+  if (inflight) {
+    try { applyHlContact(await inflight); } catch (e) { /* panel renders from the enrollment record alone */ }
+    return;
+  }
+  var p = (async function () {
     var res = await fetch('/.netlify/functions/cc-data?action=contactlookup&query=' + encodeURIComponent(phone), { credentials: 'include' });
     var data = null;
     try { data = await res.json(); } catch (e) { data = null; }
-    if (!res.ok || !data || !data.ok || !data.contact) return;
+    if (!res.ok || !data || !data.ok || !data.contact) return null;
     var c = data.contact;
-    state.selectedHlContact = c;
     var vals = {};
     var ids = {};
     (Array.isArray(c.customFields) ? c.customFields : []).forEach(function (f) {
       if (!f || f.name == null) return;
-      var key = String(f.name).toLowerCase();
-      vals[key] = f.value == null ? '' : String(f.value);
-      if (f.id) ids[key] = String(f.id);
+      var k = String(f.name).toLowerCase();
+      vals[k] = f.value == null ? '' : String(f.value);
+      if (f.id) ids[k] = String(f.id);
     });
-    state.selectedHlCustom = vals;
-    state.selectedHlCustomIds = ids;
     // Field defs fill in the ids for custom fields with no value yet
-    // (the lookup only returns fields that hold a value).
+    // (the lookup only returns fields that hold a value). Defs are
+    // location-wide: one fetch per page load, shared by every thread.
+    // A failed defs fetch clears the shared promise so the next
+    // thread retries it instead of reusing the failure.
     try {
-      var defsRes = await fetch('/.netlify/functions/cc-data?action=customfields', { credentials: 'include' });
-      var defsData = null;
-      try { defsData = await defsRes.json(); } catch (e2) { defsData = null; }
-      if (defsRes.ok && defsData && Array.isArray(defsData.fields)) {
-        defsData.fields.forEach(function (d) {
+      if (!hlCustomFieldDefsPromise) {
+        hlCustomFieldDefsPromise = fetch('/.netlify/functions/cc-data?action=customfields', { credentials: 'include' })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+          .catch(function () { return { ok: false, data: null }; });
+      }
+      var defs = await hlCustomFieldDefsPromise;
+      if (defs.ok && defs.data && Array.isArray(defs.data.fields)) {
+        defs.data.fields.forEach(function (d) {
           if (d && d.name && d.id) {
-            var k = String(d.name).toLowerCase();
-            if (!ids[k]) ids[k] = String(d.id);
+            var k2 = String(d.name).toLowerCase();
+            if (!ids[k2]) ids[k2] = String(d.id);
           }
         });
-        state.selectedHlCustomIds = ids;
+      } else {
+        hlCustomFieldDefsPromise = null;
       }
-    } catch (e3) { /* defs are a save-time nicety, not a render blocker */ }
-    renderContactPanel();
+    } catch (e3) { /* defs are a save-time nicety, not a render blocker */ hlCustomFieldDefsPromise = null; }
+    var entry = { contact: c, custom: vals, customIds: ids };
+    hlContactCache[key] = entry;
+    return entry;
+  })();
+  hlContactInflight[key] = p;
+  try {
+    var entry = await p;
+    if (entry) applyHlContact(entry);
   } catch (e) { /* panel renders from the enrollment record alone */ }
+  finally { if (hlContactInflight[key] === p) delete hlContactInflight[key]; }
 }
 /* Icon-strip actions (Dec 1, 2026 — fresh parity, HL screenshot).
    The 11th strip icon could not be identified from the photo. The
@@ -2222,8 +2302,27 @@ function renderContactPanel() {
   if (saveBtn) saveBtn.addEventListener('click', savePanelFields);
   var sendBtn = document.getElementById('btnPanelSendContract');
   if (sendBtn) sendBtn.addEventListener('click', function () {
+    var c = state.selectedContact || {};
+    // Dec 3, 2026 — Alabama: an AL deal opens the CC-native Alabama
+    // sheet (Troy's locked language; no HighLevel anywhere). State
+    // comes from the lead record, not the market — Alabama has no
+    // market in the Command Center yet. Every other state keeps the
+    // HighLevel sheet below (unchanged).
+    if (window.alabamaIsAlabama && window.alabamaIsAlabama(c.state || '')) {
+      if (typeof window.alabamaOpenSheetForContact === 'function') {
+        window.alabamaOpenSheetForContact({
+          phone: t.phone, name: c.name || '',
+          email: c.email || '', address1: c.address1 || '', city: c.city || '',
+          state: c.state || '', postalCode: c.postalCode || '',
+          record: c,
+          contractFields: panelContractFields(), pricing: panelPricing(),
+        });
+      } else {
+        toast('Alabama contract sheet is not loaded on this page yet.');
+      }
+      return;
+    }
     if (typeof window.esignOpenSheetForContact === 'function') {
-      var c = state.selectedContact || {};
       window.esignOpenSheetForContact({
         contactId: c.hlContactId || null, phone: t.phone, name: c.name || '',
         email: c.email || '', address1: c.address1 || '', city: c.city || '',
@@ -2531,6 +2630,13 @@ async function savePanelFields() {
     country: v('pCountry'), dob: v('pDob'), contactSource: v('pSource'), contactType: v('pType'),
     apn: v('pApn'), legalDescription: v('pLegal'),
     contractPrice: v('pPrice'), emd: v('pEmd'), county: v('pCounty'), closingDate: v('pClosing'),
+    // Dec 3, 2026 — Alabama: the assignee fields save on the CC
+    // record (enroll-api update) so the Alabama assignment sheet
+    // can pre-fill them CC-natively. The HL EXTRA sync below still
+    // writes them to HighLevel when a contact is linked; the CC
+    // copy is the one the Alabama path reads.
+    assigneeName: v('pAssigneeName'), assigneeEmd: v('pAssigneeEmd'),
+    assigneeTotalPrice: v('pAssigneeTotal'), assignmentFee: v('pAssignmentFee'),
     // Dec 2, 2026 — R3 (item 8): the contract dates save on the CC
     // record (enroll-api update) and sync to HL from there — the
     // old path only wrote them via the EXTRA custom-field save below,
@@ -2614,6 +2720,12 @@ async function savePanelFields() {
   } else {
     notes.push('No HighLevel contact linked — assignee/custom fields saved locally only.');
   }
+  // Dec 3, 2026 — HL 429 fix: the Save just wrote fresh values to HL,
+  // so the cached lookup for this phone is stale — drop it so the next
+  // open re-reads. (The in-memory panel above already holds the saved
+  // values, so this screen is unaffected.) Guarded: vm sandboxes that
+  // extract this function alone have no cache helper.
+  if (typeof invalidateHlContactCache === 'function') invalidateHlContactCache(t.phone);
   if (msg) msg.textContent = notes.join(' ');
   renderContactPanel();
 }

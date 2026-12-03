@@ -65,14 +65,7 @@ const ENROLL_INDEX_KEY = 'index';
 const CONV_STORE = 'cc-conversations';
 const THREAD_INDEX_KEY = 'index';
 const MAX_THREAD_MESSAGES = 500;
-// Dec 2, 2026 (chunk-07 silent drop): the full list is capped, and
-// the cap is a SILENT visibility cutoff — once the total passed
-// 2,000, the highest-numbered keys (non-317 area codes sort last)
-// fell off the Contacts page and off any diff built on the list.
-// 3,000 covers the current 2,626 with headroom. The decisive
-// per-phone check is the ?phone= lookup in the list action below —
-// it reads the record directly and never touches the cap.
-const LIST_CAP = 3000;
+const LIST_CAP = 2000;
 let storeFactory = null; // (name) -> store; tests only
 let convStoreFactory = null; // () -> conversations store; tests only
 function makeStore(event) {
@@ -427,21 +420,6 @@ exports.handler = async (event) => {
     // ---- Contacts page actions (see header) ----
     if (action === 'list') {
       const s = makeStore(event);
-      // Single-record lookup (Dec 2, 2026 — chunk-07 silent drop):
-      // the full list is capped at LIST_CAP keys, so a phone whose
-      // key sorts past the cap is invisible to the Contacts page and
-      // to any diff built on it. ?phone=<digits> bypasses the cap and
-      // reads the record directly — the decisive "is this phone
-      // enrolled?" check. Same key shape as the enroll path
-      // (phoneKeyOf), so a lookup can never disagree with enroll.
-      const onlyPhone = String(params.phone || (body && body.phone) || '').trim();
-      if (onlyPhone) {
-        let key;
-        try { key = phoneKeyOf(onlyPhone); } catch (e) { return bad('Invalid phone number.'); }
-        const rec = await loadRecord(s, key);
-        const found = rec ? [normalizeContact(rec)].filter((n) => n && n.key) : [];
-        return ok({ contacts: found, count: found.length });
-      }
       const keys = await allRecordKeys(s);
       // Parallel reads (Nov 28, 2026): the old sequential loop did
       // one Blobs read per record — 274 sequential reads was the ~20s
@@ -510,6 +488,17 @@ exports.handler = async (event) => {
           originalAgreementDate: 40, contractDate: 40,
           businessName: 200, website: 300, country: 100, dob: 40,
           contactSource: 100, contactType: 40,
+          // Dec 3, 2026 — Alabama (CC-native contracts): the assignee
+          // fields the panel saves + the fill-in values the Alabama
+          // prepare persists. The HL sync below reads only its own
+          // field list, so these stay CC-only unless HL later maps
+          // them — no HL field id is added here.
+          assigneeName: 200, assigneeAddress: 300, assigneePhone: 32,
+          assigneeEmail: 200, assigneeEmd: 32, assigneeTotalPrice: 32,
+          assignmentFee: 32, assignmentDate: 40, abContractDate: 40,
+          noticeDate: 40, assignmentEffectiveDate: 40, escrowAgent: 200,
+          buyerAddress: 300, buyerEmail: 200, buyerPhone: 32,
+          deliveryMethod: 40, sellerAddress: 300, sellerContact: 200,
         };
         for (const [field, max] of Object.entries(editable)) {
           if (f[field] !== undefined) rec[field] = cleanStr(f[field], max);
@@ -581,7 +570,7 @@ exports.handler = async (event) => {
         if (r.ok) {
           enrolled += 1;
           enrolledRecs.push(r.enrollment);
-          results.push({ phone: r.enrollment.phone, ok: true, market: r.enrollment.market, path: r.enrollment.path, merged: !!r.merged });
+          results.push({ phone: r.enrollment.phone, ok: true, market: r.enrollment.market, path: r.enrollment.path });
         } else {
           skipped += 1;
           results.push({ phone: (c && c.phone) || null, ok: false, reason: r.reason });

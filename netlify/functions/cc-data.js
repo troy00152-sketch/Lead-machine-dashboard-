@@ -4,7 +4,7 @@
    Returns: sellerReplies, bookedToday, underContract, newLeads (top 9,
    hottest first), closedCount, closedVolume (GROSS closed volume — not
    profit), closeRate + closeRateCapped (closed ÷ fetched opps), and
-   per-source errors. Overview responses are cached in-memory for 30s
+   per-source errors. Overview responses are cached in-memory for 120s
    (keyed per client). Read-only.
    GET /.netlify/functions/cc-data?action=oppCounts
    Lightweight totals read (Nov 28, 2026) — THE single totals source
@@ -19,7 +19,7 @@
    (including empty stages), every fetched opportunity with stage name
    resolved, value, contact id + phone, pipeline, created/updated
    dates, per-pipeline total/fetched/capped, and phone-enrichment
-   counts. Optional ?pipeline=<id> narrows to one pipeline. Same 30s
+   counts. Optional ?pipeline=<id> narrows to one pipeline. Same 120s
    cache. The location holds 12,917 opps vs a 20-page (2,000-opp)
    per-call cap — the response labels the boundary, never pretends
    the slice is the whole pipeline; `total` is the GLOBAL total from
@@ -101,6 +101,56 @@ async function hlFetch(path, method, body, version, token) {
   // the offline regression working when no ctx is passed).
   const t = token || process.env.HL_API_TOKEN;
   if (!t) throw new Error('HL_API_TOKEN not set');
+  // In-flight dedupe (Dec 3, 2026 — HL 429 fix): identical READ calls
+  // fired in parallel used to hit HL twice — the overview's page-0
+  // search from getOpportunities AND getOppCounts, and a double-tapped
+  // thread lookup. Coalesce them: same method + path + body + version
+  // + token while one is in flight shares the single HL response.
+  // Read-only only — GET, and POST to /opportunities/search (a read).
+  // Writes (PUT stage saves, POST creates) never coalesce: the key is
+  // null for them and they go straight through.
+  const coalesceKey = (method === 'GET' || (method === 'POST' && String(path).indexOf('/opportunities/search') === 0))
+    ? method + ' ' + path + ' ' + (body ? JSON.stringify(body) : '') + ' | ' + (version || '') + ' | ' + t
+    : null;
+  if (coalesceKey) {
+    const prior = inflightHl.get(coalesceKey);
+    if (prior) return prior;
+    const p = hlFetchOnce(path, method, body, version, t);
+    inflightHl.set(coalesceKey, p);
+    const drop = () => { if (inflightHl.get(coalesceKey) === p) inflightHl.delete(coalesceKey); };
+    p.then(drop, drop);
+    return p;
+  }
+  return hlFetchOnce(path, method, body, version, t);
+}
+
+// In-flight HL requests, keyed by the coalesce key above. Module-level
+// (per function instance): a burst lives inside one invocation, and a
+// second invocation re-fetches instead of sharing a stale promise.
+const inflightHl = new Map();
+
+// Rate-limit wait HL names on a 429: Retry-After (seconds) first,
+// then the burst-window length header. Absent/invalid -> null, and
+// the caller falls back to the documented 10s burst window.
+function retryAfterMsFrom(res) {
+  try {
+    const h = res && res.headers && typeof res.headers.get === 'function' ? res.headers : null;
+    if (!h) return null;
+    const ra = h.get('retry-after') || h.get('Retry-After');
+    if (ra != null && ra !== '') {
+      const secs = Number(ra);
+      if (Number.isFinite(secs) && secs >= 0) return Math.min(secs * 1000, 10000);
+    }
+    const iv = h.get('x-ratelimit-interval-milliseconds') || h.get('X-RateLimit-Interval-Milliseconds');
+    if (iv != null && iv !== '') {
+      const ms = Number(iv);
+      if (Number.isFinite(ms) && ms > 0) return Math.min(ms, 10000);
+    }
+  } catch (e) { /* header read is best-effort; default applies */ }
+  return null;
+}
+
+async function hlFetchOnce(path, method, body, version, t) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
@@ -119,7 +169,11 @@ async function hlFetch(path, method, body, version, token) {
     const text = await res.text().catch(() => '');
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch (e) {}
-    if (!res.ok) throw new Error(`HL ${res.status}: ${(data && data.message) || text.slice(0, 150)}`);
+    if (!res.ok) {
+      const err = new Error(`HL ${res.status}: ${(data && data.message) || text.slice(0, 150)}`);
+      err.retryAfterMs = retryAfterMsFrom(res);
+      throw err;
+    }
     return data;
   } finally {
     clearTimeout(timer);
@@ -291,28 +345,20 @@ async function getBookedToday(ctx) {
 // The opportunities/search response carries ONLY pipelineStageId — no
 // stage name — so classifying on o.pipelineStageName always yields ''.
 // Without this map every panel classified to zero.
-// Cached 10 min per location (STAGE_MAP_TTL_MS): pipelines change
-// rarely, and the old code paid one sequential round-trip for this on
-// every overview. Cache holds HL reads only — never a credit lookup.
-let stageMapCache = null; // { locationId, map, at }
+// (Dec 3, 2026 — HL 429 fix): this used to fetch
+// /opportunities/pipelines through its OWN 10-min cache while
+// getPipelineList (oppCounts) fetched the SAME endpoint through a
+// separate cache — one cold overview paid for the same list twice.
+// Both now share getPipelineList's single cache; the map is built
+// from its normalized pipelines (stages survive normalization).
 async function getStageMap(ctx) {
-  const loc = (ctx && ctx.locationId) || HL_LOCATION_ID;
-  if (stageMapCache && stageMapCache.locationId === loc && (Date.now() - stageMapCache.at) < STAGE_MAP_TTL_MS) {
-    return stageMapCache.map;
-  }
-  const data = await hlFetch(
-    `/opportunities/pipelines?locationId=${loc}`,
-    'GET', null, HL_VERSION_OPPORTUNITIES, ctx && ctx.token
-  );
-  const pipes = (data && (data.pipelines || data.data)) || [];
+  const pipes = await getPipelineList(ctx);
   const map = new Map();
   for (const p of pipes) {
-    const stages = p.stages || p.pipelineStages || [];
-    for (const s of stages) {
+    for (const s of p.stages || []) {
       if (s && s.id) map.set(String(s.id), String(s.name || ''));
     }
   }
-  stageMapCache = { locationId: loc, map, at: Date.now() };
   return map;
 }
 
@@ -590,19 +636,48 @@ async function searchOppsPageFiltered(ctx, pipelineId, page) {
   return data;
 }
 
+// Contact-read cache (Dec 3, 2026 — HL 429 fix): enrichHotLeads
+// re-reads the SAME top-100 contacts on every overview, and the home
+// tab polls the overview every 60s — so the same 100 GET
+// /contacts/{id} fired every minute, the largest single share of the
+// ~150-call overview burst. A contact's tags/custom fields change
+// rarely, so a 5-min in-memory cache makes the steady-state overview
+// re-read only contacts it has not seen (or whose entry expired).
+// getContactTags + getContactPhone share this cache: one HL read per
+// contact per 5 min no matter which path asks. Only SUCCESSFUL reads
+// are cached — a 429/null stays uncached so the next overview retries
+// it instead of serving a failure for 5 min. Same data, same panels:
+// the grid renders from the same contact object, just fetched less
+// often. Capped at 2,000 entries so a long-lived instance cannot
+// grow the map without bound.
+const CONTACT_READ_TTL_MS = 300000;
+const CONTACT_READ_CACHE_MAX = 2000;
+let contactReadCache = new Map(); // contactId -> { at, contact }
+async function getContactRecord(contactId, token) {
+  if (!contactId) return null;
+  const key = String(contactId);
+  const hit = contactReadCache.get(key);
+  if (hit && (Date.now() - hit.at) < CONTACT_READ_TTL_MS) return hit.contact;
+  let data = null;
+  try {
+    data = await hlFetch(`/contacts/${key}`, 'GET', null, HL_VERSION_OPPORTUNITIES, token).catch(() => null);
+  } catch (e) { data = null; }
+  const c = (data && (data.contact || data)) || null;
+  if (c) {
+    if (contactReadCache.size >= CONTACT_READ_CACHE_MAX) contactReadCache.clear();
+    contactReadCache.set(key, { at: Date.now(), contact: c });
+  }
+  return c;
+}
+
 // Lean contact-phone read for one opportunity. Never throws — ''
 // on any failure so the row still renders without a phone (labelled
 // on the page). The search response carries contactId only, never a
 // phone, so there is no cheaper source.
 async function getContactPhone(contactId, token) {
   if (!contactId) return '';
-  try {
-    const data = await hlFetch(`/contacts/${contactId}`, 'GET', null, HL_VERSION_OPPORTUNITIES, token).catch(() => null);
-    const c = (data && (data.contact || data)) || null;
-    return (c && c.phone) ? String(c.phone) : '';
-  } catch (e) {
-    return '';
-  }
+  const c = await getContactRecord(contactId, token);
+  return (c && c.phone) ? String(c.phone) : '';
 }
 
 // ---- Opportunity counts (action=oppCounts, Nov 28, 2026) ----
@@ -1037,8 +1112,10 @@ function valuesFromCustomFields(cfs) {
 async function getContactTags(contactId, token) {
   if (!contactId) return null;
   try {
-    const data = await hlFetch(`/contacts/${contactId}`, 'GET', null, HL_VERSION_OPPORTUNITIES, token).catch(() => null);
-    const c = (data && (data.contact || data)) || null;
+    // Shared contact-read cache (Dec 3, 2026 — HL 429 fix): the same
+    // GET /contacts/{id} getContactPhone fires, one call per contact
+    // per 5 min instead of one per overview per path.
+    const c = await getContactRecord(contactId, token);
     if (!c) return null;
     const tags = Array.isArray(c.tags) ? c.tags.map((t) => String(t)) : [];
     // Custom fields carry the weekly-pull stack data when present
@@ -1300,16 +1377,30 @@ function normalizeContactLookup(data, query) {
 // them. Scoped here on purpose — the overview fires dozens of HL
 // calls in parallel, and retrying all of those would blow the
 // function timeout instead of helping.
+// (Dec 3, 2026 — 429 fix, second half): the "short pause" was 1200ms
+// — INSIDE HL's 10s burst window, so the retry landed in the same
+// window and 429d again (Dec 3, 12:50 PM: both attempts failed, and
+// the retry doubled the load). The retry now waits out the window HL
+// names (Retry-After, else the burst-interval header, else the
+// documented 10s), capped at 10s, with a little jitter so parallel
+// retries do not collide again. The page fire-and-forgets the lookup
+// and renders from the enrollment record meanwhile, so a late panel
+// fill is invisible.
 function isHl429(e) { return /HL 429/.test(String((e && e.message) || e)); }
 function hlStatusOf(e) {
   const m = /HL (\d{3})/.exec(String((e && e.message) || e));
   return m ? Number(m[1]) : null;
 }
+function retryWaitMs(e) {
+  const named = e && Number.isFinite(e.retryAfterMs) ? e.retryAfterMs : null;
+  const base = named != null ? Math.min(Math.max(named, 0), 10000) : 10000;
+  return base + Math.floor(Math.random() * 500);
+}
 async function withOne429Retry(fn) {
   try { return await fn(); }
   catch (e) {
     if (!isHl429(e)) throw e;
-    await new Promise((r) => setTimeout(r, 1200));
+    await new Promise((r) => setTimeout(r, retryWaitMs(e)));
     return await fn();
   }
 }
@@ -1346,25 +1437,38 @@ exports._test = {
   FULL_OPP_MAX_PAGES, PHONE_ENRICH_MAX, PHONE_ENRICH_CONCURRENCY,
   clearOverviewCache: () => { overviewCacheMem = null; },
   clearOppCountsCache: () => { oppCountsCacheMem = null; },
-  clearStageMapCache: () => { stageMapCache = null; },
+  // (Dec 3, 2026 — HL 429 fix): the stage map no longer has its own
+  // cache — it is built from getPipelineList's, so clearing the stage
+  // map IS clearing the pipeline list. Kept under the old name so
+  // existing suites (cc-pipeline-board-test resetCaches) keep working.
+  clearStageMapCache: () => { pipelineListCache = null; },
   clearPipelineListCache: () => { pipelineListCache = null; },
   clearFullOppsCache: () => { fullOppsCacheMem = null; },
+  clearContactReadCache: () => { contactReadCache.clear(); },
+  withOne429Retry, retryWaitMs, retryAfterMsFrom,
 };
 
-// Short in-memory overview cache (30s): the page refreshes every 60s,
-// so a warm function serves the second refresh from cache instead of
-// re-hitting HL. The payload carries `cached` so the UI never mistakes
-// a cached read for a fresh one. Cold starts and >30s gaps re-fetch.
+// In-memory overview cache (120s): the home page refreshes every
+// 60s, so a warm function serves every other refresh from cache
+// instead of re-hitting HL. (Dec 3, 2026 — HL 429 fix: the old 30s
+// TTL expired before every 60s poll, so EVERY tick fired a fresh
+// ~150-call HL burst — over the 100-requests-per-10s cap on its own.
+// At 120s, two of three ticks are cache hits; the remaining fresh
+// burst is ~50 calls once the contact-read cache below is warm.
+// Staleness is ≤2 min on slowly-moving totals; the live reply/sends
+// tiles read the Blobs-backed stats endpoint, not this cache.) The
+// payload carries `cached` so the UI never mistakes a cached read
+// for a fresh one. Cold starts and >120s gaps re-fetch.
 // KEYED PER CLIENT (locationId): without the key, Troy's cached
 // overview could be served to another client's request.
 let overviewCacheMem = null; // { key, body, at }
-const OVERVIEW_CACHE_TTL_MS = 30000;
-// getOpportunities cache (30s, keyed per client + pipeline filter) —
+const OVERVIEW_CACHE_TTL_MS = 120000;
+// getOpportunities cache (120s, keyed per client + pipeline filter) —
 // same shape as the overview cache; the full pull is the expensive
 // one (up to 20 search pages + phone lookups), so the second load
-// inside 30s must not re-hit HL.
+// inside 120s must not re-hit HL.
 let fullOppsCacheMem = null; // { key, body, at }
-// oppCounts cache (30s, keyed per client) — the totals read is cheap
+// oppCounts cache (120s, keyed per client) — the totals read is cheap
 // but the overview + pipeline board + KPI snapshot all ask for it.
 let oppCountsCacheMem = null; // { key, body, at }
 
@@ -1506,7 +1610,7 @@ exports.handler = async (event) => {
     if (action === 'oppCounts') {
       // Lightweight totals read (Nov 28, 2026): the ONE totals source
       // for the Pipeline board + KPI snapshot. No rows, no enrichment
-      // — answers in ~1-2s. Same 30s cache shape as the overview.
+      // — answers in ~1-2s. Same 120s cache shape as the overview.
       const ctx = resolveClientData(event, statusOverride);
       if (!ctx) {
         return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ ok: false, error: 'unknown client — no HighLevel location configured for this subdomain' }) };
