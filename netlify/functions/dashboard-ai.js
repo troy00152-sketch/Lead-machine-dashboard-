@@ -29,7 +29,7 @@
 
 const TIMEOUT_MS = 25000;
 const PR_TIMEOUT_MS = 20000;
-const MAX_TOKENS = 900;          // keeps replies tight and cheap
+const MAX_TOKENS = 1500;         // Dec 2 Haiku truncation: 900 cut tool-call JSON mid-stream (Haiku $0.00117 x2, fell through to Grok); 1500 = low-effort thinking + tool JSON + final answer headroom. Ceiling, not spend.
 const MAX_MESSAGES = 40;         // history cap per request
 const MAX_INPUT_CHARS = 4000;    // per-message cap
 const MAX_TOOL_ITERATIONS = 2;   // max get_comps calls per chat request (≤4 credits)
