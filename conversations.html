@@ -310,6 +310,19 @@
   .openrouter-result{margin-top:10px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:14px;white-space:pre-wrap;word-break:break-word}
   .openrouter-note{font-size:13px;color:var(--muted);margin-top:8px}
   .openrouter-model{font-size:12px;color:var(--muted);margin-top:6px}
+  /* Panel comps (Dec 2, 2026 — Run comps in the conversation): the
+     contact panel had the ARV/MAO/LAO fields but no way to run comps
+     and no comp list — Troy caught it live on his Mac. Same box
+     language as the AI assist box; the button sits right under the
+     ARV field in Additional Info (open by default) so it is visible
+     without scrolling. */
+  .panel-comps{border:1px solid var(--line);border-radius:8px;padding:12px;background:var(--bg2);margin-top:8px}
+  .panel-comps h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:8px}
+  .panel-comps-row{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;font-size:13px;padding:6px 0;border-top:1px solid var(--line)}
+  .panel-comps-num{font-size:13px;margin-top:4px}
+  .panel-comps-note{font-size:13px;color:var(--muted);margin-top:8px}
+  .panel-comps-warn{background:#3d0d0d;border:1px solid #ff4d4d;border-radius:8px;padding:10px;font-size:13px;font-weight:800;color:#ff8080;margin-top:8px}
+  .panel-comps-warn span{font-weight:400;color:var(--muted)}
   /* notifications dropdown */
   .topbar{position:relative}
   #notifPanel{position:absolute;top:52px;right:16px;z-index:50;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px;min-width:280px;max-width:360px;max-height:calc(100vh - 80px);overflow-y:auto;box-shadow:0 8px 24px rgba(0,0,0,.4)}
@@ -1079,6 +1092,11 @@ var state = {
   selectedContact: null,
   selectedDnd: null,
   openrouter: { busy: false, status: null, text: '', model: '', provider: '', offerPrice: '', offerTerms: '' },
+  /* Panel comps (Dec 2, 2026): the Run comps result for the open
+     thread — best 3 + ARV/MAO/LAO. Lives in state like openrouter so
+     the 30 s refresh re-renders it instead of wiping it. Reset on
+     every thread open (selectThread). */
+  panelComps: freshPanelComps(),
   stats: null,
   statsError: false,
   // Dec 2, 2026 — R3: the thread list must tell a failed load from
@@ -2167,7 +2185,7 @@ function renderContactPanel() {
     'pBusiness', 'pStreet', 'pCity', 'pState', 'pPostal', 'pWebsite', 'pCountry',
     'pYourWebsite', 'pOrigAgreement', 'pAssigneeName', 'pCounty', 'pPrice', 'pEmd',
     'pAssignmentFee', 'pAssigneeTotal', 'pAssigneeEmd', 'pLao', 'pMao', 'pLegal',
-    'pInspection', 'pApn', 'pContractDate', 'pMortgage', 'pLender', 'pRate', 'pArv',
+    'pInspection', 'pApn', 'pContractDate', 'pMortgage', 'pLender', 'pRate', 'pArv', 'panelCompsRepairs',
     'pListSources', 'pStackCount', 'pStackTier', 'pPropCounty', 'pPropState', 'pClosing',
     'pConsent', 'pMarketingConsent'];
   var aeId = (ae && PANEL_FOCUS_IDS.indexOf(ae.id) !== -1) ? ae.id : null;
@@ -2342,6 +2360,7 @@ function allFieldsSection() {
     panelField('pLender', 'Lender Name', panelVal(c, 'lender name', '')) +
     panelField('pRate', 'Interest Rate', panelVal(c, 'interest rate', '')) +
     panelField('pArv', 'ARV', p.arv) +
+    panelCompsSection() +
     panelField('pListSources', 'List Sources', panelVal(c, 'list sources', '')) +
     panelField('pStackCount', 'Stack Count', panelVal(c, 'stack count', '')) +
     panelField('pStackTier', 'Stack Tier', panelVal(c, 'stack tier', '')) +
@@ -2833,6 +2852,313 @@ async function runOpenRouter(action) {
   }
   renderContactPanel();
 }
+/* ---- Panel comps — Run comps from inside the conversation (Dec 2,
+   2026): Troy was told he could run comps from a thread, but the
+   panel had no comps button and no comp list — only the ARV/MAO/LAO
+   fields stamped by a Comps-tab run. The button sits right under the
+   ARV field in Additional Info (open by default) and runs the SAME
+   engine the Comps tab uses — Realie first (realie-comps.js: subject
+   + comparables, deterministic best-3), data provider second — then
+   renders the best 3 + ARV/MAO/LAO in the panel and stamps them on
+   the contact through the panel's own save path (cc-enroll-api
+   update + HighLevel sync, the same write Save fields does).
+   Hard rules, same as the Comps tab: listing-first gate (listed with
+   a realtor = PASS, no MAO/LAO/offer); 3-comp minimum (under 3
+   verified comps MAO/LAO are WITHHELD and the ARV is screen-only);
+   NEVER invent an ARV — no comps/record = say so plainly, no
+   numbers. Active listings are never comps. The result lives in
+   state.panelComps (like openrouter) so the 30 s refresh re-renders
+   it instead of wiping it; a thread switch mid-run abandons the
+   stamp — a run never writes another thread's contact. */
+function freshPanelComps() {
+  return { busy: false, status: null, address: '', source: '', listingStatus: '', listingNote: '', best: [], arv: null, repairs: 0, mao: null, lao: null, tier: null, tierLabel: '', confidence: '', confidenceText: '', stamped: false, message: '' };
+}
+/* Offer tiers — identical table to the Comps tab's compTier (index.html).
+   MAO = (ARV − repairs) × tier; LAO = MAO × 70%. No clamp, same as calcComp. */
+function panelCompsTier(arv) {
+  if (arv < 120000) return 0.70;
+  if (arv < 220000) return 0.80;
+  if (arv < 300000) return 0.815;
+  if (arv < 400000) return 0.829;
+  return 0.849;
+}
+function panelCompsTierLabel(arv) {
+  if (arv < 120000) return '70% tier (under $120K)';
+  if (arv < 220000) return '80% tier ($120–220K)';
+  if (arv < 300000) return '81.5% tier ($220–300K)';
+  if (arv < 400000) return '82.9% tier ($300–400K)';
+  return '84.9% tier ($400K+)';
+}
+function panelCompsMath(arv, repairs) {
+  var tier = panelCompsTier(arv);
+  var mao = Math.round((arv - repairs) * tier);
+  return { tier: tier, mao: mao, lao: Math.round(mao * 0.70) };
+}
+function panelCompsFmtDate(s) {
+  if (!s) return '';
+  var m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  if (m) return months[+m[2] - 1] + ' ' + (+m[3]) + ', ' + m[1];
+  var d = new Date(String(s));
+  if (isNaN(d.getTime())) return String(s);
+  return months[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear();
+}
+/* One-line why — identical composition to the Comps tab's best-3 card
+   (renderCompBest3): distance, beds/baths, sqft, sold date, all from
+   the row itself, never invented. */
+function panelCompsReason(r) {
+  var parts = [];
+  if (r.distance != null) parts.push(Number(r.distance).toFixed(2) + ' mi');
+  if (r.beds != null || r.baths != null) parts.push((r.beds != null ? r.beds : '—') + 'bd/' + (r.baths != null ? r.baths : '—') + 'ba');
+  if (r.sqft) parts.push(Number(r.sqft).toLocaleString() + ' sqft');
+  if (r.date) parts.push('sold ' + panelCompsFmtDate(r.date));
+  return parts.join(' · ') || 'recorded sale';
+}
+/* Listing-first gate — same PASS set as listing-insights.js
+   (active / pending / sold pass; expired / withdrawn / inactive /
+   not-listed do not). The provider subject carries listingStatus +
+   onMarket; the Realie subject carries neither, so a Realie-only
+   win leaves the status unknown — warn and proceed, exactly like
+   the Comps tab's "not checked yet" state. */
+function panelCompsListing(subject) {
+  var raw = String((subject && subject.listingStatus) || '').toLowerCase().replace(/[^a-z]/g, '');
+  var st = '';
+  if (raw === 'active' || raw === 'forsale' || raw === 'listed') st = 'active';
+  else if (raw === 'pending' || raw === 'undercontract' || raw === 'contingent') st = 'pending';
+  else if (raw === 'sold' || raw === 'closed') st = 'sold';
+  else if (raw === 'expired') st = 'expired';
+  else if (raw === 'withdrawn' || raw === 'cancelled' || raw === 'canceled') st = 'withdrawn';
+  else if (raw === 'inactive' || raw === 'offmarket') st = 'inactive';
+  else if (raw === 'notlisted') st = 'not-listed';
+  if (!st && subject && subject.onMarket) st = 'active';
+  var pass = (st === 'active' || st === 'pending' || st === 'sold');
+  var reason = st === 'active' ? 'Listed with a realtor' : st === 'pending' ? 'Under contract' : st === 'sold' ? 'Already sold' : '';
+  return { status: st, pass: pass, reason: reason };
+}
+function panelCompsBestRows(g) {
+  return (g.best || []).map(function (r, i) {
+    return '<div class="panel-comps-row"><span style="font-weight:800;color:var(--green)">#' + (i + 1) + '</span>' +
+      '<span style="font-weight:700">' + esc(r.address) + '</span>' +
+      '<span><b>$' + Number(r.amount).toLocaleString() + '</b></span>' +
+      '<span style="color:var(--muted);font-size:12px">' + esc(panelCompsReason(r)) + '</span></div>';
+  }).join('');
+}
+function panelCompsResultHtml(g) {
+  if (!g || !g.status) {
+    return '<div class="panel-comps-note">Runs verified comps for the property address above — best 3 sales, ARV, MAO + LAO — and saves them on this contact.</div>';
+  }
+  if (g.status === 'busy') {
+    return '<div class="panel-comps-note">Loading verified comps…</div>';
+  }
+  if (g.status === 'noaddr' || g.status === 'error') {
+    return '<div class="panel-comps-note">' + esc(g.message || 'Verified comps unavailable right now — try again in a moment.') + '</div>';
+  }
+  if (g.status === 'norecord') {
+    return '<div class="panel-comps-note">' + esc(g.message || 'No ownership records found for this address.') + '</div>';
+  }
+  var src = g.source ? '<div class="panel-comps-note">Source: ' + esc(g.source) + (g.confidence ? ' · ' + esc(g.confidence) + ' confidence' : '') + (g.confidenceText ? ' — ' + esc(g.confidenceText) : '') + '</div>' : '';
+  if (g.status === 'listed') {
+    return '<div class="panel-comps-warn">⛔ PASS — ' + esc(g.message || 'Listed with a realtor') + '<br><span>No MAO, no LAO, no offer. Move on.</span></div>' +
+      panelCompsBestRows(g) +
+      '<div class="panel-comps-note">Comps above are reference only — do not offer. Existing ARV/MAO/LAO on this contact left unchanged.</div>' + src;
+  }
+  if (g.status === 'thin') {
+    return '<div class="panel-comps-warn">⛔ THIN COMPS — do not offer on this set. Only ' + g.best.length + ' usable sale(s) found. Verify against county records and add comps before any number is quoted.' +
+      (g.arv ? '<br><span>ARV $' + Number(g.arv).toLocaleString() + ' is screen only — not an offer basis. MAO/LAO withheld.</span>' : '<br><span>MAO/LAO withheld.</span>') + '</div>' +
+      panelCompsBestRows(g) +
+      '<div class="panel-comps-note">Existing ARV/MAO/LAO on this contact left unchanged.</div>' + src;
+  }
+  /* status 'ok' — full 3, not listed: numbers + repairs input. */
+  var listingWarn = g.listingNote ? '<div class="panel-comps-note">⚠️ ' + esc(g.listingNote) + '</div>' : '';
+  return '<div style="font-weight:800;font-size:13px;margin-top:8px">⭐ Best 3 — average $' + Number(g.arv).toLocaleString() + '</div>' +
+    panelCompsBestRows(g) +
+    '<div class="panel-comps-num">ARV <b>$' + Number(g.arv).toLocaleString() + '</b> <span style="color:var(--muted)">· avg of 3 comps</span></div>' +
+    '<div class="panel-comps-num">MAO (ceiling) <b id="panelCompsMao">$' + Number(g.mao).toLocaleString() + '</b> <span style="color:var(--muted)" id="panelCompsTier">· ' + esc(g.tierLabel) + '</span></div>' +
+    '<div class="panel-comps-num">LAO (opening) <b id="panelCompsLao">$' + Number(g.lao).toLocaleString() + '</b> <span style="color:var(--muted)">· 70% of MAO</span></div>' +
+    '<label style="display:block;margin-top:8px;font-size:13px">Repairs ($) <input type="number" id="panelCompsRepairs" data-panel-comps-field="repairs" min="0" step="500" value="' + esc(g.repairs ? String(g.repairs) : '') + '" placeholder="Enter repairs" style="width:130px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:13px;margin-left:4px"></label>' +
+    listingWarn +
+    '<div class="panel-comps-note" id="panelCompsSaveNote">' + (g.stamped ? 'Saved to contact — ARV/MAO/LAO on this contact.' : esc(g.message || '')) + '</div>' + src;
+}
+function panelCompsSection() {
+  var g = state.panelComps || (state.panelComps = freshPanelComps());
+  var rc = resolvedThreadContact();
+  var addr = [rc.address1, rc.city, rc.state].filter(Boolean).join(', ');
+  var busy = g.busy ? ' disabled' : '';
+  return '<div class="panel-comps"><h3>🏘️ Comps</h3>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+    '<button type="button" class="btn small primary" data-panel-comps="run"' + busy + '>' + (g.busy ? 'Loading comps…' : '🏘️ Run comps') + '</button>' +
+    '<span class="panel-comps-note" style="margin-top:0">' + esc(addr ? ('for ' + addr) : 'No property address on this contact yet') + '</span>' +
+    '</div>' +
+    panelCompsResultHtml(g) +
+    '</div>';
+}
+/* Repairs edit (in-place, no re-render — typing is never interrupted,
+   same pattern as the LOI price/terms fields): recompute MAO/LAO from
+   the stamped ARV, update the block numbers + the panel's MAO/LAO
+   inputs, and flag it unsaved — the numbers land on the contact when
+   Troy taps Save fields. */
+function panelCompsRepairsChanged(value) {
+  var g = state.panelComps;
+  if (!g || g.status !== 'ok' || !g.arv) return;
+  var rep = parseFloat(value) || 0;
+  g.repairs = rep;
+  var m = panelCompsMath(g.arv, rep);
+  g.mao = m.mao; g.lao = m.lao; g.tier = m.tier; g.tierLabel = panelCompsTierLabel(g.arv);
+  g.stamped = false;
+  var maoEl = document.getElementById('panelCompsMao');
+  if (maoEl) maoEl.textContent = '$' + m.mao.toLocaleString();
+  var laoEl = document.getElementById('panelCompsLao');
+  if (laoEl) laoEl.textContent = '$' + m.lao.toLocaleString();
+  var tierEl = document.getElementById('panelCompsTier');
+  if (tierEl) tierEl.textContent = '· ' + g.tierLabel;
+  var pMao = document.getElementById('pMao');
+  if (pMao) pMao.value = String(m.mao);
+  var pLao = document.getElementById('pLao');
+  if (pLao) pLao.value = String(m.lao);
+  var note = document.getElementById('panelCompsSaveNote');
+  if (note) note.textContent = 'Unsaved — tap Save fields to save the new MAO/LAO.';
+}
+async function runPanelComps() {
+  var g = state.panelComps || (state.panelComps = freshPanelComps());
+  if (g.busy) return;
+  var t = state.selectedThread;
+  if (!t || !t.phone) { toast('No conversation selected.'); return; }
+  var runPhone = t.phone;
+  var rc = resolvedThreadContact();
+  var addr = [rc.address1, rc.city, rc.state].filter(Boolean).join(', ');
+  var base = freshPanelComps();
+  base.repairs = (g && g.repairs) || 0;
+  if (!rc.address1) {
+    base.status = 'noaddr';
+    base.message = 'No property address on this contact — add the street address and save first.';
+    state.panelComps = base; renderContactPanel(); return;
+  }
+  if (!rc.state) {
+    base.status = 'error';
+    base.address = addr;
+    base.message = 'Add the 2-letter state to the property address — comps need it (e.g. "1909 S East St, Indianapolis, IN").';
+    state.panelComps = base; renderContactPanel(); return;
+  }
+  /* A thread switch mid-run abandons the result — a run never writes
+     another thread's contact. Checked again before the stamp and
+     before every state write after an await. */
+  function current() { var nt = state.selectedThread; return !!(nt && nt.phone === runPhone); }
+  base.busy = true; base.address = addr;
+  state.panelComps = base; renderContactPanel();
+  var d = null; var compSource = ''; var prSubject = null; var prData = null; var realieSubject = null;
+  var providerAnswered = false; var realieAnswered = false;
+  try {
+    /* Same fetch order as the Comps tab (loadCompsForAddress):
+       data provider first (subject: listing status + fact params +
+       fallback comps), Realie second. */
+    try {
+      var prResp = await fetch('/.netlify/functions/data-api?address=' + encodeURIComponent(addr));
+      if (prResp.ok) {
+        providerAnswered = true;
+        var pj = await prResp.json();
+        if (pj && pj.matched) { prSubject = pj.property || null; prData = pj; }
+      }
+    } catch (e) { /* fall through to Realie */ }
+    try {
+      /* Carry the provider subject facts into the Realie call —
+         same param names as realie-comps parseInput, only non-null
+         facts appended (provider wins per-field; the panel has no
+         stashed lead facts to fill gaps). */
+      var reUrl = '/.netlify/functions/realie-comps?address=' + encodeURIComponent(addr);
+      var factParams = [
+        ['beds', prSubject ? prSubject.beds : null],
+        ['baths', prSubject ? prSubject.baths : null],
+        ['sqft', prSubject ? prSubject.sqft : null],
+        ['yearBuilt', prSubject ? prSubject.yearBuilt : null],
+        ['propertyType', prSubject ? prSubject.propertyType : null]
+      ];
+      factParams.forEach(function (kv) { if (kv[1] != null && kv[1] !== '') reUrl += '&' + kv[0] + '=' + encodeURIComponent(kv[1]); });
+      var reResp = await fetch(reUrl);
+      if (reResp.ok) {
+        realieAnswered = true;
+        var rj = await reResp.json();
+        if (rj && rj.property) realieSubject = rj.property;
+        if (rj && rj.matched && rj.comps && (rj.comps.best || []).length >= 3) {
+          d = rj; compSource = 'Realie';
+          if (prSubject) {
+            var merged = Object.assign({}, d.property || {}, prSubject);
+            Object.keys(d.property || {}).forEach(function (k) {
+              if ((merged[k] == null || merged[k] === '') && d.property[k] != null && d.property[k] !== '') merged[k] = d.property[k];
+            });
+            d.property = merged;
+            compSource = 'Realie+PR';
+          }
+        }
+      }
+    } catch (e) { /* fall through to data provider */ }
+    if (!d && prData && prData.comps && (prData.comps.best || []).length) { d = prData; compSource = 'data provider'; }
+    if (!d && prData) { d = prData; compSource = 'data provider'; if (!d.matched) d.matched = true; }
+    if (!d) d = { matched: false };
+    if (!current()) return;
+    var out = freshPanelComps();
+    out.address = addr; out.source = compSource; out.repairs = base.repairs;
+    if (!d.matched && !providerAnswered && !realieAnswered) {
+      /* Neither endpoint answered at all — a service failure, not a
+         missing record. Say so plainly instead of blaming the address. */
+      out.status = 'error';
+      out.message = 'Verified comps unavailable right now — try again in a moment.';
+      state.panelComps = out; renderContactPanel(); return;
+    }
+    if (!d.matched) {
+      out.status = 'norecord';
+      out.message = 'No ownership records found for this address — check the address, or type an ARV in the field above to run the math manually.';
+      state.panelComps = out; renderContactPanel(); return;
+    }
+    /* Listing-first gate — provider subject first, else Realie subject. */
+    var listSubj = prSubject || realieSubject || (d.property || null);
+    var lg = panelCompsListing(listSubj);
+    out.listingStatus = lg.status;
+    var best = ((d.comps && d.comps.best) || []).filter(function (c) { return c && c.address && c.amount != null; }).slice(0, 3);
+    out.best = best;
+    out.confidence = (d.comps && d.comps.confidence) || '';
+    out.confidenceText = (d.comps && d.comps.confidenceText) || '';
+    if (lg.pass) {
+      out.status = 'listed';
+      out.message = 'PASS — ' + lg.reason + '.';
+      state.panelComps = out; renderContactPanel(); return;
+    }
+    if (!lg.status) out.listingNote = 'Listing status not checked — check before offering.';
+    if (!best.length) {
+      out.status = 'norecord';
+      out.message = 'No verified sales found for this address — the feed, not the property, may be thin. Hit Run comps again, or type an ARV in the field above.';
+      state.panelComps = out; renderContactPanel(); return;
+    }
+    var arv = Math.round(best.reduce(function (s, r) { return s + Number(r.amount); }, 0) / best.length);
+    out.arv = arv;
+    if (best.length < 3) {
+      out.status = 'thin';
+      state.panelComps = out; renderContactPanel(); return;
+    }
+    var m = panelCompsMath(arv, out.repairs);
+    out.tier = m.tier; out.tierLabel = panelCompsTierLabel(arv); out.mao = m.mao; out.lao = m.lao;
+    out.status = 'ok';
+    /* Stamp ARV/MAO/LAO on the contact through the panel's own save
+       path (cc-enroll-api update + HighLevel sync) — the same fields
+       the Save fields button writes. The panel re-renders from
+       state.selectedContact.pricing after the save, so the inputs
+       show the stamped values. */
+    var arvEl = document.getElementById('pArv'); if (arvEl) arvEl.value = String(arv);
+    var maoEl = document.getElementById('pMao'); if (maoEl) maoEl.value = String(m.mao);
+    var laoEl = document.getElementById('pLao'); if (laoEl) laoEl.value = String(m.lao);
+    await savePanelFields();
+    if (!current()) return;
+    var after = state.selectedContact && state.selectedContact.pricing ? state.selectedContact.pricing : {};
+    out.stamped = (String(after.arv) === String(arv) && String(after.mao) === String(m.mao) && String(after.lao) === String(m.lao));
+    if (!out.stamped) out.message = 'Comps ran but the save did not stick — tap Save fields to retry.';
+    state.panelComps = out; renderContactPanel();
+  } catch (e) {
+    if (!current()) return;
+    var err = freshPanelComps();
+    err.address = addr; err.repairs = base.repairs; err.status = 'error';
+    err.message = 'Verified comps unavailable right now — try again in a moment.';
+    state.panelComps = err; renderContactPanel();
+  }
+}
 function renderThreadHead() {
   var t = state.selectedThread;
   var title = document.getElementById('threadTitle');
@@ -3007,6 +3333,7 @@ async function selectThread(key, opts) {
   // must not crash the thread open.
   if (typeof loadHlContactForPanel === 'function') loadHlContactForPanel(phone).catch(function () { /* panel renders from the enrollment record alone */ });
   state.openrouter = { busy: false, status: null, text: '', model: '', provider: '', offerPrice: '', offerTerms: '' };
+  state.panelComps = freshPanelComps();
   dndBannerDismissedFor = null;
   // Dec 1, 2026 — Conversations parity (HL "New" divider): the
   // thread action returns markedRead (how many were unread when this
@@ -6316,16 +6643,20 @@ function init() {
   });
   contactPanel.addEventListener('click', function (ev) {
     var obtn = ev.target.closest ? ev.target.closest('[data-openrouter-action]') : null;
-    if (!obtn) return;
-    runOpenRouter(obtn.getAttribute('data-openrouter-action'));
+    if (obtn) { runOpenRouter(obtn.getAttribute('data-openrouter-action')); return; }
+    var cbtn = ev.target.closest ? ev.target.closest('[data-panel-comps]') : null;
+    if (!cbtn) return;
+    runPanelComps();
   });
   // LOI price/terms fields (Nov 28, 2026): typed values live in
   // state so the 30s refresh re-render never wipes them; no
   // re-render on input, so typing is never interrupted.
   contactPanel.addEventListener('input', function (ev) {
     var f = ev.target.closest ? ev.target.closest('[data-loi-field]') : null;
-    if (!f) return;
-    state.openrouter[f.getAttribute('data-loi-field')] = f.value;
+    if (f) { state.openrouter[f.getAttribute('data-loi-field')] = f.value; return; }
+    var cf = ev.target.closest ? ev.target.closest('[data-panel-comps-field]') : null;
+    if (!cf) return;
+    panelCompsRepairsChanged(cf.value);
   });
   // Push deep link (?thread=<phoneKey>): a tapped reply notification
   // opens this page with the thread in the URL — select it once the
