@@ -448,6 +448,7 @@ var TOKEN_API = '/.netlify/functions/cc-voice-token?client=dialer';
 var CALL_API = '/.netlify/functions/cc-call-api';
 var CONV_API = '/.netlify/functions/cc-conversations-api';
 var SCRIBE_API = '/.netlify/functions/cc-scribe'; // call transcripts (Dec 3, 2026)
+var PROXY_API = '/.netlify/functions/cc-recording-proxy'; // recording playback (Dec 3, 2026 — see recProxyUrl)
 var MARKET_LABELS = { indianapolis: 'Indianapolis', carolina: 'Carolina', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida' };
 var DISPOSITIONS = ['Hot Lead', 'Appointment Set', 'Not Interested', 'Wrong Number', 'DNC', 'Callback Later', 'No Answer', 'Voicemail', 'Machine'];
 
@@ -723,6 +724,18 @@ function renderCallCard() {
    over 4 minutes cannot transcribe in one pass (Netlify 26s) — the
    button says so instead of failing silently. */
 var REC_BTN_STYLE = 'background:transparent;border:1px solid rgba(255,122,26,.4);color:var(--text);border-radius:8px;padding:6px 12px;font-size:12px;cursor:pointer';
+/* Recording playback goes through cc-recording-proxy (Dec 3, 2026):
+   Telnyx media URLs 401 without the API key and a browser <audio>
+   element cannot send an Authorization: Bearer header, so a bare
+   <audio src="telnyx-url"> showed 0:00 / disabled on every
+   recording. The proxy fetches server-side with TELNYX_API_KEY
+   and streams the audio back. ?id= is preferred (the proxy looks
+   the recording up in the dialer store and validates its URL);
+   ?url= is the fallback for recordings rendered without an id. */
+function recProxyUrl(r) {
+  if (r.id) return PROXY_API + '?id=' + encodeURIComponent(r.id);
+  return PROXY_API + '?url=' + encodeURIComponent(r.url);
+}
 function renderRecordings() {
   var el = document.getElementById('recList');
   if (!state.recordings.length) {
@@ -735,7 +748,7 @@ function renderRecordings() {
     var html = '<div class="rec-item"><div class="r-top"><span class="r-name">' + esc(r.name || fmtPhone(r.phone)) + '</span>' +
       '<span class="note">' + esc(fmtTime(r.at)) + (r.durationSecs != null ? ' · ' + esc(fmtDur(r.durationSecs)) : '') + '</span></div>' +
       '<div class="note">' + esc(fmtPhone(r.phone)) + '</div>' +
-      (r.url ? '<audio controls preload="none" src="' + esc(r.url) + '"></audio>' : '');
+      (r.url ? '<audio controls preload="none" data-rec="' + esc(r.id) + '" src="' + esc(recProxyUrl(r)) + '"></audio>' : '');
     if (t && t.text) {
       html += '<div style="margin-top:8px;font-size:13px;line-height:1.5;white-space:pre-wrap">' + esc(t.text) + '</div>' +
         '<div class="note" style="margin-top:4px">Transcript' + (t.cost_usd != null ? ' · cost $' + Number(t.cost_usd).toFixed(4) : '') + '</div>' +
@@ -754,6 +767,12 @@ function renderRecordings() {
   }).join('');
   el.querySelectorAll('.rec-transcribe').forEach(function (b) {
     b.addEventListener('click', function () { transcribeRecording(b.getAttribute('data-rec'), b); });
+  });
+  el.querySelectorAll('audio[data-rec]').forEach(function (a) {
+    a.addEventListener('error', function () {
+      var out = document.getElementById('job-' + a.getAttribute('data-rec'));
+      if (out) out.textContent = 'Could not play this recording.';
+    });
   });
   el.querySelectorAll('.rec-show').forEach(function (b) {
     b.addEventListener('click', function () { showTranscript(b.getAttribute('data-rec'), b); });

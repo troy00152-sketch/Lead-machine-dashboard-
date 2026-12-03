@@ -250,15 +250,32 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:40px}
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ voice_id: ROGER_VOICE_ID, text: text })
     }).then(function (res) {
-      if (!res.ok) throw new Error('The voice service said no (' + res.status + ').');
+      // (Fix round 2) the server's 502 carries { error, detail }
+      // naming the engine + the real upstream error (and the backup
+      // voice outcome). The old code threw before reading the body,
+      // so the screen only ever showed "The voice service said no
+      // (502)." with no engine and no detail. A body-less 502 (e.g.
+      // a Netlify timeout) still falls back to the plain message.
+      if (!res.ok) {
+        return res.json().catch(function () { return null; }).then(function (data) {
+          var msg = 'The voice service said no (' + res.status + ').';
+          if (data && data.error) msg += ' ' + data.error;
+          if (data && data.detail) msg += ' ' + data.detail;
+          throw new Error(msg);
+        });
+      }
       // The fallback voice is NOT Sam: warn, so a clip made on it
       // is never mistaken for Sam's voice.
       if (res.headers && res.headers.get && res.headers.get('X-Voice-Provider') === 'heygen-voice-fallback') {
         voiceFallback = true;
       }
-      return res.arrayBuffer();
-    }).then(function (ab) {
-      var blob = new Blob([ab], { type: 'audio/mpeg' });
+      // (Dec 3) the backup voice returns WAV, not MP3 — carry the
+      // response's own content type forward so the clip plays and
+      // the avatar gets audio in the format it actually is.
+      var audioType = (res.headers && res.headers.get && res.headers.get('Content-Type')) || 'audio/mpeg';
+      return res.arrayBuffer().then(function (ab) { return { ab: ab, type: audioType }; });
+    }).then(function (v0) {
+      var blob = new Blob([v0.ab], { type: v0.type });
       return audioDuration(blob).then(function (dur) {
         return { blob: blob, duration: dur };
       });
@@ -270,7 +287,7 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:40px}
         return res.blob();
       }).then(function (photoBlob) {
         return blobToDataUrl(photoBlob).then(function (photoUrl) {
-          return { photo: photoUrl, audio: 'data:audio/mpeg;base64,' + bufToB64(v.blob), audioSeconds: v.duration };
+          return { photo: photoUrl, audio: 'data:' + v.blob.type + ';base64,' + bufToB64(v.blob), audioSeconds: v.duration };
         });
       });
     }).then(function (parts) {

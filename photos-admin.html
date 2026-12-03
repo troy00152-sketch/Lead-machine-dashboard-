@@ -606,13 +606,24 @@
         $('studioHint').textContent = 'Could not make the image. ' + esc((r.data && r.data.error) || '');
         return;
       }
-      $('studioOut').innerHTML = studioCardHtml({
+      var made = {
         image: r.data.imageUrl, imageUrl: r.data.imageUrl, generated: true,
         purpose: r.data.purpose, prompt: prompt, cost_usd: r.data.cost_usd,
         createdAt: new Date().toISOString()
-      });
-      $('studioHint').textContent = 'Made just now — labeled GENERATED, never a real photo of the house.';
-      loadStudioList();
+      };
+      $('studioOut').innerHTML = studioCardHtml(made);
+      $('studioHint').textContent = 'Made just now — labeled GENERATED, never a real photo of the house.' +
+        (r.data.storeWarning ? ' ' + r.data.storeWarning : '');
+      // (Fix round 2) show the fresh image in "Generated before"
+      // RIGHT NOW: the old code only re-listed from the store, and
+      // Netlify Blobs list() can lag the write by seconds, so the
+      // list still said "No generated images yet" after a good
+      // generate. Prepend the record we already hold, then re-list
+      // after a short delay to reconcile with the store.
+      var listBox = $('studioList');
+      if (listBox.querySelector('.empty')) listBox.innerHTML = '';
+      listBox.insertAdjacentHTML('afterbegin', studioCardHtml(made));
+      setTimeout(loadStudioList, 2500);
     }).catch(function (e) {
       btn.disabled = false;
       btn.textContent = 'Generate image';

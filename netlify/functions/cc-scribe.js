@@ -14,14 +14,35 @@
 // What it does: transcribe Sam's inbound seller calls and Troy's
 // calls from the recordings the Telnyx webhook already stores in
 // the 'cc-dialer' Blobs store (call.recording.saved -> recordings
-// list, see telnyx-voice-webhook.js / cc-dialer-api.js). The stored
-// recording.url is a Telnyx media URL: it needs the Telnyx API key
-// as a Bearer token to download (bare GET 401s — Dec 3 live
-// failure). The key is TELNYX_API_KEY, the same env var
-// telnyx-lib.js / telnyx-voice-lib.js / cc-buyer-blast.js use —
-// never in code, never in the browser. If it is not set in Netlify
-// the transcribe call fails closed with a plain message instead of
-// a bare download attempt.
+// list, see telnyx-voice-webhook.js / cc-dialer-api.js).
+//
+// HOW A RECORDING IS DOWNLOADED (fix round 2 — the Dec 3 shape was
+// wrong): the webhook's recording_urls.mp3 is NOT an
+// api.telnyx.com URL. Telnyx stores Voice API recordings in its
+// own S3 bucket and the webhook carries a PRE-SIGNED S3 link
+// (https://s3.amazonaws.com/telephony-recorder-prod/...?X-Amz-...)
+// that lives for 10 minutes only. The Dec 3 fix fetched that link
+// WITH Authorization: Bearer TELNYX_API_KEY — S3 answers that with
+// HTTP 400 "Only one auth mechanism allowed", the exact live
+// failure on two real recordings. And even without the header, the
+// stored link is dead 10 minutes after the call, so a later
+// transcribe could never use it. The durable path is the
+// Recordings API, which mints a FRESH link on demand:
+//   GET /v2/recordings/<recordingId> (Bearer) -> data.download_urls.mp3
+// The recordingId is stored by the webhook since fix round 2
+// (payload.recording_id). Records stored before that have no id —
+// for those, the stored link is tried first (it still works inside
+// its 10-minute window, fetched WITHOUT an Authorization header),
+// and on failure the call's recordings are listed
+// (GET /v2/calls/<callControlId>/recordings) to recover the id.
+// Auth rule per URL host: api.telnyx.com -> Bearer + Accept audio;
+// S3 pre-signed -> NO Authorization header (the signature rides in
+// the query string); any other host is refused outright (never
+// fetch an arbitrary stored URL). The key is TELNYX_API_KEY, the
+// same env var telnyx-lib.js / telnyx-voice-lib.js /
+// cc-buyer-blast.js use — never in code, never in the browser. If
+// it is not set in Netlify the transcribe call fails closed with a
+// plain message instead of a bare download attempt.
 // transcript feeds the existing summarize / deal-check chains
 // through cc-model-router.js — same prompts as openrouter-assist.js,
 // adapted from "text thread" to "call transcript".
@@ -67,6 +88,7 @@ try {
 const router = require('./cc-model-router');
 
 const STT_URL = 'https://openrouter.ai/api/v1/audio/transcriptions';
+const TELNYX_API_BASE = 'https://api.telnyx.com/v2';
 const MODEL = 'elevenlabs/scribe-v2';
 const DIALER_STORE = 'cc-dialer';
 const RECORDINGS_KEY = 'recordings';
@@ -205,6 +227,140 @@ async function fetchWithTimeout(url, opts, timeoutMs) {
   }
 }
 
+// ---- Telnyx recording download (fix round 2 — see the header) ----
+// Classify a stored/download URL by host. Returns
+// { kind: 'telnyx-api'|'presigned', url } or null when the URL is
+// not a fetchable Telnyx/S3 audio link.
+function classifyRecordingUrl(raw) {
+  if (typeof raw !== 'string' || !raw) return null;
+  let u;
+  try { u = new URL(raw); } catch (e) { return null; }
+  if (u.protocol !== 'https:') return null;
+  const host = u.hostname.toLowerCase();
+  if (host === 'api.telnyx.com') return { kind: 'telnyx-api', url: u.toString() };
+  if (host === 's3.amazonaws.com' || host.endsWith('.s3.amazonaws.com')) {
+    return { kind: 'presigned', url: u.toString() };
+  }
+  return null;
+}
+
+// Fetch audio bytes from a classified URL. Bearer auth goes ONLY to
+// api.telnyx.com; a pre-signed S3 link is fetched with NO
+// Authorization header (S3 400s on "Only one auth mechanism
+// allowed" if one is sent). Returns { ok, bytes } or
+// { ok: false, status, error, kind }.
+async function fetchAudioUrl(url, telnyxKey) {
+  const c = classifyRecordingUrl(url);
+  if (!c) {
+    return { ok: false, status: 400, kind: null, error: 'That recording’s saved link is not a Telnyx or S3 audio link.' };
+  }
+  const headers = {};
+  if (c.kind === 'telnyx-api') {
+    headers.Authorization = 'Bearer ' + telnyxKey;
+    headers.Accept = 'audio/*';
+  }
+  let res;
+  try {
+    res = await fetchWithTimeout(c.url, { method: 'GET', headers }, DOWNLOAD_TIMEOUT_MS);
+  } catch (e) {
+    console.error('[cc-scribe] recording download throw: ' + String((e && e.message) || e));
+    return { ok: false, status: 502, kind: c.kind, error: 'Could not download that recording — try again in a moment.' };
+  }
+  if (!res.ok) {
+    // Log host + path only — a pre-signed URL's query string holds
+    // its signature and must never land in a log line.
+    console.error('[cc-scribe] recording download HTTP ' + res.status + ' for ' + c.kind + ' ' + c.url.split('?')[0].slice(0, 100));
+    return { ok: false, status: res.status, kind: c.kind, error: 'Could not download that recording (Telnyx answered HTTP ' + res.status + ').' };
+  }
+  const ab = await res.arrayBuffer().catch(() => null);
+  if (!ab || !ab.byteLength) return { ok: false, status: 502, kind: c.kind, error: 'That recording downloaded empty.' };
+  return { ok: true, bytes: Buffer.from(ab) };
+}
+
+// GET a Telnyx JSON resource with the API key. Returns
+// { ok, data } or { ok: false, status, error }.
+async function telnyxJson(telnyxKey, url) {
+  let res;
+  let raw = '';
+  try {
+    res = await fetchWithTimeout(url, {
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + telnyxKey, Accept: 'application/json' },
+    }, DOWNLOAD_TIMEOUT_MS);
+    raw = await res.text().catch(() => '');
+  } catch (e) {
+    return { ok: false, status: 502, error: 'Telnyx did not answer — try again in a moment.' };
+  }
+  if (!res.ok) {
+    return { ok: false, status: res.status, error: 'Telnyx answered HTTP ' + res.status + '.' };
+  }
+  let data = null;
+  try { data = JSON.parse(raw); } catch (e) { /* below */ }
+  if (!data || typeof data !== 'object') {
+    return { ok: false, status: 502, error: 'Telnyx answered with an unreadable reply.' };
+  }
+  return { ok: true, data };
+}
+
+// Recover a recording id for a call that was stored before the
+// webhook kept recordingId (fix round 2). Returns the id or null.
+async function recoverRecordingId(telnyxKey, callControlId) {
+  if (!callControlId) return null;
+  const r = await telnyxJson(telnyxKey, TELNYX_API_BASE + '/calls/' + encodeURIComponent(callControlId) + '/recordings');
+  if (!r.ok) return null;
+  const list = r.data && Array.isArray(r.data.data) ? r.data.data : [];
+  const first = list.find((x) => x && typeof x.id === 'string');
+  return first ? first.id : null;
+}
+
+// Resolve a stored recording to audio bytes. Returns
+// { ok: true, bytes } or { ok: false, status, error }.
+async function downloadRecording(telnyxKey, recording) {
+  const recordingId = typeof recording.recordingId === 'string' ? recording.recordingId
+    : (typeof recording.recording_id === 'string' ? recording.recording_id : '');
+  const callControlId = typeof recording.callControlId === 'string' ? recording.callControlId
+    : (typeof recording.id === 'string' ? recording.id : '');
+
+  // 1) Recordings API: a fresh download link, no 10-minute expiry.
+  if (recordingId) {
+    const r = await telnyxJson(telnyxKey, TELNYX_API_BASE + '/recordings/' + encodeURIComponent(recordingId));
+    if (!r.ok) {
+      if (r.status === 404) return { ok: false, status: 502, error: 'That recording is no longer on Telnyx (answered HTTP 404).' };
+      return { ok: false, status: 502, error: 'Could not look up that recording (' + r.error + ')' };
+    }
+    const dl = r.data && r.data.data && r.data.data.download_urls;
+    const link = (dl && (dl.mp3 || dl.wav)) || '';
+    if (!link) return { ok: false, status: 502, error: 'Telnyx has that recording but no download link yet — try again in a moment.' };
+    const got = await fetchAudioUrl(link, telnyxKey);
+    if (got.ok) return got;
+    return { ok: false, status: 502, error: got.error };
+  }
+
+  // 2) No recording id (records stored before fix round 2): try the
+  // stored webhook link as-is. Inside its 10-minute window a
+  // pre-signed S3 link still works.
+  if (recording.url) {
+    const got = await fetchAudioUrl(recording.url, telnyxKey);
+    if (got.ok) return got;
+    // A 400/403 on a classified link means the saved link is dead
+    // (an expired pre-signed S3 link, or a Telnyx media URL Telnyx
+    // no longer serves) — recover the id from the call and retry
+    // through the Recordings API.
+    if (got.kind && (got.status === 400 || got.status === 403)) {
+      const recovered = await recoverRecordingId(telnyxKey, callControlId);
+      if (recovered) {
+        return downloadRecording(telnyxKey, Object.assign({}, recording, { recordingId: recovered }));
+      }
+      if (got.kind === 'presigned') {
+        return { ok: false, status: 502, error: 'That recording’s saved link has expired (Telnyx links last 10 minutes) and no recording was found for that call.' };
+      }
+      return { ok: false, status: 502, error: 'That recording could not be downloaded and no recording was found for that call on Telnyx.' };
+    }
+    return { ok: false, status: 502, error: got.error };
+  }
+  return { ok: false, status: 502, error: 'That recording has no audio file to download.' };
+}
+
 async function readJson(store, key) {
   try {
     const v = await store.get(key, { type: 'json' });
@@ -289,33 +445,21 @@ async function handleTranscribe(event, body) {
     }
     format = String(recording.format || 'mp3').toLowerCase();
     if (AUDIO_FORMATS.indexOf(format) === -1) format = 'mp3';
-    // Telnyx media URLs need the API key as a Bearer token (Dec 3
-    // fix: a bare GET 401s, so all three live recordings failed the
-    // download and zero Scribe inference ran). Same env var name as
-    // telnyx-lib.js / telnyx-voice-lib.js — TELNYX_API_KEY.
+    // Download the audio — see downloadRecording (fix round 2):
+    // the stored webhook link is a pre-signed S3 URL (10 minutes,
+    // no Authorization header), so the Recordings API resolves a
+    // fresh link whenever the webhook stored the recording id.
     const telnyxKey = process.env.TELNYX_API_KEY || '';
     if (!telnyxKey) {
       console.error('[cc-scribe] recording download refused: TELNYX_API_KEY is not set in this Netlify site’s environment variables');
       return json(502, { status: 'error', error: 'Could not download that recording (the Telnyx key is not configured — add TELNYX_API_KEY to this Netlify site’s environment variables, then redeploy).' });
     }
-    let dl;
-    try {
-      dl = await fetchWithTimeout(recording.url, {
-        method: 'GET',
-        headers: { Authorization: 'Bearer ' + telnyxKey },
-      }, DOWNLOAD_TIMEOUT_MS);
-    } catch (e) {
-      console.error('[cc-scribe] recording download throw: ' + String((e && e.message) || e));
-      return json(502, { status: 'error', error: 'Could not download that recording — try again in a moment.' });
-    }
+    const dl = await downloadRecording(telnyxKey, recording);
     if (!dl.ok) {
-      console.error('[cc-scribe] recording download HTTP ' + dl.status + ' for ' + recording.id);
-      return json(502, { status: 'error', error: 'Could not download that recording (Telnyx answered HTTP ' + dl.status + ').' });
+      return json(502, { status: 'error', error: dl.error });
     }
-    const ab = await dl.arrayBuffer().catch(() => null);
-    if (!ab || !ab.byteLength) return json(502, { status: 'error', error: 'That recording downloaded empty.' });
-    if (ab.byteLength > MAX_AUDIO_BYTES) return bad('That recording is over the 25 MB cap.');
-    base64 = Buffer.from(ab).toString('base64');
+    if (dl.bytes.length > MAX_AUDIO_BYTES) return bad('That recording is over the 25 MB cap.');
+    base64 = dl.bytes.toString('base64');
   } else {
     const audio = parseDataUri(body.audio);
     if (!audio) return bad('Send audio as a data-URL audio track, or a recordingId.');
@@ -529,4 +673,6 @@ exports._test = {
   setStore(s) { testStore = s; },
   parseDataUri,
   MAX_AUDIO_SECONDS,
+  classifyRecordingUrl,
+  downloadRecording,
 };

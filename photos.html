@@ -326,6 +326,19 @@
     $('backBtn').style.visibility = current === 0 ? 'hidden' : 'visible';
 
     var n = counts[step.id] || 0;
+    // Resume (reopen) fix: a multi step that already has photos must
+    // render the same Add Another / Done controls the upload-success
+    // branch shows on first open. `counts` is persisted server state
+    // (getSession stepsWithPhotos), but renderStep used to hide
+    // multiBox unconditionally and the only path that ever showed it
+    // was the in-memory upload branch — so on reopen a completed
+    // multi step rendered with NO advance control at all (nextBtn
+    // stays hidden for multi steps, and damage is not skippable) and
+    // the seller was stuck on that step.
+    if (step.multi && n > 0) {
+      $('captureBox').classList.add('hidden');
+      $('multiBox').classList.remove('hidden');
+    }
     var flag = $('sentFlag');
     if (n > 0) {
       flag.textContent = '✓ ' + n + (n === 1 ? ' photo' : ' photos') + ' already sent for this one — take a new one to ' + (step.multi ? 'add more.' : 'replace it.');

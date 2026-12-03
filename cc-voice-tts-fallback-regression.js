@@ -1,6 +1,7 @@
 // cc-voice-tts-fallback-regression.js — offline regression for the
 // OpenRouter fallback voice leg in cc-voice-tts.js (HeyGen Voice
-// Turbo :free). No network, no real keys: fetch is stubbed, both
+// Turbo, paid slug — the :free variant ended Nov 30, 2026). No
+// network, no real keys: fetch is stubbed, both
 // keys are fake TEST values. The primary ElevenLabs path is covered
 // here too, so the fallback never changes it.
 // Run: node cc-voice-tts-fallback-regression.js
@@ -64,9 +65,20 @@ function stubAudio(status, buf) {
   };
 }
 
+function stubPcm(status, buf) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: headersFor('audio/pcm'),
+    text: async () => buf.toString('utf8'),
+    arrayBuffer: async () => buf,
+  };
+}
+
 const ROGER = 'CwhRBWXzGAHq8TQ4Fs17';
 const EL_MP3 = Buffer.concat([Buffer.from([0xff, 0xfb, 0x90]), Buffer.alloc(100, 0x45)]);
 const HG_MP3 = Buffer.concat([Buffer.from([0xff, 0xfb, 0x90]), Buffer.alloc(80, 0x48)]);
+const HG_PCM = Buffer.alloc(160, 0x11); // fake raw 44.1 kHz mono PCM bytes
 const SPEECH_URL = 'https://openrouter.ai/api/v1/audio/speech';
 
 async function main() {
@@ -81,33 +93,51 @@ async function main() {
   check('primary: X-Voice-Provider elevenlabs', r.headers['X-Voice-Provider'] === 'elevenlabs', r.headers['X-Voice-Provider']);
   check('primary: one fetch call, to ElevenLabs only', fetchCalls.length === 1 && fetchCalls[0].url.indexOf('api.elevenlabs.io') !== -1, fetchCalls.map((c) => c.url));
 
-  // --- fallback: ElevenLabs 402 -> HeyGen :free mp3, fallback header ---
+  // --- fallback: ElevenLabs 402 -> HeyGen paid pcm, wrapped as WAV ---
+  // (Dec 3, 2026) HeyGen Voice Turbo serves pcm ONLY on this provider
+  // (live 400: response_format "mp3" is not supported. Supported:
+  // pcm) — the request must ask for pcm and the function must wrap
+  // the raw 44.1 kHz mono PCM in a WAV header for the browser.
   fetchCalls = [];
   fetchImpl = async (url) => {
-    if (url === SPEECH_URL) return stubAudio(200, HG_MP3);
+    if (url === SPEECH_URL) return stubPcm(200, HG_PCM);
     return stubJson(402, { detail: { message: 'quota_exceeded' } });
   };
   r = await fn.handler(postEvent({ voice_id: ROGER, text: 'Hi, I am Sam.' }));
-  check('fallback 402: -> 200 audio/mpeg', r.statusCode === 200 && r.headers['Content-Type'] === 'audio/mpeg', r.statusCode);
+  check('fallback 402: -> 200 audio/wav', r.statusCode === 200 && r.headers['Content-Type'] === 'audio/wav', r.statusCode);
   check('fallback 402: X-Voice-Provider heygen-voice-fallback', r.headers['X-Voice-Provider'] === 'heygen-voice-fallback', r.headers['X-Voice-Provider']);
-  check('fallback 402: fallback body is the HeyGen audio', Buffer.from(r.body, 'base64').equals(HG_MP3), 'body is not the fallback audio');
-  check('fallback 402: posts to /audio/speech with the :free model', (() => {
+  check('fallback 402: fallback body is a WAV wrapping the HeyGen PCM', (() => {
+    const wav = Buffer.from(r.body, 'base64');
+    return wav.length === 44 + HG_PCM.length
+      && wav.toString('ascii', 0, 4) === 'RIFF'
+      && wav.toString('ascii', 8, 12) === 'WAVE'
+      && wav.readUInt32LE(24) === 44100
+      && wav.readUInt16LE(22) === 1
+      && wav.readUInt16LE(34) === 16
+      && wav.slice(44).equals(HG_PCM);
+  })(), 'body is not a valid WAV around the fallback PCM');
+  check('fallback 402: posts to /audio/speech with the paid turbo model + pcm', (() => {
     const fb = fetchCalls.find((c) => c.url === SPEECH_URL);
     if (!fb) return false;
     const sent = JSON.parse(fb.opts.body);
-    return sent.model === 'heygen/heygen-voice-1-turbo:free'
+    return sent.model === 'heygen/heygen-voice-1-turbo'
       && sent.voice === 'bram'
-      && sent.response_format === 'mp3'
+      && sent.response_format === 'pcm'
       && sent.input === 'Hi, I am Sam.';
   })(), fetchCalls.map((c) => c.url));
-  check('fallback: bare paid slug is NEVER used', !fetchCalls.some((c) => {
-    try { return JSON.parse(c.opts.body).model === 'heygen/heygen-voice-1-turbo'; } catch (e) { return false; }
+  // (Fix round 2) the :free variant ENDED Nov 30, 2026 — the Dec 3
+  // live 502 carried no fallback because the :free call died. The
+  // fallback is the paid turbo slug now (~$0.0032 max per line);
+  // the dead :free slug must never be sent again.
+  check('fallback: dead :free slug is NEVER used', !fetchCalls.some((c) => {
+    try { return JSON.parse(c.opts.body).model === 'heygen/heygen-voice-1-turbo:free'; } catch (e) { return false; }
   }));
+  check('fallback model constant is the paid turbo slug', fn._test.FALLBACK_VOICE_MODEL === 'heygen/heygen-voice-1-turbo', fn._test.FALLBACK_VOICE_MODEL);
 
   // --- fallback: ElevenLabs 401 -> fallback too ---
   fetchCalls = [];
   fetchImpl = async (url) => {
-    if (url === SPEECH_URL) return stubAudio(200, HG_MP3);
+    if (url === SPEECH_URL) return stubPcm(200, HG_PCM);
     return stubJson(401, { detail: { message: 'quota_exceeded' } });
   };
   r = await fn.handler(postEvent({ voice_id: ROGER, text: 'Hi, I am Sam.' }));
@@ -119,7 +149,7 @@ async function main() {
   for (const status of [422, 429, 500]) {
     fetchCalls = [];
     fetchImpl = async (url) => {
-      if (url === SPEECH_URL) return stubAudio(200, HG_MP3);
+      if (url === SPEECH_URL) return stubPcm(200, HG_PCM);
       return stubJson(status, { detail: { message: 'elevenlabs said no' } });
     };
     r = await fn.handler(postEvent({ voice_id: ROGER, text: 'Hi, I am Sam.' }));
@@ -127,6 +157,9 @@ async function main() {
   }
 
   // --- fallback also fails -> 502 WITH the upstream error surfaced ---
+  // (Fix round 2) the detail must name BOTH engines: the Dec 3 live
+  // failure showed no engine and no fallback evidence because the
+  // detail blamed ElevenLabs only while the backup died silently.
   fetchCalls = [];
   fetchImpl = async (url) => {
     if (url === SPEECH_URL) return stubJson(402, { error: { message: 'no credit' } });
@@ -134,6 +167,32 @@ async function main() {
   };
   r = await fn.handler(postEvent({ voice_id: ROGER, text: 'Hi, I am Sam.' }));
   check('ElevenLabs 500 + fallback fails -> 502 with upstream detail', r.statusCode === 502 && JSON.parse(r.body).detail && JSON.parse(r.body).detail.indexOf('HTTP 500') !== -1 && JSON.parse(r.body).detail.indexOf('quota_exceeded') !== -1, r.body.slice(0, 200));
+  check('ElevenLabs 500 + fallback fails -> 502 names the backup failure too', (() => {
+    const d = JSON.parse(r.body).detail || '';
+    return d.indexOf('backup voice also failed') !== -1 && d.indexOf('HeyGen backup voice answered HTTP 402') !== -1;
+  })(), r.body.slice(0, 300));
+
+  // --- fallback timeout budget: the whole function must answer
+  // inside Netlify's ~26s sync limit, so a slow primary leaves the
+  // backup only the remainder of a 24s total (15s max, 3s min). ---
+  check('fallback budget: fresh call gets 15s', fn._test.fallbackTimeoutFor(0) === 15000, fn._test.fallbackTimeoutFor(0));
+  check('fallback budget: 10s in leaves 14s', fn._test.fallbackTimeoutFor(10000) === 14000, fn._test.fallbackTimeoutFor(10000));
+  check('fallback budget: 20s in leaves 4s', fn._test.fallbackTimeoutFor(20000) === 4000, fn._test.fallbackTimeoutFor(20000));
+  check('fallback budget: never below 3s', fn._test.fallbackTimeoutFor(23000) === 3000, fn._test.fallbackTimeoutFor(23000));
+  check('fallback budget: never above 15s', fn._test.fallbackTimeoutFor(-5000) === 15000, fn._test.fallbackTimeoutFor(-5000));
+
+  // --- pcmToWav: WAV header carries 44.1 kHz mono 16-bit, data kept ---
+  const wavTest = fn._test.pcmToWav(Buffer.from([0x01, 0x02, 0x03, 0x04]), 44100);
+  check('pcmToWav: RIFF/WAVE header, 44.1k mono 16-bit, data kept', wavTest.length === 48
+    && wavTest.toString('ascii', 0, 4) === 'RIFF'
+    && wavTest.toString('ascii', 8, 12) === 'WAVE'
+    && wavTest.readUInt32LE(4) === 40
+    && wavTest.readUInt32LE(24) === 44100
+    && wavTest.readUInt16LE(22) === 1
+    && wavTest.readUInt16LE(34) === 16
+    && wavTest.readUInt32LE(40) === 4
+    && wavTest.slice(44).equals(Buffer.from([0x01, 0x02, 0x03, 0x04])), wavTest.length);
+  check('pcmToWav: default rate is 44100', fn._test.pcmToWav(Buffer.alloc(2)).readUInt32LE(24) === 44100, fn._test.pcmToWav(Buffer.alloc(2)).readUInt32LE(24));
 
   // --- NO fallback without an OpenRouter key: 402 -> 502, one call ---
   delete process.env.OPENROUTER_API_KEY;

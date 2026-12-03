@@ -297,16 +297,26 @@ async function handleGenerate(event, body) {
     cost_usd: costUsd,
     createdAt: new Date().toISOString(),
   };
+  // (Fix round 2) the old code claimed storedCopy: true even when
+  // the store write threw (the catch swallowed it) — a failed write
+  // was invisible, and the page's "Generated before" list can only
+  // show what the store actually holds. Report the real outcome so
+  // the page can warn instead of showing a history that never lands.
+  let storedCopy = false;
   try {
     await store.set(imageKey(id), JSON.stringify(record), { contentType: 'application/json' });
-  } catch (e) { /* record-keeping failure must not fail the generate */ }
+    storedCopy = true;
+  } catch (e) {
+    console.error('[cc-image-studio] history store write failed for ' + id + ': ' + String((e && e.message) || e));
+  }
   return json(200, {
     status: 'ok',
     id,
     generated: true,
     purpose,
     imageUrl: dataUrl,
-    storedCopy: true,
+    storedCopy,
+    storeWarning: storedCopy ? undefined : 'Made, but not saved to history — the image above is the only copy.',
     cost_usd: costUsd,
   });
 }

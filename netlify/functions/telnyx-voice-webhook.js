@@ -1251,6 +1251,11 @@ async function applyCallEvent(evt, event) {
       at: Date.parse(payload.recorded_at || '') || Date.now(),
       durationSecs: typeof payload.duration_secs === 'number' ? payload.duration_secs : null,
       url,
+      // (Fix round 2) the Recordings API id — cc-scribe resolves a
+      // FRESH download link through GET /v2/recordings/<id> because
+      // the webhook's S3 link dies after 10 minutes. Without this,
+      // any transcribe more than 10 minutes after the call fails.
+      recordingId: payload.recording_id || null,
       format: urls.mp3 ? 'mp3' : 'wav',
       channels: payload.channels || 'single',
     };

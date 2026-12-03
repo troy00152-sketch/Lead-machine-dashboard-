@@ -83,7 +83,16 @@ function stubBytes(status, buf) {
 }
 
 const AUDIO = 'data:audio/mpeg;base64,' + Buffer.alloc(100, 0x42).toString('base64');
-const REC_URL = 'https://recording.telnyx.com/test-call.mp3';
+// (Fix round 2) the old suite used a fake recording.telnyx.com
+// host that no real Telnyx URL ever has — which is why it never
+// caught the download-shape bug. Real stored URLs are either the
+// api.telnyx.com media shape or a pre-signed S3 link from the
+// webhook (see classifyRecordingUrl).
+const REC_URL = 'https://api.telnyx.com/v2/calls/cc-123/recordings/rec-abc.mp3';
+const S3_URL = 'https://s3.amazonaws.com/telephony-recorder-prod/047e057e/2026-12-03/cc-123-1700000000.mp3?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=600&X-Amz-Signature=abc123';
+const S3_URL2 = 'https://s3.amazonaws.com/telephony-recorder-prod/047e057e/2026-12-03/cc-123-1700000000.mp3?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=600&X-Amz-Signature=def456';
+const RETRIEVE_URL = 'https://api.telnyx.com/v2/recordings/rec-abc-123';
+const LIST_URL = 'https://api.telnyx.com/v2/calls/cc-123/recordings';
 const STT_URL = 'https://openrouter.ai/api/v1/audio/transcriptions';
 const CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const TRANSCRIPT = 'Seller: Yes, I want eighty thousand and I can show it this week. Us: Can we call tomorrow at two? Seller: Yes, two works.';
@@ -103,6 +112,17 @@ async function main() {
   check('parseDataUri: mp3 ok', (() => { const p = fn._test.parseDataUri(AUDIO); return p && p.mime === 'audio/mpeg' && p.buf.length > 0; })());
   check('parseDataUri: garbage rejected', fn._test.parseDataUri('not-a-data-uri') === null);
   check('MAX_AUDIO_SECONDS is 240 (4 min cap)', fn._test.MAX_AUDIO_SECONDS === 240);
+
+  // --- unit: classifyRecordingUrl (fix round 2) ---
+  // The webhook's recording_urls.mp3 is a pre-signed S3 link, NOT
+  // an api.telnyx.com URL — the old code sent Bearer to it and S3
+  // 400d on "Only one auth mechanism allowed".
+  check('classify: api.telnyx.com media URL -> telnyx-api', (() => { const c = fn._test.classifyRecordingUrl(REC_URL); return c && c.kind === 'telnyx-api'; })());
+  check('classify: pre-signed S3 URL -> presigned', (() => { const c = fn._test.classifyRecordingUrl(S3_URL); return c && c.kind === 'presigned'; })());
+  check('classify: fake recording.telnyx.com host -> refused (null)', fn._test.classifyRecordingUrl('https://recording.telnyx.com/test-call.mp3') === null);
+  check('classify: http (not https) -> refused (null)', fn._test.classifyRecordingUrl('http://api.telnyx.com/v2/calls/x/recordings/y.mp3') === null);
+  check('classify: garbage -> refused (null)', fn._test.classifyRecordingUrl('not-a-url') === null);
+  check('classify: empty -> refused (null)', fn._test.classifyRecordingUrl('') === null);
 
   // --- handler: no key -> 503 ---
   delete process.env.OPENROUTER_API_KEY;
@@ -228,6 +248,96 @@ async function main() {
   };
   r = await fn.handler(postEvent({ action: 'transcribe', recordingId: 'cc-123' }));
   check('recording download 404 -> 502', r.statusCode === 502, r.statusCode);
+
+  // --- handler: record WITH recordingId resolves a FRESH link ---
+  // (Fix round 2) the Recordings API mints a new download link, so
+  // a transcribe hours after the call works. The fresh link is a
+  // pre-signed S3 URL: it is fetched with NO Authorization header
+  // (S3 400s on "Only one auth mechanism allowed" if one is sent).
+  await store.set('recordings', JSON.stringify({ recordings: [{
+    id: 'cc-123', phone: '3175550100', name: 'Test Seller', market: 'indianapolis',
+    at: Date.now(), durationSecs: 120, url: S3_URL, recordingId: 'rec-abc-123', format: 'mp3', channels: 'single',
+  }] }));
+  fetchCalls = [];
+  fetchImpl = async (url) => {
+    if (url === RETRIEVE_URL) return stubJson(200, { data: { id: 'rec-abc-123', download_urls: { mp3: S3_URL } } });
+    if (url === S3_URL) return stubBytes(200, Buffer.alloc(500, 0x44));
+    if (url === STT_URL) return sttOk(TRANSCRIPT, 0.00732);
+    return stubJson(404, {});
+  };
+  r = await fn.handler(postEvent({ action: 'transcribe', recordingId: 'cc-123' }));
+  b = JSON.parse(r.body);
+  check('transcribe with recordingId -> 200 ok, stored', r.statusCode === 200 && b.status === 'ok' && b.stored === true, r.body.slice(0, 160));
+  check('transcribe with recordingId: retrieve first, then S3 download, then STT', fetchCalls.length === 3 && fetchCalls[0].url === RETRIEVE_URL && fetchCalls[1].url === S3_URL && fetchCalls[2].url === STT_URL, fetchCalls.map((c) => c.url));
+  check('transcribe with recordingId: retrieve carries Bearer TELNYX_API_KEY', (() => {
+    const c = fetchCalls[0];
+    return c.opts && c.opts.headers && c.opts.headers.Authorization === 'Bearer sk-test-telnyx';
+  })());
+  check('transcribe with recordingId: S3 download carries NO Authorization header', (() => {
+    const c = fetchCalls[1];
+    return c.opts && c.opts.headers && !('Authorization' in c.opts.headers);
+  })(), fetchCalls[1] && fetchCalls[1].opts && fetchCalls[1].opts.headers);
+
+  // --- handler: old record (no recordingId), stored S3 link 400s
+  // (expired 10-minute link) -> list-by-call recovers the id ->
+  // retrieve -> download -> STT. This is the live Dec 3 failure:
+  // two real recordings 400d on the stored link with Bearer sent.
+  await store.set('recordings', JSON.stringify({ recordings: [{
+    id: 'cc-123', phone: '3175550100', name: 'Test Seller', market: 'indianapolis',
+    at: Date.now(), durationSecs: 120, url: S3_URL, format: 'mp3', channels: 'single',
+  }] }));
+  fetchCalls = [];
+  fetchImpl = async (url) => {
+    if (url === S3_URL) return stubBytes(400, Buffer.from('<Error><Code>InvalidArgument</Code></Error>'));
+    if (url === LIST_URL) return stubJson(200, { data: [{ id: 'rec-abc-123', call_control_id: 'cc-123' }] });
+    if (url === RETRIEVE_URL) return stubJson(200, { data: { id: 'rec-abc-123', download_urls: { mp3: S3_URL2 } } });
+    if (url === S3_URL2) return stubBytes(200, Buffer.alloc(500, 0x44));
+    if (url === STT_URL) return sttOk(TRANSCRIPT, 0.00732);
+    return stubJson(404, {});
+  };
+  r = await fn.handler(postEvent({ action: 'transcribe', recordingId: 'cc-123' }));
+  b = JSON.parse(r.body);
+  check('expired stored link recovers via list-by-call -> 200 ok', r.statusCode === 200 && b.status === 'ok' && b.stored === true, r.body.slice(0, 160));
+  check('recovery: dead S3 link tried first, then list, retrieve, download, STT', (() => {
+    const urls = fetchCalls.map((c) => c.url);
+    return urls[0] === S3_URL && urls[1] === LIST_URL && urls[2] === RETRIEVE_URL && urls[3] === S3_URL2 && urls[4] === STT_URL;
+  })(), fetchCalls.map((c) => c.url));
+  check('recovery: list-by-call carries Bearer', (() => {
+    const c = fetchCalls.find((x) => x.url === LIST_URL);
+    return c && c.opts && c.opts.headers && c.opts.headers.Authorization === 'Bearer sk-test-telnyx';
+  })());
+  check('recovery: both S3 downloads carry NO Authorization header', fetchCalls.filter((c) => c.url === S3_URL || c.url === S3_URL2).every((c) => c.opts && c.opts.headers && !('Authorization' in c.opts.headers)));
+
+  // --- handler: expired stored link + no recording for the call ---
+  fetchImpl = async (url) => {
+    if (url === S3_URL) return stubBytes(400, Buffer.from('<Error><Code>InvalidArgument</Code></Error>'));
+    if (url === LIST_URL) return stubJson(200, { data: [] });
+    return stubJson(404, {});
+  };
+  r = await fn.handler(postEvent({ action: 'transcribe', recordingId: 'cc-123' }));
+  check('expired link + nothing on the call -> 502 naming the expiry', r.statusCode === 502 && JSON.parse(r.body).error.indexOf('expired') !== -1, r.body.slice(0, 200));
+
+  // --- handler: retrieve 404 -> 502 naming Telnyx ---
+  await store.set('recordings', JSON.stringify({ recordings: [{
+    id: 'cc-123', phone: '3175550100', name: 'Test Seller', market: 'indianapolis',
+    at: Date.now(), durationSecs: 120, url: S3_URL, recordingId: 'rec-gone', format: 'mp3',
+  }] }));
+  fetchImpl = async (url) => {
+    if (url === 'https://api.telnyx.com/v2/recordings/rec-gone') return stubJson(404, { errors: [{ code: 'not_found' }] });
+    return stubJson(404, {});
+  };
+  r = await fn.handler(postEvent({ action: 'transcribe', recordingId: 'cc-123' }));
+  check('retrieve 404 -> 502 naming Telnyx', r.statusCode === 502 && JSON.parse(r.body).error.indexOf('no longer on Telnyx') !== -1, r.body.slice(0, 200));
+
+  // Restore the two-record box the list test below expects (the
+  // blocks above replaced it with single-record fixtures).
+  await store.set('recordings', JSON.stringify({ recordings: [{
+    id: 'cc-123', phone: '3175550100', name: 'Test Seller', market: 'indianapolis',
+    at: Date.now(), durationSecs: 120, url: REC_URL, format: 'mp3', channels: 'single',
+  }, {
+    id: 'cc-long', phone: '3175550101', name: 'Long Call', market: 'indianapolis',
+    at: Date.now(), durationSecs: 600, url: REC_URL, format: 'mp3',
+  }] }));
 
   // --- handler: job summarize on a passed transcript ---
   fetchCalls = [];

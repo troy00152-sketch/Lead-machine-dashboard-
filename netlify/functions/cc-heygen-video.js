@@ -347,6 +347,15 @@ async function handleStatus(event, body) {
   }
   const job = await readJob(store, jobId);
   if (!job) return json(404, { status: 'error', error: 'No such clip job.' });
+  // Dec 3, 2026 — a job can complete with no signed URL in the
+  // response (OpenRouter only returns urls "when the stored copy
+  // exists"). If we hold a stored copy, point the page at the
+  // download action that serves it — otherwise the page shows
+  // "Still rendering" forever on a finished job (kitchen clip,
+  // still rendering 25 min after submit).
+  if (job.status === 'completed' && !job.videoUrl && job.storedCopy) {
+    job.videoUrl = '/.netlify/functions/cc-heygen-video?action=download&job=' + encodeURIComponent(jobId);
+  }
   // A terminal record stays terminal — never re-poll a finished job.
   if (TERMINAL.indexOf(job.status) !== -1 && job.status === 'completed' && job.videoUrl) {
     return json(200, {
@@ -408,6 +417,11 @@ async function handleStatus(event, body) {
           }
         }
       } catch (e) { /* best-effort only */ }
+    }
+    // Same stored-copy fallback as above: the poll overwrote
+    // job.videoUrl from urls, which can be empty on a completed job.
+    if (!job.videoUrl && job.storedCopy) {
+      job.videoUrl = '/.netlify/functions/cc-heygen-video?action=download&job=' + encodeURIComponent(jobId);
     }
     try { await writeJob(store, job); } catch (e) { /* ignore */ }
     return json(200, {

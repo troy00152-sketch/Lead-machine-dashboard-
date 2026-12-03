@@ -237,6 +237,39 @@ async function main() {
   r = await fn.handler(postEvent({ action: 'status', jobId: JOB_ID }));
   check('completed record -> cached, no re-poll', r.statusCode === 200 && JSON.parse(r.body).jobStatus === 'completed' && fetchCalls.length === 0, fetchCalls.length);
 
+  // --- status completed with NO signed urls + stored copy -> download URL ---
+  // (Dec 3, 2026) OpenRouter only returns urls "when the stored copy
+  // exists" — a finished job can come back with urls: [] while the
+  // backup copy is stored. The page must get a playable URL, not
+  // "Still rendering" forever (kitchen clip, 25 min after submit).
+  const JOB3 = 'gen-vid-1789738600-QqWwEeRrTtYyUuIiOoPp';
+  const POLLING3 = 'https://eu.openrouter.ai/api/v1/videos/' + JOB3;
+  const UNSIGNED3 = POLLING3 + '/content?unsigned=1';
+  await store.set('jobs/' + JOB3 + '.json', JSON.stringify({
+    jobId: JOB3, kind: 'video', pollingUrl: POLLING3,
+    status: 'pending', createdAt: new Date().toISOString(),
+  }));
+  fetchImpl = async (url) => {
+    if (url === POLLING3) {
+      return stubJson(200, { status: 'completed', urls: [], unsigned_urls: [UNSIGNED3], usage: { cost: 0.1 } });
+    }
+    if (url === UNSIGNED3) return stubBytes(200, Buffer.alloc(1000, 0x56));
+    return stubJson(404, {});
+  };
+  r = await fn.handler(postEvent({ action: 'status', jobId: JOB3 }));
+  b = JSON.parse(r.body);
+  check('status completed, no urls + stored copy -> download URL', r.statusCode === 200 && b.jobStatus === 'completed' && b.videoUrl === '/.netlify/functions/cc-heygen-video?action=download&job=' + JOB3 && b.storedCopy === true, r.body.slice(0, 240));
+  // Terminal record with stored copy but no videoUrl -> same URL, no re-poll.
+  await store.set('clips/' + JOB3 + '.mp4', Buffer.alloc(1000, 0x56));
+  await store.set('jobs/' + JOB3 + '.json', JSON.stringify({
+    jobId: JOB3, kind: 'video', status: 'completed', videoUrl: null, storedCopy: true,
+    createdAt: new Date().toISOString(),
+  }));
+  fetchCalls = [];
+  r = await fn.handler(postEvent({ action: 'status', jobId: JOB3 }));
+  b = JSON.parse(r.body);
+  check('completed record, no videoUrl + stored copy -> download URL, no re-poll', r.statusCode === 200 && b.jobStatus === 'completed' && b.videoUrl === '/.netlify/functions/cc-heygen-video?action=download&job=' + JOB3 && fetchCalls.length === 0, r.body.slice(0, 240));
+
   // --- handler: status failed -> terminal with error ---
   const JOB2 = 'gen-vid-1789738400-ZzYyXxWwVvUuTtSsRrQq';
   await store.set('jobs/' + JOB2 + '.json', JSON.stringify({

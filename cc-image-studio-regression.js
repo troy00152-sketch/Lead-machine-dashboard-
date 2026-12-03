@@ -185,6 +185,21 @@ async function main() {
   check('oversized image -> 502', r.statusCode === 502, r.statusCode);
   check('oversized image -> nothing stored', [...store._map.keys()].filter((k) => k.indexOf('images/') === 0).length === 2);
 
+  // --- handler: store write fails -> 200 with honest storedCopy:false ---
+  // (Fix round 2) the old code claimed storedCopy: true even when
+  // the write threw, so a failed history write was invisible and
+  // the page's "Generated before" list could never show the image.
+  const throwingStore = fakeStore();
+  throwingStore.set = async () => { throw new Error('blobs down'); };
+  fn._test.setStore(throwingStore);
+  fetchCalls = [];
+  fetchImpl = async () => chatOk(0.039);
+  r = await fn.handler(postEvent({ action: 'generate', prompt: 'A red barn.' }));
+  b = JSON.parse(r.body);
+  check('store write fails -> 200 anyway, storedCopy false + warning', r.statusCode === 200 && b.status === 'ok' && b.storedCopy === false && typeof b.storeWarning === 'string' && b.storeWarning.length > 0, r.body.slice(0, 200));
+  check('store write fails -> nothing stored', [...store._map.keys()].filter((k) => k.indexOf('images/') === 0).length === 2);
+  fn._test.setStore(store);
+
   // --- handler: list returns newest first, all marked generated ---
   fetchCalls = [];
   r = await fn.handler(postEvent({ action: 'list' }));

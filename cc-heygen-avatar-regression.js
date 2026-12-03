@@ -189,6 +189,37 @@ async function main() {
   const s3 = JSON.parse(r.body);
   check('completed record -> no re-poll', r.statusCode === 200 && s3.jobStatus === 'completed' && fetchCalls.length === 0, r.body.slice(0, 160));
 
+  // --- status completed with NO signed urls + stored copy -> download URL ---
+  // (Dec 3, 2026) same hole as cc-heygen-video: OpenRouter only
+  // returns urls "when the stored copy exists", so a finished job
+  // can come back with urls: [] while the backup copy is stored.
+  const JOB3 = 'gen-vid-1789738600-QqWwEeRrTtYyUuIiOoPp';
+  const POLLING3 = 'https://eu.openrouter.ai/api/v1/videos/' + JOB3;
+  const UNSIGNED3 = POLLING3 + '/content';
+  await store.set('jobs/' + JOB3 + '.json', JSON.stringify({
+    jobId: JOB3, pollingUrl: POLLING3, status: 'pending',
+    resolution: '1080p', createdAt: '2026-12-03T04:00:00.000Z', updatedAt: '2026-12-03T04:00:00.000Z',
+  }));
+  fetchImpl = async (url) => {
+    if (url === POLLING3) {
+      return stubJson(200, { id: JOB3, status: 'completed', urls: [], unsigned_urls: [UNSIGNED3], expires_at: 1799999999, usage: { cost: 0.25, is_byok: false } });
+    }
+    return stubBytes(200, Buffer.from('fake-mp4-bytes'));
+  };
+  r = await fn.handler(postEvent({ action: 'status', jobId: JOB3 }));
+  const s5 = JSON.parse(r.body);
+  check('status completed, no urls + stored copy -> download URL', r.statusCode === 200 && s5.jobStatus === 'completed' && s5.videoUrl === '/.netlify/functions/cc-heygen-avatar?action=download&job=' + JOB3 && s5.storedCopy === true, r.body.slice(0, 240));
+  // Terminal record with stored copy but no videoUrl -> same URL, no re-poll.
+  await store.set('clips/' + JOB3 + '.mp4', Buffer.from('fake-mp4-bytes'));
+  await store.set('jobs/' + JOB3 + '.json', JSON.stringify({
+    jobId: JOB3, pollingUrl: POLLING3, status: 'completed', videoUrl: null, storedCopy: true,
+    resolution: '1080p', createdAt: '2026-12-03T04:00:00.000Z', updatedAt: '2026-12-03T04:00:00.000Z',
+  }));
+  fetchCalls = [];
+  r = await fn.handler(postEvent({ action: 'status', jobId: JOB3 }));
+  const s6 = JSON.parse(r.body);
+  check('completed record, no videoUrl + stored copy -> download URL, no re-poll', r.statusCode === 200 && s6.jobStatus === 'completed' && s6.videoUrl === '/.netlify/functions/cc-heygen-avatar?action=download&job=' + JOB3 && fetchCalls.length === 0, r.body.slice(0, 240));
+
   // --- handler: status failed ---
   const JOB2 = 'gen-vid-1789738315-ZzYyXxWwVvUuTtSsRrQq';
   store._map.set('jobs/' + JOB2 + '.json', JSON.stringify({
@@ -201,10 +232,12 @@ async function main() {
   check('status failed -> jobStatus failed + error', r.statusCode === 200 && s4.jobStatus === 'failed' && /audio track/.test(s4.error || ''), r.body.slice(0, 200));
 
   // --- handler: list newest first ---
+  // (Dec 3) 3 clips now: JOB_ID + JOB3 (the no-urls stored-copy job
+  // from the download-URL tests above) + JOB2.
   fetchCalls = [];
   r = await fn.handler(postEvent({ action: 'list' }));
   const l = JSON.parse(r.body);
-  check('list -> 2 clips, newest first', r.statusCode === 200 && l.clips.length === 2 && l.clips[0].jobId === JOB_ID, l.clips.map((c) => c.jobId));
+  check('list -> 3 clips, newest first', r.statusCode === 200 && l.clips.length === 3 && l.clips[0].jobId === JOB_ID, l.clips.map((c) => c.jobId));
 
   // --- handler: download serves the stored copy ---
   r = await fn.handler(getEvent({ action: 'download', job: JOB_ID }));
