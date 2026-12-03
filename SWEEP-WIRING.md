@@ -27,7 +27,7 @@ This doc covers the FIVE sweep additions. The two HeyGen jobs (Avatar 6 Turbo + 
 
 ### `netlify/functions/cc-heygen-video.js` — HeyGen Video 1
 Actions: `submit` / `status` / `list` / `download` + `?selftest=1`.
-- Body: `model`, prompt, `duration` (5–30 s int), `resolution` (480p/768p/1080p/2K), `aspect_ratio`, `generate_audio`, optional `frame_images` (first frame).
+- Body: `model`, prompt, `duration` (5–30 s int), `resolution` (480p/768p/1080p/2K), `aspect_ratio`, optional `frame_images` (first frame). `generate_audio` is NEVER sent — heygen-video-1 rejects it with a 400 (Dec 3 live failure, fixed same round).
 - Rates held: only the published {480p: $0.02, 2K: $0.075}; 768p/1080p estimates are `null` (rate unpublished — the live probe LEARNS the 1080p rate; update RATES from the verbatim probe cost). Cost cap uses the ceiling ($0.095/s reference rate × 30 s = $3.00 max per clip).
 - Shared `heygen-videos` Blobs store with the avatar function; jobs carry `kind: 'video'` (avatar jobs carry `kind: 'avatar'`).
 - Polling: 202 → `polling_url`; poll to `completed`; download stores a best-effort backup copy (≤6 MB) because signed URLs expire.
@@ -36,7 +36,7 @@ Actions: `submit` / `status` / `list` / `download` + `?selftest=1`.
 
 ### `netlify/functions/cc-scribe.js` — ElevenLabs Scribe v2
 Actions: `transcribe` / `job` / `transcript` / `list` + `?selftest=1`.
-- Ad-hoc audio (base64, ≤3 MB) or a `recordingId` from the `cc-dialer` Blobs store (Telnyx `call.recording.saved` records: id/callControlId, phone, name, market, at, durationSecs, url mp3/wav, format, channels).
+- Ad-hoc audio (base64, ≤3 MB) or a `recordingId` from the `cc-dialer` Blobs store (Telnyx `call.recording.saved` records: id/callControlId, phone, name, market, at, durationSecs, url mp3/wav, format, channels). **Recording downloads send `Authorization: Bearer TELNYX_API_KEY`** (Dec 3 fix — a bare GET 401s on Telnyx media URLs); the key var is the same one telnyx-lib.js uses, and a missing key fails closed with a plain message.
 - **One-pass cap 240 s (4 min)** — Netlify sync functions must answer in 26 s; Scribe runs ~10.7× real-time. Longer recordings are refused with a plain message, not a button.
 - Request: `{model, input_audio: {data: raw base64, NOT a data: URI, format}, language?, response_format: 'json'|'verbose_json', diarize?}` → `{text, usage: {cost}}`. **The response DOES carry the exact charge in `usage.cost`** (verified Dec 3 from OpenRouter's STT docs/blog — the earlier "no price in the response" premise was wrong).
 - Transcripts stored in `cc-dialer` key `transcripts` (max 200). `job` runs `router.complete()` thread-summarize / deal-check on the transcript (same prompts as openrouter-assist.js, "call transcript" for "thread").
@@ -58,8 +58,7 @@ Actions: `extract` / `presets` + `?selftest=1`.
 - Regression: `cc-extract-regression.js` — **35/35 PASS**.
 
 ### `netlify/functions/cc-voice-tts.js` — ElevenLabs + HeyGen Voice Turbo fallback (EDITED)
-- Fallback leg fires ONLY on ElevenLabs **401/402** (free-tier exhaustion): OpenRouter `:free` slug, voice `bram` (default male-sounding; verify by ear in the walkthrough, swap if wrong), mp3. Response header `X-Voice-Provider: elevenlabs | heygen-voice-fallback`.
-- No fallback on 500/timeout, no fallback without an OpenRouter key.
+- Fallback leg fires on ANY non-ok ElevenLabs answer (Dec 3 fix — was 401/402 only, but free-tier quota exhaustion answers 422 and 502d twice live with no fallback): OpenRouter `:free` slug, voice `bram` (default male-sounding; verify by ear in the walkthrough, swap if wrong), mp3. Response header `X-Voice-Provider: elevenlabs | heygen-voice-fallback`. Upstream ElevenLabs errors are now logged (status + body) and surfaced as a key-free `detail` on the 502 instead of being swallowed.
 - **Longevity risk:** a Nov 3, 2026 screenshot showed a "going away Nov 30" banner on the `:free` page; the live page Dec 3 still serves it as Free. The probe's voice leg proves it alive or dead — fallback only, so a dead `:free` costs nothing.
 - Regression: `cc-voice-tts-fallback-regression.js` — **17/17 PASS**.
 
@@ -69,7 +68,7 @@ Actions: `extract` / `presets` + `?selftest=1`.
 - `netlify/functions/cc-model-router.js` — header comments ONLY (SWEEP section documenting all five jobs + NOT-wired list). No behavior change.
 - `training.html` — clips list renamed "Clips" (kind labels, `durationSeconds` support, per-kind download/check routing via `VIDEO_API`); clip maker warns when the line came from the backup voice; NEW video-maker card (prompt, 5–30 s, 480p/1080p/2K, aspect, optional first frame, estimate, `pollVideoJob`).
 - `dialer.html` — Transcribe / Show transcript / Summarize / Check deal per recording; `loadTranscripts()` merges scribe-list flags; over-4-min calls get a plain note, not a button.
-- `photos-admin.html` — extract section in the gallery card (document-photo select + preset + results table); image-studio card (mode select with prefilled prompts for cleanup / after-repair / marketing / generate, reference from open session photo or upload, GENERATED badge on every image from the record's `generated` flag, past-images list).
+- `photos-admin.html` — extract section in the gallery card (document-photo select + preset + results table); image-studio card (mode select with prefilled prompts for cleanup / after-repair / marketing / generate, reference from open session photo or upload, GENERATED badge on every image from the record's `generated` flag, past-images list). **Dec 3 fix:** `setStudioPrompt()` was called before the `var STUDIO_PROMPTS` assignment, throwing at load and leaving the Extract/Generate buttons unbound (Assess worked) — the prefill call now runs after the assignment, and the Extract guard reports on screen instead of dying silently.
 - `ai-assistant.js` — "Watch Sam introduce himself" hook filters `kind === 'avatar'` (pre-kind clips default to avatar).
 
 ## Offline test results (Dec 3, ~4:20–4:45 AM)

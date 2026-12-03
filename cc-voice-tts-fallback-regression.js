@@ -113,11 +113,27 @@ async function main() {
   r = await fn.handler(postEvent({ voice_id: ROGER, text: 'Hi, I am Sam.' }));
   check('fallback 401: -> 200 via HeyGen', r.statusCode === 200 && r.headers['X-Voice-Provider'] === 'heygen-voice-fallback', r.statusCode);
 
-  // --- NO fallback on transient errors: ElevenLabs 500 -> 502, one call ---
+  // --- fallback: ANY non-ok ElevenLabs answer falls back (Dec 3 fix) ---
+  // Free-tier quota exhaustion answers 422, not 401/402 — the old
+  // 401/402-only trigger let a quota-out call 502 twice live.
+  for (const status of [422, 429, 500]) {
+    fetchCalls = [];
+    fetchImpl = async (url) => {
+      if (url === SPEECH_URL) return stubAudio(200, HG_MP3);
+      return stubJson(status, { detail: { message: 'elevenlabs said no' } });
+    };
+    r = await fn.handler(postEvent({ voice_id: ROGER, text: 'Hi, I am Sam.' }));
+    check('fallback ' + status + ': -> 200 via HeyGen, fallback header', r.statusCode === 200 && r.headers['X-Voice-Provider'] === 'heygen-voice-fallback', r.statusCode);
+  }
+
+  // --- fallback also fails -> 502 WITH the upstream error surfaced ---
   fetchCalls = [];
-  fetchImpl = async () => stubJson(500, { detail: 'server error' });
+  fetchImpl = async (url) => {
+    if (url === SPEECH_URL) return stubJson(402, { error: { message: 'no credit' } });
+    return stubJson(500, { detail: { message: 'quota_exceeded' } });
+  };
   r = await fn.handler(postEvent({ voice_id: ROGER, text: 'Hi, I am Sam.' }));
-  check('ElevenLabs 500 -> 502, no fallback call', r.statusCode === 502 && fetchCalls.length === 1, { status: r.statusCode, calls: fetchCalls.length });
+  check('ElevenLabs 500 + fallback fails -> 502 with upstream detail', r.statusCode === 502 && JSON.parse(r.body).detail && JSON.parse(r.body).detail.indexOf('HTTP 500') !== -1 && JSON.parse(r.body).detail.indexOf('quota_exceeded') !== -1, r.body.slice(0, 200));
 
   // --- NO fallback without an OpenRouter key: 402 -> 502, one call ---
   delete process.env.OPENROUTER_API_KEY;
@@ -159,6 +175,12 @@ async function main() {
   check('text over 800 chars -> 400, no fetch', r.statusCode === 400 && fetchCalls.length === 0, r.statusCode);
   r = await fn.handler(postEvent({ voice_id: ROGER, text: 'Hi.' }, false));
   check('no admin cookie -> 401', r.statusCode === 401, r.statusCode);
+
+  // --- GET voices list: error surfaces the upstream detail too ---
+  fetchCalls = [];
+  fetchImpl = async () => stubJson(500, { detail: { message: 'quota_exceeded' } });
+  r = await fn.handler(getEvent());
+  check('GET voices 500 -> 502 with upstream detail', r.statusCode === 502 && JSON.parse(r.body).detail && JSON.parse(r.body).detail.indexOf('HTTP 500') !== -1, r.body.slice(0, 200));
 
   // --- GET voices list unchanged ---
   fetchCalls = [];

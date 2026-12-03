@@ -24,14 +24,16 @@ const MAX_TEXT_CHARS = 800;
 const COOKIE_NAME = 'lm_auth';
 
 // ---- OpenRouter fallback voice (Dec 3, 2026 — sweep wiring) ----
-// ElevenLabs is the ONLY primary voice (Sam = Roger). When its
-// 10k-char/mo free tier runs out it answers 401/402 — and ONLY
-// then, this function falls back to HeyGen Voice Turbo through
-// OpenRouter. The fallback is NEVER a primary: the page never
-// selects it, and the response carries
-// X-Voice-Provider: heygen-voice-fallback so the caller knows the
-// voice changed (e.g. the training clip maker warns that Sam's
-// voice was out and the clip uses the backup voice).
+// ElevenLabs is the ONLY primary voice (Sam = Roger). When it fails
+// for ANY reason — 401/402 AND quota-out 422, 429, 500, timeouts —
+// this function falls back to HeyGen Voice Turbo through OpenRouter.
+// (Dec 3 fix: the trigger was 401/402 only, but free-tier quota
+// exhaustion answers 422, so a quota-out call 502d twice live with
+// no fallback. The response carries X-Voice-Provider:
+// heygen-voice-fallback so the caller knows the voice changed, e.g.
+// the training clip maker warns that Sam's voice was out and the
+// clip uses the backup voice.) The fallback is NEVER a primary: the
+// page never selects it.
 //
 // PRICE CORRECTION (live OpenRouter model page, Dec 3, 2026): the
 // free variant is heygen/heygen-voice-1-turbo:free — $0. The BARE
@@ -117,7 +119,11 @@ async function speakWithFallback(text) {
         response_format: 'mp3',
       }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const raw = await res.text().catch(() => '');
+      console.error('[cc-voice-tts] fallback HTTP ' + res.status + ': ' + raw.slice(0, 300));
+      return null;
+    }
     const ct = String((res.headers && res.headers.get && res.headers.get('content-type')) || '');
     if (ct && ct.indexOf('audio/') === -1 && ct.indexOf('application/octet-stream') === -1) return null;
     const buf = Buffer.from(await res.arrayBuffer());
@@ -129,6 +135,7 @@ async function speakWithFallback(text) {
       isBase64Encoded: true,
     };
   } catch (e) {
+    console.error('[cc-voice-tts] fallback throw: ' + String((e && e.message) || e));
     return null;
   }
 }
@@ -145,7 +152,14 @@ exports.handler = async (event) => {
       const res = await fetchWithTimeout(API_BASE + '/voices', {
         headers: { 'xi-api-key': apiKey },
       });
-      if (!res.ok) return json(502, { error: 'Voice list is unavailable right now.' });
+      if (!res.ok) {
+        // (Dec 3 fix) the upstream error used to be swallowed: log the
+        // status + body to the Netlify logs and surface a key-free
+        // detail so the caller can tell a quota-out from a bad key.
+        const raw = await res.text().catch(() => '');
+        console.error('[cc-voice-tts] ElevenLabs voices HTTP ' + res.status + ': ' + raw.slice(0, 300));
+        return json(502, { error: 'Voice list is unavailable right now.', detail: 'ElevenLabs answered HTTP ' + res.status + (raw ? ': ' + raw.slice(0, 200) : '') });
+      }
       const data = await res.json();
       const voices = (data.voices || []).map((v) => {
         const labels = v.labels || {};
@@ -184,14 +198,17 @@ exports.handler = async (event) => {
         }
       );
       if (!res.ok) {
-        // Free-tier exhaustion (401/402) is the ONLY fallback trigger:
-        // a transient ElevenLabs failure (500/timeout) must surface
-        // as the 502 below, not silently change Sam's voice.
-        if ((res.status === 401 || res.status === 402) && process.env.OPENROUTER_API_KEY) {
+        // (Dec 3 fix) the upstream error used to be swallowed — the
+        // live failure 502d twice with nothing in the Netlify logs.
+        // Log the status + body, then fall back on ANY non-ok
+        // ElevenLabs answer (quota exhaustion is a 422, not 401/402).
+        const raw = await res.text().catch(() => '');
+        console.error('[cc-voice-tts] ElevenLabs TTS HTTP ' + res.status + ': ' + raw.slice(0, 300));
+        if (process.env.OPENROUTER_API_KEY) {
           const fb = await speakWithFallback(text);
           if (fb) return fb;
         }
-        return json(502, { error: 'The voice could not speak that line right now.' });
+        return json(502, { error: 'The voice could not speak that line right now.', detail: 'ElevenLabs answered HTTP ' + res.status + (raw ? ': ' + raw.slice(0, 200) : '') });
       }
       const buf = Buffer.from(await res.arrayBuffer());
       return {
@@ -204,6 +221,7 @@ exports.handler = async (event) => {
 
     return json(405, { error: 'Method not allowed.' });
   } catch (e) {
+    console.error('[cc-voice-tts] handler throw: ' + String((e && e.message) || e));
     return json(502, { error: 'Voice service did not answer. Try again.' });
   }
 };

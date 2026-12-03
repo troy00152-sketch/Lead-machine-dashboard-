@@ -242,6 +242,18 @@ const b64 = (buf) => buf.toString('base64');
   const admin = fs.readFileSync(path.join(__dirname, 'photos-admin.html'), 'utf8');
   check('photos-admin.html uses both admin endpoints', admin.includes('/.netlify/functions/photo-link') && admin.includes('/.netlify/functions/photo-upload'));
   check('photos-admin.html has NO personal number', !admin.includes('565-7810'));
+  // Dec 3 load-order crash: setStudioPrompt() was called BEFORE the
+  // `var STUDIO_PROMPTS` assignment, so the script threw TypeError at
+  // load and the Extract/Generate bindings never ran (Assess worked).
+  // The first prefill call must come after the assignment, and both
+  // later button bindings must come after the prefill call.
+  const studioAssignAt = admin.indexOf('var STUDIO_PROMPTS = {');
+  const studioCallAt = admin.indexOf('setStudioPrompt();');
+  const assessBindAt = admin.indexOf("$('assessBtn').addEventListener");
+  const extractBindAt = admin.indexOf("$('extractBtn').addEventListener");
+  const studioBindAt = admin.indexOf("$('studioBtn').addEventListener");
+  check('photos-admin: setStudioPrompt() is first called AFTER STUDIO_PROMPTS is assigned', studioAssignAt !== -1 && studioCallAt !== -1 && studioCallAt > studioAssignAt, JSON.stringify({ assign: studioAssignAt, call: studioCallAt }));
+  check('photos-admin: Assess, Extract + Generate bindings exist in that order', assessBindAt !== -1 && extractBindAt > assessBindAt && studioBindAt > extractBindAt, JSON.stringify({ assess: assessBindAt, extract: extractBindAt, studio: studioBindAt }));
   const gate = fs.readFileSync(path.join(__dirname, 'netlify', 'edge-functions', 'gate.ts'), 'utf8');
   check('gate.ts passes photos.html + photo-upload through publicly', gate.includes('"/photos.html"') && gate.includes('"/.netlify/functions/photo-upload"'));
   check('gate.ts does NOT open photo-link publicly', !gate.includes('"/.netlify/functions/photo-link"') && !gate.includes('"/photos-admin.html"'));

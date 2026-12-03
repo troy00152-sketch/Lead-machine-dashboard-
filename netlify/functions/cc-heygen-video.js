@@ -50,7 +50,10 @@
 // 402 / credit-worded errors -> 402 'no_credit'.
 //
 // POST { action: 'submit', prompt, duration (5-30), resolution?,
-//        aspect_ratio?, firstFrame?, generate_audio?, title? }
+//        aspect_ratio?, firstFrame?, title? }
+//      NOTE: generate_audio is NEVER sent — heygen-video-1 rejects it
+//      with a 400 ("generate_audio is not supported for this model").
+//      The prompt drives the scene audio.
 //      -> { status:'ok', jobId, pollingUrl, status:'pending',
 //           estimatedCostUsd (null when the rate is unpublished) }
 // POST { action: 'status', jobId }
@@ -223,7 +226,11 @@ async function handleSubmit(event, body) {
   if (aspectRatio !== null && ASPECT_RATIOS.indexOf(aspectRatio) === -1) {
     return bad('aspect_ratio must be one of: ' + ASPECT_RATIOS.join(', ') + '.');
   }
-  const generateAudio = body.generate_audio === undefined ? true : body.generate_audio === true;
+  // heygen-video-1 does NOT accept generate_audio (live 400, Dec 3:
+  // "generate_audio is not supported for this model") — the field is
+  // never sent. The prompt drives the scene audio. A caller-supplied
+  // generate_audio is ignored, never forwarded.
+  const generateAudio = false;
   let firstFrame = null;
   if (body.firstFrame != null && body.firstFrame !== '') {
     firstFrame = parseDataUri(body.firstFrame);
@@ -253,7 +260,6 @@ async function handleSubmit(event, body) {
     prompt,
     duration,
     resolution,
-    generate_audio: generateAudio,
   };
   if (aspectRatio) reqBody.aspect_ratio = aspectRatio;
   if (firstFrame) {

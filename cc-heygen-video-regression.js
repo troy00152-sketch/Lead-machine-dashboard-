@@ -140,11 +140,11 @@ async function main() {
   let b = JSON.parse(r.body);
   check('submit 202 -> 200 ok', r.statusCode === 200 && b.status === 'ok' && b.jobId === JOB_ID, r.body.slice(0, 200));
   check('submit: posts to /api/v1/videos (not chat)', fetchCalls.length === 1 && fetchCalls[0].url === 'https://openrouter.ai/api/v1/videos', fetchCalls.map((c) => c.url));
-  check('submit: body has Video 1 model + duration + 480p + audio on, no frame_images', (() => {
+  check('submit: body has Video 1 model + duration + 480p, NO generate_audio, no frame_images', (() => {
     const sent = JSON.parse(fetchCalls[0].opts.body);
     return sent.model === 'heygen/heygen-video-1'
       && sent.duration === 5 && sent.resolution === '480p'
-      && sent.aspect_ratio === '16:9' && sent.generate_audio === true
+      && sent.aspect_ratio === '16:9' && !('generate_audio' in sent)
       && !sent.frame_images;
   })());
   check('submit: 5s @480p estimates $0.10', b.estimatedCostUsd === 0.1, b.estimatedCostUsd);
@@ -177,15 +177,27 @@ async function main() {
   const rec2 = JSON.parse(store._map.get('jobs/' + JOB_ID + '.json'));
   check('submit: hasFirstFrame stored', rec2.hasFirstFrame === true, rec2.hasFirstFrame);
 
-  // --- handler: submit generate_audio false -> passed through ---
+  // --- handler: generate_audio is NEVER sent (live 400, Dec 3) ---
+  // heygen-video-1 rejects the field outright, so the function omits
+  // it even when the caller asks for audio on — the prompt drives it.
   fetchCalls = [];
   r = await fn.handler(postEvent({
     action: 'submit', prompt: 'Silent b-roll.', duration: 5, generate_audio: false,
   }));
-  check('submit generate_audio false -> body carries false', (() => {
+  check('submit generate_audio false -> field still omitted', (() => {
     const sent = JSON.parse(fetchCalls[0].opts.body);
-    return sent.generate_audio === false;
+    return !('generate_audio' in sent);
   })());
+  fetchCalls = [];
+  r = await fn.handler(postEvent({
+    action: 'submit', prompt: 'Talking head.', duration: 5, generate_audio: true,
+  }));
+  check('submit generate_audio true -> field STILL omitted (model rejects it)', (() => {
+    const sent = JSON.parse(fetchCalls[0].opts.body);
+    return !('generate_audio' in sent);
+  })());
+  const rec3 = JSON.parse(store._map.get('jobs/' + JOB_ID + '.json'));
+  check('submit: job record carries generateAudio false', rec3.generateAudio === false, rec3.generateAudio);
 
   // --- handler: 402 -> 402 no_credit; unreadable -> 502 ---
   fetchImpl = async () => stubJson(402, { error: { message: 'insufficient credits' } });

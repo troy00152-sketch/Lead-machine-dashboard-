@@ -173,6 +173,9 @@ async function main() {
   check('empty transcript -> 502', r.statusCode === 502, r.statusCode);
 
   // --- handler: transcribe a stored recording (download + store) ---
+  // Telnyx media downloads need the API key as a Bearer token
+  // (Dec 3 fix — a bare GET 401s). The suite sets the TEST key here.
+  process.env.TELNYX_API_KEY = 'sk-test-telnyx';
   await store.set('recordings', JSON.stringify({ recordings: [{
     id: 'cc-123', phone: '3175550100', name: 'Test Seller', market: 'indianapolis',
     at: Date.now(), durationSecs: 120, url: REC_URL, format: 'mp3', channels: 'single',
@@ -187,8 +190,19 @@ async function main() {
   b = JSON.parse(r.body);
   check('transcribe recording -> 200 ok, stored', r.statusCode === 200 && b.status === 'ok' && b.stored === true && b.recordingId === 'cc-123', r.body.slice(0, 160));
   check('transcribe recording: downloads the Telnyx URL first, then STT', fetchCalls.length === 2 && fetchCalls[0].url === REC_URL && fetchCalls[1].url === STT_URL, fetchCalls.map((c) => c.url));
+  check('transcribe recording: download carries Bearer TELNYX_API_KEY', (() => {
+    const dl = fetchCalls[0];
+    return dl.opts && dl.opts.headers && dl.opts.headers.Authorization === 'Bearer sk-test-telnyx';
+  })(), fetchCalls[0] && fetchCalls[0].opts && fetchCalls[0].opts.headers);
   const tmap = (await store.get('transcripts', { type: 'json' }).catch(() => null)) || {};
   check('transcript saved in cc-dialer transcripts map', tmap['cc-123'] && tmap['cc-123'].text === TRANSCRIPT && tmap['cc-123'].cost_usd === 0.00732, tmap['cc-123']);
+
+  // --- handler: no Telnyx key -> fail closed, no bare download ---
+  delete process.env.TELNYX_API_KEY;
+  fetchCalls = [];
+  r = await fn.handler(postEvent({ action: 'transcribe', recordingId: 'cc-123' }));
+  check('no TELNYX_API_KEY -> 502 naming the missing key, no fetch', r.statusCode === 502 && JSON.parse(r.body).error.indexOf('TELNYX_API_KEY') !== -1 && fetchCalls.length === 0, r.body.slice(0, 200));
+  process.env.TELNYX_API_KEY = 'sk-test-telnyx';
 
   // --- handler: recording over the 4-min cap -> 400, no download ---
   await store.set('recordings', JSON.stringify({ recordings: [{

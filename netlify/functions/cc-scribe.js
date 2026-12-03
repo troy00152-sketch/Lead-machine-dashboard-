@@ -14,7 +14,14 @@
 // What it does: transcribe Sam's inbound seller calls and Troy's
 // calls from the recordings the Telnyx webhook already stores in
 // the 'cc-dialer' Blobs store (call.recording.saved -> recordings
-// list, see telnyx-voice-webhook.js / cc-dialer-api.js). A stored
+// list, see telnyx-voice-webhook.js / cc-dialer-api.js). The stored
+// recording.url is a Telnyx media URL: it needs the Telnyx API key
+// as a Bearer token to download (bare GET 401s — Dec 3 live
+// failure). The key is TELNYX_API_KEY, the same env var
+// telnyx-lib.js / telnyx-voice-lib.js / cc-buyer-blast.js use —
+// never in code, never in the browser. If it is not set in Netlify
+// the transcribe call fails closed with a plain message instead of
+// a bare download attempt.
 // transcript feeds the existing summarize / deal-check chains
 // through cc-model-router.js — same prompts as openrouter-assist.js,
 // adapted from "text thread" to "call transcript".
@@ -282,14 +289,28 @@ async function handleTranscribe(event, body) {
     }
     format = String(recording.format || 'mp3').toLowerCase();
     if (AUDIO_FORMATS.indexOf(format) === -1) format = 'mp3';
+    // Telnyx media URLs need the API key as a Bearer token (Dec 3
+    // fix: a bare GET 401s, so all three live recordings failed the
+    // download and zero Scribe inference ran). Same env var name as
+    // telnyx-lib.js / telnyx-voice-lib.js — TELNYX_API_KEY.
+    const telnyxKey = process.env.TELNYX_API_KEY || '';
+    if (!telnyxKey) {
+      console.error('[cc-scribe] recording download refused: TELNYX_API_KEY is not set in this Netlify site’s environment variables');
+      return json(502, { status: 'error', error: 'Could not download that recording (the Telnyx key is not configured — add TELNYX_API_KEY to this Netlify site’s environment variables, then redeploy).' });
+    }
     let dl;
     try {
-      dl = await fetchWithTimeout(recording.url, { method: 'GET' }, DOWNLOAD_TIMEOUT_MS);
+      dl = await fetchWithTimeout(recording.url, {
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + telnyxKey },
+      }, DOWNLOAD_TIMEOUT_MS);
     } catch (e) {
+      console.error('[cc-scribe] recording download throw: ' + String((e && e.message) || e));
       return json(502, { status: 'error', error: 'Could not download that recording — try again in a moment.' });
     }
     if (!dl.ok) {
-      return json(502, { status: 'error', error: 'Could not download that recording (the audio file said no).' });
+      console.error('[cc-scribe] recording download HTTP ' + dl.status + ' for ' + recording.id);
+      return json(502, { status: 'error', error: 'Could not download that recording (Telnyx answered HTTP ' + dl.status + ').' });
     }
     const ab = await dl.arrayBuffer().catch(() => null);
     if (!ab || !ab.byteLength) return json(502, { status: 'error', error: 'That recording downloaded empty.' });

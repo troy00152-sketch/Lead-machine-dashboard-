@@ -412,7 +412,12 @@
   $('refreshBtn').addEventListener('click', loadSessions);
   loadSessions();
   loadStudioList();
-  setStudioPrompt();
+  // NOTE (Dec 3 fix): setStudioPrompt() used to be called HERE — but
+  // it reads STUDIO_PROMPTS, a `var` assigned ~60 lines below, so the
+  // call threw TypeError at load and killed the script before the
+  // Extract/Generate bindings ran (Assess worked; both later buttons
+  // were dead). The call now lives after the STUDIO_PROMPTS
+  // definition, next to the studioMode change binding.
 
   // ---- field extraction + image studio (Dec 3, 2026 — sweep) ----
   function blobToDataUrl(blob) {
@@ -472,7 +477,10 @@
 
   $('extractBtn').addEventListener('click', function () {
     var btn = $('extractBtn');
-    if (!currentToken || btn.disabled) return;
+    // (Dec 3 fix) this guard used to die silently when currentToken
+    // was falsy — say so on screen instead of swallowing the click.
+    if (!currentToken) { $('extractHint').textContent = 'Open a photo session first, then pick a document photo.'; return; }
+    if (btn.disabled) return;
     var idx = Number($('extractDoc').value);
     var photo = currentPhotos[idx];
     if (!photo) { $('extractHint').textContent = 'Pick a document photo first.'; return; }
@@ -515,9 +523,10 @@
   };
   function setStudioPrompt() {
     var mode = $('studioMode').value;
-    $('studioPrompt').value = STUDIO_PROMPTS[mode] || '';
+    $('studioPrompt').value = (STUDIO_PROMPTS || {})[mode] || '';
   }
   $('studioMode').addEventListener('change', setStudioPrompt);
+  setStudioPrompt(); // first prefill — AFTER the STUDIO_PROMPTS assignment above
   $('studioUpload').addEventListener('change', function () {
     var f = $('studioUpload').files && $('studioUpload').files[0];
     if (!f) { studioUploadDataUrl = null; $('studioRefName').textContent = ''; return; }
