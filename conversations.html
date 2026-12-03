@@ -368,6 +368,102 @@
   /* FP8 green Call button. */
   .call-green{background:#16a34a;color:#fff;border-color:#16a34a}
   .call-green:disabled{opacity:.5}
+  /* ---- Dec 2, 2026 — Messages-bigger fix (Troy, live: the messages
+     area is too small to read — at 1440x900 it held 68px and zero
+     whole bubbles; at 1512x982, 167px and one). The thread head
+     (~241px) + composer + dialer pod squeezed the messages to
+     68–183px. This block buys the messages area ~110–140px back by
+     compressing the head and the bottom chrome, and makes the
+     bubbles easier to read (15px text, roomier padding). Nothing
+     here changes behavior: all ids, buttons, and the DND banner's
+     JS-rendered structure are untouched. Dec 2, 2026 evening —
+     messages-room round 2 folded latest-first in (renderMessages:
+     atTop now scrolls to box.scrollHeight, newest message on open),
+     so this file opens on the LATEST message. */
+  /* Thread head: name + phone line share one row (avatar 32px). */
+  #threadPane .pane-head{padding:10px 14px}
+  .thread-idrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .thread-idrow #threadTitle{margin:0;flex:none}
+  .thread-idrow #threadTitle .avatar.head{width:32px;height:32px;font-size:14px}
+  .thread-idrow #threadSub{flex:1;min-width:0}
+  /* DND banner: one slim line — text + Unblock inline on the right
+     (was: text line + Unblock centred on a second line, 67px). The
+     .hidden override MUST stay: #dndBanner (1,0,0) outranks
+     .dnd-banner.hidden (0,2,0), so without it the banner would
+     show as an empty red bar on every thread. */
+  #dndBanner{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px;padding:6px 10px}
+  #dndBanner.hidden{display:none}
+  #dndBanner .db-line1{flex:1;min-width:0;display:flex;gap:10px;align-items:center}
+  #dndBanner .db-unblock{margin-top:0;text-align:left;flex:none}
+  /* Messages: more of the pane (padding 16->12), bigger text. */
+  #threadPane .messages{padding:12px 14px}
+  #messages .msg{padding:11px 14px}
+  #messages > .msg{max-width:78%}
+  #messages .msg .m-body{font-size:15px;line-height:1.5}
+  /* Bottom chrome: slimmer composer + pod so the messages keep
+     what the head gave back. */
+  #threadPane .sendbox{padding:8px 14px}
+  #threadPane .sendbox textarea{min-height:38px}
+  #threadPane #dialerPod{margin-top:8px;padding:8px}
+  /* ---- Dec 2, 2026 — Messages-room round 2 (Troy, live: the messages
+     strip is STILL thin at 1440x900 — one whole bubble — and the call
+     section + New conversation area are cramped). Live-measured on
+     the DEPLOYED PR #146 file: messages 182px at 1919x998,
+     ~166px at 1512x982, 68–84px at 1440x900. The viewport is eaten
+     by fixed chrome: topbar + six stat cards + tabs ≈353px, thread
+     head ≈241px, composer + dial pod ≈204px = 798px of 998px. The
+     round-1 trim (inline metrics, ~60px) is NOT enough for the
+     350–400px target at 1440x900 — the strip has to go. So, on the
+     Conversations tab only (desktop), the six-card strip + its
+     Updated note hide and a one-line summary bar takes their place
+     (~26px instead of ~205px, ~180px handed back to the panes).
+     NO numbers are lost: the full per-market breakdown lives on
+     the Analytics tab (renderAnalytics: KPIs + by-market table +
+     failures), one click away, and the slim bar keeps today's
+     totals + per-market sent + Updated time in view. The strip
+     comes back automatically on every other top tab (the .tab-conv
+     class is set by setTopTab and hardcoded in the markup, since
+     the page boots on Conversations). The round-1 inline-metrics
+     rules below stay: they still tighten the strip wherever it
+     DOES show (Analytics and the other tabs). Desktop only
+     (min-width:1101px): the 721–1100px scrolling page and the
+     phone layout are untouched. */
+  @media (min-width:1101px){
+    .wrap{padding-top:14px;padding-bottom:10px}
+    .topbar{margin-bottom:10px}
+    .topbar h1{font-size:20px}
+    #statsUpdated{margin-bottom:8px}
+    .cc-top-tabs{padding-top:8px}
+    .cc-top-tabs .cc-tab{padding-top:6px;padding-bottom:6px}
+    /* Strip collapse, Conversations tab only: the cards + Updated
+       note hide, the one-line summary bar shows instead. */
+    .wrap.tab-conv #statCards{display:none}
+    .wrap.tab-conv #statsUpdated{display:none}
+    #statsSlim{display:none}
+    .wrap.tab-conv #statsSlim{display:block;margin:6px 0 0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .statcard{padding:8px 12px}
+    .statcard .mkt{margin-bottom:4px}
+    .statcard .nums{gap:6px 12px}
+    .statcard .nums > div{display:flex;align-items:baseline;gap:6px}
+    .statcard .n{font-size:18px}
+    /* Call section, roomier — dial bar + keypad drawer themselves
+       keep their ids and behavior; the bar is taller with full-size
+       buttons, the pod gets its padding back plus a real gap under
+       the composer, and the audio pair lives here in the pod (one
+       pair only — see the pod markup). The messages box gets a
+       scrollbar you can actually see and grab (Troy: "can't scroll
+       properly") instead of the macOS overlay auto-hide. */
+    #threadPane #dialerPod{margin-top:14px;padding:12px}
+    #threadPane .dial-bar{gap:10px}
+    #threadPane .dial-bar{min-height:48px}
+    #threadPane .dial-bar .btn{padding:10px 14px;font-size:14px}
+    #threadPane .messages{scrollbar-width:thin}
+    #threadPane .messages::-webkit-scrollbar{width:12px}
+    #threadPane .messages::-webkit-scrollbar-thumb{background:var(--muted);border-radius:6px}
+    #threadPane .messages::-webkit-scrollbar-track{background:transparent}
+    /* New conversation: breathing room around the button. */
+    #newThreadBtn{padding:8px 16px}
+  }
   /* FP9 composer (two states). */
   .composer-collapsed{display:flex;gap:8px;align-items:flex-end;width:100%}
   .composer-collapsed .composer-channel{flex:none;max-width:110px}
@@ -491,7 +587,7 @@
 <script src="https://unpkg.com/@telnyx/webrtc@2.28.2/lib/bundle.js" defer onerror="__telnyxSdkError()"></script>
 </head>
 <body>
-<div class="wrap">
+<div class="wrap tab-conv"><!-- tab-conv: boots on Conversations; setTopTab keeps it in step so CSS can hide the stat strip on this tab only (Dec 2 messages-room round 2). -->
   <div class="topbar">
     <div>
       <h1>💬 <span>Conversations</span></h1>
@@ -518,6 +614,11 @@
        (the blank middle) — and the block was duplicated, printing the
        note twice. renderStats writes this div once. -->
   <div class="note" id="statsUpdated"></div>
+  <!-- Dec 2, 2026 — messages-room round 2: one-line summary bar.
+       Shown only on the Conversations tab at desktop widths, where
+       it replaces the six-card strip (hidden there). Written by
+       renderStats; the full breakdown lives on the Analytics tab. -->
+  <div class="note" id="statsSlim"></div>
 
   <!-- Top tabs (Dec 1, 2026 — fresh parity, HL): Conversations /
        Manual Actions / Snippets / Trigger Links / Analytics / Settings. -->
@@ -547,7 +648,7 @@
           <span class="spacer" style="flex:1"></span>
           <span id="threadCount"></span>
         </label>
-        <div style="margin-top:10px">
+        <div style="margin-top:14px">
           <button class="btn small" id="newThreadBtn" type="button">＋ New conversation</button>
         </div>
         <!-- New conversation: one manual text to a brand-new number.
@@ -578,11 +679,13 @@
     <!-- CENTER: open thread -->
     <section class="pane" id="threadPane" aria-label="Open conversation">
       <div class="pane-head">
-        <h2 id="threadTitle">No conversation selected</h2>
-        <div class="note" id="threadSub"></div>
+        <div class="thread-idrow">
+          <h2 id="threadTitle">No conversation selected</h2>
+          <div class="note" id="threadSub"></div>
+        </div>
         <div id="dndBanner" class="dnd-banner hidden"></div>
         <div id="oppChip"></div>
-        <div style="display:flex;gap:6px;align-items:center;margin-top:8px;flex-wrap:wrap">
+        <div style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap">
           <button class="btn small" id="threadFilterBtn" type="button" disabled title="Filter messages">💬⌄</button>
           <button class="btn small call-green" id="callBtn" type="button" disabled>📞 Call</button>
           <button class="btn small hidden" id="threadArchiveBtn" type="button" disabled title="Archive conversation">🗀 Archive</button>
@@ -591,15 +694,18 @@
           <button class="btn small" id="threadDeleteBtn" type="button" disabled title="Delete Conversation">🗑</button>
           <button class="btn small hidden" id="contactPanelReopen" type="button" title="Show contact details">Contact details ›</button>
           <span class="note" id="callStatus"></span>
+          <!-- Connect audio (same softphone as the Dialer page): connect once
+               per browser and answered sellers ring in here. Without it the
+               call still dials, but this tab has nowhere to hear the seller.
+               Dec 2, 2026 — messages-room round 2: the single audio pair
+               lives in the dialer pod now, below the composer with the
+               dial bar — NOT in this row. The head carried it here since
+               the messages-bigger fix, and the pod carried a duplicate
+               pair; both are gone, one pair in the pod, so this action
+               row fits one line at 1512/1440 and the head gives the
+               messages another ~26px. -->
         </div>
         <div id="threadMsgFilterRow" class="hidden" style="margin-top:6px"><span class="note" id="threadMsgFilterLabel"></span> <button type="button" class="btn small" id="threadMsgFilterClear">Show all</button></div>
-        <!-- Connect audio (same softphone as the Dialer page): connect once
-             per browser and answered sellers ring in here. Without it the
-             call still dials, but this tab has nowhere to hear the seller. -->
-        <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
-          <button class="btn small" id="audioBtn" type="button">🎧 Connect audio</button>
-          <span class="note" id="audioStatus">Audio not connected yet.</span>
-        </div>
         <!-- Incoming-call banner: a seller calling one of our numbers
              rings this browser — Answer / Decline here. It only shows
              for a call that arrives while NO outgoing call is active:
@@ -665,7 +771,7 @@
           <div class="composer-sendrow"><span class="note" id="composerModeNote"></span><span style="flex:1"></span><span id="composerSendSlot"></span></div>
         </div>
       </form>
-      <div class="note" id="segCount" style="padding:0 14px 10px;text-align:right"></div>
+      <div class="note" id="segCount" style="padding:0 14px 6px;text-align:right"></div>
       <!-- Dialer pod (GoHighLevel-style): dial any number from the
            thread, pick which of our numbers it goes out from, keypad
            for DTMF while on a call. Hidden until a thread is open.
@@ -694,9 +800,15 @@
           <button class="btn small primary" id="dialCallBtn" type="button" disabled>📞 Call</button>
           <button class="btn small" id="dialKeypadToggle" type="button" title="Show keypad" aria-expanded="false">⌨️ Keypad</button>
         </div>
-        <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
-          <button class="btn small" id="podAudioBtn" type="button">🎧 Connect audio</button>
-          <span class="note" id="podAudioStatus"></span>
+        <!-- Dec 2, 2026 — messages-room round 2: the ONE audio pair
+             lives here in the pod, below the dial bar and above the
+             keypad drawer — always visible with the dial bar. It used
+             to live in the thread head, with a duplicate pair here in
+             the pod; both are gone, one pair in the pod, so the head's
+             action row fits one line and the messages gain ~26px. -->
+        <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+          <button class="btn small" id="audioBtn" type="button">🎧 Connect audio</button>
+          <span class="note" id="audioStatus">Audio not connected yet.</span>
         </div>
         <div class="dial-keypad-wrap" id="dialKeypadWrap" hidden>
           <div class="keypad" id="dialKeypad">
@@ -1294,6 +1406,11 @@ function renderStats() {
     // cannot break the card row.
     var upd0 = document.getElementById('statsUpdated');
     if (upd0) upd0.textContent = '';
+    // Dec 2, 2026 — messages-room round 2: the slim summary bar
+    // mirrors the Updated note — empty before the first load, an
+    // error line (never a stale number) when the scan fails.
+    var slim0 = document.getElementById('statsSlim');
+    if (slim0) slim0.textContent = state.statsError ? 'Today\u2019s numbers could not load \u2014 retrying.' : '';
     el.innerHTML = html;
     return;
   }
@@ -1312,6 +1429,19 @@ function renderStats() {
   // textContent, not innerHTML: no escaping needed by construction.
   var upd = document.getElementById('statsUpdated');
   if (upd) upd.textContent = state.statsAt ? ('Updated ' + fmtTime(state.statsAt)) : '';
+  // Dec 2, 2026 — messages-room round 2: the slim summary bar —
+  // today's totals + per-market sent + Updated time — replaces
+  // the six-card strip on the Conversations tab (desktop). The
+  // full breakdown lives on the Analytics tab.
+  var slim = document.getElementById('statsSlim');
+  if (slim) {
+    var tt = state.stats.totals || {};
+    var pp = state.stats.perMarket || {};
+    var sentBits = ['indianapolis', 'carolina', 'kansascity', 'cleveland', 'florida'].map(function (m) {
+      return (MARKET_LABELS[m] || m) + ' ' + ((pp[m] && pp[m].sent) || 0);
+    }).join(' \u00b7 ');
+    slim.textContent = 'Today \u2014 Sent ' + (tt.sent || 0) + ' \u00b7 Replies ' + (tt.replies || 0) + ' \u00b7 Failed ' + (tt.failed || 0) + ' \u00b7 Attempts ' + (tt.attempts || 0) + ' \u00b7 Awaiting ' + (tt.queued || 0) + '  |  ' + sentBits + ' sent' + (state.statsAt ? '  \u00b7  Updated ' + fmtTime(state.statsAt) : '');
+  }
   // Dec 1, 2026 — one-clean-fix: the Analytics tab reads the same
   // stats, so it refreshes with the header instead of going stale.
   if (state.topTab === 'analytics') renderAnalytics();
@@ -1751,12 +1881,16 @@ function statusTick(m) {
   if ((m.status === 'queued' || m.status == null) && ageMs > 10 * 60 * 1000) return '<span>Sent — awaiting confirmation</span>';
   return '<span>Queued</span>';
 }
-/* Thread opens at the TOP, like GoHighLevel (Nov 28, 2026 — Troy: the
-   conversation has to be readable the moment a thread opens, no
-   scrolling down past anything to find it). renderMessages takes an
-   option:
+/* Thread opens at the NEWEST message (Dec 2, 2026 — Troy, live: "open
+   on the newest one so you're not hunting for the latest"). This
+   REVERSES the Nov 28 open-at-the-top behavior: the messages area is
+   bigger now and the reader lands on the latest reply, then scrolls
+   UP through history. renderMessages takes an option:
    - { atTop: true } — a real open (row tap / bell tap / deep link):
-     the list starts at the FIRST message (scrollTop 0).
+     the list starts at the NEWEST message (scrollTop scrollHeight).
+     The option keeps its name ("a real open") so every call site and
+     the scrollThreadIntoView page behavior stay untouched; only the
+     message scroll direction flipped.
    - { toBottom: true } — after Troy sends: the newest message shows.
    - no option — a live re-render (30s refresh tick, reload after a
      call): the reader keeps their place. Was at the bottom? Stays at
@@ -1873,9 +2007,26 @@ function renderMessages(opts) {
       '<div class="m-meta">' + meta + '</div></div></div>';
   });
   box.innerHTML = html;
-  if (opts && opts.atTop) box.scrollTop = 0;
+  if (opts && opts.atTop) box.scrollTop = box.scrollHeight;
   else if ((opts && opts.toBottom) || wasAtBottom) box.scrollTop = box.scrollHeight;
   else box.scrollTop = prevTop;
+  // Dec 2, 2026 — messages-room round 2: the head can still grow
+  // AFTER this render — the toolbar wraps to two lines once the
+  // audio status lands, the DND banner paints — so the messages
+  // box shrinks and a scrollTop set above lands short of the new
+  // bottom (proven at 1512x982: exactly 26px short, last bubble
+  // clipped, deterministic across runs). If this render was meant
+  // to end at the bottom, re-assert it on the next frame, after
+  // layout settles. A reader scrolled up is never touched:
+  // wasAtBottom is false then, and no frame is scheduled.
+  if ((opts && (opts.atTop || opts.toBottom)) || wasAtBottom) {
+    // The typeof guard is for non-browser embeddings (the Node vm
+    // regression sandboxes have no rAF) — in a real browser it is
+    // always a function, and the re-assert runs on the next frame.
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(function () { box.scrollTop = box.scrollHeight; });
+    }
+  }
 }
 /* Bring the open thread to the top of the view (Nov 28, 2026 — Troy:
    opening a conversation must land on the conversation itself, like
@@ -2934,6 +3085,14 @@ async function loadTriggerLinks() {
    actually has (empty states where it has none). */
 function setTopTab(name) {
   state.topTab = name;
+  // Dec 2, 2026 — messages-room round 2: the wrap carries the
+  // active top tab so CSS can hide the stat-cards strip on the
+  // Conversations tab only (desktop). The strip + Updated note
+  // hide there; the slim summary bar shows instead. Every other
+  // tab gets the full strip back. The class is also hardcoded in
+  // the markup — the page boots on Conversations.
+  var wrap = document.querySelector('.wrap');
+  if (wrap) wrap.classList.toggle('tab-conv', name === 'conversations');
   document.querySelectorAll('#ccTopTabs .cc-tab').forEach(function (b) {
     b.classList.toggle('active', b.getAttribute('data-top-tab') === name);
   });
@@ -3739,13 +3898,14 @@ function stopCallDurTimer() {
 function setAudioStatus(txt, on) {
   var a = document.getElementById('audioStatus');
   if (a) a.textContent = txt || '';
-  var p = document.getElementById('podAudioStatus');
-  if (p) p.textContent = txt || '';
-  var label = on ? '🟢 Audio connected' : '🎧 Connect audio';
+  // Dec 2, 2026 — messages-room round 2: ONE audio pair only, living
+  // in the dialer pod — the head copy and the pod duplicate are both
+  // gone, so there is exactly one button and one status span to
+  // write. The connected label reads as a control ("Reconnect audio"),
+  // not a second copy of the status sentence.
+  var label = on ? '🎧 Reconnect audio' : '🎧 Connect audio';
   var b1 = document.getElementById('audioBtn');
   if (b1) b1.textContent = label;
-  var b2 = document.getElementById('podAudioBtn');
-  if (b2) b2.textContent = label;
 }
 async function connectAudioNow() {
   // A client that exists but is no longer live must never be reused:
@@ -6032,7 +6192,6 @@ function init() {
     if (!t || !t.messages || !t.messages[idx]) return;
     showCallDetails(t.messages[idx]);
   });
-  document.getElementById('podAudioBtn').addEventListener('click', function () { connectAudioNow(); });
   initSpeakerToggle();
   document.getElementById('inboundAnswerBtn').addEventListener('click', function () { answerInboundCall(); });
   document.getElementById('inboundDeclineBtn').addEventListener('click', function () { declineInboundCall(); });
