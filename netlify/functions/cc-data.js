@@ -1293,6 +1293,27 @@ function normalizeContactLookup(data, query) {
   };
 }
 
+// One retry on HL 429, for the lookup path ONLY (Dec 3, 2026 —
+// the 84x contactlookup/customfields 500s): the Conversations panel
+// fires contactlookup on every thread open, and HL rate-limits
+// bursts, so a single retry after a short pause recovers most of
+// them. Scoped here on purpose — the overview fires dozens of HL
+// calls in parallel, and retrying all of those would blow the
+// function timeout instead of helping.
+function isHl429(e) { return /HL 429/.test(String((e && e.message) || e)); }
+function hlStatusOf(e) {
+  const m = /HL (\d{3})/.exec(String((e && e.message) || e));
+  return m ? Number(m[1]) : null;
+}
+async function withOne429Retry(fn) {
+  try { return await fn(); }
+  catch (e) {
+    if (!isHl429(e)) throw e;
+    await new Promise((r) => setTimeout(r, 1200));
+    return await fn();
+  }
+}
+
 async function getCustomFieldDefs(ctx) {
   const data = await hlFetch(
     `/locations/${ctx.locationId}/customFields`,
@@ -1582,19 +1603,41 @@ exports.handler = async (event) => {
       if (!ctx) {
         return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ ok: false, error: 'unknown client — no HighLevel location configured for this subdomain' }) };
       }
-      if (action === 'customfields') {
-        const fields = await getCustomFieldDefs(ctx);
-        return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ ok: true, fields, count: fields.length }) };
+      // (Dec 3, 2026 — 84x 500s, 83 contactlookup + 1 customfields)
+      // These two actions used to let ANY HighLevel rejection (429 /
+      // 401 / ...) escape to the outer catch, which returned a bare
+      // 500 and logged NOTHING — Netlify showed only Duration lines,
+      // so the upstream cause was invisible. Now: one 429 retry,
+      // then a fail-soft 200 { ok:false } — the exact shape every
+      // caller already handles (conversations.html returns silently,
+      // contacts.html + index.html render "CRM lookup unavailable"),
+      // with the upstream status LOGGED and returned, so the next
+      // failure names its cause: 429 = HL rate limit (retry/backoff),
+      // 401 = dead token — rotate HL_API_TOKEN in Netlify env, not
+      // code. The overview already degrades this way (200 + error
+      // fields); these two actions were the only ones that 500d.
+      try {
+        if (action === 'customfields') {
+          const fields = await withOne429Retry(() => getCustomFieldDefs(ctx));
+          return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ ok: true, fields, count: fields.length }) };
+        }
+        const q = String((event.queryStringParameters && event.queryStringParameters.query) || '').trim();
+        if (!q) {
+          return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ ok: false, error: 'Missing query' }) };
+        }
+        const contact = await withOne429Retry(() => lookupContact(ctx, q));
+        return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ ok: true, contact }) };
+      } catch (e) {
+        const upstreamStatus = hlStatusOf(e);
+        console.error('[cc-data] ' + action + ' failed: ' + String((e && e.message) || e).slice(0, 200));
+        return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ ok: false, error: 'HighLevel lookup failed' + (upstreamStatus ? ' (HL ' + upstreamStatus + ')' : ''), upstreamStatus: upstreamStatus || undefined }) };
       }
-      const q = String((event.queryStringParameters && event.queryStringParameters.query) || '').trim();
-      if (!q) {
-        return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ ok: false, error: 'Missing query' }) };
-      }
-      const contact = await lookupContact(ctx, q);
-      return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ ok: true, contact }) };
     }
     return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ error: 'Unknown action' }) };
   } catch (err) {
+    // (Dec 3, 2026) the old catch returned the 500 with no log line
+    // at all — the "Duration lines only" symptom. Log every 500.
+    console.error('[cc-data] action=' + action + ' failed: ' + String((err && err.message) || err).slice(0, 300));
     return { statusCode: 500, headers: corsHeaders, body: JSON.stringify({ error: 'cc-data failed', detail: String(err).slice(0, 200) }) };
   }
 };

@@ -59,8 +59,21 @@
 //        purpose?: 'cleanup'|'after-repair'|'marketing'|'generate',
 //        aspect_ratio? }
 //      -> { status:'ok', id, imageUrl (the generated image as a
-//         data URL), storedCopy, cost_usd, generated: true, purpose }
+//         data URL), url (per-image fetch URL, same bytes), storedCopy,
+//         cost_usd, generated: true, purpose }
 // POST { action: 'list' } -> { status:'ok', images: [records, newest first] }
+//      List records are LEAN (Dec 3, 2026 — the 413 fix): imageUrl is
+//      a per-image fetch URL (GET ?image=<id>), NEVER an inline
+//      base64 data URL. The old list returned every stored record
+//      verbatim, each carrying the image TWICE (image + imageUrl),
+//      so 2 ordinary images — or 1 image at the 3 MB cap — pushed
+//      the response past Lambda's 6,291,556-byte limit and Netlify
+//      answered 413. The page needs no change: it already renders
+//      img.image || img.imageUrl, and a fetch URL works as an <img>
+//      src (same-origin, cookie auth rides along).
+// GET  ?image=<id> — one stored image as raw bytes (Content-Type:
+//      image/png|jpeg|webp, isBase64Encoded). Admin cookie required,
+//      same as the rest of the function.
 // GET  ?selftest=1 — key + wiring check only, NO model call, $0.
 //      (The live proof is the probe run: ~/workspace/heygen-dec2/)
 //
@@ -151,6 +164,35 @@ function imageStore(event) {
 
 function imageKey(id) {
   return 'images/' + id + '.json';
+}
+// Per-image fetch URL (same function, GET ?image=<id>). This is what
+// the list hands the page instead of an inline data URL — the 413
+// fix (Dec 3, 2026): a list of N images stays a few KB no matter how
+// big the images are, and the browser fetches each image lazily.
+function imageFetchUrl(id) {
+  return '/.netlify/functions/cc-image-studio?image=' + encodeURIComponent(id);
+}
+// Lean list record: all metadata, no base64. Old records stored the
+// image twice (image + imageUrl); both are read for the byte count,
+// neither is returned.
+function leanRecord(rec) {
+  const dataUrl = (rec && (rec.imageUrl || rec.image)) || '';
+  const parsed = dataUrl ? parseDataUri(dataUrl) : null;
+  return {
+    id: rec.id,
+    generated: rec.generated !== false,
+    purpose: rec.purpose,
+    prompt: rec.prompt,
+    references: rec.references,
+    aspect_ratio: rec.aspect_ratio,
+    image_size: rec.image_size,
+    imageUrl: imageFetchUrl(rec.id),
+    url: imageFetchUrl(rec.id),
+    bytes: parsed ? parsed.buf.length : (typeof rec.bytes === 'number' ? rec.bytes : null),
+    storedCopy: rec.storedCopy !== false,
+    cost_usd: rec.cost_usd,
+    createdAt: rec.createdAt,
+  };
 }
 function newImageId() {
   return 'gen-img-' + Date.now().toString(36) + '-' +
@@ -291,8 +333,12 @@ async function handleGenerate(event, body) {
     references: refs.length,
     aspect_ratio: aspectRatio,
     image_size: '1K',
-    image: dataUrl,
+    // ONE copy only (Dec 3, 2026 — the 413 fix): the old record kept
+    // the same data URL in BOTH image and imageUrl, doubling every
+    // list response. imageUrl is the canonical field; the page reads
+    // img.image || img.imageUrl, so imageUrl alone is enough.
     imageUrl: dataUrl,
+    bytes: parsed.buf.length,
     storedCopy: true,
     cost_usd: costUsd,
     createdAt: new Date().toISOString(),
@@ -315,10 +361,47 @@ async function handleGenerate(event, body) {
     generated: true,
     purpose,
     imageUrl: dataUrl,
+    url: imageFetchUrl(id),
+    bytes: parsed.buf.length,
     storedCopy,
     storeWarning: storedCopy ? undefined : 'Made, but not saved to history — the image above is the only copy.',
     cost_usd: costUsd,
   });
+}
+
+async function handleImage(event, id) {
+  // One stored image as raw bytes (the list's imageUrl target).
+  // The id is validated to [A-Za-z0-9-] so it can only address keys
+  // under images/ — no path traversal out of the store.
+  if (!id || !/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(id)) {
+    return json(400, { status: 'error', error: 'Unknown image.' });
+  }
+  let store;
+  try {
+    store = imageStore(event);
+  } catch (e) {
+    return json(503, { status: 'error', error: 'Image studio is not ready yet.' });
+  }
+  let rec = null;
+  try { rec = await store.get(imageKey(id), { type: 'json' }); } catch (e) { rec = null; }
+  if (!rec || typeof rec !== 'object') {
+    return json(404, { status: 'error', error: 'Image not found.' });
+  }
+  // Old records carry image AND imageUrl; new ones imageUrl only.
+  const parsed = parseDataUri(rec.imageUrl || rec.image || '');
+  if (!parsed) {
+    return json(404, { status: 'error', error: 'Image not found.' });
+  }
+  return {
+    statusCode: 200,
+    headers: {
+      'Content-Type': parsed.mime,
+      'Cache-Control': 'public, max-age=86400',
+      'Access-Control-Allow-Origin': '*',
+    },
+    body: parsed.buf.toString('base64'),
+    isBase64Encoded: true,
+  };
 }
 
 async function handleList(event) {
@@ -338,7 +421,7 @@ async function handleList(event) {
   for (const b of (listed && listed.blobs) || []) {
     try {
       const rec = await store.get(b.key, { type: 'json' });
-      if (rec && typeof rec === 'object') images.push(rec);
+      if (rec && typeof rec === 'object') images.push(leanRecord(rec));
     } catch (e) { /* skip unreadable records */ }
   }
   images.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
@@ -351,6 +434,7 @@ exports.handler = async (event) => {
 
   if (event.httpMethod === 'GET') {
     const q = event.queryStringParameters || {};
+    if (q.image) return handleImage(event, String(q.image));
     if (q.selftest === '1') {
       return json(200, {
         status: 'ok',
