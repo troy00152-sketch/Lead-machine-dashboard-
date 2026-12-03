@@ -34,7 +34,12 @@
 // for those, the stored link is tried first (it still works inside
 // its 10-minute window, fetched WITHOUT an Authorization header),
 // and on failure the call's recordings are listed
-// (GET /v2/calls/<callControlId>/recordings) to recover the id.
+// (GET /v2/recordings?filter[call_control_id]=<id>) to recover the id.
+// Fix round 3 (Dec 3, 2026): Telnyx has NO /v2/calls/:id/recordings
+// endpoint — the old path 404d, so recovery silently found nothing
+// for every pre-fix record (the live Dec 3 failure: two real
+// recordings, list-by-call empty). The real list endpoint is
+// GET /v2/recordings with a call_control_id filter.
 // Auth rule per URL host: api.telnyx.com -> Bearer + Accept audio;
 // S3 pre-signed -> NO Authorization header (the signature rides in
 // the query string); any other host is refused outright (never
@@ -302,14 +307,25 @@ async function telnyxJson(telnyxKey, url) {
   return { ok: true, data };
 }
 
-// Recover a recording id for a call that was stored before the
-// webhook kept recordingId (fix round 2). Returns the id or null.
+// Recover a recording id for a call whose record predates the
+// webhook storing recordingId (fix round 2). Telnyx's list endpoint
+// is GET /v2/recordings with a call_control_id filter (fix round 3:
+// the old /v2/calls/:id/recordings path does not exist and 404d).
+// Returns the id or null. Prefers a completed recording when the
+// call has more than one.
 async function recoverRecordingId(telnyxKey, callControlId) {
   if (!callControlId) return null;
-  const r = await telnyxJson(telnyxKey, TELNYX_API_BASE + '/calls/' + encodeURIComponent(callControlId) + '/recordings');
-  if (!r.ok) return null;
+  const url = TELNYX_API_BASE + '/recordings?filter%5Bcall_control_id%5D=' + encodeURIComponent(callControlId);
+  const r = await telnyxJson(telnyxKey, url);
+  if (!r.ok) {
+    console.error('[cc-scribe] list-by-call recovery HTTP ' + r.status + ' for call ' + callControlId);
+    return null;
+  }
   const list = r.data && Array.isArray(r.data.data) ? r.data.data : [];
-  const first = list.find((x) => x && typeof x.id === 'string');
+  const done = list.find((x) => x && typeof x.id === 'string' && x.status === 'completed');
+  const first = done || list.find((x) => x && typeof x.id === 'string');
+  if (!first) console.error('[cc-scribe] list-by-call recovery: no recordings for call ' + callControlId);
+  if (first) console.log('[cc-scribe] list-by-call recovery: call ' + callControlId + ' -> recording ' + first.id);
   return first ? first.id : null;
 }
 

@@ -188,10 +188,18 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:40px}
         if (c.status === 'completed' && c.videoUrl) {
           div.innerHTML = head + '<video controls preload="metadata" src="' + esc(c.videoUrl) + '" style="margin-top:10px"></video>' +
             '<p style="margin-top:8px;font-size:13px"><a href="' + api + '?action=download&job=' + encodeURIComponent(c.jobId) + '">Download / keep a copy</a></p>';
+        } else if (c.status === 'completed') {
+          // Fix round 3 — finished but unplayable: say so, never
+          // "Still rendering". Check now retries the backup.
+          div.innerHTML = head + '<p style="color:#ff9a8a;font-size:13px;margin-top:8px">Finished, but the video file is unavailable — the download did not come back from the video service. <button data-check="' + esc(c.jobId) + '" data-kind="' + (isVideo ? 'video' : 'avatar') + '" style="background:transparent;border:1px solid rgba(255,122,26,.4);color:var(--text);border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer">Check now</button></p>';
         } else if (c.status === 'failed' || c.status === 'cancelled' || c.status === 'expired') {
           div.innerHTML = head + '<p style="color:#ff9a8a;font-size:13px;margin-top:8px">Did not finish: ' + esc(c.error || c.status) + '</p>';
         } else {
-          div.innerHTML = head + '<p style="color:var(--muted);font-size:13px;margin-top:8px">Still rendering' + (c.progress != null ? ' — ' + Math.round(c.progress) + '%' : '') + '. <button data-check="' + esc(c.jobId) + '" data-kind="' + (isVideo ? 'video' : 'avatar') + '" style="background:transparent;border:1px solid rgba(255,122,26,.4);color:var(--text);border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer">Check now</button></p>';
+          // Fix round 3 — show the raw status/progress and the age,
+          // so a stuck render reads as stuck, not as fresh.
+          var ageMin = c.createdAt ? Math.max(0, Math.round((Date.now() - Date.parse(c.createdAt)) / 60000)) : null;
+          var staleNote = (ageMin != null && ageMin >= 30) ? ' — unusually long (' + ageMin + ' min so far)' : '';
+          div.innerHTML = head + '<p style="color:var(--muted);font-size:13px;margin-top:8px">Still rendering — ' + esc(c.status || 'pending') + (c.progress != null ? ' ' + Math.round(c.progress) + '%' : '') + staleNote + '. <button data-check="' + esc(c.jobId) + '" data-kind="' + (isVideo ? 'video' : 'avatar') + '" style="background:transparent;border:1px solid rgba(255,122,26,.4);color:var(--text);border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer">Check now</button></p>';
         }
         box.appendChild(div);
       });
@@ -220,9 +228,14 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:40px}
     setTimeout(function () {
       checkJob(jobId).then(function (data) {
         if (!data) { pollJob(jobId, tries - 1); return; }
-        if (data.jobStatus === 'completed') {
+        if (data.jobStatus === 'completed' && data.videoUrl) {
           setStatus('Done — cost $' + (data.cost_usd != null ? Number(data.cost_usd).toFixed(2) : '?') + '.');
           $('clipPreview').innerHTML = '<video controls autoplay muted loop src="' + esc(data.videoUrl) + '"></video>';
+          loadClips();
+        } else if (data.jobStatus === 'completed') {
+          // Fix round 3 — finished but unplayable: no broken video
+          // element; the list below shows the same state + Check now.
+          setStatus('The clip finished, but the video file is unavailable — check the list below and try Check now.');
           loadClips();
         } else if (data.jobStatus === 'failed' || data.jobStatus === 'cancelled' || data.jobStatus === 'expired') {
           setStatus('The clip did not finish: ' + (data.error || data.jobStatus) + '. Nothing was kept — try a shorter script.');
@@ -363,9 +376,14 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:40px}
     setTimeout(function () {
       checkJob(jobId, 'video').then(function (data) {
         if (!data) { pollVideoJob(jobId, tries - 1); return; }
-        if (data.jobStatus === 'completed') {
+        if (data.jobStatus === 'completed' && data.videoUrl) {
           setVideoStatus('Done — cost $' + (data.cost_usd != null ? Number(data.cost_usd).toFixed(2) : '?') + '.');
           $('videoPreview').innerHTML = '<video controls autoplay muted loop src="' + esc(data.videoUrl) + '"></video>';
+          loadClips();
+        } else if (data.jobStatus === 'completed') {
+          // Fix round 3 — finished but unplayable: no broken video
+          // element; the list below shows the same state + Check now.
+          setVideoStatus('The clip finished, but the video file is unavailable — check the list below and try Check now.');
           loadClips();
         } else if (data.jobStatus === 'failed' || data.jobStatus === 'cancelled' || data.jobStatus === 'expired') {
           setVideoStatus('The clip did not finish: ' + (data.error || data.jobStatus) + '. Nothing was kept — try a shorter prompt.');

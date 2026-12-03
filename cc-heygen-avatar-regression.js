@@ -220,6 +220,71 @@ async function main() {
   const s6 = JSON.parse(r.body);
   check('completed record, no videoUrl + stored copy -> download URL, no re-poll', r.statusCode === 200 && s6.jobStatus === 'completed' && s6.videoUrl === '/.netlify/functions/cc-heygen-avatar?action=download&job=' + JOB3 && fetchCalls.length === 0, r.body.slice(0, 240));
 
+  // --- fix round 3: completed with NO urls AND no stored copy ---
+  // Same hole as cc-heygen-video: a finished job with urls: [] and
+  // a failed backup is done but unplayable. The status call must
+  // say so (videoMissing + error), never "Still rendering", and
+  // must persist the unsigned URL for a later retry.
+  const JOB4 = 'gen-vid-1789738700-MmNnBbVvCcXxZzAaSsDd';
+  const POLLING4 = 'https://eu.openrouter.ai/api/v1/videos/' + JOB4;
+  const UNSIGNED4 = POLLING4 + '/content';
+  await store.set('jobs/' + JOB4 + '.json', JSON.stringify({
+    jobId: JOB4, pollingUrl: POLLING4, status: 'pending',
+    resolution: '1080p', createdAt: '2026-12-03T03:00:00.000Z',
+  }));
+  fetchImpl = async (url) => {
+    if (url === POLLING4) {
+      return stubJson(200, { id: JOB4, status: 'completed', urls: [], unsigned_urls: [UNSIGNED4], expires_at: 1799999999, usage: { cost: 0.25, is_byok: false } });
+    }
+    if (url === UNSIGNED4) return stubJson(404, {});
+    return stubJson(404, {});
+  };
+  fetchCalls = [];
+  r = await fn.handler(postEvent({ action: 'status', jobId: JOB4 }));
+  let s7 = JSON.parse(r.body);
+  check('completed, no urls + backup fails -> videoMissing + error', r.statusCode === 200 && s7.jobStatus === 'completed' && s7.videoUrl === null && s7.videoMissing === true && /unavailable/.test(s7.error || ''), r.body.slice(0, 240));
+  check('completed-no-video: unsigned URL persisted on the record', (() => { const rec = JSON.parse(store._map.get('jobs/' + JOB4 + '.json').toString('utf8')); return rec.unsignedUrl === UNSIGNED4; })());
+  // Cached completed-no-video record WITH a persisted unsigned URL
+  // -> the status call retries the backup and recovers a URL.
+  await store.set('jobs/' + JOB4 + '.json', JSON.stringify({
+    jobId: JOB4, pollingUrl: POLLING4, status: 'completed',
+    videoUrl: null, storedCopy: false, unsignedUrl: UNSIGNED4,
+    resolution: '1080p', createdAt: '2026-12-03T03:00:00.000Z',
+  }));
+  fetchImpl = async (url) => {
+    if (url === UNSIGNED4) return stubBytes(200, Buffer.from('fake-mp4-bytes'));
+    return stubJson(404, {});
+  };
+  fetchCalls = [];
+  r = await fn.handler(postEvent({ action: 'status', jobId: JOB4 }));
+  const s8 = JSON.parse(r.body);
+  check('completed record + persisted unsigned URL -> backup retry recovers download URL', r.statusCode === 200 && s8.jobStatus === 'completed' && s8.videoUrl === '/.netlify/functions/cc-heygen-avatar?action=download&job=' + JOB4 && s8.storedCopy === true, r.body.slice(0, 240));
+  // Cached completed-no-video record with NO unsigned URL (a
+  // pre-fix record) -> honest videoMissing, no re-poll, no fetch.
+  const JOB5 = 'gen-vid-1789738800-KkLlMmNnOoPpQqRrSsTt';
+  await store.set('jobs/' + JOB5 + '.json', JSON.stringify({
+    jobId: JOB5, status: 'completed', videoUrl: null, storedCopy: false,
+    resolution: '1080p', createdAt: new Date(Date.now() - 47 * 60000).toISOString(),
+  }));
+  fetchCalls = [];
+  r = await fn.handler(postEvent({ action: 'status', jobId: JOB5 }));
+  const s9 = JSON.parse(r.body);
+  check('completed record, no video + no unsigned URL -> videoMissing, no fetch', r.statusCode === 200 && s9.jobStatus === 'completed' && s9.videoMissing === true && /unavailable/.test(s9.error || '') && fetchCalls.length === 0, r.body.slice(0, 240));
+  // Stale in-flight job: pending 47 min -> ageMinutes + stale.
+  const JOB6 = 'gen-vid-1789738900-ZzAaBbCcDdEeFfGgHhIi';
+  const POLLING6 = 'https://eu.openrouter.ai/api/v1/videos/' + JOB6;
+  await store.set('jobs/' + JOB6 + '.json', JSON.stringify({
+    jobId: JOB6, pollingUrl: POLLING6, status: 'pending',
+    resolution: '1080p', createdAt: new Date(Date.now() - 47 * 60000).toISOString(),
+  }));
+  fetchImpl = async (url) => {
+    if (url === POLLING6) return stubJson(200, { id: JOB6, status: 'in_progress', progress: 42 });
+    return stubJson(404, {});
+  };
+  r = await fn.handler(postEvent({ action: 'status', jobId: JOB6 }));
+  const s10 = JSON.parse(r.body);
+  check('stale in-flight job -> ageMinutes 47 + stale true', r.statusCode === 200 && s10.jobStatus === 'in_progress' && s10.ageMinutes === 47 && s10.stale === true && s10.progress === 42, r.body.slice(0, 200));
+
   // --- handler: status failed ---
   const JOB2 = 'gen-vid-1789738315-ZzYyXxWwVvUuTtSsRrQq';
   store._map.set('jobs/' + JOB2 + '.json', JSON.stringify({
@@ -237,7 +302,7 @@ async function main() {
   fetchCalls = [];
   r = await fn.handler(postEvent({ action: 'list' }));
   const l = JSON.parse(r.body);
-  check('list -> 3 clips, newest first', r.statusCode === 200 && l.clips.length === 3 && l.clips[0].jobId === JOB_ID, l.clips.map((c) => c.jobId));
+  check('list -> 6 clips, newest first', r.statusCode === 200 && l.clips.length === 6 && l.clips[0].jobId === JOB_ID, l.clips.map((c) => c.jobId));
 
   // --- handler: download serves the stored copy ---
   r = await fn.handler(getEvent({ action: 'download', job: JOB_ID }));

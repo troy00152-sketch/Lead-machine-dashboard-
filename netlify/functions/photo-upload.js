@@ -233,36 +233,77 @@ async function handlePost(event) {
         capturedAt = new Date(t).toISOString();
       }
     }
-    const photos = Array.isArray(manifest.photos) ? manifest.photos : [];
-    let key;
-    if (step.multi) {
-      const index = photos.filter((p) => p.stepId === step.id).length;
-      key = token + '/' + step.id + '-' + index;
-      await store.set(key, buf, { contentType });
-      photos.push({ key, stepId: step.id, contentType, size: buf.length, at: now, capturedAt });
-    } else {
-      // Single-photo step: replace in place at index 0.
-      key = token + '/' + step.id + '-0';
-      await store.set(key, buf, { contentType });
-      const kept = photos.filter((p) => p.stepId !== step.id);
-      // Drop any stray extra blobs for this step from older builds.
+    // Fix round 3 — durable manifest write (Dec 3, 2026): the old
+    // code read the manifest once, appended, wrote, and returned
+    // success. Netlify Blobs reads can lag the write by a beat, so
+    // a fast follow-up upload read a STALE manifest and its write
+    // clobbered the previous photo out of the list — while the
+    // seller page (fed by the success reply) still counted it done.
+    // Live Dec 3: the server kept 6 of 12 photos the page showed
+    // as sent. Two changes: (1) multi-step keys carry a unique
+    // stamp instead of a count-derived index, so a stale read can
+    // never make two uploads collide on one key; (2) after writing,
+    // re-read the manifest and confirm this photo's entry landed —
+    // retrying (re-read, re-append, re-write) up to 3 times — and
+    // FAIL the upload (503, step not counted) if it never lands.
+    // A step must never count as done on a photo the server did
+    // not keep. Residual note: two uploads in flight at the exact
+    // same instant from two devices can still race the shared
+    // manifest — the page disables the upload button while one is
+    // in flight, so in practice uploads are sequential-with-lag,
+    // which the verify loop closes.
+    const key = step.multi
+      ? token + '/' + step.id + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
+      : token + '/' + step.id + '-0';
+    const entry = { key, stepId: step.id, contentType, size: buf.length, at: now, capturedAt };
+    await store.set(key, buf, { contentType });
+    // Single-photo step: drop any stray extra blobs for this step
+    // from older builds (kept from the old path — the manifest
+    // entry itself is replaced by the verify loop below).
+    if (!step.multi) {
+      const photos = Array.isArray(manifest.photos) ? manifest.photos : [];
       for (const p of photos) {
         if (p.stepId === step.id && p.key !== key) {
           try { await store.delete(p.key); } catch (e) { /* best-effort */ }
         }
       }
-      kept.push({ key, stepId: step.id, contentType, size: buf.length, at: now, capturedAt });
-      manifest.photos = kept;
     }
-    if (step.multi) manifest.photos = photos;
-    manifest.updatedAt = now;
-    await writeManifest(store, manifest);
+    let saved = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) await new Promise((res) => setTimeout(res, 200));
+      // Attempt 0 uses the manifest already read at the top of the
+      // handler; later attempts re-read, so a lagging read gets a
+      // fresh base to append to instead of clobbering the last write.
+      if (attempt > 0) {
+        const fresh = await readManifest(store, token);
+        manifest.photos = fresh && Array.isArray(fresh.photos) ? fresh.photos : [];
+        manifest.updatedAt = now;
+      }
+      const list = Array.isArray(manifest.photos) ? manifest.photos : [];
+      if (!list.some((p) => p && p.key === key)) {
+        manifest.photos = step.multi
+          ? list.concat([entry])
+          : list.filter((p) => p.stepId !== step.id).concat([entry]);
+        manifest.updatedAt = now;
+        await writeManifest(store, manifest);
+      }
+      const verify = await readManifest(store, token);
+      if (verify && Array.isArray(verify.photos) && verify.photos.some((p) => p && p.key === key)) {
+        saved = verify.photos;
+        break;
+      }
+    }
+    if (!saved) {
+      console.error('[photo-upload] manifest write did not land for ' + key + ' after 3 attempts');
+      return json(503, { ok: false, error: 'That photo did not save — please take it again.' });
+    }
+    manifest.photos = saved;
     return ok({
       ok: true,
       key,
       stepId: step.id,
-      stepCount: manifest.photos.filter((p) => p.stepId === step.id).length,
-      photoCount: manifest.photos.length,
+      stepCount: saved.filter((p) => p.stepId === step.id).length,
+      photoCount: saved.length,
     });
   }
 

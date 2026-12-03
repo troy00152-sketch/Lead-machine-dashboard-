@@ -120,10 +120,10 @@ function routeFetch(url) {
   if (url === 'https://api.telnyx.com/v2/recordings/rec-nolink') {
     return stubJson(200, { data: { id: 'rec-nolink', download_urls: {} } });
   }
-  if (url === 'https://api.telnyx.com/v2/calls/cc-456/recordings') {
-    return stubJson(200, { data: [{ id: 'rec-9' }] });
+  if (url === 'https://api.telnyx.com/v2/recordings?filter%5Bcall_control_id%5D=cc-456') {
+    return stubJson(200, { data: [{ id: 'rec-dead', status: 'failed' }, { id: 'rec-9', status: 'completed' }] });
   }
-  if (url === 'https://api.telnyx.com/v2/calls/cc-empty/recordings') {
+  if (url === 'https://api.telnyx.com/v2/recordings?filter%5Bcall_control_id%5D=cc-empty') {
     return stubJson(200, { data: [] });
   }
   if (url === S3_MP3 || url === S3_MP3_VHOST || url === TELNYX_MP3 || url === TELNYX_DL) {
@@ -215,15 +215,17 @@ async function main() {
   r = await fn.handler(getEvent({ id: 'cc-old-s3' }));
   check('?id expired S3 link -> recovered 200 + bytes', r.statusCode === 200 && decodeBody(r).equals(AUDIO_BYTES), r.statusCode);
   check('?id recovery: expired link fetched first, no Authorization', fetchCalls.length === 4 && fetchCalls[0].url === S3_MP3_EXPIRED && !hasAuth(fetchCalls[0]), fetchCalls.map((c) => c.url));
-  check('?id recovery: list-by-call with Bearer', fetchCalls.length === 4 && fetchCalls[1].url === 'https://api.telnyx.com/v2/calls/cc-456/recordings' && fetchCalls[1].opts.headers.Authorization === 'Bearer test-telnyx-key', fetchCalls.map((c) => c.url));
+  check('?id recovery: list-by-call with Bearer', fetchCalls.length === 4 && fetchCalls[1].url === 'https://api.telnyx.com/v2/recordings?filter%5Bcall_control_id%5D=cc-456' && fetchCalls[1].opts.headers.Authorization === 'Bearer test-telnyx-key', fetchCalls.map((c) => c.url));
   check('?id recovery: Recordings API with recovered id, Bearer', fetchCalls.length === 4 && fetchCalls[2].url === 'https://api.telnyx.com/v2/recordings/rec-9' && fetchCalls[2].opts.headers.Authorization === 'Bearer test-telnyx-key', fetchCalls.map((c) => c.url));
+  check('?id recovery: prefers the completed recording over a failed one', fetchCalls[2].url === 'https://api.telnyx.com/v2/recordings/rec-9', fetchCalls.map((c) => c.url));
+  check('?id recovery: never calls the bogus /v2/calls/:id/recordings path', !fetchCalls.some((c) => c.url === 'https://api.telnyx.com/v2/calls/cc-456/recordings'), fetchCalls.map((c) => c.url));
   check('?id recovery: fresh S3 link fetched, no Authorization', fetchCalls.length === 4 && fetchCalls[3].url === S3_MP3 && !hasAuth(fetchCalls[3]), fetchCalls.map((c) => c.url));
 
   // --- ?id expired stored S3 link, list-by-call empty: 502 naming expiry ---
   fetchCalls = [];
   r = await fn.handler(getEvent({ id: 'cc-old-dead' }));
   check('?id expired S3 link, no recovery -> 502 naming expiry', r.statusCode === 502 && r.body.indexOf('expired') !== -1, { status: r.statusCode, body: r.body });
-  check('?id expired, no recovery: only 2 fetches (link + list-by-call)', fetchCalls.length === 2 && fetchCalls[1].url === 'https://api.telnyx.com/v2/calls/cc-empty/recordings', fetchCalls.map((c) => c.url));
+  check('?id expired, no recovery: only 2 fetches (link + list-by-call)', fetchCalls.length === 2 && fetchCalls[1].url === 'https://api.telnyx.com/v2/recordings?filter%5Bcall_control_id%5D=cc-empty', fetchCalls.map((c) => c.url));
 
   // --- ?id recording deleted on Telnyx: Recordings API 404 -> 404 ---
   fetchCalls = [];

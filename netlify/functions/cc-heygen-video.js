@@ -332,6 +332,35 @@ async function handleSubmit(event, body) {
   });
 }
 
+// Best-effort backup copy in the Blobs store (small clips only,
+// short internal timeout): the signed URL expires, a stored copy
+// does not. Returns true when a copy was stored. A failed backup
+// never throws — it is LOGGED (fix round 3: the old code swallowed
+// backup failures silently, so a completed job with no urls and no
+// stored copy looked exactly like a job still rendering).
+async function tryBackupCopy(store, jobId, unsignedUrl, apiKey) {
+  try {
+    const dl = await fetchWithTimeout(unsignedUrl, {
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + apiKey },
+    }, BACKUP_TIMEOUT_MS);
+    if (!dl.ok) {
+      console.error('[cc-heygen-video] backup download HTTP ' + dl.status + ' for job ' + jobId);
+      return false;
+    }
+    const buf = Buffer.from(await dl.arrayBuffer());
+    if (!buf.length || buf.length > BACKUP_MAX_BYTES) {
+      console.error('[cc-heygen-video] backup copy skipped for job ' + jobId + ' (size ' + buf.length + ')');
+      return false;
+    }
+    await store.set(clipKey(jobId), buf, { contentType: 'video/mp4' });
+    return true;
+  } catch (e) {
+    console.error('[cc-heygen-video] backup failed for job ' + jobId + ': ' + String((e && e.message) || e));
+    return false;
+  }
+}
+
 async function handleStatus(event, body) {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
@@ -356,11 +385,39 @@ async function handleStatus(event, body) {
   if (job.status === 'completed' && !job.videoUrl && job.storedCopy) {
     job.videoUrl = '/.netlify/functions/cc-heygen-video?action=download&job=' + encodeURIComponent(jobId);
   }
+  // Fix round 3 — a completed job with no playable video gets ONE
+  // backup retry from the unsigned URL persisted on the record
+  // (handleStatus stores it on the poll path below). Without this,
+  // a job that finished with no urls and no stored copy is terminal
+  // and unplayable, and the page keys "Still rendering" off the
+  // null videoUrl forever. Old records (e.g. the kitchen clip) have
+  // no unsignedUrl to retry from — they fall through to the honest
+  // completed-no-video response below instead of re-polling.
+  if (job.status === 'completed' && !job.videoUrl && !job.storedCopy && job.unsignedUrl) {
+    if (await tryBackupCopy(store, jobId, job.unsignedUrl, apiKey)) {
+      job.storedCopy = true;
+      job.videoUrl = '/.netlify/functions/cc-heygen-video?action=download&job=' + encodeURIComponent(jobId);
+      try { await writeJob(store, job); } catch (e) { /* ignore */ }
+    }
+  }
   // A terminal record stays terminal — never re-poll a finished job.
+  console.log('[cc-heygen-video] status ' + jobId + ': ' + job.status + ' (cached record, videoUrl ' + (job.videoUrl ? 'present' : 'missing') + ')');
   if (TERMINAL.indexOf(job.status) !== -1 && job.status === 'completed' && job.videoUrl) {
     return json(200, {
       status: 'ok', jobId, jobStatus: 'completed', videoUrl: job.videoUrl,
       cost_usd: job.cost_usd, expiresAt: job.expiresAt, storedCopy: !!job.storedCopy,
+      videoMissing: false, error: null,
+    });
+  }
+  if (TERMINAL.indexOf(job.status) !== -1 && job.status === 'completed') {
+    // Finished, but no playable video (no signed URL, no stored
+    // copy, backup failed or no unsigned URL to retry from). Say so
+    // plainly — the page must never show "Still rendering" for a
+    // job that is done.
+    return json(200, {
+      status: 'ok', jobId, jobStatus: 'completed', videoUrl: null, videoMissing: true,
+      cost_usd: job.cost_usd, expiresAt: job.expiresAt, storedCopy: !!job.storedCopy,
+      error: 'This clip finished, but the video file is unavailable — the download did not come back from the video service. Try Check now again; if it stays unavailable, submit the clip again.',
     });
   }
   if (TERMINAL.indexOf(job.status) !== -1) {
@@ -393,6 +450,9 @@ async function handleStatus(event, body) {
   job.updatedAt = new Date().toISOString();
   if (typeof data.progress === 'number') job.progress = data.progress;
   if (data.status_detail) job.statusDetail = data.status_detail;
+  // Fix round 3 — log every poll outcome: the Dec 3 video logs were
+  // duration-only, so a stuck clip's state was unknowable from logs.
+  console.log('[cc-heygen-video] status ' + jobId + ': polled ' + status + ' progress=' + (typeof job.progress === 'number' ? job.progress : 'n/a'));
 
   if (status === 'completed') {
     const urls = Array.isArray(data.urls) ? data.urls : [];
@@ -400,23 +460,17 @@ async function handleStatus(event, body) {
     job.videoUrl = urls[0] || null;
     if (typeof data.expires_at === 'number') job.expiresAt = data.expires_at;
     if (data.usage && typeof data.usage.cost === 'number') job.cost_usd = data.usage.cost;
+    // Persist the unsigned URL on the record (fix round 3): the
+    // status response's unsigned_urls are otherwise lost, so a
+    // later status check on a completed-no-video job has nothing
+    // to retry the backup from.
+    if (unsigned[0]) job.unsignedUrl = unsigned[0];
+    if (urls[0]) job.signedUrl = urls[0];
     // Best-effort backup copy in the Blobs store (small clips only,
     // short internal timeout): the signed URL expires, a stored
     // copy does not. A failed backup never fails the status call.
-    if (unsigned[0]) {
-      try {
-        const dl = await fetchWithTimeout(unsigned[0], {
-          method: 'GET',
-          headers: { Authorization: 'Bearer ' + apiKey },
-        }, BACKUP_TIMEOUT_MS);
-        if (dl.ok) {
-          const buf = Buffer.from(await dl.arrayBuffer());
-          if (buf.length && buf.length <= BACKUP_MAX_BYTES) {
-            await store.set(clipKey(jobId), buf, { contentType: 'video/mp4' });
-            job.storedCopy = true;
-          }
-        }
-      } catch (e) { /* best-effort only */ }
+    if (unsigned[0] && await tryBackupCopy(store, jobId, unsigned[0], apiKey)) {
+      job.storedCopy = true;
     }
     // Same stored-copy fallback as above: the poll overwrote
     // job.videoUrl from urls, which can be empty on a completed job.
@@ -427,6 +481,8 @@ async function handleStatus(event, body) {
     return json(200, {
       status: 'ok', jobId, jobStatus: 'completed', videoUrl: job.videoUrl,
       cost_usd: job.cost_usd, expiresAt: job.expiresAt, storedCopy: !!job.storedCopy,
+      videoMissing: !job.videoUrl,
+      error: job.videoUrl ? null : 'This clip finished, but the video file is unavailable — the download did not come back from the video service. Try Check now again; if it stays unavailable, submit the clip again.',
     });
   }
   if (TERMINAL.indexOf(status) !== -1) {
@@ -435,8 +491,12 @@ async function handleStatus(event, body) {
     return json(200, { status: 'ok', jobId, jobStatus: status, error: job.error });
   }
   try { await writeJob(store, job); } catch (e) { /* ignore */ }
+  // Fix round 3 — surface the job's age so a stuck render is
+  // diagnosable on the page instead of an endless "Still rendering".
+  const ageMinutes = job.createdAt ? Math.max(0, Math.round((Date.now() - Date.parse(job.createdAt)) / 60000)) : null;
   return json(200, {
     status: 'ok', jobId, jobStatus: status, progress: job.progress ?? null, statusDetail: job.statusDetail || null,
+    ageMinutes, stale: ageMinutes != null && ageMinutes >= 30,
   });
 }
 

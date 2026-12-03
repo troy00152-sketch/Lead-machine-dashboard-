@@ -183,7 +183,11 @@ const b64 = (buf) => buf.toString('base64');
   r = await post(photoUpload, { action: 'uploadPhoto', token, stepId: 'damage', image: b64(PNG) }, NOAUTH);
   b = body(r);
   check('multi step appends (stepCount 2)', b.stepCount === 2, 'got ' + b.stepCount);
-  check('multi keys are damage-0 and damage-1', !!store._map.get(token + '/damage-0') && !!store._map.get(token + '/damage-1'));
+  // Fix round 3 — multi keys carry a unique stamp, not a
+  // count-derived index, so two uploads can never collide on one
+  // key when the manifest read lags.
+  const damageKeys = Array.from(store._map.keys()).filter((k) => k.startsWith(token + '/damage-'));
+  check('multi keys are unique per upload (2 distinct keys)', damageKeys.length === 2 && new Set(damageKeys).size === 2, damageKeys.join(','));
 
   // ---- 5. finish ----
   r = await post(photoUpload, { action: 'finish', token, notes: 'Roof is about 10 years old.' }, NOAUTH);
@@ -257,6 +261,82 @@ const b64 = (buf) => buf.toString('base64');
   const gate = fs.readFileSync(path.join(__dirname, 'netlify', 'edge-functions', 'gate.ts'), 'utf8');
   check('gate.ts passes photos.html + photo-upload through publicly', gate.includes('"/photos.html"') && gate.includes('"/.netlify/functions/photo-upload"'));
   check('gate.ts does NOT open photo-link publicly', !gate.includes('"/.netlify/functions/photo-link"') && !gate.includes('"/photos-admin.html"'));
+
+  // ---- 9. fix round 3: durable manifest under read lag + fail-closed ----
+  // Netlify Blobs reads can lag the write by a beat. This fake makes
+  // every write visible only after LAG_MS — the way the live store
+  // behaved on Dec 3, when the server kept 6 of 12 photos the page
+  // showed as sent. Sequential uploads must ALL survive; a photo
+  // whose manifest write never lands must FAIL, not count as done.
+  const LAG_MS = 150;
+  function makeLaggingStore(delayMs) {
+    const visible = new Map();
+    const pending = []; // { key, value, at }
+    function promote() {
+      const now = Date.now();
+      for (let i = pending.length - 1; i >= 0; i--) {
+        if (pending[i].at <= now) { visible.set(pending[i].key, pending[i].value); pending.splice(i, 1); }
+      }
+    }
+    return {
+      async get(key, opts) {
+        promote();
+        const buf = visible.get(key);
+        if (!buf) return null;
+        const type = opts && opts.type;
+        if (type === 'json') { try { return JSON.parse(buf.toString('utf8')); } catch (e) { return null; } }
+        if (type === 'arrayBuffer') return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+        return buf.toString('utf8');
+      },
+      async set(key, value) {
+        const buf = typeof value === 'string' ? Buffer.from(value, 'utf8')
+          : Buffer.isBuffer(value) ? Buffer.from(value)
+          : value instanceof ArrayBuffer ? Buffer.from(new Uint8Array(value))
+          : Buffer.from(String(value));
+        pending.push({ key, value: buf, at: Date.now() + delayMs });
+      },
+      async delete(key) { promote(); visible.delete(key); for (let i = pending.length - 1; i >= 0; i--) if (pending[i].key === key) pending.splice(i, 1); },
+      async list() { promote(); return { blobs: Array.from(visible.keys()).map((key) => ({ key })) }; },
+      _visible: visible,
+    };
+  }
+  const lagStore = makeLaggingStore(LAG_MS);
+  photoUpload._test.setStore(lagStore);
+  photoLink._test.setStore(lagStore);
+  r = await post(photoLink, { address: '12 Lag St, Indianapolis, IN 46218', sellerName: 'Lag Test' }, ADMIN);
+  const lagToken = body(r).token;
+  check('lag test: token minted on the lagging store', typeof lagToken === 'string' && lagToken.length >= 20, String(lagToken));
+  await new Promise((res) => setTimeout(res, LAG_MS + 50)); // let the mint land (a seller opens the link later, not instantly)
+  const lagSteps = ['front', 'back', 'living', 'bedroom1', 'bedroom2', 'bedroom3', 'bathroom1', 'bathroom2', 'roof', 'waterheater', 'furnace', 'panel'];
+  let lagOk = 0;
+  for (const stepId of lagSteps) {
+    r = await post(photoUpload, { action: 'uploadPhoto', token: lagToken, stepId, image: b64(JPEG) }, NOAUTH);
+    if (r.statusCode === 200 && body(r).ok === true) lagOk++;
+  }
+  check('lagging store: all 12 sequential uploads return 200 ok', lagOk === 12, 'got ' + lagOk);
+  r = await post(photoUpload, { action: 'getSession', token: lagToken }, NOAUTH);
+  b = body(r);
+  check('lagging store: server kept all 12 photos (no clobber)', b.photoCount === 12, 'got ' + b.photoCount);
+  check('lagging store: resume counts come from the server (12 steps)', Object.keys(b.stepsWithPhotos || {}).length === 12, JSON.stringify(b.stepsWithPhotos || {}));
+  // A manifest write that never lands must fail closed, not count.
+  const dropStore = makeFakeStore();
+  let dropManifestWrites = false;
+  const origDropSet = dropStore.set.bind(dropStore);
+  dropStore.set = async (key, value) => {
+    if (dropManifestWrites && key.endsWith('/manifest.json')) return; // write silently lost
+    return origDropSet(key, value);
+  };
+  photoUpload._test.setStore(dropStore);
+  photoLink._test.setStore(dropStore);
+  r = await post(photoLink, { address: '13 Drop St, Indianapolis, IN 46218', sellerName: 'Drop Test' }, ADMIN);
+  const dropToken = body(r).token;
+  dropManifestWrites = true;
+  r = await post(photoUpload, { action: 'uploadPhoto', token: dropToken, stepId: 'front', image: b64(JPEG) }, NOAUTH);
+  check('manifest write lost -> upload fails 503 (not a false success)', r.statusCode === 503, 'got ' + r.statusCode);
+  r = await post(photoUpload, { action: 'getSession', token: dropToken }, NOAUTH);
+  check('failed upload does NOT count as done', body(r).photoCount === 0, 'got ' + body(r).photoCount);
+  photoUpload._test.setStore(store);
+  photoLink._test.setStore(store);
 
   console.log('\nseller-photos-regression: ' + pass + ' passed, ' + fail + ' failed.');
   process.exit(fail ? 1 : 0);

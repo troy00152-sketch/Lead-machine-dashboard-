@@ -92,7 +92,7 @@ const REC_URL = 'https://api.telnyx.com/v2/calls/cc-123/recordings/rec-abc.mp3';
 const S3_URL = 'https://s3.amazonaws.com/telephony-recorder-prod/047e057e/2026-12-03/cc-123-1700000000.mp3?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=600&X-Amz-Signature=abc123';
 const S3_URL2 = 'https://s3.amazonaws.com/telephony-recorder-prod/047e057e/2026-12-03/cc-123-1700000000.mp3?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=600&X-Amz-Signature=def456';
 const RETRIEVE_URL = 'https://api.telnyx.com/v2/recordings/rec-abc-123';
-const LIST_URL = 'https://api.telnyx.com/v2/calls/cc-123/recordings';
+const LIST_URL = 'https://api.telnyx.com/v2/recordings?filter%5Bcall_control_id%5D=cc-123'; // fix round 3: Telnyx has no /v2/calls/:id/recordings
 const STT_URL = 'https://openrouter.ai/api/v1/audio/transcriptions';
 const CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const TRANSCRIPT = 'Seller: Yes, I want eighty thousand and I can show it this week. Us: Can we call tomorrow at two? Seller: Yes, two works.';
@@ -307,6 +307,38 @@ async function main() {
     return c && c.opts && c.opts.headers && c.opts.headers.Authorization === 'Bearer sk-test-telnyx';
   })());
   check('recovery: both S3 downloads carry NO Authorization header', fetchCalls.filter((c) => c.url === S3_URL || c.url === S3_URL2).every((c) => c.opts && c.opts.headers && !('Authorization' in c.opts.headers)));
+  check('recovery: never calls the bogus /v2/calls/:id/recordings path', !fetchCalls.some((c) => c.url === 'https://api.telnyx.com/v2/calls/cc-123/recordings'), fetchCalls.map((c) => c.url));
+
+  // --- handler: list returns several recordings -> prefer completed ---
+  // (fix round 3) a call can carry a failed/partial recording plus
+  // the good one; recovery must pick the completed id, not the first.
+  fetchCalls = [];
+  fetchImpl = async (url) => {
+    if (url === S3_URL) return stubBytes(400, Buffer.from('<Error><Code>InvalidArgument</Code></Error>'));
+    if (url === LIST_URL) return stubJson(200, { data: [{ id: 'rec-failed', call_control_id: 'cc-123', status: 'failed' }, { id: 'rec-abc-123', call_control_id: 'cc-123', status: 'completed' }], meta: { total_results: 2 } });
+    if (url === RETRIEVE_URL) return stubJson(200, { data: { id: 'rec-abc-123', download_urls: { mp3: S3_URL2 } } });
+    if (url === S3_URL2) return stubBytes(200, Buffer.alloc(500, 0x44));
+    if (url === STT_URL) return sttOk(TRANSCRIPT, 0.00732);
+    return stubJson(404, {});
+  };
+  r = await fn.handler(postEvent({ action: 'transcribe', recordingId: 'cc-123' }));
+  check('recovery prefers the completed recording id', r.statusCode === 200 && fetchCalls.some((c) => c.url === RETRIEVE_URL), r.body.slice(0, 160));
+
+  // --- handler: stored S3 link 403s (the live Dec 3 02:57 failure:
+  // expired signature) -> same recovery path as a 400 ---
+  fetchCalls = [];
+  fetchImpl = async (url) => {
+    if (url === S3_URL) return stubBytes(403, Buffer.from('<Error><Code>SignatureDoesNotMatch</Code></Error>'));
+    if (url === LIST_URL) return stubJson(200, { data: [{ id: 'rec-abc-123', call_control_id: 'cc-123', status: 'completed' }] });
+    if (url === RETRIEVE_URL) return stubJson(200, { data: { id: 'rec-abc-123', download_urls: { mp3: S3_URL2 } } });
+    if (url === S3_URL2) return stubBytes(200, Buffer.alloc(500, 0x44));
+    if (url === STT_URL) return sttOk(TRANSCRIPT, 0.00732);
+    return stubJson(404, {});
+  };
+  r = await fn.handler(postEvent({ action: 'transcribe', recordingId: 'cc-123' }));
+  b = JSON.parse(r.body);
+  check('expired stored link 403 recovers via list-by-call -> 200 ok', r.statusCode === 200 && b.status === 'ok' && b.stored === true, r.body.slice(0, 160));
+  check('403 recovery: list-by-call runs (not an early return)', fetchCalls.some((c) => c.url === LIST_URL), fetchCalls.map((c) => c.url));
 
   // --- handler: expired stored link + no recording for the call ---
   fetchImpl = async (url) => {
