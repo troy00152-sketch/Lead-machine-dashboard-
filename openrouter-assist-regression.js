@@ -16,7 +16,8 @@
 //      naming credits maps the same.
 //   4. Funded key: 200 { status: 'ok', result } and the request really
 //      went to openrouter.ai/api/v1/chat/completions as Bearer <key>,
-//      model anthropic/claude-sonnet-5.5, with the summarize/draft
+//      model meta/muse-spark-1.3 (thread-summarize leads with full
+//      Spark 1.3 — careful job, Dec 2), with the summarize/draft
 //      prompts built from the text. Models come from cc-model-router.js.
 //   4b. 402 on the paid primary falls through to the best FREE model and
 //      still answers 200 (fallback: true) — the box never goes dead on
@@ -28,7 +29,11 @@
 //      deal gaps for check/loi — the page only sends {sellerName,
 //      phone} and the panel is often blank; a bare "325k" is never an
 //      offer price. 4e. A router failure carries per-candidate
-//      attempts detail (model + HTTP status) in the 502 body.
+//      attempts detail (model + HTTP status) in the 502 body. 4f.
+//      The LOI missing-facts list is decided IN CODE before any
+//      model call (Nov 28 round 3: five identical clicks gave five
+//      different model-generated lists) — no model call when facts
+//      are incomplete, and the list is identical every time.
 //   5. Self-test route runs the fixed sample on the FREE router model
 //      (openrouter/free) so verification never burns paid credits;
 //      reasoning is capped low and an empty first reply is retried.
@@ -137,13 +142,13 @@ function noStack(body) {
   b = JSON.parse(r.body);
   check('funded -> 200', r.statusCode === 200, 'got ' + r.statusCode);
   check('funded -> status ok + result text', b.status === 'ok' && b.result.includes('Next move:'));
-  check('funded -> model reported anthropic/claude-sonnet-5.5', b.model === 'anthropic/claude-sonnet-5.5');
+  check('funded -> model reported meta/muse-spark-1.3', b.model === 'meta/muse-spark-1.3');
   check('funded -> fallback false (primary answered)', b.fallback === false);
   check('request URL is the OpenRouter chat completions endpoint', fetchCalls[0].url === 'https://openrouter.ai/api/v1/chat/completions', fetchCalls[0].url);
   check('request carries Bearer TEST key', fetchCalls[0].opts.headers.Authorization === 'Bearer sk-or-TEST-FAKE-KEY');
   const sent = JSON.parse(fetchCalls[0].opts.body);
-  check('request model is anthropic/claude-sonnet-5.5', sent.model === 'anthropic/claude-sonnet-5.5');
-  check('claude request caps reasoning effort low', sent.reasoning && sent.reasoning.effort === 'low', JSON.stringify(sent.reasoning));
+  check('request model is meta/muse-spark-1.3', sent.model === 'meta/muse-spark-1.3');
+  check('request caps reasoning effort low', sent.reasoning && sent.reasoning.effort === 'low', JSON.stringify(sent.reasoning));
   check('request messages carry the thread text', sent.messages[1].content.includes('asking 90k, firm'));
   check('summarize prompt demands the Next move line', sent.messages[0].content.includes('Next move:'));
   stubFetch(async () => fakeRes(200, JSON.stringify({ choices: [{ message: { content: 'Hi — just checking in.' } }] })));
@@ -156,15 +161,21 @@ function noStack(body) {
   router.resetFundingCache();
   stubFetch(async (url, opts) => {
     const m = JSON.parse(opts.body).model;
-    if (m === 'anthropic/claude-sonnet-5.5') return fakeRes(402, '{"error":"insufficient credits"}');
+    // 402 on EVERY paid OpenRouter leg (Spark 1.3, contributor, Sonnet,
+    // Haiku) -> the provider is flagged unfunded and all four are
+    // skipped; Grok direct 500s (retried once); ERNIE, the best free
+    // reader, answers. (The old stub 402d Sonnet only, which has not
+    // been the first leg since the Dec 2 Muse-first wiring.)
+    if (['meta/muse-spark-1.3', 'meta/muse-spark-1.3-contributor', 'anthropic/claude-sonnet-5.5', 'anthropic/claude-haiku-5.5'].includes(m)) return fakeRes(402, '{"error":"insufficient credits"}');
+    if (m === 'grok-4.20-0309-non-reasoning') return fakeRes(500, 'boom');
     return fakeRes(200, JSON.stringify({ choices: [{ message: { content: 'Free-model summary.\nNext move: call at 2pm.' } }] }));
   });
   r = await or.handler(post({ action: 'summarize', text: 'Seller: asking 90k, firm' }));
   b = JSON.parse(r.body);
   check('402 primary -> still 200 via free fallback', r.statusCode === 200 && b.status === 'ok', 'got ' + r.statusCode);
-  check('402 primary -> fallback model is the best free reader', b.model === 'google/gemma-4-31b-it:free', b.model);
+  check('402 primary -> fallback model is the best free reader', b.model === 'baidu/ernie-5.5-flash-preview:free', b.model);
   check('402 primary -> fallback true', b.fallback === true);
-  check('402 primary -> paid model was tried first', JSON.parse(fetchCalls[0].opts.body).model === 'anthropic/claude-sonnet-5.5');
+  check('402 primary -> paid model was tried first', JSON.parse(fetchCalls[0].opts.body).model === 'meta/muse-spark-1.3');
 
   // ---- 4c. check + loi actions carry the deal facts, never price ----
   router.resetFundingCache();
@@ -180,7 +191,7 @@ function noStack(body) {
   check('formatDeal renders the deal block', T.formatDeal(deal).includes('mao: 50000') && T.formatDeal(deal).includes('lao: 35000'));
   check('formatDeal on junk -> empty', T.formatDeal(null) === '' && T.formatDeal('x') === '');
   stubFetch(async () => fakeRes(200, JSON.stringify({ choices: [{ message: { content: 'Dear Test Seller, …' } }] })));
-  r = await or.handler(post({ action: 'loi', text: 'Seller: ok at 35k', deal: { ...deal, address: '123 Main St', offerAmount: 35000 } }));
+  r = await or.handler(post({ action: 'loi', text: 'Seller: ok at 35k', deal: { ...deal, address: '123 Main St', offerAmount: 35000, terms: '30-day close' } }));
   b = JSON.parse(r.body);
   check('loi -> 200 ok', r.statusCode === 200 && b.status === 'ok', 'got ' + r.statusCode);
   const loiSent = JSON.parse(fetchCalls[0].opts.body);
@@ -198,7 +209,7 @@ function noStack(body) {
     }
     return fakeRes(200, JSON.stringify({ choices: [{ message: { content: 'fallback' } }] }));
   });
-  r = await or.handler(post({ action: 'loi', text: 'Seller: ok at 35k', deal: { ...deal, address: '123 Main St', offerAmount: 35000 } }));
+  r = await or.handler(post({ action: 'loi', text: 'Seller: ok at 35k', deal: { ...deal, address: '123 Main St', offerAmount: 35000, terms: '30-day close' } }));
   b = JSON.parse(r.body);
   check('loi -> 200 ok via Gemini', r.statusCode === 200 && b.status === 'ok', 'got ' + r.statusCode);
   check('loi -> Gemini answers first (Gemini-led, not Deep Read)', b.model === 'gemini-3.5-flash' && fetchCalls[0].url.includes('generativelanguage'), b.model);
@@ -222,13 +233,35 @@ function noStack(body) {
   check('mergeDealFacts: a real deal name wins over the thread name', T.mergeDealFacts({ sellerName: 'Stephanie' }, { sellerName: 'Real Name', phone: '+1' }).sellerName === 'Real Name');
   router.resetFundingCache();
   stubFetch(async () => fakeRes(200, JSON.stringify({ choices: [{ message: { content: 'Please provide the following facts:\n- Offer price\n- Terms' } }] })));
+  const callsBefore = fetchCalls.length;
   r = await or.handler(post({ action: 'loi', text: stephanieThread, deal: { sellerName: '', phone: '+12524129884' } }));
   b = JSON.parse(r.body);
-  check('loi with a blank contact panel still carries the thread facts', r.statusCode === 200 && b.status === 'ok', 'got ' + r.statusCode);
-  const loiThreadSent = JSON.parse(fetchCalls[0].opts.body);
+  check('loi with a blank contact panel still returns 200 ok', r.statusCode === 200 && b.status === 'ok', 'got ' + r.statusCode);
+  // ---- 4f. deterministic LOI missing-facts pre-check (Nov 28 round 3) ----
+  // The Nov 28 live check: five identical Draft LOI clicks gave five
+  // different lists because the missing-facts list was MODEL-generated
+  // and a different fallback model answered each time. The list is
+  // now decided in code before any model call: Stephanie's thread
+  // states her name + address, so the only missing facts are the
+  // offer price and the terms — and no model is called at all.
+  check('loi missing facts -> NO model call (deterministic, in code)', fetchCalls.length === callsBefore, 'fetch called ' + (fetchCalls.length - callsBefore) + ' times');
+  check('loi missing facts -> exact deterministic list (price + terms only)', b.result === 'Facts needed:\n- Confirmed offer price\n- Offer terms', JSON.stringify(b.result));
+  check('loi missing facts -> answered by the rules, not a model', b.model === 'rules' && b.provider === 'local', b.model + '/' + b.provider);
+  check('loiMissingFacts: address+price+terms present -> complete', JSON.stringify(T.loiMissingFacts({ address: '1 Main St', offerAmount: 17000, terms: '30-day close' })) === '[]');
+  check('loiMissingFacts: nothing present -> all three, in order', JSON.stringify(T.loiMissingFacts({})) === JSON.stringify(['Property address', 'Confirmed offer price', 'Offer terms']));
+  check('loiMissingFacts: address only -> price + terms', JSON.stringify(T.loiMissingFacts({ address: '1 Main St' })) === JSON.stringify(['Confirmed offer price', 'Offer terms']));
+  check('loiMissingFacts: a bare seller number is never an offer price', T.loiMissingFacts({ address: '1 Main St', price: 0 }).includes('Confirmed offer price'));
+  // With complete facts the model IS called, and the request carries
+  // the thread-derived name + address alongside the typed price/terms.
+  stubFetch(async () => fakeRes(200, JSON.stringify({ choices: [{ message: { content: 'Dear Stephanie, …' } }] })));
+  r = await or.handler(post({ action: 'loi', text: stephanieThread, deal: { sellerName: '', phone: '+12524129884', offerAmount: 17000, terms: '30-day close' } }));
+  b = JSON.parse(r.body);
+  check('loi with complete facts -> 200 ok via a model', r.statusCode === 200 && b.status === 'ok' && b.model !== 'rules', 'got ' + r.statusCode + ' / ' + b.model);
+  const loiThreadSent = JSON.parse(fetchCalls[fetchCalls.length - 1].opts.body);
   check('loi request carries the thread-derived seller name', loiThreadSent.messages[1].content.includes('sellerName: Stephanie'), loiThreadSent.messages[1].content.slice(-400));
   check('loi request carries the thread-derived property address', loiThreadSent.messages[1].content.includes('address: 1905 Chavis Ct'));
-  check('loi request does not invent an offer price from "325k"', !/offerAmount|price: 325/i.test(loiThreadSent.messages[1].content));
+  check('loi request does not invent an offer price from "325k"', !/offerAmount: 325|price: 325/i.test(loiThreadSent.messages[1].content));
+  check('loi request carries the typed offer price + terms', loiThreadSent.messages[1].content.includes('offerAmount: 17000') && loiThreadSent.messages[1].content.includes('terms: 30-day close'));
   check('loi prompt says the thread is a source of facts', /thread is a source of facts too/i.test(loiThreadSent.messages[0].content));
   check('loi prompt says a bare number is not a confirmed offer price', /NOT a confirmed offer price/i.test(loiThreadSent.messages[0].content));
   r = await or.handler(post({ action: 'check', text: stephanieThread, deal: { sellerName: '', phone: '+12524129884' } }));
@@ -288,8 +321,8 @@ function noStack(body) {
   check('page points at the openrouter-assist function', html.includes("/.netlify/functions/openrouter-assist"));
   check('page has Summarize + Draft buttons', html.includes('data-openrouter-action="summarize"') && html.includes('data-openrouter-action="draft"'));
   check('page has Check deal + Draft LOI buttons', html.includes('data-openrouter-action="check"') && html.includes('data-openrouter-action="loi"'));
-  check('page shows the calm dormant copy', html.includes('Deep read isn\\u2019t set up yet'));
-  check('page states drafts-only next to the control', (html.match(/nothing sends from here/g) || []).length >= 3);
+  check('page shows the calm dormant copy', html.includes('AI assist isn') && html.includes('it turns on when the assistant service is configured'));
+  check('page states drafts-only next to the control', (html.match(/nothing sends from here/g) || []).length >= 1); // single box carries one note now, not one per vendor box
   check('page renders deep-read results read-only (no send path)', !/runOpenRouter[\s\S]{0,400}action: 'send'/.test(html));
   check('page carries no vendor name in the deep-read box', !/openrouterSection\(\) \{[\s\S]{0,900}OpenRouter/.test(html));
 
