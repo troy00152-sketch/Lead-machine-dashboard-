@@ -265,6 +265,20 @@ export default async function handler(req: Request, context: any) {
     return res;
   }
 
+  // Revival / nurture follow-up (added Dec 2, 2026): the daily cron
+  // calls this function with ONLY the scoped runner token
+  // (Authorization: Bearer CC_REVIVAL_RUNNER_SECRET) — it never carries
+  // the dashboard lm_auth cookie, so the gate answered 401 and the run
+  // died before the function ever ran. The function still enforces auth
+  // in-function (isAdmin: runner Bearer or gate cookie) — this exemption
+  // only lets the request reach it. NEVER re-gate this path — gating it
+  // breaks the daily revival/nurture follow-up with no visible error.
+  if (url.pathname === "/.netlify/functions/cc-revival-nurture") {
+    const res = await context.next();
+    res.headers.set("x-robots-tag", "noindex, nofollow");
+    return res;
+  }
+
   // Seller photo walkthrough (added Nov 18, 2026): photos.html is a
   // per-seller private link (photos.html?k=TOKEN) Troy texts out — the
   // unguessable token IS the credential, checked server-side by
