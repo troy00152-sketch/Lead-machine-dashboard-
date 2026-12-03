@@ -2091,6 +2091,7 @@ function threadAddressFromMessages(t) {
 function resolvedThreadContact() {
   var t = state.selectedThread || {};
   var c = state.selectedContact || {};
+  var hl = state.selectedHlContact || {};
   var name = ((t.name || '').trim()) || ((c.name || '').trim()) || '';
   var address1 = t.address1 || t.address || c.address1 || '';
   if (!address1) address1 = threadAddressFromMessages(t);
@@ -2099,6 +2100,11 @@ function resolvedThreadContact() {
     address1: address1,
     city: t.city || c.city || '',
     state: t.state || c.state || '',
+    /* ZIP (Dec 2, 2026 — panel comps fix): the record already carries
+       it (same hl.postalCode || c.postalCode the panel's Postal code
+       field reads) — it feeds panelCompsAddress, because the comps
+       endpoints only extract the state via the state+ZIP regex. */
+    zip: hl.postalCode || c.postalCode || t.postalCode || t.zip || c.zip || '',
     market: t.market || c.market || '',
     phone: t.phone || c.phone || '',
   };
@@ -2979,10 +2985,22 @@ function panelCompsResultHtml(g) {
     listingWarn +
     '<div class="panel-comps-note" id="panelCompsSaveNote">' + (g.stamped ? 'Saved to contact — ARV/MAO/LAO on this contact.' : esc(g.message || '')) + '</div>' + src;
 }
+/* Comps address (Dec 2, 2026 — ZIP fix): the panel used to send
+   "306 Tyson St, Greenville, NC" — no ZIP — and realie-comps
+   parseAddress only extracts the state via the state+ZIP regex, so
+   it 400'd STATE_REQUIRED and the panel reported "No verified sales
+   found" while the Comps tab (which sends the ZIP) got best-3. The
+   ZIP rides on the state segment ("NC 27834"), the same string the
+   tab sends; both that and the tab's comma form parse identically
+   server-side. */
+function panelCompsAddress(rc) {
+  var stateZip = [rc.state, rc.zip].filter(Boolean).join(' ');
+  return [rc.address1, rc.city, stateZip].filter(Boolean).join(', ');
+}
 function panelCompsSection() {
   var g = state.panelComps || (state.panelComps = freshPanelComps());
   var rc = resolvedThreadContact();
-  var addr = [rc.address1, rc.city, rc.state].filter(Boolean).join(', ');
+  var addr = panelCompsAddress(rc);
   var busy = g.busy ? ' disabled' : '';
   return '<div class="panel-comps"><h3>🏘️ Comps</h3>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
@@ -3025,7 +3043,7 @@ async function runPanelComps() {
   if (!t || !t.phone) { toast('No conversation selected.'); return; }
   var runPhone = t.phone;
   var rc = resolvedThreadContact();
-  var addr = [rc.address1, rc.city, rc.state].filter(Boolean).join(', ');
+  var addr = panelCompsAddress(rc);
   var base = freshPanelComps();
   base.repairs = (g && g.repairs) || 0;
   if (!rc.address1) {
@@ -3046,7 +3064,7 @@ async function runPanelComps() {
   base.busy = true; base.address = addr;
   state.panelComps = base; renderContactPanel();
   var d = null; var compSource = ''; var prSubject = null; var prData = null; var realieSubject = null;
-  var providerAnswered = false; var realieAnswered = false;
+  var providerAnswered = false; var realieAnswered = false; var realieBadInput = null;
   try {
     /* Same fetch order as the Comps tab (loadCompsForAddress):
        data provider first (subject: listing status + fact params +
@@ -3089,6 +3107,16 @@ async function runPanelComps() {
             compSource = 'Realie+PR';
           }
         }
+      } else {
+        /* A deterministic bad-input 400 (no state/ZIP the server can
+           parse) is an address problem, not a thin feed — capture it
+           so the run below says so instead of "No verified sales
+           found". Any other non-ok stays a plain service failure. */
+        try {
+          var rej = await reResp.json();
+          var reCode = (rej && (rej.code || rej.error)) || '';
+          if (reResp.status === 400 && (reCode === 'bad_input' || reCode === 'STATE_REQUIRED' || reCode === 'missing_address')) realieBadInput = rej;
+        } catch (e) { /* non-JSON error body — service failure, not bad input */ }
       }
     } catch (e) { /* fall through to data provider */ }
     if (!d && prData && prData.comps && (prData.comps.best || []).length) { d = prData; compSource = 'data provider'; }
@@ -3097,6 +3125,15 @@ async function runPanelComps() {
     if (!current()) return;
     var out = freshPanelComps();
     out.address = addr; out.source = compSource; out.repairs = base.repairs;
+    if (realieBadInput && !((d.comps && d.comps.best) || []).length) {
+      /* Realie refused the address as bad input (STATE_REQUIRED: no
+         state/ZIP it can parse) and neither leg produced a usable
+         comp — say the address is incomplete. A deterministic bad
+         input must never present as a thin feed. No numbers, no stamp. */
+      out.status = 'error';
+      out.message = "Couldn't run comps — the address is missing the ZIP/state. Add the ZIP to the property address and run comps again.";
+      state.panelComps = out; renderContactPanel(); return;
+    }
     if (!d.matched && !providerAnswered && !realieAnswered) {
       /* Neither endpoint answered at all — a service failure, not a
          missing record. Say so plainly instead of blaming the address. */
