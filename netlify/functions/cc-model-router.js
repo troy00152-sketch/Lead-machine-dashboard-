@@ -116,8 +116,75 @@
 // dashboard-assist, bread-hl); the two CAREFUL jobs
 // (thread-summarize, deal-check) keep full Spark 1.3 first with
 // the contributor second, because the probe was one tiny test.
-// HeyGen has NO model ID in the catalogue
-// (searched Dec 2) — nothing to wire. Muse reasoning note (Dec 2):
+// HEYGEN (Dec 3, 2026 — Troy: wire the talking avatar + the photo
+// judge). The catalogue DOES carry HeyGen (9 models, found Dec 2
+// evening after the earlier "no model ID" note below was written).
+// Neither HeyGen job is a chat completion, so neither goes through
+// complete() — each has its own function following this file's
+// pattern (key from OPENROUTER_API_KEY only, 402 -> no_credit,
+// 503 not_configured, lm_auth cookie on the endpoint):
+//   heygen/heygen-avatar-6-turbo — cc-heygen-avatar.js. Photo +
+//     audio -> lip-synced talking-head video via POST
+//     /api/v1/videos (async: submit returns a polling_url, the
+//     function polls it to completed). 1080p $0.05/s, 2K $0.0875/s.
+//     Audio length = video length; submit capped at 60 s ($3.00).
+//   heygen/heygen-decision-1-turbo — cc-heygen-decision.js. Seller
+//     photos -> condition verdict via POST /api/alpha/decisions
+//     (synchronous, typed noul/choice/score answers + probabilities,
+//     NO free-form text). $0.09 per 1M INPUT tokens, $0 output — a
+//     single photo + 5 questions costs a fraction of a cent, NOT
+//     $0.09 per decision. Exact charge rides in usage.cost.
+// SWEEP (Dec 3, 2026 — Troy: "Just add to the command center all
+// the ones that you think we need"). Five more jobs, same pattern —
+// none is a chat completion, so none goes through complete(); each
+// has its own function, key from OPENROUTER_API_KEY only, 402 ->
+// no_credit, 503 not_configured, lm_auth cookie on the endpoint:
+//   heygen/heygen-video-1 — cc-heygen-video.js. Prompt (and an
+//     optional first-frame image) -> short business/training clip
+//     via POST /api/v1/videos (async, same polling as the avatar).
+//     NOT an avatar: no lip-sync/script step, the prompt drives the
+//     scene and the audio is synthesized. 480p $0.02/s (cheapest
+//     video in the catalogue), 2K $0.075/s; 1080p rate UNPUBLISHED
+//     (the probe learns it); clips 5-30 s. Never send frame_images
+//     + input_references together (400) — this function sends a
+//     first frame only, never both.
+//   elevenlabs/scribe-v2 — cc-scribe.js. Call recordings ->
+//     transcript via POST /api/v1/audio/transcriptions (JSON
+//     base64 audio, synchronous). $0.000061/audio second
+//     ($0.00366/min — a 4-min call ~$0.015). One-pass cap 240 s:
+//     a Netlify sync function must answer in 26 s and Scribe runs
+//     ~10.7x real-time. Transcripts feed thread-summarize /
+//     deal-check through complete() (same prompts as
+//     openrouter-assist.js, "call transcript" for "thread").
+//   google/gemini-2.5-flash-image (Nano Banana) —
+//     cc-image-studio.js. Prompt + up to 3 reference images ->
+//     generated image via chat completions with modalities
+//     ["image","text"] (synchronous, image back inline as a data
+//     URL). ~$0.039/image. DEPRECATED by Google, shutdown Mar 15,
+//     2027 — still live today; migrate to Nano Banana 2 Lite only
+//     after verifying it on OpenRouter. HARD
+//     RULE: generated images live ONLY in the 'generated-images'
+//     store, never among real seller photos, and every record
+//     carries generated: true — the page badges them GENERATED.
+//   scaledown/extract — cc-extract.js. Document/photo + a plain-
+//     English field list -> extracted values via POST
+//     /api/alpha/extractions (fields map name -> {type, instructions};
+//     answers carry value + confidence + source; one document per
+//     call, photo OR text). $0.04/M input, $0 output. Presets: tax
+//     bill, deed, HUD.
+//   heygen/heygen-voice-1-turbo:free — fallback voice leg ONLY,
+//     inside cc-voice-tts.js (not a primary, never selected by the
+//     page). ElevenLabs 401/402 (free tier out) -> OpenRouter
+//     POST /api/v1/audio/speech, voice 'bram', mp3, $0. PRICE
+//     CORRECTION: the free variant is the :free slug — the bare
+//     heygen/heygen-voice-1-turbo bills $4/M characters.
+//     Longevity risk: a Nov 3, 2026 screenshot showed a "going away
+//     Nov 30" banner on the :free page; the live page Dec 3 still
+//     serves it as Free — the probe's voice leg proves it alive or
+//     dead. Fallback only, so a dead :free costs nothing.
+// NOT wired (Troy, Dec 2): embeddings (needs a vector store),
+// Lyria music, Avatar 6 non-turbo, Decision 1 non-turbo.
+// Muse reasoning note (Dec 2):
 // Muse entries carry reasoning:'low' like Claude. If OpenRouter
 // rejects 'low' for Muse it fails fast (400) and the chain walks on
 // to Claude; the attempt is visible in attempts[]. A live probe (one

@@ -23,6 +23,31 @@ const TIMEOUT_MS = 25000;
 const MAX_TEXT_CHARS = 800;
 const COOKIE_NAME = 'lm_auth';
 
+// ---- OpenRouter fallback voice (Dec 3, 2026 — sweep wiring) ----
+// ElevenLabs is the ONLY primary voice (Sam = Roger). When its
+// 10k-char/mo free tier runs out it answers 401/402 — and ONLY
+// then, this function falls back to HeyGen Voice Turbo through
+// OpenRouter. The fallback is NEVER a primary: the page never
+// selects it, and the response carries
+// X-Voice-Provider: heygen-voice-fallback so the caller knows the
+// voice changed (e.g. the training clip maker warns that Sam's
+// voice was out and the clip uses the backup voice).
+//
+// PRICE CORRECTION (live OpenRouter model page, Dec 3, 2026): the
+// free variant is heygen/heygen-voice-1-turbo:free — $0. The BARE
+// slug heygen/heygen-voice-1-turbo bills $4/M characters, so the
+// fallback MUST use the :free slug. The probe verifies the $0 by
+// reading the key usage before/after (the /audio/speech response
+// is raw audio bytes and carries no per-call usage object).
+// Free variant ships 10 voices: nadine, tabitha, bram, gareth,
+// noelle, meredith, sabrina, lucian, weston, vincent. Default is
+// 'bram' (male-sounding, closest to Sam's register) — verify by
+// ear in the walkthrough and swap the constant if it sounds wrong.
+// Max 5,000 chars/request; MAX_TEXT_CHARS (800) is already inside it.
+const OPENROUTER_SPEECH_URL = 'https://openrouter.ai/api/v1/audio/speech';
+const FALLBACK_VOICE_MODEL = 'heygen/heygen-voice-1-turbo:free';
+const FALLBACK_VOICE_ID = 'bram';
+
 const JSON_HEADERS = {
   'Content-Type': 'application/json',
   'Access-Control-Allow-Origin': '*',
@@ -68,6 +93,43 @@ async function fetchWithTimeout(url, options) {
     return await fetch(url, { ...options, signal: ctrl.signal });
   } finally {
     clearTimeout(t);
+  }
+}
+
+// Fallback voice: HeyGen Voice Turbo (:free) via OpenRouter.
+// Returns the audio response (base64 mp3) on success, null on any
+// failure — the caller then falls through to the plain 502. The
+// response is raw audio bytes, not JSON; an error comes back as
+// JSON, so a non-audio content-type is treated as a failure.
+async function speakWithFallback(text) {
+  try {
+    const res = await fetchWithTimeout(OPENROUTER_SPEECH_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + process.env.OPENROUTER_API_KEY,
+        'Content-Type': 'application/json',
+        'X-Title': 'Command Center voice fallback',
+      },
+      body: JSON.stringify({
+        model: FALLBACK_VOICE_MODEL,
+        input: text,
+        voice: FALLBACK_VOICE_ID,
+        response_format: 'mp3',
+      }),
+    });
+    if (!res.ok) return null;
+    const ct = String((res.headers && res.headers.get && res.headers.get('content-type')) || '');
+    if (ct && ct.indexOf('audio/') === -1 && ct.indexOf('application/octet-stream') === -1) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!buf.length) return null;
+    return {
+      statusCode: 200,
+      headers: { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store', 'X-Voice-Provider': 'heygen-voice-fallback' },
+      body: buf.toString('base64'),
+      isBase64Encoded: true,
+    };
+  } catch (e) {
+    return null;
   }
 }
 
@@ -121,11 +183,20 @@ exports.handler = async (event) => {
           }),
         }
       );
-      if (!res.ok) return json(502, { error: 'The voice could not speak that line right now.' });
+      if (!res.ok) {
+        // Free-tier exhaustion (401/402) is the ONLY fallback trigger:
+        // a transient ElevenLabs failure (500/timeout) must surface
+        // as the 502 below, not silently change Sam's voice.
+        if ((res.status === 401 || res.status === 402) && process.env.OPENROUTER_API_KEY) {
+          const fb = await speakWithFallback(text);
+          if (fb) return fb;
+        }
+        return json(502, { error: 'The voice could not speak that line right now.' });
+      }
       const buf = Buffer.from(await res.arrayBuffer());
       return {
         statusCode: 200,
-        headers: { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store' },
+        headers: { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store', 'X-Voice-Provider': 'elevenlabs' },
         body: buf.toString('base64'),
         isBase64Encoded: true,
       };

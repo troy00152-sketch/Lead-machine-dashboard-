@@ -1,0 +1,285 @@
+// cc-scribe-regression.js — offline regression for cc-scribe.js
+// (ElevenLabs Scribe v2 call transcripts). No network, no real
+// key: fetch is stubbed, the key is a fake TEST value, the Blobs
+// store is an in-memory fake injected via _test.setStore. The
+// summarize / deal-check legs run through the real cc-model-router
+// with a stubbed chat-completions response.
+// Run: node cc-scribe-regression.js
+'use strict';
+
+const crypto = require('crypto');
+const fn = require('./netlify/functions/cc-scribe');
+
+let passed = 0;
+let failed = 0;
+function check(name, cond, extra) {
+  if (cond) { passed++; }
+  else { failed++; console.log('FAIL: ' + name + (extra !== undefined ? ' — ' + JSON.stringify(extra) : '')); }
+}
+
+// ---- fake admin cookie (same HMAC as the function checks) ----
+process.env.GATE_SECRET = 'test-gate-secret';
+function adminCookie() {
+  const expiry = String(Math.floor(Date.now() / 1000) + 3600);
+  const sig = crypto.createHmac('sha256', 'test-gate-secret').update(expiry).digest('hex');
+  return 'lm_auth=' + expiry + '.' + sig;
+}
+function postEvent(body, withAuth) {
+  return {
+    httpMethod: 'POST',
+    headers: withAuth === false ? {} : { cookie: adminCookie() },
+    body: JSON.stringify(body),
+  };
+}
+function getEvent(qs) {
+  return { httpMethod: 'GET', headers: { cookie: adminCookie() }, queryStringParameters: qs };
+}
+
+// ---- in-memory fake Blobs store ----
+function fakeStore() {
+  const m = new Map();
+  return {
+    _map: m,
+    async get(key, opts) {
+      if (!m.has(key)) throw new Error('not found');
+      const v = m.get(key);
+      if (opts && opts.type === 'json') return typeof v === 'string' ? JSON.parse(v) : v;
+      if (opts && opts.type === 'arrayBuffer') return Buffer.isBuffer(v) ? v : Buffer.from(String(v));
+      return v;
+    },
+    async set(key, value) { m.set(key, value); },
+    async delete(key) { m.delete(key); },
+    async list(opts) {
+      const prefix = (opts && opts.prefix) || '';
+      const blobsList = [];
+      for (const k of m.keys()) if (k.startsWith(prefix)) blobsList.push({ key: k });
+      return { blobs: blobsList };
+    },
+  };
+}
+
+// ---- stubbed fetch ----
+let fetchCalls = [];
+let fetchImpl = null;
+global.fetch = async (url, opts) => {
+  fetchCalls.push({ url, opts });
+  return fetchImpl(url, opts);
+};
+function stubJson(status, body) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
+    arrayBuffer: async () => Buffer.from(typeof body === 'string' ? body : JSON.stringify(body)),
+  };
+}
+function stubBytes(status, buf) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => buf.toString('utf8'),
+    arrayBuffer: async () => buf,
+  };
+}
+
+const AUDIO = 'data:audio/mpeg;base64,' + Buffer.alloc(100, 0x42).toString('base64');
+const REC_URL = 'https://recording.telnyx.com/test-call.mp3';
+const STT_URL = 'https://openrouter.ai/api/v1/audio/transcriptions';
+const CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
+const TRANSCRIPT = 'Seller: Yes, I want eighty thousand and I can show it this week. Us: Can we call tomorrow at two? Seller: Yes, two works.';
+
+function sttOk(text, cost) {
+  return stubJson(200, { text, usage: { cost, audio_seconds: 5 } });
+}
+function chatOk(content) {
+  return stubJson(200, {
+    choices: [{ message: { role: 'assistant', content } }],
+    usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
+  });
+}
+
+async function main() {
+  // --- unit: parseDataUri ---
+  check('parseDataUri: mp3 ok', (() => { const p = fn._test.parseDataUri(AUDIO); return p && p.mime === 'audio/mpeg' && p.buf.length > 0; })());
+  check('parseDataUri: garbage rejected', fn._test.parseDataUri('not-a-data-uri') === null);
+  check('MAX_AUDIO_SECONDS is 240 (4 min cap)', fn._test.MAX_AUDIO_SECONDS === 240);
+
+  // --- handler: no key -> 503 ---
+  delete process.env.OPENROUTER_API_KEY;
+  fetchCalls = [];
+  let r = await fn.handler(postEvent({ action: 'transcribe', audio: AUDIO, audioSeconds: 5 }));
+  check('no key -> 503 not_configured', r.statusCode === 503 && JSON.parse(r.body).status === 'not_configured', r.statusCode);
+  check('no key -> no fetch call', fetchCalls.length === 0);
+
+  // --- handler: no admin cookie -> 401 ---
+  process.env.OPENROUTER_API_KEY = 'sk-or-v1-TEST';
+  r = await fn.handler(postEvent({ action: 'transcribe', audio: AUDIO, audioSeconds: 5 }, false));
+  check('no admin cookie -> 401', r.statusCode === 401, r.statusCode);
+
+  // --- handler: transcribe validation guards (no fetch) ---
+  const store = fakeStore();
+  fn._test.setStore(store);
+  fetchCalls = [];
+  r = await fn.handler(postEvent({ action: 'transcribe' }));
+  check('no audio, no recordingId -> 400', r.statusCode === 400, r.statusCode);
+  r = await fn.handler(postEvent({ action: 'transcribe', audio: AUDIO }));
+  check('missing audioSeconds -> 400', r.statusCode === 400, r.statusCode);
+  r = await fn.handler(postEvent({ action: 'transcribe', audio: AUDIO, audioSeconds: 241 }));
+  check('audio over 240s -> 400 (4-min cap)', r.statusCode === 400, r.statusCode);
+  r = await fn.handler(postEvent({ action: 'transcribe', audio: 'data:image/jpeg;base64,/9j/', audioSeconds: 5 }));
+  check('image as audio -> 400', r.statusCode === 400, r.statusCode);
+  r = await fn.handler(postEvent({ action: 'transcribe', recordingId: 'missing-id' }));
+  check('unknown recordingId -> 400', r.statusCode === 400, r.statusCode);
+  check('validation guards made no fetch calls', fetchCalls.length === 0);
+
+  // --- handler: transcribe ad-hoc success ---
+  fetchCalls = [];
+  fetchImpl = async (url) => {
+    if (url === STT_URL) return sttOk(TRANSCRIPT, 0.00031);
+    return stubJson(404, {});
+  };
+  r = await fn.handler(postEvent({ action: 'transcribe', audio: AUDIO, audioSeconds: 5 }));
+  let b = JSON.parse(r.body);
+  check('transcribe ad-hoc -> 200 ok', r.statusCode === 200 && b.status === 'ok' && b.text === TRANSCRIPT, r.body.slice(0, 160));
+  check('transcribe: posts to /audio/transcriptions (not chat)', fetchCalls.length === 1 && fetchCalls[0].url === STT_URL, fetchCalls.map((c) => c.url));
+  check('transcribe: body has Scribe model + raw base64 (no data: prefix) + mp3', (() => {
+    const sent = JSON.parse(fetchCalls[0].opts.body);
+    return sent.model === 'elevenlabs/scribe-v2'
+      && sent.input_audio.format === 'mp3'
+      && typeof sent.input_audio.data === 'string'
+      && sent.input_audio.data.indexOf('data:') !== 0
+      && sent.response_format === 'json';
+  })());
+  check('transcribe: verbatim cost $0.00031', b.cost_usd === 0.00031, b.cost_usd);
+  check('transcribe ad-hoc: not stored (no recording)', b.stored === false && b.recordingId === null, b);
+
+  // --- handler: transcribe with diarization ---
+  fetchCalls = [];
+  fetchImpl = async () => sttOk(TRANSCRIPT, 0.00031);
+  r = await fn.handler(postEvent({ action: 'transcribe', audio: AUDIO, audioSeconds: 5, diarize: true }));
+  check('diarize -> verbose_json + diarize true', (() => {
+    const sent = JSON.parse(fetchCalls[0].opts.body);
+    return sent.response_format === 'verbose_json' && sent.diarize === true;
+  })());
+
+  // --- handler: transcribe 402 -> 402 no_credit ---
+  fetchImpl = async () => stubJson(402, { error: { message: 'insufficient credits' } });
+  r = await fn.handler(postEvent({ action: 'transcribe', audio: AUDIO, audioSeconds: 5 }));
+  check('402 -> 402 no_credit', r.statusCode === 402 && JSON.parse(r.body).status === 'no_credit', r.statusCode);
+
+  // --- handler: transcribe empty text -> 502 ---
+  fetchImpl = async () => stubJson(200, { text: '', usage: { cost: 0.0001 } });
+  r = await fn.handler(postEvent({ action: 'transcribe', audio: AUDIO, audioSeconds: 5 }));
+  check('empty transcript -> 502', r.statusCode === 502, r.statusCode);
+
+  // --- handler: transcribe a stored recording (download + store) ---
+  await store.set('recordings', JSON.stringify({ recordings: [{
+    id: 'cc-123', phone: '3175550100', name: 'Test Seller', market: 'indianapolis',
+    at: Date.now(), durationSecs: 120, url: REC_URL, format: 'mp3', channels: 'single',
+  }] }));
+  fetchCalls = [];
+  fetchImpl = async (url) => {
+    if (url === REC_URL) return stubBytes(200, Buffer.alloc(500, 0x44));
+    if (url === STT_URL) return sttOk(TRANSCRIPT, 0.00732);
+    return stubJson(404, {});
+  };
+  r = await fn.handler(postEvent({ action: 'transcribe', recordingId: 'cc-123' }));
+  b = JSON.parse(r.body);
+  check('transcribe recording -> 200 ok, stored', r.statusCode === 200 && b.status === 'ok' && b.stored === true && b.recordingId === 'cc-123', r.body.slice(0, 160));
+  check('transcribe recording: downloads the Telnyx URL first, then STT', fetchCalls.length === 2 && fetchCalls[0].url === REC_URL && fetchCalls[1].url === STT_URL, fetchCalls.map((c) => c.url));
+  const tmap = (await store.get('transcripts', { type: 'json' }).catch(() => null)) || {};
+  check('transcript saved in cc-dialer transcripts map', tmap['cc-123'] && tmap['cc-123'].text === TRANSCRIPT && tmap['cc-123'].cost_usd === 0.00732, tmap['cc-123']);
+
+  // --- handler: recording over the 4-min cap -> 400, no download ---
+  await store.set('recordings', JSON.stringify({ recordings: [{
+    id: 'cc-long', phone: '3175550101', name: 'Long Call', market: 'indianapolis',
+    at: Date.now(), durationSecs: 600, url: REC_URL, format: 'mp3',
+  }] }));
+  fetchCalls = [];
+  r = await fn.handler(postEvent({ action: 'transcribe', recordingId: 'cc-long' }));
+  check('10-min recording -> 400, no fetch', r.statusCode === 400 && fetchCalls.length === 0, r.statusCode);
+
+  // --- handler: recording download fails -> 502 ---
+  // (Restore cc-123: the over-cap test above replaced the box.)
+  await store.set('recordings', JSON.stringify({ recordings: [{
+    id: 'cc-123', phone: '3175550100', name: 'Test Seller', market: 'indianapolis',
+    at: Date.now(), durationSecs: 120, url: REC_URL, format: 'mp3', channels: 'single',
+  }, {
+    id: 'cc-long', phone: '3175550101', name: 'Long Call', market: 'indianapolis',
+    at: Date.now(), durationSecs: 600, url: REC_URL, format: 'mp3',
+  }] }));
+  fetchImpl = async (url) => {
+    if (url === REC_URL) return stubBytes(404, Buffer.from('gone'));
+    return stubJson(404, {});
+  };
+  r = await fn.handler(postEvent({ action: 'transcribe', recordingId: 'cc-123' }));
+  check('recording download 404 -> 502', r.statusCode === 502, r.statusCode);
+
+  // --- handler: job summarize on a passed transcript ---
+  fetchCalls = [];
+  fetchImpl = async (url) => {
+    if (url === CHAT_URL) return chatOk('Seller wants $80,000 and can show the house this week.\nNext move: Call tomorrow at 2pm.');
+    return stubJson(404, {});
+  };
+  r = await fn.handler(postEvent({ action: 'job', job: 'summarize', transcript: TRANSCRIPT }));
+  b = JSON.parse(r.body);
+  check('job summarize -> 200, two-line result', r.statusCode === 200 && b.status === 'ok' && b.job === 'summarize' && typeof b.result === 'string' && b.result.indexOf('Next move:') !== -1, r.body.slice(0, 200));
+  check('job summarize: runs through the router (chat completions)', fetchCalls.length === 1 && fetchCalls[0].url === CHAT_URL, fetchCalls.map((c) => c.url));
+  check('job summarize: first model is full Muse Spark', b.model === 'meta/muse-spark-1.3', b.model);
+  check('job summarize: transcript passed as a call transcript, not a text thread', (() => {
+    const sent = JSON.parse(fetchCalls[0].opts.body);
+    const user = (sent.messages || []).find((m) => m.role === 'user');
+    return user && user.content.indexOf('Seller call transcript:') === 0;
+  })());
+
+  // --- handler: job deal-check on a stored transcript (no re-transcribe) ---
+  fetchCalls = [];
+  fetchImpl = async (url) => {
+    if (url === CHAT_URL) return chatOk('No flags — the numbers reconcile and nothing is missing.');
+    return stubJson(404, {});
+  };
+  r = await fn.handler(postEvent({ action: 'job', job: 'deal-check', recordingId: 'cc-123' }));
+  b = JSON.parse(r.body);
+  check('job deal-check on stored transcript -> 200, no STT call', r.statusCode === 200 && b.status === 'ok' && fetchCalls.length === 1 && fetchCalls[0].url === CHAT_URL, r.body.slice(0, 160));
+
+  // --- handler: job with no transcript -> 400; unknown job -> 400 ---
+  r = await fn.handler(postEvent({ action: 'job', job: 'summarize' }));
+  check('job with no transcript -> 400', r.statusCode === 400, r.statusCode);
+  r = await fn.handler(postEvent({ action: 'job', job: 'loi-draft', transcript: TRANSCRIPT }));
+  check('unknown job -> 400', r.statusCode === 400, r.statusCode);
+
+  // --- handler: transcript fetch (stored text, no new model call) ---
+  r = await fn.handler(postEvent({ action: 'transcript', recordingId: 'cc-123' }));
+  b = JSON.parse(r.body);
+  check('transcript action -> 200, stored text + cost', r.statusCode === 200 && b.text === TRANSCRIPT && b.cost_usd === 0.00732, r.body.slice(0, 160));
+  r = await fn.handler(postEvent({ action: 'transcript', recordingId: 'cc-long' }));
+  check('transcript for untranscribed recording -> 404', r.statusCode === 404, r.statusCode);
+  r = await fn.handler(postEvent({ action: 'transcript' }));
+  check('transcript with no recordingId -> 400', r.statusCode === 400, r.statusCode);
+
+  // --- handler: list merges recordings + transcript flags ---
+  fetchCalls = [];
+  r = await fn.handler(postEvent({ action: 'list' }));
+  b = JSON.parse(r.body);
+  check('list -> 200 ok', r.statusCode === 200 && b.status === 'ok', r.statusCode);
+  check('list: cc-123 transcribed, cc-long flagged overCap', (() => {
+    const a = (b.recordings || []).find((x) => x.id === 'cc-123');
+    const c = (b.recordings || []).find((x) => x.id === 'cc-long');
+    return a && a.transcribed === true && c && c.overCap === true;
+  })(), b.recordings);
+
+  // --- handler: unknown action -> 400; GET selftest -> 200, $0 ---
+  r = await fn.handler(postEvent({ action: 'explode' }));
+  check('unknown action -> 400', r.statusCode === 400, r.statusCode);
+  fetchCalls = [];
+  r = await fn.handler(getEvent({ selftest: '1' }));
+  b = JSON.parse(r.body);
+  check('selftest -> 200, key configured, no fetch', r.statusCode === 200 && b.key_configured === true && fetchCalls.length === 0, r.body.slice(0, 160));
+  r = await fn.handler(getEvent({}));
+  check('GET without selftest -> 405', r.statusCode === 405, r.statusCode);
+
+  console.log('cc-scribe: ' + passed + ' passed, ' + failed + ' failed');
+  if (failed) process.exitCode = 1;
+}
+
+main().catch((e) => { console.error(e); process.exitCode = 1; });

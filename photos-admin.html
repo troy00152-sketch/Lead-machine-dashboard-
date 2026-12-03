@@ -120,8 +120,50 @@
   <div class="card" id="galleryCard" style="display:none">
     <h2 id="galleryTitle">Photos</h2>
     <p class="sub" id="gallerySub"></p>
+    <div class="row" style="margin-bottom:12px">
+      <button class="btn" id="assessBtn">Assess condition</button>
+      <span class="sub" id="assessHint" style="margin:0">Judge the photos — condition, repair scope, roof &amp; exterior flags. Costs a fraction of a cent.</span>
+    </div>
+    <div class="notes" id="assessBox" style="display:none"><span class="k">Condition assessment</span><div id="assessText"></div><div class="meta" id="assessMeta" style="color:var(--muted);font-size:12px;margin-top:6px"></div></div>
+    <div class="row" style="margin-bottom:12px">
+      <select class="field" id="extractDoc" style="max-width:220px"></select>
+      <select class="field" id="extractPreset" style="max-width:170px">
+        <option value="tax-bill">Tax bill</option>
+        <option value="deed">Deed</option>
+        <option value="hud">HUD / closing stmt</option>
+      </select>
+      <button class="btn" id="extractBtn">Extract numbers</button>
+      <span class="sub" id="extractHint" style="margin:0">Pull the numbers off a document photo — parcel, owner, assessed value, tax due. Costs a fraction of a cent.</span>
+    </div>
+    <div class="notes" id="extractBox" style="display:none"><span class="k">Extracted fields</span><div id="extractText"></div><div class="meta" id="extractMeta" style="color:var(--muted);font-size:12px;margin-top:6px"></div></div>
     <div class="notes" id="galleryNotes" style="display:none"><span class="k">Seller notes</span><span id="galleryNotesText"></span></div>
     <div class="grid" id="galleryGrid"></div>
+  </div>
+
+  <div class="card" id="studioCard">
+    <h2>Image studio — generated images</h2>
+    <p class="sub">Clean up a seller photo, render an "after repair" version, or make a marketing image. Every image made here is labeled GENERATED — it is never a real photo of the house. About 4¢ an image.</p>
+    <div class="row" style="margin-bottom:12px">
+      <select class="field" id="studioMode" style="max-width:220px">
+        <option value="cleanup">Clean up a photo</option>
+        <option value="after-repair">After-repair rendering</option>
+        <option value="marketing">Marketing image</option>
+        <option value="generate">Generate from prompt</option>
+      </select>
+      <select class="field" id="studioRef" style="max-width:220px"><option value="">No reference photo</option></select>
+      <label class="btn" for="studioUpload" style="cursor:pointer">Upload a reference</label>
+      <input type="file" id="studioUpload" accept="image/*" style="display:none">
+      <span class="sub" id="studioRefName" style="margin:0"></span>
+    </div>
+    <label for="studioPrompt" style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px">What the image should show</label>
+    <textarea class="field" id="studioPrompt" rows="3" style="width:100%;resize:vertical"></textarea>
+    <div class="row" style="margin-top:12px">
+      <button class="btn primary" id="studioBtn">Generate image</button>
+      <span class="sub" id="studioHint" style="margin:0"></span>
+    </div>
+    <div id="studioOut" style="margin-top:14px"></div>
+    <h3 style="font-size:14px;margin-top:18px">Generated before</h3>
+    <div id="studioList" style="margin-top:10px"><p class="empty">Loading…</p></div>
   </div>
 </div>
 
@@ -130,6 +172,12 @@
   'use strict';
   var LINK_API = '/.netlify/functions/photo-link';
   var PHOTO_API = '/.netlify/functions/photo-upload';
+  var DECISION_API = '/.netlify/functions/cc-heygen-decision';
+  var EXTRACT_API = '/.netlify/functions/cc-extract';
+  var STUDIO_API = '/.netlify/functions/cc-image-studio';
+  var currentToken = null;
+  var currentPhotos = []; // photos of the open session, for extract/studio pickers
+  var studioUploadDataUrl = null; // uploaded reference image, if any
   var STEP_LABELS = {
     front: 'Front of house', back: 'Back of house & yard', living: 'Living room',
     kitchen: 'Kitchen', bedroom1: 'Bedroom 1', bedroom2: 'Bedroom 2', bedroom3: 'Bedroom 3',
@@ -193,9 +241,82 @@
     });
   }
 
+  // Condition assessment (Dec 3, 2026 — HeyGen Decision 1 Turbo):
+  // the judge answers 5 fixed questions on the photos and the
+  // verdict is derived in code. A stored assessment on the manifest
+  // renders on open; the button re-judges and re-stamps it.
+  function renderAssessment(a) {
+    if (!a) return;
+    var d = a.derived || {};
+    var lines = [];
+    lines.push('<b>' + esc(a.verdict || 'No verdict.') + '</b>');
+    if (d.condition) {
+      lines.push('Condition: ' + esc(d.condition) + (typeof d.conditionConfidence === 'number' ? ' (' + Math.round(d.conditionConfidence * 100) + '% sure)' : ''));
+    }
+    if (d.repairScope) {
+      lines.push('Repair scope: ' + esc(d.repairScope) + (typeof d.repairScore === 'number' ? ' (score ' + d.repairScore.toFixed(1) + ' of 4)' : ''));
+    }
+    if (d.needsWork === true) lines.push('Needs work: yes.');
+    if (d.needsWork === false) lines.push('Needs work: no visible work.');
+    if (d.roofIssue === true) lines.push('Roof: issue visible.');
+    if (d.roofIssue === false) lines.push('Roof: no visible issue.');
+    if (d.exteriorIssue === true) lines.push('Exterior: issue visible.');
+    if (d.exteriorIssue === false) lines.push('Exterior: no visible issue.');
+    if (d.unanswered && d.unanswered.length) lines.push('Could not judge: ' + esc(d.unanswered.join(', ')) + ' — review the photos by hand.');
+    $('assessText').innerHTML = lines.join('<br>');
+    var meta = [];
+    if (a.assessed != null) meta.push(a.assessed + (a.assessed === 1 ? ' photo' : ' photos') + ' judged' + (a.steps && a.steps.length ? ' (' + esc(a.steps.join(', ')) + ')' : ''));
+    if (a.skipped && a.skipped.length) meta.push('skipped: ' + esc(a.skipped.join('; ')));
+    if (typeof a.cost_usd === 'number') meta.push('cost $' + a.cost_usd.toFixed(5));
+    if (a.at) meta.push('judged ' + fmtDate(a.at));
+    $('assessMeta').textContent = meta.join(' · ');
+    $('assessBox').style.display = 'block';
+  }
+
+  $('assessBtn').addEventListener('click', function () {
+    var btn = $('assessBtn');
+    if (!currentToken || btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = 'Judging…';
+    $('assessHint').textContent = 'Reading the photos — takes about a second.';
+    fetch(DECISION_API, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'assess', token: currentToken })
+    }).then(function (res) {
+      return res.json().then(function (data) { return { status: res.status, data: data }; });
+    }).then(function (r) {
+      btn.disabled = false;
+      btn.textContent = 'Assess condition';
+      if (r.status === 401) { $('assessHint').textContent = 'You are not signed in — open the dashboard, sign in, then come back.'; return; }
+      if (r.status === 402) { $('assessHint').textContent = 'The photo judge has no credit yet — add OpenRouter credits and try again.'; return; }
+      if (r.status !== 200 || !r.data || r.data.status !== 'ok') {
+        $('assessHint').textContent = 'Could not judge these photos. ' + esc((r.data && r.data.error) || '');
+        return;
+      }
+      renderAssessment({
+        at: new Date().toISOString(), assessed: r.data.assessed, steps: r.data.steps,
+        skipped: r.data.skipped, answers: r.data.answers, derived: r.data.derived,
+        verdict: r.data.verdict, cost_usd: r.data.cost_usd
+      });
+      $('assessHint').textContent = 'Judged just now — the result is saved on this session.';
+    }).catch(function () {
+      btn.disabled = false;
+      btn.textContent = 'Assess condition';
+      $('assessHint').textContent = 'Could not judge these photos — network error.';
+    });
+  });
+
   function openGallery(s) {
     var card = $('galleryCard');
     card.style.display = 'block';
+    currentToken = s.token;
+    $('assessBox').style.display = 'none';
+    $('assessBtn').disabled = false;
+    $('assessBtn').textContent = 'Assess condition';
+    $('assessHint').textContent = 'Judge the photos — condition, repair scope, roof & exterior flags. Costs a fraction of a cent.';
+    $('extractBox').style.display = 'none';
+    $('extractHint').textContent = 'Pull the numbers off a document photo — parcel, owner, assessed value, tax due. Costs a fraction of a cent.';
     $('galleryTitle').textContent = s.address || 'Photos';
     $('gallerySub').textContent = 'Loading photos…';
     $('galleryGrid').innerHTML = '';
@@ -210,6 +331,9 @@
       }
       var m = r.data.manifest || {};
       var photos = r.data.photos || [];
+      currentPhotos = photos;
+      fillPhotoSelects(photos);
+      if (m.assessment) renderAssessment(m.assessment);
       $('gallerySub').textContent = (m.sellerName || '') + ' · ' + photos.length + (photos.length === 1 ? ' photo' : ' photos') +
         (m.complete ? ' · finished ' + fmtDate(m.completedAt) : ' · not finished yet');
       if (m.notes) {
@@ -287,6 +411,205 @@
 
   $('refreshBtn').addEventListener('click', loadSessions);
   loadSessions();
+  loadStudioList();
+  setStudioPrompt();
+
+  // ---- field extraction + image studio (Dec 3, 2026 — sweep) ----
+  function blobToDataUrl(blob) {
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function () { resolve(r.result); };
+      r.onerror = function () { reject(new Error('Could not read that file.')); };
+      r.readAsDataURL(blob);
+    });
+  }
+  function fetchPhotoAsDataUrl(photo) {
+    var src = PHOTO_API + '?action=getPhoto&token=' + encodeURIComponent(currentToken) + '&key=' + encodeURIComponent(photo.key);
+    return fetch(src).then(function (res) {
+      if (!res.ok) throw new Error('Could not load that photo.');
+      return res.blob();
+    }).then(blobToDataUrl);
+  }
+  function fillPhotoSelects(photos) {
+    var doc = $('extractDoc');
+    var ref = $('studioRef');
+    var keepRef = ref.value;
+    doc.innerHTML = '';
+    ref.innerHTML = '<option value="">No reference photo</option>';
+    photos.forEach(function (p, i) {
+      var label = (STEP_LABELS[p.stepId] || p.stepId) + (p.capturedAt ? ' (' + fmtDate(p.capturedAt) + ')' : '');
+      var o1 = document.createElement('option');
+      o1.value = String(i);
+      o1.textContent = label;
+      doc.appendChild(o1);
+      var o2 = document.createElement('option');
+      o2.value = String(i);
+      o2.textContent = label;
+      ref.appendChild(o2);
+    });
+    if (keepRef !== '' && photos[Number(keepRef)]) ref.value = keepRef;
+  }
+
+  function renderExtracted(d) {
+    var fields = d.fields || {};
+    var lines = [];
+    Object.keys(fields).forEach(function (k) {
+      var f = fields[k] || {};
+      lines.push('<b>' + esc(k) + ':</b> ' + esc(f.value != null ? String(f.value) : '—') +
+        (typeof f.confidence === 'number' ? ' <span style="color:var(--muted)">(' + Math.round(f.confidence * 100) + '% sure)</span>' : ''));
+    });
+    if (d.missing && d.missing.length) {
+      lines.push('<span style="color:var(--muted)">Not found on the page: ' + esc(d.missing.join(', ')) + ' — check the photo by hand.</span>');
+    }
+    $('extractText').innerHTML = lines.length ? lines.join('<br>') : 'Nothing came back — try a clearer photo.';
+    var meta = [];
+    if (d.preset) meta.push('preset: ' + esc(d.preset));
+    if (typeof d.cost_usd === 'number') meta.push('cost $' + d.cost_usd.toFixed(5));
+    meta.push('Check every number against the photo — the reader reads, it does not verify.');
+    $('extractMeta').textContent = meta.join(' · ');
+    $('extractBox').style.display = 'block';
+  }
+
+  $('extractBtn').addEventListener('click', function () {
+    var btn = $('extractBtn');
+    if (!currentToken || btn.disabled) return;
+    var idx = Number($('extractDoc').value);
+    var photo = currentPhotos[idx];
+    if (!photo) { $('extractHint').textContent = 'Pick a document photo first.'; return; }
+    btn.disabled = true;
+    btn.textContent = 'Reading…';
+    $('extractHint').textContent = 'Reading the document — takes a second or two.';
+    fetchPhotoAsDataUrl(photo).then(function (dataUrl) {
+      return fetch(EXTRACT_API, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'extract', images: [dataUrl], preset: $('extractPreset').value })
+      }).then(function (res) {
+        return res.json().then(function (data) { return { status: res.status, data: data }; });
+      });
+    }).then(function (r) {
+      btn.disabled = false;
+      btn.textContent = 'Extract numbers';
+      if (r.status === 401) { $('extractHint').textContent = 'You are not signed in — open the dashboard, sign in, then come back.'; return; }
+      if (r.status === 402) { $('extractHint').textContent = 'Extraction has no credit yet — add OpenRouter credits and try again.'; return; }
+      if (r.status !== 200 || !r.data || r.data.status !== 'ok') {
+        $('extractHint').textContent = 'Could not read this document. ' + esc((r.data && r.data.error) || '');
+        return;
+      }
+      renderExtracted(r.data);
+      $('extractHint').textContent = 'Read just now — check the numbers against the photo before using them.';
+    }).catch(function (e) {
+      btn.disabled = false;
+      btn.textContent = 'Extract numbers';
+      $('extractHint').textContent = 'Could not read this document: ' + (e && e.message ? e.message : 'network error.');
+    });
+  });
+
+  // Image studio: the mode pre-fills the prompt (editable); the
+  // reference is the selected session photo or an uploaded file.
+  var STUDIO_PROMPTS = {
+    cleanup: 'Clean up this photo: straighten it, fix the lighting, remove clutter and trash bins. Keep the house, yard, and angle exactly as they are — do not change the house itself.',
+    'after-repair': 'Show this same house after repairs: fresh paint, repaired roof, clean yard, new gutters. Same angle, same house, realistic — this is a rendering of what repairs would look like.',
+    marketing: 'Make a bright, inviting marketing photo of this house for a flyer: same house, same angle, blue sky, clean yard, warm evening light.',
+    generate: ''
+  };
+  function setStudioPrompt() {
+    var mode = $('studioMode').value;
+    $('studioPrompt').value = STUDIO_PROMPTS[mode] || '';
+  }
+  $('studioMode').addEventListener('change', setStudioPrompt);
+  $('studioUpload').addEventListener('change', function () {
+    var f = $('studioUpload').files && $('studioUpload').files[0];
+    if (!f) { studioUploadDataUrl = null; $('studioRefName').textContent = ''; return; }
+    blobToDataUrl(f).then(function (u) {
+      studioUploadDataUrl = u;
+      $('studioRef').value = '';
+      $('studioRefName').textContent = 'Using uploaded file: ' + f.name;
+    }).catch(function () {
+      studioUploadDataUrl = null;
+      $('studioRefName').textContent = 'Could not read that file.';
+    });
+  });
+  $('studioRef').addEventListener('change', function () {
+    if ($('studioRef').value !== '') { studioUploadDataUrl = null; $('studioRefName').textContent = ''; $('studioUpload').value = ''; }
+  });
+
+  function studioCardHtml(img) {
+    var src = img.image || img.imageUrl || '';
+    // HARD RULE: the GENERATED badge rides on the record's generated
+    // flag — a generated image is never shown without it.
+    var badge = '<span style="display:inline-block;background:#b45309;color:#fff;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:700;letter-spacing:.04em">GENERATED IMAGE — NOT A REAL PHOTO</span>';
+    var meta = [];
+    if (img.purpose) meta.push(esc(img.purpose));
+    if (typeof img.cost_usd === 'number') meta.push('cost $' + img.cost_usd.toFixed(3));
+    if (img.createdAt) meta.push(esc(fmtDate(img.createdAt)));
+    return '<div style="border:1px solid rgba(255,122,26,.2);border-radius:12px;padding:12px;margin-bottom:12px">' +
+      badge +
+      (src ? '<div style="margin-top:10px"><img src="' + esc(src) + '" alt="Generated image" style="width:100%;border-radius:10px;display:block"></div>' : '<p class="empty">Image link expired — generate it again.</p>') +
+      (img.prompt ? '<p style="font-size:13px;margin-top:8px">' + esc(img.prompt) + '</p>' : '') +
+      '<p style="color:var(--muted);font-size:12px;margin-top:6px">' + meta.join(' · ') + '</p></div>';
+  }
+  function loadStudioList() {
+    var box = $('studioList');
+    fetch(STUDIO_API, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'list' })
+    }).then(function (res) { return res.json(); }).then(function (data) {
+      if (!data || data.status !== 'ok') { box.innerHTML = '<p class="empty">Could not load generated images.</p>'; return; }
+      var images = data.images || [];
+      if (!images.length) { box.innerHTML = '<p class="empty">No generated images yet — make one above.</p>'; return; }
+      box.innerHTML = images.map(studioCardHtml).join('');
+    }).catch(function () {
+      box.innerHTML = '<p class="empty">Could not load generated images — network error.</p>';
+    });
+  }
+
+  $('studioBtn').addEventListener('click', function () {
+    var btn = $('studioBtn');
+    if (btn.disabled) return;
+    var prompt = $('studioPrompt').value.trim();
+    if (!prompt) { $('studioHint').textContent = 'Type what the image should show first.'; return; }
+    var mode = $('studioMode').value;
+    btn.disabled = true;
+    btn.textContent = 'Generating…';
+    $('studioHint').textContent = 'Making the image — takes about half a minute.';
+    var refP = Promise.resolve(null);
+    if (studioUploadDataUrl) {
+      refP = Promise.resolve(studioUploadDataUrl);
+    } else if ($('studioRef').value !== '' && currentPhotos[Number($('studioRef').value)]) {
+      refP = fetchPhotoAsDataUrl(currentPhotos[Number($('studioRef').value)]);
+    }
+    refP.then(function (refUrl) {
+      var refs = refUrl ? [refUrl] : [];
+      return fetch(STUDIO_API, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'generate', prompt: prompt, purpose: mode, references: refs })
+      }).then(function (res) {
+        return res.json().then(function (data) { return { status: res.status, data: data }; });
+      });
+    }).then(function (r) {
+      btn.disabled = false;
+      btn.textContent = 'Generate image';
+      if (r.status === 401) { $('studioHint').textContent = 'You are not signed in — open the dashboard, sign in, then come back.'; return; }
+      if (r.status === 402) { $('studioHint').textContent = 'Image studio has no credit yet — add OpenRouter credits and try again.'; return; }
+      if (r.status !== 200 || !r.data || r.data.status !== 'ok') {
+        $('studioHint').textContent = 'Could not make the image. ' + esc((r.data && r.data.error) || '');
+        return;
+      }
+      $('studioOut').innerHTML = studioCardHtml({
+        image: r.data.imageUrl, imageUrl: r.data.imageUrl, generated: true,
+        purpose: r.data.purpose, prompt: prompt, cost_usd: r.data.cost_usd,
+        createdAt: new Date().toISOString()
+      });
+      $('studioHint').textContent = 'Made just now — labeled GENERATED, never a real photo of the house.';
+      loadStudioList();
+    }).catch(function (e) {
+      btn.disabled = false;
+      btn.textContent = 'Generate image';
+      $('studioHint').textContent = 'Could not make the image: ' + (e && e.message ? e.message : 'network error.');
+    });
+  });
 })();
 </script>
 </body>

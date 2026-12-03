@@ -31,6 +31,43 @@
     document.head.appendChild(s);
   }
 
+  // Talking-clip hook (Dec 3, 2026 — HeyGen Avatar 6 Turbo): when a
+  // clip has been made on training.html, offer it here so the
+  // assistant's face actually talks on screen. No clip yet = the box
+  // stays empty, nothing breaks. A failed list call is silent.
+  function loadIntroClip() {
+    var box = document.getElementById('aiClipBox');
+    if (!box || box.dataset.done) return;
+    box.dataset.done = '1';
+    fetch('/.netlify/functions/cc-heygen-avatar', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'list' }),
+    }).then(function (r) { return r.json(); }).then(function (data) {
+      var clips = (data && data.clips) || [];
+      var done = null;
+      for (var i = 0; i < clips.length; i++) {
+        // Kind filter (Dec 3): the shared store also holds HeyGen
+        // Video clips (kind 'video') — the intro hook only plays a
+        // talking-head avatar clip (kind 'avatar'). Older clips
+        // written before the kind field default to avatar.
+        var kind = clips[i].kind || 'avatar';
+        if (kind === 'avatar' && clips[i].status === 'completed' && clips[i].videoUrl) { done = clips[i]; break; }
+      }
+      if (!done) return;
+      box.innerHTML = '<div style="display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--line,#e2e2e8);border-radius:10px">'
+        + assistantFace(34)
+        + '<div style="flex:1"><div style="font-weight:600">Watch Sam introduce himself</div>'
+        + '<div class="ai-sub">A short talking-head clip — his face, his voice.</div></div>'
+        + '<button class="btn small" id="aiClipPlay">▶ Watch</button></div>'
+        + '<div id="aiClipPlayer" style="display:none;margin-top:8px"><video controls style="width:100%;border-radius:10px" src="' + esc(done.videoUrl) + '"></video></div>';
+      document.getElementById('aiClipPlay').onclick = function () {
+        var p = document.getElementById('aiClipPlayer');
+        p.style.display = p.style.display === 'none' ? 'block' : 'none';
+      };
+    }).catch(function () { /* no clip yet */ });
+  }
+
   var STARTERS = [
     'Run offer math: ARV $290K, repairs $40K',
     'What is MAO if ARV is $150K and repairs are $50K?',
@@ -86,6 +123,7 @@
       + '<div class="ai-sub">Tap the call button and talk out loud — it answers back in a real voice.</div></div>'
       + '<elevenlabs-convai agent-id="' + VOICE_AGENT_ID + '"></elevenlabs-convai>'
       + '</div>'
+      + '<div id="aiClipBox" style="margin:0 0 10px"></div>'
       + '<div class="ai-msgs" id="aiMsgs"></div>'
       + '<div class="ai-starters" id="aiStarters">' + STARTERS.map(function (s, i) {
           return '<button class="ai-chip" data-starter="' + i + '">' + esc(s) + '</button>';
@@ -96,6 +134,7 @@
       + '</div>';
     mount.innerHTML = html;
     loadVoiceWidget();
+    loadIntroClip();
 
     document.getElementById('aiNewChat').onclick = function () {
       if (busy) return;

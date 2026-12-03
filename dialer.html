@@ -447,6 +447,7 @@ var API = '/.netlify/functions/cc-dialer-api';
 var TOKEN_API = '/.netlify/functions/cc-voice-token?client=dialer';
 var CALL_API = '/.netlify/functions/cc-call-api';
 var CONV_API = '/.netlify/functions/cc-conversations-api';
+var SCRIBE_API = '/.netlify/functions/cc-scribe'; // call transcripts (Dec 3, 2026)
 var MARKET_LABELS = { indianapolis: 'Indianapolis', carolina: 'Carolina', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida' };
 var DISPOSITIONS = ['Hot Lead', 'Appointment Set', 'Not Interested', 'Wrong Number', 'DNC', 'Callback Later', 'No Answer', 'Voicemail', 'Machine'];
 
@@ -454,6 +455,7 @@ var state = {
   config: null,
   session: null,
   recordings: [],
+  transcripts: {}, // recordingId -> { text, cost_usd } or { transcribed: true }
   rotation: null,
   agentSipUri: '',
   audioConnected: false,
@@ -714,7 +716,13 @@ function renderCallCard() {
     '<div class="note" style="margin-top:8px">Filing a disposition ends this call slot and the dialer moves on. <strong>DNC is permanent</strong> — it seals this seller everywhere (texts too).</div>';
 }
 
-/* ---------- recordings ---------- */
+/* ---------- recordings + transcripts (Dec 3, 2026 — Scribe v2) ----
+   Each recording gets a Transcribe button (Scribe, ~$0.004/min).
+   A transcribed call shows the text plus Summarize / Check deal,
+   which run the existing router chains on the transcript. Calls
+   over 4 minutes cannot transcribe in one pass (Netlify 26s) — the
+   button says so instead of failing silently. */
+var REC_BTN_STYLE = 'background:transparent;border:1px solid rgba(255,122,26,.4);color:var(--text);border-radius:8px;padding:6px 12px;font-size:12px;cursor:pointer';
 function renderRecordings() {
   var el = document.getElementById('recList');
   if (!state.recordings.length) {
@@ -722,11 +730,129 @@ function renderRecordings() {
     return;
   }
   el.innerHTML = state.recordings.map(function (r) {
-    return '<div class="rec-item"><div class="r-top"><span class="r-name">' + esc(r.name || fmtPhone(r.phone)) + '</span>' +
+    var t = state.transcripts[r.id] || null;
+    var overCap = typeof r.durationSecs === 'number' && r.durationSecs > 240;
+    var html = '<div class="rec-item"><div class="r-top"><span class="r-name">' + esc(r.name || fmtPhone(r.phone)) + '</span>' +
       '<span class="note">' + esc(fmtTime(r.at)) + (r.durationSecs != null ? ' · ' + esc(fmtDur(r.durationSecs)) : '') + '</span></div>' +
       '<div class="note">' + esc(fmtPhone(r.phone)) + '</div>' +
-      (r.url ? '<audio controls preload="none" src="' + esc(r.url) + '"></audio>' : '') + '</div>';
+      (r.url ? '<audio controls preload="none" src="' + esc(r.url) + '"></audio>' : '');
+    if (t && t.text) {
+      html += '<div style="margin-top:8px;font-size:13px;line-height:1.5;white-space:pre-wrap">' + esc(t.text) + '</div>' +
+        '<div class="note" style="margin-top:4px">Transcript' + (t.cost_usd != null ? ' · cost $' + Number(t.cost_usd).toFixed(4) : '') + '</div>' +
+        '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
+        '<button class="rec-job" data-job="summarize" data-rec="' + esc(r.id) + '" style="' + REC_BTN_STYLE + '">Summarize</button>' +
+        '<button class="rec-job" data-job="deal-check" data-rec="' + esc(r.id) + '" style="' + REC_BTN_STYLE + '">Check deal</button></div>';
+    } else if (t && t.transcribed) {
+      html += '<div style="margin-top:8px"><button class="rec-show" data-rec="' + esc(r.id) + '" style="' + REC_BTN_STYLE + '">Show transcript</button></div>';
+    } else if (overCap) {
+      html += '<div class="note" style="margin-top:8px">Over 4 minutes — too long to transcribe in one pass.</div>';
+    } else {
+      html += '<div style="margin-top:8px"><button class="rec-transcribe" data-rec="' + esc(r.id) + '" style="' + REC_BTN_STYLE + '">Transcribe</button>' +
+        '<span class="note" style="margin-left:8px">about $0.004/min</span></div>';
+    }
+    return html + '<div class="rec-job-out" id="job-' + esc(r.id) + '" style="margin-top:8px;font-size:13px;line-height:1.5"></div></div>';
   }).join('');
+  el.querySelectorAll('.rec-transcribe').forEach(function (b) {
+    b.addEventListener('click', function () { transcribeRecording(b.getAttribute('data-rec'), b); });
+  });
+  el.querySelectorAll('.rec-show').forEach(function (b) {
+    b.addEventListener('click', function () { showTranscript(b.getAttribute('data-rec'), b); });
+  });
+  el.querySelectorAll('.rec-job').forEach(function (b) {
+    b.addEventListener('click', function () { runCallJob(b.getAttribute('data-rec'), b.getAttribute('data-job'), b); });
+  });
+}
+
+function loadTranscripts() {
+  fetch(SCRIBE_API, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'list' })
+  }).then(function (res) { return res.json(); }).then(function (data) {
+    if (!data || data.status !== 'ok') return;
+    var changed = false;
+    (data.recordings || []).forEach(function (rec) {
+      if (rec.transcribed && !state.transcripts[rec.id]) {
+        state.transcripts[rec.id] = { transcribed: true };
+        changed = true;
+      }
+    });
+    if (changed) renderRecordings();
+  }).catch(function () { /* transcripts are a bonus — a failed load must not break the dialer */ });
+}
+
+function transcribeRecording(recId, btn) {
+  btn.disabled = true;
+  btn.textContent = 'Transcribing…';
+  var out = document.getElementById('job-' + recId);
+  fetch(SCRIBE_API, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'transcribe', recordingId: recId })
+  }).then(function (res) {
+    return res.json().then(function (data) { return { status: res.status, data: data }; });
+  }).then(function (r) {
+    if (r.status === 401) { if (out) out.textContent = 'You are not signed in — open the dashboard, sign in, then come back.'; }
+    else if (r.status === 402) { if (out) out.textContent = 'Transcripts have no credit yet — add OpenRouter credits and try again.'; }
+    else if (r.status !== 200 || !r.data || r.data.status !== 'ok') { if (out) out.textContent = 'Could not transcribe. ' + ((r.data && r.data.error) || ''); }
+    else {
+      state.transcripts[recId] = { text: r.data.text, cost_usd: r.data.cost_usd };
+      renderRecordings();
+      return;
+    }
+    btn.disabled = false;
+    btn.textContent = 'Transcribe';
+  }).catch(function () {
+    if (out) out.textContent = 'Could not transcribe — network error.';
+    btn.disabled = false;
+    btn.textContent = 'Transcribe';
+  });
+}
+
+function showTranscript(recId, btn) {
+  btn.disabled = true;
+  btn.textContent = 'Loading…';
+  var out = document.getElementById('job-' + recId);
+  fetch(SCRIBE_API, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'transcript', recordingId: recId })
+  }).then(function (res) {
+    return res.json().then(function (data) { return { status: res.status, data: data }; });
+  }).then(function (r) {
+    if (r.status !== 200 || !r.data || r.data.status !== 'ok') {
+      if (out) out.textContent = 'Could not load the transcript. ' + ((r.data && r.data.error) || '');
+      btn.disabled = false;
+      btn.textContent = 'Show transcript';
+      return;
+    }
+    state.transcripts[recId] = { text: r.data.text, cost_usd: r.data.cost_usd };
+    renderRecordings();
+  }).catch(function () {
+    if (out) out.textContent = 'Could not load the transcript — network error.';
+    btn.disabled = false;
+    btn.textContent = 'Show transcript';
+  });
+}
+
+function runCallJob(recId, job, btn) {
+  btn.disabled = true;
+  var out = document.getElementById('job-' + recId);
+  if (out) out.textContent = job === 'summarize' ? 'Summarizing the call…' : 'Checking the deal…';
+  fetch(SCRIBE_API, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'job', job: job, recordingId: recId })
+  }).then(function (res) {
+    return res.json().then(function (data) { return { status: res.status, data: data }; });
+  }).then(function (r) {
+    btn.disabled = false;
+    if (r.status === 402) { if (out) out.textContent = 'That check has no credit yet — add OpenRouter credits and try again.'; return; }
+    if (r.status !== 200 || !r.data || r.data.status !== 'ok') {
+      if (out) out.textContent = 'That check failed. ' + ((r.data && r.data.error) || '');
+      return;
+    }
+    if (out) out.textContent = r.data.result || '';
+  }).catch(function () {
+    btn.disabled = false;
+    if (out) out.textContent = 'That check failed — network error.';
+  });
 }
 
 /* ---------- session rendering ---------- */
@@ -762,6 +888,7 @@ async function refreshState() {
   state.rotation = data.rotation || null;
   renderSession();
   renderRecordings();
+  loadTranscripts(); // merges transcript flags; re-renders if any landed
   var nowConnected = state.session && state.session.connectedLead ? state.session.connectedLead.key : null;
   if (nowConnected && nowConnected !== prevConnected) toast('📞 Seller connected — you are live.');
 }

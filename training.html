@@ -40,8 +40,404 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:40px}
     <video controls preload="metadata" src="training-video-web.mp4"></video>
   </div>
 
+  <div class="vid-card" id="clipMaker">
+    <h2>Make a talking clip — Sam</h2>
+    <p>Sam's photo + his voice, lip-synced into a short video. Type what he should say, check the cost, and make the clip — it shows up below. About 5¢ a second at 1080p, so a 10-second clip is about 50¢.</p>
+    <label for="clipScript" style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px">What Sam says</label>
+    <textarea id="clipScript" rows="3" style="width:100%;background:#0a1128;border:1px solid rgba(255,122,26,.3);border-radius:10px;color:var(--text);padding:10px;font-size:14px;font-family:inherit;resize:vertical">Hi, I'm Sam with Direct Property Buyers. We buy houses fast for cash — no repairs, no showings, no waiting on a bank. If you're thinking about selling, let's talk.</textarea>
+    <div style="display:flex;gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap">
+      <label for="clipRes" style="font-size:13px;color:var(--muted)">Quality</label>
+      <select id="clipRes" style="background:#0a1128;border:1px solid rgba(255,122,26,.3);border-radius:8px;color:var(--text);padding:8px;font-size:14px">
+        <option value="1080p">1080p — 5¢/sec</option>
+        <option value="2K">2K — 8.75¢/sec</option>
+      </select>
+      <button id="clipMakeBtn" style="background:var(--accent);border:none;color:#fff;border-radius:10px;padding:10px 18px;font-size:14px;font-weight:700;cursor:pointer">Make the voice…</button>
+    </div>
+    <p id="clipStatus" style="color:var(--muted);font-size:13px;margin:12px 0 0"></p>
+    <div id="clipConfirm" style="display:none;margin-top:12px">
+      <p id="clipEstimate" style="font-size:14px;margin-bottom:10px"></p>
+      <button id="clipConfirmBtn" style="background:var(--accent);border:none;color:#fff;border-radius:10px;padding:10px 18px;font-size:14px;font-weight:700;cursor:pointer">Make the clip</button>
+      <button id="clipCancelBtn" style="background:transparent;border:1px solid rgba(255,122,26,.4);color:var(--text);border-radius:10px;padding:10px 14px;font-size:14px;cursor:pointer;margin-left:8px">Cancel</button>
+    </div>
+    <div id="clipPreview" style="margin-top:14px"></div>
+  </div>
+
+  <div class="vid-card" id="videoMaker">
+    <h2>Make a video clip</h2>
+    <p>General video from a prompt — training, onboarding, buyer walkthroughs. No talking head, no lip-sync: the prompt drives the scene and the sound is synthesized. 2¢ a second at 480p, so a 5-second clip is about 10¢. 1080p's per-second rate is not published — the exact cost shows when the clip finishes.</p>
+    <label for="videoPrompt" style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px">What the video should show</label>
+    <textarea id="videoPrompt" rows="3" style="width:100%;background:#0a1128;border:1px solid rgba(255,122,26,.3);border-radius:10px;color:var(--text);padding:10px;font-size:14px;font-family:inherit;resize:vertical">A bright, modern kitchen in a freshly renovated house, slow camera pan across the countertops, warm natural light.</textarea>
+    <div style="display:flex;gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap">
+      <label for="videoDur" style="font-size:13px;color:var(--muted)">Length</label>
+      <select id="videoDur" style="background:#0a1128;border:1px solid rgba(255,122,26,.3);border-radius:8px;color:var(--text);padding:8px;font-size:14px">
+        <option value="5">5 sec</option>
+        <option value="10">10 sec</option>
+        <option value="15">15 sec</option>
+        <option value="20">20 sec</option>
+        <option value="30">30 sec</option>
+      </select>
+      <label for="videoRes" style="font-size:13px;color:var(--muted)">Quality</label>
+      <select id="videoRes" style="background:#0a1128;border:1px solid rgba(255,122,26,.3);border-radius:8px;color:var(--text);padding:8px;font-size:14px">
+        <option value="480p">480p — 2¢/sec</option>
+        <option value="1080p">1080p — cost shows when done</option>
+        <option value="2K">2K — 7.5¢/sec</option>
+      </select>
+      <label for="videoAspect" style="font-size:13px;color:var(--muted)">Shape</label>
+      <select id="videoAspect" style="background:#0a1128;border:1px solid rgba(255,122,26,.3);border-radius:8px;color:var(--text);padding:8px;font-size:14px">
+        <option value="16:9">16:9 widescreen</option>
+        <option value="9:16">9:16 vertical</option>
+        <option value="1:1">1:1 square</option>
+        <option value="4:3">4:3</option>
+      </select>
+      <label for="videoFirstFrame" style="font-size:13px;color:var(--muted)">First frame (optional)</label>
+      <input type="file" id="videoFirstFrame" accept="image/*" style="font-size:13px;color:var(--muted)">
+      <button id="videoMakeBtn" style="background:var(--accent);border:none;color:#fff;border-radius:10px;padding:10px 18px;font-size:14px;font-weight:700;cursor:pointer">Check cost…</button>
+    </div>
+    <p id="videoStatus" style="color:var(--muted);font-size:13px;margin:12px 0 0"></p>
+    <div id="videoConfirm" style="display:none;margin-top:12px">
+      <p id="videoEstimate" style="font-size:14px;margin-bottom:10px"></p>
+      <button id="videoConfirmBtn" style="background:var(--accent);border:none;color:#fff;border-radius:10px;padding:10px 18px;font-size:14px;font-weight:700;cursor:pointer">Make the clip</button>
+      <button id="videoCancelBtn" style="background:transparent;border:1px solid rgba(255,122,26,.4);color:var(--text);border-radius:10px;padding:10px 14px;font-size:14px;cursor:pointer;margin-left:8px">Cancel</button>
+    </div>
+    <div id="videoPreview" style="margin-top:14px"></div>
+  </div>
+
+  <div class="vid-card">
+    <h2>Clips</h2>
+    <p>Talking clips (Sam) and video clips made here, newest first. Signed video links expire — download a clip you want to keep.</p>
+    <div id="clipList"><p style="color:var(--muted);font-size:14px">Loading…</p></div>
+  </div>
+
   <a class="back" href="index.html">← Back to Command Center</a>
   <footer>© Direct Property Buyers</footer>
 </div>
+<script>
+(function () {
+  'use strict';
+  var AVATAR_API = '/.netlify/functions/cc-heygen-avatar';
+  var VIDEO_API = '/.netlify/functions/cc-heygen-video'; // HeyGen Video 1 (Dec 3)
+  var TTS_API = '/.netlify/functions/cc-voice-tts';
+  var ROGER_VOICE_ID = 'CwhRBWXzGAHq8TQ4Fs17'; // Sam's voice (ElevenLabs Roger)
+  var RATES = { '1080p': 0.05, '2K': 0.0875 };
+  var MAX_SECONDS = 60;
+  var pendingClip = null; // { photo, audio, audioSeconds, resolution, prompt }
+  var voiceFallback = false; // true when the line came from the backup voice (ElevenLabs out)
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function setStatus(msg) { $('clipStatus').textContent = msg; }
+
+  function bufToB64(buf) {
+    var bytes = new Uint8Array(buf);
+    var chunk = 0x8000;
+    var out = '';
+    for (var i = 0; i < bytes.length; i += chunk) {
+      out += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(out);
+  }
+  function blobToDataUrl(blob) {
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function () { resolve(r.result); };
+      r.onerror = function () { reject(new Error('Could not read file.')); };
+      r.readAsDataURL(blob);
+    });
+  }
+  function audioDuration(blob) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(blob);
+      var a = new Audio();
+      a.preload = 'metadata';
+      a.onloadedmetadata = function () { URL.revokeObjectURL(url); resolve(a.duration); };
+      a.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Could not read the audio length.')); };
+      a.src = url;
+    });
+  }
+
+  function loadClips() {
+    fetch(AVATAR_API, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'list' })
+    }).then(function (res) { return res.json(); }).then(function (data) {
+      var box = $('clipList');
+      if (!data || data.status !== 'ok') {
+        box.innerHTML = '<p style="color:var(--muted);font-size:14px">Could not load clips.</p>';
+        return;
+      }
+      var clips = data.clips || [];
+      if (!clips.length) {
+        box.innerHTML = '<p style="color:var(--muted);font-size:14px">No talking clips yet — make one above.</p>';
+        return;
+      }
+      box.innerHTML = '';
+      clips.forEach(function (c) {
+        var div = document.createElement('div');
+        div.style.cssText = 'border:1px solid rgba(255,122,26,.15);border-radius:12px;padding:12px;margin-bottom:12px';
+        var isVideo = c.kind === 'video';
+        var api = isVideo ? VIDEO_API : AVATAR_API;
+        var secs = c.durationSeconds != null ? c.durationSeconds : c.audioSeconds;
+        var head = '<b>' + esc(c.title || (isVideo ? 'Video clip' : 'Talking clip')) + '</b> <span style="color:var(--muted);font-size:12px">' +
+          (isVideo ? 'Video clip · ' : '') +
+          esc(c.resolution || '') + ' · ' + (secs != null ? Number(secs).toFixed(1) + 's' : '') +
+          (c.cost_usd != null ? ' · cost $' + Number(c.cost_usd).toFixed(2) : (c.estimatedCostUsd != null ? ' · about $' + Number(c.estimatedCostUsd).toFixed(2) : '')) + '</span>';
+        if (c.status === 'completed' && c.videoUrl) {
+          div.innerHTML = head + '<video controls preload="metadata" src="' + esc(c.videoUrl) + '" style="margin-top:10px"></video>' +
+            '<p style="margin-top:8px;font-size:13px"><a href="' + api + '?action=download&job=' + encodeURIComponent(c.jobId) + '">Download / keep a copy</a></p>';
+        } else if (c.status === 'failed' || c.status === 'cancelled' || c.status === 'expired') {
+          div.innerHTML = head + '<p style="color:#ff9a8a;font-size:13px;margin-top:8px">Did not finish: ' + esc(c.error || c.status) + '</p>';
+        } else {
+          div.innerHTML = head + '<p style="color:var(--muted);font-size:13px;margin-top:8px">Still rendering' + (c.progress != null ? ' — ' + Math.round(c.progress) + '%' : '') + '. <button data-check="' + esc(c.jobId) + '" data-kind="' + (isVideo ? 'video' : 'avatar') + '" style="background:transparent;border:1px solid rgba(255,122,26,.4);color:var(--text);border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer">Check now</button></p>';
+        }
+        box.appendChild(div);
+      });
+      box.querySelectorAll('[data-check]').forEach(function (b) {
+        b.addEventListener('click', function () { checkJob(b.getAttribute('data-check'), b.getAttribute('data-kind')); });
+      });
+    }).catch(function () {
+      $('clipList').innerHTML = '<p style="color:var(--muted);font-size:14px">Could not load clips — network error.</p>';
+    });
+  }
+
+  function checkJob(jobId, kind) {
+    var api = kind === 'video' ? VIDEO_API : AVATAR_API;
+    return fetch(api, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'status', jobId: jobId })
+    }).then(function (res) { return res.json(); }).then(function (data) {
+      if (data && data.jobStatus === 'completed') loadClips();
+      return data;
+    });
+  }
+
+  function pollJob(jobId, tries) {
+    if (tries <= 0) { setStatus('Still rendering — it can take a couple of minutes. Check the list below for the finished clip.'); loadClips(); return; }
+    setStatus('Rendering the clip… (check ' + (25 - tries) + ' of 24)');
+    setTimeout(function () {
+      checkJob(jobId).then(function (data) {
+        if (!data) { pollJob(jobId, tries - 1); return; }
+        if (data.jobStatus === 'completed') {
+          setStatus('Done — cost $' + (data.cost_usd != null ? Number(data.cost_usd).toFixed(2) : '?') + '.');
+          $('clipPreview').innerHTML = '<video controls autoplay muted loop src="' + esc(data.videoUrl) + '"></video>';
+          loadClips();
+        } else if (data.jobStatus === 'failed' || data.jobStatus === 'cancelled' || data.jobStatus === 'expired') {
+          setStatus('The clip did not finish: ' + (data.error || data.jobStatus) + '. Nothing was kept — try a shorter script.');
+          loadClips();
+        } else {
+          pollJob(jobId, tries - 1);
+        }
+      }).catch(function () { pollJob(jobId, tries - 1); });
+    }, 10000);
+  }
+
+  $('clipMakeBtn').addEventListener('click', function () {
+    var btn = $('clipMakeBtn');
+    var text = $('clipScript').value.trim();
+    if (!text) { setStatus('Type what Sam should say first.'); return; }
+    if (text.length > 800) { setStatus('That script is over the 800-character voice limit — trim it.'); return; }
+    btn.disabled = true;
+    btn.textContent = 'Making the voice…';
+    setStatus('Sam is recording the line…');
+    voiceFallback = false;
+    $('clipConfirm').style.display = 'none';
+    $('clipPreview').innerHTML = '';
+    // 1) Sam's voice from ElevenLabs, 2) his photo as a data URL.
+    fetch(TTS_API, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ voice_id: ROGER_VOICE_ID, text: text })
+    }).then(function (res) {
+      if (!res.ok) throw new Error('The voice service said no (' + res.status + ').');
+      // The fallback voice is NOT Sam: warn, so a clip made on it
+      // is never mistaken for Sam's voice.
+      if (res.headers && res.headers.get && res.headers.get('X-Voice-Provider') === 'heygen-voice-fallback') {
+        voiceFallback = true;
+      }
+      return res.arrayBuffer();
+    }).then(function (ab) {
+      var blob = new Blob([ab], { type: 'audio/mpeg' });
+      return audioDuration(blob).then(function (dur) {
+        return { blob: blob, duration: dur };
+      });
+    }).then(function (v) {
+      if (!isFinite(v.duration) || v.duration <= 0) throw new Error('Could not measure the voice clip.');
+      if (v.duration > MAX_SECONDS) throw new Error('That line runs ' + Math.round(v.duration) + 's — over the 60-second cap. Shorten the script.');
+      return fetch('/avatars/roger.webp').then(function (res) {
+        if (!res.ok) throw new Error('Could not load Sam’s photo.');
+        return res.blob();
+      }).then(function (photoBlob) {
+        return blobToDataUrl(photoBlob).then(function (photoUrl) {
+          return { photo: photoUrl, audio: 'data:audio/mpeg;base64,' + bufToB64(v.blob), audioSeconds: v.duration };
+        });
+      });
+    }).then(function (parts) {
+      var res = $('clipRes').value;
+      var est = Math.ceil(parts.audioSeconds) * RATES[res];
+      pendingClip = {
+        photo: parts.photo, audio: parts.audio, audioSeconds: parts.audioSeconds,
+        resolution: res, title: 'Sam — ' + text.slice(0, 60),
+        prompt: 'Face the camera with a warm smile and use small, natural hand gestures.'
+      };
+      $('clipEstimate').textContent = 'This clip is ' + parts.audioSeconds.toFixed(1) + ' seconds at ' + res +
+        ' — about $' + est.toFixed(2) + '. The video comes back in a minute or two.' +
+        (voiceFallback ? ' Sam’s voice was out, so this line uses the backup voice — the clip will not sound like Sam.' : '');
+      $('clipConfirm').style.display = 'block';
+      setStatus('Voice is ready — confirm the cost to make the clip.');
+    }).catch(function (e) {
+      setStatus('Could not prepare the clip: ' + (e && e.message ? e.message : 'try again.'));
+    }).finally(function () {
+      btn.disabled = false;
+      btn.textContent = 'Make the voice…';
+    });
+  });
+
+  $('clipCancelBtn').addEventListener('click', function () {
+    pendingClip = null;
+    $('clipConfirm').style.display = 'none';
+    setStatus('');
+  });
+
+  $('clipConfirmBtn').addEventListener('click', function () {
+    if (!pendingClip) return;
+    var btn = $('clipConfirmBtn');
+    btn.disabled = true;
+    setStatus('Sending the clip to render…');
+    fetch(AVATAR_API, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        action: 'submit', photo: pendingClip.photo, audio: pendingClip.audio,
+        audioSeconds: pendingClip.audioSeconds, resolution: pendingClip.resolution,
+        prompt: pendingClip.prompt, face: 'roger', title: pendingClip.title
+      })
+    }).then(function (res) {
+      return res.json().then(function (data) { return { status: res.status, data: data }; });
+    }).then(function (r) {
+      $('clipConfirm').style.display = 'none';
+      pendingClip = null;
+      btn.disabled = false;
+      if (r.status === 401) { setStatus('You are not signed in — open the dashboard, sign in, then come back.'); return; }
+      if (r.status === 402) { setStatus('Talking clips have no credit yet — add OpenRouter credits and try again.'); return; }
+      if (r.status !== 200 || !r.data || r.data.status !== 'ok') {
+        setStatus('Could not start the clip. ' + ((r.data && r.data.error) || ''));
+        return;
+      }
+      setStatus('Clip is rendering — about a minute. Estimated cost $' + Number(r.data.estimatedCostUsd).toFixed(2) + '.');
+      pollJob(r.data.jobId, 24);
+    }).catch(function () {
+      $('clipConfirm').style.display = 'none';
+      pendingClip = null;
+      btn.disabled = false;
+      setStatus('Could not start the clip — network error.');
+    });
+  });
+
+  // ---- HeyGen Video 1 maker (Dec 3, 2026 — sweep) ----
+  // Prompt (+ optional first-frame image) -> short clip. Same
+  // async flow as the talking clips, on the video endpoint.
+  var VIDEO_RATES = { '480p': 0.02, '2K': 0.075 }; // 1080p rate unpublished
+  var pendingVideo = null; // { prompt, duration, resolution, aspect_ratio, firstFrame, title }
+  function setVideoStatus(msg) { $('videoStatus').textContent = msg; }
+  function pollVideoJob(jobId, tries) {
+    if (tries <= 0) { setVideoStatus('Still rendering — it can take a couple of minutes. Check the list below for the finished clip.'); loadClips(); return; }
+    setVideoStatus('Rendering the clip… (check ' + (25 - tries) + ' of 24)');
+    setTimeout(function () {
+      checkJob(jobId, 'video').then(function (data) {
+        if (!data) { pollVideoJob(jobId, tries - 1); return; }
+        if (data.jobStatus === 'completed') {
+          setVideoStatus('Done — cost $' + (data.cost_usd != null ? Number(data.cost_usd).toFixed(2) : '?') + '.');
+          $('videoPreview').innerHTML = '<video controls autoplay muted loop src="' + esc(data.videoUrl) + '"></video>';
+          loadClips();
+        } else if (data.jobStatus === 'failed' || data.jobStatus === 'cancelled' || data.jobStatus === 'expired') {
+          setVideoStatus('The clip did not finish: ' + (data.error || data.jobStatus) + '. Nothing was kept — try a shorter prompt.');
+          loadClips();
+        } else {
+          pollVideoJob(jobId, tries - 1);
+        }
+      }).catch(function () { pollVideoJob(jobId, tries - 1); });
+    }, 10000);
+  }
+
+  $('videoMakeBtn').addEventListener('click', function () {
+    var btn = $('videoMakeBtn');
+    var prompt = $('videoPrompt').value.trim();
+    if (!prompt) { setVideoStatus('Type what the video should show first.'); return; }
+    if (prompt.length > 1200) { setVideoStatus('That prompt is over the 1,200-character limit — trim it.'); return; }
+    btn.disabled = true;
+    btn.textContent = 'Reading…';
+    setVideoStatus('Checking the cost…');
+    $('videoConfirm').style.display = 'none';
+    $('videoPreview').innerHTML = '';
+    var file = $('videoFirstFrame').files && $('videoFirstFrame').files[0];
+    var frameP = file ? blobToDataUrl(file) : Promise.resolve(null);
+    frameP.then(function (frameUrl) {
+      var dur = Number($('videoDur').value);
+      var res = $('videoRes').value;
+      var rate = VIDEO_RATES[res];
+      pendingVideo = {
+        prompt: prompt, duration: dur, resolution: res,
+        aspect_ratio: $('videoAspect').value,
+        firstFrame: frameUrl, title: 'Video — ' + prompt.slice(0, 60)
+      };
+      $('videoEstimate').textContent = 'This clip is ' + dur + ' seconds at ' + res +
+        (rate != null ? ' — about $' + (dur * rate).toFixed(2) : ' — the exact cost shows when it finishes (1080p rate is not published)') +
+        (frameUrl ? ' (starts on your photo).' : '.') + ' The video comes back in a minute or two.';
+      $('videoConfirm').style.display = 'block';
+      setVideoStatus('Cost checked — confirm to make the clip.');
+    }).catch(function () {
+      setVideoStatus('Could not read the first-frame image — pick a JPEG, PNG, or WebP.');
+    }).finally(function () {
+      btn.disabled = false;
+      btn.textContent = 'Check cost…';
+    });
+  });
+
+  $('videoCancelBtn').addEventListener('click', function () {
+    pendingVideo = null;
+    $('videoConfirm').style.display = 'none';
+    setVideoStatus('');
+  });
+
+  $('videoConfirmBtn').addEventListener('click', function () {
+    if (!pendingVideo) return;
+    var btn = $('videoConfirmBtn');
+    btn.disabled = true;
+    setVideoStatus('Sending the clip to render…');
+    var payload = {
+      action: 'submit', prompt: pendingVideo.prompt, duration: pendingVideo.duration,
+      resolution: pendingVideo.resolution, aspect_ratio: pendingVideo.aspect_ratio,
+      title: pendingVideo.title
+    };
+    if (pendingVideo.firstFrame) payload.firstFrame = pendingVideo.firstFrame;
+    fetch(VIDEO_API, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).then(function (res) {
+      return res.json().then(function (data) { return { status: res.status, data: data }; });
+    }).then(function (r) {
+      $('videoConfirm').style.display = 'none';
+      pendingVideo = null;
+      btn.disabled = false;
+      if (r.status === 401) { setVideoStatus('You are not signed in — open the dashboard, sign in, then come back.'); return; }
+      if (r.status === 402) { setVideoStatus('Video clips have no credit yet — add OpenRouter credits and try again.'); return; }
+      if (r.status !== 200 || !r.data || r.data.status !== 'ok') {
+        setVideoStatus('Could not start the clip. ' + ((r.data && r.data.error) || ''));
+        return;
+      }
+      setVideoStatus('Clip is rendering — about a minute.' + (r.data.estimatedCostUsd != null ? ' Estimated cost $' + Number(r.data.estimatedCostUsd).toFixed(2) + '.' : ''));
+      pollVideoJob(r.data.jobId, 24);
+    }).catch(function () {
+      $('videoConfirm').style.display = 'none';
+      pendingVideo = null;
+      btn.disabled = false;
+      setVideoStatus('Could not start the clip — network error.');
+    });
+  });
+
+  loadClips();
+})();
+</script>
 </body>
 </html>
