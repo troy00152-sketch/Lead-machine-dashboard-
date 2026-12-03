@@ -2663,7 +2663,22 @@ async function savePanelFields() {
     var c = state.selectedContact || {};
     Object.keys(cf).forEach(function (k) { if (k !== 'pricing') c[k] = cf[k]; });
     c.pricing = cf.pricing;
-    notes.push('Saved.' + (data.hlSync && data.hlSync !== 'ok' && data.hlSync !== 'ok-nothing-to-write' ? ' HighLevel sync: ' + data.hlSync + '.' : ' Synced to HighLevel.'));
+    // Dec 3, 2026 — CC self-sufficiency: a save on a thread-only
+    // contact upserts the CC record server-side (created:true). The
+    // panel's in-memory contact was null for that thread, so install
+    // the saved values here — otherwise the re-render shows blanks
+    // and Send contract still sees no state (the Alabama sheet can
+    // never open until the thread is re-opened). For an existing
+    // contact this is a no-op (c already IS selectedContact).
+    state.selectedContact = c;
+    // Dec 3, 2026 — CC self-sufficiency: 'skipped-no-contact' is a
+    // clean local save (no HL contact linked), not a sync failure —
+    // report it as saved, not as a sync problem. A fresh upsert
+    // (created:true) says so plainly.
+    var hlNote = '';
+    if (data.hlSync === 'ok' || data.hlSync === 'ok-nothing-to-write') hlNote = ' Synced to HighLevel.';
+    else if (data.hlSync && data.hlSync !== 'skipped-no-contact') hlNote = ' HighLevel sync: ' + data.hlSync + '.';
+    notes.push('Saved.' + (data.created ? ' New Command Center record created.' : '') + hlNote);
   } catch (e) {
     if (msg) msg.textContent = 'Could not save the fields: ' + (e.message || 'unknown error');
     return;

@@ -9,6 +9,10 @@
 <link rel="apple-touch-icon" href="/assets/icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <script src="/assets/pwa.js" defer></script>
+<!-- Alabama contracts sheet (Dec 3, 2026 — CC-native): loaded here
+     so the Contacts drawer Send contract button can open the
+     Alabama sheet on Alabama deals, same as Conversations. -->
+<script src="/assets/alabama-contracts.js" defer></script>
 <style>
   :root{ --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --line:#2b3444; --text:#e8eef4; --muted:#9aa7b5; --accent:#ff6b1a; --green:#2ea043; --red:#e5534b; --amber:#e0a53a; }
   *{ box-sizing:border-box; }
@@ -81,6 +85,15 @@
   .modal{ background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:18px; width:min(480px, 100%); margin-top:8vh; }
   .modal h3{ margin:0 0 10px; font-size:17px; }
   .modal .note{ color:var(--muted); font-size:13px; margin-top:10px; }
+  /* Alabama sheet modal (Dec 3, 2026 — CC-native): scoped to
+     #alabamaModal so the page's own .modal card style (a static
+     480px card) is untouched. Mirrors conversations.html. */
+  #alabamaModal{ position:fixed; inset:0; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; z-index:90; }
+  #alabamaModal.hidden{ display:none; }
+  #alabamaModal .modal-card{ background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  #alabamaModal .al-modal{ min-width:640px; max-width:860px; width:92%; max-height:88vh; overflow:auto; }
+  #alabamaModal .modal-head{ display:flex; align-items:center; justify-content:space-between; font-weight:700; font-size:15px; margin-bottom:10px; }
+  #alabamaModal .n-x{ background:var(--panel2); border:1px solid var(--line); color:var(--text); border-radius:50%; width:30px; height:30px; cursor:pointer; font-size:15px; }
   .modal .actions{ display:flex; gap:8px; justify-content:flex-end; margin-top:16px; }
   #delPreview{ font-size:14px; white-space:pre-line; }
   .drawer{ position:fixed; top:0; right:0; bottom:0; width:min(480px, 96vw); background:var(--panel); border-left:1px solid var(--line); z-index:61; overflow-y:auto; padding:18px; }
@@ -224,6 +237,20 @@
   <div id="drawerBody"></div>
 </aside>
 
+<!-- Alabama contracts sheet (Dec 3, 2026 — CC-native): the three
+     locked Alabama documents. The sheet renders into #alabamaBody
+     from /assets/alabama-contracts.js. The drawer Send contract
+     button routes Alabama deals here; every other state keeps the
+     e-sign sheet. Same markup as conversations.html, minus its
+     .modal class — this page's .modal is a static 480px card, so
+     the overlay is styled by the scoped #alabamaModal rules above. -->
+<div id="alabamaModal" class="hidden" role="dialog" aria-label="Alabama contracts">
+  <div class="modal-card al-modal">
+    <div class="modal-head"><span>Alabama contracts — Command Center native</span><button type="button" class="n-x" onclick="alabamaCloseSheet()" title="Close">✕</button></div>
+    <div id="alabamaBody"></div>
+  </div>
+</div>
+
 <!-- Delete-confirm modal (in-page). Native confirm() is auto-cancelled in
      some browsers and automation — the delete then silently never fires:
      no dialog, no request, no toast, row stays (PR #123 L16, Nov 28).
@@ -263,6 +290,18 @@ function ctPhoneKey(v) {
   var d = ctDigits10(v);
   if (!d) return '';
   return d.length === 10 ? '1' + d : d;
+}
+/* A typed phone is usable when it holds exactly 10 US digits, or
+   11 starting with 1 (ctDigits10 strips formatting and a leading 1
+   first). Dec 3, 2026 — CC self-sufficiency: the drawer validates
+   a lead-only phone with this before saving it. An 11-digit number
+   NOT starting with 1 fails — the last-10 slice would silently
+   change the number. The fictional 555 test numbers pass — this
+   is structural, not a deliverability check. */
+function ctValidPhone(v) {
+  var d = String(v == null ? '' : v).replace(/\D/g, '');
+  if (d.length === 10) return true;
+  return d.length === 11 && d.charAt(0) === '1';
 }
 function ctNewId(prefix) {
   return prefix + '_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1e6).toString(36);
@@ -1588,7 +1627,13 @@ function renderDrawer() {
     '<h3>Danger zone</h3>' +
     '<button class="btn small danger" id="btnDeleteDetail" type="button">Delete this contact</button>' +
     '<div class="muted" style="margin-top:6px">Removes the Command Center record only — never the CRM contact.</div>';
-  document.getElementById('dPhone').disabled = true;
+  // Dec 3, 2026 — CC self-sufficiency: the phone IS editable on
+  // lead-only records (their phone is not a record key anywhere —
+  // the lead id is), so a lead can be given a phone inside the
+  // Command Center and merge with its thread. On CRM/thread rows
+  // the phone stays disabled: it is the enrollment/thread key, and
+  // changing it would orphan the record.
+  document.getElementById('dPhone').disabled = (r.source !== 'lead');
   wireDrawer();
   renderDetailTasks();
   loadDetailAppointments();
@@ -1609,6 +1654,36 @@ function wireDrawer() {
       : '⛔ No legal description on file — type it in Additional Info and save before any contract goes out.';
   }
   document.getElementById('btnSendContract').addEventListener('click', function () {
+    // Dec 3, 2026 — CC self-sufficiency: an Alabama deal opens the
+    // CC-native Alabama sheet here too (same branch as Conversations).
+    // The sheet needs a Command Center enrollment record for the
+    // phone — prepare fails closed (404) without one — so a
+    // lead-only row is pointed at the conversation thread first,
+    // where saving the fields creates the record. Every other state
+    // keeps the e-sign sheet below (unchanged).
+    if (window.alabamaIsAlabama && window.alabamaIsAlabama(r.state || '')) {
+      if (r.source !== 'crm' && r.source !== 'both') {
+        toast('This lead has no Command Center record yet — open its conversation thread, save the fields there, then send the Alabama contract.');
+        return;
+      }
+      if (typeof window.alabamaOpenSheetForContact === 'function') {
+        window.alabamaOpenSheetForContact({
+          phone: r.phone, name: r.name || '',
+          email: r.email || '', address1: r.address1 || '', city: r.city || '',
+          state: r.state || '', postalCode: r.postalCode || '',
+          record: r,
+          contractFields: {
+            contractPrice: r.contractPrice || '', emd: r.emd || '',
+            apn: r.apn || '', legal: r.legalDescription || '',
+            county: r.county || '', closingDate: r.closingDate || '',
+          },
+          pricing: r.pricing || {},
+        });
+      } else {
+        toast('Alabama contract sheet is not loaded on this page yet.');
+      }
+      return;
+    }
     if (typeof window.esignOpenSheetForContact === 'function') {
       window.esignOpenSheetForContact({
         contactId: state.detailHlId || null, phone: r.phone, name: r.name,
@@ -1729,6 +1804,15 @@ async function saveDetailFields() {
   };
   var hlContactId = state.detailHlId || null;
   var okSave = false;
+  // Dec 3, 2026 — CC self-sufficiency: a lead-only record can be
+  // given a phone inside the Command Center (validated: 10 digits).
+  // A blank phone leaves the lead phoneless (same as before); an
+  // invalid non-empty value aborts the save with a toast. CRM rows
+  // are untouched here — their phone is the enrollment key and
+  // stays disabled in the drawer.
+  var phoneTyped = r.source === 'lead' ? String(document.getElementById('dPhone').value || '').trim() : '';
+  if (phoneTyped !== '' && !ctValidPhone(phoneTyped)) { toast('Phone must be a 10-digit US number.'); return; }
+  var phoneDigits = ctDigits10(phoneTyped);
   if (r.source === 'lead') {
     okSave = mutateLead(r.leadId, function (lead) {
       // index.html reads the owner as an object ({names:[...]}) —
@@ -1749,6 +1833,21 @@ async function saveDetailFields() {
       lead.contractDate = fields.contractDate;
       lead.closingDate = fields.closingDate;
       lead.pricing = fields.pricing;
+      // Phone (Dec 3, 2026 — CC self-sufficiency): stored on
+      // lead.phones — the shape contactFromLead reads — so the lead
+      // merges with its thread by phone. Only the first entry is
+      // replaced (the rest stay); a fresh entry is {number, type:
+      // 'Unknown'} — the line type is unknown, never assume mobile
+      // (same rule as the PR skip-trace merge). An unchanged number
+      // keeps its traced type/DNC/owner untouched.
+      if (phoneDigits) {
+        var phones = Array.isArray(lead.phones) ? lead.phones : [];
+        var cur0 = phones[0] ? ctDigits10(phones[0].number || phones[0].phone || '') : '';
+        if (cur0 !== phoneDigits) {
+          phones[0] = { number: phoneDigits, type: 'Unknown' };
+          lead.phones = phones;
+        }
+      }
     });
   } else {
     var res = await enrollPost({ action: 'update', phone: r.phone, fields: fields, hlContactId: hlContactId });

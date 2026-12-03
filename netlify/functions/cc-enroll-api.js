@@ -65,7 +65,14 @@ const ENROLL_INDEX_KEY = 'index';
 const CONV_STORE = 'cc-conversations';
 const THREAD_INDEX_KEY = 'index';
 const MAX_THREAD_MESSAGES = 500;
-const LIST_CAP = 2000;
+// Dec 2, 2026 (chunk-07 silent drop): the full list is capped, and
+// the cap is a SILENT visibility cutoff — once the total passed
+// 2,000, the highest-numbered keys (non-317 area codes sort last)
+// fell off the Contacts page and off any diff built on the list.
+// 3,000 covers the current 2,626 with headroom. The decisive
+// per-phone check is the ?phone= lookup in the list action below —
+// it reads the record directly and never touches the cap.
+const LIST_CAP = 3000;
 let storeFactory = null; // (name) -> store; tests only
 let convStoreFactory = null; // () -> conversations store; tests only
 function makeStore(event) {
@@ -420,6 +427,21 @@ exports.handler = async (event) => {
     // ---- Contacts page actions (see header) ----
     if (action === 'list') {
       const s = makeStore(event);
+      // Single-record lookup (Dec 2, 2026 — chunk-07 silent drop):
+      // the full list is capped at LIST_CAP keys, so a phone whose
+      // key sorts past the cap is invisible to the Contacts page and
+      // to any diff built on it. ?phone=<digits> bypasses the cap and
+      // reads the record directly — the decisive "is this phone
+      // enrolled?" check. Same key shape as the enroll path
+      // (phoneKeyOf), so a lookup can never disagree with enroll.
+      const onlyPhone = String(params.phone || (body && body.phone) || '').trim();
+      if (onlyPhone) {
+        let key;
+        try { key = phoneKeyOf(onlyPhone); } catch (e) { return bad('Invalid phone number.'); }
+        const rec = await loadRecord(s, key);
+        const found = rec ? [normalizeContact(rec)].filter((n) => n && n.key) : [];
+        return ok({ contacts: found, count: found.length });
+      }
       const keys = await allRecordKeys(s);
       // Parallel reads (Nov 28, 2026): the old sequential loop did
       // one Blobs read per record — 274 sequential reads was the ~20s
@@ -448,8 +470,30 @@ exports.handler = async (event) => {
         return bad('Invalid phone number.');
       }
       const s = makeStore(event);
-      const rec = await loadRecord(s, key);
-      if (!rec) return bad('Contact not found.');
+      let rec = await loadRecord(s, key);
+      let created = false;
+      if (!rec) {
+        // UPSERT (Dec 3, 2026 — Command Center self-sufficiency): a
+        // field save on a thread-only contact has no enrollment
+        // record yet, so 'update' creates the Command Center record
+        // instead of failing "Contact not found". The record is inert
+        // by construction: no market, no stage, no path, no
+        // enrolledAt, no trigger tag — and it is NOT added to the
+        // enroll index, so no workflow tick, retry scan, counts query
+        // or rebuild can ever pick it up, and saving fields enrolls
+        // nothing and sends nothing. Tag/note/delete keep the 400
+        // below — only the field save upserts.
+        if (action !== 'update') return bad('Contact not found.');
+        rec = {
+          key,
+          phone: lib.toE164(rawPhone),
+          tags: [],
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          createdVia: 'panel-upsert',
+        };
+        created = true;
+      }
 
       if (action === 'tag') {
         const add = cleanTags(body.add);
@@ -526,7 +570,7 @@ exports.handler = async (event) => {
             hlSync = await syncContractFieldsToHl(hlContactId, rec);
           } catch (e) { hlSync = 'failed'; }
         }
-        return ok({ ok: true, key, hlSync, contact: normalizeContact(rec) });
+        return ok({ ok: true, key, hlSync, contact: normalizeContact(rec), created });
       }
 
       // delete: standalone record only — HighLevel is never touched.
@@ -570,7 +614,7 @@ exports.handler = async (event) => {
         if (r.ok) {
           enrolled += 1;
           enrolledRecs.push(r.enrollment);
-          results.push({ phone: r.enrollment.phone, ok: true, market: r.enrollment.market, path: r.enrollment.path });
+          results.push({ phone: r.enrollment.phone, ok: true, market: r.enrollment.market, path: r.enrollment.path, merged: !!r.merged });
         } else {
           skipped += 1;
           results.push({ phone: (c && c.phone) || null, ok: false, reason: r.reason });
