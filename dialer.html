@@ -853,11 +853,16 @@ function answerOutboundLeg(call) {
    The seller's voice plays through <audio id="remoteAudio">, which
    the Telnyx SDK feeds. This routes that element between the
    browser default output and the device's built-in speaker, via
-   setSinkId (Chrome/Edge; Safari has no setSinkId, so the button
-   disables itself there and says why). One toggle, next to End
-   call — green while speaker is on. The choice persists in
-   localStorage and is re-applied whenever a call is answered, so
-   it survives a reload mid-day. */
+   setSinkId (Chrome/Edge). Safari has no setSinkId — Dec 2, 2026
+   voice-audio regression fix: the old code DISABLED the button on
+   Safari, so a tap did literally nothing (exactly what Troy hit on
+   the Mac). The button is now always enabled: on Chrome it switches
+   the sink; on Safari it runs the force-hear fallback below
+   (unmute + full volume + re-attach the live call's stream +
+   play), and the title says so. One toggle, next to End call —
+   green while speaker is on. The choice persists in localStorage
+   and is re-applied whenever a call is answered, so it survives
+   a reload mid-day. */
 var __spk = { on: false, deviceId: '', deviceLabel: '', supported: false, wired: false };
 var __SPK_BTNS = ['inboundSpeakerBtn', 'manualSpeakerBtn'];
 function __spkAudioEl() { return document.getElementById('remoteAudio'); }
@@ -883,11 +888,16 @@ function __spkRefreshButtons() {
     var b = document.getElementById(__SPK_BTNS[i]);
     if (!b) continue;
     var usable = __spk.supported && !!__spk.deviceId;
-    b.disabled = !usable;
+    // Dec 2, 2026 — NEVER disable the button: on Safari the old
+    // `b.disabled = !usable` left both speaker buttons permanently
+    // dead (no setSinkId), so Troy's tap did nothing at all. The
+    // button always does something now — sink switch on Chrome,
+    // force-hear fallback on Safari / no-separate-speaker.
+    b.disabled = false;
     if (b.classList && b.classList.toggle) b.classList.toggle('spk-on', usable && __spk.on);
     b.textContent = (usable && __spk.on) ? '🔊 Speaker on' : '🔊 Speaker';
-    b.title = !__spk.supported ? 'Speaker switching is not supported in this browser — use Chrome, or your device volume / Bluetooth settings'
-      : (!__spk.deviceId ? 'No separate speaker output found on this device'
+    b.title = !__spk.supported ? 'Safari cannot switch speaker output — tap to re-check audio (unmute, full volume, re-attach the call). If you still hear nothing, check System Settings → Sound → Output on the Mac.'
+      : (!__spk.deviceId ? 'No separate speaker output found — tap to re-check audio (unmute, full volume, re-attach the call)'
       : ('Speaker output' + (__spk.deviceLabel ? ': ' + __spk.deviceLabel : '') + (__spk.on ? ' (on)' : ' (off — tap to switch)')));
   }
 }
@@ -901,8 +911,43 @@ function __spkApply() {
   } catch (e) { return Promise.resolve(false); }
   return Promise.resolve(true);
 }
+/* Safari fallback (no setSinkId): make the live call as audible as
+   the page can — unmute, full volume, re-attach the live leg's
+   stream, play(). Returns true when audio is (re)playing. A refused
+   play() toasts the OS-level cause once instead of failing silent
+   (the old code swallowed every play() rejection). All external
+   references are typeof-guarded: the speaker block also runs in the
+   vm-sandbox voice tests, where callState / toast do not exist. */
+function __spkForceHear() {
+  var audio = __spkAudioEl();
+  if (!audio) {
+    if (typeof toast === 'function') toast('No audio element — reload the page.');
+    return Promise.resolve(false);
+  }
+  try { audio.muted = false; audio.volume = 1; } catch (e) {}
+  var call = null;
+  try {
+    if (typeof callState !== 'undefined' && callState) call = callState.agentCall || callState.inboundCall || null;
+    if (call && typeof __liveCallFor === 'function') { var lv = __liveCallFor(call); if (lv) call = lv; }
+  } catch (e) { call = null; }
+  if (call && call.remoteStream) {
+    try { if (audio.srcObject !== call.remoteStream) audio.srcObject = call.remoteStream; } catch (e) {}
+  }
+  var p = null;
+  try { if (typeof audio.play === 'function') p = audio.play(); } catch (e) { p = null; }
+  if (p && typeof p.then === 'function') {
+    return p.then(function () { return true; }).catch(function () {
+      if (typeof toast === 'function') toast('Audio would not start — check System Settings → Sound → Output on the Mac, and that no Bluetooth headset is connected.');
+      return false;
+    });
+  }
+  return Promise.resolve(!audio.paused);
+}
 function toggleSpeaker() {
-  if (!__spk.supported || !__spk.deviceId) return Promise.resolve(false);
+  // Dec 2, 2026 — the old early return is why the button did
+  // literally nothing on Troy's Mac Safari: run the force-hear
+  // fallback instead of returning false.
+  if (!__spk.supported || !__spk.deviceId) return __spkForceHear();
   __spk.on = !__spk.on;
   try { if (typeof localStorage !== 'undefined') localStorage.setItem('cc-speaker-on', __spk.on ? '1' : '0'); } catch (e) {}
   __spkRefreshButtons();

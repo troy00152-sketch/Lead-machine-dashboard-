@@ -4359,7 +4359,7 @@ function startPresenceHeartbeat() {
     sendPresenceHeartbeat();
     __presenceTimer = setInterval(function () {
       if (!document.hidden) sendPresenceHeartbeat();
-    }, 20000);
+    }, 10000);
   } catch (e) { /* heartbeat is best-effort */ }
 }
 /* After a successful (re)connect, ask the server what is ringing inbound
@@ -4454,11 +4454,16 @@ function answerOutboundLeg(call) {
    The seller's voice plays through <audio id="remoteAudio">, which
    the Telnyx SDK feeds. This routes that element between the
    browser default output and the device's built-in speaker, via
-   setSinkId (Chrome/Edge; Safari has no setSinkId, so the button
-   disables itself there and says why). One toggle, next to End
-   call — green while speaker is on. The choice persists in
-   localStorage and is re-applied whenever a call is answered, so
-   it survives a reload mid-day. */
+   setSinkId (Chrome/Edge). Safari has no setSinkId — Dec 2, 2026
+   voice-audio regression fix: the old code DISABLED the button on
+   Safari, so a tap did literally nothing (exactly what Troy hit on
+   the Mac). The button is now always enabled: on Chrome it switches
+   the sink; on Safari it runs the force-hear fallback below
+   (unmute + full volume + re-attach the live call's stream +
+   play), and the title says so. One toggle, next to End call —
+   green while speaker is on. The choice persists in localStorage
+   and is re-applied whenever a call is answered, so it survives
+   a reload mid-day. */
 var __spk = { on: false, deviceId: '', deviceLabel: '', supported: false, wired: false };
 var __SPK_BTNS = ['inboundSpeakerBtn', 'callBoxSpeakerBtn'];
 function __spkAudioEl() { return document.getElementById('remoteAudio'); }
@@ -4484,11 +4489,16 @@ function __spkRefreshButtons() {
     var b = document.getElementById(__SPK_BTNS[i]);
     if (!b) continue;
     var usable = __spk.supported && !!__spk.deviceId;
-    b.disabled = !usable;
+    // Dec 2, 2026 — NEVER disable the button: on Safari the old
+    // `b.disabled = !usable` left both speaker buttons permanently
+    // dead (no setSinkId), so Troy's tap did nothing at all. The
+    // button always does something now — sink switch on Chrome,
+    // force-hear fallback on Safari / no-separate-speaker.
+    b.disabled = false;
     if (b.classList && b.classList.toggle) b.classList.toggle('spk-on', usable && __spk.on);
     b.textContent = (usable && __spk.on) ? '🔊 Speaker on' : '🔊 Speaker';
-    b.title = !__spk.supported ? 'Speaker switching is not supported in this browser — use Chrome, or your device volume / Bluetooth settings'
-      : (!__spk.deviceId ? 'No separate speaker output found on this device'
+    b.title = !__spk.supported ? 'Safari cannot switch speaker output — tap to re-check audio (unmute, full volume, re-attach the call). If you still hear nothing, check System Settings → Sound → Output on the Mac.'
+      : (!__spk.deviceId ? 'No separate speaker output found — tap to re-check audio (unmute, full volume, re-attach the call)'
       : ('Speaker output' + (__spk.deviceLabel ? ': ' + __spk.deviceLabel : '') + (__spk.on ? ' (on)' : ' (off — tap to switch)')));
   }
 }
@@ -4502,8 +4512,43 @@ function __spkApply() {
   } catch (e) { return Promise.resolve(false); }
   return Promise.resolve(true);
 }
+/* Safari fallback (no setSinkId): make the live call as audible as
+   the page can — unmute, full volume, re-attach the live leg's
+   stream, play(). Returns true when audio is (re)playing. A refused
+   play() toasts the OS-level cause once instead of failing silent
+   (the old code swallowed every play() rejection). All external
+   references are typeof-guarded: the speaker block also runs in the
+   vm-sandbox voice tests, where callState / toast do not exist. */
+function __spkForceHear() {
+  var audio = __spkAudioEl();
+  if (!audio) {
+    if (typeof toast === 'function') toast('No audio element — reload the page.');
+    return Promise.resolve(false);
+  }
+  try { audio.muted = false; audio.volume = 1; } catch (e) {}
+  var call = null;
+  try {
+    if (typeof callState !== 'undefined' && callState) call = callState.agentCall || callState.inboundCall || null;
+    if (call && typeof __liveCallFor === 'function') { var lv = __liveCallFor(call); if (lv) call = lv; }
+  } catch (e) { call = null; }
+  if (call && call.remoteStream) {
+    try { if (audio.srcObject !== call.remoteStream) audio.srcObject = call.remoteStream; } catch (e) {}
+  }
+  var p = null;
+  try { if (typeof audio.play === 'function') p = audio.play(); } catch (e) { p = null; }
+  if (p && typeof p.then === 'function') {
+    return p.then(function () { return true; }).catch(function () {
+      if (typeof toast === 'function') toast('Audio would not start — check System Settings → Sound → Output on the Mac, and that no Bluetooth headset is connected.');
+      return false;
+    });
+  }
+  return Promise.resolve(!audio.paused);
+}
 function toggleSpeaker() {
-  if (!__spk.supported || !__spk.deviceId) return Promise.resolve(false);
+  // Dec 2, 2026 — the old early return is why the button did
+  // literally nothing on Troy's Mac Safari: run the force-hear
+  // fallback instead of returning false.
+  if (!__spk.supported || !__spk.deviceId) return __spkForceHear();
   __spk.on = !__spk.on;
   try { if (typeof localStorage !== 'undefined') localStorage.setItem('cc-speaker-on', __spk.on ? '1' : '0'); } catch (e) {}
   __spkRefreshButtons();
@@ -4721,6 +4766,39 @@ function __attachRemoteAudio(call) {
     }
   } catch (e) {}
 }
+/* Dec 2, 2026 — voice-audio regression fix: the remote stream can
+   arrive AFTER adopt with no further notification to re-attach it,
+   leaving a Connected call with no audio (the mode-1 symptom).
+   Poll for up to 5 s while the call is live: re-attach whenever the
+   element's stream is not the live leg's stream, and (re)start
+   playback. Only ever sets srcObject when it differs — the SDK
+   still owns playout. Fully guarded: safe in the vm-sandbox voice
+   tests, where timers / callState may be stubbed. */
+var __reattachTimer = null;
+function __startRemoteReattach(call) {
+  try {
+    if (typeof setInterval !== 'function') return;
+    if (__reattachTimer) { try { clearInterval(__reattachTimer); } catch (e) {} __reattachTimer = null; }
+    var tries = 0;
+    __reattachTimer = setInterval(function () {
+      tries++;
+      try {
+        var live = (typeof callState !== 'undefined' && callState && (callState.agentCall === call || callState.inboundCall === call)) ? call : null;
+        if (!live || !callState.active || tries > 10) { try { clearInterval(__reattachTimer); } catch (e) {} __reattachTimer = null; return; }
+        var audio = document.getElementById('remoteAudio');
+        if (!audio) return;
+        if (live.remoteStream && audio.srcObject !== live.remoteStream) {
+          try { audio.srcObject = live.remoteStream; } catch (e) {}
+        }
+        if (audio.srcObject && audio.paused && typeof audio.play === 'function') {
+          var p = audio.play();
+          if (p && p.catch) p.catch(function () {});
+        }
+        if (audio.srcObject && !audio.paused) { try { clearInterval(__reattachTimer); } catch (e) {} __reattachTimer = null; }
+      } catch (e) {}
+    }, 500);
+  } catch (e) {}
+}
 /* Answer one leg and report whether it actually took. Returns false
    when the SDK silently ignored it (guards above) — detected by the
    SDK ringtone still playing after the await, AND by re-reading the
@@ -4754,6 +4832,7 @@ function __adoptLiveInboundCall(call) {
   callState.direction = 'inbound';
   callState.phone = callState.inboundPhone;
   __attachRemoteAudio(call);
+  __startRemoteReattach(call);
   setCallStatus('Connected');
   showCallBox('Connected');
   // The banner is the in-call control now (End stays on screen), and
@@ -5112,6 +5191,7 @@ function setCallButtons(disabled, active) {
   });
 }
 function finishCallUI(kind) {
+  try { if (typeof clearInterval === 'function' && __reattachTimer) { clearInterval(__reattachTimer); __reattachTimer = null; } } catch (e) {}
   __stopSdkRingtone(callState.agentCall || callState.inboundCall);
   __stopRingback();
   stopCallPolling();
@@ -6725,8 +6805,24 @@ function init() {
   // A slept/backgrounded phone tab drops the signaling socket — reconnect
   // when the tab is visible again or the network comes back.
   document.addEventListener('visibilitychange', function () { if (!document.hidden) { sendPresenceHeartbeat(); scheduleAudioReconnect(0); } });
+  // Dec 2, 2026 — voice-audio regression fix: the webhook SKIPS any
+  // SIP URI whose presence is stale (>30 s), so one missed 20 s beat
+  // while the tab was hidden meant the next inbound call never rang
+  // the Mac at all (mode 2). Heartbeat every 10 s (3 beats per
+  // 30 s window) and also on focus / pageshow, so a tab that was
+  // backgrounded re-announces the moment it comes back.
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('focus', function () { sendPresenceHeartbeat(); scheduleAudioReconnect(0); });
+    window.addEventListener('pageshow', function () { sendPresenceHeartbeat(); scheduleAudioReconnect(0); });
+  }
   if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('online', function () { scheduleAudioReconnect(0); });
   setInterval(refreshAll, 30000);
+  // Dec 2, 2026 — voice-audio regression fix: re-check for a ringing
+  // inbound on every tick, not only after a (re)connect — a tab whose
+  // invite never arrived still picks the call up and redials it.
+  // Guarded inside redialInboundCall (hidden / active / already
+  // redialed) and server-side (once per pairing).
+  setInterval(function () { try { pollRingingInbound(); } catch (e) {} }, 30000);
   // Dec 1, 2026 — Conversations parity: the thread LIST is cheap
   // (index-only) so it polls every 10 s — an inbound reply surfaces
   // in the list within ~10 s, like HighLevel, instead of waiting for
