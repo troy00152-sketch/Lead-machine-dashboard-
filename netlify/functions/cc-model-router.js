@@ -97,7 +97,26 @@
 // careful jobs). There is NO free Muse — every meta/muse-* model is
 // paid, so Muse is a paid primary: asleep on the $0 balance, and the
 // existing 402 → free-fallback + 10-min unfunded flag covers it
-// exactly like Claude/Grok. HeyGen has NO model ID in the catalogue
+// exactly like Claude/Grok.
+// CHEAP LEGS (Dec 2, 2026 evening — Troy-approved, probe-verified):
+// one tiny summarize call each, same thread, $0.0044 total —
+// contributor $0.000173/call (answer near-identical to the Spark 1.3
+// baseline, ~22x cheaper), Ember $0.000357, Haiku 5.5 $0.000073
+// (fastest, 1.2s, best 'Next move'). No model invented facts, none
+// failed format. The contributor is Meta-only, so it was BLOCKED by
+// the account's 'Paid model training' guardrail until Troy approved
+// relaxing it permanently Dec 2 ('the cheap muse actually run comps
+// and it pull good comps') — seller threads sent to Meta models may
+// be used by Meta for training; that is the accepted trade. The
+// probe verified SUMMARIZE quality only, not tool-call correctness
+// for the contributor on the tool loops — a failed tool attempt
+// falls through to full Spark 1.3 in the same chain, so the worst
+// case is one wasted cheap attempt. Promotion rule, per Troy: the
+// contributor leads the HIGH-VOLUME jobs (agent-default,
+// dashboard-assist, bread-hl); the two CAREFUL jobs
+// (thread-summarize, deal-check) keep full Spark 1.3 first with
+// the contributor second, because the probe was one tiny test.
+// HeyGen has NO model ID in the catalogue
 // (searched Dec 2) — nothing to wire. Muse reasoning note (Dec 2):
 // Muse entries carry reasoning:'low' like Claude. If OpenRouter
 // rejects 'low' for Muse it fails fast (400) and the chain walks on
@@ -109,7 +128,9 @@
 //
 // PRICES (live catalogue, Dec 2, 2026, per 1M tokens in/out):
 //   meta/muse-spark-1.3                  $1.25 / $4.25, 1M ctx (PAID — asleep on $0; leads the 5 deepread chains)
-//   meta/muse-ember                      $0.10 / $0.50, 1M ctx (PAID — cheapest Muse, not routed)
+//   meta/muse-spark-1.3-contributor      $0.10 / $0.20, 1M ctx (PAID — cheap Muse, leads the 3 high-volume chains, 2nd on the 2 careful jobs)
+//   meta/muse-ember                      $0.10 / $0.50, 1M ctx (PAID — cheapest Muse tool-caller, in the 2 tool-loop chains after the Grok legs)
+//   anthropic/claude-haiku-5.5           $0.10 / $0.50, 1M ctx (PAID — cheap Claude, after Sonnet in every Sonnet chain + the fast-draft backstop)
 //   meta/muse-wonder                     $4 / $20, 1M ctx (PAID — priciest Muse, not routed)
 //   anthropic/claude-sonnet-5.5            $2 / $10,  1M ctx (PAID — asleep on $0)
 //   x-ai/grok-4.20                         $1.25 / $2.50, 2M ctx (PAID — asleep on $0)
@@ -162,7 +183,9 @@ const GOOGLE_ATTEMPT_TIMEOUT_MS = 6000;
 const ROUTES = {
   // Long seller thread, faithful extraction. Best reader first
   // (Muse Spark 1.3, 1M ctx — Dec 2, 2026, Troy: the Command Center
-  // uses Muse), then Claude, then fastest funded (Grok direct), then
+  // uses Muse; careful job, so full Spark stays first and the cheap
+  // contributor sits second), then Claude + cheap Haiku, then
+  // fastest funded (Grok direct), then
   // the best free long-context reader (ERNIE 5.5 Flash, 1M ctx — Dec 1
   // free roster), then the 1M-ctx free model, then the best free dense
   // reader (Gemma 4 31B), then the free router, then Gemini direct —
@@ -170,7 +193,9 @@ const ROUTES = {
   // lite answers).
   'thread-summarize': [
     { engine: 'deepread', provider: 'openrouter', model: 'meta/muse-spark-1.3', paid: true, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'meta/muse-spark-1.3-contributor', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5', paid: true, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-haiku-5.5', paid: true, reasoning: 'low' },
     { engine: 'grok', provider: 'xai', model: 'grok-4.20-0309-non-reasoning', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'baidu/ernie-5.5-flash-preview:free', paid: false, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'google/gemma-4-31b-it:free', paid: false },
@@ -184,6 +209,7 @@ const ROUTES = {
   'draft-followup': [
     { engine: 'grok', provider: 'xai', model: 'grok-4.20-0309-non-reasoning', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'x-ai/grok-4.20', paid: true, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-haiku-5.5', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'google/gemma-4-26b-a4b-it:free', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'openrouter/free', paid: false, reasoning: 'low' },
@@ -192,12 +218,16 @@ const ROUTES = {
   ],
   // Second-eyes deal check — FLAGS ONLY, never prices. Best careful
   // reader first (Muse Spark 1.3 — Dec 2, 2026, Troy: the Command
-  // Center uses Muse), then Claude, then the strongest free reasoner
+  // Center uses Muse; careful job, so full Spark stays first and the
+  // cheap contributor sits second), then Claude + cheap Haiku, then
+  // the strongest free reasoner
   // (effort low, so it stays inside the 25s function envelope), then
   // the best free reader.
   'deal-check': [
     { engine: 'deepread', provider: 'openrouter', model: 'meta/muse-spark-1.3', paid: true, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'meta/muse-spark-1.3-contributor', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5', paid: true, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-haiku-5.5', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'nvidia/nemotron-3-ultra-550b-a55b:free', paid: false, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', paid: false, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'google/gemma-4-31b-it:free', paid: false },
@@ -218,12 +248,14 @@ const ROUTES = {
     { engine: 'deepread', provider: 'openrouter', model: 'openrouter/free', paid: false, reasoning: 'low' },
   ],
   // Default chain for future agent work (e.g. the inbound agent):
-  // best reasoning first (Muse Spark 1.3 — Dec 2, 2026, Troy: the
-  // Command Center uses Muse), fast funded second, best free
+  // cheapest Muse first (contributor — high-volume job, Dec 2 probe),
+  // full Spark 1.3 second, Claude + cheap Haiku, fast funded, best free
   // all-rounder (ERNIE, 1M ctx + tools + structured outputs) third.
   'agent-default': [
+    { engine: 'deepread', provider: 'openrouter', model: 'meta/muse-spark-1.3-contributor', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'meta/muse-spark-1.3', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5', paid: true, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-haiku-5.5', paid: true, reasoning: 'low' },
     { engine: 'grok', provider: 'xai', model: 'grok-4.20-0309-non-reasoning', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'x-ai/grok-4.20', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'baidu/ernie-5.5-flash-preview:free', paid: false, reasoning: 'low' },
@@ -240,18 +272,22 @@ const ROUTES = {
   // FLAG (Nov 28 audit): this is the ONE pre-existing Troy-approved
   // pricing path (Nov 2) — the router itself never prices anything,
   // and 'deal-check' stays FLAGS ONLY. No NEW pricing job was created
-  // here. Best tool-user first (Muse Spark 1.3 — Dec 2, 2026, Troy:
-  // the Command Center uses Muse), then Claude, then Grok, then the
+  // here. Cheapest Muse first (contributor — high-volume job, Dec 2
+  // probe), then full Spark 1.3, Claude + cheap Haiku, then Grok,
+  // then cheap Ember, then the
   // best free tool-callers (Super VL 7/7 correct calls in the Nov
   // benchmark, then ERNIE, then the toolcall specialist) — the chain
   // is a tool loop, so every leg must be able to call functions (the
   // router converts OpenAI tool defs to Gemini functionDeclarations
   // on Google legs).
   'dashboard-assist': [
+    { engine: 'deepread', provider: 'openrouter', model: 'meta/muse-spark-1.3-contributor', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'meta/muse-spark-1.3', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5', paid: true, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-haiku-5.5', paid: true, reasoning: 'low' },
     { engine: 'grok', provider: 'xai', model: 'grok-4.20-0309-non-reasoning', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'x-ai/grok-4.20', paid: true, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'meta/muse-ember', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'baidu/ernie-5.5-flash-preview:free', paid: false, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'scaledown/toolcall:free', paid: false },
@@ -262,18 +298,22 @@ const ROUTES = {
   ],
   // Bread AI in HighLevel (bread-hl.js): CRM chat with HL tools
   // (look up / tag / note / opportunity / contract-prep, SMS draft
-  // only until Troy confirms). Best tool-discipline first (Muse Spark
-  // 1.3 — Dec 2, 2026, Troy: the Command Center uses Muse), then
-  // Claude, then Grok, then the best free tool-callers — ERNIE first
+  // only until Troy confirms). Cheapest Muse first (contributor —
+  // high-volume job, Dec 2 probe), then full Spark 1.3, Claude +
+  // cheap Haiku, then Grok, then cheap Ember, then the best free
+  // tool-callers — ERNIE first
   // here so the two tool loops don't share one 50/day cap
   // (dashboard-assist leads with Super VL), then Super VL, then the
   // toolcall specialist. It never prices a deal: monetaryValue on an
   // opportunity comes from Troy, never computed.
   'bread-hl': [
+    { engine: 'deepread', provider: 'openrouter', model: 'meta/muse-spark-1.3-contributor', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'meta/muse-spark-1.3', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5', paid: true, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-haiku-5.5', paid: true, reasoning: 'low' },
     { engine: 'grok', provider: 'xai', model: 'grok-4.20-0309-non-reasoning', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'x-ai/grok-4.20', paid: true, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'meta/muse-ember', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'baidu/ernie-5.5-flash-preview:free', paid: false, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'scaledown/toolcall:free', paid: false },
@@ -287,7 +327,8 @@ const ROUTES = {
   // non-reasoning, answers in seconds), then the fastest free legs
   // (Gemini flash, then flash-lite at ~1s), then the best small free
   // model. Paid top-of-the-line sits LAST as a backstop only: a live
-  // coach that waits on Claude has already missed the moment. It
+  // coach that waits on Claude has already missed the moment — cheap
+  // Haiku 5.5 sits after Sonnet as the final backstop (Dec 2). It
   // never prices: the client prompt says "never quote a figure" and
   // the client-side guard drops any $ figure (no MAO known = any $
   // fails closed). The caller passes timeoutMs 10000 — the chain
@@ -305,6 +346,7 @@ const ROUTES = {
     { engine: 'deepread', provider: 'openrouter', model: 'openrouter/free', paid: false, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'x-ai/grok-4.20', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5', paid: true, reasoning: 'low' },
+    { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-haiku-5.5', paid: true, reasoning: 'low' },
   ],
 };
 
