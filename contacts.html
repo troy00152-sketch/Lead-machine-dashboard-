@@ -853,6 +853,27 @@ function addressOf(r) {
   return parts.length ? esc(parts.join(', ')) : '<span class="muted">—</span>';
 }
 
+/* Dec 4, 2026 — Conversations speed: ?action=threads is paginated
+   now (50 rows by default), and Contacts merges by phone across the
+   WHOLE list — walk the pages via nextCursor (500/page; each page
+   enriches fully inside the server's 6 s deadline). A failed page
+   after the first still returns what loaded, so the merge never
+   loses rows it already had. */
+async function fetchAllThreads() {
+  var out = [];
+  var cursor = null;
+  var pages = 0;
+  do {
+    var q = 'cc-conversations-api?action=threads&limit=500' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
+    var r = await api(q);
+    var d = (r && r.data) || {};
+    out = out.concat(Array.isArray(d.threads) ? d.threads : []);
+    cursor = d.nextCursor || null;
+    pages += 1;
+  } while (cursor && pages < 20);
+  return out;
+}
+
 async function loadContacts() {
   // Parallel loads (Nov 28, 2026): the enrollments list and the
   // threads index are independent — the old code awaited one and
@@ -867,7 +888,7 @@ async function loadContacts() {
   }).join('');
   var settled = await Promise.allSettled([
     enrollGet('list'),
-    api('cc-conversations-api?action=threads'),
+    fetchAllThreads(),
   ]);
   var crm = [];
   var loadErr = '';
@@ -880,8 +901,7 @@ async function loadContacts() {
   }
   var threads = [];
   if (settled[1].status === 'fulfilled') {
-    var tr = settled[1].value;
-    threads = (tr.data && tr.data.threads) || [];
+    threads = Array.isArray(settled[1].value) ? settled[1].value : [];
   }
   // A total failure (both sources down) leaves an honest error, not
   // an empty table pretending there are no contacts.

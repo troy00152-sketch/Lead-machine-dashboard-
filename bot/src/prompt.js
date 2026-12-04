@@ -75,23 +75,10 @@ function money(n) {
   return '$' + Math.round(n).toLocaleString('en-US');
 }
 
-
-// Alabama (Birmingham) gate — Dec 3, 2026: the handler never sees
-// `market` (neither hl.js getContact nor cc-client getContact returns
-// a market field), so gate on the record's state, which both paths
-// carry (it is already used for the Place line above). If `market` is
-// ever plumbed into the contact, prefer market === 'alabama'.
-function isAlabamaSeller(contact) {
-  const state = String((contact && contact.state) || '').trim().toLowerCase();
-  if (state === 'al') return true;
-  return String((contact && contact.market) || '').trim().toLowerCase() === 'alabama';
-}
-
 function buildSystemPrompt({ contact, ballpark, slots, extraNote, tzName, persona }) {
-  // Oct 29, 2026, Troy (Alabama added Dec 3, 2026): the seller's market
-  // timezone — 'Central' for Kansas City and Alabama (Birmingham),
-  // 'Eastern' for the other markets. Slot labels are already rendered in
-  // this timezone by the caller.
+  // Oct 29, 2026, Troy: the seller's market timezone — 'Central' ONLY for
+  // Kansas City, 'Eastern' for the other four markets. Slot labels are
+  // already rendered in this timezone by the caller.
   const tz = tzName === 'Central' ? 'Central' : 'Eastern';
   const { promptBody, kb } = loadKnowledge(persona);
 
@@ -125,7 +112,7 @@ function buildSystemPrompt({ contact, ballpark, slots, extraNote, tzName, person
   }
   if (slots && slots.length) {
     contextLines.push(
-      `Open times on the team calendar (${tz}) — offer these SPECIFIC times when booking comes up:\n` +
+      `Open times on the team calendar (${tz}) — offer ALL of these SPECIFIC times when booking comes up, every one of them, in order, exactly as written; never offer just two or three of them and never skip one (Dec 4, 2026, Paul lesson: cherry-picking a subset of the list is the miss):\n` +
         slots.map((s, i) => `  ${i + 1}. ${s.label} [slot_start: ${s.startISO}]`).join('\n')
     );
   } else {
@@ -161,27 +148,14 @@ function buildSystemPrompt({ contact, ballpark, slots, extraNote, tzName, person
     'If the seller names a date or month for anything other than the call itself — their MOVE or their timeline ("moving in February", "trying to move in February", "need to be out by March"), an appraisal date ("appraised in April"), a purchase or closing date ("bought it in June", "closed in March"), a tenant or lease date — that is their timeline, not a booking date: acknowledge it as their timeline, and NEVER offer call times dated to that month or restate the open times above as if they fell in that month. A month is a booking month ONLY when the seller directs the CALL to it ("call me in April", "check back in February"). If you offer times, offer the open times above exactly as written (Nov 14 Paula test lesson: Paula said "Just cosmetics trying to move in february" and the bot offered "Monday at 8:00 AM... in February" as if the quick call itself was in February; Dec 2 Daryl Jarman lesson: "I just had it appraised in April it appraised for 465k" became "Thursday at 8:00 AM... in April").',
     'If they clearly say they rent or are a tenant (says "I rent", "I\'m renting", "just a tenant", "my landlord") AND have not claimed ownership, do NOT qualify them as a seller. Ask for the property owner\'s phone number instead, and nothing else — a tenant provides the landlord\'s number, not a deal. A mere mention of the word "landlord" about someone else, or an ownership claim ("my name is also on that property"), does NOT make them a tenant (Oct 28 Douglas Pope lesson).',
     'NEVER promise to reach out, check back, keep an eye out, or follow up later — you cannot follow up. Offer times from the list instead.',
-    'The open times above are already in the seller\'s local timezone — offer and confirm them exactly as written (Oct 29, 2026, Troy; Alabama added Dec 3, 2026: Central times for Kansas City and Alabama (Birmingham) sellers, Eastern for everyone else).',
+    'The open times above are already in the seller\'s local timezone — offer and confirm them exactly as written (Oct 29, 2026, Troy: Central times ONLY for Kansas City sellers, Eastern for everyone else).',
     'Never add a timezone conversion or "your time" parenthetical — no "that\'s X your time", no restating a time in another timezone. This overrides the knowledge-base line about stating two timezones.',
-    'Central-market offered times (Kansas City and Alabama) end in the word "Central" (e.g. "Friday, October 30 at 8:00 AM Central") — keep that word every time you offer or confirm a time, never drop it and never convert it (Oct 29 Ivory Mims lesson: a bare "8:00 AM" was read as 8 Central while the calendar held 8 Eastern).',
+    'Kansas City offered times end in the word "Central" (e.g. "Friday, October 30 at 8:00 AM Central") — keep that word every time you offer or confirm a time, never drop it and never convert it (Oct 29 Ivory Mims lesson: a bare "8:00 AM" was read as 8 Central while the calendar held 8 Eastern).',
     'If the correct behavior is to say nothing (opt-out, hostile, spam, wrong number, not an owner), respond with {"action":"silent"} and no text.',
     'Never use {"action":"silent"} outside those cases. If the seller jokes, goes off-topic, or talks about something other than the property ("you can sell my truck"), acknowledge it briefly with good humor and steer back to the property in the same text — never go silent on a live person who is still talking to you (Oct 29 Hayden Carraway lesson: the model went silent on a joke, the watchdog fired a "Troy will follow up" holding reply, and the seller was left confused).',
-  ];
+  ].join('\n');
 
-  // Alabama disclosure line (Dec 3, 2026 — Ala. Code § 8-42-2; the line
-  // REFLECTS the three locked Alabama contract docs, it does NOT restate
-  // them — the disclosures themselves live in the written documents).
-  // Fires ONLY for Alabama sellers (state AL); every other market's
-  // prompt is byte-identical to before. Never names a closing attorney
-  // — none is on file yet; the bot hands off instead of inventing one.
-  if (isAlabamaSeller(contact)) {
-    contract.push(
-      'Alabama (Birmingham): you are buying as a principal for investment — you hold contract rights (an equitable interest), NOT the deed or legal title, and you may assign those contract rights to another buyer for a fee. Never present yourself as the owner of the property or market the house as if you owned it — you market the contract. The seller gets the intent-to-market disclosure in writing before any marketing begins, and written notice of the assignment effective date at least 3 business days before that date — never promise a same-week assignment or a specific assignment date. If the seller asks about assignment, the contract, or who the closing attorney is, do not invent details or name anyone — say you are not sure and ask if they want your partner to call them.'
-    );
-  }
-  const contractText = contract.join('\n');
-
-  return [promptBody, '— KNOWLEDGE BASE (approved answers) —', kbText, contextLines.join('\n'), contractText].join('\n\n');
+  return [promptBody, '— KNOWLEDGE BASE (approved answers) —', kbText, contextLines.join('\n'), contract].join('\n\n');
 }
 
 /**
@@ -211,4 +185,4 @@ function parseModelOutput(raw) {
   return { action: 'reply', text: trimmed };
 }
 
-module.exports = { buildSystemPrompt, parseModelOutput, loadKnowledge, money, isAlabamaSeller };
+module.exports = { buildSystemPrompt, parseModelOutput, loadKnowledge, money };

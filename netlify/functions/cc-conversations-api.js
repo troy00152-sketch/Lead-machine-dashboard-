@@ -6,6 +6,20 @@
 // Routing (same action pattern as the other dashboard functions):
 //   GET  ?action=threads[&market=indianapolis]   thread list (index),
 //                                                newest activity first
+//        Pagination (Dec 4, 2026 — Conversations speed): the list
+//        outgrew its tuning (519 threads when R2 was sized, 2,058+
+//        by Dec 3), so a full-list enrich no longer fits the 6 s
+//        deadline. ?limit= (default 50, max 5000) pages the list;
+//        ?cursor= (the previous page's nextCursor) resumes it;
+//        ?sort= latest-all (default) | oldest-all | latest-manual |
+//        oldest-manual picks the server order. The slice happens
+//        BEFORE enrichment, so a page costs ~50 enrollment reads.
+//        count / unreadTotal / unreadThreads are the FULL filtered
+//        totals; listVersion is a cheap hash of the full filtered
+//        list so the 10 s tick can skip a re-render when nothing
+//        changed. Dialer + Contacts fetch the whole list with an
+//        explicit large limit (they merge by phone); they loop pages
+//        via nextCursor.
 //   GET  ?action=thread&phone=<digits|e164>      one thread; marks it read;
 //                                                the response also carries
 //                                                the contact's DND state
@@ -366,6 +380,59 @@ function withDeadline(promise, ms) {
   });
   return Promise.race([promise.then((v) => ({ timedOut: false, value: v })), timeout])
     .finally(() => { if (timer) clearTimeout(timer); });
+}
+
+// ---- threads pagination (Dec 4, 2026 — Conversations speed) ----
+// The list page the Conversations screen renders: 50 rows by
+// default, sliced BEFORE enrichment, so the page costs ~50 Blobs
+// reads instead of one per thread in the whole store.
+const THREADS_SORTS = new Set(['latest-all', 'oldest-all', 'latest-manual', 'oldest-manual']);
+function threadSortValue(t, sortMode) {
+  if (sortMode === 'latest-manual' || sortMode === 'oldest-manual') {
+    return (t.lastManualAt || 0) || (t.lastAt || 0);
+  }
+  return t.lastAt || 0;
+}
+function compareThreadsForSort(a, b, sortMode) {
+  const dir = sortMode.indexOf('oldest') === 0 ? 1 : -1; // oldest-* sorts ascending
+  const av = threadSortValue(a, sortMode);
+  const bv = threadSortValue(b, sortMode);
+  if (av !== bv) return dir === -1 ? (bv - av) : (av - bv);
+  if (a.key === b.key) return 0;
+  // Deterministic tie-break in the same direction as the sort, so a
+  // cursor taken from the page edge always resumes past it.
+  return dir === -1 ? (a.key < b.key ? 1 : -1) : (a.key < b.key ? -1 : 1);
+}
+function encodeThreadsCursor(sortVal, key) {
+  return Buffer.from(JSON.stringify([sortVal, key]), 'utf8').toString('base64url');
+}
+function decodeThreadsCursor(raw) {
+  if (raw == null || raw === '') return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(String(raw), 'base64url').toString('utf8'));
+    if (!Array.isArray(parsed) || parsed.length !== 2) return null;
+    if (typeof parsed[0] !== 'number' || !Number.isFinite(parsed[0])) return null;
+    if (typeof parsed[1] !== 'string' || !parsed[1]) return null;
+    return { a: parsed[0], k: parsed[1] };
+  } catch (e) {
+    return null;
+  }
+}
+// Cheap change detector for the 10 s tick: a 32-bit FNV-1a hash over
+// the filtered list's (key, lastAt, unread, lastStatus, archived).
+// In-memory only — no store reads — so the tick can learn "nothing
+// changed" from a page-1 fetch without re-rendering. Any new message,
+// status flip, unread change, archive or delete moves the hash.
+function listVersionOf(list) {
+  let h = 0x811c9dc5;
+  for (const t of list) {
+    const s = String(t.key || '') + '|' + String(t.lastAt || 0) + '|' + String(t.unread || 0) + '|' + String(t.lastStatus || '') + '|' + (t.archived ? '1' : '0') + ';';
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+  }
+  return ('0000000' + (h >>> 0).toString(16)).slice(-8);
 }
 async function writeJson(s, key, obj) {
   await s.set(key, JSON.stringify(obj), { contentType: 'application/json' });
@@ -1112,6 +1179,27 @@ exports.handler = async (event) => {
       // no per-thread load; entries written before this pass carry
       // no flag and read as not-archived.
       const includeArchived = params.includeArchived === '1' || body.includeArchived === true;
+      // Dec 4, 2026 — Conversations speed (Troy, live call: "It
+      // doesn't pop up quickly"): the list outgrew its tuning — 519
+      // threads when the R2 batches were sized, 2,058+ by Dec 3, so
+      // the full-list enrich (one Blobs read per thread) no longer
+      // fits the 6 s deadline and the browser built ~2,058 rows in
+      // one innerHTML write. The list is paginated now: ?limit=
+      // (default 50, max 5000) + an opaque ?cursor= from the previous
+      // page's nextCursor; ?sort= picks the server order (latest-all
+      // default — the cursor is only valid inside one sort order).
+      // The slice happens BEFORE enrichment, so a page costs ~50
+      // enrollment reads instead of ~2,000. count / unreadTotal /
+      // unreadThreads are still the FULL filtered totals (cheap
+      // in-memory reduces over the index), so the header never
+      // undercounts; listVersion is a cheap hash of the full filtered
+      // list so the 10 s tick can skip the re-render when nothing
+      // changed.
+      const sortRaw = cleanStr(params.sort || body.sort, 20).toLowerCase();
+      const sortMode = THREADS_SORTS.has(sortRaw) ? sortRaw : 'latest-all';
+      const limitRaw = parseInt(params.limit != null ? params.limit : body.limit, 10);
+      const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(5000, limitRaw)) : 50;
+      const cursor = decodeThreadsCursor(params.cursor != null ? params.cursor : body.cursor);
       // Dec 2, 2026 — R3: read through the rebuild — an empty index
       // no longer reads as an empty business when the thread records
       // are still in the store (the Dec 2 live failure). The diag
@@ -1123,22 +1211,41 @@ exports.handler = async (event) => {
       let list = Object.entries(idx.threads).map(([key, t]) => ({ key, ...t }));
       if (market) list = list.filter((t) => (t.market || '') === market);
       if (!includeArchived) list = list.filter((t) => !t.archived);
-      list.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+      list.sort((a, b) => compareThreadsForSort(a, b, sortMode));
+      // Totals + version describe the FULL filtered list, before the
+      // cursor narrows it to the remaining page — a page-2 response
+      // must still report the whole count, and the tick compares
+      // versions across page-1 fetches, so the version must not
+      // change just because a cursor was passed.
+      const total = list.length;
+      const unreadTotal = list.reduce((n, t) => n + (t.unread || 0), 0);
+      const unreadThreads = list.reduce((n, t) => n + ((t.unread || 0) > 0 ? 1 : 0), 0);
+      const listVersion = listVersionOf(list);
+      if (cursor) {
+        const dir = sortMode.indexOf('oldest') === 0 ? 1 : -1;
+        list = list.filter((t) => {
+          const v = threadSortValue(t, sortMode);
+          if (v !== cursor.a) return dir === -1 ? v < cursor.a : v > cursor.a;
+          return dir === -1 ? t.key < cursor.k : t.key > cursor.k;
+        });
+      }
+      const page = list.slice(0, limit);
+      const nextCursor = list.length > limit
+        ? encodeThreadsCursor(threadSortValue(page[page.length - 1], sortMode), page[page.length - 1].key)
+        : null;
       // Name/address enrichment (Nov 28, 2026 — sweep defect 3):
       // the index holds name '' for most threads, so a name search
       // ("Sylvia") could never match the list even though the
       // enrollment knows her. Fill blanks from the enrollment
-      // record. Dec 2, 2026 — R2: this ran in SEQUENTIAL batches of
-      // 10, so at production Blobs latency (~200 ms/round-trip) a
-      // 519-thread list took 11+ s and Netlify killed the function
-      // at the 10 s limit — the feed never resolved. Parallel
-      // batches of 50 (~2 s) with a 6 s deadline: on timeout the
-      // list still returns unenriched (rows fall back to the phone
-      // number) instead of dying — the thread-open path enriches
-      // the contact panel from the same record. The stars read runs
-      // in parallel with the enrichment, not after it, so a slow
-      // store never stacks the two waits.
-      const needsContact = list.filter((t) => !t.name || !t.address1);
+      // record. Dec 4, 2026 — speed: this now runs over the PAGE
+      // only (~50 reads, ~1 round at production latency), not the
+      // whole list — the 6 s deadline below is a backstop, not the
+      // normal path. On timeout the page still returns unenriched
+      // (rows fall back to the phone number) instead of dying — the
+      // thread-open path enriches the contact panel from the same
+      // record. The stars read runs in parallel with the enrichment,
+      // not after it, so a slow store never stacks the two waits.
+      const needsContact = page.filter((t) => !t.name || !t.address1);
       const starsP = readJson(s, 'stars').catch(() => null);
       const enrich = pmap(needsContact, 50, async (t) => {
         const contact = await loadEnrollmentContact(event, t.key);
@@ -1147,14 +1254,13 @@ exports.handler = async (event) => {
       });
       const enrichRes = await withDeadline(enrich, 6000);
       if (enrichRes.timedOut) {
-        console.error('[cc-conversations-api] threads enrichment timed out after 6s — returning unenriched list');
+        console.error('[cc-conversations-api] threads enrichment timed out after 6s — returning unenriched page');
       }
       // Dec 1, 2026 — Conversations parity (HL star): attach the
       // starred flag from the `stars` doc; a missing doc means none.
       const stars = (await starsP) || {};
-      for (const t of list) t.starred = !!stars[t.key];
-      const unreadTotal = list.reduce((n, t) => n + (t.unread || 0), 0);
-      return ok({ threads: list, count: list.length, unreadTotal, diag });
+      for (const t of page) t.starred = !!stars[t.key];
+      return ok({ threads: page, count: total, unreadTotal, unreadThreads, nextCursor, listVersion, diag });
     }
 
     if (action === 'thread') {
@@ -1178,26 +1284,68 @@ exports.handler = async (event) => {
         thread.updatedAt = Date.now();
         await saveThread(s, thread, { markRead: true });
       }
-      // Dec 1, 2026 — Conversations parity (P11): a fresh-reply bell
-      // flag for this phone resolves the moment the thread is opened
-      // — the bell clears when Troy reads it, like HL. Fail-soft: a
-      // resolve failure never breaks the thread view. Skipped on a
-      // peek open (page-load auto-open is not a read).
-      try {
-        const wd = watchdog();
-        if (!peek && wd && typeof wd.listFlags === 'function' && typeof wd.dismissFlag === 'function') {
-          const listed = await wd.listFlags(event);
-          const flags = (listed && Array.isArray(listed.flags)) ? listed.flags : [];
-          for (const f of flags) {
-            if (f && f.type === 'new-reply' && String(f.phone || '').replace(/\D/g, '') === key) {
-              await wd.dismissFlag(f.id, event);
+      // Dec 4, 2026 — Conversations speed: the open used to run
+      // ~5 server reads SEQUENTIALLY (watchdog flags, DND, enrollment
+      // contact, failure-code Telnyx lookups, opportunity feed — each
+      // ~200 ms, up to 5 s for a cold opportunity feed), so one tap
+      // cost 1–1.5 s server-side before the page even started
+      // rendering. The five reads are independent once the thread is
+      // loaded — they run in parallel now and the open costs the
+      // SLOWEST one, not the sum. Each branch is fail-soft (the old
+      // behavior: a failed read never breaks the thread view).
+      // (P11) A fresh-reply bell flag for this phone resolves the
+      // moment the thread is opened — the bell clears when Troy reads
+      // it, like HL. Skipped on a peek open (page-load auto-open is
+      // not a read).
+      const flagsP = (async () => {
+        try {
+          const wd = watchdog();
+          if (!peek && wd && typeof wd.listFlags === 'function' && typeof wd.dismissFlag === 'function') {
+            const listed = await wd.listFlags(event);
+            const flags = (listed && Array.isArray(listed.flags)) ? listed.flags : [];
+            for (const f of flags) {
+              if (f && f.type === 'new-reply' && String(f.phone || '').replace(/\D/g, '') === key) {
+                await wd.dismissFlag(f.id, event);
+              }
             }
           }
+        } catch (e) { /* resolve is best-effort */ }
+      })();
+      // The contact's manual-DND state (cc-dnd) rides along so the
+      // contact panel can render the per-channel toggles truthfully.
+      // Fail-soft: a DND read failure never breaks the thread view —
+      // the panel simply hides until a read succeeds.
+      const dndP = (async () => {
+        const d = dnd();
+        if (d && typeof d.getState === 'function') {
+          try { return await d.getState(key, event); } catch (e) { return null; }
         }
-      } catch (e) { /* resolve is best-effort */ }
+        return null;
+      })();
+      const enrolledP = loadEnrollmentContact(event, key).catch(() => null);
+      // L14(5): every failed bubble must show the carrier error code.
+      // Normalize + recover codes on READ (see enrichFailureCodes):
+      // response-only, after the last saveThread above, so no
+      // recovered code is ever written back to the stored record.
+      const failuresP = (async () => {
+        try {
+          thread.messages = await enrichFailureCodes(thread.messages);
+        } catch (e) { /* codes are best-effort; messages stay as loaded */ }
+      })();
+      // Dec 1, 2026 — Conversations parity: the contact's
+      // opportunity rides the thread view (HL opportunity chip),
+      // read live from the cc-data getOpportunities feed.
+      // Null when no feed row matches — that means "no matching
+      // row in the fetched feed", never an invented deal.
+      const opportunityP = loadOpportunity(event, key, params.contactId || body.contactId || null).catch(() => null);
+      const results = await Promise.all([dndP, enrolledP, opportunityP, flagsP, failuresP]);
+      const dndState = results[0];
+      const enrolled = results[1];
+      const opportunity = results[2];
       // Backfill ourNumber for older records: the number WE texted
       // from is the last inbound message's `to` (they wrote to us on
-      // it), else the last outbound message's `from`.
+      // it), else the last outbound message's `from`. Runs after the
+      // failure-code pass above so it reads the final messages.
       if (!thread.ourNumber) {
         let found = null;
         for (let i = thread.messages.length - 1; i >= 0 && !found; i--) {
@@ -1209,19 +1357,6 @@ exports.handler = async (event) => {
           if (m.dir === 'out' && m.from) found = m.from;
         }
         thread.ourNumber = found || null;
-      }
-      // The contact's manual-DND state (cc-dnd) rides along so the
-      // contact panel can render the per-channel toggles truthfully.
-      // Fail-soft: a DND read failure never breaks the thread view —
-      // the panel simply hides until a read succeeds.
-      let dndState = null;
-      const d = dnd();
-      if (d && typeof d.getState === 'function') {
-        try {
-          dndState = await d.getState(key, event);
-        } catch (e) {
-          dndState = null;
-        }
       }
       // Contact resolution (Nov 28, 2026 — sweep defect 4): the
       // thread header showed Contact name "—" and Property address
@@ -1239,7 +1374,8 @@ exports.handler = async (event) => {
         phone: thread.phone || '',
         tags: [],
       };
-      const enrolled = await loadEnrollmentContact(event, key);
+      // (Dec 4, 2026 — speed: `enrolled` was resolved in the
+      // parallel block above, not awaited here.)
       if (enrolled) {
         if (!contact.name && enrolled.name) contact.name = enrolled.name;
         if (!contact.address1 && enrolled.address1) contact.address1 = enrolled.address1;
@@ -1270,17 +1406,9 @@ exports.handler = async (event) => {
       if (contact.address1) thread.address1 = contact.address1;
       if (contact.city) thread.city = contact.city;
       if (contact.state) thread.state = contact.state;
-      // L14(5): every failed bubble must show the carrier error code.
-      // Normalize + recover codes on READ (see enrichFailureCodes):
-      // response-only, after the last saveThread above, so no
-      // recovered code is ever written back to the stored record.
-      thread.messages = await enrichFailureCodes(thread.messages);
-      // Dec 1, 2026 — Conversations parity: the contact's
-      // opportunity rides the thread view (HL opportunity chip),
-      // read live from the cc-data getOpportunities feed.
-      // Null when no feed row matches — that means "no matching
-      // row in the fetched feed", never an invented deal.
-      const opportunity = await loadOpportunity(event, key, params.contactId || body.contactId || null);
+      // (Dec 4, 2026 — speed: failure-code enrichment + the
+      // opportunity feed were resolved in the parallel block above,
+      // not awaited here.)
       return ok({ thread, markedRead: peek ? 0 : wasUnread, dnd: dndState, contact, opportunity });
     }
 
@@ -2271,6 +2399,12 @@ exports._test = {
   indexEntryFor,
   rebuildIndexFromRecords,
   loadIndexWithRebuild,
+  // Dec 4, 2026 — Conversations speed (pagination).
+  threadSortValue,
+  compareThreadsForSort,
+  encodeThreadsCursor,
+  decodeThreadsCursor,
+  listVersionOf,
   resolveSendFrom,
   marketOfNumber,
   marketFromArea,

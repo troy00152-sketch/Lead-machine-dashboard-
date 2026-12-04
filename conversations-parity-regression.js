@@ -141,7 +141,7 @@ function makeSandbox(stateOverrides) {
     'failureCodeFromReason', 'statusTick', 'notifDir', 'notifDirLabel', 'notifWhen',
     'avatarInitials', 'avatarHue', 'avatarHtml', 'newDividerIndex',
     'threadSearchHay', 'threadMatchesQuery', 'clientSearchMatches', 'mergeSearchResults',
-    'visibleThreads', 'renderThreads', 'unreadCount',
+    'visibleThreads', 'renderThreads', 'unreadCount', 'threadCountLabel', 'updateThreadCount',
     'renderListTabs', 'LIST_TABS', 'sortLabel', 'renderSelectAllRow',
     'slaEnabled', 'slaFirstMin', 'slaDueAt',
     'renderComposerFrom', 'applyComposerFromDefault', 'renderDialFrom', 'applyDialFromDefault',
@@ -223,10 +223,17 @@ const LONG = 'Hi ROBERT, Jordan with Direct Property Buyers. I came across 636 Y
   });
 
   await check('thread list sorts newest-first (lastAt desc)', async () => {
-    assert.ok(/list\.sort\(\(a, b\) => \(b\.lastAt \|\| 0\) - \(a\.lastAt \|\| 0\)\)/.test(apiSrc), 'server sorts the list newest-first');
+    // Dec 4, 2026 — Conversations speed: the sort moved into
+    // compareThreadsForSort so the paginated list can also serve
+    // oldest-first / manual sorts from the server; the default
+    // (latest-all) is still newest-first.
+    assert.ok(apiSrc.includes('list.sort((a, b) => compareThreadsForSort(a, b, sortMode))'), 'server sorts via compareThreadsForSort');
     const rows = [{ key: 'a', lastAt: 100 }, { key: 'b', lastAt: 300 }, { key: 'c', lastAt: 200 }];
-    rows.sort((x, y) => (y.lastAt || 0) - (x.lastAt || 0));
+    rows.sort((x, y) => api._test.compareThreadsForSort(x, y, 'latest-all'));
     assert.deepStrictEqual(rows.map((r) => r.key), ['b', 'c', 'a']);
+    const oldest = [{ key: 'a', lastAt: 100 }, { key: 'b', lastAt: 300 }, { key: 'c', lastAt: 200 }];
+    oldest.sort((x, y) => api._test.compareThreadsForSort(x, y, 'oldest-all'));
+    assert.deepStrictEqual(oldest.map((r) => r.key), ['a', 'c', 'b']);
   });
 
   await check('renderThreads row: name + time + preview + market pill + unread badge + direction arrow', async () => {
@@ -558,7 +565,9 @@ const LONG = 'Hi ROBERT, Jordan with Direct Property Buyers. I came across 636 Y
     // loadThreads(), and the search re-run lives in the inner
     // loader — assert both the delegation and the search behavior.
     const wrapper = extractFn(script, 'loadThreads');
-    assert.ok(wrapper.includes('loadThreadsInner()'), 'loadThreads delegates to loadThreadsInner');
+    // Dec 4, 2026 — Conversations speed: loadThreads takes opts now
+    // (append / keepPages), so the delegation carries an argument.
+    assert.ok(wrapper.includes('loadThreadsInner(opts)'), 'loadThreads delegates to loadThreadsInner');
     const fn = extractFn(script, 'loadThreadsInner');
     assert.ok(fn.includes("?action=search&q="), 'a live query re-runs the server search on the tick');
     assert.ok(fn.includes('searchActive = true') || fn.includes('searchActive=true'), 'searchActive stays true while the query lives');
@@ -590,7 +599,11 @@ const LONG = 'Hi ROBERT, Jordan with Direct Property Buyers. I came across 636 Y
     assert.ok(fn.includes("opts.peek"), 'selectThread takes a peek option');
     assert.ok(fn.includes('&peek=1'), 'a peek open passes peek=1 to the thread action');
     assert.ok(fn.includes('state.peekOpen'), 'peek state is tracked');
-    assert.ok(fn.includes('if (local && !peek) local.unread = 0'), 'a peek never zeroes the local unread badge');
+    // Dec 4, 2026 — Conversations speed: the badge-clear is guarded
+    // by the same !peek AND a positive unread count (the server
+    // totals move with it), but a peek still never zeroes it.
+    assert.ok(fn.includes('if (local && !peek && (local.unread || 0) > 0)'), 'a peek never zeroes the local unread badge');
+    assert.ok(fn.includes('local.unread = 0'), 'a real open still zeroes the badge');
     assert.ok(apiSrc.includes("params.peek === '1'"), 'the server honors peek=1');
     assert.ok(apiSrc.includes('markedRead: peek ? 0 : wasUnread'), 'a peek returns markedRead 0');
   });

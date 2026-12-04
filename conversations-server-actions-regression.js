@@ -57,6 +57,7 @@ const ROOT = __dirname;
 const FN = path.join(ROOT, 'netlify', 'functions');
 
 const api = require(path.join(FN, 'cc-conversations-api.js'));
+const lib = require(path.join(FN, 'telnyx-lib.js'));
 const botHook = require(path.join(FN, 'cc-bot-hook.js'));
 const samStore = require(path.join(FN, 'cc-sam-store.js'));
 const clientMod = require(path.join(FN, 'cc-client.js'));
@@ -991,7 +992,10 @@ const KEY_B = '12525559876'; // +1 252-555-9876
       const slowEnroll = delayed(enroll, 200);
       api._test.setEnrollStoreFactory(() => slowEnroll);
       const t0 = Date.now();
-      const res = await callApi({ action: 'threads' });
+      // Dec 4, 2026 — Conversations speed: the default page is 50
+      // now, so the full-list timing this check guards is exercised
+      // with an explicit limit=1000 (the Dialer/Contacts shape).
+      const res = await callApi({ action: 'threads', limit: '1000' });
       const ms = Date.now() - t0;
       assert.strictEqual(res.status, 200, 'status ' + res.status + ': ' + JSON.stringify(res.body).slice(0, 200));
       assert.strictEqual(res.body.count, 519, 'count ' + res.body.count);
@@ -1070,11 +1074,161 @@ const KEY_B = '12525559876'; // +1 252-555-9876
       const slowEnroll = delayed(enroll, 2000);
       api._test.setEnrollStoreFactory(() => slowEnroll);
       const t0 = Date.now();
-      const res = await callApi({ action: 'threads' });
+      // Dec 4, 2026 — Conversations speed: the deadline fallback
+      // only trips on a big page (a 50-row default page enriches in
+      // ~1 round), so this check requests the full list explicitly.
+      const res = await callApi({ action: 'threads', limit: '1000' });
       const ms = Date.now() - t0;
       assert.strictEqual(res.status, 200, 'status ' + res.status);
       assert.strictEqual(res.body.count, 519, 'the list still returns all 519 threads');
       assert.ok(ms < 12000, 'degraded list took ' + ms + 'ms (6s enrichment deadline + slow index read — inside the 26s ceiling)');
+    } finally { resetApi(); }
+  });
+
+  // ---- Dec 4, 2026 — Conversations speed (pagination) ----
+  async function seedPagedStore(n) {
+    const now = Date.now();
+    for (let i = 0; i < n; i++) {
+      const key = '1252000' + String(1000 + i);
+      const blank = i % 10 < 7; // 70% blank names, like production
+      const lastAt = now - i * 60000; // i=0 newest
+      await enroll.set(key, JSON.stringify({ phone: '+1' + key, name: 'Seller ' + i, address1: i + ' Main St', city: 'Greenville', state: 'NC', market: 'carolina', tags: ['carolina sms'] }));
+      const idx = (await conv.get('index', { type: 'json' })) || { updatedAt: 0, threads: {} };
+      idx.threads[key] = { phone: '+1' + key, name: blank ? '' : 'Seller ' + i, market: 'carolina', preview: 'hi', lastAt, lastDir: 'in', lastStatus: 'delivered', unread: i % 5 === 0 ? 1 : 0 };
+      idx.updatedAt = now;
+      await conv.set('index', JSON.stringify(idx));
+    }
+    return now;
+  }
+  function counting(store) {
+    let reads = 0;
+    return {
+      reads: () => reads,
+      async get(key, opts) { reads += 1; return store.get(key, opts); },
+      async set(key, value) { return store.set(key, value); },
+      async delete(key) { return store.delete(key); },
+      async list() { return typeof store.list === 'function' ? store.list() : { blobs: [], directories: [] }; },
+      _data: store._data,
+    };
+  }
+
+  await check('speed threads: default page is 50, count is the full total, cursor walks the whole list', async () => {
+    freshStores();
+    try {
+      await seedPagedStore(120);
+      const p1 = await callApi({ action: 'threads' });
+      assert.strictEqual(p1.status, 200, 'status ' + p1.status);
+      assert.strictEqual(p1.body.threads.length, 50, 'default page is 50, got ' + p1.body.threads.length);
+      assert.strictEqual(p1.body.count, 120, 'count is the full total, got ' + p1.body.count);
+      assert.ok(p1.body.nextCursor, 'page 1 carries nextCursor');
+      assert.ok(typeof p1.body.listVersion === 'string' && p1.body.listVersion.length === 8, 'listVersion rides the response: ' + p1.body.listVersion);
+      assert.strictEqual(p1.body.unreadThreads, 24, 'unreadThreads counts threads with unread>0 (every 5th of 120): ' + p1.body.unreadThreads);
+      assert.ok(p1.body.threads[0].lastAt > p1.body.threads[49].lastAt, 'page 1 is newest-first');
+      const enriched = p1.body.threads.filter((t) => t.name && t.name !== '');
+      assert.strictEqual(enriched.length, 50, 'every page-1 row carries a name: ' + enriched.length);
+      const keys1 = new Set(p1.body.threads.map((t) => t.key));
+      const p2 = await callApi({ action: 'threads', cursor: p1.body.nextCursor });
+      assert.strictEqual(p2.body.threads.length, 50, 'page 2 is 50');
+      assert.strictEqual(p2.body.count, 120, 'page 2 count is still the total');
+      assert.ok(!p2.body.threads.some((t) => keys1.has(t.key)), 'page 2 has no page-1 rows');
+      assert.ok(p2.body.threads[0].lastAt <= p1.body.threads[49].lastAt, 'page 2 continues the order');
+      const p3 = await callApi({ action: 'threads', cursor: p2.body.nextCursor });
+      assert.strictEqual(p3.body.threads.length, 20, 'page 3 is the 20 remaining');
+      assert.strictEqual(p3.body.nextCursor, null, 'no cursor past the end');
+      assert.strictEqual(p3.body.count, 120, 'page 3 count is still the total');
+    } finally { resetApi(); }
+  });
+
+  await check('speed threads: limit + sort are honored (oldest-all reads oldest-first)', async () => {
+    freshStores();
+    try {
+      const now = await seedPagedStore(120);
+      const small = await callApi({ action: 'threads', limit: '10' });
+      assert.strictEqual(small.body.threads.length, 10, 'limit=10 returns 10');
+      assert.strictEqual(small.body.count, 120, 'limit does not shrink count');
+      assert.ok(small.body.nextCursor, 'a partial page still carries nextCursor');
+      const oldest = await callApi({ action: 'threads', sort: 'oldest-all', limit: '5' });
+      assert.strictEqual(oldest.body.threads.length, 5, 'oldest page is 5');
+      assert.strictEqual(oldest.body.threads[0].lastAt, now - 119 * 60000, 'oldest-all starts at the oldest thread');
+      assert.ok(oldest.body.threads[0].lastAt < oldest.body.threads[4].lastAt, 'oldest-all is oldest-first');
+      const oldest2 = await callApi({ action: 'threads', sort: 'oldest-all', limit: '5', cursor: oldest.body.nextCursor });
+      assert.ok(oldest2.body.threads[0].lastAt > oldest.body.threads[4].lastAt, 'oldest-all page 2 continues ascending');
+      const newest = await callApi({ action: 'threads', limit: '5' });
+      assert.strictEqual(newest.body.threads[0].lastAt, now, 'latest-all starts at the newest thread');
+      const bogus = await callApi({ action: 'threads', cursor: 'not-a-cursor', limit: '5' });
+      assert.strictEqual(bogus.body.threads.length, 5, 'a garbage cursor fails soft to page 1');
+      assert.strictEqual(bogus.body.threads[0].lastAt, now, 'garbage cursor still starts at the newest thread');
+    } finally { resetApi(); }
+  });
+
+  await check('speed threads: enrichment reads only the page, and the page answers fast at 200ms/get', async () => {
+    freshStores();
+    try {
+      await seedPagedStore(120);
+      const counted = counting(enroll);
+      const slowCounted = delayed(counted, 200);
+      api._test.setEnrollStoreFactory(() => slowCounted);
+      const t0 = Date.now();
+      const res = await callApi({ action: 'threads' });
+      const ms = Date.now() - t0;
+      assert.strictEqual(res.status, 200, 'status ' + res.status);
+      assert.strictEqual(res.body.threads.length, 50, 'page is 50');
+      assert.ok(counted.reads() <= 55, 'enrichment touched only the page: ' + counted.reads() + ' enrollment reads for 120 threads');
+      assert.ok(ms < 3000, 'page answered in ' + ms + 'ms at 200ms/get (the old full-list call timed out past 6s at this scale)');
+    } finally { resetApi(); }
+  });
+
+  await check('speed threads: listVersion is stable, then moves when a thread does', async () => {
+    freshStores();
+    try {
+      await seedPagedStore(120);
+      const a = await callApi({ action: 'threads', limit: '5' });
+      const b = await callApi({ action: 'threads', limit: '5' });
+      assert.strictEqual(a.body.listVersion, b.body.listVersion, 'identical list, identical version');
+      // Bump one thread's lastAt (a new message landing).
+      const idx = await readIndex();
+      const someKey = Object.keys(idx.threads)[10];
+      idx.threads[someKey].lastAt = Date.now() + 60000;
+      idx.threads[someKey].preview = 'new reply';
+      await conv.set('index', JSON.stringify(idx));
+      const c = await callApi({ action: 'threads', limit: '5' });
+      assert.notStrictEqual(c.body.listVersion, a.body.listVersion, 'a moved thread moves the version');
+      assert.strictEqual(c.body.threads[0].key, someKey, 'the bumped thread is newest-first now');
+      const d = await callApi({ action: 'threads', limit: '5' });
+      assert.strictEqual(c.body.listVersion, d.body.listVersion, 'version is stable again after the move');
+    } finally { resetApi(); }
+  });
+
+  await check('speed thread: five slow reads run in parallel — the open costs the slowest, not the sum', async () => {
+    freshStores();
+    try {
+      const KEY = lib.phoneKey('+12523411375'); // 11-digit thread key, like production
+      const PHONE = '+12523411375';
+      await seedThread(KEY, [
+        { id: 'm1', dir: 'out', body: 'Hi, still interested?', at: 1000, status: 'failed', from: '+12525387760', to: PHONE },
+        { id: 'm2', dir: 'in', body: 'Yes', at: 2000, status: 'received', from: PHONE, to: '+12525387760' },
+      ], { unread: 2, name: '' });
+      await enroll.set(KEY, JSON.stringify({ phone: PHONE, name: 'Slow Seller', address1: '12 Oak St', city: 'Greenville', state: 'NC', market: 'carolina', tags: ['carolina sms'] }));
+      // Every independent read takes 600ms. Serial that is ~3s of
+      // stacked waits; parallel it is ~600ms. The bound (2s) leaves
+      // room for a slow VM while still catching a serial regression.
+      const slow = (fn) => async (...args) => { await new Promise((r) => setTimeout(r, 600)); return fn(...args); };
+      api._test.setWatchdog({ listFlags: slow(async () => ({ flags: [] })), dismissFlag: async () => {} });
+      api._test.setDnd({ getState: slow(async () => ({ marker: 'dnd-ok' })), setChannels: async () => ({}) });
+      api._test.setEnrollStoreFactory(() => delayed(enroll, 600));
+      api._test.setMessageLookup(slow(async () => ({ errors: [{ code: '30003' }] })));
+      ccDataFeed = { ok: true, pipelines: [], opportunities: [{ contactPhone: PHONE, name: 'Slow Deal', pipeline: 'Acquisitions', pipelineId: 'p1', stage: 'New', stageId: 's1', status: 'open', monetaryValue: 50000, createdAt: 1000 }] };
+      api._test.setCcData({ handler: slow(async () => ({ statusCode: 200, body: JSON.stringify(ccDataFeed) })) });
+      const t0 = Date.now();
+      const res = await callApi({ action: 'thread', phone: PHONE });
+      const ms = Date.now() - t0;
+      assert.strictEqual(res.status, 200, 'status ' + res.status + ': ' + JSON.stringify(res.body).slice(0, 200));
+      assert.ok(ms < 2000, 'parallel open took ' + ms + 'ms (serial would be ~3000ms)');
+      assert.strictEqual(res.body.dnd && res.body.dnd.marker, 'dnd-ok', 'DND branch ran');
+      assert.strictEqual(res.body.contact.name, 'Slow Seller', 'enrollment branch ran');
+      assert.ok(res.body.opportunity && res.body.opportunity.name === 'Slow Deal', 'opportunity branch ran: ' + JSON.stringify(res.body.opportunity));
+      assert.strictEqual(res.body.thread.messages[0].failureCode, '30003', 'failure-code branch ran (Telnyx lookup recovered the code)');
+      assert.strictEqual(res.body.markedRead, 2, 'mark-read still reports the cleared unread');
     } finally { resetApi(); }
   });
 

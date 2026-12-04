@@ -1104,6 +1104,25 @@ var state = {
   peekOpen: false,
   allThreads: null,
   threads: [],
+  // Dec 4, 2026 — Conversations speed (pagination): the list loads
+  // 50 rows at a time now, not all ~2,058. nextCursor resumes the
+  // next page (null = no more rows); totalThreads / unreadThreads
+  // are the server's FULL filtered totals so the header never
+  // undercounts; listVersion is the server's hash of the full
+  // filtered list — the 10 s tick skips the re-render when it
+  // matches; loadedPages is how many pages are currently held (the
+  // tick re-walks them on a change instead of collapsing to page 1).
+  nextCursor: null,
+  totalThreads: 0,
+  unreadThreads: null,
+  listVersion: null,
+  loadedPages: 1,
+  loadingMore: false,
+  // Dec 4, 2026 — Conversations speed: the open thread renders only
+  // the newest 50 messages at first (a long history used to build
+  // HTML for every message on every open); "Show older messages"
+  // grows the cap by 50. Reset on every real open (selectThread).
+  msgCap: 50,
   selectedKey: null,
   selectedThread: null,
   selectedContact: null,
@@ -1522,8 +1541,38 @@ var LIST_TABS = [
   { id: 'starred', label: 'Starred' },
 ];
 function unreadCount() {
+  // Dec 4, 2026 — Conversations speed (pagination): the loaded list
+  // is one page now, so counting unread rows in it would undercount.
+  // The server's unreadThreads is the FULL filtered total — use it
+  // whenever the page has one. During a search the count names the
+  // unread rows inside the merged result instead (the server total
+  // belongs to the market filter, not the query).
+  if (state.searchActive) {
+    var res = state.threads || [];
+    return res.reduce(function (n, t) { return n + (t.unread > 0 ? 1 : 0); }, 0);
+  }
+  if (typeof state.unreadThreads === 'number') return state.unreadThreads;
   var list = state.allThreads || state.threads || [];
   return list.reduce(function (n, t) { return n + (t.unread > 0 ? 1 : 0); }, 0);
+}
+/* The "N conversations of M · U unread" label (Dec 4, 2026 — speed):
+   extracted from renderThreads so a surgical row update (marking one
+   thread read on open) can refresh the counts without rebuilding the
+   whole list. M is the server's full filtered total outside a search
+   (the loaded page is only 50 rows now); inside a search M is the
+   pre-search loaded list, exactly as before. */
+function threadCountLabel(list) {
+  var totalN = state.searchActive ? (state.allThreads || state.threads).length
+    : (typeof state.totalThreads === 'number' && state.totalThreads > 0 ? state.totalThreads : (state.allThreads || state.threads).length);
+  var unreadN = unreadCount();
+  var label = list.length + ' conversation' + (list.length === 1 ? '' : 's');
+  if (list.length !== totalN) label += ' of ' + totalN;
+  label += ' · ' + unreadN + ' unread';
+  return label;
+}
+function updateThreadCount() {
+  var el = document.getElementById('threadCount');
+  if (el) el.textContent = threadCountLabel(visibleThreads());
 }
 /* Sort menu (Dec 1, 2026 — fresh parity, HL): Latest/Oldest ×
    All/Manual messages. The two SLA sorts are disabled — "SLA has not
@@ -1731,16 +1780,7 @@ function renderThreads() {
   // under Troy while he is scrolled down it (HL preserves scroll).
   var keepScroll = el ? el.scrollTop : 0;
   var list = visibleThreads();
-  // Dec 1, 2026 — one-clean-fix: the count next to "Unread only"
-  // used to read "518 conversations" while the Unread pill read 21 —
-  // Troy read it as a contradiction. The count now always names both
-  // numbers: visible / total / unread.
-  var totalN = (state.allThreads || state.threads).length;
-  var unreadN = unreadCount();
-  var countLabel = list.length + ' conversation' + (list.length === 1 ? '' : 's');
-  if (list.length !== totalN) countLabel += ' of ' + totalN;
-  countLabel += ' · ' + unreadN + ' unread';
-  document.getElementById('threadCount').textContent = countLabel;
+  document.getElementById('threadCount').textContent = threadCountLabel(list);
   renderListTabs();
   renderSelectAllRow(list);
   if (state.threadsError) {
@@ -1782,8 +1822,57 @@ function renderThreads() {
       '<button type="button" class="star-btn" data-star-key="' + esc(t.key) + '" title="' + (t.starred ? 'Unstar' : 'Star') + '">' + (t.starred ? '★' : '☆') + '</button></div>' +
       '<div class="t-meta">' + (t.market ? '<span class="pill">' + esc(MARKET_LABELS[t.market] || t.market) + '</span>' : '') +
       (t.lastStatus === 'failed' ? '<span class="pill" style="background:rgba(231,76,60,.18);color:#ff8a7a">✗ Failed</span>' : '') + '</div></div></div></div>';
-  }).join('');
+  }).join('') +
+  // Dec 4, 2026 — Conversations speed (pagination): the list holds
+  // one page (50 rows) now, not all ~2,058 — the rest loads on
+  // demand. No button during a search (search results are already a
+  // merged set, not a page) or when the server says there is no
+  // next page.
+  (!state.searchActive && state.nextCursor ? '<div class="load-more-row" style="padding:10px 12px;text-align:center">' +
+    '<button type="button" class="btn small" data-load-more' + (state.loadingMore ? ' disabled' : '') + '>' +
+    (state.loadingMore ? 'Loading…' : 'Load more' + ((typeof state.totalThreads === 'number' && state.totalThreads > state.threads.length) ? ' (' + (state.totalThreads - state.threads.length) + ' more)' : '')) +
+    '</button></div>' : '');
   if (el) el.scrollTop = keepScroll;
+}
+/* Surgical row updates (Dec 4, 2026 — Conversations speed): a tap
+   used to rebuild this whole ~2,058-row list TWICE (once before the
+   fetch, once after) — that rebuild is most of what "pops up slow"
+   felt like. The list now re-renders only when its data actually
+   changes; a tap moves the highlight and clears the badge in place.
+   Every helper here is null-guarded: a row the page never loaded
+   (deep link, bell tap past page 1) simply has no node, and the
+   next full render fixes the highlight. */
+/* Move the .active highlight from the old row to the new one without
+   rebuilding the list. */
+function setActiveRow(key) {
+  try {
+    if (!document.querySelectorAll || !document.querySelector) return;
+    var actives = document.querySelectorAll('.thread-item.active');
+    for (var i = 0; i < actives.length; i++) {
+      if (actives[i].classList) actives[i].classList.remove('active');
+    }
+    var row = document.querySelector('.thread-item[data-key="' + key + '"]');
+    if (row && row.classList) row.classList.add('active');
+  } catch (e) { /* highlight is cosmetic; the next render fixes it */ }
+}
+/* The open marked the thread read — drop its unread badge + bold
+   name in place, then refresh the counts + tab badge (both read the
+   server totals state.selectThread keeps current). */
+function markThreadRowRead(key) {
+  try {
+    var row = (document.querySelector) ? document.querySelector('.thread-item[data-key="' + key + '"]') : null;
+    if (row) {
+      var badge = row.querySelector ? row.querySelector('.unread-badge') : null;
+      if (badge) {
+        if (badge.parentNode && badge.parentNode.removeChild) badge.parentNode.removeChild(badge);
+        else if (typeof badge.remove === 'function') badge.remove();
+      }
+      var nameEl = row.querySelector ? row.querySelector('.t-name') : null;
+      if (nameEl && nameEl.classList) nameEl.classList.remove('unread');
+    }
+  } catch (e) { /* the next render fixes it */ }
+  updateThreadCount();
+  renderListTabs();
 }
 /* Select-all + bulk actions (Dec 1, 2026 — fresh parity, HL):
    a checkbox at the top of the list and one at each row's left edge.
@@ -1835,22 +1924,33 @@ async function bulkDeleteSelected() {
   }
   await loadThreads();
 }
-async function loadThreads() {
+/* Dec 4, 2026 — Conversations speed (pagination): loadThreads
+   resolves to TRUE when the list changed (or first loaded) and
+   FALSE when the server's listVersion matches the one already on
+   screen — the 10 s tick and the 30 s refresh use that to skip the
+   re-render (and the open-thread refresh) entirely when nothing
+   moved. opts.append loads the next page after the loaded ones;
+   otherwise the currently loaded pages are re-walked from the top
+   (a fresh snapshot of the same depth, so a deep scroll position
+   survives a tick instead of collapsing to page 1). */
+async function loadThreads(opts) {
   // Dec 2, 2026 — R3: a failed load must surface in the LIST, not
   // just the top banner — the banner is easy to miss and the list
   // used to render "No conversations yet" for a load that never
   // happened. Record the failure, render the failure panel, and
   // rethrow so refreshAll still shows the banner too.
   try {
-    await loadThreadsInner();
+    var changed = await loadThreadsInner(opts);
   } catch (e) {
     state.threadsError = (e && e.message) ? e.message : String(e || 'Load failed');
     renderThreads();
     throw e;
   }
   state.threadsError = null;
+  return changed;
 }
-async function loadThreadsInner() {
+async function loadThreadsInner(opts) {
+  opts = opts || {};
   var boxQ = (document.getElementById('searchBox').value || '').trim();
   if (boxQ.length >= 3) {
     var sdata = await api('?action=search&q=' + encodeURIComponent(boxQ));
@@ -1865,16 +1965,89 @@ async function loadThreadsInner() {
     // wipe the list, and the 30 s tick re-wiped it every 30 s.
     state.threads = mergeSearchResults(Array.isArray(sdata.threads) ? sdata.threads : [], boxQ);
     renderThreads();
-    return;
+    return true;
   }
-  var q = state.market ? '?action=threads&market=' + encodeURIComponent(state.market) : '?action=threads';
-  var data = await api(q);
+  var sortParam = state.sortMode || 'latest-all';
+  var base = '?action=threads&limit=50&sort=' + encodeURIComponent(sortParam) +
+    (state.market ? '&market=' + encodeURIComponent(state.market) : '');
+  if (opts.append) {
+    // Load more: one more page after the loaded ones, appended in
+    // server order. A failed append never wipes the loaded list —
+    // loadMoreThreads toasts instead (see there).
+    if (!state.nextCursor) return false;
+    var adata = await api(base + '&cursor=' + encodeURIComponent(state.nextCursor));
+    var arows = Array.isArray(adata.threads) ? adata.threads : [];
+    var seen = {};
+    state.threads.forEach(function (t) { seen[t.key] = true; });
+    arows.forEach(function (t) { if (!seen[t.key]) { seen[t.key] = true; state.threads.push(t); } });
+    state.allThreads = state.threads;
+    state.nextCursor = adata.nextCursor || null;
+    state.loadedPages = (state.loadedPages || 1) + 1;
+    if (typeof adata.count === 'number') state.totalThreads = adata.count;
+    if (typeof adata.unreadTotal === 'number') state.unreadTotal = adata.unreadTotal;
+    if (typeof adata.unreadThreads === 'number') state.unreadThreads = adata.unreadThreads;
+    if (typeof adata.listVersion === 'string') state.listVersion = adata.listVersion;
+    state.listSort = sortParam;
+    renderThreads();
+    return true;
+  }
+  var pages = Math.max(1, state.loadedPages || 1);
+  var data = await api(base);
+  var version = (data && typeof data.listVersion === 'string') ? data.listVersion : null;
+  // Nothing changed anywhere in the filtered list — skip the
+  // re-render (and the open-thread refresh the caller gates on this
+  // return) entirely. Only when the server actually sends a version
+  // and one is already stored; a missing version falls back to the
+  // old always-refresh behavior. The stored version only matches
+  // under the sort it was fetched with — a sort change must still
+  // re-fetch even if the server's hash ever stops being
+  // order-sensitive.
+  if (version && state.listVersion && version === state.listVersion && state.listSort === sortParam) return false;
+  var all = Array.isArray(data.threads) ? data.threads.slice() : [];
+  var cursor = data.nextCursor || null;
+  var loaded = 1;
+  for (var p = 1; p < pages && cursor; p++) {
+    var pdata = await api(base + '&cursor=' + encodeURIComponent(cursor));
+    var prows = Array.isArray(pdata.threads) ? pdata.threads : [];
+    all = all.concat(prows);
+    cursor = pdata.nextCursor || null;
+    loaded += 1;
+    if (typeof pdata.count === 'number') data.count = pdata.count;
+    if (typeof pdata.unreadTotal === 'number') data.unreadTotal = pdata.unreadTotal;
+    if (typeof pdata.unreadThreads === 'number') data.unreadThreads = pdata.unreadThreads;
+    if (typeof pdata.listVersion === 'string') version = pdata.listVersion;
+  }
   state.searchActive = false;
   state.searchQuery = '';
-  state.threads = Array.isArray(data.threads) ? data.threads : [];
-  state.allThreads = state.threads;
+  state.threads = all;
+  state.allThreads = all;
+  state.nextCursor = cursor;
+  state.loadedPages = loaded;
+  if (typeof data.count === 'number') state.totalThreads = data.count;
+  if (typeof data.unreadTotal === 'number') state.unreadTotal = data.unreadTotal;
+  if (typeof data.unreadThreads === 'number') state.unreadThreads = data.unreadThreads;
+  if (version) state.listVersion = version;
+  state.listSort = sortParam;
   state.threadsDiag = data.diag || null;
   renderThreads();
+  return true;
+}
+/* "Load more" (Dec 4, 2026 — Conversations speed): appends the next
+   50-row page. A failed page toasts and leaves the loaded list (and
+   the button) in place — it never renders the failure panel over
+   rows Troy already has. */
+async function loadMoreThreads() {
+  if (!state.nextCursor || state.loadingMore) return;
+  state.loadingMore = true;
+  renderThreads();
+  try {
+    await loadThreadsInner({ append: true });
+  } catch (e) {
+    toast('Could not load more conversations: ' + (e && e.message ? e.message : e));
+  } finally {
+    state.loadingMore = false;
+    renderThreads();
+  }
 }
 
 /* ---------- center: open thread ---------- */
@@ -1975,11 +2148,24 @@ function renderMessages(opts) {
   // The message filter (thread header) narrows the view; the New
   // divider is re-indexed inside the filtered list.
   var msgs = filterThreadMessages(t.messages || []);
-  var divAt = (state.threadMsgFilter || 'all') === 'all' ? state.newDividerAt : newDividerIndex({ messages: msgs }, state.markedRead || 0);
   if (!msgs.length && (t.messages || []).length) {
     box.innerHTML = '<div class="empty"><div>No messages match this filter.</div></div>';
     return;
   }
+  // Dec 4, 2026 — Conversations speed: a long history used to build
+  // HTML for every message on every open (and every refresh). Render
+  // only the newest state.msgCap (50) first; the button below grows
+  // the cap by 50. data-msg-idx / data-call-idx keep their FULL-list
+  // index (openMsgDetails indexes the full filtered list), and the
+  // New divider is re-based onto the visible window.
+  var cap = (typeof state.msgCap === 'number' && state.msgCap > 0) ? state.msgCap : 50;
+  var hiddenCount = 0;
+  if (msgs.length > cap) {
+    hiddenCount = msgs.length - cap;
+    msgs = msgs.slice(msgs.length - cap);
+  }
+  var divAt = (state.threadMsgFilter || 'all') === 'all' ? state.newDividerAt : newDividerIndex({ messages: msgs }, state.markedRead || 0);
+  if ((state.threadMsgFilter || 'all') === 'all' && typeof divAt === 'number' && divAt >= 0) divAt = Math.max(0, divAt - hiddenCount);
   msgs.forEach(function (m, i) {
     if (divAt === i) html += '<div class="new-sep"><span>New</span></div>';
     var day = fmtDay(m.at);
@@ -1992,7 +2178,7 @@ function renderMessages(opts) {
       // date pill, tap for Details. Written by the server when the
       // call ends (cc-call-api logCallToThread).
       var label = m.callStatus === 'missed' ? 'Missed call' : m.callStatus === 'voicemail' ? 'Voicemail' : 'Call completed';
-      html += '<div class="msg call" data-call-idx="' + i + '"><div class="m-body">📞 ' + esc(label) + '</div>' +
+      html += '<div class="msg call" data-call-idx="' + (i + hiddenCount) + '"><div class="m-body">📞 ' + esc(label) + '</div>' +
         '<div class="m-meta"><span>' + esc(fmtTime(m.at)) + '</span><span>Details ›</span></div></div>';
       return;
     }
@@ -2036,12 +2222,14 @@ function renderMessages(opts) {
     // AND no Telnyx id — an HL-sent message, e.g. Stanley's
     // outbound-only thread) shows only the time.
     var meta = (m.dir === 'out' && m.id ? statusTick(m) + ' ' : '') + '<span>' + esc(fmtClock(m.at)) + '</span>' +
-      '<button type="button" class="msg-menu-btn" data-msg-idx="' + i + '" title="Message details">⋮</button>';
+      '<button type="button" class="msg-menu-btn" data-msg-idx="' + (i + hiddenCount) + '" title="Message details">⋮</button>';
     html += '<div class="msg-wrap ' + (m.dir === 'out' ? 'out' : 'in') + '">' +
       '<div class="msg ' + (m.dir === 'out' ? 'out' : 'in') + '"><div class="m-dir">' + (m.dir === 'out' ? 'Outgoing' : 'Incoming') + (viaLabel ? ' · ' + viaLabel : '') + '</div><div class="m-body">' + esc(m.body) + '</div>' +
       '<div class="m-meta">' + meta + '</div></div></div>';
   });
-  box.innerHTML = html;
+  box.innerHTML = (hiddenCount > 0
+    ? '<div class="load-older" style="text-align:center;padding:8px 0"><button type="button" class="btn small" data-load-older>Show older messages (' + hiddenCount + ' more)</button></div>'
+    : '') + html;
   if (opts && opts.atTop) box.scrollTop = box.scrollHeight;
   else if ((opts && opts.toBottom) || wasAtBottom) box.scrollTop = box.scrollHeight;
   else box.scrollTop = prevTop;
@@ -3474,7 +3662,11 @@ async function selectThread(key, opts) {
   // RESPONSE is dropped below.
   var myGen = (state.threadGen = (state.threadGen || 0) + 1);
   hideDispositions();
-  renderThreads();
+  // Dec 4, 2026 — Conversations speed: the old code rebuilt the whole
+  // ~2,058-row list HERE, before the fetch even started — the tap
+  // queued behind a full re-render. The highlight moves in place now
+  // (setActiveRow); the list re-renders only when its data changes.
+  setActiveRow(threadKey);
   var phone = entry ? entry.phone : key;
   // Dec 1, 2026 — one-clean-fix: peek open ({ peek: true }) loads
   // the thread for the auto-open on page load WITHOUT marking it
@@ -3498,6 +3690,12 @@ async function selectThread(key, opts) {
   if (typeof loadHlContactForPanel === 'function') loadHlContactForPanel(phone).catch(function () { /* panel renders from the enrollment record alone */ });
   state.openrouter = { busy: false, status: null, text: '', model: '', provider: '', offerPrice: '', offerTerms: '' };
   state.panelComps = freshPanelComps();
+  // Dec 4, 2026 — Conversations speed: the open renders only the
+  // newest 50 messages at first (a long history used to build HTML
+  // for every message on every open); "Show older messages" grows
+  // the cap. A post-send re-select keeps the cap it already had —
+  // only a real open resets it.
+  if (opts && opts.atTop) state.msgCap = 50;
   dndBannerDismissedFor = null;
   // Dec 1, 2026 — Conversations parity (HL "New" divider): the
   // thread action returns markedRead (how many were unread when this
@@ -3522,9 +3720,18 @@ async function selectThread(key, opts) {
   // The API marked the thread read — reflect that in the list.
   // A peek open marks nothing: the unread badge stays until Troy
   // opens the thread for real (row tap / composer focus / send).
+  // Dec 4, 2026 — Conversations speed: the old code rebuilt the
+  // whole ~2,058-row list HERE too, after the fetch — the second
+  // full rebuild on one tap. The badge clears in place now
+  // (markThreadRowRead) and the server totals move with it, so the
+  // counts stay right without a re-render.
   var local = state.threads.find(function (t) { return t.key === threadKey; });
-  if (local && !peek) local.unread = 0;
-  renderThreads();
+  if (local && !peek && (local.unread || 0) > 0) {
+    if (typeof state.unreadThreads === 'number') state.unreadThreads = Math.max(0, state.unreadThreads - 1);
+    if (typeof state.unreadTotal === 'number') state.unreadTotal = Math.max(0, state.unreadTotal - (data.markedRead || 0));
+    local.unread = 0;
+  }
+  markThreadRowRead(threadKey);
 }
 
 /* Segment counter (Dec 1, 2026 — fresh parity, HL): "Chars: 0 |
@@ -6119,6 +6326,29 @@ function beepNewReply() {
   } catch (e) { /* sound is best-effort */ }
 }
 
+/* The open thread's "last real message" signature (Dec 4, 2026 —
+   Conversations speed): the same message the index entry's lastAt /
+   lastStatus derive from (indexEntryFor skips kind note / suggestion /
+   dnd-event), so comparing it with the list entry tells whether the
+   open thread could possibly have changed — without a fetch. A
+   delivery receipt flips lastStatus, so it still lands; a Sam note
+   moves neither field, so an idle thread costs no fetch. */
+function openThreadSig() {
+  var t = state.selectedThread;
+  if (!t || !t.messages) return null;
+  for (var i = t.messages.length - 1; i >= 0; i--) {
+    var m = t.messages[i];
+    if (m && m.kind !== 'note' && m.kind !== 'suggestion' && m.kind !== 'dnd-event') {
+      return { at: m.at || 0, status: m.status || '' };
+    }
+  }
+  return { at: 0, status: '' };
+}
+function openThreadMoved(entry, sig) {
+  if (!entry || !sig) return false;
+  return (entry.lastAt || 0) !== sig.at || (entry.lastStatus || '') !== sig.status;
+}
+
 /* Re-fetch just the open thread (no thread switch, no stats) — the
    10 s threads tick calls this when the selected entry's lastAt moved,
    so an inbound reply lands in the open thread within ~10 s instead
@@ -6186,7 +6416,14 @@ async function refreshAll() {
     var threadsP = loadThreads();
     var tSettled = await Promise.allSettled([threadsP]);
     if (tSettled[0].status === 'rejected') throw tSettled[0].reason;
-    await refreshOpenThread();
+    // Dec 4, 2026 — Conversations speed: refresh the open thread
+    // only when the list actually changed AND its entry moved (new
+    // message or status flip) — an idle thread costs no fetch.
+    var listChanged = tSettled[0].value !== false;
+    if (listChanged) {
+      var openEntry = state.selectedKey ? state.threads.find(function (t) { return t.key === state.selectedKey; }) : null;
+      if (openThreadMoved(openEntry, openThreadSig())) await refreshOpenThread();
+    }
     statsP.catch(function () { /* already swallowed inside */ });
   } catch (e) {
     handleLoadError(e);
@@ -6321,6 +6558,15 @@ function init() {
     selectThread(item.getAttribute('data-key'), { atTop: true }).catch(handleLoadError);
   });
   threadListEl.addEventListener('click', function (ev) {
+    // Dec 4, 2026 — Conversations speed (pagination): the list holds
+    // one 50-row page; this appends the next page. A tap on it never
+    // opens a thread (it carries no data-key).
+    var more = ev.target.closest ? ev.target.closest('[data-load-more]') : null;
+    if (more) {
+      ev.stopPropagation();
+      loadMoreThreads().catch(function () { /* loadMoreThreads toasts */ });
+      return;
+    }
     var chk = ev.target.closest ? ev.target.closest('.row-check') : null;
     if (chk) {
       ev.stopPropagation();
@@ -6355,6 +6601,14 @@ function init() {
   // Per-message ⋮ menu (Dec 1, 2026 — fresh parity, HL): one item,
   // "Details". Delegated on #messages so re-renders keep working.
   document.getElementById('messages').addEventListener('click', function (ev) {
+    // Dec 4, 2026 — Conversations speed: the open renders only the
+    // newest 50 messages; this grows the cap by 50 and re-renders.
+    var older = ev.target.closest ? ev.target.closest('[data-load-older]') : null;
+    if (older) {
+      state.msgCap = ((typeof state.msgCap === 'number' && state.msgCap > 0) ? state.msgCap : 50) + 50;
+      renderMessages();
+      return;
+    }
     var btn = ev.target.closest ? ev.target.closest('.msg-menu-btn') : null;
     if (btn) {
       ev.stopPropagation();
@@ -6382,7 +6636,11 @@ function init() {
     if (!item || item.disabled) return;
     state.sortMode = item.getAttribute('data-sort-mode');
     hideSortMenu();
-    renderThreads();
+    // Dec 4, 2026 — Conversations speed (pagination): the sort now
+    // runs on the SERVER (the page holds only 50 rows — a client
+    // re-sort would show the oldest of the newest 50, not the
+    // oldest thread). Re-fetch in the new order.
+    loadThreads().catch(handleLoadError);
   });
   document.addEventListener('click', function (ev) {
     if (!ev.target.closest || (!ev.target.closest('#sortMenu') && !ev.target.closest('#sortBtn'))) hideSortMenu();
@@ -6950,18 +7208,30 @@ function init() {
   // Guarded inside redialInboundCall (hidden / active / already
   // redialed) and server-side (once per pairing).
   setInterval(function () { try { pollRingingInbound(); } catch (e) {} }, 30000);
-  // Dec 1, 2026 — Conversations parity: the thread LIST is cheap
-  // (index-only) so it polls every 10 s — an inbound reply surfaces
-  // in the list within ~10 s, like HighLevel, instead of waiting for
-  // the 30 s full refresh. The open thread refreshes on the same tick
-  // when its entry moved (new message or status change). Stats stay on
-  // the 30 s tick: the stats scan is the ~10 s expensive one.
+  // Dec 1, 2026 — Conversations parity: the thread LIST polls every
+  // 10 s — an inbound reply surfaces in the list within ~10 s, like
+  // HighLevel, instead of waiting for the 30 s full refresh. The open
+  // thread refreshes on the same tick when its entry moved (new message
+  // or status change). Stats stay on the 30 s tick: the stats scan is
+  // the ~10 s expensive one.
+  // Dec 4, 2026 — Conversations speed: the tick fetches page 1 only
+  // (50 rows) and loadThreads skips the re-render entirely when the
+  // server's listVersion is unchanged — an idle page costs one cheap
+  // fetch and zero DOM work, instead of re-downloading + rebuilding
+  // ~2,058 rows every 10 s.
   setInterval(function () {
-    var openAt = state.selectedThread && state.selectedThread.messages && state.selectedThread.messages.length
-      ? state.selectedThread.messages[state.selectedThread.messages.length - 1].at : 0;
-    loadThreads().then(function () {
+    var sig = openThreadSig();
+    loadThreads().then(function (changed) {
+      // Dec 4, 2026 — Conversations speed: when the listVersion is
+      // unchanged, nothing moved anywhere in the list — no re-render
+      // (loadThreads already skipped it) and no open-thread refresh.
+      // When it did change, refresh the open thread only if its entry
+      // actually moved (new message or status flip, same check the
+      // 30 s refresh uses) — a delivery receipt still lands within
+      // ~10 s, an idle thread costs no fetch.
+      if (!changed) return;
       var entry = state.selectedKey ? state.threads.find(function (t) { return t.key === state.selectedKey; }) : null;
-      if (entry && (entry.lastAt || 0) > (openAt || 0)) refreshOpenThread().catch(function () { /* next tick retries */ });
+      if (openThreadMoved(entry, sig)) refreshOpenThread().catch(function () { /* next tick retries */ });
     }).catch(function () { /* the 30 s tick retries */ });
   }, 10000);
 }

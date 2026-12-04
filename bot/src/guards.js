@@ -308,11 +308,28 @@ const LISTED_LINK_PATTERNS = [
 // listed/listing word, so it still proceeds to the model; "my friend is
 // a realtor" is advice, not a listing; "are you a realtor?" is a
 // question about us, not a listing.
+//
+// Dec 4, 2026 (Paul, Madison Ave, Indianapolis — Troy: "get that fixed
+// immediately"): "Has been listed for 399k but willing to negotiate"
+// matched NOTHING below and the bot offered call times on a LISTED
+// property. The hole was two missing shapes: the present-perfect
+// "been listed" ("has/have/had been listed") and "listed for/at/on"
+// (a price or venue follows the verb). Both are now patterns, plus the
+// first-person "we/I listed it" and "just/got listed" siblings —
+// every shipped listed fix closed one phrasing while a sibling stayed
+// open, so the siblings ship with it this time. The "willing to
+// negotiate" tail cannot override: no negation pattern matches it, and
+// isListed() returns true on the whole message regardless of the tail.
 const LISTED_PATTERNS = [
   /\bit'?s (already )?listed\b/,
   /\bis listed\b/,
   /\balready listed\b/,
-  /\blisted (with|by|through)\b/,
+  /\bbeen listed\b/,
+  /\bwas listed\b/,
+  /\blisted (with|by|through|for|at|on)\b/,
+  /\b(we|i|they|he|she) listed\b/,
+  /\bjust listed\b/,
+  /\bgot listed\b/,
   /\bin the listing\b/,
   /\b(the|my|our|this|that) listing\b/,
   /\blisting (says|shows|has|states)\b/,
@@ -325,9 +342,12 @@ const LISTED_PATTERNS = [
 // Not-listed-yet negations: the seller has NOT listed (yet) — still a
 // prospect. Deliberately narrow, same shape as NOT_SOLD_YET_PATTERNS:
 // it never suppresses opt-out, hostile, spam, or wrong-number patterns.
+// The "(been )?" keeps the new "been listed" pattern from sealing a
+// seller who has NOT listed: "hasn't been listed" / "not been listed
+// yet" / "never been listed" must all stay live (Dec 4, 2026, Paul fix).
 const NOT_LISTED_YET_PATTERNS = [
-  /\bnot (yet )?listed\b/,
-  /\b(haven't|hasn't|have not|has not|never) listed\b/,
+  /\bnot (yet )?(been )?listed\b/,
+  /\b(haven't|hasn't|have not|has not|never) (been )?listed\b/,
   /\bnot on the market\b/,
   /\b(will|going to|gonna|plan to|want to|thinking of|thinking about|trying to)\s+list(ing)?\b/,
 ];

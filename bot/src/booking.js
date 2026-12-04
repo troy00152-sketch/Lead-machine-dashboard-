@@ -161,34 +161,18 @@ async function getOfferSlots(hl, config, now = new Date(), opts = {}) {
         return !excluded.has(day);
       })
     : inWindow;
-  const spaced = spaceSlots(kept, config.slotMinGapHours);
-  return spaced.slice(0, config.slotOfferCount || 4).map((iso) => ({
+  // Dec 4, 2026 (Paul, Troy): NO spacing — Ashley offers every half-hour
+  // slot, consecutive (Mon 8:00/8:30/9:00/9:30 AM). The Nov 27 mirror
+  // spaced offers >=3h apart (the Sam/HL booking-widget rule), which is
+  // why Paul heard "today 4:30 PM, Saturday 8:00 AM, Saturday 11:00 AM"
+  // instead of the half-hour run. The cap (slotOfferCount, default 4) is
+  // the short-times cap; consecutiveness is the format.
+  return kept.slice(0, config.slotOfferCount || 4).map((iso) => ({
     startISO: iso,
     // HL calendars here run 30-minute slots (Paula Thomas calendar spec).
     endISO: new Date(new Date(iso).getTime() + 30 * 60 * 1000).toISOString(),
     label: formatSlot(iso, config.timezone, now),
   }));
-}
-
-/**
- * Space offer slots by the HL booking rule (Nov 27 mirror, Conversation AI
- * booking rules: N slots, each at least minGapHours apart). Greedy from the
- * earliest slot: keep a slot only if it starts at least minGapHours after
- * the last kept slot. A missing gap defaults to 3 (the HL rule); an
- * explicit 0 disables spacing. Applied ONLY to offers (getOfferSlots /
- * getWindowSlots) — NEVER to getBookableSlots, which is the pick-
- * verification window and must accept any free slot the seller names.
- */
-function spaceSlots(isoList, minGapHours) {
-  const gapMs = (minGapHours == null ? 3 : minGapHours) * 60 * 60 * 1000;
-  if (!gapMs) return (isoList || []).slice();
-  const kept = [];
-  let last = -Infinity;
-  for (const iso of isoList || []) {
-    const t = new Date(iso).getTime();
-    if (t - last >= gapMs) { kept.push(iso); last = t; }
-  }
-  return kept;
 }
 
 /**
@@ -576,9 +560,8 @@ function zonedTimeToUtc(year, month0, day, hh, mm, timeZone) {
 
 /**
  * Seller-facing display timezone for this conversation (Oct 29, 2026,
- * Troy; Alabama added Dec 3, 2026): Kansas City and Alabama
- * (Birmingham) are Central — every other market is Eastern. Resolved
- * from the HighLevel number that received the message
+ * Troy): ONLY the Kansas City market is Central — every other market is
+ * Eastern. Resolved from the HighLevel number that received the message
  * (10 digits, as normalizePhoneDigits returns). Unknown or missing number
  * defaults to the bot timezone (Eastern) — the pre-change behavior.
  */
@@ -880,8 +863,10 @@ async function getWindowSlots(hl, config, window, now = new Date(), opts = {}) {
     }
     return true;
   });
-  const spaced = spaceSlots(kept, config.slotMinGapHours);
-  return spaced.slice(0, config.slotOfferCount || 4).map((iso) => ({
+  // Dec 4, 2026 (Paul, Troy): NO spacing here either — same Ashley
+  // format as getOfferSlots: every half-hour slot in the window,
+  // consecutive. (Was: spaceSlots, Nov 27 mirror — removed, see above.)
+  return kept.slice(0, config.slotOfferCount || 4).map((iso) => ({
     startISO: iso,
     endISO: new Date(new Date(iso).getTime() + 30 * 60 * 1000).toISOString(),
     label: formatSlot(iso, tz, now),
@@ -1039,12 +1024,14 @@ function findBareTimePickSlot(text, daySlots) {
 }
 
 // Ashley's offer, composed from real slots (never invented): same day →
-// "Would {day} at {t1}, {t2}, or {t3} work for a quick chat?"; mixed days →
-// "I have {short labels} — which works for you?" (the month offer's shape).
-// At most 3 times — Troy's short-times cap. The meridiem is stated once
-// when all times share it, exactly like Ashley's own offers.
+// "Would {day} at {t1}, {t2}, {t3}, or {t4} work for a quick chat?";
+// mixed days → "I have {short labels} — which works for you?" (the month
+// offer's shape). At most 4 times — Ashley's format: every half-hour slot
+// in the run, short-times cap. Dec 4, 2026 (Paul): the old cap of 3 hid
+// the 4th fetched slot, so the seller never saw it. The meridiem is
+// stated once when all times share it, exactly like Ashley's own offers.
 function formatOfferQuestion(slots) {
-  const shown = (slots || []).slice(0, 3);
+  const shown = (slots || []).slice(0, 4);
   if (!shown.length) return null;
   const parts = shown.map((s) => {
     const m = String(s.label || '').match(/^(.+?) at (.+)$/);
@@ -1066,4 +1053,4 @@ function formatOfferQuestion(slots) {
   return `I have ${listed} — which works for you?`;
 }
 
-module.exports = { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, zonedTimeToUtc, resolveNamedDay, resolveNamedMonth, resolveSchedulingMonth, isMoveMonthMention, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, findBareTimePickSlot, buildInSchedulePickSlot, resolveDayFromHistory, formatSlot, inBookingWindow, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, spaceSlots };
+module.exports = { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, zonedTimeToUtc, resolveNamedDay, resolveNamedMonth, resolveSchedulingMonth, isMoveMonthMention, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, findBareTimePickSlot, buildInSchedulePickSlot, resolveDayFromHistory, formatSlot, inBookingWindow, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion };
