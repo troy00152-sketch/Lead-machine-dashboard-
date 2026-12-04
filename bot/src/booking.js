@@ -576,8 +576,9 @@ function zonedTimeToUtc(year, month0, day, hh, mm, timeZone) {
 
 /**
  * Seller-facing display timezone for this conversation (Oct 29, 2026,
- * Troy): ONLY the Kansas City market is Central — every other market is
- * Eastern. Resolved from the HighLevel number that received the message
+ * Troy; Alabama added Dec 3, 2026): Kansas City and Alabama
+ * (Birmingham) are Central — every other market is Eastern. Resolved
+ * from the HighLevel number that received the message
  * (10 digits, as normalizePhoneDigits returns). Unknown or missing number
  * defaults to the bot timezone (Eastern) — the pre-change behavior.
  */

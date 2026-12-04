@@ -136,7 +136,8 @@ async function writeJson(s, key, obj) {
   await s.set(key, JSON.stringify(obj), { contentType: 'application/json' });
 }
 
-// ---- time helpers (America/New_York, the HL account timezone) ----
+// ---- time helpers (America/New_York default; a workflow window may
+// carry its own timezone — Dec 3, 2026, Alabama is America/Chicago) ----
 function etDateString(ts) {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/New_York',
@@ -145,10 +146,10 @@ function etDateString(ts) {
     day: '2-digit',
   }).format(new Date(ts));
 }
-function etParts(ts) {
+function etParts(ts, timeZone) {
   const parts = {};
   const fmt = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York',
+    timeZone: timeZone || 'America/New_York',
     weekday: 'short',
     hour: '2-digit',
     minute: '2-digit',
@@ -162,7 +163,10 @@ function etParts(ts) {
   };
 }
 function windowOpen(window, ts) {
-  const p = etParts(ts);
+  // Dec 3, 2026 — Alabama: a workflow window carries its own timezone
+  // (window.timezone, set in cc-workflows-config.js). Windows without
+  // one stay America/New_York, exactly as before.
+  const p = etParts(ts, window.timezone);
   if (!window.days.includes(p.weekday)) return false;
   const [sh, sm] = window.start.split(':').map(Number);
   const [eh, em] = window.end.split(':').map(Number);

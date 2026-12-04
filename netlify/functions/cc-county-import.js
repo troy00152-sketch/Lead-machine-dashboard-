@@ -139,6 +139,8 @@ const COUNTY_MARKETS = {
   'marion': 'indianapolis',
   'pitt county': 'carolina',
   'pitt': 'carolina',
+  'jefferson county': 'alabama',
+  'jefferson': 'alabama',
 };
 
 // The 7 distress lists (stack-importer.py LISTS) -> tag, lower-case,
@@ -166,6 +168,7 @@ const MARKET_TRIGGER_TAGS = {
   cleveland: 'oh sms',
   florida: 'florida sms',
   dayton: 'dayton sms',
+  alabama: 'alabama sms',
 };
 // The tick's "Is Active lead?" gate (cc-workflows-config.js
 // ACTIVE_LEAD_TAGS): a queued record with none of these tags is ended

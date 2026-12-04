@@ -83,6 +83,7 @@
 
 const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, stripForeignMonth } = require('./guards');
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
+const { isOfferAsk, evaluateOfferLoiGates, contactEmail, contactOwnerName, contactBuyerPrice, OFFER_LOI_HOLD_TAG, OFFER_LOI_SENT_TAG } = require('./offer-loi');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
 const { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, resolveNamedDay, resolveDayFromHistory, findBareTimePickSlot, buildInSchedulePickSlot, resolveNamedMonth, resolveSchedulingMonth, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion } = require('./booking');
@@ -332,6 +333,72 @@ function createHandler(deps) {
     }
     log(`handoff-to-troy ${contactId}: ${reason}${windowLabel ? ` window=${windowLabel}` : ''}`);
     return respond(200, 'silence-handoff', { category: reason });
+  }
+
+  // 8.65.1 — AUTO-LOI attempt (Dec 3, 2026, Troy, voice: "make me an
+  // offer" sends the LOI automatically). Runs inside the priced-offer
+  // path only, after the guards / hours gate / booked-silence /
+  // no-property gate above — a sealed, DND'd, buyer, booked, or
+  // property-less contact never reaches here. Every gate lives in
+  // offer-loi.js; this function only sequences them and calls the
+  // runner's deps.offerLoi (absent in the standalone custom-bot tree
+  // and in tests that do not inject it — then nothing is attempted
+  // and the priced-offer text goes out exactly as today). The sent
+  // figure is the gates' offerAmount: the verified LAO for a house,
+  // the land offer (buyer price − fee) for a lot once the lot flag is
+  // on. Any failure returns {sent:false, blocked} — the caller falls
+  // through to today's priced-offer text unchanged. Never throws.
+  async function tryAutoOfferLoi({ contactId, contact, verifiedPrice, propertyAddress }) {
+    const offerLoi = deps.offerLoi;
+    if (!offerLoi || typeof offerLoi.getComps !== 'function' || typeof offerLoi.sendLoi !== 'function') {
+      return { sent: false, blocked: 'offer_loi_not_configured' };
+    }
+    const sellerEmail = contactEmail(contact);
+    if (!sellerEmail) return { sent: false, blocked: 'missing_seller_email' };
+    let comps = null;
+    try {
+      comps = await offerLoi.getComps(propertyAddress);
+    } catch (e) {
+      log(`auto-loi comps failed for ${contactId}: ${e.message}`);
+      return { sent: false, blocked: 'comps_unavailable' };
+    }
+    const gates = evaluateOfferLoiGates({
+      verifiedPrice, comps, contact, config, sellerEmail,
+      lotAutoSendEnabled: !!(config && config.lotAutoSendEnabled),
+      lotTargetFee: config && config.lotTargetFee,
+      buyerPrice: contactBuyerPrice(contact, config),
+    });
+    if (!gates.ok) {
+      // Lot / unknown-type holds are flagged for Troy (best-effort
+      // tag, no DND, no silence) — the thread falls through to
+      // today's behavior. Every lot hold carries propertyKind 'lot'.
+      if (gates.propertyKind === 'lot' || gates.reason === 'property_type_unknown') {
+        try { await hl.addTags(contactId, [OFFER_LOI_HOLD_TAG]); } catch (e) { log(`GUARD-ACTION-FAILED addTags ${OFFER_LOI_HOLD_TAG} ${contactId}: ${e.message}`); }
+      }
+      log(`auto-loi blocked for ${contactId}: ${gates.reason}`);
+      return { sent: false, blocked: gates.reason };
+    }
+    let send = null;
+    try {
+      send = await offerLoi.sendLoi({
+        toEmail: sellerEmail,
+        ownerName: contactOwnerName(contact),
+        propertyAddress,
+        offerAmount: gates.offerAmount,
+        listingVerified: true,
+        contactId,
+      });
+    } catch (e) {
+      log(`auto-loi send failed for ${contactId}: ${e.message}`);
+      return { sent: false, blocked: 'loi_send_failed' };
+    }
+    if (!send || !send.ok) {
+      log(`auto-loi blocked for ${contactId}: ${(send && send.code) || 'loi_send_blocked'}`);
+      return { sent: false, blocked: (send && send.code) || 'loi_send_blocked' };
+    }
+    try { await hl.addTags(contactId, [OFFER_LOI_SENT_TAG]); } catch (e) { log(`GUARD-ACTION-FAILED addTags ${OFFER_LOI_SENT_TAG} ${contactId}: ${e.message}`); }
+    log(`auto-loi sent for ${contactId}: offer=${gates.offerAmount} kind=${gates.propertyKind} property=${propertyAddress}`);
+    return { sent: true, toEmail: sellerEmail, offerAmount: gates.offerAmount, propertyKind: gates.propertyKind };
   }
 
   async function generate(system, messages) {
@@ -888,7 +955,7 @@ function createHandler(deps) {
       bookable = slots;
     }
 
-    // The seller's market timezone (Central ONLY for Kansas City) is
+    // The seller's market timezone (Central for Kansas City and Alabama) is
     // needed by the window-aware paths below (moved up from the window
     // block: the decline re-fetch and the window block both need it).
     const displayTz = displayTimeZoneFor(evt.toNumber, config);
@@ -1157,9 +1224,10 @@ function createHandler(deps) {
       }
     }
 
-    // Market timezone (Oct 29, 2026, Troy): the seller sees times in their
-    // market's local timezone — Central ONLY for Kansas City, Eastern for
-    // the other four markets. Labels are re-rendered here; every ISO
+    // Market timezone (Oct 29, 2026, Troy; Alabama added Dec 3, 2026):
+    // the seller sees times in their market's local timezone — Central
+    // for Kansas City and Alabama (Birmingham), Eastern for the other
+    // markets. Labels are re-rendered here; every ISO
     // underneath is an absolute instant, so the calendar booking lands on
     // the correct moment automatically. (displayTz was computed above the
     // window block; the window hours themselves were evaluated in it.)
@@ -1409,31 +1477,57 @@ function createHandler(deps) {
     // listing-verified marker stamped by the auto-pricing rollout when
     // the listed-first gate returned a verified not-listed). The number
     // stated is the LAO — the opening offer — exactly the figure the
-    // number guard already allows. No verified price (unverified
-    // listing, or no price at all) → this path does not fire and the
-    // seller falls through to the existing strike flow untouched; a
-    // number is never invented and an unverified listing status is
-    // never treated as cleared. Slots here are the final, window-aware
+    // number guard already allows. Exception (Dec 3, lot gate): a lot
+    // LOI sent on land math fires this text on the land offer even with
+    // no house verified price on file — the land offer is itself a
+    // verified number (buyer price − fee), never an invention. No
+    // verified price (unverified listing, or no price at all) → this
+    // path does not fire and the seller falls through to the existing
+    // strike flow untouched; a number is never invented and an
+    // unverified listing status is never treated as cleared. Slots here are the final, window-aware
     // offer list: an evenings-only seller hears the number with NO
     // times rather than daytime times outside their window (Nov 9
     // doctrine), and zero slots with no window falls back to asking
     // when works — never a deferral, never invented times.
-    if (isPriceAsk(inboundText)) {
+    // 8.65.1 runs inside this block (see tryAutoOfferLoi above): an
+    // explicit written-offer ask ("make me an offer", "send me the
+    // LOI") ALSO attempts the LOI email through the LOI lane when
+    // every gate holds. A plain number ask ("what's your offer") only
+    // ever earns the text below — no LOI. Any gate failure or lane
+    // refusal leaves this text byte-identical to today; the LOI is
+    // mentioned in the text ONLY when it actually sent.
+    if (isPriceAsk(inboundText) || isOfferAsk(inboundText)) {
       const verifiedPrice = getVerifiedPrice(contact, config);
-      if (verifiedPrice) {
+      let loiSent = null;
+      let loiBlocked = null;
+      if (isOfferAsk(inboundText)) {
+        const loi = await tryAutoOfferLoi({ contactId: evt.contactId, contact, verifiedPrice, propertyAddress });
+        if (loi.sent) loiSent = loi;
+        else if (loi.blocked !== 'offer_loi_not_configured') loiBlocked = loi.blocked;
+      }
+      // The stated figure: the LOI's offer when one sent (house = the
+      // verified LAO; lot = the land offer, buyer price − fee), else
+      // the verified LAO. A lot LOI can send with NO house verified
+      // price on file — the land path prices itself — so the text goes
+      // out on the LOI's offer even when verifiedPrice is null. No
+      // stated offer at all → fall through to the strike/model flow.
+      const statedOffer = loiSent ? loiSent.offerAmount : (verifiedPrice ? verifiedPrice.lao : null);
+      if (statedOffer !== null && statedOffer !== undefined) {
         const offerQ = formatOfferQuestion(slots);
-        const priceLine = `I can give you a straight number on it — we could do $${verifiedPrice.lao.toLocaleString('en-US')} cash for the place, as-is.`;
+        const placeWord = loiSent && loiSent.propertyKind === 'lot' ? 'the lot' : 'the place';
+        const priceLine = `I can give you a straight number on it — we could do $${statedOffer.toLocaleString('en-US')} cash for ${placeWord}, as-is.`;
+        const loiNote = loiSent ? ` I just emailed the written offer to ${loiSent.toEmail} — check your inbox.` : '';
         const pricedText = offerQ
-          ? `${priceLine} ${offerQ}`
-          : (window ? priceLine : `${priceLine} When's a good time for a quick chat with my partner?`);
+          ? `${priceLine}${loiNote} ${offerQ}`
+          : (window ? `${priceLine}${loiNote}` : `${priceLine}${loiNote} When's a good time for a quick chat with my partner?`);
         try {
           await hl.sendSms({ contactId: evt.contactId, conversationId, message: pricedText, fromNumber: replyFromNumber });
         } catch (e) {
           log(`send failed for ${evt.contactId}: ${e.message}`);
           return respond(200, 'send-failed');
         }
-        log(`outcome=priced-offer action=priced-offer lao=${verifiedPrice.lao} booked=false moved=false cancelled=false`);
-        return respond(200, 'priced-offer');
+        log(`outcome=priced-offer action=priced-offer offer=${statedOffer} booked=false moved=false cancelled=false`);
+        return respond(200, 'priced-offer', loiSent ? { loiSent: true } : (loiBlocked ? { loiSent: false, loiBlocked } : {}));
       }
     }
 

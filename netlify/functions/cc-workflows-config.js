@@ -46,6 +46,19 @@ const WAIT_WINDOW = {
 
 const ACTIVE_LEAD_TAGS = ['lead - cold call', 'lead - ppl', 'lead - sms', 'bad-number'];
 
+// Alabama (Birmingham) send window — Dec 3, 2026: SAME Mon–Sat 11:00–
+// 17:00 hours as every market, but in America/Chicago (Birmingham is
+// Central; Alabama calling hours are 8 AM–8 PM, no Sundays/holidays —
+// PSC rule 770-X-5-.31). cc-workflow-engine windowOpen evaluates the
+// window in window.timezone; without that patch this would silently run
+// on ET (11:00–17:00 ET = 10:00–16:00 CT).
+const AL_WAIT_WINDOW = {
+  timezone: 'America/Chicago',
+  days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], // Sun off
+  start: '11:00',
+  end: '17:00',
+};
+
 function market(cfg) {
   return Object.assign(
     {
@@ -166,6 +179,34 @@ const WORKFLOWS = {
       B: "Hey {{first_name}}, Taylor here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       C: PATH_C,
       D: "Hi {{first_name}}, Riley here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      E: PATH_E,
+    },
+  }),
+
+  alabama: market({
+    id: 'alabama',
+    name: 'Alabama sms',
+    tag: 'alabama sms',
+    opportunitySource: 'alabama sms',
+    hlWorkflowId: null, // CC-native — no HighLevel workflow (Troy is cancelling HL)
+    hlFromNumber: null, // Telnyx 205 pool replaces it — fill after purchase
+    telnyxMarket: 'alabama',
+    // Drip: 500/day — RESOLVED Dec 3, 2026 per Troy's standing never-dry
+    // re-lock (500/day Mon–Sat 11 AM–5 PM Central), applied by the
+    // bot-patch deploy-readiness task. Staged value was 100/day (plan §6
+    // proposal, pending Troy's §7 decision); superseded by the 500/day
+    // order. NOTE: main's live markets still read 300 in this file —
+    // the Dec 3 ~2:23 PM 500/day raise is not visible here — so confirm
+    // the 500/day figure with Troy if the deploy order is ever re-cut.
+    dripPerDay: 500,
+    dripBatch: { size: 500, intervalDays: 1 },
+    window: AL_WAIT_WINDOW,
+    settingsWindow: AL_WAIT_WINDOW,
+    firstTexts: {
+      A: "Hi {{first_name}}, Riley with Direct Property Buyers. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      B: "Hey {{first_name}}, Avery here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      C: PATH_C,
+      D: "Hi {{first_name}}, Casey here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       E: PATH_E,
     },
   }),

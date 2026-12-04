@@ -20,13 +20,14 @@ const MESSAGING_PROFILE_ID = '4001a1e2-b241-41eb-b381-f6c06571cd64';
 // money step) — 5 numbers per market planned. Until a pool has numbers,
 // sends for that market throw (fail closed).
 //   indianapolis -> 317, carolina -> 252, kansascity -> 816,
-//   cleveland -> 216, florida -> 904
+//   cleveland -> 216, florida -> 904, alabama -> 205
 const SENDER_POOLS = {
   indianapolis: ['+13179439205', '+13177950377', '+13173439187', '+13179349571', '+13179349564'], // 317 — purchased Dec 1, 2026 (Order 7af2799e-eff7-400d-90cc-a56d2e46363c)
   carolina: ['+12525387760', '+12523243038', '+12522623080', '+12525092142', '+12528097976'], // 252 — purchased Nov 25, 2026 (Order 0002f7f5-772e-4f42-b934-a5cbb5875d49)
   kansascity: [], // 816 — fill after purchase
   cleveland: [], // 216 — fill after purchase
   florida: [], // 904 — fill after purchase
+  alabama: [], // 205 — fill after purchase (Troy approved Dec 3, 2026; five numbers)
 };
 
 const MARKET_AREA_CODES = {
@@ -35,6 +36,7 @@ const MARKET_AREA_CODES = {
   kansascity: '816',
   cleveland: '216',
   florida: '904',
+  alabama: '205',
 };
 
 // ---- phone helpers ----

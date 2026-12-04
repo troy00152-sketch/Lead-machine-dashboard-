@@ -60,6 +60,18 @@ function loadConfig(env = process.env) {
     arvFieldId: env.ARV_FIELD_ID || 'cOE6XmJNOdVKsDNpiGqR',
     pricedVerifiedFieldId: env.PRICED_VERIFIED_FIELD_ID || '',
 
+    // Auto-LOI lot gate (Dec 3, 2026, Troy, voice: lot auto-detect hard
+    // lock). Lot auto-sends stay HELD until the comps-engine lot
+    // auto-detect fix is live + verified — LOT_AUTO_SEND_ENABLED is
+    // the marker for that (default false; never on by accident). The
+    // land offer is buyer pay price − target fee: the buyer price is
+    // read from the contact (BUYER_PRICE_FIELD_ID, or a 'buyer price'
+    // key/name match) and the fee from LOT_TARGET_FEE (dollars;
+    // typical land fees $5K–$10K). No buyer price = no lot offer.
+    lotAutoSendEnabled: env.LOT_AUTO_SEND_ENABLED === 'true',
+    lotTargetFee: env.LOT_TARGET_FEE ? parseInt(env.LOT_TARGET_FEE, 10) : null,
+    buyerPriceFieldId: env.BUYER_PRICE_FIELD_ID || '',
+
     // Pipeline auto-move (Oct 30, 2026): the "Lead" pipeline and its
     // "Appointment Set" stage. When both are set, the bot skips the live
     // pipeline lookup and uses these IDs directly; when unset, it
@@ -96,10 +108,11 @@ function loadConfig(env = process.env) {
     hoursStart: parseInt(env.HOURS_START || '8', 10), // inclusive
     hoursEnd: parseInt(env.HOURS_END || '21', 10), // exclusive (9 PM)
 
-    // Market timezone (Oct 29, 2026, Troy): ONLY the Kansas City market is
-    // on Central Time — its 5 seller numbers are listed here (10 digits,
-    // matching normalizePhoneDigits output). Indianapolis, Cleveland,
-    // Carolina, and Florida are all Eastern. The bot offers and confirms
+    // Market timezone (Oct 29, 2026, Troy; Alabama added Dec 3, 2026):
+    // Kansas City AND Alabama (Birmingham) are on Central Time — their
+    // seller numbers are listed here (10 digits, matching
+    // normalizePhoneDigits output). Indianapolis, Cleveland, Carolina,
+    // Dayton, and Florida are all Eastern. The bot offers and confirms
     // times in the seller's local timezone; the calendar booking itself
     // always uses the absolute slot ISO, so it lands correctly on its own.
     centralMarketNumbers: new Set([
@@ -108,6 +121,11 @@ function loadConfig(env = process.env) {
       '8163398449', // Kansas City SMS 3
       '8167746634', // Kansas City SMS 4
       '8164390379', // Kansas City SMS 5
+      // Alabama 205 numbers — FILL AFTER PURCHASE (Troy approved the
+      // five-number buy Dec 3, 2026). Until they land here AND in the
+      // dashboard's telnyx-lib SENDER_POOLS.alabama (the runner extends
+      // this set from that pool), Birmingham sellers resolve Eastern
+      // and Alabama sends fail closed (no sender numbers configured).
     ]),
     centralTimezone: 'America/Chicago',
 

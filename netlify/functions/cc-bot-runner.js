@@ -318,6 +318,23 @@ function buildHandler(log, lambdaEvent, callOverrides) {
   } catch (e) {
     log('cc-bot-runner: could not extend centralMarketNumbers: ' + e.message);
   }
+  // Alabama (Birmingham) Telnyx numbers are Central-time sellers too:
+  // same extension as Kansas City above, so offer times get Central
+  // labels for Alabama threads. The pool is EMPTY until the five 205
+  // numbers are bought (Troy approved Dec 3, 2026) and filled into
+  // telnyx-lib SENDER_POOLS.alabama — until then this loop no-ops,
+  // Alabama threads resolve Eastern, and Alabama sends fail closed
+  // (telnyx-lib throws: no sender numbers configured).
+  try {
+    const al = (telnyxLib.SENDER_POOLS && telnyxLib.SENDER_POOLS.alabama) || [];
+    for (const n of al) {
+      const digits = String(n).replace(/\D/g, '');
+      const ten = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+      if (ten.length === 10) config.centralMarketNumbers.add(ten);
+    }
+  } catch (e) {
+    log('cc-bot-runner: could not extend centralMarketNumbers with Alabama numbers: ' + e.message);
+  }
 
   ensureKnowledge(config.botPersona || 'amber', log);
 
@@ -354,6 +371,17 @@ function buildHandler(log, lambdaEvent, callOverrides) {
   const llm = ov && ov.llm ? ov.llm : createLlm(config);
   const deps = { config, hl, llm, logger: { log } };
   if (ov && ov.now) deps.now = ov.now;
+  // AUTO-LOI trigger (Dec 3, 2026, Troy): the handler's step 8.65.1
+  // calls deps.offerLoi.getComps / .sendLoi when a seller says "make
+  // me an offer". Tests inject a stub via overrides (ov.offerLoi);
+  // production builds the real wiring (Realie comps + the Mailgun LOI
+  // lane, in-process). Either way the trigger fails closed without
+  // it — a missing dep means no LOI attempt, never a crash.
+  try {
+    deps.offerLoi = (ov && ov.offerLoi) || require('./cc-offer-loi.js').buildOfferLoi(log, lambdaEvent);
+  } catch (e) {
+    log('cc-bot-runner: offer-loi wiring unavailable: ' + (e && e.message ? e.message : e));
+  }
   return createHandler(deps);
 }
 

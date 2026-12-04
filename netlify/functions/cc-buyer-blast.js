@@ -1,0 +1,847 @@
+// netlify/functions/cc-buyer-blast.js
+// BUYER-BLAST send engine for the Command Center (F-6, Nov 30, 2026).
+//
+// Troy, Nov 30, 2026: from here onward everything runs through the
+// Command Center — HighLevel is retired as a send path. Buyer blasts
+// existed ONLY in HighLevel; the bodies are browser-only in HL and its
+// endpoint 403s, so there is nothing to rewire — this is a CC-native
+// build. The CC already matches buyers (buyer-match.js) but had no
+// blast send; the dashboard Buyer Blast tab only drafted a message and
+// staged a phone list for manual send from the CRM. This function is
+// the send engine that tab was missing.
+//
+// CHANNELS (selectable by `channel`: 'sms' | 'email' | 'both'):
+//   SMS   — Telnyx, via the same telnyx-lib.sendSms the CC workflow
+//           engine uses (same "Seller Outreach" messaging profile,
+//           same per-market sender pools, A2P CAY6B5F). The send-from
+//           number is the deal market's Telnyx pool number.
+//   Email — Mailgun Messages API, same sender identity as the LOI
+//           lane (Direct Property Buyers <offers@mail.directpropertybuyersllc.com>,
+//           domain mail.directpropertybuyersllc.com).
+//
+// BUYER RULES (hard — these are buyers, not sellers):
+//   * Buyers reach Troy DIRECTLY, never Sam. The ONLY callback in any
+//     blast copy is Troy's buyers-only number (203) 565-7810. Google
+//     Voice (860) 452-6497 is SELLERS ONLY and must never appear in a
+//     blast — the renderers assert this, and the regression suite
+//     checks every rendered body for it.
+//   * NO home address anywhere (Troy's 208 Burgundy Hill Ln never
+//     appears — asserted in the suite).
+//   * The ASSIGNMENT FEE is disclosed to the end buyer, never hidden
+//     (Troy, Nov 14: disclosed cleanly, $749 admin fee shown next to
+//     it). The request must carry `deal.assignmentFee` — a positive
+//     dollar figure, printed in both the SMS and the email. A missing
+//     fee refuses the run (400); a fee is never invented. MAO and LAO
+//     are internal only and are NEVER printed (same rule as the deal
+//     rooms: MAO stays private).
+//   * Copy shape follows the dashboard's existing draft
+//     (index.html bbDraftMessage): OFF-MARKET DEAL header, specs,
+//     asking price, deal-room link, reply INTERESTED — plus the ARV,
+//     the disclosed assignment fee, and the buyers-only callback.
+//
+// SAFETY (same posture as cc-email-loi-send.js):
+//   1. BLAST_MODE comes ONLY from the Netlify env var (default
+//      'test'). The request body can NEVER flip test -> live.
+//      Dry-run (the default) validates everything, renders both
+//      bodies, plans recipients, logs a dry-run entry — and sends
+//      NOTHING. Live additionally needs confirm:true.
+//   2. DND / OPT-OUT — FAIL CLOSED. SMS goes only to a CONFIRMED
+//      mobile (phone type mobile, case-insensitive) whose `dnc` flag
+//      is explicitly false. A phone with dnc === true is skipped; a
+//      phone whose dnc status is UNKNOWN (missing / not a boolean)
+//      is skipped too — an unknown status is never treated as
+//      cleared. Buyer-level dnd === true or a 'dnc' tag skips both
+//      channels. Email needs `emailDnd === false` explicitly —
+//      buyer-match output carries no email DND status, so a buyer
+//      with unknown email DND is skipped on the email channel until
+//      the caller verifies it.
+//   3. DEDUPE — same buyer + same deal + same channel = ONE blast.
+//      Keyed in the Blobs log store (`sent/<hash>.json`). A dry-run
+//      NEVER writes a dedupe record: Troy previews (dry-run) then
+//      fires (live) the same blast — the preview must not block the
+//      live send. Only a LIVE send writes the record, and a second
+//      live run of the same buyer+deal is refused as a duplicate.
+//   4. CAPS — per-run cap (env CC_BUYER_BLAST_RUN_CAP, default 100
+//      = buyer-match's own result cap) and a daily cap of 300 sends
+//      per market per day (env CC_BUYER_BLAST_DAILY_CAP, default
+//      300), counted from LIVE sends in the log store. Enforced
+//      identically in dry-run and live, so a dry-run proves the cap.
+//   5. SEND WINDOW — Mon–Sat 11:00–17:00 America/New_York, the same
+//      window as the seller workflow engine. Live sends outside it
+//      are refused (409). A dry-run still plans and reports
+//      `windowOpen: false` so the preview is honest about it.
+//   6. EMAIL FAILS CLOSED WITHOUT THE MAILGUN KEY. In live mode the
+//      email channel pre-checks MAILGUN_API_KEY before anything
+//      sends; a missing key is a loud 503 'MAILGUN_API_KEY missing'
+//      (never a silent skip). Troy pastes the key himself in Netlify
+//      (same step as the LOI lane) — this function only READS it.
+//      SMS fails closed the same way: a missing TELNYX_API_KEY, or
+//      an empty sender pool for the deal market, is a 503 before any
+//      send. Today only Carolina has Telnyx sender numbers
+//      (252 pool, purchased Nov 25); Indianapolis / Cleveland /
+//      Kansas City / Florida pools are empty until Troy buys those
+//      numbers, so SMS blasts there are refused until then. The
+//      email channel works for any market once the Mailgun key
+//      exists.
+//   7. Every attempt (sent / dry-run / skipped / failed) is logged
+//      to the Blobs store `cc-buyer-blast-log` — run record under
+//      `runs/<runId>.json`, dedupe records under `sent/<hash>.json`,
+//      daily counters under `counter-<ET date>-<market>.json`.
+//
+// MARKETS — the SMS channel only accepts the Telnyx markets
+// (indianapolis, carolina, kansascity, cleveland, florida, alabama).
+// Alabama's pool is empty until the five 205 numbers are bought, so an
+// Alabama SMS blast is refused with market_unsupported until then. The
+// dashboard blast tab also lists jacksonville and dayton; those have
+// no Telnyx sender pool yet, so an SMS blast for them is refused
+// with market_unsupported until numbers are bought. Email blasts
+// accept any market string.
+//
+// Endpoints:
+//   GET  ?action=status[&market=<id>] -> { mode, mailgunKeySet,
+//     telnyxKeySet, dailyCap, runCap, windowOpen, sender,
+//     buyerCallback, marketsWithSenders, sentToday }
+//   POST { action:'send', confirm:true, channel:'sms'|'email'|'both',
+//     deal:{ address, city, state, zip, price, arv?, mao?, lao?,
+//       assignmentFee, beds?, baths?, sqft?, propType?, notes?,
+//       roomLink?, market, dealId? },
+//     buyers:[ buyer-match-shaped buyer, ... ] } ->
+//     { mode, testMode, runId, planned, sent, skipped, failed, summary }
+'use strict';
+
+const crypto = require('crypto');
+const https = require('https');
+
+let blobs = null;
+try {
+  blobs = require('@netlify/blobs');
+} catch (e) {
+  blobs = null; // local / test env without node_modules: log write skipped
+}
+
+const telnyx = require('./telnyx-lib');
+const loiTpl = require('./cc-email-loi-template.js');
+const { money } = require('./mail-loi-template.js');
+
+const LOG_STORE = 'cc-buyer-blast-log';
+const COOKIE_NAME = 'lm_auth';
+
+// Buyers reach Troy DIRECTLY on his buyers-only number — never Sam,
+// never Google Voice (GV is sellers only). The renderers never emit
+// the GV number; the suite asserts its absence from every body.
+const BUYER_PHONE = '(203) 565-7810';
+const BUYER_PHONE_DIGITS = '12035657810';
+const SELLER_GV_PHONE = '(860) 452-6497'; // forbidden in blast copy
+
+const SENDER_NAME = loiTpl.SENDER_NAME;
+const SENDER_EMAIL = loiTpl.SENDER_EMAIL;
+const SENDING_DOMAIN = loiTpl.SENDING_DOMAIN;
+
+const TELNYX_MARKETS = ['indianapolis', 'carolina', 'kansascity', 'cleveland', 'florida', 'alabama'];
+const DEFAULT_DAILY_CAP = 300; // per market per day, same as the seller engine
+const DEFAULT_RUN_CAP = 100;   // per run, same as buyer-match's result cap
+const SEND_WINDOW = { days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], start: '11:00', end: '17:00' };
+
+const JSON_HEADERS = {
+  'Content-Type': 'application/json',
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Cache-Control': 'no-store',
+};
+function json(status, obj) {
+  return { statusCode: status, headers: JSON_HEADERS, body: JSON.stringify(obj) };
+}
+const ok = (obj) => json(200, obj);
+const bad = (msg) => json(400, { error: msg });
+const unauth = () => json(401, { error: 'Not signed in — open the dashboard and sign in first.' });
+const unavailable = (msg) => json(503, { error: msg });
+
+// ---- admin auth (same HMAC as cc-email-loi-send.js / mail-loi.js) ----
+// Dashboard UI: lm_auth cookie or Bearer vs GATE_SECRET /
+// DASHBOARD_PASSWORD. Agent/cron callers: Bearer vs the scoped runner
+// secret CC_BUYER_BLAST_RUNNER_SECRET (Netlify env only, never in
+// code). The runner secret is NOT the dashboard password and cannot
+// sign a browser session; it only authorizes this function.
+function getCookie(header, name) {
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const [k, ...rest] = part.trim().split('=');
+    if (k === name) return rest.join('=');
+  }
+  return null;
+}
+function cookieValid(event, secret) {
+  const headers = event.headers || {};
+  const cookie = getCookie(headers.cookie || headers.Cookie || '', COOKIE_NAME);
+  if (!cookie) return false;
+  const [expiry, sig] = cookie.split('.');
+  if (!expiry || !sig) return false;
+  const exp = parseInt(expiry, 10);
+  if (!Number.isFinite(exp) || exp * 1000 < Date.now()) return false;
+  const expected = crypto.createHmac('sha256', secret).update(expiry).digest('hex');
+  const a = Buffer.from(sig, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+function bearerValid(event, secret) {
+  const headers = event.headers || {};
+  const auth = headers.authorization || headers.Authorization || '';
+  const m = /^Bearer\s+(.+)$/.exec(auth);
+  if (!m) return false;
+  const a = Buffer.from(m[1], 'utf8');
+  const b = Buffer.from(secret, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+function isAdmin(event) {
+  const secret = process.env.GATE_SECRET || process.env.DASHBOARD_PASSWORD;
+  if (secret && (cookieValid(event, secret) || bearerValid(event, secret))) return true;
+  const runner = (process.env.CC_BUYER_BLAST_RUNNER_SECRET || '').trim();
+  if (runner && bearerValid(event, runner)) return true;
+  return false;
+}
+
+// ---- env ----
+function readEnv() {
+  const mode = (process.env.BLAST_MODE || 'test').toLowerCase().trim();
+  const dailyCap = parseInt(String(process.env.CC_BUYER_BLAST_DAILY_CAP || ''), 10);
+  const runCap = parseInt(String(process.env.CC_BUYER_BLAST_RUN_CAP || ''), 10);
+  return {
+    mode: mode === 'live' ? 'live' : 'test',
+    mailgunKey: process.env.MAILGUN_API_KEY || '',
+    mailgunDomain: (process.env.MAILGUN_DOMAIN || '').trim() || SENDING_DOMAIN,
+    mailgunBase: (process.env.MAILGUN_API_BASE || '').trim() || 'https://api.mailgun.net/v3',
+    telnyxKey: process.env.TELNYX_API_KEY || '',
+    dailyCap: Number.isFinite(dailyCap) && dailyCap > 0 ? dailyCap : DEFAULT_DAILY_CAP,
+    runCap: Number.isFinite(runCap) && runCap > 0 ? runCap : DEFAULT_RUN_CAP,
+  };
+}
+
+// ---- time helpers (America/New_York, the HL account timezone) ----
+function etDateString(ts) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/New_York',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date(ts));
+}
+function etParts(ts) {
+  const parts = {};
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+  for (const p of fmt.formatToParts(new Date(ts))) parts[p.type] = p.value;
+  return { weekday: parts.weekday, hour: parseInt(parts.hour, 10) % 24, minute: parseInt(parts.minute, 10) };
+}
+function windowOpen(ts) {
+  const p = etParts(ts);
+  if (!SEND_WINDOW.days.includes(p.weekday)) return false;
+  const [sh, sm] = SEND_WINDOW.start.split(':').map(Number);
+  const [eh, em] = SEND_WINDOW.end.split(':').map(Number);
+  const mins = p.hour * 60 + p.minute;
+  return mins >= sh * 60 + sm && mins < eh * 60 + em;
+}
+
+// ---- pure core (exported for the fixture regression suite) ----
+function cleanStr(v, max) {
+  const s = String(v == null ? '' : v).trim();
+  return s.length > max ? s.slice(0, max) : s;
+}
+function digits10(v) {
+  const d = String(v == null ? '' : v).replace(/\D/g, '');
+  return d.length === 11 && d.startsWith('1') ? d.slice(1) : d;
+}
+function validEmail(e) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(e || '').trim());
+}
+function normEmail(e) {
+  return String(e || '').trim().toLowerCase();
+}
+function normDealKey(deal) {
+  if (deal && deal.dealId) return 'id:' + String(deal.dealId).trim().toLowerCase();
+  const d = deal || {};
+  return 'addr:' + String(d.address || '').trim().toLowerCase().replace(/\s+/g, ' ')
+    + '|' + String(d.city || '').trim().toLowerCase()
+    + '|' + String(d.state || '').trim().toUpperCase()
+    + '|' + String(d.zip || '').replace(/\D/g, '').slice(0, 5);
+}
+function dedupeKey({ channel, buyerKey, dealKey }) {
+  return crypto.createHash('sha256')
+    .update(`buyer-blast|${channel}|${buyerKey}|${dealKey}`)
+    .digest('hex').slice(0, 32);
+}
+function buyerTags(b) {
+  return Array.isArray(b && b.tags) ? b.map((t) => String(t).toLowerCase()) : [];
+}
+function buyerOptedOut(b) {
+  if (!b) return true; // no buyer record at all: fail closed
+  if (b.dnd === true) return true;
+  if (buyerTags(b).includes('dnc')) return true;
+  return false;
+}
+// Confirmed mobile, per the dashboard's own rule (bbMobilePhone):
+// type mobile (any case), DND flag explicitly false. A phone whose
+// dnc status is UNKNOWN is not a confirmed mobile — fail closed.
+function selectSmsPhone(b) {
+  if (buyerOptedOut(b)) return null;
+  if (b.smsDnd === true) return null;
+  const phones = Array.isArray(b.phones) ? b.phones : [];
+  for (const p of phones) {
+    if (!p || typeof p !== 'object') continue;
+    if (!/mobi/i.test(String(p.type || ''))) continue;
+    if (p.dnc !== false) continue; // true OR unknown -> not textable
+    const digits = digits10(p.phone);
+    if (digits.length !== 10) continue;
+    return { phone: digits, e164: '+1' + digits };
+  }
+  return null;
+}
+// Email needs an explicitly-cleared opt-out status: buyer-match
+// output carries no email DND, so `emailDnd` must be exactly false.
+// Unknown email DND -> skipped (fail closed).
+function selectEmail(b) {
+  if (buyerOptedOut(b)) return null;
+  if (b.emailDnd !== false) return null;
+  const emails = Array.isArray(b.emails) ? b.emails : [];
+  for (const e of emails) {
+    if (validEmail(e)) return normEmail(e);
+  }
+  return null;
+}
+function firstNameOf(b) {
+  const n = String((b && b.name) || '').trim();
+  if (!n) return '';
+  return n.split(/\s+/)[0];
+}
+
+// ---- message rendering ----
+// Same skeleton as the dashboard draft (bbDraftMessage) plus the three
+// buyer-blast additions: ARV, the DISCLOSED assignment fee, and Troy's
+// buyers-only callback. MAO / LAO are never rendered. The GV number
+// and Troy's home address are never rendered — asserted in the suite.
+function renderSmsBlast(deal) {
+  const d = deal || {};
+  const address = cleanStr(d.address, 200);
+  if (!address) throw new Error('Blast SMS variable missing: address');
+  const price = Math.round(Number(d.price));
+  if (!Number.isFinite(price) || price <= 0) throw new Error('Blast SMS variable missing: price');
+  const fee = Math.round(Number(d.assignmentFee));
+  if (!Number.isFinite(fee) || fee <= 0) throw new Error('Blast SMS variable missing: assignmentFee — the assignment fee is disclosed to the buyer, never hidden.');
+  const loc = [d.city, d.state, d.zip].filter(Boolean).join(' ');
+  const specs = [];
+  if (d.beds) specs.push(d.beds + 'bd');
+  if (d.baths) specs.push(d.baths + 'ba');
+  if (d.sqft) specs.push(Number(d.sqft).toLocaleString('en-US') + ' sqft');
+  if (d.propType && d.propType !== 'Single Family') specs.push(d.propType);
+  let msg = '🏠 OFF-MARKET DEAL: ' + address + (loc ? ', ' + loc : '')
+    + (specs.length ? ' — ' + specs.join('/') : '') + '.';
+  msg += ' Asking ' + money(price) + '.';
+  if (d.arv) {
+    const arv = Math.round(Number(d.arv));
+    if (Number.isFinite(arv) && arv > 0) msg += ' ARV ' + money(arv) + '.';
+  }
+  msg += ' Assignment fee ' + money(fee) + ' (disclosed).';
+  if (d.notes) msg += ' ' + cleanStr(d.notes, 200);
+  if (d.roomLink) msg += ' See photos + details: ' + cleanStr(d.roomLink, 300) + '.';
+  msg += ' Reply INTERESTED or call Troy direct ' + BUYER_PHONE + '. — Direct Property Buyers';
+  return msg;
+}
+
+function subjectFor(deal) {
+  return `Off-market deal: ${deal.address} — Asking ${money(deal.price)}`;
+}
+
+function renderEmailBlast(deal, buyer) {
+  const d = deal || {};
+  const address = cleanStr(d.address, 200);
+  if (!address) throw new Error('Blast email variable missing: address');
+  const price = Math.round(Number(d.price));
+  if (!Number.isFinite(price) || price <= 0) throw new Error('Blast email variable missing: price');
+  const fee = Math.round(Number(d.assignmentFee));
+  if (!Number.isFinite(fee) || fee <= 0) throw new Error('Blast email variable missing: assignmentFee — the assignment fee is disclosed to the buyer, never hidden.');
+  const name = firstNameOf(buyer) || 'there';
+  const loc = [d.city, d.state, d.zip].filter(Boolean).join(' ');
+  const specs = [];
+  if (d.beds) specs.push(d.beds + 'bd');
+  if (d.baths) specs.push(d.baths + 'ba');
+  if (d.sqft) specs.push(Number(d.sqft).toLocaleString('en-US') + ' sqft');
+  if (d.propType && d.propType !== 'Single Family') specs.push(d.propType);
+  const arvLine = (d.arv && Number.isFinite(Math.round(Number(d.arv))) && Math.round(Number(d.arv)) > 0)
+    ? `After-repair value (ARV): ${money(d.arv)}` : null;
+
+  const text = [
+    'Direct Property Buyers — Off-Market Deal',
+    '',
+    `Hi ${name},`,
+    '',
+    `New off-market deal: ${address}${loc ? ', ' + loc : ''}${specs.length ? ' — ' + specs.join(' / ') : ''}.`,
+    '',
+    `Asking price: ${money(price)}`,
+    ...(arvLine ? [arvLine] : []),
+    `Assignment fee: ${money(fee)} — disclosed, paid by the buyer at closing.`,
+    ...(d.notes ? [cleanStr(d.notes, 200)] : []),
+    ...(d.roomLink ? [`Photos + details: ${cleanStr(d.roomLink, 300)}`] : []),
+    '',
+    `Reply INTERESTED for the full package, or call Troy direct at ${BUYER_PHONE}.`,
+    '',
+    '— Direct Property Buyers',
+    '',
+    'This is a wholesale assignment opportunity. The assignment fee above is the fee paid to Direct Property Buyers at closing — it is disclosed here, never hidden.',
+  ].join('\n');
+
+  const esc = (s) => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const html = [
+    '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">',
+    `<title>${esc(subjectFor(d))}</title></head>`,
+    '<body style="font-family: Helvetica, Arial, sans-serif; color: #1a2332; font-size: 14px; line-height: 1.55; margin: 0; padding: 24px;">',
+    `<div style="border-bottom: 3px solid #0f2a4a; padding-bottom: 10px; margin-bottom: 20px;"><div style="font-size: 19px; font-weight: 800; color: #0f2a4a;">Direct Property Buyers<br><span style="font-size: 10px; font-weight: 600; color: #b8892e; letter-spacing: 2px;">OFF-MARKET DEAL</span></div></div>`,
+    `<p>Hi ${esc(name)},</p>`,
+    `<p>New off-market deal: <strong>${esc(address)}${loc ? ', ' + esc(loc) : ''}</strong>${specs.length ? ' — ' + esc(specs.join(' / ')) : ''}.</p>`,
+    '<table style="border-collapse: collapse; width: 100%; margin: 14px 0 6px;">',
+    `<tr><td style="padding: 6px 10px; border-bottom: 1px solid #d8dee9; font-size: 11px; font-weight: 700; color: #0f2a4a; width: 34%;">ASKING PRICE</td><td style="padding: 6px 10px; border-bottom: 1px solid #d8dee9;">${esc(money(price))}</td></tr>`,
+    ...(arvLine ? [`<tr><td style="padding: 6px 10px; border-bottom: 1px solid #d8dee9; font-size: 11px; font-weight: 700; color: #0f2a4a;">AFTER-REPAIR VALUE</td><td style="padding: 6px 10px; border-bottom: 1px solid #d8dee9;">${esc(money(d.arv))}</td></tr>`] : []),
+    `<tr><td style="padding: 6px 10px; border-bottom: 1px solid #d8dee9; font-size: 11px; font-weight: 700; color: #0f2a4a;">ASSIGNMENT FEE</td><td style="padding: 6px 10px; border-bottom: 1px solid #d8dee9;">${esc(money(fee))} — disclosed, paid by the buyer at closing</td></tr>`,
+    '</table>',
+    ...(d.notes ? [`<p>${esc(cleanStr(d.notes, 200))}</p>`] : []),
+    ...(d.roomLink ? [`<p>Photos + details: <a href="${esc(cleanStr(d.roomLink, 300))}">${esc(cleanStr(d.roomLink, 300))}</a></p>`] : []),
+    `<p>Reply INTERESTED for the full package, or call Troy direct at <strong>${esc(BUYER_PHONE)}</strong>.</p>`,
+    '<p>— Direct Property Buyers</p>',
+    '<p style="margin-top: 30px; font-size: 10px; color: #6a7590; line-height: 1.5; border-top: 1px solid #d8dee9; padding-top: 10px;">This is a wholesale assignment opportunity. The assignment fee above is the fee paid to Direct Property Buyers at closing — it is disclosed here, never hidden.</p>',
+    '</body></html>',
+  ].join('\n');
+
+  return { subject: subjectFor(d), text, html };
+}
+
+// ---- Blobs log store (connectLambda first, per Nov 19 rule) ----
+function getLogStore(event) {
+  if (!blobs) return null;
+  try {
+    const { connectLambda } = require('@netlify/blobs');
+    if (typeof connectLambda === 'function') connectLambda(event);
+  } catch (e) { /* local / test env: fall through to getStore */ }
+  try {
+    if (event) return blobs.getStore({ name: LOG_STORE, consistency: 'strong' });
+    return blobs.getStore(LOG_STORE);
+  } catch (e) {
+    try { return blobs.getStore(LOG_STORE); } catch (e2) { return null; }
+  }
+}
+async function storeGetJson(store, key) {
+  if (!store) return null;
+  try {
+    const v = await store.get(key, { type: 'json' });
+    return v && typeof v === 'object' ? v : null;
+  } catch (e) {
+    return null;
+  }
+}
+async function storeSetJson(store, key, obj) {
+  if (!store) return false;
+  try {
+    await store.setJSON(key, obj);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+function counterKey(dateStr, market) {
+  return `counter-${dateStr}-${market}.json`;
+}
+async function loadCounter(store, dateStr, market) {
+  return (await storeGetJson(store, counterKey(dateStr, market))) || { date: dateStr, market, sms: 0, email: 0 };
+}
+async function bumpCounter(store, dateStr, market, channel) {
+  const c = await loadCounter(store, dateStr, market);
+  c[channel] = (Number(c[channel]) || 0) + 1;
+  await storeSetJson(store, counterKey(dateStr, market), c);
+  return c;
+}
+
+// ---- Mailgun (same Messages-API shape as cc-email-loi-send.js) ----
+function postFormHttps(urlStr, { headers = {}, body = '' }) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlStr);
+    const req = https.request(
+      { method: 'POST', hostname: u.hostname, path: u.pathname + u.search,
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...headers } },
+      (res) => {
+        let text = '';
+        res.on('data', (c) => { text += c; if (text.length > 1_000_000) req.destroy(new Error('Response too large')); });
+        res.on('end', () => resolve({ status: res.statusCode, text }));
+      },
+    );
+    req.on('error', reject);
+    req.setTimeout(20000, () => req.destroy(new Error('Request timed out')));
+    req.write(body);
+    req.end();
+  });
+}
+async function mailgunSend(env, { toEmail, subject, text, html }, postImpl) {
+  const params = new URLSearchParams();
+  params.append('from', `${SENDER_NAME} <${SENDER_EMAIL}>`);
+  params.append('to', toEmail);
+  params.append('subject', subject);
+  params.append('text', text);
+  params.append('html', html);
+  params.append('o:tag', 'buyer-blast');
+  params.append('o:tracking', 'yes');
+  const auth = Buffer.from(`api:${env.mailgunKey}`).toString('base64');
+  const url = `${env.mailgunBase.replace(/\/$/, '')}/${env.mailgunDomain}/messages`;
+  const res = await (postImpl || postFormHttps)(url, {
+    headers: { Authorization: `Basic ${auth}` },
+    body: params.toString(),
+  });
+  if (res.status < 200 || res.status >= 300) {
+    let detail = '';
+    try {
+      const parsed = JSON.parse(res.text || '{}');
+      detail = String(parsed.message || parsed.error || '').slice(0, 200);
+    } catch (e) { /* fall through */ }
+    throw new Error(`Mailgun send failed (HTTP ${res.status})${detail ? `: ${detail}` : ''}.`);
+  }
+  let parsed = {};
+  try { parsed = JSON.parse(res.text || '{}'); } catch (e) { parsed = {}; }
+  return parsed;
+}
+
+// ---- handler ----
+async function handle(event, deps = {}) {
+  const env = deps.env || readEnv();
+  if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: JSON_HEADERS, body: '' };
+
+  const qs = event.queryStringParameters || {};
+  const now = deps.now ? deps.now() : new Date();
+  const ts = now.getTime();
+  const dateStr = etDateString(ts);
+  const store = deps.store !== undefined ? deps.store : getLogStore(event);
+  const winOpen = windowOpen(ts);
+
+  if (!isAdmin(event)) return unauth();
+
+  const statusMarket = typeof qs.market === 'string' ? qs.market.trim().toLowerCase() : '';
+  if (event.httpMethod === 'GET' && qs.action === 'status') {
+    const marketsWithSenders = {};
+    for (const m of TELNYX_MARKETS) {
+      const pool = (telnyx.SENDER_POOLS && telnyx.SENDER_POOLS[m]) || [];
+      marketsWithSenders[m] = pool.length;
+    }
+    let sentToday = null;
+    if (statusMarket) {
+      const c = await loadCounter(store, dateStr, statusMarket);
+      sentToday = { sms: c.sms || 0, email: c.email || 0 };
+    }
+    return ok({
+      kind: 'buyer-blast', mode: env.mode,
+      mailgunConnected: env.mode === 'live' ? !!env.mailgunKey : false,
+      mailgunKeySet: !!env.mailgunKey,
+      telnyxKeySet: !!env.telnyxKey,
+      domain: env.mailgunDomain,
+      sender: `${SENDER_NAME} <${SENDER_EMAIL}>`,
+      buyerCallback: BUYER_PHONE,
+      dailyCap: env.dailyCap, runCap: env.runCap,
+      windowOpen: winOpen, window: 'Mon–Sat 11:00–17:00 America/New_York',
+      marketsWithSenders, market: statusMarket || null, sentToday,
+      note: env.mode === 'live'
+        ? 'LIVE MODE — sends go out via Telnyx / Mailgun.'
+        : 'TEST MODE — dry-run only, nothing sends.',
+    });
+  }
+  if (event.httpMethod !== 'POST') return bad('Method not allowed.');
+
+  let body = {};
+  try { body = JSON.parse(event.body || '{}'); } catch (e) { return bad('Invalid JSON body.'); }
+  if (body.confirm !== true) return bad('confirm:true is required — the send gate. Nothing was blasted.');
+
+  const channel = String(body.channel || 'sms').toLowerCase().trim();
+  if (!['sms', 'email', 'both'].includes(channel)) return bad("channel must be 'sms', 'email' or 'both'.");
+  const wantSms = channel === 'sms' || channel === 'both';
+  const wantEmail = channel === 'email' || channel === 'both';
+
+  const deal = body.deal && typeof body.deal === 'object' ? body.deal : {};
+  const address = cleanStr(deal.address, 200);
+  if (!address) return bad('deal.address is required.');
+  const price = Math.round(Number(deal.price));
+  if (!Number.isFinite(price) || price <= 0) return bad('deal.price must be a positive dollar figure (the asking price shown to buyers).');
+  const fee = Math.round(Number(deal.assignmentFee));
+  if (!Number.isFinite(fee) || fee <= 0) {
+    return bad('deal.assignmentFee is required and must be a positive dollar figure — the assignment fee is disclosed to the end buyer, never hidden, so a blast without it cannot go out.');
+  }
+  const market = String(deal.market || '').trim().toLowerCase();
+  if (wantSms) {
+    if (!market) return bad('deal.market is required for the SMS channel (it picks the Telnyx sender pool).');
+    if (!TELNYX_MARKETS.includes(market)) {
+      return json(409, {
+        error: `SMS blasts are not wired for market "${market}" — no Telnyx sender pool exists for it yet (Jacksonville / Dayton numbers are not purchased). Use the email channel, or ask Troy to buy sender numbers for this market.`,
+        code: 'market_unsupported', market,
+      });
+    }
+  }
+  const buyers = Array.isArray(body.buyers) ? body.buyers : [];
+  if (!buyers.length) return bad('buyers[] is required — pass the buyer-match output (at least one buyer).');
+
+  // ---- live pre-checks: fail closed BEFORE anything sends ----
+  // Email: no Mailgun key -> loud 503, never a silent skip.
+  if (wantEmail && env.mode === 'live' && !env.mailgunKey) {
+    return unavailable('MAILGUN_API_KEY missing — the email channel cannot send until Troy pastes the Mailgun API key in Netlify (site leadmachineapp.com, Production). Nothing was emailed.');
+  }
+  // SMS: no Telnyx key, or an empty sender pool for the market -> 503.
+  if (wantSms && env.mode === 'live') {
+    if (!env.telnyxKey) {
+      return unavailable('TELNYX_API_KEY is not configured — refusing to send. Nothing was texted.');
+    }
+    const pool = (telnyx.SENDER_POOLS && telnyx.SENDER_POOLS[market]) || [];
+    if (!pool.length) {
+      return unavailable(`No sender numbers configured for market "${market}" yet (numbers not purchased). Nothing was texted.`);
+    }
+  }
+  // Send window: live sends outside Mon–Sat 11:00–17:00 ET are refused.
+  if (env.mode === 'live' && !winOpen) {
+    return json(409, {
+      error: 'Send window is closed (Mon–Sat 11:00–17:00 America/New_York). Nothing was blasted.',
+      code: 'window_closed', windowOpen: false,
+    });
+  }
+
+  const dealKey = normDealKey(deal);
+  const runId = 'bb-' + ts + '-' + crypto.randomBytes(4).toString('hex');
+  const isLive = env.mode === 'live';
+
+  // ---- render once (same body per channel; email greets by name) ----
+  let smsBody = null;
+  let smsSegments = null;
+  if (wantSms) {
+    try {
+      smsBody = renderSmsBlast(deal);
+      smsSegments = telnyx.countSegments(smsBody).segments;
+    } catch (e) {
+      return bad('Blast SMS could not be rendered: ' + e.message);
+    }
+  }
+
+  // ---- build the recipient plan (eligibility + in-run + stored dedupe) ----
+  const counter = await loadCounter(store, dateStr, market || 'all');
+  const sentToday = { sms: Number(counter.sms) || 0, email: Number(counter.email) || 0 };
+  const seenInRun = new Set();
+  const plan = [];    // { buyer, channel, to, buyerKey, hash, emailRendered? }
+  const skipped = []; // { buyer, channel, to, code, reason }
+  const pushSkip = (buyer, ch, to, code, reason) => skipped.push({
+    buyer: String((buyer && buyer.name) || 'unknown'), channel: ch, to: to || '',
+    code, reason,
+  });
+
+  for (const b of buyers) {
+    const name = String((b && b.name) || 'unknown');
+    if (wantSms) {
+      const mobile = selectSmsPhone(b);
+      if (!mobile) {
+        let code = 'not_textable';
+        let reason = 'No confirmed mobile on file (type mobile, DNC explicitly clear).';
+        if (buyerOptedOut(b)) { code = 'opted_out'; reason = 'Buyer is DND / dnc-tagged — never texted.'; }
+        else if (b && b.smsDnd === true) { code = 'opted_out'; reason = 'Buyer opted out of SMS.'; }
+        else if (Array.isArray(b && b.phones) && b.phones.some((p) => p && /mobi/i.test(String(p.type || '')) && p.dnc === true)) {
+          code = 'dnc_flagged'; reason = 'Mobile is DNC-flagged — never texted.';
+        } else if (Array.isArray(b && b.phones) && b.phones.some((p) => p && /mobi/i.test(String(p.type || '')) && p.dnc !== false)) {
+          code = 'dnd_unknown'; reason = 'Mobile DND status is unknown (dnc flag not explicitly false) — fail closed, skipped.';
+        }
+        pushSkip(b, 'sms', '', code, reason);
+      } else {
+        const buyerKey = 'sms:' + mobile.phone;
+        const hash = dedupeKey({ channel: 'sms', buyerKey, dealKey });
+        if (seenInRun.has('sms:' + mobile.phone)) {
+          pushSkip(b, 'sms', mobile.e164, 'duplicate_in_run', 'Same buyer appears twice in this run — blasted once.');
+        } else {
+          seenInRun.add('sms:' + mobile.phone);
+          const prior = await storeGetJson(store, `sent/${hash}.json`);
+          if (prior && prior.mode === 'live' && prior.status === 'sent') {
+            pushSkip(b, 'sms', mobile.e164, 'duplicate_send', 'This buyer already got a live SMS blast for this deal — duplicate refused.');
+          } else {
+            plan.push({ buyer: b, channel: 'sms', to: mobile.e164, buyerKey, hash, name });
+          }
+        }
+      }
+    }
+    if (wantEmail) {
+      const email = selectEmail(b);
+      if (!email) {
+        let code = 'not_emailable';
+        let reason = 'No valid email on file with explicitly-cleared opt-out status.';
+        if (buyerOptedOut(b)) { code = 'opted_out'; reason = 'Buyer is DND / dnc-tagged — never emailed.'; }
+        else if (b && b.emailDnd === true) { code = 'opted_out'; reason = 'Buyer opted out of email.'; }
+        else if (b && b.emailDnd !== false) { code = 'dnd_unknown'; reason = 'Email DND status is unknown (emailDnd not explicitly false) — fail closed, skipped.'; }
+        pushSkip(b, 'email', '', code, reason);
+      } else {
+        const buyerKey = 'email:' + email;
+        const hash = dedupeKey({ channel: 'email', buyerKey, dealKey });
+        if (seenInRun.has('email:' + email)) {
+          pushSkip(b, 'email', email, 'duplicate_in_run', 'Same buyer appears twice in this run — blasted once.');
+        } else {
+          seenInRun.add('email:' + email);
+          const prior = await storeGetJson(store, `sent/${hash}.json`);
+          if (prior && prior.mode === 'live' && prior.status === 'sent') {
+            pushSkip(b, 'email', email, 'duplicate_send', 'This buyer already got a live email blast for this deal — duplicate refused.');
+          } else {
+            plan.push({ buyer: b, channel: 'email', to: email, buyerKey, hash, name });
+          }
+        }
+      }
+    }
+  }
+
+  if (!plan.length) {
+    const runSummary = {
+      kind: 'buyer-blast-run', runId, at: new Date(ts).toISOString(), date: dateStr,
+      market: market || '', channel, mode: env.mode, dealKey,
+      deal: { address, city: cleanStr(deal.city, 80), state: cleanStr(deal.state, 4), zip: String(deal.zip || '').slice(0, 5), price, assignmentFee: fee, arv: deal.arv ? Math.round(Number(deal.arv)) : null },
+      planned: 0, sent: 0, skipped: skipped.length, failed: 0, windowOpen: winOpen,
+      note: 'No eligible recipients — nothing sent.',
+    };
+    await storeSetJson(store, `runs/${runId}.json`, { ...runSummary, skipped });
+    return ok({ ...runSummary, sent: [], failed: [], skipped });
+  }
+
+  // Per-run cap: the whole run is refused if the plan exceeds it.
+  if (plan.length > env.runCap) {
+    return json(402, {
+      error: `Blast of ${plan.length} recipients exceeds the per-run cap (${env.runCap}). Split it into smaller runs.`,
+      code: 'batch_over_cap', planned: plan.length, runCap: env.runCap,
+    });
+  }
+
+  // ---- execute the plan ----
+  const sent = [];
+  const failed = [];
+  let sentThisCall = { sms: 0, email: 0 };
+  let abortError = null;
+  const sendSms = deps.sendSms || telnyx.sendSms;
+  const postImpl = deps.postImpl || null;
+
+  for (const item of plan) {
+    if (abortError) break;
+    // Daily cap, per send (same shape as the LOI lane): first N go,
+    // the rest are refused, never queued past the cap.
+    if (sentToday[item.channel] + sentThisCall[item.channel] >= env.dailyCap) {
+      failed.push({ buyer: item.name, channel: item.channel, to: item.to, code: 'daily_cap_reached',
+        error: `Daily ${item.channel.toUpperCase()} cap reached for market "${market}" (${env.dailyCap}/day). This send is refused, not queued.` });
+      continue;
+    }
+    if (!isLive) {
+      // DRY-RUN: log what would be sent, send nothing. A dry-run
+      // writes NO dedupe record, so the later live fire of the same
+      // blast is not blocked by its own preview.
+      sent.push({ buyer: item.name, channel: item.channel, to: item.to,
+        testOnly: true, status: 'dry-run',
+        ...(item.channel === 'sms' ? { smsSegments } : {}),
+        ...(item.channel === 'email' ? { subject: subjectFor(deal) } : {}) });
+      sentThisCall[item.channel] += 1;
+      continue;
+    }
+    if (item.channel === 'sms') {
+      let res;
+      try {
+        res = await sendSms({ to: item.to, body: smsBody, market });
+      } catch (e) {
+        const msg = String((e && e.message) || e);
+        // Config errors (key / pool) abort the whole run — retrying
+        // the next buyer would fail identically. The run record is
+        // still written below, so the partial send is on the record.
+        if (/not configured|No sender numbers/i.test(msg)) {
+          failed.push({ buyer: item.name, channel: 'sms', to: item.to, code: 'sms_failed', error: msg });
+          abortError = msg + ' Blast aborted — remaining recipients were not attempted.';
+          break;
+        }
+        failed.push({ buyer: item.name, channel: 'sms', to: item.to, code: 'sms_failed', error: msg });
+        continue;
+      }
+      if (!res || !res.id) {
+        failed.push({ buyer: item.name, channel: 'sms', to: item.to, code: 'sms_failed',
+          error: 'Telnyx accepted the send but returned no message id — not marked sent, will retry.' });
+        continue;
+      }
+      await storeSetJson(store, `sent/${item.hash}.json`, {
+        kind: 'buyer-blast', hash: item.hash, channel: 'sms', buyerKey: item.buyerKey,
+        buyer: item.name, to: item.to, dealKey, deal: address, market,
+        mode: 'live', status: 'sent', messageId: res.id, from: res.from || '',
+        at: new Date(ts).toISOString(), date: dateStr, runId,
+      });
+      await bumpCounter(store, dateStr, market, 'sms');
+      sent.push({ buyer: item.name, channel: 'sms', to: item.to, messageId: res.id,
+        from: res.from || '', smsSegments, testOnly: false, status: 'sent' });
+      sentThisCall.sms += 1;
+    } else {
+      let rendered;
+      try {
+        rendered = renderEmailBlast(deal, item.buyer);
+      } catch (e) {
+        failed.push({ buyer: item.name, channel: 'email', to: item.to, code: 'render_failed', error: e.message });
+        continue;
+      }
+      let created;
+      try {
+        created = await mailgunSend(env, {
+          toEmail: item.to, subject: rendered.subject, text: rendered.text, html: rendered.html,
+        }, postImpl);
+      } catch (e) {
+        failed.push({ buyer: item.name, channel: 'email', to: item.to, code: 'mailgun_failed', error: String((e && e.message) || e) });
+        continue;
+      }
+      await storeSetJson(store, `sent/${item.hash}.json`, {
+        kind: 'buyer-blast', hash: item.hash, channel: 'email', buyerKey: item.buyerKey,
+        buyer: item.name, to: item.to, dealKey, deal: address, market,
+        mode: 'live', status: 'sent', messageId: created.id || null,
+        at: new Date(ts).toISOString(), date: dateStr, runId,
+      });
+      await bumpCounter(store, dateStr, market || 'all', 'email');
+      sent.push({ buyer: item.name, channel: 'email', to: item.to, messageId: created.id || null,
+        subject: rendered.subject, testOnly: false, status: 'sent' });
+      sentThisCall.email += 1;
+    }
+  }
+
+  const runSummary = {
+    kind: 'buyer-blast-run', runId, at: new Date(ts).toISOString(), date: dateStr,
+    market: market || '', channel, mode: env.mode, dealKey,
+    deal: { address, city: cleanStr(deal.city, 80), state: cleanStr(deal.state, 4), zip: String(deal.zip || '').slice(0, 5), price, assignmentFee: fee, arv: deal.arv ? Math.round(Number(deal.arv)) : null },
+    planned: plan.length, sent: sent.length, skipped: skipped.length, failed: failed.length,
+    windowOpen: winOpen,
+    // sentToday counts LIVE sends only — a dry-run's planned sends
+    // never inflate it.
+    sentToday: { sms: sentToday.sms + (isLive ? sentThisCall.sms : 0), email: sentToday.email + (isLive ? sentThisCall.email : 0) },
+    smsBody: wantSms ? smsBody : null, smsSegments,
+    ...(abortError ? { aborted: true, abortError } : {}),
+    note: isLive
+      ? `${sent.length} buyer blast(s) sent (${sentThisCall.sms} SMS, ${sentThisCall.email} email) for ${address}.`
+      : `TEST MODE — ${sent.length} buyer blast(s) planned and logged, nothing sent.`,
+  };
+  await storeSetJson(store, `runs/${runId}.json`, { ...runSummary, sent, skipped, failed });
+
+  if (abortError) return unavailable(abortError);
+
+  return ok({
+    mode: env.mode, testMode: !isLive, runId, channel, dealKey,
+    windowOpen: winOpen, dailyCap: env.dailyCap, runCap: env.runCap,
+    planned: plan.length, sendsRequested: plan.length,
+    sentToday: runSummary.sentToday,
+    sent, skipped, failed, summary: {
+      sends: sent.length, skipped: skipped.length, failed: failed.length,
+      note: runSummary.note,
+    },
+  });
+}
+
+exports.handler = async (event) => {
+  try {
+    return await handle(event, {});
+  } catch (e) {
+    return json(500, { error: 'Unexpected error — nothing was blasted.' });
+  }
+};
+exports._test = {
+  handle, readEnv, windowOpen, etDateString,
+  normDealKey, dedupeKey, digits10, normEmail, validEmail,
+  selectSmsPhone, selectEmail, buyerOptedOut,
+  renderSmsBlast, renderEmailBlast, subjectFor,
+  BUYER_PHONE, SELLER_GV_PHONE, TELNYX_MARKETS,
+  DEFAULT_DAILY_CAP, DEFAULT_RUN_CAP, LOG_STORE,
+};
