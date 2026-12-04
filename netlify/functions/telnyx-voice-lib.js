@@ -77,7 +77,12 @@ async function apiCall(pathname, opts) {
     const detail =
       (data && data.errors && data.errors[0] && (data.errors[0].detail || data.errors[0].title)) ||
       'HTTP ' + res.status;
-    throw new Error('Telnyx voice API failed (' + pathname + '): ' + detail);
+    // Dec 4, 2026 — bridge-failure diagnosis (call-audio fix): the
+    // status travels WITH the detail so the webhook can stamp the
+    // exact failure (status + Telnyx text) into lastErrorDetail
+    // instead of a bare 'bridge-failed' — Netlify logs are
+    // unreachable, so the pairing record is the only trail.
+    throw new Error('Telnyx voice API failed (' + pathname + '): HTTP ' + res.status + ' — ' + detail);
   }
   return data && data.data !== undefined ? data.data : data;
 }

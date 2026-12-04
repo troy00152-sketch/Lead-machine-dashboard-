@@ -834,6 +834,11 @@ async function scan(opts, event) {
       const detail = [
         rec.lastEvent ? 'last event: ' + rec.lastEvent : 'no webhook event recorded',
         rec.lastError ? 'error: ' + rec.lastError : null,
+        // Dec 4, 2026 — bridge fix: the exact Telnyx error (status +
+        // body) rides the flag so the next bridge failure is
+        // diagnosable from the Command Center — Netlify logs are
+        // unreachable, and a bare 'bridge-failed' says nothing.
+        rec.lastErrorDetail ? 'detail: ' + String(rec.lastErrorDetail).slice(0, 120) : null,
         'agent answered: ' + (rec.agentAnswered ? 'yes' : 'no'),
         'seller human: ' + (rec.sellerHuman ? 'yes' : 'no'),
         rec.amdResult ? 'AMD: ' + rec.amdResult : null,
@@ -863,6 +868,7 @@ async function scan(opts, event) {
         ageSeconds,
         lastEvent: rec.lastEvent || '',
         lastError: rec.lastError || '',
+        lastErrorDetail: rec.lastErrorDetail || '',
         agentAnswered: rec.agentAnswered === true,
         sellerHuman: rec.sellerHuman === true,
         preview: previewText('Call stuck unbridged ' + ageSeconds + 's — ' + detail, 200),

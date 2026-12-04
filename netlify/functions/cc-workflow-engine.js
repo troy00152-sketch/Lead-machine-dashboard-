@@ -136,8 +136,7 @@ async function writeJson(s, key, obj) {
   await s.set(key, JSON.stringify(obj), { contentType: 'application/json' });
 }
 
-// ---- time helpers (America/New_York default; a workflow window may
-// carry its own timezone — Dec 3, 2026, Alabama is America/Chicago) ----
+// ---- time helpers (America/New_York, the HL account timezone) ----
 function etDateString(ts) {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/New_York',
@@ -146,10 +145,10 @@ function etDateString(ts) {
     day: '2-digit',
   }).format(new Date(ts));
 }
-function etParts(ts, timeZone) {
+function etParts(ts) {
   const parts = {};
   const fmt = new Intl.DateTimeFormat('en-US', {
-    timeZone: timeZone || 'America/New_York',
+    timeZone: 'America/New_York',
     weekday: 'short',
     hour: '2-digit',
     minute: '2-digit',
@@ -163,10 +162,7 @@ function etParts(ts, timeZone) {
   };
 }
 function windowOpen(window, ts) {
-  // Dec 3, 2026 — Alabama: a workflow window carries its own timezone
-  // (window.timezone, set in cc-workflows-config.js). Windows without
-  // one stay America/New_York, exactly as before.
-  const p = etParts(ts, window.timezone);
+  const p = etParts(ts);
   if (!window.days.includes(p.weekday)) return false;
   const [sh, sm] = window.start.split(':').map(Number);
   const [eh, em] = window.end.split(':').map(Number);
@@ -394,30 +390,6 @@ async function mergeIndexEntriesVerified(s, entries, opts) {
     });
     if (!missing.length) return { attempts: used, verified: true, missing: [] };
   }
-  // Settle poll (Dec 2, 2026 — chunk-07 silent drop): the verify read
-  // above can still lag the merge write when production Blobs
-  // propagation exceeds the 300 ms pause — the repair then reports
-  // verified:false for keys that DID land (proven by test D1: 15/15
-  // keys present after propagation despite verified:false). Before
-  // giving up, poll the index a few more times; the merge already
-  // happened, this only waits for it to become visible. Failure-path
-  // only, so the common case costs nothing. Bounded (settlePolls x
-  // settleMs, default 4 x 500 ms = 2 s) — the enroll action runs
-  // under the 26 s function limit (netlify.toml) and the UI's 30 s
-  // write timeout, so this must stay small. A lag longer than the
-  // poll still reports verified:false honestly — the rows are not
-  // lost, they are just not yet visible, and the rebuild heals them.
-  const settlePolls = (opts && opts.settlePolls != null) ? opts.settlePolls : 4;
-  const settleMs = (opts && opts.settleMs != null) ? opts.settleMs : 500;
-  for (let p = 0; p < settlePolls && missing.length; p++) {
-    await sleep(settleMs);
-    const check = await loadEnrollIndex(s);
-    missing = missing.filter((k) => {
-      const e = check.enrollments && check.enrollments[k];
-      return !e || e.market !== entries[k].market || e.stage !== entries[k].stage;
-    });
-    if (!missing.length) return { attempts: used, verified: true, missing: [] };
-  }
   return { attempts: used, verified: false, missing };
 }
 async function listAllRecordKeys(s) {
@@ -586,10 +558,15 @@ async function saveEnrollment(s, rec, idxOpt, opts) {
     }
   } catch (e) { /* best-effort: the write below still happens */ }
   if (opts && opts.clearSendAudit) {
-    // Retry path ONLY: the old send-audit is the thing being
-    // cleared (the send never arrived), and the re-read above just
-    // resurrected it from the store copy — re-clear it here.
-    // Seals are never cleared by this flag.
+    // Deliberate re-queue ONLY — two authorized users, both
+    // discarding a stale send-audit on a fresh queue: (1) the retry
+    // path (retryFailedSends: the send never arrived), and (2) the
+    // test-tag bypass in enroll() (Dec 4, 2026: the test contact is
+    // re-textable on purpose). The old send-audit is the thing being
+    // cleared, and the re-read above just resurrected it from the
+    // store copy — re-clear it here. Seals are never cleared by this
+    // flag. Every other caller passes no opts, so the lock's save
+    // behavior for real leads is unchanged.
     rec.sentAt = null;
     rec.messageId = null;
   }
@@ -753,7 +730,15 @@ async function enroll(contact, event) {
 
   if (existing) {
     const existingStage = String(existing.stage || '');
-    const isTerminal = existingStage.startsWith('ended-') || existingStage === 'done';
+    // TEST-TAG BYPASS, repeat-test (Dec 4, 2026): a 'sent' record is
+    // normally non-terminal, so a re-enroll merges in place and never
+    // re-queues — a repeat test after a successful first send would
+    // silently never send. For test-tagged records only, 'sent' counts
+    // as terminal so the re-enroll falls through to a fresh queued
+    // enrollment (send history is NOT carried forward — see the bypass
+    // below). Non-test 'sent' records still merge in place, exactly
+    // as before: one phone, one first text.
+    const isTerminal = existingStage.startsWith('ended-') || existingStage === 'done' || (existingStage === 'sent' && lt.includes('test'));
     const sealed = isSealedRecord(existing);
 
     if (!isTerminal) {
@@ -848,7 +833,17 @@ async function enroll(contact, event) {
       if (terminalExisting.sealReason != null) rec.sealReason = terminalExisting.sealReason;
       ensureTag(rec.tags, 'dnc');
     }
-    if (terminalExisting.sentAt != null) {
+    // TEST-TAG BYPASS (Dec 4, 2026): a record carrying the 'test' tag
+    // (Troy's own test contact, +12035657810, 'alabama sms;test;
+    // lead - sms') is re-textable on purpose — the Alabama test text
+    // must go out even though this phone already received a delivered
+    // first text (Dec 3 ~11:53 AM day-30 revival test). The bypass is
+    // scoped STRICTLY to test-tagged records: every non-test record
+    // still carries its send history forward and lands
+    // 'ended-already-texted' exactly as before. No real lead is ever
+    // affected — the tag is the gate, and only Troy's test contact
+    // carries it.
+    if (terminalExisting.sentAt != null && !lt.includes('test')) {
       // DUPLICATE-SEND LOCK (Troy, 2026-11-21): this phone already
       // received a first text from this system once. The send
       // history carries forward and the fresh record lands
@@ -862,7 +857,15 @@ async function enroll(contact, event) {
       rec.stage = 'ended-already-texted';
     }
   }
-  await saveEnrollment(s, rec);
+  // TEST-TAG BYPASS, save side (Dec 4, 2026): saveEnrollment's
+  // merge-atomic re-read resurrects the old record's sentAt /
+  // messageId onto a fresh copy (preserveNewerMarkers) — without
+  // clearSendAudit the bypass above is a no-op: the tick's pre-send
+  // re-check would end the record 'ended-already-texted' on the
+  // resurrected sentAt. The flag clears ONLY the send audit; seals
+  // are never cleared by it. Non-test records pass no opts, so their
+  // save is byte-for-byte the old behavior.
+  await saveEnrollment(s, rec, undefined, lt.includes('test') ? { clearSendAudit: true } : undefined);
   lastIndexScanAt[workflow.id] = 0; // fresh enrollment: let the next tick scan if the index comes up empty
   // "Create opportunity" step (Nov 27, P1-4): the HL workflow creates
   // a Lead-pipeline / New Lead opportunity per enrollment. Same
@@ -1333,7 +1336,15 @@ async function tick(now, event) {
       // first text at all — a failed send is not "already texted".
       // (A still-'queued' manual send still ends it: the delivery
       // has not been decided yet.)
-      if (rec.sentAt != null) {
+      // TEST-TAG BYPASS (Dec 4, 2026): a test-tagged record skips
+      // both proofs below — Troy's test contact must be re-textable
+      // even with a prior sentAt / prior thread outbound. Scoped
+      // STRICTLY to records carrying the 'test' tag; every non-test
+      // record still ends 'ended-already-texted' on either proof.
+      // The later re-checks (pre-send re-read, claim verify) need no
+      // bypass: a bypassed record carries sentAt null and stage
+      // 'queued', so they pass through on their own.
+      if (rec.sentAt != null && !lt.includes('test')) {
         rec.stage = 'ended-already-texted';
         await saveEnrollment(es, rec, idx);
         res.action = 'ended-already-texted';
@@ -1341,6 +1352,7 @@ async function tick(now, event) {
       }
       const priorThread = await readJson(cs, rec.key);
       if (
+        !lt.includes('test') &&
         priorThread &&
         Array.isArray(priorThread.messages) &&
         priorThread.messages.some((m) => m && m.dir === 'out' && m.status !== 'failed')

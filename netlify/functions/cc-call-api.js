@@ -344,7 +344,7 @@ async function loadPresence(event) {
     return { byUri: {} };
   }
 }
-async function recordPresence(event, sipUri, surface, userAgent) {
+async function recordPresence(event, sipUri, surface, userAgent, opts) {
   const s = dialerStore(event);
   const box = await loadPresence(event);
   const now = Date.now();
@@ -353,7 +353,22 @@ async function recordPresence(event, sipUri, surface, userAgent) {
   for (const [uri, rec] of Object.entries(byUri)) {
     if (!rec || typeof rec.at !== 'number' || now - rec.at > PRESENCE_PRUNE_MS) delete byUri[uri];
   }
-  byUri[sipUri] = { surface: surface || '', at: now, userAgent: userAgent || '' };
+  // Dec 4, 2026 — call-audio fix: the heartbeat also reports whether
+  // the page's WebRTC client is actually REGISTERED (rtcLive). A
+  // live tab with a dead socket is the Dec 4 failure shape — the
+  // sweep's agent-leg re-dial must not ring a client whose own page
+  // says it is unregistered. Only stamped when the page sends it
+  // (old pages send no rtcLive — never stamp false for them).
+  const entry = { surface: surface || '', at: now, userAgent: userAgent || '' };
+  const prev = byUri[sipUri] || {};
+  if (opts && typeof opts.rtcLive === 'boolean') {
+    entry.rtcLive = opts.rtcLive;
+    entry.rtcLiveAt = now;
+  } else if (typeof prev.rtcLive === 'boolean') {
+    entry.rtcLive = prev.rtcLive;
+    entry.rtcLiveAt = prev.rtcLiveAt || prev.at || now;
+  }
+  byUri[sipUri] = entry;
   await writeJson(s, PRESENCE_KEY, { byUri, updatedAt: now });
   return byUri[sipUri];
 }
@@ -477,6 +492,25 @@ exports.handler = async (event) => {
       // unheard. The agent leg cannot be answered before it exists,
       // so saving first removes the race entirely.
       const now = Date.now();
+      // Dec 4, 2026 — call-audio fix: record whether the page that
+      // placed this call was actually live and registered when the
+      // agent leg was dialed. A stale/absent presence (or a
+      // heartbeat that says rtcLive false) is the first thing the
+      // next dead-leg investigation reads — it distinguishes "the
+      // client was dead before we dialed" from "the dial itself
+      // failed". Recording only: a stale presence NEVER refuses the
+      // dial here (a backgrounded tab pauses heartbeats — refusing
+      // would create a new can't-dial failure mode).
+      let agentPresenceAtDial = 'absent';
+      let agentRtcLiveAtDial = null;
+      try {
+        const presence = await loadPresence(event);
+        if (presenceHasRecord(presence, sipUri)) {
+          agentPresenceAtDial = presenceFresh(presence, sipUri, now) ? 'fresh' : 'stale';
+          const prec = presence.byUri[sipUri] || {};
+          if (typeof prec.rtcLive === 'boolean') agentRtcLiveAtDial = prec.rtcLive;
+        }
+      } catch (e) { /* presence is diagnosis only — never blocks a dial */ }
       const pairings = await loadPairings(event);
       pairings.calls[sellerCallControlId] = {
         key,
@@ -486,6 +520,8 @@ exports.handler = async (event) => {
         sellerLeg: sellerCallControlId,
         agentLeg: null,
         agentSipUri: sipUri,
+        agentPresenceAtDial,
+        agentRtcLiveAtDial,
         status: 'dialing',
         agentAnswered: false,
         sellerHuman: false,
@@ -513,6 +549,13 @@ exports.handler = async (event) => {
         agent = await v.createAgentLeg({
           sipUri,
           from: ourNumber || undefined,
+          // Dec 4, 2026 — call-audio fix: bound the agent-leg ring
+          // (the old call had NO timeout — a leg ringing a dead
+          // client could linger ~30s before Telnyx timed it out)
+          // and tag the dial so a retry never re-uses a command_id
+          // Telnyx would silently ignore.
+          timeoutSecs: 20,
+          commandId: 'agent-leg-' + String(sellerCallControlId).slice(-8) + '-' + now.toString(36),
           clientState: { kind: 'thread-call-agent', key, sellerCallControlId },
         });
       } catch (e) {
@@ -539,12 +582,18 @@ exports.handler = async (event) => {
         // seller answered, see telnyx-voice-webhook.js).
         if ((rec.sellerAnswered || rec.sellerHuman || rec.amdResult === 'machine') && rec.agentAnswered && rec.agentLeg) {
           try {
-            await v.bridge(rec.sellerLeg, rec.agentLeg);
+            await v.bridge(rec.sellerLeg, rec.agentLeg, {
+              commandId: 'brg-start-' + String(sellerCallControlId).slice(-8) + '-' + Date.now().toString(36),
+            });
             rec.status = 'bridged';
             rec.wasBridged = true;
             rec.bridgedAt = rec.bridgedAt || Date.now();
           } catch (e) {
+            // The webhook's maybeBridge retries this same bridge on
+            // the next event (and the sweep retries it again) — the
+            // detail here is the trail for the FIRST failure.
             rec.lastError = 'bridge-failed: ' + String((e && e.message) || e);
+            rec.lastErrorDetail = String((e && e.message) || e).slice(0, 500);
           }
           rec.updatedAt = Date.now();
           await savePairings(fresh, event);
@@ -643,7 +692,11 @@ exports.handler = async (event) => {
       if (!/^sip:[A-Za-z0-9._-]+@sip\.telnyx\.com$/i.test(String(sipUri).trim())) return bad('Invalid sipUri.');
       const headers = event.headers || {};
       const ua = headers['user-agent'] || headers['User-Agent'] || '';
-      await recordPresence(event, String(sipUri).trim(), surface || 'unknown', String(ua).slice(0, 200));
+      // rtcLive rides the heartbeat when the page sends it (Dec 4,
+      // 2026 — call-audio fix): true = WebRTC client registered,
+      // false = not. Absent on old pages — never inferred.
+      const rtcLiveOpt = typeof body.rtcLive === 'boolean' ? { rtcLive: body.rtcLive } : undefined;
+      await recordPresence(event, String(sipUri).trim(), surface || 'unknown', String(ua).slice(0, 200), rtcLiveOpt);
       return ok({ ok: true });
     }
 

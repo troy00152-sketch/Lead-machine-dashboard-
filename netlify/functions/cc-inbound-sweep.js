@@ -36,6 +36,16 @@
 //     is a hangup event that never arrived (both End halves failed
 //     at once). The sweep hangs both legs, closes it, logs it.
 //
+// OUTBOUND rescue (Dec 4, 2026 — call-audio fix): the same backstop
+// for outbound thread calls (direction !== 'inbound' — `start`
+// records carry no direction field): (c-out) both legs answered but
+// unbridged past 15s -> bridge retry; (f) seller answered but the
+// agent leg never did past 25s -> ONE re-dial to the pairing's own
+// SIP URI, gated on presence (stale presence or rtcLive false ends
+// the call cleanly instead), then a clean end if the re-dial also
+// goes unanswered; (d-out) neither leg answered past 2 min -> end
+// and log the miss. The watchdog flags these; it never repairs them.
+//
 // The sweep NEVER dials when the PSTN fallback flag is off — then it
 // only logs. It ends a call ONLY in (d)/(e) above, where no event
 // can ever end it (the seller's hangup event ends every live call;
@@ -108,6 +118,15 @@ const STALL_MS = 20000; // case (c): quiet this long past the last event
 // means the event-driven answer/bridge stalled — the normal path
 // completes in seconds, so a 20s-quiet agentAnswered pairing is stuck.
 const MAX_STALL_RETRIES = 3; // per missing step, per pairing
+// Outbound rescue (Dec 4, 2026 — call-audio fix): the sweep used to
+// touch INBOUND pairings only, so an outbound thread call whose
+// bridge died (or whose agent leg never answered) sat forever —
+// the watchdog only flags, it never repairs. Outbound pairings
+// carry NO direction field (cc-call-api.js `start` never sets one),
+// so "outbound" here means direction !== 'inbound'.
+const OUTBOUND_STALL_MS = 15000; // both answered, unbridged, quiet this long
+const AGENT_ANSWER_WAIT_MS = 25000; // seller answered, agent leg silent this long
+const OUTBOUND_RING_END_MS = 120000; // neither leg answered this long — dead
 const RING_END_MS = 120000; // case (d): ringing this long with no answer
 // and no fallback leg in flight — every agent leg is past its 20s
 // Telnyx timeout, so the pairing is definitively dead.
@@ -798,6 +817,11 @@ async function sweep(event, opts) {
   let skipped = 0;
   let ringEnded = 0;
   let bridgedEnded = 0;
+  // Outbound rescue counters (Dec 4, 2026 — call-audio fix).
+  let outboundBridgeRetried = 0;
+  let outboundAgentRedialed = 0;
+  let outboundEndedUnanswered = 0;
+  let outboundRingEnded = 0;
   for (const [callId, rec] of Object.entries(calls)) {
     if (!rec || rec.direction !== 'inbound') continue;
     if (rec.status !== 'ringing') continue;
@@ -947,6 +971,171 @@ async function sweep(event, opts) {
       }
     }
   }
+  // ---- OUTBOUND rescue (Dec 4, 2026 — call-audio fix) ----
+  // The loop above is inbound-only. An outbound thread call has the
+  // same two failure shapes and NO backstop at all: (1) both legs
+  // answered but the bridge died before reaching Telnyx (Dec 4:
+  // Daniel 4:47/4:49, Paula 5:07/5:08 — no bridge POST in Telnyx,
+  // both parties unheard); (2) the seller answered but the agent
+  // leg never did — the agent leg was dialed to a client that was
+  // no longer registered (stale rtcLive / dead socket), so the
+  // seller hears ringback until they hang up. The watchdog flags
+  // these; it never repairs them. This pass is the repair.
+  // Outbound = direction !== 'inbound' (start records carry no
+  // direction field). Never touches ended/bridged/machine pairings.
+  // Presence is loaded lazily, once, only if a pairing needs the
+  // re-dial gate.
+  let outboundPresence = null;
+  let outboundPresenceLoaded = false;
+  async function loadOutboundPresence() {
+    if (outboundPresenceLoaded) return outboundPresence;
+    outboundPresenceLoaded = true;
+    try {
+      outboundPresence = await callApi.presence.load(event);
+    } catch (e) {
+      outboundPresence = null;
+    }
+    return outboundPresence;
+  }
+  for (const [callId, rec] of Object.entries(calls)) {
+    if (!rec || rec.direction === 'inbound') continue;
+    if (!rec.sellerLeg) continue;
+    if (['ended', 'bridged', 'machine'].includes(rec.status)) continue;
+    const quietMs = now - (rec.updatedAt || rec.startedAt || 0);
+    const ageMs = now - (rec.startedAt || 0);
+    const v = voiceLib();
+    // (c-out) Both legs answered / human, still unbridged past
+    // 15s: re-issue the bridge with a fresh command_id (capped).
+    // Success marks bridged; failure stamps the EXACT Telnyx error
+    // into lastErrorDetail so the next round is diagnosable.
+    if (rec.agentAnswered && rec.agentLeg && rec.sellerAnswered && quietMs > OUTBOUND_STALL_MS) {
+      if ((rec.bridgeRetries || 0) < MAX_STALL_RETRIES) {
+        rec.bridgeRetries = (rec.bridgeRetries || 0) + 1;
+        try {
+          await v.bridge(rec.sellerLeg, rec.agentLeg, {
+            commandId: 'brg-retry-' + String(callId).slice(-8) + '-' + rec.bridgeRetries + '-' + now.toString(36),
+          });
+          rec.status = 'bridged';
+          rec.wasBridged = true;
+          rec.bridgedAt = rec.bridgedAt || now;
+          rec.lastError = '';
+          rec.lastErrorDetail = '';
+          outboundBridgeRetried += 1;
+        } catch (e) {
+          rec.lastError = 'bridge-failed';
+          rec.lastErrorDetail = String((e && e.message) || e).slice(0, 500);
+          console.error('[cc-inbound-sweep] outbound bridge retry failed for ' + callId + ':', (e && e.message) || e);
+        }
+        rec.updatedAt = now;
+      }
+      continue;
+    }
+    // (f) Seller answered, agent leg never did, past 25s. The
+    // agent leg was dialed to a dead client — re-dial it ONCE to
+    // the pairing's own SIP URI (fresh command_id, 20s timeout),
+    // exactly like the inbound redial path. The re-dial is gated
+    // on presence (fail-open per URI, same rule as redial-inbound):
+    // a STALE presence record, or a fresh record whose page says
+    // rtcLive false, means the client is known-dead — re-dialing
+    // into it only repeats the failure, so end the call cleanly
+    // instead. A re-dial that itself throws, or a second 25s of
+    // silence after the re-dial, also ends the call cleanly with
+    // lastError 'agent-leg-unanswered' — the seller must never sit
+    // on endless ringback with nobody on our side.
+    if (rec.sellerAnswered && !rec.agentAnswered && ageMs > AGENT_ANSWER_WAIT_MS) {
+      const sinceRedialMs = rec.redialedAt ? now - rec.redialedAt : Infinity;
+      const endCleanly = async (why) => {
+        try {
+          const legs = Array.from(new Set([rec.sellerLeg, rec.agentLeg, ...(rec.agentLegs || [])].filter(Boolean)));
+          for (const legId of legs) {
+            try { await v.hangup(legId); } catch (e) { /* already gone */ }
+          }
+        } catch (e) { /* leg hangup never blocks the close */ }
+        rec.status = 'ended';
+        rec.endedAt = now;
+        rec.updatedAt = now;
+        rec.lastError = 'agent-leg-unanswered' + (why ? ': ' + why : '');
+        try {
+          const logged = await callApi._thread.logCallToThread(event, rec);
+          if (logged) rec.loggedToThread = true;
+        } catch (e) { /* thread logging never fails a sweep close */ }
+        outboundEndedUnanswered += 1;
+      };
+      if (!rec.agentRedialed) {
+        const presence = await loadOutboundPresence();
+        const uri = rec.agentSipUri || '';
+        let gate = 'ok';
+        if (presence && uri && callApi.presence.hasRecord(presence, uri)) {
+          if (!callApi.presence.isFresh(presence, uri, now)) gate = 'presence-stale';
+          else if (presence.byUri[uri] && presence.byUri[uri].rtcLive === false) gate = 'rtc-dead';
+        }
+        if (gate !== 'ok') {
+          await endCleanly(gate);
+          continue;
+        }
+        if (!uri) {
+          await endCleanly('no-agent-sip-uri');
+          continue;
+        }
+        // Hang the stale leg(s) first: the old invite must not
+        // linger and answer on a dead client after the fresh one.
+        try {
+          const staleLegs = Array.from(new Set([rec.agentLeg, ...(rec.agentLegs || [])].filter(Boolean)));
+          for (const legId of staleLegs) {
+            try { await v.hangup(legId); } catch (e) { /* already gone */ }
+          }
+        } catch (e) { /* stale hangup never blocks the re-dial */ }
+        try {
+          const agent = await v.createAgentLeg({
+            sipUri: uri,
+            from: rec.from || undefined,
+            timeoutSecs: 20,
+            commandId: 'agent-redial-' + String(callId).slice(-8) + '-' + now.toString(36),
+            clientState: { kind: 'thread-call-agent', key: rec.key || callId, sellerCallControlId: callId },
+          });
+          if (!agent || !agent.callControlId) throw new Error('Telnyx did not return an agent leg.');
+          rec.agentLegs = [agent.callControlId];
+          rec.agentLeg = agent.callControlId;
+          rec.agentRedialed = true;
+          rec.redialedAt = now;
+          rec.updatedAt = now;
+          outboundAgentRedialed += 1;
+        } catch (e) {
+          rec.lastErrorDetail = String((e && e.message) || e).slice(0, 500);
+          await endCleanly('agent-redial-failed');
+        }
+        continue;
+      }
+      // Already re-dialed once and still no agent answer past a
+      // second 25s: the client is not coming back. End cleanly.
+      if (sinceRedialMs > AGENT_ANSWER_WAIT_MS) {
+        await endCleanly('redial-unanswered');
+        continue;
+      }
+      continue;
+    }
+    // (d-out) Neither leg answered past 2 minutes: every leg is
+    // past its timeout whether or not its hangup event arrived —
+    // nothing on the event path will ever end this pairing. End it
+    // and log the miss (mirror of inbound case (d)).
+    if (!rec.agentAnswered && !rec.sellerAnswered && ageMs > OUTBOUND_RING_END_MS) {
+      try {
+        const legs = Array.from(new Set([rec.sellerLeg, rec.agentLeg, ...(rec.agentLegs || [])].filter(Boolean)));
+        for (const legId of legs) {
+          try { await v.hangup(legId); } catch (e) { /* already gone */ }
+        }
+      } catch (e) { /* leg hangup never blocks the close */ }
+      rec.status = 'ended';
+      rec.endedAt = now;
+      rec.updatedAt = now;
+      try {
+        const logged = await callApi._thread.logCallToThread(event, rec);
+        if (logged) rec.loggedToThread = true;
+      } catch (e) { /* thread logging never fails a sweep close */ }
+      outboundRingEnded += 1;
+      continue;
+    }
+  }
   // (e) Bridged past 2 hours with no update: no real seller call
   // lasts that long, and a live bridged call has no webhook events
   // (updatedAt ~= bridgedAt) — so this is a hangup event that never
@@ -984,7 +1173,7 @@ async function sweep(event, opts) {
       console.error('[cc-inbound-sweep] pairings save failed:', String((e && e.message) || e));
     }
   }
-  const summary = { ok: true, fallbackAttempted, fallbackBridged, answerRetried, bridgeRetried, skipped, ringEnded, bridgedEnded, ...(pairingsError ? { pairingsError } : {}) };
+  const summary = { ok: true, fallbackAttempted, fallbackBridged, answerRetried, bridgeRetried, skipped, ringEnded, bridgedEnded, outboundBridgeRetried, outboundAgentRedialed, outboundEndedUnanswered, outboundRingEnded, ...(pairingsError ? { pairingsError } : {}) };
   // Watchdog (stuck-call + unanswered-inbound flags) runs after every
   // sweep, FAIL-SOFT — the sweep already runs 1/min, so this wires
   // the watchdog with no new schedule, no new secret, no new cron

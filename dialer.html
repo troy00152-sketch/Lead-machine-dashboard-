@@ -267,6 +267,12 @@
                  option). Routes the seller's voice to the device's
                  built-in speaker instead of the default output. -->
             <button class="btn small" id="inboundSpeakerBtn" type="button" title="Speaker">🔊 Speaker</button>
+            <!-- Mute + Hold ride the banner too (Dec 4, 2026 — Troy):
+                 after Answer the banner IS the in-call control, so
+                 the mic mute and the pause button must be here as
+                 well as on the manual row. Same handlers. -->
+            <button class="btn small" id="inboundMuteBtn" type="button" title="Mute your microphone">🎙 Mute</button>
+            <button class="btn small" id="inboundHoldBtn" type="button" title="Hold the call">⏸ Hold</button>
           </div>
           <div class="row">
             <button class="btn primary" id="startBtn" type="button">▶ Start dialing</button>
@@ -336,6 +342,15 @@
                  inbound banner — routes the seller's voice to the
                  device's built-in speaker. -->
             <button class="btn" id="manualSpeakerBtn" type="button" title="Speaker">🔊 Speaker</button>
+            <!-- Mute + Hold (Dec 4, 2026 — Troy, live: "We supposed to
+                 have a mute button" / "We supposed to have a pause
+                 button everything. This is a real dialer."). Mute cuts
+                 Troy's mic (SDK muteAudio); Hold pauses the call
+                 (SDK hold — the seller hears silence). Both sit next
+                 to Speaker, never disabled — with no live call they
+                 toast instead of doing nothing. -->
+            <button class="btn" id="manualMuteBtn" type="button" title="Mute your microphone">🎙 Mute</button>
+            <button class="btn" id="manualHoldBtn" type="button" title="Hold the call">⏸ Hold</button>
             <span class="note" id="manualCallStatus"></span>
           </div>
           <!-- Post-call disposition (HighLevel's six custom
@@ -1126,6 +1141,101 @@ async function initSpeakerToggle() {
   if (__spk.on && __spk.deviceId) __spkApply();
 }
 /* ===== speaker output toggle — END ===== */
+/* ===== mute + hold (pause) — Dec 4, 2026, Troy: "We supposed to have
+   a mute button" + "We supposed to have a pause button everything.
+   This is a real dialer." Same contract as conversations.html: Mute
+   cuts Troy's mic (SDK muteAudio / unmuteAudio on the live leg);
+   Hold pauses the call (SDK hold / unhold — the seller hears
+   silence, the leg's state goes 'held'). Both buttons live on the
+   manual row AND the inbound banner (after Answer the banner IS the
+   in-call control), and are NEVER disabled — with no live call they
+   toast instead of doing nothing. Neither choice persists:
+   mute/hold reset on every call end, so a muted mic or a held call
+   can never leak into the next call. */
+var __MUTE_BTNS = ['inboundMuteBtn', 'manualMuteBtn'];
+var __HOLD_BTNS = ['inboundHoldBtn', 'manualHoldBtn'];
+var __muteHoldWired = false;
+function __liveCallLeg() {
+  var call = null;
+  try {
+    if (typeof state !== 'undefined' && state) call = state.agentCall || state.inboundCall || null;
+    if (call && typeof __liveCallFor === 'function') { var lv = __liveCallFor(call); if (lv) call = lv; }
+  } catch (e) { call = null; }
+  return call;
+}
+function __muteRefreshButtons() {
+  for (var i = 0; i < __MUTE_BTNS.length; i++) {
+    var b = document.getElementById(__MUTE_BTNS[i]);
+    if (!b) continue;
+    b.disabled = false;
+    if (b.classList && b.classList.toggle) b.classList.toggle('muted-on', !!manualCall.muted);
+    b.textContent = manualCall.muted ? '🔇 Muted' : '🎙 Mute';
+    b.title = manualCall.muted ? 'Your microphone is muted — tap to unmute' : 'Mute your microphone';
+  }
+}
+function __holdRefreshButtons() {
+  for (var i = 0; i < __HOLD_BTNS.length; i++) {
+    var b = document.getElementById(__HOLD_BTNS[i]);
+    if (!b) continue;
+    b.disabled = false;
+    if (b.classList && b.classList.toggle) b.classList.toggle('held-on', !!manualCall.held);
+    b.textContent = manualCall.held ? '▶ Resume' : '⏸ Hold';
+    b.title = manualCall.held ? 'Call is on hold — tap to resume' : 'Hold the call';
+  }
+}
+function toggleMute() {
+  var leg = __liveCallLeg();
+  if (!leg) { if (typeof toast === 'function') toast('No live call to mute.'); return; }
+  try {
+    if (manualCall.muted) {
+      if (typeof leg.unmuteAudio === 'function') leg.unmuteAudio();
+      manualCall.muted = false;
+    } else {
+      if (typeof leg.muteAudio === 'function') leg.muteAudio();
+      manualCall.muted = true;
+    }
+  } catch (e) {
+    if (typeof toast === 'function') toast('Mute failed: ' + (e && e.message ? e.message : e));
+    return;
+  }
+  __muteRefreshButtons();
+}
+function toggleHold() {
+  var leg = __liveCallLeg();
+  if (!leg) { if (typeof toast === 'function') toast('No live call to hold.'); return; }
+  try {
+    if (manualCall.held) {
+      if (typeof leg.unhold === 'function') leg.unhold();
+      manualCall.held = false;
+    } else {
+      if (typeof leg.hold === 'function') leg.hold();
+      manualCall.held = true;
+    }
+  } catch (e) {
+    if (typeof toast === 'function') toast('Hold failed: ' + (e && e.message ? e.message : e));
+    return;
+  }
+  __holdRefreshButtons();
+}
+function initMuteHoldToggle() {
+  __muteRefreshButtons();
+  __holdRefreshButtons();
+  if (__muteHoldWired) return;
+  __muteHoldWired = true;
+  for (var i = 0; i < __MUTE_BTNS.length; i++) {
+    (function (id) {
+      var b = document.getElementById(id);
+      if (b) b.addEventListener('click', function () { toggleMute(); });
+    })(__MUTE_BTNS[i]);
+  }
+  for (var j = 0; j < __HOLD_BTNS.length; j++) {
+    (function (id) {
+      var b = document.getElementById(id);
+      if (b) b.addEventListener('click', function () { toggleHold(); });
+    })(__HOLD_BTNS[j]);
+  }
+}
+/* ===== mute + hold (pause) — END ===== */
 /* ---------- inbound presence + ringing-inbound redial (Nov 26, 2026) ---------- */
 /* Same contract as conversations.html: presence says "this SIP URI is live
    in this tab right now"; the poll after a (re)connect catches any inbound
@@ -1140,7 +1250,12 @@ function sendPresenceHeartbeat() {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ surface: 'dialer', sipUri: state.agentSipUri }),
+      // Dec 4, 2026 — call-audio fix: the heartbeat also says whether
+      // this tab's WebRTC client is actually REGISTERED
+      // (state.audioConnected). A live tab with a dead socket is the
+      // Dec 4 failure shape — the sweep's agent-leg re-dial must not
+      // ring a client whose own page says it is unregistered.
+      body: JSON.stringify({ surface: 'dialer', sipUri: state.agentSipUri, rtcLive: !!state.audioConnected }),
     }).catch(function () { /* fire-and-forget */ });
   } catch (e) { /* a failed heartbeat never breaks calling */ }
 }
@@ -1761,6 +1876,20 @@ async function connectAudio() {
         }
         if ((call.state === 'hangup' || call.state === 'destroy') && call === state.agentCall) state.agentCall = null;
         if ((call.state === 'hangup' || call.state === 'destroy') && call === state.inboundCall) hideInboundBanner();
+        // Dec 4, 2026 — hold sync: the SDK reports 'held'/'active' on
+        // the live leg after hold()/unhold() lands — trust it over our
+        // optimistic flag, so the Hold button never lies about the
+        // hold state. Identity-checked against the adopted leg (or the
+        // registry-resolved live object) so a stale object's state
+        // never flips the button.
+        if (call.state === 'held' || call.state === 'active') {
+          var __lv = null;
+          try { __lv = __liveCallFor(state.agentCall || state.inboundCall || null); } catch (e) { __lv = null; }
+          if (call === state.agentCall || call === state.inboundCall || (__lv && call === __lv)) {
+            manualCall.held = (call.state === 'held');
+            __holdRefreshButtons();
+          }
+        }
       } catch (e) { /* best-effort */ }
     });
     await client.connect();
@@ -2126,6 +2255,23 @@ function renderManualFrom() {
   }).join('');
 }
 async function ensureAudioForManualCall() {
+  // Dec 4, 2026 — call-audio fix: audioConnected can go STALE-true
+  // when the socket dies WITHOUT a signalingStateClosed notification
+  // (sleep / network drop / token death) — the same failure shape as
+  // conversations.html ensureRtc. Before reusing a client that only
+  // CLAIMS to be live, ask the socket itself (pinned bundle's Verto
+  // Connection.isAlive at client.session.connection). Fully
+  // typeof-guarded: a missing probe is a no-op, never a refusal.
+  if (state.rtcClient && state.audioConnected) {
+    try {
+      var __conn = state.rtcClient.session && state.rtcClient.session.connection;
+      if (__conn && typeof __conn.isAlive === 'boolean' && !__conn.isAlive) {
+        state.audioConnected = false;
+        try { await state.rtcClient.disconnect(); } catch (e) {}
+        state.rtcClient = null;
+      }
+    } catch (e) { /* probe failure never blocks a dial */ }
+  }
   if (state.rtcClient && state.audioConnected) return state.rtcClient;
   await connectAudio();
   // Wait for SIP registration before dialing: an agent leg dialed to
@@ -2159,6 +2305,12 @@ function finishManualCallUI(statusText) {
   manualCall.callId = null;
   manualCall.rang = false;
   manualCall.connectedAt = null;
+  // Dec 4, 2026 — mute/hold never leak into the next call: a muted
+  // mic or a held call resets here, every time.
+  manualCall.muted = false;
+  manualCall.held = false;
+  __muteRefreshButtons();
+  __holdRefreshButtons();
   state.agentCall = null;
   state.inboundCallId = null;
   state.inboundPhone = null;
@@ -2494,6 +2646,7 @@ function init() {
   document.getElementById('inboundDeclineBtn').addEventListener('click', function () { declineInboundCall(); });
   document.getElementById('inboundEndBtn').addEventListener('click', function () { endManualCall(); });
   initSpeakerToggle();
+  initMuteHoldToggle();
   document.getElementById('manualCallBtn').addEventListener('click', function () {
     onManualCallClick().catch(function (e) { toast('Call failed: ' + (e && e.message ? e.message : e)); });
   });

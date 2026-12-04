@@ -749,6 +749,12 @@
                option). Routes the seller's voice to the device's
                built-in speaker instead of the default output. -->
           <button class="btn small" id="inboundSpeakerBtn" type="button" title="Speaker">🔊 Speaker</button>
+          <!-- Mute + Hold ride the banner too (Dec 4, 2026 — Troy):
+               after Answer the banner IS the in-call control, so the
+               mic mute and the pause button must be here as well as
+               on the call box. Same handlers as the call-box pair. -->
+          <button class="btn small" id="inboundMuteBtn" type="button" title="Mute your microphone">🎙 Mute</button>
+          <button class="btn small" id="inboundHoldBtn" type="button" title="Hold the call">⏸ Hold</button>
         </div>
       </div>
       <div class="messages" id="messages">
@@ -864,7 +870,16 @@
                  option when calling a seller back). Same toggle as the
                  inbound banner — routes the seller's voice to the
                  device's built-in speaker. -->
-            <button class="btn small" id="callBoxSpeakerBtn" type="button" title="Speaker">🔊 Speaker</button>
+            <!-- Mute + Hold (Dec 4, 2026 — Troy, live: "We supposed to
+               have a mute button" / "We supposed to have a pause
+               button everything. This is a real dialer."). Mute cuts
+               Troy's mic (SDK muteAudio); Hold pauses the call
+               (SDK hold — the seller hears silence). Both sit next
+               to Speaker, never disabled — with no live call they
+               toast instead of doing nothing. -->
+          <button class="btn small" id="callBoxMuteBtn" type="button" title="Mute your microphone">🎙 Mute</button>
+          <button class="btn small" id="callBoxHoldBtn" type="button" title="Hold the call">⏸ Hold</button>
+          <button class="btn small" id="callBoxSpeakerBtn" type="button" title="Speaker">🔊 Speaker</button>
           </div>
           <!-- Post-call disposition (HighLevel's six custom
                dispositions). Shows after a call ends; one tap files
@@ -1169,7 +1184,7 @@ var rtcRefreshPending = false; /* token-expiry refresh deferred past a live call
 var rtcConnecting = false; /* a connect is in flight — never stack a second client on one credential */
 var rtcLastConnectStartAt = 0; /* ms — when the last connect (tap, refresh, or auto) started */
 var agentSipUri = ''; /* this tab's SIP URI, from the token response — who the server dials + who presence names */
-var callState = { callId: null, active: false, timer: null, agentCall: null, bridged: false, connectedAt: null, durTimer: null, phone: null, direction: null, outgoingPending: false, inboundCall: null, inboundCallId: null, inboundPhone: null };
+var callState = { callId: null, active: false, timer: null, agentCall: null, bridged: false, connectedAt: null, durTimer: null, phone: null, direction: null, outgoingPending: false, inboundCall: null, inboundCallId: null, inboundPhone: null, muted: false, held: false, dialing: false };
 
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -3534,7 +3549,12 @@ function renderThreadHead() {
   document.getElementById('threadDeleteBtn').disabled = !t;
   document.getElementById('threadArchiveBtn').disabled = !t;
   document.getElementById('sendText').placeholder = smsDnd ? 'DND is on for text messages — unblock SMS to send.' : 'Type a text…';
-  if (!callState.active) setCallButtons(!canSend, false);
+  // Dec 4, 2026 — standalone dialer: the Call buttons are NOT tied
+  // to canSend (texting) — the pod dials any typed number with no
+  // thread selected, so the idle state is enabled here. The disabled
+  // state itself is recomputed by refreshDialButtons inside
+  // setCallButtons (dialing / live call / digits in the box).
+  if (!callState.active) setCallButtons(false, false);
   if (!callState.active) hideCallBox();
   renderDialPod();
   if (!t) {
@@ -4683,7 +4703,12 @@ function sendPresenceHeartbeat() {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ surface: 'conversations', sipUri: agentSipUri }),
+      // Dec 4, 2026 — call-audio fix: the heartbeat also says whether
+      // this tab's WebRTC client is actually REGISTERED (rtcLive).
+      // A live tab with a dead socket is the Dec 4 failure shape —
+      // the sweep's agent-leg re-dial must not ring a client whose
+      // own page says it is unregistered.
+      body: JSON.stringify({ surface: 'conversations', sipUri: agentSipUri, rtcLive: !!rtcLive }),
     }).catch(function () { /* fire-and-forget */ });
   } catch (e) { /* a failed heartbeat never breaks calling */ }
 }
@@ -4915,6 +4940,102 @@ async function initSpeakerToggle() {
   if (__spk.on && __spk.deviceId) __spkApply();
 }
 /* ===== speaker output toggle — END ===== */
+/* ===== mute + hold (pause) — Dec 4, 2026, Troy: "We supposed to have
+   a mute button" + "We supposed to have a pause button everything.
+   This is a real dialer." Mute cuts Troy's mic (SDK muteAudio /
+   unmuteAudio on the live leg — verified in the pinned
+   @telnyx/webrtc v2.28.2 bundle); Hold pauses the call (SDK hold /
+   unhold — the seller hears silence, the leg's state goes 'held').
+   Both buttons live on the call box AND the inbound banner (after
+   Answer the banner IS the in-call control), and are NEVER disabled
+   — with no live call they toast instead of doing nothing (the Dec 2
+   speaker lesson: a dead button is worse than a toast). Neither
+   choice persists: mute/hold reset on every call end, so a muted mic
+   or a held call can never leak into the next call. */
+var __MUTE_BTNS = ['inboundMuteBtn', 'callBoxMuteBtn'];
+var __HOLD_BTNS = ['inboundHoldBtn', 'callBoxHoldBtn'];
+var __muteHoldWired = false;
+function __liveCallLeg() {
+  var call = null;
+  try {
+    if (typeof callState !== 'undefined' && callState) call = callState.agentCall || callState.inboundCall || null;
+    if (call && typeof __liveCallFor === 'function') { var lv = __liveCallFor(call); if (lv) call = lv; }
+  } catch (e) { call = null; }
+  return call;
+}
+function __muteRefreshButtons() {
+  for (var i = 0; i < __MUTE_BTNS.length; i++) {
+    var b = document.getElementById(__MUTE_BTNS[i]);
+    if (!b) continue;
+    b.disabled = false;
+    if (b.classList && b.classList.toggle) b.classList.toggle('muted-on', !!callState.muted);
+    b.textContent = callState.muted ? '🔇 Muted' : '🎙 Mute';
+    b.title = callState.muted ? 'Your microphone is muted — tap to unmute' : 'Mute your microphone';
+  }
+}
+function __holdRefreshButtons() {
+  for (var i = 0; i < __HOLD_BTNS.length; i++) {
+    var b = document.getElementById(__HOLD_BTNS[i]);
+    if (!b) continue;
+    b.disabled = false;
+    if (b.classList && b.classList.toggle) b.classList.toggle('held-on', !!callState.held);
+    b.textContent = callState.held ? '▶ Resume' : '⏸ Hold';
+    b.title = callState.held ? 'Call is on hold — tap to resume' : 'Hold the call';
+  }
+}
+function toggleMute() {
+  var leg = __liveCallLeg();
+  if (!leg) { if (typeof toast === 'function') toast('No live call to mute.'); return; }
+  try {
+    if (callState.muted) {
+      if (typeof leg.unmuteAudio === 'function') leg.unmuteAudio();
+      callState.muted = false;
+    } else {
+      if (typeof leg.muteAudio === 'function') leg.muteAudio();
+      callState.muted = true;
+    }
+  } catch (e) {
+    if (typeof toast === 'function') toast('Mute failed: ' + (e && e.message ? e.message : e));
+    return;
+  }
+  __muteRefreshButtons();
+}
+function toggleHold() {
+  var leg = __liveCallLeg();
+  if (!leg) { if (typeof toast === 'function') toast('No live call to hold.'); return; }
+  try {
+    if (callState.held) {
+      if (typeof leg.unhold === 'function') leg.unhold();
+      callState.held = false;
+    } else {
+      if (typeof leg.hold === 'function') leg.hold();
+      callState.held = true;
+    }
+  } catch (e) {
+    if (typeof toast === 'function') toast('Hold failed: ' + (e && e.message ? e.message : e));
+    return;
+  }
+  __holdRefreshButtons();
+}
+function initMuteHoldToggle() {
+  __muteRefreshButtons();
+  __holdRefreshButtons();
+  if (__muteHoldWired) return;
+  __muteHoldWired = true;
+  for (var i = 0; i < __MUTE_BTNS.length; i++) {
+    (function (id) {
+      var b = document.getElementById(id);
+      if (b) b.addEventListener('click', function () { toggleMute(); });
+    })(__MUTE_BTNS[i]);
+  }
+  for (var j = 0; j < __HOLD_BTNS.length; j++) {
+    (function (id) {
+      var b = document.getElementById(id);
+      if (b) b.addEventListener('click', function () { toggleHold(); });
+    })(__HOLD_BTNS[j]);
+  }
+}
+/* ===== mute + hold (pause) — END ===== */
 /* ---------- incoming-call banner (Answer / Decline) ---------- */
 /* A seller calling one of our numbers rings this browser via the
    agent leg — but only while Connect Audio is on. The SIP leg only
@@ -5353,6 +5474,27 @@ async function ensureRtc(cfg) {
     try { await rtcClient.disconnect(); } catch (e) {}
     rtcClient = null;
   }
+  // Dec 4, 2026 — call-audio fix: rtcLive can go STALE-true when the
+  // socket dies WITHOUT a signalingStateClosed notification (sleep /
+  // network drop / token death) — the page then dials a seller to a
+  // client that can never answer, the Dec 4 failure shape. Before
+  // reusing a client that only CLAIMS to be live, ask the socket
+  // itself: the pinned bundle's Verto Connection exposes isAlive
+  // (websocket readyState) at client.session.connection. Fully
+  // typeof-guarded: if the SDK shape is absent (or a future version
+  // moves it), the probe is a no-op and the old behaviour stands —
+  // a missing probe must never refuse a dial. A probe that says
+  // DEAD drops the client and reconnects below.
+  if (rtcClient && rtcLive) {
+    try {
+      var __conn = rtcClient.session && rtcClient.session.connection;
+      if (__conn && typeof __conn.isAlive === 'boolean' && !__conn.isAlive) {
+        rtcLive = false;
+        try { await rtcClient.disconnect(); } catch (e) {}
+        rtcClient = null;
+      }
+    } catch (e) { /* probe failure never blocks a dial */ }
+  }
   if (rtcClient) return rtcClient;
   var RTC = getTelnyxRTC();
   if (!RTC) throw new Error('Calling library failed to load — refresh and try again.');
@@ -5468,6 +5610,20 @@ async function ensureRtc(cfg) {
       }
       if ((call.state === 'hangup' || call.state === 'destroy') && call === callState.agentCall) callState.agentCall = null;
       if ((call.state === 'hangup' || call.state === 'destroy') && call === callState.inboundCall) hideInboundBanner();
+      // Dec 4, 2026 — hold sync: the SDK reports 'held'/'active' on
+      // the live leg after hold()/unhold() lands — trust it over our
+      // optimistic flag, so the Hold button never lies about the
+      // hold state. Identity-checked against the adopted leg (or the
+      // registry-resolved live object) so a stale object's state
+      // never flips the button.
+      if (call.state === 'held' || call.state === 'active') {
+        var __lv = null;
+        try { __lv = __liveCallFor(callState.agentCall || callState.inboundCall || null); } catch (e) { __lv = null; }
+        if (call === callState.agentCall || call === callState.inboundCall || (__lv && call === __lv)) {
+          callState.held = (call.state === 'held');
+          __holdRefreshButtons();
+        }
+      }
     } catch (e) { /* best-effort */ }
   });
   // Wait for telnyx.ready (SIP registration) before declaring audio
@@ -5523,6 +5679,30 @@ function setCallButtons(disabled, active) {
     if (active) { b.classList.add('danger'); if (triple[2]) b.classList.remove('primary'); }
     else { b.classList.remove('danger'); if (triple[2]) b.classList.add('primary'); }
   });
+  // Dec 4, 2026 — standalone dialer: the `disabled` param no longer
+  // owns the final disabled state. refreshDialButtons() recomputes
+  // it from the live state (see below) — the old rule (disabled
+  // with no thread) is what made keypad dialing impossible.
+  refreshDialButtons();
+}
+/* Dec 4, 2026 — standalone dialer (Troy: dial any number "just like
+   the one how go high level have theirs"): the top Call button opens
+   the pod with NO thread selected, and the pod's Call button dials
+   whatever is typed. Neither button is thread-gated anymore. The pod
+   Call enables when the box holds a dialable number (7+ digits);
+   while a dial is in flight both stay off so a double-tap cannot
+   double-dial; while a call is live both read End call and stay on. */
+function dialDigits() {
+  var el = document.getElementById('dialNumber');
+  return el ? String(el.value || '').replace(/\D/g, '') : '';
+}
+function refreshDialButtons() {
+  var cb = document.getElementById('callBtn');
+  var db = document.getElementById('dialCallBtn');
+  var dialing = !!callState.dialing;
+  var active = !!callState.active;
+  if (cb) cb.disabled = dialing;
+  if (db) db.disabled = dialing ? true : (active ? false : dialDigits().length < 7);
 }
 function finishCallUI(kind) {
   try { if (typeof clearInterval === 'function' && __reattachTimer) { clearInterval(__reattachTimer); __reattachTimer = null; } } catch (e) {}
@@ -5546,8 +5726,19 @@ function finishCallUI(kind) {
   callState.outgoingPending = false;
   callState.inboundCallId = null;
   callState.inboundPhone = null;
+  // Dec 4, 2026 — mute/hold never leak into the next call: a muted
+  // mic or a held call resets here, every time, so the next dial
+  // starts unmuted and unheld.
+  callState.muted = false;
+  callState.held = false;
+  callState.dialing = false;
+  __muteRefreshButtons();
+  __holdRefreshButtons();
   hideInboundBanner();
-  setCallButtons(!state.selectedThread, false);
+  // Dec 4, 2026 — standalone dialer: the Call buttons are no longer
+  // thread-gated (the pod dials any typed number), so the idle state
+  // is enabled, not disabled-for-no-thread.
+  setCallButtons(false, false);
   setCallStatus(finalText);
   showCallBox(finalText);
   setCallBoxDur(dur);
@@ -5746,8 +5937,12 @@ async function endCurrentCall() {
   finishCallUI('ended');
 }
 async function startCall(phone, from) {
-  var t = state.selectedThread;
-  if (!t) return;
+  // Dec 4, 2026 — standalone dialer (Troy: dial any number like
+  // HighLevel): startCall no longer requires a selected thread. With
+  // no thread the market falls back to state.market (or 'carolina')
+  // and the quiet-hours label drops the name. The thread, when one
+  // is selected, still supplies its market.
+  var t = state.selectedThread || {};
   hideDispositions();
   callState.phone = phone;
   callState.direction = 'outbound';
@@ -5765,6 +5960,7 @@ async function startCall(phone, from) {
   // number in the dialer and dials nothing.
   var qhOk = await quietHoursCheck(t.market || state.market || 'carolina', (t.name ? t.name + ' · ' : '') + (fmtPhone(phone) || phone));
   if (!qhOk) { if (btn) btn.dataset.state = 'on'; return; }
+  callState.dialing = true;
   setCallButtons(true, false);
   setCallStatus('Calling…');
   try {
@@ -5783,6 +5979,7 @@ async function startCall(phone, from) {
     var data = await callApi('', body);
     callState.callId = data.callId;
     callState.active = true;
+    callState.dialing = false;
     setCallButtons(false, true);
     setCallStatus('Calling…');
     showCallBox('Dialing…');
@@ -5790,6 +5987,7 @@ async function startCall(phone, from) {
     pollCallStatus();
   } catch (e) {
     callState.outgoingPending = false;
+    callState.dialing = false;
     setCallButtons(false, false);
     setCallStatus('');
     toast('Call failed: ' + (e && e.message ? e.message : e));
@@ -5798,19 +5996,28 @@ async function startCall(phone, from) {
 async function onCallClick() {
   if (callState.active) { await endCurrentCall(); return; }
   var t = state.selectedThread;
-  if (!t) return;
   // Like GoHighLevel, the thread's Call button does NOT dial. It
   // opens the dialer pod with the contact's number pre-filled; the
   // pod's green Call button is what places the call.
   // Dec 2, 2026 — Mac Conversations fix: opening the dialer also
   // opens the keypad drawer, so Troy sees the dial pad (the pod is
   // always visible at the pane bottom now — no scrollIntoView).
+  // Dec 4, 2026 — standalone dialer: the top Call button opens the
+  // pod EVEN WITH NO THREAD selected (keypad dialing, like
+  // HighLevel) — the old `if (!t) return` made that impossible.
+  // And it NEVER overwrites a number Troy already typed: the
+  // thread's number pre-fills ONLY when the box is empty.
+  if (!t) state.dialPodStandalone = true;
   var pod = document.getElementById('dialerPod');
   if (pod) {
     pod.classList.remove('hidden');
     renderDialPod();
     var input = document.getElementById('dialNumber');
-    if (input) { input.value = fmtPhone(t.phone) || t.phone; input.focus(); input.select(); }
+    if (input) {
+      if (t && !input.value.trim()) { input.value = fmtPhone(t.phone) || t.phone; input.focus(); input.select(); }
+      else { input.focus(); }
+      refreshDialButtons();
+    }
     setDialKeypad(true);
     pod.classList.add('dialer-flash');
     setTimeout(function () { pod.classList.remove('dialer-flash'); }, 1200);
@@ -5820,8 +6027,8 @@ async function onCallClick() {
    thread's number) from whichever of our numbers is picked. */
 async function onDialCallClick() {
   if (callState.active) { await endCurrentCall(); return; }
-  var t = state.selectedThread;
-  if (!t) return;
+  // Dec 4, 2026 — standalone dialer: no selectedThread gate. The pod
+  // dials whatever is typed (startCall falls back to state.market).
   var phone = document.getElementById('dialNumber').value.trim();
   if (!phone) { toast('Enter a number to call.'); return; }
   var fromSel = document.getElementById('dialFrom');
@@ -6044,8 +6251,13 @@ function renderDialPod() {
   var pod = document.getElementById('dialerPod');
   var t = state.selectedThread;
   if (!pod) return;
-  pod.classList.toggle('hidden', !t);
-  if (!t) { dialPodThreadKey = null; return; }
+  // Dec 4, 2026 — standalone dialer: the pod stays visible when Troy
+  // opened it for keypad dialing with no thread (dialPodStandalone),
+  // not just when a thread is selected. Selecting a thread clears
+  // standalone mode — the pod then follows the thread as before.
+  if (t) state.dialPodStandalone = false;
+  pod.classList.toggle('hidden', !t && !state.dialPodStandalone);
+  if (!t) { dialPodThreadKey = null; refreshDialButtons(); return; }
   renderDialFrom();
   // Dec 1, 2026 — the composer From used to render only at
   // numbers-load time, so opening a thread never re-defaulted it.
@@ -6064,6 +6276,9 @@ function renderDialPod() {
 function dialKeypadPress(key) {
   var input = document.getElementById('dialNumber');
   if (input) input.value = (input.value || '') + key;
+  // Dec 4, 2026 — standalone dialer: a keypad digit can make the box
+  // dialable, so re-evaluate the pod Call button on every press.
+  refreshDialButtons();
   if (callState.active && callState.agentCall) {
     try {
       if (typeof callState.agentCall.dtmf === 'function') callState.agentCall.dtmf(key);
@@ -7001,6 +7216,10 @@ function init() {
     document.getElementById('dialCallBtn').addEventListener('click', function () {
     onDialCallClick().catch(function (e) { toast('Call failed: ' + (e && e.message ? e.message : e)); });
   });
+  // Dec 4, 2026 — standalone dialer: typing in the pod's number box
+  // enables the pod Call button the moment the box holds a dialable
+  // number (7+ digits), with or without a thread selected.
+  document.getElementById('dialNumber').addEventListener('input', function () { refreshDialButtons(); });
   // Dec 2, 2026 — Mac Conversations fix: the keypad drawer toggle.
   document.getElementById('dialKeypadToggle').addEventListener('click', function () {
     setDialKeypad(!state.dialKeypadOpen);
@@ -7022,6 +7241,7 @@ function init() {
     showCallDetails(t.messages[idx]);
   });
   initSpeakerToggle();
+  initMuteHoldToggle();
   document.getElementById('inboundAnswerBtn').addEventListener('click', function () { answerInboundCall(); });
   document.getElementById('inboundDeclineBtn').addEventListener('click', function () { declineInboundCall(); });
   document.getElementById('inboundEndBtn').addEventListener('click', function () { endCurrentCall(); });

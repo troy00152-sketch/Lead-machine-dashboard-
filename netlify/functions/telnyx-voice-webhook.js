@@ -74,6 +74,12 @@ function voiceTokenLib() {
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+// Bridge retry budget (Dec 4, 2026 — call-audio fix): 3 attempts
+// inside the 10s webhook budget (immediate, +750ms, +1500ms ≈ 2.3s
+// + Telnyx round trips). The sweep's case (c) retries again later
+// for anything still stuck.
+const BRIDGE_ATTEMPTS = 3;
+const BRIDGE_BACKOFF_MS = [750, 1500];
 function withTimeout(promise, ms) {
   // A rejection (or a late settle after the timeout) must never become
   // an unhandled rejection — map every outcome to a value, null on
@@ -102,6 +108,20 @@ async function safeVoice(fn, label) {
   } catch (e) {
     console.error('[telnyx-voice-webhook] ' + label + ' failed:', (e && e.message) || e);
     return null;
+  }
+}
+
+// safeVoice's twin for calls whose failure detail must SURVIVE (Dec 4,
+// 2026 — bridge fix): returns { ok, value, error } so the caller can
+// stamp the exact Telnyx error into the pairing instead of a bare
+// code. safeVoice still swallows into unreachable Netlify logs only.
+async function safeVoiceErr(fn, label) {
+  try {
+    return { ok: true, value: await fn() };
+  } catch (e) {
+    const msg = String((e && e.message) || e);
+    console.error('[telnyx-voice-webhook] ' + label + ' failed:', msg);
+    return { ok: false, value: null, error: msg };
   }
 }
 
@@ -429,24 +449,82 @@ async function applyThreadCallEvent(evt, event, state) {
       (rec.sellerAnswered || rec.sellerHuman || rec.amdResult === 'machine')
     );
   }
+  // Dec 4, 2026 — bridge retry (call-audio fix): the old code tried
+  // the bridge ONCE and, on any failure, stamped a detail-less
+  // 'bridge-failed' and never tried again — while the seller and the
+  // agent both sat answered and unheard. Telnyx portal logs proved
+  // the bridge POST never arrived on the Dec 4 failures, so the
+  // failure was upstream (a transient Netlify→Telnyx fetch fault is
+  // the leading candidate) and a retry is the correct repair.
+  // Up to BRIDGE_ATTEMPTS tries inside the 10s webhook budget
+  // (~750ms + ~1500ms backoff), each with a FRESH command_id (a
+  // re-used id is silently ignored by Telnyx for the same
+  // call_control_id). A 422 'already bridged' counts as success —
+  // Telnyx may already have bridged the legs. A 404 / leg-gone
+  // error is fatal (no retry — there is nothing left to bridge).
+  // On final failure the SHORT code stays 'bridge-failed' (the
+  // race test asserts it) and the EXACT Telnyx error lands in
+  // lastErrorDetail, so the next failure is diagnosable from the
+  // Command Center without Netlify logs.
   async function maybeBridge() {
     // Never bridge twice: the agent branch, the seller branch and
     // the AMD branch can all fire maybeBridge for the same call, and
     // a second bridge to Telnyx 422s (or worse). The first bridge
     // sets status 'bridged'; everything after it is a no-op.
     if (rec.status === 'bridged') return;
-    if (canBridge()) {
-      const ok = await safeVoice(() => v.bridge(rec.sellerLeg, rec.agentLeg), 'bridge thread call');
-      // Only report 'bridged' when Telnyx accepted the bridge. A
-      // failed bridge used to be recorded as bridged anyway, so the
-      // page stopped ringing while nobody could hear anybody.
-      // bridgedAt/wasBridged feed the thread call-history entry
-      // (duration + completed-vs-missed) written when the call ends.
-      if (ok !== null) {
+    if (!canBridge()) return;
+    rec.bridgeRetries = rec.bridgeRetries || 0;
+    const callKey = String(found && found.callId ? found.callId : rec.sellerLeg || 'call').slice(-8);
+    for (let attempt = 1; attempt <= BRIDGE_ATTEMPTS; attempt++) {
+      if (attempt > 1) await sleep(BRIDGE_BACKOFF_MS[attempt - 2] || 1500);
+      // A hangup that landed between attempts ends the retry loop:
+      // bridging dead legs only manufactures errors.
+      if (rec.status === 'ended') return;
+      rec.bridgeRetries += 1;
+      const res = await safeVoiceErr(
+        () =>
+          v.bridge(rec.sellerLeg, rec.agentLeg, {
+            commandId: 'brg-' + callKey + '-' + rec.bridgeRetries + '-' + Date.now().toString(36),
+          }),
+        'bridge thread call (attempt ' + attempt + ')'
+      );
+      if (res.ok) {
+        // Only report 'bridged' when Telnyx accepted the bridge. A
+        // failed bridge used to be recorded as bridged anyway, so the
+        // page stopped ringing while nobody could hear anybody.
+        // bridgedAt/wasBridged feed the thread call-history entry
+        // (duration + completed-vs-missed) written when the call ends.
         rec.status = 'bridged';
         rec.wasBridged = true;
         rec.bridgedAt = rec.bridgedAt || Date.now();
-      } else rec.lastError = 'bridge-failed';
+        if (rec.lastError === 'bridge-failed') rec.lastError = '';
+        rec.lastErrorDetail = '';
+        return;
+      }
+      const msg = res.error || '';
+      // Telnyx already bridged the legs (e.g. a duplicate bridge
+      // racing ours, or the sweep's retry landing first): the call
+      // is bridged in fact, so record it as bridged, not failed.
+      if (/already bridged/i.test(msg)) {
+        rec.status = 'bridged';
+        rec.wasBridged = true;
+        rec.bridgedAt = rec.bridgedAt || Date.now();
+        if (rec.lastError === 'bridge-failed') rec.lastError = '';
+        rec.lastErrorDetail = '';
+        return;
+      }
+      // Leg gone (404 / no longer active): retrying cannot help.
+      if (/HTTP 404|not found|no longer active/i.test(msg)) {
+        rec.lastError = 'bridge-failed';
+        rec.lastErrorDetail = msg.slice(0, 500);
+        return;
+      }
+      // Transient (5xx / network / 429): retry while attempts remain.
+      if (attempt === BRIDGE_ATTEMPTS) {
+        rec.lastError = 'bridge-failed';
+        rec.lastErrorDetail = msg.slice(0, 500);
+        return;
+      }
     }
   }
   // The leg that answered is the agent leg: claim it, and hang up any
@@ -591,6 +669,9 @@ async function applyThreadCallEvent(evt, event, state) {
     // proves the inbound leg was answered (Nov 28, 2026 — the Sam
     // auto-bridge + the webhook backstop can both answer the leg).
     if (rec.lastError === 'bridge-failed' || rec.lastError === 'inbound-answer-failed') rec.lastError = '';
+    // The detail goes with the code: a bridged call carries no
+    // bridge error (Dec 4, 2026 — bridge fix).
+    rec.lastErrorDetail = '';
   } else if (type === 'call.hangup') {
     if (found.role === 'agent') {
       // A losing agent leg hanging up (inbound rang several) is not
