@@ -13,6 +13,17 @@
 //   {calls: {<sellerCallControlId>: {key, phone, sellerLeg, agentLeg,
 //     status: 'dialing'|'bridged'|'machine'|'ended', agentAnswered,
 //     sellerHuman, sellerAnswered, startedAt, updatedAt}}}
+// Buyer-blast forward records live in the SAME doc under 'forwards'
+// (Dec 3, 2026 — the transfer owns the call, not the thread-call
+// state machine, so a forward is deliberately NOT a pairing):
+//   {forwards: {<callerCallControlId>: {key, route: 'buyer-forward',
+//     market, phone, from, to, sellerLeg, forwardLeg,
+//     status: 'forwarding'|'bridged'|'ended', wasBridged, bridgedAt,
+//     endedAt, agentAnswered, sellerAnswered, loggedToThread,
+//     fallbackTaken, startedAt, updatedAt}}}
+// The sweep and watchdog only read .calls, so a forward record is
+// invisible to both. telnyx-voice-webhook.js drives forwards via
+// exports._thread.findForward.
 // telnyx-voice-webhook.js drives them via exports._thread.
 //
 // FAIL CLOSED: voice not configured -> 503 {configured:false};
@@ -277,6 +288,19 @@ function findByLeg(pairings, callControlId) {
     }
   }
   return null;
+}
+
+// Buyer-blast forward lookup (Dec 3, 2026): the transfer leg's
+// events carry client_state kind 'buyer-forward' with key = the
+// caller's leg id; the caller's leg is keyed by its own id in
+// pairings.forwards. Pure lookup — no I/O. threadState is the
+// decoded client_state of the event ({} when absent).
+function findForward(pairings, callControlId, threadState) {
+  const forwards = (pairings && pairings.forwards) || {};
+  if (threadState && threadState.kind === 'buyer-forward' && threadState.key) {
+    return forwards[threadState.key] || null;
+  }
+  return forwards[callControlId] || null;
 }
 
 // SIP URIs of every voice credential we have minted (one per browser
@@ -913,7 +937,7 @@ async function logCallToThread(event, rec) {
 
 // Pairing surface shared with telnyx-voice-webhook.js (same
 // cross-require pattern as telnyx-webhook -> cc-bot-hook).
-exports._thread = { loadPairings, savePairings, findByLeg, loadPending, savePending, clearPending, mergePending, logCallToThread, HL_DISPOSITIONS };
+exports._thread = { loadPairings, savePairings, findByLeg, findForward, loadPending, savePending, clearPending, mergePending, logCallToThread, HL_DISPOSITIONS };
 
 // The voice webhook rings the agent's browser for inbound calls, so it
 // needs the same SIP URI derivation as the dialer start flow.

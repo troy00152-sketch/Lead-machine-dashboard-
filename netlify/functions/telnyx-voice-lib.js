@@ -319,6 +319,38 @@ async function bridge(callControlId, otherCallControlId, opts) {
   return { bridged: true, callControlId, otherCallControlId };
 }
 
+// Transfer (blind) an active call to a new destination. Telnyx dials
+// `to` and bridges the caller the moment it answers — no further
+// webhook handling is needed for the connect itself. If the
+// destination never answers, the caller's leg stays active (Telnyx:
+// "the original call will remain active and may be issued additional
+// commands, potentially transferring the call to an alternate
+// destination"), so the caller can be re-routed instead of dropped.
+// Used by the buyer-blast forward (telnyx-voice-webhook.js): inbound
+// voice on the three dedicated buyer-blast numbers goes to Troy's
+// buyers-only number, because the portal's automatic call-forwarding
+// switch is rejected on Call Control numbers. `from` defaults to the
+// dialed number when omitted (Telnyx: "will default to the `to`
+// number of the original call") — the caller id Troy sees is the
+// buyer-blast line the buyer dialed. timeoutSecs: Telnyx defaults
+// to 30; a transfer timeout hangs the call up instead of reaching
+// voicemail, so callers pass a budget that clears Troy's carrier
+// voicemail (~20-25s of ringing).
+// opts.targetLegClientState tags the new leg's webhooks (base64
+// client_state, same as createCall's clientState).
+async function transfer(callControlId, opts) {
+  const o = opts || {};
+  if (!o.to) throw new Error('transfer destination (to) is required.');
+  const body = { to: lib.toE164(o.to) };
+  if (o.from) body.from = lib.toE164(o.from);
+  if (typeof o.timeoutSecs === 'number' && o.timeoutSecs > 0) body.timeout_secs = Math.floor(o.timeoutSecs);
+  if (o.commandId) body.command_id = String(o.commandId);
+  if (o.clientState) body.client_state = encodeClientState(o.clientState);
+  if (o.targetLegClientState) body.target_leg_client_state = encodeClientState(o.targetLegClientState);
+  await callAction(callControlId, 'transfer', body, o);
+  return { transferred: true, callControlId, to: body.to };
+}
+
 async function startRecording(callControlId, opts) {
   const o = opts || {};
   await callAction(callControlId, 'record_start', { format: 'mp3', channels: 'single' }, o);
@@ -340,6 +372,7 @@ module.exports = {
   hangup,
   answer,
   bridge,
+  transfer,
   startRecording,
 };
 

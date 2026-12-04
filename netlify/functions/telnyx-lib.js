@@ -27,7 +27,26 @@ const SENDER_POOLS = {
   kansascity: [], // 816 — fill after purchase
   cleveland: [], // 216 — fill after purchase
   florida: [], // 904 — fill after purchase
-  alabama: [], // 205 — fill after purchase (Troy approved Dec 3, 2026; five numbers)
+  alabama: ['+12059739511', '+12059739467', '+12058789454', '+12059279237', '+12059907274'], // 205 — purchased Dec 3, 2026 (Order 18da5df1-3047-4d5d-b287-05dec01b93eb)
+};
+
+// Dedicated buyer-blast send-from numbers — ONE per market, purchased
+// Dec 3, 2026 with the seller numbers (Order
+// 18da5df1-3047-4d5d-b287-05dec01b93eb). These are their own set and
+// NEVER go in SENDER_POOLS above (Nov 16 rule: never burn the seller
+// numbers' reputation — a blast is a bulk send, so it rides its own
+// number). cc-buyer-blast.js sends from the market's entry here when
+// one exists, and falls back to the market's SENDER_POOLS round-robin
+// when it does not (kansascity / cleveland / florida have no dedicated
+// buyer-blast number yet). Inbound voice on these numbers is MEANT to
+// forward to Troy's buyers-only number (203) 565-7810 (the HighLevel
+// setup) — the Telnyx portal rejects that switch on Call Control
+// numbers as of Dec 3, 2026, so it is not live yet; separate fix, not
+// this file.
+const BUYER_BLAST_SENDERS = {
+  alabama: '+12058809829', // 205 — Alabama buyer blast (Graysville, AL)
+  carolina: '+12527511885', // 252 — Greenville NC buyer blast
+  indianapolis: '+13174636743', // 317 — Indianapolis buyer blast
 };
 
 const MARKET_AREA_CODES = {
@@ -302,6 +321,7 @@ module.exports = {
   TELNYX_API_URL,
   MESSAGING_PROFILE_ID,
   SENDER_POOLS,
+  BUYER_BLAST_SENDERS,
   MARKET_AREA_CODES,
   digitsOnly,
   toE164,

@@ -758,6 +758,254 @@ function isSamCall(fromStr, toStr) {
   return true;
 }
 
+// ---- buyer-blast forward (Dec 3, 2026) ----
+// Inbound voice on the three dedicated buyer-blast numbers
+// (telnyx-lib BUYER_BLAST_SENDERS: Alabama 205, Carolina 252,
+// Indianapolis 317) is transferred to Troy's buyers-only number
+// (203) 565-7810. The Telnyx portal rejects the automatic
+// call-forwarding switch on these numbers ("You cannot use automatic
+// call forwarding with a Call Control or TeXML-utilizing number"),
+// so the forward is a Call Control `transfer` issued on
+// call.initiated — Telnyx's own documented time-of-day-routing
+// pattern ("a single transfer on call.initiated — Telnyx dials the
+// destination and bridges the caller when it answers").
+//   * No pairing is created: the transfer owns the call, not the
+//     thread-call state machine. A pairing would route the transfer
+//     leg through applyThreadCallEvent, whose agent-leg hangup
+//     branch fires the PSTN fallback — dialing Troy a second time.
+//     The forward record (pairings.forwards, keyed by the caller's
+//     leg id) is the only state: it correlates the transfer leg's
+//     events, drives the thread call-history entry, and absorbs
+//     redeliveries. The sweep and watchdog only read
+//     pairings.calls, so a forward record is invisible to both.
+//   * If the transfer API call itself fails, the call falls through
+//     to the Sam/browser routing below — the caller still reaches
+//     Troy's browser instead of dying.
+//   * If the transfer leg never connects (timeout / declined /
+//     busy), the caller's leg stays active per Telnyx, and the
+//     leg-B hangup handler routes it to the browser path
+//     (handleForwardEvent below).
+//   * Calls FROM Troy / Paula / Google Voice, or from one of our
+//     own Telnyx numbers (dialer/Mac test calls present a pool
+//     CLI), never forward — they keep the browser path, same rule
+//     as the Sam bypass.
+//   * timeout_secs 60: Troy's carrier voicemail engages at ~20-25s
+//     of ringing; a transfer timeout hangs the call up instead of
+//     reaching voicemail, so the budget must clear voicemail.
+const BUYER_FORWARD_TO = '+12035657810'; // Troy's buyers-only number
+const BUYER_FORWARD_TIMEOUT_SECS = 60;
+const BUYER_FORWARD_PRUNE_MS = 7 * 24 * 60 * 60 * 1000; // forward tombstones older than this are dropped
+
+function buyerBlastNumbers() {
+  const map = (telnyxLib.BUYER_BLAST_SENDERS && typeof telnyxLib.BUYER_BLAST_SENDERS === 'object') ? telnyxLib.BUYER_BLAST_SENDERS : {};
+  const out = {};
+  for (const [market, num] of Object.entries(map)) {
+    try { out[market] = telnyxLib.phoneKey(num); } catch (e) { /* skip junk */ }
+  }
+  return out; // {market: phoneKey}
+}
+
+// Returns the market ('alabama' | 'carolina' | 'indianapolis') when
+// this inbound call is a buyer calling a buyer-blast number, else
+// false. The dialed number must be one of the three; the caller must
+// not be one of our own numbers (Troy testing).
+function isBuyerBlastCall(fromStr, toStr) {
+  let toKey = '';
+  try { toKey = telnyxLib.phoneKey(toStr || ''); } catch (e) { return false; }
+  const blast = buyerBlastNumbers();
+  const market = Object.keys(blast).find((m) => blast[m] === toKey);
+  if (!market) return false;
+  let fromKey = '';
+  try { fromKey = telnyxLib.phoneKey(fromStr || ''); } catch (e) { return false; }
+  if (!fromKey) return false;
+  if (samBypassNumbers().includes(fromKey)) return false; // Troy / Paula / GV testing
+  // A call FROM one of our own numbers is Troy testing from the
+  // dialer/Mac (presents a pool CLI) — rings Troy, never forwards.
+  const ownKeys = new Set(Object.values(blast));
+  for (const list of Object.values(telnyxLib.SENDER_POOLS || {})) {
+    for (const n of list || []) {
+      try { ownKeys.add(telnyxLib.phoneKey(n)); } catch (e) { /* skip junk */ }
+    }
+  }
+  if (ownKeys.has(fromKey)) return false;
+  return market;
+}
+
+// The transfer leg's events carry client_state kind 'buyer-forward'
+// (key = the caller's leg id); the caller's leg is keyed by its own
+// id in pairings.forwards. Returns the forward record or null.
+function findForwardRecord(pairings, callControlId, threadState) {
+  const forwards = (pairings && pairings.forwards) || {};
+  if (threadState && threadState.kind === 'buyer-forward' && threadState.key) {
+    return forwards[threadState.key] || null;
+  }
+  return forwards[callControlId] || null;
+}
+
+// Issue the transfer for a buyer-blast inbound call. Returns the
+// handled result on success, null when the transfer was rejected
+// (caller falls through to normal routing). The forward record is
+// saved BEFORE the transfer so the transfer leg's events and the
+// caller's hangup can find it even if the API call is slow; on a
+// rejected transfer the record is dropped again so the fall-through
+// path owns the call cleanly.
+async function handleBuyerBlastForward(evt, event, fromStr, toStr, callControlId, pairings, now, market) {
+  const v = voiceLib();
+  if (!pairings.forwards || typeof pairings.forwards !== 'object') pairings.forwards = {};
+  // Redelivery guard: a retried call.initiated must never re-issue
+  // the transfer. The record is the dedupe marker (the transfer's
+  // command_id is deterministic per call as a second guard — Telnyx
+  // ignores a repeated command_id for the same call_control_id).
+  const existing = pairings.forwards[callControlId];
+  if (existing && existing.status !== 'ended') {
+    return { handled: true, duplicate: true, inbound: true, forwarded: true, status: existing.status || 'forwarding' };
+  }
+  // Prune tombstones older than a week (same write, no extra I/O).
+  for (const [id, rec] of Object.entries(pairings.forwards)) {
+    if (rec && (rec.endedAt || rec.startedAt || 0) < now - BUYER_FORWARD_PRUNE_MS) delete pairings.forwards[id];
+  }
+  const fwd = {
+    key: callControlId,
+    route: 'buyer-forward',
+    market,
+    phone: fromStr || '',
+    from: fromStr || '',
+    to: toStr || null,
+    sellerLeg: callControlId,
+    forwardLeg: null,
+    status: 'forwarding',
+    direction: 'inbound',
+    startedAt: now,
+    updatedAt: now,
+  };
+  pairings.forwards[callControlId] = fwd;
+  await callApi._thread.savePairings(pairings, event);
+  const transferred = await safeVoice(
+    () =>
+      v.transfer(callControlId, {
+        to: BUYER_FORWARD_TO,
+        from: toStr || undefined,
+        timeoutSecs: BUYER_FORWARD_TIMEOUT_SECS,
+        commandId: 'fwd-' + String(callControlId).slice(-12),
+        targetLegClientState: { kind: 'buyer-forward', key: callControlId },
+      }),
+    'transfer buyer-blast call to Troy'
+  );
+  if (transferred === null) {
+    // Transfer rejected (422: call already gone, invalid params) —
+    // drop the record so the call falls through to normal routing
+    // below and the caller still reaches Troy's browser.
+    delete pairings.forwards[callControlId];
+    await callApi._thread.savePairings(pairings, event);
+    console.error('[telnyx-voice-webhook] buyer-blast transfer failed for ' + callControlId + ' — falling through to normal routing');
+    return null;
+  }
+  return { handled: true, inbound: true, forwarded: true, status: 'forwarding', market };
+}
+
+// Events for a forwarded call (both legs). Leg B is the transfer leg
+// to Troy's cell; leg A is the buyer. Neither has a pairing, so
+// without this handler both legs fall to the missed-call backstop:
+// leg B's hangup would open a phantom thread for Troy's own number,
+// and leg A's hangup would log every forwarded conversation as a
+// missed call. The forward tombstone stays after the call ends so a
+// redelivered hangup is absorbed instead of double-logging.
+async function handleForwardEvent(evt, event, fwdRec, threadState, callControlId, pairings) {
+  const type = evt && evt.event_type;
+  const now = Date.now();
+  const isLegB = (threadState && threadState.kind === 'buyer-forward') || (fwdRec.forwardLeg && fwdRec.forwardLeg === callControlId);
+  const save = async () => {
+    fwdRec.updatedAt = now;
+    await callApi._thread.savePairings(pairings, event);
+  };
+  // ---- transfer leg (leg B: Telnyx -> Troy's cell) ----
+  if (isLegB) {
+    if (type === 'call.initiated') {
+      if (!fwdRec.forwardLeg) fwdRec.forwardLeg = callControlId;
+      await save();
+      return { handled: true, forward: true, leg: 'b', event: 'initiated' };
+    }
+    if (type === 'call.bridged' || type === 'call.answered') {
+      // Troy (or his voicemail) picked up — Telnyx bridges the
+      // caller. Both legs are live from here; the thread entry is
+      // written when leg A hangs up.
+      fwdRec.forwardLeg = fwdRec.forwardLeg || callControlId;
+      fwdRec.status = 'bridged';
+      fwdRec.wasBridged = true;
+      fwdRec.bridgedAt = fwdRec.bridgedAt || now;
+      fwdRec.agentAnswered = true;
+      fwdRec.sellerAnswered = true;
+      await save();
+      return { handled: true, forward: true, leg: 'b', event: type };
+    }
+    if (type === 'call.hangup') {
+      if (fwdRec.wasBridged || fwdRec.fallbackTaken || fwdRec.status === 'ended') {
+        // Bridged: the conversation happened (leg A closes the
+        // record). Ended: the caller already hung up — nothing to
+        // fall back to. Fallback taken: a redelivery — absorb it.
+        await save();
+        return { handled: true, forward: true, leg: 'b', event: 'hangup', bridged: !!fwdRec.wasBridged };
+      }
+      // Still 'forwarding': the transfer never connected (timeout /
+      // declined / busy) and the caller is still on the line — route
+      // them to Troy's browser instead of leaving them ringing.
+      fwdRec.fallbackTaken = true;
+      fwdRec.status = 'ended';
+      fwdRec.endedAt = now;
+      await save();
+      const res = await handleInboundCallBrowser(evt, event, fwdRec.from || '', fwdRec.to || '', fwdRec.key, pairings, now);
+      // Stamp the browser pairing with the reason (the browser path
+      // does not know a forward failed) — the same pairings object
+      // was just saved by the browser path, so save once more.
+      if (pairings.calls && pairings.calls[fwdRec.key]) {
+        pairings.calls[fwdRec.key].forwardFailed = true;
+        await callApi._thread.savePairings(pairings, event);
+      }
+      return { handled: true, forward: true, leg: 'b', event: 'hangup', bridged: false, fallback: res };
+    }
+    return { handled: true, forward: true, leg: 'b', event: type || 'unknown' };
+  }
+  // ---- caller leg (leg A: buyer -> buyer-blast number) ----
+  if (type === 'call.bridged' || type === 'call.answered') {
+    fwdRec.status = 'bridged';
+    fwdRec.wasBridged = true;
+    fwdRec.bridgedAt = fwdRec.bridgedAt || now;
+    fwdRec.sellerAnswered = true;
+    await save();
+    return { handled: true, forward: true, leg: 'a', event: type };
+  }
+  if (type === 'call.hangup') {
+    // The call ended: write the thread entry once (completed with
+    // duration when bridged, missed when the transfer never
+    // connected). The tombstone stays so a redelivered hangup is
+    // absorbed instead of double-logging (or hitting the backstop).
+    if (fwdRec.status !== 'ended') {
+      fwdRec.status = 'ended';
+      fwdRec.endedAt = now;
+    }
+    if (!fwdRec.loggedToThread) {
+      try {
+        const logged = await callApi._thread.logCallToThread(event, {
+          phone: fwdRec.phone || fwdRec.from || '',
+          to: fwdRec.to || '',
+          market: fwdRec.market || '',
+          direction: 'inbound',
+          status: fwdRec.status,
+          wasBridged: !!fwdRec.wasBridged,
+          sellerAnswered: !!fwdRec.sellerAnswered,
+          agentAnswered: !!fwdRec.agentAnswered,
+          bridgedAt: fwdRec.bridgedAt || null,
+          endedAt: fwdRec.endedAt || now,
+        });
+        if (logged) fwdRec.loggedToThread = true;
+      } catch (e) { /* thread logging never fails a webhook */ }
+    }
+    await save();
+    return { handled: true, forward: true, leg: 'a', event: 'hangup', status: fwdRec.status };
+  }
+  return { handled: true, forward: true, leg: 'a', event: type || 'unknown' };
+}
+
 // ---- inbound calls (someone dials one of our numbers) ----
 // An inbound call.initiated carries no client_state and no pairing.
 // We ring the agent's browser (the stored voice credential's SIP URI)
@@ -813,6 +1061,18 @@ async function handleInboundCall(evt, event) {
       inbound: true,
       status: pairings.calls[callControlId].status || 'ringing',
     };
+  }
+  // Buyer-blast forward (Dec 3, 2026): inbound on the three
+  // dedicated buyer-blast numbers goes to Troy's buyers-only number
+  // via Call Control transfer — the portal forwarding switch is
+  // rejected on Call Control numbers. A failed transfer falls
+  // through to the Sam/browser routing below.
+  const blastMarket = isBuyerBlastCall(fromStr, toStr);
+  if (blastMarket) {
+    const fwd = await handleBuyerBlastForward(evt, event, fromStr, toStr, callControlId, pairings, now, blastMarket);
+    if (fwd) return fwd;
+    // Transfer rejected — handleBuyerBlastForward already logged it;
+    // fall through to the Sam/browser routing below.
   }
   // Sam route (Nov 27, 2026): real seller calls on the five Carolina
   // numbers go to Sam; Troy's own calls + every other number keep the
@@ -1275,6 +1535,16 @@ async function applyCallEvent(evt, event) {
     if (callApi._thread.findByLeg(pairings, callControlId)) {
       return applyThreadCallEvent(evt, event, threadState);
     }
+    // Buyer-blast forward legs (Dec 3, 2026): no pairing by design —
+    // the transfer owns the call. Leg B (the transfer leg to Troy)
+    // carries client_state kind 'buyer-forward' with key = leg A's
+    // call_control_id; leg A is keyed by its own id in
+    // pairings.forwards. Without this branch both legs fall to the
+    // missed-call backstop: leg B's hangup would open a phantom
+    // thread for Troy's own number, and leg A's hangup would log
+    // every forwarded conversation as a missed call.
+    const fwdRec = findForwardRecord(pairings, callControlId, threadState);
+    if (fwdRec) return handleForwardEvent(evt, event, fwdRec, threadState, callControlId, pairings);
   }
 
   // Inbound calls: no client_state, no pairing — the caller dialed one

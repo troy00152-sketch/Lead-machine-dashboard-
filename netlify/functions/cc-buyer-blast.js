@@ -13,8 +13,12 @@
 // CHANNELS (selectable by `channel`: 'sms' | 'email' | 'both'):
 //   SMS   — Telnyx, via the same telnyx-lib.sendSms the CC workflow
 //           engine uses (same "Seller Outreach" messaging profile,
-//           same per-market sender pools, A2P CAY6B5F). The send-from
-//           number is the deal market's Telnyx pool number.
+//           A2P CAY6B5F). The send-from number is the deal market's
+//           DEDICATED buyer-blast number (telnyx-lib
+//           BUYER_BLAST_SENDERS) when one exists; otherwise the
+//           market's SENDER_POOLS round-robin. Buyer-blast numbers
+//           are their own set — never the seller pools (Nov 16 rule:
+//           never burn the seller numbers' reputation).
 //   Email — Mailgun Messages API, same sender identity as the LOI
 //           lane (Direct Property Buyers <offers@mail.directpropertybuyersllc.com>,
 //           domain mail.directpropertybuyersllc.com).
@@ -77,9 +81,9 @@
 //      (same step as the LOI lane) — this function only READS it.
 //      SMS fails closed the same way: a missing TELNYX_API_KEY, or
 //      an empty sender pool for the deal market, is a 503 before any
-//      send. Today only Carolina has Telnyx sender numbers
-//      (252 pool, purchased Nov 25); Indianapolis / Cleveland /
-//      Kansas City / Florida pools are empty until Troy buys those
+//      send. Carolina (252, Nov 25), Indianapolis (317, Dec 1) and
+//      Alabama (205, Dec 3) have sender pools; Kansas City /
+//      Cleveland / Florida pools are empty until Troy buys those
 //      numbers, so SMS blasts there are refused until then. The
 //      email channel works for any market once the Mailgun key
 //      exists.
@@ -740,7 +744,12 @@ async function handle(event, deps = {}) {
     if (item.channel === 'sms') {
       let res;
       try {
-        res = await sendSms({ to: item.to, body: smsBody, market });
+        // Send-from: the market's dedicated buyer-blast number when
+        // one exists (telnyx-lib BUYER_BLAST_SENDERS); otherwise
+        // sendSms falls back to the market's SENDER_POOLS round-robin
+        // (no dedicated buyer number for that market yet).
+        const blastFrom = (telnyx.BUYER_BLAST_SENDERS && telnyx.BUYER_BLAST_SENDERS[market]) || undefined;
+        res = await sendSms({ to: item.to, body: smsBody, market, from: blastFrom });
       } catch (e) {
         const msg = String((e && e.message) || e);
         // Config errors (key / pool) abort the whole run — retrying
