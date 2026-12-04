@@ -421,12 +421,15 @@ async function handle(event, deps = {}) {
   const todayStr = now.toISOString().slice(0, 10);
   if ((event.httpMethod || 'GET') === 'OPTIONS') return ok({ ok: true });
   if (!isAdmin(event)) return unauth();
-  const store = deps.store !== undefined ? deps.store : getStore(event, STORE_NAME);
-  if (!store) return unavailable('Contract log is unavailable — cannot prepare or send without an audit trail.');
   const method = event.httpMethod || 'GET';
   const qs = event.queryStringParameters || {};
   const action = qs.action || (method === 'POST' ? 'send' : 'status');
 
+  // Dec 3, 2026 — sheet-load hardening (502 fix): status + templates
+  // are pure metadata and return before the contract log is opened,
+  // so a Blobs outage never blocks the sheet from opening. The store
+  // is created only for actions that read/write envelopes (envelope
+  // GET + all POST actions).
   if (method === 'GET') {
     if (action === 'status') {
       return ok({
@@ -447,6 +450,10 @@ async function handle(event, deps = {}) {
         })),
       });
     }
+  }
+  const store = deps.store !== undefined ? deps.store : getStore(event, STORE_NAME);
+  if (!store) return unavailable('Contract log is unavailable — cannot prepare or send without an audit trail.');
+  if (method === 'GET') {
     if (action === 'envelope') {
       const envRec = await readEnvelope(store, qs.id || '');
       if (!envRec) return json(404, { error: 'No Alabama contract envelope with that id.' });

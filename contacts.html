@@ -497,6 +497,42 @@ function contactFromThread(t) {
   };
 }
 
+/* Thread-only phones that need a direct per-phone lookup (Dec 3,
+   2026 — panel-upsert merge fix): the bulk enrollments list is
+   capped at LIST_CAP keys and the cap is applied after the
+   enroll-index keys, so a record created by the panel upsert
+   (inert: no market, no stage, NOT in the enroll index) never
+   appears in the list — the Contacts merge then leaves its thread
+   as "Thread only" with empty fields. These phones are looked up
+   one by one (?phone= reads the record directly by key, bypassing
+   the cap); a found record joins the CRM rows so the merge
+   produces one merged row with the stored fields. Pure. */
+function ctThreadOnlyPhones(crmRows, threadRows) {
+  var have = {};
+  (crmRows || []).forEach(function (r) { var d = ctDigits10(r.phone); if (d) have[d] = true; });
+  var out = [];
+  (threadRows || []).forEach(function (t) {
+    var d = ctDigits10(t.phone);
+    if (d && !have[d] && out.indexOf(d) === -1) out.push(d);
+  });
+  return out;
+}
+
+/* Fold per-phone lookup results into the CRM rows before the merge.
+   A found record joins the CRM set (deduped by phone) so its thread
+   merges into one row. Records without a key are ignored. Pure. */
+function ctEnrichCrm(crmRows, lookupResults) {
+  var out = (crmRows || []).slice();
+  var have = {};
+  out.forEach(function (r) { var d = ctDigits10(r.phone); if (d) have[d] = true; });
+  (lookupResults || []).forEach(function (rec) {
+    if (!rec || !rec.key) return;
+    var d = ctDigits10(rec.phone);
+    if (d && !have[d]) { out.push(rec); have[d] = true; }
+  });
+  return out;
+}
+
 /* Merge CRM contacts (cc-enroll-api list) with My Leads and with
    conversation threads. Deduped by phone digits — the CRM record
    wins and is marked source 'both' with its lead id attached; a
@@ -853,6 +889,35 @@ async function loadContacts() {
       !(settled[0].reason && settled[0].reason.auth)) {
     loadErr = 'Could not load contacts — both sources failed. ' +
       '<button class="btn small" type="button" onclick="loadContacts()">Retry</button>';
+  }
+  // Dec 3, 2026 — inert-record merge (panel-upsert fix): a record
+  // created by the panel upsert is invisible to the bulk list (the
+  // LIST_CAP slice is applied after the enroll-index keys, and the
+  // upsert record is not in the index), so its thread would stay
+  // "Thread only" with empty fields and the drawer could never open
+  // the Alabama sheet on it. Look each thread-only phone up
+  // directly (?phone= reads the record by key, bypassing the cap)
+  // and fold found records into the CRM rows before the merge, so
+  // the merge produces one merged row with the stored fields.
+  // Fail-soft and capped: a lookup that fails or finds nothing
+  // leaves the row thread-only, and the lookups run only when the
+  // bulk list itself loaded (a failed list means every thread is
+  // "thread-only" by definition, not by data — no lookup storm).
+  // This changes no list/count behavior and enrolls nothing.
+  var threadOnly = (settled[0].status === 'fulfilled') ? ctThreadOnlyPhones(crm, threads) : [];
+  if (threadOnly.length) {
+    var lookups = await Promise.allSettled(threadOnly.slice(0, 25).map(function (d) {
+      return api('cc-enroll-api?action=list&phone=' + ctPhoneKey(d));
+    }));
+    var foundRecs = [];
+    lookups.forEach(function (res) {
+      if (res.status !== 'fulfilled') return;
+      var r = res.value;
+      if (r && r.status === 200 && r.data && Array.isArray(r.data.contacts)) {
+        r.data.contacts.forEach(function (rec) { if (rec) foundRecs.push(rec); });
+      }
+    });
+    crm = ctEnrichCrm(crm, foundRecs);
   }
   state.contacts = mergeContacts(crm, readLeads(), threads);
   // Deleted rows stay gone (Nov 28, 2026 — PR #122 tombstone pattern):
