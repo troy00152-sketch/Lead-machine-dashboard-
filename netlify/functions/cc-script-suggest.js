@@ -158,7 +158,7 @@ async function callModel(apiKey, model, messages) {
       headers: {
         Authorization: 'Bearer ' + apiKey,
         'Content-Type': 'application/json',
-        'X-Title': 'Command Center — Live Script Panel',
+        'X-Title': 'Command Center - Live Script Panel',
       },
       body: JSON.stringify({
         model: model,
