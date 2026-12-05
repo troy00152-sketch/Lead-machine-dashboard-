@@ -518,7 +518,6 @@ a{color:var(--accent)}
 <script src="subject-lookup.js"></script>
 <script src="assets/sellability.js"></script>
 <script src="cc-imagery.js"></script>
-<script src="cc-earth3d.js"></script>
 <script>
 'use strict';
 /* ============ UTILITIES ============ */
@@ -1778,8 +1777,13 @@ function renderSubjectAnalysis(d,addr){
   const om=(typeof OfferMath!=='undefined'&&OfferMath.offerMath)?OfferMath.offerMath(arv,repairs,undefined,market):null;
   const mao=(om&&om.mao!=null)?om:calcMAO(arv,repairs);
   const maoLabel=mao.label||(mao.tier!=null?mao.tier+'% tier':'—');
-  const photo=p.photoUrl||('https://maps.googleapis.com/maps/api/streetview?size=800x400&location='+encodeURIComponent(addr));
-  let html='<img class="subj-photo" src="'+esc(photo)+'" onerror="this.style.display=\'none\'" alt="Property photo">';
+  /* Dec 5, 2026 (Troy): Google Street View REMOVED — the fallback photo
+     is now the fresh aerial (county first, else Esri snapshot) from
+     cc-imagery.js. No photo and no aerial -> no <img> at all, never a
+     broken image or a substitute. */
+  const aerial=(typeof ccImagery!=='undefined'&&ccImagery.freshAerialLink)?ccImagery.freshAerialLink(p.latitude,p.longitude):null;
+  const photo=p.photoUrl||(aerial&&aerial.url)||'';
+  let html=photo?'<img class="subj-photo" src="'+esc(photo)+'" onerror="this.style.display=\'none\'" alt="Property photo">':'';
   html+='<div style="margin-bottom:12px"><strong style="font-size:16px">'+esc(p.address||addr)+'</strong> '
     +' <span class="score-badge '+scoreClass(ws.label)+'">🎯 '+ws.score+' · '+ws.label+'</span>'
     +'<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="mini-btn" onclick="openOfferModeSubject()">💰 Offer Mode</button><button class="mini-btn" onclick="openDealSheetSubject()">🖨️ Deal Sheet</button></div></div>';
@@ -1894,11 +1898,11 @@ function initMap(){
   }
 }
 /* US-bounds check for map pins (Dec 5, 2026, item 26). Prefers the
-   cc-earth3d module's isUSCoords; the local copy keeps the guard when
+   cc-imagery module's isUSCoords; the local copy keeps the guard when
    the module failed to load. All markets are US: lat 18–71.5,
    lng -180–-66 (contiguous US + Alaska/Hawaii/PR/Guam). */
 function ccIsUSCoords(lat,lng){
-  if(typeof ccEarth3d!=='undefined'&&ccEarth3d.isUSCoords) return ccEarth3d.isUSCoords(lat,lng);
+  if(typeof ccImagery!=='undefined'&&ccImagery.isUSCoords) return ccImagery.isUSCoords(lat,lng);
   var la=Number(lat),ln=Number(lng);
   return isFinite(la)&&isFinite(ln)&&la>=18&&la<=71.5&&ln>=-180&&ln<=-66;
 }
@@ -1932,7 +1936,7 @@ async function updateMapPins(leads){
         if(!ccIsUSCoords(lat,lon)){ _geoCache.set(key,null); }
         else{
           _geoCache.set(key,{lat:lat,lon:lon});
-          const m=L.marker([lat,lon]).addTo(ccMap).bindPopup(esc(lead.address||lead.name)+' — score '+(lead.score!=null?Math.round(lead.score*10):'—')+' '+(typeof ccEarth3d!=='undefined'?ccEarth3d.earthButtonHtml(addr,lat,lon):''));
+          const m=L.marker([lat,lon]).addTo(ccMap).bindPopup(esc(lead.address||lead.name)+' — score '+(lead.score!=null?Math.round(lead.score*10):'—')+' '+(typeof ccImagery!=='undefined'?ccImagery.aerialLinkHtml(addr,lat,lon):''));
           ccMarkers.push(m);
         }
       }else{_geoCache.set(key,null);}
@@ -1947,10 +1951,10 @@ function addMapPin(lat,lng,label){
   if(!ccMap||!lat||!lng)return;
   /* Dec 5, 2026 (item 26): never plot — and never CENTER the map on —
      coordinates outside the US. Bogus stored/geocoded coords (a name
-     geocoded to Indonesia) must not move the map; the Earth button in
-     the popup is disabled by the cc-earth3d US-bounds guard as well. */
+     geocoded to Indonesia) must not move the map; the fresh-aerial link
+     in the popup is disabled by the cc-imagery US-bounds guard as well. */
   if(!ccIsUSCoords(lat,lng))return;
-  const m=L.marker([lat,lng]).addTo(ccMap).bindPopup(esc(label||'')+' '+(typeof ccEarth3d!=='undefined'?ccEarth3d.earthButtonHtml(label||'',lat,lng):''));
+  const m=L.marker([lat,lng]).addTo(ccMap).bindPopup(esc(label||'')+' '+(typeof ccImagery!=='undefined'?ccImagery.aerialLinkHtml(label||'',lat,lng):''));
   ccMarkers.push(m);
   ccMap.setView([lat,lng],15);
 }

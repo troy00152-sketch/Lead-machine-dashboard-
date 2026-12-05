@@ -13,11 +13,11 @@
  *  OSIP most-current aerial as a third base layer.
  *
  *  PHOTO LIST (per property, freshest first) — provider photo, then the
- *  county aerial, then a fresh Esri aerial snapshot centered on the house,
- *  then Google Street View angles LAST (street-level front, but old — that
- *  is the tree problem at Bertha). Seller photos from the seller-photos
- *  walkthrough (photo-link / photo-upload) load alongside, matched by
- *  address, when a session exists.
+ *  county aerial, then a fresh Esri aerial snapshot centered on the house.
+ *  Google Street View was REMOVED Dec 5, 2026 (Troy: pull Google Earth +
+ *  Street View out entirely; the fresh aerial is the click target now).
+ *  Seller photos from the seller-photos walkthrough (photo-link /
+ *  photo-upload) load alongside, matched by address, when a session exists.
  *
  *  COUNTY / STATE AERIAL SOURCES (verified live Dec 5, 2026 — real tiles
  *  fetched and viewed for the addresses below):
@@ -52,12 +52,15 @@
  *  state (compPhotoFailed), never a broken-image icon.
  *
  *  COST: $0. Esri tiles + county/state GIS services are free public
- *  services. Street View rides the already-live Google key (same billing
- *  surface as before, only fewer Street View loads because the aerial
- *  now comes first).
+ *  services. Google Street View is GONE (Dec 5, 2026 — Troy): no Street
+ *  View loads at all, no Google key use for imagery. The Google Maps key
+ *  stays defined in index.html for compatibility but no imagery path
+ *  reads it.
  *
  *  Usage (see cc-imagery-index-patch.md for the staged index.html wiring):
- *   ccImagery.photoList(lat, lng, photoUrl, address, GOOGLE_MAPS_KEY)
+ *   ccImagery.photoList(lat, lng, photoUrl, address)
+ *   ccImagery.freshAerialLink(lat, lng)             // {url,label} or null
+ *   ccImagery.aerialLinkHtml(addr, lat, lng, opts)  // clickable aerial link
  *   ccImagery.addBasemapSwitcher(map, tileLayer, { defaultKind: 'satellite' })
  *   ccImagery.applyBaseKind(map, tileLayer, 'satellite')   // re-render safe
  *   ccImagery.sellerPhotos(address)                        // Promise<photo[]>
@@ -140,7 +143,7 @@
      lng -180–-66 (contiguous US + Alaska/Hawaii/PR/Guam). Coords
      outside are NOT real coords — a geocoding artifact (Nominatim put
      the name-only lead "John Smith" in Central Java, -7.15, 109.13).
-     Callers treat them as no coords: no aerial, no Street View from
+     Callers treat them as no coords: no aerial snapshot from
      the point — never a substitute photo of the wrong place. */
   function isUSCoords(lat, lng) {
     if (!hasCoords(lat, lng)) return false;
@@ -213,30 +216,55 @@
 
   /* ---------------- photo list (same contract as compPhotoList) --------- */
   /* Order, freshest first: provider photo -> county aerial -> fresh Esri
-     aerial snapshot -> Google Street View angles (LAST — street-level
-     front, but old; the Bertha tree problem). Seller photos are async
-     and arrive separately via sellerPhotos() / watchPopups().
+     aerial snapshot. Google Street View was REMOVED Dec 5, 2026 (Troy:
+     pull Google Earth + Street View out entirely) — no Street View
+     angles, no Google key, no address fallback geocode. Seller photos
+     are async and arrive separately via sellerPhotos() / watchPopups().
      No coords and no address -> [] -> callers render the no-photo state. */
-  function photoList(lat, lng, photoUrl, address, googleKey) {
+  function photoList(lat, lng, photoUrl, address) {
     var out = [];
     if (photoUrl) out.push({ src: photoUrl, label: 'Property photo' });
     var aerial = countyAerial(lat, lng);
     if (aerial) out.push({ src: aerial.src, label: aerial.label });
     var fresh = freshAerialSnapshot(lat, lng);
     if (fresh) out.push({ src: fresh.src, label: fresh.label });
-    if (googleKey) {
-      var loc = (isUSCoords(lat, lng))
-        ? (lat + ',' + lng)
-        : (address ? encodeURIComponent(String(address)) : '');
-      if (loc) {
-        var headings = [0, 90, 180, 270];
-        var labels = ['Street View — front', 'Street View — right', 'Street View — back', 'Street View — left'];
-        headings.forEach(function (h, i) {
-          out.push({ src: 'https://maps.googleapis.com/maps/api/streetview?size=800x500&location=' + loc + '&heading=' + h + '&key=' + googleKey, label: labels[i] });
-        });
+    return out;
+  }
+
+  /* ---------------- fresh-aerial click target ------------------------- */
+  /* The link that replaces the old Google Earth 3D button (Dec 5, 2026
+     — Troy: swap Google out, put the fresh aerial where he can click
+     it). County aerial first (Marion / NC), else the fresh Esri
+     snapshot. Coords-only: an address alone builds NO link (no
+     geocoder guess, never a pin on the wrong place); out-of-bounds
+     coords build no link either (same John Smith guard as the photo
+     list). Returns {url, label, source} or null. */
+  function freshAerialLink(lat, lng) {
+    if (!hasCoords(lat, lng)) return null;
+    if (!isUSCoords(lat, lng)) return null;
+    var aerial = countyAerial(lat, lng);
+    if (aerial) return { url: aerial.src, label: aerial.label, source: aerial.source };
+    var fresh = freshAerialSnapshot(lat, lng);
+    if (fresh) return { url: fresh.src, label: fresh.label, source: 'esri' };
+    return null;
+  }
+  /* Clickable fresh-aerial link for popups / detail views: a live link
+     when buildable, a greyed disabled span with the reason in its title
+     when there is nothing to point at. opts.coordsOnly refuses the
+     link even when coords exist — a ZIP-centroid lat/lng is NOT the
+     house, so it renders disabled, never a link to the centroid. The
+     address argument is accepted for call-site compatibility and is
+     intentionally NEVER geocoded. */
+  function aerialLinkHtml(addr, lat, lng, opts) {
+    opts = opts || {};
+    if (!opts.coordsOnly) {
+      var link = freshAerialLink(lat, lng);
+      if (link) {
+        return '<a class="img-view-link" href="' + escHtml(link.url) + '" target="_blank" rel="noopener">🛰️ Fresh aerial — full size ↗</a>';
       }
     }
-    return out;
+    var reason = opts.disabledReason || 'No location on file for this property — add an address or coordinates to open the fresh aerial';
+    return '<span class="img-view-link disabled" title="' + escHtml(reason) + '">🛰️ Fresh aerial — no location</span>';
   }
 
   /* ---------------- Leaflet basemap switcher ---------------------------- */
@@ -334,7 +362,7 @@
      address, then their photos from photo-upload listPhotos, returned as
      {src,label}[] with getPhoto stream URLs. Fail-closed: any error,
      no session, or no photos -> []. Never throws, never blocks the
-     aerial/Street View list. fetchImpl is injectable for tests. */
+     aerial list. fetchImpl is injectable for tests. */
   function sellerPhotos(address, fetchImpl) {
     var key = normAddress(address);
     if (!key) return Promise.resolve([]);
@@ -423,6 +451,8 @@
     latLngToTile: latLngToTile,
     countyAerial: countyAerial,
     freshAerialSnapshot: freshAerialSnapshot,
+    freshAerialLink: freshAerialLink,
+    aerialLinkHtml: aerialLinkHtml,
     inOhio: inOhio,
     photoList: photoList,
     addBasemapSwitcher: addBasemapSwitcher,

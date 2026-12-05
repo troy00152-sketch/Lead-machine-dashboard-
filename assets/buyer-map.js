@@ -123,10 +123,10 @@
     h += '<div>💰 Portfolio ' + money(b.pv) + '</div>';
     if (b.p) h += '<div>📞 ' + esc(String(b.p)) + '</div>';
     h += '<div style="font-size:11px;opacity:.6;margin-top:2px">📍 Plotted at ZIP centroid — exact address not geocoded yet</div>';
-    /* Earth 3D (Dec 5, 2026): buyer pins are ZIP centroids, never the
-       house — the button renders DISABLED (coordsOnly, no address
+    /* Fresh aerial (Dec 5, 2026): buyer pins are ZIP centroids, never the
+       house — the link renders DISABLED (coordsOnly, no address
        fallback) until the exact address is geocoded. */
-    if (typeof ccEarth3d !== 'undefined') h += '<div style="margin-top:6px">' + ccEarth3d.earthButtonHtml('', null, null, { coordsOnly: true, disabledReason: 'Plotted at ZIP centroid — exact address not geocoded yet' }) + '</div>';
+    if (typeof ccImagery !== 'undefined') h += '<div style="margin-top:6px">' + ccImagery.aerialLinkHtml('', null, null, { coordsOnly: true, disabledReason: 'Plotted at ZIP centroid — exact address not geocoded yet' }) + '</div>';
     h += '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><button onclick="mbFocusBuyer(' + p.globalIndex + ')" style="background:#ff6b1a;color:#fff;border:0;border-radius:8px;padding:6px 10px;cursor:pointer">📋 View in list →</button><button onclick="mbOpenDetail(' + p.globalIndex + ')" style="background:#00d4ff;color:#04121a;border:0;border-radius:8px;padding:6px 10px;font-weight:700;cursor:pointer">👁 View details</button></div>';
     h += '</div>';
     return h;
