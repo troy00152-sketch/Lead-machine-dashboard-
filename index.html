@@ -2245,8 +2245,9 @@ function renderPropMap(){
       + '<div>💰 Value: ' + moneyOrDash(p._avm) + ' · Tax: ' + moneyOrDash(p.taxAssessed) + '</div>'
       + '<div>🔄 Last sale: ' + esc(saleLine) + '</div>'
       + (p.assessorID ? '<div>🗂️ APN: ' + esc(p.assessorID) + '</div>' : '')
-      + compPhotoPopupHtml(compPhotoList(p.latitude, p.longitude, (p.images && p.images.primary) || p.photoUrl || null, [p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', ')), [p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', '))
+      + compPhotoPopupHtml(compPhotoList(p.latitude, p.longitude, (p.images && p.images.primary) || p.photoUrl || null, [p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', ')), [p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', '), p.latitude, p.longitude)
       + '<div style="margin-top:6px">' + aerialLinkHtml([p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', '), p.latitude, p.longitude) + '</div>'
+      + '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml([p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', '), p.latitude, p.longitude) + countyGisLinkHtml(p.latitude, p.longitude) + '</div>'
       + '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">'
       + '<button onclick="addPropSearchToLeads(' + i + ')" style="background:#ff6b1a;color:#fff;border:0;border-radius:8px;padding:6px 10px;cursor:pointer">➕ Add to Leads</button>'
       + '<button onclick="flyToProp(' + i + ')" style="background:rgba(0,212,255,.15);color:#00d4ff;border:1px solid rgba(0,212,255,.4);border-radius:8px;padding:6px 10px;cursor:pointer">🎯 Zoom</button>'
@@ -2906,11 +2907,74 @@ function aerialLinkHtml(addr, lat, lng, opts){
   if(u) return '<a class="img-view-link" href="' + esc(u) + '" target="_blank" rel="noopener">🛰️ Fresh aerial — full size ↗</a>';
   return '<span class="img-view-link disabled" title="' + esc(opts.disabledReason || 'No location on file for this property — add an address or coordinates to open the fresh aerial') + '">🛰️ Fresh aerial — no location</span>';
 }
-/* The link, as the lead modal / subject card / detail view render it:
-   the fresh-aerial link, or the disabled state when there is nothing
-   to point at. Kept the old name so call sites don't change. */
+/* Google Earth 3D — BACKUP LINK-OUT ONLY (Dec 5, 2026, Troy: Earth
+   returns as a backup link, never an embed; Street View stays OUT).
+   Delegates to cc-imagery.js when loaded (same builders, one source
+   of truth); the inline path below covers the no-module case.
+   Coords -> pin URL (/search/<lat>,<lng>/...); no coords ->
+   address-search URL; neither -> ''. Coords present but outside US
+   bounds -> '' (John Smith guard — never fall back to an address
+   search off bad coords). opts.coordsOnly (ZIP centroid) -> DISABLED
+   span, never a link. opts.allowAddressFallback === false (property
+   detail view, item 17) -> no address-search link either. */
+function earthViewUrl(addr, lat, lng){
+  if(geoHasCoords(lat, lng)){
+    if(!geoIsUSCoords(lat, lng)) return '';
+    return 'https://earth.google.com/web/search/' + Number(lat) + ',' + Number(lng)
+      + '/@' + Number(lat) + ',' + Number(lng) + ',80a,55d,50y,0h,60t,0r';
+  }
+  const a = (addr || '').trim();
+  if(!a) return '';
+  return 'https://earth.google.com/web/search/' + encodeURIComponent(a);
+}
+function earthLinkHtml(addr, lat, lng, opts){
+  opts = opts || {};
+  if(typeof ccImagery !== 'undefined' && ccImagery.earthLinkHtml) return ccImagery.earthLinkHtml(addr, lat, lng, opts);
+  if(opts.coordsOnly) return '<span class="img-view-link disabled" title="' + esc(opts.disabledReason || 'Plotted at ZIP centroid — no exact location') + '">🌐 Google Earth 3D — no location</span>';
+  if(opts.allowAddressFallback === false && !geoHasCoords(lat, lng)) return '<span class="img-view-link disabled" title="' + esc(opts.disabledReason || 'No location on file for this property — add coordinates to open Google Earth') + '">🌐 Google Earth 3D — no location</span>';
+  const u = earthViewUrl(addr, lat, lng);
+  if(u) return '<a class="img-view-link secondary" href="' + esc(u) + '" target="_blank" rel="noopener">🌐 Google Earth 3D ↗ (backup)</a>';
+  return '<span class="img-view-link disabled" title="' + esc(opts.disabledReason || 'No location on file for this property — add an address or coordinates to open Google Earth') + '">🌐 Google Earth 3D — no location</span>';
+}
+/* County GIS viewer (link-out only — no county viewer has a
+   documented embed right). Delegates to cc-imagery.js when loaded;
+   the inline table below covers the no-module case. opts.coordsOnly
+   (ZIP centroid) renders '' — a centroid's county is the ZIP's. */
+function countyGisLink(lat, lng){
+  if(typeof ccImagery !== 'undefined' && ccImagery.countyGisLink) return ccImagery.countyGisLink(lat, lng);
+  if(!geoHasCoords(lat, lng) || !geoIsUSCoords(lat, lng)) return null;
+  const la = Number(lat), ln = Number(lng);
+  const table = [
+    { id: 'marion', name: 'Marion County GIS (MapIndy)', url: 'https://maps.indy.gov/MapIndy/', bbox: [39.63, -86.34, 39.94, -85.93] },
+    { id: 'pitt', name: 'Pitt County OPIS Maps', url: 'https://www.pittcountync.gov/486/OPIS-Maps', bbox: [35.35, -77.75, 35.75, -77.15] },
+    { id: 'jefferson-al', name: 'Birmingham GISWEB (Jefferson County)', url: 'https://gisweb.birminghamal.gov/', bbox: [33.30, -87.20, 33.75, -86.60] },
+    { id: 'jackson-mo', name: 'Jackson County Parcel Viewer', url: 'https://jcgis.jacksongov.org/parcelviewer/', bbox: [38.85, -94.65, 39.35, -94.05] },
+    { id: 'cuyahoga', name: 'Cuyahoga County GIS', url: 'https://geospatial.gis.cuyahogacounty.gov/', bbox: [41.20, -81.95, 41.65, -81.40] },
+    { id: 'duval', name: 'Duval County Property (JaxGIS)', url: 'http://maps.coj.net/DuvalProperty/', bbox: [30.15, -81.85, 30.65, -81.35] }
+  ];
+  for(const g of table){
+    if(la >= g.bbox[0] && la <= g.bbox[2] && ln >= g.bbox[1] && ln <= g.bbox[3]) return { url: g.url, label: g.name, county: g.id };
+  }
+  return null;
+}
+function countyGisLinkHtml(lat, lng, opts){
+  opts = opts || {};
+  if(typeof ccImagery !== 'undefined' && ccImagery.countyGisLinkHtml) return ccImagery.countyGisLinkHtml(lat, lng, opts);
+  if(opts.coordsOnly) return '';
+  const link = countyGisLink(lat, lng);
+  if(!link) return '';
+  return '<a class="img-view-link secondary" href="' + esc(link.url) + '" target="_blank" rel="noopener">🏛️ ' + esc(link.label) + ' ↗</a>';
+}
+/* The links, as the lead modal / subject card / detail view render
+   them: the fresh-aerial link, then the Google Earth backup link-out,
+   then the county GIS link-out — or the disabled state when there is
+   nothing to point at. Kept the old name so call sites don't change. */
 function viewLinksHtml(addr, lat, lng, opts){
-  return aerialLinkHtml(addr, lat, lng, opts);
+  return '<span class="img-view-actions" style="display:inline-flex;gap:6px;flex-wrap:wrap">'
+    + aerialLinkHtml(addr, lat, lng, opts)
+    + earthLinkHtml(addr, lat, lng, opts)
+    + countyGisLinkHtml(lat, lng, opts)
+    + '</span>';
 }
 /* ============ COUNTY AERIAL (Nov 16, Troy: "I want the command center
  * to do everything") ============
@@ -2971,11 +3035,17 @@ function compPhotoList(lat, lng, photoUrl, address){
   if(esri) out.push({src: esri, label: 'Fresh aerial — Esri World Imagery'});
   return out;
 }
-function compPhotoRegister(photos){
+function compPhotoRegister(photos, address){
   var gid = 'cpp' + Math.random().toString(36).slice(2, 8);
   if(typeof window !== 'undefined'){
     if(!window._compGalleries) window._compGalleries = {};
     window._compGalleries[gid] = photos;
+    /* The lightbox caption carries the permanent address label —
+       the gallery remembers which address it belongs to. */
+    if(address){
+      if(!window._compGalleryAddr) window._compGalleryAddr = {};
+      window._compGalleryAddr[gid] = address;
+    }
   }
   return gid;
 }
@@ -2987,22 +3057,55 @@ function compPhotoFailed(img){
     try{ img.style.display = 'none'; }catch(e2){}
   }
 }
-function compPhotoPopupHtml(photos, address){
+/* Dec 5, 2026 — pin + permanent address label + street ladder:
+   every popup carries the 📍 + full-address chip top-left (module
+   addressLabelHtml, inline fallback below it), the street-photo slot
+   (async — Mapillary/KartaView, filled by watchPopups; inserted after
+   the provider photo, ahead of the aerial) and the seller-photo slot.
+   The main image + caption carry data-cc-main-photo /
+   data-cc-photo-caption hooks so a street photo landing at gallery
+   index 0 can become the main image. lat/lng are optional — without
+   them there is no street slot (a centroid's coords must never be
+   passed: portfolio callers pass null unless the plot is exact). */
+function compPhotoPopupHtml(photos, address, lat, lng){
+  var labelHtml = (typeof ccImagery !== 'undefined' && ccImagery.addressLabelHtml && address)
+    ? ccImagery.addressLabelHtml(address)
+    : (address ? '<div style="display:inline-block;max-width:260px;background:rgba(0,212,255,.12);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:12px;font-weight:700;margin-bottom:6px">📍 ' + esc(address) + '</div>' : '');
+  var streetSlotFor = function(gid){
+    return (typeof ccImagery !== 'undefined' && ccImagery.streetPhotosSlotHtml && lat != null && lng != null && lat !== '' && lng !== '')
+      ? ccImagery.streetPhotosSlotHtml(address, lat, lng, gid) : '';
+  };
   var slotFor = function(gid){
     return (typeof ccImagery !== 'undefined' && ccImagery.sellerPhotosSlotHtml && address)
       ? ccImagery.sellerPhotosSlotHtml(address, gid) : '';
   };
   if(!photos || !photos.length){
-    return '<div style="font-size:12px;color:var(--muted);margin-top:6px">📷 No house photo available for this address.</div>'
+    return labelHtml
+      + '<div style="font-size:12px;color:var(--muted);margin-top:6px">📷 No house photo available for this address.</div>'
+      + streetSlotFor('')
       + slotFor('');
   }
-  var gid = compPhotoRegister(photos);
+  var gid = compPhotoRegister(photos, address);
   var main = photos[0];
-  return '<img src="' + esc(main.src) + '" alt="' + esc(main.label || 'Property photo') + '" '
+  /* Dec 5, 2026 — capture-date chip under the popup main-photo
+     caption (same photoChipHtml pattern as command-center.html:1791
+     and the lightbox caption ~7079): the popup is the view Troy sees
+     first, so the date + source + distance ride here too. photoChip
+     returns '' when the first photo has no capture metadata (plain
+     provider photo), so nothing renders and no "undefined" chip. */
+  var chipHtml = (typeof ccImagery !== 'undefined' && ccImagery.photoChipHtml)
+    ? ccImagery.photoChipHtml(main)
+    : (typeof ccImagery !== 'undefined' && ccImagery.photoChip)
+      ? (function(){ var c = ccImagery.photoChip(main); return c ? '<div style="font-size:11px;color:var(--muted);margin-top:2px">' + esc(c) + '</div>' : ''; })()
+      : '';
+  return labelHtml
+    + '<img data-cc-main-photo src="' + esc(main.src) + '" alt="' + esc(main.label || 'Property photo') + '" '
     + 'onclick="openCompLightbox(\'' + gid + '\',0)" title="Tap to view all photos" '
     + 'style="width:100%;max-width:240px;border-radius:8px;border:1px solid var(--line);display:block;cursor:zoom-in;margin-top:6px" '
     + 'onerror="compPhotoFailed(this)">'
-    + '<div style="font-size:11px;color:var(--muted);margin-top:2px">' + esc(main.label || 'Property photo') + ' · ' + photos.length + ' photo' + (photos.length === 1 ? '' : 's') + ' — tap to view 🔍</div>'
+    + '<div data-cc-photo-caption style="font-size:11px;color:var(--muted);margin-top:2px">' + esc(main.label || 'Property photo') + ' · ' + photos.length + ' photo' + (photos.length === 1 ? '' : 's') + ' — tap to view 🔍</div>'
+    + chipHtml
+    + streetSlotFor(gid)
     + slotFor(gid);
 }
 function compPhotoCellHtml(photos){
@@ -4792,12 +4895,14 @@ function mbPfPopupHtml(p){
   h += '<div>' + (label ? 'Retail ' + esc(label) : 'Value not on file') + '</div>';
   if(p.plot === 'exact'){
     // Exact-address pin only: a ZIP-centroid photo would be a different house.
-    h += compPhotoPopupHtml(compPhotoList(p.lat, p.lon, null, (p.st || '') + (place ? ', ' + place : '')), (p.st || '') + (place ? ', ' + place : ''));
+    h += compPhotoPopupHtml(compPhotoList(p.lat, p.lon, null, (p.st || '') + (place ? ', ' + place : '')), (p.st || '') + (place ? ', ' + place : ''), p.lat, p.lon);
   }
   /* Fresh aerial (Dec 5, 2026): coordsOnly for ZIP-centroid plots — a
      centroid's lat/lng is NOT the house. Exact plot -> aerial link;
-     centroid plot -> DISABLED button. */
+     centroid plot -> DISABLED button. Same guard on the Earth backup
+     link and the county GIS link-out. */
   h += '<div style="margin-top:6px">' + aerialLinkHtml((p.st || '') + (place ? ', ' + place : ''), p.lat, p.lon, { coordsOnly: p.plot !== 'exact', disabledReason: 'Plotted at ZIP centroid — no exact location' }) + '</div>';
+  h += '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml((p.st || '') + (place ? ', ' + place : ''), p.lat, p.lon, { coordsOnly: p.plot !== 'exact', disabledReason: 'Plotted at ZIP centroid — no exact location' }) + countyGisLinkHtml(p.lat, p.lon, { coordsOnly: p.plot !== 'exact' }) + '</div>';
   h += '<div style="font-size:11px;opacity:.6">' + (p.plot === 'exact' ? '📍 Exact address' : '📍 Plotted at ZIP centroid') + '</div>';
   h += '</div>';
   return h;
@@ -5268,7 +5373,21 @@ function bbApproveBlast(){
     '<div class="lbl" style="margin-top:14px">Phone list — ' + blast.recipients.length + ' numbers, one per line</div>' +
     '<textarea class="field" rows="6" readonly>' + esc(phones) + '</textarea>' +
     '<div style="margin-top:8px"><button class="btn small" onclick="bbCopyText(\'bbPhonesFinal\')">📋 Copy phone list</button>' +
-    '<textarea id="bbPhonesFinal" style="position:absolute;left:-9999px" aria-hidden="true">' + esc(phones) + '</textarea></div></div>';
+    '<textarea id="bbPhonesFinal" style="position:absolute;left:-9999px" aria-hidden="true">' + esc(phones) + '</textarea></div>' +
+    // TEST SEND box (Dec 5, 2026 — Troy: a test-number option so a
+    // test blast goes ONLY to his number). Visually and logically
+    // separate from the full-list Send above: its own dashed box,
+    // its own button, its own status slot. NB: the test button comes
+    // BEFORE the number input in this markup — the wiring suite's
+    // fake DOM treats a void <input> as swallowing every later id,
+    // which would lose the button's inline onclick (see
+    // cc-buyer-blast-send-wiring-test.js). Do not reorder.
+    '<div style="margin-top:16px;border:2px dashed var(--accent);border-radius:12px;padding:12px 14px">' +
+    '<div style="font-weight:700;font-size:14px">🧪 Test send — to ONE number only</div>' +
+    '<div style="font-size:13px;color:var(--muted);margin:4px 0 10px">Sends the REAL text — same message, same house photo, same room link — to just this number, so you see exactly what a buyer would see. The ' + blast.recipients.length + ' buyers never get it. Works even in test mode; it never touches the full list, never counts toward caps, and never blocks the later live blast.</div>' +
+    '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end"><button class="btn" id="bbTestSendBtn" onclick="bbSendTestViaCC()">📱 Send test to this number only</button>' +
+    '<div style="flex:1;min-width:200px"><label class="lbl">Test number</label><input class="field" id="bbTestNumber" type="tel" value="(860) 452-6497" /></div></div>' +
+    '<div id="bbTestSendStatus" style="margin-top:10px"></div></div></div>';
   bbRenderHistory();
   document.getElementById('bbReview').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -5399,6 +5518,81 @@ async function bbSendViaCC(){
       ? 'Send timed out after ' + Math.round(bbSendTimeoutMs / 1000) + 's with no answer — nothing was confirmed sent. Check Blast History before retrying; a retry is safe (buyers already sent are deduped and refused twice).'
       : 'Send failed: ' + esc(e.message) + ' — nothing was sent. Fix it and try again, or copy the message into the CRM.') + '</div>');
     if(btn){ btn.disabled = false; btn.textContent = '📣 Send via Command Center — retry'; }
+  }
+}
+/* TEST SEND (Dec 5, 2026 — Troy: "build a test number option into
+   the blast so it only comes to me right now"). Sends the REAL text
+   to exactly ONE number via action 'send-test' — same message, same
+   house photo (MMS), same room link, same market send-from number.
+   Works even in BLAST_MODE=test (the full-list Send only dry-runs
+   there). The server ignores the buyers array entirely, never writes
+   a dedupe record, never counts caps, and never touches the full
+   list — so a test can never block or leak into the live blast.
+   NO native confirm dialog here, same as bbSendViaCC (an
+   auto-dismissed dialog silently kills sends with zero trace). One
+   click always renders a result in #bbTestSendStatus — never a
+   silent no-op. The full-list Send button and the blast's APPROVED
+   status are never touched by a test send. */
+async function bbSendTestViaCC(){
+  const blast = bbApprovedBlast;
+  const btn = document.getElementById('bbTestSendBtn');
+  const statusEl = document.getElementById('bbTestSendStatus');
+  const setStatus = function(html){ if(statusEl) statusEl.innerHTML = html; };
+  if(!blast){ toast('No approved blast to test'); return; }
+  const deal = blast.deal || {};
+  if(!deal.assignmentFee || Number(deal.assignmentFee) <= 0){
+    toast('Assignment fee is required to send — add it in the form and re-run the match');
+    setStatus('<div style="background:#3a0d0d;border:1px solid #e05252;border-radius:10px;padding:12px 14px;font-size:13px">❌ <strong>Assignment fee is required to send a test.</strong> Add it in the form above and re-run the match — the fee is disclosed to buyers, never hidden. Nothing was sent.</div>');
+    return;
+  }
+  const numEl = document.getElementById('bbTestNumber');
+  const testNumber = numEl ? String(numEl.value || '').trim() : '';
+  if(!testNumber){
+    toast('Enter a test number first');
+    setStatus('<div style="background:#3a0d0d;border:1px solid #e05252;border-radius:10px;padding:12px 14px;font-size:13px">❌ <strong>Enter a test number first.</strong> Nothing was sent.</div>');
+    return;
+  }
+  if(btn){ btn.disabled = true; btn.textContent = '⏳ Sending test…'; }
+  setStatus('<div style="background:var(--panel2,#16233c);border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:13px">⏳ Sending a real test text to ' + esc(testNumber) + ' — same message, same photo, same room link…</div>');
+  const ctrl = new AbortController();
+  let didTimeout = false;
+  const timer = setTimeout(function(){ didTimeout = true; ctrl.abort(); }, bbSendTimeoutMs);
+  try {
+    const res = await fetch('/.netlify/functions/cc-buyer-blast', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        action: 'send-test', confirm: true, testNumber: testNumber, channel: 'sms',
+        deal: {
+          address: deal.address, city: deal.city, state: deal.state, zip: deal.zip,
+          price: deal.price, arv: deal.arv, assignmentFee: deal.assignmentFee,
+          beds: deal.beds, baths: deal.baths, sqft: deal.sqft, propType: deal.propType,
+          notes: deal.notes, roomLink: blast.roomLink || '', photoUrl: blast.photoUrl || '',
+          market: deal.marketKey, dealId: blast.roomId || '',
+        },
+      }),
+    });
+    clearTimeout(timer);
+    const text = await res.text();
+    let j = null;
+    try { j = text ? JSON.parse(text) : null; } catch(e){ j = null; }
+    if(!res.ok){
+      const serverMsg = (j && (j.error || j.message)) || '';
+      throw new Error(serverMsg || ('Test send failed (HTTP ' + res.status + ')' + ((res.status === 502 || res.status === 504) ? ' — the send service did not answer in time' : '')));
+    }
+    if(!j || !j.testSend){
+      throw new Error('Test send failed — the server answered, but not with a test-send result. Nothing was confirmed sent.');
+    }
+    const to = (j.sent && j.sent[0] && j.sent[0].to) || testNumber;
+    setStatus('<div style="background:#0d2b1a;border:1px solid #2ecc71;border-radius:10px;padding:12px 14px;font-size:13px">✅ <strong>Test text sent to ' + esc(to) + '</strong> — real SMS' + (bbPhotoUrl ? ' with the house photo (MMS)' : ' (text-only — no photo for this house)') + ' · run ' + esc(j.runId || '') + '. The full buyer list was NOT touched — the ' + (blast.recipients ? blast.recipients.length : 0) + ' buyers got nothing, and the live blast is not blocked.</div>');
+    if(btn){ btn.disabled = false; btn.textContent = '📱 Send test to this number only'; }
+  } catch(e) {
+    clearTimeout(timer);
+    const timedOut = didTimeout || (e && e.name === 'AbortError');
+    setStatus('<div style="background:#3a0d0d;border:1px solid #e05252;border-radius:10px;padding:12px 14px;font-size:13px">❌ ' + (timedOut
+      ? 'Test send timed out after ' + Math.round(bbSendTimeoutMs / 1000) + 's with no answer — nothing was confirmed sent. Try again.'
+      : 'Test send failed: ' + esc(e.message) + ' — nothing was sent. Fix it and try again.') + '</div>');
+    if(btn){ btn.disabled = false; btn.textContent = '📱 Send test to this number only — retry'; }
   }
 }
 function bbCopyText(id){
@@ -5734,9 +5928,9 @@ let compDetailData = null;
 function compDetailPhotos(prop, addr){
   const photos = [];
   const photoUrl = prop && (prop.photoUrl || prop.photo_url);
-  if(photoUrl) photos.push({src: photoUrl, label: 'Property photo'});
+  if(photoUrl) photos.push({src: photoUrl, label: 'Property photo', source: 'provider', capturedAt: null, distanceM: null, view: null});
   const detCounty = countyAerialUrl(prop && prop.latitude, prop && prop.longitude);
-  if(detCounty) photos.push({src: detCounty, label: 'County aerial — spring, leaves off'});
+  if(detCounty) photos.push({src: detCounty, label: 'County aerial — spring, leaves off', source: 'marion', capturedAt: 'spring 2026', distanceM: 0, view: 'Top-down'});
   /* Dec 5, 2026 (item 17 — "9999 Fake Street", updated): aerials are
      built ONLY from real coords (geoIsUSCoords). The old Street View
      address fallback let Google geocode a fake / nonexistent address
@@ -5745,7 +5939,7 @@ function compDetailPhotos(prop, addr){
      snapshot is the non-county aerial. No real coords -> no aerial at
      all; the carousel renders the no-photo message. */
   const detEsri = esriSnapshotUrl(prop && prop.latitude, prop && prop.longitude);
-  if(detEsri) photos.push({src: detEsri, label: 'Fresh aerial — Esri World Imagery'});
+  if(detEsri) photos.push({src: detEsri, label: 'Fresh aerial — Esri World Imagery', source: 'esri', capturedAt: 'latest release (Nov 18, 2026)', distanceM: 0, view: 'Top-down'});
   return photos;
 }
 function compDetailViewData(){
@@ -6825,7 +7019,7 @@ function renderCompMap(){
     const m = L.marker([subjLat, subjLng], { icon: priceTagIcon('SUBJECT', '#ff6b1a') }).addTo(compMap);
     const addr = (document.getElementById('compListAddr')||{}).value || 'Subject property';
     const subjPhotos = compPhotoList(subjLat, subjLng, null, addr);
-    m.bindPopup('<div style="font-size:13px;line-height:1.7;color:#182234"><b>' + esc(addr) + '</b><div>Subject property</div>' + compPhotoPopupHtml(subjPhotos, addr) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div></div>');
+    m.bindPopup('<div style="font-size:13px;line-height:1.7;color:#182234"><b>' + esc(addr) + '</b><div>Subject property</div>' + compPhotoPopupHtml(subjPhotos, addr, subjLat, subjLng) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(addr, subjLat, subjLng) + countyGisLinkHtml(subjLat, subjLng) + '</div></div>');
     compMapMarkers.push(m); bounds.extend([subjLat, subjLng]); hasPin = true;
   }
   pinned.forEach(r=>{
@@ -6840,8 +7034,9 @@ function renderCompMap(){
       + '<div>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + (r.distance != null ? ' · ' + Number(r.distance).toFixed(2) + ' mi' : '') + '</div>'
       + '<div>' + (r.beds != null ? r.beds : '—') + 'bd / ' + (r.baths != null ? r.baths : '—') + 'ba' + (r.sqft ? ' · ' + Number(r.sqft).toLocaleString() + ' sqft' : '') + '</div>'
       + '<div>' + (r.date ? fmtDate(r.date) : '') + (picked ? ' · ✓ In ARV' : '') + '</div>'
-      + compPhotoPopupHtml(compPhotos, r.address)
+      + compPhotoPopupHtml(compPhotos, r.address, num(r.latitude), num(r.longitude))
       + '<div style="margin-top:6px">' + aerialLinkHtml(r.address || '', num(r.latitude), num(r.longitude)) + '</div>'
+      + '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(r.address || '', num(r.latitude), num(r.longitude)) + countyGisLinkHtml(num(r.latitude), num(r.longitude)) + '</div>'
       + '</div>');
     compMapMarkers.push(m); bounds.extend([num(r.latitude), num(r.longitude)]); hasPin = true;
   });
@@ -6949,7 +7144,8 @@ function openCompLightbox(gid, idx) {
     lb = document.createElement('div');
     lb.id = 'compLightbox';
     lb.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.92);z-index:99999;display:flex;align-items:center;justify-content:center;flex-direction:column;cursor:zoom-out';
-    lb.innerHTML = '<img id="compLbImg" style="max-width:92vw;max-height:82vh;border-radius:12px;box-shadow:0 8px 60px rgba(0,0,0,0.6)">'
+    lb.innerHTML = '<div id="compLbAddr" style="color:#fff;font-size:13px;font-weight:700;margin-bottom:10px;display:none"></div>'
+      + '<img id="compLbImg" style="max-width:92vw;max-height:82vh;border-radius:12px;box-shadow:0 8px 60px rgba(0,0,0,0.6)">'
       + '<div id="compLbLabel" style="color:#fff;margin-top:12px;font-size:14px"></div>'
       + '<div style="margin-top:10px;display:flex;gap:16px;align-items:center">'
       + '<button id="compLbPrev" style="background:rgba(255,255,255,0.15);color:#fff;border:1px solid rgba(255,255,255,0.3);border-radius:50%;width:48px;height:48px;font-size:22px;cursor:pointer">‹</button>'
@@ -6972,7 +7168,17 @@ function openCompLightbox(gid, idx) {
   function show(i) {
     cur = i;
     document.getElementById('compLbImg').src = photos[i].src;
-    document.getElementById('compLbLabel').textContent = photos[i].label;
+    /* Permanent address label (top of the lightbox) + capture-date /
+       distance chip on the caption — the viewer always knows which
+       house this is and when the photo was taken. */
+    var addrEl = document.getElementById('compLbAddr');
+    if(addrEl){
+      var ga = (window._compGalleryAddr && window._compGalleryAddr[gid]) || '';
+      addrEl.textContent = ga ? '📍 ' + ga : '';
+      addrEl.style.display = ga ? 'block' : 'none';
+    }
+    var chipTxt = (typeof ccImagery !== 'undefined' && ccImagery.photoChip) ? ccImagery.photoChip(photos[i]) : '';
+    document.getElementById('compLbLabel').textContent = photos[i].label + (chipTxt ? ' — ' + chipTxt : '');
     document.getElementById('compLbCount').textContent = (i + 1) + ' / ' + photos.length;
   }
   window._compLbShow = show;

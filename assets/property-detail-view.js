@@ -79,6 +79,13 @@
         + 'style="width:100%;max-width:520px;border-radius:10px;border:1px solid var(--line);display:block;cursor:zoom-in" '
         + 'onerror="this.style.display=\'none\'">'
         + '<div id="' + gid + '_label" style="font-size:12px;color:var(--muted);margin-top:4px">' + esc(main.label || 'Property photo') + ' — ' + photos.length + ' photo' + (photos.length === 1 ? '' : 's') + ' · click to zoom 🔍</div>'
+        + (function () {
+            /* Capture-date + distance chip for the main photo (Dec 5,
+               2026): the carousel photos carry {source, capturedAt,
+               distanceM, view} from compDetailPhotos. */
+            var c = (typeof root !== 'undefined' && root.ccImagery && root.ccImagery.photoChip) ? root.ccImagery.photoChip(main) : '';
+            return c ? '<div style="font-size:12px;color:var(--muted);margin-top:2px">' + esc(c) + '</div>' : '';
+          })()
         + thumbs + '</div>';
     }
     if (zillowUrl) {
@@ -131,6 +138,33 @@
     if (u) return '<a class="img-view-link" href="' + esc(u) + '" target="_blank" rel="noopener">🛰️ Fresh aerial — full size ↗</a>';
     return '<span class="img-view-link disabled" title="' + esc(opts.disabledReason || 'No location on file for this property — add an address or coordinates to open the fresh aerial') + '">🛰️ Fresh aerial — no location</span>';
   }
+  function pdvEarthViewUrl(addr, lat, lng) {
+    if (pdvHasCoords(lat, lng)) {
+      if (!pdvIsUSCoords(lat, lng)) return '';
+      return 'https://earth.google.com/web/search/' + Number(lat) + ',' + Number(lng)
+        + '/@' + Number(lat) + ',' + Number(lng) + ',80a,55d,50y,0h,60t,0r';
+    }
+    var a = String(addr || '').trim();
+    if (!a) return '';
+    return 'https://earth.google.com/web/search/' + encodeURIComponent(a);
+  }
+  /* Google Earth 3D — BACKUP LINK-OUT ONLY (Dec 5, 2026, Troy).
+     Same contract as cc-imagery.js earthLinkHtml; the inline path
+     covers the no-module case. allowAddressFallback === false here
+     ALWAYS (this view never geocodes an address into a link —
+     item 17); coordsOnly (unverified location) renders disabled. */
+  function pdvEarthLinkHtml(addr, lat, lng, opts) {
+    opts = opts || {};
+    if (opts.coordsOnly) {
+      return '<span class="img-view-link disabled" title="' + esc(opts.disabledReason || 'No exact location on file') + '">🌐 Google Earth 3D — no location</span>';
+    }
+    if (opts.allowAddressFallback === false && !pdvHasCoords(lat, lng)) {
+      return '<span class="img-view-link disabled" title="' + esc(opts.disabledReason || 'No location on file for this property — add coordinates to open Google Earth') + '">🌐 Google Earth 3D — no location</span>';
+    }
+    var u = pdvEarthViewUrl(addr, lat, lng);
+    if (u) return '<a class="img-view-link secondary" href="' + esc(u) + '" target="_blank" rel="noopener">🌐 Google Earth 3D ↗ (backup)</a>';
+    return '<span class="img-view-link disabled" title="' + esc(opts.disabledReason || 'No location on file for this property — add an address or coordinates to open Google Earth') + '">🌐 Google Earth 3D — no location</span>';
+  }
   function viewLinksHtml(v) {
     v = v || {};
     var full = pdvFullAddr(v);
@@ -145,19 +179,28 @@
       if (typeof root !== 'undefined' && root.ccImagery && root.ccImagery.aerialLinkHtml) {
         return '<span class="img-view-actions" style="display:flex;margin:0 0 12px">'
           + root.ccImagery.aerialLinkHtml(full, v.latitude, v.longitude,
+            { coordsOnly: true, disabledReason: reason })
+          + root.ccImagery.earthLinkHtml(full, v.latitude, v.longitude,
             { coordsOnly: true, disabledReason: reason }) + '</span>';
       }
       return '<span class="img-view-actions" style="display:flex;margin:0 0 12px">'
-        + pdvAerialLinkHtml(full, v.latitude, v.longitude, { coordsOnly: true, disabledReason: reason }) + '</span>';
+        + pdvAerialLinkHtml(full, v.latitude, v.longitude, { coordsOnly: true, disabledReason: reason })
+        + pdvEarthLinkHtml(full, v.latitude, v.longitude, { coordsOnly: true, disabledReason: reason }) + '</span>';
     }
     /* Delegate to cc-imagery.js when loaded — county aerial first, else
-       the Esri snapshot, with the same disabled states. */
+       the Esri snapshot, with the same disabled states. The Earth
+       backup link-out and the county GIS link-out ride alongside.
+       allowAddressFallback is false here: a matched record without
+       coords gets DISABLED Earth, never an address-search link. */
     if (typeof root !== 'undefined' && root.ccImagery && root.ccImagery.aerialLinkHtml) {
       return '<span class="img-view-actions" style="display:flex;margin:0 0 12px">'
-        + root.ccImagery.aerialLinkHtml(full, v.latitude, v.longitude) + '</span>';
+        + root.ccImagery.aerialLinkHtml(full, v.latitude, v.longitude)
+        + root.ccImagery.earthLinkHtml(full, v.latitude, v.longitude, { allowAddressFallback: false })
+        + root.ccImagery.countyGisLinkHtml(v.latitude, v.longitude) + '</span>';
     }
     return '<span class="img-view-actions" style="display:flex;margin:0 0 12px">'
-      + pdvAerialLinkHtml(full, v.latitude, v.longitude) + '</span>';
+      + pdvAerialLinkHtml(full, v.latitude, v.longitude)
+      + pdvEarthLinkHtml(full, v.latitude, v.longitude, { allowAddressFallback: false }) + '</span>';
   }
 
   // ---- Header ----
@@ -181,7 +224,15 @@
         + (v.sellability.reasons && v.sellability.reasons.length ? ' — ' + esc(v.sellability.reasons.slice(0, 2).join('; ')) : '') + '</div>';
     }
     var gq = encodeURIComponent((v.address || '') + ' ' + addr2);
-    return '<div style="font-size:19px;font-weight:800">' + esc(v.address || 'Property') + '</div>'
+    /* Permanent address label (Dec 5, 2026): the 📍 + full-address
+       chip sits at the very top of the detail view, above the title
+       — the viewer always knows which house this is. */
+    var fullAddr = pdvFullAddr(v);
+    var addrLabel = (typeof root !== 'undefined' && root.ccImagery && root.ccImagery.addressLabelHtml)
+      ? root.ccImagery.addressLabelHtml(fullAddr)
+      : (fullAddr ? '<div style="display:inline-block;max-width:520px;background:rgba(0,212,255,.12);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:12px;font-weight:700;margin-bottom:6px">📍 ' + esc(fullAddr) + '</div>' : '');
+    return addrLabel
+      + '<div style="font-size:19px;font-weight:800">' + esc(v.address || 'Property') + '</div>'
       + '<div style="color:var(--muted);font-size:13px;margin:2px 0 8px">' + esc(addr2) + (v.county ? ' · ' + esc(v.county) : '') + '</div>'
       + '<div style="font-size:13px;margin-bottom:8px">' + esc(facts.join(' · ') || '—') + '</div>'
       + carouselHtml(v.photos || [], v.zillowUrl || '')

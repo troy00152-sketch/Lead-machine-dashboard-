@@ -65,6 +65,43 @@
  *   ccImagery.applyBaseKind(map, tileLayer, 'satellite')   // re-render safe
  *   ccImagery.sellerPhotos(address)                        // Promise<photo[]>
  *   ccImagery.watchPopups(map)                             // fills seller slots
+ *
+ *  STREET LADDER (Dec 5, 2026 — free street-level plan, research
+ *  free-street-view-all-houses-20261205-1754): Mapillary (free client
+ *  token, window.MAPILLARY_TOKEN — NO token exists yet, so Mapillary
+ *  is skipped cleanly until Troy registers one free at
+ *  mapillary.com/dashboard/developers) nearest image within ~50 m,
+ *  pano preferred, bearing from the camera to the house; then
+ *  KartaView (no key) within 500 m, accepted only ≤150 m AND shot
+ *  2019 or later. Coverage is patchy (1 of 6 test streets on-street)
+ *  so the honest empty state names the nearest rejected photo
+ *  instead of a blank. See streetPhotos() + streetEmptyHtml().
+ *
+ *  NAIP AERIAL (Dec 5, 2026 — verified live: USGSImageryOnly tiles
+ *  z15/z16 return real JPEG bytes over 5121 Bertha St; z17+ 404, so
+ *  the layer caps at zoom 16 and Leaflet upscales beyond it):
+ *  TILES.naip, "Aerial (NAIP, public domain)" in the switcher.
+ *  Esri World Imagery stays as the satellite default BUT its
+ *  commercial-use licence is DISPUTED (research §6: Esri's 2011
+ *  statement says free for any use; a later Esri staff answer says
+ *  it needs an ArcGIS licence and is not for commercial use) — NAIP
+ *  is the cleanly-free aerial; Esri is kept only as a view layer
+ *  with attribution, pending a licence check.
+ *
+ *  GOOGLE EARTH — BACKUP LINK-OUT ONLY (Dec 5, 2026, Troy: Earth
+ *  returns as a backup link, never an embed). earthViewUrl /
+ *  earthLinkHtml build the pin URL; Street View stays OUT of the
+ *  Command Center entirely — no Street View URL anywhere in served
+ *  code. COUNTY GIS LINK-OUTS (one per market, link-out only):
+ *  COUNTY_GIS + countyGisLinkHtml().
+ *
+ *  PHOTO CHIPS + ADDRESS LABEL: every photo item carries
+ *  {source, capturedAt, distanceM, view} (view: Front / Back / Side
+ *  / Top-down); photoChipHtml() renders the date + source +
+ *  distance chip on every photo view. addressLabelHtml() is the
+ *  permanent 📍 + full-address chip overlaid top-left on every
+ *  photo popup and the lightbox caption; the Leaflet marker pin
+ *  stays on the exact subject-house coords on every map.
  * ========================================================================== */
 (function (global) {
   'use strict';
@@ -77,9 +114,37 @@
       maxZoom: 19
     },
     satellite: {
+      /* LICENCE FLAG (Dec 5, 2026, research §6): Esri World Imagery
+         commercial-use terms are DISPUTED — Esri's 2011 ArcWatch
+         statement says the basemaps are free "regardless of
+         commercial, noncommercial, internal, or external use", but a
+         later Esri Community staff answer says the service "is not
+         free, it can only be used with an ArcGIS Online or ArcGIS
+         Enterprise license" and "is not available for commercial
+         use". A revenue-generating wholesaling dashboard should not
+         assume Esri is cleanly free. NAIP (TILES.naip below) is the
+         cleanly-free aerial; Esri stays as the satellite default /
+         snapshot source only as a view layer with attribution,
+         pending a licence check. */
       url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
       attribution: 'Esri, Maxar, Earthstar Geographics, and the GIS User Community',
       maxZoom: 19
+    },
+    /* USDA NAIP via the USGS National Map (public domain, 0.6 m).
+       VERIFIED LIVE Dec 5, 2026: tile z16 over 5121 Bertha St
+       (136538/198939 z19 equivalent; z16 17067/24867) returns real
+       JPEG bytes of the house's own neighborhood, and the
+       exportImage endpoint returns a real 800x500 house-centered
+       JPEG. z17+ tiles 404 (the cache is built to ~1:9,028, z16),
+       so maxZoom/maxNativeZoom are 16 — Leaflet upscales the z16
+       tiles when the map is zoomed further in. Copyright:
+       "USDA, USGS The National Map: Orthoimagery. Data refreshed
+       June, 2024." */
+    naip: {
+      url: 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}',
+      attribution: 'USDA, USGS The National Map: Orthoimagery (NAIP, public domain)',
+      maxZoom: 16,
+      maxNativeZoom: 16
     },
     /* Ohio OSIP most-current cached tiles. Standard Web Mercator scheme;
        verified live at z19 over downtown Cleveland. Export on the cached
@@ -120,6 +185,21 @@
           + bboxAround(lat, lng, 70) + '&bboxSR=3857&imageSR=3857&size=1000,1000&format=jpg&f=image';
       }
     }
+  ];
+
+  /* ---------------- county GIS viewers (link-outs only) --------------- */
+  /* One viewer per market (research §5). Free to LINK OUT to; none
+     has a documented embed / redistribution right, so these are
+     never embedded — countyGisLinkHtml() renders a plain outbound
+     link in popups. Bboxes are the county bounds (approx); the first
+     match wins — none of the six overlap. */
+  var COUNTY_GIS = [
+    { id: 'marion', name: 'Marion County GIS (MapIndy)', url: 'https://maps.indy.gov/MapIndy/', bbox: [39.63, -86.34, 39.94, -85.93] },
+    { id: 'pitt', name: 'Pitt County OPIS Maps', url: 'https://www.pittcountync.gov/486/OPIS-Maps', bbox: [35.35, -77.75, 35.75, -77.15] },
+    { id: 'jefferson-al', name: 'Birmingham GISWEB (Jefferson County)', url: 'https://gisweb.birminghamal.gov/', bbox: [33.30, -87.20, 33.75, -86.60] },
+    { id: 'jackson-mo', name: 'Jackson County Parcel Viewer', url: 'https://jcgis.jacksongov.org/parcelviewer/', bbox: [38.85, -94.65, 39.35, -94.05] },
+    { id: 'cuyahoga', name: 'Cuyahoga County GIS', url: 'https://geospatial.gis.cuyahogacounty.gov/', bbox: [41.20, -81.95, 41.65, -81.40] },
+    { id: 'duval', name: 'Duval County Property (JaxGIS)', url: 'http://maps.coj.net/DuvalProperty/', bbox: [30.15, -81.85, 30.65, -81.35] }
   ];
 
   /* ---------------- seller-photo walkthrough step labels ---------------- */
@@ -181,6 +261,93 @@
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
       .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
+  /* ---------------- street-photo math + chips ------------------------- */
+  /* Great-circle distance in meters between two WGS84 points. */
+  function haversineM(lat1, lng1, lat2, lng2) {
+    var R = 6371000;
+    var p1 = Number(lat1) * Math.PI / 180, p2 = Number(lat2) * Math.PI / 180;
+    var dp = (Number(lat2) - Number(lat1)) * Math.PI / 180;
+    var dl = (Number(lng2) - Number(lng1)) * Math.PI / 180;
+    var h = Math.sin(dp / 2) * Math.sin(dp / 2) + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) * Math.sin(dl / 2);
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  /* Compass bearing (deg, 0 = north) FROM the camera position TO the
+     house — the viewer's initial compass angle (research §9: set the
+     viewer to look AT the house). Worked example: 5121 Bertha St,
+     south side, front facing north — the front view is from the
+     street on the north side looking south (bearing ~180). */
+  function bearingDeg(fromLat, fromLng, toLat, toLng) {
+    var p1 = Number(fromLat) * Math.PI / 180, p2 = Number(toLat) * Math.PI / 180;
+    var dl = (Number(toLng) - Number(fromLng)) * Math.PI / 180;
+    var y = Math.sin(dl) * Math.cos(p2);
+    var x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  }
+  function compassPoint(deg) {
+    var pts = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    return pts[Math.round(((Number(deg) || 0) % 360) / 45) % 8];
+  }
+  /* '2021-07-17 16:05:51.000' / '2021-07-17T...' -> '17 Jul 2021'.
+     A display string that is already words ('spring 2026', 'latest
+     flight') passes through unchanged; unparseable -> ''. */
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function formatPhotoDate(s) {
+    if (s == null || String(s).trim() === '') return '';
+    var m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return String(s);
+    return String(Number(m[3])) + ' ' + MONTHS[Number(m[2]) - 1] + ' ' + m[1];
+  }
+  /* Front / Back / Side from the camera's heading vs the bearing to
+     the house: facing the house = Front, facing away = Back, across
+     = Side. The viewer's direction controls (Front / Back / Side /
+     Side / Top-down) are these labels — aerials are always Top-down. */
+  function streetViewKind(compassAngle, bearing) {
+    if (compassAngle == null || isNaN(Number(compassAngle)) || bearing == null) return null;
+    var diff = Math.abs(((Number(bearing) - Number(compassAngle) + 540) % 360) - 180);
+    if (diff <= 45) return 'Front';
+    if (diff >= 135) return 'Back';
+    return 'Side';
+  }
+  var SOURCE_NAMES = {
+    mapillary: 'Mapillary', kartaview: 'KartaView',
+    marion: 'Marion County', 'nc-latest': 'NC OneMap', esri: 'Esri',
+    provider: 'Provider', seller: 'Seller photo'
+  };
+  function sourceName(s) { return SOURCE_NAMES[s] || (s ? String(s) : ''); }
+  /* Capture-date + distance chip text for ONE photo item, e.g.
+     "Photo: 17 Jul 2021 · Mapillary · 262 m away" /
+     "Aerial: spring 2026 · Marion County". Returns '' when the item
+     carries no source info (plain provider/feed photos). */
+  function photoChip(item) {
+    if (!item || !item.source) return '';
+    var name = sourceName(item.source);
+    var date = formatPhotoDate(item.capturedAt);
+    var view = item.view ? ' · ' + item.view + ' view' : '';
+    if (item.source === 'mapillary' || item.source === 'kartaview') {
+      var dist = (item.distanceM != null) ? ' · ' + Math.round(item.distanceM) + ' m away' : '';
+      var brg = (item.bearing != null) ? ' · looking ' + compassPoint(item.bearing) + ' toward the house' : '';
+      return 'Photo: ' + (date || 'date unknown') + ' · ' + name + dist + view + brg;
+    }
+    if (item.source === 'provider' || item.source === 'seller') {
+      return date ? 'Photo: ' + date + ' · ' + name : '';
+    }
+    /* Aerials: centered on the house, so no distance — vintage + source. */
+    return 'Aerial: ' + (date || item.vintage || 'latest') + ' · ' + name + view;
+  }
+  function photoChipHtml(item) {
+    var c = photoChip(item);
+    if (!c) return '';
+    return '<div style="font-size:11px;color:var(--muted);margin-top:2px">' + escHtml(c) + '</div>';
+  }
+  /* Permanent address label — 📍 + full address chip, always
+     visible, overlaid top-left on every photo popup and the
+     lightbox caption. The overlay is ours, so identity never
+     depends on the photo provider (research §9). */
+  function addressLabelHtml(address) {
+    var a = String(address || '').trim();
+    if (!a) return '';
+    return '<div style="display:inline-block;max-width:260px;background:rgba(0,212,255,.12);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:12px;font-weight:700;margin-bottom:6px">📍 ' + escHtml(a) + '</div>';
+  }
 
   /* ---------------- fresh aerial photo sources ------------------------- */
   /* County/state aerial export for this point, or null when no county
@@ -192,7 +359,11 @@
     for (var i = 0; i < COUNTY_SOURCES.length; i++) {
       var s = COUNTY_SOURCES[i];
       if (inBbox(lat, lng, s.bbox)) {
-        return { src: s.exportUrl(lat, lng), label: s.label, source: s.id, vintage: s.vintage };
+        return {
+          src: s.exportUrl(lat, lng), label: s.label, source: s.id, vintage: s.vintage,
+          capturedAt: s.id === 'marion' ? 'spring 2026' : 'latest flight',
+          distanceM: 0, view: 'Top-down'
+        };
       }
     }
     return null;
@@ -207,7 +378,10 @@
         + bboxAround(lat, lng, 70) + '&bboxSR=3857&imageSR=3857&size=800,500&format=jpg&f=image',
       label: 'Fresh aerial — Esri World Imagery',
       source: 'esri',
-      vintage: 'Latest release Nov 18, 2026; 0.5 m across the US'
+      vintage: 'Latest release Nov 18, 2026; 0.5 m across the US',
+      capturedAt: 'latest release (Nov 18, 2026)',
+      distanceM: 0,
+      view: 'Top-down'
     };
   }
   function inOhio(lat, lng) {
@@ -223,11 +397,11 @@
      No coords and no address -> [] -> callers render the no-photo state. */
   function photoList(lat, lng, photoUrl, address) {
     var out = [];
-    if (photoUrl) out.push({ src: photoUrl, label: 'Property photo' });
+    if (photoUrl) out.push({ src: photoUrl, label: 'Property photo', source: 'provider', capturedAt: null, distanceM: null, view: null });
     var aerial = countyAerial(lat, lng);
-    if (aerial) out.push({ src: aerial.src, label: aerial.label });
+    if (aerial) out.push({ src: aerial.src, label: aerial.label, source: aerial.source, capturedAt: aerial.capturedAt, distanceM: 0, view: 'Top-down' });
     var fresh = freshAerialSnapshot(lat, lng);
-    if (fresh) out.push({ src: fresh.src, label: fresh.label });
+    if (fresh) out.push({ src: fresh.src, label: fresh.label, source: fresh.source, capturedAt: fresh.capturedAt, distanceM: 0, view: 'Top-down' });
     return out;
   }
 
@@ -243,9 +417,9 @@
     if (!hasCoords(lat, lng)) return null;
     if (!isUSCoords(lat, lng)) return null;
     var aerial = countyAerial(lat, lng);
-    if (aerial) return { url: aerial.src, label: aerial.label, source: aerial.source };
+    if (aerial) return { url: aerial.src, label: aerial.label, source: aerial.source, capturedAt: aerial.capturedAt };
     var fresh = freshAerialSnapshot(lat, lng);
-    if (fresh) return { url: fresh.src, label: fresh.label, source: 'esri' };
+    if (fresh) return { url: fresh.src, label: fresh.label, source: 'esri', capturedAt: fresh.capturedAt };
     return null;
   }
   /* Clickable fresh-aerial link for popups / detail views: a live link
@@ -267,25 +441,255 @@
     return '<span class="img-view-link disabled" title="' + escHtml(reason) + '">🛰️ Fresh aerial — no location</span>';
   }
 
+  /* ---------------- Google Earth — backup link-out ONLY --------------- */
+  /* Dec 5, 2026 (Troy): Earth returns to the Command Center ONLY as
+     a backup link-out — never an embed, never a Street View URL.
+     Same pin URL as the deleted Earth module: the pin lives
+     in the /search/ segment (query IS the coordinate pair, so the pin
+     lands on the property's own coords); the camera segment keeps
+     the tight 55d/50y framing. Address-search is the fallback for
+     address-only records; '' when unbuildable. Coords present but
+     outside US bounds -> '' (untrusted location — same John Smith
+     guard as the aerial link; never fall back to an address search
+     off bad coords). */
+  function earthViewUrl(addr, lat, lng) {
+    if (hasCoords(lat, lng)) {
+      if (!isUSCoords(lat, lng)) return '';
+      return 'https://earth.google.com/web/search/' + Number(lat) + ',' + Number(lng)
+        + '/@' + Number(lat) + ',' + Number(lng) + ',80a,55d,50y,0h,60t,0r';
+    }
+    var a = String(addr || '').trim();
+    if (!a) return '';
+    return 'https://earth.google.com/web/search/' + encodeURIComponent(a);
+  }
+  /* Live link "🌐 Google Earth 3D ↗ (backup)" or the disabled span.
+     opts.coordsOnly (ZIP centroid) refuses the link even when coords
+     exist — a centroid's lat/lng is NOT the house. opts
+     .allowAddressFallback === false (property detail view, item 17)
+     refuses the address-search fallback too — a matched record
+     without coords gets disabled, never a geocoder guess. */
+  function earthLinkHtml(addr, lat, lng, opts) {
+    opts = opts || {};
+    if (opts.coordsOnly) {
+      var reasonC = opts.disabledReason || 'Plotted at ZIP centroid — no exact location';
+      return '<span class="img-view-link disabled" title="' + escHtml(reasonC) + '">🌐 Google Earth 3D — no location</span>';
+    }
+    if (opts.allowAddressFallback === false && !hasCoords(lat, lng)) {
+      var reasonA = opts.disabledReason || 'No location on file for this property — add coordinates to open Google Earth';
+      return '<span class="img-view-link disabled" title="' + escHtml(reasonA) + '">🌐 Google Earth 3D — no location</span>';
+    }
+    var u = earthViewUrl(addr, lat, lng);
+    if (u) {
+      return '<a class="img-view-link secondary" href="' + escHtml(u) + '" target="_blank" rel="noopener">🌐 Google Earth 3D ↗ (backup)</a>';
+    }
+    var reason = opts.disabledReason || 'No location on file for this property — add an address or coordinates to open Google Earth';
+    return '<span class="img-view-link disabled" title="' + escHtml(reason) + '">🌐 Google Earth 3D — no location</span>';
+  }
+
+  /* ---------------- county GIS link-outs ------------------------------ */
+  /* The county viewer covering this point, or null. Link-out only —
+     no county viewer has a documented embed / redistribution right. */
+  function countyGisLink(lat, lng) {
+    if (!hasCoords(lat, lng) || !isUSCoords(lat, lng)) return null;
+    for (var i = 0; i < COUNTY_GIS.length; i++) {
+      var g = COUNTY_GIS[i];
+      if (inBbox(lat, lng, g.bbox)) return { url: g.url, label: g.name, county: g.id };
+    }
+    return null;
+  }
+  /* Plain outbound link in popups, or '' when no county viewer
+     covers the point. opts.coordsOnly (ZIP centroid) renders ''
+     — a centroid's county is the ZIP's county, not the house's. */
+  function countyGisLinkHtml(lat, lng, opts) {
+    opts = opts || {};
+    if (opts.coordsOnly) return '';
+    var link = countyGisLink(lat, lng);
+    if (!link) return '';
+    return '<a class="img-view-link secondary" href="' + escHtml(link.url) + '" target="_blank" rel="noopener">🏛️ ' + escHtml(link.label) + ' ↗</a>';
+  }
+
+  /* ---------------- street ladder: Mapillary -> KartaView ------------- */
+  /* Thresholds (research §1–§2, confirmed Dec 5, 2026): Mapillary
+     ≤50 m on the house's own street; KartaView ≤150 m AND shot 2019
+     or later. Neither API returns a street NAME, so the "own street"
+     preference is approximated by proximity + pano preference — the
+     nearest image is the best proxy for the house's own street, and
+     is_pano images are preferred because a 360° frame can be turned
+     to face the house. The bearing from the camera to the house is
+     computed for every accepted image so the viewer can be aimed at
+     the house (research §9). Coverage is patchy — 1 of 6 test
+     streets on-street — so the nearest REJECTED photo is always
+     reported too (see nearest), for the honest empty state. */
+  function mapillaryToken() {
+    if (typeof window !== 'undefined' && window.MAPILLARY_TOKEN) return String(window.MAPILLARY_TOKEN);
+    return '';
+  }
+  /* 'ready' when a token is set, 'no-token' otherwise. NO token
+     exists yet: Troy registers one free at
+     mapillary.com/dashboard/developers (create account -> developer
+     dashboard -> register app -> client token) and sets
+     window.MAPILLARY_TOKEN before the dashboard loads. Never
+     register / sign up from here, never invent or hardcode a token. */
+  function mapillaryStatus() { return mapillaryToken() ? 'ready' : 'no-token'; }
+  var _streetCache = {};
+  /* Mapillary nearest-image search. Returns {items, nearest} where
+     items are accepted photos and nearest is the closest image found
+     even when rejected (or null). Skipped cleanly when no token. */
+  function mapillarySearch(lat, lng, token, fetchFn) {
+    var url = 'https://graph.mapillary.com/images?lat=' + Number(lat) + '&lng=' + Number(lng)
+      + '&fields=id,captured_at,computed_geometry,compass_angle,is_pano,thumb_1024_url'
+      + '&access_token=' + encodeURIComponent(token);
+    return fetchFn(url).then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
+      var rows = (data && data.data) || [];
+      var items = [], nearest = null;
+      rows.forEach(function (row) {
+        if (!row || !row.computed_geometry || !row.computed_geometry.coordinates) return;
+        var clng = Number(row.computed_geometry.coordinates[0]);
+        var clat = Number(row.computed_geometry.coordinates[1]);
+        if (!isFinite(clat) || !isFinite(clng)) return;
+        var d = haversineM(lat, lng, clat, clng);
+        var brg = bearingDeg(clat, clng, lat, lng);
+        var cand = {
+          src: row.thumb_1024_url || null,
+          label: 'Street photo — Mapillary',
+          source: 'mapillary',
+          capturedAt: row.captured_at || null,
+          distanceM: Math.round(d),
+          street: null,
+          bearing: Math.round(brg),
+          compassAngle: (row.compass_angle != null) ? Number(row.compass_angle) : null,
+          isPano: !!row.is_pano,
+          view: streetViewKind(row.compass_angle, brg),
+          viewerUrl: row.id ? 'https://www.mapillary.com/app/?pKey=' + encodeURIComponent(row.id) : null
+        };
+        if (!cand.src) return; /* no image URL -> not usable, not nearest either */
+        if (!nearest || d < nearest._d) nearest = { _d: d, nearestM: Math.round(d), nearestStreet: null, nearestDate: formatPhotoDate(cand.capturedAt), nearestSource: 'mapillary' };
+        if (d <= 50) items.push(cand);
+      });
+      /* Pano first, then nearest — a 360° frame can be turned to
+         face the house; a flat frame only shows its own heading. */
+      items.sort(function (a, b) { return (a.isPano === b.isPano ? a.distanceM - b.distanceM : (a.isPano ? -1 : 1)); });
+      return { items: items.slice(0, 3), nearest: nearest };
+    }).catch(function () { return { items: [], nearest: null }; });
+  }
+  /* KartaView photo search (no key, 100 req/hr anonymous).
+     Image URL: imageProcUrl — the CDN-processed photo, VERIFIED
+     LIVE Dec 5, 2026 (306 Tyson St fixture: 3840x2160 JPEG, real
+     bytes). The raw storage13 fileurl was NOT reachable from this
+     VM, so it is never used. shotDate is 'YYYY-MM-DD HH:MM:SS'. */
+  function kartaviewSearch(lat, lng, fetchFn) {
+    var url = 'https://api.kartaview.org/2.0/photo/?lat=' + Number(lat) + '&lng=' + Number(lng) + '&radius=500';
+    return fetchFn(url).then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
+      var rows = (data && data.result && data.result.data) || [];
+      var items = [], nearest = null;
+      rows.forEach(function (row) {
+        if (!row || row.lat == null || row.lng == null) return;
+        var clat = Number(row.lat), clng = Number(row.lng);
+        if (!isFinite(clat) || !isFinite(clng)) return;
+        var d = haversineM(lat, lng, clat, clng);
+        var shot = row.shotDate ? String(row.shotDate).slice(0, 10) : null;
+        var brg = bearingDeg(clat, clng, lat, lng);
+        var cand = {
+          src: row.imageProcUrl || null,
+          label: 'Street photo — KartaView',
+          source: 'kartaview',
+          capturedAt: shot,
+          distanceM: Math.round(d),
+          street: null,
+          bearing: Math.round(brg),
+          compassAngle: (row.heading != null) ? Number(row.heading) : null,
+          isPano: false,
+          view: streetViewKind(row.heading, brg),
+          viewerUrl: row.sequenceId ? 'https://kartaview.org/map/' + encodeURIComponent(row.sequenceId) : null
+        };
+        if (!cand.src) return;
+        if (!nearest || d < nearest._d) nearest = { _d: d, nearestM: Math.round(d), nearestStreet: null, nearestDate: formatPhotoDate(cand.capturedAt), nearestSource: 'kartaview' };
+        /* Accept only ≤150 m AND shot 2019 or later — most KartaView
+           hits are 2016–2019 and 120–260 m away, so most fail this. */
+        if (d <= 150 && shot && shot >= '2019-01-01') items.push(cand);
+      });
+      items.sort(function (a, b) { return a.distanceM - b.distanceM; });
+      return { items: items.slice(0, 3), nearest: nearest };
+    }).catch(function () { return { items: [], nearest: null }; });
+  }
+  /* The street ladder. Cached per coords (rounded to 5dp, ~1 m).
+     Returns Promise<{photos, nearest, mapillary}> where photos are
+     the accepted street photos (Mapillary first, then KartaView),
+     nearest is the closest photo found by EITHER source even when
+     rejected ({nearestM, nearestStreet, nearestDate, nearestSource}
+     or null), and mapillary is 'ready' | 'no-token' | 'error'.
+     Fail-closed: no coords / non-US coords / no fetch / any error
+     -> {photos: [], nearest: null}. Never throws. */
+  function streetPhotos(lat, lng, fetchImpl) {
+    var empty = { photos: [], nearest: null, mapillary: mapillaryStatus() };
+    if (!hasCoords(lat, lng) || !isUSCoords(lat, lng)) return Promise.resolve(empty);
+    var key = Number(lat).toFixed(5) + ',' + Number(lng).toFixed(5);
+    if (_streetCache[key]) return _streetCache[key];
+    var fetchFn = fetchImpl || (typeof fetch !== 'undefined' ? fetch : null);
+    if (!fetchFn) return Promise.resolve(empty);
+    var token = mapillaryToken();
+    var jobs = [];
+    jobs.push(token ? mapillarySearch(lat, lng, token, fetchFn) : Promise.resolve({ items: [], nearest: null }));
+    jobs.push(kartaviewSearch(lat, lng, fetchFn));
+    var p = Promise.all(jobs).then(function (parts) {
+      var m = parts[0], k = parts[1];
+      var nearest = null;
+      [m.nearest, k.nearest].forEach(function (n) {
+        if (n && (!nearest || n._d < nearest._d)) nearest = n;
+      });
+      if (nearest) delete nearest._d;
+      return {
+        photos: m.items.concat(k.items),
+        nearest: nearest,
+        mapillary: token ? 'ready' : 'no-token'
+      };
+    }).catch(function () { return empty; });
+    _streetCache[key] = p;
+    return p;
+  }
+  /* Honest empty state — never a blank, never a substitute photo.
+     Names the nearest rejected photo (distance + road + date) when
+     one exists within 500 m, so Troy knows how far off the coverage
+     is instead of seeing nothing. */
+  function streetEmptyHtml(nearest) {
+    if (!nearest) return 'No street photo found near this address.';
+    var src = sourceName(nearest.nearestSource);
+    var road = nearest.nearestStreet ? ' on ' + nearest.nearestStreet : ' on a nearby road';
+    var date = nearest.nearestDate ? ', ' + nearest.nearestDate : '';
+    return 'No street photo — nearest ' + src + ' is ' + nearest.nearestM + ' m away' + road + date + '.';
+  }
+  /* Placeholder slot for a pin popup. watchPopups() fills it when
+     the popup opens; until then it reads as "checking" — never a
+     broken img. Carries the coords so the fill can run the ladder. */
+  function streetPhotosSlotHtml(address, lat, lng, gid) {
+    return '<div data-cc-street-photos data-address="' + escHtml(address || '') + '" data-lat="' + escHtml(lat) + '" data-lng="' + escHtml(lng) + '" data-gid="' + escHtml(gid || '') + '" '
+      + 'style="font-size:12px;color:var(--muted);margin-top:6px">🛣️ Checking for street photos…</div>';
+  }
+
   /* ---------------- Leaflet basemap switcher ---------------------------- */
   function leafletTile(kind) {
     if (typeof L === 'undefined' || !L.tileLayer) return null;
     var t = TILES[kind];
     if (!t) return null;
-    return L.tileLayer(t.url, { attribution: t.attribution, maxZoom: t.maxZoom });
+    /* maxNativeZoom caps the zoom the service actually serves
+       (NAIP: 16 — beyond it Leaflet upscales the z16 tiles instead
+       of requesting 404s). */
+    return L.tileLayer(t.url, { attribution: t.attribution, maxZoom: t.maxZoom, maxNativeZoom: t.maxNativeZoom || t.maxZoom });
   }
   function kindOfTileUrl(url) {
     if (!url) return null;
     if (String(url).indexOf('server.arcgisonline.com') >= 0) return 'satellite';
     if (String(url).indexOf('maps.ohio.gov') >= 0) return 'osip';
+    if (String(url).indexOf('basemap.nationalmap.gov') >= 0) return 'naip';
     if (String(url).indexOf('tile.openstreetmap.org') >= 0) return 'street';
     return null;
   }
-  /* Adds a Street / Satellite (+ OSIP over Ohio) layers control to a
-     Leaflet map. Idempotent: a second call on the same map returns the
-     existing switcher instead of stacking controls (render functions
-     re-run on every comps load). The map remembers Troy's choice in
-     map._ccImagery.kind so re-renders restore it via applyBaseKind(). */
+  /* Adds a Street / Satellite / NAIP (+ OSIP over Ohio) layers
+     control to a Leaflet map. Idempotent: a second call on the same
+     map returns the existing switcher instead of stacking controls
+     (render functions re-run on every comps load). The map remembers
+     Troy's choice in map._ccImagery.kind so re-renders restore it
+     via applyBaseKind(). */
   function addBasemapSwitcher(map, tileLayer, opts) {
     if (!map || typeof L === 'undefined' || !L.control || !L.control.layers) return null;
     opts = opts || {};
@@ -294,10 +698,11 @@
     var defKind = opts.defaultKind || currentKind || 'street';
     var baseMaps = {};
     var layers = {};
-    ['street', 'satellite'].forEach(function (kind) {
+    var baseLabels = { street: 'Street map', satellite: 'Satellite (current aerial)', naip: 'Aerial (NAIP, public domain)' };
+    ['street', 'satellite', 'naip'].forEach(function (kind) {
       if (kind === currentKind && tileLayer) { layers[kind] = tileLayer; }
       else { layers[kind] = leafletTile(kind); }
-      if (layers[kind]) baseMaps[kind === 'street' ? 'Street map' : 'Satellite (current aerial)'] = layers[kind];
+      if (layers[kind]) baseMaps[baseLabels[kind]] = layers[kind];
     });
     var showOsip = !!opts.osip;
     if (!showOsip && map.getCenter) {
@@ -404,7 +809,17 @@
   /* On popup open, fill every seller-photo slot inside it: thumbnails
      that open the same lightbox (appended to the popup's gallery), or a
      plain "no seller photos yet" line. Safe to call on any Leaflet map;
-     no-ops when the map has no popups or the popup has no slots. */
+     no-ops when the map has no popups or the popup has no slots.
+     Street slots (data-cc-street-photos) fill FIRST, in DOM order,
+     before seller slots: street photos splice into the gallery right
+     after the provider photo (ahead of the aerial), and the seller
+     thumbnails appended after them need the post-splice indices.
+     Slots are processed SEQUENTIALLY (awaited in order) so a slow
+     street fetch cannot let a seller fill land first with stale
+     indices. When a street photo lands at gallery index 0 (no
+     provider photo), the popup's main image + caption swap to it —
+     the street photo is ahead of the aerial, so it is what Troy sees
+     first. */
   function watchPopups(map) {
     if (!map || typeof map.on !== 'function') return;
     if (map._ccImageryPopupsWatched) return;
@@ -412,47 +827,130 @@
     map.on('popupopen', function (e) {
       var el = e && e.popup && e.popup.getElement ? e.popup.getElement() : null;
       if (!el || typeof el.querySelectorAll !== 'function') return;
-      var slots = el.querySelectorAll('[data-cc-seller-photos]');
-      Array.prototype.forEach.call(slots, function (slot) {
-        if (slot.getAttribute('data-cc-filled')) return;
-        slot.setAttribute('data-cc-filled', '1');
-        var addr = slot.getAttribute('data-address') || '';
-        var gid = slot.getAttribute('data-gid') || '';
-        sellerPhotos(addr).then(function (photos) {
-          if (!photos.length) {
-            slot.textContent = '📸 No seller photos for this address yet.';
-            return;
-          }
-          var gallery = (typeof window !== 'undefined' && window._compGalleries && gid) ? window._compGalleries[gid] : null;
-          var base = gallery ? gallery.length : 0;
-          if (gallery) photos.forEach(function (ph) { gallery.push(ph); });
-          var html = '<div style="font-size:12px;color:var(--muted);margin-top:4px">📸 Seller photos (' + photos.length + ') — tap to view</div><div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px">';
-          photos.forEach(function (ph, i) {
-            var idx = base + i;
-            html += '<img src="' + escHtml(ph.src) + '" alt="' + escHtml(ph.label) + '" title="' + escHtml(ph.label) + '" '
-              + 'onclick="openCompLightbox(\'' + escHtml(gid) + '\',' + idx + ')" '
-              + 'style="width:72px;height:54px;object-fit:cover;border-radius:6px;border:1px solid var(--line);cursor:zoom-in" '
-              + 'onerror="this.style.display=\'none\'">';
-          });
-          html += '</div>';
-          slot.innerHTML = html;
+      var slots = el.querySelectorAll('[data-cc-seller-photos], [data-cc-street-photos]');
+      var list = Array.prototype.slice.call(slots);
+      var chain = Promise.resolve();
+      list.forEach(function (slot) {
+        chain = chain.then(function () {
+          if (slot.getAttribute('data-cc-filled')) return;
+          slot.setAttribute('data-cc-filled', '1');
+          /* Street slots carry data-lat; seller slots do not — that
+             is the discriminator (a bare data-cc-street-photos
+             attribute reads as '' via getAttribute, so it cannot
+             be tested for presence alone). */
+          if (slot.getAttribute('data-lat') != null && slot.getAttribute('data-lat') !== '') return fillStreetSlot(slot, el);
+          return fillSellerSlot(slot, el);
         });
       });
+      chain.catch(function () { /* never break a popup over a photo fill */ });
+    });
+  }
+  function fillStreetSlot(slot, el) {
+    var addr = slot.getAttribute('data-address') || '';
+    var gid = slot.getAttribute('data-gid') || '';
+    var lat = parseFloat(slot.getAttribute('data-lat'));
+    var lng = parseFloat(slot.getAttribute('data-lng'));
+    return streetPhotos(lat, lng).then(function (res) {
+      if (!res.photos.length) {
+        slot.textContent = '🛣️ ' + streetEmptyHtml(res.nearest);
+        return;
+      }
+      var gallery = (typeof window !== 'undefined' && window._compGalleries && gid) ? window._compGalleries[gid] : null;
+      var insertIdx = 0;
+      if (gallery) {
+        insertIdx = (gallery[0] && gallery[0].source === 'provider') ? 1 : 0;
+        for (var i = res.photos.length - 1; i >= 0; i--) gallery.splice(insertIdx, 0, res.photos[i]);
+      }
+      var html = '<div style="font-size:12px;color:var(--muted);margin-top:4px">🛣️ Street photo' + (res.photos.length === 1 ? '' : 's') + ' (' + res.photos.length + ') — tap to view</div><div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px">';
+      res.photos.forEach(function (ph, i) {
+        var idx = insertIdx + i;
+        html += '<img src="' + escHtml(ph.src) + '" alt="' + escHtml(ph.label) + '" title="' + escHtml(photoChip(ph) || ph.label) + '" '
+          + 'onclick="openCompLightbox(\'' + escHtml(gid) + '\',' + idx + ')" '
+          + 'style="width:72px;height:54px;object-fit:cover;border-radius:6px;border:1px solid var(--line);cursor:zoom-in" '
+          + 'onerror="this.style.display=\'none\'">';
+      });
+      html += '</div>';
+      res.photos.forEach(function (ph) {
+        var c = photoChip(ph);
+        if (c) html += '<div style="font-size:11px;color:var(--muted);margin-top:2px">' + escHtml(c) + '</div>';
+      });
+      slot.innerHTML = html;
+      /* The street photo is ahead of the aerial: when it lands at
+         index 0 it becomes the popup's main image, and the caption
+         count grows by the inserted photos either way. */
+      if (el && typeof el.querySelector === 'function' && gallery) {
+        var main = el.querySelector('[data-cc-main-photo]');
+        var cap = el.querySelector('[data-cc-photo-caption]');
+        if (main && insertIdx === 0) {
+          main.src = res.photos[0].src;
+          main.setAttribute('alt', res.photos[0].label || 'Street photo');
+        }
+        if (cap) cap.textContent = (gallery[0] ? gallery[0].label : 'Property photo') + ' · ' + gallery.length + ' photo' + (gallery.length === 1 ? '' : 's') + ' — tap to view 🔍';
+      }
+    }).catch(function () {
+      slot.textContent = '🛣️ No street photo found near this address.';
+    });
+  }
+  function fillSellerSlot(slot, el) {
+    var addr = slot.getAttribute('data-address') || '';
+    var gid = slot.getAttribute('data-gid') || '';
+    return sellerPhotos(addr).then(function (photos) {
+      if (!photos.length) {
+        slot.textContent = '📸 No seller photos for this address yet.';
+        return;
+      }
+      var gallery = (typeof window !== 'undefined' && window._compGalleries && gid) ? window._compGalleries[gid] : null;
+      var base = gallery ? gallery.length : 0;
+      if (gallery) photos.forEach(function (ph) { gallery.push(ph); });
+      var html = '<div style="font-size:12px;color:var(--muted);margin-top:4px">📸 Seller photos (' + photos.length + ') — tap to view</div><div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px">';
+      photos.forEach(function (ph, i) {
+        var idx = base + i;
+        html += '<img src="' + escHtml(ph.src) + '" alt="' + escHtml(ph.label) + '" title="' + escHtml(ph.label) + '" '
+          + 'onclick="openCompLightbox(\'' + escHtml(gid) + '\',' + idx + ')" '
+          + 'style="width:72px;height:54px;object-fit:cover;border-radius:6px;border:1px solid var(--line);cursor:zoom-in" '
+          + 'onerror="this.style.display=\'none\'">';
+      });
+      html += '</div>';
+      slot.innerHTML = html;
+      /* The seller photos grow the gallery — the caption count
+         grows with them (same update the street fill makes). */
+      if (el && typeof el.querySelector === 'function' && gallery) {
+        var cap = el.querySelector('[data-cc-photo-caption]');
+        if (cap) cap.textContent = (gallery[0] ? gallery[0].label : 'Property photo') + ' · ' + gallery.length + ' photo' + (gallery.length === 1 ? '' : 's') + ' — tap to view 🔍';
+      }
     });
   }
 
   var api = {
     TILES: TILES,
     COUNTY_SOURCES: COUNTY_SOURCES,
+    COUNTY_GIS: COUNTY_GIS,
     hasCoords: hasCoords,
     isUSCoords: isUSCoords,
     normAddress: normAddress,
     bboxAround: bboxAround,
     latLngToTile: latLngToTile,
+    haversineM: haversineM,
+    bearingDeg: bearingDeg,
+    compassPoint: compassPoint,
+    formatPhotoDate: formatPhotoDate,
+    streetViewKind: streetViewKind,
     countyAerial: countyAerial,
     freshAerialSnapshot: freshAerialSnapshot,
     freshAerialLink: freshAerialLink,
     aerialLinkHtml: aerialLinkHtml,
+    earthViewUrl: earthViewUrl,
+    earthLinkHtml: earthLinkHtml,
+    countyGisLink: countyGisLink,
+    countyGisLinkHtml: countyGisLinkHtml,
+    addressLabelHtml: addressLabelHtml,
+    photoChip: photoChip,
+    photoChipHtml: photoChipHtml,
+    streetEmptyHtml: streetEmptyHtml,
+    mapillaryToken: mapillaryToken,
+    mapillaryStatus: mapillaryStatus,
+    streetPhotos: streetPhotos,
+    streetPhotosSlotHtml: streetPhotosSlotHtml,
     inOhio: inOhio,
     photoList: photoList,
     addBasemapSwitcher: addBasemapSwitcher,
@@ -461,7 +959,8 @@
     sellerPhotos: sellerPhotos,
     sellerPhotosSlotHtml: sellerPhotosSlotHtml,
     watchPopups: watchPopups,
-    _clearSellerCache: function () { _sellerCache = {}; }
+    _clearSellerCache: function () { _sellerCache = {}; },
+    _clearStreetCache: function () { _streetCache = {}; }
   };
 
   global.ccImagery = api;

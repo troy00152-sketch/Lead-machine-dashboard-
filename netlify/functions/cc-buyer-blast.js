@@ -91,6 +91,11 @@
 //      to the Blobs store `cc-buyer-blast-log` — run record under
 //      `runs/<runId>.json`, dedupe records under `sent/<hash>.json`,
 //      daily counters under `counter-<ET date>-<market>.json`.
+//   8. TEST SEND — a test-number send is a REAL send that bypasses
+//      BLAST_MODE, so it is fenced hard: admin auth only, exactly ONE
+//      E.164 number, SMS only, no buyers array honored, never
+//      combined with a full-list send, never deduped, never counted.
+//      The test recipient is Troy's own test number — never a buyer.
 //
 // MARKETS — the SMS channel only accepts the Telnyx markets
 // (indianapolis, carolina, kansascity, cleveland, florida, alabama).
@@ -111,6 +116,19 @@
 //       roomLink?, photoUrl?, market, dealId? },
 //     buyers:[ buyer-match-shaped buyer, ... ] } ->
 //     { mode, testMode, runId, planned, sent, skipped, failed, summary }
+//   POST { action:'send-test', confirm:true, testNumber:'(860) 452-6497',
+//     deal:{ ...same shape as 'send'... } } ->
+//     { testSend:true, testOnly:true, to:'+18604526497', runId, sent:[...], summary }
+//     TEST SEND (Dec 5, 2026 — Troy: a test-number option so a test
+//     blast goes ONLY to his number): one REAL SMS/MMS to exactly one
+//     number, bypassing BLAST_MODE (that is the point — in test mode a
+//     full send dry-runs, so Troy could never see the buyer view on
+//     his phone). Same rendered body, same room photo as MMS, same
+//     market send-from number, same room link. The buyers[] array is
+//     IGNORED ENTIRELY — never read, never sent to. No dedupe record,
+//     no cap counting, no send-window check. Logged as a test run
+//     (runs/bb-test-*.json, testOnly:true). testNumber combined with a
+//     full-list 'send' is refused outright.
 //
 // PHOTO-FIRST MMS (Dec 4, 2026 — Troy: the blast text itself carries
 // the HOUSE PHOTO, like InvestorLift): pass deal.photoUrl, the ABSOLUTE
@@ -346,6 +364,27 @@ function validPhotoUrl(v) {
     throw new Error('deal.photoUrl must be a public http(s) URL of the real house photo — got: ' + s.slice(0, 80));
   }
   return s;
+}
+
+// TEST SEND (Dec 5, 2026 — Troy: a test-number option so a test
+// blast goes ONLY to his number, (860) 452-6497): exactly ONE US
+// number, E.164 out. Accepts '(860) 452-6497', '860-452-6497',
+// '+18604526497'. Refuses anything that could be more than one
+// number (commas, semicolons, extra digit runs) or anything that is
+// not one 10-digit US number. Throws a plain message; the handler
+// turns it into a 400 before anything sends.
+function normalizeTestNumber(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) throw new Error('testNumber is required — one phone number, e.g. (860) 452-6497.');
+  if (/[,;]/.test(s)) throw new Error('testNumber must be exactly ONE phone number — multiple numbers are refused.');
+  if (/[a-zA-Z]/.test(s)) throw new Error('testNumber must be a phone number, not text — got: ' + s.slice(0, 40));
+  const rawDigits = s.replace(/\D/g, '');
+  if (!(rawDigits.length === 10 || (rawDigits.length === 11 && rawDigits.startsWith('1')))) {
+    throw new Error('testNumber must be exactly ONE phone number — got: ' + s.slice(0, 40));
+  }
+  const digits = digits10(s);
+  if (digits.length !== 10) throw new Error('testNumber must be one 10-digit US phone number — got: ' + s.slice(0, 40));
+  return '+1' + digits;
 }
 
 // ---- message rendering ----
@@ -599,6 +638,21 @@ async function handle(event, deps = {}) {
   let body = {};
   try { body = JSON.parse(event.body || '{}'); } catch (e) { return bad('Invalid JSON body.'); }
   if (body.confirm !== true) return bad('confirm:true is required — the send gate. Nothing was blasted.');
+
+  // ---- TEST SEND routing (Dec 5, 2026) ----
+  // 'send-test' is a separate action with its own handler (below):
+  // one REAL SMS to exactly one number, bypassing BLAST_MODE. A test
+  // number on the full-list 'send' action is refused outright — a
+  // test number combined with a live full-list send is never allowed.
+  if (body.action === 'send-test') {
+    return handleTestSend(body, { env, store, ts, dateStr, winOpen, deps });
+  }
+  if (body.action !== undefined && body.action !== 'send') {
+    return bad("Unknown action '" + String(body.action).slice(0, 40) + "' — use 'send' or 'send-test'.");
+  }
+  if (body.testNumber !== undefined && body.testNumber !== null && String(body.testNumber).trim() !== '') {
+    return bad('testNumber cannot be combined with a full-list send — use action \'send-test\' to send to one number only. Nothing was blasted.');
+  }
 
   const channel = String(body.channel || 'sms').toLowerCase().trim();
   if (!['sms', 'email', 'both'].includes(channel)) return bad("channel must be 'sms', 'email' or 'both'.");
@@ -983,6 +1037,155 @@ async function handle(event, deps = {}) {
   });
 }
 
+// ---- test send (Dec 5, 2026 — Troy: "build a test number option
+// into the blast so it only comes to me right now" + "We running
+// tests so I need it to see everything") ----
+// One REAL SMS/MMS to exactly one number. This is the ONLY path that
+// sends while BLAST_MODE=test — the point of it: a full-list send in
+// test mode dry-runs, so without this Troy could never see the buyer
+// view on his own phone. Fenced hard:
+//   * admin auth (checked by handle() before routing here) + confirm:true
+//   * SMS only — the test text goes to one phone; email/both refused
+//   * exactly ONE E.164 number (normalizeTestNumber); the buyers[]
+//     array is IGNORED ENTIRELY — never read, never sent to — and
+//     the ignore is reported back (buyersIgnored) so it is visible
+//   * NO send-window check, NO daily/run caps, NO counter bump —
+//     one text to one number never consumes buyer-blast budget
+//   * NEVER writes a dedupe record — a test must not block the later
+//     live blast of the same deal
+//   * same deal gates as the full path (address, positive asking
+//     price, disclosed assignment fee, valid photo URL) so the test
+//     renders the EXACT live body; same market send-from number;
+//     same room photo as media_urls when present, plain SMS when not
+//   * every attempt is logged as a run record (runs/bb-test-*.json)
+//     with testSend/testOnly, the number, the env mode, and the result
+async function handleTestSend(body, ctx) {
+  const { env, store, ts, dateStr, winOpen, deps } = ctx;
+  const channel = String(body.channel || 'sms').toLowerCase().trim();
+  if (channel !== 'sms') {
+    return bad('A test send is SMS only — channel must be \'sms\' (the test text goes to one phone). Nothing was sent.');
+  }
+  // The buyers array is IGNORED ENTIRELY on the test path — never
+  // read, never sent to. The count is reported back so the ignore
+  // is visible, not silent.
+  const buyersIgnored = Array.isArray(body.buyers) ? body.buyers.length : 0;
+  let to;
+  try {
+    to = normalizeTestNumber(body.testNumber);
+  } catch (e) {
+    return bad(e.message);
+  }
+  const deal = body.deal && typeof body.deal === 'object' ? body.deal : {};
+  const address = cleanStr(deal.address, 200);
+  if (!address) return bad('deal.address is required.');
+  const price = Math.round(Number(deal.price));
+  if (!Number.isFinite(price) || price <= 0) return bad('deal.price must be a positive dollar figure (the asking price shown to buyers).');
+  const fee = Math.round(Number(deal.assignmentFee));
+  if (!Number.isFinite(fee) || fee <= 0) {
+    return bad('deal.assignmentFee is required and must be a positive dollar figure — the assignment fee is disclosed to the end buyer, never hidden, so a test send without it cannot go out.');
+  }
+  const market = String(deal.market || '').trim().toLowerCase();
+  let photoUrl = '';
+  try {
+    photoUrl = validPhotoUrl(deal.photoUrl);
+  } catch (e) {
+    return bad(e.message);
+  }
+  const mediaUrls = photoUrl ? [photoUrl] : [];
+  if (!market) return bad('deal.market is required for the SMS channel (it picks the Telnyx sender pool).');
+  if (!TELNYX_MARKETS.includes(market)) {
+    return json(409, {
+      error: `SMS blasts are not wired for market "${market}" — no Telnyx sender pool exists for it yet (Jacksonville / Dayton numbers are not purchased).`,
+      code: 'market_unsupported', market, testSend: true,
+    });
+  }
+  // Fail-closed pre-checks that still apply on the test path: the
+  // Telnyx key and a sender pool for the market. (No BLAST_MODE
+  // check — bypassing it is the point. No window, no caps.)
+  if (!env.telnyxKey) {
+    return unavailable('TELNYX_API_KEY is not configured — refusing to send. Nothing was texted.');
+  }
+  const pool = (telnyx.SENDER_POOLS && telnyx.SENDER_POOLS[market]) || [];
+  if (!pool.length) {
+    return unavailable(`No sender numbers configured for market "${market}" yet (numbers not purchased). Nothing was texted.`);
+  }
+  let smsBody;
+  let smsSegments = null;
+  try {
+    smsBody = renderSmsBlast(deal);
+    smsSegments = telnyx.countSegments(smsBody).segments;
+  } catch (e) {
+    return bad('Blast SMS could not be rendered: ' + e.message);
+  }
+  const dealKey = normDealKey(deal);
+  const runId = 'bb-test-' + ts + '-' + crypto.randomBytes(4).toString('hex');
+  // Counter is read ONLY for the response — a test never bumps it.
+  const counter = await loadCounter(store, dateStr, market || 'all');
+  const sentToday = { sms: Number(counter.sms) || 0, email: Number(counter.email) || 0 };
+  const dealSummary = {
+    address, city: cleanStr(deal.city, 80), state: cleanStr(deal.state, 4),
+    zip: String(deal.zip || '').slice(0, 5), price, assignmentFee: fee,
+    arv: deal.arv ? Math.round(Number(deal.arv)) : null, photoUrl: photoUrl || null,
+  };
+  const sendSms = deps.sendSms || telnyx.sendSms;
+  const blastFrom = (telnyx.BUYER_BLAST_SENDERS && telnyx.BUYER_BLAST_SENDERS[market]) || undefined;
+  let res;
+  try {
+    res = await sendSms({ to, body: smsBody, market, from: blastFrom, mediaUrls });
+  } catch (e) {
+    const msg = String((e && e.message) || e);
+    await storeSetJson(store, `runs/${runId}.json`, {
+      kind: 'buyer-blast-test-send', testSend: true, testOnly: true, runId,
+      at: new Date(ts).toISOString(), date: dateStr, market, channel: 'sms',
+      mode: env.mode, to, dealKey, deal: dealSummary,
+      photoUrl: photoUrl || null, mms: !!photoUrl, smsBody,
+      status: 'failed', error: msg, buyersIgnored,
+      note: `TEST SEND FAILED — the test text to ${to} did not go out. The full buyer list was never touched.`,
+    });
+    return json(502, {
+      error: 'Test send failed: ' + msg + ' — nothing was sent. The full buyer list was never touched.',
+      code: 'test_send_failed', testSend: true, testOnly: true, to, runId,
+    });
+  }
+  if (!res || !res.id) {
+    await storeSetJson(store, `runs/${runId}.json`, {
+      kind: 'buyer-blast-test-send', testSend: true, testOnly: true, runId,
+      at: new Date(ts).toISOString(), date: dateStr, market, channel: 'sms',
+      mode: env.mode, to, dealKey, deal: dealSummary,
+      photoUrl: photoUrl || null, mms: !!photoUrl, smsBody,
+      status: 'failed', error: 'Telnyx accepted the send but returned no message id — not marked sent, will retry.', buyersIgnored,
+      note: `TEST SEND FAILED — the test text to ${to} was not confirmed sent. The full buyer list was never touched.`,
+    });
+    return json(502, {
+      error: 'Test send failed: Telnyx accepted the send but returned no message id — not marked sent. Nothing was confirmed sent. The full buyer list was never touched.',
+      code: 'test_send_failed', testSend: true, testOnly: true, to, runId,
+    });
+  }
+  // NO dedupe record, NO counter bump — a test must never block or
+  // count against the later live blast.
+  await storeSetJson(store, `runs/${runId}.json`, {
+    kind: 'buyer-blast-test-send', testSend: true, testOnly: true, runId,
+    at: new Date(ts).toISOString(), date: dateStr, market, channel: 'sms',
+    mode: env.mode, to, dealKey, deal: dealSummary,
+    photoUrl: photoUrl || null, mms: !!photoUrl, smsBody, smsSegments,
+    status: 'sent', messageId: res.id, from: res.from || '', buyersIgnored,
+    note: `TEST SEND — 1 real SMS sent to ${to} (the test number only). The full buyer list was never touched; no dedupe record, no cap counted.`,
+  });
+  return ok({
+    mode: env.mode, testSend: true, testOnly: true, runId, channel: 'sms',
+    dealKey, windowOpen: winOpen, photoUrl: photoUrl || null, mms: !!photoUrl,
+    to, buyersIgnored, planned: 1, sentToday,
+    sent: [{ buyer: 'TEST — ' + to, channel: 'sms', to, messageId: res.id,
+      from: res.from || '', smsSegments, photoUrl: photoUrl || null, mms: !!photoUrl,
+      testOnly: true, status: 'sent' }],
+    skipped: [], failed: [],
+    summary: {
+      sends: 1, skipped: 0, failed: 0,
+      note: `TEST SEND — 1 real SMS sent to ${to} (the test number only${photoUrl ? ', house photo attached (MMS)' : ', text-only — no photo for this house'}). The full buyer list was never touched.`,
+    },
+  });
+}
+
 exports.handler = async (event) => {
   try {
     return await handle(event, {});
@@ -994,7 +1197,7 @@ exports._test = {
   handle, readEnv, windowOpen, etDateString,
   normDealKey, dedupeKey, digits10, normEmail, validEmail,
   selectSmsPhone, selectEmail, buyerOptedOut,
-  renderSmsBlast, renderEmailBlast, subjectFor, validPhotoUrl,
+  renderSmsBlast, renderEmailBlast, subjectFor, validPhotoUrl, normalizeTestNumber,
   BUYER_PHONE, SELLER_GV_PHONE, TELNYX_MARKETS,
   DEFAULT_DAILY_CAP, DEFAULT_RUN_CAP, LOG_STORE, logStoreOptions,
 };

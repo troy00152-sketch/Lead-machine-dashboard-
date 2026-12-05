@@ -1784,7 +1784,14 @@ function renderSubjectAnalysis(d,addr){
   const aerial=(typeof ccImagery!=='undefined'&&ccImagery.freshAerialLink)?ccImagery.freshAerialLink(p.latitude,p.longitude):null;
   const photo=p.photoUrl||(aerial&&aerial.url)||'';
   let html=photo?'<img class="subj-photo" src="'+esc(photo)+'" onerror="this.style.display=\'none\'" alt="Property photo">':'';
-  html+='<div style="margin-bottom:12px"><strong style="font-size:16px">'+esc(p.address||addr)+'</strong> '
+  /* Dec 5, 2026 — capture-date chip under the subject photo (the
+     aerial's vintage) + the permanent 📍 address label above the
+     address line. The pin stays on the exact house via addMapPin. */
+  if(photo&&aerial&&(typeof ccImagery!=='undefined'&&ccImagery.photoChipHtml)){
+    html+=ccImagery.photoChipHtml({source:aerial.source,capturedAt:aerial.capturedAt,distanceM:0,view:'Top-down'});
+  }
+  const addrLabel=(typeof ccImagery!=='undefined'&&ccImagery.addressLabelHtml)?ccImagery.addressLabelHtml(p.address||addr):'';
+  html+='<div style="margin-bottom:12px">'+(addrLabel?addrLabel+'<br>':'')+'<strong style="font-size:16px">'+esc(p.address||addr)+'</strong> '
     +' <span class="score-badge '+scoreClass(ws.label)+'">🎯 '+ws.score+' · '+ws.label+'</span>'
     +'<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="mini-btn" onclick="openOfferModeSubject()">💰 Offer Mode</button><button class="mini-btn" onclick="openDealSheetSubject()">🖨️ Deal Sheet</button></div></div>';
   if(listed){
@@ -1936,7 +1943,7 @@ async function updateMapPins(leads){
         if(!ccIsUSCoords(lat,lon)){ _geoCache.set(key,null); }
         else{
           _geoCache.set(key,{lat:lat,lon:lon});
-          const m=L.marker([lat,lon]).addTo(ccMap).bindPopup(esc(lead.address||lead.name)+' — score '+(lead.score!=null?Math.round(lead.score*10):'—')+' '+(typeof ccImagery!=='undefined'?ccImagery.aerialLinkHtml(addr,lat,lon):''));
+          const m=L.marker([lat,lon]).addTo(ccMap).bindPopup((typeof ccImagery!=='undefined'&&ccImagery.addressLabelHtml?ccImagery.addressLabelHtml(addr):esc(addr))+' — score '+(lead.score!=null?Math.round(lead.score*10):'—')+' '+(typeof ccImagery!=='undefined'?ccImagery.aerialLinkHtml(addr,lat,lon):'')+' '+(typeof ccImagery!=='undefined'?ccImagery.earthLinkHtml(addr,lat,lon):'')+' '+(typeof ccImagery!=='undefined'?ccImagery.countyGisLinkHtml(lat,lon):''));
           ccMarkers.push(m);
         }
       }else{_geoCache.set(key,null);}
@@ -1954,7 +1961,7 @@ function addMapPin(lat,lng,label){
      geocoded to Indonesia) must not move the map; the fresh-aerial link
      in the popup is disabled by the cc-imagery US-bounds guard as well. */
   if(!ccIsUSCoords(lat,lng))return;
-  const m=L.marker([lat,lng]).addTo(ccMap).bindPopup(esc(label||'')+' '+(typeof ccImagery!=='undefined'?ccImagery.aerialLinkHtml(label||'',lat,lng):''));
+  const m=L.marker([lat,lng]).addTo(ccMap).bindPopup(((typeof ccImagery!=='undefined'&&ccImagery.addressLabelHtml&&ccImagery.addressLabelHtml(label||''))||esc(label||''))+' '+(typeof ccImagery!=='undefined'?ccImagery.aerialLinkHtml(label||'',lat,lng):'')+' '+(typeof ccImagery!=='undefined'?ccImagery.earthLinkHtml(label||'',lat,lng):'')+' '+(typeof ccImagery!=='undefined'?ccImagery.countyGisLinkHtml(lat,lng):''));
   ccMarkers.push(m);
   ccMap.setView([lat,lng],15);
 }
