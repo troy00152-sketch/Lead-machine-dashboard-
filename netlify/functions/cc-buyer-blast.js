@@ -449,6 +449,15 @@ function renderEmailBlast(deal, buyer) {
 }
 
 // ---- Blobs log store (connectLambda first, per Nov 19 rule) ----
+// Log-store options (Dec 5, 2026 — strong-consistency fix): NEVER
+// request strong consistency. Production has no uncachedEdgeURL, so
+// reads on a strongly-consistent store throw — and every log-store
+// read here is wrapped to fail soft (storeGetJson returns null), so
+// the failure was SILENT: dedupe reads returned "not sent before"
+// for every buyer and counters read as 0, which in LIVE mode would
+// double-text already-sent buyers and bypass the daily cap. Default
+// consistency only; the catching helpers stay as the backstop.
+function logStoreOptions() { return { name: LOG_STORE }; }
 function getLogStore(event) {
   if (!blobs) return null;
   try {
@@ -456,8 +465,7 @@ function getLogStore(event) {
     if (typeof connectLambda === 'function') connectLambda(event);
   } catch (e) { /* local / test env: fall through to getStore */ }
   try {
-    if (event) return blobs.getStore({ name: LOG_STORE, consistency: 'strong' });
-    return blobs.getStore(LOG_STORE);
+    return blobs.getStore(logStoreOptions());
   } catch (e) {
     try { return blobs.getStore(LOG_STORE); } catch (e2) { return null; }
   }
@@ -988,5 +996,5 @@ exports._test = {
   selectSmsPhone, selectEmail, buyerOptedOut,
   renderSmsBlast, renderEmailBlast, subjectFor, validPhotoUrl,
   BUYER_PHONE, SELLER_GV_PHONE, TELNYX_MARKETS,
-  DEFAULT_DAILY_CAP, DEFAULT_RUN_CAP, LOG_STORE,
+  DEFAULT_DAILY_CAP, DEFAULT_RUN_CAP, LOG_STORE, logStoreOptions,
 };

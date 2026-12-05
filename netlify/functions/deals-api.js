@@ -150,17 +150,21 @@ function isAdmin(event) {
 }
 
 // ---- blob store ----
-// Strong consistency (Dec 5, 2026 — stale-list fix): Blobs reads are
-// eventually consistent by default, so right after ensureRoom created
-// a room, the admin list's read of `deal:index` could return the
-// pre-create copy — the new room was missing from the list on first
-// opening (live Dec 5: TEST Reopen Check St room absent, admin detail
-// + buyer link fine, room appeared only after the photo upload forced
-// a later re-fetch). A strongly consistent store makes a list read
-// after a completed create see the new id. Same shape as
-// cc-buyer-blast.js's getStore call.
+// Production-safe reads (Dec 5, 2026 — strong-consistency fix):
+// NEVER request `consistency: 'strong'` here. The Dec 5 stale-list
+// fix did exactly that, and it broke EVERY deals-api action live:
+// the Netlify environment has no 'uncachedEdgeURL' configured, so
+// every read (and write) on a strongly-consistent store throws
+// ("Netlify Blobs has failed to perform a read using strong
+// consistency because the environment has not been configured with
+// a 'uncachedEdgeURL' property"). Live Dec 5, 7:25 AM: ensureRoom
+// 500'd ("Deal rooms hit a snag"), no room was created via a blast
+// match, and a room link created 12:17 AM under the previous deploy
+// opened "This deal room link is not valid." Default (eventual)
+// consistency only — the stale-list bug is fixed in getIndex below
+// (union + bounded re-read) instead of at the store level.
 function dealRoomsStoreOptions() {
-  return { name: STORE_NAME, consistency: 'strong' };
+  return { name: STORE_NAME };
 }
 function store(event) {
   if (!blobs) throw new Error('The @netlify/blobs module is not installed.');
@@ -281,20 +285,62 @@ function publicDeal(d) {
   };
 }
 
-async function getIndex(s) {
-  let idx = await readJson(s, 'deal:index', null);
-  if (idx && Array.isArray(idx.ids)) return idx;
-  // rebuild from store listing as a fallback
-  const ids = [];
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+// Bounded re-read for the stale-index window (see getIndex).
+const INDEX_REREAD_ATTEMPTS = 3;
+const INDEX_REREAD_DELAY_MS = 120;
+
+// Deal ids visible in the store listing — the second read path getIndex
+// unions with the index key. Returns null when the listing itself
+// cannot be read (fail-closed: the index alone is used then).
+async function listDealIds(s) {
   try {
     const { blobs: entries } = await s.list({ prefix: 'deal:' });
+    const ids = [];
     for (const e of entries || []) {
       const m = /^deal:([^:]+)$/.exec(e.key || '');
-      if (m && !ids.includes(m[1])) ids.push(m[1]);
+      // The index key itself ('deal:index') matches the prefix — it is
+      // not a deal; including it would surface a phantom null-address
+      // entry in the admin list.
+      if (m && m[1] !== 'index' && !ids.includes(m[1])) ids.push(m[1]);
     }
-  } catch (e) { /* ignore */ }
-  idx = { ids };
-  try { await writeJson(s, 'deal:index', idx); } catch (e) { /* ignore */ }
+    return ids;
+  } catch (e) { return null; }
+}
+
+async function getIndex(s) {
+  let idx = await readJson(s, 'deal:index', null);
+  if (!idx || !Array.isArray(idx.ids)) {
+    // No usable index — rebuild from the store listing (existing fallback).
+    const ids = await listDealIds(s);
+    idx = { ids: ids || [] };
+    try { await writeJson(s, 'deal:index', idx); } catch (e) { /* ignore */ }
+    return idx;
+  }
+  // The index read may be STALE under eventual consistency (the Dec 5
+  // stale-list bug: the first list read after ensureRoom served the
+  // pre-create index, so the new room was missing on first opening).
+  // Fix without strong consistency (production cannot honor it — see
+  // dealRoomsStoreOptions): union the index with an independent store
+  // listing, re-reading the index a few times when the listing proves
+  // it behind. The union guarantees a room created by ensureRoom
+  // shows in the very next list read; the merged index is persisted
+  // so later reads are fresh too. The listing is never used to REMOVE
+  // ids — it can only add ones the stale index missed.
+  for (let attempt = 0; attempt < INDEX_REREAD_ATTEMPTS; attempt++) {
+    const listed = await listDealIds(s);
+    if (!listed) break; // listing unavailable — the index alone is the best we have
+    const missing = listed.filter((id) => !idx.ids.includes(id));
+    if (!missing.length) break; // index is fresh
+    if (attempt === INDEX_REREAD_ATTEMPTS - 1) {
+      idx = { ids: Array.from(new Set(idx.ids.concat(listed))) };
+      try { await writeJson(s, 'deal:index', idx); } catch (e) { /* ignore */ }
+      break;
+    }
+    await sleep(INDEX_REREAD_DELAY_MS);
+    const fresh = await readJson(s, 'deal:index', null);
+    if (fresh && Array.isArray(fresh.ids)) idx = fresh;
+  }
   return idx;
 }
 async function indexAdd(s, id) {
@@ -403,6 +449,13 @@ async function adminEnsureRoom(s, body, event) {
     if (created.statusCode !== 200) return created;
     const createdId = JSON.parse(created.body).id;
     d = await readJson(s, dealKey(createdId), null);
+    // Bounded re-read: under eventual consistency the direct key read
+    // can lag the completed write — never report "could not be
+    // created" off a single stale read.
+    for (let attempt = 0; !d && attempt < 3; attempt++) {
+      await sleep(INDEX_REREAD_DELAY_MS);
+      d = await readJson(s, dealKey(createdId), null);
+    }
     if (!d) return notFound('Deal room could not be created.');
   }
   let changed = false;

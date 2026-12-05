@@ -91,6 +91,9 @@
   // local so this module stays self-contained: coords win with the tight
   // 55d/50y framing (one house fills the frame); the full address is the
   // fallback; with neither, no link renders — never a dead link.
+  // Dec 5, 2026 (Earth pin): the coords URL is now the /search/ form so
+  // the pin drops on the house; delegates to cc-earth3d.js when loaded
+  // for the disabled state (see viewLinksHtml below).
   function pdvHasCoords(lat, lng) {
     return lat != null && lng != null && lat !== '' && lng !== ''
       && isFinite(Number(lat)) && isFinite(Number(lng));
@@ -102,9 +105,13 @@
   function viewLinksHtml(v) {
     v = v || {};
     var full = pdvFullAddr(v);
+    /* Dec 5, 2026 (Earth pin): delegate to cc-earth3d.js when loaded —
+       it renders the Earth button DISABLED when there is nothing to
+       point at. */
+    if (typeof root !== 'undefined' && root.ccEarth3d) return root.ccEarth3d.viewLinksHtml(full, v.latitude, v.longitude);
     var earth = '';
     if (pdvHasCoords(v.latitude, v.longitude)) {
-      earth = 'https://earth.google.com/web/@' + Number(v.latitude) + ',' + Number(v.longitude) + ',80a,55d,50y,0h,60t,0r';
+      earth = 'https://earth.google.com/web/search/' + Number(v.latitude) + ',' + Number(v.longitude) + '/@' + Number(v.latitude) + ',' + Number(v.longitude) + ',80a,55d,50y,0h,60t,0r';
     } else if (full) {
       earth = 'https://earth.google.com/web/search/' + encodeURIComponent(full);
     }

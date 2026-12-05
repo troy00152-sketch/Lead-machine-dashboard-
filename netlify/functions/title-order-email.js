@@ -63,6 +63,7 @@ const ALLOWED_RECIPIENTS = new Set([
   'closings@harrymarshlaw.com',       // Charlotte — Harry Marsh Law
   // Approved backups — the orders inbox published by each firm.
   'info@itsclosing.com',              // Indianapolis backup — Investors Title Service, Inc.
+  'bdale@meridiantitle.com',          // Indianapolis backup — Meridian Title Corporation (Brandy Dale, escrow officer; closed + funded 1211 N Tibbs Ave Aug 18, 2026)
   'service@titlecotitle.com',         // Cleveland backup — TitleCo Title Agency Ltd
   'info@trulinktitlellc.com',         // Kansas City backup — TruLink Title
   'order@tallgrasstitleks.com',       // Kansas City backup — Tallgrass Title (alt kcclosings@tallgrasstitleks.com NOT allowlisted)

@@ -404,26 +404,13 @@
       <section class="pane" aria-label="Script">
         <div class="pane-head"><h2>Live coach — script</h2></div>
         <div class="pane-body">
-          <div class="script">
-            <h3>Opener</h3>
-            <p>"Hi, this is Irish with Direct Property Buyers. I'm calling about your property — we buy houses in the area for cash, as-is. Is now an okay time for two quick questions?"</p>
-            <h3>Qualify</h3>
-            <ul>
-              <li>"Is the property still yours, and are you the one who'd make the decision to sell?"</li>
-              <li>"What's the situation with it — are you living there, renting it out, or is it sitting empty?"</li>
-              <li>"If we could pay cash and close on your timeline, is selling something you'd consider?"</li>
-            </ul>
-            <h3>If they're warm</h3>
-            <p>"Great — here's what happens next: my partner reviews the property and puts a real cash number together for you. What's the best time for him to call you back today?" → mark <strong>Hot Lead</strong> (or <strong>Appointment Set</strong> if a time is locked).</p>
-            <h3>If they say no</h3>
-            <p>"Totally understand — thanks for your time." → <strong>Not Interested</strong>. If they say don't call again → <strong>DNC</strong> (that seals the number everywhere, for good).</p>
-            <h3>Rules</h3>
-            <ul>
-              <li>Never quote a price on the call — numbers come from the partner.</li>
-              <li>Never claim we drove by the house.</li>
-              <li>Wrong person? → <strong>Wrong Number</strong>. Machine or no answer files itself.</li>
-            </ul>
-          </div>
+          <!-- Live script panel (Dec 5, 2026 — Troy: line-for-line on every call):
+               same panel as the thread dialer. It replaces the static script
+               that lived here. What that script's rules meant, the panel
+               enforces: it never quotes a price without verified numbers on
+               the deal (it reverse-anchors instead), never claims we drove
+               by, and a wrong person files as Wrong Number after the call. -->
+          <div id="scriptPanelMount" class="script-panel-mount"></div>
         </div>
       </section>
     </div>
@@ -456,6 +443,9 @@
 </div>
 <div id="toast"></div>
 
+<!-- Live script panel (Dec 5, 2026): shared cc-script-panel.js, same
+     panel as the thread dialer. Loads before the main script. -->
+<script src="cc-script-panel.js"></script>
 <script>
 'use strict';
 var API = '/.netlify/functions/cc-dialer-api';
@@ -924,7 +914,12 @@ async function refreshState() {
   renderRecordings();
   loadTranscripts(); // merges transcript flags; re-renders if any landed
   var nowConnected = state.session && state.session.connectedLead ? state.session.connectedLead.key : null;
-  if (nowConnected && nowConnected !== prevConnected) toast('📞 Seller connected — you are live.');
+  if (nowConnected && nowConnected !== prevConnected) {
+    toast('📞 Seller connected — you are live.');
+    __scriptPanelStart(__scriptPanelCtxLead(state.session.connectedLead));
+  } else if (!nowConnected && prevConnected) {
+    __scriptPanelEnd();
+  }
 }
 
 /* ---------- list building ---------- */
@@ -1372,6 +1367,8 @@ function showInboundConnected() {
   var a = document.getElementById('inboundAnswerBtn'); if (a) a.classList.add('hidden');
   var d = document.getElementById('inboundDeclineBtn'); if (d) d.classList.add('hidden');
   var e = document.getElementById('inboundEndBtn'); if (e) e.classList.remove('hidden');
+  // Live script panel: an inbound seller gets the same opener.
+  __scriptPanelStart({ caller: (__scriptPanelInstance && __scriptPanelInstance.getState().caller) || 'Irish', phone: state.inboundPhone || '' });
 }
 function inboundAgentLegId(call) {
   if (!call) return '';
@@ -1395,6 +1392,9 @@ function resolveInboundCaller(call, attempt) {
       state.inboundPhone = data.phone || null;
       var sub = document.getElementById('inboundCaller');
       if (sub) sub.textContent = (data.name ? data.name + ' · ' : '') + (data.phone ? fmtPhone(data.phone) : 'Unknown number');
+      // Live script panel: the caller is identified now — personalize
+      // the opener (still on move 1, nobody has spoken yet).
+      try { var __sp = __scriptPanel(); if (__sp) __sp.updateContext({ sellerName: data.name || '', phone: data.phone || '' }); } catch (e) {}
       if (manualCall.active && state.inboundCallId && !manualCall.callId) {
         manualCall.callId = state.inboundCallId;
         pollManualCallStatus();
@@ -2326,6 +2326,7 @@ function finishManualCallUI(statusText) {
   if (rang && endedPhone) showManualDispositions(endedPhone, endedCallId);
   // A token refresh deferred past this call runs now.
   if (state.audioRefreshPending) { state.audioRefreshPending = false; refreshDialerAudio(); }
+  __scriptPanelEnd();
 }
 /* ---------- ringback tone (US: 440 + 480 Hz, 2s on / 4s off) ---------- */
 /* The two call legs join the moment the other end answers (bridge on
@@ -2548,6 +2549,8 @@ async function onManualCallClick() {
     manualCall.active = true;
     manualCall.rang = false;
     manualCall.connectedAt = null;
+    // Live script panel: opener pre-renders at dial time.
+    __scriptPanelStart({ caller: (__scriptPanelInstance && __scriptPanelInstance.getState().caller) || 'Irish', phone: phone });
     btn.disabled = false;
     btn.textContent = 'End call';
     btn.classList.remove('primary');
@@ -2572,6 +2575,53 @@ function manualKeypadPress(key) {
   }
 }
 
+/* ---------- live script panel (Dec 5, 2026 — Troy: line-for-line) ----
+   Same panel as the thread dialer (cc-script-panel.js). Mounts in the
+   Live coach pane below the connected call. Opener pre-renders when a
+   session starts dialing (generic — personalized on connect via
+   refreshState) and on manual dials / inbound answers. Ends when the
+   connected lead clears, the session stops, or the manual call ends.
+   Caller defaults to Irish on this surface (she runs the triple-line);
+   Troy can tap the toggle in the panel head. Every call is guarded:
+   if the panel script failed to load, the dialer never notices.
+   Triple-line leads carry no pricing, so the Number move reverse-
+   anchors here until a pricing lookup lands for the connected lead. */
+var __scriptPanelInstance = null;
+function __scriptPanel() {
+  try {
+    if (__scriptPanelInstance) return __scriptPanelInstance;
+    if (typeof window.CCScriptPanel === 'undefined') return null;
+    var mount = document.getElementById('scriptPanelMount');
+    if (!mount) return null;
+    __scriptPanelInstance = window.CCScriptPanel.mount(mount, { caller: 'Irish' });
+    return __scriptPanelInstance;
+  } catch (e) { return null; }
+}
+function __scriptPanelCtxLead(lead) {
+  return {
+    caller: (__scriptPanelInstance && __scriptPanelInstance.getState().caller) || 'Irish',
+    sellerName: (lead && lead.name) || '',
+    phone: (lead && lead.phone) || '',
+    address: (lead && lead.address1) || '',
+    city: (lead && lead.city) || '',
+    state: '',
+    arv: '', mao: '', lao: '',
+    market: (lead && lead.market) || '',
+  };
+}
+function __scriptPanelStart(ctx, opts) {
+  try {
+    var p = __scriptPanel();
+    if (!p) return;
+    // Already live (e.g. session started, then the lead connected):
+    // refresh the context, never restart the panel mid-call.
+    if (p.getState().callActive) { p.updateContext(ctx || {}); return; }
+    p.startCall(ctx || { caller: 'Irish' }, opts || {});
+  } catch (e) {}
+}
+function __scriptPanelEnd() {
+  try { var p = __scriptPanelInstance; if (p) p.endCall(); } catch (e) {}
+}
 /* ---------- session controls ---------- */
 async function startSession() {
   if (!state.audioConnected || !state.agentSipUri) {
@@ -2586,6 +2636,9 @@ async function startSession() {
     var data = await api('', { action: 'start', agentSipUri: state.agentSipUri, sessionId: state.session && state.session.id });
     state.session = data.session;
     renderSession();
+    // Live script panel: opener pre-renders while the three lines ring —
+    // personalized the moment a seller connects (refreshState).
+    __scriptPanelStart({ caller: (__scriptPanelInstance && __scriptPanelInstance.getState().caller) || 'Irish' }, { dialing: true });
     if (data.error) toast('Dialing stopped: ' + data.error);
   } catch (e) {
     toast('Could not start: ' + (e && e.message ? e.message : e));
@@ -2609,6 +2662,7 @@ async function stopSession() {
     state.session = data.session;
     renderSession();
     toast('Session stopped.');
+    __scriptPanelEnd();
   } catch (e) { toast('Stop failed: ' + (e && e.message ? e.message : e)); }
 }
 async function fileDisposition(d) {

@@ -24,6 +24,8 @@
 <script src="assets/esign.js"></script>
 <link rel="stylesheet" href="assets/buyervault.css" />
 <script src="assets/buyervault.js"></script>
+<script src="cc-imagery.js"></script>
+<script src="cc-earth3d.js"></script>
 <title>Acquisition Command Center</title>
 <script>
 /* White-label branding hook — additive, fails safe to Troy's defaults.
@@ -477,6 +479,7 @@ tr.clickable{cursor:pointer}
 #compSubjectCard .img-view-actions{display:flex;margin:0 0 12px}
 .img-view-link{display:inline-block;padding:7px 12px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;font-size:12.5px;font-weight:700;text-decoration:none}
 .img-view-link.secondary{background:transparent;color:var(--accent)}
+.img-view-link.disabled{background:rgba(122,156,198,.12);border-color:rgba(122,156,198,.35);color:var(--muted);cursor:not-allowed}
 .img-zoom-hint{position:absolute;bottom:8px;right:10px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;padding:4px 10px;border-radius:20px}
 /* Prominent sticky segmented view toggle — always visible in the lead modal */
 .img-toggle-bar{position:sticky;top:-20px;z-index:6;background:var(--bg2);padding:12px 0 8px;margin:0}
@@ -2038,9 +2041,13 @@ function renderPropSearchResults(){
 let propView = 'list';
 let propMap = null;
 let propMapTileLayer = null;
-function propMapTiles(){
+function propMapTiles(kind){
   // OpenStreetMap standard tiles need no key. The previous basemap provider
   // now gates tiles behind an API key and renders watermark tiles — do not use.
+  // kind 'satellite' returns the Esri World Imagery tiles (same source the
+  // buyer maps already use). cc-imagery.js is optional: without it every
+  // map stays on street, exactly as before.
+  if(kind === 'satellite' && typeof ccImagery !== 'undefined' && ccImagery.TILES) return ccImagery.TILES.satellite.url;
   return 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 }
 function setPropView(v){ propView = v; syncPropView(); }
@@ -2119,12 +2126,19 @@ function renderPropMap(){
     propMap.on('blur', ()=> propMap.scrollWheelZoom.disable());
   }
   const tileUrl = propMapTiles();
-  if(propMapTileLayer){ propMapTileLayer.setUrl(tileUrl); }
+  if(propMapTileLayer){
+    if(typeof ccImagery !== 'undefined' && ccImagery.applyBaseKind) ccImagery.applyBaseKind(propMap, propMapTileLayer, 'street');
+    else propMapTileLayer.setUrl(tileUrl);
+  }
   else{
     propMapTileLayer = L.tileLayer(tileUrl, {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       maxZoom: 19
     }).addTo(propMap);
+    if(typeof ccImagery !== 'undefined' && ccImagery.addBasemapSwitcher){
+      ccImagery.addBasemapSwitcher(propMap, propMapTileLayer, { defaultKind: 'street' });
+      ccImagery.watchPopups(propMap);
+    }
   }
   // Clear previous pins (cluster group when the CDN loaded, plain markers otherwise)
   if(propMapCluster){ propMap.removeLayer(propMapCluster); propMapCluster = null; }
@@ -2161,7 +2175,8 @@ function renderPropMap(){
       + '<div>💰 Value: ' + moneyOrDash(p._avm) + ' · Tax: ' + moneyOrDash(p.taxAssessed) + '</div>'
       + '<div>🔄 Last sale: ' + esc(saleLine) + '</div>'
       + (p.assessorID ? '<div>🗂️ APN: ' + esc(p.assessorID) + '</div>' : '')
-      + compPhotoPopupHtml(compPhotoList(p.latitude, p.longitude, (p.images && p.images.primary) || p.photoUrl || null, [p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', ')))
+      + compPhotoPopupHtml(compPhotoList(p.latitude, p.longitude, (p.images && p.images.primary) || p.photoUrl || null, [p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', ')), [p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', '))
+      + '<div style="margin-top:6px">' + (typeof ccEarth3d !== 'undefined' ? ccEarth3d.earthButtonHtml([p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', '), p.latitude, p.longitude) : earthOnlyLinkHtml([p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', '), p.latitude, p.longitude)) + '</div>'
       + '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">'
       + '<button onclick="addPropSearchToLeads(' + i + ')" style="background:#ff6b1a;color:#fff;border:0;border-radius:8px;padding:6px 10px;cursor:pointer">➕ Add to Leads</button>'
       + '<button onclick="flyToProp(' + i + ')" style="background:rgba(0,212,255,.15);color:#00d4ff;border:1px solid rgba(0,212,255,.4);border-radius:8px;padding:6px 10px;cursor:pointer">🎯 Zoom</button>'
@@ -2769,24 +2784,32 @@ function leadGeoLoc(l){
  * Pre-targeted per property at render time: the URL is built from the
  * record being displayed, so the moment a lead page or comp card opens the
  * button already points at THAT house — zero typing, zero searching, one
- * click straight into Google Earth 3D. Coords win when present; the full
- * address is the fallback; with neither, no URL is built and callers hide
- * the button (never a dead link, never a fake target). Plain outbound
- * links only — $0, no API keys, no per-hit services. */
+ * click straight into Google Earth 3D, PIN dropped on the house.
+ * Dec 5, 2026 (Earth pin): the pin lives in the /search/ segment —
+ * the old camera-only @lat,lng URL flew to the house but dropped NO pin.
+ * Coords win when present (the query IS the coordinate pair, so the pin
+ * lands on the property's own coordinates); the full address is the
+ * fallback; with neither, no URL is built and the module renders the
+ * button DISABLED with the reason in its title (never a dead link, never
+ * a fake target, never a pin on the wrong place). Plain outbound links
+ * only — $0, no API keys, no per-hit services. */
 function geoHasCoords(lat, lng){
   return lat != null && lng != null && lat !== '' && lng !== ''
     && isFinite(Number(lat)) && isFinite(Number(lng));
 }
 function earthViewUrl(addr, lat, lng){
   if(geoHasCoords(lat, lng)){
-    /* Tight framing (Nov 13 late, Troy: "see the house a little bit
-       clearer"): 55d + 50y lands close and oblique — one house and its
-       lot fill the frame, roof and front both readable. The original
-       120d/35y landed ~140–200 m up, a whole-neighborhood view. The
-       address-search fallback below can't carry a zoom; Earth picks its
-       own framing there. */
-    return 'https://earth.google.com/web/@' + Number(lat) + ',' + Number(lng)
-      + ',80a,55d,50y,0h,60t,0r';
+    /* Dec 5, 2026 (Earth pin): the pin lives in the /search/ segment.
+       The old camera-only URL (@lat,lng,...) flew to the house but
+       dropped NO pin. The query IS the coordinate pair, so the pin lands
+       exactly on the property's own coordinates — no geocoder variance.
+       Camera segment keeps the tight framing (Nov 13 late, Troy: "see
+       the house a little bit clearer"): 55d + 50y lands close and
+       oblique — one house and its lot fill the frame. Real Earth share
+       links have this exact shape:
+       /search/<query>/@lat,lng,alt a,range d,fov y,heading h,tilt t,roll r */
+    return 'https://earth.google.com/web/search/' + Number(lat) + ',' + Number(lng)
+      + '/@' + Number(lat) + ',' + Number(lng) + ',80a,55d,50y,0h,60t,0r';
   }
   const a = (addr || '').trim();
   if(!a) return '';
@@ -2804,6 +2827,11 @@ function leadFullAddress(l){
   return [l.address, l.city, l.state, l.zip].filter(Boolean).join(', ');
 }
 function viewLinksHtml(addr, lat, lng){
+  /* Dec 5, 2026 (Earth pin): delegate to cc-earth3d.js when loaded —
+     the module renders the Earth button DISABLED when there is nothing
+     to point at. Without the module the old behavior stands (no button
+     when unbuildable) — but the pin URL below still applies. */
+  if(typeof ccEarth3d !== 'undefined' && ccEarth3d.viewLinksHtml) return ccEarth3d.viewLinksHtml(addr, lat, lng);
   const earth = earthViewUrl(addr, lat, lng);
   if(!earth) return '';
   const sv = streetViewLinkUrl(addr, lat, lng);
@@ -2811,6 +2839,15 @@ function viewLinksHtml(addr, lat, lng){
     + '<a class="img-view-link" href="' + earth + '" target="_blank" rel="noopener">🌐 Google Earth 3D ↗</a>'
     + (sv ? '<a class="img-view-link secondary" href="' + sv + '" target="_blank" rel="noopener">📍 Street View ↗</a>' : '')
     + '</span>';
+}
+/* Earth-only button for map popups (too narrow for the pair above).
+   Falls back to the inline builder when cc-earth3d.js is not loaded;
+   returns '' when there is nothing to point at. Map popups that can
+   only be a centroid must use the module's coordsOnly form instead —
+   never this helper with a centroid's lat/lng. */
+function earthOnlyLinkHtml(addr, lat, lng){
+  const u = earthViewUrl(addr, lat, lng);
+  return u ? '<a class="img-view-link" href="' + u + '" target="_blank" rel="noopener">🌐 Google Earth 3D ↗</a>' : '';
 }
 /* ============ COUNTY AERIAL (Nov 16, Troy: "I want the command center
  * to do everything") ============
@@ -2861,10 +2898,18 @@ function streetViewUrl(l, size){
  * address -> empty list -> callers render the no-photo state, never a
  * broken image and never a substitute. */
 function compPhotoList(lat, lng, photoUrl, address){
+  /* Fresh imagery (Dec 5, 2026): cc-imagery.js puts the fresh aerial first
+     (county, then Esri snapshot) and Street View last. Without the module
+     the old order stands — provider, county, Street View. */
+  if(typeof ccImagery !== 'undefined' && ccImagery.photoList){
+    return ccImagery.photoList(lat, lng, photoUrl, address,
+      (typeof GOOGLE_MAPS_KEY !== 'undefined' && GOOGLE_MAPS_KEY) ? GOOGLE_MAPS_KEY : null);
+  }
   var out = [];
   if(photoUrl) out.push({src: photoUrl, label: 'Property photo'});
   var aerial = countyAerialUrl(lat, lng);
   if(aerial) out.push({src: aerial, label: 'County aerial — spring, leaves off'});
+  // ... rest of the existing body unchanged ...
   if(typeof GOOGLE_MAPS_KEY !== 'undefined' && GOOGLE_MAPS_KEY){
     var loc = (lat != null && lng != null && lat !== '' && lng !== '')
       ? (lat + ',' + lng)
@@ -2895,9 +2940,14 @@ function compPhotoFailed(img){
     try{ img.style.display = 'none'; }catch(e2){}
   }
 }
-function compPhotoPopupHtml(photos){
+function compPhotoPopupHtml(photos, address){
+  var slotFor = function(gid){
+    return (typeof ccImagery !== 'undefined' && ccImagery.sellerPhotosSlotHtml && address)
+      ? ccImagery.sellerPhotosSlotHtml(address, gid) : '';
+  };
   if(!photos || !photos.length){
-    return '<div style="font-size:12px;color:var(--muted);margin-top:6px">📷 No house photo available for this address.</div>';
+    return '<div style="font-size:12px;color:var(--muted);margin-top:6px">📷 No house photo available for this address.</div>'
+      + slotFor('');
   }
   var gid = compPhotoRegister(photos);
   var main = photos[0];
@@ -2905,7 +2955,8 @@ function compPhotoPopupHtml(photos){
     + 'onclick="openCompLightbox(\'' + gid + '\',0)" title="Tap to view all photos" '
     + 'style="width:100%;max-width:240px;border-radius:8px;border:1px solid var(--line);display:block;cursor:zoom-in;margin-top:6px" '
     + 'onerror="compPhotoFailed(this)">'
-    + '<div style="font-size:11px;color:var(--muted);margin-top:2px">' + esc(main.label || 'Property photo') + ' · ' + photos.length + ' photo' + (photos.length === 1 ? '' : 's') + ' — tap to view 🔍</div>';
+    + '<div style="font-size:11px;color:var(--muted);margin-top:2px">' + esc(main.label || 'Property photo') + ' · ' + photos.length + ' photo' + (photos.length === 1 ? '' : 's') + ' — tap to view 🔍</div>'
+    + slotFor(gid);
 }
 function compPhotoCellHtml(photos){
   if(!photos || !photos.length){
@@ -4707,8 +4758,11 @@ function mbPfPopupHtml(p){
   h += '<div>' + (label ? 'Retail ' + esc(label) : 'Value not on file') + '</div>';
   if(p.plot === 'exact'){
     // Exact-address pin only: a ZIP-centroid photo would be a different house.
-    h += compPhotoPopupHtml(compPhotoList(p.lat, p.lon, null, (p.st || '') + (place ? ', ' + place : '')));
+    h += compPhotoPopupHtml(compPhotoList(p.lat, p.lon, null, (p.st || '') + (place ? ', ' + place : '')), (p.st || '') + (place ? ', ' + place : ''));
   }
+  /* Earth 3D (Dec 5, 2026): coordsOnly — a centroid's lat/lng is NOT the
+     house. Exact plot -> pin link; centroid plot -> DISABLED button. */
+  h += '<div style="margin-top:6px">' + (typeof ccEarth3d !== 'undefined' ? ccEarth3d.earthButtonHtml((p.st || '') + (place ? ', ' + place : ''), p.lat, p.lon, { coordsOnly: true, disabledReason: 'Plotted at ZIP centroid — no exact location' }) : (p.plot === 'exact' ? earthOnlyLinkHtml((p.st || '') + (place ? ', ' + place : ''), p.lat, p.lon) : '')) + '</div>';
   h += '<div style="font-size:11px;opacity:.6">' + (p.plot === 'exact' ? '📍 Exact address' : '📍 Plotted at ZIP centroid') + '</div>';
   h += '</div>';
   return h;
@@ -5191,7 +5245,14 @@ function bbApproveBlast(){
    to send without a disclosed fee. In TEST mode (BLAST_MODE=test,
    the default) the server validates everything and reports the
    dry-run — nothing sends. Live sends need BLAST_MODE=live in the
-   Netlify env and a confirm() here first. */
+   Netlify env. NO native confirm() dialog here — the review checkbox
+   + Approve button IS the confirmation. A native dialog is
+   auto-dismissed by browser automation and silently kills the send
+   with zero trace (live Dec 5: 4 clicks, zero invocations, no
+   spinner, no error, button unchanged — the ONLY silent exit in
+   this function was confirm() returning false). One click always
+   invokes the send, or renders a visible result — never a silent
+   no-op. */
 let bbApprovedBlast = null;
 /* Send timeout (Dec 5, 2026 — the silent-hang fix): the send POST used
    to be a bare fetch with no timeout, and it parsed the body with
@@ -5204,20 +5265,24 @@ let bbApprovedBlast = null;
 let bbSendTimeoutMs = 20000;
 async function bbSendViaCC(){
   const blast = bbApprovedBlast;
+  const btn = document.getElementById('bbSendBtn');
+  const statusEl = document.getElementById('bbSendStatus');
+  const setStatus = function(html){ if(statusEl) statusEl.innerHTML = html; };
   if(!blast){ toast('No approved blast to send'); return; }
   const deal = blast.deal || {};
   if(!deal.assignmentFee || Number(deal.assignmentFee) <= 0){
     toast('Assignment fee is required to send — add it in the form and re-run the match');
+    // Persistent, not toast-only: a click must ALWAYS render a
+    // result in the status area (Dec 5: a toast alone was missed).
+    setStatus('<div style="background:#3a0d0d;border:1px solid #e05252;border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:14px">❌ <strong>Assignment fee is required to send.</strong> Add it in the form above and re-run the match — the fee is disclosed to buyers, never hidden. Nothing was sent.</div>');
     return;
   }
-  const btn = document.getElementById('bbSendBtn');
-  const statusEl = document.getElementById('bbSendStatus');
-  const setStatus = function(html){ if(statusEl) statusEl.innerHTML = html; };
   // Full buyer objects (with phones[]) go to the server — it
   // re-selects the confirmed mobile and re-checks DNC per buyer.
   const buyers = (bbMatches || []).map(function(b, i){ return b; }).filter(function(b, i){ return bbSelected[i] !== false; });
-  if(!buyers.length){ toast('No recipients selected'); return; }
-  if(!confirm('Send this blast to ' + buyers.length + ' buyers from ' + (BB_MARKET_SENDERS[deal.marketKey] || 'the market buyer-blast number') + (bbPhotoUrl ? ' with the house photo (MMS)' : ' as text-only (no photo)') + '? Assignment fee ' + bbMoney(deal.assignmentFee) + ' is disclosed in the message.')){
+  if(!buyers.length){
+    toast('No recipients selected');
+    setStatus('<div style="background:#3a0d0d;border:1px solid #e05252;border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:14px">❌ <strong>No recipients selected.</strong> Select at least one buyer and try again. Nothing was sent.</div>');
     return;
   }
   if(btn){ btn.disabled = true; btn.textContent = '⏳ Sending…'; }
@@ -6693,13 +6758,20 @@ function renderCompMap(){
     compMap.on('focus', ()=> compMap.scrollWheelZoom.enable());
     compMap.on('blur', ()=> compMap.scrollWheelZoom.disable());
   }
-  const tileUrl = propMapTiles();
-  if(compMapTileLayer){ compMapTileLayer.setUrl(tileUrl); }
+  const tileUrl = propMapTiles('satellite');
+  if(compMapTileLayer){
+    if(typeof ccImagery !== 'undefined' && ccImagery.applyBaseKind) ccImagery.applyBaseKind(compMap, compMapTileLayer, 'satellite');
+    else compMapTileLayer.setUrl(tileUrl);
+  }
   else{
     compMapTileLayer = L.tileLayer(tileUrl, {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      attribution: (typeof ccImagery !== 'undefined' && ccImagery.TILES) ? ccImagery.TILES.satellite.attribution : '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       maxZoom: 19
     }).addTo(compMap);
+    if(typeof ccImagery !== 'undefined' && ccImagery.addBasemapSwitcher){
+      ccImagery.addBasemapSwitcher(compMap, compMapTileLayer, { defaultKind: 'satellite' });
+      ccImagery.watchPopups(compMap);
+    }
   }
   compMapMarkers.forEach(m => compMap.removeLayer(m));
   compMapMarkers = [];
@@ -6709,7 +6781,7 @@ function renderCompMap(){
     const m = L.marker([subjLat, subjLng], { icon: priceTagIcon('SUBJECT', '#ff6b1a') }).addTo(compMap);
     const addr = (document.getElementById('compListAddr')||{}).value || 'Subject property';
     const subjPhotos = compPhotoList(subjLat, subjLng, null, addr);
-    m.bindPopup('<div style="font-size:13px;line-height:1.7;color:#182234"><b>' + esc(addr) + '</b><div>Subject property</div>' + compPhotoPopupHtml(subjPhotos) + '</div>');
+    m.bindPopup('<div style="font-size:13px;line-height:1.7;color:#182234"><b>' + esc(addr) + '</b><div>Subject property</div>' + compPhotoPopupHtml(subjPhotos, addr) + '<div style="margin-top:6px">' + (typeof ccEarth3d !== 'undefined' ? ccEarth3d.earthButtonHtml(addr, subjLat, subjLng) : earthOnlyLinkHtml(addr, subjLat, subjLng)) + '</div></div>');
     compMapMarkers.push(m); bounds.extend([subjLat, subjLng]); hasPin = true;
   }
   pinned.forEach(r=>{
@@ -6724,7 +6796,8 @@ function renderCompMap(){
       + '<div>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + (r.distance != null ? ' · ' + Number(r.distance).toFixed(2) + ' mi' : '') + '</div>'
       + '<div>' + (r.beds != null ? r.beds : '—') + 'bd / ' + (r.baths != null ? r.baths : '—') + 'ba' + (r.sqft ? ' · ' + Number(r.sqft).toLocaleString() + ' sqft' : '') + '</div>'
       + '<div>' + (r.date ? fmtDate(r.date) : '') + (picked ? ' · ✓ In ARV' : '') + '</div>'
-      + compPhotoPopupHtml(compPhotos)
+      + compPhotoPopupHtml(compPhotos, r.address)
+      + '<div style="margin-top:6px">' + (typeof ccEarth3d !== 'undefined' ? ccEarth3d.earthButtonHtml(r.address || '', num(r.latitude), num(r.longitude)) : earthOnlyLinkHtml(r.address || '', num(r.latitude), num(r.longitude))) + '</div>'
       + '</div>');
     compMapMarkers.push(m); bounds.extend([num(r.latitude), num(r.longitude)]); hasPin = true;
   });

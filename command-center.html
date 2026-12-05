@@ -25,6 +25,9 @@ body{
   background-size:auto,auto,44px 44px,44px 44px;
 }
 a{color:var(--accent)}
+.img-view-link{display:inline-block;padding:7px 12px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;font-size:12.5px;font-weight:700;text-decoration:none}
+.img-view-link.secondary{background:transparent;color:var(--accent)}
+.img-view-link.disabled{background:rgba(122,156,198,.12);border-color:rgba(122,156,198,.35);color:var(--muted);cursor:not-allowed}
 /* ============ HEADER ============ */
 .cc-header{
   padding:22px 28px 16px; border-bottom:1px solid var(--line);
@@ -514,6 +517,8 @@ a{color:var(--accent)}
 <script src="assets/buyer-match-score.js"></script>
 <script src="subject-lookup.js"></script>
 <script src="assets/sellability.js"></script>
+<script src="cc-imagery.js"></script>
+<script src="cc-earth3d.js"></script>
 <script>
 'use strict';
 /* ============ UTILITIES ============ */
@@ -1877,7 +1882,16 @@ function initMap(){
   // Neutral US center — no hardcoded market. Pins (lead addresses +
   // analyzed properties) re-center the map via fitBounds when they land.
   ccMap=L.map('ccMap').setView([39.8283,-98.5795],4);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'©OpenStreetMap',maxZoom:19}).addTo(ccMap);
+  var ccBaseLayer=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'©OpenStreetMap',maxZoom:19}).addTo(ccMap);
+  /* Fresh imagery (Dec 5, 2026 — Troy: Google Earth shows OLD pictures):
+     Street / Satellite switcher — Esri World Imagery shows the house as
+     it is today (latest release Nov 18, 2026); Cleveland also gets the
+     Ohio OSIP aerial. cc-imagery.js is optional: without it the map stays
+     exactly as before (street only). Default stays street here — this is
+     an overview map; the comps map defaults to satellite (see patch). */
+  if(typeof ccImagery!=='undefined'&&ccImagery.addBasemapSwitcher){
+    ccImagery.addBasemapSwitcher(ccMap,ccBaseLayer,{defaultKind:'street'});
+  }
 }
 /* Lead pins via free Nominatim geocode (no credits, no key). Throttled
    to ~1 req/sec per Nominatim policy, max 9 leads, results cached for
@@ -1897,7 +1911,7 @@ async function updateMapPins(leads){
       if(j&&j[0]&&j[0].lat&&j[0].lon){
         const lat=parseFloat(j[0].lat),lon=parseFloat(j[0].lon);
         _geoCache.set(key,{lat:lat,lon:lon});
-        const m=L.marker([lat,lon]).addTo(ccMap).bindPopup(esc(lead.address||lead.name)+' — score '+(lead.score!=null?Math.round(lead.score*10):'—'));
+        const m=L.marker([lat,lon]).addTo(ccMap).bindPopup(esc(lead.address||lead.name)+' — score '+(lead.score!=null?Math.round(lead.score*10):'—')+' '+(typeof ccEarth3d!=='undefined'?ccEarth3d.earthButtonHtml(addr,lat,lon):''));
         ccMarkers.push(m);
       }else{_geoCache.set(key,null);}
     }catch(e){_geoCache.set(key,null);}
@@ -1909,7 +1923,7 @@ async function updateMapPins(leads){
 }
 function addMapPin(lat,lng,label){
   if(!ccMap||!lat||!lng)return;
-  const m=L.marker([lat,lng]).addTo(ccMap).bindPopup(esc(label||''));
+  const m=L.marker([lat,lng]).addTo(ccMap).bindPopup(esc(label||'')+' '+(typeof ccEarth3d!=='undefined'?ccEarth3d.earthButtonHtml(label||'',lat,lng):''));
   ccMarkers.push(m);
   ccMap.setView([lat,lng],15);
 }

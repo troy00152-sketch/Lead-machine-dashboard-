@@ -855,6 +855,7 @@
                button when you dial — Dialing, Ringing, Connected with a live
                timer — then the final result: Call ended (with duration),
                Missed call, or Voicemail. -->
+          <div class="call-row" id="callRow">
           <div id="callBox" class="call-box" hidden>
             <div class="cb-icon">📞</div>
             <div class="cb-main">
@@ -880,6 +881,11 @@
           <button class="btn small" id="callBoxMuteBtn" type="button" title="Mute your microphone">🎙 Mute</button>
           <button class="btn small" id="callBoxHoldBtn" type="button" title="Hold the call">⏸ Hold</button>
           <button class="btn small" id="callBoxSpeakerBtn" type="button" title="Speaker">🔊 Speaker</button>
+          </div>
+          <!-- Live script panel (Dec 5, 2026 — Troy: line-for-line on every call):
+               mounts beside the call box in this row, never over it. The panel
+               script owns the row layout (see cc-script-panel.js). -->
+          <div id="scriptPanelMount" class="script-panel-mount"></div>
           </div>
           <!-- Post-call disposition (HighLevel's six custom
                dispositions). Shows after a call ends; one tap files
@@ -1071,6 +1077,9 @@
 </div>
 <audio id="remoteAudio" autoplay playsinline></audio>
 
+<!-- Live script panel (Dec 5, 2026): shared cc-script-panel.js, same
+     panel as the triple-line dialer. Loads before the main script. -->
+<script src="cc-script-panel.js"></script>
 <script>
 'use strict';
 var API = '/.netlify/functions/cc-conversations-api';
@@ -5082,6 +5091,11 @@ function showInboundConnected() {
   var a = document.getElementById('inboundAnswerBtn'); if (a) a.classList.add('hidden');
   var d = document.getElementById('inboundDeclineBtn'); if (d) d.classList.add('hidden');
   var e = document.getElementById('inboundEndBtn'); if (e) e.classList.remove('hidden');
+  // Live script panel: an inbound seller gets the same opener, with
+  // the inbound number when the lookup has already landed.
+  var __ctx = __scriptPanelCtx();
+  if (callState.inboundPhone) __ctx.phone = callState.inboundPhone;
+  __scriptPanelStart(__ctx);
 }
 function inboundAgentLegId(call) {
   if (!call) return '';
@@ -5105,6 +5119,9 @@ function resolveInboundCaller(call, attempt) {
       callState.inboundPhone = data.phone || null;
       var sub = document.getElementById('inboundCaller');
       if (sub) sub.textContent = (data.name ? data.name + ' · ' : '') + (data.phone ? fmtPhone(data.phone) : 'Unknown number');
+      // Live script panel: the caller is identified now — personalize
+      // the opener (still on move 1, nobody has spoken yet).
+      try { var __sp = __scriptPanel(); if (__sp) __sp.updateContext({ sellerName: data.name || '', phone: data.phone || '' }); } catch (e) {}
       // Answered already (or answering now) but the poll had no
       // pairing key yet — start it now that we have one.
       if (callState.active && callState.inboundCallId && !callState.callId) {
@@ -5742,6 +5759,7 @@ function finishCallUI(kind) {
   setCallStatus(finalText);
   showCallBox(finalText);
   setCallBoxDur(dur);
+  __scriptPanelEnd();
   // A token refresh deferred past this call runs now (see
   // refreshRtcToken) — the next call gets a live client.
   if (rtcRefreshPending) { rtcRefreshPending = false; refreshRtcToken(); }
@@ -5936,6 +5954,53 @@ async function endCurrentCall() {
   }
   finishCallUI('ended');
 }
+/* ---------- live script panel (Dec 5, 2026 — Troy: line-for-line) ----
+   Same panel as the triple-line dialer (cc-script-panel.js). Mounts
+   beside the call box in the keypad drawer. Opener pre-renders at
+   dial time (startCall) / at answer (showInboundConnected); ends on
+   finishCallUI. Every call is guarded: if the panel script failed to
+   load, the call flow never notices. */
+var __scriptPanelInstance = null;
+function __scriptPanel() {
+  try {
+    if (__scriptPanelInstance) return __scriptPanelInstance;
+    if (typeof window.CCScriptPanel === 'undefined') return null;
+    var mount = document.getElementById('scriptPanelMount');
+    if (!mount) return null;
+    __scriptPanelInstance = window.CCScriptPanel.mount(mount, { caller: 'Troy' });
+    return __scriptPanelInstance;
+  } catch (e) { return null; }
+}
+function __scriptPanelCtx() {
+  var t = state.selectedThread || {};
+  var c = state.selectedContact || {};
+  function v(id) { var el = document.getElementById(id); return el ? (el.value || '').trim() : ''; }
+  var pricing = {};
+  try { if (typeof panelPricing === 'function') pricing = panelPricing() || {}; } catch (e) {}
+  return {
+    caller: 'Troy',
+    sellerName: (c.name || t.name || '').trim(),
+    phone: t.phone || '',
+    address: v('pStreet') || t.address1 || t.address || '',
+    city: v('pCity') || t.city || c.city || '',
+    state: v('pState') || t.state || '',
+    arv: pricing.arv || '', mao: pricing.mao || '', lao: pricing.lao || '',
+    market: t.market || state.market || '',
+  };
+}
+function __scriptPanelStart(ctx) {
+  try {
+    var p = __scriptPanel();
+    if (!p) return;
+    // Already live (e.g. showInboundConnected fired twice): refresh
+    // the context, never restart the panel mid-call.
+    if (p.getState().callActive) { p.updateContext(ctx || __scriptPanelCtx()); return; }
+    p.startCall(ctx || __scriptPanelCtx());
+  } catch (e) {}
+}
+function __scriptPanelEnd() {
+  try { var p = __scriptPanelInstance; if (p) p.endCall(); } catch (e) {}
+}
 async function startCall(phone, from) {
   // Dec 4, 2026 — standalone dialer (Troy: dial any number like
   // HighLevel): startCall no longer requires a selected thread. With
@@ -5983,6 +6048,7 @@ async function startCall(phone, from) {
     setCallButtons(false, true);
     setCallStatus('Calling…');
     showCallBox('Dialing…');
+    __scriptPanelStart();
     __startRingback();
     pollCallStatus();
   } catch (e) {

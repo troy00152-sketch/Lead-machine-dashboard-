@@ -113,7 +113,7 @@ const TITLE_COMPANIES = {
 // deal.titleKey = '<market>:<key>' (null = the market default).
 // emailOrders is null for phone-only backups (no published orders inbox —
 // never invent one); those deals record the company + phone, but the title
-// order cannot be emailed to them. 14 unique companies, 15 listings:
+// order cannot be emailed to them. 15 unique companies, 16 listings:
 // CLOSED Title is the Dayton primary and is ALSO listed as a Cleveland
 // backup in defaults.md (same firm, Ohio statewide). Do NOT re-add the
 // do-not-use list here: Empora Title, Alpha Title (KC), Title Company of
@@ -122,6 +122,12 @@ const TITLE_BACKUPS = {
   indianapolis: [
     { key: 'investors-title-service', company: 'Investors Title Service, Inc.', phone: '(317) 755-1000', emailOrders: 'info@itsclosing.com' },
     { key: 'monument-title', company: 'Monument Title Insurance Company', phone: '(317) 218-9908', emailOrders: null },
+    // Meridian Title Corporation — PROVEN CLOSER, not a cold lead: closed + funded Troy's
+    // 1211 N Tibbs Ave, Indianapolis (seller Iona Brannon, file 26-18268) Aug 18, 2026.
+    // Escrow officer Brandy Dale, Central Indiana Escrow Manager, bdale@meridiantitle.com,
+    // direct 765-421-6032 ext 8806, fax 317-566-9521; also Kimberly Jors KJors@meridiantitle.com.
+    // Indy office 251 E Ohio St Ste 100, Indianapolis IN 46204. meridiantitle.com.
+    { key: 'meridian-title', company: 'Meridian Title Corporation', phone: '(317) 983-1791', emailOrders: 'bdale@meridiantitle.com' },
   ],
   cleveland: [
     { key: 'titleco', company: 'TitleCo Title Agency Ltd', phone: '(440) 239-1540', emailOrders: 'service@titlecotitle.com' },
