@@ -557,10 +557,22 @@ function preserveNewerMarkers(rec, fresh) {
 // market and corrects the threaded index in place: the record's true
 // stage, or deletion when the record is gone.
 async function verifyQueuedEntries(s, market, idx) {
+  // Dec 5, 2026 (Indy/Carolina stall): this used to look ONLY at
+  // index entries already staged 'queued' — which can never correct
+  // the mismatch that idles the tick, because the empty-queue branch
+  // runs exactly when the index has NO 'queued' entries for the
+  // market. The mismatch shape is index 'sent' (or any non-queued
+  // stage) on a record that is actually 'queued': the scan skips it
+  // (key already known to the index) and the tick idles forever
+  // while the UI shows the queued record. The record is the source
+  // of truth — the index is a derived cache — so verify now checks
+  // EVERY entry for the market and adopts the record's stage on any
+  // mismatch, in either direction, and drops entries whose record
+  // is gone. Same return shape { checked, corrected }.
   let checked = 0;
   let corrected = 0;
   for (const [k, entry] of Object.entries(idx.enrollments)) {
-    if (!entry || entry.market !== market || entry.stage !== 'queued') continue;
+    if (!entry || entry.market !== market) continue;
     checked += 1;
     const r = await loadEnrollment(s, k);
     if (!r) {
@@ -569,7 +581,7 @@ async function verifyQueuedEntries(s, market, idx) {
       markIndexTouched(idx, k);
       continue;
     }
-    if (r.stage && r.stage !== 'queued') {
+    if (r.stage && r.stage !== entry.stage) {
       idx.enrollments[k] = { market: r.market || entry.market, stage: r.stage };
       corrected += 1;
       markIndexTouched(idx, k);
@@ -1321,6 +1333,21 @@ async function tick(now, event) {
           res.repairedIndex = scanned.length;
           queuedKeys = scanned.map((r) => r.key);
         }
+        // Dec 5, 2026 (Indy/Carolina stall): the scan only finds
+        // records the index never knew. If it found nothing, the
+        // index itself may be wrong (stale stages on records the
+        // index already knows — e.g. index 'sent' on a record that
+        // is actually 'queued', the shape that idles the tick
+        // forever while the UI shows queued records). Verify the
+        // index-known entries the same way the §1 branch below
+        // does, and use what the verify leaves behind.
+        if (!queuedKeys.length) {
+          const verified = await verifyQueuedEntries(es, market, idx);
+          if (verified.corrected) res.verifiedIndex = verified.corrected;
+          queuedKeys = Object.keys(idx.enrollments).filter(
+            (k) => idx.enrollments[k].market === market && idx.enrollments[k].stage === 'queued'
+          );
+        }
       }
       if (!queuedKeys.length) {
         results.push(res);
@@ -1614,8 +1641,23 @@ async function tick(now, event) {
         res.action = 'ended-already-texted';
         continue;
       }
-      const claimLost =
+      let claimLost =
         !verifyClaim || !verifyClaim.sendClaim || verifyClaim.sendClaim.token !== rec.sendClaim.token;
+      if (claimLost) {
+        // Dec 5, 2026 (Indy/Carolina stall): the first re-read above
+        // waits only CLAIM_VERIFY_RETRY_MS (300 ms), but a single
+        // >300 ms stale read still starts the claim-held loop — the
+        // tick leaves its own live claim behind for the next 5
+        // minutes of claim-held ticks. Re-read once more after a
+        // longer (2 s) propagation pause before concluding
+        // claim-lost; if OUR token is there, the first reads were
+        // stale — proceed to send. A rival token still means
+        // claim-lost (no double-send).
+        await sleep(2000);
+        verifyClaim = await loadEnrollment(es, rec.key);
+        claimLost =
+          !verifyClaim || !verifyClaim.sendClaim || verifyClaim.sendClaim.token !== rec.sendClaim.token;
+      }
       if (claimLost) {
         res.action = 'claim-lost';
         continue;
@@ -1658,9 +1700,33 @@ async function tick(now, event) {
           await saveEnrollment(es, rec, idx);
           continue;
         }
+        // Dec 5, 2026 (Indy/Carolina stall): a provider fault used to
+        // break the tick, so one poisoned head-of-queue record idled
+        // the whole market forever — the head can never accumulate a
+        // strike because it is never attempted again. Count provider
+        // faults like destination faults (3-strike end, reason
+        // visible), bounded per tick: after 3 provider skips in one
+        // tick the market is treated as down and the tick stops (Dec
+        // 1 outage protection). A genuine suspension (campaign /
+        // profile / account / rate-limit / auth / billing) is
+        // market-wide: break immediately, stay queued, no fault
+        // budget spent — NEVER end on a suspension.
+        if (classifySendError(rec.lastError) === 'suspension') {
+          rec.lastAttemptAt = ts;
+          await saveEnrollment(es, rec, idx);
+          break;
+        }
+        rec.errorCount = (rec.errorCount || 0) + 1;
         rec.lastAttemptAt = ts;
+        if (rec.errorCount >= 3 && rec.stage === 'queued'
+            && classifySendError(rec.lastError) !== 'suspension') {
+          rec.stage = 'ended-error';
+          rec.lastError = 'send-error: ' + rec.lastError;
+        }
         await saveEnrollment(es, rec, idx);
-        break;
+        res.providerSkips = (res.providerSkips || 0) + 1;
+        if (res.providerSkips >= 3) break;   // market-wide outage: stop this tick
+        continue;
       }
 
       // A Telnyx 200 with no message id leaves a message the webhook
