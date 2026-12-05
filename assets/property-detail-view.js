@@ -9,9 +9,9 @@
 // ("Deal Insights" and "Deal AI" are our own Sellability/AI signals).
 // Pure HTML builders over a `view` object — the page supplies real lookup
 // data; missing data renders "—", never invented. Photos: the carousel
-// shows the provider photo + Street View angles (the only photo sources
-// we have — MLS interior photos have no API; the Zillow link-out is the
-// path to the full set). Tests run on fixtures only — zero live calls.
+// shows the provider photo + fresh aerials (county + Esri snapshot —
+// Google Street View was REMOVED Dec 5, 2026, Troy); the Zillow link-out
+// is the path to the full set. Tests run on fixtures only — zero live calls.
 (function (root) {
   'use strict';
 
@@ -47,7 +47,8 @@
   }
 
   // ---- Photo carousel ----
-  // photos: [{src, label}]. Provider photo first, then Street View angles.
+  // photos: [{src, label}]. Provider photo first, then fresh aerials
+  // (county, then Esri snapshot).
   // Registers the gallery for the page lightbox (same mechanism as the
   // subject-card gallery) when running in the browser.
   function carouselHtml(photos, zillowUrl) {
@@ -86,21 +87,49 @@
     return out;
   }
 
-  // ---- Google Earth / Street View deep links (Nov 16, Troy) ----
-  // Same builders as the lead modal / subject card in index.html, kept
-  // local so this module stays self-contained: coords win with the tight
-  // 55d/50y framing (one house fills the frame); the full address is the
-  // fallback; with neither, no link renders — never a dead link.
-  // Dec 5, 2026 (Earth pin): the coords URL is now the /search/ form so
-  // the pin drops on the house; delegates to cc-earth3d.js when loaded
-  // for the disabled state (see viewLinksHtml below).
+  // ---- Fresh-aerial link (Dec 5, 2026 — Troy: Google OUT) ----
+  // Replaces the old Google Earth / Street View deep links (Nov 16).
+  // Same role as the lead modal / subject card link in index.html: the
+  // clickable fresh aerial (county first, else Esri snapshot), built
+  // from the property's OWN coords only. Delegates to cc-imagery.js
+  // when loaded; the inline path below covers the no-module case and
+  // builds the Esri snapshot only (the county aerial rides the module).
+  // A matched record WITHOUT coords gets the DISABLED span — an address
+  // alone is never geocoded into a link. No address and no coords also
+  // renders disabled (was: returned ''), so every path returns the
+  // same wrapped shape.
   function pdvHasCoords(lat, lng) {
     return lat != null && lng != null && lat !== '' && lng !== ''
       && isFinite(Number(lat)) && isFinite(Number(lng));
   }
+  function pdvIsUSCoords(lat, lng) {
+    if (!pdvHasCoords(lat, lng)) return false;
+    var la = Number(lat), ln = Number(lng);
+    return la >= 18 && la <= 71.5 && ln >= -180 && ln <= -66;
+  }
+  function pdvEsriSnapshotUrl(lat, lng) {
+    if (!pdvIsUSCoords(lat, lng)) return '';
+    var la = Number(lat), ln = Number(lng);
+    var R = 6378137;
+    var x = R * ln * Math.PI / 180;
+    var y = R * Math.log(Math.tan(Math.PI / 4 + la * Math.PI / 360));
+    var h = 70;
+    var bbox = [x - h, y - h, x + h, y + h].map(function (v) { return v.toFixed(1); }).join(',');
+    return 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?bbox='
+      + bbox + '&bboxSR=3857&imageSR=3857&size=800,500&format=jpg&f=image';
+  }
   function pdvFullAddr(v) {
     var addr2 = ([v.city, v.state].filter(Boolean).join(', ') + (v.zip ? ' ' + v.zip : '')).trim();
     return ((v.address || '') + (addr2 ? ', ' + addr2 : '')).trim();
+  }
+  function pdvAerialLinkHtml(addr, lat, lng, opts) {
+    opts = opts || {};
+    if (opts.coordsOnly) {
+      return '<span class="img-view-link disabled" title="' + esc(opts.disabledReason || 'No exact location on file') + '">🛰️ Fresh aerial — no location</span>';
+    }
+    var u = pdvEsriSnapshotUrl(lat, lng);
+    if (u) return '<a class="img-view-link" href="' + esc(u) + '" target="_blank" rel="noopener">🛰️ Fresh aerial — full size ↗</a>';
+    return '<span class="img-view-link disabled" title="' + esc(opts.disabledReason || 'No location on file for this property — add an address or coordinates to open the fresh aerial') + '">🛰️ Fresh aerial — no location</span>';
   }
   function viewLinksHtml(v) {
     v = v || {};
@@ -110,40 +139,25 @@
        lookup matched nothing) means there is NO verified location —
        the typed address is unverified and may not exist, so an
        address-fallback link would be a geocoder guess at an unrelated
-       street. Render the Earth button DISABLED and no Street View
-       link, never a live link. A matched record — even one without
-       coords — keeps the address fallback below, because that address
-       is verified by the match. */
+       street. Render the fresh-aerial link DISABLED, never a live link. */
     if (v.noVerifiedLocation) {
-      var reason = 'No property record found for this address — no verified location to open in Google Earth';
-      if (typeof root !== 'undefined' && root.ccEarth3d) {
-        return root.ccEarth3d.viewLinksHtml(full, v.latitude, v.longitude,
-          { coordsOnly: true, disabledReason: reason });
+      var reason = 'No property record found for this address — no verified location to open the fresh aerial';
+      if (typeof root !== 'undefined' && root.ccImagery && root.ccImagery.aerialLinkHtml) {
+        return '<span class="img-view-actions" style="display:flex;margin:0 0 12px">'
+          + root.ccImagery.aerialLinkHtml(full, v.latitude, v.longitude,
+            { coordsOnly: true, disabledReason: reason }) + '</span>';
       }
       return '<span class="img-view-actions" style="display:flex;margin:0 0 12px">'
-        + '<span class="img-view-link disabled" title="' + esc(reason) + '">🌐 Google Earth 3D — no location</span></span>';
+        + pdvAerialLinkHtml(full, v.latitude, v.longitude, { coordsOnly: true, disabledReason: reason }) + '</span>';
     }
-    /* Dec 5, 2026 (Earth pin): delegate to cc-earth3d.js when loaded —
-       it renders the Earth button DISABLED when there is nothing to
-       point at. */
-    if (typeof root !== 'undefined' && root.ccEarth3d) return root.ccEarth3d.viewLinksHtml(full, v.latitude, v.longitude);
-    var earth = '';
-    if (pdvHasCoords(v.latitude, v.longitude)) {
-      earth = 'https://earth.google.com/web/search/' + Number(v.latitude) + ',' + Number(v.longitude) + '/@' + Number(v.latitude) + ',' + Number(v.longitude) + ',80a,55d,50y,0h,60t,0r';
-    } else if (full) {
-      earth = 'https://earth.google.com/web/search/' + encodeURIComponent(full);
-    }
-    if (!earth) return '';
-    var sv = '';
-    if (pdvHasCoords(v.latitude, v.longitude)) {
-      sv = 'https://www.google.com/maps?q=&layer=c&cbll=' + Number(v.latitude) + ',' + Number(v.longitude);
-    } else if (full) {
-      sv = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(full);
+    /* Delegate to cc-imagery.js when loaded — county aerial first, else
+       the Esri snapshot, with the same disabled states. */
+    if (typeof root !== 'undefined' && root.ccImagery && root.ccImagery.aerialLinkHtml) {
+      return '<span class="img-view-actions" style="display:flex;margin:0 0 12px">'
+        + root.ccImagery.aerialLinkHtml(full, v.latitude, v.longitude) + '</span>';
     }
     return '<span class="img-view-actions" style="display:flex;margin:0 0 12px">'
-      + '<a class="img-view-link" href="' + esc(earth) + '" target="_blank" rel="noopener">🌐 Google Earth 3D ↗</a>'
-      + (sv ? '<a class="img-view-link secondary" href="' + esc(sv) + '" target="_blank" rel="noopener">📍 Street View ↗</a>' : '')
-      + '</span>';
+      + pdvAerialLinkHtml(full, v.latitude, v.longitude) + '</span>';
   }
 
   // ---- Header ----
