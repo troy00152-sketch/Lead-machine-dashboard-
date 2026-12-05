@@ -49,7 +49,7 @@
 //                      the index-scan repair only runs when the index
 //                      shows ZERO queued. Once per scan, per market:
 //                      queue non-empty + no send in ENGINE_STALL
-//                      minutes (default 15) inside the live send
+//                      minutes (default 5) inside the live send
 //                      window -> a new 'open' flag of type
 //                      'engine-stall' (market, queued count,
 //                      lastSendAt, and the stale index-vs-records
@@ -57,6 +57,31 @@
 //                      proves the index stale). No flag outside the
 //                      window, on an empty queue, at the daily cap,
 //                      or for a 'draft' workflow (draft never sends).
+//                      The window is read in the workflow's own
+//                      timezone (Dec 5, 2026: Alabama runs Central —
+//                      the old hardcoded ET read flagged it an hour
+//                      early and missed its last hour).
+//                      ESCALATION (Dec 5, 2026 — Troy: "every 10
+//                      minutes, you gotta be watching these
+//                      markets"): a market STILL silent at 30 minutes
+//                      (three silent 10-min checks) escalates — the
+//                      cause is identified from the engine state and
+//                      written on the flag in plain words, and a LOUD
+//                      push goes out (first escalation, then at most
+//                      hourly while it persists). Exactly ONE case
+//                      auto-fixes: a single destination-specific
+//                      rejected record (region not whitelisted,
+//                      landline, invalid destination — the Luz
+//                      Barahona case) is ended exactly as the engine
+//                      ends one, and the fix is recorded on the flag.
+//                      Everything else — carrier suspension, provider
+//                      faults, an out-of-date send list, a draft
+//                      workflow — is flagged to Troy, never
+//                      auto-fixed, never auto-republished, never
+//                      enrolled. A sealed or in-flight record is
+//                      never auto-ended. Fail closed: if the state
+//                      cannot be read, the escalation says so in the
+//                      log and does nothing.
 //                      AUTO-RESOLVE: a send landing after the flag,
 //                      the queue draining, or (Nov 28, 2026) the
 //                      market's send window CLOSING at scan time —
@@ -99,7 +124,12 @@
 // cc-workflow-tick.js also calls scan() directly (fail-soft) after each
 // engine tick. This module writes flags — and, since Dec 1, 2026, it
 // also PUSHES on a new engine-stall flag (cc-push.notifyEngineStall,
-// fail-soft, once per stall episode). Everything else is bell-only.
+// fail-soft, once per stall episode). Since Dec 5, 2026 it also
+// ESCALATES a still-silent market at 30 minutes (cause + LOUD push,
+// and the one narrow auto-fix above). Everything else is bell-only.
+// The tick runs scan() every minute, so the stall check runs every
+// minute — inside Troy's 10-minute watch floor — with no new
+// schedule needed.
 'use strict';
 
 const crypto = require('crypto');
@@ -134,6 +164,17 @@ try {
   pushModule = null;
 }
 
+// Destination-vs-suspension classification for send errors (Dec 5,
+// 2026 — see cc-send-error-classify.js). Guarded like wfStore /
+// pushModule: a missing module must never break the watchdog —
+// without it the escalation degrades to flag-only, never auto-fix.
+let classifySendError = null;
+try {
+  ({ classifySendError } = require('./cc-send-error-classify'));
+} catch (e) {
+  classifySendError = null;
+}
+
 const CONV_STORE = 'cc-conversations';
 const ENROLL_STORE = 'cc-enrollments';
 const ENROLL_INDEX_KEY = 'index';
@@ -160,6 +201,20 @@ const DEFAULT_STUCK_CALL_SECONDS = 60;
 // cc-workflows-config.js (WAIT_WINDOW / dripPerDay 300); the live
 // per-market values always come from the effective workflow defs.
 const DEFAULT_ENGINE_STALL_MINUTES = 5;
+// Send-stall escalation (Dec 5, 2026 — Troy: "every 10 minutes,
+// you gotta be watching these markets"). The 5-min flag above is the
+// early bell; a market STILL silent at 30 min — three silent 10-min
+// checks in a row — escalates: cause identified, LOUD push, and the
+// one narrow auto-fix (a single destination-rejected record). The
+// re-push caps at one an hour while the stall persists, and the
+// auto-fix at one record per 30-min cycle, so a long stall can
+// never turn into a mass end. The tick already runs scan() every
+// minute, so the check cadence is 1 min — inside Troy's 10-min
+// floor — and no new schedule is needed.
+const STALL_ESCALATION_MINUTES = 30;
+const STALL_ESCALATION_REPUSH_MINUTES = 60;
+const STALL_FIX_COOLDOWN_MINUTES = 30;
+const STALL_MAX_FIXES_PER_FLAG = 10;
 const DEFAULT_WINDOW = {
   days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
   start: '11:00',
@@ -305,10 +360,15 @@ function etDateString(ts) {
     day: '2-digit',
   }).format(new Date(ts));
 }
-function etParts(ts) {
+function etParts(ts, timeZone) {
   const parts = {};
   const fmt = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York',
+    // Dec 5, 2026: the market's own timezone, not hardcoded ET —
+    // Alabama runs America/Chicago, so the old hardcoded read
+    // flagged it an hour early (11:00 ET = 10:00 CT, window shut)
+    // and missed its last hour (17:00 ET = 16:00 CT, window open).
+    // Falls back to America/New_York exactly like the engine.
+    timeZone: timeZone || 'America/New_York',
     weekday: 'short',
     hour: '2-digit',
     minute: '2-digit',
@@ -324,7 +384,7 @@ function etParts(ts) {
 function windowOpen(window, ts) {
   const w = window && typeof window === 'object' ? window : DEFAULT_WINDOW;
   const days = Array.isArray(w.days) && w.days.length ? w.days : DEFAULT_WINDOW.days;
-  const p = etParts(ts);
+  const p = etParts(ts, w.timezone);
   if (!days.includes(p.weekday)) return false;
   const [sh, sm] = String(w.start || DEFAULT_WINDOW.start).split(':').map(Number);
   const [eh, em] = String(w.end || DEFAULT_WINDOW.end).split(':').map(Number);
@@ -336,7 +396,7 @@ function windowOpen(window, ts) {
 function windowOpenMinutes(window, ts) {
   const w = window && typeof window === 'object' ? window : DEFAULT_WINDOW;
   const [sh, sm] = String(w.start || DEFAULT_WINDOW.start).split(':').map(Number);
-  const p = etParts(ts);
+  const p = etParts(ts, w.timezone);
   return p.hour * 60 + p.minute - (sh * 60 + (sm || 0));
 }
 function marketLabel(w) {
@@ -384,6 +444,136 @@ async function stallDetail(es, enrollments, market) {
     if (!lastError && r.lastError) lastError = String(r.lastError).slice(0, 120);
   }
   return { checked: keys.length, finished, lastError };
+}
+
+// ---- send-stall escalation helpers (Dec 5, 2026) ----
+function lowerTags(tags) {
+  return Array.isArray(tags) ? tags.map((t) => String(t).toLowerCase()) : [];
+}
+// Mirror of the engine's isLiveClaim (CLAIM_TTL_MS = 5 min): a
+// record a tick is sending RIGHT NOW must never be touched by the
+// watchdog — the tick owns it until the claim goes stale.
+function isLiveClaim(claim, now) {
+  if (!claim || typeof claim !== 'object') return false;
+  const at = Number(claim.at);
+  if (!Number.isFinite(at)) return false;
+  return now - at < 5 * 60 * 1000;
+}
+// Sealed = the engine's ended-dnc path owns this record (DND / opt
+// out). The watchdog never ends a sealed record, whatever its error.
+function isSealedRecord(rec) {
+  return (
+    rec.dnd === true ||
+    rec.sealedAt != null ||
+    rec.sealReason != null ||
+    lowerTags(rec.tags).includes('dnc')
+  );
+}
+// Plain-words sentence for an escalated stall flag — the cause and
+// what was done about it. Rendered in the bell preview and the LOUD
+// push. Same rule as the Dec 1 preview parity: no internal term
+// (index, stale, records, engine, phantom, Telnyx, whitelist) may
+// appear in text Troy reads.
+function stallEscalationSentence(f) {
+  if (!f || !f.stallCause) return '';
+  if (f.stallCause === 'blocked-number') {
+    return f.stallFixes && f.stallFixes.length
+      ? "One number can't receive texts, so it was taken off the send list — sends should start again."
+      : "One number can't receive texts — it needs a person to check it.";
+  }
+  if (f.stallCause === 'carrier-paused') {
+    return 'Sends are paused by the carrier — a person needs to look at this.';
+  }
+  if (f.stallCause === 'list-mismatch') {
+    return 'The send list looks out of date — still checking.';
+  }
+  return 'Sends keep failing — a person needs to look at this.';
+}
+// Bell preview for a stall flag: age + waiting, plus the escalation
+// sentence once the flag has one. The refresh loop rebuilds this
+// every scan, so the cause/fix text survives past the scan that set
+// it instead of being overwritten by the generic preview.
+function stallPreview(label, ageMin, waiting, flag) {
+  const base =
+    ageMin == null
+      ? label + ': no message yet in this window, ' + waiting + ' waiting'
+      : label + ': no message in ' + ageMin + ' minutes, ' + waiting + ' waiting';
+  const esc = stallEscalationSentence(flag);
+  return previewText(esc ? base + '. ' + esc : base, 240);
+}
+// First index-queued record (index order — the head-of-line blocker
+// is the one the tick keeps failing on) whose full record is still
+// queued, not sealed, not in-flight, and whose last send error is a
+// destination rejection. Returns { key, record } or null. Only a
+// record this returns may ever be auto-ended — the guards here and
+// in endBlockedEnrollment are the same, so a record can never slip
+// past one and not the other.
+async function findDestinationBlockedRecord(es, enrollments, market, now) {
+  if (!es || !classifySendError) return null;
+  const keys = Object.keys(enrollments || {})
+    .filter((k) => {
+      const e = enrollments[k];
+      return e && e.market === market && e.stage === 'queued';
+    })
+    .slice(0, STALL_DETAIL_SAMPLE);
+  for (const k of keys) {
+    const r = await readJsonSafe(es, k);
+    if (!r || r.stage !== 'queued') continue;
+    if (isSealedRecord(r)) continue;
+    if (r.sendClaim && isLiveClaim(r.sendClaim, now)) continue;
+    if (classifySendError(String(r.lastError || '')) === 'destination') {
+      return { key: k, record: r };
+    }
+  }
+  return null;
+}
+// End ONE destination-blocked record, exactly as the engine ends
+// one: stage 'ended-error', reason preserved, never deleted. The
+// re-checks run at write time (not probe time) so a record that
+// moved, sealed, or got claimed between the probe and the write is
+// never touched. Returns the written record or null.
+// The record is the source of truth; the index touch below is
+// best-effort so the queue count drops on this scan — a stale index
+// entry self-heals on the tick's next index-scan repair.
+async function endBlockedEnrollment(es, key, now) {
+  const rec = await readJsonSafe(es, key);
+  if (!rec || rec.stage !== 'queued') return null;
+  if (isSealedRecord(rec)) return null;
+  if (rec.sendClaim && isLiveClaim(rec.sendClaim, now)) return null;
+  if (!classifySendError || classifySendError(String(rec.lastError || '')) !== 'destination') {
+    return null;
+  }
+  rec.stage = 'ended-error';
+  rec.lastError = 'send-stall-watchdog: ' + String(rec.lastError || '').slice(0, 200);
+  rec.stallWatchdogEndedAt = now;
+  await writeJson(es, key, rec);
+  try {
+    const idx = await readJsonSafe(es, ENROLL_INDEX_KEY);
+    if (idx && idx.enrollments && idx.enrollments[key]) {
+      idx.enrollments[key] = { market: rec.market, stage: 'ended-error' };
+      idx.updatedAt = Date.now();
+      await writeJson(es, ENROLL_INDEX_KEY, idx);
+    }
+  } catch (e) {
+    // Record already written; the index self-heals on the next tick.
+  }
+  return rec;
+}
+// Shared push call for the Dec 1 creation push and the Dec 5
+// escalation push: fail-soft, true when a notifier accepted it.
+async function notifyEngineStall(payload, event) {
+  try {
+    const notify =
+      deps.pushNotify ||
+      (pushModule && typeof pushModule.notifyEngineStall === 'function'
+        ? (p, eventArg) => pushModule.notifyEngineStall(p, eventArg)
+        : null);
+    if (!notify) return false;
+    await notify(payload, event);
+    return true;
+  } catch (e) {
+    return false;
+  }
 }
 
 // Hold the array at MAX_FLAGS: oldest 'resolved'/'dismissed' first
@@ -1035,11 +1225,11 @@ async function scan(opts, event) {
         // queue), not the message-status census — the census reads
         // 0 on a stalled market whose sends never went out, so the
         // bell read "0 queued" while 786 sellers waited.
-        f.preview = (
-          ageMin == null
-            ? label + ': no message yet in this window, ' + waiting + ' waiting'
-            : label + ': no message in ' + ageMin + ' minutes, ' + waiting + ' waiting'
-        ).slice(0, 200);
+        // Dec 5, 2026: stallPreview rebuilds the preview from the
+        // flag's escalation data when it has any, so a cause/fix
+        // sentence set by the escalation below survives the next
+        // scan instead of being overwritten by the generic text.
+        f.preview = stallPreview(label, ageMin, waiting, f);
         f.queued = census;
         f.waiting = waiting;
         f.lastSendAt = lastSend;
@@ -1047,6 +1237,11 @@ async function scan(opts, event) {
         f.staleChecked = detail.checked;
         f.lastError = detail.lastError || '';
       }
+      // New flags created this scan (Dec 5, 2026): their creation
+      // pushes go out AFTER the escalation block below, so a flag
+      // the escalation just handled gets its escalation push (cause
+      // + fix) instead of a second, thinner creation push.
+      const createdStalls = [];
       for (const w of eff.list) {
         if (!w || !w.id) continue;
         // A draft workflow never sends — a queued backlog there is
@@ -1132,28 +1327,205 @@ async function scan(opts, event) {
         engineStalls += 1;
         // Dec 1, 2026 (Carolina stall): push LOUD on the new flag,
         // once per episode — creation is deduped above, so this fires
-        // once per stall, not every minute. Fail-soft: a dead push
-        // never breaks the scan or the flag.
-        try {
-          const notify =
-            deps.pushNotify ||
-            (pushModule && typeof pushModule.notifyEngineStall === 'function'
-              ? (payload, eventArg) => pushModule.notifyEngineStall(payload, eventArg)
-              : null);
-          if (notify) {
-            await notify(
-              {
-                market: w.id,
-                label,
-                ageMin: ageMin == null ? Math.floor(stallMs / 60000) : ageMin,
-                waiting,
-                lastError: detail.lastError || '',
-                at: now,
-              },
-              event
+        // once per stall, not every minute. Collected here, sent
+        // after the escalation block below (which supersedes it for
+        // a flag escalated in this same scan).
+        createdStalls.push({
+          flag: flags[flags.length - 1],
+          label,
+          ageMin: ageMin == null ? Math.floor(stallMs / 60000) : ageMin,
+          waiting,
+          lastError: detail.lastError || '',
+        });
+      }
+
+      // ---- send-stall escalation (Dec 5, 2026) ----
+      // A market STILL silent at 30 minutes inside its window —
+      // three silent 10-min checks — escalates: identify the cause
+      // from fresh engine state, write it on the flag in plain
+      // words, push LOUD, and auto-fix ONLY the narrow safe case
+      // (one destination-rejected record, ended exactly as the
+      // engine ends one). Everything else is flagged to Troy.
+      // Fail closed: any failure here skips the escalation for that
+      // market (the flag stays open, the bell still shows it) and
+      // is logged — it never acts on state it could not read.
+      if (classifySendError) {
+        for (const f of flags) {
+          if (f.type !== 'engine-stall' || f.status !== 'open') continue;
+          try {
+            const wf = eff.list.find((w) => w && w.id === f.market);
+            if (!wf || wf.status === 'draft') continue;
+            const win =
+              wf.window && typeof wf.window === 'object' ? wf.window : DEFAULT_WINDOW;
+            if (!windowOpen(win, now)) continue;
+            const waiting = queuedByMarket[f.market] || 0;
+            if (!waiting) continue;
+            const cap =
+              typeof wf.dripPerDay === 'number' ? wf.dripPerDay : DEFAULT_DRIP_PER_DAY;
+            if ((sentToday[f.market] || 0) >= cap) continue;
+            const lastSend = lastOut[f.market] != null ? lastOut[f.market] : null;
+            const ageMin =
+              lastSend == null
+                ? windowOpenMinutes(win, now)
+                : Math.floor((now - lastSend) / 60000);
+            if (ageMin < STALL_ESCALATION_MINUTES) continue;
+            // Re-identify the cause only on an escalation EVENT —
+            // first escalation, hourly re-push, or a new 30-min fix
+            // cycle. Every other scan the refresh loop above has
+            // already updated the age/waiting, and the flag keeps
+            // the cause it already carries: re-probing every minute
+            // would flip a just-fixed flag to "sends keep failing"
+            // the minute its blocked record is gone, before the
+            // tick has had a chance to resume.
+            const alreadyEscalated = typeof f.escalatedAt === 'number';
+            const lastPushAt =
+              typeof f.lastEscalationPushAt === 'number' ? f.lastEscalationPushAt : 0;
+            const duePush =
+              !alreadyEscalated ||
+              now - lastPushAt >= STALL_ESCALATION_REPUSH_MINUTES * 60000;
+            const lastFixAt =
+              typeof f.stallFixedAt === 'number' ? f.stallFixedAt : null;
+            const fixCycleDue =
+              lastFixAt != null &&
+              now - lastFixAt >= STALL_FIX_COOLDOWN_MINUTES * 60000;
+            if (alreadyEscalated && !duePush && !fixCycleDue) continue;
+            const label = marketLabel(wf);
+            const census = queuedCensusByMarket[f.market] || 0;
+            // Cause from FRESH state, not the flag's snapshot: the
+            // probe reads the queued records as they are now.
+            const detail = await stallDetail(es, enrollments, f.market);
+            const blocked = await findDestinationBlockedRecord(
+              es,
+              enrollments,
+              f.market,
+              now
+            );
+            let cause;
+            let fixed = null;
+            if (blocked) {
+              cause = 'blocked-number';
+              // Narrow auto-fix, at most one record per 30-min
+              // cycle: end ONLY this record, exactly as the engine
+              // ends a destination rejection. (A re-push alone does
+              // not open a new fix cycle — the cooldown still holds.)
+              if (lastFixAt == null || now - lastFixAt >= STALL_FIX_COOLDOWN_MINUTES * 60000) {
+                try {
+                  const ended = await endBlockedEnrollment(es, blocked.key, now);
+                  if (ended) {
+                    fixed = {
+                      key: blocked.key,
+                      phone: ended.phone || '',
+                      at: now,
+                      reason: String(ended.lastError || '').slice(0, 120),
+                    };
+                    f.stallFixes = (Array.isArray(f.stallFixes) ? f.stallFixes : [])
+                      .concat([fixed])
+                      .slice(-STALL_MAX_FIXES_PER_FLAG);
+                    f.stallFixedAt = now;
+                  }
+                } catch (e) {
+                  // A failed write must never swallow the alert: the
+                  // flag still carries the cause and the push still
+                  // goes out ("it needs a person to check it").
+                  console.error(
+                    '[send-stall watchdog] auto-fix failed for ' +
+                      blocked.key +
+                      ': ' +
+                      (e && e.message ? e.message : String(e))
+                  );
+                }
+              }
+            } else if (classifySendError(detail.lastError || '') === 'suspension') {
+              cause = 'carrier-paused';
+            } else if (classifySendError(detail.lastError || '') === 'destination') {
+              // A destination error exists but no endable record —
+              // sealed, in-flight, or already ended by the engine —
+              // so a person has to look at it.
+              cause = 'blocked-number';
+            } else if (detail.finished > 0 && !detail.lastError) {
+              cause = 'list-mismatch';
+            } else {
+              cause = 'send-failing';
+            }
+            f.stallCause = cause;
+            if (!alreadyEscalated) f.escalatedAt = now;
+            f.lastSendAt = lastSend;
+            f.waiting = waiting;
+            f.queued = census;
+            f.lastError = detail.lastError || '';
+            f.preview = stallPreview(
+              label,
+              lastSend == null ? null : ageMin,
+              waiting,
+              f
+            );
+            // Push LOUD: first escalation, then at most hourly
+            // while the stall persists. The push carries the
+            // plain-words cause and what was auto-fixed, never the
+            // raw carrier error.
+            let pushed = false;
+            if (duePush) {
+              pushed = await notifyEngineStall(
+                {
+                  market: f.market,
+                  label,
+                  ageMin,
+                  waiting,
+                  lastError: '',
+                  at: now,
+                  note: stallEscalationSentence(f),
+                },
+                event
+              );
+              if (pushed) {
+                f.lastEscalationPushAt = now;
+                f.escalationCount =
+                  (typeof f.escalationCount === 'number' ? f.escalationCount : 0) + 1;
+              }
+            }
+            // The scan summary shape is unchanged, so the function
+            // log is the ops surface for what the watchdog did —
+            // log only when something happened, not every minute
+            // a stall persists.
+            if (!alreadyEscalated || fixed || pushed) {
+              console.log(
+                '[send-stall watchdog] escalated ' +
+                  f.market +
+                  ' cause=' +
+                  cause +
+                  (fixed ? ' fixed=' + fixed.key : ' fixed=none')
+              );
+            }
+          } catch (e) {
+            // Fail closed per market: the flag stays open and the
+            // bell still shows it; the escalation retries next scan.
+            console.error(
+              '[send-stall watchdog] escalation failed for ' +
+                String(f && f.market ? f.market : '?') +
+                ': ' +
+                (e && e.message ? e.message : String(e))
             );
           }
-        } catch (e) { }
+        }
+      }
+
+      // Creation pushes for new flags the escalation did NOT just
+      // handle — the escalation push supersedes the creation push
+      // for a flag escalated in this same scan (same tag, strictly
+      // more information). Fail-soft, like the escalation push.
+      for (const c of createdStalls) {
+        if (c.flag.escalatedAt) continue;
+        await notifyEngineStall(
+          {
+            market: c.flag.market,
+            label: c.label,
+            ageMin: c.ageMin,
+            waiting: c.waiting,
+            lastError: c.lastError,
+            at: now,
+          },
+          event
+        );
       }
     }
   } catch (e) {

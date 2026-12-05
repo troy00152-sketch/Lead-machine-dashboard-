@@ -24,24 +24,29 @@
 //           domain mail.directpropertybuyersllc.com).
 //
 // BUYER RULES (hard — these are buyers, not sellers):
-//   * Buyers reach Troy DIRECTLY, never Sam. The ONLY callback in any
-//     blast copy is Troy's buyers-only number (203) 565-7810. Google
-//     Voice (860) 452-6497 is SELLERS ONLY and must never appear in a
+//   * NO phone number of Troy's ever appears in buyer-facing copy
+//     (Troy, Dec 5, 2026: "I don't want to see my phone number in
+//     there"). Buyers just reply INTERESTED to the text itself —
+//     the blast number they reply to forwards to Troy. Google Voice
+//     (860) 452-6497 is SELLERS ONLY and must never appear in a
 //     blast — the renderers assert this, and the regression suite
-//     checks every rendered body for it.
+//     checks every rendered body for it. (203) 565-7810 stays
+//     Troy's buyers-only inbound number for call forwarding only;
+//     it is never printed in a buyer text or email.
 //   * NO home address anywhere (Troy's 208 Burgundy Hill Ln never
 //     appears — asserted in the suite).
-//   * The ASSIGNMENT FEE is disclosed to the end buyer, never hidden
-//     (Troy, Nov 14: disclosed cleanly, $749 admin fee shown next to
-//     it). The request must carry `deal.assignmentFee` — a positive
-//     dollar figure, printed in both the SMS and the email. A missing
-//     fee refuses the run (400); a fee is never invented. MAO and LAO
-//     are internal only and are NEVER printed (same rule as the deal
-//     rooms: MAO stays private).
+//   * The ASSIGNMENT FEE is NEVER shown to buyers (Troy, Dec 5,
+//     2026: "You don't put the assignment fee when you sending
+//     this off to a buyer" — this reverses the Nov 14 disclosure
+//     rule for buyer-facing text). The request must still carry
+//     `deal.assignmentFee` — a positive dollar figure, required
+//     internally for deal economics and the assignment agreement.
+//     A missing fee refuses the run (400); a fee is never invented.
+//     MAO and LAO are internal only and are NEVER printed (same
+//     rule as the deal rooms: MAO stays private).
 //   * Copy shape follows the dashboard's existing draft
 //     (index.html bbDraftMessage): OFF-MARKET DEAL header, specs,
-//     asking price, deal-room link, reply INTERESTED — plus the ARV,
-//     the disclosed assignment fee, and the buyers-only callback.
+//     asking price, ARV, deal-room link, reply INTERESTED.
 //
 // SAFETY (same posture as cc-email-loi-send.js):
 //   1. BLAST_MODE comes ONLY from the Netlify env var (default
@@ -388,10 +393,11 @@ function normalizeTestNumber(v) {
 }
 
 // ---- message rendering ----
-// Same skeleton as the dashboard draft (bbDraftMessage) plus the three
-// buyer-blast additions: ARV, the DISCLOSED assignment fee, and Troy's
-// buyers-only callback. MAO / LAO are never rendered. The GV number
-// and Troy's home address are never rendered — asserted in the suite.
+// Same skeleton as the dashboard draft (bbDraftMessage) plus the ARV.
+// NEVER rendered in buyer-facing copy (Troy, Dec 5, 2026): the
+// assignment fee, or any phone number of Troy's. MAO / LAO are never
+// rendered. The GV number and Troy's home address are never rendered
+// — asserted in the suite.
 function renderSmsBlast(deal) {
   const d = deal || {};
   const address = cleanStr(d.address, 200);
@@ -399,7 +405,7 @@ function renderSmsBlast(deal) {
   const price = Math.round(Number(d.price));
   if (!Number.isFinite(price) || price <= 0) throw new Error('Blast SMS variable missing: price');
   const fee = Math.round(Number(d.assignmentFee));
-  if (!Number.isFinite(fee) || fee <= 0) throw new Error('Blast SMS variable missing: assignmentFee — the assignment fee is disclosed to the buyer, never hidden.');
+  if (!Number.isFinite(fee) || fee <= 0) throw new Error('Blast SMS variable missing: assignmentFee — the assignment fee is required for the deal (assignment agreement) but is never shown to buyers.');
   const loc = [d.city, d.state, d.zip].filter(Boolean).join(' ');
   const specs = [];
   if (d.beds) specs.push(d.beds + 'bd');
@@ -413,10 +419,9 @@ function renderSmsBlast(deal) {
     const arv = Math.round(Number(d.arv));
     if (Number.isFinite(arv) && arv > 0) msg += ' ARV ' + money(arv) + '.';
   }
-  msg += ' Assignment fee ' + money(fee) + ' (disclosed).';
   if (d.notes) msg += ' ' + cleanStr(d.notes, 200);
   if (d.roomLink) msg += ' See photos + details: ' + cleanStr(d.roomLink, 300) + '.';
-  msg += ' Reply INTERESTED or call Troy direct ' + BUYER_PHONE + '. — Direct Property Buyers';
+  msg += ' Reply INTERESTED. — Direct Property Buyers';
   return msg;
 }
 
@@ -431,7 +436,7 @@ function renderEmailBlast(deal, buyer) {
   const price = Math.round(Number(d.price));
   if (!Number.isFinite(price) || price <= 0) throw new Error('Blast email variable missing: price');
   const fee = Math.round(Number(d.assignmentFee));
-  if (!Number.isFinite(fee) || fee <= 0) throw new Error('Blast email variable missing: assignmentFee — the assignment fee is disclosed to the buyer, never hidden.');
+  if (!Number.isFinite(fee) || fee <= 0) throw new Error('Blast email variable missing: assignmentFee — the assignment fee is required for the deal (assignment agreement) but is never shown to buyers.');
   const name = firstNameOf(buyer) || 'there';
   const loc = [d.city, d.state, d.zip].filter(Boolean).join(' ');
   const specs = [];
@@ -451,15 +456,13 @@ function renderEmailBlast(deal, buyer) {
     '',
     `Asking price: ${money(price)}`,
     ...(arvLine ? [arvLine] : []),
-    `Assignment fee: ${money(fee)} — disclosed, paid by the buyer at closing.`,
     ...(d.notes ? [cleanStr(d.notes, 200)] : []),
     ...(d.roomLink ? [`Photos + details: ${cleanStr(d.roomLink, 300)}`] : []),
     '',
-    `Reply INTERESTED for the full package, or call Troy direct at ${BUYER_PHONE}.`,
+    `Reply INTERESTED for the full package.`,
     '',
     '— Direct Property Buyers',
     '',
-    'This is a wholesale assignment opportunity. The assignment fee above is the fee paid to Direct Property Buyers at closing — it is disclosed here, never hidden.',
   ].join('\n');
 
   const esc = (s) => String(s == null ? '' : s)
@@ -474,13 +477,11 @@ function renderEmailBlast(deal, buyer) {
     '<table style="border-collapse: collapse; width: 100%; margin: 14px 0 6px;">',
     `<tr><td style="padding: 6px 10px; border-bottom: 1px solid #d8dee9; font-size: 11px; font-weight: 700; color: #0f2a4a; width: 34%;">ASKING PRICE</td><td style="padding: 6px 10px; border-bottom: 1px solid #d8dee9;">${esc(money(price))}</td></tr>`,
     ...(arvLine ? [`<tr><td style="padding: 6px 10px; border-bottom: 1px solid #d8dee9; font-size: 11px; font-weight: 700; color: #0f2a4a;">AFTER-REPAIR VALUE</td><td style="padding: 6px 10px; border-bottom: 1px solid #d8dee9;">${esc(money(d.arv))}</td></tr>`] : []),
-    `<tr><td style="padding: 6px 10px; border-bottom: 1px solid #d8dee9; font-size: 11px; font-weight: 700; color: #0f2a4a;">ASSIGNMENT FEE</td><td style="padding: 6px 10px; border-bottom: 1px solid #d8dee9;">${esc(money(fee))} — disclosed, paid by the buyer at closing</td></tr>`,
     '</table>',
     ...(d.notes ? [`<p>${esc(cleanStr(d.notes, 200))}</p>`] : []),
     ...(d.roomLink ? [`<p>Photos + details: <a href="${esc(cleanStr(d.roomLink, 300))}">${esc(cleanStr(d.roomLink, 300))}</a></p>`] : []),
-    `<p>Reply INTERESTED for the full package, or call Troy direct at <strong>${esc(BUYER_PHONE)}</strong>.</p>`,
+    `<p>Reply INTERESTED for the full package.</p>`,
     '<p>— Direct Property Buyers</p>',
-    '<p style="margin-top: 30px; font-size: 10px; color: #6a7590; line-height: 1.5; border-top: 1px solid #d8dee9; padding-top: 10px;">This is a wholesale assignment opportunity. The assignment fee above is the fee paid to Direct Property Buyers at closing — it is disclosed here, never hidden.</p>',
     '</body></html>',
   ].join('\n');
 
@@ -666,7 +667,7 @@ async function handle(event, deps = {}) {
   if (!Number.isFinite(price) || price <= 0) return bad('deal.price must be a positive dollar figure (the asking price shown to buyers).');
   const fee = Math.round(Number(deal.assignmentFee));
   if (!Number.isFinite(fee) || fee <= 0) {
-    return bad('deal.assignmentFee is required and must be a positive dollar figure — the assignment fee is disclosed to the end buyer, never hidden, so a blast without it cannot go out.');
+    return bad('deal.assignmentFee is required and must be a positive dollar figure — the fee is required for the deal (assignment agreement) but is never shown to buyers, so a blast without it cannot go out.');
   }
   const market = String(deal.market || '').trim().toLowerCase();
   // Photo-first MMS: the deal room's cover photo rides in the text.
@@ -1054,7 +1055,8 @@ async function handle(event, deps = {}) {
 //   * NEVER writes a dedupe record — a test must not block the later
 //     live blast of the same deal
 //   * same deal gates as the full path (address, positive asking
-//     price, disclosed assignment fee, valid photo URL) so the test
+//     price, assignment fee — required internally, never shown to
+//     buyers — valid photo URL) so the test
 //     renders the EXACT live body; same market send-from number;
 //     same room photo as media_urls when present, plain SMS when not
 //   * every attempt is logged as a run record (runs/bb-test-*.json)
@@ -1082,7 +1084,7 @@ async function handleTestSend(body, ctx) {
   if (!Number.isFinite(price) || price <= 0) return bad('deal.price must be a positive dollar figure (the asking price shown to buyers).');
   const fee = Math.round(Number(deal.assignmentFee));
   if (!Number.isFinite(fee) || fee <= 0) {
-    return bad('deal.assignmentFee is required and must be a positive dollar figure — the assignment fee is disclosed to the end buyer, never hidden, so a test send without it cannot go out.');
+    return bad('deal.assignmentFee is required and must be a positive dollar figure — the fee is required for the deal (assignment agreement) but is never shown to buyers, so a test send without it cannot go out.');
   }
   const market = String(deal.market || '').trim().toLowerCase();
   let photoUrl = '';

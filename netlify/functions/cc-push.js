@@ -211,12 +211,18 @@ function buildEngineStallPayload(input) {
   const ageMin = Math.max(1, Math.round(r.ageMin || 0));
   const waiting = r.waiting != null ? r.waiting : null;
   const lastError = String(r.lastError || '').trim().slice(0, 120);
+  // Dec 5, 2026 (send-stall escalation): an optional plain-words
+  // note — the cause and what was auto-fixed — which replaces the
+  // raw carrier error in the banner. The raw error is diagnostics,
+  // not something Troy should have to read on his phone.
+  const note = String(r.note || '').trim().slice(0, 160);
+  const suffix = note ? ' — ' + note : lastError ? ' — ' + lastError : '';
   return {
     title: 'Sends stalled — ' + label,
     body:
       'No send in ' + ageMin + ' min' +
       (waiting != null ? ', ' + waiting + ' waiting' : '') +
-      (lastError ? ' — ' + lastError : '') +
+      suffix +
       '. Tap to open the dashboard.',
     icon: ICON,
     badge: ICON,

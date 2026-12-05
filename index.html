@@ -1066,7 +1066,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
             <div><label class="lbl">ARV ($) — optional, shown to buyers</label><input class="field" id="bbArv" type="number" min="0" step="1000" placeholder="e.g. 145000" /></div>
-            <div><label class="lbl">Assignment Fee ($) — disclosed to buyers, required to send</label><input class="field" id="bbFee" type="number" min="0" step="100" placeholder="e.g. 749" /></div>
+            <div><label class="lbl">Assignment Fee ($) — required for the deal, never shown to buyers</label><input class="field" id="bbFee" type="number" min="0" step="100" placeholder="e.g. 749" /></div>
           </div>
           <div style="margin-bottom:12px"><label class="lbl">Property Address</label><input class="field" id="bbAddress" placeholder="Street address" /></div>
           <div style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin-bottom:12px">
@@ -5087,7 +5087,9 @@ function bbMoney(n){ return '$' + Math.round(+n || 0).toLocaleString('en-US'); }
    server render in cc-buyer-blast.js exactly — same order, same
    figures — so what Troy reviews is what buyers receive. The photo
    rides as the MMS attachment (see bbPhotoUrl); it is NOT pasted into
-   the text. MAO / LAO are never rendered. */
+   the text. MAO / LAO are never rendered. Never rendered in
+   buyer-facing copy (Troy, Dec 5, 2026): the assignment fee, or any
+   phone number of Troy's — buyers just reply INTERESTED. */
 function bbDraftMessage(){
   const d = bbDeal || {};
   const bits = [];
@@ -5102,10 +5104,9 @@ function bbDraftMessage(){
   let msg = '🏠 ' + bits[0] + (specs.length ? ' — ' + specs.join('/') : '') + '.';
   if(d.price) msg += ' Asking ' + bbMoney(d.price) + '.';
   if(d.arv) msg += ' ARV ' + bbMoney(d.arv) + '.';
-  if(d.assignmentFee) msg += ' Assignment fee ' + bbMoney(d.assignmentFee) + ' (disclosed).';
   if(d.notes) msg += ' ' + d.notes.trim();
   if(bbRoomLink) msg += ' See photos + details: ' + bbRoomLink + '.';
-  msg += ' Reply INTERESTED or call Troy direct (203) 565-7810. — Direct Property Buyers';
+  msg += ' Reply INTERESTED. — Direct Property Buyers';
   return msg;
 }
 /* MMS photo preview for the draft / review / approved cards. The photo
@@ -5396,7 +5397,8 @@ function bbApproveBlast(){
    The server re-checks every recipient (confirmed mobile, DNC,
    dedupe, caps, send window) — the dashboard's selection is never
    trusted on its own. Assignment fee is required: the server refuses
-   to send without a disclosed fee. In TEST mode (BLAST_MODE=test,
+   to send without one (required for the deal, never shown to buyers).
+   In TEST mode (BLAST_MODE=test,
    the default) the server validates everything and reports the
    dry-run — nothing sends. Live sends need BLAST_MODE=live in the
    Netlify env. NO native confirm() dialog here — the review checkbox
@@ -5428,7 +5430,7 @@ async function bbSendViaCC(){
     toast('Assignment fee is required to send — add it in the form and re-run the match');
     // Persistent, not toast-only: a click must ALWAYS render a
     // result in the status area (Dec 5: a toast alone was missed).
-    setStatus('<div style="background:#3a0d0d;border:1px solid #e05252;border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:14px">❌ <strong>Assignment fee is required to send.</strong> Add it in the form above and re-run the match — the fee is disclosed to buyers, never hidden. Nothing was sent.</div>');
+    setStatus('<div style="background:#3a0d0d;border:1px solid #e05252;border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:14px">❌ <strong>Assignment fee is required to send.</strong> Add it in the form above and re-run the match — the fee is required for the deal but is never shown to buyers. Nothing was sent.</div>');
     return;
   }
   // Full buyer objects (with phones[]) go to the server — it
@@ -5542,7 +5544,7 @@ async function bbSendTestViaCC(){
   const deal = blast.deal || {};
   if(!deal.assignmentFee || Number(deal.assignmentFee) <= 0){
     toast('Assignment fee is required to send — add it in the form and re-run the match');
-    setStatus('<div style="background:#3a0d0d;border:1px solid #e05252;border-radius:10px;padding:12px 14px;font-size:13px">❌ <strong>Assignment fee is required to send a test.</strong> Add it in the form above and re-run the match — the fee is disclosed to buyers, never hidden. Nothing was sent.</div>');
+    setStatus('<div style="background:#3a0d0d;border:1px solid #e05252;border-radius:10px;padding:12px 14px;font-size:13px">❌ <strong>Assignment fee is required to send a test.</strong> Add it in the form above and re-run the match — the fee is required for the deal but is never shown to buyers. Nothing was sent.</div>');
     return;
   }
   const numEl = document.getElementById('bbTestNumber');

@@ -87,6 +87,9 @@ const cfg = require('./cc-workflows-config');
 // back to the seeds — a transient read failure must never resurrect
 // a workflow the operator turned off.
 const wfStore = require('./cc-workflows-store');
+// Dec 5, 2026 (send-stall watchdog): destination-vs-suspension
+// classification for send errors — see cc-send-error-classify.js.
+const { classifySendError } = require('./cc-send-error-classify');
 
 const ENROLL_STORE = 'cc-enrollments';
 const CONV_STORE = 'cc-conversations';
@@ -1635,7 +1638,17 @@ async function tick(now, event) {
         // lastError). A provider fault (Telnyx error, no message id,
         // missing key) is market-wide, so keep the old behaviour:
         // break and stay queued for the next tick.
-        if (/^Not a valid US phone number|^Message body is empty/.test(rec.lastError)) {
+        // Dec 5, 2026: a destination-specific Telnyx rejection
+        // (region not whitelisted, landline, invalid destination —
+        // the Luz Barahona +17876043446 case) is the same shape as a
+        // bad phone: it poisons ONLY this record, so it takes the
+        // same 3-strike path. A genuine suspension (campaign /
+        // profile / account — classifySendError 'suspension') is
+        // market-wide and keeps the break-and-stay-queued behavior.
+        if (
+          /^Not a valid US phone number|^Message body is empty/.test(rec.lastError) ||
+          classifySendError(rec.lastError) === 'destination'
+        ) {
           rec.errorCount = (rec.errorCount || 0) + 1;
           rec.lastAttemptAt = ts;
           if (rec.errorCount >= 3 && rec.stage === 'queued') {
