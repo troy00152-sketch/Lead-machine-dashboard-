@@ -267,8 +267,15 @@ let _blobs = null;
 try { _blobs = require('@netlify/blobs'); } catch (e) { _blobs = null; }
 let _storeOverride = null; // tests only (see _test)
 
+// Cache version (Dec 5, 2026 — 303 Elizabeth St): bumped v1 -> v2
+// because v1 entries predate the bed/bath exact-match screen — a
+// cached v1 body can hold the unscreened Dec 2 trio (517 McKinley +
+// 1211 Fleming + 1303 Colonial for a 3bd/1ba subject) with no
+// bedBathMatch, and the cache serves it verbatim on every hit. v1
+// entries are orphaned by the bump; every address re-pulls once
+// (~$0.15) and is re-cached under the screen-aware shape.
 function cacheKeyFor(normalizedAddress) {
-  return 'v1:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return 'v2:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 function getCacheStore(event) {
@@ -400,7 +407,9 @@ function lastPricedSale(p) {
 // Maps data.property into the dashboard property block (the exact key
 // set the Comps page consumes from data-api) plus the engine subject
 // and the field-audit inputs. input carries caller facts for the
-// baths rescue only.
+// beds/baths rescue (Dec 5, 2026 — 303 Elizabeth St: the tab passes
+// beds via factParams, but only baths was ever rescued — a beds gap
+// skipped the screen even when the caller knew the count).
 function mapRealieSubject(p, input, fallbackAddress) {
   const building = (p.buildingInformation && Array.isArray(p.buildingInformation.buildings)
     && p.buildingInformation.buildings[0]) || {};
@@ -413,15 +422,23 @@ function mapRealieSubject(p, input, fallbackAddress) {
   const land = p.landInformation || {};
   const mortgages = Array.isArray(p.mortgages) ? p.mortgages : [];
 
-  const beds = numOrNull(rooms.bedCount != null ? rooms.bedCount : building.totalBedrooms);
+  let beds = numOrNull(rooms.bedCount != null ? rooms.bedCount : building.totalBedrooms);
   let baths = bathTotal(rooms, building);
   let bathsFromExisting = false;
+  let bedsFromExisting = false;
   const realieGaps = [];
   if (baths == null) {
     realieGaps.push('baths');
     if (input && input.baths != null) {
       baths = input.baths;
       bathsFromExisting = true;
+    }
+  }
+  if (beds == null) {
+    realieGaps.push('beds');
+    if (input && input.beds != null) {
+      beds = input.beds;
+      bedsFromExisting = true;
     }
   }
   const sqft = numOrNull(building.livingArea);
@@ -491,7 +508,7 @@ function mapRealieSubject(p, input, fallbackAddress) {
     yearBuilt,
     propertyType: propertyType || '',
   };
-  return { property, subject, bathsFromExisting, realieGaps, lat, lon };
+  return { property, subject, bathsFromExisting, bedsFromExisting, realieGaps, lat, lon };
 }
 
 /* ---------------- field audit (Troy's rule) ---------------- */
@@ -508,7 +525,7 @@ const AUDIT_FIELDS = [
   ['lastSale', 'Last sale'],
 ];
 
-function buildFieldAudit(property, bathsFromExisting) {
+function buildFieldAudit(property, bathsFromExisting, bedsFromExisting) {
   const present = {
     beds: property.beds != null,
     baths: property.baths != null,
@@ -525,6 +542,10 @@ function buildFieldAudit(property, bathsFromExisting) {
   for (const [key, label] of AUDIT_FIELDS) {
     if (key === 'baths' && bathsFromExisting) {
       audit.baths = 'from-existing-record';
+      continue;
+    }
+    if (key === 'beds' && bedsFromExisting) {
+      audit.beds = 'from-existing-record';
       continue;
     }
     audit[key] = present[key] ? 'ok' : 'missing';
@@ -992,7 +1013,7 @@ exports.handler = async (event) => {
     }
     const mapped = mapRealieSubject(prop, input, input.address);
     const { property, subject } = mapped;
-    const { audit, missingFields } = buildFieldAudit(property, mapped.bathsFromExisting);
+    const { audit, missingFields } = buildFieldAudit(property, mapped.bathsFromExisting, mapped.bedsFromExisting);
     const vendorVal = (prop.realieValuation && prop.realieValuation.comp) || {};
     const vendorArv = numOrNull(vendorVal.value);
     const vendorInterval = [numOrNull(vendorVal.low), numOrNull(vendorVal.high)];
@@ -1016,6 +1037,7 @@ exports.handler = async (event) => {
       fieldAudit: audit,
       missingFields,
       bathsFromExisting: mapped.bathsFromExisting,
+      bedsFromExisting: mapped.bedsFromExisting,
       realieGaps: mapped.realieGaps,
       linkedProperties: [],
       cached: false,
@@ -1025,9 +1047,9 @@ exports.handler = async (event) => {
     // record carries no beds or no baths is never silently
     // comp-matched — the engine must say so and withhold MAO/LAO.
     // The gate fires after the subject record is mapped (so the
-    // caller-supplied baths rescue has had its chance) and BEFORE
+    // caller-supplied baths/beds rescue has had its chance) and BEFORE
     // the comps token is spent, and the response is NOT cached: a
-    // later call with a rescued baths value must not hit a stale
+    // later call with a rescued baths/beds value must not hit a stale
     // unknown. Lots skip the gate (no beds/baths to match).
     if (!isLotForBedBathGate(prop, subject, input)
       && (isMissingCount(subject.beds) || isMissingCount(subject.baths))) {

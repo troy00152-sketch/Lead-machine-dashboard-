@@ -291,6 +291,34 @@ function isMissingCount(v) {
   return v === null || v === undefined || v === '' || Number(v) <= 0 || isNaN(Number(v));
 }
 
+// Fill gaps in the parsed subject from the caller's known facts
+// (Dec 5, 2026 — 303 Elizabeth St). Gaps only — the provider record
+// is never overridden. Returns the list of fields filled, so the
+// response can disclose them (factsFromCaller). The bed/bath gate and
+// the exact-match screen run AFTER this fill, so a subject the
+// provider left blank is screened on known facts instead of skipped.
+// propertyType fills for the lot check (isLotSubjectForComps reads
+// only subj.propertyType) — the caller's type is the disambiguator
+// when the provider's is blank, the same role input.propertyType
+// plays in realie-comps' isLotForBedBathGate.
+function applyCallerFacts(subject, facts) {
+  const filled = [];
+  if (!subject || !facts) return filled;
+  if (isMissingCount(subject.beds) && facts.beds != null && !isMissingCount(facts.beds)) {
+    subject.beds = Number(facts.beds);
+    filled.push('beds');
+  }
+  if (isMissingCount(subject.baths) && facts.baths != null && !isMissingCount(facts.baths)) {
+    subject.baths = Number(facts.baths);
+    filled.push('baths');
+  }
+  if ((subject.propertyType == null || subject.propertyType === '') && facts.propertyType) {
+    subject.propertyType = String(facts.propertyType);
+    filled.push('propertyType');
+  }
+  return filled;
+}
+
 // "2bd/1ba" for exclusion reasons and shortfall messages. A missing
 // count renders as "—" so the reason names what was (not) matched.
 function bedBathLabel(beds, baths) {
@@ -602,6 +630,18 @@ exports.handler = async (event) => {
     }
     const subject = parseSubject(rawProp, today);
 
+    // CALLER FACTS (Dec 5, 2026 — 303 Elizabeth St): the tab passes its
+    // KNOWN subject facts (lead / merged record) so the screen + gate
+    // run on known facts instead of skipping silently when the provider
+    // record lacks them. Gaps only — the provider record is never
+    // overridden. The filled fields are disclosed in factsFromCaller.
+    const callerFacts = {
+      beds: params.beds != null && params.beds !== '' && !isNaN(Number(params.beds)) ? Number(params.beds) : null,
+      baths: params.baths != null && params.baths !== '' && !isNaN(Number(params.baths)) ? Number(params.baths) : null,
+      propertyType: params.propertyType || params.property_type || null,
+    };
+    const factsFromCaller = applyCallerFacts(subject, callerFacts);
+
     // BED/BATH UNKNOWN GATE (Dec 5, 2026): a house subject whose
     // record carries no beds or no baths is never silently
     // comp-matched — no comparables calls are spent (saves credits),
@@ -804,6 +844,7 @@ exports.handler = async (event) => {
         } : null,
         comps,
         bedBathUnknown,
+        factsFromCaller,
         bedBathMessage: bedBathUnknown
           ? 'bed/bath unknown — comps not matched: the subject record has no '
             + (isMissingCount(subject.beds) ? 'beds' : '') + (isMissingCount(subject.beds) && isMissingCount(subject.baths) ? ' or ' : '')
@@ -822,4 +863,4 @@ exports.handler = async (event) => {
   }
 };
 
-exports._test = { parseAddress, parseSubject, parseCompRow, analyzeComps, armsFromSituation, bodyOk, isMissingCount, bedBathLabel, isLotSubjectForComps };
+exports._test = { parseAddress, parseSubject, parseCompRow, analyzeComps, armsFromSituation, bodyOk, isMissingCount, bedBathLabel, isLotSubjectForComps, applyCallerFacts };

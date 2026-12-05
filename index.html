@@ -5804,6 +5804,7 @@ let compLeadId = null; /* lead id the tab was opened for (openCompsForLead) — 
    address change. compPrevLoads is page-session memory keyed by address. */
 let compConfidence = '';
 let compConfidenceText = '';
+let compBedBathMatch = null; /* bed/bath match block of the WINNING engine's set (Dec 5, 2026 — 303 Elizabeth St): stashed at load so calcComp's thin gate can show the engine's shortfall message ("Only 1 verified 3bd/1ba match — need 3") instead of the generic thin text. Cleared with everything else on address change. */
 let compSubjectSqft = null;
 let compSubjectAvm = null; // AVM value from the comps lookup (provider market value — screen only) — reference for the panel's above/below when no ARV is picked; never an offer basis.
 let compSubjectBeds = null;
@@ -5972,7 +5973,7 @@ function resetCompsPage(){
   compGateAddr = ''; compLastAddr = '';
   const sc = document.getElementById('compSubjectCard'); if(sc){ sc.innerHTML = ''; sc.style.display = 'none'; }
   compRows = []; compPicks = []; compLoadedAddr = '';
-  compConfidence = ''; compConfidenceText = ''; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; resetCompFilters(); compStabilityWarns = []; compPrevLoads = {};
+  compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; resetCompFilters(); compStabilityWarns = []; compPrevLoads = {};
   const wb = document.getElementById('compWarnBar'); if(wb) wb.innerHTML = '';
   const arvEl = document.getElementById('compARV'); if(arvEl) arvEl.value = '';
   const repEl = document.getElementById('compRepairs'); if(repEl) repEl.value = '30000';
@@ -6017,7 +6018,7 @@ function updateCompLinks(){
        property under a new address. Confidence, subject sqft, and price
        warnings are load-derived too, so they clear here as well. */
     const sc = document.getElementById('compSubjectCard'); if(sc){ sc.innerHTML = ''; sc.style.display = 'none'; }
-    compConfidence = ''; compConfidenceText = ''; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; resetCompFilters(); compStabilityWarns = [];
+    compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; resetCompFilters(); compStabilityWarns = [];
     const wb = document.getElementById('compWarnBar'); if(wb) wb.innerHTML = '';
   }
   compLastAddr = v;
@@ -6031,7 +6032,7 @@ function updateCompLinks(){
     if(bar) bar.innerHTML = '';
     const b3 = document.getElementById('compBest3');
     if(b3) b3.innerHTML = '';
-    compConfidence = ''; compConfidenceText = ''; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; resetCompFilters(); compStabilityWarns = [];
+    compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; resetCompFilters(); compStabilityWarns = [];
     const wb2 = document.getElementById('compWarnBar'); if(wb2) wb2.innerHTML = '';
     renderCompMap();
   }
@@ -6899,7 +6900,15 @@ function calcComp(){
   const pickedCount = compPickedCount();
   if(compLoadForAddr() && pickedCount < 3){
     if(compRows.length){
-      el.innerHTML = '<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:8px;padding:12px;font-size:13px;font-weight:800;color:#ff8080">⛔ THIN COMPS — do not offer on this set. Only ' + pickedCount + ' usable sale(s) found. Verify against county records and add comps before any number is quoted.' + (arv ? '<br><span style="font-weight:400;color:var(--muted)">ARV shown above is screen only — not an offer basis.</span>' : '') + '</div>';
+      /* BED/BATH SHORTFALL (Dec 5, 2026 — 303 Elizabeth St): when the
+         set is short BECAUSE the exact-match screen verified fewer
+         than 3, say so in the banner — the engine's own message
+         ("Only 1 verified 3bd/1ba match — need 3 exact matches…"),
+         not just the generic thin text. The divergence hold below
+         can never mask it: a short set reaches this gate first. */
+      const bbShort = (compBedBathMatch && compBedBathMatch.shortfall && compBedBathMatch.message)
+        ? '<br><span style="font-weight:400;color:var(--muted)">' + esc(compBedBathMatch.message) + '</span>' : '';
+      el.innerHTML = '<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:8px;padding:12px;font-size:13px;font-weight:800;color:#ff8080">⛔ THIN COMPS — do not offer on this set. Only ' + pickedCount + ' usable sale(s) found. Verify against county records and add comps before any number is quoted.' + bbShort + (arv ? '<br><span style="font-weight:400;color:var(--muted)">ARV shown above is screen only — not an offer basis.</span>' : '') + '</div>';
     } else {
       el.innerHTML = '';
     }
@@ -7588,6 +7597,60 @@ async function runCountyVerify(){
 function fireListingInsightsForLoad(addr){
   if(window.ListingInsights && compListingAddr !== addr){ compListingAddr = addr; window.ListingInsights.fetchListingInsights((compDetailData && compDetailData.matchedAddress) || addr).then(function(data){ if(data && window.ListingInsights.applyListingInsights(data)){ calcComp(); } }); }
 }
+/* VERIFIED-EXACT RANKING (Dec 5, 2026 — 303 Elizabeth St): which
+   engine's comp set wins the tab. The old rule was count-only —
+   Realie won at best >= 3, else any data-api best — and it DISCARDED
+   a screened-short Realie set (1 verified 3bd/1ba match) for a
+   data-api set screened against DIFFERENT subject facts, and let a
+   pre-screen cached Realie trio win on count alone. Rank by VERIFIED
+   exact matches FOR THE REFERENCE SUBJECT (refBeds/refBaths — the
+   tab's known subject: the lead's facts when present, else the
+   provider record's), not raw best length. A set's matched count
+   only counts when the engine screened against that subject: a set
+   screened for a different bed/bath (e.g. the provider's 2bd/1ba
+   record for a 3bd/1ba house the lead knows) is NOT a verified set
+   for this subject — it ranks -1, never displacing a screened set
+   however short. A set with no bedBathMatch (pre-screen cached
+   response) or matched null (subject unknown — the screen never ran)
+   is likewise -1. No reference (the tab knows no beds/baths) falls
+   back to the engine's own matched count. A lot set (skipped 'lot'
+   in either engine) has no beds/baths to match, so lots keep the old
+   count rule. Ties keep Realie first (existing priority). Returns
+   'realie' | 'data-api' | null (no set verified for the reference
+   subject). best non-empty implies matched >= 1 in both engines
+   (best is a subset of candidates), so a winner needs verified > 0. */
+function rankCompCandidates(rj, prData, refBeds, refBaths){
+  const rBest = (rj && rj.matched && rj.comps && (rj.comps.best || []).length) || 0;
+  const pBest = (prData && prData.matched && prData.comps && (prData.comps.best || []).length) || 0;
+  if(!rBest && !pBest) return null;
+  const rLot = !!(rj && rj.comps && rj.comps.bedBathMatch && rj.comps.bedBathMatch.skipped === 'lot');
+  const pLot = !!(prData && prData.comps && prData.comps.bedBathMatch && prData.comps.bedBathMatch.skipped === 'lot');
+  if(rLot || pLot){
+    if(rBest >= 3) return 'realie';
+    if(pBest) return 'data-api';
+    return null;
+  }
+  function verified(resp, best){
+    if(!best) return null;
+    const bb = resp && resp.comps && resp.comps.bedBathMatch;
+    if(!bb) return -1; /* no screen record (e.g. pre-screen cached response) — unscreened */
+    if(bb.matched == null) return -1; /* subject unknown — the screen never ran */
+    if(refBeds != null && bb.subjectBeds != refBeds) return -1; /* screened for a different bed count */
+    if(refBaths != null && bb.subjectBaths != refBaths) return -1; /* screened for a different bath count */
+    return bb.matched;
+  }
+  const rM = verified(rj, rBest);
+  const pM = verified(prData, pBest);
+  if(rBest && pBest){
+    if(rM <= 0 && pM <= 0) return null; /* neither verified for this subject */
+    if(rM !== pM) return rM > pM ? 'realie' : 'data-api';
+    return 'realie'; /* tie keeps Realie first */
+  }
+  if(rBest) return rM > 0 ? 'realie' : null;
+  if(pBest) return pM > 0 ? 'data-api' : null;
+  return null;
+}
+
 async function loadCompsForAddress(retryAttempt){
   retryAttempt = retryAttempt || 0;
   const addrEl = document.getElementById('compListAddr');
@@ -7602,7 +7665,7 @@ async function loadCompsForAddress(retryAttempt){
      view (renderCompMap's no-pin default) — never a blank grey map. */
   if(!addressHasZip(addr)){
     if(msg) msg.textContent = 'Add the ZIP to search — comps need the full address with ZIP, e.g. "5121 Bertha St, Indianapolis, IN 46241".';
-    compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); renderCompSubjectCard(null, addr, ''); renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); renderCompInsights();
+    compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); renderCompSubjectCard(null, addr, ''); renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); renderCompInsights();
     return;
   }
   if(!retryAttempt && msg) msg.textContent = 'Loading verified comps…';
@@ -7626,8 +7689,23 @@ async function loadCompsForAddress(retryAttempt){
     let prSubject = null;
     let prData = null;
     let realieSubject = null;
+    let rj = null;
+    /* The lead's known facts (openCompsForLead, matched by exact address)
+       — the tab's subject of record for the screen legs. Hoisted so the
+       data-api call, the reference subject, the Realie fact params and
+       the display overwrite all read the same object. */
+    const leadFacts = (compLeadFacts && compLeadFacts.address === addr) ? compLeadFacts.facts : null;
     try{
-      const prResp = await fetch('/.netlify/functions/data-api?address=' + encodeURIComponent(addr));
+      /* Caller facts (Dec 5, 2026 — 303 Elizabeth St): the lead's known
+         facts ride WITH the address so the provider engine screens on
+         known facts when its own record lacks them. Lead facts only —
+         the provider subject does not exist yet at this point. Same
+         param names as realie-comps parseInput / data-api callerFacts. */
+      let prUrl = '/.netlify/functions/data-api?address=' + encodeURIComponent(addr);
+      if(leadFacts){
+        [['beds', leadFacts.beds], ['baths', leadFacts.baths], ['sqft', leadFacts.sqft], ['yearBuilt', leadFacts.yearBuilt], ['propertyType', leadFacts.propertyType]].forEach(([k, v]) => { if(v != null && v !== '') prUrl += '&' + k + '=' + encodeURIComponent(v); });
+      }
+      const prResp = await fetch(prUrl);
       if(prResp.ok){
         const pj = await prResp.json();
         if(pj && pj.matched){
@@ -7636,23 +7714,29 @@ async function loadCompsForAddress(retryAttempt){
         }
       }
     }catch(e){ /* fall through */ }
+    /* REFERENCE SUBJECT for the screen legs (Dec 5, 2026 — 303 Elizabeth St):
+       the lead's known beds/baths win when present (Troy's own data about
+       the house he's working); otherwise the provider record's. A stale
+       provider 2bd must not re-label a 3bd house the lead (and Realie)
+       both carry as 3bd. The ranking sets aside any set screened against a
+       different bed/bath — see rankCompCandidates. */
+    const refBeds = (leadFacts && leadFacts.beds != null && leadFacts.beds !== '') ? Number(leadFacts.beds) : (prSubject && prSubject.beds != null && prSubject.beds !== '' ? Number(prSubject.beds) : null);
+    const refBaths = (leadFacts && leadFacts.baths != null && leadFacts.baths !== '') ? Number(leadFacts.baths) : (prSubject && prSubject.baths != null && prSubject.baths !== '' ? Number(prSubject.baths) : null);
     try{
       /* Carry the existing subject facts into the Realie call. Realie
          is queried by address alone; the facts serve exactly one
-         purpose — when Realie's own record has no bath count (its
+         purpose — when Realie's own record has no bed/bath count (its
          0-baths gap), realie-comps keeps the existing record's count
          and flags it instead of showing a wrong zero. Param names
          match realie-comps parseInput exactly; only non-null facts
-         are appended. Facts source: the data-provider subject wins
-         per-field; the current lead's stashed facts (openCompsForLead,
-         matched by the exact address) fill any gaps — including the
-         whole set when the provider is down and prSubject is null. */
+         are appended. Beds/baths use the REFERENCE subject (lead wins
+         — Dec 5, 2026, 303 Elizabeth St); sqft/year/type use the
+         provider subject with the lead filling gaps, as before. */
       let reUrl = '/.netlify/functions/realie-comps?address=' + encodeURIComponent(addr);
-      const leadFacts = (compLeadFacts && compLeadFacts.address === addr) ? compLeadFacts.facts : null;
       const gapFill = (pv, lv) => (pv != null && pv !== '' ? pv : lv);
       const factParams = [
-        ['beds', gapFill(prSubject ? prSubject.beds : null, leadFacts ? leadFacts.beds : null)],
-        ['baths', gapFill(prSubject ? prSubject.baths : null, leadFacts ? leadFacts.baths : null)],
+        ['beds', refBeds],
+        ['baths', refBaths],
         ['sqft', gapFill(prSubject ? prSubject.sqft : null, leadFacts ? leadFacts.sqft : null)],
         ['yearBuilt', gapFill(prSubject ? prSubject.yearBuilt : null, leadFacts ? leadFacts.yearBuilt : null)],
         ['propertyType', gapFill(prSubject ? prSubject.propertyType : null, leadFacts ? leadFacts.propertyType : null)]
@@ -7660,7 +7744,7 @@ async function loadCompsForAddress(retryAttempt){
       factParams.forEach(([k, v]) => { if(v != null && v !== '') reUrl += '&' + k + '=' + encodeURIComponent(v); });
       const reResp = await fetch(reUrl);
       if(reResp.ok){
-        const rj = await reResp.json();
+        rj = await reResp.json();
         if(rj && rj.property){
           // Realie matched the subject even if its comp set turns out
           // thin — keep the record so its APN / legal / owner / facts
@@ -7669,32 +7753,47 @@ async function loadCompsForAddress(retryAttempt){
           if(rj.fieldAudit) realieSubject.fieldAudit = rj.fieldAudit;
         }
         if(rj && (rj.error === 'bed_bath_unknown' || rj.bedBathUnknown)) realieBedBathUnknown = rj;
-        if(rj && rj.matched && rj.comps && (rj.comps.best || []).length >= 3){
-          d = rj; compSource = 'Realie';
-          if(prSubject){
-            const merged = Object.assign({}, d.property || {}, prSubject);
-            // Realie is the APN/legal source: any field the provider
-            // record leaves blank keeps the Realie value.
-            Object.keys(d.property || {}).forEach(k => {
-              if((merged[k] == null || merged[k] === '') && d.property[k] != null && d.property[k] !== '') merged[k] = d.property[k];
-            });
-            if(rj.fieldAudit) merged.fieldAudit = rj.fieldAudit;
-            d.property = merged;
-            compSource = 'Realie+PR';
-          }
-        }
       }
     }catch(e){ /* fall through to data provider */ }
-    if(!d && prData && prData.comps && (prData.comps.best || []).length){
+    /* VERIFIED-EXACT WINNER (Dec 5, 2026 — 303 Elizabeth St): rank by
+       verified exact matches FOR THE REFERENCE SUBJECT — never by raw
+       best length, never displacing a screened set with one screened
+       for a different bed/bath (or an unscreened cached set). */
+    const compWinner = rankCompCandidates(rj, prData, refBeds, refBaths);
+    let compSetAsideMsg = null; /* a set existed but was set aside — shown below, never silently swapped */
+    if(compWinner === 'realie'){
+      d = rj; compSource = 'Realie';
+      if(prSubject){
+        const merged = Object.assign({}, d.property || {}, prSubject);
+        // Realie is the APN/legal source: any field the provider
+        // record leaves blank keeps the Realie value.
+        Object.keys(d.property || {}).forEach(k => {
+          if((merged[k] == null || merged[k] === '') && d.property[k] != null && d.property[k] !== '') merged[k] = d.property[k];
+        });
+        if(rj.fieldAudit) merged.fieldAudit = rj.fieldAudit;
+        d.property = merged;
+        compSource = 'Realie+PR';
+      }
+    } else if(compWinner === 'data-api'){
       d = prData; compSource = 'data provider';
     }
     if(!d && prData){
-      // PR matched the property but had no usable comps: keep the subject
-      // record (owner/mortgage/map) with comps empty — the same handling
-      // the old last-resort merge produced. (Fix 2026-11-02: PR comps=null
-      // was causing "not found" despite PR having the property.)
+      // PR matched the property but no set verified for the reference
+      // subject: keep the subject record (owner/mortgage/map) with
+      // comps empty — the same handling the old last-resort merge
+      // produced. (Fix 2026-11-02: PR comps=null was causing "not
+      // found" despite PR having the property.) A set-aside set is
+      // STRIPPED, never displayed as a substitute: the tab shows the
+      // subject with no comps and names the mismatch below.
       d = prData; compSource = 'data provider';
       if(!d.matched) d.matched = true;
+      if(compWinner === null && prData.comps && (prData.comps.best || []).length){
+        const dbb = prData.comps.bedBathMatch || {};
+        const refLabel = (refBeds != null || refBaths != null) ? (refBeds != null ? refBeds : '—') + 'bd/' + (refBaths != null ? refBaths : '—') + 'ba ' : '';
+        const demLabel = (dbb.subjectBeds != null || dbb.subjectBaths != null) ? (dbb.subjectBeds != null ? dbb.subjectBeds : '—') + 'bd/' + (dbb.subjectBaths != null ? dbb.subjectBaths : '—') + 'ba' : 'a different bed/bath';
+        compSetAsideMsg = 'No verified ' + refLabel + 'matches — the available set was screened for ' + demLabel + ', not this subject. MAO/LAO withheld (no bigger-house substitutes).';
+        d.comps = null;
+      }
     }
     if(!d){
       // No source matched — fall into the not-matched handling below
@@ -7720,6 +7819,23 @@ async function loadCompsForAddress(retryAttempt){
       d.property = filled;
     }
     if(d && d.property && d.fieldAudit && !d.property.fieldAudit) d.property.fieldAudit = d.fieldAudit;
+    /* LEAD SUBJECT WINS ON THE DISPLAY (Dec 5, 2026 — 303 Elizabeth St):
+       the subject card shows the reference beds/baths — the lead's known
+       facts when present — so a 3bd house the lead knows never renders
+       as the provider's stale 2bd under its own 3bd comps. Only the two
+       screen legs; APN/legal/owner/facts keep the provider merge above.
+       An actual override (provider had a different count) is flagged
+       for the note below. */
+    if(d && d.property && leadFacts){
+      if(leadFacts.beds != null && leadFacts.beds !== ''){
+        if(prSubject && prSubject.beds != null && prSubject.beds !== '' && Number(prSubject.beds) !== Number(leadFacts.beds)) d.subjectBedsFromLead = true;
+        d.property.beds = Number(leadFacts.beds);
+      }
+      if(leadFacts.baths != null && leadFacts.baths !== ''){
+        if(prSubject && prSubject.baths != null && prSubject.baths !== '' && Number(prSubject.baths) !== Number(leadFacts.baths)) d.subjectBedsFromLead = true;
+        d.property.baths = Number(leadFacts.baths);
+      }
+    }
     compDataSource = compSource;
     /* Bath-count disclosure: when the winning response's bath count
        did not come from the feed's own record, say so on screen — it
@@ -7732,9 +7848,17 @@ async function loadCompsForAddress(retryAttempt){
     if(assumedNoteEl){
       const assumedBaths = !!(d && Array.isArray(d.assumedFacts) && d.assumedFacts.indexOf('baths') >= 0);
       const realieBaths = !!(d && d.source === 'realie' && d.bathsFromExisting);
-      assumedNoteEl.style.display = (assumedBaths || realieBaths) ? 'block' : 'none';
-      if(assumedBaths) assumedNoteEl.textContent = 'Baths not on record — valued as 1 bath (assumed).';
-      else if(realieBaths) assumedNoteEl.textContent = 'Baths not on the property record — showing the count from the existing property record.';
+      const realieBeds = !!(d && d.source === 'realie' && d.bedsFromExisting);
+      const callerBeds = !!(d && Array.isArray(d.factsFromCaller) && d.factsFromCaller.indexOf('beds') >= 0);
+      const callerBaths = !!(d && Array.isArray(d.factsFromCaller) && d.factsFromCaller.indexOf('baths') >= 0);
+      const assumedNotes = [];
+      if(assumedBaths) assumedNotes.push('Baths not on record — valued as 1 bath (assumed).');
+      if(realieBaths) assumedNotes.push('Baths not on the property record — showing the count from the existing property record.');
+      if(realieBeds || callerBeds) assumedNotes.push('Beds not on the property record — showing the count from the existing property record.');
+      if(callerBaths && !realieBaths) assumedNotes.push('Baths not on the provider record — showing the count from the existing property record.');
+      if(d && d.subjectBedsFromLead) assumedNotes.push('Beds/baths from the lead record — the provider record showed ' + (prSubject && prSubject.beds != null ? prSubject.beds : '—') + 'bd/' + (prSubject && prSubject.baths != null ? prSubject.baths : '—') + 'ba.');
+      assumedNoteEl.style.display = assumedNotes.length ? 'block' : 'none';
+      assumedNoteEl.textContent = assumedNotes.join(' ');
     }
     /* BED/BATH UNKNOWN (Dec 5, 2026 — Troy: "say so + withhold"): the
        engine found the subject but the record carries no beds or no
@@ -7746,7 +7870,7 @@ async function loadCompsForAddress(retryAttempt){
        error 'bed_bath_unknown'; data-api returns matched:true with
        comps:null and bedBathUnknown. */
     if(d && (d.error === 'bed_bath_unknown' || d.bedBathUnknown)){
-      compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compSubjectSqft = (d.property && d.property.sqft) ? Number(d.property.sqft) : null; compSubjectAvm = (d.avm && d.avm.value != null) ? Number(d.avm.value) : null; compSubjectBeds = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage();
+      compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectSqft = (d.property && d.property.sqft) ? Number(d.property.sqft) : null; compSubjectAvm = (d.avm && d.avm.value != null) ? Number(d.avm.value) : null; compSubjectBeds = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage();
       compDetailData = {property: d.property || null, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''};
       if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); }
       renderCompSubjectCard(d.property || null, addr, d.address || '', null, d.linkedProperties || []);
@@ -7755,11 +7879,12 @@ async function loadCompsForAddress(retryAttempt){
       if(msg) msg.textContent = d.bedBathMessage || 'Bed/bath unknown — comps not matched: the subject record has no beds or baths on record. Supply the beds and baths and re-run; MAO/LAO withheld until then.';
       renderCompList(); renderCompMortgage(); calcComp(); return;
     }
-    if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); renderCompSubjectCard(null, addr, ''); if(msg) msg.textContent = 'No ownership records found for this address — type an ARV below to run the math manually.'; renderCompList(); renderCompMortgage(); calcComp(); return; }
+    if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); renderCompSubjectCard(null, addr, ''); if(msg) msg.textContent = 'No ownership records found for this address — type an ARV below to run the math manually.'; renderCompList(); renderCompMortgage(); calcComp(); return; }
     renderCompSubjectCard(d.property || null, addr, d.address || '', null, d.linkedProperties || []);
     applyCompMortgageFromRecords(d.property || null, addr);
     compConfidence = (d.comps && d.comps.confidence) || '';
     compConfidenceText = (d.comps && d.comps.confidenceText) || '';
+    compBedBathMatch = (d.comps && d.comps.bedBathMatch) || null; /* winning engine's bed/bath match block — feeds the thin gate's shortfall line (Dec 5, 2026) */
     compSubjectSqft = (d.property && d.property.sqft) ? Number(d.property.sqft) : null;
     compSubjectAvm = (d.avm && d.avm.value != null) ? Number(d.avm.value) : null;
     compDetailData = {property: d.property || null, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''};
@@ -7795,6 +7920,14 @@ async function loadCompsForAddress(retryAttempt){
       if(sqEl && !sqEl.value) sqEl.value = d.property.sqft;
     }
     if(!rows.length){
+      /* SET-ASIDE SET (Dec 5, 2026 — 303 Elizabeth St): a set existed but
+         was screened for a different bed/bath (or unscreened) — the tab
+         stripped it rather than showing a substitute. Say so and skip
+         the retry loop: re-running the same calls returns the same set. */
+      if(compSetAsideMsg){
+        if(msg) msg.textContent = compSetAsideMsg;
+        renderCompList(); calcComp(); return;
+      }
       /* BED/BATH UNKNOWN (defense in depth — the branch above should
          have caught it; a response shape that slips past still gets
          the true message, never the retry loop or the "feed may be

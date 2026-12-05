@@ -3360,6 +3360,7 @@ function panelCompsResultHtml(g) {
   }
   if (g.status === 'thin') {
     return '<div class="panel-comps-warn">⛔ THIN COMPS — do not offer on this set. Only ' + g.best.length + ' usable sale(s) found. Verify against county records and add comps before any number is quoted.' +
+      (g.message ? '<br><span>' + esc(g.message) + '</span>' : '') +
       (g.arv ? '<br><span>ARV $' + Number(g.arv).toLocaleString() + ' is screen only — not an offer basis. MAO/LAO withheld.</span>' : '<br><span>MAO/LAO withheld.</span>') + '</div>' +
       panelCompsBestRows(g) +
       '<div class="panel-comps-note">Existing ARV/MAO/LAO on this contact left unchanged.</div>' + src;
@@ -3428,6 +3429,54 @@ function panelCompsRepairsChanged(value) {
   var note = document.getElementById('panelCompsSaveNote');
   if (note) note.textContent = 'Unsaved — tap Save fields to save the new MAO/LAO.';
 }
+/* VERIFIED-EXACT RANKING (Dec 5, 2026 — 303 Elizabeth St): same rule
+   as the Comps tab's rankCompCandidates — rank by VERIFIED exact
+   matches FOR THE REFERENCE SUBJECT (refBeds/refBaths — the panel's
+   known subject: the provider record's beds/baths, since the panel
+   has no stashed lead facts), not raw best length. A set's matched
+   count only counts when the engine screened against that subject: a
+   set screened for a different bed/bath is NOT a verified set for
+   this subject — it ranks -1, never displacing a screened set
+   however short. A set with no bedBathMatch (pre-screen cached
+   response) or matched null (subject unknown — the screen never ran)
+   is likewise -1. No reference (no beds/baths known) falls back to
+   the engine's own matched count. A lot set (skipped 'lot' in either
+   engine) has no beds/baths to match, so lots keep the old count
+   rule. Ties keep Realie first. Returns 'realie' | 'data-api' |
+   null (no set verified for the reference subject). best non-empty
+   implies matched >= 1 in both engines (best is a subset of
+   candidates), so a winner needs verified > 0. */
+function rankCompCandidates(rj, prData, refBeds, refBaths) {
+  var rBest = (rj && rj.matched && rj.comps && (rj.comps.best || []).length) || 0;
+  var pBest = (prData && prData.matched && prData.comps && (prData.comps.best || []).length) || 0;
+  if (!rBest && !pBest) return null;
+  var rLot = !!(rj && rj.comps && rj.comps.bedBathMatch && rj.comps.bedBathMatch.skipped === 'lot');
+  var pLot = !!(prData && prData.comps && prData.comps.bedBathMatch && prData.comps.bedBathMatch.skipped === 'lot');
+  if (rLot || pLot) {
+    if (rBest >= 3) return 'realie';
+    if (pBest) return 'data-api';
+    return null;
+  }
+  function verified(resp, best) {
+    if (!best) return null;
+    var bb = resp && resp.comps && resp.comps.bedBathMatch;
+    if (!bb) return -1; /* no screen record (e.g. pre-screen cached response) — unscreened */
+    if (bb.matched == null) return -1; /* subject unknown — the screen never ran */
+    if (refBeds != null && bb.subjectBeds != refBeds) return -1; /* screened for a different bed count */
+    if (refBaths != null && bb.subjectBaths != refBaths) return -1; /* screened for a different bath count */
+    return bb.matched;
+  }
+  var rM = verified(rj, rBest);
+  var pM = verified(prData, pBest);
+  if (rBest && pBest) {
+    if (rM <= 0 && pM <= 0) return null; /* neither verified for this subject */
+    if (rM !== pM) return rM > pM ? 'realie' : 'data-api';
+    return 'realie'; /* tie keeps Realie first */
+  }
+  if (rBest) return rM > 0 ? 'realie' : null;
+  if (pBest) return pM > 0 ? 'data-api' : null;
+  return null;
+}
 async function runPanelComps() {
   var g = state.panelComps || (state.panelComps = freshPanelComps());
   if (g.busy) return;
@@ -3459,7 +3508,7 @@ async function runPanelComps() {
   function current() { var nt = state.selectedThread; return !!(nt && nt.phone === runPhone); }
   base.busy = true; base.address = addr;
   state.panelComps = base; renderContactPanel();
-  var d = null; var compSource = ''; var prSubject = null; var prData = null; var realieSubject = null; var realieBedBath = null;
+  var d = null; var compSource = ''; var prSubject = null; var prData = null; var realieSubject = null; var realieBedBath = null; var rj = null;
   var providerAnswered = false; var realieAnswered = false; var realieBadInput = null;
   try {
     /* Same fetch order as the Comps tab (loadCompsForAddress):
@@ -3473,6 +3522,13 @@ async function runPanelComps() {
         if (pj && pj.matched) { prSubject = pj.property || null; prData = pj; }
       }
     } catch (e) { /* fall through to Realie */ }
+    /* REFERENCE SUBJECT for the screen legs (Dec 5, 2026 — 303 Elizabeth St):
+       the panel has no stashed lead facts, so the provider record's
+       beds/baths are the reference. A set screened against a different
+       bed/bath is not a verified set for this subject — see
+       rankCompCandidates. */
+    var refBeds = (prSubject && prSubject.beds != null && prSubject.beds !== '') ? Number(prSubject.beds) : null;
+    var refBaths = (prSubject && prSubject.baths != null && prSubject.baths !== '') ? Number(prSubject.baths) : null;
     try {
       /* Carry the provider subject facts into the Realie call —
          same param names as realie-comps parseInput, only non-null
@@ -3490,24 +3546,13 @@ async function runPanelComps() {
       var reResp = await fetch(reUrl);
       if (reResp.ok) {
         realieAnswered = true;
-        var rj = await reResp.json();
+        rj = await reResp.json();
         if (rj && rj.property) realieSubject = rj.property;
         /* Bed/bath unknown (Dec 5, 2026): Realie returns matched:false
            with bedBathUnknown + bedBathMessage when the subject record
            carries no beds/baths — keep the signal so the run below
            can say so instead of "No ownership records found". */
         if (rj && rj.bedBathUnknown) realieBedBath = rj;
-        if (rj && rj.matched && rj.comps && (rj.comps.best || []).length >= 3) {
-          d = rj; compSource = 'Realie';
-          if (prSubject) {
-            var merged = Object.assign({}, d.property || {}, prSubject);
-            Object.keys(d.property || {}).forEach(function (k) {
-              if ((merged[k] == null || merged[k] === '') && d.property[k] != null && d.property[k] !== '') merged[k] = d.property[k];
-            });
-            d.property = merged;
-            compSource = 'Realie+PR';
-          }
-        }
       } else {
         /* A deterministic bad-input 400 (no state/ZIP the server can
            parse) is an address problem, not a thin feed — capture it
@@ -3520,8 +3565,38 @@ async function runPanelComps() {
         } catch (e) { /* non-JSON error body — service failure, not bad input */ }
       }
     } catch (e) { /* fall through to data provider */ }
-    if (!d && prData && prData.comps && (prData.comps.best || []).length) { d = prData; compSource = 'data provider'; }
-    if (!d && prData) { d = prData; compSource = 'data provider'; if (!d.matched) d.matched = true; }
+    /* VERIFIED-EXACT WINNER (Dec 5, 2026 — 303 Elizabeth St): rank by
+       verified exact matches FOR THE REFERENCE SUBJECT — never by raw
+       best length, never displacing a screened set with one screened
+       for a different bed/bath (or an unscreened cached set). */
+    var compWinner = rankCompCandidates(rj, prData, refBeds, refBaths);
+    var compSetAsideMsg = null; /* a set existed but was set aside — shown below, never silently swapped */
+    if (compWinner === 'realie') {
+      d = rj; compSource = 'Realie';
+      if (prSubject) {
+        var merged = Object.assign({}, d.property || {}, prSubject);
+        Object.keys(d.property || {}).forEach(function (k) {
+          if ((merged[k] == null || merged[k] === '') && d.property[k] != null && d.property[k] !== '') merged[k] = d.property[k];
+        });
+        d.property = merged;
+        compSource = 'Realie+PR';
+      }
+    } else if (compWinner === 'data-api') {
+      d = prData; compSource = 'data provider';
+    }
+    if (!d && prData) {
+      d = prData; compSource = 'data provider'; if (!d.matched) d.matched = true;
+      /* A set-aside set is STRIPPED, never displayed as a substitute:
+         the panel shows the subject with no comps and names the
+         mismatch below. */
+      if (compWinner === null && prData.comps && (prData.comps.best || []).length) {
+        var dbb = prData.comps.bedBathMatch || {};
+        var refLabel = (refBeds != null || refBaths != null) ? (refBeds != null ? refBeds : '—') + 'bd/' + (refBaths != null ? refBaths : '—') + 'ba ' : '';
+        var demLabel = (dbb.subjectBeds != null || dbb.subjectBaths != null) ? (dbb.subjectBeds != null ? dbb.subjectBeds : '—') + 'bd/' + (dbb.subjectBaths != null ? dbb.subjectBaths : '—') + 'ba' : 'a different bed/bath';
+        compSetAsideMsg = 'No verified ' + refLabel + 'matches — the available set was screened for ' + demLabel + ', not this subject. MAO/LAO withheld (no bigger-house substitutes).';
+        d.comps = null;
+      }
+    }
     if (!d) d = { matched: false };
     /* Bed/bath unknown message (Dec 5, 2026): either engine can
        refuse to match comps because the subject record carries no
@@ -3601,13 +3676,19 @@ async function runPanelComps() {
     }
     if (!best.length) {
       out.status = 'norecord';
-      out.message = 'No verified sales found for this address — the feed, not the property, may be thin. Hit Run comps again, or type an ARV in the field above.';
+      out.message = compSetAsideMsg || 'No verified sales found for this address — the feed, not the property, may be thin. Hit Run comps again, or type an ARV in the field above.';
       state.panelComps = out; renderContactPanel(); return;
     }
     var arv = Math.round(best.reduce(function (s, r) { return s + Number(r.amount); }, 0) / best.length);
     out.arv = arv;
     if (best.length < 3) {
       out.status = 'thin';
+      /* BED/BATH SHORTFALL (Dec 5, 2026 — 303 Elizabeth St): when the
+         set is short BECAUSE the exact-match screen verified fewer
+         than 3, carry the engine's own shortfall message onto the
+         thin banner — not just the generic thin text. */
+      var bbShort = d.comps && d.comps.bedBathMatch && d.comps.bedBathMatch.shortfall && d.comps.bedBathMatch.message;
+      if (bbShort) out.message = bbShort;
       state.panelComps = out; renderContactPanel(); return;
     }
     var m = panelCompsMath(arv, out.repairs);
