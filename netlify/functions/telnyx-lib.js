@@ -127,10 +127,37 @@ function countSegments(text) {
 }
 
 // ---- send ----
-// sendSms({to, body, market, from?, fetchImpl?, apiKey?})
+// sendSms({to, body, market, from?, mediaUrls?, fetchImpl?, apiKey?})
 // -> resolves to the Telnyx message object ({id, ...}).
 // Throws (fail closed) when the API key is missing, the market pool is
 // empty, or Telnyx rejects the send.
+//
+// MMS (Dec 4, 2026 — photo-first Buyer Blast): pass mediaUrls, an
+// array of PUBLIC http(s) image URLs (max 10, Telnyx limit). When
+// present the send goes out as MMS with the photo attached — the
+// buyer sees the house without clicking. The URLs must be publicly
+// fetchable: deal-room photos are served by deals-api ?action=photo
+// (public, no auth), so a room cover photo URL works as-is. A bad URL
+// (non-http(s), or more than 10) throws BEFORE anything sends — a
+// blast never goes out half-attached. Without mediaUrls the send is
+// plain SMS, exactly as before.
+const MAX_MEDIA_URLS = 10;
+function validMediaUrls(urls) {
+  if (urls == null) return [];
+  if (!Array.isArray(urls)) throw new Error('mediaUrls must be an array of public image URLs.');
+  if (urls.length > MAX_MEDIA_URLS) {
+    throw new Error(`Too many media URLs (${urls.length}) — Telnyx accepts at most ${MAX_MEDIA_URLS} per message.`);
+  }
+  const out = [];
+  for (const u of urls) {
+    const s = String(u == null ? '' : u).trim();
+    if (!/^https?:\/\//i.test(s)) {
+      throw new Error('mediaUrls must be public http(s) URLs — got: ' + s.slice(0, 80));
+    }
+    out.push(s);
+  }
+  return out;
+}
 async function sendSms(opts) {
   const o = opts || {};
   const apiKey = o.apiKey || process.env.TELNYX_API_KEY;
@@ -145,6 +172,15 @@ async function sendSms(opts) {
   const body = String(o.body == null ? '' : o.body);
   if (!body.trim()) throw new Error('Message body is empty.');
   const from = o.from ? toE164(o.from) : pickSender(o.market);
+  const mediaUrls = validMediaUrls(o.mediaUrls);
+
+  const payload = {
+    from,
+    to,
+    text: body,
+    messaging_profile_id: MESSAGING_PROFILE_ID,
+  };
+  if (mediaUrls.length) payload.media_urls = mediaUrls;
 
   const res = await fetchImpl(TELNYX_API_URL, {
     method: 'POST',
@@ -153,12 +189,7 @@ async function sendSms(opts) {
       Accept: 'application/json',
       Authorization: 'Bearer ' + apiKey,
     },
-    body: JSON.stringify({
-      from,
-      to,
-      text: body,
-      messaging_profile_id: MESSAGING_PROFILE_ID,
-    }),
+    body: JSON.stringify(payload),
   });
   let data = null;
   try {
@@ -178,6 +209,7 @@ async function sendSms(opts) {
     from,
     to,
     body,
+    mediaUrls,
     segments: countSegments(body),
     raw: msg,
   };
@@ -330,6 +362,8 @@ module.exports = {
   isGsm7,
   countSegments,
   sendSms,
+  validMediaUrls,
+  MAX_MEDIA_URLS,
   getMessage,
   PENDING_RECEIPTS_KEY,
   PENDING_RECEIPT_TTL_MS,

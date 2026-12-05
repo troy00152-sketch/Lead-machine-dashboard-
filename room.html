@@ -134,6 +134,17 @@ textarea.field{resize:vertical;min-height:70px}
         '<label class="lbl">Message <span style="font-weight:400">— optional (terms, timeline, proof of funds…)</span></label>' +
         '<textarea class="field" id="rmMsg" placeholder="Anything Troy should know"></textarea>' +
         '<button class="offer-btn" id="rmSend" style="margin-bottom:0">Send offer</button>' +
+      '</div>' +
+      '<button class="offer-btn" id="rmWtBtn" style="background:transparent;border:2px solid var(--accent);color:var(--accent);box-shadow:none">📅 Schedule a walkthrough</button>' +
+      '<div class="card hidden" id="rmWtForm">' +
+        '<div class="form-title">Schedule a walkthrough</div>' +
+        '<div id="rmWtMsg"></div>' +
+        '<label class="lbl">Your name *</label><input class="field" id="rmWtName" placeholder="Full name">' +
+        '<label class="lbl">Phone</label><input class="field" id="rmWtPhone" placeholder="(555) 123-4567" inputmode="tel">' +
+        '<label class="lbl">Preferred day &amp; time *</label><input class="field" id="rmWtWhen" placeholder="e.g. Sat Dec 6, 2:00 PM">' +
+        '<label class="lbl">Message <span style="font-weight:400">— optional</span></label>' +
+        '<textarea class="field" id="rmWtNote" placeholder="Anything Troy should know"></textarea>' +
+        '<button class="offer-btn" id="rmWtSend" style="margin-bottom:0;background:transparent;border:2px solid var(--accent);color:var(--accent);box-shadow:none">Request walkthrough</button>' +
       '</div>';
 
     // gallery thumbs
@@ -149,6 +160,45 @@ textarea.field{resize:vertical;min-height:70px}
       var f = document.getElementById('rmForm');
       f.classList.toggle('hidden');
       if(!f.classList.contains('hidden')) f.scrollIntoView({behavior:'smooth', block:'start'});
+    });
+
+    // Walkthrough — one tap, same as the offer: name + day/time, Troy
+    // confirms the slot. Requests land in the blast view with offers.
+    document.getElementById('rmWtBtn').addEventListener('click', function(){
+      var f = document.getElementById('rmWtForm');
+      f.classList.toggle('hidden');
+      if(!f.classList.contains('hidden')) f.scrollIntoView({behavior:'smooth', block:'start'});
+    });
+
+    document.getElementById('rmWtSend').addEventListener('click', function(){
+      var m = document.getElementById('rmWtMsg');
+      var payload = {
+        action: 'submitWalkthrough',
+        token: token,
+        buyerName: document.getElementById('rmWtName').value.trim(),
+        buyerPhone: document.getElementById('rmWtPhone').value.trim(),
+        preferredTime: document.getElementById('rmWtWhen').value.trim(),
+        message: document.getElementById('rmWtNote').value.trim()
+      };
+      if(!payload.buyerName){ m.innerHTML = '<div class="msg err">Please enter your name.</div>'; return; }
+      if(!payload.preferredTime){ m.innerHTML = '<div class="msg err">Pick a day and time for the walkthrough.</div>'; return; }
+      var btn = document.getElementById('rmWtSend');
+      btn.disabled = true; btn.textContent = 'Sending…';
+      fetch(API, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)})
+        .then(function(r){ return r.json().then(function(j){ return {s:r.status, j:j}; }); })
+        .then(function(res){
+          if(res.s === 200 && res.j.ok){
+            m.innerHTML = '<div class="msg ok">✅ Walkthrough requested — Troy will confirm the time shortly.</div>';
+            btn.textContent = 'Request sent';
+          } else {
+            m.innerHTML = '<div class="msg err">' + esc(res.j.error || 'Could not send your request. Try again.') + '</div>';
+            btn.disabled = false; btn.textContent = 'Request walkthrough';
+          }
+        })
+        .catch(function(){
+          m.innerHTML = '<div class="msg err">Connection issue — try again.</div>';
+          btn.disabled = false; btn.textContent = 'Request walkthrough';
+        });
     });
 
     document.getElementById('rmSend').addEventListener('click', function(){

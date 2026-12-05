@@ -10,6 +10,11 @@
 //                           updatedAt}
 //   deal:{id}:offers     -> JSON array [{buyerName, buyerPhone, amount,
 //                           message, submittedAt}]
+//   deal:{id}:walkthroughs -> JSON array [{buyerName, buyerPhone,
+//                           preferredTime, message, submittedAt}] —
+//                           buyer walkthrough requests from the room
+//                           (Dec 4, 2026: offer + walkthrough, one tap
+//                           each, from the same room the blast links)
 //   deal:{id}:photo:{pid}-> binary image bytes (content-type in metadata)
 //   room:{token}         -> {id}  (unguessable public token -> deal id)
 //   deal:index           -> {ids: [...]}  (deal id list for the admin list)
@@ -20,16 +25,22 @@
 //   ADMIN (requires dashboard lm_auth cookie — verified in-function):
 //     GET  ?action=list                        list deal summaries
 //     POST {action:'create', ...fields}        create deal -> {id, roomToken}
+//     POST {action:'ensureRoom', ...fields}     find room for the address or create it -> {id, roomToken, roomUrl, photos[], coverPhotoId}
+//           (Dec 4, 2026 photo-first build: the blast page called
+//           ensureRoom but this file had no such action — the room link
+//           silently never arrived. It exists now.)
 //     GET  ?action=get&id=...                  full deal detail (incl. mao)
 //     POST {action:'update', id, ...fields}    update deal fields
 //     POST {action:'delete', id}               delete deal + photos + offers
 //     GET  ?action=offers&id=...               list offers for a deal
+//     GET  ?action=walkthroughs&id=...          list walkthrough requests for a deal
 //     POST {action:'uploadPhoto', id, filename, contentType, data(base64), caption}
 //     POST {action:'deletePhoto', id, photoId}
 //     POST {action:'setCover', id, photoId}
 //   PUBLIC (no auth — unguessable room tokens; mao NEVER exposed):
 //     GET  ?action=room&token=...              buyer payload, bumps viewCount
 //     POST {action:'submitOffer', token, buyerName, buyerPhone, amount, message}
+//     POST {action:'submitWalkthrough', token, buyerName, buyerPhone, preferredTime, message}
 //     GET  ?action=photo&id=...&photoId=...    serve image bytes
 //
 // The edge password gate (gate.ts) exempts this function path — per-action
@@ -220,6 +231,7 @@ async function markVerifiedFromOffer(event, phone, buyerName, dealId) {
   }
 }
 const offersKey = (id) => `deal:${id}:offers`;
+const walkthroughsKey = (id) => `deal:${id}:walkthroughs`;
 const photoKey = (id, pid) => `deal:${id}:photo:${pid}`;
 const roomKey = (token) => `room:${token}`;
 
@@ -333,6 +345,7 @@ async function adminCreate(s, body) {
   await writeJson(s, dealKey(id), deal);
   await writeJson(s, roomKey(roomToken), { id });
   await writeJson(s, offersKey(id), []);
+  await writeJson(s, walkthroughsKey(id), []);
   await indexAdd(s, id);
   return ok({ id, roomToken });
 }
@@ -349,6 +362,64 @@ async function adminGet(s, id) {
     offerCount: Array.isArray(offers) ? offers.length : 0,
   });
   return ok({ deal: full });
+}
+
+function normAddress(a) {
+  return String(a || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+// ensureRoom — the Buyer Blast's one-click dispo. Finds the room for
+// this address (normalized match, so "123 Main St" and "123 Main St."
+// are the same room) or creates it, refreshes the pricing fields the
+// blast carries (only when provided — never blanks a field the room
+// already has), and returns the buyer link + the room's photos with
+// the cover flagged, so the blast can pick the MMS photo.
+// roomUrl is absolute when the request carries a host header; the
+// dashboard absolutizes it with location.origin as a backstop.
+async function adminEnsureRoom(s, body, event) {
+  const address = cleanStr(body.address, 200);
+  if (!address) return bad('Address is required.');
+  const key = normAddress(address);
+  const idx = await getIndex(s);
+  let d = null;
+  for (const id of idx.ids) {
+    const cand = await readJson(s, dealKey(id), null);
+    if (cand && normAddress(cand.address) === key) { d = cand; break; }
+  }
+  if (!d) {
+    const created = await adminCreate(s, body);
+    if (created.statusCode !== 200) return created;
+    const createdId = JSON.parse(created.body).id;
+    d = await readJson(s, dealKey(createdId), null);
+    if (!d) return notFound('Deal room could not be created.');
+  }
+  let changed = false;
+  for (const f of ['arv', 'askingPrice', 'estRepairs', 'mao']) {
+    const v = cleanNum(body[f]);
+    if (v != null) { d[f] = v; changed = true; }
+  }
+  if (body.compSummary !== undefined) {
+    const cs = cleanStr(body.compSummary, 2000);
+    if (cs) { d.compSummary = cs; changed = true; }
+  }
+  if (changed) { d.updatedAt = Date.now(); await writeJson(s, dealKey(d.id), d); }
+  const photos = (d.photos || []).map((p) => ({
+    id: p.id, caption: p.caption || '', isCover: !!p.isCover, url: photoUrl(d.id, p.id),
+  }));
+  const cover = photos.find((p) => p.isCover) || photos[0] || null;
+  const headers = (event && event.headers) || {};
+  const host = headers.host || headers.Host || '';
+  const proto = String(headers['x-forwarded-proto'] || '').split(',')[0].trim() || 'https';
+  const roomPath = '/room.html?token=' + d.roomToken;
+  return ok({
+    id: d.id,
+    roomToken: d.roomToken,
+    roomUrl: host ? proto + '://' + host + roomPath : roomPath,
+    roomPath,
+    photos,
+    coverPhotoId: cover ? cover.id : null,
+    photoCount: photos.length,
+  });
 }
 
 async function adminUpdate(s, body) {
@@ -380,6 +451,7 @@ async function adminDelete(s, body) {
   }
   try { await s.delete(dealKey(id)); } catch (e) { /* ignore */ }
   try { await s.delete(offersKey(id)); } catch (e) { /* ignore */ }
+  try { await s.delete(walkthroughsKey(id)); } catch (e) { /* ignore */ }
   if (d.roomToken) {
     try { await s.delete(roomKey(d.roomToken)); } catch (e) { /* ignore */ }
   }
@@ -393,6 +465,14 @@ async function adminOffers(s, id) {
   if (!d) return notFound('Deal not found.');
   const offers = await readJson(s, offersKey(id), []);
   return ok({ offers: Array.isArray(offers) ? offers : [] });
+}
+
+async function adminWalkthroughs(s, id) {
+  if (!id) return bad('Missing id.');
+  const d = await readJson(s, dealKey(id), null);
+  if (!d) return notFound('Deal not found.');
+  const list = await readJson(s, walkthroughsKey(id), []);
+  return ok({ walkthroughs: Array.isArray(list) ? list : [] });
 }
 
 async function adminUploadPhoto(s, body) {
@@ -604,6 +684,40 @@ async function publicSubmitOffer(s, body, event) {
   return ok({ ok: true });
 }
 
+// Walkthrough request from the room (Dec 4, 2026 — photo-first blast:
+// the buyer sees the house photo in the text, opens the room, and in
+// ONE tap asks to walk the property). Same posture as submitOffer:
+// public by unguessable token, rate-limited, Troy alerted at once.
+async function publicSubmitWalkthrough(s, body, event) {
+  const t = cleanStr(body.token, 128);
+  if (!t) return bad('Missing token.');
+  const map = await readJson(s, roomKey(t), null);
+  if (!map || !map.id) return notFound('This deal room link is not valid.');
+  const d = await readJson(s, dealKey(map.id), null);
+  if (!d) return notFound('This deal room link is not valid.');
+  const buyerName = cleanStr(body.buyerName, 100);
+  const preferredTime = cleanStr(body.preferredTime, 100);
+  if (!buyerName) return bad('Your name is required.');
+  if (!preferredTime) return bad('Pick a day and time for the walkthrough.');
+  const req = {
+    buyerName,
+    buyerPhone: cleanStr(body.buyerPhone, 30),
+    preferredTime,
+    message: cleanStr(body.message, 1000),
+    submittedAt: Date.now(),
+  };
+  const key = walkthroughsKey(d.id);
+  const list = await readJson(s, key, []);
+  (Array.isArray(list) ? list : []).push(req);
+  await writeJson(s, key, Array.isArray(list) ? list : [req]);
+  // Notify Troy immediately — every walkthrough request alerts (no throttle)
+  const bits = [`📅 Walkthrough requested on ${d.address}: ${buyerName} — ${preferredTime}`];
+  if (req.buyerPhone) bits.push(`Ph: ${req.buyerPhone}`);
+  if (req.message) bits.push(`"${req.message.slice(0, 120)}"`);
+  notifyTroy(bits.join('\n'));
+  return ok({ ok: true });
+}
+
 async function publicPhoto(s, id, photoId) {
   const did = cleanStr(id, 64);
   const pid = cleanStr(photoId, 64);
@@ -635,10 +749,10 @@ async function publicPhoto(s, id, photoId) {
 // ================= HANDLER =================
 
 const ADMIN_ACTIONS = new Set([
-  'list', 'create', 'get', 'update', 'delete', 'offers',
+  'list', 'create', 'ensureRoom', 'get', 'update', 'delete', 'offers', 'walkthroughs',
   'uploadPhoto', 'deletePhoto', 'setCover',
 ]);
-const PUBLIC_ACTIONS = new Set(['room', 'submitOffer', 'photo']);
+const PUBLIC_ACTIONS = new Set(['room', 'submitOffer', 'submitWalkthrough', 'photo']);
 
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') {
@@ -677,6 +791,10 @@ exports.handler = async (event) => {
       if (!rateOk(`offer:${ip}`, 8, 10 * 60 * 1000)) return tooMany();
       return await publicSubmitOffer(s, body, event);
     }
+    if (action === 'submitWalkthrough') {
+      if (!rateOk(`walkthrough:${ip}`, 8, 10 * 60 * 1000)) return tooMany();
+      return await publicSubmitWalkthrough(s, body, event);
+    }
     if (action === 'photo') {
       if (!rateOk(`photo:${ip}`, 120, 10 * 60 * 1000)) return tooMany();
       return await publicPhoto(s, qs.id, qs.photoId);
@@ -688,10 +806,12 @@ exports.handler = async (event) => {
       switch (action) {
         case 'list': return await adminList(s);
         case 'create': return await adminCreate(s, body);
+        case 'ensureRoom': return await adminEnsureRoom(s, body, event);
         case 'get': return await adminGet(s, qs.id);
         case 'update': return await adminUpdate(s, body);
         case 'delete': return await adminDelete(s, body);
         case 'offers': return await adminOffers(s, qs.id);
+        case 'walkthroughs': return await adminWalkthroughs(s, qs.id);
         case 'uploadPhoto': return await adminUploadPhoto(s, body);
         case 'deletePhoto': return await adminDeletePhoto(s, body);
         case 'setCover': return await adminSetCover(s, body);
@@ -708,3 +828,17 @@ exports.handler = async (event) => {
 };
 
 // Offline sanity checks (no network): node -e "const d=require('./deals-api.js'); console.log(typeof d.handler)"
+// Test seam (same pattern as cc-buyer-blast.js): the walkthrough
+// actions take an explicit store so the regression suite can drive
+// them against an in-memory fake — no Blobs, no network.
+exports._test = {
+  publicSubmitWalkthrough,
+  adminWalkthroughs,
+  adminEnsureRoom,
+  normAddress,
+  walkthroughsKey,
+  offersKey,
+  photoUrl,
+  cleanStr,
+  cleanNum,
+};

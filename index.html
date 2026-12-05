@@ -622,7 +622,6 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <button class="nav-item" data-nav="masterbuyers"><span class="ico">📋</span> Master Buyers</button>
       <button class="nav-item" data-nav="buyervault"><span class="ico">🗄️</span> BuyerVault</button>
       <button class="nav-item" data-nav="blast"><span class="ico">📣</span> Buyer Blast</button>
-      <button class="nav-item" data-nav="dealrooms"><span class="ico">🏘️</span> Deal Rooms</button>
       <a class="nav-item" href="/closing-tracker.html" style="text-decoration:none"><span class="ico">📝</span> Closing Tracker</a>
       <button class="nav-item" data-nav="skiptrace"><span class="ico">🔍</span> Skip Trace</button>
 <button class="nav-item" data-nav="listsearch"><span class="ico">🎯</span> List Builder</button>
@@ -1048,7 +1047,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <div class="tab-page" id="page-blast">
         <div class="sec-title">📣 Buyer Blast <span class="badge orange" style="font-size:10px">REVIEW REQUIRED — NOTHING SENDS ITSELF</span></div>
         <div class="card" style="margin-bottom:14px">
-          <p style="color:var(--muted);font-size:13px;margin-bottom:12px">Enter the deal — Buyer Blast auto-matches <strong>textable</strong> cash buyers (confirmed mobile, never DNC) from your buyer database, drafts the blast SMS, and stages everything for your review. <strong>The dashboard never sends.</strong> After you approve a blast, you copy the message + phone list into the CRM and send from your market's buyer-blast number.</p>
+          <p style="color:var(--muted);font-size:13px;margin-bottom:12px">Enter the deal — Buyer Blast auto-matches <strong>textable</strong> cash buyers (confirmed mobile, never DNC) from your buyer database, builds the deal room, and drafts the blast SMS with the <strong>house photo in the text (MMS)</strong> — buyers see the real house without clicking. Review it, approve it, then send it from this page or copy it into the CRM and send from your market's buyer-blast number. Nothing sends until you say so.</p>
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:12px">
             <div><label class="lbl">Market</label><select class="field" id="bbMarket" onchange="bbMarketChanged()">
               <option value="">Select market…</option>
@@ -1062,6 +1061,10 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
             </select></div>
             <div><label class="lbl">Deal Price ($) — your asking/MAO</label><input class="field" id="bbPrice" type="number" min="0" step="1000" placeholder="e.g. 80000" /></div>
             <div><label class="lbl">Property Type</label><select class="field" id="bbPropType"><option>Single Family</option><option>Multi-Family</option><option>Condo/Townhome</option><option>Vacant Land</option><option>Commercial</option></select></div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
+            <div><label class="lbl">ARV ($) — optional, shown to buyers</label><input class="field" id="bbArv" type="number" min="0" step="1000" placeholder="e.g. 145000" /></div>
+            <div><label class="lbl">Assignment Fee ($) — disclosed to buyers, required to send</label><input class="field" id="bbFee" type="number" min="0" step="100" placeholder="e.g. 749" /></div>
           </div>
           <div style="margin-bottom:12px"><label class="lbl">Property Address</label><input class="field" id="bbAddress" placeholder="Street address" /></div>
           <div style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin-bottom:12px">
@@ -2158,6 +2161,7 @@ function renderPropMap(){
       + '<div>💰 Value: ' + moneyOrDash(p._avm) + ' · Tax: ' + moneyOrDash(p.taxAssessed) + '</div>'
       + '<div>🔄 Last sale: ' + esc(saleLine) + '</div>'
       + (p.assessorID ? '<div>🗂️ APN: ' + esc(p.assessorID) + '</div>' : '')
+      + compPhotoPopupHtml(compPhotoList(p.latitude, p.longitude, (p.images && p.images.primary) || p.photoUrl || null, [p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', ')))
       + '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">'
       + '<button onclick="addPropSearchToLeads(' + i + ')" style="background:#ff6b1a;color:#fff;border:0;border-radius:8px;padding:6px 10px;cursor:pointer">➕ Add to Leads</button>'
       + '<button onclick="flyToProp(' + i + ')" style="background:rgba(0,212,255,.15);color:#00d4ff;border:1px solid rgba(0,212,255,.4);border-radius:8px;padding:6px 10px;cursor:pointer">🎯 Zoom</button>'
@@ -2834,6 +2838,86 @@ function countyAerialUrl(lat, lng){
 function streetViewUrl(l, size){
   return 'https://maps.googleapis.com/maps/api/streetview?size='+(size||'800x500')
     +'&location='+leadGeoLoc(l)+'&key='+GOOGLE_MAPS_KEY;
+}
+/* ============ COMP / PROPERTY PHOTOS (Dec 4, 2026, Troy) ============
+ * "When you click a comp pin you should be able to see pictures of the
+ * house" + "everywhere in the Command Center where we could see house
+ * images of the real house, wire it like that too."
+ * ONE photo source, reused by every surface below — the same mechanism
+ * the subject card + lead modal already use (provider photo first, then
+ * the county aerial, then Google Street View angles). Nothing new, no
+ * new provider, no new key. The comp feed (Realie) carries NO photo, so
+ * Street View is the only source that shows the real house front for a
+ * comp address. Photos are LAZY: a popup image only fetches when Troy
+ * opens it (Leaflet popups render on open); the table thumb is the one
+ * eager spot and the browser cache absorbs re-renders.
+ * Cost: Street View Static API, $7 / 1,000 requests, covered by Google's
+ * $200/mo credit — the mechanism is already live on the subject card,
+ * lead modal and property detail view, so this adds no new billing
+ * surface, only more of the same (one request per photo opened).
+ * REAL HOUSE ONLY: a photo is built from THAT property's own coords /
+ * address. A ZIP-centroid plot (buyer map, portfolio ZIP pins) gets NO
+ * photo — a centroid photo would be a different house. No coords and no
+ * address -> empty list -> callers render the no-photo state, never a
+ * broken image and never a substitute. */
+function compPhotoList(lat, lng, photoUrl, address){
+  var out = [];
+  if(photoUrl) out.push({src: photoUrl, label: 'Property photo'});
+  var aerial = countyAerialUrl(lat, lng);
+  if(aerial) out.push({src: aerial, label: 'County aerial — spring, leaves off'});
+  if(typeof GOOGLE_MAPS_KEY !== 'undefined' && GOOGLE_MAPS_KEY){
+    var loc = (lat != null && lng != null && lat !== '' && lng !== '')
+      ? (lat + ',' + lng)
+      : (address ? encodeURIComponent(String(address)) : '');
+    if(loc){
+      var headings = [0, 90, 180, 270];
+      var labels = ['Street View — front', 'Street View — right', 'Street View — back', 'Street View — left'];
+      headings.forEach(function(h, i){
+        out.push({src: 'https://maps.googleapis.com/maps/api/streetview?size=800x500&location=' + loc + '&heading=' + h + '&key=' + GOOGLE_MAPS_KEY, label: labels[i]});
+      });
+    }
+  }
+  return out;
+}
+function compPhotoRegister(photos){
+  var gid = 'cpp' + Math.random().toString(36).slice(2, 8);
+  if(typeof window !== 'undefined'){
+    if(!window._compGalleries) window._compGalleries = {};
+    window._compGalleries[gid] = photos;
+  }
+  return gid;
+}
+function compPhotoFailed(img){
+  // A photo that cannot load is a no-photo state, never a broken image.
+  try{
+    img.outerHTML = '<div style="font-size:12px;color:var(--muted);margin-top:6px">📷 House photo not available for this address.</div>';
+  }catch(e){
+    try{ img.style.display = 'none'; }catch(e2){}
+  }
+}
+function compPhotoPopupHtml(photos){
+  if(!photos || !photos.length){
+    return '<div style="font-size:12px;color:var(--muted);margin-top:6px">📷 No house photo available for this address.</div>';
+  }
+  var gid = compPhotoRegister(photos);
+  var main = photos[0];
+  return '<img src="' + esc(main.src) + '" alt="' + esc(main.label || 'Property photo') + '" '
+    + 'onclick="openCompLightbox(\'' + gid + '\',0)" title="Tap to view all photos" '
+    + 'style="width:100%;max-width:240px;border-radius:8px;border:1px solid var(--line);display:block;cursor:zoom-in;margin-top:6px" '
+    + 'onerror="compPhotoFailed(this)">'
+    + '<div style="font-size:11px;color:var(--muted);margin-top:2px">' + esc(main.label || 'Property photo') + ' · ' + photos.length + ' photo' + (photos.length === 1 ? '' : 's') + ' — tap to view 🔍</div>';
+}
+function compPhotoCellHtml(photos){
+  if(!photos || !photos.length){
+    return '<span style="font-size:12px;color:var(--muted)">—</span>';
+  }
+  var gid = compPhotoRegister(photos);
+  var main = photos[0];
+  return '<span onclick="openCompLightbox(\'' + gid + '\',0)" style="cursor:pointer;display:inline-block;text-align:center" title="Tap to view all photos">'
+    + '<img src="' + esc(main.src) + '" alt="' + esc(main.label || 'Property photo') + '" '
+    + 'style="width:72px;height:54px;object-fit:cover;border-radius:6px;display:block;border:1px solid var(--line)" '
+    + 'onerror="this.style.display=\'none\'">'
+    + '<span style="font-size:11px;color:var(--muted)">📷 ' + photos.length + ' photo' + (photos.length === 1 ? '' : 's') + '</span></span>';
 }
 function satelliteUrl(l, size){
   // Static Maps satellite = drone-like aerial view
@@ -4621,6 +4705,10 @@ function mbPfPopupHtml(p){
   if(place) h += '<div style="opacity:.75">' + esc(place) + '</div>';
   h += '<div>Owner: ' + esc(p.ownerName || p.owner || '—') + '</div>';
   h += '<div>' + (label ? 'Retail ' + esc(label) : 'Value not on file') + '</div>';
+  if(p.plot === 'exact'){
+    // Exact-address pin only: a ZIP-centroid photo would be a different house.
+    h += compPhotoPopupHtml(compPhotoList(p.lat, p.lon, null, (p.st || '') + (place ? ', ' + place : '')));
+  }
   h += '<div style="font-size:11px;opacity:.6">' + (p.plot === 'exact' ? '📍 Exact address' : '📍 Plotted at ZIP centroid') + '</div>';
   h += '</div>';
   return h;
@@ -4751,12 +4839,25 @@ const BB_MARKETS = {
   dayton:       { label: 'Dayton',       city: 'dayton',       state: 'OH' },
   alabama:      { label: 'Birmingham',   city: 'birmingham',   state: 'AL' },
 };
+/* Send-from numbers for the in-dashboard send (mirrors telnyx-lib
+   BUYER_BLAST_SENDERS). Only markets with a dedicated buyer-blast
+   number are listed — the server falls back to the market sender
+   pool for the rest. */
+const BB_MARKET_SENDERS = {
+  alabama: '205-880-9829',
+  carolina: '252-751-1885',
+  indianapolis: '317-463-6743',
+};
 let bbDeal = null;
 let bbMatches = [];   // textable buyers, ranked (each has .mobile)
 let bbExcluded = [];  // {name, reason} — shown, never silently dropped
 let bbSelected = {};  // idx -> bool
 let bbRoomLink = null; // deal-room buyer link for this blast (one-click dispo)
 let bbRoomNote = '';   // short room status shown next to the match count
+let bbRoomId = null;   // deal-room id for this blast (offers + walkthroughs + photos)
+let bbPhotoUrl = null; // ABSOLUTE url of the room's cover photo (real house) — the MMS attachment; null = no photo yet
+let bbDealOffers = [];       // offers on this deal's room, shown in the blast view
+let bbDealWalkthroughs = []; // walkthrough requests on this deal's room, shown in the blast view
 
 function bbMarketChanged(){
   const m = BB_MARKETS[document.getElementById('bbMarket').value];
@@ -4776,6 +4877,8 @@ function bbPrefillFromLead(l){
   if(l.state) document.getElementById('bbState').value = l.state;
   if(l.zip) document.getElementById('bbZip').value = l.zip;
   document.getElementById('bbPrice').value = l.askingPrice || l.mao || l.value || l.estimatedValue || '';
+  document.getElementById('bbArv').value = l.estimatedValue || l.value || '';
+  document.getElementById('bbFee').value = '';
   document.getElementById('bbBeds').value = l.bedrooms || '';
   document.getElementById('bbBaths').value = l.bathrooms || '';
   document.getElementById('bbSqft').value = l.sqft || '';
@@ -4785,6 +4888,12 @@ function bbMobilePhone(b){
   return (b.phones || []).find(p => /mobi/i.test(p.type || '') && !p.dnc) || null;
 }
 function bbMoney(n){ return '$' + Math.round(+n || 0).toLocaleString('en-US'); }
+/* Photo-first blast (Dec 4, 2026 — Troy: the blast text itself carries
+   the HOUSE PHOTO, like InvestorLift). The draft below mirrors the
+   server render in cc-buyer-blast.js exactly — same order, same
+   figures — so what Troy reviews is what buyers receive. The photo
+   rides as the MMS attachment (see bbPhotoUrl); it is NOT pasted into
+   the text. MAO / LAO are never rendered. */
 function bbDraftMessage(){
   const d = bbDeal || {};
   const bits = [];
@@ -4798,39 +4907,112 @@ function bbDraftMessage(){
   if(d.propType && d.propType !== 'Single Family') specs.push(d.propType);
   let msg = '🏠 ' + bits[0] + (specs.length ? ' — ' + specs.join('/') : '') + '.';
   if(d.price) msg += ' Asking ' + bbMoney(d.price) + '.';
+  if(d.arv) msg += ' ARV ' + bbMoney(d.arv) + '.';
+  if(d.assignmentFee) msg += ' Assignment fee ' + bbMoney(d.assignmentFee) + ' (disclosed).';
   if(d.notes) msg += ' ' + d.notes.trim();
   if(bbRoomLink) msg += ' See photos + details: ' + bbRoomLink + '.';
-  msg += ' Reply INTERESTED for details. — Direct Property Buyers';
+  msg += ' Reply INTERESTED or call Troy direct (203) 565-7810. — Direct Property Buyers';
   return msg;
+}
+/* MMS photo preview for the draft / review / approved cards. The photo
+   is the deal room's cover photo — the REAL house only. No photo =
+   a loud no-photo state, never a placeholder, never a broken image. */
+function bbPhotoHtml(){
+  if(bbPhotoUrl){
+    return '<div style="margin-bottom:10px"><div style="position:relative;border-radius:12px;overflow:hidden;border:1px solid var(--line);max-width:420px">' +
+      '<img src="' + esc(bbPhotoUrl) + '" alt="House photo — the real property" style="width:100%;display:block;max-height:280px;object-fit:cover" />' +
+      '<span style="position:absolute;left:8px;bottom:8px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;font-weight:700;padding:4px 8px;border-radius:99px">📷 PHOTO IN THE TEXT (MMS)</span></div>' +
+      '<div style="font-size:12px;color:var(--muted);margin-top:6px">Cover photo from the deal room — buyers see this house in the text, no click needed. ' +
+      '<a href="javascript:void(0)" onclick="bbOpenRoom()" style="color:var(--accent)">Change photo in the deal room</a></div></div>';
+  }
+  return '<div style="border:1px dashed var(--line);border-radius:12px;padding:14px;margin-bottom:10px;max-width:420px">' +
+    '<div style="font-size:14px;font-weight:700">📷 No photo for this house yet</div>' +
+    '<div style="font-size:13px;color:var(--muted);margin-top:4px">This blast sends as <strong>text-only</strong> until the real house photo is added. Add it in the deal room, then re-run the match — never a stock photo, never another house.</div>' +
+    (bbRoomId ? '<div style="margin-top:10px"><button class="btn small" onclick="bbOpenRoom()">🏘️ Open deal room — add the photo</button></div>' : '') +
+    '</div>';
+}
+/* Open this blast's deal room (photo management + offers, one-on-one)
+   without a sidebar button: the room lives inside the blast now. */
+function bbOpenRoom(){
+  if(!bbRoomId){ toast('No deal room for this blast yet'); return; }
+  showPage('dealrooms');
+  drOpenDeal(bbRoomId);
 }
 /* One-click dispo: create-or-reuse the deal room for this address and put
    its buyer link in the blast. Reuses the room when one already exists —
    never duplicates. Best-effort: a room failure never blocks the blast. */
+/* Deal room for this blast (one-click dispo, Dec 4, 2026 photo-first
+   build): one server call finds the room for this address or creates
+   it, refreshes the pricing the blast carries, and returns the buyer
+   link + the room's photos with the cover flagged — the cover photo
+   is the MMS attachment (the REAL house only). The photo URL is
+   absolutized here: Telnyx fetches it, so it must be a public https
+   URL, never a relative path. No photo = bbPhotoUrl stays null and
+   the draft shows the no-photo state — never a placeholder. */
 async function bbEnsureDealRoom(){
-  bbRoomLink = null; bbRoomNote = '';
+  bbRoomLink = null; bbRoomNote = ''; bbRoomId = null; bbPhotoUrl = null;
   const addr = (bbDeal && bbDeal.address) || '';
   if(!addr.trim()) return;
-  const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   try{
-    const list = await drApiGet('list');
-    const existing = (list.deals || []).find(d => norm(d.address) === norm(addr));
-    if(existing){
-      const full = await drApiGet('get', {id: existing.id});
-      bbRoomLink = drBuyerLink(full.deal);
+    const res = await fetch('/.netlify/functions/deals-api', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'ensureRoom',
+        address: addr.trim(), city: bbDeal.city || '', state: bbDeal.state || '', zip: bbDeal.zip || '',
+        arv: bbDeal.arv || '', askingPrice: bbDeal.price || '',
+        estRepairs: 30000, mao: bbDeal.mao || '', compSummary: '',
+        searchText: [bbDeal.address, bbDeal.city, bbDeal.state, bbDeal.zip].filter(Boolean).join(' '),
+      }),
+    });
+    const d = await res.json();
+    if(res.ok && d.roomUrl){
+      bbRoomLink = d.roomUrl.indexOf('http') === 0 ? d.roomUrl : (location.origin + d.roomUrl);
+      bbRoomId = d.id || null;
+      const photos = d.photos || [];
+      const cover = photos.find(function(p){ return p.isCover; }) || photos[0] || null;
+      bbPhotoUrl = cover ? (cover.url.indexOf('http') === 0 ? cover.url : (location.origin + cover.url)) : null;
+      bbRoomNote = ' · <span style="color:var(--muted)">🏘️ Room: <a href="' + esc(bbRoomLink) + '" target="_blank" style="color:var(--accent)">open</a>' +
+        (bbPhotoUrl ? ' · 📷 photo in the text (MMS)' : ' · 📷 <span style="color:#f59e0b">no photo — text-only until one is added</span>') + '</span>';
     } else {
-      const j = await drApiPost({ action: 'create', address: addr.trim(), askingPrice: bbDeal.price || '', arv: '', estRepairs: '', mao: '', compSummary: '' });
-      bbRoomLink = j.roomToken ? (location.origin + '/room.html?token=' + j.roomToken) : null;
-      if(!bbRoomLink){
-        const full = await drApiGet('get', {id: j.id});
-        bbRoomLink = drBuyerLink(full.deal);
-      }
+      bbRoomNote = ' · <span style="color:var(--muted)">⚠️ Room not created (' + esc(d.error || 'unknown error') + ') — blast message has no room link</span>';
     }
-    bbRoomNote = bbRoomLink ? ' · 🔗 Deal room ready' : ' · ⚠ Deal room link unavailable';
   }catch(e){
     bbRoomLink = null;
-    bbRoomNote = ' · ⚠ Deal room not created — blast still works';
+    bbRoomNote = ' · <span style="color:var(--muted)">⚠️ Room check failed — blast message has no room link</span>';
     console.warn('[blast] deal room not created:', e.message);
   }
+}
+
+/* Offers + walkthrough requests already on this deal's room — shown in
+   the blast view, so Troy sees replies without opening a second tab. */
+async function bbLoadDealActivity(){
+  bbDealOffers = []; bbDealWalkthroughs = [];
+  if(!bbRoomId) return;
+  try {
+    const [oRes, wRes] = await Promise.all([
+      fetch('/.netlify/functions/deals-api?action=offers&id=' + encodeURIComponent(bbRoomId)),
+      fetch('/.netlify/functions/deals-api?action=walkthroughs&id=' + encodeURIComponent(bbRoomId)),
+    ]);
+    const o = await oRes.json().catch(function(){ return {}; });
+    const w = await wRes.json().catch(function(){ return {}; });
+    if(Array.isArray(o.offers)) bbDealOffers = o.offers;
+    if(Array.isArray(w.walkthroughs)) bbDealWalkthroughs = w.walkthroughs;
+  } catch(e) { /* activity is best-effort — the blast still drafts */ }
+}
+function bbDealActivityHtml(){
+  if(!bbRoomId) return '';
+  if(!bbDealOffers.length && !bbDealWalkthroughs.length) return '';
+  let h = '<div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px"><div style="font-weight:700;font-size:13px;margin-bottom:8px">💬 Replies on this deal — from the room</div>';
+  bbDealOffers.forEach(function(o){
+    h += '<div style="font-size:13px;padding:6px 0;border-top:1px solid var(--line)">💰 <strong>' + esc(o.buyerName || 'Buyer') + '</strong> offered <strong>' + bbMoney(o.amount) + '</strong>' +
+      (o.buyerPhone ? ' · ' + esc(o.buyerPhone) : '') + (o.message ? ' — “' + esc(o.message) + '”' : '') + '</div>';
+  });
+  bbDealWalkthroughs.forEach(function(w){
+    h += '<div style="font-size:13px;padding:6px 0;border-top:1px solid var(--line)">📅 <strong>' + esc(w.buyerName || 'Buyer') + '</strong> wants a walkthrough — <strong>' + esc(w.preferredTime || '') + '</strong>' +
+      (w.buyerPhone ? ' · ' + esc(w.buyerPhone) : '') + (w.message ? ' — “' + esc(w.message) + '”' : '') + '</div>';
+  });
+  h += '<div style="font-size:12px;color:var(--muted);margin-top:6px">New offers and walkthrough requests appear here when buyers reply from the room. <a href="javascript:void(0)" onclick="bbOpenRoom()" style="color:var(--accent)">Open the deal room</a></div></div>';
+  return h;
 }
 function bbSegCount(t){ return Math.max(1, Math.ceil(t.length / 160)); }
 function bbUpdateMsgCount(){
@@ -4863,6 +5045,8 @@ async function runBuyerBlast(){
   bbDeal = {
     market: BB_MARKETS[marketKey].label, marketKey,
     address, city, state, zip, price,
+    arv: parseFloat(document.getElementById('bbArv').value) || 0,
+    assignmentFee: parseFloat(document.getElementById('bbFee').value) || 0,
     beds: document.getElementById('bbBeds').value.trim(),
     baths: document.getElementById('bbBaths').value.trim(),
     sqft: document.getElementById('bbSqft').value.trim(),
@@ -4899,15 +5083,20 @@ async function runBuyerBlast(){
       results.innerHTML = '<div class="card" style="text-align:center;padding:34px"><div style="font-size:17px;font-weight:700;margin-bottom:6px">No Textable Buyers Found</div><p style="color:var(--muted);font-size:13px">' + all.length + ' buyers matched the area, but none have a confirmed mobile number that is safe to text. Excluded buyers are listed below — nothing was silently dropped.</p></div>' + bbExcludedHtml();
       return;
     }
-    // One-click dispo: room first, so the draft can carry its link.
+    // One-click dispo: room first, so the draft can carry its link and
+    // its cover photo. Then pull any offers / walkthroughs already on
+    // the room, so replies land in this blast view.
     await bbEnsureDealRoom();
+    await bbLoadDealActivity();
     status.innerHTML = '✅ <strong>' + bbMatches.length + '</strong> textable buyers matched' + (bbExcluded.length ? ' · <span style="color:var(--muted)">' + bbExcluded.length + ' excluded (see below)</span>' : '') + bbRoomNote;
     const msg = bbDraftMessage();
     results.innerHTML =
       '<div class="card" style="margin-bottom:14px"><div class="sec-title" style="font-size:14px">✉️ Blast Message <span style="color:var(--muted);font-weight:400;font-size:12px">— edit before review</span></div>' +
+      bbPhotoHtml() +
       '<textarea class="field" id="bbMsg" rows="4" style="resize:vertical" oninput="bbUpdateMsgCount()">' + esc(msg) + '</textarea>' +
       '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;flex-wrap:wrap;gap:8px"><span id="bbMsgCount" style="font-size:12px;color:var(--muted)"></span>' +
       '<button class="btn small" onclick="document.getElementById(\'bbMsg\').value=bbDraftMessage();bbUpdateMsgCount()">↺ Reset to auto-draft</button></div></div>' +
+      bbDealActivityHtml() +
       '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">' +
       '<div class="sec-title" style="font-size:14px;margin:0">👥 Recipients <span id="bbSelCount"></span></div>' +
       '<div><button class="btn small ghost" onclick="bbToggleAll(true)">Select all</button> <button class="btn small ghost" onclick="bbToggleAll(false)">Clear all</button></div></div>' +
@@ -4942,13 +5131,15 @@ function bbReviewBlast(){
     '<div class="card" style="margin-top:14px;border:2px solid var(--accent)"><div class="sec-title" style="font-size:15px">👁️ Review — read every word before approving</div>' +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">' +
     '<div><div class="lbl">Deal</div><div style="font-size:13px"><strong>' + esc(d.address) + '</strong><br>' + esc([d.city, d.state, d.zip].filter(Boolean).join(' ')) + (d.price ? '<br>Asking ' + bbMoney(d.price) : '') + '<br>Market: ' + esc(d.market) + (bbRoomLink ? '<br>Room: <a href="' + esc(bbRoomLink) + '" target="_blank" style="color:var(--accent)">buyer link</a> — also in the message below' : '') + '</div></div>' +
-    '<div><div class="lbl">Recipients</div><div style="font-size:13px"><strong>' + sel.length + ' buyers</strong><br>Send-from: <span style="color:var(--muted)">buyer-blast number — chosen in the CRM at send time</span><br><span style="color:var(--muted)">Only confirmed-mobile, non-DNC numbers. ' + bbExcluded.length + ' excluded buyers stay out.</span></div></div></div>' +
+    '<div><div class="lbl">Recipients</div><div style="font-size:13px"><strong>' + sel.length + ' buyers</strong><br>Send-from: <span style="color:var(--muted)">' + esc(BB_MARKET_SENDERS[d.marketKey] || 'your market buyer-blast number') + '</span><br><span style="color:var(--muted)">Only confirmed-mobile, non-DNC numbers. ' + bbExcluded.length + ' excluded buyers stay out.</span></div></div></div>' +
+    bbPhotoHtml() +
     '<div class="lbl">Exact message — this is what each buyer would receive</div>' +
     '<div style="background:#0d1626;border:1px solid var(--line);border-radius:14px;padding:14px 16px;font-size:14px;line-height:1.55;max-width:420px;margin-bottom:6px">' + esc(msg).replace(/\n/g, '<br>') + '</div>' +
-    '<div style="font-size:12px;color:var(--muted);margin-bottom:12px">' + msg.length + ' chars · ' + bbSegCount(msg) + ' segment' + (bbSegCount(msg) > 1 ? 's' : '') + ' per recipient</div>' +
+    '<div style="font-size:12px;color:var(--muted);margin-bottom:12px">' + msg.length + ' chars · ' + bbSegCount(msg) + ' segment' + (bbSegCount(msg) > 1 ? 's' : '') + ' per recipient' + (bbPhotoUrl ? ' · 📷 house photo attached as MMS' : ' · 📷 no photo — sends as text-only') + '</div>' +
+    bbDealActivityHtml() +
     '<div style="max-height:220px;overflow-y:auto;border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:12px;font-size:13px">' +
     sel.map(x => '<div style="padding:4px 0;border-bottom:1px solid var(--line)">' + (x.i + 1) + '. <strong>' + esc(x.b.name) + (x.b.verified ? ' ✅' : '') + '</strong> — 📱 ' + esc(x.b.mobile) + '</div>').join('') + '</div>' +
-    '<label style="display:flex;gap:10px;align-items:flex-start;font-size:13px;cursor:pointer;margin-bottom:14px"><input type="checkbox" id="bbReviewChk" style="width:18px;height:18px;margin-top:2px" /> <span>I reviewed the message word-for-word and the recipient list. I understand <strong>nothing sends from this dashboard</strong> — approving stages this blast for manual send from the CRM.</span></label>' +
+    '<label style="display:flex;gap:10px;align-items:flex-start;font-size:13px;cursor:pointer;margin-bottom:14px"><input type="checkbox" id="bbReviewChk" style="width:18px;height:18px;margin-top:2px" /> <span>I reviewed the message word-for-word and the recipient list. Approving stages this blast — I can then send it from the button below, or copy it into the CRM and send from the market number.</span></label>' +
     '<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" onclick="bbApproveBlast()">✅ Approve Blast</button><button class="btn ghost" onclick="document.getElementById(\'bbReview\').innerHTML=\'\'">← Back to edit</button></div></div>';
   document.getElementById('bbReview').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -4961,21 +5152,29 @@ function bbApproveBlast(){
     id: 'bb' + Date.now(),
     at: new Date().toISOString(),
     deal: bbDeal,
+    roomId: bbRoomId || '',
     roomLink: bbRoomLink || '',
+    photoUrl: bbPhotoUrl || '',
     message: msg,
     recipients: sel.map(x => ({ name: x.b.name, mobile: x.b.mobile })),
-    status: 'APPROVED — pending manual send',
+    status: 'APPROVED — pending send',
   };
+  bbApprovedBlast = blast;
   const hist = bbLoadHistory();
   hist.unshift(blast);
   try { localStorage.setItem('bbBlastHistory', JSON.stringify(hist.slice(0, 50))); } catch(e){}
   const phones = blast.recipients.map(r => r.mobile).join('\n');
   document.getElementById('bbReview').innerHTML =
     '<div class="card" style="margin-top:14px;border:2px solid #2ecc71"><div class="sec-title" style="font-size:15px">✅ Blast Approved — <span style="color:var(--muted);font-size:13px;font-weight:400">staged, NOT sent</span></div>' +
-    '<div style="background:#3a2b00;border:1px solid #8a6d1a;border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:14px">⚠️ <strong>Nothing was sent.</strong> Sending is not wired into the dashboard. To fire this blast: open the CRM → your market\'s <strong>buyer-blast number</strong> → paste the message below → send to the phone list. Then mark it sent in your records.</div>' +
+    '<div id="bbSendStatus"></div>' +
+    '<div style="background:#3a2b00;border:1px solid #8a6d1a;border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:14px">⚠️ <strong>Nothing was sent yet.</strong> Send it from this page with the button below — the house photo goes in the text as MMS — or copy the message + photo into the CRM and send from your market\'s buyer-blast number (' + esc(BB_MARKET_SENDERS[bbDeal.marketKey] || 'market number') + ').</div>' +
+    '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px"><button class="btn primary" id="bbSendBtn" onclick="bbSendViaCC()">📣 Send via Command Center' + (bbPhotoUrl ? ' (MMS — photo attached)' : ' (SMS — no photo)') + '</button>' +
+    (bbRoomId ? '<button class="btn" onclick="bbOpenRoom()">🏘️ Open deal room</button>' : '') + '</div>' +
+    bbPhotoHtml() +
     '<div class="lbl">Message</div><div class="field" style="height:auto;white-space:pre-wrap;font-size:14px;margin-bottom:8px">' + esc(msg) + '</div>' +
     '<button class="btn small" onclick="bbCopyText(\'bbMsgFinal\')">📋 Copy message</button>' +
     '<textarea id="bbMsgFinal" style="position:absolute;left:-9999px" aria-hidden="true">' + esc(msg) + '</textarea>' +
+    (bbPhotoUrl ? '<div class="lbl" style="margin-top:14px">Photo URL — attach this to the MMS if sending from the CRM</div><div class="field" style="height:auto;word-break:break-all;font-size:13px">' + esc(bbPhotoUrl) + '</div><div style="margin-top:8px"><button class="btn small" onclick="bbCopyText(\'bbPhotoFinal\')">📋 Copy photo URL</button><textarea id="bbPhotoFinal" style="position:absolute;left:-9999px" aria-hidden="true">' + esc(bbPhotoUrl) + '</textarea></div>' : '') +
     (bbRoomLink ? '<div class="lbl" style="margin-top:14px">Deal room link (also inside the message above)</div><div class="field" style="height:auto;word-break:break-all;font-size:13px">' + esc(bbRoomLink) + '</div><div style="margin-top:8px"><button class="btn small" onclick="bbCopyText(\'bbRoomFinal\')">📋 Copy room link</button><textarea id="bbRoomFinal" style="position:absolute;left:-9999px" aria-hidden="true">' + esc(bbRoomLink) + '</textarea></div>' : '') +
     '<div class="lbl" style="margin-top:14px">Phone list — ' + blast.recipients.length + ' numbers, one per line</div>' +
     '<textarea class="field" rows="6" readonly>' + esc(phones) + '</textarea>' +
@@ -4983,6 +5182,82 @@ function bbApproveBlast(){
     '<textarea id="bbPhonesFinal" style="position:absolute;left:-9999px" aria-hidden="true">' + esc(phones) + '</textarea></div></div>';
   bbRenderHistory();
   document.getElementById('bbReview').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+/* Send the approved blast from the Command Center (cc-buyer-blast).
+   The server re-checks every recipient (confirmed mobile, DNC,
+   dedupe, caps, send window) — the dashboard's selection is never
+   trusted on its own. Assignment fee is required: the server refuses
+   to send without a disclosed fee. In TEST mode (BLAST_MODE=test,
+   the default) the server validates everything and reports the
+   dry-run — nothing sends. Live sends need BLAST_MODE=live in the
+   Netlify env and a confirm() here first. */
+let bbApprovedBlast = null;
+async function bbSendViaCC(){
+  const blast = bbApprovedBlast;
+  if(!blast){ toast('No approved blast to send'); return; }
+  const deal = blast.deal || {};
+  if(!deal.assignmentFee || Number(deal.assignmentFee) <= 0){
+    toast('Assignment fee is required to send — add it in the form and re-run the match');
+    return;
+  }
+  const btn = document.getElementById('bbSendBtn');
+  const statusEl = document.getElementById('bbSendStatus');
+  const setStatus = function(html){ if(statusEl) statusEl.innerHTML = html; };
+  // Full buyer objects (with phones[]) go to the server — it
+  // re-selects the confirmed mobile and re-checks DNC per buyer.
+  const buyers = (bbMatches || []).map(function(b, i){ return b; }).filter(function(b, i){ return bbSelected[i] !== false; });
+  if(!buyers.length){ toast('No recipients selected'); return; }
+  if(!confirm('Send this blast to ' + buyers.length + ' buyers from ' + (BB_MARKET_SENDERS[deal.marketKey] || 'the market buyer-blast number') + (bbPhotoUrl ? ' with the house photo (MMS)' : ' as text-only (no photo)') + '? Assignment fee ' + bbMoney(deal.assignmentFee) + ' is disclosed in the message.')){
+    return;
+  }
+  if(btn){ btn.disabled = true; btn.textContent = '⏳ Sending…'; }
+  setStatus('<div style="background:var(--panel2,#16233c);border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:14px">⏳ Sending via the Command Center…</div>');
+  try {
+    const res = await fetch('/.netlify/functions/cc-buyer-blast', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'send', confirm: true, channel: 'sms',
+        deal: {
+          address: deal.address, city: deal.city, state: deal.state, zip: deal.zip,
+          price: deal.price, arv: deal.arv, assignmentFee: deal.assignmentFee,
+          beds: deal.beds, baths: deal.baths, sqft: deal.sqft, propType: deal.propType,
+          notes: deal.notes, roomLink: blast.roomLink || '', photoUrl: blast.photoUrl || '',
+          market: deal.marketKey, dealId: blast.roomId || '',
+        },
+        buyers: buyers,
+      }),
+    });
+    const j = await res.json();
+    if(!res.ok){
+      throw new Error(j.error || ('Send failed (HTTP ' + res.status + ')'));
+    }
+    const sentN = (j.sent || []).length;
+    const failedN = (j.failed || []).length;
+    const skippedN = (j.skipped || []).length;
+    if(j.testMode){
+      // TEST MODE — validated, nothing sent. The dry-run proves the
+      // payload (message, photo, recipients) end to end.
+      setStatus('<div style="background:#0d2b1a;border:1px solid #2ecc71;border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:14px">🧪 <strong>TEST MODE — nothing was sent.</strong> The blast validated clean: ' + (j.planned || 0) + ' planned, ' + sentN + ' would send' + (bbPhotoUrl ? ' with the photo (MMS)' : ' (text-only)') + ', ' + skippedN + ' skipped, ' + failedN + ' failed. Set BLAST_MODE=live in Netlify to fire real sends.</div>');
+      if(btn){ btn.disabled = false; btn.textContent = '📣 Send via Command Center (test mode — dry-run again)'; }
+      return;
+    }
+    // LIVE — the server sent (or skipped/failed per buyer, listed).
+    blast.status = sentN ? 'SENT — ' + sentN + ' of ' + buyers.length : 'FAILED — see details';
+    blast.runId = j.runId || '';
+    const hist = bbLoadHistory();
+    const ix = hist.findIndex(function(h){ return h.id === blast.id; });
+    if(ix >= 0){ hist[ix] = blast; try { localStorage.setItem('bbBlastHistory', JSON.stringify(hist.slice(0, 50))); } catch(e){} }
+    let detail = '';
+    (j.failed || []).forEach(function(f){ detail += '<div>❌ ' + esc(f.buyer || '') + ' — ' + esc(f.reason || 'failed') + '</div>'; });
+    (j.skipped || []).forEach(function(s){ detail += '<div>⏭️ ' + esc(s.buyer || '') + ' — ' + esc(s.reason || 'skipped') + '</div>'; });
+    setStatus('<div style="background:#0d2b1a;border:1px solid #2ecc71;border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:14px">✅ <strong>Sent to ' + sentN + ' buyer' + (sentN === 1 ? '' : 's') + '</strong>' + (bbPhotoUrl ? ' — house photo attached (MMS)' : ' — text-only') + ' · run ' + esc(j.runId || '') + (skippedN ? ' · ' + skippedN + ' skipped' : '') + (failedN ? ' · ' + failedN + ' failed' : '') + (detail ? '<div style="margin-top:8px">' + detail + '</div>' : '') + '</div>');
+    if(btn){ btn.disabled = true; btn.textContent = '✅ Sent — ' + sentN + ' buyer' + (sentN === 1 ? '' : 's'); }
+    bbRenderHistory();
+  } catch(e) {
+    setStatus('<div style="background:#3a0d0d;border:1px solid #e05252;border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:14px">❌ Send failed: ' + esc(e.message) + ' — nothing was sent. Fix it and try again, or copy the message into the CRM.</div>');
+    if(btn){ btn.disabled = false; btn.textContent = '📣 Send via Command Center — retry'; }
+  }
 }
 function bbCopyText(id){
   const el = document.getElementById(id);
@@ -5003,7 +5278,7 @@ function bbRenderHistory(){
     return '<div class="card" style="padding:12px 14px;margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
       '<div><strong>' + esc(h.deal.address || '') + '</strong> <span style="color:var(--muted);font-size:12px">' + esc(h.deal.market || '') + ' · ' + when + '</span></div>' +
       '<span class="badge ' + (h.status.indexOf('APPROVED') === 0 ? 'orange' : 'green') + '" style="font-size:10px">' + esc(h.status) + '</span></div>' +
-      '<div style="font-size:13px;color:var(--muted);margin-top:6px">' + h.recipients.length + ' recipients · ' + h.message.length + ' chars · ' + bbSegCount(h.message) + ' segment(s)</div>' +
+      '<div style="font-size:13px;color:var(--muted);margin-top:6px">' + h.recipients.length + ' recipients · ' + h.message.length + ' chars · ' + bbSegCount(h.message) + ' segment(s)' + (h.photoUrl ? ' · 📷 photo (MMS)' : ' · no photo') + (h.roomLink ? ' · 🏘️ <a href="' + esc(h.roomLink) + '" target="_blank" style="color:var(--accent)">deal room</a>' : '') + '</div>' +
       '<details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:var(--accent)">View message</summary><div style="font-size:13px;margin-top:6px;white-space:pre-wrap">' + esc(h.message) + '</div></details></div>';
   }).join('');
 }
@@ -5739,9 +6014,11 @@ function downloadCompReport(){
   } else {
     const rows = compRows.map(r=>{
       const picked = compPicks.indexOf(r.address) >= 0;
-      return '<tr' + (picked ? ' style="background:#e8f7ee"' : '') + '><td>' + esc(r.address) + (picked ? ' ✓ In ARV' : '') + '</td><td>' + (r.distance != null ? Number(r.distance).toFixed(2) + ' mi' : '—') + '</td><td>Sold</td><td>Public Record</td><td>—</td><td>' + (r.beds != null ? r.beds : '—') + ' / ' + (r.baths != null ? r.baths : '—') + '</td><td>' + (r.sqft ? Number(r.sqft).toLocaleString() : '—') + '</td><td>' + (r.ppsf ? '$' + Number(r.ppsf).toLocaleString() : '—') + '</td><td>' + (r.date ? fmtDate(r.date) : '—') + '</td><td><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b></td></tr>';
+      const repPhotos = compPhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address);
+      const repPhoto = repPhotos.length ? '<img src="' + esc(repPhotos[0].src) + '" alt="House photo" style="width:72px;height:54px;object-fit:cover;border-radius:6px" onerror="this.style.display=\'none\'">' : '—';
+      return '<tr' + (picked ? ' style="background:#e8f7ee"' : '') + '><td>' + esc(r.address) + (picked ? ' ✓ In ARV' : '') + '</td><td>' + repPhoto + '</td><td>' + (r.distance != null ? Number(r.distance).toFixed(2) + ' mi' : '—') + '</td><td>Sold</td><td>Public Record</td><td>—</td><td>' + (r.beds != null ? r.beds : '—') + ' / ' + (r.baths != null ? r.baths : '—') + '</td><td>' + (r.sqft ? Number(r.sqft).toLocaleString() : '—') + '</td><td>' + (r.ppsf ? '$' + Number(r.ppsf).toLocaleString() : '—') + '</td><td>' + (r.date ? fmtDate(r.date) : '—') + '</td><td><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b></td></tr>';
     }).join('');
-    compRowsHtml = '<table><thead><tr><th>Address</th><th>Dist</th><th>Status</th><th>Source</th><th>DOM</th><th>Bd/Ba</th><th>Sq Ft</th><th>$/Sqft</th><th>Sold</th><th>Price</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    compRowsHtml = '<table><thead><tr><th>Address</th><th>Photo</th><th>Dist</th><th>Status</th><th>Source</th><th>DOM</th><th>Bd/Ba</th><th>Sq Ft</th><th>$/Sqft</th><th>Sold</th><th>Price</th></tr></thead><tbody>' + rows + '</tbody></table>';
   }
   let mathHtml = '';
   if(listed){
@@ -6183,8 +6460,9 @@ function renderCompBest3(){
   let html = '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px">'
     + '<div style="font-weight:800;font-size:13px;margin-bottom:8px">⭐ Best 3 — suggested picks <span style="color:var(--muted);font-weight:400;font-size:12px">· average $' + avg.toLocaleString() + (listed ? ' · reference only' : '') + '</span></div>';
   best.forEach((r,n)=>{
-    html += '<div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;font-size:13px;padding:6px 0;border-top:1px solid var(--line)">'
+    html += '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;padding:6px 0;border-top:1px solid var(--line)">'
       + '<span style="font-weight:800;color:var(--green)">#' + (n+1) + '</span>'
+      + compPhotoCellHtml(compPhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address))
       + '<span style="font-weight:700">' + esc(r.address) + '</span>'
       + '<span><b>$' + Number(r.amount).toLocaleString() + '</b></span>'
       + '<span style="color:var(--muted);font-size:12px">' + esc(reason(r)) + '</span>'
@@ -6233,6 +6511,7 @@ function renderCompList(){
     return '<tr>'
       + '<td>' + (pickable ? '<input type="checkbox" ' + (picked ? 'checked' : '') + ' onchange="toggleCompPick(' + i + ')" />' : '—') + '</td>'
       + '<td>' + esc(r.address) + '</td>'
+      + '<td>' + compPhotoCellHtml(compPhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address)) + '</td>'
       + '<td><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b></td>'
       + '<td>' + (r.date ? fmtDate(r.date) : '—') + '</td>'
       + '<td>' + (r.distance != null ? Number(r.distance).toFixed(2) + ' mi' : '—') + '</td>'
@@ -6246,7 +6525,7 @@ function renderCompList(){
       + '<td style="font-size:12px;color:var(--muted)">' + (flags.length ? esc(flags.join('; ')) : '—') + '</td>'
       + '</tr>';
   }).join('');
-  html += '<div class="tbl-wrap"><table><thead><tr><th>Pick</th><th>Address</th><th>Sale price</th><th>Sale date</th><th>Distance</th><th>Beds</th><th>Baths</th><th>Sqft</th><th>$/Sqft</th><th>Status</th><th>Source</th><th>DOM</th><th>Flags</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+  html += '<div class="tbl-wrap"><table><thead><tr><th>Pick</th><th>Address</th><th>Photo</th><th>Sale price</th><th>Sale date</th><th>Distance</th><th>Beds</th><th>Baths</th><th>Sqft</th><th>$/Sqft</th><th>Status</th><th>Source</th><th>DOM</th><th>Flags</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
   html += compExcludedHtml();
   box.innerHTML = html;
   if(bar){
@@ -6387,7 +6666,8 @@ function renderCompMap(){
   if(subjLat != null && subjLng != null){
     const m = L.marker([subjLat, subjLng], { icon: priceTagIcon('SUBJECT', '#ff6b1a') }).addTo(compMap);
     const addr = (document.getElementById('compListAddr')||{}).value || 'Subject property';
-    m.bindPopup('<div style="font-size:13px;line-height:1.7;color:#182234"><b>' + esc(addr) + '</b><div>Subject property</div></div>');
+    const subjPhotos = compPhotoList(subjLat, subjLng, null, addr);
+    m.bindPopup('<div style="font-size:13px;line-height:1.7;color:#182234"><b>' + esc(addr) + '</b><div>Subject property</div>' + compPhotoPopupHtml(subjPhotos) + '</div>');
     compMapMarkers.push(m); bounds.extend([subjLat, subjLng]); hasPin = true;
   }
   pinned.forEach(r=>{
@@ -6396,11 +6676,13 @@ function renderCompMap(){
     const bg = status === 'pending' ? '#e6a200' : (picked ? '#2ecc71' : '#1e8449');
     const label = (picked ? '✓ ' : '') + compMapPriceLabel(r.amount);
     const m = L.marker([num(r.latitude), num(r.longitude)], { icon: priceTagIcon(label, bg) }).addTo(compMap);
+    const compPhotos = compPhotoList(num(r.latitude), num(r.longitude), r.photoUrl || r.photo_url || null, r.address);
     m.bindPopup('<div style="font-size:13px;line-height:1.7;min-width:170px;color:#182234">'
       + '<div style="font-weight:700">' + esc(r.address || '') + '</div>'
       + '<div>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + (r.distance != null ? ' · ' + Number(r.distance).toFixed(2) + ' mi' : '') + '</div>'
       + '<div>' + (r.beds != null ? r.beds : '—') + 'bd / ' + (r.baths != null ? r.baths : '—') + 'ba' + (r.sqft ? ' · ' + Number(r.sqft).toLocaleString() + ' sqft' : '') + '</div>'
       + '<div>' + (r.date ? fmtDate(r.date) : '') + (picked ? ' · ✓ In ARV' : '') + '</div>'
+      + compPhotoPopupHtml(compPhotos)
       + '</div>');
     compMapMarkers.push(m); bounds.extend([num(r.latitude), num(r.longitude)]); hasPin = true;
   });

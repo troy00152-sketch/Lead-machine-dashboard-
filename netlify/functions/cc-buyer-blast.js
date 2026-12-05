@@ -108,9 +108,22 @@
 //   POST { action:'send', confirm:true, channel:'sms'|'email'|'both',
 //     deal:{ address, city, state, zip, price, arv?, mao?, lao?,
 //       assignmentFee, beds?, baths?, sqft?, propType?, notes?,
-//       roomLink?, market, dealId? },
+//       roomLink?, photoUrl?, market, dealId? },
 //     buyers:[ buyer-match-shaped buyer, ... ] } ->
 //     { mode, testMode, runId, planned, sent, skipped, failed, summary }
+//
+// PHOTO-FIRST MMS (Dec 4, 2026 — Troy: the blast text itself carries
+// the HOUSE PHOTO, like InvestorLift): pass deal.photoUrl, the ABSOLUTE
+// public URL of the deal room's cover photo (the real house — never
+// stock/placeholder, never another house's photo; the dashboard picks
+// the room's cover photo, or first photo, and sends nothing when the
+// room has no photo). The URL goes out as Telnyx media_urls, so the
+// buyer sees the house in the text without clicking. The photo is
+// OPTIONAL — a blast without one still sends as plain SMS — but the
+// dashboard shows a loud no-photo state so Troy never sends a
+// photo-less blast by accident. A malformed photoUrl is a 400 before
+// anything sends; the email channel ignores it (the email already
+// links the room, which carries the full gallery).
 'use strict';
 
 const crypto = require('crypto');
@@ -316,6 +329,18 @@ function firstNameOf(b) {
   const n = String((b && b.name) || '').trim();
   if (!n) return '';
   return n.split(/\s+/)[0];
+}
+// Photo-first MMS: the blast photo is the deal room's cover photo —
+// the REAL house only. A photoUrl must be a public http(s) URL
+// (Telnyx fetches it to attach the MMS); anything else is refused
+// before anything sends. Empty / missing = no photo, plain SMS.
+function validPhotoUrl(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return '';
+  if (!/^https?:\/\//i.test(s)) {
+    throw new Error('deal.photoUrl must be a public http(s) URL of the real house photo — got: ' + s.slice(0, 80));
+  }
+  return s;
 }
 
 // ---- message rendering ----
@@ -573,6 +598,15 @@ async function handle(event, deps = {}) {
     return bad('deal.assignmentFee is required and must be a positive dollar figure — the assignment fee is disclosed to the end buyer, never hidden, so a blast without it cannot go out.');
   }
   const market = String(deal.market || '').trim().toLowerCase();
+  // Photo-first MMS: the deal room's cover photo rides in the text.
+  // Bad URL = 400 now, never a half-attached send later.
+  let photoUrl = '';
+  try {
+    photoUrl = validPhotoUrl(deal.photoUrl);
+  } catch (e) {
+    return bad(e.message);
+  }
+  const mediaUrls = photoUrl ? [photoUrl] : [];
   if (wantSms) {
     if (!market) return bad('deal.market is required for the SMS channel (it picks the Telnyx sender pool).');
     if (!TELNYX_MARKETS.includes(market)) {
@@ -697,7 +731,8 @@ async function handle(event, deps = {}) {
     const runSummary = {
       kind: 'buyer-blast-run', runId, at: new Date(ts).toISOString(), date: dateStr,
       market: market || '', channel, mode: env.mode, dealKey,
-      deal: { address, city: cleanStr(deal.city, 80), state: cleanStr(deal.state, 4), zip: String(deal.zip || '').slice(0, 5), price, assignmentFee: fee, arv: deal.arv ? Math.round(Number(deal.arv)) : null },
+      deal: { address, city: cleanStr(deal.city, 80), state: cleanStr(deal.state, 4), zip: String(deal.zip || '').slice(0, 5), price, assignmentFee: fee, arv: deal.arv ? Math.round(Number(deal.arv)) : null, photoUrl: photoUrl || null },
+      photoUrl: photoUrl || null, mms: !!photoUrl,
       planned: 0, sent: 0, skipped: skipped.length, failed: 0, windowOpen: winOpen,
       note: 'No eligible recipients — nothing sent.',
     };
@@ -733,10 +768,12 @@ async function handle(event, deps = {}) {
     if (!isLive) {
       // DRY-RUN: log what would be sent, send nothing. A dry-run
       // writes NO dedupe record, so the later live fire of the same
-      // blast is not blocked by its own preview.
+      // blast is not blocked by its own preview. The dry-run entry
+      // still carries the photo, so the preview proves the MMS
+      // payload (mediaUrls) end to end without sending.
       sent.push({ buyer: item.name, channel: item.channel, to: item.to,
         testOnly: true, status: 'dry-run',
-        ...(item.channel === 'sms' ? { smsSegments } : {}),
+        ...(item.channel === 'sms' ? { smsSegments, photoUrl: photoUrl || null, mms: !!photoUrl } : {}),
         ...(item.channel === 'email' ? { subject: subjectFor(deal) } : {}) });
       sentThisCall[item.channel] += 1;
       continue;
@@ -748,8 +785,10 @@ async function handle(event, deps = {}) {
         // one exists (telnyx-lib BUYER_BLAST_SENDERS); otherwise
         // sendSms falls back to the market's SENDER_POOLS round-robin
         // (no dedicated buyer number for that market yet).
+        // Photo-first MMS: the room's cover photo rides as the MMS
+        // attachment (mediaUrls); without it the send is plain SMS.
         const blastFrom = (telnyx.BUYER_BLAST_SENDERS && telnyx.BUYER_BLAST_SENDERS[market]) || undefined;
-        res = await sendSms({ to: item.to, body: smsBody, market, from: blastFrom });
+        res = await sendSms({ to: item.to, body: smsBody, market, from: blastFrom, mediaUrls });
       } catch (e) {
         const msg = String((e && e.message) || e);
         // Config errors (key / pool) abort the whole run — retrying
@@ -776,7 +815,8 @@ async function handle(event, deps = {}) {
       });
       await bumpCounter(store, dateStr, market, 'sms');
       sent.push({ buyer: item.name, channel: 'sms', to: item.to, messageId: res.id,
-        from: res.from || '', smsSegments, testOnly: false, status: 'sent' });
+        from: res.from || '', smsSegments, photoUrl: photoUrl || null, mms: !!photoUrl,
+        testOnly: false, status: 'sent' });
       sentThisCall.sms += 1;
     } else {
       let rendered;
@@ -811,7 +851,8 @@ async function handle(event, deps = {}) {
   const runSummary = {
     kind: 'buyer-blast-run', runId, at: new Date(ts).toISOString(), date: dateStr,
     market: market || '', channel, mode: env.mode, dealKey,
-    deal: { address, city: cleanStr(deal.city, 80), state: cleanStr(deal.state, 4), zip: String(deal.zip || '').slice(0, 5), price, assignmentFee: fee, arv: deal.arv ? Math.round(Number(deal.arv)) : null },
+    deal: { address, city: cleanStr(deal.city, 80), state: cleanStr(deal.state, 4), zip: String(deal.zip || '').slice(0, 5), price, assignmentFee: fee, arv: deal.arv ? Math.round(Number(deal.arv)) : null, photoUrl: photoUrl || null },
+    photoUrl: photoUrl || null, mms: !!photoUrl,
     planned: plan.length, sent: sent.length, skipped: skipped.length, failed: failed.length,
     windowOpen: winOpen,
     // sentToday counts LIVE sends only — a dry-run's planned sends
@@ -830,6 +871,7 @@ async function handle(event, deps = {}) {
   return ok({
     mode: env.mode, testMode: !isLive, runId, channel, dealKey,
     windowOpen: winOpen, dailyCap: env.dailyCap, runCap: env.runCap,
+    photoUrl: photoUrl || null, mms: !!photoUrl,
     planned: plan.length, sendsRequested: plan.length,
     sentToday: runSummary.sentToday,
     sent, skipped, failed, summary: {
@@ -850,7 +892,7 @@ exports._test = {
   handle, readEnv, windowOpen, etDateString,
   normDealKey, dedupeKey, digits10, normEmail, validEmail,
   selectSmsPhone, selectEmail, buyerOptedOut,
-  renderSmsBlast, renderEmailBlast, subjectFor,
+  renderSmsBlast, renderEmailBlast, subjectFor, validPhotoUrl,
   BUYER_PHONE, SELLER_GV_PHONE, TELNYX_MARKETS,
   DEFAULT_DAILY_CAP, DEFAULT_RUN_CAP, LOG_STORE,
 };
