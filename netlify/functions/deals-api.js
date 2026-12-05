@@ -150,6 +150,18 @@ function isAdmin(event) {
 }
 
 // ---- blob store ----
+// Strong consistency (Dec 5, 2026 — stale-list fix): Blobs reads are
+// eventually consistent by default, so right after ensureRoom created
+// a room, the admin list's read of `deal:index` could return the
+// pre-create copy — the new room was missing from the list on first
+// opening (live Dec 5: TEST Reopen Check St room absent, admin detail
+// + buyer link fine, room appeared only after the photo upload forced
+// a later re-fetch). A strongly consistent store makes a list read
+// after a completed create see the new id. Same shape as
+// cc-buyer-blast.js's getStore call.
+function dealRoomsStoreOptions() {
+  return { name: STORE_NAME, consistency: 'strong' };
+}
 function store(event) {
   if (!blobs) throw new Error('The @netlify/blobs module is not installed.');
   try {
@@ -158,7 +170,7 @@ function store(event) {
     // connectLambda is best-effort; getStore may still work if the
     // runtime injected NETLIFY_BLOBS_CONTEXT ambiently.
   }
-  return blobs.getStore(STORE_NAME);
+  return blobs.getStore(dealRoomsStoreOptions());
 }
 
 async function readJson(s, key, fallback) {
@@ -835,6 +847,8 @@ exports._test = {
   publicSubmitWalkthrough,
   adminWalkthroughs,
   adminEnsureRoom,
+  adminList,
+  dealRoomsStoreOptions,
   normAddress,
   walkthroughsKey,
   offersKey,

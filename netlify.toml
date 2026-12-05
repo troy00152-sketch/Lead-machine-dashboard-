@@ -32,14 +32,15 @@
 [functions."cc-conversations-api"]
   timeout = 26
 
-# Enroll action (Dec 2, 2026 — chunk-07 silent drop): a 15-row enroll
-# does ~5 Blobs ops per row plus the index repair; at production
-# Blobs latency that exceeds Netlify's default 10 s synchronous
-# limit, and the invocation dies mid-batch (the 296-row attempt
-# landed ~20). Same 26 s maximum already granted to telnyx-webhook
-# and cc-conversations-api for the same reason — a functions-section
-# timeout, not a build setting.
-[functions."cc-enroll-api"]
+# Buyer-blast send (Dec 5, 2026 — silent-hang fix): the send did one
+# sequential Blobs dedupe read per buyer, so a real-size list (50
+# buyers @ ~200 ms/read = ~10 s; 100 buyers = ~20 s) was killed by
+# the 10 s default before it could answer, and the dashboard sat on
+# "Sending…" with no result. The code is now parallel (dedupe reads
+# in one batch, sends in chunks of 10 — a 100-buyer dry-run answers
+# in ~1 s at production latency), and the 26 s maximum is the
+# backstop, same shape as telnyx-webhook / cc-conversations-api.
+[functions."cc-buyer-blast"]
   timeout = 26
 
 [functions."gmail-token-watch"]

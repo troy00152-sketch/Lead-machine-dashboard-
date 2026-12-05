@@ -157,6 +157,11 @@ const SENDING_DOMAIN = loiTpl.SENDING_DOMAIN;
 const TELNYX_MARKETS = ['indianapolis', 'carolina', 'kansascity', 'cleveland', 'florida', 'alabama'];
 const DEFAULT_DAILY_CAP = 300; // per market per day, same as the seller engine
 const DEFAULT_RUN_CAP = 100;   // per run, same as buyer-match's result cap
+// Live sends run in chunks of this size (Dec 5, 2026 — silent-hang fix).
+// Sequential sends made a full-list run take 60s+ and die at the
+// Netlify timeout with no result shown; 10 concurrent Telnyx/Mailgun
+// calls keep a 100-buyer run inside a few seconds.
+const SEND_CONCURRENCY = 10;
 const SEND_WINDOW = { days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], start: '11:00', end: '17:00' };
 
 const JSON_HEADERS = {
@@ -481,9 +486,13 @@ function counterKey(dateStr, market) {
 async function loadCounter(store, dateStr, market) {
   return (await storeGetJson(store, counterKey(dateStr, market))) || { date: dateStr, market, sms: 0, email: 0 };
 }
-async function bumpCounter(store, dateStr, market, channel) {
+// Bump by n in ONE read-modify-write. The chunked send loop defers
+// counter bumps to the end of each chunk (one bump per channel per
+// chunk) instead of bumping inside concurrent sends, where two
+// simultaneous read-modify-writes would lose an increment.
+async function bumpCounterBy(store, dateStr, market, channel, n) {
   const c = await loadCounter(store, dateStr, market);
-  c[channel] = (Number(c[channel]) || 0) + 1;
+  c[channel] = (Number(c[channel]) || 0) + n;
   await storeSetJson(store, counterKey(dateStr, market), c);
   return c;
 }
@@ -659,10 +668,17 @@ async function handle(event, deps = {}) {
   }
 
   // ---- build the recipient plan (eligibility + in-run + stored dedupe) ----
+  // Phase 1 — eligibility only, NO store I/O (Dec 5, 2026 silent-hang
+  // fix): the old loop awaited one Blobs dedupe read per buyer, so a
+  // real-size list scaled linearly past Netlify's 10s default timeout
+  // (50 buyers @ ~200ms/read = ~10s; 100 buyers = ~20s) and the
+  // function was killed before it could answer — the dashboard sat on
+  // "Sending…" with no result. The dedupe reads now run in parallel
+  // in phase 2 below (one round-trip for the whole list).
   const counter = await loadCounter(store, dateStr, market || 'all');
   const sentToday = { sms: Number(counter.sms) || 0, email: Number(counter.email) || 0 };
   const seenInRun = new Set();
-  const plan = [];    // { buyer, channel, to, buyerKey, hash, emailRendered? }
+  const candidates = []; // eligible, pending the stored-dedupe check
   const skipped = []; // { buyer, channel, to, code, reason }
   const pushSkip = (buyer, ch, to, code, reason) => skipped.push({
     buyer: String((buyer && buyer.name) || 'unknown'), channel: ch, to: to || '',
@@ -691,12 +707,7 @@ async function handle(event, deps = {}) {
           pushSkip(b, 'sms', mobile.e164, 'duplicate_in_run', 'Same buyer appears twice in this run — blasted once.');
         } else {
           seenInRun.add('sms:' + mobile.phone);
-          const prior = await storeGetJson(store, `sent/${hash}.json`);
-          if (prior && prior.mode === 'live' && prior.status === 'sent') {
-            pushSkip(b, 'sms', mobile.e164, 'duplicate_send', 'This buyer already got a live SMS blast for this deal — duplicate refused.');
-          } else {
-            plan.push({ buyer: b, channel: 'sms', to: mobile.e164, buyerKey, hash, name });
-          }
+          candidates.push({ buyer: b, channel: 'sms', to: mobile.e164, buyerKey, hash, name });
         }
       }
     }
@@ -716,13 +727,31 @@ async function handle(event, deps = {}) {
           pushSkip(b, 'email', email, 'duplicate_in_run', 'Same buyer appears twice in this run — blasted once.');
         } else {
           seenInRun.add('email:' + email);
-          const prior = await storeGetJson(store, `sent/${hash}.json`);
-          if (prior && prior.mode === 'live' && prior.status === 'sent') {
-            pushSkip(b, 'email', email, 'duplicate_send', 'This buyer already got a live email blast for this deal — duplicate refused.');
-          } else {
-            plan.push({ buyer: b, channel: 'email', to: email, buyerKey, hash, name });
-          }
+          candidates.push({ buyer: b, channel: 'email', to: email, buyerKey, hash, name });
         }
+      }
+    }
+  }
+
+  // Phase 2 — stored dedupe, all reads in PARALLEL (one round-trip
+  // for the whole list, not one per buyer). Order is preserved:
+  // Promise.all resolves in input order, so `plan` keeps the
+  // candidates' order and the response lists buyers as matched.
+  const plan = []; // { buyer, channel, to, buyerKey, hash, name }
+  {
+    const priors = await Promise.all(
+      candidates.map((c) => storeGetJson(store, `sent/${c.hash}.json`)),
+    );
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      const prior = priors[i];
+      if (prior && prior.mode === 'live' && prior.status === 'sent') {
+        pushSkip(c.buyer, c.channel, c.to, 'duplicate_send',
+          c.channel === 'sms'
+            ? 'This buyer already got a live SMS blast for this deal — duplicate refused.'
+            : 'This buyer already got a live email blast for this deal — duplicate refused.');
+      } else {
+        plan.push(c);
       }
     }
   }
@@ -749,6 +778,26 @@ async function handle(event, deps = {}) {
   }
 
   // ---- execute the plan ----
+  // Chunked concurrency (Dec 5, 2026 silent-hang fix): the old loop
+  // sent one buyer at a time — one Telnyx/Mailgun round-trip plus a
+  // dedupe write plus a counter read-modify-write per buyer — so a
+  // full-list LIVE run took 60s+ and died at the Netlify timeout with
+  // no result, exactly like the dry-run did. Items now run
+  // SEND_CONCURRENCY at a time; results merge back in plan order.
+  // Daily-cap accounting is reserve-then-release: an item reserves
+  // one cap slot when allowed (sentThisCall += 1) and releases it on
+  // failure, so at every batch boundary sentThisCall is exactly the
+  // successes so far — the same gate the sequential loop had.
+  // Counter bumps are deferred to the end of each batch (one bump per
+  // channel per batch) because concurrent read-modify-writes on the
+  // same counter key would lose increments.
+  // The plan is worked as a queue of batches. The cap gate is
+  // re-evaluated before every batch, and items the gate refuses stay
+  // queued: a failure in the running batch releases its reservation,
+  // so a refused item can still take the freed slot in the next
+  // batch — exactly the "first N go" order the sequential loop had.
+  // (Deciding the whole run's gate up front would waste freed slots
+  // whenever an early send failed near the cap.)
   const sent = [];
   const failed = [];
   let sentThisCall = { sms: 0, email: 0 };
@@ -756,96 +805,141 @@ async function handle(event, deps = {}) {
   const sendSms = deps.sendSms || telnyx.sendSms;
   const postImpl = deps.postImpl || null;
 
-  for (const item of plan) {
-    if (abortError) break;
-    // Daily cap, per send (same shape as the LOI lane): first N go,
-    // the rest are refused, never queued past the cap.
-    if (sentToday[item.channel] + sentThisCall[item.channel] >= env.dailyCap) {
-      failed.push({ buyer: item.name, channel: item.channel, to: item.to, code: 'daily_cap_reached',
-        error: `Daily ${item.channel.toUpperCase()} cap reached for market "${market}" (${env.dailyCap}/day). This send is refused, not queued.` });
-      continue;
+  async function runOneSms(item) {
+    // Returns { sent } or { failed, abort? }. Writes its own dedupe
+    // record on success (independent key — safe concurrently).
+    let res;
+    try {
+      // Send-from: the market's dedicated buyer-blast number when
+      // one exists (telnyx-lib BUYER_BLAST_SENDERS); otherwise
+      // sendSms falls back to the market's SENDER_POOLS round-robin
+      // (no dedicated buyer number for that market yet).
+      // Photo-first MMS: the room's cover photo rides as the MMS
+      // attachment (mediaUrls); without it the send is plain SMS.
+      const blastFrom = (telnyx.BUYER_BLAST_SENDERS && telnyx.BUYER_BLAST_SENDERS[market]) || undefined;
+      res = await sendSms({ to: item.to, body: smsBody, market, from: blastFrom, mediaUrls });
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      // Config errors (key / pool) abort the whole run — retrying
+      // the next buyer would fail identically. The run record is
+      // still written below, so the partial send is on the record.
+      if (/not configured|No sender numbers/i.test(msg)) {
+        return { failed: { buyer: item.name, channel: 'sms', to: item.to, code: 'sms_failed', error: msg },
+          abort: msg + ' Blast aborted — remaining recipients were not attempted.' };
+      }
+      return { failed: { buyer: item.name, channel: 'sms', to: item.to, code: 'sms_failed', error: msg } };
     }
-    if (!isLive) {
-      // DRY-RUN: log what would be sent, send nothing. A dry-run
-      // writes NO dedupe record, so the later live fire of the same
-      // blast is not blocked by its own preview. The dry-run entry
-      // still carries the photo, so the preview proves the MMS
-      // payload (mediaUrls) end to end without sending.
-      sent.push({ buyer: item.name, channel: item.channel, to: item.to,
-        testOnly: true, status: 'dry-run',
-        ...(item.channel === 'sms' ? { smsSegments, photoUrl: photoUrl || null, mms: !!photoUrl } : {}),
-        ...(item.channel === 'email' ? { subject: subjectFor(deal) } : {}) });
-      sentThisCall[item.channel] += 1;
-      continue;
+    if (!res || !res.id) {
+      return { failed: { buyer: item.name, channel: 'sms', to: item.to, code: 'sms_failed',
+        error: 'Telnyx accepted the send but returned no message id — not marked sent, will retry.' } };
     }
-    if (item.channel === 'sms') {
-      let res;
-      try {
-        // Send-from: the market's dedicated buyer-blast number when
-        // one exists (telnyx-lib BUYER_BLAST_SENDERS); otherwise
-        // sendSms falls back to the market's SENDER_POOLS round-robin
-        // (no dedicated buyer number for that market yet).
-        // Photo-first MMS: the room's cover photo rides as the MMS
-        // attachment (mediaUrls); without it the send is plain SMS.
-        const blastFrom = (telnyx.BUYER_BLAST_SENDERS && telnyx.BUYER_BLAST_SENDERS[market]) || undefined;
-        res = await sendSms({ to: item.to, body: smsBody, market, from: blastFrom, mediaUrls });
-      } catch (e) {
-        const msg = String((e && e.message) || e);
-        // Config errors (key / pool) abort the whole run — retrying
-        // the next buyer would fail identically. The run record is
-        // still written below, so the partial send is on the record.
-        if (/not configured|No sender numbers/i.test(msg)) {
-          failed.push({ buyer: item.name, channel: 'sms', to: item.to, code: 'sms_failed', error: msg });
-          abortError = msg + ' Blast aborted — remaining recipients were not attempted.';
-          break;
-        }
-        failed.push({ buyer: item.name, channel: 'sms', to: item.to, code: 'sms_failed', error: msg });
-        continue;
-      }
-      if (!res || !res.id) {
-        failed.push({ buyer: item.name, channel: 'sms', to: item.to, code: 'sms_failed',
-          error: 'Telnyx accepted the send but returned no message id — not marked sent, will retry.' });
-        continue;
-      }
-      await storeSetJson(store, `sent/${item.hash}.json`, {
-        kind: 'buyer-blast', hash: item.hash, channel: 'sms', buyerKey: item.buyerKey,
-        buyer: item.name, to: item.to, dealKey, deal: address, market,
-        mode: 'live', status: 'sent', messageId: res.id, from: res.from || '',
-        at: new Date(ts).toISOString(), date: dateStr, runId,
-      });
-      await bumpCounter(store, dateStr, market, 'sms');
-      sent.push({ buyer: item.name, channel: 'sms', to: item.to, messageId: res.id,
-        from: res.from || '', smsSegments, photoUrl: photoUrl || null, mms: !!photoUrl,
-        testOnly: false, status: 'sent' });
-      sentThisCall.sms += 1;
-    } else {
-      let rendered;
-      try {
-        rendered = renderEmailBlast(deal, item.buyer);
-      } catch (e) {
-        failed.push({ buyer: item.name, channel: 'email', to: item.to, code: 'render_failed', error: e.message });
-        continue;
-      }
-      let created;
-      try {
-        created = await mailgunSend(env, {
-          toEmail: item.to, subject: rendered.subject, text: rendered.text, html: rendered.html,
-        }, postImpl);
-      } catch (e) {
-        failed.push({ buyer: item.name, channel: 'email', to: item.to, code: 'mailgun_failed', error: String((e && e.message) || e) });
-        continue;
-      }
-      await storeSetJson(store, `sent/${item.hash}.json`, {
-        kind: 'buyer-blast', hash: item.hash, channel: 'email', buyerKey: item.buyerKey,
-        buyer: item.name, to: item.to, dealKey, deal: address, market,
-        mode: 'live', status: 'sent', messageId: created.id || null,
-        at: new Date(ts).toISOString(), date: dateStr, runId,
-      });
-      await bumpCounter(store, dateStr, market || 'all', 'email');
-      sent.push({ buyer: item.name, channel: 'email', to: item.to, messageId: created.id || null,
-        subject: rendered.subject, testOnly: false, status: 'sent' });
-      sentThisCall.email += 1;
+    await storeSetJson(store, `sent/${item.hash}.json`, {
+      kind: 'buyer-blast', hash: item.hash, channel: 'sms', buyerKey: item.buyerKey,
+      buyer: item.name, to: item.to, dealKey, deal: address, market,
+      mode: 'live', status: 'sent', messageId: res.id, from: res.from || '',
+      at: new Date(ts).toISOString(), date: dateStr, runId,
+    });
+    return { sent: { buyer: item.name, channel: 'sms', to: item.to, messageId: res.id,
+      from: res.from || '', smsSegments, photoUrl: photoUrl || null, mms: !!photoUrl,
+      testOnly: false, status: 'sent' } };
+  }
+
+  async function runOneEmail(item) {
+    let rendered;
+    try {
+      rendered = renderEmailBlast(deal, item.buyer);
+    } catch (e) {
+      return { failed: { buyer: item.name, channel: 'email', to: item.to, code: 'render_failed', error: e.message } };
     }
+    let created;
+    try {
+      created = await mailgunSend(env, {
+        toEmail: item.to, subject: rendered.subject, text: rendered.text, html: rendered.html,
+      }, postImpl);
+    } catch (e) {
+      return { failed: { buyer: item.name, channel: 'email', to: item.to, code: 'mailgun_failed', error: String((e && e.message) || e) } };
+    }
+    await storeSetJson(store, `sent/${item.hash}.json`, {
+      kind: 'buyer-blast', hash: item.hash, channel: 'email', buyerKey: item.buyerKey,
+      buyer: item.name, to: item.to, dealKey, deal: address, market,
+      mode: 'live', status: 'sent', messageId: created.id || null,
+      at: new Date(ts).toISOString(), date: dateStr, runId,
+    });
+    return { sent: { buyer: item.name, channel: 'email', to: item.to, messageId: created.id || null,
+      subject: rendered.subject, testOnly: false, status: 'sent' } };
+  }
+
+  function runOneDry(item) {
+    // DRY-RUN: log what would be sent, send nothing. A dry-run
+    // writes NO dedupe record, so the later live fire of the same
+    // blast is not blocked by its own preview. The dry-run entry
+    // still carries the photo, so the preview proves the MMS
+    // payload (mediaUrls) end to end without sending.
+    return { sent: { buyer: item.name, channel: item.channel, to: item.to,
+      testOnly: true, status: 'dry-run',
+      ...(item.channel === 'sms' ? { smsSegments, photoUrl: photoUrl || null, mms: !!photoUrl } : {}),
+      ...(item.channel === 'email' ? { subject: subjectFor(deal) } : {}) } };
+  }
+
+  const outcomes = new Array(plan.length).fill(null); // plan index -> { sent } | { failed, abort? }
+  let queue = plan.map((item, i) => ({ item, i })); // remaining, in plan order
+
+  while (queue.length && !abortError) {
+    const batch = [];
+    const deferred = [];
+    for (const entry of queue) {
+      const { item } = entry;
+      if (batch.length >= SEND_CONCURRENCY) { deferred.push(entry); continue; }
+      // Daily cap, per send (same shape as the LOI lane): first N go,
+      // the rest are refused, never queued past the cap.
+      if (sentToday[item.channel] + sentThisCall[item.channel] >= env.dailyCap) {
+        deferred.push(entry); // re-gated after this batch — failures release slots
+      } else {
+        sentThisCall[item.channel] += 1; // reserve one cap slot; released below on failure
+        batch.push(entry);
+      }
+    }
+    if (!batch.length) {
+      // Cap is full and nothing in flight can free a slot: every
+      // remaining item is refused for real.
+      for (const { item, i } of deferred) {
+        outcomes[i] = { failed: { buyer: item.name, channel: item.channel, to: item.to, code: 'daily_cap_reached',
+          error: `Daily ${item.channel.toUpperCase()} cap reached for market "${market}" (${env.dailyCap}/day). This send is refused, not queued.` } };
+      }
+      break;
+    }
+    const results = await Promise.all(batch.map(async ({ item, i }) => {
+      if (!isLive) return { i, outcome: runOneDry(item) };
+      const outcome = item.channel === 'sms' ? await runOneSms(item) : await runOneEmail(item);
+      return { i, outcome };
+    }));
+    // Merge this batch; release cap reservations for failures; a
+    // config abort stops the next batch (items already attempted in
+    // this batch stand — a config error fails identically for all of
+    // them, and none of them sent).
+    const bumped = { sms: 0, email: 0 };
+    for (const { i, outcome } of results) {
+      outcomes[i] = outcome;
+      if (outcome.sent) {
+        bumped[outcome.sent.channel] += 1;
+      } else {
+        sentThisCall[outcome.failed.channel] -= 1; // release the reservation
+        if (outcome.abort && !abortError) abortError = outcome.abort;
+      }
+    }
+    // One counter bump per channel per batch (no concurrent RMW race).
+    if (isLive) {
+      if (bumped.sms) await bumpCounterBy(store, dateStr, market, 'sms', bumped.sms);
+      if (bumped.email) await bumpCounterBy(store, dateStr, market || 'all', 'email', bumped.email);
+    }
+    queue = deferred;
+  }
+  // Results in plan order (a deferred item resolved in a later batch
+  // still lands in its original position).
+  for (const o of outcomes) {
+    if (!o) continue; // aborted runs leave the unattempted tail unrecorded, as before
+    if (o.sent) sent.push(o.sent);
+    else failed.push(o.failed);
   }
 
   const runSummary = {

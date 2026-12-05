@@ -5193,6 +5193,15 @@ function bbApproveBlast(){
    dry-run — nothing sends. Live sends need BLAST_MODE=live in the
    Netlify env and a confirm() here first. */
 let bbApprovedBlast = null;
+/* Send timeout (Dec 5, 2026 — the silent-hang fix): the send POST used
+   to be a bare fetch with no timeout, and it parsed the body with
+   res.json() before checking res.ok — so when the function was killed
+   at Netlify's 10s default (one sequential Blobs read per buyer), the
+   button sat on "Sending…" with no result at all. The server now
+   answers a full-list dry-run in ~1–2s and carries the 26s Netlify
+   cap; the client aborts at 20s and ALWAYS renders a result — the
+   dry-run summary, or a clear error — never a silent hang. */
+let bbSendTimeoutMs = 20000;
 async function bbSendViaCC(){
   const blast = bbApprovedBlast;
   if(!blast){ toast('No approved blast to send'); return; }
@@ -5213,9 +5222,14 @@ async function bbSendViaCC(){
   }
   if(btn){ btn.disabled = true; btn.textContent = '⏳ Sending…'; }
   setStatus('<div style="background:var(--panel2,#16233c);border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:14px">⏳ Sending via the Command Center…</div>');
+  const ctrl = new AbortController();
+  let didTimeout = false; // set only by our own timer — never sniffed
+  // from an error message (a server "blast aborted" is NOT a timeout).
+  const timer = setTimeout(function(){ didTimeout = true; ctrl.abort(); }, bbSendTimeoutMs);
   try {
     const res = await fetch('/.netlify/functions/cc-buyer-blast', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
+      signal: ctrl.signal,
       body: JSON.stringify({
         action: 'send', confirm: true, channel: 'sms',
         deal: {
@@ -5228,16 +5242,35 @@ async function bbSendViaCC(){
         buyers: buyers,
       }),
     });
-    const j = await res.json();
+    clearTimeout(timer);
+    // Read as TEXT first: a killed/timed-out function answers 502/504
+    // with an HTML error page, and res.json() on that throws a bare
+    // SyntaxError ("Unexpected token '<'") instead of a usable error.
+    const text = await res.text();
+    let j = null;
+    try { j = text ? JSON.parse(text) : null; } catch(e){ j = null; }
     if(!res.ok){
-      throw new Error(j.error || ('Send failed (HTTP ' + res.status + ')'));
+      const serverMsg = (j && (j.error || j.message)) || '';
+      throw new Error(serverMsg || ('Send failed (HTTP ' + res.status + ')' + ((res.status === 502 || res.status === 504) ? ' — the send service did not answer in time' : '')));
+    }
+    if(!j){
+      throw new Error('Send failed — the server answered, but not with a result. Nothing was confirmed sent; check Blast History before retrying.');
     }
     const sentN = (j.sent || []).length;
     const failedN = (j.failed || []).length;
     const skippedN = (j.skipped || []).length;
     if(j.testMode){
       // TEST MODE — validated, nothing sent. The dry-run proves the
-      // payload (message, photo, recipients) end to end.
+      // payload (message, photo, recipients) end to end. Record it on
+      // the history entry (Dec 5 fix): the old code returned here
+      // without touching history, so a validated dry-run left the
+      // panel reading "APPROVED — pending send" forever and a
+      // re-check looked like nothing had happened.
+      blast.status = 'APPROVED — dry-run validated (nothing sent)';
+      const hist = bbLoadHistory();
+      const ix = hist.findIndex(function(h){ return h.id === blast.id; });
+      if(ix >= 0){ hist[ix] = blast; try { localStorage.setItem('bbBlastHistory', JSON.stringify(hist.slice(0, 50))); } catch(e){} }
+      bbRenderHistory();
       setStatus('<div style="background:#0d2b1a;border:1px solid #2ecc71;border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:14px">🧪 <strong>TEST MODE — nothing was sent.</strong> The blast validated clean: ' + (j.planned || 0) + ' planned, ' + sentN + ' would send' + (bbPhotoUrl ? ' with the photo (MMS)' : ' (text-only)') + ', ' + skippedN + ' skipped, ' + failedN + ' failed. Set BLAST_MODE=live in Netlify to fire real sends.</div>');
       if(btn){ btn.disabled = false; btn.textContent = '📣 Send via Command Center (test mode — dry-run again)'; }
       return;
@@ -5249,13 +5282,22 @@ async function bbSendViaCC(){
     const ix = hist.findIndex(function(h){ return h.id === blast.id; });
     if(ix >= 0){ hist[ix] = blast; try { localStorage.setItem('bbBlastHistory', JSON.stringify(hist.slice(0, 50))); } catch(e){} }
     let detail = '';
-    (j.failed || []).forEach(function(f){ detail += '<div>❌ ' + esc(f.buyer || '') + ' — ' + esc(f.reason || 'failed') + '</div>'; });
+    (j.failed || []).forEach(function(f){ detail += '<div>❌ ' + esc(f.buyer || '') + ' — ' + esc(f.error || f.reason || 'failed') + '</div>'; });
     (j.skipped || []).forEach(function(s){ detail += '<div>⏭️ ' + esc(s.buyer || '') + ' — ' + esc(s.reason || 'skipped') + '</div>'; });
     setStatus('<div style="background:#0d2b1a;border:1px solid #2ecc71;border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:14px">✅ <strong>Sent to ' + sentN + ' buyer' + (sentN === 1 ? '' : 's') + '</strong>' + (bbPhotoUrl ? ' — house photo attached (MMS)' : ' — text-only') + ' · run ' + esc(j.runId || '') + (skippedN ? ' · ' + skippedN + ' skipped' : '') + (failedN ? ' · ' + failedN + ' failed' : '') + (detail ? '<div style="margin-top:8px">' + detail + '</div>' : '') + '</div>');
     if(btn){ btn.disabled = true; btn.textContent = '✅ Sent — ' + sentN + ' buyer' + (sentN === 1 ? '' : 's'); }
     bbRenderHistory();
   } catch(e) {
-    setStatus('<div style="background:#3a0d0d;border:1px solid #e05252;border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:14px">❌ Send failed: ' + esc(e.message) + ' — nothing was sent. Fix it and try again, or copy the message into the CRM.</div>');
+    clearTimeout(timer);
+    // A timeout is its own message: the send's result never arrived,
+    // so say so plainly instead of a bare "aborted". A retry is safe
+    // in either mode — buyers already sent are deduped server-side
+    // and a second live run refuses them — but check Blast History
+    // first so a live retry never double-sends on a guess.
+    const timedOut = didTimeout || (e && e.name === 'AbortError');
+    setStatus('<div style="background:#3a0d0d;border:1px solid #e05252;border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:14px">❌ ' + (timedOut
+      ? 'Send timed out after ' + Math.round(bbSendTimeoutMs / 1000) + 's with no answer — nothing was confirmed sent. Check Blast History before retrying; a retry is safe (buyers already sent are deduped and refused twice).'
+      : 'Send failed: ' + esc(e.message) + ' — nothing was sent. Fix it and try again, or copy the message into the CRM.') + '</div>');
     if(btn){ btn.disabled = false; btn.textContent = '📣 Send via Command Center — retry'; }
   }
 }
