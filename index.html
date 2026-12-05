@@ -1738,6 +1738,15 @@ function renderRecentSearches(){
 
 let propSearchCache = [];
 let propSearchExact = false; // true when the cache is a single exact-address lookup: never hide it behind browse filters
+/* A 5-digit ZIP at the end of the typed address (ZIP+4 allowed). Both
+   property feeds parse state/ZIP from the tail; without a ZIP neither
+   can match — Realie 400s STATE_REQUIRED (its parser cannot pull a
+   bare trailing state) and data-api mangles city/state the same way.
+   Dec 5, 2026 (item 12): a ZIP-less search must say so up front, not
+   burn a lookup and land on "No property record found" + a blank map. */
+function addressHasZip(addr){
+  return /\d{5}(?:-\d{4})?\s*$/.test(String(addr || '').trim());
+}
 async function searchPropertiesByZip(){
   const raw = (document.getElementById('propSearchZip').value || '').trim();
   const statusEl = document.getElementById('propSearchStatus');
@@ -1753,17 +1762,77 @@ async function searchPropertiesByZip(){
 async function searchPropertyPR(address, statusEl, resultsEl){
   statusEl.innerHTML = '<span style="color:var(--muted)">🔍 Looking up property…</span>';
   resultsEl.innerHTML = '';
+  /* Dec 5, 2026 (item 12): no ZIP, no lookup — neither feed can match
+     a ZIP-less address (see addressHasZip). Say so up front instead of
+     burning a call and showing "No property found". */
+  if(!addressHasZip(address)){
+    statusEl.innerHTML = '<span style="color:var(--red)">Add the ZIP to search — the lookup needs the full address with ZIP, e.g. "5121 Bertha St, Indianapolis, IN 46241".</span>';
+    return;
+  }
   try{
-    // data provider is the data source (DealMachine removed Nov 4).
+    /* Dec 5, 2026 (item 14 — REGRESSION DIAGNOSIS): this search ran
+       ONLY on data-api, whose upstream is the PropertyReach API pool
+       — at 0 credits since Dec 4, so the function answers
+       {matched:false} for EVERY address and the page printed "No
+       property found". The Dec 5 diff proves the client search path
+       is untouched (searchPropertyPR / propertyReachToLead /
+       parseDmAddress / the search form are byte-identical to the
+       pre-patch backup) and data-api.js itself is untouched since
+       Nov 19 — nothing in this deploy broke the lookup; the upstream
+       pool ran dry the day before it. Realie is the working property
+       feed (Troy's comp source, pay-as-you-go, repeat lookups cached
+       server-side) and its property block carries the same keys
+       data-api returns, so it feeds the same lead conversion. Realie
+       first; data-api stays as the fallback for when its pool is
+       restored. A Realie thin-comp set still carries the subject
+       record (insufficient_comps), so property presence — not
+       matched — is the test. */
     let lead = null;
-    const prResp = await fetch('/.netlify/functions/data-api?address=' + encodeURIComponent(address));
-    if(prResp.ok){
-      const pj = await prResp.json();
-      if(pj && pj.matched && pj.property){
-        lead = propertyReachToLead(pj, address);
+    let realieError = null;   // Realie feed error (NOT a clean miss)
+    let prUpstream = null;    // data-api upstream {status, message}
+    let prHttpFailed = false; // data-api HTTP non-OK (e.g. key missing)
+    try{
+      const reResp = await fetch('/.netlify/functions/realie-comps?address=' + encodeURIComponent(address));
+      if(reResp.ok){
+        const rj = await reResp.json();
+        if(rj && rj.property){
+          lead = propertyReachToLead({ address: rj.address || address, property: rj.property }, address);
+          lead.source = 'realie-search';
+        } else if(rj && rj.error){
+          realieError = rj.error;
+        }
+      } else if(reResp.status === 404){
+        /* clean miss: Realie found no such property — fall through */
+      } else {
+        realieError = 'http-' + reResp.status;
+      }
+    }catch(e){ realieError = 'fetch-failed'; }
+    if(!lead){
+      // data provider is the fallback (DealMachine removed Nov 4).
+      const prResp = await fetch('/.netlify/functions/data-api?address=' + encodeURIComponent(address));
+      if(prResp.ok){
+        const pj = await prResp.json();
+        if(pj && pj.matched && pj.property){
+          lead = propertyReachToLead(pj, address);
+        } else if(pj && pj.upstream){
+          prUpstream = pj.upstream;
+        }
+      } else {
+        prHttpFailed = true;
       }
     }
     if(!lead){
+      /* A dead upstream is not a missing house: when BOTH feeds fail
+         (data-api quota 403 / HTTP failure AND a Realie feed error),
+         say the lookup is unavailable instead of "No property found"
+         — the address may exist and the lookup simply could not run.
+         A clean Realie miss (404 / no property block) means the
+         address is not on record, and the plain message stands. */
+      const prQuota = (prUpstream && Number(prUpstream.status) === 403) || prHttpFailed;
+      if(prQuota && realieError){
+        statusEl.innerHTML = '<span style="color:var(--red)">Property lookup is unavailable right now — the property-data feed returned a quota error (upstream 403) and Realie returned "' + esc(String(realieError)) + '". This does not mean the address doesn\'t exist — try again later.</span>';
+        return;
+      }
       statusEl.innerHTML = '<span style="color:var(--muted)">No property found for "' + esc(address) + '". Try the full address with city, state, ZIP.</span>';
       return;
     }
@@ -2797,8 +2866,23 @@ function geoHasCoords(lat, lng){
   return lat != null && lng != null && lat !== '' && lng !== ''
     && isFinite(Number(lat)) && isFinite(Number(lng));
 }
+/* US bounds (Dec 5, 2026, item 26 — all markets are US): lat 18–71.5,
+   lng -180–-66, covering the contiguous US + Alaska/Hawaii/PR/Guam.
+   Coords outside are NOT real coords — a geocoding artifact (Nominatim
+   put the name-only lead "John Smith" in Central Java, -7.15, 109.13).
+   Callers treat them as no coords: no pin, no link, never a live link
+   to the wrong place. (0,0) fails here too, so no special case. */
+function geoIsUSCoords(lat, lng){
+  if(!geoHasCoords(lat, lng)) return false;
+  const la = Number(lat), ln = Number(lng);
+  return la >= 18 && la <= 71.5 && ln >= -180 && ln <= -66;
+}
 function earthViewUrl(addr, lat, lng){
   if(geoHasCoords(lat, lng)){
+    /* Out-of-bounds coords are not a location: no URL at all, not even
+       the address fallback — the record's location is untrusted (the
+       "address" may itself be a person's name). */
+    if(!geoIsUSCoords(lat, lng)) return '';
     /* Dec 5, 2026 (Earth pin): the pin lives in the /search/ segment.
        The old camera-only URL (@lat,lng,...) flew to the house but
        dropped NO pin. The query IS the coordinate pair, so the pin lands
@@ -2817,6 +2901,7 @@ function earthViewUrl(addr, lat, lng){
 }
 function streetViewLinkUrl(addr, lat, lng){
   if(geoHasCoords(lat, lng)){
+    if(!geoIsUSCoords(lat, lng)) return '';
     return 'https://www.google.com/maps?q=&layer=c&cbll=' + Number(lat) + ',' + Number(lng);
   }
   const a = (addr || '').trim();
@@ -5702,12 +5787,21 @@ function compDetailPhotos(prop, addr){
   if(photoUrl) photos.push({src: photoUrl, label: 'Property photo'});
   const detCounty = countyAerialUrl(prop && prop.latitude, prop && prop.longitude);
   if(detCounty) photos.push({src: detCounty, label: 'County aerial — spring, leaves off'});
+  /* Dec 5, 2026 (item 17 — "9999 Fake Street"): Street View is built
+     ONLY from real coords. The old address fallback let Google geocode
+     a fake / nonexistent address and return Street View of an unrelated
+     street — a substitute photo. No real coords -> no Street View at
+     all; the carousel renders the no-photo message. (Comp MAP pins keep
+     their address fallback in compPhotoList — those are real matched
+     sale addresses; this gate is the detail view only.) */
   if(typeof GOOGLE_MAPS_KEY !== 'undefined' && GOOGLE_MAPS_KEY){
-    const svLoc = (prop && prop.latitude != null && prop.longitude != null) ? prop.latitude + ',' + prop.longitude : encodeURIComponent(addr || '');
-    const labels = ['Street View — front', 'Street View — right', 'Street View — back', 'Street View — left'];
-    [0, 90, 180, 270].forEach(function(h, i){
-      photos.push({src: 'https://maps.googleapis.com/maps/api/streetview?size=800x500&location=' + svLoc + '&heading=' + h + '&key=' + GOOGLE_MAPS_KEY, label: labels[i]});
-    });
+    if(prop && geoIsUSCoords(prop.latitude, prop.longitude)){
+      const svLoc = prop.latitude + ',' + prop.longitude;
+      const labels = ['Street View — front', 'Street View — right', 'Street View — back', 'Street View — left'];
+      [0, 90, 180, 270].forEach(function(h, i){
+        photos.push({src: 'https://maps.googleapis.com/maps/api/streetview?size=800x500&location=' + svLoc + '&heading=' + h + '&key=' + GOOGLE_MAPS_KEY, label: labels[i]});
+      });
+    }
   }
   return photos;
 }
@@ -5743,6 +5837,13 @@ function compDetailViewData(){
     city: prop ? (prop.city || '') : '', state: prop ? (prop.state || '') : '', zip: prop ? (prop.zipCode || prop.zip || '') : '',
     county: prop ? (prop.county || '') : '',
     latitude: prop ? prop.latitude : null, longitude: prop ? prop.longitude : null,
+    /* Dec 5, 2026 (item 17 — "9999 Fake Street"): no matched property
+       record means the typed address is UNVERIFIED — there are no real
+       coords and the address itself may not exist. The detail view
+       renders the no-photo message and a DISABLED Earth button for
+       this case (see PropertyDetailView.viewLinksHtml), never a
+       geocoder guess at an unrelated street. */
+    noVerifiedLocation: !prop,
     apn: prop ? (prop.apn || '') : '',
     legalDescription: prop ? (prop.legalDescription || '') : '',
     beds: prop ? prop.beds : null, baths: prop ? prop.baths : null,
@@ -6815,6 +6916,11 @@ function renderCompMap(){
     note.textContent = parts.join(' · ');
   }
   if(hasPin && bounds.isValid()) compMap.fitBounds(bounds.pad(0.25));
+  /* No pins (nothing loaded / nothing matched): park the map on the
+     neutral US center instead of Leaflet's default [0,0] view — a
+     grey ocean off Africa reads as a broken map (Dec 5, item 12:
+     ZIP-less search left a blank grey map with no pins). */
+  else { try{ compMap.setView([39.8283,-98.5795],4); }catch(e){} }
 }
 function toggleCompPick(i){
   const r = compRows[i]; if(!r) return;
@@ -7119,6 +7225,17 @@ async function loadCompsForAddress(retryAttempt){
   const msg = document.getElementById('compLoadMsg');
   const addr = addrEl ? addrEl.value.trim() : '';
   if(!addr){ if(msg) msg.textContent = 'Enter the property address first.'; return; }
+  /* Dec 5, 2026 (item 12): no ZIP, no lookup — neither feed can match
+     a ZIP-less address (Realie 400s STATE_REQUIRED; data-api mangles
+     city/state). Short-circuit with a clear message and leave the page
+     in a sane state: stale subject/pins cleared, subject card shows
+     its "check the ZIP" line, and the map renders at the neutral US
+     view (renderCompMap's no-pin default) — never a blank grey map. */
+  if(!addressHasZip(addr)){
+    if(msg) msg.textContent = 'Add the ZIP to search — comps need the full address with ZIP, e.g. "5121 Bertha St, Indianapolis, IN 46241".';
+    compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); renderCompSubjectCard(null, addr, ''); renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); renderCompInsights();
+    return;
+  }
   if(!retryAttempt && msg) msg.textContent = 'Loading verified comps…';
   try{
     /* Comp source priority (Nov 19, Troy): Realie is the property-data

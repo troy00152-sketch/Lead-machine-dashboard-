@@ -22,7 +22,32 @@
 //
 // SELF-TEST COST GUARD: GET ?selftest=1 runs a fixed sample on the
 // FREE router model (openrouter/free) so verifying the wiring never
-// burns paid credits.
+// burns paid credits. The free router picks a random free model per
+// request and free endpoints are flaky by design (upstream 429/404/
+// 5xx, or a reasoning model that burns the 80-token budget thinking
+// and answers empty) — so the self-test walks a short chain of
+// verified $0 models instead of betting everything on one random
+// pick: openrouter/free first, then the pinned free fallbacks below.
+// A billing failure (402 / credit-worded 400/403) still stops the
+// chain at once: a negative balance blocks free models too.
+//
+// REASONING CAP (Dec 5, 2026 — the live self-test failure): every
+// callModel request sends reasoning { effort: 'low' }. OpenRouter's
+// own parameter docs say max_tokens covers reasoning tokens AND
+// visible output together on most providers, and a small max_tokens
+// "can be consumed entirely by reasoning, returning finish_reason:
+// 'length' with empty content". At max_tokens 80 with NO reasoning
+// cap, any reasoning model the free router lands on spends the whole
+// budget thinking and the line comes back empty — the exact trap
+// openrouter-assist.js and cc-model-router.js already guard against
+// (both cap every free-model call at effort 'low'; openrouter-assist
+// self-test runs max_tokens 500 AND reasoning low, and still retries
+// once on an empty reply). The paid chain gets the same cap: Claude
+// Haiku 5.5 reasons at medium effort by default, so without it the
+// last fallback could also answer empty inside 80 tokens.
+// No provider.sort is sent either: cc-model-router.js sends no
+// provider object at all, and an explicit sort bypasses OpenRouter's
+// Oct 28 reliability router (which cut 429s) for no benefit here.
 //
 // TEXT ONLY: this function returns a line to READ. It never speaks,
 // never dials, never sends anything anywhere.
@@ -30,6 +55,19 @@
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const SELFTEST_MODEL = 'openrouter/free';
+// Self-test chain, all $0. First pick is the free router; the two
+// pinned fallbacks are deterministic free models verified in the live
+// OpenRouter catalogue Dec 4-5, 2026 (byoklist daily free list +
+// OpenRouter models API): google/gemma-4-31b-it:free (non-reasoning,
+// the same free fallback cc-model-router.js uses in every chain) and
+// nvidia/nemotron-3.5-super-vl:free. NOT ERNIE (reasoning mandatory
+// high per the router's Dec 1 note) and NOT dots-3-note (free only
+// until Dec 31, 2026).
+const SELFTEST_MODELS = [
+  'openrouter/free',
+  'google/gemma-4-31b-it:free',
+  'nvidia/nemotron-3.5-super-vl:free',
+];
 const TIMEOUT_MS = 10000;
 const MAX_TOKENS = 80;
 
@@ -126,7 +164,11 @@ async function callModel(apiKey, model, messages) {
         model: model,
         temperature: 0.5,
         max_tokens: MAX_TOKENS,
-        provider: { sort: 'latency' },
+        // See the REASONING CAP note at the top: without effort 'low'
+        // a reasoning model burns the 80-token budget thinking and
+        // answers empty (finish_reason 'length'). OpenRouter accepts
+        // this parameter generally; models without reasoning ignore it.
+        reasoning: { effort: 'low' },
         messages: messages,
       }),
     });
@@ -175,25 +217,48 @@ exports.handler = async (event) => {
     });
   }
 
-  // Self-test: fixed sample, free router model, direct call — proves
-  // the key + wiring for $0 and never touches the paid chain.
+  // Self-test: fixed sample, free models only, direct calls — proves
+  // the key + wiring for $0 and never touches the paid chain. Walks
+  // SELFTEST_MODELS in order: one transient failure (429/404/5xx,
+  // throw, or an empty reply from a reasoning model) moves on to the
+  // next free model instead of failing the whole check on one random
+  // router pick. A billing failure stops the chain at once (402).
+  // Every failure is logged with the upstream status + body slice:
+  // the Dec 5 live failure returned only the generic 502 below
+  // because the old branch discarded the status entirely, which
+  // made the failure undiagnosable from the Netlify log alone.
   if (isSelftest) {
-    var st = await callModel(apiKey, SELFTEST_MODEL, buildMessages(SELFTEST));
-    if (!st.ok) {
-      if (st.billing) {
+    var tried = [];
+    for (var s = 0; s < SELFTEST_MODELS.length; s++) {
+      var stModel = SELFTEST_MODELS[s];
+      var st = await callModel(apiKey, stModel, buildMessages(SELFTEST));
+      if (!st.ok && st.billing) {
         return json(402, corsHeaders, {
           status: 'no_credit',
           error: 'Script suggestions have no credit yet',
           detail: 'The OpenRouter balance is empty — add prepaid credits in OpenRouter (Credits) and suggestions wake up on their own. Free models still work.',
         });
       }
-      return json(502, corsHeaders, { status: 'error', error: 'Script suggestion request failed — try again in a moment.' });
+      if (!st.ok) {
+        console.error('[cc-script-suggest] selftest ' + stModel + ' failed: ' +
+          (st.thrown ? 'throw: ' + (st.message || '') : 'HTTP ' + (st.status || '?') + ' ' + String(st.raw || '').slice(0, 200)));
+        tried.push({ model: stModel, status: st.thrown ? 'throw' : (st.status || null) });
+        continue;
+      }
+      var stLine = cleanLine(st.content);
+      if (!stLine) {
+        console.error('[cc-script-suggest] selftest ' + stModel + ' empty reply');
+        tried.push({ model: stModel, status: 'empty' });
+        continue;
+      }
+      return json(200, corsHeaders, { status: 'ok', model: stModel, fallback: s > 0, line: stLine, selftest: true });
     }
-    var stLine = cleanLine(st.content);
-    if (!stLine) {
-      return json(502, corsHeaders, { status: 'error', error: 'Script suggestion came back empty — try again.' });
-    }
-    return json(200, corsHeaders, { status: 'ok', model: SELFTEST_MODEL, line: stLine, selftest: true });
+    return json(502, corsHeaders, {
+      status: 'error',
+      error: 'Script suggestion request failed — try again in a moment.',
+      detail: tried.map(function (t) { return t.model + ' -> ' + t.status; }).join('; '),
+      tried: tried,
+    });
   }
 
   var body;
@@ -245,4 +310,4 @@ exports.handler = async (event) => {
 };
 
 // Offline checks (no network): node -e "const s=require('./cc-script-suggest.js'); console.log(s._test.MODELS)"
-exports._test = { MODELS, MAX_TOKENS, SYSTEM_PROMPT, buildMessages, cleanLine, isBillingError, SELFTEST };
+exports._test = { MODELS, SELFTEST_MODEL, SELFTEST_MODELS, MAX_TOKENS, SYSTEM_PROMPT, buildMessages, cleanLine, isBillingError, SELFTEST };

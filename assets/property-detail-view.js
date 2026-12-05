@@ -105,6 +105,24 @@
   function viewLinksHtml(v) {
     v = v || {};
     var full = pdvFullAddr(v);
+    /* Dec 5, 2026 (item 17 — "9999 Fake Street"): no matched property
+       record (noVerifiedLocation, set by compDetailViewData when the
+       lookup matched nothing) means there is NO verified location —
+       the typed address is unverified and may not exist, so an
+       address-fallback link would be a geocoder guess at an unrelated
+       street. Render the Earth button DISABLED and no Street View
+       link, never a live link. A matched record — even one without
+       coords — keeps the address fallback below, because that address
+       is verified by the match. */
+    if (v.noVerifiedLocation) {
+      var reason = 'No property record found for this address — no verified location to open in Google Earth';
+      if (typeof root !== 'undefined' && root.ccEarth3d) {
+        return root.ccEarth3d.viewLinksHtml(full, v.latitude, v.longitude,
+          { coordsOnly: true, disabledReason: reason });
+      }
+      return '<span class="img-view-actions" style="display:flex;margin:0 0 12px">'
+        + '<span class="img-view-link disabled" title="' + esc(reason) + '">🌐 Google Earth 3D — no location</span></span>';
+    }
     /* Dec 5, 2026 (Earth pin): delegate to cc-earth3d.js when loaded —
        it renders the Earth button DISABLED when there is nothing to
        point at. */

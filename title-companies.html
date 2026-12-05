@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark">
+<title>Title Companies — Direct Property Buyers</title>
+<style>
+  :root{
+    --bg:#0d1117; --bg2:#131a24; --panel:#161e2b; --panel2:#1c2536;
+    --line:#26314a; --text:#e8edf5; --muted:#8b96ad; --muted2:#5d6a84;
+    --accent:#ff6b1a; --accent2:#ff8c42; --green:#2ecc71; --red:#e74c3c;
+    --blue:#3498db; --chip:#223052;
+    --radius:10px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.5}
+  a{color:var(--accent2)}
+  .wrap{max-width:960px;margin:0 auto;padding:20px 16px 60px}
+  .topbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+  .topbar h1{font-size:22px}
+  .topbar h1 span{color:var(--accent)}
+  .topbar small{color:var(--muted);display:block;font-size:13px}
+  .back{margin-left:auto;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:24px;padding:9px 16px;font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap}
+  .back:hover{border-color:var(--accent);color:var(--accent)}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px;margin-bottom:16px}
+  .card h2{font-size:17px;margin-bottom:4px}
+  .card .sub{color:var(--muted);font-size:13px;margin-bottom:12px}
+  .note{color:var(--muted);font-size:13px}
+  .warn{background:rgba(255,107,26,.12);border:1px solid var(--accent);color:var(--accent2);border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:12px}
+  .pill{display:inline-block;font-size:11px;font-weight:700;border-radius:99px;padding:2px 10px;background:var(--chip);color:var(--text)}
+  .pill.green{background:rgba(46,204,113,.15);color:var(--green)}
+  .pill.orange{background:rgba(255,107,26,.15);color:var(--accent2)}
+  .pill.red{background:rgba(231,76,60,.15);color:var(--red)}
+  .sec-title{font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:16px 0 8px}
+  .company{border:1px solid var(--line);border-radius:8px;padding:14px;background:var(--bg2);margin-bottom:10px}
+  .company.primary{border-color:rgba(46,204,113,.45)}
+  .company .chead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+  .company .chead h3{font-size:15px}
+  .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px 16px;margin:10px 0}
+  .fact .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+  .fact .v{font-weight:600}
+  .fact .v a{color:var(--text);text-decoration:none}
+  .fact .v a:hover{color:var(--accent2);text-decoration:underline}
+  .cnote{color:var(--muted);font-size:13px;margin-top:8px}
+  .cnote b{color:var(--text)}
+  .jump{display:flex;gap:8px;flex-wrap:wrap}
+  .jump a{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:99px;padding:6px 12px;font-size:12px;font-weight:600;text-decoration:none}
+  .jump a:hover{border-color:var(--accent);color:var(--accent)}
+</style>
+<!-- PWA (v1): manifest, theme, iOS install support, service worker -->
+<link rel="manifest" href="/manifest.webmanifest" />
+<meta name="theme-color" content="#050a14" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Command Center" />
+<link rel="apple-touch-icon" href="/assets/icons/icon-192.png" />
+<script src="/assets/pwa.js" defer></script>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div>
+      <h1>🏢 Title <span>Companies</span></h1>
+      <small>Investor-friendly closers by market — primaries and backups</small>
+    </div>
+    <a class="back" href="/closing-tracker.html" style="margin-left:0">📁 Closing Tracker</a>
+    <a class="back" href="/index.html">← Back to Dashboard</a>
+  </div>
+
+  <div class="card">
+    <div class="sub">The <b>primary</b> is the market default — "Open title on a deal" sends the title order there unless a backup is picked per deal in the Closing Tracker. <b>Backups</b> are ready to go if the primary can't take a file. North Carolina is an attorney-close state: the closers there are closing attorneys, not title companies. Source of truth: <span class="note">title-companies/defaults.md</span> — if this page and defaults.md ever disagree, defaults.md wins.</div>
+    <div class="jump">
+      <a href="#indianapolis">Indianapolis</a>
+      <a href="#birmingham">Birmingham</a>
+      <a href="#jacksonville">Jacksonville</a>
+      <a href="#cleveland">Cleveland</a>
+      <a href="#kansas-city">Kansas City</a>
+      <a href="#dayton">Dayton</a>
+      <a href="#greenville">Greenville</a>
+      <a href="#charlotte">Charlotte</a>
+    </div>
+  </div>
+
+  <!-- ============ INDIANAPOLIS ============ -->
+  <div class="card" id="indianapolis">
+    <h2>Indianapolis, IN</h2>
+    <div class="sub">Marion County</div>
+
+    <div class="company primary">
+      <div class="chead"><h3>Momentum Title Agency (formerly Hocker Title / Hocker &amp; Associates)</h3><span class="pill green">★ PRIMARY — market default</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+13175781630">(317) 578-1630</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v"><a href="mailto:ci.orders@momentumclosings.com">ci.orders@momentumclosings.com</a></div></div>
+        <div class="fact"><div class="k">General email</div><div class="v"><a href="mailto:hello@hockerlaw.com">hello@hockerlaw.com</a></div></div>
+        <div class="fact"><div class="k">Contact</div><div class="v">LeaAnn Grady — (317) 578-1630 x20 / direct (463) 234-7220</div></div>
+      </div>
+      <div class="cnote">Reply-confirmed Nov 16, 2026: familiar with assignments, double closings, subject-to, etc. Indiana Good Funds Law: funds of $10,000 or more at closing must be by wire.</div>
+    </div>
+
+    <div class="sec-title">Backups</div>
+
+    <div class="company">
+      <div class="chead"><h3>Investors Title Service, Inc.</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+13177551000">(317) 755-1000</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v"><a href="mailto:info@itsclosing.com">info@itsclosing.com</a></div></div>
+        <div class="fact"><div class="k">Address</div><div class="v">8580 Cedar Place Dr, Suite 117, Indianapolis, IN 46240</div></div>
+      </div>
+      <div class="cnote">Built specifically for real estate investors; specializes in back-to-back (double) closings and contract assignments.</div>
+    </div>
+
+    <div class="company">
+      <div class="chead"><h3>Monument Title Insurance Company</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+13172189908">(317) 218-9908</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v">No orders email on file — call to open title</div></div>
+        <div class="fact"><div class="k">Address</div><div class="v">6053 N College Ave, Indianapolis, IN 46220</div></div>
+      </div>
+      <div class="cnote">Dedicated Investors page; BiggerPockets Indy investors use it for almost all closings. Phone-only backup until an email is confirmed by call.</div>
+    </div>
+
+    <div class="company">
+      <div class="chead"><h3>Meridian Title Corporation</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+13179831791">(317) 983-1791</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v"><a href="mailto:bdale@meridiantitle.com">bdale@meridiantitle.com</a></div></div>
+        <div class="fact"><div class="k">Address</div><div class="v">251 E Ohio St Ste 100, Indianapolis, IN 46204</div></div>
+        <div class="fact"><div class="k">Escrow officer</div><div class="v">Brandy Dale, Central Indiana Escrow Manager — direct <a href="tel:+17654216032">765-421-6032</a> ext 8806, fax 317-566-9521</div></div>
+        <div class="fact"><div class="k">Also</div><div class="v">Kimberly Jors — <a href="mailto:KJors@meridiantitle.com">KJors@meridiantitle.com</a></div></div>
+      </div>
+      <div class="cnote"><b>Proven closer:</b> closed + funded Troy's 1211 N Tibbs Ave, Indianapolis (seller Iona Brannon, file 26-18268) on Aug 18, 2026.</div>
+    </div>
+  </div>
+
+  <!-- ============ BIRMINGHAM ============ -->
+  <div class="card" id="birmingham">
+    <h2>Birmingham, AL</h2>
+    <div class="sub">Jefferson County — Alabama closings must be by a licensed attorney</div>
+
+    <div class="warn">No Birmingham primary is set yet — these three are the researched backups. Pick one per deal until Troy names a default.</div>
+
+    <div class="sec-title">Backups</div>
+
+    <div class="company">
+      <div class="chead"><h3>Stanley &amp; Associates, LLC</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+12054514196">(205) 451-4196</a></div></div>
+        <div class="fact"><div class="k">Email</div><div class="v"><a href="mailto:office@stanley-law.com">office@stanley-law.com</a></div></div>
+        <div class="fact"><div class="k">Address</div><div class="v">201 20th St S, Irondale, AL 35210</div></div>
+      </div>
+      <div class="cnote">Birmingham closing attorney (Irondale). Founder Greg Stanley is an investor-attorney; closing business largely with investors and wild titles. <b>Best fit</b> — doubles as the Alabama closing attorney for per-deal sign-off.</div>
+    </div>
+
+    <div class="company">
+      <div class="chead"><h3>Magic City Title</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+12059021890">205-902-1890</a></div></div>
+        <div class="fact"><div class="k">Email</div><div class="v"><a href="mailto:sandra@magiccitytitle.com">sandra@magiccitytitle.com</a></div></div>
+      </div>
+      <div class="cnote">Named in Birmingham / Jefferson County investor threads as wholesale-friendly. No assignment / double-close language confirmed from their own site — the email asks.</div>
+    </div>
+
+    <div class="company">
+      <div class="chead"><h3>Smith Closing &amp; Title, LLC</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+12057336160">(205) 733-6160</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v">No orders email on file — call first (205-733-6160) to ask + get an email</div></div>
+        <div class="fact"><div class="k">Address</div><div class="v">1855 Data Dr Ste 255, Hoover, AL 35244</div></div>
+      </div>
+      <div class="cnote">Most-endorsed Birmingham wholesaler pick in investor threads (ease of use + pricing). Own site lists foreclosures / short sales / refi / REO / FSBO — no assignment / double-close language. Call first.</div>
+    </div>
+  </div>
+
+  <!-- ============ JACKSONVILLE ============ -->
+  <div class="card" id="jacksonville">
+    <h2>Jacksonville, FL</h2>
+    <div class="sub">Duval County</div>
+
+    <div class="company primary">
+      <div class="chead"><h3>Mockingbird Title Agency LLC</h3><span class="pill green">★ PRIMARY — market default</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+19738004818">973-800-4818</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v"><a href="mailto:francesca@mockingbirdtitlellc.com">francesca@mockingbirdtitlellc.com</a></div></div>
+        <div class="fact"><div class="k">Address</div><div class="v">25 N Market Street, Ste 111, Jacksonville, FL 32202</div></div>
+      </div>
+      <div class="cnote">Reply-confirmed Nov 16, 2026 (Francesca Bellantuono): "Yes, we do handle wholesale closings including assignments and double closings." Clean yes, no price floor. Set as Jacksonville default Nov 16, 2026.</div>
+    </div>
+
+    <div class="sec-title">Backups</div>
+
+    <div class="company">
+      <div class="chead"><h3>Marina Title</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+18555135880">(855) 513-5880</a></div></div>
+        <div class="fact"><div class="k">Email</div><div class="v"><a href="mailto:Info@MarinaTitle.com">Info@MarinaTitle.com</a></div></div>
+      </div>
+      <div class="cnote">Attorney-owned, HQ North Miami, statewide FL with a dedicated Jacksonville page stating "Assignment and double closings for wholesalers." No reply to the confirmation email yet.</div>
+    </div>
+  </div>
+
+  <!-- ============ CLEVELAND ============ -->
+  <div class="card" id="cleveland">
+    <h2>Cleveland, OH</h2>
+    <div class="sub">Cuyahoga County</div>
+
+    <div class="company primary">
+      <div class="chead"><h3>Ohio Real Title Agency</h3><span class="pill green">★ PRIMARY — market default</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+12163739900">(216) 373-9900</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v"><a href="mailto:info@ohiorealtitle.com">info@ohiorealtitle.com</a></div></div>
+      </div>
+      <div class="cnote">Recommended 3x on BiggerPockets by Cleveland-area investors — "works with wholesalers" and "GREAT investor prices"; 10 offices across Ohio.</div>
+    </div>
+
+    <div class="sec-title">Backups</div>
+
+    <div class="company">
+      <div class="chead"><h3>TitleCo Title Agency Ltd</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+14402391540">(440) 239-1540</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v"><a href="mailto:service@titlecotitle.com">service@titlecotitle.com</a></div></div>
+        <div class="fact"><div class="k">Address</div><div class="v">7281 Pearl Rd, Middleburg Heights, OH 44130</div></div>
+      </div>
+      <div class="cnote">BiggerPockets Cleveland: "the absolute best when working with investors and wholesalers." Serves all 88 Ohio counties.</div>
+    </div>
+
+    <div class="company">
+      <div class="chead"><h3>CLOSED Title</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+18004057150">800-405-7150</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v"><a href="mailto:orders@closedtitle.com">orders@closedtitle.com</a></div></div>
+      </div>
+      <div class="cnote">Same firm as the Dayton primary (reply-confirmed Nov 15, 2026) — covers Ohio statewide incl. Cleveland. "Assignments, double closings, subject to deals are not a problem for CLOSED."</div>
+    </div>
+  </div>
+
+  <!-- ============ KANSAS CITY ============ -->
+  <div class="card" id="kansas-city">
+    <h2>Kansas City, MO/KS</h2>
+    <div class="sub">Jackson County (MO) / Johnson County (KS)</div>
+
+    <div class="company primary">
+      <div class="chead"><h3>Clear Title Nationwide</h3><span class="pill green">★ PRIMARY — market default</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone (MO)</div><div class="v"><a href="tel:+18162514590">(816) 251-4590</a></div></div>
+        <div class="fact"><div class="k">Phone (KS)</div><div class="v"><a href="tel:+19134513608">(913) 451-3608</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v"><a href="mailto:orders@mycleartitle.com">orders@mycleartitle.com</a></div></div>
+      </div>
+      <div class="cnote">BiggerPockets: "by far the easiest to use on the wholesaling side of things"; operates in MO, KS, and CO with in-home / mobile closers.</div>
+    </div>
+
+    <div class="sec-title">Backups</div>
+
+    <div class="company">
+      <div class="chead"><h3>TruLink Title</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+18169620009">(816) 962-0009</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v"><a href="mailto:info@trulinktitlellc.com">info@trulinktitlellc.com</a></div></div>
+      </div>
+      <div class="cnote">Licensed in both Missouri and Kansas, RON-certified. "We speak investor. Double closes, assignments, Subject-To, 1031s — these are our everyday transactions."</div>
+    </div>
+
+    <div class="company">
+      <div class="chead"><h3>Tallgrass Title</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+19134276364">(913) 427-6364</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v"><a href="mailto:order@tallgrasstitleks.com">order@tallgrasstitleks.com</a></div></div>
+        <div class="fact"><div class="k">Address</div><div class="v">6600 College Blvd, Suite 305, Overland Park, KS 66211</div></div>
+      </div>
+      <div class="cnote">Own Fees &amp; Rates page prices a "Wholesale Closings" service ($1,500–3,000). Site says "Wholesale Closings" but does not say "assignment" / "double close" verbatim — confirm the exact structure on the first call.</div>
+    </div>
+
+    <div class="company">
+      <div class="chead"><h3>KC Real Estate Lawyer (Mark A. Roy)</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+18165459708">(816) 545-9708</a></div></div>
+        <div class="fact"><div class="k">Email</div><div class="v">No email published — phone + booking form only</div></div>
+      </div>
+      <div class="cnote">Law firm, not a title company — legal backstop for tricky double closes. Publishes wholesale / assignment guidance; Birdeye profile lists "Contract Assignment, Wholesaling" services.</div>
+    </div>
+  </div>
+
+  <!-- ============ DAYTON ============ -->
+  <div class="card" id="dayton">
+    <h2>Dayton, OH</h2>
+    <div class="sub">Montgomery County</div>
+
+    <div class="company primary">
+      <div class="chead"><h3>CLOSED Title</h3><span class="pill green">★ PRIMARY — market default</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+18004057150">800-405-7150</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v"><a href="mailto:orders@closedtitle.com">orders@closedtitle.com</a></div></div>
+        <div class="fact"><div class="k">General email</div><div class="v"><a href="mailto:info@closedtitle.com">info@closedtitle.com</a></div></div>
+        <div class="fact"><div class="k">Site</div><div class="v"><a href="https://www.closedtitle.com/investors" target="_blank" rel="noopener">closedtitle.com/investors</a></div></div>
+      </div>
+      <div class="cnote">Remote / online closer, no Dayton office — confirm Montgomery County coverage by phone before first order. Handles assignments, double closings, subject-to. Reply-confirmed Nov 15, 2026 (Juliette Thoni): investor-friendly, dedicated escrow team specializing in Assignments, Double Closings, Novations and Subject To. Double closings need no transactional funding — pass-through funding included as a courtesy. To open: send executed contract to orders@closedtitle.com; EMD comes from the end buyer; typical close 2–4 weeks.</div>
+    </div>
+
+    <div class="sec-title">Backups</div>
+
+    <div class="company">
+      <div class="chead"><h3>NWI Title (Nationwide Investment Title)</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+15862561125">(734) 32-CLOSE / 586-256-1125</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v"><a href="mailto:frank@nwi-title.com">frank@nwi-title.com</a></div></div>
+      </div>
+      <div class="cnote">Own site lists Ohio in its service areas (FL / MI / OH), remote closings + mobile notary: "Investor &amp; Wholesale-Friendly Closings: Double assignments, Transactional funding, Creative deal structuring."</div>
+    </div>
+
+    <div class="company">
+      <div class="chead"><h3>Rise Title and Escrow</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+13308992111">330-899-2111</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v">No orders email on file — site takes orders via a TitleCapture portal; call to get the real orders inbox before first use</div></div>
+        <div class="fact"><div class="k">Address</div><div class="v">161 Wilbur Dr NE, North Canton, OH 44720</div></div>
+      </div>
+      <div class="cnote">"We're an investor-centric title company that specializes in assignments, double closings, and subject-to transactions"; claims statewide coverage in all 88 Ohio counties (incl. Montgomery / Dayton).</div>
+    </div>
+
+    <div class="company">
+      <div class="chead"><h3>Title, Inc.</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+12486658800">(248) 665-8800</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v"><a href="mailto:title@title-inc.com">title@title-inc.com</a></div></div>
+      </div>
+      <div class="cnote">Nationwide closer (HQ Pontiac, MI) marketing "investor friendly closings built for wholesalers — assignments, double closes, sub 2." Confirm it will take a Montgomery County file on the first call.</div>
+    </div>
+  </div>
+
+  <!-- ============ GREENVILLE ============ -->
+  <div class="card" id="greenville">
+    <h2>Greenville, NC (Pitt County)</h2>
+    <div class="sub">Carolina market — NC is attorney-close: a licensed NC attorney handles every closing</div>
+
+    <div class="company primary">
+      <div class="chead"><h3>Innovative Closing Solutions</h3><span class="pill green">★ PRIMARY — market default</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+13367931953">336-793-1953</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v"><a href="mailto:orders@innovativeclosingsolutions.com">orders@innovativeclosingsolutions.com</a></div></div>
+        <div class="fact"><div class="k">Attorney</div><div class="v">Brian H. Elam (managing attorney)</div></div>
+        <div class="fact"><div class="k">Site</div><div class="v"><a href="https://innovativeclosingsolutions.com/" target="_blank" rel="noopener">innovativeclosingsolutions.com</a></div></div>
+      </div>
+      <div class="cnote">Closing attorney, not a title company. Statewide (100 counties incl. Pitt); wholesale &amp; double closings. Greensboro-based, remote closings available. Reply-confirmed Nov 16, 2026 (Olivia Morrissette): to open a file they need the fully signed purchase contract + fully signed assignment (if assigning). NC double closings: they handle only ONE side — typically the B–C (end buyer) side. When assigning, Troy / Fitness Lead Machine is responsible for EMD / due-diligence deposits on the purchase contract and they are NOT returned / credited at closing; the assignment must carry a disclosure clause letting their office release transaction details (incl. settlement statement) to Troy. Standard close 2–3 weeks.</div>
+    </div>
+
+    <div class="sec-title">Backups</div>
+
+    <div class="company">
+      <div class="chead"><h3>The Taylor Law Firm</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+19198674530">919-867-4530</a></div></div>
+        <div class="fact"><div class="k">Email</div><div class="v"><a href="mailto:info@taylorlawfirmnc.com">info@taylorlawfirmnc.com</a></div></div>
+        <div class="fact"><div class="k">Address</div><div class="v">4820 Six Forks Road, Suite 200, Raleigh, NC 27609</div></div>
+      </div>
+      <div class="cnote">NC closing attorney; NC REIA vendor listing: handles transactions in all 100 NC counties (incl. Pitt), "investor friendly." Own site investor page: "Wholesale Deals, Assignments, Double Closings, Hard Money Loans, Seller Financing, Subject-To Deals."</div>
+    </div>
+
+    <div class="company">
+      <div class="chead"><h3>The Cloud Law Firm, LLC</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+18036935721">(803) 693-5721</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v"><a href="mailto:admin@cloudlawsc.com">admin@cloudlawsc.com</a></div></div>
+      </div>
+      <div class="cnote">NC closing attorney (Rock Hill, SC office — serves NC statewide). "Closing support for real estate investors… including assignments, subject-to transactions, novations." Caveat: SC-based — confirm Pitt County title / recording handling on the first call.</div>
+    </div>
+  </div>
+
+  <!-- ============ CHARLOTTE ============ -->
+  <div class="card" id="charlotte">
+    <h2>Charlotte, NC</h2>
+    <div class="sub">Mecklenburg County — NC is attorney-close: a licensed NC attorney handles every closing. Charlotte-area only — does NOT cover Greenville / Pitt County.</div>
+
+    <div class="company primary">
+      <div class="chead"><h3>Harry Marsh Law</h3><span class="pill green">★ PRIMARY — market default</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+17047436387">(704) 743-6387</a></div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v"><a href="mailto:Closings@HarryMarshLaw.com">Closings@HarryMarshLaw.com</a></div></div>
+        <div class="fact"><div class="k">General email</div><div class="v"><a href="mailto:Harry@HarryMarshLaw.com">Harry@HarryMarshLaw.com</a></div></div>
+      </div>
+      <div class="cnote">Closing attorney, not a title company. BiggerPockets Charlotte broker: "the king of investor / creative closings in the Charlotte area… Look up 'Harry Marsh Law' for any assignment / double close or creative deal you need closed." No reply to the Nov 15, 2026 confirmation email (re-checked Nov 18) — Troy's call Nov 18, 2026: leave it, do NOT nudge or chase. Unconfirmed; use only if they reply on their own.</div>
+    </div>
+
+    <div class="sec-title">Backups</div>
+
+    <div class="company">
+      <div class="chead"><h3>Law Office of Montgomery and Hart, PLLC</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+19803721575">(980) 372-1575</a> (on file) — firm's own docs also publish (888) 505-2031 and 980-243-4470; verify which line reaches the closings desk</div></div>
+        <div class="fact"><div class="k">Orders email</div><div class="v"><a href="mailto:closings@montgomeryandhart.com">closings@montgomeryandhart.com</a></div></div>
+      </div>
+      <div class="cnote">Charlotte closing attorneys. Orders email from the firm's own Seller Agent Information Sheet: "PLEASE EMAIL COMPLETED FORMS TO CLOSINGS@MONTGOMERYANDHART.COM."</div>
+    </div>
+
+    <div class="company">
+      <div class="chead"><h3>McMillan, Psaroudis &amp; Markey, P.A.</h3><span class="pill orange">BACKUP</span></div>
+      <div class="facts">
+        <div class="fact"><div class="k">Phone</div><div class="v"><a href="tel:+17045529997">(704) 552-9997</a></div></div>
+        <div class="fact"><div class="k">Email</div><div class="v"><a href="mailto:info@mplawcarolinas.com">info@mplawcarolinas.com</a></div></div>
+        <div class="fact"><div class="k">Address</div><div class="v">6101 Carnegie Blvd, Suite 310, Charlotte, NC 28209</div></div>
+      </div>
+      <div class="cnote">Charlotte closing attorneys. BiggerPockets: "two that are very comfortable with double closings and wholesale transactions: Harry Marsh and Ralph McMillan." Caveat: that recommendation is from 2018 and the firm's current site lists only general closings — confirm current appetite for assignments / double closes on the first call.</div>
+    </div>
+  </div>
+
+  <!-- ============ DO NOT USE ============ -->
+  <div class="card" id="do-not-use">
+    <h2>⛔ Do not use</h2>
+    <div class="sub">Removed for cause — never use, never re-add as a default or backup</div>
+    <div class="company">
+      <div class="chead"><h3>Empora Title</h3><span class="pill red">DO NOT USE</span></div>
+      <div class="cnote">Website suspended (Bluehost "Account Suspended"), a directory listing marks it "Permanently Closed," and Aug 2026 reports describe a Columbus shutdown. Do not rely on Empora unless a live person at (614) 660-5503 confirms they are operating and accepting orders.</div>
+    </div>
+    <div class="company">
+      <div class="chead"><h3>Alpha Title (Kansas City)</h3><span class="pill red">DO NOT USE</span></div>
+      <div class="cnote">Confirmed closed (multiple "Permanently Closed" listings) — never use.</div>
+    </div>
+    <div class="company">
+      <div class="chead"><h3>Title Company of Florida</h3><span class="pill red">DO NOT USE</span></div>
+      <div class="cnote">Removed Nov 14, 2026 on Troy's order ("we never going to use them at all"): their Nov 14, 2026 reply to the wholesale-confirmation email was wholesale YES only if the sales price is over $400,000 — above Troy's price band.</div>
+    </div>
+  </div>
+
+  <p class="note">Last synced from title-companies/defaults.md — Dec 5, 2026. Primaries and backups match the Closing Tracker picker (tracker-api.js) and the title-order allowlist (title-order-email.js).</p>
+</div>
+</body>
+</html>

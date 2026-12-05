@@ -32,6 +32,15 @@
  *  and the builder refuses the address fallback — coords or disabled,
  *  never a pin on a centroid.
  *
+ *  US-BOUNDS GUARD (Dec 5, 2026, item 26 — "John Smith" in Indonesia):
+ *  all markets are US. Stored coords outside US bounds are NOT real
+ *  coords — they are a geocoding artifact (Nominatim answered the
+ *  name-only query "John Smith" with a place in Central Java,
+ *  -7.1531514, 109.1315726). Such coords build NO link at all — not
+ *  even the address fallback, because the record's location is
+ *  untrusted (the "address" may itself be the person's name). The
+ *  button renders DISABLED ("no location") instead.
+ *
  * $0, no key, no function calls — plain outbound links only.
  * ============================================================================ */
 (function (global) {
@@ -42,11 +51,24 @@
       && isFinite(Number(lat)) && isFinite(Number(lng));
   }
 
+  /* US bounds (all markets are US): lat 18–71.5, lng -180–-66. Covers
+     the contiguous US plus Alaska, Hawaii, Puerto Rico and Guam.
+     Anything outside is not a real US location — see the header note.
+     (0,0) fails here too (lat 0 < 18), so it needs no special case. */
+  function isUSCoords(lat, lng) {
+    if (!hasCoords(lat, lng)) return false;
+    var la = Number(lat), ln = Number(lng);
+    return la >= 18 && la <= 71.5 && ln >= -180 && ln <= -66;
+  }
+
   /* The pin URL. Coords win for BOTH segments (search query + camera);
-     address is only the fallback when there are no coords. */
+     address is only the fallback when there are no coords. Coords that
+     are present but outside US bounds build NO URL — not even the
+     address fallback (the record's location is untrusted). */
   function earthPinUrl(addr, lat, lng, opts) {
     opts = opts || {};
     if (hasCoords(lat, lng)) {
+      if (!isUSCoords(lat, lng)) return '';
       var la = Number(lat), ln = Number(lng);
       return 'https://earth.google.com/web/search/' + la + ',' + ln
         + '/@' + la + ',' + ln + ',80a,55d,50y,0h,60t,0r';
@@ -57,10 +79,12 @@
     return 'https://earth.google.com/web/search/' + encodeURIComponent(a);
   }
 
-  /* Street View, same preference order as the Nov 13 builder. */
+  /* Street View, same preference order as the Nov 13 builder. Same
+     US-bounds guard: out-of-bounds coords build no link. */
   function streetViewUrl(addr, lat, lng, opts) {
     opts = opts || {};
     if (hasCoords(lat, lng)) {
+      if (!isUSCoords(lat, lng)) return '';
       return 'https://www.google.com/maps?q=&layer=c&cbll=' + Number(lat) + ',' + Number(lng);
     }
     if (opts.coordsOnly) return '';
@@ -102,6 +126,7 @@
 
   var api = {
     hasCoords: hasCoords,
+    isUSCoords: isUSCoords,
     earthPinUrl: earthPinUrl,
     streetViewUrl: streetViewUrl,
     earthButtonHtml: earthButtonHtml,

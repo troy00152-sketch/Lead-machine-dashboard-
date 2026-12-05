@@ -17,6 +17,10 @@
 //                           each, from the same room the blast links)
 //   deal:{id}:photo:{pid}-> binary image bytes (content-type in metadata)
 //   room:{token}         -> {id}  (unguessable public token -> deal id)
+//   (Dec 5, 2026 legacy-safe resolution: a missing room:{token}
+//   mapping falls back to the deal record's stored roomToken — see
+//   resolveRoomToken — and self-heals the mapping. A token matching
+//   nothing still 404s; the resolver never guesses a deal.)
 //   deal:index           -> {ids: [...]}  (deal id list for the admin list)
 //
 // Routing: single function, `action` in the query string (GET) or JSON
@@ -251,6 +255,103 @@ const walkthroughsKey = (id) => `deal:${id}:walkthroughs`;
 const photoKey = (id, pid) => `deal:${id}:photo:${pid}`;
 const roomKey = (token) => `room:${token}`;
 
+// ---- room-token resolution (legacy-safe, Dec 5, 2026) ----
+// A buyer link resolves by its token. The FAST path is the
+// room:{token} -> {id} mapping written at create time (adminCreate).
+// The pre-existing 12:17 AM Dec 5 room proves the fast path alone
+// is not enough: its deal record exists in the index (photoCount 1)
+// but the mapping blob is absent — the room was created under the
+// 81af7565 deploy, whose deals-api.js had no ensureRoom action and
+// whose create path left no resolvable mapping for this token — so
+// every public action 404'd it ("This deal room link is not valid")
+// even after the d4612c8 deploy restored normal Blobs reads. The
+// 81af7565 source is not recoverable locally (no git, no backup), so
+// the resolver cannot assume WHICH legacy shape is in the store; it
+// handles all of them:
+//   1. mapping present, value {id}              -> fast path (new rooms)
+//   2. mapping present, value a bare id string or {dealId} (legacy value shape)
+//   3. mapping absent — the deal record itself carries roomToken, so
+//      scan the index for a deal whose stored roomToken equals the
+//      presented token (handles a missing mapping AND any legacy
+//      token format), then self-heal the mapping.
+//   4. the link carries a strict prefix of the stored token
+//      (truncated link) — only when exactly one deal matches, so a
+//      prefix can never resolve to the wrong room.
+// The fallbacks are read-only except for the one best-effort repair
+// write; a token matching nothing still 404s — never a guess. The
+// scan only runs when the fast path misses, so new rooms cost
+// exactly the same single read as before.
+function roomMappingId(map) {
+  if (map == null) return null;
+  if (typeof map === 'string') {
+    const s = map.trim();
+    return s ? s : null; // legacy bare-id value
+  }
+  if (typeof map === 'object') {
+    if (typeof map.id === 'string' && map.id) return map.id;
+    if (typeof map.dealId === 'string' && map.dealId) return map.dealId; // legacy shape
+  }
+  return null;
+}
+
+// Scan deal records for a roomToken match. Uses getIndex (union with
+// the store listing), so a deal whose index entry is stale still
+// shows up. Returns every matching deal (usually 0 or 1).
+async function scanDealsForToken(s, match) {
+  const idx = await getIndex(s);
+  const matches = [];
+  for (const id of (idx && idx.ids) || []) {
+    const d = await readJson(s, dealKey(id), null);
+    if (!d || typeof d.roomToken !== 'string' || !d.roomToken) continue;
+    if (match(d.roomToken)) matches.push(d);
+  }
+  return matches;
+}
+
+async function findDealByRoomToken(s, token) {
+  const matches = await scanDealsForToken(s, (rt) => rt === token);
+  return matches[0] || null;
+}
+
+async function findDealByRoomTokenPrefix(s, prefix) {
+  const matches = await scanDealsForToken(s, (rt) => rt.startsWith(prefix));
+  return matches.length === 1 ? matches[0] : null;
+}
+
+// Best-effort repair: write the mapping the fast path needs, so the
+// next hit for this link (or for the full token, as copied from the
+// admin list) resolves in one read. Never throws, never blocks the
+// buyer response.
+async function healRoomMapping(s, presentedToken, deal) {
+  try { await writeJson(s, roomKey(presentedToken), { id: deal.id }); } catch (e) { /* ignore */ }
+  if (deal.roomToken && deal.roomToken !== presentedToken) {
+    try { await writeJson(s, roomKey(deal.roomToken), { id: deal.id }); } catch (e) { /* ignore */ }
+  }
+}
+
+// Returns { id, via } or null. `via` names the path that resolved it
+// ('mapping' | 'deal-record' | 'deal-record-prefix') — useful in logs,
+// never exposed to the buyer.
+async function resolveRoomToken(s, token) {
+  const t = cleanStr(token, 128);
+  if (!t) return null;
+  const mappedId = roomMappingId(await readJson(s, roomKey(t), null));
+  if (mappedId) return { id: mappedId, via: 'mapping' };
+  const byRecord = await findDealByRoomToken(s, t);
+  if (byRecord) {
+    await healRoomMapping(s, t, byRecord);
+    return { id: byRecord.id, via: 'deal-record' };
+  }
+  if (t.length >= 8) {
+    const byPrefix = await findDealByRoomTokenPrefix(s, t);
+    if (byPrefix) {
+      await healRoomMapping(s, t, byPrefix);
+      return { id: byPrefix.id, via: 'deal-record-prefix' };
+    }
+  }
+  return null;
+}
+
 function newId(prefix, bytes) {
   return prefix + crypto.randomBytes(bytes).toString('hex');
 }
@@ -468,6 +569,16 @@ async function adminEnsureRoom(s, body, event) {
     if (cs) { d.compSummary = cs; changed = true; }
   }
   if (changed) { d.updatedAt = Date.now(); await writeJson(s, dealKey(d.id), d); }
+  // Legacy repair (Dec 5, 2026): a room created under the 81af7565
+  // deploy may have no room:{token} mapping, so the link in the blast
+  // would 404 on first click. Restore the mapping now, while the
+  // blast is being drafted — best-effort, never blocks the blast.
+  if (d.roomToken) {
+    const existing = roomMappingId(await readJson(s, roomKey(d.roomToken), null));
+    if (!existing) {
+      try { await writeJson(s, roomKey(d.roomToken), { id: d.id }); } catch (e) { /* ignore */ }
+    }
+  }
   const photos = (d.photos || []).map((p) => ({
     id: p.id, caption: p.caption || '', isCover: !!p.isCover, url: photoUrl(d.id, p.id),
   }));
@@ -701,9 +812,9 @@ function fmtMoney(n) {
 async function publicRoom(s, token) {
   const t = cleanStr(token, 128);
   if (!t) return bad('Missing token.');
-  const map = await readJson(s, roomKey(t), null);
-  if (!map || !map.id) return notFound('This deal room link is not valid.');
-  const d = await readJson(s, dealKey(map.id), null);
+  const resolved = await resolveRoomToken(s, t);
+  if (!resolved) return notFound('This deal room link is not valid.');
+  const d = await readJson(s, dealKey(resolved.id), null);
   if (!d) return notFound('This deal room link is not valid.');
   d.viewCount = (d.viewCount || 0) + 1;
   // best-effort view count — a lost increment here is harmless
@@ -718,9 +829,9 @@ async function publicRoom(s, token) {
 async function publicSubmitOffer(s, body, event) {
   const t = cleanStr(body.token, 128);
   if (!t) return bad('Missing token.');
-  const map = await readJson(s, roomKey(t), null);
-  if (!map || !map.id) return notFound('This deal room link is not valid.');
-  const d = await readJson(s, dealKey(map.id), null);
+  const resolved = await resolveRoomToken(s, t);
+  if (!resolved) return notFound('This deal room link is not valid.');
+  const d = await readJson(s, dealKey(resolved.id), null);
   if (!d) return notFound('This deal room link is not valid.');
   const buyerName = cleanStr(body.buyerName, 100);
   const amount = cleanNum(body.amount);
@@ -756,9 +867,9 @@ async function publicSubmitOffer(s, body, event) {
 async function publicSubmitWalkthrough(s, body, event) {
   const t = cleanStr(body.token, 128);
   if (!t) return bad('Missing token.');
-  const map = await readJson(s, roomKey(t), null);
-  if (!map || !map.id) return notFound('This deal room link is not valid.');
-  const d = await readJson(s, dealKey(map.id), null);
+  const resolved = await resolveRoomToken(s, t);
+  if (!resolved) return notFound('This deal room link is not valid.');
+  const d = await readJson(s, dealKey(resolved.id), null);
   if (!d) return notFound('This deal room link is not valid.');
   const buyerName = cleanStr(body.buyerName, 100);
   const preferredTime = cleanStr(body.preferredTime, 100);
@@ -897,7 +1008,11 @@ exports.handler = async (event) => {
 // actions take an explicit store so the regression suite can drive
 // them against an in-memory fake — no Blobs, no network.
 exports._test = {
+  publicRoom,
+  publicSubmitOffer,
   publicSubmitWalkthrough,
+  resolveRoomToken,
+  roomMappingId,
   adminWalkthroughs,
   adminEnsureRoom,
   adminList,

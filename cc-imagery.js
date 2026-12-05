@@ -136,6 +136,17 @@
     return isFinite(la) && isFinite(ln) && la >= -90 && la <= 90 && ln >= -180 && ln <= 180
       && !(la === 0 && ln === 0);
   }
+  /* US bounds (Dec 5, 2026, item 26 — all markets are US): lat 18–71.5,
+     lng -180–-66 (contiguous US + Alaska/Hawaii/PR/Guam). Coords
+     outside are NOT real coords — a geocoding artifact (Nominatim put
+     the name-only lead "John Smith" in Central Java, -7.15, 109.13).
+     Callers treat them as no coords: no aerial, no Street View from
+     the point — never a substitute photo of the wrong place. */
+  function isUSCoords(lat, lng) {
+    if (!hasCoords(lat, lng)) return false;
+    var la = Number(lat), ln = Number(lng);
+    return la >= 18 && la <= 71.5 && ln >= -180 && ln <= -66;
+  }
   function normAddress(a) {
     return String(a || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
   }
@@ -187,6 +198,7 @@
      US, no key. 140 m box, 800x500. Verified live for 5121 Bertha St. */
   function freshAerialSnapshot(lat, lng) {
     if (!hasCoords(lat, lng)) return null;
+    if (!isUSCoords(lat, lng)) return null; // bogus point: no substitute photo
     return {
       src: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?bbox='
         + bboxAround(lat, lng, 70) + '&bboxSR=3857&imageSR=3857&size=800,500&format=jpg&f=image',
@@ -213,7 +225,7 @@
     var fresh = freshAerialSnapshot(lat, lng);
     if (fresh) out.push({ src: fresh.src, label: fresh.label });
     if (googleKey) {
-      var loc = (hasCoords(lat, lng))
+      var loc = (isUSCoords(lat, lng))
         ? (lat + ',' + lng)
         : (address ? encodeURIComponent(String(address)) : '');
       if (loc) {
@@ -405,6 +417,7 @@
     TILES: TILES,
     COUNTY_SOURCES: COUNTY_SOURCES,
     hasCoords: hasCoords,
+    isUSCoords: isUSCoords,
     normAddress: normAddress,
     bboxAround: bboxAround,
     latLngToTile: latLngToTile,

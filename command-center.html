@@ -1893,26 +1893,48 @@ function initMap(){
     ccImagery.addBasemapSwitcher(ccMap,ccBaseLayer,{defaultKind:'street'});
   }
 }
+/* US-bounds check for map pins (Dec 5, 2026, item 26). Prefers the
+   cc-earth3d module's isUSCoords; the local copy keeps the guard when
+   the module failed to load. All markets are US: lat 18–71.5,
+   lng -180–-66 (contiguous US + Alaska/Hawaii/PR/Guam). */
+function ccIsUSCoords(lat,lng){
+  if(typeof ccEarth3d!=='undefined'&&ccEarth3d.isUSCoords) return ccEarth3d.isUSCoords(lat,lng);
+  var la=Number(lat),ln=Number(lng);
+  return isFinite(la)&&isFinite(ln)&&la>=18&&la<=71.5&&ln>=-180&&ln<=-66;
+}
 /* Lead pins via free Nominatim geocode (no credits, no key). Throttled
    to ~1 req/sec per Nominatim policy, max 9 leads, results cached for
    the page session so the 60s refresh never re-geocodes. If geocoding
    fails the map simply stays on its neutral US center — never a fake
-   pin, never a hardcoded market. */
+   pin, never a hardcoded market.
+   Dec 5, 2026 (item 26 — "John Smith" plotted in Indonesia): NEVER
+   geocode a NAME. The feed's address falls back to the opp name when
+   no address custom field exists (cc-data extractAddress), so the
+   name-only lead "John Smith" was sent to Nominatim, which answered
+   with a place in Central Java (-7.1531514, 109.1315726) — a pin in
+   Indonesia, a live Earth link to it, and fitBounds centering the map
+   on it. A lead is plottable only with a real street address (it must
+   carry a house number — a digit in the string). Geocode hits are
+   plotted only inside US bounds; anything else is cached as
+   no-location so the 60s refresh never re-geocodes it. */
 const _geoCache=new Map();
 async function updateMapPins(leads){
   if(!ccMap)return;
-  const todo=(leads||[]).slice(0,9).filter(l=>{const a=(l.address||l.name||'');return a.length>5&&!_geoCache.has(a.trim().toLowerCase());});
+  const todo=(leads||[]).slice(0,9).filter(l=>{const a=(l.address||'').trim();return a.length>5&&/\d/.test(a)&&!_geoCache.has(a.toLowerCase());});
   for(const lead of todo){
-    const addr=(lead.address||lead.name||'').trim();
+    const addr=lead.address.trim();
     const key=addr.toLowerCase();
     try{
       const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(addr),{headers:{'Accept':'application/json'}});
       const j=await r.json();
       if(j&&j[0]&&j[0].lat&&j[0].lon){
         const lat=parseFloat(j[0].lat),lon=parseFloat(j[0].lon);
-        _geoCache.set(key,{lat:lat,lon:lon});
-        const m=L.marker([lat,lon]).addTo(ccMap).bindPopup(esc(lead.address||lead.name)+' — score '+(lead.score!=null?Math.round(lead.score*10):'—')+' '+(typeof ccEarth3d!=='undefined'?ccEarth3d.earthButtonHtml(addr,lat,lon):''));
-        ccMarkers.push(m);
+        if(!ccIsUSCoords(lat,lon)){ _geoCache.set(key,null); }
+        else{
+          _geoCache.set(key,{lat:lat,lon:lon});
+          const m=L.marker([lat,lon]).addTo(ccMap).bindPopup(esc(lead.address||lead.name)+' — score '+(lead.score!=null?Math.round(lead.score*10):'—')+' '+(typeof ccEarth3d!=='undefined'?ccEarth3d.earthButtonHtml(addr,lat,lon):''));
+          ccMarkers.push(m);
+        }
       }else{_geoCache.set(key,null);}
     }catch(e){_geoCache.set(key,null);}
     await new Promise(res=>setTimeout(res,1100));
@@ -1923,6 +1945,11 @@ async function updateMapPins(leads){
 }
 function addMapPin(lat,lng,label){
   if(!ccMap||!lat||!lng)return;
+  /* Dec 5, 2026 (item 26): never plot — and never CENTER the map on —
+     coordinates outside the US. Bogus stored/geocoded coords (a name
+     geocoded to Indonesia) must not move the map; the Earth button in
+     the popup is disabled by the cc-earth3d US-bounds guard as well. */
+  if(!ccIsUSCoords(lat,lng))return;
   const m=L.marker([lat,lng]).addTo(ccMap).bindPopup(esc(label||'')+' '+(typeof ccEarth3d!=='undefined'?ccEarth3d.earthButtonHtml(label||'',lat,lng):''));
   ccMarkers.push(m);
   ccMap.setView([lat,lng],15);
