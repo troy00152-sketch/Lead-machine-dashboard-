@@ -83,10 +83,9 @@
 
 const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, stripForeignMonth } = require('./guards');
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
-const { isOfferAsk, evaluateOfferLoiGates, contactEmail, contactOwnerName, contactBuyerPrice, OFFER_LOI_HOLD_TAG, OFFER_LOI_SENT_TAG } = require('./offer-loi');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
-const { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, resolveNamedDay, resolveDayFromHistory, findBareTimePickSlot, buildInSchedulePickSlot, resolveNamedMonth, resolveSchedulingMonth, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion } = require('./booking');
+const { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, resolveNamedDay, resolveDayFromHistory, findBareTimePickSlot, buildInSchedulePickSlot, resolveNamedMonth, resolveSchedulingMonth, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, formatSlot, parseCounterTimes, findCounterTimeSlot, inWindowHour24, etDateParts } = require('./booking');
 const { ensureLeadOpportunity } = require('./pipeline');
 const wf = require('./wordfilter');
 
@@ -103,12 +102,17 @@ function noRescheduleAck(existing) {
     : 'No problem — thanks for letting us know.';
 }
 
+// Word-form clock time ("nine o'clock", "eleven o'clock") — the digit
+// patterns below miss these, and a seller countering in words is still
+// talking about WHEN to talk.
+const WORD_OCLOCK_RE = /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+o'?clock\b/i;
+
 // Offer fallback (Nov 9, 2026, Troy): a booking conversation NEVER ends in
 // "the team will confirm that time" — it ends in concrete times in Ashley's
 // format, or, when no real slot exists to offer, the handoff question
 // (which asks permission — it does not promise a callback).
-function offerOrHandoff(slots, prefix) {
-  const q = formatOfferQuestion(slots);
+function offerOrHandoff(slots, prefix, max = 4) {
+  const q = formatOfferQuestion(slots, max);
   if (q) return prefix ? `${prefix} ${q}` : q;
   return "I'm not sure on the exact times right now — want me to have my partner call you?";
 }
@@ -333,72 +337,6 @@ function createHandler(deps) {
     }
     log(`handoff-to-troy ${contactId}: ${reason}${windowLabel ? ` window=${windowLabel}` : ''}`);
     return respond(200, 'silence-handoff', { category: reason });
-  }
-
-  // 8.65.1 — AUTO-LOI attempt (Dec 3, 2026, Troy, voice: "make me an
-  // offer" sends the LOI automatically). Runs inside the priced-offer
-  // path only, after the guards / hours gate / booked-silence /
-  // no-property gate above — a sealed, DND'd, buyer, booked, or
-  // property-less contact never reaches here. Every gate lives in
-  // offer-loi.js; this function only sequences them and calls the
-  // runner's deps.offerLoi (absent in the standalone custom-bot tree
-  // and in tests that do not inject it — then nothing is attempted
-  // and the priced-offer text goes out exactly as today). The sent
-  // figure is the gates' offerAmount: the verified LAO for a house,
-  // the land offer (buyer price − fee) for a lot once the lot flag is
-  // on. Any failure returns {sent:false, blocked} — the caller falls
-  // through to today's priced-offer text unchanged. Never throws.
-  async function tryAutoOfferLoi({ contactId, contact, verifiedPrice, propertyAddress }) {
-    const offerLoi = deps.offerLoi;
-    if (!offerLoi || typeof offerLoi.getComps !== 'function' || typeof offerLoi.sendLoi !== 'function') {
-      return { sent: false, blocked: 'offer_loi_not_configured' };
-    }
-    const sellerEmail = contactEmail(contact);
-    if (!sellerEmail) return { sent: false, blocked: 'missing_seller_email' };
-    let comps = null;
-    try {
-      comps = await offerLoi.getComps(propertyAddress);
-    } catch (e) {
-      log(`auto-loi comps failed for ${contactId}: ${e.message}`);
-      return { sent: false, blocked: 'comps_unavailable' };
-    }
-    const gates = evaluateOfferLoiGates({
-      verifiedPrice, comps, contact, config, sellerEmail,
-      lotAutoSendEnabled: !!(config && config.lotAutoSendEnabled),
-      lotTargetFee: config && config.lotTargetFee,
-      buyerPrice: contactBuyerPrice(contact, config),
-    });
-    if (!gates.ok) {
-      // Lot / unknown-type holds are flagged for Troy (best-effort
-      // tag, no DND, no silence) — the thread falls through to
-      // today's behavior. Every lot hold carries propertyKind 'lot'.
-      if (gates.propertyKind === 'lot' || gates.reason === 'property_type_unknown') {
-        try { await hl.addTags(contactId, [OFFER_LOI_HOLD_TAG]); } catch (e) { log(`GUARD-ACTION-FAILED addTags ${OFFER_LOI_HOLD_TAG} ${contactId}: ${e.message}`); }
-      }
-      log(`auto-loi blocked for ${contactId}: ${gates.reason}`);
-      return { sent: false, blocked: gates.reason };
-    }
-    let send = null;
-    try {
-      send = await offerLoi.sendLoi({
-        toEmail: sellerEmail,
-        ownerName: contactOwnerName(contact),
-        propertyAddress,
-        offerAmount: gates.offerAmount,
-        listingVerified: true,
-        contactId,
-      });
-    } catch (e) {
-      log(`auto-loi send failed for ${contactId}: ${e.message}`);
-      return { sent: false, blocked: 'loi_send_failed' };
-    }
-    if (!send || !send.ok) {
-      log(`auto-loi blocked for ${contactId}: ${(send && send.code) || 'loi_send_blocked'}`);
-      return { sent: false, blocked: (send && send.code) || 'loi_send_blocked' };
-    }
-    try { await hl.addTags(contactId, [OFFER_LOI_SENT_TAG]); } catch (e) { log(`GUARD-ACTION-FAILED addTags ${OFFER_LOI_SENT_TAG} ${contactId}: ${e.message}`); }
-    log(`auto-loi sent for ${contactId}: offer=${gates.offerAmount} kind=${gates.propertyKind} property=${propertyAddress}`);
-    return { sent: true, toEmail: sellerEmail, offerAmount: gates.offerAmount, propertyKind: gates.propertyKind };
   }
 
   async function generate(system, messages) {
@@ -955,7 +893,7 @@ function createHandler(deps) {
       bookable = slots;
     }
 
-    // The seller's market timezone (Central for Kansas City and Alabama) is
+    // The seller's market timezone (Central ONLY for Kansas City) is
     // needed by the window-aware paths below (moved up from the window
     // block: the decline re-fetch and the window block both need it).
     const displayTz = displayTimeZoneFor(evt.toNumber, config);
@@ -973,7 +911,22 @@ function createHandler(deps) {
 
     // Decline of the offered day(s).
     let extraNote = '';
+    // The ORIGINAL offer (before any decline re-fetch reassigns `slots`):
+    // a seller countering with their own time books on the offered day,
+    // and the counter-time branch below needs the day the offer was on.
+    const offeredSlots = slots;
+    const offerDay = offeredSlots.length ? (() => {
+      const p = etDateParts(new Date(offeredSlots[0].startISO), config.timezone);
+      return { date: new Date(Date.UTC(p.y, p.m - 1, p.d, 12)) };
+    })() : null;
+    // How many times the deterministic offer sites may render (Dec 4,
+    // Troy): 4 for the first offer, 8 for a decline follow-up's longer
+    // list. The model path has no cap — it lists every slot it is given.
+    let offerMax = config.slotOfferCount || 4;
     const decline = detectDecline(inboundText, slots);
+    // A TIME decline (the seller refused specific times, not a day) —
+    // days stay offered, only the named times are refused.
+    const isTimeDecline = decline.declined && (decline.times || []).length > 0;
     // NO-RESCHEDULE RULE (Oct 24, 6:12 PM, Troy): the bot ONLY books. A
     // decline from a BOOKED seller is acknowledged and the booking is
     // left exactly as it is — no new days, no move, no cancel. Changes
@@ -1006,6 +959,25 @@ function createHandler(deps) {
       extraNote +=
         `The seller just said they can't make ${decline.days.join(' / ')} — do NOT offer ` +
         `${decline.days.join(' / ')} again. Offer the other times below instead. `;
+    } else if (isTimeDecline) {
+      // Dec 4, 2026 (Troy — time-decline): the seller refused specific
+      // TIMES, not the day — offer MORE times across the day (the longer
+      // list, 9/10/11/1/2/3/3:30/4:30), never the refused ones. The
+      // window stays the constraint for a windowed seller.
+      try {
+        const nextSlots = recoveredWindow
+          ? await getWindowSlots(hl, config, recoveredWindow, now(), { excludeDays: decline.days, excludeTimes: decline.times, more: true, timeZone: displayTz })
+          : await getOfferSlots(hl, config, now(), { excludeDays: decline.days, excludeTimes: decline.times, more: true });
+        if (nextSlots.length) { slots = nextSlots; offerMax = 8; }
+      } catch (e) {
+        log(`decline re-fetch failed: ${e.message} — keeping original slots`);
+      }
+      const refusedLabels = (decline.times || [])
+        .map((iso) => formatSlot(iso, config.timezone, now()))
+        .join(', ');
+      extraNote +=
+        `The seller just said they can't make ${refusedLabels || 'those times'} — do NOT offer those times again. ` +
+        `Offer the MORE times below instead — all of them, across the day. `;
     }
     if (existing.length) {
       const labels = existing.map((a) => a.title || a.startTime).join('; ');
@@ -1056,7 +1028,8 @@ function createHandler(deps) {
     // availability window (Nov 9 Charday round 2). The current
     // message's own day still wins.
     const hasBareTime = /\b\d{1,2}:\d{2}\b/.test(inboundText)
-      || /\b\d{1,2}\s*([ap])\.?m\.?\b/i.test(inboundText);
+      || /\b\d{1,2}\s*([ap])\.?m\.?\b/i.test(inboundText)
+      || WORD_OCLOCK_RE.test(inboundText);
     const historyDay = !existing.length && hasBareTime ? resolveDayFromHistory(history, now(), config.timezone) : null;
     const namedDay = !existing.length ? (resolveNamedDay(inboundText, now(), config.timezone) || historyDay) : null;
     if (namedDay && !declinedSet.has(namedDay.weekday) && !namedMonth) {
@@ -1066,7 +1039,7 @@ function createHandler(deps) {
       } else {
         let dayFetchOk = false;
         try {
-          daySlots = await getDaySlots(hl, config, namedDay, now());
+          daySlots = await getDaySlots(hl, config, namedDay, now(), { excludeTimes: decline.times, more: isTimeDecline });
           dayFetchOk = true;
         } catch (e) {
           log(`day slots load failed: ${e.message}`);
@@ -1077,13 +1050,14 @@ function createHandler(deps) {
         // feed data, only when the feed has none.
         if (!daySlots.length) {
           try {
-            daySlots = await getSyntheticDaySlots(hl, config, namedDay, now());
+            daySlots = await getSyntheticDaySlots(hl, config, namedDay, now(), { excludeTimes: decline.times, more: isTimeDecline });
           } catch (e) {
             log(`synthetic day slots load failed: ${e.message}`);
           }
         }
         if (daySlots.length) {
           slots = daySlots;
+          if (isTimeDecline) offerMax = 8;
           extraNote += `The seller asked about ${dayLabel} — offer ONLY these ${dayLabel} times below. Do NOT fall back to other days, and do NOT defer ${dayLabel} to Troy. `;
         } else if (dayFetchOk) {
           // Dec 1, 2026, Michael Wilson: zero slots on the seller's
@@ -1097,6 +1071,7 @@ function createHandler(deps) {
           const dayBookingTalk = !!resolveNamedDay(inboundText, now(), config.timezone)
             || /\b\d{1,2}:\d{2}\b/.test(inboundText)
             || /\b\d{1,2}\s*([ap])\.?m\.?\b/i.test(inboundText)
+            || WORD_OCLOCK_RE.test(inboundText)
             || /\b(call|talk|chat|set ?up|schedule|book|appointment|meet)\b/i.test(inboundText)
             || decline.declined;
           if (dayBookingTalk) {
@@ -1148,7 +1123,11 @@ function createHandler(deps) {
     const datePick = findDatePick(inboundText, now(), config.timezone);
     if (datePick) {
       try {
-        dateDaySlots = await getDaySlots(hl, config, { date: new Date(Date.UTC(datePick.year, datePick.month, datePick.day, 12)) }, now());
+        // `all`: the pick verifies against the FULL day's feed, not the
+        // spread offer — a "December 15 at 8:00 am" pick must match the
+        // feed's 8:00 AM, and the synthetic-fallback gate below ("feed
+        // returned NOTHING for the date") must see the real day list.
+        dateDaySlots = await getDaySlots(hl, config, { date: new Date(Date.UTC(datePick.year, datePick.month, datePick.day, 12)) }, now(), { all: true });
         const matches = dateDaySlots.filter((s) => datePick.times.some((t) => s.label.includes(t)));
         if (matches.length === 1) datePickSlot = matches[0];
       } catch (e) {
@@ -1194,18 +1173,20 @@ function createHandler(deps) {
     const isBookingTalk = !!currentWindow || !!datePick || !!namedDay || !!namedMonth
       || /\b\d{1,2}:\d{2}\b/.test(inboundText)
       || /\b\d{1,2}\s*([ap])\.?m\.?\b/i.test(inboundText)
+      || WORD_OCLOCK_RE.test(inboundText)
       || /\b(call|talk|chat|set ?up|schedule|book|appointment|meet)\b/i.test(inboundText)
       || decline.declined;
     if (window) {
       let windowFetchOk = false;
       try {
-        windowSlots = await getWindowSlots(hl, config, window, now(), { excludeDays: decline.days, timeZone: displayTz });
+        windowSlots = await getWindowSlots(hl, config, window, now(), { excludeDays: decline.days, excludeTimes: decline.times, more: isTimeDecline, timeZone: displayTz });
         windowFetchOk = true;
       } catch (e) {
         log(`window slots load failed: ${e.message}`);
       }
       if (windowSlots.length) {
         slots = windowSlots;
+        if (isTimeDecline) offerMax = 8;
         extraNote += `The seller is only available ${window.label} — offer ONLY these times below. Do NOT fall back to other times, and do NOT defer ${window.label} to Troy. `;
       } else if (windowFetchOk && isBookingTalk) {
         // Round 2: the window has NO bookable slots (the Seller Calls
@@ -1224,10 +1205,19 @@ function createHandler(deps) {
       }
     }
 
-    // Market timezone (Oct 29, 2026, Troy; Alabama added Dec 3, 2026):
-    // the seller sees times in their market's local timezone — Central
-    // for Kansas City and Alabama (Birmingham), Eastern for the other
-    // markets. Labels are re-rendered here; every ISO
+    // Dec 4, 2026 (Troy): refused times NEVER appear in the offer again
+    // — a backstop for any path that did not re-fetch (a failed fetch
+    // leaves the original offer in `slots`). The verification pools
+    // (bookable / pickPool) are NOT filtered: a pick is verified against
+    // real free slots, and a seller changing their mind is their choice.
+    if (isTimeDecline && (decline.times || []).length) {
+      const refusedSet = new Set(decline.times);
+      slots = slots.filter((s) => !refusedSet.has(s.startISO));
+    }
+
+    // Market timezone (Oct 29, 2026, Troy): the seller sees times in their
+    // market's local timezone — Central ONLY for Kansas City, Eastern for
+    // the other four markets. Labels are re-rendered here; every ISO
     // underneath is an absolute instant, so the calendar booking lands on
     // the correct moment automatically. (displayTz was computed above the
     // window block; the window hours themselves were evaluated in it.)
@@ -1287,7 +1277,16 @@ function createHandler(deps) {
     }
     // Same-day offers: the generic offer list is the pick pool — a bare
     // time matching exactly one offered slot is a pick, not a question.
-    if (!pickSlot && !decline.declined && slots.length) {
+    // Dec 4, 2026 (Troy, spread rule): NOT on an explicit date pick —
+    // "December 15 at 9:00 am" names a DATE, and the date path above
+    // already decided it (booked, or conflict → model). The spread
+    // offer often holds exactly one slot at that time, so the bare-time
+    // match would hijack the date pick and book the WRONG day (the old
+    // 4-slot offer masked this by matching the time on two days and
+    // returning null as ambiguous). An ordinal date ("the 15th") the
+    // date parser does not resolve is the same hijack — skip it too.
+    // The model still sees the date + the slots, so nothing is lost.
+    if (!pickSlot && !decline.declined && !datePick && !/\b\d{1,2}(?:st|nd|rd|th)\b/i.test(inboundText) && slots.length) {
       pickSlot = findBareTimePickSlot(inboundText, slots);
     }
     // Dec 1, 2026, Troy (hard lock) — BOT BOOKS IN-SCHEDULE TIMES: a
@@ -1302,6 +1301,28 @@ function createHandler(deps) {
     // the date but not the time means the time is genuinely taken).
     if (!pickSlot && !decline.declined && namedDay && !datePick && !declinedSet.has(namedDay.weekday)) {
       pickSlot = buildInSchedulePickSlot(inboundText, namedDay, now(), config.timezone, config.slotDaysAhead || 5);
+    }
+    // Dec 4, 2026 (Troy — SELLER NAMES A TIME → BOOK IT): a seller
+    // answering the offer with their own time ("I can't make nine
+    // o'clock. How about eleven o'clock?") BOOKS that time. The pick
+    // branches above are all gated on !decline.declined, which is why
+    // a decline+proposal fell through to the model — this branch runs
+    // ONLY on a decline. The counter day is the named day when one
+    // was resolved, else the day of the first ORIGINAL offered slot.
+    // A proposed time with no free slot at that exact start is a
+    // genuine calendar conflict — the ONLY refusal Troy allows — so it
+    // is NOT booked; counterTaken (below) tells the model to offer the
+    // remaining times instead. Existing bookings are untouched here:
+    // the pick block below acks a booked seller and never moves them.
+    let counterTaken = [];
+    if (!pickSlot && decline.declined && !existing.length) {
+      const counterDay = namedDay || offerDay;
+      const counter = findCounterTimeSlot(inboundText, counterDay, pickPool, now(), config.timezone);
+      if (counter) {
+        pickSlot = counter;
+      } else {
+        counterTaken = parseCounterTimes(inboundText).proposed;
+      }
     }
     if (pickSlot) {
       // NO-RESCHEDULE RULE: a booked seller naming a new time is a move
@@ -1367,6 +1388,26 @@ function createHandler(deps) {
         return respond(200, 'booked-and-replied');
       }
       // Booking failed: fall through to the model (logged above).
+    }
+
+    // Dec 4, 2026 (Troy): the seller countered with times that are NOT
+    // open — genuinely booked, or outside working hours (the only
+    // refusals allowed). Tell the model plainly so it offers the
+    // remaining free times below instead of re-offering the taken ones
+    // (or the refused ones).
+    if (counterTaken.length) {
+      const takenLabels = counterTaken.map((m) => {
+        const mm = String(m.minute).padStart(2, '0');
+        if (m.meridiem) return `${m.hour12}:${mm} ${m.meridiem}M`;
+        const reading = inWindowHour24(m.hour12, m.minute, null);
+        if (reading) {
+          const h12 = reading.hour24 % 12 || 12;
+          return `${h12}:${mm} ${reading.hour24 >= 12 ? 'PM' : 'AM'}`;
+        }
+        return `${m.hour12}:${mm}`;
+      }).join(', ');
+      extraNote +=
+        `The seller asked for ${takenLabels}, but ${counterTaken.length > 1 ? 'those times are' : 'that time is'} not open — do NOT offer ${counterTaken.length > 1 ? 'them' : 'it'} again. Offer the remaining times below instead. `;
     }
 
     // 8.6 — deterministic month offer (Oct 25, 8:03 AM lesson): a seller
@@ -1477,57 +1518,31 @@ function createHandler(deps) {
     // listing-verified marker stamped by the auto-pricing rollout when
     // the listed-first gate returned a verified not-listed). The number
     // stated is the LAO — the opening offer — exactly the figure the
-    // number guard already allows. Exception (Dec 3, lot gate): a lot
-    // LOI sent on land math fires this text on the land offer even with
-    // no house verified price on file — the land offer is itself a
-    // verified number (buyer price − fee), never an invention. No
-    // verified price (unverified listing, or no price at all) → this
-    // path does not fire and the seller falls through to the existing
-    // strike flow untouched; a number is never invented and an
-    // unverified listing status is never treated as cleared. Slots here are the final, window-aware
+    // number guard already allows. No verified price (unverified
+    // listing, or no price at all) → this path does not fire and the
+    // seller falls through to the existing strike flow untouched; a
+    // number is never invented and an unverified listing status is
+    // never treated as cleared. Slots here are the final, window-aware
     // offer list: an evenings-only seller hears the number with NO
     // times rather than daytime times outside their window (Nov 9
     // doctrine), and zero slots with no window falls back to asking
     // when works — never a deferral, never invented times.
-    // 8.65.1 runs inside this block (see tryAutoOfferLoi above): an
-    // explicit written-offer ask ("make me an offer", "send me the
-    // LOI") ALSO attempts the LOI email through the LOI lane when
-    // every gate holds. A plain number ask ("what's your offer") only
-    // ever earns the text below — no LOI. Any gate failure or lane
-    // refusal leaves this text byte-identical to today; the LOI is
-    // mentioned in the text ONLY when it actually sent.
-    if (isPriceAsk(inboundText) || isOfferAsk(inboundText)) {
+    if (isPriceAsk(inboundText)) {
       const verifiedPrice = getVerifiedPrice(contact, config);
-      let loiSent = null;
-      let loiBlocked = null;
-      if (isOfferAsk(inboundText)) {
-        const loi = await tryAutoOfferLoi({ contactId: evt.contactId, contact, verifiedPrice, propertyAddress });
-        if (loi.sent) loiSent = loi;
-        else if (loi.blocked !== 'offer_loi_not_configured') loiBlocked = loi.blocked;
-      }
-      // The stated figure: the LOI's offer when one sent (house = the
-      // verified LAO; lot = the land offer, buyer price − fee), else
-      // the verified LAO. A lot LOI can send with NO house verified
-      // price on file — the land path prices itself — so the text goes
-      // out on the LOI's offer even when verifiedPrice is null. No
-      // stated offer at all → fall through to the strike/model flow.
-      const statedOffer = loiSent ? loiSent.offerAmount : (verifiedPrice ? verifiedPrice.lao : null);
-      if (statedOffer !== null && statedOffer !== undefined) {
-        const offerQ = formatOfferQuestion(slots);
-        const placeWord = loiSent && loiSent.propertyKind === 'lot' ? 'the lot' : 'the place';
-        const priceLine = `I can give you a straight number on it — we could do $${statedOffer.toLocaleString('en-US')} cash for ${placeWord}, as-is.`;
-        const loiNote = loiSent ? ` I just emailed the written offer to ${loiSent.toEmail} — check your inbox.` : '';
+      if (verifiedPrice) {
+        const offerQ = formatOfferQuestion(slots, offerMax);
+        const priceLine = `I can give you a straight number on it — we could do $${verifiedPrice.lao.toLocaleString('en-US')} cash for the place, as-is.`;
         const pricedText = offerQ
-          ? `${priceLine}${loiNote} ${offerQ}`
-          : (window ? `${priceLine}${loiNote}` : `${priceLine}${loiNote} When's a good time for a quick chat with my partner?`);
+          ? `${priceLine} ${offerQ}`
+          : (window ? priceLine : `${priceLine} When's a good time for a quick chat with my partner?`);
         try {
           await hl.sendSms({ contactId: evt.contactId, conversationId, message: pricedText, fromNumber: replyFromNumber });
         } catch (e) {
           log(`send failed for ${evt.contactId}: ${e.message}`);
           return respond(200, 'send-failed');
         }
-        log(`outcome=priced-offer action=priced-offer offer=${statedOffer} booked=false moved=false cancelled=false`);
-        return respond(200, 'priced-offer', loiSent ? { loiSent: true } : (loiBlocked ? { loiSent: false, loiBlocked } : {}));
+        log(`outcome=priced-offer action=priced-offer lao=${verifiedPrice.lao} booked=false moved=false cancelled=false`);
+        return respond(200, 'priced-offer');
       }
     }
 
@@ -1735,7 +1750,7 @@ function createHandler(deps) {
           // Nothing on file: say so honestly — and offer the real times
           // instead of ending on "let me know if you'd like to set a
           // time" (Nov 9, Troy: a booking conversation ends in times).
-          const q = formatOfferQuestion(slots);
+          const q = formatOfferQuestion(slots, offerMax);
           text = q
             ? `No problem — I don't see a booking on file for you, so there's nothing to cancel. ${q}`
             : "No problem — I don't see a booking on file for you, so there's nothing to cancel. Just let me know if you'd like to set a time.";
@@ -1757,7 +1772,7 @@ function createHandler(deps) {
           // team either. Offer the real times instead (Nov 9, Troy).
           text = existing.length
             ? noRescheduleAck(existing)
-            : offerOrHandoff(slots, "That time isn't open.");
+            : offerOrHandoff(slots, "That time isn't open.", offerMax);
         }
       }
     }
@@ -1821,14 +1836,14 @@ function createHandler(deps) {
           // instead of deferring (Nov 9, Troy). Never re-offer the slot
           // that just failed.
           const remaining = (slots || []).filter((s) => s.startISO !== slot.startISO);
-          text = offerOrHandoff(remaining, "I couldn't lock that one in.");
+          text = offerOrHandoff(remaining, "I couldn't lock that one in.", offerMax);
         }
         } // end address-guard else
       } else {
         // Structured book naming a time that is not a free slot: do NOT
         // send the model's confirmation for a booking that does not exist.
         // Offer the real times instead of deferring (Nov 9, Troy).
-        text = offerOrHandoff(slots, "That time isn't open.");
+        text = offerOrHandoff(slots, "That time isn't open.", offerMax);
       }
     } else if (result.action === 'cancel') {
       // NO-CANCEL RULE (Oct 24, 7:44 PM, Troy): the bot NEVER cancels an
@@ -1842,7 +1857,7 @@ function createHandler(deps) {
         // cancellation that never existed — and offer the real times
         // instead of ending on "let me know if you'd like to set a
         // time" (Nov 9, Troy: a booking conversation ends in times).
-        const q = formatOfferQuestion(slots);
+        const q = formatOfferQuestion(slots, offerMax);
         text = q
           ? `No problem — I don't see a booking on file for you, so there's nothing to cancel. ${q}`
           : "No problem — I don't see a booking on file for you, so there's nothing to cancel. Just let me know if you'd like to set a time.";
@@ -1867,7 +1882,7 @@ function createHandler(deps) {
     if (!text || !text.trim()) {
       // Last-resort empty-send guard: offer real times rather than a
       // deferral (Nov 9, Troy); the handoff question when none exist.
-      text = offerOrHandoff(slots);
+      text = offerOrHandoff(slots, undefined, offerMax);
     }
     // Dec 1, 2026, Michael Wilson — OFFER IDEMPOTENCY: the 1:53 PM
     // "okay" re-fired the byte-identical 1:51 PM offer ("That time

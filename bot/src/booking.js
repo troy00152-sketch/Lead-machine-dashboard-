@@ -66,6 +66,68 @@ function etDateParts(date, timeZone) {
   return { y: get('year'), m: get('month'), d: get('day') };
 }
 
+// ── Time-offer spread (Troy, Dec 4, 2026, live voice call) ──────────────
+// First offer = 4 times SPREAD across the working day, anchors ~9:00 AM,
+// ~11:00 AM, ~2:00 PM, ~4:30 PM — NOT the first 4 chronological slots
+// (Kingrey got Sat 8:00/8:30/9:00 AM bunched in the morning). The decline
+// follow-up is the LONGER list, 8 anchors: 9, 10, 11, 1, 2, 3, 3:30,
+// 4:30. Anchors are minutes since midnight in the bot timezone (ET).
+// Every offered slot is a real free slot from the feed — never invented.
+const SPREAD_ANCHORS = [9 * 60, 11 * 60, 14 * 60, 16 * 60 + 30];
+const MORE_SPREAD_ANCHORS = [9 * 60, 10 * 60, 11 * 60, 13 * 60, 14 * 60, 15 * 60, 15 * 60 + 30, 16 * 60 + 30];
+
+/** Minutes since midnight for a timestamp in the given zone —
+ * minutesInZone() is defined further down this file (used by the
+ * synthetic-slot check) and is hoisted, so spreadAcrossDay can call it. */
+
+/**
+ * Spread real free slots across the working day. `keptIsos` is the
+ * chronological, already-filtered feed (future, in-window, day-excluded).
+ * For each anchor in order, take the first UNUSED slot on the earliest
+ * day at-or-after that anchor; if a day cannot fill every anchor, the
+ * unfilled anchors continue into the next day(s). Returns the picked
+ * ISOs in chronological order. On a thin feed fewer than the anchor
+ * count come back — that is the honest consequence of the rule (a
+ * morning-only feed yields the 9:00 anchor only); nothing is invented
+ * to pad the list.
+ */
+function spreadAcrossDay(keptIsos, timeZone, anchors) {
+  const byDay = new Map();
+  const dayOrder = [];
+  for (const iso of keptIsos) {
+    const p = etDateParts(new Date(iso), timeZone);
+    const key = `${p.y}-${p.m}-${p.d}`;
+    if (!byDay.has(key)) { byDay.set(key, []); dayOrder.push(key); }
+    byDay.get(key).push(iso);
+  }
+  const filled = new Array(anchors.length).fill(null);
+  const used = new Set();
+  for (const key of dayOrder) {
+    if (filled.every(Boolean)) break;
+    const daySlots = byDay.get(key);
+    for (let a = 0; a < anchors.length; a++) {
+      if (filled[a]) continue;
+      const pick = daySlots.find(
+        (iso) => !used.has(iso) && minutesInZone(iso, timeZone) >= anchors[a]
+      );
+      if (pick) { filled[a] = pick; used.add(pick); }
+    }
+  }
+  return filled
+    .filter(Boolean)
+    .sort((x, y) => new Date(x).getTime() - new Date(y).getTime());
+}
+
+/** Turn feed ISOs into the slot objects the handler renders. */
+function toSlotObjects(isos, timeZone, now) {
+  return isos.map((iso) => ({
+    startISO: iso,
+    // HL calendars here run 30-minute slots (Paula Thomas calendar spec).
+    endISO: new Date(new Date(iso).getTime() + 30 * 60 * 1000).toISOString(),
+    label: formatSlot(iso, timeZone, now),
+  }));
+}
+
 /**
  * Resolve a day the seller named ("Friday", "tomorrow", "next Saturday")
  * to its next occurrence on/after today (ET). Returns
@@ -115,25 +177,50 @@ function resolveNamedDay(text, now = new Date(), timeZone) {
  * results are filtered to that ET date, so a "Friday" request can never
  * book a Monday slot by mistake.
  */
-async function getDaySlots(hl, config, namedDay, now = new Date()) {
+async function getDaySlots(hl, config, namedDay, now = new Date(), opts = {}) {
   if (!config.calendarId || !namedDay) return [];
   const start = namedDay.date.getTime() - 12 * 60 * 60 * 1000;
   const end = namedDay.date.getTime() + 36 * 60 * 60 * 1000;
   const raw = await hl.getFreeSlots(config.calendarId, start, end);
   const target = etDateParts(namedDay.date, config.timezone);
+  const refused = new Set(opts.excludeTimes || []);
   const kept = raw.filter((iso) => {
     const p = etDateParts(new Date(iso), config.timezone);
     return (
       p.y === target.y && p.m === target.m && p.d === target.d &&
       new Date(iso).getTime() > now.getTime() + 60 * 60 * 1000 &&
-      inBookingWindow(iso, config.timezone)
+      inBookingWindow(iso, config.timezone) &&
+      !refused.has(iso)
     );
   });
-  return kept.slice(0, config.slotOfferCount || 4).map((iso) => ({
-    startISO: iso,
-    endISO: new Date(new Date(iso).getTime() + 30 * 60 * 1000).toISOString(),
-    label: formatSlot(iso, config.timezone, now),
-  }));
+  // Dec 4, 2026 (Troy): a named day spreads across the day (9/11/2/4:30),
+  // same as the default offer — never the morning run. `more` (decline
+  // follow-up) offers the longer 8-anchor list on that day.
+  // Two escapes, both about never overriding feed data:
+  //  - `opts.all` (explicit-date pick path): the FULL day's feed,
+  //    chronological and uncapped — a pick for 8:00 AM must match the
+  //    feed's 8:00 AM, and the "feed has the date" gate must see the
+  //    real day list, not the spread subset.
+  //  - Spread empty but the feed HAS slots that day (all before the
+  //    9:00 anchor, e.g. 8:00/8:30 only): offer the day's REAL free
+  //    slots, chronological — never an empty list. An empty list would
+  //    fire the synthetic fallback and invent 9:00/11:00/2:00/4:30
+  //    over feed data that says those times are taken (the Dec 4
+  //    feed-authority guard), and a false "fully booked" handoff would
+  //    hide real free slots from a seller who asked for THAT day.
+  if (opts.all) {
+    return toSlotObjects(kept, config.timezone, now);
+  }
+  const anchors = opts.more ? MORE_SPREAD_ANCHORS : SPREAD_ANCHORS;
+  const spread = spreadAcrossDay(kept, config.timezone, anchors);
+  if (spread.length) {
+    return toSlotObjects(spread, config.timezone, now);
+  }
+  if (kept.length) {
+    const cap = opts.more ? 8 : (config.slotOfferCount || 4);
+    return toSlotObjects(kept.slice(0, cap), config.timezone, now);
+  }
+  return [];
 }
 
 /**
@@ -143,6 +230,10 @@ async function getDaySlots(hl, config, namedDay, now = new Date()) {
  *
  * opts.excludeDays: weekday names (e.g. ['Monday']) to skip — used when the
  * seller just declined those days, so the next offer is genuinely new days.
+ * opts.excludeTimes: offered-slot startISOs the seller already declined —
+ * a time-decline follow-up never re-offers them.
+ * opts.more: decline follow-up — the LONGER list (8 anchors, 9/10/11/1/2/
+ * 3/3:30/4:30) instead of the default 4-anchor spread.
  */
 async function getOfferSlots(hl, config, now = new Date(), opts = {}) {
   if (!config.calendarId) return [];
@@ -152,27 +243,23 @@ async function getOfferSlots(hl, config, now = new Date(), opts = {}) {
   const future = raw.filter((iso) => new Date(iso).getTime() > start + 60 * 60 * 1000);
   const inWindow = future.filter((iso) => inBookingWindow(iso, config.timezone));
   const excluded = new Set((opts.excludeDays || []).map((d) => String(d).toLowerCase()));
-  const kept = excluded.size
-    ? inWindow.filter((iso) => {
-        const day = new Intl.DateTimeFormat('en-US', {
-          timeZone: config.timezone,
-          weekday: 'long',
-        }).format(new Date(iso)).toLowerCase();
-        return !excluded.has(day);
-      })
-    : inWindow;
-  // Dec 4, 2026 (Paul, Troy): NO spacing — Ashley offers every half-hour
-  // slot, consecutive (Mon 8:00/8:30/9:00/9:30 AM). The Nov 27 mirror
-  // spaced offers >=3h apart (the Sam/HL booking-widget rule), which is
-  // why Paul heard "today 4:30 PM, Saturday 8:00 AM, Saturday 11:00 AM"
-  // instead of the half-hour run. The cap (slotOfferCount, default 4) is
-  // the short-times cap; consecutiveness is the format.
-  return kept.slice(0, config.slotOfferCount || 4).map((iso) => ({
-    startISO: iso,
-    // HL calendars here run 30-minute slots (Paula Thomas calendar spec).
-    endISO: new Date(new Date(iso).getTime() + 30 * 60 * 1000).toISOString(),
-    label: formatSlot(iso, config.timezone, now),
-  }));
+  const refused = new Set(opts.excludeTimes || []);
+  const kept = inWindow.filter((iso) => {
+    if (refused.has(iso)) return false;
+    if (!excluded.size) return true;
+    const day = new Intl.DateTimeFormat('en-US', {
+      timeZone: config.timezone,
+      weekday: 'long',
+    }).format(new Date(iso)).toLowerCase();
+    return !excluded.has(day);
+  });
+  // Dec 4, 2026 (Troy): SPREAD, not consecutive. The Dec 4 "NO spacing —
+  // consecutive half-hours" rule (Paul) is SUPERSEDED: the first offer is
+  // 4 times across the day (9/11/2/4:30 anchors, nearest real free slot
+  // at/after each), and a decline gets the longer 8-anchor list. Every
+  // slot is a real feed slot — never invented; a thin feed yields fewer.
+  const anchors = opts.more ? MORE_SPREAD_ANCHORS : SPREAD_ANCHORS;
+  return toSlotObjects(spreadAcrossDay(kept, config.timezone, anchors), config.timezone, now);
 }
 
 /**
@@ -637,12 +724,12 @@ function buildSlot(startMs, timeZone, now = new Date()) {
  * events instead of the free-slots feed. Oct 24, 8:35 PM lesson: the
  * feed returns nothing past ~5 days (Friday, 6 days out, came back
  * empty with no error) — so a far-out day that the feed has no data
- * for is checked here: same 4 morning times the calendar offers
- * near-term, minus anything an existing event overlaps. Sunday yields
- * nothing (not a working day). ONLY used when the feed returned empty
- * for the date — never to override feed data.
+ * for is checked here: the spread anchors (9/11/2/4:30), minus anything
+ * an existing event overlaps. Sunday yields nothing (not a working day).
+ * ONLY used when the feed returned empty for the date — never to
+ * override feed data. `opts.more` uses the 8-anchor longer list.
  */
-async function getSyntheticDaySlots(hl, config, day, now = new Date()) {
+async function getSyntheticDaySlots(hl, config, day, now = new Date(), opts = {}) {
   if (!config.calendarId || !day) return [];
   const tz = config.timezone;
   // Accepts a namedDay ({ date: noon UTC on the ET date }) or a plain
@@ -651,11 +738,16 @@ async function getSyntheticDaySlots(hl, config, day, now = new Date()) {
     ? (() => { const p = etDateParts(day.date, tz); return { year: p.y, month: p.m - 1, day: p.d }; })()
     : { year: day.year, month: day.month, day: day.day };
   const busy = await dayBusyEvents(hl, config, etDay);
+  const anchors = opts.more ? MORE_SPREAD_ANCHORS : SPREAD_ANCHORS;
+  const refused = new Set(opts.excludeTimes || []);
   const slots = [];
-  for (const [hh, mm] of [[8, 0], [8, 30], [9, 0], [9, 30]]) {
+  for (const mins of anchors) {
+    const hh = Math.floor(mins / 60);
+    const mm = mins % 60;
     const startMs = zonedTimeToUtc(etDay.year, etDay.month, etDay.day, hh, mm, tz);
     if (startMs <= now.getTime() + 60 * 60 * 1000) continue;
     const iso = new Date(startMs).toISOString();
+    if (refused.has(iso)) continue;
     if (!inBookingWindow(iso, tz)) continue;
     if (slotOverlapsBusy(startMs, startMs + 30 * 60 * 1000, busy)) continue;
     slots.push(buildSlot(startMs, tz, now));
@@ -849,9 +941,11 @@ async function getWindowSlots(hl, config, window, now = new Date(), opts = {}) {
   const startMin = Math.max(window.startMin, (config.hoursStart ?? 8) * 60);
   const endMin = Math.min(window.endMin, (config.hoursEnd ?? 21) * 60);
   const excluded = new Set((opts.excludeDays || []).map((d) => String(d).toLowerCase()));
+  const refused = new Set(opts.excludeTimes || []);
   const kept = (raw || []).filter((iso) => {
     const t = new Date(iso).getTime();
     if (t <= start + 60 * 60 * 1000) return false;
+    if (refused.has(iso)) return false;
     const wd = weekdayShortInZone(iso, tz);
     if (wd === 'Sun') return false;
     if (window.weekendsOnly && wd !== 'Sat') return false;
@@ -863,10 +957,14 @@ async function getWindowSlots(hl, config, window, now = new Date(), opts = {}) {
     }
     return true;
   });
-  // Dec 4, 2026 (Paul, Troy): NO spacing here either — same Ashley
-  // format as getOfferSlots: every half-hour slot in the window,
-  // consecutive. (Was: spaceSlots, Nov 27 mirror — removed, see above.)
-  return kept.slice(0, config.slotOfferCount || 4).map((iso) => ({
+  // Dec 4, 2026 (Paul, Troy): NO spacing here — every half-hour slot in
+  // the window, consecutive. (Was: spaceSlots, Nov 27 mirror — removed,
+  // see above.) Under Troy's Dec 4 spread rule the WINDOWED offer stays
+  // consecutive — the window IS the constraint — while the default and
+  // named-day offers spread. `more` lifts the cap to 8 for a decline
+  // follow-up (still consecutive inside the window).
+  const cap = opts.more ? 8 : (config.slotOfferCount || 4);
+  return kept.slice(0, cap).map((iso) => ({
     startISO: iso,
     endISO: new Date(new Date(iso).getTime() + 30 * 60 * 1000).toISOString(),
     label: formatSlot(iso, tz, now),
@@ -1023,15 +1121,193 @@ function findBareTimePickSlot(text, daySlots) {
   return matches.length === 1 ? matches[0] : null;
 }
 
+// ── Seller counter-times (Troy, Dec 4, 2026, live voice call) ───────────
+// "I can't make nine o'clock. How about eleven o'clock? Or how about two
+// o'clock? Or how about three o'clock? Or maybe 4:30" — the bot BOOKS
+// the seller's time. The ONLY refusal is a genuine calendar conflict
+// (that exact window already booked). These parsers split the reply into
+// REFUSED times (the ones the seller can't make) and PROPOSED times (the
+// ones they counter with), so the handler can book a proposed time that
+// is a real free slot, and never re-offer a refused one.
+const WORD_HOURS = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7,
+  eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
+};
+
+/**
+ * Every clock-time mention in the text, in message order. Digit forms
+ * need a colon and/or a meridiem ("11:00", "11am", "4:30") or "o'clock"
+ * ("9 o'clock") — a bare digit hour is deliberately NOT parsed, the
+ * same exclusion as the pick parsers — unless opts.bareHours is set.
+ * Word forms need "o'clock" ("nine o'clock") unless opts.looseWords is
+ * set. Returns [{ hour12, minute, meridiem, raw, index }]. Month names
+ * and ordinals are stripped first so a date ("October 27", "the 15th")
+ * can never hijack the hour position.
+ */
+function parseTimeMentions(text, opts = {}) {
+  const raw = String(text || '');
+  const cleaned = raw
+    .replace(/\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}\b/gi, ' ')
+    .replace(/\b\d{1,2}(?:st|nd|rd|th)\b/gi, ' ');
+  const out = [];
+  const used = [];
+  const claim = (start, end, mention) => {
+    if (used.some(([s, e]) => start < e && end > s)) return;
+    used.push([start, end]);
+    out.push(mention);
+  };
+  // Digit + meridiem, colon optional: "11am", "11:00 am", "4:30pm".
+  for (const m of cleaned.matchAll(/\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?\b/gi)) {
+    const h = parseInt(m[1], 10);
+    if (h < 1 || h > 12) continue;
+    claim(m.index, m.index + m[0].length, {
+      hour12: h, minute: m[2] ? parseInt(m[2], 10) : 0,
+      meridiem: m[3].toUpperCase(), raw: m[0], index: m.index,
+    });
+  }
+  // Digit + colon, no meridiem: "11:00", "4:30".
+  for (const m of cleaned.matchAll(/\b(\d{1,2}):(\d{2})\b/g)) {
+    const h = parseInt(m[1], 10);
+    if (h < 1 || h > 12) continue;
+    claim(m.index, m.index + m[0].length, {
+      hour12: h, minute: parseInt(m[2], 10),
+      meridiem: null, raw: m[0], index: m.index,
+    });
+  }
+  // Digit + o'clock: "9 o'clock".
+  for (const m of cleaned.matchAll(/\b(\d{1,2})\s+o['’]?\s?clock\b/gi)) {
+    const h = parseInt(m[1], 10);
+    if (h < 1 || h > 12) continue;
+    claim(m.index, m.index + m[0].length, {
+      hour12: h, minute: 0, meridiem: null, raw: m[0], index: m.index,
+    });
+  }
+  // Word-hour + o'clock: "nine o'clock", "eleven o'clock".
+  const wordNames = Object.keys(WORD_HOURS).join('|');
+  for (const m of cleaned.matchAll(new RegExp(`\\b(${wordNames})\\s+o['’]?\\s?clock\\b`, 'gi'))) {
+    claim(m.index, m.index + m[0].length, {
+      hour12: WORD_HOURS[m[1].toLowerCase()], minute: 0,
+      meridiem: null, raw: m[0], index: m.index,
+    });
+  }
+  // Loose bare word-hours ("nine", "eleven") — only when the caller asks
+  // (refusal detection), where a bare word-hour is a refused time.
+  if (opts.looseWords) {
+    for (const m of cleaned.matchAll(new RegExp(`\\b(${wordNames})\\b`, 'gi'))) {
+      claim(m.index, m.index + m[0].length, {
+        hour12: WORD_HOURS[m[1].toLowerCase()], minute: 0,
+        meridiem: null, raw: m[0], index: m.index,
+      });
+    }
+  }
+  // Loose bare digit hours ("9", "11") — only when the caller asks
+  // (refusal detection). A bare digit in a PROPOSAL is never parsed:
+  // "I have 2 houses, how about 11?" must never book 2:00 PM.
+  if (opts.bareHours) {
+    for (const m of cleaned.matchAll(/\b(\d{1,2})\b/g)) {
+      const h = parseInt(m[1], 10);
+      if (h < 1 || h > 12) continue;
+      claim(m.index, m.index + m[0].length, {
+        hour12: h, minute: 0, meridiem: null, raw: m[0], index: m.index,
+      });
+    }
+  }
+  out.sort((a, b) => a.index - b.index);
+  return out;
+}
+
+/**
+ * The in-window 24-hour reading of a 12-hour mention, or null when
+ * there is none. A meridiem pins the reading; without one, AM is tried
+ * first, then PM ("9:30" = 9:30 AM; "4:30" = 4:30 PM; "2" = 2:00 PM).
+ * The window is 8:00 AM–4:59 PM (the booking window).
+ */
+function inWindowHour24(hour12, minute, meridiem) {
+  const mm = parseInt(minute, 10) || 0;
+  const readings = meridiem
+    ? [meridiem === 'PM' ? (hour12 % 12) + 12 : hour12 % 12]
+    : [hour12 % 12, (hour12 % 12) + 12];
+  for (const h24 of readings) {
+    if (h24 >= 8 && h24 < 17) return { hour24: h24, minute: mm };
+  }
+  return null;
+}
+
+const COUNTER_DECLINE_MARKER = /\b(can'?t|cannot|won'?t|doesn'?t|don'?t|does not|do not|not available|not free|unavailable|busy|no good)\b/i;
+
+/**
+ * Split a seller's reply to an offer into REFUSED and PROPOSED clock
+ * times. Clauses break at sentence ends and before proposal openers
+ * ("how about", "what about", "maybe", "could we", "try", "how's") —
+ * NOT on a bare "or", so "I can't do 9 or 11" stays one refusal clause
+ * and both times are refused. A clause with a decline marker is a
+ * refusal (loose parsing: bare hours count); any other clause is a
+ * proposal (strict parsing only — a bare digit never proposes).
+ * Known limit: a comma-joined mixed clause with no proposal opener
+ * ("Can't do nine, eleven works?") reads as one refusal and falls
+ * through to the model — a safe miss, never a bad booking.
+ * "Can't wait" is enthusiasm, not a refusal.
+ */
+function parseCounterTimes(text) {
+  const raw = String(text || '');
+  const sentences = raw.split(/(?<=[.!?])\s+/);
+  const clauses = [];
+  for (const s of sentences) {
+    for (const p of s.split(/(?=\b(?:how about|what about|maybe|could we|try|how'?s)\b)/i)) {
+      if (p.trim()) clauses.push(p.trim());
+    }
+  }
+  const refused = [];
+  const proposed = [];
+  for (const clause of clauses) {
+    if (/can'?t wait/i.test(clause)) continue;
+    if (COUNTER_DECLINE_MARKER.test(clause)) {
+      refused.push(...parseTimeMentions(clause, { looseWords: true, bareHours: true }));
+    } else {
+      proposed.push(...parseTimeMentions(clause));
+    }
+  }
+  return { refused, proposed };
+}
+
+/**
+ * Find the first PROPOSED counter-time that is a real free slot in the
+ * pool on the given day — the seller's counter, booked. Returns the
+ * pool slot or null. A proposed time with no in-window reading, or no
+ * free slot at that exact start, is NOT invented: null means the time
+ * is genuinely booked, and the handler offers the remaining free times
+ * instead (the only refusal Troy allows).
+ */
+function findCounterTimeSlot(text, day, pool, now, timeZone) {
+  if (!day || !day.date) return null;
+  const { proposed } = parseCounterTimes(text);
+  if (!proposed.length) return null;
+  const tz = timeZone || 'America/New_York';
+  const { y, m: mo, d } = etDateParts(day.date, tz);
+  const at = now ? now.getTime() : Date.now();
+  for (const mention of proposed) {
+    const reading = inWindowHour24(mention.hour12, mention.minute, mention.meridiem);
+    if (!reading) continue;
+    const start = zonedTimeToUtc(y, mo - 1, d, reading.hour24, reading.minute, tz);
+    if (start <= at + 60 * 60 * 1000) continue;
+    const startISO = new Date(start).toISOString();
+    const match = (pool || []).find((s) => s && s.startISO === startISO);
+    if (match) return match;
+  }
+  return null;
+}
+
 // Ashley's offer, composed from real slots (never invented): same day →
 // "Would {day} at {t1}, {t2}, {t3}, or {t4} work for a quick chat?";
 // mixed days → "I have {short labels} — which works for you?" (the month
-// offer's shape). At most 4 times — Ashley's format: every half-hour slot
-// in the run, short-times cap. Dec 4, 2026 (Paul): the old cap of 3 hid
-// the 4th fetched slot, so the seller never saw it. The meridiem is
-// stated once when all times share it, exactly like Ashley's own offers.
-function formatOfferQuestion(slots) {
-  const shown = (slots || []).slice(0, 4);
+// offer's shape). Default max is 4 times — Ashley's first-offer format.
+// Dec 4, 2026 (Paul): the old cap of 3 hid the 4th fetched slot, so the
+// seller never saw it. Dec 4, 2026 (Troy): a decline follow-up lifts the
+// cap to 8 (the longer list across the day) via the `max` parameter —
+// the caller tracks it as offerMax. The meridiem is stated once when
+// all times share it, exactly like Ashley's own offers.
+function formatOfferQuestion(slots, max = 4) {
+  const shown = (slots || []).slice(0, max);
   if (!shown.length) return null;
   const parts = shown.map((s) => {
     const m = String(s.label || '').match(/^(.+?) at (.+)$/);
@@ -1053,4 +1329,4 @@ function formatOfferQuestion(slots) {
   return `I have ${listed} — which works for you?`;
 }
 
-module.exports = { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, zonedTimeToUtc, resolveNamedDay, resolveNamedMonth, resolveSchedulingMonth, isMoveMonthMention, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, findBareTimePickSlot, buildInSchedulePickSlot, resolveDayFromHistory, formatSlot, inBookingWindow, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion };
+module.exports = { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, zonedTimeToUtc, resolveNamedDay, resolveNamedMonth, resolveSchedulingMonth, isMoveMonthMention, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, findBareTimePickSlot, buildInSchedulePickSlot, resolveDayFromHistory, formatSlot, inBookingWindow, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, spreadAcrossDay, SPREAD_ANCHORS, MORE_SPREAD_ANCHORS, parseTimeMentions, parseCounterTimes, findCounterTimeSlot, inWindowHour24, etDateParts };

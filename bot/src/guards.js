@@ -17,7 +17,7 @@
 
 const { extractMoneyFigures } = require('./wordfilter');
 // booking.js requires nothing from guards.js — no import cycle.
-const { resolveAvailabilityWindow, resolveNamedDay, findDatePick } = require('./booking');
+const { resolveAvailabilityWindow, resolveNamedDay, findDatePick, parseTimeMentions, inWindowHour24 } = require('./booking');
 
 /** Collapse elongated spellings: 3+ repeated letters → 1 ("stooop" → "stop"). */
 function collapseElongated(text) {
@@ -792,29 +792,78 @@ const DECLINE_PATTERNS = [
   /\bcan'?t make\b/,
 ];
 
+/** ET hour/minute of an ISO start (same ET convention as weekdayOf). */
+function etTimeOfDay(iso) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric', hour12: false }).formatToParts(new Date(iso));
+    const get = (t) => parseInt(parts.find((p) => p.type === t).value, 10);
+    return { hour24: get('hour') % 24, minute: get('minute') };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Offered-slot startISOs the message refuses by naming their time.
+ * A loose time parse (bare word-hours and bare digits count) is matched
+ * against the OFFERED slots only — a number that matches no offered
+ * slot is ignored, so a stray count ("I have 2 kids") can never refuse
+ * a time that was never offered. When the message names a weekday, the
+ * time must be on that day; otherwise any offered slot with that time
+ * counts (the seller is answering the offer; its day is implied).
+ * Over-refusal is the safe direction: at worst a time is left out of
+ * the follow-up offer, never re-offered after being refused.
+ */
+function refusedOfferedTimes(text, offeredSlots) {
+  const mentionedDays = new Set();
+  for (const m of text.matchAll(/\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/g)) {
+    mentionedDays.add(m[1].charAt(0).toUpperCase() + m[1].slice(1));
+  }
+  const hits = [];
+  for (const mention of parseTimeMentions(text, { looseWords: true, bareHours: true })) {
+    const reading = inWindowHour24(mention.hour12, mention.minute, mention.meridiem);
+    if (!reading) continue;
+    for (const s of offeredSlots) {
+      const iso = s.startISO || s;
+      if (!iso || hits.includes(iso)) continue;
+      if (mentionedDays.size && !mentionedDays.has(weekdayOf(iso))) continue;
+      const tod = etTimeOfDay(iso);
+      if (tod && tod.hour24 === reading.hour24 && tod.minute === reading.minute) hits.push(iso);
+    }
+  }
+  return hits;
+}
+
 /**
  * Detect that the seller just declined the offered slot(s).
- * Returns { declined, days }: days = weekday names to stop offering.
- * A named day wins ("can't make Monday"); otherwise the days of the slots
- * just offered are the declined ones (all-Monday offers → Monday).
+ * Returns { declined, days, times }: days = weekday names to stop
+ * offering; times = offered-slot startISOs the seller refused by time.
+ * A named day wins ("can't make Monday"); otherwise the days of the
+ * slots just offered are the declined ones (all-Monday offers → Monday).
+ * Dec 4, 2026 (Troy — time-decline): when the message names a clock
+ * time that was offered, the refusal is of THAT TIME, not the day —
+ * "I can't make nine" does NOT exclude the whole offered day; the
+ * follow-up offers MORE times the same day, minus the refused ones.
  * Requires offered slots: with nothing offered, there is nothing to decline.
  */
 function detectDecline(rawText, offeredSlots = []) {
   const text = normalize(rawText);
-  if (!text || !DECLINE_PATTERNS.some((re) => re.test(text))) return { declined: false, days: [] };
-  if (!offeredSlots.length) return { declined: false, days: [] };
+  if (!text || !DECLINE_PATTERNS.some((re) => re.test(text))) return { declined: false, days: [], times: [] };
+  if (!offeredSlots.length) return { declined: false, days: [], times: [] };
+  const times = refusedOfferedTimes(text, offeredSlots);
+  if (times.length) return { declined: true, days: [], times };
   const mentioned = [];
   for (const m of text.matchAll(/\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/g)) {
     const day = m[1].charAt(0).toUpperCase() + m[1].slice(1);
     if (!mentioned.includes(day)) mentioned.push(day);
   }
-  if (mentioned.length) return { declined: true, days: mentioned };
+  if (mentioned.length) return { declined: true, days: mentioned, times: [] };
   const offeredDays = [];
   for (const s of offeredSlots) {
     const day = weekdayOf(s.startISO || s);
     if (day && !offeredDays.includes(day)) offeredDays.push(day);
   }
-  return { declined: true, days: offeredDays };
+  return { declined: true, days: offeredDays, times: [] };
 }
 
 /** Decline wording without the offered-slots requirement: the
