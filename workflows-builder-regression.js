@@ -116,7 +116,12 @@ const MON_1200_ET = Date.UTC(2026, 10, 16, 17, 0, 0);
   await check('list returns the 5 market workflows', async () => {
     const res = await callApi({ action: 'list', cookie: adminCookie() });
     assert.strictEqual(res.statusCode, 200);
-    seedList = bodyOf(res).workflows;
+    const allRows = bodyOf(res).workflows;
+    // The list also carries the 6 read-only "Custom Bot Reply" rows
+    // (HighLevel hooks, kind 'bot-reply') — builder assertions below
+    // run against the builder rows only.
+    assert.strictEqual(allRows.filter((w) => w.kind === 'bot-reply').length, 6);
+    seedList = allRows.filter((w) => w.kind !== 'bot-reply');
     assert.strictEqual(seedList.length, 5);
     assert.deepStrictEqual(seedList.map((w) => w.id), ['indianapolis', 'carolina', 'kansascity', 'cleveland', 'florida']);
   });
@@ -178,6 +183,35 @@ const MON_1200_ET = Date.UTC(2026, 10, 16, 17, 0, 0);
     assert.strictEqual(cfg.WORKFLOWS.indianapolis.firstTexts.A, SEED_INDY_A);
     assert.strictEqual(cfg.WORKFLOWS.indianapolis.status, undefined);
     assert.strictEqual(cfg.WORKFLOWS.indianapolis.badNumberGuard.tag, 'bad-number');
+  });
+  await check('a first text ending with the opt-out line survives save + reload (Dec 4)', async () => {
+    // Dec 4, 2026: the store used to strip a trailing "Reply OUT to
+    // opt out." on every save/read, so a builder edit that added the
+    // line silently reverted while the save toasted success. Troy
+    // (Dec 2) requires the BODIES to carry the line — the render-time
+    // append is only the backstop. This test saves a first text that
+    // ends with the line and proves it round-trips: save response,
+    // fresh get, raw stored document, and a single (never double)
+    // line at render.
+    const withLine = cfg.WORKFLOWS.florida.firstTexts.A + ' Reply OUT to opt out.';
+    const payload = JSON.parse(JSON.stringify(cfg.WORKFLOWS.florida));
+    payload.firstTexts.A = withLine;
+    payload.status = 'published';
+    const res = await callApi({ method: 'POST', cookie: adminCookie(), body: { action: 'save', workflow: payload } });
+    assert.strictEqual(res.statusCode, 200);
+    // The save response is the sanitized effective def, not an echo.
+    assert.strictEqual(bodyOf(res).workflow.firstTexts.A, withLine);
+    // Reload through a fresh get — the line must still be there.
+    const get = await callApi({ action: 'get', id: 'florida', cookie: adminCookie() });
+    assert.strictEqual(bodyOf(get).workflow.firstTexts.A, withLine);
+    // And the raw stored document must hold it (persistence, not
+    // just a sanitized read).
+    const raw = JSON.parse(wfFake.data.get('definitions'));
+    assert.strictEqual(raw.workflows.florida.firstTexts.A, withLine);
+    // Render must not double-append the line.
+    const rendered = store.renderFirstTextFrom(bodyOf(get).workflow, 'A', { first_name: 'Flo', address1: '9 Palm Way' });
+    assert.strictEqual((rendered.match(/Reply OUT to opt out\./g) || []).length, 1);
+    assert.ok(rendered.endsWith('Reply OUT to opt out.'));
   });
   await check('an invalid window falls back to the seed window', async () => {
     const payload = JSON.parse(JSON.stringify(cfg.WORKFLOWS.carolina));
@@ -246,7 +280,7 @@ const MON_1200_ET = Date.UTC(2026, 10, 16, 17, 0, 0);
   });
   await check('list now shows seeds + created + duplicate', async () => {
     const res = await callApi({ action: 'list', cookie: adminCookie() });
-    assert.strictEqual(bodyOf(res).workflows.length, 8);
+    assert.strictEqual(bodyOf(res).workflows.filter((w) => w.kind !== 'bot-reply').length, 8);
   });
 
   console.log('— F. Engine override resolution —');
