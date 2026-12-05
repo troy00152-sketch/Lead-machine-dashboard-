@@ -73,12 +73,18 @@ const ID_RE = /^[a-z0-9][a-z0-9-]*$/;
 // Blobs, and every later seed fix was silently shadowed. Other
 // markets had no stored override, so they served the clean seeds.
 // FIX: cleanFirstTexts() now falls back to the base (seed) text for
-// any path whose stored value trips scanTemplate(), and strips a
-// stored "Reply OUT to opt out." line (that line is appended at
-// render time, never stored). The clean text is what gets served —
-// list, get, enroll, and tick all resolve through here — even while
-// the stale Blobs document still holds the old strings. The next
-// builder save / status flip rewrites the stored doc clean.
+// any path whose stored value trips scanTemplate(). A stored
+// "Reply OUT to opt out." line is KEPT (Dec 4, 2026 — Troy, Dec 2:
+// every first-text BODY must carry the opt-out line; the render-time
+// append is only the backstop, never the excuse). The Nov 28 version
+// stripped the line on every save/read, which made a builder edit
+// that added it silently revert — the save toasted success while the
+// stored copy kept the line-less text. renderFirstTextFrom /
+// renderFirstText still guard against a double append (/opt out/i),
+// so a stored line renders exactly once. The clean text is what gets
+// served — list, get, enroll, and tick all resolve through here —
+// even while the stale Blobs document still holds the old strings.
+// The next builder save / status flip rewrites the stored doc clean.
 const SPAM_TRIGGER_PATTERNS = [
   { re: /talk numbers/i, label: 'talk numbers' },
   { re: /sell as-is/i, label: 'sell as-is' },
@@ -140,15 +146,17 @@ function cleanWindow(w, base) {
   return { timezone: b.timezone || 'America/New_York', days, start, end };
 }
 // The opt-out line is appended at render time (renderFirstText /
-// renderFirstTextFrom) and must never live inside a stored template
-// field. Strip it if a stored value carries it.
-const STORED_OPT_OUT_RE = /\s*Reply OUT to opt out\.\s*$/i;
+// renderFirstTextFrom) when a stored template lacks it, and the
+// renderers never double-append (/opt out/i guard). A stored
+// template MAY carry the line (Troy, Dec 2) — it is stored verbatim
+// and rendered exactly once. Do NOT strip it here: stripping is what
+// made builder first-text edits silently revert (Dec 4, 2026).
 function cleanFirstTexts(ft, base) {
   const out = {};
   for (const p of PATHS) {
     const v = ft && typeof ft === 'object' ? ft[p] : undefined;
     let candidate = typeof v === 'string' ? v.slice(0, 1600) : (base && typeof base[p] === 'string' ? base[p] : '');
-    candidate = candidate.replace(STORED_OPT_OUT_RE, '').trim();
+    candidate = candidate.trim();
     // L14(1): a stored value that trips the spam scan never gets
     // served — fall back to the base (seed) text for that path.
     // This is what heals a stale pre-rewrite Blobs document: the
