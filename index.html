@@ -1325,7 +1325,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
           <p style="color:var(--muted);font-size:12px;margin:0 0 10px">As-is screen only — NOT a renovated ARV. Real offers still get the airtight comp flow.</p>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
             <div><label class="lbl">ARV ($)</label><input class="field" id="compARV" type="number" placeholder="Auto from comps" oninput="calcComp()" /></div>
-            <div><label class="lbl">Repairs ($)</label><input class="field" id="compRepairs" type="number" placeholder="Enter repairs" oninput="calcComp()" /></div>
+            <div><label class="lbl">Repairs ($)</label><input class="field" id="compRepairs" type="number" value="30000" placeholder="Enter repairs" oninput="calcComp()" /></div>
           </div>
           <div id="compResult" style="margin-top:14px"></div>
           <div id="compOfferLine" style="margin-top:14px"></div>
@@ -3057,6 +3057,71 @@ function compPhotoFailed(img){
     try{ img.style.display = 'none'; }catch(e2){}
   }
 }
+/* ============ COMPS SUBJECT CARD — STREET VIEW (Dec 5, 2026 ~4 PM, Troy)
+ * "I need to see photo right here of the house... put back the Google
+ * Street View or the Google Photos." — REVERSES the Dec 5 11:57 AM
+ * "Street View out of the Command Center" order FOR THIS VIEW ONLY
+ * (the comps subject card). The lead modal / detail view / map pins /
+ * Best House Imagery page keep the fresh aerial; only this card shows
+ * Street View. Restores the Nov 3–4 builder: the feed photo first
+ * (when the feed carries one), then Street View at 4 headings
+ * (0/90/180/270) off the property's own coords — address text only
+ * when there are no coords (the Street View API resolves the address
+ * server-side; nothing here geocodes). Rides Troy's existing
+ * GOOGLE_MAPS_KEY — the same key this exact gallery used before Dec 5.
+ * No aerial, no Earth link, no county button in this view (the Esri
+ * full-size link 500s on 6418 5th Ct S; Troy wants the house, not an
+ * error page) — renderCompSubjectCard no longer calls viewLinksHtml. */
+function compNoPhotoHtml(){
+  return '<div style="padding:12px;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:13px">📷 No house photo available — no photo from the feed and Street View has no imagery for this address. Ask the seller for photos.</div>';
+}
+function compSubjectStreetView(lat, lng, address){
+  if(typeof GOOGLE_MAPS_KEY === 'undefined' || !GOOGLE_MAPS_KEY) return { photos: [], loc: null, metaLoc: null };
+  const hasCoords = geoHasCoords(lat, lng) && geoIsUSCoords(lat, lng);
+  const metaLoc = hasCoords ? (lat + ',' + lng) : (address || '');
+  if(!metaLoc) return { photos: [], loc: null, metaLoc: null };
+  const loc = hasCoords ? metaLoc : encodeURIComponent(metaLoc);
+  const headings = [0, 90, 180, 270];
+  const labels = ['Street View — front', 'Street View — right', 'Street View — back', 'Street View — left'];
+  return {
+    photos: headings.map(function(h, i){
+      return { src: 'https://maps.googleapis.com/maps/api/streetview?size=800x500&location=' + loc + '&heading=' + h + '&key=' + GOOGLE_MAPS_KEY, label: labels[i], sv: true };
+    }),
+    loc: loc, metaLoc: metaLoc
+  };
+}
+/* Street View serves a grey "no imagery" tile (HTTP 200) when Google
+   has no coverage — the <img> onerror never fires, so without this
+   check a no-coverage address would show four grey tiles as if they
+   were the house. One metadata call after render: ZERO_RESULTS swaps
+   the gallery to the no-photo state (the feed photo is kept when
+   there is one). A metadata failure leaves the gallery alone — the
+   images themselves are the ground truth. */
+function compStreetViewCheck(metaLoc, gid){
+  if(!metaLoc || !gid || typeof GOOGLE_MAPS_KEY === 'undefined' || !GOOGLE_MAPS_KEY) return;
+  if(typeof fetch === 'undefined') return;
+  fetch('https://maps.googleapis.com/maps/api/streetview/metadata?location=' + encodeURIComponent(metaLoc) + '&key=' + GOOGLE_MAPS_KEY)
+    .then(function(r){ return r.json(); })
+    .then(function(j){ if(j && j.status && j.status !== 'OK') compStreetViewNoCoverage(gid); })
+    .catch(function(){});
+}
+function compStreetViewNoCoverage(gid){
+  var gal = (typeof window !== 'undefined' && window._compGalleries) ? window._compGalleries[gid] : null;
+  var wrap = (typeof document !== 'undefined') ? document.getElementById(gid + '_wrap') : null;
+  if(!gal || !wrap) return;
+  var kept = gal.filter(function(p){ return !p.sv; });
+  if(!kept.length){ wrap.innerHTML = compNoPhotoHtml(); return; }
+  window._compGalleries[gid] = kept;
+  var main = document.getElementById(gid + '_main');
+  if(main){ main.src = kept[0].src; main.alt = kept[0].label; }
+  var label = document.getElementById(gid + '_label');
+  if(label) label.textContent = kept[0].label + ' — click to zoom 🔍';
+  gal.forEach(function(p, i){
+    if(!p.sv) return;
+    var t = document.getElementById(gid + '_thumb' + i);
+    if(t) t.style.display = 'none';
+  });
+}
 /* Dec 5, 2026 — pin + permanent address label + street ladder:
    every popup carries the 📍 + full-address chip top-left (module
    addressLabelHtml, inline fallback below it), the street-photo slot
@@ -3336,13 +3401,51 @@ function roundHalfEven(x){
   if(d < 0.5) return f;
   return (f % 2 === 0) ? f : f + 1;
 }
+/* Verified-comp count stamp (Dec 5, 2026 — the <3 gate in analyzeDeal
+   needs to know how many verified comps back a lead's ARV). Whenever
+   a comp load finishes, or Troy toggles a pick, for the lead the tab
+   was opened for (openCompsForLead), record the current picked count
+   on the lead and persist it. A thin set stamps 1–2 (the gate holds
+   later); a full set stamps 3+. The tab must still be on the lead's
+   address — if Troy searched a different address, nothing stamps. */
+function stampLeadCompCount(){
+  if(!compLeadId || !compLeadFacts) return;
+  const l = (typeof leads !== 'undefined') ? leads.find(x=>x.id===compLeadId) : null;
+  if(!l) return;
+  const tabAddr = (document.getElementById('compListAddr')||{}).value || '';
+  if(!tabAddr || compLeadFacts.address !== tabAddr) return;
+  l.verifiedCompCount = compPickedCount();
+  if(typeof saveState === 'function') saveState();
+}
+/* How many verified comps back this lead's ARV: the stamped count
+   from the last comp run for the lead (durable across sessions), else
+   the live tab picks when the tab is currently loaded for this lead,
+   else 0 (unknown = unverified — the gate holds). */
+function leadVerifiedCompCount(l){
+  if(!l) return 0;
+  if(l.verifiedCompCount != null) return Math.max(0, Number(l.verifiedCompCount) || 0);
+  if(compLeadId && compLeadId === l.id && compLoadForAddr()) return compPickedCount();
+  return 0;
+}
 function setLeadRepairs(id, val){
   const l = leads.find(x=>x.id===id); if(!l) return;
-  l.repairs = Math.max(0, Number(val) || 0);
+  // Blank means the $30,000 default (Troy, Dec 5) — never $0. An
+  // explicit 0 typed in still means $0 (his override).
+  l.repairs = (val === '' || val == null) ? 30000 : Math.max(0, Number(val) || 0);
   saveState();
   const arv = l.estimatedValue || l.arv || null;
   const { tier, label } = (function(){ const _em = effectiveMaoMultiplier(arv, leadMarket(l)); return { tier: _em.multiplier, label: _em.label }; })();
   const el = document.getElementById('anMaoLao');
+  /* <3 GATE (Dec 5, 2026): a repairs edit must never resurrect
+     withheld numbers — if the lead's ARV is backed by fewer than 3
+     verified comps, the MAO/LAO line stays withheld (same rule as
+     analyzeDeal below). */
+  const _verified = leadVerifiedCompCount(l);
+  const _arvManual = l.estimatedValue == null && l.arv != null;
+  if(arv != null && _verified < 3 && !_arvManual){
+    if(el) el.innerHTML = '<span style="color:#ff8080;font-weight:800">⛔ THIN COMPS — MAO/LAO withheld (only ' + _verified + ' verified comp(s)).</span>';
+    return;
+  }
   if(el && arv != null && tier){
     const mao = Math.max(0, roundHalfEven((arv - l.repairs) * tier));
     const lao = roundHalfEven(mao * 0.70);
@@ -3361,10 +3464,23 @@ function analyzeDeal(id){
   }
 
   const arv = l.estimatedValue || l.arv || null;
-  const repairs = Math.max(0, Number(l.repairs) || 0);
+  /* Repairs default $30,000 (Troy, Dec 5 — $30,000 on EVERY deal):
+     a lead with no repairs figure prices off $30,000, never $0. An
+     explicit 0 on the lead still means $0 (his override). */
+  const repairs = (l.repairs != null) ? Math.max(0, Number(l.repairs) || 0) : 30000;
+  /* <3 GATE (Dec 5, 2026 — the Comps tab's minimum-count gate, same
+     threshold, same message style): MAO/LAO rest on 3 verified comps.
+     An ARV backed by 1–2 verified comps — or by no comp run at all —
+     withholds MAO/LAO here, exactly as the tab withholds them. A
+     hand-typed ARV bypasses the hold: when no provider estimate
+     exists the ARV in use is Troy's own number (l.arv), not an
+     estimate — same manual path as the tab. */
+  const verifiedComps = leadVerifiedCompCount(l);
+  const arvManual = l.estimatedValue == null && l.arv != null;
+  const thinHold = arv != null && verifiedComps < 3 && !arvManual;
   const _em = effectiveMaoMultiplier(arv, leadMarket(l));
   const tier = _em.multiplier, label = _em.label;
-  const mao = (arv != null && tier) ? Math.max(0, roundHalfEven((arv - repairs) * tier)) : null;
+  const mao = (!thinHold && arv != null && tier) ? Math.max(0, roundHalfEven((arv - repairs) * tier)) : null;
   const lao = mao != null ? roundHalfEven(mao * 0.70) : null;
   const _ws = wholesaleScore(l);
 
@@ -3413,7 +3529,7 @@ function analyzeDeal(id){
       <div style="margin-bottom:6px"><strong>🎯 Motivation Score:</strong> <span class="badge ${_ws.color}">${_ws.score} · ${_ws.label}</span> <span style="color:var(--muted)">Distress ${_ws.distressPts}/400 · Equity ${_ws.equityPts}/300 · Ownership ${_ws.ownPts}/150 · Stack &amp; Condition ${_ws.stackPts}/150</span></div>
       <div style="margin-bottom:6px"><strong>Equity:</strong> ${numMort === 0 ? '<span style="color:var(--green);font-weight:700">Free & clear — no payoff friction</span>' : fmtMoney(eq) + (eqPct != null ? ' (' + Math.round(eqPct) + '%)' : '') + ' across ' + numMort + ' mortgage(s), balance ' + fmtMoney(bal)}</div>
       <div style="margin-bottom:6px"><strong>Repairs ($):</strong> <input id="anRepairs" type="number" min="0" step="500" value="${repairs}" style="width:110px;padding:4px 8px;border-radius:6px" oninput="setLeadRepairs('${l.id}', this.value)"> <span style="color:var(--muted)">type your repair estimate — MAO/LAO update instantly and stay saved on this lead</span></div>
-      <div style="margin-bottom:6px"><strong>MAO / LAO:</strong> ${mao != null ? '<span id="anMaoLao">' + fmtMoney(mao) + ' / ' + fmtMoney(lao) + ' <span style="color:var(--muted)">(' + label + ', ' + fmtMoney(repairs) + ' repairs)</span></span><br><span style="color:var(--muted)">LAO = your opening offer · MAO = your ceiling — never offer above it</span>' : '<span style="color:var(--muted)">Need ARV to calculate</span>'}</div>
+      <div style="margin-bottom:6px"><strong>MAO / LAO:</strong> ${thinHold ? '<span style="color:#ff8080;font-weight:800">⛔ THIN COMPS — do not offer on this set. Only ' + verifiedComps + ' verified comp(s) back this ARV. Verify against county records and add comps before any number is quoted.</span>' : (mao != null ? '<span id="anMaoLao">' + fmtMoney(mao) + ' / ' + fmtMoney(lao) + ' <span style="color:var(--muted)">(' + label + ', ' + fmtMoney(repairs) + ' repairs)</span></span><br><span style="color:var(--muted)">LAO = your opening offer · MAO = your ceiling — never offer above it</span>' : '<span style="color:var(--muted)">Need ARV to calculate</span>')}</div>
       ${distress.length ? '<div style="margin-bottom:6px"><strong>🚨 Distress:</strong> ' + distress.map(esc).join(' · ') + '</div>' : '<div style="margin-bottom:6px"><strong>Distress:</strong> <span style="color:var(--muted)">None flagged</span></div>'}
       ${flags.length ? '<div style="margin-bottom:6px"><strong>Flags:</strong> ' + flags.map(esc).join(' · ') + '</div>' : ''}
       <div style="margin-bottom:8px"><strong>Phones:</strong> ${mobiles.length ? '<span style="color:var(--green)">' + mobiles.length + ' mobile number(s) ready for outreach</span>' : '<span style="color:var(--muted)">No mobile numbers — run Skip Trace</span>'}</div>
@@ -3495,10 +3611,30 @@ function listingGateFields(l){
 }
 function listingGateHtml(l){
   const links = '<div style="font-size:12px;color:var(--muted)">Photo above is the house. <a href="' + zillowUrl(l) + '" target="_blank" rel="noopener">Check listing ↗</a></div>';
-  if(l.listingStatus === 'listed') return listingPassBanner(l) + links
+  /* Dec 5, 2026 — 6418 5th Ct S: the banner derives from the SAME
+     listing status source as the Comps tab (compStatus() / the select
+     value), never from the lead record's stale 'not-listed' snapshot
+     (the feed said not-listed while the house was ACTIVE on MLS
+     #21469702 at $120,000). The tab select only speaks for this lead
+     when the listing group is stamped for this lead's address
+     (compGateAddr); otherwise only a record 'listed' is trusted
+     (safe direction — it can only PASS). A blank/unchecked status
+     shows the not-checked state, never "Not listed". */
+  const leadAddr = [l.address, l.city, l.state, l.zip].filter(Boolean).join(', ');
+  const tabOnLead = !!(compGateAddr && compGateAddr === leadAddr);
+  const tabStatus = tabOnLead ? compStatus() : '';
+  const effStatus = tabStatus || (l.listingStatus === 'listed' ? 'listed' : '');
+  const isPass = effStatus === 'listed' || (window.ListingInsights ? window.ListingInsights.isPassStatus(effStatus) : (effStatus === 'active' || effStatus === 'pending' || effStatus === 'sold'));
+  if(isPass){
+    /* PASS banner: agent/price/DOM come from the tab fields when the
+       status came from the live check, else from the lead record. */
+    const tabVal = function(id){ return (document.getElementById(id)||{}).value || ''; };
+    const v = tabStatus ? { listingStatus: 'listed', listingAgent: tabVal('compListAgent') || l.listingAgent || '', listingPrice: tabVal('compListPrice') || l.listingPrice || '', listingDom: tabVal('compListDom') || l.listingDom || '' } : l;
+    return listingPassBanner(v) + links
     + '<div style="margin-top:8px"><button class="btn ghost" style="padding:4px 8px" onclick="setListingStatus(\'' + l.id + '\',\'\')">Clear status</button></div>'
     + listingGateFields(l);
-  if(l.listingStatus === 'not-listed') return '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px"><span style="color:var(--green);font-weight:800">✓ Not listed — clear to comp</span> <span style="color:var(--muted)">(photo above is the house)</span> <button class="btn ghost" style="padding:4px 8px;margin-left:8px" onclick="setListingStatus(\'' + l.id + '\',\'listed\')">Mark listed</button></div>' + links;
+  }
+  if(effStatus === 'not-listed') return '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px"><span style="color:var(--green);font-weight:800">✓ Not listed — clear to comp</span> <span style="color:var(--muted)">(photo above is the house)</span> <button class="btn ghost" style="padding:4px 8px;margin-left:8px" onclick="setListingStatus(\'' + l.id + '\',\'listed\')">Mark listed</button></div>' + links;
   return '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px">'
     + '<div style="font-weight:800;margin-bottom:4px">🚦 Listing Check — FIRST, before any comp math</div>'
     + '<div style="color:var(--muted);margin-bottom:8px">⚠️ Listing status not checked. If it\'s listed with a realtor, PASS immediately.</div>'
@@ -3516,6 +3652,18 @@ function renderListingGate(l){
 function setListingStatus(id, status){
   const l = leads.find(x=>x.id===id); if(!l) return;
   l.listingStatus = status; saveState();
+  /* Dec 5, 2026 — 6418: a hand-set status is a TAB status too, so the
+     lead-panel banner (which reads the tab select) shows it. Writes
+     only when the tab is empty or already on this lead — never
+     overwrites another address's listing group. 'listed' maps to the
+     tab's 'active' value; '' clears the select. */
+  const leadAddr = [l.address, l.city, l.state, l.zip].filter(Boolean).join(', ');
+  if(!compGateAddr || compGateAddr === leadAddr){
+    const st = document.getElementById('compListStatus');
+    if(st) st.value = status === 'listed' ? 'active' : (status === 'not-listed' ? 'not-listed' : '');
+    if(status) compGateAddr = leadAddr; else if(compGateAddr === leadAddr) compGateAddr = '';
+    calcComp();
+  }
   if(currentLeadId === id) openLead(id);
 }
 function setListingField(id, field, val){
@@ -5650,6 +5798,7 @@ let compExcludedRows = []; // feed-rejected sales + why (OfferX parity) — disp
 let compLoadedAddr = '';
 let compListingAddr = ''; /* last address the listing auto-fill fired for (once per search; retry re-runs loadCompsForAddress) */
 let compLeadFacts = null; /* { address, facts } stashed by openCompsForLead — the lead's own subject facts, merged UNDER the data-provider subject in loadCompsForAddress (address-keyed so a different search never inherits them) */
+let compLeadId = null; /* lead id the tab was opened for (openCompsForLead) — the verified-comp count stamps back onto this lead (stampLeadCompCount) */
 /* Comp correctness gates (Oct 28): confidence, subject sqft, and price
    stability are load-derived state, cleared with everything else on
    address change. compPrevLoads is page-session memory keyed by address. */
@@ -5826,7 +5975,7 @@ function resetCompsPage(){
   compConfidence = ''; compConfidenceText = ''; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; resetCompFilters(); compStabilityWarns = []; compPrevLoads = {};
   const wb = document.getElementById('compWarnBar'); if(wb) wb.innerHTML = '';
   const arvEl = document.getElementById('compARV'); if(arvEl) arvEl.value = '';
-  const repEl = document.getElementById('compRepairs'); if(repEl) repEl.value = '';
+  const repEl = document.getElementById('compRepairs'); if(repEl) repEl.value = '30000';
   const res = document.getElementById('compResult'); if(res) res.innerHTML = '';
   if(typeof clearQuickOfferResult === 'function') clearQuickOfferResult();
   const tt = document.getElementById('compTierTable'); if(tt) tt.innerHTML = '';
@@ -6258,7 +6407,7 @@ async function loadCompMortgage(){
 function renderCompTierTable(){
   const box = document.getElementById('compTierTable'); if(!box) return;
   const arv = parseFloat((document.getElementById('compARV')||{}).value)||0;
-  const rep = parseFloat((document.getElementById('compRepairs')||{}).value)||0;
+  const rep = compRepairsValue();
   if(!arv){ box.innerHTML = ''; return; }
   const tiers = [
     { label: 'Under $120K', tier: .70 },
@@ -6303,7 +6452,7 @@ function downloadCompReport(){
   const sq = parseFloat((document.getElementById('compListSqft')||{}).value)||0;
   const ppsf = compPpsf();
   const arv = parseFloat((document.getElementById('compARV')||{}).value)||0;
-  const rep = parseFloat((document.getElementById('compRepairs')||{}).value)||0;
+  const rep = compRepairsValue();
   const listed = compPassStatus();
   const statusLabel = compStatusLabel();
   let abv = '—';
@@ -6513,7 +6662,7 @@ function updateQuickOfferResult(){
   if(!res) return;
   const addr = (document.getElementById('qoAddr')||{}).value.trim() || (document.getElementById('compListAddr')||{}).value.trim();
   const arv = parseFloat((document.getElementById('compARV')||{}).value) || 0;
-  const repairs = parseFloat((document.getElementById('compRepairs')||{}).value) || 0;
+  const repairs = compRepairsValue();
   // Read MAO/LAO from the comp result area. The #compResult cards render
   // number-first, label-second ($80,000 then "MAO (ceiling)"), so the label
   // must be matched AFTER its own number. The old label-then-next-$ patterns
@@ -6559,11 +6708,11 @@ function openLiveCallFromComps(){
   const addr = (document.getElementById('qoAddr')||{}).value.trim() || (document.getElementById('compListAddr')||{}).value.trim();
   if(!addr){ alert('Enter a property address first.'); return; }
   const arv = parseFloat((document.getElementById('compARV')||{}).value) || '';
-  const repairs = parseFloat((document.getElementById('compRepairs')||{}).value) || '';
+  const repairs = compRepairsValue();
   const p = new URLSearchParams();
   p.set('address', addr);
   if(arv !== '') p.set('arv', String(arv));
-  if(repairs !== '') p.set('repairs', String(repairs));
+  p.set('repairs', String(repairs));
   window.open('/live-call.html?' + p.toString(), '_blank');
 }
 function copyQuickOffer(){
@@ -6639,6 +6788,19 @@ function compExcludedHtml(){
   if(!compExcludedRows || !compExcludedRows.length) return '';
   return '<details style="margin-top:8px"><summary style="cursor:pointer;color:var(--muted);font-size:12px">' + compExcludedRows.length + ' nearby sale(s) rejected — see why</summary><ul style="margin:6px 0 0 18px;padding:0;color:var(--muted);font-size:12px">' + compExcludedRows.map(x => '<li><strong style="color:var(--text)">' + esc(x.address) + ' · ' + fmtMoney(x.amount) + '</strong> — ' + esc(x.reason) + '</li>').join('') + '</ul></details>';
 }
+/* REPAIRS DEFAULT $30,000 (Dec 5, 2026, Troy: $30,000 on EVERY deal
+   unless he says otherwise — "the comps tool's $0 is never his
+   number"). The Repairs field defaults to $30,000 (Medium $30K) and
+   every MAO/LAO reader goes through this helper: a BLANK field means
+   $30,000, never $0. An explicit 0 typed in still means $0 — that is
+   his override, and the quick-tap buttons (Light $15K / Medium $30K /
+   Heavy $50K / Gut $75K) still set whatever he taps. */
+function compRepairsValue(){
+  const el = document.getElementById('compRepairs');
+  if(!el || el.value === '' || el.value == null) return 30000;
+  const v = parseFloat(el.value);
+  return isNaN(v) ? 30000 : Math.max(0, v);
+}
 function calcComp(){
   /* The listing group belongs to the address in the box right now. Stamp it
      here — every listing-field edit runs calcComp — so an address change can
@@ -6679,6 +6841,21 @@ function calcComp(){
   if(gate) gate.innerHTML = (st && st.value === 'not-listed') ? '<div style="font-size:12px;color:var(--green)">✓ Not listed — clear to comp.</div>' : (compStatus() === 'expired' || compStatus() === 'withdrawn' || compStatus() === 'inactive') ? '<div style="font-size:12px;color:#e6a200">' + esc(compStatusLabel()) + ' — clear to comp.</div>' : '<div style="font-size:12px;color:var(--muted)">⚠️ Listing status not checked — check before offering.</div>';
   renderCompInsights();
   renderCompList(); /* re-render on every gate change: clears the listed-only "reference only" banners and restores pick checkboxes when switching back to not-listed */
+  /* LISTING-STATUS WITHHOLD (Dec 5, 2026 — 6418 5th Ct S: the feed
+     snapshot said not-listed while the house was ACTIVE on MLS
+     #21469702 at $120,000): a blank status means the listing was
+     never checked — MAO/LAO/offer are withheld until Troy hand-sets
+     'not-listed' or a live check sets a status. Same shape as the
+     PASS return above. Genuinely off-market houses need that one
+     hand-set tap per comp run — the price of never offering on a
+     listed house. */
+  if(compStatus() === ''){
+    if(el) el.innerHTML = '';
+    const tt = document.getElementById('compTierTable'); if(tt) tt.innerHTML = '';
+    renderCompWarnBar();
+    clearQuickOfferResult();
+    return;
+  }
   /* LAND MODE: buyer-price-minus-fee math, no MAO/LAO tiers. */
   if(compPropType === 'land'){
     const landValEl = document.getElementById('compLandValue');
@@ -6713,7 +6890,7 @@ function calcComp(){
     return;
   }
   const arv = parseFloat(arvEl.value)||0;
-  const rep = parseFloat(repEl.value)||0;
+  const rep = compRepairsValue();
   /* MINIMUM-COUNT GATE: a loaded comp set with fewer than 3 picks renders
      NO MAO, NO LAO, NO spread — thin sets never present as locked numbers.
      The gate applies only when a comps load for the address in the box has
@@ -6732,6 +6909,21 @@ function calcComp(){
     return;
   }
   if(!arv){ el.innerHTML=''; const tt = document.getElementById('compTierTable'); if(tt) tt.innerHTML=''; renderCompWarnBar(); clearQuickOfferResult(); return; }
+  /* DIVERGENCE HOLD (Dec 5, 2026 — Daniel Jones, 1209 Myrtle St:
+     price-average $87,667 vs $/sqft $140,834, 60% apart): the warn
+     bar says "do not lock a number until reconciled" — and calcComp
+     must not render locked MAO/LAO numbers underneath that banner.
+     A >10% divergence WITHHOLDS MAO/LAO (same computation as the
+     warn bar, via compArvDivergence). A hand-typed ARV bypasses the
+     hold (compArvIsManual) — Troy's number, his call. */
+  const _div = compArvDivergence();
+  if(_div.diverges && !compArvIsManual(arv)){
+    el.innerHTML = '<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:8px;padding:12px;font-size:13px;font-weight:800;color:#ff8080">⛔ ARV METHODS DIVERGE — MAO/LAO withheld. Price average $' + _div.avg.toLocaleString() + ' vs $/sqft method $' + _div.ppsfVal.toLocaleString() + ' (' + Math.round(Math.abs(_div.avg - _div.ppsfVal)/_div.avg*100) + '% apart — over the 10% limit). Reconcile the comps, or type your own ARV to override.</div>';
+    const tt = document.getElementById('compTierTable'); if(tt) tt.innerHTML = '';
+    renderCompWarnBar();
+    clearQuickOfferResult();
+    return;
+  }
   const tier = compTier(arv);
   const mao = Math.round((arv-rep)*tier);
   const lao = Math.round(mao*.70);
@@ -6762,6 +6954,31 @@ function compLoadForAddr(){
   const v = (document.getElementById('compListAddr')||{}).value.trim();
   return !!(compLoadedAddr && v && compLoadedAddr === v);
 }
+/* ARV-method divergence (Dec 5, 2026): the price-average ARV (mean of
+   the picked comps) and the $/sqft ARV (mean picked $/sqft × subject
+   sqft) must agree within 10% or the number is not locked. ONE
+   computation, two consumers: renderCompWarnBar shows the banner and
+   calcComp WITHHOLDS MAO/LAO (same >10% test). Returns the two
+   methods + whether they diverge; ppsfVal null when the $/sqft method
+   cannot run (no subject sqft or no picked comp with a $/sqft). */
+function compArvDivergence(){
+  const avg = compPickAvg();
+  const picked = compPickedRows();
+  const ps = picked.filter(r => r.ppsf);
+  if(!avg || !compSubjectSqft || !ps.length) return { avg: avg || 0, ppsfVal: null, diverges: false };
+  const ppsfVal = Math.round(ps.reduce((s,r)=>s+r.ppsf,0)/ps.length * compSubjectSqft);
+  const diverges = avg > 0 && Math.abs(avg - ppsfVal)/avg > 0.10;
+  return { avg, ppsfVal, diverges };
+}
+/* Manual-ARV override (Dec 5, 2026): the ARV in the field is Troy's
+   own number — not the auto-filled pick average — when no comp load
+   completed for the address in the box, or when the field value
+   differs from the auto average (he overrode it after the load). A
+   manual ARV bypasses the divergence hold: his number, his call. */
+function compArvIsManual(arv){
+  if(!compLoadForAddr()) return true;
+  return Math.abs(arv - compPickAvg()) > 0.5;
+}
 /* Warning bar: price-stability events from the last load, plus the
    price-average vs $/sqft reconciliation check (live from current picks). */
 function renderCompWarnBar(){
@@ -6770,14 +6987,9 @@ function renderCompWarnBar(){
   (compStabilityWarns || []).forEach(w => {
     parts.push('<div style="background:#3d2e0d;border:1px solid #e6a200;border-radius:8px;padding:10px;font-size:13px;font-weight:700;color:#ffcc66;margin-bottom:8px">' + esc(w) + '</div>');
   });
-  const avg = compPickAvg();
-  const picked = compPickedRows();
-  const ps = picked.filter(r => r.ppsf);
-  if(avg && compSubjectSqft && ps.length){
-    const ppsfVal = Math.round(ps.reduce((s,r)=>s+r.ppsf,0)/ps.length * compSubjectSqft);
-    if(avg > 0 && Math.abs(avg - ppsfVal)/avg > 0.10){
-      parts.push('<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:8px;padding:10px;font-size:13px;font-weight:700;color:#ff8080">Price average and $/sqft methods disagree — do not lock a number until reconciled. (Price average $' + avg.toLocaleString() + ' vs $/sqft method $' + ppsfVal.toLocaleString() + '.)</div>');
-    }
+  const _div = compArvDivergence();
+  if(_div.diverges){
+    parts.push('<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:8px;padding:10px;font-size:13px;font-weight:700;color:#ff8080">Price average and $/sqft methods disagree — do not lock a number until reconciled. (Price average $' + _div.avg.toLocaleString() + ' vs $/sqft method $' + _div.ppsfVal.toLocaleString() + '.)</div>');
   }
   bar.innerHTML = parts.join('');
 }
@@ -7072,6 +7284,7 @@ function toggleCompPick(i){
   if(avg && arvEl) arvEl.value = avg;
   renderCompList();
   calcComp();
+  stampLeadCompCount(); /* a pick change re-backs the lead's ARV count */
 }
 /* ONE-PAGE FLOW: one search lands on the Comps page with everything
    auto-loading — verified comps, map pins, mortgage, offer math. Forces
@@ -7241,18 +7454,24 @@ function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linked
     : '';
   const showAddr = matchedAddr || typedAddr || '';
   const photoUrl = prop.photoUrl || prop.photo_url || null;
-  // Dec 5, 2026: Google Street View REMOVED (Troy). Gallery = main
-  // photo (if any) + county aerial + fresh Esri snapshot, all from the
-  // property's own coords. Click any image opens a full-screen lightbox.
+  // Dec 5, 2026 ~4 PM (Troy — REVERSAL for this view only): Street
+  // View is BACK. The real house photo first — feed photo when the
+  // feed carries one, then Street View at 4 headings off the
+  // property's own coords (compSubjectStreetView). The fresh aerial /
+  // Earth / county links are OUT of this view: the Esri full-size
+  // link 500s and Troy wants the house, not an error page. No aerial,
+  // no county, no Earth here. Click any image opens a full-screen
+  // lightbox. (Lead modal / detail view / map pins / Best House
+  // Imagery keep the fresh aerial — this reversal is this card only.)
   const galleryPhotos = [];
   if (photoUrl) galleryPhotos.push({ src: photoUrl, label: 'Property photo' });
-  const subjCounty = countyAerialUrl(prop.latitude, prop.longitude);
-  if (subjCounty) galleryPhotos.push({ src: subjCounty, label: 'County aerial — spring, leaves off' });
-  const subjEsri = esriSnapshotUrl(prop.latitude, prop.longitude);
-  if (subjEsri) galleryPhotos.push({ src: subjEsri, label: 'Fresh aerial — Esri World Imagery' });
+  const sv = compSubjectStreetView(prop.latitude, prop.longitude, showAddr);
+  sv.photos.forEach(function(p){ galleryPhotos.push(p); });
   let photoHtml = '';
+  let galleryGid = null;
   if (galleryPhotos.length) {
     const gid = 'cpg' + Math.random().toString(36).slice(2, 8);
+    galleryGid = gid;
     // Store gallery data globally for the lightbox
     if (!window._compGalleries) window._compGalleries = {};
     window._compGalleries[gid] = galleryPhotos;
@@ -7267,7 +7486,7 @@ function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linked
       });
       thumbs += '</div>';
     }
-    photoHtml = '<div style="margin-bottom:10px">'
+    photoHtml = '<div id="' + gid + '_wrap" style="margin-bottom:10px">'
       + '<img id="' + gid + '_main" src="' + esc(main.src) + '" alt="' + esc(main.label) + '" '
       + 'onclick="openCompLightbox(\'' + gid + '\',0)" title="Click to zoom" '
       + 'style="width:100%;max-width:420px;border-radius:10px;border:1px solid var(--line);display:block;cursor:zoom-in" '
@@ -7275,13 +7494,12 @@ function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linked
       + '<div id="' + gid + '_label" style="font-size:12px;color:var(--muted);margin-top:4px">' + esc(main.label) + ' — click to zoom 🔍</div>'
       + thumbs + '</div>';
   } else {
-    photoHtml = '<div style="margin-bottom:10px;padding:12px;border:1px dashed var(--line);border-radius:10px;color:var(--muted);font-size:13px">📷 No property photo available from the feed</div>';
+    photoHtml = '<div style="margin-bottom:10px">' + compNoPhotoHtml() + '</div>';
   }
   el.innerHTML = '<div style="font-weight:800;font-size:14px;margin-bottom:8px">🏠 This is the property you searched</div>'
     + (showAddr ? '<div style="font-size:14px;font-weight:700;margin-bottom:10px">' + esc(showAddr) + '</div>' : '')
     + zipWarn
     + photoHtml
-    + viewLinksHtml(showAddr, prop.latitude, prop.longitude)
     + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;font-size:13px">'
     + '<div><span style="color:var(--muted)">Beds:</span> <strong>' + esc(compField(prop.beds)) + '</strong></div>'
     + '<div><span style="color:var(--muted)">Baths:</span> <strong>' + esc(compField(prop.baths)) + '</strong></div>'
@@ -7297,6 +7515,11 @@ function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linked
     + compDistressRow(prop)
     + '</div>'
     + renderLinkedProperties(linkedProperties);
+  // Street View coverage check: if Google has no imagery for this
+  // address the grey "no imagery" tiles swap to the no-photo state
+  // (feed photo kept when there is one). Runs after render so the
+  // house photo shows immediately when coverage exists.
+  if (sv.photos.length && galleryGid) compStreetViewCheck(sv.metaLoc, galleryGid);
 }
 /* ── Linked Properties (Nov 4, Troy: "some sellers mite have more then one
    house") — shows other properties owned by the same owner, via
@@ -7356,6 +7579,15 @@ async function runCountyVerify(){
       + '<div style="color:var(--muted);font-size:11px;margin-top:6px">County records confirm the sale actually happened at that price. A mismatch means the comp needs review before it carries the ARV.</div></div>';
   }catch(e){ box.innerHTML = ''; }
 }
+/* Listing-insights auto-fill (Dec 5, 2026): ONE call site for the fetch —
+   the normal flow and the bed/bath-unknown branch both route through it,
+   so the listing feed fires once per address per page session (the
+   compListingAddr guard covers retries too). Do not inline a second
+   fetchListingInsights call — listing-insights-regression pins a single
+   call site. */
+function fireListingInsightsForLoad(addr){
+  if(window.ListingInsights && compListingAddr !== addr){ compListingAddr = addr; window.ListingInsights.fetchListingInsights((compDetailData && compDetailData.matchedAddress) || addr).then(function(data){ if(data && window.ListingInsights.applyListingInsights(data)){ calcComp(); } }); }
+}
 async function loadCompsForAddress(retryAttempt){
   retryAttempt = retryAttempt || 0;
   const addrEl = document.getElementById('compListAddr');
@@ -7389,6 +7621,7 @@ async function loadCompsForAddress(retryAttempt){
        Realie key) simply falls through to the data provider, and the
        Realie subject still fills the page's blank subject fields. */
     let d = null;
+    let realieBedBathUnknown = null; /* Realie bed/bath-unknown signal (Dec 5, 2026, GAP 2): stashed from the Realie response, attached to d only if no source produced a result at all — a data-api comp set still wins over a Realie unknown. */
     let compSource = '';
     let prSubject = null;
     let prData = null;
@@ -7435,6 +7668,7 @@ async function loadCompsForAddress(retryAttempt){
           realieSubject = rj.property;
           if(rj.fieldAudit) realieSubject.fieldAudit = rj.fieldAudit;
         }
+        if(rj && (rj.error === 'bed_bath_unknown' || rj.bedBathUnknown)) realieBedBathUnknown = rj;
         if(rj && rj.matched && rj.comps && (rj.comps.best || []).length >= 3){
           d = rj; compSource = 'Realie';
           if(prSubject){
@@ -7466,6 +7700,13 @@ async function loadCompsForAddress(retryAttempt){
       // No source matched — fall into the not-matched handling below
       // ("No ownership records found…"), same as before.
       d = { matched: false };
+      /* BED/BATH UNKNOWN (Dec 5, 2026, GAP 2): Realie found the subject
+         but its record has no beds/baths. Carry the signal into d so
+         the unknown branch below says so instead of "No ownership
+         records found" — the record WAS found. Only when no source
+         produced a result at all; a data-api comp set wins over a
+         Realie unknown. */
+      if(realieBedBathUnknown){ d.error = 'bed_bath_unknown'; d.bedBathUnknown = true; d.bedBathMessage = realieBedBathUnknown.bedBathMessage || null; d.property = realieBedBathUnknown.property || realieSubject || null; d.address = realieBedBathUnknown.address || ''; }
     }
     if(d && d.matched && realieSubject && compSource !== 'Realie' && compSource !== 'Realie+PR' && d.property){
       // Provider path won (or supplied the subject): fill any blank
@@ -7495,6 +7736,25 @@ async function loadCompsForAddress(retryAttempt){
       if(assumedBaths) assumedNoteEl.textContent = 'Baths not on record — valued as 1 bath (assumed).';
       else if(realieBaths) assumedNoteEl.textContent = 'Baths not on the property record — showing the count from the existing property record.';
     }
+    /* BED/BATH UNKNOWN (Dec 5, 2026 — Troy: "say so + withhold"): the
+       engine found the subject but the record carries no beds or no
+       baths, so it refused to match comps. The ownership record WAS
+       found and the feed is NOT thin — show the engine's message,
+       skip the retry loop (it can never help), and keep MAO/LAO
+       withheld (no comps means no ARV; calcComp clears them).
+       Catches both engine shapes: Realie returns matched:false with
+       error 'bed_bath_unknown'; data-api returns matched:true with
+       comps:null and bedBathUnknown. */
+    if(d && (d.error === 'bed_bath_unknown' || d.bedBathUnknown)){
+      compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compSubjectSqft = (d.property && d.property.sqft) ? Number(d.property.sqft) : null; compSubjectAvm = (d.avm && d.avm.value != null) ? Number(d.avm.value) : null; compSubjectBeds = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage();
+      compDetailData = {property: d.property || null, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''};
+      if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); }
+      renderCompSubjectCard(d.property || null, addr, d.address || '', null, d.linkedProperties || []);
+      if(d.property && d.property.sqft){ const sqEl = document.getElementById('compListSqft'); if(sqEl && !sqEl.value) sqEl.value = d.property.sqft; }
+      fireListingInsightsForLoad(addr);
+      if(msg) msg.textContent = d.bedBathMessage || 'Bed/bath unknown — comps not matched: the subject record has no beds or baths on record. Supply the beds and baths and re-run; MAO/LAO withheld until then.';
+      renderCompList(); renderCompMortgage(); calcComp(); return;
+    }
     if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); renderCompSubjectCard(null, addr, ''); if(msg) msg.textContent = 'No ownership records found for this address — type an ARV below to run the math manually.'; renderCompList(); renderCompMortgage(); calcComp(); return; }
     renderCompSubjectCard(d.property || null, addr, d.address || '', null, d.linkedProperties || []);
     applyCompMortgageFromRecords(d.property || null, addr);
@@ -7515,7 +7775,7 @@ async function loadCompsForAddress(retryAttempt){
        address (state + ZIP), not the raw search text — RentCast
        returns nothing for a partial address. Fires once per address
        per page session; the retry re-runs this function. */
-    if(window.ListingInsights && compListingAddr !== addr){ compListingAddr = addr; window.ListingInsights.fetchListingInsights((compDetailData && compDetailData.matchedAddress) || addr).then(function(data){ if(data && window.ListingInsights.applyListingInsights(data)){ calcComp(); } }); }
+    fireListingInsightsForLoad(addr);
     const seen = {};
     const rows = [];
     const pushRow = (c, kind)=>{ if(!c || !c.address || seen[c.address]) return; seen[c.address] = 1; const row = Object.assign({}, c); row.kind = kind; rows.push(row); };
@@ -7535,6 +7795,14 @@ async function loadCompsForAddress(retryAttempt){
       if(sqEl && !sqEl.value) sqEl.value = d.property.sqft;
     }
     if(!rows.length){
+      /* BED/BATH UNKNOWN (defense in depth — the branch above should
+         have caught it; a response shape that slips past still gets
+         the true message, never the retry loop or the "feed may be
+         thin" text). */
+      if(d && (d.error === 'bed_bath_unknown' || d.bedBathUnknown)){
+        if(msg) msg.textContent = d.bedBathMessage || 'Bed/bath unknown — comps not matched: the subject record has no beds or baths on record. Supply the beds and baths and re-run; MAO/LAO withheld until then.';
+        renderCompList(); calcComp(); return;
+      }
       if(!retryAttempt){
         if(msg) msg.textContent = 'No verified sales found — retrying once…';
         renderCompList();
@@ -7568,6 +7836,7 @@ async function loadCompsForAddress(retryAttempt){
     if(avg && arvEl) arvEl.value = avg;
     renderCompList();
     calcComp();
+    stampLeadCompCount(); /* the load's picked count backs the lead's ARV */
     /* County sale cross-check (Nov 4): verifies picked OH comps against
        Cuyahoga County records. Fire-and-forget; never touches offer math. */
     runCountyVerify();
@@ -7602,6 +7871,7 @@ function openCompsForLead(id){
   const l = leads.find(x=>x.id===id); if(!l) return;
   closeModal();
   showPage('comps');
+  compLeadId = id; /* the verified-comp count stamps back onto this lead */
   const addr = [l.address, l.city, l.state, l.zip].filter(Boolean).join(', ');
   const addrEl = document.getElementById('compListAddr'); if(addrEl) addrEl.value = addr;
   /* Stash the lead's own subject facts for loadCompsForAddress: its
@@ -7622,9 +7892,14 @@ function openCompsForLead(id){
      price/DOM/agent either — never numbers without a status. The lead stores
      the old binary status; 'listed' maps to the new 'active' value. The new
      detail fields (status date, MLS, description) are not on the lead, so
-     they stay empty on prefill. */
-  const hasListingStatus = l.listingStatus === 'listed' || l.listingStatus === 'not-listed';
-  const st = document.getElementById('compListStatus'); if(st) st.value = hasListingStatus ? (l.listingStatus === 'listed' ? 'active' : l.listingStatus) : '';
+     they stay empty on prefill.
+     Dec 5, 2026 — 6418 5th Ct S: only 'listed' is trusted from the lead
+     record. The feed snapshot said not-listed while the house was ACTIVE
+     on Greater Alabama MLS #21469702 at $120,000 — a stamped 'not-listed'
+     leaves the select at '' ("Not checked yet") until the RentCast check
+     or Troy's hand entry confirms it. */
+  const hasListingStatus = l.listingStatus === 'listed';
+  const st = document.getElementById('compListStatus'); if(st) st.value = hasListingStatus ? 'active' : '';
   const ag = document.getElementById('compListAgent'); if(ag) ag.value = hasListingStatus ? (l.listingAgent || '') : '';
   const lp = document.getElementById('compListPrice'); if(lp) lp.value = hasListingStatus ? (l.listingPrice || '') : '';
   const dm = document.getElementById('compListDom'); if(dm) dm.value = hasListingStatus ? (l.listingDom || '') : '';

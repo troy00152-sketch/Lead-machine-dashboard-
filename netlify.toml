@@ -82,8 +82,16 @@
 # `window-closed` outside it, sending nothing — so the 1/min fire
 # outside the window is a cheap no-op tick. Schedules are UTC; the
 # engine converts to ET itself.
+#
+# Timeout (Dec 5, 2026, Part 2, R2): the tick now runs a rotating
+# verify chunk (150 index reads) on top of the 150-record load
+# window, so a tick can do several hundred sequential Blobs reads.
+# Pin the same 26s budget as telnyx-webhook / cc-conversations-api /
+# cc-buyer-blast — without it the default 10s scheduled-function
+# timeout can kill a tick mid-flush (the Dec 1 index-lag shape).
 [functions."cc-workflow-tick"]
   schedule = "* * * * *"
+  timeout = 26
 
 # Always-on monitoring watchers (Dec 1, 2026 — Troy's standing
 # order: the system must ALWAYS be monitored, every part, every

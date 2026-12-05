@@ -10,6 +10,14 @@
 //   zero wait at answer.
 // - Six moves, one at a time: Open, Person, Pain, Paths, Number,
 //   Next Step. The current move is highlighted; done moves tick off.
+// - Live listening (cc-live-listen.js, Dec 5, 2026 — Troy: the next
+//   line must ALREADY be there the moment the seller stops): the
+//   listener taps the seller's remote audio, transcribes rolling
+//   interim chunks as he speaks, and feeds this panel two ways —
+//   previewSellerSaid (interim: the reply renders instantly, before
+//   he stops — zero wait at the stop) and sellerSaid (final turn:
+//   the move advances). The panel itself never listens; it only
+//   takes text, so the no-AI-voice rule below still holds in full.
 // - Instant lines: tapping what the seller just said swaps the next
 //   line immediately from the tree (zero LLM wait). Newest line on top,
 //   earlier lines below (Trellus pattern).
@@ -249,6 +257,9 @@
     '.ccsp-moves li.done{color:var(--green,#00ffaa);border-color:var(--green,#00ffaa)}',
     '.ccsp-tone{display:none;margin:0 0 10px;padding:9px 11px;border:1px solid #ffb020;border-radius:8px;background:rgba(255,176,32,.10);color:#ffd9a0;font-size:13px;font-weight:700}',
     '.ccsp-tone.show{display:block}',
+    '.ccsp-listen{display:none;margin:0 0 10px;font-size:12px;font-weight:700;color:var(--muted,#7a9cc6)}',
+    '.ccsp-listen.show{display:block}',
+    '.ccsp-listen.on{color:var(--green,#00ffaa)}',
     '.ccsp-say{background:rgba(0,212,255,.08);border-left:4px solid var(--accent,#00d4ff);border-radius:6px;padding:12px 13px;margin-bottom:10px}',
     '.ccsp-say label{font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted,#7a9cc6)}',
     '.ccsp-line{font-size:16px;line-height:1.5;font-weight:600;margin:4px 0 0}',
@@ -313,6 +324,12 @@
       history: [],
       aiNote: '',
       aiDormant: false,
+      lineVersion: 0,
+      listening: false,
+      listenNote: '',
+      lastPreviewText: '',
+      suggestFor: '',
+      suggestQueued: '',
       pass: false,
       dnc: false,
       callActive: false,
@@ -347,6 +364,9 @@
 
     var toneEl = el(doc, 'div', 'ccsp-tone');
     root.appendChild(toneEl);
+
+    var listenEl = el(doc, 'div', 'ccsp-listen');
+    root.appendChild(listenEl);
 
     var passEl = el(doc, 'div', 'ccsp-pass');
     root.appendChild(passEl);
@@ -438,6 +458,22 @@
       var cue = TONE_CUE[tone] || '';
       toneEl.textContent = cue;
       toneEl.className = 'ccsp-tone' + (cue ? ' show' : '');
+      // live-listening status — only while a call is live.
+      if (state.callActive) {
+        if (state.listening) {
+          listenEl.textContent = '\u25CF Listening \u2014 lines update as the seller talks';
+          listenEl.className = 'ccsp-listen show on';
+        } else if (state.listenNote) {
+          listenEl.textContent = state.listenNote;
+          listenEl.className = 'ccsp-listen show';
+        } else {
+          listenEl.textContent = '';
+          listenEl.className = 'ccsp-listen';
+        }
+      } else {
+        listenEl.textContent = '';
+        listenEl.className = 'ccsp-listen';
+      }
       // pass / dnc banner
       if (state.pass) {
         passEl.textContent = '\u26A0 Listed with a realtor \u2014 PASS. No offer, no chase. Step back gracefully.';
@@ -490,11 +526,27 @@
     }
 
     function setLine(text, tag, source) {
-      if (state.line) pushHistory(state.line, state.lineTag, state.lineSource);
+      // A preview line that the final turn confirms word-for-word was
+      // already on screen — do not push it into history twice.
+      if (state.line && !(state.lineSource === 'preview' && text === state.line)) pushHistory(state.line, state.lineTag, state.lineSource);
       state.line = text;
       state.lineTag = tag || '';
       state.lineSource = source || 'tree';
       state.aiNote = '';
+      state.lineVersion += 1;
+      render();
+    }
+    // Preview (live listening, interim transcript): render the reply
+    // NOW, while the seller is still talking — no move advance, no
+    // history push. The final turn confirms it (sellerSaid runs the
+    // full logic then, and a word-for-word confirmation does not
+    // duplicate the line in history).
+    function setLinePreview(text, tag) {
+      state.line = text;
+      state.lineTag = tag || '';
+      state.lineSource = 'preview';
+      state.aiNote = '';
+      state.lineVersion += 1;
       render();
     }
     function setMove(idx, lineOverride, tag) {
@@ -515,8 +567,16 @@
         render();
         return;
       }
-      if (state.suggestBusy) return;
+      // A suggest is already in flight: queue the newest text (latest
+      // wins) and fire it when the in-flight call lands — the interim
+      // preview may have fired on partial words, the final turn on the
+      // whole turn. Never two in flight, never a dropped final turn.
+      if (state.suggestBusy) {
+        state.suggestQueued = String(sellerLine || '');
+        return;
+      }
       state.suggestBusy = true;
+      state.suggestFor = String(sellerLine || '');
       state.aiNote = 'Asking the AI\u2026 the line above still stands.';
       render();
       var transcript = state.history.slice(0, 6).map(function (h) { return h.text; }).reverse().join('\n');
@@ -534,6 +594,12 @@
       var controller = null;
       var timer = null;
       var signal;
+      // Stale-AI guard: a suggest fired on an early interim ('yeah')
+      // can resolve AFTER a later interim already previewed the tree
+      // line ('tenants'). The AI must never overwrite a newer line —
+      // capture the line version at fire time and drop the response
+      // if anything has replaced the line since.
+      var lineVersionAtFire = state.lineVersion;
       try {
         if (typeof AbortController === 'function') {
           controller = new AbortController();
@@ -543,7 +609,13 @@
       } catch (e) { /* no abort support — the fetch still resolves or rejects */ }
       var done = function () {
         state.suggestBusy = false;
+        state.suggestFor = '';
         if (timer) { try { clearTimeout(timer); } catch (e) {} }
+        if (state.suggestQueued) {
+          var q = state.suggestQueued;
+          state.suggestQueued = '';
+          requestSuggest(q);
+        }
       };
       fetchFn(SUGGEST_URL, {
         method: 'POST',
@@ -555,11 +627,13 @@
           var body = null;
           try { body = JSON.parse(raw); } catch (e) { /* handled below */ }
           if (!res.ok) {
-            if (res.status === 503 || res.status === 402) {
-              state.aiDormant = true;
-              state.aiNote = 'AI suggestions aren\u2019t funded yet \u2014 scripted lines still work.';
-            } else {
-              state.aiNote = 'AI didn\u2019t answer \u2014 use the line above.';
+            if (res.status === 503 || res.status === 402) state.aiDormant = true;
+            if (state.lineVersion === lineVersionAtFire) {
+              if (res.status === 503 || res.status === 402) {
+                state.aiNote = 'AI suggestions aren\u2019t funded yet \u2014 scripted lines still work.';
+              } else {
+                state.aiNote = 'AI didn\u2019t answer \u2014 use the line above.';
+              }
             }
             done();
             render();
@@ -567,18 +641,21 @@
           }
           var line = body && typeof body.line === 'string' ? body.line.trim() : '';
           if (!line) {
-            state.aiNote = 'AI came back empty \u2014 use the line above.';
+            if (state.lineVersion === lineVersionAtFire) state.aiNote = 'AI came back empty \u2014 use the line above.';
             done();
             render();
             return;
           }
           done();
+          if (state.lineVersion !== lineVersionAtFire) { render(); return; }
           setLine(line, 'AI \u00B7 ' + (body.model || 'DeepSeek'), 'ai');
         });
       }).catch(function (err) {
-        state.aiNote = (err && err.name === 'AbortError')
-          ? 'AI took too long \u2014 use the line above.'
-          : 'AI didn\u2019t answer \u2014 use the line above.';
+        if (state.lineVersion === lineVersionAtFire) {
+          state.aiNote = (err && err.name === 'AbortError')
+            ? 'AI took too long \u2014 use the line above.'
+            : 'AI didn\u2019t answer \u2014 use the line above.';
+        }
         done();
         render();
       });
@@ -598,6 +675,8 @@
       state.pass = false;
       state.dnc = false;
       state.aiNote = '';
+      state.lastPreviewText = '';
+      state.suggestQueued = '';
       state.callActive = true;
       state.dialing = !!o.dialing;
       state.line = '';
@@ -614,43 +693,95 @@
       }
       render();
     }
-    function sellerSaid(text) {
+    // Pure matching, shared by the final turn (sellerSaid) and the
+    // interim preview (previewSellerSaid): grief first, then the
+    // current move's replies, then the objection map, else off-script.
+    // Returns { kind, ... } and changes no panel state.
+    function matchSeller(text) {
       var raw = String(text || '').trim();
-      if (!raw) return false;
-      // Grief first — always, before any pitch.
+      if (!raw) return null;
       if (GRIEF_RE.test(raw)) {
-        state.tone = 'grieving';
-        state.pass = false;
-        state.dnc = false;
-        setLine(GRIEF_LINE, 'Grieving \u2014 slow down', 'tree');
-        return true;
+        return { kind: 'grief', raw: raw, tone: 'grieving', line: GRIEF_LINE, tag: 'Grieving \u2014 slow down' };
       }
       var tone = detectTone(raw);
-      if (tone !== 'neutral') state.tone = tone;
-      // 1) Current-move branch, by keyword on the reply's match text.
       var mv = currentMove();
       var n = norm(raw);
       for (var i = 0; i < mv.replies.length; i++) {
         var r = mv.replies[i];
         if (r.match && n.indexOf(norm(r.match)) !== -1) {
-          return sayBranch(i);
+          return { kind: 'branch', raw: raw, tone: tone, index: i, reply: r };
         }
       }
-      // 2) Objection map.
       for (var j = 0; j < OBJECTIONS.length; j++) {
         var ob = OBJECTIONS[j];
         if (!ob.re.test(raw)) continue;
         if (ob.needsPrice && !state.ctx.lao) {
-          // No verified number: never invent one. Reverse-anchor instead.
-          setLine(NO_PRICE_LINE, ob.tag + ' \u00B7 no verified number', 'tree');
-          return true;
+          return { kind: 'objection', raw: raw, tone: tone, ob: ob, line: NO_PRICE_LINE, tag: ob.tag + ' \u00B7 no verified number' };
         }
-        state.pass = !!ob.pass;
-        state.dnc = !!ob.dnc;
-        setLine(resolveLine(ob.line, state.ctx), ob.tag, 'tree');
+        return { kind: 'objection', raw: raw, tone: tone, ob: ob, line: resolveLine(ob.line, state.ctx), tag: ob.tag };
+      }
+      return { kind: 'ai', raw: raw, tone: tone };
+    }
+    // The line a branch reply leads to, without advancing the move.
+    function branchLine(m) {
+      var r = m.reply;
+      if (r.line) return resolveLine(r.line, state.ctx);
+      var next = (r.next !== undefined && r.next !== null) ? r.next : state.move;
+      return moveLine(next, state.ctx);
+    }
+    function sellerSaid(text) {
+      var m = matchSeller(text);
+      if (!m) return false;
+      // The seller's words, on screen: the live transcript, newest on
+      // top with the reply that follows it.
+      pushHistory('\u201C' + m.raw + '\u201D', 'Seller said', 'seller');
+      if (m.tone !== 'neutral') state.tone = m.tone;
+      if (m.kind === 'grief') {
+        state.tone = 'grieving';
+        state.pass = false;
+        state.dnc = false;
+        setLine(m.line, m.tag, 'tree');
         return true;
       }
-      // 3) Off-script: ask the AI. The scripted line stays until it answers.
+      if (m.kind === 'branch') return sayBranch(m.index);
+      if (m.kind === 'objection') {
+        state.pass = !!m.ob.pass;
+        state.dnc = !!m.ob.dnc;
+        setLine(m.line, m.tag, 'tree');
+        return true;
+      }
+      // Off-script: ask the AI. The scripted line stays until it answers.
+      requestSuggest(m.raw);
+      return true;
+    }
+    // Interim preview (live listening): the seller is STILL TALKING.
+    // Run the same match on the partial transcript and put the reply
+    // on screen NOW, so it is already waiting when he stops. No move
+    // advance, no history push — the final turn confirms it (sellerSaid
+    // runs the full logic then, and a word-for-word confirmation does
+    // not duplicate the line in history). Off-script turns pre-fire
+    // the AI, so its line may already be there at the stop too.
+    function previewSellerSaid(text) {
+      var raw = String(text || '').trim();
+      if (!raw) return false;
+      if (raw === state.lastPreviewText) return false;
+      state.lastPreviewText = raw;
+      var m = matchSeller(raw);
+      if (!m) return false;
+      if (m.tone !== 'neutral') { state.tone = m.tone; render(); }
+      if (m.kind === 'grief') {
+        state.tone = 'grieving';
+        setLinePreview(m.line, m.tag);
+        return true;
+      }
+      if (m.kind === 'branch') {
+        setLinePreview(branchLine(m), 'Ready \u00B7 ' + currentMove().label);
+        return true;
+      }
+      if (m.kind === 'objection') {
+        setLinePreview(m.line, m.tag);
+        return true;
+      }
       requestSuggest(raw);
       return true;
     }
@@ -718,8 +849,10 @@
       startCall: startCall,
       updateContext: updateContext,
       sellerSaid: sellerSaid,
+      previewSellerSaid: previewSellerSaid,
       sayBranch: sayBranch,
       endCall: endCall,
+      setListening: function (on, note) { state.listening = !!on; state.listenNote = on ? '' : (note || ''); render(); },
       setTone: function (tone) { state.toneOverride = tone || null; render(); },
       setCaller: function (c) { if (c) { state.caller = c; state.ctx.caller = c; render(); } },
       getState: function () {
@@ -727,7 +860,8 @@
           caller: state.caller, move: state.move, moveId: currentMove().id,
           tone: effTone(), line: state.line, lineTag: state.lineTag,
           lineSource: state.lineSource, callActive: state.callActive,
-          dialing: state.dialing, pass: state.pass, dnc: state.dnc,
+          dialing: state.dialing, listening: state.listening,
+          pass: state.pass, dnc: state.dnc,
           history: state.history.map(function (h) { return h.text; }),
         };
       },

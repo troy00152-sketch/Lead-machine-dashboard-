@@ -58,6 +58,19 @@ const SUSPENSION_PATTERNS = [
   /rate limit|too many requests|429/i,
   /insufficient (funds|balance|credit)|payment (failed|declined)|balance too low/i,
   /not authorized to send|permission denied/i,
+  // Dec 5, 2026 (Part 2, R3): CONFIG faults are market-wide, not
+  // per-record. A missing TELNYX_API_KEY, a market with no sender
+  // numbers, or an unknown market means NOTHING in the market can
+  // send — ending records 3 ticks at a time here would burn the
+  // queue while the real problem (a missing key / unconfigured
+  // market) sits untouched. These classify as suspension: break,
+  // stay queued, no fault budget spent. A genuine Telnyx outage
+  // (500 / timeout) stays 'provider' and still counts — see the
+  // engine test. (telnyx-lib.js: the key check at :163–175, the
+  // sender-pool checks at :86–92.)
+  /TELNYX_API_KEY[^.]{0,60}(not configured|missing|not set|unset)/i,
+  /no sender numbers? configured/i,
+  /unknown market/i,
 ];
 
 function classifySendError(message) {

@@ -49,6 +49,24 @@
 // is ever filled this way, and nothing is ever assumed: sqft, beds,
 // year built and type come from Realie or stay blank.
 //
+// BED/BATH EXACT MATCH (Dec 5, 2026, Troy's hard lock — 6418 5th Ct S,
+// Birmingham, AL: a 2bd/1ba subject listed at $120,000 pulled three
+// 3bd/1ba comps and returned ARV $333,600 / MAO $214,379 / LAO
+// $150,065 — priced off bigger houses). Comps MUST match the subject
+// house EXACTLY on bedrooms AND bathrooms: a 2bd/1ba subject pulls
+// ONLY 2bd/1ba comps. No stretching to bigger bedrooms, no backfill
+// with mismatched beds/baths, no manual fix — the match is automatic
+// in analyzeComps, which both the Comps tab and the in-thread Run
+// Comps button share. A comp whose beds/baths can't be verified is
+// not a verified match and is excluded, not substituted. Fewer than
+// 3 verified exact matches → the set is short: MAO/LAO are WITHHELD
+// (the Comps tab thin gate + the Run Comps 'thin' status enforce it)
+// and the result says so (bedBathMatch + confidenceText). A subject
+// whose record carries no beds or no baths is never silently
+// comp-matched: the handler returns bed_bath_unknown with no comps
+// and no comps token spent. Lots skip the screen and the gate (no
+// beds/baths to match — sold-lot comps with land math, unchanged).
+//
 // FIELD AUDIT (Troy's rule): every response carries fieldAudit +
 // missingFields for beds, baths, sqft, yearBuilt, propertyType, apn,
 // legalDescription, owner, lastSale — missing fields are surfaced,
@@ -574,6 +592,43 @@ function mapRealieComp(c, subjLat, subjLon) {
   };
 }
 
+// A count (beds/baths) is missing when it is absent, blank, or zero —
+// a 0-bedroom / 0-bathroom house does not exist in this feed; 0 is the
+// feed's way of saying "not on record" (see the baths quirk above).
+function isMissingCount(v) {
+  return v === null || v === undefined || v === '' || Number(v) <= 0 || isNaN(Number(v));
+}
+
+// "2bd/1ba" for exclusion reasons and shortfall messages. A missing
+// count renders as "—" so the reason names what was (not) matched.
+function bedBathLabel(beds, baths) {
+  const b = isMissingCount(beds) ? '—' : String(Number(beds));
+  const ba = isMissingCount(baths) ? '—' : String(Number(baths));
+  return b + 'bd/' + ba + 'ba';
+}
+
+// Lot detection for the bed/bath gate: a parcel with land but no
+// building facts at all reads as a lot. A house record that is merely
+// missing beds/baths but HAS a living area is not a lot — the gate
+// fires on it. The caller-supplied property type (lead / provider
+// record) is the disambiguator when the feed's own type is blank.
+function isLotForBedBathGate(property, subject, input) {
+  const typeStr = String((subject && subject.propertyType) || '')
+    + ' ' + String((input && input.propertyType) || '');
+  if (/vacant/i.test(typeStr)) return true;
+  if (/land/i.test(typeStr) && subject.beds == null && subject.baths == null) return true;
+  // The mapped subject carries lotSqft; the raw record carries it as
+  // landInformation.totalLandArea. Either one proves land with no
+  // building facts at all.
+  const lotSqft = (subject && subject.lotSqft != null) ? Number(subject.lotSqft)
+    : (property && property.landInformation && property.landInformation.totalLandArea != null
+      ? Number(property.landInformation.totalLandArea) : null);
+  const noBuilding = (subject.sqft == null || Number(subject.sqft) <= 0)
+    && subject.beds == null && subject.baths == null;
+  if (noBuilding && lotSqft != null && lotSqft > 0) return true;
+  return false;
+}
+
 /* ---------------- comp filter + scoring (same engine as the previous feeds) ----------------
    Nominal transfers out, median outliers excluded in both directions
    with logged reasons, similarity scoring, hard similarity rules,
@@ -599,6 +654,7 @@ function analyzeComps(subj, comps, today) {
   const candidates = [];
   const priced = comps.filter(c => c.amount);
   const med = priced.length ? median(priced.map(c => c.amount)) : null;
+  const isVacant = String((subj && subj.propertyType) || '').toUpperCase().includes('VACANT');
 
   for (const c of comps) {
     if (Array.isArray(c.saleFlags) && c.saleFlags.length) {
@@ -608,6 +664,34 @@ function analyzeComps(subj, comps, today) {
     if (!c.amount || c.amount < 5000) {
       excluded.push({ comp: c, reason: 'nominal/zero-amount transfer — not sales evidence' });
       continue;
+    }
+    // BED/BATH EXACT MATCH (Dec 5, 2026, Troy's hard lock): a comp
+    // must match the subject EXACTLY on beds AND baths. A leg the
+    // subject record doesn't carry is skipped; a leg the comp doesn't
+    // carry can't be verified, so the comp is excluded as
+    // unverifiable — never silently substituted. Lots skip this
+    // screen entirely (no beds/baths to match).
+    if (!isVacant) {
+      const subjBedsKnown = !!(subj && !isMissingCount(subj.beds));
+      const subjBathsKnown = !!(subj && !isMissingCount(subj.baths));
+      if (subjBedsKnown || subjBathsKnown) {
+        if (subjBedsKnown && isMissingCount(c.beds)) {
+          excluded.push({ comp: c, reason: 'beds unverified — cannot confirm exact bed/bath match (subject ' + bedBathLabel(subj.beds, subj.baths) + ')' });
+          continue;
+        }
+        if (subjBathsKnown && isMissingCount(c.baths)) {
+          excluded.push({ comp: c, reason: 'baths unverified — cannot confirm exact bed/bath match (subject ' + bedBathLabel(subj.beds, subj.baths) + ')' });
+          continue;
+        }
+        if (subjBedsKnown && Number(c.beds) !== Number(subj.beds)) {
+          excluded.push({ comp: c, reason: 'bed/bath mismatch — comp ' + bedBathLabel(c.beds, c.baths) + ' vs subject ' + bedBathLabel(subj.beds, subj.baths) + ' (exact match required)' });
+          continue;
+        }
+        if (subjBathsKnown && Number(c.baths) !== Number(subj.baths)) {
+          excluded.push({ comp: c, reason: 'bed/bath mismatch — comp ' + bedBathLabel(c.beds, c.baths) + ' vs subject ' + bedBathLabel(subj.beds, subj.baths) + ' (exact match required)' });
+          continue;
+        }
+      }
     }
     if (med && c.amount > 2.5 * med) {
       excluded.push({ comp: c, reason: `outlier above pocket (>$${fmtInt(2.5 * med)} = 2.5x median) — likely bundled/new-build sale, kept as upper-pocket note` });
@@ -622,7 +706,6 @@ function analyzeComps(subj, comps, today) {
   }
 
   const candMed = candidates.length ? median(candidates.map(c => c.amount)) : null;
-  const isVacant = String((subj && subj.propertyType) || '').toUpperCase().includes('VACANT');
 
   if (candidates.length === 2) {
     const sorted = [...candidates].sort((a, b) => a.amount - b.amount);
@@ -711,6 +794,35 @@ function analyzeComps(subj, comps, today) {
   }
 
   const result = { excluded, candidates, best, unverified: [] };
+
+  // BED/BATH MATCH SUMMARY (Dec 5, 2026): how many VERIFIED exact
+  // matches survived every screen. "Matched" counts comps verified
+  // exact on every bed/bath leg the subject record carries (a leg
+  // the subject doesn't carry can't be verified either way — see the
+  // handler gate, which never lets an unknown subject reach a priced
+  // set). Fewer than 3 verified exact matches means the set is
+  // SHORT: MAO/LAO are withheld (the Comps tab thin gate + the Run
+  // Comps 'thin' status enforce it) and the confidence text names
+  // the shortfall — the set is never topped up with bigger houses.
+  const bbSubjectKnown = !isVacant && ( !isMissingCount(subj && subj.beds) || !isMissingCount(subj && subj.baths) );
+  const bbLabel = bedBathLabel(subj && subj.beds, subj && subj.baths);
+  result.bedBathMatch = {
+    subjectBeds: subj && subj.beds != null ? Number(subj.beds) : null,
+    subjectBaths: subj && subj.baths != null ? Number(subj.baths) : null,
+    matched: bbSubjectKnown ? candidates.length : null,
+    required: 3,
+    shortfall: bbSubjectKnown ? candidates.length < 3 : false,
+    skipped: isVacant ? 'lot' : (!bbSubjectKnown ? 'subject-bed-bath-unknown' : null),
+    message: null,
+  };
+  if (result.bedBathMatch.shortfall) {
+    result.bedBathMatch.message = candidates.length === 0
+      ? 'No verified ' + bbLabel + ' matches in this set — MAO/LAO withheld (no bigger-house substitutes)'
+      : 'Only ' + candidates.length + ' verified ' + bbLabel + ' match' + (candidates.length === 1 ? '' : 'es') + ' — need 3 exact matches for MAO/LAO (no bigger-house substitutes)';
+  } else if (!bbSubjectKnown && !isVacant) {
+    result.bedBathMatch.message = 'bed/bath unknown — comps not matched';
+  }
+
   if (best.length) {
     const prices = best.map(c => c.amount);
     result.indication = mean(prices);
@@ -731,7 +843,9 @@ function analyzeComps(subj, comps, today) {
       result.confidenceText = 'MEDIUM — 3 comps used, deviations noted per comp';
     } else {
       result.confidence = 'LOW';
-      result.confidenceText = 'LOW — fewer than 3 usable comps, do not lock a number on this set';
+      result.confidenceText = result.bedBathMatch.shortfall
+        ? 'LOW — ' + result.bedBathMatch.message + '; do not lock a number on this set'
+        : 'LOW — fewer than 3 usable comps, do not lock a number on this set';
     }
     // A best set that had to lean on a fact-less comp (no sqft, no
     // beds on record) is never HIGH confidence, however clean the
@@ -749,7 +863,9 @@ function analyzeComps(subj, comps, today) {
     }
   } else {
     result.confidence = 'LOW';
-    result.confidenceText = 'LOW — no usable comps after filters';
+    result.confidenceText = result.bedBathMatch.shortfall
+      ? 'LOW — ' + result.bedBathMatch.message
+      : 'LOW — no usable comps after filters';
   }
   const upper = excluded.filter(e => e.reason.includes('upper-pocket')).map(e => e.comp);
   if (upper.length) result.upperPocket = upper;
@@ -799,6 +915,7 @@ function shapeCompsResult(res, returnedCount) {
     upperPocket: (res.upperPocket || []).map(compOut),
     asIsAnchor: res.asIsAnchor ? compOut(res.asIsAnchor) : null,
     unverified: [],
+    bedBathMatch: res.bedBathMatch || null,
   };
 }
 
@@ -904,6 +1021,33 @@ exports.handler = async (event) => {
       cached: false,
     };
 
+    // BED/BATH UNKNOWN GATE (Dec 5, 2026): a house subject whose
+    // record carries no beds or no baths is never silently
+    // comp-matched — the engine must say so and withhold MAO/LAO.
+    // The gate fires after the subject record is mapped (so the
+    // caller-supplied baths rescue has had its chance) and BEFORE
+    // the comps token is spent, and the response is NOT cached: a
+    // later call with a rescued baths value must not hit a stale
+    // unknown. Lots skip the gate (no beds/baths to match).
+    if (!isLotForBedBathGate(prop, subject, input)
+      && (isMissingCount(subject.beds) || isMissingCount(subject.baths))) {
+      const missingLegs = [];
+      if (isMissingCount(subject.beds)) missingLegs.push('beds');
+      if (isMissingCount(subject.baths)) missingLegs.push('baths');
+      const body = Object.assign({}, base, {
+        matched: false,
+        error: 'bed_bath_unknown',
+        compsReturned: 0,
+        comps: null,
+        tokensSpent: 1,
+        bedBathUnknown: true,
+        bedBathMessage: 'bed/bath unknown — comps not matched: the subject record has no '
+          + missingLegs.join(' or ') + ' on record, so no exact bed/bath match is possible. '
+          + 'Supply the beds and baths and re-run; MAO/LAO withheld until then.',
+      });
+      return json(200, corsHeaders, body);
+    }
+
     // No coordinates on the subject record: comps cannot be pulled.
     // The subject block still lands (APN/legal/owner) and the result
     // is cached — the subject token is spent either way.
@@ -982,6 +1126,9 @@ exports._test = {
   mapRealieComp,
   saleFlagsFor,
   isFactLessComp,
+  isMissingCount,
+  bedBathLabel,
+  isLotForBedBathGate,
   analyzeComps,
   shapeCompsResult,
   mapUpstreamError,

@@ -216,6 +216,16 @@ const INDEX_SCAN_MS = 2 * 60 * 1000;
 // template-blocked skip below) and the 5-minute stall flag names it.
 const QUEUE_LOAD_CAP = 150;
 const SCAN_CAP = 2000;
+// VERIFY_CHUNK (Dec 5, 2026, Part 2, R2): verifyQueuedEntries does
+// one sequential loadEnrollment per index entry — a full pass over a
+// ~1,000-entry market risks the function budget (the same hazard the
+// QUEUE_LOAD_CAP comment above warns about). Verify runs in rotating
+// chunks of this size, one chunk per market per tick; a ~1,000-entry
+// market repairs over ~7 ticks. The chunk cursor lives in module
+// memory (verifyCursor) and wraps to 0 when a pass completes.
+// Pinned with the 26s cc-workflow-tick timeout in netlify.toml.
+const VERIFY_CHUNK = 150;
+const verifyCursor = {};
 
 // ---- send claim (Nov 28, 2026 — cross-tick double-send) ----
 // Two ticks overlapping (a slow tick + the next cron fire, or a manual
@@ -270,7 +280,9 @@ async function scanQueuedRecords(s, market, idx) {
 async function repairIndexEntries(s, recs, idx) {
   const target = idx || (await loadEnrollIndex(s));
   for (const r of recs) {
-    target.enrollments[r.key] = { market: r.market, stage: r.stage };
+    // Dec 5, 2026 (Part 2, R4): persist enrolledAt on the index
+    // entry — it is the load window's sort key (see loadQueuedRecs).
+    target.enrollments[r.key] = { market: r.market, stage: r.stage, enrolledAt: r.enrolledAt || 0 };
     markIndexTouched(target, r.key);
   }
   target.updatedAt = Date.now();
@@ -470,7 +482,7 @@ async function rebuildEnrollIndex(s, opts) {
       const r = recs[j];
       const k = chunk[j];
       if (!r || !r.key || !r.market || !r.stage) { skipped += 1; continue; }
-      entries[k] = { market: r.market, stage: r.stage };
+      entries[k] = { market: r.market, stage: r.stage, enrolledAt: r.enrolledAt || 0 };
       byMarket[r.market] = (byMarket[r.market] || 0) + 1;
       loaded += 1;
     }
@@ -556,23 +568,24 @@ function preserveNewerMarkers(rec, fresh) {
 // this pass loads exactly the index-known queued entries for the
 // market and corrects the threaded index in place: the record's true
 // stage, or deletion when the record is gone.
-async function verifyQueuedEntries(s, market, idx) {
-  // Dec 5, 2026 (Indy/Carolina stall): this used to look ONLY at
-  // index entries already staged 'queued' — which can never correct
-  // the mismatch that idles the tick, because the empty-queue branch
-  // runs exactly when the index has NO 'queued' entries for the
-  // market. The mismatch shape is index 'sent' (or any non-queued
-  // stage) on a record that is actually 'queued': the scan skips it
-  // (key already known to the index) and the tick idles forever
-  // while the UI shows the queued record. The record is the source
-  // of truth — the index is a derived cache — so verify now checks
-  // EVERY entry for the market and adopts the record's stage on any
-  // mismatch, in either direction, and drops entries whose record
-  // is gone. Same return shape { checked, corrected }.
+async function verifyQueuedEntries(s, market, idx, opts) {
+  // Dec 5, 2026 (Part 2, R2): bounded + rotating. opts.limit caps
+  // how many market entries this call checks; opts.offset skips
+  // that many market entries first (the rotating cursor). No opts
+  // means the old full pass. Returns { checked, corrected, done } —
+  // done is false when the limit stopped the pass early (more
+  // entries remain past the chunk). Callers use verifyChunk below.
+  const limit = opts && Number.isFinite(opts.limit) ? Math.max(0, opts.limit) : Infinity;
+  const offset = opts && Number.isFinite(opts.offset) ? Math.max(0, opts.offset) : 0;
   let checked = 0;
   let corrected = 0;
+  let position = 0;
+  let done = true;
   for (const [k, entry] of Object.entries(idx.enrollments)) {
     if (!entry || entry.market !== market) continue;
+    if (position < offset) { position += 1; continue; }
+    if (checked >= limit) { done = false; break; }
+    position += 1;
     checked += 1;
     const r = await loadEnrollment(s, k);
     if (!r) {
@@ -582,13 +595,27 @@ async function verifyQueuedEntries(s, market, idx) {
       continue;
     }
     if (r.stage && r.stage !== entry.stage) {
-      idx.enrollments[k] = { market: r.market || entry.market, stage: r.stage };
+      // Dec 5, 2026 (Part 2, R4): carry enrolledAt forward — the
+      // entry is the window's sort key (see loadQueuedRecs), so
+      // dropping it here would un-sort the record back to oldest.
+      idx.enrollments[k] = { market: r.market || entry.market, stage: r.stage, enrolledAt: r.enrolledAt || entry.enrolledAt || 0 };
       corrected += 1;
       markIndexTouched(idx, k);
     }
   }
   if (corrected) idx.updatedAt = Date.now();
-  return { checked, corrected };
+  return { checked, corrected, done };
+}
+
+// One rotating verify chunk for a market (Dec 5, 2026, Part 2, R2):
+// at most VERIFY_CHUNK index entries per tick, starting where the
+// last chunk stopped; the cursor wraps to 0 when the pass
+// completes. Returns the chunk's { checked, corrected, done }.
+async function verifyChunk(s, market, idx) {
+  const offset = verifyCursor[market] || 0;
+  const v = await verifyQueuedEntries(s, market, idx, { limit: VERIFY_CHUNK, offset });
+  verifyCursor[market] = v.done ? 0 : offset + v.checked;
+  return v;
 }
 
 async function loadEnrollIndex(s) {
@@ -648,7 +675,12 @@ async function saveEnrollment(s, rec, idxOpt, opts) {
   // stall (one send per throttle window). Callers outside the tick omit
   // it and keep the old load-each-time behavior.
   const idx = idxOpt || (await loadEnrollIndex(s));
-  idx.enrollments[rec.key] = { market: rec.market, stage: rec.stage };
+  // Dec 5, 2026 (Part 2, R4): persist enrolledAt on the index
+  // entry — it is the load window's sort key (see loadQueuedRecs).
+  // A record without one keeps any enrolledAt already on the entry
+  // (a re-save must never un-sort it); entries without one sort as
+  // 0 — oldest — so legacy entries are attempted first.
+  idx.enrollments[rec.key] = { market: rec.market, stage: rec.stage, enrolledAt: rec.enrolledAt || (idx.enrollments[rec.key] || {}).enrolledAt || 0 };
   idx.updatedAt = Date.now();
   if (idxOpt) {
     // Threaded tick index: mutate in memory only and record the touch
@@ -1261,12 +1293,23 @@ async function bumpCounter(s, ts, market) {
 async function loadQueuedRecs(s, keys, idxOpt) {
   const recs = [];
   let repaired = 0;
-  for (const k of keys.slice(0, QUEUE_LOAD_CAP)) {
+  // Dec 5, 2026 (Part 2, R4): the slice below used to take the
+  // FIRST 150 keys in index-insertion order and only then sort by
+  // enrolledAt — a record past the first 150 insertion-order keys
+  // could never load, no matter how old it was. Sort the keys by
+  // the enrolledAt persisted on the index entry FIRST (entries
+  // without one sort as 0 — oldest — so legacy entries are
+  // attempted first), so the window is genuinely the oldest 150
+  // and slides forward as records are consumed or ended.
+  const ordered = idxOpt && idxOpt.enrollments
+    ? keys.slice().sort((a, b) => (((idxOpt.enrollments[a] || {}).enrolledAt) || 0) - (((idxOpt.enrollments[b] || {}).enrolledAt) || 0) || (a < b ? -1 : 1))
+    : keys;
+  for (const k of ordered.slice(0, QUEUE_LOAD_CAP)) {
     const r = await loadEnrollment(s, k);
     if (!r || r.stage !== 'queued') {
       if (idxOpt && idxOpt.enrollments && idxOpt.enrollments[k] && idxOpt.enrollments[k].stage === 'queued') {
         if (!r) delete idxOpt.enrollments[k];
-        else idxOpt.enrollments[k] = { market: r.market || idxOpt.enrollments[k].market, stage: r.stage };
+        else idxOpt.enrollments[k] = { market: r.market || idxOpt.enrollments[k].market, stage: r.stage, enrolledAt: r.enrolledAt || idxOpt.enrollments[k].enrolledAt || 0 };
         markIndexTouched(idxOpt, k);
         repaired += 1;
       }
@@ -1276,6 +1319,29 @@ async function loadQueuedRecs(s, keys, idxOpt) {
   }
   recs.sort((a, b) => (a.enrolledAt || 0) - (b.enrolledAt || 0) || (a.key < b.key ? -1 : 1));
   return { recs, repaired };
+}
+
+// Count one provider fault against a record (Dec 5, 2026, Part 2,
+// R1): a Telnyx throw AND a 200 with no message id share this one
+// shape — count the fault, end the record at 3 (reason visible),
+// bound the tick at 3 provider skips. The no-id branch used to
+// break without counting, so a head that repeatedly got 200-no-id
+// wedged the market every tick forever. Both call sites go through
+// here so the two paths cannot drift apart again. A suspension can
+// never reach this helper (the catch checks it first) — the guard
+// below is defense-in-depth. Returns true when the tick must stop
+// (3 provider skips this tick).
+async function countProviderFault(s, rec, idx, ts, res) {
+  rec.errorCount = (rec.errorCount || 0) + 1;
+  rec.lastAttemptAt = ts;
+  if (rec.errorCount >= 3 && rec.stage === 'queued'
+      && classifySendError(rec.lastError) !== 'suspension') {
+    rec.stage = 'ended-error';
+    rec.lastError = 'send-error: ' + rec.lastError;
+  }
+  await saveEnrollment(s, rec, idx);
+  res.providerSkips = (res.providerSkips || 0) + 1;
+  return res.providerSkips >= 3;
 }
 
 // ---- tick ----
@@ -1315,6 +1381,12 @@ async function tick(now, event) {
       continue;
     }
 
+    // Dec 5, 2026 (Part 2, R2): at most one verify chunk per market
+    // per tick — the empty-queue / §1 branches run it for recovery,
+    // otherwise the rotating call below runs it. ranVerify tracks
+    // which already ran so the chunk never runs twice in one tick.
+    let ranVerify = false;
+
     // Next due enrollment for this market: oldest queued first.
     let queuedKeys = Object.keys(idx.enrollments).filter(
       (k) => idx.enrollments[k].market === market && idx.enrollments[k].stage === 'queued'
@@ -1342,7 +1414,8 @@ async function tick(now, event) {
         // index-known entries the same way the §1 branch below
         // does, and use what the verify leaves behind.
         if (!queuedKeys.length) {
-          const verified = await verifyQueuedEntries(es, market, idx);
+          const verified = await verifyChunk(es, market, idx);
+          ranVerify = true;
           if (verified.corrected) res.verifiedIndex = verified.corrected;
           queuedKeys = Object.keys(idx.enrollments).filter(
             (k) => idx.enrollments[k].market === market && idx.enrollments[k].stage === 'queued'
@@ -1368,7 +1441,8 @@ async function tick(now, event) {
       const lastScan = lastIndexScanAt[market] || 0;
       if (ts - lastScan >= INDEX_SCAN_MS) {
         lastIndexScanAt[market] = ts;
-        const verified = await verifyQueuedEntries(es, market, idx);
+        const verified = await verifyChunk(es, market, idx);
+        ranVerify = true;
         if (verified.corrected) res.verifiedIndex = verified.corrected;
         const scanned = await scanQueuedRecords(es, market, idx);
         if (scanned.length) {
@@ -1386,6 +1460,15 @@ async function tick(now, event) {
         results.push(res);
         continue;
       }
+    }
+    // Dec 5, 2026 (Part 2, R2): rotating verify — run one chunk
+    // every tick even when the index shows queued entries, so a
+    // mismatched record (index 'sent' on a record that is actually
+    // 'queued') gets repaired without waiting for the empty-queue
+    // trigger. A ~1,000-entry market converges over ~7 ticks.
+    if (!ranVerify) {
+      const verified = await verifyChunk(es, market, idx);
+      if (verified.corrected) res.verifiedIndex = (res.verifiedIndex || 0) + verified.corrected;
     }
     // Round-4 diagnostics: how many candidates this tick actually
     // scanned (and how many were claim-held — counted in the loop
@@ -1716,16 +1799,7 @@ async function tick(now, event) {
           await saveEnrollment(es, rec, idx);
           break;
         }
-        rec.errorCount = (rec.errorCount || 0) + 1;
-        rec.lastAttemptAt = ts;
-        if (rec.errorCount >= 3 && rec.stage === 'queued'
-            && classifySendError(rec.lastError) !== 'suspension') {
-          rec.stage = 'ended-error';
-          rec.lastError = 'send-error: ' + rec.lastError;
-        }
-        await saveEnrollment(es, rec, idx);
-        res.providerSkips = (res.providerSkips || 0) + 1;
-        if (res.providerSkips >= 3) break;   // market-wide outage: stop this tick
+        if (await countProviderFault(es, rec, idx, ts, res)) break;   // market-wide outage: stop this tick
         continue;
       }
 
@@ -1733,14 +1807,19 @@ async function tick(now, event) {
       // can never advance (no id to match; reconcile skips pending-*
       // ids) — a send that vanishes from every status view. Fail
       // closed instead: stay queued, record why, retry next tick.
+      // Dec 5, 2026 (Part 2, R1): a 200 with no id is a provider
+      // fault like any other — count it (end at 3), bound the tick
+      // at 3 provider skips, else keep scanning. The old
+      // break-without-count let a head that repeatedly got 200-no-id
+      // wedge the market every tick forever.
       if (!sent || !sent.id) {
         rec.sendClaim = null;
         rec.lastError = 'Telnyx accepted the send but returned no message id — not marked sent, will retry';
         rec.lastAttemptAt = ts;
-        await saveEnrollment(es, rec, idx);
         res.action = 'send-error';
         res.error = rec.lastError;
-        break;
+        if (await countProviderFault(es, rec, idx, ts, res)) break;
+        continue;
       }
 
       const msg = {
@@ -2018,6 +2097,7 @@ module.exports._test = {
     deps.random = null;
     deps.hlFetch = null;
     for (const k of Object.keys(lastIndexScanAt)) delete lastIndexScanAt[k];
+    for (const k of Object.keys(verifyCursor)) delete verifyCursor[k];
     pipelineCache.clear();
   },
 };

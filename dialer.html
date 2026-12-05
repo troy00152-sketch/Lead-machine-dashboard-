@@ -446,6 +446,7 @@
 <!-- Live script panel (Dec 5, 2026): shared cc-script-panel.js, same
      panel as the thread dialer. Loads before the main script. -->
 <script src="cc-script-panel.js"></script>
+<script src="cc-live-listen.js"></script>
 <script>
 'use strict';
 var API = '/.netlify/functions/cc-dialer-api';
@@ -917,6 +918,7 @@ async function refreshState() {
   if (nowConnected && nowConnected !== prevConnected) {
     toast('📞 Seller connected — you are live.');
     __scriptPanelStart(__scriptPanelCtxLead(state.session.connectedLead));
+    __liveListenStart();
   } else if (!nowConnected && prevConnected) {
     __scriptPanelEnd();
   }
@@ -2441,7 +2443,7 @@ function pollManualCallStatus() {
       errs = 0;
       var st = data.status || '';
       if (st === 'ringing' || st === 'answered' || st === 'bridged' || st === 'machine') manualCall.rang = true;
-      if (st === 'bridged') { __stopRingback(); if (!manualCall.connectedAt) manualCall.connectedAt = Date.now(); setManualCallStatus(data.amdResult === 'machine' ? 'Connected — possible voicemail' : 'Connected'); }
+      if (st === 'bridged') { __stopRingback(); if (!manualCall.connectedAt) { manualCall.connectedAt = Date.now(); __liveListenStart(); } setManualCallStatus(data.amdResult === 'machine' ? 'Connected — possible voicemail' : 'Connected'); }
       else if (st === 'answered') { __stopRingback(); setManualCallStatus('Answered…'); }
       else if (st === 'machine') { finishManualCallUI('Machine answered'); toast('A machine answered — call ended.'); }
       else if (st === 'ended') { finishManualCallUI('Ended'); }
@@ -2620,7 +2622,46 @@ function __scriptPanelStart(ctx, opts) {
   } catch (e) {}
 }
 function __scriptPanelEnd() {
+  __liveListenStop();
   try { var p = __scriptPanelInstance; if (p) p.endCall(); } catch (e) {}
+}
+/* ---------- live listening (Dec 5, 2026 — Troy: next line ready the
+   moment the seller stops) ----
+   Same listener as the thread dialer (cc-live-listen.js): taps the
+   seller's remote audio (#remoteAudio), VADs turns, transcribes
+   rolling interim chunks through cc-scribe, and feeds the panel:
+   previewSellerSaid (interim — the reply is already on screen before
+   the seller stops) and sellerSaid (final turn). Seller audio only —
+   never the mic, never speaks. If the listener script failed to load,
+   or listening is unsupported, the panel keeps working by hand
+   (type / tap) and the call never notices. */
+var __liveListenHandle = null;
+function __liveListenStart() {
+  try {
+    if (__liveListenHandle) { __liveListenHandle.refresh(); return; }
+    if (typeof window.CCLiveListen === 'undefined' || !window.CCLiveListen.isSupported()) { __liveListenOff(); return; }
+    var el = document.getElementById('remoteAudio');
+    if (!el) return;
+    __liveListenHandle = window.CCLiveListen.start(el, {
+      onInterim: function (text) { try { var p = __scriptPanel(); if (p) p.previewSellerSaid(text); } catch (e) {} },
+      onTurn: function (text) { try { var p = __scriptPanel(); if (p && text) p.sellerSaid(text); } catch (e) {} },
+      onStatus: function (st) {
+        try {
+          var p = __scriptPanel(); if (!p) return;
+          if (st === 'listening') p.setListening(true);
+          else if (st === 'unsupported' || st === 'no-audio') p.setListening(false, 'Live listening off — type what the seller said or tap a reply.');
+        } catch (e) {}
+      },
+    });
+    if (!__liveListenHandle) __liveListenOff();
+  } catch (e) { __liveListenOff(); }
+}
+function __liveListenOff() {
+  try { var p = __scriptPanel(); if (p) p.setListening(false, 'Live listening off — type what the seller said or tap a reply.'); } catch (e) {}
+}
+function __liveListenStop() {
+  try { if (__liveListenHandle) { __liveListenHandle.stop(); __liveListenHandle = null; } } catch (e) { __liveListenHandle = null; }
+  try { var p = __scriptPanelInstance; if (p) p.setListening(false, ''); } catch (e) {}
 }
 /* ---------- session controls ---------- */
 async function startSession() {

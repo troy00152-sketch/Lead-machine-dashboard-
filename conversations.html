@@ -232,6 +232,16 @@
   .msg.out .m-meta{color:rgba(255,255,255,.85);justify-content:flex-end}
   .msg.in{align-self:flex-start;background:var(--hl-in);color:var(--hl-in-text);border:1px solid #d3d6dd;border-bottom-left-radius:4px}
   .msg.in .m-meta{color:#6d7280}
+  /* Dec 5, 2026 — Troy: "Any link I should be able to click on."
+     linkifyBody() wraps URLs in <a>; the link must read on both
+     bubble colors (white on the green outgoing, blue on the light
+     incoming and the grey note), and a long photos.html URL must
+     wrap inside the bubble instead of blowing it out. */
+  .msg .m-body a{word-break:break-all;text-decoration:underline}
+  .msg.out .m-body a{color:#fff}
+  .msg.in .m-body a{color:#0b5fff}
+  .msg.note .m-body a{color:#0b5fff}
+  .sys-line a{color:inherit;text-decoration:underline}
   .msg.in .st-failed{color:#c0392b}
   .msg .st-failed{color:#ffb3a7;font-weight:700}
   .msg.out .st-failed{color:#ffd9d2}
@@ -1080,6 +1090,7 @@
 <!-- Live script panel (Dec 5, 2026): shared cc-script-panel.js, same
      panel as the triple-line dialer. Loads before the main script. -->
 <script src="cc-script-panel.js"></script>
+<script src="cc-live-listen.js"></script>
 <script>
 'use strict';
 var API = '/.netlify/functions/cc-conversations-api';
@@ -1198,6 +1209,42 @@ var callState = { callId: null, active: false, timer: null, agentCall: null, bri
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
     return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+/* Dec 5, 2026 — Troy: "Any link I should be able to click on."
+   Message bodies render through esc() (plain text), so a URL in a
+   text — the photos.html upload link, a room link, a Zillow link —
+   sat in the bubble as dead text. linkifyBody escapes FIRST, then
+   wraps real http/https URLs in <a target="_blank" rel="noopener">,
+   so the link opens in a new tab and never navigates the Command
+   Center away. Escape-first means a seller typing <script>, an
+   <img onerror>, or a fake <a href="..."> can never inject markup:
+   the escape turns it into inert text before the URL regex runs.
+   Two guards keep the regex honest: (1) a URL typed immediately
+   after an escaped quote or < (&quot; / &#39; / &lt;) sits inside
+   escaped markup, not a real link — left exactly as escaped, never
+   minted into a bogus href; (2) a trailing escaped entity (&gt; /
+   &quot; / &amp; / &#39;) or sentence punctuation (.,;:!?) is not
+   part of the URL, and a trailing ) or ] is stripped only when it
+   does not balance an opener inside the URL. */
+function linkifyBody(s) {
+  var text = esc(s);
+  return text.replace(/https?:\/\/[^\s<>"']+/g, function (url, offset) {
+    var before = text.slice(0, offset);
+    if (/(&quot;|&#39;|&lt;)$/.test(before)) return url;
+    var tail = '';
+    var m;
+    while ((m = /(&gt;|&quot;|&amp;|&#39;|[.,;:!?])$/.exec(url))) { tail = m[1] + tail; url = url.slice(0, -m[1].length); }
+    while (url.length && (url.charAt(url.length - 1) === ')' || url.charAt(url.length - 1) === ']')) {
+      var open = url.charAt(url.length - 1) === ')' ? '(' : '[';
+      var opens = 0, closes = 0, i;
+      for (i = 0; i < url.length; i++) {
+        if (url.charAt(i) === open) opens++;
+        if (url.charAt(i) === url.charAt(url.length - 1)) closes++;
+      }
+      if (closes > opens) { tail = url.charAt(url.length - 1) + tail; url = url.slice(0, -1); } else break;
+    }
+    return '<a href="' + url + '" target="_blank" rel="noopener">' + url + '</a>' + tail;
   });
 }
 function toast(msg) {
@@ -2210,7 +2257,7 @@ function renderMessages(opts) {
     // "DnD enabled by customer for SMS, Email and …" — a centered
     // grey system line like a call entry, never a bubble.
     if (m.kind === 'dnd-event') {
-      html += '<div class="sys-line">🔔 ' + esc(m.body) + ' ' + esc(fmtClock(m.at)) + '</div>';
+      html += '<div class="sys-line">🔔 ' + linkifyBody(m.body) + ' ' + esc(fmtClock(m.at)) + '</div>';
       return;
     }
     // System notes come FIRST (before any dir-based branch): a Sam
@@ -2222,7 +2269,7 @@ function renderMessages(opts) {
     if (m.kind === 'note' || m.kind === 'suggestion') {
       var noteLabel = m.kind === 'suggestion' ? 'Draft suggestion' :
         m.via === 'sam' ? 'Sam note' : m.via === 'bot' ? 'Amber note' : 'Note';
-      html += '<div class="msg note"><div class="m-dir">' + esc(noteLabel) + '</div><div class="m-body">' + esc(m.body) + '</div>' +
+      html += '<div class="msg note"><div class="m-dir">' + esc(noteLabel) + '</div><div class="m-body">' + linkifyBody(m.body) + '</div>' +
         '<div class="m-meta"><span>' + esc(fmtTime(m.at)) + '</span></div></div>';
       return;
     }
@@ -2248,7 +2295,7 @@ function renderMessages(opts) {
     var meta = (m.dir === 'out' && m.id ? statusTick(m) + ' ' : '') + '<span>' + esc(fmtClock(m.at)) + '</span>' +
       '<button type="button" class="msg-menu-btn" data-msg-idx="' + (i + hiddenCount) + '" title="Message details">⋮</button>';
     html += '<div class="msg-wrap ' + (m.dir === 'out' ? 'out' : 'in') + '">' +
-      '<div class="msg ' + (m.dir === 'out' ? 'out' : 'in') + '"><div class="m-dir">' + (m.dir === 'out' ? 'Outgoing' : 'Incoming') + (viaLabel ? ' · ' + viaLabel : '') + '</div><div class="m-body">' + esc(m.body) + '</div>' +
+      '<div class="msg ' + (m.dir === 'out' ? 'out' : 'in') + '"><div class="m-dir">' + (m.dir === 'out' ? 'Outgoing' : 'Incoming') + (viaLabel ? ' · ' + viaLabel : '') + '</div><div class="m-body">' + linkifyBody(m.body) + '</div>' +
       '<div class="m-meta">' + meta + '</div></div></div>';
   });
   box.innerHTML = (hiddenCount > 0
@@ -3216,7 +3263,11 @@ async function runOpenRouter(action) {
    it instead of wiping it; a thread switch mid-run abandons the
    stamp — a run never writes another thread's contact. */
 function freshPanelComps() {
-  return { busy: false, status: null, address: '', source: '', listingStatus: '', listingNote: '', best: [], arv: null, repairs: 0, mao: null, lao: null, tier: null, tierLabel: '', confidence: '', confidenceText: '', stamped: false, message: '' };
+  // REPAIRS DEFAULT $30,000 (Dec 5, 2026, Troy: $30,000 on EVERY deal
+  // unless he says otherwise). A fresh panel run prices MAO/LAO off
+  // $30,000; Troy can still type another amount in the Repairs field
+  // to override it — the field is never $0 unless he types 0.
+  return { busy: false, status: null, address: '', source: '', listingStatus: '', listingNote: '', best: [], arv: null, repairs: 30000, mao: null, lao: null, tier: null, tierLabel: '', confidence: '', confidenceText: '', stamped: false, message: '' };
 }
 /* Offer tiers — identical table to the Comps tab's compTier (index.html).
    MAO = (ARV − repairs) × tier; LAO = MAO × 70%. No clamp, same as calcComp. */
@@ -3320,7 +3371,7 @@ function panelCompsResultHtml(g) {
     '<div class="panel-comps-num">ARV <b>$' + Number(g.arv).toLocaleString() + '</b> <span style="color:var(--muted)">· avg of 3 comps</span></div>' +
     '<div class="panel-comps-num">MAO (ceiling) <b id="panelCompsMao">$' + Number(g.mao).toLocaleString() + '</b> <span style="color:var(--muted)" id="panelCompsTier">· ' + esc(g.tierLabel) + '</span></div>' +
     '<div class="panel-comps-num">LAO (opening) <b id="panelCompsLao">$' + Number(g.lao).toLocaleString() + '</b> <span style="color:var(--muted)">· 70% of MAO</span></div>' +
-    '<label style="display:block;margin-top:8px;font-size:13px">Repairs ($) <input type="number" id="panelCompsRepairs" data-panel-comps-field="repairs" min="0" step="500" value="' + esc(g.repairs ? String(g.repairs) : '') + '" placeholder="Enter repairs" style="width:130px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:13px;margin-left:4px"></label>' +
+    '<label style="display:block;margin-top:8px;font-size:13px">Repairs ($) <input type="number" id="panelCompsRepairs" data-panel-comps-field="repairs" min="0" step="500" value="' + esc(g.repairs != null ? String(g.repairs) : '') + '" placeholder="Enter repairs" style="width:130px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:13px;margin-left:4px"></label>' +
     listingWarn +
     '<div class="panel-comps-note" id="panelCompsSaveNote">' + (g.stamped ? 'Saved to contact — ARV/MAO/LAO on this contact.' : esc(g.message || '')) + '</div>' + src;
 }
@@ -3357,7 +3408,9 @@ function panelCompsSection() {
 function panelCompsRepairsChanged(value) {
   var g = state.panelComps;
   if (!g || g.status !== 'ok' || !g.arv) return;
-  var rep = parseFloat(value) || 0;
+  // Blank means the $30,000 default (Troy, Dec 5) — never $0. An
+  // explicit 0 typed in still means $0 (his override).
+  var rep = (value === '' || value == null) ? 30000 : (parseFloat(value) || 0);
   g.repairs = rep;
   var m = panelCompsMath(g.arv, rep);
   g.mao = m.mao; g.lao = m.lao; g.tier = m.tier; g.tierLabel = panelCompsTierLabel(g.arv);
@@ -3384,7 +3437,11 @@ async function runPanelComps() {
   var rc = resolvedThreadContact();
   var addr = panelCompsAddress(rc);
   var base = freshPanelComps();
-  base.repairs = (g && g.repairs) || 0;
+  /* REPAIRS FAIL-SAFE $30,000 (Dec 5, 2026): the $30,000 standard is
+     the fallback, never $0 — if g.repairs is ever undefined the run
+     still prices off $30,000. An explicit 0 Troy typed stays 0
+     (his override); only undefined/null falls back. */
+  base.repairs = (g && g.repairs != null) ? g.repairs : 30000;
   if (!rc.address1) {
     base.status = 'noaddr';
     base.message = 'No property address on this contact — add the street address and save first.';
@@ -3402,7 +3459,7 @@ async function runPanelComps() {
   function current() { var nt = state.selectedThread; return !!(nt && nt.phone === runPhone); }
   base.busy = true; base.address = addr;
   state.panelComps = base; renderContactPanel();
-  var d = null; var compSource = ''; var prSubject = null; var prData = null; var realieSubject = null;
+  var d = null; var compSource = ''; var prSubject = null; var prData = null; var realieSubject = null; var realieBedBath = null;
   var providerAnswered = false; var realieAnswered = false; var realieBadInput = null;
   try {
     /* Same fetch order as the Comps tab (loadCompsForAddress):
@@ -3435,6 +3492,11 @@ async function runPanelComps() {
         realieAnswered = true;
         var rj = await reResp.json();
         if (rj && rj.property) realieSubject = rj.property;
+        /* Bed/bath unknown (Dec 5, 2026): Realie returns matched:false
+           with bedBathUnknown + bedBathMessage when the subject record
+           carries no beds/baths — keep the signal so the run below
+           can say so instead of "No ownership records found". */
+        if (rj && rj.bedBathUnknown) realieBedBath = rj;
         if (rj && rj.matched && rj.comps && (rj.comps.best || []).length >= 3) {
           d = rj; compSource = 'Realie';
           if (prSubject) {
@@ -3461,6 +3523,19 @@ async function runPanelComps() {
     if (!d && prData && prData.comps && (prData.comps.best || []).length) { d = prData; compSource = 'data provider'; }
     if (!d && prData) { d = prData; compSource = 'data provider'; if (!d.matched) d.matched = true; }
     if (!d) d = { matched: false };
+    /* Bed/bath unknown message (Dec 5, 2026): either engine can
+       refuse to match comps because the subject record carries no
+       beds/baths — data-api as bedBathUnknown on d, Realie as
+       matched:false + bedBathUnknown on the captured response.
+       Returns the engine's own bedBathMessage, or null when neither
+       engine reported it. */
+    function bedBathUnknownMsg() {
+      var fromD = d && (d.error === 'bed_bath_unknown' || d.bedBathUnknown);
+      var fromRealie = realieBedBath && (realieBedBath.error === 'bed_bath_unknown' || realieBedBath.bedBathUnknown);
+      if (!fromD && !fromRealie) return null;
+      return (d && d.bedBathMessage) || (realieBedBath && realieBedBath.bedBathMessage) ||
+        'bed/bath unknown — comps not matched: the subject record has no beds or baths on record, so no exact bed/bath match is possible. Supply the beds and baths and re-run; MAO/LAO withheld until then.';
+    }
     if (!current()) return;
     var out = freshPanelComps();
     out.address = addr; out.source = compSource; out.repairs = base.repairs;
@@ -3481,6 +3556,20 @@ async function runPanelComps() {
       state.panelComps = out; renderContactPanel(); return;
     }
     if (!d.matched) {
+      /* Bed/bath unknown (Dec 5, 2026 — Troy: "say so + withhold"):
+         either engine can refuse to match comps because the subject
+         record carries no beds/baths. Realie reports it as
+         matched:false + bedBathUnknown, so this branch is where that
+         signal lands. The feed is NOT thin and there is NO missing
+         record — show the engine's own message and never advise a
+         re-run that can never help. MAO/LAO are already withheld
+         (no comps, no ARV). */
+      var bbMsg = bedBathUnknownMsg();
+      if (bbMsg) {
+        out.status = 'norecord';
+        out.message = bbMsg;
+        state.panelComps = out; renderContactPanel(); return;
+      }
       out.status = 'norecord';
       out.message = 'No ownership records found for this address — check the address, or type an ARV in the field above to run the math manually.';
       state.panelComps = out; renderContactPanel(); return;
@@ -3499,6 +3588,17 @@ async function runPanelComps() {
       state.panelComps = out; renderContactPanel(); return;
     }
     if (!lg.status) out.listingNote = 'Listing status not checked — check before offering.';
+    /* Bed/bath unknown, matched path (Dec 5, 2026 — Troy: "say so +
+       withhold"): the data provider matched the property but refused
+       to match comps — bedBathUnknown on d — so best is empty. Same
+       truth as above, after the listing gate so a listed subject
+       still PASSes first. */
+    var bbMsg2 = bedBathUnknownMsg();
+    if (bbMsg2 && !best.length) {
+      out.status = 'norecord';
+      out.message = bbMsg2;
+      state.panelComps = out; renderContactPanel(); return;
+    }
     if (!best.length) {
       out.status = 'norecord';
       out.message = 'No verified sales found for this address — the feed, not the property, may be thin. Hit Run comps again, or type an ARV in the field above.';
@@ -5096,6 +5196,7 @@ function showInboundConnected() {
   var __ctx = __scriptPanelCtx();
   if (callState.inboundPhone) __ctx.phone = callState.inboundPhone;
   __scriptPanelStart(__ctx);
+  __liveListenStart();
 }
 function inboundAgentLegId(call) {
   if (!call) return '';
@@ -5884,6 +5985,7 @@ function pollCallStatus() {
       if (st === 'bridged') {
         __stopRingback();
         if (!callState.bridged) { callState.bridged = true; callState.connectedAt = Date.now(); startCallDurTimer(); pollCallStatus(); }
+        __liveListenStart();
         setCallStatus('Connected');
         // A machine verdict still bridges (Nov 26, 2026 — the agent
         // hears the greeting and decides); say so plainly.
@@ -5999,7 +6101,45 @@ function __scriptPanelStart(ctx) {
   } catch (e) {}
 }
 function __scriptPanelEnd() {
+  __liveListenStop();
   try { var p = __scriptPanelInstance; if (p) p.endCall(); } catch (e) {}
+}
+/* ---------- live listening (Dec 5, 2026 — Troy: next line ready the
+   moment the seller stops) ----
+   CCLiveListen taps the seller's remote audio (#remoteAudio), VADs
+   turns, transcribes rolling interim chunks through cc-scribe, and
+   feeds the panel: previewSellerSaid (interim — the reply is already
+   on screen before the seller stops) and sellerSaid (final turn).
+   Seller audio only — never the mic, never speaks. If the listener
+   script failed to load, or listening is unsupported, the panel
+   keeps working by hand (type / tap) and the call never notices. */
+var __liveListenHandle = null;
+function __liveListenStart() {
+  try {
+    if (__liveListenHandle) { __liveListenHandle.refresh(); return; }
+    if (typeof window.CCLiveListen === 'undefined' || !window.CCLiveListen.isSupported()) { __liveListenOff(); return; }
+    var el = document.getElementById('remoteAudio');
+    if (!el) return;
+    __liveListenHandle = window.CCLiveListen.start(el, {
+      onInterim: function (text) { try { var p = __scriptPanel(); if (p) p.previewSellerSaid(text); } catch (e) {} },
+      onTurn: function (text) { try { var p = __scriptPanel(); if (p && text) p.sellerSaid(text); } catch (e) {} },
+      onStatus: function (st) {
+        try {
+          var p = __scriptPanel(); if (!p) return;
+          if (st === 'listening') p.setListening(true);
+          else if (st === 'unsupported' || st === 'no-audio') p.setListening(false, 'Live listening off — type what the seller said or tap a reply.');
+        } catch (e) {}
+      },
+    });
+    if (!__liveListenHandle) __liveListenOff();
+  } catch (e) { __liveListenOff(); }
+}
+function __liveListenOff() {
+  try { var p = __scriptPanel(); if (p) p.setListening(false, 'Live listening off — type what the seller said or tap a reply.'); } catch (e) {}
+}
+function __liveListenStop() {
+  try { if (__liveListenHandle) { __liveListenHandle.stop(); __liveListenHandle = null; } } catch (e) { __liveListenHandle = null; }
+  try { var p = __scriptPanelInstance; if (p) p.setListening(false, ''); } catch (e) {}
 }
 async function startCall(phone, from) {
   // Dec 4, 2026 — standalone dialer (Troy: dial any number like

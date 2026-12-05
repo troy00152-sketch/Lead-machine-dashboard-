@@ -195,7 +195,17 @@
     return fetch(url, { headers: { 'accept': 'application/json' } })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (j) {
-        if (!j || !Array.isArray(j) || !j.length) return null;
+        // Dec 5, 2026: distinguish "the feed answered but has no
+        // listing for this address" from "the check never ran".
+        // j null means the proxy was non-OK or the fetch failed —
+        // the check never ran, so null stands. An answered-but-empty
+        // (or non-array) payload is the sentinel: it carries no
+        // status to fill, so applyListingInsights returns 0 and the
+        // panel keeps whatever it had — but callers can tell the
+        // check ran (data.checked) instead of assuming the feed was
+        // never asked.
+        if (j == null) return null;
+        if (!Array.isArray(j) || !j.length) return { status: '', checked: true, found: false };
         var norm = String(address).toLowerCase().replace(/[^a-z0-9]/g, '');
         var best = j[0];
         for (var i = 0; i < j.length; i++) {
@@ -213,7 +223,22 @@
       var el = document.getElementById(id);
       if (el && val !== '' && val != null && el.value === '') { el.value = val; filled++; }
     };
-    if (data.status) set('compListStatus', data.status);
+    // Dec 5, 2026 (6418 5th Ct S): a live PASS status from the feed
+    // (Active / Pending / Sold) must beat a stale stamped value —
+    // the lead prefill can stamp 'not-listed' from a feed snapshot
+    // that predates the listing (6418 was ACTIVE on Greater Alabama
+    // MLS #21469702 at $120,000 while the lead said not-listed), and
+    // fill-only-empty let the stale value stand while MAO/LAO
+    // computed on a listed house. A PASS status therefore SETS
+    // compListStatus even when it already holds a value. Non-pass
+    // data keeps fill-only-empty (never overwrite Troy's hand
+    // entries with a weaker status).
+    if (data.status && isPassStatus(data.status)) {
+      var st = document.getElementById('compListStatus');
+      if (st && st.value !== data.status) { st.value = data.status; filled++; }
+    } else if (data.status) {
+      set('compListStatus', data.status);
+    }
     if (data.price) set('compListPrice', String(data.price));
     if (data.listedDate) set('compListDate', data.listedDate);
     if (data.statusDate) set('compListStatusDate', data.statusDate);
