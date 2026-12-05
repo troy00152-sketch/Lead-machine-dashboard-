@@ -81,7 +81,7 @@
  */
 'use strict';
 
-const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, stripForeignMonth } = require('./guards');
+const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, stripForeignMonth } = require('./guards');
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
@@ -177,6 +177,17 @@ function parseEvent(payload) {
     contactId: String(contactId),
     conversationId,
     messageId: payload.messageId || payload.message_id || msg.id || payload.id || null,
+    // Direct-path inbound id (Dec 5, 2026 — David re-diagnosis):
+    // the hook's payload (assembleBotInput) carries the inbound id
+    // under `inbound.messageId`, not top-level `messageId`. It is
+    // deliberately NOT promoted into messageId above: messageId
+    // feeds the in-memory dedupe key, and a sweep/diag retry of a
+    // FAILED run must not be swallowed for 10 min by a key the
+    // failed run marked. The per-inbound send-once lock (step 12 +
+    // replyTo stamping) reads this field instead — it needs the id,
+    // not the dedupe. Webhook payloads carry no `inbound` object,
+    // so this is null there and messageId is used.
+    inboundMessageId: (payload.inbound && payload.inbound.messageId) || null,
     // Passthrough for a future trigger-picker route: if the workflow ever
     // carries the inbound's destination number, it flows straight into
     // reply-number derivation with no further handler change. No trigger
@@ -387,6 +398,14 @@ function createHandler(deps) {
     const evt = parseEvent(payload);
     if (!evt) return respond(400, 'unrecognized-payload');
     if (!evt.isInbound || !evt.isSms) return respond(200, 'ignored-not-inbound-sms');
+    // Per-inbound identity for the send-once lock (Dec 5, 2026 —
+    // David re-diagnosis): the webhook path carries the id top-level
+    // (messageId); the hook/sweep/diag path carries it under
+    // inbound.messageId (see parseEvent — deliberately NOT promoted
+    // into messageId, so the in-memory dedupe never swallows a
+    // sweep/diag retry of a failed run). Either channel gives the
+    // lock the id it keys on; neither is ever null on a real run.
+    const inboundId = evt.messageId || evt.inboundMessageId || null;
     // Dedupe key includes the body: HighLevel's {{message.id}} is NOT unique
     // per message in this trigger (proven Oct 24: two distinct seller texts
     // arrived with the same messageId, and the second was swallowed as a
@@ -686,7 +705,7 @@ function createHandler(deps) {
         }
         // Send the walkaway message via the normal send path
         try {
-          await hl.sendSms({ contactId: evt.contactId, conversationId: evt.conversationId, message: walkawayMsg });
+          await hl.sendSms({ contactId: evt.contactId, conversationId: evt.conversationId, message: walkawayMsg, replyTo: inboundId });
           return respond(200, 'firm-price-walkaway');
         } catch (e) {
           log(`GUARD-ACTION-FAILED sendSms firm-price ${evt.contactId}: ${e.message}`);
@@ -751,7 +770,7 @@ function createHandler(deps) {
           ? `Got it — thanks for that. I'll pass ${referral.name}'s number along to my partner so he can talk with him directly.`
           : "Got it — thanks for that. I'll pass that number along to my partner so he can talk with them directly.";
         try {
-          await hl.sendSms({ contactId: evt.contactId, conversationId, message: ackText, fromNumber: replyFromNumber });
+          await hl.sendSms({ contactId: evt.contactId, conversationId, message: ackText, fromNumber: replyFromNumber, replyTo: inboundId });
         } catch (e) {
           log(`send failed for ${evt.contactId}: ${e.message}`);
           return respond(200, 'send-failed');
@@ -933,7 +952,7 @@ function createHandler(deps) {
     // are Troy's to handle, not the bot's to improvise.
     if (existing.length && decline.declined) {
       try {
-        await hl.sendSms({ contactId: evt.contactId, conversationId, message: noRescheduleAck(existing), fromNumber: replyFromNumber });
+        await hl.sendSms({ contactId: evt.contactId, conversationId, message: noRescheduleAck(existing), fromNumber: replyFromNumber, replyTo: inboundId });
       } catch (e) {
         log(`send failed for ${evt.contactId}: ${e.message}`);
         return respond(200, 'send-failed');
@@ -1329,7 +1348,7 @@ function createHandler(deps) {
       // request, not a booking — acknowledge and leave the calendar alone.
       if (existing.length) {
         try {
-          await hl.sendSms({ contactId: evt.contactId, conversationId, message: noRescheduleAck(existing), fromNumber: replyFromNumber });
+          await hl.sendSms({ contactId: evt.contactId, conversationId, message: noRescheduleAck(existing), fromNumber: replyFromNumber, replyTo: inboundId });
         } catch (e) {
           log(`send failed for ${evt.contactId}: ${e.message}`);
           return respond(200, 'send-failed');
@@ -1379,7 +1398,7 @@ function createHandler(deps) {
         }
         const pickText = `You're all set for ${pickSlot.label}. Talk then!`;
         try {
-          await hl.sendSms({ contactId: evt.contactId, conversationId, message: pickText, fromNumber: replyFromNumber });
+          await hl.sendSms({ contactId: evt.contactId, conversationId, message: pickText, fromNumber: replyFromNumber, replyTo: inboundId });
         } catch (e) {
           log(`send failed for ${evt.contactId}: ${e.message}`);
           return respond(200, 'send-failed');
@@ -1454,7 +1473,7 @@ function createHandler(deps) {
       const priceAck = priceMatch ? `Got it — ${priceMatch[0]} noted. ` : '';
       const offerText = `${priceAck}I have ${listed} in ${namedMonth.label} — which works for you?`;
       try {
-        await hl.sendSms({ contactId: evt.contactId, conversationId, message: offerText, fromNumber: replyFromNumber });
+        await hl.sendSms({ contactId: evt.contactId, conversationId, message: offerText, fromNumber: replyFromNumber, replyTo: inboundId });
       } catch (e) {
         log(`send failed for ${evt.contactId}: ${e.message}`);
         return respond(200, 'send-failed');
@@ -1483,7 +1502,7 @@ function createHandler(deps) {
       // for the photos and whatever follows.
       const ackText = "Perfect — send them whenever you're ready. Thanks!";
       try {
-        await hl.sendSms({ contactId: evt.contactId, conversationId, message: ackText, fromNumber: replyFromNumber });
+        await hl.sendSms({ contactId: evt.contactId, conversationId, message: ackText, fromNumber: replyFromNumber, replyTo: inboundId });
       } catch (e) {
         log(`send failed for ${evt.contactId}: ${e.message}`);
         return respond(200, 'send-failed');
@@ -1500,7 +1519,7 @@ function createHandler(deps) {
         'That works — the quickest way for my partner to look it over properly is pictures. ' +
         'Could you text me a few of the inside and outside when you get a chance? That helps him a lot.';
       try {
-        await hl.sendSms({ contactId: evt.contactId, conversationId, message: photoAskText, fromNumber: replyFromNumber });
+        await hl.sendSms({ contactId: evt.contactId, conversationId, message: photoAskText, fromNumber: replyFromNumber, replyTo: inboundId });
       } catch (e) {
         log(`send failed for ${evt.contactId}: ${e.message}`);
         return respond(200, 'send-failed');
@@ -1536,7 +1555,7 @@ function createHandler(deps) {
           ? `${priceLine} ${offerQ}`
           : (window ? priceLine : `${priceLine} When's a good time for a quick chat with my partner?`);
         try {
-          await hl.sendSms({ contactId: evt.contactId, conversationId, message: pricedText, fromNumber: replyFromNumber });
+          await hl.sendSms({ contactId: evt.contactId, conversationId, message: pricedText, fromNumber: replyFromNumber, replyTo: inboundId });
         } catch (e) {
           log(`send failed for ${evt.contactId}: ${e.message}`);
           return respond(200, 'send-failed');
@@ -1897,8 +1916,38 @@ function createHandler(deps) {
       log(`duplicate-offer suppressed for ${evt.contactId} — identical offer already sent in this thread`);
       return flagForTroy(evt.contactId, 'duplicate-offer-suppressed');
     }
+    // Dec 5, 2026 (David re-diagnosis) — PER-INBOUND pre-check: a
+    // bot reply to THIS inbound already went out (replyTo link on a
+    // history outbound), so generating + sending again would double
+    // the seller even though the texts would differ. Catches the
+    // late retries (sweep / diag replay) whose reply landed after
+    // step 0.5's read; the send-time guard in CcClient.sendSms is
+    // the race-proof layer for concurrent runs, whose reply is not
+    // in history yet when this runs. Same flag as the identical-body
+    // guard below — one visible outcome for Troy either way.
+    if (inboundId && replyAlreadySentForInbound(inboundId, history)) {
+      log(`duplicate-reply-inbound suppressed for ${evt.contactId} — a reply to this inbound already sent`);
+      return flagForTroy(evt.contactId, 'duplicate-reply-suppressed');
+    }
+    // Dec 5, 2026, Janel Wilsey — DUPLICATE-REPLY IDEMPOTENCY
+    // (same class as the offer guard above): a reply identical to
+    // one already sent on this thread within 10 min is a racing
+    // second run for a near-duplicate inbound, not a second message
+    // the seller needs. Hands off to Troy instead of re-sending.
+    // The send-time guard in CcClient.sendSms is the race-proof
+    // layer; this catches the non-racing repeats with a visible
+    // outcome. The suppressed-send check below covers the case
+    // where history was loaded before the other run's reply landed.
+    if (text && replyAlreadySent(text, history)) {
+      log(`duplicate-reply suppressed for ${evt.contactId} — identical reply already sent in this thread`);
+      return flagForTroy(evt.contactId, 'duplicate-reply-suppressed');
+    }
     try {
-      await hl.sendSms({ contactId: evt.contactId, conversationId, message: text, fromNumber: replyFromNumber });
+      const sent = await hl.sendSms({ contactId: evt.contactId, conversationId, message: text, fromNumber: replyFromNumber, replyTo: inboundId });
+      if (sent && sent.suppressed) {
+        log(`duplicate-reply suppressed for ${evt.contactId} — send-time guard stood down (already sent ${sent.id || 'unknown id'})`);
+        return flagForTroy(evt.contactId, 'duplicate-reply-suppressed');
+      }
     } catch (e) {
       log(`send failed for ${evt.contactId}: ${e.message}`);
       return respond(200, 'send-failed');

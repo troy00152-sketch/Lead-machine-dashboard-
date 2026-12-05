@@ -179,13 +179,18 @@ function lastManualAtOf(messages) {
   }
   return at;
 }
-async function saveThread(s, thread) {
+async function saveThread(s, thread, opts) {
   // Merge-atomic (§3): re-read immediately before writing and union
   // messages by id + botLog entries, so a concurrent writer's messages
   // (e.g. the webhook appending an inbound while the bot appends its
   // reply) are never wiped by this write. In-memory entries win on an
   // id conflict; dnd is OR (a seal is never unwritten here); unread
   // takes the max (never lose an unread bump).
+  // opts.dropIds (Dec 5, 2026 — David re-diagnosis): ids to delete
+  // from the merged set before writing — a suppressed send's queued
+  // record must actually leave the store, not just the in-memory
+  // copy (the merge would otherwise resurrect it from the fresh
+  // read). Same shape as CcClient._saveThread's dropIds.
   const fresh = await readJson(s, thread.key);
   if (fresh && Array.isArray(fresh.messages)) {
     const byId = new Map();
@@ -211,6 +216,22 @@ async function saveThread(s, thread) {
     }
     for (const [id, m] of [...byId.entries()]) {
       if (String(id).startsWith('pending-') && realKeys.has(tripleOf(m) + '|' + String(m.to || ''))) byId.delete(id);
+    }
+    // Dec 5, 2026 (Janel double-text fix): the same ghost shape from
+    // CcClient.sendSms — a 'cc-<uuid>' queued record whose send
+    // already landed under its Telnyx id. The renamed record keeps
+    // the local id in `localId`, so any stored cc- entry named by
+    // another message's localId IS that message before its rename:
+    // drop the ghost. A cc- entry with NO localId link is ambiguous
+    // (send in flight, or crashed before the rename) and is never
+    // dropped here — only a provable link heals. This also heals
+    // ghosts already stored: the next save of the thread drops them.
+    const localIds = new Set();
+    for (const m of byId.values()) {
+      if (m && m.localId) localIds.add(String(m.localId));
+    }
+    for (const id of [...byId.keys()]) {
+      if (String(id).startsWith('cc-') && localIds.has(String(id))) byId.delete(id);
     }
     const merged = [...byId.values()];
     const seenTriples = new Set(merged.map(tripleOf));
@@ -246,6 +267,14 @@ async function saveThread(s, thread) {
     if (!thread.name && fresh.name) thread.name = fresh.name;
     if (!thread.ourNumber && fresh.ourNumber) thread.ourNumber = fresh.ourNumber;
   }
+  // Dec 5, 2026 (David re-diagnosis): dropIds deletes named records
+  // from the MERGED set — after the union, so a suppressed send's
+  // queued record is gone from the store too, not just the caller's
+  // in-memory copy.
+  if (opts && Array.isArray(opts.dropIds) && opts.dropIds.length) {
+    const drop = new Set(opts.dropIds.map((x) => String(x)));
+    thread.messages = thread.messages.filter((m) => !(m && m.id && drop.has(String(m.id))));
+  }
   if (thread.messages.length > MAX_MESSAGES_PER_THREAD) {
     thread.messages = thread.messages.slice(-MAX_MESSAGES_PER_THREAD);
   }
@@ -256,11 +285,13 @@ async function saveThread(s, thread) {
   const idx = (await readJson(s, 'index')) || { updatedAt: 0, threads: {} };
   // Preview/lastDir come from the last REAL message, never a note —
   // the api saveThread and cc-sam-store already skip notes; this one
-  // did not, so a note could become the thread preview.
+  // did not, so a note could become the thread preview. Dec 1, 2026:
+  // also skip kind 'dnd-event' — a DND seal must never flip
+  // lastStatus and hide the thread from the Failed filter.
   let last = null;
   for (let i = thread.messages.length - 1; i >= 0; i--) {
     const cand = thread.messages[i];
-    if (cand && cand.kind !== 'note' && cand.kind !== 'suggestion') { last = cand; break; }
+    if (cand && cand.kind !== 'note' && cand.kind !== 'suggestion' && cand.kind !== 'dnd-event') { last = cand; break; }
   }
   idx.threads[thread.key] = {
     phone: thread.phone,
@@ -282,6 +313,42 @@ function logBotEvent(thread, entry) {
   if (!Array.isArray(thread.botLog)) thread.botLog = [];
   thread.botLog.push(Object.assign({ at: Date.now() }, entry));
   thread.lastBotDecision = entry.decision || entry.type || '';
+}
+
+// Evaluating claim (Dec 5, 2026 — David double-reply fix): the bot
+// evaluation path had NO atomic claim — dedupe was purely read-based
+// (check-then-act), so a second concurrent evaluation landing while
+// the first run was still generating (LLM takes seconds; the first
+// run writes its decision only at the END) passed the step-0.5
+// check and generated a second, different reply. Live Dec 5: David
+// Seng got two different replies from two concurrent evaluations;
+// Telnyx made exactly ONE attempt and did NOT redeliver, the sweep
+// did not exist yet — the trigger of the second evaluation is still
+// unidentified (see telnyx-webhook.js header). The claim does not
+// depend on the trigger: it is a botLog entry written BEFORE
+// generation starts; clause (d) of decisionClause treats a FRESH
+// claim as "already being evaluated" for every consumer (webhook
+// applyEvent, hook step 0.5, sweep drain). TTL bounds the damage
+// from a crashed run: 90s covers the webhook's 22s hook budget +
+// the sweep's 20s per-run budget + replica lag, after which a retry
+// may proceed and write a fresh claim. Best-effort: a claim that
+// cannot be written must never fail the evaluation — the pre-fix
+// read-based dedupe is the fallback, and the webhook's in-flight
+// guard still covers a Telnyx redelivery inside 30s.
+const BOT_EVALUATING_TTL_MS = 90 * 1000;
+async function writeEvaluatingClaim(cs, thread, inbound) {
+  try {
+    logBotEvent(thread, {
+      type: 'bot-evaluating',
+      decision: 'bot-evaluating: ' + String(inbound.id || ''),
+      inbound: String(inbound.body || ''),
+      messageId: inbound.id || null,
+    });
+    thread.updatedAt = Date.now();
+    await saveThread(cs, thread);
+  } catch (e) {
+    console.error('[cc-bot-hook] could not write evaluating claim for ' + (thread.key || '?') + ':', String((e && e.message) || e));
+  }
 }
 
 // hasBotDecisionFor (FIX D, Nov 27 2026; error-exclusion Nov 30 2026):
@@ -315,6 +382,11 @@ function logBotEvent(thread, entry) {
 //       sendReply and by the local branch after a runner reply);
 //       legacy outbounds carry no replyTo and are judged by the
 //       30s window only. The only other legacy fallback is (b).
+//   (d) an EVALUATING CLAIM (Dec 5, 2026 — David double-reply fix):
+//       a fresh 'bot-evaluating' botLog entry for this message id —
+//       a first run is still generating. The claim is TTL'd
+//       (BOT_EVALUATING_TTL_MS); a stale claim is not a decision
+//       and never blocks a retry.
 // Nov 30 hole closed: an entry only counts when it is a DECISION
 // (replied / sealed / stayed silent on a guard / skipped as sealed /
 // log-only). Error trails are NOT decisions — 'bot-error', 'bot-missed',
@@ -333,6 +405,29 @@ function isBotDecisionEntry(e) {
   if (/error|failed/i.test(d)) return false;
   return e.type === 'bot-local' || e.type === 'bot-actions' || e.type === 'bot-skipped' || e.type === 'opt-out-seal';
 }
+// isBotErrorEntry (Dec 5, 2026): the mirror of isBotDecisionEntry —
+// an entry proving its run is OVER with an error, so a fresh claim
+// for the same message is DEAD and a retry may proceed immediately
+// instead of waiting out the 90s TTL. The one exception: a
+// 'bot-missed' trail whose decision says the hook TIMED OUT —
+// withTimeout only stops waiting (telnyx-webhook.js:104-117); the
+// run keeps going in the background and may still reply, so the
+// claim stays live until it goes stale. Every other error entry is
+// a run that provably ended: the runner threw (bot-error), the hook
+// itself found no inbound or failed outright (bot-missed — the
+// hook-failed path), the send failed or there was no transport
+// (bot-local: send-failed / no-transport), or the opt-out seal
+// failed. Without this, the claim would block the sweep's rescue of
+// an errored inbound (B5/D5) and would make a send failure look
+// decided (B10b/B10c) — the claim must never outlive its run.
+function isBotErrorEntry(e) {
+  if (!e || typeof e !== 'object') return false;
+  const d = String(e.decision || '');
+  if (e.type === 'bot-error' || e.type === 'opt-out-seal-failed') return true;
+  if (e.type === 'bot-missed') return !/timed out/i.test(d);
+  if (e.type === 'bot-local') return /failed|no-transport|error/i.test(d);
+  return /error|failed/i.test(d);
+}
 // decisionClause(thread, msg) -> 'a' | 'b' | 'c' | null: WHICH clause
 // says the bot already decided this inbound. hasBotDecisionFor is
 // !!decisionClause. The clause is recorded on the 'already-evaluated'
@@ -345,14 +440,38 @@ function decisionClause(thread, msg) {
   const body = String(msg.body || '');
   const at = msg.at || 0;
   if (body && log.some((e) => e && !e.messageId && String(e.inbound || '') === body && Math.abs((e.at || 0) - at) <= 5 * 60 * 1000 && isBotDecisionEntry(e))) return 'b';
+  // (d) Evaluating claim (Dec 5, 2026): a fresh 'bot-evaluating'
+  // entry for this message id means a first run is still generating
+  // A claim older than BOT_EVALUATING_TTL_MS is stale — its run died
+  // or timed out — so a retry may proceed and write a fresh claim. A
+  // claim is NOT a decision (isBotDecisionEntry excludes it): it
+  // only ever blocks while fresh, never permanently. And a claim is
+  // DEAD the moment its own run writes an error trail for the same
+  // message (isBotErrorEntry, at >= the claim's at): the run is
+  // provably over, so the sweep scan rescues the inbound on the
+  // next tick and a retry-queue entry is not dropped as already-
+  // decided. A 'bot-missed: bot hook timed out' trail does NOT kill
+  // the claim — that run may still be alive in the background.
+  const claims = log.filter((e) => e && e.type === 'bot-evaluating' && e.messageId && String(e.messageId) === String(msg.id));
+  const claim = claims.length ? claims[claims.length - 1] : null;
+  if (claim && (Date.now() - (claim.at || 0)) < BOT_EVALUATING_TTL_MS) {
+    const dead = log.some((e) => e && e.messageId && String(e.messageId) === String(msg.id) && (e.at || 0) >= (claim.at || 0) && isBotErrorEntry(e));
+    if (!dead) return 'd';
+  }
   if (Array.isArray(thread.messages)) {
-    // Exact link (post-fix replies always carry it).
-    if (thread.messages.some((m) => m && m.dir === 'out' && m.via === 'bot' && m.replyTo && String(m.replyTo) === String(msg.id))) return 'c';
+    // Exact link (post-fix replies always carry it). A FAILED send
+    // is NOT a reply — it stays retryable (B10): the replyTo link
+    // on a failed record must never decide the inbound, or a
+    // failed send could never be retried. Only an explicit
+    // 'failed' is skipped; a record with no status still counts
+    // (pre-existing behavior for status-less records).
+    if (thread.messages.some((m) => m && m.dir === 'out' && m.via === 'bot' && m.status !== 'failed' && m.replyTo && String(m.replyTo) === String(msg.id))) return 'c';
     // Legacy fallback: the FIRST bot outbound after the inbound, if it
     // landed within the 30s reply window. Later outbounds are replies
-    // to something else (or stale records) and never count.
+    // to something else (or stale records) and never count. Failed
+    // sends are skipped here too (B10 — a failed send stays retryable).
     const after = thread.messages
-      .filter((m) => m && m.dir === 'out' && m.via === 'bot' && (m.at || 0) >= at)
+      .filter((m) => m && m.dir === 'out' && m.via === 'bot' && m.status !== 'failed' && (m.at || 0) >= at)
       .sort((a, b) => (a.at || 0) - (b.at || 0));
     if (after.length && (after[0].at || 0) - at <= 30 * 1000) return 'c';
   }
@@ -627,6 +746,49 @@ async function sendReply(cs, thread, enrollment, body, inboundId) {
   thread.messages.push(msg);
   thread.updatedAt = Date.now();
   await saveThread(cs, thread);
+  // Per-inbound send-once guard (Dec 5, 2026 — David re-diagnosis,
+  // transport branch): a bot reply to this inbound already queued
+  // or sent means a second concurrent evaluation got here first —
+  // stand down before the Telnyx send, whatever the two texts say.
+  // Same shape as CcClient.sendSms (fresh re-read, first-saved
+  // wins): the queued record I just saved is mine; any EARLIER bot
+  // outbound with the same replyTo is the winner. My record is
+  // retracted (dropIds — the merge would otherwise resurrect it).
+  if (inboundId) {
+    try {
+      const fresh = await readJson(cs, thread.key);
+      const list = Array.isArray(fresh && fresh.messages) ? fresh.messages : [];
+      // First-saved-wins (same tie-break as CcClient.sendSms): I
+      // suppress only when a matching record sits EARLIER than mine
+      // in the fresh array; if mine is earliest (or missing — the
+      // match was saved before my guard read) I stand down / proceed
+      // respectively. Without the tie-break two racing sends could
+      // both stand down and the seller would get NO reply.
+      let myIdx = -1;
+      let earliest = null;
+      let earliestIdx = -1;
+      for (let i = 0; i < list.length; i++) {
+        const m = list[i];
+        if (!m || m.dir !== 'out' || m.via !== 'bot') continue;
+        if (m.id === msg.id) { myIdx = i; continue; }
+        if (!m.replyTo || String(m.replyTo) !== String(inboundId)) continue;
+        if (m.status !== 'queued' && m.status !== 'sent' && m.status !== 'delivered') continue;
+        if (!earliest) { earliest = m; earliestIdx = i; }
+      }
+      const prior = earliest && (myIdx === -1 || earliestIdx < myIdx) ? earliest : null;
+      if (prior) {
+        thread.messages = thread.messages.filter((m) => m !== msg);
+        thread.updatedAt = Date.now();
+        await saveThread(cs, thread, { dropIds: [msg.id] });
+        return { ok: false, error: 'duplicate-reply-inbound', suppressed: true, messageId: prior.id || null };
+      }
+    } catch (e) {
+      // A failed guard read must never block the send — fail toward
+      // sending (the CcClient lock is the backstop for the local
+      // branch, and this branch only runs when local is down).
+      console.error('[cc-bot-hook] sendReply per-inbound guard read failed for ' + (thread.key || '?') + ':', String((e && e.message) || e));
+    }
+  }
   try {
     const sent = await sendSmsImpl()({ to: thread.phone, body: msg.body, market, from: replyFrom || undefined });
     // A Telnyx accept with no message id leaves a reply the webhook
@@ -781,7 +943,9 @@ async function processInbound(key, event, knownInbound) {
       const freshDedupe = await loadThread(cs, key);
       logBotEvent(freshDedupe, {
         type: 'already-evaluated',
-        decision: 'already-evaluated: clause ' + clause + ' (bot already decided this inbound)',
+        decision: clause === 'd'
+          ? 'already-evaluated: clause d (bot is already evaluating this inbound — retry skipped)'
+          : 'already-evaluated: clause ' + clause + ' (bot already decided this inbound)',
         inbound: String(inbound.body || ''),
         messageId: inbound.id || null,
       });
@@ -828,6 +992,17 @@ async function processInbound(key, event, knownInbound) {
     await saveThread(cs, thread);
     return { handled: true, action: 'skipped-sealed', botCalled: false };
   }
+
+  // 2.6) EVALUATING CLAIM (Dec 5, 2026 — David double-reply fix):
+  // write the claim BEFORE any generation starts (local runner or
+  // transport POST below). Every path after this point either writes
+  // a real decision (claim irrelevant) or an error trail (claim
+  // TTL-gated retry allowed), so the claim can never strand a
+  // message: a crashed run's claim goes stale in 90s and the sweep
+  // retries. The claim is written on the in-memory thread — the bot
+  // input (assembleBotInput) carries messages, never botLog, so the
+  // claim never reaches the model as context.
+  await writeEvaluatingClaim(cs, thread, inbound);
 
   const payload = assembleBotInput(key, thread, enrollment, inbound);
 
@@ -1150,12 +1325,14 @@ exports.processInbound = processInbound;
 exports.hasBotDecisionFor = hasBotDecisionFor;
 exports.decisionClause = decisionClause;
 exports.isBotDecisionEntry = isBotDecisionEntry;
+exports.isBotErrorEntry = isBotErrorEntry;
 
 // Test hooks (not part of the deployed surface).
 exports._test = {
   hasBotDecisionFor,
   decisionClause,
   isBotDecisionEntry,
+  BOT_EVALUATING_TTL_MS,
   optOutKeyword,
   assembleBotInput,
   normalizeActions,

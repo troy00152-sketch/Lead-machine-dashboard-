@@ -25,6 +25,17 @@ const ENROLL_STORE = 'cc-enrollments';
 const OPP_STORE = 'cc-opportunities';
 const MAX_MESSAGES_PER_THREAD = 500;
 
+// Duplicate-reply guard (Dec 5, 2026 — Janel double-text fix): a
+// byte-identical reply already queued or sent on the same thread
+// within this window is a racing second run for a near-duplicate
+// inbound ("Assp" / "ASAP"), not a second message the seller needs.
+// Normalization mirrors the offer guard (bot/src/guards.js
+// normalizeOfferText): lowercase + collapse whitespace + trim.
+const DUPLICATE_REPLY_WINDOW_MS = 10 * 60 * 1000;
+function normalizeReplyBody(text) {
+  return String(text || '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
 // HL custom-field IDs for the pricing trio (production HL shape:
 // customFields = {id, value} ONLY).
 const ARV_FIELD_ID = 'cOE6XmJNOdVKsDNpiGqR';
@@ -370,9 +381,87 @@ class CcClient {
     if (t) { t.messages = Array.isArray(t.messages) ? t.messages : []; return t; }
     return null;
   }
-  async _saveThread(thread, event) {
+  async _saveThread(thread, event, opts) {
+    // Merge-atomic (Dec 5, 2026 — Janel double-text fix): the old
+    // plain overwrite wiped a concurrent writer's messages. Two bot
+    // runs sending at once interleaved their saves and left a stale
+    // 'cc-<uuid>' queued ghost beside the real sent reply. Re-read
+    // immediately before writing and union messages by id + botLog
+    // entries, exactly like cc-bot-hook.js saveThread (in-memory
+    // entries win on an id conflict; dnd is OR; unread takes the
+    // max; scalar fields fill from fresh). Ghost healing rides the
+    // same merge: a stored 'pending-*' entry matching a real id's
+    // (dir|at|body|to), and a stored 'cc-<uuid>' entry named by
+    // another message's localId, are that message before its rename
+    // — drop them. A cc- entry with NO localId link is ambiguous
+    // (send in flight, or crashed before the rename) and is never
+    // dropped here — only a provable link heals. opts.dropIds
+    // (string[]) additionally deletes named ids after the merge —
+    // the duplicate-reply guard uses it to retract a queued record
+    // that never sent.
     const cs = this._convStore(event);
     if (!Array.isArray(thread.messages)) thread.messages = [];
+    const fresh = await readJson(cs, thread.key);
+    if (fresh && Array.isArray(fresh.messages)) {
+      const byId = new Map();
+      for (const m of fresh.messages) if (m && m.id) byId.set(m.id, m);
+      for (const m of thread.messages) if (m && m.id) byId.set(m.id, m);
+      const tripleOf = (m) => (m.dir || '') + '|' + (m.at || '') + '|' + String(m.body || '');
+      const realKeys = new Set();
+      for (const m of thread.messages) {
+        if (m && m.id && !String(m.id).startsWith('pending-')) realKeys.add(tripleOf(m) + '|' + String(m.to || ''));
+      }
+      for (const [id, m] of [...byId.entries()]) {
+        if (String(id).startsWith('pending-') && realKeys.has(tripleOf(m) + '|' + String(m.to || ''))) byId.delete(id);
+      }
+      const localIds = new Set();
+      for (const m of byId.values()) {
+        if (m && m.localId) localIds.add(String(m.localId));
+      }
+      for (const id of [...byId.keys()]) {
+        if (String(id).startsWith('cc-') && localIds.has(String(id))) byId.delete(id);
+      }
+      if (opts && Array.isArray(opts.dropIds)) {
+        for (const id of opts.dropIds) byId.delete(String(id));
+      }
+      const merged = [...byId.values()];
+      const seenTriples = new Set(merged.map(tripleOf));
+      for (const src of [fresh.messages, thread.messages]) {
+        for (const m of src) {
+          if (!m || m.id) continue;
+          const t = tripleOf(m);
+          if (!seenTriples.has(t)) {
+            merged.push(m);
+            seenTriples.add(t);
+          }
+        }
+      }
+      merged.sort((a, b) => (a.at || 0) - (b.at || 0));
+      thread.messages = merged;
+      if (Array.isArray(fresh.botLog)) {
+        if (!Array.isArray(thread.botLog)) thread.botLog = [];
+        const seenLog = new Set(thread.botLog.map((e) => (e.at || '') + '|' + (e.type || '') + '|' + String(e.decision || '')));
+        for (const e of fresh.botLog) {
+          const k = (e.at || '') + '|' + (e.type || '') + '|' + String(e.decision || '');
+          if (!seenLog.has(k)) {
+            thread.botLog.push(e);
+            seenLog.add(k);
+          }
+        }
+        thread.botLog.sort((a, b) => (a.at || 0) - (b.at || 0));
+      }
+      if (fresh.dnd === true) thread.dnd = true;
+      thread.unread = Math.max(fresh.unread || 0, thread.unread || 0);
+      if (!thread.phone && fresh.phone) thread.phone = fresh.phone;
+      if (!thread.market && fresh.market) thread.market = fresh.market;
+      if (!thread.name && fresh.name) thread.name = fresh.name;
+      if (!thread.ourNumber && fresh.ourNumber) thread.ourNumber = fresh.ourNumber;
+    } else if (opts && Array.isArray(opts.dropIds)) {
+      // No fresh thread to merge against: apply the drop to the
+      // in-memory copy only.
+      const drop = new Set(opts.dropIds.map(String));
+      thread.messages = thread.messages.filter((m) => !(m && m.id && drop.has(String(m.id))));
+    }
     if (thread.messages.length > MAX_MESSAGES_PER_THREAD) {
       thread.messages = thread.messages.slice(-MAX_MESSAGES_PER_THREAD);
     }
@@ -551,7 +640,101 @@ class CcClient {
       from: m.from != null ? m.from : null,
       toNumber: normalizePhoneDigits(m.to),
       fromNumber: normalizePhoneDigits(m.from),
+      // Dec 5, 2026 (David re-diagnosis): the inbound this outbound
+      // answers, when the sender stamped it — the handler's step-12
+      // per-inbound pre-check reads it. Absent on legacy / manual
+      // records; callers must treat a missing replyTo as "unknown",
+      // never as a match.
+      replyTo: m.replyTo != null ? m.replyTo : null,
+      // Dec 5, 2026 (B10 invariant): the send status, so the
+      // read-side dedupe (step 12, identical-body, offer) can skip
+      // FAILED sends — a failed send stays retryable and must never
+      // read as "already replied". Absent on malformed records ('').
+      status: m.status != null ? m.status : '',
     }));
+  }
+
+  // Byte-identical bot reply already queued/sent on this thread
+  // within DUPLICATE_REPLY_WINDOW_MS? Excludes the caller's own
+  // just-saved record (same id). Only queued/sent/delivered count
+  // — a failed send must stay retryable. A record with no timestamp
+  // is treated as outside the window (fail toward sending — the
+  // race signature is seconds-apart). Returns the existing message
+  // or null. The caller re-reads FRESH (not the in-memory thread)
+  // so a concurrent run's queued record is visible.
+  //
+  // Tie-break (Dec 5, 2026): two racing runs can BOTH see each
+  // other's queued record — if each suppressed on any match, both
+  // would stand down and the seller would get NO reply. So among
+  // all matching records (mine included) the one with the LOWEST
+  // index in the fresh messages array wins — it was saved first.
+  // I suppress only when a matching record sits EARLIER than mine;
+  // when I am earliest (or mine is the only match) I proceed. The
+  // fresh array order is the save order (merge-atomic _saveThread
+  // appends new records), so both guards reach the same verdict
+  // and exactly one run sends, whichever interleaving lands. My
+  // record missing from the fresh read means the match was saved
+  // before my guard read, so I stand down.
+  async _findDuplicateReply(key, msg, event) {
+    const fresh = await this._loadThread(key, event);
+    if (!fresh || !Array.isArray(fresh.messages)) return null;
+    const target = normalizeReplyBody(msg.body);
+    if (!target) return null;
+    const now = this._now();
+    let myIdx = -1;
+    let earliest = null;
+    let earliestIdx = -1;
+    for (let i = 0; i < fresh.messages.length; i++) {
+      const m = fresh.messages[i];
+      if (!m || m.dir !== 'out') continue;
+      if (m.id === msg.id) { myIdx = i; continue; }
+      if (m.status !== 'queued' && m.status !== 'sent' && m.status !== 'delivered') continue;
+      if (!(m.at || 0) || now - (m.at || 0) > DUPLICATE_REPLY_WINDOW_MS) continue;
+      if (normalizeReplyBody(m.body) !== target) continue;
+      if (!earliest) { earliest = m; earliestIdx = i; }
+    }
+    if (!earliest) return null;
+    if (myIdx !== -1 && myIdx < earliestIdx) return null;
+    return earliest;
+  }
+
+  // A bot reply to THIS inbound already queued/sent on this thread?
+  // Dec 5, 2026 (David re-diagnosis): the two live replies had
+  // DIFFERENT bodies, so the byte-identical guard above cannot catch
+  // the shape — the second run generated a different text for the
+  // same inbound. The link that catches it is replyTo: every bot
+  // send stamps the inbound id it answers, so a second send for the
+  // same inbound id is a duplicate no matter what the model wrote.
+  // Same contract as _findDuplicateReply: fresh re-read (a
+  // concurrent run's queued record must be visible), only
+  // queued/sent/delivered count (a failed send stays retryable), the
+  // same window, and the same first-saved-wins tie-break — I suppress
+  // only when a matching record sits EARLIER than mine, so two racing
+  // sends can never both stand down. No replyTo on my record (a
+  // manual or legacy caller) means no match — fail toward sending.
+  // Returns the prior message or null.
+  async _findPriorReplyForInbound(key, msg, event) {
+    if (!msg || !msg.replyTo) return null;
+    const fresh = await this._loadThread(key, event);
+    if (!fresh || !Array.isArray(fresh.messages)) return null;
+    const target = String(msg.replyTo);
+    const now = this._now();
+    let myIdx = -1;
+    let earliest = null;
+    let earliestIdx = -1;
+    for (let i = 0; i < fresh.messages.length; i++) {
+      const m = fresh.messages[i];
+      if (!m || m.dir !== 'out') continue;
+      if (m.id === msg.id) { myIdx = i; continue; }
+      if (m.via !== 'bot') continue;
+      if (!m.replyTo || String(m.replyTo) !== target) continue;
+      if (m.status !== 'queued' && m.status !== 'sent' && m.status !== 'delivered') continue;
+      if (!(m.at || 0) || now - (m.at || 0) > DUPLICATE_REPLY_WINDOW_MS) continue;
+      if (!earliest) { earliest = m; earliestIdx = i; }
+    }
+    if (!earliest) return null;
+    if (myIdx !== -1 && myIdx < earliestIdx) return null;
+    return earliest;
   }
 
   async sendSms(opts, event) {
@@ -612,9 +795,46 @@ class CcClient {
       from: from || '',
       to: sellerE164,
       via: 'bot',
+      // Dec 5, 2026 (David re-diagnosis): the inbound this reply
+      // answers. The per-inbound send-once guard below keys on it —
+      // a second send for the same inbound is a duplicate whatever
+      // the model wrote. Callers that do not know the inbound leave
+      // it null and only the byte-identical guard applies.
+      replyTo: o.replyTo != null ? String(o.replyTo) : null,
     };
     thread.messages.push(msg);
     await this._saveThread(thread, event);
+
+    // Per-inbound send-once guard (Dec 5, 2026 — David
+    // re-diagnosis): a bot reply to this inbound already queued or
+    // sent on this thread is a racing second evaluation of the same
+    // inbound, not a second message the seller needs — even when
+    // the two texts differ. Runs FIRST (exact key) and carries the
+    // same first-saved-wins tie-break as the identical-body guard
+    // below, so exactly one run sends in every interleaving.
+    const prior = await this._findPriorReplyForInbound(key, msg, event);
+    if (prior) {
+      thread.messages = thread.messages.filter((m) => m !== msg);
+      await this._saveThread(thread, event, { dropIds: [msg.id] });
+      return { id: prior.id || null, conversationId: key, fromNumber: from || '', suppressed: true, suppressedReason: 'duplicate-reply-inbound' };
+    }
+
+    // Duplicate-reply guard (Dec 5, 2026 — Janel double-text fix):
+    // a byte-identical reply already queued or sent on this thread
+    // within the window is a racing second run for a near-duplicate
+    // inbound, not a second message the seller needs. The check
+    // runs AFTER save #1 on a FRESH re-read, and _findDuplicateReply
+    // carries a first-saved-wins tie-break, so in every interleaving
+    // exactly one run sends and the other stands down. A suppressed
+    // run retracts its queued record (it never sent) and returns the
+    // already-sent message's id with suppressed:true, so callers
+    // that mark a draft 'sent' still record the real id.
+    const dup = await this._findDuplicateReply(key, msg, event);
+    if (dup) {
+      thread.messages = thread.messages.filter((m) => m !== msg);
+      await this._saveThread(thread, event, { dropIds: [msg.id] });
+      return { id: dup.id || null, conversationId: key, fromNumber: from || '', suppressed: true, suppressedReason: 'duplicate-reply' };
+    }
 
     let sent;
     try {
@@ -902,5 +1122,7 @@ module.exports = {
 module.exports._test = {
   PIPELINES,
   lastManualAtOf,
+  normalizeReplyBody,
+  DUPLICATE_REPLY_WINDOW_MS,
   reset() { /* per-instance injection — nothing global to reset */ },
 };

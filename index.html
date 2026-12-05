@@ -1494,9 +1494,9 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <input class="field" id="spNote" placeholder="Why this deal is hot" style="margin-bottom:12px">
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
         <div><label class="lbl">ARV ($)</label><input class="field" id="spArv" type="number" min="0" placeholder="Enter ARV"></div>
-        <div><label class="lbl">Repairs ($)</label><input class="field" id="spRepairs" type="number" min="0" placeholder="50000"></div>
-        <div><label class="lbl">MAO ($)</label><input class="field" id="spMao" type="number" min="0" placeholder="80000"></div>
-        <div><label class="lbl">LAO ($)</label><input class="field" id="spLao" type="number" min="0" placeholder="56000"></div>
+        <div><label class="lbl">Repairs ($)</label><input class="field" id="spRepairs" type="number" min="0" placeholder="Enter repairs"></div>
+        <div><label class="lbl">MAO ($)</label><input class="field" id="spMao" type="number" min="0" placeholder="Enter MAO"></div>
+        <div><label class="lbl">LAO ($)</label><input class="field" id="spLao" type="number" min="0" placeholder="Enter LAO"></div>
       </div>
       <div style="display:flex;gap:10px;margin-top:16px">
         <button class="btn primary" onclick="saveSpotlight()">Save Spotlight</button>
@@ -8710,16 +8710,24 @@ async function drSetCover(photoId){
 </script><style>iframe[src*="netlify"],div[class*="netlify-badge"],a[href*="netlify.com"]:has(img){display:none!important}</style><div style="position:fixed;bottom:8px;right:12px;font-size:11px;color:var(--muted);opacity:0.7;z-index:1000;pointer-events:none">© Direct Property Buyers</div>
 <script>
 /* ============ DEAL SPOTLIGHT (user-controlled, saved in browser) ============ */
+/* NO baked-in default (Dec 5, 2026 — stale 303 Elizabeth seed removed):
+   the card shows ONLY a deal Troy saved in the editor, or nothing.
+   The old hardcoded seed shipped numbers that were not live ($150K ARV /
+   $50K repairs / $80K MAO / $56K LAO) while live comps show 1 verified
+   exact match, ARV $62,000, MAO/LAO withheld. Never ship a deal card
+   with numbers that are not live. */
 const SPOT_KEY = "lm_spotlight_v1";
-const SPOT_DEFAULT = {address: "303 Elizabeth St — Greenville, NC", note: "Top deal on the board. Numbers verified airtight — open at the LAO when the seller's timeline firms up.", arv: 150000, repairs: 50000, mao: 80000, lao: 56000};
 function spotLoad(){
   try{
     const raw = localStorage.getItem(SPOT_KEY);
-    if(raw === null) return SPOT_DEFAULT;
-    return JSON.parse(raw);
-  }catch(e){ return SPOT_DEFAULT; }
+    if(raw === null) return null;
+    const v = JSON.parse(raw);
+    if(!v || typeof v !== "object" || !v.address) return null;
+    return v;
+  }catch(e){ return null; }
 }
 function spotSave(v){ try{ localStorage.setItem(SPOT_KEY, JSON.stringify(v)); }catch(e){} }
+function spotClear(){ try{ localStorage.removeItem(SPOT_KEY); }catch(e){} }
 function spotFmt(n){ n = Number(n) || 0; if(n >= 1000 && n % 1000 === 0) return "$" + (n / 1000) + "K"; return "$" + n.toLocaleString("en-US"); }
 function spotEsc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){ return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]; }); }
 function renderSpotlight(){
@@ -8750,10 +8758,15 @@ function renderSpotlight(){
     + '<button class="btn small" onclick="removeSpotlight()">✕ Remove</button>'
     + '</div></div></div>';
 }
+/* Remove uses NO native confirm dialog — a native dialog is auto-dismissed in
+   some browsers/automation and silently kills the action with zero trace
+   (same failure proven live Dec 5 on the buyer-blast send). One click
+   always clears the card and says so; the removal is a real
+   localStorage.removeItem, so no re-seed can bring the card back. */
 function removeSpotlight(){
-  if(!confirm("Remove the deal spotlight? You can set a new one anytime.")) return;
-  spotSave(null);
+  spotClear();
   renderSpotlight();
+  if(typeof toast === "function") toast("Spotlight removed.");
 }
 function openSpotEditor(){
   const s = spotLoad() || {address: "", note: "", arv: "", repairs: "", mao: "", lao: ""};

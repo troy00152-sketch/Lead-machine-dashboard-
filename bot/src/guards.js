@@ -1046,8 +1046,79 @@ function offerAlreadySent(text, history, currentText) {
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i];
     if (!m || m.direction !== 'outbound' || !m.body) continue;
+    // Dec 5, 2026 (B10 invariant): a FAILED offer never went out —
+    // skip it and keep looking; only a send that actually left
+    // counts as "already offered". A record with no status still
+    // counts (pre-existing behavior for status-less records).
+    if (m.status === 'failed') continue;
     if (!isTimeOfferText(m.body)) continue;
     return normalizeOfferText(m.body) === target;
+  }
+  return false;
+}
+
+// Dec 5, 2026, Janel Wilsey — DUPLICATE-REPLY IDEMPOTENCY: two
+// near-duplicate inbounds seconds apart ("Assp" / "ASAP") each
+// generated the BYTE-IDENTICAL reply, and both went out — the offer
+// guard above only covers time offers. A reply identical
+// (normalized) to one already sent on this thread within
+// REPLY_DUPLICATE_WINDOW_MS is never sent again — the loop ends
+// here and the lead hands off to Troy. The window (10 min) is the
+// race signature: a seller re-engaging later gets a fresh reply,
+// and the send-time guard in CcClient.sendSms is the race-proof
+// layer (this one catches the non-racing repeats with a visible
+// outcome). An entry with no parseable timestamp is treated as
+// outside the window — fail toward sending.
+const REPLY_DUPLICATE_WINDOW_MS = 10 * 60 * 1000;
+function replyAlreadySent(text, history, nowMs) {
+  const target = normalizeOfferText(text);
+  if (!target) return false;
+  const now = typeof nowMs === 'number' ? nowMs : Date.now();
+  const msgs = Array.isArray(history) ? history : [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (!m || m.direction !== 'outbound' || !m.body) continue;
+    // Dec 5, 2026 (B10 invariant): a FAILED reply never went out —
+    // it must not suppress its own retry. Only an explicit 'failed'
+    // is skipped; a record with no status still counts (pre-existing
+    // behavior for status-less records).
+    if (m.status === 'failed') continue;
+    if (normalizeOfferText(m.body) !== target) continue;
+    const at = m.at != null ? Number(m.at) : (m.dateAdded ? Date.parse(m.dateAdded) : NaN);
+    if (!Number.isFinite(at)) continue;
+    if (now - at <= REPLY_DUPLICATE_WINDOW_MS) return true;
+  }
+  return false;
+}
+
+// Dec 5, 2026 (David re-diagnosis) — PER-INBOUND pre-check: has a
+// bot reply to THIS inbound already gone out? The link is replyTo
+// (stamped on every bot send at send time), so it catches the shape
+// the byte-identical check above cannot: two different texts for
+// the same inbound. History entries carry replyTo from
+// CcClient.getMessages; a missing replyTo is "unknown", never a
+// match — legacy / manual records must never suppress a live reply.
+// No time window: a replyTo is a message id (unique per inbound),
+// so a match is exact by construction. A null/empty inbound id
+// never matches. This is the step-12 pre-check (it saves a send,
+// not a generation — the send-time guard in CcClient.sendSms is
+// the race-proof layer for concurrent runs, whose reply is not in
+// history yet when this runs).
+function replyAlreadySentForInbound(inboundId, history) {
+  if (!inboundId) return false;
+  const target = String(inboundId);
+  const msgs = Array.isArray(history) ? history : [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (!m || m.direction !== 'outbound') continue;
+    // Dec 5, 2026 (B10 invariant): a FAILED reply never went out —
+    // it must not suppress its own retry. Only an explicit 'failed'
+    // is skipped; a record with no status still counts (pre-existing
+    // behavior for status-less records — the same rule clause (c)
+    // and replyAlreadySent use).
+    if (m.status === 'failed') continue;
+    if (!m.replyTo || String(m.replyTo) !== target) continue;
+    return true;
   }
   return false;
 }
@@ -1410,6 +1481,9 @@ module.exports = {
   normalizeOfferText,
   inboundReengagesTimes,
   offerAlreadySent,
+  replyAlreadySent,
+  replyAlreadySentForInbound,
+  REPLY_DUPLICATE_WINDOW_MS,
   isDeclineText,
   lastOutboundInfo,
   historyTailDebug,

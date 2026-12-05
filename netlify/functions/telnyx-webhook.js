@@ -70,9 +70,38 @@ const MAX_MESSAGES_PER_THREAD = 500;
 // inside 22s with margin; the push await below is bounded ~3s inside
 // cc-push, so the worst case stays inside the 26s function budget
 // (netlify.toml [functions."telnyx-webhook"]). On timeout the webhook
-// still acks 200 — Telnyx retries are deduped by applyEvent, so a slow
-// first attempt can never double-reply.
+// still acks 200 — and a slow first attempt CAN double-reply (Dec 5,
+// 2026, David Seng: TWO concurrent evaluations of ONE inbound, the
+// second one's step-0.5 read landing before the first run's reply /
+// decision was visible, so it generated a second, different reply —
+// both Delivered. Portal-verified the same day: Telnyx made EXACTLY
+// ONE delivery attempt (Failed, "No Response", 10s) and did NOT
+// redeliver; the sweep did not exist yet; one webhook URL. The
+// trigger of the second evaluation is NOT identified from code or
+// the available evidence (a Telnyx retry not visible in the portal
+// slice read, a manual replay, or a platform duplicate invocation
+// are all still open — the cc-bot-hook / cc-bot-diag log check for
+// 4:45–4:47 PM is still owed). The double-reply is prevented by
+// three trigger-agnostic layers, NOT by applyEvent dedupe alone:
+// the evaluating claim (cc-bot-hook clause (d): a fresh claim
+// blocks a second generation) + the in-flight guard in applyEvent
+// below (a redelivery inside BOT_IN_FLIGHT_MS of the inbound never
+// re-runs the hook) + the per-inbound send-once lock in
+// CcClient.sendSms / sendReply (a second send for the same inbound
+// id is suppressed at send time, whatever the two texts say —
+// the backstop when the claim is invisible to the second run).
 const BOT_HOOK_TIMEOUT_MS = 22000;
+
+// In-flight guard (Dec 5, 2026 — David double-reply fix): a second
+// evaluation landing within this window of the inbound's received
+// time is a retry of a first run still inside its 22s hook budget
+// (Telnyx redelivery, sweep retry, or manual replay — the guard
+// does not care which). applyEvent must not re-run the hook for
+// it — the claim (clause (d)) is the primary guard; this covers
+// the replica-lag case where the retry's read cannot see the claim
+// yet. If the first run actually died, the sweep's unevaluated scan
+// (2–15 min) rescues the message.
+const BOT_IN_FLIGHT_MS = 30 * 1000;
 
 // Test-only bot-hook override (see _test.setBotHook below).
 let botHookOverride = null;
@@ -274,6 +303,18 @@ async function saveThread(s, thread) {
     const byId = new Map();
     for (const m of fresh.messages) if (m && m.id) byId.set(m.id, m);
     for (const m of thread.messages) if (m && m.id) byId.set(m.id, m);
+    // Dec 5, 2026 (Janel double-text fix): drop a stored 'cc-<uuid>'
+    // queued ghost whose send already landed under its Telnyx id —
+    // the renamed record keeps the local id in `localId`, so any
+    // cc- entry named by another message's localId is that message
+    // before its rename. A cc- entry with NO localId link is
+    // ambiguous (send in flight, or crashed before the rename) and
+    // is never dropped here. Mirrors cc-bot-hook.js saveThread.
+    const localIds = new Set();
+    for (const m of byId.values()) if (m && m.localId) localIds.add(String(m.localId));
+    for (const id of [...byId.keys()]) {
+      if (String(id).startsWith('cc-') && localIds.has(String(id))) byId.delete(id);
+    }
     const merged = [...byId.values()];
     const tripleOf = (m) => (m.dir || '') + '|' + (m.at || '') + '|' + String(m.body || '');
     const seenTriples = new Set(merged.map(tripleOf));
@@ -423,11 +464,22 @@ async function applyEvent(s, evt) {
       // id; dedupe on 'already evaluated', not 'already stored'.
       const inboundMsg = thread.messages.find((m) => m.id === msgId);
       const evaluated = hasBotDecisionFor(thread, inboundMsg);
+      // In-flight guard (Dec 5, 2026 — David double-reply fix): a
+      // second evaluation landing within BOT_IN_FLIGHT_MS of the
+      // inbound is a retry of a first run still inside its 22s hook
+      // budget — do NOT re-run the hook for it. The evaluating claim
+      // (clause (d)) is the primary guard; this covers the
+      // replica-lag case where the retry's read cannot see the claim
+      // yet. If the first run actually died, the sweep's unevaluated
+      // scan (2–15 min) rescues the message — a 2-minute delay beats
+      // a double text.
+      const inFlight = !evaluated && inboundMsg && inboundMsg.at && (Date.now() - inboundMsg.at) < BOT_IN_FLIGHT_MS;
       return {
         handled: true,
         duplicate: true,
         thread: key,
-        needsBotRetry: !evaluated,
+        needsBotRetry: !evaluated && !inFlight,
+        inFlight: !!inFlight,
         message: inboundMsg
           ? { id: inboundMsg.id, body: inboundMsg.body, at: inboundMsg.at, to: inboundMsg.to, from: inboundMsg.from }
           : null,
@@ -542,7 +594,7 @@ async function reconcileQueuedStatuses(event, opts) {
   const maxPerTick = typeof o.maxPerTick === 'number' ? o.maxPerTick : RECONCILE_MAX_PER_TICK;
   const fetchImpl = o.fetchImpl || deps.telnyxFetch || globalThis.fetch;
   const apiKey = o.apiKey || process.env.TELNYX_API_KEY;
-  if (!apiKey) return { ok: false, reason: 'TELNYX_API_KEY not configured', checked: 0, advanced: 0, stillQueued: 0, failed: 0, pendingApplied: 0, checkedIds: [] };
+  if (!apiKey) return { ok: false, reason: 'TELNYX_API_KEY not configured', checked: 0, advanced: 0, stillQueued: 0, failed: 0, pendingApplied: 0, ghostHealed: 0, skippedLocal: 0, checkedIds: [] };
   const s = convStore(event);
   const idx = (await readJson(s, INDEX_KEY)) || { threads: {} };
   const keys = Object.keys(idx.threads || {});
@@ -551,15 +603,41 @@ async function reconcileQueuedStatuses(event, opts) {
   let stillQueued = 0;
   let failed = 0;
   let pendingApplied = 0;
+  let ghostHealed = 0;
+  let skippedLocal = 0;
   const checkedIds = [];
   for (const key of keys) {
     if (checked >= maxPerTick) break;
     const thread = await loadThread(s, key);
     let dirty = false;
+    // Dec 5, 2026 (Janel double-text fix): heal a stored 'cc-<uuid>'
+    // queued ghost whose send already landed under its Telnyx id
+    // (the renamed record carries the local id in `localId`). The
+    // ghost can never heal by lookup — a cc-uuid is not a Telnyx
+    // id. A cc- entry with NO localId link is ambiguous (send in
+    // flight, or crashed before the rename): never deleted here,
+    // only skipped from lookup below.
+    {
+      const localIds = new Set();
+      for (const m of thread.messages) if (m && m.localId) localIds.add(String(m.localId));
+      const before = thread.messages.length;
+      thread.messages = thread.messages.filter((m) => !(m && m.id && String(m.id).startsWith('cc-') && localIds.has(String(m.id))));
+      if (thread.messages.length !== before) {
+        ghostHealed += before - thread.messages.length;
+        dirty = true;
+      }
+    }
     for (const m of thread.messages) {
       if (checked >= maxPerTick) break;
       if (!m || m.dir !== 'out' || (m.status !== 'queued' && m.status !== 'sent')) continue;
       if (!m.id || /^(pending|in)-/.test(String(m.id))) continue;
+      // A 'cc-<uuid>' id is local-only — Telnyx can never resolve
+      // it, so a lookup burns a call and always fails (the old
+      // behavior: failed + stamped, forever). Ghosts were dropped
+      // in the pre-pass above; whatever cc- record remains is an
+      // in-flight or crashed-before-rename send — leave it alone
+      // (its next save heals it if the rename lands).
+      if (String(m.id).startsWith('cc-')) { skippedLocal += 1; continue; }
       const at = m.at || 0;
       if (!at || now - at < RECONCILE_STALE_MS) continue;
       if (now - at > RECONCILE_WINDOW_MS) continue;
@@ -611,7 +689,7 @@ async function reconcileQueuedStatuses(event, opts) {
       await saveThread(s, thread);
     }
   }
-  return { ok: true, checked, advanced, stillQueued, failed, pendingApplied, checkedIds };
+  return { ok: true, checked, advanced, stillQueued, failed, pendingApplied, ghostHealed, skippedLocal, checkedIds };
 }
 
 // ---- signature verification (Ed25519) ----
@@ -812,6 +890,8 @@ exports._test = {
   verifySignature,
   hasBotDecisionFor,
   reconcileQueuedStatuses,
+  BOT_HOOK_TIMEOUT_MS,
+  BOT_IN_FLIGHT_MS,
   setStoreFactory(fn) {
     storeFactory = fn;
   },
