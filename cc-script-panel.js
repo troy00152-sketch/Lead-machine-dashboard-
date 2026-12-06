@@ -47,7 +47,10 @@
 
   var SUGGEST_URL = '/.netlify/functions/cc-script-suggest';
   var SUGGEST_TIMEOUT_MS = 10000;
-  var HISTORY_MAX = 8;
+  // History is capped at the last 6 turns (Dec 5, 2026 — PIN FIX:
+  // the box must never move; history below it gets its own scroll
+  // region instead of growing the panel without bound).
+  var HISTORY_MAX = 6;
 
   // ------------------------------------------------------------------
   // Helpers
@@ -286,6 +289,12 @@
     '.ccsp-listen{display:none;margin:0 0 10px;font-size:12px;font-weight:700;color:var(--muted,#7a9cc6)}',
     '.ccsp-listen.show{display:block}',
     '.ccsp-listen.on{color:var(--green,#00ffaa)}',
+    // PINNED UNIT (Dec 5, 2026 — Troy, live call: the SAY THIS box
+    // scrolled up out of view as the seller kept talking and never
+    // came back). Sticky inside the scrolling mount, docked at its
+    // top, solid background + z-index so history scrolling underneath
+    // never shows through or covers it.
+    '.ccsp-pin{position:sticky;top:0;z-index:5;background:var(--panel,#161e2b);padding-bottom:2px}',
     '.ccsp-say{background:rgba(0,212,255,.08);border-left:4px solid var(--accent,#00d4ff);border-radius:6px;padding:12px 13px;margin-bottom:10px}',
     '.ccsp-say label{font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted,#7a9cc6)}',
     '.ccsp-line{font-size:16px;line-height:1.5;font-weight:600;margin:4px 0 0}',
@@ -305,7 +314,10 @@
     '.ccsp-ask{display:flex;gap:6px;margin-bottom:10px}',
     '.ccsp-ask input{flex:1;min-width:0;background:rgba(10,18,38,.7);color:var(--text,#e8f4ff);border:1px solid var(--line,rgba(0,212,255,.22));border-radius:8px;padding:8px 10px;font-size:13px;font-family:inherit}',
     '.ccsp-ask button{background:transparent;color:var(--accent,#00d4ff);border:1px solid var(--line,rgba(0,212,255,.22));border-radius:8px;padding:8px 12px;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap}',
-    '.ccsp-hist{border-top:1px solid var(--line,rgba(0,212,255,.22));padding-top:8px}',
+    // History has its OWN scroll region (Dec 5, 2026 — PIN FIX):
+    // it scrolls inside itself and can never push the pinned SAY
+    // THIS box or grow the panel without bound.
+    '.ccsp-hist{border-top:1px solid var(--line,rgba(0,212,255,.22));padding-top:8px;max-height:180px;overflow-y:auto}',
     '.ccsp-hist .h{font-size:12.5px;line-height:1.45;color:var(--muted,#7a9cc6);padding:5px 0;border-bottom:1px solid rgba(0,212,255,.08)}',
     '.ccsp-hist .h b{color:var(--text,#e8f4ff)}',
     '.ccsp-hist .h .tag{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--accent,#00d4ff)}',
@@ -394,19 +406,30 @@
     var movesEl = el(doc, 'ol', 'ccsp-moves');
     root.appendChild(movesEl);
 
+    // PINNED UNIT (Dec 5, 2026 — Troy, live call: the SAY THIS box
+    // scrolled up out of view as the seller kept talking and never
+    // came back). The listen status, tone cue, PASS/DNC banner,
+    // AI-failure banner and SAY THIS box ride in ONE sticky unit
+    // docked at the top of the scrolling mount: the current line
+    // stays in the same place on screen for the whole call, no
+    // matter how many turns the seller talks or how far the history
+    // below grows. Order inside the pin is unchanged.
+    var pinEl = el(doc, 'div', 'ccsp-pin');
+    root.appendChild(pinEl);
+
     var toneEl = el(doc, 'div', 'ccsp-tone');
-    root.appendChild(toneEl);
+    pinEl.appendChild(toneEl);
 
     var listenEl = el(doc, 'div', 'ccsp-listen');
-    root.appendChild(listenEl);
+    pinEl.appendChild(listenEl);
 
     var passEl = el(doc, 'div', 'ccsp-pass');
-    root.appendChild(passEl);
+    pinEl.appendChild(passEl);
 
     // LOUD AI-failure banner — above SAY THIS, so Troy sees at a
     // glance that the line on screen is the scripted one, not AI.
     var aiFailEl = el(doc, 'div', 'ccsp-aifail');
-    root.appendChild(aiFailEl);
+    pinEl.appendChild(aiFailEl);
 
     var sayBox = el(doc, 'div', 'ccsp-say');
     var sayLabel = el(doc, 'label', '', 'Say this');
@@ -417,7 +440,7 @@
     sayBox.appendChild(lineEl);
     sayBox.appendChild(whyEl);
     sayBox.appendChild(aiNoteEl);
-    root.appendChild(sayBox);
+    pinEl.appendChild(sayBox);
 
     var sellerBox = el(doc, 'div', 'ccsp-seller');
     var sellerLabel = el(doc, 'label', '', 'Seller just said\u2026');
@@ -573,6 +596,27 @@
       });
     }
 
+    // PIN GUARD (Dec 5, 2026): after every new line, make sure the
+    // pinned SAY THIS box is actually inside the mount's viewport.
+    // Sticky positioning normally holds it there; this is the
+    // fallback for any browser/scroll state that leaves it out
+    // (e.g. scroll-anchoring drift while render() rebuilds history).
+    // It only scrolls when the box is ALREADY out of view, and lands
+    // it exactly at the top — it never scrolls a visible box away.
+    // Fully guarded: the vm-sandbox gate stubs have no layout, so
+    // a missing getBoundingClientRect is a silent no-op.
+    function ensureSayVisible() {
+      try {
+        if (!pinEl || !mount || typeof mount.getBoundingClientRect !== 'function' || typeof pinEl.getBoundingClientRect !== 'function') return;
+        var mr = mount.getBoundingClientRect();
+        var pr = pinEl.getBoundingClientRect();
+        if (!mr || !pr) return;
+        if (pr.top < mr.top - 1 || pr.bottom > mr.bottom + 1) {
+          mount.scrollTop = Math.max(0, (mount.scrollTop || 0) + (pr.top - mr.top));
+        }
+      } catch (e) { /* never break a live call for a scroll nudge */ }
+    }
+
     function setLine(text, tag, source) {
       // A preview line that the final turn confirms word-for-word was
       // already on screen — do not push it into history twice.
@@ -584,6 +628,7 @@
       state.aiFail = '';
       state.lineVersion += 1;
       render();
+      ensureSayVisible();
     }
     // Preview (live listening, interim transcript): render the reply
     // NOW, while the seller is still talking — no move advance, no
@@ -598,6 +643,7 @@
       state.aiFail = '';
       state.lineVersion += 1;
       render();
+      ensureSayVisible();
     }
     function setMove(idx, lineOverride, tag) {
       if (idx !== null && idx !== undefined && idx !== state.move) {

@@ -79,19 +79,31 @@
   .fact .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
   .fact .v{font-weight:600;word-break:break-word}
   .script{background:var(--bg2);border:1px solid var(--line);border-radius:8px;padding:12px;font-size:13.5px;max-height:300px;overflow-y:auto}
-  /* ---- live script panel: BIG + SCROLLABLE (Dec 5, 2026 — Troy,
-     live: the panel was too small to read and would not scroll) ----
+  /* ---- live script panel: BIG + PINNED (Dec 5, 2026 — Troy,
+     live: the panel was too small to read and would not scroll;
+     then the SAY THIS box scrolled up out of view as the seller
+     kept talking and never came back) ----
      The panel itself (cc-script-panel.js) is shared with the thread
      dialer, so the big presentation lives HERE, scoped to this
      dialer's mount only. SAY THIS renders at 26px, readable at a
-     glance while talking; the mount scrolls internally (real
-     max-height + overflow-y:auto) so a long history never traps
-     the next line off-screen. */
+     glance while talking. The current line rides in a sticky
+     .ccsp-pin unit docked at the top of the mount (see the panel
+     script), history gets its own scroll region below it, and the
+     Script pane itself sticks to the viewport while the page
+     scrolls — so the box stays in ONE place on screen for the
+     whole call, no matter how many turns the seller talks. */
   #scriptPanelMount{max-height:min(620px,70vh);overflow-y:auto;overscroll-behavior:contain}
   #scriptPanelMount .ccsp-line{font-size:26px;line-height:1.35}
   #scriptPanelMount .ccsp-say label{font-size:12px}
   #scriptPanelMount .ccsp-tone{font-size:14px}
   #scriptPanelMount .ccsp-aifail{font-size:16px}
+  /* ---- script pane PINNED (Dec 5, 2026 — Troy, live call: the SAY
+     THIS box scrolled up off the screen as the seller kept talking).
+     The Script pane is the third pane in the middle column, so the
+     page scroll used to carry it away. It now sticks to the top of
+     the viewport while the page scrolls, so the pinned SAY THIS box
+     inside it stays in the same place on screen for the whole call. */
+  .script-pane{position:sticky;top:12px;z-index:5}
   .script h3{font-size:13px;color:var(--accent2);margin:10px 0 4px}
   .script h3:first-child{margin-top:0}
   .script p{margin-bottom:6px}
@@ -414,7 +426,7 @@
         </div>
       </section>
 
-      <section class="pane" aria-label="Script">
+      <section class="pane script-pane" aria-label="Script">
         <div class="pane-head"><h2>Live coach — script</h2></div>
         <div class="pane-body">
           <!-- Live script panel (Dec 5, 2026 — Troy: line-for-line on every call):
@@ -2759,6 +2771,18 @@ function __scriptPanelStart(ctx, opts) {
     // Dec 5, 2026 — Troy: he could not scroll the panel and could
     // not see the next line.
     try { var __spm = document.getElementById('scriptPanelMount'); if (__spm) __spm.scrollTop = 0; } catch (e2) {}
+    // Dec 5, 2026 — PIN FIX: the Script pane sits below Lines +
+    // Connected call, so at dial time it starts below the fold.
+    // Bring it into view ONCE at dial time — only if it is
+    // off-screen right now, least movement — so the opener is
+    // already readable. No hunting, no click.
+    try {
+      var __sp = document.getElementById('scriptPanelMount');
+      if (__sp && typeof __sp.getBoundingClientRect === 'function' && typeof __sp.scrollIntoView === 'function') {
+        var __r = __sp.getBoundingClientRect();
+        if (__r && (__r.bottom > (window.innerHeight || 0) || __r.top < 0)) __sp.scrollIntoView({ block: 'nearest' });
+      }
+    } catch (e3) {}
   } catch (e) {}
 }
 function __scriptPanelEnd() {
