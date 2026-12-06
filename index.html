@@ -1139,6 +1139,11 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
               <button class="btn primary" onclick="drUploadPhoto()">⬆ Upload</button>
               <span id="drPhotoStatus" style="font-size:12px;color:var(--muted)"></span>
             </div>
+            <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+              <button class="btn" onclick="drListSellerPhotos()">📥 Import seller photo</button>
+              <span id="drSellerStatus" style="font-size:12px;color:var(--muted)"></span>
+            </div>
+            <div id="drSellerPhotos" style="display:flex;gap:10px;flex-wrap:wrap"></div>
             <div id="drPhotos" style="display:flex;gap:10px;flex-wrap:wrap"></div>
           </div>
           <div class="card">
@@ -8405,6 +8410,9 @@ function leadPassesTypeFilter(l){
 const DR_API = '/.netlify/functions/deals-api';
 let drDeals = [];
 let drCurrent = null;
+let drSellerPickerOpen = false; // is the seller-photo import picker open
+let drSellerList = []; // seller photos currently offered for import ({src,label}[])
+let drImportedSeller = {}; // deal id -> Set of getPhoto srcs already imported
 
 function drEsc(s){
   return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
@@ -8534,6 +8542,13 @@ function drRenderDetail(){
     ' · Est. repairs <b style="color:var(--text)">' + drMoney(d.estRepairs) + '</b> · 🔒 MAO <b style="color:var(--gold)">' + drMoney(d.mao) + '</b> (private)' +
     ' · 👁 ' + (d.viewCount||0) + ' views';
   document.getElementById('drLinkOut').textContent = drBuyerLink(d);
+  // seller-photo import picker belongs to the previous deal view — clear it
+  const drSp = document.getElementById('drSellerPhotos');
+  if(drSp){ drSp.innerHTML = ''; }
+  const drSs = document.getElementById('drSellerStatus');
+  if(drSs){ drSs.textContent = ''; }
+  drSellerPickerOpen = false;
+  drSellerList = [];
   // photos
   const ph = document.getElementById('drPhotos');
   const photos = d.photos || [];
@@ -8661,6 +8676,125 @@ async function drUploadPhoto(){
     drRenderDetail();
     drLoadDeals();
   }catch(e){ st.textContent = 'Upload failed: ' + e.message; }
+}
+// ---- Import a seller photo into the deal room (Dec 5, 2026 — Troy:
+// the buyer-blast test went out text-only because the room could only
+// take a file upload; there was no way to pull a seller's walkthrough
+// photo in). Discovery REUSES cc-imagery.js sellerPhotos(): the
+// photo-link session list matched by normalized address, then
+// listPhotos for that session — no new lookup, no hardcoded token.
+// The bytes travel through the SAME drResizeImage + drApiPost
+// uploadPhoto path as a manual upload, so the room stores them the
+// same way, and the imported photo is made the cover (the blast puts
+// the cover photo in the text). All calls run from the signed-in
+// page, so the lm_auth cookie rides along — no new auth, key, or
+// credential. Fail-closed: no session / no photos / any fetch error
+// just says so in the status line and imports nothing.
+const DR_SELLER_STEP_ORDER = ['front','back','living','kitchen','bedroom1','bedroom2','bedroom3','bathroom1','bathroom2','roof','waterheater','furnace','panel','damage','extra'];
+function drSellerStepOf(src){
+  try{
+    const u = new URL(src, location.origin);
+    const key = u.searchParams.get('key') || '';
+    const leaf = key.split('/').pop() || '';
+    return leaf.split('-')[0] || '';
+  }catch(e){ return ''; }
+}
+function drSellerTitleOf(label){
+  return String(label || '').replace(/^Seller photo — /, '').trim() || 'Photo';
+}
+function drSellerStepRank(step){
+  const i = DR_SELLER_STEP_ORDER.indexOf(step);
+  return i === -1 ? 99 : i;
+}
+async function drListSellerPhotos(){
+  const d = drCurrent;
+  const st = document.getElementById('drSellerStatus');
+  const wrap = document.getElementById('drSellerPhotos');
+  if(!d || !st || !wrap){ return; }
+  if(!window.ccImagery || typeof window.ccImagery.sellerPhotos !== 'function'){
+    st.textContent = 'Seller photo lookup is unavailable — reload the dashboard and try again.';
+    return;
+  }
+  st.textContent = 'Looking for seller photos…';
+  wrap.innerHTML = '';
+  drSellerList = [];
+  drSellerPickerOpen = true;
+  let photos = [];
+  try{
+    photos = await window.ccImagery.sellerPhotos(d.address) || [];
+  }catch(e){
+    st.textContent = 'Could not load seller photos: ' + e.message;
+    return;
+  }
+  if(!photos.length){
+    st.textContent = 'No seller photos for this address yet — send the seller a photo link first.';
+    return;
+  }
+  photos = photos.slice().sort(function(a, b){
+    return drSellerStepRank(drSellerStepOf(a.src)) - drSellerStepRank(drSellerStepOf(b.src));
+  });
+  drSellerList = photos;
+  const done = drImportedSeller[d.id] || new Set();
+  st.textContent = photos.length + (photos.length === 1 ? ' seller photo found' : ' seller photos found') + ' — front first. Pick one to import.';
+  wrap.innerHTML = photos.map(function(p, i){
+    const title = drSellerTitleOf(p.label);
+    const imported = done.has(p.src);
+    return '<div style="width:150px">' +
+      '<img src="' + drEsc(p.src) + '" style="width:150px;height:110px;object-fit:cover;border-radius:8px;border:1px solid var(--line);display:block" alt="">' +
+      '<div style="font-size:11px;color:var(--muted);margin-top:4px;min-height:16px">' + drEsc(title) + '</div>' +
+      '<button class="btn" style="padding:4px 8px;font-size:11px;margin-top:4px" ' +
+      (imported ? 'disabled' : 'onclick="drImportSellerPhoto(' + i + ')"') + '>' +
+      (imported ? '✓ In room' : '📥 Import') + '</button>' +
+      '</div>';
+  }).join('');
+}
+async function drImportSellerPhoto(i){
+  const d = drCurrent;
+  const st = document.getElementById('drSellerStatus');
+  const wrap = document.getElementById('drSellerPhotos');
+  if(!d || !st || !wrap || !drSellerList[i]){ return; }
+  const p = drSellerList[i];
+  const title = drSellerTitleOf(p.label);
+  const pickerWasOpen = drSellerPickerOpen;
+  wrap.querySelectorAll('button').forEach(function(b){ b.disabled = true; });
+  st.textContent = 'Importing ' + title + '…';
+  try{
+    const r = await fetch(p.src, {credentials:'same-origin'});
+    if(!r.ok) throw new Error('Photo download failed (' + r.status + ')');
+    const blob = await r.blob();
+    const step = drSellerStepOf(p.src) || 'photo';
+    const file = new File([blob], 'seller-' + step + '.jpg', {type: blob.type || 'image/jpeg'});
+    if(file.size > 8 * 1024 * 1024) throw new Error('That photo is over 8MB — it cannot be imported.');
+    const beforeIds = new Set((d.photos || []).map(function(ph){ return ph.id; }));
+    const resized = await drResizeImage(file);
+    if(resized.data.length * 0.75 > 5 * 1024 * 1024) throw new Error('Still over 5MB after resize — try another photo.');
+    await drApiPost({
+      action: 'uploadPhoto',
+      id: d.id,
+      filename: file.name,
+      contentType: resized.contentType,
+      data: resized.data,
+      caption: title
+    });
+    if(!drImportedSeller[d.id]) drImportedSeller[d.id] = new Set();
+    drImportedSeller[d.id].add(p.src);
+    let j = await drApiGet('get', {id:d.id});
+    drCurrent = j.deal;
+    // make the imported photo the cover (the blast puts the cover in the text)
+    const added = (drCurrent.photos || []).find(function(ph){ return !beforeIds.has(ph.id); });
+    if(added && !added.isCover){
+      await drApiPost({action:'setCover', id:d.id, photoId:added.id});
+      j = await drApiGet('get', {id:d.id});
+      drCurrent = j.deal;
+    }
+    drRenderDetail();
+    drLoadDeals();
+    if(pickerWasOpen) await drListSellerPhotos();
+    st.textContent = '✅ Imported — this is now the cover photo.';
+  }catch(e){
+    if(pickerWasOpen) await drListSellerPhotos();
+    st.textContent = 'Import failed: ' + e.message;
+  }
 }
 async function drDeletePhoto(photoId){
   const d = drCurrent;
