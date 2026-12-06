@@ -8683,6 +8683,17 @@ async function drUploadPhoto(){
 // photo in). Discovery REUSES cc-imagery.js sellerPhotos(): the
 // photo-link session list matched by normalized address, then
 // listPhotos for that session — no new lookup, no hardcoded token.
+// FALLBACK (Dec 5 evening): the exact match misses when the room
+// carries a unit the session doesn't ("321 Lake Rd #B" vs session
+// "321 lake rd greenville nc 27834") — drSellerPhotosFallback below
+// strips unit designators and matches on street number + street +
+// ZIP (+ city/state when present). In-progress sessions are NOT
+// filtered out (no completion filter exists anywhere in the lookup
+// path — photo-link GET returns all sessions, sellerPhotos only
+// requires photoCount > 0, listPhotos has no complete check —
+// verified in code Dec 5); their photos list with an "in progress"
+// marker, because a seller who stopped at step 3 of 15 still gave
+// us usable photos.
 // The bytes travel through the SAME drResizeImage + drApiPost
 // uploadPhoto path as a manual upload, so the room stores them the
 // same way, and the imported photo is made the cover (the blast puts
@@ -8706,6 +8717,121 @@ function drSellerStepRank(step){
   const i = DR_SELLER_STEP_ORDER.indexOf(step);
   return i === -1 ? 99 : i;
 }
+// ---- BEGIN seller-photo fallback match (unit-insensitive) ----
+// Pure functions (no DOM, no fetch) so the harness can extract and
+// test them directly. The fallback runs only when the exact
+// normalized match (ccImagery.sellerPhotos) comes back empty.
+var DR_SELLER_STEP_TITLES = { front:'Front of the house', back:'Back of the house & yard', living:'Living room', kitchen:'Kitchen', bedroom1:'Bedroom 1', bedroom2:'Bedroom 2', bedroom3:'Bedroom 3', bathroom1:'Bathroom', bathroom2:'Second bathroom', roof:'Roof', waterheater:'Water heater', furnace:'Furnace / HVAC unit', panel:'Electrical panel', damage:'Damage', extra:'Anything else' };
+var DR_STREET_SUFFIX = { st:'st', street:'st', ave:'ave', avenue:'ave', rd:'rd', road:'rd', dr:'dr', drive:'dr', ln:'ln', lane:'ln', ct:'ct', court:'ct', blvd:'blvd', boulevard:'blvd', way:'way', pl:'pl', place:'pl', cir:'cir', circle:'cir', ter:'ter', terrace:'ter', hwy:'hwy', highway:'hwy', trl:'trl', trail:'trl', pkwy:'pkwy', parkway:'pkwy', sq:'sq', square:'sq', loop:'loop', pass:'pass' };
+function drSellerNormAddr(a){ return String(a || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim(); }
+// Strip unit designators from a NORMALIZED address string:
+// "apt b" / "unit 2" / "ste 100" anywhere; a bare single token right
+// after a street suffix ("lake rd b" -> "lake rd"); a bare trailing
+// token after the ZIP ("… 27834 b" -> "… 27834"). The street number,
+// street name, city, state and ZIP are never stripped.
+function drSellerStripUnit(norm){
+  var t = drSellerNormAddr(norm).split(' ').filter(function(x){ return !!x; });
+  var out = [], i = 0;
+  while(i < t.length){
+    var w = t[i];
+    if(/^(apt|apartment|unit|ste|suite|fl|floor|lot|space|bldg|building)$/.test(w) && i + 1 < t.length){ i += 2; continue; }
+    if(out.length && DR_STREET_SUFFIX[out[out.length - 1]] && /^[a-z0-9]$/.test(w)){ i += 1; continue; }
+    out.push(w); i += 1;
+  }
+  if(out.length >= 2 && /^\d{5}$/.test(out[out.length - 2]) && /^[a-z0-9]$/.test(out[out.length - 1])) out.pop();
+  return out.join(' ');
+}
+// Parse a (unit-stripped) address into the parts the fallback match
+// needs. Street = tokens after the number up to and including the
+// street suffix (suffixes canonicalized: road -> rd, street -> st…).
+// ZIP = first 5-digit token (a following 4-digit token is the +4).
+// City/state = tokens between the street and the ZIP, last one a
+// 2-letter token being the state.
+function drSellerParseAddr(a){
+  var stripped = drSellerStripUnit(a);
+  var t = stripped ? stripped.split(' ') : [];
+  var num = '', street = '', city = '', state = '', zip = '';
+  if(t.length && /^\d+[a-z]?$/.test(t[0])) num = t[0];
+  var zi = -1;
+  for(var i = 0; i < t.length; i++){ if(/^\d{5}$/.test(t[i])){ zi = i; break; } }
+  if(zi !== -1) zip = t[zi];
+  var si = -1;
+  for(var j = 1; j < t.length && j <= 6; j++){ if(DR_STREET_SUFFIX[t[j]]) si = j; }
+  if(si !== -1){
+    street = t.slice(1, si + 1).map(function(x){ return DR_STREET_SUFFIX[x] || x; }).join(' ');
+    var rest = t.slice(si + 1, zi === -1 ? t.length : zi);
+    if(rest.length && /^[a-z]{2}$/.test(rest[rest.length - 1])){ state = rest[rest.length - 1]; rest = rest.slice(0, rest.length - 1); }
+    city = rest.join(' ');
+  }
+  return { num:num, street:street, city:city, state:state, zip:zip, stripped:stripped };
+}
+// Fallback match: same street number AND same street (both required),
+// and wherever BOTH sides carry a ZIP / city / state, those must agree
+// too. A side that lacks a ZIP/city/state constrains nothing — a room
+// address of just "321 Lake Rd B" still matches its session. A
+// different number, a different street, or a different ZIP (when both
+// sides have one) NEVER matches.
+function drSellerAddrMatch(room, session){
+  var r = drSellerParseAddr(room), s = drSellerParseAddr(session);
+  if(!r.num || !s.num || r.num !== s.num) return false;
+  if(r.street && s.street){
+    if(r.street !== s.street) return false;
+  }else if(r.stripped !== s.stripped){
+    return false;
+  }
+  if(r.zip && s.zip && r.zip !== s.zip) return false;
+  if(r.city && s.city && r.city !== s.city) return false;
+  if(r.state && s.state && r.state !== s.state) return false;
+  return true;
+}
+// Closest match first: a session whose unit-stripped address equals
+// the room's unit-stripped address outranks any other fallback hit.
+function drSellerMatchRank(room, session){
+  return drSellerStripUnit(room) === drSellerStripUnit(session) ? 0 : 1;
+}
+// Fallback discovery: fetch the photo-link session list, match with
+// drSellerAddrMatch, pull listPhotos for EVERY matched session
+// (in-progress included — never filtered on complete; photos from an
+// unfinished session carry inProgress:true so the picker can mark
+// them), merge all photos. Returns {src,label,inProgress}[].
+async function drSellerPhotosFallback(address, fetchImpl){
+  var fetchFn = fetchImpl || (typeof fetch !== 'undefined' ? fetch : null);
+  if(!fetchFn) return [];
+  var data = null;
+  try{
+    var r = await fetchFn('/.netlify/functions/photo-link', { credentials:'same-origin' });
+    data = (r && r.ok) ? await r.json() : null;
+  }catch(e){ return []; }
+  var sessions = (data && data.sessions) || [];
+  var matched = sessions.filter(function(sn){ return sn && sn.token && drSellerAddrMatch(address, sn.address); });
+  if(!matched.length) return [];
+  matched.sort(function(a, b){
+    var ra = drSellerMatchRank(address, a.address), rb = drSellerMatchRank(address, b.address);
+    if(ra !== rb) return ra - rb;
+    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+  });
+  var out = [];
+  for(var i = 0; i < matched.length; i++){
+    var sn = matched[i];
+    var d2 = null;
+    try{
+      var r2 = await fetchFn('/.netlify/functions/photo-upload?action=listPhotos&token=' + encodeURIComponent(sn.token), { credentials:'same-origin' });
+      d2 = (r2 && r2.ok) ? await r2.json() : null;
+    }catch(e){ continue; }
+    var photos = (d2 && d2.photos) || [];
+    photos.forEach(function(ph){
+      if(!ph || !ph.key) return;
+      var title = DR_SELLER_STEP_TITLES[ph.stepId] || ph.stepId || 'Photo';
+      out.push({
+        src: '/.netlify/functions/photo-upload?action=getPhoto&token=' + encodeURIComponent(sn.token) + '&key=' + encodeURIComponent(ph.key),
+        label: 'Seller photo — ' + title,
+        inProgress: !sn.complete
+      });
+    });
+  }
+  return out;
+}
+// ---- END seller-photo fallback match (unit-insensitive) ----
 async function drListSellerPhotos(){
   const d = drCurrent;
   const st = document.getElementById('drSellerStatus');
@@ -8726,6 +8852,12 @@ async function drListSellerPhotos(){
     st.textContent = 'Could not load seller photos: ' + e.message;
     return;
   }
+  // Exact match missed (usually a unit the session doesn't carry):
+  // fall back to the unit-insensitive street-address match.
+  var fromFallback = false;
+  if(!photos.length){
+    try{ photos = await drSellerPhotosFallback(d.address) || []; fromFallback = photos.length > 0; }catch(e){ photos = []; }
+  }
   if(!photos.length){
     st.textContent = 'No seller photos for this address yet — send the seller a photo link first.';
     return;
@@ -8735,13 +8867,13 @@ async function drListSellerPhotos(){
   });
   drSellerList = photos;
   const done = drImportedSeller[d.id] || new Set();
-  st.textContent = photos.length + (photos.length === 1 ? ' seller photo found' : ' seller photos found') + ' — front first. Pick one to import.';
+  st.textContent = photos.length + (photos.length === 1 ? ' seller photo found' : ' seller photos found') + ' — front first. Pick one to import.' + (fromFallback ? ' (Matched by street address — the unit on the room differs from the session.)' : '');
   wrap.innerHTML = photos.map(function(p, i){
     const title = drSellerTitleOf(p.label);
     const imported = done.has(p.src);
     return '<div style="width:150px">' +
       '<img src="' + drEsc(p.src) + '" style="width:150px;height:110px;object-fit:cover;border-radius:8px;border:1px solid var(--line);display:block" alt="">' +
-      '<div style="font-size:11px;color:var(--muted);margin-top:4px;min-height:16px">' + drEsc(title) + '</div>' +
+      '<div style="font-size:11px;color:var(--muted);margin-top:4px;min-height:16px">' + drEsc(title) + (p.inProgress ? ' <span style="color:#d29922">· in progress</span>' : '') + '</div>' +
       '<button class="btn" style="padding:4px 8px;font-size:11px;margin-top:4px" ' +
       (imported ? 'disabled' : 'onclick="drImportSellerPhoto(' + i + ')"') + '>' +
       (imported ? '✓ In room' : '📥 Import') + '</button>' +
