@@ -42,12 +42,38 @@ try {
 
 const telnyxLibDefault = require('./telnyx-lib');
 const voiceDefault = require('./telnyx-voice-lib');
+const rotation = require('./dialer-rotation');
 
 const DIALER_STORE = 'cc-dialer';
 const CONV_STORE = 'cc-conversations';
 const THREAD_CALLS_KEY = 'thread-calls';
 const CREDENTIAL_KEY = 'voice-credential';
+const IRISH_CALLER_KEY = 'irish-caller'; // her five dedicated Indy numbers (cc-dialer-api sets them)
 const SIP_DOMAIN = 'sip.telnyx.com';
+
+// Actions the Irish calling login may run: the manual-call actions
+// its dialer needs. Everything else (thread history beyond its own
+// calls, admin surfaces) stays full-login only. 'recents' is handled
+// separately — empty for her, never Troy's history.
+const IRISH_ALLOWED_ACTIONS = new Set([
+  'presence', 'start', 'status', 'hangup', 'disposition',
+  'inbound', 'ringing-inbound', 'redial-inbound',
+]);
+
+// ---- Irish's dedicated calling numbers (read-only here) ----
+// Her five dedicated Indy numbers live in the cc-dialer store
+// ('irish-caller' key, set by Troy's full login via cc-dialer-api).
+// Absent until Troy supplies them — a manual dial then refuses
+// outright, never silently falling back to a shared-pool number.
+async function loadIrishCaller(event) {
+  try {
+    const doc = await readJson(dialerStore(event), IRISH_CALLER_KEY);
+    if (!doc || !Array.isArray(doc.numbers)) return null;
+    return doc;
+  } catch (e) {
+    return null;
+  }
+}
 
 // ---- call history + dispositions (GoHighLevel shape, Nov 26, 2026) ----
 // Finished thread calls land in the conversation thread as a call
@@ -408,7 +434,14 @@ async function lookupThreadName(event, rec) {
 exports.handler = async (event) => {
   try {
     if (event.httpMethod === 'OPTIONS') return json(200, {});
-    if (!isAdmin(event)) return ccAuth.isIrish(event) ? forbidden() : unauth();
+    // Auth first (cookie only, before any body parse): full login
+    // does everything; the Irish calling login may run only its
+    // manual-call actions — anything else is forbidden, and 'recents'
+    // returns empty for her (rows carry no agent field, so Troy's
+    // history must never leak into her view).
+    const isFull = isAdmin(event);
+    const isIrish = !isFull && ccAuth.isIrish(event);
+    if (!isFull && !isIrish) return unauth();
 
     const params = event.queryStringParameters || {};
     let body = {};
@@ -420,6 +453,10 @@ exports.handler = async (event) => {
       }
     }
     const action = params.action || body.action || '';
+    if (isIrish) {
+      if (action === 'recents') return ok({ calls: [], count: 0 });
+      if (!IRISH_ALLOWED_ACTIONS.has(action)) return forbidden();
+    }
     const v = voiceLib();
     const lib = telnyxLib();
 
@@ -476,32 +513,85 @@ exports.handler = async (event) => {
       }
       const market = body.market ? String(body.market).toLowerCase() : undefined;
 
-      // Our caller ID: the number this thread has been texting from,
-      // else the market pool pick (fail-soft — createCall re-checks).
+      // Caller ID. Dec 6, 2026 (Troy's scope lock): the Irish login
+      // dials ONLY on her five dedicated Indy numbers — never the
+      // thread's number, never the shared market pool, never the
+      // HighLevel number. No numbers assigned yet, or a `from` that
+      // is not one of hers, is a refusal — never a silent
+      // substitution of a shared-pool number. (Before this gate the
+      // handler 403'd her entirely, so her manual dial never worked;
+      // the gate above now lets her manual-call actions through.)
       let ourNumber = null;
-      try {
-        const cs = convStore(event);
-        const thread = await readJson(cs, key);
-        if (thread && thread.ourNumber) ourNumber = thread.ourNumber;
-      } catch (e) { /* thread read is best-effort */ }
-      if (!ourNumber) {
-        try {
-          ourNumber = pickFromNumber(market);
-        } catch (e) {
-          ourNumber = null;
+      let irishPick = null;
+      if (ccAuth.isIrish(event)) {
+        const callerDoc = await loadIrishCaller(event);
+        const pool = callerDoc && Array.isArray(callerDoc.numbers) ? callerDoc.numbers : [];
+        if (!pool.length) {
+          return json(403, { error: 'No calling number assigned to Irish yet — Troy adds your numbers when ready.' });
         }
-      }
-
-      // A caller ID chosen in the dialer pod wins over the thread's
-      // number and the pool pick — but only if it is one of our own
-      // Telnyx numbers (never an arbitrary number).
-      if (body.from) {
+        if (body.from) {
+          let chosen;
+          try {
+            chosen = lib.toE164(body.from);
+          } catch (e) {
+            return bad('Not a valid US phone number: ' + body.from);
+          }
+          if (rotation.NEVER_PICK.includes(chosen)) {
+            return bad('That number is the HighLevel number — Command Center calls never use it as caller ID.');
+          }
+          if (!pool.includes(chosen)) {
+            return bad('That calling number is not one of Irish\u2019s assigned numbers.');
+          }
+          ourNumber = chosen;
+        } else {
+          // Rotate from her pool (same rotation authority as the
+          // triple-line engine); counted only once the call is
+          // actually placed, below.
+          let rState;
+          try {
+            rState = await rotation.loadState(dialerStore(event));
+          } catch (e) {
+            rState = rotation.emptyState();
+          }
+          try {
+            const pick = rotation.pickFrom(rState, { market: 'irish', to: phoneE164, pool });
+            irishPick = { state: rState, from: pick.from };
+            ourNumber = pick.from;
+          } catch (e) {
+            return bad(String((e && e.message) || e));
+          }
+        }
+      } else {
+        // Our caller ID: the number this thread has been texting from,
+        // else the market pool pick (fail-soft — createCall re-checks).
         try {
-          const chosen = lib.toE164(body.from);
-          const pools = lib.SENDER_POOLS || {};
-          const owned = Object.values(pools).some((list) => (list || []).includes(chosen));
-          if (owned) ourNumber = chosen;
-        } catch (e) { /* invalid chosen number — keep the fallback */ }
+          const cs = convStore(event);
+          const thread = await readJson(cs, key);
+          if (thread && thread.ourNumber) ourNumber = thread.ourNumber;
+        } catch (e) { /* thread read is best-effort */ }
+        if (!ourNumber) {
+          try {
+            ourNumber = pickFromNumber(market);
+          } catch (e) {
+            ourNumber = null;
+          }
+        }
+
+        // A caller ID chosen in the dialer pod wins over the thread's
+        // number and the pool pick — but only if it is one of our own
+        // Telnyx numbers (never an arbitrary number, never the
+        // HighLevel number).
+        if (body.from) {
+          try {
+            const chosen = lib.toE164(body.from);
+            if (rotation.NEVER_PICK.includes(chosen)) {
+              return bad('That number is the HighLevel number — Command Center calls never use it as caller ID.');
+            }
+            const pools = lib.SENDER_POOLS || {};
+            const owned = Object.values(pools).some((list) => (list || []).includes(chosen));
+            if (owned) ourNumber = chosen;
+          } catch (e) { /* invalid chosen number — keep the fallback */ }
+        }
       }
 
       const seller = await v.createCall({
@@ -513,6 +603,14 @@ exports.handler = async (event) => {
       });
       if (!seller || !seller.callControlId) {
         return json(502, { error: 'Telnyx did not return a call_control_id for the seller leg.' });
+      }
+      // Rotation count for an Irish manual dial lands only now that
+      // the call exists — a pick that never dialed is not counted.
+      if (irishPick) {
+        try {
+          rotation.recordDial(irishPick.state, irishPick.from);
+          await rotation.saveState(dialerStore(event), irishPick.state);
+        } catch (e) { /* rotation state is a guardrail, never blocks the call */ }
       }
       const sellerCallControlId = seller.callControlId;
       // Save the pairing BEFORE creating the agent leg. The browser

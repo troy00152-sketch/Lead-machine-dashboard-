@@ -39,6 +39,13 @@ const ROTATION_KEY = 'rotation';
 const DEFAULT_DAILY_CAP = 80;
 const MAX_STICKY = 5000; // oldest entries pruned past this
 
+// NEVER_PICK — numbers that must never be a Command Center caller ID,
+// on any market, even if one lands in a pool by mistake. +13177793263
+// is the HighLevel "Irish - Indianapolis" number (Dec 6, 2026): her
+// Command Center calls dial ONLY on her five dedicated Indy numbers;
+// the HighLevel number never dials from the Command Center.
+const NEVER_PICK = ['+13177793263'];
+
 // ---- time (ET day — the dialer's day runs on Eastern, like the bot) ----
 function todayKey(now) {
   const d = now instanceof Date ? now : new Date(now == null ? Date.now() : now);
@@ -152,6 +159,8 @@ function pickFrom(state, opts) {
     throw new Error('No sender numbers configured for market "' + market + '" yet (numbers not purchased).');
   }
   const excluded = new Set(state.excluded || []);
+  // The HighLevel number is never pickable, whatever pool it is in.
+  for (const n of NEVER_PICK) excluded.add(n);
   const eligible = pool.filter((n) => !excluded.has(n));
   if (!eligible.length) {
     throw new Error('All sender numbers for market "' + market + '" are excluded — dialing paused.');
@@ -315,6 +324,7 @@ module.exports = {
   ROTATION_KEY,
   DEFAULT_DAILY_CAP,
   MAX_STICKY,
+  NEVER_PICK,
   todayKey,
   areaCodeOf,
   emptyState,

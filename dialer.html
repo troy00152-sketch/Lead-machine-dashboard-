@@ -233,9 +233,11 @@
         <div class="pane-head"><h2>1 · Call list</h2></div>
         <div class="pane-body">
           <div class="row" role="radiogroup" aria-label="List source">
-            <label class="note"><input type="radio" name="src" value="enrollments" checked> Enrolled sellers</label>
+            <label class="note" id="srcEnrollLabel"><input type="radio" name="src" value="enrollments" checked> Enrolled sellers</label>
+            <label class="note"><input type="radio" name="src" value="irish"> Irish's list</label>
             <label class="note"><input type="radio" name="src" value="paste"> Paste a list</label>
           </div>
+          <div class="note hidden" id="irishMyNumbers" style="margin-top:6px"></div>
           <div id="enrollFields">
             <label class="lbl" for="marketSel">Market</label>
             <select class="field" id="marketSel">
@@ -246,16 +248,51 @@
               <option value="cleveland">Cleveland</option>
               <option value="florida">Florida</option>
             </select>
-            <div class="note" style="margin-top:6px">Sealed (DNC) and bad-number contacts are always excluded.</div>
+            <div class="note" style="margin-top:6px">Sealed (DNC) and bad-number contacts are always excluded. Calls never go to pre-foreclosures, and a seller who has already been called is never dialed again — one call per seller, ever.</div>
+          </div>
+          <div id="irishFields" class="hidden">
+            <div class="note" id="irishListSummary">No list saved for Irish yet.</div>
+            <label class="lbl" for="irishFile" style="margin-top:8px">Upload a CSV — Name, Phone, Address, City (a 5th column may flag pre-foreclosure)</label>
+            <input type="file" id="irishFile" accept=".csv,text/csv,text/plain" class="field">
+            <div class="row" style="margin-top:8px">
+              <button class="btn small" id="irishUploadReplaceBtn" type="button">Replace Irish's list</button>
+              <button class="btn small" id="irishUploadAddBtn" type="button">Add to Irish's list</button>
+            </div>
+            <div class="note" style="margin-top:6px">Uploaded rows are screened before they are saved: anyone already being texted, anyone already called, duplicates, DNC and pre-foreclosure rows are dropped and counted — they can never come back through a re-upload.</div>
           </div>
           <div id="pasteFields" class="hidden">
             <label class="lbl" for="pasteBox">One seller per line — Name, Phone, Address, City</label>
             <textarea class="field" id="pasteBox" rows="7" placeholder="Jane Seller, 3175551234, 123 Main St, Indianapolis"></textarea>
+            <div class="note" style="margin-top:6px">For Irish, pasted rows are added to her saved list (screened first) and the session builds from that list — she never re-pastes the same rows.</div>
           </div>
           <div class="row">
             <button class="btn" id="createBtn" type="button">Build the list</button>
             <span class="note" id="listInfo"></span>
           </div>
+          <div class="note" id="listDropped" style="margin-top:4px"></div>
+          <div class="note" id="listError" style="margin-top:4px;color:#f87171"></div>
+          <div class="note" style="margin-top:6px">Dialer build 2026-12-06 · Irish's list · one call per seller, ever</div>
+        </div>
+      </section>
+
+      <!-- Irish's calling numbers (Troy's full login only — Dec 6, 2026
+           scope lock): FIVE brand-new Indy numbers, rotating as her
+           caller ID. Set here when Troy says ready (nothing is bought
+           or pulled from this page). Until then the line below reads
+           "none assigned yet" and her dialer refuses to dial instead
+           of falling back to a shared-pool number. The HighLevel 317
+           number is never accepted here. -->
+      <section class="pane hidden" id="irishNumbersPane" aria-label="Irish's calling numbers" style="margin-top:12px">
+        <div class="pane-head"><h2>Irish's calling numbers — Indianapolis</h2></div>
+        <div class="pane-body">
+          <div class="note" id="irishNumbersCurrent">No numbers assigned yet.</div>
+          <label class="lbl" for="irishNumbersBox" style="margin-top:8px">Her five Indy numbers — one per line (317 area code only)</label>
+          <textarea class="field" id="irishNumbersBox" rows="5" placeholder="(317) 555-0101&#10;(317) 555-0102"></textarea>
+          <div class="row" style="margin-top:8px">
+            <button class="btn small" id="irishNumbersSaveBtn" type="button">Save Irish's numbers</button>
+            <span class="note" id="irishNumbersMsg"></span>
+          </div>
+          <div class="note" style="margin-top:6px">Her calls dial ONLY on these numbers, rotating. Never a shared Indy SMS pool number, never the HighLevel 317 number. Saving replaces the whole set.</div>
         </div>
       </section>
 
@@ -480,11 +517,15 @@ var CALL_API = '/.netlify/functions/cc-call-api';
 var CONV_API = '/.netlify/functions/cc-conversations-api';
 var SCRIBE_API = '/.netlify/functions/cc-scribe'; // call transcripts (Dec 3, 2026)
 var PROXY_API = '/.netlify/functions/cc-recording-proxy'; // recording playback (Dec 3, 2026 — see recProxyUrl)
-var MARKET_LABELS = { indianapolis: 'Indianapolis', carolina: 'Carolina', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida' };
+var MARKET_LABELS = { indianapolis: 'Indianapolis', carolina: 'Carolina', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida', irish: "Irish's numbers" };
+var DIALER_BUILD = '2026-12-06-irish'; // visible build stamp (list pane) — Troy can confirm the fresh page at a glance
+window.__DIALER_BUILD = DIALER_BUILD;
 var DISPOSITIONS = ['Hot Lead', 'Appointment Set', 'Not Interested', 'Wrong Number', 'DNC', 'Callback Later', 'No Answer', 'Voicemail', 'Machine'];
 
 var state = {
   config: null,
+  tier: 'full',
+  irishPool: null, // {numbers: [...], count} — her five dedicated Indy numbers, or null until loaded
   session: null,
   recordings: [],
   transcripts: {}, // recordingId -> { text, cost_usd } or { transcribed: true }
@@ -583,15 +624,161 @@ async function loadConfig() {
     state.config = null;
   }
   var cfg = state.config;
+  // Dec 6, 2026 — Irish tier: the calling-only login never sees the
+  // 'Enrolled sellers' source (enrollments are Troy's full login
+  // only); her sources are her stored list + paste. The server
+  // enforces the same split — this is only the visible half.
+  state.tier = (cfg && cfg.tier) || 'full';
+  applyTier();
+  loadIrishListSummary().catch(function () { /* summary is nice-to-have */ });
+  // Her five dedicated Indy numbers (or the empty state): loaded
+  // separately so the readiness below can use them.
+  loadIrishCaller().catch(function () { /* empty state shows instead */ });
   var notReady = !cfg || !cfg.configured;
   document.getElementById('notConfigured').classList.toggle('hidden', !notReady);
   if (notReady && cfg && cfg.missing && cfg.missing.length) {
     document.getElementById('notConfiguredDetail').textContent =
       'Still needed on the server: ' + cfg.missing.join(', ') + ' — plus voice numbers in at least one market. Nothing here dials until that lands.';
   }
-  var anyPool = cfg && cfg.poolsReady && Object.keys(cfg.poolsReady).some(function (k) { return cfg.poolsReady[k]; });
-  document.getElementById('startBtn').disabled = notReady || !anyPool;
-  document.getElementById('audioBtn').disabled = notReady;
+  refreshDialReadiness();
+}
+
+/* Start / audio readiness. For the Irish tier the gate is HER five
+   numbers, not the market pools: no numbers assigned yet = Start
+   stays off with the reason on screen, never a silent dead button. */
+function refreshDialReadiness() {
+  var cfg = state.config;
+  var notReady = !cfg || !cfg.configured;
+  var startBtn = document.getElementById('startBtn');
+  var audioBtn = document.getElementById('audioBtn');
+  if (state.tier === 'irish') {
+    var hasNumbers = !!(state.irishPool && state.irishPool.numbers && state.irishPool.numbers.length);
+    if (startBtn) startBtn.disabled = notReady || !hasNumbers;
+    // The banner is the voice-config banner when voice is down; when
+    // voice is up it carries the numbers state instead — hidden once
+    // her numbers land, so a stale "none assigned" never lingers.
+    var banner = document.getElementById('notConfigured');
+    var detail = document.getElementById('notConfiguredDetail');
+    if (!notReady && banner && detail) {
+      if (hasNumbers) {
+        banner.classList.add('hidden');
+      } else {
+        banner.classList.remove('hidden');
+        detail.textContent = 'No calling number assigned to Irish yet — Troy adds your numbers when ready. Nothing here dials until then.';
+      }
+    }
+  } else {
+    var anyPool = cfg && cfg.poolsReady && Object.keys(cfg.poolsReady).some(function (k) { return cfg.poolsReady[k]; });
+    if (startBtn) startBtn.disabled = notReady || !anyPool;
+  }
+  if (audioBtn) audioBtn.disabled = notReady;
+}
+
+/* ---------- login tier + Irish's stored list ---------- */
+function applyTier() {
+  var irish = state.tier === 'irish';
+  var enrollLabel = document.getElementById('srcEnrollLabel');
+  if (enrollLabel) enrollLabel.classList.toggle('hidden', irish);
+  // Her numbers config is Troy's full login only; she sees only her
+  // own numbers line (renderIrishNumbers), never the config pane.
+  var numbersPane = document.getElementById('irishNumbersPane');
+  if (numbersPane) numbersPane.classList.toggle('hidden', irish);
+  var myNumbers = document.getElementById('irishMyNumbers');
+  if (myNumbers) myNumbers.classList.toggle('hidden', !irish);
+  if (irish) {
+    // Her default source is her stored list; enrollments are gone
+    // for this login (server-side too).
+    var irishRadio = document.querySelector('input[name="src"][value="irish"]');
+    if (irishRadio) irishRadio.checked = true;
+    showListSourceFields();
+  }
+  renderIrishNumbers();
+}
+
+/* ---------- Irish's five dedicated Indy numbers ---------- */
+/* Loads ?action=irish-caller and renders every surface that shows
+   her numbers: her own numbers line (Irish tier), Troy's config pane
+   (full tier), and the manual-dial "Call from" list. Empty state
+   (none assigned yet) renders as a plain sentence, never a blank. */
+async function loadIrishCaller() {
+  var data = null;
+  try {
+    data = await api('?action=irish-caller');
+  } catch (e) {
+    data = null;
+  }
+  state.irishPool = (data && data.caller)
+    ? { numbers: data.caller.numbers || [], count: data.caller.count || 0 }
+    : { numbers: [], count: 0 };
+  renderIrishNumbers();
+  renderManualFrom();
+  refreshDialReadiness();
+  return state.irishPool;
+}
+function renderIrishNumbers() {
+  var numbers = (state.irishPool && state.irishPool.numbers) || [];
+  var mine = document.getElementById('irishMyNumbers');
+  if (mine && state.tier === 'irish') {
+    mine.textContent = numbers.length
+      ? 'Your calling numbers (rotating): ' + numbers.map(fmtPhone).join(' · ') + ' — ' + numbers.length + ' of 5'
+      : 'No calling number assigned yet — Troy assigns your numbers when ready. You can’t start dialing until then.';
+  }
+  var current = document.getElementById('irishNumbersCurrent');
+  if (current && state.tier !== 'irish') {
+    current.textContent = numbers.length
+      ? 'Assigned (' + numbers.length + ' of 5): ' + numbers.map(fmtPhone).join(' · ')
+      : 'No numbers assigned yet — she can’t dial until Troy adds them.';
+  }
+}
+async function saveIrishNumbers() {
+  var box = document.getElementById('irishNumbersBox');
+  var msg = document.getElementById('irishNumbersMsg');
+  var numbers = (box ? box.value : '').split(/[\n,;]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+  if (msg) msg.textContent = '';
+  if (!numbers.length) {
+    if (msg) msg.textContent = 'Paste her numbers first — one per line.';
+    return;
+  }
+  try {
+    var data = await api('', { action: 'save-irish-numbers', numbers: numbers });
+    state.irishPool = { numbers: (data.caller && data.caller.numbers) || [], count: (data.caller && data.caller.count) || 0 };
+    renderIrishNumbers();
+    renderManualFrom();
+    refreshDialReadiness();
+    if (msg) msg.textContent = 'Saved — ' + state.irishPool.count + ' number(s) assigned to Irish.';
+    if (box) box.value = '';
+  } catch (e) {
+    if (msg) msg.textContent = 'Could not save: ' + (e && e.message ? e.message : e);
+  }
+}
+function showListSourceFields() {
+  var src = document.querySelector('input[name="src"]:checked');
+  var v = src ? src.value : 'enrollments';
+  document.getElementById('pasteFields').classList.toggle('hidden', v !== 'paste');
+  document.getElementById('enrollFields').classList.toggle('hidden', v !== 'enrollments');
+  document.getElementById('irishFields').classList.toggle('hidden', v !== 'irish');
+}
+async function loadIrishListSummary() {
+  var el = document.getElementById('irishListSummary');
+  try {
+    var data = await api('?action=irish-list');
+    var list = data && data.list;
+    if (!list) {
+      if (el) el.textContent = 'No list saved for Irish yet.';
+      return null;
+    }
+    var when = list.updatedAt ? fmtTime(list.updatedAt) : '';
+    if (el) {
+      el.textContent = "Irish's list: " + list.count + ' sellers' + (when ? ' · saved ' + when : '') +
+        (list.lastScreen && list.lastScreen.dropped && list.lastScreen.dropped.length
+          ? ' · last upload dropped ' + list.lastScreen.dropped.length + ' rows'
+          : '');
+    }
+    return list;
+  } catch (e) {
+    if (el) el.textContent = 'Could not load Irish\u2019s list summary.';
+    return null;
+  }
 }
 
 /* ---------- stats ---------- */
@@ -666,12 +853,16 @@ function renderRotation() {
     }).join('');
   });
   if (!anyNumbers) html += '<div class="note" style="margin-top:8px">No sender numbers in any market yet — numbers are Troy\u2019s purchase; until then dialing fails closed.</div>';
-  html += '<div class="row" style="margin-top:10px;align-items:flex-end;flex-wrap:wrap">' +
-    '<div><label class="lbl" for="rotCap">Daily cap per number</label>' +
-    '<input class="field" id="rotCap" type="number" min="1" max="500" value="' + esc(String(r.dailyCap)) + '" style="width:90px"></div>' +
-    '<div style="flex:1;min-width:220px"><label class="lbl" for="rotExcluded">Excluded numbers (comma-separated)</label>' +
-    '<input class="field" id="rotExcluded" type="text" placeholder="(252) 538-7760, …" value="' + esc((r.excluded || []).map(fmtPhone).join(', ')) + '"></div>' +
-    '<button class="btn small" id="rotSaveBtn" type="button">Save rotation settings</button></div>';
+  // Rotation settings are Troy's full login only — the calling login
+  // sees her numbers and their counts, never the edit controls.
+  if (state.tier !== 'irish') {
+    html += '<div class="row" style="margin-top:10px;align-items:flex-end;flex-wrap:wrap">' +
+      '<div><label class="lbl" for="rotCap">Daily cap per number</label>' +
+      '<input class="field" id="rotCap" type="number" min="1" max="500" value="' + esc(String(r.dailyCap)) + '" style="width:90px"></div>' +
+      '<div style="flex:1;min-width:220px"><label class="lbl" for="rotExcluded">Excluded numbers (comma-separated)</label>' +
+      '<input class="field" id="rotExcluded" type="text" placeholder="(252) 538-7760, …" value="' + esc((r.excluded || []).map(fmtPhone).join(', ')) + '"></div>' +
+      '<button class="btn small" id="rotSaveBtn" type="button">Save rotation settings</button></div>';
+  }
   el.innerHTML = html;
   var btn = document.getElementById('rotSaveBtn');
   if (btn) btn.addEventListener('click', saveRotationConfig);
@@ -727,6 +918,21 @@ function renderCallCard() {
     el.innerHTML = '<div class="empty"><div class="big">📞</div><div>No call connected right now.</div><div class="note">When a seller answers, their info and the script land here.</div></div>';
     return;
   }
+  // Preserve an in-progress appointment form across re-renders — the
+  // session refreshes every 3s while connected, and wiping the date
+  // the agent just typed would be a live-call bug. Restore only for
+  // the SAME lead; a new connected seller starts with a fresh form.
+  var apptState = null;
+  var oldForm = document.getElementById('apptForm');
+  if (oldForm && !oldForm.classList.contains('hidden') && oldForm.getAttribute('data-lead-key') === lead.key) {
+    apptState = {
+      date: document.getElementById('apptDate') ? document.getElementById('apptDate').value : '',
+      time: document.getElementById('apptTime') ? document.getElementById('apptTime').value : '',
+      address: document.getElementById('apptAddress') ? document.getElementById('apptAddress').value : '',
+      error: document.getElementById('apptError') ? document.getElementById('apptError').textContent : '',
+      alts: document.getElementById('apptAlts') ? document.getElementById('apptAlts').innerHTML : '',
+    };
+  }
   function fact(k, v) {
     return '<div class="fact"><div class="k">' + esc(k) + '</div><div class="v">' + esc(v == null || v === '' ? '—' : v) + '</div></div>';
   }
@@ -745,7 +951,30 @@ function renderCallCard() {
     '<label class="lbl" for="callNotes">Call notes</label>' +
     '<textarea class="field" id="callNotes" rows="2" placeholder="What they said, best callback time, situation…"></textarea>' +
     '<div class="dispos">' + dispos + '</div>' +
+    // Appointment form (Dec 6, 2026): 'Appointment Set' used to only
+    // count — now it asks for the agreed date + time and files the
+    // calendar event first. Hidden until the agent taps Appointment Set.
+    '<div id="apptForm" class="hidden" data-lead-key="' + esc(lead.key) + '" style="margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:10px">' +
+    '<div style="font-weight:700;margin-bottom:6px">Appointment — what time did the seller agree to?</div>' +
+    '<div class="row"><label class="lbl" for="apptDate">Date</label><input type="date" class="field" id="apptDate"></div>' +
+    '<div class="row"><label class="lbl" for="apptTime">Time (ET)</label><input type="time" class="field" id="apptTime"></div>' +
+    '<div class="row"><label class="lbl" for="apptAddress">Property address</label><input type="text" class="field" id="apptAddress" value="' + esc(lead.address1 || '') + '"></div>' +
+    '<div id="apptAlts" style="margin-top:6px"></div>' +
+    '<div class="row" style="margin-top:8px"><button type="button" class="btn primary" id="apptConfirmBtn">Set appointment</button><button type="button" class="btn" id="apptCancelBtn">Cancel</button></div>' +
+    '<div class="note" id="apptError" style="margin-top:6px;color:#f87171"></div>' +
+    '</div>' +
     '<div class="note" style="margin-top:8px">Filing a disposition ends this call slot and the dialer moves on. <strong>DNC is permanent</strong> — it seals this seller everywhere (texts too).</div>';
+  if (apptState) {
+    var form = document.getElementById('apptForm');
+    if (form) {
+      form.classList.remove('hidden');
+      if (document.getElementById('apptDate')) document.getElementById('apptDate').value = apptState.date;
+      if (document.getElementById('apptTime')) document.getElementById('apptTime').value = apptState.time;
+      if (document.getElementById('apptAddress')) document.getElementById('apptAddress').value = apptState.address;
+      if (document.getElementById('apptError')) document.getElementById('apptError').textContent = apptState.error;
+      if (document.getElementById('apptAlts')) document.getElementById('apptAlts').innerHTML = apptState.alts;
+    }
+  }
 }
 
 /* ---------- recordings + transcripts (Dec 3, 2026 — Scribe v2) ----
@@ -910,7 +1139,9 @@ function renderSession() {
   var s = state.session;
   document.getElementById('sessionStatus').textContent = s ? s.status : 'none';
   document.getElementById('sessionError').textContent = s && s.lastError ? s.lastError : '';
-  document.getElementById('listInfo').textContent = s ? s.totalLeads + ' sellers (' + s.source + (s.market ? ', ' + (MARKET_LABELS[s.market] || s.market) : '') + ')' : '';
+  var srcLabel = s ? (s.source === 'irish' ? "Irish's list" : s.source === 'paste' ? 'pasted list' : 'enrolled sellers') : '';
+  document.getElementById('listInfo').textContent = s ? s.totalLeads + ' sellers (' + srcLabel + (s.market ? ', ' + (MARKET_LABELS[s.market] || s.market) : '') + ')' : '';
+  renderBuildReport(s && s.build);
   document.getElementById('startBtn').textContent = s && s.status === 'paused' ? '▶ Resume dialing' : '▶ Start dialing';
   renderStats();
   renderSlots();
@@ -927,6 +1158,43 @@ function renderSession() {
     state.audioRefreshPending = false;
     refreshDialerAudio();
   }
+}
+
+/* ---------- list-build report (Dec 6, 2026 — "Build the list" did
+   nothing live) ----------
+   The result of a list build is written here PERSISTENTLY — queued
+   count plus every dropped row grouped by reason — so a build can
+   never again look like nothing happened. The old code only flashed a
+   3.5-second toast, which is how a timed-out build read as a dead
+   button. */
+var DROP_REASON_LABELS = {
+  'invalid-number': 'no usable phone',
+  'duplicate-in-list': 'duplicate',
+  'already-called': 'already called',
+  'already-texted': 'already being texted',
+  'sealed-dnc': 'sealed (DNC)',
+  'pre-foreclosure': 'pre-foreclosure',
+};
+function renderBuildReport(build) {
+  var el = document.getElementById('listDropped');
+  if (!el) return;
+  if (!build) { el.textContent = ''; return; }
+  var parts = [];
+  if (build.capped) parts.push('capped at 300 (scanned ' + (build.scanned || 0) + ' of ' + (build.total || 0) + ')');
+  var dropped = build.dropped || [];
+  if (dropped.length) {
+    var byReason = {};
+    dropped.forEach(function (d) { byReason[d.reason] = (byReason[d.reason] || 0) + 1; });
+    var bits = Object.keys(byReason).map(function (r) {
+      return byReason[r] + ' ' + (DROP_REASON_LABELS[r] || r);
+    });
+    parts.push('dropped ' + dropped.length + ': ' + bits.join(', '));
+  }
+  el.textContent = parts.join(' · ');
+}
+function showListError(msg) {
+  var el = document.getElementById('listError');
+  if (el) el.textContent = msg || '';
 }
 
 /* ---------- data ---------- */
@@ -970,22 +1238,113 @@ function parsePaste(text) {
   });
   return leads;
 }
+/* Parse one CSV line, honouring double-quoted fields (a name like
+   "Smith, John" must not split the row). */
+function parseCsvLine(line) {
+  var out = [];
+  var cur = '';
+  var quoted = false;
+  for (var i = 0; i < line.length; i++) {
+    var ch = line.charAt(i);
+    if (quoted) {
+      if (ch === '"') {
+        if (line.charAt(i + 1) === '"') { cur += '"'; i += 1; }
+        else quoted = false;
+      } else cur += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ',') { out.push(cur.trim()); cur = ''; }
+    else cur += ch;
+  }
+  out.push(cur.trim());
+  return out;
+}
+function rowsFromCsvText(text) {
+  var rows = [];
+  String(text || '').split(/\r?\n/).forEach(function (line) {
+    if (!line.trim()) return;
+    var parts = parseCsvLine(line).filter(function (p) { return p !== ''; });
+    if (!parts.length) return;
+    var phoneIdx = -1;
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].replace(/\D/g, '').length >= 10) { phoneIdx = i; break; }
+    }
+    if (phoneIdx === -1) return;
+    var rest = parts.filter(function (_, i) { return i !== phoneIdx; });
+    rows.push({
+      name: rest[0] || '',
+      phone: parts[phoneIdx],
+      address1: rest[1] || '',
+      city: rest[2] || '',
+      flags: rest[3] || '',
+    });
+  });
+  return rows;
+}
+async function uploadIrishList(mode) {
+  var file = document.getElementById('irishFile');
+  if (!file || !file.files || !file.files.length) {
+    toast('Choose a CSV file first.');
+    return;
+  }
+  var text = await file.files[0].text();
+  var rows = rowsFromCsvText(text);
+  if (!rows.length) {
+    showListError('No usable rows in that file — each line needs a phone number.');
+    return;
+  }
+  var btn = mode === 'append' ? document.getElementById('irishUploadAddBtn') : document.getElementById('irishUploadReplaceBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  showListError('');
+  try {
+    var data = await api('', { action: 'save-irish-list', leads: rows, mode: mode });
+    var screen = data.screen || {};
+    toast("Irish's list saved: " + (data.list ? data.list.count : rows.length) + ' sellers.');
+    renderBuildReport({ dropped: screen.dropped || [], counts: screen.counts || {} });
+    loadIrishListSummary();
+    file.value = '';
+  } catch (e) {
+    var msg = 'Could not save Irish\u2019s list: ' + (e && e.message ? e.message : e);
+    showListError(msg);
+    toast(msg);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = mode === 'append' ? "Add to Irish's list" : "Replace Irish's list"; }
+  }
+}
 async function createSession() {
-  var src = document.querySelector('input[name="src"]:checked').value;
+  var checked = document.querySelector('input[name="src"]:checked');
+  var src = checked ? checked.value : 'enrollments';
+  var btn = document.getElementById('createBtn');
   var body = { action: 'create-session', source: src };
   if (src === 'paste') {
     body.leads = parsePaste(document.getElementById('pasteBox').value);
-    if (!body.leads.length) { toast('No usable rows in the pasted list — each line needs a phone number.'); return; }
+    if (!body.leads.length) {
+      showListError('No usable rows in the pasted list — each line needs a phone number.');
+      return;
+    }
+  } else if (src === 'irish') {
+    // Stored rows carry their own market; the server re-screens the
+    // whole list at build time.
   } else {
     body.market = document.getElementById('marketSel').value || undefined;
   }
+  // Dec 6, 2026 — the dead-button fix: a build shows a busy state, a
+  // persistent result, and a persistent error. No more silent toast.
+  if (btn) { btn.disabled = true; btn.textContent = 'Building…'; }
+  showListError('');
   try {
     var data = await api('', body);
     state.session = data.session;
     renderSession();
-    toast('List built: ' + data.session.totalLeads + ' sellers queued.');
+    if (data.build) renderBuildReport(data.build);
+    var dropped = (data.build && data.build.dropped) ? data.build.dropped.length : 0;
+    toast('List built: ' + data.session.totalLeads + ' sellers queued.' + (dropped ? ' ' + dropped + ' dropped (see below).' : ''));
+    if (src === 'irish') loadIrishListSummary();
   } catch (e) {
-    toast('Could not build the list: ' + (e && e.message ? e.message : e));
+    // The build failed (or the server screened everything out) — say
+    // so in plain text that STAYS on screen until the next build.
+    showListError('Could not build the list: ' + (e && e.message ? e.message : e));
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Build the list'; }
   }
 }
 
@@ -2383,7 +2742,15 @@ function renderManualFrom() {
   if (!sel) return;
   var row = document.getElementById('manualFromRow');
   var opts = [];
-  if (manualNumbers && Array.isArray(manualNumbers.flat) && manualNumbers.flat.length) {
+  // Dec 6, 2026 — Irish tier: the "Call from" list is ONLY her five
+  // dedicated Indy numbers. She never sees the shared market pools,
+  // and the HighLevel number is not in any list the page can show.
+  if (state.tier === 'irish') {
+    var hers = (state.irishPool && state.irishPool.numbers) || [];
+    opts = hers.map(function (n) {
+      return { value: n, label: fmtPhone(n) + ' · Your Indy number' };
+    });
+  } else if (manualNumbers && Array.isArray(manualNumbers.flat) && manualNumbers.flat.length) {
     opts = manualNumbers.flat.map(function (n) {
       return { value: n.number, label: fmtPhone(n.number) + (n.market ? ' · ' + (MARKET_LABELS[n.market] || n.market) : '') + ' · Local' };
     });
@@ -2670,6 +3037,12 @@ async function onManualCallClick() {
   // tapping it must never start an outbound dial over the ringing
   // call — End (banner) or Decline is the way out.
   if (state.inboundCall) { toast('Incoming call ringing — Answer, Decline or End it first.'); return; }
+  // Dec 6, 2026 — Irish tier, no numbers assigned yet: say so and
+  // dial nothing. The server refuses too; this is the visible half.
+  if (state.tier === 'irish' && !(state.irishPool && state.irishPool.numbers && state.irishPool.numbers.length)) {
+    toast('No calling number assigned yet — Troy assigns your numbers when ready.');
+    return;
+  }
   var phone = document.getElementById('manualNumber').value.trim();
   if (!phone) { toast('Enter a number to call.'); return; }
   // Quiet hours (HighLevel: 9pm–8am, ON) — same warning as the
@@ -2698,6 +3071,18 @@ async function onManualCallClick() {
     manualCall.active = true;
     manualCall.rang = false;
     manualCall.connectedAt = null;
+    // Dec 6, 2026 — one call per seller, ever: a manual dial counts
+    // as a call, so it lands in the same persistent called log the
+    // triple-line engine writes. Fire-and-forget — a logging failure
+    // never touches the live call.
+    try {
+      api('', {
+        action: 'log-called',
+        phone: phone,
+        name: (document.getElementById('manualName') && document.getElementById('manualName').value) || '',
+        source: 'manual-dial',
+      }).catch(function () { /* log is best-effort */ });
+    } catch (e) { /* never block the call */ }
     // Live script panel: opener pre-renders at dial time.
     __scriptPanelStart({ caller: (__scriptPanelInstance && __scriptPanelInstance.getState().caller) || 'Irish', phone: phone });
     btn.disabled = false;
@@ -2872,46 +3257,142 @@ async function stopSession() {
     __scriptPanelEnd();
   } catch (e) { toast('Stop failed: ' + (e && e.message ? e.message : e)); }
 }
-async function fileDisposition(d) {
+async function fileDisposition(d, extra) {
   var lead = state.session && state.session.connectedLead;
   if (!lead) return;
+  // Dec 6, 2026 — 'Appointment Set' is no longer a bare counter: the
+  // agent first picks the agreed date + time in the form below, then
+  // this files it. The server creates the calendar event FIRST and
+  // refuses the disposition when the event fails — the lead stays
+  // awaiting-disposition so the agent can pick another time.
+  if (d === 'Appointment Set' && !extra) {
+    showApptForm(lead);
+    return;
+  }
   if (d === 'DNC' && !window.confirm('DNC seals this seller permanently — no more texts or calls, ever. File it?')) return;
   var notesEl = document.getElementById('callNotes');
   try {
-    var data = await api('', {
+    var payload = {
       action: 'disposition',
       leadKey: lead.key,
       disposition: d,
       notes: notesEl ? notesEl.value : undefined,
-    });
+    };
+    if (extra) Object.assign(payload, extra);
+    var data = await api('', payload);
     state.session = data.session;
     renderSession();
-    toast('Filed: ' + d);
+    var msg = 'Filed: ' + d;
+    if (data.appointment) msg += ' — appointment ' + fmtTime(Date.parse(data.appointment.startISO)) + ' on the calendar.';
+    if (data.deal && data.deal.id) msg += ' — deal created and Troy notified.';
+    if (data.deal && data.deal.error) msg += ' — hot lead saved, but the deal room could not be created (' + data.deal.error + ').';
+    toast(msg);
   } catch (e) {
-    toast('Could not file: ' + (e && e.message ? e.message : e));
+    if (d === 'Appointment Set' && e && e.status === 409 && e.data && e.data.alternatives) {
+      showApptAlternatives(e.data.alternatives, e.message);
+      return;
+    }
+    var errMsg = 'Could not file: ' + (e && e.message ? e.message : e);
+    if (d === 'Appointment Set') {
+      var ae = document.getElementById('apptError');
+      if (ae) ae.textContent = errMsg;
+    }
+    toast(errMsg);
   }
+}
+function showApptForm(lead) {
+  var form = document.getElementById('apptForm');
+  if (!form) return;
+  form.classList.remove('hidden');
+  var dateEl = document.getElementById('apptDate');
+  if (dateEl && !dateEl.value) {
+    // Default: tomorrow at 11:00 AM — inside the 11 AM–5 PM window.
+    var t = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    dateEl.value = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+  }
+  var timeEl = document.getElementById('apptTime');
+  if (timeEl && !timeEl.value) timeEl.value = '11:00';
+  var addrEl = document.getElementById('apptAddress');
+  if (addrEl && !addrEl.value) addrEl.value = lead.address1 || '';
+  if (dateEl) dateEl.focus();
+}
+async function confirmApptForm() {
+  var lead = state.session && state.session.connectedLead;
+  if (!lead) return;
+  var date = document.getElementById('apptDate') ? document.getElementById('apptDate').value : '';
+  var time = document.getElementById('apptTime') ? document.getElementById('apptTime').value : '';
+  var address = document.getElementById('apptAddress') ? document.getElementById('apptAddress').value.trim() : '';
+  var errEl = document.getElementById('apptError');
+  if (!date || !time) {
+    if (errEl) errEl.textContent = 'Pick a date and a time first.';
+    return;
+  }
+  if (!address) {
+    if (errEl) errEl.textContent = 'The appointment needs the property address — ask the seller for it.';
+    return;
+  }
+  if (errEl) errEl.textContent = '';
+  await fileDisposition('Appointment Set', {
+    appointmentDate: date,
+    appointmentTime: time,
+    address1: address,
+    city: lead.city || '',
+  });
+}
+function showApptAlternatives(alternatives, message) {
+  var box = document.getElementById('apptAlts');
+  var errEl = document.getElementById('apptError');
+  if (errEl) errEl.textContent = message || 'That time is already booked.';
+  if (!box) return;
+  if (!alternatives || !alternatives.length) { box.innerHTML = ''; return; }
+  box.innerHTML = '<div class="note">Free times nearby — tap one:</div>' + alternatives.map(function (iso) {
+    return '<button type="button" class="btn small" data-alt="' + esc(iso) + '">' + esc(fmtTime(new Date(iso).getTime())) + '</button>';
+  }).join(' ');
+}
+function applyApptAlternative(iso) {
+  var d = new Date(iso);
+  var dateEl = document.getElementById('apptDate');
+  var timeEl = document.getElementById('apptTime');
+  if (dateEl) dateEl.value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  if (timeEl) timeEl.value = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  var errEl = document.getElementById('apptError');
+  if (errEl) errEl.textContent = '';
+  var alts = document.getElementById('apptAlts');
+  if (alts) alts.innerHTML = '';
 }
 
 /* ---------- init ---------- */
-function init() {
+/* on(id, ev, fn) — null-safe listener attach. A missing element used
+   to throw mid-init and kill every attachment after it, with nothing
+   on screen saying so (the Dec 5/6 "Build the list does nothing"
+   shape: the click never reached a handler because an earlier line
+   in init() died). A missing element now just skips its listener,
+   and init() itself is wrapped so a throw anywhere in the run lands
+   in #loadError instead of a silently half-dead page. */
+function on(id, ev, fn) {
+  var el = document.getElementById(id);
+  if (!el) return false;
+  el.addEventListener(ev, fn);
+  return true;
+}
+function initListeners() {
   document.querySelectorAll('input[name="src"]').forEach(function (r) {
-    r.addEventListener('change', function () {
-      var paste = document.querySelector('input[name="src"]:checked').value === 'paste';
-      document.getElementById('pasteFields').classList.toggle('hidden', !paste);
-      document.getElementById('enrollFields').classList.toggle('hidden', paste);
-    });
+    r.addEventListener('change', showListSourceFields);
   });
-  document.getElementById('createBtn').addEventListener('click', createSession);
-  document.getElementById('audioBtn').addEventListener('click', connectAudio);
-  document.getElementById('inboundAnswerBtn').addEventListener('click', function () { answerInboundCall(); });
-  document.getElementById('inboundDeclineBtn').addEventListener('click', function () { declineInboundCall(); });
-  document.getElementById('inboundEndBtn').addEventListener('click', function () { endManualCall(); });
+  on('createBtn', 'click', createSession);
+  on('irishUploadReplaceBtn', 'click', function () { uploadIrishList('replace'); });
+  on('irishUploadAddBtn', 'click', function () { uploadIrishList('append'); });
+  on('irishNumbersSaveBtn', 'click', function () { saveIrishNumbers(); });
+  on('audioBtn', 'click', connectAudio);
+  on('inboundAnswerBtn', 'click', function () { answerInboundCall(); });
+  on('inboundDeclineBtn', 'click', function () { declineInboundCall(); });
+  on('inboundEndBtn', 'click', function () { endManualCall(); });
   initSpeakerToggle();
   initMuteHoldToggle();
-  document.getElementById('manualCallBtn').addEventListener('click', function () {
+  on('manualCallBtn', 'click', function () {
     onManualCallClick().catch(function (e) { toast('Call failed: ' + (e && e.message ? e.message : e)); });
   });
-  document.getElementById('manualKeypad').addEventListener('click', function (ev) {
+  on('manualKeypad', 'click', function (ev) {
     var b = ev.target.closest ? ev.target.closest('[data-key]') : null;
     if (b) manualKeypadPress(b.getAttribute('data-key'));
   });
@@ -2919,9 +3400,9 @@ function init() {
   document.querySelectorAll('[data-mtab]').forEach(function (b) {
     b.addEventListener('click', function () { switchMtab(b.getAttribute('data-mtab')); });
   });
-  document.getElementById('recentsSearch').addEventListener('input', renderRecents);
-  document.getElementById('contactsSearch').addEventListener('input', renderDialerContacts);
-  document.getElementById('voicemailSearch').addEventListener('input', renderVoicemail);
+  on('recentsSearch', 'input', renderRecents);
+  on('contactsSearch', 'input', renderDialerContacts);
+  on('voicemailSearch', 'input', renderVoicemail);
   document.querySelectorAll('[data-vm]').forEach(function (b) {
     b.addEventListener('click', function () {
       document.querySelectorAll('[data-vm]').forEach(function (x) { x.classList.toggle('active', x === b); });
@@ -2932,19 +3413,29 @@ function init() {
       renderVoicemail();
     });
   });
-  document.getElementById('qhCancelBtn').addEventListener('click', function () { __qhAnswer(false); });
-  document.getElementById('qhAnywayBtn').addEventListener('click', function () { __qhAnswer(true); });
-  document.getElementById('qhModal').addEventListener('click', function (ev) { if (ev.target === this) __qhAnswer(false); });
+  on('qhCancelBtn', 'click', function () { __qhAnswer(false); });
+  on('qhAnywayBtn', 'click', function () { __qhAnswer(true); });
+  on('qhModal', 'click', function (ev) { if (ev.target === this) __qhAnswer(false); });
   loadManualNumbers();
-  document.getElementById('startBtn').addEventListener('click', startSession);
-  document.getElementById('pauseBtn').addEventListener('click', pauseSession);
-  document.getElementById('stopBtn').addEventListener('click', stopSession);
-  document.getElementById('refreshBtn').addEventListener('click', function () {
+  on('startBtn', 'click', startSession);
+  on('pauseBtn', 'click', pauseSession);
+  on('stopBtn', 'click', stopSession);
+  on('refreshBtn', 'click', function () {
     loadConfig().then(function () { return refreshState(); }).catch(handleLoadError);
   });
-  document.getElementById('callCard').addEventListener('click', function (ev) {
+  on('callCard', 'click', function (ev) {
     var btn = ev.target.closest ? ev.target.closest('[data-dispo]') : null;
-    if (btn) fileDisposition(btn.getAttribute('data-dispo'));
+    if (btn) { fileDisposition(btn.getAttribute('data-dispo')); return; }
+    // Appointment form lives inside the call card (re-rendered with
+    // it), so its buttons are delegated here too.
+    if (ev.target.closest && ev.target.closest('#apptConfirmBtn')) { confirmApptForm(); return; }
+    if (ev.target.closest && ev.target.closest('#apptCancelBtn')) {
+      var form = document.getElementById('apptForm');
+      if (form) form.classList.add('hidden');
+      return;
+    }
+    var alt = ev.target.closest ? ev.target.closest('[data-alt]') : null;
+    if (alt) applyApptAlternative(alt.getAttribute('data-alt'));
   });
   loadConfig()
     .then(function () { return refreshState(); })
@@ -2964,6 +3455,14 @@ function init() {
       refreshState().catch(function () { /* keep the last good render */ });
     }
   }, 3000);
+}
+
+function init() {
+  try {
+    initListeners();
+  } catch (e) {
+    showError('loadError', 'Dialer did not start: ' + (e && e.message ? e.message : e));
+  }
 }
 
 if (typeof document !== 'undefined' && document.readyState === 'loading') {
