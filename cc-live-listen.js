@@ -176,7 +176,13 @@
       onStatus('unsupported', 'Live listening is not available in this browser.');
       return null;
     }
-    try { if (ctx.resume) ctx.resume(); } catch (e) {}
+    // Dec 5, 2026 — Troy: a suspended AudioContext used to report
+    // "Listening" while producing zero frames (panel frozen on the
+    // opener, no signal). The resume promise is watched below:
+    // "listening" is only claimed once the context is actually
+    // running, and the 2s refresh tick retries the resume until then.
+    var resumeP = null;
+    try { if (ctx.resume) resumeP = ctx.resume(); } catch (e) {}
 
     var stopped = false;
     var noiseFloor = 0.004;
@@ -202,6 +208,31 @@
     try {
       refreshTimer = setInterval(function () { refresh(); }, 2000);
     } catch (e) { refreshTimer = null; }
+
+    var suspendedNotified = false;
+    var sttFailedNotified = false;
+    function checkRunning() {
+      try {
+        if (ctx.state === 'suspended') {
+          if (ctx.resume) { try { var rp = ctx.resume(); if (rp && rp.catch) rp.catch(function () {}); } catch (e) {} }
+          return false;
+        }
+        return true;
+      } catch (e) { return true; }
+    }
+    // Emit 'listening' only when the context is actually running;
+    // otherwise emit 'suspended' (once) and let the 2s refresh tick
+    // retry the resume until it runs.
+    function reportRunning() {
+      if (stopped) return;
+      if (checkRunning()) {
+        if (suspendedNotified) { suspendedNotified = false; onStatus('listening', ''); }
+      } else if (!suspendedNotified) {
+        suspendedNotified = true;
+        onStatus('suspended', 'Listening is paused — tap anywhere to wake it up.');
+      }
+    }
+    if (resumeP && typeof resumeP.then === 'function') resumeP.then(reportRunning, reportRunning);
 
     function threshold() {
       return Math.max(0.012, noiseFloor * 3.5);
@@ -281,6 +312,13 @@
           if (stopped) return;
           var text = '';
           if (res.ok && body && body.status === 'ok' && typeof body.text === 'string') text = body.text.trim();
+          // A transcript again after a failure clears the loud
+          // failure note (and only if the context is actually
+          // running — a suspended context cannot be "listening").
+          if (text && sttFailedNotified) {
+            sttFailedNotified = false;
+            if (checkRunning()) onStatus('listening', '');
+          }
           if (kind === 'interim') {
             if (!text) return;
             if (sendTurn !== turnId) return; // turn already ended; the final owns it
@@ -294,7 +332,16 @@
             // the best-known (interim) text, so the move never wedges
             // on a failed transcribe.
             if (!text) text = fallbackText || '';
-            if (!text) return;
+            if (!text) {
+              // No transcript at all for this turn — the panel cannot
+              // advance. Say so LOUDLY (Dec 5, Troy) instead of
+              // leaving the old line up in silence.
+              if (!sttFailedNotified) {
+                sttFailedNotified = true;
+                onStatus('stt-failed', 'Transcription failed — the line will not update itself. Type what the seller said or tap a reply.');
+              }
+              return;
+            }
             lastInterimText = text;
             onTurn(text);
           }
@@ -302,10 +349,18 @@
       }).catch(function () {
         // STT failed — the preview line (if any) stays on screen and
         // listening continues. A failed final still finalizes on the
-        // interim text so the move never wedges.
+        // interim text so the move never wedges. A failed final with
+        // NO interim text at all leaves the panel unable to advance —
+        // say so LOUDLY instead of leaving the old line up in silence.
         finish();
         if (stopped) return;
-        if (kind === 'final' && fallbackText) onTurn(fallbackText);
+        if (kind === 'final') {
+          if (fallbackText) onTurn(fallbackText);
+          else if (!sttFailedNotified) {
+            sttFailedNotified = true;
+            onStatus('stt-failed', 'Transcription failed — the line will not update itself. Type what the seller said or tap a reply.');
+          }
+        }
       });
     }
 
@@ -384,6 +439,10 @@
 
     function refresh() {
       if (stopped) return;
+      // Retry a suspended context on every tick; while it is
+      // suspended there are no frames to re-attach, so skip the rest.
+      reportRunning();
+      if (suspendedNotified) return;
       var cur = null;
       try { cur = audioEl.srcObject || null; } catch (e) {}
       if (cur === attachedSrcObject || !cur) return;
@@ -418,7 +477,11 @@
       onStatus('idle', '');
     }
 
-    onStatus('listening', '');
+    // Claim "listening" only once the context is actually running
+    // (see the resume watch above); a suspended context reports
+    // 'suspended' instead and the refresh tick retries it.
+    if (checkRunning()) onStatus('listening', '');
+    else reportRunning();
     return {
       stop: stop,
       refresh: refresh,

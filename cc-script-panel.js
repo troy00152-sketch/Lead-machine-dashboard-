@@ -29,7 +29,12 @@
 //   scripted line: if it is slow or down, the line on screen stands.
 // - Tone: the panel reads the seller's words — including grief — and
 //   slows down with softer words, never rushing them. Manual override
-//   buttons too.
+//   buttons too. Dec 5, 2026 (Troy): sad/grieving -> the soft line,
+//   aggressive/upset -> the calm, de-escalating line, re-classified
+//   from the seller's actual words on EVERY turn (never a stale tone),
+//   and the detected tone shows in the amber cue above SAY THIS.
+//   A failed AI suggest shows a LOUD banner above SAY THIS — the
+//   scripted line on screen is never silently left up.
 // - TEXT ONLY. The panel NEVER speaks: no speech synthesis, no audio,
 //   no TTS, no voice. It shows Troy (or Irish) the next line to READ
 //   himself. There is no AI voice on calls, ever.
@@ -87,11 +92,17 @@
 
   // ------------------------------------------------------------------
   // Tone detection — reads the seller's words, including grief.
+  // Dec 5, 2026 (Troy): the line must match HOW the seller is
+  // speaking, every turn. Sad words land in the grieving family
+  // (softer, slower, never rushing them); aggressive / upset words
+  // land in the firm family (calm, non-confrontational, de-escalate).
+  // Labels stay the four the spec names — grieving / firm / rushed /
+  // warm — classified only from the seller's actual words.
   // ------------------------------------------------------------------
   var TONE_RE = {
-    grieving: /\b(passed away|passed|died|death|funeral|buried|lost my (mom|mother|dad|father|husband|wife|brother|sister|son|daughter)|grieving|just lost|she died|he died)\b/i,
-    firm: /\b(insulting|scam|stop calling|don't call|leave me alone|take me off|remove me|harassing)\b/i,
-    rushed: /\b(busy|in a hurry|no time|gotta go|got to go|make it quick|hurry)\b/i,
+    grieving: /\b(passed away|passed|died|death|funeral|buried|lost my (mom|mother|dad|father|husband|wife|brother|sister|son|daughter)|grieving|just lost|she died|he died|sad|sadness|depress(ed|ing)?|crying|tears|heartbroken|heartbreak|i miss (him|her|them|mom|dad)|it'?s been (so )?hard|really hard|difficult time|tough time|struggling)\b/i,
+    firm: /\b(insulting|scam|stop calling|don't call|leave me alone|take me off|remove me|harassing|angry|mad|furious|upset|frustrated|annoyed|yelling|shouting|screaming|how dare|ridiculous|waste of (my )?time|don'?t waste|this is stupid|you people)\b/i,
+    rushed: /\b(busy|in a hurry|in a rush|running late|no time|gotta go|got to go|make it quick|hurry)\b/i,
     warm: /\b(sure|happy to|go ahead|sounds good|okay,? what|let'?s do it)\b/i,
   };
   var TONE_CUE = {
@@ -122,6 +133,7 @@
       lineNoName: 'Hi, this is {caller} with Direct Property Buyers \u2014 I\u2019m calling about your place at {address}. Do you have about 30 seconds?',
       lineBare: 'Hi, this is {caller} with Direct Property Buyers \u2014 we buy houses in the area for cash, as-is. Is now an okay time for two quick questions?',
       soft: 'Hi, is this {firstName}? This is {caller} \u2014 I know this might not be the best time. I\u2019m calling about the house on {street}. Is it okay if I ask you one quick thing?',
+      calm: 'Hi, is this {firstName}? This is {caller} \u2014 I\u2019ll keep this quick, I promise. I\u2019m calling about your house on {street}. Do you have about 30 seconds?',
       replies: [
         { say: 'Yes, go ahead', match: 'yes', next: 1 },
         { say: 'Who is this?', match: 'who is this', next: null, line: 'I\u2019m {caller} with Direct Property Buyers \u2014 we take on a handful of places a year around {city}, as-is, and we cover the closing costs. Is yours something you\u2019d ever consider selling?' },
@@ -133,6 +145,8 @@
     {
       id: 'person', label: 'Person',
       line: 'Are you the owner of the place \u2014 and would you be the one to decide on selling it?',
+      soft: 'No rush at all \u2014 whenever you\u2019re ready. Are you the one who\u2019d decide on selling it, or is that someone else in the family?',
+      calm: 'Understood \u2014 I\u2019ll keep this short. Are you the owner of the place, and would you be the one to decide on selling it?',
       replies: [
         { say: 'Yes, I\u2019m the owner', match: 'yes', next: 2 },
         { say: 'Someone else decides', match: 'someone else', next: null, line: 'Totally fair. Who\u2019s the one who\u2019d decide \u2014 and when can we get all of you on one call?' },
@@ -142,6 +156,8 @@
     {
       id: 'pain', label: 'Pain',
       line: 'What\u2019s the situation with it \u2014 are you living there, renting it out, or is it sitting empty? And what\u2019s got you thinking about selling?',
+      soft: 'Take your time \u2014 there\u2019s no hurry here. What\u2019s the situation with the place, and what\u2019s got you thinking about it?',
+      calm: 'Fair enough \u2014 one quick question and I\u2019ll let you go. Are you living there, renting it out, or is it sitting empty?',
       replies: [
         { say: 'They explain the situation', match: 'situation', next: 3 },
         { say: 'Not sure about selling', match: 'not sure', next: null, line: 'Have you considered what your home could sell for in today\u2019s market? Prices are strong in your area.' },
@@ -151,6 +167,8 @@
     {
       id: 'paths', label: 'Paths',
       line: 'Here\u2019s how it works with us \u2014 we take it as-is, no repairs, no commissions, we cover the closing costs, and you pick the closing date. Sound like something worth talking through?',
+      soft: 'Whenever you\u2019re ready \u2014 we take it as-is, no repairs, no commissions, we cover the closing costs, and you pick the date. No pressure at all.',
+      calm: 'I hear you. Here\u2019s the short version: as-is, no repairs, no commissions, we cover the closing costs, you pick the date. That\u2019s it.',
       replies: [
         { say: 'Sounds fair \u2014 what\u2019s the number?', match: 'number', next: 4 },
         { say: 'How does this work?', match: 'how does', next: null, line: 'Straightforward \u2014 we look at the place, if it\u2019s the right fit we agree on a number, we sign a two-page agreement, it goes to the title company, and you close on your date. As-is, no repairs, no commissions.' },
@@ -160,6 +178,8 @@
     {
       id: 'number', label: 'Number',
       line: 'If the numbers work, we\u2019d open at {lao} \u2014 that\u2019s where we\u2019d have to be to take it as-is and close fast. What were you thinking?',
+      soft: 'If the numbers work, we\u2019d open at {lao} \u2014 and only if that feels right to you. There\u2019s no rush to decide anything today.',
+      calm: 'I understand. To take it as-is and close fast, we\u2019d be at {lao}. That\u2019s where the numbers put us \u2014 no pressure either way.',
       lineNoPrice: 'My partner mentioned a range, but he never saw the place. Where are you at on it?',
       noteNoPrice: 'No verified number yet \u2014 run comps first, then open at LAO. Don\u2019t guess a price on the call.',
       replies: [
@@ -172,6 +192,8 @@
     {
       id: 'next', label: 'Next Step',
       line: 'Let\u2019s lock in a time for my partner to walk it \u2014 would tomorrow work? After that I\u2019ll get you a firm number in writing.',
+      soft: 'Whenever you\u2019re ready, we could lock in a time for my partner to walk it \u2014 your pace, no rush. Would sometime this week work?',
+      calm: 'Understood \u2014 just one thing: would tomorrow work for my partner to walk it? After that you\u2019ll have a firm number in writing.',
       replies: [
         { say: 'Yes, set it', match: 'yes', next: null, line: 'Done \u2014 my partner will call to confirm the time. Thanks, {firstName}, talk soon.', end: true },
         { say: 'Call me back next week', match: 'next week', next: null, line: 'No problem. Before we set that up \u2014 is this a no, or is there a number that would make it a yes?' },
@@ -199,7 +221,7 @@
     { re: /zillow|redfin|worth more/i, tag: 'Price', line: 'Zillow\u2019s never been inside. It doesn\u2019t know the roof, the A/C, or the flooring. What would it take to make it move-in ready?' },
     { re: /neighbor sold|next door sold/i, tag: 'Price', line: 'Was theirs updated? Ours has to work after repairs, and that\u2019s usually the whole difference.' },
     { re: /i need \$|i want \$|i'?m asking|my price is|have to get/i, tag: 'Price', line: 'Okay \u2014 help me understand where that number comes from, because ours is built off what it\u2019ll sell for after repairs.' },
-    { re: /what'?s your offer|what is your offer|what are you offering|what would you pay|how much would you pay/i, tag: 'Price', line: 'If the numbers work, we\u2019d open at {lao} \u2014 that\u2019s where we\u2019d have to be to take it as-is and close fast.', needsPrice: true },
+    { re: /what'?s your (offer|price)|what is your (offer|price)|what'?s the price|what are you offering|what would you pay|how much would you pay/i, tag: 'Price', line: 'If the numbers work, we\u2019d open at {lao} \u2014 that\u2019s where we\u2019d have to be to take it as-is and close fast.', needsPrice: true },
     { re: /make me an offer|just give me|give me a number/i, tag: 'Price', line: 'I can \u2014 with the numbers we\u2019ve got, we\u2019d be at {lao}. If that works, let\u2019s get my partner over to walk it and put it in writing.', needsPrice: true },
     { re: /is that your best|best you can do|best number/i, tag: 'Price', line: 'That\u2019s where the numbers put us today. If something about the place changes what we know, tell me and I\u2019ll take another look.' },
     { re: /do a little better|can you do better|come up a bit|move up/i, tag: 'Price', line: 'Maybe. What number gets this signed today?' },
@@ -209,7 +231,11 @@
     { re: /how does (this|it) work/i, tag: 'Process', line: 'Straightforward \u2014 we look at the place, if it\u2019s the right fit we agree on a number, we sign a two-page agreement, it goes to the title company, and you close on your date. As-is, no repairs, no commissions.' },
     { re: /pay any fees|any fees|who pays closing|closing costs/i, tag: 'Process', line: 'No commissions, and we cover the closing costs. What the agreement says is what you walk away with.' },
     { re: /have to fix|fix anything|make repairs|clean it out/i, tag: 'Condition', line: 'Nothing. We take it exactly as it sits \u2014 leave whatever you don\u2019t want.' },
-    { re: /tenant|rented out|someone renting|renter/i, tag: 'Condition', line: 'Not a problem \u2014 we take places with tenants in them. Are they on a lease, month-to-month, or behind?' },
+    // Dec 5, 2026 (Troy, live Halima test): "Somebody's renting the
+    // place right now" MUST match — bare "renting"/"rented"/"tenant(s)"
+    // and somebody/someone('s) renting all count. Word boundaries so
+    // "rent" never matches "different".
+    { re: /\btenants?\b|\brented\b|\brenting\b|\brenters?\b|\bsome(one|body)(['’]?s)? renting\b/i, tag: 'Condition', line: 'Not a problem \u2014 we take places with tenants in them. Are they on a lease, month-to-month, or behind?' },
     { re: /mold|fire damage|water damage|flood damage/i, tag: 'Condition', line: 'We take those. Most fire damage is one room with a good place around it. What happened?' },
     { re: /can'?t let you inside|can'?t come inside|won'?t let you in|no showings/i, tag: 'Condition', line: 'That\u2019s alright. Can you walk me through it on the phone, or send a few photos?' },
     { re: /vacant|out of state|i live out of state/i, tag: 'Condition', line: 'That\u2019s the easiest kind for us. Want my partner to sort out access with you on the call?' },
@@ -265,6 +291,11 @@
     '.ccsp-line{font-size:16px;line-height:1.5;font-weight:600;margin:4px 0 0}',
     '.ccsp-why{font-size:12px;color:var(--muted,#7a9cc6);margin-top:6px}',
     '.ccsp-ainote{font-size:12px;color:#ffb020;margin-top:6px}',
+    // LOUD AI-failure banner (Dec 5, 2026 — Troy: a failed suggest
+    // must not silently leave the old line up). 15px bold, amber,
+    // directly above SAY THIS — unmissable mid-call.
+    '.ccsp-aifail{display:none;margin:0 0 10px;padding:10px 12px;border:1px solid #ffb020;border-radius:8px;background:rgba(255,176,32,.16);color:#ffe1a8;font-weight:700;font-size:15px;line-height:1.4}',
+    '.ccsp-aifail.show{display:block}',
     '.ccsp-pass{display:none;margin:0 0 10px;padding:10px 12px;border:1px solid var(--red,#ff4466);border-radius:8px;background:rgba(255,68,102,.14);color:#ffb3c0;font-weight:700;font-size:13px}',
     '.ccsp-pass.show{display:block}',
     '.ccsp-seller label{font-size:10px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted,#7a9cc6)}',
@@ -323,6 +354,7 @@
       lineSource: 'tree',
       history: [],
       aiNote: '',
+      aiFail: '',
       aiDormant: false,
       lineVersion: 0,
       listening: false,
@@ -371,6 +403,11 @@
     var passEl = el(doc, 'div', 'ccsp-pass');
     root.appendChild(passEl);
 
+    // LOUD AI-failure banner — above SAY THIS, so Troy sees at a
+    // glance that the line on screen is the scripted one, not AI.
+    var aiFailEl = el(doc, 'div', 'ccsp-aifail');
+    root.appendChild(aiFailEl);
+
     var sayBox = el(doc, 'div', 'ccsp-say');
     var sayLabel = el(doc, 'label', '', 'Say this');
     var lineEl = el(doc, 'p', 'ccsp-line');
@@ -417,13 +454,19 @@
       var m = MOVES[0];
       var tone = effTone();
       if (tone === 'grieving' && m.soft) return fill(m.soft, ctx);
+      if (tone === 'firm' && m.calm) return fill(m.calm, ctx);
       if (ctx.sellerName && ctx.address) return fill(m.line, ctx);
       if (ctx.address) return fill(m.lineNoName, ctx);
       return fill(m.lineBare, ctx);
     }
     function numberLine(ctx) {
       var m = MOVES[4];
-      if (ctx.lao) return fill(m.line, ctx);
+      var tone = effTone();
+      if (ctx.lao) {
+        if (tone === 'grieving' && m.soft) return fill(m.soft, ctx);
+        if (tone === 'firm' && m.calm) return fill(m.calm, ctx);
+        return fill(m.line, ctx);
+      }
       return m.lineNoPrice;
     }
     function moveLine(idx, ctx) {
@@ -432,6 +475,7 @@
       var m = MOVES[idx];
       var tone = effTone();
       if (tone === 'grieving' && m.soft) return fill(m.soft, ctx);
+      if (tone === 'firm' && m.calm) return fill(m.calm, ctx);
       return fill(m.line, ctx);
     }
     function pushHistory(text, tag, kind) {
@@ -485,6 +529,10 @@
         passEl.textContent = '';
         passEl.className = 'ccsp-pass';
       }
+      // AI-failure banner — LOUD. Shown when the last suggest failed;
+      // cleared by the next fresh line (setLine / setLinePreview).
+      aiFailEl.textContent = state.aiFail || '';
+      aiFailEl.className = 'ccsp-aifail' + (state.aiFail ? ' show' : '');
       // current line
       lineEl.textContent = state.line || (state.callActive
         ? moveLine(state.move, state.ctx)
@@ -533,6 +581,7 @@
       state.lineTag = tag || '';
       state.lineSource = source || 'tree';
       state.aiNote = '';
+      state.aiFail = '';
       state.lineVersion += 1;
       render();
     }
@@ -546,6 +595,7 @@
       state.lineTag = tag || '';
       state.lineSource = 'preview';
       state.aiNote = '';
+      state.aiFail = '';
       state.lineVersion += 1;
       render();
     }
@@ -564,6 +614,7 @@
     function requestSuggest(sellerLine) {
       if (!fetchFn) {
         state.aiNote = 'AI suggestions aren\u2019t available in this browser \u2014 the line above still stands.';
+        state.aiFail = 'AI suggestions aren\u2019t available in this browser \u2014 the line above is the scripted line. Tap a reply or type what they said.';
         render();
         return;
       }
@@ -631,8 +682,10 @@
             if (state.lineVersion === lineVersionAtFire) {
               if (res.status === 503 || res.status === 402) {
                 state.aiNote = 'AI suggestions aren\u2019t funded yet \u2014 scripted lines still work.';
+                state.aiFail = 'AI suggestions aren\u2019t funded yet \u2014 the line above is the scripted line. Tap a reply or type what they said.';
               } else {
                 state.aiNote = 'AI didn\u2019t answer \u2014 use the line above.';
+                state.aiFail = 'AI didn\u2019t answer \u2014 the line above is the scripted line. Tap a reply or type what they said.';
               }
             }
             done();
@@ -641,7 +694,10 @@
           }
           var line = body && typeof body.line === 'string' ? body.line.trim() : '';
           if (!line) {
-            if (state.lineVersion === lineVersionAtFire) state.aiNote = 'AI came back empty \u2014 use the line above.';
+            if (state.lineVersion === lineVersionAtFire) {
+              state.aiNote = 'AI came back empty \u2014 use the line above.';
+              state.aiFail = 'AI came back empty \u2014 the line above is the scripted line. Tap a reply or type what they said.';
+            }
             done();
             render();
             return;
@@ -655,6 +711,9 @@
           state.aiNote = (err && err.name === 'AbortError')
             ? 'AI took too long \u2014 use the line above.'
             : 'AI didn\u2019t answer \u2014 use the line above.';
+          state.aiFail = (err && err.name === 'AbortError')
+            ? 'AI took too long \u2014 the line above is the scripted line. Tap a reply or type what they said.'
+            : 'AI didn\u2019t answer \u2014 the line above is the scripted line. Tap a reply or type what they said.';
         }
         done();
         render();
@@ -675,6 +734,7 @@
       state.pass = false;
       state.dnc = false;
       state.aiNote = '';
+      state.aiFail = '';
       state.lastPreviewText = '';
       state.suggestQueued = '';
       state.callActive = true;
@@ -735,7 +795,11 @@
       // The seller's words, on screen: the live transcript, newest on
       // top with the reply that follows it.
       pushHistory('\u201C' + m.raw + '\u201D', 'Seller said', 'seller');
-      if (m.tone !== 'neutral') state.tone = m.tone;
+      // Tone is re-classified on EVERY turn from this turn's words
+      // (Dec 5, 2026 — Troy: the line must match how the seller is
+      // speaking right now). A neutral turn clears a tone set by an
+      // earlier turn; a grieving/aggressive turn sets it again.
+      state.tone = m.tone;
       if (m.kind === 'grief') {
         state.tone = 'grieving';
         state.pass = false;
@@ -768,7 +832,9 @@
       state.lastPreviewText = raw;
       var m = matchSeller(raw);
       if (!m) return false;
-      if (m.tone !== 'neutral') { state.tone = m.tone; render(); }
+      // Tone follows the latest words, every interim (see sellerSaid).
+      state.tone = m.tone;
+      render();
       if (m.kind === 'grief') {
         state.tone = 'grieving';
         setLinePreview(m.line, m.tag);

@@ -79,6 +79,19 @@
   .fact .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
   .fact .v{font-weight:600;word-break:break-word}
   .script{background:var(--bg2);border:1px solid var(--line);border-radius:8px;padding:12px;font-size:13.5px;max-height:300px;overflow-y:auto}
+  /* ---- live script panel: BIG + SCROLLABLE (Dec 5, 2026 — Troy,
+     live: the panel was too small to read and would not scroll) ----
+     The panel itself (cc-script-panel.js) is shared with the thread
+     dialer, so the big presentation lives HERE, scoped to this
+     dialer's mount only. SAY THIS renders at 26px, readable at a
+     glance while talking; the mount scrolls internally (real
+     max-height + overflow-y:auto) so a long history never traps
+     the next line off-screen. */
+  #scriptPanelMount{max-height:min(620px,70vh);overflow-y:auto;overscroll-behavior:contain}
+  #scriptPanelMount .ccsp-line{font-size:26px;line-height:1.35}
+  #scriptPanelMount .ccsp-say label{font-size:12px}
+  #scriptPanelMount .ccsp-tone{font-size:14px}
+  #scriptPanelMount .ccsp-aifail{font-size:16px}
   .script h3{font-size:13px;color:var(--accent2);margin:10px 0 4px}
   .script h3:first-child{margin-top:0}
   .script p{margin-bottom:6px}
@@ -2739,8 +2752,13 @@ function __scriptPanelStart(ctx, opts) {
     if (!p) return;
     // Already live (e.g. session started, then the lead connected):
     // refresh the context, never restart the panel mid-call.
-    if (p.getState().callActive) { p.updateContext(ctx || {}); return; }
-    p.startCall(ctx || { caller: 'Irish' }, opts || {});
+    if (p.getState().callActive) { p.updateContext(ctx || {}); }
+    else p.startCall(ctx || { caller: 'Irish' }, opts || {});
+    // New call / new lead: back to the top of the panel, so the
+    // opener (and then every next line) is the first thing seen.
+    // Dec 5, 2026 — Troy: he could not scroll the panel and could
+    // not see the next line.
+    try { var __spm = document.getElementById('scriptPanelMount'); if (__spm) __spm.scrollTop = 0; } catch (e2) {}
   } catch (e) {}
 }
 function __scriptPanelEnd() {
@@ -2771,6 +2789,8 @@ function __liveListenStart() {
         try {
           var p = __scriptPanel(); if (!p) return;
           if (st === 'listening') p.setListening(true);
+          else if (st === 'suspended') p.setListening(false, 'Listening is paused — tap anywhere to wake it up. The line will not update itself until it wakes.');
+          else if (st === 'stt-failed') p.setListening(false, 'Transcription failed — the line will not update itself. Type what the seller said or tap a reply.');
           else if (st === 'unsupported' || st === 'no-audio') p.setListening(false, 'Live listening off — type what the seller said or tap a reply.');
         } catch (e) {}
       },
