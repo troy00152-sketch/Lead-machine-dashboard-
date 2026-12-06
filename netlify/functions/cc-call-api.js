@@ -433,6 +433,37 @@ exports.handler = async (event) => {
       if (!sipUri) {
         return json(503, { configured: false, reason: 'agent voice credential not created yet' });
       }
+      // Dec 5, 2026 — dialer no-audio fix, Hole 4 (presence gate):
+      // refuse the dial when the page that placed it is KNOWN dead.
+      // A record exists and is stale (>30s since its last heartbeat),
+      // or its last heartbeat says rtcLive === false, means no
+      // browser is listening on this agent leg — dialing anyway rings
+      // the seller into silence (the Dec 5 recurrence: the seller
+      // answered, the agent leg never joined). A refused dial with a
+      // clear error beats dialing a seller into silence. FAIL-OPEN
+      // only when NO record exists at all: a first dial from a fresh
+      // tab has no heartbeat yet, and refusing that would create a
+      // new can't-dial failure mode. A backgrounded tab stops
+      // heartbeating (pages only beat while visible), so a stale
+      // record is refused too — the page must reconnect audio (fresh
+      // heartbeat) and retry. A presence-read failure also fails
+      // open — a broken Blobs read must never block a dial.
+      try {
+        const presence = await loadPresence(event);
+        if (presenceHasRecord(presence, sipUri)) {
+          const fresh = presenceFresh(presence, sipUri, Date.now());
+          const prec = presence.byUri[sipUri] || {};
+          const rtcLive = typeof prec.rtcLive === 'boolean' ? prec.rtcLive : null;
+          if (!fresh || rtcLive === false) {
+            return json(409, {
+              error: 'Agent audio is not live — reconnect audio and try again. ' + (rtcLive === false ? 'This browser reported its audio client is not registered.' : 'This browser has not sent a heartbeat in the last 30 seconds.'),
+              reason: 'presence-stale',
+              presenceFresh: fresh,
+              rtcLive,
+            });
+          }
+        }
+      } catch (e) { /* presence read failure fails open — never blocks a dial */ }
       const rawPhone = body.phone;
       if (!rawPhone) return bad('Missing phone.');
       let key;
@@ -498,9 +529,9 @@ exports.handler = async (event) => {
       // heartbeat that says rtcLive false) is the first thing the
       // next dead-leg investigation reads — it distinguishes "the
       // client was dead before we dialed" from "the dial itself
-      // failed". Recording only: a stale presence NEVER refuses the
-      // dial here (a backgrounded tab pauses heartbeats — refusing
-      // would create a new can't-dial failure mode).
+      // failed". Dec 5, 2026 — the presence GATE above now refuses a
+      // known-dead presence before createCall; this recording stays
+      // diagnosis-only (it stamps what the gate saw, for the trail).
       let agentPresenceAtDial = 'absent';
       let agentRtcLiveAtDial = null;
       try {

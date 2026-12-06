@@ -1174,6 +1174,19 @@ async function sweep(event, opts) {
     }
   }
   const summary = { ok: true, fallbackAttempted, fallbackBridged, answerRetried, bridgeRetried, skipped, ringEnded, bridgedEnded, outboundBridgeRetried, outboundAgentRedialed, outboundEndedUnanswered, outboundRingEnded, ...(pairingsError ? { pairingsError } : {}) };
+  // Dec 5, 2026 — dialer no-audio fix, Hole 3: prove the voice
+  // rescue ran even if a later section kills the tick. The heartbeat
+  // used to be written LAST, so a tick killed mid-way (Dec 5: 499,
+  // ~13s, ZERO log lines) left no summary, no heartbeat, no proof
+  // the voice rescue ran — the rescue itself ran first and saved,
+  // but nothing proved it. Write the heartbeat + the voice-section
+  // summary HERE, right after the pairings save; the final heartbeat
+  // at the end stays as the full-tick proof. Best-effort: a
+  // heartbeat failure never fails the tick.
+  try {
+    await alerts.writeSweepHeartbeat(event, { phase: 'voice-done', ...summary });
+  } catch (e) { /* heartbeat never fails a tick */ }
+  console.log('[cc-inbound-sweep] voice section:', JSON.stringify(summary));
   // Watchdog (stuck-call + unanswered-inbound flags) runs after every
   // sweep, FAIL-SOFT — the sweep already runs 1/min, so this wires
   // the watchdog with no new schedule, no new secret, no new cron
@@ -1206,12 +1219,16 @@ async function sweep(event, opts) {
   // message.sent / message.finalized webhook never lands (likely
   // the webhook URL on the Telnyx messaging profile — that portal
   // check is still owed). Re-check stuck-queued messages against
-  // Telnyx directly, bounded per tick (10 lookups, 10-min staleness,
-  // 1-hour re-check backoff). Same fail-soft pattern as the watchdog
-  // and the workflow tick above: a reconcile failure is reported on
-  // the summary and must never fail the sweep response.
+  // Telnyx directly, bounded per tick (5 lookups, 10-min staleness,
+  // 1-hour re-check backoff). Dec 5, 2026 — dialer no-audio fix,
+  // Hole 3: 10 lookups used to run here, each a Telnyx call with no
+  // timeout, ahead of nothing — but the voice rescue runs FIRST, so
+  // the bound exists to keep the whole tick inside its budget (a
+  // tick killed by its own tail leaves the NEXT tick's voice rescue
+  // waiting on a wedged invocation). 5/tick still catches up; the
+  // reconcile is background work, not voice.
   try {
-    summary.deliveryReconcile = await msgWebhook.reconcileQueuedStatuses(event, { now });
+    summary.deliveryReconcile = await msgWebhook.reconcileQueuedStatuses(event, { now, maxPerTick: 5 });
   } catch (e) {
     summary.deliveryReconcileError = String((e && e.message) || e);
   }
@@ -1220,16 +1237,9 @@ async function sweep(event, opts) {
   // concurrent write is invisible in the list/search. Fail-soft, same
   // pattern as the reconcile above: a repair failure is reported on
   // the summary and must never fail the sweep response.
-  try {
-    summary.conversationIndexRepair = await repairConversationIndex(event, { now });
-  } catch (e) {
-    summary.conversationIndexRepairError = String((e && e.message) || e);
-  }
-  // Conversations-index repair (Dec 1, 2026 — Kevin Johnson): a thread
-  // whose record survived but whose index entry was lost by a
-  // concurrent write is invisible in the list/search. Fail-soft, same
-  // pattern as the reconcile above: a repair failure is reported on
-  // the summary and must never fail the sweep response.
+  // Dec 5, 2026 — dialer no-audio fix, Hole 3: this block used to
+  // run TWICE (a verbatim duplicate below it) — one run per tick
+  // is enough; the duplicate doubled the per-tick cost for nothing.
   try {
     summary.conversationIndexRepair = await repairConversationIndex(event, { now });
   } catch (e) {
@@ -1237,15 +1247,20 @@ async function sweep(event, opts) {
   }
   // HighLevel DND mirror drain (Nov 27 2026): auto opt-out seals
   // enqueue in cc-bot-hook (the hot path cannot afford synchronous
-  // HL calls) and this sweep drains them, bounded per tick (2
-  // entries, 10s each). Same fail-soft pattern as the watchdog and
-  // the delivery reconcile above: a drain failure is reported on
-  // the summary and must never fail the sweep response. Entries
-  // that fail 5 times stay queued and get an 'hl-sync-failed'
-  // watchdog flag — they are never silently dropped.
+  // HL calls) and this sweep drains them, bounded per tick (1
+  // entry, 5s each). Dec 5, 2026 — dialer no-audio fix, Hole 3: 2
+  // entries at 10s each used to run here — a 20s worst case inside
+  // a 26s tick, ahead of nothing voice, but the tail is what killed
+  // ticks (Dec 5: 499, ~13s). 1 entry/tick still drains a normal
+  // queue in minutes; a burst just takes more ticks. Same fail-soft
+  // pattern as the watchdog and the delivery reconcile above: a
+  // drain failure is reported on the summary and must never fail
+  // the sweep response. Entries that fail 5 times stay queued and
+  // get an 'hl-sync-failed' watchdog flag — they are never silently
+  // dropped.
   try {
     const hlSyncQueue = require('./cc-hl-sync-queue');
-    summary.hlSyncQueue = await hlSyncQueue.drainQueue(event, { now });
+    summary.hlSyncQueue = await hlSyncQueue.drainQueue(event, { now, maxPerSweep: 1, entryTimeoutMs: 5000 });
   } catch (e) {
     summary.hlSyncQueueError = String((e && e.message) || e);
   }

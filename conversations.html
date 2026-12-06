@@ -4981,7 +4981,7 @@ function checkInboundDeepLink() {
 function isOurOutgoingLeg() {
   return !!(callState.active || callState.outgoingPending);
 }
-function answerOutboundLeg(call) {
+async function answerOutboundLeg(call) {
   // Answer exactly once per leg: the SDK re-emits callUpdate with
   // state 'ringing' while the leg is still answering (its Answering
   // state maps to 'ringing'), and the SDK ignores a second answer()
@@ -4989,13 +4989,29 @@ function answerOutboundLeg(call) {
   // so guard it here.
   if (!call || call.__ccAnswered) return;
   call.__ccAnswered = true;
-  callState.agentCall = call;
-  var audioEl = document.getElementById('remoteAudio');
-  if (typeof call.answer === 'function') {
-    var p = call.answer({ remoteElement: audioEl || 'remoteAudio' });
-    if (p && p.catch) p.catch(function (e) { toast('Could not answer the call: ' + ((e && e.message) || e)); });
+  // Dec 5, 2026 — no-audio fix, Hole 2: verified answer
+  // (__answerLeg) + outbound answer watch, mirroring inbound — a
+  // silently-ignored answer() used to leave the leg ringing to
+  // Telnyx's 20s timeout with no re-answer, seller unheard.
+  var legKey = __legKey(call);
+  var live = __liveCallFor(call);
+  if (live && live !== call && __isLiveCall(live)) {
+    __adoptLiveOutboundCall(live);
+    return;
   }
-  __spkApply();
+  callState.agentCall = call;
+  if (legKey) __outboundAnswerWatch = { legKey: legKey, call: call, at: Date.now(), recovering: false };
+  var ok = await __answerLeg(call);
+  if (!ok) {
+    __recoverOutboundAnswer(legKey);
+  } else {
+    // Re-apply the speaker route — answer() can reset the sink.
+    __spkApply();
+    if (typeof call.updateRemoteMediaStream === 'function') call.updateRemoteMediaStream();
+    if (__outboundAnswerWatch && __outboundAnswerWatch.call === call) {
+      setTimeout(__checkOutboundAnswerWatch, 2500);
+    }
+  }
 }
 /* ===== speaker output toggle — BEGIN (Dec 2, 2026 — Troy, live:
    called a seller back after Sam took the inbound and found no
@@ -5349,6 +5365,16 @@ function resolveInboundCaller(call, attempt) {
    answered even when no notification ever carried it. */
 var __latestCallByLegKey = {}; /* legKey -> newest Call object seen on any notification */
 var __inboundAnswerWatch = null; /* { legKey, call, at, recovering } while an Answer is unverified */
+// Outbound answer watch (Dec 5, 2026 — dialer no-audio fix, Hole
+// 2): the mirror of __inboundAnswerWatch for legs the PAGE placed.
+// Same 2.5s timer, same re-answer via the registry-resolved live
+// object, same loud failure. One difference: a failed outbound
+// answer must NOT hang up the leg — the webhook ends the pairing
+// (and the seller leg) when the active agent leg hangs up, which
+// would kill the sweep's server re-dial (path f). The leg is left
+// ringing for Telnyx's 20s timeout; the sweep re-dials a fresh agent
+// leg once the seller has answered and waited 25s.
+var __outboundAnswerWatch = null; /* { legKey, call, at, recovering } while an outbound Answer is unverified */
 function __legKey(call) {
   if (!call) return '';
   return (call.id || '') + '|' + inboundAgentLegId(call);
@@ -5580,6 +5606,82 @@ function __checkInboundAnswerWatch() {
   if (call.state === 'hangup' || call.state === 'destroy' || call.state === 'recovering') { __recoverInboundAnswer(watch.legKey); return; }
   __inboundAnswerWatch = null;
 }
+
+/* ===== outbound answer watch — Dec 5, 2026, dialer no-audio fix,
+   Hole 2: the mirror of the inbound watch above for legs the page
+   placed. One difference is load-bearing: __failOutboundAnswer does
+   NOT hang up the dead leg. The webhook ends the pairing (and hangs
+   the seller leg) when the active agent leg hangs up, so hanging it
+   up here would kill the call for the seller AND the sweep's server
+   re-dial (path f), which re-dials a fresh agent leg once the seller
+   has answered and waited 25s. The leg is left ringing for Telnyx's
+   20s timeout instead, and the failure is LOUD (toast + call status)
+   so Troy knows the audio leg failed and the server is re-dialing
+   it. */
+function __adoptLiveOutboundCall(call) {
+  __outboundAnswerWatch = null;
+  __stopSdkRingtone(call);
+  callState.agentCall = call;
+  __attachRemoteAudio(call);
+  __stopRingback();
+  if (typeof call.updateRemoteMediaStream === 'function') call.updateRemoteMediaStream();
+  __spkApply();
+}
+function __recoverOutboundAnswer(legKey) {
+  var watch = __outboundAnswerWatch;
+  if (!watch || (legKey && watch.legKey !== legKey)) return;
+  if (watch.recovering) return;
+  watch.recovering = true;
+  var call = watch.call;
+  var live = call ? __liveCallFor(call) : null;
+  if (live && __isLiveCall(live)) {
+    __adoptLiveOutboundCall(live);
+    return;
+  }
+  if (live && live !== call && (live.state === 'ringing' || live.state === 'new')) {
+    watch.call = live;
+    watch.recovering = false;
+    if (typeof live.answer === 'function') {
+      __answerLeg(live).then(function (ok) {
+        if (ok) {
+          if (typeof live.updateRemoteMediaStream === 'function') live.updateRemoteMediaStream();
+          if (__outboundAnswerWatch && __outboundAnswerWatch.call === live) setTimeout(__checkOutboundAnswerWatch, 2500);
+        } else {
+          __failOutboundAnswer(watch.legKey);
+        }
+      });
+      return;
+    }
+  }
+  __failOutboundAnswer(watch.legKey);
+}
+function __failOutboundAnswer(legKey) {
+  var watch = __outboundAnswerWatch;
+  if (!watch || (legKey && watch.legKey !== legKey)) return;
+  __outboundAnswerWatch = null;
+  if (callState.agentCall === watch.call) callState.agentCall = null;
+  __stopRingback();
+  // LOUD: the seller may already be on the line hearing silence.
+  // The server re-dial is the sweep's path (f): once the seller has
+  // answered and the agent leg is still silent after 25s, it hangs
+  // the stale legs and dials a fresh agent leg. Do NOT hang up the
+  // dead leg here — that ends the pairing for the seller (see the
+  // block comment above). Troy can still End the call himself.
+  toast('Could not answer the call — the seller may be on the line with no audio. The server will re-dial the audio leg.');
+  if (typeof setCallStatus === 'function') setCallStatus('Audio leg failed to answer — server re-dialing…');
+}
+function __checkOutboundAnswerWatch() {
+  var watch = __outboundAnswerWatch;
+  if (!watch || watch.recovering) return;
+  if (callState.bridged) { __outboundAnswerWatch = null; return; }
+  var call = watch.call;
+  if (!call) { __recoverOutboundAnswer(watch.legKey); return; }
+  if (call.state === 'ringing' || __sdkRingtonePlaying()) { __recoverOutboundAnswer(watch.legKey); return; }
+  var live = __liveCallFor(call);
+  if (live && live !== call) { __recoverOutboundAnswer(watch.legKey); return; }
+  if (call.state === 'hangup' || call.state === 'destroy' || call.state === 'recovering') { __recoverOutboundAnswer(watch.legKey); return; }
+  __outboundAnswerWatch = null;
+}
 async function answerInboundCall() {
   var call = callState.inboundCall;
   if (!call) return;
@@ -5735,6 +5837,10 @@ async function ensureRtc(cfg) {
       // playing: inbound legs carry no ringtoneFile, so the element
       // often does not exist and the guard would never fire.
       if (__inboundAnswerWatch && w && (w.callId === __inboundAnswerWatch.call.id || w.activeCallId === __inboundAnswerWatch.call.id)) __recoverInboundAnswer(__inboundAnswerWatch.legKey);
+      // Dec 5, 2026 — same guard recovery for the outbound watch:
+      // a 33006/33007 warning for the leg we placed means our
+      // answer() was silently ignored — recover now.
+      if (__outboundAnswerWatch && w && (w.callId === __outboundAnswerWatch.call.id || w.activeCallId === __outboundAnswerWatch.call.id)) __recoverOutboundAnswer(__outboundAnswerWatch.legKey);
     } catch (e) { /* warning handling never breaks calling */ }
   });
   client.on('telnyx.notification', function (note) {
@@ -5795,6 +5901,12 @@ async function ensureRtc(cfg) {
           // — recover now, and do NOT re-show the banner or restart
           // the page ringtone for this leg.
           __recoverInboundAnswer(__inboundAnswerWatch.legKey);
+        } else if (__outboundAnswerWatch && __legKey(call) === __outboundAnswerWatch.legKey && __sdkRingtonePlaying()) {
+          // Dec 5, 2026 — same silent-ignore recovery for the leg
+          // WE placed: still ringing after answerOutboundLeg AND
+          // the SDK ringtone is still playing — recover now instead
+          // of waiting for the 2.5s watch.
+          __recoverOutboundAnswer(__outboundAnswerWatch.legKey);
         } else if (isOurOutgoingLeg()) answerOutboundLeg(call);
         else showInboundBanner(call);
       } else if (note.type === 'callReceived') {
@@ -5806,6 +5918,12 @@ async function ensureRtc(cfg) {
       // adopt it (Connected) and clear the watch.
       if ((call.state === 'active' || call.state === 'answering') && __inboundAnswerWatch && __legKey(call) === __inboundAnswerWatch.legKey && !__inboundAnswerWatch.recovering) {
         __adoptLiveInboundCall(call);
+      }
+      // Dec 5, 2026 — the watched OUTBOUND leg moved to
+      // answering/active: the answer took — adopt it and clear
+      // the outbound watch.
+      if ((call.state === 'active' || call.state === 'answering') && __outboundAnswerWatch && __legKey(call) === __outboundAnswerWatch.legKey && !__outboundAnswerWatch.recovering) {
+        __adoptLiveOutboundCall(call);
       }
       if ((call.state === 'hangup' || call.state === 'destroy') && call === callState.agentCall) callState.agentCall = null;
       if ((call.state === 'hangup' || call.state === 'destroy') && call === callState.inboundCall) hideInboundBanner();

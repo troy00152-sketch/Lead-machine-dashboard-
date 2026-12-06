@@ -240,6 +240,14 @@ const deps = {
   // Tests only: (payload, event) => Promise<result>. Production uses
   // pushModule.notifyEngineStall. Null means "bell only".
   pushNotify: null,
+  // Tests only: (payload, event) => Promise<result>. Production uses
+  // pushModule.sendToAll for the stuck-call push. Null means "push
+  // via the real module".
+  stuckCallNotify: null,
+  // Tests only: ({to, body, from, market}) => Promise. Production
+  // uses telnyx-lib.sendSms for the stuck-call SMS to Troy. Null
+  // means "SMS via the real module".
+  stuckCallSms: null,
 };
 
 function makeStore(name, factory, event) {
@@ -574,6 +582,99 @@ async function notifyEngineStall(payload, event) {
   } catch (e) {
     return false;
   }
+}
+
+// Stuck-call escalation (Dec 5, 2026 — dialer no-audio fix, Hole 5):
+// a stuck-call flag alone did not reach Troy (Paula's
+// identical-symptom call raised no flag at all, and the bell is easy
+// to miss mid-call). When the seller answered and the call is still
+// unbridged at 60s — or the agent leg is still unanswered at 60s —
+// escalate LOUD the moment the flag is first created: a push banner
+// AND an SMS to Troy. One shot per callId: escalatedAt stamps the
+// flag when either channel lands, and a flag created by a tick that
+// died before its escalation ran retries on the next scan until one
+// channel lands. The agent-on / seller-still-ringing case
+// (agentAnswered true, sellerAnswered false) does NOT escalate —
+// that is a long ring, not a silent call. Fail-soft throughout: an
+// escalation failure never blocks the scan, and the SMS is bounded
+// by a 5s race so a hung send cannot stall the tick.
+let stuckCallSmsFn = null; // lazy telnyx-lib sendSms (guarded like pushModule)
+function defaultStuckCallSms() {
+  if (stuckCallSmsFn) return stuckCallSmsFn;
+  try {
+    const lib = require('./telnyx-lib');
+    if (lib && typeof lib.sendSms === 'function') stuckCallSmsFn = (args) => lib.sendSms(args);
+  } catch (e) { stuckCallSmsFn = null; }
+  return stuckCallSmsFn;
+}
+function troySmsTo() {
+  try {
+    const libClient = require('./lib-client');
+    const op = libClient && typeof libClient.defaultOperator === 'function' ? libClient.defaultOperator() : null;
+    const digits = (op && op.phoneDigits) || '12035657810';
+    return '+' + String(digits).replace(/^\+/, '');
+  } catch (e) {
+    return '+12035657810';
+  }
+}
+async function escalateStuckCallOnce(flag, rec, event) {
+  if (!flag || flag.escalatedAt) return false;
+  const sellerAnswered = !!(rec && rec.sellerAnswered === true);
+  const agentAnswered = !!(rec && rec.agentAnswered === true);
+  if (!sellerAnswered && agentAnswered) return false;
+  const name = (flag.name || '').trim();
+  const phone = flag.phone || (rec && rec.phone) || '';
+  const who = name ? name + (phone ? ' (' + phone + ')' : '') : phone || 'a seller';
+  const hop = !agentAnswered
+    ? 'the agent leg never joined'
+    : 'both sides answered but the call never connected';
+  const age = typeof flag.ageSeconds === 'number' ? flag.ageSeconds : 60;
+  const body = who + ' answered ' + age + 's ago and the call never connected — ' + hop + '.';
+  let landed = false;
+  // LOUD push (same sendToAll path as the engine-stall escalation,
+  // high urgency, 2-min TTL — a stuck call is stale after that).
+  try {
+    const notify =
+      deps.stuckCallNotify ||
+      (pushModule && typeof pushModule.sendToAll === 'function'
+        ? (p, eventArg) => pushModule.sendToAll(p, eventArg, { ttl: 120, urgency: 'high' })
+        : null);
+    if (notify) {
+      await notify(
+        {
+          title: 'Call stuck — no audio',
+          body,
+          icon: '/assets/icons/icon-192.png',
+          badge: '/assets/icons/icon-192.png',
+          tag: 'cc-stuck-call-' + (flag.callId || ''),
+          url: '/dialer.html',
+          type: 'stuck-call',
+          at: Date.now(),
+        },
+        event
+      );
+      landed = true;
+    }
+  } catch (e) { /* push failure falls through to SMS */ }
+  // SMS to Troy, from the number that dialed (the seller sees the
+  // same number they were called from). Bounded by a 5s race.
+  try {
+    const send = deps.stuckCallSms || defaultStuckCallSms();
+    const to = troySmsTo();
+    if (send && to) {
+      const text = 'Stuck call, no audio: ' + body + ' Check the Command Center dialer.';
+      const ok = await Promise.race([
+        Promise.resolve()
+          .then(() => send({ to, body: text, from: (rec && rec.from) || undefined, market: (rec && rec.market) || undefined }))
+          .then(() => true)
+          .catch(() => false),
+        new Promise((resolve) => setTimeout(() => resolve(false), 5000)),
+      ]);
+      if (ok) landed = true;
+    }
+  } catch (e) { /* SMS failure never fails the scan */ }
+  if (landed) flag.escalatedAt = Date.now();
+  return landed;
 }
 
 // Hold the array at MAX_FLAGS: oldest 'resolved'/'dismissed' first
@@ -987,7 +1088,16 @@ async function scan(opts, event) {
       if (typeof rec.startedAt !== 'number') continue; // cannot age it — no guess
       const ageSeconds = Math.floor((now - rec.startedAt) / 1000);
       if (ageSeconds <= stuckCallSeconds) continue;
-      if (flags.some((f) => f.type === 'stuck-call' && f.callId === callId && f.status === 'open')) {
+      const openStuck = flags.find((f) => f.type === 'stuck-call' && f.callId === callId && f.status === 'open');
+      if (openStuck) {
+        // Dec 5, 2026 — dialer no-audio fix, Hole 5: a flag created
+        // by a tick that died before its escalation ran must still
+        // escalate — escalateStuckCallOnce retries until one channel
+        // lands (escalatedAt stamps it), so the loud alert is never
+        // lost to a crash.
+        try {
+          await escalateStuckCallOnce(openStuck, rec, event);
+        } catch (e) { /* escalation never fails the scan */ }
         continue;
       }
       // Close-out (Nov 27, 2026): a call whose stuck-call flag
@@ -1046,7 +1156,7 @@ async function scan(opts, event) {
         digitsOf(thread && thread.phone) ||
         digitsOf(thread && thread.key) ||
         (/^\d{10,11}$/.test(String(rec.key || '')) ? String(rec.key) : '');
-      flags.push({
+      const stuckFlag = {
         id: crypto.randomUUID(),
         type: 'stuck-call',
         key: phoneKey,
@@ -1065,9 +1175,102 @@ async function scan(opts, event) {
         dir: 'call',
         flaggedAt: now,
         status: 'open',
-      });
+      };
+      flags.push(stuckFlag);
       flagged += 1;
+      // Dec 5, 2026 — dialer no-audio fix, Hole 5: escalate LOUD
+      // (push + SMS to Troy) the moment the flag is first created —
+      // see escalateStuckCallOnce. One shot per callId.
+      try {
+        await escalateStuckCallOnce(stuckFlag, rec, event);
+      } catch (e) { /* escalation never fails the scan */ }
     }
+
+    // ---- silent calls (Dec 5, 2026 — dialer no-audio fix, Hole 6) ----
+    // An outbound call where the seller answered but the call never
+    // bridged is a silent call even after it ends — the stuck-call
+    // flag above only fires while the pairing is live, so a call
+    // that ends unbridged leaves no record at all (Paula's Dec 5
+    // call ended with no flag). Flag it here, in the watchdog scan:
+    // the least invasive place — the scan already loads every
+    // pairing and the flags store, and the sweep's end-of-call path
+    // would have meant threading a flag writer through the voice
+    // rescue. The flag carries the trail — presence at dial, bridge
+    // retries, last error detail — so the next dead-leg
+    // investigation starts from the record, not from memory.
+    // Bounded to recently-ended calls (ended within the last 2h) so
+    // the first deploy does not flag history; deduped by callId
+    // like stuck-call. One flag per call, created open so it lights
+    // the bell; Troy dismisses it after reading. Flag-only — the
+    // loud escalation already fired while the call was live.
+    try {
+      const silentWindowMs = 2 * 60 * 60 * 1000;
+      for (const [callId, rec] of Object.entries(calls)) {
+        if (!rec || rec.status !== 'ended') continue;
+        if (rec.sellerAnswered !== true) continue;
+        if (rec.wasBridged) continue;
+        const endedAt =
+          typeof rec.endedAt === 'number'
+            ? rec.endedAt
+            : typeof rec.updatedAt === 'number'
+              ? rec.updatedAt
+              : 0;
+        if (!endedAt || now - endedAt > silentWindowMs) continue;
+        if (flags.some((f) => f.type === 'silent-call' && f.callId === callId)) continue;
+        // One incident, one flag: a stuck-call flag (open or
+        // resolved) already recorded this call with its trail, and
+        // its auto-resolve closes it out — a second flag would
+        // double the bell for the same silent call. The silent-call
+        // flag exists for the gap where no stuck-call flag was ever
+        // raised (Paula's Dec 5 call).
+        if (flags.some((f) => f.type === 'stuck-call' && f.callId === callId)) continue;
+        const thread =
+          threadForPhone(rec.phone) ||
+          (rec.key ? byKey.get(rec.key) : null) ||
+          null;
+        const phoneKey =
+          digitsOf(rec.phone) ||
+          digitsOf(thread && thread.phone) ||
+          digitsOf(thread && thread.key) ||
+          (/^\d{10,11}$/.test(String(rec.key || '')) ? String(rec.key) : '');
+        const trail = [
+          'presence at dial: ' + (rec.agentPresenceAtDial || 'unknown'),
+          typeof rec.agentRtcLiveAtDial === 'boolean'
+            ? 'rtcLive at dial: ' + (rec.agentRtcLiveAtDial ? 'yes' : 'no')
+            : null,
+          'bridge retries: ' + (typeof rec.bridgeRetries === 'number' ? rec.bridgeRetries : 0),
+          rec.lastError ? 'error: ' + rec.lastError : null,
+          rec.lastErrorDetail ? 'detail: ' + String(rec.lastErrorDetail).slice(0, 120) : null,
+          'agent answered: ' + (rec.agentAnswered ? 'yes' : 'no'),
+        ]
+          .filter(Boolean)
+          .join('; ');
+        flags.push({
+          id: crypto.randomUUID(),
+          type: 'silent-call',
+          key: phoneKey,
+          phone: rec.phone || (thread && thread.phone) || '',
+          name: (thread && thread.name) || '',
+          market: (thread && thread.market) || '',
+          callId,
+          startedAt: rec.startedAt,
+          endedAt,
+          agentPresenceAtDial: rec.agentPresenceAtDial || null,
+          agentRtcLiveAtDial:
+            typeof rec.agentRtcLiveAtDial === 'boolean' ? rec.agentRtcLiveAtDial : null,
+          bridgeRetries: typeof rec.bridgeRetries === 'number' ? rec.bridgeRetries : 0,
+          lastError: rec.lastError || '',
+          lastErrorDetail: rec.lastErrorDetail || '',
+          agentAnswered: rec.agentAnswered === true,
+          sellerHuman: rec.sellerHuman === true,
+          preview: previewText('Seller answered, call never connected — ' + trail, 200),
+          dir: 'call',
+          flaggedAt: now,
+          status: 'open',
+        });
+        flagged += 1;
+      }
+    } catch (e) { /* silent-call flagging never fails the scan */ }
   }
 
   // ---- engine stall (Nov 27, 2026) ----

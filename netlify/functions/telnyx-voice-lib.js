@@ -23,6 +23,14 @@ const lib = require('./telnyx-lib');
 
 const TELNYX_API_BASE = 'https://api.telnyx.com/v2';
 
+// Per-attempt Telnyx API timeout (Dec 5, 2026 — dialer no-audio
+// fix, Hole 1): a hung Netlify→Telnyx connection used to stall the
+// webhook invocation until Netlify killed it (~10s), so the
+// 3-attempt bridge retry could never retry — the bridge simply never
+// posted. ~3s per attempt makes a hang fail fast and retryable.
+// Callers that need a longer budget pass {timeoutMs}.
+const TELNYX_API_TIMEOUT_MS = 3000;
+
 // ---- config (fail closed) ----
 function voiceConfig() {
   const apiKey = process.env.TELNYX_API_KEY || '';
@@ -57,17 +65,40 @@ async function apiCall(pathname, opts) {
   const cfg = o.apiKey ? { apiKey: o.apiKey } : requireConfig();
   const fetchImpl = o.fetchImpl || globalThis.fetch;
   if (typeof fetchImpl !== 'function') throw new Error('No fetch implementation available.');
-  const res = await fetchImpl(TELNYX_API_BASE + pathname, {
-    method: o.method || 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      Authorization: 'Bearer ' + cfg.apiKey,
-    },
-    body: o.body === undefined ? undefined : JSON.stringify(o.body),
-  });
+  // Dec 5, 2026 — dialer no-audio fix, Hole 1: bound every Telnyx
+  // call with an AbortController. A hung Netlify→Telnyx connection
+  // used to stall the invocation until Netlify killed it, so the
+  // 3-attempt bridge retry could never retry. The timeout covers
+  // the fetch AND the body read, and the abort is named in the
+  // error so the retry loop (and lastErrorDetail) can tell a hang
+  // from a real Telnyx rejection. Retry behavior is otherwise
+  // unchanged — callers still decide their own attempts.
+  const timeoutMs = typeof o.timeoutMs === 'number' ? o.timeoutMs : TELNYX_API_TIMEOUT_MS;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  let res;
+  let text = '';
+  try {
+    res = await fetchImpl(TELNYX_API_BASE + pathname, {
+      method: o.method || 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: 'Bearer ' + cfg.apiKey,
+      },
+      body: o.body === undefined ? undefined : JSON.stringify(o.body),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    text = typeof res.text === 'function' ? await res.text() : '';
+  } catch (e) {
+    if (controller && controller.signal.aborted) {
+      throw new Error('Telnyx voice API timed out (' + pathname + ') after ' + timeoutMs + 'ms — ' + String((e && e.message) || e));
+    }
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   let data = null;
-  const text = typeof res.text === 'function' ? await res.text() : '';
   try {
     data = text ? JSON.parse(text) : null;
   } catch (e) {
