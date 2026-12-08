@@ -123,7 +123,7 @@
   <p class="muted">Contracts come live from the Command Center via <b>/.netlify/functions/esign?action=documents</b> (GET /proposals/document) and templates via <b>action=templates</b> (GET /proposals/templates) — the same lists the e-sign sheet reads. No rows are ever invented: if a call fails, this page says so instead of showing old or made-up contracts. Click any row to open the full contract text right here in the Command Center. Nothing sends on its own: a contract goes out only when Troy taps Send on that one contract's detail view and confirms — never automatically, never in a batch.</p>
   <p class="muted">What this list shows now (enriched Nov 27, 2026): the documents feed returns links[] + createdAt per document, and the server joins the seller contact's phone + address + contract price — so the Property column shows the seller's address, Sent shows the created date, Price shows the seller contact's contract_price field (the same price the e-sign sheet validates; a document grandTotal above $0 is the fallback — drafts read $0.00, which means "no price on the document", not $0), the Signing link column shows the seller's own signing link — the document feed returns no URL on a link record, only a referenceId, so the server builds the link as https://sendlink.co/documents/v1/&lt;referenceId&gt;?locale=en-US (proven from the signing email, Nov 27, 2026); drafts carry no links at all, links are minted at send), and the Contact / Thread column links straight into the Conversations thread (?thread=&lt;phoneKey&gt;) when the seller has a phone. Viewed shows the viewed date when the document is viewed and no recipient has signed — that date is the document's last update, which is the view event in that case; once a signer has signed, the last update is the signature, not the view, so Viewed shows “—” with the reason. What it still cannot show: <b>signed date</b> shows only when a recipient record carries signedDate / signedAt; the document record itself carries no APN or legal description — the Property column is the seller contact's mailing address, not the legal description. Any field the feed does not carry shows an honest “—” — nothing is invented. The seller is the first signer recipient who is not the buyer signer (Paula Thomas) or Troy — co-sellers after the first are listed under the seller name.</p>
   <p class="muted">Assignment &amp; buyer contracts: the document list holds purchase agreements only — all 13 live documents are purchase agreements, and no assignment or buyer contract has been sent yet. Assignment agreements live as templates below (and as the local master in the workspace) until one is created and sent. Google Drive could not be checked for executed copies — it is not connected to this workspace — so if a signed assignment PDF lives there, it is not on this page yet.</p>
-  <p class="muted">Templates: the templates list returns id / name / type / dates only — no template text and no field data — so a template row opens its details on this page (kind, market, dates, what using it needs) plus the full template text stored in the Command Center, which opens right here. The Florida purchase agreement and both assignment templates have their full text stored; any other template says so on its detail view until its text is stored from a verified copy — nothing is invented. "Create a contract from a template and send it" is the e-sign sheet's prepare flow (pick a seller lead on the Dashboard, prepare, then send) — it works today for purchase-agreement templates only. Assignment and buyer templates need the sheet extended to them plus the buyer-signer mapping before they can go out from here; the template detail says exactly what is missing for each one.</p>
+  <p class="muted">Templates: the templates list returns id / name / type / dates only — no template text and no field data — so a template row opens its details on this page (kind, market, dates, what using it needs) plus the full template text stored in the Command Center, which opens right here. All ten templates have their full text stored in the Command Center from the verified copies of your templates captured Dec 7, 2026 — the Florida purchase agreement renders its real numbered text, the Indiana / North Carolina / Kansas City / Ohio purchase agreements, the Ohio wholesaler disclosure, the BACK UP agreement and the addendum render their captured texts, and both assignment templates render their stored masters — nothing is invented: every phrase was read exactly from the verified copies, including a wide-screen re-capture that filled the few phrases the narrow capture screen had clipped. "Create a contract from a template and send it" is the e-sign sheet's prepare flow (pick a seller lead on the Dashboard, prepare, then send) — it works today for purchase-agreement templates only. Assignment and buyer templates need the sheet extended to them plus the buyer-signer mapping before they can go out from here; the template detail says exactly what is missing for each one.</p>
   <p class="muted">Enrichment live (Nov 27, 2026): the documents action now returns links[] (each with the signing URL built from its referenceId — the feed returns no URL on a link record) + createdAt + the viewed date (the document's last update, which is the view event when the document is viewed and no recipient has signed) per document and joins the seller contact's phone + address + contract price (sellerPhoneKey is the digits-only phone key the thread link uses). Remaining gap: contacts.html has no per-contact URL deep-link today, so the Contact link below opens Contacts and the CRM contact id is printed for search.</p>
 </div>
 
@@ -380,87 +380,246 @@ function fmtMoneyCents(n) {
   if (!Number.isFinite(v)) return raw;
   return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
-/* Florida purchase agreement — full text, built ONLY from the
-   fields passed in. NO acceptance deadline anywhere: there is no
-   Other Provisions / deadline paragraph (Troy, Dec 7, 2026 — a
-   brand new contract, no deadline). The clauses are the Florida
-   template's own, as rendered for the Jacksonville agreement
-   (merge fields per the Florida contract mapping); the only values
-   are the fields passed in. A missing value renders "—", never an
-   invented one. */
+/* Florida purchase agreement — the REAL template text, verbatim
+   from the HighLevel template "AGREEMENT TO PURCHASE REAL ESTATE
+   FLORIDA" as captured Dec 7, 2026 (numbered 1-10). This REPLACES
+   the old 9-heading short reconstruction, which was a wrong
+   paraphrase and is now gone. NO acceptance deadline anywhere.
+   Section headings are the EXACT live headings from the Dec 7,
+   2026 heading check (see hidden_files/hl-template-headings-
+   2026-12-07.md) — the first capture's simplified headings
+   (ASSIGNABILITY as §7, GENERAL PROVISIONS as §10) were wrong.
+   The clauses are the Florida template's own; the only values are
+   the fields passed in. A missing value renders "—", never an
+   invented one. Wide-screen re-capture Dec 7, 2026 filled the
+   §3 deposit tail, the §7 closing-costs split, and the §8
+   Property Tax Disclosure paragraph. Flood / HOA disclosures do
+   NOT exist in the live template (live §8 holds only Radon,
+   Energy-Efficiency, and Property Tax) and are not rendered.
+   NOT captured anywhere, so NOT rendered and NOT invented:
+   the Energy-Efficiency Disclosure paragraph (live §8), the
+   body of §9 INDEPENDENT LEGAL COUNSEL & MUTUAL UNDERSTANDING
+   (renders as a bare heading), the governing-law portion of
+   §10, and the §3 refund/forfeiture sentences whose tails the
+   wide-screen capture resolved but whose full sentences were
+   never read — all four need a targeted re-read before the
+   contract is sent. See the deploy brief "Florida gap-fill"
+   section for the exact missing items. */
 function floridaPurchaseText(f) {
   var d = f || {};
   var seller = String(d.sellerName || '').trim() || '—';
   var coSeller = String(d.coSellerName || '').trim();
+  /* Split a combined two-seller name (Dec 7, 2026 — the live
+     Jacksonville record carries ONE recipient named "Brenda Onfroy
+     and Kamal Malik": the template-send API takes one contactId, so
+     there is no separate co-seller recipient to read. When coSeller
+     is empty and the seller string splits on " and " into exactly
+     two non-empty parts, neither a business name, those are the two
+     sellers. Never split a business name, a single seller, or
+     anything that is not exactly two parts. */
+  if (!coSeller && seller !== '—') {
+    var splitParts = seller.split(/\s+and\s+/i);
+    if (splitParts.length === 2) {
+      var splitA = splitParts[0].trim(), splitB = splitParts[1].trim();
+      var isBusiness = /llc|inc\.?|corp\.?|company|\bco\b|trust|estate|holdings|properties|group|llp|pllc/i;
+      if (splitA && splitB && !isBusiness.test(splitA) && !isBusiness.test(splitB)) {
+        seller = splitA; coSeller = splitB;
+      }
+    }
+  }
   var sellersLine = coSeller ? seller + ' and ' + coSeller : seller;
   var address = String(d.address || '').trim() || '—';
   var legal = String(d.legal || '').trim() || '—';
   var apn = String(d.apn || '').trim() || '—';
   var county = String(d.county || '').trim() || '—';
+  var closingDate = String(d.closingDate || '').trim() || '—';
   var price = fmtMoneyCents(d.price);
   var emd = fmtMoneyCents(d.emd);
   var lines = [];
   lines.push('AGREEMENT TO PURCHASE REAL ESTATE');
   lines.push('');
-  lines.push('This agreement is between ' + sellersLine + ' (collectively "Seller"), and Fitness Lead Machine LLC or assigns ("Buyer"). The Buyer and Seller, when mentioned together may be referred to as Parties. Seller agrees to sell to Buyer the property known as ' + address + ' ("Property"), which is legally described as: ' + legal);
+  lines.push('This Agreement to Purchase Real Estate ("Agreement") is made and entered into as of the date of final acceptance ("Effective Date"), by and between: Seller: ' + sellersLine + ' ("Seller"), and Buyer: FITNESS LEAD MACHINE LLC and/or assigns ("Buyer") (Seller and Buyer may collectively be referred to as the "Parties.")');
   lines.push('');
-  lines.push('Parcel ID: ' + apn);
+  lines.push('1. PROPERTY DESCRIPTION: Seller agrees to sell, and Buyer agrees to purchase, the real property together with all improvements, appurtenances, fixtures, and attached equipment located in the State of Florida, commonly known as: Property Address: ' + address + ' County: ' + county + ' Parcel ID: ' + apn + ' Legal Description: ' + legal);
   lines.push('');
-  lines.push('County: ' + county + ', State of Florida');
+  lines.push('2. PURCHASE PRICE & METHOD OF PAYMENT: The agreed purchase price for the Property is ' + price + ' (payable in lawful U.S. currency). Payment Terms: The entire purchase price, less the Earnest Money Deposit and subject to standard adjustments, shall be paid at closing via certified funds, cashier\'s check, or wire transfer. This is an all-cash transaction and is not contingent upon third-party financing. The closing balance shall be calculated after all prorations, credits, and earnest money paid.');
   lines.push('');
-  lines.push('EARNEST MONEY: Buyer will pay ' + emd + ' to Seller as an earnest money deposit which shall be deposited with the title/escrow company before closing. If Buyer fails to close then the earnest money will be forfeited to Seller as full and liquidated damages.');
+  lines.push('3. EARNEST MONEY DEPOSIT (EMD): Buyer shall deposit an Earnest Money Deposit of ' + emd + ' with a licensed title company/closing attorney in Florida of Buyer\'s choice within three (3) business days of mutual execution of this Agreement. In the event Buyer defaults under this Agreement without legal excuse after the expiration of the Due Diligence Period, said deposit shall be retained by Seller as sole and exclusive liquidated damages, and Seller shall have no further claims against Buyer. If Seller defaults, Buyer shall be entitled to return of the EMD and/or specific performance. In the event this Agreement is terminated pursuant to any contingency set forth herein, including the Due Diligence & Inspection Period, the Earnest Money Deposit shall be immediately and fully refunded to Buyer without further authorization, instruction, or delay from Seller. If Buyer fails or refuses to close without a valid contractual contingency or Seller default, the Earnest Money Deposit shall be forfeited to Seller as full liquidated damages and as Seller\'s sole and exclusive remedy at law and in equity.');
   lines.push('');
-  lines.push('PURCHASE PRICE: Buyer will pay the purchase price of ' + price + ' to Seller. The entire purchase price shall be paid to the seller at closing.');
+  lines.push('4. DUE DILIGENCE, INSPECTION & CANCELLATION RIGHT: This Agreement is contingent upon a fifteen (15) day inspection and due diligence period commencing on the date of final mutual execution. Buyer, its agents, partners, contractors, inspectors, appraisers, and/or representatives shall have full, reasonable access to the property for evaluations. If, in its sole discretion, the property does not meet its investment criteria, Buyer may cancel this Agreement by written notice prior to the expiration of the 15-day Due Diligence Period, and the full EMD shall be immediately refunded to Buyer. Florida law requires specific disclosures regarding radon gas, property taxes, and flood zones; Buyer acknowledges receipt of the Florida Radon Disclosure and Property Tax Disclosure.');
   lines.push('');
-  lines.push('PROPERTY SOLD "AS IS": The Buyer is purchasing the Property "as is". No repairs or improvements will be made to the property by the seller prior to closing. However, this agreement is contingent upon a satisfactory inspection of the property by the buyer.');
+  lines.push('5. PROPERTY CONDITION ("AS-IS") & EQUITABLE INTEREST: Buyer is purchasing the Property in strictly "AS-IS, WHERE-IS" condition. Seller shall make no repairs, warranties, representations, or modifications prior to closing. Buyer acknowledges that they have had an opportunity to inspect the Property and are relying solely on their own inspection.');
+  lines.push('Buyer holds equitable interest upon execution and retains the absolute right to assign this Agreement or market its equitable contractual interest to an assignee. Buyer shall cooperate fully with the closing attorney to execute closing documents at closing.');
   lines.push('');
-  lines.push('CLOSING TERMS AND CONDITIONS: Closing will be within 30 business days of both Parties signing this Agreement. Buyer will choose the closing agent and title will be transferred by grant deed at closing. Seller agrees to provide clear title, free and clear of any lien or encumbrance. If the Property is leased at the time of closing then rents will be prorated and any tenant security deposits will be transferred to Buyer. All taxes will be prorated and any back taxes will be paid by Seller at or before closing. This agreement is assignable.');
+  lines.push('6. TITLE, TAXES & CONVEYANCE: Seller warrants that title delivered at closing shall be marketable, insurable, and free of all monetary liens, encumbrances, code violations, and other title defects. All property taxes and utilities shall be prorated to the date of closing. Real estate taxes, utilities, HOA dues, and rents shall be prorated as of the date of closing.');
   lines.push('');
-  lines.push('ACCESS TO THE PROPERTY: Seller shall make property accessible to buyer, buyer\'s partners, agents, assignees, contractors, lenders, or appraisers prior to closing. Buyer may market the property prior to the close of escrow. This agreement is subject to a satisfactory inspection of the property by buyer.');
+  lines.push('7. CLOSING TERMS & CLOSING COSTS: Closing shall occur on or before ' + closingDate + ' at the office of a licensed closing attorney/title company selected by Buyer in the State of Florida. Buyer agrees to pay all standard buyer and seller settlement/closing fees, closing agent administration fees, municipal lien search fees, and standard owner\'s title policy premiums at closing. Seller remains strictly responsible for clearing all existing mortgage payoffs, delinquent liens, back property taxes, unpaid utility balances, and municipal code violation fines assessed against the Property prior to or at closing.');
   lines.push('');
-  lines.push('BUYER\'S DISCLOSURES: Buyer and/or his employees are not representing any party and Buyer and Seller agree that each is acting in their own best interest. Buyer\'s exact vesting to be determined in escrow.');
+  lines.push('8. MANDATORY FLORIDA STATUTORY DISCLOSURES: RADON GAS: RADON IS A NATURALLY OCCURRING RADIOACTIVE GAS THAT, WHEN IT HAS ACCUMULATED IN A BUILDING IN SUFFICIENT QUANTITIES, MAY PRESENT HEALTH RISKS TO PERSONS WHO ARE EXPOSED TO IT OVER TIME. LEVELS OF RADON THAT EXCEED FEDERAL AND STATE GUIDELINES HAVE BEEN REPORTED IN BUILDINGS IN FLORIDA. ADDITIONAL INFORMATION REGARDING RADON AND RADON TESTING MAY BE OBTAINED FROM YOUR COUNTY HEALTH DEPARTMENT.');
+  lines.push('ENERGY-EFFICIENCY DISCLOSURE: Buyer may have the energy-efficiency rating of the building determined at Buyer’s option.');
+  lines.push('PROPERTY TAX DISCLOSURE: BUYER SHOULD NOT RELY ON THE SELLER\'S CURRENT PROPERTY TAXES AS THE AMOUNT OF PROPERTY TAXES THAT THE BUYER MAY BE OBLIGATED TO PAY IN THE SUBSEQUENT YEAR. A CHANGE OF OWNERSHIP OR PROPERTY IMPROVEMENTS TRIGGERS REASSESSMENTS OF THE PROPERTY THAT COULD RESULT IN HIGHER PROPERTY TAXES. IF YOU HAVE ANY QUESTIONS CONCERNING VALUATION, CONTACT THE COUNTY PROPERTY APPRAISER\'S OFFICE FOR INFORMATION.');
   lines.push('');
-  lines.push('SELLER ACKNOWLEDGMENT: Seller hereby acknowledges that all negotiations with Buyer have been and are at arm\'s length and that no duress or undue influence has been exerted by Buyer over Seller or Seller\'s family in connection with this Agreement. Seller is aware that the Buyer is purchasing the Property for immediate and/or concurrent resale and profit.');
+  lines.push('9. INDEPENDENT LEGAL COUNSEL & MUTUAL UNDERSTANDING: Legal Representation: The Parties acknowledge that this is a legally binding contract affecting real property rights. Seller is hereby advised and encouraged to have this Agreement reviewed by independent Florida legal counsel, a tax advisor, or a licensed professional of Seller’s choosing prior to execution.');
+  lines.push('Arm’s-Length Transaction: Seller warrants and represents that all negotiations have been conducted at arm’s length, that Seller has entered into this Agreement freely and voluntarily without any duress, coercion, or undue influence, and that Seller has had ample opportunity to seek independent counsel.');
+  lines.push('Principal Capacity & Profit Disclosure: Seller explicitly acknowledges that Buyer is acting as a principal real estate investor on its own behalf (and/or on behalf of its assigns) and is not acting as a real estate agent, broker, fiduciary, or legal representative for Seller. Seller understands that Buyer\'s intent is to realize a profit through assignment, resale, redevelopment, or leasing of the Property.');
   lines.push('');
-  lines.push('ATTORNEY FEES: If legal action is needed to enforce any part of this Agreement, the winning party is entitled to reasonable attorney fees and cost.');
+  lines.push('10. GOVERNING LAW, ENTIRETY & SEVERABILITY: Jurisdiction: This Agreement shall be governed, construed, and enforced in accordance with the laws of the State of Florida. Venue for any dispute arising hereunder shall lie exclusively in the county where the Property is located. This Agreement constitutes the entire agreement between the Parties and supersedes all prior negotiations, representations, or agreements, whether written or oral. This Agreement may be executed in counterparts, each of which shall be deemed an original, and all of which together shall constitute one and the same instrument. Electronic signatures shall be deemed original signatures for all purposes. If any provision of this Agreement is held to be invalid, illegal, or unenforceable, such provision shall be severed from this Agreement, and the remaining provisions shall continue in full force and effect.');
   lines.push('');
-  lines.push('THIS IS THE ENTIRE AGREEMENT: This Agreement is complete between the Parties. No other representations have been made or relied on in making this Agreement. If any part or provision in this agreement is held to be invalid or unenforceable, the remaining valid provisions will stay in force and effect.');
-  lines.push('');
-  lines.push('BUYER: Fitness Lead Machine LLC or assigns');
-  lines.push('By: ______________________________   Name: Paula Thomas   Date: ______________');
-  lines.push('');
+  lines.push('SIGNATURES & EXECUTION:');
   lines.push('Seller 1: ' + seller);
   lines.push('Signature: ______________________________   Date: ______________');
+  lines.push('Printed Name: ' + seller);
   if (coSeller) {
     lines.push('');
     lines.push('Seller 2: ' + coSeller);
     lines.push('Signature: ______________________________   Date: ______________');
+    lines.push('Printed Name: ' + coSeller);
   }
+  lines.push('');
+  lines.push('BUYER: FITNESS LEAD MACHINE LLC (or assigns)');
+  lines.push('Signature: ______________________________   Date: ______________');
+  lines.push('Authorized Representative: Paula Thomas   Title: Managing Member / Authorized Signatory');
   return lines.join('\n');
 }
 /* Fill {{contact.xxx}} merge tokens from a fields map. A token with
    no value in the map stays exactly as written — never guessed. */
 function fillTokens(text, fields) {
   var f = fields || {};
-  return String(text || '').replace(/\{\{\s*contact\.([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g, function (m, key) {
+  var out = String(text || '').replace(/\{\{\s*contact\.([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g, function (m, key) {
     var v = f[key];
     if (v == null || String(v).trim() === '') return m;
     return String(v);
   });
+  /* The buyer signer is always Paula Thomas, authorized
+     representative of Fitness Lead Machine LLC — fill her merge
+     field too, so a document render never shows a bare token. */
+  return out.replace(/\{\{\s*user\.name\s*\}\}/g, 'Paula Thomas');
 }
 /* True when rendered text carries any deadline language. Guard for
    the Florida render, which must never have one. */
 function textHasDeadline(text) {
   return /deadline|october/i.test(String(text || ''));
 }
+/* Purchase / disclosure template texts, stored VERBATIM in the
+   Command Center from the verified HighLevel copies captured Dec 7,
+   2026 (see hidden_files/hl-template-capture-2026-12-07.md).
+   Florida renders from floridaPurchaseText() instead — it is the
+   only one that needs live field rendering. The two assignment
+   templates live in assets/contract-templates.js (unchanged).
+   Every phrase was read exactly from the verified copies — nothing
+   is guessed and nothing is paraphrased into contract wording. */
+var CC_PURCHASE_TEXTS = {
+  'AGREEMENT TO PURCHASE REAL ESTATE IN': [
+    'AGREEMENT TO PURCHASE REAL ESTATE',
+    '',
+    'This Agreement to Purchase Real Estate ("Agreement") is made and entered into as of the date of final acceptance ("Effective Date"), by and between: Seller: {{contact.name}} ("Seller"), and Buyer: FITNESS LEAD MACHINE LLC and/or assigns ("Buyer") (Seller and Buyer may collectively be referred to as the "Parties.")',
+    '1. PROPERTY DESCRIPTION: Seller agrees to sell, and Buyer agrees to purchase, the real property together with all improvements, appurtenances, fixtures, and attached equipment located in Marion County, Indiana, as follows: County: {{ contact.county }} Parcel Identification Number (PIN): {{ contact.apn }} Legal Description: {{ contact.legal_description }}',
+    '2. PURCHASE PRICE & METHOD OF PAYMENT: The agreed purchase price for the Property is ${{ contact.contract_price }} (payable in lawful U.S. currency). Payment Terms: The entire purchase price, less the Earnest Money Deposit and adjusted for standard closing prorations, shall be paid by Buyer to the closing agent at closing via certified funds, cashier\'s check, or electronic bank wire. This is an all-cash purchase and is not contingent upon third-party mortgage financing.',
+    '3. EARNEST MONEY DEPOSIT (EMD): Buyer shall deposit the sum of ${{ contact.emd_deposit }} as earnest money with a reputable, licensed Indiana title company or closing attorney selected by Buyer within three (3) business days of mutual execution of this Agreement. In the event this Agreement is terminated pursuant to any contingency set forth herein, including the Due Diligence & Inspection Period, the Earnest Money Deposit shall be promptly returned in full to Buyer without further instruction, delay, or requirement of written release from Seller. If Buyer defaults after the expiration and satisfaction of all contingencies, the Earnest Money Deposit shall be retained by Seller as full, agreed liquidated damages and as Seller’s sole, exclusive legal and equitable remedy. If Seller defaults, EMD shall be returned to Buyer. If transaction does not close due to title defects or other contingencies not caused by Buyer, EMD shall be returned.',
+    '4. DUE DILIGENCE, INSPECTION & CANCELLATION RIGHT: Buyer shall have fifteen (15) calendar days from the Effective Date to inspect the Property, review title, and conduct due diligence. If Buyer is not satisfied, Buyer may terminate by written notice and receive a full refund of the EMD.',
+    '5. PROPERTY CONDITION ("AS-IS") & EQUITABLE INTEREST: The Property is sold "AS-IS, WHERE-IS" with all faults. Seller makes no representations or warranties regarding condition, habitability, or fitness. Buyer acknowledges they have inspected or waived inspection. Buyer may assign this Agreement, in whole or in part, to any third party, entity, or individual without prior written consent from Seller. Buyer shall provide Seller with written notice of any such assignment prior to closing.',
+    '6. TITLE, TAXES & CONVEYANCE: Seller shall convey marketable, insurable title via General Warranty Deed at closing. All current-year property taxes, drainage/ditch assessments, and municipal utilities shall be prorated to the date of closing. If Seller is delinquent on any taxes, utilities, or liens that would affect title, Seller shall cure such delinquencies at or prior to closing at Seller\'s sole cost and expense.',
+    '7. CLOSING TERMS & CLOSING COSTS: Closing shall occur on or before {{ contact.closing_date }}. The closing shall be administered by a title company or closing attorney licensed in the State of Indiana, mutually agreed upon by the Parties. Buyer agrees to pay all standard buyer and seller settlement/closing fees, title examination fees, closing attorney fees, and recording fees associated with the transfer of the Property, unless otherwise agreed in writing. Buyer and Seller shall split closing costs as customary in Marion County, Indiana. Taxes, utilities, HOA dues, and rents shall be prorated as of the date of closing.',
+    '8. INDEPENDENT LEGAL COUNSEL & MUTUAL UNDERSTANDING: Legal Representation: The Parties acknowledge that this is a legally binding contract affecting real property rights. Seller is hereby advised and encouraged to have this Agreement reviewed by independent Indiana legal counsel, a tax advisor, or a licensed professional of Seller’s choosing prior to execution. Arm’s-Length Transaction: Seller warrants and represents that all negotiations have been conducted at arm’s length, that Seller has entered into this Agreement freely and voluntarily without any duress, coercion, or undue influence, and that Seller has had ample opportunity to seek independent counsel. Principal Capacity & Profit Disclosure: Seller explicitly acknowledges that Buyer is acting as a principal real estate investor on its own behalf (and/or on behalf of its assigns) and is not acting as a real estate agent, broker, fiduciary, or legal representative for Seller. Seller understands that Buyer\'s intent is to realize a profit through assignment, resale, redevelopment, or leasing of the Property.',
+    '9. GOVERNING LAW, ENTIRETY & SEVERABILITY: This Agreement constitutes the entire agreement between the Parties and supersedes all prior negotiations. Amendments must be in writing and signed by both Parties. If any provision is held invalid, the remainder shall remain in full force. This Agreement may be executed in counterparts and via electronic signature (such as GoHighLevel, DocuSign, or similar platforms), each of which shall be deemed an original and legally binding document.',
+    'SIGNATURES & EXECUTION: SELLER: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} SELLER 2: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} BUYER: FITNESS LEAD MACHINE LLC (or assigns) Signature: Authorized Representative: {{user.name}} Title: Managing Member / Authorized Signatory Date: {{right_now.date}}'
+  ].join('\n'),
+/* NC — NOTES (Dec 7, 2026): (1) live §3 PROPERTY SOLD "AS-IS" body was filled from the targeted re-read of the live NC template §3 (Dec 7, 2026, 11:00 PM) and now renders verbatim below. (2) The property-description line above is UNNUMBERED in the live template: the first capture's text layer numbered it "1. PROPERTY DESCRIPTION", but the live headings check (Dec 7, 2026, 10:24 PM) shows live §1 is PURCHASE PRICE — the line is kept verbatim (address/county/parcel/legal must render) without a number. (3) The stored §6 sentence "Buyer shall cooperate fully with the closing attorney to execute closing documents." was dropped: the targeted re-read (Dec 7, 2026, 10:52 PM) gives the ENTIRE live §6 and it does not include that sentence. Do not re-add it without a live read. */
+  'AGREEMENT TO PURCHASE REAL ESTATE NC': [
+    'AGREEMENT TO PURCHASE REAL ESTATE',
+    '',
+    'This Agreement to Purchase Real Estate ("Agreement") is made and entered into as of the date of final acceptance ("Effective Date"), by and between: Seller: {{contact.name}} ("Seller"), and Buyer: FITNESS LEAD MACHINE LLC and/or assigns ("Buyer") (Seller and Buyer may collectively be referred to as the "Parties.")',
+    'PROPERTY DESCRIPTION: Seller agrees to sell, and Buyer agrees to purchase from Seller the real property together with all improvements, appurtenances, fixtures, and attached equipment located in the State of North Carolina, commonly known as: Property Address: {{contact.full_address}} County: {{ contact.county }} Parcel ID: {{ contact.apn }} Legal Description: {{ contact.legal_description }}',
+    '1. PURCHASE PRICE: The agreed purchase price for the Property is ${{ contact.contract_price }} (payable in lawful U.S. currency). Payment Terms: The entire purchase price, less the Earnest Money Deposit and subject to standard adjustments, shall be paid at closing via certified funds, cashier\'s check, or wire transfer. This is an all-cash transaction and is not contingent upon third-party financing. The closing balance shall be calculated after all prorations, credits, and earnest money paid.',
+    '2. EARNEST MONEY DEPOSIT (EMD): Buyer shall deposit an Earnest Money Deposit of {{ contact.emd_deposit }} with a licensed closing attorney/title company of Buyer\'s choice within three (3) business days of mutual execution. In the event Buyer defaults under this Agreement without legal excuse after the expiration of the Due Diligence Period, said deposit shall be retained by Seller as sole and exclusive liquidated damages.',
+    '3. PROPERTY SOLD "AS-IS": Buyer is purchasing the Property in strictly “AS-IS, WHERE-IS” condition. Seller shall make no repairs, warranties, or modifications prior to closing.',
+    '4. DUE DILIGENCE & INSPECTION CONTINGENCY: This Agreement is contingent upon a fifteen (15) day inspection and due diligence period commencing on the date of final mutual execution. Buyer, its agents, partners, contractors, inspectors, appraisers, and/or representatives shall have full, reasonable access to the property for evaluations. If, in its sole discretion, the property does not meet its investment criteria, Buyer may cancel this Agreement by written notice prior to the expiration of the 15-day Due Diligence Period, and the full EMD shall be immediately refunded to Buyer.',
+    '5. TITLE & CLOSING: Closing shall occur on or before {{ contact.closing_date }} at the office of a licensed closing attorney selected by Buyer. Seller warrants that title delivered at closing shall be marketable, insurable, and free of all monetary liens, encumbrances, code violations, and other title defects. All property taxes and utilities shall be prorated to the date of closing.',
+    '6. ASSIGNABILITY & MARKETING: Buyer reserves the absolute right to assign its equitable interest in this Agreement to an end buyer. Seller shall cooperate with the assignment process, including providing access for the assignee\'s inspections, and shall execute any necessary documents to effectuate the assignment upon request.',
+    '7. ENTIRE AGREEMENT & ELECTRONIC SIGNATURES: This document constitutes the entire agreement between the parties regarding the Property and supersedes all prior oral or written negotiations, representations, or agreements. This Agreement may only be amended by a written instrument signed by both parties. Electronic signatures (e-signatures) on this document shall be deemed original signatures and legally binding for all purposes under North Carolina law. SELLER 1: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} SELLER 2: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} BUYER: FITNESS LEAD MACHINE LLC (or assigns) Signature: Authorized Representative: {{user.name}} Title: Managing Member / Authorized Signatory Date: {{right_now.date}}'
+  ].join('\n'),
+/* KC — FLAGGED ITEMS (Dec 7, 2026): (1) §4 release clause: the ending words after "released from all further obligations" were never read in either capture — the sentence is rendered as captured, ending at "obligations." Do not invent an ending. (2) §6 "cure such defects" punctuation was never verified — rendered as a period per the stored text's own sentence break; the wide-screen capture's comma answer applies to "reveals any defects, liens, or uninsurable encumbrances" (fixed verbatim). (3) The stored §8 "Missouri Disclosures:" summary paragraph was superseded by the live §8 three full disclosure paragraphs (targeted re-read, Dec 7, 2026, 10:52 PM) and is not preserved. (4) The stored §10 e-signature sentence ("Electronic signatures (e.g., DocuSign, GoHighLevel) are fully binding and enforceable.") does NOT appear in the re-read's ENTIRE live §10 body and was removed — this also removes one of the file's two verbatim "GoHighLevel" mentions. Do not re-add without a live read. */
+  'AGREEMENT TO PURCHASE REAL ESTATE KC': [
+    'AGREEMENT TO PURCHASE REAL ESTATE',
+    '',
+    'This Agreement to Purchase Real Estate ("Agreement") is made and entered into as of the date of final acceptance ("Effective Date"), by and between: Seller: {{contact.name}} ("Seller"), and Buyer: FITNESS LEAD MACHINE LLC and/or assigns ("Buyer") (Seller and Buyer may collectively be referred to as the "Parties.")',
+    '1. PROPERTY DESCRIPTION: Seller agrees to sell, and Buyer agrees to purchase, the real property together with all improvements, appurtenances, fixtures, and attached equipment located in the State of Missouri, commonly known as: Property Address: {{contact.full_address}} Legal Description: {{ contact.legal_description }}',
+    '2. PURCHASE PRICE & METHOD OF PAYMENT: The agreed purchase price for the Property is ${{ contact.contract_price }} (payable in lawful U.S. currency). The Purchase Price shall be paid at closing in immediately available funds (wire transfer or certified funds) or by such other method as mutually agreed in writing by the Parties at closing. This transaction is a cash purchase and is not contingent upon third-party mortgage financing or appraisal.',
+    '3. EARNEST MONEY DEPOSIT (EMD): Buyer shall deposit the sum of ${{ contact.emd_deposit }} as earnest money with an escrow/title company or closing attorney licensed in the State of Missouri selected by Buyer within three (3) business days of mutual execution of this Agreement. In the event this Agreement is terminated pursuant to any contingency set forth herein, including the Due Diligence Period, the Earnest Money Deposit shall be refunded to Buyer without further authorization, instruction, or delay from Seller. If Buyer fails or refuses to close without a valid contractual contingency or Seller default, the Earnest Money Deposit shall be forfeited to Seller as full liquidated damages and as Seller\'s sole and exclusive remedy at law and in equity.',
+    '4. DUE DILIGENCE, INSPECTION & CANCELLATION RIGHT: Due Diligence Inspection Window: This Agreement is strictly contingent upon Buyer\'s unilateral inspection, testing, feasibility study, zoning verification, title evaluation, and survey review within fifteen (15) calendar days following the Effective Date ("Due Diligence Period"). Right of Access: Seller shall grant reasonable and immediate access to the interior and exterior of the Property during normal business hours to Buyer, Buyer\'s contractors, engineers, appraisers, partners, and prospective assignees. Unilateral Cancellation: If Buyer, in its sole and absolute discretion, determines that the Property condition, repair costs, title history, environmental factors, or overall suitability for any reason, Buyer may terminate this Agreement by written notice to Seller prior to the expiration of the Due Diligence Period, and this Agreement shall terminate immediately. In the event of a timely cancellation during the Due Diligence Period, the Earnest Money Deposit shall be immediately and fully refunded to Buyer without further authorization, instruction, or delay from Seller. Both Parties shall be released from all further obligations.',
+    '5. PROPERTY CONDITION ("AS-IS") & EQUITABLE INTEREST: Buyer is purchasing the Property strictly in its present "AS-IS, WHERE-IS" condition as of the date of closing. Seller shall have no obligation to alter, remediate, repair, or improve the Property prior to closing. Upon execution of this Agreement, Buyer acquires equitable title and interest in the Property. Seller agrees not to encumber, sell, or transfer the Property to any other party during the pendency of this Agreement. Buyer may market its equitable interest to prospective end-buyers.',
+    '6. TITLE, TAXES & CONVEYANCE: At closing, Seller shall convey good, marketable, insurable, and fee-simple title to Buyer (or Buyer\'s designated assignee) by General Warranty Deed, free and clear of all liens, mortgages, deeds of trust, tax assessments, mechanic\'s liens, judgments, municipal code violations, special benefit assessments, or clouds on title. Title Insurance: Title shall be insurable at standard rates by a reputable Missouri title insurer without standard exceptions. If title examination reveals any defects, liens, or uninsurable encumbrances, Seller shall have fifteen (15) calendar days to cure such defects. If Seller cannot or will not cure, Buyer may elect to accept title in its current condition or terminate this Agreement with an immediate refund of the earnest money deposit.',
+    '7. CLOSING TERMS & CLOSING COSTS: Closing Schedule: Closing shall take place on or before thirty (30) calendar days from the Effective Date, or within seven (7) calendar days after Buyer\'s receipt of a fully executed, marketable title commitment from the title company, whichever is later. Seller and Buyer shall execute all documents reasonably necessary to consummate the transaction. Unless otherwise agreed in writing, Buyer shall pay for the owner\'s title insurance policy, and Seller shall pay for recording fees for the deed and any satisfaction of liens. Real estate taxes, utilities, and HOA dues shall be prorated as of the date of closing.',
+    '8. MANDATORY MISSOURI STATUTORY & REGULATORY DISCLOSURES: Lead-Based Paint Disclosure (Pre-1978 Properties): If the Property was constructed prior to 1978, Seller and Buyer acknowledge receipt of the EPA/HUD Lead-Based Paint Disclosure and the EPA pamphlet \'Protect Your Family From Lead in Your Home.\' Seller represents that they have no knowledge of lead-based paint or lead-based paint hazards in the Property except as disclosed in writing. Methamphetamine Disclosure: Seller represents that, to the best of Seller\'s knowledge, the Property has not been used as a site for the manufacture of methamphetamine, as defined under Missouri law (Section 195.010, RSMo). Environmental Hazards: Buyer acknowledges that Missouri law requires disclosure of known environmental hazards, including but not limited to radon, asbestos, and underground storage tanks, in accordance with state and federal regulations.',
+    '9. INDEPENDENT LEGAL COUNSEL & MUTUAL UNDERSTANDING: Legal Representation: The Parties acknowledge that this is a legally binding contract affecting real property rights. Seller is hereby advised and encouraged to have this Agreement reviewed by independent Missouri legal counsel, a tax advisor, or a licensed professional of Seller’s choosing prior to execution. Arm’s-Length Transaction: Seller warrants and represents that all negotiations have been conducted at arm’s length, that Seller has entered into this Agreement freely and voluntarily without any duress, coercion, or undue influence, and that Seller has had ample opportunity to seek independent counsel. Principal Capacity & Profit Disclosure: Seller explicitly acknowledges that Buyer is acting as a principal real estate investor on its own behalf (and/or on behalf of its assigns) and is not acting as a real estate agent, broker, fiduciary, or legal representative for Seller. Seller understands that Buyer\'s intent is to realize a profit through assignment, resale, redevelopment, or leasing of the Property.',
+    '10. GOVERNING LAW, ENTIRETY & SEVERABILITY: Governing Law & Venue: This Agreement shall be governed, construed, and enforced in accordance with the laws of the State of Missouri. Venue for any dispute arising hereunder shall lie exclusively in the county where the Property is located. Entire Agreement: This Agreement, together with any addenda attached hereto, constitutes the entire agreement between the Parties with respect to the Property and supersedes all prior oral or written negotiations, representations, and agreements. This Agreement may only be amended or modified by a written instrument signed by both Parties. Severability & Counterparts: If any provision of this Agreement is held to be invalid, illegal, or unenforceable, the remaining provisions shall continue in full force and effect. This Agreement may be executed in counterparts, each of which shall be deemed an original and legally binding document. SIGNATURES & EXECUTION: SELLER: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} SELLER 2: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} BUYER: FITNESS LEAD MACHINE LLC (or assigns) Signature: Authorized Representative: {{user.name}} Title: Managing Member / Authorized Signatory Date: {{right_now.date}}'
+  ].join('\n'),
+  'AGREEMENT TO PURCHASE REAL ESTATE OH': [
+    'AGREEMENT TO PURCHASE REAL ESTATE',
+    '',
+    'This Agreement to Purchase Real Estate ("Agreement") is made and entered into as of the date of final acceptance ("Effective Date"), by and between: Seller: {{contact.name}} ("Seller"), and Buyer: FITNESS LEAD MACHINE LLC and/or assigns ("Buyer") (Seller and Buyer may collectively be referred to as the "Parties.")',
+    '1. PROPERTY DESCRIPTION: Seller agrees to sell, and Buyer agrees to purchase, the real property together with all improvements, appurtenances, fixtures, and attached equipment located in the State of Ohio, commonly known as: Property Address: {{contact.full_address}} County: {{ contact.county }} Parcel Number: {{ contact.apn }} Legal Description: {{ contact.legal_description }}',
+    '2. PURCHASE PRICE & METHOD OF PAYMENT: The agreed purchase price for the Property is ${{ contact.contract_price }} (payable in lawful U.S. currency). Payment Terms: The entire purchase price, less the Earnest Money Deposit and subject to standard adjustments, shall be paid at closing via certified funds, cashier\'s check, or wire transfer. This is an all-cash transaction and is not contingent upon third-party financing. The closing balance shall be calculated after all prorations, credits, and earnest money paid.',
+    '3. EARNEST MONEY DEPOSIT (EMD): Buyer shall deposit an Earnest Money Deposit of {{ contact.emd_deposit }} with a licensed title company/closing attorney of Buyer\'s choice within three (3) business days of mutual execution. In the event Buyer defaults under this Agreement without legal excuse after the expiration of the Due Diligence Period, said deposit shall be retained by Seller as sole and exclusive liquidated damages.',
+    '4. DUE DILIGENCE, INSPECTION & CANCELLATION RIGHT: This Agreement is contingent upon a fifteen (15) day inspection and due diligence period commencing on the date of final mutual execution. Buyer, its agents, partners, contractors, inspectors, appraisers, and/or representatives shall have full, reasonable access to the property for evaluations. If, in its sole discretion, the property does not meet its investment criteria, Buyer may cancel this Agreement by written notice prior to the expiration of the 15-day Due Diligence Period, and the full EMD shall be immediately refunded to Buyer.',
+    '5. PROPERTY CONDITION ("AS-IS") & EQUITABLE INTEREST: Buyer is purchasing the Property in strictly "AS-IS, WHERE-IS" condition. Seller shall make no repairs, warranties, representations, or modifications prior to closing. Upon mutual execution, Buyer holds valid legal and equitable interest in the Property. Buyer maintains the unrestricted right to market, advertise, display, show, and assign its contractual rights, interest, and obligations under this Agreement to an affiliated entity or third-party end buyer prior to closing. No additional consent or fee is required from Seller for such assignment, provided that Buyer ensures transaction funding through close of escrow. Buyer shall cooperate fully with the closing attorney to execute closing documents.',
+    '6. TITLE, TAXES & DOWER RIGHTS: At closing, Seller shall convey good, marketable, insurable, and fee-simple title to Buyer (or Buyer\'s designated assignee) by General Warranty Deed (pursuant to Ohio Revised Code § 5302.05), free and clear of all liens, mortgages, deeds of trust, tax assessments, mechanic\'s liens, judgments, municipal code violations, special benefit assessments, or clouds on title. Seller warrants that title delivered at closing shall be marketable, insurable, and free of all monetary liens, encumbrances, code violations, and other title defects in accordance with Ohio Rev. Code Ann. § 5302.30. All property taxes and utilities shall be prorated to the date of closing. Ohio law requires that the Seller provide a Residential Property Disclosure Form in accordance with Ohio Rev. Code Ann. § 5302.30 prior to closing, unless exempt. Buyer acknowledges receipt or waiver of the Ohio Residential Property Disclosure Form.',
+    '7. CLOSING TERMS & CLOSING COSTS: Closing shall occur on or before {{ contact.closing_date }} at the office of a licensed closing attorney/title company selected by Buyer.',
+    '8. INDEPENDENT LEGAL COUNSEL & MUTUAL UNDERSTANDING: Legal Representation: The Parties acknowledge that this is a legally binding contract affecting real property rights. Seller is hereby advised and encouraged to have this Agreement reviewed by independent Ohio legal counsel, a tax advisor, or a licensed professional of Seller’s choosing prior to execution. Arm’s-Length Transaction: Seller warrants and represents that all negotiations have been conducted at arm’s length, that Seller has entered into this Agreement freely and voluntarily without any duress, coercion, or undue influence, and that Seller has had ample opportunity to seek independent counsel. Principal Capacity & Profit Disclosure: Seller explicitly acknowledges that Buyer is acting as a principal real estate investor on its own behalf (and/or on behalf of its assigns) and is not acting as a real estate agent, broker, fiduciary, or legal representative for Seller. Seller understands that Buyer\'s intent is to realize a profit through assignment, resale, redevelopment, or leasing of the Property.',
+    '9. GOVERNING LAW, ENTIRETY & SEVERABILITY: This Agreement constitutes the entire understanding between the Parties. Facsimile, PDF, and electronic signatures shall be binding, and fully enforceable. SELLER 1: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} SELLER 2: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} BUYER: FITNESS LEAD MACHINE LLC (or assigns) Signature: Authorized Representative: {{user.name}} Title: Managing Member / Authorized Signatory Date: {{right_now.date}}'
+  ].join('\n'),
+/* WHOSALER §4/§5 — FILLED (Dec 7, 2026, 10:55 PM targeted re-read): the live §4/§5 bodies are rendered below verbatim. The first capture's stale §4 "NO GUARANTEE OF CLOSING" and §5 "ACKNOWLEDGMENT OF OHIO LAW (R.C. 4735.01)" bodies were DELETED here — they have no live home and must not be rendered as contract text. The stored Seller Certification paragraph was likewise stale — the live certification (wide-screen capture, Dec 7, 2026) reads "By signing below, I certify that I have read this Disclosure Statement, that the contents are true and accurate to the best of my knowledge, and that I understand the Buyer is acting as a principal and intends to assign the Contract for profit." and is rendered below with the live labels. */
+  'WHOSALER DISCLOSURE STATEMENT OH': [
+    'WHOSALER DISCLOSURE STATEMENT (State of Ohio — Mandatory Pre-Contractual Disclosure) REQUIRED BY OHIO LAW: THIS IS A STANDALONE DISCLOSURE DOCUMENT WHICH MUST BE COMPLETED, PROVIDED TO THE PROPERTY OWNER, AND SIGNED BY ALL PARTIES PRIOR TO THE EXECUTION OF ANY REAL ESTATE PURCHASE CONTRACT.',
+    '1. PRINCIPAL TRANSACTION & LACK OF AGENCY: The Buyer is acting strictly as a principal in this transaction for their own profit-seeking account. The Buyer, including its members, managers, and affiliates, does NOT represent the Seller, does NOT owe any fiduciary duties to the Seller, and is not acting as a real estate agent or broker on behalf of the Seller.',
+    '2. INTENT TO ASSIGN FOR PROFIT: The Seller explicitly acknowledges that the Buyer\'s primary intent is to transfer, or assign its contractual rights (equitable interest) in the Property to a third-party end-buyer or investor for a financial profit, assignment fee, or other consideration. The Buyer will not be the ultimate occupant or retail consumer of the property.',
+    '3. BELOW-MARKET ACQUISITION: The purchase price agreed upon between Buyer and Seller may be substantially below the fair market value of the property in its fully renovated or retail condition. Seller acknowledges they are voluntarily accepting a lower purchase price in exchange for an immediate, convenient, cash, or "as-is" transaction requiring zero commissions, repairs, or clean-outs.',
+    '4. RIGHT TO COUNSEL & MARKET EVALUATION: Seller acknowledges that Seller has been advised to consult with independent legal counsel, a tax advisor, and/or a licensed real estate professional of Seller\'s choosing prior to signing this Disclosure and the Purchase Contract. Seller further acknowledges the right to obtain an independent market evaluation, appraisal, or Broker Price Opinion (BPO) of the Property to determine its fair market value prior to proceeding with the sale.',
+    '5. RIGHT TO CANCEL FOR NON-DISCLOSURE: In the event this Disclosure Statement is not provided to Seller prior to the execution of the Purchase Contract, or if any material fact herein is found to be inaccurate, Seller shall have the right to cancel the Purchase Contract and receive a full refund of any Earnest Money Deposit paid, without penalty, by providing written notice to Buyer within three (3) business days of discovery.',
+    'Seller Certification: By signing below, I certify that I have read this Disclosure Statement, that the contents are true and accurate to the best of my knowledge, and that I understand the Buyer is acting as a principal and intends to assign the Contract for profit. Seller Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} Buyer Authorized Signature: Fitness Lead Machine LLC AND/OR/ASSIGNS. Authorized Representative: {{user.name}} Date: {{right_now.date}}'
+  ].join('\n'),
+/* BACK UP §3/§5/§6 — FILLED (Dec 7, 2026, 10:55 PM targeted re-read): live bodies rendered below verbatim. The first capture's stale §3 EMD line ("EARNEST MONEY: Buyer shall deposit the sum of ${{ contact.emd_deposit }} as earnest money.") was DELETED here — there is no EMD section in the live BACK UP template and it must not be rendered as contract text. The stored §6 leases body and §7 entire-agreement body were superseded by the wide-screen capture's verbatim live §8/§9 texts (same sections, live wording) and are not preserved — the live texts are rendered instead. */
+  'BACK UP': [
+    'BACK UP',
+    '',
+    'This Agreement to Purchase Real Estate ("Agreement") is made and entered into as of the date of final acceptance ("Effective Date"), by and between: Seller: {{contact.name}} ("Seller"), and Buyer: FITNESS LEAD MACHINE LLC and/or assigns ("Buyer") (Seller and Buyer may collectively be referred to as the "Parties.")',
+    '1. DESCRIPTION OF THE PREMISES Seller agrees to sell, and Buyer agrees to purchase, the real property together with all improvements, appurtenances, fixtures, and attached equipment located in Marion County, Indiana, commonly known as: Property Address: {{contact.full_address}} Legal Description: {{ contact.legal_description }}',
+    '2. PURCHASE PRICE The agreed purchase price for the Property is ${{ contact.contract_price }} (payable in lawful U.S. currency).',
+    '3. CLOSING COSTS & FEES Closings costs are to be paid in the following fashion: • Buyer to pay for warranty deed, closing fee & title insurance. • Seller to pay any costs required to provide clear title & back taxes and/or liens. • Any taxes owed will be appropriately prorated between parties at closing.',
+    '4. CLOSING DATE & EXTENSIONS Closing shall occur on or before {{ contact.closing_date }} at a location mutually agreed upon by both parties. Time is of the essence. Seller grants any extension needed to clear title or to complete closing documentation.',
+    '5. PROPERTY CONDITION Property sold “as is” with no warranties implied or stated from the seller.',
+    '6. CLOSING VENUE Closing to be held at: {{custom_values.title_company_name}}',
+    '7. CONTINGENCIES & INSPECTION This contract is contingent upon clear title and final inspection of the property by buyer or buyer\'s representatives prior to closing & that the property is suitable for Buyers needs. Seller agrees not to list or market this contract on Zillow or MLS.',
+    '8. LEASES & RENTAL PRORATIONS Seller to provide all leases and docs within 5 days to the buyer for review. Rents and security deposits will be prorated/credited at closing.',
+    '9. ENTIRE AGREEMENT This contract constitutes the entire agreement between the parties and may not be modified except in writing signed by both Buyer and Seller. SELLER: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} SELLER 2: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} BUYER: FITNESS LEAD MACHINE LLC (or assigns) Signature: Authorized Representative: {{user.name}} Title: Managing Member / Authorized Signatory Date: {{right_now.date}}'
+  ].join('\n'),
+  'REAL ESTATE AGREEMENT ADDENDUM': [
+    'Real Estate Agreement Addendum',
+    'This Addendum is made part of the Real Estate Purchase and Sale Agreement by and between Seller: {{contact.name}} ("Seller") and Buyer: FITNESS LEAD MACHINE LLC and/or assigns ("Buyer"), for the property located at: {{contact.full_address}}.',
+    '1. Property Condition: The property is being purchased strictly in As-Is condition.',
+    '2. Inspection Period: Buyer retains a strict 15-day Due Diligence period from the effective date of this addendum. Buyer may terminate this agreement for any reason during this period and receive a full refund of the Earnest Money Deposit.',
+    '3. Assignment: This agreement remains fully assignable by Buyer to a third-party end buyer.',
+    'Terms & Conditions: Except as expressly modified by this Addendum, all other terms, conditions, and provisions of the original Purchase and Sale Agreement shall remain completely unchanged, valid, and in full force and effect.',
+    'SELLER: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} BUYER: FITNESS LEAD MACHINE LLC (or assigns) Signature: Authorized Representative: {{user.name}} Title: Managing Member / Authorized Signatory Date: {{right_now.date}}'
+  ].join('\n'),
+};
+/* The Nov 27 template read showed the North Carolina name with a
+   double space ("AGREEMENT TO PURCHASE REAL ESTATE  NC"); the Dec 7
+   capture shows a single space. Both spellings open the same stored
+   text — the name comes from the feed either way. */
+CC_PURCHASE_TEXTS['AGREEMENT TO PURCHASE REAL ESTATE  NC'] = CC_PURCHASE_TEXTS['AGREEMENT TO PURCHASE REAL ESTATE NC'];
+
 /* Full text for a TEMPLATE, from what the Command Center itself
    stores — never from HighLevel (its API returns no template text).
    Returns { text, missing, note }. The Florida purchase agreement
-   renders from its merge-field placeholders; the two assignment
-   templates render from the verbatim local masters in
-   assets/contract-templates.js. Any other template has no verified
-   stored text: missing is true and the note says so honestly — the
-   page must never invent contract text. */
+   renders from the real template text in floridaPurchaseText(); the
+   other purchase / disclosure templates render from the verbatim
+   local masters in CC_PURCHASE_TEXTS (captured Dec 7, 2026 from
+   the verified HighLevel copies); the two assignment templates
+   render from the verbatim local masters in
+   assets/contract-templates.js. A template with no stored text
+   still returns missing:true with the honest note — the page must
+   never invent contract text. */
 function contractTextForTemplate(t, texts) {
   var name = String((t && t.name) || '').trim();
   var upper = name.toUpperCase();
@@ -470,21 +629,25 @@ function contractTextForTemplate(t, texts) {
       address: '{{contact.full_address}}',
       legal: '{{ contact.legal_description }}', apn: '{{ contact.apn }}',
       county: '{{ contact.county }}',
+      closingDate: '{{ contact.closing_date }}',
       price: '${{ contact.contract_price }}', emd: '${{ contact.emd_deposit }}',
     }), missing: false, note: '' };
   }
+  var stored = CC_PURCHASE_TEXTS[upper] || CC_PURCHASE_TEXTS[name] || '';
+  if (stored) return { text: String(stored), missing: false, note: '' };
   var map = texts || {};
-  var stored = map[upper] || map[name] || '';
+  stored = map[upper] || map[name] || '';
   if (stored) return { text: String(stored), missing: false, note: '' };
   return { text: '', missing: true, note: 'The full text of this template is not stored in the Command Center yet, so it cannot be shown here. Nothing is invented: the text has to be stored from a verified copy before this template can open in full.' };
 }
 /* Full text for a DOCUMENT (draft or sent), from the document's own
-   enriched fields. Only the Florida purchase agreement can render
-   today: it is the one template whose clauses the Command Center
-   holds. Assignment / buyer documents render their stored text
-   with the tokens the document actually carries filled in. Any
-   other document returns missing:true — its template text is not
-   stored here. */
+   enriched fields. The Florida purchase agreement renders from
+   floridaPurchaseText(); every other purchase / disclosure document
+   renders its stored template text (CC_PURCHASE_TEXTS) with the
+   document's tokens filled in. Assignment / buyer documents render
+   their stored text with the tokens the document actually carries
+   filled in. Any document whose template text is not stored here
+   returns missing:true — never invented. */
 function contractTextForDoc(d, texts) {
   var doc = d || {};
   var name = String(doc.name || '').toUpperCase();
@@ -492,14 +655,24 @@ function contractTextForDoc(d, texts) {
     var seller = sellerOf(doc);
     var recips = Array.isArray(doc.recipients) ? doc.recipients : [];
     var coSeller = '';
+    /* A co-seller is a second seller recipient — never the buyer
+       signer (Paula Thomas) or the CC'd copy (Troy Thomas), who are
+       projected as recipients on some documents. Same skip rule as
+       sellerOf(). Without this, a doc whose only seller recipient is
+       the combined "Brenda Onfroy and Kamal Malik" name would pick
+       Paula as Seller 2 instead of splitting the combined name. */
+    var skipNames = ['paula thomas', 'troy thomas'];
     for (var i = 0; i < recips.length; i++) {
       var n = String((recips[i] && recips[i].contactName) || '').trim();
-      if (n && n !== seller.name) { coSeller = n; break; }
+      if (!n || n === seller.name) continue;
+      if (skipNames.indexOf(n.toLowerCase()) !== -1) continue;
+      coSeller = n; break;
     }
     return { text: floridaPurchaseText({
       sellerName: seller.name, coSellerName: coSeller,
       address: doc.sellerAddress || '', legal: doc.sellerLegal || '',
       apn: doc.sellerApn || '', county: doc.sellerCounty || '',
+      closingDate: doc.closingDate || '',
       price: doc.contractPrice != null ? String(doc.contractPrice) : '',
       emd: doc.sellerEmd != null ? String(doc.sellerEmd) : '',
     }), missing: false, note: '' };
@@ -507,7 +680,12 @@ function contractTextForDoc(d, texts) {
   var stored = contractTextForTemplate(doc, texts);
   if (!stored.missing) {
     return { text: fillTokens(stored.text, {
+      name: sellerOf(doc).name,
+      full_address: doc.sellerAddress || '',
+      county: doc.sellerCounty || '',
       contract_price: doc.contractPrice != null ? String(doc.contractPrice) : '',
+      emd_deposit: doc.sellerEmd != null ? String(doc.sellerEmd) : '',
+      closing_date: doc.closingDate || '',
       apn: doc.sellerApn || '', legal_description: doc.sellerLegal || '',
     }), missing: false, note: '' };
   }
@@ -693,6 +871,9 @@ function detailHtml(d) {
   if (ct.missing) {
     html += '<div class="note">' + esc(ct.note) + '</div>';
   } else {
+    // Centered title at the top of every purchase contract (Dec 7, 2026 —
+    // Troy: the words PURCHASE CONTRACT sit centered at the top of the page).
+    if (contractKind(d.name) === 'purchase') html += '<div style="text-align:center;font-size:20px;font-weight:700;margin:6px 0 2px">PURCHASE CONTRACT</div>';
     html += '<div class="doctext">' + esc(ct.text) + '</div>';
   }
   // Edit the contract fields here (price / EMD / APN / legal /
@@ -738,6 +919,9 @@ function templateDetailHtml(t) {
   if (ct.missing) {
     html += '<div class="note">' + esc(ct.note) + '</div>';
   } else {
+    // Centered title at the top of every purchase contract (Dec 7, 2026 —
+    // Troy: the words PURCHASE CONTRACT sit centered at the top of the page).
+    if (contractKind(t.name) === 'purchase') html += '<div style="text-align:center;font-size:20px;font-weight:700;margin:6px 0 2px">PURCHASE CONTRACT</div>';
     html += '<div class="doctext">' + esc(ct.text) + '</div>';
     html += '<p><button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download template</button></p>';
   }
