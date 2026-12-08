@@ -104,9 +104,10 @@ function templateForKey(key) {
 // fills both). `recordField` is the enrollment-record field that
 // pre-fills the input ('' = typed fresh every time).
 const FILLIN_PATTERNS = {
-  purchase: [
-    { key: 'escrowAgent', pattern: '[Insert Alabama Title Company / Closing Attorney Name]', label: 'Alabama title company / closing attorney (escrow agent)', kind: 'text', max: 200, required: true, recordField: 'escrowAgent' },
-  ],
+  // Seller-facing: NO escrow-agent fill-in (Troy Dec 8, 2026) —
+  // the seller never sees the title company name; generic
+  // buyer's-choice wording is applied at presentation below.
+  purchase: [],
   assignment: [
     { key: 'assignmentDate', pattern: '[Insert Assignment Date]', label: 'Assignment date', kind: 'date', required: true, recordField: 'assignmentDate' },
     { key: 'assigneeName', pattern: '[Insert End Buyer Legal Name / LLC]', label: 'End buyer legal name / LLC', kind: 'text', max: 200, required: true, recordField: 'assigneeName' },
@@ -133,7 +134,6 @@ const FILLIN_PATTERNS = {
     { key: 'sellerName', pattern: '[Insert Seller Name]', label: 'Seller full name', kind: 'text', max: 200, required: true, recordField: 'name' },
     { key: 'assigneeName', pattern: '[Insert End Buyer Legal Name / LLC]', label: 'End buyer legal name / LLC', kind: 'text', max: 200, required: true, recordField: 'assigneeName' },
     { key: 'effectiveDate', pattern: '[Insert Effective Date — MUST be at least three (3) business days after the Date of Notice above]', label: 'Effective date of assignment', kind: 'date', required: true, recordField: 'assignmentEffectiveDate' },
-    { key: 'escrowAgent', pattern: '[Insert Alabama Title Company / Closing Attorney Name]', label: 'Alabama title company / closing attorney (escrow agent)', kind: 'text', max: 200, required: true, recordField: 'escrowAgent' },
     { key: 'buyerPhone', pattern: '[Insert Phone Number]', label: 'Buyer phone', kind: 'text', max: 32, required: true, recordField: 'buyerPhone' },
   ],
 };
@@ -240,9 +240,12 @@ function checkNoticeDates(noticeDate, effectiveDate) {
 }
 
 // ---- buyer defaults + presentation (Dec 8, 2026) ----
-// Known buyer values fill themselves; the escrow agent is NOT known
-// yet (Alabama title company unconfirmed) and is never invented —
-// it stays a required fill-in, clearly marked in the template view.
+// Known buyer values fill themselves. The escrow agent is named
+// ONLY on the end-buyer-facing assignment (buyer wires the $2,000
+// EMD to them); seller-facing purchase + notice never name the
+// title company (Troy Dec 8, 2026, ~4:28 PM voice: seller learns
+// who it is when the title company contacts them first, exactly
+// like Brenda's Florida contract).
 // NO buyerAddress / buyerEmail defaults — Troy (Dec 8, 2026,
 // voice): "you can't put my address on none of the contracts" and
 // "take my email off from the contract. It doesn't need to be
@@ -276,9 +279,30 @@ function presentationTransform(templateKey, text) {
   out = out.replace('[Insert Phone Number] | [Insert Email Address]', '[Insert Phone Number]');
   out = out.split('\n').filter(function (line) { return !/Burgundy Hill/i.test(line) && !/troy00152@gmail\.com/i.test(line); }).join('\n');
   if (templateKey === 'purchase') {
+    // Seller never sees the title company name (Troy Dec 8):
+    // Brenda-style generic wording throughout.
+    out = out.replace(
+      'with [Insert Alabama Title Company / Closing Attorney Name] ("Escrow Agent").',
+      "with a licensed title company/closing attorney in Alabama of Buyer's choice.");
+    out = out.replace('3. CLOSING DATE AND ESCROW AGENT', '3. CLOSING DATE');
+    out = out.replace(
+      'at the offices of Escrow Agent or via remote mail-away/electronic closing.',
+      'at the office of a licensed closing attorney/title company selected by Buyer in the State of Alabama, or via remote mail-away/electronic closing.');
+    out = out.replace(
+      'reasonably requested by Escrow Agent to comply',
+      'reasonably requested by the closing attorney/title company to comply');
     out = out.replace(
       'Closing shall occur on or before {{opportunity.closing_date}} (or within thirty (30) days after the Effective Date, unless extended in writing by mutual agreement)',
       'Closing shall occur on or before thirty (30) days after the Effective Date (unless extended in writing by mutual agreement)');
+    // No offer/acceptance deadline (Troy Dec 8, 2026, ~4:29 PM
+    // voice, on §10 "OFFER EXPIRATION (24-HOUR EXPLODING OFFER)":
+    // "Take that nonsense out. We don't need that there.") — the
+    // whole section comes off the seller-facing render and
+    // Governing Law renumbers 11 → 10 so sections run 1–10.
+    out = out.replace(
+      '10. OFFER EXPIRATION (24-HOUR EXPLODING OFFER)\nThis offer is valid until 11:59 PM on the calendar day following delivery to Seller (twenty-four [24] hours from presentation). If not executed and returned by Seller prior to expiration, this offer shall automatically become null and void.\n\n',
+      '');
+    out = out.replace('11. GOVERNING LAW & ENTIRE AGREEMENT', '10. GOVERNING LAW & ENTIRE AGREEMENT');
     out = out.replace(
       '\nSELLER:\nSignature: ____________________________________\nPrinted Name: {{contact.name}}\nDate: ____________________________________\n',
       '\nSELLER 1:\nSignature: ____________________________________\nPrinted Name: {{contact.name}}\nDate: ____________________________________\n\nSELLER 2:\nSignature: ____________________________________\nPrinted Name: ____________________________________\nDate: ____________________________________\n');
@@ -289,15 +313,20 @@ function presentationTransform(templateKey, text) {
     out = out.replace('including closing on or before [Insert Closing Date].',
       'including closing on or before thirty (30) days after the Effective Date of the Purchase Agreement.');
   } else if (templateKey === 'notice') {
-    out = out.replace('toward our scheduled closing date of [Insert Closing Date].',
-      'toward our scheduled closing, on or before thirty (30) days after the Effective Date of the Agreement.');
+    // Seller-facing: closing agent unnamed — they contact the
+    // seller first (Troy Dec 8, 2026).
+    out = out.replace(
+      'Our closing agent, [Insert Alabama Title Company / Closing Attorney Name], will continue coordinating with you toward our scheduled closing date of [Insert Closing Date].',
+      'Our closing agent will contact you and continue coordinating with you toward our scheduled closing, on or before thirty (30) days after the Effective Date of the Agreement.');
   }
   return out;
 }
 // Full template text for the Contracts page: presentation applied,
-// known buyer values filled, escrow agent clearly marked as the one
-// unconfirmed field. Seller/property tokens stay visible, exactly
-// like the other markets' stored templates.
+// known buyer values filled. The escrow-agent unconfirmed marker
+// can now only appear on the buyer-facing assignment (the sole
+// template still carrying that fill-in); seller-facing purchase
+// and notice show generic wording, no marker. Seller/property
+// tokens stay visible, exactly like the other markets' templates.
 function templateTextForDisplay(templateKey) {
   if (!templateForKey(templateKey)) return '';
   let text = presentationTransform(templateKey, TEMPLATE_BODIES[templateKey]);
