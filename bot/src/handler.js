@@ -81,7 +81,7 @@
  */
 'use strict';
 
-const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, stripForeignMonth } = require('./guards');
+const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, stripForeignMonth } = require('./guards');
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
@@ -1526,6 +1526,45 @@ function createHandler(deps) {
       }
       log(`outcome=photos-requested action=photo-ask booked=false moved=false cancelled=false`);
       return respond(200, 'photos-requested');
+    }
+
+    // 8.64 — OWN OTHER PROPERTY (Dec 8, 2026, Troy — Maher Qashou,
+    // Birmingham): the seller declines the texted property but offers
+    // ANOTHER property of their own ("Not that one. I have another
+    // one that is 125 2nd Ave south"). Amber generalized the referral
+    // brush-off and closed the thread ("I'll pass your number and
+    // that address along to my partner"). Troy: "The bot job is to
+    // get appointment scheduled." Deterministic engage-and-book:
+    // acknowledge the new property by address and offer concrete
+    // times in Ashley's format — the model never improvises here.
+    // Runs after every seal/silence path and the referral ack (6.7 —
+    // a third-party number still gets the ack, never times; the
+    // detector itself refuses any message carrying a phone number),
+    // after booked-silence, and with the final window-aware slots.
+    {
+      const burstText = [inboundText, ...inboundBurst(history)].join('\n');
+      const otherProp = detectOwnOtherProperty(inboundText) || detectOwnOtherProperty(burstText);
+      if (otherProp) {
+        const offerQ = formatOfferQuestion(slots, offerMax);
+        // Troy Dec 8: find out the situation with that property AND
+        // move to booking — both asks in the one text.
+        const ackLine = otherProp.address
+          ? `Got it — let's talk about ${otherProp.address} instead, what's the situation with that one`
+          : "Got it — happy to look at that one instead, what's the situation with it";
+        const engageText = offerQ
+          ? `${ackLine}, and ${offerQ.charAt(0).toLowerCase()}${offerQ.slice(1)}`
+          : (window
+            ? `${ackLine}? What times work best for you for a quick chat?`
+            : `${ackLine}? When's a good time for a quick chat with my partner?`);
+        try {
+          await hl.sendSms({ contactId: evt.contactId, conversationId, message: engageText, fromNumber: replyFromNumber, replyTo: inboundId });
+        } catch (e) {
+          log(`send failed for ${evt.contactId}: ${e.message}`);
+          return respond(200, 'send-failed');
+        }
+        log(`outcome=other-property-engaged action=other-property address=${otherProp.address || 'none'} booked=false moved=false cancelled=false`);
+        return respond(200, 'other-property-engaged', { category: 'own-other-property' });
+      }
     }
 
     // 8.65 — priced offer reply (Nov 13, 2026, DealBreeze takeaways): a

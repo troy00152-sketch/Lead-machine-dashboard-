@@ -202,6 +202,29 @@ function isOptOut(rawText) {
   return OPTOUT_PATTERNS.some((re) => re.test(text));
 }
 
+// Hard opt-outs: explicit do-not-contact language. These seal even
+// when the same message offers another property — compliance beats
+// the deal. Soft declines ("not interested", "not selling") are NOT
+// hard: "not selling that one but my other house I would" is a live
+// seller redirecting to a different house (Dec 8, 2026, Maher
+// Qashou family), not an opt-out.
+const HARD_OPTOUT_PATTERNS = [
+  /\bstop\b.*\b(text|texting|messag|contact|call)/,
+  /\b(don'?t|do not|never)\b[^.]*\b(text|contact|call|message|bother)\b/,
+  /\b(unsubscribe|opt[\s-]?out)\b/,
+  /\b(remove|take)\b[^.]*\b(me|my number|this number)\b[^.]*\b(off|from|list)\b/,
+  /\bleave me alone\b/,
+  /\bstop texting\b/,
+  /\bdelete my (number|info)\b/,
+];
+function isHardOptOut(rawText) {
+  const text = normalize(rawText);
+  if (!text) return false;
+  const bare = text.replace(/[^a-z]/g, '');
+  if (SINGLE_WORD_OPTOUT.has(bare)) return true;
+  return HARD_OPTOUT_PATTERNS.some((re) => re.test(text));
+}
+
 function isNotOwner(rawText) {
   const text = normalize(rawText);
   // Explicit wrong-person declaration with a capitalized name, tested on the
@@ -665,6 +688,21 @@ function isReaction(rawText) {
 
 function classifyInbound(rawText, history, opts) {
   if (isReaction(rawText)) return { verdict: 'silence', category: 'reaction' };
+  // Own other property (Dec 8, 2026, Maher Qashou): declining the
+  // texted house while offering their OWN other property is a live
+  // seller, not an opt-out / sold / rejection — "not selling that
+  // one but my other house on 5th Ave I would" must reach the
+  // engage-and-book path (handler 8.64), never seal. Hard opt-out
+  // language, hostility, deceased, spam, and listed signals in the
+  // same message still seal exactly as before.
+  if (detectOwnOtherProperty(rawText)
+    && !isHardOptOut(rawText)
+    && !isHostile(rawText)
+    && !isDeceased(rawText)
+    && !isSpam(rawText)
+    && !isListed(rawText)) {
+    return { verdict: 'proceed' };
+  }
   if ((!opts || opts.optout !== false) && isOptOut(rawText)) return { verdict: 'silence-dnd', category: 'opt-out' };
   if (isNotOwner(rawText)) return { verdict: 'silence-dnd', category: 'wrong-number-or-not-owner' };
   if (isSoldNotForSale(rawText)) return { verdict: 'silence-dnd', category: 'sold-not-for-sale' };
@@ -1397,6 +1435,58 @@ function detectOwnerReferral(rawText) {
   return { phone: phones[0], name };
 }
 
+/* ── Own other property (Dec 8, 2026, Troy — Maher Qashou, Birmingham) ──
+ * The seller declines the texted property but offers ANOTHER property
+ * of their OWN: "Not that one. I have another one that is 125 2nd Ave
+ * south". Amber generalized the referral brush-off and answered
+ * "I'll pass your number and that address along to my partner" — a
+ * conversation-ender on a hot lead. Troy: "The bot job is to get
+ * appointment scheduled." This is the OPPOSITE of a referral: no
+ * third person, no third-party number — the seller is still the
+ * seller, just on a different house. Detect it deterministically so
+ * the handler engages on that property and offers call times; the
+ * model never gets the chance to improvise a brush-off.
+ *
+ * Narrow by construction:
+ *  - first-person ownership of a DIFFERENT property ("I have another
+ *    one", "my other house", "that's mine too", "wrong house, try
+ *    <address>"), AND
+ *  - NO third-party phone number in the message (a number for
+ *    someone else is the referral guard's case, step 6.7, untouched),
+ *    and no referral intent language aimed at another person.
+ * A bare address with no ownership/other-property signal never
+ * matches — sellers restate their own address all the time. */
+const OTHER_PROPERTY_PATTERNS = [
+  /\bi (have|got|own) (an?other|a different|one more|a second) (one|house|property|place|home|duplex|rental)?\b/,
+  /\bmy other (house|property|place|home|one|rental|duplex)\b/,
+  /\bnot that (one|house|property|place)\b[^.!?]{0,80}\b(another|other|different|\d+\s+\w+)\b/,
+  /\bthat (one'?s|house is|property is) (sold|gone|not for sale|under contract)\b[^.!?]{0,80}\b(another|other|i have|i got)\b/,
+  /\bwrong (house|property|address|one)\b[^.!?]{0,60}\b(try|it'?s|mine|another|\d+\s+\w+)\b/,
+  /\bthat'?s mine (too|also)\b/,
+  /\bi own (another|a house|a property|one) (at|on|over)\b/,
+  /\banother (one|house|property) (at|on) \d/,
+];
+const STREET_SUFFIX = '(?:st|street|ave|avenue|rd|road|dr|drive|ct|court|ln|lane|blvd|boulevard|pl|place|ter|terrace|hwy|highway|cir|circle|trl|trail|pkwy|parkway)';
+function extractStreetAddress(rawText) {
+  const raw = String(rawText || '');
+  const m = raw.match(new RegExp('\\b(\\d{1,6}\\s+(?:[A-Za-z0-9]+\\s+){0,3}?' + STREET_SUFFIX + '\\b(?:\\s+(?:north|south|east|west|n|s|e|w)\\b)?)', 'i'));
+  if (!m) return null;
+  return m[1].replace(/\s+/g, ' ').trim();
+}
+/**
+ * Detect a seller offering their OWN other property:
+ * { address } (address may be null) or null.
+ */
+function detectOwnOtherProperty(rawText) {
+  const text = normalize(rawText);
+  if (!OTHER_PROPERTY_PATTERNS.some((re) => re.test(text))) return null;
+  // A third-party number or referral intent = the referral guard's
+  // case (Douglas Pope) — never steal it into a booking pitch.
+  if (extractPhoneNumbers(rawText).length) return null;
+  if (REFERRAL_INTENT_PATTERNS.some((re) => re.test(text))) return null;
+  return { address: extractStreetAddress(rawText) };
+}
+
 const MONTH_NAMES = [
   'january', 'february', 'march', 'april', 'may', 'june',
   'july', 'august', 'september', 'october', 'november', 'december',
@@ -1450,6 +1540,7 @@ function stripForeignMonth(text, slots) {
 module.exports = {
   classifyInbound,
   isOptOut,
+  isHardOptOut,
   isNotOwner,
   isSoldNotForSale,
   isListed,
@@ -1502,5 +1593,7 @@ module.exports = {
   threadShowsNegotiation,
   extractPhoneNumbers,
   detectOwnerReferral,
+  detectOwnOtherProperty,
+  extractStreetAddress,
   stripForeignMonth,
 };
