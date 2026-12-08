@@ -996,7 +996,7 @@ async function scan(opts, event) {
           inboundId: null,
           inboundAt: e.enqueuedAt || null,
           preview: previewText(
-            'HighLevel seal failed — seller opted out but HL never got the DND (' +
+            'Seal failed — seller opted out but the mirror never got the DND (' +
             (e.attempts || 0) +
             ' attempts; last error: ' +
             String(e.lastError || 'unknown') +

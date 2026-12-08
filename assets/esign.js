@@ -65,18 +65,18 @@
     var env = current.envelope;
     var fc = current.fieldsCheck;
     var html = '';
-    html += '<p style="color:var(--muted);font-size:13px;margin-top:0">HighLevel signing — <b>$0, no per-signature fee</b>. The seller signs on HighLevel\'s signing page from the link they are emailed; you watch it here. Contract text comes only from your HighLevel template — nothing is invented.</p>';
-    html += '<p style="background:#fff3cd;border:1px solid #e6c34d;border-radius:8px;padding:10px 12px;font-size:13px;margin:8px 0"><b>⚠️ A send is REAL.</b> HighLevel signing has no test mode. Preparing a draft sends nothing; sending emails a legally binding signing request to the seller and Troy.</p>';
+    html += '<p style="color:var(--muted);font-size:13px;margin-top:0">Signing — <b>$0, no per-signature fee</b>. The seller signs on the signing page from the link they are emailed and texted; you watch it here. Contract text comes only from your template — nothing is invented.</p>';
+    html += '<p style="background:#fff3cd;border:1px solid #e6c34d;border-radius:8px;padding:10px 12px;font-size:13px;margin:8px 0"><b>⚠️ A send is REAL.</b> Signing has no test mode. Preparing a draft sends nothing; sending emails and texts a legally binding signing request to the seller and Troy.</p>';
     if (current.staleTemplates) {
-      html += '<p style="color:#a60;font-size:13px">Live template list failed — showing the 10 templates verified Nov 27, 2026. Verify in HighLevel before sending.</p>';
+      html += '<p style="color:#a60;font-size:13px">Live template list failed — showing the 10 templates verified Nov 27, 2026. Verify before sending.</p>';
     }
     // Unlinked lead — manual HighLevel contact link (Nov 11 fix: nothing
     // in the repo ever set lead.ghlContactId, so the v1 sheet dead-ended
     // here for every lead. The sheet opens; Troy pastes the id instead.)
     if (!current.contactId) {
-      html += '<div class="sec-title" style="font-size:14px">🔗 HighLevel contact</div>';
-      html += '<p style="font-size:13px;color:var(--muted);margin:4px 0 6px">This lead has no HighLevel contact linked yet. Paste the contact ID — open the contact in HighLevel and copy the ID at the end of the page URL (after /contacts/).</p>';
-      html += '<input id="esignContactId" type="text" placeholder="HighLevel contact ID" value="' + esc(current.manualContactId || '') + '" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:14px" autocomplete="off" spellcheck="false">';
+      html += '<div class="sec-title" style="font-size:14px">🔗 Seller contact</div>';
+      html += '<p style="font-size:13px;color:var(--muted);margin:4px 0 6px">This lead has no seller contact linked yet. Paste the contact ID — it is shown on the contact in Contacts (the CRM contact ID).</p>';
+      html += '<input id="esignContactId" type="text" placeholder="Seller contact ID" value="' + esc(current.manualContactId || '') + '" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:14px" autocomplete="off" spellcheck="false">';
     }
     // Template picker
     html += '<div class="sec-title" style="font-size:14px">📄 Contract template</div>';
@@ -117,12 +117,12 @@
       // actually proved, in plain words.
       if (env.legalVerified) {
         if (env.legalVerified === 'verified') {
-          html += '<p style="color:#1a7f37;font-size:13px;font-weight:600">✅ Legal description PROVEN rendered in the created draft (read back from HighLevel).</p>';
+          html += '<p style="color:#1a7f37;font-size:13px;font-weight:600">✅ Legal description PROVEN rendered in the created draft (read back from the draft).</p>';
         } else if (env.legalVerified === 'mismatch') {
-          html += '<p style="color:#d33;font-size:13px;font-weight:600">⛔ The created draft does NOT show the legal description — send is BLOCKED. Re-prepare after fixing the fields in HighLevel.</p>';
+          html += '<p style="color:#d33;font-size:13px;font-weight:600">⛔ The created draft does NOT show the legal description — send is BLOCKED. Re-prepare after fixing the fields on the contact.</p>';
         } else {
-          html += '<p style="color:#a60;font-size:13px;font-weight:600">⚠️ HighLevel’s API could not prove the legal description rendered in this draft. Open the draft in HighLevel, check the legal text is there, then tick the confirmation below to unlock Send.</p>';
-          html += '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;width:100%"><input type="checkbox" id="esignLegalConfirmed" style="margin-top:3px"> I checked in HighLevel — the legal description is rendered on this draft.</label>';
+          html += '<p style="color:#a60;font-size:13px;font-weight:600">⚠️ The legal description could not be proven rendered in this draft. Open the draft on the Contracts page, check the legal text is there, then tick the confirmation below to unlock Send.</p>';
+          html += '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;width:100%"><input type="checkbox" id="esignLegalConfirmed" style="margin-top:3px"> I checked — the legal description is rendered on this draft.</label>';
         }
       }
       if (current.disclosure && current.disclosure.required) {
@@ -130,9 +130,9 @@
         // the contract send until the signed disclosure shows in
         // HighLevel — this line reports that live state.
         if (current.disclosure.signed) {
-          html += '<p style="color:#1a7f37;font-size:13px;font-weight:600">✅ Ohio SB 155 disclosure: SIGNED in HighLevel for this seller — the contract send is allowed.</p>';
+          html += '<p style="color:#1a7f37;font-size:13px;font-weight:600">✅ Ohio SB 155 disclosure: SIGNED for this seller — the contract send is allowed.</p>';
         } else {
-          html += '<p style="color:#d33;font-size:13px;font-weight:600">⛔ Ohio SB 155: the wholesaler disclosure is NOT signed yet for this seller. Send is BLOCKED until the signed disclosure shows in HighLevel — send the "' + esc('WHOSALER DISCLOSURE STATEMENT OH') + '" document first, let the seller sign it, then send this contract.</p>';
+          html += '<p style="color:#d33;font-size:13px;font-weight:600">⛔ Ohio SB 155: the wholesaler disclosure is NOT signed yet for this seller. Send is BLOCKED until the signed disclosure shows signed — send the "' + esc('WHOSALER DISCLOSURE STATEMENT OH') + '" document first, let the seller sign it, then send this contract.</p>';
         }
       } else if (current.disclosureReminder) {
         html += '<p style="color:#a60;font-size:13px">Ohio deal — the SB 155 wholesaler disclosure (boldface, ≥12pt) must be in the template before the contract binds. Confirm it is in your template.</p>';
@@ -145,7 +145,7 @@
       });
       html += '</ul>';
       if (env.draftRecipients && env.draftRecipients.length) {
-        html += '<p style="font-size:13px;color:var(--muted)">Recipients on the HighLevel draft: ' + esc(env.draftRecipients.map(function (r) { return r.contactName || r.id; }).join(', ')) + '. Check co-sellers are listed.</p>';
+        html += '<p style="font-size:13px;color:var(--muted)">Recipients on the draft: ' + esc(env.draftRecipients.map(function (r) { return r.contactName || r.id; }).join(', ')) + '. Check co-sellers are listed.</p>';
       }
     }
     // Fields check — signatures are the requirement; dates are NOT
@@ -160,7 +160,7 @@
       if (fc.ready) {
         html += '<p style="color:#1a7f37;font-weight:600;margin:12px 0 4px">✅ Fields check passed — a Signature field for every signer is visible on the draft. (Dates are already set on the contract — not checked.)</p>';
       } else if (fc.advisory) {
-        html += '<p style="color:#a60;font-weight:600;margin:12px 0 4px">⚠️ Fields check — ADVISORY: HighLevel\'s API cannot see this contract\'s signature fields, so the dashboard cannot verify them.</p>';
+        html += '<p style="color:#a60;font-weight:600;margin:12px 0 4px">⚠️ Fields check — ADVISORY: the API cannot see this contract\'s signature fields, so the Command Center cannot verify them.</p>';
         if (fc.reason) html += '<p style="font-size:13px;color:var(--muted)">' + esc(fc.reason) + '</p>';
         if ((fc.unverified || fc.missing || []).length) {
           html += '<p style="font-size:13px;margin:4px 0 2px">Not visible via the API:</p>';
@@ -168,13 +168,13 @@
           (fc.unverified || fc.missing).forEach(function (m) { html += '<li>' + esc(m) + '</li>'; });
           html += '</ul>';
         }
-        html += '<p style="font-size:13px">Open the draft in HighLevel and confirm the Signature field for every signer is placed — then tick the confirmation below to unlock Send.' + (current.hlDocumentsUrl ? ' <a href="' + esc(current.hlDocumentsUrl) + '" target="_blank" rel="noopener">📄 Open draft in HighLevel ↗</a>' : '') + '</p>';
+        html += '<p style="font-size:13px">Open the draft on the Contracts page and confirm the Signature field for every signer is placed — then tick the confirmation below to unlock Send. <a href="/contracts.html">📄 Open draft in the Command Center ↗</a></p>';
       } else {
         html += '<p style="color:#d33;font-weight:600;margin:12px 0 4px">⛔ Fields check FAILED — this contract cannot be sent.</p>';
         html += '<ul style="margin:0 0 8px;padding-left:18px;font-size:13px;color:#d33">';
         (fc.missing || []).forEach(function (m) { html += '<li>' + esc(m) + '</li>'; });
         html += '</ul>';
-        if (fc.reason) html += '<p style="font-size:13px;color:var(--muted)">' + esc(fc.reason) + ' Place the fields in HighLevel, then prepare again.</p>';
+        if (fc.reason) html += '<p style="font-size:13px;color:var(--muted)">' + esc(fc.reason) + ' Place the fields, then prepare again.</p>';
       }
     }
     // Missing contract fields
@@ -199,9 +199,9 @@
     if (!env) {
       html += '<button class="btn primary" onclick="esignPrepare()">1️⃣ Prepare draft — sends nothing</button>';
     } else if (env.state === 'fields-blocked' && !(fc && fc.advisory)) {
-      html += '<button class="btn primary" onclick="esignPrepare(true)">↻ Prepare again after fixing fields in HighLevel</button>';
+      html += '<button class="btn primary" onclick="esignPrepare(true)">↻ Prepare again after fixing fields</button>';
     } else if (env.state === 'draft' || env.state === 'fields-blocked') {
-      html += '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;width:100%"><input type="checkbox" id="esignFieldsConfirmed" style="margin-top:3px"> I checked in HighLevel — the Signature field for every signer is placed on this contract.' + ((fc && fc.advisory) ? ' I understand HighLevel\'s API cannot show signature fields, so this confirmation is the check.' : '') + ' (Dates are already set on the contract.)</label>';
+      html += '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;width:100%"><input type="checkbox" id="esignFieldsConfirmed" style="margin-top:3px"> I checked — the Signature field for every signer is placed on this contract.' + ((fc && fc.advisory) ? ' I understand signature fields cannot be shown here, so this confirmation is the check.' : '') + ' (Dates are already set on the contract.)</label>';
       html += '<button class="btn primary" onclick="esignSend()">✍️ 2️⃣ Send for signature — real contract</button>';
       html += '<button class="btn" onclick="esignCloseSheet()">Close</button>';
     } else {
@@ -211,8 +211,8 @@
     // One-tap preview (Nov 12): drafts carry no link from the HL API,
     // so this opens the location's Documents & Contracts list in
     // HighLevel, where the prepared draft is the newest row.
-    if (env && current.hlDocumentsUrl) {
-      html += '<a class="btn" href="' + esc(current.hlDocumentsUrl) + '" target="_blank" rel="noopener">📄 Open draft in HighLevel ↗</a>';
+    if (env) {
+      html += '<a class="btn" href="/contracts.html" target="_blank" rel="noopener">📄 Open draft in the Command Center ↗</a>';
     }
     html += '</div>';
     if (env && (env.state === 'draft' || env.state === 'fields-blocked')) {
@@ -229,7 +229,7 @@
     var modal = document.getElementById('esignModal');
     if (modal) modal.classList.add('open');
     var b = document.getElementById('esignBody');
-    if (b) b.innerHTML = '<p style="color:var(--muted)">Loading your HighLevel templates…</p>';
+    if (b) b.innerHTML = '<p style="color:var(--muted)">Loading your templates…</p>';
     // No linked contact is no longer a dead end (Nov 11 fix): the sheet
     // opens with a manual contact-ID field instead. current.contactId
     // stays null until a Prepare succeeds with an entered id.
@@ -276,7 +276,7 @@
     var modal = document.getElementById('esignModal');
     if (modal) modal.classList.add('open');
     var b = document.getElementById('esignBody');
-    if (b) b.innerHTML = '<p style="color:var(--muted)">Loading your HighLevel templates…</p>';
+    if (b) b.innerHTML = '<p style="color:var(--muted)">Loading your templates…</p>';
     try {
       var tpl = await callEsign('templates');
       current.templates = tpl.templates || [];
@@ -313,7 +313,7 @@
     var idInput = document.getElementById('esignContactId');
     var manualId = idInput ? String(idInput.value || '').trim() : (current.manualContactId || '');
     var contactId = current.contactId || manualId;
-    if (!contactId) { alert('Enter the HighLevel contact ID first — open the contact in HighLevel and copy the ID at the end of the page URL.'); return; }
+    if (!contactId) { alert('Enter the seller contact ID first — find it on the contact in Contacts.'); return; }
     current.manualContactId = manualId;
     var b = document.getElementById('esignBody');
     if (b) b.innerHTML = '<p style="color:var(--muted)">Preparing the draft — validating contract fields and checking signature fields. Nothing is being sent…</p>';
@@ -379,7 +379,7 @@
     if (!current || !current.envelope) return;
     var box = document.getElementById('esignFieldsConfirmed');
     if (!box || !box.checked) {
-      alert('Confirm you checked the Signature fields in HighLevel first — that checkbox is the guard that stops a field-less contract going out. (Dates are already set on the contract.)');
+      alert('Confirm you checked the Signature fields first — that checkbox is the guard that stops a field-less contract going out. (Dates are already set on the contract.)');
       return;
     }
     // No native confirm dialog here (removed Nov 11): the in-sheet

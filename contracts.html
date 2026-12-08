@@ -9,6 +9,7 @@
 <link rel="apple-touch-icon" href="/assets/icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <script src="/assets/pwa.js" defer></script>
+<script src="/assets/contract-templates.js"></script>
 <style>
   :root{ --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --line:#2b3444; --text:#e8eef4; --muted:#9aa7b5; --accent:#ff6b1a; --green:#2ea043; --red:#e5534b; --amber:#e0a53a; }
   *{ box-sizing:border-box; }
@@ -54,6 +55,13 @@
   .sendmsg.err{ color:#f2a49e; }
   .sendmsg.ok{ color:#7ee2a0; }
   .note{ background:var(--panel2); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin:12px 0; font-size:13px; }
+  /* Full agreement text, rendered in the Command Center (Dec 7, 2026:
+     click a contract and the whole agreement opens here — no
+     HighLevel). Plain serif text, wraps, never overflows the card. */
+  .doctext{ background:var(--panel2); border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin:12px 0; font-family:Georgia,'Times New Roman',serif; font-size:14px; line-height:1.55; white-space:pre-wrap; overflow-wrap:break-word; }
+  .editgrid{ display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin:12px 0; }
+  .editgrid label{ display:block; font-size:12px; color:var(--muted); }
+  .editgrid input, .editgrid textarea{ width:100%; margin-top:4px; background:var(--panel); border:1px solid var(--line); color:var(--text); border-radius:8px; padding:9px 10px; font-size:14px; box-sizing:border-box; font-family:inherit; }
 </style>
 </head>
 <body>
@@ -90,7 +98,7 @@
         <tbody id="contractRows"></tbody>
       </table>
     </div>
-    <div class="empty" id="emptyState" style="display:none">No contracts in HighLevel yet — documents appear here once a contract is prepared or sent from the e-sign sheet.</div>
+    <div class="empty" id="emptyState" style="display:none">No contracts in the Command Center yet — documents appear here once a contract is prepared or sent from the e-sign sheet.</div>
     <div class="empty" id="errorState" style="display:none"></div>
 
     <div class="section">📋 Templates</div>
@@ -98,12 +106,12 @@
     <div class="tablewrap" id="templateWrap" style="display:none">
       <table style="min-width:760px">
         <thead><tr>
-          <th>Template</th><th>Type</th><th>Market</th><th>Updated</th><th>Created</th><th>Open in HighLevel</th>
+          <th>Template</th><th>Type</th><th>Market</th><th>Updated</th><th>Created</th><th>Open</th>
         </tr></thead>
         <tbody id="templateRows"></tbody>
       </table>
     </div>
-    <div class="empty" id="templateEmpty" style="display:none">No templates in HighLevel yet.</div>
+    <div class="empty" id="templateEmpty" style="display:none">No templates in the Command Center yet.</div>
     <div class="empty" id="templateError" style="display:none"></div>
   </div>
 
@@ -112,11 +120,11 @@
     <div class="detail" id="detailBody"></div>
   </div>
 
-  <p class="muted">Contracts come live from HighLevel via <b>/.netlify/functions/esign?action=documents</b> (HL GET /proposals/document) and templates via <b>action=templates</b> (HL GET /proposals/templates) — the same lists the e-sign sheet reads. No rows are ever invented: if a call fails, this page says so instead of showing old or made-up contracts. Click any row to open it. Nothing sends on its own: a contract goes out only when Troy taps Send on that one contract's detail view and confirms — never automatically, never in a batch.</p>
-  <p class="muted">What this list shows now (enriched Nov 27, 2026): the documents feed returns links[] + createdAt per document, and the server joins the seller contact's phone + address + contract price — so the Property column shows the seller's address, Sent shows the created date, Price shows the seller contact's contract_price field (the same price the e-sign sheet validates; a document grandTotal above $0 is the fallback — drafts read $0.00, which means "no price on the document", not $0), the Signing link column shows the seller's own signing link — HighLevel's API returns no URL on a link record, only a referenceId, so the server builds the link as https://sendlink.co/documents/v1/&lt;referenceId&gt;?locale=en-US (proven from HighLevel's own signing email, Nov 27, 2026); drafts carry no links at all, links are minted at send), and the Contact / Thread column links straight into the Conversations thread (?thread=&lt;phoneKey&gt;) when the seller has a phone. Viewed shows the viewed date when the document is viewed and no recipient has signed — that date is the document's last update, which is the view event in that case; once a signer has signed, the last update is the signature, not the view, so Viewed shows “—” with the reason. What it still cannot show: <b>signed date</b> shows only when a recipient record carries signedDate / signedAt; the document record itself carries no APN or legal description — the Property column is the seller contact's mailing address, not the legal description. Any field the feed does not carry shows an honest “—” — nothing is invented. The seller is the first signer recipient who is not the buyer signer (Paula Thomas) or Troy — co-sellers after the first are listed under the seller name.</p>
-  <p class="muted">Assignment &amp; buyer contracts: HighLevel's document list holds purchase agreements only — all 13 live documents are purchase agreements, and no assignment or buyer contract has been sent from HighLevel yet. Assignment agreements live as templates below (and as the local master in the workspace) until one is created and sent. Google Drive could not be checked for executed copies — it is not connected to this workspace — so if a signed assignment PDF lives there, it is not on this page yet.</p>
-  <p class="muted">Templates: the HighLevel templates list returns id / name / type / dates only — no template text and no field data — so a template row opens its details on this page (kind, market, dates, what using it needs) plus a link into HighLevel's Documents &amp; Contracts section, where the template itself opens. "Create a contract from a template and send it" is the e-sign sheet's prepare flow (pick a seller lead on the Dashboard, prepare, then send) — it works today for purchase-agreement templates only. Assignment and buyer templates need the sheet extended to them plus the buyer-signer mapping before they can go out from here; the template detail says exactly what is missing for each one.</p>
-  <p class="muted">Enrichment live (Nov 27, 2026): the documents action now returns links[] (each with the signing URL built from its referenceId — HighLevel returns no URL on a link record) + createdAt + the viewed date (the document's last update, which is the view event when the document is viewed and no recipient has signed) per document and joins the seller contact's phone + address + contract price (sellerPhoneKey is the digits-only phone key the thread link uses). Remaining gap: contacts.html has no per-contact URL deep-link today, so the Contact link below opens Contacts and the CRM contact id is printed for search.</p>
+  <p class="muted">Contracts come live from the Command Center via <b>/.netlify/functions/esign?action=documents</b> (GET /proposals/document) and templates via <b>action=templates</b> (GET /proposals/templates) — the same lists the e-sign sheet reads. No rows are ever invented: if a call fails, this page says so instead of showing old or made-up contracts. Click any row to open the full contract text right here in the Command Center. Nothing sends on its own: a contract goes out only when Troy taps Send on that one contract's detail view and confirms — never automatically, never in a batch.</p>
+  <p class="muted">What this list shows now (enriched Nov 27, 2026): the documents feed returns links[] + createdAt per document, and the server joins the seller contact's phone + address + contract price — so the Property column shows the seller's address, Sent shows the created date, Price shows the seller contact's contract_price field (the same price the e-sign sheet validates; a document grandTotal above $0 is the fallback — drafts read $0.00, which means "no price on the document", not $0), the Signing link column shows the seller's own signing link — the document feed returns no URL on a link record, only a referenceId, so the server builds the link as https://sendlink.co/documents/v1/&lt;referenceId&gt;?locale=en-US (proven from the signing email, Nov 27, 2026); drafts carry no links at all, links are minted at send), and the Contact / Thread column links straight into the Conversations thread (?thread=&lt;phoneKey&gt;) when the seller has a phone. Viewed shows the viewed date when the document is viewed and no recipient has signed — that date is the document's last update, which is the view event in that case; once a signer has signed, the last update is the signature, not the view, so Viewed shows “—” with the reason. What it still cannot show: <b>signed date</b> shows only when a recipient record carries signedDate / signedAt; the document record itself carries no APN or legal description — the Property column is the seller contact's mailing address, not the legal description. Any field the feed does not carry shows an honest “—” — nothing is invented. The seller is the first signer recipient who is not the buyer signer (Paula Thomas) or Troy — co-sellers after the first are listed under the seller name.</p>
+  <p class="muted">Assignment &amp; buyer contracts: the document list holds purchase agreements only — all 13 live documents are purchase agreements, and no assignment or buyer contract has been sent yet. Assignment agreements live as templates below (and as the local master in the workspace) until one is created and sent. Google Drive could not be checked for executed copies — it is not connected to this workspace — so if a signed assignment PDF lives there, it is not on this page yet.</p>
+  <p class="muted">Templates: the templates list returns id / name / type / dates only — no template text and no field data — so a template row opens its details on this page (kind, market, dates, what using it needs) plus the full template text stored in the Command Center, which opens right here. The Florida purchase agreement and both assignment templates have their full text stored; any other template says so on its detail view until its text is stored from a verified copy — nothing is invented. "Create a contract from a template and send it" is the e-sign sheet's prepare flow (pick a seller lead on the Dashboard, prepare, then send) — it works today for purchase-agreement templates only. Assignment and buyer templates need the sheet extended to them plus the buyer-signer mapping before they can go out from here; the template detail says exactly what is missing for each one.</p>
+  <p class="muted">Enrichment live (Nov 27, 2026): the documents action now returns links[] (each with the signing URL built from its referenceId — the feed returns no URL on a link record) + createdAt + the viewed date (the document's last update, which is the view event when the document is viewed and no recipient has signed) per document and joins the seller contact's phone + address + contract price (sellerPhoneKey is the digits-only phone key the thread link uses). Remaining gap: contacts.html has no per-contact URL deep-link today, so the Contact link below opens Contacts and the CRM contact id is printed for search.</p>
 </div>
 
 <script>
@@ -237,13 +245,15 @@ function fmtMoney(n) {
 function canSendDoc(doc) {
   return !isSigned(doc);
 }
-/* Send button label: a draft has never gone out ("Send contract");
-   a sent/viewed document goes out again ("Re-send signing link").
-   Signed documents get no button. */
+/* Send button label: one label on every unsigned contract —
+   "Send signing link". A draft has never gone out; a sent/viewed
+   document goes out again; the button reads the same either way so
+   Troy always sees where to send from. Signed documents get no
+   button. (Dec 7, 2026 — Troy: the opened contract had no send
+   button; it sits at the top of the opened view now.) */
 function sendLabelDoc(doc) {
   var s = String((doc && doc.status) || '').toLowerCase();
-  if (s === 'draft') return 'Send contract';
-  if (s === 'sent' || s === 'viewed') return 'Re-send signing link';
+  if (s === 'draft' || s === 'sent' || s === 'viewed') return 'Send signing link';
   return '';
 }
 /* What "use this template" needs, by kind. Purchase + disclosure
@@ -251,19 +261,21 @@ function sendLabelDoc(doc) {
    today. Assignment / buyer templates are NOT — the sheet only
    sends purchase agreements — and the Nov 14 editor gate still
    stands on the buyer copies (see the per-template note the server
-   attaches). Anything else opens in HighLevel only. */
+   attaches). Anything else opens here in the Command Center only —
+   the e-sign sheet does not send it (Dec 7, 2026: no template
+   links out to HighLevel). */
 function templateActionInfo(t) {
   var kind = contractKind(t && t.name);
   if (kind === 'purchase') {
     return { use: 'sheet', note: 'Creatable from the e-sign sheet on the Dashboard — open the seller lead there, prepare from this template, then send. The sheet validates the contract fields and checks signature placement before Send unlocks.' };
   }
   if (kind === 'buyer' || kind === 'assignment') {
-    return { use: 'sheet-extension', note: 'Not creatable from the e-sign sheet yet — the sheet only sends purchase agreements. To use it needs: the sheet extended to this template, the buyer-signer mapping (assignor Fitness Lead Machine LLC / Paula Thomas, assignee the end buyer), and the template fields checked in the HighLevel editor before the first send.' };
+    return { use: 'sheet-extension', note: 'Not creatable from the e-sign sheet yet — the sheet only sends purchase agreements. To use it needs: the sheet extended to this template, the buyer-signer mapping (assignor Fitness Lead Machine LLC / Paula Thomas, assignee the end buyer), and the template fields checked before the first send.' };
   }
   if (kind === 'disclosure') {
     return { use: 'sheet', note: 'A companion document — sendable from the e-sign sheet like a purchase contract. For Ohio sellers it goes first: the purchase contract stays blocked until the disclosure shows signed.' };
   }
-  return { use: 'hl-only', note: 'Open it in HighLevel to use it — the e-sign sheet does not send this template.' };
+  return { use: 'cc-only', note: 'Opens here in the Command Center — the e-sign sheet does not send this template.' };
 }
 function fmtDate(iso) {
   if (!iso) return '—';
@@ -344,7 +356,7 @@ function sellerSigningUrl(doc) {
    invents a date. Returns { date, note }. */
 function viewedInfo(doc) {
   var d = doc || {};
-  if (d.viewedAt) return { date: String(d.viewedAt), note: 'the document’s last update — the view; HighLevel exposes no separate viewed timestamp' };
+  if (d.viewedAt) return { date: String(d.viewedAt), note: 'the document’s last update — the view; no separate viewed timestamp is exposed' };
   var s = String(d.status || '').toLowerCase();
   if (s === 'completed' || s === 'accepted') return { date: '', note: 'signed — the last update is the completion, not the view' };
   if (s === 'viewed' && signedDateOf(d) !== '') return { date: '', note: 'a signer has already signed, so the last update is the signature, not the view' };
@@ -358,6 +370,168 @@ function threadUrl(doc) {
   if (!/^[0-9]+$/.test(key)) return '';
   return '/conversations.html?thread=' + key;
 }
+/* Money with cents, as the agreement prints it: "$40,000.00". A
+   non-numeric value (a merge token, or blank) passes through
+   unchanged — never guessed, never reformatted. */
+function fmtMoneyCents(n) {
+  var raw = String(n == null ? '' : n).trim();
+  if (!raw) return '—';
+  var v = parseFloat(raw.replace(/[$,\s]/g, ''));
+  if (!Number.isFinite(v)) return raw;
+  return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+/* Florida purchase agreement — full text, built ONLY from the
+   fields passed in. NO acceptance deadline anywhere: there is no
+   Other Provisions / deadline paragraph (Troy, Dec 7, 2026 — a
+   brand new contract, no deadline). The clauses are the Florida
+   template's own, as rendered for the Jacksonville agreement
+   (merge fields per the Florida contract mapping); the only values
+   are the fields passed in. A missing value renders "—", never an
+   invented one. */
+function floridaPurchaseText(f) {
+  var d = f || {};
+  var seller = String(d.sellerName || '').trim() || '—';
+  var coSeller = String(d.coSellerName || '').trim();
+  var sellersLine = coSeller ? seller + ' and ' + coSeller : seller;
+  var address = String(d.address || '').trim() || '—';
+  var legal = String(d.legal || '').trim() || '—';
+  var apn = String(d.apn || '').trim() || '—';
+  var county = String(d.county || '').trim() || '—';
+  var price = fmtMoneyCents(d.price);
+  var emd = fmtMoneyCents(d.emd);
+  var lines = [];
+  lines.push('AGREEMENT TO PURCHASE REAL ESTATE');
+  lines.push('');
+  lines.push('This agreement is between ' + sellersLine + ' (collectively "Seller"), and Fitness Lead Machine LLC or assigns ("Buyer"). The Buyer and Seller, when mentioned together may be referred to as Parties. Seller agrees to sell to Buyer the property known as ' + address + ' ("Property"), which is legally described as: ' + legal);
+  lines.push('');
+  lines.push('Parcel ID: ' + apn);
+  lines.push('');
+  lines.push('County: ' + county + ', State of Florida');
+  lines.push('');
+  lines.push('EARNEST MONEY: Buyer will pay ' + emd + ' to Seller as an earnest money deposit which shall be deposited with the title/escrow company before closing. If Buyer fails to close then the earnest money will be forfeited to Seller as full and liquidated damages.');
+  lines.push('');
+  lines.push('PURCHASE PRICE: Buyer will pay the purchase price of ' + price + ' to Seller. The entire purchase price shall be paid to the seller at closing.');
+  lines.push('');
+  lines.push('PROPERTY SOLD "AS IS": The Buyer is purchasing the Property "as is". No repairs or improvements will be made to the property by the seller prior to closing. However, this agreement is contingent upon a satisfactory inspection of the property by the buyer.');
+  lines.push('');
+  lines.push('CLOSING TERMS AND CONDITIONS: Closing will be within 30 business days of both Parties signing this Agreement. Buyer will choose the closing agent and title will be transferred by grant deed at closing. Seller agrees to provide clear title, free and clear of any lien or encumbrance. If the Property is leased at the time of closing then rents will be prorated and any tenant security deposits will be transferred to Buyer. All taxes will be prorated and any back taxes will be paid by Seller at or before closing. This agreement is assignable.');
+  lines.push('');
+  lines.push('ACCESS TO THE PROPERTY: Seller shall make property accessible to buyer, buyer\'s partners, agents, assignees, contractors, lenders, or appraisers prior to closing. Buyer may market the property prior to the close of escrow. This agreement is subject to a satisfactory inspection of the property by buyer.');
+  lines.push('');
+  lines.push('BUYER\'S DISCLOSURES: Buyer and/or his employees are not representing any party and Buyer and Seller agree that each is acting in their own best interest. Buyer\'s exact vesting to be determined in escrow.');
+  lines.push('');
+  lines.push('SELLER ACKNOWLEDGMENT: Seller hereby acknowledges that all negotiations with Buyer have been and are at arm\'s length and that no duress or undue influence has been exerted by Buyer over Seller or Seller\'s family in connection with this Agreement. Seller is aware that the Buyer is purchasing the Property for immediate and/or concurrent resale and profit.');
+  lines.push('');
+  lines.push('ATTORNEY FEES: If legal action is needed to enforce any part of this Agreement, the winning party is entitled to reasonable attorney fees and cost.');
+  lines.push('');
+  lines.push('THIS IS THE ENTIRE AGREEMENT: This Agreement is complete between the Parties. No other representations have been made or relied on in making this Agreement. If any part or provision in this agreement is held to be invalid or unenforceable, the remaining valid provisions will stay in force and effect.');
+  lines.push('');
+  lines.push('BUYER: Fitness Lead Machine LLC or assigns');
+  lines.push('By: ______________________________   Name: Paula Thomas   Date: ______________');
+  lines.push('');
+  lines.push('Seller: ' + seller);
+  lines.push('Signature: ______________________________   Date: ______________');
+  lines.push('');
+  lines.push('Seller: ' + coSeller);
+  lines.push('Signature: ______________________________   Date: ______________');
+  return lines.join('\n');
+}
+/* Fill {{contact.xxx}} merge tokens from a fields map. A token with
+   no value in the map stays exactly as written — never guessed. */
+function fillTokens(text, fields) {
+  var f = fields || {};
+  return String(text || '').replace(/\{\{\s*contact\.([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g, function (m, key) {
+    var v = f[key];
+    if (v == null || String(v).trim() === '') return m;
+    return String(v);
+  });
+}
+/* True when rendered text carries any deadline language. Guard for
+   the Florida render, which must never have one. */
+function textHasDeadline(text) {
+  return /deadline|october/i.test(String(text || ''));
+}
+/* Full text for a TEMPLATE, from what the Command Center itself
+   stores — never from HighLevel (its API returns no template text).
+   Returns { text, missing, note }. The Florida purchase agreement
+   renders from its merge-field placeholders; the two assignment
+   templates render from the verbatim local masters in
+   assets/contract-templates.js. Any other template has no verified
+   stored text: missing is true and the note says so honestly — the
+   page must never invent contract text. */
+function contractTextForTemplate(t, texts) {
+  var name = String((t && t.name) || '').trim();
+  var upper = name.toUpperCase();
+  if (upper === 'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA') {
+    return { text: floridaPurchaseText({
+      sellerName: '{{contact.name}}', coSellerName: '',
+      address: '{{contact.full_address}}',
+      legal: '{{ contact.legal_description }}', apn: '{{ contact.apn }}',
+      county: '{{ contact.county }}',
+      price: '${{ contact.contract_price }}', emd: '${{ contact.emd_deposit }}',
+    }), missing: false, note: '' };
+  }
+  var map = texts || {};
+  var stored = map[upper] || map[name] || '';
+  if (stored) return { text: String(stored), missing: false, note: '' };
+  return { text: '', missing: true, note: 'The full text of this template is not stored in the Command Center yet, so it cannot be shown here. Nothing is invented: the text has to be stored from a verified copy before this template can open in full.' };
+}
+/* Full text for a DOCUMENT (draft or sent), from the document's own
+   enriched fields. Only the Florida purchase agreement can render
+   today: it is the one template whose clauses the Command Center
+   holds. Assignment / buyer documents render their stored text
+   with the tokens the document actually carries filled in. Any
+   other document returns missing:true — its template text is not
+   stored here. */
+function contractTextForDoc(d, texts) {
+  var doc = d || {};
+  var name = String(doc.name || '').toUpperCase();
+  if (name === 'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA') {
+    var seller = sellerOf(doc);
+    var recips = Array.isArray(doc.recipients) ? doc.recipients : [];
+    var coSeller = '';
+    for (var i = 0; i < recips.length; i++) {
+      var n = String((recips[i] && recips[i].contactName) || '').trim();
+      if (n && n !== seller.name) { coSeller = n; break; }
+    }
+    return { text: floridaPurchaseText({
+      sellerName: seller.name, coSellerName: coSeller,
+      address: doc.sellerAddress || '', legal: doc.sellerLegal || '',
+      apn: doc.sellerApn || '', county: doc.sellerCounty || '',
+      price: doc.contractPrice != null ? String(doc.contractPrice) : '',
+      emd: doc.sellerEmd != null ? String(doc.sellerEmd) : '',
+    }), missing: false, note: '' };
+  }
+  var stored = contractTextForTemplate(doc, texts);
+  if (!stored.missing) {
+    return { text: fillTokens(stored.text, {
+      contract_price: doc.contractPrice != null ? String(doc.contractPrice) : '',
+      apn: doc.sellerApn || '', legal_description: doc.sellerLegal || '',
+    }), missing: false, note: '' };
+  }
+  return { text: '', missing: true, note: stored.note };
+}
+/* Download the opened contract / template inside the Command Center
+   (Dec 7, 2026 — open, edit, send, download, all here, nothing
+   routes out). Pure: returns the file the download saves. The text
+   is exactly the rendered agreement/template text above — never a
+   second copy. A doc/template with no stored text has nothing to
+   download (missing: true, text ''). */
+function downloadFileName(name, id) {
+  var s = String(name || 'contract').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'contract';
+  var suffix = String(id || '').replace(/[^a-z0-9]/gi, '').slice(0, 8);
+  return s + (suffix ? '-' + suffix : '') + '.txt';
+}
+function contractDownloadText(d) {
+  var ct = contractTextForDoc(d, typeof ccTexts !== 'undefined' ? ccTexts : {});
+  if (ct.missing) return { filename: downloadFileName(d && d.name, d && d.id), text: '', missing: true };
+  return { filename: downloadFileName(d && d.name, d && d.id), text: ct.text, missing: false };
+}
+function templateDownloadText(t) {
+  var ct = contractTextForTemplate(t, typeof ccTexts !== 'undefined' ? ccTexts : {});
+  if (ct.missing) return { filename: downloadFileName(t && t.name, t && t.id), text: '', missing: true };
+  return { filename: downloadFileName(t && t.name, t && t.id), text: ct.text, missing: false };
+}
 /* ==/PURE== */
 </script>
 
@@ -369,7 +543,11 @@ function esc(s) {
 }
 var allDocs = [];
 var allTemplates = [];
-var hlDocumentsUrl = '';
+/* Stored contract template texts (assets/contract-templates.js,
+   loaded in <head>). The typeof guard keeps this page working if
+   the data file is ever missing — templates then render their
+   honest "not stored yet" note. */
+var ccTexts = (typeof CC_CONTRACT_TEXTS !== 'undefined') ? CC_CONTRACT_TEXTS : {};
 var activeFilter = 'all';
 var activeType = 'all';
 var detailDoc = null;      // { kind: 'doc'|'template', id } when the detail view is open
@@ -432,7 +610,7 @@ function templateRowHtml(t) {
     '<td>' + esc(marketOf(t.name) || '—') + '</td>' +
     '<td>' + esc(fmtDate(t.updatedAt)) + '</td>' +
     '<td>' + esc(fmtDate(t.createdAt)) + '</td>' +
-    '<td>' + (hlDocumentsUrl ? '<a href="' + esc(hlDocumentsUrl) + '" target="_blank" rel="noopener">Open in HighLevel ↗</a>' : '—') + '</td>' +
+    '<td><span class="sub">Open in Command Center</span></td>' +
     '</tr>';
 }
 function render() {
@@ -441,7 +619,7 @@ function render() {
   var counts = docTypeCounts(allDocs);
   if (!shown.length && allDocs.length) {
     var why = activeType !== 'all'
-      ? 'No ' + contractKindLabel(activeType).toLowerCase() + ' contracts in HighLevel yet — ' + (activeType === 'assignment' || activeType === 'buyer' ? 'they live as templates below until one is created and sent.' : 'none have been sent or drafted.')
+      ? 'No ' + contractKindLabel(activeType).toLowerCase() + ' contracts in the Command Center yet — ' + (activeType === 'assignment' || activeType === 'buyer' ? 'they live as templates below until one is created and sent.' : 'none have been sent or drafted.')
       : 'No contracts match this filter.';
     rows.innerHTML = '<tr><td colspan="11" class="empty">' + esc(why) + '</td></tr>';
   } else {
@@ -449,7 +627,7 @@ function render() {
       '<tr><td colspan="11" class="empty">No contracts match this filter.</td></tr>';
   }
   document.getElementById('contractMeta').textContent =
-    'Showing ' + shown.length + ' of ' + allDocs.length + ' contracts from HighLevel' +
+    'Showing ' + shown.length + ' of ' + allDocs.length + ' contracts in the Command Center' +
     (allDocs.length ? ' (newest first by last updated). ' + counts.purchase + ' purchase · ' + counts.assignment + ' assignment · ' + counts.buyer + ' buyer.' : '.');
 }
 function renderTemplates() {
@@ -458,7 +636,7 @@ function renderTemplates() {
   rows.innerHTML = shown.map(templateRowHtml).join('') ||
     '<tr><td colspan="6" class="empty">No templates match this filter.</td></tr>';
   document.getElementById('templateMeta').textContent =
-    'Showing ' + shown.length + ' of ' + allTemplates.length + ' templates from HighLevel (live list, newest first by last updated).';
+    'Showing ' + shown.length + ' of ' + allTemplates.length + ' templates in the Command Center (live list, newest first by last updated).';
 }
 function detailHtml(d) {
   var seller = sellerOf(d);
@@ -476,8 +654,21 @@ function detailHtml(d) {
   var label = sendLabelDoc(d);
   var html = '<h2>' + esc(d.name || 'Untitled document') + '</h2>' +
     '<p class="muted">Doc ' + esc(d.id || '—') + ' · <span class="pill">' + esc(contractKindLabel(contractKind(d.name))) + '</span> ' +
-    '<span class="pill ' + esc(docStatusPill(status)) + '">' + esc(docStatusLabel(status)) + '</span></p>' +
-    '<table class="kv">' +
+    '<span class="pill ' + esc(docStatusPill(status)) + '">' + esc(docStatusLabel(status)) + '</span></p>';
+  // SEND — at the top of the opened contract, on every unsigned
+  // contract (Dec 7, 2026 — Troy opened the contract and there was
+  // no send button on it). One click opens the confirm panel; the
+  // confirm sends the signing link to the seller by email AND text
+  // in a single action. Manual only — nothing here sends on load,
+  // on open, or on a timer. Signed contracts get no button.
+  if (canSend) {
+    html += '<p><button class="btn" id="sendBtn" style="font-size:16px;padding:12px 26px">' + esc(label) + '</button> ' +
+      '<button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download contract</button></p>' +
+      '<p class="muted">One click sends the signing link to ' + esc(seller.name || 'the seller') + ' by email' + (d.sellerEmail ? ' (' + esc(d.sellerEmail) + ')' : '') + ' and text' + (d.sellerPhone ? ' (' + esc(d.sellerPhone) + ')' : '') + '. The seller taps the link on their phone and signs there. Troy is CC’d on the email. Download saves the full agreement text as a file, right here in the Command Center.</p>' +
+      '<div class="sendbox" id="sendConfirm" style="display:none"></div>' +
+      '<div class="sendmsg" id="sendMsg"></div>';
+  }
+  html += '<table class="kv">' +
     '<tr><th>Seller</th><td>' + esc(seller.name || '—') + (others.length ? '<div class="sub">Also on doc: ' + esc(others.join(', ')) + '</div>' : '') + '</td></tr>' +
     '<tr><th>Property</th><td>' + (d.sellerAddress ? esc(d.sellerAddress) : '—') + '</td></tr>' +
     '<tr><th>APN</th><td>' + (d.sellerApn ? esc(d.sellerApn) : '—') + '</td></tr>' +
@@ -487,16 +678,42 @@ function detailHtml(d) {
     '<tr><th>Viewed</th><td>' + (vi.date ? esc(fmtDate(vi.date)) : '—') + ' <span class="sub">(' + esc(vi.note) + ')</span></td></tr>' +
     '<tr><th>Signed</th><td>' + esc(fmtDate(signed)) + '</td></tr>' +
     '<tr><th>Last updated</th><td>' + esc(fmtDate(d.updatedAt)) + '</td></tr>' +
-    '<tr><th>Signing link</th><td>' + (signingUrl ? '<a href="' + esc(signingUrl) + '" target="_blank" rel="noopener">Open seller signing link ↗</a>' : '— <span class="sub">(' + (String(d.status || '').toLowerCase() === 'draft' ? 'drafts carry no links — links are minted at send' : 'HighLevel returned no signing link for this document — re-send to mint a fresh one') + ')</span>') + '</td></tr>' +
+    '<tr><th>Signing link</th><td>' + (signingUrl ? '<a href="' + esc(signingUrl) + '" target="_blank" rel="noopener">Open seller signing link ↗</a>' : '— <span class="sub">(' + (String(d.status || '').toLowerCase() === 'draft' ? 'drafts carry no links — links are minted at send' : 'No signing link was returned for this document — send again to mint a fresh one') + ')</span>') + '</td></tr>' +
     '<tr><th>Contact / Thread</th><td>' + (seller.contactId ? '<a href="/contacts.html">View in Contacts ↗</a> <span class="sub">CRM contact ' + esc(seller.contactId) + '</span><br>' : '') +
       (thread ? '<a href="' + esc(thread) + '">Open thread ↗</a>' + (d.sellerPhone ? ' <span class="sub">' + esc(d.sellerPhone) + '</span>' : '') : '—') + '</td></tr>' +
     '</table>';
-  if (canSend) {
-    html += '<p><button class="btn" id="sendBtn">' + esc(label) + '</button></p>' +
-      '<div class="sendbox" id="sendConfirm" style="display:none"></div>' +
-      '<div class="sendmsg" id="sendMsg"></div>';
+  // Full agreement text, rendered in the Command Center from the
+  // document's own stored fields (Dec 7, 2026 — no HighLevel).
+  // The Florida purchase agreement renders in full; any other
+  // template whose text is not stored here says so honestly.
+  var ct = contractTextForDoc(d, ccTexts);
+  html += '<div class="section" style="font-size:15px">📄 Full agreement — in the Command Center</div>';
+  if (ct.missing) {
+    html += '<div class="note">' + esc(ct.note) + '</div>';
   } else {
+    html += '<div class="doctext">' + esc(ct.text) + '</div>';
+  }
+  // Edit the contract fields here (price / EMD / APN / legal /
+  // county) and save back to the seller contact. The agreement
+  // above re-renders from the updated fields. Nothing is sent.
+  // Unsigned documents only — a signed contract's terms stay as
+  // signed.
+  if (canSend && seller.contactId) {
+    html += '<div class="section" style="font-size:15px">✏️ Edit contract fields</div>' +
+      '<p class="muted">Change a field and save — it writes back to the seller contact and the agreement above re-renders. Nothing is sent.</p>' +
+      '<div class="editgrid">' +
+      '<label>Contract Price<input id="editPrice" value="' + esc(d.contractPrice != null ? String(d.contractPrice) : '') + '" inputmode="decimal"></label>' +
+      '<label>EMD Deposit<input id="editEmd" value="' + esc(d.sellerEmd != null ? String(d.sellerEmd) : '') + '" inputmode="decimal"></label>' +
+      '<label>APN<input id="editApn" value="' + esc(d.sellerApn || '') + '"></label>' +
+      '<label>County<input id="editCounty" value="' + esc(d.sellerCounty || '') + '"></label>' +
+      '<label style="grid-column:1/-1">Legal Description<textarea id="editLegal" rows="2">' + esc(d.sellerLegal || '') + '</textarea></label>' +
+      '</div>' +
+      '<p><button class="btn" id="saveFieldsBtn">Save contract fields</button></p>' +
+      '<div class="sendmsg" id="editMsg"></div>';
+  }
+  if (!canSend) {
     html += '<p class="muted">This contract is signed — there is nothing left to send.</p>';
+    html += '<p><button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download contract</button></p>';
   }
   return html;
 }
@@ -509,8 +726,19 @@ function templateDetailHtml(t) {
     '<tr><th>Market</th><td>' + esc(marketOf(t.name) || '—') + '</td></tr>' +
     '<tr><th>Created</th><td>' + esc(fmtDate(t.createdAt)) + '</td></tr>' +
     '<tr><th>Updated</th><td>' + esc(fmtDate(t.updatedAt)) + '</td></tr>' +
-    '<tr><th>Open in HighLevel</th><td>' + (hlDocumentsUrl ? '<a href="' + esc(hlDocumentsUrl) + '" target="_blank" rel="noopener">Open Documents &amp; Contracts in HighLevel ↗</a> <span class="sub">(Templates tab — the template itself opens there)</span>' : '—') + '</td></tr>' +
     '</table>';
+  // Full template text, opened in the Command Center (Dec 7, 2026 —
+  // no template links out to HighLevel). Renders from the text the
+  // Command Center itself stores; a template whose text is not
+  // stored yet says so honestly instead of inventing terms.
+  var ct = contractTextForTemplate(t, ccTexts);
+  html += '<div class="section" style="font-size:15px">📄 Full text — in the Command Center</div>';
+  if (ct.missing) {
+    html += '<div class="note">' + esc(ct.note) + '</div>';
+  } else {
+    html += '<div class="doctext">' + esc(ct.text) + '</div>';
+    html += '<p><button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download template</button></p>';
+  }
   if (t.note) html += '<div class="note"><b>Note on this template:</b> ' + esc(t.note) + '</div>';
   html += '<div class="note"><b>Using this template:</b> ' + esc(info.note) + '</div>';
   if (info.use === 'sheet') {
@@ -527,6 +755,7 @@ function openDetail(kind, id) {
     detailDoc = { kind: 'doc', id: String(id) };
     body.innerHTML = detailHtml(d);
     wireSend(d);
+    wireEdit(d);
   } else {
     var t = null;
     for (var j = 0; j < allTemplates.length; j++) { if (String(allTemplates[j].id || '') === String(id)) { t = allTemplates[j]; break; } }
@@ -551,16 +780,25 @@ function closeDetail() {
 function sendConfirmHtml(d) {
   var seller = sellerOf(d);
   var isDraft = String(d.status || '').toLowerCase() === 'draft';
+  var email = String(d.sellerEmail || '').trim();
+  var phone = String(d.sellerPhone || '').trim();
+  // One send action, both channels (Dec 7, 2026 — Troy: one click,
+  // the link goes to the email AND lands on the phone). The panel
+  // shows exactly where the link will go before Troy confirms.
+  var channels = '<p>One click sends the signing link to ' + esc(seller.name || 'the seller') + ' on both channels:</p>' +
+    '<p>Email → ' + (email ? esc(email) : '<b>No email on file — add the seller’s email before sending.</b>') + '<br>Text → ' + (phone ? esc(phone) : 'no mobile on file — email only') + '</p>' +
+    '<p class="sub">Troy is CC’d on the email. Text is skipped if the seller is DND or has no mobile on file — the email still goes out. The seller taps the link on their phone and signs there.</p>';
   var html = '';
   if (isDraft) {
-    html += '<b>Send this contract for signature?</b><p>This emails the signing link to ' + esc(seller.name || 'the seller') + ' and CCs Troy. ' +
-      'HighLevel’s API cannot show signature fields, so before you confirm: open this contract in HighLevel and check the Signature field for every signer is placed.' +
-      (String(d.sellerState || '').toUpperCase() === 'OH' ? ' <b>Ohio:</b> this send stays blocked until the seller’s wholesaler disclosure shows signed in HighLevel (SB 155).' : '') + '</p>' +
-      '<label><input type="checkbox" id="sendFieldsConfirmed"> I checked in HighLevel — the Signature field for every signer is placed on this contract.</label>' +
-      '<label><input type="checkbox" id="sendAdvisoryAccepted"> I understand HighLevel’s API cannot show signature fields, so this confirmation is the check.</label>' +
-      '<label><input type="checkbox" id="sendLegalConfirmed"> I checked in HighLevel — the legal description is rendered on this draft.</label>';
+    html += '<b>Send this contract for signature?</b>' + channels +
+      '<p>Signature fields cannot be shown here, so before you confirm: open this contract’s signing link and check the Signature field for every signer is placed.' +
+      (String(d.sellerState || '').toUpperCase() === 'OH' ? ' <b>Ohio:</b> this send stays blocked until the seller’s wholesaler disclosure shows signed in the Command Center (SB 155).' : '') + '</p>' +
+      '<label><input type="checkbox" id="sendFieldsConfirmed"> I checked — the Signature field for every signer is placed on this contract.</label>' +
+      '<label><input type="checkbox" id="sendAdvisoryAccepted"> I understand signature fields cannot be shown here, so this confirmation is the check.</label>' +
+      '<label><input type="checkbox" id="sendLegalConfirmed"> I checked — the legal description is rendered on this draft.</label>';
   } else {
-    html += '<b>Re-send the signing link?</b><p>This re-emails the signing link to ' + esc(seller.name || 'the seller') + ' and CCs Troy. Nothing else changes.</p>';
+    html += '<b>Send the signing link?</b>' + channels +
+      '<p>This sends the signing link again to ' + esc(seller.name || 'the seller') + ' and CCs Troy. Nothing else changes.</p>';
   }
   html += '<p><button class="btn" id="sendConfirmBtn"' + (isDraft ? ' disabled' : '') + '>Confirm — send it</button> ' +
     '<button class="btn ghost" id="sendCancelBtn">Cancel</button></p>';
@@ -571,6 +809,35 @@ function sendConfirmHtml(d) {
    timer. Drafts ask for the two signature-field confirmations the
    e-sign sheet asks for (the HighLevel API cannot show signature
    fields); re-sends ask for one plain confirm tap. */
+/* Download the opened contract / template as a text file, inside the
+   Command Center (Dec 7, 2026 — open, edit, send, download, all
+   here). Pure client-side: Blob + a temporary anchor; no server
+   call, no new tab. Uses detailDoc (set by openDetail) to find the
+   current doc/template. */
+function downloadTextFile(filename, text) {
+  try {
+    var blob = new Blob([String(text == null ? '' : text)], { type: 'text/plain;charset=utf-8' });
+    var url = (window.URL || window.webkitURL).createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { document.body.removeChild(a); (window.URL || window.webkitURL).revokeObjectURL(url); }, 500);
+    return true;
+  } catch (e) { return false; }
+}
+function downloadCurrentContract() {
+  if (!detailDoc) return false;
+  var file = null;
+  if (detailDoc.kind === 'doc') {
+    for (var i = 0; i < allDocs.length; i++) { if (String(allDocs[i].id || '') === detailDoc.id) { file = contractDownloadText(allDocs[i]); break; } }
+  } else {
+    for (var j = 0; j < allTemplates.length; j++) { if (String(allTemplates[j].id || '') === detailDoc.id) { file = templateDownloadText(allTemplates[j]); break; } }
+  }
+  if (!file || file.missing || !file.text) return false;
+  return downloadTextFile(file.filename, file.text);
+}
 function wireSend(d) {
   var btn = document.getElementById('sendBtn');
   if (!btn) return;
@@ -597,6 +864,57 @@ function wireSend(d) {
       box.innerHTML = '';
     });
     document.getElementById('sendConfirmBtn').addEventListener('click', function () { doResend(d); });
+  });
+}
+/* Edit wiring for a document detail view (Dec 7, 2026): Save
+   writes the contract fields (price / EMD / APN / legal / county)
+   back to the seller contact through the existing
+   save-contract-fields action, then re-loads the list and
+   re-renders the detail so the agreement above shows the updated
+   values. This is the ONLY write this form does — it never touches
+   Send, never e-signs, never marks anything sent. A server error
+   is shown honestly and nothing is treated as saved. */
+function wireEdit(d) {
+  var btn = document.getElementById('saveFieldsBtn');
+  if (!btn) return;
+  var seller = sellerOf(d);
+  var contactId = String(d.sellerContactId || seller.contactId || '');
+  if (!contactId) return;
+  btn.addEventListener('click', async function () {
+    var msg = document.getElementById('editMsg');
+    btn.disabled = true;
+    if (msg) { msg.className = 'sendmsg'; msg.textContent = 'Saving…'; }
+    var fields = {
+      contractPrice: (document.getElementById('editPrice') || {}).value || '',
+      emd: (document.getElementById('editEmd') || {}).value || '',
+      apn: (document.getElementById('editApn') || {}).value || '',
+      legal: (document.getElementById('editLegal') || {}).value || '',
+      county: (document.getElementById('editCounty') || {}).value || '',
+    };
+    try {
+      var res = await fetch('/.netlify/functions/esign?action=save-contract-fields', {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'save-contract-fields', contactId: contactId, contractFields: fields }),
+      });
+      var data = null;
+      try { data = await res.json(); } catch (e) { data = null; }
+      if (!res.ok) throw new Error((data && data.error) || ('Save failed (HTTP ' + res.status + ').'));
+      if (msg) { msg.className = 'sendmsg ok'; msg.textContent = 'Saved — ' + (data && data.written != null ? data.written + ' field(s) updated on the seller contact.' : 'saved.') + ' Re-loading…'; }
+      await loadContracts(true);
+      var fresh = null;
+      for (var i = 0; i < allDocs.length; i++) { if (String(allDocs[i].id || '') === String(d.id || '')) { fresh = allDocs[i]; break; } }
+      if (fresh) {
+        document.getElementById('detailBody').innerHTML = detailHtml(fresh);
+        wireSend(fresh);
+        wireEdit(fresh);
+        var m2 = document.getElementById('editMsg');
+        if (m2) { m2.className = 'sendmsg ok'; m2.textContent = 'Saved — the agreement above is re-rendered from the updated fields.'; }
+      }
+    } catch (e) {
+      if (msg) { msg.className = 'sendmsg err'; msg.textContent = 'Could not save: ' + (e.message || e) + ' Nothing was changed.'; }
+      btn.disabled = false;
+    }
   });
 }
 async function doResend(d) {
@@ -641,12 +959,13 @@ async function doResend(d) {
     if (fresh) {
       document.getElementById('detailBody').innerHTML = detailHtml(fresh);
       wireSend(fresh);
+      wireEdit(fresh);
       var m2 = document.getElementById('sendMsg');
       if (m2) { m2.className = 'sendmsg ok'; m2.textContent = note + ' Status now: ' + docStatusLabel(fresh.status) + '.'; }
     }
   } catch (e) {
     msg.className = 'sendmsg err';
-    msg.textContent = 'Could not send: ' + (e.message || e) + ' Nothing was changed — try again, or send it from HighLevel.';
+    msg.textContent = 'Could not send: ' + (e.message || e) + ' Nothing was changed — try again.';
   } finally {
     sendBusy = false;
   }
@@ -658,7 +977,7 @@ async function loadContracts(keepDetail) {
     var res = await fetch('/.netlify/functions/esign?action=documents', { credentials: 'include' });
     var data = null;
     try { data = await res.json(); } catch (e) { data = null; }
-    if (!res.ok) throw new Error((data && data.error) || ('HighLevel document list failed (HTTP ' + res.status + ').'));
+    if (!res.ok) throw new Error((data && data.error) || ('The contract list could not be loaded (HTTP ' + res.status + ').'));
     if (!data || !Array.isArray(data.documents)) throw new Error('Unexpected response from the document list — no documents array.');
     allDocs = sortDocsDesc(data.documents);
     document.getElementById('filters').style.display = 'flex';
@@ -667,7 +986,7 @@ async function loadContracts(keepDetail) {
     if (!allDocs.length) {
       document.getElementById('tablewrap').style.display = 'none';
       document.getElementById('emptyState').style.display = 'block';
-      meta.textContent = 'No contracts in HighLevel yet.';
+      meta.textContent = 'No contracts in the Command Center yet.';
     } else {
       document.getElementById('emptyState').style.display = 'none';
     }
@@ -675,7 +994,7 @@ async function loadContracts(keepDetail) {
   } catch (e) {
     meta.textContent = 'Contracts could not be loaded.';
     errBox.style.display = 'block';
-    errBox.textContent = 'Could not load contracts: ' + (e.message || e) + ' Nothing is shown instead of stale or made-up rows — retry from the dashboard, or check the signing list in HighLevel.';
+    errBox.textContent = 'Could not load contracts: ' + (e.message || e) + ' Nothing is shown instead of stale or made-up rows — retry from the dashboard.';
   }
   // Templates load independently — a templates failure never blocks
   // the contracts list.
@@ -683,10 +1002,9 @@ async function loadContracts(keepDetail) {
     var tres = await fetch('/.netlify/functions/esign?action=templates', { credentials: 'include' });
     var tdata = null;
     try { tdata = await tres.json(); } catch (e) { tdata = null; }
-    if (!tres.ok) throw new Error((tdata && tdata.error) || ('HighLevel template list failed (HTTP ' + tres.status + ').'));
+    if (!tres.ok) throw new Error((tdata && tdata.error) || ('The template list could not be loaded (HTTP ' + tres.status + ').'));
     if (!tdata || !Array.isArray(tdata.templates)) throw new Error('Unexpected response from the template list — no templates array.');
     allTemplates = sortDocsDesc(tdata.templates);
-    hlDocumentsUrl = String((tdata && tdata.hlDocumentsUrl) || '');
     document.getElementById('templateWrap').style.display = 'block';
     document.getElementById('templateEmpty').style.display = allTemplates.length ? 'none' : 'block';
     renderTemplates();

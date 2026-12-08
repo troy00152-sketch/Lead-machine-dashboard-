@@ -649,7 +649,7 @@ function validateIrishNumbers(input) {
       continue;
     }
     if (neverPick.includes(n)) {
-      errors.push(fmtNum(n) + ' is the HighLevel number — Command Center calls never use it as caller ID.');
+      errors.push(fmtNum(n) + ' is the old 317 number — Command Center calls never use it as caller ID.');
       continue;
     }
     if (shared.has(n)) {

@@ -225,10 +225,10 @@ function renderList(){
       return `
     <div class="wf-row">
       <div class="grow">
-        <div class="wf-name">${esc(w.name)} <span class="pill pub">PUBLISHED</span> <span class="chip">read-only · lives in HighLevel</span></div>
+        <div class="wf-name">${esc(w.name)} <span class="pill pub">PUBLISHED</span> <span class="chip">read-only</span></div>
         <div class="muted small" style="margin-top:3px">
           Trigger <span class="chip">${esc(w.tag || 'Inbound SMS')}</span>
-          · the live bot hook — replies to inbound SMS in HighLevel. Edit it in HighLevel, not here.
+          · the live bot hook — replies to inbound SMS. It is read-only here.
         </div>
       </div>
     </div>`;
@@ -325,8 +325,8 @@ async function togglePublish(id, to){
       showToast(to === 'published' ? '✅ Published — the engine will run it.' : '📝 Unpublished — back to draft, sends stopped.');
     } else {
       showToast(to === 'published'
-        ? '✅ Published in the Command Center only — also publish the matching workflow in HighLevel.'
-        : '📝 Unpublished in the Command Center only — also unpublish the matching workflow in HighLevel.');
+        ? '✅ Published in the Command Center only — also publish the matching workflow.'
+        : '📝 Unpublished in the Command Center only — also unpublish the matching workflow.');
     }
     if (current && current.id === id){ current = data.workflow; renderBuilderHead(); renderFlow(); }
     await loadList();
@@ -475,7 +475,7 @@ async function saveAs(status){
     } else if (data && data.hlStatusMirrored === true) {
       showToast('🚀 Saved & published — live now.');
     } else {
-      showToast('🚀 Saved & published in the Command Center only — also publish the matching workflow in HighLevel.');
+      showToast('🚀 Saved & published in the Command Center only — also publish the matching workflow.');
     }
     await loadList();
   } catch(e){ handleErr(e); }

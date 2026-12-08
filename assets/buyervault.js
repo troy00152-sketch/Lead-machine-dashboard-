@@ -297,7 +297,7 @@
   function pickMarket(label) { el('bvQuery').value = label; search(); }
 
   /* ---- buyer detail (click a buyer in the market table) ---- */
-  function buyerDetailHtml(x) {
+  function buyerDetailHtml(x, idx) {
     function kv(k, v) { return '<div><div class="k">' + k + '</div><div class="v">' + esc(dash(v)) + '</div></div>'; }
     var phones = (x.phones || []).map(function (p) {
       return '<tr><td>' + esc(p.phone) + '</td><td>' + esc(dash(p.type)) + '</td><td>'
@@ -308,6 +308,7 @@
       + '<div style="font-size:17px;font-weight:800">' + esc(x.name) + '</div>'
       + (allPhonesDnc(x.phones) ? '<span class="bv-pill red">All numbers DNC</span>' : '')
       + '<span style="flex:1"></span>'
+      + '<button class="btn small" onclick="BuyerVaultUI.downloadBuyer(' + idx + ')">⬇ Download buyer record</button>'
       + '<button class="btn small" onclick="BuyerVaultUI.entityFor(\'' + esc(x.name).replace(/'/g, "\\'") + '\')">🏛️ Sunbiz entity</button></div>'
       + '<p class="bv-small bv-muted" style="margin-bottom:12px">' + esc([x.city, x.state, x.zip].filter(Boolean).join(', '))
       + ' · ' + count(cleanPhoneCount(x.phones)) + ' clean of ' + count((x.phones || []).length) + ' numbers on file'
@@ -329,8 +330,39 @@
     var x = (state.buyers || [])[i];
     var box = el('bvBuyerDetail');
     if (!x || !box) return;
-    box.innerHTML = buyerDetailHtml(x);
+    box.innerHTML = buyerDetailHtml(x, i);
     box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  /* Download the buyer record inside the Command Center (Dec 7, 2026 —
+     clicking a buyer opens the record here AND downloads it here).
+     Same record the detail panel shows; a missing field reads
+     "not on file", never invented. Pure client-side download. */
+  function buyerRecordText(x) {
+    var clean = (x.phones || []).filter(function (p) { return p && !p.dnc; });
+    var lines = [
+      'BUYER RECORD — Direct Property Buyers (Command Center)',
+      'Name: ' + (x.name || '—'),
+      'City / State / ZIP: ' + ([x.city || '', x.state || '', x.zip || ''].filter(Boolean).join(', ') || 'not on file'),
+      'Mailing address: ' + (x.mailingAddress || 'not on file'),
+      'Email: ' + (((x.emails || []).filter(Boolean).join(', ')) || 'not on file'),
+      'Phone: ' + (clean.length ? clean[0].phone + (clean[0].type ? ' (' + clean[0].type + ')' : '') : 'not on file'),
+      'All numbers on file: ' + ((x.phones || []).map(function (p) { return p.phone + (p.type ? ' (' + p.type + ')' : '') + (p.dnc ? ' [DNC]' : ''); }).join(', ') || 'none'),
+      'Properties owned: ' + (x.props ? Number(x.props).toLocaleString('en-US') : 'not on file'),
+      'Portfolio value: ' + (x.portfolioValue ? '$' + Math.round(x.portfolioValue).toLocaleString('en-US') : 'not on file'),
+      'Avg purchase: ' + (x.avgPurchase ? '$' + Math.round(x.avgPurchase).toLocaleString('en-US') : 'not on file'),
+      'Flips: ' + (x.flips ? Number(x.flips).toLocaleString('en-US') : 'not on file'),
+      'Strategy: ' + ([x.isFlipper ? 'Flipper' : '', x.isLandlord ? 'Landlord' : ''].filter(Boolean).join(' + ') || 'not on file'),
+      'Entity: ' + (x.isEntity ? 'Yes (LLC/trust)' : 'Individual')
+    ];
+    return lines.join('\n') + '\n';
+  }
+  function downloadBuyer(i) {
+    var x = (state.buyers || [])[i];
+    if (!x) return false;
+    if (typeof BuyerDetail !== 'undefined' && BuyerDetail.downloadTextFile) {
+      return BuyerDetail.downloadTextFile(BuyerDetail.buyerFileName(x.name), buyerRecordText(x));
+    }
+    return false;
   }
 
   /* ---- (4) saved markets ---- */
@@ -545,7 +577,7 @@
     showJob: showJob, pickMarket: pickMarket, save: save,
     refreshSaved: refreshSaved, unsave: unsave, cadence: cadence,
     entitySearch: entitySearch, entityDetail: entityDetail, entityFor: entityFor,
-    buyerDetail: buyerDetail,
+    buyerDetail: buyerDetail, downloadBuyer: downloadBuyer, buyerRecordText: buyerRecordText,
     syncSaveConfig: syncSaveConfig, syncAttempt: syncAttempt, loadSync: loadSync,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

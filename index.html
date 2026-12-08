@@ -29,7 +29,7 @@
 <script>
 /* White-label branding hook — additive, fails safe to Troy's defaults.
    Fetches public client config (companyName, logo, primaryColor,
-   crmUrl, ghlWebhookUrl) from /.netlify/functions/client-config
+   ghlWebhookUrl) from /.netlify/functions/client-config
    based on the request subdomain, then applies branding and the
    tenant's CRM/webhook links. Secrets are never exposed by that
    function. Unknown subdomains get the NEUTRAL default server-side
@@ -38,7 +38,7 @@
    on a neutral subdomain. The DEFAULTS below apply ONLY when the
    config fetch itself fails entirely. */
 (function () {
-  var DEFAULTS = { companyName: 'Direct Property Buyers', logo: '/assets/dpb-logo.png', primaryColor: '#00d4ff', crmUrl: 'https://app.gohighlevel.com/v2/location/krKoHLudPnn7nT0DPtwa/', ghlWebhookUrl: 'https://services.leadconnectorhq.com/hooks/krKoHLudPnn7nT0DPtwa/webhook-trigger/97d51ffc-5f51-485d-b1bf-11e747e155ba' };
+  var DEFAULTS = { companyName: 'Direct Property Buyers', logo: '/assets/dpb-logo.png', primaryColor: '#00d4ff', ghlWebhookUrl: 'https://services.leadconnectorhq.com/hooks/krKoHLudPnn7nT0DPtwa/webhook-trigger/97d51ffc-5f51-485d-b1bf-11e747e155ba' };
   function applyBrand(cfg, isDefault) {
     try {
       var name = cfg.companyName || DEFAULTS.companyName;
@@ -65,25 +65,16 @@
       }
       var ni = document.getElementById('brandNameInput'); if (ni && cfg.companyName) ni.value = cfg.companyName;
       var ci = document.getElementById('brandColorInput'); if (ci && cfg.accentColor) ci.value = cfg.accentColor;
-      // Tenant links (multi-tenant pass): the "Back to CRM" buttons
-      // and the lead-push webhook resolve from the SAME client
-      // config. For Troy they are exactly the URLs this page used to
-      // hardcode (and the DEFAULTS above remain the fetch-failure
-      // fail-safe). A resolved-but-empty crmUrl (neutral client)
-      // hides the CRM buttons; an empty webhook makes the push fail
-      // with an honest "not configured" error instead of sending a
-      // stranger's leads into Troy's workflow.
-      var crmUrl = isDefault ? DEFAULTS.crmUrl : (cfg.crmUrl || '');
+      // Tenant links (multi-tenant pass): the lead-push webhook
+      // resolves from the client config. For Troy it is exactly the
+      // URL this page used to hardcode (and the DEFAULTS above remain
+      // the fetch-failure fail-safe). An empty webhook makes the push
+      // fail with an honest "not configured" error instead of sending
+      // a stranger's leads into Troy's workflow. There is NO "Back to
+      // CRM" button anymore (Dec 7, 2026): the Command Center IS the
+      // CRM — nothing opens outside it, anywhere.
       var hookUrl = isDefault ? DEFAULTS.ghlWebhookUrl : (cfg.ghlWebhookUrl || '');
-      window.LM_CRM_URL = crmUrl;
       window.GHL_WEBHOOK_URL = hookUrl;
-      var crmBtns = document.querySelectorAll('[data-crm-btn]');
-      for (var bi = 0; bi < crmBtns.length; bi++) {
-        (function (btn) {
-          btn.style.display = crmUrl ? '' : 'none';
-          btn.onclick = crmUrl ? function () { window.open(crmUrl, '_blank'); } : null;
-        })(crmBtns[bi]);
-      }
     } catch (e) { /* branding must never break the dashboard */ }
   }
   /* Kill switch (Nov 19): a suspended white-label client
@@ -272,10 +263,6 @@
 .sidebar-foot{margin-top:auto;padding:14px;border-top:1px solid var(--line);display:flex;align-items:center;gap:10px}
 .sidebar-foot .lbl{font-size:12px;color:var(--muted)}
 .theme-toggle-sm{width:36px;height:36px;font-size:16px}
-/* Back to CRM button */
-.crm-btn{display:flex;align-items:center;gap:8px;padding:9px 16px;border-radius:24px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:13px;font-weight:600;cursor:pointer;flex-shrink:0;white-space:nowrap;transition:all .2s ease}
-.crm-btn:hover{border-color:var(--accent);color:var(--accent);transform:translateY(-1px);box-shadow:0 4px 12px rgba(0,0,0,.15)}
-.crm-btn-sm{padding:7px 13px;font-size:12px}
 /* Polish: smooth interactions, card depth, input focus */
 .btn{transition:all .2s ease}
 .btn:hover{transform:translateY(-1px);box-shadow:0 4px 12px rgba(0,0,0,.18)}
@@ -638,15 +625,12 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
     </div>
-    <div class="sidebar-foot" style="border-top:none;padding-top:0">
-      <button class="crm-btn crm-btn-sm" data-crm-btn title="Open CRM">← Back to CRM</button>
-    </div>
+    <!-- No CRM jump button here: the Command Center IS the CRM now — nothing opens outside it. (Dec 7, 2026) -->
   </aside>
   <div class="main">
     <div class="topbar">
       <div style="display:flex;align-items:center;gap:12px;position:relative">
         <h2 style="margin-bottom:0;flex:1">Where would you like to invest?</h2>
-        <button class="crm-btn" data-crm-btn title="Open CRM">← Back to CRM</button>
         <button class="btn" id="ccNotifBtn" type="button" title="Notifications — open alerts">🔔 <span id="ccNotifCount">…</span></button>
         <div id="ccNotifPanel" class="hidden"></div>
         <span id="ccPushHealth" style="font-size:12px;color:var(--muted)">Push: checking…</span>
@@ -4428,7 +4412,7 @@ async function loadBuyerAssignment(b) {
   box.dataset.phone = digits;
   var head = '<h3 style="color:var(--accent);font-size:13px;text-transform:uppercase;letter-spacing:.5px;margin:16px 0 8px">Assignment / Contract</h3>';
   if (!digits) { box.innerHTML = head + '<p style="color:var(--muted);font-size:13px">No phone on file — the assignment lookup needs a phone.</p>'; return; }
-  box.innerHTML = head + '<p style="color:var(--muted);font-size:13px">Looking up this buyer in HighLevel…</p>';
+  box.innerHTML = head + '<p style="color:var(--muted);font-size:13px">Looking up this buyer…</p>';
   try {
     var res = await fetch('/.netlify/functions/cc-data?action=contactlookup&query=' + encodeURIComponent(digits), { credentials: 'include' });
     var data = null;
@@ -4436,7 +4420,7 @@ async function loadBuyerAssignment(b) {
     if (box.dataset.phone !== digits) return; // profile moved on — stale reply
     if (!data || data.ok === false) { box.innerHTML = head + '<p style="color:var(--muted);font-size:13px">CRM lookup unavailable: ' + esc((data && data.error) || 'no response') + '</p>'; return; }
     var c = data.contact || null;
-    if (!c || !c.found) { box.innerHTML = head + '<p style="color:var(--muted);font-size:13px">No HighLevel contact for this buyer yet.</p>'; return; }
+    if (!c || !c.found) { box.innerHTML = head + '<p style="color:var(--muted);font-size:13px">No contact for this buyer yet.</p>'; return; }
     var cf = {};
     (c.customFields || []).forEach(function (f) { if (f && f.id) cf[String(f.id)] = (f.value != null ? String(f.value) : ''); });
     var v = function (id) { return cf[id] || ''; };
@@ -4450,7 +4434,7 @@ async function loadBuyerAssignment(b) {
       return '<div style="display:flex;justify-content:space-between;font-size:13px;padding:4px 0"><span style="color:var(--muted)">' + esc(label) + '</span><span>' + esc(value || '—') + '</span></div>';
     };
     box.innerHTML = head +
-      '<div style="font-size:13px;margin-bottom:8px">HighLevel contact: <b>' + esc(c.name || '—') + '</b> · ' + esc(c.phone || '') + '</div>' +
+      '<div style="font-size:13px;margin-bottom:8px">Contact: <b>' + esc(c.name || '—') + '</b> · ' + esc(c.phone || '') + '</div>' +
       '<details open><summary style="cursor:pointer;font-weight:700;font-size:14px">Additional Info</summary><div style="margin-top:8px">' +
       field('aAssigneeName', 'Assignee Name', v(BUYER_ASSIGN_FIELD_IDS.assigneeName)) +
       field('aAssigneeEmd', 'Assignee EMD', v(BUYER_ASSIGN_FIELD_IDS.assigneeEmd)) +
@@ -4470,7 +4454,7 @@ async function loadBuyerAssignment(b) {
     var saveBtn = document.getElementById('btnSaveBuyerAssign');
     if (saveBtn) saveBtn.addEventListener('click', async function () {
       var contactId = box.dataset.contactId || '';
-      if (!contactId) { if (msg) msg.textContent = 'No HighLevel contact to save to.'; return; }
+      if (!contactId) { if (msg) msg.textContent = 'No contact to save to.'; return; }
       var gv = function (id) { var el = document.getElementById(id); return el ? el.value : ''; };
       if (msg) msg.textContent = 'Saving…';
       try {
@@ -4485,7 +4469,7 @@ async function loadBuyerAssignment(b) {
         var d = null;
         try { d = await r.json(); } catch (e) { d = null; }
         if (!r.ok || !d || !d.ok) throw new Error((d && d.error) || ('Save failed (HTTP ' + r.status + ').'));
-        if (msg) msg.textContent = 'Assignment fields saved.' + (d.written ? ' ' + d.written + ' field(s) written to HighLevel.' : ' Nothing new to write.');
+        if (msg) msg.textContent = 'Assignment fields saved.' + (d.written ? ' ' + d.written + ' field(s) written.' : ' Nothing new to write.');
       } catch (e) {
         if (msg) msg.textContent = 'Could not save: ' + (e.message || 'unknown error');
       }
@@ -4917,6 +4901,30 @@ function mbOpenDetail(globalIndex){
 function mbCloseDetail(){
   const m = document.getElementById('mbDetailModal');
   if(m) m.classList.remove('open');
+}
+/* Download the buyer record inside the Command Center (Dec 7, 2026 —
+   clicking a buyer opens the record here AND downloads it here).
+   Same record the list row + detail modal show; a missing field reads
+   "not on file", never invented. Pure client-side download. */
+function mbDownloadBuyer(globalIndex){
+  const results = window._mbResults || [];
+  if(globalIndex == null || globalIndex < 0 || globalIndex >= results.length) return;
+  const b = results[globalIndex];
+  const place = [b.c || '', b.s || '', (b.z && b.z !== '00000') ? b.z : ''].filter(Boolean).join(', ');
+  const lines = [
+    'BUYER RECORD — Direct Property Buyers (Command Center)',
+    'Name: ' + (b.n || '—'),
+    'Phone: ' + (b.p || 'not on file'),
+    'City / State / ZIP: ' + (place || 'not on file'),
+    'Properties owned: ' + (b.pc ? Number(b.pc).toLocaleString('en-US') : 'not on file'),
+    'Portfolio value: ' + (b.pv ? '$' + Math.round(b.pv).toLocaleString('en-US') : 'not on file'),
+    'Avg purchase: ' + (b.ap ? '$' + Math.round(b.ap).toLocaleString('en-US') : 'not on file'),
+    'Flips: ' + (b.fl ? Number(b.fl).toLocaleString('en-US') : 'not on file'),
+    'Buy box: ' + ((typeof BuyerDetail !== 'undefined' && BuyerDetail.buyBoxText) ? (BuyerDetail.buyBoxText(b) || 'not on file') : 'not on file')
+  ];
+  if (typeof BuyerDetail !== 'undefined' && BuyerDetail.downloadTextFile) {
+    BuyerDetail.downloadTextFile(BuyerDetail.buyerFileName(b.n), lines.join('\n') + '\n');
+  }
 }
 (function(){
   const m = document.getElementById('mbDetailModal');

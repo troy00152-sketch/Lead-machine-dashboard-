@@ -434,7 +434,7 @@ async function handle(event, deps = {}) {
     if (action === 'status') {
       return ok({
         kind: 'alabama-contracts',
-        note: 'CC-native Alabama contracts — no HighLevel. Prepare is the safe dry-run; send emails the filled document after the closing attorney signs off.',
+        note: 'CC-native Alabama contracts. Prepare is the safe dry-run; send emails the filled document after the closing attorney signs off.',
         mailgunConnected: !!env.mailgunKey,
         mailgunKeySet: !!env.mailgunKey,
         domain: env.mailgunDomain,

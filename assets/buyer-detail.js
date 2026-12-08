@@ -167,12 +167,35 @@
         h += '<button onclick="mbOpenPortfolio(' + opts.globalIndex + ')" style="background:#22c55e;color:#fff;border:0;border-radius:8px;padding:7px 12px;font-weight:700;cursor:pointer">🏠 View portfolio (' + Number(opts.portfolioCount).toLocaleString('en-US') + ')</button>';
       }
       h += '<button onclick="mbFocusBuyer(' + opts.globalIndex + ')" style="background:#ff6b1a;color:#fff;border:0;border-radius:8px;padding:7px 12px;font-weight:700;cursor:pointer">📋 View in list</button>';
+      h += '<button onclick="mbDownloadBuyer(' + opts.globalIndex + ')" style="background:#334155;color:#fff;border:0;border-radius:8px;padding:7px 12px;font-weight:700;cursor:pointer">⬇ Download buyer record</button>';
       h += '<button onclick="mbCloseDetail()" style="background:transparent;color:var(--muted);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer">✕ Close</button>';
       h += '</div>';
       if (opts.portfolioCount === 0) h += '<div style="font-size:12px;color:var(--muted);margin-top:8px">No linked properties on file for this buyer.</div>';
     }
     h += '</div>';
     return h;
+  }
+
+  /* Download a text file inside the Command Center (Dec 7, 2026 —
+     buyers open AND download here, nothing routes out to another
+     system). Pure client-side: Blob + a temporary anchor; no server
+     call, no new tab. Returns true when the download started. */
+  function downloadTextFile(filename, text) {
+    try {
+      var blob = new Blob([String(text == null ? '' : text)], { type: 'text/plain;charset=utf-8' });
+      var url = (window.URL || window.webkitURL).createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { document.body.removeChild(a); (window.URL || window.webkitURL).revokeObjectURL(url); }, 500);
+      return true;
+    } catch (e) { return false; }
+  }
+  function buyerFileName(name) {
+    var s = String(name || 'buyer').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'buyer';
+    return 'buyer-' + s + '.txt';
   }
 
   return {
@@ -190,6 +213,8 @@
     buyBoxText: buyBoxText,
     cardMetrics: cardMetrics,
     scoreChip: scoreChip,
-    detailHtml: detailHtml
+    detailHtml: detailHtml,
+    downloadTextFile: downloadTextFile,
+    buyerFileName: buyerFileName
   };
 });

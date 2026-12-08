@@ -1497,7 +1497,7 @@ exports.handler = async (event) => {
       // subdomain would be a data leak, not a fallback.
       const ctx = resolveClientData(event, statusOverride);
       if (!ctx) {
-        return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ ok: false, error: 'unknown client — no HighLevel location configured for this subdomain' }) };
+        return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ ok: false, error: 'unknown client — no location configured for this subdomain' }) };
       }
       if (overviewCacheMem && overviewCacheMem.key === ctx.locationId && (Date.now() - overviewCacheMem.at) < OVERVIEW_CACHE_TTL_MS) {
         return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ ...overviewCacheMem.body, cached: true }) };
@@ -1613,7 +1613,7 @@ exports.handler = async (event) => {
       // — answers in ~1-2s. Same 120s cache shape as the overview.
       const ctx = resolveClientData(event, statusOverride);
       if (!ctx) {
-        return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ ok: false, error: 'unknown client — no HighLevel location configured for this subdomain' }) };
+        return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ ok: false, error: 'unknown client — no location configured for this subdomain' }) };
       }
       if (oppCountsCacheMem && oppCountsCacheMem.key === ctx.locationId && (Date.now() - oppCountsCacheMem.at) < OVERVIEW_CACHE_TTL_MS) {
         return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ ...oppCountsCacheMem.body, cached: true }) };
@@ -1639,7 +1639,7 @@ exports.handler = async (event) => {
       // narrows to one pipeline. Read-only; HL reads only.
       const ctx = resolveClientData(event, statusOverride);
       if (!ctx) {
-        return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ ok: false, error: 'unknown client — no HighLevel location configured for this subdomain' }) };
+        return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ ok: false, error: 'unknown client — no location configured for this subdomain' }) };
       }
       const onlyPipeline = String((event.queryStringParameters && event.queryStringParameters.pipeline) || '').trim() || null;
       const cacheKey = ctx.locationId + '|' + (onlyPipeline || 'all');
@@ -1675,7 +1675,7 @@ exports.handler = async (event) => {
       }
       const ctx = resolveClientData(event, statusOverride);
       if (!ctx) {
-        return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ ok: false, error: 'unknown client — no HighLevel location configured for this subdomain' }) };
+        return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ ok: false, error: 'unknown client — no location configured for this subdomain' }) };
       }
       let body = {};
       try {
@@ -1705,7 +1705,7 @@ exports.handler = async (event) => {
     if (action === 'customfields' || action === 'contactlookup') {
       const ctx = resolveClientData(event, statusOverride);
       if (!ctx) {
-        return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ ok: false, error: 'unknown client — no HighLevel location configured for this subdomain' }) };
+        return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ ok: false, error: 'unknown client — no location configured for this subdomain' }) };
       }
       // (Dec 3, 2026 — 84x 500s, 83 contactlookup + 1 customfields)
       // These two actions used to let ANY HighLevel rejection (429 /
@@ -1734,7 +1734,7 @@ exports.handler = async (event) => {
       } catch (e) {
         const upstreamStatus = hlStatusOf(e);
         console.error('[cc-data] ' + action + ' failed: ' + String((e && e.message) || e).slice(0, 200));
-        return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ ok: false, error: 'HighLevel lookup failed' + (upstreamStatus ? ' (HL ' + upstreamStatus + ')' : ''), upstreamStatus: upstreamStatus || undefined }) };
+        return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ ok: false, error: 'Contact lookup failed' + (upstreamStatus ? ' (' + upstreamStatus + ')' : ''), upstreamStatus: upstreamStatus || undefined }) };
       }
     }
     return { statusCode: 400, headers: corsHeaders, body: JSON.stringify({ error: 'Unknown action' }) };

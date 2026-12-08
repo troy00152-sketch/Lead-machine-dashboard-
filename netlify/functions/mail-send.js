@@ -373,7 +373,7 @@ async function hlGetContact(token, contactId, getImpl) {
   const url = `${HL_API_BASE}/contacts/${encodeURIComponent(contactId)}?locationId=${encodeURIComponent(HL_LOCATION_ID)}`;
   const res = await (getImpl || getHttps)(url, { headers: hlHeaders(token) });
   if (res.status === 404) return null;
-  if (res.status < 200 || res.status >= 300) throw new Error(`HighLevel lookup failed (HTTP ${res.status}).`);
+  if (res.status < 200 || res.status >= 300) throw new Error(`Contact lookup failed (HTTP ${res.status}).`);
   let parsed = {};
   try {
     parsed = JSON.parse(res.text || '{}');
@@ -400,7 +400,7 @@ async function hlAddTags(token, contactId, tags, postImpl) {
     headers: hlHeaders(token),
     body: JSON.stringify({ tags }),
   });
-  if (res.status < 200 || res.status >= 300) throw new Error(`HighLevel tag failed (HTTP ${res.status}).`);
+  if (res.status < 200 || res.status >= 300) throw new Error(`Tag failed (HTTP ${res.status}).`);
 }
 async function hlSetMailDate(token, contactId, fieldId, dateStr, putImpl) {
   // HighLevel contact updates are PUT, not POST.
@@ -409,7 +409,7 @@ async function hlSetMailDate(token, contactId, fieldId, dateStr, putImpl) {
     headers: hlHeaders(token),
     body: JSON.stringify({ customFields: [{ id: fieldId, fieldValue: dateStr }] }),
   });
-  if (res.status < 200 || res.status >= 300) throw new Error(`HighLevel field write failed (HTTP ${res.status}).`);
+  if (res.status < 200 || res.status >= 300) throw new Error(`Field write failed (HTTP ${res.status}).`);
   return true;
 }
 function putHttps(urlStr, { headers = {}, body = '' }) {
@@ -509,13 +509,13 @@ async function runSend({ env, body, deps }) {
   };
   let hlContact = null;
   if (contactId) {
-    if (!env.hlToken) return { status: 503, body: { error: 'HighLevel is not connected (HL_API_TOKEN missing) — cannot verify the contact.' } };
+    if (!env.hlToken) return { status: 503, body: { error: 'The signing service is not connected (HL_API_TOKEN missing) — cannot verify the contact.' } };
     try {
       hlContact = await hlGetContact(env.hlToken, contactId, get);
     } catch (e) {
       return { status: 503, body: { error: String((e && e.message) || e) } };
     }
-    if (!hlContact) return { status: 400, body: { error: 'HighLevel contact not found.' } };
+    if (!hlContact) return { status: 400, body: { error: 'Seller contact not found.' } };
     if (contactOptedOut(hlContact)) {
       return { status: 400, body: { error: 'That contact opted out (DND / dnc) — never mailed, by house rule.' } };
     }
@@ -671,7 +671,7 @@ async function runSend({ env, body, deps }) {
       }
       hlTagged = true;
     } catch (e) {
-      hlWarning = 'Postcard sent, but the HighLevel tags could not be added — see the send log.';
+      hlWarning = 'Postcard sent, but the tags could not be added — see the send log.';
     }
   }
 

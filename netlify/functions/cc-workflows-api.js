@@ -132,7 +132,7 @@ exports.handler = async (event) => {
     if (action === 'save') {
       const wf = body && body.workflow;
       if (!wf || typeof wf !== 'object') return bad('Missing workflow.');
-      if (String(wf.id || '').startsWith('bot-reply-')) return bad('Custom Bot Reply workflows are read-only — they run in HighLevel.');
+      if (String(wf.id || '').startsWith('bot-reply-')) return bad('Custom Bot Reply workflows are read-only.');
       try {
         const def = await store.upsertWorkflow(event, wf);
         return ok({ ok: true, workflow: def });
@@ -153,7 +153,7 @@ exports.handler = async (event) => {
     if (action === 'duplicate') {
       const id = String((body && body.id) || '');
       if (!id) return bad('Missing workflow id.');
-      if (id.startsWith('bot-reply-')) return bad('Custom Bot Reply workflows are read-only — they run in HighLevel.');
+      if (id.startsWith('bot-reply-')) return bad('Custom Bot Reply workflows are read-only.');
       try {
         const def = await store.duplicateWorkflow(event, id, body && body.name);
         return ok({ ok: true, workflow: def });
@@ -165,7 +165,7 @@ exports.handler = async (event) => {
     if (action === 'publish' || action === 'unpublish') {
       const id = String((body && body.id) || params.id || '');
       if (!id) return bad('Missing workflow id.');
-      if (id.startsWith('bot-reply-')) return bad('Custom Bot Reply workflows are read-only — they run in HighLevel.');
+      if (id.startsWith('bot-reply-')) return bad('Custom Bot Reply workflows are read-only.');
       // Local status flip ONLY (see header note): no HL workflow
       // status operation exists in the API catalog, so the HL side
       // is untouched here — flip it in the HighLevel UI.

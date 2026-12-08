@@ -222,12 +222,12 @@ function fmtClock(ts) {
 // pre-sync records) -> Blobs only.
 function syncBadge(a) {
   if (a.hlSync === 'ok') {
-    return '<span class="pill sync-ok" title="Synced to HighLevel' + (a.hlEventId ? ' · ' + esc(a.hlEventId) : '') + '">✓ Synced</span>';
+    return '<span class="pill sync-ok" title="Synced' + (a.hlEventId ? ' · ' + esc(a.hlEventId) : '') + '">✓ Synced</span>';
   }
   if (a.hlSync === 'failed') {
-    return '<span class="pill sync-fail" title="' + esc(a.hlError || 'HighLevel sync failed') + '">⚠ Sync failed</span>';
+    return '<span class="pill sync-fail" title="' + esc(a.hlError || 'Sync failed') + '">⚠ Sync failed</span>';
   }
-  return '<span class="pill sync-blobs" title="Blobs-only — not on the HighLevel calendar">Blobs only</span>';
+  return '<span class="pill sync-blobs" title="Blobs-only — not on the calendar">Blobs only</span>';
 }
 
 async function api(path, body) {
@@ -468,7 +468,7 @@ function init() {
         delBtn.setAttribute('data-armed', '1');
         delBtn.textContent = 'Confirm delete?';
         armedDeleteTimer = setTimeout(disarmDelete, 10000);
-        toast('Tap Delete again to confirm — this also cancels it in HighLevel.');
+        toast('Tap Delete again to confirm — this also cancels it on the calendar.');
       } else {
         disarmDelete();
         api('', { action: 'delete', id: delId })

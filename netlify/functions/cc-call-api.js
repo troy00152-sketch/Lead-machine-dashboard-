@@ -537,7 +537,7 @@ exports.handler = async (event) => {
             return bad('Not a valid US phone number: ' + body.from);
           }
           if (rotation.NEVER_PICK.includes(chosen)) {
-            return bad('That number is the HighLevel number — Command Center calls never use it as caller ID.');
+            return bad('That number is the old 317 number — Command Center calls never use it as caller ID.');
           }
           if (!pool.includes(chosen)) {
             return bad('That calling number is not one of Irish\u2019s assigned numbers.');
@@ -585,7 +585,7 @@ exports.handler = async (event) => {
           try {
             const chosen = lib.toE164(body.from);
             if (rotation.NEVER_PICK.includes(chosen)) {
-              return bad('That number is the HighLevel number — Command Center calls never use it as caller ID.');
+              return bad('That number is the old 317 number — Command Center calls never use it as caller ID.');
             }
             const pools = lib.SENDER_POOLS || {};
             const owned = Object.values(pools).some((list) => (list || []).includes(chosen));

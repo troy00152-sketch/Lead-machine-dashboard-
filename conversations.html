@@ -941,7 +941,7 @@
     <input class="field" id="snipSearch" type="search" placeholder="Search snippets…" style="max-width:320px;margin-bottom:10px">
     <div class="note" id="snipFolderNote" style="margin-bottom:8px" hidden></div>
     <table class="cc-table"><thead><tr><th>Name</th><th>Body</th><th>Folder</th><th>Type</th><th>Date Updated</th></tr></thead><tbody id="snipTableBody"></tbody></table>
-    <div class="note" style="margin-top:8px">Bodies live in the Command Center now. The 23 names came from HighLevel; each body is copied once from the HighLevel Snippets tab — a row with no body yet says "Body pending". Click a row to edit it.</div>
+    <div class="note" style="margin-top:8px">Bodies live in the Command Center now. The 23 names came from the old Snippets tab; each body is copied once from there — a row with no body yet says "Body pending". Click a row to edit it.</div>
   </section>
 
   <section class="cc-tab-panel hidden" id="ccTab-trigger-links" aria-label="Trigger Links">
@@ -951,7 +951,7 @@
     </div>
     <table class="cc-table"><thead><tr><th>Name</th><th>Link URL</th><th>Link Key</th><th>Date Added</th><th></th></tr></thead><tbody id="tlTableBody"></tbody></table>
     <div class="empty" id="tlEmpty">No links available.</div>
-    <div class="note" style="margin-top:8px" id="tlNote">Links are real HighLevel trigger links — a click logs to the contact's HighLevel timeline. Link URL shows the destination HighLevel returns; the tracked trigger URL appears here when HighLevel returns one for a link.</div>
+    <div class="note" style="margin-top:8px" id="tlNote">Links are real trigger links — a click logs to the contact's timeline. Link URL shows the destination; the tracked trigger URL appears here when one is returned for a link.</div>
   </section>
 
   <!-- Dec 1, 2026 — one-clean-fix: Analytics + Settings render from
@@ -998,7 +998,7 @@
     <div class="modal-card">
       <div class="modal-head"><span id="snipModalTitle">New Snippet</span><button type="button" class="n-x" id="snipModalClose" title="Close">✕</button></div>
       <div class="m-fact"><span>Name</span><input class="field" id="snipName" style="flex:1" maxlength="120"></div>
-      <div style="margin:10px 0"><label class="note" for="snipBody">Body</label><textarea class="field" id="snipBody" rows="5" style="width:100%;margin-top:4px" placeholder="Paste the exact text from the HighLevel Snippets tab…"></textarea></div>
+      <div style="margin:10px 0"><label class="note" for="snipBody">Body</label><textarea class="field" id="snipBody" rows="5" style="width:100%;margin-top:4px" placeholder="Paste the exact text from the Snippets tab…"></textarea></div>
       <div class="m-fact"><span>Folder</span><input class="field" id="snipFolder" list="snipFolderList" style="flex:1"><datalist id="snipFolderList"></datalist></div>
       <div class="m-fact"><span>Type</span><select class="field" id="snipType"><option>SMS</option><option>Email</option></select></div>
       <div class="m-row"><span class="note" id="snipModalNote"></span><span style="flex:1"></span><button type="button" class="btn" id="snipDeleteBtn" hidden>Delete</button><button type="button" class="btn" id="snipModalCancel">Cancel</button><button type="button" class="btn primary" id="snipModalSave">Save</button></div>
@@ -1012,7 +1012,7 @@
       <div class="modal-head"><span id="tlModalTitle">Add Link</span><button type="button" class="n-x" id="tlModalClose" title="Close">✕</button></div>
       <div class="m-fact"><span>Name</span><input class="field" id="tlName" style="flex:1" maxlength="120" placeholder="e.g. First tag"></div>
       <div class="m-fact"><span>Destination URL</span><input class="field" id="tlUrl" style="flex:1" placeholder="https://…"></div>
-      <p class="note">HighLevel tracks clicks on this link and logs them to the contact's timeline. The destination is where the click lands.</p>
+      <p class="note">Clicks on this link are tracked and logged to the contact's timeline. The destination is where the click lands.</p>
       <div class="m-row"><span class="note" id="tlModalNote"></span><span style="flex:1"></span><button type="button" class="btn" id="tlDeleteBtn" hidden>Delete</button><button type="button" class="btn" id="tlModalCancel">Cancel</button><button type="button" class="btn primary" id="tlModalSave">Save</button></div>
     </div>
   </div>
@@ -2505,7 +2505,7 @@ function handleStripAction(action) {
   }
   if (action === 'calendar') { window.open('calendar.html', '_blank'); return; }
   if (action === 'contracts') { window.open('contracts.html', '_blank'); return; }
-  if (action === 'payments') { toast('Payments live in HighLevel for now — no payments page in the Command Center yet.'); return; }
+  if (action === 'payments') { toast('Payments are not in the Command Center yet — no payments page here.'); return; }
   if (action === 'ai') {
     state.panelTab = 'all-fields'; renderContactPanel();
     var cp = document.getElementById('contactPanel');
@@ -2602,7 +2602,7 @@ function renderContactPanel() {
   });
   var ownerBtn = document.getElementById('panelOwnerBtn');
   if (ownerBtn) ownerBtn.addEventListener('click', function () {
-    toast("Owner assignment lives in HighLevel — the Command Center doesn't track owners yet.");
+    toast("Owner assignment is not tracked in the Command Center yet.");
   });
   var folBtn = document.getElementById('panelFollowersBtn');
   if (folBtn) folBtn.addEventListener('click', function () {
@@ -2627,7 +2627,7 @@ function panelHead() {
     '<div class="panel-person">' + avatarHtml(rc.name, t.phone, 'head') +
     '<div class="panel-person-main"><a href="' + esc(link) + '" class="panel-name">' + esc(rc.name || fmtPhone(t.phone) || t.phone) + '</a>' +
     '<a href="' + esc(link) + '" class="panel-view">View contact details</a></div></div>' +
-    '<div class="panel-owner-row"><span class="note">Owner</span><button type="button" class="panel-owner" id="panelOwnerBtn" title="Owner assignment lives in HighLevel">Unassigned ⌄</button>' +
+    '<div class="panel-owner-row"><span class="note">Owner</span><button type="button" class="panel-owner" id="panelOwnerBtn" title="Owner assignment is not available here">Unassigned ⌄</button>' +
     '<button type="button" class="btn small" id="panelFollowersBtn" title="Followers">Followers</button></div>';
 }
 /* Icon strip (Dec 1, 2026 — fresh parity, HL screenshot): 10
@@ -2789,11 +2789,11 @@ function panelFooter() {
   var createdAt = hl.dateAdded || hl.createdAt || c.enrolledAt || c.createdAt || null;
   var audit = '';
   if (hl.id && hl.locationId) {
-    audit = '<a class="btn small" href="https://app.gohighlevel.com/v2/location/' + encodeURIComponent(hl.locationId) + '/contacts/detail/' + encodeURIComponent(hl.id) + '" target="_blank" rel="noopener">Audit logs</a>';
+    audit = '<button type="button" class="btn small" disabled title="Audit logs are not available in the Command Center yet">Audit logs</button>';
   } else if (hl.id) {
-    audit = '<button type="button" class="btn small" disabled title="HighLevel location is not linked">Audit logs</button>';
+    audit = '<button type="button" class="btn small" disabled title="Audit logs are not available in the Command Center yet">Audit logs</button>';
   } else {
-    audit = '<button type="button" class="btn small" disabled title="No HighLevel contact linked">Audit logs</button>';
+    audit = '<button type="button" class="btn small" disabled title="No contact linked">Audit logs</button>';
   }
   return '<div class="note">Created by: ' + esc(createdBy || '—') + '</div>' +
     '<div class="note">Created on: ' + esc(createdAt ? fmtTime(createdAt) : '—') + '</div>' +
@@ -2935,8 +2935,8 @@ async function savePanelFields() {
     // report it as saved, not as a sync problem. A fresh upsert
     // (created:true) says so plainly.
     var hlNote = '';
-    if (data.hlSync === 'ok' || data.hlSync === 'ok-nothing-to-write') hlNote = ' Synced to HighLevel.';
-    else if (data.hlSync && data.hlSync !== 'skipped-no-contact') hlNote = ' HighLevel sync: ' + data.hlSync + '.';
+    if (data.hlSync === 'ok' || data.hlSync === 'ok-nothing-to-write') hlNote = ' Synced.';
+    else if (data.hlSync && data.hlSync !== 'skipped-no-contact') hlNote = ' Sync: ' + data.hlSync + '.';
     notes.push('Saved.' + (data.created ? ' New Command Center record created.' : '') + hlNote);
   } catch (e) {
     if (msg) msg.textContent = 'Could not save the fields: ' + (e.message || 'unknown error');
@@ -2981,18 +2981,18 @@ async function savePanelFields() {
         });
         var d3 = null; try { d3 = await r3.json(); } catch (e3) { d3 = null; }
         if (r3.ok && d3 && d3.ok) {
-          notes.push('Custom fields synced to HighLevel (' + (d3.written || 0) + ' written).');
+          notes.push('Custom fields synced (' + (d3.written || 0) + ' written).');
           writes.forEach(function (w) {
             var key = Object.keys(ids).find(function (k) { return ids[k] === w.id; });
             if (key) vals[key] = w.value;
           });
           state.selectedHlCustom = vals;
-        } else notes.push('Custom fields could not sync to HighLevel.');
-      } catch (e4) { notes.push('Custom fields could not sync to HighLevel.'); }
+        } else notes.push('Custom fields could not sync.');
+      } catch (e4) { notes.push('Custom fields could not sync.'); }
     }
-    if (missingIds.length) notes.push('No HighLevel field id for: ' + missingIds.join(', ') + ' — those values saved locally only.');
+    if (missingIds.length) notes.push('No field id for: ' + missingIds.join(', ') + ' — those values saved locally only.');
   } else {
-    notes.push('No HighLevel contact linked — assignee/custom fields saved locally only.');
+    notes.push('No contact linked — assignee/custom fields saved locally only.');
   }
   // Dec 3, 2026 — HL 429 fix: the Save just wrote fresh values to HL,
   // so the cached lookup for this phone is stale — drop it so the next
@@ -3022,10 +3022,10 @@ var DND_CHANNELS = [
 function hlSyncLine(d) {
   if (!d || !d.hlSync) return '';
   var line = '';
-  if (d.hlSync === 'ok') line = 'Synced to HighLevel';
-  else if (d.hlSync === 'failed') line = 'HighLevel sync failed: ' + (d.hlError || 'unknown error');
-  else if (d.hlSync === 'unresolved') line = 'HighLevel contact not found — local seal only';
-  else if (d.hlSync === 'skipped-no-config') line = 'HighLevel not configured — local seal only';
+  if (d.hlSync === 'ok') line = 'Synced';
+  else if (d.hlSync === 'failed') line = 'Sync failed: ' + (d.hlError || 'unknown error');
+  else if (d.hlSync === 'unresolved') line = 'Contact not found — local seal only';
+  else if (d.hlSync === 'skipped-no-config') line = 'Not configured — local seal only';
   else return '';
   return '<div class="dnd-state">' + esc(line) + '</div>';
 }
@@ -3981,10 +3981,10 @@ async function loadTriggerLinks() {
   try {
     var d = await api('?action=trigger-links');
     state.triggerLinks = (d && d.links) || [];
-    state.triggerLinksError = (d && d.ok === false) ? (d.error || 'HighLevel links could not be read.') : null;
+    state.triggerLinksError = (d && d.ok === false) ? (d.error || 'Trigger links could not be read.') : null;
   } catch (e) {
     state.triggerLinks = [];
-    state.triggerLinksError = (e && e.message) || 'HighLevel links could not be read.';
+    state.triggerLinksError = (e && e.message) || 'Trigger links could not be read.';
   }
   if (state.topTab === 'trigger-links') renderTriggerLinksTable();
 }
@@ -4070,7 +4070,7 @@ function renderTriggerLinksTable() {
   var links = state.triggerLinks || [];
   if (state.triggerLinksError) {
     tbody.innerHTML = '';
-    if (empty) { empty.classList.remove('hidden'); empty.textContent = 'HighLevel links could not be read: ' + state.triggerLinksError; }
+    if (empty) { empty.classList.remove('hidden'); empty.textContent = 'Trigger links could not be read: ' + state.triggerLinksError; }
     return;
   }
   if (empty) { empty.classList.toggle('hidden', links.length > 0); empty.textContent = 'No links available.'; }
@@ -4479,7 +4479,7 @@ function renderOppModalBody(section) {
   }
   if (section !== 'details') {
     var labels = { tasks: 'Tasks', notes: 'Notes', payments: 'Payments', objects: 'Associated objects', fields: 'Manage fields' };
-    body.innerHTML = '<p class="note">' + esc(labels[section] || section) + ' for this opportunity ' + (section === 'fields' ? 'are managed in HighLevel — the Command Center has no field manager yet.' : "aren't in the Command Center yet.") + '</p>';
+    body.innerHTML = '<p class="note">' + esc(labels[section] || section) + ' for this opportunity ' + (section === 'fields' ? 'are not managed in the Command Center yet — there is no field manager here.' : "aren't in the Command Center yet.") + '</p>';
     return;
   }
   var stages = Array.isArray(o.stages) ? o.stages : [];
@@ -4500,7 +4500,7 @@ function renderOppModalBody(section) {
     oppFieldRow('Expected Close Date', o.expectedCloseDate || '—') +
     oppFieldRow('Tags', (Array.isArray(o.tags) && o.tags.length) ? o.tags.join(', ') : '—') +
     '<div class="note" style="margin-top:10px">Created by: ' + esc(o.createdBy || 'Workflow') + ' · Created on: ' + esc(o.createdAt ? fmtTime(o.createdAt) : '—') + '</div>' +
-    '<div class="note">Only the Stage saves from here — the Command Center\'s opportunity write path is stage-only. Other changes go in HighLevel.</div>';
+    '<div class="note">Only the Stage saves from here — the Command Center\'s opportunity write path is stage-only. Other changes cannot be made here yet.</div>';
   var note = document.getElementById('oppModalNote');
   if (note) note.textContent = '';
 }
@@ -7563,7 +7563,7 @@ function init() {
     var delBtn = ev.target.closest ? ev.target.closest('[data-tl-del]') : null;
     if (delBtn) {
       var id = delBtn.getAttribute('data-tl-del');
-      if (!window.confirm('Delete this trigger link from HighLevel?')) return;
+      if (!window.confirm('Delete this trigger link?')) return;
       api('', { action: 'trigger-link-delete', id: id }).then(loadTriggerLinks).catch(function (e) { toast('Could not delete: ' + (e && e.message ? e.message : e)); });
     }
   });
@@ -7571,7 +7571,7 @@ function init() {
   document.getElementById('tlModalCancel').addEventListener('click', closeTlModal);
   document.getElementById('tlModalSave').addEventListener('click', function () { saveTlModal().catch(function (e) { document.getElementById('tlModalNote').textContent = 'Could not save: ' + (e && e.message ? e.message : e); }); });
   document.getElementById('tlDeleteBtn').addEventListener('click', function () {
-    if (!editingTlId || !window.confirm('Delete this trigger link from HighLevel?')) return;
+    if (!editingTlId || !window.confirm('Delete this trigger link?')) return;
     api('', { action: 'trigger-link-delete', id: editingTlId }).then(function () { closeTlModal(); return loadTriggerLinks(); }).catch(function (e) { toast('Could not delete: ' + (e && e.message ? e.message : e)); });
   });
   document.getElementById('tlModal').addEventListener('click', function (ev) { if (ev.target === document.getElementById('tlModal')) closeTlModal(); });

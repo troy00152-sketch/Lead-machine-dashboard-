@@ -119,7 +119,7 @@
     var tpl = null;
     (current.templates || []).forEach(function (t) { if (t.key === current.templateKey) tpl = t; });
     var html = '';
-    html += '<p style="color:var(--muted);font-size:13px;margin-top:0">Alabama contracts — <b>Command Center native, $0</b>. The three documents are Troy\'s locked Alabama language; this sheet only fills the names, dates and numbers — it never edits the document text. Nothing here touches HighLevel.</p>';
+    html += '<p style="color:var(--muted);font-size:13px;margin-top:0">Alabama contracts — <b>Command Center native, $0</b>. The three documents are Troy\'s locked Alabama language; this sheet only fills the names, dates and numbers — it never edits the document text. Nothing here leaves the Command Center.</p>';
     html += '<p style="background:#fff3cd;border:1px solid #e6c34d;border-radius:8px;padding:10px 12px;font-size:13px;margin:8px 0"><b>⚠️ A send is REAL.</b> Sending emails a legally binding document to the seller and Troy. Preparing a draft sends nothing; a locked deal also waits for the closing attorney\'s sign-off first.</p>';
     // Template picker
     html += '<div class="sec-title" style="font-size:14px">📄 Alabama document</div>';

@@ -95,25 +95,70 @@ async function hlFetch(token, method, path, body) {
 // FIELD_IDS / cc-data.js CF_*_ID), (4) a humanized key ("contact.lao" ->
 // "LAO"). A raw ID is NEVER shown: an unmapped field renders as
 // "Custom field" rather than its UUID.
+//
+// L15(2) fix (Nov 28, 2026): HL also carries the snake_case field KEY as
+// the entry's `name` (or as the live definition's `name`) for some fields
+// — "contract_price", "county", "emd_deposit" printed raw live because
+// steps (1)/(2) returned them VERBATIM, short-circuiting the static map
+// and the humanizer. A name/defs value is now returned verbatim ONLY
+// when it looks like a real display label (starts uppercase, no
+// underscores); anything key-shaped goes through the key map /
+// humanizer instead. `fieldKey` ("contact.contract_price") is read too.
+// formatCustomFields also dedupes: the same field under two labels with
+// the same value ("County" vs "Property County", both Marion) renders
+// once, keeping the more specific label.
 const CUSTOM_FIELD_LABELS = {
   cOE6XmJNOdVKsDNpiGqR: 'ARV',
   B8Mfg1TQfjjo4Dl214A2: 'MAO',
   JUPzLFhe7VG0PCJqL0n8: 'LAO',
   QJD2apbA7gWN64WtJqZP: 'County',
   OlLVVtGELgLyze9No9XM: 'Contract Price',
-  vUZZ7T7olTS8BmxPF2Vc: 'EMD',
+  vUZZ7T7olTS8BmxPF2Vc: 'EMD Deposit',
   eXnXIC0WLOh0ffBC9oGe: 'APN',
   gsa3WEzQhQvYyQ3zmEBm: 'Legal Description',
   '0vy9CpoFwZqral2vuHs6': 'Closing Date',
+};
+// Snake_case field keys -> display labels. Grounded in real field names
+// (esign.js contractFieldCheck missing.push strings + FIELD_IDS):
+// contract_price / emd_deposit / county / legal_description /
+// closing_date; listing_verified from cc-client.js / bot key hints.
+// humanizeKey produces the same labels for most of these — the map pins
+// them explicitly so a humanizer change can't regress them.
+const CUSTOM_FIELD_KEY_LABELS = {
+  contract_price: 'Contract Price',
+  emd_deposit: 'EMD Deposit',
+  county: 'County',
+  legal_description: 'Legal Description',
+  closing_date: 'Closing Date',
+  listing_verified: 'Listing Verified',
 };
 function looksLikeFieldId(s) {
   const v = String(s || '');
   return v.length >= 16 && /[A-Z]/.test(v) && /[a-z]/.test(v) && /[0-9]/.test(v) && /^[A-Za-z0-9_-]+$/.test(v);
 }
+// A string shaped like a raw field KEY, not a display label: snake_case
+// / kebab-case, camelCase, or a bare lowercase word ("contract_price",
+// "emd_deposit", "county", "contractPrice"). A real display label starts
+// uppercase and has no underscores ("County", "Property County",
+// "Contract Date", "APN").
+function looksLikeRawKey(s) {
+  const v = String(s || '').trim();
+  if (!v) return false;
+  if (/[_-]/.test(v)) return true;
+  if (/^[a-z]/.test(v)) return true;
+  return false;
+}
+function isDisplayLabel(s) {
+  const v = String(s || '').trim();
+  return !!v && !looksLikeFieldId(v) && !looksLikeRawKey(v);
+}
+function normalizeFieldKey(k) {
+  return String(k || '').replace(/^contact\./i, '').trim().toLowerCase();
+}
 function humanizeKey(k) {
   const clean = String(k || '').replace(/^contact\./i, '').trim();
   if (!clean) return '';
-  const words = clean.replace(/[_-]+/g, ' ').split(/\s+/).filter(Boolean);
+  const words = clean.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').split(/\s+/).filter(Boolean);
   return words.map((w) => (/^[a-z]{2,4}$/.test(w) && ['arv', 'mao', 'lao', 'apn', 'emd'].includes(w.toLowerCase()))
     ? w.toUpperCase()
     : w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
@@ -121,24 +166,61 @@ function humanizeKey(k) {
 function customFieldLabel(f, defs) {
   const id = String((f && (f.id || f.customFieldId || f.fieldId)) || '');
   const rawName = String((f && f.name) || '').trim();
-  if (rawName && !looksLikeFieldId(rawName)) return rawName;
-  if (defs && id && defs[id]) return defs[id];
+  const key = String((f && (f.key || f.fieldKey || f.field_key)) || '').trim();
+  const defName = (defs && id && defs[id]) ? String(defs[id]).trim() : '';
+  // (1) a real display label wins verbatim — entry name first, then live defs.
+  if (isDisplayLabel(rawName)) return rawName;
+  if (isDisplayLabel(defName)) return defName;
+  // (2) static map by production field ID.
   if (id && CUSTOM_FIELD_LABELS[id]) return CUSTOM_FIELD_LABELS[id];
-  const key = String((f && f.key) || '').trim();
-  if (key) return humanizeKey(key);
-  if (rawName) return humanizeKey(rawName);
+  // (3) key map: the snake_case key itself, from key/fieldKey, or from a
+  // raw-key name/defs value that fell through (1). Never returns a raw key.
+  const keyCandidate = key || rawName || defName;
+  const normKey = normalizeFieldKey(keyCandidate);
+  if (normKey && CUSTOM_FIELD_KEY_LABELS[normKey]) return CUSTOM_FIELD_KEY_LABELS[normKey];
+  // (4) humanize the best key candidate; an opaque ID is not a label.
+  if (keyCandidate && !looksLikeFieldId(keyCandidate)) return humanizeKey(keyCandidate);
   return 'Custom field';
+}
+// Two rows are the same field when one's label words are a subset of the
+// other's ("County" vs "Property County"). Never merges genuinely
+// different fields that happen to share a value.
+function labelTokens(label) {
+  return String(label || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
+function sameCustomFieldLabel(a, b) {
+  const ta = labelTokens(a);
+  const tb = labelTokens(b);
+  if (!ta.length || !tb.length) return false;
+  const short = ta.length <= tb.length ? ta : tb;
+  const long = ta.length <= tb.length ? tb : ta;
+  return short.every((tok) => long.includes(tok));
 }
 function formatCustomFields(fields, defs) {
   const list = Array.isArray(fields) ? fields : [];
-  return list.slice(0, 8).map((f) => {
+  const rows = list.map((f) => {
     const value = (f && f.fieldValue != null) ? f.fieldValue : ((f && f.value != null) ? f.value : '');
-    return `  ${customFieldLabel(f, defs)}: ${value}`;
-  }).join('\n');
+    return { label: customFieldLabel(f, defs), value: String(value != null ? value : '') };
+  });
+  // Dedupe (L15(2)): the same field under two labels with the same value
+  // renders once — keep the more specific (longer) label. Blank values
+  // never dedupe: two empty rows are not proof of one field.
+  const deduped = [];
+  for (const row of rows) {
+    const v = row.value.trim();
+    const dup = v !== '' ? deduped.find((d) => d.value.trim() === v && sameCustomFieldLabel(d.label, row.label)) : null;
+    if (dup) {
+      if (row.label.length > dup.label.length) dup.label = row.label;
+      continue;
+    }
+    deduped.push({ label: row.label, value: row.value });
+  }
+  return deduped.slice(0, 8).map((r) => `  ${r.label}: ${r.value}`).join('\n');
 }
 // Live field definitions, cached per process. Best-effort: any failure
 // returns {} and the static map above still labels the known fields.
 let _fieldDefsCache = { at: 0, map: null };
+function resetFieldDefsCache() { _fieldDefsCache = { at: 0, map: null }; } // tests only
 async function getCustomFieldDefs(hlToken) {
   const now = Date.now();
   if (_fieldDefsCache.map && (now - _fieldDefsCache.at) < 10 * 60 * 1000) return _fieldDefsCache.map;
@@ -853,7 +935,7 @@ exports.handler = async (event) => {
       statusCode: 503,
       headers: corsHeaders,
       body: JSON.stringify({
-        error: 'HighLevel not wired yet',
+        error: 'The transport is not wired yet',
         setup: 'Add HL_API_TOKEN (Private Integration token) to this Netlify site\u2019s environment variables (Functions scope), then redeploy.',
       }),
     };
@@ -912,5 +994,6 @@ exports.handler = async (event) => {
 exports._test = {
   SYSTEM_PROMPT, HL_TOOLS, TOOL_HANDLERS, MAX_TOOL_ITERATIONS,
   HL_LOCATION_ID, HL_API_BASE, BREAD_JOB, runChat,
-  CUSTOM_FIELD_LABELS, customFieldLabel, formatCustomFields, humanizeKey,
+  CUSTOM_FIELD_LABELS, CUSTOM_FIELD_KEY_LABELS, customFieldLabel, formatCustomFields, humanizeKey,
+  resetFieldDefsCache,
 };

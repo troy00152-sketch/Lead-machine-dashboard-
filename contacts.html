@@ -1938,7 +1938,7 @@ async function saveDetailFields() {
     var res = await enrollPost({ action: 'update', phone: r.phone, fields: fields, hlContactId: hlContactId });
     okSave = res.status === 200 && res.data && res.data.ok;
     if (okSave && res.data && res.data.hlSync && res.data.hlSync !== 'ok' && res.data.hlSync !== 'ok-nothing-to-write') {
-      toast('Details saved locally — HighLevel sync ' + res.data.hlSync + '. Check the CRM record box below.');
+      toast('Details saved locally — sync ' + res.data.hlSync + '. Check the CRM record box below.');
     }
   }
   if (okSave) { toast('Details saved.'); await refreshDetail(); }

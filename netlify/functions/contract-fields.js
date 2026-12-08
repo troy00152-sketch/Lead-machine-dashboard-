@@ -263,7 +263,7 @@ function verifyLegalRendered(doc, legalRaw, apn) {
     }
   }
   if (!sawAnyValue) {
-    return { verified: false, mode: 'no-values', detail: 'The created document lists fillable fields but HighLevel exposed no field values, so rendering could not be proven from the API.', checkedFields: 0 };
+    return { verified: false, mode: 'no-values', detail: 'The created document lists fillable fields but the API exposed no field values, so rendering could not be proven from the API.', checkedFields: 0 };
   }
   return { verified: false, mode: 'mismatch', detail: 'The created document exposes ' + checkedFields + ' text field value(s) and none contains the legal description or the APN.', checkedFields };
 }
@@ -287,12 +287,12 @@ function legalGateDecision(envelope, confirmations) {
   if (mode === 'verified') return { allowed: true, mode: 'verified' };
   if (mode === 'no-values' || mode === 'no-fields') {
     if (c.legalConfirmed !== true) {
-      return { allowed: false, error: 'HighLevel\'s API could not prove the legal description rendered in this draft. Troy must confirm he saw the legal description on the draft in HighLevel before sending (legalConfirmed:true).' };
+      return { allowed: false, error: 'The legal description could not be proven rendered in this draft. Troy must confirm he saw the legal description on the draft before sending (legalConfirmed:true).' };
     }
     return { allowed: true, mode: 'advisory-confirmed' };
   }
   if (mode === 'mismatch') {
-    return { allowed: false, error: 'The created document does not show the legal description — re-prepare after fixing the fields in HighLevel. A send is blocked even with confirmation.' };
+    return { allowed: false, error: 'The created document does not show the legal description — re-prepare after fixing the fields on the contact. A send is blocked even with confirmation.' };
   }
   return { allowed: false, error: 'No legal-description verification is recorded for this contract — prepare it again before sending.' };
 }

@@ -253,7 +253,7 @@ async function hlJson(token, method, path, body, impl) {
   try { parsed = JSON.parse(res.text || '{}'); } catch (e) { parsed = {}; }
   if (res.status < 200 || res.status >= 300) {
     const detail = hlErrorText(parsed);
-    const err = new Error(`HighLevel ${method} ${path} failed (HTTP ${res.status})${detail ? ': ' + detail : '.'}`);
+    const err = new Error(`${method} ${path} failed (HTTP ${res.status})${detail ? ': ' + detail : '.'}`);
     err.status = res.status; err.body = parsed;
     throw err;
   }
@@ -350,7 +350,7 @@ function contractFieldCheck(contact, opts) {
   if (!legalRaw) missing.push('legal_description');
   if (!county) missing.push('county');
   const s = contactSummary(contact);
-  if (!s || !s.email) missing.push('seller email (HighLevel needs an email on file to deliver the document)');
+  if (!s || !s.email) missing.push('seller email (an email on file is needed to deliver the document)');
   if (!s || !s.name) missing.push('seller name');
   let closingDate = closing || '';
   if (!closingDate) {
@@ -480,7 +480,7 @@ function disclosureStatus(opts) {
   if (o.lookupFailed) {
     return {
       required: true, signed: false, allowed: false, code: 'ohio_disclosure_check_failed',
-      error: 'Ohio SB 155: the signed-disclosure check could not read the HighLevel document list, so this contract send is blocked (fail closed). Retry once HighLevel is reachable.',
+      error: 'Ohio SB 155: the signed-disclosure check could not read the document list, so this contract send is blocked (fail closed). Retry once the service is reachable.',
     };
   }
   const doc = findSignedDisclosure(o.documents, o.contactId);
@@ -489,7 +489,7 @@ function disclosureStatus(opts) {
   }
   return {
     required: true, signed: false, allowed: false, code: 'ohio_disclosure_unsigned',
-    error: 'Ohio SB 155: the wholesaler disclosure must be SIGNED by the seller before the purchase contract can be sent. No signed disclosure for this seller was found in HighLevel. Send the "' + DISCLOSURE_TEMPLATE_NAME + '" document first, wait until it shows completed/signed, then send the contract.',
+    error: 'Ohio SB 155: the wholesaler disclosure must be SIGNED by the seller before the purchase contract can be sent. No signed disclosure for this seller was found. Send the "' + DISCLOSURE_TEMPLATE_NAME + '" document first, wait until it shows completed/signed, then send the contract.',
   };
 }
 function templateForState(templates, state) {
@@ -516,7 +516,7 @@ function templateForState(templates, state) {
 //     confirmation that he checked the Signature fields in HighLevel.
 // Date fields are never required and never listed as missing: Troy's
 // contracts already carry right-now dates (Troy, Nov 11, 2026).
-const FIELDS_ADVISORY_REASON = 'HighLevel\'s API does not expose signature fields — across all 7 live documents (Nov 11, 2026), including one a signer had already signed, the API projected only Text/Date fields and zero signature fields, and the document HighLevel accepted and sent projects an empty field list. The templates list exposes no field data either, so signature placement cannot be verified from the API. Signatures are still required: this send unlocks only when Troy confirms in the sheet that he checked the Signature field for every signer in HighLevel. Date fields are not required — the contracts already carry right-now dates.';
+const FIELDS_ADVISORY_REASON = 'The signing service\'s API does not expose signature fields — across all 7 live documents (Nov 11, 2026), including one a signer had already signed, the API projected only Text/Date fields and zero signature fields, and the document HighLevel accepted and sent projects an empty field list. The templates list exposes no field data either, so signature placement cannot be verified from the API. Signatures are still required: this send unlocks only when Troy confirms in the sheet that he checked the Signature field for every signer in HighLevel. Date fields are not required — the contracts already carry right-now dates.';
 function advisoryFieldsCheck(unverified, unrecognized, reason) {
   return {
     ready: false,
@@ -543,7 +543,7 @@ function fieldsReadyCheck(doc) {
   for (const r of signers) {
     const mine = fields.filter((f) => f && (f.recipient === r.id || f.recipient === r.contactName));
     const hasSig = mine.some((f) => /sign/i.test(String(f.type || '')) || /sign/i.test(String(f.fieldId || '')));
-    if (!hasSig) unverified.push(`${r.contactName || r.id || 'signer'}: Signature field not visible via the HighLevel API`);
+    if (!hasSig) unverified.push(`${r.contactName || r.id || 'signer'}: Signature field not visible via the API`);
   }
   if (signers.length > 0 && unverified.length === 0) {
     return { ready: true, verified: true, advisory: false, requiresConfirmation: false, missing: [], unverified: [], unrecognized: [...new Set(unrecognized)], reason: '' };
@@ -566,12 +566,12 @@ function fieldsGateDecision(fieldsCheck, confirmations) {
   const c = confirmations || {};
   if (!fieldsCheck) return { allowed: false, error: 'No fields check is recorded for this contract — prepare it again before sending.' };
   if (fieldsCheck.ready) {
-    if (c.fieldsConfirmed !== true) return { allowed: false, error: 'Troy must confirm the signature fields are placed in HighLevel before sending (fieldsConfirmed:true).' };
+    if (c.fieldsConfirmed !== true) return { allowed: false, error: 'Troy must confirm the signature fields are placed before sending (fieldsConfirmed:true).' };
     return { allowed: true, mode: 'verified' };
   }
   if (fieldsCheck.advisory) {
-    if (c.fieldsConfirmed !== true) return { allowed: false, error: 'Troy must confirm he checked the Signature field for every signer in HighLevel before sending (fieldsConfirmed:true).' };
-    if (c.fieldsAdvisoryAccepted !== true) return { allowed: false, error: 'This contract\'s signature fields cannot be verified through the HighLevel API (the API does not expose them). Troy must also accept the fields advisory (fieldsAdvisoryAccepted:true) — confirming he checked the Signature fields in HighLevel himself.' };
+    if (c.fieldsConfirmed !== true) return { allowed: false, error: 'Troy must confirm he checked the Signature field for every signer before sending (fieldsConfirmed:true).' };
+    if (c.fieldsAdvisoryAccepted !== true) return { allowed: false, error: 'This contract\'s signature fields cannot be verified (the API does not expose them). Troy must also accept the fields advisory (fieldsAdvisoryAccepted:true) — confirming he checked the Signature fields himself.' };
     return { allowed: true, mode: 'advisory-confirmed' };
   }
   return { allowed: false, error: 'Fields check did not pass — this contract cannot be sent.', missing: fieldsCheck.missing || [] };
@@ -833,8 +833,8 @@ async function resolveEnvelopeDocumentId(token, store, envelope, opts) {
 //    API cannot return template text or fields — so signature
 //    placement is unconfirmed until someone opens it in the editor.
 const TEMPLATE_NOTES = {
-  '6ad1168a4bf151249d3e873a': 'Live copy differs from the local master (checked in the HighLevel editor Nov 14): no letterhead, no legal description line, no APN line, no $749 administrative fee, and §3 still says "designated Title Agency". Do not send from this copy until those are fixed in the editor.',
-  '6af9153bdd96ec7856121790': 'Created Nov 14 from the text Troy pasted Nov 14. Its fields have never been verified by any tool — the HighLevel API cannot return template text or fields — so confirm the signature fields in the HighLevel editor before the first send.',
+  '6ad1168a4bf151249d3e873a': 'Live copy differs from the local master (checked in the template editor Nov 14): no letterhead, no legal description line, no APN line, no $749 administrative fee, and §3 still says "designated Title Agency". Do not send from this copy until those are fixed in the editor.',
+  '6af9153bdd96ec7856121790': 'Created Nov 14 from the text Troy pasted Nov 14. Its fields have never been verified by any tool — the API cannot return template text or fields — so confirm the signature fields in the template editor before the first send.',
 };
 function attachTemplateNotes(templates) {
   const list = Array.isArray(templates) ? templates : [];
@@ -985,8 +985,7 @@ function isSignedDoc(doc) {
 // Signed documents get no button (see canSendDoc).
 function sendLabelDoc(doc) {
   const s = String((doc && doc.status) || '').toLowerCase();
-  if (s === 'draft') return 'Send contract';
-  if (s === 'sent' || s === 'viewed') return 'Re-send signing link';
+  if (s === 'draft' || s === 'sent' || s === 'viewed') return 'Send signing link';
   return '';
 }
 // Pure gate for POST action=resend (the handler enforces it; the
@@ -1022,7 +1021,7 @@ function resendGateDecision(opts) {
   if (status === 'sent' || status === 'viewed') {
     return { allowed: true, mode: 'resend' };
   }
-  return { allowed: false, error: 'This document is in an unknown state (' + (doc.status || 'no status') + ') — it cannot be sent from the Contracts page. Send it from HighLevel instead.' };
+  return { allowed: false, error: 'This document is in an unknown state (' + (doc.status || 'no status') + ') — it cannot be sent from the Contracts page.' };
 }
 function projectDocumentLinks(doc) {
   const links = (doc && Array.isArray(doc.links)) ? doc.links : [];
@@ -1109,6 +1108,12 @@ async function enrichDocuments(token, docs, impl) {
           projected.sellerPhone = phone;
           projected.sellerPhoneKey = sellerPhoneKeyOf(phone);
         }
+        // Seller email (Dec 7, 2026): the Contracts page send panel
+        // shows the seller where the signing link will go (email +
+        // text) before Troy confirms. Same best-effort rule: a
+        // missing email simply leaves the key off, never a guess.
+        const email = String(contact.email || '').trim();
+        if (email) projected.sellerEmail = email;
         const address = sellerAddressOf(contact);
         if (address) projected.sellerAddress = address;
         // The contract price lives on the SELLER CONTACT (custom
@@ -1121,6 +1126,15 @@ async function enrichDocuments(token, docs, impl) {
         if (apn) projected.sellerApn = apn;
         const legalRaw = customField(contact, FIELD_IDS.legal);
         if (legalRaw) projected.sellerLegal = legalRaw;
+        // EMD + county (Dec 7, 2026): the Contracts page renders the
+        // full agreement text in the Command Center from these stored
+        // fields, and its edit form saves them back — both need the
+        // live values. Same best-effort rule as the other joins: a
+        // missing field simply leaves the key off, never a guess.
+        const emd = customField(contact, FIELD_IDS.emd);
+        if (emd) projected.sellerEmd = emd;
+        const county = customField(contact, FIELD_IDS.county);
+        if (county) projected.sellerCounty = county;
         if (contact.state) projected.sellerState = String(contact.state);
       }
     }
@@ -1157,7 +1171,7 @@ exports.handler = async (event) => {
     if (action === 'status') {
       return ok({
         testMode: false,
-        note: 'HighLevel signing has no test mode — a send is a real, legally binding signing request. "Prepare" (validate + draft + fields check) is the safe dry-run; it sends nothing.',
+        note: 'Signing has no test mode — a send is a real, legally binding signing request. "Prepare" (validate + draft + fields check) is the safe dry-run; it sends nothing.',
         hlConnected: Boolean(token),
         senderConfigured: Boolean(senderUserId),
         troyCcConfigured: Boolean(troyContactId),
@@ -1167,20 +1181,20 @@ exports.handler = async (event) => {
       });
     }
     if (action === 'templates') {
-      if (!token) return unavailable('HighLevel is not connected (HL_API_TOKEN missing) — cannot list templates.');
+      if (!token) return unavailable('The signing service is not connected — cannot list templates.');
       try {
         const live = await hlListTemplates(token);
         return ok({ templates: attachTemplateNotes(live), source: 'highlevel', stale: false, hlDocumentsUrl: hlDocumentsUrl() });
       } catch (e) {
-        return ok({ templates: attachTemplateNotes(KNOWN_TEMPLATES), source: 'fallback-known-list', stale: true, hlDocumentsUrl: hlDocumentsUrl(), warning: 'Live template list failed; showing the 10 templates verified Nov 27, 2026. Verify in HighLevel before sending.' });
+        return ok({ templates: attachTemplateNotes(KNOWN_TEMPLATES), source: 'fallback-known-list', stale: true, hlDocumentsUrl: hlDocumentsUrl(), warning: 'Live template list failed; showing the 10 templates verified Nov 27, 2026. Verify before sending.' });
       }
     }
     if (action === 'documents') {
-      if (!token) return unavailable('HighLevel is not connected (HL_API_TOKEN missing).');
+      if (!token) return unavailable('The signing service is not connected.');
       try {
         const docs = await hlListDocuments(token, qs.query || '');
         return ok({ documents: await enrichDocuments(token, docs) });
-      } catch (e) { return unavailable('HighLevel document list failed: ' + (e.message || 'unknown error')); }
+      } catch (e) { return unavailable('The contract list could not be loaded: ' + (e.message || 'unknown error')); }
     }
     if (action === 'envelope') {
       const store = getLogStore(event);
@@ -1194,7 +1208,7 @@ exports.handler = async (event) => {
 
   // ---- POST ----
   if (method !== 'POST') return bad('Method not allowed.');
-  if (!token) return unavailable('HighLevel is not connected (HL_API_TOKEN missing) — cannot prepare or send a contract.');
+  if (!token) return unavailable('The signing service is not connected — cannot prepare or send a contract.');
 
   // ---- prepare: validate + write contract fields + create draft + fields check. Sends NOTHING. ----
   if (action === 'prepare' || body.action === 'prepare') {
@@ -1202,14 +1216,14 @@ exports.handler = async (event) => {
     const templateId = body.templateId || '';
     const templateName = (KNOWN_TEMPLATES.find((t) => t.id === templateId) || {}).name || '';
     const contractDate = body.contractDate || new Date().toISOString().slice(0, 10);
-    if (!contactId) return bad('A HighLevel contact id is required.');
+    if (!contactId) return bad('A seller contact id is required.');
     if (!templateId) return bad('A contract template id is required.');
-    if (!senderUserId) return unavailable('ESIGN_SENDER_USER_ID is not set — the HighLevel sender user must be configured before any contract can be created.');
+    if (!senderUserId) return unavailable('ESIGN_SENDER_USER_ID is not set — the sender user must be configured before any contract can be created.');
     const store = getLogStore(event);
     if (!store) return unavailable('Signature log is unavailable — cannot prepare a contract without an audit trail.');
     let contact;
-    try { contact = await hlGetContact(token, contactId); } catch (e) { return unavailable('HighLevel contact lookup failed: ' + (e.message || 'unknown error')); }
-    if (!contact) return json(404, { error: 'HighLevel contact not found.' });
+    try { contact = await hlGetContact(token, contactId); } catch (e) { return unavailable('Seller contact lookup failed: ' + (e.message || 'unknown error')); }
+    if (!contact) return json(404, { error: 'Seller contact not found.' });
     // Manual overrides (Mission C, Dec 1): Troy types the contract
     // fields by hand in the sheet — they are written to the HL contact
     // FIRST (fail closed: an HL write failure prepares nothing), then
@@ -1224,9 +1238,9 @@ exports.handler = async (event) => {
         if (v !== '' && customField(contact, def.fieldId) !== v) writes.push({ id: def.fieldId, fieldValue: v });
       }
       if (writes.length) {
-        try { await hlUpdateContactFields(token, contactId, writes); } catch (e) { return unavailable('Could not write contract fields to the HighLevel contact: ' + (e.message || 'unknown error')); }
+        try { await hlUpdateContactFields(token, contactId, writes); } catch (e) { return unavailable('Could not write contract fields to the seller contact: ' + (e.message || 'unknown error')); }
         contact = await hlGetContact(token, contactId);
-        if (!contact) return json(404, { error: 'HighLevel contact not found after field write.' });
+        if (!contact) return json(404, { error: 'Seller contact not found after field write.' });
       }
     }
     const check = contractFieldCheck(contact, { contractDate, templateName });
@@ -1237,7 +1251,7 @@ exports.handler = async (event) => {
     if (!customField(contact, FIELD_IDS.closingDate) && check.contract.closingDate) writes.push({ id: FIELD_IDS.closingDate, fieldValue: check.contract.closingDate });
     if (check.contract.legal && customField(contact, FIELD_IDS.legal) !== check.contract.legal) writes.push({ id: FIELD_IDS.legal, fieldValue: check.contract.legal });
     if (writes.length) {
-      try { await hlUpdateContactFields(token, contactId, writes); } catch (e) { return unavailable('Could not write contract fields to the HighLevel contact: ' + (e.message || 'unknown error')); }
+      try { await hlUpdateContactFields(token, contactId, writes); } catch (e) { return unavailable('Could not write contract fields to the seller contact: ' + (e.message || 'unknown error')); }
     }
     // Duplicate guard (same seller + template + price within 24h).
     const dupKey = { contactId, templateId, price: check.contract.price };
@@ -1271,7 +1285,7 @@ exports.handler = async (event) => {
     let created;
     try {
       created = await hlJson(token, 'POST', '/proposals/templates/send', buildSendTemplateBody({ templateId, userId: senderUserId, contactId, opportunityId: body.opportunityId || '', sendDocument: false }));
-    } catch (e) { return json(503, { error: 'HighLevel could not create the contract draft: ' + (e.message || 'unknown error'), hlStatus: e.status || null, hlError: e.body || null }); }
+    } catch (e) { return json(503, { error: 'The contract draft could not be created: ' + (e.message || 'unknown error'), hlStatus: e.status || null, hlError: e.body || null }); }
     const links = (created && (created.links || (created.data && created.data.links))) || [];
     // Document-id capture (see the capture block above): the create
     // response is only the FIRST source. Drafts carry no links, so an
@@ -1303,7 +1317,7 @@ exports.handler = async (event) => {
         if (!documentId) { documentId = res.documentId; resolvedVia = 'list-match'; }
       }
     }
-    const fields = draft ? fieldsReadyCheck(draft) : advisoryFieldsCheck(['Could not read the draft back from HighLevel — its fields could not be checked at all.'], [], 'Draft created, but HighLevel did not return it in the document list, so no field view exists at all. The send stays locked until Troy confirms in the sheet that he checked the Signature fields on this draft in HighLevel.');
+    const fields = draft ? fieldsReadyCheck(draft) : advisoryFieldsCheck(['Could not read the draft back — its fields could not be checked at all.'], [], 'Draft created, but the document list did not return it, so no field view exists at all. The send stays locked until Troy confirms in the sheet that he checked the Signature fields on this draft.');
     // Legal read-back (Nov 17 hard lock, as code): the created draft
     // is read back and the legal text must be PROVEN rendered in it.
     // HL exposes Text/Date fillableFields only; when no values are
@@ -1355,14 +1369,14 @@ exports.handler = async (event) => {
   // an HL write failure returns 503 and nothing is stored as saved.
   if (action === 'save-contract-fields' || body.action === 'save-contract-fields') {
     const contactId = body.contactId || '';
-    if (!contactId) return bad('A HighLevel contact id is required.');
+    if (!contactId) return bad('A seller contact id is required.');
     const norm = contractFields.normalizeContractFields(body.contractFields || {});
     if (norm.errors.length) return bad('Contract fields are not valid: ' + norm.errors.join('; '));
     const priceNorm = contractFields.normalizePricingFields(body.pricing || {});
     if (priceNorm.errors.length) return bad('Pricing fields are not valid: ' + priceNorm.errors.join('; '));
     let contact;
-    try { contact = await hlGetContact(token, contactId); } catch (e) { return unavailable('HighLevel contact lookup failed: ' + (e.message || 'unknown error')); }
-    if (!contact) return json(404, { error: 'HighLevel contact not found.' });
+    try { contact = await hlGetContact(token, contactId); } catch (e) { return unavailable('Seller contact lookup failed: ' + (e.message || 'unknown error')); }
+    if (!contact) return json(404, { error: 'Seller contact not found.' });
     const writes = [];
     for (const def of contractFields.CONTRACT_FIELD_DEFS) {
       const v = norm.fields[def.key];
@@ -1385,7 +1399,7 @@ exports.handler = async (event) => {
       }
     }
     if (writes.length) {
-      try { await hlUpdateContactFields(token, contactId, writes); } catch (e) { return unavailable('Could not write contract fields to the HighLevel contact: ' + (e.message || 'unknown error')); }
+      try { await hlUpdateContactFields(token, contactId, writes); } catch (e) { return unavailable('Could not write contract fields to the seller contact: ' + (e.message || 'unknown error')); }
     }
     const fresh = await hlGetContact(token, contactId);
     const recheck = contractFieldCheck(fresh || contact, { contractDate: body.contractDate || '' });
@@ -1400,7 +1414,7 @@ exports.handler = async (event) => {
   // lookup / custom-field defs — never guessed.
   if (action === 'save-custom-fields' || body.action === 'save-custom-fields') {
     const contactId = body.contactId || '';
-    if (!contactId) return bad('A HighLevel contact id is required.');
+    if (!contactId) return bad('A seller contact id is required.');
     const fields = Array.isArray(body.fields) ? body.fields : [];
     const writes = [];
     for (const f of fields) {
@@ -1412,12 +1426,12 @@ exports.handler = async (event) => {
     }
     if (!writes.length) return ok({ ok: true, contactId, written: 0 });
     let contact;
-    try { contact = await hlGetContact(token, contactId); } catch (e) { return unavailable('HighLevel contact lookup failed: ' + (e.message || 'unknown error')); }
-    if (!contact) return json(404, { error: 'HighLevel contact not found.' });
+    try { contact = await hlGetContact(token, contactId); } catch (e) { return unavailable('Seller contact lookup failed: ' + (e.message || 'unknown error')); }
+    if (!contact) return json(404, { error: 'Seller contact not found.' });
     // Skip values HL already holds (same rule as save-contract-fields).
     const fresh = writes.filter(function (w) { return customField(contact, w.id) !== w.fieldValue; });
     if (fresh.length) {
-      try { await hlUpdateContactFields(token, contactId, fresh); } catch (e) { return unavailable('Could not write custom fields to the HighLevel contact: ' + (e.message || 'unknown error')); }
+      try { await hlUpdateContactFields(token, contactId, fresh); } catch (e) { return unavailable('Could not write custom fields to the seller contact: ' + (e.message || 'unknown error')); }
     }
     return ok({ ok: true, contactId, written: fresh.length });
   }
@@ -1495,14 +1509,14 @@ exports.handler = async (event) => {
         }
       } catch (e) { /* fall through to the refusal — fail closed */ }
     }
-    if (!envelope.documentId) return bad('The prepared draft has no HighLevel document id — re-prepare before sending.');
+    if (!envelope.documentId) return bad('The prepared draft has no document id — re-prepare before sending.');
     if (!senderUserId) return unavailable('ESIGN_SENDER_USER_ID is not set.');
     const ccRecipients = [];
     if (troyContactId) ccRecipients.push({ id: troyContactId, email: OPERATOR.email, imageUrl: '', contactName: OPERATOR.name, firstName: OPERATOR.firstName, lastName: OPERATOR.lastName });
     let sent;
     try {
       sent = await hlJson(token, 'POST', '/proposals/document/send', buildSendDocumentBody({ documentId: envelope.documentId, sentBy: senderUserId, medium: 'email', ccRecipients }));
-    } catch (e) { return json(503, { error: 'HighLevel could not send the contract: ' + (e.message || 'unknown error'), hlStatus: e.status || null, hlError: e.body || null }); }
+    } catch (e) { return json(503, { error: 'The contract could not be sent: ' + (e.message || 'unknown error'), hlStatus: e.status || null, hlError: e.body || null }); }
     envelope.state = 'sent';
     envelope.fieldsConfirmedByTroy = true;
     envelope.sentAt = new Date().toISOString();
@@ -1522,7 +1536,7 @@ exports.handler = async (event) => {
       if (!contact) { sms.reason = 'Seller contact could not be re-read; link not texted.'; }
       else if (isSmsDnd(contact)) { sms.reason = 'Seller is DND/dnc — signing link sent by email only, no text.'; }
       else if (!contact.phone) { sms.reason = 'No mobile on file — signing link sent by email only.'; }
-      else if (!linkUrl) { sms.reason = 'HighLevel did not return a signing link to text.'; }
+      else if (!linkUrl) { sms.reason = 'No signing link was returned to text.'; }
       else {
         sms.attempted = true;
         await hlSendSms(token, envelope.contactId, `Hi ${contactSummary(contact).firstName || 'there'} — your purchase contract for ${envelope.contract.apn || ''} is ready to sign: ${linkUrl} — ${BRAND_NAME}`);
@@ -1566,19 +1580,19 @@ exports.handler = async (event) => {
   // send must never happen).
   if (action === 'resend' || body.action === 'resend') {
     const documentId = String(body.documentId || '').trim();
-    if (!documentId) return bad('A HighLevel document id is required — resend never starts without one.');
+    if (!documentId) return bad('A document id is required — resend never starts without one.');
     const store = getLogStore(event);
     if (!store) return unavailable('Signature log is unavailable — cannot send without an audit trail.');
-    if (!senderUserId) return unavailable('ESIGN_SENDER_USER_ID is not set — the HighLevel sender user must be configured before any contract can be sent.');
+    if (!senderUserId) return unavailable('ESIGN_SENDER_USER_ID is not set — the sender user must be configured before any contract can be sent.');
     let docs = [];
-    try { docs = await hlListDocuments(token); } catch (e) { return unavailable('HighLevel document list failed: ' + (e.message || 'unknown error')); }
+    try { docs = await hlListDocuments(token); } catch (e) { return unavailable('The contract list could not be loaded: ' + (e.message || 'unknown error')); }
     const doc = docs.find((d) => (d.documentId || d._id) === documentId) || null;
-    if (!doc) return json(404, { error: 'No HighLevel document with that id — it may have been deleted.' });
+    if (!doc) return json(404, { error: 'No document with that id — it may have been deleted.' });
     const seller = sellerRecipientOf(doc);
-    if (!seller || !seller.id) return bad('This document has no seller recipient with a HighLevel contact id — it cannot be sent from the Contracts page. Send it from HighLevel instead.');
+    if (!seller || !seller.id) return bad('This document has no seller recipient with a contact id — it cannot be sent from the Contracts page.');
     let contact = null;
-    try { contact = await hlGetContact(token, String(seller.id)); } catch (e) { return unavailable('HighLevel contact lookup failed: ' + (e.message || 'unknown error')); }
-    if (!contact) return json(404, { error: 'HighLevel contact not found for the seller on this document.' });
+    try { contact = await hlGetContact(token, String(seller.id)); } catch (e) { return unavailable('Seller contact lookup failed: ' + (e.message || 'unknown error')); }
+    if (!contact) return json(404, { error: 'No contact found for the seller on this document.' });
     const fieldsCheck = fieldsReadyCheck(doc);
     // Legal gate, same as the sheet send: a draft resend must prove
     // the legal description rendered (or carry Troy's confirmation
@@ -1631,7 +1645,7 @@ exports.handler = async (event) => {
     let sent;
     try {
       sent = await hlJson(token, 'POST', '/proposals/document/send', buildSendDocumentBody({ documentId, sentBy: senderUserId, medium: 'email', ccRecipients }));
-    } catch (e) { return json(503, { error: 'HighLevel could not send the contract: ' + (e.message || 'unknown error'), hlStatus: e.status || null, hlError: e.body || null }); }
+    } catch (e) { return json(503, { error: 'The contract could not be sent: ' + (e.message || 'unknown error'), hlStatus: e.status || null, hlError: e.body || null }); }
     envelope.state = 'sent';
     envelope.fieldsConfirmedByTroy = true;
     envelope.sentAt = new Date().toISOString();
@@ -1649,7 +1663,7 @@ exports.handler = async (event) => {
       const linkUrl = link ? signingUrlForLink(link, doc.locale) : '';
       if (isSmsDnd(contact)) { sms.reason = 'Seller is DND/dnc — signing link sent by email only, no text.'; }
       else if (!contact.phone) { sms.reason = 'No mobile on file — signing link sent by email only.'; }
-      else if (!linkUrl) { sms.reason = 'HighLevel did not return a signing link to text.'; }
+      else if (!linkUrl) { sms.reason = 'No signing link was returned to text.'; }
       else {
         sms.attempted = true;
         await hlSendSms(token, String(seller.id), `Hi ${contactSummary(contact).firstName || 'there'} — your purchase contract is ready to sign: ${linkUrl} — ${BRAND_NAME}`);
@@ -1670,11 +1684,11 @@ exports.handler = async (event) => {
     if (!store) return unavailable('Signature log is unavailable.');
     const envelope = await readEnvelope(store, envelopeId);
     if (!envelope) return json(404, { error: 'No envelope with that id.' });
-    if (!token) return unavailable('HighLevel is not connected.');
+    if (!token) return unavailable('The signing service is not connected.');
     let docs = [];
-    try { docs = await hlListDocuments(token); } catch (e) { return unavailable('HighLevel document list failed: ' + (e.message || 'unknown error')); }
+    try { docs = await hlListDocuments(token); } catch (e) { return unavailable('The contract list could not be loaded: ' + (e.message || 'unknown error')); }
     const doc = docs.find((d) => (d.documentId || d._id) === envelope.documentId) || null;
-    if (!doc) return ok({ envelope, hlStatus: 'not-found', hlDocumentsUrl: hlDocumentsUrl(), note: 'HighLevel did not return this document in the list — it may have been deleted or the list is paged.' });
+    if (!doc) return ok({ envelope, hlStatus: 'not-found', hlDocumentsUrl: hlDocumentsUrl(), note: 'The document was not returned in the list — it may have been deleted or the list is paged.' });
     const prev = envelope.state;
     envelope.state = nextEnvelopeState(envelope.state, doc.status);
     envelope.hlStatus = doc.status;
