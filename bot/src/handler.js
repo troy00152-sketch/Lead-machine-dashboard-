@@ -81,7 +81,7 @@
  */
 'use strict';
 
-const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, stripForeignMonth } = require('./guards');
+const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, stripForeignMonth } = require('./guards');
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
@@ -1602,6 +1602,45 @@ function createHandler(deps) {
         log(`outcome=priced-offer action=priced-offer lao=${verifiedPrice.lao} booked=false moved=false cancelled=false`);
         return respond(200, 'priced-offer');
       }
+    }
+
+    // 8.66 — Nelson thread (Dec 8, 2026, Troy — 7316 Scenic View Dr,
+    // Fayetteville NC): three deterministic turns the model must
+    // never improvise. (3) After a closing, "I cannot reach out at
+    // another time" gets silence — never a second generic closing.
+    // (2) Rejected times / "what time is best for you?" = ask for
+    // THEIR window — never the partner-times stall. (1) No time
+    // stated + "what would you like to chat about?" = qualify first
+    // — never invent an unavailable time or jump to booking.
+    if (isPostClosingPushback(inboundText, history)) {
+      log(`post-closing pushback for ${evt.contactId} — silence, no second closing`);
+      return respond(200, 'post-closing-silent', { category: 'post-closing' });
+    }
+    if (isTimesRejectedAskWindow(inboundText) && !counterTaken.length && !existing.length) {
+      const windowAskText =
+        "No worries at all — what day and time works best for you? Morning, afternoon, or evening is fine, I'll line it up around you.";
+      try {
+        await hl.sendSms({ contactId: evt.contactId, conversationId, message: windowAskText, fromNumber: replyFromNumber, replyTo: inboundId });
+      } catch (e) {
+        log(`send failed for ${evt.contactId}: ${e.message}`);
+        return respond(200, 'send-failed');
+      }
+      log(`outcome=window-asked action=window-ask booked=false moved=false cancelled=false`);
+      return respond(200, 'window-asked', { category: 'times-rejected' });
+    }
+    if (isQualifyFirstQuestion(inboundText) && !existing.length) {
+      const street = String(propertyAddress || '').split(',')[0].trim();
+      const qualifyText = street
+        ? `Fair question — we work directly with owners, and ${street} came up as a place we might be able to help with. Is selling it something you'd even consider, or not really?`
+        : "Fair question — we work directly with owners who might consider selling. Is that something you'd even consider, or not really?";
+      try {
+        await hl.sendSms({ contactId: evt.contactId, conversationId, message: qualifyText, fromNumber: replyFromNumber, replyTo: inboundId });
+      } catch (e) {
+        log(`send failed for ${evt.contactId}: ${e.message}`);
+        return respond(200, 'send-failed');
+      }
+      log(`outcome=qualify-first action=qualify-first booked=false moved=false cancelled=false`);
+      return respond(200, 'qualify-first', { category: 'qualify-first' });
     }
 
     // Verification pool for model bookings and prose claims: the 5-day

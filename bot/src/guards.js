@@ -823,7 +823,7 @@ function weekdayOf(iso) {
 const DECLINE_PATTERNS = [
   /\b(can'?t|cannot|can not)\s+(make|do|attend|be there)\b/,
   /\b(won'?t|will not)\s+work\b/,
-  /\b(doesn'?t|does not|don'?t)\s+work\b/,
+  /\b(doesn'?t|does not|don'?t|do not)\s+work\b/,
   /\bnot\s+(available|free)\b/,
   /\b(reschedule|move it|change (it|the time|our call)|another (day|time)|different (day|time))\b/,
   /\bno longer\b/,
@@ -1487,6 +1487,87 @@ function detectOwnOtherProperty(rawText) {
   return { address: extractStreetAddress(rawText) };
 }
 
+/* ── Nelson thread (Dec 8, 2026, Troy — 7316 Scenic View Dr,
+ * Fayetteville NC) ── three slips in one Carolina thread:
+ *  1. Seller asked what the chat was about (no time/window stated);
+ *     bot invented an unavailable time ("That time isn't open...")
+ *     and jumped to booking without qualifying.
+ *  2. Seller rejected the offered times and asked what time is best;
+ *     bot stalled ("those are the open times my partner has...").
+ *     Root cause in part: DECLINE_PATTERNS missed "do not work".
+ *  3. After the bot's closing, seller said "I cannot reach out at
+ *     another time"; bot sent a second generic closing.
+ * Doctrine: qualify first when no time is stated; rejected times =
+ * ask for THEIR window; after a closing, silence beats a second
+ * closing. Deterministic detectors so the model never improvises. */
+const QUALIFY_FIRST_PATTERNS = [
+  /\bwhat (would you like|do you want|did you want) to (chat|talk|speak) about\b/,
+  /\bwhat('?s| is) this (about|regarding)\b/,
+  /\bwhy (are you|you) (texting|messaging|contacting|reaching out)\b/,
+  /\bwho is this\b/,
+  /\bwhat (do you|would you) want\b/,
+  /\bwhat('?s| is) (this|it) regarding\b/,
+];
+function isQualifyFirstQuestion(rawText) {
+  const text = normalize(rawText);
+  if (!QUALIFY_FIRST_PATTERNS.some((re) => re.test(text))) return false;
+  // A stated time/window/day or a price means scheduling/pricing
+  // paths own the turn — never qualify over the top of them.
+  if (hasExplicitTimeMention(rawText)) return false;
+  if (/\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|morning|afternoon|evening|tonight|tomorrow)\b/.test(text)) return false;
+  if (/\$[\d,]/.test(String(rawText || ''))) return false;
+  return true;
+}
+
+const TIMES_REJECTED_PATTERNS = [
+  /\b(those|these|none of (those|these|them)|the) times? (do not|don'?t|doesn'?t|does not|won'?t|will not) work\b/,
+  /\bnone of (those|these|them) work\b/,
+  /\bwhat time (is|would be) best (for you)?\b/,
+  /\bwhen (works|is) best (for you)?\b/,
+  /\bwhat time works (best )?(for you)?\b/,
+];
+function isTimesRejectedAskWindow(rawText) {
+  const text = normalize(rawText);
+  if (!TIMES_REJECTED_PATTERNS.some((re) => re.test(text))) return false;
+  // Seller already named their window/day/time — the window-aware
+  // offer flow owns it; asking again would ignore what they said.
+  if (/\b(morning|afternoon|evening|evenings|mornings|afternoons|weekend|weekday)s?\b/.test(text)) return false;
+  if (/\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/.test(text)) return false;
+  if (hasExplicitTimeMention(rawText)) return false;
+  return true;
+}
+
+const CLOSING_OUTBOUND_PATTERNS = [
+  /open times my partner has/i,
+  /let you know when new times open/i,
+  /thanks for your time/i,
+  /feel free to (reach out|text|call)/i,
+  /reach out (anytime|whenever|if you)/i,
+  /\btake care\b/i,
+  /\bgood luck\b/i,
+  /no worries,? those are the open times/i,
+];
+const POST_CLOSING_PUSHBACK_PATTERNS = [
+  /\b(cannot|can'?t|can not|won'?t be able to|will not be able to|unable to)\s+(reach out|call back|call|text back|get back)\b[^.!?]{0,40}\b(another time|later|again)\b/,
+  /\b(cannot|can'?t|can not)\s+reach out at another time\b/,
+];
+function lastOutboundBody(history = []) {
+  const msgs = Array.isArray(history) ? history : [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (!m || !m.body) continue;
+    if (m.direction === 'inbound') continue;
+    return String(m.body);
+  }
+  return '';
+}
+function isPostClosingPushback(rawText, history = []) {
+  const text = normalize(rawText);
+  if (!POST_CLOSING_PUSHBACK_PATTERNS.some((re) => re.test(text))) return false;
+  const last = lastOutboundBody(history);
+  return !!last && CLOSING_OUTBOUND_PATTERNS.some((re) => re.test(last));
+}
+
 const MONTH_NAMES = [
   'january', 'february', 'march', 'april', 'may', 'june',
   'july', 'august', 'september', 'october', 'november', 'december',
@@ -1594,6 +1675,9 @@ module.exports = {
   extractPhoneNumbers,
   detectOwnerReferral,
   detectOwnOtherProperty,
+  isQualifyFirstQuestion,
+  isTimesRejectedAskWindow,
+  isPostClosingPushback,
   extractStreetAddress,
   stripForeignMonth,
 };
