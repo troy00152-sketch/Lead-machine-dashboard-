@@ -299,7 +299,7 @@ function sendLabelDoc(doc) {
    links out to HighLevel). */
 function templateActionInfo(t) {
   if (t && t.alabama) {
-    return { use: 'alabama-sheet', note: 'Alabama flow, all inside the Command Center: open the seller in Contacts or Conversations and prepare this template from their contract sheet — draft, then closing-attorney sign-off, then confirm, then send by email. No contract sends without the legal description and parcel rendered in the document, and nothing goes out before the attorney sign-off is recorded. The escrow agent (Alabama title company / closing attorney) is not confirmed yet — that one field is marked in the text and must be filled before preparing.' };
+    return { use: 'alabama-sheet', note: 'Alabama flow, all inside the Command Center: open the seller in Contacts or Conversations and prepare this template from their contract sheet — draft, then closing-attorney sign-off, then confirm, then send by email. No contract sends without the legal description and parcel rendered in the document, and nothing goes out before the attorney sign-off is recorded. Seller-facing Alabama documents never name the title company — generic buyer's-choice wording, and the closing agent contacts the seller first. Only the buyer-facing assignment names the escrow agent (the end buyer wires the EMD to them).' };
   }
   var kind = contractKind(t && t.name);
   if (kind === 'purchase') {
