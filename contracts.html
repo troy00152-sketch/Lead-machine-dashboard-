@@ -891,6 +891,20 @@ function renderTemplates() {
   document.getElementById('templateMeta').textContent =
     'Showing ' + shown.length + ' of ' + allTemplates.length + ' templates in the Command Center (live list, newest first by last updated).';
 }
+/* A purchase agreement's text opens with the line "AGREEMENT TO PURCHASE
+   REAL ESTATE" — Troy wants that line centered in the middle of the page
+   (Dec 7, 2026), like the PURCHASE CONTRACT title above it. The text is
+   plain text, so split the line off here and let the renderers center it
+   instead of leaving it left-aligned inside the text block. The stored
+   text itself is untouched; downloads keep the line in place. */
+function splitAgreementTitle(text) {
+  var t = String(text || '');
+  var title = 'AGREEMENT TO PURCHASE REAL ESTATE';
+  if (t.indexOf(title) === 0) {
+    return { title: title, rest: t.slice(title.length).replace(/^\n+/, '') };
+  }
+  return { title: '', rest: t };
+}
 function detailHtml(d) {
   var seller = sellerOf(d);
   var recips = Array.isArray(d.recipients) ? d.recipients : [];
@@ -944,10 +958,16 @@ function detailHtml(d) {
   if (ct.missing) {
     html += '<div class="note">' + esc(ct.note) + '</div>';
   } else {
+    // Centered company logo at the top (Dec 7, 2026 — Troy: the Sep 21
+    // signing email shows the logo centered in the middle like that;
+    // the contract carries our Direct Property Buyers logo the same way).
+    html += '<div style="text-align:center;margin:4px 0 2px"><img src="/assets/dpb-logo.png" alt="Direct Property Buyers" style="max-width:220px;height:auto"></div>';
     // Centered title at the top of every purchase contract (Dec 7, 2026 —
     // Troy: the words PURCHASE CONTRACT sit centered at the top of the page).
     if (contractKind(d.name) === 'purchase') html += '<div style="text-align:center;font-size:20px;font-weight:700;margin:6px 0 2px">PURCHASE CONTRACT</div>';
-    html += '<div class="doctext">' + esc(ct.text) + '</div>';
+    var parts = splitAgreementTitle(ct.text);
+    if (parts.title) html += '<div style="text-align:center;font-size:18px;font-weight:700;margin:6px 0 2px">' + esc(parts.title) + '</div>';
+    html += '<div class="doctext">' + esc(parts.rest) + '</div>';
   }
   // Edit the contract fields here (price / EMD / APN / legal /
   // county) and save back to the seller contact. The agreement
@@ -992,10 +1012,16 @@ function templateDetailHtml(t) {
   if (ct.missing) {
     html += '<div class="note">' + esc(ct.note) + '</div>';
   } else {
+    // Centered company logo at the top (Dec 7, 2026 — Troy: the Sep 21
+    // signing email shows the logo centered in the middle like that;
+    // the contract carries our Direct Property Buyers logo the same way).
+    html += '<div style="text-align:center;margin:4px 0 2px"><img src="/assets/dpb-logo.png" alt="Direct Property Buyers" style="max-width:220px;height:auto"></div>';
     // Centered title at the top of every purchase contract (Dec 7, 2026 —
     // Troy: the words PURCHASE CONTRACT sit centered at the top of the page).
     if (contractKind(t.name) === 'purchase') html += '<div style="text-align:center;font-size:20px;font-weight:700;margin:6px 0 2px">PURCHASE CONTRACT</div>';
-    html += '<div class="doctext">' + esc(ct.text) + '</div>';
+    var parts = splitAgreementTitle(ct.text);
+    if (parts.title) html += '<div style="text-align:center;font-size:18px;font-weight:700;margin:6px 0 2px">' + esc(parts.title) + '</div>';
+    html += '<div class="doctext">' + esc(parts.rest) + '</div>';
     html += '<p><button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download template</button></p>';
   }
   if (t.note) html += '<div class="note"><b>Note on this template:</b> ' + esc(t.note) + '</div>';
