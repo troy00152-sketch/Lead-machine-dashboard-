@@ -222,12 +222,12 @@
       var attOk = env.attorney && env.attorney.status === 'approved';
       html += '<button class="btn primary" onclick="alabamaPrepare(true)">↻ Prepare again</button>';
       html += '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;width:100%"><input type="checkbox" id="alSendConfirmed" style="margin-top:3px"> I reviewed the prepared document above and it is ready to email to the seller' + (attOk ? ' — the closing attorney signed off.' : ' — and I understand the send stays blocked until the closing attorney signs off.') + '</label>';
-      html += '<button class="btn primary" onclick="alabamaSend()">✉️ 2️⃣ Send by email — real contract</button>';
+      html += '<button class="btn primary" onclick="alabamaSend()">📱 2️⃣ Send signing link by SMS + email — real contract</button>';
       html += '<button class="btn" onclick="alabamaCloseSheet()">Close</button>';
     }
     html += '</div>';
     if (env && env.state !== 'sent') {
-      html += '<p style="font-size:12px;color:var(--muted)">Sending emails the filled document to the seller and Troy at the same time. There is no signing link yet — the seller signs the emailed document and returns it.</p>';
+      html += '<p style="font-size:12px;color:var(--muted)">Sending texts the signing link to the seller cell and emails it at the same time. The seller taps the link on their phone and signs there; the signed copy comes back to the Command Center and Troy email.</p>';
     }
     b.innerHTML = html;
     var sel = document.getElementById('alTemplate');
@@ -347,13 +347,13 @@
       return;
     }
     var b = document.getElementById('alabamaBody');
-    if (b) b.innerHTML = '<p style="color:var(--muted)">Sending the contract by email…</p>';
+    if (b) b.innerHTML = '<p style="color:var(--muted)">Sending the signing link by SMS + email…</p>';
     try {
       var res = await callAl('send', { action: 'send', envelopeId: current.envelope.id });
       current.envelope = res.envelope;
       renderSheet();
     } catch (e) {
-      renderError(e.message || 'Send failed. Nothing was emailed if the error came before the send.');
+      renderError(e.message || 'Send failed. Nothing was sent if the error came before the send.');
     }
   };
 

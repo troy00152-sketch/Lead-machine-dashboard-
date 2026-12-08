@@ -22,6 +22,7 @@ const crypto = require('crypto');
 const https = require('https');
 const { refreshAccessToken } = require('./gmail-token.js');
 const libClient = require('./lib-client');
+const telnyxLib = require('./telnyx-lib');
 
 let blobs = null;
 try { blobs = require('@netlify/blobs'); } catch (e) { blobs = null; }
@@ -39,7 +40,56 @@ const PURCHASE_TEMPLATE_NAMES = new Set([
   'AGREEMENT TO PURCHASE REAL ESTATE KC',
   'AGREEMENT TO PURCHASE REAL ESTATE OH',
   'BACK UP',
+  // Alabama purchase (Dec 8, 2026 — Troy: EVERY market sends the
+  // signing link by SMS to the seller's cell, Alabama included).
+  'ALABAMA PURCHASE AGREEMENT',
+  'REAL ESTATE PURCHASE AND SALE AGREEMENT (STATE OF ALABAMA)',
 ]);
+// Non-purchase documents that ride the same CC-native signing link
+// (SMS + email) instead of the old HighLevel email path.
+const GENERIC_TEMPLATE_KINDS = {
+  'ALABAMA ASSIGNMENT': 'assignment',
+  'ASSIGNMENT OF REAL ESTATE PURCHASE AND SALE AGREEMENT': 'assignment',
+  'ASSIGNMENT AGREEMENT TO BUYER': 'assignment',
+  'ASSIGNMENT AGREEMENT TO BUYER — FINAL': 'assignment',
+  'ALABAMA NOTICE OF ASSIGNMENT': 'notice',
+  'NOTICE OF ASSIGNMENT OF EQUITABLE INTEREST': 'notice',
+  'WHOSALER DISCLOSURE STATEMENT OH': 'disclosure',
+  'REAL ESTATE AGREEMENT ADDENDUM': 'addendum',
+};
+function templateKind(templateName) {
+  const n = cleanStr(templateName, 160).toUpperCase();
+  if (PURCHASE_TEMPLATE_NAMES.has(n)) return 'purchase';
+  return GENERIC_TEMPLATE_KINDS[n] || '';
+}
+// TEST hard lock (Dec 8, 2026): a test signing document may ONLY go
+// to Troy / Paula / Halima, and only with TEST markers in the data,
+// so the attorney-gate test bypass can never fire on a real seller.
+const TEST_RECIPIENTS = [
+  { name: 'Troy Thomas', email: 'troy00152@gmail.com', phone: '2035657810' },
+  { name: 'Paula Thomas', email: 'paula22571@yahoo.com', phone: '2034196726' },
+  { name: 'Halima Hutchinson', email: 'halimahutchinson@gmail.com', phone: '2523243038' },
+];
+function digits(v) { return String(v || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, ''); }
+function isTestData(o) {
+  const hay = [o.seller1Name, o.sellerName, o.propertyAddress, o.legalDescription, o.contractText].join(' ');
+  return /\bTEST\b/i.test(hay);
+}
+function testRecipientOk(email, phone) {
+  const e = cleanStr(email, 200).toLowerCase(); const ph = digits(phone);
+  return TEST_RECIPIENTS.some((r) => (e && r.email === e) || (ph && r.phone === ph));
+}
+const MARKET_BY_TEMPLATE = [
+  [/FLORIDA/, 'florida'], [/\bIN\b|INDIANA/, 'indianapolis'], [/\bNC\b|CAROLINA/, 'carolina'],
+  [/\bKC\b|KANSAS/, 'kansascity'], [/\bOH\b|OHIO/, 'cleveland'], [/ALABAMA/, 'alabama'],
+];
+function marketForTemplate(templateName, market) {
+  const m = cleanStr(market, 40).toLowerCase();
+  if (telnyxLib.SENDER_POOLS[m]) return m;
+  const n = cleanStr(templateName, 160).toUpperCase();
+  for (const [re, mk] of MARKET_BY_TEMPLATE) if (re.test(n)) return mk;
+  return 'indianapolis';
+}
 
 const JSON_HEADERS = {
   'Content-Type': 'application/json',
@@ -81,7 +131,10 @@ function splitSellerNames(sellerName, coSellerName) {
 function signatureSection(text) {
   const s = String(text || '');
   const idx = s.search(/SIGNATURES\s*&\s*EXECUTION/i);
-  return idx >= 0 ? s.slice(idx) : '';
+  if (idx >= 0) return s.slice(idx);
+  // Alabama purchase: signature blocks follow IN WITNESS WHEREOF.
+  const al = s.search(/IN WITNESS WHEREOF/i);
+  return al >= 0 ? s.slice(al) : '';
 }
 function hasBlankDateNear(text, startIndex) {
   const slice = String(text || '').slice(Math.max(0, startIndex), startIndex + 500);
@@ -98,7 +151,17 @@ function validateSigningDocument(input) {
   const sellers = splitSellerNames(o.seller1Name || o.sellerName, o.seller2Name || o.coSellerName);
   const buyerName = cleanStr(o.buyerName || BUYER_SIGNER_NAME, 160);
   const errors = [];
-  if (!PURCHASE_TEMPLATE_NAMES.has(templateName)) errors.push('Only a stored purchase-agreement template can use Command Center signing.');
+  const kind = templateKind(templateName);
+  if (!kind) errors.push('Only a stored contract template can use Command Center signing.');
+  if (kind && kind !== 'purchase') {
+    if (!sellers.seller1) errors.push('Signer 1 name is required.');
+    if (text.length < 500) errors.push('The full rendered document text is required.');
+    if (text.length > 120000) errors.push('The document text is too large.');
+    if (/\$\$/.test(text)) errors.push('The document contains a "$$" money typo.');
+    if (/\{\{\s*(contact|user|custom_values)\./i.test(text)) errors.push('The document still contains an unfilled merge field.');
+    if (/\[Insert [^\]]+\]/.test(text)) errors.push('The document still contains an unfilled [Insert …] field.');
+    return { ok: errors.length === 0, errors, sellers, buyerName, templateName, kind };
+  }
   if (!sellers.seller1) errors.push('Seller 1 name is required.');
   if (sellers.seller2 && normalizeName(sellers.seller1) === normalizeName(sellers.seller2)) errors.push('Seller 1 and Seller 2 must be different people.');
   if (normalizeName(buyerName) !== normalizeName(BUYER_SIGNER_NAME)) errors.push('Buyer signer must be ' + BUYER_SIGNER_NAME + '.');
@@ -108,24 +171,25 @@ function validateSigningDocument(input) {
   if (/\{\{\s*(contact|user|custom_values)\./i.test(text)) errors.push('The agreement still contains an unfilled merge field.');
   if (/deadline|october\s+16/i.test(text)) errors.push('The agreement contains forbidden deadline language.');
   const sig = signatureSection(text);
-  if (!sig) errors.push('The agreement has no SIGNATURES & EXECUTION section.');
+  if (!sig) errors.push('The agreement has no signature section.');
   const seller1Idx = sig.search(/Seller\s*1\s*:/i);
   const seller2Idx = sig.search(/Seller\s*2\s*:/i);
-  const buyerIdx = sig.search(/BUYER\s*:/i);
+  const buyerIdx = Math.max(sig.search(/BUYER\s*:/i), sig.toUpperCase().lastIndexOf('BUYER:'));
   if (seller1Idx < 0) errors.push('Seller 1 signature block is missing.');
   if (sellers.seller2 && seller2Idx < 0) errors.push('Seller 2 signature block is missing.');
-  if (!sellers.seller2 && seller2Idx >= 0) errors.push('Seller 2 block exists but no Seller 2 signer was supplied.');
+  if (!sellers.seller2 && seller2Idx >= 0 && !/ALABAMA/.test(templateName)) errors.push('Seller 2 block exists but no Seller 2 signer was supplied.');
   if (buyerIdx < 0) errors.push('Buyer signature block is missing.');
   if (seller1Idx >= 0 && sellers.seller1 && !sig.slice(seller1Idx, seller1Idx + 500).toLowerCase().includes(sellers.seller1.toLowerCase())) {
     errors.push('Seller 1 block does not name Seller 1.');
   }
-  if (seller2Idx >= 0 && sellers.seller2 && !sig.slice(seller2Idx, seller2Idx + 500).toLowerCase().includes(sellers.seller2.toLowerCase())) {
+  if (seller2Idx >= 0 && sellers.seller2 && !sig.slice(seller2Idx, seller2Idx + 500).toLowerCase().includes(sellers.seller2.toLowerCase())
+      && !/ALABAMA/.test(templateName)) {
     errors.push('Seller 2 block does not name Seller 2.');
   }
   if (buyerIdx >= 0) {
-    const buyerBlock = sig.slice(buyerIdx, buyerIdx + 700);
+    const buyerBlock = sig.slice(buyerIdx, buyerIdx + 700).split(/\nSELLER\s*[12]?\s*:/i)[0];
     if (!/FITNESS LEAD MACHINE LLC/i.test(buyerBlock)) errors.push('Buyer block does not name Fitness Lead Machine LLC.');
-    if (!buyerBlock.toLowerCase().includes(BUYER_SIGNER_NAME.toLowerCase())) errors.push('Buyer block does not reserve the line for ' + BUYER_SIGNER_NAME + '.');
+    if (!buyerBlock.toLowerCase().includes(BUYER_SIGNER_NAME.toLowerCase()) && !/ALABAMA/.test(templateName)) errors.push('Buyer block does not reserve the line for ' + BUYER_SIGNER_NAME + '.');
     if (sellers.seller1 && buyerBlock.toLowerCase().includes(sellers.seller1.toLowerCase())) errors.push('Seller 1 name appears in the Buyer block.');
     if (sellers.seller2 && buyerBlock.toLowerCase().includes(sellers.seller2.toLowerCase())) errors.push('Seller 2 name appears in the Buyer block.');
   }
@@ -138,15 +202,16 @@ function validateSigningDocument(input) {
   if (buyerIdx >= 0 && !hasBlankDateNear(sig, buyerIdx)) errors.push('Buyer date line is not blank.');
   const legal = cleanStr(o.legalDescription, 1000);
   if (!legal) errors.push('Legal description is required before a purchase contract can be sent.');
-  else if (!text.includes(legal)) errors.push('Legal description is not rendered in the contract text.');
+  else if (!text.includes(legal) && !legal.split(/[()]/).filter((x)=>x.trim().length>3).every((part)=>text.includes(part.trim()))) errors.push('Legal description is not rendered in the contract text.');
   if (/\bOH\b/.test(templateName) && o.ohioDisclosureConfirmed !== true) {
     errors.push('Ohio purchase contract is blocked until the signed wholesaler disclosure is confirmed on file.');
   }
-  return { ok: errors.length === 0, errors, sellers, buyerName, templateName };
+  return { ok: errors.length === 0, errors, sellers, buyerName, templateName, kind };
 }
-function makeSigners(sellers) {
+function makeSigners(sellers, kind) {
+  const label1 = kind === 'assignment' ? 'Assignee' : kind === 'notice' ? 'Seller (acknowledgment)' : kind === 'disclosure' || kind === 'addendum' ? 'Seller' : 'Seller 1';
   const signers = [{
-    role: 'seller1', label: 'Seller 1', name: sellers.seller1,
+    role: 'seller1', label: label1, name: sellers.seller1,
     status: 'pending', typedName: '', signatureDataUrl: '', signedDate: '', signedAt: '',
   }];
   if (sellers.seller2) {
@@ -193,6 +258,9 @@ function publicDocument(doc) {
 function adminDocument(doc) {
   return Object.assign(publicDocument(doc), {
     recipientEmail: doc.recipientEmail || '',
+    recipientPhone: doc.recipientPhone || '',
+    kind: doc.kind || 'purchase',
+    sms: doc.sms || null,
     sourceDocumentId: doc.sourceDocumentId || '',
     sellerContactId: doc.sellerContactId || '',
     price: doc.price || '',
@@ -432,12 +500,41 @@ function signingEmail(doc, url) {
   return { subject, body };
 }
 
+async function sendSigningSms(doc, url, smsImpl) {
+  const at = new Date().toISOString();
+  const to = doc.recipientPhone || '';
+  if (!to) return { attempted: false, sent: false, at, reason: 'No mobile on file — signing link sent by email only.' };
+  const first = String(((doc.signers || [])[0] || {}).name || 'there').split(' ')[0];
+  const body = (doc.test ? 'TEST — ' : '') + 'Hi ' + first + ' — your ' + (doc.kind === 'purchase' ? 'purchase contract' : 'document') + (doc.propertyAddress ? ' for ' + doc.propertyAddress : '') + ' is ready to review and sign: ' + url + ' — Direct Property Buyers';
+  try {
+    let from = '';
+    try { from = telnyxLib.pickSender(doc.market); } catch (e) {
+      // KC/Cleveland/Florida have no purchased sender pool yet — the
+      // link still texts from an owned number rather than not at all.
+      from = telnyxLib.pickSender('indianapolis');
+    }
+    const send = smsImpl || ((opts) => telnyxLib.sendSms(opts));
+    const msg = await send({ to, body, market: doc.market, from });
+    return { attempted: true, sent: true, at, to, from, messageId: (msg && msg.id) || null };
+  } catch (e) {
+    return { attempted: true, sent: false, at, to, reason: 'SMS link send failed: ' + String((e && e.message) || e) };
+  }
+}
+
 async function createDocument(event, store, body, opts) {
   const o = opts || {};
   const test = o.test === true || body.test === true;
   const validation = validateSigningDocument(body);
   if (!validation.ok) return { error: bad('Contract signing document is not correct — nothing was created or sent.', { errors: validation.errors }) };
-  const recipientEmail = test ? OPERATOR.email : cleanStr(body.recipientEmail, 200).toLowerCase();
+  let recipientEmail = cleanStr(body.recipientEmail, 200).toLowerCase();
+  const recipientPhone = cleanStr(body.recipientPhone, 40);
+  if (test) {
+    if (!isTestData(body)) return { error: bad('TEST signing documents must carry TEST markers in the seller/property/legal data.') };
+    if (!testRecipientOk(recipientEmail, recipientPhone)) return { error: bad('TEST signing documents can only go to Troy, Paula, or Halima.') };
+    if (!recipientEmail) recipientEmail = OPERATOR.email;
+  } else if (isTestData(body) && /TEST ONLY/i.test(String(body.legalDescription || '') + ' ' + String(body.contractText || ''))) {
+    return { error: bad('This document carries TEST ONLY markers — it cannot be sent as a real contract.') };
+  }
   if (body.emailLink === true && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
     return { error: bad('A valid recipient email is required to email the signing link.') };
   }
@@ -451,8 +548,11 @@ async function createDocument(event, store, body, opts) {
     price: cleanStr(body.price, 80),
     legalDescription: cleanStr(body.legalDescription, 1000),
     contractText: String(body.contractText),
-    signers: makeSigners(validation.sellers),
+    signers: makeSigners(validation.sellers, validation.kind),
     recipientEmail,
+    recipientPhone,
+    kind: validation.kind,
+    market: marketForTemplate(validation.templateName, body.market),
     sourceDocumentId: cleanStr(body.sourceDocumentId, 120),
     supersedesPrevious: body.supersedesPrevious === true,
     sellerContactId: cleanStr(body.sellerContactId, 120),
@@ -474,6 +574,11 @@ async function createDocument(event, store, body, opts) {
       doc.email = { to: recipientEmail, subject: mail.subject, at: new Date().toISOString(), sent: false, reason: String((e && e.message) || e) };
     }
     doc.events.push({ at: doc.email.at, action: doc.email.sent ? 'link-emailed' : 'link-email-failed', detail: doc.email.sent ? 'Signing link emailed from Troy Gmail to ' + recipientEmail + '.' : doc.email.reason });
+    await writeDoc(store, token, doc);
+  }
+  if (body.smsLink === true) {
+    doc.sms = await sendSigningSms(doc, url, o.smsImpl);
+    doc.events.push({ at: doc.sms.at, action: doc.sms.sent ? 'link-texted' : 'link-sms-failed', detail: doc.sms.sent ? 'Signing link texted to ' + recipientPhone + ' from ' + doc.sms.from + '.' : doc.sms.reason });
     await writeDoc(store, token, doc);
   }
   return { doc, token, url };
@@ -576,17 +681,20 @@ exports.handler = async (event) => {
   if (method === 'POST' && (action === 'create' || action === 'create-test')) {
     const test = action === 'create-test';
     if (test && body.confirm !== true) return bad('Confirm the TEST send to Troy before creating it.');
-    if (!test && body.emailLink === true && body.confirm !== true) return bad('Confirm before emailing a signing link.');
+    if (!test && (body.emailLink === true || body.smsLink === true) && body.confirm !== true) return bad('Confirm before sending a signing link.');
     const created = await createDocument(event, store, Object.assign({}, body, {
       test,
-      emailLink: test ? true : body.emailLink === true,
-      recipientEmail: test ? OPERATOR.email : body.recipientEmail,
+      emailLink: body.emailLink === true,
+      smsLink: body.smsLink === true,
+      recipientEmail: body.recipientEmail,
+      recipientPhone: body.recipientPhone,
     }), { test });
     if (created.error) return created.error;
     return ok({
       document: adminDocument(created.doc),
       signingUrl: created.url,
       email: created.doc.email,
+      sms: created.doc.sms || null,
       fields: created.doc.signers.map((s) => ({ role: s.role, label: s.label, name: s.name, status: s.status, date: '' })),
     });
   }
@@ -606,4 +714,5 @@ module.exports = {
   createDocument,
   adminDocument,
   PURCHASE_TEMPLATE_NAMES,
+  templateKind, isTestData, testRecipientOk, marketForTemplate, sendSigningSms,
 };
