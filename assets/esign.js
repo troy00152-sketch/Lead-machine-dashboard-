@@ -66,6 +66,7 @@
     var fc = current.fieldsCheck;
     var html = '';
     html += '<p style="color:var(--muted);font-size:13px;margin-top:0">Signing — <b>$0, no per-signature fee</b>. The seller signs on the signing page from the link they are emailed and texted; you watch it here. Contract text comes only from your template — nothing is invented.</p>';
+    html += '<p style="background:#e8f5e9;border:1px solid #2ea043;border-radius:8px;padding:10px 12px;font-size:13px;margin:8px 0"><b>Purchase agreements use Command Center signing now.</b> Seller 1 and Seller 2 sign separately, dates start blank, and the Buyer line is reserved for Paula Thomas. Open the contract on the <a href="/contracts.html">Contracts page</a> to send it. This sheet will not prepare or send a purchase agreement through the old template path.</p>';
     html += '<p style="background:#fff3cd;border:1px solid #e6c34d;border-radius:8px;padding:10px 12px;font-size:13px;margin:8px 0"><b>⚠️ A send is REAL.</b> Signing has no test mode. Preparing a draft sends nothing; sending emails and texts a legally binding signing request to the seller and Troy.</p>';
     if (current.staleTemplates) {
       html += '<p style="color:#a60;font-size:13px">Live template list failed — showing the 10 templates verified Nov 27, 2026. Verify before sending.</p>';
@@ -307,6 +308,11 @@
     var sel = document.getElementById('esignTemplate');
     var templateId = (sel && sel.value) || (current.envelope && current.envelope.templateId) || current.preferredTemplateId || '';
     if (!templateId) { alert('Pick a contract template first.'); return; }
+    var pickedTemplate = (current.templates || []).find(function (t) { return t.id === templateId; }) || {};
+    if (/AGREEMENT TO PURCHASE|^BACK UP$/i.test(String(pickedTemplate.name || '').trim())) {
+      alert('Purchase agreements now send from the Contracts page with Command Center signing — Seller 1 and Seller 2 separate, blank dates, Buyer line reserved for Paula Thomas. Nothing was prepared or sent here.');
+      return;
+    }
     // Manual link (Nov 11 fix): an unlinked lead uses the id typed into
     // the sheet. Empty still blocks; an unknown id fails closed on
     // prepare's own HighLevel lookup error — it can never send.

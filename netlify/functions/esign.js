@@ -936,6 +936,24 @@ function contractKind(name) {
   if (/AGREEMENT TO PURCHASE/.test(n)) return 'purchase';
   return 'other';
 }
+const NATIVE_PURCHASE_TEMPLATES = new Set([
+  'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA',
+  'AGREEMENT TO PURCHASE REAL ESTATE IN',
+  'AGREEMENT TO PURCHASE REAL ESTATE NC',
+  'AGREEMENT TO PURCHASE REAL ESTATE  NC',
+  'AGREEMENT TO PURCHASE REAL ESTATE KC',
+  'AGREEMENT TO PURCHASE REAL ESTATE OH',
+  'BACK UP',
+]);
+function isNativePurchaseTemplate(name) {
+  return NATIVE_PURCHASE_TEMPLATES.has(String(name || '').trim().toUpperCase());
+}
+function nativePurchaseBlock() {
+  return json(409, {
+    error: 'Purchase agreements no longer send through the old template signing path — it merged Seller 1 and Seller 2 and put a field on the Buyer line. Open the contract on the Contracts page and use Command Center signing: Seller 1 and Seller 2 sign separately, dates start blank, and the Buyer line stays reserved for Paula Thomas.',
+    code: 'native_signing_required',
+  });
+}
 function contractKindLabel(kind) {
   return { purchase: 'Purchase contract', assignment: 'Assignment', buyer: 'Buyer contract', disclosure: 'Disclosure', addendum: 'Addendum', other: 'Other' }[String(kind || '')] || 'Other';
 }
@@ -1216,6 +1234,7 @@ exports.handler = async (event) => {
     const templateId = body.templateId || '';
     const templateName = (KNOWN_TEMPLATES.find((t) => t.id === templateId) || {}).name || '';
     const contractDate = body.contractDate || new Date().toISOString().slice(0, 10);
+    if (isNativePurchaseTemplate(templateName)) return nativePurchaseBlock();
     if (!contactId) return bad('A seller contact id is required.');
     if (!templateId) return bad('A contract template id is required.');
     if (!senderUserId) return unavailable('ESIGN_SENDER_USER_ID is not set — the sender user must be configured before any contract can be created.');
@@ -1444,6 +1463,7 @@ exports.handler = async (event) => {
     if (!store) return unavailable('Signature log is unavailable — cannot send without an audit trail.');
     const envelope = await readEnvelope(store, envelopeId);
     if (!envelope) return json(404, { error: 'No prepared envelope with that id.' });
+    if (isNativePurchaseTemplate(envelope.templateName)) return nativePurchaseBlock();
     if (envelope.state === 'sent' || envelope.state === 'viewed' || envelope.state === 'completed' || envelope.state === 'accepted') {
       return json(409, { error: 'This contract was already sent.', code: 'already_sent', state: envelope.state });
     }
@@ -1588,6 +1608,7 @@ exports.handler = async (event) => {
     try { docs = await hlListDocuments(token); } catch (e) { return unavailable('The contract list could not be loaded: ' + (e.message || 'unknown error')); }
     const doc = docs.find((d) => (d.documentId || d._id) === documentId) || null;
     if (!doc) return json(404, { error: 'No document with that id — it may have been deleted.' });
+    if (isNativePurchaseTemplate(doc.name)) return nativePurchaseBlock();
     const seller = sellerRecipientOf(doc);
     if (!seller || !seller.id) return bad('This document has no seller recipient with a contact id — it cannot be sent from the Contracts page.');
     let contact = null;
@@ -1742,6 +1763,7 @@ module.exports = {
   hlDocumentsUrl,
   grandTotalAmount,
   contractKind,
+  isNativePurchaseTemplate,
   contractKindLabel,
   marketOf,
   docPrice,
