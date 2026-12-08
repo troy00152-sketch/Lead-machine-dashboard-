@@ -163,7 +163,7 @@ function contractKind(name) {
   if (/ASSIGNMENT/.test(n)) return 'assignment';
   if (/DISCLOSURE/.test(n)) return 'disclosure';
   if (/ADDENDUM/.test(n)) return 'addendum';
-  if (/AGREEMENT TO PURCHASE/.test(n)) return 'purchase';
+  if (/PURCHASE|BACK\s*UP/.test(n)) return 'purchase'; // any state, nationwide-automatic
   return 'other';
 }
 function contractKindLabel(kind) {
@@ -173,14 +173,18 @@ function contractKindLabel(kind) {
 /* Market from the name: IN / NC / KC / OH / FL. KC is Kansas City;
    FLORIDA reads as FL. Buyer/disclosure/addendum names carry no
    market — ''. Never guessed from anything else. */
+var STATE_NAMES = { ALABAMA:'AL',ALASKA:'AK',ARIZONA:'AZ',ARKANSAS:'AR',CALIFORNIA:'CA',COLORADO:'CO',CONNECTICUT:'CT',DELAWARE:'DE','DISTRICT OF COLUMBIA':'DC',FLORIDA:'FL',GEORGIA:'GA',HAWAII:'HI',IDAHO:'ID',ILLINOIS:'IL',INDIANA:'IN',IOWA:'IA',KANSAS:'KS',KENTUCKY:'KY',LOUISIANA:'LA',MAINE:'ME',MARYLAND:'MD',MASSACHUSETTS:'MA',MICHIGAN:'MI',MINNESOTA:'MN',MISSISSIPPI:'MS',MISSOURI:'MO',MONTANA:'MT',NEBRASKA:'NE',NEVADA:'NV','NEW HAMPSHIRE':'NH','NEW JERSEY':'NJ','NEW MEXICO':'NM','NEW YORK':'NY','NORTH CAROLINA':'NC','NORTH DAKOTA':'ND',OHIO:'OH',OKLAHOMA:'OK',OREGON:'OR',PENNSYLVANIA:'PA','RHODE ISLAND':'RI','SOUTH CAROLINA':'SC','SOUTH DAKOTA':'SD',TENNESSEE:'TN',TEXAS:'TX',UTAH:'UT',VERMONT:'VT',VIRGINIA:'VA',WASHINGTON:'WA','WEST VIRGINIA':'WV',WISCONSIN:'WI',WYOMING:'WY' };
 function marketOf(name) {
   var n = String(name || '').toUpperCase();
-  if (/\bNC\b/.test(n)) return 'NC';
-  if (/\bKC\b/.test(n)) return 'KC';
-  if (/\bOH\b/.test(n)) return 'OH';
-  if (/\bALABAMA\b/.test(n) || /\bAL\b/.test(n)) return 'AL';
-  if (/\bFLORIDA\b/.test(n) || /\bFL\b/.test(n)) return 'FL';
-  if (/\bIN\b/.test(n)) return 'IN';
+  if (/\bKC\b|KANSAS CITY/.test(n)) return 'KC';
+  var names = Object.keys(STATE_NAMES).sort(function(a,b){return b.length-a.length;});
+  for (var i = 0; i < names.length; i++) {
+    if (new RegExp('\\b' + names[i] + '\\b').test(n)) return STATE_NAMES[names[i]];
+  }
+  var abbr = Object.keys(STATE_NAMES).map(function(k){return STATE_NAMES[k];});
+  for (var j = 0; j < abbr.length; j++) {
+    if (new RegExp('\\b' + abbr[j] + '\\b').test(n)) return abbr[j];
+  }
   return '';
 }
 /* The seller is the first signer recipient who is NOT the buyer signer
@@ -311,7 +315,7 @@ function templateActionInfo(t) {
   if (kind === 'disclosure') {
     return { use: 'sheet', note: 'A companion document — sendable from the e-sign sheet like a purchase contract. For Ohio sellers it goes first: the purchase contract stays blocked until the disclosure shows signed.' };
   }
-  return { use: 'cc-only', note: 'Opens here in the Command Center — the e-sign sheet does not send this template.' };
+  return { use: 'sheet', note: 'Nationwide-automatic: any market/state template sends the signing link by SMS text to the seller cell, by email, or both — seller choice, no email needed for text. Prepare from the seller contract sheet, then send.' };
 }
 function fmtDate(iso) {
   if (!iso) return '—';

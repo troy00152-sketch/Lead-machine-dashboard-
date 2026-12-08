@@ -60,7 +60,23 @@ const GENERIC_TEMPLATE_KINDS = {
 function templateKind(templateName) {
   const n = cleanStr(templateName, 160).toUpperCase();
   if (PURCHASE_TEMPLATE_NAMES.has(n)) return 'purchase';
-  return GENERIC_TEMPLATE_KINDS[n] || '';
+  if (GENERIC_TEMPLATE_KINDS[n]) return GENERIC_TEMPLATE_KINDS[n];
+  // Nationwide-automatic (Troy, Dec 8, 2026 ~5:49 PM): ANY new
+  // market/state template inherits SMS+email signing by default —
+  // kind is read from the template name's own words, never from a
+  // hardcoded market list, so a new state needs zero send-route
+  // wiring. Unknown names still ride the signing link as a generic
+  // document (full-text + signer + merge-field validation applies).
+  if (/NOTICE OF ASSIGNMENT/.test(n)) return 'notice';
+  if (/ASSIGNMENT/.test(n)) return 'assignment';
+  if (/DISCLOSURE/.test(n)) return 'disclosure';
+  if (/ADDENDUM/.test(n)) return 'addendum';
+  if (/PURCHASE|BACK\s*UP/.test(n)) return 'purchase';
+  return n ? 'document' : '';
+}
+function isKnownTemplate(templateName) {
+  const n = cleanStr(templateName, 160).toUpperCase();
+  return PURCHASE_TEMPLATE_NAMES.has(n) || Boolean(GENERIC_TEMPLATE_KINDS[n]);
 }
 // TEST hard lock (Dec 8, 2026): a test signing document may ONLY go
 // to Troy / Paula / Halima, and only with TEST markers in the data,
@@ -84,11 +100,23 @@ const MARKET_BY_TEMPLATE = [
   [/\bKC\b|KANSAS/, 'kansascity'], [/\bOH\b|OHIO/, 'cleveland'], [/ALABAMA/, 'alabama'],
 ];
 function marketForTemplate(templateName, market) {
-  const m = cleanStr(market, 40).toLowerCase();
-  if (telnyxLib.SENDER_POOLS[m]) return m;
+  // Any market slug is accepted as-is (new markets inherit signing
+  // automatically); known template names still map to their pool.
+  const m = cleanStr(market, 40).toLowerCase().replace(/[^a-z0-9]+/g, '');
+  if (m) return m;
   const n = cleanStr(templateName, 160).toUpperCase();
   for (const [re, mk] of MARKET_BY_TEMPLATE) if (re.test(n)) return mk;
-  return 'indianapolis';
+  return 'nationwide';
+}
+// Sender for a signing text: the market's own pool when it has
+// numbers, otherwise ANY owned pool number — a new market/state
+// with no purchased pool still texts the link, never email-only.
+function resolveSender(market) {
+  try { return telnyxLib.pickSender(market); } catch (e) { /* fall through */ }
+  for (const mk of Object.keys(telnyxLib.SENDER_POOLS || {})) {
+    try { return telnyxLib.pickSender(mk); } catch (e) { /* empty pool */ }
+  }
+  throw new Error('No owned sender numbers configured in any market pool.');
 }
 
 const JSON_HEADERS = {
@@ -152,7 +180,8 @@ function validateSigningDocument(input) {
   const buyerName = cleanStr(o.buyerName || BUYER_SIGNER_NAME, 160);
   const errors = [];
   const kind = templateKind(templateName);
-  if (!kind) errors.push('Only a stored contract template can use Command Center signing.');
+  const genericState = !isKnownTemplate(templateName); // new state: blank Seller 2 / LLC-only Buyer allowed
+  if (!kind) errors.push('A template name is required for Command Center signing.');
   if (kind && kind !== 'purchase') {
     if (!sellers.seller1) errors.push('Signer 1 name is required.');
     if (text.length < 500) errors.push('The full rendered document text is required.');
@@ -177,19 +206,19 @@ function validateSigningDocument(input) {
   const buyerIdx = Math.max(sig.search(/BUYER\s*:/i), sig.toUpperCase().lastIndexOf('BUYER:'));
   if (seller1Idx < 0) errors.push('Seller 1 signature block is missing.');
   if (sellers.seller2 && seller2Idx < 0) errors.push('Seller 2 signature block is missing.');
-  if (!sellers.seller2 && seller2Idx >= 0 && !/ALABAMA/.test(templateName)) errors.push('Seller 2 block exists but no Seller 2 signer was supplied.');
+  if (!sellers.seller2 && seller2Idx >= 0 && !(genericState || /ALABAMA/.test(templateName))) errors.push('Seller 2 block exists but no Seller 2 signer was supplied.');
   if (buyerIdx < 0) errors.push('Buyer signature block is missing.');
   if (seller1Idx >= 0 && sellers.seller1 && !sig.slice(seller1Idx, seller1Idx + 500).toLowerCase().includes(sellers.seller1.toLowerCase())) {
     errors.push('Seller 1 block does not name Seller 1.');
   }
   if (seller2Idx >= 0 && sellers.seller2 && !sig.slice(seller2Idx, seller2Idx + 500).toLowerCase().includes(sellers.seller2.toLowerCase())
-      && !/ALABAMA/.test(templateName)) {
+      && !(genericState || /ALABAMA/.test(templateName))) {
     errors.push('Seller 2 block does not name Seller 2.');
   }
   if (buyerIdx >= 0) {
     const buyerBlock = sig.slice(buyerIdx, buyerIdx + 700).split(/\nSELLER\s*[12]?\s*:/i)[0];
     if (!/FITNESS LEAD MACHINE LLC/i.test(buyerBlock)) errors.push('Buyer block does not name Fitness Lead Machine LLC.');
-    if (!buyerBlock.toLowerCase().includes(BUYER_SIGNER_NAME.toLowerCase()) && !/ALABAMA/.test(templateName)) errors.push('Buyer block does not reserve the line for ' + BUYER_SIGNER_NAME + '.');
+    if (!buyerBlock.toLowerCase().includes(BUYER_SIGNER_NAME.toLowerCase()) && !(genericState || /ALABAMA/.test(templateName))) errors.push('Buyer block does not reserve the line for ' + BUYER_SIGNER_NAME + '.');
     if (sellers.seller1 && buyerBlock.toLowerCase().includes(sellers.seller1.toLowerCase())) errors.push('Seller 1 name appears in the Buyer block.');
     if (sellers.seller2 && buyerBlock.toLowerCase().includes(sellers.seller2.toLowerCase())) errors.push('Seller 2 name appears in the Buyer block.');
   }
@@ -507,12 +536,7 @@ async function sendSigningSms(doc, url, smsImpl) {
   const first = String(((doc.signers || [])[0] || {}).name || 'there').split(' ')[0];
   const body = (doc.test ? 'TEST — ' : '') + 'Hi ' + first + ' — your ' + (doc.kind === 'purchase' ? 'purchase contract' : 'document') + (doc.propertyAddress ? ' for ' + doc.propertyAddress : '') + ' is ready to review and sign: ' + url + ' — Direct Property Buyers';
   try {
-    let from = '';
-    try { from = telnyxLib.pickSender(doc.market); } catch (e) {
-      // KC/Cleveland/Florida have no purchased sender pool yet — the
-      // link still texts from an owned number rather than not at all.
-      from = telnyxLib.pickSender('indianapolis');
-    }
+    const from = resolveSender(doc.market);
     const send = smsImpl || ((opts) => telnyxLib.sendSms(opts));
     const msg = await send({ to, body, market: doc.market, from });
     return { attempted: true, sent: true, at, to, from, messageId: (msg && msg.id) || null };
@@ -714,5 +738,5 @@ module.exports = {
   createDocument,
   adminDocument,
   PURCHASE_TEMPLATE_NAMES,
-  templateKind, isTestData, testRecipientOk, marketForTemplate, sendSigningSms,
+  templateKind, isKnownTemplate, isTestData, testRecipientOk, marketForTemplate, resolveSender, sendSigningSms,
 };
