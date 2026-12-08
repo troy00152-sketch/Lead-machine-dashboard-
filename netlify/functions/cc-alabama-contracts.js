@@ -445,8 +445,10 @@ async function handle(event, deps = {}) {
     if (action === 'templates') {
       return ok({
         templates: al.TEMPLATES.map((t) => ({
-          key: t.key, name: t.name, docTitle: t.docTitle, description: t.description, gates: t.gates,
+          key: t.key, name: t.name, displayName: t.displayName || t.name,
+          docTitle: t.docTitle, description: t.description, gates: t.gates,
           fillins: al.fillinFields(t.key),
+          text: al.templateTextForDisplay(t.key),
         })),
       });
     }

@@ -70,6 +70,7 @@ const TEMPLATES = [
   {
     key: 'purchase',
     name: 'AL Purchase Agreement',
+    displayName: 'AGREEMENT TO PURCHASE REAL ESTATE ALABAMA',
     docTitle: 'REAL ESTATE PURCHASE AND SALE AGREEMENT (STATE OF ALABAMA)',
     description: 'Purchase agreement with the §7 Alabama Equitable Interest & Marketing Disclosure (Ala. Code § 8-42-2) — intent to market/assign disclosed to the seller before any marketing, assignment notice at least 3 business days ahead.',
     gates: ['legal'],
@@ -77,6 +78,7 @@ const TEMPLATES = [
   {
     key: 'assignment',
     name: 'AL Assignment Agreement',
+    displayName: 'ASSIGNMENT OF REAL ESTATE PURCHASE AND SALE AGREEMENT ALABAMA',
     docTitle: 'ASSIGNMENT OF REAL ESTATE PURCHASE AND SALE AGREEMENT',
     description: 'Assignment to the end buyer with the §1 Disclosure of Equitable Interest (assignor holds contract rights only, NOT legal title or the deed). $2,000 assignee EMD, $749 admin fee.',
     gates: [],
@@ -84,6 +86,7 @@ const TEMPLATES = [
   {
     key: 'notice',
     name: 'AL Notice of Assignment',
+    displayName: 'NOTICE OF ASSIGNMENT OF EQUITABLE INTEREST ALABAMA',
     docTitle: 'NOTICE OF ASSIGNMENT OF EQUITABLE INTEREST (PURSUANT TO CODE OF ALABAMA § 8-42-2)',
     description: 'Written notice to the seller that the equitable interest was assigned, with an effective date at least 3 business days after the date of notice.',
     gates: ['three-day'],
@@ -117,7 +120,6 @@ const FILLIN_PATTERNS = {
     { key: 'propertyAddress', pattern: '[Insert Street Address, Birmingham, AL ZIP]', label: 'Property address', kind: 'text', max: 300, required: true, recordField: 'address1' },
     { key: 'county', pattern: '[Insert County]', label: 'County', kind: 'text', max: 100, required: true, recordField: 'county' },
     { key: 'parcelId', pattern: '[Insert Parcel ID]', label: 'Parcel ID', kind: 'text', max: 64, required: true, recordField: 'apn' },
-    { key: 'closingDate', pattern: '[Insert Closing Date]', label: 'Closing date', kind: 'date', required: true, recordField: 'closingDate' },
     { key: 'assignmentFee', pattern: '[Insert Assignment Fee]', label: 'Assignment fee ($)', kind: 'money', max: 32, required: true, recordField: 'assignmentFee' },
     { key: 'escrowAgent', pattern: '[Insert Alabama Title Company / Closing Attorney Name]', label: 'Alabama title company / closing attorney (escrow agent)', kind: 'text', max: 200, required: true, recordField: 'escrowAgent' },
     { key: 'assigneeName', pattern: '[Insert End Buyer Name / LLC]', label: 'End buyer legal name / LLC', kind: 'text', max: 200, required: true, recordField: 'assigneeName' },
@@ -135,7 +137,6 @@ const FILLIN_PATTERNS = {
     { key: 'assigneeName', pattern: '[Insert End Buyer Legal Name / LLC]', label: 'End buyer legal name / LLC', kind: 'text', max: 200, required: true, recordField: 'assigneeName' },
     { key: 'effectiveDate', pattern: '[Insert Effective Date — MUST be at least three (3) business days after the Date of Notice above]', label: 'Effective date of assignment', kind: 'date', required: true, recordField: 'assignmentEffectiveDate' },
     { key: 'escrowAgent', pattern: '[Insert Alabama Title Company / Closing Attorney Name]', label: 'Alabama title company / closing attorney (escrow agent)', kind: 'text', max: 200, required: true, recordField: 'escrowAgent' },
-    { key: 'closingDate', pattern: '[Insert Closing Date]', label: 'Closing date', kind: 'date', required: true, recordField: 'closingDate' },
     { key: 'buyerPhone', pattern: '[Insert Phone Number]', label: 'Buyer phone', kind: 'text', max: 32, required: true, recordField: 'buyerPhone' },
     { key: 'buyerEmail', pattern: '[Insert Email Address]', label: 'Buyer email', kind: 'email', max: 200, required: true, recordField: 'buyerEmail' },
   ],
@@ -242,6 +243,58 @@ function checkNoticeDates(noticeDate, effectiveDate) {
   return { ok: true, businessDays: days, error: '' };
 }
 
+// ---- buyer defaults + presentation (Dec 8, 2026) ----
+// Known buyer values fill themselves; the escrow agent is NOT known
+// yet (Alabama title company unconfirmed) and is never invented —
+// it stays a required fill-in, clearly marked in the template view.
+const BUYER_DEFAULTS = {
+  buyerAddress: '208 Burgundy Hill Ln, Middletown, CT 06457',
+  buyerEmail: 'troy00152@gmail.com',
+  buyerPhone: '(860) 452-6497',
+};
+const ESCROW_UNCONFIRMED = '[ESCROW AGENT — Alabama title company / closing attorney: not confirmed yet]';
+// Presentation only — TEMPLATE_BODIES stay byte-verbatim against
+// Troy's locked .md files; disclosure wording is never touched.
+// Troy's standing contract rules applied at render: centered
+// PURCHASE CONTRACT / AGREEMENT headings (contracts.html centers
+// them, logo above), NO specific closing date (on or before thirty
+// (30) days after the Effective Date), separate Seller 1 / Seller 2
+// / Buyer signature blocks, signature dates blank.
+function presentationTransform(templateKey, text) {
+  let out = String(text || '');
+  if (templateKey === 'purchase') {
+    out = out.replace(
+      'Closing shall occur on or before {{opportunity.closing_date}} (or within thirty (30) days after the Effective Date, unless extended in writing by mutual agreement)',
+      'Closing shall occur on or before thirty (30) days after the Effective Date (unless extended in writing by mutual agreement)');
+    out = out.replace(
+      '\nSELLER:\nSignature: ____________________________________\nPrinted Name: {{contact.name}}\nDate: ____________________________________\n',
+      '\nSELLER 1:\nSignature: ____________________________________\nPrinted Name: {{contact.name}}\nDate: ____________________________________\n\nSELLER 2:\nSignature: ____________________________________\nPrinted Name: ____________________________________\nDate: ____________________________________\n');
+    out = out.replace('Name: Troy Thomas, Authorized Representative\nDate: {{right_now.date}}',
+      'Name: Troy Thomas, Authorized Representative\nDate: ____________________________________');
+    out = 'AGREEMENT TO PURCHASE REAL ESTATE\n\n' + out;
+  } else if (templateKey === 'assignment') {
+    out = out.replace('including closing on or before [Insert Closing Date].',
+      'including closing on or before thirty (30) days after the Effective Date of the Purchase Agreement.');
+  } else if (templateKey === 'notice') {
+    out = out.replace('toward our scheduled closing date of [Insert Closing Date].',
+      'toward our scheduled closing, on or before thirty (30) days after the Effective Date of the Agreement.');
+  }
+  return out;
+}
+// Full template text for the Contracts page: presentation applied,
+// known buyer values filled, escrow agent clearly marked as the one
+// unconfirmed field. Seller/property tokens stay visible, exactly
+// like the other markets' stored templates.
+function templateTextForDisplay(templateKey) {
+  if (!templateForKey(templateKey)) return '';
+  let text = presentationTransform(templateKey, TEMPLATE_BODIES[templateKey]);
+  for (const pat of (FILLIN_PATTERNS[templateKey] || [])) {
+    if (BUYER_DEFAULTS[pat.key]) text = text.split(pat.pattern).join(BUYER_DEFAULTS[pat.key]);
+    if (pat.key === 'escrowAgent') text = text.split(pat.pattern).join(ESCROW_UNCONFIRMED);
+  }
+  return text;
+}
+
 // ---- fill-in prefill + normalize ----
 // Pre-fill the sheet's fill-in inputs from the enrollment record.
 // sellerAddress/sellerContact compose from the record's own address /
@@ -266,6 +319,7 @@ function prefillFillins(templateKey, record, todayStr) {
       const c = closingDatePlus30(rec.contractDate);
       if (!c.error) v = c.date;
     }
+    if (!v && BUYER_DEFAULTS[f.key]) v = BUYER_DEFAULTS[f.key];
     out[f.key] = v;
   }
   return out;
@@ -342,10 +396,11 @@ function mergeTemplate(templateKey, input) {
   const inp = input || {};
   const record = inp.record || {};
   const fields = inp.contractFields || {};
-  const fillins = inp.fillins || {};
+  const fillins = Object.assign({}, BUYER_DEFAULTS, inp.fillins || {});
+  Object.keys(fillins).forEach(function (k) { if (fillins[k] == null || String(fillins[k]).trim() === '') fillins[k] = BUYER_DEFAULTS[k] || fillins[k]; });
   const contractDate = inp.contractDate || new Date().toISOString().slice(0, 10);
   const tokens = tokenMapFor(record, fields, contractDate);
-  let text = TEMPLATE_BODIES[templateKey];
+  let text = presentationTransform(templateKey, TEMPLATE_BODIES[templateKey]);
   const unfilledTokens = [];
   // Token names include digits (contact.address1) — the class must
   // cover [a-z0-9_.], or {{contact.address1}} survives the merge as
@@ -531,6 +586,10 @@ module.exports = {
   normalizeFillins,
   tokenMapFor,
   mergeTemplate,
+  presentationTransform,
+  templateTextForDisplay,
+  BUYER_DEFAULTS,
+  ESCROW_UNCONFIRMED,
   requiredMissing,
   verifyLegalRenderedCcNative,
   attorneyGate,
