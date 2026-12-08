@@ -429,11 +429,13 @@ function floridaPurchaseText(f) {
   lines.push('BUYER: Fitness Lead Machine LLC or assigns');
   lines.push('By: ______________________________   Name: Paula Thomas   Date: ______________');
   lines.push('');
-  lines.push('Seller: ' + seller);
+  lines.push('Seller 1: ' + seller);
   lines.push('Signature: ______________________________   Date: ______________');
-  lines.push('');
-  lines.push('Seller: ' + coSeller);
-  lines.push('Signature: ______________________________   Date: ______________');
+  if (coSeller) {
+    lines.push('');
+    lines.push('Seller 2: ' + coSeller);
+    lines.push('Signature: ______________________________   Date: ______________');
+  }
   return lines.join('\n');
 }
 /* Fill {{contact.xxx}} merge tokens from a fields map. A token with
