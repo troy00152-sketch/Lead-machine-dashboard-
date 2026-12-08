@@ -299,7 +299,7 @@ function sendLabelDoc(doc) {
    links out to HighLevel). */
 function templateActionInfo(t) {
   if (t && t.alabama) {
-    return { use: 'alabama-sheet', note: 'Alabama flow, all inside the Command Center: open the seller in Contacts or Conversations and prepare this template from their contract sheet — draft, then closing-attorney sign-off, then confirm, then send by email. No contract sends without the legal description and parcel rendered in the document, and nothing goes out before the attorney sign-off is recorded. Seller-facing Alabama documents never name the title company — generic buyer\'s-choice wording, and the closing agent contacts the seller first. Only the buyer-facing assignment names the escrow agent (the end buyer wires the EMD to them).' };
+    return { use: 'alabama-sheet', note: 'Alabama flow, all inside the Command Center: open the seller in Contacts or Conversations and prepare this template from their contract sheet — draft, then closing-attorney sign-off, then confirm, then send the signing link by SMS text to the seller cell and by email (TEST sends to Troy/Paula/Halima bypass the attorney gate). No contract sends without the legal description and parcel rendered in the document, and nothing goes out before the attorney sign-off is recorded. Seller-facing Alabama documents never name the title company — generic buyer\'s-choice wording, and the closing agent contacts the seller first. Only the buyer-facing assignment names the escrow agent (the end buyer wires the EMD to them).' };
   }
   var kind = contractKind(t && t.name);
   if (kind === 'purchase') {
@@ -1036,7 +1036,7 @@ function detailHtml(d) {
     html += '<p><button class="btn" id="sendBtn" style="font-size:16px;padding:12px 26px">' + esc(label) + '</button> ' +
       '<button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download contract</button></p>' +
       (isNativePurchaseTemplate(d.name)
-        ? '<p class="muted">Command Center signing: Seller 1 ' + esc(sellerPairOf(d).seller1 || '—') + (sellerPairOf(d).seller2 ? ' and Seller 2 ' + esc(sellerPairOf(d).seller2) : '') + ' sign separately and enter their own dates. The Buyer line is reserved for Paula Thomas. The link is emailed from Troy’s Gmail to ' + esc(d.sellerEmail || 'the seller email on file') + '. This creates a new corrected signing document; it does not resend the old link.</p>'
+        ? '<p class="muted">Command Center signing: Seller 1 ' + esc(sellerPairOf(d).seller1 || '—') + (sellerPairOf(d).seller2 ? ' and Seller 2 ' + esc(sellerPairOf(d).seller2) : '') + ' sign separately and enter their own dates. The Buyer line is reserved for Paula Thomas. The link is texted to the seller cell' + (d.sellerPhone ? ' (' + esc(d.sellerPhone) + ')' : '') + ' and emailed from Troy’s Gmail to ' + esc(d.sellerEmail || 'the seller email on file') + '. This creates a new corrected signing document; it does not resend the old link.</p>'
         : '<p class="muted">One click sends the signing link to ' + esc(seller.name || 'the seller') + ' by email' + (d.sellerEmail ? ' (' + esc(d.sellerEmail) + ')' : '') + ' and text' + (d.sellerPhone ? ' (' + esc(d.sellerPhone) + ')' : '') + '. The seller taps the link on their phone and signs there. Troy is CC’d on the email. Download saves the full agreement text as a file, right here in the Command Center.</p>') +
       '<div class="sendbox" id="sendConfirm" style="display:none"></div>' +
       '<div class="sendmsg" id="sendMsg"></div>';
@@ -1366,7 +1366,7 @@ async function doNativeSend(d) {
     var res = await fetch('/.netlify/functions/cc-contract-sign?action=create', {
       method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        confirm: true, emailLink: true,
+        confirm: true, emailLink: !!d.sellerEmail, smsLink: !!d.sellerPhone, recipientPhone: d.sellerPhone || '',
         templateName: d.name, contractText: ct.text,
         seller1Name: pair.seller1, seller2Name: pair.seller2,
         buyerName: 'Paula Thomas', recipientEmail: d.sellerEmail || '',
@@ -1380,9 +1380,9 @@ async function doNativeSend(d) {
     var data = null; try { data = await res.json(); } catch (e) { data = null; }
     if (!res.ok) throw new Error(((data && data.error) || ('Send failed (HTTP ' + res.status + ').')) + ((data && data.errors) ? ' ' + data.errors.join(' ') : ''));
     var email = data.email || {};
-    var note = email.sent
-      ? 'Sent — corrected signing link emailed from Troy’s Gmail to ' + (email.to || d.sellerEmail) + '. Subject: ' + (email.subject || '')
-      : 'Signing document created, but Gmail did not send: ' + (email.reason || 'unknown reason') + ' Signing link: ' + (data.signingUrl || '');
+    var sms = data.sms || {};
+    var note = (email.sent ? 'Sent — signing link emailed from Troy’s Gmail to ' + (email.to || d.sellerEmail) + '. ' : 'Signing document created, but Gmail did not send: ' + (email.reason || 'unknown reason') + ' ')
+      + (sms.sent ? 'Signing link texted to ' + (d.sellerPhone || 'the seller cell') + '.' : (sms.reason || 'Signing link: ' + (data.signingUrl || '')));
     await loadContracts(true);
     var fresh = null;
     for (var i = 0; i < allDocs.length; i++) { if (data.document && String(allDocs[i].id || '') === String(data.document.id || '')) { fresh = allDocs[i]; break; } }
