@@ -522,7 +522,18 @@ var CC_PURCHASE_TEXTS = {
     '7. CLOSING TERMS & CLOSING COSTS: Closing shall occur on or before {{ contact.closing_date }}. The closing shall be administered by a title company or closing attorney licensed in the State of Indiana, mutually agreed upon by the Parties. Buyer agrees to pay all standard buyer and seller settlement/closing fees, title examination fees, closing attorney fees, and recording fees associated with the transfer of the Property, unless otherwise agreed in writing. Buyer and Seller shall split closing costs as customary in Marion County, Indiana. Taxes, utilities, HOA dues, and rents shall be prorated as of the date of closing.',
     '8. INDEPENDENT LEGAL COUNSEL & MUTUAL UNDERSTANDING: Legal Representation: The Parties acknowledge that this is a legally binding contract affecting real property rights. Seller is hereby advised and encouraged to have this Agreement reviewed by independent Indiana legal counsel, a tax advisor, or a licensed professional of Seller’s choosing prior to execution. Arm’s-Length Transaction: Seller warrants and represents that all negotiations have been conducted at arm’s length, that Seller has entered into this Agreement freely and voluntarily without any duress, coercion, or undue influence, and that Seller has had ample opportunity to seek independent counsel. Principal Capacity & Profit Disclosure: Seller explicitly acknowledges that Buyer is acting as a principal real estate investor on its own behalf (and/or on behalf of its assigns) and is not acting as a real estate agent, broker, fiduciary, or legal representative for Seller. Seller understands that Buyer\'s intent is to realize a profit through assignment, resale, redevelopment, or leasing of the Property.',
     '9. GOVERNING LAW, ENTIRETY & SEVERABILITY: This Agreement constitutes the entire agreement between the Parties and supersedes all prior negotiations. Amendments must be in writing and signed by both Parties. If any provision is held invalid, the remainder shall remain in full force. This Agreement may be executed in counterparts and via electronic signature (such as GoHighLevel, DocuSign, or similar platforms), each of which shall be deemed an original and legally binding document.',
-    'SIGNATURES & EXECUTION: SELLER: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} SELLER 2: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} BUYER: FITNESS LEAD MACHINE LLC (or assigns) Signature: Authorized Representative: {{user.name}} Title: Managing Member / Authorized Signatory Date: {{right_now.date}}'
+    'SIGNATURES & EXECUTION:',
+    'SELLER:',
+    'Signature: ______________________________   Date: ______________',
+    'Printed Name: {{contact.name}}',
+    '',
+    'SELLER 2:',
+    'Signature: ______________________________   Date: ______________',
+    'Printed Name: {{contact.name}}',
+    '',
+    'BUYER: FITNESS LEAD MACHINE LLC (or assigns)',
+    'Signature: ______________________________   Date: ______________',
+    'Authorized Representative: {{user.name}}   Title: Managing Member / Authorized Signatory'
   ].join('\n'),
 /* NC — NOTES (Dec 7, 2026): (1) live §3 PROPERTY SOLD "AS-IS" body was filled from the targeted re-read of the live NC template §3 (Dec 7, 2026, 11:00 PM) and now renders verbatim below. (2) The property-description line above is UNNUMBERED in the live template: the first capture's text layer numbered it "1. PROPERTY DESCRIPTION", but the live headings check (Dec 7, 2026, 10:24 PM) shows live §1 is PURCHASE PRICE — the line is kept verbatim (address/county/parcel/legal must render) without a number. (3) The stored §6 sentence "Buyer shall cooperate fully with the closing attorney to execute closing documents." was dropped: the targeted re-read (Dec 7, 2026, 10:52 PM) gives the ENTIRE live §6 and it does not include that sentence. Do not re-add it without a live read. */
   'AGREEMENT TO PURCHASE REAL ESTATE NC': [
@@ -536,7 +547,19 @@ var CC_PURCHASE_TEXTS = {
     '4. DUE DILIGENCE & INSPECTION CONTINGENCY: This Agreement is contingent upon a fifteen (15) day inspection and due diligence period commencing on the date of final mutual execution. Buyer, its agents, partners, contractors, inspectors, appraisers, and/or representatives shall have full, reasonable access to the property for evaluations. If, in its sole discretion, the property does not meet its investment criteria, Buyer may cancel this Agreement by written notice prior to the expiration of the 15-day Due Diligence Period, and the full EMD shall be immediately refunded to Buyer.',
     '5. TITLE & CLOSING: Closing shall occur on or before {{ contact.closing_date }} at the office of a licensed closing attorney selected by Buyer. Seller warrants that title delivered at closing shall be marketable, insurable, and free of all monetary liens, encumbrances, code violations, and other title defects. All property taxes and utilities shall be prorated to the date of closing.',
     '6. ASSIGNABILITY & MARKETING: Buyer reserves the absolute right to assign its equitable interest in this Agreement to an end buyer. Seller shall cooperate with the assignment process, including providing access for the assignee\'s inspections, and shall execute any necessary documents to effectuate the assignment upon request.',
-    '7. ENTIRE AGREEMENT & ELECTRONIC SIGNATURES: This document constitutes the entire agreement between the parties regarding the Property and supersedes all prior oral or written negotiations, representations, or agreements. This Agreement may only be amended by a written instrument signed by both parties. Electronic signatures (e-signatures) on this document shall be deemed original signatures and legally binding for all purposes under North Carolina law. SELLER 1: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} SELLER 2: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} BUYER: FITNESS LEAD MACHINE LLC (or assigns) Signature: Authorized Representative: {{user.name}} Title: Managing Member / Authorized Signatory Date: {{right_now.date}}'
+    '7. ENTIRE AGREEMENT & ELECTRONIC SIGNATURES: This document constitutes the entire agreement between the parties regarding the Property and supersedes all prior oral or written negotiations, representations, or agreements. This Agreement may only be amended by a written instrument signed by both parties. Electronic signatures (e-signatures) on this document shall be deemed original signatures and legally binding for all purposes under North Carolina law.',
+    'SIGNATURES & EXECUTION:',
+    'SELLER 1:',
+    'Signature: ______________________________   Date: ______________',
+    'Printed Name: {{contact.name}}',
+    '',
+    'SELLER 2:',
+    'Signature: ______________________________   Date: ______________',
+    'Printed Name: {{contact.name}}',
+    '',
+    'BUYER: FITNESS LEAD MACHINE LLC (or assigns)',
+    'Signature: ______________________________   Date: ______________',
+    'Authorized Representative: {{user.name}}   Title: Managing Member / Authorized Signatory'
   ].join('\n'),
 /* KC — FLAGGED ITEMS (Dec 7, 2026): (1) §4 release clause: the ending words after "released from all further obligations" were never read in either capture — the sentence is rendered as captured, ending at "obligations." Do not invent an ending. (2) §6 "cure such defects" punctuation was never verified — rendered as a period per the stored text's own sentence break; the wide-screen capture's comma answer applies to "reveals any defects, liens, or uninsurable encumbrances" (fixed verbatim). (3) The stored §8 "Missouri Disclosures:" summary paragraph was superseded by the live §8 three full disclosure paragraphs (targeted re-read, Dec 7, 2026, 10:52 PM) and is not preserved. (4) The stored §10 e-signature sentence ("Electronic signatures (e.g., DocuSign, GoHighLevel) are fully binding and enforceable.") does NOT appear in the re-read's ENTIRE live §10 body and was removed — this also removes one of the file's two verbatim "GoHighLevel" mentions. Do not re-add without a live read. */
   'AGREEMENT TO PURCHASE REAL ESTATE KC': [
@@ -552,7 +575,19 @@ var CC_PURCHASE_TEXTS = {
     '7. CLOSING TERMS & CLOSING COSTS: Closing Schedule: Closing shall take place on or before thirty (30) calendar days from the Effective Date, or within seven (7) calendar days after Buyer\'s receipt of a fully executed, marketable title commitment from the title company, whichever is later. Seller and Buyer shall execute all documents reasonably necessary to consummate the transaction. Unless otherwise agreed in writing, Buyer shall pay for the owner\'s title insurance policy, and Seller shall pay for recording fees for the deed and any satisfaction of liens. Real estate taxes, utilities, and HOA dues shall be prorated as of the date of closing.',
     '8. MANDATORY MISSOURI STATUTORY & REGULATORY DISCLOSURES: Lead-Based Paint Disclosure (Pre-1978 Properties): If the Property was constructed prior to 1978, Seller and Buyer acknowledge receipt of the EPA/HUD Lead-Based Paint Disclosure and the EPA pamphlet \'Protect Your Family From Lead in Your Home.\' Seller represents that they have no knowledge of lead-based paint or lead-based paint hazards in the Property except as disclosed in writing. Methamphetamine Disclosure: Seller represents that, to the best of Seller\'s knowledge, the Property has not been used as a site for the manufacture of methamphetamine, as defined under Missouri law (Section 195.010, RSMo). Environmental Hazards: Buyer acknowledges that Missouri law requires disclosure of known environmental hazards, including but not limited to radon, asbestos, and underground storage tanks, in accordance with state and federal regulations.',
     '9. INDEPENDENT LEGAL COUNSEL & MUTUAL UNDERSTANDING: Legal Representation: The Parties acknowledge that this is a legally binding contract affecting real property rights. Seller is hereby advised and encouraged to have this Agreement reviewed by independent Missouri legal counsel, a tax advisor, or a licensed professional of Seller’s choosing prior to execution. Arm’s-Length Transaction: Seller warrants and represents that all negotiations have been conducted at arm’s length, that Seller has entered into this Agreement freely and voluntarily without any duress, coercion, or undue influence, and that Seller has had ample opportunity to seek independent counsel. Principal Capacity & Profit Disclosure: Seller explicitly acknowledges that Buyer is acting as a principal real estate investor on its own behalf (and/or on behalf of its assigns) and is not acting as a real estate agent, broker, fiduciary, or legal representative for Seller. Seller understands that Buyer\'s intent is to realize a profit through assignment, resale, redevelopment, or leasing of the Property.',
-    '10. GOVERNING LAW, ENTIRETY & SEVERABILITY: Governing Law & Venue: This Agreement shall be governed, construed, and enforced in accordance with the laws of the State of Missouri. Venue for any dispute arising hereunder shall lie exclusively in the county where the Property is located. Entire Agreement: This Agreement, together with any addenda attached hereto, constitutes the entire agreement between the Parties with respect to the Property and supersedes all prior oral or written negotiations, representations, and agreements. This Agreement may only be amended or modified by a written instrument signed by both Parties. Severability & Counterparts: If any provision of this Agreement is held to be invalid, illegal, or unenforceable, the remaining provisions shall continue in full force and effect. This Agreement may be executed in counterparts, each of which shall be deemed an original and legally binding document. SIGNATURES & EXECUTION: SELLER: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} SELLER 2: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} BUYER: FITNESS LEAD MACHINE LLC (or assigns) Signature: Authorized Representative: {{user.name}} Title: Managing Member / Authorized Signatory Date: {{right_now.date}}'
+    '10. GOVERNING LAW, ENTIRETY & SEVERABILITY: Governing Law & Venue: This Agreement shall be governed, construed, and enforced in accordance with the laws of the State of Missouri. Venue for any dispute arising hereunder shall lie exclusively in the county where the Property is located. Entire Agreement: This Agreement, together with any addenda attached hereto, constitutes the entire agreement between the Parties with respect to the Property and supersedes all prior oral or written negotiations, representations, and agreements. This Agreement may only be amended or modified by a written instrument signed by both Parties. Severability & Counterparts: If any provision of this Agreement is held to be invalid, illegal, or unenforceable, the remaining provisions shall continue in full force and effect. This Agreement may be executed in counterparts, each of which shall be deemed an original and legally binding document.',
+    'SIGNATURES & EXECUTION:',
+    'SELLER:',
+    'Signature: ______________________________   Date: ______________',
+    'Printed Name: {{contact.name}}',
+    '',
+    'SELLER 2:',
+    'Signature: ______________________________   Date: ______________',
+    'Printed Name: {{contact.name}}',
+    '',
+    'BUYER: FITNESS LEAD MACHINE LLC (or assigns)',
+    'Signature: ______________________________   Date: ______________',
+    'Authorized Representative: {{user.name}}   Title: Managing Member / Authorized Signatory'
   ].join('\n'),
   'AGREEMENT TO PURCHASE REAL ESTATE OH': [
     'AGREEMENT TO PURCHASE REAL ESTATE',
@@ -566,7 +601,19 @@ var CC_PURCHASE_TEXTS = {
     '6. TITLE, TAXES & DOWER RIGHTS: At closing, Seller shall convey good, marketable, insurable, and fee-simple title to Buyer (or Buyer\'s designated assignee) by General Warranty Deed (pursuant to Ohio Revised Code § 5302.05), free and clear of all liens, mortgages, deeds of trust, tax assessments, mechanic\'s liens, judgments, municipal code violations, special benefit assessments, or clouds on title. Seller warrants that title delivered at closing shall be marketable, insurable, and free of all monetary liens, encumbrances, code violations, and other title defects in accordance with Ohio Rev. Code Ann. § 5302.30. All property taxes and utilities shall be prorated to the date of closing. Ohio law requires that the Seller provide a Residential Property Disclosure Form in accordance with Ohio Rev. Code Ann. § 5302.30 prior to closing, unless exempt. Buyer acknowledges receipt or waiver of the Ohio Residential Property Disclosure Form.',
     '7. CLOSING TERMS & CLOSING COSTS: Closing shall occur on or before {{ contact.closing_date }} at the office of a licensed closing attorney/title company selected by Buyer.',
     '8. INDEPENDENT LEGAL COUNSEL & MUTUAL UNDERSTANDING: Legal Representation: The Parties acknowledge that this is a legally binding contract affecting real property rights. Seller is hereby advised and encouraged to have this Agreement reviewed by independent Ohio legal counsel, a tax advisor, or a licensed professional of Seller’s choosing prior to execution. Arm’s-Length Transaction: Seller warrants and represents that all negotiations have been conducted at arm’s length, that Seller has entered into this Agreement freely and voluntarily without any duress, coercion, or undue influence, and that Seller has had ample opportunity to seek independent counsel. Principal Capacity & Profit Disclosure: Seller explicitly acknowledges that Buyer is acting as a principal real estate investor on its own behalf (and/or on behalf of its assigns) and is not acting as a real estate agent, broker, fiduciary, or legal representative for Seller. Seller understands that Buyer\'s intent is to realize a profit through assignment, resale, redevelopment, or leasing of the Property.',
-    '9. GOVERNING LAW, ENTIRETY & SEVERABILITY: This Agreement constitutes the entire understanding between the Parties. Facsimile, PDF, and electronic signatures shall be binding, and fully enforceable. SELLER 1: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} SELLER 2: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} BUYER: FITNESS LEAD MACHINE LLC (or assigns) Signature: Authorized Representative: {{user.name}} Title: Managing Member / Authorized Signatory Date: {{right_now.date}}'
+    '9. GOVERNING LAW, ENTIRETY & SEVERABILITY: This Agreement constitutes the entire understanding between the Parties. Facsimile, PDF, and electronic signatures shall be binding, and fully enforceable.',
+    'SIGNATURES & EXECUTION:',
+    'SELLER 1:',
+    'Signature: ______________________________   Date: ______________',
+    'Printed Name: {{contact.name}}',
+    '',
+    'SELLER 2:',
+    'Signature: ______________________________   Date: ______________',
+    'Printed Name: {{contact.name}}',
+    '',
+    'BUYER: FITNESS LEAD MACHINE LLC (or assigns)',
+    'Signature: ______________________________   Date: ______________',
+    'Authorized Representative: {{user.name}}   Title: Managing Member / Authorized Signatory'
   ].join('\n'),
 /* WHOSALER §4/§5 — FILLED (Dec 7, 2026, 10:55 PM targeted re-read): the live §4/§5 bodies are rendered below verbatim. The first capture's stale §4 "NO GUARANTEE OF CLOSING" and §5 "ACKNOWLEDGMENT OF OHIO LAW (R.C. 4735.01)" bodies were DELETED here — they have no live home and must not be rendered as contract text. The stored Seller Certification paragraph was likewise stale — the live certification (wide-screen capture, Dec 7, 2026) reads "By signing below, I certify that I have read this Disclosure Statement, that the contents are true and accurate to the best of my knowledge, and that I understand the Buyer is acting as a principal and intends to assign the Contract for profit." and is rendered below with the live labels. */
   'WHOSALER DISCLOSURE STATEMENT OH': [
@@ -576,7 +623,14 @@ var CC_PURCHASE_TEXTS = {
     '3. BELOW-MARKET ACQUISITION: The purchase price agreed upon between Buyer and Seller may be substantially below the fair market value of the property in its fully renovated or retail condition. Seller acknowledges they are voluntarily accepting a lower purchase price in exchange for an immediate, convenient, cash, or "as-is" transaction requiring zero commissions, repairs, or clean-outs.',
     '4. RIGHT TO COUNSEL & MARKET EVALUATION: Seller acknowledges that Seller has been advised to consult with independent legal counsel, a tax advisor, and/or a licensed real estate professional of Seller\'s choosing prior to signing this Disclosure and the Purchase Contract. Seller further acknowledges the right to obtain an independent market evaluation, appraisal, or Broker Price Opinion (BPO) of the Property to determine its fair market value prior to proceeding with the sale.',
     '5. RIGHT TO CANCEL FOR NON-DISCLOSURE: In the event this Disclosure Statement is not provided to Seller prior to the execution of the Purchase Contract, or if any material fact herein is found to be inaccurate, Seller shall have the right to cancel the Purchase Contract and receive a full refund of any Earnest Money Deposit paid, without penalty, by providing written notice to Buyer within three (3) business days of discovery.',
-    'Seller Certification: By signing below, I certify that I have read this Disclosure Statement, that the contents are true and accurate to the best of my knowledge, and that I understand the Buyer is acting as a principal and intends to assign the Contract for profit. Seller Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} Buyer Authorized Signature: Fitness Lead Machine LLC AND/OR/ASSIGNS. Authorized Representative: {{user.name}} Date: {{right_now.date}}'
+    'Seller Certification: By signing below, I certify that I have read this Disclosure Statement, that the contents are true and accurate to the best of my knowledge, and that I understand the Buyer is acting as a principal and intends to assign the Contract for profit.',
+    'Seller Signature:',
+    'Signature: ______________________________   Date: ______________',
+    'Printed Name: {{contact.name}}',
+    '',
+    'Buyer Authorized Signature: Fitness Lead Machine LLC AND/OR/ASSIGNS.',
+    'Signature: ______________________________   Date: ______________',
+    'Authorized Representative: {{user.name}}'
   ].join('\n'),
 /* BACK UP §3/§5/§6 — FILLED (Dec 7, 2026, 10:55 PM targeted re-read): live bodies rendered below verbatim. The first capture's stale §3 EMD line ("EARNEST MONEY: Buyer shall deposit the sum of ${{ contact.emd_deposit }} as earnest money.") was DELETED here — there is no EMD section in the live BACK UP template and it must not be rendered as contract text. The stored §6 leases body and §7 entire-agreement body were superseded by the wide-screen capture's verbatim live §8/§9 texts (same sections, live wording) and are not preserved — the live texts are rendered instead. */
   'BACK UP': [
@@ -591,7 +645,19 @@ var CC_PURCHASE_TEXTS = {
     '6. CLOSING VENUE Closing to be held at: {{custom_values.title_company_name}}',
     '7. CONTINGENCIES & INSPECTION This contract is contingent upon clear title and final inspection of the property by buyer or buyer\'s representatives prior to closing & that the property is suitable for Buyers needs. Seller agrees not to list or market this contract on Zillow or MLS.',
     '8. LEASES & RENTAL PRORATIONS Seller to provide all leases and docs within 5 days to the buyer for review. Rents and security deposits will be prorated/credited at closing.',
-    '9. ENTIRE AGREEMENT This contract constitutes the entire agreement between the parties and may not be modified except in writing signed by both Buyer and Seller. SELLER: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} SELLER 2: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} BUYER: FITNESS LEAD MACHINE LLC (or assigns) Signature: Authorized Representative: {{user.name}} Title: Managing Member / Authorized Signatory Date: {{right_now.date}}'
+    '9. ENTIRE AGREEMENT This contract constitutes the entire agreement between the parties and may not be modified except in writing signed by both Buyer and Seller.',
+    'SIGNATURES & EXECUTION:',
+    'SELLER:',
+    'Signature: ______________________________   Date: ______________',
+    'Printed Name: {{contact.name}}',
+    '',
+    'SELLER 2:',
+    'Signature: ______________________________   Date: ______________',
+    'Printed Name: {{contact.name}}',
+    '',
+    'BUYER: FITNESS LEAD MACHINE LLC (or assigns)',
+    'Signature: ______________________________   Date: ______________',
+    'Authorized Representative: {{user.name}}   Title: Managing Member / Authorized Signatory'
   ].join('\n'),
   'REAL ESTATE AGREEMENT ADDENDUM': [
     'Real Estate Agreement Addendum',
@@ -600,7 +666,14 @@ var CC_PURCHASE_TEXTS = {
     '2. Inspection Period: Buyer retains a strict 15-day Due Diligence period from the effective date of this addendum. Buyer may terminate this agreement for any reason during this period and receive a full refund of the Earnest Money Deposit.',
     '3. Assignment: This agreement remains fully assignable by Buyer to a third-party end buyer.',
     'Terms & Conditions: Except as expressly modified by this Addendum, all other terms, conditions, and provisions of the original Purchase and Sale Agreement shall remain completely unchanged, valid, and in full force and effect.',
-    'SELLER: Signature: Printed Name: {{contact.name}} Date: {{right_now.middle_endian_date}} BUYER: FITNESS LEAD MACHINE LLC (or assigns) Signature: Authorized Representative: {{user.name}} Title: Managing Member / Authorized Signatory Date: {{right_now.date}}'
+    'SIGNATURES & EXECUTION:',
+    'SELLER:',
+    'Signature: ______________________________   Date: ______________',
+    'Printed Name: {{contact.name}}',
+    '',
+    'BUYER: FITNESS LEAD MACHINE LLC (or assigns)',
+    'Signature: ______________________________   Date: ______________',
+    'Authorized Representative: {{user.name}}   Title: Managing Member / Authorized Signatory'
   ].join('\n'),
 };
 /* The Nov 27 template read showed the North Carolina name with a
