@@ -288,9 +288,13 @@ function getStore(event) {
   if (!blobs) return null;
   try {
     if (event && typeof blobs.connectLambda === 'function') blobs.connectLambda(event);
-    return blobs.getStore({ name: STORE_NAME, consistency: 'strong' });
+    // NEVER request strong consistency (Dec 5, 2026 lesson, re-proven
+    // Dec 8 on this function): production has no uncachedEdgeURL, so a
+    // strong-consistency store throws BlobsConsistencyError on every
+    // read/write and the function 502s. Eventual consistency only.
+    return blobs.getStore(STORE_NAME);
   } catch (e) {
-    try { return blobs.getStore(STORE_NAME); } catch (e2) { return null; }
+    return null;
   }
 }
 function tokenHash(token) {
