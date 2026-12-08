@@ -447,6 +447,8 @@ function mergeTemplate(templateKey, input) {
   // Token names include digits (contact.address1) — the class must
   // cover [a-z0-9_.], or {{contact.address1}} survives the merge as
   // a literal (caught Dec 3 by alabama-contracts-regression).
+  // SMS-only seller (no email): the phone/email line renders phone only.
+  if (!tokens['contact.email']) text = text.replace('Seller Phone / Email: {{contact.phone}} | {{contact.email}}', 'Seller Phone: {{contact.phone}}');
   text = text.replace(/\{\{([a-z0-9_.]+)\}\}/g, function (m, name) {
     const v = tokens[name];
     if (v == null || String(v) === '') { unfilledTokens.push(name); return m; }
@@ -502,7 +504,7 @@ function requiredMissing(templateKey, input) {
     contractFields.contractFieldsMissing(fields, { contractDate: inp.contractDate }).forEach(function (x) { missing.push(x); });
     const rec = inp.record || {};
     if (!rec.name) missing.push('seller name');
-    if (!rec.email && !String((inp.fillins || {}).sellerEmail || '').trim()) missing.push('seller email');
+    if (!rec.email && !String((inp.fillins || {}).sellerEmail || '').trim() && !rec.phone) missing.push('seller email or mobile'); // SMS-only: no email required when seller cell on file (Troy Dec 8)
   }
   const merged = mergeTemplate(templateKey, inp);
   merged.missing.forEach(function (x) { if (!missing.includes(x)) missing.push(x); });

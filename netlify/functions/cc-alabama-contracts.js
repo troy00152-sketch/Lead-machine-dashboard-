@@ -18,11 +18,13 @@
 //   attorney — record the closing attorney's sign-off (approved /
 //              rejected + name + note). A locked deal stays on hold
 //              until an approval lands — the send stays blocked.
-//   send     — legal gate + attorney gate + 3-day re-check + seller
-//              email + email-DND read, then Mailgun email to the
-//              seller (Troy CC'd). No signing link exists CC-natively
-//              yet — the contract is emailed for signature; that gap
-//              is stated on the envelope, not hidden.
+//   send     — legal gate + attorney gate + 3-day re-check + DND
+//              read, then the CC-native signing link (sign.html) by
+//              SMS to the seller's cell AND email — every market,
+//              Alabama included (Troy, Dec 8, 2026 ~5:45 PM).
+//              TEST envelopes (TEST markers + Troy/Paula/Halima
+//              recipient only) bypass the attorney gate; real sends
+//              never do.
 //
 // HARD RULES (do not weaken them):
 //  1. No HighLevel anywhere in this path: no HL API call, no HL
@@ -56,6 +58,7 @@ const ccDnd = require('./cc-dnd');
 const telnyxLib = require('./telnyx-lib');
 const libClient = require('./lib-client');
 const loiTpl = require('./cc-email-loi-template');
+const contractSign = require('./cc-contract-sign');
 
 let blobs = null;
 try { blobs = require('@netlify/blobs'); } catch (e) { blobs = null; }
@@ -354,64 +357,87 @@ async function doAttorney(body, ctx) {
   return ok({ envelope: env });
 }
 
-// ---- send (email via Mailgun, after every gate) ----
+// ---- send (CC-native signing link by SMS + email, after gates) ----
+// TEST detection is hard-locked in cc-contract-sign (TEST markers +
+// Troy/Paula/Halima recipient allowlist). Only a TEST envelope may
+// bypass the attorney sign-off; a real Alabama send still requires
+// the recorded closing-attorney approval.
+function isTestEnvelope(env) {
+  const fillins = env.fillins || {};
+  const recipientEmail = env.templateKey === 'assignment' ? (fillins.assigneeEmail || '') : (env.sellerEmail || '');
+  const recipientPhone = env.templateKey === 'assignment' ? (fillins.assigneePhone || '') : (env.sellerPhone || env.phone || '');
+  return contractSign.isTestData({
+    seller1Name: env.sellerName, propertyAddress: env.propertyAddress,
+    legalDescription: (env.contract && env.contract.legal) || '', contractText: env.renderedText,
+  }) && contractSign.testRecipientOk(recipientEmail, recipientPhone);
+}
 async function doSend(body, ctx) {
   const env = await readEnvelope(ctx.store, String(body.envelopeId || ''));
   if (!env) return json(404, { error: 'No prepared Alabama envelope with that id.' });
   if (env.state === 'sent') {
     return json(409, { error: 'This contract was already sent.', code: 'already_sent', state: 'sent' });
   }
+  const test = isTestEnvelope(env); // hard-locked: TEST markers + Troy/Paula/Halima only
+  if (body.test === true && !test) {
+    return json(409, { error: 'TEST send refused — test documents need TEST markers and a Troy/Paula/Halima recipient. Nothing was sent.', code: 'test_lock' });
+  }
   const gate = al.sendGateAlabama(env, { legalConfirmed: body.legalConfirmed === true });
-  if (!gate.allowed) {
+  if (!gate.allowed && !(test && gate.code === 'attorney_signoff_pending')) {
     al.appendEvent(env, 'send-blocked', gate.error);
     await writeEnvelope(ctx.store, env);
     return json(409, { error: gate.error, code: gate.code || 'send_blocked' });
   }
-  if (!env.sellerEmail) return bad('Seller email is missing — the contract is emailed, so an email address is required.');
-  // Email-DND read, CC-native: enrollment record + thread, pure derive.
-  // (The seal-setting side lives in cc-dnd; this path only READS.)
+  const fillins = env.fillins || {};
+  const recipientEmail = env.templateKey === 'assignment' ? (fillins.assigneeEmail || '') : (env.sellerEmail || '');
+  const recipientPhone = env.templateKey === 'assignment' ? (fillins.assigneePhone || '') : (env.sellerPhone || env.phone || '');
+  if (!recipientEmail && !recipientPhone) return bad('Seller email and mobile are both missing — the signing link needs at least one.');
+  // DND read, CC-native: enrollment record + thread, pure derive.
   const rec = await loadJson(ctx.enrollStore, env.phone);
   const thread = ctx.convStore ? await loadJson(ctx.convStore, env.phone) : null;
-  if (rec || thread) {
+  let smsDnd = false; let emailDnd = false;
+  if ((rec || thread) && !test) {
     const ch = ccDnd.deriveChannels(rec, thread);
-    if (ch.email) {
-      al.appendEvent(env, 'send-blocked-email-dnd', 'Seller has email DND on — contract not emailed.');
+    smsDnd = !!ch.sms; emailDnd = !!ch.email;
+    if (smsDnd && emailDnd) {
+      al.appendEvent(env, 'send-blocked-dnd', 'Seller has SMS and email DND on — signing link not sent.');
       await writeEnvelope(ctx.store, env);
-      return json(409, { error: 'Seller has email DND on — the contract was not emailed.', code: 'email_dnd' });
+      return json(409, { error: 'Seller has SMS and email DND on — the signing link was not sent.', code: 'dnd' });
     }
   }
-  if (!ctx.env.mailgunKey) {
-    return unavailable('MAILGUN_API_KEY is not set in Netlify — live sends need the key. Nothing was emailed.');
-  }
-  const addr = env.propertyAddress || 'Alabama property';
-  const subject = env.templateKey === 'purchase'
-    ? 'Purchase contract — ' + addr + ', AL'
-    : env.templateKey === 'assignment'
-      ? 'Assignment of purchase contract — ' + addr + ', AL'
-      : 'Notice of assignment — ' + addr + ', AL';
-  const intro = 'Hi ' + (env.sellerName || 'there') + ' —\n\nPlease find your ' + env.templateName + ' for ' + addr + ' below. Sign where indicated and return it to us.\n\n';
-  const text = intro + env.renderedText + '\n\n— Direct Property Buyers (Fitness Lead Machine LLC)\n';
-  const html = '<p>Hi ' + escHtml(env.sellerName || 'there') + ' —</p>'
-    + '<p>Please find your ' + escHtml(env.templateName) + ' for ' + escHtml(addr) + ' below. Sign where indicated and return it to us.</p>'
-    + '<pre style="white-space:pre-wrap;font-family:inherit">' + escHtml(env.renderedText) + '</pre>'
-    + '<p>— Direct Property Buyers (Fitness Lead Machine LLC)</p>';
-  let troyEmail = '';
-  try { troyEmail = (libClient.defaultOperator() || {}).email || ''; } catch (e) { troyEmail = ''; }
-  let created = null;
-  try {
-    created = await mailgunSend(ctx.env, {
-      toEmail: env.sellerEmail, ccEmail: troyEmail, subject, text, html, tag: 'doc-' + env.templateKey,
-    }, ctx.postImpl);
-  } catch (e) {
-    return json(503, { error: 'Mailgun could not send the contract: ' + (e.message || 'unknown error') });
-  }
+  const signStore = ctx.signStore !== undefined ? ctx.signStore : getStore(ctx.event, 'cc-contract-signing');
+  if (!signStore) return unavailable('Command Center signing storage is unavailable. Nothing was sent.');
+  const signerName = env.templateKey === 'assignment' ? (fillins.assigneeName || env.sellerName) : env.sellerName;
+  const created = await contractSign.createDocument(ctx.event || { headers: {} }, signStore, {
+    test,
+    templateName: env.templateKey === 'purchase' ? 'ALABAMA PURCHASE AGREEMENT'
+      : env.templateKey === 'assignment' ? 'ALABAMA ASSIGNMENT' : 'ALABAMA NOTICE OF ASSIGNMENT',
+    contractText: env.renderedText,
+    seller1Name: signerName,
+    buyerName: 'Paula Thomas',
+    recipientEmail,
+    recipientPhone,
+    propertyAddress: env.propertyAddress || '',
+    price: env.contract && env.contract.price ? String(env.contract.price) : '',
+    legalDescription: (env.contract && env.contract.legal) || '',
+    market: 'alabama',
+    emailLink: !!recipientEmail && !emailDnd,
+    smsLink: !!recipientPhone && !smsDnd,
+    sourceDocumentId: env.id,
+  }, { test, smsImpl: ctx.smsImpl });
+  if (created.error) return created.error;
   env.state = 'sent';
   env.sentAt = new Date().toISOString();
-  env.mailgunId = (created && created.id) || null;
-  env.sms = { attempted: false, sent: false, reason: 'No CC-native signing link — the contract was emailed for signature.' };
-  al.appendEvent(env, 'sent', 'Contract emailed to ' + env.sellerEmail + ' (Troy CC’d) via Mailgun' + (env.mailgunId ? ' (' + env.mailgunId + ')' : '') + '. Attorney sign-off was approved.');
+  env.test = test;
+  env.signingDocumentId = created.doc.id;
+  env.signingUrl = created.url;
+  env.email = created.doc.email || null;
+  env.sms = created.doc.sms || { attempted: false, sent: false, reason: smsDnd ? 'Seller is SMS DND — signing link sent by email only, no text.' : 'No mobile on file — signing link sent by email only.' };
+  al.appendEvent(env, 'sent', (test ? 'TEST signing link' : 'Signing link')
+    + ' sent' + (env.sms.sent ? ' by SMS to ' + recipientPhone : '')
+    + (env.email && env.email.sent ? ' and by email to ' + recipientEmail : '')
+    + '. Attorney sign-off: ' + (test ? 'TEST bypass (Troy/Paula/Halima only)' : 'approved') + '.');
   await writeEnvelope(ctx.store, env);
-  return ok({ envelope: env, mailgunId: env.mailgunId });
+  return ok({ envelope: env, signingUrl: created.url, sms: env.sms, email: env.email });
 }
 
 // ---- handler ----
@@ -434,7 +460,7 @@ async function handle(event, deps = {}) {
     if (action === 'status') {
       return ok({
         kind: 'alabama-contracts',
-        note: 'CC-native Alabama contracts. Prepare is the safe dry-run; send emails the filled document after the closing attorney signs off.',
+        note: 'CC-native Alabama contracts. Prepare is the safe dry-run; send texts + emails the signing link after the closing attorney signs off (TEST to Troy/Paula/Halima bypasses the attorney gate).',
         mailgunConnected: !!env.mailgunKey,
         mailgunKeySet: !!env.mailgunKey,
         domain: env.mailgunDomain,
@@ -468,7 +494,7 @@ async function handle(event, deps = {}) {
   try { body = JSON.parse(event.body || '{}'); } catch (e) { return bad('Request body must be valid JSON.'); }
   const enrollStore = deps.enrollStore !== undefined ? deps.enrollStore : getStore(event, ENROLL_STORE);
   const convStore = deps.convStore !== undefined ? deps.convStore : getStore(event, CONV_STORE);
-  const ctx = { store, enrollStore, convStore, env, postImpl: deps.postImpl, todayStr };
+  const ctx = { store, enrollStore, convStore, env, postImpl: deps.postImpl, todayStr, event, signStore: deps.signStore, smsImpl: deps.smsImpl };
   if (action === 'prepare' || body.action === 'prepare') return doPrepare(body, ctx);
   if (action === 'attorney' || body.action === 'attorney') return doAttorney(body, ctx);
   if (action === 'send' || body.action === 'send') return doSend(body, ctx);
@@ -484,7 +510,7 @@ exports.handler = async (event) => {
 };
 
 exports._test = {
-  handle, readEnv, mailgunSend, doPrepare, doAttorney, doSend,
+  handle, readEnv, mailgunSend, doPrepare, doAttorney, doSend, isTestEnvelope,
   newEnvelopeId, readEnvelope, writeEnvelope, scanEnvelopes,
   STORE_NAME, ENROLL_STORE, CONV_STORE,
 };
