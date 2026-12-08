@@ -129,7 +129,7 @@
   <p class="muted">Contracts come live from the Command Center via <b>/.netlify/functions/esign?action=documents</b> (GET /proposals/document) and templates via <b>action=templates</b> (GET /proposals/templates) — the same lists the e-sign sheet reads. No rows are ever invented: if a call fails, this page says so instead of showing old or made-up contracts. Click any row to open the full contract text right here in the Command Center. Nothing sends on its own: a contract goes out only when Troy taps Send on that one contract's detail view and confirms — never automatically, never in a batch.</p>
   <p class="muted">What this list shows now (enriched Nov 27, 2026): the documents feed returns links[] + createdAt per document, and the server joins the seller contact's phone + address + contract price — so the Property column shows the seller's address, Sent shows the created date, Price shows the seller contact's contract_price field (the same price the e-sign sheet validates; a document grandTotal above $0 is the fallback — drafts read $0.00, which means "no price on the document", not $0), the Signing link column shows the seller's own signing link — the document feed returns no URL on a link record, only a referenceId, so the server builds the link as https://sendlink.co/documents/v1/&lt;referenceId&gt;?locale=en-US (proven from the signing email, Nov 27, 2026); drafts carry no links at all, links are minted at send), and the Contact / Thread column links straight into the Conversations thread (?thread=&lt;phoneKey&gt;) when the seller has a phone. Viewed shows the viewed date when the document is viewed and no recipient has signed — that date is the document's last update, which is the view event in that case; once a signer has signed, the last update is the signature, not the view, so Viewed shows “—” with the reason. What it still cannot show: <b>signed date</b> shows only when a recipient record carries signedDate / signedAt; the document record itself carries no APN or legal description — the Property column is the seller contact's mailing address, not the legal description. Any field the feed does not carry shows an honest “—” — nothing is invented. The seller is the first signer recipient who is not the buyer signer (Paula Thomas) or Troy — co-sellers after the first are listed under the seller name.</p>
   <p class="muted">Assignment &amp; buyer contracts: the document list holds purchase agreements only — all 13 live documents are purchase agreements, and no assignment or buyer contract has been sent yet. Assignment agreements live as templates below (and as the local master in the workspace) until one is created and sent. Google Drive could not be checked for executed copies — it is not connected to this workspace — so if a signed assignment PDF lives there, it is not on this page yet.</p>
-  <p class="muted">Templates: the templates list returns id / name / type / dates only — no template text and no field data — so a template row opens its details on this page (kind, market, dates, what using it needs) plus the full template text stored in the Command Center, which opens right here. All ten templates have their full text stored in the Command Center from the verified copies of your templates captured Dec 7, 2026 — the Florida purchase agreement renders its real numbered text, the Indiana / North Carolina / Kansas City / Ohio purchase agreements, the Ohio wholesaler disclosure, the BACK UP agreement and the addendum render their captured texts, and both assignment templates render their stored masters — nothing is invented: every phrase was read exactly from the verified copies, including a wide-screen re-capture that filled the few phrases the narrow capture screen had clipped. "Create a contract from a template and send it" is the e-sign sheet's prepare flow (pick a seller lead on the Dashboard, prepare, then send) — it works today for purchase-agreement templates only. Assignment and buyer templates need the sheet extended to them plus the buyer-signer mapping before they can go out from here; the template detail says exactly what is missing for each one.</p>
+  <p class="muted">Templates: the templates list returns id / name / type / dates only — no template text and no field data — so a template row opens its details on this page (kind, market, dates, what using it needs) plus the full template text stored in the Command Center, which opens right here. All thirteen templates have their full text stored in the Command Center — ten from the verified copies of your templates captured Dec 7, 2026, plus the three Alabama templates (purchase agreement, assignment, notice of assignment) wired in Dec 8, 2026 from your locked Alabama wording — the Florida purchase agreement renders its real numbered text, the Indiana / North Carolina / Kansas City / Ohio purchase agreements, the Ohio wholesaler disclosure, the BACK UP agreement and the addendum render their captured texts, and both assignment templates render their stored masters — nothing is invented: every phrase was read exactly from the verified copies, including a wide-screen re-capture that filled the few phrases the narrow capture screen had clipped. "Create a contract from a template and send it" is the e-sign sheet's prepare flow (pick a seller lead on the Dashboard, prepare, then send) — it works today for purchase-agreement templates only. Assignment and buyer templates need the sheet extended to them plus the buyer-signer mapping before they can go out from here; the template detail says exactly what is missing for each one.</p>
   <p class="muted">Enrichment live (Nov 27, 2026): the documents action now returns links[] (each with the signing URL built from its referenceId — the feed returns no URL on a link record) + createdAt + the viewed date (the document's last update, which is the view event when the document is viewed and no recipient has signed) per document and joins the seller contact's phone + address + contract price (sellerPhoneKey is the digits-only phone key the thread link uses). Remaining gap: contacts.html has no per-contact URL deep-link today, so the Contact link below opens Contacts and the CRM contact id is printed for search.</p>
 </div>
 
@@ -158,6 +158,7 @@ function docStatusPill(status) {
    itself. */
 function contractKind(name) {
   var n = String(name || '').toUpperCase();
+  if (/NOTICE OF ASSIGNMENT/.test(n)) return 'notice';
   if (/ASSIGNMENT/.test(n) && /TO BUYER/.test(n)) return 'buyer';
   if (/ASSIGNMENT/.test(n)) return 'assignment';
   if (/DISCLOSURE/.test(n)) return 'disclosure';
@@ -166,7 +167,7 @@ function contractKind(name) {
   return 'other';
 }
 function contractKindLabel(kind) {
-  var map = { purchase: 'Purchase contract', assignment: 'Assignment', buyer: 'Buyer contract', disclosure: 'Disclosure', addendum: 'Addendum', other: 'Other' };
+  var map = { purchase: 'Purchase contract', assignment: 'Assignment', buyer: 'Buyer contract', disclosure: 'Disclosure', addendum: 'Addendum', notice: 'Notice of assignment', other: 'Other' };
   return map[String(kind || '')] || 'Other';
 }
 /* Market from the name: IN / NC / KC / OH / FL. KC is Kansas City;
@@ -177,6 +178,7 @@ function marketOf(name) {
   if (/\bNC\b/.test(n)) return 'NC';
   if (/\bKC\b/.test(n)) return 'KC';
   if (/\bOH\b/.test(n)) return 'OH';
+  if (/\bALABAMA\b/.test(n) || /\bAL\b/.test(n)) return 'AL';
   if (/\bFLORIDA\b/.test(n) || /\bFL\b/.test(n)) return 'FL';
   if (/\bIN\b/.test(n)) return 'IN';
   return '';
@@ -296,6 +298,9 @@ function sendLabelDoc(doc) {
    the e-sign sheet does not send it (Dec 7, 2026: no template
    links out to HighLevel). */
 function templateActionInfo(t) {
+  if (t && t.alabama) {
+    return { use: 'alabama-sheet', note: 'Alabama flow, all inside the Command Center: open the seller in Contacts or Conversations and prepare this template from their contract sheet — draft, then closing-attorney sign-off, then confirm, then send by email. No contract sends without the legal description and parcel rendered in the document, and nothing goes out before the attorney sign-off is recorded. The escrow agent (Alabama title company / closing attorney) is not confirmed yet — that one field is marked in the text and must be filled before preparing.' };
+  }
   var kind = contractKind(t && t.name);
   if (kind === 'purchase') {
     return { use: 'sheet', note: 'Creatable from the e-sign sheet on the Dashboard — open the seller lead there, prepare from this template, then send. The sheet validates the contract fields and checks signature placement before Send unlocks.' };
@@ -783,6 +788,7 @@ CC_PURCHASE_TEXTS['AGREEMENT TO PURCHASE REAL ESTATE  NC'] = CC_PURCHASE_TEXTS['
    still returns missing:true with the honest note — the page must
    never invent contract text. */
 function contractTextForTemplate(t, texts) {
+  if (t && t.storedText) return { text: String(t.storedText), missing: false, note: '' };
   var name = String((t && t.name) || '').trim();
   var upper = name.toUpperCase();
   if (upper === 'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA') {
@@ -1145,6 +1151,9 @@ function templateDetailHtml(t) {
   html += '<div class="note"><b>Using this template:</b> ' + esc(info.note) + '</div>';
   if (info.use === 'sheet') {
     html += '<p><a class="btn" href="/index.html" style="text-decoration:none">Open the Dashboard e-sign sheet →</a></p>';
+  }
+  if (info.use === 'alabama-sheet') {
+    html += '<p><a class="btn" href="/contacts.html" style="text-decoration:none">Open Contacts — prepare from the seller →</a></p>';
   }
   return html;
 }
@@ -1571,21 +1580,49 @@ async function loadContracts(keepDetail) {
   }
   // Templates load independently — a templates failure never blocks
   // the contracts list.
+  // Alabama templates live in the Command Center itself
+  // (cc-alabama-contracts) — they list here alongside the other
+  // markets even if the e-sign template list fails.
+  var alabamaTemplates = [];
+  try {
+    var ares = await fetch('/.netlify/functions/cc-alabama-contracts?action=templates', { credentials: 'include' });
+    var adata = null;
+    try { adata = await ares.json(); } catch (e) { adata = null; }
+    if (ares.ok && adata && Array.isArray(adata.templates)) {
+      alabamaTemplates = adata.templates.map(function (t) {
+        return {
+          id: 'cc-alabama-' + t.key, name: t.displayName || t.name,
+          alabama: true, alabamaKey: t.key, note: t.description || '',
+          storedText: t.text || '', createdAt: '', updatedAt: ''
+        };
+      });
+    }
+  } catch (e) { alabamaTemplates = []; }
   try {
     var tres = await fetch('/.netlify/functions/esign?action=templates', { credentials: 'include' });
     var tdata = null;
     try { tdata = await tres.json(); } catch (e) { tdata = null; }
     if (!tres.ok) throw new Error((tdata && tdata.error) || ('The template list could not be loaded (HTTP ' + tres.status + ').'));
     if (!tdata || !Array.isArray(tdata.templates)) throw new Error('Unexpected response from the template list — no templates array.');
-    allTemplates = sortDocsDesc(tdata.templates);
+    allTemplates = sortDocsDesc(tdata.templates).concat(alabamaTemplates);
     document.getElementById('templateWrap').style.display = 'block';
     document.getElementById('templateEmpty').style.display = allTemplates.length ? 'none' : 'block';
     renderTemplates();
   } catch (e) {
-    document.getElementById('templateMeta').textContent = 'Templates could not be loaded.';
-    var tErr = document.getElementById('templateError');
-    tErr.style.display = 'block';
-    tErr.textContent = 'Could not load templates: ' + (e.message || e) + ' The contracts list above is unaffected.';
+    if (alabamaTemplates.length) {
+      allTemplates = alabamaTemplates;
+      document.getElementById('templateWrap').style.display = 'block';
+      document.getElementById('templateEmpty').style.display = 'none';
+      renderTemplates();
+      var tErr2 = document.getElementById('templateError');
+      tErr2.style.display = 'block';
+      tErr2.textContent = 'The other markets\' template list could not be loaded: ' + (e.message || e) + ' The Alabama templates above are live from the Command Center.';
+    } else {
+      document.getElementById('templateMeta').textContent = 'Templates could not be loaded.';
+      var tErr = document.getElementById('templateError');
+      tErr.style.display = 'block';
+      tErr.textContent = 'Could not load templates: ' + (e.message || e) + ' The contracts list above is unaffected.';
+    }
   }
   if (keepDetail && detailDoc && detailDoc.kind === 'doc') {
     // detail re-open is handled by the caller (doResend); nothing to do here.
