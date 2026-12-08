@@ -105,8 +105,6 @@ function templateForKey(key) {
 // pre-fills the input ('' = typed fresh every time).
 const FILLIN_PATTERNS = {
   purchase: [
-    { key: 'buyerAddress', pattern: '[Insert Buyer Business Address]', label: 'Buyer business address', kind: 'text', max: 300, required: true, recordField: 'buyerAddress' },
-    { key: 'buyerEmail', pattern: '[Insert Buyer Business Email]', label: 'Buyer business email', kind: 'email', max: 200, required: true, recordField: 'buyerEmail' },
     { key: 'escrowAgent', pattern: '[Insert Alabama Title Company / Closing Attorney Name]', label: 'Alabama title company / closing attorney (escrow agent)', kind: 'text', max: 200, required: true, recordField: 'escrowAgent' },
   ],
   assignment: [
@@ -130,7 +128,6 @@ const FILLIN_PATTERNS = {
     { key: 'sellerName', pattern: '[Insert Seller Full Name]', label: 'Seller full name', kind: 'text', max: 200, required: true, recordField: 'name' },
     { key: 'sellerAddress', pattern: '[Insert Seller Mailing Address]', label: 'Seller mailing address', kind: 'text', max: 300, required: true, recordField: 'sellerAddress' },
     { key: 'sellerContact', pattern: '[Insert Seller Email / Phone]', label: 'Seller email / phone', kind: 'text', max: 200, required: true, recordField: 'sellerContact' },
-    { key: 'buyerAddress', pattern: '[Insert Buyer Mailing Address]', label: 'Buyer mailing address', kind: 'text', max: 300, required: true, recordField: 'buyerAddress' },
     { key: 'abContractDate', pattern: '[Insert A-to-B Contract Date]', label: 'A-to-B contract date', kind: 'date', required: true, recordField: 'contractDate' },
     { key: 'propertyAddress', pattern: '[Insert Street Address, Birmingham, AL ZIP]', label: 'Property address', kind: 'text', max: 300, required: true, recordField: 'address1' },
     { key: 'sellerName', pattern: '[Insert Seller Name]', label: 'Seller full name', kind: 'text', max: 200, required: true, recordField: 'name' },
@@ -138,7 +135,6 @@ const FILLIN_PATTERNS = {
     { key: 'effectiveDate', pattern: '[Insert Effective Date — MUST be at least three (3) business days after the Date of Notice above]', label: 'Effective date of assignment', kind: 'date', required: true, recordField: 'assignmentEffectiveDate' },
     { key: 'escrowAgent', pattern: '[Insert Alabama Title Company / Closing Attorney Name]', label: 'Alabama title company / closing attorney (escrow agent)', kind: 'text', max: 200, required: true, recordField: 'escrowAgent' },
     { key: 'buyerPhone', pattern: '[Insert Phone Number]', label: 'Buyer phone', kind: 'text', max: 32, required: true, recordField: 'buyerPhone' },
-    { key: 'buyerEmail', pattern: '[Insert Email Address]', label: 'Buyer email', kind: 'email', max: 200, required: true, recordField: 'buyerEmail' },
   ],
 };
 
@@ -247,9 +243,15 @@ function checkNoticeDates(noticeDate, effectiveDate) {
 // Known buyer values fill themselves; the escrow agent is NOT known
 // yet (Alabama title company unconfirmed) and is never invented —
 // it stays a required fill-in, clearly marked in the template view.
+// NO buyerAddress / buyerEmail defaults — Troy (Dec 8, 2026,
+// voice): "you can't put my address on none of the contracts" and
+// "take my email off from the contract. It doesn't need to be
+// there." Brenda's Florida contract is the model: buyer block is
+// just Fitness Lead Machine LLC and/or assigns — no home address,
+// no email. Both lines are removed at presentation below. (His
+// email remains an internal copy/notification recipient elsewhere;
+// it is never printed in the document.)
 const BUYER_DEFAULTS = {
-  buyerAddress: '208 Burgundy Hill Ln, Middletown, CT 06457',
-  buyerEmail: 'troy00152@gmail.com',
   buyerPhone: '(860) 452-6497',
 };
 const ESCROW_UNCONFIRMED = '[ESCROW AGENT — Alabama title company / closing attorney: not confirmed yet]';
@@ -262,6 +264,17 @@ const ESCROW_UNCONFIRMED = '[ESCROW AGENT — Alabama title company / closing at
 // / Buyer signature blocks, signature dates blank.
 function presentationTransform(templateKey, text) {
   let out = String(text || '');
+  // Troy Dec 8, 2026: no home address and no email on any
+  // contract — the buyer mailing address and buyer email lines
+  // come off entirely (no blank label, no placeholder; the notice
+  // signature keeps the buyer phone only), and any line carrying
+  // the home address or his email is stripped defensively. Locked bodies stay byte-verbatim; this
+  // is presentation/render only. Disclosure wording untouched.
+  out = out.replace('Buyer Mailing Address: [Insert Buyer Business Address]\n', '');
+  out = out.replace('Fitness Lead Machine LLC\n[Insert Buyer Mailing Address]\n', 'Fitness Lead Machine LLC\n');
+  out = out.replace('Buyer Email: [Insert Buyer Business Email]\n', '');
+  out = out.replace('[Insert Phone Number] | [Insert Email Address]', '[Insert Phone Number]');
+  out = out.split('\n').filter(function (line) { return !/Burgundy Hill/i.test(line) && !/troy00152@gmail\.com/i.test(line); }).join('\n');
   if (templateKey === 'purchase') {
     out = out.replace(
       'Closing shall occur on or before {{opportunity.closing_date}} (or within thirty (30) days after the Effective Date, unless extended in writing by mutual agreement)',
