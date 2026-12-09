@@ -5821,7 +5821,26 @@ function __checkInboundAnswerWatch() {
   if (callState.bridged) { __inboundAnswerWatch = null; return; }
   var call = watch.call;
   if (!call) { __recoverInboundAnswer(watch.legKey); return; }
-  if (call.state === 'ringing' || __sdkRingtonePlaying()) { __recoverInboundAnswer(watch.legKey); return; }
+  // Dec 9, 2026 — inbound answer fix: 'ringing' ALONE no longer
+  // proves the answer was ignored. The SDK maps its Answering
+  // state to 'ringing', and answer() stops the ringtone only after
+  // its guards pass — so ringing + ringtone STOPPED means the
+  // answer TOOK and the bridge is still forming. The old watch
+  // recovered at 2.5s on state alone and hung up that live leg,
+  // leaving the caller ringing (Troy Dec 9). Only a still-playing
+  // ringtone proves a silently-ignored answer. Ringing with the
+  // ringtone stopped gets one extension, then the leg is adopted
+  // (the status poll confirms bridged/ended) — never hung up.
+  if (__sdkRingtonePlaying()) { __recoverInboundAnswer(watch.legKey); return; }
+  if (call.state === 'ringing') {
+    if (!watch.extended) {
+      watch.extended = true;
+      setTimeout(function () { __checkInboundAnswerWatch(); }, 4000);
+      return;
+    }
+    __adoptLiveInboundCall(__liveCallFor(call) || call);
+    return;
+  }
   var live = __liveCallFor(call);
   if (live && live !== call) { __recoverInboundAnswer(watch.legKey); return; }
   if (call.state === 'hangup' || call.state === 'destroy' || call.state === 'recovering') { __recoverInboundAnswer(watch.legKey); return; }
@@ -6116,7 +6135,11 @@ async function ensureRtc(cfg) {
         // object keeps ringing after Attach replaced it): never
         // re-show the banner, never re-ring, never auto-answer it —
         // hang the stale leg up and stay on the live one.
-        if (callState.agentCall && __legKey(call) === __legKey(callState.agentCall) && call !== callState.agentCall) {
+        if (callState.agentCall && __legKey(call) === __legKey(callState.agentCall) && call !== callState.agentCall && __liveCallFor(call) !== call) {
+          // Only hang the duplicate when the SDK registry says it is
+          // NOT the live object (Dec 9, 2026): if this object IS the
+          // registry's current one, the held agentCall is the stale
+          // one and hanging this up kills the real leg.
           __stopSdkRingtone(call);
           if (typeof call.hangup === 'function') { try { call.hangup(); } catch (e) {} }
         } else if (__inboundAnswerWatch && __legKey(call) === __inboundAnswerWatch.legKey && __sdkRingtonePlaying()) {

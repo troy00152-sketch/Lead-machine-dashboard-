@@ -905,6 +905,9 @@ exports.handler = async (event) => {
         agent = await v.createAgentLeg({
           sipUri,
           from: rec.to || undefined,
+          // Auto-bridge on answer (Dec 9, 2026) — same as the
+          // initial inbound leg; see telnyx-voice-lib linkTo note.
+          linkTo: callId,
           timeoutSecs: 20,
           commandId: 'redial-' + String(callId).slice(-8) + '-' + now.toString(36),
           clientState: { kind: 'thread-call-agent', key: callId, sellerCallControlId: callId },

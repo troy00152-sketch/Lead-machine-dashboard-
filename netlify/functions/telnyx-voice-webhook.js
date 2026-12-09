@@ -1250,6 +1250,10 @@ async function handleInboundCallBrowser(evt, event, fromStr, toStr, callControlI
           v.createAgentLeg({
             sipUri,
             from: toStr || undefined,
+            // Auto-bridge on answer (Dec 9, 2026): Telnyx connects
+            // this leg to the ringing caller the moment Troy taps
+            // Answer — see createAgentLeg linkTo note.
+            linkTo: callControlId,
             timeoutSecs: 20,
             commandId: 'inb-' + String(callControlId).slice(-8) + '-' + i + '-' + now.toString(36),
             clientState: { kind: 'thread-call-agent', key: callControlId, sellerCallControlId: callControlId },

@@ -210,6 +210,18 @@ async function createAgentLeg(opts) {
   };
   if (typeof o.timeoutSecs === 'number' && o.timeoutSecs > 0) body.timeout_secs = Math.floor(o.timeoutSecs);
   if (o.commandId) body.command_id = String(o.commandId);
+  // Dec 9, 2026 — inbound answer fix: when linkTo names the ringing
+  // inbound leg, let TELNYX answer+bridge the moment the agent leg
+  // answers (link_to + bridge_on_answer, the same auto-bridge the
+  // Sam leg uses since Nov 28). The webhook answer+bridge chain
+  // stays as backstop, but the connect no longer depends on a
+  // call.answered webhook, a Blobs read, and two REST calls landing
+  // in time — that chain left Troy answering in the browser while
+  // the caller kept ringing (Eddie Brown + Troy's own test, Dec 9).
+  if (o.linkTo) {
+    body.link_to = String(o.linkTo);
+    body.bridge_on_answer = true;
+  }
   const wu = webhookUrl();
   if (wu) body.webhook_url = wu;
   const data = await apiCall('/calls', { body, fetchImpl: o.fetchImpl, apiKey: o.apiKey });
