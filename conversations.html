@@ -3422,6 +3422,22 @@ function panelCompsBestRows(g) {
       '<span style="color:var(--muted);font-size:12px">' + esc(panelCompsReason(r)) + (r.sqftAdjustment ? ' · sqft adj ' + (r.sqftAdjustment > 0 ? '+' : '−') + '$' + Math.abs(r.sqftAdjustment).toLocaleString() : '') + '</span></div>';
   }).join('');
 }
+/* Frontier strip (Dec 9): liquidity/deed/title + Sam ladder live HERE,
+   next to ARV/MAO/LAO — one screen, no tab hunting. Draft/flag only. */
+function panelFrontierStrip(g) {
+  var sam = (g && g.mao && g.lao) ? '<div class="panel-comps-note">🤖 Sam ladder: open <b>$' + Number(g.lao).toLocaleString() + '</b> → ceiling <b>$' + Number(g.mao).toLocaleString() + '</b> (hard). Trade close timeline / possession / closing-cost coverage before price. No exploding offer. LOI draft via Amber only after Troy review / auto-LOI rules.</div>' : '';
+  return sam + '<div class="panel-comps-note" id="panelFrontierBox">🚀 Buyer liquidity + deed-watch + title pre-clearance: <button type="button" onclick="panelFrontierLoad()" style="cursor:pointer">Load for this ZIP</button> <span style="color:var(--muted)">unknown stays unknown — not a title clearance</span></div>';
+}
+function panelFrontierLoad() {
+  var box = document.getElementById('panelFrontierBox'); if (!box) return;
+  var addr = ''; try { addr = panelCompsAddress() || ''; } catch (e) {}
+  var m = String(addr).match(/\b(\d{5})\b/); var zip = m ? m[1] : '';
+  box.textContent = 'Loading frontier signals…';
+  fetch('/.netlify/functions/cc-frontier-api?action=state&zip=' + encodeURIComponent(zip)).then(function(r){return r.json();}).then(function(d){
+    var L = d.liquidity || {};
+    box.innerHTML = '🚀 Liquidity ZIP ' + esc(L.zip || zip || '—') + ': ' + (L.calibratedPpsf ? '<b>$' + L.calibratedPpsf + '/sqft</b> calibrated' : 'no recorded outcomes/bids/deeds yet') + ' · sample ' + (L.sampleSize || 0) + ' · confidence ' + esc(L.confidence || 'None') + '<br>🏛️ Title pre-clearance: signals unknown until checked — never treat as clear. <a href="/frontier.html" target="_blank" rel="noopener">Open Frontier Modules ↗</a>';
+  }).catch(function(e){ box.textContent = 'Frontier signals unavailable: ' + e.message; });
+}
 function panelCompsResultHtml(g) {
   if (!g || !g.status) {
     return '<div class="panel-comps-note">Runs verified comps for the property address above — best 3 sales, ARV, MAO + LAO — and saves them on this contact.</div>';
@@ -3458,7 +3474,7 @@ function panelCompsResultHtml(g) {
     '<div class="panel-comps-num">LAO (opening) <b id="panelCompsLao">$' + Number(g.lao).toLocaleString() + '</b> <span style="color:var(--muted)">· 70% of MAO</span></div>' +
     '<label style="display:block;margin-top:8px;font-size:13px">Repairs ($) <input type="number" id="panelCompsRepairs" data-panel-comps-field="repairs" min="0" step="500" value="' + esc(g.repairs != null ? String(g.repairs) : '') + '" placeholder="Enter repairs" style="width:130px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:13px;margin-left:4px"></label>' +
     listingWarn +
-    '<div class="panel-comps-note" id="panelCompsSaveNote">' + (g.stamped ? 'Saved to contact — ARV/MAO/LAO on this contact.' : esc(g.message || '')) + '</div>' + src;
+    '<div class="panel-comps-note" id="panelCompsSaveNote">' + (g.stamped ? 'Saved to contact — ARV/MAO/LAO on this contact.' : esc(g.message || '')) + '</div>' + src + panelFrontierStrip(g);
 }
 /* Comps address (Dec 2, 2026 — ZIP fix): the panel used to send
    "306 Tyson St, Greenville, NC" — no ZIP — and realie-comps

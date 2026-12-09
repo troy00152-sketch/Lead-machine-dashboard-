@@ -1,0 +1,15 @@
+'use strict';const lib=require('./netlify/functions/cc-frontier-lib');
+let p=0,f=0;const t=(n,c)=>{c?p++:(f++,console.log('FAIL',n));};
+const recs=[{kind:'closed',zip:'46201',price:60000,sqft:1000},{kind:'closed',zip:'46201',price:70000,sqft:1000},{kind:'bid',zip:'46201',price:55000,sqft:1000},{kind:'deed',zip:'46201',price:65000,sqft:1000}];
+const li=lib.liquidityIndex(recs,'46201');t('liquidity sample',li.sampleSize===4);t('liquidity calibrated',li.calibratedPpsf>55&&li.calibratedPpsf<70);
+t('liquidity empty honest',lib.liquidityIndex([], '32209').confidence.startsWith('None'));
+const ds=lib.deedWatchSignal({buyer:'Acme Holdings LLC',zip:'46201',price:50000,cash:true},[]);t('deed cash llc',/Likely cash/.test(ds.classification));t('deed unverified',ds.verified===false);
+const daisy=lib.deedWatchSignal({buyer:'Flip LLC',zip:'46201',price:50000,assignmentsMarketed:3},[]);t('daisy blacklist',/BLACKLIST/.test(daisy.classification));
+const sp=lib.samPlan({arv:61807,mao:22265,lao:15585});t('sam ceiling hard',sp.ceiling===22265&&sp.ladder[2].offer===22265);t('sam no exploding',/No exploding/.test(sp.rules.join(' ')));
+t('sam refuses invented',lib.samPlan({}).ok===false);t('loi draft gated',/Troy review/.test(lib.loiDraft(sp)));
+const tc=lib.titlePreclear({codeViolations:true});t('title flags',tc.flags.length===1&&/CURATIVE/.test(tc.clearance));t('title unknown kept',tc.unknown.length===6);
+t('title blocker walk',/WALK/.test(lib.titlePreclear({redTag:true}).clearance));
+t('tenant valid',lib.tenantPlan({slug:'acme-homes',plan:'pro',telnyxByo:true,dataKeysByo:true}).ok===true);
+t('tenant reserved blocked',lib.tenantPlan({slug:'leadmachine',plan:'os',telnyxByo:true,dataKeysByo:true}).ok===false);
+t('tenant price',lib.tenantPlan({slug:'acme',plan:'starter',telnyxByo:true,dataKeysByo:true}).price===297);
+console.log(`frontier ${p}/${p+f}`);process.exit(f?1:0);
