@@ -17,7 +17,7 @@
  *  - Highest keyword-hit count wins; ties go to the first entry in file
  *    order (the file is ordered by category, most specific first).
  *  - A line with a `strike` field only matches when the current price-ask
- *    strike count equals it (L022, the car test-drive close, is strike-2
+ *    strike count equals it (L022, the condition-plus-call close, is strike-2
  *    only — it must never fire on a first price ask).
  */
 'use strict';

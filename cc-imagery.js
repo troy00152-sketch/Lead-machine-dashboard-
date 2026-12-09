@@ -170,7 +170,7 @@
       bbox: [39.63, -86.34, 39.94, -85.93],
       exportUrl: function (lat, lng) {
         return 'https://gis.indy.gov/server/rest/services/Imagery/IMAGE2026_SPRING_WebMercator/ImageServer/exportImage?bbox='
-          + bboxAround(lat, lng, 70) + '&bboxSR=3857&imageSR=3857&size=1000,1000&format=jpg&f=image';
+          + bboxAround(lat, lng, 200) + '&bboxSR=3857&imageSR=3857&size=1000,1000&format=jpg&f=image';
       }
     },
     {
@@ -182,7 +182,7 @@
       bbox: [33.84, -84.32, 36.59, -75.41],
       exportUrl: function (lat, lng) {
         return 'https://services.gis.nc.gov/secure/rest/services/Imagery/Orthoimagery_Latest/ImageServer/exportImage?bbox='
-          + bboxAround(lat, lng, 70) + '&bboxSR=3857&imageSR=3857&size=1000,1000&format=jpg&f=image';
+          + bboxAround(lat, lng, 200) + '&bboxSR=3857&imageSR=3857&size=1000,1000&format=jpg&f=image';
       }
     }
   ];
@@ -196,7 +196,9 @@
   var COUNTY_GIS = [
     { id: 'marion', name: 'Marion County GIS (MapIndy)', url: 'https://maps.indy.gov/MapIndy/', bbox: [39.63, -86.34, 39.94, -85.93] },
     { id: 'pitt', name: 'Pitt County OPIS Maps', url: 'https://www.pittcountync.gov/486/OPIS-Maps', bbox: [35.35, -77.75, 35.75, -77.15] },
-    { id: 'jefferson-al', name: 'Birmingham GISWEB (Jefferson County)', url: 'https://gisweb.birminghamal.gov/', bbox: [33.30, -87.20, 33.75, -86.60] },
+    /* Dec 9, 2026: Birmingham GISWEB removed — it only opened the generic
+       homepage, never the parcel (Troy caught it live on 825 18th Pl SW).
+       No documented parcel deep link; a generic link is worse than none. */
     { id: 'jackson-mo', name: 'Jackson County Parcel Viewer', url: 'https://jcgis.jacksongov.org/parcelviewer/', bbox: [38.85, -94.65, 39.35, -94.05] },
     { id: 'cuyahoga', name: 'Cuyahoga County GIS', url: 'https://geospatial.gis.cuyahogacounty.gov/', bbox: [41.20, -81.95, 41.65, -81.40] },
     { id: 'duval', name: 'Duval County Property (JaxGIS)', url: 'http://maps.coj.net/DuvalProperty/', bbox: [30.15, -81.85, 30.65, -81.35] }
@@ -369,13 +371,15 @@
     return null;
   }
   /* House-centered Esri World Imagery snapshot — works everywhere in the
-     US, no key. 140 m box, 800x500. Verified live for 5121 Bertha St. */
+     US, no key. 280 m box, 800x500. Dec 9, 2026: the old 140 m box at
+     800px exceeded Esri's export scale limit and returned ArcGIS REST
+     Code 500 (825 18th Pl SW, Troy screenshot) — 280 m verified 200. */
   function freshAerialSnapshot(lat, lng) {
     if (!hasCoords(lat, lng)) return null;
     if (!isUSCoords(lat, lng)) return null; // bogus point: no substitute photo
     return {
       src: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?bbox='
-        + bboxAround(lat, lng, 70) + '&bboxSR=3857&imageSR=3857&size=800,500&format=jpg&f=image',
+        + bboxAround(lat, lng, 140) + '&bboxSR=3857&imageSR=3857&size=800,500&format=jpg&f=image',
       label: 'Fresh aerial — Esri World Imagery',
       source: 'esri',
       vintage: 'Latest release Nov 18, 2026; 0.5 m across the US',
@@ -434,11 +438,42 @@
     if (!opts.coordsOnly) {
       var link = freshAerialLink(lat, lng);
       if (link) {
-        return '<a class="img-view-link" href="' + escHtml(link.url) + '" target="_blank" rel="noopener">🛰️ Fresh aerial — full size ↗</a>';
+        /* Dec 9, 2026: full size opens IN-PAGE with a pin on the house
+           (image center = property coords) + address label — the raw
+           ArcGIS export has neither, and Troy must always know which
+           house he is looking at. href stays as the no-JS fallback. */
+        return '<a class="img-view-link" href="' + escHtml(link.url) + '" target="_blank" rel="noopener"'
+          + ' data-aerial-url="' + escHtml(link.url) + '" data-aerial-address="' + escHtml(addr || '') + '"'
+          + ' onclick="return ccImagery.openAerialFullSize(this)">🛰️ Fresh aerial — full size ↗</a>';
       }
     }
     var reason = opts.disabledReason || 'No location on file for this property — add an address or coordinates to open the fresh aerial';
     return '<span class="img-view-link disabled" title="' + escHtml(reason) + '">🛰️ Fresh aerial — no location</span>';
+  }
+
+  /* Full-size aerial overlay: house centered, red pin at center,
+     address label on top. Click anywhere / ESC closes. Returns false
+     so the anchor does not also open the raw export tab. */
+  function openAerialFullSize(el) {
+    try {
+      var url = el && el.getAttribute('data-aerial-url');
+      var addr = el && el.getAttribute('data-aerial-address');
+      if (!url || typeof document === 'undefined') return true;
+      var old = document.getElementById('ccAerialFull');
+      if (old) old.remove();
+      var ov = document.createElement('div');
+      ov.id = 'ccAerialFull';
+      ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:99999;display:flex;align-items:center;justify-content:center;flex-direction:column;cursor:zoom-out;padding:16px';
+      ov.innerHTML = (addr ? '<div style="color:#fff;font-size:15px;font-weight:700;margin-bottom:10px">📍 ' + escHtml(addr) + '</div>' : '')
+        + '<div style="position:relative;max-width:94vw">'
+        + '<img src="' + escHtml(url) + '" alt="Fresh aerial" style="max-width:94vw;max-height:82vh;border-radius:12px;display:block">'
+        + '<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);font-size:34px;line-height:1;text-shadow:0 1px 4px rgba(0,0,0,.8)">📍</div>'
+        + '</div>'
+        + '<div style="color:rgba(255,255,255,.6);margin-top:10px;font-size:12px">Pin = this house · click anywhere or press ESC to close</div>';
+      ov.addEventListener('click', function () { ov.remove(); });
+      document.body.appendChild(ov);
+      return false;
+    } catch (e) { return true; }
   }
 
   /* ---------------- Google Earth — backup link-out ONLY --------------- */
@@ -939,6 +974,7 @@
     freshAerialSnapshot: freshAerialSnapshot,
     freshAerialLink: freshAerialLink,
     aerialLinkHtml: aerialLinkHtml,
+    openAerialFullSize: openAerialFullSize,
     earthViewUrl: earthViewUrl,
     earthLinkHtml: earthLinkHtml,
     countyGisLink: countyGisLink,

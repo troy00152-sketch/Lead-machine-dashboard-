@@ -2874,7 +2874,7 @@ function esriSnapshotUrl(lat, lng){
   const R = 6378137;
   const x = R * ln * Math.PI / 180;
   const y = R * Math.log(Math.tan(Math.PI / 4 + la * Math.PI / 360));
-  const h = 70;
+  const h = 140; /* Dec 9: 70m half-box at 800px = ArcGIS Code 500 */
   const bbox = [x - h, y - h, x + h, y + h].map(v => v.toFixed(1)).join(',');
   return 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?bbox='
     + bbox + '&bboxSR=3857&imageSR=3857&size=800,500&format=jpg&f=image';
@@ -2936,7 +2936,7 @@ function countyGisLink(lat, lng){
   const table = [
     { id: 'marion', name: 'Marion County GIS (MapIndy)', url: 'https://maps.indy.gov/MapIndy/', bbox: [39.63, -86.34, 39.94, -85.93] },
     { id: 'pitt', name: 'Pitt County OPIS Maps', url: 'https://www.pittcountync.gov/486/OPIS-Maps', bbox: [35.35, -77.75, 35.75, -77.15] },
-    { id: 'jefferson-al', name: 'Birmingham GISWEB (Jefferson County)', url: 'https://gisweb.birminghamal.gov/', bbox: [33.30, -87.20, 33.75, -86.60] },
+    /* Birmingham GISWEB removed Dec 9 — generic homepage only, no parcel deep link. */
     { id: 'jackson-mo', name: 'Jackson County Parcel Viewer', url: 'https://jcgis.jacksongov.org/parcelviewer/', bbox: [38.85, -94.65, 39.35, -94.05] },
     { id: 'cuyahoga', name: 'Cuyahoga County GIS', url: 'https://geospatial.gis.cuyahogacounty.gov/', bbox: [41.20, -81.95, 41.65, -81.40] },
     { id: 'duval', name: 'Duval County Property (JaxGIS)', url: 'http://maps.coj.net/DuvalProperty/', bbox: [30.15, -81.85, 30.65, -81.35] }
@@ -2983,7 +2983,7 @@ function countyAerialUrl(lat, lng){
   const R = 6378137;
   const x = R * ln * Math.PI / 180;
   const y = R * Math.log(Math.tan(Math.PI / 4 + la * Math.PI / 360));
-  const h = 70;
+  const h = 200;
   const bbox = [x - h, y - h, x + h, y + h].map(v => v.toFixed(1)).join(',');
   return 'https://gis.indy.gov/server/rest/services/Imagery/IMAGE2026_SPRING_WebMercator/ImageServer/exportImage?bbox='
     + bbox + '&bboxSR=3857&imageSR=3857&size=1000,1000&format=jpg&f=image';
