@@ -194,7 +194,12 @@ function makeSandbox(scenario) {
       if (scenario.failAll) throw new Error('network down');
       let body = null;
       if (String(url).indexOf('data-api') !== -1) body = scenario.provider === undefined ? null : scenario.provider;
-      if (String(url).indexOf('realie-comps') !== -1) body = scenario.realie === undefined ? null : scenario.realie;
+      if (String(url).indexOf('realie-comps') !== -1) {
+        /* scenario.realieStatus: stub a non-ok Realie leg, e.g. the 400
+           STATE_REQUIRED the server returns for a ZIP-less address. */
+        if (scenario.realieStatus) return { ok: false, status: scenario.realieStatus, json: async () => scenario.realieBody || {} };
+        body = scenario.realie === undefined ? null : scenario.realie;
+      }
       if (!body) return { ok: false, json: async () => ({}) };
       return { ok: true, json: async () => body };
     },
@@ -458,6 +463,106 @@ const BEST3 = [
     await p;
     assert.strictEqual(sb.__calls.savePanelFields, 0, 'a run must never stamp after the thread changed');
     assert.notStrictEqual(sb.state.panelComps.status, 'ok', 'stale result must not land on the new thread');
+  });
+
+  await check('ZIP on the record reaches both endpoints: 306 Tyson St returns the tab best-3 + ARV', async () => {
+    /* Dec 2, 2026 — the live 306 Tyson St miss: the panel sent
+       "306 Tyson St, Greenville, NC" (no ZIP), Realie 400'd
+       STATE_REQUIRED, and the panel reported "No verified sales
+       found" while the Comps tab (ZIP'd address) got best-3, ARV
+       $85,500. The provider leg mirrors production: subject matched,
+       zero usable comps. The stubbed Realie best-3 averages exactly
+       $85,500 — the ARV is computed from the comps, never hardcoded.
+       MAO/LAO follow panelCompsMath at the 70% tier with the $30,000
+       repairs default (Troy, Dec 5): (85500-30000) x 0.70 = $38,850,
+       LAO $27,195. The ARV and best-3 match the tab exactly. */
+    const tysonBest = [
+      compRow('305 Tyson St, Greenville, NC', 82000, '2026-01-08', 0.3, 3, 2, 1250),
+      compRow('1205 Fleming St, Greenville, NC', 85500, '2025-12-12', 0.6, 3, 2, 1300),
+      compRow('400 Tyson St, Greenville, NC', 89000, '2025-11-20', 0.4, 3, 2, 1180),
+    ];
+    const sb = makeSandbox({
+      contact: { name: 'Christiana Alston', address1: '306 Tyson St', city: 'Greenville', state: 'NC', zip: '27834', market: 'Carolina', phone: '2525550148' },
+      provider: providerPayload({ providerBest: [] }),
+      realie: realiePayload(tysonBest),
+    });
+    await vm.runInContext('runPanelComps()', sb);
+    const g = sb.state.panelComps;
+    const dataUrl = sb.__calls.fetch.find((u) => u.indexOf('data-api') !== -1);
+    const realieUrl = sb.__calls.fetch.find((u) => u.indexOf('realie-comps') !== -1);
+    assert.ok(dataUrl && dataUrl.indexOf('27834') !== -1, 'data-api request missing the ZIP: ' + dataUrl);
+    assert.ok(realieUrl && realieUrl.indexOf('27834') !== -1, 'Realie request missing the ZIP: ' + realieUrl);
+    assert.ok(realieUrl.indexOf('306%20Tyson%20St') !== -1 && realieUrl.indexOf('NC%2027834') !== -1, 'Realie request is not the tab-identical ZIP\'d address: ' + realieUrl);
+    assert.strictEqual(g.status, 'ok');
+    assert.strictEqual(g.best.length, 3);
+    assert.strictEqual(g.arv, 85500, 'ARV must be the mean of the stubbed best-3, the tab figure');
+    assert.strictEqual(g.tier, 0.70, 'ARV under $120K = 70% tier');
+    assert.strictEqual(g.mao, 38850, 'MAO = (85500 - 30000) x 0.70');
+    assert.strictEqual(g.lao, 27195, 'LAO = MAO x 0.70');
+    assert.strictEqual(g.stamped, true, 'stamp must verify against state.selectedContact.pricing');
+    assert.strictEqual(sb.__calls.savePanelFields, 1, 'savePanelFields must run exactly once');
+    assert.deepStrictEqual(sb.state.selectedContact.pricing, { arv: '85500', mao: '38850', lao: '27195' });
+    const out = vm.runInContext('panelCompsSection()', sb);
+    assert.ok(out.indexOf('306 Tyson St, Greenville, NC 27834') !== -1, 'panel does not show the ZIP\'d address');
+    assert.ok(out.indexOf('$85,500') !== -1, 'ARV missing from panel');
+    assert.ok(out.indexOf('305 Tyson St') !== -1 && out.indexOf('1205 Fleming St') !== -1 && out.indexOf('400 Tyson St') !== -1, 'best-3 addresses missing from panel');
+  });
+
+  await check('Realie 400 STATE_REQUIRED surfaces as an address problem, never "No verified sales found"', async () => {
+    /* The pre-fix swallow: a 400 left realieAnswered false and the run
+       fell through to "No verified sales found" — a deterministic bad
+       input presenting as a thin feed. Production shape again: the
+       provider matched the subject but returned zero usable comps. */
+    const sb = makeSandbox({
+      provider: providerPayload({ providerBest: [] }),
+      realieStatus: 400,
+      realieBody: { error: 'bad_input', code: 'STATE_REQUIRED', suggestion: 'Include the 2-letter state in the address.' },
+    });
+    await vm.runInContext('runPanelComps()', sb);
+    const g = sb.state.panelComps;
+    assert.strictEqual(g.status, 'error');
+    assert.ok(g.message.indexOf('missing the ZIP/state') !== -1, 'message must name the missing ZIP/state: ' + g.message);
+    assert.strictEqual(g.arv, null, 'no ARV on a bad-input refusal');
+    assert.strictEqual(g.mao, null);
+    assert.strictEqual(g.lao, null);
+    assert.strictEqual(sb.__calls.savePanelFields, 0, 'a bad-input refusal must never stamp');
+    assert.deepStrictEqual(sb.state.selectedContact.pricing, {}, 'pricing must be untouched on a bad-input refusal');
+    const out = vm.runInContext('panelCompsSection()', sb);
+    assert.ok(out.indexOf('No verified sales found') === -1, 'bad input presented as a thin feed');
+    assert.ok(out.indexOf('missing the ZIP/state') !== -1, 'address-incomplete copy missing from panel');
+    assert.ok(!/\$\d/.test(out), 'a dollar number leaked into the bad-input panel');
+  });
+
+  await check('resolvedThreadContact carries the ZIP from the contact record', async () => {
+    /* The real page function (not the sandbox stub): the ZIP comes
+       from the record the panel already reads — HL postalCode first,
+       then the enrollment record, then the thread. Never invented. */
+    const sb = {
+      state: {
+        selectedThread: { address1: '306 Tyson St', city: 'Greenville', state: 'NC' },
+        selectedContact: { postalCode: '27834' },
+        selectedHlContact: null,
+      },
+      console,
+    };
+    vm.createContext(sb);
+    vm.runInContext(extractFn(script, 'threadAddressFromMessages') + '\nthis.threadAddressFromMessages = threadAddressFromMessages;', sb);
+    vm.runInContext(extractFn(script, 'resolvedThreadContact') + '\nthis.resolvedThreadContact = resolvedThreadContact;', sb);
+    assert.ok(script.indexOf('function panelCompsAddress(') !== -1, 'panelCompsAddress missing from page script (pre-ZIP-fix file)');
+    vm.runInContext(extractFn(script, 'panelCompsAddress') + '\nthis.panelCompsAddress = panelCompsAddress;', sb);
+    let rc = vm.runInContext('resolvedThreadContact()', sb);
+    assert.strictEqual(rc.zip, '27834', 'zip must come from the enrollment record postalCode');
+    assert.strictEqual(rc.address1, '306 Tyson St');
+    sb.state.selectedHlContact = { postalCode: '27835' };
+    rc = vm.runInContext('resolvedThreadContact()', sb);
+    assert.strictEqual(rc.zip, '27835', 'HL postalCode must win when present');
+    sb.state.selectedHlContact = null;
+    sb.state.selectedContact = {};
+    rc = vm.runInContext('resolvedThreadContact()', sb);
+    assert.strictEqual(rc.zip, '', 'no ZIP on the record must stay empty, never invented');
+    assert.ok(script.indexOf('panelCompsAddress(rc)') !== -1, 'panel does not build comps addresses through panelCompsAddress');
+    const addr = vm.runInContext("panelCompsAddress({ address1: '306 Tyson St', city: 'Greenville', state: 'NC', zip: '27834' })", sb);
+    assert.strictEqual(addr, '306 Tyson St, Greenville, NC 27834', 'comps address must be the tab-identical ZIP\'d string');
   });
 
   await check('offer tiers + why-line match the Comps tab table', async () => {
