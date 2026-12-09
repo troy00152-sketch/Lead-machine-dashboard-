@@ -85,7 +85,7 @@ const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, co
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
-const { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, resolveNamedDay, resolveDayFromHistory, findBareTimePickSlot, buildInSchedulePickSlot, resolveNamedMonth, resolveSchedulingMonth, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, formatSlot, parseCounterTimes, findCounterTimeSlot, inWindowHour24, etDateParts } = require('./booking');
+const { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, resolveNamedDay, resolveDayFromHistory, findBareTimePickSlot, buildInSchedulePickSlot, resolveNamedMonth, resolveSchedulingMonth, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, ashleyLabel, formatSlot, parseCounterTimes, findCounterTimeSlot, inWindowHour24, etDateParts } = require('./booking');
 const { ensureLeadOpportunity } = require('./pipeline');
 const wf = require('./wordfilter');
 
@@ -115,6 +115,23 @@ function offerOrHandoff(slots, prefix, max = 4) {
   const q = formatOfferQuestion(slots, max);
   if (q) return prefix ? `${prefix} ${q}` : q;
   return "I'm not sure on the exact times right now — want me to have my partner call you?";
+}
+
+
+// Dec 9, 2026 (Troy, Michael Sosebee — PICKED TIME = BOOK + CONFIRM):
+// a seller picking a time Amber offered books THAT slot and gets the
+// all-set confirmation. A calendar-create failure must never turn into
+// "I couldn't lock that one in" + a re-offer that drops the chosen
+// slot (that is exactly what Michael got for his bare "3:30", then no
+// confirmation at all for "1:00 PM"). Only a GENUINE conflict (another
+// booking already holds the start) may offer the remaining times.
+// Any other backend failure preserves the chosen slot: honest holding
+// ack naming it, flag for Troy, LLM never reached, no re-offer.
+function isSlotTakenError(e) {
+  return /slot_taken|already booked|slot taken|double.?book/i.test(String((e && e.message) || e || ''));
+}
+function bookingHoldText(slot) {
+  return `Got it — ${ashleyLabel(slot.label)} works. We'll lock that in and confirm right back.`;
 }
 
 /** Simple in-memory idempotency store (best-effort; functions are stateless). */
@@ -1319,7 +1336,7 @@ function createHandler(deps) {
     // branches above), and on explicit date picks (a feed that HAS
     // the date but not the time means the time is genuinely taken).
     if (!pickSlot && !decline.declined && namedDay && !datePick && !declinedSet.has(namedDay.weekday)) {
-      pickSlot = buildInSchedulePickSlot(inboundText, namedDay, now(), config.timezone, config.slotDaysAhead || 5);
+      pickSlot = buildInSchedulePickSlot(inboundText, namedDay, now(), displayTz, config.slotDaysAhead || 5, config.timezone);
     }
     // Dec 4, 2026 (Troy — SELLER NAMES A TIME → BOOK IT): a seller
     // answering the offer with their own time ("I can't make nine
@@ -1357,6 +1374,7 @@ function createHandler(deps) {
         return respond(200, 'booking-unchanged');
       }
       let pickBooked = false;
+      let pickError = null;
       // Dec 1, 2026 — booking-address permanent fix (Christiana
       // Alston): never book a contact with no property address — the
       // booking would confirm bare and comps could never run from it.
@@ -1367,17 +1385,22 @@ function createHandler(deps) {
       if (!contactPropertyAddress(contact)) {
         log(`inbound-pick booking blocked for ${evt.contactId}: no property address on the contact — asking for the address instead of confirming bare`);
       } else {
-        try {
-          await hl.createAppointment({
-            contactId: evt.contactId,
-            startISO: pickSlot.startISO,
-            endISO: pickSlot.endISO,
-            title: `Seller call — ${contact.firstName || contact.name || 'seller'} — ${pickSlot.label}`,
-            ignoreDateRange: pickSlot.synthetic === true,
-          });
-          pickBooked = true;
-        } catch (e) {
-          log(`inbound-pick booking failed for ${evt.contactId}: ${e.message}`);
+        for (let attempt = 0; attempt < 2 && !pickBooked; attempt++) {
+          try {
+            await hl.createAppointment({
+              contactId: evt.contactId,
+              startISO: pickSlot.startISO,
+              endISO: pickSlot.endISO,
+              title: `Seller call — ${contact.firstName || contact.name || 'seller'} — ${pickSlot.label}`,
+              ignoreDateRange: pickSlot.synthetic === true,
+            });
+            pickBooked = true;
+            pickError = null;
+          } catch (e) {
+            pickError = e;
+            log(`inbound-pick booking failed for ${evt.contactId} (attempt ${attempt + 1}): ${e.message}`);
+            if (isSlotTakenError(e)) break; // genuine conflict — retry cannot help
+          }
         }
       }
       if (pickBooked) {
@@ -1396,7 +1419,7 @@ function createHandler(deps) {
         } catch (e) {
           log(`PIPELINE-AUTO-MOVE-FAILED for ${evt.contactId}: ${e.message}`);
         }
-        const pickText = `You're all set for ${pickSlot.label}. Talk then!`;
+        const pickText = `You're all set for ${ashleyLabel(pickSlot.label)}. Talk then!`;
         try {
           await hl.sendSms({ contactId: evt.contactId, conversationId, message: pickText, fromNumber: replyFromNumber, replyTo: inboundId });
         } catch (e) {
@@ -1406,7 +1429,30 @@ function createHandler(deps) {
         log(`outcome=booked-and-replied action=${datePickSlot ? 'date-pick' : 'inbound-pick'} booked=true moved=false cancelled=false`);
         return respond(200, 'booked-and-replied');
       }
-      // Booking failed: fall through to the model (logged above).
+      // Dec 9, 2026 (Michael Sosebee): a picked offered slot whose
+      // create failed NEVER falls through to the model — the model
+      // re-booked, failed again, and sent "I couldn't lock that one
+      // in" with the chosen slot dropped. Deterministic outcomes only:
+      // genuine conflict -> remaining times; other backend failure ->
+      // holding ack preserving the chosen slot + Troy flag. The
+      // no-address case above still falls through (model asks for it).
+      if (!pickBooked && pickError) {
+        const failText = isSlotTakenError(pickError)
+          ? offerOrHandoff((slots || []).filter((x) => x.startISO !== pickSlot.startISO), 'That time just got taken.', offerMax)
+          : bookingHoldText(pickSlot);
+        try {
+          await hl.sendSms({ contactId: evt.contactId, conversationId, message: failText, fromNumber: replyFromNumber, replyTo: inboundId });
+        } catch (e) {
+          log(`send failed for ${evt.contactId}: ${e.message}`);
+          return respond(200, 'send-failed');
+        }
+        if (!isSlotTakenError(pickError)) {
+          try { await hl.addTags(evt.contactId, ['appointment-reply']); } catch (e) { /* flag best-effort */ }
+          log(`BOOKING-FAILED-HOLD ${evt.contactId}: chose ${pickSlot.label}, create failed: ${pickError.message}`);
+        }
+        log(`outcome=${isSlotTakenError(pickError) ? 'pick-conflict-reoffer' : 'pick-booking-hold'} action=inbound-pick booked=false moved=false cancelled=false`);
+        return respond(200, isSlotTakenError(pickError) ? 'pick-conflict-reoffer' : 'pick-booking-hold');
+      }
     }
 
     // Dec 4, 2026 (Troy): the seller countered with times that are NOT
@@ -1775,7 +1821,7 @@ function createHandler(deps) {
       result = {
         ...result,
         text: result.action === 'book'
-          ? (slot ? `You're all set for ${slot.label}. Talk then!` : 'You got it — you are booked in.')
+          ? (slot ? `You're all set for ${ashleyLabel(slot.label)}. Talk then!` : 'You got it — you are booked in.')
           : 'Got it — Troy will take care of that.',
       };
     }
@@ -1974,14 +2020,22 @@ function createHandler(deps) {
           // 4:56 PM lesson): whatever prose the model wrote, the seller
           // hears the real booked slot — so words and calendar can never
           // split again.
-          text = `You're all set for ${slot.label}. Talk then!`;
+          text = `You're all set for ${ashleyLabel(slot.label)}. Talk then!`;
         } catch (e) {
           log(`booking failed for ${evt.contactId}: ${e.message}`);
-          // The slot could not be locked — offer the OTHER real times
-          // instead of deferring (Nov 9, Troy). Never re-offer the slot
-          // that just failed.
-          const remaining = (slots || []).filter((s) => s.startISO !== slot.startISO);
-          text = offerOrHandoff(remaining, "I couldn't lock that one in.", offerMax);
+          // Dec 9, 2026 (Michael Sosebee): "I couldn't lock that one
+          // in" + re-offer dropping the chosen slot is BANNED for an
+          // offered slot. Genuine conflict only -> remaining times.
+          // Any other backend failure -> holding ack preserving the
+          // chosen slot, flagged for Troy. Never claim it unavailable.
+          if (isSlotTakenError(e)) {
+            const remaining = (slots || []).filter((s) => s.startISO !== slot.startISO);
+            text = offerOrHandoff(remaining, 'That time just got taken.', offerMax);
+          } else {
+            text = bookingHoldText(slot);
+            try { await hl.addTags(evt.contactId, ['appointment-reply']); } catch (e2) { /* flag best-effort */ }
+            log(`BOOKING-FAILED-HOLD ${evt.contactId}: chose ${slot.label}, create failed: ${e.message}`);
+          }
         }
         } // end address-guard else
       } else {
@@ -2015,6 +2069,21 @@ function createHandler(deps) {
     // out of the thread history three times — so the final text is
     // cleaned in code against the loaded slots' real months.
     if (text) {
+      // Dec 9, 2026 (Troy): NO month/date attached to seller-facing
+      // times, ever — "Thursday, December 10 at 8:00 AM" reached
+      // Michael Sosebee (and Jacqueline Davis) because December was
+      // the slots' own month, so the foreign-month strip passed it.
+      // Strip "Weekday, Month D at" -> "Weekday at" regardless of
+      // source (template or model).
+      text = text.replace(/\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}(?= at )/g, '$1');
+      // Dec 9, 2026 (Troy): "I couldn't lock that one in" is banned
+      // seller-facing, whatever composed it. Strip the sentence; the
+      // deterministic pick paths above own booking outcomes.
+      if (/couldn't lock that one in/i.test(text)) {
+        log(`couldnt-lock phrase stripped for ${evt.contactId}: "${text}"`);
+        text = text.replace(/\s*I couldn't lock that one in\.?\s*/gi, ' ').trim();
+        if (!text) text = offerOrHandoff(slots, undefined, offerMax);
+      }
       const cleanedText = stripForeignMonth(text, slots);
       if (cleanedText !== text) {
         log(`foreign-month stripped for ${evt.contactId}: "${text}" -> "${cleanedText}"`);

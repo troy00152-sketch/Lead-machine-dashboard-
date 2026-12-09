@@ -25,6 +25,8 @@
 //   lead - sms) a bare create used to drop.
 //   hlEventId — the HighLevel event id for this booking (see below).
 //   hlSync — 'ok' | 'failed' | 'skipped-no-config' (HL write outcome).
+//   Dec 9, 2026: HL failure marks 'failed' but NEVER throws — the CC
+//   calendar record is the booking; a dead HL must not un-book a seller.
 //   hlError — the HL failure message when hlSync is 'failed'.
 //
 // HIGHLEVEL SYNC (Nov 27, 2026 — Troy: a booking must actually land
@@ -640,6 +642,31 @@ async function createAppointment(rec, event) {
     createdAt: r.createdAt != null ? r.createdAt : Date.now(),
   };
   const s = makeStore(event);
+  // Dec 9, 2026 (Troy, Michael Sosebee — PICKED TIME = BOOK + CONFIRM):
+  // create is idempotent per phone+start (a retry / double-run returns
+  // the existing booking instead of stacking twins), and a start held
+  // by a DIFFERENT seller is the one genuine refusal: slot_taken.
+  // Before this, every attempt saved a fresh record and then threw on
+  // HL sync — Michael's 3:30 and 1:00 picks each left a record while
+  // Amber told him she "couldn't lock that one in" / said nothing.
+  if (startMs != null) {
+    const existing = await loadAll(s).catch(() => []);
+    const live = existing.filter((rec) => {
+      const st = String(rec.status || '').trim().toLowerCase();
+      if (st === 'cancelled' || st === 'canceled' || st === 'deleted') return false;
+      const recStart = rec.startMs != null ? Number(rec.startMs) : toMs(rec.startISO || rec.startTime);
+      const recEnd = rec.endMs != null ? Number(rec.endMs) : toMs(rec.endISO || rec.endTime);
+      return recStart != null && recEnd != null && startMs < recEnd && (endMs == null || recStart < endMs);
+    });
+    const mine = live.find((rec) => phoneDigits10(rec.phone || rec.contactId) && phoneDigits10(rec.phone || rec.contactId) === phoneDigits10(out.phone || out.contactId)
+      && (rec.startMs != null ? Number(rec.startMs) : toMs(rec.startISO || rec.startTime)) === startMs);
+    if (mine) return mine;
+    if (live.length) {
+      const err = new Error('slot_taken: that time is already booked');
+      err.code = 'slot_taken';
+      throw err;
+    }
+  }
   await saveRecord(s, out);
   // HighLevel sync (Nov 27, 2026 — Troy: the booking must actually
   // land on the calendar): Blobs-first so the attempt is never lost,
@@ -647,24 +674,42 @@ async function createAppointment(rec, event) {
   // caller must not confirm a time that is not held on the real
   // calendar (and no appointment push fires for it). No HL token
   // configured: the Blobs booking still lands, marked skipped.
-  const cfg = hlConfig();
-  if (!cfg) {
-    out.hlSync = 'skipped-no-config';
-    console.error('[cc-appointments] HL_API_TOKEN unset — booking', out.id, 'is Blobs-only, NOT on the HL calendar');
+  // Dec 6, 2026 — skipHlSync: dialer appointments are
+  // Command-Center-native (HighLevel is being cancelled) and must
+  // never fail because a dead HL token answers. The record is
+  // Blobs-only, marked 'skipped-dialer' so the calendar badge reads
+  // "Blobs only" like any other unsynced booking.
+  if (r.skipHlSync === true) {
+    out.hlSync = 'skipped-dialer';
     await writeJson(s, recordKey(out.id), out);
   } else {
-    try {
-      const made = await createHlAppointment(out, cfg);
-      out.hlEventId = made.hlEventId;
-      out.hlContactId = made.hlContactId;
-      out.hlSync = 'ok';
+    const cfg = hlConfig();
+    if (!cfg) {
+      out.hlSync = 'skipped-no-config';
+      console.error('[cc-appointments] HL_API_TOKEN unset — booking', out.id, 'is Blobs-only, NOT on the HL calendar');
       await writeJson(s, recordKey(out.id), out);
-    } catch (e) {
-      out.hlSync = 'failed';
-      out.hlError = String((e && e.message) || e).slice(0, 200);
-      await writeJson(s, recordKey(out.id), out).catch(() => {});
-      console.error('[cc-appointments] HL sync FAILED for', out.id, out.hlError);
-      throw e;
+    } else {
+      try {
+        const made = await createHlAppointment(out, cfg);
+        out.hlEventId = made.hlEventId;
+        out.hlContactId = made.hlContactId;
+        out.hlSync = 'ok';
+        await writeJson(s, recordKey(out.id), out);
+      } catch (e) {
+        // Dec 9, 2026 (Troy, Michael Sosebee): HL sync failure must
+        // NEVER veto a picked slot. The Command Center calendar (this
+        // Blobs record) is the system of record — HighLevel is being
+        // cancelled Dec 19 and its auth is already dead. The old throw
+        // here is what made Amber say "I couldn't lock that one in"
+        // for a slot she had just offered, then re-offer without it,
+        // then send no confirmation for the next pick. Mark failed,
+        // log loudly, RETURN the booking so the seller gets booked +
+        // confirmed. Reconcile can stamp the HL twin later.
+        out.hlSync = 'failed';
+        out.hlError = String((e && e.message) || e).slice(0, 200);
+        await writeJson(s, recordKey(out.id), out).catch(() => {});
+        console.error('[cc-appointments] HL sync FAILED (booking kept on CC calendar) for', out.id, out.hlError);
+      }
     }
   }
   // Phone push: a booking exists now — tell Troy's phone. Bounded

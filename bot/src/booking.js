@@ -987,7 +987,7 @@ async function getWindowSlots(hl, config, window, now = new Date(), opts = {}) {
  * without meridiem tries AM first, then PM — the first in-schedule
  * reading wins ("9:30" = 9:30 AM; "4:30" = 4:30 PM).
  */
-function buildInSchedulePickSlot(text, namedDay, now, timeZone, daysAhead = 5) {
+function buildInSchedulePickSlot(text, namedDay, now, timeZone, daysAhead = 5, windowTimeZone) {
   if (!namedDay || !namedDay.date) return null;
   const t = String(text || '');
   const tryBuild = (hh, mm) => {
@@ -995,13 +995,17 @@ function buildInSchedulePickSlot(text, namedDay, now, timeZone, daysAhead = 5) {
     const { y, m: mo, d } = etDateParts(namedDay.date, timeZone);
     const start = zonedTimeToUtc(y, mo - 1, d, hh, mm, timeZone);
     const startISO = new Date(start).toISOString();
-    if (!inBookingWindow(startISO, timeZone)) return null;
+    // Window stays on Troy's work schedule (ET); the seller's named
+    // wall time is read in THEIR timezone (Dec 9, 2026, Michael
+    // Sosebee: a Central "1:00 PM" constructed as 1 PM Eastern booked
+    // the wrong hour and dodged the real conflict).
+    if (!inBookingWindow(startISO, windowTimeZone || timeZone)) return null;
     if (start <= now.getTime() + 60 * 60 * 1000) return null;
     if (start > now.getTime() + daysAhead * 24 * 60 * 60 * 1000) return null;
     return {
       startISO,
       endISO: new Date(start + 30 * 60 * 1000).toISOString(),
-      label: formatSlot(startISO, timeZone, now),
+      label: formatSlot(startISO, timeZone, now) + (tzShortName(timeZone) === 'Central' ? ' Central' : ''),
       synthetic: true,
     };
   };
@@ -1109,6 +1113,19 @@ function findBareTimePickSlot(text, daySlots) {
     if (h < 1 || h > 12) continue;
     const key = `${h}:${m[2]}`;
     if (!times.has(key)) times.set(key, { hour: h, minute: m[2], meridiem: null });
+  }
+  // Dec 9, 2026 (Michael Sosebee variants): a message that is ONLY
+  // digits is a bare pick in shorthand — "330" = 3:30, "1000" = 10:00,
+  // "1" = 1:00. Whole-message only, so prices/addresses never parse.
+  if (!times.size) {
+    const bare = cleaned.trim().match(/^(\d{1,2})(\d{2})?$/) || cleaned.trim().match(/^(\d)(\d{2})$/);
+    if (bare) {
+      const h = parseInt(bare[1], 10);
+      const mm = bare[2] || '00';
+      if (h >= 1 && h <= 12 && parseInt(mm, 10) < 60) {
+        times.set(`${h}:${mm}`, { hour: h, minute: mm, meridiem: null });
+      }
+    }
   }
   if (times.size !== 1) return null;
   const { hour, minute, meridiem } = [...times.values()][0];
@@ -1306,11 +1323,19 @@ function findCounterTimeSlot(text, day, pool, now, timeZone) {
 // cap to 8 (the longer list across the day) via the `max` parameter —
 // the caller tracks it as offerMax. The meridiem is stated once when
 // all times share it, exactly like Ashley's own offers.
+// Dec 9, 2026 (Troy, Michael Sosebee): seller-facing times are Ashley
+// format — "Thursday at 1:00 PM Central", NEVER "Thursday, December 10
+// at ...". Slot labels keep the date internally (disambiguation, titles);
+// anything composed for the seller strips it here.
+function ashleyLabel(label) {
+  return String(label || '').replace(/, (?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}(?= at )/, '');
+}
+
 function formatOfferQuestion(slots, max = 4) {
   const shown = (slots || []).slice(0, max);
   if (!shown.length) return null;
   const parts = shown.map((s) => {
-    const m = String(s.label || '').match(/^(.+?) at (.+)$/);
+    const m = ashleyLabel(s.label).match(/^(.+?) at (.+)$/);
     return m ? { day: m[1], time: m[2] } : null;
   });
   if (parts.every(Boolean) && new Set(parts.map((p) => p.day)).size === 1) {
@@ -1324,9 +1349,9 @@ function formatOfferQuestion(slots, max = 4) {
     const listed = times.length > 1 ? `${times.slice(0, -1).join(', ')}, or ${times[times.length - 1]}` : times[0];
     return `Would ${day} at ${listed}${sameSuffix ? suffixes[0] : ''} work for a quick chat?`;
   }
-  const labels = shown.map((s) => String(s.label || '').replace(/, [A-Z][a-z]+ \d+/, ''));
+  const labels = shown.map((s) => ashleyLabel(s.label));
   const listed = labels.length > 1 ? `${labels.slice(0, -1).join(', ')}, or ${labels[labels.length - 1]}` : labels[0];
   return `I have ${listed} — which works for you?`;
 }
 
-module.exports = { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, zonedTimeToUtc, resolveNamedDay, resolveNamedMonth, resolveSchedulingMonth, isMoveMonthMention, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, findBareTimePickSlot, buildInSchedulePickSlot, resolveDayFromHistory, formatSlot, inBookingWindow, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, spreadAcrossDay, SPREAD_ANCHORS, MORE_SPREAD_ANCHORS, parseTimeMentions, parseCounterTimes, findCounterTimeSlot, inWindowHour24, etDateParts };
+module.exports = { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, zonedTimeToUtc, resolveNamedDay, resolveNamedMonth, resolveSchedulingMonth, isMoveMonthMention, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, findBareTimePickSlot, buildInSchedulePickSlot, resolveDayFromHistory, formatSlot, inBookingWindow, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, ashleyLabel, spreadAcrossDay, SPREAD_ANCHORS, MORE_SPREAD_ANCHORS, parseTimeMentions, parseCounterTimes, findCounterTimeSlot, inWindowHour24, etDateParts };
