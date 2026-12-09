@@ -36,14 +36,6 @@
  *      thread's contact. Repairs typing survives the refresh
  *      (PANEL_FOCUS_IDS) and recomputes in place without a re-render.
  *
- * Dec 2, 2026 — ZIP fix (this file guards it too): the panel built
- * the comps address without the ZIP, so realie-comps 400'd
- * STATE_REQUIRED and the panel reported "No verified sales found"
- * while the Comps tab (ZIP'd address) got best-3, ARV $85,500, for
- * 306 Tyson St. resolvedThreadContact now carries the record's ZIP,
- * both endpoints get the ZIP'd address, and a deterministic bad-input
- * 400 surfaces as an address problem instead of a thin feed.
- *
  * Covers what is testable without the live page: vm-sandbox runs of
  * the comps functions with stubbed fetch (Realie + data provider),
  * stubbed savePanelFields (records the stamp the real one performs),
@@ -53,12 +45,10 @@
  * deploy — this suite only proves the code cannot re-introduce the
  * break.
  *
- * Falsification discipline: the original 13 checks FAIL on the
- * pre-fix file (the PR #147 base at
- * conversations-messages-room-dec2/fixed/) and PASS after the fix;
- * the 3 Dec 2 ZIP checks FAIL on the PR #150 base (pre-ZIP-fix) and
- * PASS after it. A check that cannot fail with its fix disabled
- * proves nothing.
+ * Falsification discipline: every check below FAILS on the pre-fix
+ * file (the PR #147 base at conversations-messages-room-dec2/fixed/)
+ * and PASSES after the fix. A check that cannot fail with its fix
+ * disabled proves nothing.
  *
  * No network, no sends, no store writes. Run:
  *   node conversations-run-comps-regression.js [path/to/conversations.html]
@@ -132,7 +122,25 @@ const COMPS_FNS = [
   'freshPanelComps', 'panelCompsTier', 'panelCompsTierLabel', 'panelCompsMath',
   'panelCompsFmtDate', 'panelCompsReason', 'panelCompsListing',
   'panelCompsBestRows', 'panelCompsResultHtml', 'panelCompsSection',
-  'panelCompsRepairsChanged', 'runPanelComps', 'panelCompsAddress', 'esc',
+  'panelCompsRepairsChanged', 'runPanelComps', 'esc',
+  // Dec 3, 2026 — HL 429 round: panelCompsSection() calls
+  // panelCompsAddress(), which was never in this list, so 4 checks
+  // failed pre-existing with "panelCompsAddress is not defined".
+  // Pure helper (joins address parts), no deps.
+  'panelCompsAddress',
+  // Dec 5, 2026 — 303 Elizabeth St: runPanelComps calls
+  // rankCompCandidates() (subject-aware winner ranking); without it the
+  // vm sandbox throws ReferenceError and every run returns 'error'.
+  'rankCompCandidates',
+  // Dec 8, 2026 — 825 18th Pl SW: runPanelComps calls
+  // panelThinSubjectMessage() for a found subject with 0 verified
+  // exact matches; without it the sandbox throws ReferenceError.
+  'panelThinSubjectMessage',
+  // Dec 8, 2026 ~9:47 PM — all comparable sales, starred exact three.
+  'panelAllSalesRows', 'panelContextSales', 'panelCompsAllRows',
+  // Dec 9, 2026 — frontier strip in-thread (PR #168 live-check miss:
+  // strip only rendered post-run; now pre-run too, from contact pricing).
+  'panelFrontierStrip', 'panelFrontierLoad',
 ];
 
 function compRow(address, amount, date, distance, beds, baths, sqft) {
@@ -197,13 +205,8 @@ function makeSandbox(scenario) {
     },
   };
   vm.createContext(sb);
-  /* panelCompsAddress is optional at load: the Dec 2 ZIP fix adds it,
-     so the pre-fix file has no such function — the ZIP checks below
-     must fail on their own assertions there, not at harness load. */
-  const OPTIONAL_FNS = ['panelCompsAddress'];
   COMPS_FNS.forEach(function (name) {
     const fn = extractFn(script, name);
-    if (!fn && OPTIONAL_FNS.indexOf(name) !== -1) return;
     assert.ok(fn, name + ' not found in page script');
     vm.runInContext(fn + '\nthis.' + name + ' = ' + name + ';', sb);
   });
@@ -216,6 +219,7 @@ function makeSandbox(scenario) {
 
 function providerPayload(opts) {
   opts = opts || {};
+  const best = (opts.providerBest || [compRow('900 S East St, Indianapolis, IN', 95000, '2026-01-05', 0.4, 3, 2, 1300)]);
   return {
     matched: true,
     property: Object.assign({
@@ -224,8 +228,11 @@ function providerPayload(opts) {
       listingStatus: opts.listingStatus || 'not-listed', onMarket: !!opts.onMarket,
     }, opts.property || {}),
     comps: {
-      best: ('providerBest' in opts ? opts.providerBest : [compRow('900 S East St, Indianapolis, IN', 95000, '2026-01-05', 0.4, 3, 2, 1300)]),
-      excluded: [],
+      best, excluded: [],
+      /* Dec 5, 2026 — 303 Elizabeth St: the panel ranks by VERIFIED
+         exact matches, so fixtures must carry the bedBathMatch block
+         the real engines return (matched = exact 3bd/2ba rows in best). */
+      bedBathMatch: bbMatch(best, 3, 2),
     },
   };
 }
@@ -240,14 +247,29 @@ function realiePayload(best, opts) {
       confidence: opts.confidence || 'MEDIUM',
       confidenceText: opts.confidenceText || '3 comps used, deviations noted per comp',
       best, excluded: [],
+      bedBathMatch: bbMatch(best, 3, 2),
     },
     tokensSpent: 2,
   };
 }
+/* The engines' bedBathMatch block, computed honestly from the fixture
+   rows: matched counts only the rows that survived the exact bed/bath
+   screen for the 3bd/2ba subject. A fixture without this block is the
+   pre-screen shape — the ranking correctly treats it as unscreened. */
+function bbMatch(best, beds, baths) {
+  const matched = best.filter((c) => c.beds === beds && c.baths === baths).length;
+  return {
+    subjectBeds: beds, subjectBaths: baths, matched: matched, required: 3,
+    shortfall: matched < 3, skipped: null,
+    message: matched < 3
+      ? 'Only ' + matched + ' verified ' + beds + 'bd/' + baths + 'ba match' + (matched === 1 ? '' : 'es') + ' — need 3 exact matches for MAO/LAO (no bigger-house substitutes)'
+      : null,
+  };
+}
 const BEST3 = [
   compRow('1004 Ward St, Indianapolis, IN', 100000, '2026-01-05', 0.42, 3, 2, 1200),
-  compRow('510 Contentnea St, Indianapolis, IN', 110000, '2025-12-18', 0.55, 3, 1, 1150),
-  compRow('1200 S East St, Indianapolis, IN', 120000, '2025-11-30', 0.31, 4, 2, 1500),
+  compRow('510 Contentnea St, Indianapolis, IN', 110000, '2025-12-18', 0.55, 3, 2, 1150),
+  compRow('1200 S East St, Indianapolis, IN', 120000, '2025-11-30', 0.31, 3, 2, 1500),
 ];
 
 (async function () {
@@ -281,11 +303,12 @@ const BEST3 = [
     assert.strictEqual(g.best.length, 3);
     assert.strictEqual(g.arv, 110000, 'ARV must be the mean of the best 3 (100k+110k+120k)/3');
     assert.strictEqual(g.tier, 0.70, 'ARV under $120K = 70% tier');
-    assert.strictEqual(g.mao, 77000, 'MAO = (110000 - 0) x 0.70');
-    assert.strictEqual(g.lao, 53900, 'LAO = MAO x 0.70');
+    assert.strictEqual(g.repairs, 30000, 'repairs default $30,000 (Troy, Dec 5) — never $0');
+    assert.strictEqual(g.mao, 56000, 'MAO = (110000 - 30000) x 0.70');
+    assert.strictEqual(g.lao, 39200, 'LAO = MAO x 0.70');
     assert.strictEqual(g.stamped, true, 'stamp must verify against state.selectedContact.pricing');
     assert.strictEqual(sb.__calls.savePanelFields, 1, 'savePanelFields must run exactly once');
-    assert.deepStrictEqual(sb.state.selectedContact.pricing, { arv: '110000', mao: '77000', lao: '53900' });
+    assert.deepStrictEqual(sb.state.selectedContact.pricing, { arv: '110000', mao: '56000', lao: '39200' });
     assert.ok(sb.__calls.fetch.some((u) => u.indexOf('realie-comps') !== -1), 'Realie never called');
     assert.ok(sb.__calls.fetch.some((u) => u.indexOf('data-api') !== -1), 'data provider never called');
     const out = vm.runInContext('panelCompsSection()', sb);
@@ -293,9 +316,34 @@ const BEST3 = [
     assert.ok(out.indexOf('$100,000') !== -1 && out.indexOf('$110,000') !== -1 && out.indexOf('$120,000') !== -1, 'comp prices missing from panel');
     assert.ok(out.indexOf('sold Jan 5, 2026') !== -1, 'sold date / why line missing');
     assert.ok(out.indexOf('0.42 mi') !== -1 && out.indexOf('3bd/2ba') !== -1, 'why line (distance/beds/baths) missing');
-    assert.ok(out.indexOf('$77,000') !== -1 && out.indexOf('$53,900') !== -1, 'MAO/LAO missing from panel');
+    assert.ok(out.indexOf('$56,000') !== -1 && out.indexOf('$39,200') !== -1, 'MAO/LAO missing from panel');
+    assert.ok(out.indexOf('value="30000"') !== -1, 'repairs input must show the $30,000 default');
     assert.ok(out.indexOf('Saved to contact') !== -1, 'stamped note missing');
     assert.ok(out.indexOf('Realie') !== -1, 'source line missing');
+  });
+
+  await check('repairs default $30,000: fresh panel, blank means $30K, explicit 0 means $0', async () => {
+    const sb = makeSandbox();
+    const fresh = vm.runInContext('freshPanelComps()', sb);
+    assert.strictEqual(fresh.repairs, 30000, 'fresh panel repairs must default to 30000');
+    const sb2 = makeSandbox({ provider: providerPayload(), realie: realiePayload(BEST3) });
+    await vm.runInContext('runPanelComps()', sb2);
+    assert.strictEqual(sb2.state.panelComps.repairs, 30000, 'a run prices off $30,000');
+    /* Blank the field: the math falls back to $30,000, never $0. */
+    vm.runInContext("panelCompsRepairsChanged('')", sb2);
+    assert.strictEqual(sb2.state.panelComps.repairs, 30000, 'blank repairs must mean $30,000');
+    assert.strictEqual(sb2.state.panelComps.mao, 56000, 'MAO = (110000 - 30000) x 0.70 on blank');
+    /* Explicit 0 is Troy's override and still means $0. */
+    vm.runInContext("panelCompsRepairsChanged('0')", sb2);
+    assert.strictEqual(sb2.state.panelComps.repairs, 0, 'explicit 0 must stay 0');
+    assert.strictEqual(sb2.state.panelComps.mao, 77000, 'MAO = (110000 - 0) x 0.70 on explicit 0');
+    /* 6418 5th Ct S (Dec 5): ARV $333,600 at the 82.9% tier off $30K
+       repairs — MAO $251,684, LAO $176,179 (not the $276,554 / $193,588
+       the $0-repairs screen showed). */
+    const m = vm.runInContext('panelCompsMath(333600, 30000)', sb2);
+    assert.strictEqual(m.tier, 0.829, 'ARV $333,600 = 82.9% tier');
+    assert.strictEqual(m.mao, 251684, 'MAO = (333600 - 30000) x 0.829');
+    assert.strictEqual(m.lao, 176179, 'LAO = MAO x 0.70');
   });
 
   await check('repairs input recomputes MAO/LAO in place and marks unsaved', async () => {
@@ -314,9 +362,9 @@ const BEST3 = [
   });
 
   await check('thin comps (2 of 3) withhold MAO/LAO and never stamp', async () => {
-    /* Realie returns only 2 best, so the engine falls through to the
-       provider set (same as the Comps tab) — the provider's 2 rows
-       are the thin set. */
+    /* Realie returns only 2 best — both verified exact for the 3bd/2ba
+       subject, so it wins the ranking over the provider's 1-exact set;
+       the 2-row set is thin either way (same $105,000 mean). */
     const thinProvider = providerPayload({ providerBest: [
       compRow('900 S East St, Indianapolis, IN', 100000, '2026-01-05', 0.4, 3, 2, 1300),
       compRow('910 S East St, Indianapolis, IN', 110000, '2025-12-18', 0.5, 3, 1, 1150),
@@ -334,7 +382,7 @@ const BEST3 = [
     assert.ok(out.indexOf('THIN COMPS') !== -1, 'thin warning missing');
     assert.ok(out.indexOf('MAO/LAO withheld') !== -1, 'withheld copy missing');
     assert.ok(out.indexOf('screen only') !== -1, 'screen-only ARV copy missing');
-    assert.ok(out.indexOf('$77,000') === -1 && out.indexOf('$53,900') === -1, 'MAO/LAO numbers leaked into the panel on thin comps');
+    assert.ok(out.indexOf('$77,000') === -1 && out.indexOf('$53,900') === -1 && out.indexOf('$56,000') === -1 && out.indexOf('$39,200') === -1, 'MAO/LAO numbers leaked into the panel on thin comps');
   });
 
   await check('listed with a realtor passes immediately: no MAO/LAO, no stamp', async () => {
@@ -404,7 +452,7 @@ const BEST3 = [
     const before = vm.runInContext('panelCompsSection()', sb);
     vm.runInContext('renderContactPanel()', sb);
     const after = vm.runInContext('panelCompsSection()', sb);
-    assert.ok(after.indexOf('$110,000') !== -1 && after.indexOf('$77,000') !== -1, 'result lost across a re-render');
+    assert.ok(after.indexOf('$110,000') !== -1 && after.indexOf('$56,000') !== -1, 'result lost across a re-render');
     assert.strictEqual(after, before, 're-render must be byte-identical');
   });
 
@@ -425,14 +473,13 @@ const BEST3 = [
        $85,500. The provider leg mirrors production: subject matched,
        zero usable comps. The stubbed Realie best-3 averages exactly
        $85,500 — the ARV is computed from the comps, never hardcoded.
-       MAO/LAO follow panelCompsMath at the 70% tier with repairs $0:
-       the tab's $38,000/$27,000 MAO/LAO reflect its own ~$31K repairs
-       entry, so the panel's zero-repairs values are $59,850/$41,895 —
-       the ARV and the best-3 are what must match the tab exactly. */
+       MAO/LAO follow panelCompsMath at the 70% tier with the $30,000
+       repairs default (Troy, Dec 5): (85500-30000) x 0.70 = $38,850,
+       LAO $27,195. The ARV and best-3 match the tab exactly. */
     const tysonBest = [
       compRow('305 Tyson St, Greenville, NC', 82000, '2026-01-08', 0.3, 3, 2, 1250),
       compRow('1205 Fleming St, Greenville, NC', 85500, '2025-12-12', 0.6, 3, 2, 1300),
-      compRow('400 Tyson St, Greenville, NC', 89000, '2025-11-20', 0.4, 3, 1, 1180),
+      compRow('400 Tyson St, Greenville, NC', 89000, '2025-11-20', 0.4, 3, 2, 1180),
     ];
     const sb = makeSandbox({
       contact: { name: 'Christiana Alston', address1: '306 Tyson St', city: 'Greenville', state: 'NC', zip: '27834', market: 'Carolina', phone: '2525550148' },
@@ -450,11 +497,11 @@ const BEST3 = [
     assert.strictEqual(g.best.length, 3);
     assert.strictEqual(g.arv, 85500, 'ARV must be the mean of the stubbed best-3, the tab figure');
     assert.strictEqual(g.tier, 0.70, 'ARV under $120K = 70% tier');
-    assert.strictEqual(g.mao, 59850, 'MAO = (85500 - 0) x 0.70');
-    assert.strictEqual(g.lao, 41895, 'LAO = MAO x 0.70');
+    assert.strictEqual(g.mao, 38850, 'MAO = (85500 - 30000) x 0.70');
+    assert.strictEqual(g.lao, 27195, 'LAO = MAO x 0.70');
     assert.strictEqual(g.stamped, true, 'stamp must verify against state.selectedContact.pricing');
     assert.strictEqual(sb.__calls.savePanelFields, 1, 'savePanelFields must run exactly once');
-    assert.deepStrictEqual(sb.state.selectedContact.pricing, { arv: '85500', mao: '59850', lao: '41895' });
+    assert.deepStrictEqual(sb.state.selectedContact.pricing, { arv: '85500', mao: '38850', lao: '27195' });
     const out = vm.runInContext('panelCompsSection()', sb);
     assert.ok(out.indexOf('306 Tyson St, Greenville, NC 27834') !== -1, 'panel does not show the ZIP\'d address');
     assert.ok(out.indexOf('$85,500') !== -1, 'ARV missing from panel');
@@ -539,6 +586,46 @@ const BEST3 = [
     assert.strictEqual(listing({ listingStatus: 'not-listed' }).pass, false);
     assert.strictEqual(listing({ onMarket: true }).pass, true);
     assert.strictEqual(listing({}).pass, false);
+  });
+
+  await check('frontier strip + Sam ladder visible PRE-RUN, honest empty state', async () => {
+    const sb = makeSandbox();
+    const out = vm.runInContext('panelCompsSection()', sb);
+    assert.ok(out.indexOf('id="panelFrontierStrip"') !== -1, 'frontier strip missing pre-run');
+    assert.ok(out.indexOf('Buyer Liquidity') !== -1 && out.indexOf('Deed-Watch') !== -1 && out.indexOf('Title Pre-Clearance') !== -1, 'frontier title missing pre-run');
+    assert.ok(out.indexOf('Sam ladder: no ARV/MAO/LAO on this contact yet') !== -1, 'honest empty ladder state missing');
+    assert.ok(out.indexOf('Load frontier signals for this ZIP') !== -1, 'frontier load button missing pre-run');
+    assert.strictEqual((out.match(/id="panelFrontierStrip"/g) || []).length, 1, 'strip must render exactly once');
+  });
+
+  await check('frontier strip pre-run populates Sam ladder from contact ARV/MAO/LAO', async () => {
+    const sb = makeSandbox();
+    sb.state.selectedContact.pricing = { arv: '61807', mao: '22265', lao: '15585' };
+    const out = vm.runInContext('panelCompsSection()', sb);
+    assert.ok(out.indexOf('Sam ladder (ARV $61,807)') !== -1, 'ladder ARV from contact missing');
+    assert.ok(out.indexOf('open <b>$15,585</b>') !== -1, 'ladder open (LAO) missing');
+    assert.ok(out.indexOf('ceiling <b>$22,265</b>') !== -1, 'ladder ceiling (MAO) missing');
+    assert.ok(out.indexOf('No exploding offer') !== -1, 'no-exploding rule missing from ladder');
+  });
+
+  await check('frontier strip after ok run: single strip, ladder from run numbers', async () => {
+    const sb = makeSandbox({ provider: providerPayload(), realie: realiePayload(BEST3) });
+    await vm.runInContext('runPanelComps()', sb);
+    const out = vm.runInContext('panelCompsSection()', sb);
+    assert.strictEqual((out.match(/id="panelFrontierStrip"/g) || []).length, 1, 'strip duplicated after run');
+    assert.strictEqual((out.match(/id="panelFrontierBox"/g) || []).length, 1, 'frontier box id duplicated after run');
+    assert.ok(out.indexOf('open <b>$39,200</b>') !== -1 && out.indexOf('ceiling <b>$56,000</b>') !== -1, 'ladder not populated from run MAO/LAO');
+  });
+
+  await check('frontier ladder withheld on listed PASS, strip still visible', async () => {
+    const sb = makeSandbox({ provider: providerPayload({ listingStatus: 'active', onMarket: true }), realie: realiePayload(BEST3) });
+    sb.state.selectedContact.pricing = { arv: '61807', mao: '22265', lao: '15585' };
+    await vm.runInContext('runPanelComps()', sb);
+    assert.strictEqual(sb.state.panelComps.status, 'listed');
+    const out = vm.runInContext('panelCompsSection()', sb);
+    assert.ok(out.indexOf('id="panelFrontierStrip"') !== -1, 'strip missing on listed PASS');
+    assert.ok(out.indexOf('Sam ladder withheld') !== -1, 'ladder must be withheld on listed PASS');
+    assert.ok(out.indexOf('open <b>$15,585</b>') === -1, 'stale contact ladder must not show on listed PASS');
   });
 
   await check('existing panel pieces untouched', async () => {

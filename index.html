@@ -6800,22 +6800,27 @@ function renderCompOfferLine(arv, mao, lao){
   const mid = Math.round((lao + mao) / 2);
   const pct = (v) => Math.max(0, Math.min(100, ((v - lao) / (arv - lao)) * 100));
   const money = (v) => '$' + Number(v).toLocaleString();
-  const marker = (v, label, color) => {
+  /* Mobile label stagger (Dec 9): LAO/TARGET/MAO cluster at the left
+     when ARV is far right, and their labels garbled into each other
+     on a phone. Alternate label rows (dot stays on the line, label
+     block drops a row) so clustered markers never overlap. */
+  const marker = (v, label, color, row) => {
     const p = pct(v);
     const shift = p <= 0 ? 'translateX(0)' : (p >= 100 ? 'translateX(-100%)' : 'translateX(-50%)');
     return '<div style="position:absolute;left:' + p.toFixed(1) + '%;top:-5px;transform:' + shift + ';text-align:center">'
       + '<div style="width:14px;height:14px;border-radius:50%;background:' + color + ';border:2px solid var(--card);margin:0 auto"></div>'
-      + '<div style="font-size:11px;font-weight:700;color:' + color + ';white-space:nowrap;margin-top:4px">' + label + '</div>'
-      + '<div style="font-size:11px;color:var(--text);white-space:nowrap">' + money(v) + '</div></div>';
+      + '<div style="margin-top:' + (row ? 30 : 4) + 'px">'
+      + '<div style="font-size:11px;font-weight:700;color:' + color + ';white-space:nowrap">' + label + '</div>'
+      + '<div style="font-size:11px;color:var(--text);white-space:nowrap">' + money(v) + '</div></div></div>';
   };
   box.innerHTML = '<div style="background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 14px 8px">'
     + '<div style="font-size:12px;color:var(--muted);margin-bottom:16px">📏 <strong style="color:var(--text)">Offer number line</strong> — open at LAO, target the midpoint, never above MAO. ARV is the ceiling of value, not an offer.</div>'
-    + '<div style="position:relative;height:6px;background:var(--line);border-radius:3px;margin:0 6px 46px">'
+    + '<div style="position:relative;height:6px;background:var(--line);border-radius:3px;margin:0 6px 78px">'
     + '<div style="position:absolute;left:0;width:' + pct(mao).toFixed(1) + '%;top:0;bottom:0;background:var(--green);opacity:.45;border-radius:3px"></div>'
-    + marker(lao, 'LAO · open', 'var(--green)')
-    + marker(mid, 'TARGET', 'var(--blue)')
-    + marker(mao, 'MAO · ceiling', 'var(--text)')
-    + marker(arv, 'ARV', 'var(--muted)')
+    + marker(lao, 'LAO · open', 'var(--green)', 0)
+    + marker(mid, 'TARGET', 'var(--blue)', 1)
+    + marker(mao, 'MAO · ceiling', 'var(--text)', 0)
+    + marker(arv, 'ARV', 'var(--muted)', 1)
     + '</div></div>';
 }
 function renderCompPayoff(mao, lao){
