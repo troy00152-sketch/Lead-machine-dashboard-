@@ -2037,7 +2037,26 @@ function __checkInboundAnswerWatch() {
   if (!watch || watch.recovering) return;
   var call = watch.call;
   if (!call) { __recoverInboundAnswer(watch.legKey); return; }
-  if (call.state === 'ringing' || __sdkRingtonePlaying()) { __recoverInboundAnswer(watch.legKey); return; }
+  // Dec 9, 2026 — inbound answer fix: 'ringing' ALONE no longer
+  // proves the answer was ignored. The SDK maps its Answering
+  // state to 'ringing', and answer() stops the ringtone only after
+  // its guards pass — so ringing + ringtone STOPPED means the
+  // answer TOOK and the bridge is still forming. The old watch
+  // recovered at 2.5s on state alone and hung up that live leg,
+  // leaving the caller ringing (Troy Dec 9). Only a still-playing
+  // ringtone proves a silently-ignored answer. Ringing with the
+  // ringtone stopped gets one extension, then the leg is adopted
+  // (the status poll confirms bridged/ended) — never hung up.
+  if (__sdkRingtonePlaying()) { __recoverInboundAnswer(watch.legKey); return; }
+  if (call.state === 'ringing') {
+    if (!watch.extended) {
+      watch.extended = true;
+      setTimeout(function () { __checkInboundAnswerWatch(); }, 4000);
+      return;
+    }
+    __adoptLiveInboundCall(__liveCallFor(call) || call);
+    return;
+  }
   var live = __liveCallFor(call);
   if (live && live !== call) { __recoverInboundAnswer(watch.legKey); return; }
   if (call.state === 'hangup' || call.state === 'destroy' || call.state === 'recovering') { __recoverInboundAnswer(watch.legKey); return; }
