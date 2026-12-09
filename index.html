@@ -7021,9 +7021,20 @@ function compLoadForAddr(){
 function compArvDivergence(){
   const avg = compPickAvg();
   const picked = compPickedRows();
-  const ps = picked.filter(r => r.ppsf);
+  /* WIDENED APPRAISER TIER (Dec 9, 2026 — 825 18th Pl SW cross-surface
+     mismatch): picked prices are sqft-ADJUSTED to the subject, so the
+     $/sqft cross-check must run on the same adjusted basis
+     (adjustedAmount / subject sqft). Running it on the raw sale
+     $/sqft double-counts size — Comps tab withheld MAO/LAO
+     ($61,807 vs $53,569, 13% apart) while Conversations Run Comps
+     showed MAO $22,265 / LAO $15,585 off the same ARV. On the
+     adjusted basis the two methods reconcile by construction; the
+     LOW-confidence widened label still carries the caution. Normal
+     (unadjusted) sets are unchanged: raw $/sqft, same 10% hold. */
+  const ps = picked.filter(r => r.adjustedAmount != null || r.ppsf);
   if(!avg || !compSubjectSqft || !ps.length) return { avg: avg || 0, ppsfVal: null, diverges: false };
-  const ppsfVal = Math.round(ps.reduce((s,r)=>s+r.ppsf,0)/ps.length * compSubjectSqft);
+  const effPpsf = r => (r.adjustedAmount != null ? r.adjustedAmount / compSubjectSqft : r.ppsf);
+  const ppsfVal = Math.round(ps.reduce((s,r)=>s+effPpsf(r),0)/ps.length * compSubjectSqft);
   const diverges = avg > 0 && Math.abs(avg - ppsfVal)/avg > 0.10;
   return { avg, ppsfVal, diverges };
 }
@@ -7168,8 +7179,11 @@ function renderCompList(){
     const avgDist = (picked.reduce((s,r)=>s+(Number(r.distance)||0),0)/picked.length).toFixed(2);
     let recon = '';
     if(compSubjectSqft && ps.length){
-      const ppsfVal = Math.round(ps.reduce((s,r)=>s+r.ppsf,0)/ps.length * compSubjectSqft);
-      recon = ' · $/sqft method: $' + ppsfVal.toLocaleString();
+      /* Same adjusted-basis $/sqft method as compArvDivergence — the
+         pick bar must never print a different reconciliation number
+         than the divergence gate used (Dec 9, 825 cross-surface). */
+      const ppsfVal = compArvDivergence().ppsfVal;
+      if(ppsfVal != null) recon = ' · $/sqft method: $' + ppsfVal.toLocaleString();
     }
     let conf = '';
     if(compConfidence){
