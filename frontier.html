@@ -1,0 +1,42 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Frontier Modules — Command Center</title>
+<style>body{font-family:system-ui;background:#0f1420;color:#e8ecf4;margin:0;padding:20px}a{color:#7cc4ff}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}.card{background:#182032;border:1px solid #2a3752;border-radius:14px;padding:16px}input,select,button{width:100%;padding:10px;margin:5px 0;border-radius:8px;border:1px solid #33415e;background:#0f1420;color:#fff;box-sizing:border-box}button{background:#2563eb;cursor:pointer;font-weight:700}pre{white-space:pre-wrap;background:#0b0f18;padding:10px;border-radius:8px;max-height:300px;overflow:auto}.muted{color:#9fb0c9;font-size:13px}label{font-size:13px;color:#c6d2e6}</style></head>
+<body><p><a href="/index.html">← Command Center</a></p><h1>🚀 Frontier Modules</h1>
+<p class="muted">Buyer liquidity &amp; deed-watch · Sam voice-to-contract ladder · Title pre-clearance · White-label tenant layer. Draft/flag only — nothing sends, no billing, ceilings hard.</p>
+<div class="grid">
+<section class="card"><h2>1. Buyer Liquidity &amp; Deed-Watch</h2>
+<label>Record kind</label><select id="kind"><option value="closed">Closed assignment outcome</option><option value="bid">Buyer bid</option><option value="deed">County deed sale</option></select>
+<input id="zip" placeholder="ZIP e.g. 46201"><input id="price" type="number" placeholder="Price $"><input id="sqft" type="number" placeholder="Sq ft">
+<input id="buyer" placeholder="Buyer / entity name"><input id="address" placeholder="Address (optional)">
+<label><input type="checkbox" id="cash" style="width:auto"> Cash purchase</label>
+<button onclick="record()">Record + compute liquidity</button><button onclick="state()">Refresh ZIP liquidity</button><pre id="out1">Loading…</pre></section>
+<section class="card"><h2>2. Sam Voice-to-Contract + Amber</h2>
+<input id="arv" type="number" placeholder="Verified ARV $"><input id="mao" type="number" placeholder="MAO / hard ceiling $"><input id="lao" type="number" placeholder="LAO / opening $">
+<input id="repairs" type="number" value="30000" placeholder="Repairs $">
+<button onclick="sam()">Build concession ladder + LOI draft</button><pre id="out2">Verified comps required — Sam never invents numbers, never exceeds ceiling, no exploding offer. LOI draft only until Troy review / auto-LOI rules pass.</pre></section>
+<section class="card"><h2>3. Title-Curative Pre-Clearance</h2>
+<div id="signals"></div><button onclick="titleCheck()">Run pre-clearance flags</button>
+<pre id="out3">Unknown stays unknown — this is not a title clearance.</pre></section>
+<section class="card"><h2>4. White-Label SaaS (Leadmachine OS)</h2>
+<input id="slug" placeholder="Tenant slug e.g. acme-homes">
+<select id="plan"><option value="starter">Starter $297/mo</option><option value="pro">Pro $397/mo</option><option value="os">OS $497/mo</option></select>
+<label><input type="checkbox" id="telnyxByo" style="width:auto"> BYO Telnyx sub-account + A2P</label><br>
+<label><input type="checkbox" id="dataKeysByo" style="width:auto"> BYO flat-rate data keys (env names only)</label>
+<button onclick="tenant()">Validate tenant architecture</button>
+<pre id="out4">Validation/isolation design only — no tenant provisioned, no billing, internal pipeline untouched.</pre></section>
+</div>
+<script>
+const API='/.netlify/functions/cc-frontier-api';
+const sigKeys=[['codeViolations','Open code violations'],['taxDelinquent','Tax delinquent'],['openPermits','Open permits'],['probate','Probate / heirship'],['municipalLiens','Municipal liens/fines'],['redTag','Red-tag (walk)'],['floodZone','FEMA flood zone (walk)']];
+document.getElementById('signals').innerHTML=sigKeys.map(([k,l])=>`<label>${l}</label><select id="sig-${k}"><option value="">Unknown / not checked</option><option value="true">Yes — present</option><option value="false">No — checked clear</option></select>`).join('');
+async function call(action,body,out){const el=document.getElementById(out);el.textContent='Working…';
+ try{const r=await fetch(API+'?action='+action,{method:body?'POST':'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+ const d=await r.json();el.textContent=JSON.stringify(d,null,2);return d;}catch(e){el.textContent='Error: '+e.message;}}
+const v=id=>document.getElementById(id).value;
+function record(){call('record',{kind:v('kind'),zip:v('zip'),price:v('price'),sqft:v('sqft'),buyer:v('buyer'),address:v('address'),cash:document.getElementById('cash').checked},'out1');}
+function state(){call('state&zip='+encodeURIComponent(v('zip')),null,'out1');}
+function sam(){call('sam-plan',{arv:v('arv'),mao:v('mao'),lao:v('lao'),repairs:v('repairs')},'out2');}
+function titleCheck(){const s={};sigKeys.forEach(([k])=>{const x=v('sig-'+k);if(x!=='')s[k]=x==='true';});call('title-check',{signals:s},'out3');}
+function tenant(){call('tenant-plan',{slug:v('slug'),plan:v('plan'),telnyxByo:document.getElementById('telnyxByo').checked,dataKeysByo:document.getElementById('dataKeysByo').checked},'out4');}
+state();
+</script></body></html>

@@ -620,6 +620,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <div class="nav-sec">System</div>
       <button class="nav-item" data-nav="settings"><span class="ico">⚙️</span> Settings</button>
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
+      <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
     </nav>
     <div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
@@ -1317,6 +1318,24 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
             <div><label class="lbl">Repairs ($)</label><input class="field" id="compRepairs" type="number" value="30000" placeholder="Enter repairs" oninput="calcComp()" /></div>
           </div>
           <div id="compResult" style="margin-top:14px"></div>
+          <div id="compFrontierBox" style="margin-top:14px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px">
+            <div style="font-weight:800;font-size:13px">🚀 Buyer Liquidity · Deed-Watch · Title Pre-Clearance</div>
+            <p style="color:var(--muted);font-size:12px;margin:6px 0">Lives here next to ARV/MAO/LAO and the map pins. Liquidity calibrates from recorded closed outcomes, buyer bids, and deed sales by ZIP. Title flags: unknown stays unknown — not a clearance. Sam ladder: open at LAO, hard ceiling MAO, trade timeline/closing costs before price.</p>
+            <button class="btn" onclick="loadCompFrontier()">Load frontier signals for this ZIP</button>
+            <a class="btn" href="/frontier.html" style="text-decoration:none">Frontier Modules (admin)</a>
+            <div id="compFrontierOut" style="font-size:13px;margin-top:8px"></div>
+          </div>
+          <script>
+          function loadCompFrontier(){
+            var addr=(document.getElementById('compListAddr')||{}).value||(document.getElementById('qoAddr')||{}).value||'';
+            var m=String(addr).match(/\b(\d{5})\b/); var zip=m?m[1]:'';
+            var out=document.getElementById('compFrontierOut'); out.textContent='Loading…';
+            fetch('/.netlify/functions/cc-frontier-api?action=state&zip='+encodeURIComponent(zip)).then(function(r){return r.json();}).then(function(d){
+              var L=d.liquidity||{};
+              out.innerHTML='ZIP '+(L.zip||zip||'—')+': '+(L.calibratedPpsf?'<b>$'+L.calibratedPpsf+'/sqft</b> calibrated buyer liquidity':'no recorded outcomes/bids/deeds for this ZIP yet — record them in Frontier Modules')+' · sample '+(L.sampleSize||0)+' · confidence '+(L.confidence||'None')+'<br>🏛️ Title pre-clearance: check code/tax/permits/probate/liens in Frontier Modules before LOI; unknown is not clear.';
+            }).catch(function(e){out.textContent='Frontier signals unavailable: '+e.message;});
+          }
+          </script>
           <div id="compOfferLine" style="margin-top:14px"></div>
           <div id="compPayoff" style="margin-top:14px"></div>
           <div id="compTierTable" style="margin-top:14px"></div>
