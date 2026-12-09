@@ -193,6 +193,30 @@
       <textarea id="enrollText" rows="4" placeholder="…or paste CSV text here (header + rows)" style="width:100%;margin-top:8px"></textarea>
       <div class="muted" id="enrollResult" style="margin-top:8px"></div>
     </div>
+
+    <div class="card" id="scrubCard">
+      <h2>Investor Scrub — pull queued leads out of a workflow</h2>
+      <p class="muted">Paste phone numbers (comma or newline separated). For each number in the selected market that is still <code>queued</code> with no reply/appointment tag, this removes the send-gate tags (<code>lead - sms</code>, <code>lead - cold call</code>, <code>lead - ppl</code>, <code>bad-number</code>) so the engine ends it without sending, and stamps the scrub tag. Contacts and conversations are never deleted, nobody is messaged, and protected numbers are always skipped.</p>
+      <div class="filters">
+        <label>Market
+          <select id="scrubMarket">
+            <option value="alabama" selected>Alabama</option>
+            <option value="indianapolis">Indianapolis</option>
+            <option value="carolina">Carolina</option>
+            <option value="kansascity">Kansas City</option>
+            <option value="cleveland">Cleveland</option>
+            <option value="florida">Florida</option>
+            <option value="dayton">Dayton</option>
+          </select>
+        </label>
+        <label>Scrub tag <input id="scrubTag" type="text" value="investor-scrubbed-dec9"></label>
+        <button class="btn small primary" id="btnScrub" type="button">Run Investor Scrub</button>
+      </div>
+      <textarea id="scrubPhones" rows="5" placeholder="Phones to scrub — comma or newline separated" style="width:100%;margin-top:8px"></textarea>
+      <textarea id="scrubProtected" rows="2" placeholder="Protected phones — never scrubbed (comma or newline separated)" style="width:100%;margin-top:8px"></textarea>
+      <div class="muted" id="scrubResult" style="margin-top:8px"></div>
+      <div class="muted" id="scrubRemoved" style="margin-top:8px;white-space:pre-wrap;word-break:break-all"></div>
+    </div>
   </section>
 
   <!-- ============ SMART LISTS TAB ============ -->
@@ -1164,6 +1188,97 @@ document.getElementById('btnEnrollCsv').addEventListener('click', async function
     var landed = partial ? partial.enrolled : done;
     out.textContent = 'Enroll failed' + (landed ? ' after ' + landed + ' of ' + parsed.contacts.length + ' enrolled' : '') + ': ' + String((e && e.message) || e) + (landed ? ' — the enrolled rows landed; re-paste only the rest.' : '');
   } finally { btn.disabled = false; }
+});
+
+/* ---- investor scrub (Dec 9, 2026 — Troy: pull the 144 Birmingham
+   investors out of the Alabama queue, no SMS wasted on them) ----
+   No unenroll endpoint exists; the engine gate ends an enrollment
+   with none of the active-lead send tags as ended-inactive with no
+   send (cc-workflow-engine.js activeLeadTags). Scrub = remove those
+   gate tags from QUEUED records in one market only, stamp a scrub
+   tag, skip protected numbers and anyone with a reply/appointment
+   tag. Contacts/conversations untouched, nobody messaged. */
+var SCRUB_GATE_TAGS = ['lead - sms', 'lead - cold call', 'lead - ppl', 'bad-number'];
+function scrubNormPhone(raw) {
+  var d = String(raw == null ? '' : raw).replace(/\D/g, '');
+  if (d.length === 10) return '+1' + d;
+  if (d.length === 11 && d.charAt(0) === '1') return '+' + d;
+  return d ? '+' + d : '';
+}
+function scrubParsePhones(text) {
+  var seen = {}, out = [];
+  String(text == null ? '' : text).split(/[\s,;]+/).forEach(function (tok) {
+    var p = scrubNormPhone(tok);
+    if (p && p.length >= 11 && !seen[p]) { seen[p] = true; out.push(p); }
+  });
+  return out;
+}
+/* One looked-up contact -> scrub verdict. Pure; regression-tested. */
+function scrubEligibility(contact, market) {
+  if (!contact) return 'notFound';
+  var tags = Array.isArray(contact.tags) ? contact.tags : [];
+  if (tags.some(function (t) { return /reply|appointment/i.test(String(t)); })) return 'skippedReplied';
+  if (String(contact.market || '').trim().toLowerCase() !== String(market || '').trim().toLowerCase()) return 'notQueued';
+  if (String(contact.stage || '').trim().toLowerCase() !== 'queued') return 'notQueued';
+  return 'remove';
+}
+document.getElementById('btnScrub').addEventListener('click', async function () {
+  var out = document.getElementById('scrubResult');
+  var removedEl = document.getElementById('scrubRemoved');
+  var phones = scrubParsePhones(document.getElementById('scrubPhones').value);
+  var protectedSet = {};
+  scrubParsePhones(document.getElementById('scrubProtected').value).forEach(function (p) { protectedSet[p] = true; });
+  var market = document.getElementById('scrubMarket').value;
+  var scrubTag = String(document.getElementById('scrubTag').value || '').trim() || 'investor-scrubbed-dec9';
+  if (!phones.length) { out.textContent = 'Paste at least one phone number first.'; return; }
+  var btn = document.getElementById('btnScrub');
+  btn.disabled = true;
+  var counts = { listed: phones.length, removed: 0, skippedProtected: 0, skippedReplied: 0, notQueued: 0, notFound: 0, errors: 0 };
+  var removedPhones = [], errorDetails = [];
+  function render(done) {
+    out.textContent = (done ? 'Scrub done. ' : 'Scrubbing… ') +
+      'listed ' + counts.listed + ' · removed ' + counts.removed +
+      ' · skippedProtected ' + counts.skippedProtected +
+      ' · skippedReplied ' + counts.skippedReplied +
+      ' · notQueued ' + counts.notQueued +
+      ' · notFound ' + counts.notFound +
+      ' · errors ' + counts.errors +
+      (errorDetails.length ? ' — ' + errorDetails.slice(0, 5).join('; ') : '');
+    removedEl.textContent = removedPhones.length ? 'Removed (' + removedPhones.length + '): ' + removedPhones.join(', ') : '';
+  }
+  render(false);
+  try {
+    for (var i = 0; i < phones.length; i++) {
+      var phone = phones[i];
+      if (protectedSet[phone]) { counts.skippedProtected++; render(false); continue; }
+      try {
+        var r = await api('cc-enroll-api?action=list&phone=' + encodeURIComponent(phone));
+        var contacts = (r.data && r.data.contacts) || [];
+        var contact = null;
+        for (var j = 0; j < contacts.length; j++) {
+          if (String(contacts[j].market || '').trim().toLowerCase() === market) { contact = contacts[j]; break; }
+        }
+        if (!contact) contact = contacts[0] || null;
+        var verdict = scrubEligibility(contact, market);
+        if (verdict !== 'remove') { counts[verdict]++; render(false); continue; }
+        var pr = await enrollPost({ action: 'tag', phone: phone, remove: SCRUB_GATE_TAGS, add: [scrubTag] });
+        if (pr.status >= 200 && pr.status < 300 && pr.data && pr.data.ok !== false) {
+          counts.removed++; removedPhones.push(phone);
+        } else {
+          counts.errors++;
+          errorDetails.push(phone + ' HTTP ' + pr.status + ' ' + JSON.stringify(pr.data || {}).slice(0, 120));
+        }
+      } catch (e) {
+        counts.errors++;
+        errorDetails.push(phone + ' ' + String((e && e.message) || e));
+      }
+      render(false);
+    }
+  } finally {
+    btn.disabled = false;
+    render(true);
+    loadContacts();
+  }
 });
 
 /* ---- selection ---- */
