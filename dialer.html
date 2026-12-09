@@ -1399,6 +1399,8 @@ async function answerOutboundLeg(call) {
   } else {
     // Re-apply the speaker route — answer() can reset the sink.
     __spkApply();
+    __attachRemoteAudio(call);
+    if (typeof __startRemoteReattach === 'function') __startRemoteReattach(call);
     if (typeof call.updateRemoteMediaStream === 'function') call.updateRemoteMediaStream();
     if (__outboundAnswerWatch && __outboundAnswerWatch.call === call) {
       setTimeout(__checkOutboundAnswerWatch, 2500);
@@ -2079,6 +2081,7 @@ function __adoptLiveOutboundCall(call) {
   __stopSdkRingtone(call);
   state.agentCall = call;
   __attachRemoteAudio(call);
+  if (typeof __startRemoteReattach === 'function') __startRemoteReattach(call);
   __stopRingback();
   if (typeof call.updateRemoteMediaStream === 'function') call.updateRemoteMediaStream();
   __spkApply();
@@ -2131,7 +2134,17 @@ function __checkOutboundAnswerWatch() {
   if (!watch || watch.recovering) return;
   var call = watch.call;
   if (!call) { __recoverOutboundAnswer(watch.legKey); return; }
-  if (call.state === 'ringing' || __sdkRingtonePlaying()) { __recoverOutboundAnswer(watch.legKey); return; }
+  // Dec 9: 'ringing' alone does not prove a failed answer — SDK
+  // maps Answering to 'ringing' and stops ringtone only after
+  // guards pass. Ringing + ringtone stopped = answer took, bridge
+  // forming; recovering here orphaned the media leg (Paula call:
+  // answered, neither side could hear). Extend once, then adopt.
+  if (__sdkRingtonePlaying()) { __recoverOutboundAnswer(watch.legKey); return; }
+  if (call.state === 'ringing') {
+    if (!watch.extended) { watch.extended = true; setTimeout(__checkOutboundAnswerWatch, 4000); return; }
+    __adoptLiveOutboundCall(__liveCallFor(call) || call);
+    return;
+  }
   var live = __liveCallFor(call);
   if (live && live !== call) { __recoverOutboundAnswer(watch.legKey); return; }
   if (call.state === 'hangup' || call.state === 'destroy' || call.state === 'recovering') { __recoverOutboundAnswer(watch.legKey); return; }

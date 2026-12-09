@@ -5228,6 +5228,8 @@ async function answerOutboundLeg(call) {
   } else {
     // Re-apply the speaker route — answer() can reset the sink.
     __spkApply();
+    __attachRemoteAudio(call);
+    if (typeof __startRemoteReattach === 'function') __startRemoteReattach(call);
     if (typeof call.updateRemoteMediaStream === 'function') call.updateRemoteMediaStream();
     if (__outboundAnswerWatch && __outboundAnswerWatch.call === call) {
       setTimeout(__checkOutboundAnswerWatch, 2500);
@@ -5685,7 +5687,7 @@ function __startRemoteReattach(call) {
       tries++;
       try {
         var live = (typeof callState !== 'undefined' && callState && (callState.agentCall === call || callState.inboundCall === call)) ? call : null;
-        if (!live || !callState.active || tries > 10) { try { clearInterval(__reattachTimer); } catch (e) {} __reattachTimer = null; return; }
+        if (!live || !callState.active || tries > 20) { try { clearInterval(__reattachTimer); } catch (e) {} __reattachTimer = null; return; }
         var audio = document.getElementById('remoteAudio');
         if (!audio) return;
         if (live.remoteStream && audio.srcObject !== live.remoteStream) {
@@ -5725,6 +5727,37 @@ async function __answerLeg(call) {
 /* The leg is verified live — make it the call: stop every ringtone,
    attach its audio, show Connected with the working End button, and
    start the status poll (which starts the duration timer on bridged). */
+
+/* Media-path verification (Dec 9 permanent fix): bridged on the
+   server is not proof audio flows in this tab. Check the remote
+   stream actually has a live audio track; if not, re-attach +
+   updateRemoteMediaStream and say so loud instead of silent. */
+function __verifyMediaFlow(call) {
+  setTimeout(function () {
+    try {
+      var live = __liveCallFor(call) || call;
+      var stream = live && live.remoteStream;
+      var tracks = stream && stream.getAudioTracks ? stream.getAudioTracks() : [];
+      var flowing = tracks.some(function (t) { return t && t.readyState === 'live' && t.enabled !== false; });
+      if (!flowing) {
+        __attachRemoteAudio(live);
+        if (live && typeof live.updateRemoteMediaStream === 'function') live.updateRemoteMediaStream();
+        __startRemoteReattach(live);
+        setTimeout(function () {
+          try {
+            var l2 = __liveCallFor(call) || call;
+            var s2 = l2 && l2.remoteStream;
+            var t2 = s2 && s2.getAudioTracks ? s2.getAudioTracks() : [];
+            if (!t2.some(function (t) { return t && t.readyState === 'live'; }) && callState.active) {
+              toast('No audio stream yet — check microphone/speaker, or end and redial. The call is connected on the server.');
+              setCallStatus('Connected — no audio stream detected');
+            }
+          } catch (e) {}
+        }, 4000);
+      }
+    } catch (e) {}
+  }, 3000);
+}
 function __adoptLiveInboundCall(call) {
   __inboundAnswerWatch = null;
   __stopSdkRingtone(call);
@@ -5734,6 +5767,7 @@ function __adoptLiveInboundCall(call) {
   callState.phone = callState.inboundPhone;
   __attachRemoteAudio(call);
   __startRemoteReattach(call);
+  __verifyMediaFlow(call);
   setCallStatus('Connected');
   showCallBox('Connected');
   // The banner is the in-call control now (End stays on screen), and
@@ -5863,6 +5897,8 @@ function __adoptLiveOutboundCall(call) {
   __stopSdkRingtone(call);
   callState.agentCall = call;
   __attachRemoteAudio(call);
+  if (typeof __startRemoteReattach === 'function') __startRemoteReattach(call);
+  if (typeof __verifyMediaFlow === 'function') __verifyMediaFlow(call);
   __stopRingback();
   if (typeof call.updateRemoteMediaStream === 'function') call.updateRemoteMediaStream();
   __spkApply();
@@ -5916,7 +5952,17 @@ function __checkOutboundAnswerWatch() {
   if (callState.bridged) { __outboundAnswerWatch = null; return; }
   var call = watch.call;
   if (!call) { __recoverOutboundAnswer(watch.legKey); return; }
-  if (call.state === 'ringing' || __sdkRingtonePlaying()) { __recoverOutboundAnswer(watch.legKey); return; }
+  // Dec 9: 'ringing' alone does not prove a failed answer — SDK
+  // maps Answering to 'ringing' and stops ringtone only after
+  // guards pass. Ringing + ringtone stopped = answer took, bridge
+  // forming; recovering here orphaned the media leg (Paula call:
+  // answered, neither side could hear). Extend once, then adopt.
+  if (__sdkRingtonePlaying()) { __recoverOutboundAnswer(watch.legKey); return; }
+  if (call.state === 'ringing') {
+    if (!watch.extended) { watch.extended = true; setTimeout(__checkOutboundAnswerWatch, 4000); return; }
+    __adoptLiveOutboundCall(__liveCallFor(call) || call);
+    return;
+  }
   var live = __liveCallFor(call);
   if (live && live !== call) { __recoverOutboundAnswer(watch.legKey); return; }
   if (call.state === 'hangup' || call.state === 'destroy' || call.state === 'recovering') { __recoverOutboundAnswer(watch.legKey); return; }
@@ -6616,6 +6662,17 @@ async function startCall(phone, from) {
   setCallButtons(true, false);
   setCallStatus('Calling…');
   try {
+    // Fail loud BEFORE dialing: no mic = seller hears silence.
+    try {
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        var __mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+        __mic.getTracks().forEach(function (t) { t.stop(); });
+      }
+    } catch (__micErr) {
+      if (__micErr && (__micErr.name === 'NotAllowedError' || __micErr.name === 'SecurityError')) {
+        throw new Error('Microphone blocked — allow the microphone for this site, then call again. Nobody was dialed.');
+      }
+    }
     await ensureRtc(cfg);
     setAudioStatus('🟢 Audio connected — answered sellers will ring in here.', true);
     // Flag BEFORE the start call: the server creates the agent leg
