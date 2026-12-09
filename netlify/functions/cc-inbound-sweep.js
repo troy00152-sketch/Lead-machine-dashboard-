@@ -898,7 +898,19 @@ async function sweep(event, opts) {
     // Sam route (Nov 27, 2026): the Sam leg times out at 30s, so a
     // Sam pairing still ringing past 45s is definitively dead — end
     // it on the faster clock instead of the 2-minute one.
-    const ringEndMs = rec.route === 'sam' ? 45000 : RING_END_MS;
+    // Ring-then-Sam backstop (Dec 9): Troy's browser ring budget
+    // (15s) spent, hangup event lost -> Sam gets the call now.
+    if (rec.route === 'ring-then-sam' && !rec.samAttempted && !rec.agentAnswered && ageMs > 20000) {
+      try {
+        await webhook.attemptSamFallback(event, callId);
+        const fresh = await callApi._thread.loadPairings(event);
+        if (fresh && fresh.calls && fresh.calls[callId]) pairings.calls[callId] = fresh.calls[callId];
+      } catch (e) {
+        console.error('[cc-inbound-sweep] Sam transition failed for ' + callId + ':', (e && e.message) || e);
+      }
+      continue;
+    }
+    const ringEndMs = rec.route === 'sam' ? Math.max(45000, (rec.samStartedAt || rec.startedAt || now) - (rec.startedAt || now) + 45000) : RING_END_MS;
     if (!rec.agentAnswered && !rec.fallbackAwaitingAmd && (!rec.fallbackLeg || rec.fallbackFailed) && ageMs > ringEndMs) {
       try {
         const v = voiceLib();

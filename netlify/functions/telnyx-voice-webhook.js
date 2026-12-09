@@ -550,7 +550,7 @@ async function applyThreadCallEvent(evt, event, state) {
     // it, so the caller rang forever. Record it: the watchdog's
     // stuck-call flag surfaces lastError, and the inbound sweep
     // retries a stalled answer (see cc-inbound-sweep.js case (c)).
-    const answered = await safeVoice(() => v.answer(rec.sellerLeg), 'answer inbound leg (pending merge)');
+    const answered = await safeVoice(() => voiceLib().answer(rec.sellerLeg), 'answer inbound leg (pending merge)');
     if (answered === null) rec.lastError = 'inbound-answer-failed';
   }
   if (canBridge() && rec.status !== 'bridged' && rec.status !== 'ended' && rec.status !== 'machine') {
@@ -698,7 +698,18 @@ async function applyThreadCallEvent(evt, event, state) {
         // the fallback is unavailable (flag off, already attempted)
         // does the call end here.
         let fallbackDialed = false;
-        if (rec.direction === 'inbound' && rec.status === 'ringing' && !rec.agentAnswered) {
+        if (rec.direction === 'inbound' && rec.status === 'ringing' && !rec.agentAnswered && rec.route === 'ring-then-sam' && !rec.samAttempted) {
+          // Troy did not answer after a few rings -> Sam answers.
+          fallbackDialed = await transitionToSam(event, rec, Date.now());
+          if (!fallbackDialed) {
+            fallbackDialed = await trySamBrowserFallback(event, rec, Date.now());
+          }
+        } else if (rec.direction === 'inbound' && rec.status === 'ringing' && !rec.agentAnswered && rec.route === 'sam' && !rec.samAnswered) {
+          // Sam leg died before answering (e.g. ElevenLabs credits
+          // out): ring Troy once more, never hang up on the seller.
+          fallbackDialed = await trySamBrowserFallback(event, rec, Date.now());
+        }
+        if (!fallbackDialed && rec.direction === 'inbound' && rec.status === 'ringing' && !rec.agentAnswered) {
           const fb = await tryPstnFallback(pairings, rec, event);
           fallbackDialed = !!(fb && fb.attempted && fb.fallbackLeg);
         }
@@ -1168,7 +1179,9 @@ async function handleInboundCall(evt, event) {
   if (isSamCall(fromStr, toStr)) {
     const gate = await samEnabled(event);
     if (gate.enabled) {
-      return handleInboundCallSam(evt, event, fromStr, toStr, callControlId, pairings, now);
+      // Troy Dec 9 ~5:50 PM: ring Troy personally first; no answer
+      // after a few rings -> Sam answers and books.
+      return handleInboundCallBrowser(evt, event, fromStr, toStr, callControlId, pairings, now, { ringThenSam: true });
     }
     console.warn(
       '[telnyx-voice-webhook] Sam disabled (' + gate.reason + ', on=' + gate.on + ' mode=' + gate.mode +
@@ -1184,7 +1197,13 @@ async function handleInboundCall(evt, event) {
 // own credential, and an inbound call must reach whichever tab Troy
 // is looking at. First answer wins; the losers are hung up when the
 // winner answers.
-async function handleInboundCallBrowser(evt, event, fromStr, toStr, callControlId, pairings, now, opts) {
+// Dial Troy's browser legs for a ringing inbound caller. Shared by
+// the normal browser path and the Sam-failure fallback (Dec 9,
+// 2026): when Sam's ElevenLabs leg dies before answering (e.g.
+// ElevenLabs credits exhausted — error 3000 'agent not available',
+// every Sam call failed Dec 3-9 while the free tier sat at 0), the
+// caller must ring Troy instead of being hung up on.
+async function dialBrowserLegs(event, toStr, callControlId, now, timeoutSecs) {
   const v = voiceLib();
   // Ring EVERY known voice credential at once (Nov 26, 2026): the
   // Conversations tab and the Dialer tab each hold their own
@@ -1257,7 +1276,7 @@ async function handleInboundCallBrowser(evt, event, fromStr, toStr, callControlI
             // this leg to the ringing caller the moment Troy taps
             // Answer — see createAgentLeg linkTo note.
             linkTo: callControlId,
-            timeoutSecs: 20,
+            timeoutSecs: timeoutSecs || 20,
             commandId: 'inb-' + String(callControlId).slice(-8) + '-' + i + '-' + now.toString(36),
             clientState: { kind: 'thread-call-agent', key: callControlId, sellerCallControlId: callControlId },
           }),
@@ -1268,6 +1287,120 @@ async function handleInboundCallBrowser(evt, event, fromStr, toStr, callControlI
   for (const r of dialResults) {
     if (r.status === 'fulfilled' && r.value && r.value.callControlId) agentLegs.push(r.value.callControlId);
   }
+  return { agentLegs, uris, skippedStale };
+}
+
+// Sam-failure fallback: ring Troy's browser for a caller Sam could
+// not take. Mutates rec in place; returns true when a browser leg
+// is ringing (caller stays on the line), false when nobody can be
+// rung (caller then ends as missed, as before).
+async function trySamBrowserFallback(event, rec, now) {
+  if (!rec || rec.samFallbackAttempted) return false;
+  rec.samFallbackAttempted = true;
+  const callControlId = rec.sellerLeg || rec.key;
+  let dialed;
+  try {
+    dialed = await dialBrowserLegs(event, rec.to || '', callControlId, now || Date.now());
+  } catch (e) {
+    console.error('[telnyx-voice-webhook] Sam browser fallback dial failed:', (e && e.message) || e);
+    return false;
+  }
+  if (!dialed.agentLegs.length) return false;
+  rec.agentLegs = dialed.agentLegs;
+  rec.agentLeg = dialed.agentLegs[0];
+  rec.route = 'sam-fallback-browser';
+  rec.samRoutedToBrowser = true;
+  rec.hunt = 'hunting';
+  rec.noAgentUri = false;
+  rec.status = 'ringing';
+  rec.lastError = 'sam-unavailable-browser-fallback';
+  if (dialed.skippedStale && dialed.skippedStale.length) rec.presenceSkipped = dialed.skippedStale;
+  try {
+    const push = pushLib();
+    if (push && typeof push.notifyInboundCall === 'function') {
+      await push.notifyInboundCall({ phone: rec.phone, callId: callControlId, at: now || Date.now() }, event);
+    }
+  } catch (e) {
+    console.error('[telnyx-voice-webhook] Sam fallback push failed:', (e && e.message) || e);
+  }
+  return true;
+}
+
+
+// Ring-then-Sam transition (Troy, Dec 9 ~5:50 PM): seller numbers
+// ring Troy personally first; if he does not answer after a few
+// rings, the call goes directly to Sam, who answers and books.
+// This dials Sam for a caller already ringing; mutates rec.
+async function transitionToSam(event, rec, now) {
+  if (!rec || rec.samAttempted) return false;
+  rec.samAttempted = true;
+  rec.samStartedAt = now || Date.now();
+  const callControlId = rec.sellerLeg || rec.key;
+  let samLeg = null;
+  let dialError = '';
+  for (let attempt = 0; attempt < 2 && !samLeg; attempt++) {
+    if (attempt) await sleep(1000);
+    try {
+      const leg = await voiceLib().dialSamLeg({
+        callControlId,
+        from: rec.phone,
+        dialedNumber: rec.to,
+        commandId: 'sam-' + String(callControlId).slice(-8) + '-' + (now || Date.now()).toString(36),
+        clientState: { kind: 'sam-call', key: callControlId, sellerCallControlId: callControlId },
+      });
+      if (leg && leg.callControlId) samLeg = leg.callControlId;
+    } catch (e) {
+      dialError = String((e && e.message) || e);
+      console.error('[telnyx-voice-webhook] Sam transition dial failed for ' + callControlId + ': ' + dialError);
+    }
+  }
+  if (!samLeg) {
+    rec.samDialFailed = true;
+    rec.lastError = 'sam-dial-failed: ' + dialError;
+    return false;
+  }
+  rec.samLeg = samLeg;
+  rec.agentLeg = samLeg;
+  rec.agentLegs = [samLeg];
+  rec.route = 'sam';
+  rec.hunt = 'sam';
+  rec.noAgentUri = false;
+  rec.status = 'ringing';
+  return true;
+}
+
+// Sweep backstop: browser-leg hangup event lost -> Sam still gets
+// the call after Troy's ring budget.
+async function attemptSamFallback(event, callId) {
+  const pairings = await callApi._thread.loadPairings(event);
+  const rec = pairings.calls[callId];
+  if (!rec) return { attempted: false, reason: 'unknown call' };
+  if (rec.route !== 'ring-then-sam' || rec.samAttempted || rec.agentAnswered || rec.status !== 'ringing') {
+    return { attempted: false, reason: 'not-ring-then-sam' };
+  }
+  for (const legId of Array.from(new Set(rec.agentLegs || []))) {
+    await safeVoice(() => voiceLib().hangup(legId), 'hangup presumed-dead browser leg (Sam transition)');
+  }
+  rec.agentLegs = [];
+  rec.agentLeg = null;
+  const ok = await transitionToSam(event, rec, Date.now());
+  if (!ok) {
+    // Sam could not be dialed: ring Troy once more rather than
+    // hanging up on the seller.
+    const back = await trySamBrowserFallback(event, rec, Date.now());
+    if (!back) {
+      rec.status = 'ended';
+      rec.endedAt = Date.now();
+      await safeVoice(() => voiceLib().hangup(rec.sellerLeg), 'hangup inbound leg (Sam transition failed)');
+    }
+  }
+  rec.updatedAt = Date.now();
+  await callApi._thread.savePairings(pairings, event);
+  return { attempted: true, samDialed: ok };
+}
+
+async function handleInboundCallBrowser(evt, event, fromStr, toStr, callControlId, pairings, now, opts) {
+  const { agentLegs, uris, skippedStale } = await dialBrowserLegs(event, toStr, callControlId, now, opts && opts.ringThenSam ? 15 : 20);
   const rec = {
     key: callControlId,
     phone: fromStr || '',
@@ -1292,6 +1425,11 @@ async function handleInboundCallBrowser(evt, event, fromStr, toStr, callControlI
     rec.samDisabledReason = opts.samDisabledReason;
     rec.samRoutedToBrowser = true;
   }
+  if (opts && opts.ringThenSam) {
+    rec.route = 'ring-then-sam';
+    rec.samPending = true;
+    rec.hunt = agentLegs.length ? 'ringing-troy-then-sam' : 'sam';
+  }
   if (skippedStale.length) rec.presenceSkipped = skippedStale;
   pairings.calls[callControlId] = rec;
   // The agent can answer before this save lands — merge any signal
@@ -1300,8 +1438,12 @@ async function handleInboundCallBrowser(evt, event, fromStr, toStr, callControlI
   // normally does this never ran for a stashed event).
   await callApi._thread.mergePending(event, callControlId, rec);
   if (rec.agentAnswered && !rec.sellerAnswered) {
-    const answered = await safeVoice(() => v.answer(rec.sellerLeg), 'answer inbound leg (pending merge)');
+    const answered = await safeVoice(() => voiceLib().answer(rec.sellerLeg), 'answer inbound leg (pending merge)');
     if (answered === null) rec.lastError = 'inbound-answer-failed';
+  }
+  if (opts && opts.ringThenSam && !agentLegs.length && !rec.agentAnswered) {
+    // Nobody to ring (no live browser): Sam takes it immediately.
+    await transitionToSam(event, rec, now);
   }
   rec.updatedAt = Date.now();
   await callApi._thread.savePairings(pairings, event);
@@ -1375,6 +1517,8 @@ async function handleInboundCallSam(evt, event, fromStr, toStr, callControlId, p
     updatedAt: now,
     hunt: 'sam',
     noAgentUri: false,
+    samAttempted: true,
+    samStartedAt: now,
   };
   pairings.calls[callControlId] = rec;
   await callApi._thread.savePairings(pairings, event);
@@ -1410,7 +1554,7 @@ async function handleInboundCallSam(evt, event, fromStr, toStr, callControlId, p
   // answered, answer the inbound leg now (same as the browser path).
   await callApi._thread.mergePending(event, callControlId, rec);
   if (rec.agentAnswered && !rec.sellerAnswered) {
-    const answered = await safeVoice(() => v.answer(rec.sellerLeg), 'answer inbound leg (pending merge)');
+    const answered = await safeVoice(() => voiceLib().answer(rec.sellerLeg), 'answer inbound leg (pending merge)');
     if (answered === null) rec.lastError = 'inbound-answer-failed';
     else {
       // Inbound: answering IS the human signal — the caller is a
@@ -1470,6 +1614,12 @@ async function handleInboundCallSam(evt, event, fromStr, toStr, callControlId, p
         callControlId +
         ' (' + dialError + ')'
     );
+    const back = await trySamBrowserFallback(event, rec, Date.now());
+    if (back) {
+      rec.updatedAt = Date.now();
+      await callApi._thread.savePairings(pairings, event);
+      return { handled: true, inbound: true, route: 'sam-fallback-browser', status: 'ringing', samLeg: null, samDialFailed: true };
+    }
     await safeVoice(() => v.hangup(rec.sellerLeg), 'hangup inbound leg (Sam dial failed)');
   }
   return { handled: true, inbound: true, route: 'sam', status: 'ringing', samLeg: samLeg || null, samDialFailed: !samLeg };
@@ -1890,6 +2040,7 @@ exports._test = {
   applyCallEvent,
   handleInboundCall,
   attemptPstnFallback,
+  attemptSamFallback,
   tryPstnFallback,
   verifySignature,
   logMissedCallBackstop,
@@ -1918,3 +2069,4 @@ exports._test = {
 // The scheduled sweep (cc-inbound-sweep.js) drives the PSTN fallback
 // for pairings whose agent-leg hangups never arrived.
 exports.attemptPstnFallback = attemptPstnFallback;
+exports.attemptSamFallback = attemptSamFallback;
