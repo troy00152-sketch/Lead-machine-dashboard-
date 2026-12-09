@@ -344,6 +344,58 @@ function isLotSubjectForComps(subj) {
   return false;
 }
 
+
+/* ALL COMPARABLE SALES (Dec 8, 2026 ~9:47 PM, Troy: "let it show all
+   the comparable sales and just match the three exact ones if there
+   is any" + STAR the exact three used for math). exactBedBath is a
+   factual bed/bath verdict per sale: true only when every subject
+   leg on record is known on the comp and equal; false on any
+   mismatch/unverifiable leg; null for lots / unknown subject (no
+   match can be claimed). Pricing still uses ONLY best (the starred
+   exact three when 3+ verified candidates exist). */
+function exactBedBathFor(subj, c, isVacant) {
+  if (isVacant) return null;
+  const bedsKnown = !!(subj && !isMissingCount(subj.beds));
+  const bathsKnown = !!(subj && !isMissingCount(subj.baths));
+  if (!bedsKnown && !bathsKnown) return null;
+  if (bedsKnown && (isMissingCount(c.beds) || Number(c.beds) !== Number(subj.beds))) return false;
+  if (bathsKnown && (isMissingCount(c.baths) || Number(c.baths) !== Number(subj.baths))) return false;
+  return true;
+}
+function allSalesOut(res) {
+  const bestSet = new Set(res.best || []);
+  const candSet = new Set(res.candidates || []);
+  const reasonByComp = new Map();
+  for (const e of (res.excluded || [])) {
+    if (e && e.comp && !reasonByComp.has(e.comp)) reasonByComp.set(e.comp, e.reason);
+  }
+  const seen = new Set();
+  const out = [];
+  function push(c) {
+    if (!c || !c.address) return;
+    const key = String(c.address) + '|' + (c.amount == null ? '' : c.amount) + '|' + (c.date || '');
+    if (seen.has(key)) return;
+    seen.add(key);
+    const starred = bestSet.has(c);
+    const exact = c.exactBedBath === true;
+    out.push(Object.assign({}, compOut(c), {
+      exactMatch: exact,
+      starred,
+      inBest: starred,
+      disposition: starred ? 'best' : (candSet.has(c) ? 'exact' : (exact ? 'exact-excluded' : 'context')),
+      reason: starred ? null : (reasonByComp.get(c) || null),
+    }));
+  }
+  (res.candidates || []).forEach(push);
+  (res.excluded || []).forEach(e => push(e && e.comp));
+  (res.unverified || []).forEach(push);
+  const dist = r => (r.distance == null || Number(r.distance) >= 99) ? Infinity : Number(r.distance);
+  out.sort((a, b) => (dist(a) - dist(b)) || ((b.starred ? 1 : 0) - (a.starred ? 1 : 0)) ||
+    ((b.exactMatch ? 1 : 0) - (a.exactMatch ? 1 : 0)) ||
+    ((a.amount || 0) - (b.amount || 0)) || String(a.address).localeCompare(String(b.address)));
+  return out;
+}
+
 function analyzeComps(subj, comps, today) {
   today = today || todayParts();
   const excluded = [];
@@ -354,6 +406,7 @@ function analyzeComps(subj, comps, today) {
   const isVacant = subj.vacant === true || String((subj && subj.propertyType) || '').toUpperCase().includes('VACANT');
 
   for (const c of comps) {
+    c.exactBedBath = exactBedBathFor(subj, c, isVacant);
     if (!c.amount || c.amount < 5000) {
       excluded.push({ comp: c, reason: 'nominal/zero-amount transfer — not sales evidence' });
       continue;
@@ -557,6 +610,8 @@ function compOut(c) {
     photoUrl: c.photoUrl || null,
     // MLS only when the row provably came from the MLS-filtered
     // request; rows from the "Both" fallback stay the generic label.
+    exactMatch: c.exactBedBath === true,
+    exactBedBath: c.exactBedBath != null ? c.exactBedBath : null,
     source: c.rowSource === 'MLS' ? 'MLS' : 'data provider',
   };
 }
@@ -733,10 +788,10 @@ exports.handler = async (event) => {
         ppsfCheck: res.ppsfCheck != null ? Math.round(res.ppsfCheck) : null,
         confidence: res.confidence,
         confidenceText: res.confidenceText,
-        best: res.best.map(compOut),
-        excluded: res.excluded.map(e => ({
-          address: e.comp.address,
-          amount: e.comp.amount != null ? Math.round(e.comp.amount) : null,
+        best: res.best.map(c => Object.assign({}, compOut(c), { starred: true, inBest: true, disposition: 'best' })),
+        allSales: allSalesOut(res),
+        excluded: res.excluded.map(e => Object.assign({}, compOut(e.comp), {
+          starred: false,
           reason: e.reason,
         })),
         upperPocket: [],
@@ -863,4 +918,4 @@ exports.handler = async (event) => {
   }
 };
 
-exports._test = { parseAddress, parseSubject, parseCompRow, analyzeComps, armsFromSituation, bodyOk, isMissingCount, bedBathLabel, isLotSubjectForComps, applyCallerFacts };
+exports._test = { parseAddress, parseSubject, parseCompRow, analyzeComps, exactBedBathFor, allSalesOut, armsFromSituation, bodyOk, isMissingCount, bedBathLabel, isLotSubjectForComps, applyCallerFacts };

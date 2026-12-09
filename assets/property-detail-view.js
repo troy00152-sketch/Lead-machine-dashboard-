@@ -9,9 +9,11 @@
 // ("Deal Insights" and "Deal AI" are our own Sellability/AI signals).
 // Pure HTML builders over a `view` object — the page supplies real lookup
 // data; missing data renders "—", never invented. Photos: the carousel
-// shows the provider photo + fresh aerials (county + Esri snapshot —
-// Google Street View was REMOVED Dec 5, 2026, Troy); the Zillow link-out
-// is the path to the full set. Tests run on fixtures only — zero live calls.
+// shows the real house first — provider photo, then Street View
+// headings (back Dec 7/8, 2026, Troy: house picture pops up on
+// screen), then fresh aerials (county + Esri snapshot, pin + address
+// label in header); the Zillow link-out is the path to the full set.
+// Tests run on fixtures only — zero live calls.
 (function (root) {
   'use strict';
 
@@ -47,11 +49,11 @@
   }
 
   // ---- Photo carousel ----
-  // photos: [{src, label}]. Provider photo first, then fresh aerials
-  // (county, then Esri snapshot).
+  // photos: [{src, label}]. Provider photo first, then Street View
+  // headings, then fresh aerials (county, then Esri snapshot).
   // Registers the gallery for the page lightbox (same mechanism as the
   // subject-card gallery) when running in the browser.
-  function carouselHtml(photos, zillowUrl) {
+  function carouselHtml(photos, zillowUrl, address) {
     photos = (photos || []).filter(function (p) { return p && p.src; });
     var out = '';
     if (!photos.length) {
@@ -73,11 +75,18 @@
         });
         thumbs += '</div>';
       }
-      out = '<div style="margin-bottom:10px">'
+      var svPhoto = photos.filter(function (p) { return p.sv && p.metaLoc; })[0];
+      out = '<div id="' + gid + '_wrap"' + (svPhoto ? ' data-sv-meta="' + esc(svPhoto.metaLoc) + '"' : '') + ' style="margin-bottom:10px">'
+        + '<div style="position:relative;width:100%;max-width:520px">'
         + '<img id="' + gid + '_main" src="' + esc(main.src) + '" alt="' + esc(main.label || 'Property photo') + '" '
         + 'onclick="openCompLightbox(\'' + gid + '\',0)" title="Click to zoom" '
-        + 'style="width:100%;max-width:520px;border-radius:10px;border:1px solid var(--line);display:block;cursor:zoom-in" '
+        + 'style="width:100%;border-radius:10px;border:1px solid var(--line);display:block;cursor:zoom-in" '
         + 'onerror="this.style.display=\'none\'">'
+        /* Pin + address label overlay (Dec 8, 2026): identity on the
+           image itself, aerial or Street View — never guess which
+           house this is. */
+        + (address ? '<div style="position:absolute;top:8px;left:8px;max-width:90%;background:rgba(0,0,0,.65);color:#fff;border-radius:8px;padding:4px 8px;font-size:12px;font-weight:700">📍 ' + esc(address) + '</div>' : '')
+        + '</div>'
         + '<div id="' + gid + '_label" style="font-size:12px;color:var(--muted);margin-top:4px">' + esc(main.label || 'Property photo') + ' — ' + photos.length + ' photo' + (photos.length === 1 ? '' : 's') + ' · click to zoom 🔍</div>'
         + (function () {
             /* Capture-date + distance chip for the main photo (Dec 5,
@@ -235,7 +244,7 @@
       + '<div style="font-size:19px;font-weight:800">' + esc(v.address || 'Property') + '</div>'
       + '<div style="color:var(--muted);font-size:13px;margin:2px 0 8px">' + esc(addr2) + (v.county ? ' · ' + esc(v.county) : '') + '</div>'
       + '<div style="font-size:13px;margin-bottom:8px">' + esc(facts.join(' · ') || '—') + '</div>'
-      + carouselHtml(v.photos || [], v.zillowUrl || '')
+      + carouselHtml(v.photos || [], v.zillowUrl || '', fullAddr)
       + viewLinksHtml(v)
       + '<div style="font-size:13px;line-height:1.6;margin-bottom:8px">'
       + '<div>👤 <strong>' + esc(v.owner || '—') + '</strong></div>'
@@ -262,6 +271,7 @@
       + chip('Units', dash(v.units || 1)) + chip('Lot Size', lot)
       + chip('Owner', dash(v.owner)) + chip('Last Sale', v.lastSale && v.lastSale.amount != null ? money(v.lastSale.amount) + (v.lastSale.date ? ' · ' + fmtDate(String(v.lastSale.date).slice(0, 10)) : '') : '—')
       + chip('APN', dash(v.apn))
+      + chip('Assessor Market Value', v.countyValue != null ? money(v.countyValue) + (v.assessedYear ? ' (' + esc(String(v.assessedYear)) + ')' : '') : '—')
       + '</div>'
       + '<div style="font-size:13px;line-height:1.5;margin-top:10px"><span style="color:var(--muted)">Legal Description:</span> ' + (v.legalDescription ? esc(v.legalDescription) : '—') + '</div>';
   }
@@ -331,7 +341,8 @@
     return '<div class="prop-grid">'
       + chip('Value', value != null ? money(value) + ' <span style="color:var(--muted);font-size:11px">(avg of AVM + County)</span>' : '—')
       + chip('AVM', avmV != null ? money(avmV) : '—')
-      + chip('County', county != null ? money(county) : '—')
+      + chip('County (assessor market)', county != null ? money(county) + (v.assessedYear ? ' (' + esc(String(v.assessedYear)) + ')' : '') : '—')
+      + chip('Assessed', v.assessedValue != null ? money(v.assessedValue) : '—')
       + chip('Listing', v.listing && v.listing.price ? money(v.listing.price) : '—')
       + chip('Rent', v.rent != null ? money(v.rent) + ' /mo' : '—')
       + chip('Tax', v.tax != null ? money(v.tax) + (v.taxYear ? ' (' + esc(String(v.taxYear)) + ')' : '') : '—')

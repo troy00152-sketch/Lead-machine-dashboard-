@@ -267,7 +267,9 @@ let _blobs = null;
 try { _blobs = require('@netlify/blobs'); } catch (e) { _blobs = null; }
 let _storeOverride = null; // tests only (see _test)
 
-// Cache version (Dec 5, 2026 — 303 Elizabeth St): bumped v1 -> v2
+// Cache version: v3 (Dec 8, 2026) adds comps.allSales (all comparable
+// sales, exact/starred flags) — v2 bodies lack it, so they are orphaned
+// and each address re-pulls once. Earlier: (Dec 5, 2026 — 303 Elizabeth St): bumped v1 -> v2
 // because v1 entries predate the bed/bath exact-match screen — a
 // cached v1 body can hold the unscreened Dec 2 trio (517 McKinley +
 // 1211 Fleming + 1303 Colonial for a 3bd/1ba subject) with no
@@ -275,7 +277,7 @@ let _storeOverride = null; // tests only (see _test)
 // entries are orphaned by the bump; every address re-pulls once
 // (~$0.15) and is re-cached under the screen-aware shape.
 function cacheKeyFor(normalizedAddress) {
-  return 'v2:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return 'v3:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 function getCacheStore(event) {
@@ -464,10 +466,33 @@ function mapRealieSubject(p, input, fallbackAddress) {
   if (owner.ownerName2) flags.push('two_owners_on_record');
 
   const fullAddress = loc.addressFull || fallbackAddress || '';
+  /* Dec 8, 2026 (825 18th Pl SW Property Detail): the detail view needs
+     city/state/zip/county + a composed mailing address — Realie carries
+     them split (propertyLocation / currentOwner.ownerStreet…), and
+     dropping them rendered the detail header as just "1 unit" with
+     blank owner lines even though the record was found. */
+  const mailing = owner.ownerFullAddress
+    || ([owner.ownerStreet, owner.ownerCity, owner.ownerState].filter(Boolean).join(', ')
+      + (owner.ownerZipCode ? ' ' + owner.ownerZipCode : '')).trim()
+    || null;
+  const saleHistory = (Array.isArray(p.salesHistory) ? p.salesHistory : [])
+    .filter((s) => s && numOrNull(s.salePrice) != null)
+    .map((s) => ({ date: isoDateOf(s.saleDate), amount: numOrNull(s.salePrice),
+      seller: s.grantor || null, buyer: (s.grantee && s.grantee.length > 1) ? s.grantee : null }));
   const property = {
     owner1: owner.ownerName || null,
     owner2: owner.ownerName2 || null,
-    mailingAddress: owner.ownerFullAddress || null,
+    mailingAddress: mailing,
+    city: loc.city || (p.propertyIdentification && p.propertyIdentification.city) || null,
+    state: loc.state || (p.propertyIdentification && p.propertyIdentification.state) || null,
+    zipCode: loc.zipCode || null,
+    county: loc.county || (p.propertyIdentification && p.propertyIdentification.county) || null,
+    units: numOrNull(p.generalInformation && p.generalInformation.numberOfUnits) || null,
+    stories: numOrNull(building.stories),
+    garage: building.garage === true ? 'Yes' : (building.garage === false ? 'No' : null),
+    pool: building.pool === true ? 'Yes' : (building.pool === false ? 'No' : null),
+    saleHistory: saleHistory.length ? saleHistory : null,
+    assessedYear: numOrNull(val.assessmentYear != null ? val.assessmentYear : val.marketValueYear),
     absentee,
     apn: p.parcelId || null,
     legalDescription: (p.legalInformation && p.legalInformation.legalDescription) || null,
@@ -669,6 +694,58 @@ function isFactLessComp(c) {
   return !(Number(c && c.sqft) > 0) && !(Number(c && c.beds) > 0);
 }
 
+
+/* ALL COMPARABLE SALES (Dec 8, 2026 ~9:47 PM, Troy: "let it show all
+   the comparable sales and just match the three exact ones if there
+   is any" + STAR the exact three used for math). exactBedBath is a
+   factual bed/bath verdict per sale: true only when every subject
+   leg on record is known on the comp and equal; false on any
+   mismatch/unverifiable leg; null for lots / unknown subject (no
+   match can be claimed). Pricing still uses ONLY best (the starred
+   exact three when 3+ verified candidates exist). */
+function exactBedBathFor(subj, c, isVacant) {
+  if (isVacant) return null;
+  const bedsKnown = !!(subj && !isMissingCount(subj.beds));
+  const bathsKnown = !!(subj && !isMissingCount(subj.baths));
+  if (!bedsKnown && !bathsKnown) return null;
+  if (bedsKnown && (isMissingCount(c.beds) || Number(c.beds) !== Number(subj.beds))) return false;
+  if (bathsKnown && (isMissingCount(c.baths) || Number(c.baths) !== Number(subj.baths))) return false;
+  return true;
+}
+function allSalesOut(res) {
+  const bestSet = new Set(res.best || []);
+  const candSet = new Set(res.candidates || []);
+  const reasonByComp = new Map();
+  for (const e of (res.excluded || [])) {
+    if (e && e.comp && !reasonByComp.has(e.comp)) reasonByComp.set(e.comp, e.reason);
+  }
+  const seen = new Set();
+  const out = [];
+  function push(c) {
+    if (!c || !c.address) return;
+    const key = String(c.address) + '|' + (c.amount == null ? '' : c.amount) + '|' + (c.date || '');
+    if (seen.has(key)) return;
+    seen.add(key);
+    const starred = bestSet.has(c);
+    const exact = c.exactBedBath === true;
+    out.push(Object.assign({}, compOut(c), {
+      exactMatch: exact,
+      starred,
+      inBest: starred,
+      disposition: starred ? 'best' : (candSet.has(c) ? 'exact' : (exact ? 'exact-excluded' : 'context')),
+      reason: starred ? null : (reasonByComp.get(c) || null),
+    }));
+  }
+  (res.candidates || []).forEach(push);
+  (res.excluded || []).forEach(e => push(e && e.comp));
+  (res.unverified || []).forEach(push);
+  const dist = r => (r.distance == null || Number(r.distance) >= 99) ? Infinity : Number(r.distance);
+  out.sort((a, b) => (dist(a) - dist(b)) || ((b.starred ? 1 : 0) - (a.starred ? 1 : 0)) ||
+    ((b.exactMatch ? 1 : 0) - (a.exactMatch ? 1 : 0)) ||
+    ((a.amount || 0) - (b.amount || 0)) || String(a.address).localeCompare(String(b.address)));
+  return out;
+}
+
 function analyzeComps(subj, comps, today) {
   today = today || todayParts();
   const excluded = [];
@@ -678,6 +755,7 @@ function analyzeComps(subj, comps, today) {
   const isVacant = String((subj && subj.propertyType) || '').toUpperCase().includes('VACANT');
 
   for (const c of comps) {
+    c.exactBedBath = exactBedBathFor(subj, c, isVacant);
     if (Array.isArray(c.saleFlags) && c.saleFlags.length) {
       excluded.push({ comp: c, reason: `flagged transfer (${c.saleFlags.join(' + ')}) — distressed/non-arm's-length sale per Realie sales history, not arm's-length sales evidence` });
       continue;
@@ -912,6 +990,8 @@ function compOut(c) {
     similarityScore: c.similarityScore != null ? c.similarityScore : null,
     apn: c.apn || null,
     legalDescription: c.legalDescription || null,
+    exactMatch: c.exactBedBath === true,
+    exactBedBath: c.exactBedBath != null ? c.exactBedBath : null,
     source: 'Realie',
   };
 }
@@ -927,14 +1007,14 @@ function shapeCompsResult(res, returnedCount) {
     ppsfCheck: res.ppsfCheck != null ? Math.round(res.ppsfCheck) : null,
     confidence: res.confidence,
     confidenceText: res.confidenceText,
-    best: res.best.map(compOut),
-    excluded: res.excluded.map(e => ({
-      address: e.comp.address,
-      amount: e.comp.amount != null ? Math.round(e.comp.amount) : null,
+    best: res.best.map(c => Object.assign({}, compOut(c), { starred: true, inBest: true, disposition: 'best' })),
+    allSales: allSalesOut(res),
+    excluded: res.excluded.map(e => Object.assign({}, compOut(e.comp), {
+      starred: false,
       reason: e.reason,
     })),
-    upperPocket: (res.upperPocket || []).map(compOut),
-    asIsAnchor: res.asIsAnchor ? compOut(res.asIsAnchor) : null,
+    upperPocket: (res.upperPocket || []).map(c => Object.assign({}, compOut(c), { starred: false, disposition: 'context' })),
+    asIsAnchor: res.asIsAnchor ? Object.assign({}, compOut(res.asIsAnchor), { starred: false, disposition: 'context' }) : null,
     unverified: [],
     bedBathMatch: res.bedBathMatch || null,
   };
@@ -1061,6 +1141,7 @@ exports.handler = async (event) => {
         error: 'bed_bath_unknown',
         compsReturned: 0,
         comps: null,
+        allSales: [],
         tokensSpent: 1,
         bedBathUnknown: true,
         bedBathMessage: 'bed/bath unknown — comps not matched: the subject record has no '
@@ -1100,11 +1181,16 @@ exports.handler = async (event) => {
     // The subject block still returns (and is cached).
     if (rows.length < 3) {
       console.log('[realie-comps] insufficient comps=' + rows.length + ' address=' + input.address);
+      rows.forEach(c => { c.exactBedBath = exactBedBathFor(subject, c, false); });
       const body = Object.assign({}, base, {
         matched: false,
         error: 'insufficient_comps',
         compsReturned: rows.length,
         comps: null,
+        /* All returned sales still show for context (unstarred — fewer
+           than 3 returned can never price a deal). */
+        allSales: allSalesOut({ best: [], candidates: [], unverified: [],
+          excluded: rows.map(c => ({ comp: c, reason: 'fewer than 3 verified sales returned — context only, not used in math' })) }),
         tokensSpent: 2,
       });
       await cacheWrite(event, key, body);
@@ -1153,6 +1239,8 @@ exports._test = {
   isLotForBedBathGate,
   analyzeComps,
   shapeCompsResult,
+  exactBedBathFor,
+  allSalesOut,
   mapUpstreamError,
   _setStore(store) { _storeOverride = store; },
   _clearMemCache() { _memCache.clear(); },
