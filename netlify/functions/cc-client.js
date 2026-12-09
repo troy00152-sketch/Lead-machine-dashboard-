@@ -36,6 +36,19 @@ function normalizeReplyBody(text) {
   return String(text || '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
+// Send-time seal check (Dec 9, 2026 — Anthony Boyd): hostile "How did
+// you get my info!!!" + "Out" sealed DND, yet two identical bot replies
+// still sent. The handler guards run at generation time; a concurrent
+// run can generate BEFORE the seal lands and send after it. The last
+// gate is here, at send time: fresh enrollment/thread dnd, or a latest
+// inbound (newer than the inbound being answered) that is a bare
+// opt-out, suppresses the send. Narrow opt-out shapes only — a normal
+// seller reply never matches.
+const SEND_TIME_OPTOUT = /^(out|stop|unsubscribe|opt[\s-]?out|remove me|leave me alone|don'?t (text|contact|call|message)( me)?( again)?|stop (texting|messaging|contacting)( me)?|delete my (number|info))[!.,\s]*$/i;
+function isSendTimeOptOut(body) {
+  return SEND_TIME_OPTOUT.test(String(body || '').trim());
+}
+
 // HL custom-field IDs for the pricing trio (production HL shape:
 // customFields = {id, value} ONLY).
 const ARV_FIELD_ID = 'cOE6XmJNOdVKsDNpiGqR';
@@ -805,6 +818,28 @@ class CcClient {
     thread.messages.push(msg);
     await this._saveThread(thread, event);
 
+    // Send-time seal gate (Dec 9, 2026 — Anthony Boyd duplicate after
+    // opt-out): re-read enrollment + thread FRESH; if DND sealed since
+    // generation, or the seller's latest inbound is a bare opt-out
+    // newer than the inbound this reply answers, retract and do not
+    // send. Zero bot replies after an opt-out/hostile seal.
+    {
+      const freshEnroll = await this._loadEnrollment(key, event);
+      const freshThread = await this._loadThread(key, event);
+      let sealed = !!((freshEnroll && freshEnroll.dnd) || (freshThread && freshThread.dnd));
+      if (!sealed && freshThread && Array.isArray(freshThread.messages)) {
+        const inbounds = freshThread.messages.filter((m) => m && m.dir === 'in' && m.kind !== 'note' && m.kind !== 'suggestion');
+        const latest = inbounds[inbounds.length - 1];
+        if (latest && isSendTimeOptOut(latest.body)
+            && (!msg.replyTo || String(latest.id) !== String(msg.replyTo))) sealed = true;
+      }
+      if (sealed) {
+        thread.messages = thread.messages.filter((m) => m !== msg);
+        await this._saveThread(thread, event, { dropIds: [msg.id] });
+        return { id: null, conversationId: key, fromNumber: from || '', suppressed: true, suppressedReason: 'dnd-sealed' };
+      }
+    }
+
     // Per-inbound send-once guard (Dec 5, 2026 — David
     // re-diagnosis): a bot reply to this inbound already queued or
     // sent on this thread is a racing second evaluation of the same
@@ -834,6 +869,16 @@ class CcClient {
       thread.messages = thread.messages.filter((m) => m !== msg);
       await this._saveThread(thread, event, { dropIds: [msg.id] });
       return { id: dup.id || null, conversationId: key, fromNumber: from || '', suppressed: true, suppressedReason: 'duplicate-reply' };
+    }
+
+    // Final duplicate re-check immediately before the carrier send —
+    // a concurrent run's queued record may only become visible now
+    // (blob read-after-write lag was the Anthony Boyd shape).
+    const dup2 = await this._findDuplicateReply(key, msg, event);
+    if (dup2) {
+      thread.messages = thread.messages.filter((m) => m !== msg);
+      await this._saveThread(thread, event, { dropIds: [msg.id] });
+      return { id: dup2.id || null, conversationId: key, fromNumber: from || '', suppressed: true, suppressedReason: 'duplicate-reply' };
     }
 
     let sent;

@@ -129,7 +129,7 @@
     var R = 6378137;
     var x = R * ln * Math.PI / 180;
     var y = R * Math.log(Math.tan(Math.PI / 4 + la * Math.PI / 360));
-    var h = 70;
+    var h = 140; /* Dec 9: 70m half-box at 800px = ArcGIS Code 500 */
     var bbox = [x - h, y - h, x + h, y + h].map(function (v) { return v.toFixed(1); }).join(',');
     return 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?bbox='
       + bbox + '&bboxSR=3857&imageSR=3857&size=800,500&format=jpg&f=image';

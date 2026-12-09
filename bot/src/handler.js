@@ -81,7 +81,7 @@
  */
 'use strict';
 
-const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, stripForeignMonth } = require('./guards');
+const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion } = require('./guards');
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
@@ -1643,6 +1643,54 @@ function createHandler(deps) {
       return respond(200, 'qualify-first', { category: 'qualify-first' });
     }
 
+
+    // 8.67 — CLOSING COSTS + WHOLESALER questions (Dec 9, 2026, Troy,
+    // live $95K-ask thread): answer BOTH plainly and deterministically
+    // — the model never improvises, dodges, or stalls here. Closing
+    // costs: YES, buyer pays all closing costs, no commissions/fees
+    // out of the seller's pocket (standing LOI term, KB FAQ 30).
+    // Wholesaler: honest assignments answer — never deny it, never
+    // claim we keep/rehab every place ourselves. A named seller price
+    // is acknowledged first (Oct 28 Diane lesson) without agreeing to
+    // it and without inventing our number (2 comps = no verified
+    // ARV/MAO/LAO, withheld). Then straight to a quick call in
+    // Ashley's format. Runs after every seal/silence/booked path, so
+    // opt-out/hostile/sold/booked sellers never reach it.
+    {
+      const asksClosing = detectClosingCostsQuestion(inboundText);
+      const asksWholesaler = detectWholesalerQuestion(inboundText);
+      if (asksClosing || asksWholesaler) {
+        const parts = [];
+        const namedPrice = String(inboundText || '').match(/\$\s?([\d,]{2,})(?:\s?k\b)?/i)
+          || String(inboundText || '').match(/\b(\d{2,3})\s?k\b/i);
+        if (namedPrice) {
+          let amt = namedPrice[1].replace(/,/g, '');
+          if (/k\b/i.test(namedPrice[0]) && Number(amt) < 1000) amt = String(Number(amt) * 1000);
+          parts.push(`Got it on the $${Number(amt).toLocaleString('en-US')} — appreciate you telling me straight.`);
+        }
+        if (asksWholesaler) {
+          parts.push("Straight with you — we work direct with owners, and sometimes we assign the contract to one of our end buyers who does the rehab. Either way you get paid at closing through a licensed title company.");
+        }
+        if (asksClosing) {
+          parts.push("And yes, we pay all the closing costs — no commissions, no fees out of your pocket. What we agree on is what you walk away with.");
+        }
+        const offerQ = formatOfferQuestion(slots, offerMax);
+        const answerText = offerQ
+          ? `${parts.join(' ')} ${offerQ}`
+          : (window
+            ? `${parts.join(' ')} What times work best for you for a quick chat?`
+            : `${parts.join(' ')} When's a good time for a quick chat with my partner?`);
+        try {
+          await hl.sendSms({ contactId: evt.contactId, conversationId, message: answerText, fromNumber: replyFromNumber, replyTo: inboundId });
+        } catch (e) {
+          log(`send failed for ${evt.contactId}: ${e.message}`);
+          return respond(200, 'send-failed');
+        }
+        log(`outcome=direct-answer action=direct-answer closing=${asksClosing} wholesaler=${asksWholesaler} booked=false moved=false cancelled=false`);
+        return respond(200, 'direct-answer', { category: 'closing-wholesaler' });
+      }
+    }
+
     // Verification pool for model bookings and prose claims: the 5-day
     // window PLUS any day/month/date slots fetched for this message, so
     // a December offer the model shows can actually book instead of
@@ -1660,7 +1708,7 @@ function createHandler(deps) {
     // Ginn #3). Counts how many times the seller has asked for OUR number
     // across this conversation (a seller NAMING their own price is not a
     // strike). Strike 1 deflects to condition (kb FAQ #33); strike 2 uses
-    // the car test-drive close + a call; strike 3 goes straight to a call
+    // condition/situation qualify + a quick call; strike 3 goes straight to a call
     // and flags the contact HOT. A vetted objection line, when the inbound
     // matches one, is offered to the model as approved wording to adapt —
     // never sent verbatim, never a dollar figure. Runs on the model path
@@ -1669,7 +1717,7 @@ function createHandler(deps) {
     // never reach it.
     const priceAsks = countPriceAsks(history, inboundText);
     if (priceAsks === 2) {
-      extraNote += ' This is the SECOND time the seller has asked for a price/number in this conversation — use the car test-drive close and move them to a quick call. Do NOT give a number over text.';
+      extraNote += ' This is the SECOND time the seller has asked for a price/number in this conversation — qualify the condition and situation in one short line, then move them to a quick call offering the open times above exactly as written. NEVER use a vehicle analogy, and NEVER stall on seeing the place first (Dec 9, 2026, Troy — Gbeminiyi Samuel thread). Do NOT give a number over text unless the verified LOI path already handled it.';
     } else if (priceAsks >= 3) {
       extraNote += ' This is the THIRD (or later) time the seller has asked for a price/number — go straight to a call now, no more deflecting, and do NOT give a number over text.';
       // Conservative flag: 'ai-hot-lead' (Ginn tag), NOT Troy's 'hot lead'
@@ -2023,6 +2071,10 @@ function createHandler(deps) {
     try {
       const sent = await hl.sendSms({ contactId: evt.contactId, conversationId, message: text, fromNumber: replyFromNumber, replyTo: inboundId });
       if (sent && sent.suppressed) {
+        if (sent.suppressedReason === 'dnd-sealed') {
+          log(`send suppressed for ${evt.contactId} — DND/opt-out seal landed before send, zero reply after seal`);
+          return respond(200, 'sealed-before-send');
+        }
         log(`duplicate-reply suppressed for ${evt.contactId} — send-time guard stood down (already sent ${sent.id || 'unknown id'})`);
         return flagForTroy(evt.contactId, 'duplicate-reply-suppressed');
       }

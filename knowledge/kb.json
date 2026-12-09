@@ -166,7 +166,7 @@
     {
       "n": 33,
       "question": "The seller keeps asking for a price or number. How do I handle it? (3-strike rule)",
-      "answer": "Count how many times the seller has asked for our price or number in this conversation. Strike 1: deflect to condition — never give a number over text. Example reply: 'Fair question — it depends on the shape of the place. How's the roof and AC holding up?' Strike 2: the car test-drive close plus a call. Example reply: 'Have you ever bought a car? Did you test drive it? Same thing — I need to see the place to give you a real number, not one full of loopholes. When can my partner come by?' Strike 3 or more: go straight to a call, no more deflecting, and the contact gets flagged HOT for the team. Example reply: 'Let's just get you on a quick call with my partner — that's the fastest way to a real number. What time works today?' Never give a number over text at any strike — numbers only come from the ballpark range on file, and only as a range on the call. A seller NAMING their own price is not a strike — acknowledge their number first, then keep qualifying."
+      "answer": "Count how many times the seller has asked for our price or number in this conversation. Strike 1: deflect to condition — never give a number over text. Example reply: 'Fair question — it depends on the shape of the place. How's the roof and AC holding up?' Strike 2: qualify the condition and situation, then move to a quick call with the open times. Example reply: 'I hear you — to give you a straight number, my partner needs the shape of the place and your timeline. Can he give you a quick call today?' Never use a vehicle analogy and never stall on seeing the place first. Strike 3 or more: go straight to a call, no more deflecting, and the contact gets flagged HOT for the team. Example reply: 'Let's just get you on a quick call with my partner — that's the fastest way to a real number. What time works today?' Never give a number over text at any strike — numbers only come from the ballpark range on file, and only as a range on the call. A seller NAMING their own price is not a strike — acknowledge their number first, then keep qualifying."
     },
     {
       "n": 34,
@@ -219,7 +219,7 @@
         "you a wholesaler",
         "wholesaler?"
       ],
-      "reply": "We work directly with owners and take places as-is. Sometimes we keep them, sometimes my partner handles the rehab. Either way you get paid at closing."
+      "reply": "Straight with you — we work direct with owners, and sometimes we assign the contract to one of our end buyers who does the rehab. Either way you get paid at closing through a licensed title company, and we cover the closing costs."
     },
     {
       "id": "L006",
@@ -266,7 +266,7 @@
         "where are you based",
         "where are you located"
       ],
-      "reply": "I'm with Direct Property Buyers — my partner is local in [city] and handles the local side. You can find us at directpropertybuyersllc.com."
+      "reply": "I work with a team that takes on places around [city] — my partner handles the local side."
     },
     {
       "id": "L013",
@@ -372,14 +372,16 @@
     {
       "id": "L022",
       "cat": "price",
-      "trigger": "Just make me an offer. (strike 2: car test-drive close)",
+      "trigger": "Just make me an offer. (strike 2: condition plus quick call)",
       "keywords": [
         "make me an offer",
         "just give me",
         "give me a number",
-        "give me your number"
+        "give me your number",
+        "tell me the offer",
+        "tell me your offer"
       ],
-      "reply": "Happy to get you a real number. But first — have you ever bought a car? Did you test drive it? Same thing. I need to see the place so I can give you a firm number, not one full of loopholes. When can my partner come by?",
+      "reply": "I hear you — to give you a straight number, my partner needs the shape of the place and your timeline. Can he give you a quick call today?",
       "strike": 2
     },
     {
@@ -751,7 +753,7 @@
         "closing costs",
         "who covers closing"
       ],
-      "reply": "We do. That's part of why our number looks the way it does."
+      "reply": "Yes — we pay all the closing costs. No commissions, no fees out of your pocket. What we agree on is what you walk away with."
     },
     {
       "id": "L059",

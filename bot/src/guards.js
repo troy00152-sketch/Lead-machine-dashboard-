@@ -1618,6 +1618,53 @@ function stripForeignMonth(text, slots) {
   });
 }
 
+/* ── Closing-costs + wholesaler questions (Dec 9, 2026, Troy) ──
+ * Seller asks "do you pay closing costs?" / "are you a wholesaler?"
+ * (live $95K-ask thread Dec 9). The KB had approved wording (FAQ 30,
+ * L005/L058) but only as an extraNote the model could adapt, drop, or
+ * stall on — and L005 dodged the wholesaler question ("sometimes we
+ * keep them"), which misrepresents an assignments-only business
+ * (Oct 23 John Sherby denial was already corrected once). Troy:
+ * "we do pay closing costs so the bot gotta make sure that it [says]
+ * that if a seller say oh and you pay closing costs. Yes we pay
+ * closing costs." Deterministic detectors + handler 8.67 answer both
+ * plainly, then move to a quick call. Statements are NOT questions:
+ * "another wholesaler offered me X", "my closing costs were $4k",
+ * "closing date?" never fire. */
+const CLOSING_COSTS_QUESTION_PATTERNS = [
+  /\b(do|does|will|would|can|could) you (pay|cover|handle) (the |all )?(closing costs?|closing fees?)\b/,
+  /\bwho (pays|pay|covers|cover|handles) (the |all )?(closing costs?|closing fees?)\b/,
+  /\b(are|is) (the )?closing costs? (included|covered|on you|paid by you)\b/,
+  /\bclosing costs?\b[^.!?]{0,30}\b(you pay|you cover|included|on top|out of my pocket|come out)\b/,
+  /\b(do i|will i|would i) (have to )?pay (any )?(closing costs?|closing fees?|fees|commissions?)\b/,
+  /\b(any|what) (fees|commissions?)\b[^.!?]{0,20}\?/,
+  /\bpay closing costs\b[^.!?]{0,10}\?/,
+];
+function detectClosingCostsQuestion(rawText) {
+  const text = normalize(rawText);
+  // Embedded opt-out ("STOP. Do you pay closing costs?") is not bare
+  // STOP, so classifyInbound misses it — never answer over it.
+  if (/\b(stop|unsubscribe|remove me|do not text|dont text|leave me alone)\b/.test(text)) return false;
+  return CLOSING_COSTS_QUESTION_PATTERNS.some((re) => re.test(text));
+}
+const WHOLESALER_QUESTION_PATTERNS = [
+  /\bare (you|yall|you guys|youse) (a |an )?(wholesaler|wholesalers|flipper|investor|middleman)\b/,
+  /\byou (a |an )?(wholesaler|flipper|middleman)\b[^.!?]{0,10}\?/,
+  /\b(is this|are we dealing with) (a )?(wholesaler|wholesale)\b/,
+  /\bdo you (wholesale|assign (the )?(contract|deal)|flip (houses|properties|it|them))\b/,
+  /\bwill you (assign|flip|resell) (the )?(contract|deal|house|property|it)\b/,
+  /\bare you (going to|gonna) (assign|flip|resell)\b/,
+];
+function detectWholesalerQuestion(rawText) {
+  const text = normalize(rawText);
+  // A buyer asking to join the buyers list is not a seller question —
+  // the buyer path owns that turn, never the seller answer.
+  if (/\b(buyers? list|add me|cash buyer|i buy|i am a buyer|im a buyer)\b/.test(text)) return false;
+  if (/\b(stop|unsubscribe|remove me|do not text|dont text|leave me alone)\b/.test(text)) return false;
+  return WHOLESALER_QUESTION_PATTERNS.some((re) => re.test(text));
+}
+
+
 module.exports = {
   classifyInbound,
   isOptOut,
@@ -1680,4 +1727,6 @@ module.exports = {
   isPostClosingPushback,
   extractStreetAddress,
   stripForeignMonth,
+  detectClosingCostsQuestion,
+  detectWholesalerQuestion,
 };

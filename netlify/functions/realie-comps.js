@@ -25,7 +25,7 @@
 //     salesHistory, taxInformation, valuationInformation,
 //     realieValuation (vendor values — reference only).
 //   Step 2 — GET /api/public/premium/comparables/?latitude&longitude
-//     &radius=1&timeFrame=18&maxResults=10&full=true. Returns
+//     &radius=1&timeFrame=18&maxResults=50&full=true. Returns
 //     { comparables: [...] } with transferPrice + transferDateObject per
 //     comp, plus per-comp APN / legal / beds / baths / sqft / lat-lng
 //     in the full record. Distances are computed here (haversine)
@@ -267,7 +267,12 @@ let _blobs = null;
 try { _blobs = require('@netlify/blobs'); } catch (e) { _blobs = null; }
 let _storeOverride = null; // tests only (see _test)
 
-// Cache version: v3 (Dec 8, 2026) adds comps.allSales (all comparable
+// Cache version: v4 (Dec 9, 2026) comp pool widened maxResults 10 -> 50
+// (Troy: exact bed/bath matches outside the closest 10 never appeared —
+// 825 18th Pl SW 0 exact, 1109 8th Ave W 2 exact; filters only changed
+// the view of the same 10). Same single upstream request/token; v3
+// bodies hold the 10-sale pool, orphaned so each address re-pulls once.
+// Earlier: v3 (Dec 8, 2026) adds comps.allSales (all comparable
 // sales, exact/starred flags) — v2 bodies lack it, so they are orphaned
 // and each address re-pulls once. Earlier: (Dec 5, 2026 — 303 Elizabeth St): bumped v1 -> v2
 // because v1 entries predate the bed/bath exact-match screen — a
@@ -277,7 +282,7 @@ let _storeOverride = null; // tests only (see _test)
 // entries are orphaned by the bump; every address re-pulls once
 // (~$0.15) and is re-cached under the screen-aware shape.
 function cacheKeyFor(normalizedAddress) {
-  return 'v3:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return 'v4:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 function getCacheStore(event) {
@@ -326,7 +331,7 @@ function buildCompsUrl(lat, lon) {
   return COMPS_URL
     + '?latitude=' + encodeURIComponent(lat)
     + '&longitude=' + encodeURIComponent(lon)
-    + '&radius=1&timeFrame=18&maxResults=10&full=true';
+    + '&radius=1&timeFrame=18&maxResults=50&full=true';
 }
 
 // One upstream GET with its own timeout. Returns { status, ok, data };
@@ -751,8 +756,16 @@ function analyzeComps(subj, comps, today) {
   const excluded = [];
   const candidates = [];
   const priced = comps.filter(c => c.amount);
-  const med = priced.length ? median(priced.map(c => c.amount)) : null;
   const isVacant = String((subj && subj.propertyType) || '').toUpperCase().includes('VACANT');
+  // Dec 9, 2026 (pool widened to 50): the outlier median must come from
+  // the EXACT bed/bath pool when the subject legs are known — with 50
+  // sales the non-exact majority (bigger houses) would set the median
+  // and could screen out true exact matches as outliers. Lots/unknown
+  // subject keep the all-priced median (unchanged behavior).
+  const exactPriced = (!isVacant && subj && (!isMissingCount(subj.beds) || !isMissingCount(subj.baths)))
+    ? priced.filter(c => exactBedBathFor(subj, c, isVacant) === true) : [];
+  const medPool = exactPriced.length >= 3 ? exactPriced : priced;
+  const med = medPool.length ? median(medPool.map(c => c.amount)) : null;
 
   for (const c of comps) {
     c.exactBedBath = exactBedBathFor(subj, c, isVacant);
@@ -797,7 +810,7 @@ function analyzeComps(subj, comps, today) {
       continue;
     }
     if (med && c.amount < 0.6 * med
-        && priced.filter(x => x.amount && x.amount >= 0.6 * med).length >= 3) {
+        && medPool.filter(x => x.amount && x.amount >= 0.6 * med).length >= 3) {
       excluded.push({ comp: c, reason: `low outlier (<$${fmtInt(0.6 * med)} = 0.6x median) — distressed/low-tail sale, flagged as as-is anchor evidence, not averaged` });
       continue;
     }

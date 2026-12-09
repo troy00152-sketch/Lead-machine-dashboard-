@@ -165,7 +165,7 @@ check('county: no coords -> null', ccImagery.countyAerial(null, null) === null);
 /* --- fresh Esri snapshot --- */
 const snap = ccImagery.freshAerialSnapshot(39.7604374, -86.2465078);
 check('snapshot: Bertha Esri export uses the fetched bbox',
-  !!snap && snap.src.indexOf('server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?bbox=-9600987.3,4831120.5,-9600847.3,4831260.5') > 0,
+  !!snap && snap.src.indexOf('server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?bbox=-9601057.3,4831050.5,-9600777.3,4831330.5') > 0,
   snap && snap.src);
 check('snapshot: 800x500 jpg', !!snap && snap.src.indexOf('size=800,500&format=jpg') > 0);
 check('snapshot: no coords -> null', ccImagery.freshAerialSnapshot(null, null) === null);
@@ -268,7 +268,451 @@ async function sellerTests() {
   check('seller: no address -> [] without fetching', empty.length === 0);
 }
 
-/* --- seller slot html --- */
+/* --- NAIP tile source (Dec 5, 2026 — verified live: z16 tile +
+   exportImage return real JPEG bytes over 5121 Bertha St; z17+ 404) --- */
+check('tiles: naip is the USGS National Map imagery tile endpoint',
+  ccImagery.TILES.naip.url === 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}');
+check('tiles: naip caps at zoom 16 (the cache is built to ~1:9,028; z17+ 404s)',
+  ccImagery.TILES.naip.maxZoom === 16 && ccImagery.TILES.naip.maxNativeZoom === 16);
+check('tiles: naip attribution names USDA/USGS + public domain',
+  ccImagery.TILES.naip.attribution.indexOf('NAIP, public domain') > 0);
+check('tiles: satellite keeps the Esri URL (licence flag is a comment, not a URL change)',
+  ccImagery.TILES.satellite.url.indexOf('server.arcgisonline.com') > 0);
+
+/* --- photo chips + address label --- */
+check('chip: KartaView photo chip names date + source + distance + view + bearing',
+  ccImagery.photoChip({ source: 'kartaview', capturedAt: '2021-07-17', distanceM: 262, bearing: 4, view: 'Front' })
+    === 'Photo: 17 Jul 2021 · KartaView · 262 m away · Front view · looking N toward the house',
+  ccImagery.photoChip({ source: 'kartaview', capturedAt: '2021-07-17', distanceM: 262, bearing: 4, view: 'Front' }));
+check('chip: Mapillary photo chip',
+  ccImagery.photoChip({ source: 'mapillary', capturedAt: '2023-05-01T10:00:00Z', distanceM: 17, bearing: 270, view: 'Front' })
+    === 'Photo: 1 May 2023 · Mapillary · 17 m away · Front view · looking W toward the house');
+check('chip: Marion aerial chip is the spring-2026 county aerial',
+  ccImagery.photoChip(ccImagery.photoList(39.7604374, -86.2465078, null, '5121 Bertha St, Indianapolis, IN 46241')[0])
+    === 'Aerial: spring 2026 · Marion County · Top-down view');
+check('chip: Esri aerial chip names the latest release',
+  ccImagery.photoChip(ccImagery.photoList(41.4993, -81.6944, null, 'Cleveland, OH')[0])
+    === 'Aerial: latest release (Nov 18, 2026) · Esri · Top-down view');
+check('chip: provider photo with no date -> no chip (nothing invented)',
+  ccImagery.photoChip({ source: 'provider', capturedAt: null }) === '');
+check('chip: item with no source -> no chip',
+  ccImagery.photoChip({ src: 'x', label: 'Property photo' }) === '');
+check('chip: photoList items carry source + capturedAt + distanceM + view',
+  (function (ps) {
+    return ps[0].source === 'marion' && ps[0].capturedAt === 'spring 2026' && ps[0].distanceM === 0 && ps[0].view === 'Top-down'
+      && ps[1].source === 'esri' && ps[1].distanceM === 0 && ps[1].view === 'Top-down';
+  })(ccImagery.photoList(39.7604374, -86.2465078, null, '5121 Bertha St, Indianapolis, IN 46241')));
+check('chip: provider item carries source=provider, no distance',
+  (function (ps) { return ps[0].source === 'provider' && ps[0].distanceM === null; })(
+    ccImagery.photoList(39.7604374, -86.2465078, 'https://example.com/feed-photo.jpg', '5121 Bertha St, Indianapolis, IN 46241')));
+check('chipHtml: chip html escapes markup in the date',
+  (function (h) { return h.indexOf('&lt;b&gt;') > 0 && h.indexOf('<b>') < 0; })(
+    ccImagery.photoChipHtml({ source: 'esri', capturedAt: '<b>x</b>', distanceM: 0, view: 'Top-down' })));
+check('chipHtml: empty chip -> empty html',
+  ccImagery.photoChipHtml({ source: 'provider', capturedAt: null }) === '');
+check('date: KartaView shotDate formats to 17 Jul 2021',
+  ccImagery.formatPhotoDate('2021-07-17 16:05:51.000') === '17 Jul 2021');
+check('date: Mapillary captured_at formats to 1 May 2023',
+  ccImagery.formatPhotoDate('2023-05-01T10:00:00Z') === '1 May 2023');
+check('date: display strings pass through (spring 2026 / latest flight)',
+  ccImagery.formatPhotoDate('spring 2026') === 'spring 2026' && ccImagery.formatPhotoDate('latest flight') === 'latest flight');
+check('date: empty -> empty', ccImagery.formatPhotoDate('') === '' && ccImagery.formatPhotoDate(null) === '');
+check('math: Tyson KartaView photo is 262 m from the house (live API fixture)',
+  Math.round(ccImagery.haversineM(35.615341, -77.386734, 35.612988, -77.386918)) === 262);
+check('math: bearing from the Tyson photo to the house is ~north',
+  Math.round(ccImagery.bearingDeg(35.612988, -77.386918, 35.615341, -77.386734)) === 4);
+check('math: compass points (0=N, 90=E, 180=S, 270=W)',
+  ccImagery.compassPoint(4) === 'N' && ccImagery.compassPoint(90) === 'E'
+  && ccImagery.compassPoint(180) === 'S' && ccImagery.compassPoint(270) === 'W');
+check('view: facing the house = Front, facing away = Back, across = Side',
+  ccImagery.streetViewKind(324.93, 4) === 'Front'
+  && ccImagery.streetViewKind(4, 184) === 'Back'
+  && ccImagery.streetViewKind(0, 90) === 'Side'
+  && ccImagery.streetViewKind(null, 90) === null);
+
+/* --- permanent address label --- */
+check('label: carries the pin + full address',
+  (function (h) { return h.indexOf('📍') === 0 || h.indexOf('📍') > 0; })(ccImagery.addressLabelHtml('5121 Bertha St, Indianapolis, IN 46241'))
+  && ccImagery.addressLabelHtml('5121 Bertha St, Indianapolis, IN 46241').indexOf('5121 Bertha St, Indianapolis, IN 46241') > 0);
+check('label: no address -> empty (no empty chip)',
+  ccImagery.addressLabelHtml('') === '' && ccImagery.addressLabelHtml(null) === '');
+check('label: address is HTML-escaped',
+  (function (h) { return h.indexOf('&quot;') > 0 && h.indexOf('"Quoted"') < 0; })(
+    ccImagery.addressLabelHtml('1 "Quoted" St')));
+
+/* --- Google Earth backup link-out (Dec 5, 2026, second pass) --- */
+check('earth: coords build the pin URL',
+  ccImagery.earthViewUrl('5121 Bertha St, Indianapolis, IN 46241', 39.76044, -86.24651)
+    === 'https://earth.google.com/web/search/39.76044,-86.24651/@39.76044,-86.24651,80a,55d,50y,0h,60t,0r');
+check('earth: address-only builds the address-search URL',
+  ccImagery.earthViewUrl('5121 Bertha St, Indianapolis, IN 46241', null, null)
+    === 'https://earth.google.com/web/search/5121%20Bertha%20St%2C%20Indianapolis%2C%20IN%2046241');
+check('earth: nothing -> empty string',
+  ccImagery.earthViewUrl('', null, null) === '');
+check('earth: bogus coords -> empty (John Smith guard)',
+  ccImagery.earthViewUrl('John Smith', -7.1531514, 109.1315726) === '');
+check('earth: link html is the live backup link with the pin URL',
+  (function (h) { return h.indexOf('<a ') === 0 && h.indexOf('Google Earth 3D ↗ (backup)') > 0 && h.indexOf('earth.google.com/web/search/39.76044,-86.24651/') > 0; })(
+    ccImagery.earthLinkHtml('5121 Bertha St, Indianapolis, IN 46241', 39.76044, -86.24651)));
+check('earth: coordsOnly (ZIP centroid) -> disabled, never a link',
+  (function (h) { return h.indexOf('<a ') < 0 && h.indexOf('disabled') > 0 && h.indexOf('Plotted at ZIP centroid') > 0; })(
+    ccImagery.earthLinkHtml('', 39.76044, -86.24651, { coordsOnly: true, disabledReason: 'Plotted at ZIP centroid — no exact location' })));
+check('earth: no location -> disabled span',
+  ccImagery.earthLinkHtml('', null, null).indexOf('disabled') > 0);
+check('earth: allowAddressFallback false + no coords -> disabled, never an address link',
+  ccImagery.earthLinkHtml('6540 Ryefield Dr, Fayetteville, NC 28311', null, null, { allowAddressFallback: false }).indexOf('href=') < 0);
+check('earth: no Street View URL in any Earth render',
+  [ccImagery.earthLinkHtml('5121 Bertha St, Indianapolis, IN 46241', 39.76044, -86.24651),
+   ccImagery.earthLinkHtml('', null, null)].every(h => h.indexOf('streetview') < 0 && h.indexOf('google.com/maps') < 0));
+
+/* --- county GIS link-outs --- */
+check('gis: Bertha -> Marion County GIS (MapIndy)',
+  (function (l) { return !!l && l.county === 'marion' && l.url === 'https://maps.indy.gov/MapIndy/'; })(ccImagery.countyGisLink(39.76044, -86.24651)));
+check('gis: Greenville -> Pitt County OPIS',
+  (function (l) { return !!l && l.county === 'pitt' && l.url === 'https://www.pittcountync.gov/486/OPIS-Maps'; })(ccImagery.countyGisLink(35.6076, -77.3839)));
+check('gis: Birmingham GISWEB removed (generic homepage only, Dec 9)',
+  ccImagery.countyGisLink(33.5186, -86.8104) === null
+  && ccImagery.countyGisLinkHtml(33.5186, -86.8104) === '');
+check('gis: Kansas City -> Jackson County Parcel Viewer',
+  (function (l) { return !!l && l.county === 'jackson-mo' && l.url === 'https://jcgis.jacksongov.org/parcelviewer/'; })(ccImagery.countyGisLink(39.0997, -94.5786)));
+check('gis: Cleveland -> Cuyahoga County GIS',
+  (function (l) { return !!l && l.county === 'cuyahoga'; })(ccImagery.countyGisLink(41.4993, -81.6944)));
+check('gis: Jacksonville -> Duval County Property',
+  (function (l) { return !!l && l.county === 'duval' && l.url === 'http://maps.coj.net/DuvalProperty/'; })(ccImagery.countyGisLink(30.3322, -81.6557)));
+check('gis: no county covers the point -> null',
+  ccImagery.countyGisLink(41.0, -100.0) === null);
+check('gis: no coords -> null', ccImagery.countyGisLink(null, null) === null);
+check('gis: bogus coords -> null', ccImagery.countyGisLink(-7.1531514, 109.1315726) === null);
+check('gis: link html is a live outbound link for Bertha',
+  ccImagery.countyGisLinkHtml(39.76044, -86.24651).indexOf('https://maps.indy.gov/MapIndy/') > 0
+  && ccImagery.countyGisLinkHtml(39.76044, -86.24651).indexOf('Marion County GIS (MapIndy)') > 0);
+check('gis: link html empty where no county covers the point',
+  ccImagery.countyGisLinkHtml(41.0, -100.0) === '');
+check('gis: coordsOnly (ZIP centroid) -> empty',
+  ccImagery.countyGisLinkHtml(39.76044, -86.24651, { coordsOnly: true }) === '');
+check('gis: table entries (5, GISWEB removed)',
+  ccImagery.COUNTY_GIS.length === 5);
+
+/* --- Mapillary token status: NO token exists yet --- */
+check('mapillary: no token set -> status is no-token (skip cleanly, never invent one)',
+  (function () { const w = global.window || {}; const had = w.MAPILLARY_TOKEN; delete w.MAPILLARY_TOKEN; const s = ccImagery.mapillaryStatus(); if (had !== undefined) w.MAPILLARY_TOKEN = had; return s; })() === 'no-token');
+check('mapillary: token set -> status is ready',
+  (function () { global.window = global.window || {}; global.window.MAPILLARY_TOKEN = 'TEST_TOKEN'; const s = ccImagery.mapillaryStatus(); delete global.window.MAPILLARY_TOKEN; return s; })() === 'ready');
+
+/* --- street ladder (stubbed fetch — fixtures only, zero live calls) --- */
+/* Real imageProcUrl for the live Tyson St photo (seq 3730769,
+   2021-07-17): taken verbatim from the live KartaView API response
+   for those coords (api.kartaview.org/2.0/photo, re-verified live
+   Dec 5, 2026 — HTTP 200, real 3840x2160 JPEG). The old synthetic
+   stub (cdn.kartaview.org/pr:sharp/kv-3730769) returned HTTP 400. */
+var KV_TYSON_PROC_URL = 'https://cdn.kartaview.org/pr:sharp/aHR0cHM6Ly9zdG9yYWdlMTMub3BlbnN0cmVldGNhbS5vcmcvZmlsZXMvcGhvdG8vMjAyMS83LzE3L3Byb2MvMzczMDc2OV8yNmQ0MThmZmY1MmNkNWU3YzA4Y2YyYzdlOGUwMmU0NC5qcGc';
+function kvPhoto(lat, lng, shotDate, heading, seq, imageProcUrl) {
+  return {
+    id: 'kv-' + seq, lat: String(lat), lng: String(lng), shotDate: shotDate + ' 12:00:00.000',
+    heading: String(heading), sequenceId: String(seq),
+    imageProcUrl: imageProcUrl || ('https://cdn.kartaview.org/pr:sharp/kv-' + seq)
+  };
+}
+function kvResponse(photos) {
+  return { status: { apiCode: 600, httpCode: 200 }, result: { data: photos, hasMoreData: false } };
+}
+async function streetTests() {
+  /* Live KartaView fixture: 306 Tyson St, Greenville NC — the real
+     API returned exactly one photo, 2021-07-17, 262 m away (research
+     §2, re-verified live Dec 5, 2026). 262 m > 150 m, so it is
+     REJECTED — but it must still be reported as the nearest photo. */
+  ccImagery._clearStreetCache();
+  global.window = global.window || {};
+  delete global.window.MAPILLARY_TOKEN;
+  let calls = [];
+  function kvTysonFetch(url) {
+    calls.push(url);
+    if (url.indexOf('kartaview') >= 0) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(kvResponse([
+        kvPhoto(35.612988, -77.386918, '2021-07-17', 324.93, 3730769, KV_TYSON_PROC_URL)
+      ])) });
+    }
+    return Promise.resolve({ ok: false });
+  }
+  const tyson = await ccImagery.streetPhotos(35.615341, -77.386734, kvTysonFetch);
+  check('street: Tyson KartaView photo at 262 m is REJECTED (>150 m)',
+    tyson.photos.length === 0, JSON.stringify(tyson.photos));
+  check('street: Tyson nearest is still reported (262 m, KartaView, 17 Jul 2021)',
+    !!tyson.nearest && tyson.nearest.nearestM === 262 && tyson.nearest.nearestSource === 'kartaview'
+    && tyson.nearest.nearestDate === '17 Jul 2021' && tyson.nearest.nearestStreet === null,
+    JSON.stringify(tyson.nearest));
+  check('street: Tyson honest empty state names the nearest photo',
+    ccImagery.streetEmptyHtml(tyson.nearest)
+      === 'No street photo — nearest KartaView is 262 m away on a nearby road, 17 Jul 2021.',
+    ccImagery.streetEmptyHtml(tyson.nearest));
+  check('street: Mapillary skipped with no token (no mapillary fetch at all)',
+    calls.every(u => u.indexOf('mapillary') < 0) && tyson.mapillary === 'no-token');
+  check('street: empty state with no nearest at all',
+    ccImagery.streetEmptyHtml(null) === 'No street photo found near this address.');
+  const callsAfterFirst = calls.length;
+  await ccImagery.streetPhotos(35.615341, -77.386734, kvTysonFetch);
+  check('street: second call for the same coords is cached (no re-fetch)', calls.length === callsAfterFirst);
+
+  /* KartaView accept: 40 m away, shot 2022 — accepted, Front view
+     (camera faces south, house is south of the camera). */
+  ccImagery._clearStreetCache();
+  const near = await ccImagery.streetPhotos(35.615341, -77.386734, function (url) {
+    if (url.indexOf('kartaview') >= 0) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(kvResponse([
+        kvPhoto(35.615701, -77.386734, '2022-05-01', 180, 999001)
+      ])) });
+    }
+    return Promise.resolve({ ok: false });
+  });
+  check('street: KartaView 40 m / 2022 photo is ACCEPTED',
+    near.photos.length === 1 && near.photos[0].source === 'kartaview', JSON.stringify(near.photos));
+  check('street: accepted photo carries src + date + distance + bearing + view',
+    near.photos[0] && near.photos[0].src.indexOf('cdn.kartaview.org') > 0
+    && near.photos[0].capturedAt === '2022-05-01' && near.photos[0].distanceM === 40
+    && near.photos[0].view === 'Front' && near.photos[0].bearing === 180,
+    JSON.stringify(near.photos[0]));
+  check('street: accepted photo chip reads right',
+    ccImagery.photoChip(near.photos[0]) === 'Photo: 1 May 2022 · KartaView · 40 m away · Front view · looking S toward the house',
+    ccImagery.photoChip(near.photos[0]));
+
+  /* KartaView reject: 100 m away but shot 2016 — too old. */
+  ccImagery._clearStreetCache();
+  const old = await ccImagery.streetPhotos(35.615341, -77.386734, function (url) {
+    if (url.indexOf('kartaview') >= 0) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(kvResponse([
+        kvPhoto(35.616241, -77.386734, '2016-08-23', 180, 999002)
+      ])) });
+    }
+    return Promise.resolve({ ok: false });
+  });
+  check('street: KartaView 100 m / 2016 photo is REJECTED (shot before 2019)',
+    old.photos.length === 0);
+  check('street: old photo is still the nearest (100 m, 23 Aug 2016)',
+    !!old.nearest && old.nearest.nearestM === 100 && old.nearest.nearestDate === '23 Aug 2016',
+    JSON.stringify(old.nearest));
+
+  /* Bertha: zero KartaView photos in 500 m (live API: data:[]) — the
+     honest state is "no street photo found", not a substitute. */
+  ccImagery._clearStreetCache();
+  const bertha = await ccImagery.streetPhotos(39.760437, -86.24651, function (url) {
+    if (url.indexOf('kartaview') >= 0) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(kvResponse([])) });
+    }
+    return Promise.resolve({ ok: false });
+  });
+  check('street: Bertha has no KartaView photo in 500 m -> [] + null nearest',
+    bertha.photos.length === 0 && bertha.nearest === null);
+
+  /* Mapillary with a token: pano at 17 m beats a nearer flat frame;
+     both within 50 m are accepted, pano first. */
+  ccImagery._clearStreetCache();
+  global.window.MAPILLARY_TOKEN = 'TEST_TOKEN';
+  let mlyCalls = [];
+  const mly = await ccImagery.streetPhotos(39.760437, -86.24651, function (url) {
+    mlyCalls.push(url);
+    if (url.indexOf('mapillary') >= 0) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ data: [
+        { id: 'flat10', captured_at: '2022-01-09T10:00:00Z', computed_geometry: { coordinates: [-86.24638, 39.760437] }, compass_angle: 270, is_pano: false, thumb_1024_url: 'https://example.com/mly-flat.jpg' },
+        { id: 'pano17', captured_at: '2023-05-01T10:00:00Z', computed_geometry: { coordinates: [-86.24631, 39.760437] }, compass_angle: 270, is_pano: true, thumb_1024_url: 'https://example.com/mly-pano.jpg' }
+      ] }) });
+    }
+    if (url.indexOf('kartaview') >= 0) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(kvResponse([])) });
+    }
+    return Promise.resolve({ ok: false });
+  });
+  check('street: Mapillary fetch uses the token (access_token present)',
+    mlyCalls.some(u => u.indexOf('mapillary') >= 0 && u.indexOf('access_token=TEST_TOKEN') > 0));
+  check('street: Mapillary pano (17 m) sorts ahead of the nearer flat frame (10 m)',
+    mly.photos.length === 2 && mly.photos[0].isPano === true && mly.photos[0].src.indexOf('mly-pano') > 0
+    && mly.photos[1].isPano === false, JSON.stringify(mly.photos.map(p => p.src)));
+  check('street: Mapillary photo carries bearing toward the house + viewer link',
+    mly.photos[0] && mly.photos[0].bearing === 270 && mly.photos[0].view === 'Front'
+    && mly.photos[0].viewerUrl === 'https://www.mapillary.com/app/?pKey=pano17',
+    JSON.stringify(mly.photos[0]));
+  check('street: Mapillary status is ready with a token', mly.mapillary === 'ready');
+  delete global.window.MAPILLARY_TOKEN;
+
+  /* Mapillary beyond 50 m: rejected, nearest recorded. */
+  ccImagery._clearStreetCache();
+  global.window.MAPILLARY_TOKEN = 'TEST_TOKEN';
+  const mlyFar = await ccImagery.streetPhotos(39.760437, -86.24651, function (url) {
+    if (url.indexOf('mapillary') >= 0) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ data: [
+        { id: 'far100', captured_at: '2023-05-01T10:00:00Z', computed_geometry: { coordinates: [-86.24536, 39.760437] }, compass_angle: 270, is_pano: false, thumb_1024_url: 'https://example.com/mly-far.jpg' }
+      ] }) });
+    }
+    if (url.indexOf('kartaview') >= 0) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(kvResponse([])) });
+    }
+    return Promise.resolve({ ok: false });
+  });
+  check('street: Mapillary photo at ~100 m is REJECTED (>50 m)',
+    mlyFar.photos.length === 0);
+  check('street: far Mapillary photo is still the nearest (~100 m)',
+    !!mlyFar.nearest && mlyFar.nearest.nearestSource === 'mapillary' && mlyFar.nearest.nearestM >= 95 && mlyFar.nearest.nearestM <= 105,
+    JSON.stringify(mlyFar.nearest));
+  delete global.window.MAPILLARY_TOKEN;
+
+  /* Fail-closed: fetch throws / no fetch / no coords / bogus coords. */
+  ccImagery._clearStreetCache();
+  const boom = await ccImagery.streetPhotos(39.760437, -86.24651, () => Promise.reject(new Error('down')));
+  check('street: fetch failure -> [] + null nearest (never throws)', boom.photos.length === 0 && boom.nearest === null);
+  ccImagery._clearStreetCache();
+  const noFetch = await ccImagery.streetPhotos(39.760437, -86.24651, null);
+  check('street: no fetch implementation -> [] (fail-closed)', noFetch.photos.length === 0);
+  const noCoords = await ccImagery.streetPhotos(null, null, kvTysonFetch);
+  check('street: no coords -> [] without fetching', noCoords.photos.length === 0);
+  const bogus = await ccImagery.streetPhotos(-7.1531514, 109.1315726, kvTysonFetch);
+  check('street: bogus coords -> [] (John Smith guard)', bogus.photos.length === 0);
+
+  /* Street slot html. */
+  const streetSlot = ccImagery.streetPhotosSlotHtml('5121 Bertha St, Indianapolis, IN 46241', 39.760437, -86.24651, 'gid123');
+  check('street slot: carries data-cc-street-photos + lat/lng + gid, no <img>',
+    streetSlot.indexOf('data-cc-street-photos') >= 0 && streetSlot.indexOf('data-lat="39.760437"') >= 0
+    && streetSlot.indexOf('data-lng="-86.24651"') >= 0 && streetSlot.indexOf('gid123') >= 0 && streetSlot.indexOf('<img') < 0);
+}
+
+/* --- wire: index.html popups carry the label + street slot + lightbox caption --- */
+(function () {
+  const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  const scripts = [...html.matchAll(/<script(?![^>]*src=)[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n');
+  check('wire: compPhotoPopupHtml prepends the permanent address label',
+    scripts.indexOf('addressLabelHtml(address)') > 0);
+  check('wire: compPhotoPopupHtml renders the street-photo slot',
+    scripts.indexOf('streetPhotosSlotHtml(address, lat, lng, gid)') > 0);
+  check('wire: compPhotoPopupHtml main image + caption carry the street-fill hooks',
+    scripts.indexOf('data-cc-main-photo') > 0 && scripts.indexOf('data-cc-photo-caption') > 0);
+  check('wire: lightbox carries the permanent address label div',
+    scripts.indexOf('id="compLbAddr"') > 0 && scripts.indexOf("window._compGalleryAddr[gid]") > 0);
+  check('wire: lightbox caption appends the photo chip',
+    scripts.indexOf("ccImagery.photoChip(photos[i])") > 0);
+  check('wire: compPhotoRegister remembers the gallery address',
+    scripts.indexOf('window._compGalleryAddr[gid] = address') > 0);
+  /* Dec 5 comps-card restore + Dec 7/8 Street View back (Troy): the
+     Street View URL builder lives ONLY in compSubjectStreetView
+     (subject card + Property Detail house photo); cc-imagery itself
+     still builds no Street View URL. */
+  check('wire: Street View URL only in compSubjectStreetView builder',
+    (scripts.match(/maps\.googleapis\.com\/maps\/api\/streetview\?/g) || []).length === 1
+    && scripts.indexOf('function compSubjectStreetView(') > 0);
+})();
+
+/* --- basemap switcher: NAIP layer --- */
+(function () {
+  global.L = fakeLeaflet();
+  const map = fakeMap();
+  const street = global.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {});
+  street._added = true;
+  const rec = ccImagery.addBasemapSwitcher(map, street, { defaultKind: 'street' });
+  check('switcher: NAIP layer exists in the switcher',
+    !!rec.layers.naip && rec.layers.naip._url.indexOf('basemap.nationalmap.gov') >= 0);
+  check('switcher: NAIP layer caps at zoom 16 (no z17+ 404s)',
+    rec.layers.naip.options && rec.layers.naip.options.maxZoom === 16 && rec.layers.naip.options.maxNativeZoom === 16);
+  map._handlers.baselayerchange({ layer: rec.layers.naip });
+  check('switcher: flipping to NAIP remembers the pick', ccImagery.currentBaseKind(map) === 'naip');
+  street._added = true;
+  street._url = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  const applied = ccImagery.applyBaseKind(map, street, 'satellite');
+  check('applyBaseKind: restores the picked NAIP base via setUrl',
+    applied === 'naip' && street._url.indexOf('basemap.nationalmap.gov') >= 0, street._url);
+  delete global.L;
+})();
+
+/* --- watchPopups: street slot fills before seller slot, indices stay right --- */
+async function streetPopupTests() {
+  global.window = global.window || {};
+  global.window._compGalleries = { gidStreet: [
+    { src: 'county', label: 'County aerial — spring 2026, leaves off', source: 'marion', capturedAt: 'spring 2026', distanceM: 0, view: 'Top-down' },
+    { src: 'esri', label: 'Fresh aerial — Esri World Imagery', source: 'esri', capturedAt: 'latest release (Nov 18, 2026)', distanceM: 0, view: 'Top-down' }
+  ] };
+  ccImagery._clearSellerCache();
+  ccImagery._clearStreetCache();
+  delete global.window.MAPILLARY_TOKEN;
+  const map = fakeMap();
+  let opened = null;
+  map.on = (evt, fn) => { opened = fn; };
+  ccImagery.watchPopups(map);
+  function makeSlot(attrs) {
+    return {
+      _attrs: Object.assign({}, attrs),
+      getAttribute(k) { const v = this._attrs[k]; return v == null ? '' : v; },
+      setAttribute(k, v) { this._attrs[k] = v; },
+      textContent: '',
+      innerHTML: ''
+    };
+  }
+  const streetSlot = makeSlot({ 'data-cc-street-photos': '', 'data-address': '306 Tyson St, Greenville, NC 27834', 'data-lat': '35.615341', 'data-lng': '-77.386734', 'data-gid': 'gidStreet' });
+  const sellerSlot = makeSlot({ 'data-address': '306 Tyson St, Greenville, NC 27834', 'data-gid': 'gidStreet' });
+  const mainImg = { src: 'county', _alt: '', setAttribute(k, v) { this['_' + k] = v; } };
+  const caption = { textContent: 'County aerial — spring 2026, leaves off · 2 photos — tap to view 🔍' };
+  const el = {
+    querySelectorAll: () => [streetSlot, sellerSlot],
+    querySelector: (sel) => (sel === '[data-cc-main-photo]' ? mainImg : (sel === '[data-cc-photo-caption]' ? caption : null))
+  };
+  const realFetch = global.fetch;
+  global.fetch = function (url) {
+    if (url.indexOf('kartaview') >= 0) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(kvResponse([
+        kvPhoto(35.615701, -77.386734, '2022-05-01', 180, 999001)
+      ])) });
+    }
+    if (url.indexOf('photo-link') >= 0) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true, sessions: [
+        { token: 'TOK123', address: '306 Tyson St, Greenville, NC 27834', photoCount: 1 }
+      ] }) });
+    }
+    return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true, photos: [
+      { key: 'TOK123/front-0', stepId: 'front' }
+    ] }) });
+  };
+  opened({ popup: { getElement: () => el } });
+  await new Promise(r => setTimeout(r, 150));
+  check('streetPopup: street slot fills with the accepted KartaView thumbnail',
+    streetSlot.innerHTML.indexOf('cdn.kartaview.org') >= 0 && streetSlot.innerHTML.indexOf('Street photo') >= 0, streetSlot.innerHTML);
+  check('streetPopup: street thumbnail opens the lightbox at gallery index 0 (ahead of the aerial)',
+    streetSlot.innerHTML.indexOf("openCompLightbox('gidStreet',0)") >= 0, streetSlot.innerHTML);
+  check('streetPopup: street photo splices into the gallery ahead of the aerial',
+    global.window._compGalleries.gidStreet[0].source === 'kartaview'
+    && global.window._compGalleries.gidStreet[1].source === 'marion', JSON.stringify(global.window._compGalleries.gidStreet.map(p => p.source)));
+  check('streetPopup: main popup image swaps to the street photo',
+    mainImg.src.indexOf('cdn.kartaview.org') > 0, mainImg.src);
+  check('streetPopup: caption count grows to 4 photos (street + 2 aerial + seller)',
+    caption.textContent.indexOf('4 photos') > 0, caption.textContent);
+  check('streetPopup: seller thumbnail opens the lightbox at the post-splice index (3)',
+    sellerSlot.innerHTML.indexOf("openCompLightbox('gidStreet',3)") >= 0, sellerSlot.innerHTML);
+  check('streetPopup: seller photo appends after the street photo in the gallery',
+    global.window._compGalleries.gidStreet.length === 4
+    && global.window._compGalleries.gidStreet[3].label === 'Seller photo — Front of the house');
+
+  /* Honest empty state: no street photo anywhere near -> the slot
+     says so in plain text, never a blank. */
+  ccImagery._clearStreetCache();
+  global.window._compGalleries.gidEmpty = [
+    { src: 'esri', label: 'Fresh aerial — Esri World Imagery', source: 'esri', capturedAt: 'latest release (Nov 18, 2026)', distanceM: 0, view: 'Top-down' }
+  ];
+  const emptySlot = makeSlot({ 'data-cc-street-photos': '', 'data-address': '5121 Bertha St, Indianapolis, IN 46241', 'data-lat': '39.760437', 'data-lng': '-86.24651', 'data-gid': 'gidEmpty' });
+  const el2 = {
+    querySelectorAll: () => [emptySlot],
+    querySelector: () => null
+  };
+  global.fetch = function (url) {
+    if (url.indexOf('kartaview') >= 0) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(kvResponse([])) });
+    }
+    return Promise.resolve({ ok: false });
+  };
+  const map2 = fakeMap();
+  let opened2 = null;
+  map2.on = (evt, fn) => { opened2 = fn; };
+  ccImagery.watchPopups(map2);
+  opened2({ popup: { getElement: () => el2 } });
+  await new Promise(r => setTimeout(r, 150));
+  check('streetPopup: no street photo -> honest empty state in the slot, no <img>',
+    emptySlot.textContent.indexOf('No street photo found near this address.') > 0 && emptySlot.innerHTML.indexOf('<img') < 0,
+    emptySlot.textContent);
+  global.fetch = realFetch;
+}
 (function () {
   const slot = ccImagery.sellerPhotosSlotHtml('5121 Bertha St, Indianapolis, IN 46241', 'gid123');
   check('slot: carries data-cc-seller-photos + address + gid, no <img>',
@@ -407,6 +851,8 @@ async function popupTests() {
 
 (async () => {
   await sellerTests();
+  await streetTests();
+  await streetPopupTests();
   await popupTests();
   console.log('\ncc-imagery: ' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
