@@ -3267,7 +3267,7 @@ function freshPanelComps() {
   // unless he says otherwise). A fresh panel run prices MAO/LAO off
   // $30,000; Troy can still type another amount in the Repairs field
   // to override it — the field is never $0 unless he types 0.
-  return { busy: false, status: null, address: '', source: '', listingStatus: '', listingNote: '', best: [], arv: null, repairs: 30000, mao: null, lao: null, tier: null, tierLabel: '', confidence: '', confidenceText: '', stamped: false, message: '' };
+  return { busy: false, status: null, address: '', source: '', listingStatus: '', listingNote: '', best: [], allSales: [], exactCount: null, arv: null, repairs: 30000, mao: null, lao: null, tier: null, tierLabel: '', confidence: '', confidenceText: '', stamped: false, message: '' };
 }
 /* Offer tiers — identical table to the Comps tab's compTier (index.html).
    MAO = (ARV − repairs) × tier; LAO = MAO × 70%. No clamp, same as calcComp. */
@@ -3331,9 +3331,92 @@ function panelCompsListing(subject) {
   var reason = st === 'active' ? 'Listed with a realtor' : st === 'pending' ? 'Under contract' : st === 'sold' ? 'Already sold' : '';
   return { status: st, pass: pass, reason: reason };
 }
+
+/* ALL COMPARABLE SALES (Dec 8, 2026 ~9:47 PM, Troy): same rule as the
+   Comps tab — every returned sale shows, closest first; ⭐ starred =
+   the auto-picked exact best (up to 3), the only rows in the math.
+   Unstarred exact / non-exact rows are context only. Pure. */
+function panelAllSalesRows(comps, subjectBeds, subjectBaths) {
+  var c = comps || {};
+  var bb = c.bedBathMatch || null;
+  var sBeds = (bb && bb.subjectBeds != null) ? bb.subjectBeds : subjectBeds;
+  var sBaths = (bb && bb.subjectBaths != null) ? bb.subjectBaths : subjectBaths;
+  var bestKeys = {};
+  (c.best || []).forEach(function (x) { if (x && x.address) bestKeys[x.address + '|' + (x.amount == null ? '' : x.amount) + '|' + (x.date || '')] = 1; });
+  var seen = {};
+  var rows = [];
+  function exactOf(r) {
+    if (typeof r.exactMatch === 'boolean') return r.exactMatch;
+    if (r.exactBedBath != null) return r.exactBedBath === true;
+    if (sBeds == null || sBaths == null) return false;
+    if (r.beds == null || r.beds === '' || Number(r.beds) === 0) return false;
+    if (r.baths == null || r.baths === '' || Number(r.baths) === 0) return false;
+    return Number(r.beds) === Number(sBeds) && Number(r.baths) === Number(sBaths);
+  }
+  function push(r, fallbackKind) {
+    if (!r || !r.address) return;
+    var key = r.address + '|' + (r.amount == null ? '' : r.amount) + '|' + (r.date || '');
+    if (seen[key]) return;
+    seen[key] = 1;
+    var row = Object.assign({}, r);
+    row.exactMatch = exactOf(r);
+    row.starred = (typeof r.starred === 'boolean') ? r.starred : !!bestKeys[key];
+    if (row.starred) row.kind = 'best';
+    else if (r.disposition === 'exact' || (row.exactMatch && fallbackKind === 'exact')) row.kind = 'exact';
+    else if (fallbackKind === 'upper' || fallbackKind === 'anchor' || fallbackKind === 'unverified') row.kind = fallbackKind;
+    else row.kind = 'context';
+    rows.push(row);
+  }
+  if (Array.isArray(c.allSales) && c.allSales.length) {
+    c.allSales.forEach(function (r) { push(r, r.disposition === 'exact' ? 'exact' : 'context'); });
+  } else {
+    (c.best || []).forEach(function (r) { push(Object.assign({}, r, { starred: true }), 'best'); });
+    (c.upperPocket || []).forEach(function (r) { push(r, 'upper'); });
+    if (c.asIsAnchor) push(c.asIsAnchor, 'anchor');
+    (c.unverified || []).forEach(function (r) { push(r, 'unverified'); });
+    (c.excluded || []).forEach(function (r) { push(r, 'context'); });
+  }
+  function dist(r) { return (r.distance == null || isNaN(Number(r.distance)) || Number(r.distance) >= 99) ? Infinity : Number(r.distance); }
+  rows.sort(function (a, b) {
+    return (dist(a) - dist(b)) || ((b.starred ? 1 : 0) - (a.starred ? 1 : 0)) ||
+      ((b.exactMatch ? 1 : 0) - (a.exactMatch ? 1 : 0)) ||
+      ((a.amount || 0) - (b.amount || 0)) || String(a.address).localeCompare(String(b.address));
+  });
+  return rows;
+}
+function panelContextSales(allSales, reason) {
+  return (allSales || []).map(function (r) {
+    return Object.assign({}, r, {
+      starred: false, inBest: false, exactMatch: false, disposition: 'context',
+      reason: r.reason || reason || 'not verified for this subject — context only, not used in math'
+    });
+  });
+}
+function panelCompsAllRows(g) {
+  var rows = (g.allSales && g.allSales.length) ? g.allSales : (g.best || []).map(function (r) {
+    return Object.assign({}, r, { starred: true, exactMatch: true, kind: 'best' });
+  });
+  if (!rows.length) return '';
+  var starred = rows.filter(function (r) { return r.starred; }).length;
+  var exactN = (g.exactCount != null) ? g.exactCount : starred;
+  var html = '<div class="panel-comps-note"><strong>All ' + rows.length + ' comparable sale(s), closest first.</strong> ⭐ ' +
+    starred + ' exact match(es) starred' + (starred >= 3 ? ' — math runs off the starred three.' : ' — need 3 exact, MAO/LAO withheld.') +
+    ' Verified exact: ' + exactN + ' (need 3). Unstarred = context only, never in math.</div>';
+  html += rows.map(function (r) {
+    var label = r.starred ? '⭐ Exact match — starred, in math'
+      : (r.kind === 'exact' ? 'Exact bed/bath — not starred/picked, not in math'
+      : (r.exactMatch ? 'Exact bed/bath but excluded — context only, not in math' : 'Not exact — context only, not in math'));
+    if (r.reason && !r.starred) label += ' · ' + r.reason;
+    return '<div class="panel-comps-row"' + (r.starred ? ' style="background:rgba(46,204,113,0.12);border-radius:6px;padding:2px 6px"' : '') + '>' +
+      '<span style="font-weight:700">' + (r.starred ? '⭐ ' : '') + esc(r.address) + '</span>' +
+      '<span><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b></span>' +
+      '<span style="color:var(--muted);font-size:12px">' + esc(panelCompsReason(r)) + ' · ' + esc(label) + '</span></div>';
+  }).join('');
+  return html;
+}
 function panelCompsBestRows(g) {
   return (g.best || []).map(function (r, i) {
-    return '<div class="panel-comps-row"><span style="font-weight:800;color:var(--green)">#' + (i + 1) + '</span>' +
+    return '<div class="panel-comps-row"><span style="font-weight:800;color:var(--green)">⭐ #' + (i + 1) + '</span>' +
       '<span style="font-weight:700">' + esc(r.address) + '</span>' +
       '<span><b>$' + Number(r.amount).toLocaleString() + '</b></span>' +
       '<span style="color:var(--muted);font-size:12px">' + esc(panelCompsReason(r)) + '</span></div>';
@@ -3355,20 +3438,21 @@ function panelCompsResultHtml(g) {
   var src = g.source ? '<div class="panel-comps-note">Source: ' + esc(g.source) + (g.confidence ? ' · ' + esc(g.confidence) + ' confidence' : '') + (g.confidenceText ? ' — ' + esc(g.confidenceText) : '') + '</div>' : '';
   if (g.status === 'listed') {
     return '<div class="panel-comps-warn">⛔ PASS — ' + esc(g.message || 'Listed with a realtor') + '<br><span>No MAO, no LAO, no offer. Move on.</span></div>' +
-      panelCompsBestRows(g) +
+      panelCompsAllRows(g) +
       '<div class="panel-comps-note">Comps above are reference only — do not offer. Existing ARV/MAO/LAO on this contact left unchanged.</div>' + src;
   }
   if (g.status === 'thin') {
     return '<div class="panel-comps-warn">⛔ THIN COMPS — do not offer on this set. Only ' + g.best.length + ' usable sale(s) found. Verify against county records and add comps before any number is quoted.' +
+      (g.subjectLine ? '<br><span>🏠 ' + esc(g.subjectLine) + '</span>' : '') +
       (g.message ? '<br><span>' + esc(g.message) + '</span>' : '') +
       (g.arv ? '<br><span>ARV $' + Number(g.arv).toLocaleString() + ' is screen only — not an offer basis. MAO/LAO withheld.</span>' : '<br><span>MAO/LAO withheld.</span>') + '</div>' +
-      panelCompsBestRows(g) +
+      panelCompsAllRows(g) +
       '<div class="panel-comps-note">Existing ARV/MAO/LAO on this contact left unchanged.</div>' + src;
   }
   /* status 'ok' — full 3, not listed: numbers + repairs input. */
   var listingWarn = g.listingNote ? '<div class="panel-comps-note">⚠️ ' + esc(g.listingNote) + '</div>' : '';
-  return '<div style="font-weight:800;font-size:13px;margin-top:8px">⭐ Best 3 — average $' + Number(g.arv).toLocaleString() + '</div>' +
-    panelCompsBestRows(g) +
+  return '<div style="font-weight:800;font-size:13px;margin-top:8px">⭐ Exact matches — starred three, average $' + Number(g.arv).toLocaleString() + '</div>' +
+    panelCompsAllRows(g) +
     '<div class="panel-comps-num">ARV <b>$' + Number(g.arv).toLocaleString() + '</b> <span style="color:var(--muted)">· avg of 3 comps</span></div>' +
     '<div class="panel-comps-num">MAO (ceiling) <b id="panelCompsMao">$' + Number(g.mao).toLocaleString() + '</b> <span style="color:var(--muted)" id="panelCompsTier">· ' + esc(g.tierLabel) + '</span></div>' +
     '<div class="panel-comps-num">LAO (opening) <b id="panelCompsLao">$' + Number(g.lao).toLocaleString() + '</b> <span style="color:var(--muted)">· 70% of MAO</span></div>' +
@@ -3476,6 +3560,33 @@ function rankCompCandidates(rj, prData, refBeds, refBaths) {
   if (rBest) return rM > 0 ? 'realie' : null;
   if (pBest) return pM > 0 ? 'data-api' : null;
   return null;
+}
+/* THIN-SUBJECT MESSAGE (Dec 8, 2026 — 825 18th Pl SW, Birmingham):
+   same rule as the Comps tab's compThinSubjectMessage — the subject
+   record WAS found but the exact bed/bath screen verified fewer
+   than 3 matches. Name the house as found + the shortfall; never
+   "No ownership records found" for a house that exists, and never
+   a bigger-house substitute. Pure — regression-extracted verbatim. */
+function panelThinSubjectMessage(resp, property, refBeds, refBaths) {
+  var bb = (resp && resp.comps && resp.comps.bedBathMatch) || null;
+  var beds = (bb && bb.subjectBeds != null) ? bb.subjectBeds : (property ? property.beds : null);
+  var baths = (bb && bb.subjectBaths != null) ? bb.subjectBaths : (property ? property.baths : null);
+  var label = (beds != null || baths != null)
+    ? ((beds != null ? beds : '—') + 'bd/' + (baths != null ? baths : '—') + 'ba') : null;
+  if (bb && bb.skipped === 'lot') {
+    return 'Property found — fewer than 3 verified lot sales (need 3). MAO/LAO withheld.';
+  }
+  if (bb && ((refBeds != null && bb.subjectBeds != refBeds) || (refBaths != null && bb.subjectBaths != refBaths))) {
+    var refLabel = ((refBeds != null ? refBeds : '—') + 'bd/' + (refBaths != null ? refBaths : '—') + 'ba');
+    return 'House found — no verified ' + refLabel + ' matches; the available set was screened for ' + (label || 'a different bed/bath') + ', not this subject. MAO/LAO withheld — no bigger-house substitutes.';
+  }
+  if (resp && resp.error === 'insufficient_comps') {
+    return 'House found — fewer than 3 verified sales returned' + (label ? ' for this ' + label + ' house' : '') + ' (need 3). MAO/LAO withheld — no bigger-house substitutes.';
+  }
+  if (bb && bb.matched != null) {
+    return 'House found — ' + bb.matched + ' verified exact ' + (label || 'bed/bath') + ' match' + (bb.matched === 1 ? '' : 'es') + ' (need 3). MAO/LAO withheld — no bigger-house substitutes.';
+  }
+  return 'House found — 0 verified exact ' + (label || 'bed/bath') + ' matches (need 3). MAO/LAO withheld — no bigger-house substitutes.';
 }
 async function runPanelComps() {
   var g = state.panelComps || (state.panelComps = freshPanelComps());
@@ -3594,8 +3705,53 @@ async function runPanelComps() {
         var refLabel = (refBeds != null || refBaths != null) ? (refBeds != null ? refBeds : '—') + 'bd/' + (refBaths != null ? refBaths : '—') + 'ba ' : '';
         var demLabel = (dbb.subjectBeds != null || dbb.subjectBaths != null) ? (dbb.subjectBeds != null ? dbb.subjectBeds : '—') + 'bd/' + (dbb.subjectBaths != null ? dbb.subjectBaths : '—') + 'ba' : 'a different bed/bath';
         compSetAsideMsg = 'No verified ' + refLabel + 'matches — the available set was screened for ' + demLabel + ', not this subject. MAO/LAO withheld (no bigger-house substitutes).';
-        d.comps = null;
+        d.comps = Object.assign({}, prData.comps, { best: [], upperPocket: [], asIsAnchor: null, unverified: [],
+          allSales: panelContextSales(prData.comps.allSales || [], compSetAsideMsg), bedBathMatch: null });
       }
+      /* THIN SUBJECT (Dec 8, 2026 — 825 18th Pl SW): provider found
+         the house, no usable set — name the shortfall below instead
+         of the generic thin-feed line. */
+      if (!compSetAsideMsg && !(prData.comps && (prData.comps.best || []).length)) {
+        compSetAsideMsg = (rj && rj.comps && (rj.comps.best || []).length)
+          ? panelThinSubjectMessage(rj, realieSubject, refBeds, refBaths)
+          : panelThinSubjectMessage(prData, prSubject || prData.property || realieSubject, refBeds, refBaths);
+        var ctxSales = (rj && rj.comps && rj.comps.allSales) || (rj && rj.allSales) || null;
+        if (ctxSales && ctxSales.length && !(prData.comps && prData.comps.allSales && prData.comps.allSales.length)) {
+          d.comps = Object.assign({}, prData.comps || { best: [], excluded: [], upperPocket: [], asIsAnchor: null, unverified: [] },
+            { best: [], allSales: panelContextSales(ctxSales, compSetAsideMsg),
+              bedBathMatch: (prData.comps && prData.comps.bedBathMatch) || (rj.comps && rj.comps.bedBathMatch) || null });
+        }
+      }
+    }
+    if (!d && realieSubject && !realieBedBath) {
+      /* THIN SUBJECT (Dec 8, 2026 — 825 18th Pl SW): Realie FOUND the
+         house but the exact screen verified 0 matches, so the ranking
+         returned null and the provider had nothing. The old code fell
+         into { matched:false } and the panel said "No ownership
+         records found" for a house that exists. Keep the subject;
+         the thin branch below names the shortfall, MAO/LAO withheld,
+         no bigger-house substitute. A non-empty unverified set is
+         stripped, never displayed. Same for insufficient_comps,
+         which still carries the property block. */
+      d = {
+        matched: true,
+        property: realieSubject,
+        address: (rj && rj.address) || '',
+        comps: (rj && rj.comps)
+          ? ((rj.comps.best || []).length
+              ? Object.assign({}, rj.comps, { best: [], upperPocket: [], asIsAnchor: null, unverified: [],
+                  allSales: panelContextSales(rj.comps.allSales || [], 'not verified for this subject — context only, not used in math'), bedBathMatch: null })
+              : rj.comps)
+          : ((rj && rj.allSales && rj.allSales.length)
+              ? { best: [], excluded: [], upperPocket: [], asIsAnchor: null, unverified: [],
+                  allSales: panelContextSales(rj.allSales, 'fewer than 3 verified sales returned — context only, not used in math'),
+                  bedBathMatch: null, confidence: 'LOW', confidenceText: '' }
+              : null),
+        thinSubjectOnly: true,
+        thinMessage: panelThinSubjectMessage(rj, realieSubject, refBeds, refBaths)
+      };
+      compSource = 'Realie';
+      compSetAsideMsg = d.thinMessage;
     }
     if (!d) d = { matched: false };
     /* Bed/bath unknown message (Dec 5, 2026): either engine can
@@ -3614,6 +3770,19 @@ async function runPanelComps() {
     if (!current()) return;
     var out = freshPanelComps();
     out.address = addr; out.source = compSource; out.repairs = base.repairs;
+    /* Found-house facts line (Dec 8, 2026): when a subject record
+       exists, the thin result shows it — owner / beds / baths / sqft /
+       APN from the record itself, never invented. */
+    var subjFacts = d.property || realieSubject || prSubject || null;
+    if (subjFacts) {
+      var sfParts = [];
+      var sfOwner = subjFacts.owner1 || subjFacts.owner || '';
+      if (sfOwner) sfParts.push(sfOwner);
+      if (subjFacts.beds != null || subjFacts.baths != null) sfParts.push((subjFacts.beds != null ? subjFacts.beds : '—') + 'bd/' + (subjFacts.baths != null ? subjFacts.baths : '—') + 'ba');
+      if (subjFacts.sqft) sfParts.push(Number(subjFacts.sqft).toLocaleString() + ' sqft');
+      if (subjFacts.apn) sfParts.push('APN ' + subjFacts.apn);
+      if (sfParts.length) out.subjectLine = sfParts.join(' · ');
+    }
     if (realieBadInput && !((d.comps && d.comps.best) || []).length) {
       /* Realie refused the address as bad input (STATE_REQUIRED: no
          state/ZIP it can parse) and neither leg produced a usable
@@ -3655,6 +3824,9 @@ async function runPanelComps() {
     out.listingStatus = lg.status;
     var best = ((d.comps && d.comps.best) || []).filter(function (c) { return c && c.address && c.amount != null; }).slice(0, 3);
     out.best = best;
+    out.allSales = panelAllSalesRows(d.comps, d.property ? d.property.beds : refBeds, d.property ? d.property.baths : refBaths);
+    out.exactCount = (d.comps && d.comps.bedBathMatch && d.comps.bedBathMatch.matched != null)
+      ? d.comps.bedBathMatch.matched : best.length;
     out.confidence = (d.comps && d.comps.confidence) || '';
     out.confidenceText = (d.comps && d.comps.confidenceText) || '';
     if (lg.pass) {
@@ -3675,8 +3847,11 @@ async function runPanelComps() {
       state.panelComps = out; renderContactPanel(); return;
     }
     if (!best.length) {
-      out.status = 'norecord';
-      out.message = compSetAsideMsg || 'No verified sales found for this address — the feed, not the property, may be thin. Hit Run comps again, or type an ARV in the field above.';
+      /* Dec 8, 2026: a found subject with no verified set is THIN,
+         not "no record" — the thin banner carries the shortfall and
+         MAO/LAO stay withheld. norecord is only for no subject. */
+      out.status = (d.property || prSubject || realieSubject) ? 'thin' : 'norecord';
+      out.message = compSetAsideMsg || d.thinMessage || 'No verified sales found for this address — the feed, not the property, may be thin. Hit Run comps again, or type an ARV in the field above.';
       state.panelComps = out; renderContactPanel(); return;
     }
     var arv = Math.round(best.reduce(function (s, r) { return s + Number(r.amount); }, 0) / best.length);

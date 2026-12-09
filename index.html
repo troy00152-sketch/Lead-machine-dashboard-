@@ -6083,6 +6083,12 @@ function renderCompInsights(){
   const open = [];
   box.querySelectorAll('details[data-detail-section][open]').forEach(function(d){ open.push(d.getAttribute('data-detail-section')); });
   box.innerHTML = window.PropertyDetailView.detailViewHtml(data, open.length ? open : undefined);
+  /* Street View no-coverage swap (Dec 8, 2026): grey tiles are not the
+     house — metadata check removes SV photos, keeping feed/aerial. */
+  const svWrap = box.querySelector('[data-sv-meta]');
+  if(svWrap && typeof compStreetViewCheck === 'function'){
+    compStreetViewCheck(svWrap.getAttribute('data-sv-meta'), svWrap.id.replace(/_wrap$/, ''));
+  }
 }
 /* ---- Property detail view data (Nov 9, 2026) ----
    compDetailData is set by loadCompsForAddress on a successful lookup and
@@ -6092,18 +6098,31 @@ function renderCompInsights(){
 let compDetailData = null;
 function compDetailPhotos(prop, addr){
   const photos = [];
-  const photoUrl = prop && (prop.photoUrl || prop.photo_url);
+  if(!prop) return photos; /* no matched record -> no imagery at all (item 17 fake-address guard) */
+  const photoUrl = prop.photoUrl || prop.photo_url;
   if(photoUrl) photos.push({src: photoUrl, label: 'Property photo', source: 'provider', capturedAt: null, distanceM: null, view: null});
-  const detCounty = countyAerialUrl(prop && prop.latitude, prop && prop.longitude);
+  /* Dec 8, 2026 ~9:50 PM (Troy, 825 18th Pl SW screenshot): "where is
+     that street view there too? ... you normally see the picture of
+     the house there." Street View is BACK in Property Detail (Dec 7:
+     Street View back in the Command Center, house picture pops up on
+     screen; Dec 5 comps-card restore precedent). Real house first:
+     feed photo, then Street View at 4 headings off the record's OWN
+     coords (address text only for a MATCHED record without coords —
+     the record address is verified, never a typed fake), then the
+     aerials. Coverage metadata check (renderCompInsights ->
+     compStreetViewCheck) swaps grey no-coverage tiles out, keeping
+     feed/aerial photos; truly none -> clear no-photo state. */
+  if(typeof compSubjectStreetView === 'function'
+    && (!geoHasCoords(prop.latitude, prop.longitude) || geoIsUSCoords(prop.latitude, prop.longitude))){
+    const svAddr = prop.address || addr || '';
+    const sv = compSubjectStreetView(prop.latitude, prop.longitude, svAddr);
+    (sv.photos || []).forEach(function(p){ photos.push(Object.assign({}, p, {source: 'streetview', capturedAt: null, distanceM: null, view: p.label, metaLoc: sv.metaLoc})); });
+  }
+  const detCounty = countyAerialUrl(prop.latitude, prop.longitude);
   if(detCounty) photos.push({src: detCounty, label: 'County aerial — spring, leaves off', source: 'marion', capturedAt: 'spring 2026', distanceM: 0, view: 'Top-down'});
-  /* Dec 5, 2026 (item 17 — "9999 Fake Street", updated): aerials are
-     built ONLY from real coords (geoIsUSCoords). The old Street View
-     address fallback let Google geocode a fake / nonexistent address
-     and return imagery of an unrelated street — a substitute photo.
-     Google Street View is GONE (Dec 5, 2026 — Troy); the fresh Esri
-     snapshot is the non-county aerial. No real coords -> no aerial at
-     all; the carousel renders the no-photo message. */
-  const detEsri = esriSnapshotUrl(prop && prop.latitude, prop && prop.longitude);
+  /* Aerials are built ONLY from real coords (geoIsUSCoords) — no
+     geocoder guess, never a pin/photo of an unrelated place. */
+  const detEsri = esriSnapshotUrl(prop.latitude, prop.longitude);
   if(detEsri) photos.push({src: detEsri, label: 'Fresh aerial — Esri World Imagery', source: 'esri', capturedAt: 'latest release (Nov 18, 2026)', distanceM: 0, view: 'Top-down'});
   return photos;
 }
@@ -6134,8 +6153,13 @@ function compDetailViewData(){
     if(prop.lienCount) dFlags.push(prop.lienCount + ' LIEN' + (prop.lienCount > 1 ? 'S' : ''));
   }
   const zAddr = addr ? addr.replace(/,/g, '').trim().replace(/\s+/g, '-') : '';
+  /* Title is the street line; city/state/zip render on the next line
+     (the full matched address duplicated both — 825 screenshot). */
+  const matchedFull = (compDetailData && compDetailData.matchedAddress) || (prop && prop.address) || addr;
+  const streetOnly = (prop && (prop.city || prop.zipCode || prop.zip) && matchedFull.indexOf(',') > 0)
+    ? matchedFull.split(',')[0].trim() : matchedFull;
   return {
-    address: (compDetailData && compDetailData.matchedAddress) || addr,
+    address: streetOnly,
     city: prop ? (prop.city || '') : '', state: prop ? (prop.state || '') : '', zip: prop ? (prop.zipCode || prop.zip || '') : '',
     county: prop ? (prop.county || '') : '',
     latitude: prop ? prop.latitude : null, longitude: prop ? prop.longitude : null,
@@ -6164,7 +6188,14 @@ function compDetailViewData(){
     zillowUrl: zAddr ? 'https://www.zillow.com/homes/' + zAddr + '_rb/' : 'https://www.zillow.com/',
     listing: listing,
     avm: avmRaw ? {value: avmRaw.value != null ? Number(avmRaw.value) : null, low: avmRaw.low != null ? Number(avmRaw.low) : null, high: avmRaw.high != null ? Number(avmRaw.high) : null, score: avmRaw.score != null ? avmRaw.score : null, source: 'Property records', date: null} : null,
-    countyValue: prop ? (prop.assessedValue != null ? prop.assessedValue : (prop.taxAssessed != null ? prop.taxAssessed : null)) : null,
+    /* Assessor values (Dec 8, 2026 — 825 18th Pl SW): countyValue is
+       the assessor MARKET value (Realie totalMarketValue $67,400;
+       Troy read $64,400 off the county — feed value renders, never
+       hardcoded), assessedValue the taxed assessed figure ($13,480).
+       The old mapping showed the assessed figure as "County". */
+    countyValue: prop ? (prop.marketValue != null ? prop.marketValue : (prop.assessedValue != null ? prop.assessedValue : (prop.taxAssessed != null ? prop.taxAssessed : null))) : null,
+    assessedValue: prop ? (prop.assessedValue != null ? prop.assessedValue : (prop.taxAssessed != null ? prop.taxAssessed : null)) : null,
+    assessedYear: prop ? (prop.assessedYear || null) : null,
     tax: prop ? (prop.taxAmount != null ? prop.taxAmount : null) : null,
     taxYear: prop ? (prop.taxYear || null) : null,
     rent: prop ? (prop.rentEstimate != null ? prop.rentEstimate : null) : null,
@@ -6526,7 +6557,7 @@ function downloadCompReport(){
       const picked = compPicks.indexOf(r.address) >= 0;
       const repPhotos = compPhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address);
       const repPhoto = repPhotos.length ? '<img src="' + esc(repPhotos[0].src) + '" alt="House photo" style="width:72px;height:54px;object-fit:cover;border-radius:6px" onerror="this.style.display=\'none\'">' : '—';
-      return '<tr' + (picked ? ' style="background:#e8f7ee"' : '') + '><td>' + esc(r.address) + (picked ? ' ✓ In ARV' : '') + '</td><td>' + repPhoto + '</td><td>' + (r.distance != null ? Number(r.distance).toFixed(2) + ' mi' : '—') + '</td><td>Sold</td><td>Public Record</td><td>—</td><td>' + (r.beds != null ? r.beds : '—') + ' / ' + (r.baths != null ? r.baths : '—') + '</td><td>' + (r.sqft ? Number(r.sqft).toLocaleString() : '—') + '</td><td>' + (r.ppsf ? '$' + Number(r.ppsf).toLocaleString() : '—') + '</td><td>' + (r.date ? fmtDate(r.date) : '—') + '</td><td><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b></td></tr>';
+      return '<tr' + (picked ? ' style="background:#e8f7ee"' : '') + '><td>' + (r.starred ? '⭐ ' : '') + esc(r.address) + (picked ? ' ⭐ Exact match, in ARV' : (r.exactMatch ? ' (exact bed/bath, not picked)' : ' (not exact — context only)')) + '</td><td>' + repPhoto + '</td><td>' + (r.distance != null ? Number(r.distance).toFixed(2) + ' mi' : '—') + '</td><td>Sold</td><td>Public Record</td><td>—</td><td>' + (r.beds != null ? r.beds : '—') + ' / ' + (r.baths != null ? r.baths : '—') + '</td><td>' + (r.sqft ? Number(r.sqft).toLocaleString() : '—') + '</td><td>' + (r.ppsf ? '$' + Number(r.ppsf).toLocaleString() : '—') + '</td><td>' + (r.date ? fmtDate(r.date) : '—') + '</td><td><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b></td></tr>';
     }).join('');
     compRowsHtml = '<table><thead><tr><th>Address</th><th>Photo</th><th>Dist</th><th>Status</th><th>Source</th><th>DOM</th><th>Bd/Ba</th><th>Sq Ft</th><th>$/Sqft</th><th>Sold</th><th>Price</th></tr></thead><tbody>' + rows + '</tbody></table>';
   }
@@ -6800,6 +6831,10 @@ function renderCompPayoff(mao, lao){
    modal's property-records panel. */
 function compExcludedHtml(){
   if(!compExcludedRows || !compExcludedRows.length) return '';
+  /* Dec 8, 2026: all-sales rows already show every rejected sale
+     inline with its reason — the collapsed duplicate list would
+     repeat them. It still renders for sets without context rows. */
+  if(typeof compRows !== 'undefined' && compRows.some(r => r.kind === 'context' || r.kind === 'exact')) return '';
   return '<details style="margin-top:8px"><summary style="cursor:pointer;color:var(--muted);font-size:12px">' + compExcludedRows.length + ' nearby sale(s) rejected — see why</summary><ul style="margin:6px 0 0 18px;padding:0;color:var(--muted);font-size:12px">' + compExcludedRows.map(x => '<li><strong style="color:var(--text)">' + esc(x.address) + ' · ' + fmtMoney(x.amount) + '</strong> — ' + esc(x.reason) + '</li>').join('') + '</ul></details>';
 }
 /* REPAIRS DEFAULT $30,000 (Dec 5, 2026, Troy: $30,000 on EVERY deal
@@ -7038,18 +7073,19 @@ function renderCompBest3(){
     return parts.join(' · ') || 'recorded sale';
   };
   const avg = Math.round(best.reduce((s,r)=>s+Number(r.amount),0)/best.length);
+  const exactN = (compBedBathMatch && compBedBathMatch.matched != null) ? compBedBathMatch.matched : best.length;
   let html = '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px">'
-    + '<div style="font-weight:800;font-size:13px;margin-bottom:8px">⭐ Best 3 — suggested picks <span style="color:var(--muted);font-weight:400;font-size:12px">· average $' + avg.toLocaleString() + (listed ? ' · reference only' : '') + '</span></div>';
+    + '<div style="font-weight:800;font-size:13px;margin-bottom:8px">⭐ ' + (best.length >= 3 ? 'Exact matches — starred three used for the math' : 'Exact matches found — ' + exactN + ' of 3 needed, MAO/LAO withheld') + ' <span style="color:var(--muted);font-weight:400;font-size:12px">· average $' + avg.toLocaleString() + (best.length < 3 ? ' (screen only)' : '') + (listed ? ' · reference only' : '') + '</span></div>';
   best.forEach((r,n)=>{
     html += '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;padding:6px 0;border-top:1px solid var(--line)">'
-      + '<span style="font-weight:800;color:var(--green)">#' + (n+1) + '</span>'
+      + '<span style="font-weight:800;color:var(--green)">⭐ #' + (n+1) + '</span>'
       + compPhotoCellHtml(compPhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address))
       + '<span style="font-weight:700">' + esc(r.address) + '</span>'
       + '<span><b>$' + Number(r.amount).toLocaleString() + '</b></span>'
       + '<span style="color:var(--muted);font-size:12px">' + esc(reason(r)) + '</span>'
       + '</div>';
   });
-  if(best.length < 3) html += '<p style="color:var(--muted);font-size:12px;margin:8px 0 0">Only ' + best.length + ' filter-best sale(s) in this set — nothing filled in to reach 3.</p>';
+  if(best.length < 3) html += '<p style="color:var(--muted);font-size:12px;margin:8px 0 0">Only ' + best.length + ' exact sale(s) starred — nothing filled in to reach 3. All comparable sales are listed below, closest first.</p>';
   html += '</div>';
   el.innerHTML = html;
 }
@@ -7066,6 +7102,14 @@ function renderCompList(){
   }
   let html = '';
   if(listed) html += '<p style="color:#ff8080;font-size:12px;font-weight:700">⛔ PASS — comps below are reference only, do not offer.</p>';
+  /* ALL-SALES BANNER (Troy, Dec 8 ~9:47 PM): every comparable sale
+     shows, closest first; ⭐ = exact match picked for the math. */
+  const exactCount = (compBedBathMatch && compBedBathMatch.matched != null) ? compBedBathMatch.matched : compRows.filter(r => r.starred).length;
+  const starredCount = compRows.filter(r => r.starred).length;
+  html += '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px;margin-bottom:10px">'
+    + '<strong>All ' + compRows.length + ' comparable sale(s), closest first.</strong> '
+    + '⭐ ' + starredCount + ' exact match(es) starred' + (starredCount >= 3 ? ' — the math runs off the starred three.' : ' — need 3 exact matches, MAO/LAO withheld.')
+    + ' <span style="color:var(--muted)">Verified exact: ' + exactCount + ' (need 3). Unstarred sales are context only — never in ARV/MAO/LAO.</span></div>';
   if(compConfidence === 'LOW' || compConfidence === 'LOW-MEDIUM'){
     html += '<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:8px;padding:10px;font-size:13px;font-weight:800;color:#ff8080;margin-bottom:10px">⚠️ Confidence: ' + esc(compConfidence) + ' — ' + esc(compConfidenceText || '') + '</div>';
   }
@@ -7082,16 +7126,20 @@ function renderCompList(){
     const picked = compPicks.indexOf(r.address) >= 0;
     const pickable = (!r.kind || r.kind === 'best') && !listed;
     const flags = [];
-    if(r.kind === 'upper') flags.push('Upper-pocket outlier — display only');
-    else if(r.kind === 'anchor') flags.push('As-is anchor — display only');
-    else if(r.kind === 'unverified') flags.push("arm's-length unverified — cannot pick");
-    else {
+    if(r.starred) flags.push('⭐ Exact match — starred, picked for ARV/MAO/LAO');
+    else if(r.kind === 'exact') flags.push('Exact bed/bath match — not starred/picked, not in math');
+    else if(r.kind === 'upper') flags.push('Upper-pocket outlier — context only, not in math');
+    else if(r.kind === 'anchor') flags.push('As-is anchor — context only, not in math');
+    else if(r.kind === 'unverified') flags.push("arm's-length unverified — context only, cannot pick");
+    else if(r.kind === 'context') flags.push(r.exactMatch ? 'Exact bed/bath but excluded — context only, not in math' : 'Not exact — context only, not in math');
+    if(r.reason && !r.starred) flags.push(r.reason);
+    if(r.kind === 'best' || r.starred) {
       if(r.thinLowOutlier) flags.push('possible distressed anchor — verify');
       (r.deviations || []).forEach(d => flags.push(d));
     }
-    return '<tr>'
+    return '<tr' + (r.starred ? ' style="background:rgba(46,204,113,0.12)"' : '') + '>'
       + '<td>' + (pickable ? '<input type="checkbox" ' + (picked ? 'checked' : '') + ' onchange="toggleCompPick(' + i + ')" />' : '—') + '</td>'
-      + '<td>' + esc(r.address) + '</td>'
+      + '<td>' + (r.starred ? '⭐ ' : '') + esc(r.address) + '</td>'
       + '<td>' + compPhotoCellHtml(compPhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address)) + '</td>'
       + '<td><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b></td>'
       + '<td>' + (r.date ? fmtDate(r.date) : '—') + '</td>'
@@ -7111,7 +7159,7 @@ function renderCompList(){
   box.innerHTML = html;
   if(bar){
     const picked = compPickedRows();
-    if(!picked.length){ bar.innerHTML = '<p style="color:var(--muted);font-size:12px">Pick comps above — ARV follows the average of your picks.</p>'; return; }
+    if(!picked.length){ bar.innerHTML = '<p style="color:var(--muted);font-size:12px">No ⭐ exact matches to pick — sales above are context only. ARV/MAO/LAO withheld until 3 exact matches exist.</p>'; return; }
     const avg = compPickAvg();
     const ps = picked.filter(r=>r.ppsf);
     const avgPpsf = ps.length ? Math.round(ps.reduce((s,r)=>s+r.ppsf,0)/ps.length) : null;
@@ -7262,14 +7310,14 @@ function renderCompMap(){
     const picked = compPicks.indexOf(r.address) >= 0;
     const status = String(r.status || 'sold').toLowerCase();
     const bg = status === 'pending' ? '#e6a200' : (picked ? '#2ecc71' : '#1e8449');
-    const label = (picked ? '✓ ' : '') + compMapPriceLabel(r.amount);
+    const label = (picked ? '⭐ ' : '') + compMapPriceLabel(r.amount);
     const m = L.marker([num(r.latitude), num(r.longitude)], { icon: priceTagIcon(label, bg) }).addTo(compMap);
     const compPhotos = compPhotoList(num(r.latitude), num(r.longitude), r.photoUrl || r.photo_url || null, r.address);
     m.bindPopup('<div style="font-size:13px;line-height:1.7;min-width:170px;color:#182234">'
       + '<div style="font-weight:700">' + esc(r.address || '') + '</div>'
       + '<div>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + (r.distance != null ? ' · ' + Number(r.distance).toFixed(2) + ' mi' : '') + '</div>'
       + '<div>' + (r.beds != null ? r.beds : '—') + 'bd / ' + (r.baths != null ? r.baths : '—') + 'ba' + (r.sqft ? ' · ' + Number(r.sqft).toLocaleString() + ' sqft' : '') + '</div>'
-      + '<div>' + (r.date ? fmtDate(r.date) : '') + (picked ? ' · ✓ In ARV' : '') + '</div>'
+      + '<div>' + (r.date ? fmtDate(r.date) : '') + (picked ? ' · ⭐ Exact match, in ARV' : (r.exactMatch ? ' · Exact bed/bath, not picked' : ' · Not exact — context only')) + '</div>'
       + compPhotoPopupHtml(compPhotos, r.address, num(r.latitude), num(r.longitude))
       + '<div style="margin-top:6px">' + aerialLinkHtml(r.address || '', num(r.latitude), num(r.longitude)) + '</div>'
       + '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(r.address || '', num(r.latitude), num(r.longitude)) + countyGisLinkHtml(num(r.latitude), num(r.longitude)) + '</div>'
@@ -7664,6 +7712,109 @@ function rankCompCandidates(rj, prData, refBeds, refBaths){
   return null;
 }
 
+/* THIN-SUBJECT MESSAGE (Dec 8, 2026 — 825 18th Pl SW, Birmingham):
+   the subject record WAS found but the exact bed/bath screen verified
+   fewer than 3 matches (0 for 825: 10 sales returned, none 3bd/1.5ba).
+   The old loader discarded the found subject and printed the red
+   "No property record found — check the address and ZIP" line, which
+   is false and sent Troy re-checking a correct address. This message
+   names the house as found, the verified-exact count and the
+   shortfall; MAO/LAO stay withheld and no bigger-house substitute is
+   ever shown. Pure — regression-extracted verbatim. */
+
+/* ALL COMPARABLE SALES (Dec 8, 2026 ~9:47 PM, Troy: "let it show all
+   the comparable sales and just match the three exact ones if there
+   is any" / "STAR the three that are exact match so we can use from
+   there"). Rows = every sale the engine returned, closest first.
+   ⭐ starred = the auto-picked exact best (up to 3) — the ONLY rows
+   that can enter ARV/MAO/LAO (kind 'best' + compPicks). Exact but
+   unpicked and non-exact rows are context only, labeled as such,
+   never pickable, never in the math (Dec 5 exact-match hard lock).
+   Pure — regression-extracted verbatim. */
+function compAllSalesRows(comps, subjectBeds, subjectBaths){
+  const c = comps || {};
+  const bb = c.bedBathMatch || null;
+  const sBeds = (bb && bb.subjectBeds != null) ? bb.subjectBeds : subjectBeds;
+  const sBaths = (bb && bb.subjectBaths != null) ? bb.subjectBaths : subjectBaths;
+  const bestKeys = {};
+  (c.best || []).forEach(x => { if(x && x.address) bestKeys[x.address + '|' + (x.amount == null ? '' : x.amount) + '|' + (x.date || '')] = 1; });
+  const seen = {};
+  const rows = [];
+  function exactOf(r){
+    if(typeof r.exactMatch === 'boolean') return r.exactMatch;
+    if(r.exactBedBath != null) return r.exactBedBath === true;
+    if(sBeds == null || sBaths == null) return false;
+    if(r.beds == null || r.beds === '' || Number(r.beds) === 0) return false;
+    if(r.baths == null || r.baths === '' || Number(r.baths) === 0) return false;
+    return Number(r.beds) === Number(sBeds) && Number(r.baths) === Number(sBaths);
+  }
+  function push(r, fallbackKind){
+    if(!r || !r.address) return;
+    const key = r.address + '|' + (r.amount == null ? '' : r.amount) + '|' + (r.date || '');
+    if(seen[key]) return;
+    seen[key] = 1;
+    const row = Object.assign({}, r);
+    row.exactMatch = exactOf(r);
+    row.starred = (typeof r.starred === 'boolean') ? r.starred : !!bestKeys[key];
+    if(row.starred) row.kind = 'best';
+    else if(r.disposition === 'exact' || (row.exactMatch && fallbackKind === 'exact')) row.kind = 'exact';
+    else if(fallbackKind === 'upper' || fallbackKind === 'anchor' || fallbackKind === 'unverified') row.kind = fallbackKind;
+    else row.kind = 'context';
+    rows.push(row);
+  }
+  if(Array.isArray(c.allSales) && c.allSales.length){
+    c.allSales.forEach(r => push(r, r.disposition === 'exact' ? 'exact' : 'context'));
+  } else {
+    /* Older cached shape: rebuild all-sales from the parts that did
+       reach the client (best + upper + anchor + unverified +
+       excluded-with-reason). */
+    (c.best || []).forEach(r => push(Object.assign({}, r, { starred: true }), 'best'));
+    (c.upperPocket || []).forEach(r => push(r, 'upper'));
+    if(c.asIsAnchor) push(c.asIsAnchor, 'anchor');
+    (c.unverified || []).forEach(r => push(r, 'unverified'));
+    (c.excluded || []).forEach(r => push(r, 'context'));
+  }
+  const dist = r => (r.distance == null || isNaN(Number(r.distance)) || Number(r.distance) >= 99) ? Infinity : Number(r.distance);
+  rows.sort((a, b) => (dist(a) - dist(b)) || ((b.starred ? 1 : 0) - (a.starred ? 1 : 0)) ||
+    ((b.exactMatch ? 1 : 0) - (a.exactMatch ? 1 : 0)) ||
+    ((a.amount || 0) - (b.amount || 0)) || String(a.address).localeCompare(String(b.address)));
+  return rows;
+}
+/* A set that was NOT verified for the reference subject (set aside /
+   unscreened) may still SHOW for context, but nothing in it is exact
+   or starred for this house and nothing is pickable. */
+function compContextSales(allSales, reason){
+  return (allSales || []).map(r => Object.assign({}, r, {
+    starred: false, inBest: false, exactMatch: false, disposition: 'context',
+    reason: r.reason || reason || 'not verified for this subject — context only, not used in math'
+  }));
+}
+
+function compThinSubjectMessage(resp, property, refBeds, refBaths){
+  const bb = (resp && resp.comps && resp.comps.bedBathMatch) || null;
+  const beds = (bb && bb.subjectBeds != null) ? bb.subjectBeds : (property ? property.beds : null);
+  const baths = (bb && bb.subjectBaths != null) ? bb.subjectBaths : (property ? property.baths : null);
+  const label = (beds != null || baths != null)
+    ? ((beds != null ? beds : '—') + 'bd/' + (baths != null ? baths : '—') + 'ba') : null;
+  if(bb && bb.skipped === 'lot'){
+    return 'Property found — fewer than 3 verified lot sales (need 3). MAO/LAO withheld.';
+  }
+  /* A set screened for a DIFFERENT bed/bath than the reference subject
+     was set aside, not verified for this house — say that, never
+     present its count as this subject's verified matches. */
+  if(bb && ((refBeds != null && bb.subjectBeds != refBeds) || (refBaths != null && bb.subjectBaths != refBaths))){
+    const refLabel = ((refBeds != null ? refBeds : '—') + 'bd/' + (refBaths != null ? refBaths : '—') + 'ba');
+    return 'House found — no verified ' + refLabel + ' matches; the available set was screened for ' + (label || 'a different bed/bath') + ', not this subject. MAO/LAO withheld — no bigger-house substitutes.';
+  }
+  if(resp && resp.error === 'insufficient_comps'){
+    return 'House found — fewer than 3 verified sales returned' + (label ? ' for this ' + label + ' house' : '') + ' (need 3). MAO/LAO withheld — no bigger-house substitutes.';
+  }
+  if(bb && bb.matched != null){
+    return 'House found — ' + bb.matched + ' verified exact ' + (label || 'bed/bath') + ' match' + (bb.matched === 1 ? '' : 'es') + ' (need 3). MAO/LAO withheld — no bigger-house substitutes.';
+  }
+  return 'House found — 0 verified exact ' + (label || 'bed/bath') + ' matches (need 3). MAO/LAO withheld — no bigger-house substitutes.';
+}
+
 async function loadCompsForAddress(retryAttempt){
   retryAttempt = retryAttempt || 0;
   const addrEl = document.getElementById('compListAddr');
@@ -7805,12 +7956,80 @@ async function loadCompsForAddress(retryAttempt){
         const refLabel = (refBeds != null || refBaths != null) ? (refBeds != null ? refBeds : '—') + 'bd/' + (refBaths != null ? refBaths : '—') + 'ba ' : '';
         const demLabel = (dbb.subjectBeds != null || dbb.subjectBaths != null) ? (dbb.subjectBeds != null ? dbb.subjectBeds : '—') + 'bd/' + (dbb.subjectBaths != null ? dbb.subjectBaths : '—') + 'ba' : 'a different bed/bath';
         compSetAsideMsg = 'No verified ' + refLabel + 'matches — the available set was screened for ' + demLabel + ', not this subject. MAO/LAO withheld (no bigger-house substitutes).';
-        d.comps = null;
+        /* Dec 8, 2026 (Troy): the sales still SHOW, closest first,
+           unstarred context only — stripped of picks/math, never
+           presented as matches for this house. */
+        d.comps = Object.assign({}, prData.comps, { best: [], upperPocket: [], asIsAnchor: null, unverified: [],
+          allSales: compContextSales(prData.comps.allSales || [], compSetAsideMsg), bedBathMatch: null });
+      }
+      /* THIN SUBJECT (Dec 8, 2026 — 825 18th Pl SW): the provider found
+         the house but returned no usable set. Name the shortfall and
+         skip the retry loop below — re-running the same screen 1.2s
+         later returns the same 0 exact matches and burns another
+         lookup. The subject card still renders from d.property. */
+      if(!compSetAsideMsg && !(prData.comps && (prData.comps.best || []).length)){
+        compSetAsideMsg = (rj && rj.comps && (rj.comps.best || []).length)
+          ? compThinSubjectMessage(rj, realieSubject, refBeds, refBaths)
+          : compThinSubjectMessage(prData, prSubject || prData.property || realieSubject, refBeds, refBaths);
+        /* Show every returned sale for context even when the provider
+           leg carried the subject: Realie's all-sales (unstarred —
+           no verified set won) fill the list when the provider set
+           has none of its own. */
+        const ctxSales = (rj && rj.comps && rj.comps.allSales) || (rj && rj.allSales) || null;
+        if(ctxSales && ctxSales.length && !(prData.comps && prData.comps.allSales && prData.comps.allSales.length)){
+          d.comps = Object.assign({}, prData.comps || { best: [], excluded: [], upperPocket: [], asIsAnchor: null, unverified: [] },
+            { best: [], allSales: compContextSales(ctxSales, compSetAsideMsg),
+              bedBathMatch: (prData.comps && prData.comps.bedBathMatch) || (rj.comps && rj.comps.bedBathMatch) || null });
+        }
       }
     }
+    if(!d && realieSubject && !realieBedBathUnknown){
+      /* THIN SUBJECT (Dec 8, 2026 — 825 18th Pl SW, Birmingham): Realie
+         FOUND the house (3bd/1.5ba, 988 sq ft, APN on record) but the
+         exact screen verified 0 matches, so rankCompCandidates
+         returned null and the data provider had nothing (its credits
+         are at zero). The old code fell into { matched:false } here,
+         discarding realieSubject, and the tab printed the red "No
+         property record found — check the address and ZIP" line for a
+         house that exists. Keep the subject: the card renders owner /
+         beds / baths / sqft / APN / legal, the message names the
+         shortfall, MAO/LAO stay withheld (0 picks, calcComp gate),
+         and no bigger-house substitute ever enters the math (all returned
+         sales still show, unstarred, for context — Troy, Dec 8 ~9:47 PM). Same for a
+         realie-comps insufficient_comps response, which still carries
+         the property block. */
+      d = {
+        matched: true,
+        property: realieSubject,
+        address: (rj && rj.address) || '',
+        /* A non-empty set that reached here was NOT verified for the
+           reference subject (unscreened, or screened for a different
+           bed/bath) — strip its picks so they never render as
+           substitutes; excluded rows + the match block stay so the
+           screen's reasoning still shows. */
+        comps: (rj && rj.comps)
+          ? ((rj.comps.best || []).length
+              ? Object.assign({}, rj.comps, { best: [], upperPocket: [], asIsAnchor: null, unverified: [],
+                  allSales: compContextSales(rj.comps.allSales || [], 'not verified for this subject — context only, not used in math'), bedBathMatch: null })
+              : rj.comps)
+          : ((rj && rj.allSales && rj.allSales.length)
+              ? { best: [], excluded: [], upperPocket: [], asIsAnchor: null, unverified: [],
+                  allSales: compContextSales(rj.allSales, 'fewer than 3 verified sales returned — context only, not used in math'),
+                  bedBathMatch: null, confidence: 'LOW', confidenceText: '' }
+              : null),
+        avm: (rj && rj.avm) || null,
+        linkedProperties: (rj && rj.linkedProperties) || [],
+        fieldAudit: (rj && rj.fieldAudit) || null,
+        thinSubjectOnly: true,
+        thinMessage: compThinSubjectMessage(rj, realieSubject, refBeds, refBaths)
+      };
+      compSource = 'Realie';
+      compSetAsideMsg = d.thinMessage;
+    }
     if(!d){
-      // No source matched — fall into the not-matched handling below
-      // ("No ownership records found…"), same as before.
+      // No source matched AND no subject record exists anywhere —
+      // fall into the not-matched handling below ("No ownership
+      // records found…"), which is only true in this case.
       d = { matched: false };
       /* BED/BATH UNKNOWN (Dec 5, 2026, GAP 2): Realie found the subject
          but its record has no beds/baths. Carry the signal into d so
@@ -7892,7 +8111,7 @@ async function loadCompsForAddress(retryAttempt){
       if(msg) msg.textContent = d.bedBathMessage || 'Bed/bath unknown — comps not matched: the subject record has no beds or baths on record. Supply the beds and baths and re-run; MAO/LAO withheld until then.';
       renderCompList(); renderCompMortgage(); calcComp(); return;
     }
-    if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); renderCompSubjectCard(null, addr, ''); if(msg) msg.textContent = 'No ownership records found for this address — type an ARV below to run the math manually.'; renderCompList(); renderCompMortgage(); calcComp(); return; }
+    if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); /* Dec 8, 2026: the red no-record card renders ONLY when no subject record exists — a carried property always renders as the found house, INCLUDING Property Detail (coords/facts/imagery flow through compDetailData; nulling it was the 825 "1 unit / no location" screenshot). */ compDetailData = d.property ? {property: d.property, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''} : null; if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); } renderCompSubjectCard(d.property || null, addr, d.address || ''); if(msg) msg.textContent = d.property ? compThinSubjectMessage(d, d.property, refBeds, refBaths) : 'No ownership records found for this address — type an ARV below to run the math manually.'; renderCompList(); renderCompMortgage(); calcComp(); return; }
     renderCompSubjectCard(d.property || null, addr, d.address || '', null, d.linkedProperties || []);
     applyCompMortgageFromRecords(d.property || null, addr);
     compConfidence = (d.comps && d.comps.confidence) || '';
@@ -7914,14 +8133,13 @@ async function loadCompsForAddress(retryAttempt){
        returns nothing for a partial address. Fires once per address
        per page session; the retry re-runs this function. */
     fireListingInsightsForLoad(addr);
-    const seen = {};
-    const rows = [];
-    const pushRow = (c, kind)=>{ if(!c || !c.address || seen[c.address]) return; seen[c.address] = 1; const row = Object.assign({}, c); row.kind = kind; rows.push(row); };
     const c = d.comps || {};
-    (c.best || []).forEach(x => pushRow(x, 'best'));
-    (c.upperPocket || []).forEach(x => pushRow(x, 'upper'));
-    if(c.asIsAnchor) pushRow(c.asIsAnchor, 'anchor');
-    (c.unverified || []).forEach(x => pushRow(x, 'unverified'));
+    /* ALL comparable sales, closest first (Troy, Dec 8 ~9:47 PM):
+       ⭐ starred exact best rows are the only picks/math rows; exact
+       unpicked + non-exact rows show unstarred for context. */
+    const rows = compAllSalesRows(c, d.property ? d.property.beds : refBeds, d.property ? d.property.baths : refBaths);
+    const seen = {};
+    rows.forEach(r => { seen[r.address] = 1; });
     compRows = rows;
     compExcludedRows = (c.excluded || []).slice(); // rejected sales + why — tab display only, never in the math
     compPicks = (c.best || []).map(x => x.address).filter(a => seen[a]);
@@ -7976,10 +8194,16 @@ async function loadCompsForAddress(retryAttempt){
     const next = {};
     rows.forEach(r => { if(compPicks.indexOf(r.address) >= 0 && r.amount != null) next[r.address] = r.amount; });
     compPrevLoads[addr] = next;
-    if(msg) msg.textContent = 'Loaded ' + rows.length + ' verified sale(s) via ' + ((compDataSource === 'Realie' || compDataSource === 'Realie+PR') ? 'verified comps' : (compDataSource || 'property records')) + ' — best ' + compPicks.length + ' pre-picked.';
+    const exactN = (compBedBathMatch && compBedBathMatch.matched != null) ? compBedBathMatch.matched : compPicks.length;
+    if(msg) msg.textContent = compSetAsideMsg
+      ? compSetAsideMsg + ' Showing all ' + rows.length + ' comparable sale(s), closest first — unstarred context only.'
+      : (compPicks.length >= 3
+        ? 'Loaded all ' + rows.length + ' comparable sale(s), closest first — ⭐ ' + compPicks.length + ' exact match(es) starred and picked for the math.'
+        : 'House found — ' + exactN + ' verified exact match(es) (need 3). Showing all ' + rows.length + ' comparable sale(s), closest first; ⭐ starred exact sale(s) only, the rest are context. MAO/LAO withheld.');
     const avg = compPickAvg();
     const arvEl = document.getElementById('compARV');
     if(avg && arvEl) arvEl.value = avg;
+    else if(arvEl && compPicks.length < 3) arvEl.value = ''; /* no stale ARV under a thin/context-only set */
     renderCompList();
     calcComp();
     stampLeadCompCount(); /* the load's picked count backs the lead's ARV */
