@@ -3425,8 +3425,30 @@ function panelCompsBestRows(g) {
 /* Frontier strip (Dec 9): liquidity/deed/title + Sam ladder live HERE,
    next to ARV/MAO/LAO — one screen, no tab hunting. Draft/flag only. */
 function panelFrontierStrip(g) {
-  var sam = (g && g.mao && g.lao) ? '<div class="panel-comps-note">🤖 Sam ladder: open <b>$' + Number(g.lao).toLocaleString() + '</b> → ceiling <b>$' + Number(g.mao).toLocaleString() + '</b> (hard). Trade close timeline / possession / closing-cost coverage before price. No exploding offer. LOI draft via Amber only after Troy review / auto-LOI rules.</div>' : '';
-  return sam + '<div class="panel-comps-note" id="panelFrontierBox">🚀 Buyer liquidity + deed-watch + title pre-clearance: <button type="button" onclick="panelFrontierLoad()" style="cursor:pointer">Load for this ZIP</button> <span style="color:var(--muted)">unknown stays unknown — not a title clearance</span></div>';
+  /* Pre-run too (Dec 9 live-check miss): the strip + Sam ladder render
+     with the panel BEFORE Run comps is tapped — populated from the
+     contact's stamped ARV/MAO/LAO when present, honest empty state
+     when not. A listed/thin/norecord result withholds the ladder
+     (no offer = no ladder); the liquidity/title box always shows. */
+  var pricing = {};
+  try { pricing = (state.selectedContact && state.selectedContact.pricing) || {}; } catch (e) {}
+  var withheld = g && (g.status === 'listed' || g.status === 'thin' || g.status === 'norecord');
+  var arv = withheld ? null : ((g && g.arv) || pricing.arv || null);
+  var mao = withheld ? null : ((g && g.mao) || pricing.mao || null);
+  var lao = withheld ? null : ((g && g.lao) || pricing.lao || null);
+  var sam;
+  if (mao && lao) {
+    sam = '<div class="panel-comps-note">🤖 Sam ladder' + (arv ? ' (ARV $' + Number(arv).toLocaleString() + ')' : '') + ': open <b>$' + Number(lao).toLocaleString() + '</b> → ceiling <b>$' + Number(mao).toLocaleString() + '</b> (hard). Trade close timeline / possession / closing-cost coverage before price. No exploding offer. LOI draft via Amber only after Troy review / auto-LOI rules.</div>';
+  } else if (withheld) {
+    sam = '<div class="panel-comps-note">🤖 Sam ladder withheld — no verified offer numbers on this set, so no ladder. Run comps to a verified ARV/MAO/LAO first.</div>';
+  } else {
+    sam = '<div class="panel-comps-note">🤖 Sam ladder: no ARV/MAO/LAO on this contact yet — run comps above and the ladder (open at LAO, hard ceiling MAO) fills in here. Sam never invents numbers.</div>';
+  }
+  return '<div id="panelFrontierStrip" style="margin-top:14px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px">' +
+    '<div style="font-weight:800;font-size:13px">🚀 Buyer Liquidity · Deed-Watch · Title Pre-Clearance</div>' +
+    '<p style="color:var(--muted);font-size:12px;margin:6px 0">Lives here next to ARV/MAO/LAO. Liquidity calibrates from recorded closed outcomes, buyer bids, and deed sales by ZIP. Title flags: unknown stays unknown — not a clearance. Sam ladder: open at LAO, hard ceiling MAO, trade timeline/closing costs before price.</p>' +
+    sam +
+    '<div class="panel-comps-note" id="panelFrontierBox" style="margin-top:10px"><button type="button" class="btn small" onclick="panelFrontierLoad()" style="cursor:pointer">Load frontier signals for this ZIP</button> <a class="btn small" href="/frontier.html" target="_blank" rel="noopener" style="text-decoration:none">Frontier Modules (admin)</a></div></div>';
 }
 function panelFrontierLoad() {
   var box = document.getElementById('panelFrontierBox'); if (!box) return;
@@ -3474,7 +3496,7 @@ function panelCompsResultHtml(g) {
     '<div class="panel-comps-num">LAO (opening) <b id="panelCompsLao">$' + Number(g.lao).toLocaleString() + '</b> <span style="color:var(--muted)">· 70% of MAO</span></div>' +
     '<label style="display:block;margin-top:8px;font-size:13px">Repairs ($) <input type="number" id="panelCompsRepairs" data-panel-comps-field="repairs" min="0" step="500" value="' + esc(g.repairs != null ? String(g.repairs) : '') + '" placeholder="Enter repairs" style="width:130px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:13px;margin-left:4px"></label>' +
     listingWarn +
-    '<div class="panel-comps-note" id="panelCompsSaveNote">' + (g.stamped ? 'Saved to contact — ARV/MAO/LAO on this contact.' : esc(g.message || '')) + '</div>' + src + panelFrontierStrip(g);
+    '<div class="panel-comps-note" id="panelCompsSaveNote">' + (g.stamped ? 'Saved to contact — ARV/MAO/LAO on this contact.' : esc(g.message || '')) + '</div>' + src;
 }
 /* Comps address (Dec 2, 2026 — ZIP fix): the panel used to send
    "306 Tyson St, Greenville, NC" — no ZIP — and realie-comps
@@ -3499,6 +3521,7 @@ function panelCompsSection() {
     '<span class="panel-comps-note" style="margin-top:0">' + esc(addr ? ('for ' + addr) : 'No property address on this contact yet') + '</span>' +
     '</div>' +
     panelCompsResultHtml(g) +
+    panelFrontierStrip(g) +
     '</div>';
 }
 /* Repairs edit (in-place, no re-render — typing is never interrupted,
