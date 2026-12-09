@@ -7053,7 +7053,7 @@ function renderCompWarnBar(){
 function compPickAvg(){
   const picked = compPickedRows();
   if(!picked.length) return 0;
-  return Math.round(picked.reduce((s,r)=>s+r.amount,0)/picked.length);
+  return Math.round(picked.reduce((s,r)=>s+(r.adjustedAmount != null ? r.adjustedAmount : r.amount),0)/picked.length); /* appraiser widened tier: sqft-adjusted exact price (Dec 9) */
 }
 /* Best-3 card (approved demo look, Oct 29): the system's top 3 filter-best
    rows with a one-line reason each, composed from REAL row data only — never
@@ -7072,7 +7072,7 @@ function renderCompBest3(){
     if(r.date) parts.push('sold ' + fmtDate(r.date));
     return parts.join(' · ') || 'recorded sale';
   };
-  const avg = Math.round(best.reduce((s,r)=>s+Number(r.amount),0)/best.length);
+  const avg = Math.round(best.reduce((s,r)=>s+Number(r.adjustedAmount != null ? r.adjustedAmount : r.amount),0)/best.length);
   const exactN = (compBedBathMatch && compBedBathMatch.matched != null) ? compBedBathMatch.matched : best.length;
   let html = '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px">'
     + '<div style="font-weight:800;font-size:13px;margin-bottom:8px">⭐ ' + (best.length >= 3 ? 'Exact matches — starred three used for the math' : 'Exact matches found — ' + exactN + ' of 3 needed, MAO/LAO withheld') + ' <span style="color:var(--muted);font-weight:400;font-size:12px">· average $' + avg.toLocaleString() + (best.length < 3 ? ' (screen only)' : '') + (listed ? ' · reference only' : '') + '</span></div>';
@@ -7081,8 +7081,8 @@ function renderCompBest3(){
       + '<span style="font-weight:800;color:var(--green)">⭐ #' + (n+1) + '</span>'
       + compPhotoCellHtml(compPhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address))
       + '<span style="font-weight:700">' + esc(r.address) + '</span>'
-      + '<span><b>$' + Number(r.amount).toLocaleString() + '</b></span>'
-      + '<span style="color:var(--muted);font-size:12px">' + esc(reason(r)) + '</span>'
+      + '<span><b>$' + Number(r.amount).toLocaleString() + '</b>' + (r.adjustedAmount != null && r.adjustedAmount !== r.amount ? ' <span style="color:#e6a200;font-weight:700">→ adj $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</span>'
+      + '<span style="color:var(--muted);font-size:12px">' + esc(reason(r)) + (r.sqftAdjustment ? ' · sqft adj ' + (r.sqftAdjustment > 0 ? '+' : '−') + '$' + Math.abs(r.sqftAdjustment).toLocaleString() : '') + '</span>'
       + '</div>';
   });
   if(best.length < 3) html += '<p style="color:var(--muted);font-size:12px;margin:8px 0 0">Only ' + best.length + ' exact sale(s) starred — nothing filled in to reach 3. All comparable sales are listed below, closest first.</p>';
@@ -7109,8 +7109,10 @@ function renderCompList(){
   html += '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px;margin-bottom:10px">'
     + '<strong>All ' + compRows.length + ' comparable sale(s), closest first.</strong> '
     + '⭐ ' + starredCount + ' exact match(es) starred' + (starredCount >= 3 ? ' — the math runs off the starred three.' : ' — need 3 exact matches, MAO/LAO withheld.')
-    + ' <span style="color:var(--muted)">Verified exact: ' + exactCount + ' (need 3). Unstarred sales are context only — never in ARV/MAO/LAO.</span></div>';
-  if(compConfidence === 'LOW' || compConfidence === 'LOW-MEDIUM'){
+    + ' <span style="color:var(--muted)">Verified exact: ' + exactCount + ' (need 3). Unstarred sales are context only — never in ARV/MAO/LAO.</span>'
+    + ((compBedBathMatch && compBedBathMatch.widened) ? '<div style="margin-top:6px;color:#e6a200;font-weight:800">📐 Appraiser estimate — widened search (' + compBedBathMatch.searchRadiusMi + ' mi / ' + compBedBathMatch.searchMonths + ' months), exact bed/bath only' + (starredCount >= 3 ? ', sqft-adjusted starred three drive ARV/MAO/LAO.' : ' — still under 3 exact, MAO/LAO withheld.') + '</div>' : '')
+    + '</div>';
+  if(compConfidence === 'LOW' || compConfidence === 'LOW-MEDIUM' || (compBedBathMatch && compBedBathMatch.widened)){
     html += '<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:8px;padding:10px;font-size:13px;font-weight:800;color:#ff8080;margin-bottom:10px">⚠️ Confidence: ' + esc(compConfidence) + ' — ' + esc(compConfidenceText || '') + '</div>';
   }
   /* Display-only filters: the view narrows, the picks never do. Each entry

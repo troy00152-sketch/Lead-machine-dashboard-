@@ -3418,8 +3418,8 @@ function panelCompsBestRows(g) {
   return (g.best || []).map(function (r, i) {
     return '<div class="panel-comps-row"><span style="font-weight:800;color:var(--green)">⭐ #' + (i + 1) + '</span>' +
       '<span style="font-weight:700">' + esc(r.address) + '</span>' +
-      '<span><b>$' + Number(r.amount).toLocaleString() + '</b></span>' +
-      '<span style="color:var(--muted);font-size:12px">' + esc(panelCompsReason(r)) + '</span></div>';
+      '<span><b>$' + Number(r.amount).toLocaleString() + '</b>' + (r.adjustedAmount != null && r.adjustedAmount !== r.amount ? ' <span style="color:#e6a200;font-weight:700">→ adj $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</span>' +
+      '<span style="color:var(--muted);font-size:12px">' + esc(panelCompsReason(r)) + (r.sqftAdjustment ? ' · sqft adj ' + (r.sqftAdjustment > 0 ? '+' : '−') + '$' + Math.abs(r.sqftAdjustment).toLocaleString() : '') + '</span></div>';
   }).join('');
 }
 function panelCompsResultHtml(g) {
@@ -3854,7 +3854,7 @@ async function runPanelComps() {
       out.message = compSetAsideMsg || d.thinMessage || 'No verified sales found for this address — the feed, not the property, may be thin. Hit Run comps again, or type an ARV in the field above.';
       state.panelComps = out; renderContactPanel(); return;
     }
-    var arv = Math.round(best.reduce(function (s, r) { return s + Number(r.amount); }, 0) / best.length);
+    var arv = Math.round(best.reduce(function (s, r) { return s + Number(r.adjustedAmount != null ? r.adjustedAmount : r.amount); }, 0) / best.length); /* appraiser widened tier: sqft-adjusted exact price (Dec 9) */
     out.arv = arv;
     if (best.length < 3) {
       out.status = 'thin';
