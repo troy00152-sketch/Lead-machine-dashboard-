@@ -49,6 +49,23 @@
 // is ever filled this way, and nothing is ever assumed: sqft, beds,
 // year built and type come from Realie or stay blank.
 //
+// APPRAISER WIDENING (Dec 9, 2026, Troy: "Realie could do the same
+// thing... make it happen... still give us our LOA" — after rejecting
+// paid backup feeds): exact bed/bath NEVER changes. When the normal
+// pool (1 mi / 18 mo / 50) verifies fewer than 3 exact matches, the
+// search automatically widens like an appraiser — 2 mi / 24 mo / 100,
+// then 3 mi / 36 mo / 100 (radius/timeFrame/maxResults are Realie's
+// own comparables params) — merging and de-duping sales, exact
+// bed/bath screen untouched, non-exact sales context-only. A widened
+// set with 3+ exact matches prices off sqft-adjusted exact sales
+// (adjustment = (subject sqft - comp sqft) x 50% of the exact
+// candidates' median $/sqft, capped at +/-25% of sale price) and is
+// labeled "Appraiser estimate — widened search (X mi / Y months),
+// exact <bed/bath>" at MEDIUM (step 2) / LOW (step 3) confidence.
+// Still fewer than 3 exact after max widening: withheld, count named,
+// no ARV invented from non-exact sales. Normal pool with 3+ exact:
+// behavior unchanged, no extra token spent.
+//
 // BED/BATH EXACT MATCH (Dec 5, 2026, Troy's hard lock — 6418 5th Ct S,
 // Birmingham, AL: a 2bd/1ba subject listed at $120,000 pulled three
 // 3bd/1ba comps and returned ARV $333,600 / MAO $214,379 / LAO
@@ -267,7 +284,11 @@ let _blobs = null;
 try { _blobs = require('@netlify/blobs'); } catch (e) { _blobs = null; }
 let _storeOverride = null; // tests only (see _test)
 
-// Cache version: v4 (Dec 9, 2026) comp pool widened maxResults 10 -> 50
+// Cache version: v5 (Dec 9, 2026) appraiser widening (radius/time/
+// pool steps + sqft-adjusted widened indication + appraiserEstimate
+// label) — v4 bodies hold the un-widened thin verdict (825 0 exact,
+// withheld), orphaned so each address re-pulls once under widening.
+// Earlier: v4 (Dec 9, 2026) comp pool widened maxResults 10 -> 50
 // (Troy: exact bed/bath matches outside the closest 10 never appeared —
 // 825 18th Pl SW 0 exact, 1109 8th Ave W 2 exact; filters only changed
 // the view of the same 10). Same single upstream request/token; v3
@@ -282,7 +303,7 @@ let _storeOverride = null; // tests only (see _test)
 // entries are orphaned by the bump; every address re-pulls once
 // (~$0.15) and is re-cached under the screen-aware shape.
 function cacheKeyFor(normalizedAddress) {
-  return 'v4:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return 'v5:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 function getCacheStore(event) {
@@ -327,11 +348,18 @@ function buildSubjectUrl(street, state) {
     + '&state=' + encodeURIComponent(state);
 }
 
-function buildCompsUrl(lat, lon) {
+const WIDEN_STEPS = [
+  { radius: 1, timeFrame: 18, maxResults: 50 },
+  { radius: 2, timeFrame: 24, maxResults: 100 },
+  { radius: 3, timeFrame: 36, maxResults: 100 },
+];
+function buildCompsUrl(lat, lon, step) {
+  const st = step || WIDEN_STEPS[0];
   return COMPS_URL
     + '?latitude=' + encodeURIComponent(lat)
     + '&longitude=' + encodeURIComponent(lon)
-    + '&radius=1&timeFrame=18&maxResults=50&full=true';
+    + '&radius=' + st.radius + '&timeFrame=' + st.timeFrame
+    + '&maxResults=' + st.maxResults + '&full=true';
 }
 
 // One upstream GET with its own timeout. Returns { status, ok, data };
@@ -751,7 +779,8 @@ function allSalesOut(res) {
   return out;
 }
 
-function analyzeComps(subj, comps, today) {
+function analyzeComps(subj, comps, today, opts) {
+  opts = opts || {};
   today = today || todayParts();
   const excluded = [];
   const candidates = [];
@@ -925,18 +954,53 @@ function analyzeComps(subj, comps, today) {
     required: 3,
     shortfall: bbSubjectKnown ? candidates.length < 3 : false,
     skipped: isVacant ? 'lot' : (!bbSubjectKnown ? 'subject-bed-bath-unknown' : null),
+    widened: !!opts.widened,
+    searchRadiusMi: opts.radiusMi != null ? opts.radiusMi : 1,
+    searchMonths: opts.months != null ? opts.months : 18,
     message: null,
   };
   if (result.bedBathMatch.shortfall) {
+    const widenNote = opts.widened
+      ? ' even after widening the search to ' + opts.radiusMi + ' mi / ' + opts.months + ' months' : '';
     result.bedBathMatch.message = candidates.length === 0
-      ? 'No verified ' + bbLabel + ' matches in this set — MAO/LAO withheld (no bigger-house substitutes)'
-      : 'Only ' + candidates.length + ' verified ' + bbLabel + ' match' + (candidates.length === 1 ? '' : 'es') + ' — need 3 exact matches for MAO/LAO (no bigger-house substitutes)';
+      ? 'No verified ' + bbLabel + ' matches' + widenNote + ' — MAO/LAO withheld (no bigger-house substitutes)'
+      : 'Only ' + candidates.length + ' verified ' + bbLabel + ' match' + (candidates.length === 1 ? '' : 'es') + widenNote + ' — need 3 exact matches for MAO/LAO (no bigger-house substitutes)';
   } else if (!bbSubjectKnown && !isVacant) {
     result.bedBathMatch.message = 'bed/bath unknown — comps not matched';
   }
 
+  // APPRAISER SQFT ADJUSTMENT (widened tier only, Dec 9, 2026): each
+  // exact best-3 sale is adjusted to the subject's size at 50% of the
+  // exact candidates' median $/sqft (marginal sqft value, not full
+  // $/sqft — land/kitchen/bath value doesn't scale with area), capped
+  // at +/-25% of the sale price. Normal tier: no adjustment, ever.
+  result.appraiserEstimate = null;
+  if (opts.widened && best.length === 3 && !result.bedBathMatch.shortfall) {
+    const candPpsf = candidates.filter(c => c.ppsf).map(c => c.ppsf);
+    const rate = candPpsf.length ? 0.5 * median(candPpsf) : null;
+    for (const c of best) {
+      let adj = 0;
+      if (rate && subj && subj.sqft && c.sqft) {
+        adj = (Number(subj.sqft) - Number(c.sqft)) * rate;
+        const cap = 0.25 * c.amount;
+        adj = Math.max(-cap, Math.min(cap, adj));
+      }
+      c.sqftAdjustment = Math.round(adj);
+      c.adjustedAmount = Math.round(c.amount + adj);
+    }
+    result.appraiserEstimate = {
+      widened: true,
+      radiusMi: opts.radiusMi, months: opts.months,
+      exactLabel: bbLabel,
+      adjustmentRatePerSqft: rate ? Math.round(rate * 100) / 100 : null,
+      method: 'sqft adjustment at 50% of exact-candidate median $/sqft, capped +/-25% of sale price',
+      label: 'Appraiser estimate \u2014 widened search (' + opts.radiusMi + ' mi / ' + opts.months
+        + ' months), exact ' + bbLabel + ', sqft-adjusted',
+    };
+  }
   if (best.length) {
-    const prices = best.map(c => c.amount);
+    const prices = result.appraiserEstimate
+      ? best.map(c => c.adjustedAmount) : best.map(c => c.amount);
     result.indication = mean(prices);
     result.rangeLow = Math.min(...prices);
     result.rangeHigh = Math.max(...prices);
@@ -958,6 +1022,14 @@ function analyzeComps(subj, comps, today) {
       result.confidenceText = result.bedBathMatch.shortfall
         ? 'LOW — ' + result.bedBathMatch.message + '; do not lock a number on this set'
         : 'LOW — fewer than 3 usable comps, do not lock a number on this set';
+    }
+    if (result.appraiserEstimate) {
+      const step3 = opts.radiusMi >= 3;
+      result.confidence = step3 ? 'LOW' : 'MEDIUM';
+      result.confidenceText = result.confidence + ' \u2014 ' + result.appraiserEstimate.label
+        + '; exact bed/bath only, non-exact sales are context only. '
+        + (step3 ? 'Widest search \u2014 verify against county records before offering.'
+                 : 'Verify against county records before offering.');
     }
     // A best set that had to lean on a fact-less comp (no sqft, no
     // beds on record) is never HIGH confidence, however clean the
@@ -1003,6 +1075,8 @@ function compOut(c) {
     similarityScore: c.similarityScore != null ? c.similarityScore : null,
     apn: c.apn || null,
     legalDescription: c.legalDescription || null,
+    adjustedAmount: c.adjustedAmount != null ? Math.round(c.adjustedAmount) : null,
+    sqftAdjustment: c.sqftAdjustment != null ? Math.round(c.sqftAdjustment) : null,
     exactMatch: c.exactBedBath === true,
     exactBedBath: c.exactBedBath != null ? c.exactBedBath : null,
     source: 'Realie',
@@ -1030,6 +1104,7 @@ function shapeCompsResult(res, returnedCount) {
     asIsAnchor: res.asIsAnchor ? Object.assign({}, compOut(res.asIsAnchor), { starred: false, disposition: 'context' }) : null,
     unverified: [],
     bedBathMatch: res.bedBathMatch || null,
+    appraiserEstimate: res.appraiserEstimate || null,
   };
 }
 
@@ -1179,15 +1254,48 @@ exports.handler = async (event) => {
       return json(200, corsHeaders, body);
     }
 
-    // ---- Step 2: sold comps (1 token on success).
-    const c = await callUpstream(buildCompsUrl(mapped.lat, mapped.lon), apiKey);
-    if (!c.ok) {
-      const mappedErr = mapUpstreamError(c.status);
-      return json(mappedErr.statusCode, corsHeaders, Object.assign({ source: 'realie' }, mappedErr.body));
+    // ---- Step 2: sold comps (1 token per successful call), with
+    // APPRAISER WIDENING (Dec 9, 2026): normal pool first; while the
+    // verified exact bed/bath candidates are fewer than 3 (and the
+    // subject legs are known — lots/unknown never widen), widen
+    // radius/time/pool and merge. Exact screen never relaxes. A
+    // widened call that errors keeps the set already in hand.
+    const isVacantSubject = String(subject.propertyType || '').toUpperCase().includes('VACANT');
+    const legsKnown = !isMissingCount(subject.beds) && !isMissingCount(subject.baths);
+    let rows = [];
+    let tokensSpent = 1;
+    let analyzed = null;
+    let stepUsed = WIDEN_STEPS[0];
+    const seenComp = new Set();
+    for (let i = 0; i < WIDEN_STEPS.length; i++) {
+      const step = WIDEN_STEPS[i];
+      const c = await callUpstream(buildCompsUrl(mapped.lat, mapped.lon, step), apiKey);
+      if (!c.ok) {
+        if (i === 0) {
+          const mappedErr = mapUpstreamError(c.status);
+          return json(mappedErr.statusCode, corsHeaders, Object.assign({ source: 'realie' }, mappedErr.body));
+        }
+        console.log('[realie-comps] widen step ' + i + ' upstream status=' + c.status + ' — keeping prior set');
+        break;
+      }
+      tokensSpent += 1;
+      stepUsed = step;
+      const rawComps = (c.data && Array.isArray(c.data.comparables))
+        ? c.data.comparables : [];
+      for (const rc of rawComps) {
+        const row = mapRealieComp(rc, mapped.lat, mapped.lon);
+        const k = String(row.address || '') + '|' + (row.amount == null ? '' : row.amount) + '|' + (row.date || '');
+        if (seenComp.has(k)) continue;
+        seenComp.add(k);
+        rows.push(row);
+      }
+      analyzed = analyzeComps(subject, rows, todayParts(),
+        { widened: i > 0, radiusMi: step.radius, months: step.timeFrame });
+      if (isVacantSubject || !legsKnown) break;
+      if (analyzed.candidates.length >= 3) break;
+      console.log('[realie-comps] exact candidates=' + analyzed.candidates.length
+        + ' at ' + step.radius + 'mi/' + step.timeFrame + 'mo — widening address=' + input.address);
     }
-    const rawComps = (c.data && Array.isArray(c.data.comparables))
-      ? c.data.comparables : [];
-    const rows = rawComps.map(rc => mapRealieComp(rc, mapped.lat, mapped.lon));
 
     // 3-COMP MINIMUM: a thin upstream set is not a comp set — no
     // indication, no best picks, no price verdict from this source.
@@ -1204,20 +1312,21 @@ exports.handler = async (event) => {
            than 3 returned can never price a deal). */
         allSales: allSalesOut({ best: [], candidates: [], unverified: [],
           excluded: rows.map(c => ({ comp: c, reason: 'fewer than 3 verified sales returned — context only, not used in math' })) }),
-        tokensSpent: 2,
+        tokensSpent,
       });
       await cacheWrite(event, key, body);
       return json(200, corsHeaders, body);
     }
 
-    const analyzed = analyzeComps(subject, rows, todayParts());
     const comps = shapeCompsResult(analyzed, rows.length);
     console.log('[realie-comps] raw=' + rows.length + ' candidates=' + analyzed.candidates.length
-      + ' best=' + analyzed.best.length + ' address=' + input.address);
+      + ' best=' + analyzed.best.length + ' radius=' + stepUsed.radius
+      + ' months=' + stepUsed.timeFrame + ' tokens=' + tokensSpent
+      + ' address=' + input.address);
     const body = Object.assign({}, base, {
       matched: true,
       comps,
-      tokensSpent: 2,
+      tokensSpent,
     });
     await cacheWrite(event, key, body);
     return json(200, corsHeaders, body);
@@ -1251,6 +1360,7 @@ exports._test = {
   bedBathLabel,
   isLotForBedBathGate,
   analyzeComps,
+  WIDEN_STEPS,
   shapeCompsResult,
   exactBedBathFor,
   allSalesOut,
