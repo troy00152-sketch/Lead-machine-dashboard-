@@ -2278,7 +2278,10 @@ async function connectAudio() {
     });
     client.on('telnyx.error', function () {
       state.audioConnected = false;
-      setAudioStatus('Audio connection error — try Connect audio again.', false, true);
+      setAudioStatus('Audio connection error — reconnecting…', false, true);
+      // Dec 9, 2026: mirror conversations.html — auth/deactivation
+      // errors auto-reconnect with a fresh token, never mid-call.
+      scheduleDialerAudioReconnect(3500);
     });
     // Token expiry (Telnyx warns 120s ahead, code 34001): refresh
     // with a fresh token before the connection dies. The pinned SDK
