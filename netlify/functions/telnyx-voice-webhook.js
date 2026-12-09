@@ -784,26 +784,27 @@ async function samEnabled(event) {
   }
 }
 
-// ---- Sam inbound routing (Nov 27, 2026) ----
-// Inbound calls on the five new Carolina (252) numbers go to Sam, the
-// ElevenLabs voice agent — NOT to Troy's browser. Troy authorized the
-// cutover Nov 26 ~11:39 PM for the Greenville pilot. Exceptions — the
-// call rings Troy's browser instead of Sam:
-//   * the caller is Troy or Paula (his personal mobile, his Google
-//     Voice callback number, Paula's mobile) — Troy's hard rule
-//     (Nov 27): his own test calls must ring Troy, never Sam, so he
-//     can verify the browser path any time. Sam is tested from a
-//     genuinely unknown number — Halima's phone.
-//   * the caller IS one of the five numbers (a dialer/Mac test call
-//     presents a 252 CLI) — also Troy testing, never Sam.
-//   * the dialed number is not one of the five — every other number
-//     keeps the proven browser path (scope: Carolina five only).
-// The people bypass list is env-overridable (SAM_BYPASS_NUMBERS,
-// comma separated digits) so Troy can add/remove test numbers without
-// a code change; the default is Troy personal + GV + Paula. NOTE: an
-// env value REPLACES the default — include all three numbers in it.
-// The five numbers are the Carolina sender pool (telnyx-lib
-// SENDER_POOLS.carolina) — one source of truth, not a second list.
+// ---- Sam inbound routing (Nov 27, 2026; Alabama added Dec 9, 2026) ----
+// Inbound calls on every seller number in the three live markets —
+// Carolina (252), Indianapolis (317), Alabama (205) — go to Sam, the
+// ElevenLabs voice agent, who answers and books the appointment —
+// NOT to Troy's browser. Troy re-locked this Dec 9 ~5:42 PM: all
+// market seller numbers route to Sam; only the buyer-blast numbers
+// stay out (they forward to Troy's buyers-only number, below).
+// Troy's own test call to a seller number also reaches Sam (the old
+// Nov 27 Troy/Paula bypass is removed Dec 9 so he can verify Sam
+// himself). Exceptions — the call rings Troy's browser instead:
+//   * the caller IS one of the seller numbers (a dialer/Mac test
+//     call presents a pool CLI) — Troy testing, never Sam.
+//   * the dialed number is not a seller-pool number — every other
+//     number keeps the proven browser path.
+// The numbers are the telnyx-lib sender pools — one source of
+// truth, not a second list. Every pool number must also be imported
+// into ElevenLabs and assigned to Sam (Carolina Nov 27, Indianapolis
+// Dec 1, Alabama Dec 9) or the Sam leg cannot answer.
+// SAM_BYPASS_NUMBERS still governs the buyer-blast forward below
+// (Troy/Paula/GV test calls to a blast number ring Troy, never
+// forward).
 const SAM_BYPASS_DEFAULT = ['12035657810', '18604526497', '12034196726']; // Troy personal + Google Voice (860) 452-6497 + Paula
 function samBypassNumbers() {
   const raw = String(process.env.SAM_BYPASS_NUMBERS || '').trim();
@@ -817,7 +818,8 @@ function isSamCall(fromStr, toStr) {
   } catch (e) {
     return false;
   }
-  const pool = [...((telnyxLib.SENDER_POOLS && telnyxLib.SENDER_POOLS.carolina) || []), ...((telnyxLib.SENDER_POOLS && telnyxLib.SENDER_POOLS.indianapolis) || [])];
+  const pools = (telnyxLib.SENDER_POOLS) || {};
+  const pool = [...(pools.carolina || []), ...(pools.indianapolis || []), ...(pools.alabama || [])];
   const samKeys = pool.map((n) => {
     try {
       return telnyxLib.phoneKey(n);
@@ -832,9 +834,10 @@ function isSamCall(fromStr, toStr) {
   } catch (e) {
     return false;
   }
-  if (samBypassNumbers().includes(fromKey)) return false;
-  // A call FROM one of the five numbers is Troy testing from the
-  // dialer/Mac (which presents a 252 CLI) — rings Troy, never Sam.
+  // A call FROM one of the seller numbers is Troy testing from the
+  // dialer/Mac (which presents a pool CLI) — rings Troy, never Sam.
+  // Everyone else — sellers, and Troy/Paula testing from their own
+  // phones (Dec 9) — reaches Sam.
   if (samKeys.includes(fromKey)) return false;
   return true;
 }
@@ -1092,7 +1095,7 @@ async function handleForwardEvent(evt, event, fwdRec, threadState, callControlId
 // We ring the agent's browser (the stored voice credential's SIP URI)
 // and record a pairing with direction 'inbound'. When the agent leg
 // answers, applyThreadCallEvent answers the inbound leg and bridges.
-// Sam route (Nov 27, 2026): inbound on the five Carolina numbers
+// Sam route: inbound on Carolina/Indianapolis/Alabama seller numbers
 // goes to Sam instead — see isSamCall + handleInboundCallSam below.
 //
 // Nov 26, 2026 inbound fix (Layers F1 / 0 / 1):
@@ -1155,8 +1158,8 @@ async function handleInboundCall(evt, event) {
     // Transfer rejected — handleBuyerBlastForward already logged it;
     // fall through to the Sam/browser routing below.
   }
-  // Sam route (Nov 27, 2026): real seller calls on the five Carolina
-  // numbers go to Sam; Troy's own calls + every other number keep the
+  // Sam route: seller calls on Carolina/Indianapolis/Alabama numbers
+  // go to Sam; every other number keeps the
   // browser path below. The duplicate check above covers both paths —
   // a retried call.initiated must never dial Sam (or the browser)
   // twice. Sam on/off gate (Nov 27): when Sam is off, or mode is
