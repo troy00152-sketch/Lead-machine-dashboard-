@@ -5029,10 +5029,17 @@ function setAudioStatus(txt, on) {
   var b1 = document.getElementById('audioBtn');
   if (b1) b1.textContent = label;
 }
-async function connectAudioNow() {
-  // A client that exists but is no longer live must never be reused:
-  // drop it and reconnect with a fresh token instead of dialing deaf.
-  if (rtcClient && rtcLive) { setAudioStatus('🟢 Audio connected — answered sellers will ring in here.', true); return; }
+async function connectAudioNow(force) {
+  // Dec 9, 2026 — Troy live: Telnyx account deactivated/out-of-funds,
+  // then reloaded ($19.88) and SMS restored, but this tab's RTC
+  // registration was stale-true: inbound banner showed, Answer kept
+  // ringing, outbound self-call had no audio, and the button labeled
+  // "Reconnect audio" was a NO-OP because rtcLive still read true.
+  // A manual tap (force) must ALWAYS drop the client and re-register
+  // with a fresh token — never mid-call. Auto-connects stay no-op
+  // when live.
+  if (force && callState.active) { toast('Audio reconnect waits until this call ends.'); return; }
+  if (!force && rtcClient && rtcLive) { setAudioStatus('🟢 Audio connected — answered sellers will ring in here.', true); return; }
   if (rtcConnecting) return; /* a connect is already in flight (tap, refresh, or auto-reconnect) */
   rtcConnecting = true;
   rtcLastConnectStartAt = Date.now();
@@ -6031,8 +6038,12 @@ async function ensureRtc(cfg) {
   // no call could ever ring in here.
   client.on('telnyx.error', function (err) {
     rtcLive = false;
-    setAudioStatus('Audio connection error — try Connect audio again.', false);
+    setAudioStatus('Audio connection error — reconnecting…', false);
     toast('Audio error: ' + ((err && err.error && err.error.message) || 'connection failed'));
+    // Dec 9, 2026: an auth/deactivation error used to strand the tab
+    // deaf until a manual tap — auto-reconnect with a fresh token
+    // (scheduleAudioReconnect never fires mid-call).
+    scheduleAudioReconnect(3500);
   });
   // Token expiry (Telnyx warns 120s ahead, code 34001): refresh with
   // a fresh token before the connection dies. The pinned SDK has no
@@ -7843,7 +7854,7 @@ function init() {
   document.getElementById('dialKeypadToggle').addEventListener('click', function () {
     setDialKeypad(!state.dialKeypadOpen);
   });
-  document.getElementById('audioBtn').addEventListener('click', function () { connectAudioNow(); });
+  document.getElementById('audioBtn').addEventListener('click', function () { connectAudioNow(true); });
   document.getElementById('callBoxEndBtn').addEventListener('click', function () { endCurrentCall(); });
   document.getElementById('qhCancelBtn').addEventListener('click', function () { __qhAnswer(false); });
   document.getElementById('qhAnywayBtn').addEventListener('click', function () { __qhAnswer(true); });
