@@ -25,8 +25,8 @@ check('both unknown: matched 0 not null', r.bedBathMatch.matched===0);
 subj={beds:2,baths:1,sqft:1135,propertyType:'Single Family'};
 r=R.analyzeComps(subj, JSON.parse(JSON.stringify(sales)), {y:2026,mo:12,d:10}, {widened:false,radiusMi:1,months:18,allowFallback:true});
 check('exact 3: no fallback', !r.appraiserFallback && r.best.length===3 && r.best.every(c=>c.beds===2&&c.baths===1));
-// cache v8
-check('cache v8', R.cacheKeyFor('3122 Ruckle St').startsWith('v8:'));
+// cache v9 (fallback pick-quality tightening orphans v8 inflated picks)
+check('cache v9', R.cacheKeyFor('3122 Ruckle St').startsWith('v9:'));
 
 // --- Dec 10 additions: data-api + both-surface ranking + labels ---
 const fs=require('fs'); const path=require('path');
@@ -70,6 +70,73 @@ for (const file of ['index.html','conversations.html']) {
 for (const f of ['netlify/functions/realie-comps.js','netlify/functions/data-api.js']) {
   const src=fs.readFileSync(path.join(__dirname,f),'utf8');
   check(f+': no dead-end copy', !/error: 'bed_bath_unknown'/.test(src) && !/MAO\/LAO withheld until then/.test(src));
+}
+
+
+// --- Dec 10 pick quality (3122 Ruckle St live): unknown-bath fallback
+// picked $410K/$257K/$166K -> ARV $253,963 vs exact 2/1 ~$167K. Pool
+// below mirrors that shape: subject 2bd/baths unknown/1,135 sqft, a
+// $410K large sale, $257K, $166K, plus closer smaller sales. Picks
+// must exclude the $410K outlier (and the $257K oversized sale) and
+// price near the smaller-sale range, LOW label intact, both engines.
+const rucklePool = [
+ comp('410 Big House St',410000,3,2.5,2600,0.3),
+ comp('257 Big House St',257000,3,2,1900,0.4),
+ comp('166 Ruckle Ave',166000,2,1,1150,0.5),
+ comp('155 Ruckle Ave',155000,2,1,1080,0.6),
+ comp('145 Ruckle Ave',145000,2,1,1020,0.7),
+ comp('135 Ruckle Ave',135000,2,1,980,0.9),
+ comp('125 Ruckle Ave',125000,3,1,1250,1.0)];
+for (const [name, run] of [
+  ['realie Ruckle-shaped', pool => R.analyzeComps({beds:2,baths:null,sqft:1135,propertyType:'Single Family'},
+     JSON.parse(JSON.stringify(pool)), {y:2026,mo:12,d:10}, {widened:true,radiusMi:1,months:18,allowFallback:true})],
+  ['data-api Ruckle-shaped', pool => D.analyzeComps({beds:2,baths:null,sqft:1135,propertyType:'Single Family'},
+     JSON.parse(JSON.stringify(pool)).map(c=>Object.assign(c,{arms:'Y'})), {y:2026,mo:12,d:10})],
+]) {
+  const rr = run(rucklePool);
+  const addrs = rr.best.map(c=>c.address);
+  check(name+': picks 3, LOW, close-match', rr.best.length===3 && rr.confidence==='LOW' && rr.appraiserFallback.closeMatch===true, JSON.stringify(addrs));
+  check(name+': $410K outlier excluded', !addrs.includes('410 Big House St'), JSON.stringify(addrs));
+  check(name+': $257K oversized excluded', !addrs.includes('257 Big House St'), JSON.stringify(addrs));
+  check(name+': ARV near smaller-sale range (130K-180K, not $253,963)', rr.indication>=130000 && rr.indication<=180000, 'indication='+Math.round(rr.indication)+' picks='+addrs.join(','));
+  check(name+': picks are the close smaller sales', rr.best.every(c=>c.sqft<=1250), JSON.stringify(rr.best.map(c=>[c.address,c.sqft])));
+}
+// Both legs unknown: a 4bd $410K sale must lose to smaller/closer sales
+// even though no bed/bath leg can screen it (unknown-leg penalty).
+{
+  const pool = [
+   comp('410 Four Bed St',410000,4,3,2800,0.2),
+   comp('166 Ruckle Ave',166000,2,1,1150,0.5),
+   comp('155 Ruckle Ave',155000,2,1,1080,0.6),
+   comp('145 Ruckle Ave',145000,3,1,1200,0.7),
+   comp('135 Ruckle Ave',135000,2,1,980,0.9),
+   comp('125 Ruckle Ave',125000,3,2,1300,1.0)];
+  for (const [name, run] of [
+    ['realie both-unknown 4bd', () => R.analyzeComps({beds:null,baths:null,sqft:1135,propertyType:'Single Family'},
+       JSON.parse(JSON.stringify(pool)), {y:2026,mo:12,d:10}, {widened:true,radiusMi:1,months:18,allowFallback:true})],
+    ['data-api both-unknown 4bd', () => D.analyzeComps({beds:null,baths:null,sqft:1135,propertyType:'Single Family'},
+       JSON.parse(JSON.stringify(pool)).map(c=>Object.assign(c,{arms:'Y'})), {y:2026,mo:12,d:10})],
+  ]) {
+    const rr = run();
+    check(name+': $410K 4bd excluded, ARV sane', rr.best.length===3 && !rr.best.some(c=>c.address==='410 Four Bed St')
+      && rr.indication>=120000 && rr.indication<=185000, JSON.stringify(rr.best.map(c=>c.address))+' ind='+Math.round(rr.indication));
+  }
+}
+// Outlier screen relaxes instead of starving the fallback: pool where
+// 1.7x + low screen would leave <3 must still return 3 picks.
+{
+  const pool = [
+   comp('10 Low St',10000,2,1,1000,0.3), comp('20 Low St',20000,2,1,1050,0.4),
+   comp('100 Mid St',100000,2,1,1100,0.5), comp('200 High St',200000,2,1,1150,0.6),
+   comp('210 High St',210000,2,1,1200,0.7)];
+  const rr = R.analyzeComps({beds:2,baths:null,sqft:1135,propertyType:'Single Family'},
+    JSON.parse(JSON.stringify(pool)), {y:2026,mo:12,d:10}, {widened:true,radiusMi:1,months:18,allowFallback:true});
+  check('screen relax: still 3 fallback picks, LOW', rr.best.length===3 && rr.confidence==='LOW' && rr.indication>0,
+    JSON.stringify(rr.best.map(c=>c.address)));
+  const dr = D.analyzeComps({beds:2,baths:null,sqft:1135,propertyType:'Single Family'},
+    JSON.parse(JSON.stringify(pool)).map(c=>Object.assign(c,{arms:'Y'})), {y:2026,mo:12,d:10});
+  check('data-api screen relax: still 3 fallback picks, LOW', dr.best.length===3 && dr.confidence==='LOW' && dr.indication>0,
+    JSON.stringify(dr.best.map(c=>c.address)));
 }
 
 console.log(`comp-unknown-leg: ${pass} pass, ${fail} fail`);

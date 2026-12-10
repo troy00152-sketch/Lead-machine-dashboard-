@@ -1069,13 +1069,23 @@ function resolveDayFromHistory(messages, now = new Date(), timeZone) {
     // (it did exactly that to the Charday window tests: a "Would today
     // at 5:30..." offer became a Monday day-override and the evening
     // window never ran). "tomorrow" is excluded for the same reason.
+    // Dec 10, 2026 (GUTIERREZ HOLDINGS LLC, Carolina): a MULTI-DAY
+    // offer ("today at 1:30, 2:00, or 2:30 PM, or Friday at 4:30 PM")
+    // recovered Friday — the only concrete weekday — and the seller's
+    // bare "At 2:30 is will be good" recombined into Friday 2:30, a
+    // slot never offered. today/tomorrow now COUNT as days for the
+    // multi-day check (they still never recover as a stated day on
+    // their own): a multi-day offer recovers NO day, and the
+    // offered-slot matcher (matchOfferedPick) owns the bare pick.
     const found = new Set();
     for (const w of String(m.body).toLowerCase().matchAll(
-      /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday|mon|tue|tues|wed|thu|thur|thurs|fri)\b/g
+      /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday|mon|tue|tues|wed|thu|thur|thurs|fri|today|tomorrow)\b/g
     )) {
       found.add(WEEKDAY_ALIASES[w[1]] || w[1]);
     }
+    if (found.size > 1) return null;
     if (found.size !== 1) continue;
+    if (found.has('today') || found.has('tomorrow')) continue;
     // Reuse the day resolver on the single weekday word found.
     const day = resolveNamedDay([...found][0], now, timeZone);
     if (day) return day;
@@ -1136,6 +1146,262 @@ function findBareTimePickSlot(text, daySlots) {
     s && s.label && candidates.some((c) => s.label.includes(c))
   );
   return matches.length === 1 ? matches[0] : null;
+}
+
+// ── Offered-slot matching (Dec 10, 2026, GUTIERREZ HOLDINGS LLC) ─────
+// The bot offered today 1:30 / 2:00 / 2:30 PM or Friday 4:30 PM; the
+// seller picked bare "At 2:30 is will be good"; the bot confirmed
+// "Friday at 2:30 PM" — a day from one offered slot recombined with a
+// time from another. Rule: a bare time pick matches the OFFERED slot
+// carrying that time, exactly as offered (day + time together), never
+// a recombination. These helpers parse the (day, time) pairs out of
+// the most recent outbound offer and match the seller's pick against
+// those pairs only.
+
+const OFFER_TEXT_RE = /(work for a quick chat|which works|openings|open times|available times)/i;
+
+/**
+ * Parse the (day, time) pairs an outbound offer actually offered.
+ * Ashley shapes handled:
+ *   "Would today at 1:30, 2:00, or 2:30 PM work for a quick chat?"
+ *     (one day, shared meridiem on the last time)
+ *   "I have Today at 1:30 PM, Today at 2:00 PM, or Friday at
+ *    4:30 PM — which works for you?" (day repeated per slot)
+ *   "openings Thursday at 8:00 AM, 10:00 AM, 1:00 PM, or 3:30 PM
+ *    Central. Which works for you?"
+ * Returns [{ dayToken, weekday, dateKey, hour24, minute, label }]
+ * deduped, or [] when the text is not a time offer / carries no
+ * day+time pair. dateKey is the resolved calendar date in timeZone
+ * (today/tomorrow/weekday → next occurrence on/after now).
+ */
+function parseOfferedSlots(text, now = new Date(), timeZone) {
+  const raw = String(text || '');
+  if (!OFFER_TEXT_RE.test(raw)) return [];
+  const tz = timeZone || 'America/New_York';
+  const tokenRe = /\b(today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b|\b(\d{1,2}):(\d{2})(?:\s*([ap])\.?m\.?)?\b/gi;
+  const entries = [];
+  let currentDay = null;
+  for (const m of raw.matchAll(tokenRe)) {
+    if (m[1]) {
+      currentDay = m[1].toLowerCase();
+      continue;
+    }
+    if (!currentDay) continue;
+    const h = parseInt(m[2], 10);
+    const minute = parseInt(m[3], 10);
+    if (h < 1 || h > 12 || minute > 59) continue;
+    entries.push({
+      dayToken: currentDay,
+      hour12: h,
+      minute,
+      meridiem: m[4] ? m[4].toUpperCase() : null,
+    });
+  }
+  if (!entries.length) return [];
+  // Shared-meridiem shape: bare times inherit the next stated
+  // meridiem in the offer (formatOfferQuestion states it once, on
+  // the last time, only when every time shares it). A bare time with
+  // no meridiem anywhere in the offer falls back to the in-window
+  // reading (2:30 = 2:30 PM).
+  for (let i = 0; i < entries.length; i++) {
+    if (entries[i].meridiem) continue;
+    const next = entries.slice(i + 1).find((e) => e.meridiem);
+    const prev = [...entries.slice(0, i)].reverse().find((e) => e.meridiem);
+    entries[i].meridiem = (next || prev || {}).meridiem || null;
+  }
+  const out = [];
+  const seen = new Set();
+  for (const e of entries) {
+    const reading = e.meridiem
+      ? { hour24: e.meridiem === 'P' ? (e.hour12 % 12) + 12 : e.hour12 % 12, minute: e.minute }
+      : inWindowHour24(e.hour12, e.minute, null);
+    if (!reading) continue;
+    const named = resolveNamedDay(e.dayToken, now, tz);
+    if (!named) continue;
+    const p = etDateParts(named.date, tz);
+    const dateKey = `${p.y}-${p.m}-${p.d}`;
+    const key = `${dateKey}|${reading.hour24}:${reading.minute}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const dayLabel = e.dayToken === 'today'
+      ? 'today'
+      : e.dayToken.charAt(0).toUpperCase() + e.dayToken.slice(1);
+    const h12 = reading.hour24 % 12 || 12;
+    const mm = String(reading.minute).padStart(2, '0');
+    out.push({
+      dayToken: e.dayToken,
+      weekday: named.weekday,
+      dateKey,
+      hour24: reading.hour24,
+      minute: reading.minute,
+      label: `${dayLabel} at ${h12}:${mm} ${reading.hour24 >= 12 ? 'PM' : 'AM'}`,
+    });
+  }
+  return out;
+}
+
+/** The (day, time) pairs from the most recent outbound time offer. */
+function lastOfferedSlots(history, now = new Date(), timeZone) {
+  const msgs = Array.isArray(history) ? history : [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (!m || m.direction !== 'outbound' || !m.body) continue;
+    if (m.status === 'failed') continue;
+    const pairs = parseOfferedSlots(m.body, now, timeZone);
+    if (pairs.length) return pairs;
+  }
+  return [];
+}
+
+/** Pool slot on the pair's exact date + time (in timeZone), or null. */
+function poolSlotForPair(pair, pool, timeZone) {
+  const tz = timeZone || 'America/New_York';
+  return (pool || []).find((s) => {
+    if (!s || !s.startISO) return false;
+    const p = etDateParts(new Date(s.startISO), tz);
+    return `${p.y}-${p.m}-${p.d}` === pair.dateKey
+      && minutesInZone(s.startISO, tz) === pair.hour24 * 60 + pair.minute;
+  }) || null;
+}
+
+/**
+ * Match a BARE time pick against the offered pairs. Returns:
+ *   { status: 'matched', pair, slot, offered } — exactly one offered
+ *     pair carries the picked time; slot is that pair resolved
+ *     against the pool (null when it is no longer free — the caller
+ *     must NOT fall through to a recombination branch).
+ *   { status: 'ambiguous', pairs, offered } — the same time was
+ *     offered on two+ days; the caller asks which day, never guesses.
+ *   null — no offered pairs, the seller named a day themselves
+ *     (explicit day+time picks ride findInboundPickSlot), no single
+ *     clock time in the message, or the time was never offered
+ *     (seller-named-time paths own it).
+ */
+function matchOfferedPick(text, history, pool, now = new Date(), timeZone) {
+  const tz = timeZone || 'America/New_York';
+  const offered = lastOfferedSlots(history, now, tz);
+  if (!offered.length) return null;
+  if (resolveNamedDay(text, now, tz)) return null;
+  let mentions = parseTimeMentions(text);
+  if (!mentions.length) {
+    // Whole-message shorthand ("330", "1") — same rule as
+    // findBareTimePickSlot.
+    const bare = String(text || '').trim().match(/^(\d{1,2})(\d{2})?$/);
+    if (bare) {
+      const h = parseInt(bare[1], 10);
+      const mm = bare[2] ? parseInt(bare[2], 10) : 0;
+      if (h >= 1 && h <= 12 && mm < 60) {
+        mentions = [{ hour12: h, minute: mm, meridiem: null }];
+      }
+    }
+  }
+  const distinct = [...new Map(mentions.map((m) => [
+    `${m.hour12}:${m.minute}:${m.meridiem || ''}`, m,
+  ])).values()];
+  if (distinct.length !== 1) return null;
+  const pick = distinct[0];
+  const candidates = offered.filter((pair) => {
+    if (pair.minute !== pick.minute) return false;
+    if ((pair.hour24 % 12 || 12) !== pick.hour12) return false;
+    if (pick.meridiem) {
+      const wantPm = pick.meridiem === 'P' || pick.meridiem === 'PM';
+      if ((pair.hour24 >= 12) !== wantPm) return false;
+    }
+    return true;
+  });
+  if (!candidates.length) return null;
+  const withSlots = offered.map((pair) => ({ pair, slot: poolSlotForPair(pair, pool, tz) }));
+  if (candidates.length > 1) {
+    return { status: 'ambiguous', pairs: candidates, offered: withSlots };
+  }
+  const pair = candidates[0];
+  return { status: 'matched', pair, slot: poolSlotForPair(pair, pool, tz), offered: withSlots };
+}
+
+// ── Daypart windows (Dec 10, 2026, Michael Larson Living Trust) ─────
+// The seller stated a window ("tomorrow afternoon") and the bot
+// stalled without offering times. resolveAvailabilityWindow needs
+// availability context words ("works", "free", ...) and carries no
+// day, so a bare "tomorrow afternoon" resolved to nothing (or to a
+// day-less window the named-day block then skipped). This resolver
+// catches the daypart+day / daypart+context shapes; the handler's
+// draft guard turns a no-times stall into concrete in-window times.
+
+const DAYPART_WINDOWS = {
+  morning: { kind: 'morning', label: 'mornings', startMin: 8 * 60, endMin: 12 * 60 },
+  afternoon: { kind: 'afternoon', label: 'afternoons', startMin: 12 * 60, endMin: 17 * 60 },
+  evening: { kind: 'evening', label: 'evenings', startMin: 17 * 60, endMin: 21 * 60 },
+};
+
+function resolveDaypartWindow(text) {
+  const raw = String(text || '').toLowerCase();
+  const m = raw.match(/\b(morning|afternoon|evening)s?\b/);
+  if (!m) return resolveAvailabilityWindow(text);
+  // A greeting is not a window: "Good afternoon, is it still
+  // available?" states no availability — checked BEFORE
+  // resolveAvailabilityWindow, whose availability context would
+  // read "available" + "afternoon" as an afternoons window. Still a
+  // window when real scheduling context follows the greeting
+  // ("Good afternoon — tomorrow afternoon works for me").
+  const before = raw.slice(0, m.index);
+  let daypart = m[1];
+  if (/\bgood\s*$/.test(before)) {
+    const after = raw.slice(m.index + m[0].length);
+    const second = after.match(/\b(morning|afternoon|evening)s?\b/);
+    if (!second) return null;
+    // The stated window is the SECOND daypart, never the greeting's.
+    daypart = second[1];
+    const w = DAYPART_WINDOWS[daypart];
+    return { ...w, weekendsOnly: false };
+  }
+  const existing = resolveAvailabilityWindow(text);
+  if (existing) return existing;
+  const hasContext = /\b(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|works?|free|available|call|talk|chat|best|prefer|only|this)\b/.test(raw);
+  if (!hasContext) return null;
+  const w = DAYPART_WINDOWS[daypart];
+  return { ...w, weekendsOnly: false };
+}
+
+/**
+ * Up to `max` real pool slots inside the window, spread across it
+ * (anchors evenly spaced, nearest slot at/after each — an afternoon
+ * pool offers ~12:00 / 1:30 / 2:30 / 4:00, never a bunched run).
+ * opts.dateKey ('y-m-d' in timeZone) pins the slots to one day —
+ * "tomorrow afternoon" offers tomorrow's afternoon, not today's.
+ */
+function spreadWindowSlots(pool, window, timeZone, opts = {}) {
+  if (!window) return [];
+  const tz = timeZone || 'America/New_York';
+  const max = opts.max || 4;
+  const seen = new Set();
+  const kept = [];
+  for (const s of pool || []) {
+    if (!s || !s.startISO || seen.has(s.startISO)) continue;
+    const mins = minutesInZone(s.startISO, tz);
+    if (mins < window.startMin || mins >= window.endMin) continue;
+    if (opts.dateKey) {
+      const p = etDateParts(new Date(s.startISO), tz);
+      if (`${p.y}-${p.m}-${p.d}` !== opts.dateKey) continue;
+    }
+    seen.add(s.startISO);
+    kept.push(s);
+  }
+  kept.sort((a, b) => new Date(a.startISO) - new Date(b.startISO));
+  if (kept.length <= max) return kept;
+  const span = window.endMin - window.startMin;
+  const picked = [];
+  const used = new Set();
+  for (let i = 0; i < max; i++) {
+    const anchor = window.startMin + Math.floor((span * i) / max);
+    const slot = kept.find(
+      (s) => !used.has(s.startISO) && minutesInZone(s.startISO, tz) >= anchor
+    );
+    if (slot) {
+      used.add(slot.startISO);
+      picked.push(slot);
+    }
+  }
+  return picked.sort((a, b) => new Date(a.startISO) - new Date(b.startISO));
 }
 
 // ── Seller counter-times (Troy, Dec 4, 2026, live voice call) ───────────
@@ -1354,4 +1620,4 @@ function formatOfferQuestion(slots, max = 4) {
   return `I have ${listed} — which works for you?`;
 }
 
-module.exports = { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, zonedTimeToUtc, resolveNamedDay, resolveNamedMonth, resolveSchedulingMonth, isMoveMonthMention, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, findBareTimePickSlot, buildInSchedulePickSlot, resolveDayFromHistory, formatSlot, inBookingWindow, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, ashleyLabel, spreadAcrossDay, SPREAD_ANCHORS, MORE_SPREAD_ANCHORS, parseTimeMentions, parseCounterTimes, findCounterTimeSlot, inWindowHour24, etDateParts };
+module.exports = { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, zonedTimeToUtc, resolveNamedDay, resolveNamedMonth, resolveSchedulingMonth, isMoveMonthMention, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, findBareTimePickSlot, buildInSchedulePickSlot, resolveDayFromHistory, formatSlot, inBookingWindow, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, ashleyLabel, spreadAcrossDay, SPREAD_ANCHORS, MORE_SPREAD_ANCHORS, parseTimeMentions, parseCounterTimes, findCounterTimeSlot, inWindowHour24, etDateParts, parseOfferedSlots, lastOfferedSlots, matchOfferedPick, resolveDaypartWindow, spreadWindowSlots };

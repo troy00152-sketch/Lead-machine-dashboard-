@@ -56,10 +56,10 @@
 //   10. Bed/bath exact match (Dec 5, 2026, Troy's hard lock — 6418
 //      5th Ct S, Birmingham: a 2bd/1ba subject pulled 3bd/4bd comps):
 //      a comp must match the subject EXACTLY on beds AND baths;
-//      fewer than 3 verified exact matches withholds MAO/LAO with a
-//      named shortfall; an unknown subject bed/bath returns
-//      bed_bath_unknown with no comps token spent and no cache write;
-//      lots skip the screen and the gate.
+//      fewer than 3 verified exact matches prices the Dec 9 always-LOA
+//      fallback; an unknown subject bed/bath leg (Dec 10, 3122 Ruckle
+//      St) prices a close-match fallback LOW — never withheld;
+//      lots skip the screen.
 'use strict';
 
 const fs = require('fs');
@@ -115,8 +115,8 @@ const KC = '1619 E 33rd St, Kansas City, MO 64109';
   check('normalizeAddress: comma-less typed address rebuilt', T.normalizeAddress('3051 eastern ave indianapolis in 46218') === '3051 Eastern Ave, Indianapolis, IN 46218', T.normalizeAddress('3051 eastern ave indianapolis in 46218'));
   check('normalizeAddress: comma form untouched', T.normalizeAddress(EAST) === EAST);
   check('cacheKeyFor: case/space-insensitive', T.cacheKeyFor('  3051  Eastern Ave, Indianapolis, IN 46218 ') === T.cacheKeyFor(EAST.toLowerCase()));
-  check('cacheKeyFor: version is v5 (Dec 9, 2026 — appraiser widening; v4 un-widened bodies orphaned)',
-    T.cacheKeyFor(EAST).indexOf('v5:') === 0, T.cacheKeyFor(EAST));
+  check('cacheKeyFor: version is v9 (Dec 10, 2026 — fallback pick-quality tightening; v8 bodies orphaned)',
+    T.cacheKeyFor(EAST).indexOf('v9:') === 0, T.cacheKeyFor(EAST));
   check('comps pool: maxResults=50 (exact matches beyond closest 10)',
     T.buildCompsUrl(33.5, -86.85).indexOf('maxResults=50') > 0, T.buildCompsUrl(33.5, -86.85));
   const su = T.buildSubjectUrl('3051 Eastern Ave', 'IN');
@@ -257,8 +257,8 @@ const KC = '1619 E 33rd St, Kansas City, MO 64109';
   const lotRes = T.analyzeComps(lotSubj, [mkRow(15000, 0, 0, 0.4, null), mkRow(18000, 0, 0, 0.5, null), mkRow(20000, 0, 0, 0.6, null)], FT);
   check('bed/bath: lot subject still gets sold-lot comps (screen skipped, no bed/bath exclusion)', lotRes.best.length === 3 && lotRes.bedBathMatch.skipped === 'lot' && !lotRes.excluded.some((e) => /bed\/bath|beds unverified|baths unverified/.test(e.reason)), JSON.stringify(lotRes.best.map((c) => c.amount)));
   // Unknown subject bed/bath at the engine level: screen skipped, block says so.
-  const unkRes = T.analyzeComps({ address: 'S', beds: null, baths: null, sqft: 1000, yearBuilt: 1950, propertyType: 'Single Family' }, [mkRow(150000, 1000, 3, 0.5), mkRow(100000, 1000, 2, 0.4)], FT);
-  check('bed/bath: unknown subject bed/bath -> screen skipped, bedBathMatch says unknown', unkRes.bedBathMatch.skipped === 'subject-bed-bath-unknown' && unkRes.bedBathMatch.message === 'bed/bath unknown — comps not matched' && unkRes.bedBathMatch.matched === null && !unkRes.excluded.some((e) => /bed\/bath|beds unverified|baths unverified/.test(e.reason)), JSON.stringify(unkRes.bedBathMatch));
+  const unkRes = T.analyzeComps({ address: 'S', beds: null, baths: null, sqft: 1000, yearBuilt: 1950, propertyType: 'Single Family' }, [mkRow(150000, 1000, 3, 0.5), mkRow(100000, 1000, 2, 0.4), mkRow(120000, 1050, 3, 0.6)], FT, { widened: true, radiusMi: 1, months: 18, allowFallback: true });
+  check('bed/bath: unknown subject bed/bath -> close-match fallback prices LOW, never withheld', unkRes.best.length === 3 && unkRes.indication > 0 && unkRes.confidence === 'LOW' && unkRes.bedBathMatch.matched === 0 && unkRes.bedBathMatch.subjectBedBathUnknown === true && /close-match/.test(unkRes.bedBathMatch.message) && /Close-match estimate/.test(unkRes.appraiserFallback.label) && unkRes.appraiserFallback && unkRes.appraiserFallback.closeMatch === true, JSON.stringify(unkRes.bedBathMatch));
 
   // ---- 6. handler end-to-end + cache ----
   process.env.REALIE_API_KEY = FAKE_KEY;
@@ -272,16 +272,16 @@ const KC = '1619 E 33rd St, Kansas City, MO 64109';
   check('handler: Eastern matched end-to-end', r.statusCode === 200 && b.matched === true && b.source === 'realie', r.statusCode + ' ' + (b.error || ''));
   check('handler: subject carries APN + legal', b.property.apn === '49-07-20-115-077.000-101' && b.property.legalDescription === 'TACOMA VILLAGE L140');
   check('handler: caller baths rescue surfaced', b.bathsFromExisting === true && b.property.baths === 1 && b.fieldAudit.baths === 'from-existing-record', JSON.stringify({ f: b.bathsFromExisting, fa: b.fieldAudit && b.fieldAudit.baths }));
-  check('handler: vendor valuation reference-only (vendorArv/avm, indication differs)', b.vendorArv === 98920 && b.avm && b.avm.value === 98920 && b.comps.indication === 72800, JSON.stringify({ v: b.vendorArv, ind: b.comps && b.comps.indication }));
-  check('handler: Eastern bed/bath match is short — 2 verified 2bd/1ba matches, MAO/LAO withheld', b.comps.bedBathMatch && b.comps.bedBathMatch.subjectBeds === 2 && b.comps.bedBathMatch.subjectBaths === 1 && b.comps.bedBathMatch.matched === 2 && b.comps.bedBathMatch.shortfall === true && /Only 2 verified 2bd\/1ba/.test(b.comps.confidenceText || ''), JSON.stringify(b.comps.bedBathMatch));
-  check('handler: tokens spent = 4 (subject + 3 widening comps calls; Eastern exact=2 <3 so appraiser widening runs to max)', b.tokensSpent === 4 && fetchCalls.length === 4, 'calls=' + fetchCalls.length);
+  check('handler: vendor valuation reference-only (vendorArv/avm, indication differs)', b.vendorArv === 98920 && b.avm && b.avm.value === 98920 && b.comps.indication === 68893, JSON.stringify({ v: b.vendorArv, ind: b.comps && b.comps.indication }));
+  check('handler: Eastern 2 verified exact -> always-LOA fallback prices LOW (never withheld)', b.comps.bedBathMatch && b.comps.bedBathMatch.subjectBeds === 2 && b.comps.bedBathMatch.subjectBaths === 1 && b.comps.bedBathMatch.matched === 2 && b.comps.best.length === 3 && b.comps.confidence === 'LOW' && b.comps.appraiserEstimate && b.comps.appraiserEstimate.fallback === true, JSON.stringify(b.comps.bedBathMatch));
+  check('handler: tokens spent = 7 (subject + 6 widening comps calls to 15mi/60mo; Eastern exact=2 <3)', b.tokensSpent === 7 && fetchCalls.length === 7, 'calls=' + fetchCalls.length);
   check('handler: auth header is the raw env key', fetchCalls[0].opts.headers.Authorization === FAKE_KEY);
   check('handler: comps URL used subject lat/lon + full=true', fetchCalls[1].url.includes('latitude=39.81224175') && fetchCalls[1].url.includes('full=true'), fetchCalls[1].url);
   r = await fn.handler(get({ address: EAST, baths: '1' }));
   b = JSON.parse(r.body);
-  check('cache: repeat view served from cache, 0 new upstream calls', b.cached === true && b.tokensSpent === 0 && fetchCalls.length === 4, 'calls=' + fetchCalls.length);
+  check('cache: repeat view served from cache, 0 new upstream calls', b.cached === true && b.tokensSpent === 0 && fetchCalls.length === 7, 'calls=' + fetchCalls.length);
   r = await fn.handler(post({ address: KC, baths: '1' }));
-  check('handler: a different address is a cache miss (4 more calls incl. widening)', fetchCalls.length === 8, 'calls=' + fetchCalls.length);
+  check('handler: a different address is a cache miss (7 more calls incl. widening)', fetchCalls.length === 14, 'calls=' + fetchCalls.length);
   // Beds rescue end-to-end (Dec 5, 2026 — 303 Elizabeth St): a subject
   // record with no beds, caller supplies beds=3 — the gate must NOT fire
   // and the rescued count surfaces flagged. (Placed after the cache-miss
@@ -304,9 +304,9 @@ const KC = '1619 E 33rd St, Kansas City, MO 64109';
     b.error !== 'bed_bath_unknown' && b.bedBathUnknown !== true,
     JSON.stringify({ e: b.error, u: b.bedBathUnknown }));
 
-  // insufficient comps still returns the subject record — but a
-  // subject with no beds/baths on record hits the bed/bath unknown
-  // gate FIRST (no comps token spent, response not cached).
+  // Dec 10 (3122 Ruckle St): unknown baths leg never dead-ends — the
+  // ladder runs; with only 2 sales returned it is insufficient_comps
+  // (no usable set to price), subject record still lands.
   T._setStore(memStore()); T._clearMemCache();
   stubFetch({
     subject: async () => fakeRes(200, easternPropBody),
@@ -314,11 +314,10 @@ const KC = '1619 E 33rd St, Kansas City, MO 64109';
   });
   r = await fn.handler(get({ address: '999 Nowhere Ln, Indianapolis, IN 46218' }));
   b = JSON.parse(r.body);
-  check('handler: unknown subject bed/bath -> 200 bed_bath_unknown WITH subject, no comps call, not cached', r.statusCode === 200 && b.matched === false && b.error === 'bed_bath_unknown' && b.bedBathUnknown === true && /bed\/bath unknown/.test(b.bedBathMessage || '') && b.comps === null && b.tokensSpent === 1 && fetchCalls.length === 1 && b.property && b.property.apn === '49-07-20-115-077.000-101' && b.property.legalDescription === 'TACOMA VILLAGE L140', r.statusCode + ' ' + JSON.stringify({ e: b.error, calls: fetchCalls.length, t: b.tokensSpent }));
-  // The unknown response is NOT cached: the same address with rescued baths proceeds to comps (thin set -> insufficient_comps).
-  r = await fn.handler(get({ address: '999 Nowhere Ln, Indianapolis, IN 46218', baths: '1' }));
+  check('handler: unknown baths leg -> ladder runs, thin set is insufficient_comps WITH subject (no bed_bath_unknown dead-end)', r.statusCode === 200 && b.matched === false && b.error === 'insufficient_comps' && b.bedBathUnknown !== true && JSON.stringify(b.unknownBedBathLegs) === '["baths"]' && b.comps === null && b.tokensSpent === 7 && fetchCalls.length === 7 && b.property && b.property.apn === '49-07-20-115-077.000-101' && b.property.legalDescription === 'TACOMA VILLAGE L140', r.statusCode + ' ' + JSON.stringify({ e: b.error, calls: fetchCalls.length, t: b.tokensSpent }));
+  r = await fn.handler(get({ address: '998 Nowhere Ln, Indianapolis, IN 46218', baths: '1' }));
   b = JSON.parse(r.body);
-  check('handler: thin comps -> 200 insufficient_comps WITH subject (APN/legal land)', r.statusCode === 200 && b.matched === false && b.error === 'insufficient_comps' && b.comps === null && b.tokensSpent === 4 && fetchCalls.length === 5 && b.property && b.property.apn === '49-07-20-115-077.000-101' && b.property.legalDescription === 'TACOMA VILLAGE L140', r.statusCode + ' ' + JSON.stringify({ e: b.error, calls: fetchCalls.length }));
+  check('handler: thin comps -> 200 insufficient_comps WITH subject (APN/legal land)', r.statusCode === 200 && b.matched === false && b.error === 'insufficient_comps' && b.comps === null && b.tokensSpent === 7 && fetchCalls.length === 14 && b.property && b.property.apn === '49-07-20-115-077.000-101' && b.property.legalDescription === 'TACOMA VILLAGE L140', r.statusCode + ' ' + JSON.stringify({ e: b.error, calls: fetchCalls.length }));
 
   // Lot subject end-to-end: no beds/baths/sqft on record, land only —
   // the gate sees the lot and the sold-lot comps flow, unfiltered by

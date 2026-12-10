@@ -297,7 +297,10 @@ let _blobs = null;
 try { _blobs = require('@netlify/blobs'); } catch (e) { _blobs = null; }
 let _storeOverride = null; // tests only (see _test)
 
-// Cache version: v8 (Dec 10, 2026) unknown bed/bath leg no longer
+// Cache version: v9 (Dec 10, 2026) close-match/appraiser fallback
+// pick quality tightened (sqft-weighted, 1.7x pool-median outlier
+// screen when pool >= 5) — v8 bodies can hold the inflated Ruckle
+// fallback picks ($410K/$257K), orphaned. Earlier: v8 (Dec 10, 2026) unknown bed/bath leg no longer
 // dead-ends — close-match fallback prices it; v7 bodies can hold the
 // bed_bath_unknown/thin verdict, orphaned. Earlier: v7 (Dec 9, 2026 evening) always-LOA appraiser
 // fallback + ladder to 15mi/60mo — v6 bodies can hold the no-LOA
@@ -324,7 +327,7 @@ let _storeOverride = null; // tests only (see _test)
 // entries are orphaned by the bump; every address re-pulls once
 // (~$0.15) and is re-cached under the screen-aware shape.
 function cacheKeyFor(normalizedAddress) {
-  return 'v8:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return 'v9:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 function getCacheStore(event) {
@@ -1077,21 +1080,51 @@ function analyzeComps(subj, comps, today, opts) {
     }
     if (pool.length) {
       const poolMed = median(pool.map(c => c.amount));
-      const screened = pool.filter(c => !(poolMed && (c.amount > 2.5 * poolMed
-        || (c.amount < 0.5 * poolMed && pool.length >= 5))));
-      const usePool = screened.length >= Math.min(3, pool.length) ? screened : pool;
+      // PICK QUALITY (Dec 10, 2026 — 3122 Ruckle St): unknown-bath
+      // fallback picked $410K/$257K/$166K (ARV $253,963 vs exact 2/1
+      // ~$167K) because the only price screen was 2.5x pool median
+      // and sqft closeness was weighted too lightly. Tighten the
+      // FALLBACK pool only (exact/widened/lot paths untouched):
+      // high-outlier screen 1.7x pool median when pool >= 5 (2.5x
+      // below that), relaxing stepwise only if it would leave
+      // fewer than 3 picks — the fallback must still price.
+      const needPicks = Math.min(3, pool.length);
+      const screenPool = (hiMult, loMult) => pool.filter(c => !(poolMed && (c.amount > hiMult * poolMed
+        || (c.amount < loMult * poolMed && pool.length >= 5))));
+      let screened = screenPool(pool.length >= 5 ? 1.7 : 2.5, 0.5);
+      if (screened.length < needPicks) screened = screenPool(2.0, 0.4);
+      if (screened.length < needPicks) screened = screenPool(2.5, 0.35);
+      const usePool = screened.length >= needPicks ? screened : pool;
       const ppsfPool = usePool.filter(c => c.ppsf).map(c => c.ppsf);
       const medPpsf = ppsfPool.length ? median(ppsfPool) : null;
       const sqftRate = medPpsf ? 0.5 * medPpsf : null;
+      const unknownLeg = !bedsKnown || !bathsKnown;
       for (const c of usePool) {
         const bedDiff = bedsKnown ? Math.abs(Number(c.beds) - Number(subj.beds)) : 0;
         const bathDiff = bathsKnown ? Math.abs(Number(c.baths) - Number(subj.baths)) : 0;
         const sqftRatio = (subj.sqft && c.sqft) ? Math.abs(c.sqft - subj.sqft) / subj.sqft : 0.5;
         const ppsfDev = (medPpsf && c.ppsf) ? Math.abs(c.ppsf - medPpsf) / medPpsf : 0.5;
         const months = c.dateParts ? monthsBetween(c.dateParts, today) : 24;
-        c.fallbackScore = round1(bedDiff * 20 + bathDiff * 20 + sqftRatio * 40
-          + Math.min(c.distance >= 99 ? 15 : c.distance, 15) * 2
-          + Math.min(months, 60) * 0.3 + ppsfDev * 30);
+        // Sqft closeness weighted HARD (90 vs old 40) with a steep
+        // extra penalty past ~40% size difference — a much bigger
+        // house is a different pocket, and its price inflates the
+        // ARV even after the capped sqft adjustment. Bigger-than-
+        // subject counts extra; when a bed/bath leg is unknown,
+        // 4+ bed / oversized sales are penalized again (prefer
+        // smaller/closer), and distance weight doubles.
+        let sqftTerm = sqftRatio * 90 + Math.max(0, sqftRatio - 0.4) * 160;
+        if (subj.sqft && c.sqft && c.sqft > subj.sqft) sqftTerm *= 1.25;
+        let unknownPenalty = 0;
+        if (unknownLeg) {
+          if (!bedsKnown && Number(c.beds) >= 4) unknownPenalty += (Number(c.beds) - 3) * 25;
+          if (sqftRatio > 0.4) unknownPenalty += 25;
+        }
+        const pricePenalty = (poolMed && c.amount > 1.4 * poolMed)
+          ? (c.amount / poolMed - 1.4) * 40 : 0;
+        c.fallbackScore = round1(bedDiff * 20 + bathDiff * 20 + sqftTerm
+          + Math.min(c.distance >= 99 ? 15 : c.distance, 15) * 4
+          + Math.min(months, 60) * 0.3 + ppsfDev * 30
+          + unknownPenalty + pricePenalty);
         c.deviations = c.deviations || [];
       }
       usePool.sort((a, b) => (a.fallbackScore - b.fallbackScore)

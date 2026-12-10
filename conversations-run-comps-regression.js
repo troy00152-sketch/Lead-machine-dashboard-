@@ -120,7 +120,7 @@ function makeEl() {
 
 const COMPS_FNS = [
   'freshPanelComps', 'panelCompsTier', 'panelCompsTierLabel', 'panelCompsMath',
-  'panelCompsFmtDate', 'panelCompsReason', 'panelCompsListing',
+  'panelCompsFmtDate', 'panelCompsReason', 'panelCompsListing', 'panelCompsMergeListing',
   'panelCompsBestRows', 'panelCompsResultHtml', 'panelCompsSection',
   'panelCompsRepairsChanged', 'runPanelComps', 'esc',
   // Dec 3, 2026 — HL 429 round: panelCompsSection() calls
@@ -138,6 +138,8 @@ const COMPS_FNS = [
   'panelThinSubjectMessage',
   // Dec 8, 2026 ~9:47 PM — all comparable sales, starred exact three.
   'panelAllSalesRows', 'panelContextSales', 'panelCompsAllRows',
+  // Dec 9/10 — lot auto-detect + close-match label helpers.
+  'panelCompsIsLot', 'panelCompsLotBanner',
   // Dec 9, 2026 — frontier strip in-thread (PR #168 live-check miss:
   // strip only rendered post-run; now pre-run too, from contact pricing).
   'panelFrontierStrip', 'panelFrontierLoad',
@@ -162,7 +164,7 @@ function makeSandbox(scenario) {
     { name: 'East Street Apostolic Church', address1: '1909 S East St', city: 'Indianapolis', state: 'IN', market: 'Indianapolis', phone: '3174936172' },
     scenario.contact || {}
   );
-  const calls = { fetch: [], savePanelFields: 0, renderContactPanel: 0, toast: [] };
+  const calls = { fetch: [], savePanelFields: 0, renderContactPanel: 0, toast: [], listing: [] };
   const sb = {
     document: doc,
     state: {
@@ -187,6 +189,18 @@ function makeSandbox(scenario) {
       sb.state.selectedContact.pricing = { arv, mao, lao };
     },
     renderContactPanel() { calls.renderContactPanel += 1; },
+    /* Dec 10, 2026 — 3122 Ruckle St: listing feed stub.
+       scenario.listingFeed: mapped feed object | null (feed failed /
+       not loaded) | 'throw'. Default null = fail-open old behavior. */
+    window: scenario.noListingInsights ? {} : {
+      ListingInsights: {
+        fetchListingInsights: async function (addr) {
+          calls.listing.push(addr);
+          if (scenario.listingFeed === 'throw') throw new Error('rentcast down');
+          return scenario.listingFeed === undefined ? null : scenario.listingFeed;
+        },
+      },
+    },
     resolvedThreadContact() { return contact; },
     fetch: async function (url) {
       calls.fetch.push(url);
@@ -385,18 +399,18 @@ const BEST3 = [
     assert.ok(out.indexOf('$77,000') === -1 && out.indexOf('$53,900') === -1 && out.indexOf('$56,000') === -1 && out.indexOf('$39,200') === -1, 'MAO/LAO numbers leaked into the panel on thin comps');
   });
 
-  await check('listed with a realtor passes immediately: no MAO/LAO, no stamp', async () => {
+  await check('listed with a realtor passes immediately: reference numbers only, no stamp/offer', async () => {
     const sb = makeSandbox({ provider: providerPayload({ listingStatus: 'active', onMarket: true }), realie: realiePayload(BEST3) });
     await vm.runInContext('runPanelComps()', sb);
     const g = sb.state.panelComps;
     assert.strictEqual(g.status, 'listed');
-    assert.strictEqual(g.mao, null);
-    assert.strictEqual(g.lao, null);
+    assert.ok(g.mao > 0 && g.lao > 0, 'reference MAO/LAO shown (Dec 10 Ruckle), never stamped');
     assert.strictEqual(sb.__calls.savePanelFields, 0, 'listed pass must not stamp the contact');
     assert.deepStrictEqual(sb.state.selectedContact.pricing, {}, 'pricing must be untouched on a listed pass');
     const out = vm.runInContext('panelCompsSection()', sb);
     assert.ok(out.indexOf('PASS') !== -1, 'PASS copy missing');
-    assert.ok(out.indexOf('No MAO, no LAO, no offer') !== -1, 'pass copy missing');
+    assert.ok(out.indexOf('Listed-first: no offer') !== -1, 'pass copy missing');
+    assert.ok(out.indexOf('MAO (reference)') !== -1 && out.indexOf('not stamped') !== -1, 'reference-only copy missing');
     assert.ok(out.indexOf('reference only') !== -1, 'comps must be marked reference only on a pass');
   });
 
@@ -626,6 +640,160 @@ const BEST3 = [
     assert.ok(out.indexOf('id="panelFrontierStrip"') !== -1, 'strip missing on listed PASS');
     assert.ok(out.indexOf('Sam ladder withheld') !== -1, 'ladder must be withheld on listed PASS');
     assert.ok(out.indexOf('open <b>$15,585</b>') === -1, 'stale contact ladder must not show on listed PASS');
+  });
+
+
+  await check('listing-insights.js loaded in conversations.html (same relative path as index.html)', async () => {
+    assert.ok(html.indexOf('<script src="assets/listing-insights.js"></script>') !== -1,
+      'conversations.html does not load assets/listing-insights.js');
+  });
+
+  await check('Ruckle: feed ACTIVE beats empty provider status — LISTED PASS, price/MLS shown, no stamp', async () => {
+    /* 3122 Ruckle St live Dec 10: listed $170K MLS #22136348, provider
+       subject listingStatus empty. Pre-fix this rendered + SAVED
+       MAO/LAO; the Comps tab PASSed via the listing feed. */
+    const sb = makeSandbox({
+      contact: { name: 'Ruckle Seller', address1: '3122 Ruckle St', city: 'Indianapolis', state: 'IN', zip: '46205' },
+      provider: providerPayload({ property: { listingStatus: '', onMarket: false, beds: 2, baths: 1, sqft: 1135 } }),
+      realie: (function () {
+        const best = [
+          compRow('3100 Ruckle St, Indianapolis, IN', 160000, '2026-01-05', 0.3, 2, 1, 1100),
+          compRow('3110 Ruckle St, Indianapolis, IN', 167000, '2025-12-18', 0.4, 2, 1, 1150),
+          compRow('3130 Ruckle St, Indianapolis, IN', 174000, '2025-11-30', 0.5, 2, 1, 1200),
+        ];
+        return { matched: true, property: { beds: 2, baths: 1, sqft: 1135 },
+          comps: { best, excluded: [], confidence: 'LOW', bedBathMatch: bbMatch(best, 2, 1) } };
+      })(),
+      listingFeed: { status: 'active', price: 170000, mls: '22136348' },
+    });
+    await vm.runInContext('runPanelComps()', sb);
+    const g = sb.state.panelComps;
+    assert.strictEqual(sb.__calls.listing.length, 1, 'exactly one listing-feed call per Run comps click');
+    assert.ok(sb.__calls.listing[0].indexOf('3122 Ruckle St') !== -1, 'feed asked for the panel address: ' + sb.__calls.listing[0]);
+    assert.strictEqual(g.status, 'listed', 'feed ACTIVE must PASS, got ' + g.status);
+    assert.strictEqual(g.listingStatus, 'active');
+    assert.strictEqual(g.listingChecked, true);
+    assert.strictEqual(g.listingPrice, 170000);
+    assert.strictEqual(g.listingMls, '22136348');
+    assert.ok(g.mao > 0 && g.lao > 0, 'reference numbers only on a PASS');
+    assert.strictEqual(sb.__calls.savePanelFields, 0, 'listed PASS must never stamp MAO/LAO');
+    assert.deepStrictEqual(sb.state.selectedContact.pricing, {}, 'pricing untouched on feed PASS');
+    const out = vm.runInContext('panelCompsSection()', sb);
+    assert.ok(out.indexOf('LISTED — PASS') !== -1, 'PASS banner missing');
+    assert.ok(out.indexOf('$170,000') !== -1, 'list price missing from banner');
+    assert.ok(out.indexOf('MLS #22136348') !== -1, 'MLS # missing from banner');
+    assert.ok(out.indexOf('reference only') !== -1 && out.indexOf('not stamped') !== -1, 'reference-only copy missing');
+    assert.ok(out.indexOf('Listing status not checked') === -1, 'stale not-checked note on a checked PASS');
+  });
+
+  await check('feed checked + not listed: numbers run, stamp, checked note (not "not checked")', async () => {
+    const sb = makeSandbox({
+      provider: providerPayload({ property: { listingStatus: '', onMarket: false } }),
+      realie: realiePayload(BEST3),
+      listingFeed: { status: '', checked: true, found: false },
+    });
+    await vm.runInContext('runPanelComps()', sb);
+    const g = sb.state.panelComps;
+    assert.strictEqual(g.status, 'ok');
+    assert.strictEqual(g.listingStatus, 'not-listed');
+    assert.strictEqual(g.listingChecked, true);
+    assert.ok(/Listing checked — not listed/.test(g.listingNote), 'checked note missing: ' + g.listingNote);
+    assert.strictEqual(sb.__calls.savePanelFields, 1, 'not-listed run stamps');
+    assert.strictEqual(g.stamped, true);
+    const out = vm.runInContext('panelCompsSection()', sb);
+    assert.ok(out.indexOf('Listing checked — not listed') !== -1, 'checked note not rendered');
+    assert.ok(out.indexOf('not checked') === -1, 'not-checked copy leaked after a checked feed');
+  });
+
+  await check('feed INACTIVE: proceeds with reason-unknown note, never PASS, never "clear"', async () => {
+    const sb = makeSandbox({
+      provider: providerPayload({ property: { listingStatus: '', onMarket: false } }),
+      realie: realiePayload(BEST3),
+      listingFeed: { status: 'inactive', price: 170000, mls: '22136348' },
+    });
+    await vm.runInContext('runPanelComps()', sb);
+    const g = sb.state.panelComps;
+    assert.strictEqual(g.status, 'ok', 'inactive is not a PASS');
+    assert.strictEqual(g.listingStatus, 'inactive');
+    assert.ok(/inactive, reason unknown \(confirm before offering\)/.test(g.listingNote), 'inactive note: ' + g.listingNote);
+    assert.strictEqual(sb.__calls.savePanelFields, 1);
+    const out = vm.runInContext('panelCompsSection()', sb);
+    assert.ok(out.indexOf('reason unknown') !== -1, 'inactive warning not rendered');
+  });
+
+  await check('listing feed failure fails open: comps still run + stamp, not-checked note', async () => {
+    for (const feed of ['throw', null]) {
+      const sb = makeSandbox({
+        provider: providerPayload({ property: { listingStatus: '', onMarket: false } }),
+        realie: realiePayload(BEST3),
+        listingFeed: feed,
+      });
+      await vm.runInContext('runPanelComps()', sb);
+      const g = sb.state.panelComps;
+      assert.strictEqual(g.status, 'ok', 'feed ' + feed + ' must not break comps');
+      assert.strictEqual(g.arv, 110000);
+      assert.ok(g.listingNote.indexOf('not checked') !== -1, 'fail-open keeps not-checked note');
+      assert.strictEqual(sb.__calls.savePanelFields, 1);
+    }
+    /* ListingInsights not loaded at all: same fail-open. */
+    const sb = makeSandbox({
+      provider: providerPayload({ property: { listingStatus: '', onMarket: false } }),
+      realie: realiePayload(BEST3),
+      noListingInsights: true,
+    });
+    await vm.runInContext('runPanelComps()', sb);
+    assert.strictEqual(sb.state.panelComps.status, 'ok');
+    assert.ok(sb.state.panelComps.listingNote.indexOf('not checked') !== -1);
+  });
+
+  await check('provider PASS beats a not-listed feed read; feed PASS beats provider not-listed', async () => {
+    let sb = makeSandbox({
+      provider: providerPayload({ listingStatus: 'active', onMarket: true }),
+      realie: realiePayload(BEST3),
+      listingFeed: { status: '', checked: true, found: false },
+    });
+    await vm.runInContext('runPanelComps()', sb);
+    assert.strictEqual(sb.state.panelComps.status, 'listed', 'provider PASS must stand');
+    assert.strictEqual(sb.__calls.savePanelFields, 0);
+    sb = makeSandbox({
+      provider: providerPayload({ listingStatus: 'not-listed' }),
+      realie: realiePayload(BEST3),
+      listingFeed: { status: 'pending', price: 170000, mls: '22136348' },
+    });
+    await vm.runInContext('runPanelComps()', sb);
+    const g = sb.state.panelComps;
+    assert.strictEqual(g.status, 'listed', 'feed PENDING must beat stale provider not-listed');
+    assert.ok(/Under contract/.test(g.message), 'pending reason: ' + g.message);
+    assert.strictEqual(sb.__calls.savePanelFields, 0);
+  });
+
+  await check('feed PASS with no comp record still PASSes, no numbers, no stamp', async () => {
+    const sb = makeSandbox({
+      provider: { matched: false }, realie: { matched: false, error: 'not_found' },
+      listingFeed: { status: 'active', price: 170000, mls: '22136348' },
+    });
+    await vm.runInContext('runPanelComps()', sb);
+    const g = sb.state.panelComps;
+    assert.strictEqual(g.status, 'listed');
+    assert.strictEqual(g.arv, null);
+    assert.strictEqual(sb.__calls.savePanelFields, 0);
+    const out = vm.runInContext('panelCompsSection()', sb);
+    assert.ok(out.indexOf('LISTED — PASS') !== -1 && out.indexOf('$170,000') !== -1, 'PASS banner/price missing');
+  });
+
+  await check('panelCompsMergeListing unit: sold/expired/unrecognized honesty', async () => {
+    const sb = makeSandbox();
+    const merge = (lg, feed) => vm.runInContext(
+      'panelCompsMergeListing(' + JSON.stringify(lg) + ',' + JSON.stringify(feed) + ')', sb);
+    assert.strictEqual(merge({ status: '', pass: false, reason: '' }, { status: 'sold' }).pass, true);
+    const exp = merge({ status: '', pass: false, reason: '' }, { status: 'expired' });
+    assert.strictEqual(exp.pass, false);
+    assert.ok(/checked — expired, no live listing/.test(exp.note), exp.note);
+    const unk = merge({ status: '', pass: false, reason: '' }, { status: 'weird', price: 5 });
+    assert.strictEqual(unk.pass, false);
+    assert.ok(/status unknown/.test(unk.note), unk.note);
+    const none = merge({ status: 'not-listed', pass: false, reason: '' }, null);
+    assert.strictEqual(none.note, '', 'provider not-listed + no feed keeps old quiet behavior');
   });
 
   await check('existing panel pieces untouched', async () => {

@@ -600,6 +600,11 @@
 <script src="/assets/pwa.js" defer></script>
 <script src="/assets/push.js" defer></script>
 <script src="/assets/alabama-contracts.js" defer></script>
+<!-- Listing-first gate feed (Dec 10, 2026 — 3122 Ruckle St): same
+     assets/listing-insights.js the Comps tab loads in index.html.
+     Conversations Run Comps never loaded it, so a listed house
+     showed "listing status not checked" and MAO/LAO got stamped. -->
+<script src="assets/listing-insights.js"></script>
 <script>
   /* Telnyx WebRTC SDK load guard: bundle.js is the real file (the old
      dist/telnyx-rtc.min.js path 404s). If the CDN fails, flag it so the
@@ -3267,7 +3272,7 @@ function freshPanelComps() {
   // unless he says otherwise). A fresh panel run prices MAO/LAO off
   // $30,000; Troy can still type another amount in the Repairs field
   // to override it — the field is never $0 unless he types 0.
-  return { busy: false, status: null, address: '', source: '', listingStatus: '', listingNote: '', best: [], allSales: [], exactCount: null, arv: null, repairs: 30000, mao: null, lao: null, tier: null, tierLabel: '', confidence: '', confidenceText: '', stamped: false, message: '', isLot: false, lotMarketValue: null, lotAcres: null };
+  return { busy: false, status: null, address: '', source: '', listingStatus: '', listingNote: '', listingPrice: null, listingMls: '', listingChecked: false, best: [], allSales: [], exactCount: null, arv: null, repairs: 30000, mao: null, lao: null, tier: null, tierLabel: '', confidence: '', confidenceText: '', stamped: false, message: '', isLot: false, lotMarketValue: null, lotAcres: null };
 }
 /* Offer tiers — identical table to the Comps tab's compTier (index.html).
    MAO = (ARV − repairs) × tier; LAO = MAO × 70%. No clamp, same as calcComp. */
@@ -3351,6 +3356,67 @@ function panelCompsListing(subject) {
   var pass = (st === 'active' || st === 'pending' || st === 'sold');
   var reason = st === 'active' ? 'Listed with a realtor' : st === 'pending' ? 'Under contract' : st === 'sold' ? 'Already sold' : '';
   return { status: st, pass: pass, reason: reason };
+}
+/* LISTING FEED MERGE (Dec 10, 2026 — 3122 Ruckle St, listed $170K
+   MLS #22136348): the provider subject carried no listingStatus for
+   Ruckle, so the panel proceeded and STAMPED MAO/LAO on a listed
+   house while the Comps tab PASSed via ListingInsights
+   (RentCast proxy). Merge rules, pure — regression-extracted:
+   - a PASS status (active/pending/sold) from EITHER source wins;
+     the feed's price/MLS ride along for the banner;
+   - feed answered, no listing (checked/found:false sentinel from
+     listing-insights.js) or expired/withdrawn/not-listed = checked,
+     no live listing — the note says so instead of "not checked";
+   - inactive = checked but reason unknown (RentCast cannot tell
+     expired/withdrawn/sold apart) — never a PASS, never "clear";
+   - feed null (fetch failed / not loaded) fails OPEN to the old
+     behavior: provider status stands, empty = "not checked" note.
+   One feed call per Run comps click — same as one per Comps-tab
+   search; RentCast free tier is 50/mo, so clicks count. */
+function panelCompsMergeListing(lg, feed) {
+  var out = {
+    status: (lg && lg.status) || '', pass: !!(lg && lg.pass),
+    reason: (lg && lg.reason) || '', note: '',
+    price: null, mls: '', checked: false
+  };
+  if (!feed) {
+    if (!out.status) out.note = 'Listing status not checked — check before offering.';
+    else if (out.status === 'inactive') out.note = 'Listing inactive — reason unknown, confirm before offering.';
+    return out;
+  }
+  out.checked = true;
+  if (Number(feed.price) > 0) out.price = Number(feed.price);
+  if (feed.mls) out.mls = String(feed.mls);
+  var fs = String(feed.status || '').toLowerCase();
+  if (fs === 'active' || fs === 'pending' || fs === 'sold' || fs === 'listed') {
+    out.status = fs === 'listed' ? 'active' : fs;
+    out.pass = true;
+    out.reason = out.status === 'pending' ? 'Under contract' : out.status === 'sold' ? 'Already sold' : 'Listed with a realtor';
+    return out;
+  }
+  if (out.pass) return out; /* provider PASS beats a non-pass feed read */
+  if (fs === 'inactive') {
+    out.status = 'inactive';
+    out.note = 'Listing checked — inactive, reason unknown (confirm before offering).';
+    return out;
+  }
+  if (fs === 'expired' || fs === 'withdrawn' || fs === 'not-listed') {
+    if (!out.status || out.status === 'inactive') out.status = fs;
+    out.note = 'Listing checked — ' + fs.replace('-', ' ') + ', no live listing found.';
+    return out;
+  }
+  if (feed.checked && feed.found === false) {
+    if (!out.status) out.status = 'not-listed';
+    out.note = out.status === 'inactive'
+      ? 'Listing checked — inactive, reason unknown (confirm before offering).'
+      : 'Listing checked — not listed, no live listing found.';
+    return out;
+  }
+  /* Feed record existed but its status was unrecognized — honest
+     unknown, never dressed up as clear. */
+  if (!out.status) out.note = 'Listing checked — status unknown, check before offering.';
+  else if (out.status === 'inactive') out.note = 'Listing checked — inactive, reason unknown (confirm before offering).';
+  return out;
 }
 
 /* ALL COMPARABLE SALES (Dec 8, 2026 ~9:47 PM, Troy): same rule as the
@@ -3514,10 +3580,11 @@ function panelCompsResultHtml(g) {
       (g.message ? '<br><span>' + esc(g.message) + '</span>' : '') +
       (g.arv ? '<br><span>ARV $' + Number(g.arv).toLocaleString() + ' is screen only — not an offer basis. MAO/LAO withheld.</span>' : '<br><span>MAO/LAO withheld.</span>') + '</div>' +
       panelCompsAllRows(g) +
+      (g.listingNote ? '<div class="panel-comps-note">' + ((g.listingChecked && /not listed|no live listing/.test(g.listingNote)) ? '✓ ' : '⚠️ ') + esc(g.listingNote) + '</div>' : '') +
       '<div class="panel-comps-note">Existing ARV/MAO/LAO on this contact left unchanged.</div>' + src;
   }
   /* status 'ok' — full 3, not listed: numbers + repairs input. */
-  var listingWarn = g.listingNote ? '<div class="panel-comps-note">⚠️ ' + esc(g.listingNote) + '</div>' : '';
+  var listingWarn = g.listingNote ? '<div class="panel-comps-note">' + ((g.listingChecked && /not listed|no live listing/.test(g.listingNote)) ? '✓ ' : '⚠️ ') + esc(g.listingNote) + '</div>' : '';
   return (g.isLot ? '<div class="panel-comps-warn">' + esc(panelCompsLotBanner(g)) + '</div>' : '') +
     (g.isFallback ? '<div class="panel-comps-warn">📐 ' + esc(g.fallbackLabel || (g.isCloseMatch ? 'Close-match estimate — subject bed/bath unknown, LOW confidence' : 'Appraiser fallback — closest bed/bath sales, adjusted, LOW confidence')) + '. NOT exact matches. ARV/MAO/LOA below are numbers to work off on the call.</div>' : '') +
     '<div style="font-weight:800;font-size:13px;margin-top:8px">⭐ ' + (g.isLot ? 'Sold-lot matches' : (g.isFallback ? (g.isCloseMatch ? 'Close-match picks (subject bed/bath unknown, not exact)' : 'Appraiser fallback picks (not exact)') : 'Exact matches')) + ' — starred three, average $' + Number(g.arv).toLocaleString() + '</div>' +
@@ -3711,6 +3778,18 @@ async function runPanelComps() {
   state.panelComps = base; renderContactPanel();
   var d = null; var compSource = ''; var prSubject = null; var prData = null; var realieSubject = null; var realieBedBath = null; var rj = null;
   var providerAnswered = false; var realieAnswered = false; var realieBadInput = null;
+  /* Listing feed in parallel with the comp fetches (Dec 10, 2026 —
+     3122 Ruckle St). Fail-open: any failure resolves null and the
+     run proceeds exactly as before with the not-checked note; a
+     listing-fetch failure must never break comps. One call per
+     Run comps click, same as one per Comps-tab search (RentCast
+     free tier 50/mo — clicks count against it). */
+  var listingFeedPromise = Promise.resolve(null);
+  try {
+    if (typeof window !== 'undefined' && window.ListingInsights && window.ListingInsights.fetchListingInsights) {
+      listingFeedPromise = Promise.resolve(window.ListingInsights.fetchListingInsights(addr)).catch(function () { return null; });
+    }
+  } catch (e) { listingFeedPromise = Promise.resolve(null); }
   try {
     /* Same fetch order as the Comps tab (loadCompsForAddress):
        data provider first (subject: listing status + fact params +
@@ -3875,6 +3954,21 @@ async function runPanelComps() {
       if (subjFacts.apn) sfParts.push('APN ' + subjFacts.apn);
       if (sfParts.length) out.subjectLine = sfParts.join(' · ');
     }
+    /* Listing-first gate — provider subject first, else Realie
+       subject, merged with the listing feed (feed PASS beats an
+       empty/provider status; see panelCompsMergeListing). */
+    var listingFeed = null;
+    try { listingFeed = await listingFeedPromise; } catch (e) { listingFeed = null; }
+    if (!current()) return;
+    var listSubj = prSubject || realieSubject || (d.property || null);
+    var lg = panelCompsMergeListing(panelCompsListing(listSubj), listingFeed);
+    out.listingStatus = lg.status;
+    out.listingNote = lg.note || '';
+    out.listingPrice = lg.price;
+    out.listingMls = lg.mls;
+    out.listingChecked = !!lg.checked;
+    var listingDetail = (lg.price ? ' Listed $' + Number(lg.price).toLocaleString() + '.' : '')
+      + (lg.mls ? ' MLS #' + lg.mls + '.' : '');
     if (realieBadInput && !((d.comps && d.comps.best) || []).length) {
       /* Realie refused the address as bad input (STATE_REQUIRED: no
          state/ZIP it can parse) and neither leg produced a usable
@@ -3882,6 +3976,13 @@ async function runPanelComps() {
          input must never present as a thin feed. No numbers, no stamp. */
       out.status = 'error';
       out.message = "Couldn't run comps — the address is missing the ZIP/state. Add the ZIP to the property address and run comps again.";
+      state.panelComps = out; renderContactPanel(); return;
+    }
+    if (lg.pass && !d.matched) {
+      /* Listed-first even with no comp record: PASS banner,
+         reference only, nothing stamped. */
+      out.status = 'listed';
+      out.message = 'PASS — ' + lg.reason + '.' + listingDetail;
       state.panelComps = out; renderContactPanel(); return;
     }
     if (!d.matched && !providerAnswered && !realieAnswered) {
@@ -3910,10 +4011,8 @@ async function runPanelComps() {
       out.message = 'No ownership records found for this address — check the address, or type an ARV in the field above to run the math manually.';
       state.panelComps = out; renderContactPanel(); return;
     }
-    /* Listing-first gate — provider subject first, else Realie subject. */
-    var listSubj = prSubject || realieSubject || (d.property || null);
-    var lg = panelCompsListing(listSubj);
-    out.listingStatus = lg.status;
+    /* lg (merged listing gate) computed above, before the
+       no-record branches, so a feed PASS surfaces either way. */
     var best = ((d.comps && d.comps.best) || []).filter(function (c) { return c && c.address && c.amount != null; }).slice(0, 3);
     out.best = best;
     out.allSales = panelAllSalesRows(d.comps, d.property ? d.property.beds : refBeds, d.property ? d.property.baths : refBaths);
@@ -3936,7 +4035,8 @@ async function runPanelComps() {
     out.confidenceText = (d.comps && d.comps.confidenceText) || '';
     if (lg.pass) {
       out.status = 'listed';
-      out.message = 'PASS — ' + lg.reason + '.';
+      out.listingNote = '';
+      out.message = 'PASS — ' + lg.reason + '.' + listingDetail;
       if (best.length >= 3) {
         out.arv = Math.round(best.reduce(function (s2, r) { return s2 + Number(r.adjustedAmount != null ? r.adjustedAmount : r.amount); }, 0) / best.length);
         var lm = panelCompsMath(out.arv, out.repairs);
@@ -3944,7 +4044,9 @@ async function runPanelComps() {
       }
       state.panelComps = out; renderContactPanel(); return;
     }
-    if (!lg.status) out.listingNote = 'Listing status not checked — check before offering.';
+    /* out.listingNote already carries the merged note: checked /
+       not-listed / inactive-unknown from the feed, or the old
+       not-checked warning when the feed never answered. */
     /* Bed/bath unknown, matched path (Dec 5, 2026 — Troy: "say so +
        withhold"): the data provider matched the property but refused
        to match comps — bedBathUnknown on d — so best is empty. Same
