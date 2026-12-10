@@ -890,6 +890,26 @@ async function popupTests() {
   check('lidar: index.html wrapper delegates to cc-imagery', idx.indexOf('ccImagery.lidarLinkHtml') >= 0);
 })();
 
+/* ---- Dec 10 design batch: aerial zoom + fly-around ---- */
+(function designBatchTests() {
+  check('aerial zoom: 280->140 in, clamps at 70/560',
+    ccImagery.aerialZoomHalf(280, 1) === 140 && ccImagery.aerialZoomHalf(70, 1) === 70
+    && ccImagery.aerialZoomHalf(560, -1) === 560);
+  const base = ccImagery.freshAerialLink(33.61, -86.68).url;
+  const tight = ccImagery.aerialUrlAtHalf(base, 33.61, -86.68, 70);
+  check('aerial zoom: re-export swaps bbox + smaller size', tight !== base && tight.indexOf('size=384,240') >= 0);
+  const fly = ccImagery.flyLinkHtml('317 Pleasant Valley Dr, Birmingham, AL 35217', 33.61, -86.68);
+  check('fly: button renders with handler + address', fly.indexOf('🎥 Fly-around') >= 0 && fly.indexOf('openFlyAround') >= 0 && fly.indexOf('317 Pleasant Valley Dr') >= 0);
+  const flyDis = ccImagery.flyLinkHtml('x', null, null);
+  check('fly: no coords -> disabled, never a link', flyDis.indexOf('disabled') >= 0 && flyDis.indexOf('<a ') < 0);
+  const frames = ccImagery.flyFrames(33.61, -86.68, base);
+  check('fly: 16 frames orbit-in 560m -> 70m', frames.length === 16 && frames[0].half === 560 && frames[15].half === 70);
+  const idx2 = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  check('design: index wires fly-around + design system + Birmingham pill',
+    idx2.indexOf('flyLinkHtml(addr, lat, lng, opts)') >= 0 && idx2.indexOf('cc-design.css') >= 0
+    && idx2.indexOf('mktPill-alabama') >= 0);
+})();
+
 (async () => {
   await sellerTests();
   await streetTests();
