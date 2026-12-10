@@ -7151,7 +7151,7 @@ function renderCompBest3(){
   const avg = Math.round(best.reduce((s,r)=>s+Number(r.adjustedAmount != null ? r.adjustedAmount : r.amount),0)/best.length);
   const exactN = (compBedBathMatch && compBedBathMatch.matched != null) ? compBedBathMatch.matched : best.length;
   let html = '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px">'
-    + '<div style="font-weight:800;font-size:13px;margin-bottom:8px">⭐ ' + (compAppraiserFallback ? 'Appraiser fallback picks — closest bed/bath, adjusted, NOT exact, starred three used for the math (LOW confidence)' : (best.length >= 3 ? 'Exact matches — starred three used for the math' : 'Exact matches found — ' + exactN + ' of 3 needed, MAO/LAO withheld')) + ' <span style="color:var(--muted);font-weight:400;font-size:12px">· average $' + avg.toLocaleString() + (best.length < 3 ? ' (screen only)' : '') + (listed ? ' · reference only' : '') + '</span></div>';
+    + '<div style="font-weight:800;font-size:13px;margin-bottom:8px">⭐ ' + (compAppraiserFallback ? ((compAppraiserFallback.closeMatch || compAppraiserFallback.subjectBedBathUnknown) ? 'Close-match estimate — subject bed/bath unknown, adjusted, NOT exact, starred three used for the math (LOW confidence)' : 'Appraiser fallback picks — closest bed/bath, adjusted, NOT exact, starred three used for the math (LOW confidence)') : (best.length >= 3 ? 'Exact matches — starred three used for the math' : 'Exact matches found — ' + exactN + ' of 3 needed, MAO/LAO withheld')) + ' <span style="color:var(--muted);font-weight:400;font-size:12px">· average $' + avg.toLocaleString() + (best.length < 3 ? ' (screen only)' : '') + (listed ? ' · reference only' : '') + '</span></div>';
   best.forEach((r,n)=>{
     html += '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;padding:6px 0;border-top:1px solid var(--line)">'
       + '<span style="font-weight:800;color:var(--green)">⭐ #' + (n+1) + '</span>'
@@ -7791,14 +7791,24 @@ function rankCompCandidates(rj, prData, refBeds, refBaths){
      Realie appraiser-fallback set (closest bed/bath, adjusted, LOW,
      NOT exact) is usable when NO exact set exists. Exact beats it. */
   const rFallback = !!(rj && rj.comps && rj.comps.appraiserEstimate && rj.comps.appraiserEstimate.fallback && rBest >= 3);
-  if(rFallback && !(pM > 0) && !(rM >= 3)) return 'realie';
+  const pFallback = !!(prData && prData.comps && prData.comps.appraiserEstimate && prData.comps.appraiserEstimate.fallback && pBest >= 3);
+  /* Dec 10, 2026 (3122 Ruckle St): unknown subject bed/bath close-match
+     fallback from EITHER engine is usable — never withheld. A verified
+     exact set (>=3) still beats any fallback; Realie fallback beats a
+     data-provider fallback / thin set. */
+  if(rM >= 3 || pM >= 3){
+    if(rBest && pBest) return rM >= pM ? 'realie' : 'data-api';
+    return rM >= 3 ? 'realie' : 'data-api';
+  }
+  if(rFallback) return 'realie';
+  if(pFallback) return 'data-api';
   if(rBest && pBest){
     if(rM <= 0 && pM <= 0) return null; /* neither verified for this subject */
     if(rM !== pM) return rM > pM ? 'realie' : 'data-api';
     return 'realie'; /* tie keeps Realie first */
   }
   if(rBest) return (rM > 0 || rFallback) ? 'realie' : null;
-  if(pBest) return pM > 0 ? 'data-api' : null;
+  if(pBest) return (pM > 0 || pFallback) ? 'data-api' : null;
   return null;
 }
 
@@ -8010,7 +8020,7 @@ async function loadCompsForAddress(retryAttempt){
           realieSubject = rj.property;
           if(rj.fieldAudit) realieSubject.fieldAudit = rj.fieldAudit;
         }
-        if(rj && (rj.error === 'bed_bath_unknown' || rj.bedBathUnknown)) realieBedBathUnknown = rj;
+        if(rj && (rj.error === 'bed_bath_unknown' || rj.bedBathUnknown) && !((rj.comps && rj.comps.best || []).length >= 3)) realieBedBathUnknown = rj; /* Dec 10: a close-match set with numbers is never dead-ended */
       }
     }catch(e){ /* fall through to data provider */ }
     /* VERIFIED-EXACT WINNER (Dec 5, 2026 — 303 Elizabeth St): rank by
@@ -8195,14 +8205,14 @@ async function loadCompsForAddress(retryAttempt){
        Catches both engine shapes: Realie returns matched:false with
        error 'bed_bath_unknown'; data-api returns matched:true with
        comps:null and bedBathUnknown. */
-    if(d && (d.error === 'bed_bath_unknown' || d.bedBathUnknown)){
+    if(d && (d.error === 'bed_bath_unknown' || d.bedBathUnknown) && !((d.comps && d.comps.best || []).length >= 3)){
       compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = (d.property && d.property.sqft) ? Number(d.property.sqft) : null; compSubjectAvm = (d.avm && d.avm.value != null) ? Number(d.avm.value) : null; compSubjectBeds = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage();
       compDetailData = {property: d.property || null, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''};
       if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); }
       renderCompSubjectCard(d.property || null, addr, d.address || '', null, d.linkedProperties || []);
       if(d.property && d.property.sqft){ const sqEl = document.getElementById('compListSqft'); if(sqEl && !sqEl.value) sqEl.value = d.property.sqft; }
       fireListingInsightsForLoad(addr);
-      if(msg) msg.textContent = d.bedBathMessage || 'Bed/bath unknown — comps not matched: the subject record has no beds or baths on record. Supply the beds and baths and re-run; MAO/LAO withheld until then.';
+      if(msg) msg.textContent = d.bedBathMessage || 'Close-match estimate unavailable — no usable comparable sales returned for this subject.';
       renderCompList(); renderCompMortgage(); calcComp(); return;
     }
     if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); /* Dec 8, 2026: the red no-record card renders ONLY when no subject record exists — a carried property always renders as the found house, INCLUDING Property Detail (coords/facts/imagery flow through compDetailData; nulling it was the 825 "1 unit / no location" screenshot). */ compDetailData = d.property ? {property: d.property, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''} : null; if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); } renderCompSubjectCard(d.property || null, addr, d.address || ''); if(msg) msg.textContent = d.property ? compThinSubjectMessage(d, d.property, refBeds, refBaths) : 'No ownership records found for this address — type an ARV below to run the math manually.'; renderCompList(); renderCompMortgage(); calcComp(); return; }
@@ -8264,8 +8274,8 @@ async function loadCompsForAddress(retryAttempt){
          have caught it; a response shape that slips past still gets
          the true message, never the retry loop or the "feed may be
          thin" text). */
-      if(d && (d.error === 'bed_bath_unknown' || d.bedBathUnknown)){
-        if(msg) msg.textContent = d.bedBathMessage || 'Bed/bath unknown — comps not matched: the subject record has no beds or baths on record. Supply the beds and baths and re-run; MAO/LAO withheld until then.';
+      if(d && (d.error === 'bed_bath_unknown' || d.bedBathUnknown) && !((d.comps && d.comps.best || []).length >= 3)){
+        if(msg) msg.textContent = d.bedBathMessage || 'Close-match estimate unavailable — no usable comparable sales returned for this subject.';
         renderCompList(); calcComp(); return;
       }
       if(!retryAttempt){
@@ -8299,7 +8309,7 @@ async function loadCompsForAddress(retryAttempt){
     if(msg) msg.textContent = compSetAsideMsg
       ? compSetAsideMsg + ' Showing all ' + rows.length + ' comparable sale(s), closest first — unstarred context only.'
       : (compAppraiserFallback
-        ? 'Loaded all ' + rows.length + ' comparable sale(s), closest first — 📐 appraiser fallback: ' + exactN + ' exact match(es), closest bed/bath picks starred and adjusted (NOT exact, LOW confidence). ARV/MAO/LOA shown to work off.'
+        ? 'Loaded all ' + rows.length + ' comparable sale(s), closest first — 📐 ' + (compAppraiserFallback.label || 'appraiser fallback — LOW confidence') + '. Starred picks adjusted (NOT exact). ARV/MAO/LOA shown to work off.'
         : (compPicks.length >= 3
         ? 'Loaded all ' + rows.length + ' comparable sale(s), closest first — ⭐ ' + compPicks.length + ' exact match(es) starred and picked for the math.'
         : 'House found — ' + exactN + ' verified exact match(es) (need 3). Showing all ' + rows.length + ' comparable sale(s), closest first; ⭐ starred exact sale(s) only, the rest are context. MAO/LAO withheld.'));

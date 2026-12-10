@@ -357,7 +357,7 @@ function exactBedBathFor(subj, c, isVacant) {
   if (isVacant) return null;
   const bedsKnown = !!(subj && !isMissingCount(subj.beds));
   const bathsKnown = !!(subj && !isMissingCount(subj.baths));
-  if (!bedsKnown && !bathsKnown) return null;
+  if (!bedsKnown || !bathsKnown) return null; /* Dec 10: missing subject leg can never claim exact */
   if (bedsKnown && (isMissingCount(c.beds) || Number(c.beds) !== Number(subj.beds))) return false;
   if (bathsKnown && (isMissingCount(c.baths) || Number(c.baths) !== Number(subj.baths))) return false;
   return true;
@@ -382,7 +382,7 @@ function allSalesOut(res) {
       exactMatch: exact,
       starred,
       inBest: starred,
-      disposition: starred ? 'best' : (candSet.has(c) ? 'exact' : (exact ? 'exact-excluded' : 'context')),
+      disposition: starred ? (c.fallbackPick ? 'fallback' : 'best') : (candSet.has(c) ? 'exact' : (exact ? 'exact-excluded' : 'context')),
       reason: starred ? null : (reasonByComp.get(c) || null),
     }));
   }
@@ -537,26 +537,112 @@ function analyzeComps(subj, comps, today) {
   // Comps 'thin' status enforce it) and the confidence text names
   // the shortfall — the set is never topped up with bigger houses.
   const bbSubjectKnown = !isVacant && ( !isMissingCount(subj && subj.beds) || !isMissingCount(subj && subj.baths) );
+  const bbBothKnown = !isVacant && !isMissingCount(subj && subj.beds) && !isMissingCount(subj && subj.baths);
+  const bbUnknownLegs = isVacant ? [] : [isMissingCount(subj && subj.beds) && 'beds', isMissingCount(subj && subj.baths) && 'baths'].filter(Boolean);
   const bbLabel = bedBathLabel(subj && subj.beds, subj && subj.baths);
   result.bedBathMatch = {
     subjectBeds: subj && subj.beds != null ? Number(subj.beds) : null,
     subjectBaths: subj && subj.baths != null ? Number(subj.baths) : null,
-    matched: bbSubjectKnown ? candidates.length : null,
+    matched: bbBothKnown ? candidates.length : 0,
     required: 3,
-    shortfall: bbSubjectKnown ? candidates.length < 3 : false,
-    skipped: isVacant ? 'lot' : (!bbSubjectKnown ? 'subject-bed-bath-unknown' : null),
+    shortfall: bbBothKnown ? candidates.length < 3 : false,
+    unknownLegs: bbUnknownLegs,
+    subjectBedBathUnknown: bbUnknownLegs.length > 0,
+    skipped: isVacant ? 'lot' : null,
     message: null,
   };
   if (result.bedBathMatch.shortfall) {
     result.bedBathMatch.message = candidates.length === 0
       ? 'No verified ' + bbLabel + ' matches in this set — MAO/LAO withheld (no bigger-house substitutes)'
       : 'Only ' + candidates.length + ' verified ' + bbLabel + ' match' + (candidates.length === 1 ? '' : 'es') + ' — need 3 exact matches for MAO/LAO (no bigger-house substitutes)';
-  } else if (!bbSubjectKnown && !isVacant) {
-    result.bedBathMatch.message = 'bed/bath unknown — comps not matched';
+  } else if (bbUnknownLegs.length) {
+    result.bedBathMatch.message = 'Close-match estimate — subject ' + bbUnknownLegs.join(' + ')
+      + ' not on record, LOW confidence. ARV/MAO/LOA shown to work off — not exact matches.';
+  }
+
+  // CLOSE-MATCH FALLBACK (Dec 10, 2026 — 3122 Ruckle St): a house
+  // subject missing beds and/or baths NEVER dead-ends. Pick the
+  // closest sales on the known leg(s) + sqft closeness (mirrors
+  // realie-comps), adjust known-leg ($5,000/bed, $7,500/bath) + sqft
+  // (50% of pool median $/sqft), total capped +/-25%, labeled
+  // close-match / subject bed/bath unknown / LOW. Known-subject
+  // exact/thin behavior is untouched.
+  result.appraiserFallback = null;
+  if (!isVacant && bbUnknownLegs.length) {
+    const bedsKnown = !isMissingCount(subj && subj.beds);
+    const bathsKnown = !isMissingCount(subj && subj.baths);
+    const eligible = comps.filter(c => c.amount && c.amount >= 5000 && c.arms !== 'N'
+      && (!bedsKnown || !isMissingCount(c.beds))
+      && (!bathsKnown || !isMissingCount(c.baths))
+      && (Number(c.sqft) > 0 || Number(c.beds) > 0));
+    const tiers = [[1, 0.5], [1, 1], [2, 1], [2, 1.5], [99, 99]];
+    let pool = []; let tierUsed = null;
+    for (const [maxBed, maxBath] of tiers) {
+      pool = eligible.filter(c => (!bedsKnown || Math.abs(Number(c.beds) - Number(subj.beds)) <= maxBed)
+        && (!bathsKnown || Math.abs(Number(c.baths) - Number(subj.baths)) <= maxBath));
+      tierUsed = [maxBed, maxBath];
+      if (pool.length >= 3) break;
+    }
+    if (pool.length) {
+      const poolMed = median(pool.map(c => c.amount));
+      const screened = pool.filter(c => !(poolMed && (c.amount > 2.5 * poolMed
+        || (c.amount < 0.5 * poolMed && pool.length >= 5))));
+      const usePool = screened.length >= Math.min(3, pool.length) ? screened : pool;
+      const ppsfPool = usePool.filter(c => c.ppsf).map(c => c.ppsf);
+      const medPpsf = ppsfPool.length ? median(ppsfPool) : null;
+      const sqftRate = medPpsf ? 0.5 * medPpsf : null;
+      for (const c of usePool) {
+        const bedDiff = bedsKnown ? Math.abs(Number(c.beds) - Number(subj.beds)) : 0;
+        const bathDiff = bathsKnown ? Math.abs(Number(c.baths) - Number(subj.baths)) : 0;
+        const sqftRatio = (subj.sqft && c.sqft) ? Math.abs(c.sqft - subj.sqft) / subj.sqft : 0.5;
+        const ppsfDev = (medPpsf && c.ppsf) ? Math.abs(c.ppsf - medPpsf) / medPpsf : 0.5;
+        const months = c.dateParts ? monthsBetween(c.dateParts, today) : 24;
+        c.fallbackScore = round1(bedDiff * 20 + bathDiff * 20 + sqftRatio * 40
+          + Math.min(months, 60) * 0.3 + ppsfDev * 30);
+        c.deviations = c.deviations || [];
+      }
+      usePool.sort((a, b) => (a.fallbackScore - b.fallbackScore)
+        || (a.amount - b.amount) || String(a.address || '').localeCompare(String(b.address || '')));
+      const picks = usePool.slice(0, 3);
+      for (const c of picks) {
+        const bedAdj = bedsKnown ? (Number(subj.beds) - Number(c.beds)) * 5000 : 0;
+        const bathAdj = bathsKnown ? (Number(subj.baths) - Number(c.baths)) * 7500 : 0;
+        let sqftAdj = 0;
+        if (sqftRate && subj.sqft && c.sqft) sqftAdj = (Number(subj.sqft) - Number(c.sqft)) * sqftRate;
+        let total = bedAdj + bathAdj + sqftAdj;
+        const cap = 0.25 * c.amount;
+        total = Math.max(-cap, Math.min(cap, total));
+        c.bedAdjustment = Math.round(bedAdj);
+        c.bathAdjustment = Math.round(bathAdj);
+        c.sqftAdjustment = Math.round(sqftAdj);
+        c.adjustedAmount = Math.round(c.amount + total);
+        c.fallbackPick = true;
+        c.deviations = ['close-match fallback pick — ' + bedBathLabel(c.beds, c.baths)
+          + ' vs subject ' + bbLabel + ' (subject ' + bbUnknownLegs.join(' + ')
+          + ' not on record, not exact), known-leg + sqft adjusted'];
+      }
+      best = picks;
+      result.best = picks;
+      result.appraiserFallback = {
+        fallback: true, closeMatch: true, subjectBedBathUnknown: true,
+        unknownLegs: bbUnknownLegs.slice(),
+        exactMatched: 0, exactLabel: bbLabel,
+        tierBedDiff: tierUsed[0] >= 99 ? null : tierUsed[0],
+        tierBathDiff: tierUsed[1] >= 99 ? null : tierUsed[1],
+        adjustmentRatePerSqft: sqftRate ? Math.round(sqftRate * 100) / 100 : null,
+        bedAdjustmentPerBed: 5000, bathAdjustmentPerBath: 7500,
+        method: 'closest sales on known leg(s) + sqft; bed $5,000/bed + bath $7,500/bath (known legs only) + sqft at 50% of pool median $/sqft, total capped +/-25% of sale price',
+        label: 'Close-match estimate \u2014 subject bed/bath unknown ('
+          + bbUnknownLegs.join(' + ') + ' not on record), LOW confidence',
+      };
+      result.bedBathMatch.fallback = true;
+      result.bedBathMatch.message = result.appraiserFallback.label
+        + '. ARV/MAO/LOA shown to work off — not exact matches.';
+    }
   }
 
   if (best.length) {
-    const prices = best.map(c => c.amount);
+    const prices = result.appraiserFallback ? best.map(c => c.adjustedAmount) : best.map(c => c.amount);
     result.indication = mean(prices);
     result.rangeLow = Math.min(...prices);
     result.rangeHigh = Math.max(...prices);
@@ -577,6 +663,11 @@ function analyzeComps(subj, comps, today) {
       result.confidenceText = result.bedBathMatch.shortfall
         ? 'LOW — ' + result.bedBathMatch.message + '; do not lock a number on this set'
         : 'LOW — fewer than 3 usable comps, do not lock a number on this set';
+    }
+    if (result.appraiserFallback) {
+      result.confidence = 'LOW';
+      result.confidenceText = 'LOW — ' + result.appraiserFallback.label
+        + '. Numbers to work off on the call; verify condition/county before locking.';
     }
   } else {
     result.confidence = 'LOW';
@@ -601,6 +692,11 @@ function compOut(c) {
     longitude: null,
     ppsf: c.ppsf ? Math.round(c.ppsf * 100) / 100 : null,
     score: c.score != null ? c.score : null,
+    adjustedAmount: c.adjustedAmount != null ? Math.round(c.adjustedAmount) : null,
+    sqftAdjustment: c.sqftAdjustment != null ? Math.round(c.sqftAdjustment) : null,
+    bedAdjustment: c.bedAdjustment != null ? Math.round(c.bedAdjustment) : null,
+    bathAdjustment: c.bathAdjustment != null ? Math.round(c.bathAdjustment) : null,
+    fallbackPick: !!c.fallbackPick,
     deviations: c.deviations || [],
     saleSituation: c.saleSituation || null,
     listingStatus: c.listingStatus || null,
@@ -697,19 +793,16 @@ exports.handler = async (event) => {
     };
     const factsFromCaller = applyCallerFacts(subject, callerFacts);
 
-    // BED/BATH UNKNOWN GATE (Dec 5, 2026): a house subject whose
-    // record carries no beds or no baths is never silently
-    // comp-matched — no comparables calls are spent (saves credits),
-    // comps stays null, and the response says so (bedBathUnknown +
-    // bedBathMessage). Lots skip the gate (no beds/baths to match).
-    const bedBathUnknown = !isLotSubjectForComps(subject)
-      && (isMissingCount(subject.beds) || isMissingCount(subject.baths));
-    if (bedBathUnknown) {
-      const missingLegs = [];
-      if (isMissingCount(subject.beds)) missingLegs.push('beds');
-      if (isMissingCount(subject.baths)) missingLegs.push('baths');
-      console.log('[data-api] bed/bath unknown (' + missingLegs.join('+') + ' missing) — skipping comparables address=' + fullAddress);
-    }
+    // UNKNOWN LEG (Dec 10, 2026 — 3122 Ruckle St): never dead-end;
+    // comparables run screened on the known leg(s) and analyzeComps
+    // prices a close-match fallback (LOW confidence) so ARV/MAO/LOA
+    // always show when usable sales exist. bedBathUnknown stays
+    // false so no surface dead-ends; unknownBedBathLegs +
+    // bedBathMessage carry the disclosure. Lots skip this.
+    const bedBathUnknown = false;
+    const unknownLegs = !isLotSubjectForComps(subject)
+      ? [isMissingCount(subject.beds) && 'beds', isMissingCount(subject.baths) && 'baths'].filter(Boolean) : [];
+    if (unknownLegs.length) console.log('[data-api] bed/bath leg unknown (' + unknownLegs.join('+') + ') — running comparables on known legs address=' + fullAddress);
 
     // --- 2. comparables: try propertyId, then APN, then full address ---
     // (all 404 "Subject property not found" so far — trying every target form)
@@ -736,7 +829,7 @@ exports.handler = async (event) => {
     const COMP_SOURCE_ORDER = ['MLS', 'Both'];
     let compRows = null;
     let compSourceUsed = '';
-    for (const target of (bedBathUnknown ? [] : compTargets)) {
+    for (const target of compTargets) {
       const merged = [];
       const seenKeys = new Set();
       const used = [];
@@ -788,7 +881,7 @@ exports.handler = async (event) => {
         ppsfCheck: res.ppsfCheck != null ? Math.round(res.ppsfCheck) : null,
         confidence: res.confidence,
         confidenceText: res.confidenceText,
-        best: res.best.map(c => Object.assign({}, compOut(c), { starred: true, inBest: true, disposition: 'best' })),
+        best: res.best.map(c => Object.assign({}, compOut(c), { starred: true, inBest: true, disposition: c.fallbackPick ? 'fallback' : 'best' })),
         allSales: allSalesOut(res),
         excluded: res.excluded.map(e => Object.assign({}, compOut(e.comp), {
           starred: false,
@@ -798,6 +891,7 @@ exports.handler = async (event) => {
         asIsAnchor: null,
         unverified: (res.unverified || []).map(compOut),
         bedBathMatch: res.bedBathMatch || null,
+        appraiserEstimate: res.appraiserFallback || null,
       };
     }
     // else: comps stays null -> page shows the subject with no comps
@@ -899,12 +993,11 @@ exports.handler = async (event) => {
         } : null,
         comps,
         bedBathUnknown,
+        unknownBedBathLegs: unknownLegs,
         factsFromCaller,
-        bedBathMessage: bedBathUnknown
-          ? 'bed/bath unknown — comps not matched: the subject record has no '
-            + (isMissingCount(subject.beds) ? 'beds' : '') + (isMissingCount(subject.beds) && isMissingCount(subject.baths) ? ' or ' : '')
-            + (isMissingCount(subject.baths) ? 'baths' : '')
-            + ' on record, so no exact bed/bath match is possible. Supply the beds and baths and re-run; MAO/LAO withheld until then.'
+        bedBathMessage: unknownLegs.length
+          ? 'Close-match estimate — subject bed/bath unknown (' + unknownLegs.join(' + ')
+            + ' not on record), LOW confidence. ARV/MAO/LOA shown to work off — not exact matches.'
           : null,
         linkedProperties,
       }),

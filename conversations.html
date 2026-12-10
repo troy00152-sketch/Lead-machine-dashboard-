@@ -3500,9 +3500,13 @@ function panelCompsResultHtml(g) {
   }
   var src = g.source ? '<div class="panel-comps-note">Source: ' + esc(g.source) + (g.confidence ? ' · ' + esc(g.confidence) + ' confidence' : '') + (g.confidenceText ? ' — ' + esc(g.confidenceText) : '') + '</div>' : '';
   if (g.status === 'listed') {
-    return '<div class="panel-comps-warn">⛔ PASS — ' + esc(g.message || 'Listed with a realtor') + '<br><span>No MAO, no LAO, no offer. Move on.</span></div>' +
+    return '<div class="panel-comps-warn">⛔ LISTED — PASS — ' + esc(g.message || 'Listed with a realtor') + '<br><span>Listed-first: no offer. Numbers below are reference only.</span></div>' +
+      (g.isFallback ? '<div class="panel-comps-warn">📐 Close-match fallback — LOW confidence, NOT exact matches.</div>' : '') +
       panelCompsAllRows(g) +
-      '<div class="panel-comps-note">Comps above are reference only — do not offer. Existing ARV/MAO/LAO on this contact left unchanged.</div>' + src;
+      (g.arv ? '<div class="panel-comps-num">ARV (reference) <b>$' + Number(g.arv).toLocaleString() + '</b></div>' +
+        '<div class="panel-comps-num">MAO (reference) <b>$' + Number(g.mao).toLocaleString() + '</b> <span style="color:var(--muted)">· ' + esc(g.tierLabel) + ', $' + Number(g.repairs).toLocaleString() + ' repairs</span></div>' +
+        '<div class="panel-comps-num">LAO (reference) <b>$' + Number(g.lao).toLocaleString() + '</b></div>' : '') +
+      '<div class="panel-comps-note">Listed — do not offer. Existing ARV/MAO/LAO on this contact left unchanged (not stamped).</div>' + src;
   }
   if (g.status === 'thin') {
     return '<div class="panel-comps-warn">⛔ THIN COMPS — do not offer on this set. Only ' + g.best.length + ' usable sale(s) found. Verify against county records and add comps before any number is quoted.' +
@@ -3515,8 +3519,8 @@ function panelCompsResultHtml(g) {
   /* status 'ok' — full 3, not listed: numbers + repairs input. */
   var listingWarn = g.listingNote ? '<div class="panel-comps-note">⚠️ ' + esc(g.listingNote) + '</div>' : '';
   return (g.isLot ? '<div class="panel-comps-warn">' + esc(panelCompsLotBanner(g)) + '</div>' : '') +
-    (g.isFallback ? '<div class="panel-comps-warn">📐 Appraiser fallback — closest bed/bath sales, bed/bath + sqft adjusted, LOW confidence. NOT exact matches. ARV/MAO/LOA below are numbers to work off on the call.</div>' : '') +
-    '<div style="font-weight:800;font-size:13px;margin-top:8px">⭐ ' + (g.isLot ? 'Sold-lot matches' : (g.isFallback ? 'Appraiser fallback picks (not exact)' : 'Exact matches')) + ' — starred three, average $' + Number(g.arv).toLocaleString() + '</div>' +
+    (g.isFallback ? '<div class="panel-comps-warn">📐 ' + esc(g.fallbackLabel || (g.isCloseMatch ? 'Close-match estimate — subject bed/bath unknown, LOW confidence' : 'Appraiser fallback — closest bed/bath sales, adjusted, LOW confidence')) + '. NOT exact matches. ARV/MAO/LOA below are numbers to work off on the call.</div>' : '') +
+    '<div style="font-weight:800;font-size:13px;margin-top:8px">⭐ ' + (g.isLot ? 'Sold-lot matches' : (g.isFallback ? (g.isCloseMatch ? 'Close-match picks (subject bed/bath unknown, not exact)' : 'Appraiser fallback picks (not exact)') : 'Exact matches')) + ' — starred three, average $' + Number(g.arv).toLocaleString() + '</div>' +
     panelCompsAllRows(g) +
     '<div class="panel-comps-num">' + (g.isLot ? 'Land value' : 'ARV') + ' <b>$' + Number(g.arv).toLocaleString() + '</b> <span style="color:var(--muted)">· avg of 3 comps</span></div>' +
     '<div class="panel-comps-num">MAO (ceiling) <b id="panelCompsMao">$' + Number(g.mao).toLocaleString() + '</b> <span style="color:var(--muted)" id="panelCompsTier">· ' + esc(g.tierLabel) + '</span></div>' +
@@ -3624,14 +3628,23 @@ function rankCompCandidates(rj, prData, refBeds, refBaths) {
      always needs an LOA to work off. An exact set from either
      engine still beats it. */
   var rFallback = !!(rj && rj.comps && rj.comps.appraiserEstimate && rj.comps.appraiserEstimate.fallback && rBest >= 3);
-  if (rFallback && !(pM > 0) && !(rM >= 3)) return 'realie';
+  var pFallback = !!(prData && prData.comps && prData.comps.appraiserEstimate && prData.comps.appraiserEstimate.fallback && pBest >= 3);
+  /* Dec 10, 2026 (3122 Ruckle St): unknown subject bed/bath close-match
+     fallback from EITHER engine is usable — never withheld. Verified
+     exact >=3 still beats fallback; Realie fallback first. */
+  if (rM >= 3 || pM >= 3) {
+    if (rBest && pBest) return rM >= pM ? 'realie' : 'data-api';
+    return rM >= 3 ? 'realie' : 'data-api';
+  }
+  if (rFallback) return 'realie';
+  if (pFallback) return 'data-api';
   if (rBest && pBest) {
     if (rM <= 0 && pM <= 0) return null; /* neither verified for this subject */
     if (rM !== pM) return rM > pM ? 'realie' : 'data-api';
     return 'realie'; /* tie keeps Realie first */
   }
   if (rBest) return (rM > 0 || rFallback) ? 'realie' : null;
-  if (pBest) return pM > 0 ? 'data-api' : null;
+  if (pBest) return (pM > 0 || pFallback) ? 'data-api' : null;
   return null;
 }
 /* THIN-SUBJECT MESSAGE (Dec 8, 2026 — 825 18th Pl SW, Birmingham):
@@ -3740,7 +3753,7 @@ async function runPanelComps() {
            with bedBathUnknown + bedBathMessage when the subject record
            carries no beds/baths — keep the signal so the run below
            can say so instead of "No ownership records found". */
-        if (rj && rj.bedBathUnknown) realieBedBath = rj;
+        if (rj && rj.bedBathUnknown && !((rj.comps && rj.comps.best || []).length >= 3)) realieBedBath = rj; /* Dec 10: close-match numbers never dead-end */
       } else {
         /* A deterministic bad-input 400 (no state/ZIP the server can
            parse) is an address problem, not a thin feed — capture it
@@ -3838,11 +3851,13 @@ async function runPanelComps() {
        Returns the engine's own bedBathMessage, or null when neither
        engine reported it. */
     function bedBathUnknownMsg() {
+      if (((d && d.comps && d.comps.best) || []).length >= 3) return null;
+      if (((rj && rj.comps && rj.comps.best) || []).length >= 3) return null;
       var fromD = d && (d.error === 'bed_bath_unknown' || d.bedBathUnknown);
       var fromRealie = realieBedBath && (realieBedBath.error === 'bed_bath_unknown' || realieBedBath.bedBathUnknown);
       if (!fromD && !fromRealie) return null;
       return (d && d.bedBathMessage) || (realieBedBath && realieBedBath.bedBathMessage) ||
-        'bed/bath unknown — comps not matched: the subject record has no beds or baths on record, so no exact bed/bath match is possible. Supply the beds and baths and re-run; MAO/LAO withheld until then.';
+        'Close-match estimate unavailable — no usable comparable sales returned for this subject.';
     }
     if (!current()) return;
     var out = freshPanelComps();
@@ -3915,11 +3930,18 @@ async function runPanelComps() {
       out.lotAcres = (lotSrc && lotSrc.lotAcres) ? Number(lotSrc.lotAcres) : null;
     }
     out.isFallback = !!(d.comps && d.comps.appraiserEstimate && d.comps.appraiserEstimate.fallback);
+    out.isCloseMatch = !!(d.comps && d.comps.appraiserEstimate && (d.comps.appraiserEstimate.closeMatch || d.comps.appraiserEstimate.subjectBedBathUnknown));
+    out.fallbackLabel = (d.comps && d.comps.appraiserEstimate && d.comps.appraiserEstimate.label) || '';
     out.confidence = (d.comps && d.comps.confidence) || '';
     out.confidenceText = (d.comps && d.comps.confidenceText) || '';
     if (lg.pass) {
       out.status = 'listed';
       out.message = 'PASS — ' + lg.reason + '.';
+      if (best.length >= 3) {
+        out.arv = Math.round(best.reduce(function (s2, r) { return s2 + Number(r.adjustedAmount != null ? r.adjustedAmount : r.amount); }, 0) / best.length);
+        var lm = panelCompsMath(out.arv, out.repairs);
+        out.tier = lm.tier; out.tierLabel = panelCompsTierLabel(out.arv); out.mao = lm.mao; out.lao = lm.lao;
+      }
       state.panelComps = out; renderContactPanel(); return;
     }
     if (!lg.status) out.listingNote = 'Listing status not checked — check before offering.';
