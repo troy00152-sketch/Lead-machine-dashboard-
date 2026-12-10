@@ -297,7 +297,10 @@ let _blobs = null;
 try { _blobs = require('@netlify/blobs'); } catch (e) { _blobs = null; }
 let _storeOverride = null; // tests only (see _test)
 
-// Cache version: v9 (Dec 10, 2026) close-match/appraiser fallback
+// Cache version: v10 (Dec 10, 2026) fallback $/sqft outlier screen
+// (renovated-flip picks $188-$305/sqft vs ~$147 sqft-similar median
+// inflated live Ruckle reference ARV to $312,621) — v9 bodies can
+// hold those picks, orphaned. Earlier: v9 (Dec 10, 2026) close-match/appraiser fallback
 // pick quality tightened (sqft-weighted, 1.7x pool-median outlier
 // screen when pool >= 5) — v8 bodies can hold the inflated Ruckle
 // fallback picks ($410K/$257K), orphaned. Earlier: v8 (Dec 10, 2026) unknown bed/bath leg no longer
@@ -327,7 +330,7 @@ let _storeOverride = null; // tests only (see _test)
 // entries are orphaned by the bump; every address re-pulls once
 // (~$0.15) and is re-cached under the screen-aware shape.
 function cacheKeyFor(normalizedAddress) {
-  return 'v9:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return 'v10:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 function getCacheStore(event) {
@@ -1094,7 +1097,26 @@ function analyzeComps(subj, comps, today, opts) {
       let screened = screenPool(pool.length >= 5 ? 1.7 : 2.5, 0.5);
       if (screened.length < needPicks) screened = screenPool(2.0, 0.4);
       if (screened.length < needPicks) screened = screenPool(2.5, 0.35);
-      const usePool = screened.length >= needPicks ? screened : pool;
+      let usePool = screened.length >= needPicks ? screened : pool;
+      // $/SQFT OUTLIER SCREEN (Dec 10, 2026 live Ruckle, PR #185
+      // follow-up): real pool is bimodal — renovated flips at
+      // $188-$305/sqft sit closest in sqft/distance while the
+      // sqft-similar median is ~$147/sqft (x subject sqft = the
+      // ~$167K exact benchmark). Amount screens can't catch them:
+      // pool median $257K makes 1.7x = $437K. Screen fallback picks
+      // over 1.5x the sqft-similar median $/sqft, relaxing stepwise
+      // only if it would leave fewer than 3 picks.
+      const simPpsfs = eligible.filter(c => c.ppsf && subj.sqft && c.sqft
+        && Math.abs(c.sqft - subj.sqft) / subj.sqft <= 0.4).map(c => c.ppsf);
+      const poolPpsfs = pool.filter(c => c.ppsf).map(c => c.ppsf);
+      const ppsfMed = simPpsfs.length >= 5 ? median(simPpsfs)
+        : (poolPpsfs.length >= 5 ? median(poolPpsfs) : null);
+      if (ppsfMed) {
+        for (const mult of [1.5, 1.75, 2.0]) {
+          const kept = usePool.filter(c => !c.ppsf || c.ppsf <= mult * ppsfMed);
+          if (kept.length >= needPicks) { usePool = kept; break; }
+        }
+      }
       const ppsfPool = usePool.filter(c => c.ppsf).map(c => c.ppsf);
       const medPpsf = ppsfPool.length ? median(ppsfPool) : null;
       const sqftRate = medPpsf ? 0.5 * medPpsf : null;
