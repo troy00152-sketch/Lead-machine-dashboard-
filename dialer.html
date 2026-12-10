@@ -158,6 +158,13 @@
   .modal-card .m-row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
   .modal-card .m-fact{display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:5px 0;border-bottom:1px solid var(--line)}
   .modal-card .m-fact .k{color:var(--muted)}
+  /* Fail-closed tier (Dec 9, 2026): until ?action=config proves the
+     full login, every full-only surface stays hidden — Irish's
+     calling-only session must never flash dashboard links, shared
+     rotation, upload/paste, or Troy's numbers pane. applyTier()
+     removes .tier-pending and toggles .full-only by tier. */
+  body.tier-pending .full-only{display:none !important}
+  body.tier-irish .full-only{display:none !important}
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />
@@ -184,7 +191,7 @@
 </script>
 <script src="https://unpkg.com/@telnyx/webrtc@2.28.2/lib/bundle.js" defer onerror="__telnyxSdkError()"></script>
 </head>
-<body>
+<body class="tier-pending">
 <div class="wrap">
   <div class="topbar">
     <div>
@@ -192,12 +199,12 @@
       <small>Triple-line seller dialer — our own numbers, answering-machine detection on</small>
     </div>
     <button class="btn small" id="refreshBtn" type="button">↻ Refresh</button>
-    <a class="back" href="/contacts.html" style="margin-left:0">👥 Contacts</a>
-    <a class="back" href="/index.html">← Back to Dashboard</a>
+    <a class="back full-only" href="/contacts.html" style="margin-left:0">👥 Contacts</a>
+    <a class="back full-only" href="/index.html">← Back to Dashboard</a>
   </div>
 
   <div id="authError" class="error hidden">
-    Not signed in — open the <a href="/index.html">dashboard</a> and sign in first, then come back here.
+    Not signed in — refresh and sign in first, then come back here.
   </div>
   <div id="loadError" class="error hidden"></div>
 
@@ -221,7 +228,7 @@
        resting at the daily cap, excluded numbers, and how many
        contacts answer on a remembered (sticky) number. Filled by
        renderRotation() from ?action=state. -->
-  <section class="pane" aria-label="Number rotation" style="margin-top:12px">
+  <section class="pane full-only" id="rotationPane" aria-label="Number rotation" style="margin-top:12px">
     <div class="pane-head"><h2>📞 Number rotation</h2></div>
     <div class="pane-body" id="rotationPanel"><div class="note">Loading rotation…</div></div>
   </section>
@@ -233,12 +240,12 @@
         <div class="pane-head"><h2>1 · Call list</h2></div>
         <div class="pane-body">
           <div class="row" role="radiogroup" aria-label="List source">
-            <label class="note" id="srcEnrollLabel"><input type="radio" name="src" value="enrollments" checked> Enrolled sellers</label>
+            <label class="note full-only" id="srcEnrollLabel"><input type="radio" name="src" value="enrollments" checked> Enrolled sellers</label>
             <label class="note"><input type="radio" name="src" value="irish"> Irish's list</label>
-            <label class="note" id="srcPasteLabel"><input type="radio" name="src" value="paste"> Paste a list</label>
+            <label class="note full-only" id="srcPasteLabel"><input type="radio" name="src" value="paste"> Paste a list</label>
           </div>
           <div class="note hidden" id="irishMyNumbers" style="margin-top:6px"></div>
-          <div id="enrollFields">
+          <div id="enrollFields" class="full-only">
             <label class="lbl" for="marketSel">Market</label>
             <select class="field" id="marketSel">
               <option value="">All markets</option>
@@ -252,7 +259,7 @@
           </div>
           <div id="irishFields" class="hidden">
             <div class="note" id="irishListSummary">No list saved for Irish yet.</div>
-            <div id="irishUploadWrap">
+            <div id="irishUploadWrap" class="full-only">
             <label class="lbl" for="irishFile" style="margin-top:8px">Upload a CSV — Name, Phone, Address, City (a 5th column may flag pre-foreclosure)</label>
             <input type="file" id="irishFile" accept=".csv,text/csv,text/plain" class="field">
             <div class="row" style="margin-top:8px">
@@ -262,7 +269,7 @@
             <div class="note" style="margin-top:6px">Uploaded rows are screened before they are saved: anyone already being texted, anyone already called, duplicates, DNC and pre-foreclosure rows are dropped and counted — they can never come back through a re-upload.</div>
             </div>
           </div>
-          <div id="pasteFields" class="hidden">
+          <div id="pasteFields" class="hidden full-only">
             <label class="lbl" for="pasteBox">One seller per line — Name, Phone, Address, City</label>
             <textarea class="field" id="pasteBox" rows="7" placeholder="Jane Seller, 3175551234, 123 Main St, Indianapolis"></textarea>
             <div class="note" style="margin-top:6px">For Irish, pasted rows are added to her saved list (screened first) and the session builds from that list — she never re-pastes the same rows.</div>
@@ -284,7 +291,7 @@
            "none assigned yet" and her dialer refuses to dial instead
            of falling back to a shared-pool number. The HighLevel 317
            number is never accepted here. -->
-      <section class="pane hidden" id="irishNumbersPane" aria-label="Irish's calling numbers" style="margin-top:12px">
+      <section class="pane hidden full-only" id="irishNumbersPane" aria-label="Irish's calling numbers" style="margin-top:12px">
         <div class="pane-head"><h2>Irish's calling numbers — Birmingham</h2></div>
         <div class="pane-body">
           <div class="note" id="irishNumbersCurrent">No numbers assigned yet.</div>
@@ -368,10 +375,10 @@
                session Queue pane below is the power-dialer's lead
                list, a different thing). -->
           <div class="mtabs" role="tablist">
-            <button type="button" class="mtab" data-mtab="recents">🕐 Recents</button>
-            <button type="button" class="mtab" data-mtab="contacts">👤 Contacts</button>
+            <button type="button" class="mtab full-only" data-mtab="recents">🕐 Recents</button>
+            <button type="button" class="mtab full-only" data-mtab="contacts">👤 Contacts</button>
             <button type="button" class="mtab active" data-mtab="keypad">▦ Keypad</button>
-            <button type="button" class="mtab" data-mtab="voicemail">✉ Voicemail</button>
+            <button type="button" class="mtab full-only" data-mtab="voicemail">✉ Voicemail</button>
             <button type="button" class="mtab" data-mtab="queue">☰ Queue</button>
           </div>
           <div class="mtab-pane" id="mtab-recents" hidden>
@@ -485,7 +492,7 @@
 
     <!-- RIGHT: recordings (dialer area only) -->
     <div class="col-right">
-      <section class="pane" id="recordingsPane" aria-label="Recordings">
+      <section class="pane full-only" id="recordingsPane" aria-label="Recordings">
         <div class="pane-head"><h2>Recordings</h2><span class="note">this dialer only</span></div>
         <div id="recList">
           <div class="empty"><div>No recordings yet.</div></div>
@@ -530,7 +537,7 @@ var DISPOSITIONS = ['Hot Lead', 'Appointment Set', 'Not Interested', 'Wrong Numb
 
 var state = {
   config: null,
-  tier: 'full',
+  tier: 'irish', // fail-closed until config proves full
   irishPool: null, // {numbers: [...], count} — her five dedicated Birmingham numbers, or null until loaded
   session: null,
   recordings: [],
@@ -634,8 +641,10 @@ async function loadConfig() {
   // 'Enrolled sellers' source (enrollments are Troy's full login
   // only); her sources are her stored list + paste. The server
   // enforces the same split — this is only the visible half.
-  state.tier = (cfg && cfg.tier) || 'full';
+  // Fail closed: no proven full tier = calling-only surface.
+  state.tier = (cfg && cfg.tier === 'full') ? 'full' : 'irish';
   applyTier();
+  if (state.tier === 'full') loadManualNumbers();
   loadIrishListSummary().catch(function () { /* summary is nice-to-have */ });
   // Her five dedicated Birmingham numbers (or the empty state): loaded
   // separately so the readiness below can use them.
@@ -683,6 +692,9 @@ function refreshDialReadiness() {
 /* ---------- login tier + Irish's stored list ---------- */
 function applyTier() {
   var irish = state.tier === 'irish';
+  document.body.classList.remove('tier-pending');
+  document.body.classList.toggle('tier-irish', irish);
+  document.body.classList.toggle('tier-full', !irish);
   var enrollLabel = document.getElementById('srcEnrollLabel');
   if (enrollLabel) enrollLabel.classList.toggle('hidden', irish);
   // Dec 9, 2026 (Troy): leads are uploaded from our end only — the
@@ -2816,6 +2828,7 @@ async function manualCallApi(path, body) {
   return data;
 }
 async function loadManualNumbers() {
+  if (state.tier === 'irish') { manualNumbers = null; renderManualFrom(); return; }
   try {
     var r = await fetch(CONV_API + '?action=numbers', { credentials: 'include' });
     var data = {};
