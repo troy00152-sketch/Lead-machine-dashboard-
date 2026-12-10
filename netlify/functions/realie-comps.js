@@ -62,9 +62,21 @@
 // candidates' median $/sqft, capped at +/-25% of sale price) and is
 // labeled "Appraiser estimate — widened search (X mi / Y months),
 // exact <bed/bath>" at MEDIUM (step 2) / LOW (step 3) confidence.
-// Still fewer than 3 exact after max widening: withheld, count named,
-// no ARV invented from non-exact sales. Normal pool with 3+ exact:
-// behavior unchanged, no extra token spent.
+// ALWAYS-LOA FALLBACK (Dec 9, 2026 evening — Troy live test, 229
+// Plaza Ave, Waterbury CT, 7bd/2.5ba: "It give me no LOA to work on.
+// I always have to have some LOA... I have to lock the deal up when
+// I'm on the phone... This system cannot work like that" + "How do I
+// widen the search? Like any distance?" — answer: the system widens
+// automatically, Troy never manually). Ladder now runs to 15 mi /
+// 60 mo for exact matches. Still fewer than 3 exact after the full
+// ladder: appraiser fallback — closest bed/bath sales (exact sales
+// first when any exist) with explicit bed ($5,000/bed), bath
+// ($7,500/bath) and sqft (50% median $/sqft) adjustments, total
+// capped +/-25%, labeled LOW confidence / NOT exact, still giving
+// ARV/MAO/LOA to work off. Fallback is never presented as exact;
+// exact matches still govern whenever 3+ exist; normal houses
+// unchanged, no extra token spent. Withheld only when there are no
+// usable sales at all — no number is ever invented from nothing.
 //
 // BED/BATH EXACT MATCH (Dec 5, 2026, Troy's hard lock — 6418 5th Ct S,
 // Birmingham, AL: a 2bd/1ba subject listed at $120,000 pulled three
@@ -284,7 +296,10 @@ let _blobs = null;
 try { _blobs = require('@netlify/blobs'); } catch (e) { _blobs = null; }
 let _storeOverride = null; // tests only (see _test)
 
-// Cache version: v6 (Dec 9, 2026) land auto-detect (zero-count lot
+// Cache version: v7 (Dec 9, 2026 evening) always-LOA appraiser
+// fallback + ladder to 15mi/60mo — v6 bodies can hold the no-LOA
+// thin verdict (229 Plaza Ave), orphaned so each address re-pulls.
+// Earlier: v6 (Dec 9, 2026) land auto-detect (zero-count lot
 // records read as Vacant Land; sold-lot-only candidates) — v5 bodies
 // can hold a lot priced off house sales, orphaned.
 // Earlier: v5 (Dec 9, 2026) appraiser widening (radius/time/
@@ -306,7 +321,7 @@ let _storeOverride = null; // tests only (see _test)
 // entries are orphaned by the bump; every address re-pulls once
 // (~$0.15) and is re-cached under the screen-aware shape.
 function cacheKeyFor(normalizedAddress) {
-  return 'v6:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return 'v7:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 function getCacheStore(event) {
@@ -355,6 +370,9 @@ const WIDEN_STEPS = [
   { radius: 1, timeFrame: 18, maxResults: 50 },
   { radius: 2, timeFrame: 24, maxResults: 100 },
   { radius: 3, timeFrame: 36, maxResults: 100 },
+  { radius: 5, timeFrame: 48, maxResults: 100 },
+  { radius: 10, timeFrame: 60, maxResults: 100 },
+  { radius: 15, timeFrame: 60, maxResults: 100 },
 ];
 function buildCompsUrl(lat, lon, step) {
   const st = step || WIDEN_STEPS[0];
@@ -786,7 +804,7 @@ function allSalesOut(res) {
       exactMatch: exact,
       starred,
       inBest: starred,
-      disposition: starred ? 'best' : (candSet.has(c) ? 'exact' : (exact ? 'exact-excluded' : 'context')),
+      disposition: starred ? (c.fallbackPick ? 'fallback' : 'best') : (candSet.has(c) ? 'exact' : (exact ? 'exact-excluded' : 'context')),
       reason: starred ? null : (reasonByComp.get(c) || null),
     }));
   }
@@ -1021,6 +1039,94 @@ function analyzeComps(subj, comps, today, opts) {
     result.bedBathMatch.message = 'bed/bath unknown — comps not matched';
   }
 
+  // ALWAYS-LOA APPRAISER FALLBACK (Dec 9, 2026 evening — 229 Plaza
+  // Ave, Waterbury CT, 7bd/2.5ba, 0 exact even widened): when the
+  // full ladder still verifies fewer than 3 exact matches, price off
+  // the CLOSEST bed/bath sales with explicit adjustments instead of
+  // withholding the LOA Troy needs on the phone. Exact sales in hand
+  // rank first (diff 0); tiers relax bed/bath distance only as far
+  // as needed to reach 3 usable sales. Adjustments: bed $5,000/bed,
+  // bath $7,500/bath, sqft at 50% of the fallback pool's median
+  // $/sqft; total capped +/-25% of sale price. Labeled LOW / NOT
+  // exact everywhere; exactMatch stays false on non-exact picks.
+  result.appraiserFallback = null;
+  if (opts.allowFallback && bbSubjectKnown && candidates.length < 3) {
+    const eligible = comps.filter(c => c.amount && c.amount >= 5000
+      && !(Array.isArray(c.saleFlags) && c.saleFlags.length)
+      && !isMissingCount(c.beds) && !isMissingCount(c.baths)
+      && !isFactLessComp(c));
+    const tiers = [[1, 0.5], [1, 1], [2, 1], [2, 1.5], [99, 99]];
+    let pool = [];
+    let tierUsed = null;
+    for (const [maxBed, maxBath] of tiers) {
+      pool = eligible.filter(c => Math.abs(Number(c.beds) - Number(subj.beds)) <= maxBed
+        && Math.abs(Number(c.baths) - Number(subj.baths)) <= maxBath);
+      tierUsed = [maxBed, maxBath];
+      if (pool.length >= 3) break;
+    }
+    if (pool.length) {
+      const poolMed = median(pool.map(c => c.amount));
+      const screened = pool.filter(c => !(poolMed && (c.amount > 2.5 * poolMed
+        || (c.amount < 0.5 * poolMed && pool.length >= 5))));
+      const usePool = screened.length >= Math.min(3, pool.length) ? screened : pool;
+      const ppsfPool = usePool.filter(c => c.ppsf).map(c => c.ppsf);
+      const medPpsf = ppsfPool.length ? median(ppsfPool) : null;
+      const sqftRate = medPpsf ? 0.5 * medPpsf : null;
+      for (const c of usePool) {
+        const bedDiff = Math.abs(Number(c.beds) - Number(subj.beds));
+        const bathDiff = Math.abs(Number(c.baths) - Number(subj.baths));
+        const sqftRatio = (subj.sqft && c.sqft) ? Math.abs(c.sqft - subj.sqft) / subj.sqft : 0.5;
+        const ppsfDev = (medPpsf && c.ppsf) ? Math.abs(c.ppsf - medPpsf) / medPpsf : 0.5;
+        const months = c.dateParts ? monthsBetween(c.dateParts, today) : 24;
+        c.fallbackScore = round1(bedDiff * 20 + bathDiff * 20 + sqftRatio * 40
+          + Math.min(c.distance >= 99 ? 15 : c.distance, 15) * 2
+          + Math.min(months, 60) * 0.3 + ppsfDev * 30);
+        c.deviations = c.deviations || [];
+      }
+      usePool.sort((a, b) => (a.fallbackScore - b.fallbackScore)
+        || (a.amount - b.amount) || String(a.address || '').localeCompare(String(b.address || '')));
+      const picks = usePool.slice(0, 3);
+      for (const c of picks) {
+        const bedAdj = (Number(subj.beds) - Number(c.beds)) * 5000;
+        const bathAdj = (Number(subj.baths) - Number(c.baths)) * 7500;
+        let sqftAdj = 0;
+        if (sqftRate && subj.sqft && c.sqft) sqftAdj = (Number(subj.sqft) - Number(c.sqft)) * sqftRate;
+        let total = bedAdj + bathAdj + sqftAdj;
+        const cap = 0.25 * c.amount;
+        total = Math.max(-cap, Math.min(cap, total));
+        c.bedAdjustment = Math.round(bedAdj);
+        c.bathAdjustment = Math.round(bathAdj);
+        c.sqftAdjustment = Math.round(sqftAdj);
+        c.adjustedAmount = Math.round(c.amount + total);
+        c.fallbackPick = true;
+        c.deviations = ['appraiser fallback pick — ' + bedBathLabel(c.beds, c.baths)
+          + ' vs subject ' + bbLabel + ' (not exact), bed/bath + sqft adjusted'];
+      }
+      best = picks;
+      result.best = picks;
+      result.appraiserFallback = {
+        fallback: true,
+        widened: true,
+        radiusMi: opts.radiusMi, months: opts.months,
+        exactMatched: candidates.length,
+        exactLabel: bbLabel,
+        tierBedDiff: tierUsed[0] >= 99 ? null : tierUsed[0],
+        tierBathDiff: tierUsed[1] >= 99 ? null : tierUsed[1],
+        adjustmentRatePerSqft: sqftRate ? Math.round(sqftRate * 100) / 100 : null,
+        bedAdjustmentPerBed: 5000,
+        bathAdjustmentPerBath: 7500,
+        method: 'closest bed/bath sales; bed $5,000/bed + bath $7,500/bath + sqft at 50% of fallback-pool median $/sqft, total capped +/-25% of sale price',
+        label: 'Appraiser estimate \u2014 closest bed/bath fallback after widening to '
+          + opts.radiusMi + ' mi / ' + opts.months + ' months ('
+          + candidates.length + ' exact ' + bbLabel + '), bed/bath + sqft adjusted \u2014 NOT exact',
+      };
+      result.bedBathMatch.fallback = true;
+      result.bedBathMatch.message = candidates.length + ' verified exact ' + bbLabel
+        + ' match' + (candidates.length === 1 ? '' : 'es') + ' even after widening to '
+        + opts.radiusMi + ' mi / ' + opts.months + ' months \u2014 appraiser fallback: closest bed/bath sales, adjusted, LOW confidence. ARV/MAO/LOA shown to work off \u2014 not exact matches.';
+    }
+  }
+
   // APPRAISER SQFT ADJUSTMENT (widened tier only, Dec 9, 2026): each
   // exact best-3 sale is adjusted to the subject's size at 50% of the
   // exact candidates' median $/sqft (marginal sqft value, not full
@@ -1075,7 +1181,7 @@ function analyzeComps(subj, comps, today, opts) {
           ? Math.round(c.amount / Number(c.lotAcres) * subjAc) : c.amount;
       }
     }
-    const prices = result.appraiserEstimate
+    const prices = (result.appraiserEstimate || result.appraiserFallback)
       ? best.map(c => c.adjustedAmount)
       : (isVacant ? best.map(c => c.adjustedAmount) : best.map(c => c.amount));
     result.indication = mean(prices);
@@ -1100,7 +1206,11 @@ function analyzeComps(subj, comps, today, opts) {
         ? 'LOW — ' + result.bedBathMatch.message + '; do not lock a number on this set'
         : 'LOW — fewer than 3 usable comps, do not lock a number on this set';
     }
-    if (result.appraiserEstimate) {
+    if (result.appraiserFallback) {
+      result.confidence = 'LOW';
+      result.confidenceText = 'LOW \u2014 ' + result.appraiserFallback.label
+        + '. Numbers to work off on the call; verify condition/county before locking.';
+    } else if (result.appraiserEstimate) {
       const step3 = opts.radiusMi >= 3;
       result.confidence = step3 ? 'LOW' : 'MEDIUM';
       result.confidenceText = result.confidence + ' \u2014 ' + result.appraiserEstimate.label
@@ -1154,6 +1264,9 @@ function compOut(c) {
     legalDescription: c.legalDescription || null,
     adjustedAmount: c.adjustedAmount != null ? Math.round(c.adjustedAmount) : null,
     sqftAdjustment: c.sqftAdjustment != null ? Math.round(c.sqftAdjustment) : null,
+    bedAdjustment: c.bedAdjustment != null ? Math.round(c.bedAdjustment) : null,
+    bathAdjustment: c.bathAdjustment != null ? Math.round(c.bathAdjustment) : null,
+    fallbackPick: !!c.fallbackPick,
     lotAcres: c.lotAcres != null ? Math.round(Number(c.lotAcres) * 1000) / 1000 : null,
     buildings: c.buildings != null ? c.buildings : null,
     exactMatch: c.exactBedBath === true,
@@ -1183,7 +1296,7 @@ function shapeCompsResult(res, returnedCount) {
     asIsAnchor: res.asIsAnchor ? Object.assign({}, compOut(res.asIsAnchor), { starred: false, disposition: 'context' }) : null,
     unverified: [],
     bedBathMatch: res.bedBathMatch || null,
-    appraiserEstimate: res.appraiserEstimate || null,
+    appraiserEstimate: res.appraiserFallback || res.appraiserEstimate || null,
   };
 }
 
@@ -1375,6 +1488,14 @@ exports.handler = async (event) => {
       if (analyzed.candidates.length >= 3) break;
       console.log('[realie-comps] exact candidates=' + analyzed.candidates.length
         + ' at ' + step.radius + 'mi/' + step.timeFrame + 'mo — widening address=' + input.address);
+    }
+
+    // ALWAYS-LOA FALLBACK: full ladder done, still fewer than 3 exact
+    // house matches — re-analyze the merged pool with the closest
+    // bed/bath fallback so Troy always has ARV/MAO/LOA to work off.
+    if (!isVacantSubject && legsKnown && analyzed && analyzed.candidates.length < 3 && rows.length >= 3) {
+      analyzed = analyzeComps(subject, rows, todayParts(),
+        { widened: true, radiusMi: stepUsed.radius, months: stepUsed.timeFrame, allowFallback: true });
     }
 
     // 3-COMP MINIMUM: a thin upstream set is not a comp set — no

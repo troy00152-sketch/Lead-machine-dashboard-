@@ -3420,11 +3420,15 @@ function panelCompsAllRows(g) {
   if (!rows.length) return '';
   var starred = rows.filter(function (r) { return r.starred; }).length;
   var exactN = (g.exactCount != null) ? g.exactCount : starred;
+  var fb = rows.some(function (r) { return r.starred && r.fallbackPick; });
   var html = '<div class="panel-comps-note"><strong>All ' + rows.length + ' comparable sale(s), closest first.</strong> ⭐ ' +
-    starred + ' exact match(es) starred' + (starred >= 3 ? ' — math runs off the starred three.' : ' — need 3 exact, MAO/LAO withheld.') +
-    ' Verified exact: ' + exactN + ' (need 3). Unstarred = context only, never in math.</div>';
+    (fb ? starred + ' appraiser fallback pick(s) starred — closest bed/bath, adjusted, NOT exact; math runs off the starred three. Verified exact: ' + exactN + '.'
+        : starred + ' exact match(es) starred' + (starred >= 3 ? ' — math runs off the starred three.' : ' — need 3 exact, MAO/LAO withheld.') +
+          ' Verified exact: ' + exactN + ' (need 3).') +
+    ' Unstarred = context only, never in math.</div>';
   html += rows.map(function (r) {
-    var label = r.starred ? '⭐ Exact match — starred, in math'
+    var label = (r.starred && r.fallbackPick && !r.exactMatch) ? '⭐ Appraiser fallback pick — NOT exact, bed/bath + sqft adjusted, in math'
+      : r.starred ? '⭐ Exact match — starred, in math'
       : (r.kind === 'exact' ? 'Exact bed/bath — not starred/picked, not in math'
       : (r.exactMatch ? 'Exact bed/bath but excluded — context only, not in math' : 'Not exact — context only, not in math'));
     if (r.reason && !r.starred) label += ' · ' + r.reason;
@@ -3511,7 +3515,8 @@ function panelCompsResultHtml(g) {
   /* status 'ok' — full 3, not listed: numbers + repairs input. */
   var listingWarn = g.listingNote ? '<div class="panel-comps-note">⚠️ ' + esc(g.listingNote) + '</div>' : '';
   return (g.isLot ? '<div class="panel-comps-warn">' + esc(panelCompsLotBanner(g)) + '</div>' : '') +
-    '<div style="font-weight:800;font-size:13px;margin-top:8px">⭐ ' + (g.isLot ? 'Sold-lot matches' : 'Exact matches') + ' — starred three, average $' + Number(g.arv).toLocaleString() + '</div>' +
+    (g.isFallback ? '<div class="panel-comps-warn">📐 Appraiser fallback — closest bed/bath sales, bed/bath + sqft adjusted, LOW confidence. NOT exact matches. ARV/MAO/LOA below are numbers to work off on the call.</div>' : '') +
+    '<div style="font-weight:800;font-size:13px;margin-top:8px">⭐ ' + (g.isLot ? 'Sold-lot matches' : (g.isFallback ? 'Appraiser fallback picks (not exact)' : 'Exact matches')) + ' — starred three, average $' + Number(g.arv).toLocaleString() + '</div>' +
     panelCompsAllRows(g) +
     '<div class="panel-comps-num">' + (g.isLot ? 'Land value' : 'ARV') + ' <b>$' + Number(g.arv).toLocaleString() + '</b> <span style="color:var(--muted)">· avg of 3 comps</span></div>' +
     '<div class="panel-comps-num">MAO (ceiling) <b id="panelCompsMao">$' + Number(g.mao).toLocaleString() + '</b> <span style="color:var(--muted)" id="panelCompsTier">· ' + esc(g.tierLabel) + '</span></div>' +
@@ -3613,12 +3618,19 @@ function rankCompCandidates(rj, prData, refBeds, refBaths) {
   }
   var rM = verified(rj, rBest);
   var pM = verified(prData, pBest);
+  /* ALWAYS-LOA FALLBACK (Dec 9, 2026 evening — 229 Plaza Ave): a
+     Realie appraiser-fallback set (closest bed/bath, adjusted, LOW,
+     NOT exact) is a usable set when NO exact set exists — Troy
+     always needs an LOA to work off. An exact set from either
+     engine still beats it. */
+  var rFallback = !!(rj && rj.comps && rj.comps.appraiserEstimate && rj.comps.appraiserEstimate.fallback && rBest >= 3);
+  if (rFallback && !(pM > 0) && !(rM >= 3)) return 'realie';
   if (rBest && pBest) {
     if (rM <= 0 && pM <= 0) return null; /* neither verified for this subject */
     if (rM !== pM) return rM > pM ? 'realie' : 'data-api';
     return 'realie'; /* tie keeps Realie first */
   }
-  if (rBest) return rM > 0 ? 'realie' : null;
+  if (rBest) return (rM > 0 || rFallback) ? 'realie' : null;
   if (pBest) return pM > 0 ? 'data-api' : null;
   return null;
 }
@@ -3902,6 +3914,7 @@ async function runPanelComps() {
       out.lotMarketValue = (lotSrc && lotSrc.marketValue) ? Number(lotSrc.marketValue) : null;
       out.lotAcres = (lotSrc && lotSrc.lotAcres) ? Number(lotSrc.lotAcres) : null;
     }
+    out.isFallback = !!(d.comps && d.comps.appraiserEstimate && d.comps.appraiserEstimate.fallback);
     out.confidence = (d.comps && d.comps.confidence) || '';
     out.confidenceText = (d.comps && d.comps.confidenceText) || '';
     if (lg.pass) {
