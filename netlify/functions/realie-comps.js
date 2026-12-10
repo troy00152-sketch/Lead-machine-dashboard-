@@ -284,7 +284,10 @@ let _blobs = null;
 try { _blobs = require('@netlify/blobs'); } catch (e) { _blobs = null; }
 let _storeOverride = null; // tests only (see _test)
 
-// Cache version: v5 (Dec 9, 2026) appraiser widening (radius/time/
+// Cache version: v6 (Dec 9, 2026) land auto-detect (zero-count lot
+// records read as Vacant Land; sold-lot-only candidates) — v5 bodies
+// can hold a lot priced off house sales, orphaned.
+// Earlier: v5 (Dec 9, 2026) appraiser widening (radius/time/
 // pool steps + sqft-adjusted widened indication + appraiserEstimate
 // label) — v4 bodies hold the un-widened thin verdict (825 0 exact,
 // withheld), orphaned so each address re-pulls once under widening.
@@ -303,7 +306,7 @@ let _storeOverride = null; // tests only (see _test)
 // entries are orphaned by the bump; every address re-pulls once
 // (~$0.15) and is re-cached under the screen-aware shape.
 function cacheKeyFor(normalizedAddress) {
-  return 'v5:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return 'v6:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 function getCacheStore(event) {
@@ -424,6 +427,14 @@ function realiePropertyType(p) {
     const units = numOrNull(p.generalInformation && p.generalInformation.numberOfUnits);
     return units != null && units > 1 ? 'Multi-Family' : 'Single Family';
   }
+  // Vacant lot (Dec 9, 2026 — 317 Pleasant Valley Dr): Realie carries
+  // residential:false, numberOfBuildings:0, bed/bath counts of 0 and
+  // real land area. That IS a lot — name it so every downstream screen
+  // (gate, analyze, widening, both frontends) auto-detects land with
+  // no manual switch.
+  const buildings = numOrNull(p.generalInformation && p.generalInformation.numberOfBuildings);
+  const landArea = numOrNull(p.landInformation && p.landInformation.totalLandArea);
+  if (buildings === 0 && landArea != null && landArea > 0) return 'Vacant Land';
   return '';
 }
 
@@ -458,6 +469,7 @@ function mapRealieSubject(p, input, fallbackAddress) {
   const mortgages = Array.isArray(p.mortgages) ? p.mortgages : [];
 
   let beds = numOrNull(rooms.bedCount != null ? rooms.bedCount : building.totalBedrooms);
+  if (beds != null && beds <= 0) beds = null; // 0 = not on record, same as baths
   let baths = bathTotal(rooms, building);
   let bathsFromExisting = false;
   let bedsFromExisting = false;
@@ -565,6 +577,10 @@ function mapRealieSubject(p, input, fallbackAddress) {
     sqft,
     yearBuilt,
     propertyType: propertyType || '',
+    lotSqft: numOrNull(land.totalLandArea),
+    lotAcres: land.acres != null ? Number(land.acres) : null,
+    marketValue: numOrNull(val.totalMarketValue),
+    zoning: (p.zoningInfo && p.zoningInfo.zoningCode) || null,
   };
   return { property, subject, bathsFromExisting, bedsFromExisting, realieGaps, lat, lon };
 }
@@ -668,6 +684,11 @@ function mapRealieComp(c, subjLat, subjLon) {
     apn: (c && c.parcelId) || nested.parcelId || null,
     legalDescription: (nested.legalInformation && nested.legalInformation.legalDescription) || null,
     saleFlags: saleFlagsFor(c, amount, date),
+    lotAcres: nested.landInformation && nested.landInformation.acres != null
+      ? Number(nested.landInformation.acres) : null,
+    buildings: numOrNull(nested.generalInformation && nested.generalInformation.numberOfBuildings),
+    marketValue: numOrNull(nested.valuationInformation && nested.valuationInformation.totalMarketValue),
+    zoning: (nested.zoningInfo && nested.zoningInfo.zoningCode) || null,
   };
 }
 
@@ -695,7 +716,7 @@ function isLotForBedBathGate(property, subject, input) {
   const typeStr = String((subject && subject.propertyType) || '')
     + ' ' + String((input && input.propertyType) || '');
   if (/vacant/i.test(typeStr)) return true;
-  if (/land/i.test(typeStr) && subject.beds == null && subject.baths == null) return true;
+  if (/land/i.test(typeStr) && isMissingCount(subject.beds) && isMissingCount(subject.baths)) return true;
   // The mapped subject carries lotSqft; the raw record carries it as
   // landInformation.totalLandArea. Either one proves land with no
   // building facts at all.
@@ -703,7 +724,7 @@ function isLotForBedBathGate(property, subject, input) {
     : (property && property.landInformation && property.landInformation.totalLandArea != null
       ? Number(property.landInformation.totalLandArea) : null);
   const noBuilding = (subject.sqft == null || Number(subject.sqft) <= 0)
-    && subject.beds == null && subject.baths == null;
+    && isMissingCount(subject.beds) && isMissingCount(subject.baths);
   if (noBuilding && lotSqft != null && lotSqft > 0) return true;
   return false;
 }
@@ -804,6 +825,37 @@ function analyzeComps(subj, comps, today, opts) {
     }
     if (!c.amount || c.amount < 5000) {
       excluded.push({ comp: c, reason: 'nominal/zero-amount transfer — not sales evidence' });
+      continue;
+    }
+    // LAND MODE (Dec 9, 2026 — 317 Pleasant Valley Dr): a vacant-lot
+    // subject is priced ONLY off sold-lot sales. House sales are
+    // context, never math. Lot sales that cannot price this lot are
+    // excluded with the reason named: acreage more than 4x (or under
+    // 1/4) the subject, or a price over 3x the comp's own county
+    // market value (house+lot package / new-build sale whose building
+    // is not on the record yet — e.g. 695 Norfolk Dr $355,000 on a
+    // 0.37-acre lot the county values at $58,400).
+    if (isVacant) {
+      const isLotComp = c.buildings === 0 || isFactLessComp(c);
+      if (!isLotComp) {
+        excluded.push({ comp: c, reason: 'house sale — vacant-lot subject, context only, not used in land math' });
+        continue;
+      }
+      const subjAc = subj && subj.lotAcres != null ? Number(subj.lotAcres) : null;
+      const compAc = c.lotAcres != null ? Number(c.lotAcres) : null;
+      if (subjAc > 0 && compAc > 0 && (compAc > 4 * subjAc || compAc < subjAc / 4)) {
+        excluded.push({ comp: c, reason: 'lot sale acreage ' + compAc.toFixed(2) + ' ac vs subject ' + subjAc.toFixed(2) + ' ac — not comparable land, context only' });
+        continue;
+      }
+      if (/^R/i.test(String(subj && subj.zoning || '')) && /^[BCIM]/i.test(String(c.zoning || ''))) {
+        excluded.push({ comp: c, reason: 'lot sale zoning ' + c.zoning + ' vs subject ' + subj.zoning + ' — commercial/industrial land, not residential lot evidence' });
+        continue;
+      }
+      if (c.marketValue > 0 && c.amount > 3 * c.marketValue) {
+        excluded.push({ comp: c, reason: 'lot sale $' + fmtInt(c.amount) + ' is over 3x its county market value $' + fmtInt(c.marketValue) + ' — likely house+lot package, not land evidence' });
+        continue;
+      }
+      candidates.push(c);
       continue;
     }
     // BED/BATH EXACT MATCH (Dec 5, 2026, Troy's hard lock): a comp
@@ -998,9 +1050,34 @@ function analyzeComps(subj, comps, today, opts) {
         + ' months), exact ' + bbLabel + ', sqft-adjusted',
     };
   }
-  if (best.length) {
+  if (isVacant && candidates.length < 3) {
+    // Thin lot set: never price land off 1-2 sales. The numbers Troy
+    // gets are the usable lot sales shown, the excluded sales with
+    // reasons, and the county market value as the labeled anchor.
+    result.indication = null;
+    result.best = []; // thin lot set must not surface a screen ARV off 1-2 sales
+    result.confidence = 'LOW';
+    const anchor = subj && subj.marketValue > 0
+      ? ' County market value $' + fmtInt(subj.marketValue)
+        + (subj.lotAcres ? ' on ' + Number(subj.lotAcres).toFixed(2) + ' acres' : '') + ' is the anchor — not a comp ARV.'
+      : '';
+    result.confidenceText = 'LOW — vacant lot: only ' + candidates.length
+      + ' usable sold-lot sale' + (candidates.length === 1 ? '' : 's')
+      + ' after land screens (need 3); MAO/LAO withheld, house sales are context only.' + anchor;
+    result.bedBathMatch.message = result.confidenceText;
+  } else if (best.length) {
+    if (isVacant) {
+      // Land math: each lot sale adjusted to the subject's acreage at
+      // its own $/acre before averaging.
+      const subjAc = subj && subj.lotAcres != null ? Number(subj.lotAcres) : null;
+      for (const c of best) {
+        c.adjustedAmount = (subjAc > 0 && c.lotAcres > 0)
+          ? Math.round(c.amount / Number(c.lotAcres) * subjAc) : c.amount;
+      }
+    }
     const prices = result.appraiserEstimate
-      ? best.map(c => c.adjustedAmount) : best.map(c => c.amount);
+      ? best.map(c => c.adjustedAmount)
+      : (isVacant ? best.map(c => c.adjustedAmount) : best.map(c => c.amount));
     result.indication = mean(prices);
     result.rangeLow = Math.min(...prices);
     result.rangeHigh = Math.max(...prices);
@@ -1077,6 +1154,8 @@ function compOut(c) {
     legalDescription: c.legalDescription || null,
     adjustedAmount: c.adjustedAmount != null ? Math.round(c.adjustedAmount) : null,
     sqftAdjustment: c.sqftAdjustment != null ? Math.round(c.sqftAdjustment) : null,
+    lotAcres: c.lotAcres != null ? Math.round(Number(c.lotAcres) * 1000) / 1000 : null,
+    buildings: c.buildings != null ? c.buildings : null,
     exactMatch: c.exactBedBath === true,
     exactBedBath: c.exactBedBath != null ? c.exactBedBath : null,
     source: 'Realie',
@@ -1291,7 +1370,8 @@ exports.handler = async (event) => {
       }
       analyzed = analyzeComps(subject, rows, todayParts(),
         { widened: i > 0, radiusMi: step.radius, months: step.timeFrame });
-      if (isVacantSubject || !legsKnown) break;
+      if (!isVacantSubject && !legsKnown) break;
+      if (isVacantSubject && analyzed.candidates.length >= 3) break;
       if (analyzed.candidates.length >= 3) break;
       console.log('[realie-comps] exact candidates=' + analyzed.candidates.length
         + ' at ' + step.radius + 'mi/' + step.timeFrame + 'mo — widening address=' + input.address);

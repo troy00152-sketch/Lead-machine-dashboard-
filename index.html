@@ -7837,7 +7837,11 @@ function compThinSubjectMessage(resp, property, refBeds, refBaths){
   const label = (beds != null || baths != null)
     ? ((beds != null ? beds : '—') + 'bd/' + (baths != null ? baths : '—') + 'ba') : null;
   if(bb && bb.skipped === 'lot'){
-    return 'Property found — fewer than 3 verified lot sales (need 3). MAO/LAO withheld.';
+    const lotAnchor = (property && property.marketValue)
+      ? ' County market value $' + Number(property.marketValue).toLocaleString()
+        + (property.lotAcres ? ' on ' + Number(property.lotAcres).toFixed(2) + ' acres' : '')
+        + ' is the anchor — not a comp ARV.' : '';
+    return 'Vacant lot found — fewer than 3 usable sold-lot sales (need 3); house sales below are context only. MAO/LAO withheld.' + lotAnchor;
   }
   /* A set screened for a DIFFERENT bed/bath than the reference subject
      was set aside, not verified for this house — say that, never
