@@ -48,7 +48,7 @@ const DIALER_STORE = 'cc-dialer';
 const CONV_STORE = 'cc-conversations';
 const THREAD_CALLS_KEY = 'thread-calls';
 const CREDENTIAL_KEY = 'voice-credential';
-const IRISH_CALLER_KEY = 'irish-caller'; // her five dedicated Indy numbers (cc-dialer-api sets them)
+const IRISH_CALLER_KEY = 'irish-caller'; // her five dedicated Birmingham numbers (cc-dialer-api sets them)
 const SIP_DOMAIN = 'sip.telnyx.com';
 
 // Actions the Irish calling login may run: the manual-call actions

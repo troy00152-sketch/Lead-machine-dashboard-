@@ -39,13 +39,13 @@
 //                             ('irish-list' key) — replace (default) or
 //                             append. Returns the drop report.
 //   GET  ?action=irish-list   Irish's stored list summary (+ rows).
-//   GET  ?action=irish-caller Irish's five dedicated Indy calling
+//   GET  ?action=irish-caller Irish's five dedicated Birmingham calling
 //                             numbers (or null — none assigned yet).
 //   POST {action:'save-irish-numbers', numbers}
 //                             Troy's full login only: set her five
-//                             dedicated Indy numbers (rotating caller
+//                             dedicated Birmingham numbers (rotating caller
 //                             ID). Rejects the HighLevel number, any
-//                             shared-pool number, and non-317 numbers.
+//                             shared-pool number, and non-205/659 numbers.
 //   POST {action:'log-called', phone, name?, source?}
 //                             record a manual dial in the called log.
 //   POST {action:'disposition', leadKey, disposition, notes?,
@@ -70,12 +70,12 @@
 // answer). SMS keeps its own pickSender round-robin — untouched.
 //
 // Irish's caller ID (Dec 6, 2026 — Troy's scope lock): her calls dial
-// ONLY on her five dedicated Indy numbers (store key 'irish-caller',
+// ONLY on her five dedicated Birmingham numbers (store key 'irish-caller',
 // set by Troy's full login). The triple-line engine picks from that
 // pool with market key 'irish'; the manual dial goes through
 // cc-call-api, which enforces the same pool. No numbers assigned yet
 // = dialing refuses with a clear message, NEVER a silent fall back
-// to the shared Indy SMS pool, and NEVER the HighLevel 317 number
+// to the shared Alabama SMS pool, and NEVER the HighLevel 317 number
 // (dialer-rotation.NEVER_PICK — filtered at the pick, rejected at
 // save time). Her numbers rotate; the rotation panel shows only her
 // pool for her tier.
@@ -107,8 +107,8 @@
 //                                    leads only — screened at save AND
 //                                    at build, so a re-upload can never
 //                                    bring a called/texted seller back.
-//                                    Market is always 'indianapolis'.
-//                    'irish-caller' -> {numbers: [...5 Indy numbers],
+//                                    Market is always 'alabama'.
+//                    'irish-caller' -> {numbers: [...5 Birmingham numbers],
 //                                    updatedAt, updatedBy} — Irish's
 //                                    dedicated rotating caller IDs,
 //                                    set by Troy's full login only.
@@ -153,8 +153,9 @@ const HOT_LEADS_KEY = 'hot-leads';
 const CALLED_LOG_KEY = 'called-log';
 const IRISH_LIST_KEY = 'irish-list';
 const IRISH_CALLER_KEY = 'irish-caller';
-const IRISH_CALLER_MAX = 5; // Troy's scope lock: FIVE Indy numbers, rotating
-const IRISH_MARKET = 'indianapolis'; // Troy, Dec 6, 2026 (reversal): Indy, not Carolina
+const IRISH_CALLER_MAX = 5; // Troy's scope lock: FIVE Birmingham numbers, rotating
+const IRISH_MARKET = 'alabama'; // Troy, Dec 9, 2026: switched Indy -> Birmingham
+const IRISH_AREA_CODES = ['205', '659']; // Birmingham, AL (205 + 659 overlay)
 const MAX_CONCURRENT_LEGS = 3; // hard cap — triple-line means three
 const MAX_RECORDINGS = 500;
 const MAX_HOT_LEADS = 1000;
@@ -302,7 +303,7 @@ function newSession(fields) {
       status: 'idle', // idle | running | paused | connected | stopped | complete
       source: '',
       market: '',
-      callerPool: 'market', // 'market' (shared pool) | 'irish' (her five dedicated Indy numbers)
+      callerPool: 'market', // 'market' (shared pool) | 'irish' (her five dedicated Birmingham numbers)
       agentSipUri: '',
       leads: [],
       legs: {}, // callControlId -> leg record
@@ -555,8 +556,8 @@ async function screenRows(rows, event, opts) {
       if (dnd || tags.includes('dnc') || tags.includes('bad-number')) { drop(row, phone, 'sealed-dnc'); continue; }
       if (tags.includes('pre-foreclosure')) { drop(row, phone, 'pre-foreclosure'); continue; }
       // The drop names the market the seller is being texted in —
-      // Irish's market is Indianapolis, so an Indy enrollment reads
-      // 'already-texted' with market 'indianapolis'. The check itself
+      // Irish's market is Birmingham (Alabama), so an Alabama enrollment
+      // reads 'already-texted' with market 'alabama'. The check itself
       // is any-market (a seller texted anywhere must not be called),
       // and the record's market is what the report shows.
       drop(row, phone, 'already-texted', { market: rec ? (rec.market || '') : '' });
@@ -595,11 +596,11 @@ async function saveIrishListDoc(doc, event) {
 }
 
 // ---- Irish's dedicated calling numbers ('irish-caller' key) ----
-// Troy, Dec 6, 2026 (scope lock): FIVE brand-new Indy numbers,
+// Troy, Dec 9, 2026 (scope lock): FIVE brand-new Birmingham numbers,
 // rotating as her caller ID — supplied by Troy when he says ready
 // (explicit hold: buy nothing now). Until then the doc is absent and
 // every dial path refuses with a clear message instead of falling
-// back to the shared Indy SMS pool or the HighLevel number.
+// back to the shared Alabama SMS pool or the HighLevel number.
 async function loadIrishCaller(event) {
   const s = dialerStore(event);
   const doc = (await readJson(s, IRISH_CALLER_KEY)) || null;
@@ -627,9 +628,9 @@ function fmtNum(e164) {
   }
 }
 // validateIrishNumbers(input) -> {numbers, errors}. A number is
-// acceptable only when it is a real US number, in the 317 (Indy)
-// area code, NOT the HighLevel number, NOT any shared-pool or
-// buyer-blast number, and not listed twice. Five at most.
+// acceptable only when it is a real US number, in a Birmingham
+// (205/659) area code, NOT the HighLevel number, NOT any shared-pool
+// or buyer-blast number, and not listed twice. Five at most.
 function validateIrishNumbers(input) {
   const raw = Array.isArray(input) ? input : [];
   const errors = [];
@@ -656,8 +657,8 @@ function validateIrishNumbers(input) {
       errors.push(fmtNum(n) + ' is a shared pool number — Irish needs her own dedicated numbers, never a shared pool number.');
       continue;
     }
-    if (lib.digitsOnly(n).slice(1, 4) !== '317') {
-      errors.push(fmtNum(n) + ' is not an Indianapolis (317) number — her five numbers are all Indy.');
+    if (!IRISH_AREA_CODES.includes(lib.digitsOnly(n).slice(1, 4))) {
+      errors.push(fmtNum(n) + ' is not a Birmingham (205/659) number — her five numbers are all Birmingham.');
       continue;
     }
     if (numbers.includes(n)) {
@@ -697,9 +698,9 @@ async function dialNextBatch(session, event) {
     const lead = session.leads.find((l) => l.status === 'pending');
     if (!lead) break;
     // Rotation pick. Troy's full login dials on the market's shared
-    // pool. An Irish session dials ONLY on her five dedicated Indy
+    // pool. An Irish session dials ONLY on her five dedicated Birmingham
     // numbers ('irish-caller' key, rotation market 'irish') — never
-    // the shared Indy SMS pool, never the HighLevel number (filtered
+    // the shared Alabama SMS pool, never the HighLevel number (filtered
     // at the pick). No numbers assigned yet = stop with a clear
     // error, never a silent fallback: the voice lib's legacy no-`from`
     // path must never run for her, or a shared-pool number would
@@ -1138,7 +1139,7 @@ exports.handler = async (event) => {
         // The page hides the 'Enrolled sellers' source for the Irish
         // tier — enrollments are Troy's full login only.
         tier: ccAuth.authTier(event),
-        // Her dedicated rotating caller IDs (five Indy numbers, set
+        // Her dedicated rotating caller IDs (five Birmingham numbers, set
         // by Troy when he says ready). Empty until then — the page
         // shows the empty state and Start stays off for her tier.
         irishPool: { count: irishNumbers.length, numbers: irishNumbers },
@@ -1240,7 +1241,7 @@ exports.handler = async (event) => {
     if (action === 'save-irish-numbers') {
       // Troy's full login only — the calling login never sets its own
       // caller IDs, and the numbers are never bought or pulled here:
-      // Troy supplies five brand-new Indy numbers when he says ready.
+      // Troy supplies five brand-new Birmingham numbers when he says ready.
       if (ccAuth.authTier(event) !== 'full') {
         return json(403, { error: 'Only the full dashboard login sets Irish\u2019s calling numbers.' });
       }
@@ -1375,9 +1376,9 @@ exports.handler = async (event) => {
       };
       // callerPool stamps which caller-ID pool this session dials on:
       // 'irish' for any session the calling login builds (her stored
-      // list or a paste) — her five dedicated Indy numbers only;
+      // list or a paste) — her five dedicated Birmingham numbers only;
       // 'market' for Troy's full login — the shared market pool.
-      // An Irish session's market is always Indianapolis.
+      // An Irish session's market is always Alabama (Birmingham).
       const sessionMarket = source === 'irish' ? IRISH_MARKET : market;
       const session = newSession({ source, market: sessionMarket, callerPool: tier === 'irish' ? 'irish' : 'market', leads, build });
       await saveSession(session, event);
@@ -1575,6 +1576,7 @@ Object.assign(module.exports, {
 // Engine surface shared with telnyx-voice-webhook.js (same cross-require
 // pattern as telnyx-webhook -> cc-bot-hook).
 module.exports._engine = {
+  irishPoolNumbers,
   loadSession,
   saveSession,
   dialNextBatch,
@@ -1636,4 +1638,5 @@ module.exports._test = {
   IRISH_LIST_KEY,
   IRISH_CALLER_KEY,
   IRISH_MARKET,
+  IRISH_AREA_CODES,
 };
