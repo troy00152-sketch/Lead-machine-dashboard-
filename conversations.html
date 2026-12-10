@@ -3613,7 +3613,11 @@ function panelThinSubjectMessage(resp, property, refBeds, refBaths) {
   var label = (beds != null || baths != null)
     ? ((beds != null ? beds : '—') + 'bd/' + (baths != null ? baths : '—') + 'ba') : null;
   if (bb && bb.skipped === 'lot') {
-    return 'Property found — fewer than 3 verified lot sales (need 3). MAO/LAO withheld.';
+    var lotAnchor = (property && property.marketValue)
+      ? ' County market value $' + Number(property.marketValue).toLocaleString()
+        + (property.lotAcres ? ' on ' + Number(property.lotAcres).toFixed(2) + ' acres' : '')
+        + ' is the anchor — not a comp ARV.' : '';
+    return 'Vacant lot found — fewer than 3 usable sold-lot sales (need 3); house sales below are context only. MAO/LAO withheld.' + lotAnchor;
   }
   if (bb && ((refBeds != null && bb.subjectBeds != refBeds) || (refBaths != null && bb.subjectBaths != refBaths))) {
     var refLabel = ((refBeds != null ? refBeds : '—') + 'bd/' + (refBaths != null ? refBaths : '—') + 'ba');
