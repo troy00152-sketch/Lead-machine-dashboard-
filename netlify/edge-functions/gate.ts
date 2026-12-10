@@ -86,6 +86,7 @@ async function isIrishAuthed(req: Request, secret: string): Promise<boolean> {
 function irishAllowed(pathname: string): boolean {
   return (
     pathname === "/dialer.html" ||
+    pathname === "/dialer" ||
     pathname === "/manifest.webmanifest" ||
     pathname === "/assets/pwa.js" ||
     pathname === "/assets/ringtone-inbound.wav" ||
@@ -179,31 +180,38 @@ export default async function handler(req: Request, context: any) {
     if (password && attempt && safeEqual(attempt, password)) {
       const expiry = String(Math.floor(Date.now() / 1000) + COOKIE_MAX_AGE);
       const sig = await hmacHex(expiry, secret);
-      return new Response(null, {
-        status: 303,
-        headers: {
-          location: "/",
-          "set-cookie": `${COOKIE_NAME}=${expiry}.${sig}; Path=/; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=None`,
-          "x-robots-tag": "noindex, nofollow",
-          "cache-control": "no-store",
-        },
+      const headers = new Headers({
+        location: "/",
+        "x-robots-tag": "noindex, nofollow",
+        "cache-control": "no-store",
       });
+      headers.append("set-cookie", `${COOKIE_NAME}=${expiry}.${sig}; Path=/; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=None`);
+      // One tier per browser: a full login retires any Irish cookie
+      // (and vice versa below) so a stale second cookie can never
+      // widen or confuse the session tier.
+      headers.append("set-cookie", `${IRISH_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None`);
+      return new Response(null, { status: 303, headers });
     }
     // Irish's calling-only code: mints the restricted cookie and lands
     // her on the dialer. Fail closed when IRISH_ACCESS_CODE is unset.
+    // Dec 9, 2026 ROOT CAUSE of the failed fresh-profile check: the
+    // configured code is capitalised while the code Troy gave her is
+    // lowercase — exact match 401'd, the browser then fell back to a
+    // saved full login, and the "Irish" session was really Troy's.
+    // Her code therefore matches case-insensitively (trimmed); the
+    // dashboard password above stays exact-match.
     const irishCode = getEnv("IRISH_ACCESS_CODE");
-    if (irishCode && attempt && safeEqual(attempt, irishCode)) {
+    if (irishCode && attempt && safeEqual(attempt.trim().toLowerCase(), irishCode.trim().toLowerCase())) {
       const expiry = String(Math.floor(Date.now() / 1000) + COOKIE_MAX_AGE);
       const sig = await hmacHex(expiry + ".irish", secret);
-      return new Response(null, {
-        status: 303,
-        headers: {
-          location: "/dialer.html",
-          "set-cookie": `${IRISH_COOKIE_NAME}=${expiry}.irish.${sig}; Path=/; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=None`,
-          "x-robots-tag": "noindex, nofollow",
-          "cache-control": "no-store",
-        },
+      const headers = new Headers({
+        location: "/dialer.html",
+        "x-robots-tag": "noindex, nofollow",
+        "cache-control": "no-store",
       });
+      headers.append("set-cookie", `${IRISH_COOKIE_NAME}=${expiry}.irish.${sig}; Path=/; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=None`);
+      headers.append("set-cookie", `${COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None`);
+      return new Response(null, { status: 303, headers });
     }
     return loginPage(true);
   }
@@ -333,6 +341,14 @@ export default async function handler(req: Request, context: any) {
   // while IRISH_ACCESS_CODE stays configured (unsetting it retires
   // her access even before her cookie expires).
   if (getEnv("IRISH_ACCESS_CODE") && (await isIrishAuthed(req, secret))) {
+    // Her login lands ONLY on the dialer: the site root / dashboard
+    // home bounce straight there instead of showing a dead end.
+    if (url.pathname === "/" || url.pathname === "/index.html" || url.pathname === "/index") {
+      return new Response(null, {
+        status: 303,
+        headers: { location: "/dialer.html", "x-robots-tag": "noindex, nofollow", "cache-control": "no-store" },
+      });
+    }
     if (irishAllowed(url.pathname)) {
       const res = await context.next();
       res.headers.set("x-robots-tag", "noindex, nofollow");
