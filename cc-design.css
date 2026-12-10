@@ -77,3 +77,34 @@ th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--cc-m
   .btn{min-height:42px}
 }
 @media (prefers-reduced-motion:reduce){.cc-skeleton::after{animation:none}.btn,.img-view-link{transition:none}}
+
+/* Conversations design pass (Dec 10, 2026 — Troy: why wasn't this in
+   the deploy). Same cc-design language: deep navy panes, rounded
+   cards, cyan focus, orange brand for outbound. Scoped to the
+   Conversations panes so no other page changes. */
+.panes{gap:14px}
+.panes .pane{background:linear-gradient(170deg,var(--cc-panel2),var(--cc-panel));border:1px solid var(--cc-line);border-radius:var(--cc-radius);box-shadow:var(--cc-shadow)}
+.panes .pane-head{padding:14px 16px;border-bottom:1px solid var(--cc-line)}
+.panes .chip{border-radius:999px;padding:5px 13px;transition:filter .12s ease,transform .12s ease}
+.panes .chip:hover{filter:brightness(1.2)} .panes .chip:active{transform:scale(.97)}
+.panes .thread-item{padding:12px 14px;border-bottom:1px solid rgba(30,51,85,.55);transition:background .12s ease}
+.panes .thread-item:hover{background:rgba(0,212,255,.06)}
+.panes .thread-item.active{background:rgba(0,212,255,.1);box-shadow:inset 3px 0 0 var(--cc-accent)}
+.panes .messages{background:linear-gradient(180deg,#081426,#050a14);padding:18px 16px;gap:6px}
+.panes .msg{border-radius:16px;padding:10px 13px;box-shadow:0 4px 14px rgba(0,0,0,.28)}
+.panes .msg.in{background:#16263f;color:var(--cc-text);border:1px solid var(--cc-line);border-bottom-left-radius:5px}
+.panes .msg.in .m-meta{color:var(--cc-muted)}
+.panes .msg.in .m-body a{color:var(--cc-accent)}
+.panes .msg.out{background:linear-gradient(135deg,#ff6b1a,#ff8c42);color:#fff;border-bottom-right-radius:5px}
+.panes .msg.call,.panes .msg.note{background:rgba(16,29,51,.85);color:var(--cc-muted);border:1px solid var(--cc-line)}
+.panes .day-sep{background:rgba(16,29,51,.9);color:var(--cc-muted);border:1px solid var(--cc-line);padding:2px 12px}
+.panes .sys-line{color:var(--cc-muted)}
+.panes .composer-collapsed,.panes .composer-expanded{border-top:1px solid var(--cc-line);background:rgba(11,20,36,.65)}
+.panes .panel-sec{letter-spacing:.02em}
+.panes .opp-card,.panes .panel-comps{border-radius:var(--cc-radius-sm);border-color:var(--cc-line)}
+@media (max-width:720px){
+  .panes{gap:10px}
+  .panes .messages{padding:14px 10px}
+  .panes .msg{max-width:88%}
+  .panes .thread-item{padding:13px 12px}
+}

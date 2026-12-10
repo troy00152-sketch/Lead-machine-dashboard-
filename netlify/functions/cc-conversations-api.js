@@ -1279,6 +1279,12 @@ exports.handler = async (event) => {
       // not move until Troy actually opens the thread himself; the
       // bell-flag resolve is skipped for the same reason.
       const peek = params.peek === '1' || params.peek === 1 || body.peek === true || body.peek === '1';
+      // Dec 10, 2026 — Troy: thread click still slow. fast=1 returns
+      // messages after only thread+DND+enrollment reads; the slow
+      // extras (opportunity feed up to 5s cold, watchdog flag list,
+      // Telnyx failure-code lookups) move to action=thread-extras,
+      // fetched by the page AFTER messages render.
+      const fast = params.fast === '1' || params.fast === 1 || body.fast === true || body.fast === '1';
       if (!peek && wasUnread > 0) {
         thread.unread = 0;
         thread.updatedAt = Date.now();
@@ -1297,7 +1303,7 @@ exports.handler = async (event) => {
       // moment the thread is opened — the bell clears when Troy reads
       // it, like HL. Skipped on a peek open (page-load auto-open is
       // not a read).
-      const flagsP = (async () => {
+      const flagsP = fast ? Promise.resolve() : (async () => {
         try {
           const wd = watchdog();
           if (!peek && wd && typeof wd.listFlags === 'function' && typeof wd.dismissFlag === 'function') {
@@ -1327,7 +1333,7 @@ exports.handler = async (event) => {
       // Normalize + recover codes on READ (see enrichFailureCodes):
       // response-only, after the last saveThread above, so no
       // recovered code is ever written back to the stored record.
-      const failuresP = (async () => {
+      const failuresP = fast ? Promise.resolve() : (async () => {
         try {
           thread.messages = await enrichFailureCodes(thread.messages);
         } catch (e) { /* codes are best-effort; messages stay as loaded */ }
@@ -1337,7 +1343,7 @@ exports.handler = async (event) => {
       // read live from the cc-data getOpportunities feed.
       // Null when no feed row matches — that means "no matching
       // row in the fetched feed", never an invented deal.
-      const opportunityP = loadOpportunity(event, key, params.contactId || body.contactId || null).catch(() => null);
+      const opportunityP = fast ? Promise.resolve(null) : loadOpportunity(event, key, params.contactId || body.contactId || null).catch(() => null);
       const results = await Promise.all([dndP, enrolledP, opportunityP, flagsP, failuresP]);
       const dndState = results[0];
       const enrolled = results[1];
@@ -1409,7 +1415,43 @@ exports.handler = async (event) => {
       // (Dec 4, 2026 — speed: failure-code enrichment + the
       // opportunity feed were resolved in the parallel block above,
       // not awaited here.)
-      return ok({ thread, markedRead: peek ? 0 : wasUnread, dnd: dndState, contact, opportunity });
+      return ok({ thread, markedRead: peek ? 0 : wasUnread, dnd: dndState, contact, opportunity, extrasPending: fast });
+    }
+
+    if (action === 'thread-extras') {
+      // Dec 10, 2026 — lazy extras for a fast thread open: opportunity
+      // chip data, new-reply flag resolve, carrier failure codes.
+      // Runs after messages are already on screen; never blocks them.
+      const rawPhone = params.phone || body.phone;
+      if (!rawPhone) return bad('Missing phone.');
+      let key;
+      try { key = lib.phoneKey(rawPhone); } catch (e) { return bad('Invalid phone number.'); }
+      const peek = params.peek === '1' || params.peek === 1 || body.peek === true || body.peek === '1';
+      const thread = await loadThread(s, key);
+      const flagsP = (async () => {
+        try {
+          const wd = watchdog();
+          if (!peek && wd && typeof wd.listFlags === 'function' && typeof wd.dismissFlag === 'function') {
+            const listed = await wd.listFlags(event);
+            const flags = (listed && Array.isArray(listed.flags)) ? listed.flags : [];
+            for (const f of flags) {
+              if (f && f.type === 'new-reply' && String(f.phone || '').replace(/\D/g, '') === key) {
+                await wd.dismissFlag(f.id, event);
+              }
+            }
+          }
+        } catch (e) { /* best-effort */ }
+      })();
+      const failuresP = (async () => {
+        try { return await enrichFailureCodes(thread.messages); } catch (e) { return thread.messages; }
+      })();
+      const opportunityP = loadOpportunity(event, key, params.contactId || body.contactId || null).catch(() => null);
+      const results = await Promise.all([opportunityP, failuresP, flagsP]);
+      const failureCodes = {};
+      for (const m of results[1] || []) {
+        if (m && m.id && m.failureCode) failureCodes[m.id] = { failureCode: m.failureCode, failureReason: m.failureReason || '' };
+      }
+      return ok({ opportunity: results[0], failureCodes });
     }
 
     if (action === 'dnd-set') {
