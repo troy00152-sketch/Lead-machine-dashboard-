@@ -3267,7 +3267,7 @@ function freshPanelComps() {
   // unless he says otherwise). A fresh panel run prices MAO/LAO off
   // $30,000; Troy can still type another amount in the Repairs field
   // to override it — the field is never $0 unless he types 0.
-  return { busy: false, status: null, address: '', source: '', listingStatus: '', listingNote: '', best: [], allSales: [], exactCount: null, arv: null, repairs: 30000, mao: null, lao: null, tier: null, tierLabel: '', confidence: '', confidenceText: '', stamped: false, message: '' };
+  return { busy: false, status: null, address: '', source: '', listingStatus: '', listingNote: '', best: [], allSales: [], exactCount: null, arv: null, repairs: 30000, mao: null, lao: null, tier: null, tierLabel: '', confidence: '', confidenceText: '', stamped: false, message: '', isLot: false, lotMarketValue: null, lotAcres: null };
 }
 /* Offer tiers — identical table to the Comps tab's compTier (index.html).
    MAO = (ARV − repairs) × tier; LAO = MAO × 70%. No clamp, same as calcComp. */
@@ -3289,6 +3289,27 @@ function panelCompsMath(arv, repairs) {
   var tier = panelCompsTier(arv);
   var mao = Math.round((arv - repairs) * tier);
   return { tier: tier, mao: mao, lao: Math.round(mao * 0.70) };
+}
+/* VACANT LOT (Dec 9, 2026 — Michael Sosebee, 317 Pleasant Valley Dr):
+   Troy's $30,000 repairs standard is HOUSES only. A vacant lot auto-
+   detects (engine bedBathMatch.skipped='lot' or Vacant Land type),
+   repairs are $0 automatically — no manual switch — and the banner
+   names the county anchor alongside the sold-lot comp value so it
+   reads as land math, never house ARV. Pure — regression-extracted. */
+function panelCompsIsLot(resp, property) {
+  var bb = (resp && resp.comps && resp.comps.bedBathMatch) || null;
+  if (bb && bb.skipped === 'lot') return true;
+  var t = String((property && property.propertyType) || '').toUpperCase();
+  return t.indexOf('VACANT') >= 0;
+}
+function panelCompsLotBanner(g) {
+  if (!g || !g.isLot) return '';
+  var anchor = (g.lotMarketValue)
+    ? ' County market value $' + Number(g.lotMarketValue).toLocaleString()
+      + (g.lotAcres ? ' on ' + Number(g.lotAcres).toFixed(2) + ' acres' : '') + ' anchor'
+      + (g.arv ? ' alongside comp value $' + Number(g.arv).toLocaleString() : '') + '.'
+    : '';
+  return '🌱 Vacant Land — land math, not house ARV. Repairs $0 automatically (lot, no house repairs).' + anchor;
 }
 function panelCompsFmtDate(s) {
   if (!s) return '';
@@ -3489,9 +3510,10 @@ function panelCompsResultHtml(g) {
   }
   /* status 'ok' — full 3, not listed: numbers + repairs input. */
   var listingWarn = g.listingNote ? '<div class="panel-comps-note">⚠️ ' + esc(g.listingNote) + '</div>' : '';
-  return '<div style="font-weight:800;font-size:13px;margin-top:8px">⭐ Exact matches — starred three, average $' + Number(g.arv).toLocaleString() + '</div>' +
+  return (g.isLot ? '<div class="panel-comps-warn">' + esc(panelCompsLotBanner(g)) + '</div>' : '') +
+    '<div style="font-weight:800;font-size:13px;margin-top:8px">⭐ ' + (g.isLot ? 'Sold-lot matches' : 'Exact matches') + ' — starred three, average $' + Number(g.arv).toLocaleString() + '</div>' +
     panelCompsAllRows(g) +
-    '<div class="panel-comps-num">ARV <b>$' + Number(g.arv).toLocaleString() + '</b> <span style="color:var(--muted)">· avg of 3 comps</span></div>' +
+    '<div class="panel-comps-num">' + (g.isLot ? 'Land value' : 'ARV') + ' <b>$' + Number(g.arv).toLocaleString() + '</b> <span style="color:var(--muted)">· avg of 3 comps</span></div>' +
     '<div class="panel-comps-num">MAO (ceiling) <b id="panelCompsMao">$' + Number(g.mao).toLocaleString() + '</b> <span style="color:var(--muted)" id="panelCompsTier">· ' + esc(g.tierLabel) + '</span></div>' +
     '<div class="panel-comps-num">LAO (opening) <b id="panelCompsLao">$' + Number(g.lao).toLocaleString() + '</b> <span style="color:var(--muted)">· 70% of MAO</span></div>' +
     '<label style="display:block;margin-top:8px;font-size:13px">Repairs ($) <input type="number" id="panelCompsRepairs" data-panel-comps-field="repairs" min="0" step="500" value="' + esc(g.repairs != null ? String(g.repairs) : '') + '" placeholder="Enter repairs" style="width:130px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:13px;margin-left:4px"></label>' +
@@ -3534,7 +3556,7 @@ function panelCompsRepairsChanged(value) {
   if (!g || g.status !== 'ok' || !g.arv) return;
   // Blank means the $30,000 default (Troy, Dec 5) — never $0. An
   // explicit 0 typed in still means $0 (his override).
-  var rep = (value === '' || value == null) ? 30000 : (parseFloat(value) || 0);
+  var rep = (value === '' || value == null) ? (g.isLot ? 0 : 30000) : (parseFloat(value) || 0);
   g.repairs = rep;
   var m = panelCompsMath(g.arv, rep);
   g.mao = m.mao; g.lao = m.lao; g.tier = m.tier; g.tierLabel = panelCompsTierLabel(g.arv);
@@ -3870,6 +3892,16 @@ async function runPanelComps() {
     out.allSales = panelAllSalesRows(d.comps, d.property ? d.property.beds : refBeds, d.property ? d.property.baths : refBaths);
     out.exactCount = (d.comps && d.comps.bedBathMatch && d.comps.bedBathMatch.matched != null)
       ? d.comps.bedBathMatch.matched : best.length;
+    /* Vacant lot: repairs $0 automatically, overriding the $30K house
+       default carried in base.repairs — recomputed MAO/LAO below and
+       the stamp overwrite any negative values from a prior run. */
+    out.isLot = panelCompsIsLot(d, subjFacts) || panelCompsIsLot(rj, realieSubject);
+    if (out.isLot) {
+      out.repairs = 0;
+      var lotSrc = (subjFacts && subjFacts.marketValue) ? subjFacts : realieSubject;
+      out.lotMarketValue = (lotSrc && lotSrc.marketValue) ? Number(lotSrc.marketValue) : null;
+      out.lotAcres = (lotSrc && lotSrc.lotAcres) ? Number(lotSrc.lotAcres) : null;
+    }
     out.confidence = (d.comps && d.comps.confidence) || '';
     out.confidenceText = (d.comps && d.comps.confidenceText) || '';
     if (lg.pass) {
