@@ -40,17 +40,20 @@ ok(small.adjustedAmount > small.amount && big.adjustedAmount < big.amount, 'adju
 r = T.analyzeComps(subj, [exact(1, 60000, 1000, 2.4), exact(2, 65000, 950, 2.6), exact(3, 70000, 1050, 2.8)], today, { widened: true, radiusMi: 3, months: 36 });
 ok(r.confidence === 'LOW' && /3 mi \/ 36 months/.test(r.confidenceText), 'widened step3 LOW + params');
 
-// 4. Still <3 exact after widening: shortfall named, no estimate, withheld.
+// 4. Still <3 exact after widening, no fallback allowed yet: shortfall named.
 r = T.analyzeComps(subj, [exact(1, 60000, 1000, 2.4), nonExact(8, 90000), nonExact(9, 150000)], today, { widened: true, radiusMi: 3, months: 36 });
 ok(r.bedBathMatch.shortfall === true && r.bedBathMatch.matched === 1, 'still thin: matched=1 shortfall');
 ok(/widening the search to 3 mi \/ 36 months/.test(r.bedBathMatch.message), 'still thin: message names widening: ' + r.bedBathMatch.message);
-ok(!r.appraiserEstimate, 'still thin: no estimate invented');
+ok(!r.appraiserEstimate, 'still thin: no widened-exact estimate');
+// 4b. Dec 9 evening always-LOA: after full ladder, closest fallback prices LOW.
+r = T.analyzeComps(subj, [exact(1, 60000, 1000, 2.4), nonExact(8, 90000), nonExact(9, 150000)], today, { widened: true, radiusMi: 15, months: 60, allowFallback: true });
+ok(!!r.appraiserFallback && r.best.length === 3 && r.indication > 0 && r.confidence === 'LOW', 'always-LOA fallback: 3 picks + indication + LOW');
 
 // 5. Steps + URL params are Realie's own.
-ok(T.WIDEN_STEPS.length === 3 && T.WIDEN_STEPS[0].radius === 1 && T.WIDEN_STEPS[2].radius === 3 && T.WIDEN_STEPS[2].timeFrame === 36, 'widen steps');
+ok(T.WIDEN_STEPS.length === 6 && T.WIDEN_STEPS[0].radius === 1 && T.WIDEN_STEPS[5].radius === 15 && T.WIDEN_STEPS[5].timeFrame === 60, 'widen steps to 15mi/60mo');
 ok(/radius=2&timeFrame=24&maxResults=100/.test(T.buildCompsUrl(33.5, -86.8, T.WIDEN_STEPS[1])), 'step2 URL');
 ok(/radius=1&timeFrame=18&maxResults=50/.test(T.buildCompsUrl(33.5, -86.8)), 'default URL unchanged');
-ok(T.cacheKeyFor('825 18th Pl SW').startsWith('v5:'), 'cache v5');
+ok(T.cacheKeyFor('825 18th Pl SW').startsWith('v9:'), 'cache v9 (Dec 10 fallback pick-quality tightening)');
 
 // 6. Handler widening end-to-end (stubbed fetch): step1 0 exact -> step2 3 exact.
 (async () => {

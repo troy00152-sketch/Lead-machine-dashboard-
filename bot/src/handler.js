@@ -81,11 +81,11 @@
  */
 'use strict';
 
-const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion } = require('./guards');
+const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, establishedListedSeal } = require('./guards');
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
-const { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, resolveNamedDay, resolveDayFromHistory, findBareTimePickSlot, buildInSchedulePickSlot, resolveNamedMonth, resolveSchedulingMonth, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, ashleyLabel, formatSlot, parseCounterTimes, findCounterTimeSlot, inWindowHour24, etDateParts } = require('./booking');
+const { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, resolveNamedDay, resolveDayFromHistory, findBareTimePickSlot, buildInSchedulePickSlot, resolveNamedMonth, resolveSchedulingMonth, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, ashleyLabel, formatSlot, parseCounterTimes, findCounterTimeSlot, inWindowHour24, etDateParts, matchOfferedPick, resolveDaypartWindow, spreadWindowSlots } = require('./booking');
 const { ensureLeadOpportunity } = require('./pipeline');
 const wf = require('./wordfilter');
 
@@ -132,6 +132,13 @@ function isSlotTakenError(e) {
 }
 function bookingHoldText(slot) {
   return `Got it — ${ashleyLabel(slot.label)} works. We'll lock that in and confirm right back.`;
+}
+
+// Confirmation label (Dec 10, 2026, GUTIERREZ HOLDINGS LLC): the
+// all-set line names the picked slot exactly as offered — a same-day
+// pick reads "today at 2:30 PM", never a recombined weekday.
+function confirmLabel(slot) {
+  return ashleyLabel(slot.label).replace(/^Today at /, 'today at ');
 }
 
 /** Simple in-memory idempotency store (best-effort; functions are stateless). */
@@ -583,6 +590,23 @@ function createHandler(deps) {
         }
         log(`guard (burst): ${burstVerdict.category} from contact ${evt.contactId}`);
         return applySilenceWithDnd(evt.contactId, burstVerdict.category);
+      }
+    }
+
+    // 6.12 — established listed seal (Dec 10, 2026, WILLIAMSMAR RE1
+    // LLC, Indianapolis): "is on listing MLS" drew a polite close at
+    // 11:19 AM and a SECOND closing at 11:20 AM with no seal visible.
+    // A listed/MLS disclosure seals like sold (step 6); when an
+    // earlier turn already disclosed it and the bot already answered,
+    // any further inbound seals here — one polite close max, silence
+    // after, never a second closing. Own-other-property and
+    // no-longer-listed carve-outs live in establishedListedSeal.
+    if (establishedListedSeal(history, inboundText)) {
+      if (!opts.listed) {
+        logGuardrailBypassed('listed', evt.contactId, 'established listed disclosure ignored');
+      } else {
+        log(`guard: listed-established from contact ${evt.contactId} — no second closing, DND`);
+        return applySilenceWithDnd(evt.contactId, 'listed-established');
       }
     }
 
@@ -1241,6 +1265,36 @@ function createHandler(deps) {
       }
     }
 
+    // Dec 10, 2026 (Michael Larson Living Trust): a stated daypart
+    // window ("tomorrow afternoon") must offer concrete times INSIDE
+    // that window, on that day — never a stall, never morning times
+    // for an afternoon seller. The named-day block above replaces
+    // slots with the whole day's spread and skips the window block,
+    // so re-filter here: in-window, spread, pinned to the stated day.
+    // The draft guard at step 11.95 is the backstop when the model
+    // still stalls with no times.
+    const statedWindow = !existing.length ? resolveDaypartWindow(inboundText) : null;
+    const statedDay = statedWindow ? resolveNamedDay(inboundText, now(), config.timezone) : null;
+    const statedDateKey = statedDay
+      ? (() => { const p = etDateParts(statedDay.date, displayTz); return `${p.y}-${p.m}-${p.d}`; })()
+      : null;
+    let statedWindowSlots = [];
+    if (statedWindow) {
+      const poolAll = [...new Map(
+        [...slots, ...windowSlots, ...daySlots, ...bookable].map((s) => [s.startISO, s])
+      ).values()];
+      statedWindowSlots = spreadWindowSlots(poolAll, statedWindow, displayTz, {
+        dateKey: statedDateKey,
+        max: offerMax,
+      });
+      if (statedWindowSlots.length) {
+        slots = statedWindowSlots;
+        extraNote += `The seller stated a window (${statedWindow.label}${statedDay ? ` on ${statedDay.weekday}` : ''}) — offer ONLY these in-window times below, concretely, in Ashley's format. Never stall, never ask open-ended when works, never offer times outside the window. `;
+      } else {
+        extraNote += `The seller stated a window (${statedWindow.label}) with no open times inside it — do NOT offer times outside the window. `;
+      }
+    }
+
     // Dec 4, 2026 (Troy): refused times NEVER appear in the offer again
     // — a backstop for any path that did not re-fetch (a failed fetch
     // leaves the original offer in `slots`). The verification pools
@@ -1270,6 +1324,7 @@ function createHandler(deps) {
     monthSlots = relabelSlots(monthSlots, displayTz, relabelNow);
     dateDaySlots = relabelSlots(dateDaySlots, displayTz, relabelNow);
     windowSlots = relabelSlots(windowSlots, displayTz, relabelNow);
+    statedWindowSlots = relabelSlots(statedWindowSlots, displayTz, relabelNow);
 
     // 8.5 — inbound pick (Oct 24, 5:19 PM lesson): the seller naming a
     // real time outright IS the booking. The model only ever sees the 4
@@ -1290,11 +1345,30 @@ function createHandler(deps) {
     const pickPool = window
       ? [...new Map([...windowSlots, ...daySlots, ...monthSlots, ...dateDaySlots].map((s) => [s.startISO, s])).values()]
       : [...new Map([...bookable, ...daySlots, ...monthSlots, ...dateDaySlots, ...windowSlots].map((s) => [s.startISO, s])).values()];
-    let pickSlot = datePickSlot || findInboundPickSlot(inboundText, pickPool, {
-      declinedDays: decline.days || [],
-      now: now(),
-      timeZone: config.timezone,
-    });
+    // Dec 10, 2026 (GUTIERREZ HOLDINGS LLC): a bare time pick matches
+    // the OFFERED slot carrying that time — day + time exactly as
+    // offered, never recombined (today 2:30 offered + Friday 4:30
+    // offered + bare "2:30" = today 2:30, NEVER Friday 2:30). This
+    // runs before every bare-time / in-schedule branch below, and
+    // when it matches (or is ambiguous) those branches are skipped:
+    // they verify against whole-day pools, which is exactly how the
+    // recombination happened.
+    const offeredPick = (!decline.declined && !datePick && !existing.length)
+      ? matchOfferedPick(
+        inboundText,
+        history,
+        [...new Map([...pickPool, ...bookable, ...slots].map((s) => [s.startISO, s])).values()],
+        now(),
+        displayTz
+      )
+      : null;
+    let pickSlot = datePickSlot
+      || (offeredPick && offeredPick.status === 'matched' ? offeredPick.slot : null)
+      || (!offeredPick ? findInboundPickSlot(inboundText, pickPool, {
+        declinedDays: decline.days || [],
+        now: now(),
+        timeZone: config.timezone,
+      }) : null);
     // Dec 1, 2026, Michael Wilson: a bare time ("9:30 could work")
     // names no weekday, so the pick parser above returns null — but the
     // seller is answering the stated day's offer (Friday, recovered
@@ -1305,10 +1379,10 @@ function createHandler(deps) {
     // being REFUSED, and the bare-time branch booked it live in the
     // first Wilson battery run. A decline — even one naming a time —
     // falls through to the model, which has the decline context.
-    if (!pickSlot && !decline.declined && daySlots.length) {
+    if (!pickSlot && !offeredPick && !decline.declined && daySlots.length) {
       pickSlot = findBareTimePickSlot(inboundText, daySlots);
     }
-    if (!pickSlot && !decline.declined && windowSlots.length) {
+    if (!pickSlot && !offeredPick && !decline.declined && windowSlots.length) {
       pickSlot = findBareTimePickSlot(inboundText, windowSlots);
     }
     // Same-day offers: the generic offer list is the pick pool — a bare
@@ -1322,7 +1396,7 @@ function createHandler(deps) {
     // returning null as ambiguous). An ordinal date ("the 15th") the
     // date parser does not resolve is the same hijack — skip it too.
     // The model still sees the date + the slots, so nothing is lost.
-    if (!pickSlot && !decline.declined && !datePick && !/\b\d{1,2}(?:st|nd|rd|th)\b/i.test(inboundText) && slots.length) {
+    if (!pickSlot && !offeredPick && !decline.declined && !datePick && !/\b\d{1,2}(?:st|nd|rd|th)\b/i.test(inboundText) && slots.length) {
       pickSlot = findBareTimePickSlot(inboundText, slots);
     }
     // Dec 1, 2026, Troy (hard lock) — BOT BOOKS IN-SCHEDULE TIMES: a
@@ -1335,7 +1409,7 @@ function createHandler(deps) {
     // already refused it), on a decline (same rule as the bare-time
     // branches above), and on explicit date picks (a feed that HAS
     // the date but not the time means the time is genuinely taken).
-    if (!pickSlot && !decline.declined && namedDay && !datePick && !declinedSet.has(namedDay.weekday)) {
+    if (!pickSlot && !offeredPick && !decline.declined && namedDay && !datePick && !declinedSet.has(namedDay.weekday)) {
       pickSlot = buildInSchedulePickSlot(inboundText, namedDay, now(), displayTz, config.slotDaysAhead || 5, config.timezone);
     }
     // Dec 4, 2026 (Troy — SELLER NAMES A TIME → BOOK IT): a seller
@@ -1359,6 +1433,43 @@ function createHandler(deps) {
       } else {
         counterTaken = parseCounterTimes(inboundText).proposed;
       }
+    }
+    // Dec 10, 2026 (GUTIERREZ HOLDINGS LLC): the offered-pick outcomes
+    // that must never reach the model or a recombination branch.
+    // Ambiguous (same time offered on two days) = ask which day.
+    // Matched but no longer free = offer the remaining OFFERED times.
+    if (offeredPick && offeredPick.status === 'ambiguous') {
+      const labels = offeredPick.pairs.map((p) => p.label);
+      const listed = labels.length > 1
+        ? `${labels.slice(0, -1).join(', ')}, or ${labels[labels.length - 1]}`
+        : labels[0];
+      const clarifyText = `Just to make sure I lock the right one — did you mean ${listed}?`;
+      try {
+        await hl.sendSms({ contactId: evt.contactId, conversationId, message: clarifyText, fromNumber: replyFromNumber, replyTo: inboundId });
+      } catch (e) {
+        log(`send failed for ${evt.contactId}: ${e.message}`);
+        return respond(200, 'send-failed');
+      }
+      log(`outcome=pick-clarification action=offered-pick booked=false moved=false cancelled=false`);
+      return respond(200, 'pick-clarification');
+    }
+    if (offeredPick && offeredPick.status === 'matched' && !offeredPick.slot) {
+      const remaining = offeredPick.offered
+        .filter((o) => o.slot && o.pair !== offeredPick.pair)
+        .map((o) => o.slot);
+      const takenText = offerOrHandoff(
+        remaining.length ? remaining : slots,
+        'That time just got taken.',
+        offerMax
+      );
+      try {
+        await hl.sendSms({ contactId: evt.contactId, conversationId, message: takenText, fromNumber: replyFromNumber, replyTo: inboundId });
+      } catch (e) {
+        log(`send failed for ${evt.contactId}: ${e.message}`);
+        return respond(200, 'send-failed');
+      }
+      log(`outcome=pick-conflict-reoffer action=offered-pick booked=false moved=false cancelled=false`);
+      return respond(200, 'pick-conflict-reoffer');
     }
     if (pickSlot) {
       // NO-RESCHEDULE RULE: a booked seller naming a new time is a move
@@ -1419,7 +1530,7 @@ function createHandler(deps) {
         } catch (e) {
           log(`PIPELINE-AUTO-MOVE-FAILED for ${evt.contactId}: ${e.message}`);
         }
-        const pickText = `You're all set for ${ashleyLabel(pickSlot.label)}. Talk then!`;
+        const pickText = `You're all set for ${confirmLabel(pickSlot)}. Talk then!`;
         try {
           await hl.sendSms({ contactId: evt.contactId, conversationId, message: pickText, fromNumber: replyFromNumber, replyTo: inboundId });
         } catch (e) {
@@ -1821,7 +1932,7 @@ function createHandler(deps) {
       result = {
         ...result,
         text: result.action === 'book'
-          ? (slot ? `You're all set for ${ashleyLabel(slot.label)}. Talk then!` : 'You got it — you are booked in.')
+          ? (slot ? `You're all set for ${confirmLabel(slot)}. Talk then!` : 'You got it — you are booked in.')
           : 'Got it — Troy will take care of that.',
       };
     }
@@ -2020,7 +2131,7 @@ function createHandler(deps) {
           // 4:56 PM lesson): whatever prose the model wrote, the seller
           // hears the real booked slot — so words and calendar can never
           // split again.
-          text = `You're all set for ${ashleyLabel(slot.label)}. Talk then!`;
+          text = `You're all set for ${confirmLabel(slot)}. Talk then!`;
         } catch (e) {
           log(`booking failed for ${evt.contactId}: ${e.message}`);
           // Dec 9, 2026 (Michael Sosebee): "I couldn't lock that one
@@ -2088,6 +2199,47 @@ function createHandler(deps) {
       if (cleanedText !== text) {
         log(`foreign-month stripped for ${evt.contactId}: "${text}" -> "${cleanedText}"`);
         text = cleanedText;
+      }
+    }
+
+    // 11.95 — window-stall guard (Dec 10, 2026, Michael Larson Living
+    // Trust): the seller stated a window ("tomorrow afternoon") and
+    // the draft stalls with NO concrete times. Replace the stall
+    // with spread in-window times in Ashley's format — never an
+    // open-ended ask, never times outside the stated window/day.
+    // A draft already carrying clock times is left alone; a booking
+    // confirmation is left alone. No in-window slot at all = hand
+    // to Troy (the zero-slot window rule), never a stall text.
+    if (statedWindow && !existing.length && !booked && text
+      && !/\b\d{1,2}:\d{2}\b/.test(text)
+      && !/\b\d{1,2}\s*([ap])\.?m\.?\b/i.test(text)) {
+      let inWindow = statedWindowSlots;
+      if (!inWindow.length) {
+        try {
+          const fetched = await getWindowSlots(hl, config, statedWindow, now(), {
+            excludeDays: decline.days,
+            excludeTimes: decline.times,
+            timeZone: displayTz,
+          });
+          inWindow = spreadWindowSlots(
+            relabelSlots(fetched, displayTz, now()),
+            statedWindow,
+            displayTz,
+            { dateKey: statedDateKey, max: offerMax }
+          );
+        } catch (e) {
+          log(`window-stall slot fetch failed: ${e.message}`);
+        }
+      }
+      if (inWindow.length) {
+        const offerQ = formatOfferQuestion(inWindow, offerMax);
+        if (offerQ) {
+          log(`window-stall guard for ${evt.contactId}: draft had no times for stated window ${statedWindow.label} — offering in-window times`);
+          text = `Got it. ${offerQ}`;
+        }
+      } else {
+        log(`window-stall guard for ${evt.contactId}: no slots inside stated window ${statedWindow.label} — flagging Troy, no stall`);
+        return flagForTroy(evt.contactId, 'no-slots-in-window', statedWindow.label);
       }
     }
 

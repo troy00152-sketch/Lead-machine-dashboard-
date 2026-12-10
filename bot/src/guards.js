@@ -357,6 +357,17 @@ const LISTED_PATTERNS = [
   /\b(the|my|our|this|that) listing\b/,
   /\blisting (says|shows|has|states)\b/,
   /\bon the market\b/,
+  // Dec 10, 2026 (WILLIAMSMAR RE1 LLC, Indianapolis): "is on listing
+  // MLS" matched NOTHING — "on listing" and the MLS shapes were both
+  // missing — so the bot politely closed TWICE (11:19 + 11:20 AM) with
+  // no seal. An MLS/listing disclosure is a listed disclosure: seal
+  // like sold, silence after (one polite close MAX, and the standing
+  // listed doctrine is zero). Siblings ship together, per the Dec 4
+  // Paul lesson.
+  /\bon (the )?(listing|mls)\b/,
+  /\blisting mls\b/,
+  /\bmls listing\b/,
+  /\bin (the )?mls\b/,
   /\bmy (realtor|real estate agent|listing agent)\b/,
   /\bour realtor\b/,
   /\bthe listing agent\b/,
@@ -372,6 +383,12 @@ const NOT_LISTED_YET_PATTERNS = [
   /\bnot (yet )?(been )?listed\b/,
   /\b(haven't|hasn't|have not|has not|never) (been )?listed\b/,
   /\bnot on the market\b/,
+  // Dec 10, 2026: the new MLS shapes need their negations too —
+  // "not on MLS" / "isn't on the listing" / "never been on MLS" are
+  // live sellers, never seals.
+  /\bnot (yet )?(on|in) (the )?(listing|mls|market)\b/,
+  /\b(haven'?t|hasn'?t|have not|has not|never|isn'?t|is not|aren'?t|ain'?t) (been )?(on|in) (the )?(listing|mls|market)\b/,
+  /\bno longer (listed|on (the )?(listing|mls|market))\b/,
   /\b(will|going to|gonna|plan to|want to|thinking of|thinking about|trying to)\s+list(ing)?\b/,
 ];
 
@@ -380,6 +397,26 @@ function isListed(rawText) {
   if (LISTED_LINK_PATTERNS.some((re) => re.test(text))) return true;
   if (NOT_LISTED_YET_PATTERNS.some((re) => re.test(text))) return false;
   return LISTED_PATTERNS.some((re) => re.test(text));
+}
+
+/**
+ * Established listed seal (Dec 10, 2026, WILLIAMSMAR RE1 LLC): the
+ * seller already disclosed listed/MLS in an EARLIER turn and the bot
+ * already answered it (the polite close) — any further inbound seals
+ * (DND + dnc, silence), never a second closing. This is the backstop
+ * for a close that slipped out before the seal landed; first
+ * detection stays with classifyInbound (step 6). Carve-outs mirror
+ * classifyInbound: offering their OWN other property, or saying the
+ * place is no longer / not listed, is a live seller — never sealed
+ * on the old disclosure.
+ */
+function establishedListedSeal(history, currentText) {
+  const earlier = earlierInboundBodies(history);
+  if (!earlier.some((t) => isListed(t))) return false;
+  const current = normalize(currentText);
+  if (NOT_LISTED_YET_PATTERNS.some((re) => re.test(current))) return false;
+  if (detectOwnOtherProperty(currentText)) return false;
+  return true;
 }
 
 function isSoldNotForSale(rawText) {
@@ -1546,6 +1583,13 @@ const CLOSING_OUTBOUND_PATTERNS = [
   /\btake care\b/i,
   /\bgood luck\b/i,
   /no worries,? those are the open times/i,
+  // Dec 10, 2026 (WILLIAMSMAR RE1 LLC): the second closing itself —
+  // "Thanks for letting me know! If you ever need anything down the
+  // road, just reach out." — must read as a closing so post-closing
+  // silence can recognize the turn as already closed.
+  /thanks for letting me know/i,
+  /if you ever need anything/i,
+  /just reach out/i,
 ];
 const POST_CLOSING_PUSHBACK_PATTERNS = [
   /\b(cannot|can'?t|can not|won'?t be able to|will not be able to|unable to)\s+(reach out|call back|call|text back|get back)\b[^.!?]{0,40}\b(another time|later|again)\b/,
@@ -1712,6 +1756,7 @@ module.exports = {
   inboundBurst,
   earlierInboundBodies,
   establishedPriceSeal,
+  establishedListedSeal,
   isVisitInvitation,
   hasExplicitTimeMention,
   lastOutboundAskedForPhotos,
