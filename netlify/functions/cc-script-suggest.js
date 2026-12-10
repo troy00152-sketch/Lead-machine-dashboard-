@@ -53,6 +53,8 @@
 // never dials, never sends anything anywhere.
 'use strict';
 
+const ccAuth = require('./cc-auth');
+
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const SELFTEST_MODEL = 'openrouter/free';
 // Self-test chain, all $0. First pick is the free router; the two
@@ -210,6 +212,12 @@ exports.handler = async (event) => {
     && !!(event.queryStringParameters && event.queryStringParameters.selftest === '1');
   if (event.httpMethod !== 'POST' && !isSelftest) {
     return json(405, corsHeaders, { status: 'error', error: 'Method Not Allowed' });
+  }
+  // Dec 9, 2026 Irish audit: the coach suggestion endpoint is part of
+  // the dialer, so her calling-only login may use it — but never an
+  // unauthenticated caller (the gate is not the only lock).
+  if (!ccAuth.isAdmin(event) && !ccAuth.isIrish(event)) {
+    return json(401, corsHeaders, { status: 'error', error: 'Not signed in.' });
   }
 
   var apiKey = process.env.OPENROUTER_API_KEY;
