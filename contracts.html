@@ -163,7 +163,7 @@ function contractKind(name) {
   if (/ASSIGNMENT/.test(n)) return 'assignment';
   if (/DISCLOSURE/.test(n)) return 'disclosure';
   if (/ADDENDUM/.test(n)) return 'addendum';
-  if (/PURCHASE|BACK\s*UP/.test(n)) return 'purchase'; // any state, nationwide-automatic
+  if (/AGREEMENT TO PURCHASE/.test(n)) return 'purchase';
   return 'other';
 }
 function contractKindLabel(kind) {
@@ -173,18 +173,14 @@ function contractKindLabel(kind) {
 /* Market from the name: IN / NC / KC / OH / FL. KC is Kansas City;
    FLORIDA reads as FL. Buyer/disclosure/addendum names carry no
    market — ''. Never guessed from anything else. */
-var STATE_NAMES = { ALABAMA:'AL',ALASKA:'AK',ARIZONA:'AZ',ARKANSAS:'AR',CALIFORNIA:'CA',COLORADO:'CO',CONNECTICUT:'CT',DELAWARE:'DE','DISTRICT OF COLUMBIA':'DC',FLORIDA:'FL',GEORGIA:'GA',HAWAII:'HI',IDAHO:'ID',ILLINOIS:'IL',INDIANA:'IN',IOWA:'IA',KANSAS:'KS',KENTUCKY:'KY',LOUISIANA:'LA',MAINE:'ME',MARYLAND:'MD',MASSACHUSETTS:'MA',MICHIGAN:'MI',MINNESOTA:'MN',MISSISSIPPI:'MS',MISSOURI:'MO',MONTANA:'MT',NEBRASKA:'NE',NEVADA:'NV','NEW HAMPSHIRE':'NH','NEW JERSEY':'NJ','NEW MEXICO':'NM','NEW YORK':'NY','NORTH CAROLINA':'NC','NORTH DAKOTA':'ND',OHIO:'OH',OKLAHOMA:'OK',OREGON:'OR',PENNSYLVANIA:'PA','RHODE ISLAND':'RI','SOUTH CAROLINA':'SC','SOUTH DAKOTA':'SD',TENNESSEE:'TN',TEXAS:'TX',UTAH:'UT',VERMONT:'VT',VIRGINIA:'VA',WASHINGTON:'WA','WEST VIRGINIA':'WV',WISCONSIN:'WI',WYOMING:'WY' };
 function marketOf(name) {
   var n = String(name || '').toUpperCase();
-  if (/\bKC\b|KANSAS CITY/.test(n)) return 'KC';
-  var names = Object.keys(STATE_NAMES).sort(function(a,b){return b.length-a.length;});
-  for (var i = 0; i < names.length; i++) {
-    if (new RegExp('\\b' + names[i] + '\\b').test(n)) return STATE_NAMES[names[i]];
-  }
-  var abbr = Object.keys(STATE_NAMES).map(function(k){return STATE_NAMES[k];});
-  for (var j = 0; j < abbr.length; j++) {
-    if (new RegExp('\\b' + abbr[j] + '\\b').test(n)) return abbr[j];
-  }
+  if (/\bNC\b/.test(n)) return 'NC';
+  if (/\bKC\b/.test(n)) return 'KC';
+  if (/\bOH\b/.test(n)) return 'OH';
+  if (/\bALABAMA\b/.test(n) || /\bAL\b/.test(n)) return 'AL';
+  if (/\bFLORIDA\b/.test(n) || /\bFL\b/.test(n)) return 'FL';
+  if (/\bIN\b/.test(n)) return 'IN';
   return '';
 }
 /* The seller is the first signer recipient who is NOT the buyer signer
@@ -315,7 +311,7 @@ function templateActionInfo(t) {
   if (kind === 'disclosure') {
     return { use: 'sheet', note: 'A companion document — sendable from the e-sign sheet like a purchase contract. For Ohio sellers it goes first: the purchase contract stays blocked until the disclosure shows signed.' };
   }
-  return { use: 'sheet', note: 'Nationwide-automatic: any market/state template sends the signing link by SMS text to the seller cell, by email, or both — seller choice, no email needed for text. Prepare from the seller contract sheet, then send.' };
+  return { use: 'cc-only', note: 'Opens here in the Command Center — the e-sign sheet does not send this template.' };
 }
 function fmtDate(iso) {
   if (!iso) return '—';
@@ -619,7 +615,7 @@ var CC_PURCHASE_TEXTS = {
     '6. TITLE, TAXES & CONVEYANCE: Seller shall convey marketable, insurable title via General Warranty Deed at closing. All current-year property taxes, drainage/ditch assessments, and municipal utilities shall be prorated to the date of closing. If Seller is delinquent on any taxes, utilities, or liens that would affect title, Seller shall cure such delinquencies at or prior to closing at Seller\'s sole cost and expense.',
     '7. CLOSING TERMS & CLOSING COSTS: Closing shall occur on or before thirty (30) days after the Effective Date. The closing shall be administered by a title company or closing attorney licensed in the State of Indiana, mutually agreed upon by the Parties. Buyer agrees to pay all standard buyer and seller settlement/closing fees, title examination fees, closing attorney fees, and recording fees associated with the transfer of the Property, unless otherwise agreed in writing. Buyer and Seller shall split closing costs as customary in Marion County, Indiana. Taxes, utilities, HOA dues, and rents shall be prorated as of the date of closing.',
     '8. INDEPENDENT LEGAL COUNSEL & MUTUAL UNDERSTANDING: Legal Representation: The Parties acknowledge that this is a legally binding contract affecting real property rights. Seller is hereby advised and encouraged to have this Agreement reviewed by independent Indiana legal counsel, a tax advisor, or a licensed professional of Seller’s choosing prior to execution. Arm’s-Length Transaction: Seller warrants and represents that all negotiations have been conducted at arm’s length, that Seller has entered into this Agreement freely and voluntarily without any duress, coercion, or undue influence, and that Seller has had ample opportunity to seek independent counsel. Principal Capacity & Profit Disclosure: Seller explicitly acknowledges that Buyer is acting as a principal real estate investor on its own behalf (and/or on behalf of its assigns) and is not acting as a real estate agent, broker, fiduciary, or legal representative for Seller. Seller understands that Buyer\'s intent is to realize a profit through assignment, resale, redevelopment, or leasing of the Property.',
-    '9. GOVERNING LAW, ENTIRETY & SEVERABILITY: This Agreement constitutes the entire agreement between the Parties and supersedes all prior negotiations. Amendments must be in writing and signed by both Parties. If any provision is held invalid, the remainder shall remain in full force. This Agreement may be executed in counterparts and via electronic signature (such as GoHighLevel, DocuSign, or similar platforms), each of which shall be deemed an original and legally binding document.',
+    '9. GOVERNING LAW, ENTIRETY & SEVERABILITY: This Agreement constitutes the entire agreement between the Parties and supersedes all prior negotiations. Amendments must be in writing and signed by both Parties. If any provision is held invalid, the remainder shall remain in full force. This Agreement may be executed in counterparts and via electronic signature (such as DocuSign or similar platforms), each of which shall be deemed an original and legally binding document.',
     'SIGNATURES & EXECUTION:',
     'SELLER:',
     'Signature: ______________________________   Date: ______________',

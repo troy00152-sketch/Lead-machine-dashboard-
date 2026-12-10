@@ -5085,6 +5085,14 @@ async function sendCurrent(ev) {
     if (e && e.status === 409) {
       showError('sendError', (e && e.message ? e.message : 'This contact is Do Not Contact for text messages.'));
       try { await selectThread(state.selectedKey, { toBottom: true }); } catch (e2) { /* keep the error visible */ }
+    } else if (e && /timed out|stalled/.test(e.message || '')) {
+      // Dec 10, 2026 audit: api() aborts at 15 s, but aborting the
+      // browser fetch does NOT cancel a send the server already took
+      // — "Send failed" invited a manual resend and a duplicate text
+      // to the seller. Say it may have gone through; the reload below
+      // shows the real bubble before anyone resends.
+      showError('sendError', 'Send timed out — it may have gone through. Check the thread above before resending.');
+      try { await selectThread(state.selectedKey, { toBottom: true }); } catch (e2) { /* keep the error visible */ }
     } else {
       showError('sendError', 'Send failed: ' + (e && e.message ? e.message : e));
       try { await selectThread(state.selectedKey, { toBottom: true }); } catch (e2) { /* keep the error visible */ }

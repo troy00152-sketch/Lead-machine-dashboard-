@@ -119,7 +119,22 @@
   .task-item.done .t-title{ text-decoration:line-through; color:var(--muted); }
   .kv{ font-size:13px; padding:3px 0; }
   .kv b{ color:var(--muted); font-weight:600; display:inline-block; min-width:110px; }
-  @media (max-width:640px){ .field-grid{ grid-template-columns:1fr; } }
+  /* Phone (Dec 10, 2026 audit): the 10-column contacts table crushed
+     every column into the viewport instead of scrolling — names,
+     phones and tags were unreadable. Give the table a real minimum
+     width and let .tbl-wrap scroll it sideways; filters stack full
+     width so the search box is not squeezed either. */
+  @media (max-width:640px){
+    .field-grid{ grid-template-columns:1fr; }
+    .wrap{ padding:14px 10px 60px; }
+    .card{ padding:12px 10px; }
+    .tbl-wrap{ overflow-x:auto; -webkit-overflow-scrolling:touch; }
+    table.tbl{ min-width:760px; }
+    .tbl td{ white-space:nowrap; }
+    .tbl td .tagchip{ white-space:nowrap; }
+    .filters input[type="text"]{ min-width:0; flex:1 1 100%; }
+    #alabamaModal .al-modal{ min-width:0; width:96vw; }
+  }
 </style>
 <link rel="stylesheet" href="/cc-design.css">
 <script src="/cc-design.js" defer></script>
