@@ -1221,12 +1221,31 @@ const PRICE_ASK_PATTERNS = [
   /\bhow much (for (it|the (place|house))|will you)\b/,
   /\bwhat'?s (the )?(best|most) you (can|would|could) (do|pay|give|offer)\b/,
   /\bbest you can do\b/,
+  /\b(give|tell|send) me your best (number|price|offer)\b/,
+];
+
+// Dec 10, 2026 (Troy correction — Suzanna Moore): a seller giving HER
+// number ("No call will 300k work?") is NOT a make-offer turn. Make-offer
+// is only when they ask for OUR offer ("make me an offer", "tell me the
+// offer"). Named-price acceptance asks get one ack+qualify+times reply
+// (handler §8.655) — never the priced-offer/LOI path, never a strike.
+const NAMED_PRICE_ASK_PATTERNS = [
+  /\b(will|would|can|could|does) \$?[\d,]+\s?k? (work|do it)\b/,
+  /\$?[\d,]+\s?k? work\?/,
+  /\b(can|could|would|will) you do \$?[\d,]+\s?k?\b/,
+  /\b(can|could|would) you (pay|give) \$?[\d,]+\s?k?\b/,
 ];
 
 /** True when the text is the seller asking for our price/number. */
 function isPriceAsk(text) {
   const t = normalize(text);
   return PRICE_ASK_PATTERNS.some((re) => re.test(t));
+}
+
+/** True when seller names their price as an acceptance ask — NOT make-offer. */
+function isNamedPriceAsk(text) {
+  const t = normalize(text);
+  return !isPriceAsk(text) && NAMED_PRICE_ASK_PATTERNS.some((re) => re.test(t));
 }
 
 /**
@@ -1752,6 +1771,7 @@ module.exports = {
   historyTailDebug,
   weekdayOf,
   isPriceAsk,
+  isNamedPriceAsk,
   countPriceAsks,
   inboundBurst,
   earlierInboundBodies,

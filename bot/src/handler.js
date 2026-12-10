@@ -81,7 +81,7 @@
  */
 'use strict';
 
-const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, establishedListedSeal } = require('./guards');
+const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, isNamedPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, establishedListedSeal } = require('./guards');
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
@@ -1759,6 +1759,68 @@ function createHandler(deps) {
         log(`outcome=priced-offer action=priced-offer lao=${verifiedPrice.lao} booked=false moved=false cancelled=false`);
         return respond(200, 'priced-offer');
       }
+      // Dec 10, 2026: a true make-offer ask with NO verified price
+      // must not fall through to the model — that is where the
+      // deflection stall came from. Deterministic ack+qualify+times,
+      // no invented number.
+      const offerQ = formatOfferQuestion(slots, offerMax);
+      const named = String(inboundText || '').match(/\$\s?([\d,]{2,})(\s?k\b)?/i)
+        || String(inboundText || '').match(/\b(\d{2,3})\s?k\b/i);
+      let ack = 'Happy to talk numbers straight.';
+      if (named) {
+        let amt = named[1].replace(/,/g, '');
+        if (/k\b/i.test(named[0]) && Number(amt) < 1000) amt = String(Number(amt) * 1000);
+        ack = `Got it on the $${Number(amt).toLocaleString('en-US')} — appreciate you telling me straight.`;
+      }
+      if (countPriceAsks(history, inboundText) >= 3) {
+        try { await hl.addTags(evt.contactId, ['ai-hot-lead']); } catch (e) { log(`GUARD-ACTION-FAILED addTags ai-hot-lead ${evt.contactId}: ${e.message}`); }
+      }
+      const qualify = "What's the shape of the place — any big repairs needed?";
+      const makeOfferText = offerQ
+        ? `${ack} ${qualify} ${offerQ}`
+        : (window ? `${ack} ${qualify} What times work best for you for a quick chat?`
+          : `${ack} ${qualify} When's a good time for a quick chat with my partner?`);
+      try {
+        await hl.sendSms({ contactId: evt.contactId, conversationId, message: makeOfferText, fromNumber: replyFromNumber, replyTo: inboundId });
+      } catch (e) {
+        log(`send failed for ${evt.contactId}: ${e.message}`);
+        return respond(200, 'send-failed');
+      }
+      log(`outcome=make-offer action=make-offer booked=false moved=false cancelled=false`);
+      return respond(200, 'make-offer');
+    }
+
+    // 8.655 — seller-named price (Dec 10, 2026, Troy correction —
+    // Suzanna Moore "No call will 300k work?"): she gave HER number,
+    // she did NOT say make an offer. This is NOT the make-offer/LOI
+    // path: no verified price is read, no number of ours is stated,
+    // no strike counted. One reply only — acknowledge her number
+    // without agreeing, qualify condition/situation, offer times.
+    // (The wrong Dec 10 turn was the SECOND deflection reply; the
+    // per-inbound guard in cc-client + wordfilter ban cover that.)
+    if (isNamedPriceAsk(inboundText)) {
+      const offerQ = formatOfferQuestion(slots, offerMax);
+      const named = String(inboundText || '').match(/\$\s?([\d,]{2,})(\s?k\b)?/i)
+        || String(inboundText || '').match(/\b(\d{2,3})\s?k\b/i);
+      let ack = 'Got it — appreciate you telling me straight.';
+      if (named) {
+        let amt = named[1].replace(/,/g, '');
+        if (/k\b/i.test(named[0]) && Number(amt) < 1000) amt = String(Number(amt) * 1000);
+        ack = `Got it on the $${Number(amt).toLocaleString('en-US')} — appreciate you telling me straight.`;
+      }
+      const qualify = "What's the shape of the place — any big repairs needed?";
+      const namedText = offerQ
+        ? `${ack} ${qualify} ${offerQ}`
+        : (window ? `${ack} ${qualify} What times work best for you for a quick chat?`
+          : `${ack} ${qualify} When's a good time for a quick chat with my partner?`);
+      try {
+        await hl.sendSms({ contactId: evt.contactId, conversationId, message: namedText, fromNumber: replyFromNumber, replyTo: inboundId });
+      } catch (e) {
+        log(`send failed for ${evt.contactId}: ${e.message}`);
+        return respond(200, 'send-failed');
+      }
+      log(`outcome=named-price action=named-price booked=false moved=false cancelled=false`);
+      return respond(200, 'named-price');
     }
 
     // 8.66 — Nelson thread (Dec 8, 2026, Troy — 7316 Scenic View Dr,

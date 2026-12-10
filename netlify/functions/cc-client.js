@@ -874,6 +874,17 @@ class CcClient {
     // Final duplicate re-check immediately before the carrier send —
     // a concurrent run's queued record may only become visible now
     // (blob read-after-write lag was the Anthony Boyd shape).
+    // Dec 10, 2026 (Troy — Suzanna Moore second reply): the final
+    // re-check must ALSO re-run the per-inbound guard. Two racing
+    // runs write DIFFERENT texts; blob lag hid the first queued
+    // record at the first per-inbound check, and the identical-body
+    // re-check below could never catch different wording.
+    const prior2 = await this._findPriorReplyForInbound(key, msg, event);
+    if (prior2) {
+      thread.messages = thread.messages.filter((m) => m !== msg);
+      await this._saveThread(thread, event, { dropIds: [msg.id] });
+      return { id: prior2.id || null, conversationId: key, fromNumber: from || '', suppressed: true, suppressedReason: 'duplicate-reply-inbound' };
+    }
     const dup2 = await this._findDuplicateReply(key, msg, event);
     if (dup2) {
       thread.messages = thread.messages.filter((m) => m !== msg);
