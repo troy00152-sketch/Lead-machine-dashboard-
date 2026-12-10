@@ -579,6 +579,8 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 <meta name="apple-mobile-web-app-title" content="Command Center" />
 <link rel="apple-touch-icon" href="/assets/icons/icon-192.png" />
 <script src="/assets/pwa.js" defer></script>
+<link rel="stylesheet" href="/cc-design.css">
+<script src="/cc-design.js" defer></script>
 </head>
 <body>
 <button class="menu-btn" id="menuBtn" onclick="document.querySelector('.sidebar').classList.toggle('open')">☰</button>
@@ -672,14 +674,15 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
                workflows list (Published → ● LIVE, otherwise DRAFT;
                "…" while loading, "—" when the list cannot be read).
                No hardcoded status and no date ever lives here again. -->
+          <div class="mkt"><div class="mkt-name">Birmingham</div><span class="pill pill-draft" id="mktPill-alabama">…</span></div>
           <div class="mkt"><div class="mkt-name">Indianapolis</div><span class="pill pill-draft" id="mktPill-indianapolis">…</span></div>
           <div class="mkt"><div class="mkt-name">Cleveland</div><span class="pill pill-draft" id="mktPill-cleveland">…</span></div>
           <div class="mkt"><div class="mkt-name">Kansas City</div><span class="pill pill-draft" id="mktPill-kansascity">…</span></div>
           <div class="mkt"><div class="mkt-name">Charlotte · Carolina</div><span class="pill pill-draft" id="mktPill-carolina">…</span></div>
           <div class="mkt"><div class="mkt-name">Jacksonville</div><span class="pill pill-draft" id="mktPill-florida">…</span></div>
         </div>
-        <div id="spotlightZone"></div>
-        <div id="hitListZone"></div>
+        <div id="spotlightZone" data-cc-skeleton="2"></div>
+        <div id="hitListZone" data-cc-skeleton="3"></div>
         <div id="contractZone"></div>
         <div class="sec-title">📊 Overview</div>
         <div class="cards">
@@ -2986,8 +2989,13 @@ function countyGisLinkHtml(lat, lng, opts){
    them: the fresh-aerial link, then the Google Earth backup link-out,
    then the county GIS link-out — or the disabled state when there is
    nothing to point at. Kept the old name so call sites don't change. */
+function flyLinkHtml(addr, lat, lng, opts){
+  if(typeof ccImagery !== 'undefined' && ccImagery.flyLinkHtml) return ccImagery.flyLinkHtml(addr, lat, lng, opts);
+  return '';
+}
 function viewLinksHtml(addr, lat, lng, opts){
   return '<span class="img-view-actions" style="display:inline-flex;gap:6px;flex-wrap:wrap">'
+    + flyLinkHtml(addr, lat, lng, opts)
     + aerialLinkHtml(addr, lat, lng, opts)
     + earthLinkHtml(addr, lat, lng, opts)
     + lidarLinkHtml(addr, lat, lng, opts)
@@ -8567,6 +8575,7 @@ function openCcNotifThread(item){
    workflows and never set a pill. Jacksonville is the Florida
    market; Charlotte · Carolina is the Carolina workflow. */
 var MARKET_PILL_MAP = [
+  { id: 'alabama', wf: 'alabama' },
   { id: 'indianapolis', wf: 'indianapolis' },
   { id: 'cleveland', wf: 'cleveland' },
   { id: 'kansascity', wf: 'kansascity' },

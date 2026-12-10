@@ -444,6 +444,7 @@
            house he is looking at. href stays as the no-JS fallback. */
         return '<a class="img-view-link" href="' + escHtml(link.url) + '" target="_blank" rel="noopener"'
           + ' data-aerial-url="' + escHtml(link.url) + '" data-aerial-address="' + escHtml(addr || '') + '"'
+          + ' data-aerial-lat="' + escHtml(lat) + '" data-aerial-lng="' + escHtml(lng) + '"'
           + ' onclick="return ccImagery.openAerialFullSize(this)">🛰️ Fresh aerial — full size ↗</a>';
       }
     }
@@ -451,27 +452,167 @@
     return '<span class="img-view-link disabled" title="' + escHtml(reason) + '">🛰️ Fresh aerial — no location</span>';
   }
 
-  /* Full-size aerial overlay: house centered, red pin at center,
-     address label on top. Click anywhere / ESC closes. Returns false
-     so the anchor does not also open the raw export tab. */
+  /* ---- Aerial zoom + fly-around (Dec 10, 2026 — Troy: Realtor-style) ----
+     Zoom re-exports the SAME free source (county aerial / Esri) at a
+     tighter box around the property coords; pin + address never move.
+     Sizes shrink with the box (Esri 500s on tight box + big image). */
+  var AERIAL_ZOOMS = [560, 280, 140, 70];
+  var AERIAL_SIZES = { 560: '800,500', 280: '800,500', 140: '512,320', 70: '384,240' };
+  function aerialZoomHalf(current, dir) {
+    var i = AERIAL_ZOOMS.indexOf(Number(current));
+    if (i < 0) i = 1;
+    i = Math.max(0, Math.min(AERIAL_ZOOMS.length - 1, i + (Number(dir) > 0 ? 1 : -1)));
+    return AERIAL_ZOOMS[i];
+  }
+  /* Rebuild an export URL at a new half-box: swap bbox + size params.
+     Works for county ImageServer and Esri MapServer exports alike. */
+  function aerialUrlAtHalf(url, lat, lng, half) {
+    if (!url || !hasCoords(lat, lng)) return url;
+    var h = AERIAL_ZOOMS.indexOf(Number(half)) >= 0 ? Number(half) : 280;
+    var out = String(url).replace(/([?&]bbox=)[^&]*/, '$1' + bboxAround(lat, lng, h));
+    out = out.replace(/([?&]size=)[^&]*/, '$1' + AERIAL_SIZES[h]);
+    return out;
+  }
+  function aerialOverlayHtml(addr, url, half) {
+    return (addr ? '<div style="color:#fff;font-size:16px;font-weight:800;margin-bottom:10px">📍 ' + escHtml(addr) + '</div>' : '')
+      + '<div style="position:relative;max-width:94vw">'
+      + '<img data-aerial-img="1" src="' + escHtml(url) + '" alt="Fresh aerial" style="width:min(94vw,960px);max-height:76vh;object-fit:contain;border-radius:14px;display:block;background:#111">'
+      + '<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);font-size:38px;line-height:1;text-shadow:0 1px 6px rgba(0,0,0,.9)">📍</div>'
+      + '</div>'
+      + '<div style="color:rgba(255,255,255,.7);margin-top:10px;font-size:12px">Pin = this house · zoom re-centers on the property</div>'
+      + '<div style="margin-top:12px;display:flex;gap:8px;align-items:center">'
+      + '<button type="button" onclick="event.stopPropagation();return ccImagery.aerialZoom(this,-1)" style="padding:9px 18px;border-radius:10px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:17px;font-weight:800;cursor:pointer">−</button>'
+      + '<span style="color:rgba(255,255,255,.75);font-size:12px">' + half + ' m view</span>'
+      + '<button type="button" onclick="event.stopPropagation();return ccImagery.aerialZoom(this,1)" style="padding:9px 18px;border-radius:10px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:17px;font-weight:800;cursor:pointer">+</button>'
+      + '<button type="button" data-aerial-close="1" style="padding:9px 18px;border-radius:10px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:13px;font-weight:800;cursor:pointer">Close</button>'
+      + '</div>';
+  }
+  /* Full-size aerial overlay: house centered, red pin, address label,
+     click-to-zoom −/+ (Dec 9 ask). ESC / Close / backdrop closes. */
   function openAerialFullSize(el) {
     try {
       var url = el && el.getAttribute('data-aerial-url');
       var addr = el && el.getAttribute('data-aerial-address');
+      var lat = el && el.getAttribute('data-aerial-lat');
+      var lng = el && el.getAttribute('data-aerial-lng');
       if (!url || typeof document === 'undefined') return true;
       var old = document.getElementById('ccAerialFull');
       if (old) old.remove();
       var ov = document.createElement('div');
       ov.id = 'ccAerialFull';
-      ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:99999;display:flex;align-items:center;justify-content:center;flex-direction:column;cursor:zoom-out;padding:16px';
-      ov.innerHTML = (addr ? '<div style="color:#fff;font-size:15px;font-weight:700;margin-bottom:10px">📍 ' + escHtml(addr) + '</div>' : '')
-        + '<div style="position:relative;max-width:94vw">'
-        + '<img src="' + escHtml(url) + '" alt="Fresh aerial" style="max-width:94vw;max-height:82vh;border-radius:12px;display:block">'
-        + '<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);font-size:34px;line-height:1;text-shadow:0 1px 4px rgba(0,0,0,.8)">📍</div>'
-        + '</div>'
-        + '<div style="color:rgba(255,255,255,.6);margin-top:10px;font-size:12px">Pin = this house · click anywhere or press ESC to close</div>';
-      ov.addEventListener('click', function () { ov.remove(); });
+      ov.setAttribute('data-aerial-base-url', url);
+      ov.setAttribute('data-aerial-lat', lat || '');
+      ov.setAttribute('data-aerial-lng', lng || '');
+      ov.setAttribute('data-aerial-address', addr || '');
+      ov.setAttribute('data-aerial-half', '280');
+      ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.93);z-index:99999;display:flex;align-items:center;justify-content:center;flex-direction:column;padding:16px';
+      ov.innerHTML = aerialOverlayHtml(addr, aerialUrlAtHalf(url, lat, lng, 280), 280);
+      ov.addEventListener('click', function (ev) {
+        if (ev.target === ov || (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-aerial-close'))) ov.remove();
+      });
       document.body.appendChild(ov);
+      return false;
+    } catch (e) { return true; }
+  }
+  function aerialZoom(btn, dir) {
+    try {
+      var ov = document.getElementById('ccAerialFull');
+      if (!ov) return false;
+      var half = aerialZoomHalf(ov.getAttribute('data-aerial-half'), dir);
+      ov.setAttribute('data-aerial-half', String(half));
+      ov.innerHTML = aerialOverlayHtml(ov.getAttribute('data-aerial-address'),
+        aerialUrlAtHalf(ov.getAttribute('data-aerial-base-url'),
+          ov.getAttribute('data-aerial-lat'), ov.getAttribute('data-aerial-lng'), half), half);
+      return false;
+    } catch (e) { return false; }
+  }
+
+  /* Fly-around: smooth orbit-in over free aerial exports. Frames circle
+     the property (center offset rotates around the coords) while the
+     box tightens 560m -> 70m, crossfading, pin + address locked on
+     screen, landing tight on the house/lot. Honest label: aerial
+     fly-around, not 3D — free imagery only, no paid tiles. */
+  function flyFrames(lat, lng, baseUrl) {
+    if (!hasCoords(lat, lng) || !isUSCoords(lat, lng)) return [];
+    var frames = [], steps = 16;
+    for (var i = 0; i < steps; i++) {
+      var t = i / (steps - 1);
+      var half = Math.round(560 * Math.pow(70 / 560, t));
+      var ang = t * Math.PI * 1.5;               /* 270-degree orbit-in */
+      var orbitM = 180 * (1 - t);                /* circle closes to center */
+      var dLat = Math.cos(ang) * orbitM / 111320;
+      var dLng = Math.sin(ang) * orbitM / (111320 * Math.cos(Number(lat) * Math.PI / 180));
+      var url = baseUrl
+        ? aerialUrlAtHalf(baseUrl, Number(lat) + dLat, Number(lng) + dLng,
+            AERIAL_ZOOMS.reduce(function (a, b) { return Math.abs(b - half) < Math.abs(a - half) ? b : a; }))
+        : null;
+      frames.push({ url: url, half: half, t: t });
+    }
+    return frames;
+  }
+  function flyLinkHtml(addr, lat, lng, opts) {
+    opts = opts || {};
+    if (!opts.coordsOnly) {
+      var link = freshAerialLink(lat, lng);
+      if (link) {
+        return '<a class="img-view-link secondary" href="' + escHtml(link.url) + '" target="_blank" rel="noopener"'
+          + ' data-fly-url="' + escHtml(link.url) + '" data-fly-address="' + escHtml(addr || '') + '"'
+          + ' data-fly-lat="' + escHtml(lat) + '" data-fly-lng="' + escHtml(lng) + '"'
+          + ' onclick="return ccImagery.openFlyAround(this)">🎥 Fly-around</a>';
+      }
+    }
+    var reason = opts.disabledReason || 'No exact location on file — add coordinates for the fly-around';
+    return '<span class="img-view-link disabled" title="' + escHtml(reason) + '">🎥 Fly-around — no location</span>';
+  }
+  function openFlyAround(el) {
+    try {
+      var lat = el && el.getAttribute('data-fly-lat'), lng = el && el.getAttribute('data-fly-lng');
+      var addr = el && el.getAttribute('data-fly-address');
+      var base = el && el.getAttribute('data-fly-url');
+      var frames = flyFrames(lat, lng, base);
+      if (!frames.length || typeof document === 'undefined') return true;
+      var old = document.getElementById('ccFlyFull'); if (old) old.remove();
+      var ov = document.createElement('div'); ov.id = 'ccFlyFull';
+      ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.94);z-index:99999;display:flex;align-items:center;justify-content:center;flex-direction:column;padding:16px';
+      ov.innerHTML = (addr ? '<div style="color:#fff;font-size:16px;font-weight:800;margin-bottom:10px">📍 ' + escHtml(addr) + '</div>' : '')
+        + '<div style="position:relative;width:min(94vw,960px);aspect-ratio:16/10;overflow:hidden;border-radius:14px;background:#111">'
+        + '<img data-fly-img="1" alt="Aerial fly-around" style="width:100%;height:100%;object-fit:cover;display:block;transition:opacity .45s ease,transform .9s ease">'
+        + '<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);font-size:42px;line-height:1;text-shadow:0 1px 6px rgba(0,0,0,.9)">📍</div>'
+        + '<div style="position:absolute;left:12px;bottom:12px;background:rgba(0,0,0,.65);color:#fff;border-radius:999px;padding:5px 12px;font-size:12px;font-weight:700">📍 ' + escHtml(addr || 'This property') + '</div>'
+        + '</div>'
+        + '<div style="color:rgba(255,255,255,.7);margin-top:10px;font-size:12px">Aerial fly-around — pin lands on this house/lot</div>'
+        + '<div style="margin-top:12px;display:flex;gap:8px">'
+        + '<button type="button" data-fly-replay="1" style="padding:9px 18px;border-radius:10px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:13px;font-weight:800;cursor:pointer">↻ Replay</button>'
+        + '<button type="button" data-fly-close="1" style="padding:9px 18px;border-radius:10px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:13px;font-weight:800;cursor:pointer">Close</button>'
+        + '</div>';
+      document.body.appendChild(ov);
+      var img = ov.querySelector('[data-fly-img]');
+      var timer = null, idx = 0;
+      frames.forEach(function (f) { var pre = new Image(); pre.src = f.url; });
+      function play() {
+        idx = 0; if (timer) clearInterval(timer);
+        img.style.opacity = '1';
+        img.src = frames[0].url;
+        timer = setInterval(function () {
+          idx++;
+          if (idx >= frames.length) { clearInterval(timer); timer = null; return; }
+          img.style.opacity = '0.35';
+          setTimeout(function () {
+            img.src = frames[idx].url;
+            img.style.transform = 'scale(' + (1 + frames[idx].t * 0.12) + ')';
+            img.style.opacity = '1';
+          }, 160);
+        }, 620);
+      }
+      play();
+      ov.addEventListener('click', function (ev) {
+        var t = ev.target;
+        if (t && t.getAttribute && t.getAttribute('data-fly-replay')) { play(); return; }
+        if (t === ov || (t && t.getAttribute && t.getAttribute('data-fly-close'))) {
+          if (timer) clearInterval(timer);
+          ov.remove();
+        }
+      });
       return false;
     } catch (e) { return true; }
   }
@@ -1132,6 +1273,12 @@
     freshAerialLink: freshAerialLink,
     aerialLinkHtml: aerialLinkHtml,
     openAerialFullSize: openAerialFullSize,
+    aerialZoom: aerialZoom,
+    aerialZoomHalf: aerialZoomHalf,
+    aerialUrlAtHalf: aerialUrlAtHalf,
+    flyFrames: flyFrames,
+    flyLinkHtml: flyLinkHtml,
+    openFlyAround: openFlyAround,
     earthViewUrl: earthViewUrl,
     earthLinkHtml: earthLinkHtml,
     lidarRoute: lidarRoute,

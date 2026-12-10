@@ -204,7 +204,9 @@
     if (typeof root !== 'undefined' && root.ccImagery && root.ccImagery.aerialLinkHtml) {
       return '<span class="img-view-actions" style="display:flex;margin:0 0 12px">'
         + root.ccImagery.aerialLinkHtml(full, v.latitude, v.longitude)
+        + (root.ccImagery.flyLinkHtml ? root.ccImagery.flyLinkHtml(full, v.latitude, v.longitude) : '')
         + root.ccImagery.earthLinkHtml(full, v.latitude, v.longitude, { allowAddressFallback: false })
+        + (root.ccImagery.lidarLinkHtml ? root.ccImagery.lidarLinkHtml(full, v.latitude, v.longitude) : '')
         + root.ccImagery.countyGisLinkHtml(v.latitude, v.longitude) + '</span>';
     }
     return '<span class="img-view-actions" style="display:flex;margin:0 0 12px">'
