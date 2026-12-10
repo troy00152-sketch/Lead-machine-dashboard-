@@ -605,6 +605,8 @@
      Conversations Run Comps never loaded it, so a listed house
      showed "listing status not checked" and MAO/LAO got stamped. -->
 <script src="assets/listing-insights.js"></script>
+<link rel="stylesheet" href="/cc-design.css">
+<script src="/cc-design.js" defer></script>
 <script>
   /* Telnyx WebRTC SDK load guard: bundle.js is the real file (the old
      dist/telnyx-rtc.min.js path 404s). If the CDN fails, flag it so the
@@ -4228,6 +4230,60 @@ function renderDndBanner() {
     b.classList.add('hidden');
   });
 }
+
+/* Dec 10, 2026 — Troy: thread click still slow + Conversations design
+   pass. Speed: fast thread fetch (messages first), lazy extras
+   (opportunity/flags/failure codes) after render, per-thread cache
+   rendered instantly on re-click, hover/touch prefetch (peek, never
+   marks read), contact panel deferred off the click path. */
+function threadCache() { if (!state.threadCache) state.threadCache = {}; return state.threadCache; }
+function cacheThreadData(key, data) {
+  if (!key || !data || !data.thread) return;
+  var c = threadCache();
+  var prevOpp = c[key] && c[key].thread ? c[key].thread.opportunity : null;
+  if (!data.thread.opportunity && prevOpp) data.thread.opportunity = prevOpp;
+  c[key] = data;
+  var keys = Object.keys(c);
+  if (keys.length > 30) delete c[keys[0]];
+}
+function deferPanel(gen, key) {
+  var run = function () {
+    if (gen !== state.threadGen || state.selectedKey !== key) return;
+    renderContactPanel();
+  };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(function () { setTimeout(run, 0); });
+  else setTimeout(run, 0);
+}
+function loadThreadExtras(phone, gen, key, peek) {
+  setTimeout(function () { loadThreadExtrasNow(phone, gen, key, peek); }, 600);
+}
+function loadThreadExtrasNow(phone, gen, key, peek) {
+  api('?action=thread-extras&phone=' + encodeURIComponent(phone) + (peek ? '&peek=1' : '')).then(function (d) {
+    if (gen !== state.threadGen || state.selectedKey !== key || !state.selectedThread) return;
+    var changed = false;
+    if (d && d.opportunity) { state.selectedThread.opportunity = d.opportunity; changed = true; }
+    if (d && d.failureCodes) {
+      (state.selectedThread.messages || []).forEach(function (m) {
+        var f = m && m.id && d.failureCodes[m.id];
+        if (f && m.failureCode !== f.failureCode) { m.failureCode = f.failureCode; m.failureReason = f.failureReason; changed = true; }
+      });
+    }
+    if (typeof renderOppChip === 'function') renderOppChip();
+    if (changed && state.panelTab === 'actions') renderContactPanel();
+    if (changed) renderMessages();
+    var c = threadCache()[key];
+    if (c && c.thread) c.thread.opportunity = state.selectedThread.opportunity || null;
+  }).catch(function () { /* extras are best-effort; messages already shown */ });
+}
+var prefetching = {};
+function prefetchThread(key) {
+  var entry = (state.threads || []).find(function (t) { return t.key === key; });
+  if (!entry || threadCache()[key] || prefetching[key]) return;
+  prefetching[key] = true;
+  api('?action=thread&fast=1&peek=1&phone=' + encodeURIComponent(entry.phone)).then(function (d) {
+    cacheThreadData(key, d);
+  }).catch(function () {}).then(function () { delete prefetching[key]; });
+}
 async function selectThread(key, opts) {
   // A notification tap hands us a phone, not a thread key (a stuck-call
   // flag's key is a callControlId, not a thread key) — resolve the
@@ -4271,7 +4327,18 @@ async function selectThread(key, opts) {
   // the thread himself. The server honors peek=1 (no mark-read save,
   // no bell-flag resolve, markedRead 0).
   var peek = !!(opts && opts.peek);
-  var data = await api('?action=thread&phone=' + encodeURIComponent(phone) + (peek ? '&peek=1' : ''));
+  var cached = threadCache()[threadKey];
+  var renderedFromCache = false;
+  if (cached && cached.thread && opts && opts.atTop) {
+    renderedFromCache = true;
+    state.selectedThread = cached.thread;
+    state.selectedContact = cached.contact || null;
+    state.selectedDnd = cached.dnd || null;
+    if (opts.atTop) state.msgCap = 50;
+    renderThreadHead();
+    renderMessages({ atTop: true });
+  }
+  var data = await api('?action=thread&fast=1&phone=' + encodeURIComponent(phone) + (peek ? '&peek=1' : ''));
   if (myGen !== state.threadGen) return; // a newer load started — its response owns the pane
   state.peekOpen = peek;
   if (myGen !== state.threadGen) return; // a newer load started — its response owns the pane
@@ -4284,7 +4351,13 @@ async function selectThread(key, opts) {
   // Guarded: selectThread is also driven in vm sandboxes (the
   // second-click tests) that extract it alone — a missing helper
   // must not crash the thread open.
-  if (typeof loadHlContactForPanel === 'function') loadHlContactForPanel(phone).catch(function () { /* panel renders from the enrollment record alone */ });
+  if (data.thread && !data.thread.opportunity && cached && cached.thread) data.thread.opportunity = cached.thread.opportunity || null;
+  if (data.thread && data.opportunity) data.thread.opportunity = data.opportunity;
+  cacheThreadData(threadKey, data);
+  setTimeout(function () {
+    if (myGen !== state.threadGen) return;
+    if (typeof loadHlContactForPanel === 'function') loadHlContactForPanel(phone).catch(function () { /* panel renders from the enrollment record alone */ });
+  }, 0);
   state.openrouter = { busy: false, status: null, text: '', model: '', provider: '', offerPrice: '', offerTerms: '' };
   state.panelComps = freshPanelComps();
   // Dec 4, 2026 — Conversations speed: the open renders only the
@@ -4303,7 +4376,8 @@ async function selectThread(key, opts) {
   state.newDividerAt = newDividerIndex(data.thread, state.markedRead);
   renderThreadHead();
   renderMessages({ atTop: !!(opts && opts.atTop), toBottom: !!(opts && opts.toBottom) });
-  renderContactPanel();
+  deferPanel(myGen, threadKey);
+  loadThreadExtras(phone, myGen, threadKey, peek);
   // A real open lands on the conversation itself (top of the view,
   // first message readable) — row tap, bell tap, deep link. A
   // re-select after sending just re-renders; the page stays put.
@@ -7030,7 +7104,8 @@ async function reloadSelectedThread() {
   var t = state.selectedThread;
   if (!t) return;
   try {
-    var data = await api('?action=thread&phone=' + encodeURIComponent(t.phone));
+    var data = await api('?action=thread&fast=1&phone=' + encodeURIComponent(t.phone));
+    if (data.thread && !data.thread.opportunity) data.thread.opportunity = t.opportunity || null;
     state.selectedThread = data.thread;
     renderMessages();
   } catch (e) { /* the call entry lands on the next refresh */ }
@@ -7468,13 +7543,14 @@ async function refreshOpenThread() {
   var myGen = (state.threadGen = (state.threadGen || 0) + 1);
   // A peek-opened thread stays a peek on refresh — the 10 s tick
   // must not mark it read behind Troy.
-  var data = await api('?action=thread&phone=' + encodeURIComponent(entry.phone) + (state.peekOpen ? '&peek=1' : ''));
+  var data = await api('?action=thread&fast=1&phone=' + encodeURIComponent(entry.phone) + (state.peekOpen ? '&peek=1' : ''));
   if (myGen !== state.threadGen) return; // a newer load started — its response owns the pane
   var before = state.selectedThread ? state.selectedThread.messages.length : 0;
   var beforeSig = state.selectedThread ? (state.selectedThread.messages || []).map(function (m) { return (m.id || '') + ':' + (m.status || ''); }).join('|') : '';
   // The "New" divider belongs to the open, not the refresh — a refresh
   // re-render keeps the stored index (P23); only a fresh open recomputes it.
   var keepDivider = state.newDividerAt;
+  if (data.thread && !data.thread.opportunity && state.selectedThread) data.thread.opportunity = state.selectedThread.opportunity || null;
   state.selectedThread = data.thread;
   state.selectedContact = data.contact || null;
   state.selectedDnd = data.dnd || null;
@@ -7653,6 +7729,10 @@ function init() {
     var t = ev.touches && ev.touches[0];
     touchStartPos = t ? { x: t.clientX, y: t.clientY } : null;
   }, { passive: true });
+  threadListEl.addEventListener('mouseover', function (ev) {
+    var item = (ev.target && ev.target.closest) ? ev.target.closest('[data-key]') : null;
+    if (item) prefetchThread(item.getAttribute('data-key'));
+  });
   threadListEl.addEventListener('touchend', function (ev) {
     if (ev.target.closest && ev.target.closest('.row-check')) return; // a checkbox tap selects, never opens
     var item = ev.target.closest ? ev.target.closest('[data-key]') : null;
