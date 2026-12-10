@@ -810,9 +810,12 @@ async function samEnabled(event) {
 //   * the dialed number is not a seller-pool number — every other
 //     number keeps the proven browser path.
 // The numbers are the telnyx-lib sender pools — one source of
-// truth, not a second list. Every pool number must also be imported
-// into ElevenLabs and assigned to Sam (Carolina Nov 27, Indianapolis
-// Dec 1, Alabama Dec 9) or the Sam leg cannot answer.
+// truth, not a second list — plus Irish's five dedicated Birmingham
+// dialer numbers from the dialer store (Dec 9, Troy: missed calls
+// from her dialer roll to Sam too; see irishSamNumbers). Every such
+// number must also be imported into ElevenLabs and assigned to Sam
+// (Carolina Nov 27, Indianapolis Dec 1, Alabama Dec 9; Irish's five
+// when bought) or the Sam leg cannot answer.
 // SAM_BYPASS_NUMBERS still governs the buyer-blast forward below
 // (Troy/Paula/GV test calls to a blast number ring Troy, never
 // forward).
@@ -822,7 +825,25 @@ function samBypassNumbers() {
   if (!raw) return SAM_BYPASS_DEFAULT.slice();
   return raw.split(',').map((s) => telnyxLib.digitsOnly(s)).filter(Boolean);
 }
-function isSamCall(fromStr, toStr) {
+// Irish's dialer numbers (Troy, Dec 9, 2026 ~8:33 PM): her five
+// dedicated Birmingham numbers live in the dialer store
+// ('irish-caller'), NOT in SENDER_POOLS — they must never join the
+// SMS rotation. Inbound callbacks to them get the same treatment as
+// seller numbers: ring Troy/Irish first, missed rolls to Sam, Sam
+// books on Troy's calendar. Read fresh per inbound call so saving
+// her numbers in the dialer pane is the only wiring step (plus the
+// ElevenLabs import below). Fail-soft: a store blip means no Irish
+// numbers this call — the browser path still rings, never a drop.
+async function irishSamNumbers(event) {
+  try {
+    const nums = await engine.irishPoolNumbers(event);
+    return Array.isArray(nums) ? nums : [];
+  } catch (e) {
+    console.error('[telnyx-voice-webhook] Irish numbers read failed:', (e && e.message) || e);
+    return [];
+  }
+}
+function isSamCall(fromStr, toStr, extraNumbers) {
   let toKey = '';
   try {
     toKey = telnyxLib.phoneKey(toStr || '');
@@ -830,7 +851,7 @@ function isSamCall(fromStr, toStr) {
     return false;
   }
   const pools = (telnyxLib.SENDER_POOLS) || {};
-  const pool = [...(pools.carolina || []), ...(pools.indianapolis || []), ...(pools.alabama || [])];
+  const pool = [...(pools.carolina || []), ...(pools.indianapolis || []), ...(pools.alabama || []), ...(extraNumbers || [])];
   const samKeys = pool.map((n) => {
     try {
       return telnyxLib.phoneKey(n);
@@ -1176,7 +1197,7 @@ async function handleInboundCall(evt, event) {
   // twice. Sam on/off gate (Nov 27): when Sam is off, or mode is
   // 'off' / 'suggest' (no voice draft UI exists), the call routes to
   // Troy's browser instead of Sam — the caller still reaches a human.
-  if (isSamCall(fromStr, toStr)) {
+  if (isSamCall(fromStr, toStr, await irishSamNumbers(event))) {
     const gate = await samEnabled(event);
     if (gate.enabled) {
       // Troy Dec 9 ~5:50 PM: ring Troy personally first; no answer
@@ -2045,6 +2066,8 @@ exports._test = {
   verifySignature,
   logMissedCallBackstop,
   samEnabled,
+  isSamCall,
+  irishSamNumbers,
   setVoiceLib(v) {
     deps.voiceLib = v || null;
   },

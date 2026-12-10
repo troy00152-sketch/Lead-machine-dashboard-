@@ -276,23 +276,23 @@
       </section>
 
       <!-- Irish's calling numbers (Troy's full login only — Dec 6, 2026
-           scope lock): FIVE brand-new Indy numbers, rotating as her
+           scope lock): FIVE brand-new Birmingham numbers, rotating as her
            caller ID. Set here when Troy says ready (nothing is bought
            or pulled from this page). Until then the line below reads
            "none assigned yet" and her dialer refuses to dial instead
            of falling back to a shared-pool number. The HighLevel 317
            number is never accepted here. -->
       <section class="pane hidden" id="irishNumbersPane" aria-label="Irish's calling numbers" style="margin-top:12px">
-        <div class="pane-head"><h2>Irish's calling numbers — Indianapolis</h2></div>
+        <div class="pane-head"><h2>Irish's calling numbers — Birmingham</h2></div>
         <div class="pane-body">
           <div class="note" id="irishNumbersCurrent">No numbers assigned yet.</div>
-          <label class="lbl" for="irishNumbersBox" style="margin-top:8px">Her five Indy numbers — one per line (317 area code only)</label>
-          <textarea class="field" id="irishNumbersBox" rows="5" placeholder="(317) 555-0101&#10;(317) 555-0102"></textarea>
+          <label class="lbl" for="irishNumbersBox" style="margin-top:8px">Her five Birmingham numbers — one per line (205/659 area code only)</label>
+          <textarea class="field" id="irishNumbersBox" rows="5" placeholder="(205) 555-0101&#10;(205) 555-0102"></textarea>
           <div class="row" style="margin-top:8px">
             <button class="btn small" id="irishNumbersSaveBtn" type="button">Save Irish's numbers</button>
             <span class="note" id="irishNumbersMsg"></span>
           </div>
-          <div class="note" style="margin-top:6px">Her calls dial ONLY on these numbers, rotating. Never a shared Indy SMS pool number, never the old 317 number. Saving replaces the whole set.</div>
+          <div class="note" style="margin-top:6px">Her calls dial ONLY on these numbers, rotating. Never a shared Alabama SMS pool number, never the old 317 number. Saving replaces the whole set. Missed callbacks to these numbers ring first, then roll to Sam, who answers and books.</div>
         </div>
       </section>
 
@@ -517,7 +517,7 @@ var CALL_API = '/.netlify/functions/cc-call-api';
 var CONV_API = '/.netlify/functions/cc-conversations-api';
 var SCRIBE_API = '/.netlify/functions/cc-scribe'; // call transcripts (Dec 3, 2026)
 var PROXY_API = '/.netlify/functions/cc-recording-proxy'; // recording playback (Dec 3, 2026 — see recProxyUrl)
-var MARKET_LABELS = { indianapolis: 'Indianapolis', carolina: 'Carolina', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida', irish: "Irish's numbers" };
+var MARKET_LABELS = { indianapolis: 'Indianapolis', carolina: 'Carolina', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida', alabama: 'Alabama', irish: "Irish's numbers" };
 var DIALER_BUILD = '2026-12-06-irish'; // visible build stamp (list pane) — Troy can confirm the fresh page at a glance
 window.__DIALER_BUILD = DIALER_BUILD;
 var DISPOSITIONS = ['Hot Lead', 'Appointment Set', 'Not Interested', 'Wrong Number', 'DNC', 'Callback Later', 'No Answer', 'Voicemail', 'Machine'];
@@ -525,7 +525,7 @@ var DISPOSITIONS = ['Hot Lead', 'Appointment Set', 'Not Interested', 'Wrong Numb
 var state = {
   config: null,
   tier: 'full',
-  irishPool: null, // {numbers: [...], count} — her five dedicated Indy numbers, or null until loaded
+  irishPool: null, // {numbers: [...], count} — her five dedicated Birmingham numbers, or null until loaded
   session: null,
   recordings: [],
   transcripts: {}, // recordingId -> { text, cost_usd } or { transcribed: true }
@@ -631,7 +631,7 @@ async function loadConfig() {
   state.tier = (cfg && cfg.tier) || 'full';
   applyTier();
   loadIrishListSummary().catch(function () { /* summary is nice-to-have */ });
-  // Her five dedicated Indy numbers (or the empty state): loaded
+  // Her five dedicated Birmingham numbers (or the empty state): loaded
   // separately so the readiness below can use them.
   loadIrishCaller().catch(function () { /* empty state shows instead */ });
   var notReady = !cfg || !cfg.configured;
@@ -695,7 +695,7 @@ function applyTier() {
   renderIrishNumbers();
 }
 
-/* ---------- Irish's five dedicated Indy numbers ---------- */
+/* ---------- Irish's five dedicated Birmingham numbers ---------- */
 /* Loads ?action=irish-caller and renders every surface that shows
    her numbers: her own numbers line (Irish tier), Troy's config pane
    (full tier), and the manual-dial "Call from" list. Empty state
@@ -2778,12 +2778,12 @@ function renderManualFrom() {
   var row = document.getElementById('manualFromRow');
   var opts = [];
   // Dec 6, 2026 — Irish tier: the "Call from" list is ONLY her five
-  // dedicated Indy numbers. She never sees the shared market pools,
+  // dedicated Birmingham numbers. She never sees the shared market pools,
   // and the HighLevel number is not in any list the page can show.
   if (state.tier === 'irish') {
     var hers = (state.irishPool && state.irishPool.numbers) || [];
     opts = hers.map(function (n) {
-      return { value: n, label: fmtPhone(n) + ' · Your Indy number' };
+      return { value: n, label: fmtPhone(n) + ' · Your Birmingham number' };
     });
   } else if (manualNumbers && Array.isArray(manualNumbers.flat) && manualNumbers.flat.length) {
     opts = manualNumbers.flat.map(function (n) {
