@@ -1945,7 +1945,7 @@ async function updateMapPins(leads){
         if(!ccIsUSCoords(lat,lon)){ _geoCache.set(key,null); }
         else{
           _geoCache.set(key,{lat:lat,lon:lon});
-          const m=L.marker([lat,lon]).addTo(ccMap).bindPopup((typeof ccImagery!=='undefined'&&ccImagery.addressLabelHtml?ccImagery.addressLabelHtml(addr):esc(addr))+' — score '+(lead.score!=null?Math.round(lead.score*10):'—')+' '+(typeof ccImagery!=='undefined'?ccImagery.aerialLinkHtml(addr,lat,lon):'')+' '+(typeof ccImagery!=='undefined'?ccImagery.earthLinkHtml(addr,lat,lon):'')+' '+(typeof ccImagery!=='undefined'?ccImagery.countyGisLinkHtml(lat,lon):''));
+          const m=L.marker([lat,lon]).addTo(ccMap).bindPopup((typeof ccImagery!=='undefined'&&ccImagery.addressLabelHtml?ccImagery.addressLabelHtml(addr):esc(addr))+' — score '+(lead.score!=null?Math.round(lead.score*10):'—')+' '+(typeof ccImagery!=='undefined'?ccImagery.aerialLinkHtml(addr,lat,lon):'')+' '+(typeof ccImagery!=='undefined'&&ccImagery.flyLinkHtml?ccImagery.flyLinkHtml(addr,lat,lon):'')+' '+(typeof ccImagery!=='undefined'?ccImagery.earthLinkHtml(addr,lat,lon):'')+' '+(typeof ccImagery!=='undefined'&&ccImagery.lidarLinkHtml?ccImagery.lidarLinkHtml(addr,lat,lon):'')+' '+(typeof ccImagery!=='undefined'?ccImagery.countyGisLinkHtml(lat,lon):''));
           ccMarkers.push(m);
         }
       }else{_geoCache.set(key,null);}
@@ -1963,7 +1963,7 @@ function addMapPin(lat,lng,label){
      geocoded to Indonesia) must not move the map; the fresh-aerial link
      in the popup is disabled by the cc-imagery US-bounds guard as well. */
   if(!ccIsUSCoords(lat,lng))return;
-  const m=L.marker([lat,lng]).addTo(ccMap).bindPopup(((typeof ccImagery!=='undefined'&&ccImagery.addressLabelHtml&&ccImagery.addressLabelHtml(label||''))||esc(label||''))+' '+(typeof ccImagery!=='undefined'?ccImagery.aerialLinkHtml(label||'',lat,lng):'')+' '+(typeof ccImagery!=='undefined'?ccImagery.earthLinkHtml(label||'',lat,lng):'')+' '+(typeof ccImagery!=='undefined'?ccImagery.countyGisLinkHtml(lat,lng):''));
+  const m=L.marker([lat,lng]).addTo(ccMap).bindPopup(((typeof ccImagery!=='undefined'&&ccImagery.addressLabelHtml&&ccImagery.addressLabelHtml(label||''))||esc(label||''))+' '+(typeof ccImagery!=='undefined'?ccImagery.aerialLinkHtml(label||'',lat,lng):'')+' '+(typeof ccImagery!=='undefined'&&ccImagery.flyLinkHtml?ccImagery.flyLinkHtml(label||'',lat,lng):'')+' '+(typeof ccImagery!=='undefined'?ccImagery.earthLinkHtml(label||'',lat,lng):'')+' '+(typeof ccImagery!=='undefined'&&ccImagery.lidarLinkHtml?ccImagery.lidarLinkHtml(label||'',lat,lng):'')+' '+(typeof ccImagery!=='undefined'?ccImagery.countyGisLinkHtml(lat,lng):''));
   ccMarkers.push(m);
   ccMap.setView([lat,lng],15);
 }

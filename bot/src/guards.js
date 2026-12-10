@@ -94,7 +94,7 @@ const NOT_OWNER_SOLD_PATTERNS = [
 // patterns, so "haven't sold yet, stop texting me" still seals as opt-out.
 const NOT_SOLD_YET_PATTERNS = [
   /\bnot (yet )?sold\b/,
-  /\b(haven't|hasn't|hadn't|have not|has not|never) sold\b/,
+  /\b(haven'?t|hasn'?t|hadn'?t|have not|has not|never) sold\b/,
   /\bsold\b[^.]*\bnot yet\b/,
   // Nov 6: the "has been sold" patterns above need "been sold" negations
   // too — "never has been sold" / "has not been sold yet" are live sellers.
@@ -194,11 +194,23 @@ const SPAM_SIGNALS = [
   /[A-Z]{12,}/g, // long shouting runs
 ];
 
+// Dec 10, 2026 audit: "don't call me before eleven" is a TIME WINDOW,
+// not an opt-out (Troy rule). A don't-call/text clause bounded by
+// before/until/after + a time/daypart must not seal. Any other
+// opt-out language in the same message still seals.
+const TIME_WINDOW_RESTRICTION = /\b(don'?t|do not|never|no)\b[^.]*\b(call|text|contact|message|ring|phone)\b[^.]*\b(before|until|after|till)\b[^.]*\b(\d{1,2}(:\d{2})?\s*([ap]\.?m\.?)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight|morning|afternoon|evening|night|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/;
+function isOnlyTimeWindowRestriction(text) {
+  if (!TIME_WINDOW_RESTRICTION.test(text)) return false;
+  const rest = text.replace(TIME_WINDOW_RESTRICTION, ' ');
+  return !/\b(stop|unsubscribe|leave me alone|not interested|not selling|remove me|delete my)\b/.test(rest)
+    && !/\b(don'?t|do not|never)\b[^.]*\b(text|contact|call|message|bother)\b/.test(rest);
+}
 function isOptOut(rawText) {
   const text = normalize(rawText);
   if (!text) return false;
   const bare = text.replace(/[^a-z]/g, '');
   if (SINGLE_WORD_OPTOUT.has(bare)) return true;
+  if (isOnlyTimeWindowRestriction(text)) return false;
   return OPTOUT_PATTERNS.some((re) => re.test(text));
 }
 
@@ -222,6 +234,7 @@ function isHardOptOut(rawText) {
   if (!text) return false;
   const bare = text.replace(/[^a-z]/g, '');
   if (SINGLE_WORD_OPTOUT.has(bare)) return true;
+  if (isOnlyTimeWindowRestriction(text)) return false;
   return HARD_OPTOUT_PATTERNS.some((re) => re.test(text));
 }
 
@@ -381,7 +394,7 @@ const LISTED_PATTERNS = [
 // yet" / "never been listed" must all stay live (Dec 4, 2026, Paul fix).
 const NOT_LISTED_YET_PATTERNS = [
   /\bnot (yet )?(been )?listed\b/,
-  /\b(haven't|hasn't|have not|has not|never) (been )?listed\b/,
+  /\b(haven'?t|hasn'?t|have not|has not|never) (been )?listed\b/,
   /\bnot on the market\b/,
   // Dec 10, 2026: the new MLS shapes need their negations too —
   // "not on MLS" / "isn't on the listing" / "never been on MLS" are
@@ -1213,6 +1226,7 @@ const PRICE_ASK_PATTERNS = [
   /\bhow much (is it worth|can i get|would i get)\b/,
   /\bmake me (an |and |the )?offer\b/, // Nov 13: typo-hardened — "and" for "an", "the", or no article (Troy's live test texted "Make me and offer" and the exact-phrase pattern missed it)
   /\bjust (make|give) (me )?(an? )?(offer|number)\b/,
+  /\b(make|send|give) (me )?(an |and |the )?offer\b/, // Dec 10 audit: bare "make an offer" (no "me") is Troy's literal trigger — was missed
   /\b(give|send|tell) me (a|your|an|the) ?(offer|price|number|figure)\b/,
   /\bwhat'?s it worth\b/,
   /\byour (offer|price|number)\b/,
