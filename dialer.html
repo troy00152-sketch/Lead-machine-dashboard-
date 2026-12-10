@@ -294,6 +294,10 @@
             <button class="btn small" id="irishNumbersSaveBtn" type="button">Save Irish's numbers</button>
             <span class="note" id="irishNumbersMsg"></span>
           </div>
+          <div class="row" style="margin-top:10px">
+            <button class="btn small" id="irishAccessBtn" type="button">Irish dialer: checking…</button>
+            <span class="note" id="irishAccessMsg">Troy's switch — OFF shuts her dialing down at any time.</span>
+          </div>
           <div class="note" style="margin-top:6px">Her calls dial ONLY on these numbers, rotating. Never a shared Alabama SMS pool number, never the old 317 number. Saving replaces the whole set. Missed callbacks to these numbers ring first, then roll to Sam, who answers and books.</div>
         </div>
       </section>
@@ -774,6 +778,29 @@ async function saveIrishNumbers() {
     if (box) box.value = '';
   } catch (e) {
     if (msg) msg.textContent = 'Could not save: ' + (e && e.message ? e.message : e);
+  }
+}
+var irishAccessEnabled = true;
+function renderIrishAccess() {
+  var btn = document.getElementById('irishAccessBtn');
+  if (btn) btn.textContent = irishAccessEnabled ? 'Irish dialer: ON — tap to shut down' : 'Irish dialer: OFF — tap to turn on';
+}
+async function loadIrishAccess() {
+  try {
+    var data = await api('?action=irish-access');
+    irishAccessEnabled = !(data && data.access && data.access.enabled === false);
+  } catch (e) { /* default ON */ }
+  renderIrishAccess();
+}
+async function toggleIrishAccess() {
+  var msg = document.getElementById('irishAccessMsg');
+  try {
+    var data = await api('', { action: 'set-irish-access', enabled: !irishAccessEnabled });
+    irishAccessEnabled = !!(data && data.access && data.access.enabled);
+    renderIrishAccess();
+    if (msg) msg.textContent = irishAccessEnabled ? 'Irish dialer is ON.' : 'Irish dialer is OFF — she cannot dial until you turn it back on.';
+  } catch (e) {
+    if (msg) msg.textContent = 'Could not switch: ' + (e && e.message ? e.message : e);
   }
 }
 function showListSourceFields() {
@@ -3443,6 +3470,8 @@ function initListeners() {
   on('irishUploadReplaceBtn', 'click', function () { uploadIrishList('replace'); });
   on('irishUploadAddBtn', 'click', function () { uploadIrishList('append'); });
   on('irishNumbersSaveBtn', 'click', function () { saveIrishNumbers(); });
+  on('irishAccessBtn', 'click', function () { toggleIrishAccess(); });
+  loadIrishAccess();
   on('audioBtn', 'click', connectAudio);
   on('inboundAnswerBtn', 'click', function () { answerInboundCall(); });
   on('inboundDeclineBtn', 'click', function () { declineInboundCall(); });

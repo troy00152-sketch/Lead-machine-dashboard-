@@ -153,6 +153,7 @@ const HOT_LEADS_KEY = 'hot-leads';
 const CALLED_LOG_KEY = 'called-log';
 const IRISH_LIST_KEY = 'irish-list';
 const IRISH_CALLER_KEY = 'irish-caller';
+const IRISH_ACCESS_KEY = 'irish-access'; // Troy's shut-down switch (Dec 9, 2026)
 const IRISH_CALLER_MAX = 5; // Troy's scope lock: FIVE Birmingham numbers, rotating
 const IRISH_MARKET = 'alabama'; // Troy, Dec 9, 2026: switched Indy -> Birmingham
 const IRISH_AREA_CODES = ['205', '659']; // Birmingham, AL (205 + 659 overlay)
@@ -610,6 +611,22 @@ async function loadIrishCaller(event) {
 async function saveIrishCallerDoc(doc, event) {
   const s = dialerStore(event);
   await writeJson(s, IRISH_CALLER_KEY, doc);
+  return doc;
+}
+// ---- Irish access on/off (Troy, Dec 9, 2026: "we can shut it down
+// at any time") ----
+// Team-only switch, default ON when no doc exists. OFF blocks her
+// tier from building/starting a session (and cc-call-api blocks her
+// manual dials); Troy's full login is never affected.
+async function loadIrishAccess(event) {
+  const s = dialerStore(event);
+  const doc = (await readJson(s, IRISH_ACCESS_KEY)) || null;
+  if (!doc || typeof doc.enabled !== 'boolean') return { enabled: true, updatedAt: null, updatedBy: null };
+  return doc;
+}
+async function saveIrishAccessDoc(doc, event) {
+  const s = dialerStore(event);
+  await writeJson(s, IRISH_ACCESS_KEY, doc);
   return doc;
 }
 // irishPoolNumbers(event) -> her dedicated numbers (or [] when none
@@ -1149,6 +1166,7 @@ exports.handler = async (event) => {
         // shows the empty state and Start stays off for her tier.
         irishPool: { count: irishNumbers.length, numbers: irishNumbers },
         irishReady: irishNumbers.length > 0,
+        irishAccess: await loadIrishAccess(event),
       });
     }
 
@@ -1279,6 +1297,20 @@ exports.handler = async (event) => {
       return ok({ caller: { numbers: doc.numbers, count: doc.numbers.length, updatedAt: doc.updatedAt, updatedBy: doc.updatedBy } });
     }
 
+    // ---- Irish access on/off: read / set (set = full login only) ----
+    if (action === 'irish-access') {
+      return ok({ access: await loadIrishAccess(event) });
+    }
+    if (action === 'set-irish-access') {
+      if (ccAuth.authTier(event) !== 'full') {
+        return json(403, { error: 'Only the full dashboard login switches Irish access on or off.' });
+      }
+      if (!body || typeof body.enabled !== 'boolean') return bad('enabled must be true or false.');
+      const doc = { enabled: body.enabled, updatedAt: Date.now(), updatedBy: 'full' };
+      await saveIrishAccessDoc(doc, event);
+      return ok({ access: doc });
+    }
+
     // ---- manual dials burn the number too ----
     if (action === 'log-called') {
       const phoneRaw = body && body.phone ? String(body.phone) : '';
@@ -1301,6 +1333,9 @@ exports.handler = async (event) => {
 
     if (action === 'create-session') {
       const tier = ccAuth.authTier(event);
+      if (tier === 'irish' && !(await loadIrishAccess(event)).enabled) {
+        return json(403, { error: 'Dialing is switched off right now — Troy will turn it back on when ready.' });
+      }
       const existing = await loadSession(event);
       if (existing && (existing.status === 'running' || existing.status === 'connected')) {
         return bad('A dialer session is already running — stop it before creating a new one.');
@@ -1431,6 +1466,9 @@ exports.handler = async (event) => {
       if (!session) return bad('No session — create one first.');
       if (ccAuth.authTier(event) === 'irish' && session.callerPool !== 'irish') {
         return json(403, { error: 'Calling access only — that session is not part of the calling login.' });
+      }
+      if (ccAuth.authTier(event) === 'irish' && !(await loadIrishAccess(event)).enabled) {
+        return json(403, { error: 'Dialing is switched off right now — Troy will turn it back on when ready.' });
       }
       // Nov 28: never dial the wrong list. The page sends the id of
       // the session it built; if the stored session is a different

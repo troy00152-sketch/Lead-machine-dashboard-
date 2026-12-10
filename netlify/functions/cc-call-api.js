@@ -49,6 +49,7 @@ const CONV_STORE = 'cc-conversations';
 const THREAD_CALLS_KEY = 'thread-calls';
 const CREDENTIAL_KEY = 'voice-credential';
 const IRISH_CALLER_KEY = 'irish-caller'; // her five dedicated Birmingham numbers (cc-dialer-api sets them)
+const IRISH_ACCESS_KEY = 'irish-access'; // Troy's shut-down switch (cc-dialer-api sets it)
 const SIP_DOMAIN = 'sip.telnyx.com';
 
 // Actions the Irish calling login may run: the manual-call actions
@@ -65,6 +66,12 @@ const IRISH_ALLOWED_ACTIONS = new Set([
 // ('irish-caller' key, set by Troy's full login via cc-dialer-api).
 // Absent until Troy supplies them — a manual dial then refuses
 // outright, never silently falling back to a shared-pool number.
+async function irishAccessEnabled(event) {
+  try {
+    const doc = await readJson(dialerStore(event), IRISH_ACCESS_KEY);
+    return !(doc && doc.enabled === false);
+  } catch (e) { return true; }
+}
 async function loadIrishCaller(event) {
   try {
     const doc = await readJson(dialerStore(event), IRISH_CALLER_KEY);
@@ -461,6 +468,10 @@ exports.handler = async (event) => {
     const lib = telnyxLib();
 
     if (action === 'start') {
+      // Troy's shut-down switch: OFF = her manual dials refuse too.
+      if (isIrish && !(await irishAccessEnabled(event))) {
+        return json(403, { error: 'Dialing is switched off right now — Troy will turn it back on when ready.' });
+      }
       if (!isVoiceConfigured(v)) {
         return json(503, { configured: false, error: 'voice not configured' });
       }
