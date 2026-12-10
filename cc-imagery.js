@@ -521,6 +521,163 @@
     return '<span class="img-view-link disabled" title="' + escHtml(reason) + '">🌐 Google Earth 3D — no location</span>';
   }
 
+
+  /* ---------------- LiDAR hillshade (Dec 10, 2026 — Troy) ------------- */
+  /* Free bare-earth LiDAR DEM hillshade, wired like Google Earth:
+     button on the property, click opens in-page centered on the
+     house/lot, red pin + address, zoomable. Coverage verified live
+     Dec 10: Indiana GIO 2016-2020 QL2 DEM (IN), NC OneMap statewide
+     LiDAR DEM03 hillshade (NC), USGS 3DEP 1m DEM everywhere else in
+     the US (nationwide — new markets inherit it). Bare-earth only:
+     terrain shape, NOT roof/interior condition, no tarps/canopy.
+     3DEP export is slow/flaky (504s Dec 10 at 140m/800px; 280m and
+     smaller sizes returned 200) — fetch on click only, retry once,
+     then a clear retry state, never a broken image. */
+  var LIDAR_ZOOMS = [560, 280, 140, 70]; /* half-box meters, out -> in */
+  var LIDAR_SIZES = { 560: '800,500', 280: '800,500', 140: '512,320', 70: '384,240' };
+  function lidarRoute(lat, lng) {
+    if (!hasCoords(lat, lng) || !isUSCoords(lat, lng)) return null;
+    if (inBbox(lat, lng, [37.7, -88.1, 41.8, -84.8])) {
+      return { id: 'indiana-dem', label: 'Indiana 2016–2020 QL2 LiDAR DEM',
+        base: 'https://di-ingov.img.arcgis.com/arcgis/rest/services/DynamicWebMercator/Indiana_2016_2020_DEM/ImageServer/exportImage',
+        hillshadeRule: true };
+    }
+    if (inBbox(lat, lng, [33.8, -84.4, 36.6, -75.4])) {
+      return { id: 'nc-dem03', label: 'NC OneMap statewide LiDAR DEM',
+        base: 'https://services.nconemap.gov/secure/rest/services/Elevation/DEM03_hillshade/ImageServer/exportImage',
+        hillshadeRule: false };
+    }
+    return { id: 'usgs-3dep', label: 'USGS 3DEP DEM',
+      base: 'https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage',
+      hillshadeRule: true };
+  }
+  function lidarUrl(lat, lng, halfMeters) {
+    var route = lidarRoute(lat, lng);
+    if (!route) return null;
+    var half = LIDAR_ZOOMS.indexOf(Number(halfMeters)) >= 0 ? Number(halfMeters) : 280;
+    var url = route.base + '?bbox=' + bboxAround(lat, lng, half)
+      + '&bboxSR=3857&imageSR=3857&size=' + LIDAR_SIZES[half] + '&format=jpg&f=image';
+    if (route.hillshadeRule) url += '&renderingRule=' + encodeURIComponent('{"rasterFunction":"Hillshade"}');
+    return { url: url, label: route.label, source: route.id, halfMeters: half };
+  }
+  /* Next half-box when zooming: dir +1 = in (smaller box), -1 = out.
+     Clamped at both ends; unknown current -> default 280. */
+  function lidarZoomHalf(current, dir) {
+    var i = LIDAR_ZOOMS.indexOf(Number(current));
+    if (i < 0) i = 1;
+    i = Math.max(0, Math.min(LIDAR_ZOOMS.length - 1, i + (Number(dir) > 0 ? 1 : -1)));
+    return LIDAR_ZOOMS[i];
+  }
+  function lidarErrorHtml(addr) {
+    return '<div data-lidar-error="1" style="color:#fff;text-align:center;max-width:520px;padding:24px">'
+      + '<div style="font-size:16px;font-weight:700;margin-bottom:8px">LiDAR view didn\'t load for this property</div>'
+      + '<div style="color:rgba(255,255,255,.75);font-size:13px;line-height:1.5">The county is covered — the free map service timed out. '
+      + 'Retry, or use Fresh aerial / Google Earth for this house.</div></div>';
+  }
+  /* Live "⛰️ LiDAR" button or disabled span. Coords-only like the
+     aerial: ZIP centroid / no coords / non-US -> disabled with reason,
+     never a pin on the wrong place. Address is never geocoded. */
+  function lidarLinkHtml(addr, lat, lng, opts) {
+    opts = opts || {};
+    if (!opts.coordsOnly) {
+      var link = lidarUrl(lat, lng, 280);
+      if (link) {
+        return '<a class="img-view-link secondary" href="' + escHtml(link.url) + '" target="_blank" rel="noopener"'
+          + ' data-lidar-lat="' + escHtml(lat) + '" data-lidar-lng="' + escHtml(lng) + '"'
+          + ' data-lidar-address="' + escHtml(addr || '') + '" data-lidar-half="280"'
+          + ' onclick="return ccImagery.openLidar(this)">⛰️ LiDAR</a>';
+      }
+    }
+    var reason = opts.disabledReason || 'No exact location on file — add coordinates to open LiDAR';
+    return '<span class="img-view-link disabled" title="' + escHtml(reason) + '">⛰️ LiDAR — no location</span>';
+  }
+  function lidarOverlayHtml(addr, lat, lng, half) {
+    var link = lidarUrl(lat, lng, half);
+    if (!link) return lidarErrorHtml(addr);
+    return (addr ? '<div style="color:#fff;font-size:15px;font-weight:700;margin-bottom:10px">📍 ' + escHtml(addr) + '</div>' : '')
+      + '<div style="position:relative;max-width:94vw" data-lidar-frame="1">'
+      + '<img data-lidar-img="1" src="' + escHtml(link.url) + '" alt="LiDAR hillshade" '
+      + 'onerror="ccImagery.lidarImgError(this)" '
+      + 'style="width:min(94vw,900px);max-height:76vh;object-fit:contain;border-radius:12px;display:block;background:#222">'
+      + '<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);font-size:34px;line-height:1;text-shadow:0 1px 4px rgba(0,0,0,.8)">📍</div>'
+      + '</div>'
+      + '<div style="color:#fff;margin-top:10px;font-size:13px;font-weight:700">LiDAR hillshade — ' + escHtml(link.label) + '</div>'
+      + '<div style="color:rgba(255,255,255,.65);margin-top:4px;font-size:12px">Bare-earth LiDAR — terrain only, not condition. Pin = this property.</div>'
+      + '<div style="margin-top:12px;display:flex;gap:8px;align-items:center">'
+      + '<button type="button" data-lidar-zoom="-1" onclick="event.stopPropagation();return ccImagery.lidarZoom(this,-1)" style="padding:8px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:16px;font-weight:700;cursor:pointer">−</button>'
+      + '<span data-lidar-half-label="1" style="color:rgba(255,255,255,.75);font-size:12px">' + link.halfMeters + ' m view</span>'
+      + '<button type="button" data-lidar-zoom="1" onclick="event.stopPropagation();return ccImagery.lidarZoom(this,1)" style="padding:8px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:16px;font-weight:700;cursor:pointer">+</button>'
+      + '<button type="button" data-lidar-close="1" style="padding:8px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:13px;font-weight:700;cursor:pointer">Close</button>'
+      + '</div>';
+  }
+  function openLidar(el) {
+    try {
+      var lat = el && el.getAttribute('data-lidar-lat');
+      var lng = el && el.getAttribute('data-lidar-lng');
+      var addr = el && el.getAttribute('data-lidar-address');
+      if (!lidarUrl(lat, lng, 280) || typeof document === 'undefined') return true;
+      var old = document.getElementById('ccLidarFull');
+      if (old) old.remove();
+      var ov = document.createElement('div');
+      ov.id = 'ccLidarFull';
+      ov.setAttribute('data-lidar-lat', lat);
+      ov.setAttribute('data-lidar-lng', lng);
+      ov.setAttribute('data-lidar-address', addr || '');
+      ov.setAttribute('data-lidar-half', '280');
+      ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:99999;display:flex;align-items:center;justify-content:center;flex-direction:column;padding:16px';
+      ov.innerHTML = lidarOverlayHtml(addr, lat, lng, 280);
+      ov.addEventListener('click', function (ev) {
+        if (ev.target === ov || (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-lidar-close'))) ov.remove();
+      });
+      document.body.appendChild(ov);
+      return false;
+    } catch (e) { return true; }
+  }
+  function lidarZoom(btn, dir) {
+    try {
+      var ov = document.getElementById('ccLidarFull');
+      if (!ov) return false;
+      var lat = ov.getAttribute('data-lidar-lat'), lng = ov.getAttribute('data-lidar-lng');
+      var addr = ov.getAttribute('data-lidar-address');
+      var half = lidarZoomHalf(ov.getAttribute('data-lidar-half'), dir);
+      ov.setAttribute('data-lidar-half', String(half));
+      ov.innerHTML = lidarOverlayHtml(addr, lat, lng, half);
+      return false;
+    } catch (e) { return false; }
+  }
+  /* Image failed (3DEP 504 etc.): retry the export once with a cache
+     buster; second failure swaps in the clear retry state with a
+     Retry button — never a broken-image icon. */
+  function lidarImgError(img) {
+    try {
+      if (!img) return;
+      if (!img.getAttribute('data-lidar-retried')) {
+        img.setAttribute('data-lidar-retried', '1');
+        img.src = img.src + (img.src.indexOf('?') >= 0 ? '&' : '?') + '_retry=' + Date.now();
+        return;
+      }
+      var ov = document.getElementById('ccLidarFull');
+      if (!ov) { img.style.display = 'none'; return; }
+      var addr = ov.getAttribute('data-lidar-address');
+      ov.innerHTML = (addr ? '<div style="color:#fff;font-size:15px;font-weight:700;margin-bottom:10px">📍 ' + escHtml(addr) + '</div>' : '')
+        + lidarErrorHtml(addr)
+        + '<div style="margin-top:12px;display:flex;gap:8px">'
+        + '<button type="button" data-lidar-retry="1" onclick="event.stopPropagation();return ccImagery.lidarRetry(this)" style="padding:8px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:13px;font-weight:700;cursor:pointer">Retry LiDAR</button>'
+        + '<button type="button" data-lidar-close="1" style="padding:8px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:13px;font-weight:700;cursor:pointer">Close</button>'
+        + '</div>';
+    } catch (e) { if (img) img.style.display = 'none'; }
+  }
+  function lidarRetry(btn) {
+    try {
+      var ov = document.getElementById('ccLidarFull');
+      if (!ov) return false;
+      ov.innerHTML = lidarOverlayHtml(ov.getAttribute('data-lidar-address'),
+        ov.getAttribute('data-lidar-lat'), ov.getAttribute('data-lidar-lng'),
+        ov.getAttribute('data-lidar-half'));
+      return false;
+    } catch (e) { return false; }
+  }
+
   /* ---------------- county GIS link-outs ------------------------------ */
   /* The county viewer covering this point, or null. Link-out only —
      no county viewer has a documented embed / redistribution right. */
@@ -977,6 +1134,16 @@
     openAerialFullSize: openAerialFullSize,
     earthViewUrl: earthViewUrl,
     earthLinkHtml: earthLinkHtml,
+    lidarRoute: lidarRoute,
+    lidarUrl: lidarUrl,
+    lidarZoomHalf: lidarZoomHalf,
+    lidarLinkHtml: lidarLinkHtml,
+    lidarOverlayHtml: lidarOverlayHtml,
+    lidarErrorHtml: lidarErrorHtml,
+    openLidar: openLidar,
+    lidarZoom: lidarZoom,
+    lidarImgError: lidarImgError,
+    lidarRetry: lidarRetry,
     countyGisLink: countyGisLink,
     countyGisLinkHtml: countyGisLinkHtml,
     addressLabelHtml: addressLabelHtml,
