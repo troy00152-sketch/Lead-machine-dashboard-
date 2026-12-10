@@ -598,7 +598,26 @@ function analyzeComps(subj, comps, today) {
       let screened = screenPool(pool.length >= 5 ? 1.7 : 2.5, 0.5);
       if (screened.length < needPicks) screened = screenPool(2.0, 0.4);
       if (screened.length < needPicks) screened = screenPool(2.5, 0.35);
-      const usePool = screened.length >= needPicks ? screened : pool;
+      let usePool = screened.length >= needPicks ? screened : pool;
+      // $/SQFT OUTLIER SCREEN (Dec 10, 2026 live Ruckle, PR #185
+      // follow-up): real pool is bimodal — renovated flips at
+      // $188-$305/sqft sit closest in sqft/distance while the
+      // sqft-similar median is ~$147/sqft (x subject sqft = the
+      // ~$167K exact benchmark). Amount screens can't catch them:
+      // pool median $257K makes 1.7x = $437K. Screen fallback picks
+      // over 1.5x the sqft-similar median $/sqft, relaxing stepwise
+      // only if it would leave fewer than 3 picks.
+      const simPpsfs = eligible.filter(c => c.ppsf && subj.sqft && c.sqft
+        && Math.abs(c.sqft - subj.sqft) / subj.sqft <= 0.4).map(c => c.ppsf);
+      const poolPpsfs = pool.filter(c => c.ppsf).map(c => c.ppsf);
+      const ppsfMed = simPpsfs.length >= 5 ? median(simPpsfs)
+        : (poolPpsfs.length >= 5 ? median(poolPpsfs) : null);
+      if (ppsfMed) {
+        for (const mult of [1.5, 1.75, 2.0]) {
+          const kept = usePool.filter(c => !c.ppsf || c.ppsf <= mult * ppsfMed);
+          if (kept.length >= needPicks) { usePool = kept; break; }
+        }
+      }
       const ppsfPool = usePool.filter(c => c.ppsf).map(c => c.ppsf);
       const medPpsf = ppsfPool.length ? median(ppsfPool) : null;
       const sqftRate = medPpsf ? 0.5 * medPpsf : null;

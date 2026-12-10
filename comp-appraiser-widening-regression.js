@@ -53,7 +53,7 @@ ok(!!r.appraiserFallback && r.best.length === 3 && r.indication > 0 && r.confide
 ok(T.WIDEN_STEPS.length === 6 && T.WIDEN_STEPS[0].radius === 1 && T.WIDEN_STEPS[5].radius === 15 && T.WIDEN_STEPS[5].timeFrame === 60, 'widen steps to 15mi/60mo');
 ok(/radius=2&timeFrame=24&maxResults=100/.test(T.buildCompsUrl(33.5, -86.8, T.WIDEN_STEPS[1])), 'step2 URL');
 ok(/radius=1&timeFrame=18&maxResults=50/.test(T.buildCompsUrl(33.5, -86.8)), 'default URL unchanged');
-ok(T.cacheKeyFor('825 18th Pl SW').startsWith('v9:'), 'cache v9 (Dec 10 fallback pick-quality tightening)');
+ok(T.cacheKeyFor('825 18th Pl SW').startsWith('v10:'), 'cache v10 (Dec 10 fallback $/sqft outlier screen)');
 
 // 6. Handler widening end-to-end (stubbed fetch): step1 0 exact -> step2 3 exact.
 (async () => {
