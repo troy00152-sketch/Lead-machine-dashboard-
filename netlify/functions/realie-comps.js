@@ -88,13 +88,14 @@
 // in analyzeComps, which both the Comps tab and the in-thread Run
 // Comps button share. A comp whose beds/baths can't be verified is
 // not a verified match and is excluded, not substituted. Fewer than
-// 3 verified exact matches → the set is short: MAO/LAO are WITHHELD
-// (the Comps tab thin gate + the Run Comps 'thin' status enforce it)
-// and the result says so (bedBathMatch + confidenceText). A subject
-// whose record carries no beds or no baths is never silently
-// comp-matched: the handler returns bed_bath_unknown with no comps
-// and no comps token spent. Lots skip the screen and the gate (no
-// beds/baths to match — sold-lot comps with land math, unchanged).
+// 3 verified exact matches → appraiser fallback (above) prices the
+// closest sales LOW confidence. UNKNOWN LEG (Dec 10, 2026 — 3122
+// Ruckle St, no baths on record): a subject missing beds and/or
+// baths NEVER dead-ends or withholds — close-match fallback on the
+// known leg(s) + sqft, adjusted, labeled "Close-match estimate —
+// subject bed/bath unknown, LOW confidence", ARV/MAO/LOA always
+// shown when usable sales exist. Exact is never claimed for a
+// missing leg. Lots skip the screen (sold-lot land math, unchanged).
 //
 // FIELD AUDIT (Troy's rule): every response carries fieldAudit +
 // missingFields for beds, baths, sqft, yearBuilt, propertyType, apn,
@@ -296,7 +297,9 @@ let _blobs = null;
 try { _blobs = require('@netlify/blobs'); } catch (e) { _blobs = null; }
 let _storeOverride = null; // tests only (see _test)
 
-// Cache version: v7 (Dec 9, 2026 evening) always-LOA appraiser
+// Cache version: v8 (Dec 10, 2026) unknown bed/bath leg no longer
+// dead-ends — close-match fallback prices it; v7 bodies can hold the
+// bed_bath_unknown/thin verdict, orphaned. Earlier: v7 (Dec 9, 2026 evening) always-LOA appraiser
 // fallback + ladder to 15mi/60mo — v6 bodies can hold the no-LOA
 // thin verdict (229 Plaza Ave), orphaned so each address re-pulls.
 // Earlier: v6 (Dec 9, 2026) land auto-detect (zero-count lot
@@ -321,7 +324,7 @@ let _storeOverride = null; // tests only (see _test)
 // entries are orphaned by the bump; every address re-pulls once
 // (~$0.15) and is re-cached under the screen-aware shape.
 function cacheKeyFor(normalizedAddress) {
-  return 'v7:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return 'v8:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 function getCacheStore(event) {
@@ -779,7 +782,7 @@ function exactBedBathFor(subj, c, isVacant) {
   if (isVacant) return null;
   const bedsKnown = !!(subj && !isMissingCount(subj.beds));
   const bathsKnown = !!(subj && !isMissingCount(subj.baths));
-  if (!bedsKnown && !bathsKnown) return null;
+  if (!bedsKnown || !bathsKnown) return null; /* Dec 10: a missing subject leg can never claim exact */
   if (bedsKnown && (isMissingCount(c.beds) || Number(c.beds) !== Number(subj.beds))) return false;
   if (bathsKnown && (isMissingCount(c.baths) || Number(c.baths) !== Number(subj.baths))) return false;
   return true;
@@ -1016,14 +1019,18 @@ function analyzeComps(subj, comps, today, opts) {
   // Comps 'thin' status enforce it) and the confidence text names
   // the shortfall — the set is never topped up with bigger houses.
   const bbSubjectKnown = !isVacant && ( !isMissingCount(subj && subj.beds) || !isMissingCount(subj && subj.baths) );
+  const bbBothKnown = !isVacant && !isMissingCount(subj && subj.beds) && !isMissingCount(subj && subj.baths);
+  const bbUnknownLegs = isVacant ? [] : [isMissingCount(subj && subj.beds) && 'beds', isMissingCount(subj && subj.baths) && 'baths'].filter(Boolean);
   const bbLabel = bedBathLabel(subj && subj.beds, subj && subj.baths);
   result.bedBathMatch = {
     subjectBeds: subj && subj.beds != null ? Number(subj.beds) : null,
     subjectBaths: subj && subj.baths != null ? Number(subj.baths) : null,
-    matched: bbSubjectKnown ? candidates.length : null,
+    matched: bbBothKnown ? candidates.length : 0,
     required: 3,
-    shortfall: bbSubjectKnown ? candidates.length < 3 : false,
-    skipped: isVacant ? 'lot' : (!bbSubjectKnown ? 'subject-bed-bath-unknown' : null),
+    shortfall: bbBothKnown ? candidates.length < 3 : false,
+    unknownLegs: bbUnknownLegs,
+    subjectBedBathUnknown: bbUnknownLegs.length > 0,
+    skipped: isVacant ? 'lot' : null,
     widened: !!opts.widened,
     searchRadiusMi: opts.radiusMi != null ? opts.radiusMi : 1,
     searchMonths: opts.months != null ? opts.months : 18,
@@ -1035,8 +1042,9 @@ function analyzeComps(subj, comps, today, opts) {
     result.bedBathMatch.message = candidates.length === 0
       ? 'No verified ' + bbLabel + ' matches' + widenNote + ' — MAO/LAO withheld (no bigger-house substitutes)'
       : 'Only ' + candidates.length + ' verified ' + bbLabel + ' match' + (candidates.length === 1 ? '' : 'es') + widenNote + ' — need 3 exact matches for MAO/LAO (no bigger-house substitutes)';
-  } else if (!bbSubjectKnown && !isVacant) {
-    result.bedBathMatch.message = 'bed/bath unknown — comps not matched';
+  } else if (bbUnknownLegs.length) {
+    result.bedBathMatch.message = 'Close-match estimate — subject ' + bbUnknownLegs.join(' + ')
+      + ' not on record, LOW confidence. ARV/MAO/LOA shown to work off — not exact matches.';
   }
 
   // ALWAYS-LOA APPRAISER FALLBACK (Dec 9, 2026 evening — 229 Plaza
@@ -1050,17 +1058,20 @@ function analyzeComps(subj, comps, today, opts) {
   // $/sqft; total capped +/-25% of sale price. Labeled LOW / NOT
   // exact everywhere; exactMatch stays false on non-exact picks.
   result.appraiserFallback = null;
-  if (opts.allowFallback && bbSubjectKnown && candidates.length < 3) {
+  if (opts.allowFallback && !isVacant && (candidates.length < 3 || isMissingCount(subj && subj.beds) || isMissingCount(subj && subj.baths))) {
+    const bedsKnown = !isMissingCount(subj && subj.beds);
+    const bathsKnown = !isMissingCount(subj && subj.baths);
     const eligible = comps.filter(c => c.amount && c.amount >= 5000
       && !(Array.isArray(c.saleFlags) && c.saleFlags.length)
-      && !isMissingCount(c.beds) && !isMissingCount(c.baths)
+      && (!bedsKnown || !isMissingCount(c.beds))
+      && (!bathsKnown || !isMissingCount(c.baths))
       && !isFactLessComp(c));
     const tiers = [[1, 0.5], [1, 1], [2, 1], [2, 1.5], [99, 99]];
     let pool = [];
     let tierUsed = null;
     for (const [maxBed, maxBath] of tiers) {
-      pool = eligible.filter(c => Math.abs(Number(c.beds) - Number(subj.beds)) <= maxBed
-        && Math.abs(Number(c.baths) - Number(subj.baths)) <= maxBath);
+      pool = eligible.filter(c => (!bedsKnown || Math.abs(Number(c.beds) - Number(subj.beds)) <= maxBed)
+        && (!bathsKnown || Math.abs(Number(c.baths) - Number(subj.baths)) <= maxBath));
       tierUsed = [maxBed, maxBath];
       if (pool.length >= 3) break;
     }
@@ -1073,8 +1084,8 @@ function analyzeComps(subj, comps, today, opts) {
       const medPpsf = ppsfPool.length ? median(ppsfPool) : null;
       const sqftRate = medPpsf ? 0.5 * medPpsf : null;
       for (const c of usePool) {
-        const bedDiff = Math.abs(Number(c.beds) - Number(subj.beds));
-        const bathDiff = Math.abs(Number(c.baths) - Number(subj.baths));
+        const bedDiff = bedsKnown ? Math.abs(Number(c.beds) - Number(subj.beds)) : 0;
+        const bathDiff = bathsKnown ? Math.abs(Number(c.baths) - Number(subj.baths)) : 0;
         const sqftRatio = (subj.sqft && c.sqft) ? Math.abs(c.sqft - subj.sqft) / subj.sqft : 0.5;
         const ppsfDev = (medPpsf && c.ppsf) ? Math.abs(c.ppsf - medPpsf) / medPpsf : 0.5;
         const months = c.dateParts ? monthsBetween(c.dateParts, today) : 24;
@@ -1087,8 +1098,8 @@ function analyzeComps(subj, comps, today, opts) {
         || (a.amount - b.amount) || String(a.address || '').localeCompare(String(b.address || '')));
       const picks = usePool.slice(0, 3);
       for (const c of picks) {
-        const bedAdj = (Number(subj.beds) - Number(c.beds)) * 5000;
-        const bathAdj = (Number(subj.baths) - Number(c.baths)) * 7500;
+        const bedAdj = bedsKnown ? (Number(subj.beds) - Number(c.beds)) * 5000 : 0;
+        const bathAdj = bathsKnown ? (Number(subj.baths) - Number(c.baths)) * 7500 : 0;
         let sqftAdj = 0;
         if (sqftRate && subj.sqft && c.sqft) sqftAdj = (Number(subj.sqft) - Number(c.sqft)) * sqftRate;
         let total = bedAdj + bathAdj + sqftAdj;
@@ -1106,6 +1117,9 @@ function analyzeComps(subj, comps, today, opts) {
       result.best = picks;
       result.appraiserFallback = {
         fallback: true,
+        closeMatch: (!bedsKnown || !bathsKnown),
+        subjectBedBathUnknown: (!bedsKnown || !bathsKnown),
+        unknownLegs: [!bedsKnown && 'beds', !bathsKnown && 'baths'].filter(Boolean),
         widened: true,
         radiusMi: opts.radiusMi, months: opts.months,
         exactMatched: candidates.length,
@@ -1116,12 +1130,21 @@ function analyzeComps(subj, comps, today, opts) {
         bedAdjustmentPerBed: 5000,
         bathAdjustmentPerBath: 7500,
         method: 'closest bed/bath sales; bed $5,000/bed + bath $7,500/bath + sqft at 50% of fallback-pool median $/sqft, total capped +/-25% of sale price',
-        label: 'Appraiser estimate \u2014 closest bed/bath fallback after widening to '
-          + opts.radiusMi + ' mi / ' + opts.months + ' months ('
-          + candidates.length + ' exact ' + bbLabel + '), bed/bath + sqft adjusted \u2014 NOT exact',
+        label: (!bedsKnown || !bathsKnown)
+          ? 'Close-match estimate \u2014 subject bed/bath unknown ('
+            + [!bedsKnown && 'beds', !bathsKnown && 'baths'].filter(Boolean).join(' + ')
+            + ' not on record), LOW confidence'
+          : 'Appraiser estimate \u2014 closest bed/bath fallback after widening to '
+            + opts.radiusMi + ' mi / ' + opts.months + ' months ('
+            + candidates.length + ' exact ' + bbLabel + '), bed/bath + sqft adjusted \u2014 NOT exact',
       };
       result.bedBathMatch.fallback = true;
-      result.bedBathMatch.message = candidates.length + ' verified exact ' + bbLabel
+      result.bedBathMatch.unknownLegs = [!bedsKnown && 'beds', !bathsKnown && 'baths'].filter(Boolean);
+      result.bedBathMatch.message = (!bedsKnown || !bathsKnown)
+        ? 'Subject ' + result.bedBathMatch.unknownLegs.join(' + ') + ' not on record — close-match fallback on '
+          + (bedsKnown ? 'beds + ' : '') + (bathsKnown ? 'baths + ' : '') + 'sqft, adjusted, LOW confidence. '
+          + 'ARV/MAO/LOA shown to work off — not exact matches.'
+        : candidates.length + ' verified exact ' + bbLabel
         + ' match' + (candidates.length === 1 ? '' : 'es') + ' even after widening to '
         + opts.radiusMi + ' mi / ' + opts.months + ' months \u2014 appraiser fallback: closest bed/bath sales, adjusted, LOW confidence. ARV/MAO/LOA shown to work off \u2014 not exact matches.';
     }
@@ -1133,7 +1156,7 @@ function analyzeComps(subj, comps, today, opts) {
   // $/sqft — land/kitchen/bath value doesn't scale with area), capped
   // at +/-25% of the sale price. Normal tier: no adjustment, ever.
   result.appraiserEstimate = null;
-  if (opts.widened && best.length === 3 && !result.bedBathMatch.shortfall) {
+  if (opts.widened && best.length === 3 && !result.bedBathMatch.shortfall && !result.appraiserFallback) {
     const candPpsf = candidates.filter(c => c.ppsf).map(c => c.ppsf);
     const rate = candPpsf.length ? 0.5 * median(candPpsf) : null;
     for (const c of best) {
@@ -1403,33 +1426,17 @@ exports.handler = async (event) => {
       cached: false,
     };
 
-    // BED/BATH UNKNOWN GATE (Dec 5, 2026): a house subject whose
-    // record carries no beds or no baths is never silently
-    // comp-matched — the engine must say so and withhold MAO/LAO.
-    // The gate fires after the subject record is mapped (so the
-    // caller-supplied baths/beds rescue has had its chance) and BEFORE
-    // the comps token is spent, and the response is NOT cached: a
-    // later call with a rescued baths/beds value must not hit a stale
-    // unknown. Lots skip the gate (no beds/baths to match).
-    if (!isLotForBedBathGate(prop, subject, input)
-      && (isMissingCount(subject.beds) || isMissingCount(subject.baths))) {
-      const missingLegs = [];
-      if (isMissingCount(subject.beds)) missingLegs.push('beds');
-      if (isMissingCount(subject.baths)) missingLegs.push('baths');
-      const body = Object.assign({}, base, {
-        matched: false,
-        error: 'bed_bath_unknown',
-        compsReturned: 0,
-        comps: null,
-        allSales: [],
-        tokensSpent: 1,
-        bedBathUnknown: true,
-        bedBathMessage: 'bed/bath unknown — comps not matched: the subject record has no '
-          + missingLegs.join(' or ') + ' on record, so no exact bed/bath match is possible. '
-          + 'Supply the beds and baths and re-run; MAO/LAO withheld until then.',
-      });
-      return json(200, corsHeaders, body);
+    // UNKNOWN BED/BATH LEG (Dec 10, 2026 — 3122 Ruckle St, listed
+    // 2bd/1ba, Realie record no baths): never dead-end. Caller/listing
+    // facts already rescued what they could above; a still-missing leg
+    // runs the widening ladder + close-match fallback on the known
+    // leg(s) + sqft, LOW confidence, ARV/MAO/LOA always shown.
+    const unknownLegs = [];
+    if (!isLotForBedBathGate(prop, subject, input)) {
+      if (isMissingCount(subject.beds)) unknownLegs.push('beds');
+      if (isMissingCount(subject.baths)) unknownLegs.push('baths');
     }
+    if (unknownLegs.length) base.unknownBedBathLegs = unknownLegs;
 
     // No coordinates on the subject record: comps cannot be pulled.
     // The subject block still lands (APN/legal/owner) and the result
@@ -1483,7 +1490,6 @@ exports.handler = async (event) => {
       }
       analyzed = analyzeComps(subject, rows, todayParts(),
         { widened: i > 0, radiusMi: step.radius, months: step.timeFrame });
-      if (!isVacantSubject && !legsKnown) break;
       if (isVacantSubject && analyzed.candidates.length >= 3) break;
       if (analyzed.candidates.length >= 3) break;
       console.log('[realie-comps] exact candidates=' + analyzed.candidates.length
@@ -1493,7 +1499,7 @@ exports.handler = async (event) => {
     // ALWAYS-LOA FALLBACK: full ladder done, still fewer than 3 exact
     // house matches — re-analyze the merged pool with the closest
     // bed/bath fallback so Troy always has ARV/MAO/LOA to work off.
-    if (!isVacantSubject && legsKnown && analyzed && analyzed.candidates.length < 3 && rows.length >= 3) {
+    if (!isVacantSubject && analyzed && (analyzed.candidates.length < 3 || unknownLegs.length) && rows.length >= 3) {
       analyzed = analyzeComps(subject, rows, todayParts(),
         { widened: true, radiusMi: stepUsed.radius, months: stepUsed.timeFrame, allowFallback: true });
     }
