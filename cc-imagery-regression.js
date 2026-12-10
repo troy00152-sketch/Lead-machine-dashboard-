@@ -849,6 +849,47 @@ async function popupTests() {
   global.fetch = realFetch;
 }
 
+
+/* --- LiDAR hillshade (Dec 10, 2026 — Troy: wire it like Google Earth) --- */
+(function lidarTests() {
+  const indy = ccImagery.lidarUrl(39.7684, -86.1581, 280);
+  check('lidar: Indianapolis routes to Indiana DEM', !!indy && indy.source === 'indiana-dem' && indy.url.indexOf('Indiana_2016_2020_DEM') >= 0);
+  check('lidar: Indiana label names QL2 vintage', !!indy && indy.label.indexOf('2016') >= 0 && indy.label.indexOf('QL2') >= 0);
+  check('lidar: Indiana export carries Hillshade rule', !!indy && indy.url.indexOf('Hillshade') >= 0);
+  const greenville = ccImagery.lidarUrl(35.6127, -77.3664, 280);
+  check('lidar: Greenville routes to NC OneMap DEM03 hillshade', !!greenville && greenville.source === 'nc-dem03' && greenville.url.indexOf('DEM03_hillshade') >= 0);
+  check('lidar: NC hillshade service needs no rendering rule', !!greenville && greenville.url.indexOf('renderingRule') < 0);
+  const bham = ccImagery.lidarUrl(33.5207, -86.8025, 280);
+  check('lidar: Birmingham routes to USGS 3DEP', !!bham && bham.source === 'usgs-3dep' && bham.url.indexOf('3DEPElevation') >= 0);
+  check('lidar: Jacksonville routes to USGS 3DEP', ccImagery.lidarUrl(30.3322, -81.6557, 280).source === 'usgs-3dep');
+  check('lidar: Cleveland routes to USGS 3DEP', ccImagery.lidarUrl(41.4993, -81.6944, 280).source === 'usgs-3dep');
+  check('lidar: Kansas City routes to USGS 3DEP', ccImagery.lidarUrl(39.0997, -94.5786, 280).source === 'usgs-3dep');
+  check('lidar: no coords -> null', ccImagery.lidarUrl(null, null, 280) === null);
+  check('lidar: non-US coords -> null', ccImagery.lidarUrl(51.5074, -0.1278, 280) === null);
+  check('lidar: default/invalid half -> 280', ccImagery.lidarUrl(33.5207, -86.8025, 999).halfMeters === 280);
+  check('lidar: zoom in 280->140->70 clamps', ccImagery.lidarZoomHalf(280, 1) === 140 && ccImagery.lidarZoomHalf(70, 1) === 70);
+  check('lidar: zoom out 280->560 clamps', ccImagery.lidarZoomHalf(280, -1) === 560 && ccImagery.lidarZoomHalf(560, -1) === 560);
+  const btn = ccImagery.lidarLinkHtml('317 Pleasant Valley Dr, Birmingham, AL 35217', 33.61, -86.68);
+  check('lidar: button renders label + overlay handler', btn.indexOf('⛰️ LiDAR') >= 0 && btn.indexOf('ccImagery.openLidar') >= 0);
+  check('lidar: button carries coords + address', btn.indexOf('data-lidar-lat="33.61"') >= 0 && btn.indexOf('317 Pleasant Valley Dr') >= 0);
+  const dis = ccImagery.lidarLinkHtml('x', null, null);
+  check('lidar: no coords -> disabled span with reason', dis.indexOf('⛰️ LiDAR — no location') >= 0 && dis.indexOf('disabled') >= 0 && dis.indexOf('title=') >= 0);
+  const centroid = ccImagery.lidarLinkHtml('x', 33.61, -86.68, { coordsOnly: true, disabledReason: 'Plotted at ZIP centroid — no exact location' });
+  check('lidar: ZIP centroid -> disabled, never a link', centroid.indexOf('disabled') >= 0 && centroid.indexOf('<a ') < 0 && centroid.indexOf('ZIP centroid') >= 0);
+  const ov = ccImagery.lidarOverlayHtml('317 Pleasant Valley Dr, Birmingham, AL 35217', 33.61, -86.68, 280);
+  check('lidar: overlay has pin + address label', ov.indexOf('📍 317 Pleasant Valley Dr') >= 0 && ov.indexOf('📍</div>') >= 0);
+  check('lidar: overlay source line + honesty caption', ov.indexOf('LiDAR hillshade — USGS 3DEP DEM') >= 0 && ov.indexOf('Bare-earth LiDAR — terrain only, not condition') >= 0);
+  check('lidar: overlay zoom controls present', ov.indexOf('data-lidar-zoom="-1"') >= 0 && ov.indexOf('data-lidar-zoom="1"') >= 0 && ov.indexOf('280 m view') >= 0);
+  check('lidar: overlay img has error handler (no broken icon)', ov.indexOf('lidarImgError') >= 0);
+  const ovIn = ccImagery.lidarOverlayHtml('5121 Bertha St, Indianapolis, IN', 39.7604, -86.2465, 140);
+  check('lidar: Indy overlay labels Indiana DEM + 140m', ovIn.indexOf('Indiana 2016') >= 0 && ovIn.indexOf('140 m view') >= 0);
+  const err = ccImagery.lidarErrorHtml('x');
+  check('lidar: error state is clear + names fallback', err.indexOf("didn't load") >= 0 && err.indexOf('Fresh aerial') >= 0);
+  const idx = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  check('lidar: index.html wires button into imagery row', idx.indexOf('lidarLinkHtml(addr, lat, lng, opts)') >= 0);
+  check('lidar: index.html wrapper delegates to cc-imagery', idx.indexOf('ccImagery.lidarLinkHtml') >= 0);
+})();
+
 (async () => {
   await sellerTests();
   await streetTests();
