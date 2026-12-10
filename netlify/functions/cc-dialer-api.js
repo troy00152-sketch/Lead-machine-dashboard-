@@ -1129,13 +1129,18 @@ exports.handler = async (event) => {
       const cfg = voice.voiceConfig();
       const irishDoc = await loadIrishCaller(event);
       const irishNumbers = irishDoc && Array.isArray(irishDoc.numbers) ? irishDoc.numbers : [];
+      // Dec 9, 2026 Irish audit: her tier gets no market list, no
+      // shared-pool readiness, no server env names — Birmingham only.
+      const cfgTier = ccAuth.authTier(event);
       return ok({
         configured: cfg.configured,
-        missing: cfg.missing,
-        markets: Object.keys(lib.SENDER_POOLS),
-        poolsReady: Object.fromEntries(
-          Object.entries(lib.SENDER_POOLS).map(([m, pool]) => [m, Array.isArray(pool) && pool.length > 0])
-        ),
+        missing: cfgTier === 'irish' ? [] : cfg.missing,
+        markets: cfgTier === 'irish' ? [IRISH_MARKET] : Object.keys(lib.SENDER_POOLS),
+        poolsReady: cfgTier === 'irish'
+          ? { irish: irishNumbers.length > 0 }
+          : Object.fromEntries(
+            Object.entries(lib.SENDER_POOLS).map(([m, pool]) => [m, Array.isArray(pool) && pool.length > 0])
+          ),
         // The page hides the 'Enrolled sellers' source for the Irish
         // tier — enrollments are Troy's full login only.
         tier: ccAuth.authTier(event),
@@ -1149,8 +1154,14 @@ exports.handler = async (event) => {
 
     if (action === 'state') {
       const tier = ccAuth.authTier(event);
-      const session = await loadSession(event);
-      const recordings = await listRecordings(event);
+      let session = await loadSession(event);
+      // Dec 9, 2026 Irish audit: the session store is shared, so a
+      // session Troy built (enrolled sellers / market pool) must never
+      // render in her view — she sees only her own callerPool session.
+      // Recordings carry no agent field, so hers is empty (same rule
+      // as cc-call-api recents).
+      if (tier === 'irish' && session && session.callerPool !== 'irish') session = null;
+      const recordings = tier === 'irish' ? [] : await listRecordings(event);
       let rotationView = null;
       try {
         const rState = await rotation.loadState(dialerStore(event));
@@ -1158,6 +1169,11 @@ exports.handler = async (event) => {
         // — never the shared market pools.
         const pools = tier === 'irish' ? { irish: await irishPoolNumbers(event) } : lib.SENDER_POOLS;
         rotationView = rotation.summarize(rState, pools);
+        if (tier === 'irish' && rotationView) {
+          rotationView.excluded = [];
+          rotationView.stickyCount = (rotationView.markets || []).reduce(
+            (n, m) => n + (m.numbers || []).reduce((k, x) => k + (x.stickyFor || 0), 0), 0);
+        }
       } catch (e) { /* rotation panel degrades to empty, never blocks state */ }
       return ok({ session: publicSession(session), recordings: recordings.slice(0, 50), rotation: rotationView });
     }
@@ -1166,7 +1182,13 @@ exports.handler = async (event) => {
       const tier = ccAuth.authTier(event);
       const rState = await rotation.loadState(dialerStore(event));
       const pools = tier === 'irish' ? { irish: await irishPoolNumbers(event) } : lib.SENDER_POOLS;
-      return ok({ rotation: rotation.summarize(rState, pools) });
+      const rotationView = rotation.summarize(rState, pools);
+      if (tier === 'irish') {
+        rotationView.excluded = [];
+        rotationView.stickyCount = (rotationView.markets || []).reduce(
+          (n, m) => n + (m.numbers || []).reduce((k, x) => k + (x.stickyFor || 0), 0), 0);
+      }
+      return ok({ rotation: rotationView });
     }
 
     if (action === 'rotation-config') {
@@ -1181,6 +1203,8 @@ exports.handler = async (event) => {
     }
 
     if (action === 'recordings') {
+      // No agent field on recordings — Irish tier gets none.
+      if (ccAuth.authTier(event) === 'irish') return ok({ recordings: [] });
       const recordings = await listRecordings(event);
       return ok({ recordings });
     }
@@ -1188,6 +1212,9 @@ exports.handler = async (event) => {
     // ---- Irish's stored list: save / read ----
     if (action === 'save-irish-list') {
       const tier = ccAuth.authTier(event);
+      // Dec 9, 2026 (Troy): leads are uploaded from our end only —
+      // the Irish tier never uploads/pastes her own list.
+      if (tier !== 'full') return json(403, { error: 'Leads are uploaded by the team — the calling login only dials the loaded list.' });
       const mode = body && body.mode === 'append' ? 'append' : 'replace';
       const raw = Array.isArray(body && body.leads) ? body.leads : [];
       if (!raw.length) return bad('No rows to save — paste a list or upload a CSV first.');
@@ -1285,6 +1312,11 @@ exports.handler = async (event) => {
       if (tier === 'irish' && source === 'enrollments') {
         return bad('Enrolled sellers are not part of the calling login — build from Irish\u2019s list instead.');
       }
+      // Dec 9, 2026 (Troy): no paste for the Irish tier either —
+      // leads come from our end; she builds from her loaded list.
+      if (tier === 'irish' && source === 'paste') {
+        return json(403, { error: 'Leads are uploaded by the team — build from Irish\u2019s list instead.' });
+      }
       const market = body && body.market ? String(body.market).toLowerCase() : '';
       let screen;
       let scanned = null;
@@ -1379,7 +1411,7 @@ exports.handler = async (event) => {
       // list or a paste) — her five dedicated Birmingham numbers only;
       // 'market' for Troy's full login — the shared market pool.
       // An Irish session's market is always Alabama (Birmingham).
-      const sessionMarket = source === 'irish' ? IRISH_MARKET : market;
+      const sessionMarket = (source === 'irish' || tier === 'irish') ? IRISH_MARKET : market;
       const session = newSession({ source, market: sessionMarket, callerPool: tier === 'irish' ? 'irish' : 'market', leads, build });
       await saveSession(session, event);
       return ok({ session: publicSession(session), build });
@@ -1397,6 +1429,9 @@ exports.handler = async (event) => {
       }
       const session = await loadSession(event);
       if (!session) return bad('No session — create one first.');
+      if (ccAuth.authTier(event) === 'irish' && session.callerPool !== 'irish') {
+        return json(403, { error: 'Calling access only — that session is not part of the calling login.' });
+      }
       // Nov 28: never dial the wrong list. The page sends the id of
       // the session it built; if the stored session is a different
       // one (a stale save overwrote the new list — seen live twice
@@ -1436,6 +1471,7 @@ exports.handler = async (event) => {
     if (action === 'pause') {
       const session = await loadSession(event);
       if (!session) return bad('No session.');
+      if (ccAuth.authTier(event) === 'irish' && session.callerPool !== 'irish') return json(403, { error: 'Calling access only — that session is not part of the calling login.' });
       if (session.status === 'running') session.status = 'paused';
       await saveSession(session, event);
       return ok({ session: publicSession(session) });
@@ -1444,6 +1480,7 @@ exports.handler = async (event) => {
     if (action === 'stop') {
       const session = await loadSession(event);
       if (!session) return bad('No session.');
+      if (ccAuth.authTier(event) === 'irish' && session.callerPool !== 'irish') return json(403, { error: 'Calling access only — that session is not part of the calling login.' });
       // Hang up every live leg — seller legs AND the agent leg — and
       // say so when a hangup fails. A failed hangup used to be
       // swallowed and the leg marked 'ended' anyway, so a seller's
@@ -1512,6 +1549,7 @@ exports.handler = async (event) => {
     if (action === 'disposition') {
       const session = await loadSession(event);
       if (!session) return bad('No session.');
+      if (ccAuth.authTier(event) === 'irish' && session.callerPool !== 'irish') return json(403, { error: 'Calling access only — that session is not part of the calling login.' });
       const leadKey = body && body.leadKey;
       const disposition = body && body.disposition;
       if (!leadKey || !disposition) return bad('leadKey and disposition are required.');

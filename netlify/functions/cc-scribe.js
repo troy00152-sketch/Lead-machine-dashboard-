@@ -100,6 +100,7 @@ const RECORDINGS_KEY = 'recordings';
 const TRANSCRIPTS_KEY = 'transcripts';
 const TIMEOUT_MS = 25000;
 const DOWNLOAD_TIMEOUT_MS = 20000;
+const ccAuth = require('./cc-auth');
 const COOKIE_NAME = 'lm_auth';
 
 const MAX_AUDIO_SECONDS = 240; // 4 minutes — see the header note
@@ -654,7 +655,13 @@ async function handleList(event) {
 
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return json(200, {});
-  if (!isAdmin(event)) return unauth();
+  // Dec 9, 2026 Irish audit: her calling-only login may use ONLY the
+  // live-listen transcription of audio she just captured on her own
+  // call (action 'transcribe' with inline audio, no recordingId).
+  // Recording list / stored transcripts / jobs stay full-login only —
+  // recordings carry no agent field, so Troy's calls must never leak.
+  const irishLiveOnly = !isAdmin(event) && ccAuth.isIrish(event);
+  if (!isAdmin(event) && !irishLiveOnly) return unauth();
 
   if (event.httpMethod === 'GET') {
     const q = event.queryStringParameters || {};
@@ -675,6 +682,9 @@ exports.handler = async (event) => {
   let body = {};
   try { body = JSON.parse(event.body || '{}'); } catch (e) { return bad('Bad request.'); }
   const action = String(body.action || '');
+  if (irishLiveOnly && !(action === 'transcribe' && body.audio && !body.recordingId)) {
+    return json(403, { status: 'error', error: 'Calling access only — recordings are not part of the calling login.' });
+  }
   if (action === 'transcribe') return handleTranscribe(event, body);
   if (action === 'transcript') return handleTranscript(event, body);
   if (action === 'job') return handleJob(event, body);

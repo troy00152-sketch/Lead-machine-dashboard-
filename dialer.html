@@ -235,7 +235,7 @@
           <div class="row" role="radiogroup" aria-label="List source">
             <label class="note" id="srcEnrollLabel"><input type="radio" name="src" value="enrollments" checked> Enrolled sellers</label>
             <label class="note"><input type="radio" name="src" value="irish"> Irish's list</label>
-            <label class="note"><input type="radio" name="src" value="paste"> Paste a list</label>
+            <label class="note" id="srcPasteLabel"><input type="radio" name="src" value="paste"> Paste a list</label>
           </div>
           <div class="note hidden" id="irishMyNumbers" style="margin-top:6px"></div>
           <div id="enrollFields">
@@ -252,6 +252,7 @@
           </div>
           <div id="irishFields" class="hidden">
             <div class="note" id="irishListSummary">No list saved for Irish yet.</div>
+            <div id="irishUploadWrap">
             <label class="lbl" for="irishFile" style="margin-top:8px">Upload a CSV — Name, Phone, Address, City (a 5th column may flag pre-foreclosure)</label>
             <input type="file" id="irishFile" accept=".csv,text/csv,text/plain" class="field">
             <div class="row" style="margin-top:8px">
@@ -259,6 +260,7 @@
               <button class="btn small" id="irishUploadAddBtn" type="button">Add to Irish's list</button>
             </div>
             <div class="note" style="margin-top:6px">Uploaded rows are screened before they are saved: anyone already being texted, anyone already called, duplicates, DNC and pre-foreclosure rows are dropped and counted — they can never come back through a re-upload.</div>
+            </div>
           </div>
           <div id="pasteFields" class="hidden">
             <label class="lbl" for="pasteBox">One seller per line — Name, Phone, Address, City</label>
@@ -479,7 +481,7 @@
 
     <!-- RIGHT: recordings (dialer area only) -->
     <div class="col-right">
-      <section class="pane" aria-label="Recordings">
+      <section class="pane" id="recordingsPane" aria-label="Recordings">
         <div class="pane-head"><h2>Recordings</h2><span class="note">this dialer only</span></div>
         <div id="recList">
           <div class="empty"><div>No recordings yet.</div></div>
@@ -679,6 +681,15 @@ function applyTier() {
   var irish = state.tier === 'irish';
   var enrollLabel = document.getElementById('srcEnrollLabel');
   if (enrollLabel) enrollLabel.classList.toggle('hidden', irish);
+  // Dec 9, 2026 (Troy): leads are uploaded from our end only — the
+  // Irish tier never sees list upload or paste; she dials the list
+  // we loaded. Server refuses both for her tier too.
+  var pasteLabel = document.getElementById('srcPasteLabel');
+  if (pasteLabel) pasteLabel.classList.toggle('hidden', irish);
+  var uploadWrap = document.getElementById('irishUploadWrap');
+  if (uploadWrap) uploadWrap.classList.toggle('hidden', irish);
+  var pasteFields = document.getElementById('pasteFields');
+  if (irish && pasteFields) pasteFields.classList.add('hidden');
   // Her numbers config is Troy's full login only; she sees only her
   // own numbers line (renderIrishNumbers), never the config pane.
   var numbersPane = document.getElementById('irishNumbersPane');
@@ -686,6 +697,20 @@ function applyTier() {
   var myNumbers = document.getElementById('irishMyNumbers');
   if (myNumbers) myNumbers.classList.toggle('hidden', !irish);
   if (irish) {
+    // Dec 9, 2026 (Troy: only the dialer, nothing else): no dashboard
+    // links, no Recents/Contacts/Voicemail tabs, no Recordings pane.
+    // Keypad + Queue + her list + coach are her whole surface. The
+    // server blocks the data behind those tabs either way — this is
+    // the visible half.
+    document.querySelectorAll('.topbar a.back').forEach(function (a) { a.classList.add('hidden'); });
+    ['recents', 'contacts', 'voicemail'].forEach(function (t) {
+      var btn = document.querySelector('[data-mtab="' + t + '"]');
+      if (btn) btn.classList.add('hidden');
+      var pane = document.getElementById('mtab-' + t);
+      if (pane) pane.hidden = true;
+    });
+    var recPane = document.getElementById('recordingsPane');
+    if (recPane) recPane.classList.add('hidden');
     // Her default source is her stored list; enrollments are gone
     // for this login (server-side too).
     var irishRadio = document.querySelector('input[name="src"][value="irish"]');

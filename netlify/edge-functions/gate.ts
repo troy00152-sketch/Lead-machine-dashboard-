@@ -73,15 +73,30 @@ async function isIrishAuthed(req: Request, secret: string): Promise<boolean> {
   return safeEqual(sig, expected);
 }
 
-// What Irish's session may reach: the dialer page, its static assets,
-// and the two calling functions. Everything else is 403.
+// What Irish's session may reach: the dialer page, ONLY the static
+// assets that page loads, and the calling functions the dialer uses
+// (each enforces her tier in-function too). Everything else is 403.
+// Dec 9, 2026 audit (Troy: "only seeing the dialer nothing else"):
+// /assets/* was blanket-allowed, which exposed buyer data files
+// (assets/master-buyers.js etc. — buyer names + phones) to her
+// session; narrowed to the three assets dialer.html references.
+// The script-panel/coach scripts and cc-call-api / cc-script-suggest
+// / cc-scribe were gate-blocked, so her coach + manual dial could
+// never load — allowed now, with in-function Irish scoping.
 function irishAllowed(pathname: string): boolean {
   return (
     pathname === "/dialer.html" ||
     pathname === "/manifest.webmanifest" ||
-    pathname.startsWith("/assets/") ||
+    pathname === "/assets/pwa.js" ||
+    pathname === "/assets/ringtone-inbound.wav" ||
+    pathname.startsWith("/assets/icons/") ||
+    pathname === "/cc-script-panel.js" ||
+    pathname === "/cc-live-listen.js" ||
     pathname === "/.netlify/functions/cc-dialer-api" ||
-    pathname === "/.netlify/functions/cc-voice-token"
+    pathname === "/.netlify/functions/cc-voice-token" ||
+    pathname === "/.netlify/functions/cc-call-api" ||
+    pathname === "/.netlify/functions/cc-script-suggest" ||
+    pathname === "/.netlify/functions/cc-scribe"
   );
 }
 
@@ -253,7 +268,10 @@ export default async function handler(req: Request, context: any) {
     url.pathname === "/.netlify/functions/telnyx-voice-webhook" ||
     url.pathname === "/.netlify/functions/cc-sam-init" ||
     url.pathname === "/.netlify/functions/cc-sam-webhook" ||
-    url.pathname === "/.netlify/functions/cc-sam-tools"
+    url.pathname === "/.netlify/functions/cc-sam-tools" ||
+    // Guarded admin import (Dec 9, 2026): verifies SAM_INIT_SECRET
+    // in-function, fail-closed when unset.
+    url.pathname === "/.netlify/functions/cc-sam-number-import"
   ) {
     const res = await context.next();
     res.headers.set("x-robots-tag", "noindex, nofollow");
