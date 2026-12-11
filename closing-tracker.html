@@ -525,7 +525,11 @@ function dealCard(d) {
   const canSend = !!(tc && tc.emailOrders);
   const sendNote = tc
     ? (tc.emailOrders ? '' : '<div class="note" style="margin-top:6px">No orders email on file for ' + esc(tc.company) + ' — call ' + esc(tc.phone || '') + ' to open title. Email send unavailable.</div>')
-    : '<div class="note" style="margin-top:6px">Title order unavailable — set a market on this deal first.</div>';
+    /* Dec 10, 2026 audit: a Birmingham deal HAS a market — it has no
+       confirmed closer yet. Telling Troy to "set a market first" on a
+       deal whose market is set sent him looking for a field that was
+       already filled. Name the real blocker. */
+    : '<div class="note" style="margin-top:6px">' + (d.market ? 'Title order unavailable — no closing attorney confirmed for this market yet. The deal is saved; add the closer when they confirm.' : 'Title order unavailable — set a market on this deal first.') + '</div>';
   const ms = (d.milestones || []).map(function (m) {
     return '<div class="milestone' + (m.done ? ' done' : '') + '">' +
       '<input type="checkbox" data-ms="' + esc(m.id) + '" data-deal="' + esc(d.id) + '" ' + (m.done ? 'checked' : '') + '>' +
@@ -574,7 +578,7 @@ function dealCard(d) {
       sent +
       '<div class="row" style="margin-top:' + (sent ? '8px' : '0') + '">' +
         '<button class="btn primary" data-send="' + esc(d.id) + '"' + (canSend ? '' : ' disabled') + '>' + (d.titleOrderSentAt ? 'Send again' : 'Send title order') + '</button>' +
-        (d.titleOrderSentAt ? '<span class="note">Last sent ' + esc(fmtDateShort(d.titleOrderSentAt)) + '</span>' : '<span class="note">' + (tc && tc.emailOrders ? 'Sends from troy00152@gmail.com to ' + esc(tc.emailOrders) : (tc ? 'Title order by phone — ' + esc(tc.company) + ' (' + esc(tc.phone || '') + ')' : 'Set a market to see the title company')) + '</span>') +
+        (d.titleOrderSentAt ? '<span class="note">Last sent ' + esc(fmtDateShort(d.titleOrderSentAt)) + '</span>' : '<span class="note">' + (tc && tc.emailOrders ? 'Sends from troy00152@gmail.com to ' + esc(tc.emailOrders) : (tc ? 'Title order by phone — ' + esc(tc.company) + ' (' + esc(tc.phone || '') + ')' : (d.market ? 'No closing attorney confirmed for this market yet' : 'Set a market to see the title company'))) + '</span>') +
       '</div>' +
       sendNote +
     '</div>' +

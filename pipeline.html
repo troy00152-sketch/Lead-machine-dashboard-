@@ -237,19 +237,23 @@ function pipeMetaText(d) {
     phonesNote = ' · phones on ' + (d.phonesEnriched || 0) + ' of ' + d.phonesTotal + ' fetched deals with contacts' +
       ' (lookup attempted ' + (attempted == null ? 'up to 200' : attempted) + ' of ' + d.phonesTotal +
       ', 200-deal cap, 8s budget' +
-      (d.phonesPartial ? ' — phone lookup hit its 8s budget, reload for more phones' : ' — finished inside the 8s budget') + ')';
+      (d.phonesPartial ? ' — phone lookup hit its 8s budget, phones fill in on a later load' : ' — finished inside the 8s budget') + ')';
   }
   var line = 'Showing ' + opps.length + ' deals of ' + total + ' total opportunities' +
-    (d.capped ? ' — fetch capped at the newest ' + opps.length + ' (20-page / 2,000-opp per-call cap)' : '') +
+    (d.capped ? ' — fetch capped at the newest ' + opps.length + ' (20-page / 2,000-opp per-call cap; old-system feed is capped, stage counts cover the deals shown only)' : '') +
     (Number(d.unassigned) > 0 ? ' · ' + Number(d.unassigned) + ' in no listed pipeline (global total)' : '') +
     (Number(d.unmatchedFetched) > 0 ? ' · ' + Number(d.unmatchedFetched) + ' fetched deals in no listed pipeline — shown under Unmatched' : '') +
     (Number(d.duplicatesRemoved) > 0 ? ' · ' + Number(d.duplicatesRemoved) + ' duplicate rows removed (page boundaries shifted mid-fetch)' : '') +
-    (d.partial ? ' · partial feed — some opportunity pages failed to load, fetched count is short' : '') +
+    (d.partial ? ' · partial feed — some old-system pages did not load' + (d.rateLimited ? ' (rate limit — not retried into the same window)' : '') + ', counts cover the deals shown only' : '') +
+    (d.stale ? ' · last good pull shown — old-system feed is limited right now' : '') +
     phonesNote +
     '. Closed (fetched): ' + closed.count + ' deals · ' + pipeMoney(closed.volume) + ' gross volume.';
   if (perPipe) line += ' Per pipeline (fetched/total): ' + perPipe + '.';
   line += (d.fetchedAt ? ' As of ' + new Date(d.fetchedAt).toLocaleString() + '.' : '') +
-    ((d.errors && (d.errors.pipelines || d.errors.opps)) ? ' Feed issue: ' + (d.errors.pipelines || d.errors.opps) : '');
+    /* The raw page-failure string only repeats the partial line above
+       in error language (Dec 10, 2026) — a pipelines-read failure,
+       which changes what the board can show, still names itself. */
+    ((d.errors && (d.errors.pipelines || (!d.partial && d.errors.opps))) ? ' Feed issue: ' + (d.errors.pipelines || d.errors.opps) : '');
   return line;
 }
 /* ==/PURE== */
@@ -434,7 +438,11 @@ async function loadPipeline() {
   // The server side also got faster: phase-2 pages fire in one
   // parallel batch and phone enrichment has an 8s budget.
   var controller = new AbortController();
-  var timer = setTimeout(function () { controller.abort(); }, 15000);
+  /* 30 s, not 15 (Dec 10, 2026): cc-data now has a 26 s server budget
+     and the pull deliberately runs fewer calls at once to stay under
+     the old-system rate limit — aborting at 15 s killed slow-but-
+     working cold pulls and invited a Retry re-burst. */
+  var timer = setTimeout(function () { controller.abort(); }, 30000);
   try {
     var res = await fetch('/.netlify/functions/cc-data?action=getOpportunities', { credentials: 'include', signal: controller.signal });
     var d = await res.json();
@@ -450,7 +458,7 @@ async function loadPipeline() {
     renderBoard();
   } catch (e) {
     var msg = (e && e.name === 'AbortError')
-      ? 'The pipeline feed timed out after 15s — the server did not answer.'
+      ? 'The pipeline feed timed out after 30s — the server did not answer. Give it a minute before retrying.'
       : (e.message || e);
     meta.textContent = 'Pipeline could not be loaded.';
     board.innerHTML = '<div class="empty">Could not load the pipeline: ' + esc(msg) +

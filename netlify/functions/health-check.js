@@ -20,12 +20,13 @@
 //      per-client resolver (lib-client.js) sees the same client.
 //      Verdict rules — it must ALERT, never silently pass:
 //        * any non-null d.errors entry -> DEGRADED (names the feed)
-//        * bookedToday !== todayAppointments.length -> DEGRADED
-//          (count/array mismatch — the number and the list disagree)
-//        * bookedRawCount > 0 && bookedToday === 0 -> DEGRADED / SUSPECT
-//          (HL returned events but none counted for today — the Itzhak
-//          8:00 AM silent-wrongness class; cc-data.js exposes rawCount
-//          for exactly this)
+//        * happeningToday vs todayAppointments / bookedToday vs
+//          bookedTodayAppointments mismatch -> DEGRADED (count/array
+//          disagreement, each list's slice cap honoured — see the
+//          Dec 10, 2026 note in verdictForOverview: bookedToday is
+//          bookings MADE today now, so the old bookedToday ===
+//          todayAppointments.length assertion false-alarmed, and the
+//          widened 60-day raw window retired the raw>0/today=0 check)
 //        * fetchedAt older than 10 minutes -> DEGRADED (stale feed)
 //        * d.cached === true -> noted, never an error (30s cache is normal)
 //        * handler throws / non-200 -> DOWN for this check
@@ -162,14 +163,31 @@ function verdictForOverview(d) {
   const errs = d.errors || {};
   const bad = Object.keys(errs).filter((k) => errs[k]);
   for (const k of bad) problems.push(`Feed '${k}' error: ${String(errs[k]).slice(0, 120)}`);
+  // Dec 10, 2026 (Troy: "book today shows zero — that is wrong"):
+  // cc-data's bookedToday now means appointments BOOKED today (ET,
+  // Command Center records merged with old-system events) and
+  // happeningToday carries the old starting-today meaning, with
+  // todayAppointments as its list. Asserting bookedToday ===
+  // todayAppointments.length would false-alarm every day the two
+  // legitimately differ. Each count is checked against ITS OWN list,
+  // honouring the feed's slice caps (happening list 10, booked list
+  // 20 — a 14-appointment day is not a mismatch). An older feed
+  // without happeningToday skips the happening check rather than
+  // guessing. The Nov 11 "raw events > 0 but today = 0" SUSPECT check
+  // is retired, not repointed: the raw old-system window now runs ET
+  // midnight to +60 days (a booking made today can be for weeks out),
+  // so raw > 0 with nothing happening or booked today is a normal
+  // future-only calendar — keeping it in any form cries wolf. The
+  // Itzhak silent-drop class is covered server-side by cc-data's
+  // merged-record filters and their regression tests; bookedRawCount
+  // still rides the payload below for eyes-on checks.
   const appts = Array.isArray(d.todayAppointments) ? d.todayAppointments : [];
-  if (typeof d.bookedToday === 'number' && d.bookedToday !== appts.length) {
-    problems.push(`Booked Today count (${d.bookedToday}) disagrees with the appointments list (${appts.length}).`);
+  if (typeof d.happeningToday === 'number' && appts.length !== Math.min(d.happeningToday, 10)) {
+    problems.push(`Happening Today count (${d.happeningToday}) disagrees with the appointments list (${appts.length} shown, cap 10).`);
   }
-  if ((d.bookedRawCount || 0) > 0 && d.bookedToday === 0) {
-    problems.push(
-      `SUSPECT: HighLevel returned ${d.bookedRawCount} calendar event(s) but none counted for today — an appointment may be silently dropped (Itzhak 8:00 AM class). Check the Seller Calls calendar in HighLevel.`,
-    );
+  if (typeof d.bookedToday === 'number' && Array.isArray(d.bookedTodayAppointments)
+      && d.bookedTodayAppointments.length !== Math.min(d.bookedToday, 20)) {
+    problems.push(`Booked Today count (${d.bookedToday}) disagrees with the booked-today list (${d.bookedTodayAppointments.length} shown, cap 20).`);
   }
   if (d.fetchedAt) {
     const ageMs = Date.now() - Date.parse(d.fetchedAt);
@@ -210,6 +228,7 @@ async function checkCcData(event) {
       status: v.verdict,
       detail: v.problems.length ? v.problems.join(' ') : (v.note || 'Feed ok: all sources clean, counts consistent.'),
       bookedToday: typeof d.bookedToday === 'number' ? d.bookedToday : null,
+      happeningToday: typeof d.happeningToday === 'number' ? d.happeningToday : null,
       bookedRawCount: typeof d.bookedRawCount === 'number' ? d.bookedRawCount : null,
       errors: d.errors || null,
       cached: !!d.cached,

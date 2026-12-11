@@ -77,7 +77,7 @@
   <div id="listView">
     <p class="muted" id="contractMeta">Loading contracts…</p>
     <div class="note"><b>Command Center signing test</b><br>
-      <span class="muted">Sends a clearly labeled TEST signing link only to troy00152@gmail.com. Seller 1 Brenda Onfroy and Seller 2 Kamal Malik are separate, the Buyer line is reserved for Paula Thomas, and both dates start blank. Nothing goes to any seller.</span>
+      <span class="muted">Sends a clearly labeled TEST signing link only to troy00152@gmail.com, using synthetic test data only — Seller 1 TEST Seller One and Seller 2 TEST Seller Two at 123 TEST Street, Jacksonville, FL 32209 (not a real seller or property). Seller 1 and Seller 2 are separate, the Buyer line is reserved for Paula Thomas, and both dates start blank. Nothing goes to any seller.</span>
       <p><button class="btn" id="sendTestBtn">Send TEST signing link to Troy only</button></p>
       <div id="sendTestConfirm" style="display:none"></div>
       <div class="sendmsg" id="sendTestMsg"></div>
@@ -1465,26 +1465,31 @@ function wireTestSend() {
     var box = document.getElementById('sendTestConfirm');
     var msg = document.getElementById('sendTestMsg');
     box.style.display = 'block';
-    box.innerHTML = '<p><b>Confirm TEST send to troy00152@gmail.com only?</b><br>Seller 1 Brenda Onfroy · Seller 2 Kamal Malik · Buyer Paula Thomas · blank dates. No seller receives this.</p>' +
+    box.innerHTML = '<p><b>Confirm TEST send to troy00152@gmail.com only?</b><br>Synthetic test data only: Seller 1 TEST Seller One · Seller 2 TEST Seller Two · 123 TEST Street, Jacksonville, FL 32209 · Buyer Paula Thomas · blank dates. No real seller or property, and no seller receives this.</p>' +
       '<p><button class="btn" id="sendTestConfirmBtn">Confirm — send TEST to Troy only</button> <button class="btn ghost" id="sendTestCancelBtn">Cancel</button></p>';
     document.getElementById('sendTestCancelBtn').addEventListener('click', function () { box.style.display = 'none'; box.innerHTML = ''; });
     document.getElementById('sendTestConfirmBtn').addEventListener('click', async function () {
       var cbtn = document.getElementById('sendTestConfirmBtn'); cbtn.disabled = true;
       msg.className = 'sendmsg'; msg.textContent = 'Creating TEST signing document and emailing Troy only…';
-      var legal = '086329-0000 (18-26 39-1S-26E ROYAL TERRACE ADDN 2 LOT 4 BLK 3)';
+      /* Synthetic TEST data only (Dec 10, 2026): the server hard
+         lock requires TEST markers and refuses real seller/property
+         data on this route, so no real name, address, parcel, or
+         legal description may ever be put here. */
+      var legal = 'TEST ONLY - Lot 1, Block 1, TEST Terrace, Duval County, Florida (synthetic TEST legal description, not a real parcel)';
       var text = floridaPurchaseText({
-        sellerName: 'Brenda Onfroy', coSellerName: 'Kamal Malik',
-        address: '2224 W 44th St, Jacksonville, FL 32209', legal: legal,
-        apn: '086329-0000', county: 'Duval', price: '40000', emd: '100'
+        sellerName: 'TEST Seller One', coSellerName: 'TEST Seller Two',
+        address: '123 TEST Street, Jacksonville, FL 32209', legal: legal,
+        apn: 'TEST-0000-0000', county: 'Duval', price: '40000', emd: '100'
       });
       try {
         var res = await fetch('/.netlify/functions/cc-contract-sign?action=create-test', {
           method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            confirm: true, templateName: 'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA',
-            contractText: text, seller1Name: 'Brenda Onfroy', seller2Name: 'Kamal Malik',
+            confirm: true, emailLink: true, smsLink: false,
+            templateName: 'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA',
+            contractText: text, seller1Name: 'TEST Seller One', seller2Name: 'TEST Seller Two',
             buyerName: 'Paula Thomas', recipientEmail: 'troy00152@gmail.com',
-            propertyAddress: '2224 W 44th St, Jacksonville, FL 32209', price: '40000', legalDescription: legal
+            propertyAddress: '123 TEST Street, Jacksonville, FL 32209', price: '40000', legalDescription: legal
           })
         });
         var data = null; try { data = await res.json(); } catch (e) { data = null; }

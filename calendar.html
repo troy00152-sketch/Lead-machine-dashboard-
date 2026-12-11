@@ -227,6 +227,16 @@ function syncBadge(a) {
     return '<span class="pill sync-ok" title="Synced' + (a.hlEventId ? ' · ' + esc(a.hlEventId) : '') + '">✓ Synced</span>';
   }
   if (a.hlSync === 'failed') {
+    /* Dec 10, 2026: the appointment itself is saved in the Command
+       Center and displaying correctly — only the copy to the OLD
+       system (being cancelled after the Dec 19 takeover) was rate-
+       limited. A red "Sync failed" on a good booking reads as a lost
+       appointment, so a 429 gets a calm muted pill that says where
+       the booking actually lives. Any other sync failure keeps the
+       red badge — that one may need eyes. */
+    if (/429|rate.?limit|too many requests/i.test(String(a.hlError || ''))) {
+      return '<span class="pill" style="color:var(--muted)" title="Saved in the Command Center. The old system rate-limited its copy (429) — the appointment above is the real one.">Command Center · old-system copy rate-limited</span>';
+    }
     return '<span class="pill sync-fail" title="' + esc(a.hlError || 'Sync failed') + '">⚠ Sync failed</span>';
   }
   return '<span class="pill sync-blobs" title="Saved in the Command Center">Command Center</span>';

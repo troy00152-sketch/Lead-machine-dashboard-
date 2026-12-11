@@ -353,6 +353,8 @@ a{color:var(--accent)}
 <nav class="cc-nav">
   <a href="/index.html">🏠 Dashboard</a>
   <a href="/contacts.html">👥 Contacts</a>
+  <a href="/conversations.html">📱 Conversations</a>
+  <a href="/calendar.html">📅 Calendar</a>
   <a href="/pipeline.html">📊 Pipeline</a>
   <a href="/closing-tracker.html">📝 Closing Tracker</a>
   <a href="/live-call.html">📞 Live Call</a>
@@ -369,7 +371,7 @@ a{color:var(--accent)}
   <div class="pipe-card"><div class="label">💬 Seller Replies (today)</div><div class="num" id="pipeReplies">—</div><div class="hint" id="pipeRepliesHint">Loading…</div></div>
   <div class="pipe-card"><div class="label">📅 Booked Today</div><div class="num" id="pipeBooked">—</div><div class="hint" id="pipeBookedHint">Loading…</div></div>
   <div class="pipe-card"><div class="label">🤝 Under Contract</div><div class="num" id="pipeContract">—</div><div class="hint" id="pipeContractHint">Loading…</div></div>
-  <div class="pipe-card"><div class="label">🔥 New Leads</div><div class="num" id="pipeLeads">—</div><div class="hint">In pipeline</div></div>
+  <div class="pipe-card"><div class="label">🔥 New Leads</div><div class="num" id="pipeLeads">—</div><div class="hint" id="pipeLeadsHint">Loading…</div></div>
 </div>
 
 <!-- UNDER CONTRACT STRIP (Nov 11) — deals in contract stages, from the
@@ -406,9 +408,9 @@ a{color:var(--accent)}
 
     <!-- STATS -->
     <div class="stats-row">
-      <div class="stat"><div class="n" id="statClosedVolume">$—</div><div class="l">Closed Volume</div></div>
+      <div class="stat"><div class="n" id="statClosedVolume">$—</div><div class="l" id="statClosedVolumeLabel">Closed Volume</div></div>
       <div class="stat"><div class="n" id="statCloseRate">—%</div><div class="l" id="statCloseRateLabel">Close Rate</div></div>
-      <div class="stat"><div class="n" id="statClosed">—</div><div class="l">Deals Closed</div></div>
+      <div class="stat"><div class="n" id="statClosed">—</div><div class="l" id="statClosedLabel">Deals Closed</div></div>
       <div class="stat"><div class="n" id="statBuyers">…</div><div class="l">Active Buyers</div></div>
     </div>
 
@@ -458,7 +460,7 @@ a{color:var(--accent)}
   <div class="cc-side">
     <!-- DEAL ALERTS -->
     <div class="panel">
-      <h2>🔔 Deal Alerts <span class="refresh" onclick="loadAlerts()">↻</span></h2>
+      <h2>🔔 Deal Alerts <span class="refresh" onclick="loadOverview()" title="Reload the overview feed these alerts come from">↻</span></h2>
       <div class="alerts-feed" id="alertsFeed"><div class="loading">Loading alerts…</div></div>
     </div>
 
@@ -510,7 +512,7 @@ a{color:var(--accent)}
 <div id="cmdkOverlay" onclick="if(event.target===this)cmdkClose()">
   <div id="cmdkBox">
     <input id="cmdkInput" type="text" placeholder="Search leads, deals, buyers…  (Esc to close)" autocomplete="off" oninput="cmdkOnInput()">
-    <div id="cmdkResults"><div class="cmdk-group">Type to search — leads &amp; deals from this page, buyers from the 11,718-buyer index (loads once, on first search).</div></div>
+    <div id="cmdkResults"><div class="cmdk-group">Type to search — leads &amp; deals from this page, buyers from the master buyer index (loads once, on first search).</div></div>
   </div>
 </div>
 
@@ -584,9 +586,21 @@ function setFeedHealth(errors){
   if(!bad.length){
     dot.style.background='var(--green)';dot.style.boxShadow='0 0 10px var(--green)';
     label.textContent='LIVE';
-    banner.style.display='none';banner.textContent='';
+    banner.style.display='none';banner.textContent='';banner.style.color='';
     return;
   }
+  /* Dec 10, 2026: ONE capped/partial old-system opportunities page is
+     a known limit, not a degraded Command Center — the red DEGRADED
+     banner fired for it while every Command Center number was fine.
+     Muted plain line; any other feed failure keeps the red banner. */
+  if(bad.length===1&&bad[0]==='opps'&&/page\(s\) failed|partial/i.test(String(errors.opps||''))){
+    dot.style.background='var(--green)';dot.style.boxShadow='0 0 10px var(--green)';
+    label.textContent='LIVE';
+    banner.style.display='block';banner.style.color='var(--muted)';
+    banner.textContent='Old-system deals feed is capped/partial right now — deal counts cover the fetched slice only. Command Center numbers are unaffected.';
+    return;
+  }
+  banner.style.color='';
   dot.style.background='var(--red)';dot.style.boxShadow='0 0 10px var(--red)';
   label.textContent='DEGRADED';
   banner.style.display='block';
@@ -848,10 +862,29 @@ async function loadOverview(){
       document.getElementById('pipeRepliesHint').textContent = 'unanswered (24h) — stats unavailable';
     }
     document.getElementById('pipeBooked').textContent = d.bookedToday;
-    document.getElementById('pipeBookedHint').textContent = d.bookedToday === 1 ? 'appointment' : 'appointments';
+    /* Dec 10, 2026 (Troy: "book today shows zero — that is wrong"):
+       bookedToday is appointments BOOKED today (ET) from the Command
+       Center calendar records + old-system events, deduped — it used
+       to mean happening-today on the old-system calendar only. The
+       hint names both numbers so they can never be confused again. */
+    document.getElementById('pipeBookedHint').textContent =
+      (d.bookedToday === 1 ? 'appointment' : 'appointments') + ' booked today (ET)'
+      + (typeof d.happeningToday === 'number' ? ' · ' + d.happeningToday + ' happening today' : '');
+    var bookedNames = (d.bookedTodayAppointments || []).map(function(a){ return a.contactName || a.title; }).filter(Boolean);
+    if(bookedNames.length) document.getElementById('pipeBookedHint').title = 'Booked today: ' + bookedNames.join(', ');
     document.getElementById('pipeContract').textContent = d.underContract;
-    document.getElementById('pipeContractHint').textContent = 'active deals';
+    /* Dec 10, 2026 Acquisitions audit: these counts come from the
+       overview's capped opportunity slice (first ~1,000 old-system
+       opps), so "active deals" / "In pipeline" read as pipeline
+       totals they are not. Name the basis on the tile itself, the
+       same basis the KPI snapshot labels; uncapped feeds keep the
+       plain words. Command Center-only deals are not in this
+       opportunity feed at all yet (see KPI footnote). */
+    var oppCapped = !!d.closeRateCapped || (Number(d.totalOpps) > Number(d.oppsFetched) && Number(d.oppsFetched) > 0);
+    var sliceTxt = oppCapped ? ('in first ' + Number(d.oppsFetched || 0).toLocaleString() + ' of ' + Number(d.totalOpps || 0).toLocaleString() + ' opps') : '';
+    document.getElementById('pipeContractHint').textContent = oppCapped ? sliceTxt : 'active deals';
     document.getElementById('pipeLeads').textContent = d.newLeadsCount;
+    document.getElementById('pipeLeadsHint').textContent = oppCapped ? ('new-stage ' + sliceTxt) : 'new-stage leads in pipeline';
     // Stats — "Closed Volume" is gross closed volume (sum of closed
     // monetaryValue), NOT profit: no fee/cost data exists to compute
     // real profit, so the label says what it is. Close Rate comes
@@ -862,16 +895,18 @@ async function loadOverview(){
     document.getElementById('statCloseRate').textContent = kpis.closeRate.value == null ? '—%' : kpis.closeRate.value + '%';
     document.getElementById('statCloseRateLabel').textContent = kpis.closeRate.label;
     document.getElementById('statClosed').textContent = d.closedCount;
+    document.getElementById('statClosedVolumeLabel').textContent = oppCapped ? 'Closed Volume · fetched slice' : 'Closed Volume';
+    document.getElementById('statClosedLabel').textContent = oppCapped ? 'Deals Closed · fetched slice' : 'Deals Closed';
     // Hot leads — renders from the feed + cached enrichment only. The
     // 60s refresh NEVER triggers a property lookup.
     renderHotLeads(d.newLeads || []);
     // KPI dashboard, Under Contract strip, Hit List — all from the same
     // feed payload, no extra calls.
     renderKpis(d, kpis);
-    renderContractStrip(d.underContractDeals || [], (d.errors || {}).opps);
+    renderContractStrip(d.underContractDeals || [], (d.errors || {}).opps, d.underContract);
     renderHitList(window._ccLeadCards || []);
     // Appointments
-    renderAppointments(d.todayAppointments || []);
+    renderAppointments(d.todayAppointments || [], d.happeningToday);
     // Recent replies — the LIST comes from the overview (thread
     // previews), but the COUNT is the stats census (same as
     // Conversations): renderReplies gets the stats replies total so
@@ -881,6 +916,10 @@ async function loadOverview(){
     renderReplies(d.recentReplies || [], statsReplies, statsReplies == null ? d.sellerReplies : null);
     // Map pins
     updateMapPins(d.newLeads || []);
+    // Deal Alerts render FROM this cache — the boot/60s loadAlerts()
+    // runs beside the fetch, so first paint always said "No recent
+    // activity" until the next tick (Dec 10 Acquisitions audit).
+    loadAlerts();
   } catch (e) {
     setFeedHealth({ overview: String(e.message || e).slice(0, 100) });
     document.getElementById('leadsGrid').innerHTML = '<div class="err">Could not load pipeline data: ' + esc(e.message) + '</div>';
@@ -1007,7 +1046,7 @@ function renderKpis(feed,kIn){
     }
   }
   const foot=document.getElementById('kpiFootnotes');
-  if(foot)foot.textContent=k.knownCosts+(k.dealsByStage.capped?(' Close rate and stage counts cover the first '+k.dealsByStage.fetched+' of '+k.dealsByStage.total+' opportunities — this snapshot reads the overview\u2019s 1,000-opp slice (100 per call, 10 calls); the Pipeline board shows the newest up to 2,000 from its own feed, so the two samples differ by design and each labels its own basis. The stage bars sum to the fetched basis (minus lost / abandoned, labelled above).'):'');
+  if(foot)foot.textContent=k.knownCosts+' Opportunity panels on this page read the old-system pipeline — deals created only in the Command Center are not in this feed yet, so they cannot appear in these counts.'+(k.dealsByStage.capped?(' Close rate and stage counts cover the first '+k.dealsByStage.fetched+' of '+k.dealsByStage.total+' opportunities — this snapshot reads the overview\u2019s 1,000-opp slice (100 per call, 10 calls); the Pipeline board shows the newest up to 2,000 from its own feed, so the two samples differ by design and each labels its own basis. The stage bars sum to the fetched basis (minus lost / abandoned, labelled above).'):'');
 }
 
 /* ============ UNDER CONTRACT STRIP (Nov 11) ============
@@ -1015,22 +1054,29 @@ function renderKpis(feed,kIn){
    server-side). The feed CAN distinguish them when the pipelines
    lookup succeeds; when it fails, the strip says so instead of
    silently showing nothing. */
-function renderContractStrip(deals, oppsError){
+function renderContractStrip(deals, oppsError, totalUnder){
   const strip=document.getElementById('ucStrip');
   const note=document.getElementById('ucStripNote');
   const count=document.getElementById('ucStripCount');
   if(!strip)return;
   const list=deals||[];
   window._ccContracts=list;
-  if(count)count.textContent=list.length?('· '+list.length+' deal'+(list.length===1?'':'s')):'';
-  if(oppsError){
+  if(count)count.textContent=list.length?('· '+((typeof totalUnder==='number'&&totalUnder>list.length)?('showing '+list.length+' of '+totalUnder):(list.length+' deal'+(list.length===1?'':'s')))):'';
+  /* Dec 10, 2026: errors.opps ALSO carries "N opportunity page(s)
+     failed — fetched count is partial", and this strip treated that
+     as "stage names unavailable" and hid real under-contract deals
+     that were sitting in the payload with their stages resolved. A
+     partial slice renders its deals with a plain note; only a real
+     pipeline/stage lookup failure gets the unavailable line. */
+  var partialSlice=!!(oppsError&&/page\(s\) failed|partial/i.test(String(oppsError)));
+  if(oppsError&&!partialSlice){
     strip.innerHTML='<div class="empty" style="padding:10px">— Stage names unavailable: the pipeline lookup failed ('+esc(String(oppsError).slice(0,80))+'). Under-contract deals cannot be distinguished until it recovers.</div>';
     if(note)note.textContent='';
     return;
   }
   if(!list.length){
     strip.innerHTML='<div class="empty" style="padding:10px">No deals under contract in the loaded opportunities.</div>';
-    if(note)note.textContent='Under-contract = opportunities in a stage whose name contains "under contract".';
+    if(note)note.textContent='Under-contract = opportunities in a stage whose name contains "under contract".'+(partialSlice?' Old-system feed was partial this pull — this covers the fetched deals only.':'');
     return;
   }
   strip.innerHTML=list.map(function(d,i){
@@ -1040,7 +1086,7 @@ function renderContractStrip(deals, oppsError){
       +'<div class="meta" style="margin-top:4px;color:var(--accent)">Deal Sheet →</div>'
       +'</div>';
   }).join('');
-  if(note)note.textContent='Click a deal for its printable Deal Sheet. Stage names come from the pipelines endpoint.';
+  if(note)note.textContent='Click a deal for its printable Deal Sheet. Stage names come from the pipelines endpoint.'+(partialSlice?' Old-system feed was partial this pull — this covers the fetched deals only.':'');
 }
 
 /* ============ HIT LIST (Nov 11) ============
@@ -1422,7 +1468,7 @@ function closeDealSheet(){
 
 /* ============ ⌘K SEARCH (Nov 11) ============
    Quick search over data already on the page — leads, under-contract
-   deals — plus buyers from the 11,718-buyer index, which loads once
+   deals — plus buyers from the master buyer index, which loads once
    (assets/master-buyers.js, ~4.7MB) on first use. Client-side only:
    no new live lookups, no credits. Cmd/Ctrl+K opens, Esc closes. */
 function cmdkSearch(query, idx){
@@ -1476,7 +1522,7 @@ function renderCmdk(res,q){
   if(!box)return;
   const hasQ=String(q||'').trim().length>=2;
   if(!hasQ){
-    box.innerHTML='<div class="cmdk-group">Type to search — leads &amp; deals from this page, buyers from the 11,718-buyer index'+(window._ccCmdkBuyers?' (loaded).': ' (loading in the background…).')+'</div>';
+    box.innerHTML='<div class="cmdk-group">Type to search — leads &amp; deals from this page, buyers from the master buyer index'+(window._ccCmdkBuyers?(' ('+window._ccCmdkBuyers.length.toLocaleString()+' loaded).'): ' (loading in the background…).')+'</div>';
     return;
   }
   const total=(res.leads.length+res.deals.length+res.buyers.length);
@@ -1621,13 +1667,26 @@ function analyzeLeadAddress(i){
   document.getElementById('subjAddr').scrollIntoView({behavior:'smooth',block:'center'});
 }
 
-function renderAppointments(appts){
+/* Appointment clock time in ET — the feed's "today" is the ET day
+   and the Calendar page prints ET, so browser-local time here could
+   show a Birmingham/phone-travelling Troy a different hour than the
+   Calendar for the same appointment (Dec 10 Acquisitions audit). */
+function ccApptTimeEt(iso){
+  try{
+    var d=new Date(iso);
+    if(isNaN(d.getTime()))return '';
+    return d.toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'})+' ET';
+  }catch(e){return '';}
+}
+function renderAppointments(appts, happeningToday){
   const el=document.getElementById('apptList');
-  if(!appts.length){el.innerHTML='<div class="empty">No appointments today.</div>';return;}
+  if(!appts.length){el.innerHTML='<div class="empty">No appointments happening today (ET). <a href="/calendar.html" style="color:var(--accent)">Open Calendar</a></div>';return;}
+  // The feed slices this list to 10; happeningToday is the real count.
+  var more=(typeof happeningToday==='number'&&happeningToday>appts.length)
+    ?'<div style="font-size:12px;color:var(--muted);margin-top:8px">+ '+(happeningToday-appts.length)+' more today — <a href="/calendar.html" style="color:var(--accent)">see all on the Calendar</a></div>':'';
   el.innerHTML=appts.map(a=>{
-    let t='';try{t=new Date(a.startTime).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});}catch(e){}
-    return '<div class="alert-item"><strong>'+esc(t)+'</strong> — '+esc(a.title)+'<div class="time">'+esc(a.contactName||'')+'</div></div>';
-  }).join('');
+    return '<div class="alert-item"><strong>'+esc(ccApptTimeEt(a.startTime))+'</strong> — '+esc(a.title)+'<div class="time">'+esc(a.contactName||'')+'</div></div>';
+  }).join('')+more;
 }
 
 /* Recent Seller Replies — the list is thread previews from the
@@ -1979,7 +2038,7 @@ async function loadAlerts(){
     // For now, show HL-based alerts from overview cache
     if(overviewCache){
       (overviewCache.todayAppointments||[]).forEach(a=>{
-        items.push({type:'',icon:'📅',text:'Appointment: '+a.title,t:timeAgo(a.startTime)});
+        items.push({type:'',icon:'📅',text:'Appointment today: '+a.title,t:ccApptTimeEt(a.startTime)});
       });
       (overviewCache.recentReplies||[]).forEach(r=>{
         items.push({type:'',icon:'💬',text:r.contactName+': '+r.preview,t:timeAgo(r.date)});

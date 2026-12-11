@@ -58,6 +58,19 @@
 [functions."cc-data"]
   timeout = 26
 
+# Contacts / enrollments API (Dec 10, 2026 — contacts worker flag):
+# cc-enroll-api never got a timeout binding, so it ran on Netlify's
+# default 10 s while its Contacts list action reads EVERY enrollment
+# record (index + store list, then records 20 in flight) and its
+# batch enroll writes contacts one by one — at production Blobs
+# latency a full contact book can pass 10 s and get killed
+# mid-response, which the page read as a dead Contacts load. Same
+# 26 s maximum as cc-data / cc-conversations-api / cc-buyer-blast;
+# the client now waits 30 s with one retry, so the server budget
+# must not be the shorter of the two.
+[functions."cc-enroll-api"]
+  timeout = 26
+
 [functions."gmail-token-watch"]
   schedule = "0 14 * * *"
 

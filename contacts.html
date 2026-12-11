@@ -68,6 +68,14 @@
   .tbl tbody tr{ cursor:pointer; }
   .tbl tbody tr:hover td{ background:var(--panel2); }
   .tbl .name{ font-weight:700; }
+  /* Pagination + calm load notice (Dec 10, 2026): 100 rows in the DOM
+     at a time, and a load problem gets its own line instead of being
+     glued onto the counts (where the next filter render erased it). */
+  .list-notice{ display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:var(--panel2); border:1px solid var(--amber); color:#f2cd8a; border-radius:12px; padding:10px 12px; margin-bottom:10px; font-size:13px; }
+  .list-notice[hidden]{ display:none; }
+  .pager{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:center; padding:12px 0 2px; font-size:13px; }
+  .pager[hidden]{ display:none; }
+  .pager .where{ color:var(--muted); font-weight:600; padding:0 4px; }
   /* Loading skeleton (Nov 28, 2026): shimmer rows while the parallel
      loads run, so the page never sits on a bare "Loading…" line. */
   .skel{ border-radius:6px; height:14px; background:linear-gradient(90deg,var(--panel2) 25%,var(--panel) 50%,var(--panel2) 75%); background-size:200% 100%; animation:skelsh 1.2s infinite linear; }
@@ -185,11 +193,12 @@
         <button class="btn small danger" id="bulkDelete" type="button">Delete</button>
         <button class="btn small" id="bulkClear" type="button">Clear</button>
       </div>
+      <div class="list-notice" id="listNotice" hidden></div>
       <div class="muted" id="listMeta" style="margin-bottom:8px">Loading contacts…</div>
       <div class="tbl-wrap">
         <table class="tbl" id="contactsTable">
           <thead><tr>
-            <th><input type="checkbox" id="selectAll"></th>
+            <th><input type="checkbox" id="selectAll" title="Select all contacts matching these filters (every page)"></th>
             <th>Name</th><th>Phone</th><th>Email</th><th>Address</th>
             <th>Tags</th><th>Market</th><th>Stage</th><th>DND</th><th>Added</th>
           </tr></thead>
@@ -197,6 +206,7 @@
         </table>
       </div>
       <div id="listEmpty" class="empty" hidden></div>
+      <div class="pager" id="listPager" hidden></div>
     </div>
     <p class="muted">Sources: Command Center contacts (workflow enrollments — the same records the bots and workflows read) merged with My Leads from the Dashboard and with conversation threads — a phone with a thread but no enrollment or lead row appears as “Thread only”. Rows marked “Lead only” are not in the CRM yet; tag and field edits on those save to the lead, and “Add to workflow” enrolls them for real. “Thread only” rows have no enrollment yet: add one to a workflow first, then tags, notes and details save to the enrollment record. Delete removes the Command Center record only — it never deletes the CRM contact.</p>
 
@@ -784,6 +794,29 @@ async function enrollInChunks(postFn, contacts, size, onProgress) {
   }
   return { enrolled: enrolled, skipped: skipped, results: results, batches: chunks.length, indexVerified: indexVerified, indexMissing: indexMissing, merged: merged };
 }
+/* ---- pagination (Dec 10, 2026 — the 6,636-row page) ----
+   Filters/search always run on the FULL in-memory set; only the
+   render is paged, 100 rows at a time, so thousands of table rows
+   (each with a checkbox and tag chips) never hit the DOM at once.
+   Page is 1-based and clamped, so a filter or delete that shrinks
+   the set can never strand the page past the end. start/end are
+   1-based display numbers (0/0 when the set is empty). Pure. */
+var CT_PAGE_SIZE = 100;
+function ctPaginate(list, page, pageSize) {
+  var rows = Array.isArray(list) ? list : [];
+  var size = Math.floor(Number(pageSize)) || CT_PAGE_SIZE;
+  if (size < 1) size = CT_PAGE_SIZE;
+  var pages = Math.max(1, Math.ceil(rows.length / size));
+  var pg = Math.floor(Number(page)) || 1;
+  if (pg < 1) pg = 1;
+  if (pg > pages) pg = pages;
+  var from = (pg - 1) * size;
+  var slice = rows.slice(from, from + size);
+  return {
+    rows: slice, page: pg, pages: pages, total: rows.length, pageSize: size,
+    start: slice.length ? from + 1 : 0, end: from + slice.length,
+  };
+}
 /* ==/PURE== */
 </script>
 
@@ -861,6 +894,12 @@ var state = {
   detail: null,
   detailDnd: null,
   detailHlId: null,
+  page: 1,
+  filterSig: null,
+  loadNotice: '',
+  loadFailed: false,
+  loadSeq: 0,
+  taskContactsStale: true,
 };
 
 function readLeads() {
@@ -915,15 +954,83 @@ async function fetchAllThreads() {
   var out = [];
   var cursor = null;
   var pages = 0;
+  var complete = true;
   do {
     var q = 'cc-conversations-api?action=threads&limit=500' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
-    var r = await api(q);
-    var d = (r && r.data) || {};
-    out = out.concat(Array.isArray(d.threads) ? d.threads : []);
-    cursor = d.nextCursor || null;
+    var r = null;
+    // One retry per page (Dec 10, 2026): a single slow page used to
+    // throw away every thread row already loaded, even though the
+    // comment above promised the opposite — there was no try/catch.
+    for (var attempt = 0; attempt < 2 && !r; attempt++) {
+      try {
+        var res = await api(q, null, 30000);
+        if (res.status !== 200 || !res.data || !Array.isArray(res.data.threads)) {
+          throw new Error('threads list returned ' + res.status);
+        }
+        r = res;
+      } catch (e) {
+        if ((e && e.auth) || attempt === 1) {
+          if (!out.length) throw e; // first page down = source down
+          complete = false;         // later page down = keep what loaded
+        } else {
+          await new Promise(function (done) { setTimeout(done, 800); });
+        }
+      }
+    }
+    if (!r) break;
+    out = out.concat(r.data.threads);
+    cursor = r.data.nextCursor || null;
     pages += 1;
   } while (cursor && pages < 20);
-  return out;
+  if (cursor && pages >= 20) complete = false;
+  return { rows: out, complete: complete };
+}
+
+/* The enrollments list, with a wait that fits the work (Dec 10, 2026
+   — Troy's "Request timed out after 15s" over a page full of
+   contacts). Root cause: this fetch is the ONLY source of that
+   banner, and api() aborted every read at 15 s. The full list
+   outran that 15 s client abort, so it was
+   aborted, crm stayed [], and the page rendered conversation
+   threads + saved leads underneath the error — the rows Troy saw
+   (6,636, Birmingham 1,553) were a PARTIAL set with no enrollment
+   records in it, not the full contacts. Hiding the banner would
+   have hidden missing contacts. Instead: wait 30 s for this one
+   heavy read (so a slow-but-working list can land), retry once,
+   and treat a
+   non-200 / non-list answer as a failure — a 502 used to be read
+   as "0 contacts" in silence. Auth is never retried. */
+async function fetchEnrollList(onRetry) {
+  var lastErr = null;
+  for (var attempt = 0; attempt < 2; attempt++) {
+    if (attempt && onRetry) onRetry();
+    try {
+      var r = await api('cc-enroll-api?action=list', null, 30000);
+      if (r.status !== 200 || !r.data || !Array.isArray(r.data.contacts)) {
+        throw new Error('contacts list returned ' + r.status);
+      }
+      return r.data.contacts;
+    } catch (e) {
+      if (e && e.auth) throw e;
+      lastErr = e;
+      if (attempt === 0) await new Promise(function (done) { setTimeout(done, 800); });
+    }
+  }
+  throw lastErr || new Error('contacts list failed');
+}
+
+/* The load notice lives in its own element, not glued onto the
+   counts line: renderList() rewrites the counts on every filter
+   change, which used to erase the warning while the data was still
+   partial. A successful load clears it; a partial one keeps saying
+   so, calmly, with a Retry. */
+function renderLoadNotice() {
+  var box = document.getElementById('listNotice');
+  if (!box) return;
+  if (!state.loadNotice) { box.hidden = true; box.innerHTML = ''; return; }
+  box.hidden = false;
+  box.innerHTML = '<span>' + esc(state.loadNotice) + '</span>' +
+    '<button class="btn small" type="button" onclick="loadContacts()">Retry</button>';
 }
 
 async function loadContacts() {
@@ -931,37 +1038,40 @@ async function loadContacts() {
   // threads index are independent — the old code awaited one and
   // then the other, and the enroll list itself read records one by
   // one server-side (now parallel there too). Either failing still
-  // renders the other source instead of a blank page.
+  // renders the other source instead of a blank page — but says so
+  // (Dec 10, 2026): a partial set presented as the full list is how
+  // contacts go missing without anyone knowing.
+  // Only the newest load may render: a slow earlier load finishing
+  // after a Retry must never overwrite the fresh result (or revive
+  // its error over good data).
+  var seq = ++state.loadSeq;
   var meta = document.getElementById('listMeta');
   var body = document.getElementById('contactsBody');
+  state.loadNotice = '';
+  renderLoadNotice();
+  var pager = document.getElementById('listPager');
+  if (pager) pager.hidden = true;
   meta.textContent = 'Loading contacts…';
   body.innerHTML = [1, 2, 3].map(function () {
     return '<tr><td colspan="10"><div class="skel" style="width:92%"></div><div class="skel" style="width:64%;margin-top:8px"></div></td></tr>';
   }).join('');
   var settled = await Promise.allSettled([
-    enrollGet('list'),
+    fetchEnrollList(function () {
+      if (seq === state.loadSeq) meta.textContent = 'Still loading contacts — the full list is taking a while, retrying once…';
+    }),
     fetchAllThreads(),
   ]);
-  var crm = [];
-  var loadErr = '';
-  if (settled[0].status === 'fulfilled') {
-    var r = settled[0].value;
-    crm = (r.data && r.data.contacts) || [];
-  } else if (!(settled[0].reason && settled[0].reason.auth)) {
-    loadErr = 'Could not load Command Center contacts: ' + esc(String((settled[0].reason && settled[0].reason.message) || settled[0].reason || 'unknown error')) +
-      ' <button class="btn small" type="button" onclick="loadContacts()">Retry</button>';
-  }
+  if (seq !== state.loadSeq) return;
+  var authDown = !!((settled[0].reason && settled[0].reason.auth) || (settled[1].reason && settled[1].reason.auth));
+  var crm = settled[0].status === 'fulfilled' ? settled[0].value : [];
   var threads = [];
+  var threadsComplete = true;
   if (settled[1].status === 'fulfilled') {
-    threads = Array.isArray(settled[1].value) ? settled[1].value : [];
+    threads = settled[1].value.rows || [];
+    threadsComplete = settled[1].value.complete !== false;
   }
-  // A total failure (both sources down) leaves an honest error, not
-  // an empty table pretending there are no contacts.
-  if (settled[0].status === 'rejected' && settled[1].status === 'rejected' &&
-      !(settled[0].reason && settled[0].reason.auth)) {
-    loadErr = 'Could not load contacts — both sources failed. ' +
-      '<button class="btn small" type="button" onclick="loadContacts()">Retry</button>';
-  }
+  var crmOk = settled[0].status === 'fulfilled';
+  var threadsOk = settled[1].status === 'fulfilled' && threadsComplete;
   // Dec 3, 2026 — inert-record merge (panel-upsert fix): a record
   // created by the panel upsert is invisible to the bulk list (the
   // LIST_CAP slice is applied after the enroll-index keys, and the
@@ -976,7 +1086,7 @@ async function loadContacts() {
   // bulk list itself loaded (a failed list means every thread is
   // "thread-only" by definition, not by data — no lookup storm).
   // This changes no list/count behavior and enrolls nothing.
-  var threadOnly = (settled[0].status === 'fulfilled') ? ctThreadOnlyPhones(crm, threads) : [];
+  var threadOnly = crmOk ? ctThreadOnlyPhones(crm, threads) : [];
   if (threadOnly.length) {
     var lookups = await Promise.allSettled(threadOnly.slice(0, 25).map(function (d) {
       return api('cc-enroll-api?action=list&phone=' + ctPhoneKey(d));
@@ -990,22 +1100,40 @@ async function loadContacts() {
       }
     });
     crm = ctEnrichCrm(crm, foundRecs);
+    if (seq !== state.loadSeq) return;
   }
   state.contacts = mergeContacts(crm, readLeads(), threads);
   // Deleted rows stay gone (Nov 28, 2026 — PR #122 tombstone pattern):
   // Blobs list reads lag writes by ~1–2 min, so a re-read right after
   // a delete can still return the deleted row from a stale snapshot.
   state.contacts = applyDeleteTombstones(state.contacts);
-  populateFilterOptions();
-  populateTaskContacts();
-  renderSmartChips();
-  renderList();
-  // renderList() rewrites the meta line with the counts — the load
-  // error goes in front of it, not instead of a blank page.
-  if (loadErr) {
-    var m = document.getElementById('listMeta');
-    m.innerHTML = loadErr + ' ' + esc(m.textContent);
+  // Honest state, decided from what actually landed (Dec 10, 2026).
+  // Full success clears everything. A partial load keeps a calm
+  // notice naming what is missing — never a raw timeout string over
+  // rows that look complete, and never silence over a partial set.
+  // No data at all is a load failure, not "no contacts yet".
+  state.loadFailed = !crmOk && settled[1].status === 'rejected';
+  if (authDown) {
+    state.loadNotice = ''; // the sign-in banner already says it
+  } else if (!crmOk && settled[1].status === 'rejected') {
+    state.loadNotice = state.contacts.length
+      ? 'Server contacts did not load just now — showing saved leads only, so this list is not complete yet.'
+      : 'Contacts could not load just now. Nothing is lost — give it a moment and retry.';
+  } else if (!crmOk) {
+    state.loadNotice = 'The full contacts list did not load just now — showing conversations and saved leads only, so counts are not complete yet.';
+  } else if (!threadsOk) {
+    state.loadNotice = 'Contacts loaded, but some conversation-only rows may be missing just now.';
+  } else {
+    state.loadNotice = '';
   }
+  populateFilterOptions();
+  // Tasks dropdown is built lazily (Dec 10, 2026): one <option> per
+  // contact is thousands more DOM nodes on every load, for a tab
+  // that may never open. Marked stale here, built on first open.
+  state.taskContactsStale = true;
+  renderSmartChips();
+  renderLoadNotice();
+  renderList();
 }
 
 function populateFilterOptions() {
@@ -1044,9 +1172,20 @@ function populateFilterOptions() {
 
 function renderList() {
   var f = currentFilters();
+  // A filter/search/smart-list change starts back at page 1; a
+  // re-render for selection, tags or deletes keeps the page Troy is
+  // on. One signature check covers every control, including ones
+  // that set filters programmatically.
+  var sig = JSON.stringify(f);
+  if (sig !== state.filterSig) { state.filterSig = sig; state.page = 1; }
+  // Filters and search run on the FULL set (Dec 10, 2026) — only
+  // the 100 rows below reach the DOM. Selection, select-all and CSV
+  // export all read state.filtered / state.contacts, never the page.
   state.filtered = applyFilters(state.contacts, f, state.workflows);
+  var pg = ctPaginate(state.filtered, state.page, CT_PAGE_SIZE);
+  state.page = pg.page;
   var body = document.getElementById('contactsBody');
-  body.innerHTML = state.filtered.map(function (r) {
+  body.innerHTML = pg.rows.map(function (r) {
     var checked = state.selected.has(r.id) ? ' checked' : '';
     var tagHtml = (r.tags || []).map(function (t) { return '<span class="tagchip">' + esc(t) + '</span>'; }).join('');
     if (r.signal) tagHtml += '<span class="tagchip">' + esc(r.signal) + '</span>';
@@ -1069,14 +1208,59 @@ function renderList() {
     empty.hidden = false;
     empty.textContent = state.contacts.length
       ? 'No contacts match these filters.'
-      : 'No contacts yet. Contacts appear here when leads are enrolled in a workflow or added on the Dashboard.';
+      : (state.loadFailed
+        ? 'Contacts are not loaded right now.'
+        : 'No contacts yet. Contacts appear here when leads are enrolled in a workflow or added on the Dashboard.');
   } else {
     empty.hidden = true;
   }
-  document.getElementById('listMeta').textContent =
-    'Showing ' + state.filtered.length + ' of ' + state.contacts.length + ' contacts';
+  function num(n) { return Number(n).toLocaleString('en-US'); }
+  document.getElementById('listMeta').textContent = !pg.total
+    ? 'Showing 0 of ' + num(state.contacts.length) + ' contacts'
+    : 'Showing ' + num(pg.start) + '–' + num(pg.end) + ' of ' + num(pg.total) +
+      (pg.total === state.contacts.length
+        ? ' contacts'
+        : ' matching contacts (' + num(state.contacts.length) + ' total)');
+  // Pager: only when there is more than one page. Buttons carry the
+  // target page; one delegated listener below handles every click.
+  var pager = document.getElementById('listPager');
+  if (pager) {
+    if (pg.pages <= 1) {
+      pager.hidden = true;
+      pager.innerHTML = '';
+    } else {
+      pager.hidden = false;
+      function pbtn(label, target, off) {
+        return '<button class="btn small" type="button" data-goto-page="' + target + '"' +
+          (off ? ' disabled' : '') + '>' + label + '</button>';
+      }
+      pager.innerHTML =
+        pbtn('« First', 1, pg.page === 1) +
+        pbtn('‹ Prev', pg.page - 1, pg.page === 1) +
+        '<span class="where">Page ' + num(pg.page) + ' of ' + num(pg.pages) + '</span>' +
+        pbtn('Next ›', pg.page + 1, pg.page === pg.pages) +
+        pbtn('Last »', pg.pages, pg.page === pg.pages);
+    }
+  }
+  // The header checkbox means "every contact matching these filters,
+  // on every page" (its original behavior) — keep it telling the
+  // truth as pages and selections change.
+  var all = document.getElementById('selectAll');
+  if (all) {
+    var picked = state.filtered.filter(function (r) { return state.selected.has(r.id); }).length;
+    all.checked = !!state.filtered.length && picked === state.filtered.length;
+    all.indeterminate = picked > 0 && picked < state.filtered.length;
+  }
   renderBulkBar();
 }
+document.getElementById('listPager').addEventListener('click', function (e) {
+  var btn = e.target.closest('[data-goto-page]');
+  if (!btn || btn.disabled) return;
+  state.page = Number(btn.dataset.gotoPage) || 1;
+  renderList();
+  var meta = document.getElementById('listMeta');
+  if (meta && meta.scrollIntoView) meta.scrollIntoView({ block: 'nearest' });
+});
 
 function renderBulkBar() {
   var bar = document.getElementById('bulkBar');
@@ -1097,7 +1281,10 @@ document.querySelectorAll('.tab').forEach(function (btn) {
     });
     if (btn.dataset.tab === 'fields') loadFields();
     if (btn.dataset.tab === 'smart') renderSmartListTab();
-    if (btn.dataset.tab === 'tasks') renderTasks();
+    if (btn.dataset.tab === 'tasks') {
+      if (state.taskContactsStale) { populateTaskContacts(); state.taskContactsStale = false; }
+      renderTasks();
+    }
   });
 });
 function showTab(name) {
