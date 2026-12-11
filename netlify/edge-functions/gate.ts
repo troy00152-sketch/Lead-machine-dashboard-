@@ -446,6 +446,33 @@ export default async function handler(req: Request, context: any) {
     return applyStaticDiet(req, res, url.pathname, false);
   }
 
+  // Contract signing links (added Dec 11, 2026 — Brenda Onfroy live
+  // deal): the emailed/texted signing link (/sign.html?token=TOKEN)
+  // was NEVER exempted here, so a seller with no dashboard cookie hit
+  // the dashboard password screen instead of her contract. The
+  // function was public-token by design all along; this gate was the
+  // only blocker. Earlier test sends never caught it because every
+  // link was opened in a browser already signed in to the dashboard.
+  // The unguessable 32-byte document token IS the credential, scoped
+  // to that one document, checked server-side by cc-contract-sign.js
+  // on every call (no/invalid token = 404, expired = 410). Admin
+  // actions inside that function (list/create/create-test/buyer-sign)
+  // still require the lm_auth cookie or gate Bearer in-function, so
+  // this exemption opens no dashboard data. The logo is the one asset
+  // sign.html loads. NEVER re-gate these paths — a seller must go
+  // mailbox -> contract -> sign, no password, ever. Guarded by
+  // sign-gate-regression.js.
+  if (
+    url.pathname === "/sign" ||
+    url.pathname === "/sign.html" ||
+    url.pathname === "/.netlify/functions/cc-contract-sign" ||
+    url.pathname === "/assets/dpb-logo.png"
+  ) {
+    const res = await context.next();
+    res.headers.set("x-robots-tag", "noindex, nofollow");
+    return applyStaticDiet(req, res, url.pathname, false);
+  }
+
   // Not configured yet — fail closed with a clear message, not an open door.
   if (!password) {
     return new Response(
