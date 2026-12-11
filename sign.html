@@ -30,7 +30,7 @@
   button:disabled{opacity:.45;cursor:default}
   .msg{margin:12px 0;font-size:15px}
   .err{color:#b42318}.ok{color:#137333}
-  .sigimg{display:block;max-width:100%;height:110px;object-fit:contain;background:#fff;border:1px solid #c7d2dc;border-radius:10px}
+  .sigimg{display:block;max-width:100%;height:auto;min-height:56px;object-fit:contain;background:#fff;border:1px solid #c7d2dc;border-radius:10px}
   .small{font-size:13px;color:#5b6b7a}
   .consent{display:flex;gap:10px;align-items:flex-start;font-weight:500}
   .consent input{width:22px;height:22px;flex:0 0 auto;margin-top:1px}
@@ -83,7 +83,7 @@
     }
     if (s.status === 'signed') {
       return '<div class="signer signed"><h3>' + esc(s.label) + ': ' + esc(s.name) + ' ✓ Signed</h3>' +
-        (s.signatureDataUrl ? '<img class="sigimg" alt="Signature" src="' + s.signatureDataUrl + '">' : '') +
+        (s.signatureDataUrl ? '<img class="sigimg cc-sig-img" data-cc-sig="box" alt="Signature" src="' + s.signatureDataUrl + '">' : '') +
         '<p>Signed date: <strong>' + esc(s.signedDate) + '</strong></p></div>';
     }
     var today = (function () { var n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); })();

@@ -440,17 +440,99 @@
     }
     return lines.join('\n');
   }
+  // Screen placement (Troy, Dec 11, 2026 1:47 PM ET screenshot):
+  // Paula's tap-to-sign script FLOATING above the line on the
+  // Command Center paper while Brenda/Kamal drawn signatures
+  // crossed theirs. Cause: the stored canvas PNG carries big
+  // transparent padding (tap script is centred in the box), and
+  // height:52px/object-fit:contain rendered the whole padded
+  // canvas, so the ink hovered. Same fix as the PDF renderer
+  // (contract-pdf.js): trim to the ink, measure the letter
+  // baseline from ink density (descender rows sparse, letter-body
+  // rows dense), then sink the image by the below-baseline amount
+  // so the baseline sits ON the rule and descenders cross it --
+  // zero visible gap, not buried. Runs in the browser on the
+  // rendered <img>; stored signature data is never touched.
+  function fitSignatureImg(img) {
+    if (!img || img.dataset.ccSigFitted) return;
+    img.dataset.ccSigFitted = '1';
+    function run() {
+      try {
+        var w = img.naturalWidth, h = img.naturalHeight;
+        if (!w || !h) return;
+        var cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+        var cx = cv.getContext('2d'); cx.drawImage(img, 0, 0);
+        var px = cx.getImageData(0, 0, w, h).data;
+        var rows = new Array(h).fill(0);
+        var x0 = w, y0 = h, x1 = -1, y1 = -1;
+        for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+          var i = (y * w + x) * 4;
+          if (px[i + 3] > 24 && (px[i] < 245 || px[i + 1] < 245 || px[i + 2] < 245)) {
+            rows[y]++;
+            if (x < x0) x0 = x; if (x > x1) x1 = x;
+            if (y < y0) y0 = y; if (y > y1) y1 = y;
+          }
+        }
+        if (x1 < 0) return;
+        x0 = Math.max(0, x0 - 2); y0 = Math.max(0, y0 - 2);
+        x1 = Math.min(w - 1, x1 + 2); y1 = Math.min(h - 1, y1 + 2);
+        var iw = x1 - x0 + 1, ih = y1 - y0 + 1;
+        // Baseline row within the trimmed ink (mirror of
+        // contract-pdf.js signatureBaselineRow, sink capped 18%).
+        var trows = rows.slice(y0, y1 + 1);
+        var bot = ih - 1;
+        while (bot > 0 && !trows[bot]) bot--;
+        var peak = 1;
+        for (var k = Math.floor(ih / 2); k < ih; k++) if (trows[k] > peak) peak = trows[k];
+        var cap = Math.floor(ih * 0.18), base = bot;
+        while (base > 0 && bot - base < cap && trows[base] < peak * 0.75) base--;
+        var crop = document.createElement('canvas'); crop.width = iw; crop.height = ih;
+        crop.getContext('2d').drawImage(cv, x0, y0, iw, ih, 0, 0, iw, ih);
+        var box = img.dataset.ccSig === 'box';
+        var scale = box ? Math.min(72 / ih, 320 / iw) : Math.min(48 / ih, 240 / iw);
+        img.src = crop.toDataURL('image/png');
+        img.style.height = (ih * scale).toFixed(1) + 'px';
+        img.style.width = (iw * scale).toFixed(1) + 'px';
+        img.style.maxWidth = '100%';
+        if (box) { img.style.height = 'auto'; img.style.padding = '8px 12px'; img.style.boxSizing = 'border-box'; return; }
+        img.style.objectFit = 'fill'; img.style.height = 'auto';
+        // Sink so the letter baseline rests on the rule; the
+        // descenders below it cross the line like a real signature.
+        img.style.marginBottom = (-((ih - 1 - base) * scale) - 1).toFixed(1) + 'px';
+      } catch (e) { /* untrimmed image still shows; never break the paper */ }
+    }
+    if (img.complete && img.naturalWidth) run();
+    else img.addEventListener('load', run, { once: true });
+  }
+  function fitSignatures(rootEl) {
+    if (typeof document === 'undefined') return;
+    var scope = rootEl && rootEl.querySelectorAll ? rootEl : document;
+    var imgs = scope.querySelectorAll('img.cc-sig-img');
+    for (var i = 0; i < imgs.length; i++) fitSignatureImg(imgs[i]);
+  }
+  // Every surface that renders signed paper gets the fit, even
+  // ones that never call fitSignatures explicitly.
+  if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
+    var sigObserver = new MutationObserver(function () { fitSignatures(document); });
+    var startSigObserver = function () {
+      if (document.body) sigObserver.observe(document.body, { childList: true, subtree: true });
+      fitSignatures(document);
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startSigObserver);
+    else startSigObserver();
+  }
   function signatureImgHtml(signer) {
     if (!signer) return '';
     var url = String(signer.signatureDataUrl || '');
     if (/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(url)) {
-      return '<span style="display:inline-block;vertical-align:bottom;border-bottom:1px solid #111;padding:0 6px 1px">' +
-        '<img alt="Signature of ' + esc(signer.name || '') + '" src="' + url + '" ' +
+      return '<span style="display:inline-block;vertical-align:bottom;border-bottom:1px solid #111;padding:0 6px 0">' +
+        '<img class="cc-sig-img" alt="Signature of ' + esc(signer.name || '') + '" src="' + url + '" ' +
         'style="display:block;height:52px;max-width:280px;object-fit:contain"></span>';
     }
     // No drawn image on the record: the typed legal name in signature
-    // style, never a blank line pretending nobody signed.
-    return '<span style="display:inline-block;vertical-align:bottom;border-bottom:1px solid #111;padding:0 10px 2px;' +
+    // style, sitting on the rule (no bottom padding gap), never a
+    // blank line pretending nobody signed.
+    return '<span style="display:inline-block;vertical-align:bottom;border-bottom:1px solid #111;padding:0 10px 0;margin-bottom:-2px;line-height:0.95;' +
       'font-family:\'Segoe Script\',\'Brush Script MT\',cursive;font-size:24px">' +
       esc(signer.typedName || signer.name || '') + '</span>';
   }
@@ -477,7 +559,7 @@
     return lines;
   }
 
-  var api = { render: render, stripTroySigner: stripTroySigner, paperTokens: paperTokens, splitTitle: splitTitle, headingsFor: headingsFor, css: CSS, esc: esc, formatSignedDate: formatSignedDate, applySignatures: applySignatures, renderSigned: renderSigned, signatureRecordLines: signatureRecordLines, signerByRole: signerByRole, blockRole: blockRole };
+  var api = { render: render, stripTroySigner: stripTroySigner, paperTokens: paperTokens, splitTitle: splitTitle, headingsFor: headingsFor, css: CSS, esc: esc, formatSignedDate: formatSignedDate, applySignatures: applySignatures, renderSigned: renderSigned, signatureRecordLines: signatureRecordLines, signerByRole: signerByRole, blockRole: blockRole, fitSignatures: fitSignatures };
   root.CCContractStyle = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

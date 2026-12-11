@@ -342,7 +342,7 @@ function contractPdf(doc) {
         x += iw + 16;
       } else {
         const typed = signer.typedName || signer.name || '';
-        page().push('BT /F3 17 Tf 0 0 0 rg ' + (x + 6).toFixed(1) + ' ' + (baseline + 1).toFixed(1) +
+        page().push('BT /F3 17 Tf 0 0 0 rg ' + (x + 6).toFixed(1) + ' ' + baseline.toFixed(1) +
           ' Td ' + pdfString(typed) + ' Tj ET');
         const tw = Math.max(170, textWidth(typed, 17, false) + 16);
         page().push('0 0 0 RG 0.7 w ' + x.toFixed(1) + ' ' + baseline.toFixed(1) + ' m ' +

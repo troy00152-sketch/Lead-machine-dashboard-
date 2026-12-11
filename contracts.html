@@ -1229,7 +1229,7 @@ function detailHtml(d) {
       d.nativeSigners.map(function (x) {
         return '<tr><th>' + esc(x.label) + '</th><td>' + esc(x.name) + ' — ' + esc(x.status) + (x.signedDate ? ' · signed ' + esc(fmtDate(x.signedDate)) : ' · date blank until signer enters it') +
           (x.status === 'signed' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(String(x.signatureDataUrl || ''))
-            ? '<br><img alt="Signature of ' + esc(x.name) + '" src="' + x.signatureDataUrl + '" style="height:46px;max-width:240px;object-fit:contain;background:#fff;border-bottom:1px solid #111">' : '') +
+            ? '<br><span style="display:inline-block;vertical-align:bottom;border-bottom:1px solid #111;padding:0 6px 0;background:#fff"><img class="cc-sig-img" alt="Signature of ' + esc(x.name) + '" src="' + x.signatureDataUrl + '" style="display:block;height:46px;max-width:240px;object-fit:contain"></span>' : '') +
           '</td></tr>';
       }).join('') + '</table>';
     if (String(d.status || '') === 'sellers-signed') {
