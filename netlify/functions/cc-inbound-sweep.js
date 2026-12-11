@@ -810,6 +810,38 @@ async function sweep(event, opts) {
     console.error('[cc-inbound-sweep] pairings load failed, continuing with empty pairings:', pairingsError);
   }
   const calls = (pairings && pairings.calls) || {};
+  // ---- NON-DESTRUCTIVE SWEEP (Dec 11, 2026 — Troy's 9 AM / 11 AM
+  // calls) ---- This tick's snapshot can be a minute of Telnyx calls
+  // old by the time a branch acts, and acting on it is how a live
+  // bridged call got its agent leg hung / a fresh leg re-dialed over
+  // the conversation / both legs hung. Two rules now:
+  //   1. Before ANY branch may hang, re-dial, bridge or end a call,
+  //      stillCurrent() re-reads the store: if that pairing changed
+  //      AT ALL since this tick loaded it (bridged, answered, ended,
+  //      a leg claimed — anything), the fresh record replaces ours
+  //      and the call is left alone this tick. The next tick, a
+  //      minute later, judges the fresh state. A store read failure
+  //      also means hands off — never hang a call on a guess.
+  //   2. The final save happens ONLY if this tick actually changed
+  //      something (and savePairings itself 3-way merges against the
+  //      latest doc, so even a real save cannot erase or revert a
+  //      call another writer touched meanwhile).
+  const pairingsAtLoad = pairings ? JSON.stringify({ calls: pairings.calls || {}, forwards: pairings.forwards || {} }) : null;
+  async function stillCurrent(callId, rec) {
+    try {
+      const fresh = await callApi._thread.loadPairings(event);
+      if (!fresh || fresh._loadFailed) return false;
+      const latest = fresh.calls && fresh.calls[callId];
+      if (!latest) return false;
+      if (JSON.stringify(latest) !== JSON.stringify(rec)) {
+        pairings.calls[callId] = latest;
+        return false;
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
   let fallbackAttempted = 0;
   let fallbackBridged = 0;
   let answerRetried = 0;
@@ -825,6 +857,7 @@ async function sweep(event, opts) {
   for (const [callId, rec] of Object.entries(calls)) {
     if (!rec || rec.direction !== 'inbound') continue;
     if (rec.status !== 'ringing') continue;
+    if (!(await stillCurrent(callId, rec))) continue; // changed since load — hands off this tick
     // (c) Agent answered in the browser but the call never bridged.
     // The event-driven path stalled: the inbound-leg answer API
     // failed, the bridge API failed, or the inbound call.answered
@@ -1104,6 +1137,7 @@ async function sweep(event, opts) {
     if (['ended', 'bridged', 'machine'].includes(rec.status)) continue;
     const quietMs = now - (rec.updatedAt || rec.startedAt || 0);
     const ageMs = now - (rec.startedAt || 0);
+    if (!(await stillCurrent(callId, rec))) continue; // changed since load — hands off this tick
     const v = voiceLib();
     // (c-out) Both legs answered / human, still unbridged past
     // 15s: re-issue the bridge with a fresh command_id (capped).
@@ -1123,9 +1157,24 @@ async function sweep(event, opts) {
           rec.lastErrorDetail = '';
           outboundBridgeRetried += 1;
         } catch (e) {
-          rec.lastError = 'bridge-failed';
-          rec.lastErrorDetail = String((e && e.message) || e).slice(0, 500);
-          console.error('[cc-inbound-sweep] outbound bridge retry failed for ' + callId + ':', (e && e.message) || e);
+          const msg = String((e && e.message) || e);
+          if (/already bridged/i.test(msg)) {
+            // Dec 11, 2026: Telnyx already connected them — bridged
+            // in fact. The inbound retries always treated this as
+            // success; the outbound one stamped bridge-failed, and a
+            // capped-out 'failure' then HUNG BOTH LEGS of a live
+            // conversation in the terminal close below.
+            rec.status = 'bridged';
+            rec.wasBridged = true;
+            rec.bridgedAt = rec.bridgedAt || now;
+            rec.lastError = '';
+            rec.lastErrorDetail = '';
+            outboundBridgeRetried += 1;
+          } else {
+            rec.lastError = 'bridge-failed';
+            rec.lastErrorDetail = msg.slice(0, 500);
+            console.error('[cc-inbound-sweep] outbound bridge retry failed for ' + callId + ':', msg);
+          }
         }
         rec.updatedAt = now;
       }
@@ -1270,6 +1319,9 @@ async function sweep(event, opts) {
     if (!rec || rec.direction !== 'inbound' || rec.status !== 'bridged') continue;
     const quietMs = now - (rec.updatedAt || rec.bridgedAt || rec.startedAt || 0);
     if (quietMs <= BRIDGED_END_MS) continue;
+    // The ONE branch allowed to hang a bridged call — 2+ hours with
+    // no update — and only when the store still agrees, unchanged.
+    if (!(await stillCurrent(callId, rec))) continue;
     try {
       const v = voiceLib();
       const legs = Array.from(new Set([rec.sellerLeg, rec.agentLeg, ...(rec.agentLegs || [])].filter(Boolean)));
@@ -1290,7 +1342,12 @@ async function sweep(event, opts) {
   // Deep fix 2: never save a null pairings record (a failed load
   // must not wipe the store), and a failed save must not kill the
   // bot sections below.
-  if (pairings) {
+  // Dec 11, 2026: save ONLY if this tick touched something. The
+  // unconditional save of a tick-old snapshot is what erased /
+  // reverted Troy's live calls; savePairings merges now, and an
+  // untouched tick does not write at all.
+  if (pairings && !pairings._loadFailed &&
+      JSON.stringify({ calls: pairings.calls || {}, forwards: pairings.forwards || {} }) !== pairingsAtLoad) {
     try {
       await callApi._thread.savePairings(pairings, event);
     } catch (e) {

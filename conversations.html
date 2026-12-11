@@ -2369,7 +2369,7 @@ function renderMessages(opts) {
       // Call-history entry (HighLevel shape): grey bubble under the
       // date pill, tap for Details. Written by the server when the
       // call ends (cc-call-api logCallToThread).
-      var label = m.callStatus === 'missed' ? 'Missed call' : m.callStatus === 'voicemail' ? 'Voicemail' : 'Call completed';
+      var label = m.callStatus === 'started' ? 'Call started' : m.callStatus === 'missed' ? 'Missed call' : m.callStatus === 'voicemail' ? 'Voicemail' : 'Call completed';
       html += '<div class="msg call" data-call-idx="' + (i + hiddenCount) + '"><div class="m-body">📞 ' + esc(label) + '</div>' +
         '<div class="m-meta"><span>' + esc(fmtTime(m.at)) + '</span><span>Details ›</span></div></div>';
       return;
@@ -3051,7 +3051,7 @@ function threadText() {
     // A call entry is a system line, never "Us:" / "Seller:" — it is
     // not something either side said.
     if (m.kind === 'call') {
-      var label = m.callStatus === 'missed' ? 'Missed call' : m.callStatus === 'voicemail' ? 'Voicemail' : 'Call completed';
+      var label = m.callStatus === 'started' ? 'Call started' : m.callStatus === 'missed' ? 'Missed call' : m.callStatus === 'voicemail' ? 'Voicemail' : 'Call completed';
       return 'Call: ' + label;
     }
     // A system note is not a seller text either.
@@ -5150,14 +5150,22 @@ function checkVoiceConfig() {
     })
     .catch(function () { return null; });
 }
-async function callApi(path, body) {
+async function callApi(path, body, timeoutMs) {
   var opts = { credentials: 'include' };
   if (body !== undefined) {
     opts.method = 'POST';
     opts.headers = { 'Content-Type': 'application/json' };
     opts.body = JSON.stringify(body);
   }
-  var r = await fetch(CALL_API + path, opts);
+  // Dec 11, 2026 phone fix: OPT-IN timeout, used by the status poll
+  // only (~4s). Never on 'start'/'hangup': aborting a start at 4s
+  // would leave the server dialing the seller with the page thinking
+  // the call failed. A hung poll tick used to stack overlapping ticks.
+  var __ctl = (timeoutMs && typeof AbortController !== 'undefined') ? new AbortController() : null;
+  var __tm = null;
+  if (__ctl) { opts.signal = __ctl.signal; __tm = setTimeout(function () { try { __ctl.abort(); } catch (e) {} }, timeoutMs); }
+  var r;
+  try { r = await fetch(CALL_API + path, opts); } finally { if (__tm) clearTimeout(__tm); }
   var data = {};
   try { data = await r.json(); } catch (e) { data = {}; }
   if (!r.ok) {
@@ -5239,7 +5247,7 @@ async function connectAudioNow(force) {
   // A manual tap (force) must ALWAYS drop the client and re-register
   // with a fresh token — never mid-call. Auto-connects stay no-op
   // when live.
-  if (force && callState.active) { toast('Audio reconnect waits until this call ends.'); return; }
+  if (force && __callBusy()) { toast('Audio reconnect waits until this call ends.'); return; }
   if (!force && rtcClient && rtcLive) { setAudioStatus('🟢 Audio connected — answered sellers will ring in here.', true); return; }
   if (rtcConnecting) return; /* a connect is already in flight (tap, refresh, or auto-reconnect) */
   rtcConnecting = true;
@@ -5263,7 +5271,7 @@ async function connectAudioNow(force) {
 // reconnect would drop the live call, so it waits for the call to end
 // instead — see finishCallUI.)
 async function refreshRtcToken() {
-  if (callState.active) { rtcRefreshPending = true; setAudioStatus('Audio session expires soon — refreshing after this call.', false); return; }
+  if (__callBusy()) { rtcRefreshPending = true; setAudioStatus('Audio session expires soon — refreshing after this call.', false); return; }
   if (rtcConnecting) return; /* a connect is already in flight — it carries a fresh token */
   rtcConnecting = true;
   rtcLastConnectStartAt = Date.now();
@@ -5289,7 +5297,7 @@ async function refreshRtcToken() {
 function scheduleAudioReconnect(delayMs) {
   setTimeout(function () {
     try {
-      if (callState.active) return;
+      if (__callBusy()) return;
       if (rtcLive || rtcConnecting) return;
       if (Date.now() - rtcLastConnectStartAt < 3000) return;
       connectAudioNow();
@@ -5311,7 +5319,7 @@ var __inboundDeepLinkDone = false;
 function sendPresenceHeartbeat() {
   try {
     if (!agentSipUri) return;
-    fetch(CALL_API + '?action=presence', {
+    return fetch(CALL_API + '?action=presence', {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
@@ -5348,7 +5356,7 @@ function pollRingingInbound() {
 function redialInboundCall(callId) {
   if (!callId || __redialedInbound[callId]) return Promise.resolve(false);
   if (typeof document !== 'undefined' && document.hidden) return Promise.resolve(false);
-  if (callState.active || callState.outgoingPending) return Promise.resolve(false);
+  if (__callBusy()) return Promise.resolve(false);
   if (!agentSipUri) return Promise.resolve(false);
   // Mark BEFORE the POST so a concurrent poll/deep-link check for the
   // same call cannot double-dial; the server enforces once-per-pairing
@@ -5400,8 +5408,162 @@ function checkInboundDeepLink() {
    API call returns (the server creates the agent leg before the
    response lands, so the invite can arrive while `active` is still
    false). Anything ringing while neither flag is set is inbound. */
+/* ===== Dec 11, 2026 phone fix (11 AM background ringing + dropped
+   seller; 9 AM seller saying hello to silence) =====
+   ONE CALL RULE. The old isOurOutgoingLeg() was a bare global boolean
+   (active || outgoingPending, and pending was never cleared on
+   success): while Troy was ON a call, ANY ringing leg — a second
+   inbound caller, a server re-dial, a sweep leg — was auto-answered,
+   replaced callState.agentCall, hijacked #remoteAudio, and sounded
+   the SDK ringtone over the live conversation. Now an outbound leg is
+   auto-answered ONLY when we are actually expecting one
+   (outgoingPending) AND no live agent leg is held. A leg ringing
+   while a call is live is left alone (not answered, not hung up —
+   the server/Sam/voicemail path keeps it), its ringtone is stopped,
+   and the speaker is never re-pointed at it. */
+function __isLiveCall(call) {
+  // Was called (answerOutboundLeg / __recoverOutboundAnswer) but never
+  // defined on either page — the ReferenceError was swallowed by the
+  // notification handler's try/catch, silently skipping recovery.
+  return !!(call && call.state !== 'hangup' && call.state !== 'destroy');
+}
+function __hasLiveAgentCall() { return __isLiveCall(callState.agentCall); }
+function __callBusy() {
+  return !!(callState.active || callState.outgoingPending || callState.dialing || __isLiveCall(callState.inboundCall) || __hasLiveAgentCall());
+}
 function isOurOutgoingLeg() {
-  return !!(callState.active || callState.outgoingPending);
+  return !!(callState.outgoingPending && !__hasLiveAgentCall());
+}
+var __busyLegToastAt = 0;
+function __ignoreBusyLeg(call) {
+  // Do NOT answer, do NOT hang up, do NOT touch agentCall or the
+  // speaker. Stop the shared SDK ringtone so it never rings over the
+  // live conversation; the leg times out server-side into Sam /
+  // voicemail. One quiet text toast at most every 30s — no banner,
+  // no sound, nothing that steals the call Troy is on.
+  __stopSdkRingtone(call);
+  try { console.log('[phone] leg rang while busy — left unanswered here:', call && call.id); } catch (e) {}
+  if (Date.now() - __busyLegToastAt > 30000) {
+    __busyLegToastAt = Date.now();
+    toast('Another call came in — not answered here, your call is untouched.');
+  }
+}
+/* May this leg own #remoteAudio? Only the held agent/inbound leg, its
+   registry-resolved replacement (Attach), or the outbound leg we are
+   about to auto-answer. The old code re-attached the speaker to
+   EVERY notification's call before any identity check — that is how
+   a second ringing leg stole the seller's audio mid-call. */
+function __mayAttachRemote(call) {
+  if (!call) return false;
+  if (call === callState.agentCall || call === callState.inboundCall) return true;
+  try {
+    var held = callState.agentCall || callState.inboundCall;
+    if (held && __liveCallFor(held) === call) return true;
+  } catch (e) {}
+  if (isOurOutgoingLeg() && call.state === 'ringing') return true;
+  /* Completely idle + an already-active leg (SDK re-attach after a
+     reload): nobody owns the speaker, so playout may bind. The
+     hijack this guard exists for is a stranger leg during a call. */
+  return !!(!__callBusy() && (call.state === 'active' || call.state === 'answering'));
+}
+/* Monotonic ringback, per callId: once the seller side has been seen
+   answered/bridged (status, sellerAnswered, or bridgedAt — the status
+   record carries all three), ringback for that call is DONE and a
+   lagging/regressed status record can never restart the oscillator
+   over a live conversation. Deliberately NOT keyed on the agent leg
+   going active: cc-call-api 'start' creates the seller leg and then
+   the agent leg, and this page auto-answers the agent leg ~1s in
+   while the seller's phone is still ringing — agent-active would
+   silence ringback for the whole normal ring and Troy would hear
+   dead air on every dial. */
+var __ringbackDone = {}; /* callId (or '__pending__') -> true */
+function __ringbackKey() { return callState.callId || '__pending__'; }
+function __markRingbackDone() { __ringbackDone[__ringbackKey()] = true; __stopRingback(); }
+function __ringbackAllowed() { return !__ringbackDone[__ringbackKey()]; }
+function __bindRingbackCallId(id) {
+  if (id && __ringbackDone['__pending__']) __ringbackDone[id] = true;
+  delete __ringbackDone['__pending__'];
+}
+/* Mic precheck — fail LOUD on ANY failure, before anyone is dialed.
+   The old code rethrew only NotAllowed/Security and swallowed the
+   rest (no device, device busy, overconstrained), so the seller was
+   dialed into silence. Also verify a live audio track actually came
+   back. typeof-navigator guard is for the vm test sandbox only — a
+   real browser always has navigator, and a browser without
+   mediaDevices (insecure context) throws here. */
+async function __requireMic() {
+  if (typeof navigator === 'undefined') return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    throw new Error('Microphone is not available in this browser — nobody was dialed.');
+  }
+  var stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) {
+    throw new Error(((e && (e.name === 'NotAllowedError' || e.name === 'SecurityError'))
+      ? 'Microphone blocked — allow the microphone for this site, then call again.'
+      : 'Microphone failed (' + ((e && (e.name || e.message)) || e) + ') — check the mic, then call again.') + ' Nobody was dialed.');
+  }
+  var tracks = (stream && stream.getAudioTracks) ? stream.getAudioTracks() : [];
+  var live = tracks.some(function (t) { return t && t.readyState === 'live'; });
+  try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+  if (!live) throw new Error('Microphone gave no live audio track — check the mic, then call again. Nobody was dialed.');
+}
+/* Fresh SIP registration before EVERY outbound dial. Phone and Mac
+   share one SIP credential per surface and the reuse path only probes
+   the socket — a registration stolen by the other device is invisible
+   here, so the agent leg rang the other device (9 AM: seller saying
+   hello to silence). An age threshold cannot fix that (the other
+   device can steal it a minute after we register); re-registering at
+   dial time is the only way this device is provably the last
+   registrant. Cost: one disconnect + websocket + SIP registration
+   per dial (the fresh token was already fetched); ensureRtc caps the
+   ready wait at 20s and THROWS on failure, so a failed registration
+   fails loud BEFORE the seller is dialed — never dial into silence. */
+async function __freshRtcForDial(cfg) {
+  var __waited = 0;
+  while (rtcConnecting && __waited < 20000) { await new Promise(function (r) { setTimeout(r, 250); }); __waited += 250; }
+  if (rtcClient) { try { await rtcClient.disconnect(); } catch (e) {} rtcClient = null; rtcLive = false; }
+  return ensureRtc(cfg);
+}
+/* Agent-leg watchdog. The status record carries agentAnswered /
+   sellerAnswered / bridgedAt; the page used to ignore them and show
+   Ringing/Answered forever when the agent leg landed on the other
+   device. There is NO outbound redial endpoint on the server
+   (redial-inbound rejects non-inbound pairings — verified in
+   cc-call-api), so this does not invent one: seller-answered with no
+   agent leg is surfaced immediately, and at 8s with still no leg we
+   re-register fresh ONCE (so the server sweep's re-dial lands on THIS
+   device; outgoingPending stays armed so that leg auto-answers) and
+   tell Troy plainly he can hang up and redial. Returns what fired,
+   for the tests. */
+var __callStartedAt = 0;
+var __agentWarnedFor = null, __agentReregFor = null;
+function __agentLegWatchdog(data, now) {
+  now = now || Date.now();
+  if (!data || callState.direction !== 'outbound' || data.direction === 'inbound') return null;
+  if (__hasLiveAgentCall() || data.agentAnswered) return null;
+  if (data.status === 'ended' || data.status === 'machine') return null;
+  var id = callState.callId || '__pending__';
+  var fired = null;
+  if ((data.sellerAnswered || data.status === 'answered' || data.status === 'bridged') && __agentWarnedFor !== id) {
+    __agentWarnedFor = id; fired = 'seller-answered-no-agent';
+    __markRingbackDone();
+    toast('⚠️ Seller answered but the audio leg is NOT on this device — they hear silence. Hang up and redial, or wait for the server re-dial.');
+    setCallStatus('Seller answered — audio leg missing on this device');
+  }
+  if (__callStartedAt && now - __callStartedAt >= 8000 && __agentReregFor !== id) {
+    __agentReregFor = id; fired = fired || 'no-agent-leg-8s';
+    toast('⚠️ Audio leg never arrived on this device (phone/Mac may have it). Re-registering here — hang up and redial if it does not land.');
+    setCallStatus('Audio leg missing — re-registering this device…');
+    callState.outgoingPending = true; /* the sweep re-dial must auto-answer here */
+    (async function () {
+      try {
+        var cfg = await checkVoiceConfig();
+        if (cfg && !__hasLiveAgentCall()) { await __freshRtcForDial(cfg); sendPresenceHeartbeat(); }
+      } catch (e) { toast('Audio re-registration failed: ' + ((e && e.message) || e) + ' — hang up and redial.'); }
+    })();
+  }
+  return fired;
 }
 async function answerOutboundLeg(call) {
   // Answer exactly once per leg: the SDK re-emits callUpdate with
@@ -5410,7 +5572,11 @@ async function answerOutboundLeg(call) {
   // on the same call — but a duplicate can still confuse bridging,
   // so guard it here.
   if (!call || call.__ccAnswered) return;
+  // Dec 11 one-call rule, enforced here too (not only at the handler):
+  // never answer a second leg over a live one.
+  if (__hasLiveAgentCall() && call !== callState.agentCall) { __ignoreBusyLeg(call); return; }
   call.__ccAnswered = true;
+  callState.outgoingPending = false; /* the leg we expected has arrived */
   // Dec 5, 2026 — no-audio fix, Hole 2: verified answer
   // (__answerLeg) + outbound answer watch, mirroring inbound — a
   // silently-ignored answer() used to leave the leg ringing to
@@ -6097,6 +6263,7 @@ function __adoptLiveOutboundCall(call) {
   __outboundAnswerWatch = null;
   __stopSdkRingtone(call);
   callState.agentCall = call;
+  callState.outgoingPending = false;
   __attachRemoteAudio(call);
   if (typeof __startRemoteReattach === 'function') __startRemoteReattach(call);
   if (typeof __verifyMediaFlow === 'function') __verifyMediaFlow(call);
@@ -6137,6 +6304,9 @@ function __failOutboundAnswer(legKey) {
   if (!watch || (legKey && watch.legKey !== legKey)) return;
   __outboundAnswerWatch = null;
   if (callState.agentCall === watch.call) callState.agentCall = null;
+  // Dec 11: re-arm — the sweep re-dials a fresh agent leg for THIS
+  // call, and the one-call rule only auto-answers while pending.
+  if (callState.active) callState.outgoingPending = true;
   __stopRingback();
   // LOUD: the seller may already be on the line hearing silence.
   // The server re-dial is the sweep's path (f): once the seller has
@@ -6362,7 +6532,8 @@ async function ensureRtc(cfg) {
       // remoteStream object is swapped when media starts flowing, so
       // a one-time bind at ring time goes stale.
       var audio = document.getElementById('remoteAudio');
-      if (audio && call.remoteStream) {
+      // Dec 11: identity-checked — a stranger leg never steals the speaker.
+      if (audio && call.remoteStream && __mayAttachRemote(call)) {
         if (audio.srcObject !== call.remoteStream) audio.srcObject = call.remoteStream;
         if (audio.paused) { try { var p = audio.play(); if (p && p.catch) p.catch(function () {}); } catch (e2) {} }
       }
@@ -6402,11 +6573,16 @@ async function ensureRtc(cfg) {
           // the SDK ringtone is still playing — recover now instead
           // of waiting for the 2.5s watch.
           __recoverOutboundAnswer(__outboundAnswerWatch.legKey);
-        } else if (isOurOutgoingLeg()) answerOutboundLeg(call);
+        } else if (call === callState.agentCall || call === callState.inboundCall) {
+          /* our own held leg re-emitting ringing — nothing to do */
+        } else if (__hasLiveAgentCall() || __isLiveCall(callState.inboundCall)) __ignoreBusyLeg(call);
+        else if (isOurOutgoingLeg()) answerOutboundLeg(call);
         else showInboundBanner(call);
       } else if (note.type === 'callReceived') {
-        // Legacy shape (v1 SDKs): same answer, kept as a fallback.
-        if (isOurOutgoingLeg()) answerOutboundLeg(call);
+        // Legacy shape (v1 SDKs): same one-call rule, kept as a fallback.
+        if (call === callState.agentCall || call === callState.inboundCall) { /* held leg */ }
+        else if (__hasLiveAgentCall() || __isLiveCall(callState.inboundCall)) __ignoreBusyLeg(call);
+        else if (isOurOutgoingLeg()) answerOutboundLeg(call);
         else showInboundBanner(call);
       }
       // The watched leg moved to answering/active: the Answer took —
@@ -6544,6 +6720,7 @@ function finishCallUI(kind) {
   callState.muted = false;
   callState.held = false;
   callState.dialing = false;
+  __callStartedAt = 0;
   __muteRefreshButtons();
   __holdRefreshButtons();
   hideInboundBanner();
@@ -6571,6 +6748,7 @@ function finishCallUI(kind) {
 var __ringCtx = null, __ringNodes = null, __ringTimer = null;
 function __startRingback() {
   try {
+    if (!__ringbackAllowed()) return; /* Dec 11: monotonic — never over a live conversation */
     if (__ringNodes) return;
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
@@ -6668,41 +6846,63 @@ function pollCallStatus() {
   // ringback stops the moment the seller picks up — the tone in the
   // room can push a silent answer to an AMD 'machine'. Once bridged,
   // slow to 3s (only watching for the end).
+  // Dec 11, 2026 phone fix: ticks never overlap (a hung fetch used to
+  // stack them), the status fetch times out at 4s, ringback is
+  // monotonic per callId (a regressed record can never restart it
+  // over the conversation), the agent-leg watchdog reads
+  // agentAnswered/sellerAnswered/bridgedAt, and poll errors NEVER
+  // tear down a bridged/answered call — a ~5s mobile blip used to
+  // finishCallUI a live conversation and then disconnect the RTC
+  // client via the deferred token refresh.
   var delay = callState.bridged ? 3000 : 1000;
-  var errs = 0;
+  var errs = 0, inFlight = false, nextAt = 0;
   callState.timer = setInterval(async function () {
     if (!callState.callId) { stopCallPolling(); return; }
+    if (inFlight || Date.now() < nextAt) return;
+    inFlight = true;
+    var polledId = callState.callId;
     try {
-      var data = await callApi('?action=status&callId=' + encodeURIComponent(callState.callId));
+      var data = await callApi('?action=status&callId=' + encodeURIComponent(polledId), undefined, 4000);
+      if (callState.callId !== polledId) return; /* call ended/changed under the tick */
       errs = 0;
       var st = data.status || '';
-      if (st === 'bridged') {
+      var sellerUp = !!(data.sellerAnswered || data.bridgedAt || st === 'answered' || st === 'bridged');
+      if (sellerUp) __markRingbackDone();
+      __agentLegWatchdog(data);
+      if (st === 'bridged' || (data.bridgedAt && st !== 'ended' && st !== 'machine')) {
         __stopRingback();
-        if (!callState.bridged) { callState.bridged = true; callState.connectedAt = Date.now(); startCallDurTimer(); pollCallStatus(); }
+        if (!callState.bridged) { callState.bridged = true; callState.connectedAt = data.bridgedAt || Date.now(); startCallDurTimer(); pollCallStatus(); }
         __liveListenStart();
         setCallStatus('Connected');
         // A machine verdict still bridges (Nov 26, 2026 — the agent
         // hears the greeting and decides); say so plainly.
         showCallBox(data.amdResult === 'machine' ? 'Connected — possible voicemail' : 'Connected');
       }
-      else if (st === 'answered') {
+      else if (st === 'answered' || data.sellerAnswered) {
         // Seller picked up, AMD still listening: stop the local
         // ringback NOW so AMD hears clean audio.
         __stopRingback();
-        setCallStatus('Answered…');
-        showCallBox('Answered…');
+        if (__hasLiveAgentCall() || data.agentAnswered) { setCallStatus('Answered…'); showCallBox('Answered…'); }
       }
       else if (st === 'machine') { finishCallUI('machine'); toast('A machine answered — call ended.'); }
       else if (st === 'ended') { finishCallUI('ended'); }
+      else if (!__ringbackAllowed()) {
+        /* Regressed/lagging record after an answered/bridged sighting:
+           keep the live UI, never ring over the conversation. */
+        __stopRingback();
+      }
       else { setCallStatus(st === 'ringing' ? 'Ringing…' : 'Calling…'); showCallBox(st === 'ringing' ? 'Ringing…' : 'Dialing…'); __startRingback(); }
     } catch (e) {
-      // A transient network error must not end a live call's UI —
-      // the server's explicit 'ended'/'machine' status is the end
-      // signal. Only give up after 5 consecutive failures (the
-      // pairing is gone, not the network).
       errs += 1;
-      if (errs >= 5) finishCallUI('ended');
-    }
+      nextAt = Date.now() + Math.min(15000, errs * 2000); /* backoff, not a hammer */
+      if (callState.bridged || !__ringbackAllowed()) {
+        // Answered/bridged: the network blinking is NOT the call
+        // ending. Only the server's explicit ended/machine ends it.
+        setCallStatus('Connection shaky — call still up, retrying…');
+      } else if (errs >= 8) {
+        finishCallUI('ended'); /* never answered + record unreachable ~30s+ */
+      }
+    } finally { inFlight = false; }
   }, delay);
 }
 async function endCurrentCall() {
@@ -6864,17 +7064,15 @@ async function startCall(phone, from) {
   setCallStatus('Calling…');
   try {
     // Fail loud BEFORE dialing: no mic = seller hears silence.
-    try {
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        var __mic = await navigator.mediaDevices.getUserMedia({ audio: true });
-        __mic.getTracks().forEach(function (t) { t.stop(); });
-      }
-    } catch (__micErr) {
-      if (__micErr && (__micErr.name === 'NotAllowedError' || __micErr.name === 'SecurityError')) {
-        throw new Error('Microphone blocked — allow the microphone for this site, then call again. Nobody was dialed.');
-      }
-    }
-    await ensureRtc(cfg);
+    // Dec 11: ANY mic failure throws (see __requireMic), then a FRESH
+    // SIP registration so this device is the last registrant on the
+    // shared phone/Mac credential (see __freshRtcForDial). Both throw
+    // before the seller is dialed.
+    delete __ringbackDone['__pending__'];
+    await __requireMic();
+    setCallStatus('Connecting audio…');
+    await __freshRtcForDial(cfg);
+    try { await Promise.race([sendPresenceHeartbeat(), new Promise(function (r) { setTimeout(r, 1500); })]); } catch (e) {}
     setAudioStatus('🟢 Audio connected — answered sellers will ring in here.', true);
     // Flag BEFORE the start call: the server creates the agent leg
     // before this POST returns, so its invite can arrive while
@@ -6886,8 +7084,21 @@ async function startCall(phone, from) {
     // Ring THIS tab's client: the server dials the SIP URI of the
     // credential this page registered with, never a sibling tab's.
     if (cfg.sipUri) body.agentSipUri = cfg.sipUri;
+    // Dec 11: name the thread when the dialed number IS the selected
+    // thread's number (never for a different typed number), so the
+    // server need not re-derive it from the phone alone. Verified in
+    // cc-call-api 'start': unknown body fields are ignored, not rejected.
+    try {
+      var __d = function (x) { return String(x || '').replace(/\D/g, '').slice(-10); };
+      if (t.key && __d(t.phone) && __d(t.phone) === __d(phone)) {
+        body.threadKey = t.key;
+        if (t.name) body.name = t.name;
+      }
+    } catch (e) { /* identity hint only — never blocks a dial */ }
+    __callStartedAt = Date.now();
     var data = await callApi('', body);
     callState.callId = data.callId;
+    __bindRingbackCallId(data.callId);
     callState.active = true;
     callState.dialing = false;
     setCallButtons(false, true);
@@ -6899,6 +7110,7 @@ async function startCall(phone, from) {
   } catch (e) {
     callState.outgoingPending = false;
     callState.dialing = false;
+    __callStartedAt = 0;
     setCallButtons(false, false);
     setCallStatus('');
     toast('Call failed: ' + (e && e.message ? e.message : e));
@@ -7032,7 +7244,7 @@ function showCallDetails(m) {
   var modal = document.getElementById('callDetailsModal');
   if (!body || !modal) return;
   var dirLabel = m.dir === 'in' ? 'Inbound (Phone Call)' : 'Outbound (Phone Call)';
-  var label = m.callStatus === 'missed' ? 'Missed call' : m.callStatus === 'voicemail' ? 'Voicemail' : 'Call completed';
+  var label = m.callStatus === 'started' ? 'Call started' : m.callStatus === 'missed' ? 'Missed call' : m.callStatus === 'voicemail' ? 'Voicemail' : 'Call completed';
   var dur = (m.durationMs != null && m.durationMs >= 0) ? fmtDur(m.durationMs) : '—';
   body.innerHTML =
     '<div class="m-fact"><span class="k">From</span><span>' + esc(fmtPhone(m.from) || m.from || '—') + '</span></div>' +

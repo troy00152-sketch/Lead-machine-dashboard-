@@ -1296,6 +1296,53 @@ async function handleForwardEvent(evt, event, fwdRec, threadState, callControlId
 //     pairing + sweep are the source of truth.
 //   * Web push wake-up after the save (Layer 1): high urgency, ~120s
 //     TTL, awaited but bounded by sendToAll's ~3s timeout, fail-soft.
+// ---- inbound busy check (Dec 11, 2026 — Troy's 11 AM call) ----
+// Inbound had NO busy check: while Troy was mid-conversation on an
+// outbound call, a seller callback rang every browser credential
+// (Irish's included) plus the PSTN fallback — the background ringing
+// over a live seller. Now: if Troy has a live outbound pairing, a
+// seller-number inbound goes STRAIGHT to Sam (the proven
+// handleInboundCallSam path — no browser legs, and route 'sam' is
+// the existing choke point that blocks the PSTN fallback), and if
+// Sam's leg itself fails the caller ends as a logged miss instead of
+// ringing Troy mid-call. Scope, deliberately: seller-pool numbers
+// with Sam enabled only — Sam cannot answer a number that was never
+// imported into ElevenLabs, buyer-blast numbers still forward to
+// Troy's buyers-only line (handled above this check), and Sam
+// switched off means Troy asked for the browser.
+// "Live outbound": dialing/ringing/answered started inside 5 minutes
+// (older unbridged pairings are sweep food, not a conversation), or
+// bridged inside 2 hours (the sweep's own bridged-stale bound).
+// Irish's outbound never makes Troy busy (her SIP URI is excluded;
+// if her credential cannot be read, an unknown URI still counts —
+// diverting one seller to Sam beats ringing over Troy's call).
+async function troyBusyOutbound(event, pairings, now) {
+  const t = now || Date.now();
+  let irishUri = null;
+  try { irishUri = await callApi._thread.irishSipUri(event); } catch (e) { irishUri = null; }
+  for (const [callId, rec] of Object.entries((pairings && pairings.calls) || {})) {
+    if (!rec) continue;
+    if (irishUri && rec.agentSipUri === irishUri) continue;
+    if (rec.direction === 'inbound') {
+      // A bridged inbound Troy is talking on counts too — but never
+      // Sam's own conversation (route 'sam'), which must not divert
+      // the next seller away from a free Troy.
+      if (rec.status === 'bridged' && rec.route !== 'sam') {
+        const since = rec.bridgedAt || rec.updatedAt || rec.startedAt || 0;
+        if (since && t - since < 2 * 60 * 60 * 1000) return callId;
+      }
+      continue;
+    }
+    if (rec.status === 'bridged') {
+      const since = rec.bridgedAt || rec.updatedAt || rec.startedAt || 0;
+      if (since && t - since < 2 * 60 * 60 * 1000) return callId;
+    } else if (['dialing', 'ringing', 'answered'].includes(rec.status)) {
+      if (rec.startedAt && t - rec.startedAt < 5 * 60 * 1000) return callId;
+    }
+  }
+  return null;
+}
+
 async function handleInboundCall(evt, event) {
   const payload = (evt && evt.payload) || {};
   const callControlId = payload.call_control_id || null;
@@ -1337,6 +1384,14 @@ async function handleInboundCall(evt, event) {
   if (isSamCall(fromStr, toStr, await irishSamNumbers(event))) {
     const gate = await samEnabled(event);
     if (gate.enabled) {
+      // Dec 11, 2026: Troy already on a live outbound call -> Sam
+      // takes this seller immediately. No browser legs over his
+      // conversation, no PSTN fallback (route 'sam' blocks it).
+      const busyCallId = await troyBusyOutbound(event, pairings, now);
+      if (busyCallId) {
+        console.warn('[telnyx-voice-webhook] Troy busy on outbound ' + busyCallId + ' — inbound ' + callControlId + ' routed straight to Sam');
+        return handleInboundCallSam(evt, event, fromStr, toStr, callControlId, pairings, now, { busyCallId });
+      }
       // Troy Dec 9 ~5:50 PM: ring Troy personally first; no answer
       // after a few rings -> Sam answers and books.
       return handleInboundCallBrowser(evt, event, fromStr, toStr, callControlId, pairings, now, { ringThenSam: true });
@@ -1368,14 +1423,27 @@ async function dialBrowserLegs(event, toStr, callControlId, now, timeoutSecs) {
   // credential now, and an inbound call must reach whichever tab Troy
   // is looking at — first answer wins, the losers are hung up when
   // the winner answers.
+  // Dec 11, 2026: Irish's credential rings ONLY for callbacks to her
+  // own dialer numbers. On Troy's seller numbers her browser must
+  // not ring (and must never claim his seller by answering first).
+  // A read failure still excludes her — Troy's surfaces ring either
+  // way, so no caller is lost.
+  let excludeIrish = true;
+  try {
+    const irishNums = await irishSamNumbers(event);
+    const toKey = telnyxLib.phoneKey(toStr || '');
+    if (toKey && irishNums.some((n) => { try { return telnyxLib.phoneKey(n) === toKey; } catch (e) { return false; } })) {
+      excludeIrish = false;
+    }
+  } catch (e) { /* keep the exclusion */ }
   let uris = [];
   try {
-    uris = await callApi.voiceCredentialUris(event);
+    uris = await callApi.voiceCredentialUris(event, { excludeIrish });
   } catch (e) { uris = []; }
   if (!uris.length) {
     await sleep(800);
     try {
-      uris = await callApi.voiceCredentialUris(event);
+      uris = await callApi.voiceCredentialUris(event, { excludeIrish });
     } catch (e) { uris = []; }
   }
   if (!uris.length) {
@@ -1400,7 +1468,7 @@ async function dialBrowserLegs(event, toStr, callControlId, now, timeoutSecs) {
     }
     if (!uris.length) {
       try {
-        uris = await callApi.voiceCredentialUris(event);
+        uris = await callApi.voiceCredentialUris(event, { excludeIrish });
       } catch (e) { uris = []; }
     }
   }
@@ -1644,7 +1712,7 @@ async function handleInboundCallBrowser(evt, event, fromStr, toStr, callControlI
 // (cc-sam-webhook.js). A failed Dial never routes to Troy's browser
 // or the PSTN fallback mid-call: the caller is hung up cleanly, the
 // miss is logged, and the watchdog flags it (samDialFailed).
-async function handleInboundCallSam(evt, event, fromStr, toStr, callControlId, pairings, now) {
+async function handleInboundCallSam(evt, event, fromStr, toStr, callControlId, pairings, now, opts) {
   const v = voiceLib();
   // Save the pairing BEFORE dialing Sam (Nov 28, 2026 — Halima
   // retest): the outbound thread-call path saves first and never
@@ -1677,6 +1745,7 @@ async function handleInboundCallSam(evt, event, fromStr, toStr, callControlId, p
     noAgentUri: false,
     samAttempted: true,
     samStartedAt: now,
+    ...(opts && opts.busyCallId ? { busyRoutedToSam: true, busyCallId: opts.busyCallId } : {}),
   };
   pairings.calls[callControlId] = rec;
   await callApi._thread.savePairings(pairings, event);
@@ -1765,7 +1834,10 @@ async function handleInboundCallSam(evt, event, fromStr, toStr, callControlId, p
         callControlId +
         ' (' + dialError + ')'
     );
-    const back = await trySamBrowserFallback(event, rec, Date.now());
+    // Busy route (Dec 11, 2026): Troy is mid-call — a dead Sam leg
+    // must NOT fall back to ringing his browser over the live seller.
+    // The caller ends cleanly below and the miss logs to the thread.
+    const back = (opts && opts.busyCallId) ? false : await trySamBrowserFallback(event, rec, Date.now());
     if (back) {
       rec.updatedAt = Date.now();
       await callApi._thread.savePairings(pairings, event);
@@ -1884,7 +1956,37 @@ async function applyCallEvent(evt, event) {
     const urls = payload.recording_urls || {};
     const url = urls.mp3 || urls.wav || '';
     if (!callControlId || !url) return { handled: false, reason: 'recording without id/url' };
-    const session = await engine.loadSession(event);
+    // Dec 11, 2026: thread pairing FIRST. This branch only ever
+    // looked up the dialer session, so every Conversations thread
+    // call's recording landed unnamed (Troy's 9 AM orphan: a
+    // 22-second recording with no seller on it). Correlate by leg id,
+    // then by the client_state seller id; name comes from the thread.
+    let threadRec = null;
+    let threadCallId = null;
+    let threadName = '';
+    try {
+      const pairings = await callApi._thread.loadPairings(event);
+      const st = voice.decodeClientState(payload.client_state) || {};
+      const found = callApi._thread.findByLeg(pairings, callControlId) ||
+        (st.sellerCallControlId && pairings.calls[st.sellerCallControlId]
+          ? { callId: st.sellerCallControlId, rec: pairings.calls[st.sellerCallControlId] }
+          : null);
+      if (found) {
+        threadRec = found.rec;
+        threadCallId = found.callId;
+        threadName = await callApi._thread.lookupThreadName(event, threadRec);
+      }
+    } catch (e) { /* naming is best-effort — the recording still saves */ }
+    let threadMarket = (threadRec && threadRec.market) || '';
+    if (!threadMarket && threadRec && threadRec.to) {
+      try {
+        const dialedKey = telnyxLib.phoneKey(threadRec.to);
+        for (const [mk, list] of Object.entries(telnyxLib.SENDER_POOLS || {})) {
+          if ((list || []).some((n) => { try { return telnyxLib.phoneKey(n) === dialedKey; } catch (e) { return false; } })) { threadMarket = mk; break; }
+        }
+      } catch (e) { /* unknown dialed number — market stays blank */ }
+    }
+    const session = threadRec ? null : await engine.loadSession(event);
     let lead = null;
     let leg = null;
     if (session) {
@@ -1894,9 +1996,10 @@ async function applyCallEvent(evt, event) {
     const rec = {
       id: callControlId,
       callControlId,
-      phone: (lead && lead.phone) || payload.to || '',
-      name: (lead && lead.name) || '',
-      market: (lead && lead.market) || (session && session.market) || '',
+      ...(threadCallId ? { threadCallId } : {}),
+      phone: (threadRec && threadRec.phone) || (lead && lead.phone) || payload.to || '',
+      name: threadName || (lead && lead.name) || '',
+      market: threadMarket || (lead && lead.market) || (session && session.market) || '',
       at: Date.parse(payload.recorded_at || '') || Date.now(),
       durationSecs: typeof payload.duration_secs === 'number' ? payload.duration_secs : null,
       url,
@@ -2200,6 +2303,7 @@ exports._test = {
   answerInboundLeg,
   isSamCall,
   irishSamNumbers,
+  troyBusyOutbound,
   setVoiceLib(v) {
     deps.voiceLib = v || null;
   },

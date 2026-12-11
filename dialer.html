@@ -1452,10 +1452,122 @@ function setAudioStatus(txt, on, warn) {
    manual dial sets `pending` BEFORE its start API call returns —
    the server creates the agent leg first, so the invite can arrive
    while `active` is still false. */
+/* ===== Dec 11, 2026 phone fix — mirror of conversations.html =====
+   ONE CALL RULE. The old isOurOutgoingLeg() was a bare boolean
+   (manual active/pending OR session running/connected): while a call
+   was live ANY ringing leg was auto-answered, replaced
+   state.agentCall, hijacked #remoteAudio and rang over the
+   conversation. Now: auto-answer only when a leg is actually
+   expected (manual pending, or a running/connected triple-line
+   session) AND no live agent leg is held. A leg ringing while busy
+   is left alone (not answered, not hung up — server/Sam/voicemail
+   keeps it), ringtone stopped, speaker untouched.
+   DRIFT NOTE: this page's session has no per-call pending flag — the
+   server rings the browser when a seller connects, so 'session
+   running/connected + no live agent leg' is the expectation signal;
+   the manual dial carries a real pending flag like Conversations. */
+function __isLiveCall(call) {
+  // Was called but never defined on either page (swallowed
+  // ReferenceError in the notification handler).
+  return !!(call && call.state !== 'hangup' && call.state !== 'destroy');
+}
+function __hasLiveAgentCall() { return __isLiveCall(state.agentCall); }
+function __sessionExpectingLeg() {
+  var x = state.session;
+  return !!(x && (x.status === 'running' || x.status === 'connected'));
+}
+function __callBusy() {
+  return !!(manualCall.active || manualCall.pending || manualCall.dialing || __sessionExpectingLeg() || __isLiveCall(state.inboundCall) || __hasLiveAgentCall());
+}
 function isOurOutgoingLeg() {
-  if (manualCall.active || manualCall.pending) return true;
-  var s = state.session;
-  return !!(s && (s.status === 'running' || s.status === 'connected'));
+  return !!((manualCall.pending || __sessionExpectingLeg()) && !__hasLiveAgentCall());
+}
+var __busyLegToastAt = 0;
+function __ignoreBusyLeg(call) {
+  __stopSdkRingtone(call);
+  try { console.log('[phone] leg rang while busy — left unanswered here:', call && call.id); } catch (e) {}
+  if (Date.now() - __busyLegToastAt > 30000) {
+    __busyLegToastAt = Date.now();
+    toast('Another call came in — not answered here, your call is untouched.');
+  }
+}
+function __mayAttachRemote(call) {
+  if (!call) return false;
+  if (call === state.agentCall || call === state.inboundCall) return true;
+  try {
+    var held = state.agentCall || state.inboundCall;
+    if (held && __liveCallFor(held) === call) return true;
+  } catch (e) {}
+  if (isOurOutgoingLeg() && call.state === 'ringing') return true;
+  /* Completely idle + an already-active leg (SDK re-attach after a
+     reload): nobody owns the speaker, so playout may bind. The
+     hijack this guard exists for is a stranger leg during a call. */
+  return !!(!__callBusy() && (call.state === 'active' || call.state === 'answering'));
+}
+/* Monotonic ringback per manual callId (see conversations.html for
+   why the agent leg going active must NOT silence it: the agent leg
+   is auto-answered ~1s in while the seller still rings). */
+var __ringbackDone = {};
+function __ringbackKey() { return manualCall.callId || '__pending__'; }
+function __markRingbackDone() { __ringbackDone[__ringbackKey()] = true; __stopRingback(); }
+function __ringbackAllowed() { return !__ringbackDone[__ringbackKey()]; }
+function __bindRingbackCallId(id) {
+  if (id && __ringbackDone['__pending__']) __ringbackDone[id] = true;
+  delete __ringbackDone['__pending__'];
+}
+/* Mic precheck — fail LOUD on ANY failure before anyone is dialed
+   (the dialer manual dial had NO precheck at all). Verifies a live
+   audio track. typeof-navigator guard is vm-sandbox only. */
+async function __requireMic() {
+  if (typeof navigator === 'undefined') return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    throw new Error('Microphone is not available in this browser — nobody was dialed.');
+  }
+  var stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) {
+    throw new Error(((e && (e.name === 'NotAllowedError' || e.name === 'SecurityError'))
+      ? 'Microphone blocked — allow the microphone for this site, then call again.'
+      : 'Microphone failed (' + ((e && (e.name || e.message)) || e) + ') — check the mic, then call again.') + ' Nobody was dialed.');
+  }
+  var tracks = (stream && stream.getAudioTracks) ? stream.getAudioTracks() : [];
+  var live = tracks.some(function (t) { return t && t.readyState === 'live'; });
+  try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+  if (!live) throw new Error('Microphone gave no live audio track — check the mic, then call again. Nobody was dialed.');
+}
+/* Agent-leg watchdog, manual dials (mirror of conversations.html;
+   no outbound redial endpoint exists — redial-inbound rejects
+   non-inbound — so none is invented). Seller-answered with no agent
+   leg surfaces immediately; 8s with no leg re-registers fresh ONCE
+   so the server sweep re-dial lands here, pending re-armed. The
+   triple-line session keeps its own server-side leg handling and is
+   deliberately not watchdogged from the manual poll. */
+var __callStartedAt = 0;
+var __agentWarnedFor = null, __agentReregFor = null;
+function __agentLegWatchdog(data, now) {
+  now = now || Date.now();
+  if (!data || data.direction === 'inbound' || !__callStartedAt) return null;
+  if (__hasLiveAgentCall() || data.agentAnswered) return null;
+  if (data.status === 'ended' || data.status === 'machine') return null;
+  var id = manualCall.callId || '__pending__';
+  var fired = null;
+  if ((data.sellerAnswered || data.status === 'answered' || data.status === 'bridged') && __agentWarnedFor !== id) {
+    __agentWarnedFor = id; fired = 'seller-answered-no-agent';
+    __markRingbackDone();
+    toast('⚠️ Seller answered but the audio leg is NOT on this device — they hear silence. Hang up and redial, or wait for the server re-dial.');
+    setManualCallStatus('Seller answered — audio leg missing on this device');
+  }
+  if (now - __callStartedAt >= 8000 && __agentReregFor !== id) {
+    __agentReregFor = id; fired = fired || 'no-agent-leg-8s';
+    toast('⚠️ Audio leg never arrived on this device (phone/Mac may have it). Re-registering here — hang up and redial if it does not land.');
+    setManualCallStatus('Audio leg missing — re-registering this device…');
+    manualCall.pending = true;
+    (async function () {
+      try { if (!__hasLiveAgentCall()) { await ensureAudioForManualCall(true); sendPresenceHeartbeat(); } }
+      catch (e) { toast('Audio re-registration failed: ' + ((e && e.message) || e) + ' — hang up and redial.'); }
+    })();
+  }
+  return fired;
 }
 async function answerOutboundLeg(call) {
   // Answer exactly once per leg (see conversations.html): the SDK
@@ -1463,7 +1575,9 @@ async function answerOutboundLeg(call) {
   // answering, and a duplicate answer() is ignored by the SDK but can
   // still confuse bridging — guard it here.
   if (!call || call.__ccAnswered) return;
+  if (__hasLiveAgentCall() && call !== state.agentCall) { __ignoreBusyLeg(call); return; }
   call.__ccAnswered = true;
+  manualCall.pending = false; /* the leg we expected has arrived (session expectation is status-driven) */
   // Dec 5, 2026 — no-audio fix, Hole 2: verified answer
   // (__answerLeg) + outbound answer watch, mirroring inbound — a
   // silently-ignored answer() used to leave the leg ringing to
@@ -1728,7 +1842,7 @@ function initMuteHoldToggle() {
 function sendPresenceHeartbeat() {
   try {
     if (!state.agentSipUri) return;
-    fetch(CALL_API + '?action=presence', {
+    return fetch(CALL_API + '?action=presence', {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
@@ -1766,7 +1880,7 @@ function pollRingingInbound() {
 function redialInboundCall(callId) {
   if (!callId || __redialedInbound[callId]) return Promise.resolve(false);
   if (typeof document !== 'undefined' && document.hidden) return Promise.resolve(false);
-  if (isOurOutgoingLeg()) return Promise.resolve(false);
+  if (__callBusy()) return Promise.resolve(false);
   if (!state.agentSipUri) return Promise.resolve(false);
   // Mark BEFORE the POST so a concurrent poll/deep-link check for the
   // same call cannot double-dial; the server enforces once-per-pairing
@@ -2163,6 +2277,7 @@ function __adoptLiveOutboundCall(call) {
   __outboundAnswerWatch = null;
   __stopSdkRingtone(call);
   state.agentCall = call;
+  manualCall.pending = false;
   __attachRemoteAudio(call);
   if (typeof __startRemoteReattach === 'function') __startRemoteReattach(call);
   __stopRingback();
@@ -2202,6 +2317,7 @@ function __failOutboundAnswer(legKey) {
   if (!watch || (legKey && watch.legKey !== legKey)) return;
   __outboundAnswerWatch = null;
   if (state.agentCall === watch.call) state.agentCall = null;
+  if (manualCall.active) manualCall.pending = true; /* sweep re-dial must auto-answer here */
   __stopRingback();
   // LOUD: the seller may already be on the line hearing silence.
   // The server re-dial is the sweep's path (f): once the seller has
@@ -2317,8 +2433,7 @@ async function declineInboundCall() {
 // a fresh token, never mid-call. A refresh deferred past a live call
 // drains in finishManualCallUI.
 async function refreshDialerAudio() {
-  var sessionBusy = !!(state.session && (state.session.status === 'running' || state.session.status === 'connected'));
-  if (manualCall.active || sessionBusy) {
+  if (__callBusy()) {
     state.audioRefreshPending = true;
     setAudioStatus('Audio session expires soon — refreshing after this call.', false, true);
     return;
@@ -2337,8 +2452,8 @@ async function refreshDialerAudio() {
 function scheduleDialerAudioReconnect(delayMs) {
   setTimeout(function () {
     try {
-      if (manualCall.active) return;
-      if (state.session && (state.session.status === 'running' || state.session.status === 'connected' || state.session.status === 'paused')) return;
+      if (__callBusy()) return;
+      if (state.session && state.session.status === 'paused') return;
       if (state.audioConnected || state.audioConnecting) return;
       if (Date.now() - state.lastAudioConnectAt < 3000) return;
       connectAudio();
@@ -2446,7 +2561,7 @@ async function connectAudio() {
         // Re-attach on EVERY notification: the remoteStream object is
         // swapped when media starts flowing.
         var audio = document.getElementById('remoteAudio');
-        if (audio && call.remoteStream) {
+        if (audio && call.remoteStream && __mayAttachRemote(call)) { /* Dec 11 identity check */
           if (audio.srcObject !== call.remoteStream) audio.srcObject = call.remoteStream;
           if (audio.paused) { try { var p = audio.play(); if (p && p.catch) p.catch(function () {}); } catch (e2) {} }
         }
@@ -2466,7 +2581,12 @@ async function connectAudio() {
           // object keeps ringing after Attach replaced it): never
           // re-show the banner, never re-ring, never auto-answer it —
           // hang the stale leg up and stay on the live one.
-          if (state.agentCall && __legKey(call) === __legKey(state.agentCall) && call !== state.agentCall) {
+          if (state.agentCall && __legKey(call) === __legKey(state.agentCall) && call !== state.agentCall && __liveCallFor(call) !== call) {
+            // Dec 9 guard, finally ported from conversations.html
+            // (Dec 11): only hang the duplicate when the SDK registry
+            // says it is NOT the live object — if this object IS the
+            // registry's current one, the held agentCall is stale and
+            // hanging this up kills the real leg.
             __stopSdkRingtone(call);
             if (typeof call.hangup === 'function') { try { call.hangup(); } catch (e) {} }
           } else if (__inboundAnswerWatch && __legKey(call) === __inboundAnswerWatch.legKey && __sdkRingtonePlaying()) {
@@ -2482,11 +2602,16 @@ async function connectAudio() {
             // the SDK ringtone is still playing — recover now instead
             // of waiting for the 2.5s watch.
             __recoverOutboundAnswer(__outboundAnswerWatch.legKey);
-          } else if (isOurOutgoingLeg()) answerOutboundLeg(call);
+          } else if (call === state.agentCall || call === state.inboundCall) {
+            /* held leg re-emitting ringing */
+          } else if (__hasLiveAgentCall() || __isLiveCall(state.inboundCall)) __ignoreBusyLeg(call);
+          else if (isOurOutgoingLeg()) answerOutboundLeg(call);
           else showInboundBanner(call);
         } else if (note.type === 'callReceived') {
-          // Legacy shape (v1 SDKs): same answer, kept as a fallback.
-          if (isOurOutgoingLeg()) answerOutboundLeg(call);
+          // Legacy shape (v1 SDKs): same one-call rule, kept as a fallback.
+          if (call === state.agentCall || call === state.inboundCall) { /* held leg */ }
+          else if (__hasLiveAgentCall() || __isLiveCall(state.inboundCall)) __ignoreBusyLeg(call);
+          else if (isOurOutgoingLeg()) answerOutboundLeg(call);
           else showInboundBanner(call);
         }
         // The watched leg moved to answering/active: the Answer took —
@@ -2581,7 +2706,7 @@ function renderRecents() {
   if (!list.length) { box.innerHTML = '<div class="empty"><div>No recent calls yet.</div></div>'; return; }
   box.innerHTML = list.map(function (c) {
     var arrow = c.direction === 'inbound' ? '↙' : '↗';
-    var outcome = c.disposition || (c.callStatus === 'completed' ? 'Call completed' : c.callStatus === 'voicemail' ? 'Voicemail' : c.callStatus === 'missed' ? 'Missed call' : c.status || '');
+    var outcome = c.disposition || (c.callStatus === 'started' ? 'Call started' : c.callStatus === 'completed' ? 'Call completed' : c.callStatus === 'voicemail' ? 'Voicemail' : c.callStatus === 'missed' ? 'Missed call' : c.status || '');
     return '<div class="mrow" data-phone="' + esc(c.phone) + '">' +
       '<div class="avatar" style="background:' + avatarColor(c.phone) + '">' + esc(initialsFor(fmtPhone(c.phone))) + '</div>' +
       '<div class="m-main"><div class="m-name">' + esc(fmtPhone(c.phone) || c.phone) + '</div>' +
@@ -2831,14 +2956,20 @@ var manualFromSig = null;
 function setManualCallStatus(txt) {
   document.getElementById('manualCallStatus').textContent = txt || '';
 }
-async function manualCallApi(path, body) {
+async function manualCallApi(path, body, timeoutMs) {
   var opts = { credentials: 'include' };
   if (body !== undefined) {
     opts.method = 'POST';
     opts.headers = { 'Content-Type': 'application/json' };
     opts.body = JSON.stringify(body);
   }
-  var r = await fetch(CALL_API + path, opts);
+  // Dec 11: opt-in timeout, status poll only — never start/hangup
+  // (see conversations.html callApi).
+  var __ctl = (timeoutMs && typeof AbortController !== 'undefined') ? new AbortController() : null;
+  var __tm = null;
+  if (__ctl) { opts.signal = __ctl.signal; __tm = setTimeout(function () { try { __ctl.abort(); } catch (e) {} }, timeoutMs); }
+  var r;
+  try { r = await fetch(CALL_API + path, opts); } finally { if (__tm) clearTimeout(__tm); }
   var data = {};
   try { data = await r.json(); } catch (e) { data = {}; }
   if (!r.ok) {
@@ -2892,7 +3023,14 @@ function renderManualFrom() {
     return '<option value="' + esc(o.value) + '">' + esc(o.label) + '</option>';
   }).join('');
 }
-async function ensureAudioForManualCall() {
+async function ensureAudioForManualCall(forceFresh) {
+  // Dec 11: forceFresh = always drop + re-register (connectAudio
+  // already disconnects first and fetches a fresh token; the wait
+  // below is what makes it fail loud). Phone/Mac share one SIP
+  // credential per surface — re-registering at dial time is the only
+  // way this device is provably the last registrant. Cost: one
+  // disconnect + websocket + SIP registration per dial, 20s cap,
+  // throws BEFORE the seller is dialed.
   // Dec 4, 2026 — call-audio fix: audioConnected can go STALE-true
   // when the socket dies WITHOUT a signalingStateClosed notification
   // (sleep / network drop / token death) — the same failure shape as
@@ -2910,7 +3048,7 @@ async function ensureAudioForManualCall() {
       }
     } catch (e) { /* probe failure never blocks a dial */ }
   }
-  if (state.rtcClient && state.audioConnected) return state.rtcClient;
+  if (!forceFresh && state.rtcClient && state.audioConnected) return state.rtcClient;
   await connectAudio();
   // Wait for SIP registration before dialing: an agent leg dialed to
   // a not-yet-registered client never rings in. 20s cap, then fail
@@ -2943,6 +3081,8 @@ function finishManualCallUI(statusText) {
   manualCall.callId = null;
   manualCall.rang = false;
   manualCall.connectedAt = null;
+  manualCall.dialing = false;
+  __callStartedAt = 0;
   // Dec 4, 2026 — mute/hold never leak into the next call: a muted
   // mic or a held call resets here, every time.
   manualCall.muted = false;
@@ -2974,6 +3114,7 @@ function finishManualCallUI(statusText) {
 var __ringCtx = null, __ringNodes = null, __ringTimer = null;
 function __startRingback() {
   try {
+    if (!__ringbackAllowed()) return; /* Dec 11 monotonic */
     if (__ringNodes) return;
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
@@ -3071,27 +3212,38 @@ function pollManualCallStatus() {
   // 1s while setting up so the local ringback stops the moment the
   // seller picks up (the tone in the room can push a silent answer to
   // an AMD 'machine' — see conversations.html pollCallStatus).
-  var errs = 0;
+  // Dec 11: no overlapping ticks, 4s status timeout, monotonic
+  // ringback, agent-leg watchdog, and poll errors NEVER tear down a
+  // bridged/answered call (backoff + 'connection shaky' instead).
+  var errs = 0, inFlight = false, nextAt = 0;
   manualCall.timer = setInterval(async function () {
     if (!manualCall.callId) { stopManualCallPolling(); return; }
+    if (inFlight || Date.now() < nextAt) return;
+    inFlight = true;
+    var polledId = manualCall.callId;
     try {
-      var data = await manualCallApi('?action=status&callId=' + encodeURIComponent(manualCall.callId));
+      var data = await manualCallApi('?action=status&callId=' + encodeURIComponent(polledId), undefined, 4000);
+      if (manualCall.callId !== polledId) return;
       errs = 0;
       var st = data.status || '';
       if (st === 'ringing' || st === 'answered' || st === 'bridged' || st === 'machine') manualCall.rang = true;
-      if (st === 'bridged') { __stopRingback(); if (!manualCall.connectedAt) { manualCall.connectedAt = Date.now(); __liveListenStart(); } setManualCallStatus(data.amdResult === 'machine' ? 'Connected — possible voicemail' : 'Connected'); }
-      else if (st === 'answered') { __stopRingback(); setManualCallStatus('Answered…'); }
+      if (data.sellerAnswered || data.bridgedAt || st === 'answered' || st === 'bridged') __markRingbackDone();
+      __agentLegWatchdog(data);
+      if (st === 'bridged' || (data.bridgedAt && st !== 'ended' && st !== 'machine')) { __stopRingback(); if (!manualCall.connectedAt) { manualCall.connectedAt = data.bridgedAt || Date.now(); __liveListenStart(); } setManualCallStatus(data.amdResult === 'machine' ? 'Connected — possible voicemail' : 'Connected'); }
+      else if (st === 'answered' || data.sellerAnswered) { __stopRingback(); if (__hasLiveAgentCall() || data.agentAnswered) setManualCallStatus('Answered…'); }
       else if (st === 'machine') { finishManualCallUI('Machine answered'); toast('A machine answered — call ended.'); }
       else if (st === 'ended') { finishManualCallUI('Ended'); }
+      else if (!__ringbackAllowed()) { __stopRingback(); /* regressed record — keep live UI */ }
       else { setManualCallStatus(st === 'ringing' ? 'Ringing…' : 'Calling…'); __startRingback(); }
     } catch (e) {
-      // A transient network error must not end a live call's UI —
-      // the server's explicit 'ended'/'machine' status is the end
-      // signal. Only give up after 5 consecutive failures (the
-      // pairing is gone, not the network).
       errs += 1;
-      if (errs >= 5) finishManualCallUI('Ended');
-    }
+      nextAt = Date.now() + Math.min(15000, errs * 2000);
+      if (manualCall.connectedAt || !__ringbackAllowed()) {
+        setManualCallStatus('Connection shaky — call still up, retrying…');
+      } else if (errs >= 8) {
+        finishManualCallUI('Ended');
+      }
+    } finally { inFlight = false; }
   }, 1000);
 }
 // Hang up every live browser-side leg (agent + inbound) FIRST, then the
@@ -3177,8 +3329,14 @@ async function onManualCallClick() {
   var btn = document.getElementById('manualCallBtn');
   btn.disabled = true;
   setManualCallStatus('Connecting audio…');
+  manualCall.dialing = true;
   try {
-    await ensureAudioForManualCall();
+    // Dec 11: loud mic precheck (there was none) + fresh SIP
+    // registration, both throw before the seller is dialed.
+    delete __ringbackDone['__pending__'];
+    await __requireMic();
+    await ensureAudioForManualCall(true);
+    try { await Promise.race([sendPresenceHeartbeat(), new Promise(function (r) { setTimeout(r, 1500); })]); } catch (e) {}
     // Flag BEFORE the start call: the server creates the agent leg
     // before this POST returns, so its invite can arrive while
     // `active` is still false — without this the page would mistake
@@ -3188,8 +3346,11 @@ async function onManualCallClick() {
     if (from) body.from = from;
     // Ring THIS tab's client (see conversations.html startCall).
     if (state.agentSipUri) body.agentSipUri = state.agentSipUri;
+    __callStartedAt = Date.now();
     var data = await manualCallApi('', body);
     manualCall.callId = data.callId;
+    __bindRingbackCallId(data.callId);
+    manualCall.dialing = false;
     manualCall.active = true;
     manualCall.rang = false;
     manualCall.connectedAt = null;
@@ -3216,6 +3377,8 @@ async function onManualCallClick() {
     pollManualCallStatus();
   } catch (e) {
     manualCall.pending = false;
+    manualCall.dialing = false;
+    __callStartedAt = 0;
     btn.disabled = false;
     setManualCallStatus('');
     toast('Call failed: ' + (e && e.message ? e.message : e));
@@ -3343,6 +3506,13 @@ async function startSession() {
     return;
   }
   try {
+    // Dec 11: same loud mic precheck + fresh registration as a manual
+    // dial, once per session start — a stolen registration would send
+    // every connected seller to the other device. Throws = no dialing.
+    manualCall.dialing = true; /* busy through re-registration: no inbound redial slips in */
+    await __requireMic();
+    await ensureAudioForManualCall(true);
+    try { await Promise.race([sendPresenceHeartbeat(), new Promise(function (r) { setTimeout(r, 1500); })]); } catch (e) {}
     // The page sends the id of the session it built so the server can
     // refuse to dial if a stale save replaced it (Nov 28: Start
     // resumed the wrong list twice). No id (e.g. a resumed session
@@ -3356,7 +3526,7 @@ async function startSession() {
     if (data.error) toast('Dialing stopped: ' + data.error);
   } catch (e) {
     toast('Could not start: ' + (e && e.message ? e.message : e));
-  }
+  } finally { manualCall.dialing = false; }
 }
 async function pauseSession() {
   try {

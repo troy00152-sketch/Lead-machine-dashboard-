@@ -247,21 +247,252 @@ async function resolveAgentSipUri(event, reported) {
 }
 
 // ---- pairing records (shared with telnyx-voice-webhook.js) ----
+// ANTI-CLOBBER (Dec 11, 2026 — Troy's 9 AM silent seller + 11 AM
+// background-ringing disconnect). Every pairing lives in ONE Blobs
+// doc and every writer used to do an unversioned whole-doc
+// read-modify-write: the 1-minute sweep loaded once, made Telnyx
+// calls, then unconditionally saved its old snapshot — erasing a
+// call started/bridged during the tick (seller answered into
+// silence, no thread entry, orphan recording) or reverting a
+// bridged call to unanswered, after which the next tick hung the
+// live agent leg / re-dialed a fresh ringing leg / hung both.
+//
+// The fix is a 3-WAY MERGE at save time, here in the ONE shared
+// save path (cc-call-api, telnyx-voice-webhook and cc-inbound-sweep
+// all go through loadPairings/savePairings — verified Dec 11):
+//   * loadPairings stamps a NON-ENUMERABLE deep-clone base (_base,
+//     never serialized) of exactly what this caller loaded.
+//   * savePairings RELOADS the latest doc and merges per record id,
+//     for both `calls` and `forwards`:
+//       - in latest, missing in snapshot, NOT in base -> a call
+//         another writer created meanwhile: KEPT, always.
+//       - in latest, missing in snapshot, IN base -> this caller
+//         deleted it on purpose (forward prune / failed transfer;
+//         `calls` records are never deleted in code): stays deleted.
+//       - snapshot unchanged vs base -> latest wins wholesale.
+//       - latest unchanged vs base -> snapshot wins wholesale.
+//       - both changed -> field merge (mergePairingRecord below):
+//         fields only one side changed take that side; fields both
+//         changed take the side with the later updatedAt, EXCEPT
+//         the monotonic protections, which always win.
+//   * Monotonic protections (both-changed, and the no-base fallback
+//     for a doc that never went through loadPairings):
+//       - progress flags never go true -> false: agentAnswered,
+//         sellerAnswered, sellerHuman, wasBridged, loggedToThread,
+//         samAnswered, samAttempted, fallbackAttempted,
+//         agentRedialed, redialed. (fallbackAwaitingAmd is NOT in
+//         the list — it legitimately goes true -> false on a verdict.)
+//       - status never regresses: dialing/forwarding < ringing <
+//         answered/machine < bridged. 'ended' is terminal with one
+//         guard: ended vs bridged is decided by time — a hangup
+//         stamped at/after bridgedAt is the real end of a bridged
+//         call and wins; an 'ended' stamped BEFORE bridgedAt is a
+//         stale writer that never saw the bridge, so bridged wins
+//         and the stale endedAt/endReason are dropped. ended vs
+//         anything unbridged wins (terminal), flags still merge.
+//         Missing endedAt/bridgedAt fall back to that side's
+//         updatedAt. wasBridged is set whenever either side bridged.
+//       - agentLegs is a 3-way set merge: legs either side ADDED vs
+//         base survive, legs either side REMOVED vs base (loser
+//         prune, redial replacement, Sam transition) stay removed —
+//         a plain union would resurrect hung-up loser legs.
+//       - retry counters take the max; bridgedAt/startedAt the
+//         earliest non-null; recording/logged fields are never lost
+//         to a side that simply does not have them yet.
+//   * The merge mutates the caller's records IN PLACE (callers hold
+//     `rec` references across saves — Sam path, sweep) and re-stamps
+//     _base after a successful write, so a second save 3-ways
+//     against what was actually written.
+// Residual window: Blobs has no compare-and-swap here, so reload ->
+// write is still racy in principle — but the window shrinks from a
+// whole sweep tick / webhook handler to milliseconds, and the next
+// writer's merge repairs flags/status rather than reverting them.
+//
+// LOAD FAILURE (same fix): readJson swallows store errors into null,
+// so a Blobs hiccup used to read as {calls:{}} and the next save
+// WIPED every pairing. loadPairings now reads strictly: a missing
+// doc is a legit empty store; a store ERROR (retried once) or a
+// malformed existing doc returns an empty doc marked _loadFailed —
+// probes still fail soft, but savePairings REFUSES to write it.
+const PAIRING_PROGRESS_FLAGS = ['agentAnswered', 'sellerAnswered', 'sellerHuman', 'wasBridged', 'loggedToThread', 'samAnswered', 'samAttempted', 'fallbackAttempted', 'agentRedialed', 'redialed', 'startLogged'];
+const PAIRING_STATUS_RANK = { dialing: 1, forwarding: 1, ringing: 2, answered: 3, machine: 3, bridged: 4 };
+const PAIRING_COUNTERS = ['bridgeRetries', 'inboundAnswerRetries'];
+function pairingClone(v) {
+  return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+}
+function pairingSame(a, b) {
+  return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
+}
+function stampPairingsBase(obj) {
+  try {
+    Object.defineProperty(obj, '_base', {
+      value: pairingClone({ calls: obj.calls || {}, forwards: obj.forwards || {} }),
+      writable: true, configurable: true, enumerable: false,
+    });
+  } catch (e) { /* a frozen doc just falls back to the no-base merge */ }
+  return obj;
+}
+async function readPairingsStrict(event) {
+  const s = dialerStore(event);
+  let box = null;
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      box = await s.get(THREAD_CALLS_KEY, { type: 'json' });
+      lastErr = null;
+      break;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  if (lastErr) throw lastErr;
+  if (box === null || box === undefined) return { calls: {} };
+  if (typeof box !== 'object' || !box.calls || typeof box.calls !== 'object') {
+    throw new Error('thread-calls doc exists but is malformed — refusing to treat it as empty');
+  }
+  return box;
+}
 async function loadPairings(event) {
   try {
-    const s = dialerStore(event);
-    const box = await readJson(s, THREAD_CALLS_KEY);
-    if (box && box.calls && typeof box.calls === 'object') return box;
-    return { calls: {} };
+    return stampPairingsBase(await readPairingsStrict(event));
   } catch (e) {
-    // Fail soft: the voice webhook probes pairings on every call
-    // event; a store hiccup must never break the dialer path.
-    return { calls: {} };
+    // Fail soft for READERS (the voice webhook probes pairings on
+    // every call event; a store hiccup must never break the dialer
+    // path) — but marked, so savePairings can never write this
+    // empty doc over the real one (Dec 11, 2026).
+    console.error('[cc-call-api] pairings load failed (save will refuse):', String((e && e.message) || e));
+    const empty = { calls: {} };
+    Object.defineProperty(empty, '_loadFailed', { value: true, writable: true, configurable: true, enumerable: false });
+    return empty;
   }
 }
+function mergePairingStatus(snap, latest, out) {
+  const a = snap.status || '';
+  const b = latest.status || '';
+  if (a === b) { out.status = a || b; return; }
+  const timeOf = (rec, field) => (typeof rec[field] === 'number' ? rec[field] : (typeof rec.updatedAt === 'number' ? rec.updatedAt : 0));
+  if (a === 'ended' || b === 'ended') {
+    const endedRec = a === 'ended' ? snap : latest;
+    const otherRec = a === 'ended' ? latest : snap;
+    const other = a === 'ended' ? b : a;
+    if (other === 'bridged' && timeOf(endedRec, 'endedAt') < timeOf(otherRec, 'bridgedAt')) {
+      // Stale 'ended' from a writer that never saw the bridge.
+      out.status = 'bridged';
+      out.wasBridged = true;
+      delete out.endedAt;
+      delete out.endReason;
+      return;
+    }
+    out.status = 'ended';
+    if (other === 'bridged' || snap.wasBridged || latest.wasBridged) out.wasBridged = true;
+    const endedAt = typeof endedRec.endedAt === 'number' ? endedRec.endedAt : (typeof out.endedAt === 'number' ? out.endedAt : null);
+    if (endedAt) out.endedAt = endedAt;
+    return;
+  }
+  const ra = PAIRING_STATUS_RANK[a] || 0;
+  const rb = PAIRING_STATUS_RANK[b] || 0;
+  out.status = ra >= rb ? a : b;
+  if (out.status === 'bridged') out.wasBridged = true;
+}
+function mergePairingRecord(base, snap, latest) {
+  const out = {};
+  const snapNewer = (snap.updatedAt || 0) >= (latest.updatedAt || 0);
+  const keys = new Set([...Object.keys(base || {}), ...Object.keys(snap), ...Object.keys(latest)]);
+  for (const k of keys) {
+    if (k === 'status' || k === 'agentLegs') continue; // handled below
+    const bv = base ? base[k] : undefined;
+    const sv = snap[k];
+    const lv = latest[k];
+    let v;
+    if (base && pairingSame(sv, bv)) v = lv;            // only latest changed it
+    else if (base && pairingSame(lv, bv)) v = sv;       // only snapshot changed it
+    else if (pairingSame(sv, lv)) v = sv;
+    else if (sv === undefined || sv === null) v = lv;   // never lose a field to a side that lacks it
+    else if (lv === undefined || lv === null) v = sv;
+    else v = snapNewer ? sv : lv;                       // both changed it differently
+    if (v !== undefined) out[k] = pairingClone(v);
+  }
+  for (const f of PAIRING_PROGRESS_FLAGS) {
+    if (snap[f] || latest[f]) out[f] = true;
+  }
+  for (const c of PAIRING_COUNTERS) {
+    const m = Math.max(snap[c] || 0, latest[c] || 0);
+    if (m) out[c] = m;
+  }
+  for (const t of ['startedAt', 'bridgedAt']) {
+    const vals = [snap[t], latest[t]].filter((x) => typeof x === 'number' && x > 0);
+    if (vals.length) out[t] = Math.min(...vals);
+  }
+  // agentLegs: 3-way set merge when a base exists (additions from
+  // either side survive, removals by either side stick); without a
+  // base, the newer side's list wins (never a blind union).
+  if (Array.isArray(snap.agentLegs) || Array.isArray(latest.agentLegs)) {
+    const sLegs = Array.isArray(snap.agentLegs) ? snap.agentLegs : [];
+    const lLegs = Array.isArray(latest.agentLegs) ? latest.agentLegs : [];
+    if (base && Array.isArray(base.agentLegs)) {
+      const bSet = new Set(base.agentLegs);
+      const kept = base.agentLegs.filter((id) => sLegs.includes(id) && lLegs.includes(id));
+      const added = [...sLegs, ...lLegs].filter((id) => id && !bSet.has(id));
+      out.agentLegs = Array.from(new Set([...kept, ...added]));
+    } else if (base) {
+      out.agentLegs = Array.from(new Set([...sLegs, ...lLegs].filter(Boolean)));
+    } else {
+      out.agentLegs = (snapNewer ? sLegs : lLegs).slice();
+    }
+  }
+  mergePairingStatus(snap, latest, out);
+  out.updatedAt = Math.max(snap.updatedAt || 0, latest.updatedAt || 0) || out.updatedAt;
+  return out;
+}
+function mergePairingBucket(baseBucket, snapBucket, latestBucket) {
+  const base = baseBucket || null;
+  const snap = snapBucket || {};
+  const latest = latestBucket || {};
+  const out = {};
+  const ids = new Set([...Object.keys(snap), ...Object.keys(latest)]);
+  for (const id of ids) {
+    const s = snap[id];
+    const l = latest[id];
+    const b = base ? base[id] : undefined;
+    if (s && !l) {
+      if (base && b && pairingSame(s, b)) continue;       // another writer deleted it; we never touched it
+      out[id] = s; continue;                              // ours, new or changed by us
+    }
+    if (!s && l) {
+      if (base && b) continue;                            // we deleted it on purpose
+      out[id] = pairingClone(l);                          // created meanwhile — KEPT
+      continue;
+    }
+    if (!s || !l) continue;
+    let merged;
+    if (base && b && pairingSame(s, b)) merged = pairingClone(l);
+    else if (base && b && pairingSame(l, b)) merged = s;
+    else if (pairingSame(s, l)) merged = s;
+    // Both changed (or no base to judge by): monotonic field merge.
+    else merged = mergePairingRecord(b || null, s, l);
+    // Always written back INTO the caller's record so held `rec`
+    // references stay live across saves.
+    if (merged !== s) {
+      for (const k of Object.keys(s)) if (!(k in merged)) delete s[k];
+      Object.assign(s, merged);
+    }
+    out[id] = s;
+  }
+  return out;
+}
 async function savePairings(obj, event) {
+  if (!obj || typeof obj !== 'object') throw new Error('savePairings: no pairings doc');
+  if (obj._loadFailed) {
+    throw new Error('savePairings refused: the pairings load failed, writing the empty fallback would wipe every call');
+  }
+  const latest = await readPairingsStrict(event); // throws on store error — never merge against a guess
+  const base = obj._base || null;
+  obj.calls = mergePairingBucket(base && base.calls, obj.calls || {}, latest.calls || {});
+  const forwards = mergePairingBucket(base && base.forwards, obj.forwards || {}, latest.forwards || {});
+  if (Object.keys(forwards).length || obj.forwards || latest.forwards) obj.forwards = forwards;
   const s = dialerStore(event);
   await writeJson(s, THREAD_CALLS_KEY, obj);
+  stampPairingsBase(obj);
   return obj;
 }
 
@@ -339,10 +570,18 @@ function findForward(pairings, callControlId, threadState) {
 // SIP URIs of every voice credential we have minted (one per browser
 // surface + Irish), for inbound ringing: an inbound call must ring
 // every surface that could be showing, first answer wins.
-async function voiceCredentialUris(event) {
+async function voiceCredentialUris(event, opts) {
   const s = dialerStore(event);
   const uris = [];
-  for (const key of VOICE_CREDENTIAL_KEYS) {
+  // Dec 11, 2026: opts.excludeIrish — an inbound call on one of
+  // Troy's seller numbers must not ring Irish's dialer (and her
+  // browser answering it would claim Troy's seller). Her own
+  // numbers' callbacks still ring everyone, exactly as before; the
+  // webhook decides per dialed number.
+  const keys = opts && opts.excludeIrish
+    ? VOICE_CREDENTIAL_KEYS.filter((k) => k !== 'voice-credential-irish')
+    : VOICE_CREDENTIAL_KEYS;
+  for (const key of keys) {
     try {
       const cred = await readJson(s, key);
       if (cred && cred.sipUri) uris.push(String(cred.sipUri));
@@ -350,6 +589,19 @@ async function voiceCredentialUris(event) {
     } catch (e) { /* a missing record just is not rung */ }
   }
   return Array.from(new Set(uris));
+}
+
+// Irish's own SIP URI (Dec 11, 2026), so the webhook's busy check
+// can tell her outbound call from Troy's — her dialing must never
+// divert Troy's inbound sellers to Sam. Null when not minted yet.
+async function irishSipUri(event) {
+  try {
+    const cred = await readJson(dialerStore(event), 'voice-credential-irish');
+    if (!cred) return null;
+    if (cred.sipUri) return String(cred.sipUri);
+    const u = cred.username || cred.user_name;
+    return u ? 'sip:' + u + '@' + SIP_DOMAIN : null;
+  } catch (e) { return null; }
 }
 
 // ---- presence heartbeats (Nov 26, 2026, inbound fix) ----
@@ -605,6 +857,15 @@ exports.handler = async (event) => {
         }
       }
 
+      // Dec 11, 2026: prove the pairings store is readable BEFORE
+      // dialing the seller. A load failure used to read as an empty
+      // doc and the save wiped every call; now the save refuses —
+      // and refusing after the seller's phone is already ringing
+      // would orphan a live leg. Refuse the dial up front instead.
+      const pairingsProbe = await loadPairings(event);
+      if (pairingsProbe._loadFailed) {
+        return json(503, { error: 'Call records are temporarily unavailable — try the call again in a few seconds.', reason: 'pairings-load-failed' });
+      }
       const seller = await v.createCall({
         to: phoneE164,
         from: ourNumber || undefined,
@@ -679,9 +940,18 @@ exports.handler = async (event) => {
         const r2 = p2.calls[sellerCallControlId];
         if (r2) {
           r2.status = 'ended';
+          r2.endedAt = Date.now();
           r2.lastError = 'agent-leg-failed: ' + detail;
           r2.updatedAt = Date.now();
           await savePairings(p2, event);
+          // The seller's phone rang — the thread must show the call
+          // even though our leg never formed (Dec 11, 2026).
+          try {
+            if (!r2.loggedToThread && (await logCallToThread(event, r2, { callId: sellerCallControlId }))) {
+              r2.loggedToThread = true;
+              await savePairings(p2, event);
+            }
+          } catch (e) { /* logging never masks the dial error */ }
         }
       };
       let agent = null;
@@ -739,6 +1009,19 @@ exports.handler = async (event) => {
           await savePairings(fresh, event);
         }
       }
+      // Logging guarantee (Dec 11, 2026): the thread entry lands at
+      // START, keyed by callId; the end log finishes this same entry
+      // in place. Done after the agent leg is dialed (and any instant
+      // bridge attempted) so it never delays audio, and fail-soft so
+      // a thread-write blip never fails a live call — the end log
+      // then appends exactly as it always did.
+      try {
+        const startRec = (fresh && fresh.calls[sellerCallControlId]) || pairings.calls[sellerCallControlId];
+        if (startRec && (await logCallToThread(event, startRec, { started: true, callId: sellerCallControlId }))) {
+          startRec.startLogged = true;
+          await savePairings(fresh && fresh.calls[sellerCallControlId] ? fresh : pairings, event);
+        }
+      } catch (e) { /* thread logging never fails a live call */ }
       return ok({ ok: true, callId: sellerCallControlId, status: 'dialing' });
     }
 
@@ -1054,7 +1337,16 @@ function callHistoryLabel(status) {
   if (status === 'missed') return 'Missed call';
   return 'Call completed';
 }
-async function logCallToThread(event, rec) {
+// Dec 11, 2026 — logging guarantee: an outbound call is logged at
+// START (opts.started, callStatus 'started') and the end log UPSERTS
+// that same entry by callId instead of appending. End-only,
+// pairing-dependent logging is how Troy's 9 AM call vanished: the
+// pairing was clobbered mid-call, so nothing ever logged it. Now the
+// thread shows the call the moment it is placed, and the entry is
+// finished in place when the call ends — never duplicated, never
+// missing. Entries written before this fix carry no callId and are
+// never matched (a fresh entry is appended, as before).
+async function logCallToThread(event, rec, opts) {
   try {
     if (!rec || !rec.phone) return false;
     const lib = telnyxLib();
@@ -1092,24 +1384,43 @@ async function logCallToThread(event, rec) {
         messages: [],
       };
     }
+    const started = !!(opts && opts.started);
+    const callId = (opts && opts.callId) || rec.callId || rec.sellerLeg || null;
     const wasBridged = !!(rec.wasBridged || rec.status === 'bridged');
     const answered = !!(rec.sellerAnswered && rec.agentAnswered);
-    let callStatus = 'missed';
-    if (wasBridged || answered) callStatus = rec.amdResult === 'machine' ? 'voicemail' : 'completed';
+    let callStatus = started ? 'started' : 'missed';
+    if (!started && (wasBridged || answered)) callStatus = rec.amdResult === 'machine' ? 'voicemail' : 'completed';
     const durationMs = rec.bridgedAt && rec.endedAt ? Math.max(0, rec.endedAt - rec.bridgedAt) : null;
     const dir = rec.direction === 'inbound' ? 'in' : 'out';
-    const label = callHistoryLabel(callStatus);
-    const entry = {
-      dir,
-      kind: 'call',
-      callStatus,
-      body: label,
-      at: Date.now(),
-      from: dir === 'in' ? (rec.phone || '') : (rec.from || ''),
-      to: dir === 'in' ? (rec.to || '') : (rec.phone || ''),
-      durationMs,
-    };
-    thread.messages.push(entry);
+    const label = started ? 'Call started' : callHistoryLabel(callStatus);
+    const existing = callId
+      ? thread.messages.find((m) => m && m.kind === 'call' && m.callId === callId)
+      : null;
+    if (started && existing) return true; // already on the thread — never a duplicate
+    let entry;
+    if (existing) {
+      // Finish the start entry in place: same bubble, real outcome.
+      entry = existing;
+      entry.callStatus = callStatus;
+      entry.body = label;
+      entry.durationMs = durationMs;
+      entry.endedAt = rec.endedAt || Date.now();
+      if (!entry.from) entry.from = dir === 'in' ? (rec.phone || '') : (rec.from || '');
+      if (!entry.to) entry.to = dir === 'in' ? (rec.to || '') : (rec.phone || '');
+    } else {
+      entry = {
+        dir,
+        kind: 'call',
+        callStatus,
+        body: label,
+        at: Date.now(),
+        from: dir === 'in' ? (rec.phone || '') : (rec.from || ''),
+        to: dir === 'in' ? (rec.to || '') : (rec.phone || ''),
+        durationMs,
+        ...(callId ? { callId } : {}),
+      };
+      thread.messages.push(entry);
+    }
     if (thread.messages.length > MAX_THREAD_MESSAGES) thread.messages = thread.messages.slice(-MAX_THREAD_MESSAGES);
     thread.updatedAt = Date.now();
     await writeJson(s, key, thread);
@@ -1119,7 +1430,7 @@ async function logCallToThread(event, rec) {
       name: thread.name || '',
       market: thread.market || '',
       preview: label,
-      lastAt: entry.at,
+      lastAt: Date.now(),
       lastDir: dir,
       unread: thread.unread || 0,
     };
@@ -1133,7 +1444,7 @@ async function logCallToThread(event, rec) {
 
 // Pairing surface shared with telnyx-voice-webhook.js (same
 // cross-require pattern as telnyx-webhook -> cc-bot-hook).
-exports._thread = { loadPairings, savePairings, findByLeg, findForward, loadPending, savePending, clearPending, mergePending, logCallToThread, HL_DISPOSITIONS };
+exports._thread = { loadPairings, savePairings, findByLeg, findForward, loadPending, savePending, clearPending, mergePending, logCallToThread, lookupThreadName, irishSipUri, HL_DISPOSITIONS };
 
 // The voice webhook rings the agent's browser for inbound calls, so it
 // needs the same SIP URI derivation as the dialer start flow.
