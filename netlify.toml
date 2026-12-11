@@ -43,6 +43,21 @@
 [functions."cc-buyer-blast"]
   timeout = 26
 
+# KPI / Pipeline feed (Dec 10, 2026 — Troy: Pipeline "couldn't load"
+# on first load, loaded on refresh). cc-data never got a timeout
+# binding, so it ran on Netlify's default 10 s while its
+# getOpportunities full pull fires up to 20 HighLevel search pages
+# plus an 8 s phone-enrichment budget (each HL call allowed 20 s in
+# code) — a cold pull was killed mid-flight and the KPI section read
+# "couldn't load", while a warm instance holding the 120 s in-memory
+# cache answered the refresh instantly. Pin the same 26 s maximum as
+# telnyx-webhook / cc-conversations-api / cc-buyer-blast. Paired code
+# fix in cc-data.js: failed search pages retry once (fast failures
+# only) and a partial slice is never cached, so Refresh always
+# retries live.
+[functions."cc-data"]
+  timeout = 26
+
 [functions."gmail-token-watch"]
   schedule = "0 14 * * *"
 

@@ -6,7 +6,7 @@
 <title>Contacts — Lead Machine</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#0d1117">
-<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<link rel="apple-touch-icon" href="/assets/icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <script src="/assets/pwa.js" defer></script>
 <!-- Alabama contracts sheet (Dec 3, 2026 — CC-native): loaded here
@@ -385,9 +385,16 @@ function leadOwnerName(lead) {
    one), its trigger tag, or — for lead rows, whose market is a city
    — the unambiguous market city. Anything else resolves to '' and
    shows under All only, never as a phantom market. */
+/* Dec 10, 2026 — Birmingham added (Troy: everything in place, the
+   right way). Alabama sends every day but this list, the tag map,
+   the city map, and the slug resolver all omitted it, so Birmingham
+   contacts resolved to no market, displayed "—", and appeared only
+   under All Markets. Market id 'alabama' matches the workflow id
+   and the stats census key exactly. */
 var REAL_MARKETS = [
   { id: 'indianapolis', label: 'Indianapolis' },
   { id: 'carolina', label: 'Carolina' },
+  { id: 'alabama', label: 'Birmingham' },
   { id: 'kansascity', label: 'Kansas City' },
   { id: 'cleveland', label: 'Cleveland' },
   { id: 'florida', label: 'Florida' },
@@ -396,6 +403,7 @@ var REAL_MARKETS = [
 var CT_MARKET_BY_TAG = {
   'indianapolis sms': 'indianapolis',
   'carolina sms': 'carolina',
+  'alabama sms': 'alabama',
   'kansas city sms': 'kansascity',
   'oh sms': 'cleveland',
   'florida sms': 'florida',
@@ -404,6 +412,7 @@ var CT_MARKET_BY_TAG = {
 var CT_MARKET_BY_CITY = {
   'greenville': 'carolina',
   'indianapolis': 'indianapolis',
+  'birmingham': 'alabama',
   'kansas city': 'kansascity',
   'cleveland': 'cleveland',
   'dayton': 'dayton',
@@ -414,15 +423,17 @@ function ctMarketSlug(s) {
   s = String(s || '').trim().toLowerCase();
   if (!s) return '';
   if (s.indexOf('bot-reply-') === 0) s = s.slice('bot-reply-'.length);
-  if (s === 'indianapolis' || s === 'carolina' || s === 'kansascity' ||
+  if (s === 'indianapolis' || s === 'carolina' || s === 'alabama' || s === 'kansascity' ||
       s === 'cleveland' || s === 'florida' || s === 'dayton') return s;
   if (s === 'kansas city') return 'kansascity';
+  if (s === 'birmingham') return 'alabama';
   if (CT_MARKET_BY_TAG[s]) return CT_MARKET_BY_TAG[s];
   // A workflow display name ("Carolina sms", "FLORIDA SMS") names
   // its market by its first word.
   var first = s.split(/\s+/)[0];
-  if (first === 'indianapolis' || first === 'carolina' || first === 'kansascity' ||
+  if (first === 'indianapolis' || first === 'carolina' || first === 'alabama' || first === 'kansascity' ||
       first === 'cleveland' || first === 'florida' || first === 'dayton') return first;
+  if (first === 'birmingham') return 'alabama';
   // A "Custom Bot Reply — <Market>" display name stored as the market
   // (the pollution pattern itself) names its market after the dash.
   var dash = s.split(/[—-]/);

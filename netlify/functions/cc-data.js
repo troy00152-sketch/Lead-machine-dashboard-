@@ -362,15 +362,34 @@ async function getStageMap(ctx) {
   return map;
 }
 
+// Dec 10, 2026 — one retry for a FAST-failed search page. Troy's KPI
+// Pipeline section read "couldn't load" on first load and loaded on
+// refresh: any single flaky HighLevel page (429 / transient 5xx /
+// dropped connection) flagged the whole full-pipeline feed partial,
+// and the KPI loader rightly refuses to paint a partial count. A
+// page that fails fast gets exactly one retry after a short pause —
+// transient flakes recover inside the same invocation instead of
+// costing Troy a refresh. A SLOW failure (the 20 s HL timeout) is
+// never retried: doubling it would blow the function budget, and
+// the caller still gets the honest null + partial flag.
+const SEARCH_RETRY_FAST_MS = 5000;
+async function searchPageWithRetry(run) {
+  const started = Date.now();
+  const first = await run();
+  if (first) return first;
+  if (Date.now() - started > SEARCH_RETRY_FAST_MS) return null;
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  return run();
+}
+
 // One page of /opportunities/search. `page` is 0-indexed (HL schema
 // `search-opportunities-advanced`); `limit` caps at 100 per call.
 async function searchOppsPage(ctx, page) {
-  const data = await hlFetch('/opportunities/search', 'POST', {
+  return searchPageWithRetry(() => hlFetch('/opportunities/search', 'POST', {
     locationId: ctx.locationId,
     limit: OPP_PAGE_SIZE,
     page,
-  }, HL_VERSION_OPPORTUNITIES, ctx && ctx.token).catch(() => null);
-  return data;
+  }, HL_VERSION_OPPORTUNITIES, ctx && ctx.token).catch(() => null));
 }
 
 // Get opportunities grouped by stage — PAGINATED past the 100 cap.
@@ -627,13 +646,13 @@ async function pageThrough(fetchPage, maxPages) {
 // path uses the same body shape, so it needs the same live check
 // after deploy (see the test file's live-verification note).
 async function searchOppsPageFiltered(ctx, pipelineId, page) {
-  const data = await hlFetch('/opportunities/search', 'POST', {
+  // Same one-fast-retry rule as searchOppsPage (Dec 10, 2026).
+  return searchPageWithRetry(() => hlFetch('/opportunities/search', 'POST', {
     locationId: ctx.locationId,
     limit: OPP_PAGE_SIZE,
     page,
     filters: [{ field: 'pipeline_id', operator: 'eq', value: pipelineId }],
-  }, HL_VERSION_OPPORTUNITIES, ctx && ctx.token).catch(() => null);
-  return data;
+  }, HL_VERSION_OPPORTUNITIES, ctx && ctx.token).catch(() => null));
 }
 
 // Contact-read cache (Dec 3, 2026 — HL 429 fix): enrichHotLeads
@@ -1653,7 +1672,14 @@ exports.handler = async (event) => {
         fetchedAt: new Date(Date.now()).toISOString(),
         cached: false,
       };
-      fullOppsCacheMem = { key: cacheKey, body, at: Date.now() };
+      // Dec 10, 2026 — never cache a partial / errored slice: the old
+      // code cached whatever came back, so one flaky HighLevel page
+      // poisoned the next 120s of loads and Troy read "couldn't load"
+      // until the cache aged out. A partial body is still returned
+      // (clients render it labelled), but the next refresh retries
+      // the live pull instead of re-serving the failed slice.
+      const isPartialBody = !!(full.partial || (full.errors && (full.errors.opps || full.errors.pipelines)));
+      if (!isPartialBody) fullOppsCacheMem = { key: cacheKey, body, at: Date.now() };
       return {
         statusCode: 200,
         headers: corsHeaders,

@@ -1101,15 +1101,22 @@
 <script>
 'use strict';
 var API = '/.netlify/functions/cc-conversations-api';
+/* Dec 10, 2026 — Birmingham added everywhere it was missing: Troy
+   caught Alabama absent from the KPI table even though it sends every
+   day; the same stale 5-market list lived here, so Birmingham threads
+   had no market filter entry, no header stat card, and a raw 'alabama'
+   pill. The server stats census keys Alabama as 'alabama' (workflow
+   id), so the id here matches the feed exactly. */
 var MARKETS = [
   { id: '', label: 'All markets' },
   { id: 'indianapolis', label: 'Indianapolis' },
   { id: 'carolina', label: 'Carolina' },
+  { id: 'alabama', label: 'Birmingham' },
   { id: 'kansascity', label: 'Kansas City' },
   { id: 'cleveland', label: 'Cleveland' },
   { id: 'florida', label: 'Florida' },
 ];
-var MARKET_LABELS = { indianapolis: 'Indianapolis', carolina: 'Carolina', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida' };
+var MARKET_LABELS = { indianapolis: 'Indianapolis', carolina: 'Carolina', alabama: 'Birmingham', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida' };
 
 var CALL_API = '/.netlify/functions/cc-call-api';
 var VOICE_TOKEN_API = '/.netlify/functions/cc-voice-token?client=conversations';
@@ -1501,7 +1508,7 @@ function statCard(label, s) {
   var attempts = (s.attempts != null) ? s.attempts : ((s.sent || 0) + (s.failed || 0) + (s.queued || 0));
   return '<div class="statcard"><div class="mkt">' + esc(label) + '</div><div class="nums">' +
     '<div><div class="n green">' + s.sent + '</div><div class="k">Sent today</div></div>' +
-    '<div><div class="n">' + s.queued + '</div><div class="k">Awaiting delivery confirmation</div></div>' +
+    '<div><div class="n">' + (s.awaiting != null ? s.awaiting : s.queued) + '</div><div class="k">Awaiting delivery confirmation</div></div>' +
     '<div><div class="n blue">' + s.replies + '</div><div class="k">Replies</div></div>' +
     '<div><div class="n red">' + s.failed + '</div><div class="k">Failed</div></div>' +
     '<div><div class="n">' + attempts + '</div><div class="k">Attempts</div></div>' +
@@ -1521,7 +1528,7 @@ function renderStats() {
     var mark = state.statsError ? '—' : '…';
     var ph = { sent: mark, queued: mark, failed: mark, replies: mark, attempts: mark };
     html = statCard('All markets — today', ph);
-    ['indianapolis', 'carolina', 'kansascity', 'cleveland', 'florida'].forEach(function (m) {
+    ['indianapolis', 'carolina', 'alabama', 'kansascity', 'cleveland', 'florida'].forEach(function (m) {
       html += statCard(MARKET_LABELS[m], ph);
     });
     // Dec 2, 2026 — R3: a failed stats scan used to leave the cards
@@ -1548,7 +1555,7 @@ function renderStats() {
   }
   var per = state.stats.perMarket || {};
   html = statCard('All markets \u2014 today', state.stats.totals);
-  ['indianapolis', 'carolina', 'kansascity', 'cleveland', 'florida'].forEach(function (m) {
+  ['indianapolis', 'carolina', 'alabama', 'kansascity', 'cleveland', 'florida'].forEach(function (m) {
     html += statCard(MARKET_LABELS[m], per[m]);
   });
   el.innerHTML = html;
@@ -1569,10 +1576,10 @@ function renderStats() {
   if (slim) {
     var tt = state.stats.totals || {};
     var pp = state.stats.perMarket || {};
-    var sentBits = ['indianapolis', 'carolina', 'kansascity', 'cleveland', 'florida'].map(function (m) {
+    var sentBits = ['indianapolis', 'carolina', 'alabama', 'kansascity', 'cleveland', 'florida'].map(function (m) {
       return (MARKET_LABELS[m] || m) + ' ' + ((pp[m] && pp[m].sent) || 0);
     }).join(' \u00b7 ');
-    slim.textContent = 'Today \u2014 Sent ' + (tt.sent || 0) + ' \u00b7 Replies ' + (tt.replies || 0) + ' \u00b7 Failed ' + (tt.failed || 0) + ' \u00b7 Attempts ' + (tt.attempts || 0) + ' \u00b7 Awaiting ' + (tt.queued || 0) + '  |  ' + sentBits + ' sent' + (state.statsAt ? '  \u00b7  Updated ' + fmtTime(state.statsAt) : '');
+    slim.textContent = 'Today \u2014 Sent ' + (tt.sent || 0) + ' \u00b7 Replies ' + (tt.replies || 0) + ' \u00b7 Failed ' + (tt.failed || 0) + ' \u00b7 Attempts ' + (tt.attempts || 0) + ' \u00b7 Awaiting ' + (tt.awaiting != null ? tt.awaiting : (tt.queued || 0)) + '  |  ' + sentBits + ' sent' + (state.statsAt ? '  \u00b7  Updated ' + fmtTime(state.statsAt) : '');
   }
   // Dec 1, 2026 — one-clean-fix: the Analytics tab reads the same
   // stats, so it refreshes with the header instead of going stale.
@@ -4744,7 +4751,10 @@ function renderAnalytics() {
   }
   var t = st.totals || {};
   var sent = t.sent || 0, failed = t.failed || 0, replies = t.replies || 0, attempts = t.attempts || 0, queued = t.queued || 0;
-  var replyRate = attempts ? Math.round(1000 * replies / attempts) / 10 : 0;
+  // Dec 10, 2026 audit: reply rate = replies / SENT, the same
+  // definition the KPI Dashboard uses. This tab divided by attempts,
+  // so the two screens printed different reply rates for one day.
+  var replyRate = sent ? Math.round(1000 * replies / sent) / 10 : 0;
   var failRate = attempts ? Math.round(1000 * failed / attempts) / 10 : 0;
   var failures = Array.isArray(st.failures) ? st.failures : [];
   var awaiting = Array.isArray(st.awaiting) ? st.awaiting : [];
@@ -4757,7 +4767,7 @@ function renderAnalytics() {
   markets.forEach(function (m) { maxSent = Math.max(maxSent, per[m].sent || 0); });
   var rows = markets.map(function (m) {
     var p = per[m];
-    var rr = p.attempts ? Math.round(1000 * (p.replies || 0) / p.attempts) / 10 : 0;
+    var rr = p.sent ? Math.round(1000 * (p.replies || 0) / p.sent) / 10 : 0;
     var fr = p.attempts ? Math.round(1000 * (p.failed || 0) / p.attempts) / 10 : 0;
     var pct = Math.round(100 * (p.sent || 0) / maxSent);
     return '<tr><td>' + esc(MARKET_LABELS[m] || m) + '</td><td>' + (p.sent || 0) + '</td><td>' + (p.replies || 0) + '</td><td>' + rr + '%</td><td>' + (p.failed || 0) + '</td><td>' + fr + '%</td><td>' + (p.attempts || 0) + '</td>' +
@@ -4798,7 +4808,7 @@ function renderAnalytics() {
     '<div class="an-kpi"><div class="n">' + replyRate + '%</div><div class="k">Reply rate</div></div>' +
     '<div class="an-kpi"><div class="n red">' + failed + '</div><div class="k">Failed</div></div>' +
     '<div class="an-kpi"><div class="n">' + failRate + '%</div><div class="k">Failure rate</div></div>' +
-    '<div class="an-kpi"><div class="n">' + queued + '</div><div class="k">Awaiting confirmation</div></div>' +
+    '<div class="an-kpi"><div class="n">' + (t.awaiting != null ? t.awaiting : queued) + '</div><div class="k">Awaiting confirmation</div></div>' +
     '<div class="an-kpi"><div class="n">' + attempts + '</div><div class="k">Attempts</div></div>' +
     '</div>' +
     '<h3>By market</h3>' +

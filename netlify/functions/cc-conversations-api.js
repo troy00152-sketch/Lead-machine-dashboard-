@@ -2183,10 +2183,10 @@ exports.handler = async (event) => {
       // are still there. The diag rides the payload.
       const { index: idx, diag } = await loadIndexWithRebuild(s);
       const perMarket = {};
-      const totals = { sent: 0, queued: 0, failed: 0, replies: 0, attempts: 0 };
+      const totals = { sent: 0, queued: 0, failed: 0, replies: 0, attempts: 0, awaiting: 0 };
       const bump = (market, field) => {
         const m = market || 'unknown';
-        if (!perMarket[m]) perMarket[m] = { sent: 0, queued: 0, failed: 0, replies: 0, attempts: 0 };
+        if (!perMarket[m]) perMarket[m] = { sent: 0, queued: 0, failed: 0, replies: 0, attempts: 0, awaiting: 0 };
         perMarket[m][field] += 1;
         totals[field] += 1;
       };
@@ -2227,6 +2227,14 @@ exports.handler = async (event) => {
             if (m.dir === 'in') bump(thread.market, 'replies');
             else if (m.status === 'delivered' || m.status === 'sent') {
               bump(thread.market, 'sent');
+              // Dec 10, 2026 audit: count awaiting in the census
+              // itself. The header card printed `queued` under
+              // "Awaiting delivery confirmation" (1) while the
+              // Analytics awaiting table listed every sent-but-
+              // unconfirmed message too (93) — same label, two
+              // numbers. awaiting = sent-unconfirmed + queued,
+              // uncapped, per market and in totals.
+              if (m.status === 'sent') bump(thread.market, 'awaiting');
               if (m.status === 'sent' && awaiting.length < 300) {
                 // 'sent' = accepted by Telnyx, delivery unconfirmed.
                 // Delivered = sent − awaiting; the awaiting list IS
@@ -2242,6 +2250,7 @@ exports.handler = async (event) => {
               }
             } else if (m.status === 'queued') {
               bump(thread.market, 'queued');
+              bump(thread.market, 'awaiting');
               if (awaiting.length < 300) {
                 // 'queued' = not yet sent (pre-send store). Engine
                 // sends never sit here; a non-zero count is itself a
@@ -2305,7 +2314,7 @@ exports.handler = async (event) => {
         engineCounter = markets;
         for (const [m, n] of Object.entries(markets)) {
           const count = Number(n) || 0;
-          if (!perMarket[m]) perMarket[m] = { sent: 0, queued: 0, failed: 0, replies: 0, attempts: 0 };
+          if (!perMarket[m]) perMarket[m] = { sent: 0, queued: 0, failed: 0, replies: 0, attempts: 0, awaiting: 0 };
           perMarket[m].sent = Math.max(perMarket[m].sent, count - perMarket[m].failed - perMarket[m].queued, 0);
         }
         let sentTotal = 0;

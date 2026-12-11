@@ -124,6 +124,7 @@
             <option value="cleveland">Cleveland, OH</option>
             <option value="kansas_city">Kansas City, MO/KS</option>
             <option value="greenville">Greenville, NC (Pitt County)</option>
+            <option value="birmingham">Birmingham, AL</option>
             <option value="jacksonville">Jacksonville, FL</option>
             <option value="dayton">Dayton, OH</option>
             <option value="charlotte">Charlotte, NC</option>
@@ -343,7 +344,7 @@ function refreshTitleField(keepKey) {
   if (!opts.length) {
     const o = document.createElement('option');
     o.value = '';
-    o.textContent = '— Pick a market first —';
+    o.textContent = market ? '— No closing attorney confirmed yet —' : '— Pick a market first —';
     sel.appendChild(o);
     sel.value = '';
     sel.disabled = true;
@@ -369,7 +370,7 @@ function refreshTitleInfo() {
   const opts = titleOptions(market);
   let cur = null;
   for (let i = 0; i < opts.length; i++) { if (opts[i].key === sel.value) { cur = opts[i]; break; } }
-  if (!cur) { info.textContent = 'Pick a market to see its title company.'; return; }
+  if (!cur) { info.textContent = market ? 'No closing attorney confirmed for this market yet — the deal saves without one; add the closer when they confirm.' : 'Pick a market to see its title company.'; return; }
   info.textContent = 'Title company: ' + cur.company + ' — ' + cur.phone +
     (cur.emailOrders ? ' · ' + cur.emailOrders : ' · no orders email on file — call to open title') +
     (cur.isPrimary ? ' (market default)' : ' (backup)');
@@ -450,6 +451,7 @@ const MARKET_CITY_STATE = {
   cleveland: ['Cleveland', 'OH'],
   kansas_city: ['Kansas City', 'MO'],
   greenville: ['Greenville', 'NC'],
+  birmingham: ['Birmingham', 'AL'],
   jacksonville: ['Jacksonville', 'FL'],
   dayton: ['Dayton', 'OH'],
   charlotte: ['Charlotte', 'NC'],
