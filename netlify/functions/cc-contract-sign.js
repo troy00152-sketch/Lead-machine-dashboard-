@@ -23,6 +23,8 @@ const https = require('https');
 const { refreshAccessToken } = require('./gmail-token.js');
 const libClient = require('./lib-client');
 const telnyxLib = require('./telnyx-lib');
+const contractStyle = require('../../assets/contract-style.js');
+const { contractPdf } = require('./contract-pdf.js');
 
 let blobs = null;
 try { blobs = require('@netlify/blobs'); } catch (e) { blobs = null; }
@@ -341,17 +343,57 @@ function applySignature(doc, input, nowIso) {
   doc.events.push({ at: signer.signedAt, action: role + '-signed', detail: signer.label + ' signed and dated ' + signedDate + '.' });
   return { ok: true, signer, status: documentStatus(doc) };
 }
+// Plain-text record (kept for the audit trail / tests — the email
+// and download are the PDF now). Even here a signed line is never
+// blank: it names who signed it, with the date they entered.
 function signedContractText(doc) {
-  const lines = [String(doc.contractText || ''), '', 'ELECTRONIC SIGNATURE RECORD'];
-  for (const s of doc.signers || []) {
-    lines.push(s.label + ': ' + s.name + ' — ' + (s.status === 'signed'
-      ? 'signed ' + s.signedDate + ' (recorded ' + s.signedAt + ')'
-      : s.status));
+  const signers = (doc && doc.signers) || [];
+  const paper = contractStyle.applySignatures(String((doc && doc.contractText) || ''), signers)
+    .replace(/\u0002SIG:([a-z0-9]+)\u0003/g, (m, role) => {
+      const sg = contractStyle.signerByRole(signers, role) || {};
+      return '[Electronically signed: ' + (sg.typedName || sg.name || role) + ']';
+    });
+  return [paper, ''].concat(contractStyle.signatureRecordLines(doc)).join('\n');
+}
+function signedPdfName(doc) {
+  const slug = String((doc && doc.propertyAddress) || (doc && doc.templateName) || 'contract')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'contract';
+  return (doc && doc.test ? 'TEST-' : '') + 'signed-contract-' + slug + '.pdf';
+}
+// The signed-copy email Troy actually needs (Dec 11, 2026): who
+// signed, when, what is next and exactly where Paula signs — with
+// the real PDF attached, signatures on the lines. Never a bare .txt
+// with blank lines again.
+function signedCopyEmail(doc, origin) {
+  const status = documentStatus(doc);
+  const signers = (doc && doc.signers) || [];
+  const where = doc.propertyAddress || doc.templateName || 'the contract';
+  const link = String(origin || 'https://leadmachineapp.com') + '/contracts.html?doc=' + encodeURIComponent(doc.id || '');
+  const lines = [];
+  lines.push(status === 'completed'
+    ? 'The contract for ' + where + ' is FULLY SIGNED. The signed PDF is attached — every signature is on its own line with the date that signer entered.'
+    : 'The sellers have signed the contract for ' + where + '. The signed PDF is attached — their own signatures are on their lines with the dates they entered.');
+  lines.push('');
+  for (const sg of signers) {
+    lines.push(sg.label + ': ' + sg.name + (sg.status === 'signed'
+      ? ' — SIGNED ' + contractStyle.formatSignedDate(sg.signedDate)
+      : ' — not yet signed'));
   }
+  lines.push('');
+  if (status === 'completed') {
+    lines.push('Next: this fully signed PDF is the copy for the title company. It is also stored in the Command Center:');
+  } else {
+    lines.push('Next: Paula Thomas signs the reserved Buyer line. Open this exact contract in the Command Center — the "Paula Thomas — Buyer line" box is right on the document, above the agreement:');
+  }
+  lines.push(link);
+  lines.push('');
   lines.push('Document ID: ' + doc.id);
-  lines.push('Template: ' + doc.templateName);
-  if (doc.propertyAddress) lines.push('Property: ' + doc.propertyAddress);
-  return lines.join('\n');
+  return {
+    subject: (doc.test ? 'TEST — ' : '') + (status === 'completed' ? 'Fully signed contract' : 'Seller signatures complete') +
+      (doc.propertyAddress ? ' — ' + doc.propertyAddress : ''),
+    body: lines.join('\n'),
+    attachmentName: signedPdfName(doc),
+  };
 }
 
 function getCookie(header, name) {
@@ -477,7 +519,7 @@ function mimeHeader(v) {
 function fromHeader() {
   return 'From: "' + String(COMPANY_NAME || 'Direct Property Buyers').replace(/["\r\n]/g, '') + '" <' + OPERATOR.email + '>';
 }
-async function gmailSend({ to, subject, body, attachmentName, attachmentText }) {
+async function gmailSend({ to, subject, body, attachmentName, attachmentText, attachmentBuffer, attachmentType }) {
   const accessToken = await refreshAccessToken({
     clientId: process.env.GMAIL_CLIENT_ID,
     clientSecret: process.env.GMAIL_CLIENT_SECRET,
@@ -486,7 +528,7 @@ async function gmailSend({ to, subject, body, attachmentName, attachmentText }) 
   });
   if (accessToken === null) return { sent: false, reason: 'Gmail is not connected in Netlify. Nothing was emailed.' };
   let raw;
-  if (attachmentName && attachmentText != null) {
+  if (attachmentName && (attachmentText != null || Buffer.isBuffer(attachmentBuffer))) {
     const boundary = 'cc-sign-' + crypto.randomBytes(12).toString('hex');
     raw = [
       fromHeader(),
@@ -501,11 +543,11 @@ async function gmailSend({ to, subject, body, attachmentName, attachmentText }) 
       body,
       '',
       '--' + boundary,
-      'Content-Type: text/plain; charset="UTF-8"; name="' + attachmentName + '"',
+      'Content-Type: ' + (attachmentType || 'text/plain; charset="UTF-8"') + '; name="' + attachmentName + '"',
       'Content-Disposition: attachment; filename="' + attachmentName + '"',
       'Content-Transfer-Encoding: base64',
       '',
-      Buffer.from(attachmentText, 'utf8').toString('base64').replace(/(.{76})/g, '$1\r\n'),
+      (Buffer.isBuffer(attachmentBuffer) ? attachmentBuffer : Buffer.from(attachmentText, 'utf8')).toString('base64').replace(/(.{76})/g, '$1\r\n'),
       '--' + boundary + '--',
       '',
     ].join('\r\n');
@@ -529,6 +571,15 @@ async function gmailSend({ to, subject, body, attachmentName, attachmentText }) 
   let parsed = {};
   try { parsed = JSON.parse(res.text); } catch (e) { parsed = {}; }
   return { sent: true, messageId: parsed.id || null };
+}
+async function sendSignedCopyEmail(doc, event) {
+  const mail = signedCopyEmail(doc, siteOrigin(event));
+  return Object.assign({ to: OPERATOR.email, subject: mail.subject, at: new Date().toISOString() },
+    await gmailSend({
+      to: OPERATOR.email, subject: mail.subject, body: mail.body,
+      attachmentName: mail.attachmentName, attachmentType: 'application/pdf',
+      attachmentBuffer: contractPdf(doc),
+    }));
 }
 function signingEmail(doc, url) {
   const subject = doc.test
@@ -702,19 +753,12 @@ exports.handler = async (event) => {
     }));
     if (!result.ok) return json(result.status || 400, { error: result.error });
     if (result.status === 'sellers-signed' && !doc.completionEmail) {
-      const subject = (doc.test ? 'TEST — ' : '') + 'Seller signatures complete' + (doc.propertyAddress ? ' — ' + doc.propertyAddress : '');
       try {
-        doc.completionEmail = Object.assign({ to: OPERATOR.email, subject, at: new Date().toISOString() }, await gmailSend({
-          to: OPERATOR.email,
-          subject,
-          body: 'Seller 1 and Seller 2 have signed. The signed contract record is attached and stored in the Command Center. Paula Thomas still signs the reserved Buyer line.',
-          attachmentName: 'signed-contract-' + doc.id + '.txt',
-          attachmentText: signedContractText(doc),
-        }));
+        doc.completionEmail = await sendSignedCopyEmail(doc, event);
       } catch (e) {
-        doc.completionEmail = { to: OPERATOR.email, subject, at: new Date().toISOString(), sent: false, reason: String((e && e.message) || e) };
+        doc.completionEmail = { to: OPERATOR.email, at: new Date().toISOString(), sent: false, reason: String((e && e.message) || e) };
       }
-      doc.events.push({ at: doc.completionEmail.at, action: doc.completionEmail.sent ? 'completion-emailed' : 'completion-email-failed', detail: doc.completionEmail.sent ? 'Signed copy emailed to Troy.' : doc.completionEmail.reason });
+      doc.events.push({ at: doc.completionEmail.at, action: doc.completionEmail.sent ? 'completion-emailed' : 'completion-email-failed', detail: doc.completionEmail.sent ? 'Signed PDF emailed to Troy — signatures on the lines.' : doc.completionEmail.reason });
     }
     await writeDoc(store, token, doc);
     return ok({ document: publicDocument(doc), signedRole: result.signer.role });
@@ -746,17 +790,48 @@ exports.handler = async (event) => {
     doc.events = Array.isArray(doc.events) ? doc.events : [];
     doc.events.push({ at: buyer.signedAt, action: 'buyer-signed', detail: 'Paula Thomas signed the reserved Buyer line and dated ' + signedDate + '.' });
     try {
-      doc.completionEmail = Object.assign({ to: OPERATOR.email, at: new Date().toISOString() }, await gmailSend({
-        to: OPERATOR.email,
-        subject: (doc.test ? 'TEST — ' : '') + 'Fully signed purchase contract — ' + (doc.propertyAddress || doc.templateName),
-        body: 'The purchase contract is fully signed. Seller 1, Seller 2, and Paula Thomas on the Buyer line have signed and dated it. The signed contract text and electronic signature record are attached.',
-        attachmentName: 'signed-purchase-contract.txt', attachmentText: signedContractText(doc),
-      }));
+      doc.completionEmail = await sendSignedCopyEmail(doc, event);
     } catch (e) {
       doc.completionEmail = { to: OPERATOR.email, at: new Date().toISOString(), sent: false, reason: String((e && e.message) || e) };
     }
+    doc.events.push({ at: doc.completionEmail.at, action: doc.completionEmail.sent ? 'completion-emailed' : 'completion-email-failed', detail: doc.completionEmail.sent ? 'Fully signed PDF emailed to Troy — signatures on the lines.' : doc.completionEmail.reason });
     await writeDocByKey(store, doc._key, doc);
     return ok({ document: adminDocument(doc) });
+  }
+  // The contract as a real PDF, signatures on the lines (Dec 11,
+  // 2026). Admin only; data-driven from the signer records, so a
+  // document signed before this fix — Brenda's included — renders
+  // signed correctly with no record ever hand-edited.
+  if (method === 'GET' && action === 'signed-pdf') {
+    const docs = await listDocs(store);
+    const doc = docs.find((d) => d.id === cleanStr(qs.documentId, 120));
+    if (!doc) return json(404, { error: 'Signing document not found.' });
+    return {
+      statusCode: 200,
+      headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': 'attachment; filename="' + signedPdfName(doc) + '"',
+        'Cache-Control': 'no-store',
+      },
+      body: contractPdf(doc).toString('base64'),
+      isBase64Encoded: true,
+    };
+  }
+  // Manual re-send of the corrected signed PDF to Troy only — a
+  // button Troy taps, never automatic, never to a seller.
+  if (method === 'POST' && action === 'email-signed-copy') {
+    if (body.confirm !== true) return bad('Confirm emailing the signed PDF to Troy.');
+    const docs = await listDocs(store);
+    const doc = docs.find((d) => d.id === cleanStr(body.documentId, 120));
+    if (!doc) return json(404, { error: 'Signing document not found.' });
+    if (!(doc.signers || []).some((x) => x.status === 'signed')) return bad('Nobody has signed this contract yet — there is no signed copy to email.');
+    let result;
+    try { result = await sendSignedCopyEmail(doc, event); }
+    catch (e) { result = { to: OPERATOR.email, at: new Date().toISOString(), sent: false, reason: String((e && e.message) || e) }; }
+    doc.events = Array.isArray(doc.events) ? doc.events : [];
+    doc.events.push({ at: result.at, action: result.sent ? 'signed-copy-emailed' : 'signed-copy-email-failed', detail: result.sent ? 'Signed PDF re-emailed to Troy on his tap.' : result.reason });
+    await writeDocByKey(store, doc._key, doc);
+    return result.sent ? ok({ sent: true, to: result.to, subject: result.subject }) : json(502, { error: result.reason || 'The signed copy could not be emailed.' });
   }
   if (method === 'POST' && (action === 'create' || action === 'create-test')) {
     const test = action === 'create-test';
@@ -789,7 +864,7 @@ module.exports = {
   documentStatus,
   publicDocument,
   applySignature,
-  signedContractText,
+  signedContractText, signedCopyEmail, signedPdfName,
   signingEmail,
   createDocument,
   adminDocument,

@@ -35,6 +35,7 @@ globalThis.Deno = { env: { get: (k) => (k === 'DASHBOARD_PASSWORD' ? 'test-only-
     '/sign.html',
     '/.netlify/functions/cc-contract-sign?action=document&token=' + 'A'.repeat(43),
     '/assets/dpb-logo.png',
+    '/assets/contract-style.js',
   ]) {
     const r = await hit(p);
     ok('public no-cookie ' + p.split('?')[0], r.body === 'UPSTREAM' && r.status === 200, r.status);
@@ -47,7 +48,7 @@ globalThis.Deno = { env: { get: (k) => (k === 'DASHBOARD_PASSWORD' ? 'test-only-
   // Dashboard stays gated with no cookie.
   for (const p of ['/', '/index.html', '/contracts.html', '/conversations.html', '/contacts.html',
     '/.netlify/functions/cc-conversations-api', '/.netlify/functions/cc-data',
-    '/.netlify/functions/esign', '/sign.htmlx', '/assets/contract-style.js']) {
+    '/.netlify/functions/esign', '/sign.htmlx', '/assets/master-buyers.js', '/assets/contract-templates.js']) {
     const r = await hit(p);
     ok('gated no-cookie ' + p, r.body !== 'UPSTREAM' && /Sign in|Password/.test(r.body), r.status);
   }
@@ -74,7 +75,7 @@ globalThis.Deno = { env: { get: (k) => (k === 'DASHBOARD_PASSWORD' ? 'test-only-
   if (fs.existsSync(pagePath)) {
     const page = fs.readFileSync(pagePath, 'utf8');
     const refs = [...page.matchAll(/(?:src|href)="(\/[^"]+)"/g)].map(m => m[1]);
-    ok('sign.html assets all public', refs.every(r => r === '/assets/dpb-logo.png'), refs.join(','));
+    ok('sign.html assets all public', refs.every(r => r === '/assets/dpb-logo.png' || r === '/assets/contract-style.js'), refs.join(','));
     ok('sign.html calls only cc-contract-sign', [...page.matchAll(/\/\.netlify\/functions\/([a-z-]+)/g)].every(m => m[1] === 'cc-contract-sign'));
   }
 

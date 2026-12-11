@@ -255,14 +255,24 @@ function sellerPairOf(doc) {
    signing actually shows, per the Nov 11 live reads in esign.js).
    Returns the raw ISO string, or '' when nobody has signed. */
 function signedDateOf(doc) {
+  /* The actual signer records are the truth (Dec 11, 2026 — Brenda
+     signed Dec 11 and the header said Dec 10): the latest date a
+     signer entered, never a stale field and never timezone-shifted
+     (fmtDate parses a calendar date by its parts). */
+  var native = (doc && Array.isArray(doc.nativeSigners)) ? doc.nativeSigners : [];
+  var dates = native.filter(function (x) { return x && x.status === 'signed' && x.signedDate; })
+    .map(function (x) { return String(x.signedDate); }).sort();
+  if (dates.length) return dates[dates.length - 1];
   var recips = (doc && Array.isArray(doc.recipients)) ? doc.recipients : [];
+  var found = [];
   for (var i = 0; i < recips.length; i++) {
     var r = recips[i] || {};
-    if (r.hasCompleted === true || r.signedDate || r.signedAt) {
-      return String(r.signedDate || r.signedAt || '');
+    if ((r.hasCompleted === true || r.signedDate || r.signedAt) && (r.signedDate || r.signedAt)) {
+      found.push(String(r.signedDate || r.signedAt));
     }
   }
-  return '';
+  found.sort();
+  return found.length ? found[found.length - 1] : '';
 }
 /* True when the document counts as signed: status completed/accepted,
    or any recipient's own record shows a signature. */
@@ -336,6 +346,14 @@ function templateActionInfo(t) {
 }
 function fmtDate(iso) {
   if (!iso) return '—';
+  /* A date-only value is a calendar date a signer entered, not an
+     instant: new Date('2026-12-11') is UTC midnight and prints
+     Dec 10 in Eastern. Parse the parts (Dec 11, 2026, Brenda). */
+  var only = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (only) {
+    return new Date(parseInt(only[1], 10), parseInt(only[2], 10) - 1, parseInt(only[3], 10))
+      .toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  }
   var d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -1092,9 +1110,22 @@ function renderTemplates() {
    (/assets/contract-style.js), formatting only: stored/downloaded
    text and every word stay exactly as they are. If the styler ever
    fails to load, the plain escaped text still shows. */
-function contractBodyHtml(text) {
-  return (window.CCContractStyle && CCContractStyle.render)
-    ? CCContractStyle.render(text) : esc(text);
+function contractBodyHtml(text, signers) {
+  if (!(window.CCContractStyle && CCContractStyle.render)) return esc(text);
+  /* Signed paper LOOKS signed (Troy, Dec 11, 2026): each signer's
+     own drawn signature and entered date on their line, unsigned
+     lines blank — same shared renderer as the PDF and the email. */
+  return (Array.isArray(signers) && signers.length && CCContractStyle.renderSigned)
+    ? CCContractStyle.renderSigned(text, signers) : CCContractStyle.render(text);
+}
+function signatureRecordHtml(d) {
+  var signers = Array.isArray(d.nativeSigners) ? d.nativeSigners : [];
+  if (!signers.some(function (x) { return x.status === 'signed'; }) ||
+      !(window.CCContractStyle && CCContractStyle.signatureRecordLines)) return '';
+  var lines = CCContractStyle.signatureRecordLines({
+    signers: signers, id: d.id, templateName: d.name, propertyAddress: d.sellerAddress });
+  return '<div style="border-top:1px solid #bbb;margin-top:18px;padding-top:10px;font-size:13px;white-space:pre-wrap">' +
+    lines.map(function (l, i) { return i === 0 ? '<strong>' + esc(l) + '</strong>' : esc(l); }).join('\n') + '</div>';
 }
 function splitAgreementTitle(text) {
   var t = stripContractLetterhead(text);
@@ -1188,7 +1219,10 @@ function detailHtml(d) {
   if (Array.isArray(d.nativeSigners) && d.nativeSigners.length) {
     html += '<div class="section" style="font-size:15px">✍️ Signing fields</div><table class="kv">' +
       d.nativeSigners.map(function (x) {
-        return '<tr><th>' + esc(x.label) + '</th><td>' + esc(x.name) + ' — ' + esc(x.status) + (x.signedDate ? ' · date ' + esc(x.signedDate) : ' · date blank until signer enters it') + '</td></tr>';
+        return '<tr><th>' + esc(x.label) + '</th><td>' + esc(x.name) + ' — ' + esc(x.status) + (x.signedDate ? ' · signed ' + esc(fmtDate(x.signedDate)) : ' · date blank until signer enters it') +
+          (x.status === 'signed' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(String(x.signatureDataUrl || ''))
+            ? '<br><img alt="Signature of ' + esc(x.name) + '" src="' + x.signatureDataUrl + '" style="height:46px;max-width:240px;object-fit:contain;background:#fff;border-bottom:1px solid #111">' : '') +
+          '</td></tr>';
       }).join('') + '</table>';
     if (String(d.status || '') === 'sellers-signed') {
       html += '<div class="sendbox"><b>Paula Thomas — Buyer line</b>' +
@@ -1218,7 +1252,7 @@ function detailHtml(d) {
     var parts = splitAgreementTitle(ct.text);
     if (parts.title) html += '<div style="text-align:center;font-size:18px;font-weight:700;margin:6px 0 2px">' + esc(parts.title) + '</div>';
     if (parts.subtitle) html += '<div style="text-align:center;font-size:14px;font-weight:700;margin:2px 0 2px">' + esc(parts.subtitle) + '</div>';
-    html += '<div class="doctext cc-contract-text">' + contractBodyHtml(parts.rest) + '</div></div>';
+    html += '<div class="doctext cc-contract-text">' + contractBodyHtml(parts.rest, d.nativeSigners) + '</div>' + signatureRecordHtml(d) + '</div>';
   }
   // Edit the contract fields here (price / EMD / APN / legal /
   // county) and save back to the seller contact. The agreement
@@ -1227,7 +1261,10 @@ function detailHtml(d) {
   // signed.
   if (!canSend) {
     html += '<p class="muted">' + (canSendDoc(d) ? 'No Send button for this document type yet — it reads in full here, and nothing can send a half-filled document.' : 'This contract is signed — there is nothing left to send.') + '</p>';
-    html += '<p><button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download contract</button></p>';
+    html += '<p><button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download contract' + (d.nativeText ? ' (PDF)' : '') + '</button>' +
+      ((Array.isArray(d.nativeSigners) && d.nativeSigners.some(function (x) { return x.status === 'signed'; }))
+        ? ' <button class="btn" id="emailSignedBtn" onclick="emailSignedCopy()">✉️ Email signed PDF to Troy</button>' : '') +
+      '</p><div class="sendmsg" id="signedCopyMsg"></div>';
   }
   return html;
 }
@@ -1375,14 +1412,62 @@ function downloadTextFile(filename, text) {
 }
 function downloadCurrentContract() {
   if (!detailDoc) return false;
-  var file = null;
   if (detailDoc.kind === 'doc') {
-    for (var i = 0; i < allDocs.length; i++) { if (String(allDocs[i].id || '') === detailDoc.id) { file = contractDownloadText(allDocs[i]); break; } }
-  } else {
-    for (var j = 0; j < allTemplates.length; j++) { if (String(allTemplates[j].id || '') === detailDoc.id) { file = templateDownloadText(allTemplates[j]); break; } }
+    for (var i = 0; i < allDocs.length; i++) {
+      if (String(allDocs[i].id || '') !== detailDoc.id) continue;
+      var d = allDocs[i];
+      /* A Command Center contract downloads as the real PDF —
+         signatures on the lines, never a .txt with blank lines
+         (Troy, Dec 11, 2026). Same server renderer as the
+         signed-copy email, so screen, download and email match. */
+      if (d.nativeText) {
+        fetch('/.netlify/functions/cc-contract-sign?action=signed-pdf&documentId=' + encodeURIComponent(d.id),
+          { credentials: 'include' })
+          .then(function (res) { if (!res.ok) throw new Error('PDF failed (HTTP ' + res.status + ')'); return res.blob(); })
+          .then(function (blob) {
+            var url = (window.URL || window.webkitURL).createObjectURL(blob);
+            var a = document.createElement('a');
+            a.href = url;
+            a.download = downloadFileName(d.sellerAddress || d.name, d.id).replace(/\.txt$/, '.pdf');
+            document.body.appendChild(a); a.click();
+            setTimeout(function () { document.body.removeChild(a); (window.URL || window.webkitURL).revokeObjectURL(url); }, 500);
+          })
+          .catch(function (e) {
+            var msg = document.getElementById('signedCopyMsg');
+            if (msg) { msg.className = 'sendmsg err'; msg.textContent = 'Could not download the PDF: ' + (e.message || e); }
+          });
+        return true;
+      }
+      var file = contractDownloadText(d);
+      return (!file || file.missing || !file.text) ? false : downloadTextFile(file.filename, file.text);
+    }
+    return false;
   }
-  if (!file || file.missing || !file.text) return false;
-  return downloadTextFile(file.filename, file.text);
+  for (var j = 0; j < allTemplates.length; j++) {
+    if (String(allTemplates[j].id || '') === detailDoc.id) {
+      var t = templateDownloadText(allTemplates[j]);
+      return (!t || t.missing || !t.text) ? false : downloadTextFile(t.filename, t.text);
+    }
+  }
+  return false;
+}
+/* Manual only: Troy taps, the corrected signed PDF goes to Troy's
+   own mailbox. Never automatic, never to a seller. */
+function emailSignedCopy() {
+  if (!detailDoc || detailDoc.kind !== 'doc') return;
+  var btn = document.getElementById('emailSignedBtn');
+  var msg = document.getElementById('signedCopyMsg');
+  if (btn) btn.disabled = true;
+  if (msg) { msg.className = 'sendmsg'; msg.textContent = 'Emailing the signed PDF to Troy…'; }
+  fetch('/.netlify/functions/cc-contract-sign?action=email-signed-copy', {
+    method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ confirm: true, documentId: detailDoc.id })
+  }).then(function (res) { return res.json().catch(function () { return null; }).then(function (data) {
+      if (!res.ok) throw new Error((data && data.error) || ('Email failed (HTTP ' + res.status + ').'));
+      if (msg) { msg.className = 'sendmsg ok'; msg.textContent = 'Signed PDF emailed to ' + (data.to || 'Troy') + ' — signatures on the lines.'; }
+    }); })
+    .catch(function (e) { if (msg) { msg.className = 'sendmsg err'; msg.textContent = 'Could not email the signed PDF: ' + (e.message || e); } })
+    .then(function () { if (btn) btn.disabled = false; });
 }
 function wireSend(d) {
   var btn = document.getElementById('sendBtn');
@@ -1696,7 +1781,12 @@ document.getElementById('templateRows').addEventListener('keydown', function (ev
 });
 document.getElementById('backBtn').addEventListener('click', closeDetail);
 wireTestSend();
-loadContracts();
+loadContracts().then(function () {
+  /* The signed-copy email links straight to the exact contract
+     (contracts.html?doc=…) so Paula lands on her Buyer line. */
+  var wanted = new URLSearchParams(location.search).get('doc');
+  if (wanted && allDocs.some(function (d) { return String(d.id || '') === wanted; })) openDetail('doc', wanted);
+});
 </script>
 <script>
 /* ==CC-BELL== Alerts bell — the dashboard's bell code, copied whole

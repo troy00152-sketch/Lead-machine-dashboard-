@@ -337,7 +337,147 @@
     return html + esc(line.slice(pos));
   }
 
-  var api = { render: render, stripTroySigner: stripTroySigner, paperTokens: paperTokens, splitTitle: splitTitle, headingsFor: headingsFor, css: CSS, esc: esc };
+
+  // ---- SIGNED paper (Troy, Dec 11, 2026 — Brenda Onfroy live deal) ----
+  // A signed contract must LOOK signed: each signer's own drawn
+  // signature and the date THEY entered sit ON their signature line,
+  // on every surface (Command Center preview, seller signing page,
+  // download, signed-copy email PDF). The drawn PNG, typed name,
+  // entered date and recorded timestamp were always stored on the
+  // signer record (cc-contract-sign requires the PNG before it will
+  // record a signature) — nothing ever rendered them onto the paper,
+  // so Troy got blank lines with an audit note at the bottom.
+  // Data-driven only: the stored agreement wording is never changed,
+  // an unsigned line stays a blank underscore line, initials lines
+  // stay blank (no initials are captured), and a signer is only ever
+  // placed inside their own labeled block — never guessed by order
+  // into somebody else's block.
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'];
+  // A signer-entered date is a calendar date (YYYY-MM-DD), NOT an
+  // instant: parse its parts, never new Date(str) — that reads it as
+  // UTC midnight and prints the day BEFORE in Eastern (Brenda signed
+  // Dec 11, the header said Dec 10).
+  function formatSignedDate(v) {
+    var m = String(v == null ? '' : v).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return String(v == null ? '' : v);
+    var mon = MONTHS[parseInt(m[2], 10) - 1];
+    if (!mon) return String(v);
+    return mon + ' ' + parseInt(m[3], 10) + ', ' + m[1];
+  }
+  function signerByRole(signers, role) {
+    var list = Array.isArray(signers) ? signers : [];
+    for (var i = 0; i < list.length; i++) if (list[i] && list[i].role === role) return list[i];
+    return null;
+  }
+  // Which signer a block label belongs to, across every template
+  // shape in the system: Seller 1 / SELLER / Seller Signature /
+  // ASSIGNEE / seller acknowledgment = seller1; Seller 2 = seller2;
+  // BUYER / Buyer Authorized Signature / ASSIGNOR = Paula's buyer
+  // line. Line-start labels only — a sentence mentioning a party
+  // never opens a block.
+  function blockRole(line) {
+    var t = String(line || '').replace(/\*\*/g, '').trim();
+    if (/^(?:SELLER|Seller)\s*2\s*:/.test(t)) return 'seller2';
+    if (/^(?:SELLER|Seller)\s*1\s*:/.test(t)) return 'seller1';
+    if (/^ACKNOWLEDGMENT OF RECEIPT BY SELLER\b/i.test(t)) return 'seller1';
+    if (/^(?:Seller Signature)\s*:\s*$/.test(t)) return 'seller1';
+    if (/^(?:ASSIGNEE|Assignee)(?:\s*\([^)]*\))?\s*:/.test(t)) return 'seller1';
+    if (/^(?:SELLER|Seller)\s*:/.test(t)) return 'seller1';
+    if (/^(?:Buyer Authorized Signature)\s*:/i.test(t)) return 'buyer';
+    if (/^(?:ASSIGNOR|Assignor)\s*:/.test(t)) return 'buyer';
+    if (/^(?:BUYER|Buyer)\s*:/.test(t)) return 'buyer';
+    return '';
+  }
+  var SIG_TOKEN = function (role) { return '\u0002SIG:' + role + '\u0003'; };
+  // Returns the agreement text with each SIGNED signer's signature
+  // underscore replaced by a sentinel token (the HTML and PDF
+  // renderers swap in the drawn image / typed signature) and their
+  // date underscore replaced by the date they entered. Unsigned
+  // signers, initials, and every word of the agreement are untouched.
+  function applySignatures(text, signers) {
+    var list = Array.isArray(signers) ? signers : [];
+    if (!list.some(function (s) { return s && s.status === 'signed'; })) return String(text == null ? '' : text);
+    var lines = String(text == null ? '' : text).replace(/\r\n/g, '\n').split('\n');
+    // Signature blocks live after SIGNATURES & EXECUTION / IN WITNESS
+    // WHEREOF when the template has one, so party labels at the top
+    // of the agreement can never catch a signature. Templates with
+    // neither (Ohio disclosure, Alabama assignment/notice) are
+    // guarded by the short block window below instead.
+    var start = 0;
+    for (var i = 0; i < lines.length; i++) {
+      if (/SIGNATURES\s*&\s*EXECUTION/i.test(lines[i]) || /IN WITNESS WHEREOF/i.test(lines[i])) { start = i; break; }
+    }
+    var current = '', currentAt = -99, placed = {};
+    for (var n = start; n < lines.length; n++) {
+      var line = lines[n];
+      var role = blockRole(line);
+      if (role) { current = role; currentAt = n; }
+      if (n - currentAt > 8) current = '';
+      if (/Initials\s*:/i.test(line)) continue; // initials are not captured — never fake them
+      // A "Seller Signature: ____" line names its own signer.
+      var selfRole = /^\s*(?:\*\*)?Seller Signature(?:\*\*)?\s*:\s*_{3,}/i.test(line) ? 'seller1' : '';
+      // The Alabama notice signs off with a bare underscore line
+      // right above Paula's Authorized Representative line.
+      if (!selfRole && /^\s*_{6,}\s*$/.test(line) &&
+          /Authorized Representative/.test(lines[n + 1] || '')) selfRole = 'buyer';
+      var useRole = selfRole || current;
+      var signer = useRole ? signerByRole(list, useRole) : null;
+      if (!signer || signer.status !== 'signed') continue;
+      if (!placed[useRole]) {
+        var replaced = line.replace(
+          /((?:Seller Signature|Signature|By)(?:\*\*)?\s*:\s*)_{3,}/i,
+          function (m, label) { return label + SIG_TOKEN(useRole); });
+        if (replaced === line && selfRole === 'buyer' && /^\s*_{6,}\s*$/.test(line)) {
+          replaced = SIG_TOKEN(useRole);
+        }
+        if (replaced !== line) { lines[n] = line = replaced; placed[useRole] = true; }
+      }
+      if (signer.signedDate) {
+        lines[n] = line.replace(/((?:Date|Received on)(?:\*\*)?\s*:\s*)_{3,}/i,
+          function (m, label) { return label + formatSignedDate(signer.signedDate); });
+      }
+    }
+    return lines.join('\n');
+  }
+  function signatureImgHtml(signer) {
+    if (!signer) return '';
+    var url = String(signer.signatureDataUrl || '');
+    if (/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(url)) {
+      return '<span style="display:inline-block;vertical-align:bottom;border-bottom:1px solid #111;padding:0 6px 1px">' +
+        '<img alt="Signature of ' + esc(signer.name || '') + '" src="' + url + '" ' +
+        'style="display:block;height:52px;max-width:280px;object-fit:contain"></span>';
+    }
+    // No drawn image on the record: the typed legal name in signature
+    // style, never a blank line pretending nobody signed.
+    return '<span style="display:inline-block;vertical-align:bottom;border-bottom:1px solid #111;padding:0 10px 2px;' +
+      'font-family:\'Segoe Script\',\'Brush Script MT\',cursive;font-size:24px">' +
+      esc(signer.typedName || signer.name || '') + '</span>';
+  }
+  // The bold-styled paper WITH signatures on the lines.
+  function renderSigned(text, signers) {
+    var html = render(applySignatures(text, signers));
+    return html.replace(/\u0002SIG:([a-z0-9]+)\u0003/g, function (m, role) {
+      return signatureImgHtml(signerByRole(signers, role));
+    });
+  }
+  // Audit section that rides under the signed paper (never instead
+  // of signatures on the lines).
+  function signatureRecordLines(doc) {
+    var d = doc || {};
+    var lines = ['ELECTRONIC SIGNATURE RECORD'];
+    (Array.isArray(d.signers) ? d.signers : []).forEach(function (s) {
+      lines.push(s.label + ': ' + s.name + ' — ' + (s.status === 'signed'
+        ? 'signed ' + formatSignedDate(s.signedDate) + ' (recorded ' + s.signedAt + ')'
+        : s.status === 'reserved' ? 'reserved — not yet signed' : 'not yet signed'));
+    });
+    if (d.id) lines.push('Document ID: ' + d.id);
+    if (d.templateName) lines.push('Template: ' + d.templateName);
+    if (d.propertyAddress) lines.push('Property: ' + d.propertyAddress);
+    return lines;
+  }
+
+  var api = { render: render, stripTroySigner: stripTroySigner, paperTokens: paperTokens, splitTitle: splitTitle, headingsFor: headingsFor, css: CSS, esc: esc, formatSignedDate: formatSignedDate, applySignatures: applySignatures, renderSigned: renderSigned, signatureRecordLines: signatureRecordLines, signerByRole: signerByRole };
   root.CCContractStyle = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

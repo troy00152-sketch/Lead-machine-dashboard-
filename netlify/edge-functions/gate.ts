@@ -458,15 +458,21 @@ export default async function handler(req: Request, context: any) {
   // on every call (no/invalid token = 404, expired = 410). Admin
   // actions inside that function (list/create/create-test/buyer-sign)
   // still require the lm_auth cookie or gate Bearer in-function, so
-  // this exemption opens no dashboard data. The logo is the one asset
-  // sign.html loads. NEVER re-gate these paths — a seller must go
+  // this exemption opens no dashboard data. The logo and the
+  // contract styler are the assets sign.html loads. NEVER re-gate these paths — a seller must go
   // mailbox -> contract -> sign, no password, ever. Guarded by
   // sign-gate-regression.js.
   if (
     url.pathname === "/sign" ||
     url.pathname === "/sign.html" ||
     url.pathname === "/.netlify/functions/cc-contract-sign" ||
-    url.pathname === "/assets/dpb-logo.png"
+    url.pathname === "/assets/dpb-logo.png" ||
+    // The contract styler sign.html loads (found Dec 11, 2026 in the
+    // signed-copy fix: it was still gated, so a signed-out seller
+    // silently got plain unstyled text and would never see their
+    // signature on the paper). Formatting code only — no contract,
+    // contact, or buyer data lives in it.
+    url.pathname === "/assets/contract-style.js"
   ) {
     const res = await context.next();
     res.headers.set("x-robots-tag", "noindex, nofollow");

@@ -144,7 +144,11 @@
       h2.textContent = heads.h2;
       h2.style.display = heads.h2 ? '' : 'none';
       document.title = 'Sign ' + heads.h1 + ' — Direct Property Buyers';
-      document.getElementById('contractText').innerHTML = CCContractStyle.render(heads.rest);
+      // Signed lines show the signature that was drawn, right on the
+      // paper (Dec 11, 2026) — a seller who just signed never looks
+      // at a blank line and wonders if it took.
+      document.getElementById('contractText').innerHTML = CCContractStyle.renderSigned
+        ? CCContractStyle.renderSigned(heads.rest, doc.signers) : CCContractStyle.render(heads.rest);
     } else {
       document.getElementById('contractText').textContent = stripTitle(doc.contractText);
     }
