@@ -175,7 +175,7 @@ a{color:var(--accent)}
     <h2>🏆 Outcomes</h2>
     <div class="lede">Booked, contracted and closed — from the overview feed. Closed volume is gross closed volume, not profit (no fee/cost data exists to compute profit).</div>
     <div class="outcomes">
-      <div class="kpi-card"><div class="k">Booked Today</div><div class="v" id="outBooked">…</div><div class="sub" id="outBookedNote">Appointments on the Seller Calls calendar</div></div>
+      <div class="kpi-card"><div class="k">Booked Today</div><div class="v" id="outBooked">…</div><div class="sub" id="outBookedNote">Appointments booked today (ET) — Command Center calendar</div></div>
       <div class="kpi-card"><div class="k">Under Contract</div><div class="v" id="outContract">…</div><div class="sub">Active deals in an Under Contract stage</div></div>
       <div class="kpi-card"><div class="k">Deals Closed</div><div class="v" id="outClosed">…</div><div class="sub">Opportunities with status Won</div></div>
       <div class="kpi-card"><div class="k">Closed Volume</div><div class="v" id="outVolume">…</div><div class="sub">Gross closed volume (sum of closed deal values)</div></div>
@@ -359,6 +359,8 @@ function stageCounts(oppsPayload){
        arithmetic the render refuses: buckets + skipped must equal
        the fetched basis. */
     partial: !!(oppsPayload && oppsPayload.partial),
+    rateLimited: !!(oppsPayload && oppsPayload.rateLimited),
+    stale: !!(oppsPayload && oppsPayload.stale),
     mismatch: (oppsPayload && typeof oppsPayload.fetched === 'number')
       ? (total + skipped !== oppsPayload.fetched) : false };
 }
@@ -465,7 +467,7 @@ function renderStages(){
   var rowsEl = document.getElementById('stageRows');
   if(!barsEl || !rowsEl) return;
   if(kpiState.oppsError){
-    barsEl.innerHTML = '<div class="err">— couldn\'t load (opportunities fetch failed)</div>';
+    barsEl.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:10px">— couldn\'t load (old-system opportunities feed did not answer — Refresh in a minute)</div>';
     rowsEl.innerHTML = '<tr><td colspan="3" class="na">— couldn\'t load</td></tr>';
     setText('stageCapLabel', '— couldn\'t load');
     return;
@@ -476,9 +478,15 @@ function renderStages(){
     return;
   }
   var res = stageCounts(kpiState.opps);
-  setText('stageCapLabel', res.capped
-    ? '· showing newest ' + fmtInt(res.fetched) + ' of ' + fmtInt(res.totalOpps)
-    : '· ' + fmtInt(res.fetched) + ' opportunities');
+  /* Dec 10, 2026: calm, plain basis — the old-system feed is capped
+     by design and sometimes partial/rate-limited. Say exactly what
+     the counts cover; never a red error for a known cap, and never
+     a partial slice dressed as the full total. */
+  setText('stageCapLabel', (res.capped
+    ? '· showing newest ' + fmtInt(res.fetched) + ' of ' + fmtInt(res.totalOpps) + ' deals — old-system feed is capped, counts cover the deals shown only'
+    : '· ' + fmtInt(res.fetched) + ' opportunities')
+    + (res.partial ? ' · partial pull' + (res.rateLimited ? ' (old-system rate limit — not retried into the same window)' : '') + ', some pages did not load' : '')
+    + (res.stale ? ' · last good pull shown — old-system feed is limited right now' : ''));
   var max = 1;
   STAGE_BUCKETS.forEach(function(b){ if(res.counts[b.key] > max) max = res.counts[b.key]; });
   barsEl.innerHTML = STAGE_BUCKETS.map(function(b){
@@ -515,11 +523,19 @@ function renderOutcomes(){
   setText('outClosed', fmtInt(v.closed));
   setText('outVolume', fmtMoney(v.volume));
   setText('outCloseRate', (isFinite(v.closeRate) ? v.closeRate + '%' : '—'));
-  setText('outCloseRateNote', v.closeRateCapped
-    ? 'Closed ÷ fetched opportunities · first ' + fmtInt(v.oppsFetched) + ' of ' + fmtInt(v.totalOpps) + ' opps'
-    : 'Closed ÷ fetched opportunities · ' + fmtInt(v.oppsFetched) + ' opps');
+  var closeNote = v.closeRateCapped
+    ? 'Closed ÷ fetched opportunities · first ' + fmtInt(v.oppsFetched) + ' of ' + fmtInt(v.totalOpps) + ' opps — old-system feed is capped'
+    : 'Closed ÷ fetched opportunities · ' + fmtInt(v.oppsFetched) + ' opps';
+  /* Dec 10, 2026: a capped/partial old-system slice is a known limit,
+     not an error banner — and it belongs on the deal counts, not
+     stamped over Booked Today's note (the old code put the raw
+     "opps feed error: 1 page failed…" there). */
+  setText('outBookedNote', 'Appointments booked today (ET) — Command Center calendar'
+    + (typeof kpiState.overview.happeningToday === 'number' ? ' · ' + kpiState.overview.happeningToday + ' happening today' : ''));
   var ovErr = (kpiState.overview.errors || {}).opps;
-  if(ovErr) setText('outBookedNote', 'Overview note: opps feed error — ' + String(ovErr).slice(0, 80));
+  if(ovErr || kpiState.overview.rateLimited)
+    closeNote += ' · partial pull' + (kpiState.overview.rateLimited ? ' (old-system rate limit)' : '') + ' — under-contract / closed counts cover the fetched deals only, not the full total';
+  setText('outCloseRateNote', closeNote);
 }
 
 function renderUpdated(){
@@ -581,7 +597,13 @@ async function loadKpi(){
     if(!stale()) renderToday();
     tick();
   })();
-  var pOv = (async function(){
+  /* Dec 10, 2026 — 429 storm root cause on this page: overview and
+     getOpportunities fired IN PARALLEL, two of the heaviest old-system
+     pulls at once (a cold overview is ~150 HighLevel calls, the full
+     pull ~220, against a 100-per-10s cap). The stats census (Command
+     Center store) still runs in parallel; the two cc-data pulls now
+     run one after the other, and the server caches/dedupes on top. */
+  async function loadOverview(){
     try{
       var r2 = await fetch('/.netlify/functions/cc-data?action=overview', { credentials: 'include' });
       var d2 = await r2.json();
@@ -594,8 +616,8 @@ async function loadKpi(){
     }
     if(!stale()) renderOutcomes();
     tick();
-  })();
-  var pOpps = (async function(){
+  }
+  async function loadOpps(){
     /* Dec 10, 2026 — Troy: Pipeline "couldn't load" on first load,
        loaded on refresh. Root cause chain: cc-data had no Netlify
        timeout binding (10 s default vs a 20-page HighLevel pull +
@@ -617,10 +639,21 @@ async function loadKpi(){
          applies: a partial feed, a feed error, or a payload whose
          opportunities[] disagrees with its own fetched count is a
          failed load — never a transient wrong number on screen. */
-      if(d3.partial) throw new Error('opportunities feed partial — some pages failed to load');
-      if(d3.errors && d3.errors.opps) throw new Error('opportunities feed error: ' + String(d3.errors.opps).slice(0, 80));
       if(typeof d3.fetched === 'number' && d3.opportunities.length !== d3.fetched)
         throw new Error('opportunities payload mismatch — ' + d3.opportunities.length + ' rows for fetched ' + d3.fetched);
+      /* Dec 10, 2026 evening: a COHERENT partial (rows === fetched,
+         real rows on board) renders labelled partial — rejecting it
+         outright left Troy a red "couldn't load" for a known capped
+         old-system feed, then auto-retried into the same rate-limit
+         window. Still refused: a partial with NO rows, and a feed
+         error that is not a labelled partial pull (the L13 transient
+         shapes) — those are failed loads, never numbers. */
+      if(d3.partial && d3.opportunities.length > 0) return d3;
+      if(d3.partial || (d3.errors && d3.errors.opps)){
+        var feedErr = new Error('opportunities feed ' + (d3.partial ? 'partial with no rows' : 'error: ' + String(d3.errors.opps).slice(0, 80)));
+        feedErr.rateLimited = !!d3.rateLimited;
+        throw feedErr;
+      }
       return d3;
     }
     try{
@@ -629,20 +662,31 @@ async function loadKpi(){
         d3 = await fetchOppsOnce();
       }catch(firstErr){
         if(stale()) return;
+        /* A rate-limited feed is never auto-retried (Dec 10, 2026):
+           1.2 s later is inside the same burst window. Transient
+           non-429 flakes keep the one retry. */
+        if(firstErr && firstErr.rateLimited) throw firstErr;
         await new Promise(function(resolve){ setTimeout(resolve, 1200); });
         if(stale()) return;
         d3 = await fetchOppsOnce();
       }
       if(stale()) return;
-      kpiState.opps = d3; kpiState.oppsError = null;
+      /* A partial refresh never replaces good counts already on
+         screen — keep them, labelled as the last good pull. */
+      if(d3.partial && kpiState.opps && !kpiState.opps.partial){
+        kpiState.opps = Object.assign({}, kpiState.opps, { stale: true, rateLimited: !!d3.rateLimited });
+      }else{
+        kpiState.opps = d3;
+      }
+      kpiState.oppsError = null;
     }catch(e){
       if(stale()) return;
       if(!kpiState.opps){ kpiState.opps = null; kpiState.oppsError = String((e && e.message) || e); }
     }
     if(!stale()) renderStages();
     tick();
-  })();
-  await Promise.all([pStats, pOv, pOpps]);
+  }
+  await Promise.all([pStats, (async function(){ await loadOverview(); await loadOpps(); })()]);
 }
 
 if(typeof document !== 'undefined'){

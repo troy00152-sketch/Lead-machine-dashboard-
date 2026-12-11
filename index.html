@@ -1177,30 +1177,45 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       
       <!-- LIST BUILDER TAB -->
       <div class="tab-page" id="page-listsearch">
-        <div class="sec-title">🎯 List Builder <span class="badge green" style="font-size:10px">LIVE DATA</span></div>
+        <div class="sec-title">🎯 List Builder <span class="badge green" style="font-size:10px">COUNTY-DIRECT</span></div>
+        <!-- Dec 10, 2026 audit (Troy): this search ran on the PropertyReach
+             API credit pool (data-search = /v1/search, 1 API credit per
+             search). Troy banned that 1,000-credit pool outright Dec 3 and
+             its balance has been 0 since Dec 4, so the button could only
+             fail — or, if the pool were ever refilled, spend banned credits.
+             The search is retired in code, not just in the UI:
+             prRunListSearch() below is a guard with no fetch in it. Lead
+             supply is county-direct GIS / code violations + the
+             PropertyReach 60K in-app plan, stocked automatically. No
+             existing in-system endpoint serves the GIS pools to this page,
+             so nothing here fakes a search over them. -->
+        <div class="card" style="margin-bottom:14px;border:1px solid var(--accent)">
+          <div style="font-weight:800;font-size:15px;margin-bottom:6px">🏛️ Leads now come county-direct — no search needed here</div>
+          <p style="color:var(--muted);font-size:13px;margin:0;line-height:1.6">The old List Builder search ran on the PropertyReach API credit pool Troy banned on Dec 3 (balance 0 since Dec 4), so it has been retired — <b>no credits will be spent here</b>. Indianapolis, Carolina, and Birmingham are stocked automatically from county GIS and code-violation lists, with phones through the PropertyReach 60K plan. The filters below stay as a picture of the lanes we pull; the sellers themselves land in Contacts and Conversations, already screened and enrolled.</p>
+        </div>
         <div class="card" style="margin-bottom:14px">
-          <p style="color:var(--muted);font-size:13px;margin-bottom:12px">Build a targeted seller list straight from a 150M+ property database. Pick a ZIP, stack your distress filters, preview the cost free — then pull the list.</p>
+          <p style="color:var(--muted);font-size:13px;margin-bottom:12px">The lanes below are the targeting we run county-direct. This panel no longer searches a credit database.</p>
           <div style="margin-bottom:14px">
             <label class="lbl" style="margin-bottom:8px;display:block">⚡ One-Click Recipes <span style="color:var(--muted);font-weight:400">(the system's lanes — pick one, or stack 2+ and a property must match them ALL)</span></label>
             <div style="display:flex;gap:8px;flex-wrap:wrap" id="lbRecipes">
-              <button class="btn small ghost lb-recipe" data-r="tiredLandlord" title="Absentee owner who has held the property 10+ years">🏠 Tired Landlord</button>
-              <button class="btn small ghost lb-recipe" data-r="taxLien" title="Tax-delinquent records in the search database">🧾 Tax Lien</button>
-              <button class="btn small ghost lb-recipe" data-r="preForeclosure" title="Pre-foreclosure records in the search database">⚖️ Pre-Foreclosure</button>
+              <button class="btn small ghost lb-recipe" data-r="tiredLandlord" title="Absentee owner who has held the property 10+ years" disabled>🏠 Tired Landlord</button>
+              <button class="btn small ghost lb-recipe" data-r="taxLien" title="Tax-delinquent records in the search database" disabled>🧾 Tax Lien</button>
+              <button class="btn small ghost lb-recipe" data-r="preForeclosure" title="Pre-foreclosure records in the search database" disabled>⚖️ Pre-Foreclosure</button>
               <button class="btn small ghost lb-recipe" data-r="codeViolation" disabled title="Runs on county code-violation lists pulled weekly — those sellers land in the CRM tagged, not in this search database">⚠️ Code Violation <span class="lb-lane">county lane</span></button>
               <button class="btn small ghost lb-recipe" data-r="waterShutoff" disabled title="Runs on county water-shutoff lists pulled weekly (Indianapolis + Greenville) — those sellers land in the CRM tagged, not in this search database">💧 Water Shutoff <span class="lb-lane">county lane</span></button>
               <button class="btn small ghost lb-recipe" data-r="probate" disabled title="Runs on county probate lists (Pitt County on file + weekly pull) — those sellers land in the CRM tagged, not in this search database">🕊️ Probate / Inherited <span class="lb-lane">county lane</span></button>
             </div>
-            <div id="lbRecipePreview" style="margin-top:8px;font-size:12px;color:var(--muted)">No recipe armed — arm one above, or stack the manual filters below. Either way it runs as ONE search, same as a manual build.</div>
+            <div id="lbRecipePreview" style="margin-top:8px;font-size:12px;color:var(--muted)">These recipes are the lanes the county-direct pulls target — they are shown for reference and do not run a credit search.</div>
             <p style="color:var(--muted);font-size:12px;margin:8px 0 0">⚠️ Code Violation · 💧 Water Shutoff · 🕊️ Probate run on county lists we pull every Monday — those sellers land in the CRM tagged and get worked from there. That data isn't in this search database, so there's no button here faking a count for them.</p>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px">
             <div>
               <label class="lbl">ZIP Code</label>
-              <input class="field" id="lbZip" placeholder="ZIP" maxlength="5" inputmode="numeric" style="max-width:130px" />
+              <input class="field" id="lbZip" placeholder="ZIP" maxlength="5" inputmode="numeric" style="max-width:130px" disabled />
             </div>
             <div>
               <label class="lbl">Results per search</label>
-              <select class="field" id="lbPerPage" style="max-width:130px">
+              <select class="field" id="lbPerPage" style="max-width:130px" disabled>
                 <option value="25" selected>25</option>
                 <option value="50">50</option>
                 <option value="100">100</option>
@@ -1208,27 +1223,27 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
             </div>
             <div>
               <label class="lbl">Min Value ($)</label>
-              <input class="field" id="lbMinVal" type="number" min="0" step="5000" placeholder="Min value" style="max-width:150px" />
+              <input class="field" id="lbMinVal" type="number" min="0" step="5000" placeholder="Min value" style="max-width:150px" disabled />
             </div>
             <div>
               <label class="lbl">Max Value ($)</label>
-              <input class="field" id="lbMaxVal" type="number" min="0" step="5000" placeholder="Max value" style="max-width:150px" />
+              <input class="field" id="lbMaxVal" type="number" min="0" step="5000" placeholder="Max value" style="max-width:150px" disabled />
             </div>
           </div>
           <div style="margin-bottom:14px">
             <label class="lbl" style="margin-bottom:8px;display:block">Distress &amp; Property Filters <span style="color:var(--muted);font-weight:400">(stack them — Super Stack style)</span></label>
             <div style="display:flex;gap:8px;flex-wrap:wrap" id="lbFilters">
-              <button class="btn small ghost lb-chip" data-f="absentee">✈️ Absentee Owners</button>
-              <button class="btn small ghost lb-chip" data-f="highEquity">💰 High Equity 50%+</button>
-              <button class="btn small ghost lb-chip" data-f="preforeclosure">⚠️ Pre-Foreclosure</button>
-              <button class="btn small ghost lb-chip" data-f="taxDelinquent">🧾 Tax Delinquent</button>
-              <button class="btn small ghost lb-chip" data-f="freeAndClear">🔓 Free &amp; Clear</button>
-              <button class="btn small ghost lb-chip" data-f="singleFamily">🏠 Single Family</button>
+              <button class="btn small ghost lb-chip" data-f="absentee" disabled>✈️ Absentee Owners</button>
+              <button class="btn small ghost lb-chip" data-f="highEquity" disabled>💰 High Equity 50%+</button>
+              <button class="btn small ghost lb-chip" data-f="preforeclosure" disabled>⚠️ Pre-Foreclosure</button>
+              <button class="btn small ghost lb-chip" data-f="taxDelinquent" disabled>🧾 Tax Delinquent</button>
+              <button class="btn small ghost lb-chip" data-f="freeAndClear" disabled>🔓 Free &amp; Clear</button>
+              <button class="btn small ghost lb-chip" data-f="singleFamily" disabled>🏠 Single Family</button>
             </div>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-            <button class="btn primary" id="lbSearchBtn" onclick="prRunListSearch()">🔍 Search Properties</button>
-            <span style="font-size:11px;color:var(--muted)">1 credit per search</span>
+            <button class="btn primary" id="lbSearchBtn" disabled title="Retired — this search ran on the banned API credit pool. Leads are stocked county-direct automatically.">🏛️ Search retired — leads stocked automatically</button>
+            <span style="font-size:11px;color:var(--muted)">No credits are spent here.</span>
           </div>
           <div id="lbStatus" style="margin-top:12px;font-size:13px"></div>
         </div>
@@ -2507,65 +2522,20 @@ function prSearchFilters(){
   Object.assign(filter, lbRecipeServerFilter(lbArmedRecipes()));
   return filter;
 }
+/* RETIRED Dec 10, 2026 (Troy, Dec 3: "We do not use the thousand at
+   all"). This function used to POST /.netlify/functions/data-search
+   (PropertyReach /v1/search, 1 API credit per search) on the banned
+   1,000-credit API pool, balance 0 since Dec 4. The fetch is GONE,
+   not just unreachable: no caller, console call, or future button
+   re-enable can spend an API credit from here. Leads come
+   county-direct (GIS / code violations) + the PropertyReach 60K
+   in-app plan, stocked automatically. The recipe/filter helpers
+   above stay — they are pure and regression-tested, and they
+   document the lanes — but nothing calls a credit endpoint. */
 async function prRunListSearch(){
   const statusEl = document.getElementById('lbStatus');
-  const resultsEl = document.getElementById('lbResults');
-  const zip = (document.getElementById('lbZip').value || '').trim();
-  if(!/^\d{5}$/.test(zip)){ statusEl.innerHTML = '<span style="color:var(--red)">Enter a valid 5-digit ZIP.</span>'; return; }
-  statusEl.innerHTML = '<span style="color:var(--muted)">🔍 Searching…</span>';
-  resultsEl.innerHTML = '';
-  try{
-    const resp = await fetch('/.netlify/functions/data-search', {
-      method: 'POST', headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({
-        target: { zip },
-        filter: prSearchFilters(),
-        limit: Number(document.getElementById('lbPerPage').value) || 25
-      })
-    });
-    const d = await resp.json();
-    if(!resp.ok) throw new Error(d.detail || d.error || 'HTTP ' + resp.status);
-    if(!d.matched){ throw new Error((d.upstream && d.upstream.message) || 'No results'); }
-    lbSearchCache = d.properties || [];
-    // Stamp the pull's filter signals onto each record so the Motivation Score
-    // (and the lead created from it) knows why this property was pulled.
-    const lf = lbGetFilters();
-    const armedRecipes = lbArmedRecipes();
-    const pullSignals = [];
-    if(lf.absentee) pullSignals.push('Absentee Owner');
-    if(lf.preforeclosure) pullSignals.push('Pre-Foreclosure');
-    if(lf.taxDelinquent) pullSignals.push('Tax Delinquent');
-    if(lf.freeAndClear) pullSignals.push('Free & Clear');
-    if(lf.highEquity) pullSignals.push('High Equity');
-    // Armed recipes stamp their own names too — a lead created from this
-    // pull says which recipe lane it came from.
-    lbRecipeSignals(armedRecipes).forEach(n => { if(!pullSignals.includes(n)) pullSignals.push(n); });
-    lbSearchCache.forEach(p => {
-      p._stackSignals = pullSignals.slice();
-      if(lf.absentee){ p.absenteeOwner = 'Yes'; p.ownerOccupied = false; }
-      if(lf.preforeclosure) p.preforeclosure = 'Yes';
-      if(lf.taxDelinquent) p.taxDelinquentYear = 'Yes';
-      if(lf.freeAndClear) p._freeAndClear = true;
-      if(armedRecipes.includes('tiredLandlord')){ p.absenteeOwner = 'Yes'; p.ownerOccupied = false; }
-      if(armedRecipes.includes('taxLien')) p.taxDelinquentYear = 'Yes';
-      if(armedRecipes.includes('preForeclosure')) p.preforeclosure = 'Yes';
-    });
-    // Recipe stack (AND): counts are computed over the returned set first
-    // (that's the live count the preview line quotes), then the set is
-    // intersected so results show only full-stack matches. The Tired
-    // Landlord 10-year date test is the client-side half of this.
-    lbLastRecipeCounts = armedRecipes.length ? lbRecipeCounts(lbSearchCache, armedRecipes, Date.now()) : null;
-    if(armedRecipes.length) lbSearchCache = lbSearchCache.filter(p => lbMatchAllRecipes(p, armedRecipes, Date.now()));
-    lbSearchCache.sort((a,b)=>wholesaleScore(b).score - wholesaleScore(a).score);
-    const total = d.resultCount ?? lbSearchCache.length;
-    statusEl.innerHTML = '<span style="color:var(--green)">✓ Pulled <b>' + lbSearchCache.length + '</b> of <b>' + esc(String(total)) + '</b> matching properties</span>' + lbRecipeStatusHtml() + ' <button class="btn small primary" style="margin-left:10px" onclick="addAllListResultsToLeads()">➕ Add All to My Leads</button>';
-    renderListBuilderResults();
-    lbUpdateRecipePreview();
-    recentSearches.unshift({q:'List Builder: ' + zip, at:new Date().toISOString()});
-    recentSearches = recentSearches.slice(0,8); saveState(); renderRecentSearches();
-  }catch(e){
-    statusEl.innerHTML = '<span style="color:var(--red)">Search failed: ' + esc(e.message) + '</span>';
-  }
+  if(statusEl) statusEl.innerHTML = '<span style="color:var(--muted)">🏛️ This search is retired — it ran on the banned API credit pool (balance 0). Leads are stocked automatically county-direct (GIS / code violations + the 60K plan). No credits were spent.</span>';
+  return null;
 }
 function renderListBuilderResults(){
   const el = document.getElementById('lbResults');
@@ -6714,6 +6684,14 @@ if(window.attachAddressAutocomplete){
   window.attachAddressAutocomplete(document.getElementById('qoAddr'), {
     onSelect: function(){ if(typeof syncQuickOfferAddr === 'function') syncQuickOfferAddr(); }
   });
+  /* Dec 10, 2026: the type-ahead was only on Quick Offer — the main
+     Comps field Troy actually searches from had none, so a typed
+     "303 Elizabeth St, Greenville, NC" dead-ended ZIP-less. Same
+     free dropdown (own leads first, then the keyless address-suggest
+     function); picking fills the full address with ZIP. */
+  window.attachAddressAutocomplete(document.getElementById('compListAddr'), {
+    onSelect: function(){ if(typeof updateCompLinks === 'function') updateCompLinks(); }
+  });
 }
 /* ⚡ QUICK OFFER: 60-second offer flow — reuses the full Comps engine */
 function setQuickRepairs(amt){
@@ -7614,6 +7592,14 @@ function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linked
     return;
   }
   if(!prop){
+    /* Dec 10, 2026: a ZIP-less address never reached a property feed,
+       so "No property record found" was false — say what is actually
+       missing. The red no-record line is only for a full address
+       (ZIP included) that the feeds genuinely missed. */
+    if(typedAddr && !compZipOf(typedAddr)){
+      el.innerHTML = '<div style="font-weight:800;font-size:14px;margin-bottom:4px">🏠 This is the property you searched</div><p style="color:var(--muted);font-size:13px;margin:0">Add the ZIP to run comps — ' + esc(typedAddr) + ' has no ZIP, and the property feeds need one. Pick the address from the dropdown as you type, or add the ZIP and search again. Nothing was looked up yet.</p>';
+      return;
+    }
     el.innerHTML = '<div style="font-weight:800;font-size:14px;margin-bottom:4px">🏠 This is the property you searched</div><p style="color:var(--red);font-size:13px;margin:0">No property record found for this address' + (typedAddr ? ' — ' + esc(typedAddr) : '') + '. Check the address and ZIP, then search again.</p>';
     return;
   }
@@ -7938,12 +7924,92 @@ function compThinSubjectMessage(resp, property, refBeds, refBaths){
   return 'House found — 0 verified exact ' + (label || 'bed/bath') + ' matches (need 3). MAO/LAO withheld — no bigger-house substitutes.';
 }
 
+/* ZIP RESOLVE (Dec 10, 2026 — "303 Elizabeth St, Greenville, NC"
+   dead-ended ZIP-less): before giving up, try to resolve the ZIP from
+   sources already wired and free — Troy's own leads first, then the
+   keyless address-suggest function the type-ahead uses. NO paid API,
+   NO property-feed credit: the comp lookup still never fires without
+   a ZIP. A ZIP is only accepted on an EXACT, UNIQUE match — same
+   house number + same normalized street, and the typed city/state
+   (when present) must agree — and every exact match must name the
+   same ZIP. Ambiguous or no exact match = ask Troy for the ZIP,
+   never guess a house. Pure matcher first (regression-extractable),
+   then the thin fetch wrapper. */
+function compNormStreet(s){
+  var SUF = { street:'st', avenue:'ave', road:'rd', drive:'dr', lane:'ln', boulevard:'blvd', court:'ct', place:'pl', terrace:'ter', circle:'cir', highway:'hwy', parkway:'pkwy', trail:'trl', square:'sq', alley:'aly', north:'n', south:'s', east:'e', west:'w', northeast:'ne', northwest:'nw', southeast:'se', southwest:'sw' };
+  return String(s || '').toLowerCase().replace(/[.,#]/g, ' ').split(/\s+/).filter(Boolean)
+    .map(function(w){ return SUF[w] || w; }).join(' ');
+}
+function compParseTypedAddress(addr){
+  var parts = String(addr || '').split(',').map(function(x){ return x.trim(); }).filter(Boolean);
+  var out = { street: '', city: '', state: '' };
+  if(!parts.length) return out;
+  var last = parts[parts.length - 1];
+  var m = last.match(/^([A-Za-z]{2})$/);
+  if(m && parts.length >= 2){ out.state = m[1].toUpperCase(); parts.pop(); }
+  else {
+    var m2 = last.match(/^(.*?)\s+([A-Za-z]{2})$/);
+    if(m2 && parts.length >= 2){ out.state = m2[2].toUpperCase(); parts[parts.length - 1] = m2[1].trim(); }
+  }
+  if(parts.length >= 2){ out.city = parts.pop(); }
+  out.street = parts.join(', ');
+  return out;
+}
+function compExactZip(typed, candidates){
+  var t = compParseTypedAddress(typed);
+  var tStreet = compNormStreet(t.street);
+  if(!/^\d+\s+\S/.test(tStreet)) return '';
+  var zips = {};
+  (candidates || []).forEach(function(c){
+    if(!c) return;
+    var zip = String(c.zip || c.zipCode || '').slice(0, 5);
+    if(!/^\d{5}$/.test(zip)) return;
+    if(compNormStreet(c.streetAddress || c.street || c.address || '') !== tStreet) return;
+    if(t.city && String(c.city || '').toLowerCase().trim() !== t.city.toLowerCase().trim()) return;
+    if(t.state && String(c.state || '').toUpperCase().trim() !== t.state) return;
+    zips[zip] = 1;
+  });
+  var found = Object.keys(zips);
+  return found.length === 1 ? found[0] : '';
+}
+async function compResolveZip(addr){
+  var candidates = [];
+  try {
+    (leads || []).forEach(function(l){
+      candidates.push({ street: l.addressLine1 || l.address || '', city: l.city || '', state: l.state || '', zip: l.zipCode || l.zip || '' });
+    });
+  } catch(e){}
+  var local = compExactZip(addr, candidates);
+  if(local) return local;
+  try {
+    var r = await fetch('/.netlify/functions/address-suggest?q=' + encodeURIComponent(addr));
+    if(!r.ok) return '';
+    var d = await r.json();
+    return compExactZip(addr, (d && d.suggestions) || []);
+  } catch(e){ return ''; }
+}
+
 async function loadCompsForAddress(retryAttempt){
   retryAttempt = retryAttempt || 0;
   const addrEl = document.getElementById('compListAddr');
   const msg = document.getElementById('compLoadMsg');
-  const addr = addrEl ? addrEl.value.trim() : '';
+  let addr = addrEl ? addrEl.value.trim() : '';
   if(!addr){ if(msg) msg.textContent = 'Enter the property address first.'; return; }
+  /* Dec 10, 2026: ZIP-less but resolvable (exact unique match in own
+     leads / the free address-suggest) — fill the ZIP into the field
+     where Troy can see it and run the normal search. Unresolvable
+     falls through to the clear add-the-ZIP stop below; either way no
+     property feed is touched without a ZIP. */
+  if(!addressHasZip(addr)){
+    if(msg) msg.textContent = 'No ZIP on that address — checking your leads and the free address list…';
+    var resolvedZip = await compResolveZip(addr);
+    if(resolvedZip){
+      addr = addr + ' ' + resolvedZip;
+      if(addrEl) addrEl.value = addr;
+      if(typeof updateCompLinks === 'function') updateCompLinks();
+      if(msg) msg.textContent = 'ZIP ' + resolvedZip + ' matched exactly — loading verified comps…';
+    }
+  }
   /* Dec 5, 2026 (item 12): no ZIP, no lookup — neither feed can match
      a ZIP-less address (Realie 400s STATE_REQUIRED; data-api mangles
      city/state). Short-circuit with a clear message and leave the page
@@ -8603,13 +8669,22 @@ function openCcNotifThread(item){
    read-only Custom Bot Reply rows (kind 'bot-reply') are NOT SMS
    workflows and never set a pill. Jacksonville is the Florida
    market; Charlotte · Carolina is the Carolina workflow. */
+/* Dec 10, 2026 evening — Troy caught Cleveland, Kansas City and
+   Jacksonville reading ● LIVE: their workflows are still Published in
+   the list, but the markets are dry/inactive, so Published alone was
+   a false LIVE. ACTIVE markets are ONLY Indianapolis, Carolina and
+   Birmingham (Troy); only those can ever show LIVE, and only when the
+   live workflows feed says their SMS workflow is Published. Every
+   other market reads INACTIVE whatever its stored workflow says.
+   Reactivating a market = flipping its active flag here, on Troy's
+   word — never a side effect of a stale Published row. */
 var MARKET_PILL_MAP = [
-  { id: 'alabama', wf: 'alabama' },
-  { id: 'indianapolis', wf: 'indianapolis' },
-  { id: 'cleveland', wf: 'cleveland' },
-  { id: 'kansascity', wf: 'kansascity' },
-  { id: 'carolina', wf: 'carolina' },
-  { id: 'florida', wf: 'florida' },
+  { id: 'alabama', wf: 'alabama', active: true },
+  { id: 'indianapolis', wf: 'indianapolis', active: true },
+  { id: 'cleveland', wf: 'cleveland', active: false },
+  { id: 'kansascity', wf: 'kansascity', active: false },
+  { id: 'carolina', wf: 'carolina', active: true },
+  { id: 'florida', wf: 'florida', active: false },
 ];
 async function loadMarketPills(){
   function setPill(id, text, live){
@@ -8624,11 +8699,15 @@ async function loadMarketPills(){
     if(!res.ok) throw new Error('HTTP ' + res.status);
     data = await res.json();
   } catch (e) {
-    MARKET_PILL_MAP.forEach(function(m){ setPill(m.id, '—', false); });
+    MARKET_PILL_MAP.forEach(function(m){
+      if(m.active) setPill(m.id, '—', false);
+      else setPill(m.id, 'INACTIVE', false);
+    });
     return;
   }
   var wfs = (data && Array.isArray(data.workflows)) ? data.workflows : [];
   MARKET_PILL_MAP.forEach(function(m){
+    if(!m.active){ setPill(m.id, 'INACTIVE', false); return; }
     var wf = null;
     for(var i = 0; i < wfs.length; i++){
       var w = wfs[i] || {};
@@ -9549,6 +9628,7 @@ async function pipelineStripFetchOnce(){
   let resp;
   try{ resp = await fetch(pipelineStripUrl()); }
   catch(e){ return { kind: 'fail', reason: 'unreachable' }; }
+  if(resp.status === 429) return { kind: 'fail', reason: 'rate-limited' };
   if(resp.status === 401) return { kind: 'connect', status: 401 };
   if(resp.status === 503) return { kind: 'connect', status: 503 };
   let d = null;
@@ -9606,7 +9686,11 @@ function pipelineStripFetchStats(gen){
     });
 }
 function pipelineStripRenderData(zone, d, stale){
-  const liveBadge = d.partial ? '<span class="badge orange" style="font-size:10px">PARTIAL</span>' : '<span class="badge green" style="font-size:10px">LIVE FROM CRM</span>';
+  // Calm, honest badge (Dec 10, 2026): this strip's booked / under-
+  // contract figures come from the OLD system feed, which caps and
+  // rate-limits — a known limit, not an alarm. Muted badge, and the
+  // footnote below says plainly what may be incomplete.
+  const liveBadge = d.partial ? '<span class="badge gray" style="font-size:10px">OLD SYSTEM · PARTIAL</span>' : '<span class="badge green" style="font-size:10px">LIVE FROM CRM</span>';
   const num = function(v){ return (v === null || v === undefined) ? '—' : v; };
   let h = '<div class="sec-title">📡 Today\'s Pipeline ' + liveBadge + '</div><div class="cards" style="margin-bottom:8px">';
   h += '<div class="card"><div class="num">' + pipelineStripStatsCell(pipelineStripStats.replies) + '</div><div class="lbl">💬 Seller replies today</div></div>';
@@ -9643,7 +9727,14 @@ function pipelineStripRenderData(zone, d, stale){
   if(pipelineStripStats.state === 'ok') foot = 'As of ' + esc(pipelineStripTime(pipelineStripStats.asOf) || '') + ' ET';
   else if(pipelineStripStats.state === 'fail') foot = 'Seller replies / messages unavailable — stats fetch failed';
   else foot = 'Updating seller replies / messages…';
-  if(d.notes && d.notes.length) foot += ' · ' + esc(d.notes.join(' · '));
+  if(d.partial) foot += ' · Old-system feed is capped right now — booked / under-contract may be incomplete; replies and messages above are Command Center numbers.';
+  if(d.notes && d.notes.length){
+    // Raw upstream rate-limit warnings ("429 …") read as errors on the
+    // dashboard; the plain line above already says it. Other notes
+    // still show verbatim.
+    const shownNotes = d.notes.filter(function(n){ return !/429|rate.?limit|too many requests/i.test(String(n || '')); });
+    if(shownNotes.length) foot += ' · ' + esc(shownNotes.join(' · '));
+  }
   h += '<div style="display:flex;gap:10px;align-items:center;margin:-2px 0 8px;flex-wrap:wrap"><span style="font-size:11px;color:var(--muted2)">' + foot + '</span>'
     + '<button class="btn small ghost" onclick="renderPipelineStrip()">🔄 Refresh</button>'
     + '</div>';
@@ -9682,6 +9773,9 @@ async function renderPipelineStrip(){
     if(attempt > 0) await new Promise(function(resolve){ setTimeout(resolve, PIPELINE_STRIP_RETRY_DELAY_MS); });
     result = await pipelineStripFetchOnce();
     if(result.kind !== 'fail') break;
+    // A 429 is a hard stop, not a retry cue (Dec 10, 2026): retrying
+    // 3 s later lands inside the same burst window and keeps it full.
+    if(result.reason === 'rate-limited') break;
   }
   if(result.kind === 'connect'){
     if(result.status === 401) pipelineStripConnectNote('The strip key was rejected. Check the strip key in the server settings on this site and the bot site — the values must match.');
@@ -9702,7 +9796,9 @@ async function renderPipelineStrip(){
     pipelineStripRenderData(zone, cached.payload, true);
     return;
   }
-  pipelineStripUnavailable(zone, result.reason === 'unexpected'
+  pipelineStripUnavailable(zone, result.reason === 'rate-limited'
+    ? 'The old-system pipeline feed is rate-limited right now — it was not retried into the same window. Your saved leads below are unaffected; check back in a minute.'
+    : result.reason === 'unexpected'
     ? 'Live pipeline returned an unexpected response — your saved leads below are unaffected.'
     : 'Live pipeline is unreachable right now — your saved leads below are unaffected.');
 }
