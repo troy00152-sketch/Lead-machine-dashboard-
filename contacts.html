@@ -142,7 +142,30 @@
     .tbl td .tagchip{ white-space:nowrap; }
     .filters input[type="text"]{ min-width:0; flex:1 1 100%; }
     #alabamaModal .al-modal{ min-width:0; width:96vw; }
+    /* Dec 10 polish — phone (390x886): every control reachable,
+       nothing wider than the screen (the table scrolls inside its
+       own box, above). */
+    .topbar .back{ margin-left:0; }
+    .filters select,.filters label,.filters input[type="file"],.filters input[type="date"]{ flex:1 1 46%; min-width:0; max-width:100%; }
+    .filters label input,.filters label select{ width:100%; }
+    .bulk-bar input{ width:auto; flex:1 1 46%; min-width:0; }
+    .drawer{ width:100vw; padding:14px 12px; }
+    .kv b{ min-width:86px; }
+    .kv,.muted,.card p{ overflow-wrap:break-word; }
+    code{ overflow-wrap:anywhere; }
+    textarea{ max-width:100%; }
+    .toast{ max-width:94vw; }
   }
+  /* Alerts bell (Dec 10, 2026 — same bell/panel as the dashboard).
+     Panel is fixed to the top-right so it is always reachable on a
+     390px phone, never clipped by a header. */
+  .cc-bell{position:relative;display:inline-flex;flex:none;align-items:center}
+  #ccNotifBtn{background:rgba(0,212,255,.10);border:1px solid rgba(0,212,255,.4);color:#e8f4ff;border-radius:24px;padding:8px 14px;font-size:14px;font-weight:700;cursor:pointer;min-height:40px;white-space:nowrap}
+  #ccNotifCount{background:#ff6b1a;color:#fff;font-size:11px;font-weight:800;border-radius:99px;padding:1px 7px;margin-left:4px}
+  #ccNotifCount:empty{display:none}
+  #ccNotifPanel{position:fixed;top:66px;right:12px;z-index:500}
+  #ccNotifPanel[hidden]{display:none!important}
+  @media(max-width:640px){#ccNotifPanel{top:60px;right:8px;left:8px;width:auto!important;max-height:76vh}}
 </style>
 <link rel="stylesheet" href="/cc-design.css">
 <script src="/cc-design.js" defer></script>
@@ -155,6 +178,8 @@
     <a class="back active" href="/contacts.html">👥 Contacts</a>
     <a class="back" href="/pipeline.html">📊 Pipeline</a>
     <a class="back" href="/index.html">← Dashboard</a>
+    <span class="cc-bell"><button id="ccNotifBtn" type="button" title="Alerts — open alerts">🔔 <span id="ccNotifCount"></span></button><div id="ccNotifPanel" class="hidden" hidden></div></span>
+    <span data-cc-account></span>
   </div>
 
   <div class="tabs">
@@ -173,9 +198,9 @@
         <select id="fTag"><option value="">All tags</option></select>
         <select id="fStage"><option value="">All stages</option></select>
         <select id="fDnd">
-          <option value="">DND: any</option>
-          <option value="on">On DND</option>
-          <option value="off">Not on DND</option>
+          <option value="">Contact: anyone</option>
+          <option value="on">Do not contact</option>
+          <option value="off">Can contact</option>
         </select>
         <input id="smartName" type="text" placeholder="Smart list name" style="width:150px;flex:none">
         <button class="btn small" id="btnSaveSmart" type="button">Save as Smart List</button>
@@ -199,7 +224,7 @@
           <thead><tr>
             <th><input type="checkbox" id="selectAll" title="Select all contacts matching these filters (every page)"></th>
             <th>Name</th><th>Phone</th><th>Email</th><th>Address</th>
-            <th>Tags</th><th>Market</th><th>Stage</th><th>DND</th><th>Added</th>
+            <th>Tags</th><th>Market</th><th>Stage</th><th>Contact</th><th>Added</th>
           </tr></thead>
           <tbody id="contactsBody"></tbody>
         </table>
@@ -211,7 +236,7 @@
 
     <div class="card" id="enrollCard">
       <h2>Enroll CSV — add leads to a workflow</h2>
-      <p class="muted">Paste or upload a CSV with header <code>name,firstName,lastName,phone,email,address1,city,state,postalCode,tags</code> (tags separated by <code>;</code>). Each row must carry the market's trigger tag (e.g. <code>carolina sms</code>) plus a send tag (e.g. <code>lead - sms</code>) or the engine ends it without sending. Enrolling only queues the contacts — the 1-minute tick sends them inside the market window.</p>
+      <p class="muted">Paste or upload a CSV with header <code>name,firstName,lastName,phone,email,address1,city,state,postalCode,tags</code> (tags separated by <code>;</code>). Each row must carry the market's trigger tag (e.g. <code>carolina sms</code>) plus a send tag (e.g. <code>lead - sms</code>) or they will not be texted. Adding them only puts them in line — texts go out inside the market's sending hours.</p>
       <div class="filters">
         <input id="enrollFile" type="file" accept=".csv,text/csv">
         <button class="btn small primary" id="btnEnrollCsv" type="button">Enroll CSV</button>
@@ -221,25 +246,21 @@
     </div>
 
     <div class="card" id="scrubCard">
-      <h2>Investor Scrub — pull queued leads out of a workflow</h2>
-      <p class="muted">Paste phone numbers (comma or newline separated). For each number in the selected market that is still <code>queued</code> with no reply/appointment tag, this removes the send-gate tags (<code>lead - sms</code>, <code>lead - cold call</code>, <code>lead - ppl</code>, <code>bad-number</code>) so the engine ends it without sending, and stamps the scrub tag. Contacts and conversations are never deleted, nobody is messaged, and protected numbers are always skipped.</p>
+      <h2>Remove investors — take them out before any text goes out</h2>
+      <p class="muted">Paste phone numbers (comma or newline separated). Anyone on the list who is still waiting to be texted in the market you pick — and has not replied or booked — is taken out, so no text is wasted on them, and marked as removed. Nobody is deleted, nobody is messaged, and protected numbers are always left alone.</p>
       <div class="filters">
         <label>Market
           <select id="scrubMarket">
-            <option value="alabama" selected>Alabama</option>
+            <option value="alabama" selected>Birmingham</option>
             <option value="indianapolis">Indianapolis</option>
             <option value="carolina">Carolina</option>
-            <option value="kansascity">Kansas City</option>
-            <option value="cleveland">Cleveland</option>
-            <option value="florida">Florida</option>
-            <option value="dayton">Dayton</option>
           </select>
         </label>
-        <label>Scrub tag <input id="scrubTag" type="text" value="investor-scrubbed-dec9"></label>
-        <button class="btn small primary" id="btnScrub" type="button">Run Investor Scrub</button>
+        <label>Mark them as <input id="scrubTag" type="text" value="investor-scrubbed-dec9"></label>
+        <button class="btn small primary" id="btnScrub" type="button">Remove these investors</button>
       </div>
-      <textarea id="scrubPhones" rows="5" placeholder="Phones to scrub — comma or newline separated" style="width:100%;margin-top:8px"></textarea>
-      <textarea id="scrubProtected" rows="2" placeholder="Protected phones — never scrubbed (comma or newline separated)" style="width:100%;margin-top:8px"></textarea>
+      <textarea id="scrubPhones" rows="5" placeholder="Investor phone numbers to remove — comma or newline separated" style="width:100%;margin-top:8px"></textarea>
+      <textarea id="scrubProtected" rows="2" placeholder="Protected numbers — never removed (comma or newline separated)" style="width:100%;margin-top:8px"></textarea>
       <div class="muted" id="scrubResult" style="margin-top:8px"></div>
       <div class="muted" id="scrubRemoved" style="margin-top:8px;white-space:pre-wrap;word-break:break-all"></div>
     </div>
@@ -250,7 +271,7 @@
     <div class="card">
       <h2>Smart Lists</h2>
       <div id="smartListBody"><div class="empty">No smart lists saved yet. Set filters on the Contacts tab and use “Save as Smart List”.</div></div>
-      <p class="muted">A smart list is a saved filter set (search, market, tag, stage, DND). Click one to re-apply it to the Contacts tab. Smart lists are saved in this browser, like the Dashboard's other list settings.</p>
+      <p class="muted">A smart list is a saved filter set (search, market, tag, stage, contact status). Click one to re-apply it to the Contacts tab. Smart lists are saved in this browser, like the Dashboard's other list settings.</p>
     </div>
   </section>
 
@@ -391,15 +412,26 @@ function leadOwnerName(lead) {
    contacts resolved to no market, displayed "—", and appeared only
    under All Markets. Market id 'alabama' matches the workflow id
    and the stats census key exactly. */
+/* Dec 10 polish (Troy): the filter offers the ACTIVE markets only.
+   The slug/tag/city maps below still know the old markets, and
+   CT_MARKET_LABELS still names them, so an old contact under All
+   markets shows its real market in plain words — nothing breaks. */
 var REAL_MARKETS = [
   { id: 'indianapolis', label: 'Indianapolis' },
   { id: 'carolina', label: 'Carolina' },
   { id: 'alabama', label: 'Birmingham' },
-  { id: 'kansascity', label: 'Kansas City' },
-  { id: 'cleveland', label: 'Cleveland' },
-  { id: 'florida', label: 'Florida' },
-  { id: 'dayton', label: 'Dayton' },
 ];
+var CT_MARKET_LABELS = { indianapolis: 'Indianapolis', carolina: 'Carolina', alabama: 'Birmingham', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida', dayton: 'Dayton' };
+function ctIsActiveMarket(id) {
+  return REAL_MARKETS.some(function (m) { return m.id === id; });
+}
+/* Workflow dropdowns: active markets (plus a workflow that names no
+   market at all) — an inactive market's workflow is never offered. */
+function ctWorkflowOffered(w) {
+  w = w || {};
+  var slug = ctMarketSlug(w.market || '') || ctMarketSlug(w.id || '') || ctMarketSlug(w.name || '');
+  return !slug || ctIsActiveMarket(slug);
+}
 var CT_MARKET_BY_TAG = {
   'indianapolis sms': 'indianapolis',
   'carolina sms': 'carolina',
@@ -470,10 +502,49 @@ function ctMarketKey(r, workflows) {
   return '';
 }
 function ctMarketLabel(key) {
-  for (var i = 0; i < REAL_MARKETS.length; i++) {
-    if (REAL_MARKETS[i].id === key) return REAL_MARKETS[i].label;
+  return CT_MARKET_LABELS[key] || '—';
+}
+/* Dec 10 polish (Troy): stages in plain words, everywhere a stage
+   shows — table, filter, drawer, smart lists, export. The stored
+   code never changes (filters still match on it); only the words
+   Troy reads do. An unknown code is turned into plain words too,
+   never printed raw. */
+var CT_STAGE_LABELS = {
+  'queued': 'Waiting to text', 'staged': 'Ready to text', 'enrolled': 'Added',
+  'new': 'New lead', 'new-lead': 'New lead', 'lead': 'New lead', 'active': 'Active',
+  'sent': 'Texted', 'texted': 'Texted', 'delivered': 'Text delivered',
+  'replied': 'Replied', 'reply': 'Replied', 'warm': 'Warm', 'hot': 'Hot lead',
+  'booked': 'Appointment booked', 'appointment': 'Appointment booked',
+  'appointment-set': 'Appointment booked', 'offer-made': 'Offer made',
+  'offer': 'Offer made', 'loi-sent': 'Offer sent', 'under-contract': 'Under contract',
+  'closed': 'Closed', 'sold': 'Sold', 'listed': 'Listed with a realtor',
+  'failed': 'Text failed', 'bad-number': 'Bad number', 'paused': 'Paused',
+  'stopped': 'Stopped', 'completed': 'Finished', 'complete': 'Finished',
+  'ended': 'Finished', 'dead': 'Dead lead', 'follow-up': 'Follow up',
+  'followup': 'Follow up', 'nurture': 'Follow up later', 'no-reply': 'No reply yet',
+  'dnc': 'Do not contact', 'opted-out': 'Do not contact', 'opt-out': 'Do not contact',
+  'ended-dnc': 'Do not contact', 'ended-opted-out': 'Do not contact',
+  'ended-inactive': 'Removed before texting', 'ended-no-tags': 'Removed before texting',
+  'ended-already-texted': 'Already texted', 'ended-error': 'Stopped — problem sending',
+  'ended-failed': 'Stopped — text failed', 'ended-bad-number': 'Bad number',
+  'ended-listed': 'Listed with a realtor', 'ended-sold': 'Sold',
+  'ended-replied': 'Replied', 'ended-booked': 'Appointment booked',
+  'investor-scrubbed': 'Investor — removed', 'scrubbed': 'Removed'
+};
+function ctStageLabel(stage) {
+  var raw = String(stage || '').trim();
+  if (!raw) return '—';
+  var key = raw.toLowerCase().replace(/[\s_]+/g, '-');
+  if (CT_STAGE_LABELS[key]) return CT_STAGE_LABELS[key];
+  if (key.indexOf('ended-') === 0) {
+    var rest = key.slice(6);
+    return CT_STAGE_LABELS[rest] ? CT_STAGE_LABELS[rest] : 'Finished — ' + rest.replace(/-/g, ' ');
   }
-  return '—';
+  /* Already plain words from a lead status ("Under Contract") stay;
+     a code becomes words. */
+  if (/\s/.test(raw) && !/[-_]/.test(raw)) return raw;
+  var words = key.replace(/-/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 /* A My Leads row (index.html acc_leads) in Contacts-table shape. */
@@ -650,7 +721,7 @@ function applyFilters(list, f, workflows) {
     if (f.dnd === 'on' && !(r.dnd && r.dnd.anyOn)) return false;
     if (f.dnd === 'off' && !(r.dnd && !r.dnd.anyOn)) return false;
     if (q) {
-      var hay = [r.name, r.phone, r.email, r.address1, r.city, r.state, r.postalCode, r.market, r.stage]
+      var hay = [r.name, r.phone, r.email, r.address1, r.city, r.state, r.postalCode, r.market, r.stage, ctStageLabel(r.stage), ctMarketLabel(ctMarketKey(r, workflows))]
         .join(' ').toLowerCase();
       var phoneHit = qd && ctDigits10(r.phone).indexOf(qd) !== -1;
       if (hay.indexOf(q) === -1 && !phoneHit) return false;
@@ -669,7 +740,7 @@ function contactsToCsv(rows) {
   (rows || []).forEach(function (r) {
     lines.push([
       r.name, r.phone, r.email, r.address1, r.city, r.state, r.postalCode,
-      (r.tags || []).join('; '), r.market, r.stage, r.source,
+      (r.tags || []).join('; '), ctMarketLabel(ctMarketKey(r)), r.stage ? ctStageLabel(r.stage) : '', r.source,
     ].map(ctCsvCell).join(','));
   });
   return lines.join('\n');
@@ -906,7 +977,7 @@ function currentFilters() {
 }
 function setFilters(f) {
   document.getElementById('fSearch').value = f.q || '';
-  document.getElementById('fMarket').value = f.market || '';
+  document.getElementById('fMarket').value = ctIsActiveMarket(f.market) ? f.market : ''; /* an old saved market falls back to All */
   document.getElementById('fTag').value = f.tag || '';
   document.getElementById('fStage').value = f.stage || '';
   document.getElementById('fDnd').value = f.dnd || '';
@@ -922,9 +993,9 @@ function fmtDate(ms) {
 }
 function dndPill(r) {
   if (!r.dnd) return '<span class="muted">—</span>';
-  if (r.dnd.allOn) return '<span class="pill sealed">Sealed</span>';
-  if (r.dnd.anyOn) return '<span class="pill partial">Partial</span>';
-  return '<span class="pill">Open</span>';
+  if (r.dnd.allOn) return '<span class="pill sealed">Do not contact</span>';
+  if (r.dnd.anyOn) return '<span class="pill partial">Partly blocked</span>';
+  return '<span class="pill">Can contact</span>';
 }
 function addressOf(r) {
   var parts = [r.address1, r.city, r.state, r.postalCode].filter(Boolean);
@@ -1129,11 +1200,11 @@ function populateFilterOptions() {
     (r.tags || []).forEach(function (t) { tags[t] = true; });
     if (r.stage) stages[r.stage] = true;
   });
-  function fill(id, values, label) {
+  function fill(id, values, label, labelFn) {
     var sel = document.getElementById(id);
     var cur = sel.value;
     sel.innerHTML = '<option value="">' + label + '</option>' + values.map(function (v) {
-      return '<option value="' + esc(v) + '">' + esc(v) + '</option>';
+      return '<option value="' + esc(v) + '">' + esc(labelFn ? labelFn(v) : v) + '</option>';
     }).join('');
     sel.value = cur;
   }
@@ -1148,10 +1219,10 @@ function populateFilterOptions() {
   }).join('');
   mSel.value = mCur;
   fill('fTag', Object.keys(tags).sort(), 'All tags');
-  fill('fStage', Object.keys(stages).sort(), 'All stages');
+  fill('fStage', Object.keys(stages).sort(function (a, b) { return ctStageLabel(a).localeCompare(ctStageLabel(b)); }), 'All stages', ctStageLabel);
   var bw = document.getElementById('bulkWorkflow');
   var bwCur = bw.value;
-  bw.innerHTML = '<option value="">Choose workflow…</option>' + state.workflows.map(function (w) {
+  bw.innerHTML = '<option value="">Choose workflow…</option>' + state.workflows.filter(ctWorkflowOffered).map(function (w) {
     return '<option value="' + esc(w.id) + '">' + esc(w.name) + (w.status === 'draft' ? ' (draft)' : '') + '</option>';
   }).join('');
   bw.value = bwCur;
@@ -1186,7 +1257,7 @@ function renderList() {
       '<td>' + addressOf(r) + '</td>' +
       '<td>' + (tagHtml || '<span class="muted">—</span>') + '</td>' +
       '<td>' + esc(ctMarketLabel(ctMarketKey(r, state.workflows))) + '</td>' +
-      '<td>' + esc(r.stage || '—') + '</td>' +
+      '<td>' + esc(ctStageLabel(r.stage)) + '</td>' +
       '<td>' + dndPill(r) + '</td>' +
       '<td>' + fmtDate(r.enrolledAt) + '</td></tr>';
   }).join('');
@@ -1437,14 +1508,14 @@ document.getElementById('btnScrub').addEventListener('click', async function () 
   var counts = { listed: phones.length, removed: 0, skippedProtected: 0, skippedReplied: 0, notQueued: 0, notFound: 0, errors: 0 };
   var removedPhones = [], errorDetails = [];
   function render(done) {
-    out.textContent = (done ? 'Scrub done. ' : 'Scrubbing… ') +
-      'listed ' + counts.listed + ' · removed ' + counts.removed +
-      ' · skippedProtected ' + counts.skippedProtected +
-      ' · skippedReplied ' + counts.skippedReplied +
-      ' · notQueued ' + counts.notQueued +
-      ' · notFound ' + counts.notFound +
-      ' · errors ' + counts.errors +
-      (errorDetails.length ? ' — ' + errorDetails.slice(0, 5).join('; ') : '');
+    out.textContent = (done ? 'Done. ' : 'Working\u2026 ') +
+      counts.listed + ' numbers on your list \u00b7 ' + counts.removed + ' removed' +
+      (counts.skippedProtected ? ' \u00b7 ' + counts.skippedProtected + ' protected, left alone' : '') +
+      (counts.skippedReplied ? ' \u00b7 ' + counts.skippedReplied + ' had already replied or booked, left alone' : '') +
+      (counts.notQueued ? ' \u00b7 ' + counts.notQueued + ' were not waiting to be texted here' : '') +
+      (counts.notFound ? ' \u00b7 ' + counts.notFound + ' not found' : '') +
+      (counts.errors ? ' \u00b7 ' + counts.errors + ' could not be removed \u2014 try those again' : '');
+    /* raw error detail stays off Troy's screen (Dec 10 polish) */
     removedEl.textContent = removedPhones.length ? 'Removed (' + removedPhones.length + '): ' + removedPhones.join(', ') : '';
   }
   render(false);
@@ -1524,8 +1595,8 @@ function renderSmartListTab() {
     if (f.q) bits.push('search “' + f.q + '”');
     if (f.market) bits.push('market: ' + (ctMarketLabel(f.market) !== '—' ? ctMarketLabel(f.market) : workflowName(f.market)));
     if (f.tag) bits.push('tag: ' + f.tag);
-    if (f.stage) bits.push('stage: ' + f.stage);
-    if (f.dnd) bits.push('DND: ' + f.dnd);
+    if (f.stage) bits.push('stage: ' + ctStageLabel(f.stage));
+    if (f.dnd) bits.push(f.dnd === 'on' ? 'do not contact' : 'can contact');
     return '<div class="task-item"><div class="grow"><b>' + esc(l.name) + '</b>' +
       '<div class="due">' + esc(bits.join(' · ') || 'no filters') + ' · saved ' + fmtDate(l.createdAt) + '</div></div>' +
       '<button class="btn small" type="button" data-smart="' + esc(l.id) + '">Apply</button>' +
@@ -1864,33 +1935,33 @@ function dndSectionHtml() {
   var r = state.detail;
   if (!r || r.source === 'lead' || r.source === 'thread') {
     return '<div class="dnd-box"><h3>🚫 Do Not Contact</h3>' +
-      '<div class="dnd-state">This contact has no Command Center enrollment yet, so there is no DND record here. Add it to a workflow first — DND then lives on the Command Center record.</div></div>';
+      '<div class="dnd-state">This person is not in a workflow yet, so there is nothing to block here. Add them to a workflow first.</div></div>';
   }
   if (!d || !d.channels) return '<div class="dnd-box"><h3>🚫 Do Not Contact</h3><div class="dnd-state">Loading…</div></div>';
   var ch = d.channels;
   var pill, line;
   if (d.allOn) {
-    pill = '<span class="pill sealed">DND — Sealed</span>';
-    line = 'Sealed on every channel. The bot and the workflows will not contact this seller.';
+    pill = '<span class="pill sealed">Do not contact</span>';
+    line = 'Do not contact on anything — no texts, calls or email. The bot will not contact this seller.';
   } else if (d.anyOn) {
     var off = DND_CHANNELS.filter(function (c) { return ch[c.id]; }).map(function (c) { return c.label; });
-    pill = '<span class="pill partial">DND — Partial</span>';
+    pill = '<span class="pill partial">Partly blocked</span>';
     line = 'Off-limits: ' + off.join(', ') + '.';
   } else {
-    pill = '<span class="pill">Not on DND</span>';
-    line = 'All channels open.';
+    pill = '<span class="pill">Can contact</span>';
+    line = 'Can contact — texts, calls and email are all open.';
   }
   var rows = DND_CHANNELS.map(function (c) {
     return '<label class="dnd-row"><input type="checkbox" data-dnd-channel="' + c.id + '"' +
       (ch[c.id] ? ' checked' : '') + '> ' + esc(c.label) + '</label>';
   }).join('');
   var actions = '';
-  if (!d.allOn) actions += '<button type="button" class="btn small danger" data-dnd-action="all">DNC this contact</button>';
-  if (d.anyOn) actions += '<button type="button" class="btn small" data-dnd-action="none">Remove DND</button>';
+  if (!d.allOn) actions += '<button type="button" class="btn small danger" data-dnd-action="all">Do not contact this person</button>';
+  if (d.anyOn) actions += '<button type="button" class="btn small" data-dnd-action="none">Allow contact again</button>';
   return '<div class="dnd-box"><h3>🚫 Do Not Contact</h3>' + pill +
     '<div class="dnd-state">' + esc(line) + '</div>' + rows +
     (actions ? '<div class="dnd-actions">' + actions + '</div>' : '') +
-    '<div class="dnd-state">Takes effect right away — the bot and the workflows honor it immediately.</div></div>';
+    '<div class="dnd-state">Takes effect right away.</div></div>';
 }
 async function setDnd(channels) {
   var r = state.detail;
@@ -1904,9 +1975,9 @@ async function setDnd(channels) {
     }
     renderDrawer();
     renderList();
-    toast('DND updated.');
+    toast('Contact settings updated.');
   } catch (e) {
-    if (!e.auth) toast('Could not update DND.');
+    if (!e.auth) toast('Could not save that — try again.');
   }
 }
 
@@ -1942,8 +2013,8 @@ function renderDrawer() {
   if (!r) return;
   var body = document.getElementById('drawerBody');
   var pills = '';
-  if (r.market) pills += ' <span class="pill">' + esc(workflowName(r.market)) + '</span>';
-  if (r.stage) pills += ' <span class="pill">' + esc(r.stage) + '</span>';
+  if (r.market) { var mk = ctMarketKey(r, state.workflows); pills += ' <span class="pill">' + esc(mk ? ctMarketLabel(mk) : workflowName(r.market)) + '</span>'; }
+  if (r.stage) pills += ' <span class="pill">' + esc(ctStageLabel(r.stage)) + '</span>';
   pills += r.source === 'lead'
     ? ' <span class="pill amber">Lead only — not enrolled yet</span>'
     : r.source === 'thread'
@@ -1959,13 +2030,13 @@ function renderDrawer() {
       '<div class="kv"><b>MAO</b>' + esc(r.pricing.mao || '—') + '</div>' +
       '<div class="kv"><b>LAO</b>' + esc(r.pricing.lao || '—') + '</div>';
   }
-  var wfOptions = state.workflows.map(function (w) {
+  var wfOptions = state.workflows.filter(ctWorkflowOffered).map(function (w) {
     return '<option value="' + esc(w.id) + '">' + esc(w.name) + (w.status === 'draft' ? ' (draft)' : '') + '</option>';
   }).join('');
   var inWf = r.market
     ? '<div class="kv"><b>Workflow</b>' + esc(workflowName(r.market)) + '</div>' +
-      '<div class="kv"><b>Stage</b>' + esc(r.stage || '—') + '</div>' +
-      (r.path ? '<div class="kv"><b>Path</b>' + esc(r.path) + '</div>' : '') +
+      '<div class="kv"><b>Stage</b>' + esc(ctStageLabel(r.stage)) + '</div>' +
+      '' + /* internal path code hidden Dec 10 polish */
       '<div class="kv"><b>Enrolled</b>' + fmtDate(r.enrolledAt) + '</div>'
     : '<div class="muted">Not enrolled in any workflow.</div>';
   var notes = (r.notes || []).map(function (n) {
@@ -1989,17 +2060,17 @@ function renderDrawer() {
     '</div>' +
     '<details><summary><h3 style="display:inline">Additional Info</h3></summary>' +
     '<div class="field-grid">' +
-      fieldInput('dApn', 'APN', r.apn, true) +
+      fieldInput('dApn', 'Parcel number (APN)', r.apn, true) +
       fieldInput('dLegal', 'Legal description', r.legalDescription, true) +
       fieldInput('dPrice', 'Contract Price', r.contractPrice) +
-      fieldInput('dEmd', 'EMD Deposit', r.emd) +
+      fieldInput('dEmd', 'Earnest money deposit ($)', r.emd) +
       fieldInput('dCounty', 'County', r.county) +
       fieldDateInput('dOrigAgreement', 'Original agreement date', r.originalAgreementDate) +
       fieldDateInput('dContractDate', 'Contract date', r.contractDate) +
       fieldInput('dClosing', 'Closing Date', r.closingDate) +
-      fieldInput('dArv', 'ARV', r.pricing && r.pricing.arv) +
-      fieldInput('dMao', 'MAO', r.pricing && r.pricing.mao) +
-      fieldInput('dLao', 'LAO', r.pricing && r.pricing.lao) +
+      fieldInput('dArv', 'ARV — value after repairs ($)', r.pricing && r.pricing.arv) +
+      fieldInput('dMao', 'MAO — most we can pay ($)', r.pricing && r.pricing.mao) +
+      fieldInput('dLao', 'LAO — opening offer ($)', r.pricing && r.pricing.lao) +
     '</div>' +
     '<div class="muted" style="margin-top:6px">Legal description is required before any contract goes out — the contract-send hard lock. It renders in the contract from this field.</div>' +
     '<div class="muted" style="margin-top:4px">APN, ARV, MAO and LAO were missing from this detail — they save on the Command Center record.</div>' +
@@ -2381,7 +2452,7 @@ async function loadDetailOpportunities() {
       if (d.arv) money.push('ARV ' + fmtMoneyShort(d.arv));
       if (d.mao) money.push('MAO ' + fmtMoneyShort(d.mao));
       if (d.lao) money.push('LAO ' + fmtMoneyShort(d.lao));
-      return '<div class="note-item"><b>' + esc(stageLabel[d.stageId] || d.stageId || 'Deal') + '</b>' +
+      return '<div class="note-item"><b>' + esc(stageLabel[d.stageId] || (d.stageId ? ctStageLabel(d.stageId) : 'Deal')) + '</b>' +
         (addr ? '<div class="when">' + esc(addr) + '</div>' : '') +
         (money.length ? '<div class="when">' + esc(money.join(' · ')) + '</div>' : '') +
         (d.appointmentAt ? '<div class="when">Appointment ' + esc(new Date(d.appointmentAt).toLocaleString()) + '</div>' : '') +
@@ -2578,6 +2649,396 @@ async function syncTaskDelete(id) {
     }
   } catch (e) { /* deep link is best-effort; the list still loaded */ }
 })();
+</script>
+<script>
+/* ==CC-BELL== Alerts bell — the dashboard's bell code, copied whole
+   (index.html, Dec 10, 2026) so every main page shows the same
+   alerts the same way: Refresh right next to "Alerts" inside the
+   panel, the panel STAYS OPEN on refresh, plain call alerts
+   (seller / number / market / time), Mark all read. Same
+   notifications endpoint as the dashboard. The only local additions
+   are the market names below (the dashboard reads them from its
+   pipeline code) and an esc() fallback for pages that have none. */
+if (typeof esc !== 'function') {
+  this.esc = function (s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  };
+}
+function ccpMarketLabel(m) {
+  var id = String(m || '').trim().toLowerCase();
+  var map = { indianapolis: 'Indianapolis', carolina: 'Carolina', alabama: 'Birmingham',
+              birmingham: 'Birmingham', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida' };
+  return map[id] || (m ? String(m) : '');
+}
+/* ---------- Notification bell — live refresh + mark all read ----------
+   Dec 10, 2026 ~9:39 PM (Troy): a Refresh button inside the alerts panel header,
+   right next to the word Alerts (his screenshot) — alerts re-fetch live with no page reload,
+   spinner while it runs, "Updated <time>" when it lands, badge
+   updates with it. Solid readable panel (the translucent one washed
+   out over the dashboard). Mark all read clears the whole stack in
+   one go (101 unread that night — junk has to be clearable): the
+   dismiss endpoint already accepts comma-joined flag ids, so this
+   posts the open ids in chunks, then re-reads the truth. Inbound
+   call alerts read plainly — seller, number, market, time — and a
+   tap opens the thread. A failed fetch never fakes 0: first load
+   shows "—", a failed refresh keeps the last alerts and says so.
+   Same code on index.html and command-center.html; conversations.html
+   has its own bell (#notifBtn/#notifPanel) owned by that page. */
+var ccNotifFlags = [];
+var ccNotifResolvedFlags = [];
+var ccNotifMeta = { loadedAt: null, error: null, busy: null, everLoaded: false };
+(function () {
+  var css = document.createElement('style');
+  css.textContent =
+    '#ccNotifPanel{background:#0b1626!important;border:1px solid rgba(0,212,255,.4);color:#e8f4ff;' +
+    'width:min(380px,calc(100vw - 24px));min-width:0;max-height:min(70vh,560px);overflow-y:auto;z-index:500;' +
+    'border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.7);padding:10px}' +
+    '#ccNotifPanel .ccn-head{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;padding:2px 4px 8px;font-weight:800;color:#fff;cursor:default}' +
+    '#ccNotifPanel .ccn-alerts-label{flex:none}' +
+    '#ccNotifPanel .ccn-tools{display:flex;gap:6px;flex-wrap:wrap;padding:0 4px 10px;border-bottom:1px solid rgba(0,212,255,.18)}' +
+    '#ccNotifPanel .ccn-btn{background:rgba(0,212,255,.12);border:1px solid rgba(0,212,255,.4);color:#7fe3ff;' +
+    'border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}' +
+    '#ccNotifPanel .ccn-btn:disabled:disabled{opacity:.55;cursor:wait}' +
+    '#ccNotifPanel .ccn-updated{font-size:11px;color:#7a9cc6;padding:8px 4px 2px}' +
+    '#ccNotifPanel .ccn-updated.err{color:#ff8fa3}' +
+    '#ccNotifPanel .ccn-item{display:flex;gap:8px;align-items:flex-start;padding:10px 8px;border-bottom:1px solid rgba(0,212,255,.1);cursor:pointer;border-radius:8px}' +
+    '#ccNotifPanel .ccn-item:hover{background:rgba(0,212,255,.08)}' +
+    '#ccNotifPanel .n-body{flex:1;min-width:0}' +
+    '#ccNotifPanel .n-name{font-weight:700;color:#fff;font-size:13px;word-break:break-word}' +
+    '#ccNotifPanel .n-prev{color:#b9cee8;font-size:12px;margin-top:2px;overflow-wrap:break-word}' +
+    '#ccNotifPanel .n-meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:3px;font-size:11px;color:#7a9cc6}' +
+    '#ccNotifPanel .n-x{background:none;border:1px solid rgba(0,212,255,.3);border-radius:6px;color:#e8f4ff;cursor:pointer;padding:2px 8px;flex:none}' +
+    '#ccNotifPanel .ccn-empty{padding:14px 8px;color:#b9cee8;font-size:13px;text-align:center}' +
+    '#ccNotifPanel .ccn-resolved-head{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#7a9cc6;padding:10px 8px 4px}' +
+    '#ccNotifPanel .ccn-item.resolved{opacity:.55}' +
+    '.ccn-spin{display:inline-block;animation:ccnspin .8s linear infinite}' +
+    '@keyframes ccnspin{to{transform:rotate(360deg)}}';
+  document.head.appendChild(css);
+})();
+function ccNotifTime(ts) {
+  if (!ts) return '';
+  var d = new Date(typeof ts === 'number' ? ts : (Number(ts) || ts));
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
+}
+function ccNotifPhone(p) {
+  var d = String(p || '').replace(/\D/g, '');
+  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+  return d.length === 10 ? '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) : String(p || '');
+}
+function ccNotifDir(f) {
+  if (!f) return '';
+  var t = String(f.type || '');
+  /* Dec 10, 2026 late ROOT CAUSE (Troy live: "Call stuck unbridged
+     154s — last event: call.hangup; error: inbound-an…"): this used
+     to trust f.dir FIRST, and watchdog call flags carry dir:'in', so
+     a stuck-call never reached the plain-words call path at all and
+     its internal preview printed raw. A call is a call whatever
+     direction it came from — type / trail words win over dir. */
+  if (t !== 'engine-stall' && (/call/i.test(t)
+      || /call\.|unbridged|inbound-answer|call stuck|hung.?up|missed call|voicemail/i.test(String(f.preview || '') + ' ' + String(f.lastEvent || '') + ' ' + String(f.lastError || ''))))
+    return 'call';
+  var d = f.dir || '';
+  if (d === 'in' || d === 'out' || d === 'call') return d;
+  if (t === 'engine-stall') return '';
+  if (f.inboundId || f.inboundAt) return 'in';
+  return '';
+}
+/* Plain words for a call alert — never the watchdog's internal type,
+   seconds, error codes or trail. Old flags are translated HERE, at
+   render, from whatever facts they carry (type, who answered, and
+   the trail words buried in preview/lastEvent/lastError), so a flag
+   written weeks ago still reads plainly tonight. */
+function ccNotifCallLabel(f) {
+  var t = String(f.type || '');
+  var s = (t + ' ' + String(f.preview || '') + ' ' + String(f.lastEvent || '') + ' ' + String(f.lastError || '')).toLowerCase();
+  if (t === 'silent-call') return '📞 Seller answered, call never connected';
+  if (/hangup|hung.?up/.test(s) && f.agentAnswered !== true)
+    return '📞 Caller hung up before it connected';
+  if (t === 'stuck-call' || /unbridged|inbound-answer|answer-failed/.test(s)) {
+    if (f.sellerHuman === true && f.agentAnswered !== true) return '📞 Seller picked up, your side never connected';
+    if (f.agentAnswered === true && f.sellerHuman !== true) return '📞 You answered, seller side never came through';
+    if (f.agentAnswered === true && f.sellerHuman === true) return '📞 Both sides answered, audio never connected';
+    return "📞 Call didn't connect";
+  }
+  if (/missed|no.?answer|unanswered/.test(s)) return '📞 Missed call';
+  if (/voicemail/.test(s)) return '📞 Voicemail';
+  if (/outbound/.test(s)) return '📞 Outbound call';
+  return '📞 Inbound call';
+}
+/* A finished call from days ago is history, not an alert (Troy live
+   Dec 10: a Daniel Jones call flagged at 516010s — six days old —
+   still sitting open). Terminal call flags older than 48 hours are
+   hidden at render whether or not the server has archived them yet;
+   the seconds buried in an old trail count too, because some old
+   flags carry no usable timestamp. Fresh calls and every non-call
+   alert are untouched. */
+function ccNotifIsStaleTerminalCall(f, now) {
+  if (!f || ccNotifDir(f) !== 'call') return false;
+  var s = (String(f.type || '') + ' ' + String(f.preview || '') + ' ' + String(f.lastEvent || '') + ' ' + String(f.lastError || '')).toLowerCase();
+  if (!/stuck-call|silent-call|unbridged|hangup|hung.?up|ended|failed|completed|missed/.test(s)) return false;
+  var secs = String(f.preview || '').match(/(\d+)\s*s\b/);
+  if (secs && Number(secs[1]) >= 86400) return true;
+  var ts = f.startedAt || f.endedAt || f.flaggedAt || f.at || f.createdAt || 0;
+  var t = typeof ts === 'number' ? ts : (Number(ts) || Date.parse(ts));
+  if (!t || isNaN(t)) return false;
+  return ((now || Date.now()) - t) > 48 * 3600 * 1000;
+}
+function ccNotifVisibleFlags(flags, now) {
+  return (flags || []).filter(function (f) { return !ccNotifIsStaleTerminalCall(f, now); });
+}
+/* Nothing with machine trail in it ever reaches Troy's screen, even
+   on a flag type nobody has translated yet. */
+function ccNotifPlainPreview(txt) {
+  var v = String(txt || '');
+  if (/unbridged|last event|inbound-answer|call\.(hangup|answered|initiated|bridged)|\b\d{3,}s\b|error:\s*[a-z]+-[a-z]+|HTTP \d{3}/i.test(v)) return '';
+  return v;
+}
+/* Was this click inside the alerts panel (or on the bell)? Dec 10,
+   2026 late ROOT CAUSE of "Refresh closes the panel": Refresh
+   re-renders the panel synchronously (spinner), which DETACHES the
+   clicked button from the document — after that, target.closest(
+   '#ccNotifPanel') is null, so any outside-click closer that runs
+   on the same event sees a click "outside" and closes the panel.
+   composedPath() is captured at dispatch and still lists the panel
+   after the re-render, so it is the check that tells the truth. */
+function ccNotifEventInside(ev, panel, btn) {
+  if (!ev) return false;
+  var path = (typeof ev.composedPath === 'function') ? ev.composedPath() : (ev._path || []);
+  for (var i = 0; i < path.length; i++) if (path[i] === panel || path[i] === btn) return true;
+  var t = ev.target;
+  return !!(t && t.closest && (t.closest('#ccNotifPanel') || t.closest('#ccNotifBtn')));
+}
+var ccNotifGuardedEvent = null;   /* the exact panel click being dispatched */
+var ccNotifRefreshKeepOpen = false;
+function ccNotifThreadKey(f) {
+  var d = String((f && f.phone) || '').replace(/\D/g, '');
+  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+  if (d.length === 10) return '1' + d;
+  var k = String((f && f.key) || '').replace(/\D/g, '');
+  if (k.length === 11 && k.charAt(0) === '1') k = k.slice(1);
+  return k.length === 10 ? '1' + k : '';
+}
+function renderCcNotifPanel() {
+  var panel = document.getElementById('ccNotifPanel');
+  if (!panel) return;
+  var flags = ccNotifVisibleFlags(ccNotifFlags), resolved = ccNotifVisibleFlags(ccNotifResolvedFlags);
+  var busy = ccNotifMeta.busy;
+  function row(f, muted) {
+    var dir = ccNotifDir(f);
+    var phone = ccNotifPhone(f.phone);
+    var name = String(f.name || '').trim();
+    if (name && name.replace(/\D/g, '').length >= 10 && !/[A-Za-z]/.test(name)) name = '';
+    var when = (dir === 'call' && (f.startedAt || f.endedAt)) || f.flaggedAt || f.at || f.createdAt || f.updatedAt || 0;
+    var market = (typeof ccpMarketLabel === 'function') ? ccpMarketLabel(f.market || f.marketId || '') : (f.market || '');
+    var prev = ccNotifPlainPreview(f.preview || f.message || f.reason || '');
+    var title, meta = [];
+    if (dir === 'call') {
+      title = ccNotifCallLabel(f) + (name ? ' — ' + name : (phone ? ' — ' + phone : ''));
+      if (name && phone) meta.push(phone);
+      if (market) meta.push(market);
+      if (when) meta.push(ccNotifTime(when));
+      /* Watchdog call previews carry internal ids/state — the plain
+         seller/number/market/time line above is the alert. */
+      prev = '';
+    } else {
+      title = name || phone || (f.type === 'engine-stall' ? 'Sends stalled' + (market ? ' — ' + market : '') : 'Alert');
+      if (dir === 'in') meta.push('↙ Inbound');
+      if (dir === 'out') meta.push('↗ Outbound');
+      if (name && phone) meta.push(phone);
+      if (market && f.type !== 'engine-stall') meta.push(market);
+      if (when) meta.push(ccNotifTime(when));
+    }
+    return '<div class="ccn-item' + (muted ? ' resolved' : '') + '" role="button" tabindex="0"' +
+      ' data-ccn-thread="' + esc(ccNotifThreadKey(f)) + '" data-ccn-type="' + esc(f.type || '') + '"' +
+      ' data-ccn-preview="' + esc(prev || title) + '" title="Tap to open the conversation">' +
+      '<div class="n-body"><div class="n-name">' + esc(title) + '</div>' +
+      (prev ? '<div class="n-prev">' + esc(prev) + '</div>' : '') +
+      (meta.length ? '<div class="n-meta">' + meta.map(function (m) { return '<span>' + esc(m) + '</span>'; }).join('<span>·</span>') + '</div>' : '') +
+      '</div><span aria-hidden="true" style="color:#7a9cc6">›</span>' +
+      (!muted && f.id ? '<button type="button" class="n-x" data-ccn-dismiss="' + esc(f.id) + '" title="Mark read">✕</button>' : '') +
+      '</div>';
+  }
+  /* Refresh sits INSIDE the panel header, right next to "Alerts"
+     (Troy's screenshot, Dec 10 ~9:42 PM) — not buried below it. */
+  var html = '<div class="ccn-head"><span class="ccn-alerts-label">Alerts</span>' +
+    '<button type="button" class="ccn-btn" data-ccn-refresh="1" title="Re-fetch alerts now — no page reload"' + (busy ? ' disabled' : '') + '>' +
+    (busy === 'refresh' ? '<span class="ccn-spin">↻</span> Refreshing…' : '↻ Refresh') + '</button>' +
+    '<span style="flex:1"></span>' +
+    (flags.length ? '<span style="font-size:12px;color:#7a9cc6">' + flags.length + ' open</span>' : '') +
+    '<button type="button" class="n-x" data-ccn-close="1" title="Close alerts">✕</button></div>';
+  html += '<div class="ccn-tools">' +
+    (flags.length
+      ? '<button type="button" class="ccn-btn" data-ccn-readall="1"' + (busy ? ' disabled' : '') + '>' +
+        (busy === 'readall' ? '<span class="ccn-spin">↻</span> Clearing…' : '✓ Mark all read (' + flags.length + ')') + '</button>'
+      : '<span style="font-size:12px;color:#7a9cc6">All clear.</span>') +
+    '</div>';
+  if (!ccNotifMeta.everLoaded && !ccNotifMeta.error) {
+    html += '<div class="ccn-empty"><span class="ccn-spin">↻</span> Loading alerts…</div>';
+  } else if (!flags.length) {
+    html += '<div class="ccn-empty">' + (ccNotifMeta.error && !ccNotifMeta.everLoaded
+      ? 'Alerts could not load — tap Refresh to try again.' : 'No open alerts.') + '</div>';
+  } else {
+    html += flags.map(function (f) { return row(f, false); }).join('');
+  }
+  if (resolved.length) {
+    html += '<div class="ccn-resolved-head">Resolved</div>' +
+      resolved.slice(0, 20).map(function (f) { return row(f, true); }).join('');
+  }
+  html += '<div class="ccn-updated' + (ccNotifMeta.error ? ' err' : '') + '" role="status">' +
+    esc(ccNotifMeta.error
+      ? ("Refresh didn't go through" + (ccNotifMeta.loadedAt ? ' — showing alerts from ' + ccNotifTime(ccNotifMeta.loadedAt) : ' — tap Refresh to try again'))
+      : (ccNotifMeta.loadedAt ? 'Updated ' + ccNotifTime(ccNotifMeta.loadedAt) : '')) + '</div>';
+  panel.innerHTML = html;
+}
+function ccNotifPanelOpen() {
+  var p = document.getElementById('ccNotifPanel');
+  return !!p && !p.hidden && !p.classList.contains('hidden');
+}
+function closeCcNotifPanel() {
+  ccNotifRefreshKeepOpen = false;
+  var p = document.getElementById('ccNotifPanel');
+  if (p) { p.hidden = true; p.classList.add('hidden'); }
+}
+function openCcNotifPanel() {
+  var p = document.getElementById('ccNotifPanel');
+  if (!p) return;
+  renderCcNotifPanel();
+  p.hidden = false; p.classList.remove('hidden');
+}
+async function loadCcBell() {
+  var myGen = (loadCcBell.gen = (loadCcBell.gen || 0) + 1);
+  var c = document.getElementById('ccNotifCount');
+  if (!document.getElementById('ccNotifBtn') || !c) return;
+  if (!ccNotifMeta.busy) { ccNotifMeta.busy = 'refresh'; renderCcNotifPanel(); }
+  try {
+    var res = await fetch('/.netlify/functions/cc-conversations-api?action=notifications', { credentials: 'include', cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    var d = await res.json();
+    if (myGen !== loadCcBell.gen) return;
+    ccNotifFlags = ccNotifVisibleFlags(Array.isArray(d && d.flags) ? d.flags : []);
+    ccNotifResolvedFlags = ccNotifVisibleFlags(Array.isArray(d && d.resolvedFlags) ? d.resolvedFlags : []);
+    /* Badge = rows Troy can actually see. The server count can still
+       include days-old finished calls hidden above; a badge bigger
+       than the list is the kind of wrong number he keeps catching. */
+    var n = ccNotifFlags.length;
+    c.textContent = String(n);
+    c.style.display = '';
+    ccNotifMeta.loadedAt = Date.now();
+    ccNotifMeta.error = null;
+    ccNotifMeta.everLoaded = true;
+  } catch (e) {
+    if (myGen !== loadCcBell.gen) return;
+    ccNotifMeta.error = 'unavailable'; /* plain words only — never an HTTP code on screen */
+    /* Never a fake 0: no successful load yet reads "—"; after one,
+       the badge keeps the last real count and the panel says when. */
+    if (!ccNotifMeta.everLoaded) c.textContent = ''; /* no fake 0, no bare dash pill */
+  } finally {
+    if (myGen === loadCcBell.gen) {
+      if (ccNotifMeta.busy === 'refresh') ccNotifMeta.busy = null;
+      renderCcNotifPanel();
+      /* Troy tapped Refresh INSIDE the open panel: it stays open when
+         the fresh alerts land, whatever re-rendered in between. An
+         explicit close during the fetch clears this flag first. */
+      if (ccNotifRefreshKeepOpen) {
+        ccNotifRefreshKeepOpen = false;
+        var _p = document.getElementById('ccNotifPanel');
+        if (_p) { _p.hidden = false; _p.classList.remove('hidden'); }
+      }
+    }
+  }
+}
+async function ccNotifDismissIds(ids) {
+  var res = await fetch('/.netlify/functions/cc-conversations-api?action=notification-dismiss', {
+    method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'notification-dismiss', id: ids.join(',') })
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json().catch(function () { return {}; });
+}
+function ccNotifSay(msg) {
+  if (typeof toast === 'function') toast(msg);
+  else if (typeof ccToast === 'function') ccToast(msg);
+}
+async function ccNotifMarkAllRead() {
+  var ids = [];
+  (ccNotifFlags || []).forEach(function (f) {
+    String(f.id || '').split(',').forEach(function (id) { if (id.trim()) ids.push(id.trim()); });
+  });
+  if (!ids.length) return;
+  if (!confirm('Mark all ' + ccNotifFlags.length + ' open alerts read? They move to Resolved — no seller message is touched.')) return;
+  ccNotifMeta.busy = 'readall';
+  renderCcNotifPanel();
+  try {
+    /* Chunks of 25: the server dismisses sequentially, so one giant
+       call could hit the function timeout with the job half done and
+       no answer. A failed chunk stops and the re-read shows exactly
+       what is still open. */
+    for (var i = 0; i < ids.length; i += 25) await ccNotifDismissIds(ids.slice(i, i + 25));
+    ccNotifMeta.busy = null;
+    await loadCcBell();
+    ccNotifSay('All alerts marked read.');
+  } catch (e) {
+    ccNotifMeta.busy = null;
+    ccNotifMeta.error = 'unavailable';
+    await loadCcBell();
+  }
+}
+function wireCcNotifPanel() {
+  var btn = document.getElementById('ccNotifBtn');
+  var panel = document.getElementById('ccNotifPanel');
+  if (!btn || !panel || btn.dataset.ccnWired) return;
+  btn.dataset.ccnWired = '1';
+  closeCcNotifPanel();
+  btn.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    if (ccNotifPanelOpen()) closeCcNotifPanel();
+    else { openCcNotifPanel(); loadCcBell(); }
+  });
+  /* Capture phase, before any handler re-renders and detaches the
+     clicked node: remember this exact event came from inside. */
+  panel.addEventListener('click', function (ev) { ccNotifGuardedEvent = ev; }, true);
+  panel.addEventListener('click', async function (ev) {
+    var t = ev.target;
+    var pick = function (sel) { return t && t.closest ? t.closest(sel) : null; };
+    if (pick('[data-ccn-close]')) { closeCcNotifPanel(); return; }
+    if (pick('[data-ccn-refresh]')) { ev.preventDefault(); ev.stopPropagation(); ccNotifRefreshKeepOpen = true; loadCcBell(); return; }
+    if (pick('[data-ccn-readall]')) { ev.stopPropagation(); ccNotifMarkAllRead(); return; }
+    var dis = pick('[data-ccn-dismiss]');
+    if (dis) {
+      ev.stopPropagation();
+      dis.disabled = true;
+      try { await ccNotifDismissIds([dis.getAttribute('data-ccn-dismiss')]); await loadCcBell(); }
+      catch (e) { ccNotifMeta.error = 'unavailable'; renderCcNotifPanel(); }
+      return;
+    }
+    var item = pick('.ccn-item');
+    if (!item) return;
+    if ((item.getAttribute('data-ccn-type') || '') === 'engine-stall') {
+      ccNotifSay(item.getAttribute('data-ccn-preview') || 'Sends stalled for this market.');
+      return;
+    }
+    var thread = item.getAttribute('data-ccn-thread') || '';
+    if (thread) { window.location.href = '/conversations.html?thread=' + encodeURIComponent(thread); return; }
+    ccNotifSay('No conversation attached to this alert.');
+  });
+  document.addEventListener('click', function (ev) {
+    if (!ccNotifPanelOpen()) return;
+    if (ev === ccNotifGuardedEvent) return; /* panel click, even if re-render detached its target */
+    if (ccNotifEventInside(ev, panel, btn)) return;
+    closeCcNotifPanel();
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') closeCcNotifPanel();
+  });
+  renderCcNotifPanel();
+}
+wireCcNotifPanel();
+loadCcBell();
+/* ==/CC-BELL== */
 </script>
 <script src="/cc-account.js" defer></script>
 </body>

@@ -563,6 +563,32 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 .spot-nums .num{font-size:22px}
 .spot-nums .lbl{color:var(--muted);font-size:11px;letter-spacing:.05em;text-transform:uppercase;margin-top:2px}
 </style>
+<style>
+/* Dec 10, 2026 late (Troy live): no bare "…" loading pills — a badge or
+   market pill with nothing real to say is simply not shown. */
+#ccNotifCount:empty{display:none!important}
+.pill:empty{display:none!important}
+#ccPushHealth:empty{display:none!important}
+/* Phone width (390px): bell / avatar / hit-list buttons stay reachable,
+   nothing pushes sideways. !important because cc-design.css loads after. */
+@media(max-width:768px){
+  .topbar>div:first-child{flex-wrap:wrap!important;row-gap:8px!important}
+  .topbar h2{flex:1 1 100%!important;min-width:0!important}
+  #ccNotifBtn{flex:none!important;min-height:40px}
+  #ccNotifPanel{left:0!important;right:0!important;width:auto!important;min-width:0!important;max-width:100%!important}
+  .hit-row{flex-wrap:wrap!important;gap:6px 10px!important}
+  .hit-addr{min-width:0!important;overflow-wrap:break-word}
+  .hit-meta{margin-left:0!important;white-space:normal!important}
+  .sec-title{flex-wrap:wrap!important}
+  .sec-title .btn{float:none!important;margin-left:auto}
+  .cards{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))!important}
+  .mkts{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))!important}
+  .qs-grid{grid-template-columns:1fr!important}
+  .content{overflow-x:hidden}
+  .search-box input{min-width:0!important}
+  #ccPushHealth{order:5}
+}
+</style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />
 <meta name="theme-color" content="#050a14" />
@@ -627,9 +653,9 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
     <div class="topbar">
       <div style="display:flex;align-items:center;gap:12px;position:relative">
         <h2 style="margin-bottom:0;flex:1">Where would you like to invest?</h2>
-        <button class="btn" id="ccNotifBtn" type="button" title="Notifications — open alerts">🔔 <span id="ccNotifCount">…</span></button>
+        <button class="btn" id="ccNotifBtn" type="button" title="Notifications — open alerts">🔔 <span id="ccNotifCount"></span></button>
         <div id="ccNotifPanel" class="hidden"></div>
-        <span id="ccPushHealth" style="font-size:12px;color:var(--muted)">Push: checking…</span>
+        <span id="ccPushHealth" style="font-size:12px;color:var(--muted)"></span>
         <button class="theme-toggle" id="themeToggleTop" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
         <span data-cc-account></span>
       </div>
@@ -669,12 +695,12 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
                workflows list (Published → ● LIVE, otherwise DRAFT;
                "…" while loading, "—" when the list cannot be read).
                No hardcoded status and no date ever lives here again. -->
-          <div class="mkt"><div class="mkt-name">Birmingham</div><span class="pill pill-draft" id="mktPill-alabama">…</span></div>
-          <div class="mkt"><div class="mkt-name">Indianapolis</div><span class="pill pill-draft" id="mktPill-indianapolis">…</span></div>
-          <div class="mkt"><div class="mkt-name">Cleveland</div><span class="pill pill-draft" id="mktPill-cleveland">…</span></div>
-          <div class="mkt"><div class="mkt-name">Kansas City</div><span class="pill pill-draft" id="mktPill-kansascity">…</span></div>
-          <div class="mkt"><div class="mkt-name">Charlotte · Carolina</div><span class="pill pill-draft" id="mktPill-carolina">…</span></div>
-          <div class="mkt"><div class="mkt-name">Jacksonville</div><span class="pill pill-draft" id="mktPill-florida">…</span></div>
+          <div class="mkt"><div class="mkt-name">Birmingham</div><span class="pill pill-draft" id="mktPill-alabama"></span></div>
+          <div class="mkt"><div class="mkt-name">Indianapolis</div><span class="pill pill-draft" id="mktPill-indianapolis"></span></div>
+          <div class="mkt"><div class="mkt-name">Cleveland</div><span class="pill pill-draft" id="mktPill-cleveland"></span></div>
+          <div class="mkt"><div class="mkt-name">Kansas City</div><span class="pill pill-draft" id="mktPill-kansascity"></span></div>
+          <div class="mkt"><div class="mkt-name">Charlotte · Carolina</div><span class="pill pill-draft" id="mktPill-carolina"></span></div>
+          <div class="mkt"><div class="mkt-name">Jacksonville</div><span class="pill pill-draft" id="mktPill-florida"></span></div>
         </div>
         <div id="spotlightZone" data-cc-skeleton="2"></div>
         <div id="hitListZone" data-cc-skeleton="3"></div>
@@ -683,18 +709,17 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
         <div class="cards">
           <div class="card"><div class="num" id="statLeads">…</div><div class="lbl">My Leads</div></div>
           <div class="card"><div class="num" id="statBuyers">…</div><div class="lbl">Active Buyers</div></div>
-          <div class="card"><div class="num" id="statHedge">…</div><div class="lbl">Hedge Funds</div></div>
-          <div class="card"><div class="num" id="statTraced">…</div><div class="lbl">Skip Traced</div></div>
+          <!-- Dec 10, 2026 late (Troy): Hedge Funds "—" and Skip Traced 0 tiles
+               removed — no hedge-fund list exists, and the traced count only
+               read this browser's saved leads, not the Command Center. No
+               tile is better than a fake number. -->
         </div>
         <div class="sec-title">⚡ Quick Searches</div>
         <div class="qs-grid">
           <div class="qs-card" onclick="quickSearch('Indianapolis')"><div class="t">🏘️ Indianapolis Leads</div><div class="d">View all Indy leads</div></div>
-          <div class="qs-card" onclick="quickSearch('Cleveland')"><div class="t">🏘️ Cleveland Leads</div><div class="d">View all Cleveland leads</div></div>
-          <div class="qs-card" onclick="quickSearch('Kansas City')"><div class="t">🏘️ Kansas City Leads</div><div class="d">View all KC leads</div></div>
           <div class="qs-card" onclick="quickSearch('Charlotte')"><div class="t">🏘️ Charlotte Leads</div><div class="d">View all Charlotte leads</div></div>
           <div class="qs-card" onclick="quickSearch('Greenville')"><div class="t">🏘️ Greenville Leads</div><div class="d">View all Greenville leads</div></div>
           <div class="qs-card" onclick="quickSearch('Birmingham')"><div class="t">🏘️ Birmingham Leads</div><div class="d">View all Birmingham leads</div></div>
-          <div class="qs-card" onclick="quickSearch('Jacksonville')"><div class="t">🏘️ Jacksonville Leads</div><div class="d">View all Jax leads</div></div>
           <div class="qs-card" onclick="showPage('buyers')"><div class="t">🤝 Buyer Match Ai</div><div class="d">AI-ranked cash buyers for any property</div></div>
           <div class="qs-card" onclick="showPage('paste')"><div class="t">📋 Paste New Leads</div><div class="d">Import from spreadsheet</div></div>
         </div>
@@ -1154,10 +1179,10 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
              so nothing here fakes a search over them. -->
         <div class="card" style="margin-bottom:14px;border:1px solid var(--accent)">
           <div style="font-weight:800;font-size:15px;margin-bottom:6px">🏛️ Leads now come county-direct — no search needed here</div>
-          <p style="color:var(--muted);font-size:13px;margin:0;line-height:1.6">The old List Builder search ran on the PropertyReach API credit pool Troy banned on Dec 3 (balance 0 since Dec 4), so it has been retired — <b>no credits will be spent here</b>. Indianapolis, Carolina, and Birmingham are stocked automatically from county GIS and code-violation lists, with phones through the PropertyReach 60K plan. The filters below stay as a picture of the lanes we pull; the sellers themselves land in Contacts and Conversations, already screened and enrolled.</p>
+          <p style="color:var(--muted);font-size:13px;margin:0;line-height:1.6">You don't need to search for leads here anymore. Indianapolis, Carolina, and Birmingham fill up on their own every day from county records and code-violation lists, with phone numbers already attached. The sellers land in Contacts and Conversations, screened and ready to work. The list below just shows the kinds of houses we go after.</p>
         </div>
         <div class="card" style="margin-bottom:14px">
-          <p style="color:var(--muted);font-size:13px;margin-bottom:12px">The lanes below are the targeting we run county-direct. This panel no longer searches a credit database.</p>
+          <p style="color:var(--muted);font-size:13px;margin-bottom:12px">These are the kinds of houses we pull for you — code violations first, then the rest.</p>
           <div style="margin-bottom:14px">
             <label class="lbl" style="margin-bottom:8px;display:block">⚡ One-Click Recipes <span style="color:var(--muted);font-weight:400">(the system's lanes — pick one, or stack 2+ and a property must match them ALL)</span></label>
             <div style="display:flex;gap:8px;flex-wrap:wrap" id="lbRecipes">
@@ -1168,8 +1193,8 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
               <button class="btn small ghost lb-recipe" data-r="waterShutoff" disabled title="Runs on county water-shutoff lists pulled weekly (Indianapolis + Greenville) — those sellers land in the Command Center tagged, not in this search database">💧 Water Shutoff <span class="lb-lane">county lane</span></button>
               <button class="btn small ghost lb-recipe" data-r="probate" disabled title="Runs on county probate lists (Pitt County on file + weekly pull) — those sellers land in the Command Center tagged, not in this search database">🕊️ Probate / Inherited <span class="lb-lane">county lane</span></button>
             </div>
-            <div id="lbRecipePreview" style="margin-top:8px;font-size:12px;color:var(--muted)">These recipes are the lanes the county-direct pulls target — they are shown for reference and do not run a credit search.</div>
-            <p style="color:var(--muted);font-size:12px;margin:8px 0 0">⚠️ Code Violation · 💧 Water Shutoff · 🕊️ Probate run on county lists we pull every Monday — those sellers land in the Command Center tagged and get worked from there. That data isn't in this search database, so there's no button here faking a count for them.</p>
+            <div id="lbRecipePreview" style="margin-top:8px;font-size:12px;color:var(--muted)">Shown so you can see what we're pulling — the leads arrive on their own.</div>
+            <p style="color:var(--muted);font-size:12px;margin:8px 0 0">⚠️ Code Violation · 💧 Water Shutoff · 🕊️ Probate run on county lists we pull every Monday — those sellers land in the Command Center tagged and get worked from there. There's no button to press — it happens on its own.</p>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px">
             <div>
@@ -1205,8 +1230,8 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
             </div>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-            <button class="btn primary" id="lbSearchBtn" disabled title="Retired — this search ran on the banned API credit pool. Leads are stocked county-direct automatically.">🏛️ Search retired — leads stocked automatically</button>
-            <span style="font-size:11px;color:var(--muted)">No credits are spent here.</span>
+            <button class="btn primary" id="lbSearchBtn" disabled title="Leads arrive on their own — nothing to search here.">🏛️ Search retired — leads stocked automatically</button>
+            <span style="font-size:11px;color:var(--muted)">Nothing to pay for here.</span>
           </div>
           <div id="lbStatus" style="margin-top:12px;font-size:13px"></div>
         </div>
@@ -1872,8 +1897,6 @@ async function searchPropertyPR(address, statusEl, resultsEl){
        matched — is the test. */
     let lead = null;
     let realieError = null;   // Realie feed error (NOT a clean miss)
-    let prUpstream = null;    // data-api upstream {status, message}
-    let prHttpFailed = false; // data-api HTTP non-OK (e.g. key missing)
     try{
       const reResp = await fetch('/.netlify/functions/realie-comps?address=' + encodeURIComponent(address));
       if(reResp.ok){
@@ -1890,20 +1913,11 @@ async function searchPropertyPR(address, statusEl, resultsEl){
         realieError = 'http-' + reResp.status;
       }
     }catch(e){ realieError = 'fetch-failed'; }
-    if(!lead){
-      // data provider is the fallback (DealMachine removed Nov 4).
-      const prResp = await fetch('/.netlify/functions/data-api?address=' + encodeURIComponent(address));
-      if(prResp.ok){
-        const pj = await prResp.json();
-        if(pj && pj.matched && pj.property){
-          lead = propertyReachToLead(pj, address);
-        } else if(pj && pj.upstream){
-          prUpstream = pj.upstream;
-        }
-      } else {
-        prHttpFailed = true;
-      }
-    }
+    /* Dec 10, 2026 late (Troy hard lock): NO fallback lookup. The old
+       second feed here was the banned PropertyReach API 1,000 pool
+       (balance 0) — the fetch is gone, not just skipped, so no click
+       can ever spend from it. Realie, already loaded above, is the
+       only property lookup. */
     if(!lead){
       /* A dead upstream is not a missing house: when BOTH feeds fail
          (data-api quota 403 / HTTP failure AND a Realie feed error),
@@ -1911,9 +1925,8 @@ async function searchPropertyPR(address, statusEl, resultsEl){
          — the address may exist and the lookup simply could not run.
          A clean Realie miss (404 / no property block) means the
          address is not on record, and the plain message stands. */
-      const prQuota = (prUpstream && Number(prUpstream.status) === 403) || prHttpFailed;
-      if(prQuota && realieError){
-        statusEl.innerHTML = '<span style="color:var(--red)">Property lookup is unavailable right now — the property-data feed returned a quota error (upstream 403) and Realie returned "' + esc(String(realieError)) + '". This does not mean the address doesn\'t exist — try again later.</span>';
+      if(realieError){
+        statusEl.innerHTML = '<span style="color:var(--red)">Property lookup is unavailable right now. That does not mean the address doesn\'t exist — try again in a few minutes.</span>';
         return;
       }
       statusEl.innerHTML = '<span style="color:var(--muted)">No property found for "' + esc(address) + '". Try the full address with city, state, ZIP.</span>';
@@ -2506,7 +2519,7 @@ function lbUpdateRecipePreview(){
   }
   const names = lbRecipeSignals(keys).join(' + ');
   let txt = '⚡ Recipe stack armed: ' + names + (keys.length > 1 ? ' — a property must match ALL of them (AND stack).' : '.');
-  txt += ' Runs as ONE search (1 credit — same as a manual build; this database has no free count, so match counts land with the results).';
+  txt += ' These houses come in on their own from county records.';
   if(lbLastRecipeCounts){
     txt += ' Last pull: ' + lbLastRecipeCounts.stacked + ' of ' + lbLastRecipeCounts.total + ' returned matched the full stack.';
   }
@@ -2571,7 +2584,7 @@ function prSearchFilters(){
    document the lanes — but nothing calls a credit endpoint. */
 async function prRunListSearch(){
   const statusEl = document.getElementById('lbStatus');
-  if(statusEl) statusEl.innerHTML = '<span style="color:var(--muted)">🏛️ This search is retired — it ran on the banned API credit pool (balance 0). Leads are stocked automatically county-direct (GIS / code violations + the 60K plan). No credits were spent.</span>';
+  if(statusEl) statusEl.innerHTML = '<span style="color:var(--muted)">🏛️ Leads arrive on their own from county records — check Contacts and Conversations for today\'s sellers.</span>';
   return null;
 }
 function renderListBuilderResults(){
@@ -2858,9 +2871,12 @@ function updateStats(){
      dashboard or its assets, so this tile printed a fake 0 forever.
      No hedge-fund data source exists yet — show an honest dash,
      never an invented count. */
+  /* Dec 10, 2026 late: both tiles are off the dashboard (see Overview
+     markup). Guards stay so nothing throws if old markup is cached. */
   var _hedgeEl = document.getElementById('statHedge');
-  if(_hedgeEl){ _hedgeEl.textContent = (typeof HEDGE_FUNDS!=='undefined' && HEDGE_FUNDS.length) ? HEDGE_FUNDS.length : '—'; _hedgeEl.title = 'No hedge-fund list loaded yet'; }
-  document.getElementById('statTraced').textContent = leads.filter(l=>l.traced).length;
+  if(_hedgeEl){ _hedgeEl.textContent = (typeof HEDGE_FUNDS!=='undefined' && HEDGE_FUNDS.length) ? HEDGE_FUNDS.length : '—'; }
+  var _tracedEl = document.getElementById('statTraced');
+  if(_tracedEl) _tracedEl.textContent = leads.filter(l=>l.traced).length;
 }
 
 /* ============ LEAD DETAIL MODAL ============ */
@@ -3729,35 +3745,15 @@ async function loadMortgageInfo(l){
       + '</div><p style="color:var(--muted);font-size:11px;margin-top:8px">Balances are estimates — verified payoff only at title.</p>';
     return;
   }
-  const fullAddr = [l.address, l.city, l.state, l.zip].filter(Boolean).join(', ');
-  if(!fullAddr){ box.innerHTML = '<p style="color:var(--muted);font-size:13px">No address to look up.</p>'; return; }
-  try{
-    const resp = await fetch('/.netlify/functions/data-api?address=' + encodeURIComponent(fullAddr));
-    if(!resp.ok) throw new Error('HTTP ' + resp.status);
-    const pj = await resp.json();
-    if(!pj.matched || !pj.property){
-      box.innerHTML = '<p style="color:var(--muted);font-size:13px">No property data found.</p>';
-      return;
-    }
-    const p = pj.property;
-    // Cache PR mortgage on the lead
-    if(p.mortgage){ l.prMortgage = p.mortgage; }
-    if(p.freeAndClear !== undefined) l.freeAndClear = p.freeAndClear;
-    saveState();
-    if(currentLeadId === l.id && p.mortgage){ openLead(l.id); return; }
-    const m = p.mortgage || {};
-    const hasData = !!(m.lender || m.originalAmount || m.balance);
-    box.innerHTML = hasData
-      ? '<div class="prop-grid">'
-        + '<div class="prop-chip"><span class="k">Lender</span><span class="v">' + esc(m.lender || '—') + '</span></div>'
-        + '<div class="prop-chip"><span class="k">Original Loan</span><span class="v">' + fmtMoney(m.originalAmount) + '</span></div>'
-        + '<div class="prop-chip"><span class="k">Est. Balance</span><span class="v">' + fmtMoney(m.balance) + '</span></div>'
-        + '<div class="prop-chip"><span class="k">Foreclosure</span><span class="v">' + (p.preForeclosure ? '<span class="badge red">⚠️ Pre-Foreclosure</span>' : '<span class="badge gray">No foreclosure</span>') + '</span></div>'
-        + '</div><p style="color:var(--muted);font-size:11px;margin-top:8px">Balances are estimates — verified payoff only at title.</p>'
-      : '<div style="padding:10px;background:var(--panel2);border-radius:8px"><span class="badge green">✓ Free & Clear</span> <span style="color:var(--muted);font-size:13px">No active liens found.</span></div>';
-  }catch(e){
-    box.innerHTML = '<p style="color:var(--muted);font-size:13px">Mortgage lookup unavailable.</p>';
+  /* Dec 10, 2026 late: no live mortgage lookup — the only feed this
+     ever called was the banned API 1,000 pool. What is already on
+     the lead is shown; nothing on file says so plainly, and "free &
+     clear" is only ever said when the record itself says it. */
+  if(l.freeAndClear === true){
+    box.innerHTML = '<div style="padding:10px;background:var(--panel2);border-radius:8px"><span class="badge green">✓ Free & Clear</span> <span style="color:var(--muted);font-size:13px">No mortgage on the record we hold. Verified payoff only at title.</span></div>';
+    return;
   }
+  box.innerHTML = '<p style="color:var(--muted);font-size:13px">No mortgage info on file for this house yet. Run comps and anything on the property record fills in there; the verified payoff always comes from title.</p>';
 }
 function mortgageInfoHtml(d){
   if(!d || !d.hasData){
@@ -3787,24 +3783,30 @@ async function loadPropertyRecordsPanel(l){
   const box = document.getElementById('propertyRecordsBox');
   if(!box) return;
   const title = '<div class="sec-title" style="font-size:14px;margin-top:14px">📋 Property Records</div>';
-  box.innerHTML = title + '<p style="color:var(--muted);font-size:13px">Loading ownership records & verified comps…</p>';
-  const fullAddr = [l.address, l.city, l.state, l.zip].filter(Boolean).join(', ');
-  if(!fullAddr){
-    box.innerHTML = title + '<p style="color:var(--muted);font-size:13px">No address to look up.</p>';
-    return;
-  }
-  try{
-    const resp = await fetch('/.netlify/functions/data-api?address=' + encodeURIComponent(fullAddr));
-    if(!resp.ok) throw new Error('HTTP ' + resp.status);
-    const d = await resp.json();
-    if(!d.matched){
-      box.innerHTML = title + listingPassBanner(l) + '<p style="color:var(--muted);font-size:13px">No ownership records found for this address.</p>';
-      return;
-    }
-    box.innerHTML = listingPassBanner(l) + propertyRecordsPanelHtml(d, l);
-  }catch(e){
-    box.innerHTML = title + '<p style="color:var(--muted);font-size:13px">Ownership records unavailable right now.</p>';
-  }
+  /* Dec 10, 2026 late: this panel used to fetch the banned API 1,000
+     pool on every lead open. It now shows only what the Command
+     Center already holds on the lead — no lookup, no credits, and
+     no pretending a dead feed checked anything. Comps live on the
+     Comps tab / Run Comps, untouched. */
+  const chip = (k,v)=> (v==null||v===''||v===false) ? '' : '<div class="prop-chip"><span class="k">'+k+'</span><span class="v">'+v+'</span></div>';
+  const owner = l.ownerName || [l.owner1Name, l.owner2Name].filter(Boolean).join(' & ');
+  const chips = [
+    chip('Owner', owner ? esc(owner) : null),
+    chip('Occupancy', l.absenteeOwner === true ? 'Absentee owner' : (l.ownerOccupied === true ? 'Owner occupied' : null)),
+    chip('Mortgage', l.freeAndClear === true ? '<span style="color:var(--green)">✓ Free & Clear</span>' : (l.prMortgage && l.prMortgage.lender ? esc(l.prMortgage.lender) : null)),
+    chip('County Value', l.assessedValue != null ? fmtMoney(l.assessedValue) : null),
+    chip('APN / Parcel', l.apn ? esc(l.apn) : null),
+    chip('Beds / Baths', (l.bedrooms != null || l.bathrooms != null) ? (l.bedrooms != null ? l.bedrooms : '—') + ' bd · ' + (l.bathrooms != null ? l.bathrooms : '—') + ' ba' : null),
+    chip('Sq Ft', l.sqft ? Number(l.sqft).toLocaleString() : null),
+    chip('Year Built', l.yearBuilt || null),
+    chip('Lot Size', l.lotSqft ? Number(l.lotSqft).toLocaleString() + ' sqft' : (l.lotAcres ? l.lotAcres + ' acres' : null)),
+    chip('Last Sale', l.lastSaleDate ? fmtDate(l.lastSaleDate) + (l.lastSalePrice != null ? ' · ' + fmtMoney(l.lastSalePrice) : '') : null),
+    chip('Zoning', l.zoning ? esc(l.zoning) : null)
+  ].filter(Boolean).join('');
+  box.innerHTML = title + listingPassBanner(l)
+    + (chips ? '<div class="prop-grid">' + chips + '</div>'
+             : '<p style="color:var(--muted);font-size:13px">No property records on file for this lead yet — run comps and the house facts come back with them.</p>')
+    + (l.legalDescription ? '<div style="margin-top:10px;font-size:12px;color:var(--muted)"><strong>📜 Legal:</strong> ' + esc(String(l.legalDescription).slice(0, 300)) + '</div>' : '');
 }
 function propertyRecordsPanelHtml(d, l){
   const p = d.property || {};
@@ -3936,37 +3938,27 @@ function leadMaoLao(l){
   const mao = Math.max(0, roundHalfEven((arv - repairs) * _em.multiplier));
   return { mao: mao, lao: roundHalfEven(mao * 0.70) };
 }
+/* RETIRED Dec 10, 2026 (Troy, Dec 3: "We do not use the thousand at
+   all. We only use from the 60K."). Every skip-trace button on this
+   page posted to the data-skiptrace function, whose own header says
+   what it is: api.propertyreach.com /v1/skip-trace, "2 API credits
+   per successful call" — the banned 1,000-credit API pool, not the
+   Core 60K plan. Balance 0 since Dec 4, so a tap could only fail
+   today, and spend banned credits the day the pool was ever
+   refilled. The fetches are GONE from all three call sites
+   (traceAllLeads / traceLead / runSkipTrace), same as the retired
+   List Builder search above: no button, console call or re-enable
+   can spend an API credit from here. The buttons themselves stay
+   for now — Troy ordered the dead skip-trace buttons removed LAST,
+   after everything else — they just say plainly that they are off.
+   Skip trace itself is unchanged and still PropertyReach only: the
+   Core 60K in-app Trace, which is how leads arrive with phones.
+   (Checked at the same time: data-verify is NOT this pool — it is
+   the free, keyless Cuyahoga County ArcGIS sale cross-check, no
+   provider key and no credits, so runCountyVerify stays.) */
 async function traceAllLeads(){
-  const untraced = leads.filter(l=>!l.traced);
-  if(!untraced.length){ toast('All leads already traced'); return; }
-  if(!confirm('Skip trace '+untraced.length+' lead(s)? Each trace uses data credits.')) return;
-  let ok=0, fail=0;
-  for(let i=0;i<untraced.length;i++){
-    const l = untraced[i];
-    toast('Tracing '+(i+1)+' of '+untraced.length+': '+l.address);
-    try{
-      const resp = await fetch('/.netlify/functions/data-skiptrace', {
-        method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ streetAddress: l.address, city: l.city, state: l.state, zip: l.zip })
-      });
-      if(!resp.ok) throw new Error('HTTP ' + resp.status);
-      const d = await resp.json();
-      // PR skip trace has NO line-type — mark as Unknown, never assume mobile
-      const ownerName = (d.persons && d.persons[0]) ? [d.persons[0].firstName, d.persons[0].lastName].filter(Boolean).join(' ') : '';
-      const phones = (d.phones || []).map(p => ({
-        number: p.phone, type: 'Unknown', dnc: false,
-        carrier: '', owner: ownerName
-      }));
-      l.phones = phones; l.traced = true;
-      if(ownerName && !l.ownerName) l.ownerName = ownerName;
-      if(l.status==='New Lead') l.status = 'Skip Traced';
-      traceHistory.unshift({address:l.address, hit:phones.length>0, mobiles:phones.filter(p=>!p.dnc).length, at:new Date().toISOString()});
-      ok++;
-    }catch(e){ fail++; }
-  }
-  saveState(); renderLeads(); renderRecentLeads(); updateStats(); renderTraceHistory();
-  var mobCt = untraced.reduce(function(n,l){ return n + leadMobilePhones(l).length; }, 0);
-  toast('Traced '+ok+' lead(s)'+(fail?' — '+fail+' failed':'')+' — '+mobCt+' mobile number(s) found');
+  toast('Skip trace is off here. Leads come in with phone numbers already attached, and new traces run in the background, not from this page.');
+  return null;
 }
 /* ============ CSV EXPORT — import-shape columns (List Import round-trip) ============
    Header mirrors the List Import slice's expected shape exactly, so an
@@ -4012,9 +4004,46 @@ function exportLeadsCSV(){
   downloadCSVText(buildImportShapeCSV(leads), 'acquisition-leads.csv');
   toast('Exported '+leads.length+' leads');
 }
+/* ---- Hit List eligibility (Dec 10, 2026 late — Troy live) ----
+   The Hit List was showing junk: "1 TEST ST Indianapolis" 29d,
+   123 Grand St 52d, 2647 Denver Ave Kansas City 43d, 1600
+   Pennsylvania Ave NW Washington 37d. Rules, in order:
+   1. Test / sample / demo addresses never appear.
+   2. Active markets only — Indianapolis, Carolina, Birmingham.
+      A lead whose market cannot be confirmed active (Kansas City,
+      Cleveland, Jacksonville, Washington, or no place at all) is
+      not on TODAY'S list. It is NOT deleted; it stays in My Leads.
+   3. Age alone never purges a real deal: anything being worked
+      (contacted, appointment set, under contract, or with
+      activity on it) stays however old it is. Only a lead still
+      sitting untouched as "New Lead" more than 21 days after it
+      arrived drops off today's list — that is stale stock, not a
+      deal in play, and it also stays in My Leads. */
+function ccHitListEligible(l, now){
+  if(!l) return false;
+  var addr = String(l.address || '').trim();
+  if(!addr) return false;
+  if(/\b(test|testing|sample|demo|example|fake|placeholder|dummy|asdf|xxx)\b/i.test(addr + ' ' + String(l.city || ''))) return false;
+  if(l.status === 'Dead' || l.status === 'Closed') return false;
+  var place = (String(l.market || '') + ' ' + String(l.city || '')).toLowerCase();
+  var state = String(l.state || '').trim().toUpperCase();
+  if(/kansas city|cleveland|jacksonville|washington|dayton|florida|ohio/.test(place)) return false;
+  var active = /indianapolis|indy|carolina|charlotte|greenville|birmingham|alabama/.test(place)
+    || state === 'IN' || state === 'NC' || state === 'SC' || state === 'AL';
+  if(!active) return false;
+  /* Phones on file do NOT count as worked — stocked leads arrive
+     with phones attached and still sit untouched. */
+  var worked = (l.status && l.status !== 'New Lead')
+    || l.appointmentAt || l.closingDate
+    || l.lastActivityAt || l.lastContactedAt || l.contactedAt || l.updatedAt;
+  if(worked) return true;
+  var t = Date.parse(l.addedAt || '');
+  if(isNaN(t)) return true; /* no date on file is not proof of staleness */
+  return ((now || Date.now()) - t) <= 21 * 86400000;
+}
 function hitListLeads(){
   const all = (typeof leads !== 'undefined' && leads) ? leads : [];
-  const open = all.filter(l => l.status !== 'Dead' && l.status !== 'Closed');
+  const open = all.filter(l => ccHitListEligible(l));
   const scored = open.map(l => ({ l: l, ws: wholesaleScore(l) })).filter(x => x.ws.score >= 550).sort((a, b) => b.ws.score - a.ws.score).slice(0, 5).map(x => x.l);
   const stale = open.filter(l => l.status === 'New Lead' && daysSince(l.addedAt) >= 3).sort((a, b) => new Date(a.addedAt) - new Date(b.addedAt)).slice(0, 5);
   const seen = {};
@@ -4075,13 +4104,13 @@ function downloadListImportOutcome(){
   a.download = 'list-import-outcome.csv'; a.click();
 }
 
-/* ============ SKIP TRACE ============
-   Live skip trace runs through the server-side data feed
-   (/.netlify/functions/data-skiptrace, key in Netlify env only).
-   No skip-trace key is ever stored in this browser. */
+/* ============ SKIP TRACE — OFF HERE (Dec 10, 2026) ============
+   See the RETIRED note on traceAllLeads above: these buttons ran on
+   the banned API credit pool, so the fetches are gone. Traces run
+   on the 60K plan; leads arrive with phones attached. */
 function updateProviderStatus(){
   const el = document.getElementById('stKeyStatus');
-  if(el) el.innerHTML = '<span class="badge green">Data feed active</span>';
+  if(el) el.innerHTML = '<span class="badge gray">Off here — leads arrive with phones attached</span>';
 }
 /* Map a property-lookup response onto the lead.
    Legacy: mapped dealmachine-lookup responses. DealMachine removed Nov 4. */
@@ -4140,66 +4169,15 @@ function applyEnrichmentToLead(l, d){
   if(d.ownerName && !l.ownerName) l.ownerName = d.ownerName;
 }
 async function traceLead(id){
-  const l = leads.find(x=>x.id===id); if(!l) return;
-  toast('Tracing '+l.address+'...');
-  try{
-    const resp = await fetch('/.netlify/functions/data-skiptrace', {
-      method: 'POST', headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ streetAddress: l.address, city: l.city, state: l.state, zip: l.zip })
-    });
-    if(!resp.ok) throw new Error('HTTP ' + resp.status);
-    const d = await resp.json();
-    if(!d.matched){ toast('No phones found'); return; }
-    // PR skip trace has NO line-type — mark Unknown, never assume mobile
-    const ownerName = (d.persons && d.persons[0]) ? [d.persons[0].firstName, d.persons[0].lastName].filter(Boolean).join(' ') : '';
-    const phones = (d.phones || []).map(p => ({
-      number: p.phone,
-      type: 'Unknown',
-      dnc: false,
-      carrier: '',
-      owner: ownerName
-    }));
-    l.phones = phones;
-    l.traced = true;
-    if(ownerName && !l.ownerName) l.ownerName = ownerName;
-    if(l.status==='New Lead') l.status = 'Skip Traced';
-    traceHistory.unshift({address:l.address, hit:phones.length>0, mobiles:0, at:new Date().toISOString()});
-    saveState(); renderLeads(); renderRecentLeads(); updateStats(); renderTraceHistory();
-    if(currentLeadId===id) openLead(id); // refresh modal
-    toast(phones.length ? `Found ${phones.length} phone number(s) — verify mobile before texting` : 'No phones found');
-  }catch(e){
-    toast('Trace failed: '+e.message);
-  }
+  toast('Skip trace is off here. Leads come in with phone numbers already attached, and new traces run in the background, not from this page.');
+  return null;
 }
 async function runSkipTrace(){
-  const address = document.getElementById('stAddress').value.trim();
-  const city = document.getElementById('stCity').value.trim();
-  const state = document.getElementById('stState').value.trim().toUpperCase();
-  const zip = document.getElementById('stZip').value.trim();
-  if(!address||!city||!state||!zip){ toast('Fill in all address fields'); return; }
   const box = document.getElementById('stResults');
-  box.innerHTML = '<p style="color:var(--muted)">Tracing...</p>';
-  try{
-    const resp = await fetch('/.netlify/functions/data-skiptrace', {
-      method: 'POST', headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ streetAddress: address, city, state, zip })
-    });
-    if(!resp.ok) throw new Error('HTTP ' + resp.status);
-    const d = await resp.json();
-    // PR skip trace has NO line-type — mark Unknown
-    const ownerName = (d.persons && d.persons[0]) ? [d.persons[0].firstName, d.persons[0].lastName].filter(Boolean).join(' ') : '';
-    const phones = (d.phones || []).map(p => ({
-      number: p.phone, type: 'Unknown', dnc: false,
-      carrier: '', owner: ownerName
-    }));
-    traceHistory.unshift({address, hit:phones.length>0, mobiles:0, at:new Date().toISOString()});
-    saveState(); renderTraceHistory();
-    box.innerHTML = phones.length
-      ? `<div class="sec-title" style="font-size:14px">✓ Owner found</div><p style="color:var(--muted);font-size:12px">Line type unknown — verify mobile before texting.</p>` + phones.map(p=>`<div class="phone-item"><span class="pn">${esc(p.number)}</span><span><span class="badge gray">Unknown type</span><br><small style="color:var(--muted)">${esc(p.owner)}</small></span></div>`).join('')
-      : '<p style="color:var(--muted)">No phones found for this address.</p>';
-  }catch(e){
-    box.innerHTML = `<p style="color:var(--red)">Trace failed: ${esc(e.message)}</p>`;
-  }
+  const msg = 'Skip trace is off here. Leads come in with phone numbers already attached, and new traces run in the background, not from this page.';
+  if(box) box.innerHTML = '<p style="color:var(--muted)">' + esc(msg) + '</p>';
+  else toast(msg);
+  return null;
 }
 function renderTraceHistory(){
   const tb = document.getElementById('traceHistoryBody');
@@ -4249,23 +4227,24 @@ async function runBuyerMatch(prefill){
   results.innerHTML = '';
   let subj = (prefill && prefill.city) ? { city: prefill.city, state: prefill.state, zip: prefill.zip||'' } : bmParseAddress(address);
   let price = parseFloat(document.getElementById('bmPrice').value) || (prefill && prefill.price) || 0;
-  // Enrich from data provider property lookup (value, beds, type)
+  /* Dec 10, 2026 late: no enrichment lookup — that fetch was the
+     banned API 1,000 pool. If this house is already a saved lead,
+     its on-file value / type / facts are used; otherwise matching
+     runs honestly on the typed address and price alone. */
   let propType = '';
   try {
-    const r = await fetch('/.netlify/functions/data-api?address=' + encodeURIComponent(address));
-    const pj = await r.json();
-    const d = pj && pj.matched ? pj.property : null;
-    if(d){
-      const val = d.marketValue || d.estimatedValue;
-      if(!price && val) price = val;
-      if(d.propertyType) propType = d.propertyType;
-      const pa = bmParseAddress(pj.address || address);
-      subj = { city: subj.city || pa.city, state: subj.state || pa.state, zip: subj.zip || pa.zip };
-      document.getElementById('bmPropSummary').innerHTML = `<div style="background:var(--panel2,#16233c);border:1px solid var(--line,#22345a);border-radius:10px;padding:10px 12px;font-size:13px">🏠 <strong>${esc(pj.address || address)}</strong> · Est. value <strong>$${(val||0).toLocaleString()}</strong> · ${d.beds||'—'} bd / ${d.baths||'—'} ba · ${esc(d.propertyType||'')} · Built ${d.yearBuilt||'—'}</div>`;
+    const _norm = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const _known = (typeof leads !== 'undefined' && leads ? leads : []).find(x => x.address && _norm(address).indexOf(_norm(x.address)) === 0);
+    if(_known){
+      const val = _known.arv || _known.estimatedValue || _known.value || 0;
+      if(!price && val) price = Number(val) || 0;
+      propType = _known.propertyType || '';
+      subj = { city: subj.city || _known.city || '', state: subj.state || _known.state || '', zip: subj.zip || _known.zip || '' };
+      document.getElementById('bmPropSummary').innerHTML = `<div style="background:var(--panel2,#16233c);border:1px solid var(--line,#22345a);border-radius:10px;padding:10px 12px;font-size:13px">🏠 <strong>${esc(address)}</strong>${val ? ' · On-file value <strong>$' + Number(val).toLocaleString() + '</strong>' : ''}${_known.bedrooms != null ? ' · ' + _known.bedrooms + ' bd / ' + (_known.bathrooms != null ? _known.bathrooms : '—') + ' ba' : ''}${propType ? ' · ' + esc(propType) : ''}</div>`;
     } else {
       document.getElementById('bmPropSummary').innerHTML = '';
     }
-  } catch(e){ /* lookup is best-effort; matching still runs on the typed address */ }
+  } catch(e){ /* matching still runs on the typed address */ }
   bmSubject = { address, ...subj, price, propertyType: propType };
   const filters = {
     investorType: document.getElementById('bmFInvestor').value,
@@ -6224,11 +6203,11 @@ function renderCompMortgage(){
     return;
   }
   if(compMortSource === 'none'){
-    box.innerHTML = '<p style="color:var(--muted);font-size:13px">No mortgage data found — property records and the mortgage lookup both came back empty. Nothing invented. Enter the amount and lender by hand below as a last resort.</p>' + compMortTakeHtml();
+    box.innerHTML = '<p style="color:var(--muted);font-size:13px">No mortgage data on the property record. Nothing invented — enter the amount and lender by hand below if the seller gives it to you.</p>' + compMortTakeHtml();
   } else if(compMortSource === 'records-none'){
     box.innerHTML = '<p style="color:var(--muted);font-size:13px">No mortgage data in property records for this address. Use the mortgage load below — if that also finds nothing, hand entry opens as a last resort.</p>' + compMortTakeHtml();
   } else if(compMortSource === 'lookup-none'){
-    box.innerHTML = '<p style="color:var(--muted);font-size:13px">Mortgage lookup found nothing for this address. Load verified comps so property records can fill the mortgage block.</p>' + compMortTakeHtml();
+    box.innerHTML = '<p style="color:var(--muted);font-size:13px">No mortgage data yet. Load verified comps so the property record can fill the mortgage block.</p>' + compMortTakeHtml();
   } else {
     box.innerHTML = '<p style="color:var(--muted);font-size:13px">No mortgage data yet — it fills automatically when verified comps load.</p>' + compMortTakeHtml();
   }
@@ -6267,7 +6246,7 @@ function applyCompMortgageFromRecords(prop, addr){
   }
   compMortRecordsEmpty = true; compMortFreeClear = false; compMortDetail = null; compMortSource = 'records-none';
   if(amtEl) amtEl.value = ''; if(lenEl) lenEl.value = '';
-  if(msg) msg.textContent = 'No mortgage data in property records — manual load below.';
+  if(msg) msg.textContent = 'No mortgage data on the property record — hand entry is below if the seller gives it to you.';
   renderCompMortgage();
 }
 async function loadCompMortgage(){
@@ -6275,53 +6254,20 @@ async function loadCompMortgage(){
   const msg = document.getElementById('compMortMsg');
   const addr = addrEl ? addrEl.value.trim() : '';
   if(!addr){ if(msg) msg.textContent = 'Enter the property address first.'; return; }
-  if(msg) msg.textContent = 'Loading mortgage data…';
-  const lookupEmpty = ()=>{
-    if(compMortRecordsTried && compMortRecordsEmpty){
-      compMortSource = 'none'; compMortManualMode = true;
-      if(msg) msg.textContent = 'No mortgage data found — property records and mortgage lookup both empty.';
-    } else {
-      compMortSource = 'lookup-none'; compMortManualMode = false;
-      if(msg) msg.textContent = 'Mortgage lookup found nothing — load verified comps for the property-records check.';
-    }
-    renderCompMortgage();
-  };
-  try{
-    const resp = await fetch('/.netlify/functions/data-api?address=' + encodeURIComponent(addr));
-    if(!resp.ok) throw new Error('HTTP ' + resp.status);
-    const pj = await resp.json();
-    if(!pj.matched || !pj.property){
-      compMortLoadedAddr = '';
-      lookupEmpty(); return;
-    }
-    const p = pj.property;
-    compMortLoadedAddr = addr;
-    compMortManualMode = false;
-    if(p.latitude != null && p.longitude != null){ compSubjectLat = Number(p.latitude); compSubjectLng = Number(p.longitude); renderCompMap(); }
-    const m = p.mortgage || {};
-    const hasMortgage = !!(m.lender || m.originalAmount || m.balance) && p.freeAndClear !== true;
-    if(!hasMortgage){
-      compMortFreeClear = true; compMortDetail = null; compMortSource = 'lookup';
-      const a = document.getElementById('compMortAmt'); if(a) a.value = 0;
-      const l = document.getElementById('compMortLender'); if(l) l.value = '';
-      if(msg) msg.textContent = 'No mortgages on record for this address.';
-      renderCompMortgage(); return;
-    }
-    compMortFreeClear = false;
-    const bal = m.balance != null ? m.balance : m.originalAmount;
-    const a = document.getElementById('compMortAmt'); if(a && bal != null) a.value = Math.round(bal);
-    const l = document.getElementById('compMortLender'); if(l && m.lender) l.value = m.lender;
-    if(bal == null && !m.lender){
-      lookupEmpty();
-    } else {
-      compMortDetail = { lender: m.lender || null, amount: bal != null ? Math.round(bal) : null, loanType: null, termMonths: null, dueDate: null, recordedDate: m.recordingDate || null };
-      compMortSource = 'lookup';
-      if(msg) msg.textContent = 'Loaded mortgage on record. Balances are estimates.';
-      renderCompMortgage();
-    }
-  }catch(e){
-    if(msg) msg.textContent = 'Mortgage lookup unavailable right now — try again.';
+  /* Dec 10, 2026 late (Troy hard lock): the separate mortgage lookup
+     was the banned API 1,000 pool — fetch removed outright. Mortgage
+     facts still fill in on their own when comps load the property
+     record (applyCompMortgageFromRecords); if that record carried
+     none, hand entry opens. The comps feed itself is untouched. */
+  if(compMortRecordsTried && compMortRecordsEmpty){
+    compMortSource = 'none'; compMortManualMode = true;
+    if(msg) msg.textContent = 'No mortgage data on the property record — enter it by hand below if the seller gives it to you.';
+  } else if(compMortRecordsTried){
+    if(msg) msg.textContent = 'Mortgage already filled in from the property record above.';
+  } else {
+    if(msg) msg.textContent = 'Run comps first — mortgage facts on the property record fill in on their own.';
   }
+  renderCompMortgage();
 }
 function renderCompTierTable(){
   const box = document.getElementById('compTierTable'); if(!box) return;
@@ -6419,7 +6365,7 @@ function downloadCompReport(){
       mortHtml += kv('Equity vs ARV', '$' + eq.toLocaleString() + ' (' + Math.round(eq/arv*100) + '%)');
     }
   } else if(compMortSource === 'none'){
-    mortHtml = '<p>No mortgage data found — property records and the mortgage lookup both came back empty.</p>';
+    mortHtml = '<p>No mortgage data on the property record.</p>';
   } else {
     mortHtml = '<p>No mortgage data on file for this address.</p>';
   }
@@ -8585,7 +8531,8 @@ var ccNotifMeta = { loadedAt: null, error: null, busy: null, everLoaded: false }
     '#ccNotifPanel{background:#0b1626!important;border:1px solid rgba(0,212,255,.4);color:#e8f4ff;' +
     'width:min(380px,calc(100vw - 24px));min-width:0;max-height:min(70vh,560px);overflow-y:auto;z-index:500;' +
     'border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.7);padding:10px}' +
-    '#ccNotifPanel .ccn-head{display:flex;align-items:center;gap:8px;padding:2px 4px 8px;font-weight:800;color:#fff;cursor:default}' +
+    '#ccNotifPanel .ccn-head{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;padding:2px 4px 8px;font-weight:800;color:#fff;cursor:default}' +
+    '#ccNotifPanel .ccn-alerts-label{flex:none}' +
     '#ccNotifPanel .ccn-tools{display:flex;gap:6px;flex-wrap:wrap;padding:0 4px 10px;border-bottom:1px solid rgba(0,212,255,.18)}' +
     '#ccNotifPanel .ccn-btn{background:rgba(0,212,255,.12);border:1px solid rgba(0,212,255,.4);color:#7fe3ff;' +
     'border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}' +
@@ -8619,37 +8566,89 @@ function ccNotifPhone(p) {
 }
 function ccNotifDir(f) {
   if (!f) return '';
+  var t = String(f.type || '');
+  /* Dec 10, 2026 late ROOT CAUSE (Troy live: "Call stuck unbridged
+     154s — last event: call.hangup; error: inbound-an…"): this used
+     to trust f.dir FIRST, and watchdog call flags carry dir:'in', so
+     a stuck-call never reached the plain-words call path at all and
+     its internal preview printed raw. A call is a call whatever
+     direction it came from — type / trail words win over dir. */
+  if (t !== 'engine-stall' && (/call/i.test(t)
+      || /call\.|unbridged|inbound-answer|call stuck|hung.?up|missed call|voicemail/i.test(String(f.preview || '') + ' ' + String(f.lastEvent || '') + ' ' + String(f.lastError || ''))))
+    return 'call';
   var d = f.dir || '';
   if (d === 'in' || d === 'out' || d === 'call') return d;
-  var t = String(f.type || '');
-  if (/call/.test(t)) return 'call';
   if (t === 'engine-stall') return '';
   if (f.inboundId || f.inboundAt) return 'in';
   return '';
 }
-/* Plain words for a call alert — never the watchdog's internal type
-   or trail ("Call stuck unbridged 83s — last event: ...; AMD: ...").
-   The flag itself carries who answered (agentAnswered / sellerHuman)
-   and the last event, so the sentence is translated from those facts
-   only — "caller hung up" is said only when the record shows a
-   hangup with nobody answering. */
+/* Plain words for a call alert — never the watchdog's internal type,
+   seconds, error codes or trail. Old flags are translated HERE, at
+   render, from whatever facts they carry (type, who answered, and
+   the trail words buried in preview/lastEvent/lastError), so a flag
+   written weeks ago still reads plainly tonight. */
 function ccNotifCallLabel(f) {
   var t = String(f.type || '');
-  var s = (t + ' ' + String(f.preview || '') + ' ' + String(f.lastEvent || '')).toLowerCase();
+  var s = (t + ' ' + String(f.preview || '') + ' ' + String(f.lastEvent || '') + ' ' + String(f.lastError || '')).toLowerCase();
   if (t === 'silent-call') return '📞 Seller answered, call never connected';
-  if (/hangup|hung.?up/.test(String(f.lastEvent || '').toLowerCase()) && f.agentAnswered !== true)
-    return '📞 Caller hung up before it was answered';
-  if (t === 'stuck-call') {
+  if (/hangup|hung.?up/.test(s) && f.agentAnswered !== true)
+    return '📞 Caller hung up before it connected';
+  if (t === 'stuck-call' || /unbridged|inbound-answer|answer-failed/.test(s)) {
     if (f.sellerHuman === true && f.agentAnswered !== true) return '📞 Seller picked up, your side never connected';
     if (f.agentAnswered === true && f.sellerHuman !== true) return '📞 You answered, seller side never came through';
     if (f.agentAnswered === true && f.sellerHuman === true) return '📞 Both sides answered, audio never connected';
-    return '📞 Call rang and never connected';
+    return "📞 Call didn't connect";
   }
   if (/missed|no.?answer|unanswered/.test(s)) return '📞 Missed call';
   if (/voicemail/.test(s)) return '📞 Voicemail';
   if (/outbound/.test(s)) return '📞 Outbound call';
   return '📞 Inbound call';
 }
+/* A finished call from days ago is history, not an alert (Troy live
+   Dec 10: a Daniel Jones call flagged at 516010s — six days old —
+   still sitting open). Terminal call flags older than 48 hours are
+   hidden at render whether or not the server has archived them yet;
+   the seconds buried in an old trail count too, because some old
+   flags carry no usable timestamp. Fresh calls and every non-call
+   alert are untouched. */
+function ccNotifIsStaleTerminalCall(f, now) {
+  if (!f || ccNotifDir(f) !== 'call') return false;
+  var s = (String(f.type || '') + ' ' + String(f.preview || '') + ' ' + String(f.lastEvent || '') + ' ' + String(f.lastError || '')).toLowerCase();
+  if (!/stuck-call|silent-call|unbridged|hangup|hung.?up|ended|failed|completed|missed/.test(s)) return false;
+  var secs = String(f.preview || '').match(/(\d+)\s*s\b/);
+  if (secs && Number(secs[1]) >= 86400) return true;
+  var ts = f.startedAt || f.endedAt || f.flaggedAt || f.at || f.createdAt || 0;
+  var t = typeof ts === 'number' ? ts : (Number(ts) || Date.parse(ts));
+  if (!t || isNaN(t)) return false;
+  return ((now || Date.now()) - t) > 48 * 3600 * 1000;
+}
+function ccNotifVisibleFlags(flags, now) {
+  return (flags || []).filter(function (f) { return !ccNotifIsStaleTerminalCall(f, now); });
+}
+/* Nothing with machine trail in it ever reaches Troy's screen, even
+   on a flag type nobody has translated yet. */
+function ccNotifPlainPreview(txt) {
+  var v = String(txt || '');
+  if (/unbridged|last event|inbound-answer|call\.(hangup|answered|initiated|bridged)|\b\d{3,}s\b|error:\s*[a-z]+-[a-z]+|HTTP \d{3}/i.test(v)) return '';
+  return v;
+}
+/* Was this click inside the alerts panel (or on the bell)? Dec 10,
+   2026 late ROOT CAUSE of "Refresh closes the panel": Refresh
+   re-renders the panel synchronously (spinner), which DETACHES the
+   clicked button from the document — after that, target.closest(
+   '#ccNotifPanel') is null, so any outside-click closer that runs
+   on the same event sees a click "outside" and closes the panel.
+   composedPath() is captured at dispatch and still lists the panel
+   after the re-render, so it is the check that tells the truth. */
+function ccNotifEventInside(ev, panel, btn) {
+  if (!ev) return false;
+  var path = (typeof ev.composedPath === 'function') ? ev.composedPath() : (ev._path || []);
+  for (var i = 0; i < path.length; i++) if (path[i] === panel || path[i] === btn) return true;
+  var t = ev.target;
+  return !!(t && t.closest && (t.closest('#ccNotifPanel') || t.closest('#ccNotifBtn')));
+}
+var ccNotifGuardedEvent = null;   /* the exact panel click being dispatched */
+var ccNotifRefreshKeepOpen = false;
 function ccNotifThreadKey(f) {
   var d = String((f && f.phone) || '').replace(/\D/g, '');
   if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
@@ -8661,7 +8660,7 @@ function ccNotifThreadKey(f) {
 function renderCcNotifPanel() {
   var panel = document.getElementById('ccNotifPanel');
   if (!panel) return;
-  var flags = ccNotifFlags || [], resolved = ccNotifResolvedFlags || [];
+  var flags = ccNotifVisibleFlags(ccNotifFlags), resolved = ccNotifVisibleFlags(ccNotifResolvedFlags);
   var busy = ccNotifMeta.busy;
   function row(f, muted) {
     var dir = ccNotifDir(f);
@@ -8670,7 +8669,7 @@ function renderCcNotifPanel() {
     if (name && name.replace(/\D/g, '').length >= 10 && !/[A-Za-z]/.test(name)) name = '';
     var when = (dir === 'call' && (f.startedAt || f.endedAt)) || f.flaggedAt || f.at || f.createdAt || f.updatedAt || 0;
     var market = (typeof ccpMarketLabel === 'function') ? ccpMarketLabel(f.market || f.marketId || '') : (f.market || '');
-    var prev = String(f.preview || f.message || f.reason || '');
+    var prev = ccNotifPlainPreview(f.preview || f.message || f.reason || '');
     var title, meta = [];
     if (dir === 'call') {
       title = ccNotifCallLabel(f) + (name ? ' — ' + name : (phone ? ' — ' + phone : ''));
@@ -8700,7 +8699,7 @@ function renderCcNotifPanel() {
   }
   /* Refresh sits INSIDE the panel header, right next to "Alerts"
      (Troy's screenshot, Dec 10 ~9:42 PM) — not buried below it. */
-  var html = '<div class="ccn-head"><span>Alerts</span>' +
+  var html = '<div class="ccn-head"><span class="ccn-alerts-label">Alerts</span>' +
     '<button type="button" class="ccn-btn" data-ccn-refresh="1" title="Re-fetch alerts now — no page reload"' + (busy ? ' disabled' : '') + '>' +
     (busy === 'refresh' ? '<span class="ccn-spin">↻</span> Refreshing…' : '↻ Refresh') + '</button>' +
     '<span style="flex:1"></span>' +
@@ -8726,7 +8725,7 @@ function renderCcNotifPanel() {
   }
   html += '<div class="ccn-updated' + (ccNotifMeta.error ? ' err' : '') + '" role="status">' +
     esc(ccNotifMeta.error
-      ? ('Refresh failed (' + ccNotifMeta.error + ')' + (ccNotifMeta.loadedAt ? ' — showing alerts from ' + ccNotifTime(ccNotifMeta.loadedAt) : ''))
+      ? ("Refresh didn't go through" + (ccNotifMeta.loadedAt ? ' — showing alerts from ' + ccNotifTime(ccNotifMeta.loadedAt) : ' — tap Refresh to try again'))
       : (ccNotifMeta.loadedAt ? 'Updated ' + ccNotifTime(ccNotifMeta.loadedAt) : '')) + '</div>';
   panel.innerHTML = html;
 }
@@ -8735,6 +8734,7 @@ function ccNotifPanelOpen() {
   return !!p && !p.hidden && !p.classList.contains('hidden');
 }
 function closeCcNotifPanel() {
+  ccNotifRefreshKeepOpen = false;
   var p = document.getElementById('ccNotifPanel');
   if (p) { p.hidden = true; p.classList.add('hidden'); }
 }
@@ -8754,9 +8754,12 @@ async function loadCcBell() {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     var d = await res.json();
     if (myGen !== loadCcBell.gen) return;
-    ccNotifFlags = Array.isArray(d && d.flags) ? d.flags : [];
-    ccNotifResolvedFlags = Array.isArray(d && d.resolvedFlags) ? d.resolvedFlags : [];
-    var n = (d && typeof d.openCount === 'number') ? d.openCount : ccNotifFlags.length;
+    ccNotifFlags = ccNotifVisibleFlags(Array.isArray(d && d.flags) ? d.flags : []);
+    ccNotifResolvedFlags = ccNotifVisibleFlags(Array.isArray(d && d.resolvedFlags) ? d.resolvedFlags : []);
+    /* Badge = rows Troy can actually see. The server count can still
+       include days-old finished calls hidden above; a badge bigger
+       than the list is the kind of wrong number he keeps catching. */
+    var n = ccNotifFlags.length;
     c.textContent = String(n);
     c.style.display = '';
     ccNotifMeta.loadedAt = Date.now();
@@ -8764,14 +8767,22 @@ async function loadCcBell() {
     ccNotifMeta.everLoaded = true;
   } catch (e) {
     if (myGen !== loadCcBell.gen) return;
-    ccNotifMeta.error = String((e && e.message) || e).slice(0, 60);
+    ccNotifMeta.error = 'unavailable'; /* plain words only — never an HTTP code on screen */
     /* Never a fake 0: no successful load yet reads "—"; after one,
        the badge keeps the last real count and the panel says when. */
-    if (!ccNotifMeta.everLoaded) c.textContent = '—';
+    if (!ccNotifMeta.everLoaded) c.textContent = ''; /* no fake 0, no bare dash pill */
   } finally {
     if (myGen === loadCcBell.gen) {
       if (ccNotifMeta.busy === 'refresh') ccNotifMeta.busy = null;
       renderCcNotifPanel();
+      /* Troy tapped Refresh INSIDE the open panel: it stays open when
+         the fresh alerts land, whatever re-rendered in between. An
+         explicit close during the fetch clears this flag first. */
+      if (ccNotifRefreshKeepOpen) {
+        ccNotifRefreshKeepOpen = false;
+        var _p = document.getElementById('ccNotifPanel');
+        if (_p) { _p.hidden = false; _p.classList.remove('hidden'); }
+      }
     }
   }
 }
@@ -8808,7 +8819,7 @@ async function ccNotifMarkAllRead() {
     ccNotifSay('All alerts marked read.');
   } catch (e) {
     ccNotifMeta.busy = null;
-    ccNotifMeta.error = 'mark-all stopped: ' + String((e && e.message) || e).slice(0, 50);
+    ccNotifMeta.error = 'unavailable';
     await loadCcBell();
   }
 }
@@ -8823,18 +8834,21 @@ function wireCcNotifPanel() {
     if (ccNotifPanelOpen()) closeCcNotifPanel();
     else { openCcNotifPanel(); loadCcBell(); }
   });
+  /* Capture phase, before any handler re-renders and detaches the
+     clicked node: remember this exact event came from inside. */
+  panel.addEventListener('click', function (ev) { ccNotifGuardedEvent = ev; }, true);
   panel.addEventListener('click', async function (ev) {
     var t = ev.target;
     var pick = function (sel) { return t && t.closest ? t.closest(sel) : null; };
     if (pick('[data-ccn-close]')) { closeCcNotifPanel(); return; }
-    if (pick('[data-ccn-refresh]')) { ev.stopPropagation(); loadCcBell(); return; }
+    if (pick('[data-ccn-refresh]')) { ev.preventDefault(); ev.stopPropagation(); ccNotifRefreshKeepOpen = true; loadCcBell(); return; }
     if (pick('[data-ccn-readall]')) { ev.stopPropagation(); ccNotifMarkAllRead(); return; }
     var dis = pick('[data-ccn-dismiss]');
     if (dis) {
       ev.stopPropagation();
       dis.disabled = true;
       try { await ccNotifDismissIds([dis.getAttribute('data-ccn-dismiss')]); await loadCcBell(); }
-      catch (e) { ccNotifMeta.error = 'dismiss failed: ' + String((e && e.message) || e).slice(0, 50); renderCcNotifPanel(); }
+      catch (e) { ccNotifMeta.error = 'unavailable'; renderCcNotifPanel(); }
       return;
     }
     var item = pick('.ccn-item');
@@ -8849,8 +8863,8 @@ function wireCcNotifPanel() {
   });
   document.addEventListener('click', function (ev) {
     if (!ccNotifPanelOpen()) return;
-    var t = ev.target;
-    if (t && t.closest && (t.closest('#ccNotifPanel') || t.closest('#ccNotifBtn'))) return;
+    if (ev === ccNotifGuardedEvent) return; /* panel click, even if re-render detached its target */
+    if (ccNotifEventInside(ev, panel, btn)) return;
     closeCcNotifPanel();
   });
   document.addEventListener('keydown', function (ev) {
@@ -9681,10 +9695,13 @@ function daysUntil(dateStr){ if(!dateStr) return null; const t = new Date(dateSt
 function renderHitList(){
   const zone = ccEl('hitListZone'); if(!zone) return;
   const all = (typeof leads !== 'undefined' && leads) ? leads : [];
-  const open = all.filter(l => l.status !== 'Dead' && l.status !== 'Closed');
+  const open = all.filter(l => ccHitListEligible(l));
   const scored = open.map(l => ({ l: l, ws: wholesaleScore(l) })).filter(x => x.ws.score >= 550).sort((a, b) => b.ws.score - a.ws.score).slice(0, 5);
   const stale = open.filter(l => l.status === 'New Lead' && daysSince(l.addedAt) >= 3).sort((a, b) => new Date(a.addedAt) - new Date(b.addedAt)).slice(0, 5);
-  if(!scored.length && !stale.length){ zone.innerHTML = ''; return; }
+  if(!scored.length && !stale.length){
+    zone.innerHTML = '<div class="sec-title">🎯 Today\'s Hit List</div><div class="card" style="margin-bottom:8px"><div style="font-size:13px;color:var(--muted)">No real active deals to hit right now in Indianapolis, Carolina, or Birmingham. New sellers land in Conversations as they reply — nothing fake is listed here to fill the space.</div></div>';
+    return;
+  }
   let h = '<div class="sec-title">🎯 Today\'s Hit List<button class="btn small" style="float:right" onclick="exportHitListCSV()">📥 Download CSV</button></div><div class="card" style="margin-bottom:8px">';
   if(scored.length){
     h += '<div style="font-size:11px;color:var(--muted);letter-spacing:.06em;margin-bottom:4px">HOTTEST — HIT THESE FIRST</div>';
@@ -9810,6 +9827,14 @@ async function renderPipelineStrip(fresh){
 }
 
 /* ---- Seller Call Coach + Deal Sheet (injected into the lead view) ---- */
+/* A lot is priced as a lot (Dec 10, 2026 late): vacant land must
+   never print its number as a house ARV / property value. Only the
+   record's own type words decide — no guessing from missing beds. */
+function ccIsLotLead(l){
+  if(!l) return false;
+  if(l.isLot === true || l.isLand === true || l.vacantLand === true) return true;
+  return /\b(land|lot|vacant)\b/i.test(String(l.propertyType || l.type || ''));
+}
 function printDealSheet(){
   const all = (typeof leads !== 'undefined' && leads) ? leads : [];
   const l = all.find(x => x.id === currentLeadId);
@@ -9827,8 +9852,8 @@ function printDealSheet(){
     ['Status', l.status || '—'],
     ['Distress Signal', l.distressSignal || '—'],
     ['Motivation Score', ws.score + ' · ' + ws.label],
-    ['Property Value (est.)', l.value ? fmtMoney(Number(l.value)) : '—'],
-    ['Repairs', fmtMoney(Number(l.repairs) || 0)],
+    [ccIsLotLead(l) ? 'Lot value' : 'Property Value (est.)', (l.lotValue || l.value || l.arv || l.estimatedValue) ? fmtMoney(Number(l.lotValue || l.value || l.arv || l.estimatedValue)) : '—'],
+    ['Repairs', ccIsLotLead(l) ? fmtMoney(0) : fmtMoney(Number(l.repairs) || 0)],
     ['MAO (ceiling)', ml.mao ? fmtMoney(ml.mao) : '—'],
     ['LAO (opening offer)', ml.lao ? fmtMoney(ml.lao) : '—']
   ];

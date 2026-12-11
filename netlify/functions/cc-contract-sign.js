@@ -54,6 +54,12 @@ const GENERIC_TEMPLATE_KINDS = {
   'ASSIGNMENT AGREEMENT TO BUYER — FINAL': 'assignment',
   'ALABAMA NOTICE OF ASSIGNMENT': 'notice',
   'NOTICE OF ASSIGNMENT OF EQUITABLE INTEREST': 'notice',
+  // Dec 10, 2026: the Contracts page corrected the spelling, so the
+  // corrected name must be a known template here too — templateKind's
+  // /DISCLOSURE/ rule already kinds it, but isKnownTemplate reads
+  // this map only. The misspelled key stays as an alias for any
+  // record still carrying the old name.
+  'WHOLESALER DISCLOSURE STATEMENT OH': 'disclosure',
   'WHOSALER DISCLOSURE STATEMENT OH': 'disclosure',
   'REAL ESTATE AGREEMENT ADDENDUM': 'addendum',
 };

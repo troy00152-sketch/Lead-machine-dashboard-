@@ -81,6 +81,17 @@ textarea{min-height:64px;resize:vertical}
 footer{color:var(--muted);font-size:12.5px;line-height:1.6;margin-top:8px}
 footer b{color:var(--text)}
 @media(max-width:640px){h1{font-size:20px}}
+
+  /* Alerts bell (Dec 10, 2026 — same bell/panel as the dashboard).
+     Panel is fixed to the top-right so it is always reachable on a
+     390px phone, never clipped by a header. */
+  .cc-bell{position:relative;display:inline-flex;flex:none;align-items:center}
+  #ccNotifBtn{background:rgba(0,212,255,.10);border:1px solid rgba(0,212,255,.4);color:#e8f4ff;border-radius:24px;padding:8px 14px;font-size:14px;font-weight:700;cursor:pointer;min-height:40px;white-space:nowrap}
+  #ccNotifCount{background:#ff6b1a;color:#fff;font-size:11px;font-weight:800;border-radius:99px;padding:1px 7px;margin-left:4px}
+  #ccNotifCount:empty{display:none}
+  #ccNotifPanel{position:fixed;top:66px;right:12px;z-index:500}
+  #ccNotifPanel[hidden]{display:none!important}
+  @media(max-width:640px){#ccNotifPanel{top:60px;right:8px;left:8px;width:auto!important;max-height:76vh}}
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />
@@ -99,6 +110,7 @@ footer b{color:var(--text)}
     <h1>📞 Live Call <span>Console</span></h1>
     <div class="sub">Prep card + debrief scorecard — for Troy and Irish. Second screen for live seller calls.</div>
   </div>
+  <div style="display:flex;gap:10px;align-items:center;margin-left:auto"><span class="cc-bell"><button id="ccNotifBtn" type="button" title="Alerts — open alerts">🔔 <span id="ccNotifCount"></span></button><div id="ccNotifPanel" class="hidden" hidden></div></span><span data-cc-account></span></div>
   <div class="f" style="min-width:160px">
     <label for="caller">Who is calling</label>
     <select id="caller" data-draft>
@@ -113,16 +125,16 @@ footer b{color:var(--text)}
 <!-- ============ 1 · PREP CARD ============ -->
 <section class="panel">
   <h2><span class="n">1 ·</span> Prep card</h2>
-  <div class="hint">Type an address and tab out — owner, beds, sqft, year built and verified comps fill themselves. ARV fills only from 3+ HIGH/MEDIUM comps; repairs is still your call on the phone. Numbers come from the dashboard's canonical MAO/LAO math — same tiers as the Deal Analysis page.</div>
+  <div class="hint">Type an address and tab out — owner, beds, sqft, year built and verified comps fill themselves. ARV fills only from 3+ solid comps. Repairs starts at your $30,000 standard ($0 for a lot) — change it if the call says otherwise. Same MAO/LAO offer math as the rest of the Command Center.</div>
   <div class="grid">
-    <div class="f wide"><label for="address">Property address</label><input id="address" data-draft placeholder="123 Main St, Indianapolis, IN 46201" autocomplete="off"></div>
+    <div class="f wide"><label for="address">Property address</label><input id="address" data-draft placeholder="Type the property address" autocomplete="off"></div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;grid-column:1/-1">
       <button type="button" class="btn ghost" id="lookupBtn">🔍 Look up property + comps</button>
       <span class="muted" id="lookupStatus">Type an address — owner, beds, sqft and comps fill themselves.</span>
     </div>
-    <div class="f"><label for="city">City</label><input id="city" data-draft placeholder="Indianapolis"></div>
-    <div class="f"><label for="state">State</label><input id="state" data-draft placeholder="IN" maxlength="2"></div>
-    <div class="f"><label for="zip">ZIP</label><input id="zip" data-draft placeholder="46201" inputmode="numeric"></div>
+    <div class="f"><label for="city">City</label><input id="city" data-draft></div>
+    <div class="f"><label for="state">State</label><input id="state" data-draft maxlength="2"></div>
+    <div class="f"><label for="zip">ZIP</label><input id="zip" data-draft inputmode="numeric"></div>
     <div class="f"><label for="listSource">List source</label>
       <select id="listSource" data-draft>
         <option value="probate">Probate</option>
@@ -134,13 +146,13 @@ footer b{color:var(--text)}
         <option value="other">Other</option>
       </select>
     </div>
-    <div class="f"><label for="arv">ARV ($)</label><input id="arv" data-draft placeholder="150000" inputmode="numeric"></div>
-    <div class="f"><label for="repairs">Repairs ($)</label><input id="repairs" data-draft placeholder="30000 standard — 0 for a lot" inputmode="numeric"></div>
-    <div class="f"><label for="bedsBaths">Beds / baths</label><input id="bedsBaths" data-draft placeholder="3 / 2"></div>
-    <div class="f"><label for="sqft">Sqft</label><input id="sqft" data-draft placeholder="1450" inputmode="numeric"></div>
-    <div class="f"><label for="yearBuilt">Year built</label><input id="yearBuilt" data-draft placeholder="1987" inputmode="numeric"></div>
+    <div class="f"><label for="arv">ARV ($)</label><input id="arv" data-draft placeholder="From comps" inputmode="numeric"></div>
+    <div class="f"><label for="repairs">Repairs ($) — $30,000 standard, $0 for a lot</label><input id="repairs" data-draft value="30000" inputmode="numeric"></div>
+    <div class="f"><label for="bedsBaths">Beds / baths</label><input id="bedsBaths" data-draft></div>
+    <div class="f"><label for="sqft">Sqft</label><input id="sqft" data-draft inputmode="numeric"></div>
+    <div class="f"><label for="yearBuilt">Year built</label><input id="yearBuilt" data-draft inputmode="numeric"></div>
     <div class="f"><label for="ownerName">Owner on record</label><input id="ownerName" data-draft placeholder="Owner name"></div>
-    <div class="f"><label for="sellerPhone">Seller phone</label><input id="sellerPhone" data-draft placeholder="(317) 555-0100" inputmode="tel"></div>
+    <div class="f"><label for="sellerPhone">Seller phone</label><input id="sellerPhone" data-draft placeholder="Seller cell" inputmode="tel"></div>
     <div class="f"><label for="buyerName">Likely cash buyer (optional — or match below)</label><input id="buyerName" data-draft placeholder="Type a buyer, or use Match buyers"></div>
     <div class="f wide">
       <label style="display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-size:14px;color:var(--text)">
@@ -177,13 +189,13 @@ footer b{color:var(--text)}
     <input id="coachSimInput" placeholder="Test: type what the seller just said, e.g. That's too low." style="flex:1;min-width:220px">
     <button type="button" class="btn ghost" id="coachSimBtn">Test suggestion</button>
   </div>
-  <div class="muted" style="margin-top:8px">v1 listens with your browser's free speech recognition (Chrome on desktop or Android). If it misses words, the pro upgrade is live transcription at about $0.017/min — roughly $1 an hour of calls.</div>
+  <div class="muted" style="margin-top:8px">The coach uses your browser's free speech recognition (Chrome on desktop or Android). If it misses words, tell Allister — there is a sharper paid option, and nothing gets switched on without your word.</div>
 </section>
 
 <!-- ============ 3 · OBJECTION LINES (instant chips) ============ -->
 <section class="panel">
   <h2><span class="n">3 ·</span> Objection lines — tap, read, say it</h2>
-  <div class="hint">77 vetted lines from the bot's objection library (same lines Amber uses — with your name swapped in). Zero latency: tap a line, the response appears. Use it when the call is moving.</div>
+  <div class="hint">77 vetted lines from the bot's objection library (same lines Amber uses — with your name swapped in). Instant: tap a line, the response appears. Use it when the call is moving.</div>
   <div id="chipBox"></div>
 </section>
 
@@ -238,7 +250,7 @@ footer b{color:var(--text)}
     <label class="sc-item"><input type="checkbox" id="sc-reverseAnchor" data-draft><span><span class="t">6. Used the reverse price anchor</span><br><span class="d">Blamed the partner for the number</span></span></label>
     <label class="sc-item"><input type="checkbox" id="sc-nextAction" data-draft><span><span class="t">7. Ended with a committed next action + date</span><br><span class="d">A date, not “I'll think about it”</span></span></label>
     <label class="sc-item"><input type="checkbox" id="sc-noLeadDistress" data-draft><span><span class="t">8. Did NOT lead with their distress</span><br><span class="d">Never opened with probate, foreclosure, or fines</span></span></label>
-    <label class="sc-item"><input type="checkbox" id="sc-heldAnchor" data-draft><span><span class="t">9. Held the anchor — ignored the SSRP</span><br><span class="d">Their number has no bearing; did not drift toward it</span></span></label>
+    <label class="sc-item"><input type="checkbox" id="sc-heldAnchor" data-draft><span><span class="t">9. Held the anchor — ignored the seller's asking price</span><br><span class="d">Their number has no bearing; did not drift toward it</span></span></label>
     <label class="sc-item"><input type="checkbox" id="sc-decisionMakers" data-draft><span><span class="t">10. All decision makers identified</span><br><span class="d">Present, or the missing one named</span></span></label>
   </div>
   <div class="grid" style="margin-top:14px">
@@ -266,15 +278,479 @@ footer b{color:var(--text)}
   recorded or stored, and only the words it needs to suggest a reply leave the device.
   If you record a call yourself, get consent first: Florida and 10+ other states are all-party consent.
   When in doubt, say: “Just so you know, I record my calls for quality — is that alright with you?”
-  Debriefs save as dated notes (<span style="font-family:monospace">YYYY-MM-DD-&lt;address&gt;.md</span>) — move the download into
-  <span style="font-family:monospace">~/workspace/playbook-system/live-call-debriefs/</span>. Over time those notes become
-  training data for a Troy-specific model, built from your last 10 deals per market.
+  Debriefs download as a dated note named for the property. Over time those
+  notes teach Allister how your calls really go, market by market.
 </footer>
 </div>
 
 <script>window.LIVE_CALL_OBJECTIONS = [{"id": "L001", "cat": "open", "trigger": "Who is this? / Who are you?", "keywords": ["who is this", "who are you", "who's this", "who is this?"], "reply": "I'm Ashley with Direct Property Buyers — my partner and I are looking to take on a few more places around [city]. Are you considering selling yours?"}, {"id": "L003", "cat": "open", "trigger": "What company are you with?", "keywords": ["what company", "who are you with", "what business"], "reply": "Direct Property Buyers. We take on a handful of places a year around [city], as-is, and we cover the closing costs. Is yours something you'd consider selling?"}, {"id": "L004", "cat": "open", "trigger": "Are you a realtor?", "keywords": ["are you a realtor", "are you an agent", "you a realtor", "you an agent"], "reply": "No — I'm not an agent. We work directly with owners, no middleman, and we cover the closing costs."}, {"id": "L005", "cat": "open", "trigger": "Are you a wholesaler?", "keywords": ["are you a wholesaler", "you a wholesaler", "wholesaler?"], "reply": "We work directly with owners and take places as-is. Sometimes we keep them, sometimes my partner handles the rehab. Either way you get paid at closing."}, {"id": "L006", "cat": "open", "trigger": "Is this a scam?", "keywords": ["is this a scam", "is this legit", "is this real", "scam?"], "reply": "Fair question. Everything goes through a licensed title company — you'd never hand us a dollar, they'd hand you one at closing."}, {"id": "L009", "cat": "open", "trigger": "I'm busy right now.", "keywords": ["i'm busy", "i am busy", "busy right now", "not a good time"], "reply": "No problem — thirty seconds. Are you the owner of [address], and would you ever consider selling it?"}, {"id": "L010", "cat": "open", "trigger": "I don't own that property.", "keywords": ["i don't own", "not my property", "don't own that", "not the owner"], "reply": "My mistake. Do you know who does, by any chance?"}, {"id": "L011", "cat": "open", "trigger": "Where are you calling from?", "keywords": ["where are you calling from", "where are you based", "where are you located"], "reply": "I work with a team that takes on places around [city] — my partner handles the local side."}, {"id": "L013", "cat": "price", "trigger": "That's too low.", "keywords": ["too low", "that's low", "that is low"], "reply": "I understand. To take it as-is and close fast, that's where we have to be. A realtor may get you more if you want to go the fixed-up, open-market route."}, {"id": "L014", "cat": "price", "trigger": "That's insulting.", "keywords": ["insulting", "insulted", "offensive"], "reply": "I hear you, and I'm not trying to insult you. That's just what the numbers let us do. What would you consider fair?"}, {"id": "L015", "cat": "price", "trigger": "I don't want a lowball offer.", "keywords": ["lowball", "low ball"], "reply": "What would you consider a lowball number? I want to make sure we're aligned."}, {"id": "L016", "cat": "price", "trigger": "I need $[X] for it.", "keywords": ["i need $", "i want $", "i'm asking $", "my price is", "have to get $"], "reply": "Okay — help me understand where that number comes from, because ours is built off what it'll sell for after repairs."}, {"id": "L017", "cat": "price", "trigger": "Zillow says it's worth more.", "keywords": ["zillow", "redfin", "worth more"], "reply": "Zillow's never been inside. It doesn't know the roof, the A/C, or the flooring. What would it take to make it move-in ready?"}, {"id": "L018", "cat": "price", "trigger": "My neighbor sold for $[X].", "keywords": ["neighbor sold", "neighbour sold", "next door sold"], "reply": "Was theirs updated? Ours has to work after repairs, and that's usually the whole difference."}, {"id": "L019", "cat": "price", "trigger": "I've got too much equity to give it away.", "keywords": ["too much equity", "give it away", "giving it away"], "reply": "You're not giving anything away — you're trading some of it for speed and no repairs. If that trade isn't worth it, a realtor is your move."}, {"id": "L020", "cat": "price", "trigger": "I'll wait for the market to come back.", "keywords": ["wait for the market", "market to come back", "market comes back"], "reply": "You might be right. If the timing changes, just text me back — I'm around."}, {"id": "L021", "cat": "price", "trigger": "I owe more than that.", "keywords": ["i owe more", "owe more than", "underwater", "owe more than that"], "reply": "Got it — what's the payoff? If there's no room I'll tell you straight and I won't waste your time."}, {"id": "L022", "cat": "price", "trigger": "Just make me an offer. (strike 2: car test-drive close)", "keywords": ["make me an offer", "just give me", "give me a number", "give me your number"], "reply": "Happy to get you a real number. But first — have you ever bought a car? Did you test drive it? Same thing. I need to see the place so I can give you a firm number, not one full of loopholes. When can my partner come by?", "strike": 2}, {"id": "L023", "cat": "price", "trigger": "What's your offer? (demanding)", "keywords": ["what's your offer", "what is your offer", "what are you offering", "what would you pay", "how much would you pay"], "reply": "I was talking to my partner about the place and he mentioned a range — but he never saw it. Where are you at on it?"}, {"id": "L024", "cat": "price", "trigger": "Is that your best?", "keywords": ["is that your best", "is that the best", "best you can do", "best number"], "reply": "That's where the numbers put us today. If something about the place changes what we know, tell me and I'll take another look."}, {"id": "L025", "cat": "price", "trigger": "Can you do a little better?", "keywords": ["do a little better", "can you do better", "a little better", "come up a bit", "move up"], "reply": "Maybe. What number gets this signed today?"}, {"id": "L026", "cat": "price", "trigger": "I paid more than that for it.", "keywords": ["i paid more", "paid more than", "i paid $"], "reply": "I believe you. Unfortunately what you paid doesn't set what a buyer pays today — I wish it worked that way."}, {"id": "L027", "cat": "price", "trigger": "I just put a new roof on it.", "keywords": ["new roof", "just put a new", "new kitchen", "just remodeled", "just renovated"], "reply": "That helps — tell me what else got done. It won't get you retail, but it moves our number."}, {"id": "L030", "cat": "stall", "trigger": "I need to think about it. (not conditioned)", "keywords": ["need to think about it", "think about it", "let me think"], "reply": "Understood — specifically, what do you need to think about?"}, {"id": "L031", "cat": "stall", "trigger": "Call me back next week.", "keywords": ["call me back next week", "call me next week", "call back next week", "call me in a week"], "reply": "No problem. Before we set that up — is this a no, or is there a number that would make it a yes?"}, {"id": "L032", "cat": "stall", "trigger": "Send me something in writing.", "keywords": ["send me something in writing", "something in writing", "send it in writing", "put it in writing"], "reply": "My partner can get the agreement over to you once we've got the details sorted — what's the best email?"}, {"id": "L033", "cat": "stall", "trigger": "Just email me the offer.", "keywords": ["just email me", "email me the offer", "email me your number", "email the offer"], "reply": "I can. But the number moves depending on the roof and the A/C, so let's do those two questions now and I'll email you a real one."}, {"id": "L034", "cat": "stall", "trigger": "I'm not in a rush.", "keywords": ["not in a rush", "no rush", "not in any rush"], "reply": "That's fine — then let's not waste each other's time. If the number were right, would you sell today or would you still wait?"}, {"id": "L035", "cat": "stall", "trigger": "I'll get back to you.", "keywords": ["i'll get back to you", "i will get back to you", "get back to you"], "reply": "Sounds good. What day works — Thursday or Friday?"}, {"id": "L036", "cat": "stall", "trigger": "Let me sleep on it.", "keywords": ["sleep on it"], "reply": "Fair. What's the one thing you'd be thinking about tonight?"}, {"id": "L037", "cat": "stall", "trigger": "I've got other people coming to look.", "keywords": ["other people coming", "others coming to look", "other buyers coming", "people coming to look"], "reply": "Good — you should. When's the last one? I'd rather be the last number you get than the first."}, {"id": "L038", "cat": "stall", "trigger": "Not right now, maybe later this year.", "keywords": ["maybe later", "not right now", "later this year", "maybe next year"], "reply": "Understood. If anything changes, just text me back."}, {"id": "L039", "cat": "third", "trigger": "I need to talk to my wife/husband.", "keywords": ["talk to my wife", "talk to my husband", "talk to my spouse", "check with my wife", "check with my husband"], "reply": "Totally fair. When can we get back on a call with both of you?"}, {"id": "L040", "cat": "third", "trigger": "My kids handle this for me.", "keywords": ["my kids handle", "my son handles", "my daughter handles", "kids handle this"], "reply": "Makes sense. What's the best way to get all of us on one call?"}, {"id": "L041", "cat": "third", "trigger": "There are other heirs — my brother and sister.", "keywords": ["other heirs", "my brother and sister", "siblings", "heirs"], "reply": "Got it. Everyone on the deed has to sign, so let's get all of you on one call before we put a number together."}, {"id": "L042", "cat": "third", "trigger": "My lawyer has to review it.", "keywords": ["my lawyer", "my attorney", "lawyer has to review", "attorney review"], "reply": "Totally fair — once we've talked through the details, my partner can get the agreement to your lawyer to look over."}, {"id": "L043", "cat": "third", "trigger": "My accountant told me to wait.", "keywords": ["my accountant", "accountant told me"], "reply": "Understood. Is that about taxes on the sale? That's usually solvable — ask them, and if it clears up, just text me back."}, {"id": "L044", "cat": "third", "trigger": "My friend is a realtor and says I can get more.", "keywords": ["friend is a realtor", "my realtor", "my friend is an agent"], "reply": "They're probably right — on the open market, fixed up, in six to nine months. We're the other option, not the same one."}, {"id": "L045", "cat": "third", "trigger": "I need to talk to the executor.", "keywords": ["talk to the executor", "the executor", "personal representative"], "reply": "That's exactly who we need too. Can you connect us, or get us all on one call?"}, {"id": "L046", "cat": "third", "trigger": "I have power of attorney, is that enough?", "keywords": ["power of attorney", "poa"], "reply": "It might be — the title company will confirm. Can you send a copy so we don't hit a snag at closing?"}, {"id": "L047", "cat": "compete", "trigger": "I got a higher offer.", "keywords": ["higher offer", "got a higher", "better offer", "another offer"], "reply": "That's great — why haven't you closed with them? Send it over."}, {"id": "L049", "cat": "compete", "trigger": "I already signed with another wholesaler.", "keywords": ["signed with another", "already signed", "signed with someone"], "reply": "Then I'll stay out of it — that's their deal. If it falls through, call me, that happens more than you'd think."}, {"id": "L050", "cat": "compete", "trigger": "Opendoor offered me more.", "keywords": ["opendoor", "zillow offers", "ibuyer", "offerpad"], "reply": "They might have. Read what they take off for repairs and fees at the end — if the net still beats ours, take it."}, {"id": "L051", "cat": "compete", "trigger": "My nephew is an agent, he'll list it.", "keywords": ["nephew is an agent", "my nephew", "niece is an agent", "family is an agent"], "reply": "Good — family should get the commission. If it sits, we're still here."}, {"id": "L052", "cat": "compete", "trigger": "I'm just going to list it myself.", "keywords": ["list it myself", "going to list it", "list it on my own", "sell it myself"], "reply": "Go for it. If it sits, give us a shout — we're still here."}, {"id": "L053", "cat": "compete", "trigger": "Three other people called me today.", "keywords": ["other people called", "three other", "everyone is calling", "so many calls"], "reply": "I bet. Did any of them ask you about the roof, or did they just throw a number at you?"}, {"id": "L054", "cat": "compete", "trigger": "Why should I sell to you and not them?", "keywords": ["why should i sell to you", "why you and not them", "why choose you"], "reply": "Because we'll tell you the truth about the number and we'll close on the day we say. Ask them for the last three addresses they closed."}, {"id": "L055", "cat": "process", "trigger": "How does this work?", "keywords": ["how does this work", "how does it work", "how would this work"], "reply": "Straightforward — we look at the place, if it's the right fit we agree on a number, we sign a two-page agreement, it goes to the title company, and you close on your date. As-is, no repairs, no commissions."}, {"id": "L057", "cat": "process", "trigger": "Do I have to pay any fees?", "keywords": ["pay any fees", "any fees", "what are the fees", "are there fees"], "reply": "No commissions, and we cover the closing costs. What the agreement says is what you walk away with."}, {"id": "L058", "cat": "process", "trigger": "Who pays closing costs?", "keywords": ["who pays closing", "closing costs", "who covers closing"], "reply": "We do. That's part of why our number looks the way it does."}, {"id": "L059", "cat": "process", "trigger": "Do you need an inspection?", "keywords": ["need an inspection", "do you inspect", "inspection?"], "reply": "We'll walk it once with my partner to plan repairs. There's no formal inspection and no repair requests."}, {"id": "L060", "cat": "process", "trigger": "Do I have to fix anything?", "keywords": ["have to fix", "do i have to fix", "fix anything", "make repairs"], "reply": "Nothing. We take it exactly as it sits."}, {"id": "L061", "cat": "process", "trigger": "Do I have to clean it out?", "keywords": ["clean it out", "clean out", "have to clean"], "reply": "Leave whatever you don't want. We'll handle it."}, {"id": "L062", "cat": "process", "trigger": "How do I know you'll actually close?", "keywords": ["actually close", "know you'll close", "prove you can close", "how do i know"], "reply": "Fair. Everything runs through a licensed title company — you're welcome to check with them. And we put earnest money down so you're not taking our word for it."}, {"id": "L064", "cat": "process", "trigger": "Can I stay in the house after closing?", "keywords": ["stay in the house", "stay after closing", "rent it back", "rent back"], "reply": "Sometimes that's possible — how long would you need? It's something to sort out on the call."}, {"id": "L065", "cat": "process", "trigger": "Are you just going to flip it and make money off me?", "keywords": ["flip it", "make money off me", "just going to flip"], "reply": "Probably, yeah. That's the business — we take the risk and the repair cost, and you get paid fast with no headaches. If that trade isn't worth it to you, a realtor is the better move."}, {"id": "L066", "cat": "process", "trigger": "Do you actually have the money?", "keywords": ["actually have the money", "do you have the money", "have the money", "proof of funds"], "reply": "Yes — and we'll put earnest money into escrow so you're not taking our word for it."}, {"id": "L067", "cat": "process", "trigger": "Send me proof of funds.", "keywords": ["proof of funds", "send me proof", "show me proof"], "reply": "My partner can get that over to you — what email should it go to?"}, {"id": "L068", "cat": "process", "trigger": "Can I see your real estate license?", "keywords": ["real estate license", "your license", "are you licensed"], "reply": "We don't have one — we're not agents. We work directly with owners."}, {"id": "L069", "cat": "process", "trigger": "What happens to my mortgage?", "keywords": ["my mortgage", "what happens to the mortgage", "mortgage?"], "reply": "It gets paid off at closing out of the sale proceeds. The title company handles it."}, {"id": "L070", "cat": "cond", "trigger": "The house needs a lot of work.", "keywords": ["needs a lot of work", "needs work", "lot of work", "rough shape"], "reply": "That's what we take on. Walk me through it — roof, A/C, kitchen, floors. What's the worst of it?"}, {"id": "L071", "cat": "cond", "trigger": "The house is in perfect condition.", "keywords": ["perfect condition", "great shape", "fully updated", "move-in ready", "mint condition"], "reply": "Then honestly you might do better with a realtor. But tell me about it — how old's the roof?"}, {"id": "L072", "cat": "cond", "trigger": "There's a tenant in it.", "keywords": ["tenant", "rented out", "someone renting", "has a renter"], "reply": "Not a problem — we take places with tenants in them. Are they on a lease, month-to-month, or behind?"}, {"id": "L073", "cat": "cond", "trigger": "It's full of my mother's things.", "keywords": ["full of", "mother's things", "full of stuff", "belongings"], "reply": "Take what matters to you and leave the rest. We'll take care of it."}, {"id": "L074", "cat": "cond", "trigger": "I'm in the middle of a renovation.", "keywords": ["middle of a renovation", "mid-renovation", "half-done", "half finished"], "reply": "We'll take it half-done. What's finished and what isn't?"}, {"id": "L075", "cat": "cond", "trigger": "There's mold / fire damage.", "keywords": ["mold", "fire damage", "water damage", "flood damage"], "reply": "We take those. Most fire damage is one room with a good place around it. What happened?"}, {"id": "L076", "cat": "cond", "trigger": "I can't let you inside.", "keywords": ["can't let you inside", "can't come inside", "won't let you in", "no showings"], "reply": "That's alright. Can you walk me through it on the phone, or send a few photos?"}, {"id": "L077", "cat": "cond", "trigger": "It's vacant and I'm out of state.", "keywords": ["vacant and", "out of state", "i'm out of state", "i live out of state"], "reply": "That's the easiest kind for us. Want my partner to sort out access with you on the call?"}, {"id": "L078", "cat": "situ", "trigger": "My mother just passed. (probate)", "keywords": ["mother just passed", "mom just passed", "my mother passed", "my mom passed", "just passed away", "passed away"], "reply": "I'm sorry — that's a hard thing. I don't want to add to it. Whenever you're ready, I'm happy to talk about the place."}, {"id": "L080", "cat": "situ", "trigger": "I'm going to catch up on my payments. (pre-foreclosure)", "keywords": ["catch up on my payments", "catching up on payments", "catch up on payments"], "reply": "I hope you do. If it doesn't work out, call me before the auction date — after that my hands are tied."}, {"id": "L081", "cat": "situ", "trigger": "I'm doing a loan modification.", "keywords": ["loan modification", "loan mod", "modification"], "reply": "Good. Those take a while — if it doesn't land, just text me back and we'll pick it up from there."}, {"id": "L082", "cat": "situ", "trigger": "I'm going to pay the taxes. (tax delinquent)", "keywords": ["pay the taxes", "paying the taxes", "catch up on taxes"], "reply": "Fair enough. How far behind are you? If it's more than a year the county moves faster than people expect."}, {"id": "L083", "cat": "situ", "trigger": "I'm going to fix the violation. (code)", "keywords": ["fix the violation", "fixing the violation", "take care of the violation", "code violation"], "reply": "What's the fine running at? Those add up daily and they'll follow you to closing either way."}, {"id": "L084", "cat": "situ", "trigger": "We're in the middle of a divorce.", "keywords": ["divorce", "getting divorced", "in the middle of a divorce"], "reply": "Understood. Do you both have to sign, and are you both on the same page about selling?"}, {"id": "L085", "cat": "situ", "trigger": "I'm evicting my tenant.", "keywords": ["evicting", "evict my tenant", "eviction"], "reply": "We'll take it with them in it — you don't have to finish the eviction. Would that help?"}, {"id": "L086", "cat": "situ", "trigger": "My siblings can't agree on what to do.", "keywords": ["siblings can't agree", "can't agree", "family can't agree", "siblings disagree"], "reply": "That's the hard part. Would it help if we gave you one number in writing that everybody could look at together?"}, {"id": "L087", "cat": "situ", "trigger": "I'm out of state and can't get down there.", "keywords": ["can't get down there", "can't come down", "can't get there"], "reply": "You don't need to. We can do everything remotely — the title company handles the signing and you never get on a plane."}];</script>
 <script src="assets/offer-math.js"></script>
+<script>
+/* ==LIVE-CALL-OPEN== Open blank, or from the lead you picked — never
+   from an old call (Troy, Dec 10, 2026: the console opened carrying
+   a stale property, ZIP, ARV, $50,000 repairs and an old owner).
+   Nothing here was hardcoded demo data: live-call.js restores the
+   last saved draft (this browser + the server copy) on EVERY open,
+   so a plain open resurrected whatever call was typed last, days
+   later. The rule now:
+     - Opened from a lead / with address details in the link: that
+       lead fills the card, and notes saved for THAT SAME address
+       still come back (live-call.js already guards that).
+     - Opened plain: BLANK. The browser draft is dropped before
+       live-call.js can restore it, and the server draft is not
+       loaded on a plain open (it is not deleted — open that lead
+       again and its notes are still there).
+   Repairs: $30,000 standard on a house, $0 when the link says lot. */
+(function () {
+  var LEAD_PARAMS = ['lead', 'address', 'city', 'state', 'zip', 'arv', 'repairs'];
+  function paramsOf(search) {
+    try { return new URLSearchParams(search || ''); } catch (e) { return new URLSearchParams(''); }
+  }
+  function hasLeadParams(search) {
+    var p = paramsOf(search);
+    return LEAD_PARAMS.some(function (k) { return String(p.get(k) || '').trim() !== ''; });
+  }
+  function isLotOpen(search) {
+    var p = paramsOf(search);
+    var t = String(p.get('type') || p.get('propertyType') || p.get('kind') || '').toLowerCase();
+    if (/lot|land|vacant/.test(t)) return true;
+    var l = String(p.get('lot') || '').toLowerCase();
+    return l === '1' || l === 'true' || l === 'yes';
+  }
+  function repairsDefault(search) { return isLotOpen(search) ? 0 : 30000; }
+  var policy = { hasLeadParams: hasLeadParams, isLotOpen: isLotOpen, repairsDefault: repairsDefault };
+  if (typeof window !== 'undefined') window.__liveCallOpenPolicy = policy;
+  if (typeof module !== 'undefined' && module.exports) module.exports = policy;
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  var search = window.location.search || '';
+  if (hasLeadParams(search)) return; /* a picked lead — live-call.js fills it */
+  try { localStorage.removeItem('liveCallDraft.v1'); } catch (e) { /* private mode */ }
+  /* Plain open: answer the draft LOAD with "no draft" instead of
+     deleting the server copy — the notes survive for the day that
+     lead is opened again. Every other request passes through
+     untouched, draft SAVES included. */
+  var realFetch = window.fetch;
+  if (typeof realFetch !== 'function') return;
+  window.fetch = function (input, init) {
+    var url = String((input && input.url) || input || '');
+    if (url.indexOf('cc-live-call-draft') !== -1 && url.indexOf('action=load') !== -1) {
+      return Promise.resolve({
+        ok: true, status: 200,
+        json: function () { return Promise.resolve({ ok: true, draft: null }); },
+      });
+    }
+    return realFetch.apply(this, arguments);
+  };
+})();
+/* ==/LIVE-CALL-OPEN== */
+</script>
 <script src="live-call.js"></script>
+<script>
+/* Repairs standard, after live-call.js has filled the card: a blank
+   repairs box becomes $30,000 on a house / $0 on a lot the link
+   named. A repairs number the lead or Troy supplied is never
+   overwritten. Registered after live-call.js, so its own
+   DOMContentLoaded fill runs first. */
+document.addEventListener('DOMContentLoaded', function () {
+  var el = document.getElementById('repairs');
+  var policy = window.__liveCallOpenPolicy;
+  if (!el || !policy || String(el.value || '').trim() !== '') return;
+  el.value = String(policy.repairsDefault(window.location.search || ''));
+  var addr = document.getElementById('address');
+  var btn = document.getElementById('buildPrep');
+  if (addr && String(addr.value || '').trim() && btn) btn.click();
+});
+</script>
+<script>
+/* ==CC-BELL== Alerts bell — the dashboard's bell code, copied whole
+   (index.html, Dec 10, 2026) so every main page shows the same
+   alerts the same way: Refresh right next to "Alerts" inside the
+   panel, the panel STAYS OPEN on refresh, plain call alerts
+   (seller / number / market / time), Mark all read. Same
+   notifications endpoint as the dashboard. The only local additions
+   are the market names below (the dashboard reads them from its
+   pipeline code) and an esc() fallback for pages that have none. */
+if (typeof esc !== 'function') {
+  this.esc = function (s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  };
+}
+function ccpMarketLabel(m) {
+  var id = String(m || '').trim().toLowerCase();
+  var map = { indianapolis: 'Indianapolis', carolina: 'Carolina', alabama: 'Birmingham',
+              birmingham: 'Birmingham', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida' };
+  return map[id] || (m ? String(m) : '');
+}
+/* ---------- Notification bell — live refresh + mark all read ----------
+   Dec 10, 2026 ~9:39 PM (Troy): a Refresh button inside the alerts panel header,
+   right next to the word Alerts (his screenshot) — alerts re-fetch live with no page reload,
+   spinner while it runs, "Updated <time>" when it lands, badge
+   updates with it. Solid readable panel (the translucent one washed
+   out over the dashboard). Mark all read clears the whole stack in
+   one go (101 unread that night — junk has to be clearable): the
+   dismiss endpoint already accepts comma-joined flag ids, so this
+   posts the open ids in chunks, then re-reads the truth. Inbound
+   call alerts read plainly — seller, number, market, time — and a
+   tap opens the thread. A failed fetch never fakes 0: first load
+   shows "—", a failed refresh keeps the last alerts and says so.
+   Same code on index.html and command-center.html; conversations.html
+   has its own bell (#notifBtn/#notifPanel) owned by that page. */
+var ccNotifFlags = [];
+var ccNotifResolvedFlags = [];
+var ccNotifMeta = { loadedAt: null, error: null, busy: null, everLoaded: false };
+(function () {
+  var css = document.createElement('style');
+  css.textContent =
+    '#ccNotifPanel{background:#0b1626!important;border:1px solid rgba(0,212,255,.4);color:#e8f4ff;' +
+    'width:min(380px,calc(100vw - 24px));min-width:0;max-height:min(70vh,560px);overflow-y:auto;z-index:500;' +
+    'border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.7);padding:10px}' +
+    '#ccNotifPanel .ccn-head{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;padding:2px 4px 8px;font-weight:800;color:#fff;cursor:default}' +
+    '#ccNotifPanel .ccn-alerts-label{flex:none}' +
+    '#ccNotifPanel .ccn-tools{display:flex;gap:6px;flex-wrap:wrap;padding:0 4px 10px;border-bottom:1px solid rgba(0,212,255,.18)}' +
+    '#ccNotifPanel .ccn-btn{background:rgba(0,212,255,.12);border:1px solid rgba(0,212,255,.4);color:#7fe3ff;' +
+    'border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}' +
+    '#ccNotifPanel .ccn-btn:disabled:disabled{opacity:.55;cursor:wait}' +
+    '#ccNotifPanel .ccn-updated{font-size:11px;color:#7a9cc6;padding:8px 4px 2px}' +
+    '#ccNotifPanel .ccn-updated.err{color:#ff8fa3}' +
+    '#ccNotifPanel .ccn-item{display:flex;gap:8px;align-items:flex-start;padding:10px 8px;border-bottom:1px solid rgba(0,212,255,.1);cursor:pointer;border-radius:8px}' +
+    '#ccNotifPanel .ccn-item:hover{background:rgba(0,212,255,.08)}' +
+    '#ccNotifPanel .n-body{flex:1;min-width:0}' +
+    '#ccNotifPanel .n-name{font-weight:700;color:#fff;font-size:13px;word-break:break-word}' +
+    '#ccNotifPanel .n-prev{color:#b9cee8;font-size:12px;margin-top:2px;overflow-wrap:break-word}' +
+    '#ccNotifPanel .n-meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:3px;font-size:11px;color:#7a9cc6}' +
+    '#ccNotifPanel .n-x{background:none;border:1px solid rgba(0,212,255,.3);border-radius:6px;color:#e8f4ff;cursor:pointer;padding:2px 8px;flex:none}' +
+    '#ccNotifPanel .ccn-empty{padding:14px 8px;color:#b9cee8;font-size:13px;text-align:center}' +
+    '#ccNotifPanel .ccn-resolved-head{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#7a9cc6;padding:10px 8px 4px}' +
+    '#ccNotifPanel .ccn-item.resolved{opacity:.55}' +
+    '.ccn-spin{display:inline-block;animation:ccnspin .8s linear infinite}' +
+    '@keyframes ccnspin{to{transform:rotate(360deg)}}';
+  document.head.appendChild(css);
+})();
+function ccNotifTime(ts) {
+  if (!ts) return '';
+  var d = new Date(typeof ts === 'number' ? ts : (Number(ts) || ts));
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
+}
+function ccNotifPhone(p) {
+  var d = String(p || '').replace(/\D/g, '');
+  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+  return d.length === 10 ? '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) : String(p || '');
+}
+function ccNotifDir(f) {
+  if (!f) return '';
+  var t = String(f.type || '');
+  /* Dec 10, 2026 late ROOT CAUSE (Troy live: "Call stuck unbridged
+     154s — last event: call.hangup; error: inbound-an…"): this used
+     to trust f.dir FIRST, and watchdog call flags carry dir:'in', so
+     a stuck-call never reached the plain-words call path at all and
+     its internal preview printed raw. A call is a call whatever
+     direction it came from — type / trail words win over dir. */
+  if (t !== 'engine-stall' && (/call/i.test(t)
+      || /call\.|unbridged|inbound-answer|call stuck|hung.?up|missed call|voicemail/i.test(String(f.preview || '') + ' ' + String(f.lastEvent || '') + ' ' + String(f.lastError || ''))))
+    return 'call';
+  var d = f.dir || '';
+  if (d === 'in' || d === 'out' || d === 'call') return d;
+  if (t === 'engine-stall') return '';
+  if (f.inboundId || f.inboundAt) return 'in';
+  return '';
+}
+/* Plain words for a call alert — never the watchdog's internal type,
+   seconds, error codes or trail. Old flags are translated HERE, at
+   render, from whatever facts they carry (type, who answered, and
+   the trail words buried in preview/lastEvent/lastError), so a flag
+   written weeks ago still reads plainly tonight. */
+function ccNotifCallLabel(f) {
+  var t = String(f.type || '');
+  var s = (t + ' ' + String(f.preview || '') + ' ' + String(f.lastEvent || '') + ' ' + String(f.lastError || '')).toLowerCase();
+  if (t === 'silent-call') return '📞 Seller answered, call never connected';
+  if (/hangup|hung.?up/.test(s) && f.agentAnswered !== true)
+    return '📞 Caller hung up before it connected';
+  if (t === 'stuck-call' || /unbridged|inbound-answer|answer-failed/.test(s)) {
+    if (f.sellerHuman === true && f.agentAnswered !== true) return '📞 Seller picked up, your side never connected';
+    if (f.agentAnswered === true && f.sellerHuman !== true) return '📞 You answered, seller side never came through';
+    if (f.agentAnswered === true && f.sellerHuman === true) return '📞 Both sides answered, audio never connected';
+    return "📞 Call didn't connect";
+  }
+  if (/missed|no.?answer|unanswered/.test(s)) return '📞 Missed call';
+  if (/voicemail/.test(s)) return '📞 Voicemail';
+  if (/outbound/.test(s)) return '📞 Outbound call';
+  return '📞 Inbound call';
+}
+/* A finished call from days ago is history, not an alert (Troy live
+   Dec 10: a Daniel Jones call flagged at 516010s — six days old —
+   still sitting open). Terminal call flags older than 48 hours are
+   hidden at render whether or not the server has archived them yet;
+   the seconds buried in an old trail count too, because some old
+   flags carry no usable timestamp. Fresh calls and every non-call
+   alert are untouched. */
+function ccNotifIsStaleTerminalCall(f, now) {
+  if (!f || ccNotifDir(f) !== 'call') return false;
+  var s = (String(f.type || '') + ' ' + String(f.preview || '') + ' ' + String(f.lastEvent || '') + ' ' + String(f.lastError || '')).toLowerCase();
+  if (!/stuck-call|silent-call|unbridged|hangup|hung.?up|ended|failed|completed|missed/.test(s)) return false;
+  var secs = String(f.preview || '').match(/(\d+)\s*s\b/);
+  if (secs && Number(secs[1]) >= 86400) return true;
+  var ts = f.startedAt || f.endedAt || f.flaggedAt || f.at || f.createdAt || 0;
+  var t = typeof ts === 'number' ? ts : (Number(ts) || Date.parse(ts));
+  if (!t || isNaN(t)) return false;
+  return ((now || Date.now()) - t) > 48 * 3600 * 1000;
+}
+function ccNotifVisibleFlags(flags, now) {
+  return (flags || []).filter(function (f) { return !ccNotifIsStaleTerminalCall(f, now); });
+}
+/* Nothing with machine trail in it ever reaches Troy's screen, even
+   on a flag type nobody has translated yet. */
+function ccNotifPlainPreview(txt) {
+  var v = String(txt || '');
+  if (/unbridged|last event|inbound-answer|call\.(hangup|answered|initiated|bridged)|\b\d{3,}s\b|error:\s*[a-z]+-[a-z]+|HTTP \d{3}/i.test(v)) return '';
+  return v;
+}
+/* Was this click inside the alerts panel (or on the bell)? Dec 10,
+   2026 late ROOT CAUSE of "Refresh closes the panel": Refresh
+   re-renders the panel synchronously (spinner), which DETACHES the
+   clicked button from the document — after that, target.closest(
+   '#ccNotifPanel') is null, so any outside-click closer that runs
+   on the same event sees a click "outside" and closes the panel.
+   composedPath() is captured at dispatch and still lists the panel
+   after the re-render, so it is the check that tells the truth. */
+function ccNotifEventInside(ev, panel, btn) {
+  if (!ev) return false;
+  var path = (typeof ev.composedPath === 'function') ? ev.composedPath() : (ev._path || []);
+  for (var i = 0; i < path.length; i++) if (path[i] === panel || path[i] === btn) return true;
+  var t = ev.target;
+  return !!(t && t.closest && (t.closest('#ccNotifPanel') || t.closest('#ccNotifBtn')));
+}
+var ccNotifGuardedEvent = null;   /* the exact panel click being dispatched */
+var ccNotifRefreshKeepOpen = false;
+function ccNotifThreadKey(f) {
+  var d = String((f && f.phone) || '').replace(/\D/g, '');
+  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+  if (d.length === 10) return '1' + d;
+  var k = String((f && f.key) || '').replace(/\D/g, '');
+  if (k.length === 11 && k.charAt(0) === '1') k = k.slice(1);
+  return k.length === 10 ? '1' + k : '';
+}
+function renderCcNotifPanel() {
+  var panel = document.getElementById('ccNotifPanel');
+  if (!panel) return;
+  var flags = ccNotifVisibleFlags(ccNotifFlags), resolved = ccNotifVisibleFlags(ccNotifResolvedFlags);
+  var busy = ccNotifMeta.busy;
+  function row(f, muted) {
+    var dir = ccNotifDir(f);
+    var phone = ccNotifPhone(f.phone);
+    var name = String(f.name || '').trim();
+    if (name && name.replace(/\D/g, '').length >= 10 && !/[A-Za-z]/.test(name)) name = '';
+    var when = (dir === 'call' && (f.startedAt || f.endedAt)) || f.flaggedAt || f.at || f.createdAt || f.updatedAt || 0;
+    var market = (typeof ccpMarketLabel === 'function') ? ccpMarketLabel(f.market || f.marketId || '') : (f.market || '');
+    var prev = ccNotifPlainPreview(f.preview || f.message || f.reason || '');
+    var title, meta = [];
+    if (dir === 'call') {
+      title = ccNotifCallLabel(f) + (name ? ' — ' + name : (phone ? ' — ' + phone : ''));
+      if (name && phone) meta.push(phone);
+      if (market) meta.push(market);
+      if (when) meta.push(ccNotifTime(when));
+      /* Watchdog call previews carry internal ids/state — the plain
+         seller/number/market/time line above is the alert. */
+      prev = '';
+    } else {
+      title = name || phone || (f.type === 'engine-stall' ? 'Sends stalled' + (market ? ' — ' + market : '') : 'Alert');
+      if (dir === 'in') meta.push('↙ Inbound');
+      if (dir === 'out') meta.push('↗ Outbound');
+      if (name && phone) meta.push(phone);
+      if (market && f.type !== 'engine-stall') meta.push(market);
+      if (when) meta.push(ccNotifTime(when));
+    }
+    return '<div class="ccn-item' + (muted ? ' resolved' : '') + '" role="button" tabindex="0"' +
+      ' data-ccn-thread="' + esc(ccNotifThreadKey(f)) + '" data-ccn-type="' + esc(f.type || '') + '"' +
+      ' data-ccn-preview="' + esc(prev || title) + '" title="Tap to open the conversation">' +
+      '<div class="n-body"><div class="n-name">' + esc(title) + '</div>' +
+      (prev ? '<div class="n-prev">' + esc(prev) + '</div>' : '') +
+      (meta.length ? '<div class="n-meta">' + meta.map(function (m) { return '<span>' + esc(m) + '</span>'; }).join('<span>·</span>') + '</div>' : '') +
+      '</div><span aria-hidden="true" style="color:#7a9cc6">›</span>' +
+      (!muted && f.id ? '<button type="button" class="n-x" data-ccn-dismiss="' + esc(f.id) + '" title="Mark read">✕</button>' : '') +
+      '</div>';
+  }
+  /* Refresh sits INSIDE the panel header, right next to "Alerts"
+     (Troy's screenshot, Dec 10 ~9:42 PM) — not buried below it. */
+  var html = '<div class="ccn-head"><span class="ccn-alerts-label">Alerts</span>' +
+    '<button type="button" class="ccn-btn" data-ccn-refresh="1" title="Re-fetch alerts now — no page reload"' + (busy ? ' disabled' : '') + '>' +
+    (busy === 'refresh' ? '<span class="ccn-spin">↻</span> Refreshing…' : '↻ Refresh') + '</button>' +
+    '<span style="flex:1"></span>' +
+    (flags.length ? '<span style="font-size:12px;color:#7a9cc6">' + flags.length + ' open</span>' : '') +
+    '<button type="button" class="n-x" data-ccn-close="1" title="Close alerts">✕</button></div>';
+  html += '<div class="ccn-tools">' +
+    (flags.length
+      ? '<button type="button" class="ccn-btn" data-ccn-readall="1"' + (busy ? ' disabled' : '') + '>' +
+        (busy === 'readall' ? '<span class="ccn-spin">↻</span> Clearing…' : '✓ Mark all read (' + flags.length + ')') + '</button>'
+      : '<span style="font-size:12px;color:#7a9cc6">All clear.</span>') +
+    '</div>';
+  if (!ccNotifMeta.everLoaded && !ccNotifMeta.error) {
+    html += '<div class="ccn-empty"><span class="ccn-spin">↻</span> Loading alerts…</div>';
+  } else if (!flags.length) {
+    html += '<div class="ccn-empty">' + (ccNotifMeta.error && !ccNotifMeta.everLoaded
+      ? 'Alerts could not load — tap Refresh to try again.' : 'No open alerts.') + '</div>';
+  } else {
+    html += flags.map(function (f) { return row(f, false); }).join('');
+  }
+  if (resolved.length) {
+    html += '<div class="ccn-resolved-head">Resolved</div>' +
+      resolved.slice(0, 20).map(function (f) { return row(f, true); }).join('');
+  }
+  html += '<div class="ccn-updated' + (ccNotifMeta.error ? ' err' : '') + '" role="status">' +
+    esc(ccNotifMeta.error
+      ? ("Refresh didn't go through" + (ccNotifMeta.loadedAt ? ' — showing alerts from ' + ccNotifTime(ccNotifMeta.loadedAt) : ' — tap Refresh to try again'))
+      : (ccNotifMeta.loadedAt ? 'Updated ' + ccNotifTime(ccNotifMeta.loadedAt) : '')) + '</div>';
+  panel.innerHTML = html;
+}
+function ccNotifPanelOpen() {
+  var p = document.getElementById('ccNotifPanel');
+  return !!p && !p.hidden && !p.classList.contains('hidden');
+}
+function closeCcNotifPanel() {
+  ccNotifRefreshKeepOpen = false;
+  var p = document.getElementById('ccNotifPanel');
+  if (p) { p.hidden = true; p.classList.add('hidden'); }
+}
+function openCcNotifPanel() {
+  var p = document.getElementById('ccNotifPanel');
+  if (!p) return;
+  renderCcNotifPanel();
+  p.hidden = false; p.classList.remove('hidden');
+}
+async function loadCcBell() {
+  var myGen = (loadCcBell.gen = (loadCcBell.gen || 0) + 1);
+  var c = document.getElementById('ccNotifCount');
+  if (!document.getElementById('ccNotifBtn') || !c) return;
+  if (!ccNotifMeta.busy) { ccNotifMeta.busy = 'refresh'; renderCcNotifPanel(); }
+  try {
+    var res = await fetch('/.netlify/functions/cc-conversations-api?action=notifications', { credentials: 'include', cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    var d = await res.json();
+    if (myGen !== loadCcBell.gen) return;
+    ccNotifFlags = ccNotifVisibleFlags(Array.isArray(d && d.flags) ? d.flags : []);
+    ccNotifResolvedFlags = ccNotifVisibleFlags(Array.isArray(d && d.resolvedFlags) ? d.resolvedFlags : []);
+    /* Badge = rows Troy can actually see. The server count can still
+       include days-old finished calls hidden above; a badge bigger
+       than the list is the kind of wrong number he keeps catching. */
+    var n = ccNotifFlags.length;
+    c.textContent = String(n);
+    c.style.display = '';
+    ccNotifMeta.loadedAt = Date.now();
+    ccNotifMeta.error = null;
+    ccNotifMeta.everLoaded = true;
+  } catch (e) {
+    if (myGen !== loadCcBell.gen) return;
+    ccNotifMeta.error = 'unavailable'; /* plain words only — never an HTTP code on screen */
+    /* Never a fake 0: no successful load yet reads "—"; after one,
+       the badge keeps the last real count and the panel says when. */
+    if (!ccNotifMeta.everLoaded) c.textContent = ''; /* no fake 0, no bare dash pill */
+  } finally {
+    if (myGen === loadCcBell.gen) {
+      if (ccNotifMeta.busy === 'refresh') ccNotifMeta.busy = null;
+      renderCcNotifPanel();
+      /* Troy tapped Refresh INSIDE the open panel: it stays open when
+         the fresh alerts land, whatever re-rendered in between. An
+         explicit close during the fetch clears this flag first. */
+      if (ccNotifRefreshKeepOpen) {
+        ccNotifRefreshKeepOpen = false;
+        var _p = document.getElementById('ccNotifPanel');
+        if (_p) { _p.hidden = false; _p.classList.remove('hidden'); }
+      }
+    }
+  }
+}
+async function ccNotifDismissIds(ids) {
+  var res = await fetch('/.netlify/functions/cc-conversations-api?action=notification-dismiss', {
+    method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'notification-dismiss', id: ids.join(',') })
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json().catch(function () { return {}; });
+}
+function ccNotifSay(msg) {
+  if (typeof toast === 'function') toast(msg);
+  else if (typeof ccToast === 'function') ccToast(msg);
+}
+async function ccNotifMarkAllRead() {
+  var ids = [];
+  (ccNotifFlags || []).forEach(function (f) {
+    String(f.id || '').split(',').forEach(function (id) { if (id.trim()) ids.push(id.trim()); });
+  });
+  if (!ids.length) return;
+  if (!confirm('Mark all ' + ccNotifFlags.length + ' open alerts read? They move to Resolved — no seller message is touched.')) return;
+  ccNotifMeta.busy = 'readall';
+  renderCcNotifPanel();
+  try {
+    /* Chunks of 25: the server dismisses sequentially, so one giant
+       call could hit the function timeout with the job half done and
+       no answer. A failed chunk stops and the re-read shows exactly
+       what is still open. */
+    for (var i = 0; i < ids.length; i += 25) await ccNotifDismissIds(ids.slice(i, i + 25));
+    ccNotifMeta.busy = null;
+    await loadCcBell();
+    ccNotifSay('All alerts marked read.');
+  } catch (e) {
+    ccNotifMeta.busy = null;
+    ccNotifMeta.error = 'unavailable';
+    await loadCcBell();
+  }
+}
+function wireCcNotifPanel() {
+  var btn = document.getElementById('ccNotifBtn');
+  var panel = document.getElementById('ccNotifPanel');
+  if (!btn || !panel || btn.dataset.ccnWired) return;
+  btn.dataset.ccnWired = '1';
+  closeCcNotifPanel();
+  btn.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    if (ccNotifPanelOpen()) closeCcNotifPanel();
+    else { openCcNotifPanel(); loadCcBell(); }
+  });
+  /* Capture phase, before any handler re-renders and detaches the
+     clicked node: remember this exact event came from inside. */
+  panel.addEventListener('click', function (ev) { ccNotifGuardedEvent = ev; }, true);
+  panel.addEventListener('click', async function (ev) {
+    var t = ev.target;
+    var pick = function (sel) { return t && t.closest ? t.closest(sel) : null; };
+    if (pick('[data-ccn-close]')) { closeCcNotifPanel(); return; }
+    if (pick('[data-ccn-refresh]')) { ev.preventDefault(); ev.stopPropagation(); ccNotifRefreshKeepOpen = true; loadCcBell(); return; }
+    if (pick('[data-ccn-readall]')) { ev.stopPropagation(); ccNotifMarkAllRead(); return; }
+    var dis = pick('[data-ccn-dismiss]');
+    if (dis) {
+      ev.stopPropagation();
+      dis.disabled = true;
+      try { await ccNotifDismissIds([dis.getAttribute('data-ccn-dismiss')]); await loadCcBell(); }
+      catch (e) { ccNotifMeta.error = 'unavailable'; renderCcNotifPanel(); }
+      return;
+    }
+    var item = pick('.ccn-item');
+    if (!item) return;
+    if ((item.getAttribute('data-ccn-type') || '') === 'engine-stall') {
+      ccNotifSay(item.getAttribute('data-ccn-preview') || 'Sends stalled for this market.');
+      return;
+    }
+    var thread = item.getAttribute('data-ccn-thread') || '';
+    if (thread) { window.location.href = '/conversations.html?thread=' + encodeURIComponent(thread); return; }
+    ccNotifSay('No conversation attached to this alert.');
+  });
+  document.addEventListener('click', function (ev) {
+    if (!ccNotifPanelOpen()) return;
+    if (ev === ccNotifGuardedEvent) return; /* panel click, even if re-render detached its target */
+    if (ccNotifEventInside(ev, panel, btn)) return;
+    closeCcNotifPanel();
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') closeCcNotifPanel();
+  });
+  renderCcNotifPanel();
+}
+wireCcNotifPanel();
+loadCcBell();
+/* ==/CC-BELL== */
+</script>
 <script src="/cc-account.js" defer></script>
 </body>
 </html>

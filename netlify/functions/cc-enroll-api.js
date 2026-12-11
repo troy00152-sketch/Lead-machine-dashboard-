@@ -547,6 +547,22 @@ exports.handler = async (event) => {
         for (const [field, max] of Object.entries(editable)) {
           if (f[field] !== undefined) rec[field] = cleanStr(f[field], max);
         }
+        // Lot/house facts (Dec 10, 2026): the comps panel stamps what
+        // the ENGINE returned for the subject, riding the pricing
+        // save, so cc-pipeline-api can read lot vs house off the
+        // record. Typed, never coerced from junk: a fact that is
+        // absent or invalid is skipped (the stored fact stands, the
+        // pricing save never fails on a fact), nothing is inferred
+        // here, and the HL sync below reads only its own field list,
+        // so these stay Command Center-only.
+        if (typeof f.propertyType === 'string' && f.propertyType.trim()) {
+          rec.propertyType = cleanStr(f.propertyType, 100);
+        }
+        if (typeof f.isLot === 'boolean') rec.isLot = f.isLot;
+        for (const [field, max] of [['beds', 50], ['baths', 50], ['sqft', 500000], ['lotAcres', 100000]]) {
+          const n = Number(f[field]);
+          if (f[field] != null && f[field] !== '' && Number.isFinite(n) && n > 0 && n <= max) rec[field] = n;
+        }
         if (f.pricing && typeof f.pricing === 'object') {
           const p = rec.pricing && typeof rec.pricing === 'object' ? rec.pricing : {};
           for (const k of ['arv', 'mao', 'lao']) {

@@ -1756,6 +1756,25 @@ function createHandler(deps) {
           log(`send failed for ${evt.contactId}: ${e.message}`);
           return respond(200, 'send-failed');
         }
+        // Structured offer stamp (Dec 10, 2026): the text above really
+        // went out with this exact verified amount, so the Pipeline
+        // "Offer Made" column gets a record, never a guess from message
+        // text. Optional dep (cc-bot-runner wires it on the LIVE path
+        // only — Suggest/dry-run captures never stamp), and fail-safe:
+        // a stamp failure never blocks, repeats or undoes the send.
+        try {
+          if (deps && typeof deps.recordOffer === 'function') {
+            await deps.recordOffer({
+              phone: contact.phone || evt.contactId,
+              name: contact.name || '',
+              address: contact.address1 || '',
+              city: contact.city || '', state: contact.state || '',
+              zip: contact.postalCode || '',
+              amount: verifiedPrice.lao, channel: 'sms',
+              sentAt: +now(), source: 'bot-priced-offer',
+            });
+          }
+        } catch (e) { log(`offer stamp failed (send stands): ${e.message}`); }
         log(`outcome=priced-offer action=priced-offer lao=${verifiedPrice.lao} booked=false moved=false cancelled=false`);
         return respond(200, 'priced-offer');
       }

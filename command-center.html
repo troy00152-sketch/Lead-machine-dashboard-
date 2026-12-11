@@ -271,6 +271,42 @@ a{color:var(--accent)}
   .leads-grid{grid-template-columns:1fr}
 }
 @media(max-width:420px){ .pipe-row{grid-template-columns:1fr} }
+/* Dec 10, 2026 polish: panels are SOLID (translucent panels washed
+   out over the background on Troy's phone), and every control stays
+   reachable at 390px with nothing running off the edge. */
+.panel,.pipe-card,.stat,.kpi-card,.lead-card,.uc-chip,.alert-item,.cc-modal-box,#cmdkBox{background:#0b1626}
+.panel,.cc-main,.cc-side,.lead-card{min-width:0}
+#ccSuggestBox{background:#0b1626!important}
+#arvChart{max-width:100%}
+.ds-table td,.kpi-table td{overflow-wrap:break-word}
+.cc-notif-panel{background:#0b1626}
+@media(max-width:760px){
+  .cc-grid{padding:0 12px 20px;gap:14px}
+  .cc-uc-wrap{padding:0 12px 14px!important}
+  .cc-header h1{font-size:19px;letter-spacing:1px}
+  .panel{padding:16px 14px}
+  .stats-row{grid-template-columns:1fr 1fr}
+  .kpi-grid{grid-template-columns:1fr 1fr}
+  .subj-input-row{flex-wrap:wrap}
+  .subj-input-row input{flex:1 1 100%;min-width:0;min-height:46px}
+  .subj-input-row .repairs-select{flex:1 1 100%;min-height:46px}
+  .subj-input-row .btn{flex:1;min-height:46px;padding:12px 10px}
+  .btn,.mini-btn{min-height:40px}
+  .cc-nav a,.cc-nav .mini-btn{padding:9px 12px}
+  .calc-row,.offer-grid{grid-template-columns:1fr}
+  .subj-details{grid-template-columns:1fr 1fr}
+  .stage-bar{grid-template-columns:92px 1fr 40px}
+  .cc-modal{padding:18px 10px}
+  .cc-modal-box{padding:18px 14px}
+  #ccNotifPanel{right:8px;left:8px;width:auto}
+  .hit-row .amt .v{overflow-wrap:break-word}
+  .lead-card .nums .v{font-size:13px;overflow-wrap:break-word}
+  .uc-chip{min-width:200px;max-width:85vw}
+}
+@media(max-width:420px){
+  .kpi-grid{grid-template-columns:1fr}
+  .subj-details{grid-template-columns:1fr}
+}
 </style>
 <script>
 /* White-label branding hook — additive, fails safe to Troy's defaults.
@@ -394,7 +430,7 @@ a{color:var(--accent)}
 <!-- UNDER CONTRACT STRIP (Nov 11) — deals in contract stages, from the
      Command Center pipeline (stage names resolved server-side via the pipelines
      endpoint). Click a deal for its Deal Sheet. -->
-<div style="padding:0 28px 20px">
+<div class="cc-uc-wrap" style="padding:0 28px 20px">
   <div class="panel" style="padding:16px 20px">
     <h2 style="margin-bottom:10px">🤝 Under Contract <span style="font-size:12px;color:var(--muted);font-weight:400" id="ucStripCount"></span></h2>
     <div class="uc-strip" id="ucStrip"><div class="loading" style="padding:10px">Loading contracts…</div></div>
@@ -417,25 +453,26 @@ a{color:var(--accent)}
         <div class="stage-bars" id="stageBars"><div class="loading">Loading…</div></div>
       </div>
       <div style="margin-top:16px">
-        <div style="font-weight:700;font-size:13px;margin-bottom:6px">Deals by source <span style="font-weight:400;color:var(--muted);font-size:12px">(Command Center deals in hand — no spend per source exists, so ROI cannot be computed)</span></div>
-        <table class="kpi-table"><thead><tr><th>Source</th><th>Deals</th><th>Spend</th><th>ROI</th></tr></thead><tbody id="sourceRows"><tr><td colspan="4" class="na">Loading…</td></tr></tbody></table>
+        <div style="font-weight:700;font-size:13px;margin-bottom:6px">Deals by source <span style="font-weight:400;color:var(--muted);font-size:12px">(where the deals on this board came from)</span></div>
+        <table class="kpi-table"><thead><tr><th>Source</th><th>Deals</th></tr></thead><tbody id="sourceRows"><tr><td colspan="2" class="na">Loading…</td></tr></tbody></table>
       </div>
       <div style="font-size:11px;color:var(--muted2);margin-top:14px;line-height:1.5" id="kpiFootnotes"></div>
     </div>
 
-    <!-- STATS -->
+    <!-- STATS — real counts from the same board above (Dec 10, 2026:
+         the old Closed Volume $0 / Deals Closed 0 strip told Troy
+         nothing; closed still shows honestly in Deals by stage). -->
     <div class="stats-row">
-      <div class="stat"><div class="n" id="statClosedVolume">…</div><div class="l" id="statClosedVolumeLabel">Closed Volume</div></div>
-      <div class="stat"><div class="n" id="statCloseRate">…</div><div class="l" id="statCloseRateLabel">Appointments Set</div></div>
-      <div class="stat"><div class="n" id="statClosed">…</div><div class="l" id="statClosedLabel">Deals Closed</div></div>
+      <div class="stat"><div class="n" id="statReplied">…</div><div class="l">Replied / Warm</div></div>
+      <div class="stat"><div class="n" id="statAppts">…</div><div class="l">Appointments Set</div></div>
+      <div class="stat"><div class="n" id="statOffers">…</div><div class="l">Offers Made</div></div>
       <div class="stat"><div class="n" id="statBuyers">…</div><div class="l">Active Buyers</div></div>
     </div>
 
     <!-- HOT LEADS -->
     <div class="panel">
       <h2>🔥 Hot Leads <span class="refresh" onclick="loadOverview(true)">↻</span></h2>
-      <div style="font-size:12px;color:var(--muted);margin:-8px 0 12px">Named sellers who replied, booked, or got an offer — closest to a contract first, newest activity first. No property lookup runs on its own; enrichment only runs when you tap it. <span id="enrichCount">Enriched this session: 0</span></div>
-      <div style="margin-bottom:12px"><button class="btn" id="enrichAllBtn" onclick="enrichAllLeads()">🔍 Enrich all visible leads</button> <span style="font-size:12px;color:var(--muted)">≈ 2 credits × <span id="enrichAllCount">…</span> leads — asks first, never auto-runs.</span></div>
+      <div style="font-size:12px;color:var(--muted);margin:-8px 0 12px">Named sellers who replied, booked, or got an offer — closest to a contract first, newest activity first. Nothing runs on its own: tap one seller to check that house's value, one house at a time.</div>
       <div class="leads-grid" id="leadsGrid"><div class="loading">Loading pipeline leads…</div></div>
     </div>
 
@@ -445,13 +482,13 @@ a{color:var(--accent)}
          No new lookup runs here — values come from the feed + cache. -->
     <div class="panel">
       <h2>🎯 Hit List — Top 5 <span class="refresh" onclick="loadOverview(true)">↻</span></h2>
-      <div style="font-size:12px;color:var(--muted);margin:-8px 0 12px">Closest to a contract first. Offer opens Offer Mode; Sheet opens the printable Deal Sheet. Both use values already on file — no new lookup.</div>
+      <div style="font-size:12px;color:var(--muted);margin:-8px 0 12px">Closest to a contract first. Offer shows the numbers; Sheet is the printable Deal Sheet. Both use what is already on file.</div>
       <div id="hitListBody"><div class="loading">Loading hit list…</div></div>
     </div>
 
     <!-- SUBJECT PROPERTY -->
     <div class="panel">
-      <h2>🏠 Subject Property Analysis</h2>
+      <h2>🏠 Check a House or Lot</h2>
       <div class="subj-input-row" style="position:relative">
         <input type="text" id="subjAddr" placeholder="Enter property address…" autocomplete="off" onkeydown="if(event.key==='Enter')analyzeSubject()" oninput="ccSuggest(this.value)">
         <div id="ccSuggestBox" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:50;background:var(--card);border:1px solid var(--line);border-radius:8px;max-height:220px;overflow-y:auto"></div>
@@ -461,15 +498,15 @@ a{color:var(--accent)}
           <option value="50000">Heavy repairs · $50K</option>
         </select>
         <button class="btn" id="analyzeBtn" onclick="analyzeSubject()">Analyze</button>
-        <button class="btn" id="offerModeBtn" onclick="openOfferModeSubject()" title="Focused offer view for the analyzed property — MAO/LAO, repairs tier, ARV source">💰 Offer</button>
+        <button class="btn" id="offerModeBtn" onclick="openOfferModeSubject()" title="Offer view for the house you just checked — MAO and LAO">💰 Offer</button>
       </div>
-      <div id="subjResult"><div class="empty">Enter an address above to pull live property data, comps, and owner portfolio.</div></div>
+      <div id="subjResult"><div class="empty">Enter a full address with city and state, then tap Analyze — same comps as the Comps tab, one house at a time.</div></div>
     </div>
 
     <!-- MAP -->
     <div class="panel">
       <h2>🗺️ Lead Map</h2>
-      <div style="font-size:12px;color:var(--muted);margin:-8px 0 12px">Pins plot only where a Command Center deal carries real coordinates — never a guessed pin. Properties you analyze pin here too.</div>
+      <div style="font-size:12px;color:var(--muted);margin:-8px 0 12px">A pin only lands where the deal has a real map spot — never a guessed pin. Houses you check pin here too.</div>
       <div id="ccMapNote" style="font-size:12px;color:var(--muted);margin-bottom:8px">Loading deal pins…</div>
       <div id="ccMap"></div>
     </div>
@@ -530,14 +567,14 @@ a{color:var(--accent)}
 <div id="cmdkOverlay" onclick="if(event.target===this)cmdkClose()">
   <div id="cmdkBox">
     <input id="cmdkInput" type="text" placeholder="Search sellers, appointments, buyers…  (Esc to close)" autocomplete="off" oninput="cmdkOnInput()">
-    <div id="cmdkResults"><div class="cmdk-group">Type to search — leads &amp; deals from this page, buyers from the master buyer index (loads once, on first search).</div></div>
+    <div id="cmdkResults"><div class="cmdk-group">Type to search — leads &amp; deals from this page, buyers from your buyer list.</div></div>
   </div>
 </div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="assets/offer-math.js"></script>
 <script src="assets/buyer-match-score.js"></script>
-<script src="subject-lookup.js"></script>
+<script src="assets/listing-insights.js"></script>
 <script src="assets/sellability.js"></script>
 <script src="cc-imagery.js"></script>
 <script>
@@ -549,7 +586,7 @@ function timeAgo(iso){try{const d=new Date(iso);const s=(Date.now()-d.getTime())
 
 /* ============ WHOLESALE SCORE (shared module — assets/sellability.js) ============
    0-1000, same formula as index.html: Distress/400 + Equity/300 +
-   Ownership/150 + Stack & Condition/150. The data-api subject shape maps
+   Ownership/150 + Stack & Condition/150. The comps subject shape maps
    straight onto it (preForeclosure, taxDelinquency, vacant, lienCount,
    estimatedEquityRatio, absentee, freeAndClear, ownershipMonths,
    yearBuilt, flags). */
@@ -572,7 +609,7 @@ function calcMAO(arv, repairs){
 /* Hot lead values: a live property lookup you tapped wins; otherwise
    the ARV/MAO/LAO already on the Command Center deal. Nothing is
    invented — no values on file means the card shows "—". */
-function resolveLeadValues(lead, propArv){
+function resolveLeadValues(lead, propArv, isLot){
   const feedArv=Number(lead&&lead.arv);
   const feedMao=Number(lead&&lead.mao);
   const feedLao=Number(lead&&lead.lao);
@@ -580,7 +617,7 @@ function resolveLeadValues(lead, propArv){
   if(Number.isFinite(feedArv)&&feedArv>0){
     if(Number.isFinite(feedMao)&&feedMao>0&&Number.isFinite(feedLao)&&feedLao>0)
       return{arv:feedArv,mao:feedMao,lao:feedLao,valueSrc:'cc'};
-    const m=calcMAO(feedArv,30000);
+    const m=calcMAO(feedArv,isLot?0:30000);
     return{arv:feedArv,mao:m.mao,lao:m.lao,valueSrc:'cc'};
   }
   return{arv:null,mao:null,lao:null,valueSrc:'none'};
@@ -613,9 +650,9 @@ function setFeedHealth(errors){
   }
   banner.style.color='';
   dot.style.background='var(--red)';dot.style.boxShadow='0 0 10px var(--red)';
-  label.textContent='DEGRADED';
+  label.textContent='SOME NUMBERS MISSING';
   banner.style.display='block';
-  banner.textContent='⚠️ Could not load: '+bad.join(', ')+'. '+(errors[bad[0]]||'');
+  banner.textContent='⚠️ Some numbers could not load just now. Tap ↻ in a minute — nothing below is guessed.';
 }
 
 /* ==PURE== */
@@ -740,7 +777,13 @@ function ccpDeal(d) {
     threadId: d.threadId || '',
     lat: ccpNum(d.lat != null ? d.lat : d.latitude),
     lng: ccpNum(d.lng != null ? d.lng : (d.lon != null ? d.lon : d.longitude)),
-    preview: d.preview || d.lastMessage || ''
+    preview: d.preview || d.lastMessage || '',
+    /* Lot facts ride along whenever the board carries them, so a
+       vacant lot is never labelled ARV or run with house repairs. */
+    propertyType: d.propertyType || d.type || (d.pricing && d.pricing.propertyType) || '',
+    isLot: d.isLot === true || (d.pricing && d.pricing.isLot === true),
+    lotAcres: ccpNum(d.lotAcres != null ? d.lotAcres : (d.pricing && d.pricing.lotAcres)),
+    beds: ccpNum(d.beds), baths: ccpNum(d.baths), sqft: ccpNum(d.sqft)
   };
 }
 function ccpAppt(a) {
@@ -866,6 +909,63 @@ async function ccpFetchBoard(timeoutMs, fresh) {
   } finally { if (timer) clearTimeout(timer); }
 }
 
+/* ============ LOT vs HOUSE + PLAIN LABELS (Dec 10, 2026) ============
+   A vacant lot's number is LOT VALUE, never ARV, and it carries no
+   house repairs (317 Pleasant Valley: $9,174 is 0.39 acres of land,
+   not a house worth $9,174). Lot is read only from facts on record —
+   the comps answer (bed/bath screen skipped for a lot), the property
+   type, or a lot flag the board carried — never guessed from a low
+   price. */
+function ccIsLotRecord(rec, resp){
+  var bb=resp&&resp.comps&&resp.comps.bedBathMatch;
+  if(bb&&bb.skipped==='lot')return true;
+  if(rec&&rec.isLot===true)return true;
+  var t=String((rec&&(rec.propertyType||rec.type))||'').toUpperCase();
+  return t.indexOf('VACANT')>=0||/\bLAND\b|\bLOT\b/.test(t);
+}
+function ccValueLabel(isLot){ return isLot?'Lot value':'ARV'; }
+/* Same percent table as a house, $0 repairs — the land math the
+   thread comps already stamp (a $9,174 lot: MAO $6,422, LAO $4,495). */
+function ccLotCalc(value){
+  var m=calcMAO(value,0);
+  return {mao:m.mao,lao:m.lao,label:m.tier!=null?m.tier+'% rule':'—'};
+}
+/* The offer rule in Troy's words: the percent, nothing else. */
+function ccPlainMaoLabel(label){
+  var m=String(label||'').match(/(\d+(?:\.\d+)?)\s*%/);
+  return m?m[1]+'% rule':'';
+}
+function ccFullAddress(x){
+  if(!x)return '';
+  var street=String(x.address||'').trim();
+  if(!street)return '';
+  if(/,\s*[A-Za-z]{2}\b/.test(street))return street; /* already full */
+  var tail=[x.city,[x.state,x.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  return tail?street+', '+tail:street;
+}
+function ccAddrKey(a){ return String(a||'').trim().toLowerCase().replace(/\s+/g,' '); }
+/* What the last check of THIS address proved (lot or house, value),
+   so cards and sheets never re-label a lot as a house. */
+function ccCachedCheck(address){
+  var cache=renderHotLeads._cache;
+  if(!cache||!address)return null;
+  return cache.get(ccAddrKey(address))||cache.get(ccAddrKey(String(address).split(',')[0]))||null;
+}
+/* Where the value came from, plainly — exact is claimed only when
+   the comps engine actually matched exact bed/bath. */
+function ccCompsSourceLabel(d, isLot){
+  var c=(d&&d.comps)||{};
+  var best=c.best||[];
+  if(best.length<3||!(Number(c.indication)>0))return '';
+  if(isLot)return '3 sold lots, sized to this lot';
+  var ae=c.appraiserEstimate||null;
+  if(ae&&ae.fallback)return ae.subjectBedBathUnknown
+    ? 'Closest sales, adjusted — beds/baths not on record, low confidence'
+    : 'Closest sales, adjusted — low confidence, not exact matches';
+  if(ae&&ae.widened)return '3 exact bed/bath sales — wider search, size-adjusted';
+  return '3 sold comps, exact bed/bath';
+}
+
 function ccToast(msg) {
   var t = document.getElementById('ccToast');
   if (!t) return;
@@ -891,6 +991,16 @@ function ccToast(msg) {
 var ccNotifFlags = [];
 var ccNotifResolvedFlags = [];
 var ccNotifMeta = { loadedAt: null, error: null, busy: null, everLoaded: false };
+/* ONE owner of open/closed (Dec 10, 2026 — Refresh closed the panel
+   on Troy's phone). The old code let three things fight over it: the
+   panel re-render replaced the clicked Refresh button mid-click, so
+   by the time the document outside-click check looked at the click
+   target it was a detached node with no #ccNotifPanel ancestor and
+   read as an outside click. Now only an explicit open/close changes
+   this flag, every render re-applies it, and the outside-click check
+   reads the click's original path (which still names the panel even
+   after a re-render). A refresh can never close the panel. */
+var ccNotifIsOpen = false;
 (function () {
   var css = document.createElement('style');
   css.textContent =
@@ -929,38 +1039,113 @@ function ccNotifPhone(p) {
   if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
   return d.length === 10 ? '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) : String(p || '');
 }
+/* A call alert is a call alert however old the record is. Old flags
+   (and grouped rows whose newest flag is a call) may carry no dir /
+   type Troy's page can trust — the watchdog's own wording in the
+   preview gives it away, and that wording must never reach the
+   screen ("Call stuck unbridged 154s — last event: call.hangup;
+   error: inbound-an…" on Troy's phone, Dec 10, 2026). */
+function ccNotifIsCall(f) {
+  if (!f) return false;
+  if (f.dir === 'call') return true;
+  if (/call/.test(String(f.type || ''))) return true;
+  var t = String(f.preview || f.message || f.reason || '').toLowerCase();
+  return /unbridged|last event:|call\.(hangup|initiated|answered|bridged)|inbound-answer-failed|bridge-failed|call (stuck|has not connected)|seller answered, call never connected|amd:/.test(t);
+}
 function ccNotifDir(f) {
   if (!f) return '';
+  if (ccNotifIsCall(f)) return 'call';
   var d = f.dir || '';
-  if (d === 'in' || d === 'out' || d === 'call') return d;
-  var t = String(f.type || '');
-  if (/call/.test(t)) return 'call';
-  if (t === 'engine-stall') return '';
+  if (d === 'in' || d === 'out') return d;
+  if (String(f.type || '') === 'engine-stall') return '';
   if (f.inboundId || f.inboundAt) return 'in';
   return '';
 }
-/* Plain words for a call alert — never the watchdog's internal type
-   or trail ("Call stuck unbridged 83s — last event: ...; AMD: ...").
-   The flag itself carries who answered (agentAnswered / sellerHuman)
-   and the last event, so the sentence is translated from those facts
-   only — "caller hung up" is said only when the record shows a
-   hangup with nobody answering. */
+/* Facts off the record first, then off the old preview wording —
+   never the wording itself, and never a guess the record does not
+   support. */
+function ccNotifCallFacts(f) {
+  var t = (String(f.type || '') + ' ' + String(f.preview || '') + ' ' +
+    String(f.lastEvent || '') + ' ' + String(f.lastError || '')).toLowerCase();
+  function bool(field, yesRe, noRe) {
+    if (f[field] === true) return true;
+    if (f[field] === false) return false;
+    if (yesRe.test(t)) return true;
+    if (noRe.test(t)) return false;
+    return null;
+  }
+  return {
+    text: t,
+    hungUp: /call\.hangup|has hung up|hung.?up/.test(t) || !!f.endedAt,
+    couldNotAnswer: /inbound-answer-failed|could not answer/.test(t),
+    bridgeFailed: /bridge-failed/.test(t),
+    agentAnswered: bool('agentAnswered', /agent answered: yes/, /agent answered: no/),
+    sellerHuman: bool('sellerHuman', /seller human: yes|amd: human/, /seller human: no/)
+  };
+}
+/* Plain words for a call alert — no seconds, no codes, no internal
+   names, ever. "Caller hung up" is said only when the record shows
+   a hangup. */
 function ccNotifCallLabel(f) {
   var t = String(f.type || '');
-  var s = (t + ' ' + String(f.preview || '') + ' ' + String(f.lastEvent || '')).toLowerCase();
-  if (t === 'silent-call') return '📞 Seller answered, call never connected';
-  if (/hangup|hung.?up/.test(String(f.lastEvent || '').toLowerCase()) && f.agentAnswered !== true)
-    return '📞 Caller hung up before it was answered';
-  if (t === 'stuck-call') {
-    if (f.sellerHuman === true && f.agentAnswered !== true) return '📞 Seller picked up, your side never connected';
-    if (f.agentAnswered === true && f.sellerHuman !== true) return '📞 You answered, seller side never came through';
-    if (f.agentAnswered === true && f.sellerHuman === true) return '📞 Both sides answered, audio never connected';
+  var c = ccNotifCallFacts(f);
+  if (t === 'silent-call' || /seller answered, call never connected/.test(c.text))
+    return '📞 Seller answered, call never connected';
+  if (c.couldNotAnswer)
+    return c.hungUp ? '📞 Call came in, could not be answered, caller hung up'
+                    : '📞 Call came in and could not be answered';
+  if (c.hungUp && c.agentAnswered !== true) return '📞 Caller hung up before it was answered';
+  if (c.sellerHuman === true && c.agentAnswered !== true) return '📞 Seller picked up, your side never connected';
+  if (c.agentAnswered === true && c.sellerHuman === true) return '📞 Both sides answered, audio never connected';
+  if (c.agentAnswered === true) return '📞 You answered, seller side never came through';
+  if (c.bridgeFailed) return '📞 Call answered but the two sides never connected';
+  if (t === 'stuck-call' || /unbridged|call (stuck|has not connected)/.test(c.text))
     return '📞 Call rang and never connected';
-  }
-  if (/missed|no.?answer|unanswered/.test(s)) return '📞 Missed call';
-  if (/voicemail/.test(s)) return '📞 Voicemail';
-  if (/outbound/.test(s)) return '📞 Outbound call';
+  if (/missed|no.?answer|unanswered/.test(c.text)) return '📞 Missed call';
+  if (/voicemail/.test(c.text)) return '📞 Voicemail';
+  if (/outbound/.test(c.text)) return '📞 Outbound call';
   return '📞 Inbound call';
+}
+/* A finished call from days ago is not an alert (Dec 10, 2026: a
+   Daniel Jones call six days old still lit the bell). Hidden when
+   the call is provably over — hung up / ended / could not be
+   answered, or a stuck-or-silent record — AND the call itself is
+   more than a day old (by its start, its recorded age, or when it
+   was flagged). A grouped row carrying other alerts is never hidden
+   whole: a real text must not disappear with a dead call. Recent
+   calls always show, in plain words. */
+function ccNotifIsStaleTerminal(f, now) {
+  if (!ccNotifIsCall(f)) return false;
+  if (Number(f.count) > 1) return false;
+  var c = ccNotifCallFacts(f);
+  var t = String(f.type || '');
+  var terminal = c.hungUp || c.couldNotAnswer || t === 'silent-call' || t === 'stuck-call' ||
+    /unbridged|call (stuck|has not connected)/.test(c.text);
+  if (!terminal) return false;
+  var at = now || Date.now();
+  var day = 24 * 60 * 60 * 1000;
+  function ms(v) { var n = Number(v); if (isFinite(n) && n > 0) return n; var d = Date.parse(v); return isNaN(d) ? null : d; }
+  var started = ms(f.startedAt), ended = ms(f.endedAt), flagged = ms(f.flaggedAt || f.at || f.createdAt);
+  if (Number(f.ageSeconds) > 86400) return true;
+  if (started && at - started > day) return true;
+  if (ended && at - ended > day) return true;
+  if (!started && !ended && flagged && at - flagged > day) return true;
+  return false;
+}
+function ccNotifVisible(flags, now) {
+  return (flags || []).filter(function (f) { return !ccNotifIsStaleTerminal(f, now); });
+}
+/* Non-call system wording, plain. A seller's own words pass through
+   untouched — only our own machine notes are translated. */
+function ccNotifPlainPreview(f) {
+  var t = String(f.type || '');
+  if (t === 'bot-not-configured') return 'A seller texted and the bot could not reply — open the thread.';
+  if (t === 'hl-sync-failed') return 'A seller asked to stop and the stop did not save everywhere — check this thread.';
+  if (t === 'engine-stall') return 'Texts have not gone out for this market in a while.';
+  var prev = String(f.preview || f.message || f.reason || '');
+  /* Belt and braces: machine codes never reach the screen. */
+  if (/unbridged|last event:|call\.[a-z]+|inbound-answer-failed|bridge-failed|amd:|bot-skipped:/i.test(prev)) return '';
+  return prev;
 }
 function ccNotifThreadKey(f) {
   var d = String((f && f.phone) || '').replace(/\D/g, '');
@@ -982,7 +1167,7 @@ function renderCcNotifPanel() {
     if (name && name.replace(/\D/g, '').length >= 10 && !/[A-Za-z]/.test(name)) name = '';
     var when = (dir === 'call' && (f.startedAt || f.endedAt)) || f.flaggedAt || f.at || f.createdAt || f.updatedAt || 0;
     var market = (typeof ccpMarketLabel === 'function') ? ccpMarketLabel(f.market || f.marketId || '') : (f.market || '');
-    var prev = String(f.preview || f.message || f.reason || '');
+    var prev = ccNotifPlainPreview(f);
     var title, meta = [];
     if (dir === 'call') {
       title = ccNotifCallLabel(f) + (name ? ' — ' + name : (phone ? ' — ' + phone : ''));
@@ -1038,23 +1223,26 @@ function renderCcNotifPanel() {
   }
   html += '<div class="ccn-updated' + (ccNotifMeta.error ? ' err' : '') + '" role="status">' +
     esc(ccNotifMeta.error
-      ? ('Refresh failed (' + ccNotifMeta.error + ')' + (ccNotifMeta.loadedAt ? ' — showing alerts from ' + ccNotifTime(ccNotifMeta.loadedAt) : ''))
+      ? (ccNotifMeta.error + (ccNotifMeta.loadedAt ? ' — showing alerts from ' + ccNotifTime(ccNotifMeta.loadedAt) : ''))
       : (ccNotifMeta.loadedAt ? 'Updated ' + ccNotifTime(ccNotifMeta.loadedAt) : '')) + '</div>';
   panel.innerHTML = html;
+  /* Rendering never opens or closes anything: the one open flag is
+     simply re-applied, so a refresh (spinner render, then results
+     render) keeps the panel exactly as Troy left it. */
+  panel.hidden = !ccNotifIsOpen;
+  panel.classList.toggle('hidden', !ccNotifIsOpen);
 }
-function ccNotifPanelOpen() {
-  var p = document.getElementById('ccNotifPanel');
-  return !!p && !p.hidden && !p.classList.contains('hidden');
-}
+function ccNotifPanelOpen() { return ccNotifIsOpen === true; }
 function closeCcNotifPanel() {
+  ccNotifIsOpen = false;
   var p = document.getElementById('ccNotifPanel');
   if (p) { p.hidden = true; p.classList.add('hidden'); }
 }
 function openCcNotifPanel() {
   var p = document.getElementById('ccNotifPanel');
   if (!p) return;
+  ccNotifIsOpen = true;
   renderCcNotifPanel();
-  p.hidden = false; p.classList.remove('hidden');
 }
 async function loadCcBell() {
   var myGen = (loadCcBell.gen = (loadCcBell.gen || 0) + 1);
@@ -1063,20 +1251,21 @@ async function loadCcBell() {
   if (!ccNotifMeta.busy) { ccNotifMeta.busy = 'refresh'; renderCcNotifPanel(); }
   try {
     var res = await fetch('/.netlify/functions/cc-conversations-api?action=notifications', { credentials: 'include', cache: 'no-store' });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
+    if (!res.ok) throw new Error('unavailable');
     var d = await res.json();
     if (myGen !== loadCcBell.gen) return;
-    ccNotifFlags = Array.isArray(d && d.flags) ? d.flags : [];
-    ccNotifResolvedFlags = Array.isArray(d && d.resolvedFlags) ? d.resolvedFlags : [];
-    var n = (d && typeof d.openCount === 'number') ? d.openCount : ccNotifFlags.length;
-    c.textContent = String(n);
+    /* Dead calls from days ago are dropped HERE, not just hidden in
+       the list, so the badge and the panel can never disagree. */
+    ccNotifFlags = ccNotifVisible(Array.isArray(d && d.flags) ? d.flags : []);
+    ccNotifResolvedFlags = ccNotifVisible(Array.isArray(d && d.resolvedFlags) ? d.resolvedFlags : []);
+    c.textContent = String(ccNotifFlags.length);
     c.style.display = '';
     ccNotifMeta.loadedAt = Date.now();
     ccNotifMeta.error = null;
     ccNotifMeta.everLoaded = true;
   } catch (e) {
     if (myGen !== loadCcBell.gen) return;
-    ccNotifMeta.error = String((e && e.message) || e).slice(0, 60);
+    ccNotifMeta.error = 'Refresh failed — alerts could not load just now';
     /* Never a fake 0: no successful load yet reads "—"; after one,
        the badge keeps the last real count and the panel says when. */
     if (!ccNotifMeta.everLoaded) c.textContent = '—';
@@ -1093,7 +1282,7 @@ async function ccNotifDismissIds(ids) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'notification-dismiss', id: ids.join(',') })
   });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
+  if (!res.ok) throw new Error('unavailable');
   return res.json().catch(function () { return {}; });
 }
 function ccNotifSay(msg) {
@@ -1120,7 +1309,7 @@ async function ccNotifMarkAllRead() {
     ccNotifSay('All alerts marked read.');
   } catch (e) {
     ccNotifMeta.busy = null;
-    ccNotifMeta.error = 'mark-all stopped: ' + String((e && e.message) || e).slice(0, 50);
+    ccNotifMeta.error = 'Marking all read stopped partway — what is still open is below';
     await loadCcBell();
   }
 }
@@ -1136,6 +1325,12 @@ function wireCcNotifPanel() {
     else { openCcNotifPanel(); loadCcBell(); }
   });
   panel.addEventListener('click', async function (ev) {
+    /* Every click inside the panel stops here, BEFORE anything
+       re-renders. Refresh used to be the only stopped one, and the
+       re-render detached the clicked button mid-click — the document
+       check then saw a node with no panel around it and closed the
+       panel Troy was reading (Dec 10, 2026). */
+    ev.stopPropagation();
     var t = ev.target;
     var pick = function (sel) { return t && t.closest ? t.closest(sel) : null; };
     if (pick('[data-ccn-close]')) { closeCcNotifPanel(); return; }
@@ -1146,7 +1341,7 @@ function wireCcNotifPanel() {
       ev.stopPropagation();
       dis.disabled = true;
       try { await ccNotifDismissIds([dis.getAttribute('data-ccn-dismiss')]); await loadCcBell(); }
-      catch (e) { ccNotifMeta.error = 'dismiss failed: ' + String((e && e.message) || e).slice(0, 50); renderCcNotifPanel(); }
+      catch (e) { ccNotifMeta.error = 'That alert could not be marked read — try again'; renderCcNotifPanel(); }
       return;
     }
     var item = pick('.ccn-item');
@@ -1161,7 +1356,18 @@ function wireCcNotifPanel() {
   });
   document.addEventListener('click', function (ev) {
     if (!ccNotifPanelOpen()) return;
+    /* The click's ORIGINAL path, captured when it was dispatched —
+       it still names the panel even if a refresh re-render has since
+       replaced the button that was tapped. Checking the target's
+       ancestors after a re-render is exactly what closed the panel
+       on Refresh. */
+    var path = (typeof ev.composedPath === 'function') ? ev.composedPath() : [];
+    for (var i = 0; i < path.length; i++) {
+      if (path[i] === panel || path[i] === btn) return;
+      if (path[i] && (path[i].id === 'ccNotifPanel' || path[i].id === 'ccNotifBtn')) return;
+    }
     var t = ev.target;
+    if (t && t.isConnected === false) return; /* detached by a re-render — never an outside click */
     if (t && t.closest && (t.closest('#ccNotifPanel') || t.closest('#ccNotifBtn'))) return;
     closeCcNotifPanel();
   });
@@ -1207,8 +1413,8 @@ async function loadOverview(fresh){
     var msg = (e && e.name === 'AbortError') ? 'timed out after 30s' : String((e && e.message) || e).slice(0, 100);
     setFeedHealth({ pipeline: msg });
     if (!ccBoard) {
-      document.getElementById('leadsGrid').innerHTML = '<div class="err">Pipeline could not load: ' + esc(msg) + ' <button class="mini-btn" type="button" onclick="loadOverview(true)">↻ Retry</button></div>';
-      document.getElementById('hitListBody').innerHTML = '<div class="empty">Pipeline could not load yet.</div>';
+      document.getElementById('leadsGrid').innerHTML = '<div class="err">Your deals could not load just now. <button class="mini-btn" type="button" onclick="loadOverview(true)">↻ Retry</button></div>';
+      document.getElementById('hitListBody').innerHTML = '<div class="empty">Your deals could not load yet.</div>';
       document.getElementById('apptList').innerHTML = '<div class="empty">Appointments could not load yet — <a href="/calendar.html" style="color:var(--accent)">open the Calendar</a>.</div>';
       document.getElementById('alertsFeed').innerHTML = '<div class="empty">Activity could not load yet.</div>';
       var mn = document.getElementById('ccMapNote'); if (mn) mn.textContent = 'Deal pins could not load yet.';
@@ -1231,7 +1437,7 @@ async function loadOverview(fresh){
   var statsReplies = (stats && stats.totals && typeof stats.totals.replies === 'number') ? stats.totals.replies : null;
   document.getElementById('pipeReplies').textContent = statsReplies == null ? '—' : statsReplies;
   document.getElementById('pipeRepliesHint').textContent = statsReplies == null
-    ? 'messaging census unavailable — Refresh' : 'today · same count as Conversations';
+    ? 'could not load today\u2019s replies — tap ↻' : 'today · same count as Conversations';
   var booked = b.bookedToday;
   document.getElementById('pipeBooked').textContent = booked.count == null ? '—' : booked.count;
   /* Names on the tile (Troy, Dec 10), not buried in a tooltip. */
@@ -1244,18 +1450,17 @@ async function loadOverview(fresh){
     (b.underContract.names.length ? b.underContract.names.join(' · ') : 'signed purchase contracts');
   var nl = ccpStageTotal(b, 'new-lead');
   document.getElementById('pipeLeads').textContent = nl == null ? '—' : nl.toLocaleString();
-  document.getElementById('pipeLeadsHint').textContent = 'enrolled / texted, not replied yet';
-  document.getElementById('statClosedVolume').textContent = b.closed.volume ? fmtMoney(b.closed.volume) : (b.closed.count === 0 ? '$0' : '—');
-  document.getElementById('statClosedVolumeLabel').textContent = 'Closed Volume';
-  var closedN = ccpStageTotal(b, 'closed');
-  document.getElementById('statClosed').textContent = closedN == null ? '—' : closedN;
-  document.getElementById('statClosedLabel').textContent = 'Deals Closed';
-  /* Close rate over every enrolled seller would read ~0% forever and
-     mean nothing — the tile shows appointments set, a number Troy
-     works from. */
-  var apptN = ccpStageTotal(b, 'appointment-set');
-  document.getElementById('statCloseRate').textContent = apptN == null ? '—' : apptN;
-  document.getElementById('statCloseRateLabel').textContent = 'Appointments Set';
+  document.getElementById('pipeLeadsHint').textContent = 'texted or waiting, no reply yet';
+  /* The strip under the KPIs is the same board, real counts only —
+     no $0 / 0 / 0 filler (Dec 10, 2026). A count the board did not
+     carry stays "—", never an invented zero. */
+  var statSet = function (id, v) {
+    var el = document.getElementById(id);
+    if (el) el.textContent = v == null ? '—' : Number(v).toLocaleString();
+  };
+  statSet('statReplied', ccpStageTotal(b, 'replied'));
+  statSet('statAppts', ccpStageTotal(b, 'appointment-set'));
+  statSet('statOffers', ccpStageTotal(b, 'offer-made'));
   renderHotLeads(hot);
   renderKpis(b);
   renderContractStrip(uc, null, ucTotal);
@@ -1272,7 +1477,7 @@ async function loadOverview(fresh){
    on deals (per-rep). Stage bars are the one pipeline's counts. */
 function ccSourceLabel(src){
   var map = { 'manual':'Moved by you', 'cc-appointment':'Appointment', 'closing-tracker':'Closing tracker',
-    'signed-contract':'Signed contract', 'thread-inbound':'Seller reply', 'enrolled':'Enrolled lead',
+    'signed-contract':'Signed contract', 'thread-inbound':'Seller reply', 'enrolled':'Lead list',
     'texted':'Texted lead', 'loi-email':'Email LOI', 'loi-mail':'Direct mail LOI' };
   if (map[src]) return map[src];
   return String(src || 'Command Center').replace(/^cc-/, '').replace(/[-_]/g, ' ')
@@ -1286,9 +1491,9 @@ function renderKpis(board){
       +(note?'<div class="needs">'+esc(note)+'</div>':'')+'</div>';
   }
   if(!board){
-    grid.innerHTML='<div class="loading">Pipeline could not load yet — tap ↻ to retry.</div>';
+    grid.innerHTML='<div class="loading">Your deals could not load yet — tap ↻ to retry.</div>';
     document.getElementById('stageBars').innerHTML='<div class="loading">—</div>';
-    document.getElementById('sourceRows').innerHTML='<tr><td colspan="4" class="na">—</td></tr>';
+    document.getElementById('sourceRows').innerHTML='<tr><td colspan="2" class="na">—</td></tr>';
     return;
   }
   const n=function(id){ const v=ccpStageTotal(board,id); return v==null?'—':v.toLocaleString(); };
@@ -1296,12 +1501,10 @@ function renderKpis(board){
     card('Booked Today', board.bookedToday.count==null?'—':String(board.bookedToday.count),
       board.bookedToday.names.join(' · ') || 'Command Center calendar (ET)')
     +card('Appointments Set', n('appointment-set'), board.todayAppointments.length+' happening today')
-    +card('Offers Made', n('offer-made'), 'Proven LOI sends only')
+    +card('Offers Made', n('offer-made'), 'Offers actually sent')
     +card('Under Contract', n('under-contract'), board.underContract.names.join(' · ') || 'Signed purchase contracts')
-    +card('Closed Volume', board.closed.volume?fmtMoney(board.closed.volume):(board.closed.count===0?'$0':'—'), 'Gross, not profit')
-    +card('Cost per Lead','—','Needs a marketing spend feed — none connected.')
-    +card('Cost per Deal','—','Needs a marketing spend feed — none connected.')
-    +card('Per-Rep Scorecard','—','Deals are not assigned to a rep in the Command Center yet.');
+    +card('Replied / Warm', n('replied'), 'Sellers who wrote back')
+    +card('New Leads', n('new-lead'), 'Texted or waiting, no reply yet');
   const bars=document.getElementById('stageBars'), cap=document.getElementById('stageCapLabel');
   const rows=board.stages.map(function(st){ return {label:st.label,n:ccpStageTotal(board,st.id)}; });
   const max=Math.max.apply(null,[1].concat(rows.map(function(r){ return r.n||0; })));
@@ -1314,12 +1517,11 @@ function renderKpis(board){
   board.deals.forEach(function(d){ const k=ccSourceLabel(d.source); counts[k]=(counts[k]||0)+1; });
   const tbody=document.getElementById('sourceRows');
   if(tbody) tbody.innerHTML = Object.keys(counts).sort(function(a,b){ return counts[b]-counts[a]; }).map(function(k){
-    return '<tr><td>'+esc(k)+'</td><td>'+counts[k].toLocaleString()+'</td><td class="na">— no spend feed</td><td class="na">—</td></tr>';
-  }).join('') || '<tr><td colspan="4" class="na">No deals in hand yet.</td></tr>';
+    return '<tr><td>'+esc(k)+'</td><td>'+counts[k].toLocaleString()+'</td></tr>';
+  }).join('') || '<tr><td colspan="2" class="na">No deals in hand yet.</td></tr>';
   const foot=document.getElementById('kpiFootnotes');
-  if(foot) foot.textContent='Known fixed costs (billing facts, not a live feed): property data service $129/mo. SMS ≈ $0.021/msg. '
-    +'Every deal number on this page is the one Command Center pipeline — same board as Pipeline, KPI and the Dashboard strip. '
-    +'New Lead cards are the most recent; the counts are the full counts.';
+  if(foot) foot.textContent='Every number on this page is the one Command Center board — the same deals as Pipeline, KPI and the Dashboard. '
+    +'New Lead cards are the most recent; the counts are the full counts. Closed deals show in Deals by stage above.';
 }
 
 /* ============ UNDER CONTRACT STRIP ============
@@ -1334,7 +1536,7 @@ function renderContractStrip(deals, loadError, totalUnder){
   window._ccContracts=list;
   if(count)count.textContent=list.length?('· '+list.length+' signed deal'+(list.length===1?'':'s')):'';
   if(loadError&&!list.length){
-    strip.innerHTML='<div class="empty" style="padding:10px">— Pipeline could not load ('+esc(String(loadError).slice(0,80))+').</div>';
+    strip.innerHTML='<div class="empty" style="padding:10px">— Signed deals could not load just now.</div>';
     if(note)note.textContent='';
     return;
   }
@@ -1364,17 +1566,18 @@ function renderHitList(leads){
   const cache=renderHotLeads._cache||(renderHotLeads._cache=new Map());
   body.innerHTML=window._ccHitList.map(function(lead,i){
     const addr=lead.address||'';
-    const cached=addr?cache.get(addr.trim().toLowerCase()):null;
-    const resolved=resolveLeadValues(lead,cached?cached.arv:null);
-    const mao=(resolved.valueSrc==='cc'&&resolved.mao!=null)?{mao:resolved.mao,lao:resolved.lao}:calcMAO(resolved.arv,30000);
+    const cached=ccCachedCheck(addr);
+    const isLot=ccIsLotRecord(lead)||!!(cached&&cached.isLot);
+    const resolved=resolveLeadValues(lead,cached?cached.arv:null,isLot);
+    const mao=(resolved.valueSrc==='cc'&&resolved.mao!=null)?{mao:resolved.mao,lao:resolved.lao}:calcMAO(resolved.arv,isLot?0:30000);
     const moneyOrDash=function(v){return (v&&v>0)?fmtMoney(v):'—';};
-    return '<div class="hit-row" onclick="analyzeLeadAddress('+i+')" title="Tap to analyze">'
+    return '<div class="hit-row" onclick="analyzeLeadAddress('+i+')" title="Tap to check this '+(isLot?'lot':'house')+'">'
       +'<div class="rank">#'+(i+1)+'</div>'
       +'<div style="min-width:0"><div class="addr">'+esc(lead.name||addr||'—')+'</div>'
       +'<div class="sub">'+esc([addr,ccpMarketLabel(lead.market)].filter(Boolean).join(' · '))
       +(lead.appointmentAt?' · 📅 '+esc(ccpWhenEt(lead.appointmentAt,true)):'')+'</div></div>'
       +'<span class="score-badge score-hot">'+esc(lead.stage||ccpStageLabel(lead.stageId))+'</span>'
-      +'<div class="amt"><div class="k">ARV</div><div class="v">'+moneyOrDash(resolved.arv)+'</div></div>'
+      +'<div class="amt"><div class="k">'+ccValueLabel(isLot)+'</div><div class="v">'+moneyOrDash(resolved.arv)+'</div></div>'
       +'<div class="amt"><div class="k">MAO / LAO</div><div class="v">'+moneyOrDash(mao.mao)+' / '+moneyOrDash(mao.lao)+'</div></div>'
       +'<div class="hit-actions"><button class="mini-btn" onclick="event.stopPropagation();openOfferModeLead('+i+')">💰 Offer</button>'
       +'<button class="mini-btn" onclick="event.stopPropagation();openDealSheetLead('+i+')">🖨️ Sheet</button>'
@@ -1394,23 +1597,23 @@ function offerCalc(arv, repairs, market){
   if(!isFinite(a)||a<=0)return{mao:null,lao:null,label:'—',source:'none'};
   if(typeof OfferMath!=='undefined'&&OfferMath.offerMath){
     const om=OfferMath.offerMath(a,repairs,undefined,market);
-    if(om&&om.mao!=null)return{mao:om.mao,lao:om.lao,label:om.label||'—',source:om.source||'—'};
+    if(om&&om.mao!=null)return{mao:om.mao,lao:om.lao,label:ccPlainMaoLabel(om.label)||'—',source:'rule'};
   }
   const m=calcMAO(a,repairs);
-  return{mao:m.mao,lao:m.lao,label:(m.tier!=null?m.tier+'% tier':'—'),source:'tier'};
+  return{mao:m.mao,lao:m.lao,label:(m.tier!=null?m.tier+'% rule':'—'),source:'rule'};
 }
 function offerCtxForLead(i){
   const lead=(window._ccHitList||[])[i]||(window._ccLeadCards||[])[i];
   if(!lead)return null;
-  const addr=lead.address||lead.name||'';
-  const cache=renderHotLeads._cache||(renderHotLeads._cache=new Map());
-  const cached=addr?cache.get(addr.trim().toLowerCase()):null;
-  const resolved=resolveLeadValues(lead,cached?cached.arv:null);
+  const addr=ccFullAddress(lead)||lead.name||'';
+  const cached=ccCachedCheck(lead.address||addr);
+  const isLot=ccIsLotRecord(lead)||!!(cached&&cached.isLot);
+  const resolved=resolveLeadValues(lead,cached?cached.arv:null,isLot);
   return {
-    kind:'lead',index:i,address:addr,stage:lead.stage||'',
+    kind:'lead',index:i,address:addr,stage:lead.stage||'',isLot:isLot,
     score:lead.score!=null?Math.round(lead.score*10):null,scoreLabel:lead.scoreLabel||'',
     arv:resolved.arv,
-    arvSource:resolved.valueSrc==='cc'?'On file in the Command Center':resolved.valueSrc==='property'?'Live property lookup (enriched)':'No ARV on file',
+    arvSource:resolved.valueSrc==='cc'?'On file in the Command Center':resolved.valueSrc==='property'?(cached&&cached.sourceLabel)||'Checked just now':'No '+(isLot?'lot value':'ARV')+' on file yet',
     listed:null,comps:null
   };
 }
@@ -1418,14 +1621,16 @@ function offerCtxForSubject(){
   const d=window._ccLastAnalysis;
   if(!d||!d.property)return null;
   const p=d.property;
+  const isLot=ccIsLotRecord(p,d);
   const comps=(d.comps&&d.comps.best)||[];
-  const arv=(comps.length>=3)?((d.comps&&d.comps.indication)||null):null;
+  const arv=(comps.length>=3&&Number(d.comps.indication)>0)?Number(d.comps.indication):null;
   return {
-    kind:'subject',address:p.address||window._ccLastAddr||'',stage:'',
+    kind:'subject',address:p.address||window._ccLastAddr||'',stage:'',isLot:isLot,
     score:null,scoreLabel:'',
     arv:arv,
-    arvSource:comps.length>=3?'3 verified comps':('AVM screen only — '+comps.length+' comp'+(comps.length===1?'':'s')+', not airtight'),
-    listed:isListedProperty(p),comps:comps
+    arvSource:arv?ccCompsSourceLabel(d,isLot):('Not enough sold '+(isLot?'lots':'comps')+' yet — no number guessed'),
+    listed:d._ccListed===true?true:(d._ccListed===false?false:isListedProperty(p)),
+    listingNote:d._ccListingNote||'',comps:comps
   };
 }
 function renderOfferMode(){
@@ -1433,17 +1638,20 @@ function renderOfferMode(){
   const body=document.getElementById('offerBody');
   const line=document.getElementById('offerAddrLine');
   if(!ctx||!body)return;
-  const repairs=Number(window._ccOfferRepairs||30000);
+  const repairs=ctx.isLot?0:Number(window._ccOfferRepairs||30000);
   const market=marketFromAddress(ctx.address);
-  const calc=offerCalc(ctx.arv,repairs,market);
+  const calc=ctx.isLot?ccLotCalc(ctx.arv):offerCalc(ctx.arv,repairs,market);
   if(line)line.textContent=ctx.address+(ctx.stage?' · '+ctx.stage:'')+(ctx.score!=null?' · Score '+ctx.score+' '+ctx.scoreLabel:'');
   let html='';
   if(ctx.listed===true){
     html+='<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:10px;padding:12px;font-size:13px;font-weight:800;color:#ff8080;margin:12px 0">⛔ PASS — Listed with a realtor — no MAO, no LAO, no offer</div>';
   }else if(ctx.listed===null&&ctx.kind==='lead'){
-    html+='<div style="font-size:12px;color:var(--muted);margin:12px 0">⚠️ Listing status not confirmed for this lead — verify on Zillow before offering.</div>';
+    html+='<div style="font-size:12px;color:var(--muted);margin:12px 0">⚠️ Listing not checked for this seller yet — check before offering.</div>';
   }
-  html+='<div style="margin:12px 0"><label style="font-size:12px;color:var(--muted)">Repairs tier</label><br>'
+  if(ctx.listingNote&&ctx.listed!==true)html+='<div style="font-size:12px;color:var(--muted);margin:12px 0">'+esc(ctx.listingNote)+'</div>';
+  html+=ctx.isLot
+    ? '<div style="font-size:12px;color:var(--muted);margin:12px 0">🌱 Vacant lot — land numbers, no house repairs.</div>'
+    : '<div style="margin:12px 0"><label style="font-size:12px;color:var(--muted)">Repairs</label><br>'
     +'<select id="offerRepairs" class="repairs-select" style="margin-top:6px" onchange="window._ccOfferRepairs=this.value;renderOfferMode()">'
     +'<option value="15000"'+(repairs===15000?' selected':'')+'>Light repairs · $15K</option>'
     +'<option value="30000"'+(repairs===30000?' selected':'')+'>Medium repairs · $30K</option>'
@@ -1451,16 +1659,16 @@ function renderOfferMode(){
     +'</select></div>';
   const moneyOrDash=function(v){return (v&&v>0)?fmtMoney(v):'—';};
   html+='<div class="offer-grid">'
-    +'<div class="calc-box"><div class="k">ARV</div><div class="v">'+moneyOrDash(ctx.arv)+'</div><div style="font-size:11px;color:var(--muted);margin-top:4px">'+esc(ctx.arvSource)+'</div></div>'
+    +'<div class="calc-box"><div class="k">'+ccValueLabel(ctx.isLot)+'</div><div class="v">'+moneyOrDash(ctx.arv)+'</div><div style="font-size:11px;color:var(--muted);margin-top:4px">'+esc(ctx.arvSource)+'</div></div>'
     +'<div class="calc-box"><div class="k">MAO ('+esc(calc.label)+')</div><div class="v">'+(ctx.listed===true?'— PASS —':moneyOrDash(calc.mao))+'</div></div>'
     +'<div class="calc-box"><div class="k">LAO (70%)</div><div class="v">'+(ctx.listed===true?'— PASS —':moneyOrDash(calc.lao))+'</div></div>'
     +'</div>';
   if(!ctx.arv){
-    html+='<div style="font-size:12px;color:var(--muted)">No verified ARV on file for this lead — MAO/LAO are withheld. Run Analyze on the address (or Enrich the card) to get a 3-comp ARV first.</div>';
-  }else if(ctx.arvSource.indexOf('AVM')===0){
-    html+='<div style="font-size:12px;color:var(--muted)">The value above is an AVM screen, not an airtight ARV — MAO/LAO are withheld until 3 verified comps exist.</div>';
+    html+='<div style="font-size:12px;color:var(--muted)">No '+(ctx.isLot?'lot value':'ARV')+' on file yet, so MAO and LAO stay blank — no number is guessed. Tap the seller card (or Analyze the address) to run the comps first.</div>';
+  }else if(ctx.isLot){
+    html+='<div style="font-size:12px;color:var(--muted)">Land math: MAO is '+esc(String(calc.label).replace(' rule',''))+' of the lot value, no repairs. LAO is 70% of MAO.</div>';
   }else{
-    html+='<div style="font-size:12px;color:var(--muted)">Repairs: '+esc(repairsLabel(repairs))+(market?' · '+esc(market)+' calibration':' · not calibrated for this market')+'. MAO = (ARV − repairs) × '+esc(calc.label)+'; LAO = MAO × 70%.</div>';
+    html+='<div style="font-size:12px;color:var(--muted)">Repairs: '+esc(repairsLabel(repairs))+'. MAO = (ARV − repairs) × '+esc(String(calc.label).replace(' rule',''))+'; LAO = 70% of MAO.</div>';
   }
   body.innerHTML=html;
 }
@@ -1476,7 +1684,7 @@ function openOfferModeSubject(){
   const ctx=offerCtxForSubject();
   if(!ctx){
     const out=document.getElementById('subjResult');
-    if(out)out.innerHTML='<div class="err">Analyze an address first — Offer Mode needs a property analysis to work from.</div>';
+    if(out)out.innerHTML='<div class="err">Check an address first — Offer needs the comps to work from.</div>';
     return;
   }
   window._ccOfferCtx=ctx;
@@ -1549,9 +1757,60 @@ function refreshCcBuyerStat(){
       el.removeAttribute('title');
     }else{
       el.textContent='—';
-      el.title='Buyer data failed to load';
+      el.title='Your buyer list could not load';
     }
   });
+}
+/* LOCAL BUYERS ONLY (Dec 10, 2026 — the Deal Sheet offered Troy a
+   weak buyer some 270 miles away, out of state, as a "top match").
+   Two roots: the sheet matched on the street line alone (city/state/
+   ZIP never rode along, so nobody scored as local), and nothing
+   dropped a far weak row. Now the deal's city/state/ZIP ride in, and:
+   - local first: same ZIP, then same city, then the nearby ZIP area;
+   - out of state never shows, and a same-state buyer far from the
+     deal shows only when the match is genuinely strong;
+   - weak or phoneless rows are dropped, not dressed up;
+   - no local buyer says exactly that.
+   Distance is honest: buyer records carry city/state/ZIP and no map
+   pin, so the sheet names the buyer's town and how local they are —
+   miles are shown only if a record ever carries real ones, never
+   guessed. Pure, so the harness can prove the far weak row dies. */
+function ccBuyerLocality(row, deal){
+  var d=deal||{};
+  var zip=function(v){var z=String(v||'').replace(/\D/g,'');return z.length>=5?z.slice(0,5):'';};
+  var dz=zip(d.zip), bz=zip(row.zip);
+  var ds=String(d.state||'').trim().toUpperCase(), bs=String(row.state||'').trim().toUpperCase();
+  var dc=String(d.city||'').trim().toLowerCase(), bc=String(row.city||'').trim().toLowerCase();
+  if(dz&&bz&&dz===bz)return {rank:0,label:'Same ZIP'};
+  if(dc&&bc&&dc===bc&&(!ds||!bs||ds===bs))return {rank:1,label:'Same city'};
+  if(ds&&bs&&ds===bs&&dz&&bz&&dz.slice(0,3)===bz.slice(0,3))return {rank:2,label:'Nearby — same ZIP area'};
+  if(ds&&bs&&ds===bs)return {rank:3,label:'Same state, not local'};
+  return {rank:9,label:'Out of state'};
+}
+function ccPlainMatchLabel(row){
+  var n=Number(row.score)||0;
+  if(n>=550)return 'Strong match';
+  if(n>=350)return 'Possible match';
+  return 'Local buyer, thin history';
+}
+function ccFilterBuyerMatches(rows, deal, limit){
+  var out=[];
+  (rows||[]).forEach(function(r){
+    if(!r||!String(r.name||'').trim()||r.name==='—')return;
+    if(String(r.phone||'').replace(/\D/g,'').length<10)return; /* no phone, no buyer */
+    var loc=ccBuyerLocality(r,deal);
+    var score=Number(r.score)||0;
+    var miles=(r.distanceMi!=null&&isFinite(Number(r.distanceMi)))?Number(r.distanceMi):null;
+    if(loc.rank>=9)return;                       /* out of state: never a top match */
+    if(loc.rank===3&&score<550)return;           /* far in-state only when strong */
+    if(loc.rank<=2&&score<250)return;            /* local but no real history */
+    if(miles!=null&&miles>150)return;
+    if(miles!=null&&miles>75&&(loc.rank>=3||score<550))return;
+    out.push(Object.assign({},r,{locality:loc.label,localityRank:loc.rank,
+      distanceMi:miles,matchLabel:ccPlainMatchLabel(r)}));
+  });
+  out.sort(function(a,b){ return (a.localityRank-b.localityRank)||((Number(b.score)||0)-(Number(a.score)||0)); });
+  return out.slice(0,limit||5);
 }
 async function matchBuyersForSheet(deal){
   try{
@@ -1559,18 +1818,24 @@ async function matchBuyersForSheet(deal){
     if(!buyers||!buyers.length)return null;
     if(typeof BuyerMatchScore==='undefined'||!BuyerMatchScore.rankBuyers)return null;
     const ranked=BuyerMatchScore.rankBuyers(deal,buyers);
-    return ranked.slice(0,5).map(function(r){
+    const rows=ranked.map(function(r){
       const b=r.buyer||{};
       const m=r.match||{};
       return{
         name:b.n||b.name||'—',
-        city:b.c||b.city||'',state:b.s||b.state||'',
+        city:b.c||b.city||'',state:b.s||b.state||'',zip:b.z||b.zip||'',
         phone:b.p||((b.ph||[])[0]?((Array.isArray((b.ph||[])[0])?(b.ph||[])[0][0]:(b.ph||[])[0].phone)||''):''), 
         avgPurchase:b.ap||b.avgPurchase||null,
         score:m.score!=null?m.score:0,label:m.label||'',
-        reasons:(m.topReasons||[]).slice(0,3)
+        distanceMi:(b.distanceMi!=null?b.distanceMi:(m.distanceMi!=null?m.distanceMi:null)),
+        /* Why this buyer, in plain words — no points. */
+        reasons:(m.topReasons||[]).slice(0,3).map(function(x){
+          return String(x).replace(/\s*\(\+\d+\)\s*$/,'').replace(' vs asking ',' vs your number ')
+            .replace(/^Same state, nearby ZIP area$/,'Nearby ZIP area');
+        })
       };
     });
+    return ccFilterBuyerMatches(rows,deal,5);
   }catch(e){return null;}
 }
 function buildDealSheetData(input){
@@ -1588,6 +1853,8 @@ function buildDealSheetData(input){
     maoLabel:inp.maoLabel||'',
     repairsLabel:inp.repairsLabel||'',
     listed:inp.listed===true,
+    isLot:inp.isLot===true,
+    lotAcres:inp.lotAcres!=null?Number(inp.lotAcres):null,
     contractValue:inp.contractValue!=null?Number(inp.contractValue):null,
     comps:comps.map(function(c){return{address:c.address||'—',amount:Number(c.amount)||null,date:c.date||''};}),
     buyerMatches:inp.buyerMatches||null,
@@ -1599,31 +1866,35 @@ function renderDealSheet(sheet){
   const moneyOrDash=function(v){return (v&&v>0)?fmtMoney(v):'—';};
   const compRows=sheet.comps.length
     ?sheet.comps.map(function(c){return '<tr><td>'+esc(c.address)+'</td><td>'+esc(c.date||'')+'</td><td>'+moneyOrDash(c.amount)+'</td></tr>';}).join('')
-    :'<tr><td colspan="3" style="color:var(--muted)">— No comps loaded for this address. Run Analyze on it first for a 3-comp ARV.</td></tr>';
+    :'<tr><td colspan="3" style="color:var(--muted)">— No comps on this sheet yet. Analyze the address first and the sold comps land here.</td></tr>';
+  const buyerWhere=function(b){
+    return [b.locality,[b.city,b.state].filter(Boolean).join(', '),
+      (b.distanceMi!=null?'~'+Math.round(b.distanceMi)+' mi':''),b.phone].filter(Boolean).join(' · ');
+  };
   const buyerRows=(sheet.buyerMatches&&sheet.buyerMatches.length)
     ?sheet.buyerMatches.map(function(b){
-        return '<tr><td>'+esc(b.name)+'<div style="font-weight:400;color:var(--muted);font-size:11px">'+esc([b.city,b.state].filter(Boolean).join(', '))+(b.phone?' · '+esc(b.phone):'')+'</div></td>'
-          +'<td>'+esc(b.label||'')+' '+b.score+'</td><td>'+moneyOrDash(b.avgPurchase)+'</td></tr>'
+        return '<tr><td>'+esc(b.name)+'<div style="font-weight:400;color:var(--muted);font-size:11px">'+esc(buyerWhere(b))+'</div></td>'
+          +'<td>'+esc(b.matchLabel||'Local buyer')+'</td><td>'+moneyOrDash(b.avgPurchase)+'</td></tr>'
           +'<tr><td colspan="3" style="font-weight:400;color:var(--muted);font-size:11px;border-bottom:1px solid rgba(0,212,255,.1)">'+esc((b.reasons||[]).join(' · '))+'</td></tr>';
       }).join('')
-    :'<tr><td colspan="3" style="color:var(--muted)">— '+(esc(sheet.buyerMatchesNote||'Buyer matches unavailable.'))+'</td></tr>';
+    :'<tr><td colspan="3" style="color:var(--muted)">— '+(esc(sheet.buyerMatchesNote||'No local buyer match yet.'))+'</td></tr>';
   const bodyHtml=
     '<table class="ds-table">'
     +'<tr><td>Address</td><td>'+esc(sheet.address)+'</td></tr>'
     +(sheet.stage?'<tr><td>Stage</td><td>'+esc(sheet.stage)+'</td></tr>':'')
     +(sheet.score!=null?'<tr><td>Score</td><td>'+sheet.score+' · '+esc(sheet.scoreLabel)+'</td></tr>':'')
-    +'<tr><td>ARV</td><td>'+moneyOrDash(sheet.arv)+' <span style="font-weight:400;color:var(--muted);font-size:11px">('+esc(sheet.arvSource)+')</span></td></tr>'
-    +'<tr><td>MAO'+(sheet.maoLabel?' ('+esc(sheet.maoLabel)+')':'')+'</td><td>'+(sheet.listed?'— PASS —':moneyOrDash(sheet.mao))+'</td></tr>'
-    +'<tr><td>LAO (70%)</td><td>'+(sheet.listed?'— PASS —':moneyOrDash(sheet.lao))+'</td></tr>'
-    +(sheet.repairsLabel?'<tr><td>Repairs</td><td>'+esc(sheet.repairsLabel)+'</td></tr>':'')
+    +'<tr><td>'+ccValueLabel(sheet.isLot)+(sheet.isLot&&sheet.lotAcres?' · '+Number(sheet.lotAcres).toFixed(2)+' acres':'')+'</td><td>'+moneyOrDash(sheet.arv)+' <span style="font-weight:400;color:var(--muted);font-size:11px">('+esc(sheet.arvSource)+')</span></td></tr>'
+    +'<tr><td>MAO'+(ccPlainMaoLabel(sheet.maoLabel)?' ('+esc(ccPlainMaoLabel(sheet.maoLabel))+')':'')+'</td><td>'+(sheet.listed?'— PASS —':moneyOrDash(sheet.mao))+'</td></tr>'
+    +'<tr><td>LAO (70% of MAO)</td><td>'+(sheet.listed?'— PASS —':moneyOrDash(sheet.lao))+'</td></tr>'
+    +(sheet.isLot?'<tr><td>Repairs</td><td>None — vacant lot</td></tr>':(sheet.repairsLabel?'<tr><td>Repairs</td><td>'+esc(sheet.repairsLabel)+'</td></tr>':''))
     +(sheet.contractValue?'<tr><td>Contract value</td><td>'+fmtMoney(sheet.contractValue)+'</td></tr>':'')
     +'</table>'
     +(sheet.listed?'<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:10px;padding:12px;font-size:13px;font-weight:800;color:#ff8080;margin:10px 0">⛔ PASS — Listed with a realtor — no offer</div>':'')
     +'<div style="font-weight:700;margin:14px 0 6px">📊 Comps ('+sheet.comps.length+')</div>'
     +'<table class="ds-table"><tr><td style="color:var(--muted)">Address</td><td style="color:var(--muted)">Date</td><td style="color:var(--muted)">Sale price</td></tr>'+compRows+'</table>'
-    +'<div style="font-weight:700;margin:14px 0 6px">🏘️ Top buyer matches</div>'
+    +'<div style="font-weight:700;margin:14px 0 6px">🏘️ Local buyer matches</div>'
     +'<table class="ds-table"><tr><td style="color:var(--muted)">Buyer</td><td style="color:var(--muted)">Match</td><td style="color:var(--muted)">Avg purchase</td></tr>'+buyerRows+'</table>'
-    +'<div style="font-size:11px;color:var(--muted);margin-top:10px">Generated '+esc(new Date(sheet.generatedAt).toLocaleString())+' · Direct Property Buyers Command Center · ARV is a 3-comp indication only; an AVM screen is never an airtight ARV.</div>';
+    +'<div style="font-size:11px;color:var(--muted);margin-top:10px">Made '+esc(new Date(sheet.generatedAt).toLocaleString())+' · Direct Property Buyers · '+(sheet.isLot?'Lot value is from sold lots, not houses.':'ARV is from 3 sold comps.')+' Buyers are matched by ZIP and town — their records carry no map pin, so no miles are guessed.</div>';
   const modal=document.getElementById('dealSheetBody');
   if(modal)modal.innerHTML=bodyHtml;
   // Print-only copy: same facts, plain black-on-white.
@@ -1633,27 +1904,29 @@ function renderDealSheet(sheet){
       +'<div style="font-size:12px;color:#555">Generated '+esc(new Date(sheet.generatedAt).toLocaleString())+' · Direct Property Buyers</div>'
       +'<table><tr><td>Stage</td><td>'+esc(sheet.stage||'—')+'</td></tr>'
       +'<tr><td>Score</td><td>'+(sheet.score!=null?sheet.score+' · '+esc(sheet.scoreLabel):'—')+'</td></tr>'
-      +'<tr><td>ARV</td><td>'+moneyOrDash(sheet.arv)+' ('+esc(sheet.arvSource)+')</td></tr>'
-      +'<tr><td>MAO'+(sheet.maoLabel?' ('+esc(sheet.maoLabel)+')':'')+'</td><td>'+(sheet.listed?'— PASS —':moneyOrDash(sheet.mao))+'</td></tr>'
-      +'<tr><td>LAO (70%)</td><td>'+(sheet.listed?'— PASS —':moneyOrDash(sheet.lao))+'</td></tr>'
-      +(sheet.repairsLabel?'<tr><td>Repairs</td><td>'+esc(sheet.repairsLabel)+'</td></tr>':'')
+      +'<tr><td>'+ccValueLabel(sheet.isLot)+(sheet.isLot&&sheet.lotAcres?' · '+Number(sheet.lotAcres).toFixed(2)+' acres':'')+'</td><td>'+moneyOrDash(sheet.arv)+' ('+esc(sheet.arvSource)+')</td></tr>'
+      +'<tr><td>MAO'+(ccPlainMaoLabel(sheet.maoLabel)?' ('+esc(ccPlainMaoLabel(sheet.maoLabel))+')':'')+'</td><td>'+(sheet.listed?'— PASS —':moneyOrDash(sheet.mao))+'</td></tr>'
+      +'<tr><td>LAO (70% of MAO)</td><td>'+(sheet.listed?'— PASS —':moneyOrDash(sheet.lao))+'</td></tr>'
+      +(sheet.isLot?'<tr><td>Repairs</td><td>None — vacant lot</td></tr>':(sheet.repairsLabel?'<tr><td>Repairs</td><td>'+esc(sheet.repairsLabel)+'</td></tr>':''))
       +(sheet.contractValue?'<tr><td>Contract value</td><td>'+fmtMoney(sheet.contractValue)+'</td></tr>':'')
       +'</table>'
       +(sheet.listed?'<p><strong>⛔ PASS — Listed with a realtor — no offer</strong></p>':'')
       +'<h3>Comps ('+sheet.comps.length+')</h3><table><tr><th>Address</th><th>Date</th><th>Sale price</th></tr>'
       +(sheet.comps.length?sheet.comps.map(function(c){return '<tr><td>'+esc(c.address)+'</td><td>'+esc(c.date||'')+'</td><td>'+moneyOrDash(c.amount)+'</td></tr>';}).join(''):'<tr><td colspan="3">— No comps loaded for this address.</td></tr>')
       +'</table>'
-      +'<h3>Top buyer matches</h3><table><tr><th>Buyer</th><th>Match</th><th>Avg purchase</th></tr>'
-      +((sheet.buyerMatches&&sheet.buyerMatches.length)?sheet.buyerMatches.map(function(b){return '<tr><td>'+esc(b.name)+' — '+esc([b.city,b.state].filter(Boolean).join(', '))+(b.phone?' · '+esc(b.phone):'')+'<br><span style="font-size:11px;color:#555">'+esc((b.reasons||[]).join(' · '))+'</span></td><td>'+esc(b.label||'')+' '+b.score+'</td><td>'+moneyOrDash(b.avgPurchase)+'</td></tr>';}).join(''):'<tr><td colspan="3">— '+(esc(sheet.buyerMatchesNote||'Buyer matches unavailable.'))+'</td></tr>')
+      +'<h3>Local buyer matches</h3><table><tr><th>Buyer</th><th>Match</th><th>Avg purchase</th></tr>'
+      +((sheet.buyerMatches&&sheet.buyerMatches.length)?sheet.buyerMatches.map(function(b){return '<tr><td>'+esc(b.name)+' — '+esc(buyerWhere(b))+'<br><span style="font-size:11px;color:#555">'+esc((b.reasons||[]).join(' · '))+'</span></td><td>'+esc(b.matchLabel||'Local buyer')+'</td><td>'+moneyOrDash(b.avgPurchase)+'</td></tr>';}).join(''):'<tr><td colspan="3">— '+(esc(sheet.buyerMatchesNote||'No local buyer match yet.'))+'</td></tr>')
       +'</table>';
   }
 }
 function dealSheetCompsFor(address){
   const d=window._ccLastAnalysis;
   if(!d||!d.property)return null;
-  const a=String(address||'').trim().toLowerCase();
-  const b=String(d.property.address||window._ccLastAddr||'').trim().toLowerCase();
-  if(!a||!b||a!==b)return null;
+  /* Street line is the match: the card may carry "317 Pleasant
+     Valley Dr" while the check came back with city, state and ZIP. */
+  const street=function(x){return ccAddrKey(String(x||'').split(',')[0]);};
+  const a=street(address);
+  if(!a||(a!==street(d.property.address)&&a!==street(window._ccLastAddr)))return null;
   return (d.comps&&d.comps.best)||[];
 }
 async function openDealSheetFor(input){
@@ -1663,28 +1936,45 @@ async function openDealSheetFor(input){
   let sheet=buildDealSheetData(Object.assign({},input,{buyerMatches:null,buyerMatchesNote:'Loading buyer matches…'}));
   renderDealSheet(sheet);
   const parts=parseAddressParts(input.address);
-  const deal={city:parts.city,state:parts.state,zip:parts.zip,price:input.mao||input.arv||null,propertyType:''};
-  const matches=await matchBuyersForSheet(deal);
+  /* The deal's own city/state/ZIP win over anything parsed off the
+     street line — matching without them is what put a far-away weak
+     buyer on the sheet (Dec 10, 2026). Market fills the state only
+     where the market is one state for sure. */
+  const marketState={indianapolis:'IN',alabama:'AL'}[ccpMarketId(input.market||'')]||'';
+  const deal={
+    city:input.city||parts.city||'',
+    state:input.state||parts.state||marketState,
+    zip:input.zip||parts.zip||'',
+    price:input.mao||input.arv||null,
+    propertyType:input.isLot?'Vacant Land':(input.propertyType||''),
+    dealType:input.isLot?'land':''
+  };
+  const matches=(deal.city||deal.state||deal.zip)?await matchBuyersForSheet(deal):[];
   sheet=buildDealSheetData(Object.assign({},input,{
     buyerMatches:matches,
-    buyerMatchesNote:matches?'':'Buyer matches unavailable — the buyer index or match module did not load. Verified status is not passed on this page, so the Verified bucket scores 0.'
+    buyerMatchesNote:matches===null?'Your buyer list could not load — try the sheet again in a minute.'
+      :(!deal.city&&!deal.state&&!deal.zip?'No local buyer match yet — this deal has no city, state or ZIP on file to match against.'
+      :'No local buyer match yet — nobody local in your buyer list fits this one. Far-away and weak buyers are not shown.')
   }));
   renderDealSheet(sheet);
 }
 function openDealSheetLead(i){
   const lead=(window._ccHitList||[])[i]||(window._ccLeadCards||[])[i];
   if(!lead)return;
-  const addr=lead.address||lead.name||'';
-  const cache=renderHotLeads._cache||(renderHotLeads._cache=new Map());
-  const cached=addr?cache.get(addr.trim().toLowerCase()):null;
-  const resolved=resolveLeadValues(lead,cached?cached.arv:null);
-  const mao=(resolved.valueSrc==='cc'&&resolved.mao!=null)?{mao:resolved.mao,lao:resolved.lao,label:'Command Center values'}:calcMAO(resolved.arv,30000);
+  const addr=ccFullAddress(lead)||lead.name||'';
+  const cached=ccCachedCheck(lead.address||addr);
+  const isLot=ccIsLotRecord(lead)||!!(cached&&cached.isLot);
+  const resolved=resolveLeadValues(lead,cached?cached.arv:null,isLot);
+  const mao=(resolved.valueSrc==='cc'&&resolved.mao!=null)?{mao:resolved.mao,lao:resolved.lao,label:''}
+    :(isLot?ccLotCalc(resolved.arv):offerCalc(resolved.arv,30000,marketFromAddress(addr)));
   const comps=dealSheetCompsFor(addr);
   openDealSheetFor({
-    address:addr,stage:lead.stage||'',
+    address:addr,stage:lead.stage||'',isLot:isLot,
+    lotAcres:lead.lotAcres!=null?lead.lotAcres:(cached?cached.lotAcres:null),
+    city:lead.city,state:lead.state,zip:lead.zip,market:lead.market,propertyType:lead.propertyType,
     score:lead.score!=null?Math.round(lead.score*10):null,scoreLabel:lead.scoreLabel||'',
     arv:resolved.arv,
-    arvSource:resolved.valueSrc==='cc'?'On file in the Command Center':resolved.valueSrc==='property'?'Live property lookup (enriched)':'No ARV on file',
+    arvSource:resolved.valueSrc==='cc'?'On file in the Command Center':resolved.valueSrc==='property'?(cached&&cached.sourceLabel)||'Checked just now':'No '+(isLot?'lot value':'ARV')+' on file yet',
     mao:mao.mao,lao:mao.lao,maoLabel:mao.label||'',
     repairsLabel:'Medium $30K',
     listed:null,comps:comps||[]
@@ -1693,12 +1983,16 @@ function openDealSheetLead(i){
 function openDealSheetContract(i){
   const d=(window._ccContracts||[])[i];
   if(!d)return;
-  const addr=d.address||d.name||'';
+  const addr=ccFullAddress(d)||d.name||'';
+  const cached=ccCachedCheck(d.address||addr);
+  const isLot=ccIsLotRecord(d)||!!(cached&&cached.isLot);
   const comps=dealSheetCompsFor(addr);
   openDealSheetFor({
-    address:addr,stage:d.stage||'Under Contract',
+    address:addr,stage:d.stage||'Under Contract',isLot:isLot,
+    lotAcres:d.lotAcres!=null?d.lotAcres:(cached?cached.lotAcres:null),
+    city:d.city,state:d.state,zip:d.zip,market:d.market,propertyType:d.propertyType,
     score:null,scoreLabel:'',
-    arv:d.arv||null,arvSource:d.arv?'On file in the Command Center':'No ARV on this deal yet — run Analyze on the address',
+    arv:d.arv||null,arvSource:d.arv?'On file in the Command Center':'No '+(isLot?'lot value':'ARV')+' on this deal yet — Analyze the address',
     mao:d.mao||null,lao:d.lao||null,maoLabel:'',repairsLabel:'Medium $30K',
     listed:null,contractValue:(d.price!=null?d.price:d.monetaryValue)||null,comps:comps||[]
   });
@@ -1708,19 +2002,20 @@ function openDealSheetSubject(){
   if(!d||!d.property)return;
   const p=d.property;
   const comps=(d.comps&&d.comps.best)||[];
-  const arv=(comps.length>=3)?((d.comps&&d.comps.indication)||null):null;
+  const isLot=ccIsLotRecord(p,d);
+  const arv=(comps.length>=3&&Number(d.comps.indication)>0)?Number(d.comps.indication):null;
   const market=marketFromAddress(p.address||window._ccLastAddr||'');
-  const repairs=Number((document.getElementById('subjRepairs')||{}).value||30000);
-  const om=(typeof OfferMath!=='undefined'&&OfferMath.offerMath)?OfferMath.offerMath(arv,repairs,undefined,market):null;
-  const mao=(om&&om.mao!=null)?om:calcMAO(arv,repairs);
+  const repairs=isLot?0:Number((document.getElementById('subjRepairs')||{}).value||30000);
+  const mao=isLot?ccLotCalc(arv):offerCalc(arv,repairs,market);
   openDealSheetFor({
-    address:p.address||window._ccLastAddr||'',stage:'',
+    address:p.address||window._ccLastAddr||'',stage:'',isLot:isLot,lotAcres:p.lotAcres,
+    city:p.city,state:p.state,zip:p.zipCode||p.zip,propertyType:p.propertyType,
     score:null,scoreLabel:'',
     arv:arv,
-    arvSource:comps.length>=3?'3 verified comps':('AVM screen only — '+comps.length+' comp'+(comps.length===1?'':'s')+', not airtight'),
+    arvSource:arv?ccCompsSourceLabel(d,isLot):('Not enough sold '+(isLot?'lots':'comps')+' yet — no number guessed'),
     mao:mao.mao,lao:mao.lao,maoLabel:mao.label||'',
     repairsLabel:repairsLabel(repairs),
-    listed:isListedProperty(p),comps:comps
+    listed:d._ccListed===true||isListedProperty(p),comps:comps
   });
 }
 function closeDealSheet(){
@@ -1730,7 +2025,7 @@ function closeDealSheet(){
 
 /* ============ ⌘K SEARCH ============
    Sellers and appointments from the one Command Center pipeline
-   already on the page, plus buyers from the master buyer index
+   already on the page, plus buyers from your buyer list
    (loads once, on first use). A seller tap opens the thread; an
    appointment tap opens the Calendar. No new lookups, no credits. */
 function cmdkSearch(query, idx){
@@ -1801,7 +2096,7 @@ function renderCmdk(res,q){
   const box=document.getElementById('cmdkResults');
   if(!box)return;
   if(String(q||'').trim().length<2){
-    box.innerHTML='<div class="cmdk-group">'+(ccBoard?'Type to search — sellers &amp; appointments from your pipeline, buyers from the master buyer index':'Loading your pipeline…')+(window._ccCmdkBuyers?(' ('+window._ccCmdkBuyers.length.toLocaleString()+' buyers loaded).'):'')+'</div>';
+    box.innerHTML='<div class="cmdk-group">'+(ccBoard?'Type to search — sellers &amp; appointments from your pipeline, buyers from your buyer list':'Loading your pipeline…')+(window._ccCmdkBuyers?(' ('+window._ccCmdkBuyers.length.toLocaleString()+' buyers loaded).'):'')+'</div>';
     return;
   }
   let html='';
@@ -1840,26 +2135,25 @@ function renderHotLeads(leads){
   const cache=renderHotLeads._cache||(renderHotLeads._cache=new Map());
   const sorted=dedupeHotLeads((leads||[]).filter(function(d){return d.name;}));
   window._ccLeadCards=sorted;
-  const allCount=document.getElementById('enrichAllCount');
-  if(allCount)allCount.textContent=String(Math.min(9,sorted.length));
   if(!sorted.length){grid.innerHTML='<div class="empty">No named sellers in play yet — when a seller replies, books, or gets an offer, they land here.</div>';return;}
   grid.innerHTML=sorted.slice(0,9).map((lead,i)=>{
     const addr=lead.address||'';
-    const cached=addr?cache.get(addr.trim().toLowerCase()):null;
-    const resolved=resolveLeadValues(lead,cached?cached.arv:null);
-    const mao=(resolved.valueSrc==='cc'&&resolved.mao!=null)?{mao:resolved.mao,lao:resolved.lao}:calcMAO(resolved.arv,30000);
+    const cached=ccCachedCheck(addr);
+    const isLot=ccIsLotRecord(lead)||!!(cached&&cached.isLot);
+    const resolved=resolveLeadValues(lead,cached?cached.arv:null,isLot);
+    const mao=(resolved.valueSrc==='cc'&&resolved.mao!=null)?{mao:resolved.mao,lao:resolved.lao}:(isLot?ccLotCalc(resolved.arv):calcMAO(resolved.arv,30000));
     const moneyOrDash=v=>(v&&v>0)?fmtMoney(v):'—';
     const thread=ccpThreadLink(lead);
     const enrichBtn=(!addr||addr.length<=5)?''
-      :cached?'<div style="font-size:11px;color:var(--green);margin-top:8px">✓ Enriched — live property values</div>'
-      :'<button class="btn" style="padding:6px 12px;font-size:12px;margin-top:8px" onclick="event.stopPropagation();enrichLead('+i+')">🔍 Enrich · ~2 data credits</button>';
+      :cached?'<div style="font-size:11px;color:var(--green);margin-top:8px">✓ Checked — '+(isLot?'sold lots':'sold comps')+' below</div>'
+      :'<button class="btn" style="padding:6px 12px;font-size:12px;margin-top:8px" onclick="event.stopPropagation();enrichLead('+i+')">🔍 Check value</button>';
     return '<div class="lead-card" onclick="analyzeLeadAddress('+i+')">'
       +'<div class="addr">'+esc(lead.name)+'</div>'
       +(addr?'<div style="font-size:12px;color:var(--muted);margin:2px 0 6px">'+esc([addr,lead.city,lead.zip].filter(Boolean).join(' · '))+'</div>':'')
       +'<span class="score-badge score-hot">'+esc(lead.stage||ccpStageLabel(lead.stageId))+'</span> '
       +'<span style="font-size:11px;color:var(--muted)">'+esc(ccpMarketLabel(lead.market))+'</span>'
       +'<div class="nums">'
-      +'<div><div class="k">ARV</div><div class="v">'+moneyOrDash(resolved.arv)+'</div></div>'
+      +'<div><div class="k">'+ccValueLabel(isLot)+'</div><div class="v">'+moneyOrDash(resolved.arv)+'</div></div>'
       +'<div><div class="k">MAO</div><div class="v">'+moneyOrDash(mao.mao)+'</div></div>'
       +'<div><div class="k">LAO</div><div class="v">'+moneyOrDash(mao.lao)+'</div></div>'
       +'</div>'
@@ -1872,50 +2166,26 @@ function renderHotLeads(leads){
 }
 
 let ccEnrichSessionCount=0;
-function bumpEnrichCount(){
-  const el=document.getElementById('enrichCount');
-  if(el)el.textContent='Enriched this session: '+ccEnrichSessionCount;
-}
-/* Explicit enrichment for ONE lead — runs only on a user tap. The
-   result is cached by address; a second tap never re-spends. A failed
-   lookup is NOT cached, so the user can retry it. */
-async function enrichLead(i){
-  const lead=(window._ccLeadCards||[])[i];
-  const addr=lead&&(lead.address||lead.name||'');
-  if(!addr||addr.length<=5)return;
-  const cache=renderHotLeads._cache||(renderHotLeads._cache=new Map());
-  const key=addr.trim().toLowerCase();
-  if(cache.has(key))return;
-  try{
-    const r=await fetch('/.netlify/functions/data-api?address='+encodeURIComponent(addr));
-    const d=await r.json();
-    if(d.matched&&d.property){
-      const arv=d.comps&&d.comps.indication?d.comps.indication:(d.property.marketValue||null);
-      cache.set(key,{prop:d.property,arv:arv});
-      ccEnrichSessionCount++;bumpEnrichCount();
-    }
-  }catch(e){/* lookup failed — card stays as-is, retry stays available */}
-  renderHotLeads(window._ccLeadCards||[]);
-}
-/* Explicit enrichment for all visible leads — asks first with the cost.
-   Already-enriched leads are skipped and never re-charged. */
-async function enrichAllLeads(){
-  const leads=(window._ccLeadCards||[]).slice(0,9);
-  const cache=renderHotLeads._cache||(renderHotLeads._cache=new Map());
-  const pending=leads.filter(l=>{const a=(l.address||l.name||'');return a.length>5&&!cache.has(a.trim().toLowerCase());});
-  if(!pending.length)return;
-  if(!confirm('Enrich '+pending.length+' lead'+(pending.length===1?'':'s')+' with live property lookups?\n\nCost: ~'+(pending.length*2)+' data credits ('+pending.length+' × ~2). Already-enriched leads are skipped and never re-charged.'))return;
-  const btn=document.getElementById('enrichAllBtn');
-  if(btn)btn.disabled=true;
-  for(let i=0;i<leads.length;i++){await enrichLead(i);}
-  if(btn)btn.disabled=false;
+/* CHECK VALUE — ONE house, only on Troy's tap (Dec 10, 2026). The
+   old buttons ran the banned PropertyReach API pool, about two
+   credits an address, and "all visible leads" could burn nine
+   houses in one tap. That pool is totally banned, so there is no
+   call to it anywhere on this page: one tap checks one house through
+   the same Realie comps the Comps tab uses, and there is no bulk
+   button at all — Realie is pay-as-you-go, so bulk stays off. */
+function enrichLead(i){ analyzeLeadAddress(i); }
+function enrichAllLeads(){
+  ccToast('One house at a time — tap Check value on the seller you want. Nothing runs in bulk.');
 }
 
 function analyzeLeadAddress(i){
   const c=(window._ccLeadCards||[])[i];
-  const addr=c&&(c.address||c.addr);
-  if(c&&!addr){ const t=ccpThreadLink(c); if(t)window.location.href=t; return; }
-  if(!c||!addr)return;
+  if(c&&!(c.address||c.addr)){ const t=ccpThreadLink(c); if(t)window.location.href=t; return; }
+  if(!c)return;
+  /* City, state and ZIP ride along: the comps need the state, and a
+     street line alone either fails or finds the wrong house. */
+  const addr=ccFullAddress(c)||c.addr;
+  if(!addr)return;
   document.getElementById('subjAddr').value=addr;
   analyzeSubject();
   document.getElementById('subjAddr').scrollIntoView({behavior:'smooth',block:'center'});
@@ -1972,34 +2242,38 @@ function renderReplies(replies, repliesToday, overviewReplies){
     return;
   }
   if(count===0){el.innerHTML='<div class="empty">No seller replies today.</div>';return;}
-  el.innerHTML='<div class="empty">Seller-reply feed unavailable — could not confirm today\u2019s replies. Open Conversations to check.</div>';
+  el.innerHTML='<div class="empty">Today\u2019s replies could not load — open Conversations to check.</div>';
 }
 
 /* ============ SUBJECT PROPERTY ============ */
-let ccSuggestTimer=null;
-async function ccSuggest(q){
+/* Address suggestions come from the deals already on this page —
+   free, instant, and the full city/state/ZIP rides along. The old
+   suggestions call also ran on the banned API pool, a little on
+   every keystroke (Dec 10, 2026). */
+function ccSuggest(q){
   const box=document.getElementById('ccSuggestBox');
-  clearTimeout(ccSuggestTimer);
-  if(!q||q.trim().length<3){box.style.display='none';box.innerHTML='';return;}
-  ccSuggestTimer=setTimeout(async()=>{
-    try{
-      const r=await fetch('/.netlify/functions/data-suggest?query='+encodeURIComponent(q.trim()));
-      const d=await r.json();
-      const s=(d.suggestions||[]).filter(x=>(x.type||'').toLowerCase()==='address').slice(0,6);
-      if(!s.length){box.style.display='none';box.innerHTML='';return;}
-      box.innerHTML=s.map(x=>{
-        const label=x.title||[x.streetAddress,x.city,x.state,x.zip].filter(Boolean).join(', ');
-        const val=[x.streetAddress,x.city,x.state,x.zip].filter(Boolean).join(', ');
-        return '<div class="cc-sug" data-val="'+val.replace(/"/g,'&quot;')+'" style="padding:10px 12px;cursor:pointer;border-bottom:1px solid var(--line);font-size:13px">'+label.replace(/</g,'&lt;')+'</div>';
-      }).join('');
-      box.style.display='block';
-      box.querySelectorAll('.cc-sug').forEach(el=>{
-        el.onclick=()=>{document.getElementById('subjAddr').value=el.getAttribute('data-val');box.style.display='none';box.innerHTML='';};
-        el.onmouseenter=()=>{el.style.background='rgba(0,212,255,.12)';};
-        el.onmouseleave=()=>{el.style.background='';};
-      });
-    }catch(e){box.style.display='none';}
-  },300);
+  if(!box)return;
+  const needle=String(q||'').trim().toLowerCase();
+  if(needle.length<3){box.style.display='none';box.innerHTML='';return;}
+  const seen={}, hits=[];
+  ((ccBoard&&ccBoard.deals)||[]).forEach(function(d){
+    if(hits.length>=6||!d.address)return;
+    const full=ccFullAddress(d);
+    if((d.name+' '+full).toLowerCase().indexOf(needle)<0)return;
+    const k=ccAddrKey(full);
+    if(seen[k])return;
+    seen[k]=1;
+    hits.push({full:full,name:d.name||''});
+  });
+  if(!hits.length){box.style.display='none';box.innerHTML='';return;}
+  box.innerHTML=hits.map(function(h){
+    return '<div class="cc-sug" data-val="'+esc(h.full)+'" style="padding:12px;cursor:pointer;border-bottom:1px solid var(--line);font-size:13px">'
+      +esc(h.full)+(h.name?' <span style="color:var(--muted)">· '+esc(h.name)+'</span>':'')+'</div>';
+  }).join('');
+  box.style.display='block';
+  box.querySelectorAll('.cc-sug').forEach(function(el){
+    el.onclick=function(){document.getElementById('subjAddr').value=el.getAttribute('data-val');box.style.display='none';box.innerHTML='';};
+  });
 }
 document.addEventListener('click',e=>{
   const box=document.getElementById('ccSuggestBox');
@@ -2039,33 +2313,75 @@ function repairsLabel(rep){
   if(r===50000)return'Heavy $50K';
   return'$'+Math.round(r||0).toLocaleString();
 }
+/* ANALYZE = THE COMPS TAB'S OWN ENGINE (Dec 10, 2026). This used to
+   run the banned PropertyReach API pool — about two credits a tap,
+   and the pool is totally banned. It now calls realie-comps, the
+   same function the Comps tab and the thread Run Comps button use:
+   Troy's pay-as-you-go Realie, cents a house, repeat addresses
+   cached server-side, and only ever on his explicit tap. Checked
+   against that function's real answer before wiring: the property
+   block carries the same facts this page renders (address, beds,
+   baths, sqft, year, owner, last sale, county value, lot acres,
+   type, coordinates), the sold picks ride in comps.best with the
+   value in comps.indication, a lot is named by its type and by the
+   skipped bed/bath screen, and a thin set still returns the house
+   itself — so "found, comps thin" is said instead of "no record".
+   Realie carries no listing status, so the same listing check the
+   thread comps run rides alongside, once per tap; if it cannot
+   answer, the panel says the listing was not checked rather than
+   calling the house clear. */
 async function analyzeSubject(){
   const addr=document.getElementById('subjAddr').value.trim();
   const out=document.getElementById('subjResult');
   const btn=document.getElementById('analyzeBtn');
-  if(!addr){out.innerHTML='<div class="err">Enter a property address first.</div>';return;}
-  btn.disabled=true;btn.textContent='Analyzing…';
-  out.innerHTML='<div class="loading">Pulling property data, comps, and owner portfolio…</div>';
+  if(!addr){out.innerHTML='<div class="err">Enter a full address first — street, city and state.</div>';return;}
+  btn.disabled=true;btn.textContent='Checking…';
+  out.innerHTML='<div class="loading">Running the comps — same engine as the Comps tab…</div>';
+  let listingPromise=Promise.resolve(null);
   try{
-    // Subject lookup (subject-lookup.js): the data provider is the only
-    // source — one call, no fallback (backup source removed Nov 18, 2026).
-    // This is an EXPLICIT user action (Analyze button / lead-card tap) —
-    // the only place on this page a lookup runs without a separate
-    // confirmation.
-    let d;
-    if(typeof lookupSubjectProperty==='function'){
-      d=await lookupSubjectProperty(addr);
-    }else{
-      // subject-lookup.js failed to load — original direct call, unchanged.
-      const r=await fetch('/.netlify/functions/data-api?address='+encodeURIComponent(addr));
-      d=await r.json();
+    if(typeof window!=='undefined'&&window.ListingInsights&&window.ListingInsights.fetchListingInsights){
+      listingPromise=Promise.resolve(window.ListingInsights.fetchListingInsights(addr)).catch(function(){return null;});
     }
-    if(!d.matched||!d.property){out.innerHTML='<div class="err">No property record found for this address.</div>';btn.disabled=false;btn.textContent='Analyze';return;}
+  }catch(e){ listingPromise=Promise.resolve(null); }
+  try{
+    const r=await fetch('/.netlify/functions/realie-comps?address='+encodeURIComponent(addr));
+    const d=await r.json().catch(function(){return null;});
+    if(!r.ok||!d||!d.property){
+      out.innerHTML='<div class="err">'+(r.status===400
+        ? 'That address needs its city and 2-letter state (ZIP helps) — for example "123 Main St, Birmingham, AL 35211".'
+        : r.status===404
+          ? 'No property record found for that address — check the street, city and ZIP.'
+          : 'The comps could not run just now. Nothing was guessed — try again in a minute, or run it on the Comps tab.')+'</div>';
+      btn.disabled=false;btn.textContent='Analyze';return;
+    }
+    const feed=await listingPromise;
+    const fs=String((feed&&feed.status)||'').toLowerCase();
+    d._ccListed=(fs==='active'||fs==='pending'||fs==='sold'||fs==='listed')||isListedProperty(d.property);
+    d._ccListingNote=!feed?'⚠️ Listing not checked — check before offering.'
+      :d._ccListed?''
+      :fs==='inactive'?'⚠️ Listing checked — inactive, reason unknown. Confirm before offering.'
+      :(fs==='expired'||fs==='withdrawn'||fs==='not-listed'||(feed.checked&&feed.found===false))
+        ?'✓ Listing checked — no live listing found.'
+        :'⚠️ Listing checked — status unknown. Check before offering.';
     window._ccLastAnalysis=d;
     window._ccLastAddr=addr;
+    /* The cards learn what this check proved — lot or house, and the
+       value — so a lot is never re-labelled ARV up the page. */
+    const isLot=ccIsLotRecord(d.property,d);
+    const best=(d.comps&&d.comps.best)||[];
+    /* A listed house stamps nothing onto the cards — PASS stays PASS. */
+    const value=(!d._ccListed&&best.length>=3&&Number(d.comps.indication)>0)?Number(d.comps.indication):null;
+    const cache=renderHotLeads._cache||(renderHotLeads._cache=new Map());
+    const entry={prop:d.property,arv:value,isLot:isLot,lotAcres:d.property.lotAcres,
+      sourceLabel:ccCompsSourceLabel(d,isLot)||'Checked just now'};
+    [addr,d.property.address,String(addr).split(',')[0]].forEach(function(a){
+      if(a)cache.set(ccAddrKey(a),entry);
+    });
+    ccEnrichSessionCount++;
     renderSubjectAnalysis(d,addr);
+    if(window._ccLeadCards){renderHotLeads(window._ccLeadCards);renderHitList(window._ccLeadCards);}
   }catch(e){
-    out.innerHTML='<div class="err">Analysis failed: '+esc(e.message)+'</div>';
+    out.innerHTML='<div class="err">The comps could not run just now. Nothing was guessed — try again in a minute.</div>';
   }
   btn.disabled=false;btn.textContent='Analyze';
 }
@@ -2077,21 +2393,16 @@ function renderSubjectAnalysis(d,addr){
   const p=d.property;
   const comps=(d.comps&&d.comps.best)||[];
   const compCount=comps.length;
-  const listed=isListedProperty(p);
-  const listingUnknown=p.onMarket===undefined&&!p.listingStatus;
-  // ARV = 3-comp indication only, and only when not listed.
-  const arv=(!listed&&compCount>=3)?((d.comps&&d.comps.indication)||null):null;
-  // Below 3 comps the market value is an AVM screen, not an ARV.
-  const avmVal=(!listed&&compCount<3)?(p.marketValue||null):null;
-  const ws=wholesaleScoreSimple(p);
-  const repairs=Number((document.getElementById('subjRepairs')||{}).value||30000);
+  const isLot=ccIsLotRecord(p,d);
+  const listed=d._ccListed===true||isListedProperty(p);
+  // The number is the 3-sale value only, and only when not listed.
+  const arv=(!listed&&compCount>=3&&Number(d.comps.indication)>0)?Number(d.comps.indication):null;
+  // Fewer than 3 sales: the county value is an anchor, never an ARV.
+  const countyVal=(!listed&&!arv)?(p.marketValue||null):null;
+  const repairs=isLot?0:Number((document.getElementById('subjRepairs')||{}).value||30000);
   const market=marketFromAddress(p.address||addr);
-  // Indianapolis calibration via the shared module (min(calibrated,
-  // tier) — calibration can only LOWER MAO). Falls back to the plain
-  // tier table when the module or the market is unknown.
-  const om=(typeof OfferMath!=='undefined'&&OfferMath.offerMath)?OfferMath.offerMath(arv,repairs,undefined,market):null;
-  const mao=(om&&om.mao!=null)?om:calcMAO(arv,repairs);
-  const maoLabel=mao.label||(mao.tier!=null?mao.tier+'% tier':'—');
+  const mao=isLot?ccLotCalc(arv):offerCalc(arv,repairs,market);
+  const maoLabel=mao.label||'—';
   /* Dec 5, 2026 (Troy): Google Street View REMOVED — the fallback photo
      is now the fresh aerial (county first, else Esri snapshot) from
      cc-imagery.js. No photo and no aerial -> no <img> at all, never a
@@ -2106,47 +2417,55 @@ function renderSubjectAnalysis(d,addr){
     html+=ccImagery.photoChipHtml({source:aerial.source,capturedAt:aerial.capturedAt,distanceM:0,view:'Top-down'});
   }
   const addrLabel=(typeof ccImagery!=='undefined'&&ccImagery.addressLabelHtml)?ccImagery.addressLabelHtml(p.address||addr):'';
+  /* No score badge here: the comps record does not carry the distress
+     and equity facts that score is built from, so the number would
+     read low for every house and mean nothing. */
   html+='<div style="margin-bottom:12px">'+(addrLabel?addrLabel+'<br>':'')+'<strong style="font-size:16px">'+esc(p.address||addr)+'</strong> '
-    +' <span class="score-badge '+scoreClass(ws.label)+'">🎯 '+ws.score+' · '+ws.label+'</span>'
     +'<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="mini-btn" onclick="openOfferModeSubject()">💰 Offer Mode</button><button class="mini-btn" onclick="openDealSheetSubject()">🖨️ Deal Sheet</button></div></div>';
   if(listed){
     html+='<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:10px;padding:12px;font-size:13px;font-weight:800;color:#ff8080;margin-bottom:12px">⛔ PASS — Listed with a realtor — no MAO, no LAO, no offer</div>';
-  }else if(listingUnknown){
-    html+='<div style="font-size:12px;color:var(--muted);margin-bottom:12px">⚠️ Listing status not confirmed by this source — verify on Zillow before offering.</div>';
+  }else if(d._ccListingNote){
+    html+='<div style="font-size:12px;color:var(--muted);margin-bottom:12px">'+esc(d._ccListingNote)+'</div>';
   }
+  if(isLot)html+='<div style="font-size:12px;color:var(--muted);margin-bottom:12px">🌱 Vacant lot'+(p.lotAcres?' · '+Number(p.lotAcres).toFixed(2)+' acres':'')+' — land numbers from sold lots, no house repairs.</div>';
   html+='<div class="subj-details">'
-    +'<div><div class="k">Beds / Baths</div><strong>'+esc(p.beds??'—')+' / '+esc(p.baths??'—')+'</strong></div>'
-    +'<div><div class="k">Sq Ft</div><strong>'+(p.sqft?Number(p.sqft).toLocaleString():'—')+'</strong></div>'
-    +'<div><div class="k">Year Built</div><strong>'+esc(p.yearBuilt??'—')+'</strong></div>'
+    +(isLot
+      ? '<div><div class="k">Lot Size</div><strong>'+(p.lotAcres?Number(p.lotAcres).toFixed(2)+' acres':(p.lotSqft?Number(p.lotSqft).toLocaleString()+' sq ft':'—'))+'</strong></div>'
+        +'<div><div class="k">Type</div><strong>Vacant lot</strong></div>'
+      : '<div><div class="k">Beds / Baths</div><strong>'+esc(p.beds??'—')+' / '+esc(p.baths??'—')+'</strong></div>'
+        +'<div><div class="k">Sq Ft</div><strong>'+(p.sqft?Number(p.sqft).toLocaleString():'—')+'</strong></div>'
+        +'<div><div class="k">Year Built</div><strong>'+esc(p.yearBuilt??'—')+'</strong></div>')
     +'<div><div class="k">Owner</div><strong>'+esc(p.owner1||'—')+'</strong></div>'
     +'<div><div class="k">Last Sale</div><strong>'+(p.lastSaleAmount?fmtMoney(p.lastSaleAmount):'—')+'</strong></div>'
-    +'<div><div class="k">Est. Equity</div><strong>'+(p.estimatedEquity!=null?fmtMoney(p.estimatedEquity):'—')+'</strong></div>'
+    +'<div><div class="k">County Value</div><strong>'+(p.marketValue?fmtMoney(p.marketValue):'—')+'</strong></div>'
     +'</div>';
-  // ARV chart
-  html+='<div style="font-weight:700;margin:14px 0 8px">📊 '+(compCount>=3?'Live ARV — Comp Sale Prices':'Comp Sale Prices — only '+compCount+', ARV not verified')+'</div>';
+  html+='<div style="font-weight:700;margin:14px 0 8px">📊 '+(compCount>=3?esc(ccCompsSourceLabel(d,isLot)):'Sold '+(isLot?'lots':'comps')+' — only '+compCount+' usable, so no '+(isLot?'lot value':'ARV')+' yet')+'</div>';
+  if(comps.length)html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">'+comps.map(function(c){
+    return esc(c.address||'—')+' · '+fmtMoney(c.amount)+(c.distance!=null?' · '+Number(c.distance).toFixed(2)+' mi':'')+(c.date?' · '+esc(String(c.date).slice(0,10)):'');
+  }).join('<br>')+'</div>';
   html+='<canvas id="arvChart" width="600" height="220"></canvas>';
   // Offer math — gated by listing status AND the 3-comp minimum.
   if(listed){
     const refArv=(d.comps&&d.comps.indication)||p.marketValue||null;
     html+='<div class="calc-row">'
-      +'<div class="calc-box"><div class="k">ARV · reference only</div><div class="v">'+fmtMoney(refArv)+'</div></div>'
+      +'<div class="calc-box"><div class="k">'+ccValueLabel(isLot)+' · reference only</div><div class="v">'+fmtMoney(refArv)+'</div></div>'
       +'<div class="calc-box"><div class="k">MAO</div><div class="v">— PASS —</div></div>'
       +'<div class="calc-box"><div class="k">LAO</div><div class="v">— PASS —</div></div>'
       +'</div>';
-  }else if(compCount>=3){
+  }else if(arv){
     html+='<div class="calc-row">'
-      +'<div class="calc-box"><div class="k">ARV</div><div class="v">'+fmtMoney(arv)+'</div></div>'
+      +'<div class="calc-box"><div class="k">'+ccValueLabel(isLot)+'</div><div class="v">'+fmtMoney(arv)+'</div></div>'
       +'<div class="calc-box"><div class="k">MAO ('+esc(maoLabel)+')</div><div class="v">'+fmtMoney(mao.mao)+'</div></div>'
-      +'<div class="calc-box"><div class="k">LAO (70%)</div><div class="v">'+fmtMoney(mao.lao)+'</div></div>'
+      +'<div class="calc-box"><div class="k">LAO (70% of MAO)</div><div class="v">'+fmtMoney(mao.lao)+'</div></div>'
       +'</div>'
-      +'<div style="font-size:12px;color:var(--muted);margin-top:8px">Repairs: '+esc(repairsLabel(repairs))+' · MAO multiplier '+esc(maoLabel)+(market?' · '+esc(market)+' calibration':' · not calibrated for this market')+'.</div>';
+      +'<div style="font-size:12px;color:var(--muted);margin-top:8px">'+(isLot?'No repairs — vacant lot.':'Repairs: '+esc(repairsLabel(repairs))+'.')+' '+esc(ccCompsSourceLabel(d,isLot))+'. The Comps tab has every sale around it.</div>';
   }else{
     html+='<div class="calc-row">'
-      +'<div class="calc-box"><div class="k">AVM screen — not airtight</div><div class="v">'+fmtMoney(avmVal)+'</div></div>'
+      +'<div class="calc-box"><div class="k">County value — anchor only</div><div class="v">'+fmtMoney(countyVal)+'</div></div>'
       +'<div class="calc-box"><div class="k">MAO</div><div class="v">—</div></div>'
       +'<div class="calc-box"><div class="k">LAO</div><div class="v">—</div></div>'
       +'</div>'
-      +'<div style="font-size:12px;color:var(--muted);margin-top:8px">Only '+compCount+' comp'+(compCount===1?'':'s')+' returned — ARV needs 3 verified comps. MAO/LAO withheld; the value above is an AVM screen, not an airtight ARV.</div>';
+      +'<div style="font-size:12px;color:var(--muted);margin-top:8px">The '+(isLot?'lot':'house')+' is on record, but only '+compCount+' usable sold '+(isLot?'lot':'comp')+(compCount===1?'':'s')+' came back — 3 are needed before a number is put on it. MAO and LAO stay blank rather than guessed. The Comps tab shows every sale around it.</div>';
   }
   // Linked properties
   const linked=d.linkedProperties||[];
@@ -2157,19 +2476,19 @@ function renderSubjectAnalysis(d,addr){
       +' · Est. '+fmtMoney(lp.estimatedValue)+'</div></div>').join('');
   }
   out.innerHTML=html;
-  drawArvChart(comps,arv);
+  drawArvChart(comps,arv,isLot);
   // Drop a pin on the map
   if(p.latitude&&p.longitude)addMapPin(p.latitude,p.longitude,p.address||addr);
 }
 
-function drawArvChart(comps,arv){
+function drawArvChart(comps,arv,isLot){
   const cv=document.getElementById('arvChart');
   if(!cv)return;
   const ctx=cv.getContext('2d');
   const W=cv.width,H=cv.height;
   ctx.clearRect(0,0,W,H);
   const prices=comps.map(c=>c.amount).filter(v=>v>0);
-  if(!prices.length){ctx.fillStyle='#7a9cc6';ctx.font='14px sans-serif';ctx.fillText('No comp data for chart',20,40);return;}
+  if(!prices.length){ctx.fillStyle='#7a9cc6';ctx.font='14px sans-serif';ctx.fillText('No sold comps to chart yet',20,40);return;}
   const max=Math.max(...prices,arv||0)*1.1;
   const n=prices.length;
   const bw=Math.min(60,(W-40)/n-10);
@@ -2198,7 +2517,7 @@ function drawArvChart(comps,arv){
     ctx.beginPath();ctx.moveTo(10,ay);ctx.lineTo(W-10,ay);ctx.stroke();
     ctx.setLineDash([]);
     ctx.fillStyle='#00ffaa';ctx.textAlign='left';
-    ctx.fillText('ARV '+fmtMoney(arv),W-110,ay-6);
+    ctx.fillText(ccValueLabel(isLot)+' '+fmtMoney(arv),W-150,ay-6);
   }
 }
 
@@ -2249,7 +2568,7 @@ function updateMapPins(deals){
     return '<button type="button" class="mini-btn" style="margin:2px" onclick="ccMapZoom(\''+m.id+'\')">'+esc(m.label)+'</button>';
   }).join('')+'</span>';
   if(!pinned.length){
-    if(note)note.innerHTML='No deal pins yet — Command Center deals do not carry map coordinates, and a guessed pin is worse than none. Jump to a market:'+zoomBtns;
+    if(note)note.innerHTML='No deal pins yet — these deals have no map spot on file, and a guessed pin is worse than none. Jump to a market:'+zoomBtns;
     try{ ccMap.fitBounds(L.latLngBounds([[39.9,-86.4],[33.3,-77.1]])); }catch(e){}
     return;
   }
@@ -2260,7 +2579,7 @@ function updateMapPins(deals){
       +(ccpThreadLink(d)?'<br><a href="'+esc(ccpThreadLink(d))+'">Open thread →</a>':''));
     _ccDealMarkers.push(m);
   });
-  if(note)note.innerHTML=pinned.length+' deal pin'+(pinned.length===1?'':'s')+' from Command Center coordinates.'+zoomBtns;
+  if(note)note.innerHTML=pinned.length+' deal pin'+(pinned.length===1?'':'s')+' on the map.'+zoomBtns;
   try{ ccMap.fitBounds(L.latLngBounds(_ccDealMarkers.map(function(m){return m.getLatLng();})).pad(0.2)); }catch(e){}
 }
 function addMapPin(lat,lng,label){
