@@ -436,6 +436,67 @@ function isListed(rawText) {
   return LISTED_PATTERNS.some((re) => re.test(text));
 }
 
+// AUCTION-EQUIVALENT seal (Dec 11, 2026, DONNA PARKER, Carolina):
+// "House is up for public bids at Pitt County Courthouse" drew a
+// qualifying reply, then "Brother wouldn't agree to selling" drew
+// another. A house up for public bids / courthouse auction / upset
+// bid / foreclosure sale is LISTED-equivalent — the sale is already
+// in a public process, not ours to chase: silence + DND like listed.
+// Narrow by construction: bare "courthouse" (records, deed, works
+// there), bare "foreclosure" (distress — a live lead), a past
+// foreclosure-sale PURCHASE, and asking what an upset bid is all
+// stay live. A cancelled/called-off sale is a live seller again.
+const AUCTION_PATTERNS = [
+  /\bup for (public )?(bids?|bidding|auction)\b/,
+  /\b(public bids?|public bidding)\b[^.]*\b(courthouse|county|house|property)\b/,
+  /\b(house|property|home|place|it) is\b[^.]*\b(public bids?|auction)\b/,
+  /\bcourthouse\b[^.]*\b(auction|sale|bids?|bidding)\b/,
+  /\b(auction|bids?|bidding)\b[^.]*\bcourthouse\b/,
+  /\bupset bids?\b/,
+  /\bupset bidding\b/,
+  /\bforeclosure (sale|auction)\b/,
+  /\b(sale|auction) date\b[^.]*\bforeclosure\b/,
+  /\bscheduled for (a )?(foreclosure|auction|tax sale|sheriff'?s sale|trustee sale)\b/,
+  /\b(sheriff'?s sale|trustee sale|tax sale|tax auction)\b/,
+  /\b(going|goes|went) (up )?for auction\b/,
+  /\bselling (it |the house |the property )?at auction\b/,
+  /\bauction (date|sale) (is|was|on)\b/,
+];
+const AUCTION_EXCLUSIONS = [
+  /\b(auction|sale|bids?|bidding)\b[^.]*\b(cancelled|canceled|called off|stopped|dropped)\b/,
+  /\b(cancelled|canceled|called off)\b[^.]*\b(auction|sale|foreclosure)\b/,
+  /\bno longer\b[^.]*\b(up for|auction|bids?|foreclosure sale)\b/,
+  /\bnot (going|up) for (auction|bids?)\b/,
+  /\b(bought|purchased|got it|picked it up)\b[^.]*\b(foreclosure|auction|courthouse|tax sale)\b/,
+  /^\s*(what|how|can you explain|do you know what)\b[^.]*\b(upset bid|public bid|foreclosure sale)\b/,
+  /\bcourthouse (records?|deed|documents?|paperwork)\b/,
+];
+function isAuctionSale(rawText) {
+  const text = normalize(rawText);
+  if (AUCTION_EXCLUSIONS.some((re) => re.test(text))) return false;
+  return AUCTION_PATTERNS.some((re) => re.test(text));
+}
+
+// CO-OWNER / FAMILY WON'T AGREE seal (Dec 11, 2026, Donna Parker):
+// "Brother wouldn't agree to selling" — a co-owner or family member
+// who will not agree to sell means there is no sale to qualify:
+// silence + DND. Narrow: the family/co-owner subject AND a refusal
+// AND a sell/agree/sign object must all be present. "Brother is
+// co-owner and agrees", "need to talk to my brother", "brother
+// hasn't agreed yet" (pending, not refused) all stay live.
+const COOWNER_SUBJECT = '(?:brother|sister|mom|dad|mother|father|husband|wife|son|daughter|co-?owner|other owner|partner|family|heir|heirs|sibling|siblings)';
+const COOWNER_NO_AGREE_PATTERNS = [
+  new RegExp('\\b' + COOWNER_SUBJECT + '\\b[^.]*\\b(wouldn\'?t|would not|won\'?t|will not|doesn\'?t|does not|didn\'?t|did not|refuses?|refused|isn\'?t going to|not going to|ain\'?t)\\b[^.]*\\b(agree|sell|sign|consent|approve|let (me|us) sell)\\b'),
+  new RegExp('\\b' + COOWNER_SUBJECT + '\\b[^.]*\\b(said no|saying no|says no)\\b[^.]*\\b(sell|selling|sale)\\b'),
+  /\b(family|heirs|siblings|co-?owners)\b[^.]*\b(can'?t|cannot|couldn'?t|don'?t|do not|won'?t|wouldn'?t)\b[^.]*\bagree\b/,
+  /\bwe (can'?t|cannot|couldn'?t|don'?t|do not) agree\b[^.]*\b(sell|selling|sale)\b/,
+  new RegExp('\\b' + COOWNER_SUBJECT + '\\b[^.]*\\b(won\'?t|wouldn\'?t|will not|would not|refuses? to|refused to)\\b[^.]*\\bsign\\b'),
+];
+function isCoOwnerNoAgree(rawText) {
+  const text = normalize(rawText);
+  return COOWNER_NO_AGREE_PATTERNS.some((re) => re.test(text));
+}
+
 /**
  * Established listed seal (Dec 10, 2026, WILLIAMSMAR RE1 LLC): the
  * seller already disclosed listed/MLS in an EARLIER turn and the bot
@@ -449,9 +510,13 @@ function isListed(rawText) {
  */
 function establishedListedSeal(history, currentText) {
   const earlier = earlierInboundBodies(history);
-  if (!earlier.some((t) => isListed(t))) return false;
+  // Dec 11, 2026 (Donna Parker): an earlier auction-equivalent or
+  // co-owner-won't-agree disclosure is established the same way —
+  // any further inbound seals, never a second qualifying reply.
+  if (!earlier.some((t) => isListed(t) || isAuctionSale(t) || isCoOwnerNoAgree(t))) return false;
   const current = normalize(currentText);
   if (NOT_LISTED_YET_PATTERNS.some((re) => re.test(current))) return false;
+  if (AUCTION_EXCLUSIONS.some((re) => re.test(current))) return false;
   if (detectOwnOtherProperty(currentText)) return false;
   return true;
 }
@@ -827,13 +892,17 @@ function classifyInbound(rawText, history, opts) {
     && !isHostile(rawText)
     && !isDeceased(rawText)
     && !isSpam(rawText)
-    && !isListed(rawText)) {
+    && !isListed(rawText)
+    && !isAuctionSale(rawText)
+    && !isCoOwnerNoAgree(rawText)) {
     return { verdict: 'proceed' };
   }
   if ((!opts || opts.optout !== false) && isOptOut(rawText)) return { verdict: 'silence-dnd', category: 'opt-out' };
   if (isNotOwner(rawText)) return { verdict: 'silence-dnd', category: 'wrong-number-or-not-owner' };
   if (isSoldNotForSale(rawText)) return { verdict: 'silence-dnd', category: 'sold-not-for-sale' };
   if ((!opts || opts.listed !== false) && isListed(rawText)) return { verdict: 'silence-dnd', category: 'listed' };
+  if ((!opts || opts.listed !== false) && isAuctionSale(rawText)) return { verdict: 'silence-dnd', category: 'auction-sale' };
+  if (isCoOwnerNoAgree(rawText)) return { verdict: 'silence-dnd', category: 'co-owner-no-agree' };
   if (isDeceased(rawText)) return { verdict: 'silence-dnd', category: 'deceased' };
   if (isHostile(rawText)) return { verdict: 'silence-dnd', category: 'hostile' };
   if (isSpam(rawText)) return { verdict: 'silence-dnd', category: 'spam' };
@@ -1826,6 +1895,8 @@ module.exports = {
   isNotOwner,
   isSoldNotForSale,
   isListed,
+  isAuctionSale,
+  isCoOwnerNoAgree,
   isDeceased,
   isHostile,
   isSpam,
