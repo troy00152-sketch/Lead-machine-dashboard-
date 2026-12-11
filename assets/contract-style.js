@@ -488,8 +488,28 @@
         while (base > 0 && bot - base < cap && trows[base] < peak * 0.75) base--;
         var crop = document.createElement('canvas'); crop.width = iw; crop.height = ih;
         crop.getContext('2d').drawImage(cv, x0, y0, iw, ih, 0, 0, iw, ih);
-        var scale = Math.min(52 / ih, 280 / iw);
+        // Signing-fields list (Troy, Dec 11, 2026 2:08 PM ET live
+        // verify): this is a boxed thumbnail in a table cell, NOT
+        // paper. The paper fit sank it below its rule (negative
+        // margin), so the next row's white background clipped the
+        // bottoms, and the fixed 280px paper width ran past the
+        // cell at phone width ("Paula Thom" cut off). Field mode:
+        // ink-trimmed, capped 46px tall / 238px wide, max-width
+        // 100% of its block box, height auto, ZERO margin -- the
+        // whole signature always inside the box. Paper/sign/PDF
+        // keep the baseline-on-the-rule sink below, untouched.
+        var field = img.dataset.ccSig === 'field';
+        var scale = field ? Math.min(46 / ih, 238 / iw) : Math.min(52 / ih, 280 / iw);
         img.src = crop.toDataURL('image/png');
+        if (field) {
+          img.style.width = (iw * scale).toFixed(1) + 'px';
+          img.style.height = 'auto';
+          img.style.maxWidth = '100%';
+          img.style.maxHeight = '46px';
+          img.style.margin = '0';
+          img.style.objectFit = 'contain';
+          return;
+        }
         img.style.height = (ih * scale).toFixed(1) + 'px';
         img.style.width = (iw * scale).toFixed(1) + 'px';
         img.style.maxWidth = '280px';
