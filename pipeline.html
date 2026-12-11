@@ -3,45 +3,55 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pipeline — Lead Machine</title>
+<title>Pipeline — Command Center</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#0d1117">
 <link rel="apple-touch-icon" href="/assets/icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <script src="/assets/pwa.js" defer></script>
 <script src="/assets/esign.js" defer></script>
+<script src="/cc-account.js" defer></script>
 <style>
   :root{ --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --line:#2b3444; --text:#e8eef4; --muted:#9aa7b5; --accent:#ff6b1a; --green:#2ea043; --red:#e5534b; --amber:#e0a53a; }
   *{ box-sizing:border-box; }
   body{ margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
-  .wrap{ max-width:1280px; margin:0 auto; padding:18px 14px 60px; }
-  .topbar{ display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:14px; }
+  .wrap{ max-width:1440px; margin:0 auto; padding:18px 14px 60px; }
+  .topbar{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
   .title{ font-size:22px; font-weight:700; }
-  .back{ margin-left:auto; background:var(--panel2); border:1px solid var(--line); color:var(--text); border-radius:24px; padding:9px 16px; font-size:13px; font-weight:600; text-decoration:none; white-space:nowrap; }
-  .back + .back{ margin-left:0; }
+  .back{ background:var(--panel2); border:1px solid var(--line); color:var(--text); border-radius:24px; padding:9px 14px; font-size:13px; font-weight:600; text-decoration:none; white-space:nowrap; }
   .back.active{ border-color:var(--accent); color:var(--accent); }
   .muted{ color:var(--muted); font-size:13px; }
-  .empty{ color:var(--muted); padding:18px 6px; text-align:center; font-size:14px; }
-  .pipe-head{ margin:22px 0 8px; font-size:17px; font-weight:700; }
-  .pipe-head .muted{ font-weight:400; }
-  .board{ display:flex; gap:12px; align-items:flex-start; overflow-x:auto; padding-bottom:8px; }
-  .col{ flex:1 1 240px; min-width:240px; background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:12px; }
-  .col h2{ margin:0 0 4px; font-size:15px; }
+  .empty{ color:var(--muted); padding:16px 6px; text-align:center; font-size:13px; }
+  .controls{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:10px 0 14px; }
+  .mkt-btn{ border-radius:20px; padding:8px 14px; font-weight:700; }
+  .mkt-btn.active{ border-color:var(--accent); color:var(--accent); }
+  #pipeSearch{ flex:1 1 220px; min-width:0; background:var(--panel2); border:1px solid var(--line); color:var(--text); border-radius:20px; padding:10px 14px; font-size:14px; outline:none; }
+  .board{ display:flex; gap:12px; align-items:flex-start; overflow-x:auto; padding-bottom:10px; -webkit-overflow-scrolling:touch; }
+  .col{ flex:1 1 230px; min-width:230px; background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:12px; }
+  .col h2{ margin:0 0 2px; font-size:15px; }
   .col .count{ color:var(--muted); font-size:12px; margin-bottom:10px; }
-  .card{ background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:8px; font-size:13px; }
-  .card .name{ font-weight:700; }
-  .card .sub{ color:var(--muted); font-size:12px; margin-top:3px; }
-  .card .val{ font-weight:700; margin-top:6px; }
+  .col .count b{ color:var(--text); font-size:15px; }
+  .card{ background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:8px; font-size:13px; cursor:pointer; }
+  .card:hover{ border-color:var(--accent); }
+  .card .name{ font-weight:700; word-break:break-word; }
+  .card .sub{ color:var(--muted); font-size:12px; margin-top:3px; word-break:break-word; }
+  .card .val{ font-weight:700; margin-top:6px; font-size:12px; }
   .card a{ color:var(--accent); font-size:12px; font-weight:600; text-decoration:none; }
-  .pill{ display:inline-block; border:1px solid var(--line); background:var(--panel2); color:var(--muted); border-radius:20px; padding:2px 9px; font-size:11px; font-weight:600; }
-  .pill.green{ border-color:var(--green); color:#7ee2a0; }
-  .pill.amber{ border-color:var(--amber); color:#f2cd8a; }
+  .pill{ display:inline-block; border:1px solid var(--line); border-radius:20px; padding:1px 8px; font-size:11px; font-weight:700; color:var(--muted); }
   button{ font:inherit; cursor:pointer; border-radius:9px; border:1px solid var(--line); background:var(--panel2); color:var(--text); padding:8px 13px; font-size:13px; }
   button:hover{ border-color:var(--accent); }
-  /* Loading skeleton (Nov 28, 2026): grey columns while the board
-     loads, so the page never sits on a bare "Loading pipeline…" */
+  select.move{ width:100%; background:var(--panel); border:1px solid var(--line); color:var(--text); border-radius:8px; padding:7px 8px; font-size:12px; margin-top:8px; }
   .skel{ border-radius:10px; background:linear-gradient(90deg,var(--panel2) 25%,var(--panel) 50%,var(--panel2) 75%); background-size:200% 100%; animation:skelsh 1.2s infinite linear; }
   @keyframes skelsh{ from{ background-position:200% 0; } to{ background-position:-200% 0; } }
+  .spin{ display:inline-block; animation:ccspin .8s linear infinite; }
+  @keyframes ccspin{ to{ transform:rotate(360deg); } }
+  @media (max-width:760px){
+    .wrap{ padding:12px 10px 90px; }
+    .board{ flex-direction:column; overflow-x:visible; }
+    .col{ width:100%; min-width:0; }
+    .topbar .back{ padding:7px 10px; font-size:12px; }
+    .title{ font-size:19px; flex:1; }
+  }
 </style>
 <link rel="stylesheet" href="/cc-design.css">
 <script src="/cc-design.js" defer></script>
@@ -50,423 +60,409 @@
 <div class="wrap">
   <div class="topbar">
     <div class="title">📊 Pipeline</div>
-    <input id="pipeSearch" type="search" placeholder="Search deals — name, address, phone" oninput="pipeApplyFilter(this.value)" style="flex:1;min-width:200px;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:20px;padding:9px 14px;font-size:13px;outline:none">
     <a class="back active" href="/pipeline.html">📊 Pipeline</a>
     <a class="back" href="/contacts.html">👥 Contacts</a>
     <a class="back" href="/conversations.html">💬 Conversations</a>
     <a class="back" href="/index.html">← Dashboard</a>
+    <span data-cc-account style="margin-left:auto"></span>
   </div>
-  <p class="muted" id="pipeMeta">Loading pipeline…</p>
-  <p class="muted" id="pipeStatus"></p>
+  <div class="controls" id="pipeControls">
+    <button type="button" class="mkt-btn active" data-market="">All markets</button>
+    <button type="button" class="mkt-btn" data-market="indianapolis">Indianapolis</button>
+    <button type="button" class="mkt-btn" data-market="carolina">Carolina</button>
+    <button type="button" class="mkt-btn" data-market="alabama">Birmingham</button>
+    <input id="pipeSearch" type="search" placeholder="Search — seller, address, phone" aria-label="Search deals">
+    <button type="button" id="pipeRefresh" title="Re-fetch the board now">↻ Refresh</button>
+  </div>
+  <p class="muted" id="pipeMeta" role="status">Loading your pipeline…</p>
+  <p class="muted" id="pipeStatus" role="status"></p>
   <div id="board"></div>
-  <p class="muted">Search filters the board by deal name, address, or phone. Move a deal with the "Move to…" menu on its card — it writes the new stage, the same as dragging the card in the CRM, and the board re-renders in place. Deals come from the dedicated cc-data getOpportunities feed, which returns every pipeline and stage (including empty stages), every fetched opportunity with its stage name resolved server-side, value, contact phone + contact id, pipeline, and dates. Closed deals render as rows in their Closed / Sold / Won stage columns like any other deal — no longer count + volume only.</p>
-  <p class="muted">Honest limit: the system holds far more opportunities than one function call can fetch (12,917 total on Nov 28 — the live total is labelled above), so the board shows the newest fetched slice (20-page / 2,000-opp per-call cap), labelled above with the exact live total and the per-pipeline counts. The total is the GLOBAL count from the lightweight counts read — the same number the KPI snapshot shows — with any opportunities in no listed pipeline named, never hidden. Empty stages render as empty columns, not missing ones. Contact phones are enriched for up to 200 fetched deals per load (deal pipelines first); the phones line above always states how many lookups were attempted and whether the 8s budget cut the lookup short — if the budget hits, the board still renders and says how many phones it has.</p>
+  <p class="muted">One Command Center board — every deal here is a real Command Center record. New Lead shows the most recent cards with the full count on the column; Replied, Appointment Set, Offer Made, Under Contract (signed purchase contracts only) and Closed show every deal. Tap a card to open the seller's thread. Move a deal with the "Move to…" menu — your move is saved in the Command Center and stays.</p>
 </div>
 
 <script>
-/* ==PURE== */
-/* Pure pipeline-board logic — no DOM access in this block.
-   pipeline-board tests extract and unit-test these functions. */
-function pipeMoney(v) {
+/* ============ COMMAND CENTER PIPELINE — ONE SOURCE (Dec 10, 2026) ============
+   Every deal number on this page comes from cc-pipeline-api
+   (?action=board): { ok, updatedAt, markets, stages:[{id,label}],
+   deals:[{id,phone,name,address,city,state,zip,market,stageId,
+   lastActivityAt,source,appointmentAt,arv,mao,lao,price,threadId,
+   lat,lng}], counts:{total,byStage,byMarket},
+   bookedToday:{count,names,appointments}, todayAppointments,
+   closed:{count,volume}, underContract:{count,names} }.
+   New-lead cards may be the most recent N with the honest total in
+   counts — counts always win over card counts, and a card list is
+   never passed off as a total. Defensive on field shapes (the
+   endpoint and this page were built in parallel), strict on honesty:
+   missing numbers stay null and render "—", never an invented 0. */
+var CCP_STAGES = [
+  { id: 'new-lead', label: 'New Lead' },
+  { id: 'replied', label: 'Replied / Warm' },
+  { id: 'appointment-set', label: 'Appointment Set' },
+  { id: 'offer-made', label: 'Offer Made' },
+  { id: 'under-contract', label: 'Under Contract' },
+  { id: 'closed', label: 'Closed' }
+];
+var CCP_MARKETS = [
+  { id: 'indianapolis', label: 'Indianapolis' },
+  { id: 'carolina', label: 'Carolina' },
+  { id: 'alabama', label: 'Birmingham' }
+];
+function ccpMarketId(m) {
+  var s = String(m || '').toLowerCase().replace(/[^a-z]/g, '');
+  if (s === 'birmingham' || s === 'alabama' || s === 'al') return 'alabama';
+  if (s === 'indianapolis' || s === 'indy' || s === 'in') return 'indianapolis';
+  if (s === 'carolina' || s === 'charlotte' || s === 'greenville' || s === 'nc' || s === 'sc') return 'carolina';
+  return s;
+}
+function ccpMarketLabel(m) {
+  var id = ccpMarketId(m);
+  for (var i = 0; i < CCP_MARKETS.length; i++) if (CCP_MARKETS[i].id === id) return CCP_MARKETS[i].label;
+  return m ? String(m) : '';
+}
+function ccpStageLabel(id, stages) {
+  var list = stages || CCP_STAGES;
+  for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i].label;
+  return id || '';
+}
+function ccpNum(v) {
+  if (v && typeof v === 'object') v = (v.count != null ? v.count : v.total);
   var n = Number(v);
-  if (!Number.isFinite(n) || !n) return '—';
-  return '$' + Math.round(n).toLocaleString('en-US');
+  return (v === null || v === undefined || v === '' || !isFinite(n)) ? null : n;
 }
-/* Group overview deals (newLeads + underContractDeals) by stage
-   name. Returns [{ stage, deals }] sorted by deal count desc,
-   then stage name asc. Deals with no stage name land in
-   'No stage'. The input list is never mutated. Kept for the
-   overview feed; the full board uses buildPipelineColumns. */
-function groupOppsByStage(deals) {
-  var byStage = {};
-  (deals || []).forEach(function (o) {
-    if (!o || typeof o !== 'object') return;
-    var stage = String(o.stage || '').trim() || 'No stage';
-    if (!byStage[stage]) byStage[stage] = [];
-    byStage[stage].push(o);
-  });
-  return Object.keys(byStage).sort(function (a, b) {
-    var d = byStage[b].length - byStage[a].length;
-    return d !== 0 ? d : (a < b ? -1 : (a > b ? 1 : 0));
-  }).map(function (stage) {
-    return { stage: stage, deals: byStage[stage] };
-  });
-}
-/* Thread key for the Conversations deep link: conversations.html
-   reads ?thread=<phoneKey> where the key is the 10-digit phone
-   prefixed with '1' (same rule as contacts.html ctPhoneKey).
-   Returns '' when the phone has no usable digits. */
-function pipeThreadKey(phone) {
-  var d = String(phone || '').replace(/\D/g, '');
-  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
-  if (d.length !== 10) return '';
-  return '1' + d;
-}
-/* Direct thread deep-link per deal, or '' when the deal has no
-   phone (no thread exists to link to — never invent a key). */
-function pipeThreadLink(phone) {
-  var k = pipeThreadKey(phone);
-  return k ? '/conversations.html?thread=' + encodeURIComponent(k) : '';
-}
-/* tel: link for a phone, or '' when unusable. */
-function pipePhoneHref(phone) {
-  var k = pipeThreadKey(phone);
-  return k ? 'tel:+' + k : '';
-}
-/* Contacts deep-link per deal (contacts.html opens the matching
-   drawer from ?phone=), or the plain list when the deal has no phone. */
-function pipeContactsLink(phone) {
-  var k = pipeThreadKey(phone);
-  return k ? '/contacts.html?phone=' + encodeURIComponent(k) : '/contacts.html';
-}
-/* Closed-deal summary over fetched opportunities: a deal counts as
-   closed when its status is 'won' or its stage name says Closed,
-   Sold or Won (HL holds no status-won opps today — stage names are
-   the live signal). Returns { count, volume }. Pure. */
-function pipeClosedSummary(opps) {
-  var count = 0, volume = 0;
-  (opps || []).forEach(function (o) {
-    if (!o || typeof o !== 'object') return;
-    var stage = String(o.stage || '').toLowerCase();
-    if (String(o.status || '').toLowerCase() === 'won' ||
-        stage.indexOf('closed') !== -1 || stage.indexOf('sold') !== -1 ||
-        stage.indexOf('won') !== -1) {
-      count += 1;
-      volume += Number(o.monetaryValue) || 0;
-    }
-  });
-  return { count: count, volume: volume };
-}
-/* Render cap: a stage column shows at most `max` cards; the rest
-   are counted, never silently dropped. Returns
-   { shown: [...], hidden: n }. Pure. */
-function columnDealsForRender(deals, max) {
-  var list = (deals || []).slice();
-  var m = Number(max);
-  if (!Number.isFinite(m) || m < 0) m = list.length;
-  return { shown: list.slice(0, m), hidden: Math.max(0, list.length - m) };
-}
-/* Build the board columns from the getOpportunities payload: one
-   entry per pipeline, stages in position order, EVERY stage present
-   even with zero deals. Deals match by stageId; a deal whose
-   stageId is unknown (or blank) falls back to a stage-name match
-   inside its own pipeline, then to a 'No stage' column in that
-   pipeline. A deal whose pipeline is not in the list at all lands
-   in a trailing 'Unmatched' bucket (only created when non-empty).
-   Deals inside a column sort newest-first (createdAt desc).
-   The input lists are never mutated. */
-function buildPipelineColumns(pipelines, opps) {
-  var pipes = (pipelines || []).map(function (p) {
-    return {
-      pipelineId: String(p.id || ''),
-      pipeline: String(p.name || 'Pipeline'),
-      stages: (p.stages || []).map(function (s) {
-        return { stageId: String(s.id || ''), stage: String(s.name || ''), position: s.position, deals: [] };
-      })
-    };
-  });
-  var unmatched = { pipelineId: '', pipeline: 'Unmatched', stages: [] };
-  function noStageCol(pipe) {
-    for (var i = 0; i < pipe.stages.length; i++) {
-      if (pipe.stages[i].stageId === '') return pipe.stages[i];
-    }
-    var c = { stageId: '', stage: 'No stage', position: null, deals: [] };
-    pipe.stages.push(c);
-    return c;
-  }
-  function byNewest(a, b) {
-    return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
-  }
-  (opps || []).forEach(function (o) {
-    if (!o || typeof o !== 'object') return;
-    var pipe = null;
-    if (o.pipelineId) {
-      for (var i = 0; i < pipes.length; i++) {
-        if (pipes[i].pipelineId && pipes[i].pipelineId === String(o.pipelineId)) { pipe = pipes[i]; break; }
-      }
-    }
-    var target = pipe || unmatched;
-    var col = null;
-    if (o.stageId) {
-      for (var j = 0; j < target.stages.length; j++) {
-        if (target.stages[j].stageId === String(o.stageId)) { col = target.stages[j]; break; }
-      }
-    }
-    if (!col && o.stage) {
-      for (var k = 0; k < target.stages.length; k++) {
-        if (target.stages[k].stage === String(o.stage)) { col = target.stages[k]; break; }
-      }
-    }
-    if (!col) col = noStageCol(target);
-    col.deals.push(o);
-  });
-  pipes.forEach(function (pipe) {
-    pipe.stages.forEach(function (c) { c.deals.sort(byNewest); });
-  });
-  unmatched.stages.forEach(function (c) { c.deals.sort(byNewest); });
-  if (unmatched.stages.length) pipes.push(unmatched);
-  return pipes;
-}
-/* The "Showing N of M" line for the board header (Nov 28, 2026).
-   M is the GLOBAL total from the counts read — the same number the
-   KPI snapshot shows — never a per-pipeline figure and never the
-   fetched count passed off as the total. When the fetch is capped
-   the line says so with the cap; opportunities in no listed
-   pipeline are named (d.unassigned for the global total,
-   d.unmatchedFetched for the fetched slice — those rows render in
-   the Unmatched bucket), never hidden; duplicate rows removed by
-   the server dedupe are named (d.duplicatesRemoved); a partial
-   feed (d.partial) says so instead of passing off a short count.
-   The phones line ALWAYS states its basis: how many lookups were
-   even attempted (200-deal cap), how many landed, and whether the
-   8s budget cut the lookup short — a bare "82 of 1,100" with no
-   budget note hid that only 200 were attempted at all.
-   Returns the full meta line. Pure. */
-function pipeMetaText(d) {
+function ccpDeal(d) {
   d = d || {};
-  var opps = d.opportunities || [];
-  var total = Number(d.total) || opps.length;
-  var closed = pipeClosedSummary(opps);
-  var perPipe = Object.keys(d.perPipeline || {}).map(function (id) {
-    var p = d.perPipeline[id];
-    return p.name + ' ' + p.fetched + '/' + p.total + (p.capped ? ' (capped)' : '');
-  }).join(' · ');
-  var phonesNote = '';
-  if (d.phonesTotal) {
-    var attempted = (typeof d.phonesAttempted === 'number') ? d.phonesAttempted : null;
-    phonesNote = ' · phones on ' + (d.phonesEnriched || 0) + ' of ' + d.phonesTotal + ' fetched deals with contacts' +
-      ' (lookup attempted ' + (attempted == null ? 'up to 200' : attempted) + ' of ' + d.phonesTotal +
-      ', 200-deal cap, 8s budget' +
-      (d.phonesPartial ? ' — phone lookup hit its 8s budget, phones fill in on a later load' : ' — finished inside the 8s budget') + ')';
-  }
-  var line = 'Showing ' + opps.length + ' deals of ' + total + ' total opportunities' +
-    (d.capped ? ' — fetch capped at the newest ' + opps.length + ' (20-page / 2,000-opp per-call cap; old-system feed is capped, stage counts cover the deals shown only)' : '') +
-    (Number(d.unassigned) > 0 ? ' · ' + Number(d.unassigned) + ' in no listed pipeline (global total)' : '') +
-    (Number(d.unmatchedFetched) > 0 ? ' · ' + Number(d.unmatchedFetched) + ' fetched deals in no listed pipeline — shown under Unmatched' : '') +
-    (Number(d.duplicatesRemoved) > 0 ? ' · ' + Number(d.duplicatesRemoved) + ' duplicate rows removed (page boundaries shifted mid-fetch)' : '') +
-    (d.partial ? ' · partial feed — some old-system pages did not load' + (d.rateLimited ? ' (rate limit — not retried into the same window)' : '') + ', counts cover the deals shown only' : '') +
-    (d.stale ? ' · last good pull shown — old-system feed is limited right now' : '') +
-    phonesNote +
-    '. Closed (fetched): ' + closed.count + ' deals · ' + pipeMoney(closed.volume) + ' gross volume.';
-  if (perPipe) line += ' Per pipeline (fetched/total): ' + perPipe + '.';
-  line += (d.fetchedAt ? ' As of ' + new Date(d.fetchedAt).toLocaleString() + '.' : '') +
-    /* The raw page-failure string only repeats the partial line above
-       in error language (Dec 10, 2026) — a pipelines-read failure,
-       which changes what the board can show, still names itself. */
-    ((d.errors && (d.errors.pipelines || (!d.partial && d.errors.opps))) ? ' Feed issue: ' + (d.errors.pipelines || d.errors.opps) : '');
-  return line;
+  return {
+    id: String(d.id || d.dealId || d.phone || d.threadId || ''),
+    phone: d.phone || '',
+    name: String(d.name || d.contactName || d.sellerName || '').trim(),
+    address: String(d.address || d.propertyAddress || '').trim(),
+    city: d.city || '', state: d.state || '', zip: d.zip || d.postalCode || '',
+    market: ccpMarketId(d.market),
+    stageId: String(d.stageId || d.stage || ''),
+    lastActivityAt: d.lastActivityAt || d.updatedAt || d.createdAt || d.at || null,
+    createdAt: d.createdAt || d.lastActivityAt || null,
+    source: d.source || '',
+    appointmentAt: d.appointmentAt || null,
+    arv: ccpNum(d.arv), mao: ccpNum(d.mao), lao: ccpNum(d.lao),
+    price: ccpNum(d.price != null ? d.price : d.contractPrice),
+    threadId: d.threadId || '',
+    lat: ccpNum(d.lat != null ? d.lat : d.latitude),
+    lng: ccpNum(d.lng != null ? d.lng : (d.lon != null ? d.lon : d.longitude)),
+    preview: d.preview || d.lastMessage || ''
+  };
 }
-/* ==/PURE== */
-</script>
-
-<script>
-var PIPE_COLUMN_RENDER_MAX = 100;
-function esc(s) {
-  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
-    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+function ccpAppt(a) {
+  a = a || {};
+  return {
+    id: String(a.id || ''), phone: a.phone || '',
+    name: String(a.name || a.contactName || a.sellerName || a.title || '').trim(),
+    title: String(a.title || a.name || a.contactName || 'Seller call').trim(),
+    address: String(a.address || '').trim(),
+    market: ccpMarketId(a.market),
+    startTime: a.appointmentAt || a.startTime || a.start || a.at || a.time || a.when || null,
+    bookedAt: a.bookedAt || a.createdAt || null,
+    threadId: a.threadId || ''
+  };
+}
+function ccpNormalize(d) {
+  if (!d || typeof d !== 'object') return null;
+  var stages = (Array.isArray(d.stages) && d.stages.length)
+    ? d.stages.map(function (s) { return { id: String(s.id || s), label: String(s.label || s.name || s.id || s) }; })
+    : CCP_STAGES.slice();
+  /* The six Command Center stages always render, in order, even if
+     the payload only names the ones with deals. */
+  CCP_STAGES.forEach(function (s) {
+    if (!stages.some(function (x) { return x.id === s.id; })) stages.push(s);
   });
-}
-function dealCardHtml(o) {
-  var addr = esc(o.address || '');
-  var thread = pipeThreadLink(o.contactPhone);
-  var phoneHref = pipePhoneHref(o.contactPhone);
-  var created = o.createdAt ? new Date(o.createdAt).toLocaleDateString() : '';
-  /* Stage move (Nov 27, 2026): the board was read-only — a deal could
-     not be moved the way HL moves it. The menu lists the other stages
-     of this deal's own pipeline (PIPE_STAGES, filled at load); the
-     current stage is disabled, not offered. Deals with no pipeline
-     (Unmatched bucket) get no menu — there is no stage list to move to. */
-  var stages = (typeof PIPE_STAGES !== 'undefined' && o.pipelineId) ? (PIPE_STAGES[o.pipelineId] || []) : [];
-  var moveHtml = '';
-  if (stages.length && o.id) {
-    moveHtml = '<div style="margin-top:6px"><select onchange="pipeMoveStage(\'' + esc(o.id) + '\', \'' + esc(o.stageId || '') + '\', this)" title="Move to another stage" style="width:100%;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:6px 8px;font-size:12px">' +
-      '<option value="">Move to…</option>' +
-      stages.map(function (s) {
-        return '<option value="' + esc(s.id) + '"' + (s.id === String(o.stageId || '') ? ' disabled' : '') + '>' + esc(s.name) + '</option>';
-      }).join('') +
-      '</select></div>';
-  }
-  return '<div class="card"><div class="name">' + esc(o.name || 'Opportunity') + '</div>' +
-    (addr ? '<div class="sub">' + addr + '</div>' : '') +
-    '<div class="val">' + esc(pipeMoney(o.monetaryValue)) + '</div>' +
-    (o.contactPhone
-      ? '<div class="sub">📞 <a href="' + esc(phoneHref) + '">' + esc(o.contactPhone) + '</a></div>'
-      : '<div class="sub">No phone on file</div>') +
-    (o.contactId ? '<div class="sub">CRM contact ' + esc(o.contactId) + '</div>' : '') +
-    (created ? '<div class="sub">Created ' + esc(created) + '</div>' : '') +
-    moveHtml +
-    '<div style="margin-top:6px">' +
-    (thread ? '<a href="' + esc(thread) + '">Open thread →</a> · ' : '') +
-    '<a href="' + esc(pipeContactsLink(o.contactPhone)) + '">View in Contacts →</a></div>' +
-    (o.contactId || o.contactPhone
-      ? '<div style="margin-top:6px"><button class="btn small" type="button" onclick="pipeSendContract(' + esc(JSON.stringify({ id: o.contactId || '', phone: o.contactPhone || '', name: o.name || '', state: o.state || '' })) + ')">✍️ Send contract</button></div>'
-      : '<div class="sub" style="margin-top:6px">No contact on file — no contract to send.</div>') +
-    '</div>';
-}
-function pipeSendContract(d) {
-  if (typeof window.esignOpenSheetForContact !== 'function') { alert('Contract sheet is not loaded on this page yet.'); return; }
-  window.esignOpenSheetForContact({
-    contactId: d.id || null, phone: d.phone || '', name: d.name || '', state: d.state || '',
-    contractFields: null, pricing: null,
+  stages.sort(function (a, b) {
+    var ia = CCP_STAGES.findIndex(function (s) { return s.id === a.id; });
+    var ib = CCP_STAGES.findIndex(function (s) { return s.id === b.id; });
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
   });
-}
-function stageColumnHtml(c) {
-  var part = columnDealsForRender(c.deals, PIPE_COLUMN_RENDER_MAX);
-  var html = '<div class="col"><h2>' + esc(c.stage) + '</h2>' +
-    '<div class="count">' + c.deals.length + ' deal' + (c.deals.length === 1 ? '' : 's') + '</div>';
-  if (!c.deals.length) {
-    html += '<div class="empty">No deals in this stage yet.</div>';
-  } else {
-    html += part.shown.map(dealCardHtml).join('');
-    if (part.hidden > 0) {
-      html += '<div class="empty">+' + part.hidden + ' more in this stage — newest ' +
-        PIPE_COLUMN_RENDER_MAX + ' shown.</div>';
+  var deals = (d.deals || d.cards || []).map(ccpDeal)
+    .filter(function (x) { return x.name || x.address; });
+  var counts = d.counts || {};
+  var byStage = {};
+  Object.keys(counts.byStage || {}).forEach(function (k) { byStage[k] = ccpNum(counts.byStage[k]); });
+  var byMarket = {};
+  Object.keys(counts.byMarket || {}).forEach(function (k) {
+    var v = counts.byMarket[k], entry = { total: ccpNum(v), byStage: null };
+    if (v && typeof v === 'object' && v.byStage) {
+      entry.byStage = {};
+      Object.keys(v.byStage).forEach(function (s) { entry.byStage[s] = ccpNum(v.byStage[s]); });
     }
-  }
-  return html + '</div>';
-}
-/* Last fetched payload + live filter + stage list per pipeline.
-   renderBoard() re-renders from these, so search and stage moves
-   never refetch. */
-var PIPE_DATA = null;
-var PIPE_FILTER = '';
-var PIPE_STAGES = {};
-function pipeApplyFilter(q) {
-  PIPE_FILTER = String(q || '').trim().toLowerCase();
-  renderBoard();
-}
-function pipeFilteredOpps() {
-  var opps = (PIPE_DATA && PIPE_DATA.opportunities) || [];
-  if (!PIPE_FILTER) return opps;
-  return opps.filter(function (o) {
-    var hay = [o.name, o.address, o.contactPhone, o.stage, o.pipeline].join(' ').toLowerCase();
-    return hay.indexOf(PIPE_FILTER) !== -1;
+    byMarket[ccpMarketId(k)] = entry;
   });
+  var bt = d.bookedToday || {};
+  var bookedAppts = (bt.appointments || d.bookedTodayAppointments || []).map(ccpAppt);
+  var bookedNames = (bt.names || []).filter(Boolean);
+  if (!bookedNames.length) bookedNames = bookedAppts.map(function (a) { return a.name; }).filter(Boolean);
+  var today = (d.todayAppointments || d.appointmentsToday || []).map(ccpAppt);
+  var closed = d.closed || {}, uc = d.underContract || {};
+  return {
+    raw: d, stale: !!d.stale, updatedAt: d.updatedAt || d.fetchedAt || null,
+    stages: stages, deals: deals,
+    counts: { total: ccpNum(counts.total), byStage: byStage, byMarket: byMarket },
+    bookedToday: {
+      count: ccpNum(typeof bt === 'number' ? bt : bt.count),
+      names: bookedNames, appointments: bookedAppts
+    },
+    todayAppointments: today,
+    closed: { count: ccpNum(typeof closed === 'number' ? closed : closed.count), volume: ccpNum(closed.volume) },
+    underContract: {
+      count: ccpNum(typeof uc === 'number' ? uc : uc.count),
+      names: (uc.names || []).filter(Boolean)
+    }
+  };
 }
-function renderBoard() {
-  var board = document.getElementById('board');
-  var d = PIPE_DATA;
-  if (!d) { board.innerHTML = ''; return; }
-  var cols = buildPipelineColumns(d.pipelines || [], pipeFilteredOpps());
-  /* L9 guard (Nov 28, 2026): the column counts must sum to the
-     fetched count — every fetched opp lands in a visible column
-     (buildPipelineColumns routes unknown-pipeline rows to the
-     Unmatched bucket). If they ever disagree, say so on the page
-     instead of silently showing a short board. */
-  var colSum = 0;
-  cols.forEach(function (pipe) {
-    pipe.stages.forEach(function (c) { colSum += c.deals.length; });
-  });
-  var fetchedN = (d.opportunities || []).length;
-  var status = document.getElementById('pipeStatus');
-  if (!PIPE_FILTER && colSum !== fetchedN) {
-    if (status) status.textContent = 'Board shows ' + colSum + ' of ' + fetchedN +
-      ' fetched deals — ' + (fetchedN - colSum) + ' in no visible column. Reload to re-fetch.';
-  } else if (status && !PIPE_FILTER) {
-    status.textContent = '';
+/* Honest stage total. counts win; card length is only the total when
+   the endpoint sent no count AND the stage is not new-lead (whose
+   cards are a recent slice by design). Market scope needs
+   counts.byMarket[m].byStage — without it the total is null and the
+   UI labels what it shows as cards, never as the market total. */
+function ccpStageTotal(board, stageId, market) {
+  if (!board) return null;
+  if (market) {
+    var m = board.counts.byMarket[ccpMarketId(market)];
+    if (m && m.byStage && m.byStage[stageId] != null) return m.byStage[stageId];
+    if (stageId === 'new-lead') {
+      /* byMarket is a flat total and every other stage is returned
+         in full, so the market's new-lead total is exact arithmetic:
+         market total minus its non-new-lead deals. Sanity-checked
+         against the cards in hand; anything off stays null. */
+      if (!m || m.total == null) return null;
+      var others = board.deals.filter(function (x) { return x.stageId !== 'new-lead' && x.market === ccpMarketId(market); }).length;
+      var cards = board.deals.filter(function (x) { return x.stageId === 'new-lead' && x.market === ccpMarketId(market); }).length;
+      var derived = m.total - others;
+      return derived >= cards ? derived : null;
+    }
+    return board.deals.filter(function (x) { return x.stageId === stageId && x.market === ccpMarketId(market); }).length;
   }
-  var html = cols.map(function (pipe) {
-    var pipeTotal = (d.perPipeline && d.perPipeline[pipe.pipelineId])
-      ? d.perPipeline[pipe.pipelineId]
-      : null;
-    var sub = pipeTotal
-      ? pipeTotal.fetched + ' of ' + pipeTotal.total + ' fetched' + (pipeTotal.capped ? ' (capped)' : '')
-      : pipe.stages.reduce(function (n, c) { return n + c.deals.length; }, 0) + ' deals';
-    return '<h2 class="pipe-head">' + esc(pipe.pipeline) + ' <span class="muted">— ' + esc(sub) + '</span></h2>' +
-      '<div class="board">' + pipe.stages.map(stageColumnHtml).join('') + '</div>';
-  }).join('');
-  board.innerHTML = html || '<div class="empty">No pipelines returned by the feed.</div>';
+  if (board.counts.byStage[stageId] != null) return board.counts.byStage[stageId];
+  if (stageId === 'closed' && board.closed.count != null) return board.closed.count;
+  if (stageId === 'under-contract' && board.underContract.count != null) return board.underContract.count;
+  if (stageId === 'new-lead') return null;
+  return board.deals.filter(function (x) { return x.stageId === stageId; }).length;
 }
-/* Stage move (Nov 27, 2026): PUT the new stage to HighLevel via
-   cc-data updateOpportunity, then update the cached row and
-   re-render in place. The server invalidated its own feed cache, so
-   the next full load agrees. A failed move restores the menu and
-   says why — the card never silently lands in the wrong stage. */
-async function pipeMoveStage(oppId, fromStageId, sel) {
-  var toStageId = sel.value;
-  if (!toStageId || toStageId === String(fromStageId || '')) { sel.value = ''; return; }
-  var status = document.getElementById('pipeStatus');
-  sel.disabled = true;
-  if (status) status.textContent = 'Moving…';
+function ccpThreadLink(x) {
+  if (!x) return '';
+  if (x.threadId) return '/conversations.html?thread=' + encodeURIComponent(x.threadId);
+  var d = String(x.phone || '').replace(/\D/g, '');
+  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+  return d.length === 10 ? '/conversations.html?thread=' + encodeURIComponent('1' + d) : '';
+}
+function ccpWhenEt(iso, withDay) {
+  if (!iso) return '';
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  var t = d.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
+  if (!withDay) return t + ' ET';
+  return d.toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' }) + ' ' + t + ' ET';
+}
+async function ccpFetchBoard(timeoutMs, fresh) {
+  var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  var timer = controller ? setTimeout(function () { controller.abort(); }, timeoutMs || 30000) : null;
   try {
-    var res = await fetch('/.netlify/functions/cc-data?action=updateOpportunity', {
-      method: 'POST', credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: oppId, pipelineStageId: toStageId }),
+    var res = await fetch('/.netlify/functions/cc-pipeline-api?action=board' + (fresh ? '&fresh=1' : ''), {
+      credentials: 'include', signal: controller ? controller.signal : undefined
     });
     var d = await res.json().catch(function () { return null; });
-    if (!res.ok || !d || d.ok === false) throw new Error((d && (d.detail || d.error)) || ('HTTP ' + res.status));
-    var rows = (PIPE_DATA && PIPE_DATA.opportunities) || [];
-    var moved = null;
-    var stageName = toStageId;
-    for (var i = 0; i < rows.length; i++) {
-      if (String(rows[i].id) === String(oppId)) {
-        moved = rows[i];
-        moved.stageId = toStageId;
-        var st = (PIPE_STAGES[moved.pipelineId] || []).filter(function (s) { return s.id === toStageId; })[0];
-        if (st) { moved.stage = st.name; stageName = st.name; }
-        moved.updatedAt = new Date().toISOString();
-        break;
-      }
-    }
-    renderBoard();
-    if (status) status.textContent = '✓ Moved ' + (moved ? (moved.name || 'deal') : 'deal') + ' to ' + stageName + '.';
-  } catch (e) {
-    sel.value = '';
-    sel.disabled = false;
-    if (status) status.textContent = 'Could not move the deal: ' + (e.message || e);
-  }
+    if (!res.ok || !d || d.ok === false) throw new Error((d && (d.error || d.detail)) || ('HTTP ' + res.status));
+    var board = ccpNormalize(d);
+    if (!board) throw new Error('empty pipeline payload');
+    return board;
+  } finally { if (timer) clearTimeout(timer); }
 }
-/* Loading skeleton (Nov 28, 2026): grey columns while the board
-   loads, so the page shows structure immediately instead of sitting
-   on a bare "Loading pipeline…" for ~20s. */
-function pipeSkeletonHtml(){
+
+</script>
+<script>
+'use strict';
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function pipeMoney(v){ var n=Number(v); return (!isFinite(n)||!n)?'':'$'+Math.round(n).toLocaleString('en-US'); }
+var PIPE = { board:null, market:'', query:'', loading:true, error:null, loadedAt:null };
+var PIPE_CARD_MAX = 60; /* per column paint cap — the rest counted, never hidden */
+
+function pipeVisibleDeals(){
+  if(!PIPE.board) return [];
+  var q = PIPE.query.trim().toLowerCase();
+  var qDigits = q.replace(/\D/g,'');
+  return PIPE.board.deals.filter(function(d){
+    if(PIPE.market && d.market !== PIPE.market) return false;
+    if(!q) return true;
+    var hay = [d.name,d.address,d.city,d.state,d.zip,ccpMarketLabel(d.market),d.source].join(' ').toLowerCase();
+    if(hay.indexOf(q) !== -1) return true;
+    return qDigits.length >= 4 && String(d.phone||'').replace(/\D/g,'').indexOf(qDigits) !== -1;
+  });
+}
+function pipeCardHtml(d){
+  var thread = ccpThreadLink(d);
+  var money = [];
+  if(d.price) money.push('Price ' + pipeMoney(d.price));
+  if(d.arv) money.push('ARV ' + pipeMoney(d.arv));
+  if(d.mao) money.push('MAO ' + pipeMoney(d.mao));
+  if(d.lao) money.push('LAO ' + pipeMoney(d.lao));
+  var place = [d.address, [d.city, d.state].filter(Boolean).join(', '), d.zip].filter(Boolean).join(' · ');
+  return '<div class="card" data-deal="' + esc(d.id) + '" ' + (thread ? 'title="Open the seller thread"' : '') + '>' +
+    '<div class="name">' + esc(d.name || d.address || 'Seller') + '</div>' +
+    (d.name && place ? '<div class="sub">' + esc(place) + '</div>' : '') +
+    '<div class="sub"><span class="pill">' + esc(ccpMarketLabel(d.market) || 'Market —') + '</span>' +
+      (d.source === 'manual' ? ' <span class="pill">moved by you</span>' : '') + '</div>' +
+    (d.appointmentAt ? '<div class="sub">📅 ' + esc(ccpWhenEt(d.appointmentAt, true)) + '</div>' : '') +
+    (money.length ? '<div class="val">' + esc(money.join(' · ')) + '</div>' : '') +
+    (d.phone ? '<div class="sub">📞 ' + esc(d.phone) + '</div>' : '<div class="sub">No phone on file</div>') +
+    (d.lastActivityAt ? '<div class="sub">Last activity ' + esc(ccpWhenEt(d.lastActivityAt, true)) + '</div>' : '') +
+    '<select class="move" data-move="' + esc(d.id) + '" aria-label="Move to another stage">' +
+      '<option value="">Move to…</option>' +
+      PIPE.board.stages.map(function(s){
+        return '<option value="' + esc(s.id) + '"' + (s.id === d.stageId ? ' disabled' : '') + '>' + esc(s.label) + '</option>';
+      }).join('') + '</select>' +
+    '<div style="margin-top:7px;display:flex;gap:10px;flex-wrap:wrap">' +
+      (thread ? '<a href="' + esc(thread) + '" data-stop>Open thread →</a>' : '<span class="sub">No thread yet</span>') +
+      (d.phone ? '<button type="button" data-contract="' + esc(d.id) + '" style="padding:4px 9px;font-size:12px">✍️ Contract</button>' : '') +
+    '</div></div>';
+}
+function pipeColumnHtml(stage, deals){
+  var cards = deals.filter(function(d){ return d.stageId === stage.id; })
+    .sort(function(a,b){ return new Date(b.lastActivityAt||0) - new Date(a.lastActivityAt||0); });
+  var total = ccpStageTotal(PIPE.board, stage.id, PIPE.market);
+  var searching = !!PIPE.query.trim();
+  var countLine;
+  if(searching) countLine = '<b>' + cards.length + '</b> match' + (cards.length===1?'':'es') +
+    (total != null ? ' of ' + total.toLocaleString() : '');
+  else if(total != null) countLine = '<b>' + total.toLocaleString() + '</b> deal' + (total===1?'':'s') +
+    (total > cards.length ? ' · most recent ' + cards.length + ' cards' : '');
+  else countLine = '<b>' + cards.length + '</b> recent cards · full count not in this view';
+  var shown = cards.slice(0, PIPE_CARD_MAX);
+  return '<section class="col" data-stage="' + esc(stage.id) + '"><h2>' + esc(stage.label) + '</h2>' +
+    '<div class="count">' + countLine + '</div>' +
+    (cards.length ? shown.map(pipeCardHtml).join('') +
+        (cards.length > shown.length ? '<div class="empty">+ ' + (cards.length-shown.length) + ' more cards — search to narrow it down.</div>' : '')
+      : '<div class="empty">' + (searching ? 'No matches in this stage.' : 'No deals in this stage yet.') + '</div>') +
+    '</section>';
+}
+function pipeSkeleton(){
   var col = '<div class="col"><div class="skel" style="height:18px;width:55%;margin-bottom:8px"></div>' +
     '<div class="skel" style="height:12px;width:35%;margin-bottom:12px"></div>' +
-    '<div class="skel" style="height:64px;margin-bottom:8px"></div>' +
-    '<div class="skel" style="height:64px;margin-bottom:8px"></div></div>';
-  return '<div class="board">' + col + col + col + '</div>';
+    '<div class="skel" style="height:72px;margin-bottom:8px"></div><div class="skel" style="height:72px"></div></div>';
+  return '<div class="board" aria-hidden="true">' + col.repeat(4) + '</div>';
 }
-async function loadPipeline() {
-  var meta = document.getElementById('pipeMeta');
-  var board = document.getElementById('board');
-  meta.textContent = 'Loading pipeline…';
-  board.innerHTML = pipeSkeletonHtml();
-  // Timeout (Nov 28, 2026): the old load awaited the feed with no
-  // deadline — a slow server held the page on "Loading…" ~20s. 15s
-  // now ends in an honest error + Retry, never an endless spinner.
-  // The server side also got faster: phase-2 pages fire in one
-  // parallel batch and phone enrichment has an 8s budget.
-  var controller = new AbortController();
-  /* 30 s, not 15 (Dec 10, 2026): cc-data now has a 26 s server budget
-     and the pull deliberately runs fewer calls at once to stay under
-     the old-system rate limit — aborting at 15 s killed slow-but-
-     working cold pulls and invited a Retry re-burst. */
-  var timer = setTimeout(function () { controller.abort(); }, 30000);
-  try {
-    var res = await fetch('/.netlify/functions/cc-data?action=getOpportunities', { credentials: 'include', signal: controller.signal });
-    var d = await res.json();
-    if (!d || d.ok === false) throw new Error((d && d.error) || ('HTTP ' + res.status));
-    PIPE_DATA = d;
-    PIPE_STAGES = {};
-    (d.pipelines || []).forEach(function (p) {
-      PIPE_STAGES[String(p.id || '')] = (p.stages || []).map(function (s) {
-        return { id: String(s.id || ''), name: String(s.name || '') };
-      });
+function renderBoard(){
+  var board = document.getElementById('board'), meta = document.getElementById('pipeMeta');
+  var refresh = document.getElementById('pipeRefresh');
+  if(refresh){ refresh.disabled = PIPE.loading; refresh.innerHTML = PIPE.loading ? '<span class="spin">↻</span> Loading…' : '↻ Refresh'; }
+  if(!PIPE.board){
+    if(PIPE.error){
+      meta.textContent = 'Pipeline could not be loaded.';
+      board.innerHTML = '<div class="empty">Could not load the Command Center pipeline: ' + esc(PIPE.error) +
+        '<br><br><button type="button" id="pipeRetry">↻ Retry</button></div>';
+      var r = document.getElementById('pipeRetry');
+      if(r) r.addEventListener('click', function(){ loadPipeline(true); });
+    } else {
+      meta.textContent = 'Loading your pipeline…';
+      board.innerHTML = pipeSkeleton();
+    }
+    return;
+  }
+  var deals = pipeVisibleDeals();
+  var total = PIPE.market
+    ? ((PIPE.board.counts.byMarket[PIPE.market]||{}).total)
+    : PIPE.board.counts.total;
+  var bits = [];
+  bits.push(PIPE.market ? ccpMarketLabel(PIPE.market) : 'All markets');
+  if(total != null) bits.push(total.toLocaleString() + ' deals total');
+  if(PIPE.query.trim()){
+    bits.push(deals.length + ' card' + (deals.length===1?'':'s') + ' match "' + PIPE.query.trim() + '"');
+    var nl = ccpStageTotal(PIPE.board,'new-lead',PIPE.market);
+    var nlCards = PIPE.board.deals.filter(function(d){ return d.stageId==='new-lead' && (!PIPE.market || d.market===PIPE.market); }).length;
+    if(nl != null && nl > nlCards) bits.push('New Lead search covers the ' + nlCards + ' most recent cards of ' + nl.toLocaleString());
+  }
+  if(PIPE.loadedAt) bits.push('updated ' + ccpWhenEt(PIPE.loadedAt));
+  if(PIPE.error) bits.push('refresh failed (' + PIPE.error + ') — showing the last board');
+  if(PIPE.board.stale) bits.push('last good board — the fresh scan timed out');
+  if(PIPE.board.raw && PIPE.board.raw.truncated) bits.push('very large list — counts cover the first 6,000 records per store');
+  meta.textContent = bits.join(' · ');
+  board.innerHTML = '<div class="board">' +
+    PIPE.board.stages.map(function(s){ return pipeColumnHtml(s, deals); }).join('') + '</div>';
+}
+async function loadPipeline(fresh){
+  PIPE.loading = true; renderBoard();
+  try{
+    PIPE.board = await ccpFetchBoard(30000, fresh === true);
+    PIPE.error = null;
+    PIPE.loadedAt = PIPE.board.updatedAt || new Date().toISOString();
+  }catch(e){
+    PIPE.error = (e && e.name === 'AbortError') ? 'timed out after 30s' : String((e && e.message) || e).slice(0,90);
+  }finally{ PIPE.loading = false; renderBoard(); }
+}
+/* Your move persists server-side (cc-pipeline-api stage override).
+   Local counts adjust only after the server says yes — a failed move
+   leaves the card exactly where it was and says why. */
+async function pipeMove(dealId, stageId, sel){
+  var d = PIPE.board.deals.filter(function(x){ return x.id === dealId; })[0];
+  if(!d || !stageId || stageId === d.stageId){ if(sel) sel.value=''; return; }
+  var status = document.getElementById('pipeStatus');
+  var from = d.stageId;
+  if(sel) sel.disabled = true;
+  status.textContent = 'Moving ' + (d.name || d.address) + '…';
+  try{
+    var res = await fetch('/.netlify/functions/cc-pipeline-api', {
+      method:'POST', credentials:'include',
+      headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({ action:'move', dealId:d.id, phone:d.phone || undefined, stageId:stageId })
     });
-    meta.textContent = pipeMetaText(d);
+    var out = await res.json().catch(function(){ return null; });
+    if(!res.ok || !out || out.ok === false) throw new Error((out && (out.error||out.detail)) || ('HTTP ' + res.status));
+    d.stageId = stageId; d.source = 'manual';
+    [PIPE.board.counts.byStage].forEach(function(m){
+      if(m[from] != null) m[from] = Math.max(0, m[from]-1);
+      if(m[stageId] != null) m[stageId] += 1;
+    });
+    var mk = PIPE.board.counts.byMarket[d.market];
+    if(mk && mk.byStage){
+      if(mk.byStage[from] != null) mk.byStage[from] = Math.max(0, mk.byStage[from]-1);
+      if(mk.byStage[stageId] != null) mk.byStage[stageId] += 1;
+    }
     renderBoard();
-  } catch (e) {
-    var msg = (e && e.name === 'AbortError')
-      ? 'The pipeline feed timed out after 30s — the server did not answer. Give it a minute before retrying.'
-      : (e.message || e);
-    meta.textContent = 'Pipeline could not be loaded.';
-    board.innerHTML = '<div class="empty">Could not load the pipeline: ' + esc(msg) +
-      ' <button type="button" onclick="loadPipeline()">Retry</button></div>';
-  } finally {
-    clearTimeout(timer);
+    status.textContent = '✓ ' + (d.name || d.address) + ' moved to ' + ccpStageLabel(stageId, PIPE.board.stages) + ' — saved.';
+  }catch(e){
+    if(sel){ sel.disabled = false; sel.value = ''; }
+    status.textContent = 'Could not move the deal: ' + String((e && e.message) || e).slice(0,120) + ' — the card did not move.';
   }
 }
+document.getElementById('pipeControls').addEventListener('click', function(ev){
+  var b = ev.target.closest ? ev.target.closest('[data-market]') : null;
+  if(!b) return;
+  PIPE.market = b.getAttribute('data-market') || '';
+  document.querySelectorAll('.mkt-btn').forEach(function(x){ x.classList.toggle('active', x === b); });
+  renderBoard();
+});
+document.getElementById('pipeSearch').addEventListener('input', function(ev){
+  PIPE.query = ev.target.value || '';
+  renderBoard();
+});
+document.getElementById('pipeRefresh').addEventListener('click', function(){ loadPipeline(true); });
+document.getElementById('board').addEventListener('change', function(ev){
+  var sel = ev.target.closest ? ev.target.closest('[data-move]') : null;
+  if(sel) pipeMove(sel.getAttribute('data-move'), sel.value, sel);
+});
+document.getElementById('board').addEventListener('click', function(ev){
+  if(ev.target.closest('select, a, button') && !ev.target.closest('[data-contract]')) return;
+  var cBtn = ev.target.closest('[data-contract]');
+  if(cBtn){
+    ev.stopPropagation();
+    var d = PIPE.board.deals.filter(function(x){ return x.id === cBtn.getAttribute('data-contract'); })[0];
+    if(!d) return;
+    if(typeof window.esignOpenSheetForContact !== 'function'){ alert('Contract sheet is not loaded on this page yet.'); return; }
+    window.esignOpenSheetForContact({ contactId:null, phone:d.phone||'', name:d.name||'', state:d.state||'', contractFields:null, pricing:null });
+    return;
+  }
+  var card = ev.target.closest('.card');
+  if(!card) return;
+  var deal = PIPE.board.deals.filter(function(x){ return x.id === card.getAttribute('data-deal'); })[0];
+  var thread = deal && ccpThreadLink(deal);
+  if(thread) window.location.href = thread;
+});
+renderBoard();
 loadPipeline();
 </script>
 <div class="modal-overlay" id="esignModal">

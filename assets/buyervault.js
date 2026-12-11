@@ -144,12 +144,12 @@
     } catch (e) { /* panels show their own errors on use */ }
     loadSaved();
     loadJobs();
-    loadSync();
+    /* Dec 10, 2026 CC-only: no background sync load — the sync UI is gone and nothing fetches buyervault-sync. */
   }
 
   function switchTab(tab) {
     state.tab = tab;
-    ['market', 'entities', 'sync', 'saved'].forEach(function (t) {
+    ['market', 'entities', 'saved'].forEach(function (t) {
       var b = el('bvTab-' + t), s = el('bvSec-' + t);
       if (b) b.classList.toggle('active', t === tab);
       if (s) s.style.display = t === tab ? '' : 'none';
@@ -491,93 +491,11 @@
     } catch (e) { box.innerHTML = '<p class="bv-muted">Lookup unavailable — ' + esc(e.message) + '</p>'; }
   }
 
-  /* ---- (3) HL sync (TEST/OFF) ---- */
-  async function loadSync() {
-    try {
-      var c = await get('buyervault-sync', 'action=config');
-      state.syncCfg = c.config;
-      renderSyncConfig(c);
-      var p = await get('buyervault-sync', 'action=preview');
-      renderSyncPreview(p.preview, p.config);
-      var l = await get('buyervault-sync', 'action=log');
-      renderSyncLog(l.log || []);
-    } catch (e) { /* noop */ }
-  }
-  function renderSyncConfig(c) {
-    var cfg = c.config || state.syncCfg || {};
-    var banner = el('bvSyncBanner');
-    if (banner) {
-      banner.className = 'bv-banner ' + (cfg.enabled ? 'on' : 'off');
-      banner.innerHTML = cfg.enabled
-        ? '<strong>Sync configuration is ON</strong> — but no live CRM write can happen from this build: '
-          + esc(c.gate || 'the live transport is not wired while the threshold is undecided.')
-        : '<strong>Sync is OFF.</strong> The score threshold for syncing buyers to the CRM is still '
-          + '<strong>Troy\'s undecided call</strong> (the spec recommends 60+ with a verified phone and an evidence buy box). '
-          + 'Until he decides, this panel previews eligibility only — <strong>no buyer has been synced and no CRM calls are made.</strong>';
-    }
-    var t = el('bvSyncThreshold'); if (t) t.value = cfg.minScore != null ? cfg.minScore : 60;
-    var en = el('bvSyncEnabled'); if (en) en.checked = !!cfg.enabled;
-    var rp = el('bvSyncRequirePhone'); if (rp) rp.checked = cfg.requirePhone !== false;
-    var rb = el('bvSyncRequireBuyBox'); if (rb) rb.checked = cfg.requireBuyBox !== false;
-    var upd = el('bvSyncUpdated');
-    if (upd) upd.textContent = cfg.updatedAt ? 'Config last saved ' + stamp(cfg.updatedAt) + ' — defaults ship OFF.' : 'Config has never been changed — shipped defaults (OFF).';
-  }
-  function renderSyncPreview(prev, cfg) {
-    var box = el('bvSyncPreview');
-    if (!box || !prev) return;
-    var excl = Object.keys(prev.excluded || {}).map(function (k) {
-      return '<tr><td>' + esc(k) + '</td><td>' + count(prev.excluded[k]) + '</td></tr>';
-    }).join('');
-    var sample = (prev.sample || []).map(function (s) {
-      return '<tr><td><strong>' + esc(s.name) + '</strong><div class="bv-small bv-muted">' + esc([s.city, s.state].filter(Boolean).join(', ')) + '</div></td>'
-        + '<td>' + esc(s.phone) + '</td><td>' + count(s.score) + '</td><td>' + esc(dash(s.strategy)) + '</td><td>' + count(s.props) + '</td></tr>';
-    }).join('');
-    box.innerHTML = '<div class="bv-grid">'
-      + '<div class="bv-stat"><div class="n">' + count(prev.total) + '</div><div class="l">Buyers with phone</div></div>'
-      + '<div class="bv-stat"><div class="n">' + count(prev.eligible) + '</div><div class="l">Would sync at current settings</div><div class="s">score ≥ ' + count(cfg ? cfg.minScore : 60) + ' + qualified gate</div></div>'
-      + '<div class="bv-stat"><div class="n">0</div><div class="l">Synced so far</div><div class="s">sync has never run live</div></div></div>'
-      + (excl ? '<div class="lbl">Why the rest are excluded (a buyer can fail more than one gate)</div><table class="bv-table" style="margin-bottom:12px"><tbody>' + excl + '</tbody></table>' : '')
-      + (sample ? '<div class="lbl">First eligible buyers (preview only)</div><div class="bv-scroll"><table class="bv-table"><thead><tr><th>Buyer</th><th>Phone</th><th>Score</th><th>Strategy</th><th>Props</th></tr></thead><tbody>' + sample + '</tbody></table></div>' : '<p class="bv-muted bv-small">No buyers pass the current settings.</p>');
-  }
-  function renderSyncLog(log) {
-    var box = el('bvSyncLog');
-    if (!box) return;
-    if (!log.length) { box.innerHTML = '<p class="bv-small bv-muted">No sync activity recorded yet.</p>'; return; }
-    box.innerHTML = log.map(function (r) {
-      return '<div class="bv-event">' + esc(stamp(r.at)) + ' — <strong>' + esc(r.action) + '</strong> · ' + esc(dash(r.detail)) + '</div>';
-    }).join('');
-  }
-  async function syncSaveConfig() {
-    try {
-      var r = await post('buyervault-sync', {
-        action: 'config',
-        enabled: el('bvSyncEnabled').checked,
-        minScore: parseInt(el('bvSyncThreshold').value, 10) || 0,
-        requirePhone: el('bvSyncRequirePhone').checked,
-        requireBuyBox: el('bvSyncRequireBuyBox').checked,
-      });
-      state.syncCfg = r.config;
-      renderSyncConfig({ config: r.config, gate: r.gate });
-      var p = await get('buyervault-sync', 'action=preview');
-      renderSyncPreview(p.preview, p.config);
-      notify('Sync settings saved. Sync itself stays gated OFF until Troy decides the threshold.');
-    } catch (e) { notify('Save failed: ' + e.message); }
-  }
-  async function syncAttempt() {
-    try {
-      var r = await post('buyervault-sync', { action: 'sync', dryRun: true });
-      notify(r.blocked ? ('Sync blocked: ' + r.reason) : ('Dry run: ' + count(r.eligible) + ' buyers would sync — nothing was sent.'));
-      var l = await get('buyervault-sync', 'action=log');
-      renderSyncLog(l.log || []);
-    } catch (e) { notify('Sync attempt failed: ' + e.message); }
-  }
-
   global.BuyerVaultUI = {
     init: init, switchTab: switchTab, search: search, refresh: refresh,
     showJob: showJob, pickMarket: pickMarket, save: save,
     refreshSaved: refreshSaved, unsave: unsave, cadence: cadence,
     entitySearch: entitySearch, entityDetail: entityDetail, entityFor: entityFor,
     buyerDetail: buyerDetail, downloadBuyer: downloadBuyer, buyerRecordText: buyerRecordText,
-    syncSaveConfig: syncSaveConfig, syncAttempt: syncAttempt, loadSync: loadSync,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

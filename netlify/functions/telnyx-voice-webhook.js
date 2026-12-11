@@ -125,6 +125,131 @@ async function safeVoiceErr(fn, label) {
   }
 }
 
+// ---- inbound answer errors (Dec 10, 2026 — Birmingham Sam caller) ----
+// Sam answered and greeted, the caller leg never connected, and the
+// ONLY trail was a bare 'inbound-answer-failed': safeVoice swallowed
+// the Telnyx error, so 404 (caller already hung up), 422 (leg already
+// answered — e.g. Sam's link_to/bridge_on_answer auto-bridge raced
+// our answer) and a real 5xx were indistinguishable, and ALL of them
+// left the pairing 'ringing' for the watchdog to flag as stuck.
+// telnyx-voice-lib.js apiCall throws ONE shape (verified in the lib,
+// Dec 10): Error('Telnyx voice API failed (<path>): HTTP <status> —
+// <errors[0].detail||title>') — no .status property, so status and
+// detail are parsed out of the message, and BOTH must agree before a
+// benign class is claimed. An ambiguous 422 (invalid state, no
+// answered/gone wording) stays a real failure — never guessed away.
+function classifyAnswerError(msg) {
+  const full = String(msg || '');
+  const statusMatch = full.match(/\bHTTP (\d{3})\b/);
+  // Classify on the DETAIL only: the lib's message carries the API
+  // path ('.../actions/answer'), so matching 'answer' against the
+  // whole string would call every 422 'already ...' error answered.
+  const dash = full.indexOf(' — ');
+  const m = dash >= 0 ? full.slice(dash + 3) : full;
+  const status = statusMatch ? Number(statusMatch[1]) : null;
+  if (
+    /already (?:been )?answered|answered already|already bridged/i.test(m) ||
+    (status === 422 && /already/i.test(m) && /answer|bridg/i.test(m))
+  ) return 'already-answered';
+  if (
+    status === 404 ||
+    /no longer active|not (?:an )?active|call (?:leg )?(?:has )?ended|already (?:hung up|ended|terminated)|hung up|terminated|disconnected|not found|does not exist|no such call/i.test(m)
+  ) return 'caller-gone';
+  return 'failed';
+}
+function clearAnswerError(rec) {
+  if (rec.lastError === 'inbound-answer-failed') {
+    rec.lastError = '';
+    rec.lastErrorDetail = '';
+    rec.lastErrorPlain = '';
+  }
+}
+// One answer attempt on an inbound caller leg, every site (webhook +
+// sweep). Returns 'answered' | 'already-answered' | 'caller-gone' |
+// 'failed'. opts.markAnswered: the Sam-merge / sweep sites record the
+// seller answered on API success (their existing behaviour); the
+// event path does NOT — it still waits for the caller's own
+// call.answered webhook before bridging (unchanged). An
+// already-answered leg is answered in fact, so it is marked at every
+// site and the caller of this helper proceeds to the bridge.
+// Caller-gone ends the pairing HERE: the call is over, so it logs the
+// existing missed-call thread entry (logCallToThread, sellerAnswered
+// stays false = "Missed call", no text to the seller), hangs up the
+// dangling agent/Sam legs, and — status 'ended' — the watchdog raises
+// no stuck-call and no silent-call alarm for a caller who simply hung
+// up. Real failures keep the stable 'inbound-answer-failed' code AND
+// stamp the exact Telnyx status+detail in lastErrorDetail (the Dec 4
+// bridge rule) plus plain words for the bell.
+async function answerInboundLeg(event, rec, v, label, opts) {
+  const o = opts || {};
+  const now = typeof o.now === 'number' ? o.now : Date.now();
+  const res = await safeVoiceErr(() => v.answer(rec.sellerLeg), label);
+  if (res.ok) {
+    clearAnswerError(rec);
+    if (o.markAnswered) { rec.sellerAnswered = true; rec.sellerHuman = true; }
+    return 'answered';
+  }
+  const msg = res.error || '';
+  const kind = classifyAnswerError(msg);
+  if (kind === 'already-answered') {
+    clearAnswerError(rec);
+    rec.sellerAnswered = true;
+    rec.sellerHuman = true;
+    return 'already-answered';
+  }
+  if (kind === 'caller-gone' && rec.status !== 'bridged' && !rec.wasBridged) {
+    rec.status = 'ended';
+    rec.endedAt = rec.endedAt || now;
+    rec.endReason = 'caller-hung-up-before-answer';
+    rec.callerHungUpBeforeAnswer = true;
+    rec.lastError = 'Caller hung up before answer';
+    rec.lastErrorPlain = 'Caller hung up before answer';
+    rec.lastErrorDetail = msg.slice(0, 500);
+    const legs = Array.from(new Set([rec.agentLeg, ...(rec.agentLegs || [])].filter((id) => id && id !== rec.sellerLeg)));
+    for (const legId of legs) await safeVoice(() => v.hangup(legId), 'hangup agent leg (caller hung up before answer)');
+    if (event && !rec.loggedToThread) {
+      try {
+        const logged = await callApi._thread.logCallToThread(event, rec);
+        if (logged) rec.loggedToThread = true;
+      } catch (e) { /* thread logging never fails a voice path */ }
+    }
+    return 'caller-gone';
+  }
+  rec.lastError = 'inbound-answer-failed';
+  rec.lastErrorPlain = 'Could not answer the caller — the phone system returned an error';
+  rec.lastErrorDetail = msg.slice(0, 500);
+  return 'failed';
+}
+// Single explicit bridge for the merge sites that sit outside
+// applyThreadCallEvent's maybeBridge closure, used only when the leg
+// turns out already answered (its call.answered may already have
+// passed, so waiting for it would strand the call). Already-bridged
+// is success; any other failure stamps code + exact detail and the
+// sweep's capped retry owns it from there.
+async function bridgePairingOnce(rec, v, label) {
+  if (!rec.sellerLeg || !rec.agentLeg || rec.status === 'ended' || rec.status === 'bridged') return false;
+  rec.bridgeRetries = (rec.bridgeRetries || 0) + 1;
+  const res = await safeVoiceErr(
+    () => v.bridge(rec.sellerLeg, rec.agentLeg, {
+      commandId: 'brg-ans-' + String(rec.sellerLeg).slice(-8) + '-' + rec.bridgeRetries + '-' + Date.now().toString(36),
+    }),
+    label
+  );
+  if (res.ok || /already bridged/i.test(res.error || '')) {
+    rec.status = 'bridged';
+    rec.wasBridged = true;
+    rec.bridgedAt = rec.bridgedAt || Date.now();
+    if (rec.lastError === 'bridge-failed' || rec.lastError === 'inbound-answer-failed') rec.lastError = '';
+    rec.lastErrorDetail = '';
+    rec.lastErrorPlain = '';
+    return true;
+  }
+  rec.lastError = 'bridge-failed';
+  rec.lastErrorPlain = 'Both sides answered but the call did not connect';
+  rec.lastErrorDetail = String(res.error || '').slice(0, 500);
+  return false;
+}
+
 function legFor(session, callControlId) {
   return callControlId ? session.legs[callControlId] || null : null;
 }
@@ -409,8 +534,15 @@ async function applyThreadCallEvent(evt, event, state) {
     // answer seconds later, after the pairing exists, so they never
     // need this.
     if (type === 'call.answered' && isAgentLeg && state && state.kind === 'sam-call' && sellerId && sellerId !== callControlId) {
-      await safeVoice(() => voiceLib().answer(sellerId), 'answer inbound leg (Sam answered before pairing)');
-      await safeVoice(() => voiceLib().bridge(sellerId, callControlId), 'bridge Sam leg (Sam answered before pairing)');
+      // Dec 10, 2026: classify instead of swallowing. No pairing
+      // exists yet to stamp, but a caller who is already gone gets
+      // no bridge attempt; already-answered / transient failures
+      // still bridge (the pairing merge re-answers and stamps the
+      // exact error if it is real).
+      const ansRes = await safeVoiceErr(() => voiceLib().answer(sellerId), 'answer inbound leg (Sam answered before pairing)');
+      if (ansRes.ok || classifyAnswerError(ansRes.error) !== 'caller-gone') {
+        await safeVoiceErr(() => voiceLib().bridge(sellerId, callControlId), 'bridge Sam leg (Sam answered before pairing)');
+      }
     }
     return { handled: true, pending: true };
   }
@@ -471,7 +603,7 @@ async function applyThreadCallEvent(evt, event, state) {
     // the AMD branch can all fire maybeBridge for the same call, and
     // a second bridge to Telnyx 422s (or worse). The first bridge
     // sets status 'bridged'; everything after it is a no-op.
-    if (rec.status === 'bridged') return;
+    if (rec.status === 'bridged' || rec.status === 'ended') return;
     if (!canBridge()) return;
     rec.bridgeRetries = rec.bridgeRetries || 0;
     const callKey = String(found && found.callId ? found.callId : rec.sellerLeg || 'call').slice(-8);
@@ -516,12 +648,14 @@ async function applyThreadCallEvent(evt, event, state) {
       // Leg gone (404 / no longer active): retrying cannot help.
       if (/HTTP 404|not found|no longer active/i.test(msg)) {
         rec.lastError = 'bridge-failed';
+        rec.lastErrorPlain = 'Both sides answered but the call did not connect';
         rec.lastErrorDetail = msg.slice(0, 500);
         return;
       }
       // Transient (5xx / network / 429): retry while attempts remain.
       if (attempt === BRIDGE_ATTEMPTS) {
         rec.lastError = 'bridge-failed';
+        rec.lastErrorPlain = 'Both sides answered but the call did not connect';
         rec.lastErrorDetail = msg.slice(0, 500);
         return;
       }
@@ -550,14 +684,18 @@ async function applyThreadCallEvent(evt, event, state) {
     // it, so the caller rang forever. Record it: the watchdog's
     // stuck-call flag surfaces lastError, and the inbound sweep
     // retries a stalled answer (see cc-inbound-sweep.js case (c)).
-    const answered = await safeVoice(() => voiceLib().answer(rec.sellerLeg), 'answer inbound leg (pending merge)');
-    if (answered === null) rec.lastError = 'inbound-answer-failed';
+    await answerInboundLeg(event, rec, voiceLib(), 'answer inbound leg (pending merge)');
   }
   if (canBridge() && rec.status !== 'bridged' && rec.status !== 'ended' && rec.status !== 'machine') {
     await maybeBridge();
   }
 
-  if (isAmdEvent(type)) {
+  if (rec.status === 'ended' && rec.callerHungUpBeforeAnswer) {
+    // The caller was already gone when we tried to answer (Dec 10,
+    // 2026): the pairing is ended + logged as a missed call above.
+    // This event must not resurrect it, re-ring anyone, or bridge
+    // dead legs — fall through to the save.
+  } else if (isAmdEvent(type)) {
     // PSTN fallback leg AMD (Layer 2): the verdict tells us whether
     // Troy or his voicemail answered the fallback dial. 'machine'
     // (voicemail) ends the call as missed; 'human' bridges now. This
@@ -580,8 +718,7 @@ async function applyThreadCallEvent(evt, event, state) {
         rec.fallbackAwaitingAmd = false;
         rec.agentAnswered = true;
         if (rec.direction === 'inbound' && !rec.sellerAnswered) {
-          const answered = await safeVoice(() => v.answer(rec.sellerLeg), 'answer inbound leg (fallback human)');
-          if (answered === null) rec.lastError = 'inbound-answer-failed';
+          await answerInboundLeg(event, rec, v, 'answer inbound leg (fallback human)');
         }
         await maybeBridge();
       }
@@ -634,8 +771,7 @@ async function applyThreadCallEvent(evt, event, state) {
         // a swallowed failure used to strand the caller on ringback
         // with no retry and no flag.
         if (rec.direction === 'inbound' && !rec.sellerAnswered) {
-          const answered = await safeVoice(() => v.answer(rec.sellerLeg), 'answer inbound leg');
-          if (answered === null) rec.lastError = 'inbound-answer-failed';
+          await answerInboundLeg(event, rec, v, 'answer inbound leg');
         }
         await maybeBridge();
       }
@@ -672,6 +808,7 @@ async function applyThreadCallEvent(evt, event, state) {
     // The detail goes with the code: a bridged call carries no
     // bridge error (Dec 4, 2026 — bridge fix).
     rec.lastErrorDetail = '';
+    rec.lastErrorPlain = '';
   } else if (type === 'call.hangup') {
     if (found.role === 'agent') {
       // A losing agent leg hanging up (inbound rang several) is not
@@ -1338,7 +1475,7 @@ async function trySamBrowserFallback(event, rec, now) {
   if (dialed.skippedStale && dialed.skippedStale.length) rec.presenceSkipped = dialed.skippedStale;
   try {
     const push = pushLib();
-    if (push && typeof push.notifyInboundCall === 'function') {
+    if (rec.status !== 'ended' && push && typeof push.notifyInboundCall === 'function') {
       await push.notifyInboundCall({ phone: rec.phone, callId: callControlId, at: now || Date.now() }, event);
     }
   } catch (e) {
@@ -1459,8 +1596,8 @@ async function handleInboundCallBrowser(evt, event, fromStr, toStr, callControlI
   // normally does this never ran for a stashed event).
   await callApi._thread.mergePending(event, callControlId, rec);
   if (rec.agentAnswered && !rec.sellerAnswered) {
-    const answered = await safeVoice(() => voiceLib().answer(rec.sellerLeg), 'answer inbound leg (pending merge)');
-    if (answered === null) rec.lastError = 'inbound-answer-failed';
+    const outcome = await answerInboundLeg(event, rec, voiceLib(), 'answer inbound leg (pending merge)');
+    if (outcome === 'already-answered') await bridgePairingOnce(rec, voiceLib(), 'bridge inbound leg (already answered, pending merge)');
   }
   if (opts && opts.ringThenSam && !agentLegs.length && !rec.agentAnswered) {
     // Nobody to ring (no live browser): Sam takes it immediately.
@@ -1491,7 +1628,7 @@ async function handleInboundCallBrowser(evt, event, fromStr, toStr, callControlI
         (skippedStale.length ? ' presence-skipped: ' + skippedStale.join(',') : '')
     );
   }
-  return { handled: true, inbound: true, status: 'ringing', agentLegs: agentLegs.length, noAgentUri: rec.noAgentUri };
+  return { handled: true, inbound: true, status: rec.status, agentLegs: agentLegs.length, noAgentUri: rec.noAgentUri };
 }
 
 // The Sam path (Nov 27, 2026): dial ElevenLabs' Sam for the seller.
@@ -1575,14 +1712,10 @@ async function handleInboundCallSam(evt, event, fromStr, toStr, callControlId, p
   // answered, answer the inbound leg now (same as the browser path).
   await callApi._thread.mergePending(event, callControlId, rec);
   if (rec.agentAnswered && !rec.sellerAnswered) {
-    const answered = await safeVoice(() => voiceLib().answer(rec.sellerLeg), 'answer inbound leg (pending merge)');
-    if (answered === null) rec.lastError = 'inbound-answer-failed';
-    else {
-      // Inbound: answering IS the human signal — the caller is a
-      // real person on the line (Nov 28, 2026).
-      rec.sellerAnswered = true;
-      rec.sellerHuman = true;
-    }
+    // Inbound: answering IS the human signal — the caller is a real
+    // person on the line (Nov 28, 2026), hence markAnswered.
+    const outcome = await answerInboundLeg(event, rec, voiceLib(), 'answer inbound leg (pending merge)', { markAnswered: true });
+    if (outcome === 'already-answered') await bridgePairingOnce(rec, voiceLib(), 'bridge Sam leg (already answered, pending merge)');
   }
   rec.updatedAt = Date.now();
   await callApi._thread.savePairings(pairings, event);
@@ -1608,16 +1741,13 @@ async function handleInboundCallSam(evt, event, fromStr, toStr, callControlId, p
     if (rec.agentAnswered) {
       if (rec.route === 'sam') rec.samAnswered = true;
       if (!rec.sellerAnswered) {
-        const answered = await safeVoice(() => v.answer(rec.sellerLeg), 'answer inbound leg (post-save merge)');
-        if (answered === null) rec.lastError = 'inbound-answer-failed';
-        else {
-          // Inbound: answering IS the human signal — the caller is a
-          // real person on the line (Nov 28, 2026).
-          rec.sellerAnswered = true;
-          rec.sellerHuman = true;
-          rec.updatedAt = Date.now();
-          await callApi._thread.savePairings(pairings, event);
-        }
+        const outcome = await answerInboundLeg(event, rec, v, 'answer inbound leg (post-save merge)', { markAnswered: true });
+        if (outcome === 'already-answered') await bridgePairingOnce(rec, v, 'bridge Sam leg (already answered, post-save merge)');
+        // Save EVERY outcome (Dec 10, 2026): a failed / caller-gone
+        // answer used to live only in memory here, so the exact
+        // error — and the ended state — never reached the store.
+        rec.updatedAt = Date.now();
+        await callApi._thread.savePairings(pairings, event);
       }
     }
   }
@@ -1643,7 +1773,7 @@ async function handleInboundCallSam(evt, event, fromStr, toStr, callControlId, p
     }
     await safeVoice(() => v.hangup(rec.sellerLeg), 'hangup inbound leg (Sam dial failed)');
   }
-  return { handled: true, inbound: true, route: 'sam', status: 'ringing', samLeg: samLeg || null, samDialFailed: !samLeg };
+  return { handled: true, inbound: true, route: 'sam', status: rec.status, samLeg: samLeg || null, samDialFailed: !samLeg };
 }
 
 // ---- PSTN fallback (Layer 2, Nov 26, 2026) ----
@@ -2066,6 +2196,8 @@ exports._test = {
   verifySignature,
   logMissedCallBackstop,
   samEnabled,
+  classifyAnswerError,
+  answerInboundLeg,
   isSamCall,
   irishSamNumbers,
   setVoiceLib(v) {
@@ -2091,5 +2223,9 @@ exports._test = {
 };
 // The scheduled sweep (cc-inbound-sweep.js) drives the PSTN fallback
 // for pairings whose agent-leg hangups never arrived.
+// Shared with cc-inbound-sweep.js so every answer site classifies
+// Telnyx errors the same way (Dec 10, 2026).
+exports.answerInboundLeg = answerInboundLeg;
+exports.classifyAnswerError = classifyAnswerError;
 exports.attemptPstnFallback = attemptPstnFallback;
 exports.attemptSamFallback = attemptSamFallback;

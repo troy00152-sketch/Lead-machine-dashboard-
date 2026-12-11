@@ -205,36 +205,39 @@ function verdictForOverview(d) {
   };
 }
 
+// Dec 10, 2026 (CC only): the feed check is the Command Center
+// pipeline board itself, in-process — no legacy fetch can degrade
+// or false-alarm this check again.
+function verdictForBoard(d) {
+  const problems = [];
+  if (!d || d.ok !== true || !d.counts || !Array.isArray(d.deals)) {
+    return { verdict: 'down', problems: ['Pipeline board returned no usable payload.'] };
+  }
+  if (d.bookedToday && d.bookedToday.count !== (d.bookedToday.appointments || []).length) {
+    problems.push('Booked Today count disagrees with its list.');
+  }
+  const stageSum = Object.values(d.counts.byStage || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+  if (stageSum !== d.counts.total) problems.push(`Stage counts (${stageSum}) disagree with total (${d.counts.total}).`);
+  if (d.stale) problems.push('Board served stale: ' + (d.staleReason || 'scan failed'));
+  const age = Date.now() - Date.parse(d.updatedAt || '');
+  if (!Number.isFinite(age)) problems.push('Board has no updatedAt timestamp.');
+  else if (age > FEED_STALE_MS && !d.stale) problems.push(`Board data is stale (${Math.round(age / 60000)} min ago).`);
+  return { verdict: problems.length ? 'degraded' : 'ok', problems, note: d.cached ? 'Served from the 60s board cache (normal).' : null };
+}
 async function checkCcData(event) {
   try {
-    const ccData = require('./cc-data.js');
-    const host = ((event.headers || {}).host || (event.headers || {}).Host || '');
-    const res = await ccData.handler({
-      httpMethod: 'GET',
-      queryStringParameters: { action: 'overview' },
-      headers: { host },
-    });
-    if (res.statusCode !== 200) {
-      return { status: 'down', detail: `cc-data overview returned HTTP ${res.statusCode}.` };
-    }
-    let d = null;
-    try {
-      d = JSON.parse(res.body);
-    } catch (e) {
-      return { status: 'down', detail: 'cc-data overview returned unparseable JSON.' };
-    }
-    const v = verdictForOverview(d);
+    const d = await require('./cc-pipeline-api.js').buildBoard(event);
+    const v = verdictForBoard(d);
     return {
       status: v.verdict,
-      detail: v.problems.length ? v.problems.join(' ') : (v.note || 'Feed ok: all sources clean, counts consistent.'),
-      bookedToday: typeof d.bookedToday === 'number' ? d.bookedToday : null,
-      happeningToday: typeof d.happeningToday === 'number' ? d.happeningToday : null,
-      bookedRawCount: typeof d.bookedRawCount === 'number' ? d.bookedRawCount : null,
-      errors: d.errors || null,
-      cached: !!d.cached,
+      detail: v.problems.length ? v.problems.join(' ') : (v.note || 'Command Center pipeline ok: counts consistent.'),
+      bookedToday: d.bookedToday ? d.bookedToday.count : null,
+      happeningToday: Array.isArray(d.todayAppointments) ? d.todayAppointments.length : null,
+      totalDeals: d.counts ? d.counts.total : null,
+      cached: !!d.cached, stale: !!d.stale,
     };
   } catch (e) {
-    return { status: 'down', detail: `cc-data check failed: ${String((e && e.message) || e).slice(0, 120)}` };
+    return { status: 'down', detail: `Command Center pipeline check failed: ${String((e && e.message) || e).slice(0, 120)}` };
   }
 }
 
@@ -328,7 +331,7 @@ exports.handler = async (event) => {
       checkGmail(),
       checkNetlify(),
     ]);
-    const checks = { site, ccData, gmail, netlify };
+    const checks = { site, pipeline: ccData, ccData, gmail, netlify };
     const status = worstStatus(checks);
     return json(200, {
       ok: status === 'ok',
@@ -341,4 +344,4 @@ exports.handler = async (event) => {
   }
 };
 
-exports._test = { verdictForOverview, worstStatus, checkSite, checkCcData, checkGmail, checkNetlify };
+exports._test = { verdictForOverview, verdictForBoard, worstStatus, checkSite, checkCcData, checkGmail, checkNetlify };

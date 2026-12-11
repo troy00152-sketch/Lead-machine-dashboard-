@@ -201,6 +201,7 @@
     <button class="btn small" id="refreshBtn" type="button">↻ Refresh</button>
     <a class="back full-only" href="/contacts.html" style="margin-left:0">👥 Contacts</a>
     <a class="back full-only" href="/index.html">← Back to Dashboard</a>
+    <span data-cc-account></span>
   </div>
 
   <div id="authError" class="error hidden">
@@ -1244,7 +1245,7 @@ function renderBuildReport(build) {
   if (!el) return;
   if (!build) { el.textContent = ''; return; }
   var parts = [];
-  if (build.capped) parts.push('capped at 300 (scanned ' + (build.scanned || 0) + ' of ' + (build.total || 0) + ')');
+  if (build.capped) parts.push('showing the first 300 (checked ' + (build.scanned || 0) + ' of ' + (build.total || 0) + ')');
   var dropped = build.dropped || [];
   if (dropped.length) {
     var byReason = {};
@@ -3573,5 +3574,6 @@ if (typeof document !== 'undefined' && document.readyState === 'loading') {
   init();
 }
 </script>
+<script src="/cc-account.js" defer></script>
 </body>
 </html>

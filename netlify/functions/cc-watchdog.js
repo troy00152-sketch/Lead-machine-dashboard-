@@ -226,6 +226,20 @@ const STALL_DETAIL_SAMPLE = 25; // queued records probed per flag
 // the pairing never flips to 'ended' — see scan().
 const STUCK_FLAG_HANGUP_QUIET_MS = 5 * 60 * 1000; // hangup + 5 quiet min
 const STUCK_FLAG_STALE_MS = 2 * 60 * 60 * 1000; // no update for 2h = dead
+const SILENT_FLAG_ARCHIVE_MS = 24 * 60 * 60 * 1000; // incident read or not, a day-old silent-call flag is bell junk (Dec 10, 2026)
+// Plain words for the bell (Dec 10, 2026 — Troy read "Call stuck
+// unbridged 154s — error: inbound-answer-failed" off his phone).
+// The stable code stays on the flag record for diagnosis; the
+// preview Troy reads says what happened.
+function plainCallError(rec) {
+  if (rec && rec.lastErrorPlain) return String(rec.lastErrorPlain);
+  const code = String((rec && rec.lastError) || '');
+  if (code === 'inbound-answer-failed') return 'Could not answer the caller — the phone system returned an error';
+  if (code === 'bridge-failed' || code.startsWith('bridge-failed:')) return 'Both sides answered but the call did not connect';
+  if (code.startsWith('agent-leg-unanswered')) return 'The seller answered but our side never joined';
+  if (code.startsWith('sam-dial-failed')) return 'Sam could not be reached for this call';
+  return code;
+}
 
 // ---- injectable stores (tests) ----
 const deps = {
@@ -1088,6 +1102,14 @@ async function scan(opts, event) {
       if (typeof rec.startedAt !== 'number') continue; // cannot age it — no guess
       const ageSeconds = Math.floor((now - rec.startedAt) / 1000);
       if (ageSeconds <= stuckCallSeconds) continue;
+      // Dec 10, 2026: never CREATE a stuck flag for a call that is
+      // already over — the same hangup+5min-quiet / 2h-quiet proofs
+      // that auto-resolve an open flag above. The sweep now ends
+      // these pairings (missed-call entry, and a silent-call flag
+      // when the seller had answered), so flagging them stuck first
+      // was pure bell junk.
+      const quietNowMs = now - (typeof rec.updatedAt === 'number' ? rec.updatedAt : rec.startedAt || 0);
+      if ((rec.lastEvent === 'call.hangup' && quietNowMs > STUCK_FLAG_HANGUP_QUIET_MS) || quietNowMs > STUCK_FLAG_STALE_MS) continue;
       const openStuck = flags.find((f) => f.type === 'stuck-call' && f.callId === callId && f.status === 'open');
       if (openStuck) {
         // Dec 5, 2026 — dialer no-audio fix, Hole 5: a flag created
@@ -1132,8 +1154,8 @@ async function scan(opts, event) {
         (rec.key ? byKey.get(rec.key) : null) ||
         null;
       const detail = [
-        rec.lastEvent ? 'last event: ' + rec.lastEvent : 'no webhook event recorded',
-        rec.lastError ? 'error: ' + rec.lastError : null,
+        plainCallError(rec) || null,
+        rec.lastEvent === 'call.hangup' ? 'the call has hung up' : null,
         // Dec 4, 2026 — bridge fix: the exact Telnyx error (status +
         // body) rides the flag so the next bridge failure is
         // diagnosable from the Command Center — Netlify logs are
@@ -1171,7 +1193,7 @@ async function scan(opts, event) {
         lastErrorDetail: rec.lastErrorDetail || '',
         agentAnswered: rec.agentAnswered === true,
         sellerHuman: rec.sellerHuman === true,
-        preview: previewText('Call stuck unbridged ' + ageSeconds + 's — ' + detail, 200),
+        preview: previewText('Call has not connected after ' + ageSeconds + 's — ' + detail, 200),
         dir: 'call',
         flaggedAt: now,
         status: 'open',
@@ -1205,6 +1227,20 @@ async function scan(opts, event) {
     // loud escalation already fired while the call was live.
     try {
       const silentWindowMs = 2 * 60 * 60 * 1000;
+      // Archive, not permanent junk (Dec 10, 2026 — Dec 9 silent-call
+      // flags still lit the bell the next night): an open silent-call
+      // flag older than a day resolves itself. The record stays in
+      // the flags store (resolvedReason 'archived-stale') until the
+      // normal cap prunes it; only the bell clears.
+      for (const f of flags) {
+        if (f.status !== 'open' || f.type !== 'silent-call') continue;
+        if (typeof f.flaggedAt === 'number' && now - f.flaggedAt > SILENT_FLAG_ARCHIVE_MS) {
+          f.status = 'resolved';
+          f.resolvedAt = now;
+          f.resolvedReason = 'archived-stale';
+          resolved += 1;
+        }
+      }
       for (const [callId, rec] of Object.entries(calls)) {
         if (!rec || rec.status !== 'ended') continue;
         if (rec.sellerAnswered !== true) continue;
@@ -1239,7 +1275,7 @@ async function scan(opts, event) {
             ? 'rtcLive at dial: ' + (rec.agentRtcLiveAtDial ? 'yes' : 'no')
             : null,
           'bridge retries: ' + (typeof rec.bridgeRetries === 'number' ? rec.bridgeRetries : 0),
-          rec.lastError ? 'error: ' + rec.lastError : null,
+          plainCallError(rec) || null,
           rec.lastErrorDetail ? 'detail: ' + String(rec.lastErrorDetail).slice(0, 120) : null,
           'agent answered: ' + (rec.agentAnswered ? 'yes' : 'no'),
         ]

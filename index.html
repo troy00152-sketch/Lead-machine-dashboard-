@@ -25,20 +25,21 @@
 <link rel="stylesheet" href="assets/buyervault.css" />
 <script src="assets/buyervault.js"></script>
 <script src="cc-imagery.js"></script>
+<script src="/cc-account.js" defer></script>
 <title>Acquisition Command Center</title>
 <script>
 /* White-label branding hook — additive, fails safe to Troy's defaults.
    Fetches public client config (companyName, logo, primaryColor,
-   ghlWebhookUrl) from /.netlify/functions/client-config
+   accentColor) from /.netlify/functions/client-config
    based on the request subdomain, then applies branding and the
-   tenant's CRM/webhook links. Secrets are never exposed by that
+   tenant's branding. Secrets are never exposed by that
    function. Unknown subdomains get the NEUTRAL default server-side
    (clients/_default.json: "Command Center", no logo) — never Troy's
    config. An empty logo hides the logo img so Troy's logo never shows
    on a neutral subdomain. The DEFAULTS below apply ONLY when the
    config fetch itself fails entirely. */
 (function () {
-  var DEFAULTS = { companyName: 'Direct Property Buyers', logo: '/assets/dpb-logo.png', primaryColor: '#00d4ff', ghlWebhookUrl: 'https://services.leadconnectorhq.com/hooks/krKoHLudPnn7nT0DPtwa/webhook-trigger/97d51ffc-5f51-485d-b1bf-11e747e155ba' };
+  var DEFAULTS = { companyName: 'Direct Property Buyers', logo: '/assets/dpb-logo.png', primaryColor: '#00d4ff' };
   function applyBrand(cfg, isDefault) {
     try {
       var name = cfg.companyName || DEFAULTS.companyName;
@@ -65,16 +66,8 @@
       }
       var ni = document.getElementById('brandNameInput'); if (ni && cfg.companyName) ni.value = cfg.companyName;
       var ci = document.getElementById('brandColorInput'); if (ci && cfg.accentColor) ci.value = cfg.accentColor;
-      // Tenant links (multi-tenant pass): the lead-push webhook
-      // resolves from the client config. For Troy it is exactly the
-      // URL this page used to hardcode (and the DEFAULTS above remain
-      // the fetch-failure fail-safe). An empty webhook makes the push
-      // fail with an honest "not configured" error instead of sending
-      // a stranger's leads into Troy's workflow. There is NO "Back to
-      // CRM" button anymore (Dec 7, 2026): the Command Center IS the
-      // CRM — nothing opens outside it, anywhere.
-      var hookUrl = isDefault ? DEFAULTS.ghlWebhookUrl : (cfg.ghlWebhookUrl || '');
-      window.GHL_WEBHOOK_URL = hookUrl;
+      /* Dec 10, 2026 — Command Center only: no lead-push webhook,
+         no outside system link of any kind. Leads live here. */
     } catch (e) { /* branding must never break the dashboard */ }
   }
   /* Kill switch (Nov 19): a suspended white-label client
@@ -628,7 +621,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
     </div>
-    <!-- No CRM jump button here: the Command Center IS the CRM now — nothing opens outside it. (Dec 7, 2026) -->
+    <!-- No outside jump button here: nothing opens outside the Command Center. (Dec 7, 2026) -->
   </aside>
   <div class="main">
     <div class="topbar">
@@ -638,10 +631,11 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
         <div id="ccNotifPanel" class="hidden"></div>
         <span id="ccPushHealth" style="font-size:12px;color:var(--muted)">Push: checking…</span>
         <button class="theme-toggle" id="themeToggleTop" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
+        <span data-cc-account></span>
       </div>
       <div class="search-row">
         <div class="search-box">
-          <input type="text" id="globalSearch" placeholder="Enter city, ZIP, or address..." onkeypress="if(event.key==='Enter')doGlobalSearch()" />
+          <input type="text" id="globalSearch" placeholder="Seller, appointment, city, ZIP, or address..." onkeypress="if(event.key==='Enter')doGlobalSearch()" />
           <button onclick="doGlobalSearch()">Search</button>
         </div>
       </div>
@@ -649,7 +643,8 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
     <div class="content" id="content">
       <!-- DASHBOARD TAB -->
       <div class="tab-page active" id="page-dashboard">
-        <div id="pipelineStripZone"></div>
+        <div id="pipelineStripZone"><div class="sec-title">📡 Today's Pipeline <span class="badge gray" style="font-size:10px">LOADING…</span></div><div class="card" style="margin-bottom:8px"><div style="font-size:13px;color:var(--muted)">Loading your Command Center pipeline…</div></div></div>
+        <div id="ccSearchResults"></div>
         <div class="card" style="padding:0;overflow:hidden;margin-bottom:20px">
           <div style="display:flex;flex-wrap:wrap">
             <div style="flex:2 1 420px;min-width:300px;background:#000">
@@ -686,10 +681,10 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
         <div id="contractZone"></div>
         <div class="sec-title">📊 Overview</div>
         <div class="cards">
-          <div class="card"><div class="num" id="statLeads">0</div><div class="lbl">My Leads</div></div>
-          <div class="card"><div class="num" id="statBuyers">0</div><div class="lbl">Active Buyers</div></div>
-          <div class="card"><div class="num" id="statHedge">0</div><div class="lbl">Hedge Funds</div></div>
-          <div class="card"><div class="num" id="statTraced">0</div><div class="lbl">Skip Traced</div></div>
+          <div class="card"><div class="num" id="statLeads">…</div><div class="lbl">My Leads</div></div>
+          <div class="card"><div class="num" id="statBuyers">…</div><div class="lbl">Active Buyers</div></div>
+          <div class="card"><div class="num" id="statHedge">…</div><div class="lbl">Hedge Funds</div></div>
+          <div class="card"><div class="num" id="statTraced">…</div><div class="lbl">Skip Traced</div></div>
         </div>
         <div class="sec-title">⚡ Quick Searches</div>
         <div class="qs-grid">
@@ -703,7 +698,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
           <div class="qs-card" onclick="showPage('buyers')"><div class="t">🤝 Buyer Match Ai</div><div class="d">AI-ranked cash buyers for any property</div></div>
           <div class="qs-card" onclick="showPage('paste')"><div class="t">📋 Paste New Leads</div><div class="d">Import from spreadsheet</div></div>
         </div>
-        <div class="sec-title">🏠 Property Search <span class="badge green" style="font-size:10px">LIVE DATA</span></div>
+        <div class="sec-title">🏠 Property Search <span class="badge green" style="font-size:10px">ON TAP</span></div>
         <div class="card" style="margin-bottom:8px">
           <p style="color:var(--muted);font-size:13px;margin-bottom:12px">Enter a full property address to pull live data — property details, owner, phones, mortgage & distress. All from one live lookup.</p>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
@@ -841,21 +836,19 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <div class="tab-page" id="page-myleads">
         <div class="sec-title">📁 My Leads <span class="badge orange" id="leadCountBadge">0</span>
           <button class="btn" style="margin-left:auto" onclick="traceAllLeads()">🔍 Skip Trace All</button>
-          <button class="btn primary" onclick="pushAllToGHL()">📤 Push All to CRM</button>
           <button class="btn" onclick="exportLeadsCSV()">📥 Download CSV</button>
         </div>
         <div class="filter-bar">
           <button class="btn" onclick="openFilterDrawer()">🎛️ Filters<span class="filter-count-badge" id="filterCountBadge" style="display:none">0</span></button>
           <select class="field" id="filterMarket" onchange="renderLeads()"><option value="">All Markets / States</option><option>Indianapolis</option><option>Cleveland</option><option>Kansas City</option><option>Charlotte</option><option>Greenville</option><option>Birmingham</option><option>Jacksonville</option><option disabled>── All 50 States ──</option><option>Alabama</option><option>Alaska</option><option>Arizona</option><option>Arkansas</option><option>California</option><option>Colorado</option><option>Connecticut</option><option>Delaware</option><option>Florida</option><option>Georgia</option><option>Hawaii</option><option>Idaho</option><option>Illinois</option><option>Indiana</option><option>Iowa</option><option>Kansas</option><option>Kentucky</option><option>Louisiana</option><option>Maine</option><option>Maryland</option><option>Massachusetts</option><option>Michigan</option><option>Minnesota</option><option>Mississippi</option><option>Missouri</option><option>Montana</option><option>Nebraska</option><option>Nevada</option><option>New Hampshire</option><option>New Jersey</option><option>New Mexico</option><option>New York</option><option>North Carolina</option><option>North Dakota</option><option>Ohio</option><option>Oklahoma</option><option>Oregon</option><option>Pennsylvania</option><option>Rhode Island</option><option>South Carolina</option><option>South Dakota</option><option>Tennessee</option><option>Texas</option><option>Utah</option><option>Vermont</option><option>Virginia</option><option>Washington</option><option>West Virginia</option><option>Wisconsin</option><option>Wyoming</option></select>
           <select class="field" id="filterSignal" onchange="renderLeads()"><option value="">All Signals</option></select>
-          <select class="field" id="filterStatus" onchange="renderLeads()"><option value="">All Statuses</option><option>New Lead</option><option>Skip Traced</option><option>Pushed to CRM</option><option>Contacted</option><option>Appointment Set</option><option>Dead</option></select>
+          <select class="field" id="filterStatus" onchange="renderLeads()"><option value="">All Statuses</option><option>New Lead</option><option>Skip Traced</option><option>In Command Center</option><option>Contacted</option><option>Appointment Set</option><option>Dead</option></select>
           <input class="field" id="filterSearch" placeholder="Search address..." oninput="renderLeads()" style="min-width:180px" />
           <select class="field" id="sortLeads" onchange="renderLeads()"><option value="">Sort: Newest First</option><option value="score">🎯 Score: High → Low</option><option value="value">💰 Value: High → Low</option></select>
         </div>
         <div class="bulk-bar" id="bulkBar" style="display:none">
           <strong id="bulkCount">0 selected</strong>
           <button class="btn small" onclick="traceSelected()">🔍 Trace Selected</button>
-          <button class="btn small primary" onclick="pushSelected()">📤 Push Selected</button>
           <button class="btn small ghost" onclick="clearSelection()">Clear</button>
         </div>
         <div class="lead-cards" id="leadsBody"><p style="color:var(--muted);grid-column:1/-1;text-align:center">No leads yet — paste some in!</p></div>
@@ -957,14 +950,13 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
         </div>
       </div>
 
-      <!-- BUYERVAULT TAB (§5A wiring: market search + jobs, entity linking, HL sync OFF, saved markets) -->
+      <!-- BUYERVAULT TAB (§5A wiring: market search + jobs, entity linking, saved markets) -->
       <div class="tab-page" id="page-buyervault">
         <div class="sec-title">🗄️ BuyerVault <span class="badge blue" style="font-size:10px">OWNED BUYER INTELLIGENCE</span></div>
         <div class="bv-fresh" id="bvFresh">Loading BuyerVault snapshot…</div>
         <div class="bv-tabs">
           <button class="bv-tab active" id="bvTab-market" onclick="BuyerVaultUI.switchTab('market')">🔍 Market Search</button>
           <button class="bv-tab" id="bvTab-entities" onclick="BuyerVaultUI.switchTab('entities')">🏛️ Entity Linking</button>
-          <button class="bv-tab" id="bvTab-sync" onclick="BuyerVaultUI.switchTab('sync')">🔄 CRM Sync <span class="bv-pill amber">OFF</span></button>
           <button class="bv-tab" id="bvTab-saved" onclick="BuyerVaultUI.switchTab('saved')">⭐ Saved Markets</button>
         </div>
 
@@ -997,35 +989,6 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
           </div>
         </div>
 
-        <div id="bvSec-sync" style="display:none">
-          <div class="bv-banner off" id="bvSyncBanner"><strong>Sync is OFF.</strong></div>
-          <div class="card" style="margin-bottom:14px">
-            <div class="sec-title" style="font-size:15px">Sync settings</div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-bottom:12px">
-              <div><label class="lbl">Minimum buyer score (spec recommends 60)</label><input class="field" id="bvSyncThreshold" type="number" min="0" max="100" step="1" /></div>
-              <div><label class="lbl">Sync enabled</label><label style="display:flex;gap:8px;align-items:center;font-size:13px;cursor:pointer;margin-top:8px"><input type="checkbox" id="bvSyncEnabled" style="width:16px;height:16px" /> Enable sync configuration</label></div>
-              <div><label class="lbl">Qualification gate</label>
-                <label style="display:flex;gap:8px;align-items:center;font-size:13px;cursor:pointer;margin-top:8px"><input type="checkbox" id="bvSyncRequirePhone" style="width:16px;height:16px" /> Require verified phone</label>
-                <label style="display:flex;gap:8px;align-items:center;font-size:13px;cursor:pointer;margin-top:4px"><input type="checkbox" id="bvSyncRequireBuyBox" style="width:16px;height:16px" /> Require evidence buy box</label>
-              </div>
-            </div>
-            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-              <button class="btn" onclick="BuyerVaultUI.syncSaveConfig()">💾 Save settings</button>
-              <button class="btn primary" onclick="BuyerVaultUI.syncAttempt()">▶ Preview sync run (dry run)</button>
-              <span class="bv-small bv-muted" id="bvSyncUpdated"></span>
-            </div>
-            <div class="bv-offernote">Even with settings saved ON, a live sync cannot run from this build: it also needs the server live-sync setting turned on and the wired CRM transport, which ships only after Troy decides the threshold. Likely wholesalers and lender-only entities are excluded by rule [HARD RULE D], and synced contacts only ever receive BuyerVault <strong>bv-*</strong> tags — never a seller tag [HARD RULE I].</div>
-          </div>
-          <div class="card" style="margin-bottom:14px">
-            <div class="sec-title" style="font-size:15px">Eligibility preview</div>
-            <div id="bvSyncPreview"><p class="bv-small bv-muted">Loading preview…</p></div>
-          </div>
-          <div class="card">
-            <div class="sec-title" style="font-size:15px">Sync log</div>
-            <div id="bvSyncLog"><p class="bv-small bv-muted">No sync activity recorded yet.</p></div>
-          </div>
-        </div>
-
         <div id="bvSec-saved" style="display:none">
           <div class="card">
             <div class="sec-title" style="font-size:15px">⭐ Saved markets &amp; monitoring</div>
@@ -1038,7 +1001,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <div class="tab-page" id="page-blast">
         <div class="sec-title">📣 Buyer Blast <span class="badge orange" style="font-size:10px">REVIEW REQUIRED — NOTHING SENDS ITSELF</span></div>
         <div class="card" style="margin-bottom:14px">
-          <p style="color:var(--muted);font-size:13px;margin-bottom:12px">Enter the deal — Buyer Blast auto-matches <strong>textable</strong> cash buyers (confirmed mobile, never DNC) from your buyer database, builds the deal room, and drafts the blast SMS with the <strong>house photo in the text (MMS)</strong> — buyers see the real house without clicking. Review it, approve it, then send it from this page or copy it into the CRM and send from your market's buyer-blast number. Nothing sends until you say so.</p>
+          <p style="color:var(--muted);font-size:13px;margin-bottom:12px">Enter the deal — Buyer Blast auto-matches <strong>textable</strong> cash buyers (confirmed mobile, never DNC) from your buyer database, builds the deal room, and drafts the blast SMS with the <strong>house photo in the text (MMS)</strong> — buyers see the real house without clicking. Review it, approve it, then send it from this page or copy it and send from your market's buyer-blast number. Nothing sends until you say so.</p>
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:12px">
             <div><label class="lbl">Market</label><select class="field" id="bbMarket" onchange="bbMarketChanged()">
               <option value="">Select market…</option>
@@ -1168,7 +1131,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
         
         <div class="card" style="margin-bottom:14px">
           <div class="sec-title" style="margin-bottom:8px">📵 DNC Check</div>
-          <p style="color:var(--muted);font-size:13px;margin-bottom:0">DNC screening runs in the CRM before any texts go out. The dashboard no longer runs its own DNC check.</p>
+          <p style="color:var(--muted);font-size:13px;margin-bottom:0">Opt-outs and seals live in the Command Center: a seller who says stop, says no, or is sealed DND is suppressed here before any text or call goes out, and the bot stays silent on them. This page does not run a separate national Do Not Call registry check — numbers flagged DNC on a trace still show their DNC badge.</p>
         </div>
         <div class="sec-title">📜 Trace History</div>
         <div class="tbl-wrap"><table><thead><tr><th>Address</th><th>Hit</th><th>Mobiles</th><th>When</th></tr></thead><tbody id="traceHistoryBody"><tr><td colspan="4" style="text-align:center;color:var(--muted)">No traces yet</td></tr></tbody></table></div>
@@ -1201,12 +1164,12 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
               <button class="btn small ghost lb-recipe" data-r="tiredLandlord" title="Absentee owner who has held the property 10+ years" disabled>🏠 Tired Landlord</button>
               <button class="btn small ghost lb-recipe" data-r="taxLien" title="Tax-delinquent records in the search database" disabled>🧾 Tax Lien</button>
               <button class="btn small ghost lb-recipe" data-r="preForeclosure" title="Pre-foreclosure records in the search database" disabled>⚖️ Pre-Foreclosure</button>
-              <button class="btn small ghost lb-recipe" data-r="codeViolation" disabled title="Runs on county code-violation lists pulled weekly — those sellers land in the CRM tagged, not in this search database">⚠️ Code Violation <span class="lb-lane">county lane</span></button>
-              <button class="btn small ghost lb-recipe" data-r="waterShutoff" disabled title="Runs on county water-shutoff lists pulled weekly (Indianapolis + Greenville) — those sellers land in the CRM tagged, not in this search database">💧 Water Shutoff <span class="lb-lane">county lane</span></button>
-              <button class="btn small ghost lb-recipe" data-r="probate" disabled title="Runs on county probate lists (Pitt County on file + weekly pull) — those sellers land in the CRM tagged, not in this search database">🕊️ Probate / Inherited <span class="lb-lane">county lane</span></button>
+              <button class="btn small ghost lb-recipe" data-r="codeViolation" disabled title="Runs on county code-violation lists pulled weekly — those sellers land in the Command Center tagged, not in this search database">⚠️ Code Violation <span class="lb-lane">county lane</span></button>
+              <button class="btn small ghost lb-recipe" data-r="waterShutoff" disabled title="Runs on county water-shutoff lists pulled weekly (Indianapolis + Greenville) — those sellers land in the Command Center tagged, not in this search database">💧 Water Shutoff <span class="lb-lane">county lane</span></button>
+              <button class="btn small ghost lb-recipe" data-r="probate" disabled title="Runs on county probate lists (Pitt County on file + weekly pull) — those sellers land in the Command Center tagged, not in this search database">🕊️ Probate / Inherited <span class="lb-lane">county lane</span></button>
             </div>
             <div id="lbRecipePreview" style="margin-top:8px;font-size:12px;color:var(--muted)">These recipes are the lanes the county-direct pulls target — they are shown for reference and do not run a credit search.</div>
-            <p style="color:var(--muted);font-size:12px;margin:8px 0 0">⚠️ Code Violation · 💧 Water Shutoff · 🕊️ Probate run on county lists we pull every Monday — those sellers land in the CRM tagged and get worked from there. That data isn't in this search database, so there's no button here faking a count for them.</p>
+            <p style="color:var(--muted);font-size:12px;margin:8px 0 0">⚠️ Code Violation · 💧 Water Shutoff · 🕊️ Probate run on county lists we pull every Monday — those sellers land in the Command Center tagged and get worked from there. That data isn't in this search database, so there's no button here faking a count for them.</p>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px">
             <div>
@@ -1387,7 +1350,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <div class="tab-page" id="page-settings">
         <div class="sec-title">⚙️ Settings</div>
         <div class="card" style="margin-bottom:14px">
-          <div class="sec-title" style="font-size:14px">📊 Data Source <span class="badge green" style="font-size:10px">LIVE</span></div>
+          <div class="sec-title" style="font-size:14px">📊 Data Source <span class="badge green" style="font-size:10px">CONNECTED</span></div>
           <p style="color:var(--muted);font-size:13px;margin-bottom:10px">All property data, skip tracing, and mortgage info comes through our secure data feed.</p>
         </div>
         <div class="card" style="margin-bottom:14px">
@@ -1486,7 +1449,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
     <div class="modal-body" id="mailBody"></div>
   </div>
 </div>
-<!-- ESIGN MODAL — in-dashboard e-sign (Nov 11). HighLevel signing surfaced
+<!-- ESIGN MODAL — in-dashboard e-sign (Nov 11). Native signing surfaced
      in the dashboard: FREE, no paid vendor, no per-signature fee. Rendered
      by assets/esign.js: template picker + contract summary + signers +
      fields check + send confirm. Nothing sends without Troy's confirm tap,
@@ -1647,11 +1610,24 @@ function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;')
 function formatPhone(p){ const d=String(p||'').replace(/\D/g,''); if(d.length===10) return '('+d.slice(0,3)+') '+d.slice(3,6)+'-'+d.slice(6); if(d.length===11&&d[0]==='1') return '+1 ('+d.slice(1,4)+') '+d.slice(4,7)+'-'+d.slice(7); return p||''; }
 function normAddr(a){ return String(a||'').toLowerCase().replace(/[^a-z0-9]/g,''); }
 function fmtDate(iso){ try{ return new Date(iso).toLocaleDateString(); }catch(e){ return ''; } }
+/* Recent searches: Troy's real searches only (Dec 10, 2026). Script
+   and test junk — markup, javascript: URLs, event-handler strings,
+   "test", placeholders, John Smith — is purged on every load and
+   save, so it can never come back. */
+function recentIsJunk(q){
+  var t=String(q||'').trim();
+  if(t.length<2||t.length>140) return true;
+  if(/<\/?[a-z][^>]*>?/i.test(t)) return true;               /* any markup */
+  if(/javascript:|data:text\/html|on\w+\s*=|alert\s*\(|document\.|window\.|\{\{|<script/i.test(t)) return true;
+  if(/\b(test|testing|placeholder|lorem ipsum|asdf|qwerty|dummy|sample search|example search)\b/i.test(t)) return true;
+  if(/^john\s+smith$/i.test(t)||/^\W+$/.test(t)) return true;
+  return false;
+}
 function cleanRecent(list){
   const cutoff = Date.now() - 30*24*60*60*1000;
   const seen = {}; const out = [];
   for(const s of (list||[])){
-    if(!s || !s.q) continue;
+    if(!s || !s.q || recentIsJunk(s.q)) continue;
     const t = new Date(s.at).getTime();
     if(!isNaN(t) && t < cutoff) continue;
     const key = String(s.q).trim().toLowerCase();
@@ -1664,7 +1640,13 @@ function cleanRecent(list){
 function removeRecent(i){ recentSearches.splice(i,1); saveState(); renderRecentSearches(); }
 function clearRecent(){ recentSearches = []; saveState(); renderRecentSearches(); }
 function saveState(){ try{ localStorage.setItem('acc_leads', JSON.stringify(leads)); localStorage.setItem('acc_searches', JSON.stringify(recentSearches=cleanRecent(recentSearches))); localStorage.setItem('acc_traces', JSON.stringify(traceHistory)); localStorage.setItem('acc_counter', String(leadIdCounter)); }catch(e){} }
-function loadState(){ try{ leads = JSON.parse(localStorage.getItem('acc_leads')||'[]'); recentSearches = cleanRecent(JSON.parse(localStorage.getItem('acc_searches')||'[]')); traceHistory = JSON.parse(localStorage.getItem('acc_traces')||'[]'); leadIdCounter = parseInt(localStorage.getItem('acc_counter')||'1'); }catch(e){ leads=[]; } }
+function loadState(){ try{ leads = JSON.parse(localStorage.getItem('acc_leads')||'[]');
+  /* Dec 10, 2026 — Command Center only: leads once marked as pushed
+     to an outside system are simply here now. Migrated once on load
+     and saved back, so the old status never shows again. */
+  var _migrated=false;
+  (leads||[]).forEach(function(l){ if(l && /pushed to crm|sent to crm/i.test(String(l.status||''))){ l.status='In Command Center'; _migrated=true; } });
+  if(_migrated){ try{ localStorage.setItem('acc_leads', JSON.stringify(leads)); }catch(e){} } recentSearches = cleanRecent(JSON.parse(localStorage.getItem('acc_searches')||'[]')); traceHistory = JSON.parse(localStorage.getItem('acc_traces')||'[]'); leadIdCounter = parseInt(localStorage.getItem('acc_counter')||'1'); }catch(e){ leads=[]; } }
 
 /* ============ NAVIGATION ============ */
 document.querySelectorAll('.nav-item').forEach(btn=>{
@@ -1716,7 +1698,7 @@ document.addEventListener('DOMContentLoaded', function(){
 });
 
 /* ============ GLOBAL SEARCH ============ */
-function doGlobalSearch(){
+async function doGlobalSearch(){
   const q = document.getElementById('globalSearch').value.trim();
   if(!q) return;
   recentSearches.unshift({q, at:new Date().toISOString()});
@@ -1736,6 +1718,11 @@ function doGlobalSearch(){
     openCompsForAddress(q);
     return;
   }
+  // Sellers + appointments first (Dec 10, 2026): a name, phone or
+  // street search answers from the one Command Center pipeline —
+  // the dashboard search used to know only pasted local leads, so
+  // searching a seller who booked today found nothing.
+  if(await ccSearchPipeline(q)) return;
   // Search leads
   const ql = q.toLowerCase();
   const hits = leads.filter(l => (l.address+' '+l.city+' '+l.zip).toLowerCase().includes(ql));
@@ -1748,6 +1735,55 @@ function doGlobalSearch(){
     toast(hits.length + ' lead(s) match "' + q + '"');
   }
 }
+/* Command Center seller/appointment search. Returns true when it
+   rendered results (or an honest load failure is NOT claimed as no
+   matches — it falls through to local leads). */
+async function ccSearchPipeline(q){
+  var zone = document.getElementById('ccSearchResults');
+  if(!zone) return false;
+  var b = window._ccBoard || null;
+  if(!b){
+    zone.innerHTML = '<div class="card" style="margin-bottom:14px"><div style="font-size:13px;color:var(--muted)">Searching your sellers and appointments…</div></div>';
+    showPage('dashboard');
+    try{ b = await ccpFetchBoard(30000); window._ccBoard = b; ccStrip.board = b; pipelineStripRender(); }
+    catch(e){ zone.innerHTML = ''; return false; }
+  }
+  var ql = q.toLowerCase(), qd = q.replace(/\D/g,'');
+  var hit = function(parts, phone){
+    return parts.filter(Boolean).join(' ').toLowerCase().indexOf(ql) > -1
+      || (qd.length >= 4 && String(phone||'').replace(/\D/g,'').indexOf(qd) > -1);
+  };
+  var sellers = b.deals.filter(function(d){
+    return hit([d.name,d.address,d.city,d.state,d.zip,ccpStageLabel(d.stageId,b.stages),ccpMarketLabel(d.market)], d.phone);
+  }).slice(0, 12);
+  var appts = b.todayAppointments.concat(b.bookedToday.appointments)
+    .concat(b.deals.filter(function(d){ return d.stageId==='appointment-set' && d.appointmentAt; })
+      .map(function(d){ return {name:d.name,title:d.name,address:d.address,phone:d.phone,market:d.market,startTime:d.appointmentAt}; }))
+    .filter(function(a, idx, arr){
+      return hit([a.name,a.title,a.address,ccpMarketLabel(a.market)], a.phone)
+        && arr.findIndex(function(x){ return (x.phone||x.name)===(a.phone||a.name) && String(x.startTime)===String(a.startTime); }) === idx;
+    }).slice(0, 8);
+  if(!sellers.length && !appts.length){ zone.innerHTML = ''; return false; }
+  var h = '<div class="sec-title">🔍 "' + esc(q) + '" — sellers &amp; appointments</div>';
+  if(sellers.length) h += '<div class="cards" style="margin-bottom:8px">' + sellers.map(function(d){
+    var thread = ccpThreadLink(d);
+    return '<div class="card"><div style="font-weight:700">' + esc(d.name || d.address || 'Seller') + '</div>'
+      + '<div style="font-size:12px;color:var(--muted);margin:4px 0">' + esc([d.address, ccpStageLabel(d.stageId,b.stages), ccpMarketLabel(d.market), d.phone].filter(Boolean).join(' · ')) + '</div>'
+      + (thread ? '<a href="' + esc(thread) + '" style="font-size:12px;font-weight:700">💬 Open thread →</a>' : '<span style="font-size:12px;color:var(--muted)">No thread yet</span>')
+      + '</div>';
+  }).join('') + '</div>';
+  if(appts.length) h += '<div class="cards" style="margin-bottom:8px">' + appts.map(function(a){
+    return '<div class="card"><div style="font-weight:700">📅 ' + esc(a.name || a.title || 'Seller call') + '</div>'
+      + '<div style="font-size:12px;color:var(--muted);margin:4px 0">' + esc([a.startTime ? ccpWhenEt(a.startTime,true) : '', a.address, ccpMarketLabel(a.market)].filter(Boolean).join(' · ')) + '</div>'
+      + '<a href="/calendar.html" style="font-size:12px;font-weight:700">Open Calendar →</a></div>';
+  }).join('') + '</div>';
+  h += '<div style="margin:0 0 14px"><button class="btn small ghost" onclick="document.getElementById(\'ccSearchResults\').innerHTML=\'\'">✕ Clear search</button></div>';
+  zone.innerHTML = h;
+  showPage('dashboard');
+  zone.scrollIntoView({ behavior:'smooth', block:'start' });
+  return true;
+}
+
 function quickSearch(market){
   recentSearches.unshift({q:market+' leads', at:new Date().toISOString()});
   recentSearches = recentSearches.slice(0,8);
@@ -1760,7 +1796,15 @@ function renderRecentSearches(){
   recentSearches = cleanRecent(recentSearches);
   const el = document.getElementById('recentSearches');
   if(!recentSearches.length){ el.innerHTML = '<div class="rs-item"><span class="meta">No recent searches yet</span></div>'; return; }
-  el.innerHTML = recentSearches.map(s=>`<div class="rs-item" onclick="document.getElementById('globalSearch').value='${esc(s.q)}';doGlobalSearch()"><span>🔍</span><div><div class="addr">${esc(s.q)}</div><div class="meta">${fmtDate(s.at)}</div></div></div>`).join('');
+  el.innerHTML = recentSearches.map((s,i)=>`<div class="rs-item" data-recent="${i}"><span>🔍</span><div><div class="addr">${esc(s.q)}</div><div class="meta">${fmtDate(s.at)}</div></div></div>`).join('');
+  el.querySelectorAll('[data-recent]').forEach(function(it){
+    it.addEventListener('click', function(){
+      var r = recentSearches[Number(it.getAttribute('data-recent'))];
+      if(!r) return;
+      document.getElementById('globalSearch').value = r.q;
+      doGlobalSearch();
+    });
+  });
   el.querySelectorAll('.rs-item').forEach(function(it, i){
     const x = document.createElement('span');
     x.className = 'rs-x'; x.textContent = '\u2715'; x.title = 'Remove';
@@ -2139,7 +2183,7 @@ function renderPropSearchResults(){
       <div id="propDetail${i}" style="display:none">${propDetailHtml(p,i)}</div>
       <div class="lead-status-row">
         <span class="badge orange">Tap card for details</span>
-        <div class="lead-actions"><button class="btn small" onclick="event.stopPropagation();flyToProp(${i})">📍 Map</button> <button class="btn small" onclick="event.stopPropagation();sendPropToGHL(${i})">📤 Send to CRM</button> <button class="btn small primary" onclick="event.stopPropagation();addPropSearchToLeads(${i})">➕ Add to Leads</button></div>
+        <div class="lead-actions"><button class="btn small" onclick="event.stopPropagation();flyToProp(${i})">📍 Map</button> <button class="btn small primary" onclick="event.stopPropagation();addPropSearchToLeads(${i})">➕ Add to Leads</button></div>
       </div>
     </div>`;
   }).join('');
@@ -2316,13 +2360,6 @@ function addPropSearchToLeads(i){
   leads.push(propToLead(p)); saveState(); renderLeads(); updateStats();
   toast('Added to My Leads: ' + (p.addressLine1 || ''));
 }
-function sendPropToGHL(i){
-  const p = propSearchCache[i]; if(!p) return;
-  const key = ((p.addressLine1 || p.address || '') + '|' + (p.zipCode || p.zip || '')).toLowerCase();
-  let l = leads.find(x=>(((x.address||'') + '|' + (x.zip||'')).toLowerCase())===key);
-  if(!l){ l = propToLead(p); leads.push(l); saveState(); renderLeads(); updateStats(); }
-  pushToGHL(l.id);
-}
 function addAllPropSearchToLeads(){
   if(!propSearchCache.length) return;
   let added = 0;
@@ -2366,7 +2403,7 @@ let lbLastRecipeCounts = null;
      preforeclosure truthy.
    - codeViolation / waterShutoff / probate = NOT available on this data
      path. Those run on county lists we own (weekly Monday pull ->
-     CRM): code violations (Marion IN, Pitt/Cumberland/Mecklenburg/Wake
+     Command Center): code violations (Marion IN, Pitt/Cumberland/Mecklenburg/Wake
      NC on file), water shutoffs (Indianapolis + Greenville), probate
      (Pitt County on file). Their buttons render disabled with a
      "county lane" tag — never a fake count, never a silent empty
@@ -2600,7 +2637,7 @@ function addAllListResultsToLeads(){
 }
 
 /* ============ DEALMACHINE DNC BULK CHECK (POST /v1/phones/dnc) ============ */
-/* dmCheckDnc removed Nov 4 — DealMachine canceled. DNC screening runs in HighLevel. */
+/* DNC: Command Center seals/opt-outs suppress sends; no separate registry check on this page. */
 
 /* ============ PEOPLE SEARCH / REVERSE LOOKUP / DM CREDITS — REMOVED Nov 4 ============
    DealMachine canceled. data provider has no people-search, reverse-lookup, or
@@ -2712,12 +2749,6 @@ async function traceSelected(){
   for(const id of ids){ await traceLead(id); }
   clearSelection();
 }
-async function pushSelected(){
-  const ids = [...selectedLeads];
-  if(!ids.length) return;
-  for(const id of ids){ await doPushSingle(id); }
-  clearSelection();
-}
 function renderLeads(){
   const fm = document.getElementById('filterMarket').value;
   const fs = document.getElementById('filterSignal').value;
@@ -2740,7 +2771,7 @@ function renderLeads(){
   if(!rows.length){
     const hasQuery = fq || fm || fs || fst;
     el.innerHTML = hasQuery
-      ? '<div style="grid-column:1/-1;text-align:center;padding:30px 20px"><p style="color:var(--text);font-size:15px;font-weight:600;margin-bottom:8px">No leads match your search</p><p style="color:var(--muted);font-size:13px;max-width:440px;margin:0 auto">This searches the leads you\'ve added. To see properties in a ZIP or area, paste a lead list first in the <b>Paste Leads</b> tab — then search, filter, trace, and push them to your CRM.</p><button class="btn primary" style="margin-top:14px" onclick="showPage(\'paste\')">📋 Go to Paste Leads</button></div>'
+      ? '<div style="grid-column:1/-1;text-align:center;padding:30px 20px"><p style="color:var(--text);font-size:15px;font-weight:600;margin-bottom:8px">No leads match your search</p><p style="color:var(--muted);font-size:13px;max-width:440px;margin:0 auto">This searches the leads you\'ve added. To see properties in a ZIP or area, paste a lead list first in the <b>Paste Leads</b> tab — then search, filter and trace them here.</p><button class="btn primary" style="margin-top:14px" onclick="showPage(\'paste\')">📋 Go to Paste Leads</button></div>'
       : '<p style="color:var(--muted);grid-column:1/-1;text-align:center">No leads yet — paste some in!</p>';
     updateBulkBar(); return;
   }
@@ -2771,7 +2802,6 @@ function renderLeads(){
         <div class="lead-actions">
           <button class="btn small" onclick="event.stopPropagation();getARV('${l.id}')" title="Get ARV">💰</button>
           <button class="btn small" onclick="event.stopPropagation();traceLead('${l.id}')">🔍</button>
-          <button class="btn small primary" onclick="event.stopPropagation();doPushSingle('${l.id}')" title="Send to CRM">📤</button>
           <button class="btn small" onclick="event.stopPropagation();deleteLead('${l.id}')" title="Delete lead" style="color:var(--red)">🗑️</button>
         </div>
       </div>
@@ -3381,11 +3411,11 @@ function effectiveMaoMultiplier(arv, market){
   if(!dealMarket || dealMarket !== calMarket) return { multiplier: t.tier, label: t.label + ' tier · not calibrated for this market', source: 'tier', tierMultiplier: t.tier, calibratedMultiplier: null };
   // UNIFIED Nov 13, 2026 with the auto-pricing engine (source of truth:
   // playbook-system/auto-pricing/pricing_core.py INDY_CALIBRATION, validated
-  // 214/216 vs the Nov 10 CRM-written numbers) — mirrors assets/offer-math.js:
+  // 214/216 vs the Nov 10 engine-written numbers) — mirrors assets/offer-math.js:
   // when the calibration carries appliedCalibration { band_120_220, overall },
   // those engine constants are the calibration (band constant in $120k-$220k,
   // overall elsewhere), NOT the per-band medians (Nov 6 dashboard calibration;
-  // diverged from the CRM by up to ~$40K). Objects without appliedCalibration
+  // diverged from the engine by up to ~$40K). Objects without appliedCalibration
   // keep the legacy median selection below.
   const applied = MAO_CAL.appliedCalibration;
   if(applied && typeof applied.band_120_220 === 'number' && typeof applied.overall === 'number'){
@@ -3407,7 +3437,7 @@ function fmtMoney(n){
   return '$' + Math.round(n).toLocaleString();
 }
 // Round-half-even, matching the pricing engine (pricing_core._round_money) —
-// used for MAO/LAO so dashboard numbers equal the CRM/engine exactly.
+// used for MAO/LAO so dashboard numbers equal the engine exactly.
 function roundHalfEven(x){
   const f = Math.floor(x);
   const d = x - f;
@@ -3594,7 +3624,6 @@ function openLead(id){
       <button class="btn" onclick="blastLeadToBuyers('${l.id}')">📣 Blast</button>
       <button class="btn" onclick="mailOpenSheet('${l.id}')">✉️ Send Mail</button>
       <button class="btn" onclick="esignOpenSheet('${l.id}')">✍️ Send for Signature</button>
-      <button class="btn ghost" onclick="pushToGHL('${l.id}')">📤 Send to CRM</button>
     </div>
     <div id="analysisBox"></div>`;
   document.getElementById('leadModal').classList.add('open');
@@ -3872,25 +3901,9 @@ function deleteLead(id){
   saveState(); renderLeads(); renderRecentLeads(); updateStats();
   toast('Lead deleted');
 }
-/* ============ HIGHLEVEL WEBHOOK PUSH ============ */
-/* The webhook URL is per-tenant config data (clients/<tenant>.json ->
-   highLevel.webhookUrl), served by /.netlify/functions/client-config
-   and applied to window.GHL_WEBHOOK_URL by the branding hook in the
-   <head> — declared with var so the hook's assignment updates this
-   binding. For Troy it resolves to exactly the URL this page used to
-   hardcode (also the hook's fetch-failure fail-safe default). */
-var GHL_WEBHOOK_URL = '';
-function marketToTag(market){
-  const m = (market||'').toLowerCase();
-  if(m.includes('indianapolis')) return 'indianapolis sms';
-  if(m.includes('cleveland')) return 'oh sms';
-  if(m.includes('kansas')) return 'kansas city sms';
-  if(m.includes('carolina')||m.includes('charlotte')||m.includes('greenville')) return 'carolina sms';
-  if(m.includes('jacksonville')||m.includes('florida')) return 'florida sms';
-  if(m.includes('birmingham')||m.includes('alabama')) return 'alabama sms';
-  return 'indianapolis sms';
-}
-/* Mobile-only helpers: Troy's standing rule - landlines are a waste of time. */
+/* Mobile-only helpers below. Dec 10, 2026: the outside lead-push
+   webhook and every Push/Send button are gone — leads live in the
+   Command Center, worked from Contacts, Conversations and Pipeline. */
 function isLandline(p){
   const t = ((p && p.type) || '').toLowerCase();
   return t.indexOf('land') !== -1;
@@ -3923,88 +3936,8 @@ function leadMaoLao(l){
   const mao = Math.max(0, roundHalfEven((arv - repairs) * _em.multiplier));
   return { mao: mao, lao: roundHalfEven(mao * 0.70) };
 }
-function leadToPayload(l){
-  const mobiles = leadMobilePhones(l);
-  const phones = mobiles.map(p=>p.number||p).filter(Boolean);
-  const withOwner = mobiles.find(p=>p.owner);
-  const owner = withOwner ? withOwner.owner : (l.owner || '');
-  const ml = leadMaoLao(l);
-  const morts = l.dmMortgages || [];
-  const totalBal = (l.dmTotalBalance != null) ? Number(l.dmTotalBalance) : morts.reduce((s,m)=>s+(Number(m.balance)||0),0);
-  return {
-    address: l.address||'',
-    city: l.city||'',
-    state: l.state||'',
-    zip: l.zip||'',
-    market: l.market||'',
-    market_tag: marketToTag(l.market),
-    distress_signal: l.distressSignal||'',
-    phones: phones,
-    owner_name: owner,
-    email: (l.emails && l.emails[0]) || l.email || '',
-    arv: Number(l.estimatedValue || l.arv) || null,
-    mao: ml.mao,
-    lao: ml.lao,
-    mortgage_balance: totalBal || null,
-    lender_name: (morts[0] && morts[0].lender) || '',
-    interest_rate: (morts[0] && morts[0].interestRate != null) ? morts[0].interestRate : null
-  };
-}
-async function pushLeadToGHL(l){
-  // Wait for the client-config resolution (branding hook) so the push
-  // uses THIS tenant's webhook — never an unresolved or empty one.
-  if (window.LM_CFG_PROMISE) { try { await window.LM_CFG_PROMISE; } catch (e) { /* the hook already applied its fail-safe */ } }
-  if (!GHL_WEBHOOK_URL) throw new Error('CRM webhook is not configured for this workspace');
-  const resp = await fetch(GHL_WEBHOOK_URL, {
-    method: 'POST',
-    headers: {'Content-Type':'application/json'},
-    body: JSON.stringify(leadToPayload(l))
-  });
-  if(!resp.ok) throw new Error('HTTP '+resp.status);
-  return resp;
-}
-
-async function doPushSingle(id){
-  const l = leads.find(x=>x.id===id); if(!l) return;
-  toast('Pushing '+l.address+' to CRM...');
-  try{
-    await pushLeadToGHL(l);
-    l.status = 'Pushed to CRM'; saveState(); renderLeads(); renderRecentLeads(); updateStats();
-    toast('✓ Pushed to CRM: '+l.address);
-  }catch(e){
-    toast('✗ Push failed: '+e.message);
-  }
-}
-function pushToGHL(id){
-  const l = leads.find(x=>x.id===id); if(!l) return;
-  if(!leadHasMobile(l)){
-    if(confirm('⚠️ This lead has NO phone number yet.\n\nSkip trace it first to get the number?\n\nOK = Skip Trace Now\nCancel = Push Anyway (no number)')){
-      traceLead(id); return;
-    }
-  }
-  doPushSingle(id);
-}
-async function pushAllToGHL(){
-  const pending = leads.filter(l=>l.status!=='Pushed to CRM');
-  if(!pending.length){ toast('No unpushed leads'); return; }
-  const withPhones = pending.filter(leadHasMobile);
-  const without = pending.filter(l=>!leadHasMobile(l));
-  let msg = 'Push '+withPhones.length+' lead(s) with phone numbers to CRM?';
-  if(without.length) msg += '\n('+without.length+' without MOBILE numbers will be SKIPPED — landlines are not pushed)';
-  if(!withPhones.length){ toast('No leads with mobile numbers to push — run Skip Trace All first'); return; }
-  if(!confirm(msg)) return;
-  let ok=0, fail=0;
-  for(const l of withPhones){
-    try{
-      await pushLeadToGHL(l);
-      l.status = 'Pushed to CRM'; ok++;
-    }catch(e){ fail++; }
-  }
-  saveState(); renderLeads(); renderRecentLeads(); updateStats();
-  toast('Pushed '+ok+' lead(s)'+(fail?' — '+fail+' failed':'')+(without.length?' — '+without.length+' skipped (no mobile / landline only)':''));
-}
 async function traceAllLeads(){
-  const untraced = leads.filter(l=>!l.traced && l.status!=='Pushed to CRM');
+  const untraced = leads.filter(l=>!l.traced);
   if(!untraced.length){ toast('All leads already traced'); return; }
   if(!confirm('Skip trace '+untraced.length+' lead(s)? Each trace uses data credits.')) return;
   let ok=0, fail=0;
@@ -4410,108 +4343,19 @@ function openBuyerProfile(i){
   loadBuyerAssignment(b);
 }
 function closeBuyerProfile(){ document.getElementById('bmProfileOverlay').style.display = 'none'; }
-/* Buyer-side Assignment / Contract (Mission C P9, Dec 1 — Troy: same
-   thing for the buyer as well). Looks the buyer up in HighLevel by
-   phone (same contactlookup the contacts drawer uses); when a record
-   exists it renders the General Info / Additional Info collapsibles
-   with editable assignee inputs + the deal's APN / legal / contract
-   price as read-only reference. Saves go through the esign
-   save-contract-fields action (assigneeFields). The assignee fields
-   live on the SAME contact the sheet opens for (deal-contact
-   assumption — flagged for the post-deploy check). When no HL record
-   exists it says so and nothing else — never invents a buyer contact. */
-var BUYER_ASSIGN_TEMPLATE_ID = '6af9153bdd96ec7856121790'; // Assignment Agreement TO BUYER — FINAL
-var BUYER_ASSIGN_FIELD_IDS = {
-  assigneeName: 'J7UF9hiYmuyjy0VBL5kV',
-  assigneeEmd: 'flDpvrIrhY87VntSevoQ',
-  assigneeTotalPrice: 'ohVn4ZxSx7sAKL8NLrma',
-  assignmentFee: 'OzXe3Ro49hgbRsYmOsyP',
-  apn: 'eXnXIC0WLOh0ffBC9oGe',
-  legal: 'gsa3WEzQhQvYyQ3zmEBm',
-  contractPrice: 'OlLVVtGELgLyze9No9XM',
-};
-async function loadBuyerAssignment(b) {
+/* Buyer-side assignment (Dec 10, 2026 — Command Center only). This
+   panel used to look the buyer up in an outside system by phone and
+   offer a send from fields stored there. That lookup is gone.
+   Assignments live on the Contracts page with the native templates;
+   nothing is sent from a buyer profile until the native assignment
+   send is validated end to end. */
+function loadBuyerAssignment(b) {
   var box = document.getElementById('bmAssignBox');
   if (!box) return;
-  var phone = (b.phones && b.phones[0] && b.phones[0].phone) || '';
-  var digits = String(phone).replace(/\D/g, '');
-  box.dataset.phone = digits;
-  var head = '<h3 style="color:var(--accent);font-size:13px;text-transform:uppercase;letter-spacing:.5px;margin:16px 0 8px">Assignment / Contract</h3>';
-  if (!digits) { box.innerHTML = head + '<p style="color:var(--muted);font-size:13px">No phone on file — the assignment lookup needs a phone.</p>'; return; }
-  box.innerHTML = head + '<p style="color:var(--muted);font-size:13px">Looking up this buyer…</p>';
-  try {
-    var res = await fetch('/.netlify/functions/cc-data?action=contactlookup&query=' + encodeURIComponent(digits), { credentials: 'include' });
-    var data = null;
-    try { data = await res.json(); } catch (e) { data = null; }
-    if (box.dataset.phone !== digits) return; // profile moved on — stale reply
-    if (!data || data.ok === false) { box.innerHTML = head + '<p style="color:var(--muted);font-size:13px">CRM lookup unavailable: ' + esc((data && data.error) || 'no response') + '</p>'; return; }
-    var c = data.contact || null;
-    if (!c || !c.found) { box.innerHTML = head + '<p style="color:var(--muted);font-size:13px">No contact for this buyer yet.</p>'; return; }
-    var cf = {};
-    (c.customFields || []).forEach(function (f) { if (f && f.id) cf[String(f.id)] = (f.value != null ? String(f.value) : ''); });
-    var v = function (id) { return cf[id] || ''; };
-    box.dataset.contactId = c.id || '';
-    var field = function (id, label, value) {
-      return '<label style="display:block;margin-bottom:8px">' + esc(label) +
-        '<input type="text" id="' + id + '" value="' + esc(value || '') + '"' +
-        ' style="width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:13px;margin-top:3px"></label>';
-    };
-    var ro = function (label, value) {
-      return '<div style="display:flex;justify-content:space-between;font-size:13px;padding:4px 0"><span style="color:var(--muted)">' + esc(label) + '</span><span>' + esc(value || '—') + '</span></div>';
-    };
-    box.innerHTML = head +
-      '<div style="font-size:13px;margin-bottom:8px">Contact: <b>' + esc(c.name || '—') + '</b> · ' + esc(c.phone || '') + '</div>' +
-      '<details open><summary style="cursor:pointer;font-weight:700;font-size:14px">Additional Info</summary><div style="margin-top:8px">' +
-      field('aAssigneeName', 'Assignee Name', v(BUYER_ASSIGN_FIELD_IDS.assigneeName)) +
-      field('aAssigneeEmd', 'Assignee EMD', v(BUYER_ASSIGN_FIELD_IDS.assigneeEmd)) +
-      field('aAssigneeTotalPrice', 'Assignee Total Price', v(BUYER_ASSIGN_FIELD_IDS.assigneeTotalPrice)) +
-      field('aAssignmentFee', 'Assignment Fee', v(BUYER_ASSIGN_FIELD_IDS.assignmentFee)) +
-      '</div></details>' +
-      '<div style="margin-top:10px"><div style="font-weight:700;font-size:13px;margin-bottom:4px">Deal reference (read-only)</div>' +
-      ro('APN', v(BUYER_ASSIGN_FIELD_IDS.apn)) +
-      ro('Legal description', v(BUYER_ASSIGN_FIELD_IDS.legal)) +
-      ro('Contract Price', v(BUYER_ASSIGN_FIELD_IDS.contractPrice)) +
-      '</div>' +
-      '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">' +
-      '<button class="btn small" type="button" id="btnSaveBuyerAssign">💾 Save assignment fields</button>' +
-      '<button class="btn small" type="button" id="btnSendBuyerAssign">✍️ Send Assignment Agreement</button></div>' +
-      '<div id="bmAssignMsg" style="font-size:13px;color:var(--muted);margin-top:8px"></div>';
-    var msg = document.getElementById('bmAssignMsg');
-    var saveBtn = document.getElementById('btnSaveBuyerAssign');
-    if (saveBtn) saveBtn.addEventListener('click', async function () {
-      var contactId = box.dataset.contactId || '';
-      if (!contactId) { if (msg) msg.textContent = 'No contact to save to.'; return; }
-      var gv = function (id) { var el = document.getElementById(id); return el ? el.value : ''; };
-      if (msg) msg.textContent = 'Saving…';
-      try {
-        var r = await fetch('/.netlify/functions/esign?action=save-contract-fields', {
-          method: 'POST', credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'save-contract-fields', contactId: contactId, assigneeFields: {
-            assigneeName: gv('aAssigneeName'), assigneeEmd: gv('aAssigneeEmd'),
-            assigneeTotalPrice: gv('aAssigneeTotalPrice'), assignmentFee: gv('aAssignmentFee'),
-          } }),
-        });
-        var d = null;
-        try { d = await r.json(); } catch (e) { d = null; }
-        if (!r.ok || !d || !d.ok) throw new Error((d && d.error) || ('Save failed (HTTP ' + r.status + ').'));
-        if (msg) msg.textContent = 'Assignment fields saved.' + (d.written ? ' ' + d.written + ' field(s) written.' : ' Nothing new to write.');
-      } catch (e) {
-        if (msg) msg.textContent = 'Could not save: ' + (e.message || 'unknown error');
-      }
-    });
-    var sendBtn = document.getElementById('btnSendBuyerAssign');
-    if (sendBtn) sendBtn.addEventListener('click', function () {
-      if (typeof window.esignOpenSheetForContact !== 'function') { if (msg) msg.textContent = 'Contract sheet is not loaded on this page yet.'; return; }
-      window.esignOpenSheetForContact({
-        contactId: box.dataset.contactId || null, phone: phone, name: (c.name || b.name || ''),
-        state: b.state || '', templateId: BUYER_ASSIGN_TEMPLATE_ID,
-      });
-    });
-  } catch (e) {
-    if (box.dataset.phone !== digits) return;
-    box.innerHTML = head + '<p style="color:var(--muted);font-size:13px">CRM lookup failed.</p>';
-  }
+  box.innerHTML = '<h3 style="color:var(--accent);font-size:13px;text-transform:uppercase;letter-spacing:.5px;margin:16px 0 8px">Assignment / Contract</h3>'
+    + '<p style="color:var(--muted);font-size:13px">Assignments are worked from the Contracts page, on the signed deal — '
+    + esc((b && b.name) || 'this buyer') + ' goes on as the assignee there. No assignment is sent from a buyer profile.</p>'
+    + '<div style="margin-top:10px"><a class="btn small" href="/contracts.html" style="text-decoration:none">📄 Open Contracts</a></div>';
 }
 function matchLeadToBuyers(leadId){
   const l = leads.find(x=>x.id===leadId); if(!l) return;
@@ -5209,7 +5053,7 @@ function blastLeadToBuyers(leadId){
    Flow: deal in -> match buyers (existing buyer-match fn) -> keep ONLY confirmed-mobile,
    non-DNC buyers -> create-or-reuse the deal room for this address -> draft SMS (with the
    room link) -> Troy reviews list + exact message -> Approve stages the package
-   (message + phone list) for MANUAL send from HighLevel. No live sending is wired.
+   (message + phone list) for a manual send. No live sending is wired.
    One-click dispo: the blast run does the matching, the room, and the draft in one move. */
 const BB_MARKETS = {
   indianapolis: { label: 'Indianapolis', city: 'indianapolis', state: 'IN' },
@@ -5521,7 +5365,7 @@ function bbReviewBlast(){
     bbDealActivityHtml() +
     '<div style="max-height:220px;overflow-y:auto;border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:12px;font-size:13px">' +
     sel.map(x => '<div style="padding:4px 0;border-bottom:1px solid var(--line)">' + (x.i + 1) + '. <strong>' + esc(x.b.name) + (x.b.verified ? ' ✅' : '') + '</strong> — 📱 ' + esc(x.b.mobile) + '</div>').join('') + '</div>' +
-    '<label style="display:flex;gap:10px;align-items:flex-start;font-size:13px;cursor:pointer;margin-bottom:14px"><input type="checkbox" id="bbReviewChk" style="width:18px;height:18px;margin-top:2px" /> <span>I reviewed the message word-for-word and the recipient list. Approving stages this blast — I can then send it from the button below, or copy it into the CRM and send from the market number.</span></label>' +
+    '<label style="display:flex;gap:10px;align-items:flex-start;font-size:13px;cursor:pointer;margin-bottom:14px"><input type="checkbox" id="bbReviewChk" style="width:18px;height:18px;margin-top:2px" /> <span>I reviewed the message word-for-word and the recipient list. Approving stages this blast — I can then send it from the button below, or copy it and send from the market number.</span></label>' +
     '<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" onclick="bbApproveBlast()">✅ Approve Blast</button><button class="btn ghost" onclick="document.getElementById(\'bbReview\').innerHTML=\'\'">← Back to edit</button></div></div>';
   document.getElementById('bbReview').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -5549,14 +5393,14 @@ function bbApproveBlast(){
   document.getElementById('bbReview').innerHTML =
     '<div class="card" style="margin-top:14px;border:2px solid #2ecc71"><div class="sec-title" style="font-size:15px">✅ Blast Approved — <span style="color:var(--muted);font-size:13px;font-weight:400">staged, NOT sent</span></div>' +
     '<div id="bbSendStatus"></div>' +
-    '<div style="background:#3a2b00;border:1px solid #8a6d1a;border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:14px">⚠️ <strong>Nothing was sent yet.</strong> Send it from this page with the button below — the house photo goes in the text as MMS — or copy the message + photo into the CRM and send from your market\'s buyer-blast number (' + esc(BB_MARKET_SENDERS[bbDeal.marketKey] || 'market number') + ').</div>' +
+    '<div style="background:#3a2b00;border:1px solid #8a6d1a;border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:14px">⚠️ <strong>Nothing was sent yet.</strong> Send it from this page with the button below — the house photo goes in the text as MMS — or copy the message + photo and send from your market\'s buyer-blast number (' + esc(BB_MARKET_SENDERS[bbDeal.marketKey] || 'market number') + ').</div>' +
     '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px"><button class="btn primary" id="bbSendBtn" onclick="bbSendViaCC()">📣 Send via Command Center' + (bbPhotoUrl ? ' (MMS — photo attached)' : ' (SMS — no photo)') + '</button>' +
     (bbRoomId ? '<button class="btn" onclick="bbOpenRoom()">🏘️ Open deal room</button>' : '') + '</div>' +
     bbPhotoHtml() +
     '<div class="lbl">Message</div><div class="field" style="height:auto;white-space:pre-wrap;font-size:14px;margin-bottom:8px">' + esc(msg) + '</div>' +
     '<button class="btn small" onclick="bbCopyText(\'bbMsgFinal\')">📋 Copy message</button>' +
     '<textarea id="bbMsgFinal" style="position:absolute;left:-9999px" aria-hidden="true">' + esc(msg) + '</textarea>' +
-    (bbPhotoUrl ? '<div class="lbl" style="margin-top:14px">Photo URL — attach this to the MMS if sending from the CRM</div><div class="field" style="height:auto;word-break:break-all;font-size:13px">' + esc(bbPhotoUrl) + '</div><div style="margin-top:8px"><button class="btn small" onclick="bbCopyText(\'bbPhotoFinal\')">📋 Copy photo URL</button><textarea id="bbPhotoFinal" style="position:absolute;left:-9999px" aria-hidden="true">' + esc(bbPhotoUrl) + '</textarea></div>' : '') +
+    (bbPhotoUrl ? '<div class="lbl" style="margin-top:14px">Photo URL — attach this to the MMS if sending it yourself</div><div class="field" style="height:auto;word-break:break-all;font-size:13px">' + esc(bbPhotoUrl) + '</div><div style="margin-top:8px"><button class="btn small" onclick="bbCopyText(\'bbPhotoFinal\')">📋 Copy photo URL</button><textarea id="bbPhotoFinal" style="position:absolute;left:-9999px" aria-hidden="true">' + esc(bbPhotoUrl) + '</textarea></div>' : '') +
     (bbRoomLink ? '<div class="lbl" style="margin-top:14px">Deal room link (also inside the message above)</div><div class="field" style="height:auto;word-break:break-all;font-size:13px">' + esc(bbRoomLink) + '</div><div style="margin-top:8px"><button class="btn small" onclick="bbCopyText(\'bbRoomFinal\')">📋 Copy room link</button><textarea id="bbRoomFinal" style="position:absolute;left:-9999px" aria-hidden="true">' + esc(bbRoomLink) + '</textarea></div>' : '') +
     '<div class="lbl" style="margin-top:14px">Phone list — ' + blast.recipients.length + ' numbers, one per line</div>' +
     '<textarea class="field" rows="6" readonly>' + esc(phones) + '</textarea>' +
@@ -5705,7 +5549,7 @@ async function bbSendViaCC(){
     const timedOut = didTimeout || (e && e.name === 'AbortError');
     setStatus('<div style="background:#3a0d0d;border:1px solid #e05252;border-radius:10px;padding:12px 14px;font-size:13px;margin-bottom:14px">❌ ' + (timedOut
       ? 'Send timed out after ' + Math.round(bbSendTimeoutMs / 1000) + 's with no answer — nothing was confirmed sent. Check Blast History before retrying; a retry is safe (buyers already sent are deduped and refused twice).'
-      : 'Send failed: ' + esc(e.message) + ' — nothing was sent. Fix it and try again, or copy the message into the CRM.') + '</div>');
+      : 'Send failed: ' + esc(e.message) + ' — nothing was sent. Fix it and try again, or copy the message and send it yourself.') + '</div>');
     if(btn){ btn.disabled = false; btn.textContent = '📣 Send via Command Center — retry'; }
   }
 }
@@ -8054,18 +7898,14 @@ async function loadCompsForAddress(retryAttempt){
          known facts when its own record lacks them. Lead facts only —
          the provider subject does not exist yet at this point. Same
          param names as realie-comps parseInput / data-api callerFacts. */
-      let prUrl = '/.netlify/functions/data-api?address=' + encodeURIComponent(addr);
-      if(leadFacts){
-        [['beds', leadFacts.beds], ['baths', leadFacts.baths], ['sqft', leadFacts.sqft], ['yearBuilt', leadFacts.yearBuilt], ['propertyType', leadFacts.propertyType]].forEach(([k, v]) => { if(v != null && v !== '') prUrl += '&' + k + '=' + encodeURIComponent(v); });
-      }
-      const prResp = await fetch(prUrl);
-      if(prResp.ok){
-        const pj = await prResp.json();
-        if(pj && pj.matched){
-          prSubject = pj.property || null;
-          prData = pj;
-        }
-      }
+      /* Dec 10, 2026 (Troy hard lock): NO data-api leg in comps.
+         data-api.js is api.propertyreach.com on the banned API 1,000
+         pool (~2 credits/address; balance 0, so it already returned
+         matched:false for every house). Comps are Realie-only, with
+         the lead's known facts riding the Realie call below — same
+         numbers as production today, no credit call can ever fire
+         here. prSubject/prData stay null; the merge/ranking code
+         below is null-safe and kept for shape. */
     }catch(e){ /* fall through */ }
     /* REFERENCE SUBJECT for the screen legs (Dec 5, 2026 — 303 Elizabeth St):
        the lead's known beds/baths win when present (Troy's own data about
@@ -8123,6 +7963,11 @@ async function loadCompsForAddress(retryAttempt){
         Object.keys(d.property || {}).forEach(k => {
           if((merged[k] == null || merged[k] === '') && d.property[k] != null && d.property[k] !== '') merged[k] = d.property[k];
         });
+        /* Dec 10, 2026 (303 Elizabeth 3bd/1,152 vs 2bd/936): the
+           WINNING engine's subject facts win the display — Realie
+           screened these comps for ITS subject, so no other record
+           re-labels the house above its own comps. */
+        ['beds','baths','sqft','yearBuilt','propertyType','apn','legalDescription'].forEach(k=>{if(d.property&&d.property[k]!=null&&d.property[k]!=='')merged[k]=d.property[k];});
         if(rj.fieldAudit) merged.fieldAudit = rj.fieldAudit;
         d.property = merged;
         compSource = 'Realie+PR';
@@ -8256,6 +8101,7 @@ async function loadCompsForAddress(retryAttempt){
         if(prSubject && prSubject.baths != null && prSubject.baths !== '' && Number(prSubject.baths) !== Number(leadFacts.baths)) d.subjectBedsFromLead = true;
         d.property.baths = Number(leadFacts.baths);
       }
+      if(leadFacts.sqft != null && leadFacts.sqft !== '') d.property.sqft = Number(leadFacts.sqft);
     }
     compDataSource = compSource;
     /* Bath-count disclosure: when the winning response's bath count
@@ -8523,146 +8369,496 @@ function cycleTheme(){ const t = getEffectiveTheme(); setTheme(t === 'light' ? '
 if(window.matchMedia){ try{ window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', ()=>{ if(getThemePref()==='system') applyTheme(); }); }catch(e){} }
 
 /* ============ INIT ============ */
-/* ---------- notification bell + push health (mirrors
-   conversations.html) ---------- */
-/* Bell badge + alerts panel (Nov 28, 2026 — sweep defect 5): the
-   badge used to navigate away to Conversations, which opens with no
-   alert list — so a "6" nobody could verify looked stale. The bell
-   now opens an alerts panel IN PLACE listing each open watchdog
-   flag, exactly like the Conversations panel (open rows in the main
-   list, resolved rows muted below, "No open alerts" when zero).
-   The badge ALWAYS shows a number: it is recomputed from the live
-   notifications endpoint on every load and every refresh, and on a
-   failed fetch — or when there are no open flags — it shows 0,
-   never a stale number from an earlier load. It NEVER navigates to
-   Conversations on its own; tapping a row opens that conversation
-   (engine-stall rows have no thread, so they toast their preview). */
+/* ============ COMMAND CENTER PIPELINE — ONE SOURCE (Dec 10, 2026) ============
+   Every deal number on this page comes from cc-pipeline-api
+   (?action=board): { ok, updatedAt, markets, stages:[{id,label}],
+   deals:[{id,phone,name,address,city,state,zip,market,stageId,
+   lastActivityAt,source,appointmentAt,arv,mao,lao,price,threadId,
+   lat,lng}], counts:{total,byStage,byMarket},
+   bookedToday:{count,names,appointments}, todayAppointments,
+   closed:{count,volume}, underContract:{count,names} }.
+   New-lead cards may be the most recent N with the honest total in
+   counts — counts always win over card counts, and a card list is
+   never passed off as a total. Defensive on field shapes (the
+   endpoint and this page were built in parallel), strict on honesty:
+   missing numbers stay null and render "—", never an invented 0. */
+var CCP_STAGES = [
+  { id: 'new-lead', label: 'New Lead' },
+  { id: 'replied', label: 'Replied / Warm' },
+  { id: 'appointment-set', label: 'Appointment Set' },
+  { id: 'offer-made', label: 'Offer Made' },
+  { id: 'under-contract', label: 'Under Contract' },
+  { id: 'closed', label: 'Closed' }
+];
+var CCP_MARKETS = [
+  { id: 'indianapolis', label: 'Indianapolis' },
+  { id: 'carolina', label: 'Carolina' },
+  { id: 'alabama', label: 'Birmingham' }
+];
+function ccpMarketId(m) {
+  var s = String(m || '').toLowerCase().replace(/[^a-z]/g, '');
+  if (s === 'birmingham' || s === 'alabama' || s === 'al') return 'alabama';
+  if (s === 'indianapolis' || s === 'indy' || s === 'in') return 'indianapolis';
+  if (s === 'carolina' || s === 'charlotte' || s === 'greenville' || s === 'nc' || s === 'sc') return 'carolina';
+  return s;
+}
+function ccpMarketLabel(m) {
+  var id = ccpMarketId(m);
+  for (var i = 0; i < CCP_MARKETS.length; i++) if (CCP_MARKETS[i].id === id) return CCP_MARKETS[i].label;
+  return m ? String(m) : '';
+}
+function ccpStageLabel(id, stages) {
+  var list = stages || CCP_STAGES;
+  for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i].label;
+  return id || '';
+}
+function ccpNum(v) {
+  if (v && typeof v === 'object') v = (v.count != null ? v.count : v.total);
+  var n = Number(v);
+  return (v === null || v === undefined || v === '' || !isFinite(n)) ? null : n;
+}
+function ccpDeal(d) {
+  d = d || {};
+  return {
+    id: String(d.id || d.dealId || d.phone || d.threadId || ''),
+    phone: d.phone || '',
+    name: String(d.name || d.contactName || d.sellerName || '').trim(),
+    address: String(d.address || d.propertyAddress || '').trim(),
+    city: d.city || '', state: d.state || '', zip: d.zip || d.postalCode || '',
+    market: ccpMarketId(d.market),
+    stageId: String(d.stageId || d.stage || ''),
+    lastActivityAt: d.lastActivityAt || d.updatedAt || d.createdAt || d.at || null,
+    createdAt: d.createdAt || d.lastActivityAt || null,
+    source: d.source || '',
+    appointmentAt: d.appointmentAt || null,
+    arv: ccpNum(d.arv), mao: ccpNum(d.mao), lao: ccpNum(d.lao),
+    price: ccpNum(d.price != null ? d.price : d.contractPrice),
+    threadId: d.threadId || '',
+    lat: ccpNum(d.lat != null ? d.lat : d.latitude),
+    lng: ccpNum(d.lng != null ? d.lng : (d.lon != null ? d.lon : d.longitude)),
+    preview: d.preview || d.lastMessage || ''
+  };
+}
+function ccpAppt(a) {
+  a = a || {};
+  return {
+    id: String(a.id || ''), phone: a.phone || '',
+    name: String(a.name || a.contactName || a.sellerName || a.title || '').trim(),
+    title: String(a.title || a.name || a.contactName || 'Seller call').trim(),
+    address: String(a.address || '').trim(),
+    market: ccpMarketId(a.market),
+    startTime: a.appointmentAt || a.startTime || a.start || a.at || a.time || a.when || null,
+    bookedAt: a.bookedAt || a.createdAt || null,
+    threadId: a.threadId || ''
+  };
+}
+function ccpNormalize(d) {
+  if (!d || typeof d !== 'object') return null;
+  var stages = (Array.isArray(d.stages) && d.stages.length)
+    ? d.stages.map(function (s) { return { id: String(s.id || s), label: String(s.label || s.name || s.id || s) }; })
+    : CCP_STAGES.slice();
+  /* The six Command Center stages always render, in order, even if
+     the payload only names the ones with deals. */
+  CCP_STAGES.forEach(function (s) {
+    if (!stages.some(function (x) { return x.id === s.id; })) stages.push(s);
+  });
+  stages.sort(function (a, b) {
+    var ia = CCP_STAGES.findIndex(function (s) { return s.id === a.id; });
+    var ib = CCP_STAGES.findIndex(function (s) { return s.id === b.id; });
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+  var deals = (d.deals || d.cards || []).map(ccpDeal)
+    .filter(function (x) { return x.name || x.address; });
+  var counts = d.counts || {};
+  var byStage = {};
+  Object.keys(counts.byStage || {}).forEach(function (k) { byStage[k] = ccpNum(counts.byStage[k]); });
+  var byMarket = {};
+  Object.keys(counts.byMarket || {}).forEach(function (k) {
+    var v = counts.byMarket[k], entry = { total: ccpNum(v), byStage: null };
+    if (v && typeof v === 'object' && v.byStage) {
+      entry.byStage = {};
+      Object.keys(v.byStage).forEach(function (s) { entry.byStage[s] = ccpNum(v.byStage[s]); });
+    }
+    byMarket[ccpMarketId(k)] = entry;
+  });
+  var bt = d.bookedToday || {};
+  var bookedAppts = (bt.appointments || d.bookedTodayAppointments || []).map(ccpAppt);
+  var bookedNames = (bt.names || []).filter(Boolean);
+  if (!bookedNames.length) bookedNames = bookedAppts.map(function (a) { return a.name; }).filter(Boolean);
+  var today = (d.todayAppointments || d.appointmentsToday || []).map(ccpAppt);
+  var closed = d.closed || {}, uc = d.underContract || {};
+  return {
+    raw: d, stale: !!d.stale, updatedAt: d.updatedAt || d.fetchedAt || null,
+    stages: stages, deals: deals,
+    counts: { total: ccpNum(counts.total), byStage: byStage, byMarket: byMarket },
+    bookedToday: {
+      count: ccpNum(typeof bt === 'number' ? bt : bt.count),
+      names: bookedNames, appointments: bookedAppts
+    },
+    todayAppointments: today,
+    closed: { count: ccpNum(typeof closed === 'number' ? closed : closed.count), volume: ccpNum(closed.volume) },
+    underContract: {
+      count: ccpNum(typeof uc === 'number' ? uc : uc.count),
+      names: (uc.names || []).filter(Boolean)
+    }
+  };
+}
+/* Honest stage total. counts win; card length is only the total when
+   the endpoint sent no count AND the stage is not new-lead (whose
+   cards are a recent slice by design). Market scope needs
+   counts.byMarket[m].byStage — without it the total is null and the
+   UI labels what it shows as cards, never as the market total. */
+function ccpStageTotal(board, stageId, market) {
+  if (!board) return null;
+  if (market) {
+    var m = board.counts.byMarket[ccpMarketId(market)];
+    if (m && m.byStage && m.byStage[stageId] != null) return m.byStage[stageId];
+    if (stageId === 'new-lead') {
+      /* byMarket is a flat total and every other stage is returned
+         in full, so the market's new-lead total is exact arithmetic:
+         market total minus its non-new-lead deals. Sanity-checked
+         against the cards in hand; anything off stays null. */
+      if (!m || m.total == null) return null;
+      var others = board.deals.filter(function (x) { return x.stageId !== 'new-lead' && x.market === ccpMarketId(market); }).length;
+      var cards = board.deals.filter(function (x) { return x.stageId === 'new-lead' && x.market === ccpMarketId(market); }).length;
+      var derived = m.total - others;
+      return derived >= cards ? derived : null;
+    }
+    return board.deals.filter(function (x) { return x.stageId === stageId && x.market === ccpMarketId(market); }).length;
+  }
+  if (board.counts.byStage[stageId] != null) return board.counts.byStage[stageId];
+  if (stageId === 'closed' && board.closed.count != null) return board.closed.count;
+  if (stageId === 'under-contract' && board.underContract.count != null) return board.underContract.count;
+  if (stageId === 'new-lead') return null;
+  return board.deals.filter(function (x) { return x.stageId === stageId; }).length;
+}
+function ccpThreadLink(x) {
+  if (!x) return '';
+  if (x.threadId) return '/conversations.html?thread=' + encodeURIComponent(x.threadId);
+  var d = String(x.phone || '').replace(/\D/g, '');
+  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+  return d.length === 10 ? '/conversations.html?thread=' + encodeURIComponent('1' + d) : '';
+}
+function ccpWhenEt(iso, withDay) {
+  if (!iso) return '';
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  var t = d.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
+  if (!withDay) return t + ' ET';
+  return d.toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' }) + ' ' + t + ' ET';
+}
+async function ccpFetchBoard(timeoutMs, fresh) {
+  var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  var timer = controller ? setTimeout(function () { controller.abort(); }, timeoutMs || 30000) : null;
+  try {
+    var res = await fetch('/.netlify/functions/cc-pipeline-api?action=board' + (fresh ? '&fresh=1' : ''), {
+      credentials: 'include', signal: controller ? controller.signal : undefined
+    });
+    var d = await res.json().catch(function () { return null; });
+    if (!res.ok || !d || d.ok === false) throw new Error((d && (d.error || d.detail)) || ('HTTP ' + res.status));
+    var board = ccpNormalize(d);
+    if (!board) throw new Error('empty pipeline payload');
+    return board;
+  } finally { if (timer) clearTimeout(timer); }
+}
+
+/* ---------- Notification bell — live refresh + mark all read ----------
+   Dec 10, 2026 ~9:39 PM (Troy): a Refresh button inside the alerts panel header,
+   right next to the word Alerts (his screenshot) — alerts re-fetch live with no page reload,
+   spinner while it runs, "Updated <time>" when it lands, badge
+   updates with it. Solid readable panel (the translucent one washed
+   out over the dashboard). Mark all read clears the whole stack in
+   one go (101 unread that night — junk has to be clearable): the
+   dismiss endpoint already accepts comma-joined flag ids, so this
+   posts the open ids in chunks, then re-reads the truth. Inbound
+   call alerts read plainly — seller, number, market, time — and a
+   tap opens the thread. A failed fetch never fakes 0: first load
+   shows "—", a failed refresh keeps the last alerts and says so.
+   Same code on index.html and command-center.html; conversations.html
+   has its own bell (#notifBtn/#notifPanel) owned by that page. */
 var ccNotifFlags = [];
 var ccNotifResolvedFlags = [];
-function ccNotifTime(ts){
-  if(!ts) return '';
-  try{ return new Date(ts).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
-  catch(e){ return ''; }
+var ccNotifMeta = { loadedAt: null, error: null, busy: null, everLoaded: false };
+(function () {
+  var css = document.createElement('style');
+  css.textContent =
+    '#ccNotifPanel{background:#0b1626!important;border:1px solid rgba(0,212,255,.4);color:#e8f4ff;' +
+    'width:min(380px,calc(100vw - 24px));min-width:0;max-height:min(70vh,560px);overflow-y:auto;z-index:500;' +
+    'border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.7);padding:10px}' +
+    '#ccNotifPanel .ccn-head{display:flex;align-items:center;gap:8px;padding:2px 4px 8px;font-weight:800;color:#fff;cursor:default}' +
+    '#ccNotifPanel .ccn-tools{display:flex;gap:6px;flex-wrap:wrap;padding:0 4px 10px;border-bottom:1px solid rgba(0,212,255,.18)}' +
+    '#ccNotifPanel .ccn-btn{background:rgba(0,212,255,.12);border:1px solid rgba(0,212,255,.4);color:#7fe3ff;' +
+    'border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}' +
+    '#ccNotifPanel .ccn-btn:disabled:disabled{opacity:.55;cursor:wait}' +
+    '#ccNotifPanel .ccn-updated{font-size:11px;color:#7a9cc6;padding:8px 4px 2px}' +
+    '#ccNotifPanel .ccn-updated.err{color:#ff8fa3}' +
+    '#ccNotifPanel .ccn-item{display:flex;gap:8px;align-items:flex-start;padding:10px 8px;border-bottom:1px solid rgba(0,212,255,.1);cursor:pointer;border-radius:8px}' +
+    '#ccNotifPanel .ccn-item:hover{background:rgba(0,212,255,.08)}' +
+    '#ccNotifPanel .n-body{flex:1;min-width:0}' +
+    '#ccNotifPanel .n-name{font-weight:700;color:#fff;font-size:13px;word-break:break-word}' +
+    '#ccNotifPanel .n-prev{color:#b9cee8;font-size:12px;margin-top:2px;overflow-wrap:break-word}' +
+    '#ccNotifPanel .n-meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:3px;font-size:11px;color:#7a9cc6}' +
+    '#ccNotifPanel .n-x{background:none;border:1px solid rgba(0,212,255,.3);border-radius:6px;color:#e8f4ff;cursor:pointer;padding:2px 8px;flex:none}' +
+    '#ccNotifPanel .ccn-empty{padding:14px 8px;color:#b9cee8;font-size:13px;text-align:center}' +
+    '#ccNotifPanel .ccn-resolved-head{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#7a9cc6;padding:10px 8px 4px}' +
+    '#ccNotifPanel .ccn-item.resolved{opacity:.55}' +
+    '.ccn-spin{display:inline-block;animation:ccnspin .8s linear infinite}' +
+    '@keyframes ccnspin{to{transform:rotate(360deg)}}';
+  document.head.appendChild(css);
+})();
+function ccNotifTime(ts) {
+  if (!ts) return '';
+  var d = new Date(typeof ts === 'number' ? ts : (Number(ts) || ts));
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
 }
-// Direction badge for a bell row (Dec 1, 2026 — Conversations
-// parity, same as conversations.html's notifDir): flags created
-// after Dec 1 carry `dir`; older stored flags fall back to type.
-function ccNotifDir(f){
-  if(!f) return '';
+function ccNotifPhone(p) {
+  var d = String(p || '').replace(/\D/g, '');
+  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+  return d.length === 10 ? '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) : String(p || '');
+}
+function ccNotifDir(f) {
+  if (!f) return '';
   var d = f.dir || '';
-  if(d === 'in' || d === 'out' || d === 'call') return d;
-  var t = f.type || '';
-  if(t === 'stuck-call') return 'call';
-  if(t === 'engine-stall' || t === 'hl-sync-failed') return '';
-  if(f.inboundId || f.inboundAt) return 'in';
+  if (d === 'in' || d === 'out' || d === 'call') return d;
+  var t = String(f.type || '');
+  if (/call/.test(t)) return 'call';
+  if (t === 'engine-stall') return '';
+  if (f.inboundId || f.inboundAt) return 'in';
   return '';
 }
-function ccNotifDirLabel(f){
-  var d = ccNotifDir(f);
-  if(d === 'in') return '↙ Inbound';
-  if(d === 'out') return '↗ Outbound';
-  if(d === 'call') return 'Call';
-  return '';
+/* Plain words for a call alert — never the watchdog's internal type
+   or trail ("Call stuck unbridged 83s — last event: ...; AMD: ...").
+   The flag itself carries who answered (agentAnswered / sellerHuman)
+   and the last event, so the sentence is translated from those facts
+   only — "caller hung up" is said only when the record shows a
+   hangup with nobody answering. */
+function ccNotifCallLabel(f) {
+  var t = String(f.type || '');
+  var s = (t + ' ' + String(f.preview || '') + ' ' + String(f.lastEvent || '')).toLowerCase();
+  if (t === 'silent-call') return '📞 Seller answered, call never connected';
+  if (/hangup|hung.?up/.test(String(f.lastEvent || '').toLowerCase()) && f.agentAnswered !== true)
+    return '📞 Caller hung up before it was answered';
+  if (t === 'stuck-call') {
+    if (f.sellerHuman === true && f.agentAnswered !== true) return '📞 Seller picked up, your side never connected';
+    if (f.agentAnswered === true && f.sellerHuman !== true) return '📞 You answered, seller side never came through';
+    if (f.agentAnswered === true && f.sellerHuman === true) return '📞 Both sides answered, audio never connected';
+    return '📞 Call rang and never connected';
+  }
+  if (/missed|no.?answer|unanswered/.test(s)) return '📞 Missed call';
+  if (/voicemail/.test(s)) return '📞 Voicemail';
+  if (/outbound/.test(s)) return '📞 Outbound call';
+  return '📞 Inbound call';
 }
-function renderCcNotifPanel(){
+function ccNotifThreadKey(f) {
+  var d = String((f && f.phone) || '').replace(/\D/g, '');
+  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+  if (d.length === 10) return '1' + d;
+  var k = String((f && f.key) || '').replace(/\D/g, '');
+  if (k.length === 11 && k.charAt(0) === '1') k = k.slice(1);
+  return k.length === 10 ? '1' + k : '';
+}
+function renderCcNotifPanel() {
   var panel = document.getElementById('ccNotifPanel');
-  if(!panel) return;
-  var flags = ccNotifFlags || [];
-  var resolved = ccNotifResolvedFlags || [];
-  function row(f, muted){
-    var who = f.name || (f.phone ? f.phone : '') || 'Alert';
-    var prev = f.preview || f.message || f.reason || '';
-    // Dec 1, 2026 (Conversations parity): watchdog flags carry
-    // `flaggedAt`, not `at` — reading `at` first made every row
-    // time-less. Direction + time render on the meta line, the way
-    // HighLevel shows them.
-    var when = f.flaggedAt || f.at || f.createdAt || f.updatedAt || 0;
-    var dirLabel = ccNotifDirLabel(f);
-    var meta = '';
-    if(dirLabel || when){
-      meta = '<div class="n-meta">' +
-        (dirLabel ? '<span class="n-dir">' + esc(dirLabel) + '</span>' : '') +
-        (when ? '<span class="n-time">' + esc(ccNotifTime(when)) + '</span>' : '') +
-        '</div>';
+  if (!panel) return;
+  var flags = ccNotifFlags || [], resolved = ccNotifResolvedFlags || [];
+  var busy = ccNotifMeta.busy;
+  function row(f, muted) {
+    var dir = ccNotifDir(f);
+    var phone = ccNotifPhone(f.phone);
+    var name = String(f.name || '').trim();
+    if (name && name.replace(/\D/g, '').length >= 10 && !/[A-Za-z]/.test(name)) name = '';
+    var when = (dir === 'call' && (f.startedAt || f.endedAt)) || f.flaggedAt || f.at || f.createdAt || f.updatedAt || 0;
+    var market = (typeof ccpMarketLabel === 'function') ? ccpMarketLabel(f.market || f.marketId || '') : (f.market || '');
+    var prev = String(f.preview || f.message || f.reason || '');
+    var title, meta = [];
+    if (dir === 'call') {
+      title = ccNotifCallLabel(f) + (name ? ' — ' + name : (phone ? ' — ' + phone : ''));
+      if (name && phone) meta.push(phone);
+      if (market) meta.push(market);
+      if (when) meta.push(ccNotifTime(when));
+      /* Watchdog call previews carry internal ids/state — the plain
+         seller/number/market/time line above is the alert. */
+      prev = '';
+    } else {
+      title = name || phone || (f.type === 'engine-stall' ? 'Sends stalled' + (market ? ' — ' + market : '') : 'Alert');
+      if (dir === 'in') meta.push('↙ Inbound');
+      if (dir === 'out') meta.push('↗ Outbound');
+      if (name && phone) meta.push(phone);
+      if (market && f.type !== 'engine-stall') meta.push(market);
+      if (when) meta.push(ccNotifTime(when));
     }
-    return '<div class="ccn-item' + (muted ? ' resolved' : '') + '" role="button" tabindex="0" data-ccn-key="' + esc(f.key || '') + '" data-ccn-phone="' + esc(f.phone || '') + '" data-ccn-type="' + esc(f.type || '') + '" data-ccn-preview="' + esc(prev) + '" title="Tap to open conversation"><div class="n-body"><div class="n-name">' + esc(who) + '</div>' +
+    return '<div class="ccn-item' + (muted ? ' resolved' : '') + '" role="button" tabindex="0"' +
+      ' data-ccn-thread="' + esc(ccNotifThreadKey(f)) + '" data-ccn-type="' + esc(f.type || '') + '"' +
+      ' data-ccn-preview="' + esc(prev || title) + '" title="Tap to open the conversation">' +
+      '<div class="n-body"><div class="n-name">' + esc(title) + '</div>' +
       (prev ? '<div class="n-prev">' + esc(prev) + '</div>' : '') +
-      meta +
-      '</div><span class="n-go" aria-hidden="true">›</span><button type="button" class="n-x" data-ccn-dismiss="' + esc(f.id || '') + '" title="Dismiss">✕</button></div>';
+      (meta.length ? '<div class="n-meta">' + meta.map(function (m) { return '<span>' + esc(m) + '</span>'; }).join('<span>·</span>') + '</div>' : '') +
+      '</div><span aria-hidden="true" style="color:#7a9cc6">›</span>' +
+      (!muted && f.id ? '<button type="button" class="n-x" data-ccn-dismiss="' + esc(f.id) + '" title="Mark read">✕</button>' : '') +
+      '</div>';
   }
-  // L5 round 3 (Nov 28, 2026): the header row itself carries
-  // data-ccn-close — the old markup put it only on the ✕ button, so
-  // clicking the "Alerts" text had NO close path (the panel click
-  // handler only closed on [data-ccn-close], and the outside-click
-  // handler ignores clicks inside the panel). Close-only: the header
-  // is only reachable while the panel is open, so it can never open it.
-  var html = '<div class="ccn-head" data-ccn-close="1" title="Close alerts"><span>Alerts</span><button type="button" class="n-x" data-ccn-close="1" title="Close alerts">✕</button></div>';
-  if(!flags.length && !resolved.length){
-    html += '<div class="ccn-empty">No open alerts.</div>';
+  /* Refresh sits INSIDE the panel header, right next to "Alerts"
+     (Troy's screenshot, Dec 10 ~9:42 PM) — not buried below it. */
+  var html = '<div class="ccn-head"><span>Alerts</span>' +
+    '<button type="button" class="ccn-btn" data-ccn-refresh="1" title="Re-fetch alerts now — no page reload"' + (busy ? ' disabled' : '') + '>' +
+    (busy === 'refresh' ? '<span class="ccn-spin">↻</span> Refreshing…' : '↻ Refresh') + '</button>' +
+    '<span style="flex:1"></span>' +
+    (flags.length ? '<span style="font-size:12px;color:#7a9cc6">' + flags.length + ' open</span>' : '') +
+    '<button type="button" class="n-x" data-ccn-close="1" title="Close alerts">✕</button></div>';
+  html += '<div class="ccn-tools">' +
+    (flags.length
+      ? '<button type="button" class="ccn-btn" data-ccn-readall="1"' + (busy ? ' disabled' : '') + '>' +
+        (busy === 'readall' ? '<span class="ccn-spin">↻</span> Clearing…' : '✓ Mark all read (' + flags.length + ')') + '</button>'
+      : '<span style="font-size:12px;color:#7a9cc6">All clear.</span>') +
+    '</div>';
+  if (!ccNotifMeta.everLoaded && !ccNotifMeta.error) {
+    html += '<div class="ccn-empty"><span class="ccn-spin">↻</span> Loading alerts…</div>';
+  } else if (!flags.length) {
+    html += '<div class="ccn-empty">' + (ccNotifMeta.error && !ccNotifMeta.everLoaded
+      ? 'Alerts could not load — tap Refresh to try again.' : 'No open alerts.') + '</div>';
   } else {
-    if(!flags.length) html += '<div class="ccn-empty">No open alerts.</div>';
-    html += flags.map(function(f){ return row(f, false); }).join('');
-    if(resolved.length){
-      html += '<div class="ccn-resolved-head">Resolved</div>' +
-        resolved.map(function(f){ return row(f, true); }).join('');
-    }
+    html += flags.map(function (f) { return row(f, false); }).join('');
   }
+  if (resolved.length) {
+    html += '<div class="ccn-resolved-head">Resolved</div>' +
+      resolved.slice(0, 20).map(function (f) { return row(f, true); }).join('');
+  }
+  html += '<div class="ccn-updated' + (ccNotifMeta.error ? ' err' : '') + '" role="status">' +
+    esc(ccNotifMeta.error
+      ? ('Refresh failed (' + ccNotifMeta.error + ')' + (ccNotifMeta.loadedAt ? ' — showing alerts from ' + ccNotifTime(ccNotifMeta.loadedAt) : ''))
+      : (ccNotifMeta.loadedAt ? 'Updated ' + ccNotifTime(ccNotifMeta.loadedAt) : '')) + '</div>';
   panel.innerHTML = html;
 }
-function closeCcNotifPanel(){
+function ccNotifPanelOpen() {
   var p = document.getElementById('ccNotifPanel');
-  if(p) p.classList.add('hidden');
+  return !!p && !p.hidden && !p.classList.contains('hidden');
 }
-async function loadCcBell(){
-  // Generation guard (Nov 28, 2026 — defect 6, second-click): the
-  // 60s tick's fetch may already be in flight when a dismiss fires.
-  // That fetch predates the dismiss, so its payload still carries
-  // the dismissed flag — if it resolves after the post-dismiss
-  // reload, it must not re-render the row back (badge included).
-  // The counter lives on the function itself (no new global) so a
-  // stale response is dropped, never applied.
+function closeCcNotifPanel() {
+  var p = document.getElementById('ccNotifPanel');
+  if (p) { p.hidden = true; p.classList.add('hidden'); }
+}
+function openCcNotifPanel() {
+  var p = document.getElementById('ccNotifPanel');
+  if (!p) return;
+  renderCcNotifPanel();
+  p.hidden = false; p.classList.remove('hidden');
+}
+async function loadCcBell() {
   var myGen = (loadCcBell.gen = (loadCcBell.gen || 0) + 1);
-  var btn = document.getElementById('ccNotifBtn');
   var c = document.getElementById('ccNotifCount');
-  if (!btn || !c) return;
+  if (!document.getElementById('ccNotifBtn') || !c) return;
+  if (!ccNotifMeta.busy) { ccNotifMeta.busy = 'refresh'; renderCcNotifPanel(); }
   try {
-    var res = await fetch('/.netlify/functions/cc-conversations-api?action=notifications', { credentials: 'include' });
-    if(!res.ok) throw new Error('HTTP ' + res.status);
+    var res = await fetch('/.netlify/functions/cc-conversations-api?action=notifications', { credentials: 'include', cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
     var d = await res.json();
-    if (myGen !== loadCcBell.gen) return; // a newer load started — its data owns the panel
-    // Badge === open flags, by construction: the endpoint returns
-    // open groups in `flags` and resolved-only groups separately,
-    // with openCount === flags.length. Fall back to counting the
-    // open groups ourselves if openCount is absent.
-    var open = Array.isArray(d && d.flags) ? d.flags : [];
-    var n = (d && typeof d.openCount === 'number') ? d.openCount : open.length;
-    ccNotifFlags = open;
+    if (myGen !== loadCcBell.gen) return;
+    ccNotifFlags = Array.isArray(d && d.flags) ? d.flags : [];
     ccNotifResolvedFlags = Array.isArray(d && d.resolvedFlags) ? d.resolvedFlags : [];
+    var n = (d && typeof d.openCount === 'number') ? d.openCount : ccNotifFlags.length;
     c.textContent = String(n);
     c.style.display = '';
-    renderCcNotifPanel();
+    ccNotifMeta.loadedAt = Date.now();
+    ccNotifMeta.error = null;
+    ccNotifMeta.everLoaded = true;
   } catch (e) {
-    if (myGen !== loadCcBell.gen) return; // a stale failure must not zero the badge while a newer load is in flight
-    // Fail-soft, but honest: no number is shown as a stale number.
-    // Zero open flags is the only safe reading of a failed fetch.
-    ccNotifFlags = [];
-    ccNotifResolvedFlags = [];
-    c.textContent = '0';
-    c.style.display = '';
-    renderCcNotifPanel();
+    if (myGen !== loadCcBell.gen) return;
+    ccNotifMeta.error = String((e && e.message) || e).slice(0, 60);
+    /* Never a fake 0: no successful load yet reads "—"; after one,
+       the badge keeps the last real count and the panel says when. */
+    if (!ccNotifMeta.everLoaded) c.textContent = '—';
+  } finally {
+    if (myGen === loadCcBell.gen) {
+      if (ccNotifMeta.busy === 'refresh') ccNotifMeta.busy = null;
+      renderCcNotifPanel();
+    }
   }
 }
-function openCcNotifThread(item){
-  if((item.getAttribute('data-ccn-type') || '') === 'engine-stall'){
-    toast(item.getAttribute('data-ccn-preview') || 'Sends stalled for this market.');
-    return;
-  }
-  var phone = item.getAttribute('data-ccn-phone') || '';
-  var key = item.getAttribute('data-ccn-key') || '';
-  var target = phone || key;
-  if(!target){ toast('No conversation attached to this alert.'); return; }
-  window.location.href = '/conversations.html?thread=' + encodeURIComponent(target);
+async function ccNotifDismissIds(ids) {
+  var res = await fetch('/.netlify/functions/cc-conversations-api?action=notification-dismiss', {
+    method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'notification-dismiss', id: ids.join(',') })
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json().catch(function () { return {}; });
 }
+function ccNotifSay(msg) {
+  if (typeof toast === 'function') toast(msg);
+  else if (typeof ccToast === 'function') ccToast(msg);
+}
+async function ccNotifMarkAllRead() {
+  var ids = [];
+  (ccNotifFlags || []).forEach(function (f) {
+    String(f.id || '').split(',').forEach(function (id) { if (id.trim()) ids.push(id.trim()); });
+  });
+  if (!ids.length) return;
+  if (!confirm('Mark all ' + ccNotifFlags.length + ' open alerts read? They move to Resolved — no seller message is touched.')) return;
+  ccNotifMeta.busy = 'readall';
+  renderCcNotifPanel();
+  try {
+    /* Chunks of 25: the server dismisses sequentially, so one giant
+       call could hit the function timeout with the job half done and
+       no answer. A failed chunk stops and the re-read shows exactly
+       what is still open. */
+    for (var i = 0; i < ids.length; i += 25) await ccNotifDismissIds(ids.slice(i, i + 25));
+    ccNotifMeta.busy = null;
+    await loadCcBell();
+    ccNotifSay('All alerts marked read.');
+  } catch (e) {
+    ccNotifMeta.busy = null;
+    ccNotifMeta.error = 'mark-all stopped: ' + String((e && e.message) || e).slice(0, 50);
+    await loadCcBell();
+  }
+}
+function wireCcNotifPanel() {
+  var btn = document.getElementById('ccNotifBtn');
+  var panel = document.getElementById('ccNotifPanel');
+  if (!btn || !panel || btn.dataset.ccnWired) return;
+  btn.dataset.ccnWired = '1';
+  closeCcNotifPanel();
+  btn.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    if (ccNotifPanelOpen()) closeCcNotifPanel();
+    else { openCcNotifPanel(); loadCcBell(); }
+  });
+  panel.addEventListener('click', async function (ev) {
+    var t = ev.target;
+    var pick = function (sel) { return t && t.closest ? t.closest(sel) : null; };
+    if (pick('[data-ccn-close]')) { closeCcNotifPanel(); return; }
+    if (pick('[data-ccn-refresh]')) { ev.stopPropagation(); loadCcBell(); return; }
+    if (pick('[data-ccn-readall]')) { ev.stopPropagation(); ccNotifMarkAllRead(); return; }
+    var dis = pick('[data-ccn-dismiss]');
+    if (dis) {
+      ev.stopPropagation();
+      dis.disabled = true;
+      try { await ccNotifDismissIds([dis.getAttribute('data-ccn-dismiss')]); await loadCcBell(); }
+      catch (e) { ccNotifMeta.error = 'dismiss failed: ' + String((e && e.message) || e).slice(0, 50); renderCcNotifPanel(); }
+      return;
+    }
+    var item = pick('.ccn-item');
+    if (!item) return;
+    if ((item.getAttribute('data-ccn-type') || '') === 'engine-stall') {
+      ccNotifSay(item.getAttribute('data-ccn-preview') || 'Sends stalled for this market.');
+      return;
+    }
+    var thread = item.getAttribute('data-ccn-thread') || '';
+    if (thread) { window.location.href = '/conversations.html?thread=' + encodeURIComponent(thread); return; }
+    ccNotifSay('No conversation attached to this alert.');
+  });
+  document.addEventListener('click', function (ev) {
+    if (!ccNotifPanelOpen()) return;
+    var t = ev.target;
+    if (t && t.closest && (t.closest('#ccNotifPanel') || t.closest('#ccNotifBtn'))) return;
+    closeCcNotifPanel();
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') closeCcNotifPanel();
+  });
+  renderCcNotifPanel();
+}
+
 /* Market pills from the live CC workflows list (Nov 28, 2026 —
    sweep defect 6): Published → ● LIVE, otherwise DRAFT; "—" when
    the list cannot be read, never a stale hardcoded label. The
@@ -8741,7 +8937,7 @@ document.addEventListener('DOMContentLoaded', function(){
   // the empty #ccNotifCount span rendered as a bare orange dot.
   // loadCcBell/loadCcPushHealth are async + fail-soft, so calling them
   // first costs nothing and nothing else can starve them.
-  loadCcBell(); loadCcPushHealth(); loadMarketPills();
+  wireCcNotifPanel(); loadCcBell(); loadCcPushHealth(); loadMarketPills();
   // The badge is recomputed on a tick, not just on load (Nov 28,
   // 2026 — sweep defect 5): a badge read once at 8 PM is stale by
   // 9 PM. A failed tick reads as 0, never as the old number.
@@ -8755,40 +8951,7 @@ document.addEventListener('DOMContentLoaded', function(){
   // defect 5): it must NEVER navigate to Conversations. Close paths:
   // bell toggle, the panel header row, the panel ✕, Escape, or a click
   // outside the panel.
-  var nb = document.getElementById('ccNotifBtn');
-  if (nb) nb.addEventListener('click', function(){
-    var p = document.getElementById('ccNotifPanel');
-    if(p) p.classList.toggle('hidden');
-  });
-  document.addEventListener('click', function(ev){
-    var panel = document.getElementById('ccNotifPanel');
-    if(!panel || panel.classList.contains('hidden')) return;
-    var t = ev.target;
-    if(t && t.closest && (t.closest('#ccNotifPanel') || t.closest('#ccNotifBtn'))) return;
-    panel.classList.add('hidden');
-  });
-  document.addEventListener('keydown', function(ev){
-    if(ev.key === 'Escape') closeCcNotifPanel();
-  });
-  var ccp = document.getElementById('ccNotifPanel');
-  if (ccp) ccp.addEventListener('click', function(ev){
-    var closeBtn = ev.target.closest ? ev.target.closest('[data-ccn-close]') : null;
-    if(closeBtn){ closeCcNotifPanel(); return; }
-    var dis = ev.target.closest ? ev.target.closest('[data-ccn-dismiss]') : null;
-    if(dis){
-      var id = dis.getAttribute('data-ccn-dismiss');
-      if(id){
-        fetch('/.netlify/functions/cc-conversations-api', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'notification-dismiss', id: id }) })
-          .then(function(){ loadCcBell(); })
-          .catch(function(e){ toast('Could not dismiss: ' + (e && e.message ? e.message : e)); });
-      }
-      return;
-    }
-    var item = ev.target.closest ? ev.target.closest('.ccn-item') : null;
-    if(!item) return;
-    closeCcNotifPanel();
-    openCcNotifThread(item);
-  });
+  wireCcNotifPanel();
 });
 
 /* ============ XLEADS-STYLE FILTER DRAWER ============ */
@@ -9554,253 +9717,96 @@ function renderContracts(){
 }
 function renderExtras(){ renderHitList(); renderContracts(); renderPipelineStrip(); }
 
-/* ---- Pipeline strip: today's LIVE action from the new HighLevel CRM ----
-   Data comes from a function on the BOT site (profound-nasturtium-bdce9c),
-   which already holds the HighLevel token — this dashboard holds NO token.
-   The strip key lives ONLY server-side: the dashboard's own
-   pipeline-activity-proxy function reads PIPELINE_STRIP_KEY from Netlify
-   env (same value as on the bot site) and forwards the request. The browser
-   never sees the key — no paste field, and the key itself is never stored
-   in the browser (only the strip's own numbers are cached — see below).
-   No key / wrong key
-   degrades to a quiet note — the rest of the dashboard never breaks. */
-function pipelineStripUrl(){ return '/.netlify/functions/pipeline-activity-proxy'; }
-function pipelineStripTime(iso){
-  if(!iso) return '';
-  const d = new Date(iso); if(isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
-}
-/* Day + time for the next-appointment line (Dec 1, 2026 — one-clean-fix):
-   the next booking is usually NOT today, so a bare time ("8:00 AM")
-   would mislead — "Wed, Dec 2, 8:00 AM" names the day. */
-function pipelineStripDayTime(iso){
-  if(!iso) return '';
-  const d = new Date(iso); if(isNaN(d.getTime())) return '';
-  return d.toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
-}
-function pipelineStripConnectNote(msg){
-  const zone = ccEl('pipelineStripZone'); if(!zone) return;
-  let h = '<div class="sec-title">📡 Today\'s Pipeline <span class="badge gray" style="font-size:10px">NOT CONNECTED</span></div>';
-  h += '<div class="card" style="margin-bottom:8px"><div style="font-size:13px;color:var(--muted)">' + esc(msg) + '</div>';
+/* ---- Today's Pipeline strip — Command Center only (Dec 10, 2026) ----
+   One pipeline (cc-pipeline-api, the same board as Pipeline / KPI /
+   Acquisitions) + today's messaging census. The outside proxy, its
+   cached numbers, its partial/floor-count notes and the
+   outside under-contract tile are gone; the old browser cache is
+   purged on first load so yesterday's outside numbers can never
+   paint again. First paint is loading, a failed fetch says so, a
+   failed refresh keeps the last real board. Names sit ON the tiles. */
+try{ localStorage.removeItem('cc_pipeline_strip_last_good'); }catch(e){}
+var ccStrip = { board:null, stats:null, boardError:null, statsError:null, loading:true, loadedAt:null };
+function pipelineStripRender(){
+  var zone = ccEl('pipelineStripZone'); if(!zone) return;
+  var b = ccStrip.board;
+  if(!b){
+    zone.innerHTML = '<div class="sec-title">📡 Today\'s Pipeline <span class="badge gray" style="font-size:10px">'
+      + (ccStrip.boardError ? 'COULD NOT LOAD' : 'LOADING…') + '</span></div>'
+      + '<div class="card" style="margin-bottom:8px"><div style="font-size:13px;color:var(--muted)">'
+      + (ccStrip.boardError
+          ? 'Your Command Center pipeline could not load (' + esc(ccStrip.boardError) + '). Your saved leads below are unaffected.'
+          : 'Loading your Command Center pipeline…')
+      + '</div>' + (ccStrip.boardError ? '<div style="margin-top:10px"><button class="btn small" onclick="renderPipelineStrip(true)">↻ Retry</button></div>' : '')
+      + '</div>';
+    return;
+  }
+  var st = ccStrip.stats;
+  var cell = function(v){ return (v === null || v === undefined) ? (ccStrip.statsError ? '—' : '…') : v; };
+  var detail = function(lines){
+    return lines.length ? '<div style="font-size:12px;color:var(--muted);margin-top:8px;line-height:1.55">'
+      + lines.map(function(l){ return '<div>' + esc(l) + '</div>'; }).join('') + '</div>' : '';
+  };
+  var booked = b.bookedToday;
+  var bookedLines = booked.appointments.length
+    ? booked.appointments.map(function(a){ return (a.name || a.title) + (a.startTime ? ' · ' + ccpWhenEt(a.startTime, true) : ''); })
+    : booked.names.slice();
+  if(!bookedLines.length && booked.count === 0) bookedLines = ['Nobody booked yet today'];
+  var todayLines = b.todayAppointments.map(function(a){
+    return (a.startTime ? ccpWhenEt(a.startTime) + ' — ' : '') + (a.name || a.title || 'Seller call')
+      + (a.address ? ' · ' + a.address : '');
+  });
+  if(!todayLines.length) todayLines = ['Nothing happening today'];
+  var ucDeals = b.deals.filter(function(d){ return d.stageId === 'under-contract'; });
+  var ucLines = ucDeals.map(function(d){ return [d.name, d.address].filter(Boolean).join(' — '); });
+  if(!ucLines.length) ucLines = b.underContract.names.slice();
+  if(!ucLines.length) ucLines = ['No signed contracts yet'];
+  var ucTotal = ccpStageTotal(b, 'under-contract');
+  var h = '<div class="sec-title">📡 Today\'s Pipeline <span class="badge green" style="font-size:10px">COMMAND CENTER</span></div><div class="cards" style="margin-bottom:8px">';
+  h += '<div class="card"><div class="num">' + cell(st && st.replies) + '</div><div class="lbl">💬 Seller replies today</div></div>';
+  h += '<div class="card"><div class="num">' + cell(st && st.messages) + '</div><div class="lbl">💬 Messages today</div></div>';
+  h += '<div class="card"><div class="num">' + (booked.count == null ? '—' : booked.count) + '</div><div class="lbl">📅 Booked today</div>' + detail(bookedLines) + '</div>';
+  h += '<div class="card"><div class="num">' + b.todayAppointments.length + '</div><div class="lbl">📞 Appointments today</div>' + detail(todayLines) + '</div>';
+  h += '<div class="card"><div class="num">' + (ucTotal == null ? '—' : ucTotal) + '</div><div class="lbl">📝 Under Contract</div>' + detail(ucLines) + '</div>';
   h += '</div>';
+  var foot = ccStrip.loadedAt ? 'Updated ' + ccpWhenEt(ccStrip.loadedAt) : '';
+  if(b.stale) foot += ' · last good board — a fresh scan timed out';
+  if(ccStrip.boardError) foot += ' · refresh failed (' + ccStrip.boardError + ') — showing the last board';
+  if(ccStrip.statsError) foot += ' · replies/messages unavailable right now';
+  h += '<div style="display:flex;gap:10px;align-items:center;margin:-2px 0 8px;flex-wrap:wrap"><span style="font-size:11px;color:var(--muted2)">' + esc(foot) + '</span>'
+    + '<button class="btn small ghost" ' + (ccStrip.loading ? 'disabled ' : '') + 'onclick="renderPipelineStrip(true)">' + (ccStrip.loading ? '↻ Loading…' : '↻ Refresh') + '</button>'
+    + '<a class="btn small ghost" href="/pipeline.html" style="text-decoration:none">📊 Open Pipeline</a></div>';
   zone.innerHTML = h;
 }
-/* Last-good cache (Nov 19, 2026): the upstream feed occasionally answers
-   with a Netlify "Inactivity Timeout" HTML page instead of JSON while its
-   compute spins up, and one bad response used to leave the strip
-   UNAVAILABLE until a manual Retry — even though good numbers existed.
-   Now every good payload is cached locally; a cached strip renders
-   instantly on load, the live fetch retries before giving up, and a
-   failed refresh keeps the last known numbers (labeled as such) instead
-   of blanking. UNAVAILABLE only shows when nothing good was ever seen.
-   Only the strip's own numbers are cached — never the strip key. */
-var PIPELINE_STRIP_CACHE_KEY = 'cc_pipeline_strip_last_good';
-var PIPELINE_STRIP_RETRY_DELAY_MS = 3000;
-function pipelineStripLoadCache(){
-  try{
-    const raw = localStorage.getItem(PIPELINE_STRIP_CACHE_KEY);
-    if(!raw) return null;
-    const entry = JSON.parse(raw);
-    if(!entry || !entry.payload || (entry.payload.outcome !== 'ok' && entry.payload.outcome !== 'partial')) return null;
-    return entry;
-  }catch(e){ return null; }
-}
-function pipelineStripSaveCache(d){
-  // The cache holds ONLY the CRM figures (booked / under contract).
-  // Replies + messages are stats-owned and are NEVER cached (Nov 28,
-  // 2026 — sweep defect 1): the old save wrote the merged CC numbers
-  // back into the cache, so the next load rendered yesterday's
-  // figures under the feed's old timestamp as if they were live.
-  try{
-    const clean = Object.assign({}, d);
-    delete clean.repliesToday;
-    delete clean.messagesToday;
-    localStorage.setItem(PIPELINE_STRIP_CACHE_KEY, JSON.stringify({ payload: clean, savedAt: new Date().toISOString() }));
-  }
-  catch(e){ /* storage blocked/full — the live render still stands */ }
-}
-function pipelineStripUnavailable(zone, msg){
-  zone.innerHTML = '<div class="sec-title">📡 Today\'s Pipeline <span class="badge gray" style="font-size:10px">UNAVAILABLE</span></div>'
-    + '<div class="card" style="margin-bottom:8px"><div style="font-size:13px;color:var(--muted)">' + esc(msg) + '</div>'
-    + '<div style="margin-top:10px"><button class="btn small" onclick="renderPipelineStrip()">🔄 Retry</button></div></div>';
-}
-async function pipelineStripFetchOnce(){
-  let resp;
-  try{ resp = await fetch(pipelineStripUrl()); }
-  catch(e){ return { kind: 'fail', reason: 'unreachable' }; }
-  if(resp.status === 429) return { kind: 'fail', reason: 'rate-limited' };
-  if(resp.status === 401) return { kind: 'connect', status: 401 };
-  if(resp.status === 503) return { kind: 'connect', status: 503 };
-  let d = null;
-  try{ d = await resp.json(); }catch(e){ d = null; }
-  if(!d || (d.outcome !== 'ok' && d.outcome !== 'partial')) return { kind: 'fail', reason: 'unexpected' };
-  return { kind: 'ok', d: d };
-}
-/* ---- SMS figures: ONE source (Nov 28, 2026 — sweep defect 1) ----
-   Root cause of the flipping tiles: the strip rendered from TWO
-   sources that raced every load. The localStorage cache (no expiry —
-   savedAt was stored but never checked) painted the HL feed's
-   repliesToday = 0 immediately, with a LIVE badge and the feed's
-   lagged generatedAt timestamp (5:37 PM, then 6:10 PM, at 8:41 PM);
-   the CC stats fetch then overwrote it with the real 24/211 ~10s
-   later — or never did, when the stats fetch failed, leaving the
-   cached 0 on screen. Across 4 loads the race resolved differently
-   each time. Now the two SMS cards read ONE source only: the CC
-   stats action (same endpoint Conversations reads). They show "…"
-   while loading and "—" (never 0) when the stats fetch fails, and
-   the timestamp is the actual stats-fetch time. The HL feed and its
-   cache supply ONLY the CRM figures (booked / under contract). */
-var pipelineStripStats = { state: 'loading', replies: null, messages: null, asOf: null };
-var pipelineStripLastData = null;
-var pipelineStripLastStale = false;
-function pipelineStripStatsCell(v){
-  if(pipelineStripStats.state === 'ok') return (v === null || v === undefined) ? '—' : v;
-  if(pipelineStripStats.state === 'fail') return '—';
-  return '…';
-}
-function pipelineStripFetchStats(gen){
-  fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials: 'include' })
+var ccStripGen = 0;
+async function renderPipelineStrip(fresh){
+  if(!ccEl('pipelineStripZone')) return;
+  var gen = ++ccStripGen;
+  ccStrip.loading = true; pipelineStripRender();
+  var pBoard = ccpFetchBoard(30000, fresh === true).then(function(b){
+    if(gen !== ccStripGen) return;
+    ccStrip.board = b; window._ccBoard = b; ccStrip.boardError = null;
+  }).catch(function(e){
+    if(gen !== ccStripGen) return;
+    ccStrip.boardError = (e && e.name === 'AbortError') ? 'timed out after 30s' : String((e && e.message) || e).slice(0, 80);
+  });
+  var pStats = fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials:'include' })
     .then(function(r){ return r.ok ? r.json() : null; })
-    .then(function(s){
-      if(gen !== pipelineStripGen) return;
-      if(!s || !s.totals) throw new Error('bad stats payload');
-      pipelineStripStats = {
-        state: 'ok',
-        replies: (typeof s.totals.replies === 'number') ? s.totals.replies : null,
-        messages: (typeof s.totals.attempts === 'number')
-          ? s.totals.attempts
-          : ((s.totals.sent || 0) + (s.totals.failed || 0) + (s.totals.queued || 0)),
-        asOf: new Date().toISOString(),
+    .then(function(d){
+      if(gen !== ccStripGen) return;
+      if(!d || !d.totals) throw new Error('no census');
+      ccStrip.stats = {
+        replies: (typeof d.totals.replies === 'number') ? d.totals.replies : null,
+        messages: (typeof d.totals.attempts === 'number') ? d.totals.attempts
+          : ((d.totals.sent || 0) + (d.totals.failed || 0) + (d.totals.queued || 0))
       };
-      var zone = ccEl('pipelineStripZone');
-      if(zone && pipelineStripLastData) pipelineStripRenderData(zone, pipelineStripLastData, pipelineStripLastStale);
-    })
-    .catch(function(){
-      if(gen !== pipelineStripGen) return;
-      // Fail-soft, but honest: the real replies must never read as
-      // 0 anywhere, so a failed stats fetch shows "—", not the
-      // feed's 0 and not a stale cached figure.
-      pipelineStripStats = { state: 'fail', replies: null, messages: null, asOf: null };
-      var zone = ccEl('pipelineStripZone');
-      if(zone && pipelineStripLastData) pipelineStripRenderData(zone, pipelineStripLastData, pipelineStripLastStale);
-    });
-}
-function pipelineStripRenderData(zone, d, stale){
-  // Calm, honest badge (Dec 10, 2026): this strip's booked / under-
-  // contract figures come from the OLD system feed, which caps and
-  // rate-limits — a known limit, not an alarm. Muted badge, and the
-  // footnote below says plainly what may be incomplete.
-  const liveBadge = d.partial ? '<span class="badge gray" style="font-size:10px">OLD SYSTEM · PARTIAL</span>' : '<span class="badge green" style="font-size:10px">LIVE FROM CRM</span>';
-  const num = function(v){ return (v === null || v === undefined) ? '—' : v; };
-  let h = '<div class="sec-title">📡 Today\'s Pipeline ' + liveBadge + '</div><div class="cards" style="margin-bottom:8px">';
-  h += '<div class="card"><div class="num">' + pipelineStripStatsCell(pipelineStripStats.replies) + '</div><div class="lbl">💬 Seller replies today</div></div>';
-  h += '<div class="card"><div class="num">' + pipelineStripStatsCell(pipelineStripStats.messages) + '</div><div class="lbl">💬 Messages today</div></div>';
-  let bookedDetail = '';
-  if(d.bookedToday && d.bookedToday.length){
-    bookedDetail = '<div style="font-size:12px;color:var(--muted);margin-top:8px">' + d.bookedToday.map(function(b){
-      return '<div>' + esc(b.title) + (b.startTime ? ' · ' + esc(pipelineStripTime(b.startTime)) : '') + '</div>';
-    }).join('') + '</div>';
-  } else if(d.nextBooked && d.nextBooked.startTime){
-    // Dec 1, 2026 — one-clean-fix: "Booked Today" counts appointments
-    // CREATED today, so a booking made yesterday for tomorrow
-    // (Christiana Alston, Dec 2 8 AM, created Dec 1) reads as 0. The
-    // next upcoming live appointment shows instead, so the tile never
-    // looks empty while one is booked.
-    bookedDetail = '<div style="font-size:12px;color:var(--muted);margin-top:8px">Next: ' + esc(d.nextBooked.title || 'Seller call') + ' · ' + esc(pipelineStripDayTime(d.nextBooked.startTime)) + '</div>';
-  } else if(d.bookedCount === 0){
-    bookedDetail = '<div style="font-size:12px;color:var(--muted);margin-top:8px">Nothing booked yet today' + (d.happeningToday ? ' · ' + d.happeningToday + ' happening today' : '') + '</div>';
-  }
-  h += '<div class="card"><div class="num">' + num(d.bookedCount) + '</div><div class="lbl">📅 Booked today</div>' + bookedDetail + '</div>';
-  let ucDetail = '';
-  if(d.underContract && d.underContract.length){
-    ucDetail = '<div style="font-size:12px;color:var(--muted);margin-top:8px">' + d.underContract.map(function(u){
-      return '<div>' + esc(u.name) + '</div>';
-    }).join('') + '</div>';
-  }
-  h += '<div class="card"><div class="num">' + num(d.underContractCount) + '</div><div class="lbl">📝 Under Contract — CRM</div>' + ucDetail + '</div>';
-  h += '</div>';
-  // Timestamp is the ACTUAL stats-fetch time (Nov 28, 2026): the old
-  // foot used the feed's generatedAt, which lagged hours behind the
-  // load. While loading it says so; on a failed stats fetch it says
-  // the figures are unavailable instead of stamping a stale time.
-  let foot;
-  if(pipelineStripStats.state === 'ok') foot = 'As of ' + esc(pipelineStripTime(pipelineStripStats.asOf) || '') + ' ET';
-  else if(pipelineStripStats.state === 'fail') foot = 'Seller replies / messages unavailable — stats fetch failed';
-  else foot = 'Updating seller replies / messages…';
-  if(d.partial) foot += ' · Old-system feed is capped right now — booked / under-contract may be incomplete; replies and messages above are Command Center numbers.';
-  if(d.notes && d.notes.length){
-    // Raw upstream rate-limit warnings ("429 …") read as errors on the
-    // dashboard; the plain line above already says it. Other notes
-    // still show verbatim.
-    const shownNotes = d.notes.filter(function(n){ return !/429|rate.?limit|too many requests/i.test(String(n || '')); });
-    if(shownNotes.length) foot += ' · ' + esc(shownNotes.join(' · '));
-  }
-  h += '<div style="display:flex;gap:10px;align-items:center;margin:-2px 0 8px;flex-wrap:wrap"><span style="font-size:11px;color:var(--muted2)">' + foot + '</span>'
-    + '<button class="btn small ghost" onclick="renderPipelineStrip()">🔄 Refresh</button>'
-    + '</div>';
-  if(stale) h += '<div style="font-size:11px;color:var(--muted);margin:-2px 0 8px">⚠ Live refresh failed — showing the last known numbers as of ' + esc(pipelineStripTime(d.generatedAt) || '') + ' ET.</div>';
-  zone.innerHTML = h;
-}
-var pipelineStripGen = 0;
-async function renderPipelineStrip(){
-  const zone = ccEl('pipelineStripZone'); if(!zone) return;
-  // The stats fetch starts FIRST and in parallel with the feed
-  // (Nov 28, 2026): the two SMS cards must never wait on the CRM
-  // feed, and the feed must never paint their numbers. Generation-
-  // guarded: a Retry while a fetch is in flight must not let the
-  // stale fetch repaint over the fresh strip.
-  var gen = ++pipelineStripGen;
-  pipelineStripStats = { state: 'loading', replies: null, messages: null, asOf: null };
-  pipelineStripFetchStats(gen);
-  // No browser key: the proxy function holds PIPELINE_STRIP_KEY server-side.
-  const cached = pipelineStripLoadCache();
-  if(cached){
-    // Last known CRM numbers render immediately — no LOADING flash —
-    // while the live fetch below refreshes them in the background.
-    // The SMS cards stay "…" until the stats fetch lands: a cached
-    // strip never shows a stale replies/messages figure as live.
-    pipelineStripLastData = cached.payload;
-    pipelineStripLastStale = false;
-    pipelineStripRenderData(zone, cached.payload, false);
-  } else {
-    zone.innerHTML = '<div class="sec-title">📡 Today\'s Pipeline <span class="badge gray" style="font-size:10px">LOADING…</span></div>';
-  }
-  // The upstream feed sometimes answers with an "Inactivity Timeout" HTML
-  // page instead of JSON while it spins up; a retry seconds later succeeds.
-  // Try up to 3 times before falling back.
-  let result = null;
-  for(let attempt = 0; attempt < 3; attempt++){
-    if(attempt > 0) await new Promise(function(resolve){ setTimeout(resolve, PIPELINE_STRIP_RETRY_DELAY_MS); });
-    result = await pipelineStripFetchOnce();
-    if(result.kind !== 'fail') break;
-    // A 429 is a hard stop, not a retry cue (Dec 10, 2026): retrying
-    // 3 s later lands inside the same burst window and keeps it full.
-    if(result.reason === 'rate-limited') break;
-  }
-  if(result.kind === 'connect'){
-    if(result.status === 401) pipelineStripConnectNote('The strip key was rejected. Check the strip key in the server settings on this site and the bot site — the values must match.');
-    else pipelineStripConnectNote('The pipeline proxy is not configured yet. Add the strip key in the server settings on this site (same value as the bot site), then come back here.');
-    return;
-  }
-  if(result.kind === 'ok'){
-    pipelineStripSaveCache(result.d);
-    pipelineStripLastData = result.d;
-    pipelineStripLastStale = false;
-    pipelineStripRenderData(zone, result.d, false);
-    return;
-  }
-  // Every attempt failed: never blank a strip that has known-good numbers.
-  if(cached){
-    pipelineStripLastData = cached.payload;
-    pipelineStripLastStale = true;
-    pipelineStripRenderData(zone, cached.payload, true);
-    return;
-  }
-  pipelineStripUnavailable(zone, result.reason === 'rate-limited'
-    ? 'The old-system pipeline feed is rate-limited right now — it was not retried into the same window. Your saved leads below are unaffected; check back in a minute.'
-    : result.reason === 'unexpected'
-    ? 'Live pipeline returned an unexpected response — your saved leads below are unaffected.'
-    : 'Live pipeline is unreachable right now — your saved leads below are unaffected.');
+      ccStrip.statsError = null;
+    }).catch(function(){ if(gen === ccStripGen) ccStrip.statsError = 'unavailable'; });
+  await Promise.all([pBoard, pStats]);
+  if(gen !== ccStripGen) return;
+  ccStrip.loading = false;
+  if(ccStrip.board) ccStrip.loadedAt = new Date().toISOString();
+  pipelineStripRender();
 }
 
 /* ---- Seller Call Coach + Deal Sheet (injected into the lead view) ---- */

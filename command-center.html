@@ -255,6 +255,22 @@ a{color:var(--accent)}
   #dealSheetPrint td,#dealSheetPrint th{border-bottom:1px solid #ccc;padding:6px 4px;text-align:left}
   #dealSheetPrint td:last-child,#dealSheetPrint th:last-child{text-align:right}
 }
+/* Hit List on a phone (Dec 10, 2026 — Troy's 390px screen): the
+   six-column grid crushed the Offer/Sheet buttons off the edge.
+   Two columns, money and buttons wrap onto their own full-width
+   lines, buttons stay finger-size. */
+.hit-row .hit-actions{display:flex;gap:6px;flex-wrap:wrap}
+@media(max-width:760px){
+  .hit-row{grid-template-columns:26px 1fr;gap:6px 10px;padding:12px 2px}
+  .hit-row .score-badge{grid-column:2;justify-self:start}
+  .hit-row .amt{text-align:left;grid-column:2}
+  .hit-row .hit-actions{grid-column:1/-1}
+  .hit-row .hit-actions .mini-btn{flex:1;padding:10px 12px;font-size:13px}
+  .pipe-row{grid-template-columns:1fr 1fr;padding:14px 12px;gap:10px}
+  .cc-header{padding:16px 14px 12px} .cc-nav{padding:10px 12px 0}
+  .leads-grid{grid-template-columns:1fr}
+}
+@media(max-width:420px){ .pipe-row{grid-template-columns:1fr} }
 </style>
 <script>
 /* White-label branding hook — additive, fails safe to Troy's defaults.
@@ -335,6 +351,7 @@ a{color:var(--accent)}
 <script src="/assets/pwa.js" defer></script>
 <link rel="stylesheet" href="/cc-design.css">
 <script src="/cc-design.js" defer></script>
+<script src="/cc-account.js" defer></script>
 </head>
 <body>
 
@@ -342,11 +359,12 @@ a{color:var(--accent)}
   <img id="ccBrandLogo" src="/assets/dpb-logo.png" alt="Direct Property Buyers" style="height:52px;width:auto;display:block;margin-bottom:8px">
   <h1>🎯 ACQUISITION <span>COMMAND CENTER</span></h1>
   <div class="sub">
-    <span class="live-dot" id="liveDot"></span> <span id="liveLabel">LIVE</span>
+    <span class="live-dot" id="liveDot" style="background:var(--muted);box-shadow:none"></span> <span id="liveLabel">Loading…</span>
     <span id="ccBrandName">Direct Property Buyers</span>
     <span id="ccClock"></span>
-    <button class="mini-btn" id="ccNotifBtn" type="button" title="Notifications — open alerts">🔔 <span id="ccNotifCount">0</span></button>
+    <button class="mini-btn" id="ccNotifBtn" type="button" title="Notifications — open alerts">🔔 <span id="ccNotifCount">…</span></button>
     <span style="margin-left:auto"><a href="/index.html" style="color:var(--muted);font-size:13px">← Back to Dashboard</a></span>
+    <span data-cc-account></span>
   </div>
   <div id="ccNotifPanel" class="cc-notif-panel" hidden></div>
 </div>
@@ -361,9 +379,8 @@ a{color:var(--accent)}
   <a href="/kpi.html">📈 KPI Dashboard</a>
   <a href="/index.html?tab=masterbuyers" title="Master Buyers lives on the dashboard">📋 Master Buyers</a>
   <a href="/index.html?tab=dealrooms" title="Deal Rooms live on the dashboard">🏘️ Deal Rooms</a>
-  <a href="/bread-hl.html">🍞 Allister AI</a>
   <a href="/clients-admin.html">🏢 Resale Clients</a>
-  <button class="mini-btn" onclick="cmdkOpen()" title="Quick search — leads, deals, buyers (Cmd/Ctrl+K)">⌘K Search</button>
+  <button class="mini-btn" onclick="cmdkOpen()" title="Quick search — sellers, appointments, buyers (Cmd/Ctrl+K)">⌘K Search</button>
 </nav>
 <div id="feedErrors" class="err" style="display:none;padding:12px 28px 0"></div>
 
@@ -375,7 +392,7 @@ a{color:var(--accent)}
 </div>
 
 <!-- UNDER CONTRACT STRIP (Nov 11) — deals in contract stages, from the
-     overview feed (stage names resolved server-side via the pipelines
+     Command Center pipeline (stage names resolved server-side via the pipelines
      endpoint). Click a deal for its Deal Sheet. -->
 <div style="padding:0 28px 20px">
   <div class="panel" style="padding:16px 20px">
@@ -391,34 +408,34 @@ a{color:var(--accent)}
          computed; anything the data does not exist for shows "—" with
          the missing source named. Nothing here is invented: no spend
          feed exists, so cost-per-lead/deal cannot be computed; no
-         per-rep field exists in the CRM, so no per-rep scorecard. -->
+         rep assignment on deals yet, so no per-rep scorecard. -->
     <div class="panel" id="kpiPanel">
-      <h2>📊 KPI Dashboard <span class="refresh" onclick="loadOverview()">↻</span></h2>
+      <h2>📊 KPI Dashboard <span class="refresh" onclick="loadOverview(true)">↻</span></h2>
       <div class="kpi-grid" id="kpiGrid"><div class="loading">Loading KPIs…</div></div>
       <div style="margin-top:16px">
         <div style="font-weight:700;font-size:13px;margin-bottom:6px">Deals by stage <span style="font-weight:400;color:var(--muted);font-size:12px" id="stageCapLabel"></span></div>
         <div class="stage-bars" id="stageBars"><div class="loading">Loading…</div></div>
       </div>
       <div style="margin-top:16px">
-        <div style="font-weight:700;font-size:13px;margin-bottom:6px">Leads by source signal <span style="font-weight:400;color:var(--muted);font-size:12px">(top 9 loaded leads only — no spend per source exists, so ROI cannot be computed)</span></div>
-        <table class="kpi-table"><thead><tr><th>Source signal</th><th>Leads</th><th>Spend</th><th>ROI</th></tr></thead><tbody id="sourceRows"><tr><td colspan="4" class="na">Loading…</td></tr></tbody></table>
+        <div style="font-weight:700;font-size:13px;margin-bottom:6px">Deals by source <span style="font-weight:400;color:var(--muted);font-size:12px">(Command Center deals in hand — no spend per source exists, so ROI cannot be computed)</span></div>
+        <table class="kpi-table"><thead><tr><th>Source</th><th>Deals</th><th>Spend</th><th>ROI</th></tr></thead><tbody id="sourceRows"><tr><td colspan="4" class="na">Loading…</td></tr></tbody></table>
       </div>
       <div style="font-size:11px;color:var(--muted2);margin-top:14px;line-height:1.5" id="kpiFootnotes"></div>
     </div>
 
     <!-- STATS -->
     <div class="stats-row">
-      <div class="stat"><div class="n" id="statClosedVolume">$—</div><div class="l" id="statClosedVolumeLabel">Closed Volume</div></div>
-      <div class="stat"><div class="n" id="statCloseRate">—%</div><div class="l" id="statCloseRateLabel">Close Rate</div></div>
-      <div class="stat"><div class="n" id="statClosed">—</div><div class="l" id="statClosedLabel">Deals Closed</div></div>
+      <div class="stat"><div class="n" id="statClosedVolume">…</div><div class="l" id="statClosedVolumeLabel">Closed Volume</div></div>
+      <div class="stat"><div class="n" id="statCloseRate">…</div><div class="l" id="statCloseRateLabel">Appointments Set</div></div>
+      <div class="stat"><div class="n" id="statClosed">…</div><div class="l" id="statClosedLabel">Deals Closed</div></div>
       <div class="stat"><div class="n" id="statBuyers">…</div><div class="l">Active Buyers</div></div>
     </div>
 
     <!-- HOT LEADS -->
     <div class="panel">
-      <h2>🔥 Hot Leads <span class="refresh" onclick="loadOverview()">↻</span></h2>
-      <div style="font-size:12px;color:var(--muted);margin:-8px 0 12px">Ranked hottest first from CRM signals — no property lookup runs on its own. Enrichment costs ~2 data credits per lookup and only runs when you tap it. <span id="enrichCount">Enriched this session: 0</span></div>
-      <div style="margin-bottom:12px"><button class="btn" id="enrichAllBtn" onclick="enrichAllLeads()">🔍 Enrich all visible leads</button> <span style="font-size:12px;color:var(--muted)">≈ 2 credits × <span id="enrichAllCount">9</span> leads — asks first, never auto-runs.</span></div>
+      <h2>🔥 Hot Leads <span class="refresh" onclick="loadOverview(true)">↻</span></h2>
+      <div style="font-size:12px;color:var(--muted);margin:-8px 0 12px">Named sellers who replied, booked, or got an offer — closest to a contract first, newest activity first. No property lookup runs on its own; enrichment only runs when you tap it. <span id="enrichCount">Enriched this session: 0</span></div>
+      <div style="margin-bottom:12px"><button class="btn" id="enrichAllBtn" onclick="enrichAllLeads()">🔍 Enrich all visible leads</button> <span style="font-size:12px;color:var(--muted)">≈ 2 credits × <span id="enrichAllCount">…</span> leads — asks first, never auto-runs.</span></div>
       <div class="leads-grid" id="leadsGrid"><div class="loading">Loading pipeline leads…</div></div>
     </div>
 
@@ -427,8 +444,8 @@ a{color:var(--accent)}
          MAO / LAO where present, and one-tap Offer Mode / Deal Sheet.
          No new lookup runs here — values come from the feed + cache. -->
     <div class="panel">
-      <h2>🎯 Hit List — Top 5 <span class="refresh" onclick="loadOverview()">↻</span></h2>
-      <div style="font-size:12px;color:var(--muted);margin:-8px 0 12px">Hottest first by score. Offer opens Offer Mode; Sheet opens the printable Deal Sheet. Both use values already on file — no new lookup.</div>
+      <h2>🎯 Hit List — Top 5 <span class="refresh" onclick="loadOverview(true)">↻</span></h2>
+      <div style="font-size:12px;color:var(--muted);margin:-8px 0 12px">Closest to a contract first. Offer opens Offer Mode; Sheet opens the printable Deal Sheet. Both use values already on file — no new lookup.</div>
       <div id="hitListBody"><div class="loading">Loading hit list…</div></div>
     </div>
 
@@ -452,7 +469,8 @@ a{color:var(--accent)}
     <!-- MAP -->
     <div class="panel">
       <h2>🗺️ Lead Map</h2>
-      <div style="font-size:12px;color:var(--muted);margin:-8px 0 12px">Pins plot from lead addresses (free geocode) and properties you analyze — no hardcoded market center.</div>
+      <div style="font-size:12px;color:var(--muted);margin:-8px 0 12px">Pins plot only where a Command Center deal carries real coordinates — never a guessed pin. Properties you analyze pin here too.</div>
+      <div id="ccMapNote" style="font-size:12px;color:var(--muted);margin-bottom:8px">Loading deal pins…</div>
       <div id="ccMap"></div>
     </div>
   </div>
@@ -460,7 +478,7 @@ a{color:var(--accent)}
   <div class="cc-side">
     <!-- DEAL ALERTS -->
     <div class="panel">
-      <h2>🔔 Deal Alerts <span class="refresh" onclick="loadOverview()" title="Reload the overview feed these alerts come from">↻</span></h2>
+      <h2>🔔 Deal Alerts <span class="refresh" onclick="loadOverview(true)" title="Re-fetch the Command Center pipeline">↻</span></h2>
       <div class="alerts-feed" id="alertsFeed"><div class="loading">Loading alerts…</div></div>
     </div>
 
@@ -511,7 +529,7 @@ a{color:var(--accent)}
 <!-- ⌘K SEARCH (Nov 11) — quick search over loaded leads, deals, buyers -->
 <div id="cmdkOverlay" onclick="if(event.target===this)cmdkClose()">
   <div id="cmdkBox">
-    <input id="cmdkInput" type="text" placeholder="Search leads, deals, buyers…  (Esc to close)" autocomplete="off" oninput="cmdkOnInput()">
+    <input id="cmdkInput" type="text" placeholder="Search sellers, appointments, buyers…  (Esc to close)" autocomplete="off" oninput="cmdkOnInput()">
     <div id="cmdkResults"><div class="cmdk-group">Type to search — leads &amp; deals from this page, buyers from the master buyer index (loads once, on first search).</div></div>
   </div>
 </div>
@@ -551,14 +569,9 @@ function calcMAO(arv, repairs){
   return{mao,lao:Math.round(mao*0.70),tier:Math.round(t*1000)/10};
 }
 
-/* ============ HOT LEAD VALUE FALLBACK (Nov 11) ============
-   A live property lookup wins when it succeeds. When it returns nothing
-   (PR credits at 0, lookup fails), fall back to the ARV/MAO/LAO the comp
-   project already wrote to the contact in HighLevel — carried on the feed
-   as lead.arv / lead.mao / lead.lao (cc-data.js). The written MAO/LAO win
-   over a re-derived MAO: they were computed with the calibrated
-   multiplier, not the plain tier table. Nothing is invented: no feed
-   values means ARV/MAO/LAO stay null and the card still shows "—". */
+/* Hot lead values: a live property lookup you tapped wins; otherwise
+   the ARV/MAO/LAO already on the Command Center deal. Nothing is
+   invented — no values on file means the card shows "—". */
 function resolveLeadValues(lead, propArv){
   const feedArv=Number(lead&&lead.arv);
   const feedMao=Number(lead&&lead.mao);
@@ -566,9 +579,9 @@ function resolveLeadValues(lead, propArv){
   if(propArv&&propArv>0)return{arv:propArv,mao:null,lao:null,valueSrc:'property'};
   if(Number.isFinite(feedArv)&&feedArv>0){
     if(Number.isFinite(feedMao)&&feedMao>0&&Number.isFinite(feedLao)&&feedLao>0)
-      return{arv:feedArv,mao:feedMao,lao:feedLao,valueSrc:'hl'};
+      return{arv:feedArv,mao:feedMao,lao:feedLao,valueSrc:'cc'};
     const m=calcMAO(feedArv,30000);
-    return{arv:feedArv,mao:m.mao,lao:m.lao,valueSrc:'hl'};
+    return{arv:feedArv,mao:m.mao,lao:m.lao,valueSrc:'cc'};
   }
   return{arv:null,mao:null,lao:null,valueSrc:'none'};
 }
@@ -589,22 +602,20 @@ function setFeedHealth(errors){
     banner.style.display='none';banner.textContent='';banner.style.color='';
     return;
   }
-  /* Dec 10, 2026: ONE capped/partial old-system opportunities page is
-     a known limit, not a degraded Command Center — the red DEGRADED
-     banner fired for it while every Command Center number was fine.
-     Muted plain line; any other feed failure keeps the red banner. */
-  if(bad.length===1&&bad[0]==='opps'&&/page\(s\) failed|partial/i.test(String(errors.opps||''))){
+  /* A stale-but-real board is a plain muted line, not a red alarm;
+     a feed that did not answer at all is DEGRADED and says which. */
+  if(bad.length===1&&bad[0]==='stale'){
     dot.style.background='var(--green)';dot.style.boxShadow='0 0 10px var(--green)';
     label.textContent='LIVE';
     banner.style.display='block';banner.style.color='var(--muted)';
-    banner.textContent='Old-system deals feed is capped/partial right now — deal counts cover the fetched slice only. Command Center numbers are unaffected.';
+    banner.textContent='Showing the last good Command Center board — a fresh scan timed out. Refresh in a minute.';
     return;
   }
   banner.style.color='';
   dot.style.background='var(--red)';dot.style.boxShadow='0 0 10px var(--red)';
   label.textContent='DEGRADED';
   banner.style.display='block';
-  banner.textContent='⚠️ Feed issue ('+bad.join(', ')+') — numbers below may be stale. '+(errors[bad[0]]||'');
+  banner.textContent='⚠️ Could not load: '+bad.join(', ')+'. '+(errors[bad[0]]||'');
 }
 
 /* ==PURE== */
@@ -660,40 +671,201 @@ function ccNotifBadgeCount(payload) {
   if (!Number.isFinite(count) || count < 0) count = flags.length;
   return { count: count, flags: flags, resolved: resolved };
 }
-/* Close rate over the FETCHED basis whenever the feed is capped
-   (Nov 28, 2026): closed deals only exist inside the fetched slice,
-   so dividing by the 12,917 global total read 0% forever — the
-   sweep's "Close rate 0%". Uncapped, the fetched basis IS the
-   total. The label always names the basis, never a bare %. */
-function ccCloseRate(closed, fetched, total, forceCapped) {
-  var c = Number(closed) || 0;
-  var f = Number(fetched) || 0;
-  var t = Number(total) || 0;
-  // The feed's capped flag is the authority: the server knows the
-  // overview stopped early. The numbers alone can't say it — a
-  // capped feed can report fetched == total in a small fixture.
-  var capped = !!forceCapped || (t > f && f > 0);
-  var basis = capped ? f : (t || f);
-  return {
-    value: basis > 0 ? Math.round((c / basis) * 100) : null,
-    capped: capped,
-    fetched: f,
-    total: t,
-    label: capped ? ('Close Rate · first ' + f + ' of ' + t + ' opps') : 'Close Rate'
-  };
-}
 /* ==/PURE== */
 
-/* ---------- notification bell (mirrors conversations.html) ----------
-   Badge === number of actually-open watchdog flags, from
-   cc-conversations-api ?action=notifications (same endpoint +
-   grouping as the Conversations panel). Recomputed on load and on
-   every 60s refresh; 0 when none OR on fetch failure — never a
-   stale number. Clicking the bell opens the in-page alerts panel
-   listing each open flag (or "No open alerts") — it NEVER navigates
-   to Conversations (Nov 28, 2026: the bell showed 6 and opened
-   Conversations with no alert list). */
-let ccNotifState = { count: 0, flags: [], resolved: [] };
+/* ============ COMMAND CENTER PIPELINE — ONE SOURCE (Dec 10, 2026) ============
+   Every deal number on this page comes from cc-pipeline-api
+   (?action=board): { ok, updatedAt, markets, stages:[{id,label}],
+   deals:[{id,phone,name,address,city,state,zip,market,stageId,
+   lastActivityAt,source,appointmentAt,arv,mao,lao,price,threadId,
+   lat,lng}], counts:{total,byStage,byMarket},
+   bookedToday:{count,names,appointments}, todayAppointments,
+   closed:{count,volume}, underContract:{count,names} }.
+   New-lead cards may be the most recent N with the honest total in
+   counts — counts always win over card counts, and a card list is
+   never passed off as a total. Defensive on field shapes (the
+   endpoint and this page were built in parallel), strict on honesty:
+   missing numbers stay null and render "—", never an invented 0. */
+var CCP_STAGES = [
+  { id: 'new-lead', label: 'New Lead' },
+  { id: 'replied', label: 'Replied / Warm' },
+  { id: 'appointment-set', label: 'Appointment Set' },
+  { id: 'offer-made', label: 'Offer Made' },
+  { id: 'under-contract', label: 'Under Contract' },
+  { id: 'closed', label: 'Closed' }
+];
+var CCP_MARKETS = [
+  { id: 'indianapolis', label: 'Indianapolis' },
+  { id: 'carolina', label: 'Carolina' },
+  { id: 'alabama', label: 'Birmingham' }
+];
+function ccpMarketId(m) {
+  var s = String(m || '').toLowerCase().replace(/[^a-z]/g, '');
+  if (s === 'birmingham' || s === 'alabama' || s === 'al') return 'alabama';
+  if (s === 'indianapolis' || s === 'indy' || s === 'in') return 'indianapolis';
+  if (s === 'carolina' || s === 'charlotte' || s === 'greenville' || s === 'nc' || s === 'sc') return 'carolina';
+  return s;
+}
+function ccpMarketLabel(m) {
+  var id = ccpMarketId(m);
+  for (var i = 0; i < CCP_MARKETS.length; i++) if (CCP_MARKETS[i].id === id) return CCP_MARKETS[i].label;
+  return m ? String(m) : '';
+}
+function ccpStageLabel(id, stages) {
+  var list = stages || CCP_STAGES;
+  for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i].label;
+  return id || '';
+}
+function ccpNum(v) {
+  if (v && typeof v === 'object') v = (v.count != null ? v.count : v.total);
+  var n = Number(v);
+  return (v === null || v === undefined || v === '' || !isFinite(n)) ? null : n;
+}
+function ccpDeal(d) {
+  d = d || {};
+  return {
+    id: String(d.id || d.dealId || d.phone || d.threadId || ''),
+    phone: d.phone || '',
+    name: String(d.name || d.contactName || d.sellerName || '').trim(),
+    address: String(d.address || d.propertyAddress || '').trim(),
+    city: d.city || '', state: d.state || '', zip: d.zip || d.postalCode || '',
+    market: ccpMarketId(d.market),
+    stageId: String(d.stageId || d.stage || ''),
+    lastActivityAt: d.lastActivityAt || d.updatedAt || d.createdAt || d.at || null,
+    createdAt: d.createdAt || d.lastActivityAt || null,
+    source: d.source || '',
+    appointmentAt: d.appointmentAt || null,
+    arv: ccpNum(d.arv), mao: ccpNum(d.mao), lao: ccpNum(d.lao),
+    price: ccpNum(d.price != null ? d.price : d.contractPrice),
+    threadId: d.threadId || '',
+    lat: ccpNum(d.lat != null ? d.lat : d.latitude),
+    lng: ccpNum(d.lng != null ? d.lng : (d.lon != null ? d.lon : d.longitude)),
+    preview: d.preview || d.lastMessage || ''
+  };
+}
+function ccpAppt(a) {
+  a = a || {};
+  return {
+    id: String(a.id || ''), phone: a.phone || '',
+    name: String(a.name || a.contactName || a.sellerName || a.title || '').trim(),
+    title: String(a.title || a.name || a.contactName || 'Seller call').trim(),
+    address: String(a.address || '').trim(),
+    market: ccpMarketId(a.market),
+    startTime: a.appointmentAt || a.startTime || a.start || a.at || a.time || a.when || null,
+    bookedAt: a.bookedAt || a.createdAt || null,
+    threadId: a.threadId || ''
+  };
+}
+function ccpNormalize(d) {
+  if (!d || typeof d !== 'object') return null;
+  var stages = (Array.isArray(d.stages) && d.stages.length)
+    ? d.stages.map(function (s) { return { id: String(s.id || s), label: String(s.label || s.name || s.id || s) }; })
+    : CCP_STAGES.slice();
+  /* The six Command Center stages always render, in order, even if
+     the payload only names the ones with deals. */
+  CCP_STAGES.forEach(function (s) {
+    if (!stages.some(function (x) { return x.id === s.id; })) stages.push(s);
+  });
+  stages.sort(function (a, b) {
+    var ia = CCP_STAGES.findIndex(function (s) { return s.id === a.id; });
+    var ib = CCP_STAGES.findIndex(function (s) { return s.id === b.id; });
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+  var deals = (d.deals || d.cards || []).map(ccpDeal)
+    .filter(function (x) { return x.name || x.address; });
+  var counts = d.counts || {};
+  var byStage = {};
+  Object.keys(counts.byStage || {}).forEach(function (k) { byStage[k] = ccpNum(counts.byStage[k]); });
+  var byMarket = {};
+  Object.keys(counts.byMarket || {}).forEach(function (k) {
+    var v = counts.byMarket[k], entry = { total: ccpNum(v), byStage: null };
+    if (v && typeof v === 'object' && v.byStage) {
+      entry.byStage = {};
+      Object.keys(v.byStage).forEach(function (s) { entry.byStage[s] = ccpNum(v.byStage[s]); });
+    }
+    byMarket[ccpMarketId(k)] = entry;
+  });
+  var bt = d.bookedToday || {};
+  var bookedAppts = (bt.appointments || d.bookedTodayAppointments || []).map(ccpAppt);
+  var bookedNames = (bt.names || []).filter(Boolean);
+  if (!bookedNames.length) bookedNames = bookedAppts.map(function (a) { return a.name; }).filter(Boolean);
+  var today = (d.todayAppointments || d.appointmentsToday || []).map(ccpAppt);
+  var closed = d.closed || {}, uc = d.underContract || {};
+  return {
+    raw: d, stale: !!d.stale, updatedAt: d.updatedAt || d.fetchedAt || null,
+    stages: stages, deals: deals,
+    counts: { total: ccpNum(counts.total), byStage: byStage, byMarket: byMarket },
+    bookedToday: {
+      count: ccpNum(typeof bt === 'number' ? bt : bt.count),
+      names: bookedNames, appointments: bookedAppts
+    },
+    todayAppointments: today,
+    closed: { count: ccpNum(typeof closed === 'number' ? closed : closed.count), volume: ccpNum(closed.volume) },
+    underContract: {
+      count: ccpNum(typeof uc === 'number' ? uc : uc.count),
+      names: (uc.names || []).filter(Boolean)
+    }
+  };
+}
+/* Honest stage total. counts win; card length is only the total when
+   the endpoint sent no count AND the stage is not new-lead (whose
+   cards are a recent slice by design). Market scope needs
+   counts.byMarket[m].byStage — without it the total is null and the
+   UI labels what it shows as cards, never as the market total. */
+function ccpStageTotal(board, stageId, market) {
+  if (!board) return null;
+  if (market) {
+    var m = board.counts.byMarket[ccpMarketId(market)];
+    if (m && m.byStage && m.byStage[stageId] != null) return m.byStage[stageId];
+    if (stageId === 'new-lead') {
+      /* byMarket is a flat total and every other stage is returned
+         in full, so the market's new-lead total is exact arithmetic:
+         market total minus its non-new-lead deals. Sanity-checked
+         against the cards in hand; anything off stays null. */
+      if (!m || m.total == null) return null;
+      var others = board.deals.filter(function (x) { return x.stageId !== 'new-lead' && x.market === ccpMarketId(market); }).length;
+      var cards = board.deals.filter(function (x) { return x.stageId === 'new-lead' && x.market === ccpMarketId(market); }).length;
+      var derived = m.total - others;
+      return derived >= cards ? derived : null;
+    }
+    return board.deals.filter(function (x) { return x.stageId === stageId && x.market === ccpMarketId(market); }).length;
+  }
+  if (board.counts.byStage[stageId] != null) return board.counts.byStage[stageId];
+  if (stageId === 'closed' && board.closed.count != null) return board.closed.count;
+  if (stageId === 'under-contract' && board.underContract.count != null) return board.underContract.count;
+  if (stageId === 'new-lead') return null;
+  return board.deals.filter(function (x) { return x.stageId === stageId; }).length;
+}
+function ccpThreadLink(x) {
+  if (!x) return '';
+  if (x.threadId) return '/conversations.html?thread=' + encodeURIComponent(x.threadId);
+  var d = String(x.phone || '').replace(/\D/g, '');
+  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+  return d.length === 10 ? '/conversations.html?thread=' + encodeURIComponent('1' + d) : '';
+}
+function ccpWhenEt(iso, withDay) {
+  if (!iso) return '';
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  var t = d.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
+  if (!withDay) return t + ' ET';
+  return d.toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' }) + ' ' + t + ' ET';
+}
+async function ccpFetchBoard(timeoutMs, fresh) {
+  var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  var timer = controller ? setTimeout(function () { controller.abort(); }, timeoutMs || 30000) : null;
+  try {
+    var res = await fetch('/.netlify/functions/cc-pipeline-api?action=board' + (fresh ? '&fresh=1' : ''), {
+      credentials: 'include', signal: controller ? controller.signal : undefined
+    });
+    var d = await res.json().catch(function () { return null; });
+    if (!res.ok || !d || d.ok === false) throw new Error((d && (d.error || d.detail)) || ('HTTP ' + res.status));
+    var board = ccpNormalize(d);
+    if (!board) throw new Error('empty pipeline payload');
+    return board;
+  } finally { if (timer) clearTimeout(timer); }
+}
+
 function ccToast(msg) {
   var t = document.getElementById('ccToast');
   if (!t) return;
@@ -702,422 +874,512 @@ function ccToast(msg) {
   clearTimeout(ccToast._h);
   ccToast._h = setTimeout(function () { t.hidden = true; }, 4200);
 }
-async function loadCcBell(){
-  var btn=document.getElementById('ccNotifBtn');
-  var c=document.getElementById('ccNotifCount');
-  if(!btn||!c)return;
-  try{
-    var r=await fetch('/.netlify/functions/cc-conversations-api?action=notifications',{credentials:'include'});
-    var d=await r.json();
-    var b=ccNotifBadgeCount(d);
-    ccNotifState=b;
-    // Always show the number, including 0: a hidden badge used to
-    // read as a bare orange dot, and a stale count used to linger.
-    c.textContent=String(b.count);
-    c.style.display='';
-    if(!document.getElementById('ccNotifPanel').hidden)renderCcNotifPanel();
-  }catch(e){
-    // Fetch failure is 0, never the last good number.
-    ccNotifState={count:0,flags:[],resolved:[]};
-    c.textContent='0';
-    c.style.display='';
-    if(!document.getElementById('ccNotifPanel').hidden)renderCcNotifPanel();
-  }
+/* ---------- Notification bell — live refresh + mark all read ----------
+   Dec 10, 2026 ~9:39 PM (Troy): a Refresh button inside the alerts panel header,
+   right next to the word Alerts (his screenshot) — alerts re-fetch live with no page reload,
+   spinner while it runs, "Updated <time>" when it lands, badge
+   updates with it. Solid readable panel (the translucent one washed
+   out over the dashboard). Mark all read clears the whole stack in
+   one go (101 unread that night — junk has to be clearable): the
+   dismiss endpoint already accepts comma-joined flag ids, so this
+   posts the open ids in chunks, then re-reads the truth. Inbound
+   call alerts read plainly — seller, number, market, time — and a
+   tap opens the thread. A failed fetch never fakes 0: first load
+   shows "—", a failed refresh keeps the last alerts and says so.
+   Same code on index.html and command-center.html; conversations.html
+   has its own bell (#notifBtn/#notifPanel) owned by that page. */
+var ccNotifFlags = [];
+var ccNotifResolvedFlags = [];
+var ccNotifMeta = { loadedAt: null, error: null, busy: null, everLoaded: false };
+(function () {
+  var css = document.createElement('style');
+  css.textContent =
+    '#ccNotifPanel{background:#0b1626!important;border:1px solid rgba(0,212,255,.4);color:#e8f4ff;' +
+    'width:min(380px,calc(100vw - 24px));min-width:0;max-height:min(70vh,560px);overflow-y:auto;z-index:500;' +
+    'border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.7);padding:10px}' +
+    '#ccNotifPanel .ccn-head{display:flex;align-items:center;gap:8px;padding:2px 4px 8px;font-weight:800;color:#fff;cursor:default}' +
+    '#ccNotifPanel .ccn-tools{display:flex;gap:6px;flex-wrap:wrap;padding:0 4px 10px;border-bottom:1px solid rgba(0,212,255,.18)}' +
+    '#ccNotifPanel .ccn-btn{background:rgba(0,212,255,.12);border:1px solid rgba(0,212,255,.4);color:#7fe3ff;' +
+    'border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}' +
+    '#ccNotifPanel .ccn-btn:disabled:disabled{opacity:.55;cursor:wait}' +
+    '#ccNotifPanel .ccn-updated{font-size:11px;color:#7a9cc6;padding:8px 4px 2px}' +
+    '#ccNotifPanel .ccn-updated.err{color:#ff8fa3}' +
+    '#ccNotifPanel .ccn-item{display:flex;gap:8px;align-items:flex-start;padding:10px 8px;border-bottom:1px solid rgba(0,212,255,.1);cursor:pointer;border-radius:8px}' +
+    '#ccNotifPanel .ccn-item:hover{background:rgba(0,212,255,.08)}' +
+    '#ccNotifPanel .n-body{flex:1;min-width:0}' +
+    '#ccNotifPanel .n-name{font-weight:700;color:#fff;font-size:13px;word-break:break-word}' +
+    '#ccNotifPanel .n-prev{color:#b9cee8;font-size:12px;margin-top:2px;overflow-wrap:break-word}' +
+    '#ccNotifPanel .n-meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:3px;font-size:11px;color:#7a9cc6}' +
+    '#ccNotifPanel .n-x{background:none;border:1px solid rgba(0,212,255,.3);border-radius:6px;color:#e8f4ff;cursor:pointer;padding:2px 8px;flex:none}' +
+    '#ccNotifPanel .ccn-empty{padding:14px 8px;color:#b9cee8;font-size:13px;text-align:center}' +
+    '#ccNotifPanel .ccn-resolved-head{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#7a9cc6;padding:10px 8px 4px}' +
+    '#ccNotifPanel .ccn-item.resolved{opacity:.55}' +
+    '.ccn-spin{display:inline-block;animation:ccnspin .8s linear infinite}' +
+    '@keyframes ccnspin{to{transform:rotate(360deg)}}';
+  document.head.appendChild(css);
+})();
+function ccNotifTime(ts) {
+  if (!ts) return '';
+  var d = new Date(typeof ts === 'number' ? ts : (Number(ts) || ts));
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
 }
-function ccNotifTime(ms){
-  try{
-    var d=new Date(Number(ms)||0);
-    return isNaN(d.getTime())?'':d.toLocaleString();
-  }catch(e){return '';}
+function ccNotifPhone(p) {
+  var d = String(p || '').replace(/\D/g, '');
+  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+  return d.length === 10 ? '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) : String(p || '');
 }
-function renderCcNotifPanel(){
-  var panel=document.getElementById('ccNotifPanel');
-  if(!panel)return;
-  var flags=ccNotifState.flags||[];
-  var resolved=ccNotifState.resolved||[];
-  function row(f,muted){
-    var who=f.name||(f.phone?f.phone:'')||'Alert';
-    var prev=f.preview||f.message||f.reason||'';
-    var when=f.at||f.createdAt||f.updatedAt||0;
-    var key=String(f.phone||'').replace(/\D/g,'');
-    if(key.length===11&&key.charAt(0)==='1')key=key.slice(1);
-    var thread=key.length===10?('/conversations.html?thread=1'+key):'';
-    return '<div class="notif-item'+(muted?' resolved':'')+'" data-ccnotif-type="'+esc(f.type||'')+'" data-ccnotif-thread="'+esc(thread)+'" data-ccnotif-preview="'+esc(prev).replace(/"/g,'&quot;')+'" data-ccnotif-id="'+esc(f.id||'')+'">'
-      +'<div class="n-body"><div class="n-name">'+esc(who)+'</div>'
-      +(prev?'<div class="n-prev">'+esc(prev)+'</div>':'')
-      +(when?'<div class="n-time">'+esc(ccNotifTime(when))+'</div>':'')
-      +'</div><span class="n-go" aria-hidden="true">›</span>'
-      +(!muted&&f.id?'<button type="button" class="n-x" data-ccnotif-dismiss="'+esc(f.id)+'" title="Dismiss">✕</button>':'')
-      +'</div>';
+function ccNotifDir(f) {
+  if (!f) return '';
+  var d = f.dir || '';
+  if (d === 'in' || d === 'out' || d === 'call') return d;
+  var t = String(f.type || '');
+  if (/call/.test(t)) return 'call';
+  if (t === 'engine-stall') return '';
+  if (f.inboundId || f.inboundAt) return 'in';
+  return '';
+}
+/* Plain words for a call alert — never the watchdog's internal type
+   or trail ("Call stuck unbridged 83s — last event: ...; AMD: ...").
+   The flag itself carries who answered (agentAnswered / sellerHuman)
+   and the last event, so the sentence is translated from those facts
+   only — "caller hung up" is said only when the record shows a
+   hangup with nobody answering. */
+function ccNotifCallLabel(f) {
+  var t = String(f.type || '');
+  var s = (t + ' ' + String(f.preview || '') + ' ' + String(f.lastEvent || '')).toLowerCase();
+  if (t === 'silent-call') return '📞 Seller answered, call never connected';
+  if (/hangup|hung.?up/.test(String(f.lastEvent || '').toLowerCase()) && f.agentAnswered !== true)
+    return '📞 Caller hung up before it was answered';
+  if (t === 'stuck-call') {
+    if (f.sellerHuman === true && f.agentAnswered !== true) return '📞 Seller picked up, your side never connected';
+    if (f.agentAnswered === true && f.sellerHuman !== true) return '📞 You answered, seller side never came through';
+    if (f.agentAnswered === true && f.sellerHuman === true) return '📞 Both sides answered, audio never connected';
+    return '📞 Call rang and never connected';
   }
-  // The main list is open flags only, so its row count equals the
-  // bell badge (openCount). Resolved flags render below, muted.
-  var html='<div class="notif-head"><span>Alerts</span><button type="button" class="n-x" data-ccnotif-close="1" title="Close alerts">✕</button></div>';
-  if(!flags.length&&!resolved.length){
-    html+='<div class="empty">No open alerts.</div>';
-  }else{
-    if(!flags.length)html+='<div class="empty">No open alerts.</div>';
-    html+=flags.map(function(f){return row(f,false);}).join('');
-    if(resolved.length){
-      html+='<div class="notif-resolved-head">Resolved</div>'+
-        resolved.map(function(f){return row(f,true);}).join('');
+  if (/missed|no.?answer|unanswered/.test(s)) return '📞 Missed call';
+  if (/voicemail/.test(s)) return '📞 Voicemail';
+  if (/outbound/.test(s)) return '📞 Outbound call';
+  return '📞 Inbound call';
+}
+function ccNotifThreadKey(f) {
+  var d = String((f && f.phone) || '').replace(/\D/g, '');
+  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+  if (d.length === 10) return '1' + d;
+  var k = String((f && f.key) || '').replace(/\D/g, '');
+  if (k.length === 11 && k.charAt(0) === '1') k = k.slice(1);
+  return k.length === 10 ? '1' + k : '';
+}
+function renderCcNotifPanel() {
+  var panel = document.getElementById('ccNotifPanel');
+  if (!panel) return;
+  var flags = ccNotifFlags || [], resolved = ccNotifResolvedFlags || [];
+  var busy = ccNotifMeta.busy;
+  function row(f, muted) {
+    var dir = ccNotifDir(f);
+    var phone = ccNotifPhone(f.phone);
+    var name = String(f.name || '').trim();
+    if (name && name.replace(/\D/g, '').length >= 10 && !/[A-Za-z]/.test(name)) name = '';
+    var when = (dir === 'call' && (f.startedAt || f.endedAt)) || f.flaggedAt || f.at || f.createdAt || f.updatedAt || 0;
+    var market = (typeof ccpMarketLabel === 'function') ? ccpMarketLabel(f.market || f.marketId || '') : (f.market || '');
+    var prev = String(f.preview || f.message || f.reason || '');
+    var title, meta = [];
+    if (dir === 'call') {
+      title = ccNotifCallLabel(f) + (name ? ' — ' + name : (phone ? ' — ' + phone : ''));
+      if (name && phone) meta.push(phone);
+      if (market) meta.push(market);
+      if (when) meta.push(ccNotifTime(when));
+      /* Watchdog call previews carry internal ids/state — the plain
+         seller/number/market/time line above is the alert. */
+      prev = '';
+    } else {
+      title = name || phone || (f.type === 'engine-stall' ? 'Sends stalled' + (market ? ' — ' + market : '') : 'Alert');
+      if (dir === 'in') meta.push('↙ Inbound');
+      if (dir === 'out') meta.push('↗ Outbound');
+      if (name && phone) meta.push(phone);
+      if (market && f.type !== 'engine-stall') meta.push(market);
+      if (when) meta.push(ccNotifTime(when));
+    }
+    return '<div class="ccn-item' + (muted ? ' resolved' : '') + '" role="button" tabindex="0"' +
+      ' data-ccn-thread="' + esc(ccNotifThreadKey(f)) + '" data-ccn-type="' + esc(f.type || '') + '"' +
+      ' data-ccn-preview="' + esc(prev || title) + '" title="Tap to open the conversation">' +
+      '<div class="n-body"><div class="n-name">' + esc(title) + '</div>' +
+      (prev ? '<div class="n-prev">' + esc(prev) + '</div>' : '') +
+      (meta.length ? '<div class="n-meta">' + meta.map(function (m) { return '<span>' + esc(m) + '</span>'; }).join('<span>·</span>') + '</div>' : '') +
+      '</div><span aria-hidden="true" style="color:#7a9cc6">›</span>' +
+      (!muted && f.id ? '<button type="button" class="n-x" data-ccn-dismiss="' + esc(f.id) + '" title="Mark read">✕</button>' : '') +
+      '</div>';
+  }
+  /* Refresh sits INSIDE the panel header, right next to "Alerts"
+     (Troy's screenshot, Dec 10 ~9:42 PM) — not buried below it. */
+  var html = '<div class="ccn-head"><span>Alerts</span>' +
+    '<button type="button" class="ccn-btn" data-ccn-refresh="1" title="Re-fetch alerts now — no page reload"' + (busy ? ' disabled' : '') + '>' +
+    (busy === 'refresh' ? '<span class="ccn-spin">↻</span> Refreshing…' : '↻ Refresh') + '</button>' +
+    '<span style="flex:1"></span>' +
+    (flags.length ? '<span style="font-size:12px;color:#7a9cc6">' + flags.length + ' open</span>' : '') +
+    '<button type="button" class="n-x" data-ccn-close="1" title="Close alerts">✕</button></div>';
+  html += '<div class="ccn-tools">' +
+    (flags.length
+      ? '<button type="button" class="ccn-btn" data-ccn-readall="1"' + (busy ? ' disabled' : '') + '>' +
+        (busy === 'readall' ? '<span class="ccn-spin">↻</span> Clearing…' : '✓ Mark all read (' + flags.length + ')') + '</button>'
+      : '<span style="font-size:12px;color:#7a9cc6">All clear.</span>') +
+    '</div>';
+  if (!ccNotifMeta.everLoaded && !ccNotifMeta.error) {
+    html += '<div class="ccn-empty"><span class="ccn-spin">↻</span> Loading alerts…</div>';
+  } else if (!flags.length) {
+    html += '<div class="ccn-empty">' + (ccNotifMeta.error && !ccNotifMeta.everLoaded
+      ? 'Alerts could not load — tap Refresh to try again.' : 'No open alerts.') + '</div>';
+  } else {
+    html += flags.map(function (f) { return row(f, false); }).join('');
+  }
+  if (resolved.length) {
+    html += '<div class="ccn-resolved-head">Resolved</div>' +
+      resolved.slice(0, 20).map(function (f) { return row(f, true); }).join('');
+  }
+  html += '<div class="ccn-updated' + (ccNotifMeta.error ? ' err' : '') + '" role="status">' +
+    esc(ccNotifMeta.error
+      ? ('Refresh failed (' + ccNotifMeta.error + ')' + (ccNotifMeta.loadedAt ? ' — showing alerts from ' + ccNotifTime(ccNotifMeta.loadedAt) : ''))
+      : (ccNotifMeta.loadedAt ? 'Updated ' + ccNotifTime(ccNotifMeta.loadedAt) : '')) + '</div>';
+  panel.innerHTML = html;
+}
+function ccNotifPanelOpen() {
+  var p = document.getElementById('ccNotifPanel');
+  return !!p && !p.hidden && !p.classList.contains('hidden');
+}
+function closeCcNotifPanel() {
+  var p = document.getElementById('ccNotifPanel');
+  if (p) { p.hidden = true; p.classList.add('hidden'); }
+}
+function openCcNotifPanel() {
+  var p = document.getElementById('ccNotifPanel');
+  if (!p) return;
+  renderCcNotifPanel();
+  p.hidden = false; p.classList.remove('hidden');
+}
+async function loadCcBell() {
+  var myGen = (loadCcBell.gen = (loadCcBell.gen || 0) + 1);
+  var c = document.getElementById('ccNotifCount');
+  if (!document.getElementById('ccNotifBtn') || !c) return;
+  if (!ccNotifMeta.busy) { ccNotifMeta.busy = 'refresh'; renderCcNotifPanel(); }
+  try {
+    var res = await fetch('/.netlify/functions/cc-conversations-api?action=notifications', { credentials: 'include', cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    var d = await res.json();
+    if (myGen !== loadCcBell.gen) return;
+    ccNotifFlags = Array.isArray(d && d.flags) ? d.flags : [];
+    ccNotifResolvedFlags = Array.isArray(d && d.resolvedFlags) ? d.resolvedFlags : [];
+    var n = (d && typeof d.openCount === 'number') ? d.openCount : ccNotifFlags.length;
+    c.textContent = String(n);
+    c.style.display = '';
+    ccNotifMeta.loadedAt = Date.now();
+    ccNotifMeta.error = null;
+    ccNotifMeta.everLoaded = true;
+  } catch (e) {
+    if (myGen !== loadCcBell.gen) return;
+    ccNotifMeta.error = String((e && e.message) || e).slice(0, 60);
+    /* Never a fake 0: no successful load yet reads "—"; after one,
+       the badge keeps the last real count and the panel says when. */
+    if (!ccNotifMeta.everLoaded) c.textContent = '—';
+  } finally {
+    if (myGen === loadCcBell.gen) {
+      if (ccNotifMeta.busy === 'refresh') ccNotifMeta.busy = null;
+      renderCcNotifPanel();
     }
   }
-  panel.innerHTML=html;
 }
-function closeCcNotifPanel(){
-  var p=document.getElementById('ccNotifPanel');
-  if(p)p.hidden=true;
-}
-function openCcNotifPanel(){
-  var p=document.getElementById('ccNotifPanel');
-  if(!p)return;
-  renderCcNotifPanel();
-  p.hidden=false;
-}
-async function ccNotifDismiss(id){
-  try{
-    await fetch('/.netlify/functions/cc-conversations-api?action=notification-dismiss',{
-      method:'POST',credentials:'include',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({id:id}),
-    });
-  }catch(e){/* dismiss is best-effort; the reload below re-reads */}
-  await loadCcBell();
-}
-function wireCcNotifPanel(){
-  var btn=document.getElementById('ccNotifBtn');
-  var panel=document.getElementById('ccNotifPanel');
-  if(!btn||!panel)return;
-  // Bell toggles the panel — NEVER navigates (Nov 28, 2026).
-  btn.addEventListener('click',function(ev){
-    ev.stopPropagation();
-    if(panel.hidden)openCcNotifPanel();else closeCcNotifPanel();
+async function ccNotifDismissIds(ids) {
+  var res = await fetch('/.netlify/functions/cc-conversations-api?action=notification-dismiss', {
+    method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'notification-dismiss', id: ids.join(',') })
   });
-  panel.addEventListener('click',function(ev){
-    var t=ev.target;
-    if(t&&t.closest&&t.closest('[data-ccnotif-close]')){closeCcNotifPanel();return;}
-    var dis=t&&t.closest?t.closest('[data-ccnotif-dismiss]'):null;
-    if(dis){ev.stopPropagation();ccNotifDismiss(dis.getAttribute('data-ccnotif-dismiss'));return;}
-    var item=t&&t.closest?t.closest('.notif-item'):null;
-    if(!item||item.classList.contains('resolved'))return;
-    // Engine-stall flags are market-level, not a conversation: show
-    // what stalled instead of opening a junk thread (same rule as
-    // conversations.html openNotifThread).
-    if((item.getAttribute('data-ccnotif-type')||'')==='engine-stall'){
-      ccToast(item.getAttribute('data-ccnotif-preview')||'Engine stalled for this market.');
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json().catch(function () { return {}; });
+}
+function ccNotifSay(msg) {
+  if (typeof toast === 'function') toast(msg);
+  else if (typeof ccToast === 'function') ccToast(msg);
+}
+async function ccNotifMarkAllRead() {
+  var ids = [];
+  (ccNotifFlags || []).forEach(function (f) {
+    String(f.id || '').split(',').forEach(function (id) { if (id.trim()) ids.push(id.trim()); });
+  });
+  if (!ids.length) return;
+  if (!confirm('Mark all ' + ccNotifFlags.length + ' open alerts read? They move to Resolved — no seller message is touched.')) return;
+  ccNotifMeta.busy = 'readall';
+  renderCcNotifPanel();
+  try {
+    /* Chunks of 25: the server dismisses sequentially, so one giant
+       call could hit the function timeout with the job half done and
+       no answer. A failed chunk stops and the re-read shows exactly
+       what is still open. */
+    for (var i = 0; i < ids.length; i += 25) await ccNotifDismissIds(ids.slice(i, i + 25));
+    ccNotifMeta.busy = null;
+    await loadCcBell();
+    ccNotifSay('All alerts marked read.');
+  } catch (e) {
+    ccNotifMeta.busy = null;
+    ccNotifMeta.error = 'mark-all stopped: ' + String((e && e.message) || e).slice(0, 50);
+    await loadCcBell();
+  }
+}
+function wireCcNotifPanel() {
+  var btn = document.getElementById('ccNotifBtn');
+  var panel = document.getElementById('ccNotifPanel');
+  if (!btn || !panel || btn.dataset.ccnWired) return;
+  btn.dataset.ccnWired = '1';
+  closeCcNotifPanel();
+  btn.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    if (ccNotifPanelOpen()) closeCcNotifPanel();
+    else { openCcNotifPanel(); loadCcBell(); }
+  });
+  panel.addEventListener('click', async function (ev) {
+    var t = ev.target;
+    var pick = function (sel) { return t && t.closest ? t.closest(sel) : null; };
+    if (pick('[data-ccn-close]')) { closeCcNotifPanel(); return; }
+    if (pick('[data-ccn-refresh]')) { ev.stopPropagation(); loadCcBell(); return; }
+    if (pick('[data-ccn-readall]')) { ev.stopPropagation(); ccNotifMarkAllRead(); return; }
+    var dis = pick('[data-ccn-dismiss]');
+    if (dis) {
+      ev.stopPropagation();
+      dis.disabled = true;
+      try { await ccNotifDismissIds([dis.getAttribute('data-ccn-dismiss')]); await loadCcBell(); }
+      catch (e) { ccNotifMeta.error = 'dismiss failed: ' + String((e && e.message) || e).slice(0, 50); renderCcNotifPanel(); }
       return;
     }
-    var thread=item.getAttribute('data-ccnotif-thread')||'';
-    if(thread){window.location.href=thread;return;}
-    ccToast(item.getAttribute('data-ccnotif-preview')||'No conversation attached to this alert.');
+    var item = pick('.ccn-item');
+    if (!item) return;
+    if ((item.getAttribute('data-ccn-type') || '') === 'engine-stall') {
+      ccNotifSay(item.getAttribute('data-ccn-preview') || 'Sends stalled for this market.');
+      return;
+    }
+    var thread = item.getAttribute('data-ccn-thread') || '';
+    if (thread) { window.location.href = '/conversations.html?thread=' + encodeURIComponent(thread); return; }
+    ccNotifSay('No conversation attached to this alert.');
   });
-  document.addEventListener('click',function(ev){
-    if(panel.hidden)return;
-    var t=ev.target;
-    if(t&&(t.closest&&((t.closest('#ccNotifPanel')||t.closest('#ccNotifBtn')))))return;
+  document.addEventListener('click', function (ev) {
+    if (!ccNotifPanelOpen()) return;
+    var t = ev.target;
+    if (t && t.closest && (t.closest('#ccNotifPanel') || t.closest('#ccNotifBtn'))) return;
     closeCcNotifPanel();
   });
-  document.addEventListener('keydown',function(ev){
-    if(ev.key==='Escape')closeCcNotifPanel();
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') closeCcNotifPanel();
   });
+  renderCcNotifPanel();
 }
 
 /* ============ OVERVIEW DATA ============ */
 let overviewCache=null;
-async function loadOverview(){
-  // The Seller Replies tile reads the SAME stats source as the
-  // Dashboard strip and Conversations (cc-conversations-api ?action=
-  // stats, totals.replies) — not the overview's own unanswered-thread
-  // count, which is a different definition and read 0 while the
-  // strip read 24 (Nov 28, 2026). The two fetches run in parallel;
-  // a stats failure falls back to the overview count with the hint
-  // saying so, never a silent 0. The Recent Seller Replies list
-  // still comes from the overview (thread previews — stats has none).
-  var ovP = fetch('/.netlify/functions/cc-data?action=overview').then(function (r) { return r.json(); });
-  var statsP = fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials: 'include' }).then(function (r) { return r.json(); }).catch(function () { return null; });
-  var settled = await Promise.allSettled([ovP, statsP]);
-  if (settled[0].status === 'rejected' || !settled[0].value) {
-    var e = settled[0].status === 'rejected' ? settled[0].reason : new Error('empty overview');
-    setFeedHealth({ overview: String((e && e.message) || e).slice(0, 100) });
-    document.getElementById('leadsGrid').innerHTML = '<div class="err">Could not load pipeline data: ' + esc((e && e.message) || e) + '</div>';
-    renderKpis(null);
-    renderContractStrip([], 'overview failed: ' + String((e && e.message) || e).slice(0, 80));
-    renderHitList([]);
+let ccBoard=null;
+/* One Command Center pipeline + today's messaging census. The board
+   is adapted once into the shapes the panels below already render,
+   so Acquisitions, Pipeline, KPI and the Dashboard strip can never
+   disagree. First paint stays "Loading…" — a failed first load says
+   so, a failed refresh keeps the last real board. */
+function ccAdaptDeal(d){
+  return Object.assign({}, d, {
+    stage: ccpStageLabel(d.stageId, ccBoard ? ccBoard.stages : null),
+    monetaryValue: d.price, createdAt: d.createdAt || d.lastActivityAt
+  });
+}
+var CC_STAGE_RANK = { 'offer-made':3, 'appointment-set':2, 'replied':1 };
+function ccHotDeals(board){
+  /* Named sellers only (Troy, Dec 10): an address with no name is a
+     list row, not a hot lead. Closest to a contract first. */
+  return board.deals
+    .filter(function(d){ return d.name && CC_STAGE_RANK[d.stageId]; })
+    .sort(function(a,b){
+      var r = CC_STAGE_RANK[b.stageId] - CC_STAGE_RANK[a.stageId];
+      return r || (new Date(b.lastActivityAt||0) - new Date(a.lastActivityAt||0));
+    }).map(ccAdaptDeal);
+}
+async function loadOverview(fresh){
+  var boardP = ccpFetchBoard(30000, fresh === true);
+  var statsP = fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials:'include' })
+    .then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; });
+  var settled = await Promise.allSettled([boardP, statsP]);
+  var stats = settled[1].status === 'fulfilled' ? settled[1].value : null;
+  if (settled[0].status === 'rejected') {
+    var e = settled[0].reason;
+    var msg = (e && e.name === 'AbortError') ? 'timed out after 30s' : String((e && e.message) || e).slice(0, 100);
+    setFeedHealth({ pipeline: msg });
+    if (!ccBoard) {
+      document.getElementById('leadsGrid').innerHTML = '<div class="err">Pipeline could not load: ' + esc(msg) + ' <button class="mini-btn" type="button" onclick="loadOverview(true)">↻ Retry</button></div>';
+      document.getElementById('hitListBody').innerHTML = '<div class="empty">Pipeline could not load yet.</div>';
+      document.getElementById('apptList').innerHTML = '<div class="empty">Appointments could not load yet — <a href="/calendar.html" style="color:var(--accent)">open the Calendar</a>.</div>';
+      document.getElementById('alertsFeed').innerHTML = '<div class="empty">Activity could not load yet.</div>';
+      var mn = document.getElementById('ccMapNote'); if (mn) mn.textContent = 'Deal pins could not load yet.';
+      renderKpis(null); renderContractStrip([], msg);
+    }
     return;
   }
-  try {
-    const d = settled[0].value;
-    if (!d.ok) throw new Error(d.error || 'Failed');
-    overviewCache = d;
-    setFeedHealth(d.errors || null);
-    // Pipeline cards
-    var stats = (settled[1].status === 'fulfilled') ? settled[1].value : null;
-    var statsReplies = (stats && stats.totals && typeof stats.totals.replies === 'number') ? stats.totals.replies : null;
-    if (statsReplies != null) {
-      document.getElementById('pipeReplies').textContent = statsReplies;
-      document.getElementById('pipeRepliesHint').textContent = 'today · same count as Conversations';
-    } else {
-      document.getElementById('pipeReplies').textContent = d.sellerReplies;
-      document.getElementById('pipeRepliesHint').textContent = 'unanswered (24h) — stats unavailable';
-    }
-    document.getElementById('pipeBooked').textContent = d.bookedToday;
-    /* Dec 10, 2026 (Troy: "book today shows zero — that is wrong"):
-       bookedToday is appointments BOOKED today (ET) from the Command
-       Center calendar records + old-system events, deduped — it used
-       to mean happening-today on the old-system calendar only. The
-       hint names both numbers so they can never be confused again. */
-    document.getElementById('pipeBookedHint').textContent =
-      (d.bookedToday === 1 ? 'appointment' : 'appointments') + ' booked today (ET)'
-      + (typeof d.happeningToday === 'number' ? ' · ' + d.happeningToday + ' happening today' : '');
-    var bookedNames = (d.bookedTodayAppointments || []).map(function(a){ return a.contactName || a.title; }).filter(Boolean);
-    if(bookedNames.length) document.getElementById('pipeBookedHint').title = 'Booked today: ' + bookedNames.join(', ');
-    document.getElementById('pipeContract').textContent = d.underContract;
-    /* Dec 10, 2026 Acquisitions audit: these counts come from the
-       overview's capped opportunity slice (first ~1,000 old-system
-       opps), so "active deals" / "In pipeline" read as pipeline
-       totals they are not. Name the basis on the tile itself, the
-       same basis the KPI snapshot labels; uncapped feeds keep the
-       plain words. Command Center-only deals are not in this
-       opportunity feed at all yet (see KPI footnote). */
-    var oppCapped = !!d.closeRateCapped || (Number(d.totalOpps) > Number(d.oppsFetched) && Number(d.oppsFetched) > 0);
-    var sliceTxt = oppCapped ? ('in first ' + Number(d.oppsFetched || 0).toLocaleString() + ' of ' + Number(d.totalOpps || 0).toLocaleString() + ' opps') : '';
-    document.getElementById('pipeContractHint').textContent = oppCapped ? sliceTxt : 'active deals';
-    document.getElementById('pipeLeads').textContent = d.newLeadsCount;
-    document.getElementById('pipeLeadsHint').textContent = oppCapped ? ('new-stage ' + sliceTxt) : 'new-stage leads in pipeline';
-    // Stats — "Closed Volume" is gross closed volume (sum of closed
-    // monetaryValue), NOT profit: no fee/cost data exists to compute
-    // real profit, so the label says what it is. Close Rate comes
-    // from computeKpis (one definition for the tile and the KPI
-    // snapshot — closed ÷ fetched basis when capped, labelled).
-    const kpis = computeKpis(d);
-    document.getElementById('statClosedVolume').textContent = fmtMoney(d.closedVolume);
-    document.getElementById('statCloseRate').textContent = kpis.closeRate.value == null ? '—%' : kpis.closeRate.value + '%';
-    document.getElementById('statCloseRateLabel').textContent = kpis.closeRate.label;
-    document.getElementById('statClosed').textContent = d.closedCount;
-    document.getElementById('statClosedVolumeLabel').textContent = oppCapped ? 'Closed Volume · fetched slice' : 'Closed Volume';
-    document.getElementById('statClosedLabel').textContent = oppCapped ? 'Deals Closed · fetched slice' : 'Deals Closed';
-    // Hot leads — renders from the feed + cached enrichment only. The
-    // 60s refresh NEVER triggers a property lookup.
-    renderHotLeads(d.newLeads || []);
-    // KPI dashboard, Under Contract strip, Hit List — all from the same
-    // feed payload, no extra calls.
-    renderKpis(d, kpis);
-    renderContractStrip(d.underContractDeals || [], (d.errors || {}).opps, d.underContract);
-    renderHitList(window._ccLeadCards || []);
-    // Appointments
-    renderAppointments(d.todayAppointments || [], d.happeningToday);
-    // Recent replies — the LIST comes from the overview (thread
-    // previews), but the COUNT is the stats census (same as
-    // Conversations): renderReplies gets the stats replies total so
-    // an empty preview list on a day with replies never reads "No
-    // seller replies" again (Nov 28, 2026 — L12: 24 replies today,
-    // list empty because every one had been answered).
-    renderReplies(d.recentReplies || [], statsReplies, statsReplies == null ? d.sellerReplies : null);
-    // Map pins
-    updateMapPins(d.newLeads || []);
-    // Deal Alerts render FROM this cache — the boot/60s loadAlerts()
-    // runs beside the fetch, so first paint always said "No recent
-    // activity" until the next tick (Dec 10 Acquisitions audit).
-    loadAlerts();
-  } catch (e) {
-    setFeedHealth({ overview: String(e.message || e).slice(0, 100) });
-    document.getElementById('leadsGrid').innerHTML = '<div class="err">Could not load pipeline data: ' + esc(e.message) + '</div>';
-    renderKpis(null);
-    renderContractStrip([], 'overview failed: ' + String(e.message || e).slice(0, 80));
-    renderHitList([]);
-  }
+  ccBoard = settled[0].value;
+  var b = ccBoard;
+  setFeedHealth(b.stale ? { stale:true } : null);
+  var hot = ccHotDeals(b);
+  var uc = b.deals.filter(function(d){ return d.stageId === 'under-contract'; }).map(ccAdaptDeal);
+  overviewCache = {
+    board: b, newLeads: hot, underContractDeals: uc,
+    todayAppointments: b.todayAppointments,
+    recentReplies: b.deals.filter(function(d){ return d.stageId === 'replied' && d.name; })
+      .sort(function(x,y){ return new Date(y.lastActivityAt||0) - new Date(x.lastActivityAt||0); })
+      .slice(0, 8).map(function(d){ return { contactName:d.name, preview:d.preview || (d.address || ccpMarketLabel(d.market)), date:d.lastActivityAt }; })
+  };
+  var statsReplies = (stats && stats.totals && typeof stats.totals.replies === 'number') ? stats.totals.replies : null;
+  document.getElementById('pipeReplies').textContent = statsReplies == null ? '—' : statsReplies;
+  document.getElementById('pipeRepliesHint').textContent = statsReplies == null
+    ? 'messaging census unavailable — Refresh' : 'today · same count as Conversations';
+  var booked = b.bookedToday;
+  document.getElementById('pipeBooked').textContent = booked.count == null ? '—' : booked.count;
+  /* Names on the tile (Troy, Dec 10), not buried in a tooltip. */
+  document.getElementById('pipeBookedHint').textContent = booked.names.length
+    ? booked.names.join(' · ') + ' — ' + b.todayAppointments.length + ' happening today'
+    : ((booked.count === 0 ? 'nobody booked yet today (ET)' : 'booked today (ET)') + ' · ' + b.todayAppointments.length + ' happening today');
+  var ucTotal = ccpStageTotal(b, 'under-contract');
+  document.getElementById('pipeContract').textContent = ucTotal == null ? '—' : ucTotal;
+  document.getElementById('pipeContractHint').textContent =
+    (b.underContract.names.length ? b.underContract.names.join(' · ') : 'signed purchase contracts');
+  var nl = ccpStageTotal(b, 'new-lead');
+  document.getElementById('pipeLeads').textContent = nl == null ? '—' : nl.toLocaleString();
+  document.getElementById('pipeLeadsHint').textContent = 'enrolled / texted, not replied yet';
+  document.getElementById('statClosedVolume').textContent = b.closed.volume ? fmtMoney(b.closed.volume) : (b.closed.count === 0 ? '$0' : '—');
+  document.getElementById('statClosedVolumeLabel').textContent = 'Closed Volume';
+  var closedN = ccpStageTotal(b, 'closed');
+  document.getElementById('statClosed').textContent = closedN == null ? '—' : closedN;
+  document.getElementById('statClosedLabel').textContent = 'Deals Closed';
+  /* Close rate over every enrolled seller would read ~0% forever and
+     mean nothing — the tile shows appointments set, a number Troy
+     works from. */
+  var apptN = ccpStageTotal(b, 'appointment-set');
+  document.getElementById('statCloseRate').textContent = apptN == null ? '—' : apptN;
+  document.getElementById('statCloseRateLabel').textContent = 'Appointments Set';
+  renderHotLeads(hot);
+  renderKpis(b);
+  renderContractStrip(uc, null, ucTotal);
+  renderHitList(window._ccLeadCards || []);
+  renderAppointments(b.todayAppointments, b.todayAppointments.length);
+  renderReplies(overviewCache.recentReplies, statsReplies, null);
+  updateMapPins(b.deals);
+  loadAlerts();
 }
 
-/* ============ KPI DASHBOARD (Nov 11) ============
-   Pure computation from the overview feed. Anything the feed cannot
-   support shows value:null and a `needs` note naming the missing
-   source — never $0, never an invented number.
-   - Cost per lead / cost per deal: need a marketing spend feed (HL
-     wallet transactions + SMS volume for the same period). No spend
-     data reaches this page, so both are "—".
-   - Per-rep scorecard: no owner/rep field exists on opportunities or
-     contacts in the CRM, and the dashboard has no roles/permissions,
-     so there is nothing to attribute. "—".
-   - Per-source ROI: leads carry distress-signal tags but no spend per
-     source exists, so ROI is "—"; lead counts by signal ARE computable
-     from the loaded leads (labelled top-9-only).
-   - Close rate / deals by stage: computable from the feed, labelled
-     "first N of M opps" (N = the feed's fetched count, M = the global
-     total from the oppCounts read — one source for this page and the
-     Pipeline board) whenever the feed hit its fetch cap. The close
-     rate divides by the fetched basis when capped, never by the
-     global total (which read 0% forever). N is the real fetched
-     basis — never a hardcoded 100. */
-function computeKpis(feed){
-  const hasFeed=!!feed;
-  const f=feed||{};
-  const totalOpps=Number(f.totalOpps)||0;
-  const capped=!!f.closeRateCapped;
-  // Fetched basis for the capped labels: how many opportunities the
-  // feed actually read (it pages past 100 now). Older feeds without
-  // oppsFetched fall back to the total they reported.
-  const fetched=Number(f.oppsFetched)||totalOpps;
-  const closed=Number(f.closedCount)||0;
-  const under=Number(f.underContract)||0;
-  const leads=Number(f.newLeadsCount)||0;
-  // Close rate — ONE definition for the KPI card and the stat tile
-  // (Nov 28, 2026): closed ÷ fetched basis when capped (closed deals
-  // only exist inside the fetched slice — ÷ the 12,917 global total
-  // read 0% forever), closed ÷ total when uncapped. The label always
-  // names the basis: "first N of M opps", never a bare %.
-  const cr=ccCloseRate(closed,fetched,totalOpps,capped);
-  const closeRate=cr.value;
-  const closedVolume=hasFeed?Number(f.closedVolume)||0:null;
-  // Snapshot accounting (Nov 28, 2026 — L12): the stage bars must
-  // sum to the fetched basis (minus lost, labelled). The old code
-  // counted newLeads AFTER the Hot Leads contact-dedupe and had no
-  // bucket for open opps whose stage matched none of the three
-  // buckets, so the bars summed ~900 against a 1,000 fetched basis
-  // and 100 opps sat in no bucket. The feed now sends the pre-dedupe
-  // newLeadsCount plus oppsUnclassified + oppsLost, and the identity
-  // is: isNew + underContract + closed + unclassified + lost ===
-  // fetched. Older feeds without the new fields fall back to 0 and
-  // the bars simply show the three buckets (labelled by the cap).
-  const unclassified=Number(f.oppsUnclassified)||0;
-  const lost=Number(f.oppsLost)||0;
-  // Leads by distress-signal tag, from the loaded leads only.
-  const sigCounts={};
-  (f.newLeads||[]).forEach(function(l){
-    (l.listSignals||[]).forEach(function(s){
-      const k=String(s||'').trim();
-      if(k)sigCounts[k]=(sigCounts[k]||0)+1;
-    });
-  });
-  const perSource=Object.keys(sigCounts).sort(function(a,b){return sigCounts[b]-sigCounts[a];}).map(function(k){
-    return {signal:k,leads:sigCounts[k],spend:null,roi:null};
-  });
-  return {
-    costPerLead:{value:null,needs:'Needs a marketing spend feed — CRM wallet transactions + SMS volume for the same period. No spend data reaches this page today.'},
-    costPerDeal:{value:null,needs:'Needs a marketing spend feed + closed deals over the same period. Neither exists on this page yet.'},
-    closeRate:{value:closeRate,capped:cr.capped,fetched:fetched,total:totalOpps,label:cr.label,needs:(!hasFeed?'Opportunity feed did not load.':(totalOpps===0?'Opportunity feed returned no deals.':null))},
-    closedVolume:{value:closedVolume,needs:!hasFeed?'Opportunity feed did not load.':null},
-    closedCount:{value:hasFeed?closed:null,needs:!hasFeed?'Opportunity feed did not load.':null},
-    dealsByStage:{isNew:leads,underContract:under,closed:closed,unclassified:unclassified,lost:lost,total:totalOpps,fetched:fetched,capped:capped},
-    perSource:perSource,
-    perRep:{value:null,needs:'Needs per-rep attribution — no owner/rep field exists on opportunities or contacts in the CRM, and the dashboard has no roles/permissions.'},
-    knownCosts:'Known fixed costs (billing facts, not a live feed): Property data service $129/mo. SMS ≈ $0.021/msg. Cost per lead/deal still needs actual spend over a period.'
-  };
+/* ============ KPI SNAPSHOT — Command Center only ============
+   Anything with no feed shows "—" and names the missing source:
+   no marketing spend feed (cost per lead/deal), no rep assignment
+   on deals (per-rep). Stage bars are the one pipeline's counts. */
+function ccSourceLabel(src){
+  var map = { 'manual':'Moved by you', 'cc-appointment':'Appointment', 'closing-tracker':'Closing tracker',
+    'signed-contract':'Signed contract', 'thread-inbound':'Seller reply', 'enrolled':'Enrolled lead',
+    'texted':'Texted lead', 'loi-email':'Email LOI', 'loi-mail':'Direct mail LOI' };
+  if (map[src]) return map[src];
+  return String(src || 'Command Center').replace(/^cc-/, '').replace(/[-_]/g, ' ')
+    .replace(/\b\w/g, function(c){ return c.toUpperCase(); });
 }
-function renderKpis(feed,kIn){
-  const k=kIn||computeKpis(feed);
+function renderKpis(board){
   const grid=document.getElementById('kpiGrid');
   if(!grid)return;
   function card(label,valHtml,note){
     return '<div class="kpi-card"><div class="k">'+esc(label)+'</div><div class="v'+(valHtml==='—'?' na':'')+'">'+valHtml+'</div>'
       +(note?'<div class="needs">'+esc(note)+'</div>':'')+'</div>';
   }
+  if(!board){
+    grid.innerHTML='<div class="loading">Pipeline could not load yet — tap ↻ to retry.</div>';
+    document.getElementById('stageBars').innerHTML='<div class="loading">—</div>';
+    document.getElementById('sourceRows').innerHTML='<tr><td colspan="4" class="na">—</td></tr>';
+    return;
+  }
+  const n=function(id){ const v=ccpStageTotal(board,id); return v==null?'—':v.toLocaleString(); };
   grid.innerHTML=
-    card('Cost per Lead','—',k.costPerLead.needs)
-    +card('Cost per Deal','—',k.costPerDeal.needs)
-    +card(k.closeRate.label,k.closeRate.value==null?'—':k.closeRate.value+'%',k.closeRate.needs)
-    +card('Closed Volume',k.closedVolume.value==null?'—':fmtMoney(k.closedVolume.value),k.closedVolume.needs)
-    +card('Deals Closed',k.closedCount.value==null?'—':String(k.closedCount.value),k.closedCount.needs)
-    +card('Per-Rep Scorecard','—',k.perRep.needs);
-  // Deals by stage
-  const bars=document.getElementById('stageBars');
-  const cap=document.getElementById('stageCapLabel');
-  if(bars){
-    const s=k.dealsByStage;
-    const max=Math.max(1,s.isNew,s.underContract,s.closed,s.unclassified||0);
-    function row(label,n){
-      const w=Math.round(n/max*100);
-      return '<div class="stage-bar"><span>'+esc(label)+'</span><span class="track"><span class="fill" style="display:block;width:'+w+'%"></span></span><span class="cnt">'+n+'</span></div>';
-    }
-    bars.innerHTML=row('New Leads',s.isNew)+row('Under Contract',s.underContract)+row('Closed',s.closed)
-      +((s.unclassified||0)>0?row('Other / unclassified',s.unclassified):'')
-      +((s.lost||0)>0?'<div class="na" style="font-size:11px">Excluded: '+s.lost+' lost / abandoned (not counted in any bucket).</div>':'');
-  }
-  if(cap)cap.textContent=k.dealsByStage.capped?('· first '+k.dealsByStage.fetched+' of '+k.dealsByStage.total+' opps'):(k.dealsByStage.total?'· '+k.dealsByStage.total+' opps':'');
-  // Per-source table
+    card('Booked Today', board.bookedToday.count==null?'—':String(board.bookedToday.count),
+      board.bookedToday.names.join(' · ') || 'Command Center calendar (ET)')
+    +card('Appointments Set', n('appointment-set'), board.todayAppointments.length+' happening today')
+    +card('Offers Made', n('offer-made'), 'Proven LOI sends only')
+    +card('Under Contract', n('under-contract'), board.underContract.names.join(' · ') || 'Signed purchase contracts')
+    +card('Closed Volume', board.closed.volume?fmtMoney(board.closed.volume):(board.closed.count===0?'$0':'—'), 'Gross, not profit')
+    +card('Cost per Lead','—','Needs a marketing spend feed — none connected.')
+    +card('Cost per Deal','—','Needs a marketing spend feed — none connected.')
+    +card('Per-Rep Scorecard','—','Deals are not assigned to a rep in the Command Center yet.');
+  const bars=document.getElementById('stageBars'), cap=document.getElementById('stageCapLabel');
+  const rows=board.stages.map(function(st){ return {label:st.label,n:ccpStageTotal(board,st.id)}; });
+  const max=Math.max.apply(null,[1].concat(rows.map(function(r){ return r.n||0; })));
+  if(bars) bars.innerHTML=rows.map(function(r){
+    return '<div class="stage-bar"><span>'+esc(r.label)+'</span><span class="track"><span class="fill" style="display:block;width:'
+      +(r.n==null?0:Math.round(r.n/max*100))+'%"></span></span><span class="cnt">'+(r.n==null?'—':r.n.toLocaleString())+'</span></div>';
+  }).join('');
+  if(cap) cap.textContent = board.counts.total!=null ? '· '+board.counts.total.toLocaleString()+' Command Center deals' : '';
+  const counts={};
+  board.deals.forEach(function(d){ const k=ccSourceLabel(d.source); counts[k]=(counts[k]||0)+1; });
   const tbody=document.getElementById('sourceRows');
-  if(tbody){
-    if(!k.perSource.length){
-      tbody.innerHTML='<tr><td colspan="4" class="na">No distress-signal tags on the loaded leads — per-source counts need tagged leads in the feed.</td></tr>';
-    }else{
-      tbody.innerHTML=k.perSource.map(function(r){
-        return '<tr><td>'+esc(r.signal)+'</td><td>'+r.leads+'</td><td class="na">— no spend feed</td><td class="na">—</td></tr>';
-      }).join('');
-    }
-  }
+  if(tbody) tbody.innerHTML = Object.keys(counts).sort(function(a,b){ return counts[b]-counts[a]; }).map(function(k){
+    return '<tr><td>'+esc(k)+'</td><td>'+counts[k].toLocaleString()+'</td><td class="na">— no spend feed</td><td class="na">—</td></tr>';
+  }).join('') || '<tr><td colspan="4" class="na">No deals in hand yet.</td></tr>';
   const foot=document.getElementById('kpiFootnotes');
-  if(foot)foot.textContent=k.knownCosts+' Opportunity panels on this page read the old-system pipeline — deals created only in the Command Center are not in this feed yet, so they cannot appear in these counts.'+(k.dealsByStage.capped?(' Close rate and stage counts cover the first '+k.dealsByStage.fetched+' of '+k.dealsByStage.total+' opportunities — this snapshot reads the overview\u2019s 1,000-opp slice (100 per call, 10 calls); the Pipeline board shows the newest up to 2,000 from its own feed, so the two samples differ by design and each labels its own basis. The stage bars sum to the fetched basis (minus lost / abandoned, labelled above).'):'');
+  if(foot) foot.textContent='Known fixed costs (billing facts, not a live feed): property data service $129/mo. SMS ≈ $0.021/msg. '
+    +'Every deal number on this page is the one Command Center pipeline — same board as Pipeline, KPI and the Dashboard strip. '
+    +'New Lead cards are the most recent; the counts are the full counts.';
 }
 
-/* ============ UNDER CONTRACT STRIP (Nov 11) ============
-   Deals in contract stages, from the feed (stage names resolved
-   server-side). The feed CAN distinguish them when the pipelines
-   lookup succeeds; when it fails, the strip says so instead of
-   silently showing nothing. */
-function renderContractStrip(deals, oppsError, totalUnder){
+/* ============ UNDER CONTRACT STRIP ============
+   Signed purchase contracts from the Command Center pipeline only —
+   no test documents, nothing unsigned. */
+function renderContractStrip(deals, loadError, totalUnder){
   const strip=document.getElementById('ucStrip');
   const note=document.getElementById('ucStripNote');
   const count=document.getElementById('ucStripCount');
   if(!strip)return;
   const list=deals||[];
   window._ccContracts=list;
-  if(count)count.textContent=list.length?('· '+((typeof totalUnder==='number'&&totalUnder>list.length)?('showing '+list.length+' of '+totalUnder):(list.length+' deal'+(list.length===1?'':'s')))):'';
-  /* Dec 10, 2026: errors.opps ALSO carries "N opportunity page(s)
-     failed — fetched count is partial", and this strip treated that
-     as "stage names unavailable" and hid real under-contract deals
-     that were sitting in the payload with their stages resolved. A
-     partial slice renders its deals with a plain note; only a real
-     pipeline/stage lookup failure gets the unavailable line. */
-  var partialSlice=!!(oppsError&&/page\(s\) failed|partial/i.test(String(oppsError)));
-  if(oppsError&&!partialSlice){
-    strip.innerHTML='<div class="empty" style="padding:10px">— Stage names unavailable: the pipeline lookup failed ('+esc(String(oppsError).slice(0,80))+'). Under-contract deals cannot be distinguished until it recovers.</div>';
+  if(count)count.textContent=list.length?('· '+list.length+' signed deal'+(list.length===1?'':'s')):'';
+  if(loadError&&!list.length){
+    strip.innerHTML='<div class="empty" style="padding:10px">— Pipeline could not load ('+esc(String(loadError).slice(0,80))+').</div>';
     if(note)note.textContent='';
     return;
   }
   if(!list.length){
-    strip.innerHTML='<div class="empty" style="padding:10px">No deals under contract in the loaded opportunities.</div>';
-    if(note)note.textContent='Under-contract = opportunities in a stage whose name contains "under contract".'+(partialSlice?' Old-system feed was partial this pull — this covers the fetched deals only.':'');
+    strip.innerHTML='<div class="empty" style="padding:10px">No signed purchase contracts yet. The first signed deal lands here.</div>';
+    if(note)note.textContent='Under contract means every seller signer signed in the Command Center.';
     return;
   }
   strip.innerHTML=list.map(function(d,i){
     return '<div class="uc-chip" onclick="openDealSheetContract('+i+')">'
-      +'<div class="addr">'+esc(d.address||d.name||'—')+'</div>'
-      +'<div class="meta">'+esc(d.stage||'Under Contract')+' · '+(d.monetaryValue?fmtMoney(d.monetaryValue):'—')+(d.createdAt?' · '+timeAgo(d.createdAt):'')+'</div>'
-      +'<div class="meta" style="margin-top:4px;color:var(--accent)">Deal Sheet →</div>'
-      +'</div>';
+      +'<div class="addr">'+esc(d.name||d.address||'—')+'</div>'
+      +(d.name&&d.address?'<div class="meta">'+esc(d.address)+'</div>':'')
+      +'<div class="meta">'+esc(ccpMarketLabel(d.market))+(d.price?' · '+fmtMoney(d.price):'')+(d.lastActivityAt?' · '+timeAgo(d.lastActivityAt):'')+'</div>'
+      +'<div class="meta" style="margin-top:4px;color:var(--accent)">Deal Sheet →</div></div>';
   }).join('');
-  if(note)note.textContent='Click a deal for its printable Deal Sheet. Stage names come from the pipelines endpoint.'+(partialSlice?' Old-system feed was partial this pull — this covers the fetched deals only.':'');
+  if(note)note.textContent='Click a deal for its printable Deal Sheet.';
 }
 
-/* ============ HIT LIST (Nov 11) ============
-   Top 5 hottest leads, one line each — same scored leads as Hot
-   Leads, ranked hottest first. Values come from the feed + the
-   enrichment cache only; no lookup runs here. */
+/* ============ HIT LIST ============
+   Top 5 named sellers closest to a contract — same ranking as Hot
+   Leads, values already on file only, no lookup, no invented score. */
 function renderHitList(leads){
   const body=document.getElementById('hitListBody');
   if(!body)return;
-  const sorted=(leads||[]).slice().sort(function(a,b){return (Number(b.score)||0)-(Number(a.score)||0);});
-  window._ccHitList=sorted.slice(0,5);
-  if(!sorted.length){body.innerHTML='<div class="empty">No leads to rank right now.</div>';return;}
+  window._ccHitList=(leads||[]).slice(0,5);
+  if(!window._ccHitList.length){body.innerHTML='<div class="empty">No named sellers in play yet — replies, appointments and offers land here.</div>';return;}
   const cache=renderHotLeads._cache||(renderHotLeads._cache=new Map());
   body.innerHTML=window._ccHitList.map(function(lead,i){
-    const addr=lead.address||lead.name||'';
+    const addr=lead.address||'';
     const cached=addr?cache.get(addr.trim().toLowerCase()):null;
     const resolved=resolveLeadValues(lead,cached?cached.arv:null);
-    const mao=(resolved.valueSrc==='hl'&&resolved.mao!=null)?{mao:resolved.mao,lao:resolved.lao}:calcMAO(resolved.arv,30000);
+    const mao=(resolved.valueSrc==='cc'&&resolved.mao!=null)?{mao:resolved.mao,lao:resolved.lao}:calcMAO(resolved.arv,30000);
     const moneyOrDash=function(v){return (v&&v>0)?fmtMoney(v):'—';};
-    const sigs=(lead.listSignals||[]).join(', ');
-    const warns=(lead.warnings||[]).join(', ');
     return '<div class="hit-row" onclick="analyzeLeadAddress('+i+')" title="Tap to analyze">'
       +'<div class="rank">#'+(i+1)+'</div>'
-      +'<div><div class="addr">'+esc(addr||lead.name||'—')+'</div>'
-      +'<div class="sub">'+esc(lead.stage||'')+(sigs?' · '+esc(sigs):'')+(warns?' · ⚠️ '+esc(warns):'')+'</div></div>'
-      +'<span class="score-badge '+scoreClass(lead.scoreLabel||'COLD')+'">'+Math.round((lead.score||0)*10)+' · '+esc(lead.scoreLabel||'COLD')+'</span>'
+      +'<div style="min-width:0"><div class="addr">'+esc(lead.name||addr||'—')+'</div>'
+      +'<div class="sub">'+esc([addr,ccpMarketLabel(lead.market)].filter(Boolean).join(' · '))
+      +(lead.appointmentAt?' · 📅 '+esc(ccpWhenEt(lead.appointmentAt,true)):'')+'</div></div>'
+      +'<span class="score-badge score-hot">'+esc(lead.stage||ccpStageLabel(lead.stageId))+'</span>'
       +'<div class="amt"><div class="k">ARV</div><div class="v">'+moneyOrDash(resolved.arv)+'</div></div>'
       +'<div class="amt"><div class="k">MAO / LAO</div><div class="v">'+moneyOrDash(mao.mao)+' / '+moneyOrDash(mao.lao)+'</div></div>'
-      +'<div style="display:flex;gap:6px"><button class="mini-btn" onclick="event.stopPropagation();openOfferModeLead('+i+')">💰 Offer</button>'
-      +'<button class="mini-btn" onclick="event.stopPropagation();openDealSheetLead('+i+')">🖨️ Sheet</button></div>'
-      +'</div>';
+      +'<div class="hit-actions"><button class="mini-btn" onclick="event.stopPropagation();openOfferModeLead('+i+')">💰 Offer</button>'
+      +'<button class="mini-btn" onclick="event.stopPropagation();openDealSheetLead('+i+')">🖨️ Sheet</button>'
+      +(ccpThreadLink(lead)?'<a class="mini-btn" style="text-decoration:none;text-align:center" href="'+esc(ccpThreadLink(lead))+'" onclick="event.stopPropagation()">💬 Thread</a>':'')
+      +'</div></div>';
   }).join('');
 }
 
@@ -1148,7 +1410,7 @@ function offerCtxForLead(i){
     kind:'lead',index:i,address:addr,stage:lead.stage||'',
     score:lead.score!=null?Math.round(lead.score*10):null,scoreLabel:lead.scoreLabel||'',
     arv:resolved.arv,
-    arvSource:resolved.valueSrc==='hl'?'Written in CRM (comp project)':resolved.valueSrc==='property'?'Live property lookup (enriched)':'No ARV on file',
+    arvSource:resolved.valueSrc==='cc'?'On file in the Command Center':resolved.valueSrc==='property'?'Live property lookup (enriched)':'No ARV on file',
     listed:null,comps:null
   };
 }
@@ -1416,13 +1678,13 @@ function openDealSheetLead(i){
   const cache=renderHotLeads._cache||(renderHotLeads._cache=new Map());
   const cached=addr?cache.get(addr.trim().toLowerCase()):null;
   const resolved=resolveLeadValues(lead,cached?cached.arv:null);
-  const mao=(resolved.valueSrc==='hl'&&resolved.mao!=null)?{mao:resolved.mao,lao:resolved.lao,label:'CRM values'}:calcMAO(resolved.arv,30000);
+  const mao=(resolved.valueSrc==='cc'&&resolved.mao!=null)?{mao:resolved.mao,lao:resolved.lao,label:'Command Center values'}:calcMAO(resolved.arv,30000);
   const comps=dealSheetCompsFor(addr);
   openDealSheetFor({
     address:addr,stage:lead.stage||'',
     score:lead.score!=null?Math.round(lead.score*10):null,scoreLabel:lead.scoreLabel||'',
     arv:resolved.arv,
-    arvSource:resolved.valueSrc==='hl'?'Written in CRM (comp project)':resolved.valueSrc==='property'?'Live property lookup (enriched)':'No ARV on file',
+    arvSource:resolved.valueSrc==='cc'?'On file in the Command Center':resolved.valueSrc==='property'?'Live property lookup (enriched)':'No ARV on file',
     mao:mao.mao,lao:mao.lao,maoLabel:mao.label||'',
     repairsLabel:'Medium $30K',
     listed:null,comps:comps||[]
@@ -1436,9 +1698,9 @@ function openDealSheetContract(i){
   openDealSheetFor({
     address:addr,stage:d.stage||'Under Contract',
     score:null,scoreLabel:'',
-    arv:null,arvSource:'No ARV on the opportunity — run Analyze on the address',
-    mao:null,lao:null,maoLabel:'',repairsLabel:'Medium $30K',
-    listed:null,contractValue:d.monetaryValue||null,comps:comps||[]
+    arv:d.arv||null,arvSource:d.arv?'On file in the Command Center':'No ARV on this deal yet — run Analyze on the address',
+    mao:d.mao||null,lao:d.lao||null,maoLabel:'',repairsLabel:'Medium $30K',
+    listed:null,contractValue:(d.price!=null?d.price:d.monetaryValue)||null,comps:comps||[]
   });
 }
 function openDealSheetSubject(){
@@ -1466,21 +1728,25 @@ function closeDealSheet(){
   if(m)m.classList.remove('open');
 }
 
-/* ============ ⌘K SEARCH (Nov 11) ============
-   Quick search over data already on the page — leads, under-contract
-   deals — plus buyers from the master buyer index, which loads once
-   (assets/master-buyers.js, ~4.7MB) on first use. Client-side only:
-   no new live lookups, no credits. Cmd/Ctrl+K opens, Esc closes. */
+/* ============ ⌘K SEARCH ============
+   Sellers and appointments from the one Command Center pipeline
+   already on the page, plus buyers from the master buyer index
+   (loads once, on first use). A seller tap opens the thread; an
+   appointment tap opens the Calendar. No new lookups, no credits. */
 function cmdkSearch(query, idx){
   const q=String(query||'').trim().toLowerCase();
-  const out={leads:[],deals:[],buyers:[]};
+  const out={sellers:[],appointments:[],buyers:[]};
   if(!q||q.length<2)return out;
+  const qd=q.replace(/\D/g,'');
   const hay=function(parts){return parts.filter(Boolean).join(' ').toLowerCase();};
-  (idx.leads||[]).forEach(function(l){
-    if(hay([l.address,l.name,l.stage]).indexOf(q)>-1&&out.leads.length<8)out.leads.push(l);
+  const phoneHit=function(p){return qd.length>=4&&String(p||'').replace(/\D/g,'').indexOf(qd)>-1;};
+  (idx.sellers||[]).forEach(function(d){
+    if(out.sellers.length>=8)return;
+    if(hay([d.name,d.address,d.city,d.state,d.zip,d.stage,ccpMarketLabel(d.market)]).indexOf(q)>-1||phoneHit(d.phone))out.sellers.push(d);
   });
-  (idx.deals||[]).forEach(function(d){
-    if(hay([d.address,d.name,d.stage]).indexOf(q)>-1&&out.deals.length<8)out.deals.push(d);
+  (idx.appointments||[]).forEach(function(a){
+    if(out.appointments.length>=6)return;
+    if(hay([a.name,a.title,a.address,ccpMarketLabel(a.market)]).indexOf(q)>-1||phoneHit(a.phone))out.appointments.push(a);
   });
   (idx.buyers||[]).forEach(function(b){
     if(out.buyers.length>=8)return;
@@ -1488,15 +1754,32 @@ function cmdkSearch(query, idx){
   });
   return out;
 }
+function cmdkIndex(){
+  const b=ccBoard;
+  const sellers=b?b.deals.map(ccAdaptDeal):[];
+  const seen={}, appointments=[];
+  if(b){
+    b.todayAppointments.concat(b.bookedToday.appointments).forEach(function(a){
+      const k=(a.id||'')+'|'+(a.phone||'')+'|'+(a.startTime||'');
+      if(!seen[k]){seen[k]=1;appointments.push(a);}
+    });
+    /* Future appointments ride the appointment-set deals. */
+    b.deals.filter(function(d){return d.stageId==='appointment-set'&&d.appointmentAt;}).forEach(function(d){
+      const k='deal|'+d.id;
+      if(!appointments.some(function(a){return a.phone&&d.phone&&String(a.phone).replace(/\D/g,'')===String(d.phone).replace(/\D/g,'');}))
+        appointments.push({id:k,name:d.name,title:d.name,address:d.address,phone:d.phone,market:d.market,startTime:d.appointmentAt,threadId:d.threadId});
+    });
+  }
+  return {sellers:sellers,appointments:appointments,buyers:window._ccCmdkBuyers||[]};
+}
 function cmdkOpen(){
   const ov=document.getElementById('cmdkOverlay');
   if(!ov)return;
   ov.classList.add('open');
   const inp=document.getElementById('cmdkInput');
   if(inp){inp.value='';inp.focus();}
-  renderCmdk({leads:[],deals:[],buyers:[]},'');
-  // Buyer index loads once, in the background — the palette works on
-  // leads/deals immediately and buyers join when the index lands.
+  renderCmdk({sellers:[],appointments:[],buyers:[]},'');
+  if(!ccBoard) loadOverview();
   if(!window._ccCmdkBuyers){
     loadMasterBuyersCc().then(function(list){
       window._ccCmdkBuyers=list||[];
@@ -1512,107 +1795,77 @@ function cmdkClose(){
 function cmdkOnInput(){
   const inp=document.getElementById('cmdkInput');
   const q=inp?inp.value:'';
-  const idx={leads:window._ccLeadCards||[],deals:window._ccContracts||[],buyers:window._ccCmdkBuyers||[]};
-  const res=cmdkSearch(q,idx);
-  window._ccCmdkResults=res;
-  renderCmdk(res,q);
+  renderCmdk(cmdkSearch(q,cmdkIndex()),q);
 }
 function renderCmdk(res,q){
   const box=document.getElementById('cmdkResults');
   if(!box)return;
-  const hasQ=String(q||'').trim().length>=2;
-  if(!hasQ){
-    box.innerHTML='<div class="cmdk-group">Type to search — leads &amp; deals from this page, buyers from the master buyer index'+(window._ccCmdkBuyers?(' ('+window._ccCmdkBuyers.length.toLocaleString()+' loaded).'): ' (loading in the background…).')+'</div>';
+  if(String(q||'').trim().length<2){
+    box.innerHTML='<div class="cmdk-group">'+(ccBoard?'Type to search — sellers &amp; appointments from your pipeline, buyers from the master buyer index':'Loading your pipeline…')+(window._ccCmdkBuyers?(' ('+window._ccCmdkBuyers.length.toLocaleString()+' buyers loaded).'):'')+'</div>';
     return;
   }
-  const total=(res.leads.length+res.deals.length+res.buyers.length);
   let html='';
-  if(res.leads.length){
-    html+='<div class="cmdk-group">Leads</div>'+res.leads.map(function(l){
-      const i=(window._ccLeadCards||[]).indexOf(l);
-      return '<div class="cmdk-item" onclick="cmdkClose();analyzeLeadAddress('+i+')"><strong>'+esc(l.address||l.name||'—')+'</strong><div class="sub">'+esc(l.stage||'')+(l.score!=null?' · Score '+Math.round(l.score*10)+' '+esc(l.scoreLabel||''):'')+'</div></div>';
+  if(res.sellers.length){
+    html+='<div class="cmdk-group">Sellers</div>'+res.sellers.map(function(d){
+      const thread=ccpThreadLink(d);
+      const inner='<strong>'+esc(d.name||d.address||'—')+'</strong><div class="sub">'+esc([d.address,d.stage,ccpMarketLabel(d.market),d.phone].filter(Boolean).join(' · '))+(thread?' · Thread →':'')+'</div>';
+      return thread?'<a class="cmdk-item" href="'+esc(thread)+'" style="display:block;color:var(--text);text-decoration:none">'+inner+'</a>'
+                   :'<div class="cmdk-item">'+inner+'</div>';
     }).join('');
   }
-  if(res.deals.length){
-    html+='<div class="cmdk-group">Under Contract</div>'+res.deals.map(function(d){
-      const i=(window._ccContracts||[]).indexOf(d);
-      return '<div class="cmdk-item" onclick="cmdkClose();openDealSheetContract('+i+')"><strong>'+esc(d.address||d.name||'—')+'</strong><div class="sub">'+esc(d.stage||'Under Contract')+(d.monetaryValue?' · '+fmtMoney(d.monetaryValue):'')+' · Deal Sheet →</div></div>';
+  if(res.appointments.length){
+    html+='<div class="cmdk-group">Appointments</div>'+res.appointments.map(function(a){
+      return '<a class="cmdk-item" href="/calendar.html" style="display:block;color:var(--text);text-decoration:none"><strong>📅 '+esc(a.name||a.title||'Seller call')+'</strong><div class="sub">'
+        +esc([a.startTime?ccpWhenEt(a.startTime,true):'',a.address,ccpMarketLabel(a.market)].filter(Boolean).join(' · '))+' · Calendar →</div></a>';
     }).join('');
   }
   if(res.buyers.length){
     html+='<div class="cmdk-group">Buyers</div>'+res.buyers.map(function(b){
-      const name=b.n||b.name||'—';
-      const city=b.c||b.city||'',state=b.s||b.state||'',phone=b.p||b.phone||'';
-      const avg=b.ap||b.avgPurchase||null;
-      return '<a class="cmdk-item" href="/index.html?tab=masterbuyers" target="_blank" style="display:block;color:var(--text);text-decoration:none" title="Open Master Buyers on the dashboard"><strong>'+esc(name)+'</strong><div class="sub">'+esc([city,state].filter(Boolean).join(', '))+(phone?' · '+esc(phone):'')+(avg?' · Avg '+fmtMoney(avg):'')+'</div></a>';
+      const name=b.n||b.name||'—', city=b.c||b.city||'', state=b.s||b.state||'', phone=b.p||b.phone||'', avg=b.ap||b.avgPurchase||null;
+      return '<a class="cmdk-item" href="/index.html?tab=masterbuyers" style="display:block;color:var(--text);text-decoration:none"><strong>'+esc(name)+'</strong><div class="sub">'+esc([city,state].filter(Boolean).join(', '))+(phone?' · '+esc(phone):'')+(avg?' · Avg '+fmtMoney(avg):'')+'</div></a>';
     }).join('');
   }
-  if(!total){
-    html='<div class="empty" style="padding:16px">No matches for "'+esc(q)+'" in loaded leads, deals'+(window._ccCmdkBuyers?' or buyers':' (buyer index '+(window._ccCmdkBuyers===undefined?'still loading':'— try again in a moment')+')')+'.</div>';
-  }
+  if(!html) html='<div class="empty" style="padding:16px">No seller, appointment or buyer matches "'+esc(q)+'". New Lead search covers the most recent cards — the Pipeline board has the full counts.</div>';
   box.innerHTML=html;
 }
 
 
-/* ============ HOT LEADS — NO AUTO-ENRICHMENT (Nov 11) ============
-   The old version fired a data-api lookup (~2 PR credits) per lead,
-   sequentially, on every load AND every 60s refresh. Now: cards render
-   immediately from the feed (CRM score + ARV/MAO/LAO already written to
-   the contact in HL). A live lookup runs ONLY when the user taps Enrich
-   on a card or "Enrich all" (confirm shows the cost first), and the
-   result is cached by address for the whole page session — the 60s
-   refresh re-renders from the cache and never re-spends. */
+/* ============ HOT LEADS — NO AUTO-ENRICHMENT ============
+   Named sellers only, closest to a contract first, values already
+   on the Command Center deal. No invented score: the badge is the
+   real stage. A live property lookup runs ONLY on your tap and is
+   cached for the session, so the 60s refresh never re-spends. */
 function renderHotLeads(leads){
   const grid=document.getElementById('leadsGrid');
-  // Cache lives on the function so it survives re-renders and the 60s
-  // refresh, and so the offline regression can still extract this
-  // function standalone (a top-level const would break the vm harness).
   const cache=renderHotLeads._cache||(renderHotLeads._cache=new Map());
-  // Hottest first — by the feed's CRM score (cc-data.js sorts too; this
-  // is the client-side backstop so the claim holds whatever the feed
-  // order is). Deduped first (Nov 28, 2026): duplicate opps for one
-  // seller rendered the same lead twice.
-  const sorted=dedupeHotLeads(leads).sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
+  const sorted=dedupeHotLeads((leads||[]).filter(function(d){return d.name;}));
   window._ccLeadCards=sorted;
   const allCount=document.getElementById('enrichAllCount');
   if(allCount)allCount.textContent=String(Math.min(9,sorted.length));
-  if(!sorted.length){grid.innerHTML='<div class="empty">No new leads in the pipeline right now.</div>';return;}
+  if(!sorted.length){grid.innerHTML='<div class="empty">No named sellers in play yet — when a seller replies, books, or gets an offer, they land here.</div>';return;}
   grid.innerHTML=sorted.slice(0,9).map((lead,i)=>{
-    const addr=lead.address||lead.name||'';
+    const addr=lead.address||'';
     const cached=addr?cache.get(addr.trim().toLowerCase()):null;
-    // Base score comes from the feed (CRM signals — stack, list types,
-    // appointment booked). It is REAL: never 0 just because a property
-    // lookup failed. A successful property lookup upgrades it to the
-    // full property-based score.
-    // The feed's CRM score is 0-100 (Distress/45 + Equity/35 +
-    // Ownership/20, cc-data.js); scale it x10 onto the 0-1000
-    // Sellability scale so CRM and property cards rank together.
-    let ws=(lead.score!=null)?{score:Math.round(lead.score*10),label:lead.scoreLabel||'COLD',distress:Math.min(400,((lead.scoreParts||{}).distress||0)*10),equity:Math.min(300,((lead.scoreParts||{}).equity||0)*10),own:Math.min(150,((lead.scoreParts||{}).own||0)*10)}:{score:0,label:'NO DATA',distress:0,equity:0,own:0};
-    let scoreSrc=lead.scoreSource||'crm';
-    if(cached&&cached.prop){
-      ws=wholesaleScoreSimple(cached.prop);
-      scoreSrc='property';
-    }
-    // Fall back to the values already written to the contact in HL when
-    // the live lookup returned nothing (0 PR credits). See resolveLeadValues.
-    // A cached live lookup wins over the feed values when it succeeded.
     const resolved=resolveLeadValues(lead,cached?cached.arv:null);
-    const arv=resolved.arv;
-    const mao=(resolved.valueSrc==='hl'&&resolved.mao!=null)?{mao:resolved.mao,lao:resolved.lao}:calcMAO(arv,30000);
+    const mao=(resolved.valueSrc==='cc'&&resolved.mao!=null)?{mao:resolved.mao,lao:resolved.lao}:calcMAO(resolved.arv,30000);
     const moneyOrDash=v=>(v&&v>0)?fmtMoney(v):'—';
-    const breakdown='Distress '+ws.distress+'/400 · Equity '+ws.equity+'/300 · Ownership '+ws.own+'/150'+(scoreSrc==='crm'?' — equity unmeasured until a property lookup runs':'');
+    const thread=ccpThreadLink(lead);
     const enrichBtn=(!addr||addr.length<=5)?''
-      :cached?'<div style="font-size:11px;color:var(--green);margin-top:8px">✓ Enriched — property score</div>'
-      :'<button class="btn" style="padding:6px 12px;font-size:12px;margin-top:8px" onclick="event.stopPropagation();enrichLead('+i+')">🔍 Enrich · ~2 PR credits</button>';
-    return '<div class="lead-card" onclick="analyzeLeadAddress('+i+')" data-addr="'+esc(addr).replace(/"/g,'&quot;')+'">'
-      +'<div class="addr">'+esc(addr||lead.name)+'</div>'
-      +'<span class="score-badge '+scoreClass(ws.label)+'" title="'+esc(breakdown)+'">🎯 '+ws.score+' · '+ws.label+'</span>'
+      :cached?'<div style="font-size:11px;color:var(--green);margin-top:8px">✓ Enriched — live property values</div>'
+      :'<button class="btn" style="padding:6px 12px;font-size:12px;margin-top:8px" onclick="event.stopPropagation();enrichLead('+i+')">🔍 Enrich · ~2 data credits</button>';
+    return '<div class="lead-card" onclick="analyzeLeadAddress('+i+')">'
+      +'<div class="addr">'+esc(lead.name)+'</div>'
+      +(addr?'<div style="font-size:12px;color:var(--muted);margin:2px 0 6px">'+esc([addr,lead.city,lead.zip].filter(Boolean).join(' · '))+'</div>':'')
+      +'<span class="score-badge score-hot">'+esc(lead.stage||ccpStageLabel(lead.stageId))+'</span> '
+      +'<span style="font-size:11px;color:var(--muted)">'+esc(ccpMarketLabel(lead.market))+'</span>'
       +'<div class="nums">'
-      +'<div><div class="k">ARV</div><div class="v">'+moneyOrDash(arv)+'</div></div>'
+      +'<div><div class="k">ARV</div><div class="v">'+moneyOrDash(resolved.arv)+'</div></div>'
       +'<div><div class="k">MAO</div><div class="v">'+moneyOrDash(mao.mao)+'</div></div>'
       +'<div><div class="k">LAO</div><div class="v">'+moneyOrDash(mao.lao)+'</div></div>'
       +'</div>'
-      +'<div style="font-size:11px;color:var(--muted)">'+esc(lead.stage||'')+' · '+timeAgo(lead.createdAt)+(scoreSrc==='crm'?' · CRM score':'')+(resolved.valueSrc==='hl'?' · CRM values':'')+' · tap to analyze ↓</div>'
+      +(lead.appointmentAt?'<div style="font-size:12px">📅 '+esc(ccpWhenEt(lead.appointmentAt,true))+'</div>':'')
+      +'<div style="font-size:11px;color:var(--muted)">Last activity '+esc(timeAgo(lead.lastActivityAt))+' · tap to analyze ↓</div>'
+      +(thread?'<div style="margin-top:6px"><a href="'+esc(thread)+'" onclick="event.stopPropagation()" style="color:var(--accent);font-size:12px;font-weight:700;text-decoration:none">💬 Open thread →</a></div>':'')
       +enrichBtn
       +'</div>';
   }).join('');
@@ -1660,7 +1913,8 @@ async function enrichAllLeads(){
 
 function analyzeLeadAddress(i){
   const c=(window._ccLeadCards||[])[i];
-  const addr=c&&(c.address||c.name||c.addr);
+  const addr=c&&(c.address||c.addr);
+  if(c&&!addr){ const t=ccpThreadLink(c); if(t)window.location.href=t; return; }
   if(!c||!addr)return;
   document.getElementById('subjAddr').value=addr;
   analyzeSubject();
@@ -1685,7 +1939,7 @@ function renderAppointments(appts, happeningToday){
   var more=(typeof happeningToday==='number'&&happeningToday>appts.length)
     ?'<div style="font-size:12px;color:var(--muted);margin-top:8px">+ '+(happeningToday-appts.length)+' more today — <a href="/calendar.html" style="color:var(--accent)">see all on the Calendar</a></div>':'';
   el.innerHTML=appts.map(a=>{
-    return '<div class="alert-item"><strong>'+esc(ccApptTimeEt(a.startTime))+'</strong> — '+esc(a.title)+'<div class="time">'+esc(a.contactName||'')+'</div></div>';
+    return '<div class="alert-item"><strong>'+esc(ccApptTimeEt(a.startTime))+'</strong> — '+esc(a.name||a.title||'Seller call')+'<div class="time">'+esc([a.address,ccpMarketLabel(a.market),a.phone].filter(Boolean).join(' · '))+'</div></div>';
   }).join('')+more;
 }
 
@@ -1974,46 +2228,40 @@ function ccIsUSCoords(lat,lng){
   var la=Number(lat),ln=Number(lng);
   return isFinite(la)&&isFinite(ln)&&la>=18&&la<=71.5&&ln>=-180&&ln<=-66;
 }
-/* Lead pins via free Nominatim geocode (no credits, no key). Throttled
-   to ~1 req/sec per Nominatim policy, max 9 leads, results cached for
-   the page session so the 60s refresh never re-geocodes. If geocoding
-   fails the map simply stays on its neutral US center — never a fake
-   pin, never a hardcoded market.
-   Dec 5, 2026 (item 26 — "John Smith" plotted in Indonesia): NEVER
-   geocode a NAME. The feed's address falls back to the opp name when
-   no address custom field exists (cc-data extractAddress), so the
-   name-only lead "John Smith" was sent to Nominatim, which answered
-   with a place in Central Java (-7.1531514, 109.1315726) — a pin in
-   Indonesia, a live Earth link to it, and fitBounds centering the map
-   on it. A lead is plottable only with a real street address (it must
-   carry a house number — a digit in the string). Geocode hits are
-   plotted only inside US bounds; anything else is cached as
-   no-location so the 60s refresh never re-geocodes it. */
-const _geoCache=new Map();
-async function updateMapPins(leads){
+/* Deal pins come ONLY from coordinates on the Command Center deal
+   itself (Dec 10, 2026). No address geocoding: a guessed pin on the
+   wrong house is worse than no pin. When no deal carries
+   coordinates yet, the map says so plainly and offers the three
+   active market views instead of pretending. */
+var CC_MARKET_VIEWS={indianapolis:[39.7684,-86.1581,11],carolina:[35.6127,-77.3664,11],alabama:[33.5207,-86.8025,11]};
+function ccMapZoom(market){
+  const v=CC_MARKET_VIEWS[market];
+  if(ccMap&&v)ccMap.setView([v[0],v[1]],v[2]);
+}
+let _ccDealMarkers=[];
+function updateMapPins(deals){
+  const note=document.getElementById('ccMapNote');
   if(!ccMap)return;
-  const todo=(leads||[]).slice(0,9).filter(l=>{const a=(l.address||'').trim();return a.length>5&&/\d/.test(a)&&!_geoCache.has(a.toLowerCase());});
-  for(const lead of todo){
-    const addr=lead.address.trim();
-    const key=addr.toLowerCase();
-    try{
-      const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(addr),{headers:{'Accept':'application/json'}});
-      const j=await r.json();
-      if(j&&j[0]&&j[0].lat&&j[0].lon){
-        const lat=parseFloat(j[0].lat),lon=parseFloat(j[0].lon);
-        if(!ccIsUSCoords(lat,lon)){ _geoCache.set(key,null); }
-        else{
-          _geoCache.set(key,{lat:lat,lon:lon});
-          const m=L.marker([lat,lon]).addTo(ccMap).bindPopup((typeof ccImagery!=='undefined'&&ccImagery.addressLabelHtml?ccImagery.addressLabelHtml(addr):esc(addr))+' — score '+(lead.score!=null?Math.round(lead.score*10):'—')+' '+(typeof ccImagery!=='undefined'?ccImagery.aerialLinkHtml(addr,lat,lon):'')+' '+(typeof ccImagery!=='undefined'&&ccImagery.flyLinkHtml?ccImagery.flyLinkHtml(addr,lat,lon):'')+' '+(typeof ccImagery!=='undefined'?ccImagery.earthLinkHtml(addr,lat,lon):'')+' '+(typeof ccImagery!=='undefined'&&ccImagery.lidarLinkHtml?ccImagery.lidarLinkHtml(addr,lat,lon):'')+' '+(typeof ccImagery!=='undefined'?ccImagery.countyGisLinkHtml(lat,lon):''));
-          ccMarkers.push(m);
-        }
-      }else{_geoCache.set(key,null);}
-    }catch(e){_geoCache.set(key,null);}
-    await new Promise(res=>setTimeout(res,1100));
+  _ccDealMarkers.forEach(function(m){ try{ccMap.removeLayer(m);}catch(e){} });
+  _ccDealMarkers=[];
+  const pinned=(deals||[]).filter(function(d){ return d.lat!=null&&d.lng!=null&&ccIsUSCoords(d.lat,d.lng); });
+  const zoomBtns=' <span style="white-space:nowrap">'+CCP_MARKETS.map(function(m){
+    return '<button type="button" class="mini-btn" style="margin:2px" onclick="ccMapZoom(\''+m.id+'\')">'+esc(m.label)+'</button>';
+  }).join('')+'</span>';
+  if(!pinned.length){
+    if(note)note.innerHTML='No deal pins yet — Command Center deals do not carry map coordinates, and a guessed pin is worse than none. Jump to a market:'+zoomBtns;
+    try{ ccMap.fitBounds(L.latLngBounds([[39.9,-86.4],[33.3,-77.1]])); }catch(e){}
+    return;
   }
-  if(ccMarkers.length){
-    try{ccMap.fitBounds(L.latLngBounds(ccMarkers.map(m=>m.getLatLng())).pad(0.2));}catch(e){}
-  }
+  pinned.slice(0,200).forEach(function(d){
+    const label=[d.name,d.address].filter(Boolean).join(' — ')||'Deal';
+    const m=L.marker([d.lat,d.lng]).addTo(ccMap).bindPopup(
+      '<strong>'+esc(label)+'</strong><br>'+esc(ccpStageLabel(d.stageId))+' · '+esc(ccpMarketLabel(d.market))
+      +(ccpThreadLink(d)?'<br><a href="'+esc(ccpThreadLink(d))+'">Open thread →</a>':''));
+    _ccDealMarkers.push(m);
+  });
+  if(note)note.innerHTML=pinned.length+' deal pin'+(pinned.length===1?'':'s')+' from Command Center coordinates.'+zoomBtns;
+  try{ ccMap.fitBounds(L.latLngBounds(_ccDealMarkers.map(function(m){return m.getLatLng();})).pad(0.2)); }catch(e){}
 }
 function addMapPin(lat,lng,label){
   if(!ccMap||!lat||!lng)return;
@@ -2032,22 +2280,20 @@ let lastAlertCheck=Date.now();
 async function loadAlerts(){
   const feed=document.getElementById('alertsFeed');
   try{
-    // Deal room activity from deals-api
     const items=[];
-    // Note: deals-api list requires admin auth; try public-safe approach
-    // For now, show HL-based alerts from overview cache
+    if(!overviewCache){feed.innerHTML='<div class="loading">Loading activity…</div>';return;}
     if(overviewCache){
       (overviewCache.todayAppointments||[]).forEach(a=>{
-        items.push({type:'',icon:'📅',text:'Appointment today: '+a.title,t:ccApptTimeEt(a.startTime)});
+        items.push({type:'',icon:'📅',text:'Appointment today: '+(a.name||a.title)+(a.address?' — '+a.address:''),t:ccApptTimeEt(a.startTime)});
       });
       (overviewCache.recentReplies||[]).forEach(r=>{
         items.push({type:'',icon:'💬',text:r.contactName+': '+r.preview,t:timeAgo(r.date)});
       });
       (overviewCache.underContractDeals||[]).forEach(d=>{
-        items.push({type:'',icon:'🤝',text:'Under Contract: '+(d.address||d.name),t:timeAgo(d.createdAt)});
+        items.push({type:'',icon:'🤝',text:'Under Contract: '+[d.name,d.address].filter(Boolean).join(' — '),t:timeAgo(d.lastActivityAt)});
       });
     }
-    if(!items.length){feed.innerHTML='<div class="empty">No recent activity. Alerts appear here as deals move.</div>';return;}
+    if(!items.length){feed.innerHTML='<div class="empty">Nothing moving right now — appointments, replies and signed deals appear here.</div>';return;}
     feed.innerHTML=items.slice(0,15).map(i=>'<div class="alert-item '+i.type+'"><span>'+i.icon+'</span> '+esc(i.text)+'<div class="time">'+esc(i.t)+'</div></div>').join('');
   }catch(e){
     feed.innerHTML='<div class="err">Could not load alerts.</div>';

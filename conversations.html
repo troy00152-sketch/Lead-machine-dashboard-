@@ -335,7 +335,7 @@
   .panel-comps-warn span{font-weight:400;color:var(--muted)}
   /* notifications dropdown */
   .topbar{position:relative}
-  #notifPanel{position:absolute;top:52px;right:16px;z-index:50;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px;min-width:280px;max-width:360px;max-height:calc(100vh - 80px);overflow-y:auto;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+  #notifPanel{position:absolute;top:52px;right:16px;z-index:80;background:#141d2e;opacity:1;border:1px solid var(--line);border-radius:10px;padding:8px;min-width:280px;max-width:360px;max-height:calc(100vh - 80px);overflow-y:auto;box-shadow:0 8px 24px rgba(0,0,0,.4)}
   .notif-item{display:flex;gap:8px;align-items:flex-start;padding:8px;border-bottom:1px solid var(--line);cursor:pointer}
   .notif-item:hover{background:var(--panel)}
   .notif-item:last-child{border-bottom:0}
@@ -348,6 +348,11 @@
   .notif-item .n-go{color:var(--muted2);font-size:18px;line-height:1;padding:4px 0 0 2px}
   .notif-item .n-x{background:none;border:1px solid var(--line);border-radius:6px;color:var(--text);cursor:pointer;padding:2px 8px}
   .notif-head{display:flex;justify-content:space-between;align-items:center;padding:4px 8px 8px;font-weight:700;cursor:pointer} /* L5 round 3 (Nov 28, 2026): the whole header row closes the panel — see renderNotifPanel. */
+  .notif-actions{display:flex;gap:8px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .notif-updated{color:var(--muted2);font-size:11px;margin-left:auto}
+  .notif-spin{display:inline-block;animation:notifspin .8s linear infinite}
+  @keyframes notifspin{to{transform:rotate(360deg)}}
+  .notif-item.call-alert{border-left:3px solid var(--accent);background:rgba(255,107,26,.08)}
   .notif-resolved-head{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding:10px 8px 4px}
   .notif-item.resolved{opacity:.55}
   /* ---- Fresh parity pass (Dec 1, 2026 — live-HL inventory) ---- */
@@ -625,7 +630,7 @@
   <div class="topbar">
     <div>
       <h1>💬 <span>Conversations</span></h1>
-      <small>Seller texts — our own numbers, mirrored from the CRM inbox</small>
+      <small>Seller texts — our own numbers, in the Command Center</small>
     </div>
     <button class="btn small" id="refreshBtn" type="button">↻ Refresh</button>
     <button class="btn small" id="notifBtn" type="button">🔔 <span id="notifCount"></span></button>
@@ -633,6 +638,7 @@
     <div id="notifPanel" class="hidden"></div>
     <a class="back" href="/contacts.html" style="margin-left:0">👥 Contacts</a>
     <a class="back" href="/index.html">← Back to Dashboard</a>
+    <span data-cc-account></span>
   </div>
 
   <div id="authError" class="error hidden">
@@ -655,12 +661,11 @@
   <div class="note" id="statsSlim"></div>
 
   <!-- Top tabs (Dec 1, 2026 — fresh parity, HL): Conversations /
-       Manual Actions / Snippets / Trigger Links / Analytics / Settings. -->
+       Manual Actions / Snippets / Analytics / Settings. -->
   <nav class="cc-top-tabs" id="ccTopTabs">
     <button type="button" class="cc-tab active" data-top-tab="conversations">Conversations</button>
     <button type="button" class="cc-tab" data-top-tab="manual-actions">Manual Actions</button>
     <button type="button" class="cc-tab" data-top-tab="snippets">Snippets</button>
-    <button type="button" class="cc-tab" data-top-tab="trigger-links">Trigger Links</button>
     <button type="button" class="cc-tab" data-top-tab="analytics">Analytics</button>
     <button type="button" class="cc-tab" data-top-tab="settings">Settings</button>
   </nav>
@@ -803,7 +808,6 @@
             <button type="button" class="btn small" id="attachBtn" title="Attach File">📎 Attach File</button>
             <input type="file" id="attachInput" class="hidden">
             <button type="button" class="btn small" id="snippetsBtn" title="Snippets">Snippets ⌄</button>
-            <button type="button" class="btn small" id="triggerLinksBtn" title="Trigger Links">Trigger Links ⌄</button>
             <button type="button" class="btn small" id="customValuesBtn" title="Custom Values">Custom Values ⌄</button>
             <button type="button" class="btn small" id="requestPaymentBtn" title="Request Payment">$</button>
             <button type="button" class="btn small" id="clearComposerBtn" title="Clear Composer">Clear Composer</button>
@@ -951,16 +955,6 @@
     <div class="note" style="margin-top:8px">Bodies live in the Command Center now. The 23 names came from the old Snippets tab; each body is copied once from there — a row with no body yet says "Body pending". Click a row to edit it.</div>
   </section>
 
-  <section class="cc-tab-panel hidden" id="ccTab-trigger-links" aria-label="Trigger Links">
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <h2 style="margin-right:auto">Trigger Links</h2>
-      <button type="button" class="btn small primary" id="tlAdd">Add Link</button>
-    </div>
-    <table class="cc-table"><thead><tr><th>Name</th><th>Link URL</th><th>Link Key</th><th>Date Added</th><th></th></tr></thead><tbody id="tlTableBody"></tbody></table>
-    <div class="empty" id="tlEmpty">No links available.</div>
-    <div class="note" style="margin-top:8px" id="tlNote">Links are real trigger links — a click logs to the contact's timeline. Link URL shows the destination; the tracked trigger URL appears here when one is returned for a link.</div>
-  </section>
-
   <!-- Dec 1, 2026 — one-clean-fix: Analytics + Settings render from
        live data (renderAnalytics / renderSettingsPanel) — no more
        SLA-only stubs. -->
@@ -1009,18 +1003,6 @@
       <div class="m-fact"><span>Folder</span><input class="field" id="snipFolder" list="snipFolderList" style="flex:1"><datalist id="snipFolderList"></datalist></div>
       <div class="m-fact"><span>Type</span><select class="field" id="snipType"><option>SMS</option><option>Email</option></select></div>
       <div class="m-row"><span class="note" id="snipModalNote"></span><span style="flex:1"></span><button type="button" class="btn" id="snipDeleteBtn" hidden>Delete</button><button type="button" class="btn" id="snipModalCancel">Cancel</button><button type="button" class="btn primary" id="snipModalSave">Save</button></div>
-    </div>
-  </div>
-  <!-- Trigger link modal (Dec 1, 2026 — one-clean-fix): creates a
-       REAL HighLevel trigger link (POST /links/) — tracked clicks,
-       timeline logging, usable in HL workflows. -->
-  <div id="tlModal" class="modal hidden" role="dialog" aria-label="Trigger link">
-    <div class="modal-card">
-      <div class="modal-head"><span id="tlModalTitle">Add Link</span><button type="button" class="n-x" id="tlModalClose" title="Close">✕</button></div>
-      <div class="m-fact"><span>Name</span><input class="field" id="tlName" style="flex:1" maxlength="120" placeholder="e.g. First tag"></div>
-      <div class="m-fact"><span>Destination URL</span><input class="field" id="tlUrl" style="flex:1" placeholder="https://…"></div>
-      <p class="note">Clicks on this link are tracked and logged to the contact's timeline. The destination is where the click lands.</p>
-      <div class="m-row"><span class="note" id="tlModalNote"></span><span style="flex:1"></span><button type="button" class="btn" id="tlDeleteBtn" hidden>Delete</button><button type="button" class="btn" id="tlModalCancel">Cancel</button><button type="button" class="btn primary" id="tlModalSave">Save</button></div>
     </div>
   </div>
   <div id="msgMenu" class="msg-menu hidden"></div>
@@ -1191,15 +1173,11 @@ var state = {
   // index diagnostics (indexCount / rebuilt) for the empty state.
   threadsError: null,
   threadsDiag: null,
-  /* Snippets + Trigger Links (Dec 1, 2026 — one-clean-fix): snippets
-     live in the cc-snippets store (HL has no snippet read path);
-     triggerLinks are real HighLevel links (GET /links/). */
+  /* Snippets live in the cc-snippets store. */
   snippets: null,
   snippetFolders: ['General'],
   snipView: 'all',
   snipFolderFilter: null,
-  triggerLinks: null,
-  triggerLinksError: null,
   flags: [],
   resolvedFlags: [],
   /* Generation counters (Nov 28, 2026 — defect 6, second-click):
@@ -2399,112 +2377,11 @@ function resolvedThreadContact() {
     phone: t.phone || c.phone || '',
   };
 }
-/* HighLevel contact for the panel (Dec 1, 2026 — fresh parity, HL):
-   the enrollment record carries contract fields, but the panel's
-   Contact / General Info / Additional Info folders read the HL
-   contact (customFields by name) for everything else, plus the field
-   ids the Save needs. Loaded once per thread, fail-soft; the 30 s
-   refresh re-renders from the cache, never refetches. */
-/* HL contact lookup cache (Dec 3, 2026 — HL 429 fix): one thread
-   open used to fire contactlookup + customfields EVERY time — peek
-   open, real open, post-send re-select, composer-focus conversion —
-   so a single thread cost 4-6 HL calls, and a tap landing in an
-   overview burst window 429d twice in one second (Dec 3, 12:50 PM,
-   Madelyn Hiatt). The lookup is now:
-   - deduped in flight: overlapping opens of the same phone share one
-     fetch (the same promise), never two;
-   - cached per phone for the page session: a re-open restores the
-     panel from the cache, no fetch;
-   - applied only while the thread is still open (selectedKey guard),
-     so a slow lookup for thread A never paints thread B's panel;
-   - field DEFINITIONS fetched once per page load (they are
-     location-wide, identical for every contact) and shared.
-   The cache entry for a phone is dropped after a successful panel
-   Save, so the next open re-reads the saved values. Nothing the user
-   sees changes — same panel, same data, fewer HL hits. */
-var hlContactCache = {}; // digits -> { contact, custom, customIds }
-var hlContactInflight = {}; // digits -> promise of the cached entry
-var hlCustomFieldDefsPromise = null; // one defs fetch per page load
-function hlContactDigits(phone) { return String(phone || '').replace(/\D/g, '').slice(-10); }
-function invalidateHlContactCache(phone) {
-  var key = hlContactDigits(phone);
-  if (key) { delete hlContactCache[key]; delete hlContactInflight[key]; }
-}
-async function loadHlContactForPanel(phone) {
-  var key = hlContactDigits(phone);
-  if (!key) return;
-  // The thread this lookup belongs to: selectThread sets selectedKey
-  // synchronously before calling us, so capture it now (before the
-  // first await) and only paint while it is still the open thread.
-  var myKey = (typeof state !== 'undefined' && state) ? state.selectedKey : null;
-  function applyHlContact(entry) {
-    if (!entry || !entry.contact) return;
-    if (typeof state === 'undefined' || !state) return;
-    if (myKey !== null && state.selectedKey !== myKey) return; // a newer thread owns the pane now
-    state.selectedHlContact = entry.contact;
-    state.selectedHlCustom = entry.custom || {};
-    state.selectedHlCustomIds = entry.customIds || {};
-    renderContactPanel();
-  }
-  // Session cache: a re-open of this phone restores the panel with no
-  // fetch at all (peek -> real, post-send re-select, focus convert).
-  var cached = hlContactCache[key];
-  if (cached) { applyHlContact(cached); return; }
-  // In-flight dedupe: an overlapping open of the same phone awaits
-  // the one fetch already out instead of firing a second.
-  var inflight = hlContactInflight[key];
-  if (inflight) {
-    try { applyHlContact(await inflight); } catch (e) { /* panel renders from the enrollment record alone */ }
-    return;
-  }
-  var p = (async function () {
-    var res = await fetch('/.netlify/functions/cc-data?action=contactlookup&query=' + encodeURIComponent(phone), { credentials: 'include' });
-    var data = null;
-    try { data = await res.json(); } catch (e) { data = null; }
-    if (!res.ok || !data || !data.ok || !data.contact) return null;
-    var c = data.contact;
-    var vals = {};
-    var ids = {};
-    (Array.isArray(c.customFields) ? c.customFields : []).forEach(function (f) {
-      if (!f || f.name == null) return;
-      var k = String(f.name).toLowerCase();
-      vals[k] = f.value == null ? '' : String(f.value);
-      if (f.id) ids[k] = String(f.id);
-    });
-    // Field defs fill in the ids for custom fields with no value yet
-    // (the lookup only returns fields that hold a value). Defs are
-    // location-wide: one fetch per page load, shared by every thread.
-    // A failed defs fetch clears the shared promise so the next
-    // thread retries it instead of reusing the failure.
-    try {
-      if (!hlCustomFieldDefsPromise) {
-        hlCustomFieldDefsPromise = fetch('/.netlify/functions/cc-data?action=customfields', { credentials: 'include' })
-          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
-          .catch(function () { return { ok: false, data: null }; });
-      }
-      var defs = await hlCustomFieldDefsPromise;
-      if (defs.ok && defs.data && Array.isArray(defs.data.fields)) {
-        defs.data.fields.forEach(function (d) {
-          if (d && d.name && d.id) {
-            var k2 = String(d.name).toLowerCase();
-            if (!ids[k2]) ids[k2] = String(d.id);
-          }
-        });
-      } else {
-        hlCustomFieldDefsPromise = null;
-      }
-    } catch (e3) { /* defs are a save-time nicety, not a render blocker */ hlCustomFieldDefsPromise = null; }
-    var entry = { contact: c, custom: vals, customIds: ids };
-    hlContactCache[key] = entry;
-    return entry;
-  })();
-  hlContactInflight[key] = p;
-  try {
-    var entry = await p;
-    if (entry) applyHlContact(entry);
-  } catch (e) { /* panel renders from the enrollment record alone */ }
-  finally { if (hlContactInflight[key] === p) delete hlContactInflight[key]; }
-}
+/* Dec 10, 2026 CC-only: the panel reads the Command Center
+   enrollment record + thread only (state.selectedContact, filled by
+   the thread action). No other-system contact lookup, no custom-field
+   definitions fetch — a field the CC record does not carry shows
+   blank, never a second system's copy. */
 /* Icon-strip actions (Dec 1, 2026 — fresh parity, HL screenshot).
    The 11th strip icon could not be identified from the photo. The
    Payments strip item has no CC page — it says so honestly. */
@@ -2595,16 +2472,9 @@ function renderContactPanel() {
       }
       return;
     }
-    if (typeof window.esignOpenSheetForContact === 'function') {
-      window.esignOpenSheetForContact({
-        contactId: c.hlContactId || null, phone: t.phone, name: c.name || '',
-        email: c.email || '', address1: c.address1 || '', city: c.city || '',
-        state: c.state || '', postalCode: c.postalCode || '',
-        contractFields: panelContractFields(), pricing: panelPricing(),
-      });
-    } else {
-      toast('Contract sheet is not loaded on this page yet.');
-    }
+    /* Dec 10, 2026 CC-only: purchase contracts are prepared and
+       sent from the Command Center Contracts page — no other sheet. */
+    window.open('contracts.html', '_blank');
   });
   var masterCheck = document.getElementById('dndMasterCheck');
   if (masterCheck) masterCheck.addEventListener('change', function () {
@@ -2719,7 +2589,6 @@ function allFieldsSection() {
     panelField('pCountry', 'Country', hl.country || c.country || '') +
     '</div></details>' +
     '<details class="panel-folder" open><summary>Additional Info</summary><div class="panel-folder-body">' +
-    panelField('pYourWebsite', 'Your website', panelVal(c, 'your website', '')) +
     panelDateField('pOrigAgreement', 'Original agreement date', panelVal(c, 'original_agreement_date', c.originalAgreementDate)) +
     panelField('pAssigneeName', 'assignee_name', panelVal(c, 'assignee_name', '')) +
     panelField('pCounty', 'county', c.county || '') +
@@ -2731,19 +2600,10 @@ function allFieldsSection() {
     panelField('pLao', 'LAO', p.lao) +
     panelField('pMao', 'MAO', p.mao) +
     panelField('pLegal', 'Legal Description', legal) +
-    panelField('pInspection', 'Inspection Period', panelVal(c, 'inspection period', '')) +
     panelField('pApn', 'APN', c.apn) +
     panelDateField('pContractDate', 'Contract Date', panelVal(c, 'contract date', c.contractDate)) +
-    panelField('pMortgage', 'Mortgage Balance', panelVal(c, 'mortgage balance', '')) +
-    panelField('pLender', 'Lender Name', panelVal(c, 'lender name', '')) +
-    panelField('pRate', 'Interest Rate', panelVal(c, 'interest rate', '')) +
     panelField('pArv', 'ARV', p.arv) +
     panelCompsSection() +
-    panelField('pListSources', 'List Sources', panelVal(c, 'list sources', '')) +
-    panelField('pStackCount', 'Stack Count', panelVal(c, 'stack count', '')) +
-    panelField('pStackTier', 'Stack Tier', panelVal(c, 'stack tier', '')) +
-    panelField('pPropCounty', 'Property County', panelVal(c, 'property county', c.county)) +
-    panelField('pPropState', 'Property State', panelVal(c, 'property state', c.state)) +
     panelField('pClosing', 'Closing Date', c.closingDate || '') +
     '</div>' +
     '<div class="dnd-state">' + (legal
@@ -2755,10 +2615,6 @@ function allFieldsSection() {
     '</div>' +
     '<div class="dnd-state" id="panelFieldsMsg"></div>' +
     '</details>' +
-    '<details class="panel-folder"><summary>Form | Cash Offer Form - Website</summary><div class="panel-folder-body">' +
-    panelSelect('pConsent', 'Consent', panelVal(c, 'consent', ''), ['', 'Yes', 'No']) +
-    panelSelect('pMarketingConsent', 'Marketing Consent', panelVal(c, 'marketing consent', ''), ['', 'Yes', 'No']) +
-    '</div></details>' +
     openrouterSection();
   return html;
 }
@@ -2779,12 +2635,12 @@ function actionsSection() {
       '<div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="btn small" id="panelOppView">View</button>' +
       '<button type="button" class="btn small" id="panelOppEdit">Edit</button></div></div>';
   } else {
-    oppCard = '<div class="note">No opportunities yet.</div>';
+    oppCard = '<div class="note">No deal card on the Command Center pipeline yet.</div>';
   }
   var past = marketLabel
     ? ['Watchdog Check — ' + marketLabel, 'Custom Bot Reply — ' + marketLabel, 'Legal Keyword Opt-Out']
     : ['Watchdog Check', 'Custom Bot Reply', 'Legal Keyword Opt-Out'];
-  return '<h3 class="panel-sec">Opportunities <a href="pipeline.html" class="panel-add" title="Add opportunity">+ Add</a></h3>' +
+  return '<h3 class="panel-sec">Deal <a href="pipeline.html" class="panel-add" title="Open pipeline">Pipeline →</a></h3>' +
     oppCard +
     '<h3 class="panel-sec">Workflows</h3>' +
     '<div class="fact"><div class="k">Active</div><div class="v">' + (market ? '<span class="pill">' + esc(market + ' sms') + '</span>' : '—') + '</div></div>' +
@@ -2866,8 +2722,13 @@ function panelSelect(id, label, value, options) {
    enrollment record wins for contract fields; the HL custom-field
    map (by lowercase name) wins for everything else; blank is '' —
    the input shows empty, the way HL shows "--". */
-function panelVal(c, hlKey, fallback) {
-  var v = (state.selectedHlCustom || {})[String(hlKey).toLowerCase()];
+function panelVal(c, key, fallback) {
+  var rec = c || {};
+  var aliases = { 'assignee_name':'assigneeName', 'assignment_fee':'assignmentFee',
+    'assignee_total_price':'assigneeTotalPrice', 'assignee_emd':'assigneeEmd',
+    'original_agreement_date':'originalAgreementDate', 'contract date':'contractDate',
+    'business name':'businessName', 'property county':'county', 'property state':'state' };
+  var v = rec[aliases[String(key).toLowerCase()] || key];
   if (v != null && v !== '') return v;
   if (fallback != null && fallback !== '') return fallback;
   return '';
@@ -2925,7 +2786,6 @@ async function savePanelFields() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'update', phone: t.phone, fields: cf,
-        hlContactId: (state.selectedContact && state.selectedContact.hlContactId) || '',
       }),
     });
     var data = null;
@@ -2948,72 +2808,11 @@ async function savePanelFields() {
     // clean local save (no HL contact linked), not a sync failure —
     // report it as saved, not as a sync problem. A fresh upsert
     // (created:true) says so plainly.
-    var hlNote = '';
-    if (data.hlSync === 'ok' || data.hlSync === 'ok-nothing-to-write') hlNote = ' Synced.';
-    else if (data.hlSync && data.hlSync !== 'skipped-no-contact') hlNote = ' Sync: ' + data.hlSync + '.';
-    notes.push('Saved.' + (data.created ? ' New Command Center record created.' : '') + hlNote);
+    notes.push('Saved.' + (data.created ? ' New Command Center record created.' : ''));
   } catch (e) {
     if (msg) msg.textContent = 'Could not save the fields: ' + (e.message || 'unknown error');
     return;
   }
-  // Assignee + extra custom fields (Additional Info + Form folders)
-  // save to the HL contact via esign save-custom-fields, by HL field
-  // id from the lookup/defs map. Contact/contract fields above stay
-  // on the enroll-api path (its HL sync covers contract + pricing).
-  var hlId = (state.selectedHlContact && state.selectedHlContact.id) || (state.selectedContact && state.selectedContact.hlContactId) || '';
-  if (hlId) {
-    var EXTRA = [
-      ['pAssigneeName', 'assignee_name'], ['pAssigneeEmd', 'assignee_emd'],
-      ['pAssigneeTotal', 'assignee_total_price'], ['pAssignmentFee', 'assignment_fee'],
-      ['pYourWebsite', 'your website'],
-      ['pInspection', 'inspection period'],
-      ['pMortgage', 'mortgage balance'], ['pLender', 'lender name'], ['pRate', 'interest rate'],
-      ['pListSources', 'list sources'], ['pStackCount', 'stack count'], ['pStackTier', 'stack tier'],
-      ['pPropCounty', 'property county'], ['pPropState', 'property state'],
-      ['pConsent', 'consent'], ['pMarketingConsent', 'marketing consent'],
-    ];
-    // Dec 2, 2026 — R3: pOrigAgreement + pContractDate are NOT in
-    // EXTRA anymore — they ride `cf` above (enroll-api update +
-    // its HL sync), so one write path owns them instead of two.
-    var ids = state.selectedHlCustomIds || {};
-    var vals = state.selectedHlCustom || {};
-    var writes = [];
-    var missingIds = [];
-    EXTRA.forEach(function (pair) {
-      var val = String(v(pair[0]) || '').trim();
-      if (!val) return;
-      var id = ids[String(pair[1]).toLowerCase()];
-      if (id) writes.push({ id: id, value: val });
-      else missingIds.push(pair[1]);
-    });
-    if (writes.length) {
-      try {
-        var r3 = await fetch('/.netlify/functions/esign?action=save-custom-fields', {
-          method: 'POST', credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'save-custom-fields', contactId: hlId, fields: writes }),
-        });
-        var d3 = null; try { d3 = await r3.json(); } catch (e3) { d3 = null; }
-        if (r3.ok && d3 && d3.ok) {
-          notes.push('Custom fields synced (' + (d3.written || 0) + ' written).');
-          writes.forEach(function (w) {
-            var key = Object.keys(ids).find(function (k) { return ids[k] === w.id; });
-            if (key) vals[key] = w.value;
-          });
-          state.selectedHlCustom = vals;
-        } else notes.push('Custom fields could not sync.');
-      } catch (e4) { notes.push('Custom fields could not sync.'); }
-    }
-    if (missingIds.length) notes.push('No field id for: ' + missingIds.join(', ') + ' — those values saved locally only.');
-  } else {
-    notes.push('No contact linked — assignee/custom fields saved locally only.');
-  }
-  // Dec 3, 2026 — HL 429 fix: the Save just wrote fresh values to HL,
-  // so the cached lookup for this phone is stale — drop it so the next
-  // open re-reads. (The in-memory panel above already holds the saved
-  // values, so this screen is unaffected.) Guarded: vm sandboxes that
-  // extract this function alone have no cache helper.
-  if (typeof invalidateHlContactCache === 'function') invalidateHlContactCache(t.phone);
   if (msg) msg.textContent = notes.join(' ');
   renderContactPanel();
 }
@@ -3033,16 +2832,7 @@ var DND_CHANNELS = [
    'skipped-no-config'. The line shows only while the just-returned
    dnd-set state is on screen; getState carries no hlSync, so a later
    thread reload shows no (possibly stale) claim. */
-function hlSyncLine(d) {
-  if (!d || !d.hlSync) return '';
-  var line = '';
-  if (d.hlSync === 'ok') line = 'Synced';
-  else if (d.hlSync === 'failed') line = 'Sync failed: ' + (d.hlError || 'unknown error');
-  else if (d.hlSync === 'unresolved') line = 'Contact not found — local seal only';
-  else if (d.hlSync === 'skipped-no-config') line = 'Not configured — local seal only';
-  else return '';
-  return '<div class="dnd-state">' + esc(line) + '</div>';
-}
+function hlSyncLine(d) { return ''; } /* Dec 10, 2026 CC-only: the Command Center seal is the only seal — no sync line. */
 /* Tags (Dec 1, 2026 — Conversations parity, HL "Tags (4) +"): the
    enrollment tags as removable pills + an add box. The `dnc` tag is
    never removable here — the DND panel owns the seal (P30c refuses
@@ -3094,7 +2884,7 @@ function dndSection() {
     '<div class="dnd-state">' + esc(line) + '</div>' + master + rows + inboundRow +
     (actions ? '<div class="dnd-actions">' + actions + '</div>' : '') +
     hlSyncLine(d) +
-    '<div class="dnd-state">Same as the DND panel in the CRM — takes effect right away.</div></div>';
+    '<div class="dnd-state">The Command Center seal — takes effect right away on every channel.</div></div>';
 }
 async function setDnd(channels) {
   var t = state.selectedThread;
@@ -3803,14 +3593,13 @@ async function runPanelComps() {
     /* Same fetch order as the Comps tab (loadCompsForAddress):
        data provider first (subject: listing status + fact params +
        fallback comps), Realie second. */
-    try {
-      var prResp = await fetch('/.netlify/functions/data-api?address=' + encodeURIComponent(addr));
-      if (prResp.ok) {
-        providerAnswered = true;
-        var pj = await prResp.json();
-        if (pj && pj.matched) { prSubject = pj.property || null; prData = pj; }
-      }
-    } catch (e) { /* fall through to Realie */ }
+    /* Dec 10, 2026 (Troy hard lock): NO data-api leg in Run Comps.
+       data-api.js is api.propertyreach.com on the banned API 1,000
+       pool (~2 credits/address; balance 0, so it already matched
+       nothing). Realie-only below — same numbers as production
+       today, no credit call can fire. prSubject/prData stay null;
+       ranking/merge/thin paths are null-safe (Realie thin-subject
+       branch owns the house-found case). */
     /* REFERENCE SUBJECT for the screen legs (Dec 5, 2026 — 303 Elizabeth St):
        the panel has no stashed lead facts, so the provider record's
        beds/baths are the reference. A set screened against a different
@@ -3866,6 +3655,14 @@ async function runPanelComps() {
         var merged = Object.assign({}, d.property || {}, prSubject);
         Object.keys(d.property || {}).forEach(function (k) {
           if ((merged[k] == null || merged[k] === '') && d.property[k] != null && d.property[k] !== '') merged[k] = d.property[k];
+        });
+        /* Dec 10, 2026 (303 Elizabeth 3bd/1,152 vs 2bd/936): the
+           WINNING engine's subject facts win the display. Realie
+           screened these comps for ITS subject; merging the provider
+           record over it showed a 2bd/936 house above 3bd comps.
+           Provider still fills blanks + mortgage/distress detail. */
+        ['beds','baths','sqft','yearBuilt','propertyType','apn','legalDescription'].forEach(function (k) {
+          if (d.property && d.property[k] != null && d.property[k] !== '') merged[k] = d.property[k];
         });
         d.property = merged;
         compSource = 'Realie+PR';
@@ -4264,11 +4061,47 @@ function deferPanel(gen, key) {
 function loadThreadExtras(phone, gen, key, peek) {
   setTimeout(function () { loadThreadExtrasNow(phone, gen, key, peek); }, 600);
 }
+/* Dec 10, 2026 CC-only deal chip: one cached cc-pipeline-api board
+   per page session (60s server cache behind it), matched by phone
+   digits, shaped for the existing chip/modal. A seller past the
+   board's new-lead card cap simply gets no chip — never a guess. */
+var ccBoardPromise = null;
+function ccPipelineBoard(force) {
+  if (force) ccBoardPromise = null;
+  if (!ccBoardPromise) {
+    ccBoardPromise = fetch('/.netlify/functions/cc-pipeline-api?action=board', { credentials: 'include' })
+      .then(function (r) { return r.json().then(function (d) { if (!r.ok || !d || d.ok === false || !Array.isArray(d.deals)) throw new Error((d && d.error) || 'no board'); return d; }); })
+      .catch(function (e) { ccBoardPromise = null; throw e; });
+  }
+  return ccBoardPromise;
+}
+function ccDealToChip(board, phone) {
+  var digits = String(phone || '').replace(/\D/g, '').slice(-10);
+  if (!digits) return null;
+  var d = (board.deals || []).find(function (x) { return String(x.phone || '').replace(/\D/g, '').slice(-10) === digits; });
+  if (!d) return null;
+  var stages = (board.stages || []).map(function (st) { return { id: st.id, name: st.label }; });
+  var mine = stages.find(function (st) { return st.id === d.stageId; });
+  return { id: d.id, phone: d.phone, name: d.name || '', address: [d.address, d.city, d.state, d.zip].filter(Boolean).join(', '),
+    pipeline: 'Command Center', stage: mine ? mine.name : (d.stageId || ''), stageId: d.stageId, stages: stages,
+    status: 'Open', value: d.price || d.arv || '', source: d.source || '', createdAt: d.lastActivityAt || d.appointmentAt || '' };
+}
+function loadCcDealChip(phone, gen, key) {
+  ccPipelineBoard().then(function (board) {
+    if (gen !== state.threadGen || state.selectedKey !== key || !state.selectedThread) return;
+    state.selectedThread.opportunity = ccDealToChip(board, phone);
+    if (typeof renderOppChip === 'function') renderOppChip();
+    if (state.panelTab === 'actions') renderContactPanel();
+    var c = threadCache()[key];
+    if (c && c.thread) c.thread.opportunity = state.selectedThread.opportunity;
+  }).catch(function () { /* chip is best-effort; thread already shown */ });
+}
 function loadThreadExtrasNow(phone, gen, key, peek) {
+  loadCcDealChip(phone, gen, key);
   api('?action=thread-extras&phone=' + encodeURIComponent(phone) + (peek ? '&peek=1' : '')).then(function (d) {
     if (gen !== state.threadGen || state.selectedKey !== key || !state.selectedThread) return;
     var changed = false;
-    if (d && d.opportunity) { state.selectedThread.opportunity = d.opportunity; changed = true; }
+    /* Dec 10 CC-only: the deal chip never reads a thread-extras opportunity — loadCcDealChip below owns it. */
     if (d && d.failureCodes) {
       (state.selectedThread.messages || []).forEach(function (m) {
         var f = m && m.id && d.failureCodes[m.id];
@@ -4361,10 +4194,6 @@ async function selectThread(key, opts) {
   if (data.thread && !data.thread.opportunity && cached && cached.thread) data.thread.opportunity = cached.thread.opportunity || null;
   if (data.thread && data.opportunity) data.thread.opportunity = data.opportunity;
   cacheThreadData(threadKey, data);
-  setTimeout(function () {
-    if (myGen !== state.threadGen) return;
-    if (typeof loadHlContactForPanel === 'function') loadHlContactForPanel(phone).catch(function () { /* panel renders from the enrollment record alone */ });
-  }, 0);
   state.openrouter = { busy: false, status: null, text: '', model: '', provider: '', offerPrice: '', offerTerms: '' };
   state.panelComps = freshPanelComps();
   // Dec 4, 2026 — Conversations speed: the open renders only the
@@ -4428,12 +4257,8 @@ function updateSegCount() {
    large textbox, toolbar, Send bottom-right. The channel, textbox
    and Send nodes MOVE between the two states (listeners ride the
    nodes, so they survive the move). */
-var COMPOSER_TOOLBAR_IDS = ['msgChannel', 'composerFrom', 'sendOptionsBtn', 'internalCommentBtn', 'emojiBtn', 'attachBtn', 'snippetsBtn', 'triggerLinksBtn', 'customValuesBtn', 'requestPaymentBtn', 'clearComposerBtn', 'composerCollapseBtn', 'composerFullBtn'];
-/* Snippets + Trigger Links (Dec 1, 2026 — one-clean-fix): snippets
-   live in the cc-snippets store — HL exposes NO snippet read path,
-   so the 23 names were seeded from live HL and each body is copied
-   once from the HL Snippets tab, never invented. Trigger links are
-   REAL HighLevel links (?action=trigger-links reads GET /links/). */
+var COMPOSER_TOOLBAR_IDS = ['msgChannel', 'composerFrom', 'sendOptionsBtn', 'internalCommentBtn', 'emojiBtn', 'attachBtn', 'snippetsBtn', 'customValuesBtn', 'requestPaymentBtn', 'clearComposerBtn', 'composerCollapseBtn', 'composerFullBtn'];
+/* Snippets live in the cc-snippets store. */
 async function loadSnippets() {
   try {
     var d = await api('?action=snippets');
@@ -4444,17 +4269,6 @@ async function loadSnippets() {
     state.snippetFolders = ['General'];
   }
   if (state.topTab === 'snippets') renderSnippetsTable(document.getElementById('snipSearch') ? document.getElementById('snipSearch').value : '');
-}
-async function loadTriggerLinks() {
-  try {
-    var d = await api('?action=trigger-links');
-    state.triggerLinks = (d && d.links) || [];
-    state.triggerLinksError = (d && d.ok === false) ? (d.error || 'Trigger links could not be read.') : null;
-  } catch (e) {
-    state.triggerLinks = [];
-    state.triggerLinksError = (e && e.message) || 'Trigger links could not be read.';
-  }
-  if (state.topTab === 'trigger-links') renderTriggerLinksTable();
 }
 /* Top tabs (Dec 1, 2026 — fresh parity, HL). Conversations is the
    live screen; the other tabs show HL's panels with the data the CC
@@ -4474,12 +4288,11 @@ function setTopTab(name) {
   });
   var panes = document.querySelector('.panes');
   if (panes) panes.classList.toggle('hidden', name !== 'conversations');
-  ['manual-actions', 'snippets', 'trigger-links', 'analytics', 'settings'].forEach(function (n) {
+  ['manual-actions', 'snippets', 'analytics', 'settings'].forEach(function (n) {
     var p = document.getElementById('ccTab-' + n);
     if (p) p.classList.toggle('hidden', n !== name);
   });
   if (name === 'snippets') { renderSnippetsTable(''); loadSnippets(); }
-  if (name === 'trigger-links') { renderTriggerLinksTable(); loadTriggerLinks(); }
   if (name === 'manual-actions') renderManualActions();
   if (name === 'analytics') renderAnalytics();
   if (name === 'settings') renderSettingsPanel();
@@ -4531,34 +4344,6 @@ function renderSnippetsTable(q) {
     return '<tr data-snip-id="' + esc(s.id) + '"><td>' + esc(s.name) + '</td><td>' + bodyCell + '</td><td>' + esc(s.folder || 'General') + '</td><td>' + esc(s.type || 'SMS') + '</td><td>' + esc(updated) + '</td></tr>';
   }).join('') || '<tr><td colspan="5">No snippets match.</td></tr>';
 }
-function renderTriggerLinksTable() {
-  var tbody = document.getElementById('tlTableBody');
-  var empty = document.getElementById('tlEmpty');
-  if (!tbody) return;
-  var links = state.triggerLinks || [];
-  if (state.triggerLinksError) {
-    tbody.innerHTML = '';
-    if (empty) { empty.classList.remove('hidden'); empty.textContent = 'Trigger links could not be read: ' + state.triggerLinksError; }
-    return;
-  }
-  if (empty) { empty.classList.toggle('hidden', links.length > 0); empty.textContent = 'No links available.'; }
-  tbody.innerHTML = links.map(function (l) {
-    var url = l.triggerUrl || l.redirectTo || '';
-    var urlCell = url
-      ? '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(url) + '</a>' + (l.triggerUrl ? '' : ' <span class="note">(destination)</span>')
-      : '—';
-    var keyCell = l.fieldKey
-      ? '<span>' + esc(l.fieldKey) + '</span> <button type="button" class="btn small" data-tl-copy="' + esc(l.fieldKey) + '">Copy</button>'
-      : '—';
-    var d = null;
-    if (l.dateAdded) {
-      var parsed = (typeof l.dateAdded === 'number') ? l.dateAdded : Date.parse(l.dateAdded);
-      if (Number.isFinite(parsed)) d = parsed;
-    }
-    return '<tr data-tl-id="' + esc(l.id) + '"><td>' + esc(l.name || '—') + '</td><td>' + urlCell + '</td><td>' + keyCell + '</td><td>' + esc(d ? fmtDay(d) : '—') + '</td>' +
-      '<td><button type="button" class="btn small" data-tl-edit="' + esc(l.id) + '">Edit</button> <button type="button" class="btn small" data-tl-del="' + esc(l.id) + '">Delete</button></td></tr>';
-  }).join('');
-}
 function copyText(text) {
   var done = function () { toast('Copied.'); };
   if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -4602,31 +4387,6 @@ async function saveSnipModal() {
     closeSnipModal();
     await loadSnippets();
     toast('Snippet saved.');
-  } catch (e) { note.textContent = 'Could not save: ' + (e && e.message ? e.message : e); }
-}
-var editingTlId = null;
-function openTlModal(id) {
-  var l = id ? (state.triggerLinks || []).find(function (x) { return x.id === id; }) : null;
-  editingTlId = l ? l.id : null;
-  document.getElementById('tlModalTitle').textContent = l ? 'Edit Link' : 'Add Link';
-  document.getElementById('tlName').value = l ? (l.name || '') : '';
-  document.getElementById('tlUrl').value = l ? (l.redirectTo || '') : '';
-  document.getElementById('tlDeleteBtn').hidden = !l;
-  document.getElementById('tlModalNote').textContent = '';
-  document.getElementById('tlModal').classList.remove('hidden');
-}
-function closeTlModal() { document.getElementById('tlModal').classList.add('hidden'); }
-async function saveTlModal() {
-  var note = document.getElementById('tlModalNote');
-  var name = document.getElementById('tlName').value.trim();
-  var url = document.getElementById('tlUrl').value.trim();
-  if (!name) { note.textContent = 'Name is required.'; return; }
-  if (!/^https?:\/\//i.test(url)) { note.textContent = 'Destination must start with http:// or https://.'; return; }
-  try {
-    await api('', editingTlId ? { action: 'trigger-link-update', id: editingTlId, name: name, redirectTo: url } : { action: 'trigger-link-create', name: name, redirectTo: url });
-    closeTlModal();
-    await loadTriggerLinks();
-    toast('Link saved.');
   } catch (e) { note.textContent = 'Could not save: ' + (e && e.message ? e.message : e); }
 }
 /* Conversations settings (Dec 1, 2026 — one-clean-fix): SLA +
@@ -4927,7 +4687,7 @@ function renderOppChip() {
   var name = o.name || '';
   var addr = o.address || '';
   var created = o.createdAt ? fmtDay(o.createdAt) : '';
-  el.innerHTML = '<button type="button" class="opp-chip-btn" id="oppChipBtn" title="Open opportunity details">Opportunity ' +
+  el.innerHTML = '<button type="button" class="opp-chip-btn" id="oppChipBtn" title="Open opportunity details">Deal ' +
     esc(name) + (addr ? ' — ' + esc(addr) : '') + (created ? ' · Details ' + esc(created) : '') + '</button>';
   el.classList.remove('hidden');
   document.getElementById('oppChipBtn').addEventListener('click', openOppModal);
@@ -4989,14 +4749,15 @@ async function saveOppStage() {
   if (!o || !sel || !sel.value) { closeOppModal(); return; }
   if (String(sel.value) === String(o.stageId)) { closeOppModal(); return; }
   try {
-    var res = await fetch('/.netlify/functions/cc-data?action=updateOpportunity', {
+    var res = await fetch('/.netlify/functions/cc-pipeline-api', {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: o.id, pipelineStageId: sel.value }),
+      body: JSON.stringify({ action: 'move', dealId: o.id, phone: o.phone || (t && t.phone) || '', stageId: sel.value }),
     });
     var data = null;
     try { data = await res.json(); } catch (e) { data = null; }
     if (!res.ok || !data || data.ok === false) throw new Error((data && data.error) || ('Stage save failed (HTTP ' + res.status + ').'));
+    ccBoardPromise = null; /* board re-reads after a move */
     toast('Stage updated.');
     closeOppModal();
     await selectThread(state.selectedKey, { atTop: false });
@@ -7309,7 +7070,7 @@ function notifDir(f) {
   var d = f.dir || '';
   if (d === 'in' || d === 'out' || d === 'call') return d;
   var t = f.type || '';
-  if (t === 'stuck-call') return 'call';
+  if (/call/i.test(t)) return 'call';
   if (t === 'engine-stall' || t === 'hl-sync-failed') return '';
   if (f.inboundId || f.inboundAt) return 'in';
   return '';
@@ -7341,11 +7102,28 @@ function renderNotifPanel() {
   // Header with an explicit close button (Nov 28, 2026 — defect 5d):
   // the bell toggle was the only close path; the panel now also closes
   // on outside-click, Escape, and this close button.
-  var head = '<div class="notif-head" data-notif-close="1" title="Close alerts"><span>Alerts</span><button type="button" class="n-x" data-notif-close="1" title="Close alerts">\u2715</button></div>' +
+  /* Dec 10, 2026 ~9:39 PM (Troy): Refresh re-fetches alerts live —
+     no page reload — with a spinner, the updated time, and the
+     badge moving to the fresh count; Mark all read clears every
+     open alert in one tap. */
+  var head = '<div class="notif-head"><span>Alerts</span><button type="button" class="n-x" data-notif-close="1" title="Close alerts">\u2715</button></div>' +
+    '<div class="notif-actions"><button type="button" class="btn small" data-notif-refresh="1"' + (state.notifLoading ? ' disabled' : '') + '>' +
+    (state.notifLoading ? '<span class="notif-spin">\u21bb</span> Refreshing\u2026' : '\u21bb Refresh') + '</button>' +
+    (flags.length ? '<button type="button" class="btn small" data-notif-readall="1">Mark all read</button>' : '') +
+    '<span class="notif-updated">' + (state.notifUpdatedAt ? 'Updated ' + esc(fmtTime(state.notifUpdatedAt)) : '') + '</span></div>' +
     '<div class="notif-tabs"><button type="button" class="notif-tab' + (tab === 'alert' ? ' active' : '') + '" data-notif-tab="alert">Alert' + (alertFlags.length ? ' (' + alertFlags.length + ')' : '') + '</button>' +
     '<button type="button" class="notif-tab' + (tab === 'system' ? ' active' : '') + '" data-notif-tab="system">System' + ((sysFlags.length + resolved.length) ? ' (' + (sysFlags.length + resolved.length) + ')' : '') + '</button></div>';
   function notifRow(f, muted) {
     var who = f.name || (f.phone ? fmtPhone(f.phone) : '') || 'Alert';
+    /* Inbound-call alert (Troy, Dec 10): a call flag reads as a call —
+       seller, number, market, time — and the row tap opens the
+       seller's thread like every other alert. */
+    var isCall = notifDir(f) === 'call' || /call/i.test(String(f.type || ''));
+    if (isCall) {
+      var mkt = f.market ? (MARKET_LABELS[f.market] || f.market) : '';
+      who = '\ud83d\udcde ' + (/missed/i.test(String(f.type || '') + ' ' + String(f.preview || '')) ? 'Missed call — ' : 'Inbound call — ') + who;
+      f = Object.assign({}, f, { preview: [f.phone ? fmtPhone(f.phone) : '', mkt, f.preview || f.message || f.reason || ''].filter(Boolean).join(' · ') });
+    }
     var prev = f.preview || f.message || f.reason || '';
     var when = notifWhen(f);
     var dirLabel = notifDirLabel(f);
@@ -7363,7 +7141,7 @@ function renderNotifPanel() {
     // Troy: rows were dead on tap; GoHighLevel opens the thread on
     // tap). data-notif-key/phone carry the thread; the close button
     // still dismisses.
-    return '<div class="notif-item' + (muted ? ' resolved' : '') + '" role="button" tabindex="0" data-notif-key="' + esc(f.key || '') + '" data-notif-phone="' + esc(f.phone || '') + '" data-notif-type="' + esc(f.type || '') + '" data-notif-preview="' + esc(prev) + '" title="Tap to open conversation"><div class="n-body"><div class="n-name">' + esc(who) + '</div>' +
+    return '<div class="notif-item' + (muted ? ' resolved' : '') + (isCall ? ' call-alert' : '') + '" role="button" tabindex="0" data-notif-key="' + esc(f.key || '') + '" data-notif-phone="' + esc(f.phone || '') + '" data-notif-type="' + esc(f.type || '') + '" data-notif-preview="' + esc(prev) + '" title="Tap to open conversation"><div class="n-body"><div class="n-name">' + esc(who) + '</div>' +
       (prev ? '<div class="n-prev">' + esc(prev) + '</div>' : '') +
       meta +
       '</div><span class="n-go" aria-hidden="true">\u203a</span><button type="button" class="n-x" data-dismiss="' + esc(f.id) + '" title="Dismiss">\u2715</button></div>';
@@ -7434,6 +7212,7 @@ async function loadNotifications() {
   // the dismissed flag — if it resolves after the post-dismiss
   // reload, it must not re-render the row back (badge included).
   var myGen = (state.notifGen = (state.notifGen || 0) + 1);
+  state.notifLoading = true; renderNotifPanel();
   try {
     var data = await api('?action=notifications');
     if (myGen !== state.notifGen) return; // a newer load started — its data owns the panel
@@ -7481,12 +7260,14 @@ async function loadNotifications() {
     c.textContent = n ? String(n) : '';
     c.classList.toggle('hidden', !n);
     state.notifError = null;
+    state.notifLoading = false; state.notifUpdatedAt = Date.now();
     renderNotifPanel();
   } catch (e) {
     // Dec 2, 2026 — R3: fail-soft used to mean "render nothing" —
     // the bell then opened an EMPTY panel, which Troy read as "no
     // panel". Render the shell with the failure noted instead.
     state.notifError = (e && e.message) ? e.message : 'Notifications could not load.';
+    state.notifLoading = false;
     renderNotifPanel();
   }
 }
@@ -7648,7 +7429,6 @@ function init() {
   renderStats();
   loadSettings();
   loadSnippets();
-  loadTriggerLinks();
   // New-reply sound unlocks on the first tap anywhere (autoplay
   // policy) — registered once, here, so the beep is live in practice.
   document.addEventListener('pointerdown', function () { ensureAudio(); }, { once: true });
@@ -8052,28 +7832,6 @@ function init() {
     if (s.body && s.body.trim()) insertAtCaret(document.getElementById('sendText'), s.body);
     else { setTopTab('snippets'); openSnipModal(s.id); }
   });
-  document.getElementById('triggerLinksBtn').addEventListener('click', function (ev) {
-    var menu = document.getElementById('sortMenu');
-    var links = state.triggerLinks || [];
-    menu.innerHTML = links.length
-      ? links.map(function (l) {
-          var u = l.triggerUrl || l.redirectTo || '';
-          return '<button type="button" data-tl-insert="' + esc(u) + '">' + esc(l.name || u) + (l.triggerUrl ? '' : ' — destination, clicks not logged') + '</button>';
-        }).join('')
-      : '<button type="button" disabled style="opacity:.6;cursor:default">No links available</button>';
-    menu.classList.remove('hidden');
-    var r = ev.currentTarget.getBoundingClientRect();
-    menu.style.top = (r.top - 60) + 'px';
-    menu.style.left = Math.max(8, r.left) + 'px';
-    menu.setAttribute('data-menu-kind', 'trigger-links');
-  });
-  document.getElementById('sortMenu').addEventListener('click', function (ev) {
-    var item = ev.target.closest ? ev.target.closest('[data-tl-insert]') : null;
-    if (!item) return;
-    hideSortMenu();
-    var u = item.getAttribute('data-tl-insert');
-    if (u) insertAtCaret(document.getElementById('sendText'), u);
-  });
   document.getElementById('customValuesBtn').addEventListener('click', function (ev) {
     var menu = document.getElementById('sortMenu');
     var vals = ['{{contact.name}}', '{{contact.first_name}}', '{{contact.phone}}', '{{contact.address}}'];
@@ -8130,27 +7888,6 @@ function init() {
     api('', { action: 'snippet-delete', id: editingSnipId }).then(function () { closeSnipModal(); return loadSnippets(); }).catch(function (e) { toast('Could not delete: ' + (e && e.message ? e.message : e)); });
   });
   document.getElementById('snipModal').addEventListener('click', function (ev) { if (ev.target === document.getElementById('snipModal')) closeSnipModal(); });
-  document.getElementById('tlAdd').addEventListener('click', function () { openTlModal(null); });
-  document.getElementById('tlTableBody').addEventListener('click', function (ev) {
-    var copyBtn = ev.target.closest ? ev.target.closest('[data-tl-copy]') : null;
-    if (copyBtn) { copyText(copyBtn.getAttribute('data-tl-copy')); return; }
-    var editBtn = ev.target.closest ? ev.target.closest('[data-tl-edit]') : null;
-    if (editBtn) { openTlModal(editBtn.getAttribute('data-tl-edit')); return; }
-    var delBtn = ev.target.closest ? ev.target.closest('[data-tl-del]') : null;
-    if (delBtn) {
-      var id = delBtn.getAttribute('data-tl-del');
-      if (!window.confirm('Delete this trigger link?')) return;
-      api('', { action: 'trigger-link-delete', id: id }).then(loadTriggerLinks).catch(function (e) { toast('Could not delete: ' + (e && e.message ? e.message : e)); });
-    }
-  });
-  document.getElementById('tlModalClose').addEventListener('click', closeTlModal);
-  document.getElementById('tlModalCancel').addEventListener('click', closeTlModal);
-  document.getElementById('tlModalSave').addEventListener('click', function () { saveTlModal().catch(function (e) { document.getElementById('tlModalNote').textContent = 'Could not save: ' + (e && e.message ? e.message : e); }); });
-  document.getElementById('tlDeleteBtn').addEventListener('click', function () {
-    if (!editingTlId || !window.confirm('Delete this trigger link?')) return;
-    api('', { action: 'trigger-link-delete', id: editingTlId }).then(function () { closeTlModal(); return loadTriggerLinks(); }).catch(function (e) { toast('Could not delete: ' + (e && e.message ? e.message : e)); });
-  });
-  document.getElementById('tlModal').addEventListener('click', function (ev) { if (ev.target === document.getElementById('tlModal')) closeTlModal(); });
   // Dec 2, 2026 — R4 ROOT CAUSE: this wiring threw on EVERY page load
   // since the Dec 1 deploy — no element with id slaSetBtn exists
   // anywhere on the page (the SLA panel saves via slaSaveBtn, wired
@@ -8243,10 +7980,21 @@ function init() {
   });
   loadOurNumbers();
   document.getElementById('notifBtn').addEventListener('click', function () {
-    document.getElementById('notifPanel').classList.toggle('hidden');
+    var p = document.getElementById('notifPanel');
+    p.classList.toggle('hidden');
+    if (!p.classList.contains('hidden')) loadNotifications(); /* fresh on open, no reload */
   });
   wireNotifPanelClose();
   document.getElementById('notifPanel').addEventListener('click', function (ev) {
+    if (ev.target.closest && ev.target.closest('[data-notif-refresh]')) { loadNotifications(); return; }
+    if (ev.target.closest && ev.target.closest('[data-notif-readall]')) {
+      var ids = (state.flags || []).map(function (f) { return f.id; }).filter(Boolean).join(',');
+      if (!ids) return;
+      state.notifLoading = true; renderNotifPanel();
+      api('', { action: 'notification-dismiss', id: ids }).then(loadNotifications)
+        .catch(function (e) { state.notifLoading = false; renderNotifPanel(); toast('Could not mark all read: ' + (e && e.message ? e.message : e)); });
+      return;
+    }
     var ntab = ev.target.closest ? ev.target.closest('[data-notif-tab]') : null;
     if (ntab) { state.notifTab = ntab.getAttribute('data-notif-tab') || 'alert'; renderNotifPanel(); return; }
     var closeBtn = ev.target.closest ? ev.target.closest('[data-notif-close]') : null;
@@ -8443,5 +8191,6 @@ if (typeof document !== 'undefined' && document.readyState === 'loading') {
   init();
 }
 </script>
+<script src="/cc-account.js" defer></script>
 </body>
 </html>
