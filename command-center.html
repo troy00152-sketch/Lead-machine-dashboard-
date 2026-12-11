@@ -1402,7 +1402,23 @@ function ccHotDeals(board){
       return r || (new Date(b.lastActivityAt||0) - new Date(a.lastActivityAt||0));
     }).map(ccAdaptDeal);
 }
+/* Credit diet (Dec 10, 2026 — Troy: every page stays, pages load
+   smarter; KPI/counts every few minutes is fine): the overview is
+   two aggregate scans (pipeline board + conversations stats). It
+   used to re-run every 60 s even in a hidden tab. Now the periodic
+   tick runs it at most every 3 minutes and never while hidden, a
+   periodic run never stacks on one in flight, and the bell keeps
+   its 60 s visible-tab pace. Every manual ↻ (fresh=true) always
+   runs immediately, exactly as before. */
+var __overviewInFlight=false,__overviewFetchedAt=0;
+var CC_OVERVIEW_PERIODIC_MS=180000;
 async function loadOverview(fresh){
+  if(fresh!==true&&__overviewInFlight)return;
+  __overviewInFlight=true;__overviewFetchedAt=Date.now();
+  try{ return await loadOverviewInner(fresh); }
+  finally{ __overviewInFlight=false; }
+}
+async function loadOverviewInner(fresh){
   var boardP = ccpFetchBoard(30000, fresh === true);
   var statsP = fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials:'include' })
     .then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; });
@@ -2524,9 +2540,17 @@ function drawArvChart(comps,arv,isLot){
 /* ============ MAP ============ */
 let ccMap=null,ccMarkers=[];
 function initMap(){
-  // Neutral US center — no hardcoded market. Pins (lead addresses +
-  // analyzed properties) re-center the map via fitBounds when they land.
-  ccMap=L.map('ccMap').setView([39.8283,-98.5795],4);
+  // Dec 10, 2026 live miss (11:15 PM): the map opened at whole-world
+  // zoom, pins cut off at the top, blank grey continent below. Two
+  // Whatever pin or sizing moment produced it, the code allowed it:
+  // a neutral-US zoom-4 start, no minimum zoom, and fitBounds
+  // trusting EVERY pin — the US guard allows lat 18-71.5 /
+  // lng -180..-66, so one stray far pin can frame the whole planet. Now: open on the markets themselves, never zoom out past
+  // the continental US, and pins frame the map only when they sit
+  // near a real market (ccFrameDealPins) — stray pins still plot,
+  // they just never own the view.
+  ccMap=L.map('ccMap',{minZoom:4,maxBounds:[[18,-130],[52,-60]],maxBoundsViscosity:0.8});
+  ccMap.fitBounds([[41.2,-88.6],[32.0,-75.2]]);
   var ccBaseLayer=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'©OpenStreetMap',maxZoom:19}).addTo(ccMap);
   /* Fresh imagery (Dec 5, 2026 — Troy: Google Earth shows OLD pictures):
      Street / Satellite switcher — Esri World Imagery shows the house as
@@ -2814,6 +2838,18 @@ function ccMapZoom(market){
   _ccMapUserMoved=true;
   if(ccMap&&v)ccMap.setView([v[0],v[1]],v[2]);
 }
+/* Which pins may frame the initial view: pins within 3.5 degrees
+   (~240 miles) of a real market center. No market pins yet -> any
+   continental-US pin. Pure, so the harness can prove a stray
+   far-away pin can never drag the view to world zoom again. */
+function ccFrameDealPins(pinned){
+  var pts=(pinned||[]).map(function(p){return [Number(p.lat),Number(p.lng)];})
+    .filter(function(a){return isFinite(a[0])&&isFinite(a[1]);});
+  var centers=Object.keys(CC_MARKET_VIEWS).map(function(k){return CC_MARKET_VIEWS[k];});
+  var near=pts.filter(function(a){return centers.some(function(c){return Math.abs(a[0]-c[0])<=3.5&&Math.abs(a[1]-c[1])<=3.5;});});
+  if(near.length)return near;
+  return pts.filter(function(a){return a[0]>=24&&a[0]<=50&&a[1]>=-125&&a[1]<=-66;});
+}
 let _ccDealMarkers=[];
 var _ccMapState=null,_ccGeoRunId=0;
 function ccRenderDealPins(){
@@ -2827,7 +2863,10 @@ function ccRenderDealPins(){
     const label=[d.name,d.address].filter(Boolean).join(' — ')||'Deal';
     const m=L.marker([p.lat,p.lng]).addTo(ccMap).bindPopup(
       '<strong>'+esc(label)+'</strong><br>'+esc(ccpStageLabel(d.stageId))+' · '+esc(ccpMarketLabel(d.market))
-      +(ccpThreadLink(d)?'<br><a href="'+esc(ccpThreadLink(d))+'">Open thread →</a>':''));
+      +(ccpThreadLink(d)?'<br><a href="'+esc(ccpThreadLink(d))+'">Open thread →</a>':''),
+      /* Dec 10 live: popup left edge clipped by the zoom controls at
+         phone width — auto-pan keeps it inside, clear of the controls. */
+      {maxWidth:260,keepInView:true,autoPanPaddingTopLeft:[56,16],autoPanPaddingBottomRight:[16,16]});
     _ccDealMarkers.push(m);
   });
   const zoomBtns=' <span style="white-space:nowrap">'+CCP_MARKETS.map(function(m){
@@ -2842,7 +2881,13 @@ function ccRenderDealPins(){
   /* Follow the pins as they land — unless Troy has taken the map
      himself (dragged it or tapped a market), then leave his view. */
   if(_ccDealMarkers.length&&!_ccMapUserMoved){
-    try{ ccMap.fitBounds(L.latLngBounds(_ccDealMarkers.map(function(m){return m.getLatLng();})).pad(0.2)); }catch(e){}
+    var frame=ccFrameDealPins(st.pinned);
+    if(frame.length){
+      try{
+        if(ccMap.invalidateSize)ccMap.invalidateSize();
+        ccMap.fitBounds(L.latLngBounds(frame).pad(0.15),{maxZoom:11,padding:[20,20]});
+      }catch(e){}
+    }
   }
 }
 function updateMapPins(deals){
@@ -2923,8 +2968,22 @@ document.addEventListener('DOMContentLoaded',()=>{
   loadCcBell();
   wireCcNotifPanel();
   refreshCcBuyerStat();
-  // Refresh every 60s
-  setInterval(()=>{loadOverview();loadAlerts();loadCcBell();},60000);
+  // Credit diet (Dec 10, 2026): bell every 60 s while VISIBLE (alerts
+  // stay fast; Refresh in the panel is always immediate), aggregates
+  // (board + stats) at most every 3 minutes, nothing while hidden,
+  // and an immediate catch-up the moment the tab comes back.
+  // loadAlerts renders from overviewCache, so it runs AFTER the
+  // overview lands instead of painting the previous cycle.
+  const ccOverviewTick=(force)=>{
+    if(document.hidden)return;
+    if(!force&&(Date.now()-__overviewFetchedAt)<CC_OVERVIEW_PERIODIC_MS)return;
+    Promise.resolve(loadOverview()).then(()=>loadAlerts()).catch(()=>{});
+  };
+  setInterval(()=>{ if(document.hidden)return; loadCcBell(); ccOverviewTick(false); },60000);
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)return;
+    loadCcBell(); ccOverviewTick(false);
+  });
   // ⌘K / Ctrl+K opens quick search; Esc closes overlays.
   document.addEventListener('keydown',function(e){
     if((e.metaKey||e.ctrlKey)&&String(e.key||'').toLowerCase()==='k'){

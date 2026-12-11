@@ -18,7 +18,11 @@
 <script src="assets/buyer-map-data.js"></script>
 <script src="assets/buyer-map.js"></script>
 <script src="assets/buyer-detail.js"></script>
-<script src="assets/buyer-portfolio-data.js"></script>
+<!-- Credit diet (Dec 10, 2026): buyer-portfolio-data.js is 13.2 MB and
+     was downloaded + parsed on EVERY dashboard load, though only a
+     buyer detail / portfolio open ever reads it. It now lazy-loads
+     once, on first buyer detail or portfolio open (loadBuyerPortfolioData
+     below) — same data, same screens, nothing removed. -->
 <script src="assets/buyer-portfolio.js"></script>
 <script src="assets/mail.js"></script>
 <script src="assets/esign.js"></script>
@@ -593,6 +597,19 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
   .content{overflow-x:hidden}
   .search-box input{min-width:0!important}
   #ccPushHealth{order:5}
+  /* Dec 10, 2026 live miss (11:15 PM, phone): Recent Leads STATUS
+     clipped at the right edge — nowrap badges + 12px cell padding
+     made the 5 columns wider than the phone, and the wrap scrolled
+     the status off screen. Fixed layout with real column shares,
+     badges wrap, nothing hidden and no sideways scroll needed. */
+  table.recent-leads{table-layout:fixed!important;font-size:12px!important}
+  table.recent-leads th,table.recent-leads td{padding:8px 6px!important;white-space:normal!important;overflow-wrap:break-word;vertical-align:top}
+  table.recent-leads .badge{white-space:normal!important;padding:2px 7px!important}
+  table.recent-leads th:nth-child(1){width:32%}
+  table.recent-leads th:nth-child(2){width:17%}
+  table.recent-leads th:nth-child(3){width:20%}
+  table.recent-leads th:nth-child(4){width:18%}
+  table.recent-leads th:nth-child(5){width:13%}
 }
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
@@ -833,7 +850,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
         <div class="sec-title">🕐 Recent Searches</div>
         <div class="rs-list" id="recentSearches"><div class="rs-item"><span class="meta">No recent searches yet</span></div></div>
         <div class="sec-title">📁 Recent Leads</div>
-        <div class="tbl-wrap"><table><thead><tr><th>Address</th><th>Market</th><th>Signal</th><th>Status</th><th>Added</th></tr></thead><tbody id="recentLeadsBody"><tr><td colspan="5" style="text-align:center;color:var(--muted)">No leads yet — paste some in!</td></tr></tbody></table></div>
+        <div class="tbl-wrap"><table class="recent-leads"><thead><tr><th>Address</th><th>Market</th><th>Signal</th><th>Status</th><th>Added</th></tr></thead><tbody id="recentLeadsBody"><tr><td colspan="5" style="text-align:center;color:var(--muted)">No leads yet — paste some in!</td></tr></tbody></table></div>
       </div>
 
       <!-- PASTE LEADS TAB -->
@@ -4765,6 +4782,23 @@ function mbFocusBuyer(globalIndex){
    Opens for the buyer at globalIndex in window._mbResults — the SAME
    index the map pin popup and the list row use, so list / detail / map
    always resolve to the same record. ---- */
+/* Credit diet (Dec 10, 2026): the 13.2 MB portfolio data file loads
+   once, the first time a buyer detail or portfolio actually needs
+   it — never on dashboard load. Concurrent callers join one load;
+   a failed load clears the promise so the next open retries. */
+let _pfDataPromise = null;
+function loadBuyerPortfolioData(){
+  if(typeof window.BUYER_PORTFOLIO_DATA !== 'undefined') return Promise.resolve(window.BUYER_PORTFOLIO_DATA);
+  if(_pfDataPromise) return _pfDataPromise;
+  _pfDataPromise = new Promise((resolve) => {
+    const s = document.createElement('script');
+    s.src = 'assets/buyer-portfolio-data.js';
+    s.onload = () => resolve(window.BUYER_PORTFOLIO_DATA || null);
+    s.onerror = () => { _pfDataPromise = null; resolve(null); };
+    document.head.appendChild(s);
+  });
+  return _pfDataPromise;
+}
 function mbOpenDetail(globalIndex){
   const results = window._mbResults || [];
   if(globalIndex == null || globalIndex < 0 || globalIndex >= results.length) return;
@@ -4782,6 +4816,15 @@ function mbOpenDetail(globalIndex){
     ? BuyerDetail.detailHtml(b, { rank: globalIndex + 1, total: results.length, globalIndex: globalIndex, verifiedBadge: mbVerifiedBadge(b), portfolioCount: pfCount })
     : '<p style="color:var(--muted)">Buyer detail did not load.</p>';
   modal.classList.add('open');
+  /* Credit diet: first detail open pulls the portfolio data in the
+     background and re-renders THIS buyer once it lands, so the
+     portfolio count appears without Troy reopening anything. Only
+     if the same modal is still open on the same buyer. */
+  if(pfCount === null && typeof window.BUYER_PORTFOLIO_DATA === 'undefined'){
+    loadBuyerPortfolioData().then((d) => {
+      if(d && modal.classList.contains('open') && title && title.textContent === (b.n || 'Buyer Detail')) mbOpenDetail(globalIndex);
+    });
+  }
 }
 function mbCloseDetail(){
   const m = document.getElementById('mbDetailModal');
@@ -4852,9 +4895,12 @@ function mbShowOnMap(globalIndex){
    numbered pins, and the popup says "Value not on file". Properties
    with no ZIP on file are list-only, never placed on the map. ---- */
 let mbPfGlobalIndex = null, mbPfView = 'list', mbPfMap = null, mbPfTileLayer = null, mbPfCluster = null, mbPfTiles = 'street', mbPfProps = [];
-function mbOpenPortfolio(globalIndex){
+async function mbOpenPortfolio(globalIndex){
   const results = window._mbResults || [];
   if(globalIndex == null || globalIndex < 0 || globalIndex >= results.length) return;
+  /* Credit diet: portfolio data is lazy now — wait for the one-time
+     load instead of calling it missing. */
+  if(typeof window.BUYER_PORTFOLIO_DATA === 'undefined'){ toast('Loading portfolio…'); await loadBuyerPortfolioData(); }
   if(typeof BuyerPortfolio === 'undefined' || typeof window.BUYER_PORTFOLIO_DATA === 'undefined'){ toast('Portfolio data did not load.'); return; }
   const b = results[globalIndex];
   const port = BuyerPortfolio.lookup(b.n, window.BUYER_PORTFOLIO_DATA);
@@ -8991,7 +9037,11 @@ document.addEventListener('DOMContentLoaded', function(){
   // The badge is recomputed on a tick, not just on load (Nov 28,
   // 2026 — sweep defect 5): a badge read once at 8 PM is stale by
   // 9 PM. A failed tick reads as 0, never as the old number.
-  setInterval(loadCcBell, 60000);
+  // Credit diet (Dec 10, 2026): same 60 s bell pace while visible,
+  // no fetches from a hidden tab, immediate catch-up on return.
+  // The panel Refresh button stays immediate, push is untouched.
+  setInterval(function(){ if(!document.hidden) loadCcBell(); }, 60000);
+  document.addEventListener('visibilitychange', function(){ if(!document.hidden) loadCcBell(); });
   applyTheme(); // theme before anything renders
   loadState();
   updateProviderStatus();

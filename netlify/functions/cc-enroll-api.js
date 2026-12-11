@@ -274,6 +274,7 @@ async function appendNoteToThread(event, rec, text) {
 // outside saveEnrollment, e.g. cc-dnd stubs).
 async function allRecordKeys(s) {
   const keys = new Set();
+  const etags = {};
   const idx = (await readJson(s, ENROLL_INDEX_KEY)) || { enrollments: {} };
   for (const k of Object.keys(idx.enrollments || {})) keys.add(k);
   if (typeof s.list === 'function') {
@@ -282,12 +283,53 @@ async function allRecordKeys(s) {
       const blobsList = (res && (res.blobs || res.keys)) || [];
       for (const b of blobsList) {
         const k = typeof b === 'string' ? b : (b && b.key);
-        if (k && k !== ENROLL_INDEX_KEY) keys.add(String(k));
+        if (k && k !== ENROLL_INDEX_KEY) {
+          keys.add(String(k));
+          if (b && typeof b === 'object' && b.etag) etags[String(k)] = String(b.etag);
+        }
       }
     } catch (e) { /* index-only fallback */ }
   }
   keys.delete(ENROLL_INDEX_KEY);
-  return [...keys].slice(0, LIST_CAP);
+  const capped = [...keys].slice(0, LIST_CAP);
+  capped.etags = etags; // credit diet: storage etags ride along
+  return capped;
+}
+// Credit diet (Dec 10, 2026): the Contacts list re-read up to 3,000
+// records (20 in flight) and re-sent the whole book on every page
+// load. The store listing's etags prove what changed: an unchanged
+// book answers 304 with no body, a warm instance re-reads only
+// changed records (etag of the version actually fetched, the
+// cc-pipeline-api rule), and reads run 60 in flight. Any key with
+// no etag disables the 304 and is always read fresh — the list is
+// never served from a guess, and an edit is visible on next load.
+const recordEtagCache = new Map(); // key -> {etag, json}
+function listEtagOf(keys) {
+  const etags = keys.etags || {};
+  if (!keys.length || keys.some((k) => !etags[k])) return '';
+  const h = crypto.createHash('sha256');
+  for (const k of keys) h.update(k + ':' + etags[k] + ';');
+  return '"contacts-' + h.digest('hex').slice(0, 24) + '"';
+}
+async function loadRecordCached(s, key, etags) {
+  const etag = (etags || {})[key] || '';
+  const hit = etag && recordEtagCache.get(key);
+  if (hit && hit.etag === etag) {
+    try { return JSON.parse(hit.json); } catch (e) { /* fresh read below */ }
+  }
+  let rec = null; let fetched = '';
+  try {
+    if (typeof s.getWithMetadata === 'function') {
+      const r = await s.getWithMetadata(key, { type: 'json' });
+      rec = r && r.data && typeof r.data === 'object' ? r.data : null;
+      fetched = r && r.etag ? String(r.etag) : '';
+    } else rec = await loadRecord(s, key);
+  } catch (e) { rec = null; }
+  if (rec && fetched) {
+    if (recordEtagCache.size > 12000) recordEtagCache.clear();
+    recordEtagCache.set(key, { etag: fetched, json: JSON.stringify(rec) });
+  }
+  return rec;
 }
 
 function phoneKeyOf(raw) {
@@ -443,21 +485,27 @@ exports.handler = async (event) => {
         return ok({ contacts: found, count: found.length });
       }
       const keys = await allRecordKeys(s);
+      const listEtag = listEtagOf(keys);
+      const listHeaders = { ...JSON_HEADERS, 'Cache-Control': 'private, max-age=0, must-revalidate', ...(listEtag ? { ETag: listEtag } : {}) };
+      const inm = (event.headers || {})['if-none-match'] || (event.headers || {})['If-None-Match'] || '';
+      if (listEtag && inm === listEtag && event.httpMethod === 'GET') {
+        return { statusCode: 304, headers: listHeaders, body: '' };
+      }
       // Parallel reads (Nov 28, 2026): the old sequential loop did
       // one Blobs read per record — 274 sequential reads was the ~20s
       // Contacts stall. 20 in flight keeps the same read pattern,
       // just concurrent; the sort below restores newest-first order.
       const contacts = [];
-      for (let i = 0; i < keys.length; i += 20) {
-        const chunk = keys.slice(i, i + 20);
-        const recs = await Promise.all(chunk.map((k) => loadRecord(s, k)));
+      for (let i = 0; i < keys.length; i += 60) {
+        const chunk = keys.slice(i, i + 60);
+        const recs = await Promise.all(chunk.map((k) => loadRecordCached(s, k, keys.etags)));
         for (const rec of recs) {
           const n = normalizeContact(rec);
           if (n && n.key) contacts.push(n);
         }
       }
       contacts.sort((a, b) => (b.enrolledAt || b.updatedAt || 0) - (a.enrolledAt || a.updatedAt || 0));
-      return ok({ contacts, count: contacts.length });
+      return { statusCode: 200, headers: listEtag && event.httpMethod === 'GET' ? listHeaders : JSON_HEADERS, body: JSON.stringify({ contacts, count: contacts.length }) };
     }
 
     if (action === 'tag' || action === 'note' || action === 'update' || action === 'delete') {

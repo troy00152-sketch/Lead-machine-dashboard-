@@ -163,6 +163,19 @@ function json(status, obj) {
   return { statusCode: status, headers: JSON_HEADERS, body: JSON.stringify(obj) };
 }
 const ok = (obj) => json(200, obj);
+// Credit diet (Dec 10, 2026): ETag/304 for cacheable aggregates.
+// private + max-age=0 + must-revalidate: Troy's browser always asks,
+// the server answers 304 with no body when nothing changed — never
+// a stale screen, just no re-sent payload. Auth runs before this.
+function okEtag(event, obj, etag) {
+  const h = (event && event.headers) || {};
+  const inm = h['if-none-match'] || h['If-None-Match'] || '';
+  const headers = { ...JSON_HEADERS, 'Cache-Control': 'private, max-age=0, must-revalidate', ETag: etag };
+  if (inm && inm === etag) return { statusCode: 304, headers, body: '' };
+  return { statusCode: 200, headers, body: JSON.stringify(obj) };
+}
+let statsMemCache = null; // {date, savedAt, payload} — warm-instance stats
+const STATS_TTL_MS = 180000; // Troy, Dec 10: a few minutes is fine for aggregate counts
 const bad = (msg) => json(400, { error: msg });
 const unauth = () => json(401, { error: 'Not signed in — open the dashboard and sign in first.' });
 const forbidden = () => json(403, { error: 'Calling access only — conversations are not part of the calling login.' });
@@ -2193,12 +2206,24 @@ exports.handler = async (event) => {
       // any cache read error falls through to a live compute, never
       // fails stats (readJson already returns null on error).
       const cacheKey = 'stats-cache-' + today;
+      // Credit diet (Dec 10, 2026): 20s TTL meant the 30s page tick
+      // re-scanned the whole thread store on EVERY tick. Troy accepted
+      // a few minutes for aggregate counts: 3-minute TTL (memory
+      // first, then the shared Blobs entry), ETag/304 on repeats, and
+      // ?fresh=1 bypasses for an explicit Refresh. Counts are the
+      // same exact census, computed at most once per 3 minutes.
+      const wantFresh = params.fresh === '1' || body.fresh === true;
+      if (!wantFresh && statsMemCache && statsMemCache.date === today &&
+          Date.now() - statsMemCache.savedAt < STATS_TTL_MS) {
+        return okEtag(event, statsMemCache.payload, '"stats-' + today + '-' + statsMemCache.savedAt + '"');
+      }
       try {
-        const cached = await readJson(s, cacheKey);
+        const cached = wantFresh ? null : await readJson(s, cacheKey);
         if (cached && cached.payload && cached.payload.date === today &&
             typeof cached.savedAt === 'number' &&
-            Date.now() - cached.savedAt < 20000) {
-          return ok(cached.payload);
+            Date.now() - cached.savedAt < STATS_TTL_MS) {
+          statsMemCache = { date: today, savedAt: cached.savedAt, payload: cached.payload };
+          return okEtag(event, cached.payload, '"stats-' + today + '-' + cached.savedAt + '"');
         }
       } catch (e) { /* fall through to a live compute */ }
       // Dec 2, 2026 — R3: read through the rebuild, same as threads
@@ -2236,7 +2261,17 @@ exports.handler = async (event) => {
       // real numbers, just older — and the next tick retries the
       // full scan. No cache at all → the throw below, and the header
       // shows "—", never a stale zero.
-      const keys = Object.keys(idx.threads);
+      // Credit diet: today's census can only live in threads touched
+      // in the last 30h (a message dated today ET is <25h old even on
+      // a DST day; the index lastAt is that thread's newest message).
+      // Legacy entries with no lastAt are always read. Exact counts,
+      // a fraction of the reads — old history is not re-read to count
+      // today. (Index maintained on every save + repaired 1/min.)
+      const statsCutoff = Date.now() - 30 * 3600000;
+      const keys = Object.keys(idx.threads).filter((k) => {
+        const t = idx.threads[k] || {};
+        return typeof t.lastAt !== 'number' || !t.lastAt || t.lastAt >= statsCutoff;
+      });
       const scan = (async () => {
         const loaded = await pmap(keys, 50, (key) => loadThread(s, key));
         for (const thread of loaded) {
@@ -2383,10 +2418,13 @@ exports.handler = async (event) => {
       const failedThreads = Object.values(failedByPhone).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
       totals.failedThreads = failedThreads.length;
       const payload = { date: today, perMarket, totals, failures, failedThreads, awaiting, engineCounter, diag };
+      const savedAt = Date.now();
+      payload.savedAt = savedAt;
+      statsMemCache = { date: today, savedAt, payload };
       try {
-        await writeJson(s, cacheKey, { payload, savedAt: Date.now() });
+        await writeJson(s, cacheKey, { payload, savedAt });
       } catch (e) { /* fail-soft: stats still return the live payload */ }
-      return ok(payload);
+      return okEtag(event, payload, '"stats-' + today + '-' + savedAt + '"');
     }
 
     if (action === 'notifications') {
@@ -2407,8 +2445,9 @@ exports.handler = async (event) => {
       const needsName = grouped.filter(
         (g) => !String(g.name || '').trim() || nameIsPhoneLike(g.name)
       );
-      for (let i = 0; i < needsName.length; i += 10) {
-        await Promise.all(needsName.slice(i, i + 10).map(async (g) => {
+      // Credit diet: one 50-wide pool, not sequential rounds of 10 —
+      // the bell polls every minute on every open page.
+      await pmap(needsName, 50, async (g) => {
           let key = '';
           try {
             key = lib.phoneKey(g.phone || g.key);
@@ -2418,8 +2457,7 @@ exports.handler = async (event) => {
           if (!key) return;
           const contact = await loadEnrollmentContact(event, key);
           if (contact && contact.name) g.name = contact.name;
-        }));
-      }
+      });
       // Split (Nov 28, 2026): `flags` is open groups ONLY, so the
       // badge (openCount) and the panel list (flags.length) can never
       // disagree again — the old shape returned resolved-only groups

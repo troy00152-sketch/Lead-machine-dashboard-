@@ -55,7 +55,12 @@ const ACTIVE_MARKETS = [
 ];
 const INACTIVE = new Set(['kansascity', 'cleveland', 'florida', 'dayton', 'charlotte', 'jacksonville']);
 const NEW_LEAD_CAP = 200; // cards only — counts are never capped
-const CACHE_MS = 60000;
+// Credit diet (Dec 10, 2026): 60s meant the dashboard's 60s poll
+// re-ran the snapshot scan (9 listings + 2 snapshot docs + small
+// stores) on nearly every poll. Troy accepted a few minutes for
+// aggregate counts; Refresh (?fresh=1) and every write (move /
+// record-offer clear the cache) still answer live immediately.
+const CACHE_MS = 180000;
 // Scan budget inside the 26s function limit (see the exact-scan note
 // above loadRecords): no new reads start past the budget, in-flight
 // reads get SCAN_GRACE_MS, then progress is checkpointed and the
@@ -761,8 +766,17 @@ const json = (s, o) => ({ statusCode: s, headers: JSON_HEADERS, body: JSON.strin
 // The board is already a 60s server cache; letting Troy's own browser
 // keep it 20s (private — his login only) makes page-to-page hops
 // instant. Refresh asks for fresh=1, a different URL, never cached.
-const jsonBoard = (o, fresh) => fresh ? json(200, o)
-  : { statusCode: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, max-age=20' }, body: JSON.stringify(o) };
+// Credit diet: 60s browser hold + ETag on the board's own updatedAt,
+// so a poll that lands on the same cached board costs a 304 with no
+// body instead of re-sending the whole deal list. fresh=1 unchanged.
+const jsonBoard = (o, fresh, event) => {
+  if (fresh) return json(200, o);
+  const etag = '"board-' + String(o.updatedAt || '') + (o.stale ? '-stale' : '') + '"';
+  const h = (event && event.headers) || {};
+  const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'private, max-age=60, must-revalidate', ETag: etag };
+  if ((h['if-none-match'] || h['If-None-Match'] || '') === etag) return { statusCode: 304, headers, body: '' };
+  return { statusCode: 200, headers, body: JSON.stringify(o) };
+};
 exports.handler = async (event) => {
   try {
     if (event.httpMethod === 'OPTIONS') return json(200, {});
@@ -772,7 +786,7 @@ exports.handler = async (event) => {
     let body = {};
     if (event.body) { try { body = JSON.parse(event.body); } catch (e) { return json(400, { error: 'Bad JSON body.' }); } }
     const action = params.action || body.action || 'board';
-    if (action === 'board') return jsonBoard(await buildBoard(event, { fresh: params.fresh === '1' }), params.fresh === '1');
+    if (action === 'board') return jsonBoard(await buildBoard(event, { fresh: params.fresh === '1' }), params.fresh === '1', event);
     if (action === 'record-offer') {
       // A Command Center offer send that carries its amount stamps
       // itself here (full login only, same gate as the board). This

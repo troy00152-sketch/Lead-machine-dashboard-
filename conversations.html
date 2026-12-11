@@ -1595,7 +1595,27 @@ function renderStats() {
   // stats, so it refreshes with the header instead of going stale.
   if (state.topTab === 'analytics') renderAnalytics();
 }
-async function loadStats() {
+/* Credit diet (Dec 10, 2026 — Troy: every page stays, pages load
+   smarter): the stats scan is an AGGREGATE, not a seller reply. It
+   used to re-run every 30 s in every open tab, hidden or not. Now:
+   one scan in flight at a time (concurrent callers join it), the
+   periodic tick only re-scans when the last scan is 3+ minutes old,
+   and hidden tabs scan nothing. Manual Refresh still forces a scan
+   (refreshAll calls loadStats directly). Threads (10 s) and the bell
+   (30 s) stay fast while the tab is visible — replies and alerts
+   are untouched. */
+var __statsInFlight = null, __statsFetchedAt = 0;
+var CC_STATS_PERIODIC_MS = 180000;
+function loadStats() {
+  if (__statsInFlight) return __statsInFlight;
+  __statsFetchedAt = Date.now();
+  __statsInFlight = loadStatsInner()
+    .catch(function (e) { __statsFetchedAt = 0; throw e; }) /* a failed scan retries next tick, not in 3 min */
+    .finally(function () { __statsInFlight = null; });
+  return __statsInFlight;
+}
+function statsDue() { return (Date.now() - __statsFetchedAt) >= CC_STATS_PERIODIC_MS; }
+async function loadStatsInner() {
   // One automatic retry (Nov 28, 2026): the ~10s stats scan can
   // trip a slow first load, and the old code swallowed that failure
   // with no error state — the cards sat at "…" until Troy hit
@@ -8378,7 +8398,25 @@ function init() {
     window.addEventListener('pageshow', function () { sendPresenceHeartbeat(); scheduleAudioReconnect(0); });
   }
   if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('online', function () { scheduleAudioReconnect(0); });
-  setInterval(refreshAll, 30000);
+  /* Credit diet (Dec 10, 2026): the old 30 s tick re-ran EVERYTHING
+     — notifications + the ~2 s stats scan + the thread list the 10 s
+     tick had just fetched — in hidden tabs too. Split by urgency:
+     bell stays 30 s while visible (alerts effectively instant, push
+     untouched), stats only when 3+ minutes old, threads belong to
+     the 10 s tick below (which also refreshes the open thread when
+     it moves). Hidden tab: no data fetches at all; coming back
+     refreshes immediately (visibility listener below). Manual
+     Refresh / Retry still run the full refreshAll. */
+  var __notifTickBusy = false;
+  function ccPeriodicTick() {
+    if (document.hidden) return;
+    if (!__notifTickBusy) {
+      __notifTickBusy = true;
+      Promise.resolve(loadNotifications()).catch(function () {}).finally(function () { __notifTickBusy = false; });
+    }
+    if (statsDue()) loadStats().catch(function () { /* keep last stats; next tick retries when due */ });
+  }
+  setInterval(ccPeriodicTick, 30000);
   // Dec 2, 2026 — voice-audio regression fix: re-check for a ringing
   // inbound on every tick, not only after a (re)connect — a tab whose
   // invite never arrived still picks the call up and redials it.
@@ -8396,7 +8434,12 @@ function init() {
   // server's listVersion is unchanged — an idle page costs one cheap
   // fetch and zero DOM work, instead of re-downloading + rebuilding
   // ~2,058 rows every 10 s.
-  setInterval(function () {
+  var __threadsTickBusy = false;
+  function ccThreadsTick() {
+    /* Credit diet: hidden tab fetches nothing (resume below is
+       immediate); a slow list fetch never stacks a second one. */
+    if (document.hidden || __threadsTickBusy) return;
+    __threadsTickBusy = true;
     var sig = openThreadSig();
     loadThreads().then(function (changed) {
       // Dec 4, 2026 — Conversations speed: when the listVersion is
@@ -8409,8 +8452,19 @@ function init() {
       if (!changed) return;
       var entry = state.selectedKey ? state.threads.find(function (t) { return t.key === state.selectedKey; }) : null;
       if (openThreadMoved(entry, sig)) refreshOpenThread().catch(function () { /* next tick retries */ });
-    }).catch(function () { /* the 30 s tick retries */ });
-  }, 10000);
+    }).catch(function () { /* the next tick retries */ })
+      .finally(function () { __threadsTickBusy = false; });
+  }
+  setInterval(ccThreadsTick, 10000);
+  /* Credit diet: the moment the tab is visible again, replies, the
+     bell and (when due) stats refresh NOW — pausing hidden tabs
+     never shows Troy a stale screen. Voice presence/reconnect keep
+     their own listener above, untouched. */
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) return;
+    ccThreadsTick();
+    ccPeriodicTick();
+  });
 }
 
 if (typeof document !== 'undefined' && document.readyState === 'loading') {

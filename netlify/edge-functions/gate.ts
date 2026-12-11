@@ -109,6 +109,87 @@ function irishAllowed(pathname: string): boolean {
   );
 }
 
+// ===== CREDIT DIET: static cache + conditional requests (Dec 10, 2026) =====
+// Troy: every page/feature stays, pages load smarter. Measured live
+// Dec 10/11: Netlify serves static files as
+// "Cache-Control: public,max-age=0,must-revalidate" with an ETag and
+// gzip, but a conditional request (If-None-Match with that exact
+// ETag) came back 200 with the FULL body, twice, Cache-Status
+// fwd=miss every time — because this gate runs on /* and answers via
+// context.next(), the usual CDN 304 never happens. So every reload
+// re-downloaded every page, script and data file in full (the
+// dashboard alone was ~3.3 MB gzipped per load). The fix lives here,
+// in the one place that already touches every response, because
+// Netlify header patterns cannot express file extensions safely
+// ("/*.js" silently means "/*" — everything after the splat is
+// discarded), and a wrong toml rule would long-cache the HTML.
+//
+// Policy — freshness first, Troy's deploys must show immediately:
+// - HTML, JS, CSS, JSON, manifest, sw.js: max-age=0, must-revalidate.
+//   The browser still asks on EVERY load (a deploy lands instantly,
+//   exactly as before); unchanged files now answer 304 with no body
+//   instead of re-sending the whole file. No stale-code window at all.
+// - Images, ringtone, training video: 7 days. They change rarely and
+//   the service worker already cache-firsts images indefinitely, so
+//   this is strictly fresher than today for images and new cover for
+//   the .wav/.mp4 the worker never cached.
+// - Fonts (none shipped today): 30 days, immutable.
+// - PRIVATE on everything gated: buyer data, pages and scripts are
+//   behind this login and must never sit in a shared cache. The three
+//   public website pages keep public (still max-age=0 + 304).
+// - /.netlify/functions/* is NEVER touched: live CRM data, sends,
+//   bot, calls and alerts keep their own headers, byte for byte.
+// - Range requests (video seeking) never get a 304 from us; only the
+//   Cache-Control is stamped on 200/206.
+// - Errors, redirects, login/logout: untouched (200/206 only).
+// [credit-diet-static:helper-start]
+function staticCacheControl(pathname: string, isPublic: boolean): string {
+  const scope = isPublic ? "public" : "private";
+  const m = /\.([a-z0-9]+)$/i.exec(pathname);
+  const ext = m ? m[1].toLowerCase() : "";
+  if (["png","jpg","jpeg","gif","svg","webp","ico","avif"].includes(ext))
+    return scope + ", max-age=604800"; // 7 days
+  if (["mp4","webm","wav","mp3","ogg","m4a"].includes(ext))
+    return scope + ", max-age=604800"; // 7 days
+  if (["woff","woff2","ttf","otf","eot"].includes(ext))
+    return scope + ", max-age=2592000, immutable"; // 30 days
+  // HTML (incl. extensionless routes like / and /dialer), JS, CSS,
+  // JSON, webmanifest, txt, md, and anything unknown: revalidate
+  // every load — fresh always, 304 when unchanged.
+  return scope + ", max-age=0, must-revalidate";
+}
+
+function etagMatches(ifNoneMatch: string | null, etag: string | null): boolean {
+  if (!ifNoneMatch || !etag) return false;
+  const norm = (t: string) => t.trim().replace(/^W\//i, "");
+  const want = norm(etag);
+  return ifNoneMatch.split(",").some((t: string) => t.trim() === "*" || norm(t) === want);
+}
+
+// Stamp the cache policy on a static response and answer 304 when
+// the browser already holds this exact version. Returns the response
+// to send (the original, or a bodyless 304 carrying the same ETag /
+// Cache-Control / Vary / robots headers).
+function applyStaticDiet(req: Request, res: Response, pathname: string, isPublic: boolean): Response {
+  if (pathname.startsWith("/.netlify/functions/")) return res;
+  if (res.status !== 200 && res.status !== 206) return res;
+  const cc = staticCacheControl(pathname, isPublic);
+  res.headers.set("cache-control", cc);
+  if (res.status !== 200) return res;               // 206: range slice
+  if (req.method !== "GET" && req.method !== "HEAD") return res;
+  if (req.headers.get("range")) return res;          // seeking: never 304
+  const etag = res.headers.get("etag");
+  if (!etagMatches(req.headers.get("if-none-match"), etag)) return res;
+  const headers = new Headers();
+  for (const h of ["etag","cache-control","vary","x-robots-tag"]) {
+    const v = res.headers.get(h);
+    if (v) headers.set(h, v);
+  }
+  try { if (res.body) res.body.cancel(); } catch { /* body already gone */ }
+  return new Response(null, { status: 304, headers });
+}
+// [credit-diet-static:helper-end]
+
 function irishDeniedPage(): Response {
   const html = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -265,7 +346,7 @@ export default async function handler(req: Request, context: any) {
   if (url.pathname === "/room.html" || url.pathname === "/.netlify/functions/deals-api") {
     const res = await context.next();
     res.headers.set("x-robots-tag", "noindex, nofollow");
-    return res;
+    return applyStaticDiet(req, res, url.pathname, false);
   }
 
   // Irish's Live Coach — suggestion service only (added Nov 12, Troy's call:
@@ -294,7 +375,7 @@ export default async function handler(req: Request, context: any) {
     url.pathname === "/terms-of-service" ||
     url.pathname === "/terms-of-service.html"
   ) {
-    return context.next();
+    return applyStaticDiet(req, await context.next(), url.pathname, true);
   }
 
   // Telnyx webhooks (added Nov 25, 2026 — ROOT CAUSE of the Paula test
@@ -362,7 +443,7 @@ export default async function handler(req: Request, context: any) {
   ) {
     const res = await context.next();
     res.headers.set("x-robots-tag", "noindex, nofollow");
-    return res;
+    return applyStaticDiet(req, res, url.pathname, false);
   }
 
   // Not configured yet — fail closed with a clear message, not an open door.
@@ -376,7 +457,7 @@ export default async function handler(req: Request, context: any) {
   if (await isAuthed(req, secret)) {
     const res = await context.next();
     res.headers.set("x-robots-tag", "noindex, nofollow");
-    return res;
+    return applyStaticDiet(req, res, url.pathname, false);
   }
 
   // Irish's calling-only session: the dialer surface only, and only
@@ -394,7 +475,7 @@ export default async function handler(req: Request, context: any) {
     if (irishAllowed(url.pathname)) {
       const res = await context.next();
       res.headers.set("x-robots-tag", "noindex, nofollow");
-      return res;
+      return applyStaticDiet(req, res, url.pathname, false);
     }
     return irishDeniedPage();
   }

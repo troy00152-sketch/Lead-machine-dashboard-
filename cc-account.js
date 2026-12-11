@@ -98,7 +98,15 @@
     '.cc-acct-crop{width:256px;height:256px;max-width:100%;border-radius:50%;touch-action:none;cursor:grab;background:#050a14;border:2px solid rgba(0,212,255,.5)}',
     '.cc-acct-box input[type=range]{width:100%;margin:14px 0 4px}',
     '.cc-acct-row{display:flex;gap:8px;margin-top:14px}',
-    '.cc-acct-row button{flex:1}'
+    '.cc-acct-row button{flex:1}',
+    /* Dec 10, 2026 live miss (Contracts + Calendar, phone): the bell
+       and the account slot were SEPARATE items in a wrapping flex
+       header, so TT wrapped alone to the left below the row while
+       the bell stayed up top. They now ride in one non-wrapping
+       cluster (see mount), pushed to the right edge on a phone —
+       TT is always beside the bell, top-right, like KPI. */
+    '.cc-acct-cluster{display:inline-flex;align-items:center;gap:10px;flex:none}',
+    '@media(max-width:768px){.cc-acct-cluster{margin-left:auto}}'
   ].join('\n');
 
   var root, btn, menu, fileInput;
@@ -349,6 +357,20 @@
     var slot = document.querySelector('[data-cc-account]');
     var header = !slot && document.querySelector('.cc-header, .topbar, header');
     if (slot) {
+      /* Cluster with the bell right before the slot, when there is
+         one: one flex item can never be split by a wrapping header.
+         Moving the nodes keeps every listener and id exactly as the
+         page wired them — no bell logic lives in this file. */
+      try {
+        var bell = slot.previousElementSibling;
+        if (bell && bell.classList && bell.classList.contains('cc-bell') && slot.parentNode) {
+          var cluster = document.createElement('span');
+          cluster.className = 'cc-acct-cluster';
+          slot.parentNode.insertBefore(cluster, bell);
+          cluster.appendChild(bell);
+          cluster.appendChild(slot);
+        }
+      } catch (e) { /* clustering is cosmetic — the avatar still mounts */ }
       slot.appendChild(root);
     } else if (header) {
       if (getComputedStyle(header).position === 'static') header.style.position = 'relative';

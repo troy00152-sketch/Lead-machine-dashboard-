@@ -296,7 +296,105 @@ function digitsOf(v) { return String(v || '').replace(/\D/g, ''); }
 // {threads: {<key>: summary}} (array shape tolerated). Full thread
 // records are loaded per key; a summary carrying messages is used
 // as-is when no record loads.
-async function loadThreads(cs) {
+// ---- credit diet (Dec 10, 2026): candidate threads + etag cache ----
+// This scan used to read EVERY thread record SEQUENTIALLY, every
+// minute, around the clock (2,058+ threads by Dec 3 at ~200ms/read
+// in production — the invocation was killed by its timeout long
+// before the scan finished, and Netlify billed every second). The
+// conversation index already carries lastAt/lastDir/unread/market
+// per thread (maintained on every saveThread, repaired 1/min by the
+// sweep — the same index the unevaluated-inbound and opt-out scans
+// already trust), so only threads a watcher can act on are read:
+//   * touched in the last 30h (every message dated today ET is
+//     <25h old even on a DST day, so today-censuses stay exact),
+//   * last message inbound or unread, any age (unanswered /
+//     bot-silence conditions),
+//   * named by an existing flag, probe, pairing or queue entry
+//     (extraKeys — auto-resolve and lookups keep their thread),
+//   * legacy entries with no lastAt/lastDir (never guess — read it),
+//   * the newest remaining thread per market (its last message is
+//     outbound by construction, so last-send-per-market stays exact
+//     even for a market quiet for days).
+// A thread none of those match is an old, read, outbound-last
+// thread: no watcher condition can fire or resolve on it. Reads run
+// 60 in flight (the pipeline snapshot's proven pool), and a warm
+// instance reuses a record only when the store listing's etag
+// proves it unchanged (same validation as cc-pipeline-api's
+// snapshot) — no etag, no trust, always a fresh read. Cadence,
+// thresholds, flags and pushes are untouched; the scan just stops
+// re-reading history every minute.
+const THREAD_RECENT_MS = 30 * 3600000;
+const threadEtagCache = new Map(); // key -> {etag, json}
+async function pmapDiet(items, concurrency, fn) {
+  const list = Array.isArray(items) ? items : [];
+  const out = new Array(list.length);
+  let next = 0;
+  const n = Math.max(1, Math.min(concurrency || 10, list.length || 1));
+  await Promise.all(Array.from({ length: n }, async () => {
+    for (;;) {
+      const i = next++;
+      if (i >= list.length) return;
+      try { out[i] = await fn(list[i], i); } catch (e) { out[i] = null; }
+    }
+  }));
+  return out;
+}
+function selectThreadEntries(entries, now, extraKeys) {
+  const ts = typeof now === 'number' ? now : Date.now();
+  const extra = new Set((extraKeys || []).map((k) => String(k || '')).filter(Boolean));
+  const chosen = new Set();
+  const newestRest = {}; // market -> entry
+  for (const e of entries) {
+    const s = e.summary || {};
+    const digits = String(s.phone || '').replace(/\D/g, '');
+    if (!e.key || Array.isArray(s.messages) || typeof s.lastAt !== 'number' || !s.lastAt || !s.lastDir ||
+        s.lastAt >= ts - THREAD_RECENT_MS || s.lastDir === 'in' || (s.unread || 0) > 0 ||
+        extra.has(String(e.key)) || (digits && extra.has(digits))) {
+      chosen.add(e); continue;
+    }
+    const m = s.market || '';
+    if (!newestRest[m] || s.lastAt > newestRest[m].summary.lastAt) newestRest[m] = e;
+  }
+  for (const e of Object.values(newestRest)) chosen.add(e);
+  return entries.filter((e) => chosen.has(e)); // index order preserved
+}
+async function listEtages(cs) {
+  const etags = {};
+  if (!cs || typeof cs.list !== 'function') return etags;
+  try {
+    const res = await cs.list();
+    for (const b of (res && (res.blobs || res.keys)) || []) {
+      if (b && typeof b === 'object' && b.key && b.etag) etags[String(b.key)] = String(b.etag);
+    }
+  } catch (e) { /* no listing: every candidate is read fresh */ }
+  return etags;
+}
+async function readThreadCached(cs, key, etags) {
+  const etag = etags[key] || '';
+  const hit = etag && threadEtagCache.get(key);
+  if (hit && hit.etag === etag) {
+    try { return JSON.parse(hit.json); } catch (e) { /* fall through to a fresh read */ }
+  }
+  // Pin the etag of the version ACTUALLY fetched (getWithMetadata),
+  // never the listing's — an eventually-consistent read must not
+  // cache an old record under a new etag (cc-pipeline-api rule).
+  let thread = null; let fetchedEtag = '';
+  try {
+    if (typeof cs.getWithMetadata === 'function') {
+      const r = await cs.getWithMetadata(key, { type: 'json' });
+      thread = r && r.data && typeof r.data === 'object' ? r.data : null;
+      fetchedEtag = r && r.etag ? String(r.etag) : '';
+    } else {
+      thread = await readJsonSafe(cs, key);
+    }
+  } catch (e) { thread = null; }
+  if (thread && fetchedEtag) {
+    if (threadEtagCache.size > 12000) threadEtagCache.clear();
+    threadEtagCache.set(key, { etag: fetchedEtag, json: JSON.stringify(thread) });
+  }
+  return thread;
+}
+async function loadThreads(cs, now, extraKeys) {
   const idx = await readJson(cs, 'index');
   const entries = [];
   if (idx && idx.threads) {
@@ -310,25 +408,26 @@ async function loadThreads(cs) {
       }
     }
   }
-  const threads = [];
-  const indexKeys = new Set();
-  for (const e of entries) {
-    if (e.key) indexKeys.add(e.key);
-    let thread = e.key ? await readJsonSafe(cs, e.key) : null;
+  const indexKeys = new Set(entries.map((e) => e.key).filter(Boolean));
+  const selected = selectThreadEntries(entries, now, extraKeys);
+  const etags = await listEtages(cs);
+  const loaded = await pmapDiet(selected, 60, async (e) => {
+    let thread = e.key ? await readThreadCached(cs, e.key, etags) : null;
     if (thread && Array.isArray(thread.messages)) {
       if (!thread.key) thread.key = e.key;
-      threads.push(thread);
+      return thread;
     } else if (e.summary && Array.isArray(e.summary.messages)) {
       const t = e.summary;
       if (!t.key) t.key = e.key;
-      threads.push(t);
+      return t;
     } else if (thread) {
       thread.messages = [];
       if (!thread.key) thread.key = e.key;
-      threads.push(thread);
+      return thread;
     }
-  }
-  return { threads, indexKeys };
+    return null;
+  });
+  return { threads: loaded.filter(Boolean), indexKeys };
 }
 // Latest TEXT message (call-history / note / suggestion bubbles are
 // not seller texts — same rule as the watchdog's unanswered pass).
@@ -517,9 +616,12 @@ async function watchStaleStatus(ctx) {
   const sentKeys = Object.keys(enrollments || {})
     .filter((k) => enrollments[k] && enrollments[k].stage === 'sent')
     .slice(0, RECORD_PROBE_CAP);
-  for (const k of sentKeys) {
-    let rec = null;
-    try { rec = await readJsonSafe(es, k); } catch (e) { rec = null; }
+  // Credit diet: the 100 probe reads in one parallel pool, not 100
+  // sequential round-trips; the loop below keeps the same order.
+  const probeRecs = await pmapDiet(sentKeys, 60, (k) => readJsonSafe(es, k));
+  for (let pi = 0; pi < sentKeys.length; pi++) {
+    const k = sentKeys[pi];
+    const rec = probeRecs[pi];
     if (!rec || rec.stage !== 'sent') continue;
     if (rec.sentAt == null || !rec.messageId) continue; // no send proof
     if (now - rec.sentAt < graceMs) continue; // webhook lag grace
@@ -721,8 +823,8 @@ async function watchBotSilence(ctx) {
       const list = (res && (res.blobs || res.keys)) || [];
       keys = list.map((b) => (typeof b === 'string' ? b : (b && b.key))).filter(Boolean);
     }
-    for (const k of keys) {
-      if (String(k).startsWith('__')) continue; // liveness key
+    await pmapDiet(keys, 60, async (k) => {
+      if (String(k).startsWith('__')) return; // liveness key
       let entry = null;
       try {
         const raw = await qs.get(k, { type: 'json' });
@@ -735,7 +837,7 @@ async function watchBotSilence(ctx) {
       if (entry) {
         (retryByThread[k] || (retryByThread[k] = [])).push(entry);
       }
-    }
+    });
   } catch (e) {
     retryByThread = {}; // dead retry store: judge on botLog alone
   }
@@ -756,6 +858,14 @@ async function watchBotSilence(ctx) {
       out.resolved += 1;
     }
   }
+  // Credit diet: suppression records for inbound-last threads in one
+  // parallel pool, not a sequential read per seller inside the loop.
+  const enrByKey = {};
+  if (es) {
+    const inboundKeys = threads.filter((t) => { const l = latestTextMessage(t); return t.key && l && l.dir === 'in'; }).map((t) => t.key);
+    const recs = await pmapDiet(inboundKeys, 60, (k) => readJsonSafe(es, k));
+    inboundKeys.forEach((k, i) => { enrByKey[k] = recs[i]; });
+  }
   for (const t of threads) {
     const msgs = Array.isArray(t.messages) ? t.messages : [];
     if (!msgs.length) continue;
@@ -767,7 +877,7 @@ async function watchBotSilence(ctx) {
     // Suppressed: the bot is correctly silent on a DND/sealed thread.
     let suppressed = t.dnd === true;
     if (!suppressed && es && t.key) {
-      const rec = await readJsonSafe(es, t.key);
+      const rec = enrByKey[t.key];
       if (rec && rec.dnd === true) suppressed = true;
     }
     if (suppressed) continue;
@@ -887,15 +997,6 @@ async function scanAll(opts, event) {
     summary.errors.push('scan-aborted: conversations or notifications store unavailable');
     return summary;
   }
-  let threads = []; let indexKeys = new Set();
-  try {
-    const loaded = await loadThreads(cs);
-    threads = loaded.threads; indexKeys = loaded.indexKeys;
-  } catch (e) {
-    summary.ok = false;
-    summary.errors.push('load-threads: ' + String((e && e.message) || e));
-    return summary;
-  }
   let enrollments = {}; let counter = {};
   if (es) {
     try {
@@ -924,6 +1025,28 @@ async function scanAll(opts, event) {
     summary.errors.push('load-flags: ' + String((e && e.message) || e));
     flags = [];
   }
+  // Credit diet: enrollments/flags load first so the thread scan
+  // can name every thread a watcher may touch (flag keys/phones +
+  // the stale-status/conv-sync sent probe) and skip old read
+  // outbound-last history. See selectThreadEntries.
+  let threads = []; let indexKeys = new Set();
+  try {
+    const extra = [];
+    for (const f of flags) {
+      if (f && f.key) extra.push(String(f.key));
+      if (f && f.phone) extra.push(String(f.phone).replace(/\D/g, ''));
+    }
+    extra.push(...Object.keys(enrollments || {})
+      .filter((k) => enrollments[k] && enrollments[k].stage === 'sent')
+      .slice(0, RECORD_PROBE_CAP));
+    const loaded = await loadThreads(cs, now, extra);
+    threads = loaded.threads; indexKeys = loaded.indexKeys;
+  } catch (e) {
+    summary.ok = false;
+    summary.errors.push('load-threads: ' + String((e && e.message) || e));
+    return summary;
+  }
+  const flagsBefore = JSON.stringify(flags);
   const ctx = { now, threads, indexKeys, enrollments, counter, workflows, flags, event, cs, es };
   const runners = [
     ['sendGap', watchSendGap],
@@ -946,7 +1069,9 @@ async function scanAll(opts, event) {
   }
   flags = capFlags(flags);
   try {
-    await saveFlags(ns, flags);
+    // Credit diet: an unchanged bell is not rewritten every minute
+    // (also one less chance to clobber a concurrent writer).
+    if (JSON.stringify(flags) !== flagsBefore) await saveFlags(ns, flags);
   } catch (e) {
     summary.ok = false;
     summary.errors.push('save-flags: ' + String((e && e.message) || e));
@@ -978,6 +1103,9 @@ module.exports._test = {
   etWallToUtcMs,
   etDateString,
   hasBotDecision,
+  selectThreadEntries,
+  loadThreads,
+  clearThreadCache() { threadEtagCache.clear(); },
   failureCodeOf,
   setStores(stores) {
     deps.convStoreFactory = stores && stores.conversations ? () => stores.conversations : null;

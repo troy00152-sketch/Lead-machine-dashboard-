@@ -169,3 +169,46 @@
   from = "/acquisitions/"
   to = "/command-center.html"
   status = 302
+
+# Credit diet — static media cache (Dec 10, 2026, Troy: pages load
+# smarter, every page/feature stays). ONLY exact paths and directory
+# splats live here, on purpose: a Netlify header pattern like "/*.js"
+# silently means "/*" (everything after the splat is discarded), so
+# extension rules in this file would long-cache the HTML and mask
+# deploys. The full policy (HTML/JS/CSS revalidate-every-load with a
+# real 304, media 7 days, private behind the login) is enforced by
+# applyStaticDiet() in netlify/edge-functions/gate.ts, the one place
+# that touches every response; these rules state the same media
+# policy at the CDN layer for the files that can be named exactly.
+# Private, never public: everything below sits behind the dashboard
+# login. No [build] section, no schedule changes.
+
+[[headers]]
+  for = "/avatars/*"
+  [headers.values]
+    Cache-Control = "private, max-age=604800"
+
+[[headers]]
+  for = "/assets/icons/*"
+  [headers.values]
+    Cache-Control = "private, max-age=604800"
+
+[[headers]]
+  for = "/assets/dpb-logo.png"
+  [headers.values]
+    Cache-Control = "private, max-age=604800"
+
+[[headers]]
+  for = "/assets/dpb-logo-square.png"
+  [headers.values]
+    Cache-Control = "private, max-age=604800"
+
+[[headers]]
+  for = "/assets/ringtone-inbound.wav"
+  [headers.values]
+    Cache-Control = "private, max-age=604800"
+
+[[headers]]
+  for = "/training-video-web.mp4"
+  [headers.values]
+    Cache-Control = "private, max-age=604800"
