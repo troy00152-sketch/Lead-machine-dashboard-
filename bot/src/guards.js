@@ -561,12 +561,63 @@ function isBareNo(rawText) {
   return BARE_NO_PATTERNS.some((re) => re.test(text));
 }
 
+/* ── Bare-"No" cold-first-reply rule (Dec 11, 2026 — Steven Turner) ──
+ * Steven Turner (Carolina) answered the cold first text with a bare
+ * "No" at 11:14 AM and was still unsealed ~16 minutes later, while
+ * "Not for sale" and "Stop" the same hour sealed correctly. Why: the
+ * Nov 11 exemption above seals a bare "No" ONLY when the last
+ * outbound asked a yes/no question — and NONE of the five cold
+ * first-text variants passes that test (A/B/D carry no question at
+ * all; C's "quick question — is {{address}} still yours?" starts
+ * with the seller's name; E's "Open to a quick chat about it?"
+ * starts with "open"). So a bare "No" to a cold text NEVER sealed.
+ *
+ * Context is the signal, not the outbound's grammar:
+ *  - FIRST inbound ever (no prior inbound in history) after our
+ *    cold text = refusal of the pitch itself. Seal, whatever the
+ *    template's phrasing.
+ *  - Mid-conversation (prior inbound engagement exists): a bare
+ *    "No" is usually an ANSWER, not a refusal — "Is it listed?" /
+ *    "Do you still owe anything?" (Gatlin) → "No" must NOT seal a
+ *    live seller. It seals only when the last outbound question was
+ *    itself the sell-interest ask ("Would you consider selling?",
+ *    "Open to a quick chat about selling?") — there "No" refuses
+ *    the deal, not a fact.
+ *  - No history supplied / no outbound in history = no context =
+ *    fail open, exactly as before. */
+// "chat"/"talk" alone are NOT sell-interest: "Would Monday at 9 work
+// for a quick chat?" is a time offer — declining a time is not
+// declining the deal. The ask must name selling / an offer / numbers.
+const SELL_INTEREST_QUESTION = /\b(sell|selling|offer|consider|interested|open to|numbers)\b/;
+
+function lastOutboundQuestionText(history) {
+  const msgs = Array.isArray(history) ? history : [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (!m || m.direction !== 'outbound' || !m.body) continue;
+    const questions = String(m.body).match(/[^.!?]*\?/g);
+    if (!questions || !questions.length) return null;
+    return questions[questions.length - 1].trim().toLowerCase();
+  }
+  return null;
+}
+
+function bareNoSeals(history) {
+  if (!Array.isArray(history) || !history.length) return false;
+  const hasOutbound = history.some((m) => m && m.direction === 'outbound' && m.body);
+  if (!hasOutbound) return false;
+  const priorInbound = history.some((m) => m && m.direction === 'inbound' && m.body);
+  if (!priorInbound) return true; // cold first reply = refusal
+  const q = lastOutboundQuestionText(history);
+  return !!q && SELL_INTEREST_QUESTION.test(q);
+}
+
 function isRejection(rawText, history) {
   const text = normalize(rawText);
   if (!text) return false;
-  // Bare "No" needs the question context (see above); everything else in
-  // the family seals on the words alone.
-  if (isBareNo(rawText)) return lastOutboundAskedYesNoQuestion(history);
+  // Bare "No" needs the conversation context (see above); everything
+  // else in the family seals on the words alone.
+  if (isBareNo(rawText)) return bareNoSeals(history);
   return REJECTION_PATTERNS.some((re) => re.test(text));
 }
 
@@ -707,8 +758,10 @@ function absurdPriceBranches(rawText, mao) {
  * Returns { verdict: 'silence-dnd', category } for the five no-reply buckets,
  * or { verdict: 'proceed' }.
  * `history` is the thread ({ direction, body }, chronological) — needed
- * only for the bare-"No" question-context exemption (Nov 11, Gatlin gap):
- * a bare "No" seals only when the last outbound asked a yes/no question.
+ * only for the bare-"No" context rule (Nov 11 Gatlin gap; Dec 11, 2026
+ * Steven Turner cold-first-reply fix): a bare "No" as the first inbound
+ * after our cold text seals as a refusal; mid-conversation it seals only
+ * when the last outbound question was the sell-interest ask itself.
  * Callers without history get the fail-open behavior (bare "No" proceeds);
  * every other guard is context-free and unaffected.
  * `opts` carries the Conversation AI guardrail toggles (Nov 27, 2026):
@@ -1754,6 +1807,7 @@ module.exports = {
   isSpam,
   isRejection,
   isBareNo,
+  bareNoSeals,
   lastOutboundAskedYesNoQuestion,
   isReaction,
   isAbsurdPrice,
