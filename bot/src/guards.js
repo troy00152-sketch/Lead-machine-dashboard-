@@ -166,7 +166,31 @@ const HOSTILE_PATTERNS = [
   /\bshow me your (tits|titties|boobs|pussy|ass)\b/,
   /\bsuck my (dick|cock)\b/,
   /\bblow ?job\b/,
-  /\b(sue you|my (lawyer|attorney)|report you|you'?re harassing|harassing me)\b/, // legal/report threats → silence + DND per hardening. NOTE: "is this a scam/fraud?" is skepticism (KB 6), NOT hostility — deliberately not matched here.
+  /\b(sue you|report you|you'?re harassing|harassing me)\b/, // legal/report threats → silence + DND per hardening. NOTE: "is this a scam/fraud?" is skepticism (KB 6), NOT hostility — deliberately not matched here.
+  // Dec 11, 2026: Peter Beruk (Carolina) "Any further messages result
+  // in your agreeing to $5,000 USD payments, due within 10 days. Have
+  // a good day." drew no reply (good) but NO seal — no pattern covered
+  // further-contact threats or payment demands. Threat + further
+  // contact = seal. Bare "my lawyer/attorney" was REMOVED from the
+  // pattern above the same day: a seller whose attorney handles
+  // closing is a live deal, not hostility — lawyer mentions seal only
+  // in threat context below.
+  /\bany (further|more|additional) (messages?|texts?|calls?|contact|communication)\b/,
+  /\b(further|additional) (messages?|texts?|calls?|contact)\b[^.]*\b(result|agree|charge|fee|payment|legal|lawyer|attorney|sue|court)\b/,
+  /\bagree(ing|s|d)? to (pay|a? ?\$)/,
+  /\$\s?[\d,]+[^.]*\bper (message|text|call)\b/,
+  /\b(charge|bill) you\b[^.]*\b(per|for (each|every)|message|text)\b/,
+  /\bcease and desist\b/,
+  /\bcease (all )?(contact|communication|messaging|texting|calling)\b/,
+  /\bthis is harassment\b/,
+  /\bstop harassing\b/,
+  /\b(i|we)('ll| will) sue\b/,
+  /\b(lawsuit|legal action)\b[^.]*\b(against|if|you)\b/,
+  /\bmy (lawyer|attorney) (will|is going to) (contact|call|send|file|sue|deal with (you|this)|be in touch)\b/, // "my attorney will handle closing" stays live
+  /\bhear from my (lawyer|attorney)\b/,
+  /\b(contacting|calling|getting) my (lawyer|attorney)\b/,
+  /\b(lawyer|attorney) will (contact|call|be in touch)\b/,
+  /\breport (you|this number|this) to\b/,
   /\bfk\b/, // Nov 11: Rolando Mendoza "Fk" (one-word abbreviated profanity rejection, Nov 4) drew a bot reply — "fk" is profanity, not a word. Seals like any hostile inbound.
   // Nov 11: Carroll Scott "Who in the hell do you think you are addressing
   // me last name only?" (Nov 4) drew a bot reply — angry, personal
