@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Investor Deal Alerts — Direct Property Buyers</title>
+<meta name="description" content="Off-market properties under contract, by text. Direct Property Buyers investor deal alerts — Jacksonville, Birmingham, Indianapolis, Greenville NC, Kansas City, Cleveland, and growing.">
+<style>
+  *{box-sizing:border-box} body{margin:0;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:#0f1419;color:#e6edf3}
+  .wrap{max-width:640px;margin:0 auto;padding:32px 20px 48px}
+  h1{font-size:28px;line-height:1.2;margin:8px 0} .brand{color:#ff6b1a;font-weight:700;letter-spacing:.04em;text-transform:uppercase;font-size:13px}
+  p.lede{color:#9fb0c0;line-height:1.55}
+  label{display:block;font-size:14px;font-weight:600;margin:16px 0 6px}
+  input[type=text],input[type=tel],input[type=email],select,textarea{width:100%;padding:12px;border-radius:10px;border:1px solid #2a3644;background:#161e27;color:#e6edf3;font-size:16px}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:12px} @media(max-width:520px){.row{grid-template-columns:1fr}}
+  fieldset{border:1px solid #2a3644;border-radius:12px;margin:18px 0 0;padding:12px 16px} legend{font-size:14px;font-weight:600;padding:0 6px}
+  .check{display:flex;gap:10px;align-items:flex-start;font-weight:400;margin:10px 0;line-height:1.45}
+  .check input{margin-top:3px;width:18px;height:18px;flex:0 0 auto}
+  .consent{border:1px solid #3a4a5c;background:#141c26;border-radius:12px;padding:6px 16px;margin-top:20px}
+  .consent label{font-size:14px} a{color:#ff8c4a}
+  button{width:100%;margin-top:22px;padding:15px;border:0;border-radius:12px;background:#ff6b1a;color:#fff;font-size:17px;font-weight:700;cursor:pointer}
+  button:disabled{opacity:.6} .err{color:#ff7b72;min-height:20px;margin-top:10px;font-size:14px}
+  .hp{position:absolute;left:-9999px} footer{margin-top:36px;padding-top:18px;border-top:1px solid #2a3644;color:#8b9bab;font-size:13px;line-height:1.7}
+  #done{display:none;text-align:center;padding:40px 0} #done h2{font-size:24px}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="brand">Direct Property Buyers</div>
+  <h1>Get off-market deals by text</h1>
+  <p class="lede">We're Direct Property Buyers (Fitness Lead Machine LLC). We put off-market
+  houses under contract and send them to cash buyers first: location,
+  honest condition, price, and photos. Deal alerts cover <strong>Jacksonville FL,
+  Birmingham AL, Indianapolis IN, Greenville NC, Kansas City, and Cleveland OH</strong> —
+  plus additional U.S. markets as we expand. Pick your markets below and you'll only
+  get deals in the markets you selected.</p>
+
+  <form id="f" novalidate>
+    <div class="row">
+      <div><label for="firstName">First name *</label><input id="firstName" type="text" autocomplete="given-name" required></div>
+      <div><label for="lastName">Last name</label><input id="lastName" type="text" autocomplete="family-name"></div>
+    </div>
+    <label for="company">Company</label><input id="company" type="text" autocomplete="organization">
+    <div class="row">
+      <div><label for="mobile">Mobile number *</label><input id="mobile" type="tel" autocomplete="tel" inputmode="tel" placeholder="(904) 555-0123" required></div>
+      <div><label for="email">Email (optional)</label><input id="email" type="email" autocomplete="email"></div>
+    </div>
+
+    <fieldset><legend>Markets you buy in</legend>
+      <label class="check"><input type="checkbox" name="markets" value="jacksonville"> Jacksonville, FL</label>
+      <label class="check"><input type="checkbox" name="markets" value="birmingham"> Birmingham, AL</label>
+      <label class="check"><input type="checkbox" name="markets" value="indianapolis"> Indianapolis, IN</label>
+      <label class="check"><input type="checkbox" name="markets" value="greenville-nc"> Greenville, NC</label>
+      <label class="check"><input type="checkbox" name="markets" value="kansas-city"> Kansas City</label>
+      <label class="check"><input type="checkbox" name="markets" value="cleveland"> Cleveland, OH</label>
+      <label class="check"><input type="checkbox" name="markets" value="other"> Other / wherever you get deals</label>
+    </fieldset>
+
+    <fieldset><legend>Your buy box</legend>
+      <label for="priceRange">Price range</label>
+      <select id="priceRange"><option value="">Any</option><option>Under $50,000</option>
+      <option>$50,000–$100,000</option><option>$100,000–$200,000</option><option>$200,000+</option></select>
+      <label for="propertyType">Property type</label>
+      <select id="propertyType"><option value="">Any</option><option>Single family</option>
+      <option>Duplex / small multi</option><option>Vacant land</option></select>
+      <label for="condition">Condition you'll take</label>
+      <select id="condition"><option value="">Any condition</option><option>Full rehab / distressed</option>
+      <option>Cosmetic rehab</option><option>Rent-ready</option></select>
+      <label for="notes">Anything else we should know?</label>
+      <textarea id="notes" rows="3" maxlength="500"></textarea>
+    </fieldset>
+
+    <!-- A2P consent: UNCHECKED, optional, full disclosure directly beside the box.
+         Exact text is versioned server-side (buyer-optin-v1-2026-12-11) — if this
+         language ever changes, bump DISCLOSURE_VERSION in cc-buyer-optin.js. -->
+    <div class="consent">
+      <label class="check" for="smsConsent">
+        <input type="checkbox" id="smsConsent" name="smsConsent">
+        <span>Yes, text me investor deal alerts from Direct Property Buyers at the mobile
+        number above, up to 8 messages per month. Message and data rates may apply.
+        Reply STOP to end, HELP for help. Consent is not required to buy any property.
+        See our <a href="/privacy-policy" target="_blank" rel="noopener">Privacy Policy</a>
+        and <a href="/terms-of-service" target="_blank" rel="noopener">Terms</a>.</span>
+      </label>
+    </div>
+
+    <input class="hp" id="website" type="text" tabindex="-1" autocomplete="off" aria-hidden="true">
+    <button id="go" type="submit">Send me deals</button>
+    <div class="err" id="err" role="alert"></div>
+  </form>
+
+  <section id="done">
+    <h2 id="doneTitle">You're in.</h2>
+    <p class="lede" id="doneText"></p>
+  </section>
+
+  <footer>
+    Direct Property Buyers (Fitness Lead Machine LLC)<br>
+    Owned and operated by Paula Thomas, Managing Member of Fitness Lead Machine LLC<br>
+    <!-- Address Troy directed Dec 11 2026: same address already approved with
+         (seller campaign CAY6B5F website, Nov 25 2026; CT state record).
+         Contact email still CONFIG: info@directpropertybuyersllc.com shows on
+         the approved site but had no MX/routing proven (Nov 27 baseline) — do
+         not publish until monitored. Troy home never goes here. -->
+    5113 Town Pl, Middletown, CT 06457<br>
+    (904) 561-1969 · [CONTACT EMAIL — CONFIG]<br>
+    <a href="/privacy-policy">Privacy Policy</a> · <a href="/terms-of-service">Terms of Service</a><br>
+    © 2026 Fitness Lead Machine LLC d/b/a Direct Property Buyers. All rights reserved.
+  </footer>
+</main>
+<script>
+document.getElementById('f').addEventListener('submit', async function (e) {
+  e.preventDefault();
+  var err = document.getElementById('err'), go = document.getElementById('go');
+  err.textContent = ''; go.disabled = true;
+  var v = function (id) { return document.getElementById(id).value.trim(); };
+  var body = {
+    firstName: v('firstName'), lastName: v('lastName'), company: v('company'),
+    mobile: v('mobile'), email: v('email'),
+    markets: Array.from(document.querySelectorAll('input[name=markets]:checked')).map(function (c) { return c.value; }),
+    priceRange: v('priceRange'), propertyType: v('propertyType'),
+    condition: v('condition'), notes: v('notes'), website: v('website'),
+    smsConsent: document.getElementById('smsConsent').checked === true
+  };
+  try {
+    var r = await fetch('/.netlify/functions/cc-buyer-optin', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    var d = await r.json().catch(function () { return {}; });
+    if (!r.ok || !d.ok) {
+      err.textContent = (d.errors || []).includes('valid_mobile_required')
+        ? 'Please enter a valid US mobile number.'
+        : (d.errors || []).includes('name_required') ? 'Please enter your name.'
+        : 'Something went wrong — please check the form and try again.';
+      go.disabled = false; return;
+    }
+    document.getElementById('f').style.display = 'none';
+    document.getElementById('done').style.display = 'block';
+    document.getElementById('doneText').textContent = d.smsOptedIn
+      ? "You're on the deal-alert list — up to 8 texts a month, only deals that fit your markets. Reply STOP to any text to end, HELP for help."
+      : "We saved your buy box. You did not opt in to texts, so we won't text you — call (904) 561-1969 any time you want to see what's available.";
+  } catch (x) {
+    err.textContent = 'Network error — please try again.'; go.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

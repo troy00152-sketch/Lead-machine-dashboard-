@@ -373,7 +373,9 @@ export default async function handler(req: Request, context: any) {
     url.pathname === "/privacy-policy" ||
     url.pathname === "/privacy-policy.html" ||
     url.pathname === "/terms-of-service" ||
-    url.pathname === "/terms-of-service.html"
+    url.pathname === "/terms-of-service.html" ||
+    url.pathname === "/buyers" ||
+    url.pathname === "/buyers.html"
   ) {
     return applyStaticDiet(req, await context.next(), url.pathname, true);
   }
@@ -409,6 +411,17 @@ export default async function handler(req: Request, context: any) {
     return res;
   }
   if (url.pathname === "/.netlify/functions/cc-funnel-api") {
+    const res = await context.next();
+    res.headers.set("x-robots-tag", "noindex, nofollow");
+    return res;
+  }
+
+  // Buyer opt-in endpoint (added Dec 11, 2026 — Investor Deal Alerts):
+  // public POST like cc-funnel-api; verifies nothing by cookie, stores a
+  // buyer profile + consent record only (cc-buyer-optin.js). NEVER re-gate
+  // this path — gating it breaks the public /buyers form for signed-out
+  // buyers, the same failure as the Brenda signing link.
+  if (url.pathname === "/.netlify/functions/cc-buyer-optin") {
     const res = await context.next();
     res.headers.set("x-robots-tag", "noindex, nofollow");
     return res;
