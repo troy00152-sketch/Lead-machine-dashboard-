@@ -852,7 +852,18 @@ exports.handler = async (event) => {
             }
             const pools = lib.SENDER_POOLS || {};
             const owned = Object.values(pools).some((list) => (list || []).includes(chosen));
-            if (owned) ourNumber = chosen;
+            // Dec 11, 2026 — buyer-card calls: a caller-chosen `from`
+            // that is a market's dedicated BUYER number (telnyx-lib
+            // BUYER_BLAST_SENDERS) also wins. Buyer numbers are NOT in
+            // SENDER_POOLS (live seller rotation would burn them), so
+            // the pool check alone would drop a buyer-card call back to
+            // the seller pool — the wrong caller ID on a buyer call.
+            // Still our own Telnyx numbers only; anything else falls
+            // through to the pool pick below.
+            const buyerOwned = !owned && lib.BUYER_BLAST_SENDERS
+              ? Object.values(lib.BUYER_BLAST_SENDERS).includes(chosen)
+              : false;
+            if (owned || buyerOwned) ourNumber = chosen;
           } catch (e) { /* invalid chosen number — keep the fallback */ }
         }
       }

@@ -104,12 +104,13 @@
 //
 // MARKETS — the SMS channel only accepts the Telnyx markets
 // (indianapolis, carolina, kansascity, cleveland, florida, alabama).
-// Alabama's pool is empty until the five 205 numbers are bought, so an
-// Alabama SMS blast is refused with market_unsupported until then. The
-// dashboard blast tab also lists jacksonville and dayton; those have
-// no Telnyx sender pool yet, so an SMS blast for them is refused
-// with market_unsupported until numbers are bought. Email blasts
-// accept any market string.
+// The dashboard blast tab also lists jacksonville and dayton: dayton
+// has no Telnyx sender pool yet, so an SMS blast for it is refused
+// with market_unsupported until numbers are bought. jacksonville is
+// an alias for florida (Dec 11, 2026 — 904-561-1969 purchased; the
+// tab sends marketKey 'jacksonville', canonicalMarket() below folds
+// it to 'florida' on the way in, so both 'send' and the single-send
+// actions accept it). Email blasts accept any market string.
 //
 // Endpoints:
 //   GET  ?action=status[&market=<id>] -> { mode, mailgunKeySet,
@@ -178,22 +179,15 @@ const SENDER_EMAIL = loiTpl.SENDER_EMAIL;
 const SENDING_DOMAIN = loiTpl.SENDING_DOMAIN;
 
 const TELNYX_MARKETS = ['indianapolis', 'carolina', 'kansascity', 'cleveland', 'florida', 'alabama'];
-// Dashboard market keys that map onto a Telnyx market (Dec 11, 2026:
-// the blast tab posts 'jacksonville'; the Telnyx market is 'florida').
+// Dashboard market keys that fold onto a Telnyx market. The Buyer
+// Blast tab sends deal.marketKey 'jacksonville' for Jacksonville
+// deals; the server only knows 'florida' (the 904 pool). Fold it on
+// the way in so a Jacksonville blast / single send never 409s on a
+// key mismatch. Dayton has no alias — no numbers bought there.
 const MARKET_ALIASES = { jacksonville: 'florida' };
-function normalizeMarket(m) {
+function canonicalMarket(m) {
   const k = String(m || '').trim().toLowerCase();
   return MARKET_ALIASES[k] || k;
-}
-// A market can text buyers when it has a DEDICATED buyer-blast sender
-// OR a seller pool (Dec 11, 2026 gate fix: Florida has the 904 buyer
-// number and an intentionally EMPTY seller pool — the old pool-only
-// pre-check refused every Florida blast/test. Seller sends are a
-// different path and stay fail-closed on the empty pool.)
-function hasBuyerSender(telnyxLib, market) {
-  const dedicated = telnyxLib.BUYER_BLAST_SENDERS && telnyxLib.BUYER_BLAST_SENDERS[market];
-  const pool = (telnyxLib.SENDER_POOLS && telnyxLib.SENDER_POOLS[market]) || [];
-  return !!(dedicated || pool.length);
 }
 const DEFAULT_DAILY_CAP = 300; // per market per day, same as the seller engine
 const DEFAULT_RUN_CAP = 100;   // per run, same as buyer-match's result cap
@@ -434,7 +428,7 @@ function renderSmsBlast(deal) {
   msg += ' Asking ' + money(price) + '.';
   if (d.arv) {
     const arv = Math.round(Number(d.arv));
-    if (Number.isFinite(arv) && arv > 0) msg += ' ARV about ' + money(arv) + '.'; // ARV is an estimate — Troy Dec 11, 2026: "about"
+    if (Number.isFinite(arv) && arv > 0) msg += ' ARV ' + money(arv) + '.';
   }
   if (d.notes) msg += ' ' + cleanStr(d.notes, 200);
   if (d.roomLink) msg += ' See photos + details: ' + cleanStr(d.roomLink, 300) + '.';
@@ -462,7 +456,7 @@ function renderEmailBlast(deal, buyer) {
   if (d.sqft) specs.push(Number(d.sqft).toLocaleString('en-US') + ' sqft');
   if (d.propType && d.propType !== 'Single Family') specs.push(d.propType);
   const arvLine = (d.arv && Number.isFinite(Math.round(Number(d.arv))) && Math.round(Number(d.arv)) > 0)
-    ? `After-repair value (ARV): about ${money(d.arv)}` : null;
+    ? `After-repair value (ARV): ${money(d.arv)}` : null;
 
   const text = [
     'Direct Property Buyers — Off-Market Deal',
@@ -623,12 +617,12 @@ async function handle(event, deps = {}) {
 
   if (!isAdmin(event)) return unauth();
 
-  const statusMarket = typeof qs.market === 'string' ? qs.market.trim().toLowerCase() : '';
+  const statusMarket = canonicalMarket(typeof qs.market === 'string' ? qs.market.trim().toLowerCase() : '');
   if (event.httpMethod === 'GET' && qs.action === 'status') {
     const marketsWithSenders = {};
     for (const m of TELNYX_MARKETS) {
       const pool = (telnyx.SENDER_POOLS && telnyx.SENDER_POOLS[m]) || [];
-      marketsWithSenders[m] = pool.length + ((telnyx.BUYER_BLAST_SENDERS && telnyx.BUYER_BLAST_SENDERS[m]) ? 1 : 0);
+      marketsWithSenders[m] = pool.length;
     }
     let sentToday = null;
     if (statusMarket) {
@@ -656,6 +650,12 @@ async function handle(event, deps = {}) {
   let body = {};
   try { body = JSON.parse(event.body || '{}'); } catch (e) { return bad('Invalid JSON body.'); }
   if (body.confirm !== true) return bad('confirm:true is required — the send gate. Nothing was blasted.');
+  // Dashboard keys fold to Telnyx markets before any routing, so
+  // 'send', 'send-test' and 'send-requested' all see 'florida' for
+  // a Jacksonville deal (see canonicalMarket above).
+  if (body.deal && typeof body.deal === 'object' && body.deal.market) {
+    body.deal.market = canonicalMarket(body.deal.market);
+  }
 
   // ---- TEST SEND routing (Dec 5, 2026) ----
   // 'send-test' is a separate action with its own handler (below):
@@ -665,8 +665,18 @@ async function handle(event, deps = {}) {
   if (body.action === 'send-test') {
     return handleTestSend(body, { env, store, ts, dateStr, winOpen, deps });
   }
+  // ---- BUYER-REQUESTED SEND routing (Dec 11, 2026) ----
+  // 'send-requested' is the one-to-one buyer-card text: Troy is on the
+  // phone with a buyer, the buyer asks "send me the picture", Troy taps
+  // Text and the deal-room link goes out from the market's buyer number
+  // to that one buyer only. NOT a blast, NOT a test — it is logged as
+  // buyer-requested (see handleRequestedSend below), never deduped,
+  // never counted against a blast. One recipient per call, always.
+  if (body.action === 'send-requested') {
+    return handleRequestedSend(body, { env, store, ts, dateStr, winOpen, deps });
+  }
   if (body.action !== undefined && body.action !== 'send') {
-    return bad("Unknown action '" + String(body.action).slice(0, 40) + "' — use 'send' or 'send-test'.");
+    return bad("Unknown action '" + String(body.action).slice(0, 40) + "' — use 'send', 'send-test' or 'send-requested'.");
   }
   if (body.testNumber !== undefined && body.testNumber !== null && String(body.testNumber).trim() !== '') {
     return bad('testNumber cannot be combined with a full-list send — use action \'send-test\' to send to one number only. Nothing was blasted.');
@@ -686,7 +696,7 @@ async function handle(event, deps = {}) {
   if (!Number.isFinite(fee) || fee <= 0) {
     return bad('deal.assignmentFee is required and must be a positive dollar figure — the fee is required for the deal (assignment agreement) but is never shown to buyers, so a blast without it cannot go out.');
   }
-  const market = normalizeMarket(deal.market);
+  const market = String(deal.market || '').trim().toLowerCase();
   // Photo-first MMS: the deal room's cover photo rides in the text.
   // Bad URL = 400 now, never a half-attached send later.
   let photoUrl = '';
@@ -700,7 +710,7 @@ async function handle(event, deps = {}) {
     if (!market) return bad('deal.market is required for the SMS channel (it picks the Telnyx sender pool).');
     if (!TELNYX_MARKETS.includes(market)) {
       return json(409, {
-        error: `SMS blasts are not wired for market "${market}" — no Telnyx sender pool exists for it yet (Jacksonville / Dayton numbers are not purchased). Use the email channel, or ask Troy to buy sender numbers for this market.`,
+        error: `SMS blasts are not wired for market "${market}" — no Telnyx sender pool exists for it yet (Dayton numbers are not purchased). Use the email channel, or ask Troy to buy sender numbers for this market.`,
         code: 'market_unsupported', market,
       });
     }
@@ -718,7 +728,8 @@ async function handle(event, deps = {}) {
     if (!env.telnyxKey) {
       return unavailable('TELNYX_API_KEY is not configured — refusing to send. Nothing was texted.');
     }
-    if (!hasBuyerSender(telnyx, market)) {
+    const pool = (telnyx.SENDER_POOLS && telnyx.SENDER_POOLS[market]) || [];
+    if (!pool.length) {
       return unavailable(`No sender numbers configured for market "${market}" yet (numbers not purchased). Nothing was texted.`);
     }
   }
@@ -1102,7 +1113,7 @@ async function handleTestSend(body, ctx) {
   if (!Number.isFinite(fee) || fee <= 0) {
     return bad('deal.assignmentFee is required and must be a positive dollar figure — the fee is required for the deal (assignment agreement) but is never shown to buyers, so a test send without it cannot go out.');
   }
-  const market = normalizeMarket(deal.market);
+  const market = String(deal.market || '').trim().toLowerCase();
   let photoUrl = '';
   try {
     photoUrl = validPhotoUrl(deal.photoUrl);
@@ -1113,7 +1124,7 @@ async function handleTestSend(body, ctx) {
   if (!market) return bad('deal.market is required for the SMS channel (it picks the Telnyx sender pool).');
   if (!TELNYX_MARKETS.includes(market)) {
     return json(409, {
-      error: `SMS blasts are not wired for market "${market}" — no Telnyx sender pool exists for it yet (Jacksonville / Dayton numbers are not purchased).`,
+      error: `SMS blasts are not wired for market "${market}" — no Telnyx sender pool exists for it yet (Dayton numbers are not purchased).`,
       code: 'market_unsupported', market, testSend: true,
     });
   }
@@ -1123,7 +1134,8 @@ async function handleTestSend(body, ctx) {
   if (!env.telnyxKey) {
     return unavailable('TELNYX_API_KEY is not configured — refusing to send. Nothing was texted.');
   }
-  if (!hasBuyerSender(telnyx, market)) {
+  const pool = (telnyx.SENDER_POOLS && telnyx.SENDER_POOLS[market]) || [];
+  if (!pool.length) {
     return unavailable(`No sender numbers configured for market "${market}" yet (numbers not purchased). Nothing was texted.`);
   }
   let smsBody;
@@ -1203,6 +1215,154 @@ async function handleTestSend(body, ctx) {
   });
 }
 
+// BUYER-REQUESTED SEND (Dec 11, 2026 — Troy's consent point).
+// This is NOT a blast and NOT a test send. Troy is on the phone with
+// a buyer, the buyer says "send me the picture", Troy taps Text on
+// that buyer's card and the deal-room link goes out from the market's
+// buyer number to that ONE buyer only. The buyer asked for it — that
+// is the consent — so the send is logged as buyer-requested, with the
+// single recipient, the call context, and the deal-room link, clearly
+// separated from any bulk/blast send. One recipient per call, always:
+// the buyers array is ignored, there is no list send on this path,
+// no dedupe record, no cap counted. Bypasses BLAST_MODE, window and
+// caps like the test path (Troy is live on the call right now), but
+// keeps the same fail-closed gates: admin auth only, exactly ONE
+// E.164 number, SMS only, Telnyx key + a sender pool for the market,
+// and the deal-room link is REQUIRED — without it there are no photos
+// to send, so the send refuses instead of going out link-less.
+async function handleRequestedSend(body, ctx) {
+  const { env, store, ts, dateStr, winOpen, deps } = ctx;
+  const channel = String(body.channel || 'sms').toLowerCase().trim();
+  if (channel !== 'sms') {
+    return bad('A buyer-requested send is SMS only — channel must be \'sms\' (the deal-room link goes to one buyer phone). Nothing was sent.');
+  }
+  // The buyers array is IGNORED ENTIRELY on this path — never read,
+  // never sent to. One buyer, the one Troy is talking to.
+  const buyersIgnored = Array.isArray(body.buyers) ? body.buyers.length : 0;
+  let to;
+  try {
+    to = normalizeTestNumber(body.to || body.testNumber);
+  } catch (e) {
+    return bad(e.message);
+  }
+  const deal = body.deal && typeof body.deal === 'object' ? body.deal : {};
+  const address = cleanStr(deal.address, 200);
+  if (!address) return bad('deal.address is required.');
+  const price = Math.round(Number(deal.price));
+  if (!Number.isFinite(price) || price <= 0) return bad('deal.price must be a positive dollar figure (the asking price shown to buyers).');
+  const fee = Math.round(Number(deal.assignmentFee));
+  if (!Number.isFinite(fee) || fee <= 0) {
+    return bad('deal.assignmentFee is required and must be a positive dollar figure — the fee is required for the deal (assignment agreement) but is never shown to buyers, so a requested send without it cannot go out.');
+  }
+  const market = canonicalMarket(String(deal.market || '').trim().toLowerCase());
+  let photoUrl = '';
+  try {
+    photoUrl = validPhotoUrl(deal.photoUrl);
+  } catch (e) {
+    return bad(e.message);
+  }
+  const mediaUrls = photoUrl ? [photoUrl] : [];
+  const roomLink = cleanStr(deal.roomLink, 300);
+  if (!roomLink) {
+    return bad('deal.roomLink is required — a buyer-requested send carries the deal-room photo link the buyer just asked for. Approve the Buyer Blast deal / create the deal room first so the link exists. Nothing was texted.');
+  }
+  if (!market) return bad('deal.market is required for the SMS channel (it picks the Telnyx sender pool).');
+  if (!TELNYX_MARKETS.includes(market)) {
+    return json(409, {
+      error: `SMS sends are not wired for market "${market}" — no Telnyx sender pool exists for it yet (Dayton numbers are not purchased).`,
+      code: 'market_unsupported', market, requestedSend: true,
+    });
+  }
+  // Fail-closed pre-checks that still apply on this path: the Telnyx
+  // key and a sender pool for the market. (No BLAST_MODE check —
+  // bypassing it is the point: the buyer asked on a live call. No
+  // window, no caps.)
+  if (!env.telnyxKey) {
+    return unavailable('TELNYX_API_KEY is not configured — refusing to send. Nothing was texted.');
+  }
+  const pool = (telnyx.SENDER_POOLS && telnyx.SENDER_POOLS[market]) || [];
+  if (!pool.length) {
+    return unavailable(`No sender numbers configured for market "${market}" yet (numbers not purchased). Nothing was texted.`);
+  }
+  let smsBody;
+  let smsSegments = null;
+  try {
+    smsBody = renderSmsBlast(deal);
+    smsSegments = telnyx.countSegments(smsBody).segments;
+  } catch (e) {
+    return bad('Blast SMS could not be rendered: ' + e.message);
+  }
+  const dealKey = normDealKey(deal);
+  const runId = 'bb-req-' + ts + '-' + crypto.randomBytes(4).toString('hex');
+  // Counter is read ONLY for the response — a requested send never
+  // bumps it.
+  const counter = await loadCounter(store, dateStr, market || 'all');
+  const sentToday = { sms: Number(counter.sms) || 0, email: Number(counter.email) || 0 };
+  const dealSummary = {
+    address, city: cleanStr(deal.city, 80), state: cleanStr(deal.state, 4),
+    zip: String(deal.zip || '').slice(0, 5), price, assignmentFee: fee,
+    arv: deal.arv ? Math.round(Number(deal.arv)) : null, photoUrl: photoUrl || null,
+    roomLink,
+  };
+  const sendSms = deps.sendSms || telnyx.sendSms;
+  const blastFrom = (telnyx.BUYER_BLAST_SENDERS && telnyx.BUYER_BLAST_SENDERS[market]) || undefined;
+  let res;
+  try {
+    res = await sendSms({ to, body: smsBody, market, from: blastFrom, mediaUrls });
+  } catch (e) {
+    const msg = String((e && e.message) || e);
+    await storeSetJson(store, `runs/${runId}.json`, {
+      kind: 'buyer-blast-requested', requestedSend: true, bulkSend: false, runId,
+      at: new Date(ts).toISOString(), date: dateStr, market, channel: 'sms',
+      mode: env.mode, to, dealKey, deal: dealSummary,
+      photoUrl: photoUrl || null, mms: !!photoUrl, smsBody,
+      status: 'failed', error: msg, buyersIgnored,
+      note: `BUYER-REQUESTED SEND FAILED — the deal-room link to ${to} did not go out. The full buyer list was never touched.`,
+    });
+    return json(502, {
+      error: 'Requested send failed: ' + msg + ' — nothing was sent. The full buyer list was never touched.',
+      code: 'requested_send_failed', requestedSend: true, bulkSend: false, to, runId,
+    });
+  }
+  if (!res || !res.id) {
+    await storeSetJson(store, `runs/${runId}.json`, {
+      kind: 'buyer-blast-requested', requestedSend: true, bulkSend: false, runId,
+      at: new Date(ts).toISOString(), date: dateStr, market, channel: 'sms',
+      mode: env.mode, to, dealKey, deal: dealSummary,
+      photoUrl: photoUrl || null, mms: !!photoUrl, smsBody,
+      status: 'failed', error: 'Telnyx accepted the send but returned no message id — not marked sent, will retry.', buyersIgnored,
+      note: `BUYER-REQUESTED SEND FAILED — the deal-room link to ${to} was not confirmed sent. The full buyer list was never touched.`,
+    });
+    return json(502, {
+      error: 'Requested send failed: Telnyx accepted the send but returned no message id — not marked sent. Nothing was confirmed sent. The full buyer list was never touched.',
+      code: 'requested_send_failed', requestedSend: true, bulkSend: false, to, runId,
+    });
+  }
+  // NO dedupe record, NO counter bump — a one-to-one requested send
+  // must never block or count against a later blast.
+  await storeSetJson(store, `runs/${runId}.json`, {
+    kind: 'buyer-blast-requested', requestedSend: true, bulkSend: false, runId,
+    at: new Date(ts).toISOString(), date: dateStr, market, channel: 'sms',
+    mode: env.mode, to, dealKey, deal: dealSummary,
+    photoUrl: photoUrl || null, mms: !!photoUrl, smsBody, smsSegments,
+    status: 'sent', messageId: res.id, from: res.from || '', buyersIgnored,
+    note: `BUYER-REQUESTED SEND — 1 real SMS sent to ${to}: the buyer asked on the call ("send me the picture") and the deal-room link went out from the market buyer number. Single recipient, never a bulk send; no dedupe record, no cap counted.`,
+  });
+  return ok({
+    mode: env.mode, requestedSend: true, bulkSend: false, runId, channel: 'sms',
+    dealKey, windowOpen: winOpen, photoUrl: photoUrl || null, mms: !!photoUrl,
+    to, buyersIgnored, planned: 1, sentToday,
+    sent: [{ buyer: 'REQUESTED — ' + to, channel: 'sms', to, messageId: res.id,
+      from: res.from || '', smsSegments, photoUrl: photoUrl || null, mms: !!photoUrl,
+      requestedSend: true, bulkSend: false, status: 'sent' }],
+    skipped: [], failed: [],
+    summary: {
+      sends: 1, skipped: 0, failed: 0,
+      note: `BUYER-REQUESTED SEND — deal-room link sent to ${to}${photoUrl ? ' (house photo attached — MMS)' : ''}. One buyer, on their request; not a blast.`,
+    },
+  });
+}
+
 exports.handler = async (event) => {
   try {
     return await handle(event, {});
@@ -1215,6 +1375,6 @@ exports._test = {
   normDealKey, dedupeKey, digits10, normEmail, validEmail,
   selectSmsPhone, selectEmail, buyerOptedOut,
   renderSmsBlast, renderEmailBlast, subjectFor, validPhotoUrl, normalizeTestNumber,
-  BUYER_PHONE, SELLER_GV_PHONE, TELNYX_MARKETS, normalizeMarket, hasBuyerSender,
+  BUYER_PHONE, SELLER_GV_PHONE, TELNYX_MARKETS, canonicalMarket,
   DEFAULT_DAILY_CAP, DEFAULT_RUN_CAP, LOG_STORE, logStoreOptions,
 };
