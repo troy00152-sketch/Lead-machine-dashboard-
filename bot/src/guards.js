@@ -734,11 +734,26 @@ function lastOutboundQuestionText(history) {
   return null;
 }
 
-function bareNoSeals(history) {
+function bareNoSeals(history, rawText) {
   if (!Array.isArray(history) || !history.length) return false;
   const hasOutbound = history.some((m) => m && m.direction === 'outbound' && m.body);
   if (!hasOutbound) return false;
-  const priorInbound = history.some((m) => m && m.direction === 'inbound' && m.body);
+  // Dec 11, 2026 (Ronald Kelly, Birmingham): the handler loads history
+  // AFTER the webhook lands, so the triggering "No" itself is normally
+  // the trailing inbound in history. Counting it as "prior inbound
+  // engagement" dropped every cold first reply into the
+  // mid-conversation branch, where variants A/B/C/D (no sell-interest
+  // question) proceeded unsealed — only variant E ("Open to a quick
+  // chat about it?") sealed, by accident. The Steven Turner regression
+  // fed history WITHOUT the current inbound, so it never saw this.
+  // Exclude one trailing inbound matching the triggering text; any
+  // OTHER inbound is real prior engagement.
+  const msgs = history.filter((m) => m && m.body);
+  const last = msgs[msgs.length - 1];
+  const excludeIdx = (last && last.direction === 'inbound'
+    && normalize(last.body) === normalize(rawText))
+    ? msgs.length - 1 : -1;
+  const priorInbound = msgs.some((m, i) => i !== excludeIdx && m.direction === 'inbound');
   if (!priorInbound) return true; // cold first reply = refusal
   const q = lastOutboundQuestionText(history);
   return !!q && SELL_INTEREST_QUESTION.test(q);
@@ -749,7 +764,7 @@ function isRejection(rawText, history) {
   if (!text) return false;
   // Bare "No" needs the conversation context (see above); everything
   // else in the family seals on the words alone.
-  if (isBareNo(rawText)) return bareNoSeals(history);
+  if (isBareNo(rawText)) return bareNoSeals(history, rawText);
   return REJECTION_PATTERNS.some((re) => re.test(text));
 }
 

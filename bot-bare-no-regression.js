@@ -93,4 +93,58 @@ t('engaged replies stay live', () => {
   assert.equal(g.classifyInbound('Not yet, maybe in spring', hist).verdict, 'proceed');
 });
 
+// Dec 11, 2026 — Ronald Kelly (Birmingham): plain "No" 1:39 PM after
+// the 1:38 PM cold text, unsealed at 1:46 PM. Root cause: the handler
+// loads history after the webhook, so the triggering "No" is the
+// trailing inbound IN history; bareNoSeals counted it as prior
+// engagement and fell into the mid-conversation branch, where cold
+// variants A/B/C/D have no sell-interest question. The cases above
+// fed history without the current inbound — the shape that never
+// happens live. These feed the real handler shape.
+const BIRMINGHAM_COLD = [
+  "Hi Ronald, Riley with Direct Property Buyers. I came across 123 Main St and wanted to see if you'd be open to a quick chat about it.",
+  "Hey Ronald, Avery here. I came across 123 Main St and wanted to see if you'd be open to a quick chat about it.",
+  'Ronald, quick question — is 123 Main St still yours? I may have a way to take it off your hands with no hassle.',
+  "Hi Ronald, Casey here — I came across 123 Main St and wanted to see if you'd be open to a quick chat about it.",
+  "Ronald, 123 Main St came across my desk — it fits what we're working on in your area. Open to a quick chat about it?",
+];
+for (const body of BIRMINGHAM_COLD) {
+  for (const reply of ['No', 'Nope', 'Nah.']) {
+    t(`Ronald shape (current inbound in history) "${reply}" seals: ${body.slice(0, 40)}...`, () => {
+      const hist = [
+        { direction: 'outbound', body },
+        { direction: 'inbound', body: reply },
+      ];
+      const v = g.classifyInbound(reply, hist);
+      assert.equal(v.verdict, 'silence-dnd');
+      assert.equal(v.category, 'rejection');
+    });
+  }
+}
+
+// Mid-conversation factual "No" with current inbound in history
+// still stays live (the exclusion removes only the triggering one).
+for (const q of FACTUAL) {
+  t(`mid-conversation "No" in-history after "${q}" stays live`, () => {
+    const hist = [
+      { direction: 'outbound', body: COLD[0] },
+      { direction: 'inbound', body: 'maybe, depends on price' },
+      { direction: 'outbound', body: q },
+      { direction: 'inbound', body: 'No' },
+    ];
+    assert.equal(g.classifyInbound('No', hist).verdict, 'proceed');
+  });
+}
+
+// Sell-interest refusal with current inbound in history still seals.
+t('mid-conversation sell-ask "No" in-history seals', () => {
+  const hist = [
+    { direction: 'outbound', body: COLD[0] },
+    { direction: 'inbound', body: 'who is this' },
+    { direction: 'outbound', body: 'Would you consider selling it as-is?' },
+    { direction: 'inbound', body: 'No' },
+  ];
+  assert.equal(g.classifyInbound('No', hist).verdict, 'silence-dnd');
+});
+
 console.log(`\n${n} passed, 0 failed`);
