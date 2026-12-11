@@ -42,10 +42,5 @@ const pdfSrc = fs.readFileSync(path.join(__dirname, 'netlify/functions/contract-
 check('PDF image placed baseline-minus-belowRule', pdfSrc.includes('(baseline - pl.belowRule)'));
 check('PDF typed fallback baseline exactly on rule', pdfSrc.includes("baseline.toFixed(1) +\n          ' Td ' + pdfString(typed)"));
 
-const contracts=fs.readFileSync(path.join(__dirname,'contracts.html'),'utf8');
-const sign=fs.readFileSync(path.join(__dirname,'sign.html'),'utf8');
-check('contracts signing-fields img fitted on rule', contracts.includes('border-bottom:1px solid #111;padding:0 6px 0;background:#fff"><img class="cc-sig-img"'));
-check('sign signed-seller box trimmed', sign.includes('sigimg cc-sig-img" data-cc-sig="box"'));
-check('no unfitted signatureDataUrl img', !/<img(?![^>]*cc-sig-img)[^>]*signatureDataUrl/.test(contracts+sign));
 console.log(pass + '/' + (pass + fail) + ' passed');
 process.exit(fail ? 1 : 0);

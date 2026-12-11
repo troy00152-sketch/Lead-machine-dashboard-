@@ -488,14 +488,12 @@
         while (base > 0 && bot - base < cap && trows[base] < peak * 0.75) base--;
         var crop = document.createElement('canvas'); crop.width = iw; crop.height = ih;
         crop.getContext('2d').drawImage(cv, x0, y0, iw, ih, 0, 0, iw, ih);
-        var box = img.dataset.ccSig === 'box';
-        var scale = box ? Math.min(72 / ih, 320 / iw) : Math.min(48 / ih, 240 / iw);
+        var scale = Math.min(52 / ih, 280 / iw);
         img.src = crop.toDataURL('image/png');
         img.style.height = (ih * scale).toFixed(1) + 'px';
         img.style.width = (iw * scale).toFixed(1) + 'px';
-        img.style.maxWidth = '100%';
-        if (box) { img.style.height = 'auto'; img.style.padding = '8px 12px'; img.style.boxSizing = 'border-box'; return; }
-        img.style.objectFit = 'fill'; img.style.height = 'auto';
+        img.style.maxWidth = '280px';
+        img.style.objectFit = 'fill';
         // Sink so the letter baseline rests on the rule; the
         // descenders below it cross the line like a real signature.
         img.style.marginBottom = (-((ih - 1 - base) * scale) - 1).toFixed(1) + 'px';
