@@ -15,6 +15,22 @@
   'use strict';
 
   var AL_FN = '/.netlify/functions/cc-alabama-contracts';
+  // Troy's bold contract style (Dec 10, 2026 11:56 PM ET): the shared
+  // styler loads itself here so the prepared-document preview matches
+  // every other contract without touching the host page.
+  if (!window.CCContractStyle) {
+    var cs = document.createElement('script');
+    cs.src = '/assets/contract-style.js';
+    document.head.appendChild(cs);
+  }
+  function contractPreviewHtml(text) {
+    if (!window.CCContractStyle) return esc(text);
+    var parts = CCContractStyle.splitTitle(text);
+    var html = '';
+    if (parts.title) html += '<div style="text-align:center;font-size:18px;font-weight:700;margin:6px 0 2px">' + esc(parts.title) + '</div>';
+    if (parts.subtitle) html += '<div style="text-align:center;font-size:14px;font-weight:700;margin:2px 0 2px">' + esc(parts.subtitle) + '</div>';
+    return html + '<div class="cc-contract-text">' + CCContractStyle.render(parts.rest) + '</div>';
+  }
   var current = null; // { contact, templates, templateKey, envelope, fillins }
 
   function esc(s) {
@@ -193,7 +209,7 @@
     // Prepared document preview.
     if (env && env.renderedText) {
       html += '<div class="sec-title" style="font-size:14px;margin-top:14px">📄 Prepared document — read it before you send</div>';
-      html += '<pre style="white-space:pre-wrap;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:12px;font-size:12.5px;max-height:320px;overflow:auto">' + esc(env.renderedText) + '</pre>';
+      html += '<div class="cc-contract-paper" style="max-height:480px;overflow:auto">' + contractPreviewHtml(env.renderedText) + '</div>';
     }
     // Missing fields.
     if (current.missing && current.missing.length) {

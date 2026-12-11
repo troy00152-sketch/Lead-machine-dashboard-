@@ -46,7 +46,7 @@
     <div class="msg" id="topMsg"></div>
   </section>
   <section class="card" id="contractCard" style="display:none">
-    <div class="doctext" id="contractText"></div>
+    <div class="doctext cc-contract-text cc-contract-standalone" id="contractText"></div>
   </section>
   <section class="card" id="signCard" style="display:none">
     <h2 style="text-align:left">Sign here</h2>
@@ -55,6 +55,7 @@
     <div class="msg" id="doneMsg"></div>
   </section>
 </main>
+<script src="/assets/contract-style.js"></script>
 <script>
 (function () {
   var token = new URLSearchParams(location.search).get('token') || '';
@@ -130,7 +131,23 @@
     document.getElementById('meta').textContent =
       (doc.propertyAddress ? doc.propertyAddress + ' · ' : '') +
       (doc.status === 'sellers-signed' ? 'Seller signatures complete' : 'Please read the full contract, then sign below.');
-    document.getElementById('contractText').textContent = stripTitle(doc.contractText);
+    // Troy's bold contract style (Dec 10, 2026 11:56 PM ET), same
+    // shared styler as the Contracts page — and the headings follow
+    // the document kind, so an assignment / notice / disclosure link
+    // never shows PURCHASE CONTRACT over its own title. Formatting
+    // only; the stored text the seller signs is untouched. If the
+    // styler fails to load, the plain text still shows.
+    if (window.CCContractStyle) {
+      var heads = CCContractStyle.headingsFor(doc.kind, doc.templateName, doc.contractText);
+      document.querySelector('h1').textContent = heads.h1;
+      var h2 = document.querySelector('section.card h2');
+      h2.textContent = heads.h2;
+      h2.style.display = heads.h2 ? '' : 'none';
+      document.title = 'Sign ' + heads.h1 + ' — Direct Property Buyers';
+      document.getElementById('contractText').innerHTML = CCContractStyle.render(heads.rest);
+    } else {
+      document.getElementById('contractText').textContent = stripTitle(doc.contractText);
+    }
     document.getElementById('contractCard').style.display = 'block';
     document.getElementById('signCard').style.display = 'block';
     document.getElementById('signers').innerHTML = doc.signers.map(signerHtml).join('');

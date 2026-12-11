@@ -276,6 +276,7 @@ function publicDocument(doc) {
     id: doc.id,
     test: doc.test === true,
     templateName: doc.templateName,
+    kind: doc.kind || templateKind(doc.templateName || '') || 'purchase',
     propertyAddress: doc.propertyAddress || '',
     contractText: doc.contractText,
     signers: (doc.signers || []).map((s) => ({
