@@ -930,7 +930,7 @@
     var out = $('prepOut');
     if (!out) return;
     if (!address) { out.innerHTML = '<p class="muted">Type an address above, then build the prep card.</p>'; return; }
-    var math = (root.OfferMath && arv != null) ? root.OfferMath.offerMath(arv, repairs || 0, undefined, marketOf()) : null;
+    var math = (root.OfferMath && arv != null) ? root.OfferMath.offerMath(arv, (repairs == null ? 30000 : repairs), undefined, marketOf()) : null;
     var expected = pickExpectedObjections(objections, listSource);
     var buyer = $('buyerName') ? $('buyerName').value.trim() : '';
     var html = '';
@@ -942,7 +942,7 @@
     } else if (math && math.mao != null) {
       html += '<div class="nums">' +
         '<div class="num"><div class="lbl">ARV</div><div class="v">' + money(arv) + '</div></div>' +
-        '<div class="num"><div class="lbl">Repairs</div><div class="v">' + money(repairs || 0) + '</div></div>' +
+        '<div class="num"><div class="lbl">Repairs</div><div class="v">' + money((repairs == null ? 30000 : repairs)) + '</div></div>' +
         '<div class="num key"><div class="lbl">MAO — ceiling</div><div class="v">' + money(math.mao) + '</div><div class="sub">' + esc(math.label || '') + ' · never go above</div></div>' +
         '<div class="num key"><div class="lbl">LAO — open here</div><div class="v">' + money(math.lao) + '</div><div class="sub">MAO × 70%</div></div></div>';
       // The comps that produced this ARV — with their source, so a number
@@ -1061,7 +1061,7 @@
     var talkPct = num('talkPct');
     if (talkPct != null) answers.talk = talkPct >= 80;
     var arv = num('arv'), repairs = num('repairs');
-    var math = (root.OfferMath && arv != null) ? root.OfferMath.offerMath(arv, repairs || 0, undefined, marketOf()) : null;
+    var math = (root.OfferMath && arv != null) ? root.OfferMath.offerMath(arv, (repairs == null ? 30000 : repairs), undefined, marketOf()) : null;
     var result = scoreDebrief(answers, { address: $('address') ? $('address').value.trim() : '', callerName: callerName(), lao: math ? math.lao : null, listSource: $('listSource') ? $('listSource').value : '' });
     return { answers: answers, talkPct: talkPct, math: math, result: result };
   }
@@ -1276,7 +1276,7 @@
 
   function coachDealFromForm() {
     var arv = num('arv'), repairs = num('repairs');
-    var math = (root.OfferMath && arv != null) ? root.OfferMath.offerMath(arv, repairs || 0, undefined, marketOf()) : null;
+    var math = (root.OfferMath && arv != null) ? root.OfferMath.offerMath(arv, (repairs == null ? 30000 : repairs), undefined, marketOf()) : null;
     return coachDealContext({
       address: $('address') ? $('address').value.trim() : '',
       city: cityOf(), state: stateOf(), arv: arv, repairs: repairs,

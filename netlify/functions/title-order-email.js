@@ -44,6 +44,14 @@ const { refreshAccessToken } = require('./gmail-token.js');
 // tenant fork sets its own operator (whose email must match the
 // Gmail account connected via the GMAIL_* env vars — TENANT_SETUP.md).
 const OPERATOR_EMAIL = require('./lib-client').defaultOperator().email;
+// Dec 10, 2026 — Troy: Command Center email lands as "Direct
+// Property Buyers", never his bare Gmail (same fix as
+// cc-contract-sign.js; the Gmail address is still underneath until
+// the Mailgun domain send is live).
+const COMPANY_NAME = require('./lib-client').defaultCompanyName();
+function fromHeader() {
+  return 'From: "' + String(COMPANY_NAME || 'Direct Property Buyers').replace(/["\r\n]/g, '') + '" <' + OPERATOR_EMAIL + '>';
+}
 
 const COOKIE_NAME = 'lm_auth';
 
@@ -191,7 +199,7 @@ async function gmailSend({ to, subject, body }) {
   const accessToken = await gmailAccessToken();
   if (accessToken === null) return { notConnected: true };
   const raw = [
-    'From: ' + OPERATOR_EMAIL,
+    fromHeader(),
     `To: ${to}`,
     `Subject: ${subject}`,
     'Content-Type: text/plain; charset="UTF-8"',

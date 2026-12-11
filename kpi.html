@@ -230,13 +230,21 @@ a{color:var(--accent)}
 var KPI_MARKETS = [
   { id: 'indianapolis', label: 'Indianapolis' },
   { id: 'carolina', label: 'Carolina' },
+  /* Dec 10, 2026 — Troy caught Birmingham missing from this table
+     even though Alabama is an ACTIVE market sending every day: the
+     server stats census returns an 'alabama' perMarket row (and the
+     totals already included it — Dec 10: 997 sent vs 653 for Indy +
+     Carolina), but this list never had the row, so it never rendered.
+     Alabama is a live market: it renders with its real numbers, never
+     "—". Only KC / Cleveland / Florida / Dayton are inactive. */
+  { id: 'alabama', label: 'Birmingham' },
   { id: 'kansascity', label: 'Kansas City' },
   { id: 'cleveland', label: 'Cleveland' },
   { id: 'florida', label: 'Florida' },
   { id: 'dayton', label: 'Dayton' }
 ];
 /* Dayton has no row in the stats census yet (the stats action covers
-   the same 5 markets Conversations lists). It renders "—" with this
+   the same markets Conversations lists). It renders "—" with this
    reason until the server adds a Dayton market — never 0. The Dayton
    note belongs ONLY on the Dayton row: any OTHER market missing from
    the census gets the generic reason (Nov 28, 2026 — L13: the Dayton
@@ -440,7 +448,15 @@ function renderToday(){
     + '<td class="num">' + (t.failRate == null ? '—' : t.failRate + '%') + '</td></tr>');
   if(t.partial){
     var src = document.getElementById('srcToday');
-    if(src && src.textContent.indexOf('* Totals sum') === -1) src.textContent += ' * Totals sum the markets with a feed row; Dayton has no feed row, so its sends (if any) are not in the total.';
+    /* Dec 10, 2026 — the old footnote hardcoded "Dayton has no feed
+       row" even when other markets were the missing ones. Name the
+       markets that actually have no feed row, so Troy never reads a
+       wrong explanation for a partial total. */
+    var missingLabels = res.rows.filter(function(r){ return r.missing; }).map(function(r){ return r.label; });
+    var missingNote = missingLabels.length
+      ? ' * Totals sum the markets with a feed row; ' + missingLabels.join(', ') + ' ha' + (missingLabels.length === 1 ? 's' : 've') + ' no feed row, so ' + (missingLabels.length === 1 ? 'its' : 'their') + ' sends (if any) are not in the total.'
+      : ' * Totals sum the markets with a feed row.';
+    if(src && src.textContent.indexOf('* Totals sum') === -1) src.textContent += missingNote;
   }
 }
 
@@ -580,7 +596,20 @@ async function loadKpi(){
     tick();
   })();
   var pOpps = (async function(){
-    try{
+    /* Dec 10, 2026 — Troy: Pipeline "couldn't load" on first load,
+       loaded on refresh. Root cause chain: cc-data had no Netlify
+       timeout binding (10 s default vs a 20-page HighLevel pull +
+       8 s enrichment), one flaky search page flagged the whole feed
+       partial, and the server cached that failed slice for 120 s.
+       Server fixes ride with this: 26 s timeout, one fast-page
+       retry, partial slices never cached. Client side, the strict
+       L13 validation STAYS (a partial / errored / mismatched feed
+       is never painted as a final count) — but a failed first
+       attempt now retries itself once after a short pause, so a
+       transient flake heals on the same load instead of waiting
+       for Troy to hit Refresh. Two failures in a row keep the
+       honest "couldn't load" / keep-last-good behavior. */
+    async function fetchOppsOnce(){
       var r3 = await fetch('/.netlify/functions/cc-data?action=getOpportunities', { credentials: 'include' });
       var d3 = await r3.json();
       if(!d3 || !Array.isArray(d3.opportunities)) throw new Error('opportunities payload missing opportunities[]');
@@ -592,6 +621,18 @@ async function loadKpi(){
       if(d3.errors && d3.errors.opps) throw new Error('opportunities feed error: ' + String(d3.errors.opps).slice(0, 80));
       if(typeof d3.fetched === 'number' && d3.opportunities.length !== d3.fetched)
         throw new Error('opportunities payload mismatch — ' + d3.opportunities.length + ' rows for fetched ' + d3.fetched);
+      return d3;
+    }
+    try{
+      var d3;
+      try{
+        d3 = await fetchOppsOnce();
+      }catch(firstErr){
+        if(stale()) return;
+        await new Promise(function(resolve){ setTimeout(resolve, 1200); });
+        if(stale()) return;
+        d3 = await fetchOppsOnce();
+      }
       if(stale()) return;
       kpiState.opps = d3; kpiState.oppsError = null;
     }catch(e){

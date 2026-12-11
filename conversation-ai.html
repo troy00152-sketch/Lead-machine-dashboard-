@@ -6,7 +6,7 @@
 <title>Conversation AI — Command Center</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#0d1117">
-<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<link rel="apple-touch-icon" href="/assets/icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <script src="/assets/pwa.js" defer></script>
 <style>
@@ -242,7 +242,7 @@
             <option value="off">Off</option>
           </select>
         </div>
-        <div class="muted" id="samRouteNote" style="font-size:12px;margin-top:6px">Sam answers inbound calls on the Carolina numbers.</div>
+        <div class="muted" id="samRouteNote" style="font-size:12px;margin-top:6px">Inbound calls on the Indianapolis, Carolina, and Birmingham numbers ring Troy first — Sam answers only if Troy does not pick up.</div>
         <div class="name-row">
           <span class="lbl">Bot name</span>
           <input type="text" id="samName" maxlength="40" autocomplete="off">
@@ -2172,7 +2172,7 @@ function renderSamRouteNote() {
   } else if (b.mode === 'suggest') {
     el.textContent = 'Suggest has no voice draft review — Sam does not answer; inbound calls ring Troy.';
   } else {
-    el.textContent = 'Sam answers inbound calls on the Carolina numbers.';
+    el.textContent = 'Inbound calls on the Indianapolis, Carolina, and Birmingham numbers ring Troy first — Sam answers only if Troy does not pick up.';
   }
 }
 async function loadServerConfig() {

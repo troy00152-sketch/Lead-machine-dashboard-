@@ -263,6 +263,13 @@ function cleanDate(v) {
 }
 function cleanMarket(v) {
   const s = cleanStr(v, 40).toLowerCase().replace(/[\s-]+/g, '_');
+  // Dec 10, 2026 audit: Birmingham is an active market but had no
+  // tracker entry at all, so a Birmingham deal was rejected as an
+  // "unknown market". No Birmingham closing attorney is confirmed
+  // yet (Parmer Law / Access Title replies awaited), so it carries
+  // no TITLE_COMPANIES default — resolveTitle returns nulls and the
+  // page says so plainly instead of inventing a closer.
+  if (s === 'birmingham' || s === 'alabama') return 'birmingham';
   return TITLE_COMPANIES[s] ? s : null;
 }
 // Resolve the title company for a deal: the market default, or the backup
@@ -359,7 +366,7 @@ async function adminCreateDeal(s, body) {
   if (!address) return bad('Address is required.');
   const market = body.market !== undefined ? cleanMarket(body.market) : null;
   if (body.market !== undefined && body.market !== '' && !market) {
-    return bad('Unknown market. Pick one of: indianapolis, cleveland, kansas_city, greenville, jacksonville, dayton, charlotte.');
+    return bad('Unknown market. Pick one of: indianapolis, greenville, birmingham, cleveland, kansas_city, jacksonville, dayton, charlotte.');
   }
   const titleKey = cleanTitleKey(body.titleKey, market);
   const now = Date.now();

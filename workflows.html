@@ -6,7 +6,7 @@
 <title>Workflows — Command Center</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#050a14">
-<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<link rel="apple-touch-icon" href="/assets/icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <script src="/assets/pwa.js" defer></script>
@@ -319,17 +319,15 @@ async function loadList(){
 async function togglePublish(id, to){
   try {
     const data = await post({ action: to === 'published' ? 'publish' : 'unpublish', id });
-    // The server reports hlStatusMirrored:false — no HL workflow status
-    // API exists, so a publish here is Command-Center-only until the
-    // matching workflow is also flipped in HighLevel. Never claim the
-    // engine + HL both moved when only the CC side did.
-    if (data && data.hlStatusMirrored === true) {
-      showToast(to === 'published' ? '✅ Published — the engine will run it.' : '📝 Unpublished — back to draft, sends stopped.');
-    } else {
-      showToast(to === 'published'
-        ? '✅ Published in the Command Center only — also publish the matching workflow.'
-        : '📝 Unpublished in the Command Center only — also unpublish the matching workflow.');
-    }
+    // Dec 10, 2026 audit: the Command Center engine is the sender
+    // (Indianapolis / Carolina / Alabama all send from these
+    // Published workflows), so the old "also publish the matching
+    // workflow" toast sent Troy looking for a second system that no
+    // longer runs the sends. The server still reports
+    // hlStatusMirrored:false; the toast now says what actually moved.
+    showToast(to === 'published'
+      ? '✅ Published — the Command Center engine will run it.'
+      : '📝 Unpublished — back to draft, sends stopped.');
     if (current && current.id === id){ current = data.workflow; renderBuilderHead(); renderFlow(); }
     await loadList();
   } catch(e){ handleErr(e); }
@@ -474,10 +472,8 @@ async function saveAs(status){
     // Command-Center-only unless the response says otherwise.
     if (status === 'draft') {
       showToast('💾 Saved as draft — nothing will send.');
-    } else if (data && data.hlStatusMirrored === true) {
-      showToast('🚀 Saved & published — live now.');
     } else {
-      showToast('🚀 Saved & published in the Command Center only — also publish the matching workflow.');
+      showToast('🚀 Saved & published — live now in the Command Center.');
     }
     await loadList();
   } catch(e){ handleErr(e); }

@@ -147,7 +147,7 @@
     <h2>About Direct Property Buyers</h2>
     <p>Direct Property Buyers is the home-buying business of Fitness Lead Machine LLC. We are a real estate investment company that buys houses directly from homeowners for cash — no real estate agents, no listings, and no repairs or cleaning required. We buy single-family homes and small residential properties in any condition, including inherited properties, homes facing foreclosure, rental properties with tenants, and houses that need major work.</p>
     <p>How it works: a homeowner requests a cash offer through this website or by phone, we evaluate the property and present a written, no-obligation cash offer, and if the homeowner accepts, we close at a reputable local title company on the date the seller chooses — in as little as 7 days. We cover standard closing costs and charge no commissions or fees.</p>
-    <p>We serve homeowners in the Indianapolis, Kansas City, Cleveland, Dayton, and Jacksonville areas and in communities across North Carolina.</p>
+    <p>We serve homeowners in the Indianapolis, Indiana; Greenville, North Carolina; and Birmingham, Alabama areas.</p>
   </div>
 </div>
 
@@ -192,7 +192,10 @@
       return;
     }
     var consentSms = document.getElementById('consentSms').checked;
-    if (!consentSms) {
+    // Dec 10, 2026 audit: an email-only homeowner was blocked by the
+    // SMS consent box. Consent is required only when a phone number
+    // is given; email-only submissions go through without it.
+    if (val('phone') && !consentSms) {
       showErr('Please check the Consent box so we can contact you about your offer.');
       return;
     }

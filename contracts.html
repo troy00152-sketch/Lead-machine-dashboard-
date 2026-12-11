@@ -6,7 +6,7 @@
 <title>Contracts — Lead Machine</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#0d1117">
-<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<link rel="apple-touch-icon" href="/assets/icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <script src="/assets/pwa.js" defer></script>
 <script src="/assets/contract-templates.js"></script>
@@ -862,8 +862,13 @@ function contractTextForDoc(d, texts) {
       closing_date: doc.closingDate || '',
       apn: doc.sellerApn || '', legal_description: doc.sellerLegal || '',
     });
+    // Dec 10, 2026 audit + Troy Dec 8 rule: the seller NEVER sees
+    // the title company name on a contract — always the generic
+    // buyer's-choice wording, even when the document record carries
+    // a company. The seller learns who it is when the title company
+    // contacts them first.
     filled = filled.replace(/\{\{\s*custom_values\.title_company_name\s*\}\}/g,
-      String(doc.titleCompany || 'a title company selected by Buyer'));
+      'a licensed title company/closing attorney of Buyer\'s choice');
     return { text: normalizeMoneyText(filled), missing: false, note: '' };
   }
   return { text: '', missing: true, note: stored.note };
@@ -1203,7 +1208,7 @@ function sendConfirmHtml(d) {
       '<p>This creates a new corrected signing document from the agreement shown here. It does not resend or edit any old signing link.</p>' +
       '<label><input type="checkbox" id="sendLegalConfirmed"> I checked — the legal description is rendered in this contract.</label>' +
       (ohio ? '<label><input type="checkbox" id="sendOhioConfirmed"> Ohio: the signed wholesaler disclosure is already on file.</label>' : '') +
-      '<p><button class="btn" id="sendConfirmBtn" disabled>Confirm — email signing link</button> ' +
+      '<p><button class="btn" id="sendConfirmBtn" disabled>Confirm — text + email signing link</button> ' +
       '<button class="btn ghost" id="sendCancelBtn">Cancel</button></p>';
   }
   var seller = sellerOf(d);

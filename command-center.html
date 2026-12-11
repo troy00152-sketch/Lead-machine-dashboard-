@@ -357,9 +357,9 @@ a{color:var(--accent)}
   <a href="/closing-tracker.html">📝 Closing Tracker</a>
   <a href="/live-call.html">📞 Live Call</a>
   <a href="/kpi.html">📈 KPI Dashboard</a>
-  <a href="/index.html" title="Master Buyers lives on the dashboard">📋 Master Buyers</a>
-  <a href="/index.html" title="Deal Rooms live on the dashboard">🏘️ Deal Rooms</a>
-  <a href="/bread-hl.html">🍞 Bread AI</a>
+  <a href="/index.html?tab=masterbuyers" title="Master Buyers lives on the dashboard">📋 Master Buyers</a>
+  <a href="/index.html?tab=dealrooms" title="Deal Rooms live on the dashboard">🏘️ Deal Rooms</a>
+  <a href="/bread-hl.html">🍞 Allister AI</a>
   <a href="/clients-admin.html">🏢 Resale Clients</a>
   <button class="mini-btn" onclick="cmdkOpen()" title="Quick search — leads, deals, buyers (Cmd/Ctrl+K)">⌘K Search</button>
 </nav>
@@ -1498,7 +1498,7 @@ function renderCmdk(res,q){
       const name=b.n||b.name||'—';
       const city=b.c||b.city||'',state=b.s||b.state||'',phone=b.p||b.phone||'';
       const avg=b.ap||b.avgPurchase||null;
-      return '<a class="cmdk-item" href="/index.html" target="_blank" style="display:block;color:var(--text);text-decoration:none" title="Open Master Buyers on the dashboard"><strong>'+esc(name)+'</strong><div class="sub">'+esc([city,state].filter(Boolean).join(', '))+(phone?' · '+esc(phone):'')+(avg?' · Avg '+fmtMoney(avg):'')+'</div></a>';
+      return '<a class="cmdk-item" href="/index.html?tab=masterbuyers" target="_blank" style="display:block;color:var(--text);text-decoration:none" title="Open Master Buyers on the dashboard"><strong>'+esc(name)+'</strong><div class="sub">'+esc([city,state].filter(Boolean).join(', '))+(phone?' · '+esc(phone):'')+(avg?' · Avg '+fmtMoney(avg):'')+'</div></a>';
     }).join('');
   }
   if(!total){

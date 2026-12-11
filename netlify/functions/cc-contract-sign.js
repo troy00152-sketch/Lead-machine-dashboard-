@@ -459,6 +459,17 @@ function mimeHeader(v) {
   const s = String(v || '').replace(/[\r\n]+/g, ' ').trim();
   return /^[\x20-\x7e]*$/.test(s) ? s : '=?UTF-8?B?' + Buffer.from(s, 'utf8').toString('base64') + '?=';
 }
+/* Dec 10, 2026 — Troy: seller emails must land in the mailbox as
+   "Direct Property Buyers", not his bare Gmail ("that's what I want
+   them to see, the direct property buyers and not my personal
+   email"). The From header now carries the company display name.
+   HONEST LIMIT: the address underneath is still the operator Gmail
+   if a seller taps the details — truly hiding it needs the domain
+   send (Direct Property Buyers <offers@mail.directpropertybuyersllc.com>
+   via Mailgun), which waits on the Mailgun key in Netlify. */
+function fromHeader() {
+  return 'From: "' + String(COMPANY_NAME || 'Direct Property Buyers').replace(/["\r\n]/g, '') + '" <' + OPERATOR.email + '>';
+}
 async function gmailSend({ to, subject, body, attachmentName, attachmentText }) {
   const accessToken = await refreshAccessToken({
     clientId: process.env.GMAIL_CLIENT_ID,
@@ -471,7 +482,7 @@ async function gmailSend({ to, subject, body, attachmentName, attachmentText }) 
   if (attachmentName && attachmentText != null) {
     const boundary = 'cc-sign-' + crypto.randomBytes(12).toString('hex');
     raw = [
-      'From: ' + OPERATOR.email,
+      fromHeader(),
       'To: ' + to,
       'Subject: ' + mimeHeader(subject),
       'MIME-Version: 1.0',
@@ -493,7 +504,7 @@ async function gmailSend({ to, subject, body, attachmentName, attachmentText }) 
     ].join('\r\n');
   } else {
     raw = [
-      'From: ' + OPERATOR.email,
+      fromHeader(),
       'To: ' + to,
       'Subject: ' + mimeHeader(subject),
       'Content-Type: text/plain; charset="UTF-8"',

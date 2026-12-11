@@ -229,7 +229,7 @@ function syncBadge(a) {
   if (a.hlSync === 'failed') {
     return '<span class="pill sync-fail" title="' + esc(a.hlError || 'Sync failed') + '">⚠ Sync failed</span>';
   }
-  return '<span class="pill sync-blobs" title="Blobs-only — not on the calendar">Blobs only</span>';
+  return '<span class="pill sync-blobs" title="Saved in the Command Center">Command Center</span>';
 }
 
 async function api(path, body) {
