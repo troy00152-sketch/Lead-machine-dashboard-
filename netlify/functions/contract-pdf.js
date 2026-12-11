@@ -79,10 +79,31 @@ function decodePng(buf) {
   }
   return { w, h, rgb };
 }
+// Canvas PNGs carry big transparent padding (tap-to-sign centres the
+// script, hand-drawing rarely fills the box). Placing the raw canvas
+// bottom on the rule therefore floats the ink well above the line
+// (Paula, Dec 11, 2026, Brenda deal). Trim to the ink itself so the
+// image bottom IS the signature baseline.
+function trimToInk(img) {
+  if (!img) return null;
+  let x0=img.w,y0=img.h,x1=-1,y1=-1;
+  for (let y=0;y<img.h;y++) for (let x=0;x<img.w;x++) {
+    const i=(y*img.w+x)*3;
+    if (img.rgb[i]<245||img.rgb[i+1]<245||img.rgb[i+2]<245) {
+      if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y;
+    }
+  }
+  if (x1<0) return null;
+  x0=Math.max(0,x0-2); y0=Math.max(0,y0-2);
+  x1=Math.min(img.w-1,x1+2); y1=Math.min(img.h-1,y1+2);
+  const w=x1-x0+1,h=y1-y0+1,rgb=Buffer.alloc(w*h*3);
+  for(let y=0;y<h;y++) img.rgb.copy(rgb,y*w*3,((y+y0)*img.w+x0)*3,((y+y0)*img.w+x0+w)*3);
+  return {w,h,rgb};
+}
 function signatureImage(signer) {
   const m = String((signer && signer.signatureDataUrl) || '').match(/^data:image\/png;base64,([A-Za-z0-9+/=]+)$/);
   if (!m) return null;
-  try { return decodePng(Buffer.from(m[1], 'base64')); } catch (e) { return null; }
+  try { return trimToInk(decodePng(Buffer.from(m[1], 'base64'))); } catch (e) { return null; }
 }
 
 // ---------- text: WinAnsi, widths, wrapping -------------------------
@@ -219,7 +240,34 @@ function contractPdf(doc) {
   y -= 8;
 
   const SIG_RE = /\u0002SIG:([a-z0-9]+)\u0003/;
-  for (const htmlLine of htmlLines) {
+  // Keep each signer block together: heading, signature row, date
+  // and printed-name/authorized-rep lines never split across pages
+  // (Brenda Dec 11: BUYER heading stranded at page-3 bottom, Paula
+  // signature alone on page 4). Measure with the same heights the
+  // renderer spends, push whole block if it will not fit.
+  const flatOf = (l) => segmentsOf(l).map((x) => x.text).join('');
+  const isBlockHead = (l) => Boolean(style.blockRole && style.blockRole(flatOf(l).replace(/\u0002SIG:[a-z0-9]+\u0003/g,'')));
+  function lineHeight(l) {
+    const f = flatOf(l);
+    if (!f.trim()) return LEADING * 0.7;
+    if (SIG_RE.test(f)) return 62 + LEADING; // row + possible date wrap
+    return wrapSegments(segmentsOf(l), CONTENT - 4, SIZE).length * LEADING;
+  }
+  for (let li = 0; li < htmlLines.length; li++) {
+    const htmlLine = htmlLines[li];
+    if (isBlockHead(htmlLine)) {
+      let end = li + 1, hasSig = false;
+      while (end < htmlLines.length && end - li <= 10 && !isBlockHead(htmlLines[end])) {
+        if (SIG_RE.test(flatOf(htmlLines[end])) || /(?:Signature|By)\s*:\s*_{3,}/.test(flatOf(htmlLines[end]))) hasSig = true;
+        end++;
+        if (hasSig && end < htmlLines.length && !flatOf(htmlLines[end-1]).trim()) break;
+      }
+      if (hasSig) {
+        let h = 0;
+        for (let k = li; k < end; k++) h += lineHeight(htmlLines[k]);
+        if (h <= PAGE_H - MARGIN * 2) ensure(h);
+      }
+    }
     const segs = segmentsOf(htmlLine);
     const flat = segs.map((s) => s.text).join('');
     if (!flat.trim()) { y -= LEADING * 0.7; continue; }
@@ -244,9 +292,11 @@ function contractPdf(doc) {
       const baseline = y - rowH + 14;
       let x = drawSegments(before, MARGIN, baseline, SIZE);
       if (img) {
-        const ih = 50, iw = Math.min(250, Math.max(90, ih * (img.w / img.h)));
+        // Ink-trimmed: scale without distortion, bottom on the rule.
+        const scale = Math.min(36 / img.h, 230 / img.w);
+        const iw = img.w * scale, ih = +(img.h * scale).toFixed(1);
         page().push('q ' + iw.toFixed(1) + ' 0 0 ' + ih + ' ' + x.toFixed(1) + ' ' +
-          (baseline + 2).toFixed(1) + ' cm /Sig_' + sig[1] + ' Do Q');
+          (baseline + 1).toFixed(1) + ' cm /Sig_' + sig[1] + ' Do Q');
         page().push('0 0 0 RG 0.7 w ' + x.toFixed(1) + ' ' + baseline.toFixed(1) + ' m ' +
           (x + iw + 8).toFixed(1) + ' ' + baseline.toFixed(1) + ' l S');
         x += iw + 16;
@@ -358,4 +408,4 @@ function contractPdf(doc) {
   return Buffer.concat(chunks);
 }
 
-module.exports = { contractPdf, decodePng, signatureImage, formatSignedDate: style.formatSignedDate };
+module.exports = { contractPdf, decodePng, signatureImage, trimToInk, formatSignedDate: style.formatSignedDate };

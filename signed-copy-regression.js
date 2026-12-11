@@ -193,7 +193,7 @@ t('email says who signed, when, next step, Paula link',
   server.includes('Paula Thomas signs the reserved Buyer line') && server.includes('/contracts.html?doc=') &&
   server.includes('SIGNED ') && server.includes('FULLY SIGNED'));
 t('both completion paths use the one signed-copy sender',
-  (server.match(/sendSignedCopyEmail\(doc, event\)/g) || []).length >= 3);
+  (server.match(/sendSignedCopyEmail\(doc, event(?:, \{ corrected: true \})?\)/g) || []).length >= 3);
 t('manual resend exists and is confirm-gated', server.includes("action === 'email-signed-copy'") && server.includes('body.confirm !== true'));
 t('PDF download route is admin document by id', server.includes("action === 'signed-pdf'"));
 t('capture still requires the drawn PNG', /signatureDataUrl/.test(server) && server.includes('data:image\\/png;base64'));

@@ -477,7 +477,7 @@
     return lines;
   }
 
-  var api = { render: render, stripTroySigner: stripTroySigner, paperTokens: paperTokens, splitTitle: splitTitle, headingsFor: headingsFor, css: CSS, esc: esc, formatSignedDate: formatSignedDate, applySignatures: applySignatures, renderSigned: renderSigned, signatureRecordLines: signatureRecordLines, signerByRole: signerByRole };
+  var api = { render: render, stripTroySigner: stripTroySigner, paperTokens: paperTokens, splitTitle: splitTitle, headingsFor: headingsFor, css: CSS, esc: esc, formatSignedDate: formatSignedDate, applySignatures: applySignatures, renderSigned: renderSigned, signatureRecordLines: signatureRecordLines, signerByRole: signerByRole, blockRole: blockRole };
   root.CCContractStyle = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

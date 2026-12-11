@@ -364,12 +364,13 @@ function signedPdfName(doc) {
 // signed, when, what is next and exactly where Paula signs — with
 // the real PDF attached, signatures on the lines. Never a bare .txt
 // with blank lines again.
-function signedCopyEmail(doc, origin) {
+function signedCopyEmail(doc, origin, opts) {
   const status = documentStatus(doc);
   const signers = (doc && doc.signers) || [];
   const where = doc.propertyAddress || doc.templateName || 'the contract';
   const link = String(origin || 'https://leadmachineapp.com') + '/contracts.html?doc=' + encodeURIComponent(doc.id || '');
   const lines = [];
+  if (opts && opts.corrected) lines.push('CORRECTED COPY — layout only: each signature now sits on its own line and no signer block splits across pages. Nobody re-signed; the stored signatures, dates and timestamps are unchanged. Use this PDF and ignore the earlier signed copy.', '');
   lines.push(status === 'completed'
     ? 'The contract for ' + where + ' is FULLY SIGNED. The signed PDF is attached — every signature is on its own line with the date that signer entered.'
     : 'The sellers have signed the contract for ' + where + '. The signed PDF is attached — their own signatures are on their lines with the dates they entered.');
@@ -389,7 +390,7 @@ function signedCopyEmail(doc, origin) {
   lines.push('');
   lines.push('Document ID: ' + doc.id);
   return {
-    subject: (doc.test ? 'TEST — ' : '') + (status === 'completed' ? 'Fully signed contract' : 'Seller signatures complete') +
+    subject: (doc.test ? 'TEST — ' : '') + ((opts && opts.corrected) ? 'Corrected copy — ' : '') + (status === 'completed' ? 'Fully signed contract' : 'Seller signatures complete') +
       (doc.propertyAddress ? ' — ' + doc.propertyAddress : ''),
     body: lines.join('\n'),
     attachmentName: signedPdfName(doc),
@@ -572,8 +573,8 @@ async function gmailSend({ to, subject, body, attachmentName, attachmentText, at
   try { parsed = JSON.parse(res.text); } catch (e) { parsed = {}; }
   return { sent: true, messageId: parsed.id || null };
 }
-async function sendSignedCopyEmail(doc, event) {
-  const mail = signedCopyEmail(doc, siteOrigin(event));
+async function sendSignedCopyEmail(doc, event, opts) {
+  const mail = signedCopyEmail(doc, siteOrigin(event), opts);
   return Object.assign({ to: OPERATOR.email, subject: mail.subject, at: new Date().toISOString() },
     await gmailSend({
       to: OPERATOR.email, subject: mail.subject, body: mail.body,
@@ -826,7 +827,7 @@ exports.handler = async (event) => {
     if (!doc) return json(404, { error: 'Signing document not found.' });
     if (!(doc.signers || []).some((x) => x.status === 'signed')) return bad('Nobody has signed this contract yet — there is no signed copy to email.');
     let result;
-    try { result = await sendSignedCopyEmail(doc, event); }
+    try { result = await sendSignedCopyEmail(doc, event, { corrected: true }); }
     catch (e) { result = { to: OPERATOR.email, at: new Date().toISOString(), sent: false, reason: String((e && e.message) || e) }; }
     doc.events = Array.isArray(doc.events) ? doc.events : [];
     doc.events.push({ at: result.at, action: result.sent ? 'signed-copy-emailed' : 'signed-copy-email-failed', detail: result.sent ? 'Signed PDF re-emailed to Troy on his tap.' : result.reason });
