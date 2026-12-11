@@ -262,7 +262,8 @@ const ESCROW_UNCONFIRMED = '[ESCROW AGENT — Alabama title company / closing at
 // Troy's locked .md files; disclosure wording is never touched.
 // Troy's standing contract rules applied at render: centered
 // PURCHASE CONTRACT / AGREEMENT headings (contracts.html centers
-// them, logo above), NO specific closing date (on or before thirty
+// them, NO logo — Troy Dec 10, 2026: clean paper for the
+// title company), NO specific closing date (on or before thirty
 // (30) days after the Effective Date), separate Seller 1 / Seller 2
 // / Buyer signature blocks, signature dates blank.
 function presentationTransform(templateKey, text) {

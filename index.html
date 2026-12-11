@@ -605,11 +605,15 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
   table.recent-leads{table-layout:fixed!important;font-size:12px!important}
   table.recent-leads th,table.recent-leads td{padding:8px 6px!important;white-space:normal!important;overflow-wrap:break-word;vertical-align:top}
   table.recent-leads .badge{white-space:normal!important;padding:2px 7px!important}
-  table.recent-leads th:nth-child(1){width:32%}
-  table.recent-leads th:nth-child(2){width:17%}
-  table.recent-leads th:nth-child(3){width:20%}
+  /* Dec 10, 2026 11:35 PM live check: ADDED header wrapped "ADDE/D"
+     at 13%. Headers never break mid-word; shares rebalanced so
+     STATUS and ADDED both fit whole, address still widest. */
+  table.recent-leads th{white-space:nowrap!important;overflow-wrap:normal!important;letter-spacing:.02em;padding:8px 4px!important}
+  table.recent-leads th:nth-child(1){width:30%}
+  table.recent-leads th:nth-child(2){width:16%}
+  table.recent-leads th:nth-child(3){width:18%}
   table.recent-leads th:nth-child(4){width:18%}
-  table.recent-leads th:nth-child(5){width:13%}
+  table.recent-leads th:nth-child(5){width:18%}
 }
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->

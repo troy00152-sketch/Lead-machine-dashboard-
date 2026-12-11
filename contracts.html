@@ -1126,10 +1126,11 @@ function detailHtml(d) {
   if (ct.missing) {
     html += '<div class="note">' + esc(ct.note) + '</div>';
   } else {
-    // Centered company logo at the top (Dec 7, 2026 — Troy: the Sep 21
-    // signing email shows the logo centered in the middle like that;
-    // the contract carries our Direct Property Buyers logo the same way).
-    html += '<div style="text-align:center;margin:4px 0 2px"><img src="/assets/dpb-logo.png" alt="Direct Property Buyers" style="max-width:220px;height:auto"></div>';
+    // NO house logo on contracts (Troy, Dec 10, 2026 ~11:35 PM ET:
+    // "take the house logo off of those contracts... those going to
+    // the title company so they save those document"). Clean paper,
+    // centered headings only — supersedes the Dec 7/8 logo rule.
+    // App/dashboard/email branding is untouched.
     // Centered title at the top of every purchase contract (Dec 7, 2026 —
     // Troy: the words PURCHASE CONTRACT sit centered at the top of the page).
     if (contractKind(d.name) === 'purchase') html += '<div style="text-align:center;font-size:20px;font-weight:700;margin:6px 0 2px">PURCHASE CONTRACT</div>';
@@ -1167,10 +1168,11 @@ function templateDetailHtml(t) {
   if (ct.missing) {
     html += '<div class="note">' + esc(ct.note) + '</div>';
   } else {
-    // Centered company logo at the top (Dec 7, 2026 — Troy: the Sep 21
-    // signing email shows the logo centered in the middle like that;
-    // the contract carries our Direct Property Buyers logo the same way).
-    html += '<div style="text-align:center;margin:4px 0 2px"><img src="/assets/dpb-logo.png" alt="Direct Property Buyers" style="max-width:220px;height:auto"></div>';
+    // NO house logo on contracts (Troy, Dec 10, 2026 ~11:35 PM ET:
+    // "take the house logo off of those contracts... those going to
+    // the title company so they save those document"). Clean paper,
+    // centered headings only — supersedes the Dec 7/8 logo rule.
+    // App/dashboard/email branding is untouched.
     // Centered title at the top of every purchase contract (Dec 7, 2026 —
     // Troy: the words PURCHASE CONTRACT sit centered at the top of the page).
     if (contractKind(t.name) === 'purchase') html += '<div style="text-align:center;font-size:20px;font-weight:700;margin:6px 0 2px">PURCHASE CONTRACT</div>';
