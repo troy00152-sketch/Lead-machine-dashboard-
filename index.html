@@ -5137,6 +5137,7 @@ const BB_MARKET_SENDERS = {
   alabama: '205-880-9829',
   carolina: '252-751-1885',
   indianapolis: '317-463-6743',
+  jacksonville: '904-561-1969',
 };
 let bbDeal = null;
 let bbMatches = [];   // textable buyers, ranked (each has .mobile)
@@ -5199,7 +5200,7 @@ function bbDraftMessage(){
   if(d.propType && d.propType !== 'Single Family') specs.push(d.propType);
   let msg = '🏠 ' + bits[0] + (specs.length ? ' — ' + specs.join('/') : '') + '.';
   if(d.price) msg += ' Asking ' + bbMoney(d.price) + '.';
-  if(d.arv) msg += ' ARV ' + bbMoney(d.arv) + '.';
+  if(d.arv) msg += ' ARV about ' + bbMoney(d.arv) + '.';
   if(d.notes) msg += ' ' + d.notes.trim();
   if(bbRoomLink) msg += ' See photos + details: ' + bbRoomLink + '.';
   msg += ' Reply INTERESTED. — Direct Property Buyers';

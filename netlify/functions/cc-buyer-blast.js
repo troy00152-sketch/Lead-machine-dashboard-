@@ -178,6 +178,23 @@ const SENDER_EMAIL = loiTpl.SENDER_EMAIL;
 const SENDING_DOMAIN = loiTpl.SENDING_DOMAIN;
 
 const TELNYX_MARKETS = ['indianapolis', 'carolina', 'kansascity', 'cleveland', 'florida', 'alabama'];
+// Dashboard market keys that map onto a Telnyx market (Dec 11, 2026:
+// the blast tab posts 'jacksonville'; the Telnyx market is 'florida').
+const MARKET_ALIASES = { jacksonville: 'florida' };
+function normalizeMarket(m) {
+  const k = String(m || '').trim().toLowerCase();
+  return MARKET_ALIASES[k] || k;
+}
+// A market can text buyers when it has a DEDICATED buyer-blast sender
+// OR a seller pool (Dec 11, 2026 gate fix: Florida has the 904 buyer
+// number and an intentionally EMPTY seller pool — the old pool-only
+// pre-check refused every Florida blast/test. Seller sends are a
+// different path and stay fail-closed on the empty pool.)
+function hasBuyerSender(telnyxLib, market) {
+  const dedicated = telnyxLib.BUYER_BLAST_SENDERS && telnyxLib.BUYER_BLAST_SENDERS[market];
+  const pool = (telnyxLib.SENDER_POOLS && telnyxLib.SENDER_POOLS[market]) || [];
+  return !!(dedicated || pool.length);
+}
 const DEFAULT_DAILY_CAP = 300; // per market per day, same as the seller engine
 const DEFAULT_RUN_CAP = 100;   // per run, same as buyer-match's result cap
 // Live sends run in chunks of this size (Dec 5, 2026 — silent-hang fix).
@@ -417,7 +434,7 @@ function renderSmsBlast(deal) {
   msg += ' Asking ' + money(price) + '.';
   if (d.arv) {
     const arv = Math.round(Number(d.arv));
-    if (Number.isFinite(arv) && arv > 0) msg += ' ARV ' + money(arv) + '.';
+    if (Number.isFinite(arv) && arv > 0) msg += ' ARV about ' + money(arv) + '.'; // ARV is an estimate — Troy Dec 11, 2026: "about"
   }
   if (d.notes) msg += ' ' + cleanStr(d.notes, 200);
   if (d.roomLink) msg += ' See photos + details: ' + cleanStr(d.roomLink, 300) + '.';
@@ -445,7 +462,7 @@ function renderEmailBlast(deal, buyer) {
   if (d.sqft) specs.push(Number(d.sqft).toLocaleString('en-US') + ' sqft');
   if (d.propType && d.propType !== 'Single Family') specs.push(d.propType);
   const arvLine = (d.arv && Number.isFinite(Math.round(Number(d.arv))) && Math.round(Number(d.arv)) > 0)
-    ? `After-repair value (ARV): ${money(d.arv)}` : null;
+    ? `After-repair value (ARV): about ${money(d.arv)}` : null;
 
   const text = [
     'Direct Property Buyers — Off-Market Deal',
@@ -611,7 +628,7 @@ async function handle(event, deps = {}) {
     const marketsWithSenders = {};
     for (const m of TELNYX_MARKETS) {
       const pool = (telnyx.SENDER_POOLS && telnyx.SENDER_POOLS[m]) || [];
-      marketsWithSenders[m] = pool.length;
+      marketsWithSenders[m] = pool.length + ((telnyx.BUYER_BLAST_SENDERS && telnyx.BUYER_BLAST_SENDERS[m]) ? 1 : 0);
     }
     let sentToday = null;
     if (statusMarket) {
@@ -669,7 +686,7 @@ async function handle(event, deps = {}) {
   if (!Number.isFinite(fee) || fee <= 0) {
     return bad('deal.assignmentFee is required and must be a positive dollar figure — the fee is required for the deal (assignment agreement) but is never shown to buyers, so a blast without it cannot go out.');
   }
-  const market = String(deal.market || '').trim().toLowerCase();
+  const market = normalizeMarket(deal.market);
   // Photo-first MMS: the deal room's cover photo rides in the text.
   // Bad URL = 400 now, never a half-attached send later.
   let photoUrl = '';
@@ -701,8 +718,7 @@ async function handle(event, deps = {}) {
     if (!env.telnyxKey) {
       return unavailable('TELNYX_API_KEY is not configured — refusing to send. Nothing was texted.');
     }
-    const pool = (telnyx.SENDER_POOLS && telnyx.SENDER_POOLS[market]) || [];
-    if (!pool.length) {
+    if (!hasBuyerSender(telnyx, market)) {
       return unavailable(`No sender numbers configured for market "${market}" yet (numbers not purchased). Nothing was texted.`);
     }
   }
@@ -1086,7 +1102,7 @@ async function handleTestSend(body, ctx) {
   if (!Number.isFinite(fee) || fee <= 0) {
     return bad('deal.assignmentFee is required and must be a positive dollar figure — the fee is required for the deal (assignment agreement) but is never shown to buyers, so a test send without it cannot go out.');
   }
-  const market = String(deal.market || '').trim().toLowerCase();
+  const market = normalizeMarket(deal.market);
   let photoUrl = '';
   try {
     photoUrl = validPhotoUrl(deal.photoUrl);
@@ -1107,8 +1123,7 @@ async function handleTestSend(body, ctx) {
   if (!env.telnyxKey) {
     return unavailable('TELNYX_API_KEY is not configured — refusing to send. Nothing was texted.');
   }
-  const pool = (telnyx.SENDER_POOLS && telnyx.SENDER_POOLS[market]) || [];
-  if (!pool.length) {
+  if (!hasBuyerSender(telnyx, market)) {
     return unavailable(`No sender numbers configured for market "${market}" yet (numbers not purchased). Nothing was texted.`);
   }
   let smsBody;
@@ -1200,6 +1215,6 @@ exports._test = {
   normDealKey, dedupeKey, digits10, normEmail, validEmail,
   selectSmsPhone, selectEmail, buyerOptedOut,
   renderSmsBlast, renderEmailBlast, subjectFor, validPhotoUrl, normalizeTestNumber,
-  BUYER_PHONE, SELLER_GV_PHONE, TELNYX_MARKETS,
+  BUYER_PHONE, SELLER_GV_PHONE, TELNYX_MARKETS, normalizeMarket, hasBuyerSender,
   DEFAULT_DAILY_CAP, DEFAULT_RUN_CAP, LOG_STORE, logStoreOptions,
 };

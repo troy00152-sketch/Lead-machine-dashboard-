@@ -37,8 +37,8 @@ const SENDER_POOLS = {
 // numbers' reputation — a blast is a bulk send, so it rides its own
 // number). cc-buyer-blast.js sends from the market's entry here when
 // one exists, and falls back to the market's SENDER_POOLS round-robin
-// when it does not (kansascity / cleveland / florida have no dedicated
-// buyer-blast number yet). Inbound voice on these numbers is MEANT to
+// when it does not (kansascity / cleveland have no dedicated
+// buyer-blast number yet; florida 904 added Dec 11, 2026). Inbound voice on these numbers is MEANT to
 // forward to Troy's buyers-only number (203) 565-7810 (the HighLevel
 // setup) — the Telnyx portal rejects that switch on Call Control
 // numbers as of Dec 3, 2026, so it is not live yet; separate fix, not
@@ -47,6 +47,7 @@ const BUYER_BLAST_SENDERS = {
   alabama: '+12058809829', // 205 — Alabama buyer blast (Graysville, AL)
   carolina: '+12527511885', // 252 — Greenville NC buyer blast
   indianapolis: '+13174636743', // 317 — Indianapolis buyer blast
+  florida: '+19045611969', // 904 — Jacksonville FL buyer blast, purchased Dec 11, 2026 (Command Center Voice / Seller Outreach). Buyer-only: NEVER in SENDER_POOLS.florida, which stays [] (Florida seller sends fail closed).
 };
 
 const MARKET_AREA_CODES = {
