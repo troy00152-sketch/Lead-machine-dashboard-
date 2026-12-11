@@ -86,8 +86,12 @@ for (const key of ['purchase', 'assignment', 'notice']) {
 const notice = ctx.splitAgreementTitle(al.templateTextForDisplay('notice'));
 t('Alabama notice: § 8-42-2 subtitle kept, centered under title',
   notice.subtitle === '(PURSUANT TO CODE OF ALABAMA § 8-42-2)');
-t('Alabama notice: signature-block phone KEPT (body contact, not letterhead)',
-  /Fitness Lead Machine LLC\n\(860\) 452-6497/.test(al.templateTextForDisplay('notice')));
+// SUPERSEDED Dec 11, 2026 12:03 AM ET (Troy, chat + screenshot: "Take
+// my name off and the number Paula Thomas goes their") — the phone this
+// suite once asserted KEPT is now off, and Paula Thomas signs.
+t('Alabama notice: Paula Thomas signs, no Troy name, no 860 number',
+  /Paula Thomas, Authorized Representative\nFitness Lead Machine LLC\n\nACKNOWLEDGMENT/.test(al.templateTextForDisplay('notice')) &&
+  !/Troy Thomas|452-6497/.test(al.templateTextForDisplay('notice')));
 t('Alabama §8-42-2 disclosure intact',
   (al.templateTextForDisplay('purchase').match(/8-42-2/g) || []).length >= 2);
 

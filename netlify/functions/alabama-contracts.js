@@ -134,7 +134,9 @@ const FILLIN_PATTERNS = {
     { key: 'sellerName', pattern: '[Insert Seller Name]', label: 'Seller full name', kind: 'text', max: 200, required: true, recordField: 'name' },
     { key: 'assigneeName', pattern: '[Insert End Buyer Legal Name / LLC]', label: 'End buyer legal name / LLC', kind: 'text', max: 200, required: true, recordField: 'assigneeName' },
     { key: 'effectiveDate', pattern: '[Insert Effective Date — MUST be at least three (3) business days after the Date of Notice above]', label: 'Effective date of assignment', kind: 'date', required: true, recordField: 'assignmentEffectiveDate' },
-    { key: 'buyerPhone', pattern: '[Insert Phone Number]', label: 'Buyer phone', kind: 'text', max: 32, required: true, recordField: 'buyerPhone' },
+    // No buyer-phone fill-in (Troy, Dec 11, 2026 12:03 AM ET: "Take my
+    // name off and the number Paula Thomas goes their") — the notice
+    // signature is Paula Thomas, Fitness Lead Machine LLC, no number.
   ],
 };
 
@@ -254,9 +256,12 @@ function checkNoticeDates(noticeDate, effectiveDate) {
 // no email. Both lines are removed at presentation below. (His
 // email remains an internal copy/notification recipient elsewhere;
 // it is never printed in the document.)
-const BUYER_DEFAULTS = {
-  buyerPhone: '(860) 452-6497',
-};
+// No buyer phone either (Troy, Dec 11, 2026 12:03 AM ET: "Take my
+// name off and the number Paula Thomas goes their") — Paula Thomas
+// is the LLC signer on every contract and no phone number prints in
+// a contract signature block. The (860) Google Voice number stays
+// where it belongs (LOI / website), never in a contract.
+const BUYER_DEFAULTS = {};
 const ESCROW_UNCONFIRMED = '[ESCROW AGENT — Alabama title company / closing attorney: not confirmed yet]';
 // Presentation only — TEMPLATE_BODIES stay byte-verbatim against
 // Troy's locked .md files; disclosure wording is never touched.
@@ -271,13 +276,23 @@ function presentationTransform(templateKey, text) {
   // Troy Dec 8, 2026: no home address and no email on any
   // contract — the buyer mailing address and buyer email lines
   // come off entirely (no blank label, no placeholder; the notice
-  // signature keeps the buyer phone only), and any line carrying
+  // signature carries no phone either), and any line carrying
   // the home address or his email is stripped defensively. Locked bodies stay byte-verbatim; this
   // is presentation/render only. Disclosure wording untouched.
   out = out.replace('Buyer Mailing Address: [Insert Buyer Business Address]\n', '');
   out = out.replace('Fitness Lead Machine LLC\n[Insert Buyer Mailing Address]\n', 'Fitness Lead Machine LLC\n');
   out = out.replace('Buyer Email: [Insert Buyer Business Email]\n', '');
-  out = out.replace('[Insert Phone Number] | [Insert Email Address]', '[Insert Phone Number]');
+  out = out.replace('[Insert Phone Number] | [Insert Email Address]\n', '');
+  out = out.replace('[Insert Phone Number]\n', '');
+  // Paula signs, no Troy name/number (Troy, Dec 11, 2026 12:03 AM ET,
+  // chat + screenshot of the notice block: "Take my name off and the
+  // number Paula Thomas goes their"). Exact signer phrase only —
+  // purchase Buyer line, assignment Assignor line, notice Sincerely
+  // block — plus any line that is only the old 860 number. Locked
+  // bodies stay byte-verbatim; disclosure wording untouched; the
+  // acknowledgment-of-receipt block stays intact.
+  out = out.split('Troy Thomas, Authorized Representative').join('Paula Thomas, Authorized Representative');
+  out = out.replace(/^[ \t]*(?:\+?1[\s.-]?)?\(?860\)?[\s.-]?452[\s.-]?6497[ \t]*\n?/gm, '');
   out = out.split('\n').filter(function (line) { return !/Burgundy Hill/i.test(line) && !/troy00152@gmail\.com/i.test(line); }).join('\n');
   if (templateKey === 'purchase') {
     // Seller never sees the title company name (Troy Dec 8):
@@ -307,8 +322,8 @@ function presentationTransform(templateKey, text) {
     out = out.replace(
       '\nSELLER:\nSignature: ____________________________________\nPrinted Name: {{contact.name}}\nDate: ____________________________________\n',
       '\nSELLER 1:\nSignature: ____________________________________\nPrinted Name: {{contact.name}}\nDate: ____________________________________\n\nSELLER 2:\nSignature: ____________________________________\nPrinted Name: ____________________________________\nDate: ____________________________________\n');
-    out = out.replace('Name: Troy Thomas, Authorized Representative\nDate: {{right_now.date}}',
-      'Name: Troy Thomas, Authorized Representative\nDate: ____________________________________');
+    out = out.replace('Name: Paula Thomas, Authorized Representative\nDate: {{right_now.date}}',
+      'Name: Paula Thomas, Authorized Representative\nDate: ____________________________________');
     out = 'AGREEMENT TO PURCHASE REAL ESTATE\n\n' + out;
   } else if (templateKey === 'assignment') {
     out = out.replace('including closing on or before [Insert Closing Date].',

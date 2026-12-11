@@ -38,11 +38,11 @@
   'use strict';
 
   var CSS =
-    '.cc-contract-paper{background:#fff;color:#111;border:1px solid #d9e0e7;border-radius:12px;padding:34px 40px;margin:12px 0}' +
-    '.cc-contract-paper .cc-contract-text,div.cc-contract-text{background:#fff;color:#111;border:0;padding:0;margin:14px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.45;white-space:pre-wrap;overflow-wrap:break-word;text-align:left}' +
+    '.cc-contract-paper{background:#fff;color:#111;border:1px solid #d9e0e7;border-radius:12px;padding:34px 40px;margin:12px auto;max-width:860px;box-sizing:border-box}' +
+    '.cc-contract-paper .cc-contract-text,div.cc-contract-text{background:#fff;color:#111;border:0;padding:0;margin:14px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left}' +
     'div.cc-contract-text.cc-contract-standalone{margin:0}' +
     '.cc-contract-text strong{font-weight:700;color:#000}' +
-    '@media(max-width:640px){.cc-contract-paper{padding:22px 18px}.cc-contract-paper .cc-contract-text,div.cc-contract-text{font-size:15.5px}}' +
+    '@media(max-width:640px){.cc-contract-paper{padding:22px 18px;margin:10px auto}.cc-contract-paper .cc-contract-text,div.cc-contract-text{font-size:16px;line-height:1.5}}' +
     '@media print{.cc-contract-paper{border:0;padding:0}}';
 
   if (typeof document !== 'undefined' && document.head && !document.getElementById('cc-contract-style')) {
@@ -125,9 +125,35 @@
   // them is the bold part; dates are never bold).
   var PLAIN_FIELDS = /^(Signature|Date|Printed Name|Printed Name & Title|Name|Title|By|Authorized Representative|Entity \(if applicable\)|Seller Initials|Assignee Initials|Received on|Seller Signature)$/;
 
+  // Paula signs, no Troy name/number (Troy, Dec 11, 2026 12:03 AM ET:
+  // "Take my name off and the number Paula Thomas goes their").
+  // Exact-match display backstop, like the letterhead strip: a
+  // document created before the change still DISPLAYS Paula Thomas
+  // with no 860 number on every surface that renders through here.
+  // Stores are never rewritten, and only the exact signer phrase /
+  // a line that is only the old number are touched — a seller named
+  // Troy, or Troy in any other context, is left alone.
+  function stripTroySigner(text) {
+    return String(text == null ? '' : text)
+      .split('Troy Thomas, Authorized Representative').join('Paula Thomas, Authorized Representative')
+      .replace(/^[ \t]*(?:\+?1[\s.-]?)?\(?860\)?[\s.-]?452[\s.-]?6497[ \t]*\n?/gm, '');
+  }
+
   function render(text) {
     var state = { sellerNamed: false, assigneeNamed: false, entityNamed: false };
-    var lines = String(text == null ? '' : text).replace(/\r\n/g, '\n').split('\n');
+    var body = stripTroySigner(text).replace(/\r\n/g, '\n');
+    // Property block on its own lines (whitespace only): captured
+    // templates run "Property Address: … County: … Parcel ID: …
+    // Legal Description: …" together in one sentence.
+    body = body.split(' / ').join('\u0001'); // "Parcel ID / Legal Description:" stays one label
+    ['Property Address:', 'Property Street Address:', 'County:',
+     'Parcel Identification Number (PIN):', 'Parcel ID / Legal Description:',
+     'Parcel ID / Tax Map Number:', 'Parcel ID:', 'Parcel Number:',
+     'Legal Description:'].forEach(function (label) {
+      body = body.split(' ' + label).join('\n' + label);
+    });
+    body = body.split('\u0001').join(' / ');
+    var lines = body.split('\n');
     var out = [];
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
@@ -229,6 +255,16 @@
       while (at !== -1) { mark(at, at + label.length); at = line.indexOf(label, at + label.length); }
     });
 
+    // --- sub-labels inside long sections (Legal Representation:,
+    // Arm's-Length Transaction:, Closing Schedule:, RADON GAS: …) ---
+    (function () {
+      var re = /[A-Z][A-Za-z’'\-]+(?: (?:[A-Z][A-Za-z’'\-]*|&|of|the)){0,5}:/g, sm;
+      while ((sm = re.exec(line)) !== null) {
+        var before = line.slice(Math.max(0, sm.index - 2), sm.index);
+        if (before === '. ' || before === ': ') mark(sm.index, sm.index + sm[0].length);
+      }
+    })();
+
     // --- party names at first mention, where safely identifiable ---
     if (!state.sellerNamed) {
       m = line.match(/\b(?:Seller|SELLER)(?: 1)?:\s+([^(\n]+?)\s*\("Seller"\)/) ||
@@ -278,7 +314,7 @@
     return html + esc(line.slice(pos));
   }
 
-  var api = { render: render, splitTitle: splitTitle, headingsFor: headingsFor, css: CSS, esc: esc };
+  var api = { render: render, stripTroySigner: stripTroySigner, splitTitle: splitTitle, headingsFor: headingsFor, css: CSS, esc: esc };
   root.CCContractStyle = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

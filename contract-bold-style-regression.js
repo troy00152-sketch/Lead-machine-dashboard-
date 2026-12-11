@@ -168,10 +168,11 @@ t('Alabama purchase: price/earnest/closing/inspection bold',
 t('Alabama purchase: Seller 1 / Seller 2 / Buyer separate blocks',
   ['SELLER 1:', 'SELLER 2:', 'BUYER:'].every((l) => strongs(alp).includes(l)));
 const aln = cs.render(ctx.splitAgreementTitle(templates['ALABAMA notice']).rest);
-t('Alabama notice: labels bold, signature-block phone KEPT plain',
+t('Alabama notice: labels bold, Paula signs, no Troy/860, acknowledgment intact',
   ['TO (SELLER):', 'FROM (BUYER / ASSIGNOR):', 'EFFECTIVE DATE OF ASSIGNMENT:', 'Property Address:']
     .every((l) => strongs(aln).includes(l)) &&
-  stripTags(aln).includes('(860) 452-6497') && !strongs(aln).some((b) => b.includes('452-6497')));
+  /Paula Thomas, Authorized Representative\nFitness Lead Machine LLC\n\nACKNOWLEDGMENT OF RECEIPT BY SELLER \(Optional\):/.test(stripTags(aln)) &&
+  !/Troy Thomas|860/.test(stripTags(aln)));
 t('BACK UP: colon-less caps headings bold, body not swallowed',
   strongs(cs.render(ctx.splitAgreementTitle(templates['BACK UP']).rest))
     .includes('2. PURCHASE PRICE'));
@@ -244,6 +245,76 @@ t('style: clean white page, black Arial, 1.45 line-height, no logo',
   !/logo|url\(/.test(cs.css));
 t('stored text paths untouched: no styler in the signing store / signed copy',
   !signFn.includes('CCContractStyle') && signFn.includes('Content-Type: text/plain'));
+
+
+// ---- Paula signs, no Troy name/number (Troy, Dec 11, 2026 12:03 AM ET:
+// "Take my name off and the number Paula Thomas goes their") ----
+const OLD_860 = /(?:\+?1[\s.-]?)?\(?860\)?[\s.-]?452[\s.-]?6497/;
+for (const [name, text] of Object.entries(templates)) {
+  const shown = stripTags(cs.render(ctx.splitAgreementTitle(text).rest));
+  t(name + ': no Troy Thomas signer, no 860 variant rendered',
+    !/Troy Thomas, Authorized Representative/.test(shown) && !OLD_860.test(shown) && !OLD_860.test(text));
+}
+t('Alabama purchase + assignment: Paula Thomas is the signer',
+  ['ALABAMA purchase', 'ALABAMA assignment'].every((n) =>
+    templates[n].includes('Name: Paula Thomas, Authorized Representative')));
+t('Alabama: no buyer-phone default or fill-in left',
+  !/452-6497|buyerPhone: '/.test(read('netlify/functions/alabama-contracts.js').replace(/\/\/.*$/gm, '')) &&
+  !(al.fillinFields ? al.fillinFields('notice') : []).some((f) => f.key === 'buyerPhone'));
+t('display backstop: an old stored notice shows Paula, no number, seller Troy untouched',
+  cs.stripTroySigner('Sincerely,\n\n____\nTroy Thomas, Authorized Representative\nFitness Lead Machine LLC\n(860) 452-6497\n\nSeller: Troy Smith') ===
+  'Sincerely,\n\n____\nPaula Thomas, Authorized Representative\nFitness Lead Machine LLC\n\nSeller: Troy Smith' &&
+  !OLD_860.test(cs.stripTroySigner('x\n+1 860-452-6497\ny')) &&
+  !OLD_860.test(cs.stripTroySigner('x\n8604526497\ny')));
+t('signing server: same exact backstop at document creation',
+  /stripTroySigner\(stripContractLetterhead\(body && body\.contractText\)\)/.test(signFn));
+
+// ---- Indiana cleaned right through (Troy, Dec 11, 2026 12:07 AM ET:
+// "that Indianapolis contract ... is horrible ... everything so small") ----
+// Root cause was shared, not Indiana-only CSS: 14px Georgia on a dark
+// panel + collapsed Dec 7 capture (Indiana 24 lines / 3 blank lines).
+const ind = templates['AGREEMENT TO PURCHASE REAL ESTATE IN'];
+const indHtml = cs.render(ctx.splitAgreementTitle(ind).rest);
+t('Indiana: blank line before every numbered section',
+  [1,2,3,4,5,6,7,8,9].every((n) => new RegExp('\\n\\n<strong>' + n + '\\. ').test(indHtml) || n === 1 && /\n\n<strong>1\. /.test(indHtml)));
+t('Indiana: property labels on their own lines, bold',
+  /\n<strong>County:<\/strong>/.test(indHtml) &&
+  /\n<strong>Parcel Identification Number \(PIN\):<\/strong>/.test(indHtml) &&
+  /\n<strong>Legal Description:<\/strong> \{\{ contact\.legal_description \}\}/.test(indHtml));
+t('Indiana: long-section sub-labels bold',
+  ['Legal Representation:', 'Arm’s-Length Transaction:', 'Principal Capacity & Profit Disclosure:', 'Payment Terms:']
+    .every((l) => strongs(indHtml).includes(l)));
+t('Indiana: §9 names DocuSign-style e-signature, NO HighLevel anywhere',
+  ind.includes('via electronic signature (such as DocuSign or similar platforms)') &&
+  !/HighLevel|GoHighLevel|leadconnector/i.test(ind));
+t('Indiana: no title company name/token to seller, no home address/email, blank dates',
+  !/title_company|Burgundy Hill|troy00152@gmail\.com/i.test(ind) &&
+  /Date: _{10,}/.test(ind) && !/Date:\s*\d/.test(ind));
+t('Indiana: money fields are the contract price + EMD tokens, bold',
+  strongs(indHtml).some((b) => b.includes('contact.contract_price')) &&
+  strongs(indHtml).some((b) => b.includes('contact.emd_deposit')));
+// Known capture gap, reported not guessed: Indiana §1 has County / PIN /
+// Legal Description but NO property-address field (every other market
+// has {{contact.full_address}}). This assertion fails loudly the day
+// the address is added, so the gap can never be silently forgotten.
+t('Indiana GAP still open: §1 has no property-address field (reported, not guessed)',
+  !/full_address|Property Address:/.test(ind));
+t('readable size everywhere: 16px/12pt desktop AND phone, 860px page, no sideways scroll',
+  /font-size:16px;line-height:1\.45/.test(cs.css) &&
+  /@media\(max-width:640px\)\{.*font-size:16px;line-height:1\.5/.test(cs.css) &&
+  /max-width:860px/.test(cs.css) && /overflow-wrap:anywhere/.test(cs.css) &&
+  !/font-size:(?:1[0-4](?:\.5)?px)/.test(cs.css));
+
+t('Alabama notice merges complete with NO buyer phone supplied', (() => {
+  const r = al.mergeTemplate('notice', { record: {}, fillins: {
+    noticeDate: '2026-12-11', deliveryMethod: 'Email', sellerName: 'Jane Seller',
+    sellerAddress: '1 Main St', sellerContact: 'jane@example.com', abContractDate: '2026-12-01',
+    propertyAddress: '2 Oak St, Birmingham, AL 35212', assigneeName: 'End Buyer LLC',
+    effectiveDate: '2026-12-17' } });
+  return r.ok === true && r.missing.length === 0 &&
+    r.text.includes('Paula Thomas, Authorized Representative') && !OLD_860.test(r.text) &&
+    !r.text.includes('[Insert Phone Number]');
+})());
 
 console.log(`\ncontract-bold-style: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

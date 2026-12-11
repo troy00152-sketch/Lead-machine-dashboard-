@@ -577,9 +577,20 @@ function stripContractLetterhead(text) {
     /^(?:\*\*)?Direct Property Buyers(?:\*\*)?\r?\nWe Buy Houses — Cash, As-Is\r?\n\(203\) 565-7810\r?\n+/,
     '');
 }
+// Paula signs, no Troy name/number (Troy, Dec 11, 2026 12:03 AM ET:
+// "Take my name off and the number Paula Thomas goes their"). Exact
+// signer phrase + a line that is only the old 860 number, applied at
+// signing-document creation so even a cached page or an older stored
+// text mints a clean document (and signed copy). Existing stores are
+// never rewritten; the display styler carries the same backstop.
+function stripTroySigner(text) {
+  return String(text || '')
+    .split('Troy Thomas, Authorized Representative').join('Paula Thomas, Authorized Representative')
+    .replace(/^[ \t]*(?:\+?1[\s.-]?)?\(?860\)?[\s.-]?452[\s.-]?6497[ \t]*\n?/gm, '');
+}
 async function createDocument(event, store, body, opts) {
   const o = opts || {};
-  body = Object.assign({}, body, { contractText: stripContractLetterhead(body && body.contractText) });
+  body = Object.assign({}, body, { contractText: stripTroySigner(stripContractLetterhead(body && body.contractText)) });
   const test = o.test === true || body.test === true;
   const validation = validateSigningDocument(body);
   if (!validation.ok) return { error: bad('Contract signing document is not correct — nothing was created or sent.', { errors: validation.errors }) };
@@ -772,5 +783,6 @@ module.exports = {
   adminDocument,
   PURCHASE_TEMPLATE_NAMES,
   stripContractLetterhead,
+  stripTroySigner,
   templateKind, isKnownTemplate, isTestData, testRecipientOk, marketForTemplate, resolveSender, sendSigningSms,
 };
