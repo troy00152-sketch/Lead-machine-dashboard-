@@ -26,6 +26,37 @@ const crypto = require('crypto');
 const store = require('./cc-workflows-store');
 const cfg = require('./cc-workflows-config');
 const ccAuth = require('./cc-auth');
+let blobs = null;
+try { blobs = require('@netlify/blobs'); } catch (e) { blobs = null; }
+let botStoreFactory = null; // tests only
+// Live text-bot state: cc-bot-config store, key 'config',
+// ashley {on, mode} (defaults on/auto in cc-bot-config.js). An
+// unreadable store reports unknown — never a hardcoded PUBLISHED.
+async function botState(event) {
+  try {
+    let s;
+    if (botStoreFactory) s = botStoreFactory('cc-bot-config');
+    else {
+      if (!blobs) return { known: false };
+      try { if (typeof blobs.connectLambda === 'function' && event) blobs.connectLambda(event); } catch (e) {}
+      s = blobs.getStore('cc-bot-config');
+    }
+    const c = await s.get('config', { type: 'json' });
+    const a = (c && c.ashley) || {};
+    return { known: true, on: a.on !== false, mode: String(a.mode || 'auto') };
+  } catch (e) { return { known: false }; }
+}
+function displayRow(wIn) {
+  const w = { ...wIn }; delete w.hlWorkflowId; delete w.hlFromNumber;
+  const market = String(w.telnyxMarket || w.market || w.id || '').toLowerCase();
+  const active = (cfg.ACTIVE_MARKETS || []).includes(market);
+  // Display only: stored status is never touched. A builder-created
+  // workflow with no known market stays as stored.
+  const known = !!cfg.WORKFLOWS[w.id];
+  return known
+    ? { ...w, market, active, inactive: !active, displayStatus: active ? w.status : 'inactive' }
+    : { ...w, market: w.market || market, displayStatus: w.status };
+}
 
 // HL workflow status mirroring (Nov 27, P0-3): checked the pinned
 // ghl CLI catalog (`ghl list-operations`, grep workflow) — there is
@@ -100,22 +131,19 @@ exports.handler = async (event) => {
 
     if (action === 'list') {
       const eff = await store.loadEffective(event);
-      const rows = eff.list.slice();
-      // Read-only "Custom Bot Reply" rows (Nov 27, P0-3): the six live
-      // HL bot hooks, shown as Published with no builder controls.
-      // They are NOT in loadEffective (the engine must never enroll
-      // into or send for them) — appended here for the list only.
+      const rows = eff.list.map(displayRow);
+      // Real Command Center bot rows (Dec 10, 2026): Indianapolis /
+      // Carolina / Birmingham, status read live from cc-bot-config.
+      // NOT in loadEffective — the engine never enrolls into them.
+      const bot = await botState(event);
       for (const b of (cfg.BOT_REPLY_WORKFLOWS || [])) {
         rows.push({
-          id: b.id,
-          name: b.name,
-          tag: b.trigger,
-          status: 'published',
-          kind: 'bot-reply',
-          hlWorkflowId: b.hlWorkflowId,
-          market: b.market,
-          source: 'highlevel',
-          readOnly: true,
+          id: b.id, name: b.name, tag: b.trigger, kind: 'bot-reply',
+          market: b.market, source: 'command-center', readOnly: true,
+          active: true, inactive: false,
+          status: bot.known && bot.on ? 'published' : 'draft',
+          displayStatus: !bot.known ? 'unknown' : (bot.on ? 'published' : 'off'),
+          botOn: bot.known ? bot.on : null, botMode: bot.known ? bot.mode : null,
         });
       }
       return ok({ workflows: rows });
@@ -126,7 +154,7 @@ exports.handler = async (event) => {
       const eff = await store.loadEffective(event);
       const def = eff.map[id];
       if (!def) return notFound('Unknown workflow: ' + id);
-      return ok({ workflow: def });
+      return ok({ workflow: displayRow(def) });
     }
 
     if (action === 'save') {
@@ -171,7 +199,7 @@ exports.handler = async (event) => {
       // is untouched here — flip it in the HighLevel UI.
       const def = await store.setStatus(event, id, action === 'publish' ? 'published' : 'draft');
       if (!def) return notFound('Unknown workflow: ' + id);
-      return ok({ ok: true, workflow: def, hlStatusMirrored: false, hlStatusNote: 'No HL workflow status API exists — publish/unpublish the matching workflow in HighLevel.' });
+      return ok({ ok: true, workflow: displayRow(def) });
     }
 
     return bad('Unknown action.');
@@ -179,3 +207,5 @@ exports.handler = async (event) => {
     return serverError(String((e && e.message) || e));
   }
 };
+
+exports._test = { botState, displayRow, setBotStoreFactory(fn) { botStoreFactory = fn || null; } };

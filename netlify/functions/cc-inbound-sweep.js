@@ -842,28 +842,29 @@ async function sweep(event, opts) {
         // success means Telnyx accepted the command — the leg will
         // answer, so record it and proceed to the bridge instead of
         // waiting on a webhook that already landed or never will.
-        // (An already-answered leg 422s here; that failure is
-        // swallowed below and the bridge attempt still runs — the
-        // leg may already be answered with its webhook lost.)
+        // Dec 10, 2026: the shared classifier (telnyx-voice-webhook
+        // answerInboundLeg) replaces the swallowed catch — the old
+        // comment claimed an already-answered 422 still reached the
+        // bridge, but sellerAnswered stayed false so step 2 never
+        // ran. Now: 422 already-answered marks the leg answered and
+        // step 2 bridges; 404 / leg-gone ends the pairing as a missed
+        // call (caller hung up, no alarm); anything else keeps
+        // 'inbound-answer-failed' with the exact Telnyx error in
+        // lastErrorDetail.
+        let attempted = false;
         if (!rec.sellerAnswered && (rec.inboundAnswerRetries || 0) < MAX_STALL_RETRIES) {
           rec.inboundAnswerRetries = (rec.inboundAnswerRetries || 0) + 1;
-          try {
-            await v.answer(rec.sellerLeg);
-            rec.sellerAnswered = true;
-            rec.sellerHuman = true;
-            if (rec.lastError === 'inbound-answer-failed') rec.lastError = '';
-            answerRetried += 1;
-          } catch (e) {
-            rec.lastError = 'inbound-answer-failed';
-            console.error('[cc-inbound-sweep] inbound answer retry failed for ' + callId + ':', (e && e.message) || e);
-          }
+          attempted = true;
+          const outcome = await webhook.answerInboundLeg(event, rec, v, 'inbound answer retry ' + callId, { markAnswered: true, now });
+          if (outcome === 'answered' || outcome === 'already-answered') answerRetried += 1;
         }
         // 2. Answered but never bridged: re-issue the bridge with a
         // fresh command_id (a re-used id is silently ignored by
         // Telnyx). Success marks the pairing bridged; the inbound
         // call.bridged webhook, if it lands, agrees.
-        if (rec.sellerAnswered && (rec.bridgeRetries || 0) < MAX_STALL_RETRIES) {
+        if (rec.status !== 'ended' && rec.sellerAnswered && (rec.bridgeRetries || 0) < MAX_STALL_RETRIES) {
           rec.bridgeRetries = (rec.bridgeRetries || 0) + 1;
+          attempted = true;
           try {
             await v.bridge(rec.sellerLeg, rec.agentLeg, {
               commandId: 'brg-retry-' + String(callId).slice(-8) + '-' + rec.bridgeRetries + '-' + now.toString(36),
@@ -872,13 +873,81 @@ async function sweep(event, opts) {
             rec.wasBridged = true;
             rec.bridgedAt = rec.bridgedAt || now;
             rec.lastError = '';
+            rec.lastErrorDetail = '';
+            rec.lastErrorPlain = '';
             bridgeRetried += 1;
           } catch (e) {
-            rec.lastError = 'bridge-failed';
-            console.error('[cc-inbound-sweep] bridge retry failed for ' + callId + ':', (e && e.message) || e);
+            const msg = String((e && e.message) || e);
+            if (/already bridged/i.test(msg)) {
+              // Telnyx already connected them (auto-bridge raced us):
+              // bridged in fact, never a failure flag.
+              rec.status = 'bridged';
+              rec.wasBridged = true;
+              rec.bridgedAt = rec.bridgedAt || now;
+              rec.lastError = '';
+              rec.lastErrorDetail = '';
+              rec.lastErrorPlain = '';
+              bridgeRetried += 1;
+            } else {
+              rec.lastError = 'bridge-failed';
+              rec.lastErrorPlain = 'Both sides answered but the call did not connect';
+              rec.lastErrorDetail = msg.slice(0, 500);
+              console.error('[cc-inbound-sweep] bridge retry failed for ' + callId + ':', msg);
+            }
           }
         }
+        // Terminal close (Dec 10, 2026 — permanent bell junk): this
+        // branch used to stamp updatedAt=now on every tick that found
+        // the pairing stale (staleMs > 20s — i.e. each ~1-minute tick),
+        // even with both retry caps spent. The watchdog scan runs
+        // later in this same tick with the same now, right after the
+        // pairings save, so it always saw a just-updated pairing: its
+        // hangup+5min and 2h-stale auto-resolves could never fire,
+        // case (d)'s ring-end was unreachable (agentAnswered
+        // continues above), and a dead call flagged stuck forever. Only a real attempt moves the clock now, and
+        // a pairing still unbridged 10 minutes after it started (or
+        // whose last event was a hangup and whose retries are spent)
+        // is over in fact: end it, log the miss once, and the flag
+        // auto-resolves on the next scan.
+        if (attempted) rec.updatedAt = now;
+        if (rec.status === 'ringing') {
+          const capsSpent =
+            (rec.sellerAnswered || (rec.inboundAnswerRetries || 0) >= MAX_STALL_RETRIES) &&
+            (!rec.sellerAnswered || (rec.bridgeRetries || 0) >= MAX_STALL_RETRIES);
+          const ageMs2 = now - (rec.startedAt || now);
+          if (ageMs2 > 10 * 60 * 1000 || (capsSpent && rec.lastEvent === 'call.hangup')) {
+            try {
+              const legs = Array.from(new Set([rec.sellerLeg, rec.agentLeg, ...(rec.agentLegs || [])].filter(Boolean)));
+              for (const legId of legs) { try { await v.hangup(legId); } catch (e) { /* already gone */ } }
+            } catch (e) { /* hangup never blocks the close */ }
+            rec.status = 'ended';
+            rec.endedAt = now;
+            rec.endReason = rec.endReason || 'unbridged-retries-spent';
+            rec.updatedAt = now;
+            if (!rec.loggedToThread) {
+              try {
+                const logged = await callApi._thread.logCallToThread(event, rec);
+                if (logged) rec.loggedToThread = true;
+              } catch (e) { /* thread logging never fails a sweep close */ }
+            }
+            ringEnded += 1;
+          }
+        }
+      } else if (rec.status === 'ringing' && now - (rec.startedAt || now) > 10 * 60 * 1000) {
+        // Agent answered but no agent leg left to bridge to, 10+
+        // minutes on (Dec 10, 2026): same dead pairing, same close —
+        // nothing can ever connect this call.
+        rec.status = 'ended';
+        rec.endedAt = now;
+        rec.endReason = rec.endReason || 'unbridged-no-agent-leg';
         rec.updatedAt = now;
+        if (!rec.loggedToThread) {
+          try {
+            const logged = await callApi._thread.logCallToThread(event, rec);
+            if (logged) rec.loggedToThread = true;
+          } catch (e) { /* thread logging never fails a sweep close */ }
+        }
+        ringEnded += 1;
       }
       continue;
     }
@@ -936,9 +1005,16 @@ async function sweep(event, opts) {
       try {
         const v = voiceLib();
         if (rec.sellerLeg && !rec.sellerAnswered) {
-          await v.answer(rec.sellerLeg);
-          rec.sellerAnswered = true;
-          rec.sellerHuman = true;
+          // Shared classifier (Dec 10, 2026): caller-gone ends the
+          // pairing as a missed call; a real failure stamps the exact
+          // Telnyx error and stops here instead of bridging an
+          // unanswered leg (the old throw aborted the same way, but
+          // left no trail on the record).
+          const outcome = await webhook.answerInboundLeg(event, rec, v, 'answer inbound leg (fallback AMD timeout)', { markAnswered: true, now });
+          if (outcome === 'caller-gone' || outcome === 'failed') {
+            rec.updatedAt = now;
+            continue;
+          }
         }
         rec.agentAnswered = true;
         rec.fallbackHuman = true;
@@ -952,7 +1028,20 @@ async function sweep(event, opts) {
         }
         rec.updatedAt = now;
       } catch (e) {
-        console.error('[cc-inbound-sweep] fallback AMD-timeout bridge failed for ' + callId + ':', (e && e.message) || e);
+        const msg = String((e && e.message) || e);
+        if (/already bridged/i.test(msg)) {
+          rec.status = 'bridged';
+          rec.wasBridged = true;
+          rec.bridgedAt = rec.bridgedAt || now;
+          rec.lastError = '';
+          rec.lastErrorDetail = '';
+          rec.lastErrorPlain = '';
+        } else {
+          rec.lastError = 'bridge-failed';
+          rec.lastErrorPlain = 'Both sides answered but the call did not connect';
+          rec.lastErrorDetail = msg.slice(0, 500);
+        }
+        console.error('[cc-inbound-sweep] fallback AMD-timeout bridge failed for ' + callId + ':', msg);
       }
       continue;
     }
@@ -1039,6 +1128,29 @@ async function sweep(event, opts) {
           console.error('[cc-inbound-sweep] outbound bridge retry failed for ' + callId + ':', (e && e.message) || e);
         }
         rec.updatedAt = now;
+      }
+      // Terminal close (Dec 10, 2026 — Daniel Jones bridge-failed):
+      // both answered, bridge caps spent, 10+ minutes on. This branch
+      // already stopped moving updatedAt once capped, so the flag
+      // could auto-resolve — but the pairing itself lingered
+      // unbridged forever. End it and log it once; the watchdog's
+      // silent-call flag records the incident and archives in a day.
+      if (rec.status !== 'bridged' && ageMs > 10 * 60 * 1000) {
+        try {
+          const legs = Array.from(new Set([rec.sellerLeg, rec.agentLeg, ...(rec.agentLegs || [])].filter(Boolean)));
+          for (const legId of legs) { try { await v.hangup(legId); } catch (e) { /* already gone */ } }
+        } catch (e) { /* hangup never blocks the close */ }
+        rec.status = 'ended';
+        rec.endedAt = now;
+        rec.endReason = rec.endReason || 'unbridged-retries-spent';
+        rec.updatedAt = now;
+        if (!rec.loggedToThread) {
+          try {
+            const logged = await callApi._thread.logCallToThread(event, rec);
+            if (logged) rec.loggedToThread = true;
+          } catch (e) { /* thread logging never fails a sweep close */ }
+        }
+        outboundRingEnded += 1;
       }
       continue;
     }

@@ -134,3 +134,14 @@
 # convert to ET themselves.
 [functions."cc-watch"]
   schedule = "* * * * *"
+
+# CC pipeline board (Dec 10, 2026): one scan over enrollments +
+# threads + appointments + contracts + tracker, parallel with an
+# 18s deadline, 60s cache and stale-board fallback. The 26s maximum
+# is the backstop, same shape as cc-conversations-api. Health check
+# runs the board in-process, so it gets the same budget.
+[functions."cc-pipeline-api"]
+  timeout = 26
+
+[functions."health-check"]
+  timeout = 26

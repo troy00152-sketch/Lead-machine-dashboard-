@@ -588,7 +588,7 @@ function dealCard(d) {
 function renderBoard() {
   const el = document.getElementById('board');
   if (!board.length) {
-    el.innerHTML = '<div class="card empty"><div class="big">📁</div><div>No deals under contract yet.</div><div class="note">Add a deal above when a contract is signed — the board is under-contract deals only.</div></div>';
+    el.innerHTML = '<div class="card empty"><div class="big">📁</div><div>No deals under contract yet.</div><div class="note">Add a deal above when a contract is signed — the board is under-contract deals only.</div><div class="note" style="margin-top:8px">Birmingham, AL: no closing attorney confirmed yet — a Birmingham deal still saves here without one, and the closer gets added the moment they confirm. Nothing is invented.</div></div>';
     return;
   }
   el.innerHTML = board.map(dealCard).join('');
@@ -1035,5 +1035,6 @@ if (typeof document !== 'undefined' && document.readyState === 'loading') {
   init();
 }
 </script>
+<script src="/cc-account.js" defer></script>
 </body>
 </html>

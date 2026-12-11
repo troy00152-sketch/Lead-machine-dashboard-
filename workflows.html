@@ -204,7 +204,35 @@ function handleErr(e){
 }
 
 /* ================= LIST ================= */
+/* Dec 10, 2026 CC-only: Indianapolis, Carolina and Birmingham are
+   the active markets. A workflow for any other market displays
+   INACTIVE here whatever its stored status says — display only, the
+   stored record is never touched, and no Publish control is offered
+   for it. The API may also flag inactive/active/displayStatus
+   directly; that flag wins when present. */
+const CC_ACTIVE_MARKETS = ['indianapolis','carolina','alabama','birmingham'];
+const CC_INACTIVE_MARKETS = ['kansascity','kansas-city','cleveland','florida','dayton'];
+function wfMarketKey(w){
+  const m = String((w && (w.market || w.telnyxMarket)) || '').toLowerCase().replace(/[^a-z-]/g,'');
+  if (m) return m;
+  const id = String((w && w.id) || '').toLowerCase();
+  const hit = CC_ACTIVE_MARKETS.concat(CC_INACTIVE_MARKETS).find((k) => id.indexOf(k) !== -1);
+  return hit || '';
+}
+function wfInactive(w){
+  if (!w) return false;
+  if (w.inactive === true || w.active === false) return true;
+  if (w.inactive === false || w.active === true) return false;
+  if (String(w.displayStatus || '').toLowerCase() === 'inactive') return true;
+  return CC_INACTIVE_MARKETS.indexOf(wfMarketKey(w)) !== -1;
+}
 function statusPill(w){
+  if (wfInactive(w)) return '<span class="pill draft">INACTIVE</span>';
+  /* Bot rows: the API reads the live bot switch — off/unknown must
+     never render as DRAFT or PUBLISHED. */
+  const ds = String((w && w.displayStatus) || '').toLowerCase();
+  if (ds === 'off') return '<span class="pill draft">OFF</span>';
+  if (ds === 'unknown') return '<span class="pill draft">STATUS UNKNOWN</span>';
   return w.status === 'draft'
     ? '<span class="pill draft">DRAFT</span>'
     : '<span class="pill pub">PUBLISHED</span>';
@@ -220,17 +248,17 @@ function renderList(){
     return;
   }
   box.innerHTML = workflows.map((w) => {
-    // Read-only "Custom Bot Reply" rows (Nov 27, P0-3): the live HL
-    // bot hook per market. Published in HighLevel, no builder
-    // controls here — no Open, no Publish/Unpublish, no Duplicate.
+    // Read-only bot-reply rows: the real Command Center bot state per
+    // market, exactly as the API returns it (never a hardcoded
+    // PUBLISHED). No builder controls here.
     if (w.kind === 'bot-reply') {
       return `
     <div class="wf-row">
       <div class="grow">
-        <div class="wf-name">${esc(w.name)} <span class="pill pub">PUBLISHED</span> <span class="chip">read-only</span></div>
+        <div class="wf-name">${esc(w.name)} ${statusPill(w)} <span class="chip">read-only</span></div>
         <div class="muted small" style="margin-top:3px">
           Trigger <span class="chip">${esc(w.tag || 'Inbound SMS')}</span>
-          · the live bot hook — replies to inbound SMS. It is read-only here.
+          ${wfInactive(w) ? '· market inactive — the bot does not run here.' : '· the Command Center bot — replies to inbound SMS.'} It is read-only here.
         </div>
       </div>
     </div>`;
@@ -257,7 +285,8 @@ function renderList(){
       </div>
       <div class="rowbtns">
         <button onclick="openBuilder('${esc(w.id)}')">✏️ Open builder</button>
-        ${w.status === 'draft'
+        ${wfInactive(w) ? '<span class="muted small">Market inactive</span>'
+          : w.status === 'draft'
           ? `<button class="good" onclick="togglePublish('${esc(w.id)}','published')">Publish</button>`
           : `<button class="warnb" onclick="togglePublish('${esc(w.id)}','draft')">Unpublish</button>`}
         <button onclick="duplicateWorkflow('${esc(w.id)}')">⧉ Duplicate</button>
@@ -408,7 +437,7 @@ function renderFlow(){
 
   steps.push(stepShell('⚙️', 'Settings', 'Workflow settings window', `
     ${windowEditor('set', w.settingsWindow || w.window)}
-    <div class="muted small" style="margin-top:6px">Mirrors the CRM workflow Settings time window. Both windows are checked — keep them in step.</div>`));
+    <div class="muted small" style="margin-top:6px">The Command Center engine checks this window before every send.</div>`));
 
   steps.push(stepShell('🔀', 'If / Else', 'Is Active lead?', `
     <div class="muted small">The contact must carry at least one of these tags or the workflow ends for them (no send):</div>
@@ -418,7 +447,7 @@ function renderFlow(){
   steps.push(stepShell('👥', 'Action', 'Assign (round-robin)', `
     <div class="muted small">${users.length
       ? 'Round-robin across: ' + users.map((u) => esc(u.name)).join(', ')
-      : 'Round-robin assignment from the CRM workflow (standalone: the enrollment records the market; assignment happens when the seller engages).'}</div>`));
+      : 'The enrollment records the market; assignment happens when the seller engages.'}</div>`));
 
   steps.push(stepShell('🎲', 'Split', 'Random split A–E', `
     <div class="muted small">Each enrollment is randomly assigned one path: ${esc(splitTxt)}. The path picks which first text they get.</div>`));
@@ -467,8 +496,7 @@ async function saveAs(status){
     current = data.workflow;
     renderBuilderHead();
     renderFlow();
-    // Same HL-mirror honesty as togglePublish: the save endpoint never
-    // mirrors status to HighLevel (no such API), so a published save is
+    // A published save is
     // Command-Center-only unless the response says otherwise.
     if (status === 'draft') {
       showToast('💾 Saved as draft — nothing will send.');
@@ -522,5 +550,6 @@ $('dupBtn').addEventListener('click', () => { if (current) duplicateWorkflow(cur
 
 loadList();
 </script>
+<script src="/cc-account.js" defer></script>
 </body>
 </html>

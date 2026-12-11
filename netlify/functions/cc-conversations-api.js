@@ -764,6 +764,29 @@ async function loadEnrollmentContact(event, key) {
       originalAgreementDate: cleanStr(rec.originalAgreementDate || rec.original_agreement_date, 40),
       contractDate: cleanStr(rec.contractDate || rec.contract_date, 40),
       pricing: (rec.pricing && typeof rec.pricing === 'object') ? rec.pricing : null,
+      // Dec 10, 2026 CC-only: the panel's Contact / General Info /
+      // assignee fields live on the enrollment (cc-enroll-api
+      // update + normalizeContact field list) — ride them here so
+      // the panel is never empty without an outside record.
+      // Defensive: absent fields read ''/null, never invented.
+      firstName: first,
+      lastName: last,
+      businessName: cleanStr(rec.businessName, 200),
+      website: cleanStr(rec.website, 300),
+      country: cleanStr(rec.country, 100),
+      dob: cleanStr(rec.dob || rec.dateOfBirth, 40),
+      contactSource: cleanStr(rec.contactSource || rec.source, 100),
+      contactType: cleanStr(rec.contactType || rec.type, 40),
+      assigneeName: cleanStr(rec.assigneeName, 200),
+      assigneeAddress: cleanStr(rec.assigneeAddress, 300),
+      assigneePhone: cleanStr(rec.assigneePhone, 32),
+      assigneeEmail: cleanStr(rec.assigneeEmail, 200),
+      assigneeEmd: cleanStr(rec.assigneeEmd, 32),
+      assigneeTotalPrice: cleanStr(rec.assigneeTotalPrice, 32),
+      assignmentFee: cleanStr(rec.assignmentFee, 32),
+      assignmentDate: cleanStr(rec.assignmentDate, 40),
+      enrolledAt: rec.enrolledAt || rec.createdAt || null,
+      createdAt: rec.createdAt || rec.enrolledAt || null,
     };
   } catch (e) {
     return null;
@@ -1343,7 +1366,7 @@ exports.handler = async (event) => {
       // read live from the cc-data getOpportunities feed.
       // Null when no feed row matches — that means "no matching
       // row in the fetched feed", never an invented deal.
-      const opportunityP = fast ? Promise.resolve(null) : loadOpportunity(event, key, params.contactId || body.contactId || null).catch(() => null);
+      const opportunityP = Promise.resolve(null); // Dec 10, 2026 CC-only: deal chip reads cc-pipeline-api in the page; the outside opportunity feed never fires on a thread open.
       const results = await Promise.all([dndP, enrolledP, opportunityP, flagsP, failuresP]);
       const dndState = results[0];
       const enrolled = results[1];
@@ -1445,7 +1468,7 @@ exports.handler = async (event) => {
       const failuresP = (async () => {
         try { return await enrichFailureCodes(thread.messages); } catch (e) { return thread.messages; }
       })();
-      const opportunityP = loadOpportunity(event, key, params.contactId || body.contactId || null).catch(() => null);
+      const opportunityP = Promise.resolve(null); // Dec 10, 2026 CC-only: see thread action — no outside opportunity feed.
       const results = await Promise.all([opportunityP, failuresP, flagsP]);
       const failureCodes = {};
       for (const m of results[1] || []) {

@@ -87,6 +87,10 @@ a{color:var(--accent)}
 .stage-bar .fill{height:100%;background:linear-gradient(90deg,#00d4ff,#0090ff);border-radius:6px}
 .stage-bar .cnt{text-align:right;font-weight:700}
 @media(max-width:760px){
+  .kpi-wrap{padding:14px 12px 90px} .cc-header{padding:16px 14px 12px} .cc-nav{padding:10px 12px 0}
+  .panel{padding:14px;overflow-x:auto} .kpi-table{min-width:520px} #stagePanel .kpi-table{min-width:0}
+  .kpi-wrap{padding:14px 12px 90px} .cc-header{padding:16px 14px 12px} .cc-nav{padding:10px 12px 0}
+  .panel{padding:14px;overflow-x:auto} .kpi-table{min-width:520px} #stagePanel .kpi-table{min-width:0}
   .kpi-table{font-size:12px}
   .stage-bar{grid-template-columns:100px 1fr 44px}
 }
@@ -101,6 +105,7 @@ a{color:var(--accent)}
 <script src="/assets/pwa.js" defer></script>
 <link rel="stylesheet" href="/cc-design.css">
 <script src="/cc-design.js" defer></script>
+<script src="/cc-account.js" defer></script>
 </head>
 <body>
 
@@ -108,11 +113,12 @@ a{color:var(--accent)}
   <img id="ccBrandLogo" src="/assets/dpb-logo.png" alt="Direct Property Buyers" style="height:52px;width:auto;display:block;margin-bottom:8px">
   <h1>📊 KPI <span>DASHBOARD</span></h1>
   <div class="sub">
-    <span class="live-dot" id="liveDot"></span> <span id="liveLabel">LIVE</span>
+    <span class="live-dot" id="liveDot" style="background:var(--muted);box-shadow:none"></span> <span id="liveLabel">Loading…</span>
     <span>Direct Property Buyers</span>
     <span>Updated <span id="kpiUpdated">…</span></span>
     <button class="mini-btn" id="kpiRefresh" type="button" title="Re-fetch all KPI sources now">↻ Refresh</button>
     <span style="margin-left:auto"><a href="/index.html" style="color:var(--muted);font-size:13px">← Back to Dashboard</a></span>
+    <span data-cc-account></span>
   </div>
 </div>
 <nav class="cc-nav">
@@ -147,41 +153,33 @@ a{color:var(--accent)}
       <tbody id="todayRows"><tr><td colspan="8" class="loading">Loading…</td></tr></tbody>
       <tfoot id="todayTotals"></tfoot>
     </table>
-    <div class="src" id="srcToday">Source: cc-conversations-api ?action=stats — today's message-status census per market + totals. Reply rate = Replies ÷ Sent (delivered). Failure rate = Failed ÷ Attempts.</div>
+    <div class="src" id="srcToday">Source: Command Center messaging census — today's message status per market + totals. Reply rate = Replies ÷ Sent (delivered). Failure rate = Failed ÷ Attempts.</div>
   </div>
 
-  <!-- ============ PIPELINE — DEALS BY STAGE ============
-       Source: cc-data ?action=getOpportunities — every fetched
-       opportunity with its stage name resolved via the pipelines
-       endpoint, newest first. The feed caps what it fetches, so the
-       counts are labelled "showing newest N of M" whenever capped. -->
+  <!-- Deals by stage: cc-pipeline-api, the same board Pipeline, the Dashboard strip and Acquisitions read. -->
   <div class="panel" id="stagePanel">
     <h2>📊 Pipeline — Deals by Stage <span style="font-weight:400;color:var(--muted);font-size:12px" id="stageCapLabel">…</span></h2>
-    <div class="lede">Stage names resolved server-side via the pipelines endpoint. Lost / abandoned opportunities are excluded from every bucket.</div>
+    <div class="lede">Your one Command Center pipeline — the same numbers as the Pipeline board, the Dashboard strip and Acquisitions. Under Contract is signed purchase contracts only; Closed is the closing tracker.</div>
     <div class="stage-bars" id="stageBars"><div class="loading">Loading…</div></div>
     <table class="kpi-table" style="margin-top:14px">
       <thead><tr><th>Stage</th><th class="num">Deals</th><th>Share</th></tr></thead>
       <tbody id="stageRows"><tr><td colspan="3" class="loading">Loading…</td></tr></tbody>
     </table>
-    <div class="src" id="srcPipeline">Source: cc-data ?action=getOpportunities — opportunities with resolved stage names, newest first. Bucketed by stage-name match (see deploy notes for the exact mapping).</div>
+    <div class="src" id="srcPipeline">Source: Command Center pipeline. New Lead is the full count of enrolled/texted sellers who have not replied yet.</div>
   </div>
 
-  <!-- ============ OUTCOMES ============
-       Source: cc-data ?action=overview. Close rate is closed ÷ fetched
-       opportunities; when the feed hit its fetch cap the label says
-       "first N of M opps". Booked = today's appointments on the
-       Seller Calls calendar. -->
+  <!-- Outcomes: same Command Center pipeline payload. -->
   <div class="panel" id="outcomePanel">
     <h2>🏆 Outcomes</h2>
-    <div class="lede">Booked, contracted and closed — from the overview feed. Closed volume is gross closed volume, not profit (no fee/cost data exists to compute profit).</div>
+    <div class="lede">Booked, contracted and closed — Command Center records only. Closed volume is gross closed volume, not profit (no fee/cost data exists to compute profit).</div>
     <div class="outcomes">
       <div class="kpi-card"><div class="k">Booked Today</div><div class="v" id="outBooked">…</div><div class="sub" id="outBookedNote">Appointments booked today (ET) — Command Center calendar</div></div>
-      <div class="kpi-card"><div class="k">Under Contract</div><div class="v" id="outContract">…</div><div class="sub">Active deals in an Under Contract stage</div></div>
-      <div class="kpi-card"><div class="k">Deals Closed</div><div class="v" id="outClosed">…</div><div class="sub">Opportunities with status Won</div></div>
+      <div class="kpi-card"><div class="k">Under Contract</div><div class="v" id="outContract">…</div><div class="sub" id="outContractNote">Signed purchase contracts</div></div>
+      <div class="kpi-card"><div class="k">Deals Closed</div><div class="v" id="outClosed">…</div><div class="sub">Closing tracker, closed</div></div>
       <div class="kpi-card"><div class="k">Closed Volume</div><div class="v" id="outVolume">…</div><div class="sub">Gross closed volume (sum of closed deal values)</div></div>
-      <div class="kpi-card"><div class="k">Close Rate</div><div class="v" id="outCloseRate">…</div><div class="sub" id="outCloseRateNote">Closed ÷ fetched opportunities</div></div>
+      <div class="kpi-card"><div class="k">Appointments Today</div><div class="v" id="outToday">…</div><div class="sub" id="outTodayNote">Happening today (ET)</div></div>
     </div>
-    <div class="src" id="srcOutcomes">Source: cc-data ?action=overview — bookedToday, underContract, closedCount, closedVolume, closeRate (+ closeRateCapped / oppsFetched / totalOpps).</div>
+    <div class="src" id="srcOutcomes">Source: Command Center pipeline — booked today and today's appointments from the Command Center calendar, signed contracts, closing tracker.</div>
   </div>
 
   <!-- ============ NOT AVAILABLE YET — honest "—", never invented ============
@@ -193,508 +191,379 @@ a{color:var(--accent)}
     <div class="outcomes">
       <div class="kpi-card"><div class="k">Cost per Lead</div><div class="v na" id="unCostLead">—</div><div class="needs">Needs a marketing spend feed — none connected. Spend over a period ÷ leads in the same period.</div></div>
       <div class="kpi-card"><div class="k">Cost per Deal</div><div class="v na" id="unCostDeal">—</div><div class="needs">Needs a marketing spend feed — none connected. Spend over a period ÷ closed deals in the same period.</div></div>
-      <div class="kpi-card"><div class="k">Per-Rep Scorecard</div><div class="v na" id="unPerRep">—</div><div class="needs">Needs owner/rep attribution — no rep field on opportunities or contacts in the CRM, and the dashboard has no roles/permissions.</div></div>
+      <div class="kpi-card"><div class="k">Per-Rep Scorecard</div><div class="v na" id="unPerRep">—</div><div class="needs">Needs owner/rep attribution — deals are not assigned to a rep in the Command Center yet.</div></div>
       <div class="kpi-card"><div class="k">30-Day Trend / Opt-Out Rate</div><div class="v na" id="unOptOut">—</div><div class="needs">Needs a 30-day feed — the stats action covers today only, and the opt-out rate is read in the Telnyx portal; no endpoint exposes it.</div></div>
     </div>
     <div class="src">Known fixed costs (billing facts, not a live feed): property data service $129/mo. SMS ≈ $0.021/msg. Neither is a spend feed — cost per lead/deal still needs actual spend over a period.</div>
   </div>
 
   <div style="font-size:11px;color:var(--muted2);line-height:1.6" id="kpiFootnotes">
-    Every number on this page comes from the same sources the Dashboard strip and Conversations page already use — cc-conversations-api ?action=stats for today&rsquo;s messaging, cc-data ?action=overview for outcomes, cc-data ?action=getOpportunities for stage counts. If a source fetch fails, its cells show &ldquo;—&rdquo; with &ldquo;couldn&rsquo;t load&rdquo; — never 0. Refresh re-fetches all three sources.
+    Every number on this page is a Command Center number — today&rsquo;s messaging census, and the one Command Center pipeline behind the Pipeline board, the Dashboard strip and Acquisitions. If a fetch fails its cells say so — never a fake 0. Refresh re-fetches both.
   </div>
 
 </div>
 
 <script>
-'use strict';
-/* ============ KPI DASHBOARD (Nov 28, 2026) ============
-   Single source of truth, same as the Dashboard strip + Conversations:
-   - Today messaging:  cc-conversations-api ?action=stats
-     { date, perMarket: { <market>: { sent, queued, failed, replies,
-       attempts } }, totals: {...} }
-     Attempts identity: attempts = sent + failed + queued. The server
-     computes it that way (Nov 28 fix); this page RECOMPUTES it from
-     sent/failed/queued on every row, so a server/client mismatch can
-     never silently display — a mismatch is flagged in the cell title.
-   - Outcomes:          cc-data ?action=overview
-     { bookedToday, underContract, closedCount, closedVolume,
-       closeRate, closeRateCapped, totalOpps, oppsFetched,
-       errors: { replies, booked, opps }, fetchedAt }
-   - Stage counts:      cc-data ?action=getOpportunities
-     { pipelines, opportunities: [{ stage, status, monetaryValue,
-       createdAt, ... }], total, fetched, capped, errors }
-   No new endpoint is built in this pass. Anything with no feed shows
-   "—" with the reason (see the Not Available Yet panel). Loading is
-   "…" — never a stale 0. A failed fetch shows "—" + "couldn't load". */
-
-var KPI_MARKETS = [
+/* ============ COMMAND CENTER PIPELINE — ONE SOURCE (Dec 10, 2026) ============
+   Every deal number on this page comes from cc-pipeline-api
+   (?action=board): { ok, updatedAt, markets, stages:[{id,label}],
+   deals:[{id,phone,name,address,city,state,zip,market,stageId,
+   lastActivityAt,source,appointmentAt,arv,mao,lao,price,threadId,
+   lat,lng}], counts:{total,byStage,byMarket},
+   bookedToday:{count,names,appointments}, todayAppointments,
+   closed:{count,volume}, underContract:{count,names} }.
+   New-lead cards may be the most recent N with the honest total in
+   counts — counts always win over card counts, and a card list is
+   never passed off as a total. Defensive on field shapes (the
+   endpoint and this page were built in parallel), strict on honesty:
+   missing numbers stay null and render "—", never an invented 0. */
+var CCP_STAGES = [
+  { id: 'new-lead', label: 'New Lead' },
+  { id: 'replied', label: 'Replied / Warm' },
+  { id: 'appointment-set', label: 'Appointment Set' },
+  { id: 'offer-made', label: 'Offer Made' },
+  { id: 'under-contract', label: 'Under Contract' },
+  { id: 'closed', label: 'Closed' }
+];
+var CCP_MARKETS = [
   { id: 'indianapolis', label: 'Indianapolis' },
   { id: 'carolina', label: 'Carolina' },
-  /* Dec 10, 2026 — Troy caught Birmingham missing from this table
-     even though Alabama is an ACTIVE market sending every day: the
-     server stats census returns an 'alabama' perMarket row (and the
-     totals already included it — Dec 10: 997 sent vs 653 for Indy +
-     Carolina), but this list never had the row, so it never rendered.
-     Alabama is a live market: it renders with its real numbers, never
-     "—". Only KC / Cleveland / Florida / Dayton are inactive. */
-  { id: 'alabama', label: 'Birmingham' },
-  { id: 'kansascity', label: 'Kansas City' },
-  { id: 'cleveland', label: 'Cleveland' },
-  { id: 'florida', label: 'Florida' },
-  { id: 'dayton', label: 'Dayton' }
+  { id: 'alabama', label: 'Birmingham' }
 ];
-/* Dayton has no row in the stats census yet (the stats action covers
-   the same markets Conversations lists). It renders "—" with this
-   reason until the server adds a Dayton market — never 0. The Dayton
-   note belongs ONLY on the Dayton row: any OTHER market missing from
-   the census gets the generic reason (Nov 28, 2026 — L13: the Dayton
-   note was stamped on the Indianapolis, Kansas City, Cleveland and
-   Florida rows too). */
-var DAYTON_NO_FEED = 'no Dayton feed in stats yet';
-var NO_FEED_ROW = 'no feed row in stats yet';
-
-var STAGE_BUCKETS = [
-  { key: 'newLead', label: 'New Lead' },
-  { key: 'warm', label: 'Warm / Interested' },
-  { key: 'appt', label: 'Appointment Set' },
-  { key: 'followUp', label: 'Follow Up' },
-  { key: 'offer', label: 'Offer Sent' },
-  { key: 'contract', label: 'Under Contract' },
-  { key: 'closed', label: 'Closed' },
-  { key: 'other', label: 'Other / unclassified' }
-];
-
-function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
-function fmtMoney(n){var v=Number(n);if(!isFinite(v))return '—';return '$'+Math.round(v).toLocaleString('en-US');}
-function fmtInt(n){var v=Number(n);if(!isFinite(v))return '—';return Math.round(v).toLocaleString('en-US');}
-/* pct(n, d) — a rate, or null when the denominator is 0. A null rate
-   renders "—", never 0%: zero attempts is no data, not a 0% reply rate. */
-function pct(n, d){
-  var num = Number(n), den = Number(d);
-  if(!isFinite(num) || !isFinite(den) || den <= 0) return null;
-  return Math.round(num / den * 100);
+function ccpMarketId(m) {
+  var s = String(m || '').toLowerCase().replace(/[^a-z]/g, '');
+  if (s === 'birmingham' || s === 'alabama' || s === 'al') return 'alabama';
+  if (s === 'indianapolis' || s === 'indy' || s === 'in') return 'indianapolis';
+  if (s === 'carolina' || s === 'charlotte' || s === 'greenville' || s === 'nc' || s === 'sc') return 'carolina';
+  return s;
 }
-function pctStr(n, d){var p = pct(n, d);return p == null ? '—' : p + '%';}
-/* attemptsOf — the identity, recomputed client-side from the census. */
-function attemptsOf(r){return (Number(r.sent)||0) + (Number(r.failed)||0) + (Number(r.queued)||0);}
-
-/* ---------- Today: one row per market + totals, from the stats payload.
-   Returns { rows: [...], totals: {...}, date } — pure, tested without
-   the DOM. A market with no perMarket entry (Dayton today) gets
-   missing:true and renders "—" with the reason. */
-function marketRows(stats){
-  var per = (stats && stats.perMarket) || {};
-  var rows = KPI_MARKETS.map(function(m){
-    var r = per[m.id];
-    if(!r) return { id: m.id, label: m.label, missing: true,
-      reason: (m.id === 'dayton') ? DAYTON_NO_FEED : NO_FEED_ROW,
-      sent: null, replies: null, failed: null, queued: null, attempts: null,
-      replyRate: null, failRate: null };
-    var sent = Number(r.sent)||0, replies = Number(r.replies)||0,
-        failed = Number(r.failed)||0, queued = Number(r.queued)||0;
-    var attempts = attemptsOf(r);
-    return { id: m.id, label: m.label, missing: false, reason: null,
-      sent: sent, replies: replies, failed: failed, queued: queued,
-      attempts: attempts,
-      replyRate: pct(replies, sent), failRate: pct(failed, attempts),
-      serverAttempts: (typeof r.attempts === 'number') ? r.attempts : null };
-  });
-  var t = (stats && stats.totals) || null;
-  var totals;
-  if(t){
-    var ts = Number(t.sent)||0, tf = Number(t.failed)||0, tq = Number(t.queued)||0;
-    totals = { sent: ts, replies: Number(t.replies)||0, failed: tf, queued: tq,
-      attempts: attemptsOf(t), replyRate: pct(Number(t.replies)||0, ts),
-      failRate: pct(tf, attemptsOf(t)),
-      serverAttempts: (typeof t.attempts === 'number') ? t.attempts : null };
-  }else{
-    /* No totals object: sum the present markets (missing markets add
-       nothing — they are "—", not 0 — so the total is labelled partial). */
-    var s = { sent: 0, replies: 0, failed: 0, queued: 0 };
-    rows.forEach(function(r){ if(!r.missing){ s.sent += r.sent; s.replies += r.replies; s.failed += r.failed; s.queued += r.queued; } });
-    totals = { sent: s.sent, replies: s.replies, failed: s.failed, queued: s.queued,
-      attempts: s.sent + s.failed + s.queued,
-      replyRate: pct(s.replies, s.sent), failRate: pct(s.failed, s.sent + s.failed + s.queued),
-      serverAttempts: null, partial: rows.some(function(r){ return r.missing; }) };
-  }
-  return { rows: rows, totals: totals, date: (stats && stats.date) || null };
+function ccpMarketLabel(m) {
+  var id = ccpMarketId(m);
+  for (var i = 0; i < CCP_MARKETS.length; i++) if (CCP_MARKETS[i].id === id) return CCP_MARKETS[i].label;
+  return m ? String(m) : '';
 }
-
-/* ---------- Stage counts: bucket getOpportunities rows by stage name.
-   Won status always counts as Closed, whatever the stage name says.
-   Lost / abandoned are excluded from every bucket. Pure, tested. */
-function stageBucket(o){
-  var status = String((o && o.status) || '').toLowerCase();
-  if(status === 'won') return 'closed';
-  var stage = String((o && (o.stage || o.stageName || o.pipelineStageName)) || '').toLowerCase();
-  if(stage.indexOf('under contract') !== -1) return 'contract';
-  if(stage.indexOf('closed') !== -1 || stage.indexOf('sold') !== -1 || stage.indexOf('won') !== -1) return 'closed';
-  if(stage.indexOf('offer') !== -1) return 'offer';
-  if(stage.indexOf('appointment') !== -1) return 'appt';
-  if(stage.indexOf('follow') !== -1) return 'followUp';
-  if(stage.indexOf('warm') !== -1 || stage.indexOf('interested') !== -1 || stage.indexOf('hot') !== -1 || stage.indexOf('qualified') !== -1) return 'warm';
-  if(stage.indexOf('new') !== -1 || stage.indexOf('lead') !== -1) return 'newLead';
-  return 'other';
+function ccpStageLabel(id, stages) {
+  var list = stages || CCP_STAGES;
+  for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i].label;
+  return id || '';
 }
-function stageCounts(oppsPayload){
-  var list = (oppsPayload && oppsPayload.opportunities) || [];
-  var counts = {};
-  STAGE_BUCKETS.forEach(function(b){ counts[b.key] = 0; });
-  var skipped = 0;
-  list.forEach(function(o){
-    var status = String((o && o.status) || '').toLowerCase();
-    if(status === 'lost' || status === 'abandoned'){ skipped += 1; return; }
-    counts[stageBucket(o)] += 1;
-  });
-  var total = 0;
-  STAGE_BUCKETS.forEach(function(b){ total += counts[b.key]; });
-  return { counts: counts, total: total, skipped: skipped,
-    fetched: (oppsPayload && typeof oppsPayload.fetched === 'number') ? oppsPayload.fetched : list.length,
-    totalOpps: (oppsPayload && typeof oppsPayload.total === 'number') ? oppsPayload.total : list.length,
-    capped: !!(oppsPayload && oppsPayload.capped),
-    /* L13: the server flags a short feed (partial) and the client
-       validates fetched === opportunities.length before rendering —
-       a payload that fails either check never paints a transient
-       wrong count (the 0 → 3 → 1,103 flakiness). `mismatch` is the
-       arithmetic the render refuses: buckets + skipped must equal
-       the fetched basis. */
-    partial: !!(oppsPayload && oppsPayload.partial),
-    rateLimited: !!(oppsPayload && oppsPayload.rateLimited),
-    stale: !!(oppsPayload && oppsPayload.stale),
-    mismatch: (oppsPayload && typeof oppsPayload.fetched === 'number')
-      ? (total + skipped !== oppsPayload.fetched) : false };
+function ccpNum(v) {
+  if (v && typeof v === 'object') v = (v.count != null ? v.count : v.total);
+  var n = Number(v);
+  return (v === null || v === undefined || v === '' || !isFinite(n)) ? null : n;
 }
-
-/* ---------- Outcomes: straight from the overview payload. ---------- */
-function outcomeValues(ov){
-  if(!ov) return null;
+function ccpDeal(d) {
+  d = d || {};
   return {
-    booked: Number(ov.bookedToday),
-    underContract: Number(ov.underContract),
-    closed: Number(ov.closedCount),
-    volume: Number(ov.closedVolume),
-    closeRate: Number(ov.closeRate),
-    closeRateCapped: !!ov.closeRateCapped,
-    oppsFetched: Number(ov.oppsFetched),
-    totalOpps: Number(ov.totalOpps)
+    id: String(d.id || d.dealId || d.phone || d.threadId || ''),
+    phone: d.phone || '',
+    name: String(d.name || d.contactName || d.sellerName || '').trim(),
+    address: String(d.address || d.propertyAddress || '').trim(),
+    city: d.city || '', state: d.state || '', zip: d.zip || d.postalCode || '',
+    market: ccpMarketId(d.market),
+    stageId: String(d.stageId || d.stage || ''),
+    lastActivityAt: d.lastActivityAt || d.updatedAt || d.createdAt || d.at || null,
+    createdAt: d.createdAt || d.lastActivityAt || null,
+    source: d.source || '',
+    appointmentAt: d.appointmentAt || null,
+    arv: ccpNum(d.arv), mao: ccpNum(d.mao), lao: ccpNum(d.lao),
+    price: ccpNum(d.price != null ? d.price : d.contractPrice),
+    threadId: d.threadId || '',
+    lat: ccpNum(d.lat != null ? d.lat : d.latitude),
+    lng: ccpNum(d.lng != null ? d.lng : (d.lon != null ? d.lon : d.longitude)),
+    preview: d.preview || d.lastMessage || ''
   };
 }
-
-/* ---------- Render ---------- */
-var kpiState = { stats: null, overview: null, opps: null,
-  statsError: null, overviewError: null, oppsError: null, updatedAt: null };
-
-function setText(id, v){var el = document.getElementById(id);if(el) el.textContent = v;}
-function setHtml(id, v){var el = document.getElementById(id);if(el) el.innerHTML = v;}
-
-function renderLoading(){
-  setText('kpiUpdated', '…');
-  setText('todayDate', '…');
-  setHtml('todayRows', '<tr><td colspan="8" class="loading">Loading…</td></tr>');
-  setHtml('todayTotals', '');
-  setHtml('stageBars', '<div class="loading">Loading…</div>');
-  setHtml('stageRows', '<tr><td colspan="3" class="loading">Loading…</td></tr>');
-  setText('stageCapLabel', '…');
-  ['outBooked','outContract','outClosed','outVolume','outCloseRate'].forEach(function(id){ setText(id, '…'); });
-  setText('outCloseRateNote', 'Closed ÷ fetched opportunities');
+function ccpAppt(a) {
+  a = a || {};
+  return {
+    id: String(a.id || ''), phone: a.phone || '',
+    name: String(a.name || a.contactName || a.sellerName || a.title || '').trim(),
+    title: String(a.title || a.name || a.contactName || 'Seller call').trim(),
+    address: String(a.address || '').trim(),
+    market: ccpMarketId(a.market),
+    startTime: a.appointmentAt || a.startTime || a.start || a.at || a.time || a.when || null,
+    bookedAt: a.bookedAt || a.createdAt || null,
+    threadId: a.threadId || ''
+  };
+}
+function ccpNormalize(d) {
+  if (!d || typeof d !== 'object') return null;
+  var stages = (Array.isArray(d.stages) && d.stages.length)
+    ? d.stages.map(function (s) { return { id: String(s.id || s), label: String(s.label || s.name || s.id || s) }; })
+    : CCP_STAGES.slice();
+  /* The six Command Center stages always render, in order, even if
+     the payload only names the ones with deals. */
+  CCP_STAGES.forEach(function (s) {
+    if (!stages.some(function (x) { return x.id === s.id; })) stages.push(s);
+  });
+  stages.sort(function (a, b) {
+    var ia = CCP_STAGES.findIndex(function (s) { return s.id === a.id; });
+    var ib = CCP_STAGES.findIndex(function (s) { return s.id === b.id; });
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+  var deals = (d.deals || d.cards || []).map(ccpDeal)
+    .filter(function (x) { return x.name || x.address; });
+  var counts = d.counts || {};
+  var byStage = {};
+  Object.keys(counts.byStage || {}).forEach(function (k) { byStage[k] = ccpNum(counts.byStage[k]); });
+  var byMarket = {};
+  Object.keys(counts.byMarket || {}).forEach(function (k) {
+    var v = counts.byMarket[k], entry = { total: ccpNum(v), byStage: null };
+    if (v && typeof v === 'object' && v.byStage) {
+      entry.byStage = {};
+      Object.keys(v.byStage).forEach(function (s) { entry.byStage[s] = ccpNum(v.byStage[s]); });
+    }
+    byMarket[ccpMarketId(k)] = entry;
+  });
+  var bt = d.bookedToday || {};
+  var bookedAppts = (bt.appointments || d.bookedTodayAppointments || []).map(ccpAppt);
+  var bookedNames = (bt.names || []).filter(Boolean);
+  if (!bookedNames.length) bookedNames = bookedAppts.map(function (a) { return a.name; }).filter(Boolean);
+  var today = (d.todayAppointments || d.appointmentsToday || []).map(ccpAppt);
+  var closed = d.closed || {}, uc = d.underContract || {};
+  return {
+    raw: d, stale: !!d.stale, updatedAt: d.updatedAt || d.fetchedAt || null,
+    stages: stages, deals: deals,
+    counts: { total: ccpNum(counts.total), byStage: byStage, byMarket: byMarket },
+    bookedToday: {
+      count: ccpNum(typeof bt === 'number' ? bt : bt.count),
+      names: bookedNames, appointments: bookedAppts
+    },
+    todayAppointments: today,
+    closed: { count: ccpNum(typeof closed === 'number' ? closed : closed.count), volume: ccpNum(closed.volume) },
+    underContract: {
+      count: ccpNum(typeof uc === 'number' ? uc : uc.count),
+      names: (uc.names || []).filter(Boolean)
+    }
+  };
+}
+/* Honest stage total. counts win; card length is only the total when
+   the endpoint sent no count AND the stage is not new-lead (whose
+   cards are a recent slice by design). Market scope needs
+   counts.byMarket[m].byStage — without it the total is null and the
+   UI labels what it shows as cards, never as the market total. */
+function ccpStageTotal(board, stageId, market) {
+  if (!board) return null;
+  if (market) {
+    var m = board.counts.byMarket[ccpMarketId(market)];
+    if (m && m.byStage && m.byStage[stageId] != null) return m.byStage[stageId];
+    if (stageId === 'new-lead') {
+      /* byMarket is a flat total and every other stage is returned
+         in full, so the market's new-lead total is exact arithmetic:
+         market total minus its non-new-lead deals. Sanity-checked
+         against the cards in hand; anything off stays null. */
+      if (!m || m.total == null) return null;
+      var others = board.deals.filter(function (x) { return x.stageId !== 'new-lead' && x.market === ccpMarketId(market); }).length;
+      var cards = board.deals.filter(function (x) { return x.stageId === 'new-lead' && x.market === ccpMarketId(market); }).length;
+      var derived = m.total - others;
+      return derived >= cards ? derived : null;
+    }
+    return board.deals.filter(function (x) { return x.stageId === stageId && x.market === ccpMarketId(market); }).length;
+  }
+  if (board.counts.byStage[stageId] != null) return board.counts.byStage[stageId];
+  if (stageId === 'closed' && board.closed.count != null) return board.closed.count;
+  if (stageId === 'under-contract' && board.underContract.count != null) return board.underContract.count;
+  if (stageId === 'new-lead') return null;
+  return board.deals.filter(function (x) { return x.stageId === stageId; }).length;
+}
+function ccpThreadLink(x) {
+  if (!x) return '';
+  if (x.threadId) return '/conversations.html?thread=' + encodeURIComponent(x.threadId);
+  var d = String(x.phone || '').replace(/\D/g, '');
+  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+  return d.length === 10 ? '/conversations.html?thread=' + encodeURIComponent('1' + d) : '';
+}
+function ccpWhenEt(iso, withDay) {
+  if (!iso) return '';
+  var d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  var t = d.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' });
+  if (!withDay) return t + ' ET';
+  return d.toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' }) + ' ' + t + ' ET';
+}
+async function ccpFetchBoard(timeoutMs, fresh) {
+  var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  var timer = controller ? setTimeout(function () { controller.abort(); }, timeoutMs || 30000) : null;
+  try {
+    var res = await fetch('/.netlify/functions/cc-pipeline-api?action=board' + (fresh ? '&fresh=1' : ''), {
+      credentials: 'include', signal: controller ? controller.signal : undefined
+    });
+    var d = await res.json().catch(function () { return null; });
+    if (!res.ok || !d || d.ok === false) throw new Error((d && (d.error || d.detail)) || ('HTTP ' + res.status));
+    var board = ccpNormalize(d);
+    if (!board) throw new Error('empty pipeline payload');
+    return board;
+  } finally { if (timer) clearTimeout(timer); }
 }
 
+</script>
+<script>
+'use strict';
+/* KPI — two Command Center sources, nothing else (Dec 10, 2026):
+   today's messaging census (cc-conversations-api ?action=stats, the
+   same one Conversations reads) and the one pipeline
+   (cc-pipeline-api ?action=board, the same board Pipeline / the
+   Dashboard strip / Acquisitions read). First paint is loading —
+   never LIVE, never 0 — and a failed fetch says so while keeping
+   the last real numbers on a refresh. */
+var KPI_MARKETS = [
+  { id:'indianapolis', label:'Indianapolis' },
+  { id:'carolina', label:'Carolina' },
+  { id:'alabama', label:'Birmingham' },
+  { id:'kansascity', label:'Kansas City', inactive:true },
+  { id:'cleveland', label:'Cleveland', inactive:true },
+  { id:'florida', label:'Florida', inactive:true },
+  { id:'dayton', label:'Dayton', inactive:true }
+];
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function fmtInt(n){var v=Number(n);return (n==null||!isFinite(v))?'—':Math.round(v).toLocaleString('en-US');}
+function fmtMoney(n){var v=Number(n);return (n==null||!isFinite(v))?'—':'$'+Math.round(v).toLocaleString('en-US');}
+function pct(n,d){var a=Number(n),b=Number(d);return (!isFinite(a)||!isFinite(b)||b<=0)?null:Math.round(a/b*100);}
+function attemptsOf(r){return (Number(r.sent)||0)+(Number(r.failed)||0)+(Number(r.queued)||0);}
+function setText(id,v){var el=document.getElementById(id);if(el)el.textContent=v;}
+function setHtml(id,v){var el=document.getElementById(id);if(el)el.innerHTML=v;}
+
+function marketRows(stats){
+  var per=(stats&&stats.perMarket)||{};
+  var rows=KPI_MARKETS.map(function(m){
+    var r=per[m.id];
+    if(!r) return {id:m.id,label:m.label,missing:true,inactive:!!m.inactive};
+    var sent=Number(r.sent)||0,replies=Number(r.replies)||0,failed=Number(r.failed)||0,queued=Number(r.queued)||0;
+    var attempts=attemptsOf(r);
+    return {id:m.id,label:m.label,missing:false,inactive:!!m.inactive,sent:sent,replies:replies,
+      failed:failed,queued:queued,attempts:attempts,replyRate:pct(replies,sent),failRate:pct(failed,attempts)};
+  });
+  var t=(stats&&stats.totals)||null, totals;
+  if(t){
+    totals={sent:Number(t.sent)||0,replies:Number(t.replies)||0,failed:Number(t.failed)||0,queued:Number(t.queued)||0};
+  }else{
+    totals={sent:0,replies:0,failed:0,queued:0,partial:true};
+    rows.forEach(function(r){if(!r.missing){totals.sent+=r.sent;totals.replies+=r.replies;totals.failed+=r.failed;totals.queued+=r.queued;}});
+  }
+  totals.attempts=totals.sent+totals.failed+totals.queued;
+  totals.replyRate=pct(totals.replies,totals.sent);
+  totals.failRate=pct(totals.failed,totals.attempts);
+  return {rows:rows,totals:totals,date:(stats&&stats.date)||null};
+}
+
+var kpi={stats:null,board:null,statsError:null,boardError:null,loadedAt:null,loading:true};
+
 function renderToday(){
-  var el = document.getElementById('todayRows');
-  if(!el) return;
-  if(kpiState.statsError){
-    var cells = KPI_MARKETS.map(function(m){
-      return '<tr><td>' + esc(m.label) + '</td><td colspan="7" class="na">— couldn\'t load (stats fetch failed)</td></tr>';
-    }).join('');
-    el.innerHTML = cells;
-    setHtml('todayTotals', '<tr class="total"><td>All markets — today</td><td colspan="7" class="na">— couldn\'t load</td></tr>');
-    setText('todayDate', '—');
-    return;
+  if(!kpi.stats){
+    setHtml('todayRows','<tr><td colspan="8" class="loading">'+
+      (kpi.statsError?'— today&rsquo;s messaging could not load ('+esc(kpi.statsError)+'). Tap Refresh.':'Loading today&rsquo;s messaging…')+'</td></tr>');
+    setHtml('todayTotals',''); return;
   }
-  if(!kpiState.stats){
-    setHtml('todayRows', '<tr><td colspan="8" class="loading">Loading…</td></tr>');
-    return;
-  }
-  var res = marketRows(kpiState.stats);
-  setText('todayDate', res.date || 'today');
-  function numCell(v, missing, reason){
-    if(missing) return '<td class="num na" title="' + esc(reason || NO_FEED_ROW) + '">—</td>';
-    return '<td class="num">' + fmtInt(v) + '</td>';
-  }
-  el.innerHTML = res.rows.map(function(r){
-    if(r.missing){
-      return '<tr><td>' + esc(r.label) + '</td>'
-        + '<td colspan="7" class="na">— ' + esc(r.reason) + '</td></tr>';
-    }
-    var flag = (r.serverAttempts != null && r.serverAttempts !== r.attempts)
-      ? ' title="Server reported ' + r.serverAttempts + ' attempts; recomputed ' + r.attempts + ' from Sent + Failed + Queued"'
-      : '';
-    return '<tr><td>' + esc(r.label) + '</td>'
-      + numCell(r.sent) + numCell(r.replies) + numCell(r.failed) + numCell(r.queued)
-      + '<td class="num"' + flag + '>' + fmtInt(r.attempts) + '</td>'
-      + '<td class="num">' + (r.replyRate == null ? '—' : r.replyRate + '%') + '</td>'
-      + '<td class="num">' + (r.failRate == null ? '—' : r.failRate + '%') + '</td></tr>';
-  }).join('');
-  var t = res.totals;
-  var tFlag = (t.serverAttempts != null && t.serverAttempts !== t.attempts)
-    ? ' title="Server reported ' + t.serverAttempts + ' attempts; recomputed ' + t.attempts + '"'
-    : '';
-  setHtml('todayTotals',
-    '<tr class="total"><td>All markets — today' + (t.partial ? ' *' : '') + '</td>'
-    + '<td class="num">' + fmtInt(t.sent) + '</td>'
-    + '<td class="num">' + fmtInt(t.replies) + '</td>'
-    + '<td class="num">' + fmtInt(t.failed) + '</td>'
-    + '<td class="num">' + fmtInt(t.queued) + '</td>'
-    + '<td class="num"' + tFlag + '>' + fmtInt(t.attempts) + '</td>'
-    + '<td class="num">' + (t.replyRate == null ? '—' : t.replyRate + '%') + '</td>'
-    + '<td class="num">' + (t.failRate == null ? '—' : t.failRate + '%') + '</td></tr>');
-  if(t.partial){
-    var src = document.getElementById('srcToday');
-    /* Dec 10, 2026 — the old footnote hardcoded "Dayton has no feed
-       row" even when other markets were the missing ones. Name the
-       markets that actually have no feed row, so Troy never reads a
-       wrong explanation for a partial total. */
-    var missingLabels = res.rows.filter(function(r){ return r.missing; }).map(function(r){ return r.label; });
-    var missingNote = missingLabels.length
-      ? ' * Totals sum the markets with a feed row; ' + missingLabels.join(', ') + ' ha' + (missingLabels.length === 1 ? 's' : 've') + ' no feed row, so ' + (missingLabels.length === 1 ? 'its' : 'their') + ' sends (if any) are not in the total.'
-      : ' * Totals sum the markets with a feed row.';
-    if(src && src.textContent.indexOf('* Totals sum') === -1) src.textContent += missingNote;
-  }
+  var res=marketRows(kpi.stats);
+  setText('todayDate',res.date||'today');
+  function num(v){return '<td class="num">'+fmtInt(v)+'</td>';}
+  function rate(v){return '<td class="num">'+(v==null?'—':v+'%')+'</td>';}
+  setHtml('todayRows',res.rows.map(function(r){
+    if(r.missing) return '<tr><td>'+esc(r.label)+'</td><td colspan="7" class="na">'+(r.inactive?'INACTIVE':'— no messaging row today')+'</td></tr>';
+    return '<tr><td>'+esc(r.label)+(r.inactive?' <span class="na" style="font-size:11px">INACTIVE</span>':'')+'</td>'+
+      num(r.sent)+num(r.replies)+num(r.failed)+num(r.queued)+num(r.attempts)+rate(r.replyRate)+rate(r.failRate)+'</tr>';
+  }).join(''));
+  var t=res.totals;
+  setHtml('todayTotals','<tr class="total"><td>All markets — today'+(t.partial?' *':'')+'</td>'+
+    num(t.sent)+num(t.replies)+num(t.failed)+num(t.queued)+num(t.attempts)+rate(t.replyRate)+rate(t.failRate)+'</tr>');
 }
 
 function renderStages(){
-  var barsEl = document.getElementById('stageBars');
-  var rowsEl = document.getElementById('stageRows');
-  if(!barsEl || !rowsEl) return;
-  if(kpiState.oppsError){
-    barsEl.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:10px">— couldn\'t load (old-system opportunities feed did not answer — Refresh in a minute)</div>';
-    rowsEl.innerHTML = '<tr><td colspan="3" class="na">— couldn\'t load</td></tr>';
-    setText('stageCapLabel', '— couldn\'t load');
+  var b=kpi.board;
+  if(!b){
+    var msg=kpi.boardError?'— pipeline could not load ('+esc(kpi.boardError)+'). Tap Refresh.':'Loading your pipeline…';
+    setHtml('stageBars','<div class="loading">'+msg+'</div>');
+    setHtml('stageRows','<tr><td colspan="3" class="loading">'+msg+'</td></tr>');
+    setText('stageCapLabel',kpi.boardError?'— could not load':'…');
     return;
   }
-  if(!kpiState.opps){
-    barsEl.innerHTML = '<div class="loading">Loading…</div>';
-    rowsEl.innerHTML = '<tr><td colspan="3" class="loading">Loading…</td></tr>';
-    return;
-  }
-  var res = stageCounts(kpiState.opps);
-  /* Dec 10, 2026: calm, plain basis — the old-system feed is capped
-     by design and sometimes partial/rate-limited. Say exactly what
-     the counts cover; never a red error for a known cap, and never
-     a partial slice dressed as the full total. */
-  setText('stageCapLabel', (res.capped
-    ? '· showing newest ' + fmtInt(res.fetched) + ' of ' + fmtInt(res.totalOpps) + ' deals — old-system feed is capped, counts cover the deals shown only'
-    : '· ' + fmtInt(res.fetched) + ' opportunities')
-    + (res.partial ? ' · partial pull' + (res.rateLimited ? ' (old-system rate limit — not retried into the same window)' : '') + ', some pages did not load' : '')
-    + (res.stale ? ' · last good pull shown — old-system feed is limited right now' : ''));
-  var max = 1;
-  STAGE_BUCKETS.forEach(function(b){ if(res.counts[b.key] > max) max = res.counts[b.key]; });
-  barsEl.innerHTML = STAGE_BUCKETS.map(function(b){
-    var n = res.counts[b.key];
-    var w = Math.round(n / max * 100);
-    return '<div class="stage-bar"><span>' + esc(b.label) + '</span>'
-      + '<span class="track"><span class="fill" style="display:block;width:' + w + '%"></span></span>'
-      + '<span class="cnt">' + fmtInt(n) + '</span></div>';
-  }).join('');
-  rowsEl.innerHTML = STAGE_BUCKETS.map(function(b){
-    var n = res.counts[b.key];
-    var share = res.total > 0 ? Math.round(n / res.total * 100) + '%' : '—';
-    return '<tr><td>' + esc(b.label) + '</td><td class="num">' + fmtInt(n) + '</td><td class="num">' + share + '</td></tr>';
-  }).join('')
-    + '<tr class="total"><td>Total (fetched)</td><td class="num">' + fmtInt(res.total) + '</td><td class="num">100%</td></tr>'
-    + (res.skipped ? '<tr><td colspan="3" class="na" style="font-size:11px">Excluded: ' + res.skipped + ' lost / abandoned (not counted in any bucket).</td></tr>' : '');
+  var rows=b.stages.map(function(s){return {stage:s,n:ccpStageTotal(b,s.id)};});
+  var known=rows.filter(function(r){return r.n!=null;});
+  var sum=known.reduce(function(a,r){return a+r.n;},0);
+  var total=(b.counts.total!=null)?b.counts.total:(known.length===rows.length?sum:null);
+  setText('stageCapLabel',total!=null?'· '+fmtInt(total)+' Command Center deals':'· Command Center deals');
+  var max=Math.max(1,Math.max.apply(null,known.map(function(r){return r.n;}).concat([1])));
+  setHtml('stageBars',rows.map(function(r){
+    return '<div class="stage-bar"><span>'+esc(r.stage.label)+'</span>'+
+      '<span class="track"><span class="fill" style="display:block;width:'+(r.n==null?0:Math.round(r.n/max*100))+'%"></span></span>'+
+      '<span class="cnt">'+fmtInt(r.n)+'</span></div>';
+  }).join(''));
+  setHtml('stageRows',rows.map(function(r){
+    return '<tr><td><a href="/pipeline.html" style="color:inherit;text-decoration:none">'+esc(r.stage.label)+' →</a></td>'+
+      '<td class="num">'+fmtInt(r.n)+'</td><td class="num">'+(r.n!=null&&total?Math.round(r.n/total*100)+'%':'—')+'</td></tr>';
+  }).join('')+(total!=null?'<tr class="total"><td>Total</td><td class="num">'+fmtInt(total)+'</td><td class="num">100%</td></tr>':''));
 }
 
 function renderOutcomes(){
-  var ids = ['outBooked','outContract','outClosed','outVolume','outCloseRate'];
-  if(kpiState.overviewError){
-    ids.forEach(function(id){ setText(id, '—'); });
-    setText('outBookedNote', 'couldn\'t load (overview fetch failed)');
-    setText('outCloseRateNote', 'couldn\'t load (overview fetch failed)');
+  var b=kpi.board, ids=['outBooked','outContract','outClosed','outVolume','outToday'];
+  if(!b){
+    ids.forEach(function(id){setText(id,kpi.boardError?'—':'…');});
+    if(kpi.boardError) setText('outBookedNote','Pipeline could not load — tap Refresh.');
     return;
   }
-  if(!kpiState.overview){
-    ids.forEach(function(id){ setText(id, '…'); });
-    return;
-  }
-  var v = outcomeValues(kpiState.overview);
-  setText('outBooked', fmtInt(v.booked));
-  setText('outContract', fmtInt(v.underContract));
-  setText('outClosed', fmtInt(v.closed));
-  setText('outVolume', fmtMoney(v.volume));
-  setText('outCloseRate', (isFinite(v.closeRate) ? v.closeRate + '%' : '—'));
-  var closeNote = v.closeRateCapped
-    ? 'Closed ÷ fetched opportunities · first ' + fmtInt(v.oppsFetched) + ' of ' + fmtInt(v.totalOpps) + ' opps — old-system feed is capped'
-    : 'Closed ÷ fetched opportunities · ' + fmtInt(v.oppsFetched) + ' opps';
-  /* Dec 10, 2026: a capped/partial old-system slice is a known limit,
-     not an error banner — and it belongs on the deal counts, not
-     stamped over Booked Today's note (the old code put the raw
-     "opps feed error: 1 page failed…" there). */
-  setText('outBookedNote', 'Appointments booked today (ET) — Command Center calendar'
-    + (typeof kpiState.overview.happeningToday === 'number' ? ' · ' + kpiState.overview.happeningToday + ' happening today' : ''));
-  var ovErr = (kpiState.overview.errors || {}).opps;
-  if(ovErr || kpiState.overview.rateLimited)
-    closeNote += ' · partial pull' + (kpiState.overview.rateLimited ? ' (old-system rate limit)' : '') + ' — under-contract / closed counts cover the fetched deals only, not the full total';
-  setText('outCloseRateNote', closeNote);
-}
-
-function renderUpdated(){
-  if(kpiState.updatedAt){
-    var d = new Date(kpiState.updatedAt);
-    var hh = String(d.getHours()).padStart(2, '0');
-    var mm = String(d.getMinutes()).padStart(2, '0');
-    setText('kpiUpdated', hh + ':' + mm);
-  }else{
-    setText('kpiUpdated', '…');
-  }
+  var booked=b.bookedToday;
+  setText('outBooked',fmtInt(booked.count!=null?booked.count:(booked.appointments.length||null)));
+  /* Names ON the tile (Troy, Dec 10) — a bare count made him go
+     hunting for who booked. */
+  setText('outBookedNote',booked.names.length
+    ? booked.names.join(' · ')
+    : ((booked.count===0)?'Nobody booked yet today (ET)':'Booked today (ET) — Command Center calendar'));
+  setText('outToday',fmtInt(b.todayAppointments.length));
+  setText('outTodayNote',b.todayAppointments.length
+    ? b.todayAppointments.map(function(a){return (a.name||a.title)+(a.startTime?' '+ccpWhenEt(a.startTime):'');}).join(' · ')
+    : 'Nothing happening today (ET)');
+  var uc=ccpStageTotal(b,'under-contract');
+  setText('outContract',fmtInt(uc));
+  var ucNames=b.underContract.names.length?b.underContract.names
+    : b.deals.filter(function(d){return d.stageId==='under-contract';}).map(function(d){return d.name||d.address;}).filter(Boolean);
+  setText('outContractNote',ucNames.length?ucNames.join(' · '):'Signed purchase contracts');
+  setText('outClosed',fmtInt(ccpStageTotal(b,'closed')));
+  setText('outVolume',b.closed.volume?fmtMoney(b.closed.volume):(b.closed.count===0?'$0':'—'));
 }
 
 function renderAll(){
-  renderToday();
-  renderStages();
-  renderOutcomes();
-  renderUpdated();
+  renderToday(); renderStages(); renderOutcomes();
+  var label=document.getElementById('liveLabel'), dot=document.getElementById('liveDot');
+  var btn=document.getElementById('kpiRefresh');
+  if(btn){btn.disabled=kpi.loading;btn.textContent=kpi.loading?'↻ Loading…':'↻ Refresh';}
+  if(kpi.loading && !kpi.loadedAt){ if(label)label.textContent='Loading…'; }
+  else if(kpi.board||kpi.stats){
+    if(label)label.textContent=(kpi.boardError||kpi.statsError)?'PARTIAL':'LIVE';
+    if(dot){dot.style.background='';dot.style.boxShadow='';}
+  } else if(label) label.textContent='COULD NOT LOAD';
+  setText('kpiUpdated',kpi.loadedAt?ccpWhenEt(kpi.loadedAt):'…');
 }
 
-/* ---------- Load: all three sources in parallel; each fails soft on
-   its own so one dead feed never blanks the other two.
-   L13 (Nov 28, 2026): the Pipeline fetched count read 0 → 3 → 1,103
-   across loads — a partial/stale payload painting over good numbers.
-   Three guards, all in this loader:
-   (1) generation: every loadKpi() bumps kpiLoadGen; a fetch that
-       resolves after a newer load started is stale and never repaints.
-   (2) validation: the opportunities payload must be complete —
-       no `partial` flag, no errors.opps, and opportunities[].length
-       === fetched. Anything short is a failed load, not a number.
-   (3) keep-last-good: a failed fetch never blanks numbers already
-       on screen; only a first load with nothing to show renders the
-       "couldn't load" state. Refresh therefore never flashes 0/3. */
-var kpiLoadGen = 0;
+var kpiGen=0;
 async function loadKpi(){
-  var gen = ++kpiLoadGen;
-  var hadData = !!(kpiState.stats || kpiState.overview || kpiState.opps);
-  if(!hadData) renderLoading();
-  var done = 0;
-  function tick(){
-    done += 1;
-    if(done >= 3 && gen === kpiLoadGen){
-      kpiState.updatedAt = Date.now();
-      renderAll();
-    }
-  }
-  function stale(){ return gen !== kpiLoadGen; }
-  var pStats = (async function(){
+  var gen=++kpiGen;
+  kpi.loading=true; renderAll();
+  var pStats=(async function(){
     try{
-      var r1 = await fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials: 'include' });
-      var d1 = await r1.json();
-      if(!d1 || (!d1.perMarket && !d1.totals)) throw new Error('stats payload missing perMarket/totals');
-      if(stale()) return;
-      kpiState.stats = d1; kpiState.statsError = null;
-    }catch(e){
-      if(stale()) return;
-      if(!kpiState.stats){ kpiState.stats = null; kpiState.statsError = String((e && e.message) || e); }
-    }
-    if(!stale()) renderToday();
-    tick();
+      var r=await fetch('/.netlify/functions/cc-conversations-api?action=stats',{credentials:'include'});
+      var d=await r.json();
+      if(!d||(!d.perMarket&&!d.totals)) throw new Error('no messaging census in the answer');
+      if(gen!==kpiGen)return;
+      kpi.stats=d; kpi.statsError=null;
+    }catch(e){ if(gen===kpiGen) kpi.statsError=String((e&&e.message)||e).slice(0,70); }
   })();
-  /* Dec 10, 2026 — 429 storm root cause on this page: overview and
-     getOpportunities fired IN PARALLEL, two of the heaviest old-system
-     pulls at once (a cold overview is ~150 HighLevel calls, the full
-     pull ~220, against a 100-per-10s cap). The stats census (Command
-     Center store) still runs in parallel; the two cc-data pulls now
-     run one after the other, and the server caches/dedupes on top. */
-  async function loadOverview(){
+  var pBoard=(async function(){
     try{
-      var r2 = await fetch('/.netlify/functions/cc-data?action=overview', { credentials: 'include' });
-      var d2 = await r2.json();
-      if(!d2 || d2.ok === false) throw new Error((d2 && d2.error) || 'overview not ok');
-      if(stale()) return;
-      kpiState.overview = d2; kpiState.overviewError = null;
-    }catch(e){
-      if(stale()) return;
-      if(!kpiState.overview){ kpiState.overview = null; kpiState.overviewError = String((e && e.message) || e); }
-    }
-    if(!stale()) renderOutcomes();
-    tick();
-  }
-  async function loadOpps(){
-    /* Dec 10, 2026 — Troy: Pipeline "couldn't load" on first load,
-       loaded on refresh. Root cause chain: cc-data had no Netlify
-       timeout binding (10 s default vs a 20-page HighLevel pull +
-       8 s enrichment), one flaky search page flagged the whole feed
-       partial, and the server cached that failed slice for 120 s.
-       Server fixes ride with this: 26 s timeout, one fast-page
-       retry, partial slices never cached. Client side, the strict
-       L13 validation STAYS (a partial / errored / mismatched feed
-       is never painted as a final count) — but a failed first
-       attempt now retries itself once after a short pause, so a
-       transient flake heals on the same load instead of waiting
-       for Troy to hit Refresh. Two failures in a row keep the
-       honest "couldn't load" / keep-last-good behavior. */
-    async function fetchOppsOnce(){
-      var r3 = await fetch('/.netlify/functions/cc-data?action=getOpportunities', { credentials: 'include' });
-      var d3 = await r3.json();
-      if(!d3 || !Array.isArray(d3.opportunities)) throw new Error('opportunities payload missing opportunities[]');
-      /* Same feed as the Pipeline board, same validation the board
-         applies: a partial feed, a feed error, or a payload whose
-         opportunities[] disagrees with its own fetched count is a
-         failed load — never a transient wrong number on screen. */
-      if(typeof d3.fetched === 'number' && d3.opportunities.length !== d3.fetched)
-        throw new Error('opportunities payload mismatch — ' + d3.opportunities.length + ' rows for fetched ' + d3.fetched);
-      /* Dec 10, 2026 evening: a COHERENT partial (rows === fetched,
-         real rows on board) renders labelled partial — rejecting it
-         outright left Troy a red "couldn't load" for a known capped
-         old-system feed, then auto-retried into the same rate-limit
-         window. Still refused: a partial with NO rows, and a feed
-         error that is not a labelled partial pull (the L13 transient
-         shapes) — those are failed loads, never numbers. */
-      if(d3.partial && d3.opportunities.length > 0) return d3;
-      if(d3.partial || (d3.errors && d3.errors.opps)){
-        var feedErr = new Error('opportunities feed ' + (d3.partial ? 'partial with no rows' : 'error: ' + String(d3.errors.opps).slice(0, 80)));
-        feedErr.rateLimited = !!d3.rateLimited;
-        throw feedErr;
-      }
-      return d3;
-    }
-    try{
-      var d3;
-      try{
-        d3 = await fetchOppsOnce();
-      }catch(firstErr){
-        if(stale()) return;
-        /* A rate-limited feed is never auto-retried (Dec 10, 2026):
-           1.2 s later is inside the same burst window. Transient
-           non-429 flakes keep the one retry. */
-        if(firstErr && firstErr.rateLimited) throw firstErr;
-        await new Promise(function(resolve){ setTimeout(resolve, 1200); });
-        if(stale()) return;
-        d3 = await fetchOppsOnce();
-      }
-      if(stale()) return;
-      /* A partial refresh never replaces good counts already on
-         screen — keep them, labelled as the last good pull. */
-      if(d3.partial && kpiState.opps && !kpiState.opps.partial){
-        kpiState.opps = Object.assign({}, kpiState.opps, { stale: true, rateLimited: !!d3.rateLimited });
-      }else{
-        kpiState.opps = d3;
-      }
-      kpiState.oppsError = null;
-    }catch(e){
-      if(stale()) return;
-      if(!kpiState.opps){ kpiState.opps = null; kpiState.oppsError = String((e && e.message) || e); }
-    }
-    if(!stale()) renderStages();
-    tick();
-  }
-  await Promise.all([pStats, (async function(){ await loadOverview(); await loadOpps(); })()]);
+      var b=await ccpFetchBoard(30000);
+      if(gen!==kpiGen)return;
+      kpi.board=b; kpi.boardError=null;
+    }catch(e){ if(gen===kpiGen) kpi.boardError=(e&&e.name==='AbortError')?'timed out':String((e&&e.message)||e).slice(0,70); }
+  })();
+  await Promise.all([pStats,pBoard]);
+  if(gen!==kpiGen)return;
+  kpi.loading=false;
+  if(kpi.board||kpi.stats) kpi.loadedAt=new Date().toISOString();
+  renderAll();
 }
-
-if(typeof document !== 'undefined'){
-  var refreshBtn = document.getElementById('kpiRefresh');
-  if(refreshBtn && refreshBtn.addEventListener) refreshBtn.addEventListener('click', loadKpi);
-  if(document.addEventListener) document.addEventListener('DOMContentLoaded', loadKpi);
-  renderLoading();
-}
+document.getElementById('kpiRefresh').addEventListener('click',loadKpi);
+renderAll();
+loadKpi();
 </script>
 </body>
 </html>

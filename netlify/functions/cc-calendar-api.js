@@ -108,13 +108,13 @@ function publicAppt(a) {
     city: a.city || '',
     state: a.state || '',
     postalCode: a.postalCode || a.zip || '',
-    // HL sync state (Nov 27, P0-4): the page renders a badge from
-    // these — a Blobs-only booking must be visibly different from a
-    // synced one. hlSync: 'ok' | 'failed' | 'skipped-no-config' |
-    // undefined (pre-sync records); hlError carries the failure.
-    hlSync: a.hlSync || null,
-    hlError: a.hlError || null,
-    hlEventId: a.hlEventId || null,
+    // CC only (Dec 10, 2026): no legacy sync state rides the payload.
+    market: a.market || '',
+    calendarId: a.calendarId || 'seller-calls',
+    contactId: a.contactId || null,
+    startMs: a.startMs != null ? a.startMs : null,
+    endMs: a.endMs != null ? a.endMs : null,
+    createdAt: a.createdAt != null ? a.createdAt : null,
   };
 }
 
@@ -214,67 +214,13 @@ exports.handler = async (event) => {
         },
         event
       );
-      return ok({ ok: true, appointment });
+      return ok({ ok: true, appointment: publicAppt(appointment) });
     }
 
     if (action === 'reconcile') {
-      // Reconcile pre-Nov-27 Blobs-only bookings (Nov 27, P1-7): for
-      // every Blobs booking with no hlEventId, search the HL events
-      // in the booking's day window and match by contact phone + start
-      // time; matches get hlEventId + hlSync 'ok' stamped. REPORT
-      // ONLY — nothing is ever auto-cancelled here; unmatched
-      // bookings are returned for a human to chase.
-      const listBlobs = typeof store.listBlobsAppointments === 'function'
-        ? (r) => store.listBlobsAppointments(r, event)
-        : async (r) => (await store.listAppointments(r, event)).filter((a) => a.source !== 'highlevel');
-      const stamp = typeof store.stampHlSync === 'function'
-        ? (id, patch) => store.stampHlSync(id, patch, event)
-        : null;
-      if (!stamp) return serverError('cc-appointments.js does not expose stampHlSync yet');
-      const allBlobs = await listBlobs({ fromMs: 0, toMs: Date.now() + 366 * 24 * 60 * 60 * 1000 });
-      const claimed = new Set((allBlobs || []).map((r) => r.hlEventId).filter(Boolean));
-      const pending = (allBlobs || []).filter((r) => {
-        if (r.hlEventId) return false;
-        const st = String(r.status || '').toLowerCase();
-        return st !== 'cancelled' && st !== 'invalid' && r.startMs != null;
-      });
-      // Group by ET calendar day so each day costs one HL list call.
-      const byDay = new Map();
-      for (const r of pending) {
-        const p = slots.zonedParts(Number(r.startMs));
-        const dayStart = slots.zonedTimeToUtc({ year: p.year, month: p.month, day: p.day, hour: 0, minute: 0 });
-        if (!byDay.has(dayStart)) byDay.set(dayStart, []);
-        byDay.get(dayStart).push(r);
-      }
-      const matchedIds = [];
-      const unmatched = [];
-      for (const [dayStart, recs] of byDay) {
-        let merged = [];
-        try {
-          merged = await store.listAppointments({ fromMs: dayStart, toMs: dayStart + 24 * 60 * 60 * 1000 }, event);
-        } catch (e) {
-          merged = [];
-        }
-        const hlEvents = (merged || []).filter((r) => r.source === 'highlevel' && r.hlEventId && !claimed.has(r.hlEventId));
-        for (const rec of recs) {
-          const recPhone = lib.digitsOnly(rec.phone || '');
-          const hit = hlEvents.find((h) => {
-            if (claimed.has(h.hlEventId)) return false;
-            const hp = lib.digitsOnly(h.phone || '');
-            if (!hp || !recPhone || hp !== recPhone) return false;
-            // Same start, allowing 60s of HL timestamp rounding.
-            return Math.abs(Number(h.startMs) - Number(rec.startMs)) <= 60000;
-          });
-          if (hit) {
-            claimed.add(hit.hlEventId);
-            await stamp(rec.id, { hlEventId: hit.hlEventId, hlSync: 'ok', hlError: null });
-            matchedIds.push(rec.id);
-          } else {
-            unmatched.push({ id: rec.id, phone: rec.phone || '', name: rec.name || '', startISO: rec.startISO || null });
-          }
-        }
-      }
-      return ok({ matched: matchedIds.length, matchedIds, unmatched });
+      // Retired Dec 10, 2026 (CC only): the CC store is the calendar
+      // and the one-time legacy import lives in cc-appointments.
+      return ok({ ok: true, retired: true, matched: 0, matchedIds: [], unmatched: [] });
     }
 
     if (action === 'cancel') {
@@ -318,7 +264,6 @@ exports.handler = async (event) => {
     // HL failures must surface as HL failures (Nov 27: a duplicate-contact
     // 400 was relabelled "Calendar storage is not ready yet" and cost a
     // retest round). Only genuine store failures get the 503.
-    if (/^HL \d{3}:/.test(msg)) return json(502, { error: msg.slice(0, 300) });
     // Dec 2, 2026 — R2: the booking fail-closed guard throws a
     // validation error ("booking requires a property address…") that
     // used to be relabelled 503 "Calendar storage is not ready yet"

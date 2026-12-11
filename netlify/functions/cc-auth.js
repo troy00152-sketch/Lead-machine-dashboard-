@@ -24,6 +24,13 @@ const crypto = require('crypto');
 
 const FULL_COOKIE = 'lm_auth';
 const IRISH_COOKIE = 'lm_irish';
+// Who is signed in (Dec 10, 2026): 'lm_user' = "<expiry>.<user>.<sig>",
+// sig = HMAC-SHA256 hex of "<expiry>.user.<user>". Identity ONLY —
+// the tier cookies above still decide access, byte for byte as
+// before, so existing sessions keep working and simply read as
+// their tier's default person (full -> troy, irish -> irish).
+const USER_COOKIE = 'lm_user';
+const KNOWN_USERS = ['troy', 'paula', 'irish'];
 
 function getCookie(header, name) {
   if (!header) return null;
@@ -79,6 +86,27 @@ function authTier(event) {
   return null;
 }
 
+function verifyUserCookie(cookie, secret) {
+  if (!cookie || !secret) return null;
+  const parts = String(cookie).split('.');
+  if (parts.length !== 3 || !KNOWN_USERS.includes(parts[1])) return null;
+  const exp = parseInt(parts[0], 10);
+  if (!Number.isFinite(exp) || exp * 1000 < Date.now()) return null;
+  return safeEqualHex(parts[2], hmacHex(secret, parts[0] + '.user.' + parts[1])) ? parts[1] : null;
+}
+
+// userId(event) -> 'troy' | 'paula' | 'irish' | null. The tier is
+// the authority: a calling session is always Irish whatever lm_user
+// says, and a full session can only be Troy or Paula.
+function userId(event) {
+  const tier = authTier(event);
+  if (!tier) return null;
+  if (tier === 'irish') return 'irish';
+  const headers = (event && event.headers) || {};
+  const u = verifyUserCookie(getCookie(headers.cookie || headers.Cookie || '', USER_COOKIE), authSecret());
+  return u === 'paula' ? 'paula' : 'troy';
+}
+
 function isAdmin(event) {
   return authTier(event) === 'full';
 }
@@ -86,4 +114,4 @@ function isIrish(event) {
   return authTier(event) === 'irish';
 }
 
-module.exports = { authTier, isAdmin, isIrish, FULL_COOKIE, IRISH_COOKIE };
+module.exports = { authTier, userId, isAdmin, isIrish, FULL_COOKIE, IRISH_COOKIE, USER_COOKIE, KNOWN_USERS };

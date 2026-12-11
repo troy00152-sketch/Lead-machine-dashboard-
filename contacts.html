@@ -160,7 +160,6 @@
   <div class="tabs">
     <button class="tab active" data-tab="contacts" type="button">Contacts</button>
     <button class="tab" data-tab="smart" type="button">Smart Lists</button>
-    <button class="tab" data-tab="fields" type="button">Custom Fields</button>
     <button class="tab" data-tab="tasks" type="button">Tasks</button>
   </div>
 
@@ -208,7 +207,7 @@
       <div id="listEmpty" class="empty" hidden></div>
       <div class="pager" id="listPager" hidden></div>
     </div>
-    <p class="muted">Sources: Command Center contacts (workflow enrollments — the same records the bots and workflows read) merged with My Leads from the Dashboard and with conversation threads — a phone with a thread but no enrollment or lead row appears as “Thread only”. Rows marked “Lead only” are not in the CRM yet; tag and field edits on those save to the lead, and “Add to workflow” enrolls them for real. “Thread only” rows have no enrollment yet: add one to a workflow first, then tags, notes and details save to the enrollment record. Delete removes the Command Center record only — it never deletes the CRM contact.</p>
+    <p class="muted">Sources: Command Center contacts (workflow enrollments — the same records the bots and workflows read) merged with My Leads from the Dashboard and with conversation threads — a phone with a thread but no enrollment or lead row appears as “Thread only”. Rows marked “Lead only” are not enrolled yet; tag and field edits on those save to the lead, and “Add to workflow” enrolls them for real. “Thread only” rows have no enrollment yet: add one to a workflow first, then tags, notes and details save to the enrollment record. Delete removes the Command Center record.</p>
 
     <div class="card" id="enrollCard">
       <h2>Enroll CSV — add leads to a workflow</h2>
@@ -252,15 +251,6 @@
       <h2>Smart Lists</h2>
       <div id="smartListBody"><div class="empty">No smart lists saved yet. Set filters on the Contacts tab and use “Save as Smart List”.</div></div>
       <p class="muted">A smart list is a saved filter set (search, market, tag, stage, DND). Click one to re-apply it to the Contacts tab. Smart lists are saved in this browser, like the Dashboard's other list settings.</p>
-    </div>
-  </section>
-
-  <!-- ============ CUSTOM FIELDS TAB ============ -->
-  <section id="tab-fields" hidden>
-    <div class="card">
-      <h2>Custom Fields — CRM</h2>
-      <div id="fieldsBody"><div class="empty">Open this tab to load the field list.</div></div>
-      <p class="muted">Field definitions (name + type) come live from the CRM. Each contact's values show in the contact detail under “CRM record”. Field definitions are managed in the CRM, so this list is read-only here.</p>
     </div>
   </section>
 
@@ -310,7 +300,7 @@
   <div class="modal">
     <h3 id="delTitle">Delete this contact?</h3>
     <div id="delPreview"></div>
-    <div class="note">This removes the Command Center record only — it never deletes the CRM contact. This can't be undone.</div>
+    <div class="note">This removes the Command Center record. This can't be undone.</div>
     <div class="actions">
       <button class="btn" id="delCancel" type="button">Cancel</button>
       <button class="btn danger" id="delConfirm" type="button">Delete contact</button>
@@ -875,9 +865,6 @@ function enrollPost(body) {
 function convPost(body) {
   return api('cc-conversations-api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 }
-function dataGet(action, extra) {
-  return api('cc-data?action=' + encodeURIComponent(action) + (extra || ''));
-}
 async function wfList() {
   var r = await api('cc-workflows-api?action=list');
   return (r.data && r.data.workflows) || [];
@@ -1276,10 +1263,9 @@ function selectedRows() {
 document.querySelectorAll('.tab').forEach(function (btn) {
   btn.addEventListener('click', function () {
     document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('active', b === btn); });
-    ['contacts', 'smart', 'fields', 'tasks'].forEach(function (t) {
+    ['contacts', 'smart', 'tasks'].forEach(function (t) {
       document.getElementById('tab-' + t).hidden = t !== btn.dataset.tab;
     });
-    if (btn.dataset.tab === 'fields') loadFields();
     if (btn.dataset.tab === 'smart') renderSmartListTab();
     if (btn.dataset.tab === 'tasks') {
       if (state.taskContactsStale) { populateTaskContacts(); state.taskContactsStale = false; }
@@ -1878,7 +1864,7 @@ function dndSectionHtml() {
   var r = state.detail;
   if (!r || r.source === 'lead' || r.source === 'thread') {
     return '<div class="dnd-box"><h3>🚫 Do Not Contact</h3>' +
-      '<div class="dnd-state">This contact has no Command Center enrollment yet, so there is no DND record here. Add it to a workflow first — DND then lives on the CRM contact, same as the CRM.</div></div>';
+      '<div class="dnd-state">This contact has no Command Center enrollment yet, so there is no DND record here. Add it to a workflow first — DND then lives on the Command Center record.</div></div>';
   }
   if (!d || !d.channels) return '<div class="dnd-box"><h3>🚫 Do Not Contact</h3><div class="dnd-state">Loading…</div></div>';
   var ch = d.channels;
@@ -1904,7 +1890,7 @@ function dndSectionHtml() {
   return '<div class="dnd-box"><h3>🚫 Do Not Contact</h3>' + pill +
     '<div class="dnd-state">' + esc(line) + '</div>' + rows +
     (actions ? '<div class="dnd-actions">' + actions + '</div>' : '') +
-    '<div class="dnd-state">Same as the DND panel in the CRM — takes effect right away.</div></div>';
+    '<div class="dnd-state">Takes effect right away — the bot and the workflows honor it immediately.</div></div>';
 }
 async function setDnd(channels) {
   var r = state.detail;
@@ -1959,10 +1945,10 @@ function renderDrawer() {
   if (r.market) pills += ' <span class="pill">' + esc(workflowName(r.market)) + '</span>';
   if (r.stage) pills += ' <span class="pill">' + esc(r.stage) + '</span>';
   pills += r.source === 'lead'
-    ? ' <span class="pill amber">Lead only — not in CRM</span>'
+    ? ' <span class="pill amber">Lead only — not enrolled yet</span>'
     : r.source === 'thread'
     ? ' <span class="pill amber">Thread only — no enrollment yet</span>'
-    : ' <span class="pill green">CRM contact</span>';
+    : ' <span class="pill green">Command Center contact</span>';
   var tagChips = (r.tags || []).map(function (t) {
     return '<span class="tagchip">' + esc(t) + '<button class="x" type="button" data-untag="' + esc(t) + '" title="Remove tag">×</button></span>';
   }).join('') || '<span class="muted">No tags</span>';
@@ -2016,7 +2002,7 @@ function renderDrawer() {
       fieldInput('dLao', 'LAO', r.pricing && r.pricing.lao) +
     '</div>' +
     '<div class="muted" style="margin-top:6px">Legal description is required before any contract goes out — the contract-send hard lock. It renders in the contract from this field.</div>' +
-    '<div class="muted" style="margin-top:4px">APN, ARV, MAO and LAO were missing from this detail — they now save to the CRM custom fields of the same names.</div>' +
+    '<div class="muted" style="margin-top:4px">APN, ARV, MAO and LAO were missing from this detail — they save on the Command Center record.</div>' +
     '</details>' +
     '<div style="margin-top:10px"><button class="btn small primary" id="btnSaveFields" type="button">Save details</button> ' +
     '<button class="btn small" id="btnSendContract" type="button">✍️ Send contract</button></div>' +
@@ -2030,9 +2016,8 @@ function renderDrawer() {
     '<button class="btn small" id="btnAddWfDetail" type="button">Add to workflow</button></div>' +
     '<h3>Appointments</h3><div id="apptBox"><div class="muted">Loading…</div></div>' +
     pricing +
-    '<h3>CRM record</h3><div id="hlBox"><div class="muted">Loading…</div></div>' +
     '<h3>Conversation</h3><div id="convBox"><div class="muted">Loading…</div></div>' +
-    '<h3>Opportunities</h3><div id="oppBox"><div class="muted">Loading…</div></div>' +
+    '<h3>Deal</h3><div id="oppBox"><div class="muted">Loading…</div></div>' +
     '<h3>Notes</h3><div id="notesList">' + notes + '</div>' +
     '<div class="filters" style="margin-top:8px"><input id="dNoteInput" type="text" placeholder="Add a note…" style="flex:1">' +
     '<button class="btn small" id="btnAddNote" type="button">Add note</button></div>' +
@@ -2041,7 +2026,7 @@ function renderDrawer() {
     '<input id="dTaskDue" type="date"><button class="btn small" id="btnAddTaskDetail" type="button">Add</button></div>' +
     '<h3>Danger zone</h3>' +
     '<button class="btn small danger" id="btnDeleteDetail" type="button">Delete this contact</button>' +
-    '<div class="muted" style="margin-top:6px">Removes the Command Center record only — never the CRM contact.</div>';
+    '<div class="muted" style="margin-top:6px">Removes the Command Center record.</div>';
   // Dec 3, 2026 — CC self-sufficiency: the phone IS editable on
   // lead-only records (their phone is not a record key anywhere —
   // the lead id is), so a lead can be given a phone inside the
@@ -2052,7 +2037,6 @@ function renderDrawer() {
   wireDrawer();
   renderDetailTasks();
   loadDetailAppointments();
-  loadDetailHl();
   loadDetailConversation();
   loadDetailOpportunities();
 }
@@ -2099,21 +2083,10 @@ function wireDrawer() {
       }
       return;
     }
-    if (typeof window.esignOpenSheetForContact === 'function') {
-      window.esignOpenSheetForContact({
-        contactId: state.detailHlId || null, phone: r.phone, name: r.name,
-        email: r.email, address1: r.address1, city: r.city, state: r.state,
-        postalCode: r.postalCode,
-        contractFields: {
-          contractPrice: r.contractPrice || '', emd: r.emd || '',
-          apn: r.apn || '', legal: r.legalDescription || '',
-          county: r.county || '', closingDate: r.closingDate || '',
-        },
-        pricing: r.pricing || {},
-      });
-    } else {
-      toast('Contract sheet is not loaded on this page yet — open the seller lead on the Dashboard to send.');
-    }
+    /* Dec 10, 2026 CC-only: no other-system sheet. The seller's
+       thread is where the Command Center contract flow starts. */
+    if (r.phone) { window.location.href = '/conversations.html?thread=' + encodeURIComponent(String(r.phone).replace(/\D/g, '')); }
+    else toast('This contact has no phone number — add one before sending a contract.');
   });
   document.getElementById('btnAddTagDetail').addEventListener('click', async function () {
     var t = document.getElementById('dTagInput').value.trim();
@@ -2217,7 +2190,6 @@ async function saveDetailFields() {
       lao: document.getElementById('dLao').value,
     },
   };
-  var hlContactId = state.detailHlId || null;
   var okSave = false;
   // Dec 3, 2026 — CC self-sufficiency: a lead-only record can be
   // given a phone inside the Command Center (validated: 10 digits).
@@ -2265,11 +2237,8 @@ async function saveDetailFields() {
       }
     });
   } else {
-    var res = await enrollPost({ action: 'update', phone: r.phone, fields: fields, hlContactId: hlContactId });
+    var res = await enrollPost({ action: 'update', phone: r.phone, fields: fields });
     okSave = res.status === 200 && res.data && res.data.ok;
-    if (okSave && res.data && res.data.hlSync && res.data.hlSync !== 'ok' && res.data.hlSync !== 'ok-nothing-to-write') {
-      toast('Details saved locally — sync ' + res.data.hlSync + '. Check the CRM record box below.');
-    }
   }
   if (okSave) { toast('Details saved.'); await refreshDetail(); }
   else toast('Could not save the details.');
@@ -2330,180 +2299,6 @@ async function loadDetailAppointments() {
   }
 }
 
-/* HighLevel record (read-only): identity, tags, DND settings and
-   custom-field VALUES via cc-data contactlookup. Labels for values
-   come from the field definitions when they're loaded. */
-
-/* Custom-field labels (contacts drawer, Nov 28, 2026 — same class as
-   bread-hl.js L15(2), same resolver, same maps): HL carries the
-   snake_case field KEY as the entry's `name` (cc-data
-   normalizeContactLookup maps name: f.name || f.key), and the live
-   field definitions can carry the same key as their `name`. Returning
-   either verbatim printed raw "contract_price" / "county" /
-   "emd_deposit" in the drawer. A name/defs value is returned verbatim
-   ONLY when it looks like a real display label (starts uppercase, no
-   underscores); anything key-shaped goes through the static ID map,
-   then the snake_case key map, then the humanizer. A raw ID is NEVER
-   shown: an unmapped field renders as "Custom field" rather than its
-   UUID. Dedupe (same rule as bread-hl.js formatCustomFields): the
-   same field under two labels with the same value ("County" vs
-   "Property County", both Marion) renders once, keeping the more
-   specific label. One deliberate divergence: NO 8-row cap here — the
-   drawer shows the full CRM record, and capping could hide fields
-   Troy reads. */
-const CUSTOM_FIELD_LABELS = {
-  cOE6XmJNOdVKsDNpiGqR: 'ARV',
-  B8Mfg1TQfjjo4Dl214A2: 'MAO',
-  JUPzLFhe7VG0PCJqL0n8: 'LAO',
-  QJD2apbA7gWN64WtJqZP: 'County',
-  OlLVVtGELgLyze9No9XM: 'Contract Price',
-  vUZZ7T7olTS8BmxPF2Vc: 'EMD Deposit',
-  eXnXIC0WLOh0ffBC9oGe: 'APN',
-  gsa3WEzQhQvYyQ3zmEBm: 'Legal Description',
-  '0vy9CpoFwZqral2vuHs6': 'Closing Date',
-};
-// Snake_case field keys -> display labels. Grounded in real field names
-// (esign.js contractFieldCheck missing.push strings + FIELD_IDS):
-// contract_price / emd_deposit / county / legal_description /
-// closing_date; listing_verified from cc-client.js / bot key hints.
-// humanizeKey produces the same labels for most of these — the map pins
-// them explicitly so a humanizer change can't regress them.
-const CUSTOM_FIELD_KEY_LABELS = {
-  contract_price: 'Contract Price',
-  emd_deposit: 'EMD Deposit',
-  county: 'County',
-  legal_description: 'Legal Description',
-  closing_date: 'Closing Date',
-  listing_verified: 'Listing Verified',
-};
-function looksLikeFieldId(s) {
-  const v = String(s || '');
-  return v.length >= 16 && /[A-Z]/.test(v) && /[a-z]/.test(v) && /[0-9]/.test(v) && /^[A-Za-z0-9_-]+$/.test(v);
-}
-// A string shaped like a raw field KEY, not a display label: snake_case
-// / kebab-case, camelCase, or a bare lowercase word ("contract_price",
-// "emd_deposit", "county", "contractPrice"). A real display label starts
-// uppercase and has no underscores ("County", "Property County",
-// "Contract Date", "APN").
-function looksLikeRawKey(s) {
-  const v = String(s || '').trim();
-  if (!v) return false;
-  if (/[_-]/.test(v)) return true;
-  if (/^[a-z]/.test(v)) return true;
-  return false;
-}
-function isDisplayLabel(s) {
-  const v = String(s || '').trim();
-  return !!v && !looksLikeFieldId(v) && !looksLikeRawKey(v);
-}
-function normalizeFieldKey(k) {
-  return String(k || '').replace(/^contact\./i, '').trim().toLowerCase();
-}
-function humanizeKey(k) {
-  const clean = String(k || '').replace(/^contact\./i, '').trim();
-  if (!clean) return '';
-  const words = clean.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').split(/\s+/).filter(Boolean);
-  return words.map((w) => (/^[a-z]{2,4}$/.test(w) && ['arv', 'mao', 'lao', 'apn', 'emd'].includes(w.toLowerCase()))
-    ? w.toUpperCase()
-    : w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
-}
-function customFieldLabel(f, defs) {
-  const id = String((f && (f.id || f.customFieldId || f.fieldId)) || '');
-  const rawName = String((f && f.name) || '').trim();
-  const key = String((f && (f.key || f.fieldKey || f.field_key)) || '').trim();
-  const defName = (defs && id && defs[id]) ? String(defs[id]).trim() : '';
-  // (1) a real display label wins verbatim — entry name first, then live defs.
-  if (isDisplayLabel(rawName)) return rawName;
-  if (isDisplayLabel(defName)) return defName;
-  // (2) static map by production field ID.
-  if (id && CUSTOM_FIELD_LABELS[id]) return CUSTOM_FIELD_LABELS[id];
-  // (3) key map: the snake_case key itself, from key/fieldKey, or from a
-  // raw-key name/defs value that fell through (1). Never returns a raw key.
-  const keyCandidate = key || rawName || defName;
-  const normKey = normalizeFieldKey(keyCandidate);
-  if (normKey && CUSTOM_FIELD_KEY_LABELS[normKey]) return CUSTOM_FIELD_KEY_LABELS[normKey];
-  // (4) humanize the best key candidate; an opaque ID is not a label.
-  if (keyCandidate && !looksLikeFieldId(keyCandidate)) return humanizeKey(keyCandidate);
-  return 'Custom field';
-}
-// Two rows are the same field when one's label words are a subset of the
-// other's ("County" vs "Property County"). Never merges genuinely
-// different fields that happen to share a value.
-function labelTokens(label) {
-  return String(label || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-}
-function sameCustomFieldLabel(a, b) {
-  const ta = labelTokens(a);
-  const tb = labelTokens(b);
-  if (!ta.length || !tb.length) return false;
-  const short = ta.length <= tb.length ? ta : tb;
-  const long = ta.length <= tb.length ? tb : ta;
-  return short.every((tok) => long.includes(tok));
-}
-async function loadDetailHl() {
-  var box = document.getElementById('hlBox');
-  var r = state.detail;
-  if (!box || !r) return;
-  var q = r.phone || r.email || r.name;
-  if (!q) { box.innerHTML = '<div class="muted">Nothing to look up — this contact has no phone, email or name.</div>'; return; }
-  try {
-    var res = await dataGet('contactlookup', '&query=' + encodeURIComponent(q));
-    if (state.detail !== r) return;
-    var c = res.data && res.data.contact;
-    if (!res.data || res.data.ok === false) {
-      box.innerHTML = '<div class="muted">CRM lookup unavailable: ' + esc((res.data && res.data.error) || 'no response') + '</div>';
-      return;
-    }
-    if (!c || !c.found) {
-      box.innerHTML = '<div class="muted">No matching contact found in the CRM for this phone/name.</div>';
-      return;
-    }
-    state.detailHlId = c.id || null;
-    loadDetailOpportunities();
-    var defs = {};
-    state.fieldDefs.forEach(function (d) { defs[d.id] = d.name; });
-    var dndBits = DND_CHANNELS.filter(function (ch) { return c.dndChannels && c.dndChannels[ch.id]; })
-      .map(function (ch) { return ch.label; });
-    var html = '<div class="kv"><b>CRM name</b>' + esc(c.name || '—') + '</div>' +
-      '<div class="kv"><b>CRM phone</b>' + esc(c.phone || '—') + '</div>' +
-      '<div class="kv"><b>CRM email</b>' + esc(c.email || '—') + '</div>' +
-      '<div class="kv"><b>CRM tags</b>' + ((c.tags || []).map(function (t) { return '<span class="tagchip">' + esc(t) + '</span>'; }).join('') || '—') + '</div>' +
-      '<div class="kv"><b>CRM DND</b>' + (dndBits.length ? 'On for: ' + esc(dndBits.join(', ')) : (c.dnd ? 'Master DND on' : 'Not on DND')) + '</div>';
-    if ((c.customFields || []).length) {
-      var rows = c.customFields.map(function (f) {
-        var value = (f && f.fieldValue != null) ? f.fieldValue : ((f && f.value != null) ? f.value : '');
-        return { label: customFieldLabel(f, defs), value: String(value != null ? value : '') };
-      });
-      // Dedupe (same rule as bread-hl.js formatCustomFields): the same
-      // field under two labels with the same value ("County" vs
-      // "Property County", both Marion) renders once — keep the more
-      // specific (longer) label. Blank values never dedupe: two empty
-      // rows are not proof of one field.
-      var deduped = [];
-      rows.forEach(function (row) {
-        var v = row.value.trim();
-        var dup = null;
-        if (v !== '') {
-          deduped.forEach(function (d) {
-            if (!dup && d.value.trim() === v && sameCustomFieldLabel(d.label, row.label)) dup = d;
-          });
-        }
-        if (dup) {
-          if (row.label.length > dup.label.length) dup.label = row.label;
-          return;
-        }
-        deduped.push({ label: row.label, value: row.value });
-      });
-      html += '<h3>Custom field values</h3>' + deduped.map(function (r) {
-        return '<div class="kv"><b>' + esc(r.label) + '</b>' + esc(r.value || '—') + '</div>';
-      }).join('');
-    }
-    box.innerHTML = html;
-  } catch (e) {
-    box.innerHTML = '<div class="muted">CRM lookup failed.</div>';
-  }
-}
-
 /* Recent thread messages for this contact, via the existing
    cc-conversations-api ?action=thread endpoint, plus the
    "Open conversation" deep link (conversations.html reads
@@ -2549,71 +2344,51 @@ function fmtMoneyShort(v) {
   return '$' + Math.round(n).toLocaleString('en-US');
 }
 
-/* The contact's HL opportunities, from the existing cc-data
-   overview feed (stage names resolved server-side via the pipelines
-   endpoint; the feed returns the top new leads + under-contract
-   deals). Matched by HL contact id when the CRM lookup found one,
-   otherwise by exact contact name. Shows stage, value and status;
-   "No opportunities" when none match. */
+/* Dec 10, 2026 CC-only: the contact's deal comes from the one
+   Command Center pipeline (cc-pipeline-api board), matched by phone
+   digits — the same truth Pipeline/KPI/Acquisitions read. The board
+   is fetched once per page session; a contact with no deal card
+   (or past the board's new-lead card cap) says so plainly. */
+var ccBoardPromise = null;
+function ccPipelineBoard() {
+  if (!ccBoardPromise) {
+    ccBoardPromise = api('cc-pipeline-api?action=board').then(function (res) {
+      if (!res.data || res.data.ok === false || !Array.isArray(res.data.deals)) throw new Error((res.data && res.data.error) || 'no board');
+      return res.data;
+    }).catch(function (e) { ccBoardPromise = null; throw e; });
+  }
+  return ccBoardPromise;
+}
 async function loadDetailOpportunities() {
   var box = document.getElementById('oppBox');
   var r = state.detail;
   if (!box || !r) return;
+  var digits = String(r.phone || '').replace(/\D/g, '').slice(-10);
+  if (!digits) { box.innerHTML = '<div class="muted">No phone number — no deal to match.</div>'; return; }
   try {
-    var res = await dataGet('overview');
+    var board = await ccPipelineBoard();
     if (state.detail !== r) return;
-    var d = res.data || {};
-    if (d.ok === false) {
-      box.innerHTML = '<div class="muted">Opportunities unavailable: ' + esc(d.error || 'no response') + '</div>';
-      return;
-    }
-    var pool = ((d.newLeads || []).concat(d.underContractDeals || []));
-    var hlId = state.detailHlId;
-    var myName = String(r.name || '').trim().toLowerCase();
-    var mine = pool.filter(function (o) {
-      if (hlId && o.contactId && String(o.contactId) === String(hlId)) return true;
-      if (!hlId && myName && String(o.name || '').trim().toLowerCase() === myName) return true;
-      return false;
+    var stageLabel = {};
+    (board.stages || []).forEach(function (st) { stageLabel[st.id] = st.label; });
+    var mine = (board.deals || []).filter(function (d) {
+      return String(d.phone || '').replace(/\D/g, '').slice(-10) === digits;
     });
-    if (!mine.length) {
-      box.innerHTML = '<div class="muted">No opportunities.</div>';
-      return;
-    }
-    box.innerHTML = mine.map(function (o) {
-      var status = String(o.stage || '').toLowerCase().indexOf('under contract') !== -1 ? 'Under contract' : 'Open';
-      return '<div class="note-item"><b>' + esc(o.name || 'Opportunity') + '</b>' +
-        '<div class="when">' + esc(o.stage || 'No stage') + ' · ' + esc(status) + ' · Value ' + esc(fmtMoneyShort(o.monetaryValue)) + '</div>' +
-        (o.address ? '<div class="when">' + esc(o.address) + '</div>' : '') + '</div>';
-    }).join('') +
-      '<div class="muted" style="margin-top:6px">From the Command Center overview feed (top new leads + under-contract deals).</div>';
+    if (!mine.length) { box.innerHTML = '<div class="muted">No deal card on the Command Center pipeline for this phone yet.</div>'; return; }
+    box.innerHTML = mine.map(function (d) {
+      var addr = [d.address, d.city, d.state, d.zip].filter(Boolean).join(', ');
+      var money = [];
+      if (d.price) money.push('Price ' + fmtMoneyShort(d.price));
+      if (d.arv) money.push('ARV ' + fmtMoneyShort(d.arv));
+      if (d.mao) money.push('MAO ' + fmtMoneyShort(d.mao));
+      if (d.lao) money.push('LAO ' + fmtMoneyShort(d.lao));
+      return '<div class="note-item"><b>' + esc(stageLabel[d.stageId] || d.stageId || 'Deal') + '</b>' +
+        (addr ? '<div class="when">' + esc(addr) + '</div>' : '') +
+        (money.length ? '<div class="when">' + esc(money.join(' · ')) + '</div>' : '') +
+        (d.appointmentAt ? '<div class="when">Appointment ' + esc(new Date(d.appointmentAt).toLocaleString()) + '</div>' : '') +
+        '</div>';
+    }).join('') + '<div class="muted" style="margin-top:6px"><a href="/pipeline.html">Open the pipeline →</a></div>';
   } catch (e) {
-    box.innerHTML = '<div class="muted">Opportunities could not be loaded.</div>';
-  }
-}
-
-/* ================= CUSTOM FIELDS TAB ================= */
-async function loadFields() {
-  if (state.fieldsLoaded) return;
-  var body = document.getElementById('fieldsBody');
-  body.innerHTML = '<div class="empty">Loading field definitions from the CRM…</div>';
-  try {
-    var res = await dataGet('customfields');
-    if (!res.data || res.data.ok === false) {
-      body.innerHTML = '<div class="empty">Could not load custom fields: ' + esc((res.data && res.data.error) || 'no response') + '</div>';
-      return;
-    }
-    state.fieldDefs = res.data.fields || [];
-    state.fieldsLoaded = true;
-    if (!state.fieldDefs.length) {
-      body.innerHTML = '<div class="empty">The CRM returned no custom field definitions for this location.</div>';
-      return;
-    }
-    body.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Field</th><th>Type</th><th>Field ID</th></tr></thead><tbody>' +
-      state.fieldDefs.map(function (f) {
-        return '<tr><td class="name">' + esc(f.name) + '</td><td>' + esc(f.type || '—') + '</td><td class="muted">' + esc(f.id) + '</td></tr>';
-      }).join('') + '</tbody></table></div>';
-  } catch (e) {
-    body.innerHTML = '<div class="empty">Could not load custom fields.</div>';
+    box.innerHTML = '<div class="muted">The Command Center pipeline could not be loaded just now.</div>';
   }
 }
 
@@ -2752,7 +2527,7 @@ async function syncTaskAdd(task) {
     throw new Error('add failed');
   } catch (e) {
     if (e && e.auth) return;
-    toast('Task saved in this browser only — server sync failed.');
+    toast('Task saved in this browser only — the server could not be reached.');
   }
 }
 async function syncTaskDone(id, done) {
@@ -2762,7 +2537,7 @@ async function syncTaskDone(id, done) {
     throw new Error('set-done failed');
   } catch (e) {
     if (e && e.auth) return;
-    toast('Task saved in this browser only — server sync failed.');
+    toast('Task saved in this browser only — the server could not be reached.');
   }
 }
 async function syncTaskDelete(id) {
@@ -2773,7 +2548,7 @@ async function syncTaskDelete(id) {
     throw new Error('delete failed');
   } catch (e) {
     if (e && e.auth) return;
-    toast('Task deleted in this browser only — server sync failed.');
+    toast('Task deleted in this browser only — the server could not be reached.');
   }
 }
 
@@ -2804,5 +2579,6 @@ async function syncTaskDelete(id) {
   } catch (e) { /* deep link is best-effort; the list still loaded */ }
 })();
 </script>
+<script src="/cc-account.js" defer></script>
 </body>
 </html>

@@ -523,7 +523,7 @@ async function cancelHlAppointment(hlEventId, cfg) {
 // the bot's existing-booking check. Returns [] when HL is not
 // configured, the range is open-ended, or HL fails (fail-open: the
 // Blobs list still answers).
-async function listHlEventsMapped(fromMs, toMs, cfg) {
+async function listHlEventsMapped(fromMs, toMs, cfg, opts) {
   if (!cfg) return [];
   if (!(Number.isFinite(fromMs) && Number.isFinite(toMs))) return [];
   let raw = [];
@@ -532,6 +532,7 @@ async function listHlEventsMapped(fromMs, toMs, cfg) {
     raw = (data && (data.events || data.appointments)) || (Array.isArray(data) ? data : []);
   } catch (e) {
     console.error('[cc-appointments] HL events read failed (Blobs-only):', String((e && e.message) || e).slice(0, 150));
+    if (opts && opts.throwOnError) throw e;
     return [];
   }
   const live = (Array.isArray(raw) ? raw : []).filter((e) => {
@@ -586,6 +587,58 @@ async function listHlEventsMapped(fromMs, toMs, cfg) {
       createdAt: Date.parse(e.dateAdded || '') || null,
     };
   }).filter((r) => r.startMs != null && r.endMs != null);
+}
+
+// ---- one-time legacy import (Dec 10, 2026, Troy: CC only) ----
+// The Command Center store is the calendar. Bookings that only ever
+// lived on the old Seller Calls calendar are copied in ONCE (live
+// records from 14 days back to 180 days out, booking timestamp
+// preserved, deduped by legacy event id AND phone+start), the flag
+// below is stamped, and no list/create/cancel ever calls the old
+// system again. A failed read never stamps done and is retried at
+// most every 6 hours, so a dead legacy token cannot slow the
+// calendar. Triggered only from a signed-in dashboard request
+// (listAppointments with a session cookie, or the pipeline board) —
+// never inside a seller bot reply, where legacy latency could eat
+// the webhook budget.
+const LEGACY_IMPORT_KEY = 'legacy-import';
+let legacyImportDone = false;
+async function importLegacyAppointmentsOnce(event) {
+  if (legacyImportDone) return { done: true, imported: 0 };
+  const s = makeStore(event);
+  const flag = (await readJson(s, LEGACY_IMPORT_KEY)) || {};
+  if (flag.done) { legacyImportDone = true; return { done: true, imported: flag.imported || 0 }; }
+  if (flag.lastAttemptAt && Date.now() - flag.lastAttemptAt < 6 * 3600 * 1000) {
+    return { done: false, imported: 0, error: flag.error || 'legacy import recently failed' };
+  }
+  const cfg = hlConfig();
+  const attempt = async (patch) => { try { await writeJson(s, LEGACY_IMPORT_KEY, { ...flag, ...patch, lastAttemptAt: Date.now() }); } catch (e) {} };
+  if (!cfg) { await attempt({ done: false, error: 'legacy calendar not configured' }); return { done: false, imported: 0, error: 'legacy calendar not configured' }; }
+  let legacy;
+  try {
+    legacy = await listHlEventsMapped(Date.now() - 14 * 86400000, Date.now() + 180 * 86400000, cfg, { throwOnError: true });
+  } catch (e) {
+    const error = String((e && e.message) || e).slice(0, 200);
+    await attempt({ done: false, error });
+    console.error('[cc-appointments] legacy import FAILED (CC calendar stands, retry in 6h):', error);
+    return { done: false, imported: 0, error };
+  }
+  const mine = await loadAll(s);
+  const knownIds = new Set(mine.map((r) => r.hlEventId).filter(Boolean).map(String));
+  const knownSlots = new Set(mine.map((r) => digitsOnly(r.phone || '') + '|' + (r.startMs != null ? Number(r.startMs) : toMs(r.startISO || r.startTime))));
+  let imported = 0;
+  for (const r of legacy) {
+    if (knownIds.has(String(r.hlEventId))) continue;
+    if (r.phone && knownSlots.has(digitsOnly(r.phone) + '|' + r.startMs)) continue;
+    const rec = { ...r, source: 'legacy-import', city: r.city || '', state: r.state || '', postalCode: r.postalCode || '', market: r.market || '', tags: [] };
+    delete rec.hlSync; delete rec.hlCalendarId;
+    await saveRecord(s, rec);
+    imported += 1;
+  }
+  legacyImportDone = true;
+  await attempt({ done: true, imported, at: Date.now(), error: null });
+  console.error('[cc-appointments] legacy import done:', imported, 'booking(s) copied into the CC calendar');
+  return { done: true, imported };
 }
 
 async function createAppointment(rec, event) {
@@ -668,50 +721,10 @@ async function createAppointment(rec, event) {
     }
   }
   await saveRecord(s, out);
-  // HighLevel sync (Nov 27, 2026 — Troy: the booking must actually
-  // land on the calendar): Blobs-first so the attempt is never lost,
-  // then the HL event. HL failure marks the record and THROWS — the
-  // caller must not confirm a time that is not held on the real
-  // calendar (and no appointment push fires for it). No HL token
-  // configured: the Blobs booking still lands, marked skipped.
-  // Dec 6, 2026 — skipHlSync: dialer appointments are
-  // Command-Center-native (HighLevel is being cancelled) and must
-  // never fail because a dead HL token answers. The record is
-  // Blobs-only, marked 'skipped-dialer' so the calendar badge reads
-  // "Blobs only" like any other unsynced booking.
-  if (r.skipHlSync === true) {
-    out.hlSync = 'skipped-dialer';
-    await writeJson(s, recordKey(out.id), out);
-  } else {
-    const cfg = hlConfig();
-    if (!cfg) {
-      out.hlSync = 'skipped-no-config';
-      console.error('[cc-appointments] HL_API_TOKEN unset — booking', out.id, 'is Blobs-only, NOT on the HL calendar');
-      await writeJson(s, recordKey(out.id), out);
-    } else {
-      try {
-        const made = await createHlAppointment(out, cfg);
-        out.hlEventId = made.hlEventId;
-        out.hlContactId = made.hlContactId;
-        out.hlSync = 'ok';
-        await writeJson(s, recordKey(out.id), out);
-      } catch (e) {
-        // Dec 9, 2026 (Troy, Michael Sosebee): HL sync failure must
-        // NEVER veto a picked slot. The Command Center calendar (this
-        // Blobs record) is the system of record — HighLevel is being
-        // cancelled Dec 19 and its auth is already dead. The old throw
-        // here is what made Amber say "I couldn't lock that one in"
-        // for a slot she had just offered, then re-offer without it,
-        // then send no confirmation for the next pick. Mark failed,
-        // log loudly, RETURN the booking so the seller gets booked +
-        // confirmed. Reconcile can stamp the HL twin later.
-        out.hlSync = 'failed';
-        out.hlError = String((e && e.message) || e).slice(0, 200);
-        await writeJson(s, recordKey(out.id), out).catch(() => {});
-        console.error('[cc-appointments] HL sync FAILED (booking kept on CC calendar) for', out.id, out.hlError);
-      }
-    }
-  }
+  // CC only (Dec 10, 2026): the Blobs record IS the booking. No
+  // legacy write is attempted, so a dead legacy token can never
+  // delay, mark, or veto a picked slot again (skipHlSync callers
+  // and normal callers now take the exact same path).
   // Phone push: a booking exists now — tell Troy's phone. Bounded
   // (never throws, never past ~3s); a failed push never fails the booking.
   try {
@@ -744,7 +757,10 @@ async function listBlobsAppointments(range, event) {
   function toMs2End(rec) { return toMs(rec.endISO || rec.endTime); }
   return all.filter((rec) => {
     const start = rec.startMs != null ? rec.startMs : toMs2(rec);
-    const end = rec.endMs != null ? rec.endMs : toMs2End(rec);
+    // A record with no end time is still a real call (30 minutes,
+    // the booking default) — requiring both silently dropped
+    // same-day appointments from every list built on this.
+    const end = (rec.endMs != null ? rec.endMs : toMs2End(rec)) ?? (start != null ? start + 30 * 60000 : null);
     if (start == null || end == null) return false;
     return start < to && from < end;
   });
@@ -769,23 +785,13 @@ async function stampHlSync(id, patch, event) {
 
 async function listAppointments(range, event) {
   const { fromMs, toMs } = range || {};
-  const mine = await listBlobsAppointments(range, event);
-  // HL merge: HL-native bookings (manual, live-bot) must block slots
-  // and show on the CC calendar page. Fail-open: an HL outage never
-  // empties the list. Dedupe: a CC booking also lives in HL — the
-  // Blobs record (with hlEventId) wins, the HL twin is skipped.
-  let merged = mine;
-  try {
-    const cfg = hlConfig();
-    if (cfg && Number.isFinite(fromMs) && Number.isFinite(toMs)) {
-      const hl = await listHlEventsMapped(fromMs, toMs, cfg);
-      const mineHlIds = new Set(mine.map((r) => r.hlEventId).filter(Boolean));
-      const extra = hl.filter((r) => !mineHlIds.has(r.hlEventId));
-      merged = mine.concat(extra);
-    }
-  } catch (e) {
-    console.error('[cc-appointments] HL list merge failed (Blobs-only):', String((e && e.message) || e).slice(0, 150));
+  // CC only (Dec 10, 2026): one-time legacy import first when this
+  // is a signed-in dashboard request, then the CC store alone.
+  const cookie = ((event && event.headers) || {}).cookie || ((event && event.headers) || {}).Cookie || '';
+  if (/lm_auth=/.test(cookie)) {
+    try { await importLegacyAppointmentsOnce(event); } catch (e) { /* CC list still answers */ }
   }
+  let merged = await listBlobsAppointments(range, event);
   merged.sort((a, b) => {
     const sa = a.startMs != null ? a.startMs : toMs(a.startISO || a.startTime);
     const sb = b.startMs != null ? b.startMs : toMs(b.startISO || b.startTime);
@@ -906,77 +912,37 @@ async function deleteRecord(s, id) {
   if (next.length !== (idx.ids || []).length) await writeJson(s, INDEX_KEY, { ids: next });
 }
 
-async function cancelAppointment(id, event) {
-  const s = makeStore(event);
-  const bare = bareId(id);
-  const cfg = hlConfig();
-  if (bare.startsWith('hl-')) {
-    // HL-only booking (no Blobs record): cancel on HL directly.
-    // HL failure throws — the slot is still held, so the caller
-    // must not report it cancelled. Any Blobs twins sharing the
-    // same HL event are cancelled too (FIX C idempotency).
-    if (!cfg) throw new Error('HL_API_TOKEN not set — cannot cancel the HL booking');
-    await cancelHlTolerant(bare.slice(3), cfg);
-    const twins = (await loadAll(s)).filter((r) => r && r.hlEventId && String(r.hlEventId) === bare.slice(3));
-    for (const t of twins) {
-      t.status = 'cancelled';
-      await writeJson(s, recordKey(t.id), t);
-    }
-    return { id: bare, hlEventId: bare.slice(3), status: 'cancelled', cancelledIds: twins.map((t) => t.id) };
-  }
+// Cancel / delete are CC-authoritative (Dec 10, 2026): the CC store
+// is the calendar, imported legacy records live in it like any
+// other booking, and no legacy call is made — so a dead legacy
+// token can never throw a cancel or leave a slot reading held.
+// Twin clearing (FIX C) is unchanged. Unknown id -> null.
+async function findTarget(s, bare) {
   const all = await loadAll(s);
-  // Direct-read fallback: loadAll only sees indexed ids, so a record
-  // that lost its index entry (index drift) must still be cancellable.
   let target = all.find((r) => r && String(r.id) === bare) || null;
   if (!target) target = await readJson(s, recordKey(bare));
+  if (!target && bare.startsWith('hl-')) {
+    target = all.find((r) => r && String(r.hlEventId || '') === bare.slice(3)) || null;
+  }
+  return { all, target };
+}
+async function cancelAppointment(id, event) {
+  const s = makeStore(event);
+  const { all, target } = await findTarget(s, bareId(id));
   if (!target) return null;
   const matches = findTwinRecords(all, target);
-  // Cancel HL once per distinct event id (never once per twin).
-  const hlIds = [...new Set(matches.map((r) => r.hlEventId).filter(Boolean))];
-  for (const hlId of hlIds) {
-    if (!cfg) throw new Error('HL_API_TOKEN not set — cannot cancel the HL booking for ' + target.id);
-    await cancelHlTolerant(hlId, cfg);
-  }
   for (const m of matches) {
     m.status = 'cancelled';
     await writeJson(s, recordKey(m.id), m);
   }
-  // cancelledIds is return-only metadata (not persisted): the caller
-  // can report how many twin rows one click cleared.
   target.cancelledIds = matches.map((m) => m.id);
   return target;
 }
-
-// Delete (Dec 1, 2026 — one-clean-fix, Troy: "deleting the test
-// appointment from Monday Nov 30 throws an error"): hard-removes the
-// appointment — the HL event is cancelled first (same 404-tolerant
-// rule as cancel: an HL event already gone is not a failure), then
-// every twin Blobs record is deleted AND dropped from the index.
-// A live HL event that refuses to cancel still throws: the local
-// record must never vanish while HL still holds the slot. Returns
-// null for an unknown id (the API answers 400, never a 500).
 async function deleteAppointment(id, event) {
   const s = makeStore(event);
-  const bare = bareId(id);
-  const cfg = hlConfig();
-  if (bare.startsWith('hl-')) {
-    const hlId = bare.slice(3);
-    if (!cfg) throw new Error('HL_API_TOKEN not set — cannot delete the HL booking');
-    await cancelHlTolerant(hlId, cfg);
-    const twins = (await loadAll(s)).filter((r) => r && r.hlEventId && String(r.hlEventId) === hlId);
-    for (const t of twins) await deleteRecord(s, t.id);
-    return { id: bare, hlEventId: hlId, status: 'deleted', deletedIds: twins.map((t) => t.id) };
-  }
-  const all = await loadAll(s);
-  let target = all.find((r) => r && String(r.id) === bare) || null;
-  if (!target) target = await readJson(s, recordKey(bare));
+  const { all, target } = await findTarget(s, bareId(id));
   if (!target) return null;
   const matches = findTwinRecords(all, target);
-  const hlIds = [...new Set(matches.map((r) => r.hlEventId).filter(Boolean))];
-  for (const hlId of hlIds) {
-    if (!cfg) throw new Error('HL_API_TOKEN not set — cannot delete the HL booking for ' + target.id);
-    await cancelHlTolerant(hlId, cfg);
-  }
   const deletedIds = [];
   for (const m of matches) {
     await deleteRecord(s, m.id);
@@ -1001,6 +967,7 @@ module.exports = {
   cancelAppointment,
   deleteAppointment,
   forContact,
+  importLegacyAppointmentsOnce,
 };
 
 // Test hooks (not part of the deployed surface).
@@ -1025,5 +992,6 @@ module.exports._test = {
     deps.storeFactory = null;
     deps.hlFetchImpl = null;
     deps.enrollmentStoreFactory = null;
+    legacyImportDone = false;
   },
 };

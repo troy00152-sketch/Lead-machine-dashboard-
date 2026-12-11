@@ -232,13 +232,17 @@ function getWorkflow(id) {
 // operation in the API catalog (see cc-workflows-api.js), so the five
 // market shapes above + these six read-only bot-reply rows are the
 // supported set. Editing a bot-reply workflow happens in HighLevel.
+// Dec 10, 2026 (Troy: CC only) — the bot rows are the REAL Command
+// Center bot (cc-bot-runner on inbound SMS), one per active market,
+// Birmingham included. Status is NOT hardcoded here:
+// cc-workflows-api reads the live cc-bot-config (ashley.on / mode)
+// on every list. Inactive markets get no bot row — the bot does not
+// run there — and their SMS workflows display INACTIVE.
+const ACTIVE_MARKETS = ['indianapolis', 'carolina', 'alabama'];
 const BOT_REPLY_WORKFLOWS = [
-  { id: 'bot-reply-carolina', market: 'carolina', name: 'Custom Bot Reply — Carolina', hlWorkflowId: '5f2494ce-34bb-4572-be3f-cdbce139a011', trigger: 'Inbound SMS', status: 'published', kind: 'bot-reply', readOnly: true },
-  { id: 'bot-reply-cleveland', market: 'cleveland', name: 'Custom Bot Reply — Cleveland', hlWorkflowId: 'c85b6e10-9a75-4cf6-8d13-b781434a9788', trigger: 'Inbound SMS', status: 'published', kind: 'bot-reply', readOnly: true },
-  { id: 'bot-reply-dayton', market: 'dayton', name: 'Custom Bot Reply — Dayton', hlWorkflowId: 'e0f83643-142b-485f-bd35-f6e4d2f8e492', trigger: 'Inbound SMS', status: 'published', kind: 'bot-reply', readOnly: true },
-  { id: 'bot-reply-florida', market: 'florida', name: 'Custom Bot Reply — Florida', hlWorkflowId: 'be29fef3-0f58-4be4-82e2-2c23324b09c4', trigger: 'Inbound SMS', status: 'published', kind: 'bot-reply', readOnly: true },
-  { id: 'bot-reply-indianapolis', market: 'indianapolis', name: 'Custom Bot Reply — Indianapolis', hlWorkflowId: 'bb60ca93-c43b-4e23-ad52-474e9b0ec14d', trigger: 'Inbound SMS', status: 'published', kind: 'bot-reply', readOnly: true },
-  { id: 'bot-reply-kansascity', market: 'kansascity', name: 'Custom Bot Reply — Kansas City', hlWorkflowId: '3406182f-c0ef-4cf3-b2b2-e8b8789aaad0', trigger: 'Inbound SMS', status: 'published', kind: 'bot-reply', readOnly: true },
+  { id: 'bot-reply-indianapolis', market: 'indianapolis', name: 'Command Center Bot Reply — Indianapolis', trigger: 'Inbound SMS', kind: 'bot-reply', readOnly: true },
+  { id: 'bot-reply-carolina', market: 'carolina', name: 'Command Center Bot Reply — Carolina', trigger: 'Inbound SMS', kind: 'bot-reply', readOnly: true },
+  { id: 'bot-reply-alabama', market: 'alabama', name: 'Command Center Bot Reply — Birmingham', trigger: 'Inbound SMS', kind: 'bot-reply', readOnly: true },
 ];
 function workflowByTag(tag) {
   const t = String(tag || '').trim().toLowerCase();
@@ -268,4 +272,4 @@ function renderFirstText(workflowId, path, contact) {
 
 // `market` is exported for cc-workflows-store.js: the workflow builder
 // builds NEW workflow definitions from the same shared structure.
-module.exports = { WORKFLOWS, BOT_REPLY_WORKFLOWS, WAIT_WINDOW, ACTIVE_LEAD_TAGS, getWorkflow, workflowByTag, renderFirstText, market };
+module.exports = { WORKFLOWS, BOT_REPLY_WORKFLOWS, ACTIVE_MARKETS, WAIT_WINDOW, ACTIVE_LEAD_TAGS, getWorkflow, workflowByTag, renderFirstText, market };

@@ -12,6 +12,12 @@ const COOKIE_NAME = "lm_auth";
 // answers 403. The full multi-user/roles layer is later — this is a
 // two-tier split: full / irish-calling-only.
 const IRISH_COOKIE_NAME = "lm_irish";
+// Who is signed in (Dec 10, 2026): identity only, never access.
+// "<expiry>.<user>.<sig>", sig = HMAC("<expiry>.user.<user>") —
+// cc-auth.js verifies the same construction. The tier cookies above
+// are unchanged, so sessions minted before this deploy keep working
+// and read as their tier's default person.
+const USER_COOKIE_NAME = "lm_user";
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 30; // 30 days
 
 const te = new TextEncoder();
@@ -92,6 +98,8 @@ function irishAllowed(pathname: string): boolean {
     pathname === "/assets/ringtone-inbound.wav" ||
     pathname.startsWith("/assets/icons/") ||
     pathname === "/cc-script-panel.js" ||
+    pathname === "/cc-account.js" ||
+    pathname === "/.netlify/functions/cc-account-api" ||
     pathname === "/cc-live-listen.js" ||
     pathname === "/.netlify/functions/cc-dialer-api" ||
     pathname === "/.netlify/functions/cc-voice-token" ||
@@ -116,6 +124,14 @@ function irishDeniedPage(): Response {
       "cache-control": "no-store",
     },
   });
+}
+
+async function userCookie(user: string, expiry: string, secret: string): Promise<string> {
+  const sig = await hmacHex(expiry + ".user." + user, secret);
+  return `${USER_COOKIE_NAME}=${expiry}.${user}.${sig}; Path=/; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=None`;
+}
+function clearedCookie(name: string): string {
+  return `${name}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=None`;
 }
 
 function loginPage(error: boolean): Response {
@@ -173,6 +189,17 @@ export default async function handler(req: Request, context: any) {
 
   const url = new URL(req.url);
 
+  // Log out (Dec 10, 2026): the gate owns the HttpOnly session
+  // cookies, so only the gate can clear them. All three go, then the
+  // sign-in page. Client caches are dropped by cc-account.js first.
+  if (url.pathname === "/__logout") {
+    const headers = new Headers({ location: "/", "x-robots-tag": "noindex, nofollow", "cache-control": "no-store" });
+    headers.append("set-cookie", clearedCookie(COOKIE_NAME));
+    headers.append("set-cookie", clearedCookie(IRISH_COOKIE_NAME));
+    headers.append("set-cookie", clearedCookie(USER_COOKIE_NAME));
+    return new Response(null, { status: 303, headers });
+  }
+
   // Login submission.
   if (url.pathname === "/__login" && req.method === "POST") {
     const form = await req.formData().catch(() => null);
@@ -190,6 +217,20 @@ export default async function handler(req: Request, context: any) {
       // (and vice versa below) so a stale second cookie can never
       // widen or confuse the session tier.
       headers.append("set-cookie", `${IRISH_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None`);
+      headers.append("set-cookie", await userCookie("troy", expiry, secret));
+      return new Response(null, { status: 303, headers });
+    }
+    // Paula's own code (Dec 10, 2026): same full access as Troy, her
+    // own identity/avatar. Fail closed when PAULA_ACCESS_CODE is
+    // unset; exact match (trimmed), like the dashboard password.
+    const paulaCode = getEnv("PAULA_ACCESS_CODE");
+    if (paulaCode && attempt && safeEqual(attempt.trim(), paulaCode.trim())) {
+      const expiry = String(Math.floor(Date.now() / 1000) + COOKIE_MAX_AGE);
+      const sig = await hmacHex(expiry, secret);
+      const headers = new Headers({ location: "/", "x-robots-tag": "noindex, nofollow", "cache-control": "no-store" });
+      headers.append("set-cookie", `${COOKIE_NAME}=${expiry}.${sig}; Path=/; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=None`);
+      headers.append("set-cookie", `${IRISH_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None`);
+      headers.append("set-cookie", await userCookie("paula", expiry, secret));
       return new Response(null, { status: 303, headers });
     }
     // Irish's calling-only code: mints the restricted cookie and lands
@@ -211,6 +252,7 @@ export default async function handler(req: Request, context: any) {
       });
       headers.append("set-cookie", `${IRISH_COOKIE_NAME}=${expiry}.irish.${sig}; Path=/; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=None`);
       headers.append("set-cookie", `${COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None`);
+      headers.append("set-cookie", await userCookie("irish", expiry, secret));
       return new Response(null, { status: 303, headers });
     }
     return loginPage(true);

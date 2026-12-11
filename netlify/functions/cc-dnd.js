@@ -200,6 +200,14 @@ async function resolveHlContactId(rec, cfg, phoneE164) {
 // 'skipped-no-config'. NEVER throws: every failure path is a return,
 // so the local seal always stands.
 async function syncHlDnd({ rec, thread, key, channels, event }) {
+  // CC only (Dec 10, 2026, Troy): the CC seal is the seal. No legacy
+  // lookup or write is made. 'unresolved' is the outcome the old
+  // seal-mirror queue already treats as final (local seal stands,
+  // entry dropped, no retry loop, no watchdog flag) — so queued
+  // entries drain cleanly instead of failing forever.
+  return { hlSync: 'unresolved', hlError: 'Command Center only — no legacy mirror' };
+  // eslint-disable-next-line no-unreachable
+  if (false) {
   const cfg = hlConfig(event);
   if (!cfg) return { hlSync: 'skipped-no-config' };
   const phoneE164 = e164OfPhone((rec && rec.phone) || (thread && thread.phone) || ('+' + key));
@@ -248,6 +256,7 @@ async function syncHlDnd({ rec, thread, key, channels, event }) {
     const msg = String((e && e.message) || e).slice(0, 200);
     console.error('[cc-dnd] HL SYNC FAILED — local seal kept, HL write error for', key, contactId, msg);
     return { hlSync: 'failed', hlError: msg };
+  }
   }
 }
 

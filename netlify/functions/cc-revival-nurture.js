@@ -439,6 +439,21 @@ async function loadCounter(stateStore, ts) {
 // Returns {action, reason?, body?, days?} — action is one of:
 // 'sent' | 'dry-run' | 'skipped' | 'error'. `mutate` is true only
 // when the caller may persist state (live mode, not dry-run).
+// Dec 10, 2026 (CC only): the old cc-opportunities store is empty,
+// so the under-contract guard below it was inert. The real guard is
+// cc-pipeline-api.blockingDeals — signed purchase contracts, closing
+// tracker under-contract/closing/closed, manual under-contract/
+// closed moves — loaded once per run into ctx.blocking. If it cannot
+// be read the run sends NOTHING (fail closed, like DND).
+function blockedByDeal(ctx, key, rec) {
+  const b = ctx && ctx.blocking;
+  if (!b) return false;
+  if (b.phones && b.phones.has(key)) return true;
+  try {
+    const ak = require('./cc-pipeline-api').addrKey(rec && (rec.address1 || rec.address));
+    return !!(ak && b.addresses && b.addresses.has(ak));
+  } catch (e) { return false; }
+}
 async function processRevivalCandidate(ctx, key, entry) {
   const { nowMs, stores, dryRun, counters, runLimit } = ctx;
   const rec = await readJson(stores.enroll, key);
@@ -465,6 +480,7 @@ async function processRevivalCandidate(ctx, key, entry) {
     const stage = blockingStageOf(opp);
     if (stage) return { action: 'skipped', reason: 'pipeline:' + stage, markDone: true };
   }
+  if (blockedByDeal(ctx, key, rec)) return { action: 'skipped', reason: 'pipeline:under-contract-or-closed', markDone: true };
   // 5. Live appointment booked.
   const appts = await loadApptsForKey(stores.appt, key, nowMs);
   if (appts.length) return { action: 'skipped', reason: 'booked', markDone: true };
@@ -524,6 +540,7 @@ async function processNurtureCandidate(ctx, key, entry) {
     const stage = blockingStageOf(opp);
     if (stage) return { action: 'skipped', reason: 'pipeline:' + stage, markDone: true };
   }
+  if (blockedByDeal(ctx, key, rec)) return { action: 'skipped', reason: 'pipeline:under-contract-or-closed', markDone: true };
   const appts = await loadApptsForKey(stores.appt, key, nowMs);
   if (appts.length) return { action: 'skipped', reason: 'booked', markDone: true };
   if (lowerTags(rec.tags).includes('listed')) {
@@ -801,8 +818,14 @@ async function handle(event, depsIn = {}) {
 
   const state = await loadState(stores.state);
   const counters = await loadCounter(stores.state, nowMs);
+  let blocking;
+  try {
+    blocking = await require('./cc-pipeline-api').blockingDeals(event, getStore);
+  } catch (e) {
+    return json(503, { error: 'Signed/closed guard unreadable — nothing was sent.', detail: String((e && e.message) || e).slice(0, 150) });
+  }
   const ctx = {
-    nowMs, stores, stateStore: stores.state, state, counters,
+    nowMs, stores, stateStore: stores.state, state, counters, blocking,
     dryRun, dailyCap: env.dailyCapPerMarket, sentThisRun: 0, runLimit: limit,
   };
   const results = [];

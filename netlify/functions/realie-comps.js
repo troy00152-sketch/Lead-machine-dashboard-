@@ -484,8 +484,14 @@ function lastPricedSale(p) {
 // beds via factParams, but only baths was ever rescued — a beds gap
 // skipped the screen even when the caller knew the count).
 function mapRealieSubject(p, input, fallbackAddress) {
-  const building = (p.buildingInformation && Array.isArray(p.buildingInformation.buildings)
-    && p.buildingInformation.buildings[0]) || {};
+  /* Dec 10, 2026 (303 Elizabeth 3bd/1,152 vs 2bd/936): buildings[0]
+     trusts upstream array order — a parcel with a main house + an
+     outbuilding could price off whichever came first. The subject
+     building is deterministically the largest living area. */
+  const building = ((p.buildingInformation && Array.isArray(p.buildingInformation.buildings))
+    ? p.buildingInformation.buildings.slice().sort((a, b) =>
+        (numOrNull(b && b.livingArea) || 0) - (numOrNull(a && a.livingArea) || 0))[0]
+    : null) || {};
   const rooms = p.roomInformation || {};
   const owner = (p.propertyIdentification && p.propertyIdentification.currentOwner) || {};
   const loc = p.propertyLocation || {};
@@ -793,6 +799,74 @@ function exactBedBathFor(subj, c, isVacant) {
   if (bathsKnown && (isMissingCount(c.baths) || Number(c.baths) !== Number(subj.baths))) return false;
   return true;
 }
+/* Dec 10, 2026 — context outlier/duplicate screen (Troy's screen:
+   a $9.05M sale and five $1.993M copies sitting under a $63,833
+   exact ARV). MATH IS UNTOUCHED: best/candidates/indication never
+   pass through here. Context only:
+   - absurd amount: a context sale over 4x the reference median
+     (exact candidates when there are 3+, else all priced sales) is a
+     portfolio/bundled/commercial transfer, not neighborhood context
+     — dropped from display. Legit upper-pocket sales (2.5-4x) stay.
+   - bundled duplicates: 3+ context sales with the identical amount
+     AND date are one portfolio sale repeated per parcel — the
+     closest one stays, the copies go.
+   - same address+amount+date repeats collapse (normalized address). */
+function contextReferenceMedian(res) {
+  const cand = (res.candidates || []).concat(res.best || []).filter(c => c && c.amount);
+  const seen = new Set(); const uniq = [];
+  for (const c of cand) { if (!seen.has(c)) { seen.add(c); uniq.push(c); } }
+  if (uniq.length >= 3) return median(uniq.map(c => c.amount));
+  const all = uniq.concat((res.excluded || []).map(e => e && e.comp).filter(c => c && c.amount));
+  return all.length ? median(all.map(c => c.amount)) : null;
+}
+function screenContextRows(rows, refMed, isProtected) {
+  const bundleCount = {};
+  for (const r of rows) {
+    if (isProtected(r) || !r.amount || !r.date) continue;
+    const k = r.amount + '|' + r.date;
+    bundleCount[k] = (bundleCount[k] || 0) + 1;
+  }
+  const bundleKept = {};
+  const seenAddr = new Set();
+  const dist = r => (r.distance == null || Number(r.distance) >= 99) ? Infinity : Number(r.distance);
+  const ordered = rows.slice().sort((a, b) => dist(a) - dist(b));
+  const keep = new Set();
+  for (const r of ordered) {
+    if (isProtected(r)) { keep.add(r); continue; }
+    if (refMed && r.amount && r.amount > 4 * refMed) continue;
+    const addrKey = String(r.address || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+      + '|' + (r.amount == null ? '' : r.amount) + '|' + (r.date || '');
+    if (seenAddr.has(addrKey)) continue;
+    seenAddr.add(addrKey);
+    if (r.amount && r.date) {
+      const k = r.amount + '|' + r.date;
+      if (bundleCount[k] >= 3) {
+        if (bundleKept[k]) continue;
+        bundleKept[k] = true;
+      }
+    }
+    keep.add(r);
+  }
+  return rows.filter(r => keep.has(r));
+}
+/* Cached v10 bodies were shaped before this screen — screen them on
+   read instead of bumping the cache and re-spending a pull per
+   address. Best/indication untouched. */
+function screenCachedComps(body) {
+  try {
+    const c = body && body.comps;
+    if (!c || !Array.isArray(c.allSales)) return body;
+    const best = (c.best || []).filter(x => x && x.amount);
+    const ref = best.length >= 3 ? median(best.map(x => x.amount))
+      : (c.allSales.filter(x => x.amount).length ? median(c.allSales.filter(x => x.amount).map(x => x.amount)) : null);
+    const prot = r => !!(r.starred || r.inBest || r.disposition === 'best' || r.disposition === 'exact' || r.disposition === 'fallback');
+    const out = Object.assign({}, body, { comps: Object.assign({}, c) });
+    out.comps.allSales = screenContextRows(c.allSales, ref, prot);
+    if (Array.isArray(c.excluded)) out.comps.excluded = screenContextRows(c.excluded, ref, () => false);
+    if (Array.isArray(c.upperPocket)) out.comps.upperPocket = screenContextRows(c.upperPocket, ref, () => false);
+    return out;
+  } catch (e) { return body; }
+}
 function allSalesOut(res) {
   const bestSet = new Set(res.best || []);
   const candSet = new Set(res.candidates || []);
@@ -821,10 +895,12 @@ function allSalesOut(res) {
   (res.excluded || []).forEach(e => push(e && e.comp));
   (res.unverified || []).forEach(push);
   const dist = r => (r.distance == null || Number(r.distance) >= 99) ? Infinity : Number(r.distance);
-  out.sort((a, b) => (dist(a) - dist(b)) || ((b.starred ? 1 : 0) - (a.starred ? 1 : 0)) ||
+  const screened = screenContextRows(out, contextReferenceMedian(res),
+    r => !!(r.starred || r.disposition === 'exact' || r.disposition === 'fallback'));
+  screened.sort((a, b) => (dist(a) - dist(b)) || ((b.starred ? 1 : 0) - (a.starred ? 1 : 0)) ||
     ((b.exactMatch ? 1 : 0) - (a.exactMatch ? 1 : 0)) ||
     ((a.amount || 0) - (b.amount || 0)) || String(a.address).localeCompare(String(b.address)));
-  return out;
+  return screened;
 }
 
 function analyzeComps(subj, comps, today, opts) {
@@ -1366,11 +1442,11 @@ function shapeCompsResult(res, returnedCount) {
     confidenceText: res.confidenceText,
     best: res.best.map(c => Object.assign({}, compOut(c), { starred: true, inBest: true, disposition: 'best' })),
     allSales: allSalesOut(res),
-    excluded: res.excluded.map(e => Object.assign({}, compOut(e.comp), {
+    excluded: screenContextRows(res.excluded.map(e => Object.assign({}, compOut(e.comp), {
       starred: false,
       reason: e.reason,
-    })),
-    upperPocket: (res.upperPocket || []).map(c => Object.assign({}, compOut(c), { starred: false, disposition: 'context' })),
+    })), contextReferenceMedian(res), () => false),
+    upperPocket: screenContextRows((res.upperPocket || []).map(c => Object.assign({}, compOut(c), { starred: false, disposition: 'context' })), contextReferenceMedian(res), () => false),
     asIsAnchor: res.asIsAnchor ? Object.assign({}, compOut(res.asIsAnchor), { starred: false, disposition: 'context' }) : null,
     unverified: [],
     bedBathMatch: res.bedBathMatch || null,
@@ -1435,7 +1511,7 @@ exports.handler = async (event) => {
   const cached = await cacheRead(event, key);
   if (cached) {
     console.log('[realie-comps] cache hit address=' + input.address);
-    return json(200, corsHeaders, Object.assign({}, cached, { cached: true, tokensSpent: 0 }));
+    return json(200, corsHeaders, Object.assign({}, screenCachedComps(cached), { cached: true, tokensSpent: 0 }));
   }
 
   try {
@@ -1626,6 +1702,9 @@ exports._test = {
   shapeCompsResult,
   exactBedBathFor,
   allSalesOut,
+  screenContextRows,
+  screenCachedComps,
+  contextReferenceMedian,
   mapUpstreamError,
   _setStore(store) { _storeOverride = store; },
   _clearMemCache() { _memCache.clear(); },
