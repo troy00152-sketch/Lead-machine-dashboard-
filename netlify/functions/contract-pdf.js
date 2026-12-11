@@ -83,7 +83,8 @@ function decodePng(buf) {
 // script, hand-drawing rarely fills the box). Placing the raw canvas
 // bottom on the rule therefore floats the ink well above the line
 // (Paula, Dec 11, 2026, Brenda deal). Trim to the ink itself so the
-// image bottom IS the signature baseline.
+// padding is gone. The ink bottom is still NOT the baseline (see
+// signatureBaselineRow below).
 function trimToInk(img) {
   if (!img) return null;
   let x0=img.w,y0=img.h,x1=-1,y1=-1;
@@ -99,6 +100,44 @@ function trimToInk(img) {
   const w=x1-x0+1,h=y1-y0+1,rgb=Buffer.alloc(w*h*3);
   for(let y=0;y<h;y++) img.rgb.copy(rgb,y*w*3,((y+y0)*img.w+x0)*3,((y+y0)*img.w+x0+w)*3);
   return {w,h,rgb};
+}
+// Troy, Dec 11, 2026 round 2: ink-bottom-on-rule left Paula's tap
+// script floating -- only the descender tip of the P touched the
+// line, the body of "Paula Thomas" hovered above it. Real signing
+// puts the letter BASELINE on the rule and descenders cross below.
+// Stored PNGs carry no baseline metadata (tap script is drawn
+// textBaseline:'middle'), so measure it from the ink: descender
+// rows are sparse, letter-body rows are dense. Scan up from the
+// lowest ink while rows stay under 75% of the lower-half peak
+// density; the first dense row is the baseline. Measured on the
+// live Brenda deal: Paula script 441x73 -> baseline row 63 of 73
+// (letters sit, P/T/s descenders cross); Brenda hand-drawn sinks
+// 4% of height; Kamal hand-drawn, dense to the bottom, sinks 0.
+// Sink capped at 18% of ink height so a stray flourish or dot
+// under a hand signature can never bury it.
+function signatureBaselineRow(img) {
+  if (!img) return 0;
+  const rows = new Array(img.h).fill(0);
+  for (let y = 0; y < img.h; y++) for (let x = 0; x < img.w; x++) {
+    const i = (y * img.w + x) * 3;
+    if (img.rgb[i] < 200 || img.rgb[i + 1] < 200 || img.rgb[i + 2] < 200) rows[y]++;
+  }
+  let bot = img.h - 1;
+  while (bot > 0 && !rows[bot]) bot--;
+  const peak = Math.max(1, ...rows.slice(Math.floor(img.h / 2)));
+  const cap = Math.floor(img.h * 0.18);
+  let y = bot;
+  while (y > 0 && bot - y < cap && rows[y] < peak * 0.75) y--;
+  return y;
+}
+// Display size + how far the image box extends below the rule.
+// 32pt max height / 190pt max width: the old 36pt/230pt tap script
+// was oversized against an 11pt contract line.
+function signaturePlacement(img) {
+  const scale = Math.min(32 / img.h, 190 / img.w);
+  const base = signatureBaselineRow(img);
+  return { w: img.w * scale, h: img.h * scale, scale,
+    baselineRow: base, belowRule: (img.h - 1 - base) * scale };
 }
 function signatureImage(signer) {
   const m = String((signer && signer.signatureDataUrl) || '').match(/^data:image\/png;base64,([A-Za-z0-9+/=]+)$/);
@@ -292,17 +331,18 @@ function contractPdf(doc) {
       const baseline = y - rowH + 14;
       let x = drawSegments(before, MARGIN, baseline, SIZE);
       if (img) {
-        // Ink-trimmed: scale without distortion, bottom on the rule.
-        const scale = Math.min(36 / img.h, 230 / img.w);
-        const iw = img.w * scale, ih = +(img.h * scale).toFixed(1);
+        // Ink-trimmed, undistorted, letter baseline ON the rule,
+        // descenders crossing below like a real signature.
+        const pl = signaturePlacement(img);
+        const iw = pl.w, ih = +pl.h.toFixed(1);
         page().push('q ' + iw.toFixed(1) + ' 0 0 ' + ih + ' ' + x.toFixed(1) + ' ' +
-          (baseline + 1).toFixed(1) + ' cm /Sig_' + sig[1] + ' Do Q');
+          (baseline - pl.belowRule).toFixed(1) + ' cm /Sig_' + sig[1] + ' Do Q');
         page().push('0 0 0 RG 0.7 w ' + x.toFixed(1) + ' ' + baseline.toFixed(1) + ' m ' +
           (x + iw + 8).toFixed(1) + ' ' + baseline.toFixed(1) + ' l S');
         x += iw + 16;
       } else {
         const typed = signer.typedName || signer.name || '';
-        page().push('BT /F3 17 Tf 0 0 0 rg ' + (x + 6).toFixed(1) + ' ' + (baseline + 5).toFixed(1) +
+        page().push('BT /F3 17 Tf 0 0 0 rg ' + (x + 6).toFixed(1) + ' ' + (baseline + 1).toFixed(1) +
           ' Td ' + pdfString(typed) + ' Tj ET');
         const tw = Math.max(170, textWidth(typed, 17, false) + 16);
         page().push('0 0 0 RG 0.7 w ' + x.toFixed(1) + ' ' + baseline.toFixed(1) + ' m ' +
@@ -408,4 +448,4 @@ function contractPdf(doc) {
   return Buffer.concat(chunks);
 }
 
-module.exports = { contractPdf, decodePng, signatureImage, trimToInk, formatSignedDate: style.formatSignedDate };
+module.exports = { contractPdf, decodePng, signatureImage, trimToInk, signatureBaselineRow, signaturePlacement, formatSignedDate: style.formatSignedDate };
