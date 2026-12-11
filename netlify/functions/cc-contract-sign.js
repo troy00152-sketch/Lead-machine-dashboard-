@@ -588,9 +588,21 @@ function stripTroySigner(text) {
     .split('Troy Thomas, Authorized Representative').join('Paula Thomas, Authorized Representative')
     .replace(/^[ \t]*(?:\+?1[\s.-]?)?\(?860\)?[\s.-]?452[\s.-]?6497[ \t]*\n?/gm, '');
 }
+// A signing document can never be minted with a signer/date merge
+// token on the paper (Troy Dec 11, 2026 live check): {{user.name}}
+// is ALWAYS Paula Thomas, never whoever is logged in, and
+// {{right_now.date}} is a BLANK line the signer fills in, never a
+// pre-filled date. The Contracts page already fills Paula in
+// fillTokens; this is the server backstop for a cached page or an
+// older stored text.
+function paperTokens(text) {
+  return String(text || '')
+    .replace(/\{\{\s*user\.name\s*\}\}/g, 'Paula Thomas')
+    .replace(/\{\{\s*right_now\.date\s*\}\}/g, '______________');
+}
 async function createDocument(event, store, body, opts) {
   const o = opts || {};
-  body = Object.assign({}, body, { contractText: stripTroySigner(stripContractLetterhead(body && body.contractText)) });
+  body = Object.assign({}, body, { contractText: paperTokens(stripTroySigner(stripContractLetterhead(body && body.contractText))) });
   const test = o.test === true || body.test === true;
   const validation = validateSigningDocument(body);
   if (!validation.ok) return { error: bad('Contract signing document is not correct — nothing was created or sent.', { errors: validation.errors }) };

@@ -153,10 +153,11 @@ has('merge: full legal description rendered on its own added line', merged.text,
 has('merge: full legal line sits directly under the original Legal Description line', merged.text, '(together with all improvements, fixtures, and appurtenances thereon, the "Property").\nLegal Description (full text): LOT 12 BLOCK 4 MAPLEWOOD ADDITION');
 has('merge: original Legal Description line survives intact (addition only, no rewording)', merged.text, 'Legal Description: As recorded in the Office of the Judge of Probate of Jefferson County, Alabama (together with all improvements, fixtures, and appurtenances thereon, the "Property").');
 has('merge: county rendered', merged.text, 'Jefferson County, Alabama');
-has('merge: effective date rendered as Month D, YYYY', merged.text, 'December 3, 2026');
+no('merge: Effective Date BLANK, never pre-filled (Troy Dec 11, 2026)', merged.text, 'December 3, 2026');
+has('merge: Effective Date blank line on the paper', merged.text, 'entered into on ______________ ("Effective Date")');
 has('merge: closing reads on or before thirty (30) days after the Effective Date (no specific date)', merged.text, 'Closing shall occur on or before thirty (30) days after the Effective Date');
 no('merge: no specific closing date rendered', merged.text, 'December 31, 2026');
-has('merge: PURCHASE CONTRACT presentation heading line', merged.text, 'AGREEMENT TO PURCHASE REAL ESTATE');
+check('merge: locked Alabama title first, no extra agreement heading (Troy Dec 11, 2026)', merged.text.indexOf('REAL ESTATE PURCHASE AND SALE AGREEMENT (STATE OF ALABAMA)') === 0);
 has('merge: Seller 1 block', merged.text, 'SELLER 1:');
 has('merge: Seller 2 block', merged.text, 'SELLER 2:');
 no('merge: buyer signature date not pre-filled', merged.text, 'Authorized Representative\nDate: December');
@@ -202,7 +203,7 @@ eq('prefill: buyer address defaults to the real mailing address', pre.buyerAddre
 eq('prefill: buyer email defaults to the real email', pre.buyerEmail, 'troy00152@gmail.com');
 // Contracts-page display text (Dec 8, 2026 wiring)
 const dispPurchase = al.templateTextForDisplay('purchase');
-has('display: purchase opens with AGREEMENT TO PURCHASE REAL ESTATE', dispPurchase, 'AGREEMENT TO PURCHASE REAL ESTATE');
+check('display: purchase opens with the locked Alabama title, nothing above it', dispPurchase.indexOf('REAL ESTATE PURCHASE AND SALE AGREEMENT (STATE OF ALABAMA)') === 0);
 has('display: numbered sections 1-11 present', dispPurchase, '11. GOVERNING LAW');
 has('display: 30-day closing wording', dispPurchase, 'on or before thirty (30) days after the Effective Date');
 no('display: no closing_date slot', dispPurchase, 'closing_date');

@@ -50,9 +50,14 @@ vm.runInContext(
   contracts.slice(contracts.indexOf('function splitAgreementTitle'), contracts.indexOf('function detailHtml')),
   ctx);
 const templates = {};
-Object.assign(templates, ctx.CC_CONTRACT_TEXTS, ctx.CC_PURCHASE_TEXTS);
-templates['AGREEMENT TO PURCHASE REAL ESTATE FLORIDA'] =
-  ctx.contractTextForTemplate({ name: 'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA' }, ctx.CC_CONTRACT_TEXTS).text;
+// The REAL page path (Dec 11, 2026 live failures): every template
+// goes through contractTextForTemplate exactly as the Contracts
+// page opens it — raw stored texts bypassed the signer/date fill
+// and hid {{user.name}} printing literally on the paper.
+for (const n of [...Object.keys(ctx.CC_CONTRACT_TEXTS), ...Object.keys(ctx.CC_PURCHASE_TEXTS),
+                 'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA']) {
+  templates[n] = ctx.contractTextForTemplate({ name: n }, ctx.CC_CONTRACT_TEXTS).text;
+}
 const al = require('./netlify/functions/alabama-contracts');
 for (const k of ['purchase', 'assignment', 'notice']) templates['ALABAMA ' + k] = al.templateTextForDisplay(k);
 
@@ -215,7 +220,7 @@ t('sign notice: title + § 8-42-2 subtitle',
   H('notice', 'ALABAMA NOTICE OF ASSIGNMENT', templates['ALABAMA notice']).h2 === '(PURSUANT TO CODE OF ALABAMA § 8-42-2)');
 t('sign disclosure/addendum/backup: own titles',
   /WHOLESALER DISCLOSURE/.test(H('disclosure', 'WHOLESALER DISCLOSURE STATEMENT OH', templates['WHOLESALER DISCLOSURE STATEMENT OH']).h1) &&
-  H('addendum', 'REAL ESTATE AGREEMENT ADDENDUM', templates['REAL ESTATE AGREEMENT ADDENDUM']).h1 === 'Real Estate Agreement Addendum' &&
+  H('addendum', 'REAL ESTATE AGREEMENT ADDENDUM', templates['REAL ESTATE AGREEMENT ADDENDUM']).h1 === 'REAL ESTATE AGREEMENT ADDENDUM' &&
   H('purchase', 'BACK UP', templates['BACK UP']).h1 === 'BACK UP');
 t('sign: kind derived from template name when an old document has none',
   H('', 'ASSIGNMENT AGREEMENT TO BUYER', templates['ASSIGNMENT AGREEMENT TO BUYER']).kind === 'assignment');
@@ -267,7 +272,7 @@ t('display backstop: an old stored notice shows Paula, no number, seller Troy un
   !OLD_860.test(cs.stripTroySigner('x\n+1 860-452-6497\ny')) &&
   !OLD_860.test(cs.stripTroySigner('x\n8604526497\ny')));
 t('signing server: same exact backstop at document creation',
-  /stripTroySigner\(stripContractLetterhead\(body && body\.contractText\)\)/.test(signFn));
+  /paperTokens\(stripTroySigner\(stripContractLetterhead\(body && body\.contractText\)\)\)/.test(signFn));
 
 // ---- Indiana cleaned right through (Troy, Dec 11, 2026 12:07 AM ET:
 // "that Indianapolis contract ... is horrible ... everything so small") ----
@@ -315,6 +320,79 @@ t('Alabama notice merges complete with NO buyer phone supplied', (() => {
     r.text.includes('Paula Thomas, Authorized Representative') && !OLD_860.test(r.text) &&
     !r.text.includes('[Insert Phone Number]');
 })());
+
+// ---- Dec 11, 2026 live-verification failures (all 13 clicked) ----
+// 1. {{user.name}} printed literally on IN/NC/KC/OH/disclosure/
+// BACK UP/Addendum paper. Trace: fillTokens always filled Paula
+// Thomas on the document/send path, but template previews bypassed
+// it. Now the page, styler and signing server all fix the token.
+for (const [name, text] of Object.entries(templates)) {
+  const shown = stripTags(cs.render(ctx.splitAgreementTitle(text).rest));
+  t(name + ': NO {{user.name}} / {{right_now.date}} on the paper',
+    !/user\.name|right_now/.test(text) && !/user\.name|right_now/.test(shown));
+  t(name + ': Paula Thomas is the signer on the paper', shown.includes('Paula Thomas'));
+}
+t('signer token can NEVER resolve to the logged-in user',
+  ctx.paperTokens('Authorized Representative: {{user.name}}') === 'Authorized Representative: Paula Thomas' &&
+  cs.paperTokens('{{ user.name }}') === 'Paula Thomas' &&
+  !/currentUser|loggedIn|session.*name/i.test(read('contracts.html').slice(read('contracts.html').indexOf('function paperTokens'), read('contracts.html').indexOf('function paperTokens') + 400)));
+t('document path: a filled Indiana document reads Paula, blank dates', (() => {
+  const d = { name: 'AGREEMENT TO PURCHASE REAL ESTATE IN', sellerAddress: '1 TEST St',
+    sellerCounty: 'Marion', contractPrice: '40000', sellerEmd: '100', sellerApn: '000',
+    sellerLegal: 'LOT 1 TEST', recipients: [{ contactName: 'Jane Seller' }] };
+  const txt = ctx.contractTextForDoc(d, ctx.CC_CONTRACT_TEXTS).text;
+  return txt.includes('Authorized Representative: Paula Thomas   Title: Managing Member') &&
+    !/user\.name|right_now|Troy Thomas/.test(txt) && /Date: _{10,}/.test(txt);
+})());
+t('signing server: paperTokens backstop at document creation',
+  /function paperTokens/.test(signFn) && signFn.includes("'Paula Thomas'") &&
+  /right_now\\\.date/.test(signFn));
+// 2. Blank dates: Alabama Effective Date is a blank line in the
+// preview AND a prepared merge (it used to pre-fill contract date).
+t('Alabama purchase: Effective Date blank line, no token, no date',
+  templates['ALABAMA purchase'].includes('entered into on ______________ ("Effective Date")') &&
+  !/entered into on (January|February|March|April|May|June|July|August|September|October|November|December)/.test(templates['ALABAMA purchase']));
+t('Alabama purchase MERGE: Effective Date stays blank with a contract date supplied', (() => {
+  const r = al.mergeTemplate('purchase', { contractDate: '2026-12-11',
+    record: { name: 'Jane Seller', address1: '1 Main St', city: 'Birmingham', state: 'AL',
+      postalCode: '35212', phone: '2055550100', email: 'jane@example.com' },
+    contractFields: { county: 'Jefferson', apn: '000', contractPrice: '40000', legal: 'LOT 1 TEST' },
+    fillins: {} });
+  return r.text.includes('entered into on ______________ ("Effective Date")') &&
+    !/right_now|December 11, 2026/.test(r.text) && !r.missing.includes('right_now.date');
+})());
+// 3. Florida template paper: Seller 1 / Seller 2 / Buyer separate;
+// a real single-seller document keeps NO blank Seller 2.
+t('Florida template: Seller 1 / Seller 2 / Buyer blocks on the paper',
+  /Seller 1: \{\{contact\.name\}\}[\s\S]*Seller 2: _{10,}[\s\S]*BUYER: FITNESS LEAD MACHINE LLC/.test(templates['AGREEMENT TO PURCHASE REAL ESTATE FLORIDA']));
+t('Florida single-seller DOCUMENT: no blank Seller 2 (send logic untouched)',
+  !/Seller 2:/.test(ctx.floridaPurchaseText({ sellerName: 'Jane Seller', address: '1 TEST St', legal: 'LOT 1', price: '$40,000', emd: '$100' })) &&
+  /Seller 2: John Seller/.test(ctx.floridaPurchaseText({ sellerName: 'Jane Seller', coSellerName: 'John Seller', address: '1 TEST St', legal: 'LOT 1', price: '$40,000', emd: '$100' })));
+// 4. $749 its own clear line item on every assignment.
+t('Alabama assignment: $749 own line item, (c) sentence word for word',
+  templates['ALABAMA assignment'].includes('(c) Administrative Transaction Fee: $749.00\nAssignee shall pay an administrative transaction coordination fee of Seven Hundred Forty-Nine Dollars ($749.00) to Fitness Lead Machine LLC at Closing.') &&
+  /<strong>\(c\) Administrative Transaction Fee:<\/strong> <strong>\$749\.00<\/strong>\n/.test(cs.render(ctx.splitAgreementTitle(templates['ALABAMA assignment']).rest)));
+t('$749 never on seller-facing paper',
+  Object.entries(templates).filter(([n]) => !/assignment/i.test(n)).every(([, x]) => !/749/.test(x)));
+// 5. Bold polish + titles.
+for (const [name, text] of Object.entries(templates)) {
+  const html = cs.render(ctx.splitAgreementTitle(text).rest);
+  for (const l of ['Signature:', 'Date:', 'Printed Name:', 'Seller Signature:']) {
+    if (stripTags(html).includes(l)) t(name + ': ' + l + ' label bold', strongs(html).some((b) => b.includes(l)));
+  }
+  t(name + ': Paula Thomas name bold', strongs(html).some((b) => b.includes('Paula Thomas')));
+}
+t('Addendum: ALL CAPS title, page + signing',
+  ctx.splitAgreementTitle(templates['REAL ESTATE AGREEMENT ADDENDUM']).title === 'REAL ESTATE AGREEMENT ADDENDUM' &&
+  cs.splitTitle(templates['REAL ESTATE AGREEMENT ADDENDUM']).title === 'REAL ESTATE AGREEMENT ADDENDUM');
+t('NC: one agreement title on the paper (no duplicate in the body)',
+  (templates['AGREEMENT TO PURCHASE REAL ESTATE NC'].match(/AGREEMENT TO PURCHASE REAL ESTATE/g) || []).length === 1 &&
+  !/AGREEMENT TO PURCHASE REAL ESTATE/.test(ctx.splitAgreementTitle(templates['AGREEMENT TO PURCHASE REAL ESTATE NC']).rest));
+t('Alabama purchase: locked title first, no extra heading above it',
+  templates['ALABAMA purchase'].indexOf('REAL ESTATE PURCHASE AND SALE AGREEMENT (STATE OF ALABAMA)') === 0 &&
+  ctx.splitAgreementTitle(templates['ALABAMA purchase']).title === 'REAL ESTATE PURCHASE AND SALE AGREEMENT (STATE OF ALABAMA)' &&
+  !/^FITNESS LEAD MACHINE LLC$/m.test(templates['ALABAMA purchase'].split('\n').slice(0, 6).join('\n')));
+
 
 console.log(`\ncontract-bold-style: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

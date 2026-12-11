@@ -324,10 +324,33 @@ function presentationTransform(templateKey, text) {
       '\nSELLER 1:\nSignature: ____________________________________\nPrinted Name: {{contact.name}}\nDate: ____________________________________\n\nSELLER 2:\nSignature: ____________________________________\nPrinted Name: ____________________________________\nDate: ____________________________________\n');
     out = out.replace('Name: Paula Thomas, Authorized Representative\nDate: {{right_now.date}}',
       'Name: Paula Thomas, Authorized Representative\nDate: ____________________________________');
-    out = 'AGREEMENT TO PURCHASE REAL ESTATE\n\n' + out;
+    // Blank dates (Troy Dec 11, 2026 live check + standing
+    // no-specific-date rule): the Effective Date was the last
+    // {{right_now.date}} left — the preview printed the token and
+    // a prepared document pre-filled it with the contract date.
+    // It is a blank line now, filled at signing, like every
+    // signature date. Locked body byte-verbatim; presentation only.
+    out = out.replace(/\{\{\s*right_now\.date\s*\}\}/g, '______________');
+    // No extra title line (Troy Dec 11, 2026 live check: clean
+    // paper, title first): the locked "REAL ESTATE PURCHASE AND
+    // SALE AGREEMENT (STATE OF ALABAMA)" IS the title — the
+    // presentation layer no longer prepends a second agreement
+    // heading above it. The page still centers PURCHASE CONTRACT
+    // over it like every purchase contract.
   } else if (templateKey === 'assignment') {
     out = out.replace('including closing on or before [Insert Closing Date].',
       'including closing on or before thirty (30) days after the Effective Date of the Purchase Agreement.');
+    // $749 listed separately (Troy Dec 10, 2026 ~10:54 PM ET: "I
+    // think it should listed separately"; Dec 11 live check found
+    // it buried in the (c) sentence). Presentation only, locked
+    // body byte-verbatim and the (c) sentence kept word for word:
+    // the fee gets its own clear line item directly above the
+    // sentence that imposes it — same fee, stated once as a line
+    // item, never an additional charge and never baked into the
+    // assignment fee.
+    out = out.replace(
+      '(c) Administrative Transaction Fee: Assignee shall pay an administrative transaction coordination fee of Seven Hundred Forty-Nine Dollars ($749.00) to Fitness Lead Machine LLC at Closing.',
+      '(c) Administrative Transaction Fee: $749.00\nAssignee shall pay an administrative transaction coordination fee of Seven Hundred Forty-Nine Dollars ($749.00) to Fitness Lead Machine LLC at Closing.');
   } else if (templateKey === 'notice') {
     // Seller-facing: closing agent unnamed — they contact the
     // seller first (Troy Dec 8, 2026).

@@ -63,9 +63,11 @@ for (const name of Object.keys(ctx.CC_PURCHASE_TEXTS)) {
   t(name + ': no letterhead', !LETTERHEAD.test(s) && !s.includes('Direct Property Buyers'));
   const parts = ctx.splitAgreementTitle(s);
   t(name + ': centered title split, no blank gap', Boolean(parts.title) && !/^\s/.test(parts.rest), parts.title);
+  // Addendum title displays ALL CAPS (Troy Dec 11, 2026) — case of
+  // that one title only; every other word byte-identical.
   t(name + ': display split loses no words',
     (parts.title + ' ' + (parts.subtitle || '') + ' ' + parts.rest).replace(/\s+/g, ' ').trim() ===
-    s.replace(/^# /, '').replace(/\s+/g, ' ').trim());
+    s.replace(/^# /, '').replace(/^Real Estate Agreement Addendum/, 'REAL ESTATE AGREEMENT ADDENDUM').replace(/\s+/g, ' ').trim());
 }
 const fl = ctx.contractTextForTemplate({ name: 'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA' }, texts);
 t('Florida purchase: no letterhead, title first',

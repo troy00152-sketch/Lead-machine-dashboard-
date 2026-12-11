@@ -533,6 +533,16 @@ function floridaPurchaseText(f) {
     lines.push('Seller 2: ' + coSeller);
     lines.push('Signature: ______________________________   Date: ______________');
     lines.push('Printed Name: ' + coSeller);
+  } else if (d.showSeller2Blank) {
+    /* TEMPLATE preview only (Troy Dec 11, 2026 live check): the
+       paper shows Seller 1 / Seller 2 / Buyer separate like every
+       other market. A real single-seller document never carries
+       this blank block — showSeller2Blank is set only by
+       contractTextForTemplate, so send logic is untouched. */
+    lines.push('');
+    lines.push('Seller 2: ______________________________');
+    lines.push('Signature: ______________________________   Date: ______________');
+    lines.push('Printed Name: ______________________________');
   }
   lines.push('');
   lines.push('BUYER: FITNESS LEAD MACHINE LLC (or assigns)');
@@ -552,7 +562,21 @@ function fillTokens(text, fields) {
   /* The buyer signer is always Paula Thomas, authorized
      representative of Fitness Lead Machine LLC — fill her merge
      field too, so a document render never shows a bare token. */
-  return out.replace(/\{\{\s*user\.name\s*\}\}/g, 'Paula Thomas');
+  return paperTokens(out);
+}
+/* Paper never shows a merge token for the signer or the date (Troy
+   Dec 11, 2026 live check: template previews printed {{user.name}}
+   literally because previews bypass fillTokens, and Alabama
+   purchase printed {{right_now.date}}). The buyer signer is ALWAYS
+   Paula Thomas, never whoever is logged in; dates are BLANK lines
+   the signer fills in, never pre-filled (Troy's standing
+   no-specific-date rule). Applied to every template preview,
+   document render and download; the display styler and the signing
+   server carry the same backstop. */
+function paperTokens(text) {
+  return String(text == null ? '' : text)
+    .replace(/\{\{\s*user\.name\s*\}\}/g, 'Paula Thomas')
+    .replace(/\{\{\s*right_now\.date\s*\}\}/g, '______________');
 }
 var NATIVE_PURCHASE_TEMPLATES = [
   'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA',
@@ -842,7 +866,7 @@ function stripContractLetterhead(text) {
     '');
 }
 function contractTextForTemplate(t, texts) {
-  if (t && t.storedText) return { text: stripContractLetterhead(t.storedText), missing: false, note: '' };
+  if (t && t.storedText) return { text: paperTokens(stripContractLetterhead(t.storedText)), missing: false, note: '' };
   var name = canonicalContractName((t && t.name) || '');
   var upper = name.toUpperCase();
   if (upper === 'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA') {
@@ -853,13 +877,14 @@ function contractTextForTemplate(t, texts) {
       county: '{{ contact.county }}',
       closingDate: '{{ contact.closing_date }}',
       price: '${{ contact.contract_price }}', emd: '${{ contact.emd_deposit }}',
+      showSeller2Blank: true,
     }), missing: false, note: '' };
   }
   var stored = CC_PURCHASE_TEXTS[upper] || CC_PURCHASE_TEXTS[name] || '';
-  if (stored) return { text: String(stored), missing: false, note: '' };
+  if (stored) return { text: paperTokens(String(stored)), missing: false, note: '' };
   var map = texts || {};
   stored = map[upper] || map[name] || '';
-  if (stored) return { text: stripContractLetterhead(stored), missing: false, note: '' };
+  if (stored) return { text: paperTokens(stripContractLetterhead(stored)), missing: false, note: '' };
   return { text: '', missing: true, note: 'The full text of this template is not stored in the Command Center yet, so it cannot be shown here. Nothing is invented: the text has to be stored from a verified copy before this template can open in full.' };
 }
 /* Full text for a DOCUMENT (draft or sent), from the document's own
@@ -873,7 +898,7 @@ function contractTextForTemplate(t, texts) {
 function contractTextForDoc(d, texts) {
   var doc = d || {};
   var name = String(doc.name || '').toUpperCase();
-  if (doc.nativeText) return { text: stripContractLetterhead(doc.nativeText), missing: false, note: '' };
+  if (doc.nativeText) return { text: paperTokens(stripContractLetterhead(doc.nativeText)), missing: false, note: '' };
   if (name === 'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA') {
     var seller = sellerOf(doc);
     var recips = Array.isArray(doc.recipients) ? doc.recipients : [];
@@ -1100,7 +1125,9 @@ function splitAgreementTitle(text) {
     var sub = rest.match(/^\n(\(PURSUANT TO CODE OF ALABAMA § 8-42-2\))\n+/);
     if (sub) { subtitle = sub[1]; rest = rest.slice(sub[0].length); }
     else rest = rest.replace(/^[ \t]+/, '').replace(/^\n+/, '');
-    return { title: title, subtitle: subtitle, rest: rest };
+    // Addendum title ALL CAPS like every other contract (Troy
+    // Dec 11, 2026 live check) — display case only.
+    return { title: title === 'Real Estate Agreement Addendum' ? 'REAL ESTATE AGREEMENT ADDENDUM' : title, subtitle: subtitle, rest: rest };
   }
   return { title: '', subtitle: '', rest: t };
 }

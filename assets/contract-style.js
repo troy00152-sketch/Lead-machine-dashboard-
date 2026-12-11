@@ -81,7 +81,9 @@
       var sub = rest.match(/^\n(\(PURSUANT TO CODE OF ALABAMA § 8-42-2\))\n+/);
       if (sub) { subtitle = sub[1]; rest = rest.slice(sub[0].length); }
       else rest = rest.replace(/^[ \t]+/, '').replace(/^\n+/, '');
-      return { title: title, subtitle: subtitle, rest: rest };
+      // Addendum title in the same ALL CAPS bold as every other
+      // contract (Troy Dec 11, 2026 live check) — display case only.
+      return { title: title === 'Real Estate Agreement Addendum' ? 'REAL ESTATE AGREEMENT ADDENDUM' : title, subtitle: subtitle, rest: rest };
     }
     return { title: '', subtitle: '', rest: t };
   }
@@ -107,7 +109,7 @@
       assignment: 'ASSIGNMENT OF REAL ESTATE PURCHASE AND SALE AGREEMENT',
       notice: 'NOTICE OF ASSIGNMENT OF EQUITABLE INTEREST',
       disclosure: 'WHOLESALER DISCLOSURE STATEMENT',
-      addendum: 'Real Estate Agreement Addendum',
+      addendum: 'REAL ESTATE AGREEMENT ADDENDUM',
       purchase: 'BACK UP'
     }[k] || String(templateName || 'CONTRACT');
     return { h1: parts.title || fallback, h2: parts.subtitle || '', rest: parts.rest, kind: k };
@@ -139,9 +141,24 @@
       .replace(/^[ \t]*(?:\+?1[\s.-]?)?\(?860\)?[\s.-]?452[\s.-]?6497[ \t]*\n?/gm, '');
   }
 
+  // Paper never shows a merge token for the signer or the date
+  // (Troy Dec 11, 2026 live check: IN/NC/KC/OH/disclosure/BACK UP/
+  // Addendum previews printed {{user.name}} literally, Alabama
+  // purchase printed {{right_now.date}}). The buyer signer is
+  // ALWAYS Paula Thomas — never whoever is logged in — and dates
+  // are BLANK lines the signer fills in, never pre-filled (Troy's
+  // standing no-specific-date rule). Display backstop for any old
+  // stored text; the page, Alabama merge and signing server fix
+  // the same tokens at the source.
+  function paperTokens(text) {
+    return String(text == null ? '' : text)
+      .replace(/\{\{\s*user\.name\s*\}\}/g, 'Paula Thomas')
+      .replace(/\{\{\s*right_now\.date\s*\}\}/g, '______________');
+  }
+
   function render(text) {
     var state = { sellerNamed: false, assigneeNamed: false, entityNamed: false };
-    var body = stripTroySigner(text).replace(/\r\n/g, '\n');
+    var body = paperTokens(stripTroySigner(text)).replace(/\r\n/g, '\n');
     // Property block on its own lines (whitespace only): captured
     // templates run "Property Address: … County: … Parcel ID: …
     // Legal Description: …" together in one sentence.
@@ -285,6 +302,12 @@
       if (intervals.length > before) state.entityNamed = true;
     }
 
+    // --- signature field labels + Paula's name (Troy Dec 11, 2026
+    // live check: Signature:/Date:/Printed Name: bold like the
+    // reference; the blank lines and dates themselves stay plain) ---
+    markAll(/\b(?:Seller Signature|Signature|Printed Name & Title|Printed Name|Authorized Representative|Seller Initials|Assignee Initials|Received on|Date|By|Name|Title|Entity \(if applicable\)):/g, line);
+    markAll(/\bPaula Thomas\b/g, line);
+
     // --- dollar amounts: price, earnest, assignment fee, $749 ---
     markAll(/\$\s?\{\{[^}]+\}\}|\$[\d,]+(?:\.\d{2})?/g, line);
     markAll(/\{\{[^}]*(?:contract_price|offer_price|assignee_total_price|assignment_fee|assignee_emd|emd_deposit|earnest)[^}]*\}\}/g, line);
@@ -314,7 +337,7 @@
     return html + esc(line.slice(pos));
   }
 
-  var api = { render: render, stripTroySigner: stripTroySigner, splitTitle: splitTitle, headingsFor: headingsFor, css: CSS, esc: esc };
+  var api = { render: render, stripTroySigner: stripTroySigner, paperTokens: paperTokens, splitTitle: splitTitle, headingsFor: headingsFor, css: CSS, esc: esc };
   root.CCContractStyle = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
