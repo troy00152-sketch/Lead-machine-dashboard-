@@ -1515,6 +1515,172 @@ function __bindRingbackCallId(id) {
   if (id && __ringbackDone['__pending__']) __ringbackDone[id] = true;
   delete __ringbackDone['__pending__'];
 }
+/* ===== Dec 11, 2026 follow-up: one-way audio (Troy heard Richard
+   Martin fine, Richard could HARDLY hear Troy, page ringback kept
+   ringing over the conversation) =====
+   Two defences, both direct media evidence instead of the status
+   record (which can lag/be clobbered — the pre-fix 11 AM shape):
+   1. RINGBACK KILLS ITSELF ON SELLER VOICE. An analyser on the leg's
+      remoteStream only: the legs join when the seller side answers,
+      so nothing from the network is in that stream while the phone
+      rings, and the page's own 440+480Hz oscillator is NOT in it.
+      Real voice energy (RMS >= 0.02 on 2 near-consecutive 150ms
+      samples; PSTN comfort noise/silence sits well under that) marks
+      ringback done monotonically within ~300ms of "hello" — no poll,
+      no status record. Deliberately NOT remote-track 'unmute' or RTP
+      bytesReceived: the agent leg is auto-answered ~1s in and Telnyx
+      can send silence packets before the seller picks up, so both
+      can fire on a still-ringing phone. A voicemail greeting also
+      stops ringback — correct, the seller side is up. The 1s status
+      poll stays as backstop (silent seller, or a browser whose
+      analyser reads a remote stream as silent).
+      Why this may also fix the mic: ringback at gain 0.1 out of a
+      phone speaker, inches from the mic, is exactly what echo
+      cancellation + auto-gain duck hardest — Troy's voice gets
+      suppressed/broken under each 2s burst and AGC recovers slowly.
+      "Hardly hear + breakage", not clean silence, fits ducking
+      better than a dead track. Stopping the tone promptly removes it.
+   2. LOCAL MIC TRACK VERIFIED IN-CALL (nothing ever looked at it:
+      precheck stops its tracks, the SDK reacquires at answer(), and
+      __verifyMediaFlow checks only the REMOTE stream). For the first
+      20s: a track the page did not mute but that is disabled /
+      SDK-muted is re-enabled; an ended/missing track gets ONE
+      re-acquire via call.setAudioInDevice(deviceId, false) — real
+      v2.28.2 API (2.28.0 changelog: falls back to the default mic);
+      an OS/browser-muted track (track.muted, cannot be unmuted from
+      here) or a failed re-acquire toasts LOUD instead of Troy talking
+      into a dead mic. Troy's own Mute/Hold are never overridden.
+   Mic constraints are explicit and identical in the precheck and in
+   answer({audio}) — answer() audio options are real in the pinned
+   2.28.2 (added 2.28.0, "per-call audio and video device options
+   when answering"); browsers default all three on, this pins them.
+   The precheck stream is NOT handed to the SDK: answer() documents
+   no localStream parameter ("a valid existing localStream is reused"
+   is the CALL's own), and holding the mic open across the dial risks
+   a mobile capture conflict when the SDK reacquires. */
+var __MIC_CONSTRAINTS = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+var __mediaWatch = null;
+function __stopMediaWatch() {
+  var w = __mediaWatch; __mediaWatch = null;
+  if (!w) return;
+  try { if (w.timer) clearInterval(w.timer); } catch (e) {}
+  try { if (w.source) w.source.disconnect(); } catch (e) {}
+  try { if (w.ctx && w.ctx.close) w.ctx.close(); } catch (e) {}
+}
+function __startMediaWatch(call, ringbackMode) {
+  if (!call) return;
+  if (__mediaWatch && __mediaWatch.call === call) {
+    if (ringbackMode != null) __mediaWatch.ringback = !!ringbackMode;
+    return;
+  }
+  __stopMediaWatch();
+  __mediaWatch = { call: call, at: Date.now(), ringback: ringbackMode != null ? !!ringbackMode : __watchIsOutbound(call),
+    ctx: null, source: null, analyser: null, stream: null, loud: 0, voiceSeen: false,
+    micWarned: false, micFixTried: false, micRecovering: false, timer: null };
+  try { __mediaWatch.timer = setInterval(function () { __mediaWatchTick(); }, 150); } catch (e) {}
+}
+function __remoteVoiceRms(w) {
+  // (Re)bind the analyser whenever the SDK swaps the remoteStream
+  // object (it does on first media). Any failure = no evidence, the
+  // status poll remains in charge — never throw into the call.
+  try {
+    var stream = w.call && w.call.remoteStream;
+    if (!stream || !stream.getAudioTracks || !stream.getAudioTracks().length) return 0;
+    if (w.stream !== stream || !w.analyser) {
+      var AC = (typeof window !== 'undefined') && (window.AudioContext || window.webkitAudioContext);
+      if (!AC) return 0;
+      if (!w.ctx) w.ctx = new AC();
+      if (w.ctx.state === 'suspended' && w.ctx.resume) w.ctx.resume();
+      if (typeof w.ctx.createAnalyser !== 'function' || typeof w.ctx.createMediaStreamSource !== 'function') return 0;
+      try { if (w.source) w.source.disconnect(); } catch (e) {}
+      w.analyser = w.ctx.createAnalyser(); w.analyser.fftSize = 2048;
+      w.source = w.ctx.createMediaStreamSource(stream);
+      w.source.connect(w.analyser); /* analyser only — never to destination, no double audio */
+      w.stream = stream;
+    }
+    var buf = new Float32Array(w.analyser.fftSize);
+    w.analyser.getFloatTimeDomainData(buf);
+    var sum = 0;
+    for (var i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+    return Math.sqrt(sum / buf.length);
+  } catch (e) { return 0; }
+}
+function __micTrack(call) {
+  try {
+    var s = call && call.localStream;
+    var t = (s && s.getAudioTracks) ? s.getAudioTracks() : [];
+    return t[0] || null;
+  } catch (e) { return null; }
+}
+async function __recoverMic(w) {
+  if (w.micRecovering) return;
+  w.micRecovering = true; w.micFixTried = true;
+  var call = w.call, ok = false;
+  try {
+    if (typeof call.setAudioInDevice === 'function' && typeof navigator !== 'undefined' &&
+        navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+      var devs = await navigator.mediaDevices.enumerateDevices();
+      var ins = (devs || []).filter(function (d) { return d && d.kind === 'audioinput' && d.deviceId; });
+      var pick = ins.filter(function (d) { return d.deviceId === 'default'; })[0] || ins[0];
+      if (pick) { await call.setAudioInDevice(pick.deviceId, false); var t = __micTrack(call); ok = !!(t && t.readyState === 'live'); }
+    }
+  } catch (e) { ok = false; }
+  w.micRecovering = false;
+  toast(ok ? '🎙 Microphone re-connected — the seller should hear you now.'
+           : '⚠️ Your microphone is NOT reaching the call — the seller cannot hear you. Check the mic / browser mic permission, or end and redial.');
+}
+function __checkLocalMic(w, now) {
+  var st = __watchCallState();
+  if (st.muted || st.held || w.call.state === 'held') return null; /* Troy's own mute/hold wins */
+  var age = now - w.at;
+  var t = __micTrack(w.call);
+  if (t && t.readyState === 'live') {
+    if (t.enabled === false || w.call.isAudioMuted === true) {
+      try { if (typeof w.call.unmuteAudio === 'function') w.call.unmuteAudio(); } catch (e) {}
+      try { t.enabled = true; } catch (e) {}
+      return 'mic-reenabled';
+    }
+    if (t.muted === true && age > 3000 && !w.micWarned) {
+      w.micWarned = true;
+      toast('⚠️ This device has the microphone muted — the seller cannot hear you. Unmute the mic (headset switch / system settings).');
+      return 'mic-os-muted';
+    }
+    return null;
+  }
+  /* Missing/ended: give answer() 3s to finish capture, then ONE
+     re-acquire attempt (never a loop fighting the SDK). */
+  if (age > 3000 && !w.micFixTried) { __recoverMic(w); return 'mic-recover'; }
+  return null;
+}
+function __mediaWatchTick(now) {
+  var w = __mediaWatch;
+  if (!w) return null;
+  now = now || Date.now();
+  var call = w.call;
+  if (!call || call.state === 'hangup' || call.state === 'destroy') { __stopMediaWatch(); return 'ended'; }
+  var fired = null;
+  if (w.ringback && !w.voiceSeen && __ringbackAllowed()) {
+    var rms = __remoteVoiceRms(w);
+    w.loud = rms >= 0.02 ? w.loud + 1 : Math.max(0, w.loud - 1);
+    if (w.loud >= 2) {
+      w.voiceSeen = true; fired = 'seller-voice';
+      __markRingbackDone(); /* monotonic: no poll can restart it */
+      try { console.log('[phone] seller voice in remote media — ringback stopped without the status record'); } catch (e) {}
+    }
+  }
+  if (now - w.at <= 20000) fired = __checkLocalMic(w, now) || fired;
+  /* Done when ringback is settled and the mic window has passed;
+     hard cap 2 min so a silent/never-answered leg cannot watch forever. */
+  if (((!w.ringback || w.voiceSeen || !__ringbackAllowed()) && now - w.at > 20000) || now - w.at > 120000) {
+    __stopMediaWatch();
+  }
+  return fired;
+}
+function __watchIsOutbound(call) {
+  if (!state.inboundCall) return true;
+  try { return call !== state.inboundCall && __liveCallFor(state.inboundCall) !== call; } catch (e) { return call !== state.inboundCall; }
+}
+function __watchCallState() { return { muted: !!manualCall.muted, held: !!manualCall.held }; }
 /* Mic precheck — fail LOUD on ANY failure before anyone is dialed
    (the dialer manual dial had NO precheck at all). Verifies a live
    audio track. typeof-navigator guard is vm-sandbox only. */
@@ -1524,7 +1690,7 @@ async function __requireMic() {
     throw new Error('Microphone is not available in this browser — nobody was dialed.');
   }
   var stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: __MIC_CONSTRAINTS }); }
   catch (e) {
     throw new Error(((e && (e.name === 'NotAllowedError' || e.name === 'SecurityError'))
       ? 'Microphone blocked — allow the microphone for this site, then call again.'
@@ -2130,7 +2296,7 @@ function __attachRemoteAudio(call) {
 async function __answerLeg(call) {
   if (!call || typeof call.answer !== 'function') return false;
   try {
-    await call.answer({ remoteElement: document.getElementById('remoteAudio') || 'remoteAudio' });
+    await call.answer({ remoteElement: document.getElementById('remoteAudio') || 'remoteAudio', audio: __MIC_CONSTRAINTS });
   } catch (e) {
     toast('Could not answer: ' + ((e && e.message) || e));
     return false;
@@ -2139,6 +2305,7 @@ async function __answerLeg(call) {
   var live = __liveCallFor(call);
   if (live && live !== call) return false;
   if (__sdkRingtonePlaying()) return false;
+  __startMediaWatch(call); /* Dec 11: seller-voice ringback stop + in-call mic check */
   return true;
 }
 /* The leg is verified live — make it the call: stop every ringtone,
@@ -2152,6 +2319,7 @@ function __adoptLiveInboundCall(call) {
   var btn = document.getElementById('manualCallBtn');
   if (btn) { btn.disabled = false; btn.textContent = 'End call'; btn.classList.remove('primary'); btn.classList.add('danger'); }
   __attachRemoteAudio(call);
+  __startMediaWatch(call, false); /* mic check only — inbound has no ringback */
   setManualCallStatus('Connected');
   // The banner is the in-call control now (End stays on screen on
   // every tab) — keep it up in connected mode.
@@ -2281,6 +2449,7 @@ function __adoptLiveOutboundCall(call) {
   __attachRemoteAudio(call);
   if (typeof __startRemoteReattach === 'function') __startRemoteReattach(call);
   __stopRingback();
+  __startMediaWatch(call, true); /* Dec 11: poll may restart ringback; seller voice / mic still watched */
   if (typeof call.updateRemoteMediaStream === 'function') call.updateRemoteMediaStream();
   __spkApply();
 }
