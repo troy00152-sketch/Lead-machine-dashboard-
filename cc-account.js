@@ -7,6 +7,21 @@
    fixed top-right when no header exists. Phone-safe (40px button,
    menu clamped to the viewport).
 
+   Dec 10, 2026 late (Troy, phone): the TT circle sat ON the alerts
+   panel, "Push on" was partly covered, and the TT menu opened at
+   the left instead of under TT. Causes: (1) this root carried
+   z-index:600 while every page's alerts panel is 500
+   (#ccNotifPanel, per-page code — there is NO bell logic in this
+   file) or 80 (conversations #notifPanel), so the avatar always
+   painted over an open panel; (2) the menu was absolutely
+   positioned inside whatever header held the slot — on a phone
+   the slot wraps to wherever the flex row puts it, and sticky
+   headers with backdrop-filter (KPI / Command Center) trap even
+   fixed descendants. Fix: the button drops to z-index:60 (under
+   every alerts panel and modal), and the menu lives on <body>,
+   fixed, anchored to the button's real rect on every open /
+   scroll / resize — right edge under TT, clamped on screen.
+
    Backend contract (cc-account-api, built in parallel to SPEC.md):
      GET  /.netlify/functions/cc-account-api?action=me
           -> { ok, user:{ id, name, role, avatarUrl|avatar } }
@@ -63,11 +78,11 @@
   }
 
   var css = [
-    '.cc-acct{position:relative;display:inline-flex;flex:none;z-index:600;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}',
+    '.cc-acct{position:relative;display:inline-flex;flex:none;z-index:60;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}',
     '.cc-acct-btn{width:40px;height:40px;border-radius:50%;border:2px solid rgba(0,212,255,.65);background:linear-gradient(135deg,#12325c,#0a1830);color:#e8f4ff;font-weight:800;font-size:14px;cursor:pointer;padding:0;overflow:hidden;display:flex;align-items:center;justify-content:center;box-shadow:0 0 14px rgba(0,212,255,.35)}',
     '.cc-acct-btn img{width:100%;height:100%;object-fit:cover;display:block}',
     '.cc-acct-btn:focus-visible{outline:2px solid #00d4ff;outline-offset:2px}',
-    '.cc-acct-menu{position:absolute;top:calc(100% + 8px);right:0;width:min(260px,calc(100vw - 24px));background:#0b1626;border:1px solid rgba(0,212,255,.35);border-radius:14px;box-shadow:0 16px 44px rgba(0,0,0,.65);padding:14px;color:#e8f4ff}',
+    '.cc-acct-menu{position:fixed;z-index:750;box-sizing:border-box;width:min(260px,calc(100vw - 24px));max-height:calc(100dvh - 16px);overflow-y:auto;background:#0b1626;border:1px solid rgba(0,212,255,.35);border-radius:14px;box-shadow:0 16px 44px rgba(0,0,0,.65);padding:14px;color:#e8f4ff;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}',
     '.cc-acct-menu[hidden]{display:none}',
     '.cc-acct-name{font-weight:800;font-size:15px;word-break:break-word}',
     '.cc-acct-role{color:#7a9cc6;font-size:12px;margin:2px 0 12px}',
@@ -112,6 +127,35 @@
   function setMsg(msg, isErr) {
     var el = menu.querySelector('.cc-acct-msg');
     if (el) { el.textContent = msg || ''; el.classList.toggle('err', !!isErr); }
+  }
+  /* Where the menu goes, from the button's real rect: right edge
+     lined up under TT, 8px below it, clamped 12px inside the
+     viewport; flips above only when it cannot fit below and can
+     fit above. Pure — unit-tested without a DOM. */
+  function menuPos(rect, vw, vh, w, h) {
+    w = Math.min(w || 260, Math.max(160, vw - 24));
+    var left = Math.round(Math.min(Math.max(rect.right - w, 12), Math.max(12, vw - w - 12)));
+    var top = Math.round(rect.bottom + 8);
+    if (h && top + h > vh - 8 && rect.top - h - 8 >= 8) top = Math.round(rect.top - h - 8);
+    top = Math.max(8, Math.min(top, Math.max(8, vh - 48)));
+    return { left: left, top: top, width: w };
+  }
+  function positionMenu() {
+    if (!menu || menu.hidden || !btn) return;
+    var rect = btn.getBoundingClientRect();
+    /* Button scrolled off screen: a menu floating over unrelated
+       cards is worse than no menu. */
+    if (rect.bottom < 0 || rect.top > window.innerHeight) { closeMenu(); return; }
+    var pos = menuPos(rect, window.innerWidth, window.innerHeight, 260, menu.offsetHeight || 0);
+    menu.style.width = pos.width + 'px';
+    menu.style.left = pos.left + 'px';
+    menu.style.top = pos.top + 'px';
+    menu.style.right = 'auto';
+  }
+  function openMenu() {
+    menu.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    positionMenu();
   }
   function closeMenu() { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); }
 
@@ -219,7 +263,7 @@
           if (d && (d.user || d.profile || d.avatarUrl || d.avatar)) adopt(d);
           else { state.user = Object.assign({}, state.user, { avatarUrl: dataUrl }); renderButton(); renderMenu('Photo saved.'); }
           modal.remove();
-          menu.hidden = false;
+          openMenu();
         } catch (err) {
           e.target.disabled = false;
           msg.textContent = 'Could not save the photo: ' + (err.message || err);
@@ -290,10 +334,16 @@
     root = document.createElement('span');
     root.className = 'cc-acct';
     root.innerHTML = '<button type="button" class="cc-acct-btn" aria-haspopup="menu" aria-expanded="false">…</button>' +
-      '<div class="cc-acct-menu" role="menu" hidden></div>' +
       '<input type="file" accept="image/*" hidden>';
     btn = root.querySelector('.cc-acct-btn');
-    menu = root.querySelector('.cc-acct-menu');
+    /* Menu on <body>, never inside a header: sticky + backdrop-filter
+       headers trap fixed descendants, and a wrapped phone flex row
+       put the old absolute menu at the left of the screen. */
+    menu = document.createElement('div');
+    menu.className = 'cc-acct-menu';
+    menu.setAttribute('role', 'menu');
+    menu.hidden = true;
+    document.body.appendChild(menu);
     fileInput = root.querySelector('input[type=file]');
 
     var slot = document.querySelector('[data-cc-account]');
@@ -313,10 +363,9 @@
 
     btn.addEventListener('click', function (e) {
       e.stopPropagation();
-      var open = menu.hidden;
-      menu.hidden = !open;
-      btn.setAttribute('aria-expanded', String(open));
+      if (menu.hidden) openMenu(); else closeMenu();
     });
+    if (window.addEventListener) { window.addEventListener('resize', positionMenu); window.addEventListener('scroll', positionMenu, { passive: true, capture: true }); }
     menu.addEventListener('click', function (e) {
       e.stopPropagation();
       var act = e.target && e.target.dataset && e.target.dataset.act;
@@ -333,7 +382,7 @@
       openCropper(f);
     });
     document.addEventListener('click', function (e) {
-      if (!menu.hidden && !root.contains(e.target)) closeMenu();
+      if (!menu.hidden && !root.contains(e.target) && !menu.contains(e.target)) closeMenu();
     });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') closeMenu();
@@ -346,5 +395,5 @@
   else mount();
 
   /* Test hooks (pure helpers only — no session data). */
-  window.CCAccount = { initials: initials, avatarSrc: avatarSrc, roleLabel: roleLabel };
+  window.CCAccount = { initials: initials, avatarSrc: avatarSrc, roleLabel: roleLabel, menuPos: menuPos };
 })();

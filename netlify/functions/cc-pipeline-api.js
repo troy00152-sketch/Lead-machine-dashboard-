@@ -30,8 +30,10 @@
 //   GET  ?action=board
 //   POST {action:'move', dealId|phone, stageId}  (stageId 'auto' clears)
 // Full login only; calling login gets 403. 60s in-memory + Blobs
-// cache; a timed-out scan serves the last good board flagged stale,
-// never a false zero board.
+// cache; counts are exact and uncapped (etag-validated record
+// summaries, resumable scan — see loadRecords), and an incomplete
+// scan serves the last good board flagged stale, never a false
+// zero board and never a silently short count.
 'use strict';
 const ccAuth = require('./cc-auth');
 let blobs = null;
@@ -52,10 +54,17 @@ const ACTIVE_MARKETS = [
   { id: 'alabama', label: 'Birmingham' },
 ];
 const INACTIVE = new Set(['kansascity', 'cleveland', 'florida', 'dayton', 'charlotte', 'jacksonville']);
-const NEW_LEAD_CAP = 200;
-const SCAN_CAP = 6000;
+const NEW_LEAD_CAP = 200; // cards only — counts are never capped
 const CACHE_MS = 60000;
-const SCAN_DEADLINE_MS = 18000;
+// Scan budget inside the 26s function limit (see the exact-scan note
+// above loadRecords): no new reads start past the budget, in-flight
+// reads get SCAN_GRACE_MS, then progress is checkpointed and the
+// last good board answers. 60 reads in flight TOTAL across every
+// store — the old ~550 tripped storage rate limits.
+let scanBudgetMs = 18000;
+const SCAN_GRACE_MS = 3500;
+const SCAN_CONCURRENCY = 60;
+let scanInFlight = null;
 let storeFactory = null;
 let memCache = null; // {at, payload}
 let nowFn = () => Date.now();
@@ -190,57 +199,247 @@ function publicAppt(r) {
   };
 }
 
+// ---- Exact board scan (Dec 10, 2026 night — Troy: the Pipeline
+// warning would not go away and the counts could not be trusted) ----
+// Root cause of the persistent "showing the last board that loaded ·
+// your list is very large…" line, two stacked defects:
+//   1. A hard 6,000-record cap per big store. Enrollments passed it,
+//      so every scan was truncated by construction and the counts
+//      silently left real leads out (which 6,000 depended on listing
+//      order). Small stores had the same shape at 1,000/2,000.
+//   2. Up to ~550 record reads in flight at once (100 + 100 on the
+//      big stores, 50 on each of seven more), which trips storage
+//      rate limits; the storage client then retries each throttled
+//      read up to five times with a five-second delay, the 18s
+//      Promise.race fired, and the race ABANDONED the scan — no
+//      progress was ever saved, so the next load started from zero
+//      and timed out the same way, forever. Failed reads also read
+//      as null, so even a "successful" scan could drop records with
+//      no warning at all, and a failed listing read as an empty store.
+// The fix keeps counts exact without re-reading the whole business
+// every minute:
+//   - No caps anywhere. Every listed record counts; only the New
+//     Lead CARD list stays capped (most recent 200, honest total).
+//   - The two big stores keep a persistent per-record summary
+//     snapshot in cc-deal-stages, validated by the storage etag of
+//     each record (the listing carries etags, so an unchanged record
+//     is proven unchanged without fetching it). Only new/changed
+//     records are read; deleted keys prune out. A summary carries
+//     every field buildBoardFrom reads — stage, seals, pricing, lot
+//     facts, inbound proof, priced-offer log lines — so counts are
+//     derived from the real records, never from index keys alone
+//     (the indexes do not carry seals or inbound facts, so key
+//     counting could not be exact). Records with no etag (test
+//     fakes) are always read fresh and never snapshot-trusted.
+//   - One shared read pool (60 in flight total, not per store) so
+//     the scan stops tripping rate limits, and a cooperative
+//     deadline instead of an abandoning race: when the budget runs
+//     out no new reads start, the summaries fetched so far are
+//     checkpointed, the last good board is served flagged stale,
+//     and the NEXT load resumes with only the records still missing.
+//     A cold first scan therefore converges in a load or two instead
+//     of timing out forever. Checkpoints also land every few seconds
+//     mid-scan, so even a hard function kill keeps the progress.
+//   - A listing or record read that fails (the storage client has
+//     already retried it) makes the scan incomplete and throws —
+//     stale board, honest flag — instead of silently counting a
+//     store as empty or a lead as gone. A record whose stored JSON
+//     will not parse at all is the one exception: it can never
+//     succeed on retry, so it is left out and reported in
+//     `truncated`, which keeps the plain warning on screen.
+const SNAPSHOT_V = 1;
+async function listEntries(s, prefix) {
+  const r = prefix ? await s.list({ prefix }) : await s.list();
+  return ((r && (r.blobs || r.keys)) || [])
+    .map((b) => (typeof b === 'string' ? { key: b, etag: '' } : b && b.key ? { key: b.key, etag: str(b.etag) } : null))
+    .filter(Boolean);
+}
+// One record read. Returns the etag of the version actually fetched
+// (not the listing's), so an eventually-consistent read can never
+// pin an old record under a new etag in the snapshot.
+async function readRecord(s, key) {
+  if (typeof s.getWithMetadata === 'function') {
+    const r = await s.getWithMetadata(key, { type: 'json' });
+    if (!r) return { value: null, etag: '' };
+    return { value: r.data && typeof r.data === 'object' ? r.data : null, etag: str(r.etag) };
+  }
+  const v = await s.get(key, { type: 'json' });
+  return { value: v && typeof v === 'object' ? v : null, etag: '' };
+}
+// Snapshot reads fail loud on storage trouble (stale board beats
+// overwriting a good snapshot with a partial rescan); only a truly
+// unparseable snapshot rebuilds from the records.
+async function readSnapshot(s, key) {
+  try { return (await readRecord(s, key)).value; }
+  catch (e) { if (isParseError(e)) return null; throw e; }
+}
+const isParseError = (e) => e instanceof SyntaxError || /unexpected token|not valid json/i.test(str(e && e.message));
+// Shared pool with a cooperative deadline: work queued past the
+// deadline resolves 'skipped' without starting a read.
+function makePool(limit, deadline) {
+  let active = 0; const queue = [];
+  function pump() {
+    while (active < limit && queue.length) {
+      const job = queue.shift();
+      if (Date.now() >= deadline) { job.resolve('skipped'); continue; }
+      active++;
+      Promise.resolve().then(job.fn).then(job.resolve, job.reject)
+        .finally(() => { active--; pump(); });
+    }
+  }
+  return { run: (fn) => new Promise((resolve, reject) => { queue.push({ fn, resolve, reject }); pump(); }) };
+}
+const FACT_KEYS = ['propertyType', 'propType', 'isLot', 'lotAcres', 'beds', 'bedrooms', 'baths', 'bathrooms', 'sqft'];
+function pickKeys(src, keys) {
+  const out = {};
+  if (src && typeof src === 'object') for (const k of keys) if (src[k] !== undefined) out[k] = src[k];
+  return out;
+}
+function trimPricing(p) {
+  return p && typeof p === 'object' ? pickKeys(p, ['arv', 'mao', 'lao', ...FACT_KEYS]) : undefined;
+}
+// Board-ready summaries: exactly the fields buildBoardFrom reads,
+// nothing inferred. If buildBoardFrom learns a new field, add it
+// here AND bump SNAPSHOT_V.
+function summarizeEnrollment(r, key) {
+  const out = pickKeys(r, ['key', 'phone', 'name', 'address1', 'address', 'city', 'state', 'postalCode', 'zip',
+    'market', 'stage', 'status', 'stub', 'tags', 'dnd', 'sealedAt', 'sealReason', 'dndChannels',
+    'lat', 'latitude', 'lng', 'longitude', 'sentAt', 'updatedAt', 'enrolledAt', 'createdAt', ...FACT_KEYS]);
+  const p = trimPricing(r.pricing); if (p && Object.keys(p).length) out.pricing = p;
+  if (!out.key) out.key = key;
+  return out;
+}
+function summarizeThread(t, key) {
+  const out = pickKeys(t, ['key', 'phone', 'name', 'market', 'city', 'state', 'postalCode', 'zip',
+    'archived', 'dnd', 'updatedAt', ...FACT_KEYS]);
+  const p = trimPricing(t.pricing); if (p && Object.keys(p).length) out.pricing = p;
+  if (!out.key) out.key = key;
+  // Inbound proof + its newest time are all the board reads from the
+  // messages; message bodies never enter the snapshot.
+  const inbound = (Array.isArray(t.messages) ? t.messages : []).filter((m) => m && m.dir === 'in');
+  out.messages = inbound.length ? [{ dir: 'in', at: Math.max(...inbound.map((m) => Number(m.at) || 0)) }] : [];
+  const priced = (Array.isArray(t.botLog) ? t.botLog : [])
+    .filter((e) => e && e.type === 'bot-local' && str(e.decision) === 'bot-local: priced-offer')
+    .map((e) => ({ at: e.at, type: e.type, decision: e.decision }));
+  if (priced.length) out.botLog = priced;
+  return out;
+}
+
 async function loadRecords(event) {
+  const deadline = Date.now() + scanBudgetMs;
+  const pool = makePool(SCAN_CONCURRENCY, deadline);
   const enrollS = makeStore('cc-enrollments', event);
   const convS = makeStore('cc-conversations', event);
   const apptS = makeStore('cc-appointments', event);
   const signS = makeStore('cc-contract-signing', event);
   const trackS = makeStore('closing-tracker', event);
   const stageS = makeStore('cc-deal-stages', event);
+  const emailS = makeStore('cc-email-loi-log', event);
+  const mailS = makeStore('direct-mail-log', event);
+  const offersS = makeStore('cc-offers', event);
+  // Listings are the truth for the big stores (an index key with no
+  // record behind it is a deleted lead, and reading the two big
+  // index documents just to union their keys in was pure delay).
+  // Appointments and the tracker keep their index-of-ids shape.
+  const [enrollList, threadList, apptIdx, docList, trackIdx, overridesDoc, emailList, mailList, offerList, enrollSnap, threadSnap] =
+    await Promise.all([
+      listEntries(enrollS), listEntries(convS),
+      readRecord(apptS, 'index').then((r) => r.value),
+      listEntries(signS, 'doc-'),
+      readRecord(trackS, 'deal:index').then((r) => r.value),
+      readRecord(stageS, 'overrides').then((r) => r.value),
+      listEntries(emailS, 'sends/'), listEntries(mailS, 'sends/'), listEntries(offersS, 'offer:'),
+      readSnapshot(stageS, 'board-scan-enrollments'), readSnapshot(stageS, 'board-scan-threads'),
+    ]);
   const truncated = {};
-  // Speed (Dec 10, 2026): every read below starts immediately and in
-  // parallel. The old shape waited for the two big scans (enrollments
-  // + threads, thousands of records) before even starting the small
-  // stores, and read each index before listing its keys — cold loads
-  // paid all of that in series. Same records, same caps, no faked
-  // counts; just no queueing. Read concurrency 100 on the big scans.
-  async function keyed(s, indexKey, indexField, keyRe) {
-    const [idx, listed] = await Promise.all([readJson(s, indexKey), listKeys(s)]);
-    const keys = new Set();
-    const bag = idx && idx[indexField];
-    if (bag && typeof bag === 'object' && !Array.isArray(bag)) Object.keys(bag).forEach((k) => keys.add(k));
-    listed.forEach((k) => { if (keyRe.test(k)) keys.add(k); });
-    const all = [...keys].filter((k) => keyRe.test(k));
-    if (all.length > SCAN_CAP) truncated[indexField] = all.length;
-    return (await pmap(all.slice(0, SCAN_CAP), 100, (k) => readJson(s, k))).filter(Boolean);
+  let unreadable = 0, failed = 0, settled = 0;
+  const tasks = [];
+  const queue = (fn) => tasks.push(pool.run(fn).then((r) => { settled++; return r; }));
+
+  function bigStore(label, s, listed, snap, snapKey, summarize) {
+    const entries = listed.filter((e) => /^\d{10,11}$/.test(e.key));
+    const saved = (snap && snap.v === SNAPSHOT_V && snap.records && typeof snap.records === 'object') ? snap.records : {};
+    const plan = { label, snapKey, records: new Map(), snapRecords: {}, dirty: Object.keys(saved).length !== entries.length };
+    for (const e of entries) {
+      const hit = e.etag && saved[e.key];
+      if (hit && hit.e === e.etag && hit.r && typeof hit.r === 'object') {
+        plan.records.set(e.key, hit.r); plan.snapRecords[e.key] = hit; continue;
+      }
+      queue(async () => {
+        let r;
+        try { r = await readRecord(s, e.key); }
+        catch (err) { if (isParseError(err)) { unreadable++; return 'unreadable'; } failed++; return 'failed'; }
+        if (!r.value) { plan.dirty = true; return 'gone'; } // deleted between listing and read
+        const summary = summarize(r.value, e.key);
+        plan.records.set(e.key, summary);
+        const etag = r.etag || e.etag;
+        if (etag) plan.snapRecords[e.key] = { e: etag, r: summary };
+        plan.dirty = true;
+        return 'ok';
+      });
+    }
+    return plan;
   }
-  const keyedList = async (storeName, prefix, cap) => {
-    const s = makeStore(storeName, event);
-    const keys = await listKeys(s, prefix);
-    return (await pmap(keys.slice(0, cap), 50, (k) => readJson(s, k))).filter(Boolean);
-  };
-  const [enrollments, threads, appointments, docs, tracker, overridesDoc, emailLoi, mailLoi, ccOffers] = await Promise.all([
-    keyed(enrollS, 'index', 'enrollments', /^\d{10,11}$/),
-    keyed(convS, 'index', 'threads', /^\d{10,11}$/),
-    (async () => {
-      const idx = await readJson(apptS, 'index');
-      const ids = idx && Array.isArray(idx.ids) ? idx.ids : [];
-      return (await pmap(ids.slice(0, SCAN_CAP), 50, (id) => readJson(apptS, String(id).startsWith('appt-') ? id : 'appt-' + id))).filter(Boolean);
-    })(),
-    (async () => (await pmap((await listKeys(signS, 'doc-')).slice(0, 1000), 50, (k) => readJson(signS, k))).filter(Boolean))(),
-    (async () => {
-      const idx = await readJson(trackS, 'deal:index');
-      const ids = idx && Array.isArray(idx.ids) ? idx.ids : [];
-      return (await pmap(ids.slice(0, 1000), 50, (id) => readJson(trackS, 'deal:' + id))).filter(Boolean);
-    })(),
-    readJson(stageS, 'overrides'),
-    keyedList('cc-email-loi-log', 'sends/', 2000),
-    keyedList('direct-mail-log', 'sends/', 2000),
-    keyedList('cc-offers', 'offer:', 2000),
-  ]);
+  function smallStore(s, keys) {
+    const out = [];
+    for (const k of [...new Set(keys)]) {
+      queue(async () => {
+        let r;
+        try { r = await readRecord(s, k); }
+        catch (err) { if (isParseError(err)) { unreadable++; return 'unreadable'; } failed++; return 'failed'; }
+        if (r.value) out.push(r.value);
+        return 'ok';
+      });
+    }
+    return out;
+  }
+  const enrollPlan = bigStore('enrollments', enrollS, enrollList, enrollSnap, 'board-scan-enrollments', summarizeEnrollment);
+  const threadPlan = bigStore('threads', convS, threadList, threadSnap, 'board-scan-threads', summarizeThread);
+  const appointments = smallStore(apptS, ((apptIdx && Array.isArray(apptIdx.ids)) ? apptIdx.ids : [])
+    .map((id) => (String(id).startsWith('appt-') ? String(id) : 'appt-' + id)));
+  const docs = smallStore(signS, docList.map((e) => e.key));
+  const tracker = smallStore(trackS, ((trackIdx && Array.isArray(trackIdx.ids)) ? trackIdx.ids : []).map((id) => 'deal:' + id));
+  const emailLoi = smallStore(emailS, emailList.map((e) => e.key));
+  const mailLoi = smallStore(mailS, mailList.map((e) => e.key));
+  const ccOffers = smallStore(offersS, offerList.map((e) => e.key));
+
+  let saving = null;
+  async function checkpoint() {
+    if (saving) return saving;
+    saving = (async () => {
+      for (const plan of [enrollPlan, threadPlan]) {
+        if (!plan.dirty || !Object.keys(plan.snapRecords).length) continue;
+        plan.dirty = false;
+        try { await writeJson(stageS, plan.snapKey, { v: SNAPSHOT_V, at: Date.now(), records: plan.snapRecords }); }
+        catch (e) { plan.dirty = true; } // a failed checkpoint never fails an exact scan
+      }
+    })().finally(() => { saving = null; });
+    return saving;
+  }
+  const ticker = setInterval(() => { checkpoint(); }, 6000);
+  let results = [];
+  try {
+    // In-flight reads get a short grace past the budget; a read stuck
+    // in storage-client retries must not hold the response hostage —
+    // its record simply stays missing and the next load resumes it.
+    let graceTimer;
+    try {
+      results = await Promise.race([
+        Promise.all(tasks),
+        new Promise((r) => { graceTimer = setTimeout(() => r(null), Math.max(0, deadline - Date.now()) + SCAN_GRACE_MS); }),
+      ]) || [];
+    } finally { clearTimeout(graceTimer); }
+  } finally { clearInterval(ticker); }
+  await checkpoint();
+  const skipped = results.filter((r) => r === 'skipped').length + (tasks.length - settled);
+  if (failed || skipped > 0) {
+    throw new Error('pipeline scan incomplete (' + (skipped > 0 ? skipped + ' reads past the time budget' : failed + ' reads failed') +
+      '; progress saved, next load resumes)');
+  }
+  if (unreadable) truncated.unreadable = unreadable;
   return {
-    enrollments, threads, truncated, appointments, docs, tracker,
-    emailLoi, mailLoi, ccOffers,
+    enrollments: [...enrollPlan.records.values()], threads: [...threadPlan.records.values()],
+    truncated, appointments, docs, tracker, emailLoi, mailLoi, ccOffers,
     overrides: (overridesDoc && overridesDoc.overrides) || {},
   };
 }
@@ -510,13 +709,16 @@ async function buildBoard(event, opts) {
   }
   let payload;
   try {
-    let timer;
-    try {
-      payload = await Promise.race([
-        loadRecords(event).then((d) => buildBoardFrom(d, nowMs)),
-        new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('pipeline scan timed out')), SCAN_DEADLINE_MS); }),
-      ]);
-    } finally { clearTimeout(timer); }
+    // One scan per warm instance: the Dashboard strip, Pipeline and
+    // KPI asking at once share it instead of tripling the read load.
+    // loadRecords owns its own deadline and checkpoints progress, so
+    // an incomplete scan throws here with the next load set up to
+    // resume — never an abandoned race that restarts from zero.
+    if (!scanInFlight) {
+      scanInFlight = loadRecords(event).then((d) => buildBoardFrom(d, nowMs))
+        .finally(() => { scanInFlight = null; });
+    }
+    payload = await scanInFlight;
   } catch (e) {
     const c = memCache || await readJson(stageS, 'board-cache');
     if (c && c.payload) return { ...c.payload, stale: true, staleReason: String(e.message || e).slice(0, 120) };
@@ -535,8 +737,8 @@ async function blockingDeals(event, factory) {
     const trackS = makeStore('closing-tracker', event);
     const [docKeys, dealIdx, ov] = await Promise.all([
       listKeys(signS, 'doc-'), readJson(trackS, 'deal:index'), readJson(makeStore('cc-deal-stages', event), 'overrides')]);
-    const docs = (await pmap(docKeys.slice(0, 1000), 50, (k) => readJson(signS, k))).filter(Boolean);
-    const tracker = (await pmap(((dealIdx && dealIdx.ids) || []).slice(0, 1000), 50, (id) => readJson(trackS, 'deal:' + id))).filter(Boolean);
+    const docs = (await pmap(docKeys, 50, (k) => readJson(signS, k))).filter(Boolean);
+    const tracker = (await pmap(((dealIdx && dealIdx.ids) || []), 50, (id) => readJson(trackS, 'deal:' + id))).filter(Boolean);
     const phones = new Set(), addresses = new Set();
     for (const doc of docs) {
       if (doc.test === true || str(doc.kind || 'purchase') !== 'purchase') continue;
@@ -616,5 +818,6 @@ module.exports = { handler: exports.handler, buildBoard, buildBoardFrom, blockin
 module.exports._test = {
   setStoreFactory(fn) { storeFactory = fn || null; memCache = null; },
   setNow(fn) { nowFn = fn || (() => Date.now()); memCache = null; },
-  parseMs, etDate, isJunk, normalizeMarket, publicAppt,
+  parseMs, etDate, isJunk, normalizeMarket, publicAppt, loadRecords,
+  setScanBudgetMs(ms) { scanBudgetMs = ms == null ? 18000 : ms; },
 };

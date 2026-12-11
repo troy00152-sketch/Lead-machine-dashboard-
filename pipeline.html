@@ -70,6 +70,34 @@
   @keyframes skelsh{ from{ background-position:200% 0; } to{ background-position:-200% 0; } }
   .spin{ display:inline-block; animation:ccspin .8s linear infinite; }
   @keyframes ccspin{ to{ transform:rotate(360deg); } }
+  /* Stage colors (Dec 10, 2026 night — Troy: every stage a different
+     color, and the cards inside carry it too). Blue New Lead, cyan
+     Replied/Warm (amber sat too close to orange Appointment Set and
+     gold Closed to read apart at a glance), orange Appointment Set,
+     purple Offer Made, green Under Contract, gold Closed. Color rides
+     the column top edge, heading, count and each card's edge/tint/
+     badges — card text stays the readable navy-theme text. Scoped
+     under .col[data-stage] so it wins over the shared design sheet's
+     plain .card border without touching that sheet. */
+  .col[data-stage="new-lead"]{--stage:#5b9dff;--stage-rgb:91,157,255;}
+  .col[data-stage="replied"]{--stage:#2dd4d8;--stage-rgb:45,212,216;}
+  .col[data-stage="appointment-set"]{--stage:#ff7d1f;--stage-rgb:255,125,31;}
+  .col[data-stage="offer-made"]{--stage:#b18cff;--stage-rgb:177,140,255;}
+  .col[data-stage="under-contract"]{--stage:#3ddc84;--stage-rgb:61,220,132;}
+  .col[data-stage="closed"]{--stage:#f6c453;--stage-rgb:246,196,83;}
+  .col[data-stage]{ border-top:4px solid var(--stage);
+    background:linear-gradient(180deg, rgba(var(--stage-rgb),.15), var(--panel) 150px);
+    box-shadow:0 10px 26px rgba(var(--stage-rgb),.10); }
+  .col[data-stage] h2{ color:var(--stage); display:flex; align-items:center; gap:8px; }
+  .col[data-stage] h2::before{ content:""; flex:none; width:10px; height:10px; border-radius:50%;
+    background:var(--stage); box-shadow:0 0 10px rgba(var(--stage-rgb),.85); }
+  .col[data-stage] .count b{ color:var(--stage); }
+  .col[data-stage] .card{ border:1px solid rgba(var(--stage-rgb),.40); border-left:4px solid var(--stage);
+    background:linear-gradient(120deg, rgba(var(--stage-rgb),.13), var(--panel2) 58%); }
+  .col[data-stage] .card:hover{ border-color:var(--stage); box-shadow:0 6px 20px rgba(var(--stage-rgb),.24); }
+  .col[data-stage] .card .pill{ border-color:rgba(var(--stage-rgb),.60); color:var(--stage); }
+  .col[data-stage] .card .val{ color:var(--stage); }
+  .col[data-stage] .empty{ border-color:rgba(var(--stage-rgb),.32); }
   @media (max-width:760px){
     .wrap{ padding:12px 10px 90px; }
     .board{ display:flex; flex-direction:column; overflow-x:visible; }
@@ -339,7 +367,7 @@ function pipeCardHtml(d){
   if(d.mao) money.push('MAO ' + pipeMoney(d.mao));
   if(d.lao) money.push('LAO ' + pipeMoney(d.lao));
   var place = [d.address, [d.city, d.state].filter(Boolean).join(', '), d.zip].filter(Boolean).join(' · ');
-  return '<div class="card" data-deal="' + esc(d.id) + '" ' + (thread ? 'title="Open the seller thread"' : '') + '>' +
+  return '<div class="card" data-card-stage="' + esc(d.stageId) + '" data-deal="' + esc(d.id) + '" ' + (thread ? 'title="Open the seller thread"' : '') + '>' +
     '<div class="name">' + esc(d.name || d.address || 'Seller') + '</div>' +
     (d.name && place ? '<div class="sub">' + esc(place) + '</div>' : '') +
     '<div class="sub"><span class="pill">' + esc(ccpMarketLabel(d.market) || 'Market —') + '</span>' +

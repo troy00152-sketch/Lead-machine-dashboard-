@@ -86,13 +86,35 @@ a{color:var(--accent)}
 .stage-bar .track{height:10px;background:rgba(0,212,255,.08);border-radius:6px;overflow:hidden}
 .stage-bar .fill{height:100%;background:linear-gradient(90deg,#00d4ff,#0090ff);border-radius:6px}
 .stage-bar .cnt{text-align:right;font-weight:700}
+/* Pipeline stage colors (Dec 10, 2026 night) — the same six as the
+   Pipeline board, so a stage is the same color everywhere Troy sees it. */
+.stage-bar[data-stage="new-lead"],#stageRows tr[data-stage="new-lead"]{--stage:#5b9dff;--stage-rgb:91,157,255}
+.stage-bar[data-stage="replied"],#stageRows tr[data-stage="replied"]{--stage:#2dd4d8;--stage-rgb:45,212,216}
+.stage-bar[data-stage="appointment-set"],#stageRows tr[data-stage="appointment-set"]{--stage:#ff7d1f;--stage-rgb:255,125,31}
+.stage-bar[data-stage="offer-made"],#stageRows tr[data-stage="offer-made"]{--stage:#b18cff;--stage-rgb:177,140,255}
+.stage-bar[data-stage="under-contract"],#stageRows tr[data-stage="under-contract"]{--stage:#3ddc84;--stage-rgb:61,220,132}
+.stage-bar[data-stage="closed"],#stageRows tr[data-stage="closed"]{--stage:#f6c453;--stage-rgb:246,196,83}
+.stage-bar[data-stage] .stage-name{display:flex;align-items:center;gap:7px;color:var(--stage);font-weight:700}
+.stage-bar[data-stage] .stage-name::before{content:"";flex:none;width:9px;height:9px;border-radius:50%;background:var(--stage);box-shadow:0 0 9px rgba(var(--stage-rgb),.85)}
+.stage-bar[data-stage] .track{background:rgba(var(--stage-rgb),.12)}
+.stage-bar[data-stage] .fill{background:linear-gradient(90deg,rgba(var(--stage-rgb),.55),var(--stage));box-shadow:0 0 12px rgba(var(--stage-rgb),.45)}
+.stage-bar[data-stage] .cnt{color:var(--stage)}
+#stageRows tr[data-stage] td:first-child{box-shadow:inset 3px 0 0 var(--stage)}
+#stageRows tr[data-stage] td:first-child a{color:var(--stage);font-weight:700}
 @media(max-width:760px){
   .kpi-wrap{padding:14px 12px 90px} .cc-header{padding:16px 14px 12px} .cc-nav{padding:10px 12px 0}
   .panel{padding:14px;overflow-x:auto} .kpi-table{min-width:520px} #stagePanel .kpi-table{min-width:0}
   .kpi-wrap{padding:14px 12px 90px} .cc-header{padding:16px 14px 12px} .cc-nav{padding:10px 12px 0}
   .panel{padding:14px;overflow-x:auto} .kpi-table{min-width:520px} #stagePanel .kpi-table{min-width:0}
   .kpi-table{font-size:12px}
-  .stage-bar{grid-template-columns:100px 1fr 44px}
+  .stage-bar{grid-template-columns:108px 1fr 44px}
+  /* Phone heading (Dec 10, 2026 night): the 26px spaced-out title
+     wrapped onto a second line and shoved the header row around.
+     One line, logo a touch smaller; the account button's own
+     placement belongs to the shared account script, not fought here. */
+  .cc-header h1{font-size:20px;letter-spacing:.5px;white-space:nowrap}
+  #ccBrandLogo{height:40px!important}
+  .cc-header .sub{gap:8px;font-size:12px}
 }
   /* Alerts bell (Dec 10, 2026 — same bell/panel as the dashboard).
      Panel is fixed to the top-right so it is always reachable on a
@@ -496,12 +518,12 @@ function renderStages(){
   setText('stageCapLabel',total!=null?'· '+fmtInt(total)+' Command Center deals':'· Command Center deals');
   var max=Math.max(1,Math.max.apply(null,known.map(function(r){return r.n;}).concat([1])));
   setHtml('stageBars',rows.map(function(r){
-    return '<div class="stage-bar"><span>'+esc(r.stage.label)+'</span>'+
+    return '<div class="stage-bar" data-stage="'+esc(r.stage.id)+'"><span class="stage-name">'+esc(r.stage.label)+'</span>'+
       '<span class="track"><span class="fill" style="display:block;width:'+(r.n==null?0:Math.round(r.n/max*100))+'%"></span></span>'+
       '<span class="cnt">'+fmtInt(r.n)+'</span></div>';
   }).join(''));
   setHtml('stageRows',rows.map(function(r){
-    return '<tr><td><a href="/pipeline.html" style="color:inherit;text-decoration:none">'+esc(r.stage.label)+' →</a></td>'+
+    return '<tr data-stage="'+esc(r.stage.id)+'"><td><a href="/pipeline.html" style="text-decoration:none">'+esc(r.stage.label)+' →</a></td>'+
       '<td class="num">'+fmtInt(r.n)+'</td><td class="num">'+(r.n!=null&&total?Math.round(r.n/total*100)+'%':'—')+'</td></tr>';
   }).join('')+(total!=null?'<tr class="total"><td>Total</td><td class="num">'+fmtInt(total)+'</td><td class="num">100%</td></tr>':''));
 }

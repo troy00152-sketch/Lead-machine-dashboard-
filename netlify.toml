@@ -145,3 +145,27 @@
 
 [functions."health-check"]
   timeout = 26
+
+# /acquisitions (Dec 10, 2026 — Troy live check: the direct URL 404'd
+# while the in-app screen worked). There is no acquisitions.html:
+# "Acquisitions" is the Acquisition Command Center page itself
+# (command-center.html — Booked Today, deals by stage, hot leads;
+# the dashboard nav calls it "Command Center"). One additive redirect,
+# no build settings touched. 302, not 301, so a future real
+# acquisitions page is never fought by a browser-cached permanent
+# redirect. Netlify passes the query string through on a redirect
+# with no query of its own; a #fragment never reaches the server and
+# browsers carry it across the redirect themselves. The auth gate
+# (edge function, path /*) still runs first, so this opens nothing:
+# signed-out visitors get the login page, Irish's dialer-only session
+# is still denied. Trailing-slash form included — Netlify does not
+# fold it into the bare path for an explicit rule.
+[[redirects]]
+  from = "/acquisitions"
+  to = "/command-center.html"
+  status = 302
+
+[[redirects]]
+  from = "/acquisitions/"
+  to = "/command-center.html"
+  status = 302

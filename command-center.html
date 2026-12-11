@@ -506,7 +506,7 @@ a{color:var(--accent)}
     <!-- MAP -->
     <div class="panel">
       <h2>🗺️ Lead Map</h2>
-      <div style="font-size:12px;color:var(--muted);margin:-8px 0 12px">A pin only lands where the deal has a real map spot — never a guessed pin. Houses you check pin here too.</div>
+      <div style="font-size:12px;color:var(--muted);margin:-8px 0 12px">Every pin is a verified house match for that deal's address — never a guessed pin, never a street or ZIP dot. Houses you check pin here too.</div>
       <div id="ccMapNote" style="font-size:12px;color:var(--muted);margin-bottom:8px">Loading deal pins…</div>
       <div id="ccMap"></div>
     </div>
@@ -2537,6 +2537,8 @@ function initMap(){
   if(typeof ccImagery!=='undefined'&&ccImagery.addBasemapSwitcher){
     ccImagery.addBasemapSwitcher(ccMap,ccBaseLayer,{defaultKind:'street'});
   }
+  /* Once Troy drags the map, landing pins stop re-framing his view. */
+  if(ccMap.on)ccMap.on('dragstart',function(){ _ccMapUserMoved=true; });
 }
 /* US-bounds check for map pins (Dec 5, 2026, item 26). Prefers the
    cc-imagery module's isUSCoords; the local copy keeps the guard when
@@ -2547,40 +2549,329 @@ function ccIsUSCoords(lat,lng){
   var la=Number(lat),ln=Number(lng);
   return isFinite(la)&&isFinite(ln)&&la>=18&&la<=71.5&&ln>=-180&&ln<=-66;
 }
-/* Deal pins come ONLY from coordinates on the Command Center deal
-   itself (Dec 10, 2026). No address geocoding: a guessed pin on the
-   wrong house is worse than no pin. When no deal carries
-   coordinates yet, the map says so plainly and offers the three
-   active market views instead of pretending. */
+/* Deal pins (Dec 10, 2026, Lead Map fix). ROOT CAUSE of the empty map:
+   this used to plot ONLY lat/lng stored on the deal, and the pipeline
+   records (cc-pipeline-api.js: address/city/state/zip/market/stageId/
+   lastActivityAt, lat/lng only when an enrollment happened to carry
+   them) basically never have coordinates — so the map was empty by
+   construction, not because the deals are unlocatable.
+   Now: stored coordinates first; otherwise the SAME free Nominatim
+   (OpenStreetMap) geocoder the comps map already uses (index.html
+   geocodeCompAddress, 1.1s spacing), but with a much stricter gate
+   than the comps pins, because a deal pin on the wrong house is worse
+   than no pin:
+     - the hit must be HOUSE level: address.house_number present and
+       matching the deal's house number (a street/city/ZIP centroid
+       has no house number and is rejected, never plotted);
+     - the road name must match the deal's street (abbreviations,
+       directionals and ordinals normalized — "5th Ct S" ==
+       "5th Court South"), so 123 Main never pins as 123 Oak;
+     - state and ZIP must be consistent when known, AND at least one
+       locality proof must land (ZIP match, or city + state match),
+       so a same-named street in another town cannot take the pin;
+     - US coordinates only (ccIsUSCoords).
+   Hits and misses are cached in localStorage (cc_deal_geo_v1) so an
+   address is asked about once, not every load; misses expire after
+   30 days in case OpenStreetMap learns the house. At most ~60
+   UNCACHED addresses are geocoded per load (non-new-lead stages
+   first, then most recent; cached pins all show), requests are
+   spaced 1.1s per Nominatim's usage policy, pins re-render as they
+   land, and the note says plainly how many couldn't be placed.
+   Only the property address is sent — never a seller name or phone.
+   A network/HTTP failure pauses the queue quietly (nothing cached
+   as a miss, map keeps working, next load retries). */
+/* == CC GEO START (pure logic — tests-colors-map.js extracts this) == */
+var CC_GEO_CACHE_KEY='cc_deal_geo_v1';
+var CC_GEO_MAX_PER_LOAD=60;
+var CC_GEO_SPACING_MS=1100;
+var CC_GEO_MISS_TTL_MS=30*24*60*60*1000;
+var CC_GEO_STATES={alabama:'AL',alaska:'AK',arizona:'AZ',arkansas:'AR',california:'CA',colorado:'CO',connecticut:'CT','delaware':'DE','district of columbia':'DC',florida:'FL',georgia:'GA',hawaii:'HI',idaho:'ID',illinois:'IL',indiana:'IN',iowa:'IA',kansas:'KS',kentucky:'KY',louisiana:'LA',maine:'ME',maryland:'MD',massachusetts:'MA',michigan:'MI',minnesota:'MN',mississippi:'MS',missouri:'MO',montana:'MT',nebraska:'NE',nevada:'NV','new hampshire':'NH','new jersey':'NJ','new mexico':'NM','new york':'NY','north carolina':'NC','north dakota':'ND',ohio:'OH',oklahoma:'OK',oregon:'OR',pennsylvania:'PA','rhode island':'RI','south carolina':'SC','south dakota':'SD',tennessee:'TN',texas:'TX',utah:'UT',vermont:'VT',virginia:'VA',washington:'WA','west virginia':'WV',wisconsin:'WI',wyoming:'WY','puerto rico':'PR',guam:'GU'};
+function ccGeoStateCode(s){
+  var t=String(s==null?'':s).trim();
+  if(!t)return '';
+  var iso=t.match(/^US-([A-Za-z]{2})$/); if(iso)t=iso[1];
+  if(/^[A-Za-z]{2}$/.test(t)){
+    var up=t.toUpperCase();
+    for(var k in CC_GEO_STATES) if(CC_GEO_STATES[k]===up) return up;
+    return '';
+  }
+  return CC_GEO_STATES[t.toLowerCase().replace(/\s+/g,' ')]||'';
+}
+function ccGeoZip(deal){
+  var z=String((deal&&deal.zip)||'').trim().match(/^(\d{5})(?:-\d{4})?$/);
+  if(z)return z[1];
+  var m=String((deal&&deal.address)||'').trim().match(/\b(\d{5})(?:-\d{4})?\s*$/);
+  return m?m[1]:'';
+}
+function ccGeoDealState(deal){
+  var c=ccGeoStateCode(deal&&deal.state);
+  if(c)return c;
+  var m=String((deal&&deal.address)||'').trim().match(/\b([A-Za-z]{2})\s+\d{5}(?:-\d{4})?\s*$/);
+  return m?ccGeoStateCode(m[1]):'';
+}
+/* Street line only: first comma segment, unit dropped, and any
+   trailing ZIP/state/city a comma-less full address carried. */
+function ccGeoStreetText(deal){
+  var a=String((deal&&deal.address)||'').trim().split(',')[0].trim();
+  a=a.replace(/\s+#.*$/,'').replace(/\s+(?:apt|apartment|ste|suite|unit|trlr)\.?\s*[A-Za-z0-9-]+\s*$/i,'');
+  a=a.replace(/\s+\d{5}(?:-\d{4})?\s*$/,'');
+  var code=ccGeoDealState(deal);
+  if(code) a=a.replace(new RegExp('\\s+'+code+'\\s*$','i'),'');
+  var city=String((deal&&deal.city)||'').trim();
+  if(city&&a.toLowerCase().endsWith(' '+city.toLowerCase())) a=a.slice(0,a.length-city.length).trim();
+  return a.trim();
+}
+/* Leading house number: 123, 123A, 123½, 123 1/2, 123-125. A PO Box or
+   a street with no number returns null — it can never be verified at
+   house level, so it is never geocoded. */
+function ccGeoHouseNumber(deal){
+  var m=ccGeoStreetText(deal).match(/^(\d{1,6})([A-Za-z])?(?:\s|[-–½]|$)/);
+  if(!m||Number(m[1])===0)return null;
+  return {num:Number(m[1]),suffix:(m[2]||'').toUpperCase()};
+}
+function ccGeoRoadText(deal){
+  return ccGeoStreetText(deal)
+    .replace(/^\d{1,6}[A-Za-z]?(?:\s*[-–]\s*\d{1,6}[A-Za-z]?)?(?:\s*(?:½|\d+\s*\/\s*\d+))?\s+/,'').trim();
+}
+var CC_GEO_ABBR={n:'north',s:'south',e:'east',w:'west',ne:'northeast',nw:'northwest',se:'southeast',sw:'southwest',ave:'avenue',av:'avenue',blvd:'boulevard',rd:'road',ln:'lane',ct:'court',pl:'place',cir:'circle',hwy:'highway',pkwy:'parkway',ter:'terrace',trl:'trail',sq:'square',fwy:'freeway',expy:'expressway',xing:'crossing',pt:'point',cv:'cove',bnd:'bend',ext:'extension',aly:'alley',cmns:'commons',gln:'glen',grv:'grove',hts:'heights',hl:'hill',hls:'hills',mnr:'manor',mdw:'meadow',pne:'pine',rdg:'ridge',vly:'valley',vw:'view',vlg:'village',mt:'mount',ft:'fort',first:'1',second:'2',third:'3',fourth:'4',fifth:'5',sixth:'6',seventh:'7',eighth:'8',ninth:'9',tenth:'10',eleventh:'11',twelfth:'12',thirteenth:'13',fourteenth:'14',fifteenth:'15',sixteenth:'16',seventeenth:'17',eighteenth:'18',nineteenth:'19',twentieth:'20'};
+var CC_GEO_ROAD_TYPES={street:1,avenue:1,boulevard:1,road:1,drive:1,lane:1,court:1,place:1,circle:1,highway:1,parkway:1,terrace:1,trail:1,square:1,freeway:1,expressway:1,crossing:1,alley:1,way:1,loop:1,row:1,walk:1,path:1,run:1,pass:1,point:1,cove:1,bend:1};
+function ccGeoNormStreet(s){
+  var toks=String(s==null?'':s).toLowerCase().replace(/&/g,' and ').replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/).filter(Boolean);
+  return toks.map(function(t,i){
+    var ord=t.match(/^(\d+)(?:st|nd|rd|th)$/); if(ord)return String(Number(ord[1]));
+    if(t==='st')return i===toks.length-1?'street':'saint';
+    if(t==='str')return 'street';
+    if(t==='dr')return i===toks.length-1?'drive':'doctor';
+    return CC_GEO_ABBR[t]||t;
+  }).join(' ');
+}
+function ccGeoRoadsMatch(a,b){
+  var x=ccGeoNormStreet(a),y=ccGeoNormStreet(b);
+  if(!x||!y)return false;
+  if(x===y)return true;
+  /* Same road, type word present on one side only ("Main" vs
+     "Main Street") — directionals and the name itself still have
+     to agree exactly, so N Main never matches S Main. */
+  var strip=function(s){ return s.split(' ').filter(function(t){ return !CC_GEO_ROAD_TYPES[t]; }).join(' '); };
+  var sx=strip(x),sy=strip(y);
+  return !!sx&&sx===sy;
+}
+/* Nominatim house_number can be "123", "123A", "123;125". A RANGE
+   ("121-125") is an interpolation, not this house — rejected. */
+function ccGeoHouseMatches(house,hitHouse){
+  if(!house||hitHouse==null)return false;
+  return String(hitHouse).split(/[;,]/).some(function(tok){
+    tok=tok.trim().replace(/\s*(?:½|\d+\s*\/\s*\d+)\s*$/,'');
+    var m=tok.match(/^(\d{1,6})\s*([A-Za-z])?$/);
+    if(!m||Number(m[1])!==house.num)return false;
+    var suf=(m[2]||'').toUpperCase();
+    return !suf||!house.suffix||suf===house.suffix;
+  });
+}
+function ccGeoQuery(deal){
+  if(!deal||!ccGeoHouseNumber(deal)||!ccGeoRoadText(deal))return null;
+  var zip=ccGeoZip(deal),city=String(deal.city||'').trim(),code=ccGeoDealState(deal);
+  /* No locality anchor, no query: "123 Main St" alone exists in half
+     the country and a house-level hit for it would still be a guess. */
+  if(!zip&&!(city&&code))return null;
+  return [ccGeoStreetText(deal),city,code,zip].filter(Boolean).join(', ');
+}
+function ccGeoCacheKey(query){ return String(query||'').trim().toLowerCase().replace(/\s+/g,' '); }
+/* THE gate. Returns {lat,lng} only for a verified house-level hit. */
+function ccGeoAcceptHit(deal,hit){
+  if(!deal||!hit||!hit.address)return null;
+  var a=hit.address;
+  if(hit.class==='boundary')return null;
+  if(['administrative','postcode','city','town','village','state','county','country','suburb','neighbourhood','hamlet'].indexOf(String(hit.type||''))>=0)return null;
+  if(a.country_code&&String(a.country_code).toLowerCase()!=='us')return null;
+  /* House level or nothing — this is what kills every centroid. */
+  if(a.house_number==null||String(a.house_number).trim()==='')return null;
+  if(!ccGeoHouseMatches(ccGeoHouseNumber(deal),a.house_number))return null;
+  var road=a.road||a.pedestrian||a.footway||a.path||a.residential||'';
+  if(!ccGeoRoadsMatch(ccGeoRoadText(deal),road))return null;
+  var dealZip=ccGeoZip(deal);
+  var hitZip=(String(a.postcode||'').trim().match(/^(\d{5})/)||[])[1]||'';
+  if(dealZip&&hitZip&&dealZip!==hitZip)return null;
+  var dealState=ccGeoDealState(deal);
+  var hitState=ccGeoStateCode(a['ISO3166-2-lvl4'])||ccGeoStateCode(a.state);
+  if(dealState&&hitState&&dealState!==hitState)return null;
+  var zipProof=!!dealZip&&dealZip===hitZip;
+  var dealCity=ccGeoNormStreet(deal.city||'');
+  var cityProof=!!dealCity&&!!dealState&&dealState===hitState&&
+    [a.city,a.town,a.village,a.municipality,a.hamlet,a.suburb,a.city_district].some(function(c){ return c&&ccGeoNormStreet(c)===dealCity; });
+  if(!zipProof&&!cityProof)return null;
+  var lat=Number(hit.lat),lng=Number(hit.lon);
+  if(!ccIsUSCoords(lat,lng))return null;
+  return {lat:lat,lng:lng};
+}
+function ccGeoPickHit(deal,arr){
+  if(!Array.isArray(arr))return null;
+  for(var i=0;i<arr.length;i++){ var h=ccGeoAcceptHit(deal,arr[i]); if(h)return h; }
+  return null;
+}
+function ccGeoLoadCache(){
+  try{
+    if(typeof localStorage==='undefined')return {};
+    var c=JSON.parse(localStorage.getItem(CC_GEO_CACHE_KEY)||'{}');
+    return (c&&typeof c==='object'&&!Array.isArray(c))?c:{};
+  }catch(e){ return {}; }
+}
+function ccGeoSaveCache(cache){
+  try{ if(typeof localStorage!=='undefined')localStorage.setItem(CC_GEO_CACHE_KEY,JSON.stringify(cache)); }catch(e){}
+}
+/* {lat,lng} hit, 'miss' for a fresh cached miss, null = ask again. */
+function ccGeoCacheLookup(cache,key,now){
+  var e=cache&&cache[key];
+  if(!e||typeof e!=='object')return null;
+  if(e.lat!=null&&e.lng!=null&&ccIsUSCoords(e.lat,e.lng))return {lat:Number(e.lat),lng:Number(e.lng)};
+  if(e.miss&&Number(e.at)>0&&((now||Date.now())-Number(e.at))<CC_GEO_MISS_TTL_MS)return 'miss';
+  return null;
+}
+function ccGeoActivityMs(d){
+  var v=d&&d.lastActivityAt;
+  if(typeof v==='number'&&isFinite(v))return v;
+  var t=v?Date.parse(v):NaN;
+  return isFinite(t)?t:0;
+}
+/* Split the board into: pins we can draw NOW (stored coords, then
+   cached house matches — all of them), a limited geocode queue
+   (non-new-lead first, most recent first inside each group, one
+   request per distinct address), deals deferred by the cap, and
+   deals that can't be placed (no verifiable address / cached miss). */
+function ccGeoPlan(deals,cache,opts){
+  opts=opts||{};
+  var now=opts.now||Date.now(),cap=opts.cap==null?CC_GEO_MAX_PER_LOAD:opts.cap;
+  var pinned=[],unplaceable=0,groups={},order=[];
+  (deals||[]).forEach(function(d){
+    if(!d)return;
+    if(d.lat!=null&&d.lng!=null&&ccIsUSCoords(d.lat,d.lng)){ pinned.push({deal:d,lat:Number(d.lat),lng:Number(d.lng),src:'stored'}); return; }
+    var q=ccGeoQuery(d);
+    if(!q){ unplaceable++; return; }
+    var key=ccGeoCacheKey(q),hit=ccGeoCacheLookup(cache,key,now);
+    if(hit&&hit!=='miss'){ pinned.push({deal:d,lat:hit.lat,lng:hit.lng,src:'cache'}); return; }
+    if(hit==='miss'){ unplaceable++; return; }
+    if(!groups[key]){ groups[key]={key:key,query:q,deal:d,deals:[]}; order.push(groups[key]); }
+    groups[key].deals.push(d);
+  });
+  order.forEach(function(g){
+    g.nonNew=g.deals.some(function(d){ return d.stageId&&d.stageId!=='new-lead'; })?1:0;
+    g.at=Math.max.apply(null,g.deals.map(ccGeoActivityMs).concat([0]));
+  });
+  order.sort(function(a,b){ return (b.nonNew-a.nonNew)||(b.at-a.at); });
+  var queue=order.slice(0,cap),rest=order.slice(cap);
+  var count=function(list){ return list.reduce(function(n,g){ return n+g.deals.length; },0); };
+  return {pinned:pinned,queue:queue,pending:count(queue),deferred:count(rest),unplaceable:unplaceable};
+}
+function ccGeoUrl(query){
+  return 'https://nominatim.openstreetmap.org/search?format=json&limit=5&addressdetails=1&countrycodes=us&q='+encodeURIComponent(query);
+}
+var _ccGeoLastRequestAt=0;
+/* Walk the queue 1.1s apart (Nominatim policy — the spacing clock is
+   global, so a refresh mid-queue can't double up requests either).
+   A clean answer caches the hit or the miss; a network/HTTP failure
+   (offline, 429, 5xx) pauses the whole queue and caches NOTHING, so
+   a bad minute never brands a real house unlocatable. Never throws. */
+async function ccGeoRunQueue(queue,cache,opts){
+  opts=opts||{};
+  var fetchFn=opts.fetchFn||(typeof fetch!=='undefined'?fetch:null);
+  var sleep=opts.sleep||function(ms){ return new Promise(function(r){ setTimeout(r,ms); }); };
+  var now=opts.now||function(){ return Date.now(); };
+  var done=0;
+  if(!fetchFn)return {paused:true,done:0};
+  for(var i=0;i<(queue||[]).length;i++){
+    if(opts.isCurrent&&!opts.isCurrent())return {paused:false,done:done,stale:true};
+    var item=queue[i];
+    var wait=_ccGeoLastRequestAt?CC_GEO_SPACING_MS-(now()-_ccGeoLastRequestAt):0;
+    if(wait>0)await sleep(wait);
+    if(opts.isCurrent&&!opts.isCurrent())return {paused:false,done:done,stale:true};
+    _ccGeoLastRequestAt=now();
+    var arr=null;
+    try{
+      var init={headers:{'Accept':'application/json'}};
+      var timer=null;
+      if(typeof AbortController!=='undefined'&&!opts.fetchFn){
+        var ctl=new AbortController(); init.signal=ctl.signal;
+        timer=setTimeout(function(){ try{ctl.abort();}catch(e){} },10000);
+      }
+      var resp=await fetchFn(ccGeoUrl(item.query),init);
+      if(timer)clearTimeout(timer);
+      if(!resp||!resp.ok)return {paused:true,done:done};
+      arr=await resp.json();
+    }catch(e){ return {paused:true,done:done}; }
+    var hit=ccGeoPickHit(item.deal,arr);
+    cache[item.key]=hit?{lat:hit.lat,lng:hit.lng,at:now()}:{miss:1,at:now()};
+    if(opts.save!==false)ccGeoSaveCache(cache);
+    done++;
+    if(opts.onResult){ try{ opts.onResult(item,hit); }catch(e){} }
+  }
+  return {paused:false,done:done};
+}
+/* == CC GEO END == */
 var CC_MARKET_VIEWS={indianapolis:[39.7684,-86.1581,11],carolina:[35.6127,-77.3664,11],alabama:[33.5207,-86.8025,11]};
+var _ccMapUserMoved=false;
 function ccMapZoom(market){
   const v=CC_MARKET_VIEWS[market];
+  _ccMapUserMoved=true;
   if(ccMap&&v)ccMap.setView([v[0],v[1]],v[2]);
 }
 let _ccDealMarkers=[];
-function updateMapPins(deals){
+var _ccMapState=null,_ccGeoRunId=0;
+function ccRenderDealPins(){
   const note=document.getElementById('ccMapNote');
-  if(!ccMap)return;
+  if(!ccMap||!_ccMapState)return;
+  var st=_ccMapState;
   _ccDealMarkers.forEach(function(m){ try{ccMap.removeLayer(m);}catch(e){} });
   _ccDealMarkers=[];
-  const pinned=(deals||[]).filter(function(d){ return d.lat!=null&&d.lng!=null&&ccIsUSCoords(d.lat,d.lng); });
-  const zoomBtns=' <span style="white-space:nowrap">'+CCP_MARKETS.map(function(m){
-    return '<button type="button" class="mini-btn" style="margin:2px" onclick="ccMapZoom(\''+m.id+'\')">'+esc(m.label)+'</button>';
-  }).join('')+'</span>';
-  if(!pinned.length){
-    if(note)note.innerHTML='No deal pins yet — these deals have no map spot on file, and a guessed pin is worse than none. Jump to a market:'+zoomBtns;
-    try{ ccMap.fitBounds(L.latLngBounds([[39.9,-86.4],[33.3,-77.1]])); }catch(e){}
-    return;
-  }
-  pinned.slice(0,200).forEach(function(d){
+  st.pinned.forEach(function(p){
+    const d=p.deal;
     const label=[d.name,d.address].filter(Boolean).join(' — ')||'Deal';
-    const m=L.marker([d.lat,d.lng]).addTo(ccMap).bindPopup(
+    const m=L.marker([p.lat,p.lng]).addTo(ccMap).bindPopup(
       '<strong>'+esc(label)+'</strong><br>'+esc(ccpStageLabel(d.stageId))+' · '+esc(ccpMarketLabel(d.market))
       +(ccpThreadLink(d)?'<br><a href="'+esc(ccpThreadLink(d))+'">Open thread →</a>':''));
     _ccDealMarkers.push(m);
   });
-  if(note)note.innerHTML=pinned.length+' deal pin'+(pinned.length===1?'':'s')+' on the map.'+zoomBtns;
-  try{ ccMap.fitBounds(L.latLngBounds(_ccDealMarkers.map(function(m){return m.getLatLng();})).pad(0.2)); }catch(e){}
+  const zoomBtns=' <span style="white-space:nowrap">'+CCP_MARKETS.map(function(m){
+    return '<button type="button" class="mini-btn" style="margin:2px" onclick="ccMapZoom(\''+m.id+'\')">'+esc(m.label)+'</button>';
+  }).join('')+'</span>';
+  var parts=[st.pinned.length+' pin'+(st.pinned.length===1?'':'s')];
+  if(st.pending>0)parts.push('locating '+st.pending+' more…');
+  if(st.unplaceable>0)parts.push(st.unplaceable+' couldn\'t be placed');
+  if(st.deferred>0)parts.push(st.deferred+' waiting for a later load');
+  if(st.paused)parts.push('locating paused — will retry next load');
+  if(note)note.innerHTML=esc(parts.join(' · ')+'. Every pin is a verified house match, never a guess.')+zoomBtns;
+  /* Follow the pins as they land — unless Troy has taken the map
+     himself (dragged it or tapped a market), then leave his view. */
+  if(_ccDealMarkers.length&&!_ccMapUserMoved){
+    try{ ccMap.fitBounds(L.latLngBounds(_ccDealMarkers.map(function(m){return m.getLatLng();})).pad(0.2)); }catch(e){}
+  }
+}
+function updateMapPins(deals){
+  if(!ccMap)return;
+  var runId=++_ccGeoRunId;
+  _ccMapUserMoved=false;
+  var cache=ccGeoLoadCache();
+  var plan=ccGeoPlan(deals||[],cache);
+  _ccMapState={pinned:plan.pinned,pending:plan.pending,deferred:plan.deferred,unplaceable:plan.unplaceable,paused:false};
+  ccRenderDealPins();
+  if(!plan.pinned.length){
+    try{ ccMap.fitBounds(L.latLngBounds([[39.9,-86.4],[33.3,-77.1]])); }catch(e){}
+  }
+  if(!plan.queue.length)return;
+  /* Fire-and-forget: the page is already drawn; pins land one by one. */
+  ccGeoRunQueue(plan.queue,cache,{
+    isCurrent:function(){ return runId===_ccGeoRunId; },
+    onResult:function(item,hit){
+      if(runId!==_ccGeoRunId||!_ccMapState)return;
+      _ccMapState.pending=Math.max(0,_ccMapState.pending-item.deals.length);
+      if(hit)item.deals.forEach(function(d){ _ccMapState.pinned.push({deal:d,lat:hit.lat,lng:hit.lng,src:'geocode'}); });
+      else _ccMapState.unplaceable+=item.deals.length;
+      ccRenderDealPins();
+    }
+  }).then(function(r){
+    if(runId!==_ccGeoRunId||!_ccMapState||(r&&r.stale))return;
+    if(r&&r.paused){ _ccMapState.deferred+=_ccMapState.pending; _ccMapState.pending=0; _ccMapState.paused=true; }
+    ccRenderDealPins();
+  }).catch(function(){});
 }
 function addMapPin(lat,lng,label){
   if(!ccMap||!lat||!lng)return;

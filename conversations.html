@@ -1646,7 +1646,7 @@ function unreadCount() {
     var res = state.threads || [];
     return res.reduce(function (n, t) { return n + (t.unread > 0 ? 1 : 0); }, 0);
   }
-  if (typeof state.unreadThreads === 'number') return state.unreadThreads;
+  if (typeof state.unreadThreads === 'number' && (state.totalMarket || '') === (state.market || '')) return state.unreadThreads;
   var list = state.allThreads || state.threads || [];
   return list.reduce(function (n, t) { return n + (t.unread > 0 ? 1 : 0); }, 0);
 }
@@ -1656,13 +1656,48 @@ function unreadCount() {
    whole list. M is the server's full filtered total outside a search
    (the loaded page is only 50 rows now); inside a search M is the
    pre-search loaded list, exactly as before. */
+/* Dec 10, 2026 (Troy live check): the count line still read the
+   ALL-markets total ("50 of 1551") after a Birmingham filter. Two
+   causes, both fixed here and at the filter: (1) the Filters-panel
+   market filter only narrowed the 50 loaded rows in the browser, so
+   state.totalThreads stayed the unfiltered server total — a market
+   "is" filter now runs the real server market switch (see
+   filterApply), whose count IS that market's; (2) this label trusted
+   state.totalThreads no matter what else was narrowing the list.
+   Now the server total is used ONLY when it was fetched for the
+   market on screen (state.totalMarket, stamped on every list load)
+   AND nothing in the browser is narrowing the rows further. A
+   browser-side filter (status, starred, unread-only, search, market
+   "is not") only ever saw the loaded rows, so its line counts exactly
+   what it shows — never a total it did not measure. The Unread tab
+   is the one exception with a real full total: the server's
+   unreadThreads for this market. */
+function listNarrowedInBrowser() {
+  if (state.searchActive || state.listFilter) return true;
+  if ((state.listTab || 'all') === 'starred') return true;
+  var uo = document.getElementById('unreadOnly');
+  if (uo && uo.checked) return true;
+  var box = document.getElementById('searchBox');
+  if (box && String(box.value || '').trim()) return true;
+  return false;
+}
 function threadCountLabel(list) {
-  var totalN = state.searchActive ? (state.allThreads || state.threads).length
-    : (typeof state.totalThreads === 'number' && state.totalThreads > 0 ? state.totalThreads : (state.allThreads || state.threads).length);
-  var unreadN = unreadCount();
+  list = list || [];
+  var totalsAreThisMarket = (state.totalMarket || '') === (state.market || '');
+  var totalN = null, unreadN;
+  if (!listNarrowedInBrowser() && totalsAreThisMarket) {
+    if ((state.listTab || 'all') === 'unread' && typeof state.unreadThreads === 'number') totalN = state.unreadThreads;
+    else if (typeof state.totalThreads === 'number' && state.totalThreads > 0) totalN = state.totalThreads;
+    unreadN = unreadCount();
+  } else {
+    /* Filtered in the browser (or totals belong to another market):
+       count only the rows this filter actually shows. */
+    unreadN = list.reduce(function (n, t) { return n + (t.unread > 0 ? 1 : 0); }, 0);
+  }
+  if (totalN == null || totalN < list.length) totalN = list.length;
   var label = list.length + ' conversation' + (list.length === 1 ? '' : 's');
   if (list.length !== totalN) label += ' of ' + totalN;
-  label += ' · ' + unreadN + ' unread';
+  label += ' \u00b7 ' + unreadN + ' unread';
   return label;
 }
 function updateThreadCount() {
@@ -1854,7 +1889,7 @@ function visibleThreads() {
     var lf = state.listFilter;
     tabbed = tabbed.filter(function (t) {
       var hit = false;
-      if (lf.type === 'market') hit = (t.market || '') === lf.value;
+      if (lf.type === 'market') hit = threadInMarket(t, lf.value); /* alabama/birmingham are one market */
       else if (lf.type === 'status') hit = (t.lastStatus || '') === lf.value;
       else if (lf.type === 'unread') hit = lf.value === 'unread' ? (t.unread > 0) : !(t.unread > 0);
       return lf.op === 'not' ? !hit : hit;
@@ -1881,7 +1916,8 @@ function beginMarketSwitch(market) {
   state.listLoading = true;
   state.listMarket = null;
   state.threads = []; state.allThreads = [];
-  state.nextCursor = null; state.totalThreads = 0; state.unreadThreads = null;
+  state.nextCursor = null; state.totalThreads = 0; state.unreadThreads = null; state.totalMarket = null;
+  state.listFilter = null; /* a stale browser filter must not narrow the new market */
   state.listVersion = null; state.loadedPages = 1; state.threadsError = null;
   state.threadsDiag = null; state.searchActive = false; state.selectedKeys = {};
 }
@@ -1951,7 +1987,7 @@ function renderThreads() {
   // next page.
   (!state.searchActive && state.nextCursor ? '<div class="load-more-row" style="padding:10px 12px;text-align:center">' +
     '<button type="button" class="btn small" data-load-more' + (state.loadingMore ? ' disabled' : '') + '>' +
-    (state.loadingMore ? 'Loading…' : 'Load more' + ((typeof state.totalThreads === 'number' && state.totalThreads > state.threads.length) ? ' (' + (state.totalThreads - state.threads.length) + ' more)' : '')) +
+    (state.loadingMore ? 'Loading…' : 'Load more' + ((typeof state.totalThreads === 'number' && (state.totalMarket || '') === (state.market || '') && !listNarrowedInBrowser() && state.totalThreads > state.threads.length) ? ' (' + (state.totalThreads - state.threads.length) + ' more)' : '')) +
     '</button></div>' : '');
   if (el) el.scrollTop = keepScroll;
 }
@@ -2113,7 +2149,7 @@ async function loadThreadsInner(opts) {
     state.allThreads = state.threads;
     state.nextCursor = adata.nextCursor || null;
     state.loadedPages = (state.loadedPages || 1) + 1;
-    if (typeof adata.count === 'number') state.totalThreads = adata.count;
+    if (typeof adata.count === 'number') { state.totalThreads = adata.count; state.totalMarket = myMarket; }
     if (typeof adata.unreadTotal === 'number') state.unreadTotal = adata.unreadTotal;
     if (typeof adata.unreadThreads === 'number') state.unreadThreads = adata.unreadThreads;
     if (typeof adata.listVersion === 'string') state.listVersion = adata.listVersion;
@@ -2159,7 +2195,7 @@ async function loadThreadsInner(opts) {
   state.listLoading = false;
   state.nextCursor = cursor;
   state.loadedPages = loaded;
-  if (typeof data.count === 'number') state.totalThreads = data.count;
+  if (typeof data.count === 'number') { state.totalThreads = data.count; state.totalMarket = myMarket; }
   if (typeof data.unreadTotal === 'number') state.unreadTotal = data.unreadTotal;
   if (typeof data.unreadThreads === 'number') state.unreadThreads = data.unreadThreads;
   if (version) state.listVersion = version;
@@ -2905,9 +2941,33 @@ function hlSyncLine(d) { return ''; } /* Dec 10, 2026 CC-only: the Command Cente
    enrollment tags as removable pills + an add box. The `dnc` tag is
    never removable here — the DND panel owns the seal (P30c refuses
    it server-side too); it renders with a lock note instead of an ×. */
+/* Dec 10, 2026 (Troy live check): machinery tags like
+   "gis-score-45" were showing in the contact panel. Those are the
+   system's own bookkeeping (sourcing scores, batches, workflow and
+   sync stamps) — Troy never typed them and cannot act on them.
+   DISPLAY only: the tags stay on the record untouched (add/remove
+   still posts the real tag, the server keeps the full list), they
+   just never render. Anything a person would read stays: do-not-
+   contact, appointment, market and source words, Troy's own tags.
+   A tag is machinery when it carries a system prefix or ends in a
+   bare score/id number after a system word — a plain tag that merely
+   contains a number ("2 story", "35212") is NOT hidden. */
+function isInternalTag(tag) {
+  var t = String(tag == null ? '' : tag).trim().toLowerCase();
+  if (!t) return true;
+  if (t === 'dnc') return false; /* the seal always shows, in plain words */
+  if (/^(gis|score|system|sys|cc|internal|auto|bot|workflow|wf|enroll(ed|ment)?|batch|import|sync|drip|engine|trace|skiptrace|skip-trace|pr|propertyreach|realie|attom|hl|ghl|crm|netlify|telnyx|webhook|cron|queue|queued|staged|seed|test-fixture)([-_:.]|$)/.test(t)) return true;
+  if (/(^|[-_ ])(score|rank|tier-id|batch|import|workflow|enrollment|contact-id|thread-id|record-id|uuid|hash)[-_ ]?\d+$/.test(t)) return true;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(t)) return true; /* a raw id, not a tag */
+  if (/^(id|ref|key)[-_:]/.test(t)) return true;
+  return false;
+}
+function visibleTags(tags) {
+  return (Array.isArray(tags) ? tags : []).filter(function (t) { return !isInternalTag(t); });
+}
 function tagsSection() {
   var c = state.selectedContact || {};
-  var tags = Array.isArray(c.tags) ? c.tags : [];
+  var tags = visibleTags(c.tags); /* count + pills agree; c.tags itself untouched */
   var pills = tags.map(function (tag) {
     var locked = String(tag).trim().toLowerCase() === 'dnc';
     return '<span class="pill">' + esc(locked ? 'Do not contact' : tag) + (locked ? ' 🔒' : ' <button type="button" data-tag-remove="' + esc(tag) + '" style="background:none;border:0;color:inherit;cursor:pointer" title="Remove tag">×</button>') + '</span>';
@@ -4824,7 +4884,7 @@ function renderOppModalBody(section) {
     oppFieldRow('Business name', o.businessName || '—') +
     oppFieldRow('Source', o.source || '—') +
     oppFieldRow('Expected Close Date', o.expectedCloseDate || '—') +
-    oppFieldRow('Tags', (Array.isArray(o.tags) && o.tags.length) ? o.tags.join(', ') : '—') +
+    oppFieldRow('Tags', visibleTags(o.tags).length ? visibleTags(o.tags).join(', ') : '—') +
     '<div class="note" style="margin-top:10px">Created by: ' + esc(o.createdBy || 'Workflow') + ' · Created on: ' + esc(o.createdAt ? fmtTime(o.createdAt) : '—') + '</div>' +
     '<div class="note">Only the Stage saves from here — the Command Center\'s opportunity write path is stage-only. Other changes cannot be made here yet.</div>';
   var note = document.getElementById('oppModalNote');
@@ -7804,8 +7864,25 @@ function init() {
     var type = document.getElementById('filterType').value;
     var value = document.getElementById('filterValue').value;
     if (!type || !value) return;
-    state.listFilter = { type: type, op: document.getElementById('filterOp').value || 'is', value: value };
+    var op = document.getElementById('filterOp').value || 'is';
     closeFilterPanel();
+    /* Dec 10, 2026: Market "is" Birmingham used to filter only the
+       50 loaded rows here in the browser, so the count line kept the
+       all-markets total and most Birmingham threads were never even
+       loaded. It is the same thing as tapping the Birmingham chip —
+       run that real server switch, so the rows, the total and the
+       unread count are all that market's. "Is not" has no server
+       shape and stays a browser filter (its count line says only
+       what it shows). */
+    if (type === 'market' && op === 'is') {
+      if (value === state.market && !state.listLoading) { state.listFilter = null; renderThreads(); return; }
+      beginMarketSwitch(value);
+      renderChips();
+      renderThreads();
+      loadThreads().catch(handleLoadError);
+      return;
+    }
+    state.listFilter = { type: type, op: op, value: value };
     renderThreads();
   });
   document.getElementById('filterCancel').addEventListener('click', closeFilterPanel);

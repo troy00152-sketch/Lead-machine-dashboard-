@@ -301,7 +301,7 @@ body{background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,-ap
    header-only with the rows in the DOM but invisible. Both are fixed
    here: the rule below, and .topbar overflow:visible. */
 .hidden{display:none}
-#ccNotifPanel{position:absolute;top:52px;right:16px;z-index:50;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px;min-width:280px;max-width:360px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+#ccNotifPanel{position:absolute;top:calc(100% + 8px);right:16px;z-index:500;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px;min-width:280px;max-width:360px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 .ccn-head{display:flex;justify-content:space-between;align-items:center;padding:4px 8px 8px;font-weight:700;color:var(--text);cursor:pointer} /* L5 round 3 (Nov 28, 2026): the whole header row closes the panel — see renderCcNotifPanel. */
 .ccn-item{display:flex;gap:8px;align-items:flex-start;padding:8px;border-bottom:1px solid var(--line);cursor:pointer}
 .ccn-item:hover{background:var(--panel)}
@@ -495,7 +495,7 @@ tr.clickable{cursor:pointer}
 .score-bar{height:6px;background:var(--panel2);border-radius:3px;overflow:hidden;margin-top:6px}
 .score-fill{height:100%;background:var(--accent);border-radius:3px}
 /* Mobile */
-.menu-btn{display:none;position:fixed;top:14px;left:14px;z-index:200;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:8px 12px;font-size:18px;cursor:pointer}
+.menu-btn{display:none;position:absolute;top:14px;left:14px;z-index:200;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:8px 12px;font-size:18px;cursor:pointer}
 @media(max-width:768px){
   .sidebar{transform:translateX(-100%)}
   .sidebar.open{transform:translateX(0)}
@@ -575,7 +575,13 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
   .topbar>div:first-child{flex-wrap:wrap!important;row-gap:8px!important}
   .topbar h2{flex:1 1 100%!important;min-width:0!important}
   #ccNotifBtn{flex:none!important;min-height:40px}
-  #ccNotifPanel{left:0!important;right:0!important;width:auto!important;min-width:0!important;max-width:100%!important}
+  #ccNotifPanel{left:0!important;right:0!important;width:auto!important;min-width:0!important;max-width:100%!important;top:calc(100% + 8px)!important}
+  /* Dec 10 late (Troy phone): hamburger scrolls away with the header
+     (absolute, above) instead of floating fixed over card text; the
+     thumb bottom nav stays reachable. Push line gets its own full
+     row so the avatar/alerts can never sit on "Push on · 4 phones". */
+  #ccPushHealth{flex:1 1 100%!important}
+  body:has(.sidebar.open) .menu-btn{position:fixed!important} /* still reachable to CLOSE an open sidebar */
   .hit-row{flex-wrap:wrap!important;gap:6px 10px!important}
   .hit-addr{min-width:0!important;overflow-wrap:break-word}
   .hit-meta{margin-left:0!important;white-space:normal!important}
@@ -1648,6 +1654,33 @@ function recentIsJunk(q){
   if(/^john\s+smith$/i.test(t)||/^\W+$/.test(t)) return true;
   return false;
 }
+/* Test junk never shows as a lead (Dec 10, 2026 late — Troy live:
+   "123 Test Street — TEST ONLY" sat in Dashboard Recent Leads).
+   Recent Leads / My Leads read this browser's acc_leads raw, with no
+   filter at all (the Hit List and the pipeline API already had one).
+   STRONG markers only, so a real seller is never hidden: a surname
+   Test, Tester/Testerman/Protest streets and a real John Smith all
+   stay. Display filter ONLY — nothing is deleted from acc_leads, so
+   a wrong call here is recoverable, never data loss. */
+function ccIsTestLead(l){
+  if(!l || typeof l !== 'object') return false;
+  if(l.test === true || l.testOnly === true || l.isTest === true) return true;
+  var addr = String(l.address || '').trim();
+  var hay = [addr, l.name, l.owner, l.ownerName, l.owner1Name, l.status,
+             l.distressSignal, l.source, l.listSource, l.note,
+             Array.isArray(l.tags) ? l.tags.join(' ') : l.tags]
+            .filter(Boolean).join(' — ');
+  /* Explicit test-data wording anywhere on the record. */
+  if(/\btest[\s_-]*only\b|\bsynthetic\s+test\b|\btest\s+(lead|seller|property|data|record|contact|deal|contract|address)\b|\b(placeholder|dummy|fake)\s+(lead|seller|property|address|data|record|street|st)\b|\bplaceholder\b|\b(sample|demo)\s+(lead|seller|property|address|data)\b|\blorem\s+ipsum\b|\basdf\b/i.test(hay)) return true;
+  /* Test as the street name itself: "123 Test Street", "1 TEST ST",
+     "Lot 1, TEST Terrace" — not Tester/Testerman/Protest. */
+  if(/\btest\s+(st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|ter|terrace|blvd|boulevard|pl|place|hwy|highway|trl|trail|cir|circle|way)\b/i.test(addr)) return true;
+  if(/^(test|testing|placeholder|dummy|sample|demo|fake|xxx+)$/i.test(addr)) return true;
+  return false;
+}
+function ccVisibleLeads(list){
+  return (list || (typeof leads !== 'undefined' ? leads : []) || []).filter(function(l){ return l && !ccIsTestLead(l); });
+}
 function cleanRecent(list){
   const cutoff = Date.now() - 30*24*60*60*1000;
   const seen = {}; const out = [];
@@ -1750,7 +1783,7 @@ async function doGlobalSearch(){
   if(await ccSearchPipeline(q)) return;
   // Search leads
   const ql = q.toLowerCase();
-  const hits = leads.filter(l => (l.address+' '+l.city+' '+l.zip).toLowerCase().includes(ql));
+  const hits = ccVisibleLeads().filter(l => (l.address+' '+l.city+' '+l.zip).toLowerCase().includes(ql));
   document.getElementById('filterSearch').value = q;
   document.getElementById('filterMarket').value = '';
   showPage('myleads'); renderLeads();
@@ -2767,7 +2800,7 @@ function renderLeads(){
   const fs = document.getElementById('filterSignal').value;
   const fst = document.getElementById('filterStatus').value;
   const fq = document.getElementById('filterSearch').value.toLowerCase();
-  const rows = leads.filter(l=>{
+  const rows = ccVisibleLeads().filter(l=>{
     if(fm && l.market!==fm) return false;
     if(fs && l.distressSignal!==fs) return false;
     if(fst && l.status!==fst) return false;
@@ -2824,7 +2857,7 @@ function renderLeads(){
 }
 function renderRecentLeads(){
   const tb = document.getElementById('recentLeadsBody');
-  const recent = [...leads].sort((a,b)=>new Date(b.addedAt)-new Date(a.addedAt)).slice(0,5);
+  const recent = ccVisibleLeads().sort((a,b)=>new Date(b.addedAt)-new Date(a.addedAt)).slice(0,5);
   if(!recent.length){ tb.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--muted)">No leads yet — paste some in!</td></tr>'; return; }
   tb.innerHTML = recent.map(l=>`<tr class="clickable" onclick="openLead('${l.id}')">
     <td><strong>${esc(l.address)}</strong><br><span style="color:var(--muted);font-size:12px">${esc(l.city)}, ${esc(l.state)}</span></td>
@@ -2863,9 +2896,10 @@ function refreshBuyerStat(){
   });
 }
 function updateStats(){
-  document.getElementById('statLeads').textContent = leads.length;
-  document.getElementById('leadCountNav').textContent = leads.length;
-  document.getElementById('leadCountBadge').textContent = leads.length;
+  var _visibleLeads = ccVisibleLeads();
+  document.getElementById('statLeads').textContent = _visibleLeads.length;
+  document.getElementById('leadCountNav').textContent = _visibleLeads.length;
+  document.getElementById('leadCountBadge').textContent = _visibleLeads.length;
   refreshBuyerStat();
   /* Dec 10, 2026 audit: HEDGE_FUNDS is defined nowhere in the
      dashboard or its assets, so this tile printed a fake 0 forever.
@@ -2876,7 +2910,7 @@ function updateStats(){
   var _hedgeEl = document.getElementById('statHedge');
   if(_hedgeEl){ _hedgeEl.textContent = (typeof HEDGE_FUNDS!=='undefined' && HEDGE_FUNDS.length) ? HEDGE_FUNDS.length : '—'; }
   var _tracedEl = document.getElementById('statTraced');
-  if(_tracedEl) _tracedEl.textContent = leads.filter(l=>l.traced).length;
+  if(_tracedEl) _tracedEl.textContent = _visibleLeads.filter(l=>l.traced).length;
 }
 
 /* ============ LEAD DETAIL MODAL ============ */
@@ -4000,9 +4034,10 @@ function downloadCSVText(csv, filename){
   a.download = filename; a.click();
 }
 function exportLeadsCSV(){
-  if(!leads.length){ toast('No leads to export'); return; }
-  downloadCSVText(buildImportShapeCSV(leads), 'acquisition-leads.csv');
-  toast('Exported '+leads.length+' leads');
+  var _rows = ccVisibleLeads();
+  if(!_rows.length){ toast('No leads to export'); return; }
+  downloadCSVText(buildImportShapeCSV(_rows), 'acquisition-leads.csv');
+  toast('Exported '+_rows.length+' leads');
 }
 /* ---- Hit List eligibility (Dec 10, 2026 late — Troy live) ----
    The Hit List was showing junk: "1 TEST ST Indianapolis" 29d,
@@ -4023,6 +4058,7 @@ function ccHitListEligible(l, now){
   if(!l) return false;
   var addr = String(l.address || '').trim();
   if(!addr) return false;
+  if(typeof ccIsTestLead === 'function' && ccIsTestLead(l)) return false;
   if(/\b(test|testing|sample|demo|example|fake|placeholder|dummy|asdf|xxx)\b/i.test(addr + ' ' + String(l.city || ''))) return false;
   if(l.status === 'Dead' || l.status === 'Closed') return false;
   var place = (String(l.market || '') + ' ' + String(l.city || '')).toLowerCase();
@@ -9621,7 +9657,7 @@ function renderSpotlight(){
   const zone = document.getElementById("spotlightZone");
   if(!zone) return;
   const s = spotLoad();
-  if(!s){
+  if(!s || (typeof ccIsTestLead === "function" && ccIsTestLead(s))){
     zone.innerHTML = '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:6px 0 2px">'
       + '<span style="color:var(--muted);font-size:13px">🔥 No deal spotlight right now.</span>'
       + '<button class="btn small" onclick="openSpotEditor()">⭐ Set a Spotlight Deal</button></div>';
@@ -9897,7 +9933,7 @@ function cmdkRender(q){
   const items = [];
   CMDK_PAGES.forEach(p => { if(!q || p[1].toLowerCase().indexOf(q) >= 0) items.push({ kind: 'page', key: p[0], label: p[1] }); });
   if(q && typeof leads !== 'undefined' && leads){
-    leads.filter(l => (l.address + ' ' + (l.city || '') + ' ' + (l.market || '')).toLowerCase().indexOf(q) >= 0).slice(0, 8).forEach(l => items.push({ kind: 'lead', id: l.id, label: '🏠 ' + l.address + (l.market ? ' · ' + l.market : '') }));
+    (typeof ccVisibleLeads === 'function' ? ccVisibleLeads() : leads).filter(l => (l.address + ' ' + (l.city || '') + ' ' + (l.market || '')).toLowerCase().indexOf(q) >= 0).slice(0, 8).forEach(l => items.push({ kind: 'lead', id: l.id, label: '🏠 ' + l.address + (l.market ? ' · ' + l.market : '') }));
   }
   cmdkItems = items; cmdkSel = 0;
   const box = ccEl('cmdkResults'); if(!box) return;
