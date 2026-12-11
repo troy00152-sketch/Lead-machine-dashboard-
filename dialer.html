@@ -261,6 +261,7 @@
               <option value="indianapolis">Indianapolis</option>
               <option value="carolina">Carolina</option>
               <option value="alabama">Birmingham</option>
+              <option value="florida">Jacksonville</option><!-- Dec 11, 2026 — buyer calls from the 904; list build for florida returns empty (no seller enrollments), fail-closed. -->
             </select>
             <div class="note" style="margin-top:6px">Do-not-call and bad-number sellers are always left out. Calls never go to pre-foreclosures, and a seller who has already been called is never dialed again — one call per seller, ever.</div>
           </div>
@@ -3122,6 +3123,43 @@ function hideManualDispositions() {
    Connect audio: hitting Call connects audio on demand. */
 var manualNumbers = null; /* { numbers: {market:[e164]}, flat: [{market, number}] } */
 var manualFromSig = null;
+/* Buyer-card deep link (Dec 11, 2026 — Troy): a buyer card's Call
+   button opens dialer.html?to=<buyer>&from=<market buyer number>
+   &market=<key>. `from` is allowlisted to our four buyer numbers —
+   anything else is ignored (the server also refuses non-owned caller
+   IDs). Applied after the numbers load so the option exists. */
+var BUYER_DEEP_LINK_NUMBERS = ['+19045611969', '+12058809829', '+12527511885', '+13174636743'];
+var deepLinkTo = '', deepLinkFrom = '', deepLinkMarket = '';
+function parseDeepLink() {
+  try {
+    var q = new URLSearchParams(window.location.search);
+    var to = (q.get('to') || '').replace(/\D/g, '');
+    if (to.length === 11 && to.charAt(0) === '1') to = to.slice(1);
+    if (to.length === 10) deepLinkTo = to;
+    var from = (q.get('from') || '').replace(/\D/g, '');
+    if (from.length === 10) from = '1' + from;
+    if (from.length === 11 && from.charAt(0) === '1') {
+      var cand = '+' + from;
+      if (BUYER_DEEP_LINK_NUMBERS.indexOf(cand) !== -1) deepLinkFrom = cand;
+    }
+    var m = (q.get('market') || '').trim().toLowerCase();
+    if (['florida', 'alabama', 'carolina', 'indianapolis'].indexOf(m) !== -1) deepLinkMarket = m;
+  } catch (e) { /* no deep link — manual dial as normal */ }
+}
+function applyDeepLink() {
+  if (!deepLinkTo && !deepLinkFrom && !deepLinkMarket) return;
+  if (state.tier !== 'full') return; // Irish never sees buyer numbers
+  var numEl = document.getElementById('manualNumber');
+  if (numEl && deepLinkTo) numEl.value = fmtPhone('+1' + deepLinkTo);
+  var ms = document.getElementById('marketSel');
+  if (ms && deepLinkMarket) ms.value = deepLinkMarket;
+  var sel = document.getElementById('manualFrom');
+  if (sel && deepLinkFrom) sel.value = deepLinkFrom;
+  var st = document.getElementById('manualCallStatus');
+  if (st && (deepLinkTo || deepLinkFrom)) {
+    st.textContent = 'Buyer call ready' + (deepLinkFrom ? ' — calling from ' + fmtPhone(deepLinkFrom) : '') + '. Tap Call to dial.';
+  }
+}
 function setManualCallStatus(txt) {
   document.getElementById('manualCallStatus').textContent = txt || '';
 }
@@ -3158,6 +3196,7 @@ async function loadManualNumbers() {
     manualNumbers = r.ok ? data : null;
   } catch (e) { manualNumbers = null; }
   renderManualFrom();
+  applyDeepLink();
 }
 function renderManualFrom() {
   var sel = document.getElementById('manualFrom');
@@ -3176,6 +3215,13 @@ function renderManualFrom() {
     opts = manualNumbers.flat.map(function (n) {
       return { value: n.number, label: fmtPhone(n.number) + (n.market ? ' · ' + (MARKET_LABELS[n.market] || n.market) : '') + ' · Local' };
     });
+    // Buyer-card deep link (Dec 11, 2026): the 205/252/317 buyer
+    // numbers are NOT in SENDER_POOLS, so they are not in this list —
+    // inject the deep-linked one so it can be selected. The 904 IS in
+    // the florida pool, so it is already here and the check skips it.
+    if (deepLinkFrom && state.tier === 'full' && !opts.some(function (o) { return o.value === deepLinkFrom; })) {
+      opts.push({ value: deepLinkFrom, label: fmtPhone(deepLinkFrom) + ' · Buyer number' });
+    }
   }
   // Rebuild only when the option set changes, so a re-render never
   // clobbers a "Call from" pick the user already made.
@@ -3191,6 +3237,13 @@ function renderManualFrom() {
   sel.innerHTML = opts.map(function (o) {
     return '<option value="' + esc(o.value) + '">' + esc(o.label) + '</option>';
   }).join('');
+  // Buyer-card deep link (Dec 11, 2026): keep the buyer number
+  // selected across re-renders — a rebuild must never silently
+  // switch Troy's caller ID back to a seller pool number.
+  if (deepLinkFrom && state.tier === 'full') {
+    var has = opts.some(function (o) { return o.value === deepLinkFrom; });
+    if (has) sel.value = deepLinkFrom;
+  }
 }
 async function ensureAudioForManualCall(forceFresh) {
   // Dec 11: forceFresh = always drop + re-register (connectAudio
@@ -3922,6 +3975,7 @@ function initListeners() {
 
 function init() {
   try {
+    parseDeepLink(); // buyer-card ?to=&from=&market= — before numbers load
     initListeners();
   } catch (e) {
     showError('loadError', 'Dialer did not start: ' + (e && e.message ? e.message : e));
