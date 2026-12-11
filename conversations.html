@@ -335,7 +335,7 @@
   .panel-comps-warn span{font-weight:400;color:var(--muted)}
   /* notifications dropdown */
   .topbar{position:relative}
-  #notifPanel{position:absolute;top:52px;right:16px;z-index:80;background:#141d2e;opacity:1;border:1px solid var(--line);border-radius:10px;padding:8px;min-width:280px;max-width:360px;max-height:calc(100vh - 80px);overflow-y:auto;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+  #notifPanel{position:absolute;top:52px;right:16px;z-index:80;background:#141d2e;opacity:1;border:1px solid var(--line);border-radius:10px;padding:8px;width:min(360px,calc(100vw - 16px));max-width:calc(100vw - 16px);max-height:calc(100vh - 80px);overflow-y:auto;box-shadow:0 8px 24px rgba(0,0,0,.4)}
   .notif-item{display:flex;gap:8px;align-items:flex-start;padding:8px;border-bottom:1px solid var(--line);cursor:pointer}
   .notif-item:hover{background:var(--panel)}
   .notif-item:last-child{border-bottom:0}
@@ -347,7 +347,8 @@
   .notif-item .n-time{color:var(--muted2);font-size:11px}
   .notif-item .n-go{color:var(--muted2);font-size:18px;line-height:1;padding:4px 0 0 2px}
   .notif-item .n-x{background:none;border:1px solid var(--line);border-radius:6px;color:var(--text);cursor:pointer;padding:2px 8px}
-  .notif-head{display:flex;justify-content:space-between;align-items:center;padding:4px 8px 8px;font-weight:700;cursor:pointer} /* L5 round 3 (Nov 28, 2026): the whole header row closes the panel — see renderNotifPanel. */
+  .notif-head{display:flex;gap:8px;align-items:center;padding:4px 8px 8px;font-weight:700;flex-wrap:wrap}
+  .notif-head .n-x{margin-left:auto;background:none;border:1px solid var(--line);border-radius:6px;color:var(--text);cursor:pointer;padding:2px 8px} /* L5 round 3 (Nov 28, 2026): the whole header row closes the panel — see renderNotifPanel. */
   .notif-actions{display:flex;gap:8px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line);flex-wrap:wrap}
   .notif-updated{color:var(--muted2);font-size:11px;margin-left:auto}
   .notif-spin{display:inline-block;animation:notifspin .8s linear infinite}
@@ -593,6 +594,22 @@
   .notif-tabs{display:flex;gap:2px;padding:8px 10px 0;border-bottom:1px solid var(--line)}
   .notif-tab{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);cursor:pointer;font-size:13px;font-weight:600;padding:6px 10px}
   .notif-tab.active{color:var(--text);border-bottom-color:var(--accent)}
+  /* Dec 10 polish — phone (390x886): everything reachable, nothing
+     wider than the screen. Layout only; call behavior untouched. */
+  @media (max-width:720px){
+    .wrap{padding:12px 8px 16px}
+    #notifPanel{left:8px;right:8px;top:100%;width:auto;max-height:calc(100dvh - 24px)}
+    .notif-updated{margin-left:0}
+    .panel-tabs{flex-wrap:wrap}
+    .statcards{grid-template-columns:1fr 1fr}
+    .an-scroll{overflow-x:auto}
+    .cc-table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
+    .dial-bar{flex-wrap:wrap}
+    .dial-bar #dialFromRow{flex:1 1 100%;min-width:0}
+    .dial-bar #dialFromRow select{flex:1;min-width:0;width:auto}
+    .topbar .back{margin-left:0}
+    img,select,input,textarea{max-width:100%}
+  }
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />
@@ -702,9 +719,7 @@
           <select class="field" id="newMarket">
             <option value="carolina" selected>Carolina</option>
             <option value="indianapolis">Indianapolis</option>
-            <option value="kansascity">Kansas City</option>
-            <option value="cleveland">Cleveland</option>
-            <option value="florida">Florida</option>
+            <option value="alabama">Birmingham</option>
           </select>
           <div style="display:flex;gap:8px;margin-top:8px">
             <button class="btn primary small" id="newSendBtn" type="button">Send</button>
@@ -1089,16 +1104,30 @@ var API = '/.netlify/functions/cc-conversations-api';
    had no market filter entry, no header stat card, and a raw 'alabama'
    pill. The server stats census keys Alabama as 'alabama' (workflow
    id), so the id here matches the feed exactly. */
+/* Dec 10 polish (Troy): filter buttons are the ACTIVE markets only.
+   MARKET_LABELS still names the old markets so an old thread under
+   All markets reads plainly instead of breaking or showing a code. */
+var ACTIVE_MARKETS = ['indianapolis', 'carolina', 'alabama'];
 var MARKETS = [
   { id: '', label: 'All markets' },
   { id: 'indianapolis', label: 'Indianapolis' },
   { id: 'carolina', label: 'Carolina' },
   { id: 'alabama', label: 'Birmingham' },
-  { id: 'kansascity', label: 'Kansas City' },
-  { id: 'cleveland', label: 'Cleveland' },
-  { id: 'florida', label: 'Florida' },
 ];
-var MARKET_LABELS = { indianapolis: 'Indianapolis', carolina: 'Carolina', alabama: 'Birmingham', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida' };
+var MARKET_LABELS = { indianapolis: 'Indianapolis', carolina: 'Carolina', alabama: 'Birmingham', birmingham: 'Birmingham', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida', dayton: 'Dayton' };
+function normMarketId(m) {
+  var x = String(m || '').trim().toLowerCase();
+  if (x === 'birmingham') return 'alabama';
+  if (x === 'kansas city' || x === 'kansas-city') return 'kansascity';
+  return x;
+}
+function threadInMarket(t, market) {
+  if (!market) return true;
+  return normMarketId(t && t.market) === normMarketId(market);
+}
+function filterThreadsForMarket(rows, market) {
+  return (rows || []).filter(function (t) { return threadInMarket(t, market); });
+}
 
 var CALL_API = '/.netlify/functions/cc-call-api';
 var VOICE_TOKEN_API = '/.netlify/functions/cc-voice-token?client=conversations';
@@ -1188,6 +1217,9 @@ var state = {
      a dismissed alert row comes back). */
   threadGen: 0,
   notifGen: 0,
+  listGen: 0, /* market-switch race guard: only the newest list load may render */
+  listLoading: false,
+  listMarket: null,
 };
 
 var rtcClient = null;
@@ -1506,7 +1538,7 @@ function renderStats() {
     var mark = state.statsError ? '—' : '…';
     var ph = { sent: mark, queued: mark, failed: mark, replies: mark, attempts: mark };
     html = statCard('All markets — today', ph);
-    ['indianapolis', 'carolina', 'alabama', 'kansascity', 'cleveland', 'florida'].forEach(function (m) {
+    ACTIVE_MARKETS.forEach(function (m) {
       html += statCard(MARKET_LABELS[m], ph);
     });
     // Dec 2, 2026 — R3: a failed stats scan used to leave the cards
@@ -1533,7 +1565,7 @@ function renderStats() {
   }
   var per = state.stats.perMarket || {};
   html = statCard('All markets \u2014 today', state.stats.totals);
-  ['indianapolis', 'carolina', 'alabama', 'kansascity', 'cleveland', 'florida'].forEach(function (m) {
+  ACTIVE_MARKETS.forEach(function (m) {
     html += statCard(MARKET_LABELS[m], per[m]);
   });
   el.innerHTML = html;
@@ -1554,7 +1586,7 @@ function renderStats() {
   if (slim) {
     var tt = state.stats.totals || {};
     var pp = state.stats.perMarket || {};
-    var sentBits = ['indianapolis', 'carolina', 'alabama', 'kansascity', 'cleveland', 'florida'].map(function (m) {
+    var sentBits = ACTIVE_MARKETS.map(function (m) {
       return (MARKET_LABELS[m] || m) + ' ' + ((pp[m] && pp[m].sent) || 0);
     }).join(' \u00b7 ');
     slim.textContent = 'Today \u2014 Sent ' + (tt.sent || 0) + ' \u00b7 Replies ' + (tt.replies || 0) + ' \u00b7 Failed ' + (tt.failed || 0) + ' \u00b7 Attempts ' + (tt.attempts || 0) + ' \u00b7 Awaiting ' + (tt.awaiting != null ? tt.awaiting : (tt.queued || 0)) + '  |  ' + sentBits + ' sent' + (state.statsAt ? '  \u00b7  Updated ' + fmtTime(state.statsAt) : '');
@@ -1836,6 +1868,26 @@ function visibleThreads() {
     return threadMatchesQuery(t);
   });
 }
+/* Dec 10 polish (Troy live bug): tapping Birmingham showed other
+   markets first while it loaded. A market switch now clears the old
+   list AT ONCE and shows a loading line; every list load carries a
+   generation + the market it was asked for, and a response that is
+   no longer the newest (or is for another market) is dropped, never
+   rendered. Rows are also filtered to the asked-for market before
+   they render, so a mixed payload can never flash a wrong market. */
+function beginMarketSwitch(market) {
+  state.market = market || '';
+  state.listGen = (state.listGen || 0) + 1;
+  state.listLoading = true;
+  state.listMarket = null;
+  state.threads = []; state.allThreads = [];
+  state.nextCursor = null; state.totalThreads = 0; state.unreadThreads = null;
+  state.listVersion = null; state.loadedPages = 1; state.threadsError = null;
+  state.threadsDiag = null; state.searchActive = false; state.selectedKeys = {};
+}
+function isStaleListResponse(gen, market) {
+  return gen !== state.listGen || (market || '') !== (state.market || '');
+}
 function renderThreads() {
   var el = document.getElementById('threadList');
   // Dec 1, 2026 — Conversations parity: the 30 s tick re-renders this
@@ -1846,6 +1898,12 @@ function renderThreads() {
   document.getElementById('threadCount').textContent = threadCountLabel(list);
   renderListTabs();
   renderSelectAllRow(list);
+  if (state.listLoading) {
+    var mLabel = state.market ? (MARKET_LABELS[state.market] || state.market) : 'all markets';
+    document.getElementById('threadCount').textContent = 'Loading\u2026';
+    el.innerHTML = '<div class="empty"><div class="big">\u23f3</div><div>Loading ' + esc(mLabel) + ' conversations\u2026</div></div>';
+    return;
+  }
   if (state.threadsError) {
     // Dec 2, 2026 — R3: a failed load is NOT an empty list. The Dec 2
     // live page showed "No conversations yet" for a feed that had
@@ -2002,21 +2060,28 @@ async function loadThreads(opts) {
   // used to render "No conversations yet" for a load that never
   // happened. Record the failure, render the failure panel, and
   // rethrow so refreshAll still shows the banner too.
+  var pending = loadThreadsInner(opts); /* bumps listGen synchronously */
+  var myGen = state.listGen;
   try {
-    var changed = await loadThreadsInner(opts);
+    var changed = await pending;
   } catch (e) {
+    if (myGen !== state.listGen) return false; /* a newer market load owns the list */
+    state.listLoading = false;
     state.threadsError = (e && e.message) ? e.message : String(e || 'Load failed');
     renderThreads();
     throw e;
   }
-  state.threadsError = null;
+  if (myGen === state.listGen) { state.listLoading = false; state.threadsError = null; }
   return changed;
 }
 async function loadThreadsInner(opts) {
   opts = opts || {};
+  var myGen = (state.listGen = (state.listGen || 0) + 1);
+  var myMarket = state.market || '';
   var boxQ = (document.getElementById('searchBox').value || '').trim();
   if (boxQ.length >= 3) {
     var sdata = await api('?action=search&q=' + encodeURIComponent(boxQ));
+    if (isStaleListResponse(myGen, myMarket)) return false;
     if ((document.getElementById('searchBox').value || '').trim() !== boxQ) return; // a newer query owns the box
     if (!state.allThreads) state.allThreads = state.threads;
     state.searchActive = true;
@@ -2026,20 +2091,22 @@ async function loadThreadsInner(opts) {
     // phase) or threads past its 150-thread body scan; the client
     // filter over the loaded enriched list can. A server 0 used to
     // wipe the list, and the 30 s tick re-wiped it every 30 s.
-    state.threads = mergeSearchResults(Array.isArray(sdata.threads) ? sdata.threads : [], boxQ);
+    state.threads = filterThreadsForMarket(mergeSearchResults(Array.isArray(sdata.threads) ? sdata.threads : [], boxQ), myMarket);
+    state.listMarket = myMarket; state.listLoading = false;
     renderThreads();
     return true;
   }
   var sortParam = state.sortMode || 'latest-all';
   var base = '?action=threads&limit=50&sort=' + encodeURIComponent(sortParam) +
-    (state.market ? '&market=' + encodeURIComponent(state.market) : '');
+    (myMarket ? '&market=' + encodeURIComponent(myMarket) : '');
   if (opts.append) {
     // Load more: one more page after the loaded ones, appended in
     // server order. A failed append never wipes the loaded list —
     // loadMoreThreads toasts instead (see there).
     if (!state.nextCursor) return false;
     var adata = await api(base + '&cursor=' + encodeURIComponent(state.nextCursor));
-    var arows = Array.isArray(adata.threads) ? adata.threads : [];
+    if (isStaleListResponse(myGen, myMarket)) return false;
+    var arows = filterThreadsForMarket(Array.isArray(adata.threads) ? adata.threads : [], myMarket);
     var seen = {};
     state.threads.forEach(function (t) { seen[t.key] = true; });
     arows.forEach(function (t) { if (!seen[t.key]) { seen[t.key] = true; state.threads.push(t); } });
@@ -2056,6 +2123,7 @@ async function loadThreadsInner(opts) {
   }
   var pages = Math.max(1, state.loadedPages || 1);
   var data = await api(base);
+  if (isStaleListResponse(myGen, myMarket)) return false;
   var version = (data && typeof data.listVersion === 'string') ? data.listVersion : null;
   // Nothing changed anywhere in the filtered list — skip the
   // re-render (and the open-thread refresh the caller gates on this
@@ -2065,12 +2133,13 @@ async function loadThreadsInner(opts) {
   // under the sort it was fetched with — a sort change must still
   // re-fetch even if the server's hash ever stops being
   // order-sensitive.
-  if (version && state.listVersion && version === state.listVersion && state.listSort === sortParam) return false;
+  if (version && state.listVersion && version === state.listVersion && state.listSort === sortParam && state.listMarket === myMarket && !state.listLoading) return false;
   var all = Array.isArray(data.threads) ? data.threads.slice() : [];
   var cursor = data.nextCursor || null;
   var loaded = 1;
   for (var p = 1; p < pages && cursor; p++) {
     var pdata = await api(base + '&cursor=' + encodeURIComponent(cursor));
+    if (isStaleListResponse(myGen, myMarket)) return false;
     var prows = Array.isArray(pdata.threads) ? pdata.threads : [];
     all = all.concat(prows);
     cursor = pdata.nextCursor || null;
@@ -2080,10 +2149,14 @@ async function loadThreadsInner(opts) {
     if (typeof pdata.unreadThreads === 'number') data.unreadThreads = pdata.unreadThreads;
     if (typeof pdata.listVersion === 'string') version = pdata.listVersion;
   }
+  if (isStaleListResponse(myGen, myMarket)) return false;
+  all = filterThreadsForMarket(all, myMarket);
   state.searchActive = false;
   state.searchQuery = '';
   state.threads = all;
   state.allThreads = all;
+  state.listMarket = myMarket;
+  state.listLoading = false;
   state.nextCursor = cursor;
   state.loadedPages = loaded;
   if (typeof data.count === 'number') state.totalThreads = data.count;
@@ -2430,11 +2503,11 @@ function renderContactPanel() {
   var tab = state.panelTab || 'all-fields';
   var html = panelHead() + panelIconStrip() +
     '<div class="panel-tabs">' +
-    '<button type="button" class="panel-tab' + (tab === 'all-fields' ? ' active' : '') + '" data-panel-tab="all-fields">All fields</button>' +
-    '<button type="button" class="panel-tab' + (tab === 'dnd' ? ' active' : '') + '" data-panel-tab="dnd">DND</button>' +
+    '<button type="button" class="panel-tab' + (tab === 'all-fields' ? ' active' : '') + '" data-panel-tab="all-fields">Details</button>' +
+    '<button type="button" class="panel-tab' + (tab === 'dnd' ? ' active' : '') + '" data-panel-tab="dnd">Do not contact</button>' +
     '<button type="button" class="panel-tab' + (tab === 'actions' ? ' active' : '') + '" data-panel-tab="actions">Actions</button>' +
     '</div>' +
-    '<div class="panel-search"><input class="field" id="panelFieldSearch" type="search" placeholder="Search fields and folders" value="' + esc(state.panelSearch || '') + '"></div>';
+    '<div class="panel-search"><input class="field" id="panelFieldSearch" type="search" placeholder="Search these details" value="' + esc(state.panelSearch || '') + '"></div>';
   if (tab === 'dnd') html += '<div class="panel-tab-body">' + dndSection() + '</div>';
   else if (tab === 'actions') html += '<div class="panel-tab-body">' + actionsSection() + '</div>';
   else html += '<div class="panel-tab-body">' + allFieldsSection() + '</div>';
@@ -2579,7 +2652,7 @@ function allFieldsSection() {
     panelField('pSource', 'Contact source', hl.source || c.contactSource || '') +
     '</div></details>' +
     '</div></details>' +
-    '<details class="panel-folder"><summary>General Info</summary><div class="panel-folder-body">' +
+    '<details class="panel-folder"><summary>Address & business</summary><div class="panel-folder-body">' +
     panelField('pBusiness', 'Business name', panelVal(c, 'business name', c.businessName)) +
     panelField('pStreet', 'Street address', hl.address1 || c.address1 || '') +
     panelField('pCity', 'City', hl.city || c.city || '') +
@@ -2588,23 +2661,23 @@ function allFieldsSection() {
     panelField('pWebsite', 'Website', panelVal(c, 'website', c.website)) +
     panelField('pCountry', 'Country', hl.country || c.country || '') +
     '</div></details>' +
-    '<details class="panel-folder" open><summary>Additional Info</summary><div class="panel-folder-body">' +
+    '<details class="panel-folder" open><summary>Deal & contract</summary><div class="panel-folder-body">' +
     panelDateField('pOrigAgreement', 'Original agreement date', panelVal(c, 'original_agreement_date', c.originalAgreementDate)) +
-    panelField('pAssigneeName', 'assignee_name', panelVal(c, 'assignee_name', '')) +
-    panelField('pCounty', 'county', c.county || '') +
-    panelField('pPrice', 'contract_price', c.contractPrice || '') +
-    panelField('pEmd', 'emd_deposit', c.emd || '') +
-    panelField('pAssignmentFee', 'assignment_fee', panelVal(c, 'assignment_fee', '')) +
-    panelField('pAssigneeTotal', 'assignee_total_price', panelVal(c, 'assignee_total_price', '')) +
-    panelField('pAssigneeEmd', 'assignee_emd', panelVal(c, 'assignee_emd', '')) +
-    panelField('pLao', 'LAO', p.lao) +
-    panelField('pMao', 'MAO', p.mao) +
-    panelField('pLegal', 'Legal Description', legal) +
-    panelField('pApn', 'APN', c.apn) +
-    panelDateField('pContractDate', 'Contract Date', panelVal(c, 'contract date', c.contractDate)) +
-    panelField('pArv', 'ARV', p.arv) +
+    panelField('pAssigneeName', 'End buyer name', panelVal(c, 'assignee_name', '')) +
+    panelField('pCounty', 'County', c.county || '') +
+    panelField('pPrice', 'Contract price ($)', c.contractPrice || '') +
+    panelField('pEmd', 'Earnest money deposit ($)', c.emd || '') +
+    panelField('pAssignmentFee', 'Assignment fee ($)', panelVal(c, 'assignment_fee', '')) +
+    panelField('pAssigneeTotal', 'End buyer total price ($)', panelVal(c, 'assignee_total_price', '')) +
+    panelField('pAssigneeEmd', 'End buyer deposit ($)', panelVal(c, 'assignee_emd', '')) +
+    panelField('pLao', 'LAO — opening offer ($)', p.lao) +
+    panelField('pMao', 'MAO — most we can pay ($)', p.mao) +
+    panelField('pLegal', 'Legal description', legal) +
+    panelField('pApn', 'Parcel number (APN)', c.apn) +
+    panelDateField('pContractDate', 'Contract date', panelVal(c, 'contract date', c.contractDate)) +
+    panelField('pArv', 'ARV — value after repairs ($)', p.arv) +
     panelCompsSection() +
-    panelField('pClosing', 'Closing Date', c.closingDate || '') +
+    panelField('pClosing', 'Closing', c.closingDate || '') +
     '</div>' +
     '<div class="dnd-state">' + (legal
       ? 'Legal description on file — contract send is available.'
@@ -2637,37 +2710,21 @@ function actionsSection() {
   } else {
     oppCard = '<div class="note">No deal card on the Command Center pipeline yet.</div>';
   }
-  var past = marketLabel
-    ? ['Watchdog Check — ' + marketLabel, 'Custom Bot Reply — ' + marketLabel, 'Legal Keyword Opt-Out']
-    : ['Watchdog Check', 'Custom Bot Reply', 'Legal Keyword Opt-Out'];
+  var past = ['Safety checks', 'Bot replies', 'Opt-out handling'];
   return '<h3 class="panel-sec">Deal <a href="pipeline.html" class="panel-add" title="Open pipeline">Pipeline →</a></h3>' +
     oppCard +
     '<h3 class="panel-sec">Workflows</h3>' +
-    '<div class="fact"><div class="k">Active</div><div class="v">' + (market ? '<span class="pill">' + esc(market + ' sms') + '</span>' : '—') + '</div></div>' +
+    '<div class="fact"><div class="k">Active</div><div class="v">' + (market ? '<span class="pill">' + esc(marketLabel + ' texts') + '</span>' : '—') + '</div></div>' +
     '<div class="fact"><div class="k">Past</div><div class="v">' + past.map(function (w) { return esc(w); }).join('<br>') + '</div></div>' +
-    '<h3 class="panel-sec">Client portal</h3>' +
-    '<div class="fact"><div class="k">Course Access</div><div class="v tbd">—</div></div>' +
-    '<div class="fact"><div class="k">Community groups</div><div class="v tbd">—</div></div>' +
-    '<div class="note">Client portal data isn\'t in the Command Center yet.</div>';
+    ''; /* empty client-portal box removed Dec 10 polish — no data, no box */
 }
 /* Panel footer (Dec 1, 2026 — fresh parity, HL): Created by/on from
    the HL contact (dateAdded) when known, else the enrollment record. */
 function panelFooter() {
   var hl = state.selectedHlContact || {};
   var c = state.selectedContact || {};
-  var createdBy = hl.createdBy || c.source || '';
   var createdAt = hl.dateAdded || hl.createdAt || c.enrolledAt || c.createdAt || null;
-  var audit = '';
-  if (hl.id && hl.locationId) {
-    audit = '<button type="button" class="btn small" disabled title="Audit logs are not available in the Command Center yet">Audit logs</button>';
-  } else if (hl.id) {
-    audit = '<button type="button" class="btn small" disabled title="Audit logs are not available in the Command Center yet">Audit logs</button>';
-  } else {
-    audit = '<button type="button" class="btn small" disabled title="No contact linked">Audit logs</button>';
-  }
-  return '<div class="note">Created by: ' + esc(createdBy || '—') + '</div>' +
-    '<div class="note">Created on: ' + esc(createdAt ? fmtTime(createdAt) : '—') + '</div>' +
-    '<div style="margin-top:8px">' + audit + '</div>';
+  return createdAt ? '<div class="note">Added: ' + esc(fmtTime(createdAt)) + '</div>' : '';
 }
 /* Field Search (Dec 1, 2026 — fresh parity, HL): filters the folder
    fields client-side by label + value. */
@@ -2752,7 +2809,13 @@ function panelPricing() {
   function v(id) { var el = document.getElementById(id); return el ? el.value : ''; }
   return { arv: v('pArv'), mao: v('pMao'), lao: v('pLao') };
 }
-async function savePanelFields() {
+/* facts (optional, Dec 10, 2026): engine-returned property facts
+   from a comps run (panelCompsFacts) riding this same save, so the
+   pipeline board can read lot vs house off the record. The Save
+   button passes its click event here — the key whitelist below is
+   what makes that harmless: only the six named facts can ever ride,
+   and a manual save sends none of them (stored facts stay put). */
+async function savePanelFields(facts) {
   var t = state.selectedThread;
   var msg = document.getElementById('panelFieldsMsg');
   if (!t || !t.phone) { if (msg) msg.textContent = 'No conversation selected.'; return; }
@@ -2779,6 +2842,11 @@ async function savePanelFields() {
     pricing: { arv: v('pArv'), mao: v('pMao'), lao: v('pLao') },
   };
   cf.name = (cf.firstName + ' ' + cf.lastName).trim();
+  if (facts && typeof facts === 'object') {
+    ['propertyType', 'isLot', 'lotAcres', 'beds', 'baths', 'sqft'].forEach(function (k) {
+      if (facts[k] !== undefined) cf[k] = facts[k];
+    });
+  }
   var notes = [];
   try {
     var res = await fetch('/.netlify/functions/cc-enroll-api', {
@@ -2842,7 +2910,7 @@ function tagsSection() {
   var tags = Array.isArray(c.tags) ? c.tags : [];
   var pills = tags.map(function (tag) {
     var locked = String(tag).trim().toLowerCase() === 'dnc';
-    return '<span class="pill">' + esc(tag) + (locked ? ' 🔒' : ' <button type="button" data-tag-remove="' + esc(tag) + '" style="background:none;border:0;color:inherit;cursor:pointer" title="Remove tag">×</button>') + '</span>';
+    return '<span class="pill">' + esc(locked ? 'Do not contact' : tag) + (locked ? ' 🔒' : ' <button type="button" data-tag-remove="' + esc(tag) + '" style="background:none;border:0;color:inherit;cursor:pointer" title="Remove tag">×</button>') + '</span>';
   }).join(' ');
   return '<div class="fact"><div class="k">Tags (' + tags.length + ')</div><div class="v" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
     (pills || '<span class="note">No tags.</span>') +
@@ -2859,32 +2927,32 @@ function dndSection() {
   var ch = d.channels;
   var pill, line;
   if (d.allOn) {
-    pill = '<span class="pill sealed">DND — Sealed</span>';
-    line = 'Sealed on every channel. The bot and the workflows will not contact this seller.';
+    pill = '<span class="pill sealed">Do not contact</span>';
+    line = 'Do not contact on anything — no texts, calls or email. The bot will not contact this seller.';
   } else if (d.anyOn) {
     var off = DND_CHANNELS.filter(function (c) { return ch[c.id]; }).map(function (c) { return c.label; });
-    pill = '<span class="pill partial">DND — Partial</span>';
+    pill = '<span class="pill partial">Partly blocked</span>';
     line = 'Off-limits: ' + off.join(', ') + '.';
   } else {
-    pill = '<span class="pill">Not on DND</span>';
-    line = 'All channels open.';
+    pill = '<span class="pill">Can contact</span>';
+    line = 'Can contact — texts, calls and email are all open.';
   }
-  var master = '<label class="dnd-row"><input type="checkbox" id="dndMasterCheck"' + (d.allOn ? ' checked' : '') + '> DND All Channels</label><div class="dnd-or">OR</div>';
+  var master = '<label class="dnd-row"><input type="checkbox" id="dndMasterCheck"' + (d.allOn ? ' checked' : '') + '> Block everything</label><div class="dnd-or">OR</div>';
   var rows = DND_CHANNELS.map(function (c) {
     return '<label class="dnd-row"><input type="checkbox" data-dnd-channel="' + c.id + '"' +
       (ch[c.id] ? ' checked' : '') + '> ' + esc(c.label) + '</label>';
   }).join('');
   // Inbound Calls and SMS (HL DND tab): the CC's inbound block is ON
   // iff the SMS channel is sealed, so this row mirrors Text Messages.
-  var inboundRow = '<label class="dnd-row"><input type="checkbox" data-dnd-channel="sms"' + (ch.sms ? ' checked' : '') + '> Inbound Calls and SMS <span class="note" title="Inbound calls and texts are blocked while Text Messages is sealed">ⓘ</span></label>';
+  var inboundRow = '<label class="dnd-row"><input type="checkbox" data-dnd-channel="sms"' + (ch.sms ? ' checked' : '') + '> Incoming calls and texts <span class="note" title="Incoming calls and texts are blocked while Text Messages is blocked">ⓘ</span></label>';
   var actions = '';
-  if (!d.allOn) actions += '<button type="button" class="btn small danger" data-dnd-action="all">DNC this contact</button>';
-  if (d.anyOn) actions += '<button type="button" class="btn small" data-dnd-action="none">Remove DND</button>';
+  if (!d.allOn) actions += '<button type="button" class="btn small danger" data-dnd-action="all">Do not contact this person</button>';
+  if (d.anyOn) actions += '<button type="button" class="btn small" data-dnd-action="none">Allow contact again</button>';
   return '<div class="dnd-box"><h3>🚫 Do Not Contact</h3>' + pill +
     '<div class="dnd-state">' + esc(line) + '</div>' + master + rows + inboundRow +
     (actions ? '<div class="dnd-actions">' + actions + '</div>' : '') +
     hlSyncLine(d) +
-    '<div class="dnd-state">The Command Center seal — takes effect right away on every channel.</div></div>';
+    '<div class="dnd-state">Takes effect right away.</div></div>';
 }
 async function setDnd(channels) {
   var t = state.selectedThread;
@@ -2892,9 +2960,9 @@ async function setDnd(channels) {
   var data = await api('', { action: 'dnd-set', phone: t.phone, channels: channels });
   state.selectedDnd = data.dnd || null;
   renderContactPanel();
-  if (state.selectedDnd && state.selectedDnd.allOn) toast('Contact DNC’d — sealed on every channel.');
-  else if (state.selectedDnd && !state.selectedDnd.anyOn) toast('DND removed — all channels open.');
-  else toast('DND updated.');
+  if (state.selectedDnd && state.selectedDnd.allOn) toast('Done — do not contact this person.');
+  else if (state.selectedDnd && !state.selectedDnd.anyOn) toast('Contact allowed again.');
+  else toast('Contact settings updated.');
 }
 function threadText() {
   var t = state.selectedThread;
@@ -3105,6 +3173,29 @@ function panelCompsIsLot(resp, property) {
   if (bb && bb.skipped === 'lot') return true;
   var t = String((property && property.propertyType) || '').toUpperCase();
   return t.indexOf('VACANT') >= 0;
+}
+/* LOT/HOUSE FACTS STAMP (Dec 10, 2026): cc-pipeline-api passes
+   propertyType/isLot/lotAcres/beds/baths/sqft off the record, but
+   nothing ever wrote them — a vacant lot read as a house on the
+   board until comps re-ran. This collects ONLY what the engine
+   returned for this subject: no inference from address, price or
+   missing beds, an absent fact stays absent (the save never blanks
+   a stored one). isLot rides true on the engine's own lot detection
+   (panelCompsIsLot); it rides false ONLY when the engine returned a
+   property type and that detection said not-a-lot, so a corrected
+   house record does not keep a stale lot flag. Pure — tested. */
+function panelCompsFacts(subject, isLot, lotAcres) {
+  var s = (subject && typeof subject === 'object') ? subject : {};
+  var out = {};
+  var type = String(s.propertyType || '').trim();
+  if (type) { out.propertyType = type; out.isLot = !!isLot; }
+  else if (isLot) out.isLot = true;
+  [['beds', s.beds], ['baths', s.baths], ['sqft', s.sqft],
+   ['lotAcres', (s.lotAcres != null ? s.lotAcres : lotAcres)]].forEach(function (kv) {
+    var n = Number(kv[1]);
+    if (kv[1] != null && kv[1] !== '' && isFinite(n) && n > 0) out[kv[0]] = n;
+  });
+  return out;
 }
 function panelCompsLotBanner(g) {
   if (!g || !g.isLot) return '';
@@ -3328,27 +3419,27 @@ function panelFrontierStrip(g) {
   var lao = withheld ? null : ((g && g.lao) || pricing.lao || null);
   var sam;
   if (mao && lao) {
-    sam = '<div class="panel-comps-note">🤖 Sam ladder' + (arv ? ' (ARV $' + Number(arv).toLocaleString() + ')' : '') + ': open <b>$' + Number(lao).toLocaleString() + '</b> → ceiling <b>$' + Number(mao).toLocaleString() + '</b> (hard). Trade close timeline / possession / closing-cost coverage before price. No exploding offer. LOI draft via Amber only after Troy review / auto-LOI rules.</div>';
+    sam = '<div class="panel-comps-note">🤖 Sam\u2019s offer range' + (arv ? ' (ARV $' + Number(arv).toLocaleString() + ')' : '') + ': open at <b>$' + Number(lao).toLocaleString() + '</b> → ceiling <b>$' + Number(mao).toLocaleString() + '</b> (do not go over). Trade closing speed or closing costs before price.</div>';
   } else if (withheld) {
-    sam = '<div class="panel-comps-note">🤖 Sam ladder withheld — no verified offer numbers on this set, so no ladder. Run comps to a verified ARV/MAO/LAO first.</div>';
+    sam = '<div class="panel-comps-note">🤖 Sam\u2019s offer range is on hold — no verified offer numbers yet. Run comps first.</div>';
   } else {
-    sam = '<div class="panel-comps-note">🤖 Sam ladder: no ARV/MAO/LAO on this contact yet — run comps above and the ladder (open at LAO, hard ceiling MAO) fills in here. Sam never invents numbers.</div>';
+    sam = '<div class="panel-comps-note">🤖 Sam\u2019s offer range: no numbers on this contact yet — run comps above and the opening offer and ceiling fill in here. Sam never invents numbers.</div>';
   }
   return '<div id="panelFrontierStrip" style="margin-top:14px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px">' +
-    '<div style="font-weight:800;font-size:13px">🚀 Buyer Liquidity · Deed-Watch · Title Pre-Clearance</div>' +
-    '<p style="color:var(--muted);font-size:12px;margin:6px 0">Lives here next to ARV/MAO/LAO. Liquidity calibrates from recorded closed outcomes, buyer bids, and deed sales by ZIP. Title flags: unknown stays unknown — not a clearance. Sam ladder: open at LAO, hard ceiling MAO, trade timeline/closing costs before price.</p>' +
+    '<div style="font-weight:800;font-size:13px">🏠 Buyer demand & title check</div>' +
+    '<p style="color:var(--muted);font-size:12px;margin:6px 0">How strong buyers are in this ZIP, from real closings, buyer bids and recorded sales. Title is unknown until it is checked — never treat it as clear.</p>' +
     sam +
-    '<div class="panel-comps-note" id="panelFrontierBox" style="margin-top:10px"><button type="button" class="btn small" onclick="panelFrontierLoad()" style="cursor:pointer">Load frontier signals for this ZIP</button> <a class="btn small" href="/frontier.html" target="_blank" rel="noopener" style="text-decoration:none">Frontier Modules (admin)</a></div></div>';
+    '<div class="panel-comps-note" id="panelFrontierBox" style="margin-top:10px"><button type="button" class="btn small" onclick="panelFrontierLoad()" style="cursor:pointer">Check buyer demand in this ZIP</button> <a class="btn small" href="/frontier.html" target="_blank" rel="noopener" style="text-decoration:none">More market details</a></div></div>';
 }
 function panelFrontierLoad() {
   var box = document.getElementById('panelFrontierBox'); if (!box) return;
   var addr = ''; try { addr = panelCompsAddress() || ''; } catch (e) {}
   var m = String(addr).match(/\b(\d{5})\b/); var zip = m ? m[1] : '';
-  box.textContent = 'Loading frontier signals…';
+  box.textContent = 'Checking buyer demand…';
   fetch('/.netlify/functions/cc-frontier-api?action=state&zip=' + encodeURIComponent(zip)).then(function(r){return r.json();}).then(function(d){
     var L = d.liquidity || {};
-    box.innerHTML = '🚀 Liquidity ZIP ' + esc(L.zip || zip || '—') + ': ' + (L.calibratedPpsf ? '<b>$' + L.calibratedPpsf + '/sqft</b> calibrated' : 'no recorded outcomes/bids/deeds yet') + ' · sample ' + (L.sampleSize || 0) + ' · confidence ' + esc(L.confidence || 'None') + '<br>🏛️ Title pre-clearance: signals unknown until checked — never treat as clear. <a href="/frontier.html" target="_blank" rel="noopener">Open Frontier Modules ↗</a>';
-  }).catch(function(e){ box.textContent = 'Frontier signals unavailable: ' + e.message; });
+    box.innerHTML = '🏠 Buyer demand, ZIP ' + esc(L.zip || zip || '—') + ': ' + (L.calibratedPpsf ? '<b>$' + L.calibratedPpsf + '/sqft</b> from real sales' : 'no recorded closings, bids or sales yet') + ' · based on ' + (L.sampleSize || 0) + ' records<br>🏛️ Title: unknown until checked — never treat it as clear. <a href="/frontier.html" target="_blank" rel="noopener">More market details ↗</a>';
+  }).catch(function(e){ box.textContent = 'Buyer demand could not load right now.'; });
 }
 function panelCompsResultHtml(g) {
   if (!g || !g.status) {
@@ -3895,7 +3986,11 @@ async function runPanelComps() {
     var arvEl = document.getElementById('pArv'); if (arvEl) arvEl.value = String(arv);
     var maoEl = document.getElementById('pMao'); if (maoEl) maoEl.value = String(m.mao);
     var laoEl = document.getElementById('pLao'); if (laoEl) laoEl.value = String(m.lao);
-    await savePanelFields();
+    /* Facts ride the same save (Dec 10, 2026) — engine-returned
+       subject only, lot acres falling back to the lot source the
+       banner already read. Fail-safe: savePanelFields reports its
+       own failure and the stamped check below stays pricing-only. */
+    await savePanelFields(panelCompsFacts(subjFacts, out.isLot, out.lotAcres));
     if (!current()) return;
     var after = state.selectedContact && state.selectedContact.pricing ? state.selectedContact.pricing : {};
     out.stamped = (String(after.arv) === String(arv) && String(after.mao) === String(m.mao) && String(after.lao) === String(m.lao));
@@ -4018,8 +4113,8 @@ function renderDndBanner() {
   var d = state.selectedDnd;
   if (!t || !d || !d.anyOn || dndBannerDismissedFor === t.key) { b.classList.add('hidden'); b.innerHTML = ''; return; }
   var main = d.allOn
-    ? 'ⓘ Inbound DND has been activated for this contact.'
-    : 'ⓘ DND is on for this contact: ' + DND_CHANNELS.filter(function (c) { return d.channels[c.id]; }).map(function (c) { return c.label; }).join(', ') + '.';
+    ? '⛔ Do not contact this person — texts, calls and email are all blocked.'
+    : '⛔ Blocked for this person: ' + DND_CHANNELS.filter(function (c) { return d.channels[c.id]; }).map(function (c) { return c.label; }).join(', ') + '.';
   b.innerHTML = '<div class="db-line1"><div class="db-main">' + esc(main) + '</div>' +
     '<button type="button" class="db-x" id="dndBannerX" title="Dismiss">✕</button></div>' +
     '<div class="db-unblock"><button type="button" class="db-link" id="dndUnblockBtn">Unblock</button></div>';
@@ -4522,7 +4617,7 @@ function renderAnalytics() {
   failures.forEach(function (f) { failThreads[f.phone || ''] = true; });
   var dateStr = st.date || '';
   var per = st.perMarket || {};
-  var markets = Object.keys(per).filter(function (m) { return m !== 'unknown'; });
+  var markets = ACTIVE_MARKETS.filter(function (m) { return per[m]; }); /* active markets only; old-market stats never render a row */
   var maxSent = 1;
   markets.forEach(function (m) { maxSent = Math.max(maxSent, per[m].sent || 0); });
   var rows = markets.map(function (m) {
@@ -7088,6 +7183,44 @@ function notifWhen(f) {
   if (!f) return 0;
   return f.flaggedAt || f.at || f.createdAt || f.updatedAt || 0;
 }
+/* Dec 10 polish (Troy): alerts in plain words — never a code, an
+   event name, or a seconds count. Old stored flags read like
+   "Call stuck unbridged 154s — last event: call.hangup; error:
+   inbound-answer-failed" (one ran to 516010s); Troy sees what
+   happened, not the machinery. A seller's own text (new reply)
+   stays exactly as they wrote it. */
+function notifPlainPreview(f) {
+  f = f || {};
+  var raw = String(f.preview || f.message || f.reason || '');
+  var type = String(f.type || '');
+  var hay = (type + ' ' + raw + ' ' + String(f.lastEvent || '') + ' ' + String(f.lastError || '')).toLowerCase();
+  var isCall = notifDir(f) === 'call' || /call/.test(type) || /unbridged|call\.|stuck-call|silent-call/.test(hay);
+  if (isCall) {
+    if (/voicemail/.test(hay)) return 'Left a voicemail.';
+    if (/hangup|hung up|caller[- ]?ended|remote[- ]?hangup/.test(hay)) return 'Caller hung up \u2014 the call didn\u2019t connect.';
+    if (/no[- ]?answer|missed|didn.t answer|never answered/.test(hay)) return 'No answer \u2014 the call didn\u2019t connect.';
+    if (/busy/.test(hay)) return 'Line was busy \u2014 the call didn\u2019t connect.';
+    if (/seller answered/.test(hay)) return 'Seller answered, but the call didn\u2019t connect. Worth calling back.';
+    if (/answer[- ]?failed|unbridged|stuck|never connected|has not connected|no audio|bridge|error|failed/.test(hay)) return 'The call didn\u2019t connect.';
+    if (/completed|connected|bridged|answered/.test(hay)) return 'Call connected.';
+    return 'Call \u2014 tap to open the conversation.';
+  }
+  if (type === 'bot-not-configured') return 'Seller texted and the bot could not reply \u2014 this one needs you.';
+  if (type === 'hl-sync-failed') return 'Seller opted out \u2014 do not contact needs a check.';
+  if (type === 'engine-stall') {
+    return raw.replace(/\s*\([^)]*(error|attempts|stale|checked)[^)]*\)/gi, '').trim() || 'Texts have stopped going out in this market.';
+  }
+  if (type === 'failure-rate') return 'A lot of texts are failing in this market right now.';
+  if (type === 'stale-status') return 'Some texts are still waiting on delivery confirmation.';
+  /* Anything else that still carries machinery gets the machinery
+     cut off, not shown; a seller's own words pass through. */
+  if (type !== 'new-reply' && /(last event|error:|call\.|unbridged|\b\d+s\b|http \d{3}|stack|undefined|null)/i.test(raw)) {
+    var clean = raw.split(/\s*(?:\u2014|-|;|\()\s*(?:last event|error|detail|attempts)/i)[0]
+      .replace(/\b\d+s\b/g, '').replace(/\s{2,}/g, ' ').trim();
+    return clean || 'Something needs a look \u2014 tap to open it.';
+  }
+  return raw;
+}
 function renderNotifPanel() {
   var panel = document.getElementById('notifPanel');
   var flags = state.flags || [];
@@ -7106,11 +7239,19 @@ function renderNotifPanel() {
      no page reload — with a spinner, the updated time, and the
      badge moving to the fresh count; Mark all read clears every
      open alert in one tap. */
-  var head = '<div class="notif-head"><span>Alerts</span><button type="button" class="n-x" data-notif-close="1" title="Close alerts">\u2715</button></div>' +
-    '<div class="notif-actions"><button type="button" class="btn small" data-notif-refresh="1"' + (state.notifLoading ? ' disabled' : '') + '>' +
+  /* Refresh sits RIGHT NEXT TO "Alerts" (Troy, Dec 10) — same row,
+     no hunting. Updated time is Eastern, said out loud. */
+  /* data-notif-close on the header row (L5 round 3, Nov 28 — the
+     "Alerts" text tap closes; lost in the Dec 10 polish rewrite and
+     caught by notif-tap-test). Safe next to Refresh: the panel click
+     handler checks [data-notif-refresh] BEFORE [data-notif-close]. */
+  var head = '<div class="notif-head" data-notif-close="1"><span>Alerts</span>' +
+    '<button type="button" class="btn small" data-notif-refresh="1"' + (state.notifLoading ? ' disabled' : '') + '>' +
     (state.notifLoading ? '<span class="notif-spin">\u21bb</span> Refreshing\u2026' : '\u21bb Refresh') + '</button>' +
+    '<button type="button" class="n-x" data-notif-close="1" title="Close alerts">\u2715</button></div>' +
+    '<div class="notif-actions">' +
     (flags.length ? '<button type="button" class="btn small" data-notif-readall="1">Mark all read</button>' : '') +
-    '<span class="notif-updated">' + (state.notifUpdatedAt ? 'Updated ' + esc(fmtTime(state.notifUpdatedAt)) : '') + '</span></div>' +
+    '<span class="notif-updated">' + (state.notifUpdatedAt ? 'Updated ' + esc(fmtTime(state.notifUpdatedAt)) + ' ET' : '') + '</span></div>' +
     '<div class="notif-tabs"><button type="button" class="notif-tab' + (tab === 'alert' ? ' active' : '') + '" data-notif-tab="alert">Alert' + (alertFlags.length ? ' (' + alertFlags.length + ')' : '') + '</button>' +
     '<button type="button" class="notif-tab' + (tab === 'system' ? ' active' : '') + '" data-notif-tab="system">System' + ((sysFlags.length + resolved.length) ? ' (' + (sysFlags.length + resolved.length) + ')' : '') + '</button></div>';
   function notifRow(f, muted) {
@@ -7122,9 +7263,9 @@ function renderNotifPanel() {
     if (isCall) {
       var mkt = f.market ? (MARKET_LABELS[f.market] || f.market) : '';
       who = '\ud83d\udcde ' + (/missed/i.test(String(f.type || '') + ' ' + String(f.preview || '')) ? 'Missed call — ' : 'Inbound call — ') + who;
-      f = Object.assign({}, f, { preview: [f.phone ? fmtPhone(f.phone) : '', mkt, f.preview || f.message || f.reason || ''].filter(Boolean).join(' · ') });
+      f = Object.assign({}, f, { preview: [f.phone ? fmtPhone(f.phone) : '', mkt, notifPlainPreview(f)].filter(Boolean).join(' · ') });
     }
-    var prev = f.preview || f.message || f.reason || '';
+    var prev = isCall ? (f.preview || '') : notifPlainPreview(f);
     var when = notifWhen(f);
     var dirLabel = notifDirLabel(f);
     // Direction + time meta line, the way HighLevel shows them.
@@ -7155,12 +7296,12 @@ function renderNotifPanel() {
   // Dec 2, 2026 — R3: a failed notifications fetch still renders the
   // shell, with the failure noted — never an empty box.
   if (state.notifError) {
-    html += '<div class="empty">Notifications could not load: ' + esc(state.notifError) + '</div>';
+    html += '<div class="empty">Alerts could not load right now. Tap Refresh in a moment.</div>';
   }
   if (!shown.length && !shownResolved.length) {
-    html += '<div class="empty">' + (tab === 'system' ? 'No system notifications.' : 'No open alerts.') + '</div>';
+    html += '<div class="empty">' + (tab === 'system' ? 'Nothing here.' : 'No open alerts.') + '</div>';
   } else {
-    if (!shown.length) html += '<div class="empty">' + (tab === 'system' ? 'No system notifications.' : 'No open alerts.') + '</div>';
+    if (!shown.length) html += '<div class="empty">' + (tab === 'system' ? 'Nothing here.' : 'No open alerts.') + '</div>';
     html += shown.map(function (f) { return notifRow(f, false); }).join('');
     if (shownResolved.length) {
       html += '<div class="notif-resolved-head">Resolved</div>' +
@@ -7416,6 +7557,7 @@ function wireNotifPanelClose() {
     var panel = document.getElementById('notifPanel');
     if (!panel || panel.classList.contains('hidden')) return;
     var t = ev.target;
+    if (t && t.isConnected === false) return; /* redraw detached it — not an outside tap */
     if (t && t.closest && (t.closest('#notifPanel') || t.closest('#notifBtn'))) return;
     panel.classList.add('hidden');
   });
@@ -7435,8 +7577,11 @@ function init() {
   document.getElementById('marketChips').addEventListener('click', function (ev) {
     var chip = ev.target.closest ? ev.target.closest('[data-market]') : null;
     if (!chip) return;
-    state.market = chip.getAttribute('data-market') || '';
+    var nextMarket = chip.getAttribute('data-market') || '';
+    if (nextMarket === state.market && !state.listLoading) { loadThreads().catch(handleLoadError); return; }
+    beginMarketSwitch(nextMarket); /* clear + loading NOW — never the old market first */
     renderChips();
+    renderThreads();
     loadThreads().catch(handleLoadError);
   });
   document.getElementById('listTabs').addEventListener('click', function (ev) {
@@ -7486,7 +7631,7 @@ function init() {
         if (!state.allThreads) state.allThreads = state.threads;
         state.searchActive = true;
         // Dec 2, 2026 — R5: merge, never replace (see loadThreadsInner).
-        state.threads = mergeSearchResults(Array.isArray(data.threads) ? data.threads : [], q);
+        state.threads = filterThreadsForMarket(mergeSearchResults(Array.isArray(data.threads) ? data.threads : [], q), state.market);
         renderThreads();
       }).catch(function () {
         // Dec 2, 2026 — R5: a failed server search falls back to the
@@ -7495,7 +7640,7 @@ function init() {
         if (document.getElementById('searchBox').value.trim() !== q) return;
         if (!state.allThreads) state.allThreads = state.threads;
         state.searchActive = true;
-        state.threads = clientSearchMatches(q);
+        state.threads = filterThreadsForMarket(clientSearchMatches(q), state.market);
         renderThreads();
       });
     }, 300);
@@ -7986,6 +8131,12 @@ function init() {
   });
   wireNotifPanelClose();
   document.getElementById('notifPanel').addEventListener('click', function (ev) {
+    /* Dec 10 polish (live bug: Refresh CLOSED the panel): refreshing
+       redraws the panel, which detaches the clicked button — the
+       document outside-click handler then saw a target that was no
+       longer inside #notifPanel and closed it. Panel clicks stop
+       here, always; only the X, Escape, or a real outside tap close. */
+    ev.stopPropagation();
     if (ev.target.closest && ev.target.closest('[data-notif-refresh]')) { loadNotifications(); return; }
     if (ev.target.closest && ev.target.closest('[data-notif-readall]')) {
       var ids = (state.flags || []).map(function (f) { return f.id; }).filter(Boolean).join(',');

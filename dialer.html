@@ -216,7 +216,7 @@
       <div class="big">🔌</div>
       <div><strong>Voice isn't switched on yet.</strong></div>
       <div class="note" id="notConfiguredDetail" style="margin-top:6px">
-        The dialer needs the voice setup finished (voice app + voice numbers + server keys)
+        The dialer needs the phone setup finished (calling numbers + voice service)
         before it can place a real call. Nothing here dials until that's done.
       </div>
     </div>
@@ -241,22 +241,28 @@
         <div class="pane-head"><h2>1 · Call list</h2></div>
         <div class="pane-body">
           <div class="row" role="radiogroup" aria-label="List source">
-            <label class="note full-only" id="srcEnrollLabel"><input type="radio" name="src" value="enrollments" checked> Enrolled sellers</label>
+            <label class="note full-only" id="srcEnrollLabel"><input type="radio" name="src" value="enrollments" checked> Sellers in the system</label>
             <label class="note"><input type="radio" name="src" value="irish"> Irish's list</label>
             <label class="note full-only" id="srcPasteLabel"><input type="radio" name="src" value="paste"> Paste a list</label>
           </div>
           <div class="note hidden" id="irishMyNumbers" style="margin-top:6px"></div>
           <div id="enrollFields" class="full-only">
             <label class="lbl" for="marketSel">Market</label>
+            <!-- Active markets only (Troy, Dec 10, 2026: Birmingham was
+                 MISSING here while Kansas City/Cleveland/Florida sat in
+                 the list). Birmingham's stored market id is "alabama" —
+                 the same id cc-dialer-api filters enrollments by and the
+                 same IRISH_MARKET her Birmingham list/numbers ride on —
+                 so this option reads Birmingham and sends alabama.
+                 No "All markets": an unfiltered build would pull the
+                 inactive markets' sellers back in. -->
             <select class="field" id="marketSel">
-              <option value="">All markets</option>
+              <option value="">Pick a market</option>
               <option value="indianapolis">Indianapolis</option>
               <option value="carolina">Carolina</option>
-              <option value="kansascity">Kansas City</option>
-              <option value="cleveland">Cleveland</option>
-              <option value="florida">Florida</option>
+              <option value="alabama">Birmingham</option>
             </select>
-            <div class="note" style="margin-top:6px">Sealed (DNC) and bad-number contacts are always excluded. Calls never go to pre-foreclosures, and a seller who has already been called is never dialed again — one call per seller, ever.</div>
+            <div class="note" style="margin-top:6px">Do-not-call and bad-number sellers are always left out. Calls never go to pre-foreclosures, and a seller who has already been called is never dialed again — one call per seller, ever.</div>
           </div>
           <div id="irishFields" class="hidden">
             <div class="note" id="irishListSummary">No list saved for Irish yet.</div>
@@ -531,7 +537,11 @@ var CALL_API = '/.netlify/functions/cc-call-api';
 var CONV_API = '/.netlify/functions/cc-conversations-api';
 var SCRIBE_API = '/.netlify/functions/cc-scribe'; // call transcripts (Dec 3, 2026)
 var PROXY_API = '/.netlify/functions/cc-recording-proxy'; // recording playback (Dec 3, 2026 — see recProxyUrl)
-var MARKET_LABELS = { indianapolis: 'Indianapolis', carolina: 'Carolina', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida', alabama: 'Alabama', irish: "Irish's numbers" };
+/* Display names only. The market PICKER above is active markets only;
+   Kansas City/Cleveland/Florida stay in this map so an old session or
+   number row the server still returns reads in plain words, never as
+   a raw id. alabama AND birmingham both read Birmingham. */
+var MARKET_LABELS = { indianapolis: 'Indianapolis', carolina: 'Carolina', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida', alabama: 'Birmingham', birmingham: 'Birmingham', irish: "Irish's numbers" };
 var DIALER_BUILD = '2026-12-06-irish'; // visible build stamp (list pane) — Troy can confirm the fresh page at a glance
 window.__DIALER_BUILD = DIALER_BUILD;
 var DISPOSITIONS = ['Hot Lead', 'Appointment Set', 'Not Interested', 'Wrong Number', 'DNC', 'Callback Later', 'No Answer', 'Voicemail', 'Machine'];
@@ -914,10 +924,10 @@ function renderRotation() {
         : '<span class="pill green">Active</span>';
       return '<div class="q-item"><div style="flex:1;min-width:0"><div class="q-name">' + esc(fmtPhone(n.number)) + '</div>' +
         '<div class="q-sub">' + esc(String(n.today)) + ' call(s) today' +
-        (n.stickyFor ? ' · ' + esc(String(n.stickyFor)) + ' sticky contact(s)' : '') + '</div></div>' + status + '</div>';
+        (n.stickyFor ? ' · ' + esc(String(n.stickyFor)) + ' seller(s) who keep this number' : '') + '</div></div>' + status + '</div>';
     }).join('');
   });
-  if (!anyNumbers) html += '<div class="note" style="margin-top:8px">No sender numbers in any market yet — numbers are Troy\u2019s purchase; until then dialing fails closed.</div>';
+  if (!anyNumbers) html += '<div class="note" style="margin-top:8px">No sender numbers in any market yet — numbers are Troy\u2019s purchase; until then the dialer will not call anyone.</div>';
   // Rotation settings are Troy's full login only — the calling login
   // sees her numbers and their counts, never the edit controls.
   if (state.tier !== 'irish') {
@@ -1204,7 +1214,7 @@ function renderSession() {
   var s = state.session;
   document.getElementById('sessionStatus').textContent = s ? s.status : 'none';
   document.getElementById('sessionError').textContent = s && s.lastError ? s.lastError : '';
-  var srcLabel = s ? (s.source === 'irish' ? "Irish's list" : s.source === 'paste' ? 'pasted list' : 'enrolled sellers') : '';
+  var srcLabel = s ? (s.source === 'irish' ? "Irish's list" : s.source === 'paste' ? 'pasted list' : 'sellers in the system') : '';
   document.getElementById('listInfo').textContent = s ? s.totalLeads + ' sellers (' + srcLabel + (s.market ? ', ' + (MARKET_LABELS[s.market] || s.market) : '') + ')' : '';
   renderBuildReport(s && s.build);
   document.getElementById('startBtn').textContent = s && s.status === 'paused' ? '▶ Resume dialing' : '▶ Start dialing';
@@ -1390,7 +1400,15 @@ async function createSession() {
     // Stored rows carry their own market; the server re-screens the
     // whole list at build time.
   } else {
-    body.market = document.getElementById('marketSel').value || undefined;
+    /* A market is required (Dec 10, 2026): "All markets" is gone, and
+       an empty pick must never build an unfiltered list that pulls
+       inactive-market sellers in. Irish's list never reaches here —
+       her stored rows carry their own market. */
+    body.market = document.getElementById('marketSel').value || '';
+    if (!body.market) {
+      showListError('Pick a market first — Indianapolis, Carolina, or Birmingham.');
+      return;
+    }
   }
   // Dec 6, 2026 — the dead-button fix: a build shows a busy state, a
   // persistent result, and a persistent error. No more silent toast.
@@ -2714,8 +2732,11 @@ function renderDialerContacts() {
 
 /* ---------- quiet hours (HighLevel: 9pm–8am, ON) ---------- */
 // The callee's market comes from the picked "Call from" number, else
-// the session market. Every market but Kansas City is Eastern.
-var MARKET_TZ = { kansascity: 'America/Chicago' };
+// the session market. Birmingham and Kansas City are Central; the
+// rest are Eastern. (Dec 10, 2026: alabama was missing, so the
+// quiet-hours warning read Birmingham sellers an hour off. This is
+// the warning clock only — no routing, numbers, or Sam behavior.)
+var MARKET_TZ = { kansascity: 'America/Chicago', alabama: 'America/Chicago', birmingham: 'America/Chicago' };
 var QUIET_START_HOUR = 21; // 9pm
 var QUIET_END_HOUR = 8;    // 8am
 function marketTimeZone(market) {

@@ -62,6 +62,27 @@
   .editgrid{ display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin:12px 0; }
   .editgrid label{ display:block; font-size:12px; color:var(--muted); }
   .editgrid input, .editgrid textarea{ width:100%; margin-top:4px; background:var(--panel); border:1px solid var(--line); color:var(--text); border-radius:8px; padding:9px 10px; font-size:14px; box-sizing:border-box; font-family:inherit; }
+  @media(max-width:640px){
+    .wrap{padding:14px 10px 48px}
+    .title{font-size:19px}
+    .back{padding:8px 12px}
+    .tablewrap{-webkit-overflow-scrolling:touch}
+    .detail{padding:14px 12px}
+    .kv th{width:118px}
+    .btn{min-height:42px}
+    body{overflow-x:hidden}
+  }
+
+  /* Alerts bell (Dec 10, 2026 — same bell/panel as the dashboard).
+     Panel is fixed to the top-right so it is always reachable on a
+     390px phone, never clipped by a header. */
+  .cc-bell{position:relative;display:inline-flex;flex:none;align-items:center}
+  #ccNotifBtn{background:rgba(0,212,255,.10);border:1px solid rgba(0,212,255,.4);color:#e8f4ff;border-radius:24px;padding:8px 14px;font-size:14px;font-weight:700;cursor:pointer;min-height:40px;white-space:nowrap}
+  #ccNotifCount{background:#ff6b1a;color:#fff;font-size:11px;font-weight:800;border-radius:99px;padding:1px 7px;margin-left:4px}
+  #ccNotifCount:empty{display:none}
+  #ccNotifPanel{position:fixed;top:66px;right:12px;z-index:500}
+  #ccNotifPanel[hidden]{display:none!important}
+  @media(max-width:640px){#ccNotifPanel{top:60px;right:8px;left:8px;width:auto!important;max-height:76vh}}
 </style>
 </head>
 <body>
@@ -72,12 +93,14 @@
     <a class="back" href="/contacts.html">👥 Contacts</a>
     <a class="back" href="/conversations.html">💬 Conversations</a>
     <a class="back" href="/index.html">← Dashboard</a>
+    <span class="cc-bell"><button id="ccNotifBtn" type="button" title="Alerts — open alerts">🔔 <span id="ccNotifCount"></span></button><div id="ccNotifPanel" class="hidden" hidden></div></span>
+    <span data-cc-account></span>
   </div>
 
   <div id="listView">
     <p class="muted" id="contractMeta">Loading contracts…</p>
     <div class="note"><b>Command Center signing test</b><br>
-      <span class="muted">Sends a clearly labeled TEST signing link only to troy00152@gmail.com, using synthetic test data only — Seller 1 TEST Seller One and Seller 2 TEST Seller Two at 123 TEST Street, Jacksonville, FL 32209 (not a real seller or property). Seller 1 and Seller 2 are separate, the Buyer line is reserved for Paula Thomas, and both dates start blank. Nothing goes to any seller.</span>
+      <span class="muted">Sends a clearly labeled TEST signing link only to troy00152@gmail.com, using made-up test names only — Seller 1 TEST Seller One and Seller 2 TEST Seller Two at 123 TEST Street, Jacksonville, FL 32209 (not a real seller or property). Seller 1 and Seller 2 are separate, the Buyer line is reserved for Paula Thomas, and both dates start blank. Nothing goes to any seller.</span>
       <p><button class="btn" id="sendTestBtn">Send TEST signing link to Troy only</button></p>
       <div id="sendTestConfirm" style="display:none"></div>
       <div class="sendmsg" id="sendTestMsg"></div>
@@ -127,7 +150,7 @@
   </div>
 
   <p class="muted">Everything on this page lives in the Command Center: the documents above are the Command Center's own signing documents, and every template below opens its full stored text right here. No rows are ever invented — if a call fails, this page says so instead of showing old or made-up contracts. Nothing sends on its own: a contract goes out only when Troy taps Send on that one contract and confirms.</p>
-  <p class="muted">Assignment templates open and read in full below. There is no assignment Send button on this page yet: sending one needs the assignee, the assignment fee and total, the original agreement, and the legal description validated together before a signing link is minted — that form is not built here, so no button pretends it is. Alabama assignment still runs through the Alabama sheet with its closing-attorney sign-off.</p>
+  <p class="muted">Assignment templates open and read in full below — there is no assignment Send button yet, on purpose. An assignment is a money document: before one can go to an end buyer, the signed purchase contract it rides on, the end buyer, the contract price, your assignment fee, the $749 admin fee, the total, the earnest money, and the legal description all have to be checked together, and the seller must never see the fee. The signing system does not check those things for assignments yet, so no button here pretends it does. Alabama assignment still runs through the Alabama sheet with its closing-attorney sign-off.</p>
 </div>
 
 <script>
@@ -303,7 +326,7 @@ function templateActionInfo(t) {
     return { use: 'sheet', note: 'Command Center purchase contract — prepare it from the seller, with the legal description rendered in the document, then send the signing link by SMS text to the seller cell and by email. Seller 1 and Seller 2 sign separately; the Buyer line is reserved for Paula Thomas.' };
   }
   if (kind === 'buyer' || kind === 'assignment') {
-    return { use: 'read-only', note: 'Readable in full here — no Send button yet. Sending an assignment needs the assignee (end buyer), assignment fee and total price, the original agreement date, and the legal description entered and validated together (fee + contract price = total) before a signing link is minted. That form is not built yet, so nothing here can send a half-filled assignment.' };
+    return { use: 'read-only', note: 'Readable in full here — no Send button yet. Sending an assignment needs the assignee (end buyer), assignment fee and total price, the original agreement date, and the legal description entered and validated together (fee + contract price = total) before a signing link is created. That form is not built yet, so nothing here can send a half-filled assignment.' };
   }
   if (kind === 'disclosure') {
     return { use: 'cc-only', note: 'A companion document, readable in full here. For Ohio sellers it goes first: the purchase contract stays blocked until the signed wholesaler disclosure is confirmed on file.' };
@@ -706,9 +729,9 @@ var CC_PURCHASE_TEXTS = {
     'Signature: ______________________________   Date: ______________',
     'Authorized Representative: {{user.name}}   Title: Managing Member / Authorized Signatory'
   ].join('\n'),
-/* WHOSALER §4/§5 — FILLED (Dec 7, 2026, 10:55 PM targeted re-read): the live §4/§5 bodies are rendered below verbatim. The first capture's stale §4 "NO GUARANTEE OF CLOSING" and §5 "ACKNOWLEDGMENT OF OHIO LAW (R.C. 4735.01)" bodies were DELETED here — they have no live home and must not be rendered as contract text. The stored Seller Certification paragraph was likewise stale — the live certification (wide-screen capture, Dec 7, 2026) reads "By signing below, I certify that I have read this Disclosure Statement, that the contents are true and accurate to the best of my knowledge, and that I understand the Buyer is acting as a principal and intends to assign the Contract for profit." and is rendered below with the live labels. */
-  'WHOSALER DISCLOSURE STATEMENT OH': [
-    'WHOSALER DISCLOSURE STATEMENT (State of Ohio — Mandatory Pre-Contractual Disclosure) REQUIRED BY OHIO LAW: THIS IS A STANDALONE DISCLOSURE DOCUMENT WHICH MUST BE COMPLETED, PROVIDED TO THE PROPERTY OWNER, AND SIGNED BY ALL PARTIES PRIOR TO THE EXECUTION OF ANY REAL ESTATE PURCHASE CONTRACT.',
+/* WHOLESALER §4/§5 — FILLED (Dec 7, 2026, 10:55 PM targeted re-read): the live §4/§5 bodies are rendered below verbatim. The first capture's stale §4 "NO GUARANTEE OF CLOSING" and §5 "ACKNOWLEDGMENT OF OHIO LAW (R.C. 4735.01)" bodies were DELETED here — they have no live home and must not be rendered as contract text. The stored Seller Certification paragraph was likewise stale — the live certification (wide-screen capture, Dec 7, 2026) reads "By signing below, I certify that I have read this Disclosure Statement, that the contents are true and accurate to the best of my knowledge, and that I understand the Buyer is acting as a principal and intends to assign the Contract for profit." and is rendered below with the live labels. */
+  'WHOLESALER DISCLOSURE STATEMENT OH': [
+    'WHOLESALER DISCLOSURE STATEMENT (State of Ohio — Mandatory Pre-Contractual Disclosure) REQUIRED BY OHIO LAW: THIS IS A STANDALONE DISCLOSURE DOCUMENT WHICH MUST BE COMPLETED, PROVIDED TO THE PROPERTY OWNER, AND SIGNED BY ALL PARTIES PRIOR TO THE EXECUTION OF ANY REAL ESTATE PURCHASE CONTRACT.',
     '1. PRINCIPAL TRANSACTION & LACK OF AGENCY: The Buyer is acting strictly as a principal in this transaction for their own profit-seeking account. The Buyer, including its members, managers, and affiliates, does NOT represent the Seller, does NOT owe any fiduciary duties to the Seller, and is not acting as a real estate agent or broker on behalf of the Seller.',
     '2. INTENT TO ASSIGN FOR PROFIT: The Seller explicitly acknowledges that the Buyer\'s primary intent is to transfer, or assign its contractual rights (equitable interest) in the Property to a third-party end-buyer or investor for a financial profit, assignment fee, or other consideration. The Buyer will not be the ultimate occupant or retail consumer of the property.',
     '3. BELOW-MARKET ACQUISITION: The purchase price agreed upon between Buyer and Seller may be substantially below the fair market value of the property in its fully renovated or retail condition. Seller acknowledges they are voluntarily accepting a lower purchase price in exchange for an immediate, convenient, cash, or "as-is" transaction requiring zero commissions, repairs, or clean-outs.',
@@ -784,9 +807,26 @@ CC_PURCHASE_TEXTS['AGREEMENT TO PURCHASE REAL ESTATE  NC'] = CC_PURCHASE_TEXTS['
    assets/contract-templates.js. A template with no stored text
    still returns missing:true with the honest note — the page must
    never invent contract text. */
+/* Dec 10, 2026 — Troy caught the Ohio disclosure spelled with a
+   letter missing, in the template name AND the document heading.
+   Both read WHOLESALER now. A document created before the fix still
+   carries the old spelling in its stored name, so the Ohio
+   disclosure is recognised by shape ("…DISCLOSURE STATEMENT OH")
+   and opened/displayed under the corrected name — no old document
+   goes missing, and the misspelling never shows on screen again.
+   NOTE for the signing server: cc-contract-sign.js still keys this
+   template by the old spelling; this page sends purchase contracts
+   only, so nothing here can hit that — the server key needs the
+   corrected name added (old one kept as an alias) before any page
+   sends the disclosure under the corrected name. */
+function canonicalContractName(name) {
+  var n = String(name || '').trim();
+  if (/DISCLOSURE STATEMENT OH$/i.test(n)) return 'WHOLESALER DISCLOSURE STATEMENT OH';
+  return n;
+}
 function contractTextForTemplate(t, texts) {
   if (t && t.storedText) return { text: String(t.storedText), missing: false, note: '' };
-  var name = String((t && t.name) || '').trim();
+  var name = canonicalContractName((t && t.name) || '');
   var upper = name.toUpperCase();
   if (upper === 'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA') {
     return { text: floridaPurchaseText({
@@ -943,7 +983,7 @@ function rowHtml(d) {
     contactCell += '<div><a href="' + esc(thread) + '">Open thread ↗</a></div>';
     if (d.sellerPhone) contactCell += '<div class="sub">' + esc(d.sellerPhone) + '</div>';
   } else {
-    contactCell += '<div class="sub">Thread: — (no seller phone on the document — a thread deep-link needs a phone key)</div>';
+    contactCell += '<div class="sub">No seller phone on this document, so there is no conversation to open</div>';
   }
   return '<tr data-doc-id="' + esc(d.id || '') + '" class="clickable" tabindex="0" title="Click to open">' +
     '<td><div class="name">' + esc(seller.name || '—') + '</div>' +
@@ -952,7 +992,7 @@ function rowHtml(d) {
     '<td>' + (d.sellerAddress ? esc(d.sellerAddress) : '—') + '</td>' +
     '<td>' + (price.amount != null ? esc(fmtMoney(price.amount)) : '—') + '</td>' +
     '<td><span class="pill">' + esc(contractKindLabel(contractKind(d.name))) + '</span></td>' +
-    '<td><div class="name">' + esc(d.name || 'Untitled document') + '</div><div class="sub">Doc ' + esc(d.id || '—') + '</div></td>' +
+    '<td><div class="name">' + esc(canonicalContractName(d.name) || 'Untitled document') + '</div><div class="sub">Doc ' + esc(d.id || '—') + '</div></td>' +
     '<td><span class="pill ' + esc(docStatusPill(status)) + '">' + esc(docStatusLabel(status)) + '</span>' +
       '<div class="sub">Updated ' + esc(fmtDate(d.updatedAt)) + '</div></td>' +
     '<td>' + esc(fmtDate(d.createdAt)) + '</td>' +
@@ -964,7 +1004,7 @@ function rowHtml(d) {
 }
 function templateRowHtml(t) {
   return '<tr data-template-id="' + esc(t.id || '') + '" class="clickable" tabindex="0" title="Click to open">' +
-    '<td><div class="name">' + esc(t.name || 'Untitled template') + '</div><div class="sub">Template ' + esc(t.id || '—') + '</div></td>' +
+    '<td><div class="name">' + esc(canonicalContractName(t.name) || 'Untitled template') + '</div><div class="sub">Template ' + esc(t.id || '—') + '</div></td>' +
     '<td><span class="pill">' + esc(contractKindLabel(contractKind(t.name))) + '</span></td>' +
     '<td>' + esc(marketOf(t.name) || '—') + '</td>' +
     '<td>' + esc(fmtDate(t.updatedAt)) + '</td>' +
@@ -1028,7 +1068,7 @@ function detailHtml(d) {
      in full — no send button until their validated form exists. */
   var canSend = canSendDoc(d) && isNativePurchaseTemplate(d.name);
   var label = sendLabelDoc(d);
-  var html = '<h2>' + esc(d.name || 'Untitled document') + '</h2>' +
+  var html = '<h2>' + esc(canonicalContractName(d.name) || 'Untitled document') + '</h2>' +
     '<p class="muted">Doc ' + esc(d.id || '—') + ' · <span class="pill">' + esc(contractKindLabel(contractKind(d.name))) + '</span> ' +
     '<span class="pill ' + esc(docStatusPill(status)) + '">' + esc(docStatusLabel(status)) + '</span></p>';
   // SEND — at the top of the opened contract, on every unsigned
@@ -1056,7 +1096,7 @@ function detailHtml(d) {
     '<tr><th>Viewed</th><td>' + (vi.date ? esc(fmtDate(vi.date)) : '—') + ' <span class="sub">(' + esc(vi.note) + ')</span></td></tr>' +
     '<tr><th>Signed</th><td>' + esc(fmtDate(signed)) + '</td></tr>' +
     '<tr><th>Last updated</th><td>' + esc(fmtDate(d.updatedAt)) + '</td></tr>' +
-    '<tr><th>Signing link</th><td>' + (signingUrl ? '<a href="' + esc(signingUrl) + '" target="_blank" rel="noopener">Open seller signing link ↗</a>' : d.nativeText ? 'Emailed from Troy’s Gmail — secure link is not stored in plain text here' : '— <span class="sub">(' + (String(d.status || '').toLowerCase() === 'draft' ? 'drafts carry no links — links are minted at send' : 'No signing link was returned for this document — send again to mint a fresh one') + ')</span>') + '</td></tr>' +
+    '<tr><th>Signing link</th><td>' + (signingUrl ? '<a href="' + esc(signingUrl) + '" target="_blank" rel="noopener">Open seller signing link ↗</a>' : d.nativeText ? 'Emailed from Troy’s Gmail — secure link is not stored in plain text here' : '— <span class="sub">(' + (String(d.status || '').toLowerCase() === 'draft' ? 'a draft has no link yet — the link is created when you send' : 'No signing link was returned for this document — send again to create a fresh one') + ')</span>') + '</td></tr>' +
     '<tr><th>Contact / Thread</th><td>' + (seller.contactId ? '<a href="/contacts.html">View in Contacts ↗</a><br>' : '') +
       (thread ? '<a href="' + esc(thread) + '">Open thread ↗</a>' + (d.sellerPhone ? ' <span class="sub">' + esc(d.sellerPhone) + '</span>' : '') : '—') + '</td></tr>' +
     '</table>';
@@ -1110,7 +1150,7 @@ function detailHtml(d) {
 }
 function templateDetailHtml(t) {
   var info = templateActionInfo(t);
-  var html = '<h2>' + esc(t.name || 'Untitled template') + '</h2>' +
+  var html = '<h2>' + esc(canonicalContractName(t.name) || 'Untitled template') + '</h2>' +
     '<p class="muted">Template ' + esc(t.id || '—') + ' · <span class="pill">' + esc(contractKindLabel(contractKind(t.name))) + '</span></p>' +
     '<table class="kv">' +
     '<tr><th>Type</th><td>' + esc(contractKindLabel(contractKind(t.name))) + '</td></tr>' +
@@ -1571,6 +1611,396 @@ document.getElementById('templateRows').addEventListener('keydown', function (ev
 document.getElementById('backBtn').addEventListener('click', closeDetail);
 wireTestSend();
 loadContracts();
+</script>
+<script>
+/* ==CC-BELL== Alerts bell — the dashboard's bell code, copied whole
+   (index.html, Dec 10, 2026) so every main page shows the same
+   alerts the same way: Refresh right next to "Alerts" inside the
+   panel, the panel STAYS OPEN on refresh, plain call alerts
+   (seller / number / market / time), Mark all read. Same
+   notifications endpoint as the dashboard. The only local additions
+   are the market names below (the dashboard reads them from its
+   pipeline code) and an esc() fallback for pages that have none. */
+if (typeof esc !== 'function') {
+  this.esc = function (s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  };
+}
+function ccpMarketLabel(m) {
+  var id = String(m || '').trim().toLowerCase();
+  var map = { indianapolis: 'Indianapolis', carolina: 'Carolina', alabama: 'Birmingham',
+              birmingham: 'Birmingham', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida' };
+  return map[id] || (m ? String(m) : '');
+}
+/* ---------- Notification bell — live refresh + mark all read ----------
+   Dec 10, 2026 ~9:39 PM (Troy): a Refresh button inside the alerts panel header,
+   right next to the word Alerts (his screenshot) — alerts re-fetch live with no page reload,
+   spinner while it runs, "Updated <time>" when it lands, badge
+   updates with it. Solid readable panel (the translucent one washed
+   out over the dashboard). Mark all read clears the whole stack in
+   one go (101 unread that night — junk has to be clearable): the
+   dismiss endpoint already accepts comma-joined flag ids, so this
+   posts the open ids in chunks, then re-reads the truth. Inbound
+   call alerts read plainly — seller, number, market, time — and a
+   tap opens the thread. A failed fetch never fakes 0: first load
+   shows "—", a failed refresh keeps the last alerts and says so.
+   Same code on index.html and command-center.html; conversations.html
+   has its own bell (#notifBtn/#notifPanel) owned by that page. */
+var ccNotifFlags = [];
+var ccNotifResolvedFlags = [];
+var ccNotifMeta = { loadedAt: null, error: null, busy: null, everLoaded: false };
+(function () {
+  var css = document.createElement('style');
+  css.textContent =
+    '#ccNotifPanel{background:#0b1626!important;border:1px solid rgba(0,212,255,.4);color:#e8f4ff;' +
+    'width:min(380px,calc(100vw - 24px));min-width:0;max-height:min(70vh,560px);overflow-y:auto;z-index:500;' +
+    'border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.7);padding:10px}' +
+    '#ccNotifPanel .ccn-head{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;padding:2px 4px 8px;font-weight:800;color:#fff;cursor:default}' +
+    '#ccNotifPanel .ccn-alerts-label{flex:none}' +
+    '#ccNotifPanel .ccn-tools{display:flex;gap:6px;flex-wrap:wrap;padding:0 4px 10px;border-bottom:1px solid rgba(0,212,255,.18)}' +
+    '#ccNotifPanel .ccn-btn{background:rgba(0,212,255,.12);border:1px solid rgba(0,212,255,.4);color:#7fe3ff;' +
+    'border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}' +
+    '#ccNotifPanel .ccn-btn:disabled:disabled{opacity:.55;cursor:wait}' +
+    '#ccNotifPanel .ccn-updated{font-size:11px;color:#7a9cc6;padding:8px 4px 2px}' +
+    '#ccNotifPanel .ccn-updated.err{color:#ff8fa3}' +
+    '#ccNotifPanel .ccn-item{display:flex;gap:8px;align-items:flex-start;padding:10px 8px;border-bottom:1px solid rgba(0,212,255,.1);cursor:pointer;border-radius:8px}' +
+    '#ccNotifPanel .ccn-item:hover{background:rgba(0,212,255,.08)}' +
+    '#ccNotifPanel .n-body{flex:1;min-width:0}' +
+    '#ccNotifPanel .n-name{font-weight:700;color:#fff;font-size:13px;word-break:break-word}' +
+    '#ccNotifPanel .n-prev{color:#b9cee8;font-size:12px;margin-top:2px;overflow-wrap:break-word}' +
+    '#ccNotifPanel .n-meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:3px;font-size:11px;color:#7a9cc6}' +
+    '#ccNotifPanel .n-x{background:none;border:1px solid rgba(0,212,255,.3);border-radius:6px;color:#e8f4ff;cursor:pointer;padding:2px 8px;flex:none}' +
+    '#ccNotifPanel .ccn-empty{padding:14px 8px;color:#b9cee8;font-size:13px;text-align:center}' +
+    '#ccNotifPanel .ccn-resolved-head{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#7a9cc6;padding:10px 8px 4px}' +
+    '#ccNotifPanel .ccn-item.resolved{opacity:.55}' +
+    '.ccn-spin{display:inline-block;animation:ccnspin .8s linear infinite}' +
+    '@keyframes ccnspin{to{transform:rotate(360deg)}}';
+  document.head.appendChild(css);
+})();
+function ccNotifTime(ts) {
+  if (!ts) return '';
+  var d = new Date(typeof ts === 'number' ? ts : (Number(ts) || ts));
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
+}
+function ccNotifPhone(p) {
+  var d = String(p || '').replace(/\D/g, '');
+  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+  return d.length === 10 ? '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) : String(p || '');
+}
+function ccNotifDir(f) {
+  if (!f) return '';
+  var t = String(f.type || '');
+  /* Dec 10, 2026 late ROOT CAUSE (Troy live: "Call stuck unbridged
+     154s — last event: call.hangup; error: inbound-an…"): this used
+     to trust f.dir FIRST, and watchdog call flags carry dir:'in', so
+     a stuck-call never reached the plain-words call path at all and
+     its internal preview printed raw. A call is a call whatever
+     direction it came from — type / trail words win over dir. */
+  if (t !== 'engine-stall' && (/call/i.test(t)
+      || /call\.|unbridged|inbound-answer|call stuck|hung.?up|missed call|voicemail/i.test(String(f.preview || '') + ' ' + String(f.lastEvent || '') + ' ' + String(f.lastError || ''))))
+    return 'call';
+  var d = f.dir || '';
+  if (d === 'in' || d === 'out' || d === 'call') return d;
+  if (t === 'engine-stall') return '';
+  if (f.inboundId || f.inboundAt) return 'in';
+  return '';
+}
+/* Plain words for a call alert — never the watchdog's internal type,
+   seconds, error codes or trail. Old flags are translated HERE, at
+   render, from whatever facts they carry (type, who answered, and
+   the trail words buried in preview/lastEvent/lastError), so a flag
+   written weeks ago still reads plainly tonight. */
+function ccNotifCallLabel(f) {
+  var t = String(f.type || '');
+  var s = (t + ' ' + String(f.preview || '') + ' ' + String(f.lastEvent || '') + ' ' + String(f.lastError || '')).toLowerCase();
+  if (t === 'silent-call') return '📞 Seller answered, call never connected';
+  if (/hangup|hung.?up/.test(s) && f.agentAnswered !== true)
+    return '📞 Caller hung up before it connected';
+  if (t === 'stuck-call' || /unbridged|inbound-answer|answer-failed/.test(s)) {
+    if (f.sellerHuman === true && f.agentAnswered !== true) return '📞 Seller picked up, your side never connected';
+    if (f.agentAnswered === true && f.sellerHuman !== true) return '📞 You answered, seller side never came through';
+    if (f.agentAnswered === true && f.sellerHuman === true) return '📞 Both sides answered, audio never connected';
+    return "📞 Call didn't connect";
+  }
+  if (/missed|no.?answer|unanswered/.test(s)) return '📞 Missed call';
+  if (/voicemail/.test(s)) return '📞 Voicemail';
+  if (/outbound/.test(s)) return '📞 Outbound call';
+  return '📞 Inbound call';
+}
+/* A finished call from days ago is history, not an alert (Troy live
+   Dec 10: a Daniel Jones call flagged at 516010s — six days old —
+   still sitting open). Terminal call flags older than 48 hours are
+   hidden at render whether or not the server has archived them yet;
+   the seconds buried in an old trail count too, because some old
+   flags carry no usable timestamp. Fresh calls and every non-call
+   alert are untouched. */
+function ccNotifIsStaleTerminalCall(f, now) {
+  if (!f || ccNotifDir(f) !== 'call') return false;
+  var s = (String(f.type || '') + ' ' + String(f.preview || '') + ' ' + String(f.lastEvent || '') + ' ' + String(f.lastError || '')).toLowerCase();
+  if (!/stuck-call|silent-call|unbridged|hangup|hung.?up|ended|failed|completed|missed/.test(s)) return false;
+  var secs = String(f.preview || '').match(/(\d+)\s*s\b/);
+  if (secs && Number(secs[1]) >= 86400) return true;
+  var ts = f.startedAt || f.endedAt || f.flaggedAt || f.at || f.createdAt || 0;
+  var t = typeof ts === 'number' ? ts : (Number(ts) || Date.parse(ts));
+  if (!t || isNaN(t)) return false;
+  return ((now || Date.now()) - t) > 48 * 3600 * 1000;
+}
+function ccNotifVisibleFlags(flags, now) {
+  return (flags || []).filter(function (f) { return !ccNotifIsStaleTerminalCall(f, now); });
+}
+/* Nothing with machine trail in it ever reaches Troy's screen, even
+   on a flag type nobody has translated yet. */
+function ccNotifPlainPreview(txt) {
+  var v = String(txt || '');
+  if (/unbridged|last event|inbound-answer|call\.(hangup|answered|initiated|bridged)|\b\d{3,}s\b|error:\s*[a-z]+-[a-z]+|HTTP \d{3}/i.test(v)) return '';
+  return v;
+}
+/* Was this click inside the alerts panel (or on the bell)? Dec 10,
+   2026 late ROOT CAUSE of "Refresh closes the panel": Refresh
+   re-renders the panel synchronously (spinner), which DETACHES the
+   clicked button from the document — after that, target.closest(
+   '#ccNotifPanel') is null, so any outside-click closer that runs
+   on the same event sees a click "outside" and closes the panel.
+   composedPath() is captured at dispatch and still lists the panel
+   after the re-render, so it is the check that tells the truth. */
+function ccNotifEventInside(ev, panel, btn) {
+  if (!ev) return false;
+  var path = (typeof ev.composedPath === 'function') ? ev.composedPath() : (ev._path || []);
+  for (var i = 0; i < path.length; i++) if (path[i] === panel || path[i] === btn) return true;
+  var t = ev.target;
+  return !!(t && t.closest && (t.closest('#ccNotifPanel') || t.closest('#ccNotifBtn')));
+}
+var ccNotifGuardedEvent = null;   /* the exact panel click being dispatched */
+var ccNotifRefreshKeepOpen = false;
+function ccNotifThreadKey(f) {
+  var d = String((f && f.phone) || '').replace(/\D/g, '');
+  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+  if (d.length === 10) return '1' + d;
+  var k = String((f && f.key) || '').replace(/\D/g, '');
+  if (k.length === 11 && k.charAt(0) === '1') k = k.slice(1);
+  return k.length === 10 ? '1' + k : '';
+}
+function renderCcNotifPanel() {
+  var panel = document.getElementById('ccNotifPanel');
+  if (!panel) return;
+  var flags = ccNotifVisibleFlags(ccNotifFlags), resolved = ccNotifVisibleFlags(ccNotifResolvedFlags);
+  var busy = ccNotifMeta.busy;
+  function row(f, muted) {
+    var dir = ccNotifDir(f);
+    var phone = ccNotifPhone(f.phone);
+    var name = String(f.name || '').trim();
+    if (name && name.replace(/\D/g, '').length >= 10 && !/[A-Za-z]/.test(name)) name = '';
+    var when = (dir === 'call' && (f.startedAt || f.endedAt)) || f.flaggedAt || f.at || f.createdAt || f.updatedAt || 0;
+    var market = (typeof ccpMarketLabel === 'function') ? ccpMarketLabel(f.market || f.marketId || '') : (f.market || '');
+    var prev = ccNotifPlainPreview(f.preview || f.message || f.reason || '');
+    var title, meta = [];
+    if (dir === 'call') {
+      title = ccNotifCallLabel(f) + (name ? ' — ' + name : (phone ? ' — ' + phone : ''));
+      if (name && phone) meta.push(phone);
+      if (market) meta.push(market);
+      if (when) meta.push(ccNotifTime(when));
+      /* Watchdog call previews carry internal ids/state — the plain
+         seller/number/market/time line above is the alert. */
+      prev = '';
+    } else {
+      title = name || phone || (f.type === 'engine-stall' ? 'Sends stalled' + (market ? ' — ' + market : '') : 'Alert');
+      if (dir === 'in') meta.push('↙ Inbound');
+      if (dir === 'out') meta.push('↗ Outbound');
+      if (name && phone) meta.push(phone);
+      if (market && f.type !== 'engine-stall') meta.push(market);
+      if (when) meta.push(ccNotifTime(when));
+    }
+    return '<div class="ccn-item' + (muted ? ' resolved' : '') + '" role="button" tabindex="0"' +
+      ' data-ccn-thread="' + esc(ccNotifThreadKey(f)) + '" data-ccn-type="' + esc(f.type || '') + '"' +
+      ' data-ccn-preview="' + esc(prev || title) + '" title="Tap to open the conversation">' +
+      '<div class="n-body"><div class="n-name">' + esc(title) + '</div>' +
+      (prev ? '<div class="n-prev">' + esc(prev) + '</div>' : '') +
+      (meta.length ? '<div class="n-meta">' + meta.map(function (m) { return '<span>' + esc(m) + '</span>'; }).join('<span>·</span>') + '</div>' : '') +
+      '</div><span aria-hidden="true" style="color:#7a9cc6">›</span>' +
+      (!muted && f.id ? '<button type="button" class="n-x" data-ccn-dismiss="' + esc(f.id) + '" title="Mark read">✕</button>' : '') +
+      '</div>';
+  }
+  /* Refresh sits INSIDE the panel header, right next to "Alerts"
+     (Troy's screenshot, Dec 10 ~9:42 PM) — not buried below it. */
+  var html = '<div class="ccn-head"><span class="ccn-alerts-label">Alerts</span>' +
+    '<button type="button" class="ccn-btn" data-ccn-refresh="1" title="Re-fetch alerts now — no page reload"' + (busy ? ' disabled' : '') + '>' +
+    (busy === 'refresh' ? '<span class="ccn-spin">↻</span> Refreshing…' : '↻ Refresh') + '</button>' +
+    '<span style="flex:1"></span>' +
+    (flags.length ? '<span style="font-size:12px;color:#7a9cc6">' + flags.length + ' open</span>' : '') +
+    '<button type="button" class="n-x" data-ccn-close="1" title="Close alerts">✕</button></div>';
+  html += '<div class="ccn-tools">' +
+    (flags.length
+      ? '<button type="button" class="ccn-btn" data-ccn-readall="1"' + (busy ? ' disabled' : '') + '>' +
+        (busy === 'readall' ? '<span class="ccn-spin">↻</span> Clearing…' : '✓ Mark all read (' + flags.length + ')') + '</button>'
+      : '<span style="font-size:12px;color:#7a9cc6">All clear.</span>') +
+    '</div>';
+  if (!ccNotifMeta.everLoaded && !ccNotifMeta.error) {
+    html += '<div class="ccn-empty"><span class="ccn-spin">↻</span> Loading alerts…</div>';
+  } else if (!flags.length) {
+    html += '<div class="ccn-empty">' + (ccNotifMeta.error && !ccNotifMeta.everLoaded
+      ? 'Alerts could not load — tap Refresh to try again.' : 'No open alerts.') + '</div>';
+  } else {
+    html += flags.map(function (f) { return row(f, false); }).join('');
+  }
+  if (resolved.length) {
+    html += '<div class="ccn-resolved-head">Resolved</div>' +
+      resolved.slice(0, 20).map(function (f) { return row(f, true); }).join('');
+  }
+  html += '<div class="ccn-updated' + (ccNotifMeta.error ? ' err' : '') + '" role="status">' +
+    esc(ccNotifMeta.error
+      ? ("Refresh didn't go through" + (ccNotifMeta.loadedAt ? ' — showing alerts from ' + ccNotifTime(ccNotifMeta.loadedAt) : ' — tap Refresh to try again'))
+      : (ccNotifMeta.loadedAt ? 'Updated ' + ccNotifTime(ccNotifMeta.loadedAt) : '')) + '</div>';
+  panel.innerHTML = html;
+}
+function ccNotifPanelOpen() {
+  var p = document.getElementById('ccNotifPanel');
+  return !!p && !p.hidden && !p.classList.contains('hidden');
+}
+function closeCcNotifPanel() {
+  ccNotifRefreshKeepOpen = false;
+  var p = document.getElementById('ccNotifPanel');
+  if (p) { p.hidden = true; p.classList.add('hidden'); }
+}
+function openCcNotifPanel() {
+  var p = document.getElementById('ccNotifPanel');
+  if (!p) return;
+  renderCcNotifPanel();
+  p.hidden = false; p.classList.remove('hidden');
+}
+async function loadCcBell() {
+  var myGen = (loadCcBell.gen = (loadCcBell.gen || 0) + 1);
+  var c = document.getElementById('ccNotifCount');
+  if (!document.getElementById('ccNotifBtn') || !c) return;
+  if (!ccNotifMeta.busy) { ccNotifMeta.busy = 'refresh'; renderCcNotifPanel(); }
+  try {
+    var res = await fetch('/.netlify/functions/cc-conversations-api?action=notifications', { credentials: 'include', cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    var d = await res.json();
+    if (myGen !== loadCcBell.gen) return;
+    ccNotifFlags = ccNotifVisibleFlags(Array.isArray(d && d.flags) ? d.flags : []);
+    ccNotifResolvedFlags = ccNotifVisibleFlags(Array.isArray(d && d.resolvedFlags) ? d.resolvedFlags : []);
+    /* Badge = rows Troy can actually see. The server count can still
+       include days-old finished calls hidden above; a badge bigger
+       than the list is the kind of wrong number he keeps catching. */
+    var n = ccNotifFlags.length;
+    c.textContent = String(n);
+    c.style.display = '';
+    ccNotifMeta.loadedAt = Date.now();
+    ccNotifMeta.error = null;
+    ccNotifMeta.everLoaded = true;
+  } catch (e) {
+    if (myGen !== loadCcBell.gen) return;
+    ccNotifMeta.error = 'unavailable'; /* plain words only — never an HTTP code on screen */
+    /* Never a fake 0: no successful load yet reads "—"; after one,
+       the badge keeps the last real count and the panel says when. */
+    if (!ccNotifMeta.everLoaded) c.textContent = ''; /* no fake 0, no bare dash pill */
+  } finally {
+    if (myGen === loadCcBell.gen) {
+      if (ccNotifMeta.busy === 'refresh') ccNotifMeta.busy = null;
+      renderCcNotifPanel();
+      /* Troy tapped Refresh INSIDE the open panel: it stays open when
+         the fresh alerts land, whatever re-rendered in between. An
+         explicit close during the fetch clears this flag first. */
+      if (ccNotifRefreshKeepOpen) {
+        ccNotifRefreshKeepOpen = false;
+        var _p = document.getElementById('ccNotifPanel');
+        if (_p) { _p.hidden = false; _p.classList.remove('hidden'); }
+      }
+    }
+  }
+}
+async function ccNotifDismissIds(ids) {
+  var res = await fetch('/.netlify/functions/cc-conversations-api?action=notification-dismiss', {
+    method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'notification-dismiss', id: ids.join(',') })
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json().catch(function () { return {}; });
+}
+function ccNotifSay(msg) {
+  if (typeof toast === 'function') toast(msg);
+  else if (typeof ccToast === 'function') ccToast(msg);
+}
+async function ccNotifMarkAllRead() {
+  var ids = [];
+  (ccNotifFlags || []).forEach(function (f) {
+    String(f.id || '').split(',').forEach(function (id) { if (id.trim()) ids.push(id.trim()); });
+  });
+  if (!ids.length) return;
+  if (!confirm('Mark all ' + ccNotifFlags.length + ' open alerts read? They move to Resolved — no seller message is touched.')) return;
+  ccNotifMeta.busy = 'readall';
+  renderCcNotifPanel();
+  try {
+    /* Chunks of 25: the server dismisses sequentially, so one giant
+       call could hit the function timeout with the job half done and
+       no answer. A failed chunk stops and the re-read shows exactly
+       what is still open. */
+    for (var i = 0; i < ids.length; i += 25) await ccNotifDismissIds(ids.slice(i, i + 25));
+    ccNotifMeta.busy = null;
+    await loadCcBell();
+    ccNotifSay('All alerts marked read.');
+  } catch (e) {
+    ccNotifMeta.busy = null;
+    ccNotifMeta.error = 'unavailable';
+    await loadCcBell();
+  }
+}
+function wireCcNotifPanel() {
+  var btn = document.getElementById('ccNotifBtn');
+  var panel = document.getElementById('ccNotifPanel');
+  if (!btn || !panel || btn.dataset.ccnWired) return;
+  btn.dataset.ccnWired = '1';
+  closeCcNotifPanel();
+  btn.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    if (ccNotifPanelOpen()) closeCcNotifPanel();
+    else { openCcNotifPanel(); loadCcBell(); }
+  });
+  /* Capture phase, before any handler re-renders and detaches the
+     clicked node: remember this exact event came from inside. */
+  panel.addEventListener('click', function (ev) { ccNotifGuardedEvent = ev; }, true);
+  panel.addEventListener('click', async function (ev) {
+    var t = ev.target;
+    var pick = function (sel) { return t && t.closest ? t.closest(sel) : null; };
+    if (pick('[data-ccn-close]')) { closeCcNotifPanel(); return; }
+    if (pick('[data-ccn-refresh]')) { ev.preventDefault(); ev.stopPropagation(); ccNotifRefreshKeepOpen = true; loadCcBell(); return; }
+    if (pick('[data-ccn-readall]')) { ev.stopPropagation(); ccNotifMarkAllRead(); return; }
+    var dis = pick('[data-ccn-dismiss]');
+    if (dis) {
+      ev.stopPropagation();
+      dis.disabled = true;
+      try { await ccNotifDismissIds([dis.getAttribute('data-ccn-dismiss')]); await loadCcBell(); }
+      catch (e) { ccNotifMeta.error = 'unavailable'; renderCcNotifPanel(); }
+      return;
+    }
+    var item = pick('.ccn-item');
+    if (!item) return;
+    if ((item.getAttribute('data-ccn-type') || '') === 'engine-stall') {
+      ccNotifSay(item.getAttribute('data-ccn-preview') || 'Sends stalled for this market.');
+      return;
+    }
+    var thread = item.getAttribute('data-ccn-thread') || '';
+    if (thread) { window.location.href = '/conversations.html?thread=' + encodeURIComponent(thread); return; }
+    ccNotifSay('No conversation attached to this alert.');
+  });
+  document.addEventListener('click', function (ev) {
+    if (!ccNotifPanelOpen()) return;
+    if (ev === ccNotifGuardedEvent) return; /* panel click, even if re-render detached its target */
+    if (ccNotifEventInside(ev, panel, btn)) return;
+    closeCcNotifPanel();
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') closeCcNotifPanel();
+  });
+  renderCcNotifPanel();
+}
+wireCcNotifPanel();
+loadCcBell();
+/* ==/CC-BELL== */
 </script>
 <script src="/cc-account.js" defer></script>
 </body>

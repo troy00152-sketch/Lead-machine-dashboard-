@@ -180,6 +180,7 @@ function ensureKnowledge(persona, log, botConfig) {
 
 let handlerInstance = null;
 let handlerClient = null;
+let latestLambdaEvent = null; // refreshed per invocation; the offer stamp needs live Blobs context on a warm container
 let testOverrides = null;
 // Live handler config (the loadConfig object the vendored handler
 // closes over) + persona, so per-invocation config can be applied to a
@@ -382,6 +383,23 @@ function buildHandler(log, lambdaEvent, callOverrides) {
   } catch (e) {
     log('cc-bot-runner: offer-loi wiring unavailable: ' + (e && e.message ? e.message : e));
   }
+  // OFFER STAMP (Dec 10, 2026): after the handler's priced-offer text
+  // really sends, write the structured cc-offers record the Pipeline
+  // reads. LIVE PATH ONLY — a capture (Suggest / dry-run) runs against
+  // in-memory stores with a capturing sendSms and must never stamp an
+  // offer that did not go out, so any store/sendSms override disables
+  // it unless a test injects ov.recordOffer explicitly. Fail-safe in
+  // cc-offer-stamp itself; the handler also wraps the call.
+  if (lambdaEvent) latestLambdaEvent = lambdaEvent;
+  try {
+    if (ov && ov.recordOffer) deps.recordOffer = ov.recordOffer;
+    else if (!(ov && (ov.stores || ov.sendSms))) {
+      const stamp = require('./cc-offer-stamp.js');
+      deps.recordOffer = (rec) => stamp.recordOffer(latestLambdaEvent || lambdaEvent, rec);
+    }
+  } catch (e) {
+    log('cc-bot-runner: offer stamp unavailable: ' + (e && e.message ? e.message : e));
+  }
   return createHandler(deps);
 }
 
@@ -443,6 +461,7 @@ async function runBot(payload, log, lambdaEvent, opts) {
 }
 
 async function invokeHandler(payload, logger, lambdaEvent, callOverrides, botConfig) {
+  if (lambdaEvent) latestLambdaEvent = lambdaEvent;
   if (!handlerInstance) handlerInstance = buildHandler(logger, lambdaEvent, callOverrides);
   else if (lambdaEvent && handlerClient) handlerClient.setEvent(lambdaEvent);
   // Per-invocation config: a warm container reuses the handler, so

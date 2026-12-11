@@ -15,7 +15,7 @@
   :root{ --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --line:#2b3444; --text:#e8eef4; --muted:#9aa7b5; --accent:#ff6b1a; --green:#2ea043; --red:#e5534b; --amber:#e0a53a; }
   *{ box-sizing:border-box; }
   body{ margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
-  .wrap{ max-width:1440px; margin:0 auto; padding:18px 14px 60px; }
+  .wrap{ max-width:1920px; margin:0 auto; padding:18px 14px 60px; }
   .topbar{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
   .title{ font-size:22px; font-weight:700; }
   .back{ background:var(--panel2); border:1px solid var(--line); color:var(--text); border-radius:24px; padding:9px 14px; font-size:13px; font-weight:600; text-decoration:none; white-space:nowrap; }
@@ -26,8 +26,33 @@
   .mkt-btn{ border-radius:20px; padding:8px 14px; font-weight:700; }
   .mkt-btn.active{ border-color:var(--accent); color:var(--accent); }
   #pipeSearch{ flex:1 1 220px; min-width:0; background:var(--panel2); border:1px solid var(--line); color:var(--text); border-radius:20px; padding:10px 14px; font-size:14px; outline:none; }
-  .board{ display:flex; gap:12px; align-items:flex-start; overflow-x:auto; padding-bottom:10px; -webkit-overflow-scrolling:touch; }
-  .col{ flex:1 1 230px; min-width:230px; background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:12px; }
+  /* All six stages on screen at desktop width (Dec 10, 2026 — Closed
+     used to sit off the right edge at 1920px because six 230px
+     minimums plus gaps outgrew the old 1440px wrap). Equal columns
+     that can shrink; cards wrap inside them. */
+  .board{ display:grid; grid-template-columns:repeat(6, minmax(0, 1fr)); gap:12px; align-items:start; padding-bottom:10px; }
+  .col{ min-width:0; background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:12px; }
+  .scroll-hint{ display:none; color:var(--muted); font-size:12px; margin:0 0 6px; }
+  /* Send-for-Signature sheet: hidden until a card's Contract button
+     opens it (esign.js adds .open). Without this the sheet's heading
+     sat loose at the bottom of the page. */
+  .modal-overlay{ position:fixed; inset:0; background:rgba(0,0,0,.65); display:none; align-items:flex-start; justify-content:center; padding:24px 12px; z-index:80; overflow-y:auto; }
+  .modal-overlay.open{ display:flex; }
+  .modal{ background:var(--panel); border:1px solid var(--line); border-radius:14px; width:100%; max-height:90vh; overflow-y:auto; }
+  .modal-head{ display:flex; align-items:center; justify-content:space-between; padding:16px 20px; border-bottom:1px solid var(--line); }
+  .modal-head h3{ margin:0; font-size:16px; }
+  .modal-body{ padding:20px; }
+  .modal-x{ background:none; border:none; color:var(--muted); font-size:20px; cursor:pointer; padding:4px 8px; }
+  @media (min-width:761px) and (max-width:1180px){
+    /* Too narrow for six readable columns: one clean sideways scroll
+       with a scrollbar you can see and a plain hint above it. */
+    .board{ display:flex; overflow-x:auto; scroll-snap-type:x proximity; -webkit-overflow-scrolling:touch; scrollbar-width:thin; scrollbar-color:var(--accent) var(--panel); }
+    .board::-webkit-scrollbar{ height:10px; }
+    .board::-webkit-scrollbar-track{ background:var(--panel); border-radius:6px; }
+    .board::-webkit-scrollbar-thumb{ background:var(--accent); border-radius:6px; }
+    .col{ flex:0 0 262px; scroll-snap-align:start; }
+    .scroll-hint{ display:block; }
+  }
   .col h2{ margin:0 0 2px; font-size:15px; }
   .col .count{ color:var(--muted); font-size:12px; margin-bottom:10px; }
   .col .count b{ color:var(--text); font-size:15px; }
@@ -47,11 +72,21 @@
   @keyframes ccspin{ to{ transform:rotate(360deg); } }
   @media (max-width:760px){
     .wrap{ padding:12px 10px 90px; }
-    .board{ flex-direction:column; overflow-x:visible; }
+    .board{ display:flex; flex-direction:column; overflow-x:visible; }
     .col{ width:100%; min-width:0; }
     .topbar .back{ padding:7px 10px; font-size:12px; }
     .title{ font-size:19px; flex:1; }
   }
+  /* Alerts bell (Dec 10, 2026 — same bell/panel as the dashboard).
+     Panel is fixed to the top-right so it is always reachable on a
+     390px phone, never clipped by a header. */
+  .cc-bell{position:relative;display:inline-flex;flex:none;align-items:center}
+  #ccNotifBtn{background:rgba(0,212,255,.10);border:1px solid rgba(0,212,255,.4);color:#e8f4ff;border-radius:24px;padding:8px 14px;font-size:14px;font-weight:700;cursor:pointer;min-height:40px;white-space:nowrap}
+  #ccNotifCount{background:#ff6b1a;color:#fff;font-size:11px;font-weight:800;border-radius:99px;padding:1px 7px;margin-left:4px}
+  #ccNotifCount:empty{display:none}
+  #ccNotifPanel{position:fixed;top:66px;right:12px;z-index:500}
+  #ccNotifPanel[hidden]{display:none!important}
+  @media(max-width:640px){#ccNotifPanel{top:60px;right:8px;left:8px;width:auto!important;max-height:76vh}}
 </style>
 <link rel="stylesheet" href="/cc-design.css">
 <script src="/cc-design.js" defer></script>
@@ -64,7 +99,8 @@
     <a class="back" href="/contacts.html">👥 Contacts</a>
     <a class="back" href="/conversations.html">💬 Conversations</a>
     <a class="back" href="/index.html">← Dashboard</a>
-    <span data-cc-account style="margin-left:auto"></span>
+    <span class="cc-bell" style="margin-left:auto"><button id="ccNotifBtn" type="button" title="Alerts — open alerts">🔔 <span id="ccNotifCount"></span></button><div id="ccNotifPanel" class="hidden" hidden></div></span>
+    <span data-cc-account></span>
   </div>
   <div class="controls" id="pipeControls">
     <button type="button" class="mkt-btn active" data-market="">All markets</button>
@@ -72,10 +108,11 @@
     <button type="button" class="mkt-btn" data-market="carolina">Carolina</button>
     <button type="button" class="mkt-btn" data-market="alabama">Birmingham</button>
     <input id="pipeSearch" type="search" placeholder="Search — seller, address, phone" aria-label="Search deals">
-    <button type="button" id="pipeRefresh" title="Re-fetch the board now">↻ Refresh</button>
+    <button type="button" id="pipeRefresh" title="Load the board again now">↻ Refresh</button>
   </div>
   <p class="muted" id="pipeMeta" role="status">Loading your pipeline…</p>
   <p class="muted" id="pipeStatus" role="status"></p>
+  <p class="scroll-hint">Slide sideways to see every stage →</p>
   <div id="board"></div>
   <p class="muted">One Command Center board — every deal here is a real Command Center record. New Lead shows the most recent cards with the full count on the column; Replied, Appointment Set, Offer Made, Under Contract (signed purchase contracts only) and Closed show every deal. Tap a card to open the seller's thread. Move a deal with the "Move to…" menu — your move is saved in the Command Center and stays.</p>
 </div>
@@ -269,7 +306,7 @@ async function ccpFetchBoard(timeoutMs, fresh) {
     var d = await res.json().catch(function () { return null; });
     if (!res.ok || !d || d.ok === false) throw new Error((d && (d.error || d.detail)) || ('HTTP ' + res.status));
     var board = ccpNormalize(d);
-    if (!board) throw new Error('empty pipeline payload');
+    if (!board) throw new Error('the board came back empty');
     return board;
   } finally { if (timer) clearTimeout(timer); }
 }
@@ -344,7 +381,14 @@ function pipeSkeleton(){
   var col = '<div class="col"><div class="skel" style="height:18px;width:55%;margin-bottom:8px"></div>' +
     '<div class="skel" style="height:12px;width:35%;margin-bottom:12px"></div>' +
     '<div class="skel" style="height:72px;margin-bottom:8px"></div><div class="skel" style="height:72px"></div></div>';
-  return '<div class="board" aria-hidden="true">' + col.repeat(4) + '</div>';
+  return '<div class="board" aria-hidden="true">' + col.repeat(6) + '</div>';
+}
+/* Plain words, and only when the board really was cut short — never
+   store/record jargon on Troy's screen (Dec 10, 2026). */
+function pipeTruncationNote(raw){
+  var t = raw && raw.truncated;
+  return (t && typeof t === 'object' && Object.keys(t).length)
+    ? 'your list is very large, so the counts may not include every lead yet' : '';
 }
 function renderBoard(){
   var board = document.getElementById('board'), meta = document.getElementById('pipeMeta');
@@ -378,8 +422,9 @@ function renderBoard(){
   }
   if(PIPE.loadedAt) bits.push('updated ' + ccpWhenEt(PIPE.loadedAt));
   if(PIPE.error) bits.push('refresh failed (' + PIPE.error + ') — showing the last board');
-  if(PIPE.board.stale) bits.push('last good board — the fresh scan timed out');
-  if(PIPE.board.raw && PIPE.board.raw.truncated) bits.push('very large list — counts cover the first 6,000 records per store');
+  if(PIPE.board.stale) bits.push('showing the last board that loaded — tap Refresh to try again');
+  var truncNote = pipeTruncationNote(PIPE.board.raw);
+  if(truncNote) bits.push(truncNote);
   meta.textContent = bits.join(' · ');
   board.innerHTML = '<div class="board">' +
     PIPE.board.stages.map(function(s){ return pipeColumnHtml(s, deals); }).join('') + '</div>';
@@ -471,5 +516,393 @@ loadPipeline();
     <div class="modal-body" id="esignBody"></div>
   </div>
 </div>
+<script>
+/* ==CC-BELL== Alerts bell — the dashboard's bell code, copied whole
+   (index.html, Dec 10, 2026) so every main page shows the same
+   alerts the same way: Refresh right next to "Alerts" inside the
+   panel, the panel STAYS OPEN on refresh, plain call alerts
+   (seller / number / market / time), Mark all read. Same
+   notifications endpoint as the dashboard. The only local additions
+   are the market names below (the dashboard reads them from its
+   pipeline code) and an esc() fallback for pages that have none. */
+if (typeof esc !== 'function') {
+  this.esc = function (s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  };
+}
+/* ccpMarketLabel is NOT redefined here: this page's pipeline
+   code above already defines it (with the market-id
+   normalization the board uses) — the bell calls that one.
+   A second copy would silently override it. */
+/* ---------- Notification bell — live refresh + mark all read ----------
+   Dec 10, 2026 ~9:39 PM (Troy): a Refresh button inside the alerts panel header,
+   right next to the word Alerts (his screenshot) — alerts re-fetch live with no page reload,
+   spinner while it runs, "Updated <time>" when it lands, badge
+   updates with it. Solid readable panel (the translucent one washed
+   out over the dashboard). Mark all read clears the whole stack in
+   one go (101 unread that night — junk has to be clearable): the
+   dismiss endpoint already accepts comma-joined flag ids, so this
+   posts the open ids in chunks, then re-reads the truth. Inbound
+   call alerts read plainly — seller, number, market, time — and a
+   tap opens the thread. A failed fetch never fakes 0: first load
+   shows "—", a failed refresh keeps the last alerts and says so.
+   Same code on index.html and command-center.html; conversations.html
+   has its own bell (#notifBtn/#notifPanel) owned by that page. */
+var ccNotifFlags = [];
+var ccNotifResolvedFlags = [];
+var ccNotifMeta = { loadedAt: null, error: null, busy: null, everLoaded: false };
+(function () {
+  var css = document.createElement('style');
+  css.textContent =
+    '#ccNotifPanel{background:#0b1626!important;border:1px solid rgba(0,212,255,.4);color:#e8f4ff;' +
+    'width:min(380px,calc(100vw - 24px));min-width:0;max-height:min(70vh,560px);overflow-y:auto;z-index:500;' +
+    'border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.7);padding:10px}' +
+    '#ccNotifPanel .ccn-head{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;padding:2px 4px 8px;font-weight:800;color:#fff;cursor:default}' +
+    '#ccNotifPanel .ccn-alerts-label{flex:none}' +
+    '#ccNotifPanel .ccn-tools{display:flex;gap:6px;flex-wrap:wrap;padding:0 4px 10px;border-bottom:1px solid rgba(0,212,255,.18)}' +
+    '#ccNotifPanel .ccn-btn{background:rgba(0,212,255,.12);border:1px solid rgba(0,212,255,.4);color:#7fe3ff;' +
+    'border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap}' +
+    '#ccNotifPanel .ccn-btn:disabled:disabled{opacity:.55;cursor:wait}' +
+    '#ccNotifPanel .ccn-updated{font-size:11px;color:#7a9cc6;padding:8px 4px 2px}' +
+    '#ccNotifPanel .ccn-updated.err{color:#ff8fa3}' +
+    '#ccNotifPanel .ccn-item{display:flex;gap:8px;align-items:flex-start;padding:10px 8px;border-bottom:1px solid rgba(0,212,255,.1);cursor:pointer;border-radius:8px}' +
+    '#ccNotifPanel .ccn-item:hover{background:rgba(0,212,255,.08)}' +
+    '#ccNotifPanel .n-body{flex:1;min-width:0}' +
+    '#ccNotifPanel .n-name{font-weight:700;color:#fff;font-size:13px;word-break:break-word}' +
+    '#ccNotifPanel .n-prev{color:#b9cee8;font-size:12px;margin-top:2px;overflow-wrap:break-word}' +
+    '#ccNotifPanel .n-meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:3px;font-size:11px;color:#7a9cc6}' +
+    '#ccNotifPanel .n-x{background:none;border:1px solid rgba(0,212,255,.3);border-radius:6px;color:#e8f4ff;cursor:pointer;padding:2px 8px;flex:none}' +
+    '#ccNotifPanel .ccn-empty{padding:14px 8px;color:#b9cee8;font-size:13px;text-align:center}' +
+    '#ccNotifPanel .ccn-resolved-head{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#7a9cc6;padding:10px 8px 4px}' +
+    '#ccNotifPanel .ccn-item.resolved{opacity:.55}' +
+    '.ccn-spin{display:inline-block;animation:ccnspin .8s linear infinite}' +
+    '@keyframes ccnspin{to{transform:rotate(360deg)}}';
+  document.head.appendChild(css);
+})();
+function ccNotifTime(ts) {
+  if (!ts) return '';
+  var d = new Date(typeof ts === 'number' ? ts : (Number(ts) || ts));
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
+}
+function ccNotifPhone(p) {
+  var d = String(p || '').replace(/\D/g, '');
+  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+  return d.length === 10 ? '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) : String(p || '');
+}
+function ccNotifDir(f) {
+  if (!f) return '';
+  var t = String(f.type || '');
+  /* Dec 10, 2026 late ROOT CAUSE (Troy live: "Call stuck unbridged
+     154s — last event: call.hangup; error: inbound-an…"): this used
+     to trust f.dir FIRST, and watchdog call flags carry dir:'in', so
+     a stuck-call never reached the plain-words call path at all and
+     its internal preview printed raw. A call is a call whatever
+     direction it came from — type / trail words win over dir. */
+  if (t !== 'engine-stall' && (/call/i.test(t)
+      || /call\.|unbridged|inbound-answer|call stuck|hung.?up|missed call|voicemail/i.test(String(f.preview || '') + ' ' + String(f.lastEvent || '') + ' ' + String(f.lastError || ''))))
+    return 'call';
+  var d = f.dir || '';
+  if (d === 'in' || d === 'out' || d === 'call') return d;
+  if (t === 'engine-stall') return '';
+  if (f.inboundId || f.inboundAt) return 'in';
+  return '';
+}
+/* Plain words for a call alert — never the watchdog's internal type,
+   seconds, error codes or trail. Old flags are translated HERE, at
+   render, from whatever facts they carry (type, who answered, and
+   the trail words buried in preview/lastEvent/lastError), so a flag
+   written weeks ago still reads plainly tonight. */
+function ccNotifCallLabel(f) {
+  var t = String(f.type || '');
+  var s = (t + ' ' + String(f.preview || '') + ' ' + String(f.lastEvent || '') + ' ' + String(f.lastError || '')).toLowerCase();
+  if (t === 'silent-call') return '📞 Seller answered, call never connected';
+  if (/hangup|hung.?up/.test(s) && f.agentAnswered !== true)
+    return '📞 Caller hung up before it connected';
+  if (t === 'stuck-call' || /unbridged|inbound-answer|answer-failed/.test(s)) {
+    if (f.sellerHuman === true && f.agentAnswered !== true) return '📞 Seller picked up, your side never connected';
+    if (f.agentAnswered === true && f.sellerHuman !== true) return '📞 You answered, seller side never came through';
+    if (f.agentAnswered === true && f.sellerHuman === true) return '📞 Both sides answered, audio never connected';
+    return "📞 Call didn't connect";
+  }
+  if (/missed|no.?answer|unanswered/.test(s)) return '📞 Missed call';
+  if (/voicemail/.test(s)) return '📞 Voicemail';
+  if (/outbound/.test(s)) return '📞 Outbound call';
+  return '📞 Inbound call';
+}
+/* A finished call from days ago is history, not an alert (Troy live
+   Dec 10: a Daniel Jones call flagged at 516010s — six days old —
+   still sitting open). Terminal call flags older than 48 hours are
+   hidden at render whether or not the server has archived them yet;
+   the seconds buried in an old trail count too, because some old
+   flags carry no usable timestamp. Fresh calls and every non-call
+   alert are untouched. */
+function ccNotifIsStaleTerminalCall(f, now) {
+  if (!f || ccNotifDir(f) !== 'call') return false;
+  var s = (String(f.type || '') + ' ' + String(f.preview || '') + ' ' + String(f.lastEvent || '') + ' ' + String(f.lastError || '')).toLowerCase();
+  if (!/stuck-call|silent-call|unbridged|hangup|hung.?up|ended|failed|completed|missed/.test(s)) return false;
+  var secs = String(f.preview || '').match(/(\d+)\s*s\b/);
+  if (secs && Number(secs[1]) >= 86400) return true;
+  var ts = f.startedAt || f.endedAt || f.flaggedAt || f.at || f.createdAt || 0;
+  var t = typeof ts === 'number' ? ts : (Number(ts) || Date.parse(ts));
+  if (!t || isNaN(t)) return false;
+  return ((now || Date.now()) - t) > 48 * 3600 * 1000;
+}
+function ccNotifVisibleFlags(flags, now) {
+  return (flags || []).filter(function (f) { return !ccNotifIsStaleTerminalCall(f, now); });
+}
+/* Nothing with machine trail in it ever reaches Troy's screen, even
+   on a flag type nobody has translated yet. */
+function ccNotifPlainPreview(txt) {
+  var v = String(txt || '');
+  if (/unbridged|last event|inbound-answer|call\.(hangup|answered|initiated|bridged)|\b\d{3,}s\b|error:\s*[a-z]+-[a-z]+|HTTP \d{3}/i.test(v)) return '';
+  return v;
+}
+/* Was this click inside the alerts panel (or on the bell)? Dec 10,
+   2026 late ROOT CAUSE of "Refresh closes the panel": Refresh
+   re-renders the panel synchronously (spinner), which DETACHES the
+   clicked button from the document — after that, target.closest(
+   '#ccNotifPanel') is null, so any outside-click closer that runs
+   on the same event sees a click "outside" and closes the panel.
+   composedPath() is captured at dispatch and still lists the panel
+   after the re-render, so it is the check that tells the truth. */
+function ccNotifEventInside(ev, panel, btn) {
+  if (!ev) return false;
+  var path = (typeof ev.composedPath === 'function') ? ev.composedPath() : (ev._path || []);
+  for (var i = 0; i < path.length; i++) if (path[i] === panel || path[i] === btn) return true;
+  var t = ev.target;
+  return !!(t && t.closest && (t.closest('#ccNotifPanel') || t.closest('#ccNotifBtn')));
+}
+var ccNotifGuardedEvent = null;   /* the exact panel click being dispatched */
+var ccNotifRefreshKeepOpen = false;
+function ccNotifThreadKey(f) {
+  var d = String((f && f.phone) || '').replace(/\D/g, '');
+  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+  if (d.length === 10) return '1' + d;
+  var k = String((f && f.key) || '').replace(/\D/g, '');
+  if (k.length === 11 && k.charAt(0) === '1') k = k.slice(1);
+  return k.length === 10 ? '1' + k : '';
+}
+function renderCcNotifPanel() {
+  var panel = document.getElementById('ccNotifPanel');
+  if (!panel) return;
+  var flags = ccNotifVisibleFlags(ccNotifFlags), resolved = ccNotifVisibleFlags(ccNotifResolvedFlags);
+  var busy = ccNotifMeta.busy;
+  function row(f, muted) {
+    var dir = ccNotifDir(f);
+    var phone = ccNotifPhone(f.phone);
+    var name = String(f.name || '').trim();
+    if (name && name.replace(/\D/g, '').length >= 10 && !/[A-Za-z]/.test(name)) name = '';
+    var when = (dir === 'call' && (f.startedAt || f.endedAt)) || f.flaggedAt || f.at || f.createdAt || f.updatedAt || 0;
+    var market = (typeof ccpMarketLabel === 'function') ? ccpMarketLabel(f.market || f.marketId || '') : (f.market || '');
+    var prev = ccNotifPlainPreview(f.preview || f.message || f.reason || '');
+    var title, meta = [];
+    if (dir === 'call') {
+      title = ccNotifCallLabel(f) + (name ? ' — ' + name : (phone ? ' — ' + phone : ''));
+      if (name && phone) meta.push(phone);
+      if (market) meta.push(market);
+      if (when) meta.push(ccNotifTime(when));
+      /* Watchdog call previews carry internal ids/state — the plain
+         seller/number/market/time line above is the alert. */
+      prev = '';
+    } else {
+      title = name || phone || (f.type === 'engine-stall' ? 'Sends stalled' + (market ? ' — ' + market : '') : 'Alert');
+      if (dir === 'in') meta.push('↙ Inbound');
+      if (dir === 'out') meta.push('↗ Outbound');
+      if (name && phone) meta.push(phone);
+      if (market && f.type !== 'engine-stall') meta.push(market);
+      if (when) meta.push(ccNotifTime(when));
+    }
+    return '<div class="ccn-item' + (muted ? ' resolved' : '') + '" role="button" tabindex="0"' +
+      ' data-ccn-thread="' + esc(ccNotifThreadKey(f)) + '" data-ccn-type="' + esc(f.type || '') + '"' +
+      ' data-ccn-preview="' + esc(prev || title) + '" title="Tap to open the conversation">' +
+      '<div class="n-body"><div class="n-name">' + esc(title) + '</div>' +
+      (prev ? '<div class="n-prev">' + esc(prev) + '</div>' : '') +
+      (meta.length ? '<div class="n-meta">' + meta.map(function (m) { return '<span>' + esc(m) + '</span>'; }).join('<span>·</span>') + '</div>' : '') +
+      '</div><span aria-hidden="true" style="color:#7a9cc6">›</span>' +
+      (!muted && f.id ? '<button type="button" class="n-x" data-ccn-dismiss="' + esc(f.id) + '" title="Mark read">✕</button>' : '') +
+      '</div>';
+  }
+  /* Refresh sits INSIDE the panel header, right next to "Alerts"
+     (Troy's screenshot, Dec 10 ~9:42 PM) — not buried below it. */
+  var html = '<div class="ccn-head"><span class="ccn-alerts-label">Alerts</span>' +
+    '<button type="button" class="ccn-btn" data-ccn-refresh="1" title="Re-fetch alerts now — no page reload"' + (busy ? ' disabled' : '') + '>' +
+    (busy === 'refresh' ? '<span class="ccn-spin">↻</span> Refreshing…' : '↻ Refresh') + '</button>' +
+    '<span style="flex:1"></span>' +
+    (flags.length ? '<span style="font-size:12px;color:#7a9cc6">' + flags.length + ' open</span>' : '') +
+    '<button type="button" class="n-x" data-ccn-close="1" title="Close alerts">✕</button></div>';
+  html += '<div class="ccn-tools">' +
+    (flags.length
+      ? '<button type="button" class="ccn-btn" data-ccn-readall="1"' + (busy ? ' disabled' : '') + '>' +
+        (busy === 'readall' ? '<span class="ccn-spin">↻</span> Clearing…' : '✓ Mark all read (' + flags.length + ')') + '</button>'
+      : '<span style="font-size:12px;color:#7a9cc6">All clear.</span>') +
+    '</div>';
+  if (!ccNotifMeta.everLoaded && !ccNotifMeta.error) {
+    html += '<div class="ccn-empty"><span class="ccn-spin">↻</span> Loading alerts…</div>';
+  } else if (!flags.length) {
+    html += '<div class="ccn-empty">' + (ccNotifMeta.error && !ccNotifMeta.everLoaded
+      ? 'Alerts could not load — tap Refresh to try again.' : 'No open alerts.') + '</div>';
+  } else {
+    html += flags.map(function (f) { return row(f, false); }).join('');
+  }
+  if (resolved.length) {
+    html += '<div class="ccn-resolved-head">Resolved</div>' +
+      resolved.slice(0, 20).map(function (f) { return row(f, true); }).join('');
+  }
+  html += '<div class="ccn-updated' + (ccNotifMeta.error ? ' err' : '') + '" role="status">' +
+    esc(ccNotifMeta.error
+      ? ("Refresh didn't go through" + (ccNotifMeta.loadedAt ? ' — showing alerts from ' + ccNotifTime(ccNotifMeta.loadedAt) : ' — tap Refresh to try again'))
+      : (ccNotifMeta.loadedAt ? 'Updated ' + ccNotifTime(ccNotifMeta.loadedAt) : '')) + '</div>';
+  panel.innerHTML = html;
+}
+function ccNotifPanelOpen() {
+  var p = document.getElementById('ccNotifPanel');
+  return !!p && !p.hidden && !p.classList.contains('hidden');
+}
+function closeCcNotifPanel() {
+  ccNotifRefreshKeepOpen = false;
+  var p = document.getElementById('ccNotifPanel');
+  if (p) { p.hidden = true; p.classList.add('hidden'); }
+}
+function openCcNotifPanel() {
+  var p = document.getElementById('ccNotifPanel');
+  if (!p) return;
+  renderCcNotifPanel();
+  p.hidden = false; p.classList.remove('hidden');
+}
+async function loadCcBell() {
+  var myGen = (loadCcBell.gen = (loadCcBell.gen || 0) + 1);
+  var c = document.getElementById('ccNotifCount');
+  if (!document.getElementById('ccNotifBtn') || !c) return;
+  if (!ccNotifMeta.busy) { ccNotifMeta.busy = 'refresh'; renderCcNotifPanel(); }
+  try {
+    var res = await fetch('/.netlify/functions/cc-conversations-api?action=notifications', { credentials: 'include', cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    var d = await res.json();
+    if (myGen !== loadCcBell.gen) return;
+    ccNotifFlags = ccNotifVisibleFlags(Array.isArray(d && d.flags) ? d.flags : []);
+    ccNotifResolvedFlags = ccNotifVisibleFlags(Array.isArray(d && d.resolvedFlags) ? d.resolvedFlags : []);
+    /* Badge = rows Troy can actually see. The server count can still
+       include days-old finished calls hidden above; a badge bigger
+       than the list is the kind of wrong number he keeps catching. */
+    var n = ccNotifFlags.length;
+    c.textContent = String(n);
+    c.style.display = '';
+    ccNotifMeta.loadedAt = Date.now();
+    ccNotifMeta.error = null;
+    ccNotifMeta.everLoaded = true;
+  } catch (e) {
+    if (myGen !== loadCcBell.gen) return;
+    ccNotifMeta.error = 'unavailable'; /* plain words only — never an HTTP code on screen */
+    /* Never a fake 0: no successful load yet reads "—"; after one,
+       the badge keeps the last real count and the panel says when. */
+    if (!ccNotifMeta.everLoaded) c.textContent = ''; /* no fake 0, no bare dash pill */
+  } finally {
+    if (myGen === loadCcBell.gen) {
+      if (ccNotifMeta.busy === 'refresh') ccNotifMeta.busy = null;
+      renderCcNotifPanel();
+      /* Troy tapped Refresh INSIDE the open panel: it stays open when
+         the fresh alerts land, whatever re-rendered in between. An
+         explicit close during the fetch clears this flag first. */
+      if (ccNotifRefreshKeepOpen) {
+        ccNotifRefreshKeepOpen = false;
+        var _p = document.getElementById('ccNotifPanel');
+        if (_p) { _p.hidden = false; _p.classList.remove('hidden'); }
+      }
+    }
+  }
+}
+async function ccNotifDismissIds(ids) {
+  var res = await fetch('/.netlify/functions/cc-conversations-api?action=notification-dismiss', {
+    method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'notification-dismiss', id: ids.join(',') })
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json().catch(function () { return {}; });
+}
+function ccNotifSay(msg) {
+  if (typeof toast === 'function') toast(msg);
+  else if (typeof ccToast === 'function') ccToast(msg);
+}
+async function ccNotifMarkAllRead() {
+  var ids = [];
+  (ccNotifFlags || []).forEach(function (f) {
+    String(f.id || '').split(',').forEach(function (id) { if (id.trim()) ids.push(id.trim()); });
+  });
+  if (!ids.length) return;
+  if (!confirm('Mark all ' + ccNotifFlags.length + ' open alerts read? They move to Resolved — no seller message is touched.')) return;
+  ccNotifMeta.busy = 'readall';
+  renderCcNotifPanel();
+  try {
+    /* Chunks of 25: the server dismisses sequentially, so one giant
+       call could hit the function timeout with the job half done and
+       no answer. A failed chunk stops and the re-read shows exactly
+       what is still open. */
+    for (var i = 0; i < ids.length; i += 25) await ccNotifDismissIds(ids.slice(i, i + 25));
+    ccNotifMeta.busy = null;
+    await loadCcBell();
+    ccNotifSay('All alerts marked read.');
+  } catch (e) {
+    ccNotifMeta.busy = null;
+    ccNotifMeta.error = 'unavailable';
+    await loadCcBell();
+  }
+}
+function wireCcNotifPanel() {
+  var btn = document.getElementById('ccNotifBtn');
+  var panel = document.getElementById('ccNotifPanel');
+  if (!btn || !panel || btn.dataset.ccnWired) return;
+  btn.dataset.ccnWired = '1';
+  closeCcNotifPanel();
+  btn.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    if (ccNotifPanelOpen()) closeCcNotifPanel();
+    else { openCcNotifPanel(); loadCcBell(); }
+  });
+  /* Capture phase, before any handler re-renders and detaches the
+     clicked node: remember this exact event came from inside. */
+  panel.addEventListener('click', function (ev) { ccNotifGuardedEvent = ev; }, true);
+  panel.addEventListener('click', async function (ev) {
+    var t = ev.target;
+    var pick = function (sel) { return t && t.closest ? t.closest(sel) : null; };
+    if (pick('[data-ccn-close]')) { closeCcNotifPanel(); return; }
+    if (pick('[data-ccn-refresh]')) { ev.preventDefault(); ev.stopPropagation(); ccNotifRefreshKeepOpen = true; loadCcBell(); return; }
+    if (pick('[data-ccn-readall]')) { ev.stopPropagation(); ccNotifMarkAllRead(); return; }
+    var dis = pick('[data-ccn-dismiss]');
+    if (dis) {
+      ev.stopPropagation();
+      dis.disabled = true;
+      try { await ccNotifDismissIds([dis.getAttribute('data-ccn-dismiss')]); await loadCcBell(); }
+      catch (e) { ccNotifMeta.error = 'unavailable'; renderCcNotifPanel(); }
+      return;
+    }
+    var item = pick('.ccn-item');
+    if (!item) return;
+    if ((item.getAttribute('data-ccn-type') || '') === 'engine-stall') {
+      ccNotifSay(item.getAttribute('data-ccn-preview') || 'Sends stalled for this market.');
+      return;
+    }
+    var thread = item.getAttribute('data-ccn-thread') || '';
+    if (thread) { window.location.href = '/conversations.html?thread=' + encodeURIComponent(thread); return; }
+    ccNotifSay('No conversation attached to this alert.');
+  });
+  document.addEventListener('click', function (ev) {
+    if (!ccNotifPanelOpen()) return;
+    if (ev === ccNotifGuardedEvent) return; /* panel click, even if re-render detached its target */
+    if (ccNotifEventInside(ev, panel, btn)) return;
+    closeCcNotifPanel();
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') closeCcNotifPanel();
+  });
+  renderCcNotifPanel();
+}
+wireCcNotifPanel();
+loadCcBell();
+/* ==/CC-BELL== */
+</script>
 </body>
 </html>
