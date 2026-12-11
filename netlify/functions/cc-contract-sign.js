@@ -562,8 +562,23 @@ async function sendSigningSms(doc, url, smsImpl) {
   }
 }
 
+// NO text letterhead on contracts (Troy, Dec 10, 2026 11:41 PM ET:
+// "Want that text letter head off too"). The template sources no
+// longer carry it; this strips ONLY that exact known three-line
+// prefix (brand / tagline / buyers-only phone, with or without
+// markdown bold) when a signing document is created, so a cached
+// page can never mint a signing link or signed copy with the
+// letterhead on it. Body wording, fees, and any phone inside the
+// agreement itself are untouched. Documents created before this
+// change keep the text they were created with.
+function stripContractLetterhead(text) {
+  return String(text || '').replace(
+    /^(?:\*\*)?Direct Property Buyers(?:\*\*)?\r?\nWe Buy Houses — Cash, As-Is\r?\n\(203\) 565-7810\r?\n+/,
+    '');
+}
 async function createDocument(event, store, body, opts) {
   const o = opts || {};
+  body = Object.assign({}, body, { contractText: stripContractLetterhead(body && body.contractText) });
   const test = o.test === true || body.test === true;
   const validation = validateSigningDocument(body);
   if (!validation.ok) return { error: bad('Contract signing document is not correct — nothing was created or sent.', { errors: validation.errors }) };
@@ -755,5 +770,6 @@ module.exports = {
   createDocument,
   adminDocument,
   PURCHASE_TEMPLATE_NAMES,
+  stripContractLetterhead,
   templateKind, isKnownTemplate, isTestData, testRecipientOk, marketForTemplate, resolveSender, sendSigningSms,
 };

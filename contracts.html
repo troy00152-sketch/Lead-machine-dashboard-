@@ -824,8 +824,24 @@ function canonicalContractName(name) {
   if (/DISCLOSURE STATEMENT OH$/i.test(n)) return 'WHOLESALER DISCLOSURE STATEMENT OH';
   return n;
 }
+/* NO text letterhead on contracts (Troy, Dec 10, 2026 11:41 PM ET:
+   "Want that text letter head off too" — same reason as the house
+   logo: contracts go to the title company and they save these
+   documents). Clean paper, title first. The assignment template
+   sources no longer carry it; this strips ONLY that exact known
+   three-line prefix (brand / tagline / buyers-only phone, with or
+   without markdown bold) so an older stored document, a cached
+   page, or a regenerated template file can never show it again.
+   Body wording, fees, and any phone inside the agreement itself
+   are untouched. LOI / email / app branding is NOT a contract and
+   stays. */
+function stripContractLetterhead(text) {
+  return String(text || '').replace(
+    /^(?:\*\*)?Direct Property Buyers(?:\*\*)?\r?\nWe Buy Houses — Cash, As-Is\r?\n\(203\) 565-7810\r?\n+/,
+    '');
+}
 function contractTextForTemplate(t, texts) {
-  if (t && t.storedText) return { text: String(t.storedText), missing: false, note: '' };
+  if (t && t.storedText) return { text: stripContractLetterhead(t.storedText), missing: false, note: '' };
   var name = canonicalContractName((t && t.name) || '');
   var upper = name.toUpperCase();
   if (upper === 'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA') {
@@ -842,7 +858,7 @@ function contractTextForTemplate(t, texts) {
   if (stored) return { text: String(stored), missing: false, note: '' };
   var map = texts || {};
   stored = map[upper] || map[name] || '';
-  if (stored) return { text: String(stored), missing: false, note: '' };
+  if (stored) return { text: stripContractLetterhead(stored), missing: false, note: '' };
   return { text: '', missing: true, note: 'The full text of this template is not stored in the Command Center yet, so it cannot be shown here. Nothing is invented: the text has to be stored from a verified copy before this template can open in full.' };
 }
 /* Full text for a DOCUMENT (draft or sent), from the document's own
@@ -856,7 +872,7 @@ function contractTextForTemplate(t, texts) {
 function contractTextForDoc(d, texts) {
   var doc = d || {};
   var name = String(doc.name || '').toUpperCase();
-  if (doc.nativeText) return { text: String(doc.nativeText), missing: false, note: '' };
+  if (doc.nativeText) return { text: stripContractLetterhead(doc.nativeText), missing: false, note: '' };
   if (name === 'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA') {
     var seller = sellerOf(doc);
     var recips = Array.isArray(doc.recipients) ? doc.recipients : [];
@@ -1044,12 +1060,37 @@ function renderTemplates() {
    instead of leaving it left-aligned inside the text block. The stored
    text itself is untouched; downloads keep the line in place. */
 function splitAgreementTitle(text) {
-  var t = String(text || '');
-  var title = 'AGREEMENT TO PURCHASE REAL ESTATE';
-  if (t.indexOf(title) === 0) {
-    return { title: title, rest: t.slice(title.length).replace(/^\n+/, '') };
+  var t = stripContractLetterhead(text);
+  /* Every contract starts straight with its centered title — no
+     logo, no text letterhead, no blank gap (Troy, Dec 10, 2026).
+     Display only: the exact known first-line title is split off so
+     the renderers can center it; the stored/downloaded text keeps
+     every word in place. The markdown "# " on the assignment
+     master is a heading marker, not wording, so it is not shown.
+     The Alabama notice keeps its statutory subtitle, centered
+     under its title. */
+  var titles = [
+    'AGREEMENT TO PURCHASE REAL ESTATE',
+    'ASSIGNMENT OF REAL ESTATE PURCHASE AND SALE AGREEMENT',
+    'REAL ESTATE PURCHASE AND SALE AGREEMENT (STATE OF ALABAMA)',
+    'NOTICE OF ASSIGNMENT OF EQUITABLE INTEREST',
+    'WHOLESALER DISCLOSURE STATEMENT (State of Ohio — Mandatory Pre-Contractual Disclosure)',
+    'Real Estate Agreement Addendum',
+    'BACK UP'
+  ];
+  for (var i = 0; i < titles.length; i++) {
+    var title = titles[i];
+    var at = t.indexOf(title);
+    if (at !== 0 && !(at === 2 && t.slice(0, 2) === '# ')) continue;
+    var rest = t.slice(at + title.length);
+    if (rest && !/^[\s]/.test(rest)) continue;
+    var subtitle = '';
+    var sub = rest.match(/^\n(\(PURSUANT TO CODE OF ALABAMA § 8-42-2\))\n+/);
+    if (sub) { subtitle = sub[1]; rest = rest.slice(sub[0].length); }
+    else rest = rest.replace(/^[ \t]+/, '').replace(/^\n+/, '');
+    return { title: title, subtitle: subtitle, rest: rest };
   }
-  return { title: '', rest: t };
+  return { title: '', subtitle: '', rest: t };
 }
 function detailHtml(d) {
   var seller = sellerOf(d);
@@ -1136,6 +1177,7 @@ function detailHtml(d) {
     if (contractKind(d.name) === 'purchase') html += '<div style="text-align:center;font-size:20px;font-weight:700;margin:6px 0 2px">PURCHASE CONTRACT</div>';
     var parts = splitAgreementTitle(ct.text);
     if (parts.title) html += '<div style="text-align:center;font-size:18px;font-weight:700;margin:6px 0 2px">' + esc(parts.title) + '</div>';
+    if (parts.subtitle) html += '<div style="text-align:center;font-size:14px;font-weight:700;margin:2px 0 2px">' + esc(parts.subtitle) + '</div>';
     html += '<div class="doctext">' + esc(parts.rest) + '</div>';
   }
   // Edit the contract fields here (price / EMD / APN / legal /
@@ -1178,6 +1220,7 @@ function templateDetailHtml(t) {
     if (contractKind(t.name) === 'purchase') html += '<div style="text-align:center;font-size:20px;font-weight:700;margin:6px 0 2px">PURCHASE CONTRACT</div>';
     var parts = splitAgreementTitle(ct.text);
     if (parts.title) html += '<div style="text-align:center;font-size:18px;font-weight:700;margin:6px 0 2px">' + esc(parts.title) + '</div>';
+    if (parts.subtitle) html += '<div style="text-align:center;font-size:14px;font-weight:700;margin:2px 0 2px">' + esc(parts.subtitle) + '</div>';
     html += '<div class="doctext">' + esc(parts.rest) + '</div>';
     html += '<p><button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download template</button></p>';
   }
