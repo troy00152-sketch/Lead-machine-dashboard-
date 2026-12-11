@@ -759,12 +759,57 @@ function bareNoSeals(history, rawText) {
   return !!q && SELL_INTEREST_QUESTION.test(q);
 }
 
+/* ── Leading-"No" sentence rejection (Dec 11, 2026 — Leo Jolly) ────
+ * Leo Jolly (Carolina), mid-conversation 2:35 PM: "No and I quote:
+ * I'm Amber with Direct Property Buyers - a local team that works
+ * directly with owners around here." — mocking the bot's own intro
+ * back at it. Not a bare "No" (sentence attached), no rejection
+ * phrase, so the bot re-pitched twice; sealed only at 2:36 PM on
+ * "No take me off the list". A leading No/Nope/Nah followed by
+ * quote/mock/rhetorical-rejection context is the same refusal as a
+ * plain "No" with the reason attached — seal on the words alone.
+ * Factual leading-No answers carry none of these triggers and stay
+ * live: "No, the roof is new", "No, I own it free and clear",
+ * "No tenants, vacant", "No, it is not listed", "No, I don't owe
+ * anything", "No, why do you ask — what are you offering?" */
+const LEADING_NO_REJECTION_PATTERNS = [
+  // Quoting / mocking the bot back: "No and I quote: ...",
+  // "No, I quote ...", "No — quoting you: ...", "No, your words".
+  /^(no+|nope|nah)\b[^.!?]*\b(i quote|quoting you|quote:|your words|you said it yourself)\b/,
+  // Rhetorical dismissal: "No, why would I...", "why would anyone".
+  /^(no+|nope|nah)\b[^.!?]*\bwhy would (i|anyone|anybody|we)\b/,
+  /^(no+|nope|nah)\b[^.!?]*\bwhat makes you think\b/,
+  // Leading No + refusal object (not factual "I'm not listed" /
+  // "I don't owe anything"): not selling/interested/thinking,
+  // don't want/need to sell, never selling.
+  /^(no+|nope|nah)\b[^.!?]*\b(not|never|ain'?t|aren'?t)\s+(selling|interested|thinking|looking|planning|considering)\b/,
+  /^(no+|nope|nah)\b[^.!?]*\b(don'?t|do not|dont|won'?t|will not)\s+(want|need|plan|intend)\b[^.!?]*\b(sell|selling|offer|chat|talk|numbers)\b/,
+  /^(no+|nope|nah)\b[^.!?]*\b(not for sale|leave me alone|take me off|remove me|go away|quit (texting|calling|bothering)|stop (texting|calling|bothering|contacting)|how did you get my (number|info)|this is (a )?scam|spam)\b/,
+  // "No and ..." + hostile/dismissive continuation (factual
+  // "No and it's vacant" has no trigger and stays live).
+  /^(no+|nope|nah)\s+and\b[^.!?]*\b(don'?t|do not|never|quit|stop|leave|remove|bother|texting|calling)\b/,
+];
+
+function isLeadingNoRejection(rawText) {
+  const text = normalize(rawText);
+  if (!text) return false;
+  if (LEADING_NO_REJECTION_PATTERNS.some((re) => re.test(text))) return true;
+  // Leo's other 2:35 PM line, no leading No: rhetorical
+  // "Why would I be thinking about the place on reedy branch" —
+  // same dismissal, seals on its own. A genuine "why would I sell
+  // to you instead of listing?" negotiation question names the
+  // alternative; the thinking-about-the-place form does not.
+  if (/^why would i be thinking about\b/.test(text)) return true;
+  return false;
+}
+
 function isRejection(rawText, history) {
   const text = normalize(rawText);
   if (!text) return false;
   // Bare "No" needs the conversation context (see above); everything
   // else in the family seals on the words alone.
   if (isBareNo(rawText)) return bareNoSeals(history, rawText);
+  if (isLeadingNoRejection(rawText)) return true;
   return REJECTION_PATTERNS.some((re) => re.test(text));
 }
 
@@ -2023,6 +2068,7 @@ module.exports = {
   isHostile,
   isSpam,
   isRejection,
+  isLeadingNoRejection,
   isBareNo,
   bareNoSeals,
   lastOutboundAskedYesNoQuestion,

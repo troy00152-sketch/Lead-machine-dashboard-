@@ -147,4 +147,58 @@ t('mid-conversation sell-ask "No" in-history seals', () => {
   assert.equal(g.classifyInbound('No', hist).verdict, 'silence-dnd');
 });
 
+// Dec 11, 2026 — Leo Jolly (Carolina) 2:35 PM: leading-"No" sentence
+// rejection mid-conversation. "No and I quote: I'm Amber with Direct
+// Property Buyers - a local team that works directly with owners
+// around here." drew two bot re-pitches; sealed only on the 2:36 PM
+// "No take me off the list". Leading No + quote/mock/rhetorical
+// context seals like plain No; factual leading-No stays live.
+const LEO_HIST = [
+  { direction: 'outbound', body: COLD[0] },
+  { direction: 'inbound', body: 'who is this' },
+  { direction: 'outbound', body: 'Is selling the place on Reedy Branch even on your mind?' },
+];
+for (const reply of [
+  "No and I quote: I'm Amber with Direct Property Buyers - a local team that works directly with owners around here.",
+  'Why would I be thinking about the place on reedy branch',
+  'No, why would I be thinking about selling it?',
+  'Nope, why would anyone sell to a text?',
+  "Nah, I quote: 'local team that works directly with owners' — sure.",
+  'No — quoting you: "works directly with owners around here"',
+  'No, what makes you think I want to sell?',
+  "No, I'm not selling it.",
+  'No, not interested in any offer.',
+  "Nope, don't want to talk numbers.",
+  'No and don\'t text me again.',
+  'No, leave me alone.',
+  'No, how did you get my number?',
+  'No take me off the list',
+]) {
+  t(`Leo leading-No rejection seals: "${reply.slice(0, 48)}..."`, () => {
+    const hist = [...LEO_HIST, { direction: 'inbound', body: reply }];
+    const v = g.classifyInbound(reply, hist);
+    assert.equal(v.verdict, 'silence-dnd');
+    // "take me off the list" seals as opt-out, the rest as rejection.
+    assert.ok(['rejection', 'opt-out'].includes(v.category), v.category);
+  });
+}
+for (const reply of [
+  'No, the roof is new',
+  'No, I own it free and clear',
+  'No tenants, vacant',
+  'No, it is not listed',
+  "No, I'm not listed with anyone",
+  "No, I don't owe anything on it",
+  'No and it\'s vacant, nobody living there',
+  'Nope, roof is about 3 years old',
+  'Nah, I own it outright — what number are you thinking?',
+  'No, why do you ask? What are you offering?',
+  'No, "as-is" means what exactly?',
+]) {
+  t(`factual leading-No stays live: "${reply.slice(0, 48)}"`, () => {
+    const hist = [...LEO_HIST, { direction: 'inbound', body: reply }];
+    assert.equal(g.classifyInbound(reply, hist).verdict, 'proceed');
+  });
+}
+
 console.log(`\n${n} passed, 0 failed`);
