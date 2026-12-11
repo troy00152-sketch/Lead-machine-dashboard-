@@ -118,6 +118,33 @@
     return '<div style="font-weight:800;font-size:13px;margin:14px 0 4px">' + esc(title) + '</div>';
   }
 
+  /* Call + Text buttons for the phone row (Dec 11, 2026 — Troy: call
+     AND text from the market's buyer number, in the Command Center,
+     from-number shown). Delegates to BuyerContactActions when it
+     loaded; falls back to the old tel: link when it did not, and when
+     the buyer's state has no buyer number yet (KC/Cleveland).
+     Master Buyers records carry NO DNC flag, so no DNC block is
+     possible here — the composer warns Troy to confirm before
+     sending. The buyer name rides URL-encoded so a quote in a name
+     cannot break the Text button's onclick attribute. */
+  function mbPhoneActions(b) {
+    var raw = String((b && b.p) || '').replace(/\D/g, '');
+    if (!raw) return '—';
+    var e164 = raw.length === 10 ? '+1' + raw : (raw.length === 11 && raw.charAt(0) === '1' ? '+' + raw : '');
+    if (!e164) return esc(String(b.p));
+    var A = (typeof window !== 'undefined' && window.BuyerContactActions) || (typeof globalThis !== 'undefined' && globalThis.BuyerContactActions) || (typeof BuyerContactActions !== 'undefined' ? BuyerContactActions : null);
+    if (!A) return '<a href="tel:' + esc(e164) + '" style="color:#00d4ff">' + esc(String(b.p)) + '</a>';
+    var nameEnc = '';
+    try { nameEnc = encodeURIComponent(String((b && b.n) || '')).replace(/'/g, '%27'); } catch (e) { nameEnc = ''; }
+    // encodeURIComponent leaves ' unescaped — a name like O'Brien
+    // would terminate the Text button's single-quoted JS string.
+    return A.actionsHtml({
+      phone: e164, dnc: false,
+      dealState: '', buyerState: (b && b.s) || '',
+      textOnclick: "mbTextBuyer('" + e164 + "', '" + nameEnc + "', '" + esc(String((b && b.s) || '')) + "')"
+    });
+  }
+
   /* Full buyer detail HTML for the modal body. opts: { rank, total,
      globalIndex, verifiedBadge } — verifiedBadge is the dashboard's own
      ✅ markup (or ''), passed in so this module stays data-only.
@@ -138,7 +165,7 @@
     var pills = pillsHtml(b);
     if (pills || opts.verifiedBadge) h += '<div style="margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">' + pills + (opts.verifiedBadge || '') + '</div>';
     h += '<div style="margin-top:10px">';
-    h += kvRow('📞 Phone', b.p ? '<a href="tel:+1' + esc(String(b.p).replace(/\D/g, '')) + '" style="color:#00d4ff">' + esc(String(b.p)) + '</a>' : '—');
+    h += kvRow('📞 Phone', mbPhoneActions(b));
     h += kvRow('📍 City / State / ZIP', place ? esc(place) : '—');
     h += '</div>';
     if (isLandlord(b)) {

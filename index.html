@@ -18,11 +18,8 @@
 <script src="assets/buyer-map-data.js"></script>
 <script src="assets/buyer-map.js"></script>
 <script src="assets/buyer-detail.js"></script>
-<!-- Credit diet (Dec 10, 2026): buyer-portfolio-data.js is 13.2 MB and
-     was downloaded + parsed on EVERY dashboard load, though only a
-     buyer detail / portfolio open ever reads it. It now lazy-loads
-     once, on first buyer detail or portfolio open (loadBuyerPortfolioData
-     below) — same data, same screens, nothing removed. -->
+<script src="assets/buyer-contact-actions.js"></script>
+<script src="assets/buyer-portfolio-data.js"></script>
 <script src="assets/buyer-portfolio.js"></script>
 <script src="assets/mail.js"></script>
 <script src="assets/esign.js"></script>
@@ -597,23 +594,6 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
   .content{overflow-x:hidden}
   .search-box input{min-width:0!important}
   #ccPushHealth{order:5}
-  /* Dec 10, 2026 live miss (11:15 PM, phone): Recent Leads STATUS
-     clipped at the right edge — nowrap badges + 12px cell padding
-     made the 5 columns wider than the phone, and the wrap scrolled
-     the status off screen. Fixed layout with real column shares,
-     badges wrap, nothing hidden and no sideways scroll needed. */
-  table.recent-leads{table-layout:fixed!important;font-size:12px!important}
-  table.recent-leads th,table.recent-leads td{padding:8px 6px!important;white-space:normal!important;overflow-wrap:break-word;vertical-align:top}
-  table.recent-leads .badge{white-space:normal!important;padding:2px 7px!important}
-  /* Dec 10, 2026 11:35 PM live check: ADDED header wrapped "ADDE/D"
-     at 13%. Headers never break mid-word; shares rebalanced so
-     STATUS and ADDED both fit whole, address still widest. */
-  table.recent-leads th{white-space:nowrap!important;overflow-wrap:normal!important;letter-spacing:.02em;padding:8px 4px!important}
-  table.recent-leads th:nth-child(1){width:30%}
-  table.recent-leads th:nth-child(2){width:16%}
-  table.recent-leads th:nth-child(3){width:18%}
-  table.recent-leads th:nth-child(4){width:18%}
-  table.recent-leads th:nth-child(5){width:18%}
 }
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
@@ -854,7 +834,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
         <div class="sec-title">🕐 Recent Searches</div>
         <div class="rs-list" id="recentSearches"><div class="rs-item"><span class="meta">No recent searches yet</span></div></div>
         <div class="sec-title">📁 Recent Leads</div>
-        <div class="tbl-wrap"><table class="recent-leads"><thead><tr><th>Address</th><th>Market</th><th>Signal</th><th>Status</th><th>Added</th></tr></thead><tbody id="recentLeadsBody"><tr><td colspan="5" style="text-align:center;color:var(--muted)">No leads yet — paste some in!</td></tr></tbody></table></div>
+        <div class="tbl-wrap"><table><thead><tr><th>Address</th><th>Market</th><th>Signal</th><th>Status</th><th>Added</th></tr></thead><tbody id="recentLeadsBody"><tr><td colspan="5" style="text-align:center;color:var(--muted)">No leads yet — paste some in!</td></tr></tbody></table></div>
       </div>
 
       <!-- PASTE LEADS TAB -->
@@ -941,6 +921,18 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
         <div class="card" style="max-width:680px;margin:0 auto;position:relative">
           <button class="btn small ghost" style="position:absolute;top:12px;right:12px" onclick="closeBuyerProfile()">✕ Close</button>
           <div id="bmProfileBody"></div>
+        </div>
+      </div>
+
+      <!-- BUYER TEXT COMPOSER (Dec 11, 2026) — one tap on a buyer card's
+           Text button opens this, prefilled with the deal-room link,
+           sending from the market's buyer number. Troy is on the phone
+           with the buyer; the buyer asked for the pictures; the link
+           goes out while they're still talking. -->
+      <div id="bmTextOverlay" style="display:none;position:fixed;inset:0;background:rgba(4,8,16,.78);z-index:1300;overflow-y:auto;padding:22px 14px" onclick="if(event.target===this)closeBmTextComposer()">
+        <div class="card" style="max-width:640px;margin:0 auto;position:relative">
+          <button class="btn small ghost" style="position:absolute;top:12px;right:12px" onclick="closeBmTextComposer()">✕ Close</button>
+          <div id="bmTextBody"></div>
         </div>
       </div>
 
@@ -4335,6 +4327,9 @@ async function runBuyerMatch(prefill){
     }
     status.innerHTML = `✅ <strong>${d.total}</strong> investors buy here — showing top ${bmResults.length} matches for <strong>${esc(address)}</strong>${price ? ' at $' + price.toLocaleString() : ''}`;
     results.innerHTML = bmResults.map((b,i)=>{
+      // Dec 11, 2026 — first NON-DNC phone. If every phone is DNC the
+      // fallback is still a DNC phone, and bmCallTextButtons renders it
+      // as a disabled "📵 DNC" label — never an enabled Call link.
       const ph = (b.phones||[]).find(p=>!p.dnc) || (b.phones||[])[0];
       return `<div class="card" style="display:flex;gap:14px;align-items:center;padding:12px 14px;margin-bottom:10px;cursor:pointer" onclick="openBuyerProfile(${i})">
         <div style="flex-shrink:0">${bmRing(b.score)}</div>
@@ -4347,7 +4342,7 @@ async function runBuyerMatch(prefill){
         <div style="text-align:right;font-size:12px;color:var(--muted);flex-shrink:0">
           <div>🏘️ <strong style="color:var(--text)">${b.portfolioCount}</strong> properties</div>
           <div>💵 Avg <strong style="color:var(--text)">$${(b.avgPurchase||0).toLocaleString()}</strong></div>
-          ${ph ? `<div style="margin-top:4px"><a class="btn small" href="tel:+1${ph.phone.replace(/\D/g,'')}" onclick="event.stopPropagation()" style="text-decoration:none">📞 ${esc(ph.phone)}</a></div>` : '<div style="margin-top:4px">No phone on file</div>'}
+          ${ph ? `<div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">${bmCallTextButtons(b, ph, i)}</div>` : '<div style="margin-top:4px">No phone on file</div>'}
         </div>
       </div>`;
     }).join('');
@@ -4355,9 +4350,32 @@ async function runBuyerMatch(prefill){
     status.innerHTML = `<span style="color:var(--red)">Buyer Match failed: ${esc(e.message)}</span>`;
   }
 }
+/* Buyer-card Call + Text buttons (Dec 11, 2026 — Troy: call AND text
+   from the market's buyer number, in the Command Center, from-number
+   shown; DNC = no Call, no Text). Delegates to
+   assets/buyer-contact-actions.js; if that module failed to load, the
+   card falls back to the old tel: link rather than a dead button. */
+let bmProfileIndex = -1;
+function bmCallTextButtons(b, ph, i){
+  if(!ph) return '';
+  var digits = String(ph.phone || '').replace(/\D/g, '');
+  var e164 = digits.length === 10 ? '+1' + digits : (digits.length === 11 && digits.charAt(0) === '1' ? '+' + digits : '');
+  if (typeof BuyerContactActions !== 'undefined' && BuyerContactActions.actionsHtml) {
+    return BuyerContactActions.actionsHtml({
+      phone: ph.phone, dnc: ph.dnc === true,
+      dealState: (bmSubject && bmSubject.state) || '',
+      buyerState: (b && b.state) || '',
+      textOnclick: e164 ? ("bmTextBuyer(" + i + ", '" + e164 + "')") : ''
+    });
+  }
+  if (ph.dnc === true) return '<span class="btn small" style="opacity:.55;cursor:not-allowed">📵 DNC — do not call/text</span>';
+  if (!e164) return '';
+  return '<a class="btn small" href="tel:' + e164 + '" onclick="event.stopPropagation()" style="text-decoration:none">📞 ' + esc(ph.phone) + '</a>';
+}
 function openBuyerProfile(i){
   const b = bmResults[i]; if(!b) return;
-  const phones = (b.phones||[]).map(p=>`<div style="display:flex;justify-content:space-between;align-items:center;background:var(--panel2,#16233c);border:1px solid var(--line,#22345a);border-radius:10px;padding:8px 10px;margin-bottom:6px"><span>📱 ${esc(p.phone)} <span style="color:var(--muted);font-size:12px">${esc(p.type||'')}</span> ${p.dnc?'<span class="badge gray" style="font-size:10px">📵 DNC</span>':'<span class="badge green" style="font-size:10px">✅ OK to call</span>'}</span><a class="btn small" href="tel:+1${p.phone.replace(/\D/g,'')}" style="text-decoration:none">📞 Call</a></div>`).join('') || '<p style="color:var(--muted);font-size:13px">No phone numbers on file for this buyer yet.</p>';
+  bmProfileIndex = i;
+  const phones = (b.phones||[]).map(p=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:var(--panel2,#16233c);border:1px solid var(--line,#22345a);border-radius:10px;padding:8px 10px;margin-bottom:6px"><span>📱 ${esc(p.phone)} <span style="color:var(--muted);font-size:12px">${esc(p.type||'')}</span> ${p.dnc?'<span class="badge gray" style="font-size:10px">📵 DNC</span>':'<span class="badge green" style="font-size:10px">✅ OK to call</span>'}</span><span style="display:flex;gap:6px;flex-wrap:wrap">${bmCallTextButtons(b, p, i)}</span></div>`).join('') || '<p style="color:var(--muted);font-size:13px">No phone numbers on file for this buyer yet.</p>';
   const emails = (b.emails||[]).map(e=>`<div style="font-size:13px;margin-bottom:4px">✉️ <a href="mailto:${esc(e)}" style="color:var(--accent)">${esc(e)}</a></div>`).join('') || '<p style="color:var(--muted);font-size:13px">No email on file.</p>';
   document.getElementById('bmProfileBody').innerHTML = `
     <div style="display:flex;gap:14px;align-items:center;margin-bottom:6px">${bmRing(b.score)}<div><div style="font-size:18px;font-weight:800">${esc(b.name)}</div><div style="color:var(--muted);font-size:13px;text-transform:capitalize">${esc(b.city||'')}${b.state?', ':''}${esc(b.state||'')} ${esc(b.zip||'')}</div><div style="margin-top:4px">${bmBadges(b)}</div></div></div>
@@ -4379,6 +4397,164 @@ function openBuyerProfile(i){
   loadBuyerAssignment(b);
 }
 function closeBuyerProfile(){ document.getElementById('bmProfileOverlay').style.display = 'none'; }
+
+/* ---- Buyer text composer (Dec 11, 2026 — Troy) ----
+   One tap on a buyer card's Text button opens the composer for THAT
+   buyer, prefilled with the deal-room buyer link, sending from the
+   market's buyer number. Flow: on the phone with the buyer from the
+   market number, buyer says "send me the picture", Troy taps Text,
+   the link goes out while they're still talking. The send is action
+   'send-requested' on cc-buyer-blast — a one-to-one buyer-requested
+   send, logged as such, never a blast. No bulk texting from these
+   buttons: one buyer at a time, only after they ask. */
+let bmTextCtx = null;   // { to, name, deal, roomLink, photoUrl, market, from, sent }
+let bmTextSending = false;
+function bmNormAddr(a){ return String(a || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+/* Deal for the composer, in order: the approved Buyer Blast for this
+   address, the blast form's current deal, the newest matching blast in
+   history (survives a reload — the 2224 approved blast lives there),
+   else the Buyer Match subject with no fee/link (Send stays disabled
+   until the deal is approved, so nothing goes out link-less). */
+function bmResolveTextDeal(){
+  var subjAddr = bmNormAddr(bmSubject && bmSubject.address);
+  var pick = function (deal, roomLink, photoUrl) {
+    if (!deal) return null;
+    return { deal: deal, roomLink: roomLink || '', photoUrl: photoUrl || '' };
+  };
+  if (bbApprovedBlast && bbApprovedBlast.deal && (!subjAddr || bmNormAddr(bbApprovedBlast.deal.address) === subjAddr)) {
+    return pick(bbApprovedBlast.deal, bbApprovedBlast.roomLink, bbApprovedBlast.photoUrl);
+  }
+  if (bbDeal && (!subjAddr || bmNormAddr(bbDeal.address) === subjAddr)) {
+    return pick(bbDeal, bbRoomLink, bbPhotoUrl);
+  }
+  try {
+    var hist = bbLoadHistory();
+    for (var h = 0; h < hist.length; h++) {
+      var e = hist[h];
+      if (e && e.deal && (!subjAddr || bmNormAddr(e.deal.address) === subjAddr)) return pick(e.deal, e.roomLink, e.photoUrl);
+    }
+  } catch (err) { /* history is best-effort; fall through to subject */ }
+  if (bmSubject && bmSubject.address) {
+    return pick({ address: bmSubject.address, city: bmSubject.city || '', state: bmSubject.state || '', zip: bmSubject.zip || '', price: bmSubject.price || 0, assignmentFee: 0, arv: 0 }, '', '');
+  }
+  return null;
+}
+/* Exact client-side mirror of the server's renderSmsBlast (same field
+   order, same punctuation) so the preview IS the text that sends.
+   Notes are capped at 200 chars, exactly like the server's cleanStr. */
+function bmPreviewMessage(deal, roomLink, note){
+  var d = deal || {};
+  var loc = [d.city, d.state, d.zip].filter(Boolean).join(' ');
+  var specs = [];
+  if (d.beds) specs.push(d.beds + 'bd');
+  if (d.baths) specs.push(d.baths + 'ba');
+  if (d.sqft) specs.push(Number(d.sqft).toLocaleString() + ' sqft');
+  if (d.propType && d.propType !== 'Single Family') specs.push(d.propType);
+  var msg = '🏠 OFF-MARKET DEAL: ' + (d.address || '') + (loc ? ', ' + loc : '') + (specs.length ? ' — ' + specs.join('/') : '') + '.';
+  if (d.price) msg += ' Asking ' + bbMoney(d.price) + '.';
+  if (d.arv) msg += ' ARV ' + bbMoney(d.arv) + '.';
+  var n = String(note == null ? (d.notes || '') : note).slice(0, 200).trim();
+  if (n) msg += ' ' + n;
+  if (roomLink) msg += ' See photos + details: ' + roomLink + '.';
+  msg += ' Reply INTERESTED. — Direct Property Buyers';
+  return msg;
+}
+function bmRenderTextPreview(){
+  var el = document.getElementById('bmTextPreview');
+  var noteEl = document.getElementById('bmTextNote');
+  if (!el || !bmTextCtx || !bmTextCtx.deal) return;
+  el.textContent = bmPreviewMessage(bmTextCtx.deal, bmTextCtx.roomLink, noteEl ? noteEl.value : '');
+}
+function bmOpenTextComposer(o){
+  var resolved = bmResolveTextDeal();
+  var deal = resolved ? resolved.deal : null;
+  var roomLink = resolved ? resolved.roomLink : '';
+  var photoUrl = resolved ? resolved.photoUrl : '';
+  var dealState = (deal && deal.state) || (bmSubject && bmSubject.state) || o.buyerState || '';
+  var from = (typeof BuyerContactActions !== 'undefined') ? BuyerContactActions.fromForState(dealState) : '';
+  var market = (typeof BuyerContactActions !== 'undefined') ? BuyerContactActions.marketForState(dealState) : '';
+  var feeOk = !!(deal && Number(deal.assignmentFee) > 0);
+  var linkOk = !!roomLink;
+  var canSend = !!(from && deal && feeOk && linkOk);
+  bmTextCtx = { to: o.to, name: o.name || '', deal: deal, roomLink: roomLink, photoUrl: photoUrl, market: market, from: from, sent: false };
+  bmTextSending = false;
+  var fromLine = from
+    ? 'From: <strong>' + esc(BuyerContactActions.formatPhone(from)) + '</strong> <span style="color:var(--muted)">(the ' + esc(market === 'florida' ? 'Jacksonville' : (market || 'market')) + ' buyer number — same number you called from)</span>'
+    : '<span style="color:var(--red)">No buyer number for this market yet — buy one before texting buyers here.</span>';
+  var warn = '';
+  if (!deal) warn += '<div style="background:#3a2b00;border:1px solid #8a6d1a;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px">⚠️ No deal on screen — run Buyer Match for the house first, or approve its Buyer Blast deal, so the text has the deal-room link.</div>';
+  else if (!linkOk) warn += '<div style="background:#3a2b00;border:1px solid #8a6d1a;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px">⚠️ No deal-room link yet for this house — approve the Buyer Blast deal first so the photos link exists. <button class="btn small" onclick="closeBmTextComposer();showPage(\'blast\')">Open Buyer Blast</button></div>';
+  if (deal && !feeOk) warn += '<div style="background:#3a2b00;border:1px solid #8a6d1a;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px">⚠️ Assignment fee is missing on this deal — set it on the Buyer Blast tab before a text can go out. <button class="btn small" onclick="closeBmTextComposer();showPage(\'blast\')">Open Buyer Blast</button></div>';
+  if (o.dncNote) warn += '<div style="background:#3a2b00;border:1px solid #8a6d1a;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px">⚠️ DNC status is not on file for Master Buyers — confirm this buyer is OK to text before sending.</div>';
+  var body = '<div style="font-size:17px;font-weight:800;margin-bottom:4px">💬 Text buyer</div>'
+    + '<div style="font-size:13px;color:var(--muted);margin-bottom:12px">To: <strong style="color:var(--text)">' + esc(o.name || '') + (o.name ? ' · ' : '') + esc(o.to || '') + '</strong><br>' + fromLine + '</div>'
+    + (deal ? '<div style="font-size:13px;margin-bottom:12px">🏠 <strong>' + esc(deal.address || '') + '</strong>' + (deal.price ? ' — Asking ' + esc(bbMoney(deal.price)) : '') + (deal.arv ? ' · ARV ' + esc(bbMoney(deal.arv)) : '') + '</div>' : '')
+    + warn
+    + '<div class="lbl">Message — this exact text sends' + (photoUrl ? ' (house photo attached as MMS)' : '') + '</div>'
+    + '<div id="bmTextPreview" style="background:var(--panel2,#16233c);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.6;margin-bottom:12px;word-break:break-word"></div>'
+    + '<div class="lbl">Add a line while you\'re on the phone (optional)</div>'
+    + '<input class="field" id="bmTextNote" maxlength="200" placeholder="e.g. Great talking — here are the photos" style="width:100%;margin-bottom:4px" oninput="bmRenderTextPreview()" value="' + esc(deal && deal.notes ? String(deal.notes).slice(0, 200) : '') + '" />'
+    + '<div id="bmTextStatus" style="font-size:13px;margin:8px 0;min-height:18px"></div>'
+    + '<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" id="bmTextSendBtn" ' + (canSend ? '' : 'disabled style="opacity:.5;cursor:not-allowed"') + ' onclick="bmSendRequestedText()">📤 Send text' + (from ? ' from ' + esc(BuyerContactActions.formatPhone(from)) : '') + '</button><button class="btn ghost" onclick="closeBmTextComposer()">Cancel</button></div>'
+    + '<div style="font-size:12px;color:var(--muted);margin-top:12px">One buyer only. Logged as buyer-requested — the buyer asked for the photos on the call. Not a blast, no list is touched.</div>';
+  document.getElementById('bmTextBody').innerHTML = body;
+  bmRenderTextPreview();
+  document.getElementById('bmTextOverlay').style.display = 'block';
+}
+function closeBmTextComposer(){
+  document.getElementById('bmTextOverlay').style.display = 'none';
+  bmTextSending = false;
+}
+/* Buyer Match card / profile Text button. DNC is re-checked here (belt
+   and braces — the button must not exist for a DNC number, but a stale
+   render must never send). */
+function bmTextBuyer(i, phoneE164){
+  var b = bmResults[i];
+  if (!b) { toast('Buyer not found'); return; }
+  var digits = String(phoneE164 || '').replace(/\D/g, '');
+  var ph = (b.phones || []).find(function (p) { return String(p.phone || '').replace(/\D/g, '') === digits; });
+  if (!ph) ph = (b.phones || [])[0];
+  if (!ph) { toast('No phone on file for this buyer'); return; }
+  if (ph.dnc === true) { toast('📵 DNC — do not text this number'); return; }
+  bmOpenTextComposer({ to: phoneE164, name: b.name || '', dncNote: false });
+}
+/* Master Buyers detail Text button. Master Buyers records carry no DNC
+   flag, so the composer warns to confirm before sending (see
+   bmOpenTextComposer dncNote). Name rides URL-encoded so quotes in a
+   buyer name cannot break the onclick attribute. */
+function mbTextBuyer(phoneE164, nameEnc, state){
+  var name = '';
+  try { name = decodeURIComponent(nameEnc || ''); } catch (e) { name = ''; }
+  bmOpenTextComposer({ to: phoneE164, name: name, dncNote: true, buyerState: state || '' });
+}
+async function bmSendRequestedText(){
+  if (bmTextSending || !bmTextCtx || bmTextCtx.sent) return;
+  var ctx = bmTextCtx;
+  var statusEl = document.getElementById('bmTextStatus');
+  if (!ctx.deal || !ctx.roomLink || !ctx.from) {
+    if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">Cannot send yet — the deal, its room link, and the market buyer number are all required.</span>';
+    return;
+  }
+  var noteEl = document.getElementById('bmTextNote');
+  var note = noteEl ? noteEl.value.slice(0, 200).trim() : '';
+  var deal = Object.assign({}, ctx.deal, { market: ctx.market, roomLink: ctx.roomLink, photoUrl: ctx.photoUrl || '', notes: note });
+  bmTextSending = true;
+  var btn = document.getElementById('bmTextSendBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+  try {
+    var r = await fetch('/.netlify/functions/cc-buyer-blast', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'send-requested', confirm: true, channel: 'sms', to: ctx.to, deal: deal }) });
+    var d = {};
+    try { d = await r.json(); } catch (e) { d = {}; }
+    if (!r.ok) throw new Error((d && d.error) || ('Send failed (' + r.status + ')'));
+    ctx.sent = true;
+    if (statusEl) statusEl.innerHTML = '<span style="color:var(--green,#22c55e)">✅ Sent from ' + esc(BuyerContactActions.formatPhone(ctx.from)) + ' — logged as buyer-requested, not a blast.</span>';
+    if (btn) btn.textContent = '✅ Sent';
+  } catch (e) {
+    bmTextSending = false;
+    if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">Send failed: ' + esc(e.message) + ' — nothing was texted. Try again.</span>';
+    if (btn) { btn.disabled = false; btn.textContent = '📤 Send text'; }
+  }
+}
 /* Buyer-side assignment (Dec 10, 2026 — Command Center only). This
    panel used to look the buyer up in an outside system by phone and
    offer a send from fields stored there. That lookup is gone.
@@ -4786,23 +4962,6 @@ function mbFocusBuyer(globalIndex){
    Opens for the buyer at globalIndex in window._mbResults — the SAME
    index the map pin popup and the list row use, so list / detail / map
    always resolve to the same record. ---- */
-/* Credit diet (Dec 10, 2026): the 13.2 MB portfolio data file loads
-   once, the first time a buyer detail or portfolio actually needs
-   it — never on dashboard load. Concurrent callers join one load;
-   a failed load clears the promise so the next open retries. */
-let _pfDataPromise = null;
-function loadBuyerPortfolioData(){
-  if(typeof window.BUYER_PORTFOLIO_DATA !== 'undefined') return Promise.resolve(window.BUYER_PORTFOLIO_DATA);
-  if(_pfDataPromise) return _pfDataPromise;
-  _pfDataPromise = new Promise((resolve) => {
-    const s = document.createElement('script');
-    s.src = 'assets/buyer-portfolio-data.js';
-    s.onload = () => resolve(window.BUYER_PORTFOLIO_DATA || null);
-    s.onerror = () => { _pfDataPromise = null; resolve(null); };
-    document.head.appendChild(s);
-  });
-  return _pfDataPromise;
-}
 function mbOpenDetail(globalIndex){
   const results = window._mbResults || [];
   if(globalIndex == null || globalIndex < 0 || globalIndex >= results.length) return;
@@ -4820,15 +4979,6 @@ function mbOpenDetail(globalIndex){
     ? BuyerDetail.detailHtml(b, { rank: globalIndex + 1, total: results.length, globalIndex: globalIndex, verifiedBadge: mbVerifiedBadge(b), portfolioCount: pfCount })
     : '<p style="color:var(--muted)">Buyer detail did not load.</p>';
   modal.classList.add('open');
-  /* Credit diet: first detail open pulls the portfolio data in the
-     background and re-renders THIS buyer once it lands, so the
-     portfolio count appears without Troy reopening anything. Only
-     if the same modal is still open on the same buyer. */
-  if(pfCount === null && typeof window.BUYER_PORTFOLIO_DATA === 'undefined'){
-    loadBuyerPortfolioData().then((d) => {
-      if(d && modal.classList.contains('open') && title && title.textContent === (b.n || 'Buyer Detail')) mbOpenDetail(globalIndex);
-    });
-  }
 }
 function mbCloseDetail(){
   const m = document.getElementById('mbDetailModal');
@@ -4899,12 +5049,9 @@ function mbShowOnMap(globalIndex){
    numbered pins, and the popup says "Value not on file". Properties
    with no ZIP on file are list-only, never placed on the map. ---- */
 let mbPfGlobalIndex = null, mbPfView = 'list', mbPfMap = null, mbPfTileLayer = null, mbPfCluster = null, mbPfTiles = 'street', mbPfProps = [];
-async function mbOpenPortfolio(globalIndex){
+function mbOpenPortfolio(globalIndex){
   const results = window._mbResults || [];
   if(globalIndex == null || globalIndex < 0 || globalIndex >= results.length) return;
-  /* Credit diet: portfolio data is lazy now — wait for the one-time
-     load instead of calling it missing. */
-  if(typeof window.BUYER_PORTFOLIO_DATA === 'undefined'){ toast('Loading portfolio…'); await loadBuyerPortfolioData(); }
   if(typeof BuyerPortfolio === 'undefined' || typeof window.BUYER_PORTFOLIO_DATA === 'undefined'){ toast('Portfolio data did not load.'); return; }
   const b = results[globalIndex];
   const port = BuyerPortfolio.lookup(b.n, window.BUYER_PORTFOLIO_DATA);
@@ -5137,7 +5284,7 @@ const BB_MARKET_SENDERS = {
   alabama: '205-880-9829',
   carolina: '252-751-1885',
   indianapolis: '317-463-6743',
-  jacksonville: '904-561-1969',
+  jacksonville: '904-561-1969', // Dec 11, 2026 — Jacksonville buyer number purchased; tab sends marketKey 'jacksonville', server folds to florida
 };
 let bbDeal = null;
 let bbMatches = [];   // textable buyers, ranked (each has .mobile)
@@ -5200,7 +5347,7 @@ function bbDraftMessage(){
   if(d.propType && d.propType !== 'Single Family') specs.push(d.propType);
   let msg = '🏠 ' + bits[0] + (specs.length ? ' — ' + specs.join('/') : '') + '.';
   if(d.price) msg += ' Asking ' + bbMoney(d.price) + '.';
-  if(d.arv) msg += ' ARV about ' + bbMoney(d.arv) + '.';
+  if(d.arv) msg += ' ARV ' + bbMoney(d.arv) + '.';
   if(d.notes) msg += ' ' + d.notes.trim();
   if(bbRoomLink) msg += ' See photos + details: ' + bbRoomLink + '.';
   msg += ' Reply INTERESTED. — Direct Property Buyers';
@@ -5708,14 +5855,38 @@ function bbRenderHistory(){
   const el = document.getElementById('bbHistory');
   if(!el) return;
   if(!hist.length){ el.innerHTML = '<p style="color:var(--muted);font-size:13px">No blasts yet. Approved blasts are logged here for your records.</p>'; return; }
-  el.innerHTML = hist.map(h => {
+  el.innerHTML = hist.map((h, idx) => {
     const when = new Date(h.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     return '<div class="card" style="padding:12px 14px;margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
       '<div><strong>' + esc(h.deal.address || '') + '</strong> <span style="color:var(--muted);font-size:12px">' + esc(h.deal.market || '') + ' · ' + when + '</span></div>' +
-      '<span class="badge ' + (h.status.indexOf('APPROVED') === 0 ? 'orange' : 'green') + '" style="font-size:10px">' + esc(h.status) + '</span></div>' +
+      '<span style="display:flex;gap:6px;align-items:center"><span class="badge ' + (h.status.indexOf('APPROVED') === 0 ? 'orange' : 'green') + '" style="font-size:10px">' + esc(h.status) + '</span><button class="btn small ghost" style="color:#f87171;border-color:#f87171" onclick="bbDeleteHistory(' + idx + ')" title="Remove this entry from Blast History on this browser">🗑️ Delete</button></span></div>' +
       '<div style="font-size:13px;color:var(--muted);margin-top:6px">' + h.recipients.length + ' recipients · ' + h.message.length + ' chars · ' + bbSegCount(h.message) + ' segment(s)' + (h.photoUrl ? ' · 📷 photo (MMS)' : ' · no photo') + (h.roomLink ? ' · 🏘️ <a href="' + esc(h.roomLink) + '" target="_blank" style="color:var(--accent)">deal room</a>' : '') + '</div>' +
       '<details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:var(--accent)">View message</summary><div style="font-size:13px;margin-top:6px;white-space:pre-wrap">' + esc(h.message) + '</div></details></div>';
   }).join('');
+}
+/* Delete ONE Blast History entry (Dec 11, 2026 — Troy: the duplicate
+   2224 entry, Dec 11 5:23 PM, 0 photos, must go; the good 5:26 PM
+   entry stays). History is per-browser localStorage — this removes the
+   entry here only; the server-side deal room is NOT touched (delete
+   that from Deal Rooms, which already has its own 🗑 Delete button,
+   if it should go too). The confirm names the entry — address, time,
+   status, recipients, photo — so the good one is never deleted by
+   mistake. Never sends anything. */
+function bbDeleteHistory(idx){
+  var hist = bbLoadHistory();
+  var h = hist[idx];
+  if(!h) return;
+  var when = '';
+  try { when = new Date(h.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { when = String(h.at || ''); }
+  var label = (h.deal && h.deal.address ? h.deal.address : 'this entry') + ' — ' + when + ' · ' + (h.status || '') + ' · ' + (h.recipients ? h.recipients.length : 0) + ' recipients' + (h.photoUrl ? ' · with photo' : ' · NO photo');
+  if(!confirm('Delete this Blast History entry?\n\n' + label + '\n\nThis only removes the history entry on this browser. The deal room itself stays until deleted from Deal Rooms. This cannot be undone.')) return;
+  hist.splice(idx, 1);
+  try { localStorage.setItem('bbBlastHistory', JSON.stringify(hist.slice(0, 50))); } catch (e) {}
+  // If the deleted entry was the staged approved blast, unstage it —
+  // its Send button must not survive the entry it came from.
+  if (bbApprovedBlast && h.id && bbApprovedBlast.id === h.id) { bbApprovedBlast = null; }
+  bbRenderHistory();
+  toast('Blast History entry deleted');
 }
 /* Render blast history whenever the page opens. */
 const _bbShowPage = showPage;
@@ -9042,11 +9213,7 @@ document.addEventListener('DOMContentLoaded', function(){
   // The badge is recomputed on a tick, not just on load (Nov 28,
   // 2026 — sweep defect 5): a badge read once at 8 PM is stale by
   // 9 PM. A failed tick reads as 0, never as the old number.
-  // Credit diet (Dec 10, 2026): same 60 s bell pace while visible,
-  // no fetches from a hidden tab, immediate catch-up on return.
-  // The panel Refresh button stays immediate, push is untouched.
-  setInterval(function(){ if(!document.hidden) loadCcBell(); }, 60000);
-  document.addEventListener('visibilitychange', function(){ if(!document.hidden) loadCcBell(); });
+  setInterval(loadCcBell, 60000);
   applyTheme(); // theme before anything renders
   loadState();
   updateProviderStatus();

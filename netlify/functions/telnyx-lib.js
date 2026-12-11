@@ -26,7 +26,7 @@ const SENDER_POOLS = {
   carolina: ['+12525387760', '+12523243038', '+12522623080', '+12525092142', '+12528097976'], // 252 — purchased Nov 25, 2026 (Order 0002f7f5-772e-4f42-b934-a5cbb5875d49)
   kansascity: [], // 816 — fill after purchase
   cleveland: [], // 216 — fill after purchase
-  florida: [], // 904 — fill after purchase
+  florida: ['+19045611969'], // 904 — Jacksonville buyer number, purchased Dec 11, 2026 (Troy order, Dec 11 ~6:08 PM ET: call AND text Jacksonville buyers from it). DELIBERATE EXCEPTION to the Nov 16 rule below: Florida has no seller queue (Jacksonville seller market is INACTIVE) and no separate buyer-blast number was bought, so the one 904 rides BOTH pools — dial-out caller ID and buyer-blast sender — on Troy's explicit order. Do not "fix" this by removing it from either pool without Troy's say-so.
   alabama: ['+12059739511', '+12059739467', '+12058789454', '+12059279237', '+12059907274'], // 205 — purchased Dec 3, 2026 (Order 18da5df1-3047-4d5d-b287-05dec01b93eb)
 };
 
@@ -38,7 +38,18 @@ const SENDER_POOLS = {
 // number). cc-buyer-blast.js sends from the market's entry here when
 // one exists, and falls back to the market's SENDER_POOLS round-robin
 // when it does not (kansascity / cleveland have no dedicated
-// buyer-blast number yet; florida 904 added Dec 11, 2026). Inbound voice on these numbers is MEANT to
+// buyer-blast number yet). EXCEPTION, Dec 11, 2026: florida's 904 IS
+// in SENDER_POOLS too (see above) — Troy ordered the one purchased
+// 904 to be both the Jacksonville dial-out caller ID and the buyer
+// text sender, and Florida has no seller queue to protect. The OTHER
+// three buyer numbers below deliberately stay OUT of SENDER_POOLS:
+// Alabama / Carolina / Indianapolis seller queues are LIVE, and
+// seller rotation round-robins SENDER_POOLS — putting a buyer number
+// in would let seller calls/texts go out from it. Buyer-card calls
+// from those numbers are allowed by the cc-call-api owned-check
+// instead (it accepts BUYER_BLAST_SENDERS as a valid caller-chosen
+// `from`), so they never enter seller rotation.
+// Inbound voice on these numbers is MEANT to
 // forward to Troy's buyers-only number (203) 565-7810 (the HighLevel
 // setup) — the Telnyx portal rejects that switch on Call Control
 // numbers as of Dec 3, 2026, so it is not live yet; separate fix, not
@@ -47,7 +58,7 @@ const BUYER_BLAST_SENDERS = {
   alabama: '+12058809829', // 205 — Alabama buyer blast (Graysville, AL)
   carolina: '+12527511885', // 252 — Greenville NC buyer blast
   indianapolis: '+13174636743', // 317 — Indianapolis buyer blast
-  florida: '+19045611969', // 904 — Jacksonville FL buyer blast, purchased Dec 11, 2026 (Command Center Voice / Seller Outreach). Buyer-only: NEVER in SENDER_POOLS.florida, which stays [] (Florida seller sends fail closed).
+  florida: '+19045611969', // 904 — Jacksonville buyer blast / buyer text sender, purchased Dec 11, 2026 (Troy order)
 };
 
 const MARKET_AREA_CODES = {
