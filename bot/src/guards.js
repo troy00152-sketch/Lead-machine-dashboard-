@@ -497,6 +497,44 @@ function isCoOwnerNoAgree(rawText) {
   return COOWNER_NO_AGREE_PATTERNS.some((re) => re.test(text));
 }
 
+// WORKING-WITH-SOMEONE seal (Dec 11, 2026, CHRISTOPHER SUK, Birmingham):
+// "I'm in the process of working with someone" drew THREE bot closing
+// replies (two same minute, third answering a Like reaction), no seal.
+// A seller already working with another buyer/agent/wholesaler is
+// have-offer-equivalent: the deal is spoken for — silence + DND like
+// have-offer/under-contract, never a closing, never qualifying.
+// Narrow by construction: first-person subject (or an explicit
+// buyer/agent object) required, so "my brother is working with me on
+// selling" stays live; repairs/contractor/attorney work stays live
+// ("working with someone on repairs"); "not/no longer working with
+// anyone" is a live seller again; a question aimed at us ("are you
+// working with someone?") stays live.
+const WORKING_WITH_PATTERNS = [
+  /\b(i'?m|i am|we'?re|we are|i|we)\b[^.]*\b(in the process of|already|currently|now)?\s*working with (someone|somebody|another|a buyer|an agent|a realtor|a real estate agent|a wholesaler|an investor|a company|a person|them)\b/,
+  /\b(in the process of|already|currently) working with\b/,
+  /\bworking with (another|someone else|a different) (buyer|agent|realtor|wholesaler|investor|company|person)?\b/,
+  /\bin (the )?process with (someone|somebody|another|a buyer|an agent|a realtor|a wholesaler|an investor)\b/,
+  /\b(already )?(in talks|talking|negotiating|in negotiations) with (someone|somebody|another|a buyer|an agent|a realtor|a wholesaler|an investor)\b/,
+  /\b(i|we) (already )?have (someone|somebody|a buyer|another buyer)\b[^.]*\b(working|buying|interested|on it|lined up)\b/,
+  /\b(there'?s|there is) already (a buyer|someone|somebody)\b/,
+  /\bsomeone else is (buying|taking) (it|the house|the property)\b/,
+  /\banother (buyer|investor|wholesaler) is (buying|taking|working)\b/,
+  /\b(i|we) (already )?(signed|signing) (up )?with (someone|somebody|another|a realtor|an agent|a buyer|a wholesaler|an investor|a company)\b/,
+  /\bunder contract with (someone|somebody|another|a buyer)\b/,
+];
+const WORKING_WITH_EXCLUSIONS = [
+  /\b(not|no longer|never|isn'?t|aren'?t|ain'?t|don'?t|do not|didn'?t|stopped|quit|fell through|backed out)\b[^.]*\bworking with\b/,
+  /\bworking with\b[^.]*\b(on (the )?(repairs?|roof|hvac|plumbing|electric|electrical|renovation|remodel|cleaning|cleanup|yard|lawn|painting|flooring|kitchen|bathroom)|contractor|handyman|roofer|plumber|electrician|cleaner|mover|attorney|lawyer|title company)\b/,
+  /\bworking with (a|my|our|the) (contractor|handyman|roofer|plumber|electrician|cleaner|mover|attorney|lawyer|title company|brother|sister|mom|dad|mother|father|husband|wife|son|daughter|family)\b/,
+  /^\s*(are|were|do|did|would|can|could|is|was)\b[^.]*\bworking with\b/,
+  /\bworking with (me|us)\b/,
+];
+function isWorkingWithSomeone(rawText) {
+  const text = normalize(rawText);
+  if (WORKING_WITH_EXCLUSIONS.some((re) => re.test(text))) return false;
+  return WORKING_WITH_PATTERNS.some((re) => re.test(text));
+}
+
 /**
  * Established listed seal (Dec 10, 2026, WILLIAMSMAR RE1 LLC): the
  * seller already disclosed listed/MLS in an EARLIER turn and the bot
@@ -513,10 +551,15 @@ function establishedListedSeal(history, currentText) {
   // Dec 11, 2026 (Donna Parker): an earlier auction-equivalent or
   // co-owner-won't-agree disclosure is established the same way —
   // any further inbound seals, never a second qualifying reply.
-  if (!earlier.some((t) => isListed(t) || isAuctionSale(t) || isCoOwnerNoAgree(t))) return false;
+  if (!earlier.some((t) => isListed(t) || isAuctionSale(t) || isCoOwnerNoAgree(t) || isWorkingWithSomeone(t))) return false;
   const current = normalize(currentText);
   if (NOT_LISTED_YET_PATTERNS.some((re) => re.test(current))) return false;
   if (AUCTION_EXCLUSIONS.some((re) => re.test(current))) return false;
+  // Dec 11, 2026 (Christopher Suk): "no longer working with them /
+  // not working with anyone" after an old disclosure is a live
+  // seller again — never sealed on the stale disclosure.
+  if (/\b(not|no longer|never|isn'?t|aren'?t|ain'?t|don'?t|do not|didn'?t|stopped|quit|fell through|backed out)\b[^.]*\bworking with\b/.test(current)) return false;
+  if (/\b(fell through|backed out|deal (is )?dead|no longer (under contract|with them))\b/.test(current)) return false;
   if (detectOwnOtherProperty(currentText)) return false;
   return true;
 }
@@ -865,17 +908,34 @@ function absurdPriceBranches(rawText, mao) {
 // are NOT messages needing a reply — the watchdog must never treat them
 // as unanswered inbound. Returns true for reaction-style messages.
 const REACTION_PATTERNS = [
-  /^\s*liked\s+["']/i,           // 'Liked "message text"'
-  /^\s*loved\s+["']/i,           // 'Loved "message text"'
-  /^\s*laughed at\s+["']/i,      // 'Laughed at "message text"'
-  /^\s*emphasized\s+["']/i,      // 'Emphasized "message text"'
-  /^\s*disliked\s+["']/i,        // 'Disliked "message text"'
-  /^\s*questioned\s+["']/i,      // 'Questioned "message text"'
+  // Dec 11, 2026 (Christopher Suk): the third bot closing answered a
+  // Like reaction. The old patterns only knew straight quotes —
+  // curly quotes, "Reacted 👍 to ...", emoji-only, and a bare
+  // "Like" all proceeded, AND the handler ignored the 'silence'
+  // verdict entirely (fixed in handler step 6). Siblings ship
+  // together. A tapback verb still needs a quoted message / image /
+  // end-of-message after it, so "Loved the house, want to sell"
+  // and "I liked your offer" stay live.
+  /^\s*(liked|loved|laughed at|emphasized|disliked|questioned)\s+["'“”‘’]/i,
+  /^\s*(liked|loved|laughed at|emphasized|disliked|questioned)\s+(an?|the|this|your)\s+(image|photo|picture|message|text)\b/i,
+  /^\s*(like|liked|loved|love it|thumbs up|tapback)\s*[.!]*$/i,
+  /^\s*reacted\b[^.]*\bto\b/i, // 'Reacted 👍 to "message text"'
+  /^\s*reacted with\b/i,
 ];
 
 function isReaction(rawText) {
-  const text = normalize(rawText);
-  return REACTION_PATTERNS.some((re) => re.test(text));
+  const raw = String(rawText || '').trim();
+  if (!raw) return false;
+  const text = normalize(raw);
+  if (REACTION_PATTERNS.some((re) => re.test(text))) return true;
+  // Emoji-only tapback (👍, ❤️, 😂, 👍🏽): pictographs + joiners /
+  // variation selectors / whitespace, nothing else. A lone "?" or
+  // "$" has no pictograph and stays live.
+  if (/^[\p{Extended_Pictographic}\uFE0F\u200D\u{1F3FB}-\u{1F3FF}\s]+$/u.test(raw)
+    && /\p{Extended_Pictographic}/u.test(raw)) return true;
+  // Emoji + quoted message: '👍 "message text"'
+  if (/^\p{Extended_Pictographic}[\uFE0F\u200D\p{Extended_Pictographic}]*\s+["'“”‘’]/u.test(raw)) return true;
+  return false;
 }
 
 function classifyInbound(rawText, history, opts) {
@@ -894,7 +954,8 @@ function classifyInbound(rawText, history, opts) {
     && !isSpam(rawText)
     && !isListed(rawText)
     && !isAuctionSale(rawText)
-    && !isCoOwnerNoAgree(rawText)) {
+    && !isCoOwnerNoAgree(rawText)
+    && !isWorkingWithSomeone(rawText)) {
     return { verdict: 'proceed' };
   }
   if ((!opts || opts.optout !== false) && isOptOut(rawText)) return { verdict: 'silence-dnd', category: 'opt-out' };
@@ -903,6 +964,7 @@ function classifyInbound(rawText, history, opts) {
   if ((!opts || opts.listed !== false) && isListed(rawText)) return { verdict: 'silence-dnd', category: 'listed' };
   if ((!opts || opts.listed !== false) && isAuctionSale(rawText)) return { verdict: 'silence-dnd', category: 'auction-sale' };
   if (isCoOwnerNoAgree(rawText)) return { verdict: 'silence-dnd', category: 'co-owner-no-agree' };
+  if (isWorkingWithSomeone(rawText)) return { verdict: 'silence-dnd', category: 'working-with-someone' };
   if (isDeceased(rawText)) return { verdict: 'silence-dnd', category: 'deceased' };
   if (isHostile(rawText)) return { verdict: 'silence-dnd', category: 'hostile' };
   if (isSpam(rawText)) return { verdict: 'silence-dnd', category: 'spam' };
@@ -1769,6 +1831,16 @@ const CLOSING_OUTBOUND_PATTERNS = [
   /thanks for letting me know/i,
   /if you ever need anything/i,
   /just reach out/i,
+  // Dec 11, 2026 (Christopher Suk): two DIFFERENT closings same
+  // minute — the identical-text duplicate guard could not see
+  // them. These siblings make the second one read as a closing.
+  /appreciate you (letting me know|reaching out|getting back)/i,
+  /thanks for (getting back|reaching out|the update|letting us know)/i,
+  /if you change your mind/i,
+  /wish you (the )?best/i,
+  /best of luck/i,
+  /here if you need/i,
+  /no worries at all/i,
 ];
 const POST_CLOSING_PUSHBACK_PATTERNS = [
   /\b(cannot|can'?t|can not|won'?t be able to|will not be able to|unable to)\s+(reach out|call back|call|text back|get back)\b[^.!?]{0,40}\b(another time|later|again)\b/,
@@ -1789,6 +1861,40 @@ function isPostClosingPushback(rawText, history = []) {
   if (!POST_CLOSING_PUSHBACK_PATTERNS.some((re) => re.test(text))) return false;
   const last = lastOutboundBody(history);
   return !!last && CLOSING_OUTBOUND_PATTERNS.some((re) => re.test(last));
+}
+
+/** True when an outbound text reads as a polite closing. */
+function isClosingText(text) {
+  const t = String(text || '');
+  return !!t.trim() && CLOSING_OUTBOUND_PATTERNS.some((re) => re.test(t));
+}
+
+/**
+ * One closing max (Dec 11, 2026, Christopher Suk): true when the
+ * text-to-send is a closing AND a closing already went out for
+ * this inbound (replyTo match, any age) or within the duplicate
+ * window (10 min — the same-minute second closing, different
+ * wording, that replyAlreadySent's identical-text check cannot
+ * see). A closing days later after genuine re-engagement is a new
+ * turn, not a duplicate. FAILED closings never went out and never
+ * suppress. No parseable timestamp = outside the window (fail
+ * toward sending), same rule as replyAlreadySent.
+ */
+function closingAlreadySent(text, history, nowMs, inboundId) {
+  if (!isClosingText(text)) return false;
+  const now = typeof nowMs === 'number' ? nowMs : Date.now();
+  const msgs = Array.isArray(history) ? history : [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (!m || m.direction !== 'outbound' || !m.body) continue;
+    if (m.status === 'failed') continue;
+    if (!isClosingText(m.body)) continue;
+    if (inboundId && m.replyTo && String(m.replyTo) === String(inboundId)) return true;
+    const at = m.at != null ? Number(m.at) : (m.dateAdded ? Date.parse(m.dateAdded) : NaN);
+    if (!Number.isFinite(at)) continue;
+    if (now - at <= REPLY_DUPLICATE_WINDOW_MS) return true;
+  }
+  return false;
 }
 
 const MONTH_NAMES = [
@@ -1897,6 +2003,7 @@ module.exports = {
   isListed,
   isAuctionSale,
   isCoOwnerNoAgree,
+  isWorkingWithSomeone,
   isDeceased,
   isHostile,
   isSpam,
@@ -1953,6 +2060,8 @@ module.exports = {
   isQualifyFirstQuestion,
   isTimesRejectedAskWindow,
   isPostClosingPushback,
+  isClosingText,
+  closingAlreadySent,
   extractStreetAddress,
   stripForeignMonth,
   detectClosingCostsQuestion,

@@ -81,7 +81,7 @@
  */
 'use strict';
 
-const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, isNamedPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, establishedListedSeal } = require('./guards');
+const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, isNamedPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, closingAlreadySent, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, establishedListedSeal } = require('./guards');
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
@@ -551,6 +551,14 @@ function createHandler(deps) {
     if (!opts.optout && isOptOut(inboundText)) logGuardrailBypassed('optout', evt.contactId, 'opt-out wording ignored');
     if (!opts.listed && isListed(inboundText)) logGuardrailBypassed('listed', evt.contactId, 'listing signal ignored');
     const verdict = classifyInbound(inboundText, history, opts);
+    // Dec 11, 2026 (Christopher Suk): a 'silence' verdict (SMS
+    // reaction / tapback) fell through here — only 'silence-dnd'
+    // was handled — so a Like reaction drew a bot closing reply.
+    // Reactions are never answered and never DND'd.
+    if (verdict.verdict === 'silence') {
+      log(`guard: ${verdict.category} from contact ${evt.contactId} — no reply, no DND`);
+      return respond(200, 'silence', { category: verdict.category });
+    }
     if (verdict.verdict === 'silence-dnd') {
       // Nov 9, Charday Cooke round 2: a bare "wrong number" in a LIVE
       // negotiation is frustration at the bot's own bad offers, not a
@@ -2369,6 +2377,15 @@ function createHandler(deps) {
     if (text && replyAlreadySent(text, history)) {
       log(`duplicate-reply suppressed for ${evt.contactId} — identical reply already sent in this thread`);
       return flagForTroy(evt.contactId, 'duplicate-reply-suppressed');
+    }
+    // Dec 11, 2026 (Christopher Suk) — ONE CLOSING MAX: two
+    // different-worded closings went out same minute; identical-
+    // text idempotency above cannot see that shape. A closing
+    // when a closing already went out for this inbound, or within
+    // the 10-min duplicate window, is never sent again.
+    if (text && closingAlreadySent(text, history, Date.now(), inboundId)) {
+      log(`duplicate-closing suppressed for ${evt.contactId} — a closing already sent, one closing max`);
+      return flagForTroy(evt.contactId, 'duplicate-closing-suppressed');
     }
     try {
       const sent = await hl.sendSms({ contactId: evt.contactId, conversationId, message: text, fromNumber: replyFromNumber, replyTo: inboundId });
