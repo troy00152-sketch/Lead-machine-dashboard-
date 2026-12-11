@@ -52,6 +52,14 @@
   .btn.ghost{ background:var(--panel2); border:1px solid var(--line); color:var(--text); }
   .sendbox{ background:var(--panel2); border:1px solid var(--amber); border-radius:12px; padding:14px; margin:14px 0; font-size:13px; }
   .sendbox label{ display:flex; gap:8px; align-items:flex-start; margin:8px 0; cursor:pointer; }
+  /* Paula Buyer-line signing (Troy, Dec 11, 2026): stacked labels so the
+     signature canvas fits a phone — the flex checkbox label above made
+     canvas width:100% + label text overflow the screen. */
+  .buyer-signbox label{ display:block; margin:12px 0 6px; cursor:default; }
+  .buyer-signbox label.buyer-consent{ display:flex; gap:10px; align-items:flex-start; cursor:pointer; font-size:15px; }
+  .buyer-signbox input[type=text], .buyer-signbox input[type=date]{ display:block; width:100%; max-width:100%; min-width:0; margin-top:6px; padding:12px; border-radius:8px; font-size:17px; }
+  .buyer-signbox canvas{ display:block; width:100%; max-width:100%; min-width:0; height:150px; margin-top:6px; background:#fff; border:2px dashed #8fa1b3; border-radius:12px; touch-action:none; }
+  .buyer-signbox .sign-hint{ font-size:14px; margin:6px 0 0; }
   .sendmsg{ margin:12px 0; font-size:13px; }
   .sendmsg.err{ color:#f2a49e; }
   .sendmsg.ok{ color:#7ee2a0; }
@@ -1225,12 +1233,14 @@ function detailHtml(d) {
           '</td></tr>';
       }).join('') + '</table>';
     if (String(d.status || '') === 'sellers-signed') {
-      html += '<div class="sendbox"><b>Paula Thomas — Buyer line</b>' +
+      var buyerToday = (function () { var n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); })();
+      html += '<div class="sendbox buyer-signbox"><b>Paula Thomas — Buyer line</b>' +
         '<p>Seller signatures are complete. Paula signs only the reserved Buyer line here.</p>' +
-        '<label>Typed name<input id="buyerTypedName" placeholder="Paula Thomas" style="width:100%;padding:10px;border-radius:8px"></label>' +
-        '<label>Date<input id="buyerDate" type="date" value="" style="width:100%;padding:10px;border-radius:8px"></label>' +
-        '<label>Draw signature<canvas id="buyerPad" width="760" height="220" style="display:block;width:100%;height:150px;background:#fff;border:2px dashed #8fa1b3;border-radius:12px;touch-action:none"></canvas></label>' +
-        '<label><input type="checkbox" id="buyerConsent"> Paula agrees to sign electronically.</label>' +
+        '<label>Typed name<input id="buyerTypedName" type="text" value="Paula Thomas" placeholder="Type full name here" autocomplete="name"></label>' +
+        '<label>Date<input id="buyerDate" type="date" value="' + buyerToday + '"></label>' +
+        '<label>Signature<canvas id="buyerPad" width="760" height="220" aria-label="Signature pad for Paula Thomas"></canvas></label>' +
+        '<p class="sign-hint">Tap the signature box and Paula’s signature pops in. Or drag in the box to draw it by hand.</p>' +
+        '<label class="buyer-consent"><input type="checkbox" id="buyerConsent"> <span>Paula agrees to sign this contract electronically and that her electronic signature is legally binding.</span></label>' +
         '<p><button class="btn ghost" id="buyerClearBtn">Clear signature</button> <button class="btn" id="buyerSignBtn">Sign Buyer line as Paula Thomas</button></p>' +
         '<div class="sendmsg" id="buyerMsg"></div></div>';
     }
@@ -1564,19 +1574,36 @@ function wireBuyerSign(d) {
   var btn = document.getElementById('buyerSignBtn');
   var canvas = document.getElementById('buyerPad');
   if (!btn || !canvas) return;
-  var ctx = canvas.getContext('2d'); ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  var drawing = false, dirty = false, last = null;
+  var ctx = canvas.getContext('2d'); ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#17202a';
+  var drawing = false, dirty = false, adopted = false, last = null, start = null, moved = false;
   function pos(ev) { var r = canvas.getBoundingClientRect(); return { x: (ev.clientX - r.left) * canvas.width / r.width, y: (ev.clientY - r.top) * canvas.height / r.height }; }
-  canvas.addEventListener('pointerdown', function (ev) { ev.preventDefault(); canvas.setPointerCapture(ev.pointerId); drawing = true; dirty = true; last = pos(ev); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(last.x + .1, last.y + .1); ctx.stroke(); });
-  canvas.addEventListener('pointermove', function (ev) { if (!drawing) return; ev.preventDefault(); var q = pos(ev); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(q.x, q.y); ctx.stroke(); last = q; });
-  ['pointerup','pointercancel','pointerleave'].forEach(function (n) { canvas.addEventListener(n, function () { drawing = false; }); });
-  document.getElementById('buyerClearBtn').addEventListener('click', function () { ctx.clearRect(0, 0, canvas.width, canvas.height); dirty = false; });
+  // Troy, Dec 11, 2026: tap the box, signature pops in — script signature
+  // from the typed name. Dragging still draws by hand.
+  function adoptScript() {
+    var name = document.getElementById('buyerTypedName').value.trim() || 'Paula Thomas';
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#17202a'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    var size = 84;
+    ctx.font = 'italic 600 ' + size + 'px "Segoe Script","Brush Script MT","Apple Chancery",cursive';
+    while (ctx.measureText(name).width > canvas.width - 60 && size > 30) { size -= 6; ctx.font = 'italic 600 ' + size + 'px "Segoe Script","Brush Script MT","Apple Chancery",cursive'; }
+    ctx.fillText(name, canvas.width / 2, canvas.height / 2);
+    dirty = true; adopted = true;
+  }
+  canvas.addEventListener('pointerdown', function (ev) { ev.preventDefault(); canvas.setPointerCapture(ev.pointerId); drawing = true; moved = false; start = pos(ev); last = start; });
+  canvas.addEventListener('pointermove', function (ev) { if (!drawing || adopted) return; ev.preventDefault(); var q = pos(ev); if (!moved && Math.hypot(q.x - start.x, q.y - start.y) < 8) return; moved = true; dirty = true; ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(q.x, q.y); ctx.stroke(); last = q; });
+  canvas.addEventListener('pointerup', function (ev) { ev.preventDefault(); if (drawing && !moved && !dirty) adoptScript(); drawing = false; });
+  ['pointercancel','pointerleave'].forEach(function (n) { canvas.addEventListener(n, function () { drawing = false; }); });
+  document.getElementById('buyerClearBtn').addEventListener('click', function () { ctx.clearRect(0, 0, canvas.width, canvas.height); dirty = false; adopted = false; });
   btn.addEventListener('click', async function () {
     var msg = document.getElementById('buyerMsg');
     var typedName = document.getElementById('buyerTypedName').value.trim();
     var signedDate = document.getElementById('buyerDate').value;
     var consent = document.getElementById('buyerConsent').checked;
-    if (!typedName || !signedDate || !consent || !dirty) { msg.className = 'sendmsg err'; msg.textContent = 'Paula must type her name, draw her signature, enter the date, and check consent.'; return; }
+    var missing = !typedName ? ['Type Paula’s full name in the Typed name box first.', 'buyerTypedName']
+      : !dirty ? ['Tap the signature box so Paula’s signature pops in (or drag to draw it).', 'buyerPad']
+      : !signedDate ? ['Enter the date first.', 'buyerDate']
+      : !consent ? ['Check the box: Paula agrees to sign electronically.', 'buyerConsent'] : null;
+    if (missing) { msg.className = 'sendmsg err'; msg.textContent = missing[0]; var f = document.getElementById(missing[1]); if (f) { f.scrollIntoView({ behavior: 'smooth', block: 'center' }); if (f.focus) f.focus(); } return; }
     btn.disabled = true; msg.className = 'sendmsg'; msg.textContent = 'Signing Buyer line…';
     try {
       var res = await fetch('/.netlify/functions/cc-contract-sign?action=buyer-sign', {

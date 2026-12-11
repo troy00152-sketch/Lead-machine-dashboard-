@@ -21,7 +21,8 @@
   .signer h3{margin:0 0 4px;font-size:19px}
   label{display:block;font-size:14px;font-weight:650;margin:14px 0 6px}
   input[type=text],input[type=date]{width:100%;padding:12px;border:1px solid #aebbc7;border-radius:10px;font-size:17px;background:#fff;color:#17202a}
-  canvas{display:block;width:100%;height:150px;border:2px dashed #8fa1b3;border-radius:12px;background:#fff;touch-action:none}
+  canvas{display:block;width:100%;max-width:100%;min-width:0;height:150px;border:2px dashed #8fa1b3;border-radius:12px;background:#fff;touch-action:none}
+  .sign-hint{font-size:15px;margin:8px 0 0}
   .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
   button{border:0;border-radius:999px;padding:13px 22px;font-size:16px;font-weight:750;cursor:pointer}
   .primary{background:#ff6b1a;color:#fff}
@@ -85,14 +86,16 @@
         (s.signatureDataUrl ? '<img class="sigimg" alt="Signature" src="' + s.signatureDataUrl + '">' : '') +
         '<p>Signed date: <strong>' + esc(s.signedDate) + '</strong></p></div>';
     }
+    var today = (function () { var n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); })();
     return '<div class="signer" id="box-' + esc(s.role) + '"><h3>' + esc(s.label) + ': ' + esc(s.name) + '</h3>' +
-      '<label for="name-' + esc(s.role) + '">Type your full legal name</label>' +
-      '<input id="name-' + esc(s.role) + '" type="text" autocomplete="name" placeholder="' + esc(s.name) + '">' +
-      '<label>Draw your signature</label>' +
+      '<label for="name-' + esc(s.role) + '">Your full legal name</label>' +
+      '<input id="name-' + esc(s.role) + '" type="text" autocomplete="name" value="' + esc(s.name) + '" placeholder="Type full name here">' +
+      '<label>Your signature</label>' +
       '<canvas id="pad-' + esc(s.role) + '" width="760" height="220" aria-label="Signature pad for ' + esc(s.label) + '"></canvas>' +
+      '<p class="sign-hint">Tap the signature box and your signature pops in. Or drag in the box to draw it by hand.</p>' +
       '<p class="row"><button type="button" class="ghost" data-clear="' + esc(s.role) + '">Clear signature</button></p>' +
-      '<label for="date-' + esc(s.role) + '">Tap to enter today’s date</label>' +
-      '<input id="date-' + esc(s.role) + '" type="date" value="">' +
+      '<label for="date-' + esc(s.role) + '">Date</label>' +
+      '<input id="date-' + esc(s.role) + '" type="date" value="' + today + '">' +
       '<label class="consent"><input id="consent-' + esc(s.role) + '" type="checkbox"> <span>I agree to sign this contract electronically and that my electronic signature is legally binding.</span></label>' +
       '<p><button type="button" class="primary" data-sign="' + esc(s.role) + '">Sign as ' + esc(s.label) + '</button></p>' +
       '<div class="msg" id="msg-' + esc(s.role) + '"></div></div>';
@@ -102,27 +105,47 @@
     if (!canvas) return;
     var ctx = canvas.getContext('2d');
     ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#17202a';
-    var drawing = false, dirty = false, last = null;
+    var drawing = false, dirty = false, adopted = false, last = null, start = null, moved = false;
     function pos(ev) {
       var r = canvas.getBoundingClientRect();
       return { x: (ev.clientX - r.left) * canvas.width / r.width, y: (ev.clientY - r.top) * canvas.height / r.height };
     }
+    // Troy, Dec 11, 2026: tap the box, signature pops in — script
+    // signature from the typed name. Dragging still draws by hand.
+    function adoptScript() {
+      var nameEl = document.getElementById('name-' + role);
+      var name = (nameEl && nameEl.value.trim()) || '';
+      if (!name) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#17202a'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      var size = 84;
+      ctx.font = 'italic 600 ' + size + 'px "Segoe Script","Brush Script MT","Apple Chancery",cursive';
+      while (ctx.measureText(name).width > canvas.width - 60 && size > 30) { size -= 6; ctx.font = 'italic 600 ' + size + 'px "Segoe Script","Brush Script MT","Apple Chancery",cursive'; }
+      ctx.fillText(name, canvas.width / 2, canvas.height / 2);
+      dirty = true; adopted = true;
+    }
     canvas.addEventListener('pointerdown', function (ev) {
       ev.preventDefault(); canvas.setPointerCapture(ev.pointerId);
-      drawing = true; dirty = true; last = pos(ev);
-      ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(last.x + .1, last.y + .1); ctx.stroke();
+      drawing = true; moved = false; start = pos(ev); last = start;
     });
     canvas.addEventListener('pointermove', function (ev) {
-      if (!drawing) return;
+      if (!drawing || adopted) return;
       ev.preventDefault(); var p = pos(ev);
+      if (!moved && Math.hypot(p.x - start.x, p.y - start.y) < 8) return;
+      moved = true; dirty = true;
       ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p;
     });
-    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (name) {
+    canvas.addEventListener('pointerup', function (ev) {
+      ev.preventDefault();
+      if (drawing && !moved && !dirty) adoptScript();
+      drawing = false;
+    });
+    ['pointercancel', 'pointerleave'].forEach(function (name) {
       canvas.addEventListener(name, function () { drawing = false; });
     });
     pads[role] = {
       dirty: function () { return dirty; },
-      clear: function () { ctx.clearRect(0, 0, canvas.width, canvas.height); dirty = false; },
+      clear: function () { ctx.clearRect(0, 0, canvas.width, canvas.height); dirty = false; adopted = false; },
       dataUrl: function () { return canvas.toDataURL('image/png'); }
     };
   }
@@ -187,7 +210,7 @@
     var consent = document.getElementById('consent-' + role).checked;
     var pad = pads[role];
     if (!typedName) return setMsg(msgId, 'Type your full legal name first.', 'err');
-    if (!pad || !pad.dirty()) return setMsg(msgId, 'Draw your signature in the box first.', 'err');
+    if (!pad || !pad.dirty()) return setMsg(msgId, 'Tap the signature box so your signature pops in (or drag to draw it).', 'err');
     if (!signedDate) return setMsg(msgId, 'Tap the date field and enter today’s date.', 'err');
     if (!consent) return setMsg(msgId, 'Check the electronic-signature agreement box first.', 'err');
     btn.disabled = true;
