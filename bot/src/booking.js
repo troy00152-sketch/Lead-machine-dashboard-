@@ -1175,10 +1175,28 @@ const OFFER_TEXT_RE = /(work for a quick chat|which works|openings|open times|av
  * (today/tomorrow/weekday → next occurrence on/after now).
  */
 function parseOfferedSlots(text, now = new Date(), timeZone) {
-  const raw = String(text || '');
-  if (!OFFER_TEXT_RE.test(raw)) return [];
+  // Dec 11, 2026 (Troy, Gutierrez re-check): the Dec 10 matcher only
+  // recognised the deterministic templates. The MODEL also offers the
+  // same real slots in its own words ("My partner can do today at
+  // 1:30 PM, 2:00 PM, 2:30 PM, or Friday at 4:30 PM. Any of those
+  // work?"), and that offer parsed to NOTHING — the bare pick fell
+  // back to the whole-day branches the recombination came from. Any
+  // outbound QUESTION carrying day+time pairs is an offer (or our own
+  // which-day clarification, whose pairs are the same offered slots);
+  // confirmations and statements carry no question mark and stay out.
+  // Month-dates/ordinals are stripped so "Friday, December 11 at
+  // 2:30" can never read the 11 as an hour.
+  const raw = String(text || '')
+    .replace(/\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}\b/gi, ' ')
+    .replace(/\b\d{1,2}(?:st|nd|rd|th)\b/gi, ' ');
+  if (!OFFER_TEXT_RE.test(raw) && !raw.includes('?')) return [];
   const tz = timeZone || 'America/New_York';
-  const tokenRe = /\b(today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b|\b(\d{1,2}):(\d{2})(?:\s*([ap])\.?m\.?)?\b/gi;
+  // Day token | colon time | hour+meridiem ("2 PM") | bare hour in a
+  // time list ("today at 1:30, 2, 2:30" — the 2 is 2:00, shared
+  // meridiem below). A bare hour counts only after at/comma/or and
+  // only when a list separator or the question follows it, so an
+  // address or a price in the same text never becomes a slot.
+  const tokenRe = /\b(today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b|\b(\d{1,2}):(\d{2})(?:\s*([ap])\.?m\.?)?\b|\b(\d{1,2})\s*([ap])\.?m\.?\b|(?:\bat\b|,|\bor\b)\s*(\d{1,2})(?=\s*(?:,|\bor\b|\?))/gi;
   const entries = [];
   let currentDay = null;
   for (const m of raw.matchAll(tokenRe)) {
@@ -1187,14 +1205,14 @@ function parseOfferedSlots(text, now = new Date(), timeZone) {
       continue;
     }
     if (!currentDay) continue;
-    const h = parseInt(m[2], 10);
-    const minute = parseInt(m[3], 10);
+    const h = parseInt(m[2] || m[5] || m[7], 10);
+    const minute = m[3] ? parseInt(m[3], 10) : 0;
     if (h < 1 || h > 12 || minute > 59) continue;
     entries.push({
       dayToken: currentDay,
       hour12: h,
       minute,
-      meridiem: m[4] ? m[4].toUpperCase() : null,
+      meridiem: (m[4] || m[6]) ? (m[4] || m[6]).toUpperCase() : null,
     });
   }
   if (!entries.length) return [];
@@ -1281,7 +1299,26 @@ function matchOfferedPick(text, history, pool, now = new Date(), timeZone) {
   const tz = timeZone || 'America/New_York';
   const offered = lastOfferedSlots(history, now, tz);
   if (!offered.length) return null;
-  if (resolveNamedDay(text, now, tz)) return null;
+  const namedDay = resolveNamedDay(text, now, tz);
+  if (namedDay) {
+    // Dec 11, 2026 (Troy, Gutierrez re-check): the answer to our own
+    // which-day clarification is usually JUST the day ("today",
+    // "Friday") with no time repeated. That returned null here and
+    // the pick fell to the model, free to guess again. When the most
+    // recent outbound IS the clarification and the seller names one
+    // of its days and no time, that day's clarified pair is the pick.
+    // A day+time message still rides findInboundPickSlot below.
+    if (parseTimeMentions(text).length) return null;
+    const msgs = Array.isArray(history) ? history : [];
+    const lastOut = [...msgs].reverse().find((m) => m && m.direction === 'outbound' && m.body && m.status !== 'failed');
+    if (!lastOut || !/did you mean/i.test(lastOut.body)) return null;
+    const p = etDateParts(namedDay.date, tz);
+    const dateKey = `${p.y}-${p.m}-${p.d}`;
+    const candidates = offered.filter((pair) => pair.dateKey === dateKey);
+    if (candidates.length !== 1) return null;
+    const withSlots = offered.map((pair) => ({ pair, slot: poolSlotForPair(pair, pool, tz) }));
+    return { status: 'matched', pair: candidates[0], slot: poolSlotForPair(candidates[0], pool, tz), offered: withSlots };
+  }
   let mentions = parseTimeMentions(text);
   if (!mentions.length) {
     // Whole-message shorthand ("330", "1") — same rule as
