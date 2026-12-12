@@ -1,0 +1,13 @@
+const fs=require('fs'),vm=require('vm');
+const src=fs.readFileSync(__dirname+'/cc-imagery.js','utf8');
+const ctx={console,window:{},document:undefined}; ctx.window=ctx; vm.createContext(ctx); vm.runInContext(src,ctx);
+const c=ctx.ccImagery; let n=0,f=0; const eq=(a,b,m)=>{n++; if(a!==b){f++;console.log('FAIL',m,a,'!=',b);}};
+eq(c.truliaUrl('825 18th Pl SW, Birmingham, AL 35211'),'https://www.trulia.com/for_sale/35211_zip/825-18th-pl-sw/','825 exact');
+eq(c.truliaUrl('2224 W 44th St, Jacksonville, FL 32209'),'https://www.trulia.com/for_sale/32209_zip/2224-w-44th-st/','jax');
+eq(c.truliaUrl(''),'','empty');
+eq(c.truliaUrl('Birmingham, AL'),'https://www.trulia.com/AL/Birmingham/','city fallback');
+eq(c.truliaLinkHtml('825 18th Pl SW, Birmingham, AL 35211').includes('Trulia ↗'),true,'label');
+eq(c.truliaLinkHtml(''),'', 'no addr no link');
+const idx=fs.readFileSync(__dirname+'/index.html','utf8');
+eq(idx.includes('truliaLinkHtml(addr, lat, lng, opts)'),true,'viewLinks wired');
+console.log(`trulia-link-regression ${n-f}/${n}`); process.exit(f?1:0);

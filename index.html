@@ -2390,7 +2390,7 @@ function renderPropMap(){
       + (p.assessorID ? '<div>🗂️ APN: ' + esc(p.assessorID) + '</div>' : '')
       + compPhotoPopupHtml(compPhotoList(p.latitude, p.longitude, (p.images && p.images.primary) || p.photoUrl || null, [p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', ')), [p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', '), p.latitude, p.longitude)
       + '<div style="margin-top:6px">' + aerialLinkHtml([p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', '), p.latitude, p.longitude) + '</div>'
-      + '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml([p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', '), p.latitude, p.longitude) + lidarLinkHtml([p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', '), p.latitude, p.longitude) + countyGisLinkHtml(p.latitude, p.longitude) + '</div>'
+      + '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml([p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', '), p.latitude, p.longitude) + lidarLinkHtml([p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', '), p.latitude, p.longitude) + truliaLinkHtml([p.addressLine1 || p.address, p.city, p.state, p.zipCode || p.zip].filter(Boolean).join(', ')) + countyGisLinkHtml(p.latitude, p.longitude) + '</div>'
       + '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">'
       + '<button onclick="addPropSearchToLeads(' + i + ')" style="background:#ff6b1a;color:#fff;border:0;border-radius:8px;padding:6px 10px;cursor:pointer">➕ Add to Leads</button>'
       + '<button onclick="flyToProp(' + i + ')" style="background:rgba(0,212,255,.15);color:#00d4ff;border:1px solid rgba(0,212,255,.4);border-radius:8px;padding:6px 10px;cursor:pointer">🎯 Zoom</button>'
@@ -3076,12 +3076,17 @@ function flyLinkHtml(addr, lat, lng, opts){
   if(typeof ccImagery !== 'undefined' && ccImagery.flyLinkHtml) return ccImagery.flyLinkHtml(addr, lat, lng, opts);
   return '';
 }
+function truliaLinkHtml(addr, lat, lng, opts){
+  if(typeof ccImagery !== 'undefined' && ccImagery.truliaLinkHtml) return ccImagery.truliaLinkHtml(addr, lat, lng, opts);
+  return '';
+}
 function viewLinksHtml(addr, lat, lng, opts){
   return '<span class="img-view-actions" style="display:inline-flex;gap:6px;flex-wrap:wrap">'
     + flyLinkHtml(addr, lat, lng, opts)
     + aerialLinkHtml(addr, lat, lng, opts)
     + earthLinkHtml(addr, lat, lng, opts)
     + lidarLinkHtml(addr, lat, lng, opts)
+    + truliaLinkHtml(addr, lat, lng, opts)
     + countyGisLinkHtml(lat, lng, opts)
     + '</span>';
 }
@@ -7503,7 +7508,7 @@ function renderCompMap(){
     const m = L.marker([subjLat, subjLng], { icon: priceTagIcon('SUBJECT', '#ff6b1a') }).addTo(compMap);
     const addr = (document.getElementById('compListAddr')||{}).value || 'Subject property';
     const subjPhotos = compPhotoList(subjLat, subjLng, null, addr);
-    m.bindPopup('<div style="font-size:13px;line-height:1.7;color:#182234"><b>' + esc(addr) + '</b><div>Subject property</div>' + compPhotoPopupHtml(subjPhotos, addr, subjLat, subjLng) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(addr, subjLat, subjLng) + lidarLinkHtml(addr, subjLat, subjLng) + countyGisLinkHtml(subjLat, subjLng) + '</div></div>');
+    m.bindPopup('<div style="font-size:13px;line-height:1.7;color:#182234"><b>' + esc(addr) + '</b><div>Subject property</div>' + compPhotoPopupHtml(subjPhotos, addr, subjLat, subjLng) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(addr, subjLat, subjLng) + lidarLinkHtml(addr, subjLat, subjLng) + truliaLinkHtml(addr) + countyGisLinkHtml(subjLat, subjLng) + '</div></div>');
     compMapMarkers.push(m); bounds.extend([subjLat, subjLng]); hasPin = true;
   }
   pinned.forEach(r=>{
@@ -7520,7 +7525,7 @@ function renderCompMap(){
       + '<div>' + (r.date ? fmtDate(r.date) : '') + (picked ? ' · ⭐ Exact match, in ARV' : (r.exactMatch ? ' · Exact bed/bath, not picked' : ' · Not exact — context only')) + '</div>'
       + compPhotoPopupHtml(compPhotos, r.address, num(r.latitude), num(r.longitude))
       + '<div style="margin-top:6px">' + aerialLinkHtml(r.address || '', num(r.latitude), num(r.longitude)) + '</div>'
-      + '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(r.address || '', num(r.latitude), num(r.longitude)) + lidarLinkHtml(r.address || '', num(r.latitude), num(r.longitude)) + countyGisLinkHtml(num(r.latitude), num(r.longitude)) + '</div>'
+      + '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(r.address || '', num(r.latitude), num(r.longitude)) + lidarLinkHtml(r.address || '', num(r.latitude), num(r.longitude)) + truliaLinkHtml(r.address || '') + countyGisLinkHtml(num(r.latitude), num(r.longitude)) + '</div>'
       + '</div>');
     compMapMarkers.push(m); bounds.extend([num(r.latitude), num(r.longitude)]); hasPin = true;
   });

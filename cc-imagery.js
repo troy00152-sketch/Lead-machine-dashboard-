@@ -718,6 +718,30 @@
   /* Live "⛰️ LiDAR" button or disabled span. Coords-only like the
      aerial: ZIP centroid / no coords / non-US -> disabled with reason,
      never a pin on the wrong place. Address is never geocoded. */
+
+  /* Trulia (Dec 11, 2026 — Troy likes Trulia view instead of Google).
+     Free link-out only, no scraping/API. Pattern verified from indexed
+     Trulia URLs: /for_sale/<zip>_zip/<keyword-slug>/ keyword search
+     (e.g. /for_sale/47304_zip/in-law-unit/). Street slug as keyword
+     narrows to the exact address; no zip -> city/state search slug
+     /<ST>/<City>/ (indexed pattern). No address -> ''. */
+  function truliaUrl(addr) {
+    var a = String(addr || '').trim();
+    if (!a) return '';
+    var zip = (a.match(/\b(\d{5})(?:-\d{4})?\b/) || [])[1];
+    var street = a.split(',')[0].trim().toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    if (zip && street) return 'https://www.trulia.com/for_sale/' + zip + '_zip/' + street + '/';
+    if (zip) return 'https://www.trulia.com/for_sale/' + zip + '_zip/';
+    var m = a.match(/(?:^|,\s*)([^,]+),\s*([A-Z]{2})\b/i);
+    if (m) return 'https://www.trulia.com/' + m[2].toUpperCase() + '/' + m[1].trim().replace(/\s+/g, '_') + '/';
+    return '';
+  }
+  function truliaLinkHtml(addr, lat, lng, opts) {
+    var u = truliaUrl(addr);
+    if (!u) return '';
+    return '<a class="img-view-link secondary" href="' + escHtml(u) + '" target="_blank" rel="noopener">🏠 Trulia ↗</a>';
+  }
   function lidarLinkHtml(addr, lat, lng, opts) {
     opts = opts || {};
     if (!opts.coordsOnly) {
@@ -1285,6 +1309,8 @@
     lidarUrl: lidarUrl,
     lidarZoomHalf: lidarZoomHalf,
     lidarLinkHtml: lidarLinkHtml,
+    truliaUrl: truliaUrl,
+    truliaLinkHtml: truliaLinkHtml,
     lidarOverlayHtml: lidarOverlayHtml,
     lidarErrorHtml: lidarErrorHtml,
     openLidar: openLidar,
