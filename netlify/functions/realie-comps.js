@@ -417,7 +417,13 @@ async function callUpstream(url, apiKey) {
 }
 
 // Status-driven error mapping; upstream bodies are never forwarded.
-function mapUpstreamError(status) {
+function mapUpstreamError(status, data) {
+  // Dec 12, 2026 (5611 Stantonsburg Rd): Realie 403 overage_limit_exceeded
+  // = spending cap hit, NOT a bad key and NOT a missing house. Surface it
+  // as credits_exhausted so the page says feed-capped + Gemini fallback
+  // instead of the false "No property record found".
+  const code = data && data.error && data.error.code;
+  if (code === 'overage_limit_exceeded') return { statusCode: 402, body: { error: 'credits_exhausted', code } };
   if (status === 402) return { statusCode: 402, body: { error: 'credits_exhausted' } };
   if (status === 401 || status === 403) return { statusCode: 403, body: { error: 'invalid_key' } };
   if (status === 404) return { statusCode: 404, body: { error: 'not_found' } };
@@ -1518,7 +1524,7 @@ exports.handler = async (event) => {
     // ---- Step 1: subject record (1 token on success).
     const s = await callUpstream(buildSubjectUrl(parsed.street, parsed.state), apiKey);
     if (!s.ok) {
-      const mapped = mapUpstreamError(s.status);
+      const mapped = mapUpstreamError(s.status, s.data);
       return json(mapped.statusCode, corsHeaders, Object.assign({ source: 'realie' }, mapped.body));
     }
     const prop = s.data && s.data.property;
@@ -1602,7 +1608,7 @@ exports.handler = async (event) => {
       const c = await callUpstream(buildCompsUrl(mapped.lat, mapped.lon, step), apiKey);
       if (!c.ok) {
         if (i === 0) {
-          const mappedErr = mapUpstreamError(c.status);
+          const mappedErr = mapUpstreamError(c.status, c.data);
           return json(mappedErr.statusCode, corsHeaders, Object.assign({ source: 'realie' }, mappedErr.body));
         }
         console.log('[realie-comps] widen step ' + i + ' upstream status=' + c.status + ' — keeping prior set');

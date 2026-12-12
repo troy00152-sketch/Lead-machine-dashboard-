@@ -1322,7 +1322,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
               <div><label class="lbl">Agent email</label><input class="field" id="compListAgentEmail" placeholder="Agent email" oninput="calcComp()" /></div>
               <div><label class="lbl">Listing office</label><input class="field" id="compListOffice" placeholder="Brokerage / office" oninput="calcComp()" /></div>
               <div><label class="lbl">Home sq ft (optional — for $/sqft)</label><input class="field" id="compListSqft" type="number" placeholder="Auto-fills on load" oninput="calcComp()" /></div>
-              <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap"><a id="compZillowLink" class="btn" href="https://www.zillow.com/" target="_blank" rel="noopener" style="text-decoration:none" onclick="stampListingChecked()">🏠 Check listing ↗</a><span id="compCheckedNote" style="font-size:12px;color:var(--muted)"></span></div>
+              <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap"><a id="compZillowLink" class="btn" href="https://www.zillow.com/" target="_blank" rel="noopener" style="text-decoration:none" onclick="stampListingChecked()">🏠 Check listing ↗</a><a id="compTruliaLink" class="btn" href="https://www.trulia.com/" target="_blank" rel="noopener" style="text-decoration:none">🏠 Trulia ↗</a><span id="compCheckedNote" style="font-size:12px;color:var(--muted)"></span></div>
             </div>
             <div style="margin-bottom:10px"><label class="lbl">Listing description</label><textarea class="field" id="compListDesc" rows="3" placeholder="Blank unless a listing feed returns one." oninput="calcComp()"></textarea></div>
             <div id="compGateMsg"></div>
@@ -6439,6 +6439,12 @@ function updateCompLinks(){
   const z = document.getElementById('compZillowLink');
   const v = a ? a.value.trim() : '';
   if(z) z.href = v ? 'https://www.zillow.com/homes/' + v.replace(/,/g,'').trim().replace(/\s+/g,'-') + '_rb/' : 'https://www.zillow.com/';
+  /* Trulia button ALWAYS renders on Comps (Troy, Dec 12, 2026 — 5611
+     Stantonsburg Rd: no subject record = no imagery row = no Trulia).
+     Address-driven, never record-driven: typed address -> Trulia
+     keyword search for that street/ZIP; blank -> Trulia home. */
+  const tr = document.getElementById('compTruliaLink');
+  if(tr) tr.href = (v && typeof ccImagery !== 'undefined' && ccImagery.truliaUrl && ccImagery.truliaUrl(v)) || 'https://www.trulia.com/';
   const head = document.getElementById('compSubjectHead');
   if(head) head.textContent = v ? '📍 ' + v : 'Comps — enter a property address below';
   /* Reset trigger: the box value ITSELF changed since the last address-box
@@ -8127,9 +8133,15 @@ async function runGeminiComps(){
       sqft: r.sqft || null, distance: r.distance != null ? r.distance : null,
       exactMatch: !!(r.exactMatch || compPicks.indexOf(r.address) >= 0),
       reason: r.reason || null }));
-  if(!addr || !sales.length){ box.innerHTML = ''; return; }
+  if(!addr){ box.innerHTML = ''; return; }
+  /* ALWAYS-NUMBERS FALLBACK (Troy, Dec 9 + Dec 12, 2026 — 5611
+     Stantonsburg Rd): verified feed returned NO sales (Realie cap /
+     no record / thin). Gemini live-search read still fires with the
+     address alone — server grounding mode — labeled LOW-confidence
+     fallback. Never blank ARV/MAO/LAO. */
+  const geminiFallback = !sales.length;
   fireGeminiListingCheck(addr); /* parallel — comps numbers never wait on listing */
-  box.innerHTML = '<p style="color:var(--muted);font-size:12px">✨ Gemini is reading these sales…</p>' + geminiListingLineHtml(null);
+  box.innerHTML = '<p style="color:var(--muted);font-size:12px">✨ ' + (geminiFallback ? 'Verified feed returned no sales — Gemini live-search fallback reading…' : 'Gemini is reading these sales…') + '</p>' + geminiListingLineHtml(null);
   try{
     const arvNow = parseFloat((document.getElementById('compARV')||{}).value) || null;
     const res = await fetch('/.netlify/functions/gemini-comps', {
@@ -8165,7 +8177,7 @@ async function runGeminiComps(){
     const verify = (d.verify || []).length
       ? '<div style="color:var(--muted);font-size:12px;margin-top:6px">Verify: ' + d.verify.map(esc).join(' · ') + '</div>' : '';
     box.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px">'
-      + '<div style="font-weight:800;font-size:13px">✨ Gemini second read <span style="color:var(--muted);font-weight:400">· ' + esc(d.modeLabel || d.mode) + ' · ' + esc(d.model || '') + '</span></div>'
+      + '<div style="font-weight:800;font-size:13px">✨ ' + (geminiFallback ? 'Gemini live-search fallback — verified feed returned no sales, LOW confidence, numbers to work off (not exact matches)' : 'Gemini second read') + ' <span style="color:var(--muted);font-weight:400">· ' + esc(d.modeLabel || d.mode) + ' · ' + esc(d.model || '') + '</span></div>'
       + '<div style="font-size:15px;margin-top:6px">Gemini ARV <b>' + money(d.arv) + '</b>'
       + ((d.arvLow && d.arvHigh) ? ' <span style="color:var(--muted);font-size:12px">range ' + money(d.arvLow) + '–' + money(d.arvHigh) + '</span>' : '')
       + ' <span style="color:var(--muted);font-size:12px">· ' + esc(d.confidence) + ' confidence</span></div>'
@@ -8525,6 +8537,7 @@ async function loadCompsForAddress(retryAttempt){
     let prData = null;
     let realieSubject = null;
     let rj = null;
+    let realieFeedError = null; /* Dec 12, 2026: non-ok Realie (cap/key/upstream) — feed down, never 'no record' */
     /* The lead's known facts (openCompsForLead, matched by exact address)
        — the tab's subject of record for the screen legs. Hoisted so the
        data-api call, the reference subject, the Realie fact params and
@@ -8584,6 +8597,8 @@ async function loadCompsForAddress(retryAttempt){
           if(rj.fieldAudit) realieSubject.fieldAudit = rj.fieldAudit;
         }
         if(rj && (rj.error === 'bed_bath_unknown' || rj.bedBathUnknown) && !((rj.comps && rj.comps.best || []).length >= 3)) realieBedBathUnknown = rj; /* Dec 10: a close-match set with numbers is never dead-ended */
+      } else {
+        try{ const rej = await reResp.json(); realieFeedError = (rej && rej.error) || ('http_' + reResp.status); }catch(e2){ realieFeedError = 'http_' + reResp.status; }
       }
     }catch(e){ /* fall through to data provider */ }
     /* VERIFIED-EXACT WINNER (Dec 5, 2026 — 303 Elizabeth St): rank by
@@ -8782,9 +8797,9 @@ async function loadCompsForAddress(retryAttempt){
       if(d.property && d.property.sqft){ const sqEl = document.getElementById('compListSqft'); if(sqEl && !sqEl.value) sqEl.value = d.property.sqft; }
       fireListingInsightsForLoad(addr);
       if(msg) msg.textContent = d.bedBathMessage || 'Close-match estimate unavailable — no usable comparable sales returned for this subject.';
-      renderCompList(); renderCompMortgage(); calcComp(); return;
+      compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); if(typeof runGeminiComps === 'function') runGeminiComps(); return;
     }
-    if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); /* Dec 8, 2026: the red no-record card renders ONLY when no subject record exists — a carried property always renders as the found house, INCLUDING Property Detail (coords/facts/imagery flow through compDetailData; nulling it was the 825 "1 unit / no location" screenshot). */ compDetailData = d.property ? {property: d.property, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''} : null; if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); } renderCompSubjectCard(d.property || null, addr, d.address || ''); if(msg) msg.textContent = d.property ? compThinSubjectMessage(d, d.property, refBeds, refBaths) : 'No ownership records found for this address — type an ARV below to run the math manually.'; renderCompList(); renderCompMortgage(); calcComp(); return; }
+    if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); /* Dec 8, 2026: the red no-record card renders ONLY when no subject record exists — a carried property always renders as the found house, INCLUDING Property Detail (coords/facts/imagery flow through compDetailData; nulling it was the 825 "1 unit / no location" screenshot). */ compDetailData = d.property ? {property: d.property, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''} : null; if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); } renderCompSubjectCard(d.property || null, addr, d.address || '', !d.property && !!realieFeedError); if(msg) msg.textContent = d.property ? compThinSubjectMessage(d, d.property, refBeds, refBaths) : (realieFeedError === 'credits_exhausted' ? 'Verified comps feed is capped right now (Realie spending cap) — NOT a missing house. Gemini live-search fallback below for ARV/MAO/LAO.' : realieFeedError ? 'Verified comps feed unavailable right now (' + realieFeedError + ') — Gemini live-search fallback below for ARV/MAO/LAO.' : 'No ownership records found for this address — Gemini live-search fallback below for ARV/MAO/LAO.'); compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); if(typeof runGeminiComps === 'function') runGeminiComps(); return; }
     renderCompSubjectCard(d.property || null, addr, d.address || '', null, d.linkedProperties || []);
     applyCompMortgageFromRecords(d.property || null, addr);
     compConfidence = (d.comps && d.comps.confidence) || '';
@@ -8837,7 +8852,7 @@ async function loadCompsForAddress(retryAttempt){
          the retry loop: re-running the same calls returns the same set. */
       if(compSetAsideMsg){
         if(msg) msg.textContent = compSetAsideMsg;
-        renderCompList(); calcComp(); return;
+        renderCompList(); calcComp(); if(typeof runGeminiComps === 'function') runGeminiComps(); return;
       }
       /* BED/BATH UNKNOWN (defense in depth — the branch above should
          have caught it; a response shape that slips past still gets
@@ -8845,7 +8860,7 @@ async function loadCompsForAddress(retryAttempt){
          thin" text). */
       if(d && (d.error === 'bed_bath_unknown' || d.bedBathUnknown) && !((d.comps && d.comps.best || []).length >= 3)){
         if(msg) msg.textContent = d.bedBathMessage || 'Close-match estimate unavailable — no usable comparable sales returned for this subject.';
-        renderCompList(); calcComp(); return;
+        renderCompList(); calcComp(); if(typeof runGeminiComps === 'function') runGeminiComps(); return;
       }
       if(!retryAttempt){
         if(msg) msg.textContent = 'No verified sales found — retrying once…';
@@ -8854,8 +8869,8 @@ async function loadCompsForAddress(retryAttempt){
         if((document.getElementById('compListAddr')||{}).value.trim() !== addr) return;
         return loadCompsForAddress(1);
       }
-      if(msg) msg.textContent = 'No verified sales found on two attempts — the feed, not the property, may be thin. Hit Search again.';
-      renderCompList(); calcComp(); return;
+      if(msg) msg.textContent = 'No verified sales found on two attempts — Gemini live-search fallback below for ARV/MAO/LAO.';
+      renderCompList(); calcComp(); if(typeof runGeminiComps === 'function') runGeminiComps(); return;
     }
     /* PRICE-STABILITY CHECK: compare picked prices against the last load
        for this same address (page session only). A >2% move means county
@@ -8892,7 +8907,7 @@ async function loadCompsForAddress(retryAttempt){
     /* County sale cross-check (Nov 4): verifies picked OH comps against
        Cuyahoga County records. Fire-and-forget; never touches offer math. */
     runCountyVerify();
-    runGeminiComps(); /* Gemini second reader — fire-and-forget, never touches stamped math */
+    if(typeof runGeminiComps === 'function') runGeminiComps(); /* Gemini second reader — fire-and-forget, never touches stamped math */
     /* data provider comp rows carry no per-row coordinates — geocode the
        missing ones browser-side (Nominatim, ~1 req/sec) so pins land on the
        map. Fire-and-forget; never touches the subject or the offer math. */
@@ -8901,7 +8916,8 @@ async function loadCompsForAddress(retryAttempt){
     const assumedNoteElErr = document.getElementById('compAssumedNote');
     if(assumedNoteElErr) assumedNoteElErr.style.display = 'none';
     renderCompSubjectCard(null, addr, '', true);
-    if(msg) msg.textContent = 'Verified comps unavailable right now — type an ARV below to run the math manually.';
+    if(msg) msg.textContent = 'Verified comps unavailable right now — Gemini live-search fallback below for ARV/MAO/LAO.';
+    compLoadedAddr = addr; if(typeof runGeminiComps === 'function') runGeminiComps();
   }
 }
 /* 📞 LIVE CALL: one click from a lead opens the prep card pre-filled — the
