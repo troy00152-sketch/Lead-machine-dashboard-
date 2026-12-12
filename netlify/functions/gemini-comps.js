@@ -30,6 +30,19 @@
 //
 // Read-only: no sends, no stamps, no payments. Key only in Netlify
 // env GEMINI_API_KEY, never browser code, never hardcoded.
+//
+// MLS LISTING READ (Troy, Dec 11, 2026, 11:39 PM ET — approved):
+// RentCast is OFF completely (100% allowance used, overage next), so
+// listing status folds into this existing Gemini call. The grounding
+// (live-search) prompt also asks: is the SUBJECT currently listed?
+// Exact-address gate server-side (gateListing): LISTED only with an
+// exact address match + list price + MLS#/source. No exact hit =
+// "No listing found — not verified clear", never fake-clear, never a
+// lookalike address blended in. The fed-sales racer has no search, so
+// when it wins the race the listing honestly reads "not checked —
+// live search did not answer first" (race itself unchanged: numbers
+// land fast every run). Grounding is free to 5,000/mo inside Troy's
+// approved $5 prepaid / $20 cap; marginal cost ~$0.
 'use strict';
 
 const router = require('./cc-model-router');
@@ -140,6 +153,7 @@ function buildPrompt(subject, sales, opts) {
   lines.push('');
   if (opts.grounding) {
     lines.push('Use Google Search: recent recorded sales near subject (same ZIP, last 12 mo), county records first. Only sales actually found. Never invent a sale, price, or date.');
+    lines.push('ALSO search whether the SUBJECT ITSELF (' + s.address + ') is currently listed for sale (MLS / Zillow / Redfin / Realtor / Trulia). Report a listing ONLY for that exact address — a nearby or similar address is NOT a hit. Give list price, MLS number, listed date, days on market, and the source site/URL exactly as found. If no exact-address active listing is found, listing.found=false. Never invent a listing, price, MLS number, or date.');
   } else {
     lines.push('RECORDED SALES handed to you (live sales already pulled by the comps engine — this is your ONLY sales data):');
     sales.forEach((r, i) => {
@@ -154,6 +168,7 @@ function buildPrompt(subject, sales, opts) {
     });
     lines.push('');
     lines.push('Use ONLY the sales above. Never invent a sale, price, date, bed/bath, or sqft that is not in the list. If a fact is missing, say it is missing.');
+    lines.push('You have NO live search in this mode: you cannot check whether the subject is listed. Always return listing.found=false — never guess listing status.');
   }
   lines.push('');
   lines.push('TROY\'S RULES — follow exactly:');
@@ -166,7 +181,7 @@ function buildPrompt(subject, sales, opts) {
   lines.push('- Retail vs distressed split: show both, explain gap + any difference from Command Center ARV briefly.');
   lines.push('');
   lines.push('Reply with ONLY this JSON object, no markdown, no extra text:');
-  lines.push('{"arv": <single number>, "arvLow": <number>, "arvHigh": <number>, "confidence": "high|medium|low", "best3": [{"address": "...", "amount": <number>, "why": "one short line"}], "excluded": [{"address": "...", "reason": "one short line"}], "basis": "renovated retail|distressed|mixed", "distressedRead": "<one line: distressed/as-is sales read if different from ARV, else empty>", "unsafe": "<one line if the asking/considered price is unsafe, else empty string>", "verify": ["max 3 short items"], "read": "<1-2 plain sentences>"}');
+  lines.push('{"arv": <single number>, "arvLow": <number>, "arvHigh": <number>, "confidence": "high|medium|low", "best3": [{"address": "...", "amount": <number>, "why": "one short line"}], "excluded": [{"address": "...", "reason": "one short line"}], "basis": "renovated retail|distressed|mixed", "distressedRead": "<one line: distressed/as-is sales read if different from ARV, else empty>", "unsafe": "<one line if the asking/considered price is unsafe, else empty string>", "verify": ["max 3 short items"], "read": "<1-2 plain sentences>", "listing": {"found": <true|false>, "address": "<exact listing address or empty>", "status": "active|pending|sold|expired|withdrawn|unknown", "price": <number or null>, "mls": "<MLS number or empty>", "listDate": "<YYYY-MM-DD or empty>", "dom": <number or null>, "source": "<site name or empty>", "sourceUrl": "<URL or empty>"}}');
   return lines.join('\n');
 }
 
@@ -198,7 +213,69 @@ function parseRead(text) {
     basis: String(j.basis || '').slice(0, 60), distressedRead: String(j.distressedRead || '').slice(0, 300), unsafe: String(j.unsafe || '').slice(0, 300),
     verify: (Array.isArray(j.verify) ? j.verify : []).slice(0, 6).map((v) => String(v).slice(0, 200)),
     read: String(j.read || '').slice(0, 900),
+    listing: parseListing(j.listing),
   };
+}
+
+
+// ---- MLS listing exact-address gate (Dec 11, 2026) ----
+// LISTED only when ALL hold: model says found, listing address is an
+// exact match for the subject (house number + street + suffix +
+// directional; ZIP must match when both carry one), status is active/
+// pending, list price > 0, and MLS# or source present. Anything else
+// is not-found / not-checked — never fake-clear, never a lookalike.
+function parseListing(l) {
+  if (!l || typeof l !== 'object') return null;
+  return {
+    found: l.found === true,
+    address: String(l.address || '').slice(0, 200),
+    status: String(l.status || 'unknown').toLowerCase().slice(0, 30),
+    price: num(l.price) && num(l.price) > 0 ? Math.round(num(l.price)) : null,
+    mls: String(l.mls || '').replace(/^#/, '').slice(0, 40),
+    listDate: /^\d{4}-\d{2}-\d{2}/.test(String(l.listDate || '')) ? String(l.listDate).slice(0, 10) : '',
+    dom: num(l.dom) != null && num(l.dom) >= 0 ? Math.round(num(l.dom)) : null,
+    source: String(l.source || '').slice(0, 80),
+    sourceUrl: /^https?:\/\//.test(String(l.sourceUrl || '')) ? String(l.sourceUrl).slice(0, 400) : '',
+  };
+}
+const SUFFIX = { street: 'st', st: 'st', avenue: 'ave', ave: 'ave', place: 'pl', pl: 'pl', road: 'rd', rd: 'rd', drive: 'dr', dr: 'dr', lane: 'ln', ln: 'ln', court: 'ct', ct: 'ct', boulevard: 'blvd', blvd: 'blvd', circle: 'cir', cir: 'cir', trail: 'trl', parkway: 'pkwy', highway: 'hwy', terrace: 'ter', way: 'way' };
+function normAddress(addr) {
+  const raw = String(addr || '').toLowerCase();
+  const zipM = raw.match(/\b(\d{5})(?:-\d{4})?\b/);
+  const streetPart = raw.split(',')[0];
+  const toks = streetPart.replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
+    .map((t) => SUFFIX[t] || t);
+  return { key: toks.join(' '), number: toks[0] || '', zip: zipM ? zipM[1] : '' };
+}
+function exactAddressMatch(a, b) {
+  const x = normAddress(a), y = normAddress(b);
+  if (!x.key || !y.key || !/^\d+$/.test(x.number)) return false;
+  if (x.key !== y.key) return false;
+  if (x.zip && y.zip && x.zip !== y.zip) return false;
+  return true;
+}
+function gateListing(listing, subjectAddress, mode) {
+  if (mode !== 'grounding') {
+    return { status: 'not-checked', listed: false,
+      label: 'Listing not checked — live search did not answer first; not verified clear — hand-check before offering' };
+  }
+  const l = listing;
+  const active = l && ['active', 'pending', 'listed', 'for sale', 'forsale'].indexOf(l.status) >= 0;
+  if (!l || !l.found || !active || !exactAddressMatch(l.address, subjectAddress)
+      || !l.price || !(l.mls || l.source || l.sourceUrl)) {
+    return { status: 'not-found', listed: false,
+      label: 'No listing found — not verified clear',
+      rejectedAddress: (l && l.found && l.address && !exactAddressMatch(l.address, subjectAddress)) ? l.address : '' };
+  }
+  let dom = l.dom;
+  if (dom == null && l.listDate) {
+    const days = Math.floor((Date.now() - Date.parse(l.listDate + 'T12:00:00Z')) / 86400000);
+    if (isFinite(days) && days >= 0) dom = days;
+  }
+  return { status: 'listed', listed: true, pass: true,
+    label: 'LISTED — PASS (listed-first)',
+    address: l.address, price: l.price, mls: l.mls, listDate: l.listDate,
+    dom, source: l.source, sourceUrl: l.sourceUrl, listingStatus: l.status };
 }
 
 // Fed mode honesty gate: a best-3 address Gemini names must be in the
@@ -379,6 +456,7 @@ exports.handler = async (event) => {
   else { mode = 'fed-sales'; dropped = winner.dropped || []; }
 
   const math = offerMath(read.arv, repairs);
+  const listing = gateListing(read.listing, subject.address, mode);
   return json(200, corsHeaders, {
     status: 'ok',
     mode, // 'grounding' (live web sales) or 'fed-sales' (sales handed in)
@@ -396,9 +474,10 @@ exports.handler = async (event) => {
     confidence: read.confidence,
     best3: read.best3, excluded: read.excluded,
     basis: read.basis, distressedRead: read.distressedRead, unsafe: read.unsafe, verify: read.verify, read: read.read,
+    listing,
     mao: math.mao, lao: math.lao, spread: math.mao - math.lao, tier: math.tier, tierLabel: math.tierLabel,
     note: 'Gemini second read — shown alongside Troy\'s stamped tier MAO/LAO, which stays the system of record. Nothing here overwrites stamped numbers.',
   });
 };
 
-exports._test = { buildPrompt, parseRead, verifyBest3, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS };
+exports._test = { buildPrompt, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS };

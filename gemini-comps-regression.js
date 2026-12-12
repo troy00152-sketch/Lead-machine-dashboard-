@@ -82,6 +82,47 @@ check('index+conv: diag rendered on failure', index.includes('d.diag') && conv.i
 const toml = fs.readFileSync(path.join(__dirname, 'netlify.toml'), 'utf8');
 check('toml: gemini-comps timeout 26', /\[functions\."gemini-comps"\]\s*\n\s*timeout = 26/.test(toml));
 
+
+// ---- MLS listing read (Dec 11, 2026 — RentCast OFF, Troy approved) ----
+// Fixtures from research test: 1622 S State Ave exact Active $125,000
+// MLS#22138468 listed 12/2/2026; 825 18th Pl SW no exact listing,
+// lookalikes only (825 Goldwire etc.) must never blend in.
+check('prompt grounding: exact-address listing search', /currently listed for sale/.test(pg) && /exact address/.test(pg) && /listing\.found=false/.test(pg));
+check('prompt fed: no search, never guess listing', /NO live search/.test(p) && /never guess listing status/.test(p));
+check('prompt: listing JSON schema', pg.includes('"listing"') && pg.includes('"mls"') && pg.includes('"sourceUrl"'));
+const listed1622 = T.gateListing(
+  { found: true, address: '1622 S State Ave, Indianapolis, IN 46203', status: 'active', price: 125000, mls: '22138468', listDate: '2026-12-02', dom: null, source: 'Realtor.com', sourceUrl: 'https://example.com/x' },
+  '1622 S State Avenue, Indianapolis, IN 46203', 'grounding');
+check('gate: 1622 exact active -> LISTED PASS', listed1622.listed === true && listed1622.pass === true && listed1622.price === 125000 && listed1622.mls === '22138468');
+check('gate: 1622 DOM computed from list date', typeof listed1622.dom === 'number' && listed1622.dom >= 9);
+const lookalike = T.gateListing(
+  { found: true, address: '825 Goldwire St, Birmingham, AL 35211', status: 'active', price: 199000, mls: '123', listDate: '2026-12-01', dom: 10, source: 'Zillow', sourceUrl: '' },
+  '825 18th Pl SW, Birmingham, AL 35211', 'grounding');
+check('gate: 825 lookalike rejected, no-hit wording', lookalike.listed === false && lookalike.status === 'not-found' && lookalike.label === 'No listing found — not verified clear');
+const noHit = T.gateListing({ found: false, address: '', status: 'unknown', price: null, mls: '', listDate: '', dom: null, source: '', sourceUrl: '' },
+  '825 18th Pl SW, Birmingham, AL 35211', 'grounding');
+check('gate: 825 no hit -> not verified clear, never clear', noHit.listed === false && /not verified clear/.test(noHit.label) && !/clear to comp/.test(noHit.label));
+const noPrice = T.gateListing({ found: true, address: '1622 S State Ave, Indianapolis, IN 46203', status: 'active', price: null, mls: '22138468', listDate: '', dom: null, source: 'Zillow', sourceUrl: '' },
+  '1622 S State Ave, Indianapolis, IN 46203', 'grounding');
+check('gate: exact but no price -> not LISTED', noPrice.listed === false);
+const noSource = T.gateListing({ found: true, address: '1622 S State Ave, Indianapolis, IN 46203', status: 'active', price: 125000, mls: '', listDate: '', dom: null, source: '', sourceUrl: '' },
+  '1622 S State Ave, Indianapolis, IN 46203', 'grounding');
+check('gate: exact+price but no MLS#/source -> not LISTED', noSource.listed === false);
+const soldOne = T.gateListing({ found: true, address: '1622 S State Ave, Indianapolis, IN 46203', status: 'sold', price: 125000, mls: '22138468', listDate: '', dom: null, source: 'Zillow', sourceUrl: '' },
+  '1622 S State Ave, Indianapolis, IN 46203', 'grounding');
+check('gate: sold status -> not LISTED', soldOne.listed === false);
+const fedWin = T.gateListing({ found: true, address: '1622 S State Ave, Indianapolis, IN 46203', status: 'active', price: 125000, mls: '22138468', listDate: '', dom: null, source: 'Zillow', sourceUrl: '' },
+  '1622 S State Ave, Indianapolis, IN 46203', 'fed-sales');
+check('gate: fed-sales win -> not-checked, model claim ignored', fedWin.listed === false && fedWin.status === 'not-checked' && /not verified clear/.test(fedWin.label));
+check('exact match: suffix/directional/ZIP', T.exactAddressMatch('825 18th Place SW, Birmingham, AL 35211', '825 18th Pl SW, Birmingham, AL 35211') === true
+  && T.exactAddressMatch('825 18th Pl SW, Birmingham, AL 35212', '825 18th Pl SW, Birmingham, AL 35211') === false
+  && T.exactAddressMatch('826 18th Pl SW', '825 18th Pl SW') === false);
+const parsedListing = T.parseRead(JSON.stringify({ arv: 100000, listing: { found: true, address: '1622 S State Ave', status: 'Active', price: 125000, mls: '#22138468', listDate: '2026-12-02', source: 'Redfin' } }));
+check('parse: listing carried, MLS# stripped', parsedListing.listing.found === true && parsedListing.listing.mls === '22138468' && parsedListing.listing.price === 125000);
+check('render: index LISTED PASS + not-verified wording', index.includes('LISTED — PASS (listed-first)') && index.includes('not verified clear'));
+check('render: conv LISTED PASS + not-verified wording', conv.includes('LISTED — PASS (listed-first)') && conv.includes('not verified clear'));
+check('rentcast: gemini flow never calls RentCast', !gcSrc.includes('rentcast') && !index.includes('api.rentcast.io') && !conv.includes('api.rentcast.io'));
+
 // Handler: no key + no sales -> honest no_sales, nothing invented
 (async () => {
   const old = process.env.GEMINI_API_KEY;

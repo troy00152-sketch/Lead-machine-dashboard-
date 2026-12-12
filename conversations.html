@@ -3546,6 +3546,17 @@ function panelGeminiHtml(g) {
     + '<div class="panel-comps-num">MAO <b>' + money(d.mao) + '</b> · LAO (opening) <b>' + money(d.lao) + '</b>'
     + ' <span style="color:var(--muted)">· ' + esc(d.tierLabel) + ', ' + money(d.repairs) + ' repairs</span></div>'
     + '<div class="panel-comps-num" style="color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money(d.mao - d.lao) + '</b> <span>lowball opening, never over the ceiling — hefty assignment</span></div>';
+  /* MLS listing read (Dec 11, 2026 — RentCast OFF, Gemini live search):
+     LISTED only on exact-address gate server-side; no-hit / not-checked
+     never reads clear. */
+  var li = d.listing || {};
+  if (li.listed) {
+    html += '<div class="panel-comps-warn" style="font-weight:800">⛔ LISTED — PASS (listed-first) · ' + money(li.price)
+      + (li.mls ? ' · MLS#' + esc(li.mls) : '') + (li.listDate ? ' · listed ' + esc(li.listDate) : '')
+      + (li.dom != null ? ' · ' + esc(li.dom) + ' DOM' : '') + (li.source ? ' · ' + esc(li.source) : '') + '</div>';
+  } else {
+    html += '<div class="panel-comps-note">⚠️ ' + esc(li.label || 'Listing not checked — not verified clear — hand-check before offering') + '</div>';
+  }
   if (d.basis) html += '<div class="panel-comps-note">Basis: ' + esc(d.basis) + ' — ARV is after-repair value; distressed sales shown separately, never blended in.</div>';
   if (d.distressedRead) html += '<div class="panel-comps-note">Distressed/as-is read: ' + esc(d.distressedRead) + '</div>';
   if (d.unsafe) html += '<div class="panel-comps-warn">⚠️ ' + esc(d.unsafe) + '</div>';

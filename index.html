@@ -7872,6 +7872,15 @@ async function runGeminiComps(){
       return;
     }
     const money = n => '$' + Number(n).toLocaleString();
+    /* MLS listing read (Dec 11, 2026 — RentCast OFF, Gemini live search):
+       LISTED only on exact-address gate server-side; no-hit / not-checked
+       never reads clear. */
+    const li = d.listing || {};
+    const listingLine = li.listed
+      ? '<div style="color:#ff8080;font-weight:800;font-size:14px;margin-top:6px">⛔ LISTED — PASS (listed-first) · ' + money(li.price)
+        + (li.mls ? ' · MLS#' + esc(li.mls) : '') + (li.listDate ? ' · listed ' + esc(li.listDate) : '')
+        + (li.dom != null ? ' · ' + esc(li.dom) + ' DOM' : '') + (li.source ? ' · ' + esc(li.source) : '') + '</div>'
+      : '<div style="color:#e6a200;font-size:13px;margin-top:6px">⚠️ ' + esc(li.label || 'Listing not checked — not verified clear — hand-check before offering') + '</div>';
     const best = (d.best3 || []).map((b, i) =>
       '<div style="padding:4px 0;font-size:13px"><strong>⭐ #' + (i + 1) + ' ' + esc(b.address) + '</strong> — <b>' + money(b.amount) + '</b>'
       + (b.why ? '<div style="color:var(--muted);font-size:12px">' + esc(b.why) + '</div>' : '') + '</div>').join('');
@@ -7888,6 +7897,7 @@ async function runGeminiComps(){
       + '<div style="font-size:13px;margin-top:2px">MAO <b>' + money(d.mao) + '</b> · LAO (opening) <b style="color:var(--green)">' + money(d.lao) + '</b>'
       + ' <span style="color:var(--muted);font-size:12px">· ' + esc(d.tierLabel) + ', ' + money(d.repairs) + ' repairs</span></div>'
       + '<div style="font-size:13px;margin-top:2px;color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money(d.mao - d.lao) + '</b> <span style="font-size:12px">lowball opening, never over the ceiling — hefty assignment</span></div>'
+      + listingLine
       + (d.basis ? '<div style="color:var(--muted);font-size:12px;margin-top:4px">Basis: ' + esc(d.basis) + ' — ARV is after-repair value; distressed sales shown separately, never blended in.</div>' : '')
       + (d.distressedRead ? '<div style="font-size:13px;margin-top:4px">Distressed/as-is read: ' + esc(d.distressedRead) + '</div>' : '')
       + (d.unsafe ? '<div style="color:#ff8080;font-weight:700;font-size:13px;margin-top:6px">⚠️ ' + esc(d.unsafe) + '</div>' : '')
