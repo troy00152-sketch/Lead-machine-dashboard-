@@ -17,6 +17,8 @@
 //      END / QUIT / UNSUBSCRIBE / CANCEL, case/punctuation-insensitive),
 //      the enrollment is sealed immediately — `dnc` tag added, dnd=true —
 //      with NO bot call and NO reply. 24/7, before anything else.
+//      One exception (Dec 12, 2026, Troy): a DECEASED report gets
+//      exactly ONE condolence text first, then the seal.
 //   3. Already-sealed contacts (dnc tag / dnd) never reach the bot.
 //   4. Assemble the bot input in the shape the custom-bot handler works
 //      with (contact + HL-shaped customFields {id, value} for pricing,
@@ -140,6 +142,22 @@ function optOutKeyword(body) {
   if (!/\b(time|deadline|date|inspection|test|exam|moment|opportunity|chance|law|bill|year|month|week|day)\b[^.]{0,24}\b(has|have|had) passed\b/.test(raw)
     && /\b(has|have|had) passed( on)?\b/.test(cleaned)) return 'DECEASED';
   return null;
+}
+
+// Dec 12, 2026 (Troy, 12:19 PM ET): a deceased report gets ONE human
+// condolence, then the seal forever. Exact approved text; mirrors
+// guards.CONDOLENCE_TEXT (handler.js covers the direct/HL path — this
+// adapter seals DECEASED before the bot brain runs, so it owns the
+// live send). No sales language, no house mention, no second message.
+const CONDOLENCE_TEXT = "I'm so sorry for your loss. I'll make sure we don't reach out again. Take care.";
+// Exactly-once: a prior condolence outbound on the thread, or a prior
+// condolence claim/decision in botLog (written BEFORE the send below,
+// so a concurrent evaluation stands down), means never send again.
+function condolenceAlreadyHandled(thread) {
+  const msgs = (thread && thread.messages) || [];
+  if (msgs.some((m) => m && m.dir === 'out' && String(m.body || '').trim() === CONDOLENCE_TEXT)) return true;
+  const log = (thread && thread.botLog) || [];
+  return log.some((e) => e && (e.type === 'condolence' || /condolence/.test(String(e.decision || ''))));
 }
 
 // ---- injectable dependencies (tests) ----
@@ -995,6 +1013,36 @@ async function processInbound(key, event, knownInbound) {
   // 1) Opt-out seal — adapter-level, mirrors the HL platform behavior.
   const keyword = optOutKeyword(inbound.body);
   if (keyword) {
+    // Dec 12, 2026 (Troy): DECEASED is the one seal that speaks first —
+    // exactly ONE condolence, then seal immediately. Never when the
+    // contact is already sealed (a sealed thread stays silent), never
+    // twice (prior condolence/claim on the thread stands us down).
+    // The claim is logged + saved BEFORE the send so a concurrent
+    // evaluation cannot double-send; the seal below lands even when
+    // the condolence send does not go through.
+    let condolenceNote = '';
+    if (keyword === 'DECEASED') {
+      if (isSealed(enrollment)) {
+        condolenceNote = ' (already sealed — no condolence)';
+      } else if (condolenceAlreadyHandled(thread)) {
+        condolenceNote = ' (condolence already sent — no second)';
+      } else {
+        try {
+          logBotEvent(thread, { type: 'condolence', decision: 'condolence: deceased', inbound: String(inbound.body || ''), messageId: inbound.id || null });
+          thread.updatedAt = Date.now();
+          await saveThread(cs, thread);
+        } catch (e) {
+          console.error('[cc-bot-hook] could not persist condolence claim for ' + key + ':', String((e && e.message) || e));
+        }
+        try {
+          const sent = await sendReply(cs, thread, enrollment, CONDOLENCE_TEXT, inbound.id);
+          condolenceNote = sent && sent.ok ? ' + condolence sent' : ' (condolence not delivered — sealing anyway)';
+        } catch (e) {
+          console.error('[cc-bot-hook] condolence send threw for ' + key + ':', String((e && e.message) || e));
+          condolenceNote = ' (condolence not delivered — sealing anyway)';
+        }
+      }
+    }
     // FIX B: retried seal; a throw no longer leaves "no seal, no
     // botLog". The failure is logged as 'opt-out-seal-failed' and
     // reported — the caller must not believe the contact is sealed.
@@ -1014,10 +1062,10 @@ async function processInbound(key, event, knownInbound) {
       }
       return { handled: true, action: 'opt-out-seal-failed', keyword, botCalled: false, error: sealed.error };
     }
-    logBotEvent(thread, { type: 'opt-out-seal', decision: 'sealed: opt-out ' + keyword, inbound: String(inbound.body || ''), messageId: inbound.id || null });
+    logBotEvent(thread, { type: 'opt-out-seal', decision: 'sealed: opt-out ' + keyword + condolenceNote, inbound: String(inbound.body || ''), messageId: inbound.id || null });
     thread.updatedAt = Date.now();
     await saveThread(cs, thread);
-    return { handled: true, action: 'sealed-opt-out', keyword, botCalled: false };
+    return { handled: true, action: 'sealed-opt-out', keyword, condolence: condolenceNote || undefined, botCalled: false };
   }
 
   // 2) Already sealed -> the bot never sees it.
@@ -1369,6 +1417,8 @@ exports._test = {
   isBotDecisionEntry,
   BOT_EVALUATING_TTL_MS,
   optOutKeyword,
+  CONDOLENCE_TEXT,
+  condolenceAlreadyHandled,
   assembleBotInput,
   normalizeActions,
   isSealed,

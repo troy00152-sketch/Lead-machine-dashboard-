@@ -81,7 +81,7 @@
  */
 'use strict';
 
-const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, isNamedPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, closingAlreadySent, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, establishedListedSeal } = require('./guards');
+const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, isNamedPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, closingAlreadySent, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, establishedListedSeal, isDeceased, CONDOLENCE_TEXT, condolenceAlreadySent } = require('./guards');
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
@@ -356,6 +356,27 @@ function createHandler(deps) {
     return respond(200, 'silenced-guard', { category });
   }
 
+  // Dec 12, 2026 (Troy, 12:19 PM ET): deceased report = ONE condolence,
+  // then seal forever. Exactly once — a condolence already in history
+  // is never re-sent; the seal lands even when the send fails. The
+  // adapter (cc-bot-hook) owns this on the live CC path and seals
+  // before the bot runs; this covers the direct/HL path and any
+  // adapter miss. No sales language, no house mention.
+  async function applyDeceasedCondolence(contactId, ctx) {
+    const { conversationId, history, fromNumber, replyTo } = ctx || {};
+    if (!condolenceAlreadySent(history)) {
+      try {
+        await hl.sendSms({ contactId, conversationId, message: CONDOLENCE_TEXT, fromNumber, replyTo });
+        log(`condolence sent for ${contactId} — sealing`);
+      } catch (e) {
+        log(`GUARD-ACTION-FAILED condolence sendSms ${contactId}: ${e.message} — sealing anyway`);
+      }
+    } else {
+      log(`condolence already in history for ${contactId} — no second send, sealing`);
+    }
+    return applySilenceWithDnd(contactId, 'deceased');
+  }
+
   // Nov 9, 2026, Charday Cooke round 2 — hand the lead to Troy and stay
   // silent. The `appointment-reply` tag is the system's existing
   // bot-silence + Troy-owns-the-thread signal: the notifier surfaces new
@@ -512,7 +533,9 @@ function createHandler(deps) {
     // Fail-open like step 7.5: a calendar outage must not silence every
     // seller — a failed check is logged and treated as "no known past
     // appointment".
-    if (!(guardOn('optout') && isOptOut(inboundText))) {
+    // Dec 12, 2026 (Troy): a deceased report also carves out — it gets
+    // the one condolence + seal at step 6, never appointment silence.
+    if (!(guardOn('optout') && isOptOut(inboundText)) && !isDeceased(inboundText)) {
       let pastAppt = null;
       const apptCalendars = [config.calendarId, config.legacyCalendarId].filter(Boolean);
       for (const calId of apptCalendars) {
@@ -573,6 +596,11 @@ function createHandler(deps) {
         return flagForTroy(evt.contactId, 'wrong-number-live-negotiation');
       }
       log(`guard: ${verdict.category} from contact ${evt.contactId}`);
+      if (verdict.category === 'deceased') {
+        return applyDeceasedCondolence(evt.contactId, {
+          conversationId, history, fromNumber: replyFromNumber, replyTo: inboundId,
+        });
+      }
       return applySilenceWithDnd(evt.contactId, verdict.category);
     }
 
@@ -597,6 +625,11 @@ function createHandler(deps) {
           return flagForTroy(evt.contactId, 'wrong-number-live-negotiation');
         }
         log(`guard (burst): ${burstVerdict.category} from contact ${evt.contactId}`);
+        if (burstVerdict.category === 'deceased') {
+          return applyDeceasedCondolence(evt.contactId, {
+            conversationId, history, fromNumber: replyFromNumber, replyTo: inboundId,
+          });
+        }
         return applySilenceWithDnd(evt.contactId, burstVerdict.category);
       }
     }

@@ -615,6 +615,21 @@ function isDeceased(rawText) {
   return DECEASED_GENERIC_PATTERNS.some((re) => re.test(text));
 }
 
+// Dec 12, 2026 (Troy, 12:19 PM ET): a deceased report gets ONE human
+// condolence, then the seal — never sales language, never a second
+// message. Exact text Troy approved; mirrored in cc-bot-hook.js (the
+// adapter seals DECEASED before the bot brain runs, so it owns the
+// live send; handler.js covers the direct/HL path).
+const CONDOLENCE_TEXT = "I'm so sorry for your loss. I'll make sure we don't reach out again. Take care.";
+// Exactly-once check against thread history (handler shape:
+// {direction, body}). A prior outbound carrying the condolence text
+// means it already went out — never send a second.
+function condolenceAlreadySent(history) {
+  return (Array.isArray(history) ? history : []).some(
+    (m) => m && m.direction === 'outbound' && String(m.body || '').trim() === CONDOLENCE_TEXT
+  );
+}
+
 function isHostile(rawText) {
   const text = normalize(rawText);
   return HOSTILE_PATTERNS.some((re) => re.test(text));
@@ -2104,6 +2119,8 @@ module.exports = {
   isCoOwnerNoAgree,
   isWorkingWithSomeone,
   isDeceased,
+  CONDOLENCE_TEXT,
+  condolenceAlreadySent,
   isHostile,
   isSpam,
   isRejection,
