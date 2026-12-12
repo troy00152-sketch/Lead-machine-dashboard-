@@ -115,6 +115,30 @@ function optOutKeyword(body) {
     const negated = /\b(don'?t|do not|never|not)\b[^.]{0,24}\b(lose|delete|remove|erase|drop)\s+(my|this)\s+(number|info|information)\b/.test(raw);
     if (!negated || /\b(out|stop|unsubscribe)\s*[.!]*$/.test(raw)) return 'LOSE-NUMBER';
   }
+  // Dec 12, 2026 — JANE HAPPEL (Indianapolis): son Kevin texted "my
+  // mother has passed so there is need to stop by" and the bot replied
+  // asking for house pictures. Deceased reports seal at the adapter
+  // before any generation: person-subject passed/passed on/died,
+  // deceased, passed away, generic has passed (on). Benign stays
+  // live: passed inspection, time has passed, passed by the house,
+  // passed on the offer, died laughing. Mirrors guards.isDeceased.
+  const cleaned = raw
+    .replace(/\bpassed (the )?(inspection|test|exam)\b/g, ' ')
+    .replace(/\bpassed by\b/g, ' ')
+    .replace(/\bpassed on (the|that|this|your) (house|deal|offer|property|place|home)\b/g, ' ');
+  const PERSON = '(mom|dad|mother|father|husband|wife|brother|sister|son|daughter|grandmother|grandfather|grandma|grandpa|aunt|uncle|owner|parent|parents|spouse)';
+  const strong = [
+    /\bdeceased\b/,
+    /\bpassed away\b/,
+    new RegExp('\\b(my|the|our|his|her|their) ' + PERSON + ' (has |have |had )?(passed( away| on)?|died|is dead|is deceased)\\b'),
+    new RegExp('\\b' + PERSON + ' (has |have |had )?(passed( away| on)?|died)\\b'),
+    /\b(he'?s|she'?s|they'?re|he is|she is) dead\b/,
+    /\b(he|she|they) (died|has died|have died|has passed( away| on)?|have passed( away| on)?|passed)\b/,
+    /\bno longer with us\b/,
+  ];
+  if (!/\bdied laughing\b/.test(raw) && strong.some((re) => re.test(cleaned))) return 'DECEASED';
+  if (!/\b(time|deadline|date|inspection|test|exam|moment|opportunity|chance|law|bill|year|month|week|day)\b[^.]{0,24}\b(has|have|had) passed\b/.test(raw)
+    && /\b(has|have|had) passed( on)?\b/.test(cleaned)) return 'DECEASED';
   return null;
 }
 

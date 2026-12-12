@@ -154,16 +154,31 @@ const SOLD_NOT_FOR_SALE_PATTERNS = [
 // Deceased-owner reports: the seller (or a relative) is reporting a death.
 // Narrow by construction — person-death phrasing only, never "the deal is
 // dead" or "deadline". "Died laughing" is idiom, explicitly excluded.
-const DECEASED_PATTERNS = [
+// Dec 12, 2026 — JANE HAPPEL (Indianapolis): son Kevin texted "my mother
+// has passed so there is need to stop by" and the bot replied asking for
+// house pictures — "has passed" matched nothing ("passed away"/"has died"
+// only). Person-subject passed/passed on/died now seals, plus generic
+// "has passed (on)" with benign exclusions: "passed inspection", "time
+// has passed", "passed by the house", "passed on the offer" stay live.
+const DECEASED_PERSON = '(mom|dad|mother|father|husband|wife|brother|sister|son|daughter|grandmother|grandfather|grandma|grandpa|aunt|uncle|owner|parent|parents|spouse)';
+const DECEASED_STRONG_PATTERNS = [
   /\bdeceased\b/,
   /\bpassed away\b/,
-  /\bthe owner (died|is dead|passed away)\b/,
-  /\bmy (mom|dad|mother|father|husband|wife|brother|sister|son|daughter|grandmother|grandfather) (died|is dead|passed away|has died)\b/,
+  new RegExp(`\\b(my|the|our|his|her|their) ${DECEASED_PERSON} (has |have |had )?(passed( away| on)?|died|is dead|is deceased)\\b`),
+  new RegExp(`\\b${DECEASED_PERSON} (has |have |had )?(passed( away| on)?|died)\\b`),
   /\b(he'?s|she'?s|they'?re|he is|she is) dead\b/,
-  /\b(he|she|they) (died|has died)\b/,
+  /\b(he|she|they) (died|has died|have died|has passed( away| on)?|have passed( away| on)?|passed)\b/,
+  /\bno longer with us\b/,
+];
+const DECEASED_GENERIC_PATTERNS = [
+  /\b(has|have|had) passed( on)?\b/,
 ];
 const DECEASED_EXCLUSIONS = [
   /\bdied laughing\b/,
+  /\bpassed (the )?(inspection|test|exam)\b/,
+  /\bpassed by\b/,
+  /\b(time|deadline|date|inspection|test|exam|moment|opportunity|chance|law|bill|year|month|week|day)\b[^.]{0,24}\b(has|have|had) passed\b/,
+  /\bpassed on (the|that|this|your) (house|deal|offer|property|place|home)\b/,
 ];
 
 // Hostility: profanity / abuse directed at us. Small, deliberate lexicon.
@@ -585,8 +600,19 @@ function isSoldNotForSale(rawText) {
 
 function isDeceased(rawText) {
   const text = normalize(rawText);
+  if (/\bdied laughing\b/.test(text) && !DECEASED_STRONG_PATTERNS.some((re) => re.test(text.replace(/\bdied laughing\b/g, ' ')))) return false;
+  // Strong person-death phrasing seals regardless of benign "passed"
+  // language elsewhere in the message ("time has passed since mother
+  // died" is still a death report). Benign passed-phrases are stripped
+  // first so "mother passed inspection / passed by the house / passed
+  // on the offer" never reads as a death.
+  const cleaned = text
+    .replace(/\bpassed (the )?(inspection|test|exam)\b/g, ' ')
+    .replace(/\bpassed by\b/g, ' ')
+    .replace(/\bpassed on (the|that|this|your) (house|deal|offer|property|place|home)\b/g, ' ');
+  if (DECEASED_STRONG_PATTERNS.some((re) => re.test(cleaned))) return true;
   if (DECEASED_EXCLUSIONS.some((re) => re.test(text))) return false;
-  return DECEASED_PATTERNS.some((re) => re.test(text));
+  return DECEASED_GENERIC_PATTERNS.some((re) => re.test(text));
 }
 
 function isHostile(rawText) {
