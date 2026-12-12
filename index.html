@@ -1106,6 +1106,10 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
             <div><label class="lbl">Est. Repairs ($)</label><input class="field" id="drRepairs" type="number" min="0" step="1000" placeholder="e.g. 30000"></div>
             <div><label class="lbl">MAO ($) — 🔒 private, buyers never see this</label><input class="field" id="drMao" type="number" min="0" step="1000" placeholder="e.g. 88000"></div>
           </div>
+          <div style="display:grid;grid-template-columns:1fr 3fr;gap:12px;margin-bottom:12px">
+            <div><label class="lbl">👁 Buyer Views — badge count buyers see</label><input class="field" id="drViews" type="number" min="0" step="1" placeholder="e.g. 3"></div>
+            <div style="font-size:12px;color:var(--muted);align-self:end;padding-bottom:10px">Set the exact “buyers have viewed this deal” number. Real buyer opens keep counting up from here; your own signed-in opens don't count.</div>
+          </div>
           <div style="margin-bottom:12px"><label class="lbl">Comp Breakdown <span style="color:var(--muted);font-weight:400">— shown to buyers (e.g. "3 comps avg $145K, 0.4mi radius, all 3bd/2ba sold in last 6 months")</span></label><textarea class="field" id="drComp" rows="3" placeholder="How you got the ARV"></textarea></div>
           <div style="display:flex;gap:10px">
             <button class="btn primary" onclick="drSaveDeal()">💾 Save Deal</button>
@@ -9561,7 +9565,7 @@ function drCopyText(t){
 function drShowNewForm(){
   document.getElementById('drFormTitle').textContent = 'New deal room';
   document.getElementById('drId').value = '';
-  ['drAddress','drArv','drAsking','drRepairs','drMao','drComp'].forEach(function(i){ document.getElementById(i).value = ''; });
+  ['drAddress','drArv','drAsking','drRepairs','drMao','drComp','drViews'].forEach(function(i){ document.getElementById(i).value = ''; });
   document.getElementById('drDetailWrap').style.display = 'none';
   document.getElementById('drFormWrap').style.display = 'block';
   document.getElementById('drAddress').focus();
@@ -9575,6 +9579,7 @@ async function drSaveDeal(){
     askingPrice: document.getElementById('drAsking').value,
     estRepairs: document.getElementById('drRepairs').value,
     mao: document.getElementById('drMao').value,
+    viewCount: document.getElementById('drViews').value,
     compSummary: document.getElementById('drComp').value.trim()
   };
   if(!payload.address){ alert('Property address is required.'); return; }
@@ -9648,6 +9653,7 @@ function drEditCurrent(){
   document.getElementById('drAsking').value = d.askingPrice == null ? '' : d.askingPrice;
   document.getElementById('drRepairs').value = d.estRepairs == null ? '' : d.estRepairs;
   document.getElementById('drMao').value = d.mao == null ? '' : d.mao;
+  document.getElementById('drViews').value = d.viewCount == null ? '' : d.viewCount;
   document.getElementById('drComp').value = d.compSummary || '';
   document.getElementById('drDetailWrap').style.display = 'none';
   document.getElementById('drFormWrap').style.display = 'block';

@@ -364,6 +364,14 @@ function cleanNum(v) {
   const n = Number(v);
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
+// Editable buyer-view badge count (Troy, Dec 12, 2026: reset 2224 W
+// 44th St from 30 to 3). Admin-only via create/update; blank/invalid
+// returns null so an update that omits it never resets the count.
+function cleanViewCount(v) {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
+}
 function photoUrl(id, pid) {
   return `/.netlify/functions/deals-api?action=photo&id=${encodeURIComponent(id)}&photoId=${encodeURIComponent(pid)}`;
 }
@@ -497,7 +505,7 @@ async function adminCreate(s, body) {
     mao: cleanNum(body.mao), // PRIVATE — never served on public routes
     compSummary: cleanStr(body.compSummary, 2000),
     photos: [],
-    viewCount: 0,
+    viewCount: cleanViewCount(body.viewCount) || 0,
     createdAt: now,
     updatedAt: now,
   };
@@ -612,9 +620,14 @@ async function adminUpdate(s, body) {
     if (body[f] !== undefined) d[f] = cleanNum(body[f]);
   }
   if (body.compSummary !== undefined) d.compSummary = cleanStr(body.compSummary, 2000);
+  // Troy controls the badge: exact count when provided (blank = keep).
+  if (body.viewCount !== undefined) {
+    const vc = cleanViewCount(body.viewCount);
+    if (vc != null) d.viewCount = vc;
+  }
   d.updatedAt = Date.now();
   await writeJson(s, dealKey(id), d);
-  return ok({ ok: true });
+  return ok({ ok: true, viewCount: d.viewCount || 0 });
 }
 
 async function adminDelete(s, body) {
@@ -809,18 +822,24 @@ function fmtMoney(n) {
 
 // ================= PUBLIC =================
 
-async function publicRoom(s, token) {
+async function publicRoom(s, token, event) {
   const t = cleanStr(token, 128);
   if (!t) return bad('Missing token.');
   const resolved = await resolveRoomToken(s, t);
   if (!resolved) return notFound('This deal room link is not valid.');
   const d = await readJson(s, dealKey(resolved.id), null);
   if (!d) return notFound('This deal room link is not valid.');
-  d.viewCount = (d.viewCount || 0) + 1;
-  // best-effort view count — a lost increment here is harmless
-  try { await writeJson(s, dealKey(d.id), d); } catch (e) { /* ignore */ }
+  // Signed-in admin opens (Troy checking his own room) never count
+  // as buyer views and never alert — otherwise every verification
+  // undoes a count Troy just set in the editor.
+  const adminView = !!(event && isAdmin(event));
+  if (!adminView) {
+    d.viewCount = (d.viewCount || 0) + 1;
+    // best-effort view count — a lost increment here is harmless
+    try { await writeJson(s, dealKey(d.id), d); } catch (e) { /* ignore */ }
+  }
   // Notify Troy (throttled: max 1 view-SMS per deal per 15 min)
-  if (rateOk('notify:view:' + d.id, 1, 15 * 60 * 1000)) {
+  if (!adminView && rateOk('notify:view:' + d.id, 1, 15 * 60 * 1000)) {
     notifyTroy(`\u{1F441} Buyer viewed your deal: ${d.address} (${d.viewCount} total view${d.viewCount === 1 ? '' : 's'})`);
   }
   return ok({ deal: publicDeal(d) });
@@ -961,7 +980,7 @@ exports.handler = async (event) => {
     // ---- public actions (no auth; unguessable tokens; mao never exposed) ----
     if (action === 'room') {
       if (!rateOk(`room:${ip}`, 60, 10 * 60 * 1000)) return tooMany();
-      return await publicRoom(s, qs.token);
+      return await publicRoom(s, qs.token, event);
     }
     if (action === 'submitOffer') {
       if (!rateOk(`offer:${ip}`, 8, 10 * 60 * 1000)) return tooMany();
@@ -1009,6 +1028,8 @@ exports.handler = async (event) => {
 // them against an in-memory fake — no Blobs, no network.
 exports._test = {
   publicRoom,
+  adminUpdate,
+  cleanViewCount,
   publicSubmitOffer,
   publicSubmitWalkthrough,
   resolveRoomToken,
