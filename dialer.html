@@ -3757,6 +3757,14 @@ async function onManualCallClick() {
     var data = await manualCallApi('', body);
     manualCall.callId = data.callId;
     __bindRingbackCallId(data.callId);
+    // Dec 12, 2026 — Buyer Match "called already" auto-mark: the call
+    // actually dialed (start accepted), so tell the parent page to
+    // mark this buyer Called. Embed only; fire-and-forget.
+    try {
+      if (new URLSearchParams(location.search).get('embed') === 'buyer' && window.parent !== window) {
+        window.parent.postMessage({ type: 'bm-buyer-called', phone: phone }, location.origin);
+      }
+    } catch (e) { /* marking never touches the call */ }
     manualCall.dialing = false;
     manualCall.active = true;
     manualCall.rang = false;

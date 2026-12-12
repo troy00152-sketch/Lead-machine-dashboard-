@@ -4416,28 +4416,31 @@ async function runBuyerMatch(prefill, page){
     }
     const bmStartN = bmPage * BM_PER_PAGE + 1;
     const bmEndN = bmPage * BM_PER_PAGE + bmResults.length;
-    status.innerHTML = `✅ <strong>${d.total}</strong> investors buy here — showing buyers ${bmStartN}–${bmEndN} of ${d.total.toLocaleString()} for <strong>${esc(address)}</strong>${price ? ' at $' + price.toLocaleString() : ''}`;
+    status.innerHTML = `✅ <strong>${d.total}</strong> investors buy here — showing buyers ${bmStartN}–${bmEndN} of ${d.total.toLocaleString()} for <strong>${esc(address)}</strong>${price ? ' at $' + price.toLocaleString() : ''} <span id="bmCalledCount"></span>`;
     results.innerHTML = bmResults.map((b,i)=>{
       // Dec 11, 2026 — first NON-DNC phone. If every phone is DNC the
       // fallback is still a DNC phone, and bmCallTextButtons renders it
       // as a disabled "📵 DNC" label — never an enabled Call link.
       const ph = (b.phones||[]).find(p=>!p.dnc) || (b.phones||[])[0];
-      return `<div class="card" style="display:flex;gap:14px;align-items:center;padding:12px 14px;margin-bottom:10px;cursor:pointer" onclick="openBuyerProfile(${i})">
+      const ph10 = ph ? String(ph.phone||'').replace(/\D/g,'').slice(-10) : '';
+      return `<div class="card" data-bm-card="${i}" data-bm-phone="${ph10}" style="display:flex;gap:14px;align-items:center;padding:12px 14px;margin-bottom:10px;cursor:pointer" onclick="openBuyerProfile(${i})">
         <div style="flex-shrink:0">${bmRing(b.score)}</div>
         <div style="flex:1;min-width:0">
           <div style="font-weight:700;font-size:15px">${esc(b.name)}</div>
           <div style="color:var(--muted);font-size:12px;text-transform:capitalize">${esc(b.city||'')}${b.state?', ':''}${esc(b.state||'')} ${esc(b.zip||'')}</div>
           <div style="margin-top:4px">${bmBadges(b)}</div>
+          <div id="bmMark-${i}"></div>
           ${b._match ? `<div style="margin-top:6px;font-size:12px;line-height:1.5"><strong style="color:var(--text)">🎯 Match ${b._match.score} · ${esc(b._match.label)}</strong><br><span style="color:var(--muted)">${esc(b._match.topReasons.join(' · '))}</span>${b._match.missing.length ? `<br><span style="color:var(--muted)">⚠️ ${esc(b._match.missing.join('; '))}</span>` : ''}</div>` : ''}
         </div>
         <div style="text-align:right;font-size:12px;color:var(--muted);flex-shrink:0">
           <div>🏘️ <strong style="color:var(--text)">${b.portfolioCount}</strong> properties</div>
           <div>💵 Avg <strong style="color:var(--text)">$${(b.avgPurchase||0).toLocaleString()}</strong></div>
-          ${ph ? `<div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">${bmCallTextButtons(b, ph, i)}</div>` : '<div style="margin-top:4px">No phone on file</div>'}
+          ${ph ? `<div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">${bmCallTextButtons(b, ph, i)}</div><div id="bmToggle-${i}" style="margin-top:6px"></div>` : '<div style="margin-top:4px">No phone on file</div>'}
         </div>
       </div>`;
     }).join('');
     bmRenderPagination();
+    bmLoadContacted();
   } catch(e){
     status.innerHTML = `<span style="color:var(--red)">Buyer Match failed: ${esc(e.message)}</span>`;
   }
@@ -4465,6 +4468,122 @@ function bmCallTextButtons(b, ph, i){
   if (!e164) return '';
   return '<a class="btn small" href="tel:' + e164 + '" onclick="event.stopPropagation()" style="text-decoration:none">📞 ' + esc(ph.phone) + '</a>';
 }
+
+/* ---- Buyer Match "called already" marks (Dec 12, 2026 — Troy) ----
+   Working down the list he must SEE who he already called. Marks are
+   server-side (cc-buyer-contacted, Netlify Blobs) keyed by buyer
+   phone + subject deal, so they survive refresh, pagination and
+   device switch. Auto-marked when a call actually dials from the
+   in-page dialer (postMessage from dialer.html embed) and when a
+   one-to-one Text sends; manual Mark called / Undo covers calls he
+   made from his personal phone. Called buyers stay IN the list,
+   dimmed with a green badge — never hidden. */
+let bmContacted = {};        // phone10 -> {calledAt, textedAt, manual, name}
+let bmContactedFor = '';     // deal key the loaded marks belong to
+let bmCallCtx = null;        // {phone, name} of the open in-page dialer
+function bmDealMarkKey(){
+  if (!bmSubject || !bmSubject.address) return '';
+  return bmStreetKey(bmSubject.address) + '|' + String(bmSubject.zip || '').replace(/\D/g, '').slice(0, 5);
+}
+function bmFmtMarkTime(ts){
+  var d = new Date(ts);
+  var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  var h = d.getHours(), ap = h >= 12 ? 'PM' : 'AM';
+  h = h % 12; if (!h) h = 12;
+  var m = String(d.getMinutes()); if (m.length < 2) m = '0' + m;
+  return months[d.getMonth()] + ' ' + d.getDate() + ', ' + h + ':' + m + ' ' + ap;
+}
+function bmMarkBadgeHtml(rec){
+  if (!rec || (!rec.calledAt && !rec.textedAt)) return '';
+  var h = '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">';
+  if (rec.calledAt) h += '<span class="badge green" style="font-size:11px;font-weight:800">✓ Called ' + esc(bmFmtMarkTime(rec.calledAt)) + '</span>';
+  if (rec.textedAt) h += '<span class="badge green" style="font-size:11px;font-weight:800">✓ Texted ' + esc(bmFmtMarkTime(rec.textedAt)) + '</span>';
+  return h + '</div>';
+}
+function bmApplyContactedMarks(){
+  var called = 0;
+  Object.keys(bmContacted).forEach(function (p) { if (bmContacted[p] && bmContacted[p].calledAt) called++; });
+  var countEl = document.getElementById('bmCalledCount');
+  if (countEl) countEl.innerHTML = called ? '· <strong style="color:var(--green,#22c55e)">✓ ' + called + ' called</strong>' : '';
+  document.querySelectorAll('[data-bm-card]').forEach(function (card) {
+    var i = card.getAttribute('data-bm-card');
+    var phone = card.getAttribute('data-bm-phone') || '';
+    var rec = phone ? bmContacted[phone] : null;
+    var done = !!(rec && (rec.calledAt || rec.textedAt));
+    card.style.opacity = done ? '0.72' : '';
+    card.style.borderLeft = done ? '4px solid var(--green,#22c55e)' : '';
+    var markEl = document.getElementById('bmMark-' + i);
+    if (markEl) markEl.innerHTML = bmMarkBadgeHtml(rec);
+    var togEl = document.getElementById('bmToggle-' + i);
+    if (togEl && phone) {
+      togEl.innerHTML = (rec && rec.calledAt)
+        ? '<button class="btn small ghost" onclick="bmToggleCalled(' + i + ',event)">↩ Undo called</button>'
+        : '<button class="btn small ghost" onclick="bmToggleCalled(' + i + ',event)">✓ Mark called</button>';
+    }
+  });
+}
+async function bmLoadContacted(){
+  var key = bmDealMarkKey();
+  if (!key) return;
+  if (bmContactedFor !== key) { bmContacted = {}; bmContactedFor = key; }
+  bmApplyContactedMarks();
+  try {
+    var r = await fetch('/.netlify/functions/cc-buyer-contacted?action=list&address=' + encodeURIComponent(bmSubject.address) + '&zip=' + encodeURIComponent(bmSubject.zip || ''));
+    if (!r.ok) return;
+    var d = await r.json();
+    if (bmContactedFor !== key) return; // subject changed mid-fetch
+    // Server is truth on load; session marks already on screen merge
+    // in so a lagging blob read never un-marks a buyer Troy just did.
+    var merged = Object.assign({}, d.marks || {});
+    Object.keys(bmContacted).forEach(function (p) { merged[p] = Object.assign({}, merged[p] || {}, bmContacted[p]); });
+    bmContacted = merged;
+    bmApplyContactedMarks();
+  } catch (e) { /* marks are an aid — a failed load never breaks the list */ }
+}
+function bmSaveMark(phone, kind, manual, name){
+  var p = String(phone || '').replace(/\D/g, '').slice(-10);
+  if (p.length !== 10 || !bmSubject || !bmSubject.address) return;
+  if (bmContactedFor !== bmDealMarkKey()) { bmContacted = {}; bmContactedFor = bmDealMarkKey(); }
+  var rec = bmContacted[p] || {};
+  if (kind === 'texted') rec.textedAt = Date.now();
+  else { rec.calledAt = Date.now(); rec.manual = !!manual; }
+  if (name) rec.name = name;
+  bmContacted[p] = rec;
+  bmApplyContactedMarks();
+  fetch('/.netlify/functions/cc-buyer-contacted', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'mark', address: bmSubject.address, zip: bmSubject.zip || '', phone: p, kind: kind, manual: !!manual, name: name || '' }) })
+    .then(function (r) { if (!r.ok) throw new Error('mark failed'); })
+    .catch(function () { toast('⚠️ Called mark did not save — it will not survive a refresh'); });
+}
+function bmToggleCalled(i, ev){
+  if (ev) ev.stopPropagation();
+  var b = bmResults[i]; if (!b) return;
+  var card = document.querySelector('[data-bm-card="' + i + '"]');
+  var phone = card ? (card.getAttribute('data-bm-phone') || '') : '';
+  if (!phone) { toast('No phone on file for this buyer'); return; }
+  var rec = bmContacted[phone];
+  if (rec && rec.calledAt) {
+    delete rec.calledAt; delete rec.manual;
+    if (!rec.textedAt) delete bmContacted[phone]; else bmContacted[phone] = rec;
+    bmApplyContactedMarks();
+    fetch('/.netlify/functions/cc-buyer-contacted', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'unmark', address: bmSubject.address, zip: bmSubject.zip || '', phone: phone, kind: 'called' }) })
+      .then(function (r) { if (!r.ok) throw new Error('unmark failed'); })
+      .catch(function () { toast('⚠️ Undo did not save — refresh may bring the mark back'); });
+  } else {
+    bmSaveMark(phone, 'called', true, b.name || '');
+  }
+}
+/* The in-page dialer posts this the moment a buyer call actually
+   dials (start accepted server-side) — that is the auto-mark. */
+window.addEventListener('message', function (e) {
+  if (e.origin !== location.origin) return;
+  var d = e.data || {};
+  if (d.type !== 'bm-buyer-called') return;
+  var phone = String(d.phone || (bmCallCtx && bmCallCtx.phone) || '').replace(/\D/g, '').slice(-10);
+  if (phone.length !== 10) return;
+  bmSaveMark(phone, 'called', false, (bmCallCtx && bmCallCtx.name) || '');
+});
 function openBuyerProfile(i){
   const b = bmResults[i]; if(!b) return;
   bmProfileIndex = i;
@@ -4668,7 +4787,8 @@ function bmCallBuyer(i, phoneE164){
   var frame = document.getElementById('bmCallFrame');
   /* v= busts any cached dialer.html so a phone fix reaches Troy
      without a hard-refresh — bump on every dialer audio deploy. */
-  frame.src = '/dialer.html?embed=buyer&v=20261212b&to=' + encodeURIComponent(last10) + '&from=' + encodeURIComponent(from) + '&market=' + encodeURIComponent(market);
+  bmCallCtx = { phone: last10, name: b.name || '' };
+  frame.src = '/dialer.html?embed=buyer&v=20261212c&to=' + encodeURIComponent(last10) + '&from=' + encodeURIComponent(from) + '&market=' + encodeURIComponent(market);
   document.getElementById('bmCallOverlay').style.display = 'block';
 }
 function closeBmCallPanel(){
@@ -4720,6 +4840,7 @@ async function bmSendRequestedText(){
     try { d = await r.json(); } catch (e) { d = {}; }
     if (!r.ok) throw new Error((d && d.error) || ('Send failed (' + r.status + ')'));
     ctx.sent = true;
+    bmSaveMark(ctx.to, 'texted', false, ctx.name);
     if (statusEl) statusEl.innerHTML = '<span style="color:var(--green,#22c55e)">✅ Sent from ' + esc(BuyerContactActions.formatPhone(ctx.from)) + ' — logged as buyer-requested, not a blast.</span>';
     if (btn) btn.textContent = '✅ Sent';
   } catch (e) {
