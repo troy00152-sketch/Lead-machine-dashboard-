@@ -4699,7 +4699,10 @@ function bmPreviewMessage(deal, roomLink, note){
   if (d.price) msg += ' Asking ' + bbMoney(d.price) + '.';
   if (d.arv) msg += ' ARV ' + bbMoney(d.arv) + '.';
   if (d.repairs) msg += ' Est. repairs ' + bbMoney(d.repairs) + '.';
-  var n = String(note == null ? (d.notes || '') : note).slice(0, 200).trim();
+  /* Dec 12, 2026: optional line is Troy's to type — NEVER pre-filled
+     from deal/blast notes (stale 'Est. Repairs $17,000' rode in beside
+     the room's $23,000). Only the typed note renders. */
+  var n = String(note == null ? '' : note).slice(0, 200).trim();
   if (n) msg += ' ' + n;
   if (roomLink) msg += ' See photos + details: ' + roomLink + '.';
   msg += ' Reply INTERESTED. — Direct Property Buyers';
@@ -4775,7 +4778,7 @@ async function bmOpenTextComposer(o){
     + '<div class="lbl">Message — this exact text sends' + (photoUrl ? ' (house photo attached as MMS)' : '') + '</div>'
     + '<div id="bmTextPreview" style="background:var(--panel2,#16233c);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.6;margin-bottom:12px;word-break:break-word"></div>'
     + '<div class="lbl">Add a line while you\'re on the phone (optional)</div>'
-    + '<input class="field" id="bmTextNote" maxlength="200" placeholder="e.g. Great talking — here are the photos" style="width:100%;margin-bottom:4px" oninput="bmRenderTextPreview()" value="' + esc(deal && deal.notes ? String(deal.notes).slice(0, 200) : '') + '" />'
+    + '<input class="field" id="bmTextNote" maxlength="200" placeholder="e.g. Great talking — here are the photos" style="width:100%;margin-bottom:4px" oninput="bmRenderTextPreview()" value="" />'
     + '<div id="bmTextStatus" style="font-size:13px;margin:8px 0;min-height:18px"></div>'
     + '<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" id="bmTextSendBtn" ' + (canSend ? '' : 'disabled style="opacity:.5;cursor:not-allowed"') + ' onclick="bmSendRequestedText()">📤 Send text' + (from ? ' from ' + esc(BuyerContactActions.formatPhone(from)) : '') + '</button><button class="btn ghost" onclick="closeBmTextComposer()">Cancel</button></div>'
     + '<div style="font-size:12px;color:var(--muted);margin-top:12px">One buyer only. Logged as buyer-requested — the buyer asked for the photos on the call. Not a blast, no list is touched.</div>';

@@ -30,5 +30,19 @@ ok((dup.match(/Jacksonville/gi) || []).length === 1, 'no duplicated city: ' + du
 ok(!html.includes('Assignment fee is missing on this deal'), 'fee warning gone from composer');
 ok(html.includes('bmFetchRoomForSubject'), 'room lookup wired');
 ok(html.includes('var canSend = !!(from && deal && linkOk)'), 'canSend has no fee gate');
+
+// Dec 12 stale-prefill: optional line starts EMPTY, never from deal
+// notes; preview shows exactly ONE repairs figure (the room's $23,000).
+ok(html.includes('id="bmTextNote"') && /id="bmTextNote"[^>]*value=""/.test(html), 'optional line empty');
+ok(!html.includes('esc(deal && deal.notes'), 'no deal.notes prefill wiring');
+const bbSeg = html.slice(html.indexOf('function bbMoney'), html.indexOf('\n', html.indexOf('function bbMoney')));
+const pvSeg = html.slice(html.indexOf('function bmPreviewMessage'), html.indexOf('function bmRenderTextPreview'));
+eval(bbSeg); eval(pvSeg);
+const stale = { ...deal, notes: 'Est. Repairs $17,000' };
+const pv = bmPreviewMessage(stale, deal.roomLink, '');
+ok((pv.match(/repairs \$/gi) || []).length === 1 && pv.includes('Est. repairs $23,000') && !pv.includes('17,000'), 'single repairs figure, no stale note: ' + pv);
+const pvTyped = bmPreviewMessage(stale, deal.roomLink, 'Great talking');
+ok(pvTyped.includes('Great talking') && !pvTyped.includes('17,000'), 'typed line renders, stale note does not');
+
 console.log(`${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);
