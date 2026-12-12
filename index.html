@@ -4666,7 +4666,9 @@ function bmCallBuyer(i, phoneE164){
   var title = document.getElementById('bmCallTitle');
   if (title) title.textContent = '📞 ' + (b.name || 'Buyer') + ' · ' + phoneE164 + ' — from ' + BuyerContactActions.formatPhone(from);
   var frame = document.getElementById('bmCallFrame');
-  frame.src = '/dialer.html?embed=buyer&to=' + encodeURIComponent(last10) + '&from=' + encodeURIComponent(from) + '&market=' + encodeURIComponent(market);
+  /* v= busts any cached dialer.html so a phone fix reaches Troy
+     without a hard-refresh — bump on every dialer audio deploy. */
+  frame.src = '/dialer.html?embed=buyer&v=20261212b&to=' + encodeURIComponent(last10) + '&from=' + encodeURIComponent(from) + '&market=' + encodeURIComponent(market);
   document.getElementById('bmCallOverlay').style.display = 'block';
 }
 function closeBmCallPanel(){

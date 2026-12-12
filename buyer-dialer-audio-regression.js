@@ -43,8 +43,9 @@ async function main() {
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext('var __playWarned = false; var __reattachTimer = null;', sandbox);
-  for (const fn of ['__primeRemoteAudio', '__playRemoteAudio', '__attachRemoteAudio', '__startRemoteReattach']) {
+  vm.runInContext('var __playWarned = false; var __reattachTimer = null; var __embedPlayout = { ctx: null, source: null, gain: null, stream: null };', sandbox);
+  sandbox.document.body = { classList: { contains: () => false } };
+  for (const fn of ['__isEmbedBuyer', '__embedCtx', '__embedBindStream', '__embedStopPlayout', '__primeRemoteAudio', '__playRemoteAudio', '__attachRemoteAudio', '__startRemoteReattach']) {
     vm.runInContext(extract(fn), sandbox);
   }
 
@@ -74,6 +75,30 @@ async function main() {
   sandbox.__startRemoteReattach(call);
   await new Promise(r => setTimeout(r, 700));
   ok(audio.srcObject === stream2 && audio.paused === false, 'reattach poll rebinds swapped stream + plays');
+
+  // 5. Round 2 embed mode: WebAudio playout. Prime creates+resumes the
+  // context inside the gesture; attach binds stream->gain->destination
+  // and mutes the element (no double audio); stream swap rebinds.
+  const ctx = {
+    state: 'suspended', destination: { id: 'dest' }, resumeCalls: 0, sources: [],
+    resume() { this.resumeCalls++; this.state = 'running'; return Promise.resolve(); },
+    createGain() { return { gain: { value: 0 }, connectedTo: null, connect(d) { this.connectedTo = d; } }; },
+    createMediaStreamSource(s) { const src = { stream: s, connectedTo: null, disconnected: false, connect(d) { this.connectedTo = d; }, disconnect() { this.disconnected = true; } }; this.sources.push(src); return src; }
+  };
+  sandbox.AudioContext = function () { return ctx; };
+  sandbox.document.body = { classList: { contains: (c) => c === 'embed-buyer' } };
+  sandbox.__primeRemoteAudio();
+  ok(ctx.resumeCalls >= 1 && ctx.state === 'running', 'embed prime creates+resumes AudioContext in gesture');
+  call.remoteStream = stream1; audio.muted = false;
+  sandbox.__attachRemoteAudio(call);
+  ok(ctx.sources.length === 1 && ctx.sources[0].stream === stream1 && ctx.sources[0].connectedTo && ctx.sources[0].connectedTo.connectedTo === ctx.destination, 'embed attach binds stream->gain->destination');
+  ok(audio.muted === true, 'embed attach mutes element (no double audio)');
+  call.remoteStream = stream2;
+  sandbox.__startRemoteReattach(call);
+  await new Promise(r => setTimeout(r, 700));
+  ok(ctx.sources.length === 2 && ctx.sources[1].stream === stream2 && ctx.sources[0].disconnected, 'embed reattach rebinds swapped stream, old source disconnected');
+  sandbox.__embedStopPlayout();
+  ok(audio.muted === false, 'embed stop unmutes element for next call');
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

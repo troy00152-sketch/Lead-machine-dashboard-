@@ -57,7 +57,7 @@ check('tapped mobile found despite DNC first phone', found && found.dnc, false);
 
 // 5. In-page panel wiring in index.html
 check('bmCallOverlay exists', index.includes('id="bmCallOverlay"'), true);
-check('bmCallBuyer embeds dialer embed=buyer', index.includes("'/dialer.html?embed=buyer&to='"), true);
+check('bmCallBuyer embeds dialer embed=buyer + cache-bust v=', /'\/dialer\.html\?embed=buyer&v=[^']+&to='/.test(index), true);
 check('panel presets from-number', index.includes("'&from=' + encodeURIComponent(from)"), true);
 check('close clears iframe', index.includes("frame.src = 'about:blank'"), true);
 check('card passes callOnclick', index.includes('callOnclick: e164'), true);

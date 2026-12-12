@@ -1853,6 +1853,17 @@ function __spkApply() {
    references are typeof-guarded: the speaker block also runs in the
    vm-sandbox voice tests, where callState / toast do not exist. */
 function __spkForceHear() {
+  /* Dec 12 round 2: embed playout is WebAudio — Speaker tap resumes
+     the context and rebinds the live stream; element stays muted. */
+  try {
+    if (typeof __isEmbedBuyer === 'function' && __isEmbedBuyer()) {
+      __embedCtx();
+      var __lv = (typeof state !== 'undefined' && state) ? (state.agentCall || state.inboundCall) : null;
+      if (__lv && typeof __liveCallFor === 'function') __lv = __liveCallFor(__lv) || __lv;
+      if (__lv && __lv.remoteStream) return Promise.resolve(__embedBindStream(__lv.remoteStream));
+      return Promise.resolve(!!(__embedPlayout.ctx && __embedPlayout.ctx.state === 'running'));
+    }
+  } catch (e) {}
   var audio = __spkAudioEl();
   if (!audio) {
     if (typeof toast === 'function') toast('No audio element — reload the page.');
@@ -1861,7 +1872,10 @@ function __spkForceHear() {
   try { audio.muted = false; audio.volume = 1; } catch (e) {}
   var call = null;
   try {
-    if (typeof callState !== 'undefined' && callState) call = callState.agentCall || callState.inboundCall || null;
+    /* Dec 12, 2026 round 2: this read `callState` (conversations.html's
+       name) — undefined here, so Speaker force-hear never re-attached
+       the live leg in the dialer. This page's state is `state`. */
+    if (typeof state !== 'undefined' && state) call = state.agentCall || state.inboundCall || null;
     if (call && typeof __liveCallFor === 'function') { var lv = __liveCallFor(call); if (lv) call = lv; }
   } catch (e) { call = null; }
   if (call && call.remoteStream) {
@@ -2300,11 +2314,71 @@ function __stopSdkRingtone(call) {
    (3) __startRemoteReattach ported here, polling until the live
    stream is attached AND playing. */
 var __playWarned = false;
-function __primeRemoteAudio() {
+/* Dec 12, 2026 round 2 — Troy retested Paula after the prime/reattach
+   fix: she heard him, he STILL heard nothing. The audio functions here
+   are byte-identical to working conversations.html; the only
+   difference is the iframe. Element playout inside an iframe is at
+   the mercy of iframe autoplay policy + sink routing, and a refused
+   play() is not the only silent shape (element "playing", nothing
+   audible). So in embed-buyer mode ONLY, remote audio plays through
+   WebAudio: an AudioContext created + resumed inside the Call-tap
+   gesture, remoteStream -> gain -> destination. The <audio> element
+   is muted in embed mode to prevent double audio. Non-embed dialer
+   (Irish triple-line, manual) and conversations.html are untouched. */
+var __embedPlayout = { ctx: null, source: null, gain: null, stream: null };
+function __isEmbedBuyer() {
+  try {
+    return !!(document.body && document.body.classList && document.body.classList.contains('embed-buyer'));
+  } catch (e) { return false; }
+}
+function __embedCtx() {
+  try {
+    if (!__embedPlayout.ctx) {
+      var AC = (typeof window !== 'undefined') && (window.AudioContext || window.webkitAudioContext);
+      if (!AC) return null;
+      __embedPlayout.ctx = new AC();
+      __embedPlayout.gain = __embedPlayout.ctx.createGain();
+      __embedPlayout.gain.gain.value = 1;
+      __embedPlayout.gain.connect(__embedPlayout.ctx.destination);
+    }
+    if (__embedPlayout.ctx.state === 'suspended' && __embedPlayout.ctx.resume) {
+      var rp = __embedPlayout.ctx.resume();
+      if (rp && rp.catch) rp.catch(function () {});
+    }
+    return __embedPlayout.ctx;
+  } catch (e) { return null; }
+}
+function __embedBindStream(stream) {
+  try {
+    if (!stream) return false;
+    var ctx = __embedCtx();
+    if (!ctx) return false;
+    if (__embedPlayout.stream !== stream || !__embedPlayout.source) {
+      try { if (__embedPlayout.source) __embedPlayout.source.disconnect(); } catch (e) {}
+      __embedPlayout.source = ctx.createMediaStreamSource(stream);
+      __embedPlayout.source.connect(__embedPlayout.gain);
+      __embedPlayout.stream = stream;
+    }
+    var audioEl = document.getElementById('remoteAudio');
+    if (audioEl) { try { audioEl.muted = true; } catch (e) {} }
+    return ctx.state === 'running';
+  } catch (e) { return false; }
+}
+function __embedStopPlayout() {
+  try { if (__embedPlayout.source) __embedPlayout.source.disconnect(); } catch (e) {}
+  __embedPlayout.source = null;
+  __embedPlayout.stream = null;
   try {
     var audioEl = document.getElementById('remoteAudio');
+    if (audioEl) audioEl.muted = false;
+  } catch (e) {}
+}
+function __primeRemoteAudio() {
+  try {
+    if (__isEmbedBuyer()) __embedCtx(); /* create+resume inside the tap gesture */
+    var audioEl = document.getElementById('remoteAudio');
     if (!audioEl) return;
-    audioEl.muted = false; audioEl.volume = 1;
+    if (!__isEmbedBuyer()) { audioEl.muted = false; audioEl.volume = 1; }
     if (audioEl.paused && typeof audioEl.play === 'function') {
       var p = audioEl.play();
       if (p && p.catch) p.catch(function () {});
@@ -2338,7 +2412,28 @@ function __attachRemoteAudio(call) {
     var audioEl = document.getElementById('remoteAudio');
     if (audioEl && call && call.remoteStream) {
       if (audioEl.srcObject !== call.remoteStream) audioEl.srcObject = call.remoteStream;
-      __playRemoteAudio(audioEl);
+      if (__isEmbedBuyer()) {
+        /* WebAudio playout; element stays muted (no double audio).
+           Context not running = LOUD tap-to-hear, never silent. */
+        if (!__embedBindStream(call.remoteStream)) {
+          if (!__playWarned) {
+            __playWarned = true;
+            toast('🔇 Call audio blocked by the browser — tap anywhere on this panel to hear the caller.');
+            setManualCallStatus('Connected — tap panel to enable call audio');
+          }
+          try {
+            document.addEventListener('pointerdown', function __hearEmbed() {
+              document.removeEventListener('pointerdown', __hearEmbed);
+              __playWarned = false;
+              __embedCtx();
+              var live = state.agentCall || state.inboundCall;
+              if (live) __attachRemoteAudio(__liveCallFor(live) || live);
+            });
+          } catch (e) {}
+        }
+      } else {
+        __playRemoteAudio(audioEl);
+      }
     }
   } catch (e) {}
 }
@@ -2357,6 +2452,14 @@ function __startRemoteReattach(call) {
         if (!audio) return;
         if (live.remoteStream && audio.srcObject !== live.remoteStream) {
           try { audio.srcObject = live.remoteStream; } catch (e) {}
+        }
+        if (__isEmbedBuyer()) {
+          /* Done only when the live stream is bound AND the context
+             is actually running — element "playing" proved nothing. */
+          if (live.remoteStream && __embedBindStream(live.remoteStream)) {
+            try { clearInterval(__reattachTimer); } catch (e) {} __reattachTimer = null;
+          }
+          return;
         }
         if (audio.srcObject && audio.paused) __playRemoteAudio(audio);
         if (audio.srcObject && audio.srcObject === live.remoteStream && !audio.paused) {
@@ -2813,8 +2916,7 @@ async function connectAudio() {
         // swapped when media starts flowing.
         var audio = document.getElementById('remoteAudio');
         if (audio && call.remoteStream && __mayAttachRemote(call)) { /* Dec 11 identity check */
-          if (audio.srcObject !== call.remoteStream) audio.srcObject = call.remoteStream;
-          if (audio.paused) __playRemoteAudio(audio);
+          __attachRemoteAudio(call); /* Dec 12 round 2: embed WebAudio path too */
         }
         // Track the newest Call object for every leg: the SDK can
         // replace the object under us (Attach), and the replacement is
@@ -3370,6 +3472,7 @@ function stopManualCallPolling() {
 function finishManualCallUI(statusText) {
   __stopSdkRingtone(state.agentCall || state.inboundCall);
   __stopRingback();
+  __embedStopPlayout(); /* Dec 12 round 2: unbind WebAudio source, unmute element */
   stopManualCallPolling();
   var endedPhone = (document.getElementById('manualNumber').value || '').trim() || null;
   var endedCallId = manualCall.callId || null;
