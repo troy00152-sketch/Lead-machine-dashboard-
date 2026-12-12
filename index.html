@@ -1140,7 +1140,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
             <div style="display:flex;gap:10px;margin-bottom:14px;flex-wrap:wrap">
               <button class="btn primary" onclick="drCopyBuyerLink()">🔗 Copy Buyer Link</button>
               <button class="btn" onclick="drEditCurrent()">✏️ Edit Numbers</button>
-              <button class="btn" onclick="drDeleteCurrent()" style="color:#f87171">🗑 Delete</button>
+              <button class="btn" id="drDeleteRoomBtn" onclick="drDeleteCurrent(this)" style="color:#f87171">🗑 Delete</button>
             </div>
             <div id="drLinkOut" style="font-size:12px;color:var(--muted);word-break:break-all;margin-bottom:6px"></div>
           </div>
@@ -9867,13 +9867,15 @@ function drRenderDetail(){
   // photos
   const ph = document.getElementById('drPhotos');
   const photos = d.photos || [];
-  ph.innerHTML = photos.length ? photos.map(function(p){
+  ph.innerHTML = photos.length ? photos.map(function(p, pi){
     return '<div style="position:relative;width:150px">' +
       '<img src="' + drEsc(p.url) + '" style="width:150px;height:110px;object-fit:cover;border-radius:8px;border:1px solid var(--line);display:block" alt="">' +
       '<div style="font-size:11px;color:var(--muted);margin-top:4px;min-height:16px">' + drEsc(p.caption || '') + (p.isCover ? ' <span style="color:var(--gold)">⭐ cover</span>' : '') + '</div>' +
       '<div style="display:flex;gap:6px;margin-top:4px">' +
+      '<button class="btn" title="Move photo left" style="padding:4px 8px;font-size:11px" ' + (pi === 0 ? 'disabled' : 'onclick="drMovePhoto(\'' + p.id + '\',-1)"') + '>◀</button>' +
+      '<button class="btn" title="Move photo right" style="padding:4px 8px;font-size:11px" ' + (pi === photos.length - 1 ? 'disabled' : 'onclick="drMovePhoto(\'' + p.id + '\',1)"') + '>▶</button>' +
       (p.isCover ? '' : '<button class="btn" style="padding:4px 8px;font-size:11px" onclick="drSetCover(\'' + p.id + '\')">⭐</button>') +
-      '<button class="btn" style="padding:4px 8px;font-size:11px;color:#f87171" onclick="drDeletePhoto(\'' + p.id + '\')">✕</button>' +
+      '<button class="btn" style="padding:4px 8px;font-size:11px;color:#f87171" onclick="drDeletePhoto(\'' + p.id + '\',this)">✕</button>' +
       '</div></div>';
   }).join('') : '<p style="font-size:13px;color:var(--muted)">No photos yet — upload the first one above.</p>';
   drRenderOffers();
@@ -9902,10 +9904,39 @@ function drEditCurrent(){
   document.getElementById('drFormWrap').style.display = 'block';
   document.getElementById('drAddress').focus();
 }
-async function drDeleteCurrent(){
+// Two-tap arm deletes (Dec 12, 2026): native confirm() is auto-cancelled
+// in some browsers/automation, which made photo/room delete impossible.
+// First tap arms the button inline; second tap within 5s deletes.
+let drArmedDeleteRoomId = null;
+let drArmedDeletePhotoId = null;
+function drArmButton(btn, label){
+  if(!btn) return;
+  if(!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+  btn.textContent = label;
+  btn.style.background = '#7f1d1d';
+  btn.style.color = '#fff';
+  btn.style.borderColor = '#f87171';
+}
+function drDisarmButton(btn){
+  if(!btn || !btn.dataset.origHtml) return;
+  btn.innerHTML = btn.dataset.origHtml;
+  btn.style.background = '';
+  btn.style.color = '#f87171';
+  btn.style.borderColor = '';
+}
+async function drDeleteCurrent(btn){
   const d = drCurrent;
   if(!d) return;
-  if(!confirm('Delete the deal room for "' + d.address + '"? Photos and offers go with it. This cannot be undone.')) return;
+  if(drArmedDeleteRoomId !== d.id){
+    drArmedDeleteRoomId = d.id;
+    drArmButton(btn, 'Tap again to delete room');
+    drSetStatus('Delete deal room for "' + d.address + '"? Photos and offers go with it. Tap Delete again to confirm.');
+    setTimeout(function(){
+      if(drArmedDeleteRoomId === d.id){ drArmedDeleteRoomId = null; drDisarmButton(btn); drSetStatus(''); }
+    }, 5000);
+    return;
+  }
+  drArmedDeleteRoomId = null;
   try{
     await drApiPost({action:'delete', id:d.id});
     drBackToList();
@@ -10244,9 +10275,18 @@ async function drImportSellerPhoto(i){
     st.textContent = 'Import failed: ' + e.message;
   }
 }
-async function drDeletePhoto(photoId){
+async function drDeletePhoto(photoId, btn){
   const d = drCurrent;
-  if(!d || !confirm('Delete this photo?')) return;
+  if(!d) return;
+  if(drArmedDeletePhotoId !== photoId){
+    drArmedDeletePhotoId = photoId;
+    drArmButton(btn, 'Tap again to delete');
+    setTimeout(function(){
+      if(drArmedDeletePhotoId === photoId){ drArmedDeletePhotoId = null; drDisarmButton(btn); }
+    }, 5000);
+    return;
+  }
+  drArmedDeletePhotoId = null;
   try{
     await drApiPost({action:'deletePhoto', id:d.id, photoId});
     const j = await drApiGet('get', {id:d.id});
@@ -10263,6 +10303,21 @@ async function drSetCover(photoId){
     drCurrent = j.deal;
     drRenderDetail();
   }catch(e){ alert('Could not set cover: ' + e.message); }
+}
+async function drMovePhoto(photoId, dir){
+  const d = drCurrent;
+  if(!d) return;
+  const ids = (d.photos || []).map(function(p){ return p.id; });
+  const i = ids.indexOf(photoId);
+  const j = i + dir;
+  if(i < 0 || j < 0 || j >= ids.length) return;
+  const tmp = ids[i]; ids[i] = ids[j]; ids[j] = tmp;
+  try{
+    await drApiPost({action:'reorderPhotos', id:d.id, photoIds:ids});
+    const r = await drApiGet('get', {id:d.id});
+    drCurrent = r.deal;
+    drRenderDetail();
+  }catch(e){ alert('Could not move photo: ' + e.message); }
 }
 </script>
 <!-- XLeads-style Filters Drawer -->

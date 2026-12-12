@@ -41,6 +41,7 @@
 //     POST {action:'uploadPhoto', id, filename, contentType, data(base64), caption}
 //     POST {action:'deletePhoto', id, photoId}
 //     POST {action:'setCover', id, photoId}
+//     POST {action:'reorderPhotos', id, photoIds[]}  exact permutation
 //   PUBLIC (no auth — unguessable room tokens; mao NEVER exposed):
 //     GET  ?action=room&token=...              buyer payload, bumps viewCount
 //     POST {action:'submitOffer', token, buyerName, buyerPhone, amount, message}
@@ -719,6 +720,26 @@ async function adminDeletePhoto(s, body) {
   return ok({ ok: true });
 }
 
+async function adminReorderPhotos(s, body) {
+  const id = cleanStr(body.id, 64);
+  if (!id || !Array.isArray(body.photoIds)) return bad('Missing id or photoIds.');
+  const d = await readJson(s, dealKey(id), null);
+  if (!d) return notFound('Deal not found.');
+  const photos = d.photos || [];
+  const ids = body.photoIds.map((x) => cleanStr(x, 64));
+  // Exact permutation only: same length, no dupes, every id present.
+  // Anything else is rejected whole — order never partially applies.
+  if (ids.length !== photos.length || new Set(ids).size !== ids.length) {
+    return bad('photoIds must list every photo exactly once.');
+  }
+  const byId = new Map(photos.map((ph) => [ph.id, ph]));
+  if (ids.some((pid) => !byId.has(pid))) return bad('photoIds contains an unknown photo.');
+  d.photos = ids.map((pid) => byId.get(pid));
+  d.updatedAt = Date.now();
+  await writeJson(s, dealKey(id), d);
+  return ok({ ok: true, photoIds: ids });
+}
+
 async function adminSetCover(s, body) {
   const id = cleanStr(body.id, 64);
   const photoId = cleanStr(body.photoId, 64);
@@ -947,7 +968,7 @@ async function publicPhoto(s, id, photoId) {
 
 const ADMIN_ACTIONS = new Set([
   'list', 'create', 'ensureRoom', 'get', 'update', 'delete', 'offers', 'walkthroughs',
-  'uploadPhoto', 'deletePhoto', 'setCover',
+  'uploadPhoto', 'deletePhoto', 'setCover', 'reorderPhotos',
 ]);
 const PUBLIC_ACTIONS = new Set(['room', 'submitOffer', 'submitWalkthrough', 'photo']);
 
@@ -1012,6 +1033,7 @@ exports.handler = async (event) => {
         case 'uploadPhoto': return await adminUploadPhoto(s, body);
         case 'deletePhoto': return await adminDeletePhoto(s, body);
         case 'setCover': return await adminSetCover(s, body);
+        case 'reorderPhotos': return await adminReorderPhotos(s, body);
         default: return bad('Unknown action.');
       }
     }
@@ -1031,6 +1053,9 @@ exports.handler = async (event) => {
 exports._test = {
   publicRoom,
   adminUpdate,
+  adminDeletePhoto,
+  adminSetCover,
+  adminReorderPhotos,
   cleanViewCount,
   publicSubmitOffer,
   publicSubmitWalkthrough,
