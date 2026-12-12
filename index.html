@@ -7862,7 +7862,8 @@ async function runGeminiComps(){
     if(!d || d.status !== 'ok'){
       box.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px">'
         + '<div style="font-weight:800">✨ Gemini second read</div>'
-        + '<div style="color:var(--muted);margin-top:4px">' + esc((d && d.error) || 'Gemini read unavailable right now — the numbers above still stand.') + '</div></div>';
+        + '<div style="color:var(--muted);margin-top:4px">' + esc((d && d.error) || 'Gemini read unavailable right now — the numbers above still stand.') + '</div>'
+        + ((d && d.diag) ? '<div style="color:var(--muted);font-size:11px;margin-top:4px">' + esc(d.diag) + '</div>' : '') + '</div>';
       return;
     }
     const money = n => '$' + Number(n).toLocaleString();

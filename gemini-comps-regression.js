@@ -71,7 +71,10 @@ check('conv: panel gemini html + runner', conv.includes('function panelGeminiHtm
 check('conv: rendered in ok/thin/listed', (conv.match(/panelGeminiHtml\(g\)/g) || []).length >= 3);
 check('conv: thread-switch guard', conv.includes('state.selectedThread.phone !== runPhone'));
 const router = fs.readFileSync(path.join(__dirname, 'netlify/functions/cc-model-router.js'), 'utf8');
-check('router: gemini-comps job Pro first, flash fallback', /'gemini-comps': \[\s*\n\s*\{ engine: 'gemini'[^}]*gemini-pro-latest'/.test(router) && router.includes('gemini-3.5-flash'));
+check('router: fed chain flash first, short caps, Pro last (Dec 11 starvation fix)', /'gemini-comps': \[\s*\n\s*\{ engine: 'gemini'[^}]*gemini-3.5-flash'[^}]*attemptTimeoutMs: 7000/.test(router) && router.includes('gemini-pro-latest'));
+check('budget: total 24s inside Netlify 26s, grounding Pro cap 14s', T.TOTAL_BUDGET_MS === 24000 && T.GROUNDING_ATTEMPTS[0].model === 'gemini-pro-latest' && T.GROUNDING_ATTEMPTS[0].capMs === 14000);
+check('diag line names model/status/time', /live search: gemini-pro-latest timeout/.test(T.diagLine([{ model: 'gemini-pro-latest', error: 'timeout', ms: 14000 }], [{ model: 'gemini-3.5-flash', httpStatus: 429 }])));
+check('index+conv: diag rendered on failure', index.includes('d.diag') && conv.includes('d.diag'));
 const toml = fs.readFileSync(path.join(__dirname, 'netlify.toml'), 'utf8');
 check('toml: gemini-comps timeout 26', /\[functions\."gemini-comps"\]\s*\n\s*timeout = 26/.test(toml));
 

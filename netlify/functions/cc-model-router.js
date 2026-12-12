@@ -315,15 +315,18 @@ const ROUTES = {
     { engine: 'deepread', provider: 'openrouter', model: 'openrouter/free', paid: false, reasoning: 'low' },
   ],
   // Gemini comps second reader (Dec 11, 2026 — Troy: build Gemini
-  // with the tighter handoff, ARV very close). Gemini flash is the
-  // reader Troy asked for; free OpenRouter readers are resilience
-  // only so the panel never goes blank on a free-tier quota hit.
-  // Longer attempt cap than the 6s Google default: the prompt carries
-  // up to 40 recorded sales and the answer is a JSON read.
+  // with the tighter handoff, ARV very close). This chain is the
+  // FED-SALES fallback only — Pro already had first shot via live
+  // search grounding in gemini-comps.js. Fast models first with
+  // SHORT caps: Dec 11 9:45 PM ET live failure was Pro first with a
+  // 12s cap inside an 11s budget eating the whole fallback, so
+  // flash/lite never ran and the panel went blank. Flash fed-sales
+  // tested ~5% close on 825 18th Pl SW; lite answers in ~1s; Pro
+  // last. Free OpenRouter readers are resilience only.
   'gemini-comps': [
-    { engine: 'gemini', provider: 'google', model: 'gemini-pro-latest', paid: false, attemptTimeoutMs: 12000 },
-    { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash', paid: false, attemptTimeoutMs: 12000 },
-    { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash-lite', paid: false, attemptTimeoutMs: 12000 },
+    { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash', paid: false, attemptTimeoutMs: 7000 },
+    { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash-lite', paid: false, attemptTimeoutMs: 5000 },
+    { engine: 'gemini', provider: 'google', model: 'gemini-pro-latest', paid: false, attemptTimeoutMs: 8000 },
     { engine: 'deepread', provider: 'openrouter', model: 'google/gemma-4-31b-it:free', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'baidu/ernie-5.5-flash-preview:free', paid: false, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'openrouter/free', paid: false, reasoning: 'low' },

@@ -35,9 +35,22 @@
 const router = require('./cc-model-router');
 
 const MAX_SALES = 40;
-const GROUNDING_BUDGET_MS = 13000; // shared across Pro -> flash grounding attempts
-const FED_TIMEOUT_MS = 11000;
+// Dec 11 9:45 PM ET live failure (825 18th Pl SW): panel showed only
+// "unavailable right now". Root cause was budget starvation, not the
+// key: Pro+grounding takes 11s+ even on a trivial prompt (measured
+// locally 11.3s), so the old 13s shared grounding budget aborted it;
+// then the fed fallback gave Pro a 12s attempt cap inside an 11s total
+// budget, so Pro ate the whole fallback and flash/lite/OpenRouter
+// NEVER got a turn. Fix: one 24s deadline inside Netlify's 26s,
+// grounding capped per-model, fed fallback gets whatever time is left
+// with fast models first (see cc-model-router gemini-comps chain).
+const TOTAL_BUDGET_MS = 24000;
+const GROUNDING_ATTEMPTS = [
+  { model: 'gemini-pro-latest', capMs: 14000 },
+  { model: 'gemini-3.5-flash', capMs: 6000 },
+];
 const MAX_TOKENS = 1400;
+const GROUNDING_MAX_TOKENS = 4096; // thinking tokens count against this on Pro; 1400 truncated the JSON
 
 // Troy tier table — identical to compTier (index.html).
 function tierFor(arv) {
@@ -185,14 +198,15 @@ function verifyBest3(read, sales) {
 // Grounding attempt: direct Google call with google_search tool.
 // Any failure (429 quota, no key, timeout, unparseable) returns null
 // and the caller falls back to fed-sales — labeled, never silent.
-async function tryGrounding(apiKey, prompt) {
-  const deadline = Date.now() + GROUNDING_BUDGET_MS;
-  const models = ['gemini-pro-latest', 'gemini-3.5-flash', 'gemini-3.5-flash-lite']; // Pro first (Troy Dec 11: billing authorized $5 prepaid) — free key 429s fast, flash fallback
-  for (const model of models) {
+async function tryGrounding(apiKey, prompt, deadline) {
+  const attempts = [];
+  for (const att of GROUNDING_ATTEMPTS) {
+    const model = att.model;
     try {
       const ctrl = new AbortController();
-      const left = deadline - Date.now();
-      if (left < 2500) break;
+      const left = Math.min(att.capMs, deadline - Date.now());
+      if (left < 2500) { attempts.push({ model, error: 'skipped: budget' }); break; }
+      const t0 = Date.now();
       const timer = setTimeout(() => ctrl.abort(), left);
       const res = await fetch(
         'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent',
@@ -202,25 +216,34 @@ async function tryGrounding(apiKey, prompt) {
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: prompt }] }],
             tools: [{ google_search: {} }],
-            generationConfig: { maxOutputTokens: MAX_TOKENS, temperature: 0.2 },
+            generationConfig: { maxOutputTokens: GROUNDING_MAX_TOKENS, temperature: 0.2 },
           }),
           signal: ctrl.signal,
         }
       );
       clearTimeout(timer);
-      if (!res.ok) continue; // 429 quota etc. — next model, then fallback
+      if (!res.ok) { attempts.push({ model, httpStatus: res.status, ms: Date.now() - t0 }); continue; }
       const data = await res.json();
       const cand = data && data.candidates && data.candidates[0];
       const parts = (cand && cand.content && cand.content.parts) || [];
       const text = parts.map((p) => p.text || '').join('');
       const read = parseRead(text);
-      if (!read) continue;
+      if (!read) { attempts.push({ model, error: 'unparseable read', ms: Date.now() - t0 }); continue; }
       const chunks = (cand.groundingMetadata && cand.groundingMetadata.groundingChunks) || [];
       const sources = chunks.map((c) => c.web && c.web.uri).filter(Boolean).slice(0, 8);
-      return { read, model, sources };
-    } catch (e) { /* timeout/network — next model, then fallback */ }
+      attempts.push({ model, status: 'ok', ms: Date.now() - t0 });
+      return { read, model, sources, attempts };
+    } catch (e) { attempts.push({ model, error: (e && e.name === 'AbortError') ? 'timeout' : String((e && e.message) || e) }); }
   }
-  return null;
+  return { read: null, attempts };
+}
+
+function diagLine(groundingAttempts, fedAttempts) {
+  const fmt = (a) => a.model + (a.httpStatus ? ' HTTP ' + a.httpStatus : '') + (a.error ? ' ' + a.error : '') + (a.ms != null ? ' ' + Math.round(a.ms / 100) / 10 + 's' : '');
+  const parts = [];
+  if (groundingAttempts && groundingAttempts.length) parts.push('live search: ' + groundingAttempts.map(fmt).join(', '));
+  if (fedAttempts && fedAttempts.length) parts.push('fed sales: ' + fedAttempts.map(fmt).join(', '));
+  return parts.join(' · ');
 }
 
 function json(statusCode, headers, obj) {
@@ -258,10 +281,15 @@ exports.handler = async (event) => {
   const apiKey = process.env.GEMINI_API_KEY;
 
   // 1) Grounding first (live web sales) when the key exists.
+  const deadline = Date.now() + TOTAL_BUDGET_MS;
   let mode = null; let read = null; let model = null; let sources = []; let dropped = [];
+  let groundingAttempts = [];
   if (apiKey) {
-    const g = await tryGrounding(apiKey, buildPrompt(subject, sales, Object.assign({ grounding: true }, opts)));
-    if (g) { mode = 'grounding'; read = g.read; model = g.model; sources = g.sources; }
+    const g = await tryGrounding(apiKey, buildPrompt(subject, sales, Object.assign({ grounding: true }, opts)), deadline);
+    groundingAttempts = g.attempts || [];
+    if (g.read) { mode = 'grounding'; read = g.read; model = g.model; sources = g.sources; }
+  } else {
+    groundingAttempts = [{ model: 'grounding', error: 'GEMINI_API_KEY missing in Netlify' }];
   }
 
   // 2) Fed-sales fallback: live sales already pulled, tight handoff.
@@ -280,7 +308,7 @@ exports.handler = async (event) => {
       ],
       engine: 'gemini',
       maxTokens: MAX_TOKENS,
-      timeoutMs: FED_TIMEOUT_MS,
+      timeoutMs: Math.max(4000, deadline - Date.now()), // whatever the grounding attempt left us
     });
     if (!result.ok) {
       const status = result.status === 'not_configured' ? 'not_configured'
@@ -291,6 +319,7 @@ exports.handler = async (event) => {
           ? 'Gemini is not configured — GEMINI_API_KEY is missing in Netlify.'
           : 'Gemini comps read unavailable right now — Command Center numbers above still stand.',
         tried: result.tried, attempts: result.attempts,
+        groundingAttempts, diag: diagLine(groundingAttempts, result.attempts),
       });
     }
     read = parseRead(result.content);
@@ -299,6 +328,7 @@ exports.handler = async (event) => {
       return json(502, corsHeaders, {
         status: 'error', mode: 'fed-sales', model,
         error: 'Gemini answered but the read did not parse — no numbers invented. Command Center numbers above still stand.',
+        groundingAttempts, diag: diagLine(groundingAttempts, result.attempts),
       });
     }
     mode = 'fed-sales';
@@ -312,10 +342,11 @@ exports.handler = async (event) => {
     mode, // 'grounding' (live web sales) or 'fed-sales' (sales handed in)
     modeLabel: mode === 'grounding'
       ? 'Live web sales (Google Search grounding)'
-      : 'Live sales handed in from the comps engine (search grounding unavailable on the free API key)',
+      : 'Live sales handed in from the comps engine (live search did not answer in time)',
     model,
     sources,
     salesFed: sales.length,
+    groundingAttempts, diag: diagLine(groundingAttempts, []),
     droppedInvented: dropped,
     subject: { address: subject.address, beds: subject.beds, baths: subject.baths, sqft: subject.sqft, isLot: subject.isLot },
     repairs,
@@ -328,4 +359,4 @@ exports.handler = async (event) => {
   });
 };
 
-exports._test = { buildPrompt, parseRead, verifyBest3, streetKey, offerMath, tierFor, cleanSale, MAX_SALES };
+exports._test = { buildPrompt, parseRead, verifyBest3, streetKey, offerMath, tierFor, cleanSale, diagLine, MAX_SALES, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS };

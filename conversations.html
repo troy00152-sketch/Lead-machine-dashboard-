@@ -3534,7 +3534,8 @@ function panelGeminiHtml(g) {
   if (!d) return '';
   if (d.status === 'busy') return '<div class="panel-comps-note">✨ Gemini is reading these sales…</div>';
   if (d.status !== 'ok') {
-    return '<div class="panel-comps-note">✨ Gemini second read: ' + esc(d.error || 'unavailable right now — the numbers above still stand.') + '</div>';
+    return '<div class="panel-comps-note">✨ Gemini second read: ' + esc(d.error || 'unavailable right now — the numbers above still stand.')
+      + (d.diag ? '<br><span style="font-size:11px">' + esc(d.diag) + '</span>' : '') + '</div>';
   }
   var money = function (n) { return '$' + Number(n).toLocaleString(); };
   var html = '<div style="margin-top:10px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px">'
