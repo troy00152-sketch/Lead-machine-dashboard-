@@ -90,12 +90,12 @@ const MAX_RUN_LIMIT = 200;
 // fallbacks the Python scripts used ("there" / "your property" /
 // "your area").
 const REVIVAL_STEPS = [
-  [30, 'Hi {first}, it\'s Troy with Direct Property Buyers — circling back on {address}. Still open to a quick conversation about it?'],
+  [30, 'Hi {first}, it\'s Troy — circling back on {address}. Still open to a quick conversation about it?'],
   [60, 'Hi {first}, Troy here — market\'s been moving in {city}. Wanted to check if {address} is still on your mind?'],
   [90, 'Hi {first}, I\'ll stop checking in after this — if you ever want to talk about {address}, I\'m here. — Troy'],
 ];
 const NURTURE_DAYS = 30;
-const NURTURE_TEMPLATE = 'Hi {first}, it\'s Ashley with Direct Property Buyers — just circling back. If you\'re ever open to talking about your property, we\'re here.';
+const NURTURE_TEMPLATE = 'Hi {first}, it\'s Ashley — just circling back. If you\'re ever open to talking about your property, we\'re here.';
 
 const DNC_TAGS = new Set(['dnc', 'dnc phone', 'opted-out', 'opted out', 'do not call', 'do-not-call', 'bad-number']);
 // 'bad-number' is a DNC tag in revival.py; nurture.py omits it —

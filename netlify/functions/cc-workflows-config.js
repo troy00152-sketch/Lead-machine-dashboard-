@@ -22,6 +22,10 @@
 //   -> Per-path guard: if contact has 'bad-number' tag -> END (no send)
 //   -> ONE first-text SMS (per-path body below) -> END
 //
+// Dec 12, 2026 (Troy): NO company name / "Buyers" in any first text
+// — spam-like word. Opens first-name only: "Hi {{first_name}}, Alex.
+// I came across..." Enforced by scanTemplate in cc-workflows-store.
+//
 // First-text bodies are verbatim from HL with placeholders normalized to
 // {{first_name}} / {{address1}} / {{city}} — EXCEPT paths B and D.
 // Nov 28, 2026: the B ("talk numbers") and D ("sell as-is / no fix-up
@@ -104,7 +108,7 @@ const WORKFLOWS = {
     hlFromNumber: '+14632783964', // HL LC number — reference only, Telnyx pool replaces it
     telnyxMarket: 'indianapolis',
     firstTexts: {
-      A: "Hi {{first_name}}, Alex with Direct Property Buyers. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      A: "Hi {{first_name}}, Alex. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       B: "Hey {{first_name}}, Jordan here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       C: PATH_C,
       D: "Hi {{first_name}}, Morgan here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
@@ -121,7 +125,7 @@ const WORKFLOWS = {
     hlFromNumber: '+19803721662',
     telnyxMarket: 'carolina',
     firstTexts: {
-      A: "Hi {{first_name}}, Riley with Direct Property Buyers. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      A: "Hi {{first_name}}, Riley. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       B: "Hey {{first_name}}, Avery here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       C: PATH_C,
       D: "Hi {{first_name}}, Casey here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
@@ -138,7 +142,7 @@ const WORKFLOWS = {
     hlFromNumber: '+18167205099',
     telnyxMarket: 'kansascity',
     firstTexts: {
-      A: "Hi {{first_name}}, Casey with Direct Property Buyers. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      A: "Hi {{first_name}}, Casey. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       B: "Hey {{first_name}}, Morgan here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       C: PATH_C,
       D: "Hi {{first_name}}, Jordan here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
@@ -155,7 +159,7 @@ const WORKFLOWS = {
     hlFromNumber: '+12165288706',
     telnyxMarket: 'cleveland',
     firstTexts: {
-      A: "Hi {{first_name}}, Jordan with Direct Property Buyers. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      A: "Hi {{first_name}}, Jordan. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       B: "Hey {{first_name}}, Casey here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       C: PATH_C,
       D: "Hi {{first_name}}, Parker here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
@@ -175,7 +179,7 @@ const WORKFLOWS = {
     // purpose — HL Florida's Mon–Fri Wait vs Tue–Sat Settings mismatch is
     // an HL inconsistency, not a rule. See header comment.
     firstTexts: {
-      A: "Hi {{first_name}}, Avery with Direct Property Buyers. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      A: "Hi {{first_name}}, Avery. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       B: "Hey {{first_name}}, Taylor here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       C: PATH_C,
       D: "Hi {{first_name}}, Riley here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
@@ -203,7 +207,7 @@ const WORKFLOWS = {
     window: AL_WAIT_WINDOW,
     settingsWindow: AL_WAIT_WINDOW,
     firstTexts: {
-      A: "Hi {{first_name}}, Riley with Direct Property Buyers. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      A: "Hi {{first_name}}, Riley. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       B: "Hey {{first_name}}, Avery here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       C: PATH_C,
       D: "Hi {{first_name}}, Casey here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",

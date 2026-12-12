@@ -86,6 +86,11 @@ const SPAM_TRIGGER_PATTERNS = [
   { re: /no fix-?up/i, label: 'no fix-up' },
   { re: /moving on from/i, label: 'moving on from' },
   { re: /we buy houses for cash/i, label: 'we buy houses for cash' },
+  // Dec 12, 2026 (Troy): "Buyers" is a spam-like word — never in a
+  // first text to any seller. First name only ("Hi Vicky, Alex.").
+  // This also heals stored overrides: a stored first text carrying
+  // the company name trips the scan and falls back to the seed.
+  { re: /\bbuyers\b/i, label: 'buyers (spam-like, Troy Dec 12)' },
 ];
 function scanTemplate(body) {
   const s = String(body == null ? '' : body);
