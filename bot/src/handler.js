@@ -1520,6 +1520,30 @@ function createHandler(deps) {
       log(`outcome=pick-conflict-reoffer action=offered-pick booked=false moved=false cancelled=false`);
       return respond(200, 'pick-conflict-reoffer');
     }
+    // Dec 12, 2026 (Marcus Ricks recurrence, 4:00 PM ET): "Call me"
+    // drew an offer of Monday 8/10/1 Central and, same minute, a
+    // confirmation for Monday 10:00 AM Central with no seller pick.
+    // The sellerChoseSlot gate (7774b07) covered only the MODEL book
+    // action + prose claim — the deterministic pick path below was
+    // never gated, and it also lacked the per-inbound send-once
+    // check the model path runs at step 12. Defense in depth, every
+    // booking path, no exceptions:
+    //  (1) a reply to THIS inbound already went out (the offer) —
+    //      a second evaluation of the same inbound never books or
+    //      confirms on top of it;
+    //  (2) a deterministic pickSlot the seller's own words did not
+    //      choose is not a pick — permission to call ("call me",
+    //      "you can call") is never a time. Legit picks all pass:
+    //      named time matching the slot, bare shorthand, position
+    //      pick, which-day answer, yes to a single offered time.
+    if (pickSlot && inboundId && replyAlreadySentForInbound(inboundId, history)) {
+      log(`duplicate-reply-inbound suppressed for ${evt.contactId} — pick path, a reply to this inbound already sent, no booking on top of it`);
+      return flagForTroy(evt.contactId, 'duplicate-reply-suppressed');
+    }
+    if (pickSlot && !sellerChoseSlot(inboundText, history, pickSlot, now(), displayTz)) {
+      log(`deterministic pick blocked for ${evt.contactId}: seller did not choose ${pickSlot.label} (inbound ${JSON.stringify(inboundText.slice(0, 60))}) — offering times instead, seller-pick-gate v2`);
+      pickSlot = null;
+    }
     if (pickSlot) {
       // NO-RESCHEDULE RULE: a booked seller naming a new time is a move
       // request, not a booking — acknowledge and leave the calendar alone.
@@ -2405,6 +2429,20 @@ function createHandler(deps) {
         log(`window-stall guard for ${evt.contactId}: no slots inside stated window ${statedWindow.label} — flagging Troy, no stall`);
         return flagForTroy(evt.contactId, 'no-slots-in-window', statedWindow.label);
       }
+    }
+
+    // 11.96 — CONFIRMATION INVARIANT (Dec 12, 2026, Marcus Ricks):
+    // a booking confirmation may only leave when a booking was
+    // actually created in THIS invocation (booked=true, which every
+    // path above now gates on the seller choosing the slot). Any
+    // surviving all-set/booked claim without a booking — model
+    // prose, a substituted confirmation, a future path — becomes an
+    // offer of times, never a confirmation of an unpicked time.
+    if (text && !booked && wf.claimsBooking(text)) {
+      log(`confirmation invariant for ${evt.contactId}: booking claim without a booking in this run — offering times instead, seller-pick-gate v2`);
+      text = existing.length
+        ? noRescheduleAck(existing)
+        : offerOrHandoff(slots, undefined, offerMax);
     }
 
     // 12 — send (never attempt an empty send: HL rejects it and the
