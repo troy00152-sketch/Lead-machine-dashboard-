@@ -778,7 +778,15 @@ function createHandler(deps) {
     {
       const burstBodies = [inboundText, ...inboundBurst(history)];
       if (isFirmPriceBurst(burstBodies)) {
-        const walkawayMsg = "Totally understand — sounds like we're just too far apart right now. If things change, we're an easy call away.";
+        // Dec 12, 2026 Carolyn Doak $90K firm, NO comps/MAO on file:
+        // walkaway claimed "too far apart" blind — violates standing
+        // rule (guards.js) never claim too far apart with no MAO/LAO.
+        // No numbers = neutral one walkaway, no distance claim.
+        // Numbers on file and ask over MAO = too-far wording stands.
+        const bpFirm = getBallpark(contact, config);
+        const walkawayMsg = bpFirm
+          ? "Totally understand — sounds like we're just too far apart right now. If things change, we're an easy call away."
+          : "Totally understand — appreciate you letting me know. If things change, we're an easy call away.";
         log(`firm-price walkaway for ${evt.contactId}`);
         try {
           await hl.addTags(evt.contactId, ['firm-price']);

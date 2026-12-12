@@ -65,7 +65,16 @@ const TOTAL_BUDGET_MS = 24000;
 // Fix: fed-sales flash and Pro grounding RACE in parallel, first ok
 // read wins and is labeled. Fed flash tested ~5% close and is fast,
 // so a read lands even when live search is slow.
+// Dec 12, 2026 Carolyn Doak blank (756 45Th St N, twice): Realie
+// capped => NO sales fed => the ONLY racer was one Pro grounding
+// attempt; its timeout/unparseable answer = blank ARV/MAO/LAO.
+// Aiman worked earlier the same day on the same single attempt —
+// luck, not design. Fix: flash + flash-lite + Pro grounding RACE
+// in parallel, first parseable read wins; if all fail fast, a
+// second short-prompt wave runs inside the same budget.
 const GROUNDING_ATTEMPTS = [
+  { model: 'gemini-3.5-flash', capMs: 19000 },
+  { model: 'gemini-3.5-flash-lite', capMs: 16000 },
   { model: 'gemini-pro-latest', capMs: 22000 },
 ];
 const MAX_TOKENS = 1200;
@@ -185,9 +194,17 @@ function buildPrompt(subject, sales, opts) {
 function parseRead(text) {
   if (!text) return null;
   const m = String(text).match(/\{[\s\S]*\}/);
-  if (!m) return null;
   let j;
-  try { j = JSON.parse(m[0]); } catch (e) { return null; }
+  try { if (!m) throw new Error('truncated'); j = JSON.parse(m[0]); } catch (e) {
+    // Truncated grounding JSON (token cap mid-object) must not blank
+    // the read: salvage the numbers the model already committed to.
+    const grab = (k) => { const mm = String(text).match(new RegExp('"' + k + '"\\s*:\\s*([0-9][0-9,]*)')); return mm ? Number(mm[1].replace(/,/g, '')) : null; };
+    const arvS = grab('arv');
+    if (!arvS || arvS <= 0) return null;
+    j = { arv: arvS, arvLow: grab('arvLow'), arvHigh: grab('arvHigh'),
+      confidence: 'low', best3: [], excluded: [], basis: 'mixed',
+      read: 'Live-search read recovered from a truncated answer — LOW confidence, verify comps before offering.' };
+  }
   const arv = num(j.arv);
   if (!arv || arv <= 0) return null;
   const best3 = (Array.isArray(j.best3) ? j.best3 : []).slice(0, 3).map((b) => ({
@@ -299,54 +316,71 @@ function verifyBest3(read, sales) {
 // Grounding attempt: direct Google call with google_search tool.
 // Any failure (429 quota, no key, timeout, unparseable) returns null
 // and the caller falls back to fed-sales — labeled, never silent.
-async function tryGrounding(apiKey, prompt, deadline) {
+async function groundingOne(apiKey, prompt, att, deadline, attempts, tag) {
+  const model = att.model;
+  const left = Math.min(att.capMs, deadline - Date.now());
+  if (left < 2500) { attempts.push({ model: model + tag, error: 'skipped: budget' }); return null; }
+  const ctrl = new AbortController();
+  const t0 = Date.now();
+  const timer = setTimeout(() => ctrl.abort(), left);
+  try {
+    const res = await fetch(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent',
+      { method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          tools: [{ google_search: {} }],
+          generationConfig: { maxOutputTokens: GROUNDING_MAX_TOKENS, temperature: 0, thinkingConfig: { thinkingLevel: 'low' } },
+        }),
+        signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!res.ok) {
+      let detail = '';
+      try { const e = await res.json(); detail = String((e && e.error && (e.error.status + ': ' + e.error.message)) || '').slice(0, 220); } catch (x) { /* ignore */ }
+      attempts.push({ model: model + tag, httpStatus: res.status, error: detail || undefined, ms: Date.now() - t0 });
+      return null;
+    }
+    const data = await res.json();
+    const cand = data && data.candidates && data.candidates[0];
+    const parts = (cand && cand.content && cand.content.parts) || [];
+    const text = parts.map((x) => x.text || '').join('');
+    const read = parseRead(text);
+    if (!read) { attempts.push({ model: model + tag, error: 'unparseable read', ms: Date.now() - t0 }); return null; }
+    const chunks = (cand.groundingMetadata && cand.groundingMetadata.groundingChunks) || [];
+    const sources = chunks.map((c) => c.web && c.web.uri).filter(Boolean).slice(0, 8);
+    attempts.push({ model: model + tag, status: 'ok', ms: Date.now() - t0 });
+    return { read, model, sources };
+  } catch (e) {
+    clearTimeout(timer);
+    attempts.push({ model: model + tag, error: (e && e.name === 'AbortError') ? 'timeout' : String((e && e.message) || e), ms: Date.now() - t0 });
+    return null;
+  }
+}
+async function tryGrounding(apiKey, prompt, deadline, shortPrompt) {
   const attempts = [];
-  for (const att of GROUNDING_ATTEMPTS) {
-    const model = att.model;
-    try {
-      const ctrl = new AbortController();
-      const left = Math.min(att.capMs, deadline - Date.now());
-      if (left < 2500) { attempts.push({ model, error: 'skipped: budget' }); break; }
-      const t0 = Date.now();
-      const timer = setTimeout(() => ctrl.abort(), left);
-      const res = await fetch(
-        'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            tools: [{ google_search: {} }],
-            generationConfig: { maxOutputTokens: GROUNDING_MAX_TOKENS, temperature: 0, thinkingConfig: { thinkingLevel: 'low' } },
-          }),
-          signal: ctrl.signal,
-        }
-      );
-      clearTimeout(timer);
-      if (!res.ok) {
-        // Capture Google's own error message (never carries the key).
-        // Dec 11 9:54 PM ET diag: instant HTTP 400 on every model =
-        // API_KEY_INVALID class (bad/restricted Netlify key), proven
-        // NOT payload shape — identical shapes succeed locally with
-        // the connector key. Surface the reason so Troy sees it.
-        let detail = '';
-        try { const e = await res.json(); detail = String((e && e.error && (e.error.status + ': ' + e.error.message)) || '').slice(0, 220); } catch (x) { /* ignore */ }
-        attempts.push({ model, httpStatus: res.status, error: detail || undefined, ms: Date.now() - t0 });
-        continue;
-      }
-      const data = await res.json();
-      const cand = data && data.candidates && data.candidates[0];
-      const parts = (cand && cand.content && cand.content.parts) || [];
-      const text = parts.map((p) => p.text || '').join('');
-      const read = parseRead(text);
-      if (!read) { attempts.push({ model, error: 'unparseable read', ms: Date.now() - t0 }); continue; }
-      const chunks = (cand.groundingMetadata && cand.groundingMetadata.groundingChunks) || [];
-      const sources = chunks.map((c) => c.web && c.web.uri).filter(Boolean).slice(0, 8);
-      attempts.push({ model, status: 'ok', ms: Date.now() - t0 });
-      return { read, model, sources, attempts };
-    } catch (e) { attempts.push({ model, error: (e && e.name === 'AbortError') ? 'timeout' : String((e && e.message) || e) }); }
+  // Wave 1: flash / flash-lite / Pro in PARALLEL, first ok wins.
+  let { winner } = await firstOk(GROUNDING_ATTEMPTS.map((att) =>
+    groundingOne(apiKey, prompt, att, deadline, attempts, '').then((r) => r && Object.assign({ kind: 'grounding' }, r))));
+  if (winner) return { read: winner.read, model: winner.model, sources: winner.sources, attempts };
+  // Wave 2: all failed fast (429/timeout/unparseable) — short prompt,
+  // fast models, whatever budget remains. Never blank on one wave.
+  if (shortPrompt && deadline - Date.now() > 6000) {
+    const wave2 = GROUNDING_ATTEMPTS.slice(0, 2);
+    ({ winner } = await firstOk(wave2.map((att) =>
+      groundingOne(apiKey, shortPrompt, att, deadline, attempts, ' (short retry)').then((r) => r && Object.assign({ kind: 'grounding' }, r)))));
+    if (winner) return { read: winner.read, model: winner.model, sources: winner.sources, attempts };
   }
   return { read: null, attempts };
+}
+function buildShortGroundingPrompt(subject, opts) {
+  const s = subject || {};
+  return [
+    'Use Google Search: recent recorded sales near ' + s.address + ' (same ZIP, last 12 mo). Only sales actually found; never invent.',
+    (s.beds != null || s.baths != null) ? 'Subject: ' + (s.beds != null ? s.beds : '?') + ' bed / ' + (s.baths != null ? s.baths : '?') + ' bath' + (s.sqft ? ', ' + s.sqft + ' sqft' : '') + (s.isLot ? ', VACANT LOT' : '') : '',
+    'Exact bed/bath first, close sqft, exclude distressed/outliers. ARV = renovated retail value, ALWAYS a number (widen/adjust if thin, low confidence).',
+    'Reply ONLY this JSON, keep it SHORT: {"arv":<number>,"arvLow":<number>,"arvHigh":<number>,"confidence":"low","best3":[{"address":"...","amount":<number>,"why":"short"}],"excluded":[],"basis":"mixed","distressedRead":"","unsafe":"","verify":[],"read":"one sentence"}',
+  ].filter(Boolean).join('\n');
 }
 
 // ---- Dedicated listing call (parallel with comps, every run) ----
@@ -370,9 +404,8 @@ function buildListingPrompt(address) {
 function parseListingRead(text) {
   if (!text) return null;
   const m = String(text).match(/\{[\s\S]*\}/);
-  if (!m) return null;
   let j;
-  try { j = JSON.parse(m[0]); } catch (e) { return null; }
+  try { if (!m) throw new Error('truncated'); j = JSON.parse(m[0]); } catch (e) { return null; }
   const inner = (j && typeof j.listing === 'object' && j.listing) ? j.listing : j;
   if (!inner || typeof inner.found !== 'boolean') return null;
   return parseListing(inner);
@@ -471,9 +504,11 @@ async function tryTrulia(apiKey, address, deadline) {
     'Reply with ONLY this JSON, no markdown: {"url": "<full https://www.trulia.com/home/... URL for the exact address, or empty if none>"}',
     'Never invent a URL or a nearby address page.',
   ].join('\n');
-  for (const att of LISTING_ATTEMPTS) {
+  // Parallel race (Dec 12 Carolyn/Aiman ZIP-page fail): sequential
+  // flash->lite->Pro + verify ate the budget before a house URL landed.
+  const truliaOne = async (att) => {
     const left = Math.min(att.capMs, deadline - Date.now());
-    if (left < 2500) break;
+    if (left < 2500) return null;
     const ctrl = new AbortController();
     const t0 = Date.now();
     const timer = setTimeout(() => ctrl.abort(), left);
@@ -489,18 +524,24 @@ async function tryTrulia(apiKey, address, deadline) {
           }),
           signal: ctrl.signal });
       clearTimeout(timer);
-      if (!res.ok) { attempts.push({ model: att.model, httpStatus: res.status, ms: Date.now() - t0 }); continue; }
+      if (!res.ok) { attempts.push({ model: att.model, httpStatus: res.status, ms: Date.now() - t0 }); return null; }
       const data = await res.json();
       const cand = data && data.candidates && data.candidates[0];
       const text = ((cand && cand.content && cand.content.parts) || []).map((x) => x.text || '').join('');
-      const url = parseTruliaRead(text, address);
+      const chunks = (cand.groundingMetadata && cand.groundingMetadata.groundingChunks) || [];
+      const chunkText = chunks.map((c) => (c.web && c.web.uri) || '').join(' ');
+      const url = parseTruliaRead(text, address) || parseTruliaRead(chunkText, address);
       attempts.push({ model: att.model, status: url ? 'ok' : 'no-url', ms: Date.now() - t0 });
-      if (url && await verifyTruliaUrl(url, address)) return { url, model: att.model, attempts };
+      if (url && await verifyTruliaUrl(url, address)) return { read: url, url, model: att.model };
+      return null;
     } catch (e) {
       clearTimeout(timer);
       attempts.push({ model: att.model, error: String((e && e.message) || e), ms: Date.now() - t0 });
+      return null;
     }
-  }
+  };
+  const { winner } = await firstOk(LISTING_ATTEMPTS.map(truliaOne));
+  if (winner) return { url: winner.url, model: winner.model, attempts };
   return { url: null, attempts };
 }
 
@@ -601,7 +642,7 @@ exports.handler = async (event) => {
     }));
   }
   if (apiKey) {
-    racers.push(tryGrounding(apiKey, buildPrompt(subject, sales, Object.assign({ grounding: true }, opts)), deadline)
+    racers.push(tryGrounding(apiKey, buildPrompt(subject, sales, Object.assign({ grounding: true }, opts)), deadline, buildShortGroundingPrompt(subject, opts))
       .then((g) => { groundingAttempts = g.attempts || []; return { kind: 'grounding', read: g.read, model: g.model, sources: g.sources || [] }; }));
   } else {
     groundingAttempts = [{ model: 'grounding', error: 'GEMINI_API_KEY missing in Netlify' }];
@@ -657,4 +698,4 @@ exports.handler = async (event) => {
   });
 };
 
-exports._test = { truliaSlugOk, parseTruliaRead, buildPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { truliaSlugOk, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

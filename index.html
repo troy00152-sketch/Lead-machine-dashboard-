@@ -6448,7 +6448,7 @@ function applyTruliaHouseUrl(addr, url){
   const norm = String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
   const main = document.getElementById('compTruliaLink');
   const cur = ((document.getElementById('compListAddr')||{}).value || '').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
-  if(main && cur === norm) main.href = url;
+  if(main && cur === norm){ main.href = url; main.textContent = '🏠 Trulia house ↗'; }
   document.querySelectorAll('[data-trulia-addr]').forEach(function(a){
     if(String(a.getAttribute('data-trulia-addr')||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() === norm) a.href = url;
   });
@@ -6462,14 +6462,20 @@ function resolveTruliaHouse(addr){
   }catch(e){}
   if(window._truliaFlight === v) return;
   window._truliaFlight = v;
-  fetch('/.netlify/functions/gemini-comps', {
+  const truliaAsk = () => fetch('/.netlify/functions/gemini-comps', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({ mode: 'trulia', subject: { address: v } }),
-  }).then(r => r.json().catch(() => null)).then(d => {
+  }).then(r => r.json().catch(() => null));
+  truliaAsk().then(d => (d && d.url) ? d : truliaAsk()).catch(() => truliaAsk()).then(d => {
     if(window._truliaFlight === v) window._truliaFlight = '';
     if(d && d.url && /^https:\/\/www\.trulia\.com\/home\//.test(d.url)){
       try{ localStorage.setItem(truliaCacheKey(v), d.url); }catch(e){}
       applyTruliaHouseUrl(v, d.url);
+    } else {
+      /* Honest no-page state: button stays keyword search, labeled so. */
+      const main = document.getElementById('compTruliaLink');
+      const cur = ((document.getElementById('compListAddr')||{}).value || '').trim();
+      if(main && cur === v) main.textContent = '🏠 Trulia (search — no house page found)';
     }
   }).catch(() => { if(window._truliaFlight === v) window._truliaFlight = ''; });
 }
@@ -8217,7 +8223,7 @@ async function runGeminiComps(){
       const flightKey = geminiCacheKey(addr, geminiRepairs);
       if(!window._geminiFlight) window._geminiFlight = {};
       if(!window._geminiFlight[flightKey]){
-        window._geminiFlight[flightKey] = fetch('/.netlify/functions/gemini-comps', {
+        const geminiAsk = () => fetch('/.netlify/functions/gemini-comps', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
             subject: { address: addr, beds: compSubjectBeds,
@@ -8225,7 +8231,12 @@ async function runGeminiComps(){
               sqft: compSubjectSqft, isLot: !!compSubjectIsLot },
             sales: sales, repairs: geminiRepairs, systemArv: arvNow,
           }),
-        }).then(r => r.json().catch(() => null)).finally(() => { delete window._geminiFlight[flightKey]; });
+        }).then(r => r.json().catch(() => null));
+        /* Dec 12 Carolyn blank: retry ONCE automatically before error. */
+        window._geminiFlight[flightKey] = geminiAsk()
+          .then(d => (d && d.status === 'ok') ? d : geminiAsk())
+          .catch(() => geminiAsk())
+          .finally(() => { delete window._geminiFlight[flightKey]; });
       }
       d = await window._geminiFlight[flightKey];
       if(d && d.status === 'ok'){

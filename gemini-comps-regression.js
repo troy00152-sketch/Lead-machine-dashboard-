@@ -72,7 +72,7 @@ check('conv: rendered in ok/thin/listed', (conv.match(/panelGeminiHtml\(g\)/g) |
 check('conv: thread-switch guard', conv.includes('state.selectedThread.phone !== runPhone'));
 const router = fs.readFileSync(path.join(__dirname, 'netlify/functions/cc-model-router.js'), 'utf8');
 check('router: fed flash first generous 15s cap, lite, Pro last', /'gemini-comps': \[\s*\n\s*\{ engine: 'gemini'[^}]*gemini-3.5-flash'[^}]*attemptTimeoutMs: 15000/.test(router) && router.includes('gemini-pro-latest'));
-check('budget: total 24s inside Netlify 26s, grounding Pro-only parallel cap 22s', T.TOTAL_BUDGET_MS === 24000 && T.GROUNDING_ATTEMPTS.length === 1 && T.GROUNDING_ATTEMPTS[0].model === 'gemini-pro-latest' && T.GROUNDING_ATTEMPTS[0].capMs === 22000);
+check('budget: total 24s inside Netlify 26s, grounding flash+lite+Pro parallel race (Dec 12 Carolyn blank fix)', T.TOTAL_BUDGET_MS === 24000 && T.GROUNDING_ATTEMPTS.length === 3 && T.GROUNDING_ATTEMPTS[0].model === 'gemini-3.5-flash' && T.GROUNDING_ATTEMPTS[2].model === 'gemini-pro-latest' && T.GROUNDING_ATTEMPTS[2].capMs === 22000);
 check('sales trimmed to closest 15, exact first', (() => { const many = Array.from({length:40},(_,i)=>T.cleanSale({address:(100+i)+' A St',amount:50000,distance:i/10,exactMatch:i===39})); const t=T.trimSales(many); return T.MAX_SALES===15 && t.length===15 && t[0].address==='139 A St'; })());
 check('fed maxTokens 1200', T.MAX_TOKENS === 1200);
 const gcSrc = fs.readFileSync(path.join(__dirname,'netlify/functions/gemini-comps.js'),'utf8');

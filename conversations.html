@@ -3645,15 +3645,23 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
     renderContactPanel();
     return;
   }
-  fetch('/.netlify/functions/gemini-comps', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      subject: { address: out.address,
-        beds: subjFacts ? subjFacts.beds : null, baths: subjFacts ? subjFacts.baths : null,
-        sqft: subjFacts ? subjFacts.sqft : null, isLot: !!out.isLot },
-      sales: sales, repairs: out.repairs, systemArv: out.arv || null,
-    }),
-  }).then(function (r) { return r.json(); }).then(function (d) {
+  var geminiAsk = function () {
+    return fetch('/.netlify/functions/gemini-comps', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        subject: { address: out.address,
+          beds: subjFacts ? subjFacts.beds : null, baths: subjFacts ? subjFacts.baths : null,
+          sqft: subjFacts ? subjFacts.sqft : null, isLot: !!out.isLot },
+        sales: sales, repairs: out.repairs, systemArv: out.arv || null,
+      }),
+    }).then(function (r) { return r.json(); });
+  };
+  /* Dec 12 Carolyn blank: one failed Gemini call rendered blank/manual.
+     Retry ONCE automatically (fresh server budget) before any error. */
+  geminiAsk().then(function (d) {
+    if (d && d.status === 'ok') return d;
+    return geminiAsk();
+  }).catch(function () { return geminiAsk(); }).then(function (d) {
     if (d && d.status === 'ok') {
       if (out.geminiFallback) d.confidence = 'low';
       panelGeminiCacheSet(out.address, out.repairs, d, out.geminiFallback);
