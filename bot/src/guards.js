@@ -2130,6 +2130,38 @@ function detectWholesalerQuestion(rawText) {
   return WHOLESALER_QUESTION_PATTERNS.some((re) => re.test(text));
 }
 
+// Dec 12, 2026 — EDITH (Carolina, 642 Second St) inbound 1:29 PM
+// "How about I go to your house?" drew Amber improvising "Haha, I
+// work remote so that might be tricky!" Troy (1:40 PM): seller asks
+// for address / come to your house / where are you located -> just
+// show our company + website, that's it. No jokes, no "work
+// remote", no home/mailing address ever. Deterministic in handler;
+// prompt line alone did not cover go-to-your-house phrasing.
+// Narrow: OUR address/office/location only. Seller inviting us to
+// THEIR house ("come to my house", visit invitation) and property
+// location questions ("where is the house") never match.
+const ADDRESS_QUESTION_PATTERNS = [
+  /\b(go|come|stop|swing|drive|head) (by |over )?(to )?(your|ur) (house|home|office|place|location)\b/,
+  /\b(can|could|may) i (come|go|stop|visit|swing)\b[^.!?]{0,24}\b(your|ur|office|there|by)\b/,
+  /\b(visit|come see) (you|your office|your place)\b/,
+  /\bwhat'?s (your|ur|the company'?s|your company'?s) (address|location)\b/,
+  /\b(your|company|office|business) address\b/,
+  /\bwhere (are|is) (you|yall|you guys|your (company|office|business)) (located|based|at)?\b/,
+  /\bwhere (is|are) your (office|company|business)\b/,
+  /\bare (you|yall|you guys) local\b/,
+  /\bdo you have (an? )?(office|location|address)\b/,
+  /\bwhat (city|town|state) are you (in|from|based)\b/,
+];
+const COMPANY_WEBSITE_TEXT = "We're Direct Property Buyers — you can find us at https://directpropertybuyersllc.com.";
+function detectAddressQuestion(rawText) {
+  const text = normalize(rawText);
+  if (/\b(stop|unsubscribe|remove me|do not text|dont text|leave me alone)\b/.test(text)) return false;
+  // Seller's own house/address talk is not asking for ours.
+  if (/\b(come|go|stop|swing) (by |over )?(to )?(my|our|the) (house|home|place)\b/.test(text)) return false;
+  if (/\bwhere is (the|that|this) (house|property|place|lot)\b/.test(text)) return false;
+  return ADDRESS_QUESTION_PATTERNS.some((re) => re.test(text));
+}
+
 
 module.exports = {
   classifyInbound,
@@ -2206,4 +2238,6 @@ module.exports = {
   stripForeignMonth,
   detectClosingCostsQuestion,
   detectWholesalerQuestion,
+  detectAddressQuestion,
+  COMPANY_WEBSITE_TEXT,
 };
