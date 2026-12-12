@@ -3500,7 +3500,7 @@ function panelFrontierStrip(g) {
      (no offer = no ladder); the liquidity/title box always shows. */
   var pricing = {};
   try { pricing = (state.selectedContact && state.selectedContact.pricing) || {}; } catch (e) {}
-  var withheld = g && (g.status === 'listed' || g.status === 'thin' || g.status === 'norecord');
+  var withheld = g && (g.status === 'listed' || ((g.status === 'thin' || g.status === 'norecord') && !(g.geminiFallback && g.mao && g.lao)));
   var arv = withheld ? null : ((g && g.arv) || pricing.arv || null);
   var mao = withheld ? null : ((g && g.mao) || pricing.mao || null);
   var lao = withheld ? null : ((g && g.lao) || pricing.lao || null);
@@ -3605,6 +3605,28 @@ function panelGeminiCacheGet(addr, repairs){
 function panelGeminiCacheSet(addr, repairs, d, fallback){
   try{ localStorage.setItem(panelGeminiCacheKey(addr, repairs), JSON.stringify({ ts: Date.now(), d: d, fallback: !!fallback })); }catch(e){}
 }
+
+/* FALLBACK STAMP (Dec 12, 2026 live verify): Gemini fallback numbers
+   rendered but contact ARV/MAO/LAO + Sam range stayed blank — second
+   read never stamps was written for alongside-verified, not fallback-
+   only. Fallback-only (no verified numbers, not listed) stamps. */
+async function panelStampGeminiFallback(out, d, runPhone){
+  try{
+    if(!out || !out.geminiFallback || !d || d.status !== 'ok') return;
+    if(out.status === 'listed' || out.arv) return;
+    if(!state.selectedThread || state.selectedThread.phone !== runPhone) return;
+    if(state.panelComps !== out) return;
+    out.arv = Math.round(d.arv); out.mao = Math.round(d.mao); out.lao = Math.round(d.lao);
+    var a=document.getElementById('pArv'); if(a) a.value=String(out.arv);
+    var m=document.getElementById('pMao'); if(m) m.value=String(out.mao);
+    var l=document.getElementById('pLao'); if(l) l.value=String(out.lao);
+    await savePanelFields();
+    if(state.panelComps !== out) return;
+    var after=(state.selectedContact && state.selectedContact.pricing)||{};
+    out.stamped=(String(after.arv)===String(out.arv)&&String(after.mao)===String(out.mao)&&String(after.lao)===String(out.lao));
+    renderContactPanel();
+  }catch(e){}
+}
 function runPanelGemini(out, subjFacts, runPhone) {
   try { runPanelGeminiInner(out, subjFacts, runPhone); } catch (e) { /* second read must never break comps */ }
 }
@@ -3643,6 +3665,7 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
     out.gemini = (out.geminiFallback || cachedGemini.fallback)
       ? Object.assign({}, cachedGemini.d, { confidence: 'low' }) : cachedGemini.d;
     renderContactPanel();
+    panelStampGeminiFallback(out, out.gemini, runPhone);
     return;
   }
   var geminiAsk = function () {
@@ -3672,6 +3695,7 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
     if (state.panelComps !== out) return;
     out.gemini = d || { status: 'error', error: 'unavailable right now — the numbers above still stand.' };
     renderContactPanel();
+    panelStampGeminiFallback(out, out.gemini, runPhone);
   }).catch(function () {
     if (!state.selectedThread || state.selectedThread.phone !== runPhone) return;
     if (state.panelComps !== out) return;

@@ -1322,7 +1322,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
               <div><label class="lbl">Agent email</label><input class="field" id="compListAgentEmail" placeholder="Agent email" oninput="calcComp()" /></div>
               <div><label class="lbl">Listing office</label><input class="field" id="compListOffice" placeholder="Brokerage / office" oninput="calcComp()" /></div>
               <div><label class="lbl">Home sq ft (optional — for $/sqft)</label><input class="field" id="compListSqft" type="number" placeholder="Auto-fills on load" oninput="calcComp()" /></div>
-              <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap"><a id="compZillowLink" class="btn" href="https://www.zillow.com/" target="_blank" rel="noopener" style="text-decoration:none" onclick="stampListingChecked()">🏠 Check listing ↗</a><a id="compTruliaLink" class="btn" href="https://www.trulia.com/" target="_blank" rel="noopener" style="text-decoration:none">🏠 Trulia ↗</a><span id="compCheckedNote" style="font-size:12px;color:var(--muted)"></span></div>
+              <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap"><a id="compZillowLink" class="btn" href="https://www.zillow.com/" target="_blank" rel="noopener" style="text-decoration:none" onclick="stampListingChecked()">🏠 Check listing ↗</a><a id="compTruliaLink" class="btn" href="https://www.trulia.com/" target="_blank" rel="noopener" style="text-decoration:none">🏠 Trulia (search — no house page found)</a><span id="compCheckedNote" style="font-size:12px;color:var(--muted)"></span></div>
             </div>
             <div style="margin-bottom:10px"><label class="lbl">Listing description</label><textarea class="field" id="compListDesc" rows="3" placeholder="Blank unless a listing feed returns one." oninput="calcComp()"></textarea></div>
             <div id="compGateMsg"></div>
@@ -6410,7 +6410,7 @@ function resetCompListingGate(){
 function resetCompsPage(){
   const a = document.getElementById('compListAddr'); if(a) a.value = '';
   const qoEl = document.getElementById('qoAddr'); if(qoEl) qoEl.value = '';
-  const trEl = document.getElementById('compTruliaLink'); if(trEl) trEl.href = 'https://www.trulia.com/';
+  const trEl = document.getElementById('compTruliaLink'); if(trEl){ trEl.href = 'https://www.trulia.com/'; trEl.textContent = '🏠 Trulia (search — no house page found)'; }
   const gbEl = document.getElementById('geminiCompsBox'); if(gbEl) gbEl.innerHTML = '';
   const head = document.getElementById('compSubjectHead');
   if(head) head.textContent = 'Comps — enter a property address below';
@@ -6450,7 +6450,7 @@ function applyTruliaHouseUrl(addr, url){
   const cur = ((document.getElementById('compListAddr')||{}).value || '').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
   if(main && cur === norm){ main.href = url; main.textContent = '🏠 Trulia house ↗'; }
   document.querySelectorAll('[data-trulia-addr]').forEach(function(a){
-    if(String(a.getAttribute('data-trulia-addr')||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() === norm) a.href = url;
+    if(String(a.getAttribute('data-trulia-addr')||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() === norm){ a.href = url; a.textContent = '🏠 Trulia house ↗'; }
   });
 }
 function resolveTruliaHouse(addr){
@@ -6489,7 +6489,7 @@ function updateCompLinks(){
      Address-driven, never record-driven: typed address -> Trulia
      keyword search for that street/ZIP; blank -> Trulia home. */
   const tr = document.getElementById('compTruliaLink');
-  if(tr) tr.href = (v && typeof ccImagery !== 'undefined' && ccImagery.truliaUrl && ccImagery.truliaUrl(v)) || 'https://www.trulia.com/';
+  if(tr){ tr.href = (v && typeof ccImagery !== 'undefined' && ccImagery.truliaUrl && ccImagery.truliaUrl(v)) || 'https://www.trulia.com/'; if(!/\/home\//.test(tr.href)) tr.textContent = '🏠 Trulia (search — no house page found)'; }
   if(v && /\d{5}/.test(v)) resolveTruliaHouse(v); /* upgrade to exact house page when it exists */
   const head = document.getElementById('compSubjectHead');
   if(head) head.textContent = v ? '📍 ' + v : 'Comps — enter a property address below';
@@ -7371,7 +7371,7 @@ function calcComp(){
     clearQuickOfferResult();
     return;
   }
-  if(gate) gate.innerHTML = (st && st.value === 'not-listed') ? '<div style="font-size:12px;color:var(--green)">✓ Not listed — clear to comp.</div>' : (compStatus() === 'expired' || compStatus() === 'withdrawn' || compStatus() === 'inactive') ? '<div style="font-size:12px;color:#e6a200">' + esc(compStatusLabel()) + ' — clear to comp.</div>' : '<div style="font-size:12px;color:var(--muted)">⚠️ Listing status not checked — check before offering.</div>';
+  if(gate) gate.innerHTML = (st && st.value === 'not-listed') ?  '<div style="font-size:12px;color:#e6a200">⚠️ Not listed (hand-set) — live search: no listing found, not verified clear. Hand-check before offering.</div>' : (compStatus() === 'expired' || compStatus() === 'withdrawn' || compStatus() === 'inactive') ? '<div style="font-size:12px;color:#e6a200">' + esc(compStatusLabel()) + ' — no live listing found, not verified clear.</div>' : '<div style="font-size:12px;color:var(--muted)">⚠️ Listing status not checked — check before offering.</div>';
   renderCompInsights();
   renderCompList(); /* re-render on every gate change: clears the listed-only "reference only" banners and restores pick checkboxes when switching back to not-listed */
   /* LISTING-STATUS WITHHOLD (Dec 5, 2026 — 6418 5th Ct S: the feed
