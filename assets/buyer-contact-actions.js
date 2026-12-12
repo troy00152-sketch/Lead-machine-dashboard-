@@ -15,11 +15,12 @@
 // Kansas City / Cleveland have no buyer number bought yet: those cards
 // keep the old tel: link (unchanged behavior) until Troy buys one.
 //
-// Call goes to the Command Center Dialer prefilled (?to=&from=&market=)
-// — index.html has no WebRTC client, so a headless call POST from the
-// card would dial the buyer with no agent leg (the Dec 5 / Dec 11
-// ringing-into-silence shape). Troy taps Call once on the Dialer and
-// the existing manual-call path dials from the buyer number.
+// Call opens the dialer IN PAGE on Buyer Match (Dec 12, 2026 — Troy:
+// "Why the dialer don't open on this same page where I don't have to
+// deport to somewhere else?"). index.html embeds dialer.html
+// (?embed=buyer) in a modal — same manual-call/WebRTC stack, no
+// navigation away, no forked call logic. dialerUrl() remains only as
+// the fallback when no in-page handler is supplied.
 // Text opens the in-page composer (bmTextBuyer / mbTextBuyer in
 // index.html); the composer sends via cc-buyer-blast action
 // 'send-requested' — a one-to-one buyer-requested send, logged as such,
@@ -96,6 +97,10 @@
   //   o.dnc         — true blocks Call AND Text (no link, no button)
   //   o.dealState   — state of the deal on screen (Buyer Match); wins
   //   o.buyerState  — buyer's home state (Master Buyers fallback)
+  //   o.callOnclick — JS opening the in-page dialer panel; when set,
+  //                   Call is a button, NEVER a navigating link.
+  //   o.phoneType   — 'Mobile'/'Landline'/...; landline = Call ok,
+  //                   Text disabled with the reason on the card.
   //   o.textOnclick — JS for the Text button, e.g.
   //                   "bmTextBuyer(3, '+19047075275')" (caller-built,
   //                   phone digits only) — null/'' hides Text.
@@ -114,7 +119,12 @@
       return '<a class="btn small" href="tel:' + escHtml(phone) + '" onclick="event.stopPropagation()" style="text-decoration:none">📞 ' + escHtml(formatPhone(phone)) + '</a>';
     }
     var market = marketForState(o.dealState) || marketForState(o.buyerState);
-    var call = '<a class="btn small primary" href="' + escHtml(dialerUrl(phone, from, market)) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="text-decoration:none" title="Call from ' + escHtml(formatPhone(from)) + ' in the Command Center Dialer">📞 Call from ' + escHtml(formatPhone(from)) + '</a>';
+    var call = o.callOnclick
+      ? '<button class="btn small primary" onclick="event.stopPropagation();' + String(o.callOnclick) + '" title="Call from ' + escHtml(formatPhone(from)) + ' — dialer opens right here">📞 Call from ' + escHtml(formatPhone(from)) + '</button>'
+      : '<a class="btn small primary" href="' + escHtml(dialerUrl(phone, from, market)) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="text-decoration:none" title="Call from ' + escHtml(formatPhone(from)) + ' in the Command Center Dialer">📞 Call from ' + escHtml(formatPhone(from)) + '</a>';
+    if (/land/i.test(String(o.phoneType || ''))) {
+      return call + ' <span class="btn small" style="opacity:.55;cursor:not-allowed" title="Landline — texts cannot be delivered to this number">💬 Landline — can\'t text</span>';
+    }
     if (!o.textOnclick) return call;
     var text = '<button class="btn small" onclick="event.stopPropagation();' + String(o.textOnclick) + '" title="Text this buyer from ' + escHtml(formatPhone(from)) + ' — deal-room link prefilled">💬 Text</button>';
     return call + ' ' + text;

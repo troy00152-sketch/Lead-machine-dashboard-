@@ -165,6 +165,15 @@
      removes .tier-pending and toggles .full-only by tier. */
   body.tier-pending .full-only{display:none !important}
   body.tier-irish .full-only{display:none !important}
+  /* Buyer embed (Dec 12, 2026 — Troy): dialer.html?embed=buyer inside
+     the Buyer Match modal. ONLY the manual-dial pane shows — no
+     triple-line session, call list, rotation, queue or lines. Same
+     manual-call stack; nothing about calling changes. */
+  body.embed-buyer .topbar, body.embed-buyer #statCards,
+  body.embed-buyer #rotationPane, body.embed-buyer .grid > div > section:not(#manualDialPane),
+  body.embed-buyer .grid > div:not(:first-child){display:none !important}
+  body.embed-buyer .wrap{padding:8px}
+  body.embed-buyer .grid{display:block}
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />
@@ -192,6 +201,7 @@
 <script src="https://unpkg.com/@telnyx/webrtc@2.28.2/lib/bundle.js" defer onerror="__telnyxSdkError()"></script>
 </head>
 <body class="tier-pending">
+<script>try{if(new URLSearchParams(location.search).get('embed')==='buyer')document.body.classList.add('embed-buyer');}catch(e){}</script>
 <div class="wrap">
   <div class="topbar">
     <div>
@@ -373,7 +383,7 @@
       <!-- Manual dial: keypad + any number + call-from. Visible without
            connecting audio first — the keypad is always usable, and
            hitting Call connects audio on demand. -->
-      <section class="pane" aria-label="Manual dial">
+      <section class="pane" id="manualDialPane" aria-label="Manual dial">
         <div class="pane-head"><h2>Manual dial</h2></div>
         <div class="pane-body">
           <!-- HighLevel dialer tabs, in order: Recents, Contacts,

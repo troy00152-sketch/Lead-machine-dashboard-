@@ -937,6 +937,19 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
         </div>
       </div>
 
+      <!-- BUYER CALL PANEL (Dec 12, 2026 — Troy: dialer opens on THIS
+           page, no deporting to the triple-line Dialer). Embeds
+           dialer.html?embed=buyer in a modal: same manual-call /
+           Telnyx WebRTC stack, preset buyer + market buyer number. -->
+      <div id="bmCallOverlay" style="display:none;position:fixed;inset:0;background:rgba(4,8,16,.78);z-index:1400;overflow-y:auto;padding:22px 14px" onclick="if(event.target===this)closeBmCallPanel()">
+        <div class="card" style="max-width:560px;margin:0 auto;position:relative;padding:14px">
+          <button class="btn small ghost" style="position:absolute;top:12px;right:12px;z-index:2" onclick="closeBmCallPanel()">✕ Close</button>
+          <div id="bmCallTitle" style="font-size:16px;font-weight:800;margin-bottom:8px;padding-right:90px"></div>
+          <iframe id="bmCallFrame" title="Buyer dialer" allow="microphone; autoplay" style="width:100%;height:640px;border:0;border-radius:10px;background:var(--panel2,#16233c)"></iframe>
+          <div style="font-size:12px;color:var(--muted);margin-top:8px">Dialer is right here — Buyer Match stays open behind it. If the buyer asks for pictures, close this and tap 💬 Text on their card; the photo link goes out from the same number.</div>
+        </div>
+      </div>
+
       <!-- MASTER BUYERS TAB -->
       <div class="tab-page" id="page-masterbuyers">
         <div class="sec-title">📋 Master Buyers <span class="badge blue" style="font-size:10px" id="mbCount">…</span></div>
@@ -4441,9 +4454,10 @@ function bmCallTextButtons(b, ph, i){
   var e164 = digits.length === 10 ? '+1' + digits : (digits.length === 11 && digits.charAt(0) === '1' ? '+' + digits : '');
   if (typeof BuyerContactActions !== 'undefined' && BuyerContactActions.actionsHtml) {
     return BuyerContactActions.actionsHtml({
-      phone: ph.phone, dnc: ph.dnc === true,
+      phone: ph.phone, dnc: ph.dnc === true, phoneType: ph.type || '',
       dealState: (bmSubject && bmSubject.state) || '',
       buyerState: (b && b.state) || '',
+      callOnclick: e164 ? ("bmCallBuyer(" + i + ", '" + e164 + "')") : '',
       textOnclick: e164 ? ("bmTextBuyer(" + i + ", '" + e164 + "')") : ''
     });
   }
@@ -4587,14 +4601,45 @@ function closeBmTextComposer(){
 /* Buyer Match card / profile Text button. DNC is re-checked here (belt
    and braces — the button must not exist for a DNC number, but a stale
    render must never send). */
+/* Buyer Match card / profile Call button (Dec 12, 2026 — Troy): the
+   dialer opens IN PAGE as a modal embedding dialer.html?embed=buyer,
+   preset to this buyer from the market buyer number. No navigation
+   away from Buyer Match. DNC re-checked here like Text. */
+function bmCallBuyer(i, phoneE164){
+  var b = bmResults[i];
+  if (!b) { toast('Buyer not found'); return; }
+  var last10 = String(phoneE164 || '').replace(/\D/g, '').slice(-10);
+  var ph = (b.phones || []).find(function (p) { return String(p.phone || '').replace(/\D/g, '').slice(-10) === last10; });
+  if (!ph) { toast('No phone on file for this buyer'); return; }
+  if (ph.dnc === true) { toast('📵 DNC — do not call this number'); return; }
+  var dealState = (bmSubject && bmSubject.state) || b.state || '';
+  var from = (typeof BuyerContactActions !== 'undefined') ? BuyerContactActions.fromForState(dealState) : '';
+  var market = (typeof BuyerContactActions !== 'undefined') ? BuyerContactActions.marketForState(dealState) : '';
+  if (!from) { toast('No buyer number for this market yet'); return; }
+  var title = document.getElementById('bmCallTitle');
+  if (title) title.textContent = '📞 ' + (b.name || 'Buyer') + ' · ' + phoneE164 + ' — from ' + BuyerContactActions.formatPhone(from);
+  var frame = document.getElementById('bmCallFrame');
+  frame.src = '/dialer.html?embed=buyer&to=' + encodeURIComponent(last10) + '&from=' + encodeURIComponent(from) + '&market=' + encodeURIComponent(market);
+  document.getElementById('bmCallOverlay').style.display = 'block';
+}
+function closeBmCallPanel(){
+  document.getElementById('bmCallOverlay').style.display = 'none';
+  var frame = document.getElementById('bmCallFrame');
+  if (frame) frame.src = 'about:blank';
+}
 function bmTextBuyer(i, phoneE164){
   var b = bmResults[i];
   if (!b) { toast('Buyer not found'); return; }
-  var digits = String(phoneE164 || '').replace(/\D/g, '');
-  var ph = (b.phones || []).find(function (p) { return String(p.phone || '').replace(/\D/g, '') === digits; });
-  if (!ph) ph = (b.phones || [])[0];
+  // Dec 12, 2026 fix: compare LAST 10 digits. phoneE164 is 11 digits
+  // (+1...) while stored phones are 10 — the old exact compare never
+  // matched, fell back to phones[0], and when that first phone was
+  // DNC-flagged EVERY buyer read "do not text". No fallback to a
+  // different phone: the tapped number is the number checked.
+  var last10 = String(phoneE164 || '').replace(/\D/g, '').slice(-10);
+  var ph = (b.phones || []).find(function (p) { return String(p.phone || '').replace(/\D/g, '').slice(-10) === last10; });
   if (!ph) { toast('No phone on file for this buyer'); return; }
   if (ph.dnc === true) { toast('📵 DNC — do not text this number'); return; }
+  if (/land/i.test(String(ph.type || ''))) { toast('💬 Landline — texts cannot be delivered to this number'); return; }
   bmOpenTextComposer({ to: phoneE164, name: b.name || '', dncNote: false });
 }
 /* Master Buyers detail Text button. Master Buyers records carry no DNC
