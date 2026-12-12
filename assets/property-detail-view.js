@@ -174,6 +174,20 @@
     if (u) return '<a class="img-view-link secondary" href="' + esc(u) + '" target="_blank" rel="noopener">🌐 Google Earth 3D ↗ (backup)</a>';
     return '<span class="img-view-link disabled" title="' + esc(opts.disabledReason || 'No location on file for this property — add an address or coordinates to open Google Earth') + '">🌐 Google Earth 3D — no location</span>';
   }
+  /* Trulia link-out (Dec 11, 2026 — Troy). Same URL pattern as
+     cc-imagery.js truliaUrl; inline copy covers no-module case. */
+  function pdvTruliaLinkHtml(addr) {
+    var a = String(addr || '').trim();
+    if (!a) return '';
+    var zip = (a.match(/\b(\d{5})(?:-\d{4})?\b/) || [])[1];
+    var street = a.split(',')[0].trim().toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    var u = '';
+    if (zip && street) u = 'https://www.trulia.com/for_sale/' + zip + '_zip/' + street + '/';
+    else if (zip) u = 'https://www.trulia.com/for_sale/' + zip + '_zip/';
+    if (!u) return '';
+    return '<a class="img-view-link secondary" href="' + esc(u) + '" target="_blank" rel="noopener">🏠 Trulia ↗</a>';
+  }
   function viewLinksHtml(v) {
     v = v || {};
     var full = pdvFullAddr(v);
@@ -207,11 +221,13 @@
         + (root.ccImagery.flyLinkHtml ? root.ccImagery.flyLinkHtml(full, v.latitude, v.longitude) : '')
         + root.ccImagery.earthLinkHtml(full, v.latitude, v.longitude, { allowAddressFallback: false })
         + (root.ccImagery.lidarLinkHtml ? root.ccImagery.lidarLinkHtml(full, v.latitude, v.longitude) : '')
+        + (root.ccImagery.truliaLinkHtml ? root.ccImagery.truliaLinkHtml(full, v.latitude, v.longitude) : '')
         + root.ccImagery.countyGisLinkHtml(v.latitude, v.longitude) + '</span>';
     }
     return '<span class="img-view-actions" style="display:flex;margin:0 0 12px">'
       + pdvAerialLinkHtml(full, v.latitude, v.longitude)
-      + pdvEarthLinkHtml(full, v.latitude, v.longitude, { allowAddressFallback: false }) + '</span>';
+      + pdvEarthLinkHtml(full, v.latitude, v.longitude, { allowAddressFallback: false })
+      + pdvTruliaLinkHtml(full) + '</span>';
   }
 
   // ---- Header ----

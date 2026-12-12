@@ -10,4 +10,18 @@ eq(c.truliaLinkHtml('825 18th Pl SW, Birmingham, AL 35211').includes('Trulia ↗
 eq(c.truliaLinkHtml(''),'', 'no addr no link');
 const idx=fs.readFileSync(__dirname+'/index.html','utf8');
 eq(idx.includes('truliaLinkHtml(addr, lat, lng, opts)'),true,'viewLinks wired');
-console.log(`trulia-link-regression ${n-f}/${n}`); process.exit(f?1:0);
+console.log(`trulia-link-regression ${n-f}/${n}`);
+// Comps subject / property-detail modal row (Dec 11 fix): PDV viewLinksHtml
+const pdvSrc=fs.readFileSync(__dirname+'/assets/property-detail-view.js','utf8');
+const ctx2={console}; ctx2.window=ctx2; ctx2.self=ctx2; vm.createContext(ctx2);
+vm.runInContext(src,ctx2); vm.runInContext(pdvSrc,ctx2);
+const v825={address:'825 18th Pl SW',city:'Birmingham',state:'AL',zip:'35211',latitude:33.48,longitude:-86.83};
+const row=ctx2.PropertyDetailView.viewLinksHtml(v825);
+eq(row.includes('🏠 Trulia ↗'),true,'PDV row has Trulia');
+eq(row.includes('https://www.trulia.com/for_sale/35211_zip/825-18th-pl-sw/'),true,'PDV row exact 825 URL');
+eq(row.includes('Fresh aerial'),true,'PDV row keeps aerial');
+const ctx3={console}; ctx3.window=ctx3; ctx3.self=ctx3; vm.createContext(ctx3);
+vm.runInContext(pdvSrc,ctx3);
+const rowInline=ctx3.PropertyDetailView.viewLinksHtml(v825);
+eq(rowInline.includes('🏠 Trulia ↗'),true,'PDV inline fallback has Trulia');
+console.log(`trulia-pdv-regression ${n-f}/${n} total`); process.exit(f?1:0);
