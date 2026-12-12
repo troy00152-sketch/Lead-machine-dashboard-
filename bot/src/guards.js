@@ -63,13 +63,22 @@ function isLoseNumberOptOut(text) {
 // Wrong-number / not-an-owner patterns (no sold language — that lives in
 // NOT_OWNER_SOLD_PATTERNS below so the not-sold-yet guard can suppress it).
 const NOT_OWNER_PATTERNS = [
-  /\bwrong number\b/,
+  // Dec 12, 2026 — MATTHEW LOCCI (Carolina) "Wrong #" drew no seal:
+  // every pattern required "number" spelled out, so the # / num
+  // abbreviations and bare "wrong person" matched nothing. Object
+  // list stays narrow (number/#/num/person/guy) so "wrong price",
+  // "that's wrong", and "wrong house?" stay live.
+  /\bwrong\s*(?:#|num\b|number\b|person\b|guy\b)/,
   /\byou have the wrong\b/,
+  /\byou (?:have|got|'ve got) the wrong\s*(?:#|num\b|number\b|person\b|guy\b)/,
   /\byou'?ve got the wrong (person|number)\b/,
   /\bnot (the )?owner\b/,
   /\bi (don'?t|do not) own\b/,
-  /\bthis is not (my|the)\b[^.]*\b(place|house|property|number)\b/,
-  /\bnot my (place|house|property|number)\b/,
+  /\bthis is not (my|the)\b[^.]*\b(place|house|property|number|num)\b/,
+  /\bthis is not my\s*#/,
+  /\bnot my (place|house|property|number|num)\b/,
+  /\bnot my\s*#/,
+  /\b(isn'?t|ain'?t) my\s*(?:#|num\b|number\b)/,
   /\bi rent\b[^.]*\bnot (the )?owner\b/,
   // Nov 6: Shelby Martinez "No longer my property" drew a bot reply —
   // the seller does not own it any more. Seals like any not-owner signal.
@@ -322,6 +331,15 @@ function isClearWrongPerson(rawText) {
   const text = normalize(rawText);
   if (/\byou have the wrong person\b/.test(text)) return true;
   if (/\byou'?ve got the wrong person\b/.test(text)) return true;
+  // Dec 12, 2026 (Matthew Locci): bare "wrong person" and
+  // "not my #/num/number" are clear wrong-person declarations —
+  // they seal even in a live negotiation, unlike bare
+  // "wrong number/#" frustration below.
+  if (/\bwrong (person|guy)\b/.test(text)) return true;
+  if (/\bnot my (number|num)\b/.test(text)) return true;
+  if (/\bnot my\s*#/.test(text)) return true;
+  if (/\b(isn'?t|ain'?t) my\s*(?:#|num\b|number\b)/.test(text)) return true;
+  if (/\bthis is not my\s*(?:#|num\b|number\b)/.test(text)) return true;
   if (/\bnot (the )?owner\b/.test(text)) return true;
   if (/\bi (don'?t|do not) own\b/.test(text)) return true;
   if (/\bthis is not (my|the)\b[^.]*\b(place|house|property)\b/.test(text)) return true;
@@ -344,7 +362,12 @@ function isClearWrongPerson(rawText) {
 // engagement) still seals via the handler's negotiation check.
 const BARE_WRONG_NUMBER_PATTERNS = [
   /\bwrong number\b/,
+  // Dec 12, 2026 (Matthew Locci "Wrong #"): abbreviations ride the
+  // same bare path — first reply seals, live-negotiation
+  // frustration flags Troy instead of sealing.
+  /\bwrong\s*(?:#|num\b)/,
   /\byou have the wrong number\b/,
+  /\byou (?:have|got|'ve got) the wrong\s*(?:#|num\b|number\b)/,
   /\byou'?ve got the wrong number\b/,
 ];
 function isBareWrongNumber(rawText) {

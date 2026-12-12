@@ -117,6 +117,19 @@ function optOutKeyword(body) {
     const negated = /\b(don'?t|do not|never|not)\b[^.]{0,24}\b(lose|delete|remove|erase|drop)\s+(my|this)\s+(number|info|information)\b/.test(raw);
     if (!negated || /\b(out|stop|unsubscribe)\s*[.!]*$/.test(raw)) return 'LOSE-NUMBER';
   }
+  // Dec 12, 2026 — MATTHEW LOCCI (Carolina) "Wrong #" never sealed:
+  // guards required "number" spelled out. CLEAR wrong-person forms
+  // seal at the adapter (wrong person/guy, not my #/num/number).
+  // Bare "wrong number/#" stays with the handler, whose live-
+  // negotiation check flags Troy instead of sealing a frustrated
+  // seller (Charday Cooke rule). Benign "wrong price" / "that's
+  // wrong" / "wrong house?" never match — object list is narrow.
+  if (/\bwrong (person|guy)\b/.test(raw)
+    || /\byou (?:have|got|'ve got) the wrong (person|guy)\b/.test(raw)
+    || /\bnot my (number|num)\b/.test(raw)
+    || /\bnot my\s*#/.test(raw)
+    || /\b(isn'?t|ain'?t) my\s*(?:#|num\b|number\b)/.test(raw)
+    || /\bthis is not my\s*(?:#|num\b|number\b)/.test(raw)) return 'WRONG-NUMBER';
   // Dec 12, 2026 — JANE HAPPEL (Indianapolis): son Kevin texted "my
   // mother has passed so there is need to stop by" and the bot replied
   // asking for house pictures. Deceased reports seal at the adapter
