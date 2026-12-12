@@ -397,6 +397,10 @@
   /* FP8 green Call button. */
   .call-green{background:#16a34a;color:#fff;border-color:#16a34a}
   .call-green:disabled{opacity:.5}
+  /* Dec 12, 2026 — DND Calls seal: every Call button in a sealed
+     thread is disabled AND visibly grey (Harriett Lucas: buttons
+     stayed green/blue clickable-looking under the DNC banner). */
+  .btn.dnd-call-off,.btn.dnd-call-off:disabled{background:var(--panel2);color:var(--muted2);border-color:var(--line);opacity:.55;cursor:not-allowed;box-shadow:none}
   /* ---- Dec 2, 2026 — Messages-bigger fix (Troy, live: the messages
      area is too small to read — at 1440x900 it held 68px and zero
      whole bubbles; at 1512x982, 167px and one). The thread head
@@ -3040,6 +3044,9 @@ async function setDnd(channels) {
   var data = await api('', { action: 'dnd-set', phone: t.phone, channels: channels });
   state.selectedDnd = data.dnd || null;
   renderContactPanel();
+  // Dec 12, 2026 — sealing/unblocking must flip the Call buttons and
+  // composer in the same beat, not on the next thread load.
+  renderThreadHead();
   if (state.selectedDnd && state.selectedDnd.allOn) toast('Done — do not contact this person.');
   else if (state.selectedDnd && !state.selectedDnd.anyOn) toast('Contact allowed again.');
   else toast('Contact settings updated.');
@@ -4272,6 +4279,11 @@ function renderThreadHeaderIcons() {
     var callDnd = !!(state.selectedDnd && state.selectedDnd.channels && state.selectedDnd.channels.call);
     callBtn.title = callDnd ? 'DND is enabled for Calls & Voicemails' : 'Call ' + fmtPhone(t.phone);
   }
+  // Dec 12, 2026 — the title alone left a sealed thread's Call
+  // buttons green and clickable (Harriett Lucas). The disabled/
+  // greyed state is owned by refreshDialButtons; run it here so
+  // every header render re-applies the seal.
+  refreshDialButtons();
   if (starBtn) {
     var starred = !!(row && row.starred);
     starBtn.textContent = starred ? '★' : '☆';
@@ -6959,13 +6971,34 @@ function dialDigits() {
   var el = document.getElementById('dialNumber');
   return el ? String(el.value || '').replace(/\D/g, '') : '';
 }
+/* Dec 12, 2026 — DND Calls seal (Harriett Lucas): when Calls &
+   Voicemails DND is on for the open thread, EVERY Call button in
+   the thread (header + dialer pod) is disabled and visibly greyed,
+   matching the Jermale Sullivan seal. A live call's End call is
+   the one exception — hanging up must always work. */
+function callDndOn() {
+  return !!(state.selectedThread && state.selectedDnd && state.selectedDnd.channels && state.selectedDnd.channels.call);
+}
 function refreshDialButtons() {
   var cb = document.getElementById('callBtn');
   var db = document.getElementById('dialCallBtn');
   var dialing = !!callState.dialing;
   var active = !!callState.active;
-  if (cb) cb.disabled = dialing;
-  if (db) db.disabled = dialing ? true : (active ? false : dialDigits().length < 7);
+  var sealed = callDndOn() && !active;
+  [cb, db].forEach(function (b) {
+    if (!b) return;
+    if (b.classList && b.classList.toggle) b.classList.toggle('dnd-call-off', sealed);
+    if (sealed) { if (b.setAttribute) b.setAttribute('aria-disabled', 'true'); b.title = 'DND is enabled for Calls & Voicemails'; }
+    else if (b.removeAttribute) b.removeAttribute('aria-disabled');
+  });
+  if (cb) {
+    cb.disabled = dialing || sealed;
+    if (!sealed && state.selectedThread) cb.title = 'Call ' + fmtPhone(state.selectedThread.phone);
+  }
+  if (db) {
+    db.disabled = sealed ? true : (dialing ? true : (active ? false : dialDigits().length < 7));
+    if (!sealed) db.title = active ? 'End call' : 'Call';
+  }
 }
 function finishCallUI(kind) {
   try { if (typeof clearInterval === 'function' && __reattachTimer) { clearInterval(__reattachTimer); __reattachTimer = null; } } catch (e) {}
@@ -7317,6 +7350,15 @@ async function startCall(phone, from) {
   // and the quiet-hours label drops the name. The thread, when one
   // is selected, still supplies its market.
   var t = state.selectedThread || {};
+  // Dec 12, 2026 — DND Calls seal, belt and braces: even if a
+  // button state ever slips, never dial a call-sealed contact.
+  if (callDndOn()) {
+    var __sd = function (x) { return String(x || '').replace(/\D/g, '').slice(-10); };
+    if (__sd(t.phone) && __sd(t.phone) === __sd(phone)) {
+      toast('DND is enabled for Calls & Voicemails — this contact is sealed. Unblock to call.');
+      return;
+    }
+  }
   hideDispositions();
   callState.phone = phone;
   callState.direction = 'outbound';
@@ -7393,6 +7435,7 @@ async function startCall(phone, from) {
 }
 async function onCallClick() {
   if (callState.active) { await endCurrentCall(); return; }
+  if (callDndOn()) { toast('DND is enabled for Calls & Voicemails — this contact is sealed. Unblock to call.'); return; }
   var t = state.selectedThread;
   // Like GoHighLevel, the thread's Call button does NOT dial. It
   // opens the dialer pod with the contact's number pre-filled; the
@@ -7425,6 +7468,7 @@ async function onCallClick() {
    thread's number) from whichever of our numbers is picked. */
 async function onDialCallClick() {
   if (callState.active) { await endCurrentCall(); return; }
+  if (callDndOn()) { toast('DND is enabled for Calls & Voicemails — this contact is sealed. Unblock to call.'); return; }
   // Dec 4, 2026 — standalone dialer: no selectedThread gate. The pod
   // dials whatever is typed (startCall falls back to state.market).
   var phone = document.getElementById('dialNumber').value.trim();
