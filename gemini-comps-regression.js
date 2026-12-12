@@ -71,8 +71,12 @@ check('conv: panel gemini html + runner', conv.includes('function panelGeminiHtm
 check('conv: rendered in ok/thin/listed', (conv.match(/panelGeminiHtml\(g\)/g) || []).length >= 3);
 check('conv: thread-switch guard', conv.includes('state.selectedThread.phone !== runPhone'));
 const router = fs.readFileSync(path.join(__dirname, 'netlify/functions/cc-model-router.js'), 'utf8');
-check('router: fed chain flash first, short caps, Pro last (Dec 11 starvation fix)', /'gemini-comps': \[\s*\n\s*\{ engine: 'gemini'[^}]*gemini-3.5-flash'[^}]*attemptTimeoutMs: 7000/.test(router) && router.includes('gemini-pro-latest'));
-check('budget: total 24s inside Netlify 26s, grounding Pro cap 14s', T.TOTAL_BUDGET_MS === 24000 && T.GROUNDING_ATTEMPTS[0].model === 'gemini-pro-latest' && T.GROUNDING_ATTEMPTS[0].capMs === 14000);
+check('router: fed flash first generous 15s cap, lite, Pro last', /'gemini-comps': \[\s*\n\s*\{ engine: 'gemini'[^}]*gemini-3.5-flash'[^}]*attemptTimeoutMs: 15000/.test(router) && router.includes('gemini-pro-latest'));
+check('budget: total 24s inside Netlify 26s, grounding Pro-only parallel cap 22s', T.TOTAL_BUDGET_MS === 24000 && T.GROUNDING_ATTEMPTS.length === 1 && T.GROUNDING_ATTEMPTS[0].model === 'gemini-pro-latest' && T.GROUNDING_ATTEMPTS[0].capMs === 22000);
+check('sales trimmed to closest 15, exact first', (() => { const many = Array.from({length:40},(_,i)=>T.cleanSale({address:(100+i)+' A St',amount:50000,distance:i/10,exactMatch:i===39})); const t=T.trimSales(many); return T.MAX_SALES===15 && t.length===15 && t[0].address==='139 A St'; })());
+check('fed maxTokens 1200', T.MAX_TOKENS === 1200);
+const gcSrc = fs.readFileSync(path.join(__dirname,'netlify/functions/gemini-comps.js'),'utf8');
+check('race: fed + grounding parallel, firstOk, thinking low', gcSrc.includes('firstOk(racers)') && gcSrc.includes("thinkingLevel: 'low'") && gcSrc.includes('raced live search'));
 check('diag line names model/status/time', /live search: gemini-pro-latest timeout/.test(T.diagLine([{ model: 'gemini-pro-latest', error: 'timeout', ms: 14000 }], [{ model: 'gemini-3.5-flash', httpStatus: 429 }])));
 check('index+conv: diag rendered on failure', index.includes('d.diag') && conv.includes('d.diag'));
 const toml = fs.readFileSync(path.join(__dirname, 'netlify.toml'), 'utf8');
@@ -87,6 +91,19 @@ check('toml: gemini-comps timeout 26', /\[functions\."gemini-comps"\]\s*\n\s*tim
   check('handler: no sales + no grounding = no_sales labeled', body.status === 'no_sales' && body.mode === 'none');
   const res2 = await g.handler({ httpMethod: 'POST', body: JSON.stringify({ sales }) });
   check('handler: missing address 400', res2.statusCode === 400);
+  // Simulated slow grounding (Dec 11 10:04 PM shape): grounding hangs
+  // 5s, fed answers in 50ms -> fed wins, no waiting on grounding.
+  const t0 = Date.now();
+  const race = await T.firstOk([
+    new Promise((r) => setTimeout(() => r({ kind: 'grounding', read: { arv: 110000 } }), 5000)),
+    new Promise((r) => setTimeout(() => r({ kind: 'fed', read: { arv: 65000 } }), 50)),
+  ]);
+  check('race: slow grounding does not block fed read', race.winner.kind === 'fed' && race.winner.read.arv === 65000 && Date.now() - t0 < 2000);
+  const race2 = await T.firstOk([
+    Promise.resolve({ kind: 'fed', read: null }),
+    new Promise((r) => setTimeout(() => r({ kind: 'grounding', read: { arv: 110000 } }), 30)),
+  ]);
+  check('race: fed failure waits for grounding winner', race2.winner.kind === 'grounding');
   if (old) process.env.GEMINI_API_KEY = old;
   console.log('\ngemini-comps-regression: ' + pass + '/' + (pass + fail) + ' passed');
   process.exit(fail ? 1 : 0);

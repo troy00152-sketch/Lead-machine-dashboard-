@@ -34,7 +34,7 @@
 
 const router = require('./cc-model-router');
 
-const MAX_SALES = 40;
+const MAX_SALES = 15; // closest 15 only — Dec 11 10:04 PM ET timeout: long prompt starved Netlify 26s
 // Dec 11 9:45 PM ET live failure (825 18th Pl SW): panel showed only
 // "unavailable right now". Root cause was budget starvation, not the
 // key: Pro+grounding takes 11s+ even on a trivial prompt (measured
@@ -45,12 +45,16 @@ const MAX_SALES = 40;
 // grounding capped per-model, fed fallback gets whatever time is left
 // with fast models first (see cc-model-router gemini-comps chain).
 const TOTAL_BUDGET_MS = 24000;
+// Dec 11 10:04 PM ET: key valid (no 400) but sequential grounding
+// (Pro timeout, flash timeout) ate the whole budget, fed flash aborted.
+// Fix: fed-sales flash and Pro grounding RACE in parallel, first ok
+// read wins and is labeled. Fed flash tested ~5% close and is fast,
+// so a read lands even when live search is slow.
 const GROUNDING_ATTEMPTS = [
-  { model: 'gemini-pro-latest', capMs: 14000 },
-  { model: 'gemini-3.5-flash', capMs: 6000 },
+  { model: 'gemini-pro-latest', capMs: 22000 },
 ];
-const MAX_TOKENS = 1400;
-const GROUNDING_MAX_TOKENS = 4096; // thinking tokens count against this on Pro; 1400 truncated the JSON
+const MAX_TOKENS = 1200;
+const GROUNDING_MAX_TOKENS = 2048;
 
 // Troy tier table — identical to compTier (index.html).
 function tierFor(arv) {
@@ -92,12 +96,35 @@ function cleanSale(r) {
   };
 }
 
+// Closest sales first: exact bed/bath, then distance, then recency.
+function trimSales(sales) {
+  return sales.slice().sort((a, b) => {
+    if (!!b.exactMatch !== !!a.exactMatch) return b.exactMatch ? 1 : -1;
+    const da = a.distance == null ? 999 : a.distance;
+    const db = b.distance == null ? 999 : b.distance;
+    if (da !== db) return da - db;
+    return String(b.date || '').localeCompare(String(a.date || ''));
+  }).slice(0, MAX_SALES);
+}
+// First successful racer wins; failures wait for the other racer.
+async function firstOk(racers) {
+  const pending = new Map(racers.map((r, i) => [i, r.then((v) => ({ i, v }), (e) => ({ i, v: null, error: e }))]));
+  const settled = [];
+  while (pending.size) {
+    const { i, v, error } = await Promise.race(pending.values());
+    pending.delete(i);
+    settled.push(v || { kind: 'error', error: String((error && error.message) || error || 'failed') });
+    if (v && v.read) return { winner: v, settled };
+  }
+  return { winner: null, settled };
+}
+
 // The tight prompt — same rules that tested ~5% close on 825 18th Pl SW.
 function buildPrompt(subject, sales, opts) {
   const s = subject || {};
   const repairs = opts.repairs;
   const lines = [];
-  lines.push('You are the comps reader inside Troy\'s Command Center. Troy is a real estate wholesaler. Read the subject and the recorded sales below like an appraiser and give him numbers he can lock a deal on over the phone.');
+  lines.push('You are Troy\'s comps reader (wholesaler). Appraiser read, numbers to lock a deal on the phone. Be brief.');
   lines.push('');
   lines.push('SUBJECT: ' + s.address);
   const facts = [];
@@ -112,7 +139,7 @@ function buildPrompt(subject, sales, opts) {
   lines.push('Repairs figure for offer math: $' + Number(repairs).toLocaleString() + (s.isLot ? ' (lot)' : ' (Troy standard $30,000 houses unless changed)'));
   lines.push('');
   if (opts.grounding) {
-    lines.push('Use Google Search to find RECENT RECORDED SALES near the subject (same neighborhood/ZIP, last 12 months preferred), including COUNTY RECORDS / assessor sales where available — the standalone Gemini pulls county records and that is the read to match. Only use sales you actually found in search results — cite them. Never invent a sale, price, or date.');
+    lines.push('Use Google Search: recent recorded sales near subject (same ZIP, last 12 mo), county records first. Only sales actually found. Never invent a sale, price, or date.');
   } else {
     lines.push('RECORDED SALES handed to you (live sales already pulled by the comps engine — this is your ONLY sales data):');
     sales.forEach((r, i) => {
@@ -130,16 +157,16 @@ function buildPrompt(subject, sales, opts) {
   }
   lines.push('');
   lines.push('TROY\'S RULES — follow exactly:');
-  lines.push('- Exact bed/bath matches FIRST. A 2-bed/1-bath house gets only 2-bed/1-bath comps; never stretch to bigger houses — bigger means higher price means wrong offers.');
-  lines.push('- Stay close on square footage. Adjust for sqft differences and say the adjustment.');
-  lines.push('- Exclude distressed / non-arm\'s-length / outlier sales (fire sales, nominal prices, wild highs) and NAME each exclusion with the reason.');
-  lines.push('- ARV ALWAYS comes back with a number, appraiser style: exact first, widen radius/time and adjust when exact sales are thin, then a labeled close-match low-confidence ARV if still thin. Never blank, never "cannot determine" when sales exist.');
-  lines.push('- Flag any asking/considered price that is unsafe at the repairs figure (all-in over ARV, or no room for the end buyer).');
-  lines.push('- ARV means AFTER-REPAIR renovated retail value — what the house sells for fixed up. Prefer renovated/retail sales for the ARV. Distressed/as-is investor sales are NOT the ARV; name them separately as the distressed read.');
-  lines.push('- If the sales split into renovated retail vs distressed/as-is, SHOW BOTH reads and explain the gap in plain words. If a Command Center ARV was given and yours differs, explain why (retail vs distressed basis) — never silently overwrite it.');
+  lines.push('- Exact bed/bath matches FIRST; never stretch to bigger houses.');
+  lines.push('- Stay close on square footage; name sqft adjustments.');
+  lines.push('- Exclude distressed / non-arm\'s-length / outliers; name max 4 exclusions + reason.');
+  lines.push('- ARV ALWAYS comes back with a number: exact, else widen/adjust, else labeled close-match low-confidence. Never blank.');
+  lines.push('- Flag asking price unsafe at repairs figure.');
+  lines.push('- ARV = after-repair renovated retail value. Distressed/as-is sales are NOT ARV; name separately.');
+  lines.push('- Retail vs distressed split: show both, explain gap + any difference from Command Center ARV briefly.');
   lines.push('');
   lines.push('Reply with ONLY this JSON object, no markdown, no extra text:');
-  lines.push('{"arv": <single number>, "arvLow": <number>, "arvHigh": <number>, "confidence": "high|medium|low", "best3": [{"address": "...", "amount": <number>, "why": "one short line"}], "excluded": [{"address": "...", "reason": "one short line"}], "basis": "renovated retail|distressed|mixed", "distressedRead": "<one line: distressed/as-is sales read if different from ARV, else empty>", "unsafe": "<one line if the asking/considered price is unsafe, else empty string>", "verify": ["short item", "..."], "read": "<2-3 plain sentences: how you got the ARV and what it means for the offer>"}');
+  lines.push('{"arv": <single number>, "arvLow": <number>, "arvHigh": <number>, "confidence": "high|medium|low", "best3": [{"address": "...", "amount": <number>, "why": "one short line"}], "excluded": [{"address": "...", "reason": "one short line"}], "basis": "renovated retail|distressed|mixed", "distressedRead": "<one line: distressed/as-is sales read if different from ARV, else empty>", "unsafe": "<one line if the asking/considered price is unsafe, else empty string>", "verify": ["max 3 short items"], "read": "<1-2 plain sentences>"}');
   return lines.join('\n');
 }
 
@@ -216,7 +243,7 @@ async function tryGrounding(apiKey, prompt, deadline) {
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: prompt }] }],
             tools: [{ google_search: {} }],
-            generationConfig: { maxOutputTokens: GROUNDING_MAX_TOKENS, temperature: 0.2 },
+            generationConfig: { maxOutputTokens: GROUNDING_MAX_TOKENS, temperature: 0.2, thinkingConfig: { thinkingLevel: 'low' } },
           }),
           signal: ctrl.signal,
         }
@@ -280,7 +307,7 @@ exports.handler = async (event) => {
   subject.beds = num(subject.beds); subject.baths = num(subject.baths);
   subject.sqft = num(subject.sqft); subject.yearBuilt = num(subject.yearBuilt);
   subject.isLot = subject.isLot === true;
-  const sales = (Array.isArray(body.sales) ? body.sales : []).map(cleanSale).filter(Boolean).slice(0, MAX_SALES);
+  const sales = trimSales((Array.isArray(body.sales) ? body.sales : []).map(cleanSale).filter(Boolean));
   const repairs = subject.isLot ? 0 : (num(body.repairs) != null ? Math.max(0, num(body.repairs)) : 30000);
   const opts = {
     repairs,
@@ -292,61 +319,64 @@ exports.handler = async (event) => {
   // quotes is an instant Google 400 API_KEY_INVALID on every model.
   const apiKey = String(process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '').trim();
 
-  // 1) Grounding first (live web sales) when the key exists.
+  // RACE: fed-sales flash (fast, ~5% close tested) vs Pro grounding
+  // (live county/web). First ok read wins, labeled. Sequential order
+  // timed out live Dec 11 10:04 PM ET — never again.
   const deadline = Date.now() + TOTAL_BUDGET_MS;
   let mode = null; let read = null; let model = null; let sources = []; let dropped = [];
-  let groundingAttempts = [];
+  let groundingAttempts = []; let fedAttempts = []; let fedResult = null;
+  const racers = [];
+  if (sales.length) {
+    racers.push(router.complete({
+      job: 'gemini-comps',
+      messages: [
+        { role: 'system', content: 'Precise comps reader. Only the JSON requested. Never invent a sale.' },
+        { role: 'user', content: buildPrompt(subject, sales, Object.assign({ grounding: false }, opts)) },
+      ],
+      engine: 'gemini', maxTokens: MAX_TOKENS,
+      timeoutMs: TOTAL_BUDGET_MS - 500,
+      thinkingLevel: 'low', googleTokenFloor: MAX_TOKENS,
+    }).then((result) => {
+      fedResult = result; fedAttempts = result.attempts || [];
+      if (!result.ok) return { kind: 'fed', read: null, result };
+      const r = parseRead(result.content);
+      if (!r) return { kind: 'fed', read: null, result, unparseable: true };
+      const d = verifyBest3(r, sales);
+      if (d.length) r.confidence = 'low';
+      return { kind: 'fed', read: r, model: result.model, dropped: d, result };
+    }));
+  }
   if (apiKey) {
-    const g = await tryGrounding(apiKey, buildPrompt(subject, sales, Object.assign({ grounding: true }, opts)), deadline);
-    groundingAttempts = g.attempts || [];
-    if (g.read) { mode = 'grounding'; read = g.read; model = g.model; sources = g.sources; }
+    racers.push(tryGrounding(apiKey, buildPrompt(subject, sales, Object.assign({ grounding: true }, opts)), deadline)
+      .then((g) => { groundingAttempts = g.attempts || []; return { kind: 'grounding', read: g.read, model: g.model, sources: g.sources || [] }; }));
   } else {
     groundingAttempts = [{ model: 'grounding', error: 'GEMINI_API_KEY missing in Netlify' }];
   }
-
-  // 2) Fed-sales fallback: live sales already pulled, tight handoff.
-  if (!read) {
-    if (!sales.length) {
-      return json(200, corsHeaders, {
-        status: 'no_sales', mode: 'none',
-        error: 'No recorded sales were handed to Gemini and live search grounding is unavailable on the current API key — no read invented.',
-      });
-    }
-    const result = await router.complete({
-      job: 'gemini-comps',
-      messages: [
-        { role: 'system', content: 'You are a precise real-estate comps reader. Reply with only the JSON object requested. Never invent a sale.' },
-        { role: 'user', content: buildPrompt(subject, sales, Object.assign({ grounding: false }, opts)) },
-      ],
-      engine: 'gemini',
-      maxTokens: MAX_TOKENS,
-      timeoutMs: Math.max(4000, deadline - Date.now()), // whatever the grounding attempt left us
-    });
-    if (!result.ok) {
-      const status = result.status === 'not_configured' ? 'not_configured'
-        : (result.quotaHit ? 'quota' : 'error');
-      return json(status === 'not_configured' ? 503 : 502, corsHeaders, {
-        status, mode: 'fed-sales',
-        error: status === 'not_configured'
-          ? 'Gemini is not configured — GEMINI_API_KEY is missing in Netlify.'
-          : 'Gemini comps read unavailable right now — Command Center numbers above still stand.',
-        tried: result.tried, attempts: result.attempts,
-        groundingAttempts, diag: diagLine(groundingAttempts, result.attempts),
-      });
-    }
-    read = parseRead(result.content);
-    model = result.model;
-    if (!read) {
-      return json(502, corsHeaders, {
-        status: 'error', mode: 'fed-sales', model,
-        error: 'Gemini answered but the read did not parse — no numbers invented. Command Center numbers above still stand.',
-        groundingAttempts, diag: diagLine(groundingAttempts, result.attempts),
-      });
-    }
-    mode = 'fed-sales';
-    dropped = verifyBest3(read, sales);
-    if (dropped.length) read.confidence = 'low';
+  if (!racers.length) {
+    return json(200, corsHeaders, { status: 'no_sales', mode: 'none',
+      error: 'No recorded sales were handed to Gemini and live search grounding is unavailable — no read invented.' });
   }
+  const { winner } = await firstOk(racers);
+  if (!winner) {
+    if (!sales.length) {
+      return json(200, corsHeaders, { status: 'no_sales', mode: 'none',
+        error: 'No recorded sales handed in and live search did not answer — no read invented.',
+        groundingAttempts, diag: diagLine(groundingAttempts, fedAttempts) });
+    }
+    const result = fedResult || {};
+    const status = result.status === 'not_configured' ? 'not_configured' : (result.quotaHit ? 'quota' : 'error');
+    return json(status === 'not_configured' ? 503 : 502, corsHeaders, {
+      status, mode: 'fed-sales',
+      error: status === 'not_configured'
+        ? 'Gemini is not configured — GEMINI_API_KEY is missing in Netlify.'
+        : 'Gemini comps read unavailable right now — Command Center numbers above still stand.',
+      tried: result.tried, attempts: fedAttempts,
+      groundingAttempts, diag: diagLine(groundingAttempts, fedAttempts),
+    });
+  }
+  read = winner.read; model = winner.model;
+  if (winner.kind === 'grounding') { mode = 'grounding'; sources = winner.sources || []; }
+  else { mode = 'fed-sales'; dropped = winner.dropped || []; }
 
   const math = offerMath(read.arv, repairs);
   return json(200, corsHeaders, {
@@ -354,11 +384,11 @@ exports.handler = async (event) => {
     mode, // 'grounding' (live web sales) or 'fed-sales' (sales handed in)
     modeLabel: mode === 'grounding'
       ? 'Live web sales (Google Search grounding)'
-      : 'Live sales handed in from the comps engine (live search did not answer in time)',
+      : 'Live sales handed in from the comps engine (fed-sales flash — raced live search, answered first)',
     model,
     sources,
     salesFed: sales.length,
-    groundingAttempts, diag: diagLine(groundingAttempts, []),
+    groundingAttempts, diag: diagLine(groundingAttempts, fedAttempts),
     droppedInvented: dropped,
     subject: { address: subject.address, beds: subject.beds, baths: subject.baths, sqft: subject.sqft, isLot: subject.isLot },
     repairs,
@@ -371,4 +401,4 @@ exports.handler = async (event) => {
   });
 };
 
-exports._test = { buildPrompt, parseRead, verifyBest3, streetKey, offerMath, tierFor, cleanSale, diagLine, MAX_SALES, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS };
+exports._test = { buildPrompt, parseRead, verifyBest3, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS };

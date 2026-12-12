@@ -316,16 +316,17 @@ const ROUTES = {
   ],
   // Gemini comps second reader (Dec 11, 2026 — Troy: build Gemini
   // with the tighter handoff, ARV very close). This chain is the
-  // FED-SALES fallback only — Pro already had first shot via live
-  // search grounding in gemini-comps.js. Fast models first with
-  // SHORT caps: Dec 11 9:45 PM ET live failure was Pro first with a
+  // FED-SALES racer — runs in PARALLEL with Pro grounding in
+  // gemini-comps.js (Dec 11 10:04 PM ET sequential timeouts).
+  // Flash gets a generous 15s cap, lite behind it. Earlier:
+  // Dec 11 9:45 PM ET live failure was Pro first with a
   // 12s cap inside an 11s budget eating the whole fallback, so
   // flash/lite never ran and the panel went blank. Flash fed-sales
   // tested ~5% close on 825 18th Pl SW; lite answers in ~1s; Pro
   // last. Free OpenRouter readers are resilience only.
   'gemini-comps': [
-    { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash', paid: false, attemptTimeoutMs: 7000 },
-    { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash-lite', paid: false, attemptTimeoutMs: 5000 },
+    { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash', paid: false, attemptTimeoutMs: 15000 },
+    { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash-lite', paid: false, attemptTimeoutMs: 6000 },
     { engine: 'gemini', provider: 'google', model: 'gemini-pro-latest', paid: false, attemptTimeoutMs: 8000 },
     { engine: 'deepread', provider: 'openrouter', model: 'google/gemma-4-31b-it:free', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'baidu/ernie-5.5-flash-preview:free', paid: false, reasoning: 'low' },
@@ -622,8 +623,9 @@ async function tryCandidate(candidate, messages, maxTokens, timeoutMs, opts) {
         // mandatory and its thinking tokens count against
         // maxOutputTokens, so a 500-token budget can leave almost
         // nothing for the visible answer.
-        generationConfig: { temperature: 0.4, maxOutputTokens: Math.max(maxTokens, GOOGLE_MIN_TOKENS) },
+        generationConfig: { temperature: 0.4, maxOutputTokens: Math.max(maxTokens, (opts && opts.googleTokenFloor) || GOOGLE_MIN_TOKENS) },
       };
+      if (opts && opts.thinkingLevel) body.generationConfig.thinkingConfig = { thinkingLevel: opts.thinkingLevel };
       const geminiTools = toGeminiTools(tools);
       if (geminiTools) body.tools = geminiTools;
       res = await fetchWithTimeout(
@@ -729,7 +731,7 @@ async function complete(opts) {
   const maxTokens = (opts && opts.maxTokens) || 500;
   const timeoutMs = (opts && opts.timeoutMs) || DEFAULT_TIMEOUT_MS;
   const attemptTimeoutMs = (opts && opts.attemptTimeoutMs) || ATTEMPT_TIMEOUT_MS;
-  const callOpts = { tools: (opts && opts.tools) || null, json: !!(opts && opts.json) };
+  const callOpts = { tools: (opts && opts.tools) || null, json: !!(opts && opts.json), thinkingLevel: (opts && opts.thinkingLevel) || null, googleTokenFloor: (opts && opts.googleTokenFloor) || null };
   if (!ROUTES[job]) {
     return { ok: false, status: 'error', error: 'Unknown job: ' + job, tried: [], quotaHit: false };
   }
