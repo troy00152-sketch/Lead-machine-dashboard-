@@ -71,7 +71,7 @@ check('conv: panel gemini html + runner', conv.includes('function panelGeminiHtm
 check('conv: rendered in ok/thin/listed', (conv.match(/panelGeminiHtml\(g\)/g) || []).length >= 3);
 check('conv: thread-switch guard', conv.includes('state.selectedThread.phone !== runPhone'));
 const router = fs.readFileSync(path.join(__dirname, 'netlify/functions/cc-model-router.js'), 'utf8');
-check('router: gemini-comps job flash first', /'gemini-comps': \[\s*\n\s*\{ engine: 'gemini'[^}]*gemini-3\.5-flash'/.test(router));
+check('router: gemini-comps job Pro first, flash fallback', /'gemini-comps': \[\s*\n\s*\{ engine: 'gemini'[^}]*gemini-pro-latest'/.test(router) && router.includes('gemini-3.5-flash'));
 const toml = fs.readFileSync(path.join(__dirname, 'netlify.toml'), 'utf8');
 check('toml: gemini-comps timeout 26', /\[functions\."gemini-comps"\]\s*\n\s*timeout = 26/.test(toml));
 

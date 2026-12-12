@@ -35,8 +35,8 @@
 const router = require('./cc-model-router');
 
 const MAX_SALES = 40;
-const GROUNDING_TIMEOUT_MS = 9000;
-const FED_TIMEOUT_MS = 16000;
+const GROUNDING_BUDGET_MS = 13000; // shared across Pro -> flash grounding attempts
+const FED_TIMEOUT_MS = 11000;
 const MAX_TOKENS = 1400;
 
 // Troy tier table — identical to compTier (index.html).
@@ -99,7 +99,7 @@ function buildPrompt(subject, sales, opts) {
   lines.push('Repairs figure for offer math: $' + Number(repairs).toLocaleString() + (s.isLot ? ' (lot)' : ' (Troy standard $30,000 houses unless changed)'));
   lines.push('');
   if (opts.grounding) {
-    lines.push('Use Google Search to find RECENT RECORDED SALES near the subject (same neighborhood/ZIP, last 12 months preferred). Only use sales you actually found in search results — cite them. Never invent a sale, price, or date.');
+    lines.push('Use Google Search to find RECENT RECORDED SALES near the subject (same neighborhood/ZIP, last 12 months preferred), including COUNTY RECORDS / assessor sales where available — the standalone Gemini pulls county records and that is the read to match. Only use sales you actually found in search results — cite them. Never invent a sale, price, or date.');
   } else {
     lines.push('RECORDED SALES handed to you (live sales already pulled by the comps engine — this is your ONLY sales data):');
     sales.forEach((r, i) => {
@@ -122,9 +122,11 @@ function buildPrompt(subject, sales, opts) {
   lines.push('- Exclude distressed / non-arm\'s-length / outlier sales (fire sales, nominal prices, wild highs) and NAME each exclusion with the reason.');
   lines.push('- ARV ALWAYS comes back with a number, appraiser style: exact first, widen radius/time and adjust when exact sales are thin, then a labeled close-match low-confidence ARV if still thin. Never blank, never "cannot determine" when sales exist.');
   lines.push('- Flag any asking/considered price that is unsafe at the repairs figure (all-in over ARV, or no room for the end buyer).');
+  lines.push('- ARV means AFTER-REPAIR renovated retail value — what the house sells for fixed up. Prefer renovated/retail sales for the ARV. Distressed/as-is investor sales are NOT the ARV; name them separately as the distressed read.');
+  lines.push('- If the sales split into renovated retail vs distressed/as-is, SHOW BOTH reads and explain the gap in plain words. If a Command Center ARV was given and yours differs, explain why (retail vs distressed basis) — never silently overwrite it.');
   lines.push('');
   lines.push('Reply with ONLY this JSON object, no markdown, no extra text:');
-  lines.push('{"arv": <single number>, "arvLow": <number>, "arvHigh": <number>, "confidence": "high|medium|low", "best3": [{"address": "...", "amount": <number>, "why": "one short line"}], "excluded": [{"address": "...", "reason": "one short line"}], "unsafe": "<one line if the asking/considered price is unsafe, else empty string>", "verify": ["short item", "..."], "read": "<2-3 plain sentences: how you got the ARV and what it means for the offer>"}');
+  lines.push('{"arv": <single number>, "arvLow": <number>, "arvHigh": <number>, "confidence": "high|medium|low", "best3": [{"address": "...", "amount": <number>, "why": "one short line"}], "excluded": [{"address": "...", "reason": "one short line"}], "basis": "renovated retail|distressed|mixed", "distressedRead": "<one line: distressed/as-is sales read if different from ARV, else empty>", "unsafe": "<one line if the asking/considered price is unsafe, else empty string>", "verify": ["short item", "..."], "read": "<2-3 plain sentences: how you got the ARV and what it means for the offer>"}');
   return lines.join('\n');
 }
 
@@ -153,7 +155,7 @@ function parseRead(text) {
     arvHigh: num(j.arvHigh) ? Math.round(num(j.arvHigh)) : null,
     confidence: conf,
     best3, excluded,
-    unsafe: String(j.unsafe || '').slice(0, 300),
+    basis: String(j.basis || '').slice(0, 60), distressedRead: String(j.distressedRead || '').slice(0, 300), unsafe: String(j.unsafe || '').slice(0, 300),
     verify: (Array.isArray(j.verify) ? j.verify : []).slice(0, 6).map((v) => String(v).slice(0, 200)),
     read: String(j.read || '').slice(0, 900),
   };
@@ -184,11 +186,14 @@ function verifyBest3(read, sales) {
 // Any failure (429 quota, no key, timeout, unparseable) returns null
 // and the caller falls back to fed-sales — labeled, never silent.
 async function tryGrounding(apiKey, prompt) {
-  const models = ['gemini-3.5-flash', 'gemini-3.5-flash-lite'];
+  const deadline = Date.now() + GROUNDING_BUDGET_MS;
+  const models = ['gemini-pro-latest', 'gemini-3.5-flash', 'gemini-3.5-flash-lite']; // Pro first (Troy Dec 11: billing authorized $5 prepaid) — free key 429s fast, flash fallback
   for (const model of models) {
     try {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), GROUNDING_TIMEOUT_MS);
+      const left = deadline - Date.now();
+      if (left < 2500) break;
+      const timer = setTimeout(() => ctrl.abort(), left);
       const res = await fetch(
         'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent',
         {
@@ -317,8 +322,8 @@ exports.handler = async (event) => {
     arv: read.arv, arvLow: read.arvLow, arvHigh: read.arvHigh,
     confidence: read.confidence,
     best3: read.best3, excluded: read.excluded,
-    unsafe: read.unsafe, verify: read.verify, read: read.read,
-    mao: math.mao, lao: math.lao, tier: math.tier, tierLabel: math.tierLabel,
+    basis: read.basis, distressedRead: read.distressedRead, unsafe: read.unsafe, verify: read.verify, read: read.read,
+    mao: math.mao, lao: math.lao, spread: math.mao - math.lao, tier: math.tier, tierLabel: math.tierLabel,
     note: 'Gemini second read — shown alongside Troy\'s stamped tier MAO/LAO, which stays the system of record. Nothing here overwrites stamped numbers.',
   });
 };

@@ -3543,7 +3543,10 @@ function panelGeminiHtml(g) {
     + ((d.arvLow && d.arvHigh) ? ' <span style="color:var(--muted)">range ' + money(d.arvLow) + '–' + money(d.arvHigh) + '</span>' : '')
     + ' <span style="color:var(--muted)">· ' + esc(d.confidence) + ' confidence</span></div>'
     + '<div class="panel-comps-num">MAO <b>' + money(d.mao) + '</b> · LAO (opening) <b>' + money(d.lao) + '</b>'
-    + ' <span style="color:var(--muted)">· ' + esc(d.tierLabel) + ', ' + money(d.repairs) + ' repairs</span></div>';
+    + ' <span style="color:var(--muted)">· ' + esc(d.tierLabel) + ', ' + money(d.repairs) + ' repairs</span></div>'
+    + '<div class="panel-comps-num" style="color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money(d.mao - d.lao) + '</b> <span>lowball opening, never over the ceiling — hefty assignment</span></div>';
+  if (d.basis) html += '<div class="panel-comps-note">Basis: ' + esc(d.basis) + ' — ARV is after-repair value; distressed sales shown separately, never blended in.</div>';
+  if (d.distressedRead) html += '<div class="panel-comps-note">Distressed/as-is read: ' + esc(d.distressedRead) + '</div>';
   if (d.unsafe) html += '<div class="panel-comps-warn">⚠️ ' + esc(d.unsafe) + '</div>';
   html += (d.best3 || []).map(function (b, i) {
     return '<div class="panel-comps-row"><span style="font-weight:800;color:var(--green)">⭐ #' + (i + 1) + '</span>'

@@ -7881,6 +7881,9 @@ async function runGeminiComps(){
       + ' <span style="color:var(--muted);font-size:12px">· ' + esc(d.confidence) + ' confidence</span></div>'
       + '<div style="font-size:13px;margin-top:2px">MAO <b>' + money(d.mao) + '</b> · LAO (opening) <b style="color:var(--green)">' + money(d.lao) + '</b>'
       + ' <span style="color:var(--muted);font-size:12px">· ' + esc(d.tierLabel) + ', ' + money(d.repairs) + ' repairs</span></div>'
+      + '<div style="font-size:13px;margin-top:2px;color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money(d.mao - d.lao) + '</b> <span style="font-size:12px">lowball opening, never over the ceiling — hefty assignment</span></div>'
+      + (d.basis ? '<div style="color:var(--muted);font-size:12px;margin-top:4px">Basis: ' + esc(d.basis) + ' — ARV is after-repair value; distressed sales shown separately, never blended in.</div>' : '')
+      + (d.distressedRead ? '<div style="font-size:13px;margin-top:4px">Distressed/as-is read: ' + esc(d.distressedRead) + '</div>' : '')
       + (d.unsafe ? '<div style="color:#ff8080;font-weight:700;font-size:13px;margin-top:6px">⚠️ ' + esc(d.unsafe) + '</div>' : '')
       + best + excl
       + (d.read ? '<div style="font-size:13px;margin-top:6px">' + esc(d.read) + '</div>' : '')

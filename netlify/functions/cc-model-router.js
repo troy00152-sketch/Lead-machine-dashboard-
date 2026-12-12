@@ -321,6 +321,7 @@ const ROUTES = {
   // Longer attempt cap than the 6s Google default: the prompt carries
   // up to 40 recorded sales and the answer is a JSON read.
   'gemini-comps': [
+    { engine: 'gemini', provider: 'google', model: 'gemini-pro-latest', paid: false, attemptTimeoutMs: 12000 },
     { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash', paid: false, attemptTimeoutMs: 12000 },
     { engine: 'gemini', provider: 'google', model: 'gemini-3.5-flash-lite', paid: false, attemptTimeoutMs: 12000 },
     { engine: 'deepread', provider: 'openrouter', model: 'google/gemma-4-31b-it:free', paid: false },
