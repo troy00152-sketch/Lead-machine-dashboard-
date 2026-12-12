@@ -890,7 +890,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <div class="tab-page" id="page-buyers">
         <div class="sec-title">🤝 Buyer Match Ai <span class="badge green" id="bmDbBadge" style="font-size:10px">NATIONAL BUYER DATABASE</span></div>
         <div class="card" style="margin-bottom:14px">
-          <p style="color:var(--muted);font-size:13px;margin-bottom:12px">Enter a property address — Buyer Match Ai ranks up to 100 real cash buyers who buy properties like it, scored by location, price fit, portfolio strength and strategy. Running on your own buyer database.</p>
+          <p style="color:var(--muted);font-size:13px;margin-bottom:12px">Enter a property address — Buyer Match Ai ranks real cash buyers who buy properties like it, scored by location, price fit, portfolio strength and strategy. 100 per page — use Next → to see them all. Running on your own buyer database.</p>
           <div style="margin-bottom:12px"><label class="lbl">Property Address</label><input class="field" id="bmAddress" placeholder="Enter property address" /></div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
             <div><label class="lbl">Your Asking Price ($) <span style="color:var(--muted);font-weight:400">— optional, defaults to property value</span></label><input class="field" id="bmPrice" type="number" min="0" step="1000" placeholder="Enter asking price" /></div>
@@ -914,6 +914,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
         </div>
         <div id="bmStatus" style="font-size:13px;margin-bottom:10px"></div>
         <div id="bmResults"></div>
+        <div id="bmPagination" style="margin-top:12px;text-align:center"></div>
       </div>
 
       <!-- BUYER PROFILE OVERLAY -->
@@ -4237,6 +4238,17 @@ function renderTraceHistory(){
 /* ============ BUYER MATCH AI (XLeads-style, national buyer database) ============ */
 let bmResults = [];
 let bmSubject = null;
+/* Buyer Match pagination (Dec 11, 2026 — Troy: the list stopped at the
+   top 100 with no way to see the rest). 100 buyers per page, same
+   "← Back / Next →" pattern as Master Buyers. bmTotal is the LIVE total
+   from the server (1,190 for 2224 W 44th St at $52,900 on Dec 11) —
+   never hardcoded. bmLastReq holds the exact subject + filters of the
+   search in progress so Next/Back re-fetch the SAME ranking; if the
+   filters changed since, the page resets to 1. */
+const BM_PER_PAGE = 100;
+let bmPage = 0;
+let bmTotal = 0;
+let bmLastReq = null;
 
 function bmRing(score){
   const r = 26, c = (2*Math.PI*r).toFixed(1), off = (2*Math.PI*r*(1-score/100)).toFixed(1);
@@ -4265,23 +4277,80 @@ function bmParseAddress(a){
   const z = a.match(/(\d{5})\s*$/);
   return { street: a, city: '', state: '', zip: z ? z[1] : '' };
 }
-async function runBuyerMatch(prefill){
+/* Buyer Match pagination helpers — same "← Prev / Next →" pattern as
+   Master Buyers (renderMasterBuyers). The server ranks once and slices
+   by offset, so every page is the next 100 in the same ranking order. */
+function bmReadFilters(){
+  return {
+    investorType: document.getElementById('bmFInvestor').value,
+    entityType: document.getElementById('bmFEntity').value,
+    minProps: document.getElementById('bmFMinProps').value || undefined,
+    maxProps: document.getElementById('bmFMaxProps').value || undefined,
+    minAvg: document.getElementById('bmFMinAvg').value || undefined,
+    maxAvg: document.getElementById('bmFMaxAvg').value || undefined,
+    minPortfolio: document.getElementById('bmFMinPort').value || undefined,
+    maxPortfolio: document.getElementById('bmFMaxPort').value || undefined,
+    excludeHighVolume: document.getElementById('bmFExclHv').checked,
+  };
+}
+function bmFiltersKey(){ return JSON.stringify(bmReadFilters()); }
+function bmRenderPagination(){
+  const pag = document.getElementById('bmPagination');
+  if(!pag) return;
+  if(!bmTotal || bmTotal <= BM_PER_PAGE){ pag.innerHTML = ''; return; }
+  const totalPages = Math.ceil(bmTotal / BM_PER_PAGE);
+  const startN = bmPage * BM_PER_PAGE + 1;
+  const endN = Math.min(bmTotal, (bmPage + 1) * BM_PER_PAGE);
+  let ph = `<span style="font-size:12px;color:var(--muted)">Page ${bmPage + 1} of ${totalPages} · buyers ${startN.toLocaleString()}–${endN.toLocaleString()} of ${bmTotal.toLocaleString()}</span><br>`;
+  if(bmPage > 0) ph += `<button class="btn" style="margin:4px" onclick="bmGoPage(bmPage-1)">← Back</button>`;
+  if(bmPage < totalPages - 1) ph += `<button class="btn" style="margin:4px" onclick="bmGoPage(bmPage+1)">Next → buyers ${(endN + 1).toLocaleString()}–${Math.min(bmTotal, (bmPage + 2) * BM_PER_PAGE).toLocaleString()}</button>`;
+  pag.innerHTML = ph;
+}
+function bmGoPage(n){
+  if(!bmLastReq) return Promise.resolve();
+  const p = runBuyerMatch(null, n);
+  const el = document.getElementById('bmResults');
+  if(el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  return p;
+}
+async function runBuyerMatch(prefill, page){
   const addrEl = document.getElementById('bmAddress');
-  const address = (prefill && prefill.address) || addrEl.value.trim();
-  if(!address){ toast('Enter a property address first'); return; }
-  addrEl.value = address;
   const status = document.getElementById('bmStatus');
   const results = document.getElementById('bmResults');
+  const pag = document.getElementById('bmPagination');
+  // Page turn (Next/Back): re-fetch the SAME search at the new offset.
+  // If the filters changed since the search ran, reset to page 1.
+  const pageTurn = typeof page === 'number' && bmLastReq;
+  let address, subj, price, filters;
+  if(pageTurn){
+    if(bmFiltersKey() !== bmLastReq.filtersKey){
+      bmPage = 0;
+    } else {
+      const totalPages = Math.max(1, Math.ceil(bmLastReq.total / BM_PER_PAGE));
+      bmPage = Math.max(0, Math.min(page, totalPages - 1));
+      address = bmLastReq.address; subj = bmLastReq.subj; price = bmLastReq.price; filters = bmLastReq.filters;
+      addrEl.value = address;
+    }
+  }
+  if(!pageTurn || !filters){
+    bmPage = 0;
+    address = (prefill && prefill.address) || addrEl.value.trim();
+    if(!address){ toast('Enter a property address first'); return; }
+    addrEl.value = address;
+  }
   status.innerHTML = '⏳ Buyer Match Ai is ranking buyers…';
   results.innerHTML = '';
-  let subj = (prefill && prefill.city) ? { city: prefill.city, state: prefill.state, zip: prefill.zip||'' } : bmParseAddress(address);
-  let price = parseFloat(document.getElementById('bmPrice').value) || (prefill && prefill.price) || 0;
+  if(pag) pag.innerHTML = '';
+  const fresh = !pageTurn || !filters;
+  if(fresh) subj = (prefill && prefill.city) ? { city: prefill.city, state: prefill.state, zip: prefill.zip||'' } : bmParseAddress(address);
+  if(fresh) price = parseFloat(document.getElementById('bmPrice').value) || (prefill && prefill.price) || 0;
   /* Dec 10, 2026 late: no enrichment lookup — that fetch was the
      banned API 1,000 pool. If this house is already a saved lead,
      its on-file value / type / facts are used; otherwise matching
      runs honestly on the typed address and price alone. */
-  let propType = '';
-  try {
+  let propType = (pageTurn && bmLastReq) ? (bmLastReq.propType || '') : '';
+  // Page turn: keep the stored subject/propType — no lead re-lookup.
+  if(fresh) try {
     const _norm = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     const _known = (typeof leads !== 'undefined' && leads ? leads : []).find(x => x.address && _norm(address).indexOf(_norm(x.address)) === 0);
     if(_known){
@@ -4295,25 +4364,20 @@ async function runBuyerMatch(prefill){
     }
   } catch(e){ /* matching still runs on the typed address */ }
   bmSubject = { address, ...subj, price, propertyType: propType };
-  const filters = {
-    investorType: document.getElementById('bmFInvestor').value,
-    entityType: document.getElementById('bmFEntity').value,
-    minProps: document.getElementById('bmFMinProps').value || undefined,
-    maxProps: document.getElementById('bmFMaxProps').value || undefined,
-    minAvg: document.getElementById('bmFMinAvg').value || undefined,
-    maxAvg: document.getElementById('bmFMaxAvg').value || undefined,
-    minPortfolio: document.getElementById('bmFMinPort').value || undefined,
-    maxPortfolio: document.getElementById('bmFMaxPort').value || undefined,
-    excludeHighVolume: document.getElementById('bmFExclHv').checked,
-  };
+  if(fresh) filters = bmReadFilters();
+  if(fresh) bmLastReq = { address, subj, price, filters, filtersKey: bmFiltersKey(), propType, total: bmTotal };
   try {
-    const r = await fetch('/.netlify/functions/buyer-match', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ zip: subj.zip, city: subj.city, state: subj.state, price, filters }) });
+    const r = await fetch('/.netlify/functions/buyer-match', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ zip: subj.zip, city: subj.city, state: subj.state, price, filters, offset: bmPage * BM_PER_PAGE, limit: BM_PER_PAGE }) });
     const d = await r.json();
+    bmTotal = d.total || 0;
+    if(bmLastReq) bmLastReq.total = bmTotal;
     bmResults = d.buyers || [];
     // Buyer Match Score 0-1000 (assets/buyer-match-score.js) — same signals
-    // as the 0-99 server score, with reasons. Re-sorts the list by the new
-    // score; the server ring stays visible. Guarded: if the module failed
-    // to load, the page works exactly as before.
+    // as the 0-99 server score, with reasons. Re-sorts WITHIN this page
+    // only by the new score; the server ring stays visible. The server
+    // already ranked the full list and sliced this page by offset, so a
+    // cross-page re-sort would move buyers between pages — never do that.
+    // Guarded: if the module failed to load, the page works as before.
     const bmDeal = { city: bmSubject.city, state: bmSubject.state, zip: bmSubject.zip, price: bmSubject.price, propertyType: bmSubject.propertyType || '' };
     if (typeof buyerMatchScore === 'function') {
       bmResults = bmResults.map(function (b) { b._match = buyerMatchScore(bmDeal, b); return b; })
@@ -4321,11 +4385,15 @@ async function runBuyerMatch(prefill){
     }
     document.getElementById('bmDbBadge').textContent = (d.database||0).toLocaleString() + ' BUYER DATABASE';
     if(!bmResults.length){
+      bmTotal = 0;
+      if(pag) pag.innerHTML = '';
       status.innerHTML = '';
       results.innerHTML = `<div class="card" style="text-align:center;padding:34px"><div style="font-size:17px;font-weight:700;margin-bottom:6px">No Buyer Matches Found</div><p style="color:var(--muted);font-size:13px">No buyers in the database are buying in this area yet. Buyer Match Ai works best on established residential single-family homes — condos, vacant land and new builds usually have no matches.</p></div>`;
       return;
     }
-    status.innerHTML = `✅ <strong>${d.total}</strong> investors buy here — showing top ${bmResults.length} matches for <strong>${esc(address)}</strong>${price ? ' at $' + price.toLocaleString() : ''}`;
+    const bmStartN = bmPage * BM_PER_PAGE + 1;
+    const bmEndN = bmPage * BM_PER_PAGE + bmResults.length;
+    status.innerHTML = `✅ <strong>${d.total}</strong> investors buy here — showing buyers ${bmStartN}–${bmEndN} of ${d.total.toLocaleString()} for <strong>${esc(address)}</strong>${price ? ' at $' + price.toLocaleString() : ''}`;
     results.innerHTML = bmResults.map((b,i)=>{
       // Dec 11, 2026 — first NON-DNC phone. If every phone is DNC the
       // fallback is still a DNC phone, and bmCallTextButtons renders it
@@ -4346,6 +4414,7 @@ async function runBuyerMatch(prefill){
         </div>
       </div>`;
     }).join('');
+    bmRenderPagination();
   } catch(e){
     status.innerHTML = `<span style="color:var(--red)">Buyer Match failed: ${esc(e.message)}</span>`;
   }

@@ -1,7 +1,7 @@
 // netlify/functions/buyer-match.js
 // Buyer Match Ai — XLeads-style investor matching for the dashboard.
 // Ranks the national buyer database (buyers-data.js) against a subject
-// property and returns up to 100 investors with match scores, portfolio
+// property and returns investors with match scores, portfolio
 // stats and contacts — same shape as XLeads' Buyer Match Ai tab.
 //
 // Dashboard calls:
@@ -10,8 +10,16 @@
 //     investorType: 'all'|'flipper'|'landlord',
 //     entityType: 'all'|'individual'|'entity',
 //     minProps, maxProps, minPortfolio, maxPortfolio, minAvg, maxAvg,
-//     excludeHighVolume: bool } }
-// Response: { total, database, buyers: [ {name, city, state, zip, score,
+//     excludeHighVolume: bool },
+//     offset: 0-based index into the ranked list (default 0),
+//     limit: buyers per page, 1-100 (default 100) }
+// Pagination (Dec 11, 2026 — Troy: Buyer Match showed "top 100" with
+// no way to see the rest of the 1,000+ matches in the Command Center).
+// The ranked list is scored + sorted once, then sliced by offset/limit,
+// so page 2 (offset 100) is buyers 101-200 in the SAME ranking order —
+// no buyer repeats, none is skipped. Callers that send no offset/limit
+// get exactly the old top-100 response.
+// Response: { total, database, offset, limit, buyers: [ {name, city, state, zip, score,
 //   portfolioCount, portfolioValue, avgPurchase, flips, isFlipper,
 //   isLandlord, isEntity, highVolume, phones: [{phone,type,dnc}], emails } ] }
 
@@ -159,6 +167,10 @@ exports.handler = async (event) => {
   const subj = normalizeSubject({ zip: req.zip || '', city: req.city || '', state: req.state || '' });
   const price = +req.price || 0;
   const filters = req.filters || {};
+  // Pagination: offset into the ranked list, limit per page (1-100).
+  // Garbage in → first page; a limit over 100 is clamped, never trusted.
+  const offset = Math.max(0, Math.floor(+req.offset || 0));
+  const limit = Math.min(100, Math.max(1, Math.floor(+req.limit || 100)));
   const vmap = await loadVerifiedMap(event);
 
   const scored = [];
@@ -178,7 +190,7 @@ exports.handler = async (event) => {
     scored.push({ b, score, verified });
   }
   scored.sort((x, y) => y.score - x.score || y.b.pc - x.b.pc);
-  const top = scored.slice(0, 100).map(({ b, score, verified }) => ({
+  const top = scored.slice(offset, offset + limit).map(({ b, score, verified }) => ({
     name: b.n,
     city: b.ct[0] || '', state: b.st[0] || '', zip: b.z || '',
     areas: b.ct, states: b.st,
@@ -192,7 +204,7 @@ exports.handler = async (event) => {
   }));
   return {
     statusCode: 200, headers,
-    body: JSON.stringify({ total: scored.length, database: BUYERS.length, buyers: top }),
+    body: JSON.stringify({ total: scored.length, database: BUYERS.length, offset, limit, buyers: top }),
   };
 };
 
