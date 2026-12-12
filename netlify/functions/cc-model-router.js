@@ -646,7 +646,9 @@ async function tryCandidate(candidate, messages, maxTokens, timeoutMs, opts) {
         // retryable: only an HTTP 429/5xx gets one retry. A timeout or
         // network throw never does (see the catch below).
         const retryable = res.status === 429 || res.status >= 500;
-        return { ok: false, billing, quota: res.status === 429, status: res.status, transient: retryable, retryable, error: 'google HTTP ' + res.status };
+        let gDetail = '';
+        try { const ge = JSON.parse(raw); gDetail = String((ge && ge.error && (ge.error.status + ': ' + ge.error.message)) || '').slice(0, 220); } catch (e) { /* ignore */ }
+        return { ok: false, billing, quota: res.status === 429, status: res.status, transient: retryable, retryable, error: 'google HTTP ' + res.status + (gDetail ? ' ' + gDetail : '') };
       }
       let data = null;
       try { data = JSON.parse(raw); } catch (e) { /* below */ }

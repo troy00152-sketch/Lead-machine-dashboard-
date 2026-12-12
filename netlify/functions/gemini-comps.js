@@ -222,7 +222,17 @@ async function tryGrounding(apiKey, prompt, deadline) {
         }
       );
       clearTimeout(timer);
-      if (!res.ok) { attempts.push({ model, httpStatus: res.status, ms: Date.now() - t0 }); continue; }
+      if (!res.ok) {
+        // Capture Google's own error message (never carries the key).
+        // Dec 11 9:54 PM ET diag: instant HTTP 400 on every model =
+        // API_KEY_INVALID class (bad/restricted Netlify key), proven
+        // NOT payload shape — identical shapes succeed locally with
+        // the connector key. Surface the reason so Troy sees it.
+        let detail = '';
+        try { const e = await res.json(); detail = String((e && e.error && (e.error.status + ': ' + e.error.message)) || '').slice(0, 220); } catch (x) { /* ignore */ }
+        attempts.push({ model, httpStatus: res.status, error: detail || undefined, ms: Date.now() - t0 });
+        continue;
+      }
       const data = await res.json();
       const cand = data && data.candidates && data.candidates[0];
       const parts = (cand && cand.content && cand.content.parts) || [];
@@ -278,7 +288,9 @@ exports.handler = async (event) => {
     systemArv: num(body.systemArv),
   };
 
-  const apiKey = process.env.GEMINI_API_KEY;
+  // Trim + strip surrounding quotes: a pasted key with whitespace or
+  // quotes is an instant Google 400 API_KEY_INVALID on every model.
+  const apiKey = String(process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '').trim();
 
   // 1) Grounding first (live web sales) when the key exists.
   const deadline = Date.now() + TOTAL_BUDGET_MS;
