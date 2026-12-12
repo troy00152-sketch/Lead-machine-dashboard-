@@ -893,7 +893,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
           <p style="color:var(--muted);font-size:13px;margin-bottom:12px">Enter a property address — Buyer Match Ai ranks real cash buyers who buy properties like it, scored by location, price fit, portfolio strength and strategy. 100 per page — use Next → to see them all. Running on your own buyer database.</p>
           <div style="margin-bottom:12px"><label class="lbl">Property Address</label><input class="field" id="bmAddress" placeholder="Enter property address" /></div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
-            <div><label class="lbl">Your Asking Price ($) <span style="color:var(--muted);font-weight:400">— optional, defaults to property value</span></label><input class="field" id="bmPrice" type="number" min="0" step="1000" placeholder="Enter asking price" /></div>
+            <div><label class="lbl">Your Asking Price ($) <span style="color:var(--muted);font-weight:400">— optional, defaults to the deal-room asking</span></label><input class="field" id="bmPrice" type="number" min="0" step="1000" placeholder="Enter asking price" /></div>
             <div style="display:flex;align-items:flex-end"><button class="btn primary" style="width:100%" onclick="runBuyerMatch()">🤖 Find Buyers</button></div>
           </div>
           <div id="bmPropSummary"></div>
@@ -4366,26 +4366,38 @@ async function runBuyerMatch(prefill, page){
   if(pag) pag.innerHTML = '';
   const fresh = !pageTurn || !filters;
   if(fresh) subj = (prefill && prefill.city) ? { city: prefill.city, state: prefill.state, zip: prefill.zip||'' } : bmParseAddress(address);
-  if(fresh) price = parseFloat(document.getElementById('bmPrice').value) || (prefill && prefill.price) || 0;
+  /* Dec 12, 2026 (Troy): the header price is HIS asking from the deal
+     room — never a stale system/assessed/on-file value (2224 showed
+     "at $65,809", the lead's estimated value, not his $52,900 ask).
+     Room asking wins; a price Troy typed is the fallback; no room and
+     nothing typed = no price shown, matching runs price-blind. The
+     prefill/lead estimatedValue is deliberately NOT a price source. */
+  const typedPrice = fresh ? (parseFloat(document.getElementById('bmPrice').value) || 0) : 0;
+  if(fresh) price = typedPrice;
   /* Dec 10, 2026 late: no enrichment lookup — that fetch was the
      banned API 1,000 pool. If this house is already a saved lead,
-     its on-file value / type / facts are used; otherwise matching
-     runs honestly on the typed address and price alone. */
+     its type / facts are used (never its value as the price). */
   let propType = (pageTurn && bmLastReq) ? (bmLastReq.propType || '') : '';
+  let knownLead = null;
   // Page turn: keep the stored subject/propType — no lead re-lookup.
   if(fresh) try {
     const _norm = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     const _known = (typeof leads !== 'undefined' && leads ? leads : []).find(x => x.address && _norm(address).indexOf(_norm(x.address)) === 0);
     if(_known){
-      const val = _known.arv || _known.estimatedValue || _known.value || 0;
-      if(!price && val) price = Number(val) || 0;
+      knownLead = _known;
       propType = _known.propertyType || '';
       subj = { city: subj.city || _known.city || '', state: subj.state || _known.state || '', zip: subj.zip || _known.zip || '' };
-      document.getElementById('bmPropSummary').innerHTML = `<div style="background:var(--panel2,#16233c);border:1px solid var(--line,#22345a);border-radius:10px;padding:10px 12px;font-size:13px">🏠 <strong>${esc(address)}</strong>${val ? ' · On-file value <strong>$' + Number(val).toLocaleString() + '</strong>' : ''}${_known.bedrooms != null ? ' · ' + _known.bedrooms + ' bd / ' + (_known.bathrooms != null ? _known.bathrooms : '—') + ' ba' : ''}${propType ? ' · ' + esc(propType) : ''}</div>`;
-    } else {
-      document.getElementById('bmPropSummary').innerHTML = '';
     }
   } catch(e){ /* matching still runs on the typed address */ }
+  if(fresh){
+    const room = await bmFetchRoomForAddress(address);
+    price = bmHeaderPrice(room && room.askingPrice, typedPrice);
+    if(room && Number(room.askingPrice) > 0) document.getElementById('bmPrice').value = Number(room.askingPrice);
+    const facts = knownLead ? `${knownLead.bedrooms != null ? ' · ' + knownLead.bedrooms + ' bd / ' + (knownLead.bathrooms != null ? knownLead.bathrooms : '—') + ' ba' : ''}${propType ? ' · ' + esc(propType) : ''}` : '';
+    document.getElementById('bmPropSummary').innerHTML = (price || facts)
+      ? `<div style="background:var(--panel2,#16233c);border:1px solid var(--line,#22345a);border-radius:10px;padding:10px 12px;font-size:13px">🏠 <strong>${esc(address)}</strong>${price ? ' · Asking <strong>$' + price.toLocaleString() + '</strong>' : ''}${facts}</div>`
+      : '';
+  }
   bmSubject = { address, ...subj, price, propertyType: propType };
   if(fresh) filters = bmReadFilters();
   if(fresh) bmLastReq = { address, subj, price, filters, filtersKey: bmFiltersKey(), propType, total: bmTotal };
@@ -4416,7 +4428,7 @@ async function runBuyerMatch(prefill, page){
     }
     const bmStartN = bmPage * BM_PER_PAGE + 1;
     const bmEndN = bmPage * BM_PER_PAGE + bmResults.length;
-    status.innerHTML = `✅ <strong>${d.total}</strong> investors buy here — showing buyers ${bmStartN}–${bmEndN} of ${d.total.toLocaleString()} for <strong>${esc(address)}</strong>${price ? ' at $' + price.toLocaleString() : ''} <span id="bmCalledCount"></span>`;
+    status.innerHTML = `✅ <strong>${d.total}</strong> investors buy here — showing buyers ${bmStartN}–${bmEndN} of ${d.total.toLocaleString()} for <strong>${esc(address)}</strong>${price ? ' at $' + price.toLocaleString() + ' asking' : ''} <span id="bmCalledCount"></span>`;
     results.innerHTML = bmResults.map((b,i)=>{
       // Dec 11, 2026 — first NON-DNC phone. If every phone is DNC the
       // fallback is still a DNC phone, and bmCallTextButtons renders it
@@ -4699,17 +4711,28 @@ function bmRenderTextPreview(){
   if (!el || !bmTextCtx || !bmTextCtx.deal) return;
   el.textContent = bmPreviewMessage(bmTextCtx.deal, bmTextCtx.roomLink, noteEl ? noteEl.value : '');
 }
-async function bmFetchRoomForSubject(){
+/* Header/matching price (Dec 12, 2026 — Troy): deal-room asking is
+   the price; a typed price only fills in when no room asking exists.
+   Stale system/assessed values never reach this function. */
+function bmHeaderPrice(roomAsking, typedPrice){
+  var ask = Number(roomAsking) || 0;
+  if (ask > 0) return ask;
+  var typed = Number(typedPrice) || 0;
+  return typed > 0 ? typed : 0;
+}
+async function bmFetchRoomForAddress(address){
   try {
     var r = await fetch('/.netlify/functions/deals-api?action=list');
     if (!r.ok) return null;
     var d = await r.json();
     var rooms = (d && d.deals) || [];
-    var subj = bmSubject && bmSubject.address;
-    var hits = rooms.filter(function (x) { return x && x.roomToken && bmAddrMatch(x.address, subj); });
+    var hits = rooms.filter(function (x) { return x && x.roomToken && bmAddrMatch(x.address, address); });
     hits.sort(function (a, b) { return (b.photoCount || 0) - (a.photoCount || 0); });
     return hits[0] || null;
   } catch (e) { return null; }
+}
+async function bmFetchRoomForSubject(){
+  return bmFetchRoomForAddress(bmSubject && bmSubject.address);
 }
 async function bmOpenTextComposer(o){
   var resolved = bmResolveTextDeal();
@@ -4867,7 +4890,9 @@ function matchLeadToBuyers(leadId){
   const l = leads.find(x=>x.id===leadId); if(!l) return;
   closeModal();
   showPage('buyers');
-  runBuyerMatch({ address: `${l.address}, ${l.city}, ${l.state} ${l.zip||''}`, city: l.city, state: l.state, zip: l.zip||'', price: l.estimatedValue || l.value || 0 });
+  /* No price prefill: the lead's estimatedValue is a stale system
+     value, not Troy's asking — runBuyerMatch reads the deal room. */
+  runBuyerMatch({ address: `${l.address}, ${l.city}, ${l.state} ${l.zip||''}`, city: l.city, state: l.state, zip: l.zip||'' });
 }
 /* Master Buyers: searchable full database (28K, not just 3+ filter) */
 let mbData = null, mbPage = 0, _mbLoadPromise = null;
