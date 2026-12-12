@@ -212,3 +212,9 @@
   for = "/training-video-web.mp4"
   [headers.values]
     Cache-Control = "private, max-age=604800"
+
+# Gemini comps second reader (Dec 11, 2026): grounding attempt (9s
+# cap) + fed-sales fallback read can exceed the default 10s function
+# timeout — same 26s budget as the other model/comps functions.
+[functions."gemini-comps"]
+  timeout = 26

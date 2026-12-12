@@ -1345,6 +1345,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
             <div><label class="lbl">Repairs ($)</label><input class="field" id="compRepairs" type="number" value="30000" placeholder="Enter repairs" oninput="calcComp()" /></div>
           </div>
           <div id="compResult" style="margin-top:14px"></div>
+          <div id="geminiCompsBox" style="margin-top:14px"></div>
           <div id="compFrontierBox" style="margin-top:14px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px">
             <div style="font-weight:800;font-size:13px">🚀 Buyer Liquidity · Deed-Watch · Title Pre-Clearance</div>
             <p style="color:var(--muted);font-size:12px;margin:6px 0">Lives here next to ARV/MAO/LAO and the map pins. Liquidity calibrates from recorded closed outcomes, buyer bids, and deed sales by ZIP. Title flags: unknown stays unknown — not a clearance. Sam ladder: open at LAO, hard ceiling MAO, trade timeline/closing costs before price.</p>
@@ -7821,6 +7822,76 @@ function renderLinkedProperties(linked) {
    Verifies picked comps against the county recorder's own public data.
    Currently Ohio only (Cuyahoga County ArcGIS — free, keyless).
    Runs fire-and-forget after comps load; never touches offer math. ── */
+/* GEMINI SECOND READER (Dec 11, 2026 — Troy: "Build Gemini with the
+   tighter handoff so it can actually [pull live data]... test it and
+   watch it give you ARV and stuff very, very close"). Fire-and-forget
+   after a comps load, same pattern as runCountyVerify: the live sales
+   already pulled are handed to Gemini flash with Troy's rules (exact
+   bed/bath first, sqft close, exclude outliers with reasons, never
+   invent a sale, ARV always with a number, $30,000 repairs houses /
+   $0 lots); the function tries Google Search grounding first and
+   falls back to fed-sales, labeling the mode. Troy's tier MAO/LAO
+   above stays the system of record — this read never overwrites
+   stamped numbers. Address-guarded: a slow answer for a previous
+   address never renders under a new search. */
+async function runGeminiComps(){
+  const box = document.getElementById('geminiCompsBox'); if(!box) return;
+  const addr = compLoadedAddr || ((document.getElementById('compListAddr')||{}).value || '').trim();
+  const sales = (compRows || []).concat(compExcludedRows || [])
+    .filter(r => r && r.address && r.amount != null)
+    .map(r => ({ address: r.address, amount: r.amount, date: r.date || null,
+      beds: r.beds != null ? r.beds : null, baths: r.baths != null ? r.baths : null,
+      sqft: r.sqft || null, distance: r.distance != null ? r.distance : null,
+      exactMatch: !!(r.exactMatch || compPicks.indexOf(r.address) >= 0),
+      reason: r.reason || null }));
+  if(!addr || !sales.length){ box.innerHTML = ''; return; }
+  box.innerHTML = '<p style="color:var(--muted);font-size:12px">✨ Gemini is reading these sales…</p>';
+  try{
+    const arvNow = parseFloat((document.getElementById('compARV')||{}).value) || null;
+    const res = await fetch('/.netlify/functions/gemini-comps', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        subject: { address: addr, beds: compSubjectBeds,
+          baths: (compBedBathMatch && compBedBathMatch.subjectBaths != null) ? compBedBathMatch.subjectBaths : null,
+          sqft: compSubjectSqft, isLot: !!compSubjectIsLot },
+        sales: sales, repairs: compRepairsValue(), systemArv: arvNow,
+      }),
+    });
+    const d = await res.json().catch(() => null);
+    if(compLoadedAddr && compLoadedAddr !== addr) return; /* stale answer */
+    if(!d || d.status !== 'ok'){
+      box.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px">'
+        + '<div style="font-weight:800">✨ Gemini second read</div>'
+        + '<div style="color:var(--muted);margin-top:4px">' + esc((d && d.error) || 'Gemini read unavailable right now — the numbers above still stand.') + '</div></div>';
+      return;
+    }
+    const money = n => '$' + Number(n).toLocaleString();
+    const best = (d.best3 || []).map((b, i) =>
+      '<div style="padding:4px 0;font-size:13px"><strong>⭐ #' + (i + 1) + ' ' + esc(b.address) + '</strong> — <b>' + money(b.amount) + '</b>'
+      + (b.why ? '<div style="color:var(--muted);font-size:12px">' + esc(b.why) + '</div>' : '') + '</div>').join('');
+    const excl = (d.excluded || []).length
+      ? '<div style="color:var(--muted);font-size:12px;margin-top:6px">Excluded: '
+        + d.excluded.map(x => esc(x.address) + ' (' + esc(x.reason) + ')').join(' · ') + '</div>' : '';
+    const verify = (d.verify || []).length
+      ? '<div style="color:var(--muted);font-size:12px;margin-top:6px">Verify: ' + d.verify.map(esc).join(' · ') + '</div>' : '';
+    box.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px">'
+      + '<div style="font-weight:800;font-size:13px">✨ Gemini second read <span style="color:var(--muted);font-weight:400">· ' + esc(d.modeLabel || d.mode) + ' · ' + esc(d.model || '') + '</span></div>'
+      + '<div style="font-size:15px;margin-top:6px">Gemini ARV <b>' + money(d.arv) + '</b>'
+      + ((d.arvLow && d.arvHigh) ? ' <span style="color:var(--muted);font-size:12px">range ' + money(d.arvLow) + '–' + money(d.arvHigh) + '</span>' : '')
+      + ' <span style="color:var(--muted);font-size:12px">· ' + esc(d.confidence) + ' confidence</span></div>'
+      + '<div style="font-size:13px;margin-top:2px">MAO <b>' + money(d.mao) + '</b> · LAO (opening) <b style="color:var(--green)">' + money(d.lao) + '</b>'
+      + ' <span style="color:var(--muted);font-size:12px">· ' + esc(d.tierLabel) + ', ' + money(d.repairs) + ' repairs</span></div>'
+      + (d.unsafe ? '<div style="color:#ff8080;font-weight:700;font-size:13px;margin-top:6px">⚠️ ' + esc(d.unsafe) + '</div>' : '')
+      + best + excl
+      + (d.read ? '<div style="font-size:13px;margin-top:6px">' + esc(d.read) + '</div>' : '')
+      + verify
+      + '<div style="color:var(--muted);font-size:11px;margin-top:8px">Second read only — your stamped tier MAO/LAO above stays the number of record. Gemini never overwrites it.</div>'
+      + '</div>';
+  }catch(e){
+    if(compLoadedAddr && compLoadedAddr !== addr) return;
+    box.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px"><div style="font-weight:800">✨ Gemini second read</div><div style="color:var(--muted);margin-top:4px">Gemini read unavailable right now — the numbers above still stand.</div></div>';
+  }
+}
 async function runCountyVerify(){
   const box = document.getElementById('countyVerifyBox'); if(!box) return;
   box.innerHTML = '';
@@ -8527,6 +8598,7 @@ async function loadCompsForAddress(retryAttempt){
     /* County sale cross-check (Nov 4): verifies picked OH comps against
        Cuyahoga County records. Fire-and-forget; never touches offer math. */
     runCountyVerify();
+    runGeminiComps(); /* Gemini second reader — fire-and-forget, never touches stamped math */
     /* data provider comp rows carry no per-row coordinates — geocode the
        missing ones browser-side (Nominatim, ~1 req/sec) so pins land on the
        map. Fire-and-forget; never touches the subject or the offer math. */
