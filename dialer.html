@@ -2287,13 +2287,83 @@ function __stopSdkRingtone(call) {
     if (el && !el.paused) { el.pause(); el.currentTime = 0; }
   } catch (e) {}
 }
+/* Dec 12, 2026 — one-way audio (buyer heard Troy, Troy heard
+   nothing) on the Buyer Match in-page dialer: the remote element's
+   play() rejections were swallowed everywhere, and dialer.html
+   called __startRemoteReattach() which only existed in
+   conversations.html — so a late remoteStream swap or a blocked
+   autoplay left a Connected call silent with no signal. Fixes:
+   (1) prime the element inside the Call-tap gesture so the browser
+   unlocks playout before media arrives (iframe autoplay is
+   stricter); (2) attach unmutes + full volume and a refused play()
+   is LOUD with a tap-to-hear retry on the next pointerdown;
+   (3) __startRemoteReattach ported here, polling until the live
+   stream is attached AND playing. */
+var __playWarned = false;
+function __primeRemoteAudio() {
+  try {
+    var audioEl = document.getElementById('remoteAudio');
+    if (!audioEl) return;
+    audioEl.muted = false; audioEl.volume = 1;
+    if (audioEl.paused && typeof audioEl.play === 'function') {
+      var p = audioEl.play();
+      if (p && p.catch) p.catch(function () {});
+    }
+  } catch (e) {}
+}
+function __playRemoteAudio(audioEl) {
+  try {
+    audioEl.muted = false; audioEl.volume = 1;
+    if (!audioEl.paused) return;
+    var p = audioEl.play();
+    if (p && p.catch) p.catch(function (err) {
+      if (!__playWarned) {
+        __playWarned = true;
+        toast('🔇 Call audio blocked by the browser — tap anywhere on this panel to hear the caller.');
+        setManualCallStatus('Connected — tap panel to enable call audio');
+      }
+      try {
+        document.addEventListener('pointerdown', function __hear() {
+          document.removeEventListener('pointerdown', __hear);
+          __playWarned = false;
+          var a = document.getElementById('remoteAudio');
+          if (a) __playRemoteAudio(a);
+        });
+      } catch (e) {}
+    });
+  } catch (e) {}
+}
 function __attachRemoteAudio(call) {
   try {
     var audioEl = document.getElementById('remoteAudio');
     if (audioEl && call && call.remoteStream) {
-      audioEl.srcObject = call.remoteStream;
-      if (audioEl.paused) { var p = audioEl.play(); if (p && p.catch) p.catch(function () {}); }
+      if (audioEl.srcObject !== call.remoteStream) audioEl.srcObject = call.remoteStream;
+      __playRemoteAudio(audioEl);
     }
+  } catch (e) {}
+}
+var __reattachTimer = null;
+function __startRemoteReattach(call) {
+  try {
+    if (typeof setInterval !== 'function') return;
+    if (__reattachTimer) { try { clearInterval(__reattachTimer); } catch (e) {} __reattachTimer = null; }
+    var tries = 0;
+    __reattachTimer = setInterval(function () {
+      tries++;
+      try {
+        var live = (state.agentCall === call || state.inboundCall === call) ? (__liveCallFor(call) || call) : null;
+        if (!live || tries > 60) { try { clearInterval(__reattachTimer); } catch (e) {} __reattachTimer = null; return; }
+        var audio = document.getElementById('remoteAudio');
+        if (!audio) return;
+        if (live.remoteStream && audio.srcObject !== live.remoteStream) {
+          try { audio.srcObject = live.remoteStream; } catch (e) {}
+        }
+        if (audio.srcObject && audio.paused) __playRemoteAudio(audio);
+        if (audio.srcObject && audio.srcObject === live.remoteStream && !audio.paused) {
+          try { clearInterval(__reattachTimer); } catch (e) {} __reattachTimer = null;
+        }
+      } catch (e) {}
+    }, 500);
   } catch (e) {}
 }
 /* Answer one leg and report whether it actually took. Returns false
@@ -2330,6 +2400,7 @@ function __adoptLiveInboundCall(call) {
   var btn = document.getElementById('manualCallBtn');
   if (btn) { btn.disabled = false; btn.textContent = 'End call'; btn.classList.remove('primary'); btn.classList.add('danger'); }
   __attachRemoteAudio(call);
+  __startRemoteReattach(call);
   __startMediaWatch(call, false); /* mic check only — inbound has no ringback */
   setManualCallStatus('Connected');
   // The banner is the in-call control now (End stays on screen on
@@ -2743,7 +2814,7 @@ async function connectAudio() {
         var audio = document.getElementById('remoteAudio');
         if (audio && call.remoteStream && __mayAttachRemote(call)) { /* Dec 11 identity check */
           if (audio.srcObject !== call.remoteStream) audio.srcObject = call.remoteStream;
-          if (audio.paused) { try { var p = audio.play(); if (p && p.catch) p.catch(function () {}); } catch (e2) {} }
+          if (audio.paused) __playRemoteAudio(audio);
         }
         // Track the newest Call object for every leg: the SDK can
         // replace the object under us (Attach), and the replacement is
@@ -3538,6 +3609,7 @@ async function endManualCall() {
   finishManualCallUI('Ended');
 }
 async function onManualCallClick() {
+  __primeRemoteAudio(); /* Dec 12: unlock playout inside the tap gesture */
   if (manualCall.active) { await endManualCall(); return; }
   // An inbound call is ringing and this button still reads "Call":
   // tapping it must never start an outbound dial over the ringing
