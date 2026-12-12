@@ -2875,7 +2875,7 @@ function panelPricing() {
    button passes its click event here — the key whitelist below is
    what makes that harmless: only the six named facts can ever ride,
    and a manual save sends none of them (stored facts stay put). */
-async function savePanelFields(facts) {
+async function savePanelFields(facts, pricingOverride) {
   var t = state.selectedThread;
   var msg = document.getElementById('panelFieldsMsg');
   if (!t || !t.phone) { if (msg) msg.textContent = 'No conversation selected.'; return; }
@@ -2899,7 +2899,7 @@ async function savePanelFields(facts) {
     // old path only wrote them via the EXTRA custom-field save below,
     // which silently dropped them whenever no HL contact was linked.
     originalAgreementDate: v('pOrigAgreement'), contractDate: v('pContractDate'),
-    pricing: { arv: v('pArv'), mao: v('pMao'), lao: v('pLao') },
+    pricing: pricingOverride || { arv: v('pArv'), mao: v('pMao'), lao: v('pLao') },
   };
   cf.name = (cf.firstName + ' ' + cf.lastName).trim();
   if (facts && typeof facts === 'object') {
@@ -3500,7 +3500,7 @@ function panelFrontierStrip(g) {
      (no offer = no ladder); the liquidity/title box always shows. */
   var pricing = {};
   try { pricing = (state.selectedContact && state.selectedContact.pricing) || {}; } catch (e) {}
-  var withheld = g && (g.status === 'listed' || ((g.status === 'thin' || g.status === 'norecord') && !(g.geminiFallback && g.mao && g.lao)));
+  var withheld = g && (g.status === 'listed' || ((g.status === 'thin' || g.status === 'norecord') && !(g.mao && g.lao)));
   var arv = withheld ? null : ((g && g.arv) || pricing.arv || null);
   var mao = withheld ? null : ((g && g.mao) || pricing.mao || null);
   var lao = withheld ? null : ((g && g.lao) || pricing.lao || null);
@@ -3565,7 +3565,7 @@ function panelGeminiHtml(g) {
     + '<div style="font-weight:800;font-size:13px">✨ ' + (g.geminiFallback ? 'Gemini live-search fallback — LOW confidence, numbers to work off (not exact)' : 'Gemini second read') + ' <span style="color:var(--muted);font-weight:400">· ' + esc(d.modeLabel || d.mode) + ' · ' + esc(d.model || '') + '</span></div>'
     + '<div class="panel-comps-num">Gemini ARV <b>' + money(d.arv) + '</b>'
     + ((d.arvLow && d.arvHigh) ? ' <span style="color:var(--muted)">range ' + money(d.arvLow) + '–' + money(d.arvHigh) + '</span>' : '')
-    + ' <span style="color:var(--muted)">· ' + esc(g.geminiFallback ? 'low' : d.confidence) + ' confidence · one reconciled read (same numbers every button this session)</span></div>'
+    + ' <span style="color:var(--muted)">· ' + esc(g.geminiFallback ? 'low' : d.confidence) + ' confidence · one reconciled read (same numbers every button today)</span></div>'
     + '<div class="panel-comps-num">MAO ceiling <b>' + money(d.mao) + '</b> · LAO opening <b>' + money(d.lao) + '</b>'
     + ' <span style="color:var(--muted)">· ' + money(d.repairs) + ' repairs</span></div>'
     + '<div class="panel-comps-num" style="color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money(d.mao - d.lao) + '</b> <span>lowball opening, never over the ceiling — hefty assignment</span></div>';
@@ -3591,14 +3591,14 @@ function panelGeminiHtml(g) {
    format as index.html — in-thread and Comps tab render SAME numbers
    per address+repairs this session, never 165/171/175K by button. */
 function panelGeminiCacheKey(addr, repairs){
-  return 'ccGeminiCompsCacheV1:' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
+  return 'ccGeminiCompsCacheV2:' + new Date().toISOString().slice(0,10) + ':' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
 }
 function panelGeminiCacheGet(addr, repairs){
   try{
     var raw = localStorage.getItem(panelGeminiCacheKey(addr, repairs));
     if(!raw) return null;
     var c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || Date.now() - c.ts > 60*60*1000) return null;
+    if(!c || !c.d || c.d.status !== 'ok' || Date.now() - c.ts > 24*60*60*1000) return null;
     return c;
   }catch(e){ return null; }
 }
@@ -3612,15 +3612,20 @@ function panelGeminiCacheSet(addr, repairs, d, fallback){
    only. Fallback-only (no verified numbers, not listed) stamps. */
 async function panelStampGeminiFallback(out, d, runPhone){
   try{
-    if(!out || !out.geminiFallback || !d || d.status !== 'ok') return;
-    if(out.status === 'listed' || out.arv) return;
+    if(!out || !d || d.status !== 'ok' || !d.arv || !d.mao || !d.lao) return;
+    /* Stamp whenever verified numbers did NOT stamp (thin/norecord/
+       error/cap, sales or not) — Dec 12 live: sales existed so
+       geminiFallback was false and/or out.arv was set thin, gate
+       returned, fields+Sam stayed blank. Verified stamped = keep. */
+    if(out.status === 'listed') return;
+    if(out.status === 'ok' && out.stamped) return;
     if(!state.selectedThread || state.selectedThread.phone !== runPhone) return;
     if(state.panelComps !== out) return;
     out.arv = Math.round(d.arv); out.mao = Math.round(d.mao); out.lao = Math.round(d.lao);
     var a=document.getElementById('pArv'); if(a) a.value=String(out.arv);
     var m=document.getElementById('pMao'); if(m) m.value=String(out.mao);
     var l=document.getElementById('pLao'); if(l) l.value=String(out.lao);
-    await savePanelFields();
+    await savePanelFields(null, { arv: String(out.arv), mao: String(out.mao), lao: String(out.lao) });
     if(state.panelComps !== out) return;
     var after=(state.selectedContact && state.selectedContact.pricing)||{};
     out.stamped=(String(after.arv)===String(out.arv)&&String(after.mao)===String(out.mao)&&String(after.lao)===String(out.lao));

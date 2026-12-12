@@ -186,7 +186,7 @@
     if (zip && street) u = 'https://www.trulia.com/for_sale/' + zip + '_zip/' + street + '/';
     else if (zip) u = 'https://www.trulia.com/for_sale/' + zip + '_zip/';
     if (!u) return '';
-    return '<a class="img-view-link secondary" data-trulia-addr="' + esc(addr) + '" href="' + esc(u) + '" target="_blank" rel="noopener">🏠 Trulia ↗</a>';
+    return '<a class="img-view-link secondary" data-trulia-addr="' + esc(addr) + '" href="' + esc(u) + '" target="_blank" rel="noopener">🏠 Trulia (search — no house page found)</a>';
   }
   function viewLinksHtml(v) {
     v = v || {};

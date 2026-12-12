@@ -480,6 +480,29 @@ function parseTruliaRead(text, address) {
   for (const u of m) { if (truliaSlugOk(u, address)) return u; }
   return null;
 }
+/* Dec 12, 2026 WRONG-HOUSE live fail: Trulia IGNORES the slug — the
+   numeric ID alone picks the property. Gemini invented ID 73236717
+   under a correct 5611-stantonsburg slug and it landed 887 Joann Ct,
+   Carmel IN. Slug match + house-number-anywhere-in-body (or a 403
+   bot wall) is NOT verification. House label only when the fetched
+   page body itself names this house: number + street + ZIP (city
+   too when the address carries one). 403/unreadable = not verified
+   = honest search label, never a guessed house. */
+function truliaBodyOk(body, address) {
+  const b = ' ' + String(body || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' ';
+  const a = String(address || '').toLowerCase();
+  const num = (a.match(/^\s*(\d+)/) || [])[1];
+  const zip = (a.match(/\b(\d{5})\b/) || [])[1];
+  const street = ((a.split(',')[0].replace(/^\s*\d+\s*/, '').trim().split(/\s+/)[0]) || '').replace(/[^a-z0-9]/g, '');
+  const city = ((a.split(',')[1] || '').trim().split(/\s+/)[0] || '').replace(/[^a-z0-9]/g, '');
+  if (!num || !street || !zip) return false;
+  return b.indexOf(' ' + num + ' ') >= 0 && b.indexOf(' ' + street + ' ') >= 0
+    && b.indexOf(' ' + zip + ' ') >= 0 && (!city || b.indexOf(' ' + city + ' ') >= 0);
+}
+function parseTruliaCandidates(text, address) {
+  const m = String(text || '').match(/https:\/\/www\.trulia\.com\/home\/[a-z0-9-]+-\d+/gi) || [];
+  return [...new Set(m.filter((u) => truliaSlugOk(u, address)))];
+}
 async function verifyTruliaUrl(url, address) {
   try {
     const ctrl = new AbortController();
@@ -487,12 +510,11 @@ async function verifyTruliaUrl(url, address) {
     const res = await fetch(url, { method: 'GET', redirect: 'follow', signal: ctrl.signal,
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CommandCenter/1.0)' } });
     clearTimeout(timer);
+    if (res.status >= 400) return false; // bot-walled = unverified, never house label
     const finalUrl = res.url || url;
     if (!truliaSlugOk(finalUrl, address)) return false;
-    if (res.status >= 400) return res.status === 403; // bot-walled but slug-exact; ID came from live search
-    const body = (await res.text().catch(() => '')).toLowerCase();
-    const num = (String(address).match(/^\s*(\d+)/) || [])[1];
-    return !num || body.indexOf(num) >= 0;
+    const body = await res.text().catch(() => '');
+    return truliaBodyOk(body, address);
   } catch (e) { return false; }
 }
 async function tryTrulia(apiKey, address, deadline) {
@@ -530,9 +552,11 @@ async function tryTrulia(apiKey, address, deadline) {
       const text = ((cand && cand.content && cand.content.parts) || []).map((x) => x.text || '').join('');
       const chunks = (cand.groundingMetadata && cand.groundingMetadata.groundingChunks) || [];
       const chunkText = chunks.map((c) => (c.web && c.web.uri) || '').join(' ');
-      const url = parseTruliaRead(text, address) || parseTruliaRead(chunkText, address);
-      attempts.push({ model: att.model, status: url ? 'ok' : 'no-url', ms: Date.now() - t0 });
-      if (url && await verifyTruliaUrl(url, address)) return { read: url, url, model: att.model };
+      const cands = parseTruliaCandidates(text, address).concat(parseTruliaCandidates(chunkText, address));
+      attempts.push({ model: att.model, status: cands.length ? 'ok' : 'no-url', ms: Date.now() - t0 });
+      for (const url of [...new Set(cands)]) {
+        if (await verifyTruliaUrl(url, address)) return { read: url, url, model: att.model };
+      }
       return null;
     } catch (e) {
       clearTimeout(timer);
@@ -698,4 +722,4 @@ exports.handler = async (event) => {
   });
 };
 
-exports._test = { truliaSlugOk, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

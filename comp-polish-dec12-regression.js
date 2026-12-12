@@ -27,7 +27,7 @@ ok(!idx.includes("' + realieFeedError + '"), 'tab: raw feed error code never ren
 ok(idx.includes('Realie spending cap'), 'tab: cap wording on screen');
 
 // 2: one reconciled read, shared cache key both pages + in-flight dedupe
-ok(idx.includes("ccGeminiCompsCacheV1:") && conv.includes("ccGeminiCompsCacheV1:"), 'shared Gemini cache key tab+panel');
+ok(idx.includes("ccGeminiCompsCacheV2:") && conv.includes("ccGeminiCompsCacheV2:"), 'shared Gemini cache key tab+panel');
 ok(idx.includes('geminiCacheGet(addr, geminiRepairs)') && idx.includes('geminiCacheSet(addr, geminiRepairs'), 'tab cache get/set address+repairs');
 ok(conv.includes('panelGeminiCacheGet(out.address, out.repairs)'), 'panel cache get address+repairs');
 ok(idx.includes('_geminiFlight'), 'tab dedupes concurrent Gemini asks');
@@ -45,7 +45,7 @@ ok(!g._test.truliaSlugOk('https://www.trulia.com/home/5612-stantonsburg-rd-farmv
 ok(!g._test.truliaSlugOk('https://www.trulia.com/for_sale/27828_zip/5611-stantonsburg-rd/', '5611 Stantonsburg Rd, Farmville, NC 27828'), 'ZIP search URL not a house page');
 ok(g._test.parseTruliaRead('{"url":"https://www.trulia.com/home/5611-stantonsburg-rd-farmville-nc-27828-51436738"}', '5611 Stantonsburg Rd, Farmville, NC 27828') === 'https://www.trulia.com/home/5611-stantonsburg-rd-farmville-nc-27828-51436738', 'parse exact house URL');
 ok(gem.includes("body.mode === 'trulia'") && gem.includes('verifyTruliaUrl'), 'server trulia mode + verify');
-ok(idx.includes('resolveTruliaHouse(v)') && idx.includes('ccTruliaHouseV1:'), 'tab resolves + caches house URL');
+ok(idx.includes('resolveTruliaHouse(v)') && idx.includes('ccTruliaHouseV2:'), 'tab resolves + caches house URL');
 const imagery = fs.readFileSync(path.join(root, 'cc-imagery.js'), 'utf8');
 ok(imagery.includes('data-trulia-addr'), 'imagery Trulia anchors updatable to house page');
 

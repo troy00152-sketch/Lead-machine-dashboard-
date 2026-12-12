@@ -6443,7 +6443,7 @@ function resetCompsPage(){
    exact /home/ URL server-side (Gemini live search + slug/fetch verify),
    cache it, and point every Trulia anchor for this address at the house.
    Keyword href stays until/unless a verified house page lands. */
-function truliaCacheKey(addr){ return 'ccTruliaHouseV1:' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim(); }
+function truliaCacheKey(addr){ return 'ccTruliaHouseV2:' /* V1 poisoned Dec 12 wrong-ID entry ignored */ + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim(); }
 function applyTruliaHouseUrl(addr, url){
   const norm = String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
   const main = document.getElementById('compTruliaLink');
@@ -6490,7 +6490,8 @@ function updateCompLinks(){
      keyword search for that street/ZIP; blank -> Trulia home. */
   const tr = document.getElementById('compTruliaLink');
   if(tr){ tr.href = (v && typeof ccImagery !== 'undefined' && ccImagery.truliaUrl && ccImagery.truliaUrl(v)) || 'https://www.trulia.com/'; if(!/\/home\//.test(tr.href)) tr.textContent = '🏠 Trulia (search — no house page found)'; }
-  if(v && /\d{5}/.test(v)) resolveTruliaHouse(v); /* upgrade to exact house page when it exists */
+  /* Typing must never flip the label: resolve only on a COMPLETE address (number+street, city, ST ZIP), never a partial typed string. */
+  if(/^\d+\s+.+,\s*.+,\s*[A-Za-z]{2}\s+\d{5}\b/.test(v)) resolveTruliaHouse(v);
   const head = document.getElementById('compSubjectHead');
   if(head) head.textContent = v ? '📍 ' + v : 'Comps — enter a property address below';
   /* Reset trigger: the box value ITSELF changed since the last address-box
@@ -8180,14 +8181,14 @@ function fireGeminiListingCheck(addr){
    the session (localStorage, 60-min TTL, shared with conversations.html
    same key/format) — every button renders the SAME numbers. */
 function geminiCacheKey(addr, repairs){
-  return 'ccGeminiCompsCacheV1:' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
+  return 'ccGeminiCompsCacheV2:' + new Date().toISOString().slice(0,10) + ':' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
 }
 function geminiCacheGet(addr, repairs){
   try{
     const raw = localStorage.getItem(geminiCacheKey(addr, repairs));
     if(!raw) return null;
     const c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || Date.now() - c.ts > 60*60*1000) return null;
+    if(!c || !c.d || c.d.status !== 'ok' || Date.now() - c.ts > 24*60*60*1000) return null;
     return c;
   }catch(e){ return null; }
 }
@@ -8256,6 +8257,14 @@ async function runGeminiComps(){
       return;
     }
     const money = n => '$' + Number(n).toLocaleString();
+    /* Dashboard ARV never blank (Dec 12 live): Gemini reconciled read
+       fills compARV + math when no verified ARV stands; verified
+       ARV already in the field is never overwritten. */
+    const arvField = document.getElementById('compARV');
+    if(arvField && !(parseFloat(arvField.value) > 0) && d.arv > 0){
+      arvField.value = String(Math.round(d.arv));
+      if(typeof calcComp === 'function') calcComp();
+    }
     /* MLS listing read (Dec 11, 2026 — RentCast OFF, Gemini live search):
        LISTED only on exact-address gate server-side; no-hit / not-checked
        never reads clear. */
@@ -8272,7 +8281,7 @@ async function runGeminiComps(){
       + '<div style="font-weight:800;font-size:13px">✨ ' + (geminiFallback ? 'Gemini live-search fallback — verified feed returned no sales, LOW confidence, numbers to work off (not exact matches)' : 'Gemini second read') + ' <span style="color:var(--muted);font-weight:400">· ' + esc(d.modeLabel || d.mode) + ' · ' + esc(d.model || '') + '</span></div>'
       + '<div style="font-size:15px;margin-top:6px">Gemini ARV <b>' + money(d.arv) + '</b>'
       + ((d.arvLow && d.arvHigh) ? ' <span style="color:var(--muted);font-size:12px">range ' + money(d.arvLow) + '–' + money(d.arvHigh) + '</span>' : '')
-      + ' <span style="color:var(--muted);font-size:12px">· ' + esc(geminiFallback ? 'low' : d.confidence) + ' confidence · one reconciled read (same numbers every button this session)</span></div>'
+      + ' <span style="color:var(--muted);font-size:12px">· ' + esc(geminiFallback ? 'low' : d.confidence) + ' confidence · one reconciled read (same numbers every button today)</span></div>'
       + '<div style="font-size:13px;margin-top:2px">MAO ceiling <b>' + money(d.mao) + '</b> · LAO opening <b style="color:var(--green)">' + money(d.lao) + '</b>'
       + ' <span style="color:var(--muted);font-size:12px">· ' + money(d.repairs) + ' repairs</span></div>'
       + '<div style="font-size:13px;margin-top:2px;color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money(d.mao - d.lao) + '</b> <span style="font-size:12px">lowball opening, never over the ceiling — hefty assignment</span></div>'
