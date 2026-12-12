@@ -307,8 +307,19 @@ function contactFacts(rec) {
 // Opt-out keyword: the reply's ENTIRE body is one keyword (same rule
 // as cc-bot-hook.optOutKeyword).
 function optOutKeyword(body) {
-  const t = String(body == null ? '' : body).trim().toUpperCase().replace(/[^A-Z]/g, '');
-  return OPT_OUT_KEYWORDS.includes(t) ? t : null;
+  const raw = String(body == null ? '' : body).trim().toLowerCase();
+  const t = raw.toUpperCase().replace(/[^A-Z]/g, '');
+  if (OPT_OUT_KEYWORDS.includes(t)) return t;
+  // Dec 12, 2026 — HARRIETT LUCAS "Lose my number OUT" never sealed:
+  // the keyword was not the entire body and no phrase pattern existed.
+  // Lose/delete/remove/erase/drop my|this number|info seals at the
+  // adapter, with or without trailing OUT/STOP. "Don't lose my
+  // number" / "save my number" stay live.
+  if (/\b(lose|delete|remove|erase|drop)\s+(my|this)\s+(number|info|information)\b/.test(raw)) {
+    const negated = /\b(don'?t|do not|never|not)\b[^.]{0,24}\b(lose|delete|remove|erase|drop)\s+(my|this)\s+(number|info|information)\b/.test(raw);
+    if (!negated || /\b(out|stop|unsubscribe)\s*[.!]*$/.test(raw)) return 'LOSE-NUMBER';
+  }
+  return null;
 }
 function lastInboundMs(thread) {
   let latest = null;

@@ -31,7 +31,7 @@ function normalize(text) {
 
 // Single-word carrier opt-out keywords (whole message only).
 const SINGLE_WORD_OPTOUT = new Set([
-  'stop', 'end', 'quit', 'cancel', 'unsubscribe', 'stopall', 'revoke', 'optout',
+  'stop', 'end', 'quit', 'cancel', 'unsubscribe', 'stopall', 'revoke', 'optout', 'out',
 ]);
 
 // Phrase patterns → opt-out. Tested against the normalized text.
@@ -45,8 +45,20 @@ const OPTOUT_PATTERNS = [
   /\bnot selling\b/,
   /\bno longer interested\b/,
   /\bstop texting\b/,
-  /\bdelete my (number|info)\b/,
 ];
+
+// Dec 12, 2026 — HARRIETT LUCAS (Indianapolis) "Lose my number OUT"
+// drew NO seal: no pattern covered "lose my number", and OUT only
+// seals as the entire message. Lose/delete/remove/erase/drop my|this
+// number|info is a hard opt-out, with or without a trailing OUT/STOP.
+// Benign negations stay live: "don't lose my number", "save my number".
+const LOSE_NUMBER_RE = /\b(lose|delete|remove|erase|drop)\s+(my|this)\s+(number|info|information)\b/;
+const LOSE_NUMBER_NEGATED_RE = /\b(don'?t|do not|never|not)\b[^.]{0,24}\b(lose|delete|remove|erase|drop)\s+(my|this)\s+(number|info|information)\b/;
+function isLoseNumberOptOut(text) {
+  if (!LOSE_NUMBER_RE.test(text)) return false;
+  if (LOSE_NUMBER_NEGATED_RE.test(text) && !/\b(out|stop|unsubscribe)\s*[.!]*$/.test(text.trim())) return false;
+  return true;
+}
 
 // Wrong-number / not-an-owner patterns (no sold language — that lives in
 // NOT_OWNER_SOLD_PATTERNS below so the not-sold-yet guard can suppress it).
@@ -234,6 +246,7 @@ function isOptOut(rawText) {
   if (!text) return false;
   const bare = text.replace(/[^a-z]/g, '');
   if (SINGLE_WORD_OPTOUT.has(bare)) return true;
+  if (isLoseNumberOptOut(text)) return true;
   if (isOnlyTimeWindowRestriction(text)) return false;
   return OPTOUT_PATTERNS.some((re) => re.test(text));
 }
@@ -251,13 +264,13 @@ const HARD_OPTOUT_PATTERNS = [
   /\b(remove|take)\b[^.]*\b(me|my number|this number)\b[^.]*\b(off|from|list)\b/,
   /\bleave me alone\b/,
   /\bstop texting\b/,
-  /\bdelete my (number|info)\b/,
 ];
 function isHardOptOut(rawText) {
   const text = normalize(rawText);
   if (!text) return false;
   const bare = text.replace(/[^a-z]/g, '');
   if (SINGLE_WORD_OPTOUT.has(bare)) return true;
+  if (isLoseNumberOptOut(text)) return true;
   if (isOnlyTimeWindowRestriction(text)) return false;
   return HARD_OPTOUT_PATTERNS.some((re) => re.test(text));
 }
