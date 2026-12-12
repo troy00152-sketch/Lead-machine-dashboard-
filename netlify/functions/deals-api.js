@@ -479,6 +479,8 @@ async function adminList(s) {
       address: d.address,
       arv: d.arv,
       askingPrice: d.askingPrice,
+      estRepairs: d.estRepairs,
+      roomToken: d.roomToken,
       viewCount: d.viewCount || 0,
       offerCount: Array.isArray(offers) ? offers.length : 0,
       photoCount: (d.photos || []).length,

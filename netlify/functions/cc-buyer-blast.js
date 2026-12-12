@@ -409,15 +409,21 @@ function normalizeTestNumber(v) {
 // assignment fee, or any phone number of Troy's. MAO / LAO are never
 // rendered. The GV number and Troy's home address are never rendered
 // — asserted in the suite.
-function renderSmsBlast(deal) {
+function renderSmsBlast(deal, opts) {
   const d = deal || {};
   const address = cleanStr(d.address, 200);
   if (!address) throw new Error('Blast SMS variable missing: address');
   const price = Math.round(Number(d.price));
   if (!Number.isFinite(price) || price <= 0) throw new Error('Blast SMS variable missing: price');
-  const fee = Math.round(Number(d.assignmentFee));
-  if (!Number.isFinite(fee) || fee <= 0) throw new Error('Blast SMS variable missing: assignmentFee — the assignment fee is required for the deal (assignment agreement) but is never shown to buyers.');
-  const loc = [d.city, d.state, d.zip].filter(Boolean).join(' ');
+  // Dec 12, 2026 (Troy): a one-to-one buyer-requested text is NOT gated
+  // on the assignment fee. Blast/test paths keep the gate. Fee is never
+  // rendered either way.
+  if (!(opts && opts.feeOptional)) {
+    const fee = Math.round(Number(d.assignmentFee));
+    if (!Number.isFinite(fee) || fee <= 0) throw new Error('Blast SMS variable missing: assignmentFee — the assignment fee is required for the deal (assignment agreement) but is never shown to buyers.');
+  }
+  let loc = [d.city, d.state, d.zip].filter(Boolean).join(' ');
+  if (loc && d.city && address.toLowerCase().includes(String(d.city).toLowerCase())) loc = '';
   const specs = [];
   if (d.beds) specs.push(d.beds + 'bd');
   if (d.baths) specs.push(d.baths + 'ba');
@@ -430,6 +436,8 @@ function renderSmsBlast(deal) {
     const arv = Math.round(Number(d.arv));
     if (Number.isFinite(arv) && arv > 0) msg += ' ARV ' + money(arv) + '.';
   }
+  const repairs = Math.round(Number(d.repairs));
+  if (Number.isFinite(repairs) && repairs > 0) msg += ' Est. repairs ' + money(repairs) + '.';
   if (d.notes) msg += ' ' + cleanStr(d.notes, 200);
   if (d.roomLink) msg += ' See photos + details: ' + cleanStr(d.roomLink, 300) + '.';
   msg += ' Reply INTERESTED. — Direct Property Buyers';
@@ -1250,10 +1258,11 @@ async function handleRequestedSend(body, ctx) {
   if (!address) return bad('deal.address is required.');
   const price = Math.round(Number(deal.price));
   if (!Number.isFinite(price) || price <= 0) return bad('deal.price must be a positive dollar figure (the asking price shown to buyers).');
-  const fee = Math.round(Number(deal.assignmentFee));
-  if (!Number.isFinite(fee) || fee <= 0) {
-    return bad('deal.assignmentFee is required and must be a positive dollar figure — the fee is required for the deal (assignment agreement) but is never shown to buyers, so a requested send without it cannot go out.');
-  }
+  // Dec 12, 2026 (Troy): no assignment-fee gate on a one-to-one
+  // buyer-requested text. The fee lives in the Assignment Agreement
+  // only and is never shown to buyers.
+  const feeRaw = Math.round(Number(deal.assignmentFee));
+  const fee = Number.isFinite(feeRaw) && feeRaw > 0 ? feeRaw : null;
   const market = canonicalMarket(String(deal.market || '').trim().toLowerCase());
   let photoUrl = '';
   try {
@@ -1287,7 +1296,7 @@ async function handleRequestedSend(body, ctx) {
   let smsBody;
   let smsSegments = null;
   try {
-    smsBody = renderSmsBlast(deal);
+    smsBody = renderSmsBlast(deal, { feeOptional: true });
     smsSegments = telnyx.countSegments(smsBody).segments;
   } catch (e) {
     return bad('Blast SMS could not be rendered: ' + e.message);

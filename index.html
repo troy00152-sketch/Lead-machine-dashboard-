@@ -4503,6 +4503,26 @@ function closeBuyerProfile(){ document.getElementById('bmProfileOverlay').style.
 let bmTextCtx = null;   // { to, name, deal, roomLink, photoUrl, market, from, sent }
 let bmTextSending = false;
 function bmNormAddr(a){ return String(a || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+/* Street-core key (Dec 12, 2026 fix): Buyer Match subject address can
+   carry the whole line ("2224 w 44th st Jacksonville fl 32209") while
+   the deal/room stores street + city/state/zip separately — full-string
+   compare never matched and the composer claimed no room existed.
+   Key = house number + street name/type tokens only, suffixes folded. */
+function bmStreetKey(a){
+  var t = String(a || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
+  var suf = { street:'st', avenue:'ave', boulevard:'blvd', drive:'dr', road:'rd', lane:'ln', court:'ct', place:'pl', north:'n', south:'s', east:'e', west:'w' };
+  var types = { st:1, ave:1, blvd:1, dr:1, rd:1, ln:1, ct:1, pl:1, way:1, ter:1, hwy:1, pkwy:1 };
+  t = t.map(function (w) { return suf[w] || w; });
+  var out = [];
+  for (var i = 0; i < t.length; i++) { out.push(t[i]); if (types[t[i]] && out.length > 1) break; }
+  return out.join('');
+}
+function bmAddrMatch(a, b){
+  if (!a || !b) return false;
+  if (bmNormAddr(a) === bmNormAddr(b)) return true;
+  var ka = bmStreetKey(a), kb = bmStreetKey(b);
+  return !!ka && ka === kb;
+}
 /* Deal for the composer, in order: the approved Buyer Blast for this
    address, the blast form's current deal, the newest matching blast in
    history (survives a reload — the 2224 approved blast lives there),
@@ -4514,17 +4534,17 @@ function bmResolveTextDeal(){
     if (!deal) return null;
     return { deal: deal, roomLink: roomLink || '', photoUrl: photoUrl || '' };
   };
-  if (bbApprovedBlast && bbApprovedBlast.deal && (!subjAddr || bmNormAddr(bbApprovedBlast.deal.address) === subjAddr)) {
+  if (bbApprovedBlast && bbApprovedBlast.deal && (!subjAddr || bmAddrMatch(bbApprovedBlast.deal.address, bmSubject && bmSubject.address))) {
     return pick(bbApprovedBlast.deal, bbApprovedBlast.roomLink, bbApprovedBlast.photoUrl);
   }
-  if (bbDeal && (!subjAddr || bmNormAddr(bbDeal.address) === subjAddr)) {
+  if (bbDeal && (!subjAddr || bmAddrMatch(bbDeal.address, bmSubject && bmSubject.address))) {
     return pick(bbDeal, bbRoomLink, bbPhotoUrl);
   }
   try {
     var hist = bbLoadHistory();
     for (var h = 0; h < hist.length; h++) {
       var e = hist[h];
-      if (e && e.deal && (!subjAddr || bmNormAddr(e.deal.address) === subjAddr)) return pick(e.deal, e.roomLink, e.photoUrl);
+      if (e && e.deal && (!subjAddr || bmAddrMatch(e.deal.address, bmSubject && bmSubject.address))) return pick(e.deal, e.roomLink, e.photoUrl);
     }
   } catch (err) { /* history is best-effort; fall through to subject */ }
   if (bmSubject && bmSubject.address) {
@@ -4538,6 +4558,7 @@ function bmResolveTextDeal(){
 function bmPreviewMessage(deal, roomLink, note){
   var d = deal || {};
   var loc = [d.city, d.state, d.zip].filter(Boolean).join(' ');
+  if (loc && bmNormAddr(d.address).indexOf(bmNormAddr(d.city || '')) > -1 && d.city) loc = '';
   var specs = [];
   if (d.beds) specs.push(d.beds + 'bd');
   if (d.baths) specs.push(d.baths + 'ba');
@@ -4546,6 +4567,7 @@ function bmPreviewMessage(deal, roomLink, note){
   var msg = '🏠 OFF-MARKET DEAL: ' + (d.address || '') + (loc ? ', ' + loc : '') + (specs.length ? ' — ' + specs.join('/') : '') + '.';
   if (d.price) msg += ' Asking ' + bbMoney(d.price) + '.';
   if (d.arv) msg += ' ARV ' + bbMoney(d.arv) + '.';
+  if (d.repairs) msg += ' Est. repairs ' + bbMoney(d.repairs) + '.';
   var n = String(note == null ? (d.notes || '') : note).slice(0, 200).trim();
   if (n) msg += ' ' + n;
   if (roomLink) msg += ' See photos + details: ' + roomLink + '.';
@@ -4558,8 +4580,34 @@ function bmRenderTextPreview(){
   if (!el || !bmTextCtx || !bmTextCtx.deal) return;
   el.textContent = bmPreviewMessage(bmTextCtx.deal, bmTextCtx.roomLink, noteEl ? noteEl.value : '');
 }
-function bmOpenTextComposer(o){
+async function bmFetchRoomForSubject(){
+  try {
+    var r = await fetch('/.netlify/functions/deals-api?action=list');
+    if (!r.ok) return null;
+    var d = await r.json();
+    var rooms = (d && d.deals) || [];
+    var subj = bmSubject && bmSubject.address;
+    var hits = rooms.filter(function (x) { return x && x.roomToken && bmAddrMatch(x.address, subj); });
+    hits.sort(function (a, b) { return (b.photoCount || 0) - (a.photoCount || 0); });
+    return hits[0] || null;
+  } catch (e) { return null; }
+}
+async function bmOpenTextComposer(o){
   var resolved = bmResolveTextDeal();
+  /* Dec 12, 2026: the live deal room is the source of truth for the
+     photo link + numbers. Find it by street-core match (any case/
+     format), prefer the room with photos over a duplicate shell. */
+  var room = await bmFetchRoomForSubject();
+  if (room) {
+    var base = (resolved && resolved.deal) || {};
+    var merged = Object.assign({}, base, {
+      address: room.address || base.address,
+      price: room.askingPrice || base.price || 0,
+      arv: room.arv || base.arv || 0,
+      repairs: room.estRepairs || base.repairs || 0,
+    });
+    resolved = { deal: merged, roomLink: location.origin + '/room.html?token=' + room.roomToken, photoUrl: (resolved && resolved.photoUrl) || '' };
+  }
   var deal = resolved ? resolved.deal : null;
   var roomLink = resolved ? resolved.roomLink : '';
   var photoUrl = resolved ? resolved.photoUrl : '';
@@ -4568,7 +4616,7 @@ function bmOpenTextComposer(o){
   var market = (typeof BuyerContactActions !== 'undefined') ? BuyerContactActions.marketForState(dealState) : '';
   var feeOk = !!(deal && Number(deal.assignmentFee) > 0);
   var linkOk = !!roomLink;
-  var canSend = !!(from && deal && feeOk && linkOk);
+  var canSend = !!(from && deal && linkOk); /* Dec 12: assignment fee never gates a one-to-one buyer text (Troy) */
   bmTextCtx = { to: o.to, name: o.name || '', deal: deal, roomLink: roomLink, photoUrl: photoUrl, market: market, from: from, sent: false };
   bmTextSending = false;
   var fromLine = from
@@ -4577,7 +4625,6 @@ function bmOpenTextComposer(o){
   var warn = '';
   if (!deal) warn += '<div style="background:#3a2b00;border:1px solid #8a6d1a;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px">⚠️ No deal on screen — run Buyer Match for the house first, or approve its Buyer Blast deal, so the text has the deal-room link.</div>';
   else if (!linkOk) warn += '<div style="background:#3a2b00;border:1px solid #8a6d1a;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px">⚠️ No deal-room link yet for this house — approve the Buyer Blast deal first so the photos link exists. <button class="btn small" onclick="closeBmTextComposer();showPage(\'blast\')">Open Buyer Blast</button></div>';
-  if (deal && !feeOk) warn += '<div style="background:#3a2b00;border:1px solid #8a6d1a;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px">⚠️ Assignment fee is missing on this deal — set it on the Buyer Blast tab before a text can go out. <button class="btn small" onclick="closeBmTextComposer();showPage(\'blast\')">Open Buyer Blast</button></div>';
   if (o.dncNote) warn += '<div style="background:#3a2b00;border:1px solid #8a6d1a;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px">⚠️ DNC status is not on file for Master Buyers — confirm this buyer is OK to text before sending.</div>';
   var body = '<div style="font-size:17px;font-weight:800;margin-bottom:4px">💬 Text buyer</div>'
     + '<div style="font-size:13px;color:var(--muted);margin-bottom:12px">To: <strong style="color:var(--text)">' + esc(o.name || '') + (o.name ? ' · ' : '') + esc(o.to || '') + '</strong><br>' + fromLine + '</div>'
