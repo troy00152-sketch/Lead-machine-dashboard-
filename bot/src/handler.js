@@ -81,7 +81,7 @@
  */
 'use strict';
 
-const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, isNamedPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, closingAlreadySent, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, establishedListedSeal, isDeceased, CONDOLENCE_TEXT, condolenceAlreadySent } = require('./guards');
+const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, isNamedPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, closingAlreadySent, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, detectAddressQuestion, COMPANY_WEBSITE_TEXT, establishedListedSeal, isDeceased, CONDOLENCE_TEXT, condolenceAlreadySent } = require('./guards');
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
@@ -1922,6 +1922,27 @@ function createHandler(deps) {
       return respond(200, 'qualify-first', { category: 'qualify-first' });
     }
 
+
+    // 8.665 — ADDRESS / LOCATION / VISIT-US (Dec 12, 2026, Troy
+    // 1:40 PM, Edith 642 Second St "How about I go to your house?"
+    // drew "Haha, I work remote..."): ONE short deterministic reply
+    // — company + website only, brief redirect to their house. No
+    // jokes, no "work remote", never a home/mailing address. Runs
+    // after every seal/silence/booked path above.
+    if (detectAddressQuestion(inboundText)) {
+      const street = String(propertyAddress || '').split(',')[0].trim();
+      const addressText = street
+        ? `${COMPANY_WEBSITE_TEXT} What's got you thinking about selling ${street}?`
+        : COMPANY_WEBSITE_TEXT;
+      try {
+        await hl.sendSms({ contactId: evt.contactId, conversationId, message: addressText, fromNumber: replyFromNumber, replyTo: inboundId });
+      } catch (e) {
+        log(`send failed for ${evt.contactId}: ${e.message}`);
+        return respond(200, 'send-failed');
+      }
+      log(`outcome=address-answer action=address-answer booked=false moved=false cancelled=false`);
+      return respond(200, 'address-answer', { category: 'address-location' });
+    }
 
     // 8.67 — CLOSING COSTS + WHOLESALER questions (Dec 9, 2026, Troy,
     // live $95K-ask thread): answer BOTH plainly and deterministically
