@@ -3219,7 +3219,7 @@ function freshPanelComps() {
   // unless he says otherwise). A fresh panel run prices MAO/LAO off
   // $30,000; Troy can still type another amount in the Repairs field
   // to override it — the field is never $0 unless he types 0.
-  return { busy: false, status: null, address: '', source: '', listingStatus: '', listingNote: '', listingPrice: null, listingMls: '', listingChecked: false, best: [], allSales: [], exactCount: null, arv: null, repairs: 30000, mao: null, lao: null, tier: null, tierLabel: '', confidence: '', confidenceText: '', stamped: false, message: '', isLot: false, lotMarketValue: null, lotAcres: null, gemini: null };
+  return { busy: false, status: null, address: '', source: '', listingStatus: '', listingNote: '', listingPrice: null, listingMls: '', listingChecked: false, best: [], allSales: [], exactCount: null, arv: null, repairs: 30000, mao: null, lao: null, tier: null, tierLabel: '', confidence: '', confidenceText: '', stamped: false, message: '', isLot: false, lotMarketValue: null, lotAcres: null, gemini: null, geminiListing: null };
 }
 /* Offer tiers — identical table to the Comps tab's compTier (index.html).
    MAO = (ARV − repairs) × tier; LAO = MAO × 70%. No clamp, same as calcComp. */
@@ -3529,13 +3529,29 @@ function panelFrontierLoad() {
    Shown ALONGSIDE the stamped tier MAO/LAO — never overwrites them,
    never stamps. Pure render from g.gemini so the 30s refresh keeps
    it; runPanelGemini fills it fire-and-forget after a comps run. */
+/* Dedicated Gemini listing check (Dec 11, 2026 fix): parallel with
+   comps every run, "Checking listing…" then updates in place.
+   Exact-address gate server-side; failure honest not-checked. */
+function panelGeminiListingHtml(g) {
+  var money = function (n) { return '$' + Number(n).toLocaleString(); };
+  var li = g && g.geminiListing;
+  if (li === undefined || li === null) {
+    return (g && g.gemini) ? '<div class="panel-comps-note">🔎 Checking listing…</div>' : '';
+  }
+  if (li.listed) {
+    return '<div class="panel-comps-warn" style="font-weight:800">⛔ LISTED — PASS (listed-first) · ' + money(li.price)
+      + (li.mls ? ' · MLS#' + esc(li.mls) : '') + (li.listDate ? ' · listed ' + esc(li.listDate) : '')
+      + (li.dom != null ? ' · ' + esc(li.dom) + ' DOM' : '') + (li.source ? ' · ' + esc(li.source) : '') + '</div>';
+  }
+  return '<div class="panel-comps-note">⚠️ ' + esc(li.label || 'Listing not checked — hand-check before offering') + '</div>';
+}
 function panelGeminiHtml(g) {
   var d = g && g.gemini;
-  if (!d) return '';
-  if (d.status === 'busy') return '<div class="panel-comps-note">✨ Gemini is reading these sales…</div>';
+  if (!d) return panelGeminiListingHtml(g);
+  if (d.status === 'busy') return '<div class="panel-comps-note">✨ Gemini is reading these sales…</div>' + panelGeminiListingHtml(g);
   if (d.status !== 'ok') {
     return '<div class="panel-comps-note">✨ Gemini second read: ' + esc(d.error || 'unavailable right now — the numbers above still stand.')
-      + (d.diag ? '<br><span style="font-size:11px">' + esc(d.diag) + '</span>' : '') + '</div>';
+      + (d.diag ? '<br><span style="font-size:11px">' + esc(d.diag) + '</span>' : '') + '</div>' + panelGeminiListingHtml(g);
   }
   var money = function (n) { return '$' + Number(n).toLocaleString(); };
   var html = '<div style="margin-top:10px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px">'
@@ -3543,20 +3559,10 @@ function panelGeminiHtml(g) {
     + '<div class="panel-comps-num">Gemini ARV <b>' + money(d.arv) + '</b>'
     + ((d.arvLow && d.arvHigh) ? ' <span style="color:var(--muted)">range ' + money(d.arvLow) + '–' + money(d.arvHigh) + '</span>' : '')
     + ' <span style="color:var(--muted)">· ' + esc(d.confidence) + ' confidence</span></div>'
-    + '<div class="panel-comps-num">MAO <b>' + money(d.mao) + '</b> · LAO (opening) <b>' + money(d.lao) + '</b>'
-    + ' <span style="color:var(--muted)">· ' + esc(d.tierLabel) + ', ' + money(d.repairs) + ' repairs</span></div>'
+    + '<div class="panel-comps-num">MAO ceiling <b>' + money(d.mao) + '</b> · LAO opening <b>' + money(d.lao) + '</b>'
+    + ' <span style="color:var(--muted)">· ' + money(d.repairs) + ' repairs</span></div>'
     + '<div class="panel-comps-num" style="color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money(d.mao - d.lao) + '</b> <span>lowball opening, never over the ceiling — hefty assignment</span></div>';
-  /* MLS listing read (Dec 11, 2026 — RentCast OFF, Gemini live search):
-     LISTED only on exact-address gate server-side; no-hit / not-checked
-     never reads clear. */
-  var li = d.listing || {};
-  if (li.listed) {
-    html += '<div class="panel-comps-warn" style="font-weight:800">⛔ LISTED — PASS (listed-first) · ' + money(li.price)
-      + (li.mls ? ' · MLS#' + esc(li.mls) : '') + (li.listDate ? ' · listed ' + esc(li.listDate) : '')
-      + (li.dom != null ? ' · ' + esc(li.dom) + ' DOM' : '') + (li.source ? ' · ' + esc(li.source) : '') + '</div>';
-  } else {
-    html += '<div class="panel-comps-note">⚠️ ' + esc(li.label || 'Listing not checked — not verified clear — hand-check before offering') + '</div>';
-  }
+  html += panelGeminiListingHtml(g);
   if (d.basis) html += '<div class="panel-comps-note">Basis: ' + esc(d.basis) + ' — ARV is after-repair value; distressed sales shown separately, never blended in.</div>';
   if (d.distressedRead) html += '<div class="panel-comps-note">Distressed/as-is read: ' + esc(d.distressedRead) + '</div>';
   if (d.unsafe) html += '<div class="panel-comps-warn">⚠️ ' + esc(d.unsafe) + '</div>';
@@ -3570,7 +3576,7 @@ function panelGeminiHtml(g) {
   }
   if (d.read) html += '<div class="panel-comps-note">' + esc(d.read) + '</div>';
   if ((d.verify || []).length) html += '<div class="panel-comps-note">Verify: ' + d.verify.map(esc).join(' · ') + '</div>';
-  html += '<div class="panel-comps-note">Second read only — stamped tier MAO/LAO above stays the number of record.</div></div>';
+  html += '<div class="panel-comps-note">Second read only — stamped MAO/LAO above stays the number of record.</div></div>';
   return html;
 }
 function runPanelGemini(out, subjFacts, runPhone) {
@@ -3586,7 +3592,22 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
     });
   if (!sales.length || !out.address) return;
   out.gemini = { status: 'busy' };
+  out.geminiListing = null; /* Checking listing… until parallel call lands */
   renderContactPanel();
+  fetch('/.netlify/functions/gemini-comps', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'listing', subject: { address: out.address } }),
+  }).then(function (r) { return r.json(); }).then(function (d) {
+    if (!state.selectedThread || state.selectedThread.phone !== runPhone) return;
+    if (state.panelComps !== out) return;
+    out.geminiListing = (d && d.listing) || { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
+    renderContactPanel();
+  }).catch(function () {
+    if (!state.selectedThread || state.selectedThread.phone !== runPhone) return;
+    if (state.panelComps !== out) return;
+    out.geminiListing = { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
+    renderContactPanel();
+  });
   fetch('/.netlify/functions/gemini-comps', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({

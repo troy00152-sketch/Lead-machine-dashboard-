@@ -7839,6 +7839,37 @@ function renderLinkedProperties(linked) {
    above stays the system of record — this read never overwrites
    stamped numbers. Address-guarded: a slow answer for a previous
    address never renders under a new search. */
+/* Dedicated Gemini listing check (Dec 11, 2026 fix): fired IN
+   PARALLEL with comps every run — numbers never wait on it. Line
+   starts "Checking listing…" and updates in place. Exact-address
+   gate is server-side; failure = honest not-checked, never clear. */
+let geminiListingState = null; /* {addr, li|null} */
+function geminiListingLineHtml(li){
+  const money = n => '$' + Number(n).toLocaleString();
+  if(!li) return '<div id="geminiListingLine" style="color:var(--muted);font-size:13px;margin-top:6px">🔎 Checking listing…</div>';
+  if(li.listed) return '<div id="geminiListingLine" style="color:#ff8080;font-weight:800;font-size:14px;margin-top:6px">⛔ LISTED — PASS (listed-first) · ' + money(li.price)
+    + (li.mls ? ' · MLS#' + esc(li.mls) : '') + (li.listDate ? ' · listed ' + esc(li.listDate) : '')
+    + (li.dom != null ? ' · ' + esc(li.dom) + ' DOM' : '') + (li.source ? ' · ' + esc(li.source) : '') + '</div>';
+  return '<div id="geminiListingLine" style="color:#e6a200;font-size:13px;margin-top:6px">⚠️ ' + esc(li.label || 'Listing not checked — hand-check before offering') + '</div>';
+}
+function fireGeminiListingCheck(addr){
+  geminiListingState = { addr: addr, li: null };
+  fetch('/.netlify/functions/gemini-comps', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ mode: 'listing', subject: { address: addr } }),
+  }).then(r => r.json().catch(() => null)).then(d => {
+    const li = (d && d.listing) || { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
+    if(!geminiListingState || geminiListingState.addr !== addr) return; /* stale */
+    geminiListingState.li = li;
+    const el = document.getElementById('geminiListingLine');
+    if(el) el.outerHTML = geminiListingLineHtml(li);
+  }).catch(() => {
+    if(!geminiListingState || geminiListingState.addr !== addr) return;
+    geminiListingState.li = { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
+    const el = document.getElementById('geminiListingLine');
+    if(el) el.outerHTML = geminiListingLineHtml(geminiListingState.li);
+  });
+}
 async function runGeminiComps(){
   const box = document.getElementById('geminiCompsBox'); if(!box) return;
   const addr = compLoadedAddr || ((document.getElementById('compListAddr')||{}).value || '').trim();
@@ -7850,7 +7881,8 @@ async function runGeminiComps(){
       exactMatch: !!(r.exactMatch || compPicks.indexOf(r.address) >= 0),
       reason: r.reason || null }));
   if(!addr || !sales.length){ box.innerHTML = ''; return; }
-  box.innerHTML = '<p style="color:var(--muted);font-size:12px">✨ Gemini is reading these sales…</p>';
+  fireGeminiListingCheck(addr); /* parallel — comps numbers never wait on listing */
+  box.innerHTML = '<p style="color:var(--muted);font-size:12px">✨ Gemini is reading these sales…</p>' + geminiListingLineHtml(null);
   try{
     const arvNow = parseFloat((document.getElementById('compARV')||{}).value) || null;
     const res = await fetch('/.netlify/functions/gemini-comps', {
@@ -7868,19 +7900,15 @@ async function runGeminiComps(){
       box.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px">'
         + '<div style="font-weight:800">✨ Gemini second read</div>'
         + '<div style="color:var(--muted);margin-top:4px">' + esc((d && d.error) || 'Gemini read unavailable right now — the numbers above still stand.') + '</div>'
-        + ((d && d.diag) ? '<div style="color:var(--muted);font-size:11px;margin-top:4px">' + esc(d.diag) + '</div>' : '') + '</div>';
+        + ((d && d.diag) ? '<div style="color:var(--muted);font-size:11px;margin-top:4px">' + esc(d.diag) + '</div>' : '')
+        + geminiListingLineHtml(geminiListingState && geminiListingState.addr === addr ? geminiListingState.li : null) + '</div>';
       return;
     }
     const money = n => '$' + Number(n).toLocaleString();
     /* MLS listing read (Dec 11, 2026 — RentCast OFF, Gemini live search):
        LISTED only on exact-address gate server-side; no-hit / not-checked
        never reads clear. */
-    const li = d.listing || {};
-    const listingLine = li.listed
-      ? '<div style="color:#ff8080;font-weight:800;font-size:14px;margin-top:6px">⛔ LISTED — PASS (listed-first) · ' + money(li.price)
-        + (li.mls ? ' · MLS#' + esc(li.mls) : '') + (li.listDate ? ' · listed ' + esc(li.listDate) : '')
-        + (li.dom != null ? ' · ' + esc(li.dom) + ' DOM' : '') + (li.source ? ' · ' + esc(li.source) : '') + '</div>'
-      : '<div style="color:#e6a200;font-size:13px;margin-top:6px">⚠️ ' + esc(li.label || 'Listing not checked — not verified clear — hand-check before offering') + '</div>';
+    const listingLine = geminiListingLineHtml(geminiListingState && geminiListingState.addr === addr ? geminiListingState.li : null);
     const best = (d.best3 || []).map((b, i) =>
       '<div style="padding:4px 0;font-size:13px"><strong>⭐ #' + (i + 1) + ' ' + esc(b.address) + '</strong> — <b>' + money(b.amount) + '</b>'
       + (b.why ? '<div style="color:var(--muted);font-size:12px">' + esc(b.why) + '</div>' : '') + '</div>').join('');
@@ -7894,8 +7922,8 @@ async function runGeminiComps(){
       + '<div style="font-size:15px;margin-top:6px">Gemini ARV <b>' + money(d.arv) + '</b>'
       + ((d.arvLow && d.arvHigh) ? ' <span style="color:var(--muted);font-size:12px">range ' + money(d.arvLow) + '–' + money(d.arvHigh) + '</span>' : '')
       + ' <span style="color:var(--muted);font-size:12px">· ' + esc(d.confidence) + ' confidence</span></div>'
-      + '<div style="font-size:13px;margin-top:2px">MAO <b>' + money(d.mao) + '</b> · LAO (opening) <b style="color:var(--green)">' + money(d.lao) + '</b>'
-      + ' <span style="color:var(--muted);font-size:12px">· ' + esc(d.tierLabel) + ', ' + money(d.repairs) + ' repairs</span></div>'
+      + '<div style="font-size:13px;margin-top:2px">MAO ceiling <b>' + money(d.mao) + '</b> · LAO opening <b style="color:var(--green)">' + money(d.lao) + '</b>'
+      + ' <span style="color:var(--muted);font-size:12px">· ' + money(d.repairs) + ' repairs</span></div>'
       + '<div style="font-size:13px;margin-top:2px;color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money(d.mao - d.lao) + '</b> <span style="font-size:12px">lowball opening, never over the ceiling — hefty assignment</span></div>'
       + listingLine
       + (d.basis ? '<div style="color:var(--muted);font-size:12px;margin-top:4px">Basis: ' + esc(d.basis) + ' — ARV is after-repair value; distressed sales shown separately, never blended in.</div>' : '')
@@ -7904,7 +7932,7 @@ async function runGeminiComps(){
       + best + excl
       + (d.read ? '<div style="font-size:13px;margin-top:6px">' + esc(d.read) + '</div>' : '')
       + verify
-      + '<div style="color:var(--muted);font-size:11px;margin-top:8px">Second read only — your stamped tier MAO/LAO above stays the number of record. Gemini never overwrites it.</div>'
+      + '<div style="color:var(--muted);font-size:11px;margin-top:8px">Second read only — your stamped MAO/LAO above stays the number of record. Gemini never overwrites it.</div>'
       + '</div>';
   }catch(e){
     if(compLoadedAddr && compLoadedAddr !== addr) return;

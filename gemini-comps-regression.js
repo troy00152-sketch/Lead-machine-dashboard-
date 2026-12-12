@@ -87,9 +87,14 @@ check('toml: gemini-comps timeout 26', /\[functions\."gemini-comps"\]\s*\n\s*tim
 // Fixtures from research test: 1622 S State Ave exact Active $125,000
 // MLS#22138468 listed 12/2/2026; 825 18th Pl SW no exact listing,
 // lookalikes only (825 Goldwire etc.) must never blend in.
-check('prompt grounding: exact-address listing search', /currently listed for sale/.test(pg) && /exact address/.test(pg) && /listing\.found=false/.test(pg));
-check('prompt fed: no search, never guess listing', /NO live search/.test(p) && /never guess listing status/.test(p));
-check('prompt: listing JSON schema', pg.includes('"listing"') && pg.includes('"mls"') && pg.includes('"sourceUrl"'));
+check('prompt grounding comps: listing decoupled, not asked in race', !/currently listed for sale/.test(pg));
+check('prompt fed: listing separate, never guess', /separate parallel call/.test(p) && /do not guess/.test(p));
+const pl = T.buildListingPrompt('1622 S State Ave, Indianapolis, IN 46203');
+check('listing prompt: exact address only, short, schema', /EXACT ADDRESS: 1622 S State Ave/.test(pl) && /NOT a hit/.test(pl) && pl.includes('"mls"') && pl.includes('"sourceUrl"') && /Never invent/.test(pl));
+check('listing models: fast flash first, lite, pro last', T.LISTING_ATTEMPTS[0].model === 'gemini-3.5-flash' && T.LISTING_ATTEMPTS[1].model === 'gemini-3.5-flash-lite' && T.LISTING_ATTEMPTS[2].model === 'gemini-pro-latest');
+check('listing parse: bare object + nested + garbage', T.parseListingRead('{"found":true,"address":"1622 S State Ave","status":"active","price":125000,"mls":"#22138468","source":"Redfin"}').mls === '22138468'
+  && T.parseListingRead('{"listing":{"found":false,"status":"unknown"}}').found === false
+  && T.parseListingRead('no json') === null && T.parseListingRead('{"arv":1}') === null);
 const listed1622 = T.gateListing(
   { found: true, address: '1622 S State Ave, Indianapolis, IN 46203', status: 'active', price: 125000, mls: '22138468', listDate: '2026-12-02', dom: null, source: 'Realtor.com', sourceUrl: 'https://example.com/x' },
   '1622 S State Avenue, Indianapolis, IN 46203', 'grounding');
@@ -113,14 +118,25 @@ const soldOne = T.gateListing({ found: true, address: '1622 S State Ave, Indiana
 check('gate: sold status -> not LISTED', soldOne.listed === false);
 const fedWin = T.gateListing({ found: true, address: '1622 S State Ave, Indianapolis, IN 46203', status: 'active', price: 125000, mls: '22138468', listDate: '', dom: null, source: 'Zillow', sourceUrl: '' },
   '1622 S State Ave, Indianapolis, IN 46203', 'fed-sales');
-check('gate: fed-sales win -> not-checked, model claim ignored', fedWin.listed === false && fedWin.status === 'not-checked' && /not verified clear/.test(fedWin.label));
+check('gate: fed-sales claim ignored, failure wording exact', fedWin.listed === false && fedWin.status === 'not-checked' && fedWin.label === 'Listing not checked — hand-check before offering');
+const listedMode = T.gateListing({ found: true, address: '1622 S State Ave, Indianapolis, IN 46203', status: 'pending', price: 125000, mls: '22138468', listDate: '2026-12-02', dom: 9, source: 'Realtor.com', sourceUrl: '' },
+  '1622 S State Ave, Indianapolis, IN 46203', 'listing');
+check('gate: dedicated listing mode pending exact -> LISTED', listedMode.listed === true && listedMode.price === 125000);
+const expiredMode = T.gateListing({ found: true, address: '1622 S State Ave, Indianapolis, IN 46203', status: 'expired', price: 125000, mls: '22138468', listDate: '', dom: null, source: 'Zillow', sourceUrl: '' },
+  '1622 S State Ave, Indianapolis, IN 46203', 'listing');
+check('gate: expired in listing mode -> not LISTED', expiredMode.listed === false);
 check('exact match: suffix/directional/ZIP', T.exactAddressMatch('825 18th Place SW, Birmingham, AL 35211', '825 18th Pl SW, Birmingham, AL 35211') === true
   && T.exactAddressMatch('825 18th Pl SW, Birmingham, AL 35212', '825 18th Pl SW, Birmingham, AL 35211') === false
   && T.exactAddressMatch('826 18th Pl SW', '825 18th Pl SW') === false);
 const parsedListing = T.parseRead(JSON.stringify({ arv: 100000, listing: { found: true, address: '1622 S State Ave', status: 'Active', price: 125000, mls: '#22138468', listDate: '2026-12-02', source: 'Redfin' } }));
 check('parse: listing carried, MLS# stripped', parsedListing.listing.found === true && parsedListing.listing.mls === '22138468' && parsedListing.listing.price === 125000);
-check('render: index LISTED PASS + not-verified wording', index.includes('LISTED — PASS (listed-first)') && index.includes('not verified clear'));
-check('render: conv LISTED PASS + not-verified wording', conv.includes('LISTED — PASS (listed-first)') && conv.includes('not verified clear'));
+check('render: index LISTED PASS + checking + parallel fire', index.includes('LISTED — PASS (listed-first)') && index.includes('Checking listing…') && index.includes("mode: 'listing'") && index.includes('fireGeminiListingCheck(addr); /* parallel'));
+check('render: conv LISTED PASS + checking + parallel fire', conv.includes('LISTED — PASS (listed-first)') && conv.includes('Checking listing…') && conv.includes("mode: 'listing'") && conv.includes('panelGeminiListingHtml'));
+check('render: index listing updates in place', index.includes("getElementById('geminiListingLine')") && index.includes('el.outerHTML = geminiListingLineHtml(li)'));
+check('no tier% wording in Gemini box (index+conv+server label)', !/MAO[^<]*tierLabel/.test(index) && !index.includes("esc(d.tierLabel)") && !conv.includes("esc(d.tierLabel)") && T.offerMath(65000, 30000).tierLabel === '');
+check('render: MAO ceiling / LAO opening / spread both surfaces', index.includes('MAO ceiling') && index.includes('LAO opening') && conv.includes('MAO ceiling') && conv.includes('LAO opening'));
+const rc = fs.readFileSync(path.join(__dirname,'netlify/functions/rentcast-listing.js'),'utf8');
+check('rentcast: 503 RENTCAST_DISABLED untouched, no upstream', rc.includes('RENTCAST_DISABLED') && rc.includes('503') && !rc.includes('api.rentcast.io') && !rc.includes('fetch('));
 check('rentcast: gemini flow never calls RentCast', !gcSrc.includes('rentcast') && !index.includes('api.rentcast.io') && !conv.includes('api.rentcast.io'));
 
 // Handler: no key + no sales -> honest no_sales, nothing invented
@@ -132,6 +148,9 @@ check('rentcast: gemini flow never calls RentCast', !gcSrc.includes('rentcast') 
   check('handler: no sales + no grounding = no_sales labeled', body.status === 'no_sales' && body.mode === 'none');
   const res2 = await g.handler({ httpMethod: 'POST', body: JSON.stringify({ sales }) });
   check('handler: missing address 400', res2.statusCode === 400);
+  const resL = await g.handler({ httpMethod: 'POST', body: JSON.stringify({ mode: 'listing', subject: { address: '1622 S State Ave, Indianapolis, IN 46203' } }) });
+  const bodyL = JSON.parse(resL.body);
+  check('handler: listing mode no key -> honest not-checked, never clear', bodyL.mode === 'listing' && bodyL.listing.status === 'not-checked' && bodyL.listing.label === 'Listing not checked — hand-check before offering');
   // Simulated slow grounding (Dec 11 10:04 PM shape): grounding hangs
   // 5s, fed answers in 50ms -> fed wins, no waiting on grounding.
   const t0 = Date.now();

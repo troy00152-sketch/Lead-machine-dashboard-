@@ -143,6 +143,10 @@ const COMPS_FNS = [
   // Dec 9, 2026 — frontier strip in-thread (PR #168 live-check miss:
   // strip only rendered post-run; now pre-run too, from contact pricing).
   'panelFrontierStrip', 'panelFrontierLoad',
+  // Dec 11, 2026 — Gemini second read + dedicated parallel listing
+  // check: panelCompsResultHtml renders panelGeminiHtml, which renders
+  // panelGeminiListingHtml; without them the sandbox throws.
+  'panelGeminiListingHtml', 'panelGeminiHtml',
 ];
 
 function compRow(address, amount, date, distance, beds, baths, sqft) {

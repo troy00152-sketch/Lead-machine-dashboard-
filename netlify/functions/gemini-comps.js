@@ -32,17 +32,19 @@
 // env GEMINI_API_KEY, never browser code, never hardcoded.
 //
 // MLS LISTING READ (Troy, Dec 11, 2026, 11:39 PM ET — approved):
-// RentCast is OFF completely (100% allowance used, overage next), so
-// listing status folds into this existing Gemini call. The grounding
-// (live-search) prompt also asks: is the SUBJECT currently listed?
-// Exact-address gate server-side (gateListing): LISTED only with an
-// exact address match + list price + MLS#/source. No exact hit =
-// "No listing found — not verified clear", never fake-clear, never a
-// lookalike address blended in. The fed-sales racer has no search, so
-// when it wins the race the listing honestly reads "not checked —
-// live search did not answer first" (race itself unchanged: numbers
-// land fast every run). Grounding is free to 5,000/mo inside Troy's
-// approved $5 prepaid / $20 cap; marginal cost ~$0.
+// RentCast is OFF completely (100% allowance used, overage next).
+// First fold-in rode the comps race and live verification proved the
+// flaw: fed-sales won on both a known-listed and an off-market house
+// and listing read "not checked". FIX: dedicated listing call
+// (body.mode === 'listing') — short exact-address live-search prompt,
+// fast flash grounding, fired by the browser IN PARALLEL with comps.
+// Numbers never wait on it; the listing line starts "Checking
+// listing…" and updates in place. Exact-address gate server-side
+// (gateListing): LISTED only with exact address + active/pending +
+// price>0 + MLS#/source. No exact hit = "No listing found — not
+// verified clear"; failure = "Listing not checked — hand-check
+// before offering". Never fake-clear, never a lookalike. Grounding
+// free to 5,000/mo inside Troy's approved $5 prepaid / $20 cap.
 'use strict';
 
 const router = require('./cc-model-router');
@@ -77,13 +79,9 @@ function tierFor(arv) {
   if (arv < 400000) return 0.829;
   return 0.849;
 }
-function tierLabel(arv) {
-  if (arv < 120000) return '70% tier (under $120K)';
-  if (arv < 220000) return '80% tier ($120–220K)';
-  if (arv < 300000) return '81.5% tier ($220–300K)';
-  if (arv < 400000) return '82.9% tier ($300–400K)';
-  return '84.9% tier ($400K+)';
-}
+// Troy Dec 11, 2026: no "70% crap" wording — show MAO ceiling / LAO
+// opening / spread only. Tier math stays internal, label is empty.
+function tierLabel() { return ''; }
 function offerMath(arv, repairs) {
   const tier = tierFor(arv);
   const mao = Math.round((arv - repairs) * tier);
@@ -153,7 +151,6 @@ function buildPrompt(subject, sales, opts) {
   lines.push('');
   if (opts.grounding) {
     lines.push('Use Google Search: recent recorded sales near subject (same ZIP, last 12 mo), county records first. Only sales actually found. Never invent a sale, price, or date.');
-    lines.push('ALSO search whether the SUBJECT ITSELF (' + s.address + ') is currently listed for sale (MLS / Zillow / Redfin / Realtor / Trulia). Report a listing ONLY for that exact address — a nearby or similar address is NOT a hit. Give list price, MLS number, listed date, days on market, and the source site/URL exactly as found. If no exact-address active listing is found, listing.found=false. Never invent a listing, price, MLS number, or date.');
   } else {
     lines.push('RECORDED SALES handed to you (live sales already pulled by the comps engine — this is your ONLY sales data):');
     sales.forEach((r, i) => {
@@ -168,7 +165,7 @@ function buildPrompt(subject, sales, opts) {
     });
     lines.push('');
     lines.push('Use ONLY the sales above. Never invent a sale, price, date, bed/bath, or sqft that is not in the list. If a fact is missing, say it is missing.');
-    lines.push('You have NO live search in this mode: you cannot check whether the subject is listed. Always return listing.found=false — never guess listing status.');
+    lines.push('Listing status is checked by a separate parallel call — do not guess it here.');
   }
   lines.push('');
   lines.push('TROY\'S RULES — follow exactly:');
@@ -181,7 +178,7 @@ function buildPrompt(subject, sales, opts) {
   lines.push('- Retail vs distressed split: show both, explain gap + any difference from Command Center ARV briefly.');
   lines.push('');
   lines.push('Reply with ONLY this JSON object, no markdown, no extra text:');
-  lines.push('{"arv": <single number>, "arvLow": <number>, "arvHigh": <number>, "confidence": "high|medium|low", "best3": [{"address": "...", "amount": <number>, "why": "one short line"}], "excluded": [{"address": "...", "reason": "one short line"}], "basis": "renovated retail|distressed|mixed", "distressedRead": "<one line: distressed/as-is sales read if different from ARV, else empty>", "unsafe": "<one line if the asking/considered price is unsafe, else empty string>", "verify": ["max 3 short items"], "read": "<1-2 plain sentences>", "listing": {"found": <true|false>, "address": "<exact listing address or empty>", "status": "active|pending|sold|expired|withdrawn|unknown", "price": <number or null>, "mls": "<MLS number or empty>", "listDate": "<YYYY-MM-DD or empty>", "dom": <number or null>, "source": "<site name or empty>", "sourceUrl": "<URL or empty>"}}');
+  lines.push('{"arv": <single number>, "arvLow": <number>, "arvHigh": <number>, "confidence": "high|medium|low", "best3": [{"address": "...", "amount": <number>, "why": "one short line"}], "excluded": [{"address": "...", "reason": "one short line"}], "basis": "renovated retail|distressed|mixed", "distressedRead": "<one line: distressed/as-is sales read if different from ARV, else empty>", "unsafe": "<one line if the asking/considered price is unsafe, else empty string>", "verify": ["max 3 short items"], "read": "<1-2 plain sentences>"}');
   return lines.join('\n');
 }
 
@@ -255,9 +252,9 @@ function exactAddressMatch(a, b) {
   return true;
 }
 function gateListing(listing, subjectAddress, mode) {
-  if (mode !== 'grounding') {
+  if (mode !== 'grounding' && mode !== 'listing') {
     return { status: 'not-checked', listed: false,
-      label: 'Listing not checked — live search did not answer first; not verified clear — hand-check before offering' };
+      label: 'Listing not checked — hand-check before offering' };
   }
   const l = listing;
   const active = l && ['active', 'pending', 'listed', 'for sale', 'forsale'].indexOf(l.status) >= 0;
@@ -352,6 +349,78 @@ async function tryGrounding(apiKey, prompt, deadline) {
   return { read: null, attempts };
 }
 
+// ---- Dedicated listing call (parallel with comps, every run) ----
+const LISTING_ATTEMPTS = [
+  { model: 'gemini-3.5-flash', capMs: 12000 },
+  { model: 'gemini-3.5-flash-lite', capMs: 8000 },
+  { model: 'gemini-pro-latest', capMs: 10000 },
+];
+function buildListingPrompt(address) {
+  return [
+    'Use Google Search to check ONE thing: is this exact property currently listed for sale (active or pending on MLS / Zillow / Redfin / Realtor.com / Trulia)?',
+    'EXACT ADDRESS: ' + address,
+    'Search that exact address. A nearby, similar, or same-street address is NOT a hit — never report it.',
+    'Report list price, MLS number, listed date, days on market, status, and source site/URL exactly as found for the exact address only.',
+    'If no exact-address active/pending listing is found, found=false. Sold/expired/withdrawn is not active — report its real status, never as listed.',
+    'Never invent a listing, price, MLS number, or date.',
+    'Reply with ONLY this JSON object, no markdown, no extra text:',
+    '{"found": <true|false>, "address": "<exact listing address or empty>", "status": "active|pending|sold|expired|withdrawn|unknown", "price": <number or null>, "mls": "<MLS number or empty>", "listDate": "<YYYY-MM-DD or empty>", "dom": <number or null>, "source": "<site name or empty>", "sourceUrl": "<URL or empty>"}',
+  ].join('\n');
+}
+function parseListingRead(text) {
+  if (!text) return null;
+  const m = String(text).match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  let j;
+  try { j = JSON.parse(m[0]); } catch (e) { return null; }
+  const inner = (j && typeof j.listing === 'object' && j.listing) ? j.listing : j;
+  if (!inner || typeof inner.found !== 'boolean') return null;
+  return parseListing(inner);
+}
+async function tryListing(apiKey, address, deadline) {
+  const attempts = [];
+  const prompt = buildListingPrompt(address);
+  for (const att of LISTING_ATTEMPTS) {
+    const left = Math.min(att.capMs, deadline - Date.now());
+    if (left < 2500) { attempts.push({ model: att.model, error: 'skipped: budget' }); break; }
+    const ctrl = new AbortController();
+    const t0 = Date.now();
+    const timer = setTimeout(() => ctrl.abort(), left);
+    try {
+      const res = await fetch(
+        'https://generativelanguage.googleapis.com/v1beta/models/' + att.model + ':generateContent',
+        { method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            tools: [{ google_search: {} }],
+            generationConfig: { maxOutputTokens: 600, temperature: 0.1, thinkingConfig: { thinkingLevel: 'low' } },
+          }),
+          signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!res.ok) {
+        let detail = '';
+        try { const e = await res.json(); detail = String((e && e.error && (e.error.status + ': ' + e.error.message)) || '').slice(0, 220); } catch (x) { /* ignore */ }
+        attempts.push({ model: att.model, httpStatus: res.status, error: detail || undefined, ms: Date.now() - t0 });
+        continue;
+      }
+      const data = await res.json();
+      const cand = data && data.candidates && data.candidates[0];
+      const text = ((cand && cand.content && cand.content.parts) || []).map((x) => x.text || '').join('');
+      const listing = parseListingRead(text);
+      if (!listing) { attempts.push({ model: att.model, error: 'unparseable listing', ms: Date.now() - t0 }); continue; }
+      const chunks = (cand.groundingMetadata && cand.groundingMetadata.groundingChunks) || [];
+      const sources = chunks.map((c) => c.web && c.web.uri).filter(Boolean).slice(0, 8);
+      attempts.push({ model: att.model, status: 'ok', ms: Date.now() - t0 });
+      return { listing, model: att.model, sources, attempts };
+    } catch (e) {
+      clearTimeout(timer);
+      attempts.push({ model: att.model, error: (e && e.name === 'AbortError') ? 'timeout' : String((e && e.message) || e), ms: Date.now() - t0 });
+    }
+  }
+  return { listing: null, attempts };
+}
+
 function diagLine(groundingAttempts, fedAttempts) {
   const fmt = (a) => a.model + (a.httpStatus ? ' HTTP ' + a.httpStatus : '') + (a.error ? ' ' + a.error : '') + (a.ms != null ? ' ' + Math.round(a.ms / 100) / 10 + 's' : '');
   const parts = [];
@@ -395,6 +464,25 @@ exports.handler = async (event) => {
   // Trim + strip surrounding quotes: a pasted key with whitespace or
   // quotes is an instant Google 400 API_KEY_INVALID on every model.
   const apiKey = String(process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '').trim();
+
+  // Dedicated listing mode: browser fires this in parallel with the
+  // comps call; it must answer on its own every run.
+  if (body.mode === 'listing') {
+    if (!apiKey) {
+      return json(200, corsHeaders, { status: 'error', mode: 'listing',
+        listing: { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' },
+        diag: 'live search: GEMINI_API_KEY missing in Netlify' });
+    }
+    const r = await tryListing(apiKey, subject.address, Date.now() + TOTAL_BUDGET_MS);
+    if (!r.listing) {
+      return json(200, corsHeaders, { status: 'error', mode: 'listing',
+        listing: { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' },
+        listingAttempts: r.attempts, diag: diagLine(r.attempts, []) });
+    }
+    return json(200, corsHeaders, { status: 'ok', mode: 'listing', model: r.model,
+      sources: r.sources, listingAttempts: r.attempts,
+      listing: gateListing(r.listing, subject.address, 'listing') });
+  }
 
   // RACE: fed-sales flash (fast, ~5% close tested) vs Pro grounding
   // (live county/web). First ok read wins, labeled. Sequential order
@@ -480,4 +568,4 @@ exports.handler = async (event) => {
   });
 };
 
-exports._test = { buildPrompt, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS };
+exports._test = { buildPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
