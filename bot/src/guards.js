@@ -299,6 +299,60 @@ function isHardOptOut(rawText) {
   return HARD_OPTOUT_PATTERNS.some((re) => re.test(text));
 }
 
+// Dec 12, 2026 — JOYCE GRIMES (Indianapolis): "Never heard of you or
+// the address" drew a re-pitch, then "Im not joyce" drew a queued
+// "Sorry about that — wrong number on my end" and NO seal. Root
+// cause: the identity patterns required a CAPITALIZED name
+// ("I'm not Justin") — lowercase "im not joyce" (no apostrophe)
+// matched nothing, and "never heard of you" had no pattern at all.
+// Identity denial is a CLEAR wrong-person declaration: silence +
+// seal, never a sorry-queued reply, never a re-pitch. The name slot
+// is case-insensitive with a stopword list so live-seller lines stay
+// live: "I'm not sure / ready / home / busy / local", "I'm not
+// selling" (opt-out's own bucket), any -ing verb ("not renting"),
+// "this is not correct", "not now / not yet".
+const IDENTITY_DENIAL_STOPWORDS = new Set([
+  'sure', 'interested', 'listed', 'married', 'divorced', 'retired',
+  'employed', 'ready', 'available', 'home', 'there', 'here',
+  'able', 'happy', 'aware', 'familiar', 'certain', 'convinced', 'opposed',
+  'in', 'a', 'an', 'the', 'that', 'this', 'it', 'my', 'your', 'now',
+  'yet', 'today', 'tomorrow', 'really', 'very', 'so', 'too', 'just',
+  'even', 'still', 'anymore', 'longer', 'for', 'at', 'on', 'with',
+  'about', 'against', 'comfortable', 'willing', 'gonna', 'supposed',
+  'allowed', 'busy', 'free', 'around', 'local', 'nearby', 'far', 'close',
+  'mad', 'angry', 'upset', 'worried', 'concerned', 'bothered', 'offended',
+  'impressed', 'satisfied', 'pleased', 'glad', 'sorry', 'afraid', 'scared',
+  'nervous', 'correct', 'right', 'true', 'fair', 'good', 'bad', 'ok',
+  'okay', 'fine', 'enough', 'one', 'all', 'any', 'much', 'many', 'very',
+]);
+function identityNameSlot(word) {
+  if (!word || word.length < 2) return false;
+  if (IDENTITY_DENIAL_STOPWORDS.has(word)) return false;
+  if (/ing$/.test(word)) return false; // not selling/renting/moving...
+  return true;
+}
+function isIdentityDenial(rawText) {
+  const text = normalize(rawText);
+  if (!text) return false;
+  if (/\bnever heard of (you|that|the|this|him|her|them)\b/.test(text)) return true;
+  if (/\b(i )?(don'?t|do not) know you\b/.test(text)) return true;
+  if (/\bnot me\b/.test(text)) return true;
+  if (/\bnot (the one|who you'?re looking for|the person you)\b/.test(text)) return true;
+  if (/\b(doesn'?t|don'?t|do not) live here\b/.test(text)) return true;
+  if (/\bno longer (live|lives|living) here\b/.test(text)) return true;
+  let m = text.match(/\b(?:i'?m|i am|im) not ([a-z]+)\b/);
+  if (m && identityNameSlot(m[1])) return true;
+  m = text.match(/\bthis is not ([a-z]+)\b/);
+  if (m && identityNameSlot(m[1])) return true;
+  m = text.match(/\b(?:my )?name(?:'s| is)? not ([a-z]+)\b/);
+  if (m && identityNameSlot(m[1])) return true;
+  m = text.match(/^\s*(?:no|nope|nah)[,.]?\s+not ([a-z]+)\b/);
+  if (m && identityNameSlot(m[1])) return true;
+  m = text.match(/^\s*not ([a-z]+)\s*[.!]*$/);
+  if (m && identityNameSlot(m[1])) return true;
+  return false;
+}
+
 function isNotOwner(rawText) {
   const text = normalize(rawText);
   // Explicit wrong-person declaration with a capitalized name, tested on the
@@ -312,6 +366,7 @@ function isNotOwner(rawText) {
   // name required so "this is not my house" / "this is not correct" pass
   // through to their own patterns (or proceed).
   if (/\b[tT]his is not [A-Z][a-z]{1,}\b/.test(String(rawText || ''))) return true;
+  if (isIdentityDenial(rawText)) return true;
   if (NOT_OWNER_PATTERNS.some((re) => re.test(text))) return true;
   // A not-sold-yet seller is still a prospect: suppress only the sold
   // patterns, never the wrong-number patterns above.
@@ -329,6 +384,7 @@ function isClearWrongPerson(rawText) {
   if (/\b[iI](?:'?m| am) not [A-Z][a-z]{1,}\b/.test(raw)) return true;
   if (/\b[tT]his is not [A-Z][a-z]{1,}\b/.test(raw)) return true;
   const text = normalize(rawText);
+  if (isIdentityDenial(rawText)) return true;
   if (/\byou have the wrong person\b/.test(text)) return true;
   if (/\byou'?ve got the wrong person\b/.test(text)) return true;
   // Dec 12, 2026 (Matthew Locci): bare "wrong person" and
@@ -1092,7 +1148,8 @@ function classifyInbound(rawText, history, opts) {
     && !isListed(rawText)
     && !isAuctionSale(rawText)
     && !isCoOwnerNoAgree(rawText)
-    && !isWorkingWithSomeone(rawText)) {
+    && !isWorkingWithSomeone(rawText)
+    && !isIdentityDenial(rawText)) {
     return { verdict: 'proceed' };
   }
   if ((!opts || opts.optout !== false) && isOptOut(rawText)) return { verdict: 'silence-dnd', category: 'opt-out' };
@@ -2168,6 +2225,7 @@ module.exports = {
   isOptOut,
   isHardOptOut,
   isNotOwner,
+  isIdentityDenial,
   isSoldNotForSale,
   isListed,
   isAuctionSale,

@@ -85,7 +85,7 @@ const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, co
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
-const { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, resolveNamedDay, resolveDayFromHistory, findBareTimePickSlot, buildInSchedulePickSlot, resolveNamedMonth, resolveSchedulingMonth, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, ashleyLabel, formatSlot, parseCounterTimes, findCounterTimeSlot, inWindowHour24, etDateParts, matchOfferedPick, resolveDaypartWindow, spreadWindowSlots } = require('./booking');
+const { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, resolveNamedDay, resolveDayFromHistory, findBareTimePickSlot, buildInSchedulePickSlot, resolveNamedMonth, resolveSchedulingMonth, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, ashleyLabel, formatSlot, parseCounterTimes, findCounterTimeSlot, inWindowHour24, etDateParts, matchOfferedPick, resolveDaypartWindow, spreadWindowSlots, sellerChoseSlot } = require('./booking');
 const { ensureLeadOpportunity } = require('./pipeline');
 const wf = require('./wordfilter');
 
@@ -2208,6 +2208,14 @@ function createHandler(deps) {
             // is a move request — never execute it, and never send the
             // claim as a false confirmation.
             text = noRescheduleAck(existing);
+          } else if (!sellerChoseSlot(inboundText, history, claimedSlot, now(), displayTz)) {
+            // Dec 12, 2026 (Aiman Elkassabany): "You can call" named
+            // no time, yet a 3:30 confirmation went out. Permission
+            // to call is not a pick — a prose claim naming an offered
+            // slot the seller never chose becomes an offer, never a
+            // confirmation.
+            log(`booking claim blocked for ${evt.contactId}: seller did not choose ${claimedSlot.label} — offering times instead`);
+            text = offerOrHandoff(slots, undefined, offerMax);
           } else {
             result = { action: 'book', slotStart: claimedSlot.startISO, text };
           }
@@ -2238,7 +2246,14 @@ function createHandler(deps) {
       const slot = verifyPool.find(
         (s) => new Date(s.startISO).getTime() === new Date(result.slotStart).getTime()
       );
-      if (slot) {
+      if (slot && !sellerChoseSlot(inboundText, history, slot, now(), displayTz)) {
+        // Dec 12, 2026 (Aiman Elkassabany): the model booked 3:30 PM
+        // off "You can call" — no time was ever picked. A model book
+        // action is only executed when the seller's own words chose
+        // that slot; otherwise offer the times and ask.
+        log(`model booking blocked for ${evt.contactId}: seller did not choose ${slot.label} — offering times instead`);
+        text = offerOrHandoff(slots, undefined, offerMax);
+      } else if (slot) {
         // Dec 1, 2026 — booking-address permanent fix (see pick site
         // above): never confirm a bare booking. Ask for the property
         // address instead — the booking waits until the address is on

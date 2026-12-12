@@ -1657,4 +1657,76 @@ function formatOfferQuestion(slots, max = 4) {
   return `I have ${listed} — which works for you?`;
 }
 
-module.exports = { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, zonedTimeToUtc, resolveNamedDay, resolveNamedMonth, resolveSchedulingMonth, isMoveMonthMention, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, findBareTimePickSlot, buildInSchedulePickSlot, resolveDayFromHistory, formatSlot, inBookingWindow, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, ashleyLabel, spreadAcrossDay, SPREAD_ANCHORS, MORE_SPREAD_ANCHORS, parseTimeMentions, parseCounterTimes, findCounterTimeSlot, inWindowHour24, etDateParts, parseOfferedSlots, lastOfferedSlots, matchOfferedPick, resolveDaypartWindow, spreadWindowSlots };
+// Dec 12, 2026 — AIMAN ELKASSABANY: seller said "You can call" (no
+// time named) and the bot confirmed 3:30 PM. Root cause: the model
+// book action (and the prose claim-reality conversion) booked ANY
+// free pool slot the model named — nothing checked the seller had
+// actually picked that time. Permission to call is not a pick.
+// sellerChoseSlot is the gate: true only when the seller's own
+// words chose THIS slot —
+//   * a clock time named in the triggering burst matching the slot
+//     ("3:30", "eleven o'clock", whole-message "330"), or
+//   * a position pick against the offered list ("the first one"), or
+//   * a day answer to our which-day clarification (matchOfferedPick), or
+//   * a clear yes to a SINGLE offered time ("yes / that works" when
+//     exactly one time was offered — "you can call" is NOT a yes).
+// Anything else ("you can call", "call me", "tomorrow afternoon",
+// a bare "ok" after a multi-time offer) is not a pick: offer the
+// times and ask, never confirm a time the seller did not choose.
+function sellerChoseSlot(text, history, slot, now = new Date(), timeZone) {
+  if (!slot || !slot.startISO) return false;
+  const tz = timeZone || 'America/New_York';
+  const msgs = Array.isArray(history) ? history : [];
+  // Triggering burst: inbounds after the last outbound, plus text.
+  const burst = [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (!m || !m.body) continue;
+    if (m.direction === 'outbound') break;
+    if (m.direction === 'inbound') burst.unshift(String(m.body));
+  }
+  const burstText = [...burst, String(text || '')].join(' ');
+  const slotMinutes = minutesInZone(slot.startISO, tz);
+  // 1) Named clock time matching this slot.
+  const mentions = parseTimeMentions(burstText);
+  const bare = String(text || '').trim().match(/^(\d{1,2})(\d{2})?$/);
+  if (bare && !mentions.length) {
+    const h = parseInt(bare[1], 10);
+    const mm = bare[2] ? parseInt(bare[2], 10) : 0;
+    if (h >= 1 && h <= 12 && mm < 60) mentions.push({ hour12: h, minute: mm, meridiem: null });
+  }
+  for (const mn of mentions) {
+    const readings = mn.meridiem
+      ? [(mn.meridiem === 'P' ? (mn.hour12 % 12) + 12 : mn.hour12 % 12) * 60 + mn.minute]
+      : [(mn.hour12 % 12) * 60 + mn.minute, ((mn.hour12 % 12) + 12) * 60 + mn.minute];
+    if (readings.includes(slotMinutes)) return true;
+  }
+  if (mentions.length) return false; // named a different time — never book another
+  const offered = lastOfferedSlots(history, now, tz);
+  // 2) Position pick against the offered list.
+  const pos = burstText.toLowerCase().match(/\b(first|second|third|fourth|last) one\b/);
+  if (pos && offered.length) {
+    const idx = pos[1] === 'last' ? offered.length - 1
+      : ['first', 'second', 'third', 'fourth'].indexOf(pos[1]);
+    const pair = offered[idx];
+    if (pair) {
+      const s2 = poolSlotForPair(pair, [slot], tz);
+      if (s2) return true;
+    }
+    return false;
+  }
+  // 3) Day answer to our which-day clarification.
+  const clar = matchOfferedPick(text, history, [slot], now, tz);
+  if (clar && clar.status === 'matched' && clar.slot
+    && clar.slot.startISO === slot.startISO) return true;
+  // 4) Clear yes to exactly one offered time. Permission phrases
+  // ("you can call", "call me", "feel free") are never a yes.
+  if (offered.length === 1
+    && !/\b(you can call|call me|feel free|go ahead and call)\b/i.test(burstText)
+    && /^\s*(yes|yeah|yep|yup|ok|okay|sure|sounds good|that works|works for me|perfect|great|deal|confirmed?)\b/i.test(String(text || ''))) {
+    return !!poolSlotForPair(offered[0], [slot], tz);
+  }
+  return false;
+}
+
+module.exports = { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, zonedTimeToUtc, resolveNamedDay, resolveNamedMonth, resolveSchedulingMonth, isMoveMonthMention, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, findBareTimePickSlot, buildInSchedulePickSlot, resolveDayFromHistory, formatSlot, inBookingWindow, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, ashleyLabel, spreadAcrossDay, SPREAD_ANCHORS, MORE_SPREAD_ANCHORS, parseTimeMentions, parseCounterTimes, findCounterTimeSlot, inWindowHour24, etDateParts, parseOfferedSlots, lastOfferedSlots, matchOfferedPick, resolveDaypartWindow, spreadWindowSlots, sellerChoseSlot };

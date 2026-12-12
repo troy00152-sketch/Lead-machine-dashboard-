@@ -331,6 +331,28 @@ function optOutKeyword(body) {
     || /\bnot my\s*#/.test(raw)
     || /\b(isn'?t|ain'?t) my\s*(?:#|num\b|number\b)/.test(raw)
     || /\bthis is not my\s*(?:#|num\b|number\b)/.test(raw)) return 'WRONG-NUMBER';
+  // Dec 12, 2026 — JOYCE GRIMES (Indianapolis): "Never heard of you
+  // or the address" drew a re-pitch, then "Im not joyce" drew a
+  // queued sorry and NO seal — identity patterns required a
+  // capitalized name. Identity denial seals here too, case-
+  // insensitive, stopword-guarded ("I'm not sure/home/busy",
+  // -ing verbs, "not now" stay live). Mirrors guards.isIdentityDenial.
+  {
+    const STOP = new Set(['sure','interested','ready','available','home','there','here','able','happy','aware','familiar','certain','convinced','opposed','in','a','an','the','that','this','it','my','your','now','yet','today','tomorrow','really','very','so','too','just','even','still','anymore','longer','for','at','on','with','about','against','comfortable','willing','gonna','supposed','allowed','busy','free','around','local','nearby','far','close','mad','angry','upset','worried','concerned','bothered','offended','impressed','satisfied','pleased','glad','sorry','afraid','scared','nervous','correct','right','true','fair','good','bad','ok','okay','fine','enough','one','all','any','much','many']);
+    const nameSlot = (w) => !!w && w.length >= 2 && !STOP.has(w) && !/ing$/.test(w);
+    let m;
+    if (/\bnever heard of (you|that|the|this|him|her|them)\b/.test(raw)
+      || /\b(i )?(don'?t|do not) know you\b/.test(raw)
+      || /\bnot me\b/.test(raw)
+      || /\bnot (the one|who you'?re looking for|the person you)\b/.test(raw)
+      || /\b(doesn'?t|don'?t|do not) live here\b/.test(raw)
+      || /\bno longer (live|lives|living) here\b/.test(raw)
+      || ((m = raw.match(/\b(?:i'?m|i am|im) not ([a-z]+)\b/)) && nameSlot(m[1]))
+      || ((m = raw.match(/\bthis is not ([a-z]+)\b/)) && nameSlot(m[1]))
+      || ((m = raw.match(/\b(?:my )?name(?:'s| is)? not ([a-z]+)\b/)) && nameSlot(m[1]))
+      || ((m = raw.match(/^\s*(?:no|nope|nah)[,.]?\s+not ([a-z]+)\b/)) && nameSlot(m[1]))
+      || ((m = raw.match(/^\s*not ([a-z]+)\s*[.!]*$/)) && nameSlot(m[1]))) return 'WRONG-NUMBER';
+  }
   // Dec 12, 2026 — JANE HAPPEL (Indianapolis): son Kevin texted "my
   // mother has passed so there is need to stop by" and the bot replied
   // asking for house pictures. Deceased reports seal at the adapter
