@@ -1687,6 +1687,38 @@ function countPriceAsks(history, currentText) {
   return count;
 }
 
+
+/**
+ * Dec 12, 2026 (Troy — Edison Banks): Ashley smooth flow = MCTP, ONE
+ * question at a time, react to the answer before the next. Times come
+ * only AFTER the seller engaged on condition/motivation/timeline, or
+ * asked for a call. True when an earlier seller turn already gave
+ * condition/motivation/timeline substance, or answered a qualify
+ * question the bot asked. The current inbound alone (a price ask)
+ * never counts as engagement.
+ */
+const ENGAGE_WORDS = /\b(repairs?|roof|hvac|furnace|condition|shape|inherited|probate|tenant|vacant|occupied|moving|move out|divorce|behind on|payments?|tired landlord|landlord|timeline|asap|as soon|months?|weeks?|situation|updated|renovat\w*|kitchen|bathroom|plumbing|electrical|foundation|good shape|bad shape|needs work|fixer|estate|foreclosure|relocat\w*)\b/i;
+const QUALIFY_ASK = /(shape of the place|big repairs|thinking about selling|what'?s got you|what has you|situation with|condition of|hoping to sell|when are you hoping)/i;
+function sellerEngagedQualify(history, currentText) {
+  const msgs = Array.isArray(history) ? history : [];
+  const cur = normalize(currentText || '');
+  let askedQualify = false;
+  for (const m of msgs) {
+    if (!m) continue;
+    const body = String(m.body || '');
+    if (m.direction === 'outbound') { if (QUALIFY_ASK.test(body)) askedQualify = true; continue; }
+    if (m.direction !== 'inbound') continue;
+    if (cur && normalize(body) === cur) continue; // current turn is not engagement
+    if (ENGAGE_WORDS.test(body)) return true;
+    if (askedQualify && body.trim().length >= 2 && !isPriceAsk(body)) return true;
+  }
+  return false;
+}
+/** Seller explicitly wants a call / times in this message. */
+function sellerAsksCall(text) {
+  return /\b(call me|you can call|give me a call|set up a call|quick call|what times|when can (you|he|we)|talk (today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday))\b/i.test(String(text||''));
+}
+
 /**
  * Inbound burst: the bodies of inbound messages that arrived since the
  * last outbound message (chronological), capped at 5. A seller who fires
@@ -2272,6 +2304,8 @@ module.exports = {
   weekdayOf,
   isPriceAsk,
   isNamedPriceAsk,
+  sellerEngagedQualify,
+  sellerAsksCall,
   countPriceAsks,
   inboundBurst,
   earlierInboundBodies,

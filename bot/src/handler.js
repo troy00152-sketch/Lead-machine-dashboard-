@@ -81,7 +81,7 @@
  */
 'use strict';
 
-const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, isNamedPriceAsk, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, closingAlreadySent, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, detectAddressQuestion, COMPANY_WEBSITE_TEXT, establishedListedSeal, isDeceased, CONDOLENCE_TEXT, condolenceAlreadySent } = require('./guards');
+const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, isNamedPriceAsk, sellerEngagedQualify, sellerAsksCall, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, closingAlreadySent, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, detectAddressQuestion, COMPANY_WEBSITE_TEXT, establishedListedSeal, isDeceased, CONDOLENCE_TEXT, condolenceAlreadySent } = require('./guards');
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
@@ -1751,17 +1751,13 @@ function createHandler(deps) {
       const burstText = [inboundText, ...inboundBurst(history)].join('\n');
       const otherProp = detectOwnOtherProperty(inboundText) || detectOwnOtherProperty(burstText);
       if (otherProp) {
-        const offerQ = formatOfferQuestion(slots, offerMax);
-        // Troy Dec 8: find out the situation with that property AND
-        // move to booking — both asks in the one text.
+        // Dec 12, 2026 (Troy, Ashley standard): ONE question at a time.
+        // Situation first, react to the answer, THEN times next turn —
+        // never bundle situation + time offer in one text.
         const ackLine = otherProp.address
-          ? `Got it — let's talk about ${otherProp.address} instead, what's the situation with that one`
-          : "Got it — happy to look at that one instead, what's the situation with it";
-        const engageText = offerQ
-          ? `${ackLine}, and ${offerQ.charAt(0).toLowerCase()}${offerQ.slice(1)}`
-          : (window
-            ? `${ackLine}? What times work best for you for a quick chat?`
-            : `${ackLine}? When's a good time for a quick chat with my partner?`);
+          ? `Got it — let's talk about ${otherProp.address} instead. What's the situation with that one?`
+          : "Got it — happy to look at that one instead. What's the situation with it?";
+        const engageText = ackLine;
         try {
           await hl.sendSms({ contactId: evt.contactId, conversationId, message: engageText, fromNumber: replyFromNumber, replyTo: inboundId });
         } catch (e) {
@@ -1844,10 +1840,13 @@ function createHandler(deps) {
         try { await hl.addTags(evt.contactId, ['ai-hot-lead']); } catch (e) { log(`GUARD-ACTION-FAILED addTags ai-hot-lead ${evt.contactId}: ${e.message}`); }
       }
       const qualify = "What's the shape of the place — any big repairs needed?";
-      const makeOfferText = offerQ
-        ? `${ack} ${qualify} ${offerQ}`
-        : (window ? `${ack} ${qualify} What times work best for you for a quick chat?`
-          : `${ack} ${qualify} When's a good time for a quick chat with my partner?`);
+      // Dec 12, 2026 (Troy, Edison Banks): Ashley = one question at a
+      // time. Price ask gets ack + ONE qualify question; times only
+      // after condition/motivation engagement or a call request.
+      const engaged = sellerEngagedQualify(history, inboundText) || sellerAsksCall(inboundText);
+      const makeOfferText = engaged
+        ? (offerQ ? `${ack} ${offerQ}` : (window ? `${ack} What times work best for you for a quick chat?` : `${ack} When's a good time for a quick chat with my partner?`))
+        : `${ack} ${qualify}`;
       try {
         await hl.sendSms({ contactId: evt.contactId, conversationId, message: makeOfferText, fromNumber: replyFromNumber, replyTo: inboundId });
       } catch (e) {
@@ -1877,10 +1876,10 @@ function createHandler(deps) {
         ack = `Got it on the $${Number(amt).toLocaleString('en-US')} — appreciate you telling me straight.`;
       }
       const qualify = "What's the shape of the place — any big repairs needed?";
-      const namedText = offerQ
-        ? `${ack} ${qualify} ${offerQ}`
-        : (window ? `${ack} ${qualify} What times work best for you for a quick chat?`
-          : `${ack} ${qualify} When's a good time for a quick chat with my partner?`);
+      const engaged = sellerEngagedQualify(history, inboundText) || sellerAsksCall(inboundText);
+      const namedText = engaged
+        ? (offerQ ? `${ack} ${offerQ}` : (window ? `${ack} What times work best for you for a quick chat?` : `${ack} When's a good time for a quick chat with my partner?`))
+        : `${ack} ${qualify}`;
       try {
         await hl.sendSms({ contactId: evt.contactId, conversationId, message: namedText, fromNumber: replyFromNumber, replyTo: inboundId });
       } catch (e) {
@@ -1983,11 +1982,10 @@ function createHandler(deps) {
           parts.push("And yes, we pay all the closing costs — no commissions, no fees out of your pocket. What we agree on is what you walk away with.");
         }
         const offerQ = formatOfferQuestion(slots, offerMax);
-        const answerText = offerQ
-          ? `${parts.join(' ')} ${offerQ}`
-          : (window
-            ? `${parts.join(' ')} What times work best for you for a quick chat?`
-            : `${parts.join(' ')} When's a good time for a quick chat with my partner?`);
+        const engaged = sellerEngagedQualify(history, inboundText) || sellerAsksCall(inboundText);
+        const answerText = engaged
+          ? (offerQ ? `${parts.join(' ')} ${offerQ}` : (window ? `${parts.join(' ')} What times work best for you for a quick chat?` : `${parts.join(' ')} When's a good time for a quick chat with my partner?`))
+          : `${parts.join(' ')} What's got you thinking about selling?`;
         try {
           await hl.sendSms({ contactId: evt.contactId, conversationId, message: answerText, fromNumber: replyFromNumber, replyTo: inboundId });
         } catch (e) {
@@ -2025,7 +2023,7 @@ function createHandler(deps) {
     // never reach it.
     const priceAsks = countPriceAsks(history, inboundText);
     if (priceAsks === 2) {
-      extraNote += ' This is the SECOND time the seller has asked for a price/number in this conversation — qualify the condition and situation in one short line, then move them to a quick call offering the open times above exactly as written. NEVER use a vehicle analogy, and NEVER stall on seeing the place first (Dec 9, 2026, Troy — Gbeminiyi Samuel thread). Do NOT give a number over text unless the verified LOI path already handled it.';
+      extraNote += ' This is the SECOND time the seller has asked for a price/number in this conversation — ask ONE condition or motivation question and wait for the answer — do NOT bundle it with call times in the same text (Dec 12 Ashley standard). NEVER use a vehicle analogy, and NEVER stall on seeing the place first (Dec 9, 2026, Troy — Gbeminiyi Samuel thread). Do NOT give a number over text unless the verified LOI path already handled it.';
     } else if (priceAsks >= 3) {
       extraNote += ' This is the THIRD (or later) time the seller has asked for a price/number — go straight to a call now, no more deflecting, and do NOT give a number over text.';
       // Conservative flag: 'ai-hot-lead' (Ginn tag), NOT Troy's 'hot lead'
