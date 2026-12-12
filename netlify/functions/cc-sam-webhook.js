@@ -17,6 +17,17 @@
 //     number — and pushes it to Troy's phone (cc-push notifyReply).
 //   * closes out the call pairing when it is still open (hangup
 //     events lost) so the call does not linger as 'bridged'/'ringing'.
+//   * seals DNC when the seller opted out ON THE CALL (Dec 12, 2026 —
+//     ANNEROSE STRODTBECK, Indianapolis: Sam note said "property is
+//     not for sale and requested that the agent not call them again"
+//     and the thread was still unsealed minutes later). A voice
+//     not-for-sale / don't-call-again / opt-out seals exactly like a
+//     text opt-out: cc-dnd.applyChannels all-true + 'dnc' tag +
+//     sealedAt/sealReason on the enrollment, thread.dnd, HL mirror
+//     queued. Detection reads the analysis summary + the SELLER's
+//     transcript turns only — Sam's own lines never seal anyone, a
+//     booking on the call never seals, and "don't call before 11"
+//     (a time window) / "call me back later" stay live.
 //
 // The full transcript is logged (truncated) for audit; the thread
 // gets the compact summary — a full transcript would drown the
@@ -29,6 +40,24 @@ const crypto = require('crypto');
 const store = require('./cc-sam-store');
 const pushDefault = require('./cc-push');
 const appointments = require('./cc-appointments');
+
+// cc-dnd owns the per-channel DND shapes a seal must write — guarded
+// like cc-bot-hook: a seal must still land its legacy markers even if
+// that module cannot load.
+let dndMod = null;
+try {
+  dndMod = require('./cc-dnd');
+} catch (e) {
+  dndMod = null;
+}
+// Out-of-band HighLevel mirror for auto seals (same queue cc-bot-hook
+// enqueues into; the 1/min sweep drains it). Guarded the same way.
+let hlSyncQueue = null;
+try {
+  hlSyncQueue = require('./cc-hl-sync-queue');
+} catch (e) {
+  hlSyncQueue = null;
+}
 
 const deps = { pushLib: null, callApi: null };
 function pushLib() {
@@ -127,6 +156,149 @@ function buildNote(data, booking) {
   }
   if (data && data.recording_url) lines.push('Recording: ' + String(data.recording_url));
   return lines.join('\n');
+}
+
+// ---- voice opt-out seal (Dec 12, 2026 — Annerose Strodtbeck) ----
+// Patterns run over (a) the analysis summary, which describes the
+// seller in third person ("requested that the agent not call them
+// again"), and (b) the seller's own transcript turns, first person
+// ("don't call me again"). Sam/agent turns are NEVER scanned: Sam
+// saying "I won't call again" is a promise, not proof the seller
+// opted out. Returns a short reason string, or null.
+const VOICE_SEAL_PATTERNS = [
+  // not for sale / not selling (summary + seller forms)
+  [/\b(?:property|house|home|it|this) is not for sale\b/i, 'not-for-sale'],
+  [/\bnot for sale\b/i, 'not-for-sale'],
+  [/\b(?:i'?m|i am|we'?re|we are|they'?re|he'?s|she'?s|owner is|seller is) not (?:selling|interested in selling)\b/i, 'not-selling'],
+  [/\bnot interested in selling\b/i, 'not-selling'],
+  [/\bno (?:interest|intention) in selling\b/i, 'not-selling'],
+  // don't call again — seller first person
+  [/\b(?:do not|don'?t|never) call (?:me|us|this number|again)\b/i, 'do-not-call'],
+  [/\bstop calling\b/i, 'do-not-call'],
+  [/\bquit calling\b/i, 'do-not-call'],
+  // don't call again — summary third person ("requested that the
+  // agent not call them again", "asked not to be called again")
+  [/\b(?:requested|asked|told (?:the agent|sam|him|her)|wants?|said) (?:that )?(?:the agent |sam |you |they |we )?(?:not|never|to not|to never) call (?:them|him|her|again|back)\b/i, 'do-not-call'],
+  [/\basked not to be called\b/i, 'do-not-call'],
+  [/\bnot to be (?:called|contacted) again\b/i, 'do-not-call'],
+  [/\bdo not (?:call|contact) (?:them|him|her|again)\b/i, 'do-not-call'],
+  // remove me / opt out / do not contact
+  [/\b(?:remove|take) (?:me|us|them|him|her|my number|this number) (?:off|from) (?:your|the|this) (?:list|call list|calling list)\b/i, 'remove-me'],
+  [/\b(?:asked|wants?|requested) to be removed\b/i, 'remove-me'],
+  [/\bremoved from (?:your|the|this) (?:list|call list|calling list)\b/i, 'remove-me'],
+  [/\bopt(?:ed)?[ -]?out\b/i, 'opt-out'],
+  [/\bdo not contact\b/i, 'do-not-contact'],
+  [/\bno more calls\b/i, 'do-not-call'],
+  // wrong number on voice
+  [/\bwrong (?:number|person|#)\b/i, 'wrong-number'],
+  [/\bnot my (?:number|#)\b/i, 'wrong-number'],
+  // deceased owner reported on the call
+  [/\b(?:owner|seller|husband|wife|mother|father|mom|dad) (?:has |have )?(?:passed away|passed on|died|is deceased)\b/i, 'deceased'],
+];
+// Explicit future-contact / time-window language keeps the seller
+// LIVE unless a hard do-not-call/remove/opt-out also fired:
+// "don't call before eleven" is a window, not an opt-out;
+// "not selling now, call me in the spring" is a callback, not a seal.
+const VOICE_LIVE_PATTERNS = [
+  /\bcall (?:me|us) back\b/i,
+  /\bcall (?:me|us) (?:again )?(?:in|next|after|tomorrow|later)\b/i,
+  /\b(?:reach out|try (?:me|us)|check back) (?:again )?(?:in|next|after|later)\b/i,
+  /\b(?:do not|don'?t) call (?:me |us )?before\b/i,
+  /\bcall (?:me |us )?after \d/i,
+];
+const VOICE_HARD_REASONS = ['do-not-call', 'remove-me', 'opt-out', 'do-not-contact', 'wrong-number', 'deceased'];
+
+function detectVoiceOptOut(data) {
+  const analysis = (data && data.analysis) || {};
+  const summary = String(analysis.transcript_summary || analysis.summary || '');
+  const transcript = Array.isArray(data && data.transcript) ? data.transcript : [];
+  const sellerTurns = transcript
+    .filter((t) => t && /^(user|caller|human|customer)$/i.test(String(t.role || '')))
+    .map((t) => String(t.message || ''))
+    .join('\n');
+  const haystacks = [summary, sellerTurns].filter(Boolean);
+  if (!haystacks.length) return null;
+  let found = null;
+  for (const h of haystacks) {
+    for (const [re, reason] of VOICE_SEAL_PATTERNS) {
+      if (re.test(h)) { found = reason; break; }
+    }
+    if (found && VOICE_HARD_REASONS.includes(found)) break;
+  }
+  if (!found) return null;
+  if (!VOICE_HARD_REASONS.includes(found)) {
+    for (const h of haystacks) {
+      if (VOICE_LIVE_PATTERNS.some((re) => re.test(h))) return null;
+    }
+  }
+  return found;
+}
+
+function lowerTags(tags) {
+  return (Array.isArray(tags) ? tags : []).map((t) => String(t).trim().toLowerCase());
+}
+
+// Seal exactly like cc-bot-hook.sealEnrollment: enrollment record
+// gets cc-dnd.applyChannels all-true (dndChannels + dnd + 'dnc' tag),
+// sealedAt/sealReason stamps, thread.dnd mirrors, HL mirror queued.
+// Never throws into the webhook — returns {sealed, reason} /
+// {sealed:false, error}; the note + push already landed either way.
+async function sealVoiceOptOut(threadKey, thread, reason, event) {
+  try {
+    const es = store.enrollStore(event);
+    let rec = await store.readJson(es, threadKey);
+    if (!rec) {
+      rec = {
+        key: threadKey,
+        phone: (thread && thread.phone) || '+' + threadKey,
+        name: (thread && thread.name) || '',
+        market: (thread && thread.market) || '',
+        tags: [],
+        stage: 'sealed',
+        enrolledAt: null,
+      };
+    }
+    // Preserve any newer seal markers already on the record.
+    const alreadySealed = rec.dnd === true || lowerTags(rec.tags).includes('dnc');
+    if (dndMod && typeof dndMod.applyChannels === 'function') {
+      dndMod.applyChannels(rec, { sms: true, email: true, call: true }, Date.now());
+    } else {
+      const tags = Array.isArray(rec.tags) ? rec.tags.map((t) => String(t)) : [];
+      if (!lowerTags(tags).includes('dnc')) tags.push('dnc');
+      rec.tags = tags;
+      rec.dnd = true;
+      rec.dndChannels = { sms: true, email: true, call: true };
+    }
+    if (rec.sealedAt == null) rec.sealedAt = Date.now();
+    if (!alreadySealed || !rec.sealReason) rec.sealReason = 'sam-voice-' + reason;
+    await store.writeJson(es, threadKey, rec);
+    // thread.dnd mirror — reload so the just-appended Sam note and
+    // any concurrent write survive.
+    try {
+      const cs = store.convStore(event);
+      const fresh = await store.readJson(cs, threadKey);
+      if (fresh && fresh.dnd !== true) {
+        fresh.dnd = true;
+        await store.writeJson(cs, threadKey, fresh);
+      }
+    } catch (e) { /* enrollment seal stands */ }
+    try {
+      if (hlSyncQueue && typeof hlSyncQueue.enqueueSeal === 'function' && event) {
+        await hlSyncQueue.enqueueSeal(event, {
+          key: threadKey,
+          phone: rec.phone || (thread && thread.phone) || ('+' + threadKey),
+          channels: { sms: true, email: true, call: true },
+          reason: 'sam-voice-' + reason,
+        });
+      }
+    } catch (e) {
+      console.error('[cc-sam-webhook] HL sync enqueue failed for ' + threadKey + ' (local seal stands):', String((e && e.message) || e));
+    }
+    return { sealed: true, reason };
+  } catch (e) {
+    console.error('[cc-sam-webhook] voice opt-out seal failed for ' + threadKey + ':', String((e && e.message) || e));
+    return { sealed: false, error: String((e && e.message) || e) };
+  }
 }
 
 async function findSamBooking(threadKey, event) {
@@ -244,6 +416,14 @@ exports.handler = async (event) => {
         } catch (e) {
           console.error('[cc-sam-webhook] push failed:', (e && e.message) || e);
         }
+        // Voice opt-out seal: a booked seller never seals; anyone
+        // who said not-for-sale / don't-call-again on the call seals
+        // DNC now, same as a text opt-out.
+        const voiceOptOut = booking ? null : detectVoiceOptOut(data);
+        if (voiceOptOut) {
+          const seal = await sealVoiceOptOut(threadKey, thread, voiceOptOut, event);
+          console.log('[cc-sam-webhook] voice opt-out ' + voiceOptOut + ' for ' + threadKey + ' — sealed=' + seal.sealed);
+        }
         const meta = (data && data.metadata) || {};
         const pc = meta.phone_call || meta.phoneCall || {};
         await closePairingByPhone(pc.caller_id || pc.callerId || pc.from || '', event);
@@ -284,6 +464,8 @@ exports._test = {
   verifySignature,
   pickThreadKey,
   buildNote,
+  detectVoiceOptOut,
+  sealVoiceOptOut,
   setPushLib(p) {
     deps.pushLib = p || null;
   },
