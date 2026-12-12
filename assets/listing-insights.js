@@ -3,12 +3,12 @@
 // above/below math, RentCast /listings/sale mapping, and the panel HTML.
 // Tests run on fixtures only — zero live API credits, zero network.
 // The panel's data is hand-checked and typed in by Troy. The live-feed seam
-// is fetchListingInsights() below, ON since Nov 9 (Troy: "Turn auto-fill
-// back on") on the RentCast free tier — 50 calls/mo; over 50 it bills
-// $0.20/call with no hard cap, so usage stays under 50. The key lives
-// server-side only (RENTCAST_API_KEY in Netlify env, read by the
-// rentcast-listing proxy function) — NO key in the browser, no key field in
-// Settings (Troy, Nov 9: no one may find the key when the system is sold).
+// fetchListingInsights() below is OFF (Troy, Dec 11, 2026, 11:33 PM ET:
+// turn RentCast OFF completely after the 100%-used / overage warning).
+// It resolves null without any network fetch, so the panel honestly
+// stays "Not checked yet" until Troy hand-checks — never fake-clear.
+// The rentcast-listing proxy is likewise kill-switched server-side, so
+// cached pages cannot reach RentCast either. No key in the browser.
 // RentCast has NO description field and cannot tell EXPIRED from WITHDRAWN
 // from SOLD (all "Inactive") — description and the exact inactive reason
 // stay hand-checked.
@@ -175,46 +175,21 @@
       + '</div>';
     html += '<div style="margin-top:10px"><div style="font-size:12px;font-weight:800;color:var(--muted);margin-bottom:4px">Listing Description</div>'
       + '<div style="font-size:13px;line-height:1.5;white-space:pre-wrap">' + (d.description ? esc(d.description) : '—') + '</div></div>';
-    html += '<div style="font-size:11px;color:var(--muted);margin-top:8px">Source: hand-checked · auto-fill on.</div>';
+    html += '<div style="font-size:11px;color:var(--muted);margin-top:8px">Source: hand-checked · listing not checked — hand-check before offering.</div>';
     return html;
   }
 
-  // ---- Live-feed seam (OFF — needs Troy's call) ----
-  // RentCast bills fixed monthly + per-request overage with no hard cap, so
-  // one extra billable request per search is a spend decision, not a default.
-  // When enabled: exact-address match preferred, fills only EMPTY form
-  // fields (never overwrites Troy's hand entries), description stays manual.
-  var LISTING_AUTOFETCH_ENABLED = true;
+  // ---- Live-feed seam (OFF — Troy, Dec 11, 2026) ----
+  // RentCast auto-fill is disabled completely: no fetch is attempted,
+  // ever. Callers get null (the check never ran), which every caller
+  // already renders as "Listing status not checked — check before
+  // offering" — never as not-listed/clear. The pure mapping above is
+  // kept for hand-entered/fixture data only. Re-enabling needs Troy's
+  // approval plus restoring the server proxy (also kill-switched).
+  var LISTING_AUTOFETCH_ENABLED = false;
   function fetchListingInsights(address) {
-    if (!LISTING_AUTOFETCH_ENABLED) return Promise.resolve(null);
-    if (typeof fetch === 'undefined') return Promise.resolve(null);
-    if (!address) return Promise.resolve(null);
-    // Server-side key: the rentcast-listing Netlify function holds the key
-    // (RENTCAST_API_KEY env). The browser never sees it — no key here.
-    var url = '/.netlify/functions/rentcast-listing?address=' + encodeURIComponent(address);
-    return fetch(url, { headers: { 'accept': 'application/json' } })
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (j) {
-        // Dec 5, 2026: distinguish "the feed answered but has no
-        // listing for this address" from "the check never ran".
-        // j null means the proxy was non-OK or the fetch failed —
-        // the check never ran, so null stands. An answered-but-empty
-        // (or non-array) payload is the sentinel: it carries no
-        // status to fill, so applyListingInsights returns 0 and the
-        // panel keeps whatever it had — but callers can tell the
-        // check ran (data.checked) instead of assuming the feed was
-        // never asked.
-        if (j == null) return null;
-        if (!Array.isArray(j) || !j.length) return { status: '', checked: true, found: false };
-        var norm = String(address).toLowerCase().replace(/[^a-z0-9]/g, '');
-        var best = j[0];
-        for (var i = 0; i < j.length; i++) {
-          var a = ((j[i].formattedAddress || '') + '').toLowerCase().replace(/[^a-z0-9]/g, '');
-          if (a && norm && (a.indexOf(norm) === 0 || norm.indexOf(a) === 0)) { best = j[i]; break; }
-        }
-        return mapRentcastListing(best);
-      })
-      .catch(function () { return null; });
+    void address;
+    return Promise.resolve(null);
   }
   function applyListingInsights(data) {
     if (!data || typeof document === 'undefined') return 0;

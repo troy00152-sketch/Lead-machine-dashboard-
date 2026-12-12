@@ -26,7 +26,7 @@ console.log('Module shape:');
 check('ListingInsights exports isPassStatus', typeof LI.isPassStatus, 'function');
 check('ListingInsights exports panelHtml', typeof LI.panelHtml, 'function');
 check('ListingInsights exports mapRentcastListing', typeof LI.mapRentcastListing, 'function');
-check('autofetch is ON (Troy, free tier)', LI.LISTING_AUTOFETCH_ENABLED, true);
+check('autofetch is OFF (Troy, Dec 11, 2026 — RentCast off completely)', LI.LISTING_AUTOFETCH_ENABLED, false);
 check('PropertyDetailView exports detailViewHtml', typeof PDV.detailViewHtml, 'function');
 check('PropertyDetailView exports carouselHtml', typeof PDV.carouselHtml, 'function');
 
@@ -138,6 +138,9 @@ check('active is a pass', LI.isPassStatus('active'), true);
 console.log('Panel: empty:');
 const emptyHtml = LI.panelHtml({});
 contains('empty status', emptyHtml, 'Not checked yet');
+contains('empty panel says hand-check, never fake-clear', emptyHtml, 'listing not checked — hand-check before offering');
+check('empty panel never claims auto-fill on', emptyHtml.indexOf('auto-fill on'), -1);
+check('empty panel never claims not-listed', emptyHtml.indexOf('Not listed — clear to comp'), -1);
 contains('empty price dash', emptyHtml, 'Listing Price');
 check('empty panel has dashes', (emptyHtml.match(/—/g) || []).length >= 5, true);
 
@@ -255,7 +258,8 @@ check('no RentCast key in localStorage', indexHtml.indexOf('acc_rentcast_key'), 
 check('no direct RentCast fetch in page', indexHtml.indexOf('api.rentcast.io'), -1);
 check('no key helpers in page', indexHtml.indexOf('getRentcastKey'), -1);
 check('no key save in page', indexHtml.indexOf('saveRentcastKey'), -1);
-check('adapter calls the proxy', liSrc.includes('/.netlify/functions/rentcast-listing'), true);
+check('adapter never calls the proxy (RentCast OFF Dec 11)', liSrc.indexOf('/.netlify/functions/rentcast-listing'), -1);
+check('adapter contains no fetch call at all', liSrc.indexOf('fetch('), -1);
 check('adapter never calls RentCast direct', liSrc.indexOf('api.rentcast.io'), -1);
 check('adapter never reads a browser key', liSrc.indexOf('getRentcastKey'), -1);
 check('auto-fill uses the matched full address', indexHtml.includes('fetchListingInsights((compDetailData && compDetailData.matchedAddress) || addr)'), true);
@@ -277,30 +281,44 @@ contains('legal description shows', apnHtml, 'A V BROWNS WESTMORELAND PLACE L10'
 contains('empty view shows APN label', emptyViewHtml, 'APN');
 contains('empty view shows legal label', emptyViewHtml, 'Legal Description:');
 
-// ---- 12. Proxy handler: server-side key only (async) ----
+// ---- 12. RentCast OFF kill switch (Troy, Dec 11, 2026, 11:33 PM ET) ----
+// RentCast emailed 100% of Nov 17–Dec 17 allowance used, overage next.
+// Troy ordered it off completely. Proof: frontend resolves null with a
+// counting fetch stub installed (zero calls), and the server proxy
+// returns 503 RENTCAST_DISABLED with the key SET and an address given,
+// still zero upstream calls — cached pages cannot bill overage.
 (async function () {
-  console.log('Proxy: rentcast-listing:');
+  console.log('RentCast OFF kill switch:');
+  const savedFetch = global.fetch;
+  let fetchCalls = 0;
+  global.fetch = async function () { fetchCalls++; throw new Error('fetch must not fire while RentCast is OFF'); };
+  try {
+    const data = await LI.fetchListingInsights('3326 W Michigan St, Indianapolis, IN 46222');
+    check('fetchListingInsights resolves null (check never ran)', data, null);
+    check('fetchListingInsights fired zero fetches', fetchCalls, 0);
+  } finally { global.fetch = savedFetch; }
+
+  const proxySrc = fs.readFileSync(path.join(__dirname, 'netlify/functions/rentcast-listing.js'), 'utf8');
+  check('proxy source has no upstream host', proxySrc.indexOf('api.rentcast.io'), -1);
+  check('proxy source has no fetch call', proxySrc.indexOf('fetch('), -1);
+  check('proxy source never reads the key', proxySrc.indexOf('process.env'), -1);
+
   const proxy = require('./netlify/functions/rentcast-listing.js');
   const savedKey = process.env.RENTCAST_API_KEY;
-  const savedFetch = global.fetch;
+  let upstreamCalls = 0;
+  global.fetch = async function () { upstreamCalls++; return { status: 200, text: async function () { return '[]'; } }; };
   try {
+    process.env.RENTCAST_API_KEY = 'test-key-must-not-be-used';
+    var disabled = await proxy.handler({ queryStringParameters: { address: '3326 W Michigan St, Indianapolis, IN 46222' } });
+    check('proxy with key+address returns 503 disabled', disabled.statusCode, 503);
+    check('proxy says RENTCAST_DISABLED', JSON.parse(disabled.body).error, 'RENTCAST_DISABLED');
+    check('proxy body marks disabled', JSON.parse(disabled.body).disabled, true);
+    var disabledNoAddr = await proxy.handler({ queryStringParameters: {} });
+    check('proxy without address still 503 disabled (kill switch first)', disabledNoAddr.statusCode, 503);
     delete process.env.RENTCAST_API_KEY;
-    var noKey = await proxy.handler({ queryStringParameters: { address: '3326 W Michigan St, Indianapolis, IN 46222' } });
-    check('proxy without key returns 503', noKey.statusCode, 503);
-    check('proxy without key says NO_KEY', JSON.parse(noKey.body).error, 'NO_KEY');
-    process.env.RENTCAST_API_KEY = 'test-key-123';
-    var noAddr = await proxy.handler({ queryStringParameters: {} });
-    check('proxy without address returns 400', noAddr.statusCode, 400);
-    var seen = {};
-    global.fetch = async function (url, opts) {
-      seen.url = url; seen.headers = opts.headers;
-      return { status: 200, text: async function () { return JSON.stringify([{ formattedAddress: '3326 W Michigan St, Indianapolis, IN 46222', status: 'Inactive', price: 152400 }]); } };
-    };
-    var ok = await proxy.handler({ queryStringParameters: { address: '3326 W Michigan St, Indianapolis, IN 46222' } });
-    check('proxy with key returns 200', ok.statusCode, 200);
-    check('proxy passes the listing through', JSON.parse(ok.body)[0].price, 152400);
-    check('proxy sends the env key', seen.headers['X-Api-Key'], 'test-key-123');
-    check('proxy calls listings/sale', seen.url.indexOf('https://api.rentcast.io/v1/listings/sale?address=') === 0, true);
+    var disabledNoKey = await proxy.handler({ queryStringParameters: { address: 'x' } });
+    check('proxy without key still 503 disabled', JSON.parse(disabledNoKey.body).error, 'RENTCAST_DISABLED');
+    check('proxy fired zero upstream calls', upstreamCalls, 0);
   } finally {
     if (savedKey === undefined) delete process.env.RENTCAST_API_KEY; else process.env.RENTCAST_API_KEY = savedKey;
     global.fetch = savedFetch;
