@@ -6409,6 +6409,9 @@ function resetCompListingGate(){
    a 0-row load, and a lead prefill all clear the same way. */
 function resetCompsPage(){
   const a = document.getElementById('compListAddr'); if(a) a.value = '';
+  const qoEl = document.getElementById('qoAddr'); if(qoEl) qoEl.value = '';
+  const trEl = document.getElementById('compTruliaLink'); if(trEl) trEl.href = 'https://www.trulia.com/';
+  const gbEl = document.getElementById('geminiCompsBox'); if(gbEl) gbEl.innerHTML = '';
   const head = document.getElementById('compSubjectHead');
   if(head) head.textContent = 'Comps — enter a property address below';
   const z = document.getElementById('compZillowLink');
@@ -6434,6 +6437,42 @@ function resetCompsPage(){
   renderCompMortgage();
   renderCompWarnBar();
 }
+
+/* TRULIA HOUSE PAGE (Dec 12, 2026 polish): keyword search excludes
+   off-market houses (5611 Stantonsburg landed on ZIP page). Resolve the
+   exact /home/ URL server-side (Gemini live search + slug/fetch verify),
+   cache it, and point every Trulia anchor for this address at the house.
+   Keyword href stays until/unless a verified house page lands. */
+function truliaCacheKey(addr){ return 'ccTruliaHouseV1:' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim(); }
+function applyTruliaHouseUrl(addr, url){
+  const norm = String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+  const main = document.getElementById('compTruliaLink');
+  const cur = ((document.getElementById('compListAddr')||{}).value || '').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+  if(main && cur === norm) main.href = url;
+  document.querySelectorAll('[data-trulia-addr]').forEach(function(a){
+    if(String(a.getAttribute('data-trulia-addr')||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() === norm) a.href = url;
+  });
+}
+function resolveTruliaHouse(addr){
+  const v = String(addr||'').trim();
+  if(!v || !/\d/.test(v)) return;
+  try{
+    const hit = localStorage.getItem(truliaCacheKey(v));
+    if(hit){ applyTruliaHouseUrl(v, hit); return; }
+  }catch(e){}
+  if(window._truliaFlight === v) return;
+  window._truliaFlight = v;
+  fetch('/.netlify/functions/gemini-comps', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ mode: 'trulia', subject: { address: v } }),
+  }).then(r => r.json().catch(() => null)).then(d => {
+    if(window._truliaFlight === v) window._truliaFlight = '';
+    if(d && d.url && /^https:\/\/www\.trulia\.com\/home\//.test(d.url)){
+      try{ localStorage.setItem(truliaCacheKey(v), d.url); }catch(e){}
+      applyTruliaHouseUrl(v, d.url);
+    }
+  }).catch(() => { if(window._truliaFlight === v) window._truliaFlight = ''; });
+}
 function updateCompLinks(){
   const a = document.getElementById('compListAddr');
   const z = document.getElementById('compZillowLink');
@@ -6445,6 +6484,7 @@ function updateCompLinks(){
      keyword search for that street/ZIP; blank -> Trulia home. */
   const tr = document.getElementById('compTruliaLink');
   if(tr) tr.href = (v && typeof ccImagery !== 'undefined' && ccImagery.truliaUrl && ccImagery.truliaUrl(v)) || 'https://www.trulia.com/';
+  if(v && /\d{5}/.test(v)) resolveTruliaHouse(v); /* upgrade to exact house page when it exists */
   const head = document.getElementById('compSubjectHead');
   if(head) head.textContent = v ? '📍 ' + v : 'Comps — enter a property address below';
   /* Reset trigger: the box value ITSELF changed since the last address-box
@@ -7081,15 +7121,19 @@ function setQuickRepairs(amt){
 function syncQuickOfferAddr(){
   const qo = document.getElementById('qoAddr');
   const main = document.getElementById('compListAddr');
-  if(qo && main && qo.value.trim() && qo.value.trim() !== main.value.trim()){
-    main.value = qo.value.trim();
-    if(typeof updateCompLinks === 'function') updateCompLinks();
-  }
+  if(!qo || !main) return;
+  /* Dec 12 polish blank sequence: both fields filled (often
+     programmatically, no input events) left Trulia/Gemini stale.
+     Sync either direction and ALWAYS refresh links. */
+  if(qo.value.trim() && qo.value.trim() !== main.value.trim()) main.value = qo.value.trim();
+  else if(main.value.trim() && !qo.value.trim()) qo.value = main.value.trim();
+  if(typeof updateCompLinks === 'function') updateCompLinks();
 }
 async function runQuickOffer(){
   const qo = document.getElementById('qoAddr');
   const status = document.getElementById('qoStatus');
-  const addr = qo ? qo.value.trim() : '';
+  const addr = (qo ? qo.value.trim() : '') || ((document.getElementById('compListAddr')||{}).value || '').trim();
+  if(qo && addr && !qo.value.trim()) qo.value = addr;
   if(!addr){ if(status) status.textContent = 'Enter a property address first.'; return; }
   // Sync to the main comp field and run the full engine
   syncQuickOfferAddr();
@@ -8123,6 +8167,27 @@ function fireGeminiListingCheck(addr){
     if(el) el.outerHTML = geminiListingLineHtml(geminiListingState.li);
   });
 }
+
+/* GEMINI ONE RECONCILED READ (Dec 12, 2026 polish): Run/Search/Load/
+   in-thread each re-asked Gemini and got ARV 165/171/175K for the same
+   house. Cache the successful read per normalized address+repairs for
+   the session (localStorage, 60-min TTL, shared with conversations.html
+   same key/format) — every button renders the SAME numbers. */
+function geminiCacheKey(addr, repairs){
+  return 'ccGeminiCompsCacheV1:' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
+}
+function geminiCacheGet(addr, repairs){
+  try{
+    const raw = localStorage.getItem(geminiCacheKey(addr, repairs));
+    if(!raw) return null;
+    const c = JSON.parse(raw);
+    if(!c || !c.d || c.d.status !== 'ok' || Date.now() - c.ts > 60*60*1000) return null;
+    return c;
+  }catch(e){ return null; }
+}
+function geminiCacheSet(addr, repairs, d, fallback){
+  try{ localStorage.setItem(geminiCacheKey(addr, repairs), JSON.stringify({ ts: Date.now(), d: d, fallback: !!fallback })); }catch(e){}
+}
 async function runGeminiComps(){
   const box = document.getElementById('geminiCompsBox'); if(!box) return;
   const addr = compLoadedAddr || ((document.getElementById('compListAddr')||{}).value || '').trim();
@@ -8140,20 +8205,36 @@ async function runGeminiComps(){
      address alone — server grounding mode — labeled LOW-confidence
      fallback. Never blank ARV/MAO/LAO. */
   const geminiFallback = !sales.length;
+  const geminiRepairs = compRepairsValue();
   fireGeminiListingCheck(addr); /* parallel — comps numbers never wait on listing */
   box.innerHTML = '<p style="color:var(--muted);font-size:12px">✨ ' + (geminiFallback ? 'Verified feed returned no sales — Gemini live-search fallback reading…' : 'Gemini is reading these sales…') + '</p>' + geminiListingLineHtml(null);
   try{
     const arvNow = parseFloat((document.getElementById('compARV')||{}).value) || null;
-    const res = await fetch('/.netlify/functions/gemini-comps', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        subject: { address: addr, beds: compSubjectBeds,
-          baths: (compBedBathMatch && compBedBathMatch.subjectBaths != null) ? compBedBathMatch.subjectBaths : null,
-          sqft: compSubjectSqft, isLot: !!compSubjectIsLot },
-        sales: sales, repairs: compRepairsValue(), systemArv: arvNow,
-      }),
-    });
-    const d = await res.json().catch(() => null);
+    const cached = geminiCacheGet(addr, geminiRepairs);
+    let d = cached ? cached.d : null;
+    if(!d){
+      /* Dedupe concurrent Run/Search/Load clicks: one in-flight ask. */
+      const flightKey = geminiCacheKey(addr, geminiRepairs);
+      if(!window._geminiFlight) window._geminiFlight = {};
+      if(!window._geminiFlight[flightKey]){
+        window._geminiFlight[flightKey] = fetch('/.netlify/functions/gemini-comps', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            subject: { address: addr, beds: compSubjectBeds,
+              baths: (compBedBathMatch && compBedBathMatch.subjectBaths != null) ? compBedBathMatch.subjectBaths : null,
+              sqft: compSubjectSqft, isLot: !!compSubjectIsLot },
+            sales: sales, repairs: geminiRepairs, systemArv: arvNow,
+          }),
+        }).then(r => r.json().catch(() => null)).finally(() => { delete window._geminiFlight[flightKey]; });
+      }
+      d = await window._geminiFlight[flightKey];
+      if(d && d.status === 'ok'){
+        if(geminiFallback) d.confidence = 'low'; /* heading LOW = ARV line low, never high */
+        geminiCacheSet(addr, geminiRepairs, d, geminiFallback);
+      }
+    } else if(geminiFallback || cached.fallback){
+      d = Object.assign({}, d, { confidence: 'low' });
+    }
     if(compLoadedAddr && compLoadedAddr !== addr) return; /* stale answer */
     if(!d || d.status !== 'ok'){
       box.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px">'
@@ -8180,7 +8261,7 @@ async function runGeminiComps(){
       + '<div style="font-weight:800;font-size:13px">✨ ' + (geminiFallback ? 'Gemini live-search fallback — verified feed returned no sales, LOW confidence, numbers to work off (not exact matches)' : 'Gemini second read') + ' <span style="color:var(--muted);font-weight:400">· ' + esc(d.modeLabel || d.mode) + ' · ' + esc(d.model || '') + '</span></div>'
       + '<div style="font-size:15px;margin-top:6px">Gemini ARV <b>' + money(d.arv) + '</b>'
       + ((d.arvLow && d.arvHigh) ? ' <span style="color:var(--muted);font-size:12px">range ' + money(d.arvLow) + '–' + money(d.arvHigh) + '</span>' : '')
-      + ' <span style="color:var(--muted);font-size:12px">· ' + esc(d.confidence) + ' confidence</span></div>'
+      + ' <span style="color:var(--muted);font-size:12px">· ' + esc(geminiFallback ? 'low' : d.confidence) + ' confidence · one reconciled read (same numbers every button this session)</span></div>'
       + '<div style="font-size:13px;margin-top:2px">MAO ceiling <b>' + money(d.mao) + '</b> · LAO opening <b style="color:var(--green)">' + money(d.lao) + '</b>'
       + ' <span style="color:var(--muted);font-size:12px">· ' + money(d.repairs) + ' repairs</span></div>'
       + '<div style="font-size:13px;margin-top:2px;color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money(d.mao - d.lao) + '</b> <span style="font-size:12px">lowball opening, never over the ceiling — hefty assignment</span></div>'
@@ -8484,6 +8565,25 @@ async function compResolveZip(addr){
 }
 
 async function loadCompsForAddress(retryAttempt){
+  retryAttempt = retryAttempt || 0;
+  const addrEl = document.getElementById('compListAddr');
+  const msg = document.getElementById('compLoadMsg');
+  /* Dec 12 polish: Quick Offer + listing fields both filled could
+     race (Run/Search/Load) into a blank page. Sync fields, refresh
+     Trulia/links even on programmatic fill, and dedupe concurrent
+     loads for the same address into one. */
+  if(!retryAttempt && typeof syncQuickOfferAddr === 'function') syncQuickOfferAddr();
+  else if(typeof updateCompLinks === 'function') updateCompLinks();
+  let addr = addrEl ? addrEl.value.trim() : '';
+  if(!retryAttempt && addr){
+    if(window._compLoadFlight && window._compLoadFlight.addr === addr) return window._compLoadFlight.promise;
+    const promise = loadCompsForAddressInner(0);
+    window._compLoadFlight = { addr: addr, promise: promise };
+    try{ return await promise; } finally { if(window._compLoadFlight && window._compLoadFlight.promise === promise) window._compLoadFlight = null; }
+  }
+  return loadCompsForAddressInner(retryAttempt);
+}
+async function loadCompsForAddressInner(retryAttempt){
   retryAttempt = retryAttempt || 0;
   const addrEl = document.getElementById('compListAddr');
   const msg = document.getElementById('compLoadMsg');
@@ -8799,7 +8899,7 @@ async function loadCompsForAddress(retryAttempt){
       if(msg) msg.textContent = d.bedBathMessage || 'Close-match estimate unavailable — no usable comparable sales returned for this subject.';
       compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); if(typeof runGeminiComps === 'function') runGeminiComps(); return;
     }
-    if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); /* Dec 8, 2026: the red no-record card renders ONLY when no subject record exists — a carried property always renders as the found house, INCLUDING Property Detail (coords/facts/imagery flow through compDetailData; nulling it was the 825 "1 unit / no location" screenshot). */ compDetailData = d.property ? {property: d.property, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''} : null; if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); } renderCompSubjectCard(d.property || null, addr, d.address || '', !d.property && !!realieFeedError); if(msg) msg.textContent = d.property ? compThinSubjectMessage(d, d.property, refBeds, refBaths) : (realieFeedError === 'credits_exhausted' ? 'Verified comps feed is capped right now (Realie spending cap) — NOT a missing house. Gemini live-search fallback below for ARV/MAO/LAO.' : realieFeedError ? 'Verified comps feed unavailable right now (' + realieFeedError + ') — Gemini live-search fallback below for ARV/MAO/LAO.' : 'No ownership records found for this address — Gemini live-search fallback below for ARV/MAO/LAO.'); compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); if(typeof runGeminiComps === 'function') runGeminiComps(); return; }
+    if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); /* Dec 8, 2026: the red no-record card renders ONLY when no subject record exists — a carried property always renders as the found house, INCLUDING Property Detail (coords/facts/imagery flow through compDetailData; nulling it was the 825 "1 unit / no location" screenshot). */ compDetailData = d.property ? {property: d.property, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''} : null; if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); } renderCompSubjectCard(d.property || null, addr, d.address || '', !d.property && !!realieFeedError); if(msg) msg.textContent = d.property ? compThinSubjectMessage(d, d.property, refBeds, refBaths) : (realieFeedError === 'credits_exhausted' ? 'Verified comps feed is capped right now (Realie spending cap) — NOT a missing house. Gemini live-search fallback below for ARV/MAO/LAO.' : realieFeedError ? 'Verified comps feed unavailable right now — Gemini live-search fallback below for ARV/MAO/LAO.' : 'No ownership records found for this address — Gemini live-search fallback below for ARV/MAO/LAO.'); compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); if(typeof runGeminiComps === 'function') runGeminiComps(); return; }
     renderCompSubjectCard(d.property || null, addr, d.address || '', null, d.linkedProperties || []);
     applyCompMortgageFromRecords(d.property || null, addr);
     compConfidence = (d.comps && d.comps.confidence) || '';

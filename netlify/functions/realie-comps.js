@@ -423,7 +423,12 @@ function mapUpstreamError(status, data) {
   // as credits_exhausted so the page says feed-capped + Gemini fallback
   // instead of the false "No property record found".
   const code = data && data.error && data.error.code;
-  if (code === 'overage_limit_exceeded') return { statusCode: 402, body: { error: 'credits_exhausted', code } };
+  /* Dec 12 polish: live screen still said "(invalid_key)" — Realie's
+     cap body does not always nest the code at error.code (string error,
+     message-only, detail fields). Scan the whole body for cap wording
+     before ever calling a 403 a bad key. */
+  const blob = JSON.stringify(data || {}).toLowerCase();
+  if (code === 'overage_limit_exceeded' || /overage|spending cap|spend cap|limit exceeded|quota|insufficient credits|out of credits|billing period/.test(blob)) return { statusCode: 402, body: { error: 'credits_exhausted', code: code || 'overage_limit_exceeded' } };
   if (status === 402) return { statusCode: 402, body: { error: 'credits_exhausted' } };
   if (status === 401 || status === 403) return { statusCode: 403, body: { error: 'invalid_key' } };
   if (status === 404) return { statusCode: 404, body: { error: 'not_found' } };

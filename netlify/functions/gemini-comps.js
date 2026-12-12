@@ -317,7 +317,7 @@ async function tryGrounding(apiKey, prompt, deadline) {
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: prompt }] }],
             tools: [{ google_search: {} }],
-            generationConfig: { maxOutputTokens: GROUNDING_MAX_TOKENS, temperature: 0.2, thinkingConfig: { thinkingLevel: 'low' } },
+            generationConfig: { maxOutputTokens: GROUNDING_MAX_TOKENS, temperature: 0, thinkingConfig: { thinkingLevel: 'low' } },
           }),
           signal: ctrl.signal,
         }
@@ -421,6 +421,89 @@ async function tryListing(apiKey, address, deadline) {
   return { listing: null, attempts };
 }
 
+
+// ---- Trulia house-page resolver (Dec 12, 2026 polish) ----
+// Trulia button keyword search (/for_sale/<zip>_zip/<street>/) excludes
+// OFF-MARKET houses, so 5611 Stantonsburg Rd landed on the ZIP page even
+// though its house page exists (/home/<slug>-<id>; the numeric id cannot
+// be built from the address). Resolve the exact house URL via live
+// search, validate the slug carries this house number + street + ZIP,
+// and verify by fetching it (final URL/body must name the house) before
+// the client ever points the button at it. No match = keyword search.
+function truliaSlugOk(url, address) {
+  const m = String(url || '').match(/^https:\/\/www\.trulia\.com\/home\/([a-z0-9-]+)-(\d+)\/?$/i);
+  if (!m) return false;
+  const slug = m[1].toLowerCase();
+  const a = String(address || '').toLowerCase();
+  const num = (a.match(/^\s*(\d+)/) || [])[1];
+  const zip = (a.match(/\b(\d{5})\b/) || [])[1];
+  const streetWord = ((a.split(',')[0].replace(/^\s*\d+\s*/, '').trim().split(/\s+/)[0]) || '');
+  return !!(num && slug.indexOf(num + '-') === 0 && (!zip || slug.indexOf(zip) >= 0)
+    && (!streetWord || slug.indexOf(streetWord.replace(/[^a-z0-9]/g, '')) >= 0));
+}
+function parseTruliaRead(text, address) {
+  if (!text) return null;
+  const m = String(text).match(/https:\/\/www\.trulia\.com\/home\/[a-z0-9-]+-\d+/gi) || [];
+  for (const u of m) { if (truliaSlugOk(u, address)) return u; }
+  return null;
+}
+async function verifyTruliaUrl(url, address) {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6000);
+    const res = await fetch(url, { method: 'GET', redirect: 'follow', signal: ctrl.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CommandCenter/1.0)' } });
+    clearTimeout(timer);
+    const finalUrl = res.url || url;
+    if (!truliaSlugOk(finalUrl, address)) return false;
+    if (res.status >= 400) return res.status === 403; // bot-walled but slug-exact; ID came from live search
+    const body = (await res.text().catch(() => '')).toLowerCase();
+    const num = (String(address).match(/^\s*(\d+)/) || [])[1];
+    return !num || body.indexOf(num) >= 0;
+  } catch (e) { return false; }
+}
+async function tryTrulia(apiKey, address, deadline) {
+  const attempts = [];
+  const prompt = [
+    'Use Google Search to find the exact Trulia house page for this property (off-market pages count):',
+    'EXACT ADDRESS: ' + address,
+    'Search: site:trulia.com/home ' + address,
+    'Reply with ONLY this JSON, no markdown: {"url": "<full https://www.trulia.com/home/... URL for the exact address, or empty if none>"}',
+    'Never invent a URL or a nearby address page.',
+  ].join('\n');
+  for (const att of LISTING_ATTEMPTS) {
+    const left = Math.min(att.capMs, deadline - Date.now());
+    if (left < 2500) break;
+    const ctrl = new AbortController();
+    const t0 = Date.now();
+    const timer = setTimeout(() => ctrl.abort(), left);
+    try {
+      const res = await fetch(
+        'https://generativelanguage.googleapis.com/v1beta/models/' + att.model + ':generateContent',
+        { method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            tools: [{ google_search: {} }],
+            generationConfig: { maxOutputTokens: 300, temperature: 0, thinkingConfig: { thinkingLevel: 'low' } },
+          }),
+          signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!res.ok) { attempts.push({ model: att.model, httpStatus: res.status, ms: Date.now() - t0 }); continue; }
+      const data = await res.json();
+      const cand = data && data.candidates && data.candidates[0];
+      const text = ((cand && cand.content && cand.content.parts) || []).map((x) => x.text || '').join('');
+      const url = parseTruliaRead(text, address);
+      attempts.push({ model: att.model, status: url ? 'ok' : 'no-url', ms: Date.now() - t0 });
+      if (url && await verifyTruliaUrl(url, address)) return { url, model: att.model, attempts };
+    } catch (e) {
+      clearTimeout(timer);
+      attempts.push({ model: att.model, error: String((e && e.message) || e), ms: Date.now() - t0 });
+    }
+  }
+  return { url: null, attempts };
+}
+
 function diagLine(groundingAttempts, fedAttempts) {
   const fmt = (a) => a.model + (a.httpStatus ? ' HTTP ' + a.httpStatus : '') + (a.error ? ' ' + a.error : '') + (a.ms != null ? ' ' + Math.round(a.ms / 100) / 10 + 's' : '');
   const parts = [];
@@ -464,6 +547,12 @@ exports.handler = async (event) => {
   // Trim + strip surrounding quotes: a pasted key with whitespace or
   // quotes is an instant Google 400 API_KEY_INVALID on every model.
   const apiKey = String(process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '').trim();
+
+  if (body.mode === 'trulia') {
+    if (!apiKey) return json(200, corsHeaders, { status: 'error', mode: 'trulia', url: null });
+    const r = await tryTrulia(apiKey, subject.address, Date.now() + TOTAL_BUDGET_MS);
+    return json(200, corsHeaders, { status: r.url ? 'ok' : 'not-found', mode: 'trulia', url: r.url, model: r.model || null, attempts: r.attempts });
+  }
 
   // Dedicated listing mode: browser fires this in parallel with the
   // comps call; it must answer on its own every run.
@@ -568,4 +657,4 @@ exports.handler = async (event) => {
   });
 };
 
-exports._test = { buildPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { truliaSlugOk, parseTruliaRead, buildPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

@@ -740,7 +740,7 @@
   function truliaLinkHtml(addr, lat, lng, opts) {
     var u = truliaUrl(addr);
     if (!u) return '';
-    return '<a class="img-view-link secondary" href="' + escHtml(u) + '" target="_blank" rel="noopener">🏠 Trulia ↗</a>';
+    return '<a class="img-view-link secondary" data-trulia-addr="' + escHtml(addr) + '" href="' + escHtml(u) + '" target="_blank" rel="noopener">🏠 Trulia ↗</a>';
   }
   function lidarLinkHtml(addr, lat, lng, opts) {
     opts = opts || {};

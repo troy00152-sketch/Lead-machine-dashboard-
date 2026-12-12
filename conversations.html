@@ -3565,7 +3565,7 @@ function panelGeminiHtml(g) {
     + '<div style="font-weight:800;font-size:13px">✨ ' + (g.geminiFallback ? 'Gemini live-search fallback — LOW confidence, numbers to work off (not exact)' : 'Gemini second read') + ' <span style="color:var(--muted);font-weight:400">· ' + esc(d.modeLabel || d.mode) + ' · ' + esc(d.model || '') + '</span></div>'
     + '<div class="panel-comps-num">Gemini ARV <b>' + money(d.arv) + '</b>'
     + ((d.arvLow && d.arvHigh) ? ' <span style="color:var(--muted)">range ' + money(d.arvLow) + '–' + money(d.arvHigh) + '</span>' : '')
-    + ' <span style="color:var(--muted)">· ' + esc(d.confidence) + ' confidence</span></div>'
+    + ' <span style="color:var(--muted)">· ' + esc(g.geminiFallback ? 'low' : d.confidence) + ' confidence · one reconciled read (same numbers every button this session)</span></div>'
     + '<div class="panel-comps-num">MAO ceiling <b>' + money(d.mao) + '</b> · LAO opening <b>' + money(d.lao) + '</b>'
     + ' <span style="color:var(--muted)">· ' + money(d.repairs) + ' repairs</span></div>'
     + '<div class="panel-comps-num" style="color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money(d.mao - d.lao) + '</b> <span>lowball opening, never over the ceiling — hefty assignment</span></div>';
@@ -3585,6 +3585,25 @@ function panelGeminiHtml(g) {
   if ((d.verify || []).length) html += '<div class="panel-comps-note">Verify: ' + d.verify.map(esc).join(' · ') + '</div>';
   html += '<div class="panel-comps-note">Second read only — stamped MAO/LAO above stays the number of record.</div></div>';
   return html;
+}
+
+/* GEMINI ONE RECONCILED READ (Dec 12, 2026 polish): same cache key/
+   format as index.html — in-thread and Comps tab render SAME numbers
+   per address+repairs this session, never 165/171/175K by button. */
+function panelGeminiCacheKey(addr, repairs){
+  return 'ccGeminiCompsCacheV1:' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
+}
+function panelGeminiCacheGet(addr, repairs){
+  try{
+    var raw = localStorage.getItem(panelGeminiCacheKey(addr, repairs));
+    if(!raw) return null;
+    var c = JSON.parse(raw);
+    if(!c || !c.d || c.d.status !== 'ok' || Date.now() - c.ts > 60*60*1000) return null;
+    return c;
+  }catch(e){ return null; }
+}
+function panelGeminiCacheSet(addr, repairs, d, fallback){
+  try{ localStorage.setItem(panelGeminiCacheKey(addr, repairs), JSON.stringify({ ts: Date.now(), d: d, fallback: !!fallback })); }catch(e){}
 }
 function runPanelGemini(out, subjFacts, runPhone) {
   try { runPanelGeminiInner(out, subjFacts, runPhone); } catch (e) { /* second read must never break comps */ }
@@ -3619,6 +3638,13 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
     out.geminiListing = { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
     renderContactPanel();
   });
+  var cachedGemini = panelGeminiCacheGet(out.address, out.repairs);
+  if (cachedGemini) {
+    out.gemini = (out.geminiFallback || cachedGemini.fallback)
+      ? Object.assign({}, cachedGemini.d, { confidence: 'low' }) : cachedGemini.d;
+    renderContactPanel();
+    return;
+  }
   fetch('/.netlify/functions/gemini-comps', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -3628,6 +3654,10 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
       sales: sales, repairs: out.repairs, systemArv: out.arv || null,
     }),
   }).then(function (r) { return r.json(); }).then(function (d) {
+    if (d && d.status === 'ok') {
+      if (out.geminiFallback) d.confidence = 'low';
+      panelGeminiCacheSet(out.address, out.repairs, d, out.geminiFallback);
+    }
     /* Thread switch / newer run mid-flight: never write another
        thread's panel — same guard as the stamp. */
     if (!state.selectedThread || state.selectedThread.phone !== runPhone) return;
