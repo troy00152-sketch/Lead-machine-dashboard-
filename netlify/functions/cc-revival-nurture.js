@@ -310,6 +310,10 @@ function optOutKeyword(body) {
   const raw = String(body == null ? '' : body).trim().toLowerCase();
   const t = raw.toUpperCase().replace(/[^A-Z]/g, '');
   if (OPT_OUT_KEYWORDS.includes(t)) return t;
+  // Dec 12, 2026 — NANCY GAGLIANO "I got your Nancy hanging !\n🛑"
+  // never sealed: word patterns can't see a stop-sign emoji. Stop /
+  // no-entry / prohibited emoji anywhere seals at the adapter too.
+  if (/🛑|⛔|🚫/u.test(raw)) return 'STOP-SIGN';
   // Dec 12, 2026 — HARRIETT LUCAS "Lose my number OUT" never sealed:
   // the keyword was not the entire body and no phrase pattern existed.
   // Lose/delete/remove/erase/drop my|this number|info seals at the

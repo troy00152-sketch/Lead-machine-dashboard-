@@ -60,6 +60,19 @@ function isLoseNumberOptOut(text) {
   return true;
 }
 
+// Dec 12, 2026 — NANCY GAGLIANO (Birmingham, 4932 Avenue I) inbound
+// 6:27 PM ET "I got your Nancy hanging !\n🛑" drew NO seal and no
+// reply: every opt-out pattern is word-based, normalize() keeps the
+// emoji but nothing matches it, and the bare-keyword check strips
+// non-letters so the garbled words never equal a keyword. A stop
+// sign / no-entry / prohibited emoji anywhere in the reply is a
+// hard opt-out — the seller is saying STOP without the word.
+// Benign emoji (👍, 🏠) never match.
+const STOP_SIGN_RE = /🛑|⛔|🚫/u;
+function isStopSignOptOut(rawText) {
+  return STOP_SIGN_RE.test(String(rawText || ''));
+}
+
 // Wrong-number / not-an-owner patterns (no sold language — that lives in
 // NOT_OWNER_SOLD_PATTERNS below so the not-sold-yet guard can suppress it).
 const NOT_OWNER_PATTERNS = [
@@ -270,6 +283,7 @@ function isOptOut(rawText) {
   if (!text) return false;
   const bare = text.replace(/[^a-z]/g, '');
   if (SINGLE_WORD_OPTOUT.has(bare)) return true;
+  if (isStopSignOptOut(rawText)) return true;
   if (isLoseNumberOptOut(text)) return true;
   if (isOnlyTimeWindowRestriction(text)) return false;
   return OPTOUT_PATTERNS.some((re) => re.test(text));
@@ -294,6 +308,7 @@ function isHardOptOut(rawText) {
   if (!text) return false;
   const bare = text.replace(/[^a-z]/g, '');
   if (SINGLE_WORD_OPTOUT.has(bare)) return true;
+  if (isStopSignOptOut(rawText)) return true;
   if (isLoseNumberOptOut(text)) return true;
   if (isOnlyTimeWindowRestriction(text)) return false;
   return HARD_OPTOUT_PATTERNS.some((re) => re.test(text));
@@ -1132,6 +1147,10 @@ function isReaction(rawText) {
 }
 
 function classifyInbound(rawText, history, opts) {
+  // Stop-sign emoji seals BEFORE the reaction branch: a bare 🛑 is
+  // emoji-only, so isReaction would silence it without the DND seal
+  // (Nancy Gagliano family, Dec 12, 2026).
+  if ((!opts || opts.optout !== false) && isStopSignOptOut(rawText)) return { verdict: 'silence-dnd', category: 'opt-out' };
   if (isReaction(rawText)) return { verdict: 'silence', category: 'reaction' };
   // Own other property (Dec 8, 2026, Maher Qashou): declining the
   // texted house while offering their OWN other property is a live
@@ -2256,6 +2275,7 @@ module.exports = {
   classifyInbound,
   isOptOut,
   isHardOptOut,
+  isStopSignOptOut,
   isNotOwner,
   isIdentityDenial,
   isSoldNotForSale,
