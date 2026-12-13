@@ -623,6 +623,25 @@ class CcClient {
     return { id: key, tags: cur };
   }
 
+  // Dec 12, 2026 (make-me-an-offer LOI): stamp the Gemini ARV/MAO/LAO
+  // the LOI used onto the enrollment pricing trio — the same fields
+  // getContact reads back as customFields — so a seller counter can
+  // be answered within MAO and the panel shows the LOI's numbers.
+  async stampPricing(contactId, pricing, event) {
+    const key = keyOf(contactId);
+    const { es, rec } = await this._ensureEnrollment(key, event);
+    const cur = (rec.pricing && typeof rec.pricing === 'object') ? rec.pricing : {};
+    const next = { ...cur };
+    for (const k of ['arv', 'mao', 'lao']) {
+      const v = pricing && Number(pricing[k]);
+      if (Number.isFinite(v) && v > 0) next[k] = Math.round(v);
+    }
+    rec.pricing = next;
+    rec.updatedAt = this._now();
+    await writeJson(es, key, rec);
+    return { id: key, pricing: next };
+  }
+
   // ---- conversations ----
   async findConversationId(contactId, event) {
     const key = keyOf(contactId);

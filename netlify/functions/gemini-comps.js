@@ -185,9 +185,10 @@ function buildPrompt(subject, sales, opts) {
   lines.push('- Flag asking price unsafe at repairs figure.');
   lines.push('- ARV = after-repair renovated retail value. Distressed/as-is sales are NOT ARV; name separately.');
   lines.push('- Retail vs distressed split: show both, explain gap + any difference from Command Center ARV briefly.');
+  lines.push('- LOT AUTO-DETECT (Dec 12, 2026): if the subject is vacant land / a lot with no house, set isLot=true and price off sold-lot land sales only (repairs $0). A house is isLot=false.');
   lines.push('');
   lines.push('Reply with ONLY this JSON object, no markdown, no extra text:');
-  lines.push('{"arv": <single number>, "arvLow": <number>, "arvHigh": <number>, "confidence": "high|medium|low", "best3": [{"address": "...", "amount": <number>, "why": "one short line"}], "excluded": [{"address": "...", "reason": "one short line"}], "basis": "renovated retail|distressed|mixed", "distressedRead": "<one line: distressed/as-is sales read if different from ARV, else empty>", "unsafe": "<one line if the asking/considered price is unsafe, else empty string>", "verify": ["max 3 short items"], "read": "<1-2 plain sentences>"}');
+  lines.push('{"arv": <single number>, "arvLow": <number>, "arvHigh": <number>, "confidence": "high|medium|low", "best3": [{"address": "...", "amount": <number>, "why": "one short line"}], "excluded": [{"address": "...", "reason": "one short line"}], "basis": "renovated retail|distressed|mixed", "distressedRead": "<one line: distressed/as-is sales read if different from ARV, else empty>", "unsafe": "<one line if the asking/considered price is unsafe, else empty string>", "verify": ["max 3 short items"], "read": "<1-2 plain sentences>", "isLot": <true if vacant land/no house, else false>}');
   return lines.join('\n');
 }
 
@@ -228,6 +229,7 @@ function parseRead(text) {
     verify: (Array.isArray(j.verify) ? j.verify : []).slice(0, 6).map((v) => String(v).slice(0, 200)),
     read: String(j.read || '').slice(0, 900),
     listing: parseListing(j.listing),
+    isLot: j.isLot === true,
   };
 }
 
@@ -379,7 +381,7 @@ function buildShortGroundingPrompt(subject, opts) {
     'Use Google Search: recent recorded sales near ' + s.address + ' (same ZIP, last 12 mo). Only sales actually found; never invent.',
     (s.beds != null || s.baths != null) ? 'Subject: ' + (s.beds != null ? s.beds : '?') + ' bed / ' + (s.baths != null ? s.baths : '?') + ' bath' + (s.sqft ? ', ' + s.sqft + ' sqft' : '') + (s.isLot ? ', VACANT LOT' : '') : '',
     'Exact bed/bath first, close sqft, exclude distressed/outliers. ARV = renovated retail value, ALWAYS a number (widen/adjust if thin, low confidence).',
-    'Reply ONLY this JSON, keep it SHORT: {"arv":<number>,"arvLow":<number>,"arvHigh":<number>,"confidence":"low","best3":[{"address":"...","amount":<number>,"why":"short"}],"excluded":[],"basis":"mixed","distressedRead":"","unsafe":"","verify":[],"read":"one sentence"}',
+    'Reply ONLY this JSON, keep it SHORT: {"arv":<number>,"arvLow":<number>,"arvHigh":<number>,"confidence":"low","best3":[{"address":"...","amount":<number>,"why":"short"}],"excluded":[],"basis":"mixed","distressedRead":"","unsafe":"","verify":[],"read":"one sentence","isLot":<true if vacant land/no house, else false>}',
   ].filter(Boolean).join('\n');
 }
 
@@ -602,6 +604,11 @@ exports.handler = async (event) => {
   subject.sqft = num(subject.sqft); subject.yearBuilt = num(subject.yearBuilt);
   subject.isLot = subject.isLot === true;
   const sales = trimSales((Array.isArray(body.sales) ? body.sales : []).map(cleanSale).filter(Boolean));
+  // Dec 12, 2026 (make-me-an-offer bot): the bot hook budget is 22s
+  // end-to-end, so the bot caps this call (body.budgetMs). Clamped so
+  // a caller can only shorten, never stretch past the Netlify-safe
+  // TOTAL_BUDGET_MS the pages already run on.
+  const budgetMs = Math.max(5000, Math.min(TOTAL_BUDGET_MS, num(body.budgetMs) || TOTAL_BUDGET_MS));
   const repairs = subject.isLot ? 0 : (num(body.repairs) != null ? Math.max(0, num(body.repairs)) : 30000);
   const opts = {
     repairs,
@@ -615,7 +622,7 @@ exports.handler = async (event) => {
 
   if (body.mode === 'trulia') {
     if (!apiKey) return json(200, corsHeaders, { status: 'error', mode: 'trulia', url: null });
-    const r = await tryTrulia(apiKey, subject.address, Date.now() + TOTAL_BUDGET_MS);
+    const r = await tryTrulia(apiKey, subject.address, Date.now() + budgetMs);
     return json(200, corsHeaders, { status: r.url ? 'ok' : 'not-found', mode: 'trulia', url: r.url, model: r.model || null, attempts: r.attempts });
   }
 
@@ -627,7 +634,7 @@ exports.handler = async (event) => {
         listing: { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' },
         diag: 'live search: GEMINI_API_KEY missing in Netlify' });
     }
-    const r = await tryListing(apiKey, subject.address, Date.now() + TOTAL_BUDGET_MS);
+    const r = await tryListing(apiKey, subject.address, Date.now() + budgetMs);
     if (!r.listing) {
       return json(200, corsHeaders, { status: 'error', mode: 'listing',
         listing: { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' },
@@ -641,7 +648,7 @@ exports.handler = async (event) => {
   // RACE: fed-sales flash (fast, ~5% close tested) vs Pro grounding
   // (live county/web). First ok read wins, labeled. Sequential order
   // timed out live Dec 11 10:04 PM ET — never again.
-  const deadline = Date.now() + TOTAL_BUDGET_MS;
+  const deadline = Date.now() + budgetMs;
   let mode = null; let read = null; let model = null; let sources = []; let dropped = [];
   let groundingAttempts = []; let fedAttempts = []; let fedResult = null;
   const racers = [];
@@ -653,7 +660,7 @@ exports.handler = async (event) => {
         { role: 'user', content: buildPrompt(subject, sales, Object.assign({ grounding: false }, opts)) },
       ],
       engine: 'gemini', maxTokens: MAX_TOKENS,
-      timeoutMs: TOTAL_BUDGET_MS - 500,
+      timeoutMs: budgetMs - 500,
       thinkingLevel: 'low', googleTokenFloor: MAX_TOKENS,
     }).then((result) => {
       fedResult = result; fedAttempts = result.attempts || [];
@@ -697,7 +704,11 @@ exports.handler = async (event) => {
   if (winner.kind === 'grounding') { mode = 'grounding'; sources = winner.sources || []; }
   else { mode = 'fed-sales'; dropped = winner.dropped || []; }
 
-  const math = offerMath(read.arv, repairs);
+  // Lot auto-detect: subject hint OR the read itself says vacant
+  // land — repairs drop to $0 and MAO/LAO recompute server-side.
+  const isLot = subject.isLot === true || read.isLot === true;
+  const repairsEff = isLot ? 0 : repairs;
+  const math = offerMath(read.arv, repairsEff);
   const listing = gateListing(read.listing, subject.address, mode);
   return json(200, corsHeaders, {
     status: 'ok',
@@ -710,8 +721,9 @@ exports.handler = async (event) => {
     salesFed: sales.length,
     groundingAttempts, diag: diagLine(groundingAttempts, fedAttempts),
     droppedInvented: dropped,
-    subject: { address: subject.address, beds: subject.beds, baths: subject.baths, sqft: subject.sqft, isLot: subject.isLot },
-    repairs,
+    subject: { address: subject.address, beds: subject.beds, baths: subject.baths, sqft: subject.sqft, isLot },
+    isLot,
+    repairs: repairsEff,
     arv: read.arv, arvLow: read.arvLow, arvHigh: read.arvHigh,
     confidence: read.confidence,
     best3: read.best3, excluded: read.excluded,

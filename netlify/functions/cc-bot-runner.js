@@ -372,12 +372,14 @@ function buildHandler(log, lambdaEvent, callOverrides) {
   const llm = ov && ov.llm ? ov.llm : createLlm(config);
   const deps = { config, hl, llm, logger: { log } };
   if (ov && ov.now) deps.now = ov.now;
-  // AUTO-LOI trigger (Dec 3, 2026, Troy): the handler's step 8.65.1
-  // calls deps.offerLoi.getComps / .sendLoi when a seller says "make
-  // me an offer". Tests inject a stub via overrides (ov.offerLoi);
-  // production builds the real wiring (Realie comps + the Mailgun LOI
-  // lane, in-process). Either way the trigger fails closed without
-  // it — a missing dep means no LOI attempt, never a crash.
+  // MAKE-ME-AN-OFFER flow (Dec 12, 2026, Troy): the handler's step
+  // 8.65.0 calls deps.offerLoi.getOfferNumbers when a seller says
+  // "make me an offer" — Gemini comps + listing check in-process,
+  // LOI back by SMS in the seller's thread. Tests inject a stub via
+  // overrides (ov.offerLoi); production builds the real wiring.
+  // Capture (Suggest / dry-run) keeps the real Gemini call so the
+  // preview shows real numbers, while the SMS itself is captured —
+  // nothing is sent. Fails closed without the dep, never a crash.
   try {
     deps.offerLoi = (ov && ov.offerLoi) || require('./cc-offer-loi.js').buildOfferLoi(log, lambdaEvent);
   } catch (e) {

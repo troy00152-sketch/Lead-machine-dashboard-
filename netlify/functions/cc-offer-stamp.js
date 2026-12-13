@@ -77,6 +77,8 @@ async function recordOffer(event, input) {
     }
     const entry = {
       amount: Math.round(amount), channel, sentAt,
+      ...(Number(r.arv) > 0 ? { arv: Math.round(Number(r.arv)) } : {}),
+      ...(Number(r.mao) > 0 ? { mao: Math.round(Number(r.mao)) } : {}),
       source: str(r.source) || 'command-center',
     };
     const s = makeStore(event);

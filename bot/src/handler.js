@@ -88,6 +88,7 @@ const { matchObjection } = require('./objections');
 const { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, resolveNamedDay, resolveDayFromHistory, findBareTimePickSlot, buildInSchedulePickSlot, resolveNamedMonth, resolveSchedulingMonth, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, ashleyLabel, formatSlot, parseCounterTimes, findCounterTimeSlot, inWindowHour24, etDateParts, matchOfferedPick, resolveDaypartWindow, spreadWindowSlots, sellerChoseSlot } = require('./booking');
 const { ensureLeadOpportunity } = require('./pipeline');
 const wf = require('./wordfilter');
+const { isMakeOfferAsk, loiAlreadySent, loiSentAmount, parseNamedAsk, counterDecision, buildLoiSms, buildCounterSms, buildLoiPointerSms } = require('./offer-loi');
 
 // NO-RESCHEDULE acknowledgment (Oct 24, 6:12 PM, Troy): the bot ONLY
 // books. A booked seller's change request is acknowledged and the booking
@@ -973,6 +974,27 @@ function createHandler(deps) {
     // seller gets the existing no-number behavior (strike flow /
     // deflection / Troy handoff), exactly as a contact with no prices.
     const ballpark = getVerifiedPrice(contact, config) ? getBallpark(contact, config) : null;
+
+    // 8.0 — MAKE-ME-AN-OFFER early start (Dec 12, 2026, Troy): exact
+    // "make me an offer" variants run Gemini comps + the listing
+    // check AUTOMATICALLY. Started here — after every seal/silence/
+    // booked path above (steps 6-7.6) and the no-property gate — so
+    // Gemini runs in parallel with the slot fetches below instead of
+    // stacking on top of them inside the 22s hook budget. Awaited at
+    // step 8.65. No LOI already in the thread = no duplicate run.
+    const cityStateZip = [String(contact.city || '').trim(),
+      [String(contact.state || '').trim(), String(contact.postalCode || '').trim()].filter(Boolean).join(' ')]
+      .filter(Boolean).join(', ');
+    const fullPropertyAddress = [propertyAddress, cityStateZip].filter(Boolean).join(', ');
+    let offerNumbersPromise = null;
+    if (isMakeOfferAsk(inboundText) && !loiAlreadySent(history)
+      && deps && deps.offerLoi && typeof deps.offerLoi.getOfferNumbers === 'function') {
+      const lotHint = (Array.isArray(contact.tags) ? contact.tags : [])
+        .some((t) => /^(vacant[- ]land|vacant[- ]lot)$/i.test(String(t).trim()));
+      offerNumbersPromise = Promise.resolve()
+        .then(() => deps.offerLoi.getOfferNumbers(fullPropertyAddress, { isLot: lotHint }))
+        .catch((e) => { log(`make-offer comps failed: ${e.message}`); return null; });
+    }
     let slots = [];
     try {
       slots = await getOfferSlots(hl, config, now());
@@ -1811,6 +1833,85 @@ function createHandler(deps) {
     // times rather than daytime times outside their window (Nov 9
     // doctrine), and zero slots with no window falls back to asking
     // when works — never a deferral, never invented times.
+    // 8.65.0 — DEDICATED MAKE-ME-AN-OFFER -> GEMINI COMPS -> LOI SMS
+    // (Dec 12, 2026, Troy): exact "make me an offer" variants end the
+    // condition deflection. Gemini comps (started at step 8.0, in
+    // parallel with slots) + listing check already ran; the LOI goes
+    // out by SMS in this thread, signed Direct Property Buyers, at
+    // the LAO. Listed = PASS + silence, no LOI. One LOI per thread —
+    // a repeat ask gets a pointer, never a duplicate. Gemini down +
+    // a verified price on file = LOI at that LAO. Neither = fall
+    // through to the existing ack+qualify below; no number invented.
+    if (isMakeOfferAsk(inboundText)) {
+      if (loiAlreadySent(history)) {
+        const pointerText = buildLoiPointerSms({ amount: loiSentAmount(history) });
+        try {
+          await hl.sendSms({ contactId: evt.contactId, conversationId, message: pointerText, fromNumber: replyFromNumber, replyTo: inboundId });
+        } catch (e) {
+          log(`send failed for ${evt.contactId}: ${e.message}`);
+          return respond(200, 'send-failed');
+        }
+        log(`outcome=make-offer-loi-pointer action=loi-pointer booked=false moved=false cancelled=false`);
+        return respond(200, 'make-offer-loi-pointer');
+      }
+      let numbers = offerNumbersPromise ? await offerNumbersPromise : null;
+      if (numbers && numbers.code === 'listed') {
+        if (!guardOn('listed')) {
+          logGuardrailBypassed('listed', evt.contactId, 'gemini listing PASS ignored');
+          numbers = null;
+        } else {
+          log(`make-offer listed PASS for ${evt.contactId}: ${(numbers.listing && numbers.listing.label) || 'listed'} — silence, no LOI`);
+          return applySilenceWithDnd(evt.contactId, 'listed');
+        }
+      }
+      if (!numbers || !numbers.ok) {
+        const vp = getVerifiedPrice(contact, config);
+        if (vp) {
+          numbers = { ok: true, source: 'verified-on-file', arv: vp.arv, mao: vp.mao, lao: vp.lao, repairs: null, isLot: false, confidence: 'verified', listing: { status: 'verified-clear', listed: false } };
+        }
+      }
+      if (numbers && numbers.ok) {
+        const loiText = buildLoiSms({
+          firstName: contact.firstName || String(contact.name || '').split(/\s+/)[0] || '',
+          address: fullPropertyAddress,
+          amount: numbers.lao,
+          now: now(),
+          timeZone: config.timezone,
+        });
+        try {
+          await hl.sendSms({ contactId: evt.contactId, conversationId, message: loiText, fromNumber: replyFromNumber, replyTo: inboundId });
+        } catch (e) {
+          log(`send failed for ${evt.contactId}: ${e.message}`);
+          return respond(200, 'send-failed');
+        }
+        // Stamp ARV/MAO/LAO on the contact so a seller counter can be
+        // answered within MAO (step 8.654) and the panel shows the
+        // same numbers the LOI used. Best-effort: the send stands.
+        try {
+          if (typeof hl.stampPricing === 'function') {
+            await hl.stampPricing(evt.contactId, { arv: numbers.arv, mao: numbers.mao, lao: numbers.lao });
+          }
+        } catch (e) { log(`pricing stamp failed (LOI stands): ${e.message}`); }
+        try { await hl.addTags(evt.contactId, ['loi-sent']); } catch (e) { log(`loi-sent tag failed: ${e.message}`); }
+        try {
+          if (deps && typeof deps.recordOffer === 'function') {
+            await deps.recordOffer({
+              phone: contact.phone || evt.contactId,
+              name: contact.name || '',
+              address: contact.address1 || '',
+              city: contact.city || '', state: contact.state || '',
+              zip: contact.postalCode || '',
+              amount: numbers.lao, arv: numbers.arv, mao: numbers.mao, channel: 'sms',
+              sentAt: +now(), source: 'bot-make-offer-loi',
+            });
+          }
+        } catch (e) { log(`offer stamp failed (LOI stands): ${e.message}`); }
+        log(`outcome=make-offer-loi action=make-offer-loi lao=${numbers.lao} mao=${numbers.mao} arv=${numbers.arv} source=${numbers.source} isLot=${!!numbers.isLot} repairs=${numbers.repairs} listing=${(numbers.listing && numbers.listing.status) || 'unknown'} confidence=${numbers.confidence} booked=false moved=false cancelled=false`);
+        return respond(200, 'make-offer-loi');
+      }
+      log(`make-offer comps unavailable for ${evt.contactId} — falling through to ack+qualify, no number invented`);
+    }
+
     if (isPriceAsk(inboundText)) {
       const verifiedPrice = getVerifiedPrice(contact, config);
       if (verifiedPrice) {
@@ -1879,6 +1980,43 @@ function createHandler(deps) {
       }
       log(`outcome=make-offer action=make-offer booked=false moved=false cancelled=false`);
       return respond(200, 'make-offer');
+    }
+
+    // 8.654 — LOI COUNTER, only within MAO (Dec 12, 2026, Troy):
+    // after our LOI is out, a seller naming their number gets a
+    // straight answer capped at MAO — accept at/below MAO, counter
+    // at the midpoint capped at MAO, never a dollar above it. No
+    // MAO on file = no counter number (falls to 8.655 ack+qualify).
+    // A named price with NO LOI out is not a counter and never
+    // triggers this (Dec 10 Suzanna rule stands).
+    if (loiAlreadySent(history) && !isMakeOfferAsk(inboundText)) {
+      const ask = parseNamedAsk(inboundText);
+      const bpCounter = getBallpark(contact, config);
+      const decision = ask ? counterDecision({ ask, mao: bpCounter && bpCounter.mao, lao: loiSentAmount(history) || (bpCounter && bpCounter.lao) }) : null;
+      if (decision) {
+        const counterText = buildCounterSms({ decision });
+        try {
+          await hl.sendSms({ contactId: evt.contactId, conversationId, message: counterText, fromNumber: replyFromNumber, replyTo: inboundId });
+        } catch (e) {
+          log(`send failed for ${evt.contactId}: ${e.message}`);
+          return respond(200, 'send-failed');
+        }
+        try {
+          if (deps && typeof deps.recordOffer === 'function') {
+            await deps.recordOffer({
+              phone: contact.phone || evt.contactId,
+              name: contact.name || '',
+              address: contact.address1 || '',
+              city: contact.city || '', state: contact.state || '',
+              zip: contact.postalCode || '',
+              amount: decision.amount, mao: bpCounter.mao, channel: 'sms',
+              sentAt: +now(), source: 'bot-loi-counter',
+            });
+          }
+        } catch (e) { log(`offer stamp failed (counter stands): ${e.message}`); }
+        log(`outcome=loi-counter action=loi-counter ask=${ask} amount=${decision.amount} mao=${bpCounter.mao} decision=${decision.action} booked=false moved=false cancelled=false`);
+        return respond(200, 'loi-counter');
+      }
     }
 
     // 8.655 — seller-named price (Dec 10, 2026, Troy correction —

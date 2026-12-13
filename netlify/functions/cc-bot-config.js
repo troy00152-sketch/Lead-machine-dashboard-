@@ -546,6 +546,7 @@ async function runDryRun(body, event) {
       address1: String(contact.address1 || contact.address || '123 Test Street'),
       city: String(contact.city || 'Greenville'),
       state: String(contact.state || 'NC'),
+      postalCode: String(contact.postalCode || contact.zip || ''),
       market: String(contact.market || 'carolina'),
       tags: ['dry-run-test'],
       stage: 'sent',

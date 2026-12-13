@@ -1,79 +1,123 @@
 'use strict';
 
-// cc-offer-loi.js — dashboard-side wiring for the bot's AUTO-LOI trigger
-// (Dec 3, 2026, Troy: "make me an offer" sends the LOI automatically).
-// The brain (bot/src/offer-loi.js + handler step 8.65.1) decides WHEN
-// and WHETHER; this module is the HOW — two injectable calls the
-// runner hands the handler as deps.offerLoi:
+// cc-offer-loi.js — dashboard-side wiring for the bot's dedicated
+// make-me-an-offer flow (Dec 12, 2026, Troy: "make me an offer" ->
+// Gemini comps -> LOI by SMS in the seller's thread; the condition
+// deflection ends). The brain (bot/src/offer-loi.js + handler step
+// 8.65) decides WHEN and WHETHER; this module is the HOW:
 //
-//   getComps(address) -> {ok, bestCount, propertyType, bestAmounts} —
-//     a fresh verified-comps pull through the Realie engine (realie-comps.js,
-//     in-process, same call the Comps tab / Run Comps button makes).
-//     The engine caches by address in Blobs, so a recent Run Comps
-//     for the same address is a cache hit (0 tokens); a fresh pull
-//     costs ~$0.15 on Realie on-demand. Never touches the PropertyReach
-//     API 1,000 (total ban) — and never needs to: the data-api leg is
-//     dead (pool 0) and the trigger does not use it.
-//   sendLoi({...}) -> {ok} | {ok:false, code} — the existing LOI lane
-//     (cc-email-loi-send.js, Mailgun), called in-process. The lane
-//     enforces its own gates (listingVerified, pricing, suppression,
-//     warmup/plan cap, touch dedupe, CRM LAO cross-check); this module
-//     adds the pre-flight: the lane must be LIVE with a Mailgun key
-//     and cap remaining, or the send is not attempted at all. Troy is
-//     CC'd on every auto-sent LOI (TROY_CC_EMAIL below).
+//   getOfferNumbers(address, opts) -> {ok, arv, mao, lao, repairs,
+//     isLot, confidence, source:'gemini', listing}
+//     | {ok:false, code:'listed', listing}
+//     | {ok:false, code:'comps_unavailable'}
+//     Gemini is the comps engine (Troy, Dec 12): one in-process
+//     gemini-comps call (live-search grounding, always numbers,
+//     $30,000 repairs houses / $0 lots, lot auto-detect) raced in
+//     PARALLEL with the dedicated Gemini listing check — the same
+//     two calls the Comps tab / Run Comps button make. Realie is
+//     capped and is NOT called here; no PropertyReach credits, ever.
+//     Listed (exact-address gate in gemini-comps) = PASS, no LOI.
+//     Budget: the bot hook is 22s end-to-end, so both calls carry
+//     budgetMs (default 15s) and run at once, never in series.
 //
-// Fail closed throughout: a missing runner secret, a non-live lane, a
-// missing Mailgun key, a comps failure, or any throw returns
-// {ok:false, ...} — the handler then sends the priced-offer text
-// exactly as today and no LOI goes out. Nothing here flips MAIL_MODE
-// (env only), never invents a number, never sends without the
-// listingVerified flag the handler computed.
+//   sendLoi({...}) — the older Mailgun email LOI lane, kept for
+//     compatibility only. The make-offer flow does NOT use it: the
+//     LOI goes by SMS in the seller's own thread (handler step 8.65).
 //
-// Tests inject fakes via buildOfferLoi(log, lambdaEvent, {realieHandler,
-// loiHandle, env}) — see standalone-build/tests/cc-offer-loi-test.js.
+// Fail closed: a comps failure or any throw returns {ok:false} — the
+// handler then falls back (verified price on file, else the existing
+// ack+qualify reply) and no number is invented. A listing check that
+// cannot answer reads 'not-checked' and does NOT block the LOI
+// (unknown is not listed; Troy: always numbers, no stall) — the
+// handler logs it loudly on every such send.
+//
+// Tests inject fakes via buildOfferLoi(log, lambdaEvent,
+// {geminiHandler, loiHandle, env}) — see
+// standalone-build/tests/cc-offer-loi-test.js.
 
-const TROY_CC_EMAIL = 'Troy00152@gmail.com'; // Troy's email — CC'd on every auto-sent LOI.
+const TROY_CC_EMAIL = 'Troy00152@gmail.com'; // Troy's email — CC'd on the legacy email LOI lane.
+const BOT_COMPS_BUDGET_MS = 15000;
 
 function buildOfferLoi(log, lambdaEvent, injected) {
   const deps = injected || {};
   const env = deps.env || process.env;
-  const realieHandler = deps.realieHandler || require('./realie-comps.js').handler;
-  const loiHandle = deps.loiHandle || require('./cc-email-loi-send.js')._test.handle;
+  const geminiHandler = deps.geminiHandler || require('./gemini-comps.js').handler;
+  const loiHandle = deps.loiHandle
+    || (() => { try { return require('./cc-email-loi-send.js')._test.handle; } catch (e) { return null; } })();
   const say = (...a) => { try { (log || console.log)(...a); } catch (e) { /* logging never breaks the trigger */ } };
 
-  // Fresh verified comps for one address. Returns the gates' inputs
-  // only — bestCount (verified best list length) + propertyType +
-  // bestAmounts (the best list's sold amounts, for the lot Land Value
-  // average — computeLandValue in offer-loi.js).
-  async function getComps(address) {
+  async function geminiCall(body) {
+    const res = await geminiHandler({
+      httpMethod: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    let parsed = null;
+    try { parsed = JSON.parse((res && res.body) || '{}'); } catch (e) { parsed = null; }
+    return { statusCode: res && res.statusCode, body: parsed };
+  }
+
+  // Gemini comps + listing check, in parallel, for one address.
+  async function getOfferNumbers(address, opts) {
+    const o = opts || {};
+    const addr = String(address || '').trim();
+    if (!addr) return { ok: false, code: 'comps_unavailable', reason: 'no-address' };
+    const budgetMs = Math.max(5000, Math.min(20000, Number(o.budgetMs) || BOT_COMPS_BUDGET_MS));
     try {
-      const event = Object.assign({}, lambdaEvent || {}, {
-        httpMethod: 'GET',
-        headers: {},
-        queryStringParameters: { address: String(address || '') },
-      });
-      const res = await realieHandler(event);
-      let body = null;
-      try { body = JSON.parse(res.body || '{}'); } catch (e) { body = null; }
-      if (!res || res.statusCode !== 200 || !body || body.matched !== true || !body.comps) {
-        return { ok: false, reason: 'comps_unavailable' };
+      const [compsRes, listingRes] = await Promise.all([
+        geminiCall({
+          subject: { address: addr, isLot: o.isLot === true },
+          repairs: o.isLot === true ? 0 : 30000,
+          budgetMs,
+        }).catch((e) => ({ statusCode: 0, body: null, error: e })),
+        geminiCall({
+          mode: 'listing',
+          subject: { address: addr },
+          budgetMs,
+        }).catch((e) => ({ statusCode: 0, body: null, error: e })),
+      ]);
+
+      const listing = (listingRes.body && listingRes.body.listing)
+        || { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
+      if (listing.listed === true || listing.status === 'listed') {
+        return { ok: false, code: 'listed', listing };
       }
-      const best = Array.isArray(body.comps.best) ? body.comps.best : [];
-      const propertyType = body.property && body.property.propertyType != null
-        ? String(body.property.propertyType) : '';
-      const bestAmounts = best
-        .map((b) => b && b.amount)
-        .filter((a) => typeof a === 'number' && Number.isFinite(a) && a > 0);
-      return { ok: true, bestCount: best.length, propertyType, bestAmounts, source: 'realie' };
+
+      const b = compsRes.body;
+      const arv = b && Number(b.arv);
+      const mao = b && Number(b.mao);
+      const lao = b && Number(b.lao);
+      if (!b || b.status !== 'ok' || !(arv > 0) || !(mao > 0) || !(lao > 0) || lao > mao) {
+        say('cc-offer-loi: gemini comps unavailable status=' + (b && b.status) + ' http=' + compsRes.statusCode);
+        return { ok: false, code: 'comps_unavailable', listing };
+      }
+      // The comps read's own listing gate (grounding mode) can also
+      // prove listed even when the dedicated call missed it.
+      if (b.listing && (b.listing.listed === true || b.listing.status === 'listed')) {
+        return { ok: false, code: 'listed', listing: b.listing };
+      }
+      return {
+        ok: true,
+        source: 'gemini',
+        mode: b.mode || null,
+        arv: Math.round(arv),
+        mao: Math.round(mao),
+        lao: Math.round(lao),
+        repairs: Number(b.repairs) || 0,
+        isLot: b.isLot === true,
+        confidence: b.confidence || 'low',
+        listing,
+      };
     } catch (e) {
-      say('cc-offer-loi: getComps failed: ' + (e && e.message ? e.message : e));
-      return { ok: false, reason: 'comps_unavailable' };
+      say('cc-offer-loi: getOfferNumbers failed: ' + (e && e.message ? e.message : e));
+      return { ok: false, code: 'comps_unavailable' };
     }
   }
 
-  // One LOI through the existing lane. Pre-flight first (status must
-  // read live + key + cap), then the send with Troy CC'd.
+  // Legacy email LOI lane (compat only — see header). Unchanged gates:
+  // pre-flight status must read live + key + cap, Troy CC'd.
   async function sendLoi({ toEmail, ownerName, propertyAddress, offerAmount, listingVerified, contactId }) {
+    if (!loiHandle) return { ok: false, code: 'loi_lane_unavailable' };
     const secret = String((env.CC_LOI_RUNNER_SECRET || '')).trim();
     if (!secret) return { ok: false, code: 'loi_runner_secret_missing' };
     const base = Object.assign({}, lambdaEvent || {}, {
@@ -122,7 +166,7 @@ function buildOfferLoi(log, lambdaEvent, injected) {
     }
   }
 
-  return { getComps, sendLoi, troyCcEmail: TROY_CC_EMAIL };
+  return { getOfferNumbers, sendLoi, troyCcEmail: TROY_CC_EMAIL };
 }
 
-module.exports = { buildOfferLoi, TROY_CC_EMAIL };
+module.exports = { buildOfferLoi, TROY_CC_EMAIL, BOT_COMPS_BUDGET_MS };
