@@ -651,7 +651,6 @@
   <div class="topbar">
     <div>
       <h1>💬 <span>Conversations</span></h1>
-      <small>Seller texts — our own numbers, in the Command Center</small>
     </div>
     <button class="btn small" id="refreshBtn" type="button">↻ Refresh</button>
     <button class="btn small" id="notifBtn" type="button">🔔 <span id="notifCount"></span></button>
@@ -667,19 +666,7 @@
   </div>
   <div id="loadError" class="error hidden"></div>
 
-  <section class="statcards" id="statCards" aria-label="Today by market"></section>
-  <!-- Dec 2, 2026 — Mac layout: the "Updated" timestamp lives here,
-       BELOW the grid. It used to be injected inside #statCards between
-       the All-markets card and the market cards with grid-column:1/-1,
-       which broke the single card row and left row 1 five-sixths empty
-       (the blank middle) — and the block was duplicated, printing the
-       note twice. renderStats writes this div once. -->
-  <div class="note" id="statsUpdated"></div>
-  <!-- Dec 2, 2026 — messages-room round 2: one-line summary bar.
-       Shown only on the Conversations tab at desktop widths, where
-       it replaces the six-card strip (hidden there). Written by
-       renderStats; the full breakdown lives on the Analytics tab. -->
-  <div class="note" id="statsSlim"></div>
+  <!-- Dec 12, 2026 (Troy): header stats writing removed — sent/replies/failed live on KPI/Analytics; conversation list gets the space. -->
 
   <!-- Top tabs (Dec 1, 2026 — fresh parity, HL): Conversations /
        Manual Actions / Snippets / Analytics / Settings. -->
@@ -1530,6 +1517,7 @@ function statCard(label, s) {
 }
 function renderStats() {
   var el = document.getElementById('statCards');
+  if (!el) { if (state.topTab === 'analytics') renderAnalytics(); return; }
   var html;
   // Not loaded yet: placeholders, not zeros — init renders before the
   // first stats scan lands and the page used to flash 0s for ~10s.
