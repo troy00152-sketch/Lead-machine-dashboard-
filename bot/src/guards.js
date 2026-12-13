@@ -278,6 +278,35 @@ function isOnlyTimeWindowRestriction(text) {
   return !/\b(stop|unsubscribe|leave me alone|not interested|not selling|remove me|delete my)\b/.test(rest)
     && !/\b(don'?t|do not|never)\b[^.]*\b(text|contact|call|message|bother)\b/.test(rest);
 }
+// Dec 13, 2026 — CYNTHIA DICKSON (Carolina, 1314 S Creek Rd):
+// inbound 8:55 AM ET "Why don't you call 7742006867" was sealed as
+// opt-out — the don't-call pattern read the SUGGESTION "why don't
+// you call [number]" as the PROHIBITION "don't call". She was asking
+// for a call, not refusing one. A why-don't-you / why-not call|text
+// suggestion clause is stripped before the opt-out patterns run, so
+// it proceeds as a callback-number request. The clause stops at a
+// comma/semicolon so trailing opt-out language still seals, and a
+// clause carrying stop/never/unsubscribe (or bare "again"/"ever"
+// with no number — "why don't you call me again" stays conservative)
+// is never stripped. True prohibitions ("don't call me", "do not
+// text this number", "never call again", "don't you call me again")
+// have no "why" and seal exactly as before.
+const CALLBACK_SUGGESTION_RES = [
+  /\bwhy\s+(?:don'?t|do not)\s+you\s+(?:call|text|message|contact|ring|phone)\b[^.,?!;]*/g,
+  /\bwhy\s+not\s+(?:call|text|message|contact|ring|phone)\b[^.,?!;]*/g,
+];
+function stripCallbackSuggestion(text) {
+  let out = text;
+  for (const re of CALLBACK_SUGGESTION_RES) {
+    out = out.replace(re, (clause) => {
+      if (/\b(stop|never|unsubscribe|leave me alone|not interested|not selling)\b/.test(clause)) return clause;
+      const hasNumber = /\d{7,}|(?:\d{3}[-. ]){2}\d{4}/.test(clause);
+      if (!hasNumber && /\b(again|ever)\b/.test(clause)) return clause;
+      return ' ';
+    });
+  }
+  return out;
+}
 function isOptOut(rawText) {
   const text = normalize(rawText);
   if (!text) return false;
@@ -286,7 +315,7 @@ function isOptOut(rawText) {
   if (isStopSignOptOut(rawText)) return true;
   if (isLoseNumberOptOut(text)) return true;
   if (isOnlyTimeWindowRestriction(text)) return false;
-  return OPTOUT_PATTERNS.some((re) => re.test(text));
+  return OPTOUT_PATTERNS.some((re) => re.test(stripCallbackSuggestion(text)));
 }
 
 // Hard opt-outs: explicit do-not-contact language. These seal even
@@ -311,7 +340,7 @@ function isHardOptOut(rawText) {
   if (isStopSignOptOut(rawText)) return true;
   if (isLoseNumberOptOut(text)) return true;
   if (isOnlyTimeWindowRestriction(text)) return false;
-  return HARD_OPTOUT_PATTERNS.some((re) => re.test(text));
+  return HARD_OPTOUT_PATTERNS.some((re) => re.test(stripCallbackSuggestion(text)));
 }
 
 // Dec 12, 2026 — JOYCE GRIMES (Indianapolis): "Never heard of you or
@@ -1733,9 +1762,15 @@ function sellerEngagedQualify(history, currentText) {
   }
   return false;
 }
-/** Seller explicitly wants a call / times in this message. */
+/** Seller explicitly wants a call / times in this message. Dec 13,
+ * 2026 Cynthia Dickson: "Why don't you call 7742006867" is a
+ * callback-number request — it counts as asking for a call so the
+ * handler offers times / acknowledges the number, one reply. */
 function sellerAsksCall(text) {
-  return /\b(call me|you can call|give me a call|set up a call|quick call|what times|when can (you|he|we)|talk (today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday))\b/i.test(String(text||''));
+  return /\b(call me|you can call|give me a call|set up a call|quick call|what times|when can (you|he|we)|talk (today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday))\b/i.test(String(text||''))
+    || /\bwhy\s+(?:don'?t|do not)\s+you\s+(?:call|text|message|contact|ring|phone)\b/i.test(String(text||''))
+    || /\bwhy\s+not\s+(?:call|text|message|contact|ring|phone)\b/i.test(String(text||''))
+    || /\b(?:call|text|message|ring|phone)\s+me\s+at\s+[\d(]/i.test(String(text||''));
 }
 
 /**
