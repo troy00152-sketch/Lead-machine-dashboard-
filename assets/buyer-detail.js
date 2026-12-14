@@ -172,6 +172,10 @@
     if (pills || opts.verifiedBadge) h += '<div style="margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">' + pills + (opts.verifiedBadge || '') + '</div>';
     h += '<div style="margin-top:10px">';
     h += kvRow('📞 Phone', mbPhoneActions(b));
+    /* Called marker slot (Dec 14, 2026 — Troy): index.html fills
+       this from the Master Buyers called marks (✓ Called + time,
+       Mark called / Undo) for this exact buyer's phone. */
+    h += '<div id="mbCalledBadge" style="margin:6px 0"></div>';
     h += kvRow('📍 City / State / ZIP', place ? esc(place) : '—');
     h += '</div>';
     if (isLandlord(b)) {

@@ -16,6 +16,10 @@
 //   GET  ?action=list&address=...&zip=...   -> { marks, count }
 //   POST {action:'mark',   address, zip, phone, kind:'called'|'texted', manual, name}
 //   POST {action:'unmark', address, zip, phone, kind:'called'|'texted'}
+// Master Buyers scope (Dec 14, 2026 — Troy): scope:'master' uses the
+// one global blob contacted:master-buyers (no subject deal — Troy
+// working the Master Buyers list must see who he already called
+// there). Buyer Match deal marks stay deal-keyed as above.
 'use strict';
 
 const crypto = require('crypto');
@@ -97,6 +101,10 @@ function dealKeyFor(address, zip) {
   const z = String(zip || '').replace(/\D/g, '').slice(0, 5);
   return 'contacted:' + k + '|' + z;
 }
+const MASTER_KEY = 'contacted:master-buyers';
+function keyFor(scope, address, zip) {
+  return scope === 'master' ? MASTER_KEY : dealKeyFor(address, zip);
+}
 function phone10(v) {
   const d = String(v == null ? '' : v).replace(/\D/g, '');
   return d.length === 11 && d.startsWith('1') ? d.slice(1) : d;
@@ -151,7 +159,7 @@ exports.handler = async (event) => {
   const action = body.action || q.action || '';
   const address = body.address || q.address || '';
   const zip = body.zip || q.zip || '';
-  const key = dealKeyFor(address, zip);
+  const key = keyFor(body.scope || q.scope || '', address, zip);
   if (!key) return bad('A subject address is required');
 
   let s;
@@ -175,4 +183,4 @@ exports.handler = async (event) => {
   return bad('Unknown action');
 };
 
-exports._test = { streetKey, dealKeyFor, phone10, applyMark, applyUnmark, calledCount };
+exports._test = { streetKey, dealKeyFor, keyFor, MASTER_KEY, phone10, applyMark, applyUnmark, calledCount };

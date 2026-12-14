@@ -52,5 +52,24 @@ const postIdx = dialer.indexOf("type: 'bm-buyer-called'");
 ok(startIdx > -1 && postIdx > startIdx, 'signal after start accepted, not on panel open');
 ok(html.includes('v=20261212c'), 'iframe cache-bust bumped for new dialer');
 
+// Master Buyers scope (Dec 14, 2026 — Troy: calling from Master
+// Buyers must show ✓ Called there too)
+ok(cc.keyFor('master', '', '') === 'contacted:master-buyers', 'master scope global key, no address needed');
+ok(cc.keyFor('', '2224 W 44th St', '32209') === cc.dealKeyFor('2224 W 44th St', '32209'), 'deal scope unchanged');
+ok(cc.keyFor('master', '2224 W 44th St', '32209') === 'contacted:master-buyers', 'master scope never lands on a deal blob');
+ok(html.includes("source: 'master'") && html.includes("bmCallCtx.source === 'master'"), 'master dial routes to master mark');
+ok(html.includes("source: 'match'"), 'buyer match dial keeps deal mark');
+ok(html.includes('phone !== bmCallCtx.phone'), 'dialed number must match panel buyer exactly');
+ok(html.includes('mbSaveCalledMark(phone, bmCallCtx.name'), 'auto-mark on dialed master call');
+ok(html.includes("scope: 'master'") && html.includes('scope=master'), 'master marks save/load via server store');
+ok(html.includes('data-mb-phone=') && html.includes('mb-called-slot'), 'master rows carry phone + badge slot');
+ok(html.includes('mbApplyContactedMarks();'), 'marks applied on render/pagination');
+const detail = fs.readFileSync(__dirname + '/assets/buyer-detail.js', 'utf8');
+ok(detail.includes('id="mbCalledBadge"'), 'detail called-badge slot');
+ok(html.includes('✓ Mark called') && html.includes('mbToggleCalled'), 'master manual mark/undo in detail');
+// open-no-dial: mbCallBuyer itself must not save a mark
+const mbCall = html.slice(html.indexOf('function mbCallBuyer'), html.indexOf('function closeBmCallPanel'));
+ok(!mbCall.includes('mbSaveCalledMark') && !mbCall.includes('bmSaveMark'), 'opening master panel does not mark — dial only');
+
 console.log(`${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

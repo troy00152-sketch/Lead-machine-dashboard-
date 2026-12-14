@@ -86,8 +86,7 @@ for (const [st, fromLabel] of [['FL', '(904) 561-1969'], ['AL', '(205) 880-9829'
   check('master ' + st + ' text button kept', detail.includes('mbTextBuyer('), true);
 }
 check('index: mbCallBuyer exists', index.includes('function mbCallBuyer('), true);
-check('index: mbCallBuyer opens shared panel, no mark ctx',
-  /function mbCallBuyer[\s\S]{0,400}openBuyerCallPanel\(name \|\| 'Buyer', phoneE164, state \|\| '', null\)/.test(index), true);
+check('index: mbCallBuyer opens shared panel, master mark ctx', index.includes("source: 'master'"), true);
 check('index: panel embeds dialer embed=buyer preset to/from/market',
   index.includes("frame.src = '/dialer.html?embed=buyer&v=20261212c&to=' + encodeURIComponent(last10) + '&from=' + encodeURIComponent(from) + '&market=' + encodeURIComponent(market)"), true);
 check('index: called-mark listener requires mark ctx', index.includes('if (!bmCallCtx) return;'), true);

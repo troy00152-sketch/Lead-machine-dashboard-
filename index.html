@@ -4592,12 +4592,22 @@ window.addEventListener('message', function (e) {
   if (e.origin !== location.origin) return;
   var d = e.data || {};
   if (d.type !== 'bm-buyer-called') return;
-  /* Master Buyers calls set no mark context (no subject deal) — a
-     dial from there must never mark a stale Buyer Match subject. */
+  /* No open-panel context = nothing to mark. The dialed number must
+     match the panel's buyer exactly — a stale signal can never mark
+     the wrong buyer. Opening the panel alone never marks: this
+     fires only when dialer.html confirms the call actually dialed. */
   if (!bmCallCtx) return;
-  var phone = String(d.phone || (bmCallCtx && bmCallCtx.phone) || '').replace(/\D/g, '').slice(-10);
-  if (phone.length !== 10) return;
-  bmSaveMark(phone, 'called', false, (bmCallCtx && bmCallCtx.name) || '');
+  var phone = String(d.phone || bmCallCtx.phone || '').replace(/\D/g, '').slice(-10);
+  if (phone.length !== 10 || phone !== bmCallCtx.phone) return;
+  if (bmCallCtx.source === 'master') {
+    /* Dec 14, 2026 (Troy): a Master Buyers dial shows ✓ Called in
+       Master Buyers. No subject deal, so no Buyer Match deal mark. */
+    mbSaveCalledMark(phone, bmCallCtx.name || '', false);
+  } else {
+    bmSaveMark(phone, 'called', false, bmCallCtx.name || '');
+    /* Shared: a Buyer Match call also shows in Master Buyers. */
+    mbSaveCalledMark(phone, bmCallCtx.name || '', false);
+  }
 });
 function openBuyerProfile(i){
   const b = bmResults[i]; if(!b) return;
@@ -4802,9 +4812,10 @@ function closeBmTextComposer(){
    away from Buyer Match. DNC re-checked here like Text. */
 /* Shared in-page buyer dialer panel (Buyer Match Dec 12 + Master
    Buyers Dec 14, 2026 — Troy: call right here, never deport to the
-   triple-line dialer page). markCtx is set only for Buyer Match,
-   where the called-mark is keyed to the subject deal; Master Buyers
-   passes null so no mark lands on a stale subject. */
+   triple-line dialer page). markCtx names the exact buyer dialed
+   and its source list, so the ✓ Called mark lands on that buyer in
+   that list (Master Buyers marks are global per buyer; Buyer Match
+   marks stay keyed to the subject deal). */
 function openBuyerCallPanel(name, phoneE164, state, markCtx){
   var last10 = String(phoneE164 || '').replace(/\D/g, '').slice(-10);
   if (last10.length !== 10) { toast('No phone on file for this buyer'); return; }
@@ -4828,7 +4839,7 @@ function bmCallBuyer(i, phoneE164){
   if (!ph) { toast('No phone on file for this buyer'); return; }
   if (ph.dnc === true) { toast('📵 DNC — do not call this number'); return; }
   var dealState = (bmSubject && bmSubject.state) || b.state || '';
-  openBuyerCallPanel(b.name || 'Buyer', phoneE164, dealState, { phone: last10, name: b.name || '' });
+  openBuyerCallPanel(b.name || 'Buyer', phoneE164, dealState, { phone: last10, name: b.name || '', source: 'match' });
 }
 /* Master Buyers detail Call button (Dec 14, 2026 — Troy). Same
    in-page panel as Buyer Match, preset to this buyer from the
@@ -4839,7 +4850,8 @@ function bmCallBuyer(i, phoneE164){
 function mbCallBuyer(phoneE164, nameEnc, state){
   var name = '';
   try { name = decodeURIComponent(nameEnc || ''); } catch (e) { name = ''; }
-  openBuyerCallPanel(name || 'Buyer', phoneE164, state || '', null);
+  var last10 = String(phoneE164 || '').replace(/\D/g, '').slice(-10);
+  openBuyerCallPanel(name || 'Buyer', phoneE164, state || '', { phone: last10, name: name || '', source: 'master' });
 }
 function closeBmCallPanel(){
   document.getElementById('bmCallOverlay').style.display = 'none';
@@ -5000,6 +5012,82 @@ async function unverifyBuyer(){
     searchMasterBuyers();
   }catch(e){ msg.textContent = 'Could not remove: ' + e.message; }
 }
+/* ---- Master Buyers "called already" marks (Dec 14, 2026 — Troy:
+   "when I call from here too, it's going to show that I called this
+   buyer already in the master buyers, correct?") Same server store
+   as Buyer Match (cc-buyer-contacted), scope 'master' = one global
+   map keyed by buyer phone, so marks survive refresh/pagination/
+   device. Auto-marked only when a call actually dials from the
+   in-page panel; manual Mark called / Undo in the detail covers
+   personal-phone calls. Called buyers stay in the list, dimmed
+   with a green ✓ Called badge — never hidden. */
+let mbContacted = {};        // phone10 -> {calledAt, manual, name}
+let _mbContactedLoaded = false;
+async function mbLoadContacted(){
+  try {
+    var r = await fetch('/.netlify/functions/cc-buyer-contacted?action=list&scope=master');
+    if (!r.ok) return;
+    var d = await r.json();
+    var merged = Object.assign({}, d.marks || {});
+    Object.keys(mbContacted).forEach(function (ph) { merged[ph] = Object.assign({}, merged[ph] || {}, mbContacted[ph]); });
+    mbContacted = merged;
+    _mbContactedLoaded = true;
+    mbApplyContactedMarks();
+  } catch (e) { /* marks are an aid — a failed load never breaks the list */ }
+}
+function mbCalledBadgeHtml(rec){
+  if (!rec || !rec.calledAt) return '';
+  return '<span class="badge green" style="font-size:11px;font-weight:800">✓ Called ' + esc(bmFmtMarkTime(rec.calledAt)) + '</span>';
+}
+function mbApplyContactedMarks(){
+  document.querySelectorAll('[data-mb-phone]').forEach(function (row) {
+    var phone = row.getAttribute('data-mb-phone') || '';
+    var rec = phone ? mbContacted[phone] : null;
+    var done = !!(rec && rec.calledAt);
+    row.style.opacity = done ? '0.72' : '';
+    row.style.borderLeft = done ? '4px solid var(--green,#22c55e)' : '';
+    var slot = row.querySelector('.mb-called-slot');
+    if (slot) slot.innerHTML = done ? ' ' + mbCalledBadgeHtml(rec) : '';
+  });
+  var detail = document.getElementById('mbCalledBadge');
+  if (detail && window._mbDetailPhone) {
+    var drec = mbContacted[window._mbDetailPhone];
+    var nameEnc = '';
+    try { nameEnc = encodeURIComponent(window._mbDetailName || '').replace(/'/g, '%27'); } catch (e) { nameEnc = ''; }
+    detail.innerHTML = ((drec && drec.calledAt) ? mbCalledBadgeHtml(drec) + ' ' : '')
+      + '<button class="btn small ghost" onclick="mbToggleCalled(\'' + window._mbDetailPhone + '\',\'' + nameEnc + '\')">'
+      + ((drec && drec.calledAt) ? '↩ Undo called' : '✓ Mark called') + '</button>';
+  }
+}
+function mbSaveCalledMark(phone, name, manual){
+  var ph = String(phone || '').replace(/\D/g, '').slice(-10);
+  if (ph.length !== 10) return;
+  var rec = mbContacted[ph] || {};
+  rec.calledAt = Date.now(); rec.manual = !!manual;
+  if (name) rec.name = name;
+  mbContacted[ph] = rec;
+  mbApplyContactedMarks();
+  fetch('/.netlify/functions/cc-buyer-contacted', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'mark', scope: 'master', phone: ph, kind: 'called', manual: !!manual, name: name || '' }) })
+    .then(function (r) { if (!r.ok) throw new Error('mark failed'); })
+    .catch(function () { toast('⚠️ Called mark did not save — it will not survive a refresh'); });
+}
+function mbToggleCalled(phone, nameEnc){
+  var name = '';
+  try { name = decodeURIComponent(nameEnc || ''); } catch (e) { name = ''; }
+  var rec = mbContacted[phone];
+  if (rec && rec.calledAt) {
+    delete rec.calledAt; delete rec.manual;
+    if (!rec.textedAt) delete mbContacted[phone]; else mbContacted[phone] = rec;
+    mbApplyContactedMarks();
+    fetch('/.netlify/functions/cc-buyer-contacted', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'unmark', scope: 'master', phone: phone, kind: 'called' }) })
+      .then(function (r) { if (!r.ok) throw new Error('unmark failed'); })
+      .catch(function () { toast('⚠️ Undo did not save — refresh may bring the mark back'); });
+  } else {
+    mbSaveCalledMark(phone, name, true);
+  }
+}
 async function searchMasterBuyers(){
   const q = (document.getElementById('mbSearch').value || '').toLowerCase().trim();
   const tier = (document.getElementById('mbTier') || {}).value || '';
@@ -5008,6 +5096,7 @@ async function searchMasterBuyers(){
   const verifiedOnly = (document.getElementById('mbVerifiedOnly') || {}).checked || false;
   const data = await loadMasterBuyers();
   const vmap = await loadVerifiedMap();
+  if (!_mbContactedLoaded) mbLoadContacted();
   let results = data;
   if(q){
     results = results.filter(b =>
@@ -5128,10 +5217,11 @@ function renderMasterBuyers(results){
     const propsCell = (typeof BuyerDetail !== 'undefined')
       ? (BuyerDetail.count(b.pc) + ' · ' + BuyerDetail.shortMoney(b.pv))
       : ((b.pc||0) + ' · ' + (b.pv ? '$' + Math.round(b.pv/1000) + 'K' : '—'));
-    html += `<tr id="mbRow-${ri}" style="border-bottom:1px solid var(--line)"><td style="padding:8px">${mbScoreBadge(b)}</td><td style="padding:8px"><span style="cursor:pointer;color:#00d4ff" onclick="mbOpenDetail(${gi})" title="Open buyer detail">${esc(b.n||'—')}</span>${mbVerifiedBadge(b)}${pills ? ' ' + pills : ''}</td><td style="padding:8px">${b.p?esc(formatPhone(b.p)):'—'}</td><td style="padding:8px">${esc(buyBox||'—')}</td><td style="padding:8px">${flipsCell}</td><td style="padding:8px">${esc(b.c||'—')}</td><td style="padding:8px">${esc(b.s||'—')}</td><td style="padding:8px;white-space:nowrap">${propsCell}</td><td style="padding:8px"><button class="btn small" onclick="mbOpenDetail(${gi})" title="Open buyer detail">👁 View</button></td></tr>`;
+    html += `<tr id="mbRow-${ri}" data-mb-phone="${mbDigits(b.p)}" style="border-bottom:1px solid var(--line)"><td style="padding:8px">${mbScoreBadge(b)}</td><td style="padding:8px"><span style="cursor:pointer;color:#00d4ff" onclick="mbOpenDetail(${gi})" title="Open buyer detail">${esc(b.n||'—')}</span>${mbVerifiedBadge(b)}${pills ? ' ' + pills : ''}<span class="mb-called-slot"></span></td><td style="padding:8px">${b.p?esc(formatPhone(b.p)):'—'}</td><td style="padding:8px">${esc(buyBox||'—')}</td><td style="padding:8px">${flipsCell}</td><td style="padding:8px">${esc(b.c||'—')}</td><td style="padding:8px">${esc(b.s||'—')}</td><td style="padding:8px;white-space:nowrap">${propsCell}</td><td style="padding:8px"><button class="btn small" onclick="mbOpenDetail(${gi})" title="Open buyer detail">👁 View</button></td></tr>`;
   }
   html += '</tbody></table>';
   box.innerHTML = html;
+  mbApplyContactedMarks();
   /* Pagination */
   window._mbResults = results;
   let ph = `<span style="font-size:12px;color:var(--muted)">${results.length.toLocaleString()} results · page ${mbPage+1} of ${totalPages}</span><br>`;
@@ -5324,6 +5414,10 @@ function mbOpenDetail(globalIndex){
   body.innerHTML = (typeof BuyerDetail !== 'undefined')
     ? BuyerDetail.detailHtml(b, { rank: globalIndex + 1, total: results.length, globalIndex: globalIndex, verifiedBadge: mbVerifiedBadge(b), portfolioCount: pfCount })
     : '<p style="color:var(--muted)">Buyer detail did not load.</p>';
+  window._mbDetailPhone = mbDigits(b.p);
+  window._mbDetailName = b.n || '';
+  mbApplyContactedMarks();
+  if (!_mbContactedLoaded) mbLoadContacted();
   modal.classList.add('open');
 }
 function mbCloseDetail(){
