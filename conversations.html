@@ -5184,7 +5184,7 @@ function renderComposerFrom() {
   var opts = [];
   if (ourNumbers && Array.isArray(ourNumbers.flat) && ourNumbers.flat.length) {
     opts = ourNumbers.flat.map(function (n) {
-      return { value: n.number, market: n.market, label: fmtPhone(n.number) + (n.market ? ' · ' + (MARKET_LABELS[n.market] || n.market) : ''), title: fmtPhone(n.number) + (n.market ? ' · ' + (MARKET_LABELS[n.market] || n.market) : '') + ' · Local' };
+      return { value: n.number, market: n.market, label: fmtPhone(n.number) + (n.market ? ' · ' + (MARKET_LABELS[n.market] || n.market) : '') + (n.buyer ? ' · Buyer' : ''), title: fmtPhone(n.number) + (n.market ? ' · ' + (MARKET_LABELS[n.market] || n.market) : '') + (n.buyer ? ' · Buyer' : '') + ' · Local' };
     });
     // Market-first (Dec 1, 2026 — Sammy Felts thread): the open
     // thread's market numbers lead the list, so the select can never
@@ -7682,7 +7682,7 @@ function renderDialFrom() {
   var opts = [];
   if (ourNumbers && Array.isArray(ourNumbers.flat) && ourNumbers.flat.length) {
     opts = ourNumbers.flat.map(function (n) {
-      return { value: n.number, market: n.market, label: fmtPhone(n.number) + (n.market ? ' · ' + (MARKET_LABELS[n.market] || n.market) : ''), title: fmtPhone(n.number) + (n.market ? ' · ' + (MARKET_LABELS[n.market] || n.market) : '') + ' · Local' };
+      return { value: n.number, market: n.market, label: fmtPhone(n.number) + (n.market ? ' · ' + (MARKET_LABELS[n.market] || n.market) : '') + (n.buyer ? ' · Buyer' : ''), title: fmtPhone(n.number) + (n.market ? ' · ' + (MARKET_LABELS[n.market] || n.market) : '') + (n.buyer ? ' · Buyer' : '') + ' · Local' };
     });
     // Market-first, same as the composer (Dec 1, 2026): the open
     // thread's market numbers lead, so "Call from" can never rest

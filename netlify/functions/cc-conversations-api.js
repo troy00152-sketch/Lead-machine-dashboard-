@@ -1194,12 +1194,45 @@ function resolveSendFrom(from, threadMarket, sellerPhone, bodyMarket) {
   const want = (market && pools[market] && pools[market][0]) || '';
   const req = String(from || '').trim();
   if (!req) return { from: want || '', overridden: false, market };
+  // Dec 13, 2026 — Troy: "make sure that we could text the buyers."
+  // An explicit BUYER-number pick always wins, whatever the thread
+  // market: picking the 904 on Troy's Carolina thread silently sent
+  // from Carolina seller 252-538-7760 (the guard below), so buyer
+  // replies could never actually leave from the buyer line. Buyer
+  // numbers are deliberate, labeled picks — never a rotation default
+  // — so the Sammy cross-market guard applies to seller numbers only.
+  if (lib && typeof lib.isBuyerNumber === 'function' && lib.isBuyerNumber(req)) {
+    return { from: req, overridden: false, market };
+  }
   const fromMarket = marketOfNumber(req);
   if (market && fromMarket && fromMarket !== market && want) {
     console.error('[cc-conversations-api] send from-number overridden: ' + req + ' (' + fromMarket + ') is not the thread market ' + market + ' — using ' + want);
     return { from: want, overridden: true, market };
   }
   return { from: req, overridden: false, market };
+}
+
+// Dec 13, 2026 — buyer numbers in the picker (Troy order). flat =
+// seller pools + the 4 BUYER_BLAST_SENDERS flagged buyer:true (904
+// already rides the florida pool, so it is flagged in place, never
+// duplicated). numbers (per-market pools) stays seller-only: buyer
+// numbers must never become a seller default or enter rotation.
+function buildNumbersPayload() {
+  const pools = (lib && lib.SENDER_POOLS) || {};
+  const buyers = (lib && lib.BUYER_BLAST_SENDERS) || {};
+  const buyerSet = new Set(Object.values(buyers));
+  const flat = [];
+  for (const [market, numbers] of Object.entries(pools)) {
+    for (const n of numbers || []) {
+      const e = { market, number: n };
+      if (buyerSet.has(n)) e.buyer = true;
+      flat.push(e);
+    }
+  }
+  for (const [market, n] of Object.entries(buyers)) {
+    if (!flat.some((e) => e.number === n)) flat.push({ market, number: n, buyer: true });
+  }
+  return { numbers: pools, flat };
 }
 
 exports.handler = async (event) => {
@@ -2198,12 +2231,7 @@ exports.handler = async (event) => {
     }
 
     if (action === 'numbers') {
-      const pools = (lib && lib.SENDER_POOLS) || {};
-      const flat = [];
-      for (const [market, numbers] of Object.entries(pools)) {
-        for (const n of numbers || []) flat.push({ market, number: n });
-      }
-      return ok({ numbers: pools, flat });
+      return ok(buildNumbersPayload());
     }
 
     if (action === 'stats') {
@@ -2527,6 +2555,7 @@ exports._test = {
   decodeThreadsCursor,
   listVersionOf,
   resolveSendFrom,
+  buildNumbersPayload,
   marketOfNumber,
   marketFromArea,
   setStoreFactory(fn) {
