@@ -4490,7 +4490,8 @@ function bmCallTextButtons(b, ph, i){
    one-to-one Text sends; manual Mark called / Undo covers calls he
    made from his personal phone. Called buyers stay IN the list,
    dimmed with a green badge — never hidden. */
-let bmContacted = {};        // phone10 -> {calledAt, textedAt, manual, name}
+let bmContacted = {};        // phone10 -> {calledAt, textedAt, manual, name} (all scopes merged)
+let bmOwnContacted = {};     // this deal's own marks only — header count scope
 let bmContactedFor = '';     // deal key the loaded marks belong to
 let bmCallCtx = null;        // {phone, name} of the open in-page dialer
 function bmDealMarkKey(){
@@ -4550,8 +4551,11 @@ function bmApplyContactedMarks(){
     var r = bmBuyerMarkRec(b);
     if (r && r.calledAt) called++;
   });
-  Object.keys(bmContacted).forEach(function (p) {
-    if (!countedPhones[p] && bmContacted[p] && bmContacted[p].calledAt) called++;
+  /* Off-page extra counts THIS DEAL's marks only (bmOwnContacted):
+     bmContacted now merges Master + other deals for badge agreement,
+     and counting those would inflate this deal's header. */
+  Object.keys(bmOwnContacted).forEach(function (p) {
+    if (!countedPhones[p] && bmOwnContacted[p] && bmOwnContacted[p].calledAt) called++;
   });
   var countEl = document.getElementById('bmCalledCount');
   if (countEl) countEl.innerHTML = called ? '· <strong style="color:var(--green,#22c55e)">✓ ' + called + ' called</strong>' : '';
@@ -4616,13 +4620,21 @@ function contactedMerge(serverMarks, cache, sessionMarks){
       var m = merged[ph] || (merged[ph] = {});
       if (r.calledAt && (!m.calledAt || r.calledAt > m.calledAt)) { m.calledAt = r.calledAt; m.manual = r.manual; }
       if (r.textedAt && (!m.textedAt || r.textedAt > m.textedAt)) m.textedAt = r.textedAt;
+      if (r.unmarkedAt && (!m.unmarkedAt || r.unmarkedAt > m.unmarkedAt)) m.unmarkedAt = r.unmarkedAt;
       if (r.name) m.name = r.name;
     });
   });
   var tomb = (cache && cache.tomb) || {};
-  Object.keys(tomb).forEach(function (ph) {
+  Object.keys(merged).forEach(function (ph) {
     var m = merged[ph];
-    if (m && m.calledAt && tomb[ph] >= m.calledAt) { delete m.calledAt; delete m.manual; if (!m.textedAt) delete merged[ph]; }
+    /* Server unmarkedAt tombstone (cross-scope merge, Dec 14): an
+       Undo in either list wins over a called mark from the other
+       scope — undone marks never resurrect. Local cache tombstone
+       covers the stale-blob window on this device. */
+    var t = Math.max(tomb[ph] || 0, m.unmarkedAt || 0);
+    if (m.calledAt && t >= m.calledAt) { delete m.calledAt; delete m.manual; }
+    delete m.unmarkedAt;
+    if (!m.calledAt && !m.textedAt) delete merged[ph];
   });
   return merged;
 }
@@ -4639,7 +4651,7 @@ function contactedCacheMark(scopeKey, marks, phones){
 async function bmLoadContacted(){
   var key = bmDealMarkKey();
   if (!key) return;
-  if (bmContactedFor !== key) { bmContacted = {}; bmContactedFor = key; }
+  if (bmContactedFor !== key) { bmContacted = {}; bmOwnContacted = {}; bmContactedFor = key; }
   bmContacted = contactedMerge({}, contactedCacheRead('bm:' + key), bmContacted);
   bmApplyContactedMarks();
   try {
@@ -4647,6 +4659,7 @@ async function bmLoadContacted(){
     if (!r.ok) return;
     var d = await r.json();
     if (bmContactedFor !== key) return; // subject changed mid-fetch
+    bmOwnContacted = d.ownMarks || {};
     bmContacted = contactedMerge(d.marks || {}, contactedCacheRead('bm:' + key), bmContacted);
     contactedCacheWrite('bm:' + key, bmContacted, contactedCacheRead('bm:' + key).tomb);
     bmApplyContactedMarks();

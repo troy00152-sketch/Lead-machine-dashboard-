@@ -23,7 +23,7 @@ rec = cc.applyUnmark(marks, '9043370609', 'called');
 ok(rec && !rec.calledAt && rec.textedAt === 2000, 'undo called keeps texted');
 ok(cc.calledCount(marks) === 0, 'called count back to 0');
 rec = cc.applyUnmark(marks, '9043370609', 'texted');
-ok(rec === null && !marks['9043370609'], 'last unmark removes record');
+ok(rec && rec.unmarkedAt && !rec.calledAt && !rec.textedAt, 'last unmark leaves tombstone, no mark');
 rec = cc.applyMark(marks, '6102235888', 'called', 3000, true, 'Gamin LLC');
 ok(rec.manual === true && cc.calledCount(marks) === 1, 'manual mark (personal-phone call)');
 ok(cc.applyMark(marks, '123', 'called', 1, false) === null, 'bad phone rejected');
@@ -101,7 +101,7 @@ cc.applyBatch(bm2, ['7862770890','7862270890'], 'mark', 'called', 2000, false, '
 ok(bm2['7862270890'].calledAt === 1000, 'cross-mark preserves original called time');
 ok(bm2['7862770890'].calledAt === 2000, 'real dial on exact number updates time');
 cc.applyBatch(bm2, ['7862770890','7862270890','9042810073'], 'unmark', 'called', 3000, false, '');
-ok(Object.keys(bm2).length === 0, 'batch undo removes every number at once');
+ok(cc.calledCount(bm2) === 0 && bm2['7862770890'].unmarkedAt === 3000, 'batch undo tombstones every number at once');
 const bm3 = {}; cc.applyMark(bm3, '9043370609', 'called', 1000, true, 'X', true);
 cc.applyMark(bm3, '9043370609', 'called', 5000, true, 'X', true);
 ok(bm3['9043370609'].calledAt === 1000, 'manual re-mark preserves original time');
@@ -115,5 +115,34 @@ ok(html.includes("contactedMerge(d.marks || {}, contactedCacheRead('master')"), 
 ok(html.includes('contactedCacheMark(\'master\''), 'master mark cached for refresh');
 ok((html.match(/mbLoadContacted\(\);/g) || []).length >= 2 && !html.includes('if (!_mbContactedLoaded) mbLoadContacted'), 'master marks reload on search/detail, not once-only');
 ok(html.includes('preservePhones'), 'client sends preserve list for non-dialed numbers');
-console.log(`${pass}/${pass + fail} passed`);
+
+// Cross-scope agreement (Dec 14 final gap): pre-existing deal-scope
+// mark (Yakov 7862770890, cross-mark clobbered) must show in Master;
+// master mark must show in Buyer Match; undo tombstone wins both ways.
+const dealMarks = { '7862770890': { calledAt: 1111, manual: false, name: 'Yakov  Felikman' },
+                    '9542358307': { calledAt: 2222, manual: false, name: 'Tropic Thunder Land Trust' },
+                    '9045775117': { calledAt: 3333, manual: false, name: '9256 5th Ave Land Trust' } };
+const masterMarks = { '9043370609': { calledAt: 4444, manual: true, name: 'Master Only LLC' } };
+let mergedAll = cc.mergeMarks([masterMarks, dealMarks]);
+ok(mergedAll['7862770890'].calledAt === 1111, 'deal mark reflected in master merge, original time preserved');
+ok(mergedAll['9542358307'].calledAt === 2222 && mergedAll['9045775117'].calledAt === 3333, 'Tropic/9256 deal marks reflected in master merge');
+ok(mergedAll['9043370609'].calledAt === 4444, 'master mark reflected in deal merge (reverse)');
+ok(cc.mergeMarks([dealMarks, masterMarks])['7862770890'].calledAt === 1111, 'merge order does not matter / no time bump');
+// Undo in master (tombstone, scope never held mark) suppresses deal mark
+const masterUndo = {}; cc.applyUnmark(masterUndo, '7862770890', 'called', 5000);
+ok(masterUndo['7862770890'].unmarkedAt === 5000, 'undo tombstones even when scope held no mark');
+ok(!cc.mergeMarks([masterUndo, dealMarks])['7862770890'], 'undone mark does not resurrect from deal scope');
+// Later real re-mark beats tombstone
+const dealRemark = { '7862770890': { calledAt: 6000, manual: false } };
+ok(cc.mergeMarks([masterUndo, dealRemark])['7862770890'].calledAt === 6000, 'later real call beats tombstone');
+// applyMark clears own tombstone
+const reMark = {}; cc.applyUnmark(reMark, '9043370609', 'called', 7000);
+cc.applyMark(reMark, '9043370609', 'called', 8000, false, 'X');
+ok(reMark['9043370609'].calledAt === 8000 && !reMark['9043370609'].unmarkedAt, 're-mark clears tombstone');
+// server list merges all scopes; client respects unmarkedAt + own-count
+const srv = fs.readFileSync(__dirname + '/netlify/functions/cc-buyer-contacted.js', 'utf8');
+ok(srv.includes("s.list({ prefix: 'contacted:' })") && srv.includes('mergeMarks(maps)'), 'server list merges every contacted scope on read');
+ok(srv.includes('ownMarks'), 'server returns own-scope marks for deal header count');
+ok(html.includes('m.unmarkedAt') && html.includes('bmOwnContacted'), 'client merge honors tombstone; header count stays deal-scoped');
+console.log(`${pass}/${pass + fail} passed (cross-scope)`);
 process.exit(fail ? 1 : 0);

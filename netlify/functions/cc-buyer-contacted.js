@@ -20,6 +20,17 @@
 // one global blob contacted:master-buyers (no subject deal — Troy
 // working the Master Buyers list must see who he already called
 // there). Buyer Match deal marks stay deal-keyed as above.
+//
+// Cross-scope agreement (Dec 14, 2026 live gap): a buyer already
+// called in Buyer Match (deal scope) must show called in Master
+// Buyers and vice versa — including marks made BEFORE the cross-mark
+// existed or whose cross-mark was clobbered by the old parallel-POST
+// race (Yakov Felikman, Tropic Thunder, 9256 5th Ave). So 'list'
+// MERGES every contacted:* blob on read (deal + master), preserving
+// each record's real called time. Undo writes an unmarkedAt
+// tombstone instead of deleting, and a tombstone newer than
+// calledAt wins in the merge — an undone mark can never resurrect
+// from the other scope. A later real mark clears the tombstone.
 'use strict';
 
 const crypto = require('crypto');
@@ -119,21 +130,23 @@ function applyMark(marks, phone, kind, at, manual, name, preserve) {
   // preserve (cross-mark / manual re-mark): never overwrite the
   // original called time — only a new real dial on that exact
   // number updates it (Dec 14: badge jumped 11:56 -> 12:11).
-  if (kind === 'called') { if (!(preserve && rec.calledAt)) { rec.calledAt = at; rec.manual = !!manual; } }
+  if (kind === 'called') { if (!(preserve && rec.calledAt)) { rec.calledAt = at; rec.manual = !!manual; } if (rec.unmarkedAt && at > rec.unmarkedAt) delete rec.unmarkedAt; }
   else if (kind === 'texted') { if (!(preserve && rec.textedAt)) rec.textedAt = at; }
   else return null;
   if (name) rec.name = String(name).slice(0, 120);
   marks[p] = rec;
   return rec;
 }
-function applyUnmark(marks, phone, kind) {
+function applyUnmark(marks, phone, kind, at) {
   const p = phone10(phone);
-  const rec = marks[p];
-  if (!rec) return null;
-  if (kind === 'called') { delete rec.calledAt; delete rec.manual; }
+  if (p.length !== 10) return null;
+  // Tombstone even when this scope never held the mark: the other
+  // scope may, and the merge must not resurrect it after Undo.
+  const rec = marks[p] || {};
+  if (kind === 'called') { delete rec.calledAt; delete rec.manual; rec.unmarkedAt = at || Date.now(); }
   else if (kind === 'texted') { delete rec.textedAt; }
   else return null;
-  if (!rec.calledAt && !rec.textedAt) { delete marks[p]; return null; }
+  if (!rec.calledAt && !rec.textedAt && !rec.unmarkedAt) { delete marks[p]; return null; }
   marks[p] = rec;
   return rec;
 }
@@ -151,9 +164,33 @@ function applyBatch(marks, phones, action, kind, at, manual, name, preservePhone
     if (p.length !== 10) return;
     out[p] = action === 'mark'
       ? applyMark(marks, p, kind, at, manual, name, !!preserve[p])
-      : applyUnmark(marks, p, kind);
+      : applyUnmark(marks, p, kind, at);
   });
   return out;
+}
+// Merge mark maps from every scope (deal blobs + master). Latest
+// real called/texted time wins (times are never invented or bumped
+// by the merge); an unmarkedAt tombstone at/after calledAt suppresses
+// the called mark. Pure + unit-tested.
+function mergeMarks(maps) {
+  const merged = {};
+  (maps || []).forEach((src) => {
+    Object.keys(src || {}).forEach((ph) => {
+      const r = src[ph]; if (!r) return;
+      const m = merged[ph] || (merged[ph] = {});
+      if (r.calledAt && (!m.calledAt || r.calledAt > m.calledAt)) { m.calledAt = r.calledAt; m.manual = r.manual; }
+      if (r.textedAt && (!m.textedAt || r.textedAt > m.textedAt)) m.textedAt = r.textedAt;
+      if (r.unmarkedAt && (!m.unmarkedAt || r.unmarkedAt > m.unmarkedAt)) m.unmarkedAt = r.unmarkedAt;
+      if (r.name) m.name = r.name;
+    });
+  });
+  Object.keys(merged).forEach((ph) => {
+    const m = merged[ph];
+    if (m.calledAt && m.unmarkedAt && m.unmarkedAt >= m.calledAt) { delete m.calledAt; delete m.manual; }
+    if (!m.calledAt && !m.textedAt) delete merged[ph];
+    else delete m.unmarkedAt;
+  });
+  return merged;
 }
 function calledCount(marks) {
   return Object.values(marks || {}).filter((r) => r && r.calledAt).length;
@@ -187,8 +224,20 @@ exports.handler = async (event) => {
   try { s = store(event); } catch (e) { return json(503, { error: 'Buyer marks storage is not ready yet', detail: e.message }); }
 
   if (action === 'list') {
-    const marks = await readMarks(s, key);
-    return ok({ marks, count: calledCount(marks) });
+    // Merge ALL scopes on read so Buyer Match and Master Buyers
+    // always agree, including pre-existing/clobbered cross-marks.
+    // Read-only merge (no backfill write) — a GET write could race a
+    // concurrent mark POST and clobber it, the exact Dec 14 bug.
+    let maps = [await readMarks(s, key)];
+    try {
+      const listed = await s.list({ prefix: 'contacted:' });
+      const keys = ((listed && listed.blobs) || []).map((b) => b.key).filter((k) => k && k !== key);
+      maps = maps.concat(await Promise.all(keys.map((k) => readMarks(s, k))));
+    } catch (e) { /* list unavailable: fall back to own scope */ }
+    const marks = mergeMarks(maps);
+    // ownMarks = this scope only, so the Buyer Match header count
+    // stays this deal's count, not every buyer ever called.
+    return ok({ marks, ownMarks: maps[0], count: calledCount(marks) });
   }
   if (action === 'mark' || action === 'unmark') {
     const phones = (Array.isArray(body.phones) && body.phones.length ? body.phones : [body.phone])
@@ -205,4 +254,4 @@ exports.handler = async (event) => {
   return bad('Unknown action');
 };
 
-exports._test = { streetKey, dealKeyFor, keyFor, MASTER_KEY, phone10, applyMark, applyUnmark, applyBatch, calledCount };
+exports._test = { streetKey, dealKeyFor, keyFor, MASTER_KEY, phone10, applyMark, applyUnmark, applyBatch, mergeMarks, calledCount };
