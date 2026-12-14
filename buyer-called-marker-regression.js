@@ -71,5 +71,26 @@ ok(html.includes('✓ Mark called') && html.includes('mbToggleCalled'), 'master 
 const mbCall = html.slice(html.indexOf('function mbCallBuyer'), html.indexOf('function closeBmCallPanel'));
 ok(!mbCall.includes('mbSaveCalledMark') && !mbCall.includes('bmSaveMark'), 'opening master panel does not mark — dial only');
 
+// Inside-detail call marks the BUYER (Dec 14, 2026 — Troy screenshot:
+// buyer with several CONTACTS numbers, called 786…0890 inside the
+// detail, no mark showed). Card/detail must look across ALL numbers.
+ok(html.includes('function bmBuyerPhones10(b)') && html.includes('function bmBuyerMarkRec(b)'), 'buyer-level mark lookup across all numbers');
+ok(html.includes('var rec = bmBuyerMarkRec(bmResults[i])'), 'card badge checks every buyer number, not just primary');
+ok(html.includes('id="bmProfileMark"'), 'called badge slot inside buyer detail');
+ok(html.includes("document.getElementById('bmProfileMark')"), 'detail badge filled by apply-marks');
+const prof = html.slice(html.indexOf('function openBuyerProfile'), html.indexOf('function closeBuyerProfile'));
+ok(prof.includes('bmApplyContactedMarks();'), 'opening detail paints existing mark');
+ok(html.includes('allPhones: bmBuyerPhones10(b)'), 'dial context carries all buyer numbers');
+ok(html.includes('all.forEach(function (p) { mbSaveCalledMark(p,'), 'master cross-mark covers every number');
+const tog = html.slice(html.indexOf('function bmToggleCalled'), html.indexOf('/* The in-page dialer posts'));
+ok(tog.includes('bmBuyerMarkRec(b)') && tog.includes('marked.forEach'), 'undo clears mark on every number');
+ok(tog.includes("action: 'unmark'"), 'undo persists per marked number');
+// DNC inside detail stays uncallable: buttons delegate with dnc flag and
+// bmCallBuyer re-checks before opening the panel.
+ok(html.includes("if (ph.dnc === true) { toast('📵 DNC — do not call this number'); return; }"), 'inside DNC number cannot dial');
+// open-no-dial for Buyer Match too: bmCallBuyer itself saves no mark
+const bmCall = html.slice(html.indexOf('function bmCallBuyer'), html.indexOf('/* Master Buyers detail Call button'));
+ok(!bmCall.includes('bmSaveMark') && !bmCall.includes('mbSaveCalledMark'), 'opening buyer-match panel does not mark — dial only');
+
 console.log(`${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

@@ -4512,15 +4512,53 @@ function bmMarkBadgeHtml(rec){
   if (rec.textedAt) h += '<span class="badge green" style="font-size:11px;font-weight:800">✓ Texted ' + esc(bmFmtMarkTime(rec.textedAt)) + '</span>';
   return h + '</div>';
 }
+/* Buyer-level mark (Dec 14, 2026 — Troy, screenshot): a buyer can
+   carry several numbers in the detail CONTACTS list. Calling ANY
+   OK-to-call number inside the detail must mark THE BUYER called,
+   same as the outside card Call — marks are stored per dialed
+   phone, so the card/detail look across ALL of the buyer's numbers
+   (the old card lookup checked only its primary number, and the
+   profile showed no badge at all, so an inside call on another
+   number never showed). */
+function bmBuyerPhones10(b){
+  var seen = {}, out = [];
+  ((b && b.phones) || []).forEach(function (p) {
+    var d = String((p && p.phone) || '').replace(/\D/g, '').slice(-10);
+    if (d.length === 10 && !seen[d]) { seen[d] = 1; out.push(d); }
+  });
+  return out;
+}
+function bmBuyerMarkRec(b){
+  var rec = null;
+  bmBuyerPhones10(b).forEach(function (p) {
+    var r = bmContacted[p];
+    if (!r) return;
+    if (!rec) rec = {};
+    if (r.calledAt && (!rec.calledAt || r.calledAt > rec.calledAt)) rec.calledAt = r.calledAt;
+    if (r.textedAt && (!rec.textedAt || r.textedAt > rec.textedAt)) rec.textedAt = r.textedAt;
+  });
+  return rec;
+}
 function bmApplyContactedMarks(){
-  var called = 0;
-  Object.keys(bmContacted).forEach(function (p) { if (bmContacted[p] && bmContacted[p].calledAt) called++; });
+  /* Count buyers, not numbers: a buyer called on two of his numbers
+     is one called buyer. Marks for buyers not on this page still
+     count (pagination must not shrink the header count). */
+  var called = 0, countedPhones = {};
+  (bmResults || []).forEach(function (b) {
+    var phones = bmBuyerPhones10(b);
+    phones.forEach(function (p) { countedPhones[p] = 1; });
+    var r = bmBuyerMarkRec(b);
+    if (r && r.calledAt) called++;
+  });
+  Object.keys(bmContacted).forEach(function (p) {
+    if (!countedPhones[p] && bmContacted[p] && bmContacted[p].calledAt) called++;
+  });
   var countEl = document.getElementById('bmCalledCount');
   if (countEl) countEl.innerHTML = called ? '· <strong style="color:var(--green,#22c55e)">✓ ' + called + ' called</strong>' : '';
   document.querySelectorAll('[data-bm-card]').forEach(function (card) {
     var i = card.getAttribute('data-bm-card');
     var phone = card.getAttribute('data-bm-phone') || '';
-    var rec = phone ? bmContacted[phone] : null;
+    var rec = bmBuyerMarkRec(bmResults[i]) || (phone ? bmContacted[phone] : null);
     var done = !!(rec && (rec.calledAt || rec.textedAt));
     card.style.opacity = done ? '0.72' : '';
     card.style.borderLeft = done ? '4px solid var(--green,#22c55e)' : '';
@@ -4533,6 +4571,15 @@ function bmApplyContactedMarks(){
         : '<button class="btn small ghost" onclick="bmToggleCalled(' + i + ',event)">✓ Mark called</button>';
     }
   });
+  /* Inside the open buyer detail the same badge + toggle show, so
+     Troy sees the mark land right where he dialed from. */
+  var profEl = document.getElementById('bmProfileMark');
+  if (profEl && bmProfileIndex >= 0 && bmResults[bmProfileIndex]) {
+    var prec = bmBuyerMarkRec(bmResults[bmProfileIndex]);
+    profEl.innerHTML = bmMarkBadgeHtml(prec)
+      + '<div style="margin-top:6px"><button class="btn small ghost" onclick="bmToggleCalled(' + bmProfileIndex + ',event)">'
+      + ((prec && prec.calledAt) ? '↩ Undo called' : '✓ Mark called') + '</button></div>';
+  }
 }
 async function bmLoadContacted(){
   var key = bmDealMarkKey();
@@ -4573,15 +4620,25 @@ function bmToggleCalled(i, ev){
   var card = document.querySelector('[data-bm-card="' + i + '"]');
   var phone = card ? (card.getAttribute('data-bm-phone') || '') : '';
   if (!phone) { toast('No phone on file for this buyer'); return; }
-  var rec = bmContacted[phone];
+  var rec = bmBuyerMarkRec(b);
   if (rec && rec.calledAt) {
-    delete rec.calledAt; delete rec.manual;
-    if (!rec.textedAt) delete bmContacted[phone]; else bmContacted[phone] = rec;
+    /* Undo clears the mark on EVERY number of this buyer — an inside
+       call may have marked an alternate number, and leaving it would
+       keep the buyer showing called after Undo. */
+    var marked = bmBuyerPhones10(b).filter(function (p) { return bmContacted[p] && bmContacted[p].calledAt; });
+    if (!marked.length) marked = [phone];
+    marked.forEach(function (p) {
+      var r = bmContacted[p];
+      delete r.calledAt; delete r.manual;
+      if (!r.textedAt) delete bmContacted[p]; else bmContacted[p] = r;
+    });
     bmApplyContactedMarks();
-    fetch('/.netlify/functions/cc-buyer-contacted', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'unmark', address: bmSubject.address, zip: bmSubject.zip || '', phone: phone, kind: 'called' }) })
-      .then(function (r) { if (!r.ok) throw new Error('unmark failed'); })
-      .catch(function () { toast('⚠️ Undo did not save — refresh may bring the mark back'); });
+    marked.forEach(function (p) {
+      fetch('/.netlify/functions/cc-buyer-contacted', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'unmark', address: bmSubject.address, zip: bmSubject.zip || '', phone: p, kind: 'called' }) })
+        .then(function (r) { if (!r.ok) throw new Error('unmark failed'); })
+        .catch(function () { toast('⚠️ Undo did not save — refresh may bring the mark back'); });
+    });
   } else {
     bmSaveMark(phone, 'called', true, b.name || '');
   }
@@ -4605,8 +4662,12 @@ window.addEventListener('message', function (e) {
     mbSaveCalledMark(phone, bmCallCtx.name || '', false);
   } else {
     bmSaveMark(phone, 'called', false, bmCallCtx.name || '');
-    /* Shared: a Buyer Match call also shows in Master Buyers. */
-    mbSaveCalledMark(phone, bmCallCtx.name || '', false);
+    /* Shared: a Buyer Match call also shows in Master Buyers. Mark
+       every number this buyer carries — Master Buyers keys its row
+       to whichever one number its record holds, which may not be
+       the number Troy just dialed inside the detail. */
+    var all = (bmCallCtx.allPhones && bmCallCtx.allPhones.length) ? bmCallCtx.allPhones : [phone];
+    all.forEach(function (p) { mbSaveCalledMark(p, bmCallCtx.name || '', false); });
   }
 });
 function openBuyerProfile(i){
@@ -4615,7 +4676,7 @@ function openBuyerProfile(i){
   const phones = (b.phones||[]).map(p=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:var(--panel2,#16233c);border:1px solid var(--line,#22345a);border-radius:10px;padding:8px 10px;margin-bottom:6px"><span>📱 ${esc(p.phone)} <span style="color:var(--muted);font-size:12px">${esc(p.type||'')}</span> ${p.dnc?'<span class="badge gray" style="font-size:10px">📵 DNC</span>':'<span class="badge green" style="font-size:10px">✅ OK to call</span>'}</span><span style="display:flex;gap:6px;flex-wrap:wrap">${bmCallTextButtons(b, p, i)}</span></div>`).join('') || '<p style="color:var(--muted);font-size:13px">No phone numbers on file for this buyer yet.</p>';
   const emails = (b.emails||[]).map(e=>`<div style="font-size:13px;margin-bottom:4px">✉️ <a href="mailto:${esc(e)}" style="color:var(--accent)">${esc(e)}</a></div>`).join('') || '<p style="color:var(--muted);font-size:13px">No email on file.</p>';
   document.getElementById('bmProfileBody').innerHTML = `
-    <div style="display:flex;gap:14px;align-items:center;margin-bottom:6px">${bmRing(b.score)}<div><div style="font-size:18px;font-weight:800">${esc(b.name)}</div><div style="color:var(--muted);font-size:13px;text-transform:capitalize">${esc(b.city||'')}${b.state?', ':''}${esc(b.state||'')} ${esc(b.zip||'')}</div><div style="margin-top:4px">${bmBadges(b)}</div></div></div>
+    <div style="display:flex;gap:14px;align-items:center;margin-bottom:6px">${bmRing(b.score)}<div><div style="font-size:18px;font-weight:800">${esc(b.name)}</div><div style="color:var(--muted);font-size:13px;text-transform:capitalize">${esc(b.city||'')}${b.state?', ':''}${esc(b.state||'')} ${esc(b.zip||'')}</div><div style="margin-top:4px">${bmBadges(b)}</div><div id="bmProfileMark"></div></div></div>
     ${b._match ? `<h3 style="color:var(--accent);font-size:13px;text-transform:uppercase;letter-spacing:.5px;margin:16px 0 8px">Match Score</h3><div style="font-size:14px;margin-bottom:4px"><strong>🎯 ${b._match.score} / 1000 · ${esc(b._match.label)}</strong> <span style="color:var(--muted);font-size:12px">(server score ${b.score}/99)</span></div><div style="font-size:13px;line-height:1.6">${b._match.topReasons.map(function (r) { return '• ' + esc(r); }).join('<br>')}</div>${b._match.missing.length ? `<div style="font-size:12px;color:var(--muted);margin-top:6px">⚠️ ${esc(b._match.missing.join('; '))}</div>` : ''}` : ''}
     <h3 style="color:var(--accent);font-size:13px;text-transform:uppercase;letter-spacing:.5px;margin:16px 0 8px">Portfolio</h3>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px">
@@ -4631,6 +4692,7 @@ function openBuyerProfile(i){
     ${phones}${emails}
     <div id="bmAssignBox"></div>`;
   document.getElementById('bmProfileOverlay').style.display = 'block';
+  bmApplyContactedMarks();
   loadBuyerAssignment(b);
 }
 function closeBuyerProfile(){ document.getElementById('bmProfileOverlay').style.display = 'none'; }
@@ -4839,7 +4901,7 @@ function bmCallBuyer(i, phoneE164){
   if (!ph) { toast('No phone on file for this buyer'); return; }
   if (ph.dnc === true) { toast('📵 DNC — do not call this number'); return; }
   var dealState = (bmSubject && bmSubject.state) || b.state || '';
-  openBuyerCallPanel(b.name || 'Buyer', phoneE164, dealState, { phone: last10, name: b.name || '', source: 'match' });
+  openBuyerCallPanel(b.name || 'Buyer', phoneE164, dealState, { phone: last10, name: b.name || '', source: 'match', allPhones: bmBuyerPhones10(b) });
 }
 /* Master Buyers detail Call button (Dec 14, 2026 — Troy). Same
    in-page panel as Buyer Match, preset to this buyer from the
