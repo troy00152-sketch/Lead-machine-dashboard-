@@ -946,7 +946,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
           <button class="btn small ghost" style="position:absolute;top:12px;right:12px;z-index:2" onclick="closeBmCallPanel()">✕ Close</button>
           <div id="bmCallTitle" style="font-size:16px;font-weight:800;margin-bottom:8px;padding-right:90px"></div>
           <iframe id="bmCallFrame" title="Buyer dialer" allow="microphone; autoplay" style="width:100%;height:640px;border:0;border-radius:10px;background:var(--panel2,#16233c)"></iframe>
-          <div style="font-size:12px;color:var(--muted);margin-top:8px">Dialer is right here — Buyer Match stays open behind it. If the buyer asks for pictures, close this and tap 💬 Text on their card; the photo link goes out from the same number.</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:8px">Dialer is right here — this page stays open behind it. If the buyer asks for pictures, close this and tap 💬 Text; the photo link goes out from the same number.</div>
         </div>
       </div>
 
@@ -4592,6 +4592,9 @@ window.addEventListener('message', function (e) {
   if (e.origin !== location.origin) return;
   var d = e.data || {};
   if (d.type !== 'bm-buyer-called') return;
+  /* Master Buyers calls set no mark context (no subject deal) — a
+     dial from there must never mark a stale Buyer Match subject. */
+  if (!bmCallCtx) return;
   var phone = String(d.phone || (bmCallCtx && bmCallCtx.phone) || '').replace(/\D/g, '').slice(-10);
   if (phone.length !== 10) return;
   bmSaveMark(phone, 'called', false, (bmCallCtx && bmCallCtx.name) || '');
@@ -4797,6 +4800,26 @@ function closeBmTextComposer(){
    dialer opens IN PAGE as a modal embedding dialer.html?embed=buyer,
    preset to this buyer from the market buyer number. No navigation
    away from Buyer Match. DNC re-checked here like Text. */
+/* Shared in-page buyer dialer panel (Buyer Match Dec 12 + Master
+   Buyers Dec 14, 2026 — Troy: call right here, never deport to the
+   triple-line dialer page). markCtx is set only for Buyer Match,
+   where the called-mark is keyed to the subject deal; Master Buyers
+   passes null so no mark lands on a stale subject. */
+function openBuyerCallPanel(name, phoneE164, state, markCtx){
+  var last10 = String(phoneE164 || '').replace(/\D/g, '').slice(-10);
+  if (last10.length !== 10) { toast('No phone on file for this buyer'); return; }
+  var from = (typeof BuyerContactActions !== 'undefined') ? BuyerContactActions.fromForState(state) : '';
+  var market = (typeof BuyerContactActions !== 'undefined') ? BuyerContactActions.marketForState(state) : '';
+  if (!from) { toast('No buyer number for this market yet'); return; }
+  var title = document.getElementById('bmCallTitle');
+  if (title) title.textContent = '📞 ' + (name || 'Buyer') + ' · ' + phoneE164 + ' — from ' + BuyerContactActions.formatPhone(from);
+  var frame = document.getElementById('bmCallFrame');
+  /* v= busts any cached dialer.html so a phone fix reaches Troy
+     without a hard-refresh — bump on every dialer audio deploy. */
+  bmCallCtx = markCtx || null;
+  frame.src = '/dialer.html?embed=buyer&v=20261212c&to=' + encodeURIComponent(last10) + '&from=' + encodeURIComponent(from) + '&market=' + encodeURIComponent(market);
+  document.getElementById('bmCallOverlay').style.display = 'block';
+}
 function bmCallBuyer(i, phoneE164){
   var b = bmResults[i];
   if (!b) { toast('Buyer not found'); return; }
@@ -4805,17 +4828,18 @@ function bmCallBuyer(i, phoneE164){
   if (!ph) { toast('No phone on file for this buyer'); return; }
   if (ph.dnc === true) { toast('📵 DNC — do not call this number'); return; }
   var dealState = (bmSubject && bmSubject.state) || b.state || '';
-  var from = (typeof BuyerContactActions !== 'undefined') ? BuyerContactActions.fromForState(dealState) : '';
-  var market = (typeof BuyerContactActions !== 'undefined') ? BuyerContactActions.marketForState(dealState) : '';
-  if (!from) { toast('No buyer number for this market yet'); return; }
-  var title = document.getElementById('bmCallTitle');
-  if (title) title.textContent = '📞 ' + (b.name || 'Buyer') + ' · ' + phoneE164 + ' — from ' + BuyerContactActions.formatPhone(from);
-  var frame = document.getElementById('bmCallFrame');
-  /* v= busts any cached dialer.html so a phone fix reaches Troy
-     without a hard-refresh — bump on every dialer audio deploy. */
-  bmCallCtx = { phone: last10, name: b.name || '' };
-  frame.src = '/dialer.html?embed=buyer&v=20261212c&to=' + encodeURIComponent(last10) + '&from=' + encodeURIComponent(from) + '&market=' + encodeURIComponent(market);
-  document.getElementById('bmCallOverlay').style.display = 'block';
+  openBuyerCallPanel(b.name || 'Buyer', phoneE164, dealState, { phone: last10, name: b.name || '' });
+}
+/* Master Buyers detail Call button (Dec 14, 2026 — Troy). Same
+   in-page panel as Buyer Match, preset to this buyer from the
+   market buyer number (FL 904 / AL 205 / NC 252 / IN 317). Master
+   Buyers records carry no DNC flag, so no DNC block is possible
+   here — same as the Text composer warning. Name rides URL-encoded
+   like mbTextBuyer. */
+function mbCallBuyer(phoneE164, nameEnc, state){
+  var name = '';
+  try { name = decodeURIComponent(nameEnc || ''); } catch (e) { name = ''; }
+  openBuyerCallPanel(name || 'Buyer', phoneE164, state || '', null);
 }
 function closeBmCallPanel(){
   document.getElementById('bmCallOverlay').style.display = 'none';

@@ -68,5 +68,30 @@ check('manual pane id', dialer.includes('id="manualDialPane"'), true);
 check('embed hides non-manual sections', dialer.includes('section:not(#manualDialPane)'), true);
 check('v2 answer on callUpdate ringing present', dialer.includes('callUpdate') && dialer.includes('ringing'), true);
 
+// 7. Master Buyers detail Call (Dec 14, 2026 — Troy: Master Buyers >
+// Jacksonville > Call deported him to the triple-line dialer; it must
+// open in-page like Buyer Match). Exact shape: buyer-detail renders
+// the phone row through BuyerContactActions.
+global.BuyerContactActions = BCA;
+const BuyerDetail = require('./assets/buyer-detail.js');
+for (const [st, fromLabel] of [['FL', '(904) 561-1969'], ['AL', '(205) 880-9829'], ['NC', '(252) 751-1885'], ['IN', '(317) 463-6743']]) {
+  const detail = BuyerDetail.detailHtml(
+    { n: "O'Brien Buyers LLC", p: '9045551234', c: 'Jacksonville', s: st, z: '32209' },
+    { globalIndex: 0 }
+  );
+  check('master ' + st + ' call is mbCallBuyer button', detail.includes('<button') && detail.includes('mbCallBuyer('), true);
+  check('master ' + st + ' no dialer.html navigation', detail.includes('dialer.html'), false);
+  check('master ' + st + ' no _blank navigation', detail.includes('_blank'), false);
+  check('master ' + st + ' call from ' + fromLabel, detail.includes('Call from ' + fromLabel), true);
+  check('master ' + st + ' text button kept', detail.includes('mbTextBuyer('), true);
+}
+check('index: mbCallBuyer exists', index.includes('function mbCallBuyer('), true);
+check('index: mbCallBuyer opens shared panel, no mark ctx',
+  /function mbCallBuyer[\s\S]{0,400}openBuyerCallPanel\(name \|\| 'Buyer', phoneE164, state \|\| '', null\)/.test(index), true);
+check('index: panel embeds dialer embed=buyer preset to/from/market',
+  index.includes("frame.src = '/dialer.html?embed=buyer&v=20261212c&to=' + encodeURIComponent(last10) + '&from=' + encodeURIComponent(from) + '&market=' + encodeURIComponent(market)"), true);
+check('index: called-mark listener requires mark ctx', index.includes('if (!bmCallCtx) return;'), true);
+check('buyer-detail: passes callOnclick', read('assets/buyer-detail.js').includes('callOnclick: "mbCallBuyer('), true);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

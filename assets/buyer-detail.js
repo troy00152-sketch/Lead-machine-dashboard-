@@ -141,6 +141,12 @@
     return A.actionsHtml({
       phone: e164, dnc: false,
       dealState: '', buyerState: (b && b.s) || '',
+      /* Dec 14, 2026 (Troy): Master Buyers Call must open the dialer
+         IN PAGE like Buyer Match — without callOnclick, actionsHtml
+         falls back to a dialer.html link and Troy gets deported to
+         the triple-line dialer. mbCallBuyer (index.html) opens the
+         same in-page panel preset to this buyer + market number. */
+      callOnclick: "mbCallBuyer('" + e164 + "', '" + nameEnc + "', '" + esc(String((b && b.s) || '')) + "')",
       textOnclick: "mbTextBuyer('" + e164 + "', '" + nameEnc + "', '" + esc(String((b && b.s) || '')) + "')"
     });
   }
