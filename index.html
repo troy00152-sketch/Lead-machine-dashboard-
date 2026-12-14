@@ -4875,27 +4875,46 @@ async function bmFetchRoomForAddress(address){
     var d = await r.json();
     var rooms = (d && d.deals) || [];
     var hits = rooms.filter(function (x) { return x && x.roomToken && bmAddrMatch(x.address, address); });
-    hits.sort(function (a, b) { return (b.photoCount || 0) - (a.photoCount || 0); });
+    /* Dec 14, 2026: newest-updated room wins — a stale duplicate room
+       with more photos must never outrank the room Troy just repriced
+       ($52,900/$115K prefill after the Dec 13 drop to $49,000/$110K).
+       Photo count only breaks ties. */
+    hits.sort(function (a, b) { return ((b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0)) || ((b.photoCount || 0) - (a.photoCount || 0)); });
     return hits[0] || null;
   } catch (e) { return null; }
 }
 async function bmFetchRoomForSubject(){
   return bmFetchRoomForAddress(bmSubject && bmSubject.address);
 }
+/* Live deal room numbers override any blast-history/form numbers —
+   history is a snapshot from blast day and goes stale the moment Troy
+   reprices (Dec 14, 2026: Master Buyers prefill read $52,900/$115K,
+   no repairs, after Dec 13's drop to $49,000/$110K/$23K). */
+function bmMergeRoomDeal(base, room){
+  base = base || {};
+  if (!room) return base;
+  return Object.assign({}, base, {
+    address: room.address || base.address,
+    price: room.askingPrice || base.price || 0,
+    arv: room.arv || base.arv || 0,
+    repairs: room.estRepairs || base.repairs || 0,
+  });
+}
 async function bmOpenTextComposer(o){
   var resolved = bmResolveTextDeal();
   /* Dec 12, 2026: the live deal room is the source of truth for the
      photo link + numbers. Find it by street-core match (any case/
-     format), prefer the room with photos over a duplicate shell. */
+     format), newest-updated room first.
+     Dec 14, 2026: Master Buyers has no Buyer Match subject, so the
+     subject lookup missed and the stale blast-history deal rode
+     through untouched. Fall back to the resolved deal's own address
+     so BOTH entry points re-read the current room. */
   var room = await bmFetchRoomForSubject();
+  if (!room && resolved && resolved.deal && resolved.deal.address) {
+    room = await bmFetchRoomForAddress(resolved.deal.address);
+  }
   if (room) {
-    var base = (resolved && resolved.deal) || {};
-    var merged = Object.assign({}, base, {
-      address: room.address || base.address,
-      price: room.askingPrice || base.price || 0,
-      arv: room.arv || base.arv || 0,
-      repairs: room.estRepairs || base.repairs || 0,
-    });
+    var merged = bmMergeRoomDeal(resolved && resolved.deal, room);
     resolved = { deal: merged, roomLink: location.origin + '/room.html?token=' + room.roomToken, photoUrl: (resolved && resolved.photoUrl) || '' };
   }
   var deal = resolved ? resolved.deal : null;
@@ -4940,7 +4959,7 @@ async function bmOpenTextComposer(o){
   if (o.dncNote) warn += '<div style="background:#3a2b00;border:1px solid #8a6d1a;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px">⚠️ DNC status is not on file for Master Buyers — confirm this buyer is OK to text before sending.</div>';
   var body = '<div style="font-size:17px;font-weight:800;margin-bottom:4px">💬 Text buyer</div>'
     + '<div style="font-size:13px;color:var(--muted);margin-bottom:12px">To: <strong style="color:var(--text)">' + esc(o.name || '') + (o.name ? ' · ' : '') + esc(o.to || '') + '</strong><br>' + fromLine + '</div>'
-    + (deal ? '<div style="font-size:13px;margin-bottom:12px">🏠 <strong>' + esc(deal.address || '') + '</strong>' + (deal.price ? ' — Asking ' + esc(bbMoney(deal.price)) : '') + (deal.arv ? ' · ARV ' + esc(bbMoney(deal.arv)) : '') + '</div>' : '')
+    + (deal ? '<div style="font-size:13px;margin-bottom:12px">🏠 <strong>' + esc(deal.address || '') + '</strong>' + (deal.price ? ' — Asking ' + esc(bbMoney(deal.price)) : '') + (deal.arv ? ' · ARV ' + esc(bbMoney(deal.arv)) : '') + (deal.repairs ? ' · Est. repairs ' + esc(bbMoney(deal.repairs)) : '') + '</div>' : '')
     + warn
     + '<div class="lbl">Message — this exact text sends' + (photoUrl ? ' (house photo attached as MMS)' : '') + '</div>'
     + '<div id="bmTextPreview" style="background:var(--panel2,#16233c);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.6;margin-bottom:12px;word-break:break-word"></div>'

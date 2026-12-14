@@ -486,6 +486,7 @@ async function adminList(s) {
       offerCount: Array.isArray(offers) ? offers.length : 0,
       photoCount: (d.photos || []).length,
       createdAt: d.createdAt,
+      updatedAt: d.updatedAt || d.createdAt || 0,
     });
   }
   deals.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
