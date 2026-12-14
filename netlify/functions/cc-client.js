@@ -414,7 +414,16 @@ class CcClient {
     // that never sent.
     const cs = this._convStore(event);
     if (!Array.isArray(thread.messages)) thread.messages = [];
-    const fresh = await readJson(cs, thread.key);
+    let fresh = await readJson(cs, thread.key);
+    // REFUSE TO SHRINK (Dec 13, 2026 — buyer inbound wipe).
+    if (!fresh && thread.messages.length === 0
+        && ((Array.isArray(thread.botLog) && thread.botLog.length) || thread.updatedAt)) {
+      for (let i = 0; i < 3 && !fresh; i++) { await new Promise((r) => setTimeout(r, 150)); fresh = await readJson(cs, thread.key); }
+      if (!fresh) {
+        console.error('[cc-client] _saveThread aborted for ' + thread.key + ': empty in-memory thread, stored record unreadable (lag) — refusing to shrink');
+        return thread;
+      }
+    }
     if (fresh && Array.isArray(fresh.messages)) {
       const byId = new Map();
       for (const m of fresh.messages) if (m && m.id) byId.set(m.id, m);

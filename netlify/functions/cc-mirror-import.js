@@ -108,6 +108,25 @@ function lastManualAtOf(messages) {
   return at;
 }
 async function saveThread(s, thread) {
+  // Merge + REFUSE TO SHRINK (Dec 13, 2026 — buyer inbound wipe):
+  // plain overwrite could wipe a concurrent inbound on a lagging read.
+  let fresh = await readJson(s, thread.key);
+  if (!fresh && (!Array.isArray(thread.messages) || thread.messages.length === 0) && thread.updatedAt) {
+    for (let i = 0; i < 3 && !fresh; i++) { await new Promise((r) => setTimeout(r, 150)); fresh = await readJson(s, thread.key); }
+    if (!fresh) {
+      console.error('[cc-mirror-import] saveThread aborted for ' + thread.key + ': refusing to shrink');
+      return { aborted: true, reason: 'refuse-to-shrink' };
+    }
+  }
+  if (fresh && Array.isArray(fresh.messages)) {
+    const byId = new Map();
+    for (const m of fresh.messages) if (m && m.id) byId.set(m.id, m);
+    for (const m of thread.messages || []) if (m && m.id) byId.set(m.id, m);
+    thread.messages = [...byId.values()].sort((a, b) => (a.at || 0) - (b.at || 0));
+    if (!thread.market && fresh.market) thread.market = fresh.market;
+    if (!thread.ourNumber && fresh.ourNumber) thread.ourNumber = fresh.ourNumber;
+    if (!thread.name && fresh.name) thread.name = fresh.name;
+  }
   await writeJson(s, thread.key, thread);
   const idx = await loadIndex(s);
   const last = thread.messages[thread.messages.length - 1] || null;

@@ -467,7 +467,16 @@ async function saveThread(s, thread, opts) {
   // (an inbound landing while this write was in flight) is never
   // wiped. The ONE exception is the thread action marking read: it
   // passes { markRead: true } and writes 0 explicitly, after the max.
-  const fresh = await readJson(s, thread.key);
+  let fresh = await readJson(s, thread.key);
+  // REFUSE TO SHRINK (Dec 13, 2026 — buyer inbound wipe).
+  if (!fresh && (!Array.isArray(thread.messages) || thread.messages.length === 0)
+      && ((Array.isArray(thread.botLog) && thread.botLog.length) || thread.updatedAt)) {
+    for (let i = 0; i < 3 && !fresh; i++) { await new Promise((r) => setTimeout(r, 150)); fresh = await readJson(s, thread.key); }
+    if (!fresh) {
+      console.error('[cc-conversations-api] saveThread aborted for ' + thread.key + ': empty in-memory thread, stored record unreadable (lag) — refusing to shrink');
+      return { aborted: true, reason: 'refuse-to-shrink' };
+    }
+  }
   if (fresh && Array.isArray(fresh.messages)) {
     const byId = new Map();
     for (const m of fresh.messages) if (m && m.id) byId.set(m.id, m);

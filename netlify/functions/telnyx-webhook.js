@@ -198,6 +198,15 @@ async function appendBotMissedTrail(event, key, message, reason) {
     try {
       const s = convStore(event);
       const thread = await loadThread(s, key);
+      // Merge known inbound (Dec 13, 2026): a lagging reload must
+      // never save a thread without the message this trail is about.
+      if (message && message.id && !thread.messages.some((m) => m && m.id === message.id)) {
+        thread.messages.push({ id: message.id, dir: 'in', body: String(message.body || ''), status: 'received', at: message.at || Date.now(), from: message.from || ('+' + key), to: message.to || '' });
+      }
+      if (message && message.to) {
+        if (!thread.ourNumber) { try { thread.ourNumber = lib.toE164(message.to); } catch (e) { thread.ourNumber = message.to; } }
+        if (!thread.market) thread.market = marketForOurNumber(thread.ourNumber);
+      }
       if (!Array.isArray(thread.botLog)) thread.botLog = [];
       thread.botLog.push({
         at: Date.now(),
@@ -291,6 +300,7 @@ function lastManualAtOf(messages) {
   }
   return at;
 }
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 async function saveThread(s, thread) {
   // Merge-atomic (§3): re-read immediately before writing and union
   // messages by id, so a concurrent writer's messages (e.g. the bot
@@ -298,7 +308,18 @@ async function saveThread(s, thread) {
   // wiped by this write. In-memory entries win on an id conflict;
   // dnd is OR (a seal is never unwritten here); unread takes the max
   // (the webhook only ever bumps it — never lower it here).
-  const fresh = await readJson(s, thread.key);
+  let fresh = await readJson(s, thread.key);
+  // REFUSE TO SHRINK (Dec 13, 2026 — buyer inbound wipe): lagging
+  // read + zero-message in-memory copy = blind overwrite. Retry,
+  // then abort; stored thread stands.
+  if (!fresh && (!Array.isArray(thread.messages) || thread.messages.length === 0)
+      && ((Array.isArray(thread.botLog) && thread.botLog.length) || thread.updatedAt)) {
+    for (let i = 0; i < 3 && !fresh; i++) { await sleepMs(150); fresh = await readJson(s, thread.key); }
+    if (!fresh) {
+      console.error('[telnyx-webhook] saveThread aborted for ' + thread.key + ': empty in-memory thread, stored record unreadable (lag) — refusing to shrink');
+      return { aborted: true, reason: 'refuse-to-shrink' };
+    }
+  }
   if (fresh && Array.isArray(fresh.messages)) {
     const byId = new Map();
     for (const m of fresh.messages) if (m && m.id) byId.set(m.id, m);
@@ -376,6 +397,10 @@ async function saveThread(s, thread) {
 // Which market does one of OUR numbers belong to? (Pools are empty until
 // numbers are purchased; unknown numbers leave the market as-is.)
 function marketForOurNumber(e164) {
+  // Buyer numbers first (Dec 13, 2026): they label the thread with
+  // their market even though they stay out of SENDER_POOLS.
+  const buyerMarket = lib.buyerMarketForNumber(e164);
+  if (buyerMarket) return buyerMarket;
   for (const [market, pool] of Object.entries(lib.SENDER_POOLS)) {
     if (pool.includes(e164)) return market;
   }
@@ -752,9 +777,13 @@ exports.handler = async (event) => {
     // evaluated' instead of 'already stored'. The exact inbound just
     // stored is passed through (FIX A) so the hook never has to
     // re-read a lagging replica to find it.
+    // BUYER GATE (Dec 13, 2026): inbound to a buyer number never
+    // reaches Amber — store + alert only.
+    const inboundTo = result && result.message && result.message.to;
     if (
       evt && evt.event_type === 'message.received' &&
       result && result.handled && result.thread &&
+      !(inboundTo && lib.isBuyerNumber(inboundTo)) &&
       (!result.duplicate || result.needsBotRetry)
     ) {
       try {

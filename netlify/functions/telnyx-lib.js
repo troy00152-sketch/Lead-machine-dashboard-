@@ -61,6 +61,19 @@ const BUYER_BLAST_SENDERS = {
   florida: '+19045611969', // 904 — Jacksonville buyer blast / buyer text sender, purchased Dec 11, 2026 (Troy order)
 };
 
+// Buyer-number lookup (Dec 13, 2026 — buyer inbound wipe): inbound
+// to a BUYER_BLAST_SENDERS number is a BUYER, never a seller — Amber
+// must not run on it, and the thread gets that market's label even
+// though the number is deliberately out of SENDER_POOLS.
+function buyerMarketForNumber(e164) {
+  const want = digitsOnly(e164);
+  for (const [market, num] of Object.entries(BUYER_BLAST_SENDERS)) {
+    if (digitsOnly(num) === want) return market;
+  }
+  return '';
+}
+function isBuyerNumber(e164) { return !!buyerMarketForNumber(e164); }
+
 const MARKET_AREA_CODES = {
   indianapolis: '317',
   carolina: '252',
@@ -366,6 +379,8 @@ module.exports = {
   MESSAGING_PROFILE_ID,
   SENDER_POOLS,
   BUYER_BLAST_SENDERS,
+  buyerMarketForNumber,
+  isBuyerNumber,
   MARKET_AREA_CODES,
   digitsOnly,
   toE164,

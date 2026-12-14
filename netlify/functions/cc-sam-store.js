@@ -131,6 +131,23 @@ async function appendThreadMessage(key, msg, event) {
   }
   thread.updatedAt = Date.now();
   if (m.dir === 'in' && !isNote) thread.unread = (thread.unread || 0) + 1;
+  // Merge re-read (Dec 13, 2026 — buyer inbound wipe): first read may
+  // have lagged null and built a fresh thread; union stored messages
+  // before writing so history is never overwritten.
+  {
+    let fresh = await readJson(cs, thread.key);
+    for (let i = 0; i < 2 && !fresh; i++) { await new Promise((r) => setTimeout(r, 150)); fresh = await readJson(cs, thread.key); }
+    if (fresh && Array.isArray(fresh.messages)) {
+      const byId = new Map();
+      for (const x of fresh.messages) if (x && x.id) byId.set(x.id, x);
+      for (const x of thread.messages) if (x && x.id) byId.set(x.id, x);
+      thread.messages = [...byId.values()].sort((a, b) => (a.at || 0) - (b.at || 0));
+      if (!thread.market && fresh.market) thread.market = fresh.market;
+      if (!thread.ourNumber && fresh.ourNumber) thread.ourNumber = fresh.ourNumber;
+      if (!thread.name && fresh.name) thread.name = fresh.name;
+      thread.unread = Math.max(fresh.unread || 0, thread.unread || 0);
+    }
+  }
   await writeJson(cs, thread.key, thread);
   const idx = (await readJson(cs, 'index')) || { updatedAt: 0, threads: {} };
   if (!idx.threads || typeof idx.threads !== 'object') idx.threads = {};

@@ -283,7 +283,21 @@ async function saveThread(s, thread, opts) {
   // record must actually leave the store, not just the in-memory
   // copy (the merge would otherwise resurrect it from the fresh
   // read). Same shape as CcClient._saveThread's dropIds.
-  const fresh = await readJson(s, thread.key);
+  let fresh = await readJson(s, thread.key);
+  // REFUSE TO SHRINK (Dec 13, 2026 — buyer inbound wipe): a lagging
+  // Blobs read returns null for a thread written seconds earlier.
+  // Saving an in-memory copy with ZERO messages (botLog/updatedAt
+  // only) over that unread record wipes the stored messages. Retry
+  // the read; if it still misses, abort the save — the stored
+  // thread stands, this trail is the only casualty.
+  if (!fresh && (!Array.isArray(thread.messages) || thread.messages.length === 0)
+      && ((Array.isArray(thread.botLog) && thread.botLog.length) || thread.updatedAt)) {
+    for (let i = 0; i < 3 && !fresh; i++) { await sleep(150); fresh = await readJson(s, thread.key); }
+    if (!fresh) {
+      console.error('[cc-bot-hook] saveThread aborted for ' + thread.key + ': empty in-memory thread, stored record unreadable (lag) — refusing to shrink');
+      return { aborted: true, reason: 'refuse-to-shrink' };
+    }
+  }
   if (fresh && Array.isArray(fresh.messages)) {
     const byId = new Map();
     for (const m of fresh.messages) if (m && m.id) byId.set(m.id, m);
@@ -942,6 +956,20 @@ async function sendReply(cs, thread, enrollment, body, inboundId) {
 // Every botLog entry below also carries messageId (FIX D): the
 // webhook dedupes a retry on "already evaluated", and without the id
 // on the entry there is nothing to match against.
+// Merge the known inbound (+ market/ourNumber from its `to`) onto a
+// reloaded thread copy (Dec 13, 2026 — buyer inbound wipe): reload
+// paths (dedupe/error/bot-local) used to save a lagging empty copy
+// without the inbound they were deciding about.
+function mergeKnownInbound(thread, inbound) {
+  if (!thread || !inbound) return thread;
+  if (!Array.isArray(thread.messages)) thread.messages = [];
+  if (inbound.id && !thread.messages.some((m) => m && m.id === inbound.id)) thread.messages.push(inbound);
+  if (inbound.to) {
+    if (!thread.ourNumber) { try { thread.ourNumber = lib.toE164(inbound.to); } catch (e) { thread.ourNumber = inbound.to; } }
+    if (!thread.market) thread.market = lib.buyerMarketForNumber(inbound.to) || '';
+  }
+  return thread;
+}
 async function processInbound(key, event, knownInbound) {
   const cs = convStore(event);
   const es = enrollStore(event);
@@ -990,6 +1018,18 @@ async function processInbound(key, event, knownInbound) {
       }
     }
   }
+  // BUYER GATE (Dec 13, 2026): inbound to a buyer number is a buyer,
+  // never a seller — Amber never runs, no seal, no reply. Store +
+  // alert only (webhook already alerted). Persist merged copy so a
+  // lagging reload can never wipe it.
+  if (inbound && inbound.to && lib.isBuyerNumber(inbound.to)) {
+    mergeKnownInbound(thread, inbound);
+    thread.updatedAt = Date.now();
+    try { await saveThread(cs, thread); } catch (e) {
+      console.error('[cc-bot-hook] could not persist buyer inbound for ' + key + ':', String((e && e.message) || e));
+    }
+    return { handled: true, action: 'buyer-inbound', botCalled: false };
+  }
   const enrollment = await readJson(es, key);
 
   if (!inbound) {
@@ -1032,7 +1072,7 @@ async function processInbound(key, event, knownInbound) {
     // (same pattern as the bot-error path): the loaded copy may be
     // stale and saveThread must not wipe a newer botLog.
     try {
-      const freshDedupe = await loadThread(cs, key);
+      const freshDedupe = mergeKnownInbound(await loadThread(cs, key), inbound);
       logBotEvent(freshDedupe, {
         type: 'already-evaluated',
         decision: clause === 'd'
@@ -1167,7 +1207,7 @@ async function processInbound(key, event, knownInbound) {
           toNumber: inbound.to || null,
         }, undefined, event);
       } catch (e) {
-        const freshErr = await loadThread(cs, key);
+        const freshErr = mergeKnownInbound(await loadThread(cs, key), inbound);
         logBotEvent(freshErr, {
           type: 'bot-error',
           decision: 'bot-error: ' + String((e && e.message) || e),
@@ -1201,7 +1241,7 @@ async function processInbound(key, event, knownInbound) {
       // The bot wrote to the same stores through cc-client — reload
       // before logging so we never overwrite its messages with the
       // stale in-memory copy.
-      const fresh = await loadThread(cs, key);
+      const fresh = mergeKnownInbound(await loadThread(cs, key), inbound);
       logBotEvent(fresh, {
         type: 'bot-local',
         decision: 'bot-local: ' + result.outcome,
