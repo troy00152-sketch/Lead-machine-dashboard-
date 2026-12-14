@@ -67,16 +67,36 @@
     });
   }
 
-  // The market's buyer number for a US state code ('FL', 'fl', ...).
+  // Records carry state as a code ('FL') OR a full name ('Florida')
+  // depending on source — normalize both (Dec 14, 2026: the Text
+  // buyer modal read "No buyer number for this market" on a
+  // Jacksonville deal because the state reaching it was not a code).
+  var STATE_NAME_TO_CODE = {
+    FLORIDA: 'FL', ALABAMA: 'AL', 'NORTH CAROLINA': 'NC', INDIANA: 'IN',
+  };
+  function normalizeState(state) {
+    var s = String(state || '').trim().toUpperCase();
+    return STATE_NAME_TO_CODE[s] || s;
+  }
+
+  // State code embedded in a full address ("2224 W 44th St,
+  // Jacksonville, FL 32209" / "..., Florida 32209"), '' when absent.
+  function stateFromAddress(address) {
+    var a = String(address || '');
+    var m = a.match(/,\s*(FL|AL|NC|IN)\b\s*\d{5}?\s*$/i);
+    if (m) return m[1].toUpperCase();
+    m = a.match(/,\s*(Florida|Alabama|North Carolina|Indiana)\b\s*\d{5}?\s*$/i);
+    return m ? normalizeState(m[1]) : '';
+  }
+
+  // The market's buyer number for a US state ('FL', 'fl', 'Florida').
   // '' when the state has no buyer number yet (KC/Cleveland).
   function fromForState(state) {
-    var s = String(state || '').trim().toUpperCase();
-    return BUYER_FROM_BY_STATE[s] || '';
+    return BUYER_FROM_BY_STATE[normalizeState(state)] || '';
   }
 
   function marketForState(state) {
-    var s = String(state || '').trim().toUpperCase();
-    return MARKET_BY_STATE[s] || '';
+    return MARKET_BY_STATE[normalizeState(state)] || '';
   }
 
   // Dialer deep link: prefill the buyer number, select the market's
@@ -135,6 +155,8 @@
     MARKET_BY_STATE: MARKET_BY_STATE,
     fromForState: fromForState,
     marketForState: marketForState,
+    normalizeState: normalizeState,
+    stateFromAddress: stateFromAddress,
     dialerUrl: dialerUrl,
     toE164: toE164,
     formatPhone: formatPhone,

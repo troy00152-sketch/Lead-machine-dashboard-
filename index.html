@@ -4901,9 +4901,31 @@ async function bmOpenTextComposer(o){
   var deal = resolved ? resolved.deal : null;
   var roomLink = resolved ? resolved.roomLink : '';
   var photoUrl = resolved ? resolved.photoUrl : '';
-  var dealState = (deal && deal.state) || (bmSubject && bmSubject.state) || o.buyerState || '';
-  var from = (typeof BuyerContactActions !== 'undefined') ? BuyerContactActions.fromForState(dealState) : '';
-  var market = (typeof BuyerContactActions !== 'undefined') ? BuyerContactActions.marketForState(dealState) : '';
+  /* Dec 14, 2026 (Troy screenshot): Text buyer on the Jacksonville
+     deal read "No buyer number for this market" though the 904
+     exists — the state reaching here can be blank or a full name
+     depending on which deal source resolved. Try every candidate
+     (deal state, subject state, state parsed from the deal/subject
+     address, buyer state) until one resolves to a buyer number. */
+  var dealState = '', from = '', market = '';
+  if (typeof BuyerContactActions !== 'undefined') {
+    var stateCandidates = [
+      deal && deal.state,
+      bmSubject && bmSubject.state,
+      BuyerContactActions.stateFromAddress(deal && deal.address),
+      BuyerContactActions.stateFromAddress(bmSubject && bmSubject.address),
+      o.buyerState,
+    ];
+    for (var sci = 0; sci < stateCandidates.length; sci++) {
+      var candFrom = BuyerContactActions.fromForState(stateCandidates[sci]);
+      if (candFrom) {
+        dealState = BuyerContactActions.normalizeState(stateCandidates[sci]);
+        from = candFrom;
+        market = BuyerContactActions.marketForState(stateCandidates[sci]);
+        break;
+      }
+    }
+  }
   var feeOk = !!(deal && Number(deal.assignmentFee) > 0);
   var linkOk = !!roomLink;
   var canSend = !!(from && deal && linkOk); /* Dec 12: assignment fee never gates a one-to-one buyer text (Troy) */
@@ -5003,7 +5025,7 @@ function bmTextBuyer(i, phoneE164){
   if (!ph) { toast('No phone on file for this buyer'); return; }
   if (ph.dnc === true) { toast('📵 DNC — do not text this number'); return; }
   if (/land/i.test(String(ph.type || ''))) { toast('💬 Landline — texts cannot be delivered to this number'); return; }
-  bmOpenTextComposer({ to: phoneE164, name: b.name || '', dncNote: false });
+  bmOpenTextComposer({ to: phoneE164, name: b.name || '', dncNote: false, buyerState: b.state || '' });
 }
 /* Master Buyers detail Text button. Master Buyers records carry no DNC
    flag, so the composer warns to confirm before sending (see
