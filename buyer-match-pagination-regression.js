@@ -117,12 +117,15 @@ const ident = (b) => b.name + '|' + ((b.phones || [])[0] || {}).phone;
   el('bmFInvestor', 'all'); el('bmFEntity', 'all');
   const sandbox = {
     console,
+    window: { addEventListener: function () {} }, // called-marker message listener in extracted slice
     leads: [],
     buyerMatchScore: require('./assets/buyer-match-score.js').buyerMatchScore,
     BuyerContactActions: require('./assets/buyer-contact-actions.js'),
     document: { getElementById: (id) => el(id) },
     esc: (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
     toast: () => {},
+    bmFetchRoomForAddress: async () => null, // room lookup lives outside extracted slice
+    bmHeaderPrice: (roomAsking, typed) => (Number(roomAsking) > 0 ? Number(roomAsking) : (Number(typed) || 0)),
     fetch: async (url, opts) => {
       const res = await match.handler({ httpMethod: 'POST', body: opts.body });
       return { json: async () => JSON.parse(res.body) };

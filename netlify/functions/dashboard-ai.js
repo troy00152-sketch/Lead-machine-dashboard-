@@ -133,7 +133,7 @@ HARD RULES:
 10. COMP RULES for get_comps results: you need 3+ SOLD comps passing similarity (sqft ±20%, beds ±1, ≤12 months, ≤2 miles) before quoting MAO/LAO. Fewer than 3 = ARV screen-only, no offer numbers, say plainly the set is thin. Name the comps you used and one line each on why. Active listings are never comps — ignore them for ARV math.
 11. ARV MATH IS DONE FOR YOU: the tool result includes a CODE-AVERAGE line with the exact average of the top-3 comps. Quote that figure as the ARV when you use those 3 comps — never recompute it yourself. If you swap in a different comp, show your arithmetic exactly like the CODE-AVERAGE line.
 12. If a get_comps tool result contains a DIAGNOSTIC block, reproduce it EXACTLY in your reply (verbatim, no paraphrasing) so the failure can be fixed — then give Troy the plain-English one-liner too.
-13. BUYER MATCHING: you have a match_buyers tool (23,837 buyers with phones, costs nothing). Call it when Troy asks "who are my buyers for this deal", "match buyers", "find buyers for [address]", or wants a buyer list for a blast. Pass the property address (or city/state/zip) and the deal price (MAO) when you have it. Present the top matches with name, score, strategy, avg buy, and phone. Never invent buyers — only report what the tool returns. If the tool finds none, say so plainly.`;
+13. BUYER MATCHING: you have a match_buyers tool (23,837 buyers with phones, costs nothing). Call it when Troy asks "who are my buyers for this deal", "match buyers", "find buyers for [address]", or wants a buyer list for a blast. Pass the property address (or city/state/zip) and the deal price (MAO) when you have it. Present the top matches with name, score, strategy, avg buy, and phone. Never invent buyers — only report what the tool returns. If the tool finds none, say so plainly. Start your reply with the tool result's header line copied VERBATIM as your first line (e.g. 'BUYER MATCH for Greenville, NC at $136,000:') — never reword the header into "Top 10 buyers…" or any other phrasing.`;
 
 // ---- MAO calibration (cash-sales calibrated multiplier) ----
 // The calibration run writes assets/mao-calibration.json; at deploy time the same
@@ -664,10 +664,11 @@ function buyerGeoScore(b, subj) {
   const state = (subj.state || '').toUpperCase().trim();
   const bz = b[4] || '', bc = (b[2] || '').toLowerCase().trim(), bs = (b[3] || '').toUpperCase().trim();
   if (zip && bz && zip === bz) return 40;
-  // L15: a city match in the RIGHT state outranks the same city name in
-  // another state (Greenville NC vs Greenville SC) — both used to score
-  // an identical 34, so SC buyers topped an NC deal's list.
-  if (city && bc && bc === city) return (state && bs && bs === state) ? 38 : 34;
+  // L15 + Dec 14, 2026: same-city credit requires the same state.
+  // Greenville SC on an NC deal / Birmingham MI on an AL deal earn no
+  // city credit (the old 34 for wrong-state same-name cities outranked
+  // right-state buyers); they fall through to the state/ZIP checks.
+  if (city && bc && bc === city && state && bs && bs === state) return 38;
   if (state && bs && bs === state) {
     if (zip && bz && zip.slice(0, 3) === bz.slice(0, 3)) return 24;
     return 14;
@@ -741,8 +742,14 @@ function matchBuyersLookup({ address, city, state, zip, price, property_type, ve
     return `${i + 1}. ${verified ? '✅ ' : ''}${b[0]} — ${b[2]}, ${b[3]} ${b[4]} — score ${score}/99 — ${strat} — avg buy ${ap} — ${pc} props — ${b[1]}`;
   });
   const loc = [subj.city, subj.state, subj.zip].filter(Boolean).join(', ');
+  const headerLine = `BUYER MATCH for ${loc}${price ? ` at ${money(price)}` : ''}${isLand ? ' (land deal)' : ''}:`;
   const summary = [
-    `BUYER MATCH for ${loc}${price ? ` at ${money(price)}` : ''}${isLand ? ' (land deal)' : ''}:`,
+    headerLine,
+    // The model paraphrases the header if left to itself (L15 round 3:
+    // the live reply read "Top 10 buyers (matched at $136,000)" with no
+    // city/state, though the tool result carried the right header). Tell
+    // it to copy the header line verbatim as its reply's first line.
+    `Start your reply with that header line copied EXACTLY as your first line — do not reword it into "Top 10 buyers…" or any other header.`,
     `${scored.length} buyers scored 35+, top 10:`,
     ...lines,
     '',

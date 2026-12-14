@@ -156,7 +156,16 @@
     // the tooltip alone let the button promise one number while the
     // composer used the loaded deal's market number (Dec 14, 2026).
     var dealNote = o.dealAddress ? ' about ' + String(o.dealAddress) : '';
-    var text = '<button class="btn small" onclick="event.stopPropagation();' + String(o.textOnclick) + '" title="Text this buyer' + escHtml(dealNote) + ' from ' + escHtml(formatPhone(from)) + ' — deal-room link prefilled">💬 Text from ' + escHtml(formatPhone(from)) + '</button>';
+    // Tooltip must not claim a prefilled deal-room link that does not
+    // exist (Dec 14, 2026: tooltip promised "deal-room link
+    // prefilled" on 825 18th Pl SW while the modal blocked sending —
+    // no room yet). o.hasRoomLink: true = link resolves, claim it;
+    // false = checked, no room, say so; undefined = unknown here,
+    // make no link claim either way.
+    var linkNote = o.hasRoomLink === true ? ' — deal-room link prefilled'
+      : o.hasRoomLink === false ? ' — deal-room link needed first (create the deal room before texting)'
+      : ' — opens the text composer';
+    var text = '<button class="btn small" onclick="event.stopPropagation();' + String(o.textOnclick) + '" title="Text this buyer' + escHtml(dealNote) + ' from ' + escHtml(formatPhone(from)) + escHtml(linkNote) + '">💬 Text from ' + escHtml(formatPhone(from)) + '</button>';
     return call + ' ' + text;
   }
 

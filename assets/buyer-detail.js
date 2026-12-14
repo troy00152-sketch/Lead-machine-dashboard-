@@ -150,6 +150,7 @@
     return A.actionsHtml({
       phone: e164, dnc: false,
       dealState: dealState, dealAddress: (dealCtx && dealCtx.address) || '',
+      hasRoomLink: dealCtx ? dealCtx.hasRoomLink : undefined,
       buyerState: (b && b.s) || '',
       /* Dec 14, 2026 (Troy): Master Buyers Call must open the dialer
          IN PAGE like Buyer Match — without callOnclick, actionsHtml

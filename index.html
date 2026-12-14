@@ -4261,6 +4261,7 @@ function renderTraceHistory(){
 /* ============ BUYER MATCH AI (XLeads-style, national buyer database) ============ */
 let bmResults = [];
 let bmSubject = null;
+let bmSubjectRoom = undefined; // undefined=not checked, null=checked/no room, object=room (Dec 14, 2026: Text tooltip truth)
 /* Buyer Match pagination (Dec 11, 2026 — Troy: the list stopped at the
    top 100 with no way to see the rest). 100 buyers per page, same
    "← Back / Next →" pattern as Master Buyers. bmTotal is the LIVE total
@@ -4391,6 +4392,7 @@ async function runBuyerMatch(prefill, page){
   } catch(e){ /* matching still runs on the typed address */ }
   if(fresh){
     const room = await bmFetchRoomForAddress(address);
+    bmSubjectRoom = room;
     price = bmHeaderPrice(room && room.askingPrice, typedPrice);
     if(room && Number(room.askingPrice) > 0) document.getElementById('bmPrice').value = Number(room.askingPrice);
     const facts = knownLead ? `${knownLead.bedrooms != null ? ' · ' + knownLead.bedrooms + ' bd / ' + (knownLead.bathrooms != null ? knownLead.bathrooms : '—') + ' ba' : ''}${propType ? ' · ' + esc(propType) : ''}` : '';
@@ -4475,6 +4477,11 @@ function bmCallTextButtons(b, ph, i){
          from-number always matches the composer's (Dec 14, 2026). */
       dealState: (bmSubject && bmSubject.state) || BuyerContactActions.stateFromAddress(bmSubject && bmSubject.address) || '',
       dealAddress: (bmSubject && bmSubject.address) || '',
+      /* Tooltip truth (Dec 14, 2026): claim "deal-room link
+         prefilled" only when a link actually resolves (live room
+         found at search, or resolved blast/history link); checked
+         and none = say link needed first; unchecked = no claim. */
+      hasRoomLink: (function(){ try { var rr = (typeof bmResolveTextDeal === 'function') ? bmResolveTextDeal() : null; if ((rr && rr.roomLink) || (bmSubjectRoom && bmSubjectRoom.roomToken)) return true; } catch(e){} return bmSubjectRoom === null ? false : undefined; })(),
       buyerState: (b && b.state) || '',
       callOnclick: e164 ? ("bmCallBuyer(" + i + ", '" + e164 + "')") : '',
       textOnclick: e164 ? ("bmTextBuyer(" + i + ", '" + e164 + "')") : ''
@@ -4875,7 +4882,7 @@ function bmHeaderPrice(roomAsking, typedPrice){
 async function bmFetchRoomForAddress(address){
   try {
     var r = await fetch('/.netlify/functions/deals-api?action=list');
-    if (!r.ok) return null;
+    if (!r.ok) return undefined; // lookup failed — NOT proof no room exists
     var d = await r.json();
     var rooms = (d && d.deals) || [];
     var hits = rooms.filter(function (x) { return x && x.roomToken && bmAddrMatch(x.address, address); });
@@ -4885,7 +4892,7 @@ async function bmFetchRoomForAddress(address){
        Photo count only breaks ties. */
     hits.sort(function (a, b) { return ((b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0)) || ((b.photoCount || 0) - (a.photoCount || 0)); });
     return hits[0] || null;
-  } catch (e) { return null; }
+  } catch (e) { return undefined; }
 }
 async function bmFetchRoomForSubject(){
   return bmFetchRoomForAddress(bmSubject && bmSubject.address);
@@ -5638,6 +5645,7 @@ function mbOpenDetail(globalIndex){
     const mbResolved = (typeof bmResolveTextDeal === 'function') ? bmResolveTextDeal() : null;
     if (mbResolved && mbResolved.deal && mbResolved.deal.address) {
       mbDealCtx = {
+        hasRoomLink: mbResolved.roomLink ? true : undefined,
         address: mbResolved.deal.address,
         state: mbResolved.deal.state
           || ((typeof BuyerContactActions !== 'undefined') ? BuyerContactActions.stateFromAddress(mbResolved.deal.address) : '')

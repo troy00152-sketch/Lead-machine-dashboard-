@@ -110,9 +110,13 @@ function geoScore(b, subj) {
   const state = s.state || '';
   if (zip && b.z && zip === b.z) return 40;
   // City match is an exact element of the buyer's city list (b.ct is an
-  // array of lowercase cities). A city match in the RIGHT state (38)
-  // outranks the same city name in another state (Greenville NC vs SC).
-  if (city && b.ct.includes(city)) return (state && b.st.includes(state)) ? 38 : 34;
+  // array of lowercase cities) AND the buyer's state list must contain
+  // the deal state. Same-name city in another state earns NO city
+  // credit (Dec 14, 2026: Birmingham, MI buyers scored 34 on a
+  // Birmingham, AL deal and outranked Alabama buyers at 14/24;
+  // Greenville SC/NC and Jacksonville NC/FL are the same trap). It
+  // falls through to the state check, which it fails.
+  if (city && state && b.ct.includes(city) && b.st.includes(state)) return 38;
   if (state && b.st.includes(state)) {
     if (zip && b.z && zip.slice(0, 3) === b.z.slice(0, 3)) return 24;
     return 14;

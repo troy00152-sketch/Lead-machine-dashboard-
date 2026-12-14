@@ -104,8 +104,10 @@
     return String(v == null ? '' : v).trim().toLowerCase();
   }
 
+  var STATE_NAMES = { ALABAMA:'AL', ALASKA:'AK', ARIZONA:'AZ', ARKANSAS:'AR', CALIFORNIA:'CA', COLORADO:'CO', CONNECTICUT:'CT', DELAWARE:'DE', 'DISTRICT OF COLUMBIA':'DC', FLORIDA:'FL', GEORGIA:'GA', HAWAII:'HI', IDAHO:'ID', ILLINOIS:'IL', INDIANA:'IN', IOWA:'IA', KANSAS:'KS', KENTUCKY:'KY', LOUISIANA:'LA', MAINE:'ME', MARYLAND:'MD', MASSACHUSETTS:'MA', MICHIGAN:'MI', MINNESOTA:'MN', MISSISSIPPI:'MS', MISSOURI:'MO', MONTANA:'MT', NEBRASKA:'NE', NEVADA:'NV', 'NEW HAMPSHIRE':'NH', 'NEW JERSEY':'NJ', 'NEW MEXICO':'NM', 'NEW YORK':'NY', 'NORTH CAROLINA':'NC', 'NORTH DAKOTA':'ND', OHIO:'OH', OKLAHOMA:'OK', OREGON:'OR', PENNSYLVANIA:'PA', 'RHODE ISLAND':'RI', 'SOUTH CAROLINA':'SC', 'SOUTH DAKOTA':'SD', TENNESSEE:'TN', TEXAS:'TX', UTAH:'UT', VERMONT:'VT', VIRGINIA:'VA', WASHINGTON:'WA', 'WEST VIRGINIA':'WV', WISCONSIN:'WI', WYOMING:'WY' };
   function normState(v) {
-    return String(v == null ? '' : v).trim().toUpperCase();
+    var s = String(v == null ? '' : v).trim().toUpperCase();
+    return STATE_NAMES[s] || s;
   }
 
   function money(n) {
@@ -193,7 +195,12 @@
       var buyerStates = [];
       if (nb.state) buyerStates.push(normState(nb.state));
       (nb.states || []).forEach(function (s) { buyerStates.push(normState(s)); });
-      if (dealCity && buyerCities.indexOf(dealCity) !== -1) {
+      // Same-city credit requires the SAME STATE too (Dec 14, 2026:
+      // Birmingham, MI buyers topped a Birmingham, AL deal credited
+      // "Same city Birmingham (+210)"). A same-name city in another
+      // state (Greenville SC/NC, Jacksonville NC/FL) earns no city
+      // credit and falls through to the state check below.
+      if (dealCity && dealState && buyerCities.indexOf(dealCity) !== -1 && buyerStates.indexOf(dealState) !== -1) {
         marketPts = 210;
         parts.push({ label: 'Same city ' + deal.city, pts: 210 });
       } else if (dealState && buyerStates.indexOf(dealState) !== -1) {
