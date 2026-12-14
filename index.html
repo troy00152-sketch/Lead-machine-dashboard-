@@ -4581,37 +4581,89 @@ function bmApplyContactedMarks(){
       + ((prec && prec.calledAt) ? '↩ Undo called' : '✓ Mark called') + '</button></div>';
   }
 }
+
+/* Contacted-marks persistence hardening (Dec 14, 2026 live bugs):
+   1. Writes are BATCHED (one POST per scope, phones[]) and QUEUED
+      per scope — parallel per-phone POSTs raced whole-blob
+      read-modify-writes server-side, clobbering cross-marks
+      (Master badge missing) and resurrecting card-Undo marks.
+   2. localStorage cache + undo tombstones: blob reads are eventual,
+      so a refresh could read a stale blob and drop a just-made
+      Master mark (Riverside) or revive an undone one. Cache merges
+      by timestamp; a tombstone newer than calledAt wins. */
+let _contactedQueues = {};
+function contactedPost(scopeKey, body){
+  var run = function(){
+    return fetch('/.netlify/functions/cc-buyer-contacted', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { if (!r.ok) throw new Error('save failed'); });
+  };
+  _contactedQueues[scopeKey] = (_contactedQueues[scopeKey] || Promise.resolve()).then(run, run);
+  return _contactedQueues[scopeKey];
+}
+function contactedCacheKey(scopeKey){ return 'cc-contacted:' + scopeKey; }
+function contactedCacheRead(scopeKey){
+  try { var v = JSON.parse(localStorage.getItem(contactedCacheKey(scopeKey)) || 'null'); if (v && v.marks) return v; } catch (e) {}
+  return { marks: {}, tomb: {} };
+}
+function contactedCacheWrite(scopeKey, marks, tomb){
+  try { localStorage.setItem(contactedCacheKey(scopeKey), JSON.stringify({ marks: marks || {}, tomb: tomb || {} })); } catch (e) {}
+}
+function contactedMerge(serverMarks, cache, sessionMarks){
+  var merged = {};
+  [serverMarks || {}, (cache && cache.marks) || {}, sessionMarks || {}].forEach(function (src) {
+    Object.keys(src).forEach(function (ph) {
+      var r = src[ph]; if (!r) return;
+      var m = merged[ph] || (merged[ph] = {});
+      if (r.calledAt && (!m.calledAt || r.calledAt > m.calledAt)) { m.calledAt = r.calledAt; m.manual = r.manual; }
+      if (r.textedAt && (!m.textedAt || r.textedAt > m.textedAt)) m.textedAt = r.textedAt;
+      if (r.name) m.name = r.name;
+    });
+  });
+  var tomb = (cache && cache.tomb) || {};
+  Object.keys(tomb).forEach(function (ph) {
+    var m = merged[ph];
+    if (m && m.calledAt && tomb[ph] >= m.calledAt) { delete m.calledAt; delete m.manual; if (!m.textedAt) delete merged[ph]; }
+  });
+  return merged;
+}
+function contactedTombstone(scopeKey, phones){
+  var cache = contactedCacheRead(scopeKey);
+  phones.forEach(function (ph) { cache.tomb[ph] = Date.now(); delete cache.marks[ph]; });
+  contactedCacheWrite(scopeKey, cache.marks, cache.tomb);
+}
+function contactedCacheMark(scopeKey, marks, phones){
+  var cache = contactedCacheRead(scopeKey);
+  phones.forEach(function (ph) { if (marks[ph]) cache.marks[ph] = marks[ph]; delete cache.tomb[ph]; });
+  contactedCacheWrite(scopeKey, cache.marks, cache.tomb);
+}
 async function bmLoadContacted(){
   var key = bmDealMarkKey();
   if (!key) return;
   if (bmContactedFor !== key) { bmContacted = {}; bmContactedFor = key; }
+  bmContacted = contactedMerge({}, contactedCacheRead('bm:' + key), bmContacted);
   bmApplyContactedMarks();
   try {
     var r = await fetch('/.netlify/functions/cc-buyer-contacted?action=list&address=' + encodeURIComponent(bmSubject.address) + '&zip=' + encodeURIComponent(bmSubject.zip || ''));
     if (!r.ok) return;
     var d = await r.json();
     if (bmContactedFor !== key) return; // subject changed mid-fetch
-    // Server is truth on load; session marks already on screen merge
-    // in so a lagging blob read never un-marks a buyer Troy just did.
-    var merged = Object.assign({}, d.marks || {});
-    Object.keys(bmContacted).forEach(function (p) { merged[p] = Object.assign({}, merged[p] || {}, bmContacted[p]); });
-    bmContacted = merged;
+    bmContacted = contactedMerge(d.marks || {}, contactedCacheRead('bm:' + key), bmContacted);
+    contactedCacheWrite('bm:' + key, bmContacted, contactedCacheRead('bm:' + key).tomb);
     bmApplyContactedMarks();
   } catch (e) { /* marks are an aid — a failed load never breaks the list */ }
 }
-function bmSaveMark(phone, kind, manual, name){
+function bmSaveMark(phone, kind, manual, name, preserve){
   var p = String(phone || '').replace(/\D/g, '').slice(-10);
   if (p.length !== 10 || !bmSubject || !bmSubject.address) return;
   if (bmContactedFor !== bmDealMarkKey()) { bmContacted = {}; bmContactedFor = bmDealMarkKey(); }
   var rec = bmContacted[p] || {};
-  if (kind === 'texted') rec.textedAt = Date.now();
-  else { rec.calledAt = Date.now(); rec.manual = !!manual; }
+  if (kind === 'texted') { if (!(preserve && rec.textedAt)) rec.textedAt = Date.now(); }
+  else if (!(preserve && rec.calledAt)) { rec.calledAt = Date.now(); rec.manual = !!manual; }
   if (name) rec.name = name;
   bmContacted[p] = rec;
+  contactedCacheMark('bm:' + bmDealMarkKey(), bmContacted, [p]);
   bmApplyContactedMarks();
-  fetch('/.netlify/functions/cc-buyer-contacted', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'mark', address: bmSubject.address, zip: bmSubject.zip || '', phone: p, kind: kind, manual: !!manual, name: name || '' }) })
-    .then(function (r) { if (!r.ok) throw new Error('mark failed'); })
+  contactedPost('bm:' + bmDealMarkKey(), { action: 'mark', address: bmSubject.address, zip: bmSubject.zip || '', phones: [p], kind: kind, manual: !!manual, name: name || '', preserve: !!preserve })
     .catch(function () { toast('⚠️ Called mark did not save — it will not survive a refresh'); });
 }
 function bmToggleCalled(i, ev){
@@ -4632,15 +4684,20 @@ function bmToggleCalled(i, ev){
       delete r.calledAt; delete r.manual;
       if (!r.textedAt) delete bmContacted[p]; else bmContacted[p] = r;
     });
+    /* Card Undo == detail Undo (Dec 14 bug: card Undo reappeared
+       after refresh): ONE batched unmark for every number, in BOTH
+       scopes the mark was saved under (deal + master cross-mark),
+       queued, with tombstones so a stale blob read can't revive it. */
+    var allPhones = bmBuyerPhones10(b);
+    if (allPhones.indexOf(phone) < 0) allPhones.push(phone);
+    contactedTombstone('bm:' + bmDealMarkKey(), allPhones);
     bmApplyContactedMarks();
-    marked.forEach(function (p) {
-      fetch('/.netlify/functions/cc-buyer-contacted', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'unmark', address: bmSubject.address, zip: bmSubject.zip || '', phone: p, kind: 'called' }) })
-        .then(function (r) { if (!r.ok) throw new Error('unmark failed'); })
-        .catch(function () { toast('⚠️ Undo did not save — refresh may bring the mark back'); });
-    });
+    contactedPost('bm:' + bmDealMarkKey(), { action: 'unmark', address: bmSubject.address, zip: bmSubject.zip || '', phones: allPhones, kind: 'called' })
+      .catch(function () { toast('⚠️ Undo did not save — refresh may bring the mark back'); });
+    mbUnmarkCalled(allPhones);
   } else {
-    bmSaveMark(phone, 'called', true, b.name || '');
+    bmSaveMark(phone, 'called', true, b.name || '', true);
+    mbSaveCalledMarks(bmBuyerPhones10(b), b.name || '', true, ''); /* manual: preserve any earlier master time */
   }
 }
 /* The in-page dialer posts this the moment a buyer call actually
@@ -4667,7 +4724,7 @@ window.addEventListener('message', function (e) {
        to whichever one number its record holds, which may not be
        the number Troy just dialed inside the detail. */
     var all = (bmCallCtx.allPhones && bmCallCtx.allPhones.length) ? bmCallCtx.allPhones : [phone];
-    all.forEach(function (p) { mbSaveCalledMark(p, bmCallCtx.name || '', false); });
+    mbSaveCalledMarks(all, bmCallCtx.name || '', false, phone);
   }
 });
 function openBuyerProfile(i){
@@ -5086,13 +5143,14 @@ async function unverifyBuyer(){
 let mbContacted = {};        // phone10 -> {calledAt, manual, name}
 let _mbContactedLoaded = false;
 async function mbLoadContacted(){
+  mbContacted = contactedMerge({}, contactedCacheRead('master'), mbContacted);
+  mbApplyContactedMarks();
   try {
-    var r = await fetch('/.netlify/functions/cc-buyer-contacted?action=list&scope=master');
+    var r = await fetch('/.netlify/functions/cc-buyer-contacted?action=list&scope=master', { cache: 'no-store' });
     if (!r.ok) return;
     var d = await r.json();
-    var merged = Object.assign({}, d.marks || {});
-    Object.keys(mbContacted).forEach(function (ph) { merged[ph] = Object.assign({}, merged[ph] || {}, mbContacted[ph]); });
-    mbContacted = merged;
+    mbContacted = contactedMerge(d.marks || {}, contactedCacheRead('master'), mbContacted);
+    contactedCacheWrite('master', mbContacted, contactedCacheRead('master').tomb);
     _mbContactedLoaded = true;
     mbApplyContactedMarks();
   } catch (e) { /* marks are an aid — a failed load never breaks the list */ }
@@ -5121,31 +5179,48 @@ function mbApplyContactedMarks(){
       + ((drec && drec.calledAt) ? '↩ Undo called' : '✓ Mark called') + '</button>';
   }
 }
-function mbSaveCalledMark(phone, name, manual){
-  var ph = String(phone || '').replace(/\D/g, '').slice(-10);
-  if (ph.length !== 10) return;
-  var rec = mbContacted[ph] || {};
-  rec.calledAt = Date.now(); rec.manual = !!manual;
-  if (name) rec.name = name;
-  mbContacted[ph] = rec;
+function mbSaveCalledMark(phone, name, manual){ mbSaveCalledMarks([phone], name, manual, phone); }
+/* Batch master mark: dialedPhone (real dial / manual primary) gets
+   the new time; every other number preserves its original called
+   time. One queued POST for all numbers — no clobber race. */
+function mbSaveCalledMarks(phones, name, manual, dialedPhone){
+  var list = [], seen = {};
+  (phones || []).forEach(function (ph) { var d = String(ph || '').replace(/\D/g, '').slice(-10); if (d.length === 10 && !seen[d]) { seen[d] = 1; list.push(d); } });
+  if (!list.length) return;
+  var dialed = String(dialedPhone || '').replace(/\D/g, '').slice(-10);
+  var preservePhones = list.filter(function (ph) { return ph !== dialed; });
+  list.forEach(function (ph) {
+    var rec = mbContacted[ph] || {};
+    if (!(ph !== dialed && rec.calledAt)) { rec.calledAt = Date.now(); rec.manual = !!manual; }
+    if (name) rec.name = name;
+    mbContacted[ph] = rec;
+  });
+  contactedCacheMark('master', mbContacted, list);
   mbApplyContactedMarks();
-  fetch('/.netlify/functions/cc-buyer-contacted', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'mark', scope: 'master', phone: ph, kind: 'called', manual: !!manual, name: name || '' }) })
-    .then(function (r) { if (!r.ok) throw new Error('mark failed'); })
+  contactedPost('master', { action: 'mark', scope: 'master', phones: list, kind: 'called', manual: !!manual, name: name || '', preservePhones: preservePhones })
     .catch(function () { toast('⚠️ Called mark did not save — it will not survive a refresh'); });
+}
+function mbUnmarkCalled(phones){
+  var list = [], seen = {};
+  (phones || []).forEach(function (ph) { var d = String(ph || '').replace(/\D/g, '').slice(-10); if (d.length === 10 && !seen[d]) { seen[d] = 1; list.push(d); } });
+  if (!list.length) return;
+  list.forEach(function (ph) {
+    var rec = mbContacted[ph];
+    if (!rec) return;
+    delete rec.calledAt; delete rec.manual;
+    if (!rec.textedAt) delete mbContacted[ph]; else mbContacted[ph] = rec;
+  });
+  contactedTombstone('master', list);
+  mbApplyContactedMarks();
+  contactedPost('master', { action: 'unmark', scope: 'master', phones: list, kind: 'called' })
+    .catch(function () { toast('⚠️ Undo did not save — refresh may bring the mark back'); });
 }
 function mbToggleCalled(phone, nameEnc){
   var name = '';
   try { name = decodeURIComponent(nameEnc || ''); } catch (e) { name = ''; }
   var rec = mbContacted[phone];
   if (rec && rec.calledAt) {
-    delete rec.calledAt; delete rec.manual;
-    if (!rec.textedAt) delete mbContacted[phone]; else mbContacted[phone] = rec;
-    mbApplyContactedMarks();
-    fetch('/.netlify/functions/cc-buyer-contacted', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'unmark', scope: 'master', phone: phone, kind: 'called' }) })
-      .then(function (r) { if (!r.ok) throw new Error('unmark failed'); })
-      .catch(function () { toast('⚠️ Undo did not save — refresh may bring the mark back'); });
+    mbUnmarkCalled([phone]);
   } else {
     mbSaveCalledMark(phone, name, true);
   }
@@ -5158,7 +5233,7 @@ async function searchMasterBuyers(){
   const verifiedOnly = (document.getElementById('mbVerifiedOnly') || {}).checked || false;
   const data = await loadMasterBuyers();
   const vmap = await loadVerifiedMap();
-  if (!_mbContactedLoaded) mbLoadContacted();
+  mbLoadContacted();
   let results = data;
   if(q){
     results = results.filter(b =>
@@ -5479,7 +5554,7 @@ function mbOpenDetail(globalIndex){
   window._mbDetailPhone = mbDigits(b.p);
   window._mbDetailName = b.n || '';
   mbApplyContactedMarks();
-  if (!_mbContactedLoaded) mbLoadContacted();
+  mbLoadContacted();
   modal.classList.add('open');
 }
 function mbCloseDetail(){

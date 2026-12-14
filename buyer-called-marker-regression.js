@@ -81,10 +81,10 @@ ok(html.includes("document.getElementById('bmProfileMark')"), 'detail badge fill
 const prof = html.slice(html.indexOf('function openBuyerProfile'), html.indexOf('function closeBuyerProfile'));
 ok(prof.includes('bmApplyContactedMarks();'), 'opening detail paints existing mark');
 ok(html.includes('allPhones: bmBuyerPhones10(b)'), 'dial context carries all buyer numbers');
-ok(html.includes('all.forEach(function (p) { mbSaveCalledMark(p,'), 'master cross-mark covers every number');
+ok(html.includes('mbSaveCalledMarks(all,'), 'master cross-mark covers every number in one batch');
 const tog = html.slice(html.indexOf('function bmToggleCalled'), html.indexOf('/* The in-page dialer posts'));
-ok(tog.includes('bmBuyerMarkRec(b)') && tog.includes('marked.forEach'), 'undo clears mark on every number');
-ok(tog.includes("action: 'unmark'"), 'undo persists per marked number');
+ok(tog.includes('bmBuyerMarkRec(b)') && tog.includes('allPhones'), 'undo clears mark on every number');
+ok(tog.includes("action: 'unmark'") && tog.includes('phones: allPhones'), 'undo persists batched, not per-number parallel');
 // DNC inside detail stays uncallable: buttons delegate with dnc flag and
 // bmCallBuyer re-checks before opening the panel.
 ok(html.includes("if (ph.dnc === true) { toast('📵 DNC — do not call this number'); return; }"), 'inside DNC number cannot dial');
@@ -92,5 +92,28 @@ ok(html.includes("if (ph.dnc === true) { toast('📵 DNC — do not call this nu
 const bmCall = html.slice(html.indexOf('function bmCallBuyer'), html.indexOf('/* Master Buyers detail Call button'));
 ok(!bmCall.includes('bmSaveMark') && !bmCall.includes('mbSaveCalledMark'), 'opening buyer-match panel does not mark — dial only');
 
+
+// Dec 14 live-bug round: batch race, Master refresh, card Undo, timestamp
+const bm2 = {};
+cc.applyBatch(bm2, ['7862770890','7862270890','9042810073'], 'mark', 'called', 1000, false, 'Yakov', ['7862270890','9042810073']);
+ok(Object.keys(bm2).length === 3 && bm2['7862270890'].calledAt === 1000, 'batch cross-mark writes all numbers at once');
+cc.applyBatch(bm2, ['7862770890','7862270890'], 'mark', 'called', 2000, false, 'Yakov', ['7862270890']);
+ok(bm2['7862270890'].calledAt === 1000, 'cross-mark preserves original called time');
+ok(bm2['7862770890'].calledAt === 2000, 'real dial on exact number updates time');
+cc.applyBatch(bm2, ['7862770890','7862270890','9042810073'], 'unmark', 'called', 3000, false, '');
+ok(Object.keys(bm2).length === 0, 'batch undo removes every number at once');
+const bm3 = {}; cc.applyMark(bm3, '9043370609', 'called', 1000, true, 'X', true);
+cc.applyMark(bm3, '9043370609', 'called', 5000, true, 'X', true);
+ok(bm3['9043370609'].calledAt === 1000, 'manual re-mark preserves original time');
+ok(html.includes('function contactedPost(') && html.includes('_contactedQueues'), 'writes queued per scope, no parallel clobber');
+ok(!html.includes("all.forEach(function (p) { mbSaveCalledMark"), 'no parallel per-phone cross-mark POSTs');
+ok(!tog.includes('fetch('), 'no parallel per-phone undo POSTs (queued batch only)');
+ok(tog.includes('mbUnmarkCalled(allPhones)'), 'card undo also clears master scope');
+ok(tog.includes('contactedTombstone'), 'card undo tombstoned against stale blob');
+ok(html.includes('function mbUnmarkCalled(') && html.includes("contactedTombstone('master'"), 'master undo tombstoned');
+ok(html.includes("contactedMerge(d.marks || {}, contactedCacheRead('master')"), 'master load merges cache over stale blob (refresh persistence)');
+ok(html.includes('contactedCacheMark(\'master\''), 'master mark cached for refresh');
+ok((html.match(/mbLoadContacted\(\);/g) || []).length >= 2 && !html.includes('if (!_mbContactedLoaded) mbLoadContacted'), 'master marks reload on search/detail, not once-only');
+ok(html.includes('preservePhones'), 'client sends preserve list for non-dialed numbers');
 console.log(`${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

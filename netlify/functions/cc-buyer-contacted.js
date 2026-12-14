@@ -112,12 +112,15 @@ function phone10(v) {
 
 // Pure mark/unmark on a marks map (unit-tested). Returns the record
 // after the change, or null when the buyer has no marks left.
-function applyMark(marks, phone, kind, at, manual, name) {
+function applyMark(marks, phone, kind, at, manual, name, preserve) {
   const p = phone10(phone);
   if (p.length !== 10) return null;
   const rec = marks[p] || {};
-  if (kind === 'called') { rec.calledAt = at; rec.manual = !!manual; }
-  else if (kind === 'texted') { rec.textedAt = at; }
+  // preserve (cross-mark / manual re-mark): never overwrite the
+  // original called time — only a new real dial on that exact
+  // number updates it (Dec 14: badge jumped 11:56 -> 12:11).
+  if (kind === 'called') { if (!(preserve && rec.calledAt)) { rec.calledAt = at; rec.manual = !!manual; } }
+  else if (kind === 'texted') { if (!(preserve && rec.textedAt)) rec.textedAt = at; }
   else return null;
   if (name) rec.name = String(name).slice(0, 120);
   marks[p] = rec;
@@ -133,6 +136,24 @@ function applyUnmark(marks, phone, kind) {
   if (!rec.calledAt && !rec.textedAt) { delete marks[p]; return null; }
   marks[p] = rec;
   return rec;
+}
+// Batch mark/unmark in ONE read-modify-write (Dec 14 fix): the old
+// client fired one parallel POST per phone; each handler read the
+// whole blob, changed one number and wrote it back, so concurrent
+// writes clobbered each other — cross-marks vanished from Master
+// Buyers and card Undo marks resurrected after refresh.
+function applyBatch(marks, phones, action, kind, at, manual, name, preservePhones) {
+  const preserve = {};
+  (preservePhones || []).forEach((ph) => { preserve[phone10(ph)] = 1; });
+  const out = {};
+  (phones || []).forEach((ph) => {
+    const p = phone10(ph);
+    if (p.length !== 10) return;
+    out[p] = action === 'mark'
+      ? applyMark(marks, p, kind, at, manual, name, !!preserve[p])
+      : applyUnmark(marks, p, kind);
+  });
+  return out;
 }
 function calledCount(marks) {
   return Object.values(marks || {}).filter((r) => r && r.calledAt).length;
@@ -170,17 +191,18 @@ exports.handler = async (event) => {
     return ok({ marks, count: calledCount(marks) });
   }
   if (action === 'mark' || action === 'unmark') {
-    const phone = phone10(body.phone);
-    if (phone.length !== 10) return bad('A 10-digit buyer phone is required');
+    const phones = (Array.isArray(body.phones) && body.phones.length ? body.phones : [body.phone])
+      .map(phone10).filter((ph) => ph.length === 10);
+    if (!phones.length) return bad('A 10-digit buyer phone is required');
     const kind = body.kind === 'texted' ? 'texted' : 'called';
     const marks = await readMarks(s, key);
-    const rec = action === 'mark'
-      ? applyMark(marks, phone, kind, Date.now(), body.manual === true, body.name)
-      : applyUnmark(marks, phone, kind);
+    const records = applyBatch(marks, phones, action, kind, Date.now(),
+      body.manual === true, body.name,
+      body.preserve === true ? phones : (Array.isArray(body.preservePhones) ? body.preservePhones : []));
     await s.set(key, JSON.stringify(marks), { contentType: 'application/json' });
-    return ok({ phone, record: rec, count: calledCount(marks) });
+    return ok({ phone: phones[0], phones, record: records[phones[0]] || null, records, count: calledCount(marks) });
   }
   return bad('Unknown action');
 };
 
-exports._test = { streetKey, dealKeyFor, keyFor, MASTER_KEY, phone10, applyMark, applyUnmark, calledCount };
+exports._test = { streetKey, dealKeyFor, keyFor, MASTER_KEY, phone10, applyMark, applyUnmark, applyBatch, calledCount };
