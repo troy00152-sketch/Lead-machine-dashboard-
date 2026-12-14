@@ -123,11 +123,18 @@
      from-number shown). Delegates to BuyerContactActions when it
      loaded; falls back to the old tel: link when it did not, and when
      the buyer's state has no buyer number yet (KC/Cleveland).
-     Master Buyers records carry NO DNC flag, so no DNC block is
-     possible here — the composer warns Troy to confirm before
-     sending. The buyer name rides URL-encoded so a quote in a name
-     cannot break the Text button's onclick attribute. */
-  function mbPhoneActions(b) {
+     Master Buyers bundle records carry NO DNC flag, so no DNC block
+     is possible here — the composer checks the same server buyer
+     data Buyer Match reads before sending (Dec 14, 2026). The buyer
+     name rides URL-encoded so a quote in a name cannot break the
+     Text button's onclick attribute.
+     dealCtx {address, state}: the deal currently loaded in the
+     Command Center, when one is. The composer texts THAT deal from
+     that deal's market number, so the buttons must promise the same
+     deal + number (Dec 14, 2026: Birmingham buyer, Jacksonville
+     deal loaded — button said 205, composer sent from the 904).
+     No loaded deal = buyer's own market number, as before. */
+  function mbPhoneActions(b, dealCtx) {
     var raw = String((b && b.p) || '').replace(/\D/g, '');
     if (!raw) return '—';
     var e164 = raw.length === 10 ? '+1' + raw : (raw.length === 11 && raw.charAt(0) === '1' ? '+' + raw : '');
@@ -138,15 +145,20 @@
     try { nameEnc = encodeURIComponent(String((b && b.n) || '')).replace(/'/g, '%27'); } catch (e) { nameEnc = ''; }
     // encodeURIComponent leaves ' unescaped — a name like O'Brien
     // would terminate the Text button's single-quoted JS string.
+    var dealState = (dealCtx && dealCtx.state) || '';
+    var callState = dealState || (b && b.s) || '';
     return A.actionsHtml({
       phone: e164, dnc: false,
-      dealState: '', buyerState: (b && b.s) || '',
+      dealState: dealState, dealAddress: (dealCtx && dealCtx.address) || '',
+      buyerState: (b && b.s) || '',
       /* Dec 14, 2026 (Troy): Master Buyers Call must open the dialer
          IN PAGE like Buyer Match — without callOnclick, actionsHtml
          falls back to a dialer.html link and Troy gets deported to
          the triple-line dialer. mbCallBuyer (index.html) opens the
-         same in-page panel preset to this buyer + market number. */
-      callOnclick: "mbCallBuyer('" + e164 + "', '" + nameEnc + "', '" + esc(String((b && b.s) || '')) + "')",
+         same in-page panel preset to this buyer + market number.
+         With a deal loaded, call AND text both use that deal's
+         market number — the number the buttons show. */
+      callOnclick: "mbCallBuyer('" + e164 + "', '" + nameEnc + "', '" + esc(String(callState)) + "')",
       textOnclick: "mbTextBuyer('" + e164 + "', '" + nameEnc + "', '" + esc(String((b && b.s) || '')) + "')"
     });
   }
@@ -171,7 +183,7 @@
     var pills = pillsHtml(b);
     if (pills || opts.verifiedBadge) h += '<div style="margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">' + pills + (opts.verifiedBadge || '') + '</div>';
     h += '<div style="margin-top:10px">';
-    h += kvRow('📞 Phone', mbPhoneActions(b));
+    h += kvRow('📞 Phone', mbPhoneActions(b, opts.dealContext || null));
     /* Called marker slot (Dec 14, 2026 — Troy): index.html fills
        this from the Master Buyers called marks (✓ Called + time,
        Mark called / Undo) for this exact buyer's phone. */
@@ -251,6 +263,7 @@
     cardMetrics: cardMetrics,
     scoreChip: scoreChip,
     detailHtml: detailHtml,
+    mbPhoneActions: mbPhoneActions,
     downloadTextFile: downloadTextFile,
     buyerFileName: buyerFileName
   };

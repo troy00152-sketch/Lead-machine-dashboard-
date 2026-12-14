@@ -29,7 +29,7 @@ ok((dup.match(/Jacksonville/gi) || []).length === 1, 'no duplicated city: ' + du
 // client gates removed / room fetch wired
 ok(!html.includes('Assignment fee is missing on this deal'), 'fee warning gone from composer');
 ok(html.includes('bmFetchRoomForSubject'), 'room lookup wired');
-ok(html.includes('var canSend = !!(from && deal && linkOk)'), 'canSend has no fee gate');
+ok(html.includes('var canSend = !!(from && deal && linkOk && dncStatus !== true)'), 'canSend has no fee gate (DNC gate only, Dec 14)');
 
 // Dec 12 stale-prefill: optional line starts EMPTY, never from deal
 // notes; preview shows exactly ONE repairs figure (the room's $23,000).

@@ -116,6 +116,12 @@
   //   o.phone       — the buyer phone (any format)
   //   o.dnc         — true blocks Call AND Text (no link, no button)
   //   o.dealState   — state of the deal on screen (Buyer Match); wins
+  //   o.dealAddress — loaded deal's address; when set, the Text button
+  //                   names that deal so button and composer agree
+  //                   (Dec 14, 2026: a Birmingham buyer's Master
+  //                   detail promised texting from the 205 while the
+  //                   composer sent the loaded Jacksonville deal
+  //                   from the 904, unexplained)
   //   o.buyerState  — buyer's home state (Master Buyers fallback)
   //   o.callOnclick — JS opening the in-page dialer panel; when set,
   //                   Call is a button, NEVER a navigating link.
@@ -146,7 +152,11 @@
       return call + ' <span class="btn small" style="opacity:.55;cursor:not-allowed" title="Landline — texts cannot be delivered to this number">💬 Landline — can\'t text</span>';
     }
     if (!o.textOnclick) return call;
-    var text = '<button class="btn small" onclick="event.stopPropagation();' + String(o.textOnclick) + '" title="Text this buyer from ' + escHtml(formatPhone(from)) + ' — deal-room link prefilled">💬 Text</button>';
+    // Visible from-number on the Text button itself, same as Call —
+    // the tooltip alone let the button promise one number while the
+    // composer used the loaded deal's market number (Dec 14, 2026).
+    var dealNote = o.dealAddress ? ' about ' + String(o.dealAddress) : '';
+    var text = '<button class="btn small" onclick="event.stopPropagation();' + String(o.textOnclick) + '" title="Text this buyer' + escHtml(dealNote) + ' from ' + escHtml(formatPhone(from)) + ' — deal-room link prefilled">💬 Text from ' + escHtml(formatPhone(from)) + '</button>';
     return call + ' ' + text;
   }
 

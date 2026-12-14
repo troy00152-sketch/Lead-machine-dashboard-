@@ -4470,7 +4470,11 @@ function bmCallTextButtons(b, ph, i){
   if (typeof BuyerContactActions !== 'undefined' && BuyerContactActions.actionsHtml) {
     return BuyerContactActions.actionsHtml({
       phone: ph.phone, dnc: ph.dnc === true, phoneType: ph.type || '',
-      dealState: (bmSubject && bmSubject.state) || '',
+      /* Same state candidates the composer tries (subject state, then
+         state parsed from the subject address) so the button's
+         from-number always matches the composer's (Dec 14, 2026). */
+      dealState: (bmSubject && bmSubject.state) || BuyerContactActions.stateFromAddress(bmSubject && bmSubject.address) || '',
+      dealAddress: (bmSubject && bmSubject.address) || '',
       buyerState: (b && b.state) || '',
       callOnclick: e164 ? ("bmCallBuyer(" + i + ", '" + e164 + "')") : '',
       textOnclick: e164 ? ("bmTextBuyer(" + i + ", '" + e164 + "')") : ''
@@ -4900,6 +4904,21 @@ function bmMergeRoomDeal(base, room){
     repairs: room.estRepairs || base.repairs || 0,
   });
 }
+/* DNC status from the ONE server buyer dataset (buyers-data.js via
+   buyer-match) — the same source Buyer Match cards read. Master
+   Buyers' bundle carries no DNC flag, so its modal used to warn
+   "not on file" for every buyer while Buyer Match showed nothing
+   for the same number (Water Oak, Dec 14, 2026). Both entry points
+   now ask here: true = on the Do-Not-Contact list (send blocked),
+   false = clear, null = not on file / lookup failed (amber warn). */
+async function bmFetchDncStatus(phone){
+  try {
+    var r = await fetch('/.netlify/functions/buyer-match', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dncLookup: String(phone || '') }) });
+    if (!r.ok) return null;
+    var d = await r.json();
+    return (d && typeof d.dnc === 'boolean') ? d.dnc : null;
+  } catch (e) { return null; }
+}
 async function bmOpenTextComposer(o){
   var resolved = bmResolveTextDeal();
   /* Dec 12, 2026: the live deal room is the source of truth for the
@@ -4947,16 +4966,23 @@ async function bmOpenTextComposer(o){
   }
   var feeOk = !!(deal && Number(deal.assignmentFee) > 0);
   var linkOk = !!roomLink;
-  var canSend = !!(from && deal && linkOk); /* Dec 12: assignment fee never gates a one-to-one buyer text (Troy) */
+  var dncStatus = await bmFetchDncStatus(o.to);
+  var canSend = !!(from && deal && linkOk && dncStatus !== true); /* Dec 12: assignment fee never gates a one-to-one buyer text (Troy) */
   bmTextCtx = { to: o.to, name: o.name || '', deal: deal, roomLink: roomLink, photoUrl: photoUrl, market: market, from: from, sent: false };
   bmTextSending = false;
+  /* Name the deal + its market number plainly (Dec 14, 2026): with a
+     deal loaded, this text goes out about THAT deal from THAT
+     market's buyer number, even when the buyer is from another
+     market — never claim it is "the same number you called from". */
+  var marketLabel = { florida: 'Jacksonville', alabama: 'Birmingham', carolina: 'Carolina', indianapolis: 'Indianapolis' }[market] || market || 'market';
   var fromLine = from
-    ? 'From: <strong>' + esc(BuyerContactActions.formatPhone(from)) + '</strong> <span style="color:var(--muted)">(the ' + esc(market === 'florida' ? 'Jacksonville' : (market || 'market')) + ' buyer number — same number you called from)</span>'
+    ? 'From: <strong>' + esc(BuyerContactActions.formatPhone(from)) + '</strong> <span style="color:var(--muted)">(the ' + esc(marketLabel) + ' buyer number' + (deal && deal.address ? ' — texting about ' + esc(deal.address) : '') + ')</span>'
     : '<span style="color:var(--red)">No buyer number for this market yet — buy one before texting buyers here.</span>';
   var warn = '';
   if (!deal) warn += '<div style="background:#3a2b00;border:1px solid #8a6d1a;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px">⚠️ No deal on screen — run Buyer Match for the house first, or approve its Buyer Blast deal, so the text has the deal-room link.</div>';
   else if (!linkOk) warn += '<div style="background:#3a2b00;border:1px solid #8a6d1a;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px">⚠️ No deal-room link yet for this house — approve the Buyer Blast deal first so the photos link exists. <button class="btn small" onclick="closeBmTextComposer();showPage(\'blast\')">Open Buyer Blast</button></div>';
-  if (o.dncNote) warn += '<div style="background:#3a2b00;border:1px solid #8a6d1a;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px">⚠️ DNC status is not on file for Master Buyers — confirm this buyer is OK to text before sending.</div>';
+  if (dncStatus === true) warn += '<div style="background:#3a0d0d;border:1px solid #8a1a1a;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px">📵 This number is on the Do-Not-Contact list — do not text this buyer.</div>';
+  else if (dncStatus === null) warn += '<div style="background:#3a2b00;border:1px solid #8a6d1a;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px">⚠️ DNC status is not on file for this number — confirm this buyer is OK to text before sending.</div>';
   var body = '<div style="font-size:17px;font-weight:800;margin-bottom:4px">💬 Text buyer</div>'
     + '<div style="font-size:13px;color:var(--muted);margin-bottom:12px">To: <strong style="color:var(--text)">' + esc(o.name || '') + (o.name ? ' · ' : '') + esc(o.to || '') + '</strong><br>' + fromLine + '</div>'
     + (deal ? '<div style="font-size:13px;margin-bottom:12px">🏠 <strong>' + esc(deal.address || '') + '</strong>' + (deal.price ? ' — Asking ' + esc(bbMoney(deal.price)) : '') + (deal.arv ? ' · ARV ' + esc(bbMoney(deal.arv)) : '') + (deal.repairs ? ' · Est. repairs ' + esc(bbMoney(deal.repairs)) : '') + '</div>' : '')
@@ -5016,10 +5042,9 @@ function bmCallBuyer(i, phoneE164){
 }
 /* Master Buyers detail Call button (Dec 14, 2026 — Troy). Same
    in-page panel as Buyer Match, preset to this buyer from the
-   market buyer number (FL 904 / AL 205 / NC 252 / IN 317). Master
-   Buyers records carry no DNC flag, so no DNC block is possible
-   here — same as the Text composer warning. Name rides URL-encoded
-   like mbTextBuyer. */
+   market buyer number (FL 904 / AL 205 / NC 252 / IN 317) — the
+   loaded deal's market when a deal is loaded, else the buyer's.
+   Name rides URL-encoded like mbTextBuyer. */
 function mbCallBuyer(phoneE164, nameEnc, state){
   var name = '';
   try { name = decodeURIComponent(nameEnc || ''); } catch (e) { name = ''; }
@@ -5044,16 +5069,17 @@ function bmTextBuyer(i, phoneE164){
   if (!ph) { toast('No phone on file for this buyer'); return; }
   if (ph.dnc === true) { toast('📵 DNC — do not text this number'); return; }
   if (/land/i.test(String(ph.type || ''))) { toast('💬 Landline — texts cannot be delivered to this number'); return; }
-  bmOpenTextComposer({ to: phoneE164, name: b.name || '', dncNote: false, buyerState: b.state || '' });
+  bmOpenTextComposer({ to: phoneE164, name: b.name || '', buyerState: b.state || '' });
 }
-/* Master Buyers detail Text button. Master Buyers records carry no DNC
-   flag, so the composer warns to confirm before sending (see
-   bmOpenTextComposer dncNote). Name rides URL-encoded so quotes in a
-   buyer name cannot break the onclick attribute. */
+/* Master Buyers detail Text button. The Master bundle carries no DNC
+   flag; the composer checks the same server buyer data Buyer Match
+   reads (bmFetchDncStatus), so both modals warn — or don't — the
+   same way for the same number. Name rides URL-encoded so quotes in
+   a buyer name cannot break the onclick attribute. */
 function mbTextBuyer(phoneE164, nameEnc, state){
   var name = '';
   try { name = decodeURIComponent(nameEnc || ''); } catch (e) { name = ''; }
-  bmOpenTextComposer({ to: phoneE164, name: name, dncNote: true, buyerState: state || '' });
+  bmOpenTextComposer({ to: phoneE164, name: name, buyerState: state || '' });
 }
 async function bmSendRequestedText(){
   if (bmTextSending || !bmTextCtx || bmTextCtx.sent) return;
@@ -5602,8 +5628,26 @@ function mbOpenDetail(globalIndex){
   if(typeof BuyerPortfolio !== 'undefined' && typeof window.BUYER_PORTFOLIO_DATA !== 'undefined'){
     pfCount = BuyerPortfolio.lookup(b.n, window.BUYER_PORTFOLIO_DATA).total;
   }
+  /* Loaded-deal context (Dec 14, 2026): the Text composer sends the
+     currently loaded deal from that deal's market number, so the
+     detail buttons must promise that same deal + number — a
+     Birmingham buyer with the Jacksonville deal loaded showed
+     "Text from (205)" on the button and From (904) in the modal. */
+  let mbDealCtx = null;
+  try {
+    const mbResolved = (typeof bmResolveTextDeal === 'function') ? bmResolveTextDeal() : null;
+    if (mbResolved && mbResolved.deal && mbResolved.deal.address) {
+      mbDealCtx = {
+        address: mbResolved.deal.address,
+        state: mbResolved.deal.state
+          || ((typeof BuyerContactActions !== 'undefined') ? BuyerContactActions.stateFromAddress(mbResolved.deal.address) : '')
+          || ((bmSubject && bmSubject.state) || ''),
+      };
+      if (!mbDealCtx.state) mbDealCtx = null;
+    }
+  } catch (e) { mbDealCtx = null; }
   body.innerHTML = (typeof BuyerDetail !== 'undefined')
-    ? BuyerDetail.detailHtml(b, { rank: globalIndex + 1, total: results.length, globalIndex: globalIndex, verifiedBadge: mbVerifiedBadge(b), portfolioCount: pfCount })
+    ? BuyerDetail.detailHtml(b, { rank: globalIndex + 1, total: results.length, globalIndex: globalIndex, verifiedBadge: mbVerifiedBadge(b), portfolioCount: pfCount, dealContext: mbDealCtx })
     : '<p style="color:var(--muted)">Buyer detail did not load.</p>';
   window._mbDetailPhone = mbDigits(b.p);
   window._mbDetailName = b.n || '';

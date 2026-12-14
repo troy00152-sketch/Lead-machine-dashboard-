@@ -196,7 +196,7 @@ has('dialer: deep-link parser', dialerHtml, 'function parseDeepLink()');
 has('dialer: deep-link apply', dialerHtml, 'function applyDeepLink()');
 has('dialer: buyer-number allowlist', dialerHtml, 'BUYER_DEEP_LINK_NUMBERS');
 has('dialer: deep-linked buyer number injected into Call-from', dialerHtml, '· Buyer number');
-has('buyer-detail: phone row uses mbPhoneActions', buyerDetail, "kvRow('📞 Phone', mbPhoneActions(b))");
+has('buyer-detail: phone row uses mbPhoneActions', buyerDetail, "kvRow('📞 Phone', mbPhoneActions(b, opts.dealContext || null))");
 has('buyer-detail: Text calls mbTextBuyer', buyerDetail, 'mbTextBuyer(');
 has('buyer-detail: O\'Brien escaping guard', buyerDetail, ".replace(/'/g, '%27')");
 has('cc-call-api: buyer numbers accepted as caller-chosen from', ccCallApi, 'lib.BUYER_BLAST_SENDERS');

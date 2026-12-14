@@ -160,6 +160,24 @@ exports.handler = async (event) => {
   }
   let req;
   try { req = JSON.parse(event.body || '{}'); } catch { req = {}; }
+  // DNC lookup (Dec 14, 2026): the Text buyer composer asks here for
+  // BOTH Buyer Match and Master Buyers, so both modals read the same
+  // DNC source (this dataset). Master Buyers' client bundle carries
+  // no DNC flag and used to warn on every buyer. Any DNC flag on the
+  // number wins (fail closed); unknown number -> dnc: null.
+  if (req.dncLookup) {
+    const want = digits10(req.dncLookup);
+    let found = false;
+    let dnc = false;
+    if (want.length === 10) {
+      for (const b of BUYERS) {
+        for (const p of (b.ph || [])) {
+          if (digits10(p[0]) === want) { found = true; if (p[2]) dnc = true; }
+        }
+      }
+    }
+    return { statusCode: 200, headers, body: JSON.stringify({ found, dnc: found ? dnc : null }) };
+  }
   // L15: normalize the subject at the door — "NC, NC" / "Greenville, NC"
   // / "North Carolina" all collapse to state "NC", a bare state code is
   // never a city. Every caller benefits; geoScore normalizes again
