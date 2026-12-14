@@ -48,6 +48,26 @@ const US_STATE_NAMES = {
   virginia: 'VA', washington: 'WA', 'west virginia': 'WV', wisconsin: 'WI',
   wyoming: 'WY',
 };
+// ZIP3 -> state (USPS sectional ranges). Dec 14, 2026: Troy typed
+  // "2224 W 44th st Jacksonville 32209" (no state) and Buyer Match
+  // collapsed to 5 same-ZIP buyers — the same-city guard added that
+  // morning requires a state, and a missing state failed every
+  // city/state check. A ZIP in the address resolves the state, so
+  // no-state input matches like the full "City, ST ZIP" form. Keep
+  // this table in sync across buyer-match-score.js,
+  // netlify/functions/buyer-match.js and dashboard-ai.js.
+  var ZIP3_STATE = '005NY 006-009PR 010-027MA 028-029RI 030-038NH 039-049ME 050-059VT 060-069CT 070-089NJ 100-149NY 150-196PA 197-199DE 200-205DC 206-219MD 220-246VA 247-268WV 270-289NC 290-299SC 300-319GA 320-339FL 341-349FL 350-369AL 370-385TN 386-397MS 398-399GA 400-427KY 430-459OH 460-479IN 480-499MI 500-528IA 530-549WI 550-567MN 570-577SD 580-588ND 590-599MT 600-629IL 630-658MO 660-679KS 680-693NE 700-714LA 716-729AR 730-749OK 750-799TX 800-816CO 820-831WY 832-838ID 840-847UT 850-865AZ 870-884NM 885TX 889-898NV 900-961CA 967-968HI 970-979OR 980-994WA 995-999AK'.split(' ');
+  function stateFromZip(zip) {
+    var z = String(zip == null ? '' : zip).replace(/\D/g, '');
+    if (z.length < 3) return '';
+    var p = parseInt(z.slice(0, 3), 10);
+    if (p === 733) return 'TX'; // Austin exception inside the OK range
+    for (var i = 0; i < ZIP3_STATE.length; i++) {
+      var m = ZIP3_STATE[i].match(/^(\d{3})(?:-(\d{3}))?([A-Z]{2})$/);
+      if (m && p >= +m[1] && p <= +(m[2] || m[1])) return m[3];
+    }
+    return '';
+  }
 function normalizeState(raw) {
   if (raw == null) return '';
   const s = String(raw).trim();
@@ -68,6 +88,25 @@ function normalizeCity(raw, state) {
   if (state && c.toUpperCase() === state) return '';
   return c;
 }
+let _cityStateCache = null;
+function stateFromCityData(city) {
+  const c = String(city || '').trim().toLowerCase();
+  if (!c) return '';
+  if (!_cityStateCache) {
+    _cityStateCache = {};
+    for (const b of BUYERS) {
+      const st = b.st && b.st[0];
+      if (!st) continue;
+      for (const bc of (b.ct || [])) {
+        const m = _cityStateCache[bc] || (_cityStateCache[bc] = {});
+        m[st] = (m[st] || 0) + 1;
+      }
+    }
+  }
+  const m = _cityStateCache[c];
+  if (!m) return '';
+  return Object.entries(m).sort((a, b) => b[1] - a[1])[0][0];
+}
 function normalizeSubject(subj) {
   const s = subj || {};
   let state = normalizeState(s.state || '');
@@ -77,6 +116,17 @@ function normalizeSubject(subj) {
   }
   city = normalizeCity(city, state);
   const zip = String(s.zip == null ? '' : s.zip).replace(/\D/g, '').slice(0, 5);
+  // No state typed but ZIP present -> ZIP resolves the state, so
+  // "Jacksonville 32209" matches like "Jacksonville, FL 32209"
+  // instead of collapsing to same-ZIP buyers only (Dec 14, 2026).
+  if (!state && zip) state = stateFromZip(zip);
+  // City only (no state, no ZIP — "2224 W 44th St Jacksonville"):
+  // resolve the state as the majority state of buyers in that city
+  // in our own dataset (Jacksonville -> FL 361 vs NC 9, Birmingham
+  // -> AL vs MI). Without this the search collapsed to zero. Only
+  // fills a blank — a typed state/ZIP always wins, so the
+  // wrong-state same-name protection is untouched.
+  if (!state && city) state = stateFromCityData(city);
   return { city, state, zip };
 }
 
@@ -231,4 +281,4 @@ exports.handler = async (event) => {
 };
 
 // Offline checks (no network): node -e "const b=require('./buyer-match.js'); console.log(b._test.normalizeState('NC, NC'))"
-exports._test = { geoScore, normalizeState, normalizeCity, normalizeSubject };
+exports._test = { geoScore, normalizeState, normalizeCity, normalizeSubject, stateFromZip, stateFromCityData };

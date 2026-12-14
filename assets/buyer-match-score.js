@@ -110,6 +110,28 @@
     return STATE_NAMES[s] || s;
   }
 
+
+  // ZIP3 -> state (USPS sectional ranges). Dec 14, 2026: Troy typed
+  // "2224 W 44th st Jacksonville 32209" (no state) and Buyer Match
+  // collapsed to 5 same-ZIP buyers — the same-city guard added that
+  // morning requires a state, and a missing state failed every
+  // city/state check. A ZIP in the address resolves the state, so
+  // no-state input matches like the full "City, ST ZIP" form. Keep
+  // this table in sync across buyer-match-score.js,
+  // netlify/functions/buyer-match.js and dashboard-ai.js.
+  var ZIP3_STATE = '005NY 006-009PR 010-027MA 028-029RI 030-038NH 039-049ME 050-059VT 060-069CT 070-089NJ 100-149NY 150-196PA 197-199DE 200-205DC 206-219MD 220-246VA 247-268WV 270-289NC 290-299SC 300-319GA 320-339FL 341-349FL 350-369AL 370-385TN 386-397MS 398-399GA 400-427KY 430-459OH 460-479IN 480-499MI 500-528IA 530-549WI 550-567MN 570-577SD 580-588ND 590-599MT 600-629IL 630-658MO 660-679KS 680-693NE 700-714LA 716-729AR 730-749OK 750-799TX 800-816CO 820-831WY 832-838ID 840-847UT 850-865AZ 870-884NM 885TX 889-898NV 900-961CA 967-968HI 970-979OR 980-994WA 995-999AK'.split(' ');
+  function stateFromZip(zip) {
+    var z = String(zip == null ? '' : zip).replace(/\D/g, '');
+    if (z.length < 3) return '';
+    var p = parseInt(z.slice(0, 3), 10);
+    if (p === 733) return 'TX'; // Austin exception inside the OK range
+    for (var i = 0; i < ZIP3_STATE.length; i++) {
+      var m = ZIP3_STATE[i].match(/^(\d{3})(?:-(\d{3}))?([A-Z]{2})$/);
+      if (m && p >= +m[1] && p <= +(m[2] || m[1])) return m[3];
+    }
+    return '';
+  }
+
   function money(n) {
     return '$' + Number(n).toLocaleString('en-US');
   }
@@ -172,8 +194,9 @@
     var missing = [];
 
     var dealCity = normCity(deal.city);
-    var dealState = normState(deal.state);
     var dealZip = zip5(deal.zip);
+    // Missing state + ZIP present -> resolve state from ZIP (above).
+    var dealState = normState(deal.state) || stateFromZip(dealZip);
     var dealPrice = Number(deal.price) || 0;
     var dealHasLocation = !!(dealCity || dealState || dealZip);
     var dtype = dealTypeOf(deal);
@@ -200,7 +223,13 @@
       // "Same city Birmingham (+210)"). A same-name city in another
       // state (Greenville SC/NC, Jacksonville NC/FL) earns no city
       // credit and falls through to the state check below.
-      if (dealCity && dealState && buyerCities.indexOf(dealCity) !== -1 && buyerStates.indexOf(dealState) !== -1) {
+      // State unknown entirely (no state, no ZIP): same-city credit
+      // stands — there is no state evidence to disprove it, and the
+      // server already resolved the state from its buyer dataset
+      // before ranking, so wrong-state same-name buyers never reach
+      // this page. When state IS known (typed or ZIP-derived) the
+      // same-state requirement is strict (Birmingham MI trap).
+      if (dealCity && buyerCities.indexOf(dealCity) !== -1 && (!dealState || buyerStates.indexOf(dealState) !== -1)) {
         marketPts = 210;
         parts.push({ label: 'Same city ' + deal.city, pts: 210 });
       } else if (dealState && buyerStates.indexOf(dealState) !== -1) {
@@ -340,6 +369,7 @@
     matchScore: buyerMatchScore,
     rankBuyers: rankBuyers,
     normalizeBuyer: normalizeBuyer,
+    stateFromZip: stateFromZip,
     dealTypeOf: dealTypeOf,
     TIERS: { BEST_MATCH: 750, STRONG: 550, POSSIBLE: 350, WEAK: 150 },
     BUCKETS: { market: 250, price: 250, activity: 150, strategy: 150, verified: 200 }

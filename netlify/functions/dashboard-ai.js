@@ -221,6 +221,26 @@ const US_STATE_NAMES = {
 // code as a city; parseAddress() treats a trailing "City, ST" part as the
 // state; buyerGeoScore() matches cities exactly, never by substring.
 // Keep in sync with the identical helpers in buyer-match.js.
+// ZIP3 -> state (USPS sectional ranges). Dec 14, 2026: Troy typed
+  // "2224 W 44th st Jacksonville 32209" (no state) and Buyer Match
+  // collapsed to 5 same-ZIP buyers — the same-city guard added that
+  // morning requires a state, and a missing state failed every
+  // city/state check. A ZIP in the address resolves the state, so
+  // no-state input matches like the full "City, ST ZIP" form. Keep
+  // this table in sync across buyer-match-score.js,
+  // netlify/functions/buyer-match.js and dashboard-ai.js.
+  var ZIP3_STATE = '005NY 006-009PR 010-027MA 028-029RI 030-038NH 039-049ME 050-059VT 060-069CT 070-089NJ 100-149NY 150-196PA 197-199DE 200-205DC 206-219MD 220-246VA 247-268WV 270-289NC 290-299SC 300-319GA 320-339FL 341-349FL 350-369AL 370-385TN 386-397MS 398-399GA 400-427KY 430-459OH 460-479IN 480-499MI 500-528IA 530-549WI 550-567MN 570-577SD 580-588ND 590-599MT 600-629IL 630-658MO 660-679KS 680-693NE 700-714LA 716-729AR 730-749OK 750-799TX 800-816CO 820-831WY 832-838ID 840-847UT 850-865AZ 870-884NM 885TX 889-898NV 900-961CA 967-968HI 970-979OR 980-994WA 995-999AK'.split(' ');
+  function stateFromZip(zip) {
+    var z = String(zip == null ? '' : zip).replace(/\D/g, '');
+    if (z.length < 3) return '';
+    var p = parseInt(z.slice(0, 3), 10);
+    if (p === 733) return 'TX'; // Austin exception inside the OK range
+    for (var i = 0; i < ZIP3_STATE.length; i++) {
+      var m = ZIP3_STATE[i].match(/^(\d{3})(?:-(\d{3}))?([A-Z]{2})$/);
+      if (m && p >= +m[1] && p <= +(m[2] || m[1])) return m[3];
+    }
+    return '';
+  }
 function normalizeState(raw) {
   if (raw == null) return '';
   const s = String(raw).trim();
@@ -260,6 +280,10 @@ function normalizeSubject(subj) {
   }
   city = normalizeCity(city, state);
   const zip = String(s.zip == null ? '' : s.zip).replace(/\D/g, '').slice(0, 5);
+  // No state typed but ZIP present -> ZIP resolves the state, so
+  // "Jacksonville 32209" matches like "Jacksonville, FL 32209"
+  // instead of collapsing to same-ZIP buyers only (Dec 14, 2026).
+  if (!state && zip) state = stateFromZip(zip);
   return { city, state, zip };
 }
 
@@ -322,8 +346,13 @@ function parseAddress(full) {
   const words = head.split(/\s+/);
   for (let i = 1; i < words.length - 1; i++) {
     if (SUF.includes(words[i].toLowerCase().replace(/\.$/, ''))) {
-      out.street = words.slice(0, i + 1).join(' ');
-      out.city = words.slice(i + 1).join(' ');
+      // Directional after the suffix belongs to the street, not the
+      // city: "825 18th Pl SW Birmingham" -> city Birmingham, not
+      // "SW Birmingham" (which matched no buyers, Dec 14, 2026).
+      let end = i + 1;
+      if (end < words.length - 1 && /^(N|S|E|W|NE|NW|SE|SW)$/i.test(words[end])) end++;
+      out.street = words.slice(0, end).join(' ');
+      out.city = words.slice(end).join(' ');
       return out;
     }
   }
@@ -661,7 +690,9 @@ function loadBuyerIndex() {
 function buyerGeoScore(b, subj) {
   const zip = subj.zip || '';
   const city = (subj.city || '').toLowerCase().trim();
-  const state = (subj.state || '').toUpperCase().trim();
+  // ZIP resolves a missing state (see stateFromZip) — direct callers
+  // that skip normalizeSubject get the same fix.
+  const state = (subj.state || '').toUpperCase().trim() || stateFromZip(zip);
   const bz = b[4] || '', bc = (b[2] || '').toLowerCase().trim(), bs = (b[3] || '').toUpperCase().trim();
   if (zip && bz && zip === bz) return 40;
   // L15 + Dec 14, 2026: same-city credit requires the same state.
@@ -669,6 +700,10 @@ function buyerGeoScore(b, subj) {
   // city credit (the old 34 for wrong-state same-name cities outranked
   // right-state buyers); they fall through to the state/ZIP checks.
   if (city && bc && bc === city && state && bs && bs === state) return 38;
+  // State unknown entirely: same-city credit stands (matchBuyersLookup
+  // resolves city-only subjects to the dataset-majority state before
+  // scoring, so this only covers direct callers with no state/ZIP).
+  if (city && bc && bc === city && !state) return 38;
   if (state && bs && bs === state) {
     if (zip && bz && zip.slice(0, 3) === bz.slice(0, 3)) return 24;
     return 14;
@@ -712,6 +747,19 @@ function matchBuyersLookup({ address, city, state, zip, price, property_type, ve
     return { ok: false, summary: 'No location to match against — give me a city/state/ZIP or a full property address.' };
   }
   const index = loadBuyerIndex();
+  // City only (no state, no ZIP): majority state of that city's
+  // buyers in the index (Jacksonville -> FL, Birmingham -> AL not
+  // MI), mirroring buyer-match.js stateFromCityData. Fills a blank
+  // only — typed state/ZIP always wins.
+  if (!subj.state && subj.city) {
+    const counts = {};
+    const want = subj.city.toLowerCase().trim();
+    for (const b of index) {
+      if ((b[2] || '').toLowerCase().trim() === want && b[3]) counts[b[3]] = (counts[b[3]] || 0) + 1;
+    }
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+    if (top) subj = { ...subj, state: top[0] };
+  }
   const isLand = (property_type || '').toLowerCase() === 'land';
   const scored = [];
   for (const b of index) {
@@ -900,7 +948,7 @@ exports.handler = async (event) => {
 // Offline checks (no network): node -e "const a=require('./dashboard-ai.js'); console.log(a._test.offerMath(290000,40000))"
 exports._test = {
   tierFor, offerMath, money, SYSTEM_PROMPT, loadCalibration, systemPromptWithCalibration,
-  parseAddress, normalizeState, normalizeCity, normalizeSubject,
+  parseAddress, normalizeState, normalizeCity, normalizeSubject, stateFromZip,
   normalizePrComp, prBodyOk, isoDaysAgo,
   COMPS_TOOL_DEF, MATCH_BUYERS_TOOL_DEF, MAX_TOOL_ITERATIONS,
   matchBuyersLookup, buyerGeoScore, buyerPriceScore, buyerActivityScore, buyerStrategyScore,
