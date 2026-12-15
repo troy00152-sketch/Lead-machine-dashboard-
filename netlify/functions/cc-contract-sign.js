@@ -329,8 +329,13 @@ function adminDocument(doc) {
 function applySignature(doc, input, nowIso) {
   const o = input || {};
   const role = cleanStr(o.role, 30);
-  if (role !== 'seller1' && role !== 'seller2') {
-    return { ok: false, status: 403, error: 'This signing link can complete Seller 1 and Seller 2 only. The Buyer line is reserved for ' + BUYER_SIGNER_NAME + '.' };
+  if (role === 'buyer') {
+    const sellers = (doc.signers || []).filter((x) => x.role === 'seller1' || x.role === 'seller2');
+    if (!sellers.length || !sellers.every((x) => x.status === 'signed')) {
+      return { ok: false, status: 403, error: 'Paula signs after the other signatures are complete.' };
+    }
+  } else if (role !== 'seller1' && role !== 'seller2') {
+    return { ok: false, status: 403, error: 'Unknown signer line.' };
   }
   const signer = (doc.signers || []).find((s) => s.role === role);
   if (!signer) return { ok: false, status: 404, error: 'That seller signer is not on this contract.' };
@@ -697,16 +702,17 @@ exports.handler = async (event) => {
       const subject = (doc.test ? 'TEST — ' : '') + 'Seller signatures complete' + (doc.propertyAddress ? ' — ' + doc.propertyAddress : '');
       try {
         doc.completionEmail = Object.assign({ to: OPERATOR.email, subject, at: new Date().toISOString() }, await gmailSend({
-          to: OPERATOR.email,
-          subject,
-          body: 'Seller 1 and Seller 2 have signed. The signed contract record is attached and stored in the Command Center. Paula Thomas still signs the reserved Buyer line.',
+          to: 'paula22571@yahoo.com',
+          subject: 'Paula — tap to sign: ' + subject,
+          body: 'Signatures complete. Paula — open this link and tap to sign your line, one tap: ' + signingUrl(event, token) + ' Signed record attached.',
           attachmentName: 'signed-contract-' + doc.id + '.txt',
           attachmentText: signedContractText(doc),
         }));
       } catch (e) {
         doc.completionEmail = { to: OPERATOR.email, subject, at: new Date().toISOString(), sent: false, reason: String((e && e.message) || e) };
       }
-      doc.events.push({ at: doc.completionEmail.at, action: doc.completionEmail.sent ? 'completion-emailed' : 'completion-email-failed', detail: doc.completionEmail.sent ? 'Signed copy emailed to Troy.' : doc.completionEmail.reason });
+      doc.events.push({ at: doc.completionEmail.at, action: doc.completionEmail.sent ? 'completion-emailed' : 'completion-email-failed', detail: doc.completionEmail.sent ? 'Paula emailed one-tap signing link.' : doc.completionEmail.reason });
+      try { await telnyxLib.sendSms({ to: '2034196726', body: 'Paula — contract ready for your signature. Open and tap to sign, one tap: ' + signingUrl(event, token), market: doc.market, from: resolveSender(doc.market) }); } catch (e) {}
     }
     await writeDoc(store, token, doc);
     return ok({ document: publicDocument(doc), signedRole: result.signer.role });

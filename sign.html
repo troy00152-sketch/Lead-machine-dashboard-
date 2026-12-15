@@ -115,7 +115,7 @@ function purchaseDisplayHtml(text) {
   String(text || '').split('\n').forEach(function (line) {
     var t = line.trim(); if (!t) return;
     var html = e(t).replace(/(\$[\d,]+(?:\.\d{2})?)/g, '<b class="doc-money">$1</b>');
-    if (/^\d+\. [A-Z][A-Z &\-\/()"“”]+:/.test(t) || /^(PARTIES:|SIGNATURES & EXECUTION|BUYER:|SELLER:)$/.test(t)) {
+    if (/^\d+\. [A-Z][A-Z0-9 ,&\-\/()"“”]+:/.test(t) || /^(PARTIES:|SIGNATURES & EXECUTION|BUYER:|SELLER:)$/.test(t)) {
       var idx = html.indexOf(':');
       html = idx >= 0 ? '<b class="doc-sec">' + html.slice(0, idx + 1) + '</b>' + html.slice(idx + 1) : '<b class="doc-sec">' + html + '</b>';
     } else if (/^[A-Z][A-Za-z &\-\/()]{2,50}:/.test(t)) {
@@ -126,6 +126,19 @@ function purchaseDisplayHtml(text) {
   return out.join('\n\n');
 }
   function signerHtml(s) {
+    if (s.role === 'buyer' && s.status === 'signed') {
+      return '<div class="signer signed"><h3>' + esc(s.label) + ': ' + esc(s.name) + ' \u2713 Signed</h3>' +
+        (s.signatureDataUrl ? '<img class="sigimg" alt="Signature" src="' + s.signatureDataUrl + '">' : '') +
+        '<p>Signed date: <strong>' + esc(s.signedDate) + '</strong></p></div>';
+    }
+    if (s.role === 'buyer' && doc && doc.status === 'sellers-signed') {
+      return '<div class="signer" id="box-buyer"><h3>' + esc(s.label) + ': ' + esc(s.name) + '</h3>' +
+        '<label for="name-buyer">Your full legal name</label>' +
+        '<input id="name-buyer" type="text" autocomplete="name" value="' + esc(s.name) + '">' +
+        '<p class="small">Paula — tap Sign, that is your electronic signature, dated today. One tap.</p>' +
+        '<p><button type="button" class="primary" data-sign="buyer">Tap to sign as Paula Thomas</button></p>' +
+        '<div class="msg" id="msg-buyer"></div></div>';
+    }
     if (s.role === 'buyer') {
       return '<div class="signer reserved"><h3>' + esc(s.label || 'Buyer — Fitness Lead Machine LLC') + '</h3>' +
         '<p><strong>' + esc(s.name) + '</strong>, Authorized Representative</p>' +
@@ -200,7 +213,7 @@ function purchaseDisplayHtml(text) {
       btn.addEventListener('click', function () { submit(btn.getAttribute('data-sign'), btn); });
     });
     if (doc.status === 'sellers-signed') {
-      setMsg('doneMsg', 'Done — signature and date received electronically. A signed copy was sent for the file. Paula Thomas signs the reserved line.', 'ok');
+      setMsg('doneMsg', 'Done — signature and date received electronically. A signed copy was sent for the file. Paula Thomas — tap your line above to sign. One tap.', 'ok');
     }
   }
   async function load() {
