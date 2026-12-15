@@ -93,6 +93,9 @@ t('clean paper: no Direct Property Buyers name/logo on assignment render, detail
   // shared header, so it is gone there too — clean paper both).
   assert.ok(!/Direct Property Buyers|dpb-logo/i.test(text));
   assert.ok(!/Direct Property Buyers|dpb-logo/i.test(ctx.assignmentDisplayHtml(text)));
+  const contractsHtml = html;
+  assert.ok(!/window\.confirm\('Send the assignment/.test(contractsHtml), 'assignment send must use in-page confirm, window.confirm silently fails');
+  assert.ok(/Confirm — send to/.test(contractsHtml));
   assert.ok(!/dpb-logo/.test(html), 'contracts.html detail/template render has no logo');
   const sign = fs.readFileSync('sign.html', 'utf8');
   assert.ok(!/Direct Property Buyers|dpb-logo/i.test(sign), 'sign.html has no branding for any kind');
