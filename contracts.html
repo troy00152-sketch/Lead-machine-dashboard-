@@ -1060,7 +1060,7 @@ function purchaseDisplayHtml(text) {
   String(text || '').split('\n').forEach(function (line) {
     var t = line.trim(); if (!t) return;
     var html = e(t).replace(/(\$[\d,]+(?:\.\d{2})?)/g, '<b class="doc-money">$1</b>');
-    if (/^\d+\. [A-Z][A-Z &\-\/()"“”]+:/.test(t) || /^(PARTIES:|SIGNATURES & EXECUTION|BUYER:|SELLER:)$/.test(t)) {
+    if (/^\d+\. [A-Z][A-Z0-9 ,&\-\/()"“”]+:/.test(t) || /^(PARTIES:|SIGNATURES & EXECUTION|BUYER:|SELLER:)$/.test(t)) {
       var idx = html.indexOf(':');
       html = idx >= 0 ? '<b class="doc-sec">' + html.slice(0, idx + 1) + '</b>' + html.slice(idx + 1) : '<b class="doc-sec">' + html + '</b>';
     } else if (/^[A-Z][A-Za-z &\-\/()]{2,50}:/.test(t)) {
