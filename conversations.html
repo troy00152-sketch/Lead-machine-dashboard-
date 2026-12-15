@@ -9330,5 +9330,89 @@ if (typeof document !== 'undefined' && document.readyState === 'loading') {
 }
 </script>
 <script src="/cc-account.js" defer></script>
+
+<!-- Second Brain Phase 3: SOP Copilot + CEO Audit (Dec 14, 2026) -->
+<div id="sb3Fab" style="position:fixed;right:14px;bottom:14px;z-index:900;display:flex;gap:8px">
+  <button id="sb3SopBtn" style="background:#0b2a4a;color:#fff;border:1px solid rgba(0,212,255,.5);border-radius:999px;padding:10px 14px;font-weight:800;cursor:pointer">📚 Ask SOP Copilot</button>
+  <button id="sb3AuditBtn" style="background:#0b2a4a;color:#fff;border:1px solid rgba(0,212,255,.5);border-radius:999px;padding:10px 14px;font-weight:800;cursor:pointer">📊 CEO Audit</button>
+</div>
+<div id="sb3Drawer" style="display:none;position:fixed;right:0;top:0;height:100%;width:min(440px,94vw);background:#0b1626;color:#e8f4ff;z-index:950;border-left:1px solid rgba(0,212,255,.4);box-shadow:-18px 0 48px rgba(0,0,0,.7);padding:16px;overflow:auto">
+  <div style="display:flex;justify-content:space-between;align-items:center"><b id="sb3Title">📚 SOP Copilot</b><button id="sb3Close" style="background:none;border:none;color:#fff;font-size:20px;cursor:pointer">✕</button></div>
+  <div id="sb3SopPane">
+    <div style="font-size:12px;color:#9db8d6;margin:8px 0">Role-based scripts &amp; objections. Keyword retrieval over the SOP knowledge base + Gemini. Cold Caller sees no financials/contracts. Dispo role is not Halima.</div>
+    <label style="font-size:12px">Role
+      <select id="sb3Role" style="width:100%;margin:4px 0 8px;padding:8px">
+        <option value="">Auto-detect (signed-in user)</option>
+        <option value="cold-caller">Cold Caller (Irish)</option>
+        <option value="dispo">Dispo &amp; Follow-Up</option>
+        <option value="contracts">Contracts, Title &amp; Compliance (Paula)</option>
+        <option value="admin">Admin / Managing Member (Troy)</option>
+      </select></label>
+    <input id="sb3Addr" placeholder="Property address (context, optional)" style="width:100%;padding:8px;margin-bottom:8px;box-sizing:border-box">
+    <textarea id="sb3Q" rows="3" placeholder="Ask: seller says price is firm, what do I say?" style="width:100%;padding:8px;box-sizing:border-box"></textarea>
+    <button id="sb3Ask" style="margin-top:8px;padding:10px 16px;font-weight:800;cursor:pointer">Ask SOP Copilot</button>
+    <div id="sb3Answer" style="white-space:pre-wrap;font-size:13px;margin-top:12px"></div>
+    <hr style="border-color:rgba(0,212,255,.25);margin:16px 0">
+    <b>Save Winning Response to SOPs</b>
+    <input id="sb3SaveTitle" placeholder="Title (e.g. Probate heir out of state)" style="width:100%;padding:8px;margin:8px 0;box-sizing:border-box">
+    <textarea id="sb3SaveBody" rows="3" placeholder="The exact winning response / edge-case handling…" style="width:100%;padding:8px;box-sizing:border-box"></textarea>
+    <button id="sb3Save" style="margin-top:8px;padding:10px 16px;font-weight:800;cursor:pointer">💾 Save Winning Response</button>
+    <div id="sb3SaveMsg" style="font-size:12px;margin-top:8px"></div>
+  </div>
+  <div id="sb3AuditPane" style="display:none">
+    <div style="font-size:12px;color:#9db8d6;margin:8px 0">Weekly CEO &amp; Operations Briefing — Sundays 8 PM ET (scheduled), stored here + bell/phone to Troy. Email to Troy + Paula is draft-stored until the mail route is verified.</div>
+    <button id="sb3RunAudit" style="padding:10px 16px;font-weight:800;cursor:pointer">▶ Run Audit now</button>
+    <button id="sb3LatestAudit" style="padding:10px 16px;font-weight:800;cursor:pointer">Latest audit</button>
+    <div id="sb3AuditOut" style="white-space:pre-wrap;font-size:13px;margin-top:12px"></div>
+  </div>
+</div>
+<script>
+(function(){
+  function el(id){return document.getElementById(id);}
+  function open(pane){el('sb3Drawer').style.display='block';
+    el('sb3SopPane').style.display=pane==='sop'?'block':'none';
+    el('sb3AuditPane').style.display=pane==='audit'?'block':'none';
+    el('sb3Title').textContent=pane==='sop'?'📚 SOP Copilot':'📊 CEO Audit';}
+  function close(){el('sb3Drawer').style.display='none';}
+  el('sb3SopBtn').addEventListener('click',function(){open('sop');});
+  el('sb3AuditBtn').addEventListener('click',function(){open('audit');});
+  el('sb3Close').addEventListener('click',close);
+  async function post(body){
+    var r=await fetch('/.netlify/functions/cc-dossier-api',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    var d=await r.json().catch(function(){return{};});
+    if(!r.ok||d.error)throw new Error(d.error||('Failed '+r.status));
+    return d;
+  }
+  el('sb3Ask').addEventListener('click',async function(){
+    el('sb3Answer').textContent='Asking…';
+    try{var d=await post({action:'sop-ask',role:el('sb3Role').value||undefined,question:el('sb3Q').value,address:el('sb3Addr').value});
+      el('sb3Answer').textContent='['+d.role+' · '+d.source+']\n'+d.answer;
+    }catch(e){el('sb3Answer').textContent='SOP Copilot unavailable: '+e.message;}
+  });
+  el('sb3Save').addEventListener('click',async function(){
+    try{var roles=el('sb3Role').value?[el('sb3Role').value]:['cold-caller','dispo','contracts','admin'];
+      var d=await post({action:'sop-save',title:el('sb3SaveTitle').value,body:el('sb3SaveBody').value,roles:roles});
+      el('sb3SaveMsg').textContent='Saved: '+d.entry.title;
+    }catch(e){el('sb3SaveMsg').textContent='Save failed: '+e.message;}
+  });
+  function renderAudit(a){
+    if(!a){el('sb3AuditOut').textContent='No audit stored yet — Run Audit now.';return;}
+    var s=a.sections||{};
+    el('sb3AuditOut').textContent='Weekly CEO & Operations Briefing — '+new Date(a.at).toLocaleString()
+      +'\n\n1) Pipeline Bottlenecks & At-Risk Deals\n'+(s.bottlenecks||[]).map(function(x){return'• '+x;}).join('\n')
+      +'\n\n2) Market & Channel ROI\n'+(s.roi||[]).map(function(x){return'• '+x;}).join('\n')
+      +'\n\n3) Underwriting & Dispo Accuracy (OLIVE vs walkthrough vs buyer offers)\n'+(s.accuracy||[]).map(function(x){return'• '+x;}).join('\n')
+      +'\n\n4) Top 5 Monday Morning Priority Actions\n'+(s.top5||[]).map(function(x,i){return(i+1)+'. '+x;}).join('\n')
+      +'\n\nEmail: '+((a.email&&a.email.status)||'')+' — '+((a.email&&a.email.note)||'');
+  }
+  el('sb3RunAudit').addEventListener('click',async function(){
+    el('sb3AuditOut').textContent='Running audit…';
+    try{var d=await post({action:'audit-run'});renderAudit(d.audit);}catch(e){el('sb3AuditOut').textContent='Audit failed: '+e.message;}
+  });
+  el('sb3LatestAudit').addEventListener('click',async function(){
+    try{var d=await post({action:'audit-latest'});renderAudit(d.audit);}catch(e){el('sb3AuditOut').textContent='Load failed: '+e.message;}
+  });
+})();
+</script>
 </body>
 </html>
