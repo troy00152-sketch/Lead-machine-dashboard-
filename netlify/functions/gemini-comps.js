@@ -112,6 +112,7 @@ function cleanSale(r) {
     beds: num(r.beds), baths: num(r.baths), sqft: num(r.sqft),
     distance: num(r.distance),
     exactMatch: r.exactMatch === true || r.starred === true,
+    distressed: r.distressed === true || /distressed|giveaway/i.test(String(r.reason || '')),
     note: r.reason ? String(r.reason).slice(0, 160) : null,
   };
 }
@@ -169,6 +170,7 @@ function buildPrompt(subject, sales, opts) {
       if (r.sqft) bits.push(Number(r.sqft).toLocaleString() + ' sqft');
       if (r.distance != null) bits.push(Number(r.distance).toFixed(2) + ' mi');
       if (r.exactMatch) bits.push('EXACT bed/bath match');
+      if (r.distressed) bits.push('DISTRESSED-CONTEXT — never anchor ARV on this sale');
       if (r.note) bits.push('note: ' + r.note);
       lines.push((i + 1) + '. ' + r.address + ' — ' + bits.join(' · '));
     });
@@ -308,9 +310,14 @@ function verifyBest3(read, sales) {
   const dropped = [];
   read.best3.forEach((b) => {
     const hit = keys[streetKey(b.address)];
-    if (hit) kept.push({ address: hit.address, amount: hit.amount, why: b.why });
+    // Distressed-anchor guard (Dec 14, 2026): a fed sale the engine
+    // labeled distressed-context can never be a best-3 anchor, even
+    // if the model picks it.
+    if (hit && hit.distressed) dropped.push(b.address + ' (distressed-context — cannot anchor)');
+    else if (hit) kept.push({ address: hit.address, amount: hit.amount, why: b.why });
     else dropped.push(b.address);
   });
+  if (dropped.length && kept.length < 3 && read.confidence === 'high') read.confidence = 'medium';
   read.best3 = kept;
   return dropped;
 }

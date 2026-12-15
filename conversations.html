@@ -3408,7 +3408,7 @@ function freshPanelComps() {
   // unless he says otherwise). A fresh panel run prices MAO/LAO off
   // $30,000; Troy can still type another amount in the Repairs field
   // to override it — the field is never $0 unless he types 0.
-  return { busy: false, status: null, address: '', source: '', listingStatus: '', listingNote: '', listingPrice: null, listingMls: '', listingChecked: false, best: [], allSales: [], exactCount: null, arv: null, repairs: 30000, mao: null, lao: null, tier: null, tierLabel: '', confidence: '', confidenceText: '', stamped: false, message: '', isLot: false, lotMarketValue: null, lotAcres: null, gemini: null, geminiListing: null };
+  return { busy: false, status: null, address: '', source: '', listingStatus: '', listingNote: '', listingPrice: null, listingMls: '', listingChecked: false, best: [], allSales: [], exactCount: null, arv: null, repairs: 30000, mao: null, lao: null, tier: null, tierLabel: '', confidence: '', confidenceText: '', stamped: false, message: '', isLot: false, lotMarketValue: null, lotAcres: null, gemini: null, geminiListing: null, basis: '', distressedContext: [] };
 }
 /* Offer tiers — identical table to the Comps tab's compTier (index.html).
    MAO = (ARV − repairs) × tier; LAO = MAO × 70%. No clamp, same as calcComp. */
@@ -3903,7 +3903,7 @@ function panelCompsResultHtml(g) {
   if (g.status === 'norecord') {
     return '<div class="panel-comps-note">' + esc(g.message || 'No ownership records found for this address.') + '</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '');
   }
-  var src = g.source ? '<div class="panel-comps-note">Source: ' + esc(g.source) + (g.confidence ? ' · ' + esc(g.confidence) + ' confidence' : '') + (g.confidenceText ? ' — ' + esc(g.confidenceText) : '') + '</div>' : '';
+  var src = g.source ? '<div class="panel-comps-note">Source: ' + esc(g.source) + (g.confidence ? ' · ' + esc(g.confidence) + ' confidence' : '') + (g.basis ? ' · basis: ' + esc(g.basis) + ' (distressed sales never anchor ARV)' : '') + (g.confidenceText ? ' — ' + esc(g.confidenceText) : '') + ((g.distressedContext && g.distressedContext.length) ? '<br>⚠️ Distressed/as-is context excluded from ARV: ' + g.distressedContext.map(function (c) { return esc(c.address) + ' · $' + Number(c.amount).toLocaleString(); }).join(' · ') : '') + '</div>' : '';
   if (g.status === 'listed') {
     return '<div class="panel-comps-warn">⛔ LISTED — PASS — ' + esc(g.message || 'Listed with a realtor') + '<br><span>Listed-first: no offer. Numbers below are reference only.</span></div>' +
       (g.isFallback ? '<div class="panel-comps-warn">📐 Close-match fallback — LOW confidence, NOT exact matches.</div>' : '') +
@@ -4385,6 +4385,8 @@ async function runPanelComps() {
     out.fallbackLabel = (d.comps && d.comps.appraiserEstimate && d.comps.appraiserEstimate.label) || '';
     out.confidence = (d.comps && d.comps.confidence) || '';
     out.confidenceText = (d.comps && d.comps.confidenceText) || '';
+    out.basis = (d.comps && d.comps.basis) || '';
+    out.distressedContext = (d.comps && d.comps.distressedContext) || [];
     if (lg.pass) {
       out.status = 'listed';
       out.listingNote = '';
