@@ -1137,7 +1137,7 @@ function isAbsurdPrice(rawText, mao, opts) {
  */
 function absurdPriceBranches(rawText, mao) {
   const text = String(rawText || '');
-  const wordMillion = /\b(one|two|three|four|five|six|seven|eight|nine|ten|a|an|\d+(?:\.\d+)?)\s+million\b/i.test(text);
+  const wordMillion = /\b(one|two|three|four|five|six|seven|eight|nine|ten|a|an|\d+(?:\.\d+)?)\s*million\b/i.test(text);
   const wordBillion = /\bmillion\b.*\bbillion\b|\bbillion\b/i.test(text);
   const wordHundredThousand = /\b(five|six|seven|eight|nine)\s+hundred\s+thousand\b/i.test(text);
   const figures = extractMoneyFigures(text);
