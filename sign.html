@@ -10,6 +10,7 @@
   body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f3f5f7;color:#17202a}
   .wrap{max-width:860px;margin:0 auto;padding:18px 14px 48px}
   .card{background:#fff;border:1px solid #d9e0e7;border-radius:16px;padding:20px;margin:14px 0;box-shadow:0 2px 10px rgba(20,30,40,.06)}
+  .logo{display:block;max-width:230px;height:auto;margin:4px auto 10px}
   h1{text-align:center;font-size:24px;margin:8px 0 2px;letter-spacing:.02em}
   h2{text-align:center;font-size:19px;margin:4px 0 12px}
   .test{background:#fff3cd;border:1px solid #e6c34d;border-radius:12px;padding:12px 14px;font-weight:700;text-align:center}
@@ -21,8 +22,7 @@
   .signer h3{margin:0 0 4px;font-size:19px}
   label{display:block;font-size:14px;font-weight:650;margin:14px 0 6px}
   input[type=text],input[type=date]{width:100%;padding:12px;border:1px solid #aebbc7;border-radius:10px;font-size:17px;background:#fff;color:#17202a}
-  canvas{display:block;width:100%;max-width:100%;min-width:0;height:150px;border:2px dashed #8fa1b3;border-radius:12px;background:#fff;touch-action:none}
-  .sign-hint{font-size:15px;margin:8px 0 0}
+  canvas{display:block;width:100%;height:150px;border:2px dashed #8fa1b3;border-radius:12px;background:#fff;touch-action:none}
   .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
   button{border:0;border-radius:999px;padding:13px 22px;font-size:16px;font-weight:750;cursor:pointer}
   .primary{background:#ff6b1a;color:#fff}
@@ -30,7 +30,7 @@
   button:disabled{opacity:.45;cursor:default}
   .msg{margin:12px 0;font-size:15px}
   .err{color:#b42318}.ok{color:#137333}
-  .sigimg{display:block;max-width:100%;height:auto;min-height:56px;object-fit:contain;background:#fff;border:1px solid #c7d2dc;border-radius:10px}
+  .sigimg{display:block;max-width:100%;height:110px;object-fit:contain;background:#fff;border:1px solid #c7d2dc;border-radius:10px}
   .small{font-size:13px;color:#5b6b7a}
   .consent{display:flex;gap:10px;align-items:flex-start;font-weight:500}
   .consent input{width:22px;height:22px;flex:0 0 auto;margin-top:1px}
@@ -39,24 +39,23 @@
 <body>
 <main class="wrap">
   <section class="card">
-    <!-- No house logo on contracts (Troy, Dec 10, 2026): title companies save these documents — clean paper, centered headings only. -->
+    <img class="logo" src="/assets/dpb-logo.png" alt="Direct Property Buyers">
     <div id="testBanner" class="test" style="display:none">TEST ONLY — this is not a seller contract and signing it does not create a deal.</div>
-    <h1>PURCHASE CONTRACT</h1>
-    <h2>AGREEMENT TO PURCHASE REAL ESTATE</h2>
+    <h1 id="docTitle">PURCHASE CONTRACT</h1>
+    <h2 id="docSubtitle">AGREEMENT TO PURCHASE REAL ESTATE</h2>
     <p class="meta" id="meta">Loading your contract…</p>
     <div class="msg" id="topMsg"></div>
   </section>
   <section class="card" id="contractCard" style="display:none">
-    <div class="doctext cc-contract-text cc-contract-standalone" id="contractText"></div>
+    <div class="doctext" id="contractText"></div>
   </section>
   <section class="card" id="signCard" style="display:none">
     <h2 style="text-align:left">Sign here</h2>
-    <p>Seller 1 and Seller 2 each sign on their own line and enter their own date. The Buyer line is reserved for Paula Thomas of Fitness Lead Machine LLC.</p>
+    <p id="signIntro">Seller 1 and Seller 2 each sign on their own line and enter their own date. The Buyer line is reserved for Paula Thomas of Fitness Lead Machine LLC.</p>
     <div id="signers"></div>
     <div class="msg" id="doneMsg"></div>
   </section>
 </main>
-<script src="/assets/contract-style.js"></script>
 <script>
 (function () {
   var token = new URLSearchParams(location.search).get('token') || '';
@@ -77,25 +76,23 @@
   }
   function signerHtml(s) {
     if (s.role === 'buyer') {
-      return '<div class="signer reserved"><h3>Buyer — Fitness Lead Machine LLC</h3>' +
+      return '<div class="signer reserved"><h3>' + esc(s.label || 'Buyer — Fitness Lead Machine LLC') + '</h3>' +
         '<p><strong>' + esc(s.name) + '</strong>, Authorized Representative</p>' +
-        '<p class="small">Reserved for Paula Thomas. Sellers do not sign on this line.</p></div>';
+        '<p class="small">Reserved for Paula Thomas. Do not sign on this line.</p></div>';
     }
     if (s.status === 'signed') {
       return '<div class="signer signed"><h3>' + esc(s.label) + ': ' + esc(s.name) + ' ✓ Signed</h3>' +
-        (s.signatureDataUrl ? '<img class="sigimg cc-sig-img" data-cc-sig="box" alt="Signature" src="' + s.signatureDataUrl + '">' : '') +
+        (s.signatureDataUrl ? '<img class="sigimg" alt="Signature" src="' + s.signatureDataUrl + '">' : '') +
         '<p>Signed date: <strong>' + esc(s.signedDate) + '</strong></p></div>';
     }
-    var today = (function () { var n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); })();
     return '<div class="signer" id="box-' + esc(s.role) + '"><h3>' + esc(s.label) + ': ' + esc(s.name) + '</h3>' +
-      '<label for="name-' + esc(s.role) + '">Your full legal name</label>' +
-      '<input id="name-' + esc(s.role) + '" type="text" autocomplete="name" value="' + esc(s.name) + '" placeholder="Type full name here">' +
-      '<label>Your signature</label>' +
+      '<label for="name-' + esc(s.role) + '">Type your full legal name</label>' +
+      '<input id="name-' + esc(s.role) + '" type="text" autocomplete="name" placeholder="' + esc(s.name) + '"' + (doc && doc.kind === 'assignment' ? ' value="' + esc(s.name) + '"' : '') + '>' +
+      '<label>Draw your signature</label>' +
       '<canvas id="pad-' + esc(s.role) + '" width="760" height="220" aria-label="Signature pad for ' + esc(s.label) + '"></canvas>' +
-      '<p class="sign-hint">Tap the signature box and your signature pops in. Or drag in the box to draw it by hand.</p>' +
       '<p class="row"><button type="button" class="ghost" data-clear="' + esc(s.role) + '">Clear signature</button></p>' +
-      '<label for="date-' + esc(s.role) + '">Date</label>' +
-      '<input id="date-' + esc(s.role) + '" type="date" value="' + today + '">' +
+      '<label for="date-' + esc(s.role) + '">Tap to enter today’s date</label>' +
+      '<input id="date-' + esc(s.role) + '" type="date" value="' + (doc && doc.kind === 'assignment' ? new Date().toLocaleDateString('en-CA') : '') + '">' +
       '<label class="consent"><input id="consent-' + esc(s.role) + '" type="checkbox"> <span>I agree to sign this contract electronically and that my electronic signature is legally binding.</span></label>' +
       '<p><button type="button" class="primary" data-sign="' + esc(s.role) + '">Sign as ' + esc(s.label) + '</button></p>' +
       '<div class="msg" id="msg-' + esc(s.role) + '"></div></div>';
@@ -105,76 +102,41 @@
     if (!canvas) return;
     var ctx = canvas.getContext('2d');
     ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#17202a';
-    var drawing = false, dirty = false, adopted = false, last = null, start = null, moved = false;
+    var drawing = false, dirty = false, last = null;
     function pos(ev) {
       var r = canvas.getBoundingClientRect();
       return { x: (ev.clientX - r.left) * canvas.width / r.width, y: (ev.clientY - r.top) * canvas.height / r.height };
     }
-    // Troy, Dec 11, 2026: tap the box, signature pops in — script
-    // signature from the typed name. Dragging still draws by hand.
-    function adoptScript() {
-      var nameEl = document.getElementById('name-' + role);
-      var name = (nameEl && nameEl.value.trim()) || '';
-      if (!name) return;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = '#17202a'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      var size = 84;
-      ctx.font = 'italic 600 ' + size + 'px "Segoe Script","Brush Script MT","Apple Chancery",cursive';
-      while (ctx.measureText(name).width > canvas.width - 60 && size > 30) { size -= 6; ctx.font = 'italic 600 ' + size + 'px "Segoe Script","Brush Script MT","Apple Chancery",cursive'; }
-      ctx.fillText(name, canvas.width / 2, canvas.height / 2);
-      dirty = true; adopted = true;
-    }
     canvas.addEventListener('pointerdown', function (ev) {
       ev.preventDefault(); canvas.setPointerCapture(ev.pointerId);
-      drawing = true; moved = false; start = pos(ev); last = start;
+      drawing = true; dirty = true; last = pos(ev);
+      ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(last.x + .1, last.y + .1); ctx.stroke();
     });
     canvas.addEventListener('pointermove', function (ev) {
-      if (!drawing || adopted) return;
+      if (!drawing) return;
       ev.preventDefault(); var p = pos(ev);
-      if (!moved && Math.hypot(p.x - start.x, p.y - start.y) < 8) return;
-      moved = true; dirty = true;
       ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p;
     });
-    canvas.addEventListener('pointerup', function (ev) {
-      ev.preventDefault();
-      if (drawing && !moved && !dirty) adoptScript();
-      drawing = false;
-    });
-    ['pointercancel', 'pointerleave'].forEach(function (name) {
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (name) {
       canvas.addEventListener(name, function () { drawing = false; });
     });
     pads[role] = {
       dirty: function () { return dirty; },
-      clear: function () { ctx.clearRect(0, 0, canvas.width, canvas.height); dirty = false; adopted = false; },
+      clear: function () { ctx.clearRect(0, 0, canvas.width, canvas.height); dirty = false; },
       dataUrl: function () { return canvas.toDataURL('image/png'); }
     };
   }
   function render() {
     document.getElementById('testBanner').style.display = doc.test ? 'block' : 'none';
+    if (doc.kind === 'assignment') {
+      document.getElementById('docTitle').textContent = 'ASSIGNMENT AGREEMENT';
+      document.getElementById('docSubtitle').textContent = 'ASSIGNMENT OF REAL ESTATE PURCHASE AND SALE AGREEMENT';
+      document.getElementById('signIntro').textContent = 'The Assignee (end buyer) signs on the Assignee line and enters the date. The Assignor line is reserved for Paula Thomas of Fitness Lead Machine LLC.';
+    }
     document.getElementById('meta').textContent =
       (doc.propertyAddress ? doc.propertyAddress + ' · ' : '') +
-      (doc.status === 'sellers-signed' ? 'Seller signatures complete' : 'Please read the full contract, then sign below.');
-    // Troy's bold contract style (Dec 10, 2026 11:56 PM ET), same
-    // shared styler as the Contracts page — and the headings follow
-    // the document kind, so an assignment / notice / disclosure link
-    // never shows PURCHASE CONTRACT over its own title. Formatting
-    // only; the stored text the seller signs is untouched. If the
-    // styler fails to load, the plain text still shows.
-    if (window.CCContractStyle) {
-      var heads = CCContractStyle.headingsFor(doc.kind, doc.templateName, doc.contractText);
-      document.querySelector('h1').textContent = heads.h1;
-      var h2 = document.querySelector('section.card h2');
-      h2.textContent = heads.h2;
-      h2.style.display = heads.h2 ? '' : 'none';
-      document.title = 'Sign ' + heads.h1 + ' — Direct Property Buyers';
-      // Signed lines show the signature that was drawn, right on the
-      // paper (Dec 11, 2026) — a seller who just signed never looks
-      // at a blank line and wonders if it took.
-      document.getElementById('contractText').innerHTML = CCContractStyle.renderSigned
-        ? CCContractStyle.renderSigned(heads.rest, doc.signers) : CCContractStyle.render(heads.rest);
-    } else {
-      document.getElementById('contractText').textContent = stripTitle(doc.contractText);
-    }
+      (doc.status === 'sellers-signed' ? 'Signatures complete' : 'Please read the full contract, then sign below.');
+    document.getElementById('contractText').textContent = stripTitle(doc.contractText);
     document.getElementById('contractCard').style.display = 'block';
     document.getElementById('signCard').style.display = 'block';
     document.getElementById('signers').innerHTML = doc.signers.map(signerHtml).join('');
@@ -187,7 +149,7 @@
       btn.addEventListener('click', function () { submit(btn.getAttribute('data-sign'), btn); });
     });
     if (doc.status === 'sellers-signed') {
-      setMsg('doneMsg', 'Done — both seller signatures and dates were received electronically. A signed copy was sent to Direct Property Buyers. Paula Thomas signs the reserved Buyer line.', 'ok');
+      setMsg('doneMsg', 'Done — signature and date received electronically. A signed copy was sent to Direct Property Buyers. Paula Thomas signs the reserved line.', 'ok');
     }
   }
   async function load() {
@@ -210,7 +172,7 @@
     var consent = document.getElementById('consent-' + role).checked;
     var pad = pads[role];
     if (!typedName) return setMsg(msgId, 'Type your full legal name first.', 'err');
-    if (!pad || !pad.dirty()) return setMsg(msgId, 'Tap the signature box so your signature pops in (or drag to draw it).', 'err');
+    if (!pad || !pad.dirty()) return setMsg(msgId, 'Draw your signature in the box first.', 'err');
     if (!signedDate) return setMsg(msgId, 'Tap the date field and enter today’s date.', 'err');
     if (!consent) return setMsg(msgId, 'Check the electronic-signature agreement box first.', 'err');
     btn.disabled = true;
