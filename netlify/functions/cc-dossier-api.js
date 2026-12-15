@@ -226,9 +226,18 @@ async function mergedTimeline(address, phone, event) {
   all.sort((a, b) => (a.at || 0) - (b.at || 0));
   // numbers: deal-room + latest stored underwriting meta
   const numbers = Object.assign({}, collect.numbers || {});
+  const dealRoomArv = Number(numbers.arv) || 0;
   let comps = [];
   for (const e of all) {
     if (e.type === 'underwriting' && e.meta) {
+      // Conservative cross-check: an underwriting ARV >25% over the
+      // deal-room/prior verified ARV is flagged, never headline —
+      // MAO stays on the conservative prior until Troy approves.
+      if (e.meta.arv && dealRoomArv > 0 && Number(e.meta.arv) > 1.25 * dealRoomArv) {
+        numbers.flaggedArv = Number(e.meta.arv);
+        numbers.flaggedArvSource = e.source || 'underwriting';
+        continue;
+      }
       for (const f of ['arv', 'repairs', 'mao', 'lao', 'asking']) if (e.meta[f]) numbers[f] = e.meta[f];
       if (e.meta.arv) numbers.arvSource = 'OLIVE sold-comps run (saved)';
       if (e.meta.repairs) numbers.repairsSource = 'Verified repairs (OLIVE/voice approved)';

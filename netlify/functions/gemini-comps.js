@@ -181,6 +181,7 @@ function buildPrompt(subject, sales, opts) {
   lines.push('');
   lines.push('TROY\'S RULES — follow exactly:');
   lines.push('- Exact bed/bath matches FIRST; never stretch to bigger houses.');
+  lines.push('- CONSERVATIVE (Zach Ginn): ARV needs 3 renovated retail anchors — sold 3-6 mo, ~0.5 mi, exact bed/bath, close sqft; widen only labeled. Never anchor on the single highest/top comp alone. ARV sits lower-middle of the renovated cluster (median $/sqft), range around it. A high outlier (>30% over cluster median) is excluded context. Fewer than 3 anchors = LOW confidence, ARV at low end of range. Inflated ARV = dangerous MAO — when unsure, go lower.');
   lines.push('- Stay close on square footage; name sqft adjustments.');
   lines.push('- Exclude distressed / non-arm\'s-length / outliers; name max 4 exclusions + reason.');
   lines.push('- NEVER use the subject property itself as a comp, even if it sold recently. Best-3 = renovated retail sales only; fixer/as-is sales are excluded context, never anchors.');
@@ -213,7 +214,7 @@ function parseRead(text) {
   if (!arv || arv <= 0) return null;
   const best3 = (Array.isArray(j.best3) ? j.best3 : []).slice(0, 3).map((b) => ({
     address: String((b && b.address) || '').slice(0, 160),
-    amount: num(b && b.amount),
+    amount: num(b && b.amount), sqft: num(b && b.sqft),
     why: String((b && b.why) || '').slice(0, 220),
   })).filter((b) => b.address);
   const excluded = (Array.isArray(j.excluded) ? j.excluded : []).slice(0, 8).map((b) => ({
@@ -310,13 +311,37 @@ function streetKey(addr) {
    passes through guardRead: subject sale never anchors, distressed/
    fixer outliers (<55% of read ARV or <50% area median $/sqft) never
    anchor, ARV recomputes from kept retail best-3, confidence LOW. */
-function medianNum(a){const x=a.filter(v=>v>0).sort((p,q)=>p-q);return x.length?x[Math.floor(x.length/2)]:0;}
-function guardRead(read, subjectAddress, sales){
+function medianNum(a){const x=a.filter(v=>v>0).sort((p,q)=>p-q);if(!x.length)return 0;const m=Math.floor(x.length/2);return x.length%2?x[m]:(x[m-1]+x[m])/2;}
+/* CONSERVATIVE GUARD (Dec 14 late, Zach Ginn): live Gemini ARV
+   $149.9K single-anchor 1741 Tyler (JV/prior ~$110K) and 521
+   $132,450 off $169.9K+$95K — inflated ARV = dangerous MAO.
+   3 retail anchors required for confidence; high outlier >130%
+   cluster median (or >140% next-lower anchor) = excluded context;
+   ARV = renovated cluster median $/sqft (else lower-middle amount),
+   never top comp alone; <3 anchors LOW + low-end ARV; >25% jump
+   vs prior verified/deal-room ARV flagged, headline keeps prior. */
+function conservativeArv(read, kept, subjectSqft, priorArv, trustedLow){
+  const amts=kept.map(b=>Number(b.amount)).filter(v=>v>0).sort((a,b)=>a-b);
+  if(!amts.length)return null;
+  if(amts.length>=3){
+    const ppsf=kept.filter(b=>b.sqft>0).map(b=>Number(b.amount)/Number(b.sqft));
+    if(subjectSqft>0&&ppsf.length>=2)return Math.round(medianNum(ppsf)*subjectSqft);
+    return Math.round(medianNum(amts));
+  }
+  if(amts.length===2)return Math.round(amts[0]+0.35*(amts[1]-amts[0]));
+  const amt=amts[0];
+  const low=Number(read.arvLow)||0;
+  let v=trustedLow?((low>=0.8*amt&&low<amt)?low:0.9*amt):0.75*amt;
+  if(priorArv>0)v=Math.min(v,1.05*priorArv);
+  return Math.round(v);
+}
+function guardRead(read, subjectAddress, sales, opts){
   const dropped=[];
   if(!read||!Array.isArray(read.best3))return dropped;
+  opts=opts||{};
   const fed=sales||[];
   const areaPpsf=medianNum(fed.filter(r=>r.sqft>0).map(r=>r.amount/r.sqft));
-  const kept=[];
+  let kept=[];
   read.best3.forEach(b=>{
     const amt=Number(b.amount)||0;
     if(subjectAddress&&exactAddressMatch(b.address,subjectAddress)){dropped.push(b.address+' (subject itself — cannot anchor)');return;}
@@ -324,17 +349,45 @@ function guardRead(read, subjectAddress, sales){
     if(hit&&hit.distressed){dropped.push(b.address+' (distressed-context — cannot anchor)');return;}
     if(hit&&hit.sqft>0&&areaPpsf>0&&(hit.amount/hit.sqft)<0.5*areaPpsf){dropped.push(b.address+' (fixer/distressed outlier vs area — cannot anchor)');return;}
     if(read.arv>0&&amt>0&&amt<0.55*read.arv){dropped.push(b.address+' (fixer/distressed outlier vs ARV — cannot anchor)');return;}
+    if(hit&&!b.sqft)b.sqft=hit.sqft||null;
     kept.push(b);
   });
+  // High-outlier screen vs renovated cluster (repeat: dropping the
+  // top can expose the next).
+  for(let guard=0;guard<3&&kept.length>=2;guard++){
+    const sorted=kept.slice().sort((a,b)=>Number(a.amount)-Number(b.amount));
+    const med=medianNum(sorted.map(b=>Number(b.amount)));
+    const top=sorted[sorted.length-1], next=sorted[sorted.length-2];
+    const topAmt=Number(top.amount)||0, nextAmt=Number(next.amount)||0;
+    if(topAmt>0&&((med>0&&topAmt>1.3*med&&sorted.length>=3)||(nextAmt>0&&topAmt>1.4*nextAmt))){
+      dropped.push(top.address+' (high outlier vs renovated cluster — context only, cannot anchor)');
+      kept=kept.filter(b=>b!==top);
+    }else break;
+  }
+  if(kept.length){
+    const arv=conservativeArv(read,kept,Number(opts.subjectSqft)||0,Number(opts.priorArv)||0,dropped.some(d=>/high outlier/.test(d)));
+    if(arv>0){
+      read.rawArv=read.arv;
+      read.arv=arv;
+      const amts=kept.map(b=>Number(b.amount)).filter(v=>v>0);
+      read.arvLow=Math.min(arv,...amts);
+      read.arvHigh=Math.max(...amts);
+    }
+  }
+  if(kept.length<3)read.confidence='low';
+  const prior=Number(opts.priorArv)||0;
+  if(prior>0&&read.arv>1.25*prior){
+    read.flaggedJump=true; read.priorArv=Math.round(prior);
+    read.rawArv=read.arv; read.arv=Math.round(prior);
+    read.confidence='low';
+    read.verify=(read.verify||[]).concat(['ARV jump >25% vs prior verified/deal-room $'+Math.round(prior).toLocaleString()+' — headline keeps prior until Troy approves; raw read $'+Math.round(read.rawArv).toLocaleString()+' shown labeled.']);
+  }else if(prior>0){read.priorArv=Math.round(prior);}
   if(dropped.length){
     read.excluded=(read.excluded||[]).concat(dropped.map(d=>({address:d.split(' (')[0],reason:d})));
-    read.confidence='low';
-    if(kept.length>=2){
-      const amts=kept.map(b=>Number(b.amount)).filter(v=>v>0);
-      if(amts.length>=2){read.arv=Math.round(amts.reduce((a,v)=>a+v,0)/amts.length);read.arvLow=Math.min(...amts);read.arvHigh=Math.max(...amts);}
-    }else if(kept.length===1&&Number(kept[0].amount)>0){read.arv=Math.round(Number(kept[0].amount));}
+    if(kept.length<3)read.confidence='low';
   }
   read.best3=kept;
+  read.anchorCount=kept.length;
   return dropped;
 }
 function verifyBest3(read, sales, subjectAddress) {
@@ -422,7 +475,7 @@ function buildShortGroundingPrompt(subject, opts) {
   return [
     'Use Google Search: recent recorded sales near ' + s.address + ' (same ZIP, last 12 mo). Only sales actually found; never invent.',
     (s.beds != null || s.baths != null) ? 'Subject: ' + (s.beds != null ? s.beds : '?') + ' bed / ' + (s.baths != null ? s.baths : '?') + ' bath' + (s.sqft ? ', ' + s.sqft + ' sqft' : '') + (s.isLot ? ', VACANT LOT' : '') : '',
-    'Exact bed/bath first, close sqft, exclude distressed/outliers. ARV = renovated retail value, ALWAYS a number (widen/adjust if thin, low confidence).',
+    'Exact bed/bath first, close sqft, renovated sold 3-6 mo ~0.5 mi (widen labeled), exclude distressed/outliers incl. high outliers. CONSERVATIVE: 3 retail anchors, ARV lower-middle of cluster median, never top comp alone; <3 anchors LOW + low-end ARV. ARV ALWAYS a number.',
     'Reply ONLY this JSON, keep it SHORT: {"arv":<number>,"arvLow":<number>,"arvHigh":<number>,"confidence":"low","best3":[{"address":"...","amount":<number>,"why":"short"}],"excluded":[],"basis":"mixed","distressedRead":"","unsafe":"","verify":[],"read":"one sentence","isLot":<true if vacant land/no house, else false>}',
   ].filter(Boolean).join('\n');
 }
@@ -743,7 +796,7 @@ exports.handler = async (event) => {
     });
   }
   read = winner.read; model = winner.model;
-  dropped = dropped.concat(guardRead(read, subject.address, sales));
+  dropped = dropped.concat(guardRead(read, subject.address, sales, { priorArv: opts.systemArv, subjectSqft: subject.sqft }));
   if (winner.kind === 'grounding') { mode = 'grounding'; sources = winner.sources || []; }
   else { mode = 'fed-sales'; dropped = winner.dropped || []; }
 
@@ -769,7 +822,7 @@ exports.handler = async (event) => {
     repairs: repairsEff,
     arv: read.arv, arvLow: read.arvLow, arvHigh: read.arvHigh,
     confidence: read.confidence,
-    best3: read.best3, excluded: read.excluded,
+    best3: read.best3, excluded: read.excluded, anchorCount: read.anchorCount != null ? read.anchorCount : (read.best3||[]).length, rawArv: read.rawArv || null, priorArv: read.priorArv || null, flaggedJump: !!read.flaggedJump,
     basis: read.basis, distressedRead: read.distressedRead, unsafe: read.unsafe, verify: read.verify, read: read.read,
     listing,
     mao: math.mao, lao: math.lao, spread: math.mao - math.lao, tier: math.tier, tierLabel: math.tierLabel,
@@ -777,4 +830,4 @@ exports.handler = async (event) => {
   });
 };
 
-exports._test = { truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
