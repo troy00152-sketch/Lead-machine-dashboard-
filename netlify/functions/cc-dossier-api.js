@@ -66,7 +66,7 @@ function isAdmin(event) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-const deps = { stores: {}, router: null };
+const deps = { stores: {}, router: null, geminiAudio: null };
 function store(name, event) {
   if (deps.stores[name]) return deps.stores[name]();
   if (!blobs) throw new Error('The @netlify/blobs module is not installed.');
@@ -112,7 +112,7 @@ function threadEvents(thread) {
   return out;
 }
 
-async function dealRoomEvents(address, event) {
+async function dealRoomEvents(address, event, collect) {
   const out = [];
   try {
     const s = store('deal-rooms', event);
@@ -128,12 +128,18 @@ async function dealRoomEvents(address, event) {
         body: [money(d.askingPrice) ? 'Asking ' + money(d.askingPrice) : '', money(d.arv) ? 'ARV ' + money(d.arv) : '', money(d.estRepairs) ? 'Repairs ' + money(d.estRepairs) : ''].filter(Boolean).join(' · '),
         meta: { dealId: id },
       });
+      if (collect) {
+        if (!collect.numbers) collect.numbers = {};
+        if (d.askingPrice) collect.numbers.asking = d.askingPrice;
+        if (d.arv) collect.numbers.arv = d.arv;
+        if (d.estRepairs) collect.numbers.repairs = d.estRepairs;
+      }
       const offers = await readJson(s, 'deal:' + id + ':offers');
       for (const o of Array.isArray(offers) ? offers : []) {
         out.push({
           id: 'offer-' + id + '-' + (o.at || o.amount), at: o.at || 0, type: 'buyer',
           source: 'victoria', title: 'Buyer offer — ' + String(o.buyerName || 'buyer').slice(0, 80),
-          body: money(o.amount) || '', meta: { amount: o.amount || null },
+          body: money(o.amount) || '', meta: { amount: o.amount || null, buyerPhone: o.buyerPhone || o.phone || '' },
         });
       }
       const walks = await readJson(s, 'deal:' + id + ':walkthroughs');
@@ -181,13 +187,35 @@ async function photoEvents(address, phone, event) {
 async function mergedTimeline(address, phone, event) {
   const stored = await lib.loadDossier(address, event);
   let derived = [];
-  const pk = phoneKey(phone);
-  if (pk) {
-    const thread = await readJson(store('cc-conversations', event), pk);
-    derived = derived.concat(threadEvents(thread));
+  const collect = {};
+  const roomEvents = await dealRoomEvents(address, event, collect);
+  // Safe linkage only: explicit linkedPhones, buyer-activity phones
+  // for this address, deal-room offer phones. Never guessed.
+  const phones = new Set();
+  if (phoneKey(phone)) phones.add(phoneKey(phone));
+  for (const pk of (stored.linkedPhones || [])) phones.add(phoneKey(pk));
+  let buyers = {};
+  try { buyers = await lib.buyerActivityFor([], address, event); } catch (e) { buyers = {}; }
+  for (const k of Object.keys(buyers)) if (buyers[k].buyerPhone) phones.add(phoneKey(buyers[k].buyerPhone));
+  for (const e of roomEvents) if (e.meta && e.meta.buyerPhone) phones.add(phoneKey(e.meta.buyerPhone));
+  for (const pk of phones) {
+    if (!pk) continue;
+    try {
+      const thread = await readJson(store('cc-conversations', event), pk);
+      derived = derived.concat(threadEvents(thread).map((e) => Object.assign({}, e, { id: e.id + '-' + pk, meta: Object.assign({}, e.meta, { phone: pk }) })));
+    } catch (e) { /* best-effort */ }
   }
-  derived = derived.concat(await dealRoomEvents(address, event));
+  derived = derived.concat(roomEvents);
   derived = derived.concat(await photoEvents(address, phone, event));
+  // buyer activity as timeline events
+  for (const k of Object.keys(buyers)) {
+    for (const a of (buyers[k].activity || [])) {
+      if (a.addressKey && a.addressKey !== lib.dossierKey(address)) continue;
+      derived.push({ id: 'bid-' + a.id, at: a.at, type: 'buyer', source: 'victoria',
+        title: 'Buyer ' + a.kind + ' — ' + (a.buyerName || a.buyerPhone || 'buyer'),
+        body: [money(a.amount), a.note].filter(Boolean).join(' · '), meta: { amount: a.amount, kind: a.kind } });
+    }
+  }
   const seen = new Set();
   const all = [];
   for (const e of (stored.events || []).concat(derived)) {
@@ -196,7 +224,14 @@ async function mergedTimeline(address, phone, event) {
     all.push(e);
   }
   all.sort((a, b) => (a.at || 0) - (b.at || 0));
-  return { address: stored.address || address, events: all.slice(-200) };
+  // numbers: deal-room + latest stored underwriting meta
+  const numbers = Object.assign({}, collect.numbers || {});
+  for (const e of all) {
+    if (e.type === 'underwriting' && e.meta) {
+      for (const f of ['arv', 'repairs', 'mao', 'lao', 'asking']) if (e.meta[f]) numbers[f] = e.meta[f];
+    }
+  }
+  return { address: stored.address || address, events: all.slice(-200), numbers, buyers, linkedPhones: [...phones] };
 }
 
 // ---- brief ----
@@ -249,7 +284,9 @@ function parseBrief(text) {
 }
 
 async function buildBrief(address, phone, numbers, event) {
-  const { events } = await mergedTimeline(address, phone, event);
+  const tl = await mergedTimeline(address, phone, event);
+  const events = tl.events;
+  numbers = Object.assign({}, tl.numbers || {}, Object.fromEntries(Object.entries(numbers || {}).filter(([, v]) => v != null && v !== '' && Number(v) > 0)));
   const fallback = fallbackBrief(events, numbers);
   const router = deps.router || require('./cc-model-router');
   const dossierText = events.slice(-60).map((e) =>
@@ -276,6 +313,111 @@ async function buildBrief(address, phone, numbers, event) {
   }
 }
 
+
+// ---- Phase 2 voice-memo walkthrough ----
+function maoTier(arv) {
+  if (!arv || arv <= 0) return null;
+  if (arv < 120000) return 0.70;
+  if (arv < 220000) return 0.80;
+  if (arv < 300000) return 0.815;
+  if (arv < 400000) return 0.829;
+  return 0.849;
+}
+function recalc(arv, repairs) {
+  const t = maoTier(Number(arv));
+  if (!t || !isFinite(Number(repairs))) return null;
+  const mao = Math.round((Number(arv) - Number(repairs)) * t);
+  return { arv: Number(arv), repairs: Number(repairs), mao, lao: Math.round(mao * 0.70) };
+}
+function parseVoiceJson(text) {
+  try {
+    const m = String(text || '').match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    const j = JSON.parse(m[0]);
+    const num = (v) => (isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
+    return {
+      transcript: String(j.transcript || '').slice(0, 6000),
+      updated_repair_estimate: num(j.updated_repair_estimate),
+      repair_line_items: Array.isArray(j.repair_line_items) ? j.repair_line_items.slice(0, 30).map((x) => String(x).slice(0, 200)) : [],
+      roof_age: j.roof_age != null ? String(j.roof_age).slice(0, 60) : '',
+      hvac_age: j.hvac_age != null ? String(j.hvac_age).slice(0, 60) : '',
+      property_condition_notes: String(j.property_condition_notes || '').slice(0, 2000),
+      access_instructions: String(j.access_instructions || '').slice(0, 500),
+    };
+  } catch (e) { return null; }
+}
+const VOICE_PROMPT = 'Transcribe this walkthrough voice memo and extract ONLY what was said. Reply with JSON only: {"transcript":"","updated_repair_estimate":null,"repair_line_items":[],"roof_age":"","hvac_age":"","property_condition_notes":"","access_instructions":""}. Numbers only when stated; null/empty when not stated. Never invent.';
+async function geminiAudio(body) {
+  if (deps.geminiAudio) return deps.geminiAudio(body);
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw new Error('GEMINI_API_KEY not set');
+  const models = ['gemini-3.5-flash', 'gemini-3.5-flash-lite'];
+  let lastErr = null;
+  for (const model of models) {
+    try {
+      const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({ contents: [{ parts: [
+          { text: VOICE_PROMPT },
+          { inlineData: { mimeType: String(body.mimeType || 'audio/webm').slice(0, 60), data: body.audioBase64 } },
+        ] }], generationConfig: { maxOutputTokens: 2000 } }),
+      });
+      const j = await r.json().catch(() => ({}));
+      const text = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts
+        ? j.candidates[0].content.parts.map((x) => x.text || '').join('') : '';
+      const parsed = parseVoiceJson(text);
+      if (parsed) return parsed;
+      lastErr = new Error('Gemini audio unparseable (' + r.status + ')');
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('Gemini audio failed');
+}
+async function voiceMemo(address, body, event) {
+  let extracted = null, source = 'gemini';
+  if (body.audioBase64) {
+    if (String(body.audioBase64).length > 8000000) throw new Error('Recording too large — keep walkthrough notes under ~4 minutes.');
+    extracted = await geminiAudio(body);
+  } else if (body.transcript) {
+    source = 'transcript-only';
+    extracted = parseVoiceJson(JSON.stringify({ transcript: body.transcript, property_condition_notes: body.transcript })) || { transcript: String(body.transcript).slice(0, 6000), updated_repair_estimate: null, repair_line_items: [], roof_age: '', hvac_age: '', property_condition_notes: '', access_instructions: '' };
+  } else throw new Error('audioBase64 or transcript required');
+  const tl = await mergedTimeline(address, body.phone || '', event);
+  const arv = Number(body.arv) > 0 ? Number(body.arv) : (tl.numbers && tl.numbers.arv);
+  const proposed = extracted.updated_repair_estimate ? recalc(arv, extracted.updated_repair_estimate) : null;
+  const victoriaDraft = 'VICTORIA draft (not sent): ' + address + ' — ' + (extracted.property_condition_notes || 'condition update on file')
+    + (extracted.roof_age ? ' Roof: ' + extracted.roof_age + '.' : '') + (extracted.hvac_age ? ' HVAC: ' + extracted.hvac_age + '.' : '')
+    + ' As-is. Reply for photos and access.';
+  const saved = await lib.appendEvent(address, {
+    type: 'voice', source: 'voice-memo', title: '🎙️ Walkthrough voice note — PROPOSED, awaiting Troy approval',
+    body: extracted.transcript || extracted.property_condition_notes,
+    meta: { extracted, proposed, status: 'pending', victoriaDraft },
+  }, event);
+  const alert = await lib.alertTroy({ address, phone: body.phone || '', title: '🎙️ Voice note needs your approval', preview: extracted.property_condition_notes || extracted.transcript }, event);
+  return { event: saved.event, extracted, source, alert };
+}
+async function voiceDecide(address, body, event) {
+  const approve = body.decision === 'approve';
+  if (!approve && body.decision !== 'reject') throw new Error('decision approve|reject required');
+  const stored = await lib.loadDossier(address, event);
+  const ev = (stored.events || []).find((e) => e && e.id === body.id);
+  if (!ev || !ev.meta || ev.meta.status !== 'pending') return { decided: false, status: ev && ev.meta ? ev.meta.status : 'not-found' };
+  const status = approve ? 'approved' : 'rejected';
+  await lib.updateEventMeta(address, body.id, { status, decidedAt: Date.now() }, event);
+  let underwriting = null;
+  if (approve && ev.meta.proposed) {
+    const p = ev.meta.proposed;
+    const saved = await lib.appendEvent(address, {
+      type: 'underwriting', source: 'olive', title: 'OLIVE recalc approved by Troy',
+      body: 'ARV ' + money(p.arv) + ' · repairs ' + money(p.repairs) + ' · MAO ' + money(p.mao) + ' · LAO ' + money(p.lao),
+      meta: { arv: p.arv, repairs: p.repairs, mao: p.mao, lao: p.lao },
+    }, event);
+    underwriting = saved.event;
+  }
+  await lib.alertTroy({ address, title: 'Voice note ' + status + ' by Troy', preview: ev.title }, event);
+  return { decided: true, status, underwriting };
+}
+
 exports.handler = async (event) => {
   try {
     if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: JSON_HEADERS, body: '' };
@@ -285,13 +427,13 @@ exports.handler = async (event) => {
       const address = String(qs.address || '').trim();
       if (!address) return bad('address required');
       const t = await mergedTimeline(address, qs.phone || '', event);
-      return ok({ ok: true, address: t.address, events: t.events });
+      return ok({ ok: true, address: t.address, events: t.events, numbers: t.numbers || {}, buyers: t.buyers || {}, linkedPhones: t.linkedPhones || [] });
     }
     if (event.httpMethod !== 'POST') return json(405, { error: 'Method not allowed' });
     let body;
     try { body = JSON.parse(event.body || '{}'); } catch (e) { return bad('Bad JSON body'); }
     const address = String(body.address || '').trim();
-    if (!address) return bad('address required');
+    if (!address && body.action !== 'bid-list' && body.action !== 'seed-dec14') return bad('address required');
     if (body.action === 'brief') {
       const brief = await buildBrief(address, body.phone || '', body.numbers || {}, event);
       return ok({ ok: true, brief });
@@ -311,6 +453,46 @@ exports.handler = async (event) => {
       }
       return ok({ ok: true, event: saved.event, deduped: saved.deduped, alert });
     }
+
+    if (body.action === 'link-phone') {
+      const r = await lib.linkPhone(address, body.phone || '', event);
+      return ok({ ok: true, linked: r.linked, linkedPhones: r.linkedPhones || [] });
+    }
+    if (body.action === 'bid-log') {
+      const saved = await lib.logBuyerActivity({
+        id: body.id, at: body.at, kind: body.kind, buyerName: body.buyerName,
+        buyerPhone: body.buyerPhone, address, amount: body.amount, asking: body.asking,
+        note: body.note, rehabTolerance: body.rehabTolerance, source: body.source || 'manual',
+      }, event);
+      if (body.buyerPhone) await lib.linkPhone(address, body.buyerPhone, event);
+      let alert = null;
+      if (!saved.deduped) alert = await lib.alertTroy({ address, phone: body.buyerPhone || '', title: 'Buyer ' + saved.record.kind + ' — ' + (saved.record.buyerName || saved.record.buyerPhone), preview: [money(saved.record.amount), saved.record.note].filter(Boolean).join(' · ') }, event);
+      return ok({ ok: true, record: saved.record, deduped: saved.deduped, alert });
+    }
+    if (body.action === 'bid-list') {
+      const buyers = await lib.buyerActivityFor(Array.isArray(body.phones) ? body.phones.slice(0, 120) : [], body.address || '', event);
+      return ok({ ok: true, buyers });
+    }
+    if (body.action === 'seed-dec14') {
+      // Exact Dec 14 records, source-labeled, idempotent by id.
+      const seeds = [
+        { id: 'seed-20261214-jakob-bid', kind: 'bid', buyerName: 'Jakob Mahler', buyerPhone: '9048590568', address: '2224 W 44th St, Jacksonville, FL 32209', amount: 40000, asking: 49000, note: 'Firm $40K Dec 14; Troy held $45K', source: 'manual-seed-dec14' },
+        { id: 'seed-20261214-0985-bid', kind: 'bid', buyerName: '', buyerPhone: '9045020985', address: '2224 W 44th St, Jacksonville, FL 32209', amount: 40000, asking: 49000, note: 'Offered $40,000 Dec 14 (per Troy)', source: 'manual-seed-dec14' },
+        { id: 'seed-20261214-brad-pass', kind: 'pass', buyerName: 'Brad Cecil', buyerPhone: '9042405902', address: '2224 W 44th St, Jacksonville, FL 32209', amount: 10000, asking: 49000, note: '$10K offer/pass Dec 14, decline sent', source: 'manual-seed-dec14' },
+        { id: 'seed-20261214-arlanda-walk', kind: 'walk', buyerName: 'Arlanda Sistrunk', buyerPhone: '9045711962', address: '2224 W 44th St, Jacksonville, FL 32209', amount: null, asking: 49000, note: 'Walk Tue Dec 15 3:00 PM ET; 3 flips / 2 holds', source: 'manual-seed-dec14' },
+      ];
+      const out = [];
+      for (const sd of seeds) { const r = await lib.logBuyerActivity(sd, event); await lib.linkPhone(sd.address, sd.buyerPhone, event); out.push({ id: sd.id, deduped: r.deduped }); }
+      return ok({ ok: true, seeded: out });
+    }
+    if (body.action === 'voice-memo') {
+      const r = await voiceMemo(address, body, event);
+      return ok({ ok: true, event: r.event, extracted: r.extracted, source: r.source, alert: r.alert });
+    }
+    if (body.action === 'voice-decide') {
+      const r = await voiceDecide(address, body, event);
+      return ok({ ok: true, decided: r.decided, status: r.status, underwriting: r.underwriting || null });
+    }
     if (body.action === 'delete-event') {
       const r = await lib.deleteEvent(address, String(body.id || ''), event);
       return ok({ ok: true, deleted: r.deleted });
@@ -325,5 +507,7 @@ exports._test = {
   threadEvents, fallbackBrief, parseBrief, numbersLine, mergedTimeline, buildBrief,
   setStore(name, fn) { deps.stores[name] = fn || null; },
   setRouter(r) { deps.router = r || null; },
-  reset() { deps.stores = {}; deps.router = null; },
+  setGeminiAudio(fn) { deps.geminiAudio = fn || null; },
+  recalc, parseVoiceJson, voiceMemo, voiceDecide,
+  reset() { deps.stores = {}; deps.router = null; deps.geminiAudio = null; },
 };
