@@ -674,6 +674,10 @@ async function loadVerifiedMap(event) {
 let _buyerIndex = null;
 function loadBuyerIndex() {
   if (_buyerIndex) return _buyerIndex;
+  // Dec 15, 2026 cleanup: plain buyer-index.json is the filtered
+  // source of truth; .gz is only a fallback (binary, stale-prone).
+  const jsonPath = path.join(__dirname, 'buyer-index.json');
+  if (fs.existsSync(jsonPath)) { _buyerIndex = JSON.parse(fs.readFileSync(jsonPath, 'utf8')); return _buyerIndex; }
   const gzPath = path.join(__dirname, 'buyer-index.json.gz');
   const raw = zlib.gunzipSync(fs.readFileSync(gzPath));
   _buyerIndex = JSON.parse(raw.toString('utf8'));

@@ -201,4 +201,26 @@ for (const reply of [
   });
 }
 
+
+// Dec 15, 2026 — PAUL SPEARS (Indianapolis): plain "No" mid-thread
+// after a statement (no live question) drew a polite close, no seal.
+// Bare "No" not answering a live factual/price/time question seals.
+for (const lastOut of [
+  "I'm Amber with Direct Property Buyers - a local team that works directly with owners around here.",
+  'Got it, thanks for getting back to me.',
+  'No worries at all, appreciate your time.',
+]) {
+  t(`Paul shape: bare "No" after statement seals: "${lastOut.slice(0, 40)}..."`, () => {
+    const hist = [
+      { direction: 'outbound', body: COLD[0] },
+      { direction: 'inbound', body: 'who is this' },
+      { direction: 'outbound', body: lastOut },
+      { direction: 'inbound', body: 'No' },
+    ];
+    const v = g.classifyInbound('No', hist);
+    assert.equal(v.verdict, 'silence-dnd');
+    assert.equal(v.category, 'rejection');
+  });
+}
+
 console.log(`\n${n} passed, 0 failed`);
