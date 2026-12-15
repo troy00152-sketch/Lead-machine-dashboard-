@@ -2513,13 +2513,13 @@ function resolvedThreadContact() {
   return {
     name: name,
     address1: address1,
-    city: t.city || c.city || '',
-    state: t.state || c.state || '',
+    city: t.city || c.city || hl.city || t.propertyCity || c.propertyCity || '',
+    state: t.state || c.state || hl.state || t.propertyState || c.propertyState || '',
     /* ZIP (Dec 2, 2026 — panel comps fix): the record already carries
        it (same hl.postalCode || c.postalCode the panel's Postal code
        field reads) — it feeds panelCompsAddress, because the comps
        endpoints only extract the state via the state+ZIP regex. */
-    zip: hl.postalCode || c.postalCode || t.postalCode || t.zip || c.zip || '',
+    zip: hl.postalCode || c.postalCode || t.postalCode || t.zip || c.zip || hl.zip || t.propertyZip || c.propertyZip || '',
     market: t.market || c.market || '',
     phone: t.phone || c.phone || '',
   };
@@ -3943,9 +3943,34 @@ function panelCompsResultHtml(g) {
    ZIP rides on the state segment ("NC 27834"), the same string the
    tab sends; both that and the tab's comma form parse identically
    server-side. */
+/* ADDRESS COMPLETION (Dec 14, 2026 live fail): 2224 thread address
+   lacked state/ZIP and Run Comps refused, though contact/market/
+   dossier linkage knew Jacksonville FL 32209. Complete from, in
+   order: embedded address text, contact city/state/zip fields,
+   ZIP-prefix state, market city/state. Refuse only truly unknown. */
+function panelCompleteAddress(rc) {
+  var a1 = String((rc && rc.address1) || '').trim();
+  var city = String((rc && rc.city) || '').trim();
+  var st = String((rc && rc.state) || '').trim().toUpperCase();
+  var zip = String((rc && rc.zip) || '').trim();
+  var m = a1.match(/,\s*([A-Za-z .'-]+),\s*([A-Za-z]{2})\s*(\d{5})?\s*$/);
+  if (m) { city = city || m[1].trim(); st = st || m[2].toUpperCase(); zip = zip || (m[3] || ''); a1 = a1.slice(0, m.index).trim(); }
+  var zm = (a1 + ' ' + zip).match(/\b(\d{5})\b/); if (!zip && zm) zip = zm[1];
+  if (!st && zip) {
+    var p3 = zip.slice(0, 3), p1 = zip[0];
+    var zipState = { '322': 'FL', '352': 'AL', '462': 'IN', '278': 'NC', '282': 'NC', '441': 'OH', '454': 'OH', '641': 'MO', '294': 'SC' };
+    st = zipState[p3] || ({ '3': 'FL', '4': 'IN', '2': 'NC' })[p1] || '';
+  }
+  var marketMap = { indianapolis: ['Indianapolis', 'IN'], alabama: ['Birmingham', 'AL'], birmingham: ['Birmingham', 'AL'],
+    florida: ['', 'FL'], carolina: ['', 'NC'], kansascity: ['Kansas City', 'MO'], cleveland: ['Cleveland', 'OH'], dayton: ['Dayton', 'OH'] };
+  var mk = marketMap[String((rc && rc.market) || '').toLowerCase().replace(/[^a-z]/g, '')];
+  if (mk) { city = city || mk[0]; st = st || mk[1]; }
+  return { address1: a1, city: city, state: st, zip: zip };
+}
 function panelCompsAddress(rc) {
-  var stateZip = [rc.state, rc.zip].filter(Boolean).join(' ');
-  return [rc.address1, rc.city, stateZip].filter(Boolean).join(', ');
+  var done = panelCompleteAddress(rc);
+  var stateZip = [done.state, done.zip].filter(Boolean).join(' ');
+  return [done.address1, done.city, stateZip].filter(Boolean).join(', ');
 }
 function panelCompsSection() {
   var g = state.panelComps || (state.panelComps = freshPanelComps());
@@ -4103,7 +4128,7 @@ async function runPanelComps() {
     base.message = 'No property address on this contact — add the street address and save first.';
     state.panelComps = base; renderContactPanel(); return;
   }
-  if (!rc.state) {
+  if (!panelCompleteAddress(rc).state) {
     base.status = 'error';
     base.address = addr;
     base.message = 'Add the 2-letter state to the property address — comps need it (e.g. "1909 S East St, Indianapolis, IN").';
