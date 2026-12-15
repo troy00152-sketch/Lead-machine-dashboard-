@@ -798,22 +798,18 @@ const BARE_NO_PATTERNS = [
   // statement seals silent; a factual answer ("Is it vacant?" ->
   // "Not really") stays live.
   /^\s*(no[,\s]+)?not really\s*[.!]*\s*$/i,
-  // Dec 15, 2026 (DAWNETIA BOUKNIGHT, Carolina, 202 N Caswell St):
-  // "Not now" answering "Is selling something you'd ever consider
-  // for 202 N Caswell St?" drew a closing line and no seal, leaving
-  // her live for revival/nurture. Bare "not now" / "not right now"
-  // (optional leading "no") joins the bare-No family, same context
-  // rule: cold / sell-interest / statement seals silent; a factual,
-  // price or time answer ("Would Monday at 9 work?" -> "Not now")
-  // stays live. Anchored bare only: "Not now, maybe in spring" and
-  // "Not now, call me in June" carry a future window and stay live.
-  // Identity denial is unchanged: "not now" is no wrong-person signal.
-  /^\s*(no[,\s]+)?not (right )?now\s*[.!]*\s*$/i,
+  // Dec 15, 2026 (DAWNETIA BOUKNIGHT, Carolina): "Not now" drew a
+  // goodbye reply and stayed unsealed. Same context rule as bare No.
+  /^\s*(no[,\s]+)?not now\s*[.!]*\s*$/i,
 ];
 
 // The rest of the rejection family seals on the words alone — no context
 // needed ("not interested", "don't want to sell", "not anytime soon").
 const REJECTION_PATTERNS = [
+  // Dec 15, 2026 (Troy): seller "No I am renting it out. I am the
+  // owner" drew an Amber reply — renting it out = not selling, seal.
+  /\b(i'?m|i am|we'?re|we are)\s+renting\s+(it|this|the house|the property)?\s*out\b/i,
+  /\brenting\s+(it|this)\s+out\b/i,
   /\bnot interested\b/i,
   /\bnot any ?time soon\b/i,              // Nov 6, Johnny Wynne: "Not anytime soon. We love it too!" drew a reply — a soft rejection is still a rejection
   /\bno thanks?\b/i,
