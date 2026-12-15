@@ -13,7 +13,7 @@ const check = (n, ok) => { ok ? pass++ : fail++; console.log((ok ? 'ok - ' : 'FA
   const conv = { address: '2224 West 44th Street, Jacksonville, FL 32209', beds: 2, baths: 1 };
   const k1 = gem.compsCacheKeys(dealSheet), k2 = gem.compsCacheKeys(conv);
   check('2224 surface keys overlap (W/West, St/Street, facts/no-facts)', k1.some(k => k2.includes(k)));
-  check('canonical v2 address-only + ET day, facts ignored', k1[0]===k2[0] && /v2:\d{4}-\d{2}-\d{2}:/.test(k2[0]) && !/2bd|32209/.test(k2[0]));
+  check('canonical v3 address-only + ET day, facts ignored', k1[0]===k2[0] && /v3:\d{4}-\d{2}-\d{2}:/.test(k2[0]) && !/2bd|32209/.test(k2[0]));
 
   // Shared cache: first surface writes, second reads identical
   const mem = new Map();
@@ -46,16 +46,16 @@ const check = (n, ok) => { ok ? pass++ : fail++; console.log((ok ? 'ok - ' : 'FA
     { address: 'C St', amount: 105000, why: 'renovated' }] };
   gem.guardRead(rf, '521 80th St S, Birmingham, AL 35206', [], {});
   check('fixer/as-is anchor excluded', rf.best3.length === 2 && rf.excluded.some(e => /not renovated/.test(e.reason)));
-  check('widen prompt demands anchors', /WIDENED/.test(gem.widenPrompt({ address: 'x' })) && /MUST return best3/.test(gem.widenPrompt({ address: 'x' })));
+  check('widen prompt demands anchors', /widen TIME/.test(gem.widenPrompt({ address: 'x' })) && /MUST carry/.test(gem.widenPrompt({ address: 'x' })));
 
   // Surface wiring: shared server cache + no-stamp guards everywhere
   const g = fs.readFileSync(path.join(__dirname, 'netlify/functions/gemini-comps.js'), 'utf8');
   check('server shared Blobs cache wired', /cc-comps-cache/.test(g) && /compsCacheGet\(event, subject\)/.test(g) && /compsCacheSet\(event, subject, payload\)/.test(g));
   check('0-anchor widen + doNotStamp wired', /widenPrompt\(subject\)/.test(g) && /doNotStamp: noAnchor/.test(g));
   const convHtml = fs.readFileSync(path.join(__dirname, 'conversations.html'), 'utf8');
-  check('conversations v5 cache + stamp guard', /ccGeminiCompsCacheV5shared/.test(convHtml) && /<3-anchor never stamps/.test(convHtml));
+  check('conversations v6 cache + stamp guard', /ccGeminiCompsCacheV6shared/.test(convHtml) && /<3-anchor never stamps/.test(convHtml));
   const idx = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
-  check('index/Quick Offer v5 cache + no-fill guard', /ccGeminiCompsCacheV5shared/.test(idx) && /<3-anchor never saved/.test(idx));
+  check('index/Quick Offer v6 cache + no-fill guard', /ccGeminiCompsCacheV6shared/.test(idx) && /<3-anchor never saved/.test(idx));
   const cc = fs.readFileSync(path.join(__dirname, 'command-center.html'), 'utf8');
   check('Deal Sheet no-anchor honest + no dossier save', /No retail anchors found even widened/.test(cc) && /!d\.doNotStamp/.test(cc));
   const doss = fs.readFileSync(path.join(__dirname, 'netlify/functions/cc-dossier-api.js'), 'utf8');
