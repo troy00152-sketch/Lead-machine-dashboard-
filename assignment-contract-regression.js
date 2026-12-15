@@ -96,6 +96,9 @@ t('clean paper: no Direct Property Buyers name/logo on assignment render, detail
   const contractsHtml = html;
   assert.ok(!/window\.confirm\('Send the assignment/.test(contractsHtml), 'assignment send must use in-page confirm, window.confirm silently fails');
   assert.ok(/Confirm — send to/.test(contractsHtml));
+  const signHtml = fs.readFileSync('sign.html', 'utf8');
+  assert.ok(!/Draw your signature/.test(signHtml), 'one-tap sign: no draw pad (Troy Dec 15)');
+  assert.ok(/Tap to sign as/.test(signHtml));
   assert.ok(!/dpb-logo/.test(html), 'contracts.html detail/template render has no logo');
   const sign = fs.readFileSync('sign.html', 'utf8');
   assert.ok(!/Direct Property Buyers|dpb-logo/i.test(sign), 'sign.html has no branding for any kind');

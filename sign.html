@@ -118,15 +118,10 @@
         '<p>Signed date: <strong>' + esc(s.signedDate) + '</strong></p></div>';
     }
     return '<div class="signer" id="box-' + esc(s.role) + '"><h3>' + esc(s.label) + ': ' + esc(s.name) + '</h3>' +
-      '<label for="name-' + esc(s.role) + '">Type your full legal name</label>' +
-      '<input id="name-' + esc(s.role) + '" type="text" autocomplete="name" placeholder="' + esc(s.name) + '"' + (doc && doc.kind === 'assignment' ? ' value="' + esc(s.name) + '"' : '') + '>' +
-      '<label>Draw your signature</label>' +
-      '<canvas id="pad-' + esc(s.role) + '" width="760" height="220" aria-label="Signature pad for ' + esc(s.label) + '"></canvas>' +
-      '<p class="row"><button type="button" class="ghost" data-clear="' + esc(s.role) + '">Clear signature</button></p>' +
-      '<label for="date-' + esc(s.role) + '">Tap to enter today’s date</label>' +
-      '<input id="date-' + esc(s.role) + '" type="date" value="' + (doc && doc.kind === 'assignment' ? new Date().toLocaleDateString('en-CA') : '') + '">' +
-      '<label class="consent"><input id="consent-' + esc(s.role) + '" type="checkbox"> <span>I agree to sign this contract electronically and that my electronic signature is legally binding.</span></label>' +
-      '<p><button type="button" class="primary" data-sign="' + esc(s.role) + '">Sign as ' + esc(s.label) + '</button></p>' +
+      '<label for="name-' + esc(s.role) + '">Your full legal name</label>' +
+      '<input id="name-' + esc(s.role) + '" type="text" autocomplete="name" value="' + esc(s.name) + '">' +
+      '<p class="small">Tap Sign — that is your electronic signature, legally binding, dated today.</p>' +
+      '<p><button type="button" class="primary" data-sign="' + esc(s.role) + '">Tap to sign as ' + esc(s.label) + '</button></p>' +
       '<div class="msg" id="msg-' + esc(s.role) + '"></div></div>';
   }
   function setupPad(role) {
@@ -202,14 +197,20 @@
       setMsg('topMsg', e.message || String(e), 'err');
     }
   }
+  function typedSignature(name) {
+    var c = document.createElement('canvas'); c.width = 760; c.height = 220;
+    var x = c.getContext('2d'); x.fillStyle = '#17202a';
+    x.font = 'italic 64px Georgia, serif'; x.textBaseline = 'middle';
+    x.fillText(name, 30, 110);
+    return c.toDataURL('image/png');
+  }
   async function submit(role, btn) {
     var msgId = 'msg-' + role;
     var typedName = document.getElementById('name-' + role).value.trim();
-    var signedDate = document.getElementById('date-' + role).value;
-    var consent = document.getElementById('consent-' + role).checked;
+    var signedDate = new Date().toLocaleDateString('en-CA');
+    var consent = true; // tap on Sign = consent
     var pad = pads[role];
     if (!typedName) return setMsg(msgId, 'Type your full legal name first.', 'err');
-    if (!pad || !pad.dirty()) return setMsg(msgId, 'Draw your signature in the box first.', 'err');
     if (!signedDate) return setMsg(msgId, 'Tap the date field and enter today’s date.', 'err');
     if (!consent) return setMsg(msgId, 'Check the electronic-signature agreement box first.', 'err');
     btn.disabled = true;
@@ -217,7 +218,7 @@
     try {
       var res = await fetch('/.netlify/functions/cc-contract-sign?action=sign', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: token, role: role, typedName: typedName, signedDate: signedDate, consent: true, signatureDataUrl: pad.dataUrl() })
+        body: JSON.stringify({ token: token, role: role, typedName: typedName, signedDate: signedDate, consent: true, signatureDataUrl: typedSignature(typedName) })
       });
       var data = await res.json().catch(function () { return null; });
       if (!res.ok) throw new Error((data && data.error) || 'Signature could not be sent.');
