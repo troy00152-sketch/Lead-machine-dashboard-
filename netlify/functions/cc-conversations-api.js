@@ -1257,6 +1257,19 @@ exports.handler = async (event) => {
       // no per-thread load; entries written before this pass carry
       // no flag and read as not-archived.
       const includeArchived = params.includeArchived === '1' || body.includeArchived === true;
+      // Dec 14, 2026 — Troy: "make sure them stars working." The
+      // Starred tab used to filter only the 50 loaded rows in the
+      // browser, so a starred thread past page 1 (or archived, hence
+      // excluded here) never showed — Troy starred a buyer, hit
+      // Archive, and the thread vanished with Starred reading 0.
+      // ?starred=1 filters server-side BEFORE pagination and keeps
+      // archived favorites visible (a favorite must never disappear;
+      // opening it offers Unarchive).
+      const starredOnly = params.starred === '1' || body.starred === true;
+      // Dec 14, 2026 — same class: the Unread tab also filtered only
+      // the 50 loaded rows, hiding unread threads past page 1.
+      // ?unread=1 filters server-side before pagination.
+      const unreadOnly = params.unread === '1' || body.unread === true;
       // Dec 4, 2026 — Conversations speed (Troy, live call: "It
       // doesn't pop up quickly"): the list outgrew its tuning — 519
       // threads when the R2 batches were sized, 2,058+ by Dec 3, so
@@ -1288,7 +1301,12 @@ exports.handler = async (event) => {
       console.error('[cc-conversations-api] threads: indexCount=' + diag.indexCount + ' rebuilt=' + diag.rebuilt + ' rebuiltCount=' + diag.rebuiltCount + (diag.truncated ? ' truncated' : ''));
       let list = Object.entries(idx.threads).map(([key, t]) => ({ key, ...t }));
       if (market) list = list.filter((t) => (t.market || '') === market);
-      if (!includeArchived) list = list.filter((t) => !t.archived);
+      let starsDoc = null;
+      if (starredOnly) {
+        starsDoc = (await readJson(s, 'stars').catch(() => null)) || {};
+        list = list.filter((t) => !!starsDoc[t.key]);
+      } else if (!includeArchived) list = list.filter((t) => !t.archived);
+      if (unreadOnly) list = list.filter((t) => (t.unread || 0) > 0);
       list.sort((a, b) => compareThreadsForSort(a, b, sortMode));
       // Totals + version describe the FULL filtered list, before the
       // cursor narrows it to the remaining page — a page-2 response
@@ -1324,7 +1342,7 @@ exports.handler = async (event) => {
       // record. The stars read runs in parallel with the enrichment,
       // not after it, so a slow store never stacks the two waits.
       const needsContact = page.filter((t) => !t.name || !t.address1);
-      const starsP = readJson(s, 'stars').catch(() => null);
+      const starsP = starsDoc ? Promise.resolve(starsDoc) : readJson(s, 'stars').catch(() => null);
       const enrich = pmap(needsContact, 50, async (t) => {
         const contact = await loadEnrollmentContact(event, t.key);
         applyEnrollmentContact(t, contact);
@@ -1493,6 +1511,15 @@ exports.handler = async (event) => {
       // (Dec 4, 2026 — speed: failure-code enrichment + the
       // opportunity feed were resolved in the parallel block above,
       // not awaited here.)
+      // Dec 14, 2026 — stars/archived truth on the open thread: the
+      // header star used to read ONLY the list row, so an archived
+      // thread (excluded from the list) always rendered unstarred
+      // and its star click never visibly persisted. Attach both
+      // flags from their stores, response-only (after every save
+      // above, so neither is written into the thread record).
+      thread.archived = thread.archived === true;
+      const starsNow = (await readJson(s, 'stars').catch(() => null)) || {};
+      thread.starred = !!starsNow[key];
       return ok({ thread, markedRead: peek ? 0 : wasUnread, dnd: dndState, contact, opportunity, extrasPending: fast });
     }
 
@@ -1801,6 +1828,8 @@ exports.handler = async (event) => {
         applyEnrollmentContact(t, contact);
         return true;
       });
+      const searchStars = (await readJson(s, 'stars').catch(() => null)) || {};
+      for (const t of found) t.starred = !!searchStars[t.key];
       return ok({ threads: found, count: found.length });
     }
 
@@ -1879,56 +1908,7 @@ exports.handler = async (event) => {
     // land in the wrong copy and never take effect.
 
 
-    if (action === 'tag-set') {
-      // Dec 1, 2026 — Conversations parity (HL Tags × / +): remove or
-      // add one tag on the enrollment record. The `dnc` tag is never
-      // removed here — unsealing goes through the DND panel (P20/P21),
-      // which owns the seal; removing `dnc` by hand would desync the
-      // seal from its tag.
-      const rawPhone = body.phone;
-      const tag = cleanStr(body.tag, 100);
-      if (!rawPhone || !tag) return bad('Missing phone or tag.');
-      if (String(tag).trim().toLowerCase() === 'dnc') return bad('The dnc tag is managed by the DND panel — unblock there.');
-      let key;
-      try {
-        key = lib.phoneKey(rawPhone);
-      } catch (e) {
-        return bad('Invalid phone number.');
-      }
-      const es = enrollStore(event);
-      const rec = (await readJson(es, key)) || null;
-      if (!rec) return bad('No enrollment record for this contact.');
-      const tags = Array.isArray(rec.tags) ? rec.tags.map((t) => String(t)) : [];
-      const lower = tags.map((t) => t.toLowerCase());
-      if (body.remove === true) {
-        const at = lower.indexOf(tag.toLowerCase());
-        if (at !== -1) tags.splice(at, 1);
-      } else if (lower.indexOf(tag.toLowerCase()) === -1) {
-        tags.push(tag);
-      }
-      rec.tags = tags;
-      await writeJson(es, key, rec);
-      return ok({ ok: true, tags });
-    }
 
-    if (action === 'mark-unread') {
-      // Dec 1, 2026 — Conversations parity (HL "Mark as unread"): the
-      // thread action auto-marks read on open with no way back. Sets
-      // unread=1 on the thread + index so the row badges again.
-      const rawPhone = body.phone;
-      if (!rawPhone) return bad('Missing phone.');
-      let key;
-      try {
-        key = lib.phoneKey(rawPhone);
-      } catch (e) {
-        return bad('Invalid phone number.');
-      }
-      const thread = await loadThread(s, key);
-      thread.unread = Math.max(thread.unread || 0, 1);
-      thread.updatedAt = Date.now();
-      await saveThread(s, thread);
-      return ok({ ok: true, unread: thread.unread });
-    }
 
     if (action === 'delete-thread') {
       // Dec 1, 2026 — Conversations parity (HL Delete Conversation):
