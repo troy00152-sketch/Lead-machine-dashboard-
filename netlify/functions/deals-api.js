@@ -206,9 +206,11 @@ function loadBuyerPhoneMap() {
   if (_buyerPhoneMapTried) return null;
   _buyerPhoneMapTried = true;
   try {
-    const gzPath = path.join(__dirname, 'buyer-index.json.gz');
-    const raw = zlib.gunzipSync(fs.readFileSync(gzPath));
-    const rows = JSON.parse(raw.toString('utf8'));
+    // Dec 15, 2026 cleanup: filtered plain JSON first, .gz fallback.
+    const jsonPath = path.join(__dirname, 'buyer-index.json');
+    const rows = fs.existsSync(jsonPath)
+      ? JSON.parse(fs.readFileSync(jsonPath, 'utf8'))
+      : JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(__dirname, 'buyer-index.json.gz'))).toString('utf8'));
     const m = new Map();
     for (const r of rows) {
       const ph = String((r && r[1]) || '').replace(/\D/g, '');
