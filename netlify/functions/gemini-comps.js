@@ -971,11 +971,18 @@ exports.handler = async (event) => {
       // guardRead(requireVerified) rejects any anchor without date+
       // bed/bath+sqft+sourceUrl, same ZIP, exact bed/bath, sqft ±20%.
       // ARV is deterministic lowest-anchor math, never Gemini's number.
-      const g = await tryGrounding(apiKey, buildPrompt(subject, verified, Object.assign({ grounding: true }, opts)), Date.now() + budgetMs, buildShortGroundingPrompt(subject, opts));
+      let g = await tryGrounding(apiKey, buildPrompt(subject, verified, Object.assign({ grounding: true }, opts)), Date.now() + budgetMs, buildShortGroundingPrompt(subject, opts));
+      if (!g.read || (g.read.best3 || []).length < 3) {
+        const w = await tryGrounding(apiKey, widenPrompt(subject), Date.now() + budgetMs, buildShortGroundingPrompt(subject, opts));
+        if (w.read && (w.read.best3 || []).length > ((g.read && g.read.best3) || []).length) g = w;
+        else if (!g.read) g = w;
+      }
+      det.verify = (det.verify || []).concat(['Gemini grounding: ' + (g.read ? ((g.read.best3 || []).length + ' anchor(s) returned') : 'no read — ' + ((g.attempts || []).map(a => a.model + ':' + (a.error || 'fail')).join('; ') || 'no attempts'))]);
       if (g.read) {
         groundingDropped = guardRead(g.read, subject.address, verified, { priorArv: opts.systemArv, subjectSqft: subject.sqft, subjectBeds: subject.beds, subjectBaths: subject.baths, requireVerified: true });
         const anchors = (g.read.best3 || []).map(b => ({ address: b.address, amount: Number(b.amount), date: b.date, beds: b.beds, baths: b.baths, sqft: b.sqft, source: b.source || 'Gemini live search', sourceUrl: b.sourceUrl }));
         const detG = deterministicComps(subject, verified.concat(anchors), opts.systemArv);
+        det.verify = (det.verify || []).concat(groundingDropped.map(d => 'Anchor rejected: ' + d));
         if (!detG.thin) { det = detG; det.basis = 'Gemini live-search sold comps (verified anchors, deterministic ARV)'; groundingModel = g.model; groundingSources = g.sources || []; }
       }
     }
