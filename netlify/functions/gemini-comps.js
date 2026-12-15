@@ -164,7 +164,7 @@ function buildPrompt(subject, sales, opts) {
   lines.push('Repairs figure for offer math: $' + Number(repairs).toLocaleString() + (s.isLot ? ' (lot)' : ' (Troy standard $30,000 houses unless changed)'));
   lines.push('');
   if (opts.grounding) {
-    lines.push('Use Google Search: recorded SOLD sales, SAME ZIP/neighborhood as subject, sold last 6 months (widen TIME to 12 months before widening radius; NEVER a better/different neighborhood). County records first. Only sales actually found with a source page. Never invent a sale, price, date, bed/bath, or sqft. Every best3 anchor MUST carry date, beds, baths, sqft, source, sourceUrl — an anchor missing any is rejected by code.');
+    lines.push('Use Google Search: recorded SOLD sales, SAME ZIP/neighborhood as subject, sold last 6 months (widen TIME to 12 months before widening radius; NEVER a better/different neighborhood). County records first. Only sales actually found with a source page. Never invent a sale, price, date, bed/bath, or sqft. Return up to 6 candidate sales in best3 (code picks best 3). Every anchor MUST carry date, beds, baths, sqft, source, sourceUrl — an anchor missing any is rejected by code.');
   } else {
     lines.push('RECORDED SALES handed to you (live sales already pulled by the comps engine — this is your ONLY sales data):');
     sales.forEach((r, i) => {
@@ -508,17 +508,19 @@ async function groundingOne(apiKey, prompt, att, deadline, attempts, tag) {
 async function tryGrounding(apiKey, prompt, deadline, shortPrompt) {
   const attempts = [];
   // Wave 1: flash / flash-lite / Pro in PARALLEL, first ok wins.
-  let { winner } = await firstOk(GROUNDING_ATTEMPTS.map((att) =>
-    groundingOne(apiKey, prompt, att, deadline, attempts, '').then((r) => r && Object.assign({ kind: 'grounding' }, r))));
-  if (winner) return { read: winner.read, model: winner.model, sources: winner.sources, attempts };
+  const wave1 = await Promise.all(GROUNDING_ATTEMPTS.map((att) =>
+    groundingOne(apiKey, prompt, att, deadline, attempts, '').then((r) => r && Object.assign({ kind: 'grounding' }, r)).catch(() => null)));
+  let winner = wave1.filter(Boolean).sort((a,b)=>((b.read.best3||[]).length-(a.read.best3||[]).length))[0] || null;
+  if (winner && (winner.read.best3||[]).length >= 3) return { read: winner.read, model: winner.model, sources: winner.sources, attempts };
   // Wave 2: all failed fast (429/timeout/unparseable) — short prompt,
   // fast models, whatever budget remains. Never blank on one wave.
-  if (shortPrompt && deadline - Date.now() > 6000) {
+  if (shortPrompt && deadline - Date.now() > 4000) {
     const wave2 = GROUNDING_ATTEMPTS.slice(0, 2);
     ({ winner } = await firstOk(wave2.map((att) =>
       groundingOne(apiKey, shortPrompt, att, deadline, attempts, ' (short retry)').then((r) => r && Object.assign({ kind: 'grounding' }, r)))));
-    if (winner) return { read: winner.read, model: winner.model, sources: winner.sources, attempts };
+    if (winner && (!winner.read.best3 || winner.read.best3.length >= 3)) return { read: winner.read, model: winner.model, sources: winner.sources, attempts };
   }
+  if (winner) return { read: winner.read, model: winner.model, sources: winner.sources, attempts };
   return { read: null, attempts };
 }
 function buildShortGroundingPrompt(subject, opts) {
