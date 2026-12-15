@@ -3742,7 +3742,7 @@ function panelGeminiHtml(g) {
     return '<div class="panel-comps-note">✨ Gemini second read: ' + esc(d.error || 'unavailable right now — the numbers above still stand.')
       + (d.diag ? '<br><span style="font-size:11px">' + esc(d.diag) + '</span>' : '') + '</div>' + panelGeminiListingHtml(g);
   }
-  var money = function (n) { return '$' + Number(n).toLocaleString(); };
+  var money = function (n) { return (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : 'withheld'; }; /* never $0/negative */
   var html = '<div style="margin-top:10px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px">'
     + '<div style="font-weight:800;font-size:13px">✨ ' + (g.geminiFallback ? 'Gemini live-search fallback — LOW confidence, numbers to work off (not exact)' : 'Gemini second read') + ' <span style="color:var(--muted);font-weight:400">· ' + esc(d.modeLabel || d.mode) + ' · ' + esc(d.model || '') + '</span></div>'
     + '<div class="panel-comps-num">Gemini ARV <b>' + money(d.arv) + '</b>'
@@ -3750,7 +3750,7 @@ function panelGeminiHtml(g) {
     + ' <span style="color:var(--muted)">· ' + esc(g.geminiFallback ? 'low' : d.confidence) + ' confidence · one reconciled read (same numbers every button today)</span></div>'
     + '<div class="panel-comps-num">MAO ceiling <b>' + money(d.mao) + '</b> · LAO opening <b>' + money(d.lao) + '</b>'
     + ' <span style="color:var(--muted)">· ' + money(d.repairs) + ' repairs</span></div>'
-    + '<div class="panel-comps-num" style="color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money(d.mao - d.lao) + '</b> <span>lowball opening, never over the ceiling — hefty assignment</span></div>';
+    + '<div class="panel-comps-num" style="color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money((d.mao != null && d.lao != null) ? d.mao - d.lao : null) + '</b> <span>lowball opening, never over the ceiling — hefty assignment</span></div>';
   html += panelGeminiListingHtml(g);
   if (d.basis) html += '<div class="panel-comps-note">Basis: ' + esc(d.basis) + ' — ARV is after-repair value; distressed sales shown separately, never blended in.</div>';
   if (d.distressedRead) html += '<div class="panel-comps-note">Distressed/as-is read: ' + esc(d.distressedRead) + '</div>';
@@ -3773,7 +3773,7 @@ function panelGeminiHtml(g) {
    format as index.html — in-thread and Comps tab render SAME numbers
    per address+repairs this session, never 165/171/175K by button. */
 function panelGeminiCacheKeyV2(addr, repairs){
-  return 'ccGeminiCompsCacheV7shared:' + new Date().toISOString().slice(0,10) + ':' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
+  return 'ccGeminiCompsCacheV8shared:' + new Date().toISOString().slice(0,10) + ':' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
 }
 function panelGeminiCacheGet(addr, repairs){
   try{
@@ -3796,7 +3796,26 @@ function panelGeminiCacheSet(addr, repairs, d, fallback){
 async function panelStampGeminiFallback(out, d, runPhone){
   try{
     if(!out || !d || d.status !== 'ok' || !d.arv || !d.mao || !d.lao) return;
-    if(d.doNotStamp || (d.anchorCount!=null&&d.anchorCount<3)) return; /* <3-anchor never stamps — prior ARV headline stands */
+    if(d.doNotStamp || (d.anchorCount!=null&&d.anchorCount<3)){
+      /* DISPLAY/STAMP CLEANUP: thin headline prior repairs poisoned
+         contact/Sam fields (2224 $88K/$40,600/$28,420 -> deal-room
+         $110K headline math) WITHOUT stamping new comps. */
+      if(out.status === 'listed') return;
+      if(!state.selectedThread || state.selectedThread.phone !== runPhone) return;
+      if(state.panelComps !== out) return;
+      var cur=(state.selectedContact && state.selectedContact.pricing)||{};
+      out.arv=Math.round(d.arv); out.mao=Math.round(d.mao); out.lao=Math.round(d.lao);
+      if(String(cur.arv)!==String(out.arv)||String(cur.mao)!==String(out.mao)||String(cur.lao)!==String(out.lao)){
+        var a2=document.getElementById('pArv'); if(a2) a2.value=String(out.arv);
+        var m2=document.getElementById('pMao'); if(m2) m2.value=String(out.mao);
+        var l2=document.getElementById('pLao'); if(l2) l2.value=String(out.lao);
+        await savePanelFields(null, { arv: String(out.arv), mao: String(out.mao), lao: String(out.lao) });
+      }
+      out.repaired=true; out.stamped=false;
+      out.message='Thin — headline prior/deal-room ARV stands; contact fields repaired to headline, no new comps stamped.';
+      renderContactPanel();
+      return;
+    }
     /* Stamp whenever verified numbers did NOT stamp (thin/norecord/
        error/cap, sales or not) — Dec 12 live: sales existed so
        geminiFallback was false and/or out.arv was set thin, gate
@@ -3922,7 +3941,7 @@ function panelCompsResultHtml(g) {
       (g.arv ? '<br><span>ARV $' + Number(g.arv).toLocaleString() + ' is screen only — not an offer basis. MAO/LAO withheld.</span>' : '<br><span>MAO/LAO withheld.</span>') + '</div>' +
       panelCompsAllRows(g) +
       (g.listingNote ? '<div class="panel-comps-note">' + ((g.listingChecked && /not listed|no live listing/.test(g.listingNote)) ? '✓ ' : '⚠️ ') + esc(g.listingNote) + '</div>' : '') +
-      '<div class="panel-comps-note">Existing ARV/MAO/LAO on this contact left unchanged.</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '') + src;
+      '<div class="panel-comps-note">Thin — headline prior ARV stands; poisoned contact fields repaired to headline, no new comps stamped.</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '') + src;
   }
   /* status 'ok' — full 3, not listed: numbers + repairs input. */
   var listingWarn = g.listingNote ? '<div class="panel-comps-note">' + ((g.listingChecked && /not listed|no live listing/.test(g.listingNote)) ? '✓ ' : '⚠️ ') + esc(g.listingNote) + '</div>' : '';

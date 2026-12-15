@@ -93,8 +93,12 @@ function tierFor(arv) {
 function tierLabel() { return ''; }
 function offerMath(arv, repairs) {
   const tier = tierFor(arv);
+  // DISPLAY/STAMP CLEANUP (Dec 15): never $0/negative MAO/LAO.
+  // Thin/no-prior (521: ARV $0 -> MAO -$21K live) = withheld nulls.
+  if (!(arv > 0) || arv <= repairs) return { tier, tierLabel: tierLabel(arv), mao: null, lao: null, spread: null };
   const mao = Math.round((arv - repairs) * tier);
-  return { tier, tierLabel: tierLabel(arv), mao, lao: Math.round(mao * 0.70) };
+  const lao = Math.round(mao * 0.70);
+  return { tier, tierLabel: tierLabel(arv), mao, lao, spread: mao - lao };
 }
 
 function num(v) {
@@ -764,8 +768,8 @@ function compsCacheKeys(subject, now) {
   const full = parts.map(normPart).filter(Boolean).join('-');
   const day = etDay(now);
   const keys = [];
-  if (full) keys.push('v4:' + day + ':' + full);
-  if (street && street !== full) keys.push('v4:' + day + ':' + street);
+  if (full) keys.push('v5:' + day + ':' + full); // v5 orphans $0/-$21K thin display
+  if (street && street !== full) keys.push('v5:' + day + ':' + street);
   return keys;
 }
 async function compsCacheGet(event, subject) {
@@ -773,13 +777,13 @@ async function compsCacheGet(event, subject) {
   for (const k of compsCacheKeys(subject)) {
     try {
       const v = await store.get(k, { type: 'json' });
-      if (v && v.status === 'ok' && v.arv > 0 && (v.deterministic && (v.anchorCount>=3 || v.thin))) return v;
+      if (v && v.status === 'ok' && v.deterministic && (v.anchorCount>=3 || v.thin) && !(v.mao != null && v.mao <= 0)) return v;
     } catch (e) {}
   }
   return null;
 }
 async function compsCacheSet(event, subject, payload) {
-  if (!payload || payload.status !== 'ok' || !(payload.arv > 0)) return false;
+  if (!payload || payload.status !== 'ok' || (payload.mao != null && payload.mao <= 0)) return false;
   if (!payload.deterministic || (payload.anchorCount < 3 && !payload.thin)) return false; // deterministic only; thin cached identical, never stamped
   const store = compsCacheStore(event); if (!store) return false;
   if (await compsCacheGet(event, subject)) return false; // first valid 3-anchor wins, never overwritten same day
@@ -787,6 +791,24 @@ async function compsCacheSet(event, subject, payload) {
   for (const k of compsCacheKeys(subject)) {
     try { await store.setJSON(k, payload); ok = true; } catch (e) {}
   }
+  return ok;
+}
+/* LISTING CACHE (Dec 15): listing line varied run to run (521
+   listed PASS MLS#591387 one run, not-checked next). First gated
+   result wins same ET day, every surface identical. */
+function listingCacheKeys(subject) { return compsCacheKeys(subject).map(k => 'listing:' + k); }
+async function listingCacheGet(event, subject) {
+  const store = compsCacheStore(event); if (!store) return null;
+  for (const k of listingCacheKeys(subject)) {
+    try { const v = await store.get(k, { type: 'json' }); if (v && v.listing) return v; } catch (e) {}
+  }
+  return null;
+}
+async function listingCacheSet(event, subject, payload) {
+  const store = compsCacheStore(event); if (!store) return false;
+  if (await listingCacheGet(event, subject)) return false;
+  let ok = false;
+  for (const k of listingCacheKeys(subject)) { try { await store.setJSON(k, payload); ok = true; } catch (e) {} }
   return ok;
 }
 function widenPrompt(subject) {
@@ -829,7 +851,7 @@ function deterministicComps(subject, sales, priorArv) {
     const arv = Math.min(...best3.map(r => r.amount)); // conservative lowest retail anchor
     return { deterministic: true, thin: false, arv, arvLow: arv, arvHigh: Math.max(...best3.map(r => r.amount)), best3, anchorCount: 3, confidence: 'medium', basis: 'verified sold comps', priorArv: priorArv || null };
   }
-  return { deterministic: true, thin: true, noAnchor: true, doNotStamp: true, arv: priorArv > 0 ? Math.round(priorArv) : 0, arvLow: priorArv || null, arvHigh: priorArv || null, best3, anchorCount: best3.length, confidence: 'low', basis: 'thin — verified comps unavailable', priorArv: priorArv || null,
+  return { deterministic: true, thin: true, noAnchor: true, doNotStamp: true, arv: priorArv > 0 ? Math.round(priorArv) : null, arvLow: priorArv || null, arvHigh: priorArv || null, best3, anchorCount: best3.length, confidence: 'low', basis: 'thin — verified comps unavailable', priorArv: priorArv || null,
     verify: ['Verified sold comps unavailable (feed capped/no ATTOM key) — headline is prior/deal-room ARV, NOT a new comp read. Nothing stamped.'] };
 }
 async function canonicalFromDealRoom(event, address) {
@@ -904,6 +926,8 @@ exports.handler = async (event) => {
   // Dedicated listing mode: browser fires this in parallel with the
   // comps call; it must answer on its own every run.
   if (body.mode === 'listing') {
+    const lhit = await listingCacheGet(event, subject);
+    if (lhit) return json(200, corsHeaders, Object.assign({}, lhit, { cached: true }));
     if (!apiKey) {
       return json(200, corsHeaders, { status: 'error', mode: 'listing',
         listing: { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' },
@@ -915,9 +939,11 @@ exports.handler = async (event) => {
         listing: { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' },
         listingAttempts: r.attempts, diag: diagLine(r.attempts, []) });
     }
-    return json(200, corsHeaders, { status: 'ok', mode: 'listing', model: r.model,
+    const lpayload = { status: 'ok', mode: 'listing', model: r.model,
       sources: r.sources, listingAttempts: r.attempts,
-      listing: gateListing(r.listing, subject.address, 'listing') });
+      listing: gateListing(r.listing, subject.address, 'listing') };
+    await listingCacheSet(event, subject, lpayload); // first gated result (listed PASS stands) wins today
+    return json(200, corsHeaders, lpayload);
   }
 
   // DETERMINISTIC: fresh/force ignored — canonical deal-room facts/prior win; verified
@@ -927,7 +953,7 @@ exports.handler = async (event) => {
     if (hit) {
       const repC = hit.isLot ? 0 : repairs;
       const mathC = offerMath(hit.arv, repC);
-      return json(200, corsHeaders, Object.assign({}, hit, { cached: true, sharedCache: true, repairs: repC, mao: mathC.mao, lao: mathC.lao, spread: mathC.mao - mathC.lao, tier: mathC.tier, tierLabel: mathC.tierLabel }));
+      return json(200, corsHeaders, Object.assign({}, hit, { cached: true, sharedCache: true, repairs: repC, mao: mathC.mao, lao: mathC.lao, spread: mathC.spread, tier: mathC.tier, tierLabel: mathC.tierLabel }));
     }
     const room = await canonicalFromDealRoom(event, subject.address);
     if (room) {
@@ -948,10 +974,10 @@ exports.handler = async (event) => {
       subject: { address: subject.address, beds: subject.beds, baths: subject.baths, sqft: subject.sqft, isLot },
       isLot, repairs: repairsEff, excluded: [], distressedRead: '', unsafe: '', read: det.thin ? 'Thin: no 3 verified sold anchors — prior ARV stands.' : 'Verified sold anchors, conservative lowest-anchor ARV.',
       listing: { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' },
-      mao: math.mao, lao: math.lao, spread: math.mao - math.lao, tier: math.tier, tierLabel: math.tierLabel,
+      mao: math.mao, lao: math.lao, spread: math.spread, tier: math.tier, tierLabel: math.tierLabel,
       note: det.thin ? 'Thin read — do not stamp new ARV/MAO.' : 'Deterministic verified comps.',
       sharedCache: true, cached: false }, det);
-    if (det.arv > 0) await compsCacheSet(event, subject, payload);
+    await compsCacheSet(event, subject, payload); // thin state cached identical even no-prior
     return json(200, corsHeaders, payload);
   }
 
@@ -1071,7 +1097,7 @@ exports.handler = async (event) => {
     best3: read.best3, excluded: read.excluded, anchorCount: read.anchorCount != null ? read.anchorCount : (read.best3||[]).length, rawArv: read.rawArv || null, priorArv: read.priorArv || null, flaggedJump: !!read.flaggedJump,
     basis: read.basis, distressedRead: read.distressedRead, unsafe: read.unsafe, verify: read.verify, read: read.read,
     listing,
-    mao: math.mao, lao: math.lao, spread: math.mao - math.lao, tier: math.tier, tierLabel: math.tierLabel,
+    mao: math.mao, lao: math.lao, spread: math.spread, tier: math.tier, tierLabel: math.tierLabel,
     note: 'Gemini second read — shown alongside Troy\'s stamped tier MAO/LAO, which stays the system of record. Nothing here overwrites stamped numbers.',
     doNotStamp: noAnchor, noAnchor, sharedCache: true, cached: false,
   };
@@ -1079,4 +1105,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { deterministicComps, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { deterministicComps, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

@@ -2521,10 +2521,10 @@ async function ccGeminiFallback(addr, reason, subjFacts, listingNote, listed){
     const r=await fetch('/.netlify/functions/gemini-comps',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({subject:{address:addr,beds:subjFacts?subjFacts.beds:null,baths:subjFacts?subjFacts.baths:null,sqft:subjFacts?subjFacts.sqft:null,isLot:!!(subjFacts&&subjFacts.isLot)},sales:[],repairs:repairs,systemArv:priorArv})});
     const d=await r.json().catch(function(){return null;});
-    if(!d||d.status!=='ok'||!d.arv)throw new Error('gemini unavailable');
+    if(!d||d.status!=='ok')throw new Error('gemini unavailable'); /* thin no-prior: arv null withheld, never $0 */
     const isLot=!!d.isLot;
     const rep=isLot?0:repairs;
-    const m=isLot?ccLotCalc(d.arv):offerCalc(d.arv,rep,marketFromAddress(addr));
+    const m=(d.arv>0)?(isLot?ccLotCalc(d.arv):offerCalc(d.arv,rep,marketFromAddress(addr))):{mao:null,lao:null};
     const best=(d.best3||[]);
     let html='<div style="font-weight:800;margin-bottom:8px">✨ Gemini live-search fallback — LOW confidence, numbers to work off (not exact)</div>';
     html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">'+esc(addr)+' · basis: '+esc(d.basis||'renovated retail')+' · subject/distressed/fixer sales excluded from anchors'+(listingNote?' · '+esc(listingNote):'')+'</div>';
@@ -2533,7 +2533,7 @@ async function ccGeminiFallback(addr, reason, subjFacts, listingNote, listed){
     if(d.noAnchor)html+='<div style="background:#3d2b0d;border:1px solid #e6a200;border-radius:10px;padding:12px;font-size:13px;font-weight:800;color:#ffcf6e;margin-bottom:12px">⚠️ No retail anchors found even widened — nothing saved/stamped, headline keeps prior ARV. Hand-check before offering.</div>';
     if(best.length)html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">'+best.map(function(c){return '⭐ '+esc(c.address||'—')+' · '+fmtMoney(c.amount)+(c.why?' · '+esc(c.why):'');}).join('<br>')+'</div>';
     if(d.excluded&&d.excluded.length)html+='<div style="font-size:12px;color:#e6a200;margin-bottom:8px">⚠️ Excluded (never anchor): '+d.excluded.slice(0,4).map(function(c){return esc(c.address||'—')+(c.reason?' · '+esc(c.reason):'');}).join(' · ')+'</div>';
-    html+='<div class="calc-row"><div class="calc-box"><div class="k">'+(isLot?'Land value':'ARV')+' (LOW)</div><div class="v">'+fmtMoney(d.arv)+'</div></div>'
+    html+='<div class="calc-row"><div class="calc-box"><div class="k">'+(isLot?'Land value':'ARV')+' (LOW)</div><div class="v">'+(d.arv>0?fmtMoney(d.arv):'withheld — thin, no prior ARV')+'</div></div>'
       +'<div class="calc-box"><div class="k">MAO</div><div class="v">'+(listed?'— PASS —':(m.mao>0?fmtMoney(m.mao):'— no room at these repairs'))+'</div></div>'
       +'<div class="calc-box"><div class="k">LAO (70% of MAO)</div><div class="v">'+(listed?'— PASS —':(m.lao>0?fmtMoney(m.lao):'—'))+'</div></div></div>';
     if(d.read)html+='<div style="font-size:12px;color:var(--muted);margin-top:8px">'+esc(d.read)+'</div>';

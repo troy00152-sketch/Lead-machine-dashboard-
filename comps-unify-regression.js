@@ -78,7 +78,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
   check('fresh/force cannot bypass shared cache', /fresh\/force ignored/.test(g) && !/body\.fresh !== true/.test(g));
   for (const f of ['conversations.html', 'index.html']) {
     const h = fs.readFileSync(path.join(__dirname, f), 'utf8');
-    check(f + ' v6 cache + <3 guard', /ccGeminiCompsCacheV7shared/.test(h) && /anchorCount<3/.test(h) && !/anchorCount<1/.test(h));
+    check(f + ' v6 cache + <3 guard', /ccGeminiCompsCacheV8shared/.test(h) && /anchorCount<3/.test(h) && !/anchorCount<1/.test(h));
   }
   const ccHtml = fs.readFileSync(path.join(__dirname, 'command-center.html'), 'utf8');
   check('CC dossier save <3 guard', /d\.anchorCount<3/.test(ccHtml));
