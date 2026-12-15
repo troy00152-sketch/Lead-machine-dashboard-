@@ -59,6 +59,14 @@
      click a contract and the whole agreement opens here — no
      HighLevel). Plain serif text, wraps, never overflows the card. */
   .doctext{ background:var(--panel2); border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin:12px 0; font-family:Georgia,'Times New Roman',serif; font-size:14px; line-height:1.55; white-space:pre-wrap; overflow-wrap:break-word; }
+  /* One contract look for every kind (Dec 15, 2026 — Troy: big bold
+     letters + numbers the same way on buyer and seller contracts).
+     Purchase, assignment, preview, detail, template and sign page
+     all use these exact hooks; no kind gets its own styling. */
+  .doc-head{ text-align:center; font-size:20px; font-weight:700; margin:6px 0 2px; }
+  .doc-title{ text-align:center; font-size:18px; font-weight:700; margin:6px 0 2px; }
+  .doc-sec{ font-weight:700; }
+  .doc-money{ font-weight:700; }
   .editgrid{ display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin:12px 0; }
   .editgrid label{ display:block; font-size:12px; color:var(--muted); }
   .editgrid input, .editgrid textarea{ width:100%; margin-top:4px; background:var(--panel); border:1px solid var(--line); color:var(--text); border-radius:8px; padding:9px 10px; font-size:14px; box-sizing:border-box; font-family:inherit; }
@@ -130,7 +138,7 @@
       <p><button class="btn ghost" id="asgPreviewBtn" type="button">Preview assignment</button>
       <button class="btn" id="asgDraftBtn" type="button">Create draft — do not send</button></p>
       <div class="sendmsg" id="asgMsg"></div>
-      <div id="asgPreview" style="display:none"><div class="doctext" id="asgPreviewText" style="white-space:normal"></div></div>
+      <div id="asgPreview" style="display:none"><div class="doc-head">ASSIGNMENT CONTRACT</div><div class="doctext" id="asgPreviewText"></div></div>
     </div>
     <div class="filters" id="filters" style="display:none">
       <button data-filter="all" class="active">All</button>
@@ -996,31 +1004,52 @@ function assignmentRenderText(templateText, f) {
   return fillTokens(String(templateText || ''), d);
 }
 
-/* Clean document display (Dec 15, 2026 — Troy: set it up nice and
-   clean in the Command Center). Pure: escaped text in, formatted
-   HTML out — centered title, bold section headings and money,
-   readable paragraphs. Stored/signed text is untouched. */
-function assignmentDisplayHtml(text) {
+/* Contract display (Dec 15, 2026 — Troy: assignment must look the
+   SAME as the contracts he opens, big bold letters and numbers the
+   same way; the first assignment styling was divergent/messy).
+   Same hooks as purchase: .doc-head over .doc-title over .doctext,
+   numbered ALL-CAPS bold section headings like the purchase
+   agreement ("1. PROPERTY DESCRIPTION:"), money $49,000.00 bold.
+   Display only — stored/signed text stays Troy's verbatim master.
+   Section numbers follow his cross-references: Total = Section 2,
+   Administrative Fee sits inside Section 4 Closing & Settlement. */
+function assignmentDisplayHtml(text, opts) {
   function e(x) { return String(x == null ? '' : x).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var SECTIONS = [
+    [/^Assignment of Rights:/, '1. ASSIGNMENT OF RIGHTS:'],
+    [/^Total Purchase Price & Payment:/, '2. TOTAL PURCHASE PRICE & PAYMENT:'],
+    [/^Earnest Money Deposit \(EMD\):/, '3. EARNEST MONEY DEPOSIT (EMD):'],
+    [/^Closing & Settlement:/, '4. CLOSING & SETTLEMENT:'],
+    [/^Property Condition \("As-Is"\):/, '5. PROPERTY CONDITION ("AS-IS"):'],
+    [/^Non-Circumvention \/ No Contact with Seller:/, '6. NON-CIRCUMVENTION / NO CONTACT WITH SELLER:'],
+    [/^Title & Default:/, '7. TITLE & DEFAULT:'],
+    [/^Governing Law:/, '8. GOVERNING LAW:']
+  ];
   var lines = String(text || '').split('\n');
   var out = [];
   lines.forEach(function (line, i) {
     var t = line.trim();
     if (!t) return;
-    var html = e(t).replace(/(\$[\d,]+\.\d{2})/g, '<b>$1</b>');
     if (i === 0 && /^ASSIGNMENT OF REAL ESTATE/.test(t)) {
-      out.push('<div style="text-align:center;font-size:19px;font-weight:700;margin:4px 0 14px">' + html + '</div>');
-    } else if (/^(RECITALS|ASSIGNOR:|ASSIGNEE \(END BUYER\):)$/.test(t)) {
-      out.push('<div style="font-weight:700;margin:16px 0 6px">' + html + '</div>');
-    } else if (/^(Assignor:|Assignee \(End Buyer\):|Property Address:|Parcel ID \/ Legal Description:|Total Purchase Price to Assignee:|Administrative Transaction Fee|Closing Date:|Closing Agency \/ Title Company:|Closing Costs &amp; Taxes:|Administrative Fee:|Name:|Title:|Entity \(if applicable\):|Printed Name:|By:)/.test(html)) {
-      out.push('<div style="margin:4px 0">' + html.replace(/^([^:]{2,60}:)/, '<b>$1</b>') + '</div>');
-    } else if (/^(Assignment of Rights:|Total Purchase Price &amp; Payment:|Earnest Money Deposit \(EMD\):|Closing &amp; Settlement:|Property Condition|Non-Circumvention|Title &amp; Default:|Marketable Title:|Assignee Default:|Owner\/Original Seller Default:|Governing Law:)/.test(html)) {
-      out.push('<p style="margin:12px 0 6px">' + html.replace(/^([^:]{2,60}:)/, '<b>$1</b>') + '</p>');
-    } else {
-      out.push('<p style="margin:6px 0">' + html + '</p>');
+      if (!(opts && opts.hideTitle)) out.push('<div class="doc-title">' + e(t) + '</div>');
+      return;
     }
+    var html = e(t).replace(/(\$[\d,]+\.\d{2})/g, '<b class="doc-money">$1</b>');
+    var numbered = false;
+    for (var k = 0; k < SECTIONS.length; k++) {
+      if (SECTIONS[k][0].test(t)) {
+        html = '<b class="doc-sec">' + e(SECTIONS[k][1]) + '</b>' + html.slice(html.indexOf(':') + 1);
+        numbered = true; break;
+      }
+    }
+    if (!numbered && /^(RECITALS|ASSIGNOR:|ASSIGNEE \(END BUYER\):)$/.test(t)) {
+      html = '<b class="doc-sec">' + html + '</b>';
+    } else if (!numbered && /^(Administrative Fee:|Marketable Title:|Assignee Default:|Owner\/Original Seller Default:)/.test(t)) {
+      html = html.replace(/^([^:]{2,60}:)/, '<b class="doc-sec">$1</b>');
+    }
+    out.push(html);
   });
-  return out.join('');
+  return out.join('\n\n');
 }
 /* ==/PURE== */
 </script>
@@ -1225,18 +1254,18 @@ function detailHtml(d) {
   if (ct.missing) {
     html += '<div class="note">' + esc(ct.note) + '</div>';
   } else {
-    // Centered company logo at the top (Dec 7, 2026 — Troy: the Sep 21
-    // signing email shows the logo centered in the middle like that;
-    // the contract carries our Direct Property Buyers logo the same way).
-    html += '<div style="text-align:center;margin:4px 0 2px"><img src="/assets/dpb-logo.png" alt="Direct Property Buyers" style="max-width:220px;height:auto"></div>';
+    // Clean paper only (Dec 15, 2026 — Troy: no company logo/name on
+    // contract documents going to title; assignor/buyer paper carries
+    // Fitness Lead Machine LLC / Paula Thomas only).
     // Centered title at the top of every purchase contract (Dec 7, 2026 —
     // Troy: the words PURCHASE CONTRACT sit centered at the top of the page).
-    if (contractKind(d.name) === 'purchase') html += '<div style="text-align:center;font-size:20px;font-weight:700;margin:6px 0 2px">PURCHASE CONTRACT</div>';
+    if (contractKind(d.name) === 'purchase') html += '<div class="doc-head">PURCHASE CONTRACT</div>';
     if (d.kind === 'assignment' || contractKind(d.name) === 'buyer' || contractKind(d.name) === 'assignment') {
-      html += '<div class="doctext" style="white-space:normal">' + assignmentDisplayHtml(ct.text) + '</div>';
+      html += '<div class="doc-head">ASSIGNMENT CONTRACT</div>';
+      html += '<div class="doctext">' + assignmentDisplayHtml(ct.text) + '</div>';
     } else {
       var parts = splitAgreementTitle(ct.text);
-      if (parts.title) html += '<div style="text-align:center;font-size:18px;font-weight:700;margin:6px 0 2px">' + esc(parts.title) + '</div>';
+      if (parts.title) html += '<div class="doc-title">' + esc(parts.title) + '</div>';
       html += '<div class="doctext">' + esc(parts.rest) + '</div>';
     }
   }
@@ -1270,18 +1299,18 @@ function templateDetailHtml(t) {
   if (ct.missing) {
     html += '<div class="note">' + esc(ct.note) + '</div>';
   } else {
-    // Centered company logo at the top (Dec 7, 2026 — Troy: the Sep 21
-    // signing email shows the logo centered in the middle like that;
-    // the contract carries our Direct Property Buyers logo the same way).
-    html += '<div style="text-align:center;margin:4px 0 2px"><img src="/assets/dpb-logo.png" alt="Direct Property Buyers" style="max-width:220px;height:auto"></div>';
+    // Clean paper only (Dec 15, 2026 — Troy: no company logo/name on
+    // contract documents going to title; assignor/buyer paper carries
+    // Fitness Lead Machine LLC / Paula Thomas only).
     // Centered title at the top of every purchase contract (Dec 7, 2026 —
     // Troy: the words PURCHASE CONTRACT sit centered at the top of the page).
-    if (contractKind(t.name) === 'purchase') html += '<div style="text-align:center;font-size:20px;font-weight:700;margin:6px 0 2px">PURCHASE CONTRACT</div>';
+    if (contractKind(t.name) === 'purchase') html += '<div class="doc-head">PURCHASE CONTRACT</div>';
     if (contractKind(t.name) === 'buyer' || contractKind(t.name) === 'assignment') {
-      html += '<div class="doctext" style="white-space:normal">' + assignmentDisplayHtml(ct.text) + '</div>';
+      html += '<div class="doc-head">ASSIGNMENT CONTRACT</div>';
+      html += '<div class="doctext">' + assignmentDisplayHtml(ct.text) + '</div>';
     } else {
       var parts = splitAgreementTitle(ct.text);
-      if (parts.title) html += '<div style="text-align:center;font-size:18px;font-weight:700;margin:6px 0 2px">' + esc(parts.title) + '</div>';
+      if (parts.title) html += '<div class="doc-title">' + esc(parts.title) + '</div>';
       html += '<div class="doctext">' + esc(parts.rest) + '</div>';
     }
     html += '<p><button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download template</button></p>';
