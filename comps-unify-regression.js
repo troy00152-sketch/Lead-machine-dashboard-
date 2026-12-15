@@ -72,13 +72,13 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
   gem.guardRead(r521, '521 80th St S, Birmingham, AL 35206', [], { priorArv: 111500 });
   check('521 ARV <=115K lowest anchor', r521.arv === 115000 && r521.anchorCount === 3);
 
-  // Wiring: widen <3, fresh ignored, clients <3 + v5 cache
+  // Wiring: widen <3, fresh ignored, clients <3 + v6 cache
   const g = fs.readFileSync(path.join(__dirname, 'netlify/functions/gemini-comps.js'), 'utf8');
   check('server widen <3 + thin doNotStamp', /anchorN\(\) < 3/.test(g) && /thin read, NOT saved\/stamped\/cached/.test(g));
   check('fresh/force cannot bypass shared cache', /fresh\/force ignored/.test(g) && !/body\.fresh !== true/.test(g));
   for (const f of ['conversations.html', 'index.html']) {
     const h = fs.readFileSync(path.join(__dirname, f), 'utf8');
-    check(f + ' v5 cache + <3 guard', /ccGeminiCompsCacheV5shared/.test(h) && /anchorCount<3/.test(h) && !/anchorCount<1/.test(h));
+    check(f + ' v6 cache + <3 guard', /ccGeminiCompsCacheV6shared/.test(h) && /anchorCount<3/.test(h) && !/anchorCount<1/.test(h));
   }
   const ccHtml = fs.readFileSync(path.join(__dirname, 'command-center.html'), 'utf8');
   check('CC dossier save <3 guard', /d\.anchorCount<3/.test(ccHtml));

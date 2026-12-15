@@ -3773,7 +3773,7 @@ function panelGeminiHtml(g) {
    format as index.html — in-thread and Comps tab render SAME numbers
    per address+repairs this session, never 165/171/175K by button. */
 function panelGeminiCacheKeyV2(addr, repairs){
-  return 'ccGeminiCompsCacheV5shared:' + new Date().toISOString().slice(0,10) + ':' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
+  return 'ccGeminiCompsCacheV6shared:' + new Date().toISOString().slice(0,10) + ':' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
 }
 function panelGeminiCacheGet(addr, repairs){
   try{
