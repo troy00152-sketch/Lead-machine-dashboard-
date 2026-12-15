@@ -13,7 +13,7 @@ const check = (n, ok) => { ok ? pass++ : fail++; console.log((ok ? 'ok - ' : 'FA
   const conv = { address: '2224 West 44th Street, Jacksonville, FL 32209', beds: 2, baths: 1 };
   const k1 = gem.compsCacheKeys(dealSheet), k2 = gem.compsCacheKeys(conv);
   check('2224 surface keys overlap (W/West, St/Street, facts/no-facts)', k1.some(k => k2.includes(k)));
-  check('key carries bed/bath + ET day', /2bd1ba/.test(k2[0]) && /v1:\d{4}-\d{2}-\d{2}:/.test(k2[0]));
+  check('canonical v2 address-only + ET day, facts ignored', k1[0]===k2[0] && /v2:\d{4}-\d{2}-\d{2}:/.test(k2[0]) && !/2bd|32209/.test(k2[0]));
 
   // Shared cache: first surface writes, second reads identical
   const mem = new Map();
@@ -53,13 +53,13 @@ const check = (n, ok) => { ok ? pass++ : fail++; console.log((ok ? 'ok - ' : 'FA
   check('server shared Blobs cache wired', /cc-comps-cache/.test(g) && /compsCacheGet\(event, subject\)/.test(g) && /compsCacheSet\(event, subject, payload\)/.test(g));
   check('0-anchor widen + doNotStamp wired', /widenPrompt\(subject\)/.test(g) && /doNotStamp: noAnchor/.test(g));
   const convHtml = fs.readFileSync(path.join(__dirname, 'conversations.html'), 'utf8');
-  check('conversations v4 cache + stamp guard', /ccGeminiCompsCacheV4shared/.test(convHtml) && /0-anchor never stamps/.test(convHtml));
+  check('conversations v5 cache + stamp guard', /ccGeminiCompsCacheV5shared/.test(convHtml) && /<3-anchor never stamps/.test(convHtml));
   const idx = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
-  check('index/Quick Offer v4 cache + no-fill guard', /ccGeminiCompsCacheV4shared/.test(idx) && /0-anchor never saved/.test(idx));
+  check('index/Quick Offer v5 cache + no-fill guard', /ccGeminiCompsCacheV5shared/.test(idx) && /<3-anchor never saved/.test(idx));
   const cc = fs.readFileSync(path.join(__dirname, 'command-center.html'), 'utf8');
   check('Deal Sheet no-anchor honest + no dossier save', /No retail anchors found even widened/.test(cc) && /!d\.doNotStamp/.test(cc));
   const doss = fs.readFileSync(path.join(__dirname, 'netlify/functions/cc-dossier-api.js'), 'utf8');
-  check('dossier 0-anchor never headline', /0-anchor never headline/.test(doss));
+  check('dossier 0-anchor never headline', /<3-anchor never headline/.test(doss));
 
   console.log(`\n${pass} pass / ${fail} fail`); process.exit(fail ? 1 : 0);
 })();

@@ -17,7 +17,7 @@ check('2224 no-prior single haircut', r0.arv>=105000&&r0.arv<=115000);
 // >25% jump flagged, headline prior
 let rj={arv:150000,arvLow:140000,excluded:[],best3:[{address:'A St',amount:145000},{address:'B St',amount:150000},{address:'C St',amount:148000}]};
 gem.guardRead(rj,'2224 W 44th St, Jacksonville, FL 32209',[],{priorArv:110000});
-check('jump flagged headline prior', rj.flaggedJump===true&&rj.arv===110000&&rj.rawArv>137500);
+check('jump flagged, prior never rewrites ARV', rj.flaggedJump===true&&rj.arv===145000&&rj.rawArv===150000);
 // 521 high outlier dropped
 let r5={arv:132450,arvLow:85000,arvHigh:169900,excluded:[],best3:[{address:'High St, Birmingham, AL',amount:169900},{address:'Low St, Birmingham, AL',amount:95000}]};
 gem.guardRead(r5,'521 80th St S, Birmingham, AL 35206',[],{});
@@ -27,7 +27,7 @@ check('521 high outlier excluded', r5.best3.length===1&&r5.excluded.some(e=>/hig
 let r3={arv:130000,excluded:[],best3:[{address:'A St',amount:102000,sqft:900},{address:'B St',amount:110000,sqft:888},{address:'C St',amount:115000,sqft:910},{address:'D St',amount:160000,sqft:900}]};
 r3.best3=r3.best3.slice(0,3); // best3 cap; median check
 gem.guardRead(r3,'2224 W 44th St, Jacksonville, FL 32209',[],{subjectSqft:888});
-check('2224 cluster median ~108-112K', r3.arv>=105000&&r3.arv<=115000);
+check('2224 lowest-anchor ARV 102K', r3.arv===102000);
 let rh={arv:125000,excluded:[],best3:[{address:'A St',amount:100000},{address:'B St',amount:105000},{address:'C St',amount:150000}]};
 gem.guardRead(rh,'1 Main St, Jacksonville, FL',[],{});
 check('high >130% median excluded', rh.best3.length===2&&rh.arv<110000);
@@ -42,7 +42,7 @@ const panelCompleteAddress=eval('('+m[0].replace(/\nfunction panelCompsAddress$/
 let a=panelCompleteAddress({address1:'2224 West 44th Street',city:'',state:'FL',zip:'',market:'florida',phone:'+19045020985'});
 check('2224 904 -> Jacksonville FL', a.city==='Jacksonville'&&a.state==='FL');
 check('dossier linkage lookup wired', /cc-dossier-api\?address=/.test(conv)&&/priorArv/.test(conv));
-check('cache bust shared', /ccGeminiCompsCacheV4shared/.test(conv));
+check('cache bust shared', /ccGeminiCompsCacheV5shared/.test(conv));
 const cc=fs.readFileSync(path.join(__dirname,'command-center.html'),'utf8');
 check('CC prior ARV + flagged display', /systemArv:priorArv/.test(cc)&&/flagged >25% jump/.test(cc));
 const doss=fs.readFileSync(path.join(__dirname,'netlify/functions/cc-dossier-api.js'),'utf8');

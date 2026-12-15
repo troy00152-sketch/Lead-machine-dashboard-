@@ -2528,7 +2528,7 @@ async function ccGeminiFallback(addr, reason, subjFacts, listingNote, listed){
     const best=(d.best3||[]);
     let html='<div style="font-weight:800;margin-bottom:8px">✨ Gemini live-search fallback — LOW confidence, numbers to work off (not exact)</div>';
     html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">'+esc(addr)+' · basis: '+esc(d.basis||'renovated retail')+' · subject/distressed/fixer sales excluded from anchors'+(listingNote?' · '+esc(listingNote):'')+'</div>';
-    html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">Conservative ARV — '+(d.anchorCount!=null?d.anchorCount:best.length)+' retail anchor(s)'+(d.arvLow&&d.arvHigh?' · range '+fmtMoney(d.arvLow)+'–'+fmtMoney(d.arvHigh):'')+(d.priorArv?' · prior verified/deal-room ARV '+fmtMoney(d.priorArv):'')+(d.flaggedJump?' · ⚠️ raw read '+fmtMoney(d.rawArv)+' flagged >25% jump — headline keeps prior, MAO on conservative':'')+'</div>';
+    html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">Conservative ARV — '+(d.anchorCount!=null?d.anchorCount:best.length)+' retail anchor(s)'+(d.arvLow&&d.arvHigh?' · range '+fmtMoney(d.arvLow)+'–'+fmtMoney(d.arvHigh):'')+(d.priorArv?' · prior verified/deal-room ARV '+fmtMoney(d.priorArv):'')+(d.flaggedJump?' · ⚠️ raw read '+fmtMoney(d.rawArv)+' flagged >25% jump vs prior — conservative anchor ARV stands':'')+'</div>';
     if(listed)html+='<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:10px;padding:12px;font-size:13px;font-weight:800;color:#ff8080;margin-bottom:12px">⛔ PASS — Listed — reference only, nothing stamped</div>';
     if(d.noAnchor)html+='<div style="background:#3d2b0d;border:1px solid #e6a200;border-radius:10px;padding:12px;font-size:13px;font-weight:800;color:#ffcf6e;margin-bottom:12px">⚠️ No retail anchors found even widened — nothing saved/stamped, headline keeps prior ARV. Hand-check before offering.</div>';
     if(best.length)html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">'+best.map(function(c){return '⭐ '+esc(c.address||'—')+' · '+fmtMoney(c.amount)+(c.why?' · '+esc(c.why):'');}).join('<br>')+'</div>';
@@ -2538,7 +2538,7 @@ async function ccGeminiFallback(addr, reason, subjFacts, listingNote, listed){
       +'<div class="calc-box"><div class="k">LAO (70% of MAO)</div><div class="v">'+(listed?'— PASS —':(m.lao>0?fmtMoney(m.lao):'—'))+'</div></div></div>';
     if(d.read)html+='<div style="font-size:12px;color:var(--muted);margin-top:8px">'+esc(d.read)+'</div>';
     out.innerHTML=html;
-    if(!listed && !d.doNotStamp && !(d.anchorCount!=null&&d.anchorCount<1)){
+    if(!listed && !d.doNotStamp && !(d.anchorCount!=null&&d.anchorCount<3)){
       const cache=renderHotLeads._cache||(renderHotLeads._cache=new Map());
       const entry={prop:(subjFacts||{address:addr}),arv:d.arv,isLot:isLot,sourceLabel:'Gemini fallback — LOW confidence'};
       [addr,String(addr).split(',')[0]].forEach(function(a){if(a)cache.set(ccAddrKey(a),entry);});
