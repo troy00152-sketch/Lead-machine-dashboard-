@@ -8578,7 +8578,7 @@ function fireGeminiListingCheck(addr){
    the session (localStorage, 60-min TTL, shared with conversations.html
    same key/format) — every button renders the SAME numbers. */
 function geminiCacheKey(addr, repairs){
-  return 'ccGeminiCompsCacheV6shared:' + new Date().toISOString().slice(0,10) + ':' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
+  return 'ccGeminiCompsCacheV7shared:' + new Date().toISOString().slice(0,10) + ':' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
 }
 function geminiCacheGet(addr, repairs){
   try{
