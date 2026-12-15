@@ -88,6 +88,17 @@ try {
   hlSyncQueue = null;
 }
 
+// Bot-brain guards for the send-time seal re-check in sendReply
+// (Dec 14, 2026 — Stephanie Crockett have-offer race; mirrors
+// cc-client.js). Guarded: a missing module leaves the duplicate
+// guard standing, never breaks the send path load.
+let botGuards = null;
+try {
+  botGuards = require('../../bot/src/guards');
+} catch (e) {
+  botGuards = null;
+}
+
 const CONV_STORE = 'cc-conversations';
 const ENROLL_STORE = 'cc-enrollments';
 const MAX_MESSAGES_PER_THREAD = 500;
@@ -880,6 +891,40 @@ async function sendReply(cs, thread, enrollment, body, inboundId) {
         if (!m.replyTo || String(m.replyTo) !== String(inboundId)) continue;
         if (m.status !== 'queued' && m.status !== 'sent' && m.status !== 'delivered') continue;
         if (!earliest) { earliest = m; earliestIdx = i; }
+      }
+      // Send-time seal re-check (Dec 14, 2026 — Stephanie Crockett):
+      // any inbound newer than the one this reply answers that
+      // classifies as a seal (have-offer, sold, listed, opt-out,
+      // hostile, deceased, rejection, $500K ask) suppresses the
+      // queued reply — it never outruns the seal, even when the
+      // concurrent sealing run has not landed yet.
+      if (botGuards) {
+        let answeredIdx = -1;
+        for (let i = 0; i < list.length; i++) {
+          if (list[i] && String(list[i].id) === String(inboundId)) { answeredIdx = i; break; }
+        }
+        for (let i = 0; i < list.length; i++) {
+          const m = list[i];
+          if (!m || m.dir !== 'in' || m.kind === 'note' || m.kind === 'suggestion') continue;
+          if (answeredIdx !== -1 && i <= answeredIdx) continue;
+          if (answeredIdx === -1 && !((m.at || 0) > (msg.at || 0))) continue;
+          const history = list.slice(0, i + 1).map((x) => ({
+            direction: x && x.dir === 'in' ? 'inbound' : 'outbound',
+            body: String((x && x.body) || ''),
+          }));
+          let category = null;
+          try {
+            const verdict = botGuards.classifyInbound(m.body, history);
+            if (verdict && verdict.verdict === 'silence-dnd') category = verdict.category || 'sealed';
+            else if (botGuards.isAbsurdPrice(m.body)) category = 'absurd-price';
+          } catch (e) { category = null; }
+          if (category) {
+            thread.messages = thread.messages.filter((x) => x !== msg);
+            thread.updatedAt = Date.now();
+            await saveThread(cs, thread, { dropIds: [msg.id] });
+            return { ok: false, error: 'sealed:' + category, suppressed: true, messageId: null };
+          }
+        }
       }
       const prior = earliest && (myIdx === -1 || earliestIdx < myIdx) ? earliest : null;
       if (prior) {

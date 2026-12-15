@@ -49,6 +49,35 @@ function isSendTimeOptOut(body) {
   return SEND_TIME_OPTOUT.test(String(body || '').trim());
 }
 
+// Send-time seal classification (Dec 14, 2026 — Stephanie Crockett):
+// "I dont have pictures" + "I have an offer for 12k" landed
+// back-to-back; the reply generated off the first inbound sent after
+// the have-offer inbound because this gate only knew bare opt-outs
+// and the concurrent seal had not landed yet. The gate now runs the
+// bot brain's own classifyInbound over EVERY inbound newer than the
+// one being answered — have-offer / under-contract / sold / listed /
+// opt-out / hostile / deceased / rejection / stop-sign all suppress,
+// plus the $500K absurd ask. The one speaking seal (condolence)
+// answers the deceased inbound itself, so it is never "newer" and
+// still sends. Guardrail toggles are not consulted here, same as the
+// bare-opt-out gate before it: a queued reply never outruns a seal.
+let botGuards = null;
+try {
+  botGuards = require('../../bot/src/guards');
+} catch (e) {
+  botGuards = null; // bare-opt-out gate below still applies
+}
+function sendTimeSealCategory(body, history) {
+  if (isSendTimeOptOut(body)) return 'opt-out';
+  if (!botGuards) return null;
+  try {
+    const verdict = botGuards.classifyInbound(body, history || []);
+    if (verdict && verdict.verdict === 'silence-dnd') return verdict.category || 'sealed';
+    if (botGuards.isAbsurdPrice(body)) return 'absurd-price';
+  } catch (e) { /* classification failure never blocks a normal send */ }
+  return null;
+}
+
 // HL custom-field IDs for the pricing trio (production HL shape:
 // customFields = {id, value} ONLY).
 const ARV_FIELD_ID = 'cOE6XmJNOdVKsDNpiGqR';
@@ -778,6 +807,51 @@ class CcClient {
     return earliest;
   }
 
+  // Fresh-state seal gate, run at send time and again immediately
+  // before the carrier send. Returns a suppression reason or null.
+  // A reply is suppressed when the contact sealed since generation,
+  // or any inbound NEWER than the one this reply answers (by thread
+  // position; latest inbound when replyTo is unknown) classifies as
+  // a seal. History up to that inbound rides along so context rules
+  // (bare "No" answering a live question, callback requests) hold.
+  async _sendTimeSealReason(key, msg, event) {
+    const freshEnroll = await this._loadEnrollment(key, event);
+    const freshThread = await this._loadThread(key, event);
+    if ((freshEnroll && freshEnroll.dnd) || (freshThread && freshThread.dnd)) return 'dnd-sealed';
+    if (!freshThread || !Array.isArray(freshThread.messages)) return null;
+    const msgs = freshThread.messages;
+    let answeredIdx = -1;
+    if (msg.replyTo) {
+      for (let i = 0; i < msgs.length; i++) {
+        if (msgs[i] && String(msgs[i].id) === String(msg.replyTo)) { answeredIdx = i; break; }
+      }
+    }
+    for (let i = 0; i < msgs.length; i++) {
+      const m = msgs[i];
+      if (!m || m.dir !== 'in' || m.kind === 'note' || m.kind === 'suggestion') continue;
+      if (answeredIdx !== -1 && i <= answeredIdx) continue;
+      if (answeredIdx === -1 && msg.replyTo) {
+        // Answered inbound not visible in the fresh copy (blob lag):
+        // only inbounds stamped after this reply was queued count.
+        if (!((m.at || 0) > (msg.at || 0))) continue;
+      }
+      if (answeredIdx === -1 && !msg.replyTo) {
+        // Unknown target: only the latest inbound can suppress, and
+        // never the condolence text itself.
+        const inbounds = msgs.filter((x) => x && x.dir === 'in' && x.kind !== 'note' && x.kind !== 'suggestion');
+        if (m !== inbounds[inbounds.length - 1]) continue;
+        if (botGuards && String(msg.body || '').trim() === botGuards.CONDOLENCE_TEXT) return null;
+      }
+      const history = msgs.slice(0, i + 1).map((x) => ({
+        direction: x && x.dir === 'in' ? 'inbound' : 'outbound',
+        body: String((x && x.body) || ''),
+      }));
+      const category = sendTimeSealCategory(m.body, history);
+      if (category) return 'sealed:' + category;
+    }
+    return null;
+  }
+
   async sendSms(opts, event) {
     const o = opts || {};
     const message = o.message != null ? o.message : o.body;
@@ -847,24 +921,18 @@ class CcClient {
     await this._saveThread(thread, event);
 
     // Send-time seal gate (Dec 9, 2026 — Anthony Boyd duplicate after
-    // opt-out): re-read enrollment + thread FRESH; if DND sealed since
-    // generation, or the seller's latest inbound is a bare opt-out
-    // newer than the inbound this reply answers, retract and do not
-    // send. Zero bot replies after an opt-out/hostile seal.
+    // opt-out; Dec 14, 2026 — Stephanie Crockett have-offer race):
+    // re-read enrollment + thread FRESH; if DND sealed since
+    // generation, or any inbound newer than the one this reply
+    // answers classifies as a seal (have-offer, sold, listed,
+    // opt-out, hostile, deceased, rejection, $500K ask), retract
+    // and do not send. Zero bot replies after a seal.
     {
-      const freshEnroll = await this._loadEnrollment(key, event);
-      const freshThread = await this._loadThread(key, event);
-      let sealed = !!((freshEnroll && freshEnroll.dnd) || (freshThread && freshThread.dnd));
-      if (!sealed && freshThread && Array.isArray(freshThread.messages)) {
-        const inbounds = freshThread.messages.filter((m) => m && m.dir === 'in' && m.kind !== 'note' && m.kind !== 'suggestion');
-        const latest = inbounds[inbounds.length - 1];
-        if (latest && isSendTimeOptOut(latest.body)
-            && (!msg.replyTo || String(latest.id) !== String(msg.replyTo))) sealed = true;
-      }
-      if (sealed) {
+      const sealReason = await this._sendTimeSealReason(key, msg, event);
+      if (sealReason) {
         thread.messages = thread.messages.filter((m) => m !== msg);
         await this._saveThread(thread, event, { dropIds: [msg.id] });
-        return { id: null, conversationId: key, fromNumber: from || '', suppressed: true, suppressedReason: 'dnd-sealed' };
+        return { id: null, conversationId: key, fromNumber: from || '', suppressed: true, suppressedReason: sealReason };
       }
     }
 
@@ -918,6 +986,16 @@ class CcClient {
       thread.messages = thread.messages.filter((m) => m !== msg);
       await this._saveThread(thread, event, { dropIds: [msg.id] });
       return { id: dup2.id || null, conversationId: key, fromNumber: from || '', suppressed: true, suppressedReason: 'duplicate-reply' };
+    }
+    // Final seal re-check immediately before the carrier send
+    // (Dec 14, 2026 — Stephanie Crockett): a have-offer / seal
+    // inbound, or the seal itself, may only become visible now
+    // (blob read-after-write lag). A queued reply never outruns it.
+    const sealReason2 = await this._sendTimeSealReason(key, msg, event);
+    if (sealReason2) {
+      thread.messages = thread.messages.filter((m) => m !== msg);
+      await this._saveThread(thread, event, { dropIds: [msg.id] });
+      return { id: null, conversationId: key, fromNumber: from || '', suppressed: true, suppressedReason: sealReason2 };
     }
 
     let sent;

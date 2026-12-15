@@ -167,8 +167,17 @@ const SOLD_NOT_FOR_SALE_PATTERNS = [
   // misread $90,000 as his asking price and started offering appointment
   // times. "Have an offer" / "under contract" means the deal is gone —
   // seal like sold, never book.
-  /\b(i|we) (already )?have an offer\b/,
-  /\b(i|we) (already )?got an offer\b/,
+  /\b(i|we) (already )?(have|got) (an?|another) offers?\b/,
+  /\b(i|we)'ve (already )?(got|gotten|received) (an?|another) offers?\b/,
+  // Dec 14, 2026 — Stephanie Crockett "I have an offer for 12k" plus a
+  // back-to-back inbound race (send-time gate in cc-client.js). Bare
+  // fragment forms seal too, start-anchored so "do you have an offer
+  // for me" (asking US) stays live; "make me an offer" never matches.
+  /^(already )?(have|got) (an?|another) offers?\b/,
+  /\b(i|we) (already )?accepted (an?|the|another) offer\b/,
+  /^(already )?accepted (an?|the|another) offer\b/,
+  /\b(someone|somebody|another buyer|a buyer|an investor|they) offered\b/,
+  /\boffered me\b/,
   /\bunder contract\b/,
   /\b(i|we)'?re (already )?(taking|accepting) an offer\b/,
 ];
@@ -667,6 +676,8 @@ const WORKING_WITH_PATTERNS = [
   /\bin (the )?process with (someone|somebody|another|a buyer|an agent|a realtor|a wholesaler|an investor)\b/,
   /\b(already )?(in talks|talking|negotiating|in negotiations) with (someone|somebody|another|a buyer|an agent|a realtor|a wholesaler|an investor)\b/,
   /\b(i|we) (already )?have (someone|somebody|a buyer|another buyer)\b[^.]*\b(working|buying|interested|on it|lined up)\b/,
+  // Dec 14, 2026: plain "I have a buyer already" is spoken-for too.
+  /\b(i|we) (already )?have a buyer( already)?\b/,
   /\b(there'?s|there is) already (a buyer|someone|somebody)\b/,
   /\bsomeone else is (buying|taking) (it|the house|the property)\b/,
   /\banother (buyer|investor|wholesaler) is (buying|taking|working)\b/,
