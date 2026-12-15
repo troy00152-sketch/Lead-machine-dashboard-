@@ -1712,7 +1712,8 @@ function wireAssignmentSend(d) {
     var email = document.getElementById('asgSendEmail').checked;
     if (!sms && !email) { msg.className = 'sendmsg err'; msg.textContent = 'Pick text and/or email first — nothing sent.'; return; }
     if (!d.sellerLegal) { msg.className = 'sendmsg err'; msg.textContent = 'Legal description missing — send blocked.'; return; }
-    if (!window.confirm('Send the assignment signing link to ' + (sellerOf(d).name || 'the buyer') + (sms ? ' by text' : '') + (email ? (sms ? ' and email' : ' by email') : '') + '?')) return;
+    if (btn.dataset.confirm !== '1') { btn.dataset.confirm = '1'; btn.textContent = 'Confirm — send to ' + (sellerOf(d).name || 'the buyer') + (sms ? ' by text' : '') + (email ? (sms ? ' and email' : ' by email') : ''); msg.className='sendmsg'; msg.textContent='Tap Confirm to send. Nothing sent yet.'; setTimeout(function(){ if(btn.dataset.confirm==='1'){btn.dataset.confirm=''; btn.textContent='Send assignment signing link';} }, 15000); return; }
+    btn.dataset.confirm='';
     btn.disabled = true;
     msg.className = 'sendmsg'; msg.textContent = 'Sending assignment signing link…';
     try {
