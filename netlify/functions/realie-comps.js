@@ -114,6 +114,27 @@
 // the Nov 19 Kansas City test set's $2,355 / $2,898 transfers are
 // excluded by it) plus its median-outlier rules.
 //
+// DISTRESSED-ANCHOR SCREEN (Dec 14, 2026 night, Troy live catch —
+// 2224 W 44th St Jacksonville: exact 2bd/1ba sales $10,000 /
+// $20,100 / $26,100 anchored ARV $19,359 / MAO $0 while retail
+// sales sat in the same 47-sale pool): the old outlier median came
+// FROM the exact pool, so a mostly-distressed exact pool set a low
+// median, retail sales were excluded as "upper pocket" and the
+// giveaways anchored. Rick+Zach Ginn framework + Troy rule:
+// distressed/non-arm's-length sales NEVER anchor ARV. A house sale
+// is distressed-context when its $/sqft is under 50% of the AREA
+// median $/sqft (all priced factual sales in the pool, any
+// bed/bath — the neighborhood, not the exact subset) or under
+// $40/sqft while also under that 50% line, or a <=$10,000 giveaway
+// on a real house. Distressed sales stay visible, labeled, as
+// as-is context — never in best/candidates. Excluding them drops
+// exact candidates under 3, so the widening ladder keeps going
+// until 3 RETAIL exact sales exist; only when no retail pool
+// exists anywhere does the fallback price off distressed sales,
+// labeled LOW / distressed basis, still giving numbers (never a
+// blank/$0 verdict). Outlier median now comes from the RETAIL
+// exact pool when 3+ retail exact exist.
+//
 // ARV ACCURACY SCREENS (Nov 19, 2026, Troy's hard lock — born of
 // the county audit of this very fixture set): (1) a transfer that
 // Realie's own sales history flags distressed (distressedSale:
@@ -297,7 +318,9 @@ let _blobs = null;
 try { _blobs = require('@netlify/blobs'); } catch (e) { _blobs = null; }
 let _storeOverride = null; // tests only (see _test)
 
-// Cache version: v10 (Dec 10, 2026) fallback $/sqft outlier screen
+// Cache version: v11 (Dec 14, 2026 night) distressed-anchor screen
+// (2224 W 44th $19,359 ARV off $10-26K giveaways) — v10 bodies can
+// hold distressed-anchored picks, orphaned. Earlier: v10 (Dec 10, 2026) fallback $/sqft outlier screen
 // (renovated-flip picks $188-$305/sqft vs ~$147 sqft-similar median
 // inflated live Ruckle reference ARV to $312,621) — v9 bodies can
 // hold those picks, orphaned. Earlier: v9 (Dec 10, 2026) close-match/appraiser fallback
@@ -330,7 +353,7 @@ let _storeOverride = null; // tests only (see _test)
 // entries are orphaned by the bump; every address re-pulls once
 // (~$0.15) and is re-cached under the screen-aware shape.
 function cacheKeyFor(normalizedAddress) {
-  return 'v10:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return 'v11:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 function getCacheStore(event) {
@@ -914,6 +937,27 @@ function allSalesOut(res) {
   return screened;
 }
 
+// Area median $/sqft: every priced factual sale in the pool (any
+// bed/bath), so a distressed exact subset cannot drag the
+// reference down and legitimize itself.
+function areaMedianPpsf(comps) {
+  const vals = (comps || []).filter(c => c && c.amount >= 5000 && c.ppsf > 0 && !isFactLessComp(c)
+    && !(Array.isArray(c.saleFlags) && c.saleFlags.length)).map(c => c.ppsf);
+  return vals.length >= 5 ? median(vals) : null;
+}
+function distressedReason(c, areaMedPpsf, isVacant) {
+  if (isVacant || !c || !c.amount) return null;
+  if (c.amount <= 10000 && Number(c.sqft) > 500) {
+    return 'distressed/giveaway sale ($' + fmtInt(c.amount) + ' on ' + fmtInt(c.sqft)
+      + ' sqft) — as-is context only, never anchors ARV';
+  }
+  if (areaMedPpsf && c.ppsf > 0 && c.ppsf < 0.5 * areaMedPpsf) {
+    return 'distressed/low-tail sale ($' + Math.round(c.ppsf) + '/sqft vs area median $'
+      + Math.round(areaMedPpsf) + '/sqft) — as-is context only, never anchors ARV';
+  }
+  return null;
+}
+
 function analyzeComps(subj, comps, today, opts) {
   opts = opts || {};
   today = today || todayParts();
@@ -928,7 +972,11 @@ function analyzeComps(subj, comps, today, opts) {
   // subject keep the all-priced median (unchanged behavior).
   const exactPriced = (!isVacant && subj && (!isMissingCount(subj.beds) || !isMissingCount(subj.baths)))
     ? priced.filter(c => exactBedBathFor(subj, c, isVacant) === true) : [];
-  const medPool = exactPriced.length >= 3 ? exactPriced : priced;
+  const areaMedPpsf = isVacant ? null : areaMedianPpsf(comps);
+  for (const c of comps) c.distressedReason = distressedReason(c, areaMedPpsf, isVacant);
+  const retailExact = exactPriced.filter(c => !c.distressedReason);
+  const medPool = retailExact.length >= 3 ? retailExact
+    : (exactPriced.length >= 3 ? exactPriced : priced);
   const med = medPool.length ? median(medPool.map(c => c.amount)) : null;
 
   for (const c of comps) {
@@ -939,6 +987,10 @@ function analyzeComps(subj, comps, today, opts) {
     }
     if (!c.amount || c.amount < 5000) {
       excluded.push({ comp: c, reason: 'nominal/zero-amount transfer — not sales evidence' });
+      continue;
+    }
+    if (c.distressedReason) {
+      excluded.push({ comp: c, reason: c.distressedReason });
       continue;
     }
     // LAND MODE (Dec 9, 2026 — 317 Pleasant Valley Dr): a vacant-lot
@@ -1154,11 +1206,15 @@ function analyzeComps(subj, comps, today, opts) {
   if (opts.allowFallback && !isVacant && (candidates.length < 3 || isMissingCount(subj && subj.beds) || isMissingCount(subj && subj.baths))) {
     const bedsKnown = !isMissingCount(subj && subj.beds);
     const bathsKnown = !isMissingCount(subj && subj.baths);
-    const eligible = comps.filter(c => c.amount && c.amount >= 5000
+    const eligibleAll = comps.filter(c => c.amount && c.amount >= 5000
       && !(Array.isArray(c.saleFlags) && c.saleFlags.length)
       && (!bedsKnown || !isMissingCount(c.beds))
       && (!bathsKnown || !isMissingCount(c.baths))
       && !isFactLessComp(c));
+    // Retail first: distressed sales enter the fallback pool only
+    // when fewer than 3 retail sales exist anywhere in the pool.
+    const retailEligible = eligibleAll.filter(c => !c.distressedReason);
+    const eligible = retailEligible.length >= 3 ? retailEligible : eligibleAll;
     const tiers = [[1, 0.5], [1, 1], [2, 1], [2, 1.5], [99, 99]];
     let pool = [];
     let tierUsed = null;
@@ -1405,6 +1461,20 @@ function analyzeComps(subj, comps, today, opts) {
   }
   const upper = excluded.filter(e => e.reason.includes('upper-pocket')).map(e => e.comp);
   if (upper.length) result.upperPocket = upper;
+  result.distressedContext = excluded
+    .filter(e => /distressed|giveaway/.test(e.reason)).map(e => e.comp);
+  const bestPpsfs = best.filter(c => c.ppsf > 0).map(c => c.ppsf);
+  result.basis = !best.length ? null
+    : (best.some(c => c.distressedReason)
+      || (bestPpsfs.length && median(bestPpsfs) < 40)) ? 'distressed'
+    : result.appraiserFallback ? 'close-match retail'
+    : 'renovated retail';
+  result.areaMedianPpsf = areaMedPpsf ? Math.round(areaMedPpsf) : null;
+  if (result.basis === 'distressed' && result.indication != null) {
+    result.confidence = 'LOW';
+    result.confidenceText = 'LOW — only distressed/as-is sales exist in the widened pool; '
+      + 'ARV is a distressed-basis close-match, verify retail value before offering.';
+  }
   return result;
 }
 
@@ -1432,6 +1502,7 @@ function compOut(c) {
     bedAdjustment: c.bedAdjustment != null ? Math.round(c.bedAdjustment) : null,
     bathAdjustment: c.bathAdjustment != null ? Math.round(c.bathAdjustment) : null,
     fallbackPick: !!c.fallbackPick,
+    distressed: !!c.distressedReason,
     lotAcres: c.lotAcres != null ? Math.round(Number(c.lotAcres) * 1000) / 1000 : null,
     buildings: c.buildings != null ? c.buildings : null,
     exactMatch: c.exactBedBath === true,
@@ -1462,6 +1533,12 @@ function shapeCompsResult(res, returnedCount) {
     unverified: [],
     bedBathMatch: res.bedBathMatch || null,
     appraiserEstimate: res.appraiserFallback || res.appraiserEstimate || null,
+    basis: res.basis || null,
+    areaMedianPpsf: res.areaMedianPpsf || null,
+    distressedContext: screenContextRows((res.distressedContext || []).map(c => Object.assign({}, compOut(c), {
+      starred: false, disposition: 'context',
+      reason: c.distressedReason || 'distressed/as-is context — never anchors ARV',
+    })), contextReferenceMedian(res), () => false),
   };
 }
 
@@ -1709,6 +1786,8 @@ exports._test = {
   bedBathLabel,
   isLotForBedBathGate,
   analyzeComps,
+  areaMedianPpsf,
+  distressedReason,
   WIDEN_STEPS,
   shapeCompsResult,
   exactBedBathFor,

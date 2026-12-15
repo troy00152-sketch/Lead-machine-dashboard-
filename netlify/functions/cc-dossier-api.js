@@ -233,6 +233,10 @@ async function mergedTimeline(address, phone, event) {
       if (e.meta.arv) numbers.arvSource = 'OLIVE sold-comps run (saved)';
       if (e.meta.repairs) numbers.repairsSource = 'Verified repairs (OLIVE/voice approved)';
       if (Array.isArray(e.meta.comps) && e.meta.comps.length) comps = e.meta.comps;
+      if (e.meta.range) numbers.range = e.meta.range;
+      if (e.meta.confidence) numbers.confidence = e.meta.confidence;
+      if (e.meta.basis) numbers.basis = e.meta.basis;
+      if (e.meta.listingNote) numbers.listingNote = e.meta.listingNote;
     }
   }
   // Phase 3 numbers sync (Troy catch Dec 14: brief had ARV, Deal
@@ -257,6 +261,9 @@ function numbersLine(numbers) {
   if (money(n.mao)) parts.push('MAO ceiling ' + money(n.mao));
   if (money(n.lao)) parts.push('LAO opening ' + money(n.lao));
   if (money(n.asking)) parts.push('asking ' + money(n.asking));
+  if (n.range && money(n.range.low) && money(n.range.high)) parts.push('ARV range ' + money(n.range.low) + '–' + money(n.range.high));
+  if (n.confidence) parts.push(n.confidence + ' confidence');
+  if (n.basis) parts.push('basis ' + n.basis);
   let line = parts.length ? parts.join(' · ') : 'No underwriting numbers on file yet — run OLIVE comps before quoting.';
   // $10-15K floor: flag only, never kill (Troy decision pending).
   const ask = Number(n.asking); const contract = Number(n.contractPrice);

@@ -402,13 +402,34 @@ function analyzeComps(subj, comps, today) {
   const unverified = [];
   const candidates = [];
   const priced = comps.filter(c => c.amount);
-  const med = priced.length ? median(priced.map(c => c.amount)) : null;
+  // DISTRESSED-ANCHOR SCREEN parity with realie-comps (Dec 14, 2026
+  // night, 2224 W 44th): area median $/sqft from ALL priced factual
+  // sales; under 50% of it (or <=$10K giveaway) = distressed
+  // context, never anchors. Retail exact pool sets outlier median.
+  const areaPpsfs = priced.filter(c => c.amount >= 5000 && c.ppsf > 0 && Number(c.sqft) > 0).map(c => c.ppsf);
+  const areaMedPpsf = (!subj || String(subj.propertyType || '').toUpperCase().includes('VACANT'))
+    ? null : (areaPpsfs.length >= 5 ? median(areaPpsfs) : null);
+  for (const c of comps) {
+    c.distressedReason = (!c.amount || String((subj && subj.propertyType) || '').toUpperCase().includes('VACANT')) ? null
+      : (c.amount <= 10000 && Number(c.sqft) > 500)
+        ? 'distressed/giveaway sale — as-is context only, never anchors ARV'
+        : (areaMedPpsf && c.ppsf > 0 && c.ppsf < 0.5 * areaMedPpsf)
+          ? 'distressed/low-tail sale ($' + Math.round(c.ppsf) + '/sqft vs area median $' + Math.round(areaMedPpsf) + '/sqft) — as-is context only, never anchors ARV'
+          : null;
+  }
+  const retailPriced = priced.filter(c => !c.distressedReason);
+  const med = (retailPriced.length >= 3 ? retailPriced : priced).length
+    ? median((retailPriced.length >= 3 ? retailPriced : priced).map(c => c.amount)) : null;
   const isVacant = subj.vacant === true || String((subj && subj.propertyType) || '').toUpperCase().includes('VACANT');
 
   for (const c of comps) {
     c.exactBedBath = exactBedBathFor(subj, c, isVacant);
     if (!c.amount || c.amount < 5000) {
       excluded.push({ comp: c, reason: 'nominal/zero-amount transfer — not sales evidence' });
+      continue;
+    }
+    if (c.distressedReason) {
+      excluded.push({ comp: c, reason: c.distressedReason });
       continue;
     }
     if (c.arms === 'N') {
@@ -723,6 +744,15 @@ function analyzeComps(subj, comps, today) {
       ? 'LOW — ' + result.bedBathMatch.message
       : 'LOW — no usable comps after filters';
   }
+  result.distressedContext = excluded.filter(e => /distressed|giveaway/.test(e.reason)).map(e => e.comp);
+  const bestPpsfs = best.filter(c => c.ppsf > 0).map(c => c.ppsf);
+  result.basis = !best.length ? null
+    : (best.some(c => c.distressedReason) || (bestPpsfs.length && median(bestPpsfs) < 40)) ? 'distressed'
+    : result.appraiserFallback ? 'close-match retail' : 'renovated retail';
+  if (result.basis === 'distressed' && result.indication != null) {
+    result.confidence = 'LOW';
+    result.confidenceText = 'LOW — only distressed/as-is sales in pool; distressed-basis close-match, verify retail value before offering.';
+  }
   return result;
 }
 
@@ -745,6 +775,7 @@ function compOut(c) {
     bedAdjustment: c.bedAdjustment != null ? Math.round(c.bedAdjustment) : null,
     bathAdjustment: c.bathAdjustment != null ? Math.round(c.bathAdjustment) : null,
     fallbackPick: !!c.fallbackPick,
+    distressed: !!c.distressedReason,
     deviations: c.deviations || [],
     saleSituation: c.saleSituation || null,
     listingStatus: c.listingStatus || null,
@@ -940,6 +971,11 @@ exports.handler = async (event) => {
         unverified: (res.unverified || []).map(compOut),
         bedBathMatch: res.bedBathMatch || null,
         appraiserEstimate: res.appraiserFallback || null,
+        basis: res.basis || null,
+        distressedContext: (res.distressedContext || []).map(c => Object.assign({}, compOut(c), {
+          starred: false, disposition: 'context',
+          reason: c.distressedReason || 'distressed/as-is context — never anchors ARV',
+        })),
       };
     }
     // else: comps stays null -> page shows the subject with no comps
