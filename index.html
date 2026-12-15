@@ -8578,18 +8578,19 @@ function fireGeminiListingCheck(addr){
    the session (localStorage, 60-min TTL, shared with conversations.html
    same key/format) — every button renders the SAME numbers. */
 function geminiCacheKey(addr, repairs){
-  return 'ccGeminiCompsCacheV2:' + new Date().toISOString().slice(0,10) + ':' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
+  return 'ccGeminiCompsCacheV4shared:' + new Date().toISOString().slice(0,10) + ':' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
 }
 function geminiCacheGet(addr, repairs){
   try{
     const raw = localStorage.getItem(geminiCacheKey(addr, repairs));
     if(!raw) return null;
     const c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || Date.now() - c.ts > 24*60*60*1000) return null;
+    if(!c || !c.d || c.d.status !== 'ok' || c.d.doNotStamp || (c.d.anchorCount!=null&&c.d.anchorCount<1) || Date.now() - c.ts > 24*60*60*1000) return null;
     return c;
   }catch(e){ return null; }
 }
 function geminiCacheSet(addr, repairs, d, fallback){
+  if(!d || d.doNotStamp || (d.anchorCount!=null&&d.anchorCount<1)) return; /* 0-anchor never saved */
   try{ localStorage.setItem(geminiCacheKey(addr, repairs), JSON.stringify({ ts: Date.now(), d: d, fallback: !!fallback })); }catch(e){}
 }
 async function runGeminiComps(){
@@ -8658,7 +8659,7 @@ async function runGeminiComps(){
        fills compARV + math when no verified ARV stands; verified
        ARV already in the field is never overwritten. */
     const arvField = document.getElementById('compARV');
-    if(arvField && !(parseFloat(arvField.value) > 0) && d.arv > 0){
+    if(arvField && !(parseFloat(arvField.value) > 0) && d.arv > 0 && !d.doNotStamp && !(d.anchorCount!=null&&d.anchorCount<1)){
       arvField.value = String(Math.round(d.arv));
       if(typeof calcComp === 'function') calcComp();
     }
