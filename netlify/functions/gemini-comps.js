@@ -164,7 +164,7 @@ function buildPrompt(subject, sales, opts) {
   lines.push('Repairs figure for offer math: $' + Number(repairs).toLocaleString() + (s.isLot ? ' (lot)' : ' (Troy standard $30,000 houses unless changed)'));
   lines.push('');
   if (opts.grounding) {
-    lines.push('Use Google Search: recorded SOLD sales, SAME ZIP/neighborhood as subject, sold last 6 months (widen TIME to 12 months before widening radius; NEVER a better/different neighborhood). County records first. Only sales actually found with a source page. Never invent a sale, price, date, bed/bath, or sqft. Return up to 6 candidate sales in best3 (code picks best 3). Every anchor MUST carry date, beds, baths, sqft, source, sourceUrl — an anchor missing any is rejected by code.');
+    lines.push('Use Google Search: recorded SOLD sales, SAME ZIP/neighborhood as subject, sold last 6 months (widen TIME to 12 months before widening radius; NEVER a better/different neighborhood). County records first. Only sales actually found with a source page. Never invent a sale, price, date, bed/bath, or sqft. Return EXACTLY 6 candidate RENOVATED retail sales in best3 if 6 exist (code picks best 3; fixer/as-is sales get rejected, so do not waste slots on them). Every anchor MUST carry date, beds, baths, sqft, source, sourceUrl — an anchor missing any is rejected by code.');
   } else {
     lines.push('RECORDED SALES handed to you (live sales already pulled by the comps engine — this is your ONLY sales data):');
     sales.forEach((r, i) => {
