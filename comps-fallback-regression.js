@@ -19,7 +19,7 @@ const dropped = gem.guardRead(read, '2224 W 44th St, Jacksonville, FL 32209', []
 check('2224 subject excluded', !read.best3.some(b => /2224/.test(b.address)) && dropped.some(d => /subject itself/.test(d)));
 check('2224 fixer excluded', !read.best3.some(b => b.amount === 48000));
 check('2224 retail kept', read.best3.length === 2 && read.best3.every(b => b.amount >= 110000));
-check('2224 ARV recomputed retail avg', read.arv === 112500);
+check('2224 ARV conservative lower-middle', read.arv === 111750);
 check('2224 confidence low', read.confidence === 'low');
 
 // 521 fixture: distressed fed sale + subject in fed verify
@@ -33,7 +33,7 @@ const read521 = { arv: 82900, confidence: 'high', excluded: [], best3: [
   { address: '521 80th St S', amount: 5500 }, { address: '740 81st Pl S', amount: 40000 },
   { address: '816 Vanderbilt St', amount: 81500 }, { address: '833 79th St S', amount: 95000 }] };
 gem.guardRead(read521, '521 80th St S, Birmingham, AL 35206', sales521);
-check('521 subject+distressed excluded', read521.best3.length === 2 && read521.arv === 88250);
+check('521 subject+distressed excluded', read521.best3.length === 2 && read521.arv === 86225);
 const fed = { arv: 110000, confidence: 'high', best3: [{ address: '2224 W 44th St', amount: 90000 }] };
 const fedDropped = gem.verifyBest3(fed, [{ address: '2224 W 44th St', amount: 90000 }], '2224 W 44th St, Jacksonville, FL 32209');
 check('fed verify drops subject', fed.best3.length === 0 && fedDropped.length === 1);
