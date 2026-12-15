@@ -188,6 +188,9 @@ function validateSigningDocument(input) {
   const kind = templateKind(templateName);
   const genericState = !isKnownTemplate(templateName); // new state: blank Seller 2 / LLC-only Buyer allowed
   if (!kind) errors.push('A template name is required for Command Center signing.');
+  // Dec 15, 2026 (Troy): logo/name out of ALL contracts, purchase
+  // included — clean paper to title, Fitness Lead Machine LLC only.
+  if (/Direct Property Buyers|dpb-logo/i.test(text)) errors.push('Contracts must not carry Direct Property Buyers branding — clean paper to title.');
   if (kind && kind !== 'purchase') {
     if (!sellers.seller1) errors.push('Signer 1 name is required.');
     if (text.length < 500) errors.push('The full rendered document text is required.');
@@ -482,18 +485,14 @@ function mimeHeader(v) {
   const s = String(v || '').replace(/[\r\n]+/g, ' ').trim();
   return /^[\x20-\x7e]*$/.test(s) ? s : '=?UTF-8?B?' + Buffer.from(s, 'utf8').toString('base64') + '?=';
 }
-/* Dec 10, 2026 — Troy: seller emails must land in the mailbox as
-   "Direct Property Buyers", not his bare Gmail ("that's what I want
-   them to see, the direct property buyers and not my personal
-   email"). The From header now carries the company display name.
-   HONEST LIMIT: the address underneath is still the operator Gmail
-   if a seller taps the details — truly hiding it needs the domain
-   send (Direct Property Buyers <offers@mail.directpropertybuyersllc.com>
-   via Mailgun), which waits on the Mailgun key in Netlify. */
-function fromHeader() {
-  return 'From: "' + String(COMPANY_NAME || 'Direct Property Buyers').replace(/["\r\n]/g, '') + '" <' + OPERATOR.email + '>';
+/* Dec 15, 2026 — Troy: logo/name out of ALL contracts, purchase
+   included. Contract email From display name is Fitness Lead
+   Machine LLC for every kind; no Direct Property Buyers branding
+   on contract paper, email, SMS, or sign page. */
+function fromHeader(fromName) {
+  return 'From: "' + String(fromName || 'Fitness Lead Machine LLC').replace(/["\r\n]/g, '') + '" <' + OPERATOR.email + '>';
 }
-async function gmailSend({ to, subject, body, attachmentName, attachmentText }) {
+async function gmailSend({ to, subject, body, attachmentName, attachmentText, fromName }) {
   const accessToken = await refreshAccessToken({
     clientId: process.env.GMAIL_CLIENT_ID,
     clientSecret: process.env.GMAIL_CLIENT_SECRET,
@@ -505,7 +504,7 @@ async function gmailSend({ to, subject, body, attachmentName, attachmentText }) 
   if (attachmentName && attachmentText != null) {
     const boundary = 'cc-sign-' + crypto.randomBytes(12).toString('hex');
     raw = [
-      fromHeader(),
+      fromHeader(fromName),
       'To: ' + to,
       'Subject: ' + mimeHeader(subject),
       'MIME-Version: 1.0',
@@ -527,7 +526,7 @@ async function gmailSend({ to, subject, body, attachmentName, attachmentText }) 
     ].join('\r\n');
   } else {
     raw = [
-      fromHeader(),
+      fromHeader(fromName),
       'To: ' + to,
       'Subject: ' + mimeHeader(subject),
       'Content-Type: text/plain; charset="UTF-8"',
@@ -549,7 +548,9 @@ async function gmailSend({ to, subject, body, attachmentName, attachmentText }) 
 function signingEmail(doc, url) {
   const subject = doc.test
     ? 'TEST — Command Center contract signing link for Troy to review'
-    : 'Direct Property Buyers — ' + (doc.kind === 'assignment' ? 'assignment agreement' : 'purchase contract') + ' ready to sign' + (doc.propertyAddress ? ' — ' + doc.propertyAddress : '');
+    : doc.kind === 'assignment'
+      ? 'Assignment agreement ready to sign' + (doc.propertyAddress ? ' — ' + doc.propertyAddress : '')
+      : 'Purchase contract ready to sign' + (doc.propertyAddress ? ' — ' + doc.propertyAddress : '');
   const body = [
     doc.test ? 'TEST ONLY — this is not a seller contract and signing it does not create a deal.' : 'Hello,',
     '',
@@ -558,7 +559,7 @@ function signingEmail(doc, url) {
     '',
     doc.kind === 'assignment' ? 'The Assignee signs on the Assignee line and enters the date. The Assignor line is reserved for Paula Thomas of Fitness Lead Machine LLC.' : 'Seller 1 and Seller 2 each have their own signature line and date line. The Buyer line is reserved for Paula Thomas of Fitness Lead Machine LLC.',
     '',
-    COMPANY_NAME,
+    'Fitness Lead Machine LLC',
   ].join('\n');
   return { subject, body };
 }
@@ -568,7 +569,7 @@ async function sendSigningSms(doc, url, smsImpl) {
   const to = doc.recipientPhone || '';
   if (!to) return { attempted: false, sent: false, at, reason: 'No mobile on file — signing link sent by email only.' };
   const first = String(((doc.signers || [])[0] || {}).name || 'there').split(' ')[0];
-  const body = (doc.test ? 'TEST — ' : '') + 'Hi ' + first + ' — your ' + (doc.kind === 'purchase' ? 'purchase contract' : doc.kind === 'assignment' ? 'assignment agreement' : 'document') + (doc.propertyAddress ? ' for ' + doc.propertyAddress : '') + ' is ready to review and sign: ' + url + ' — Direct Property Buyers';
+  const body = (doc.test ? 'TEST — ' : '') + 'Hi ' + first + ' — your ' + (doc.kind === 'purchase' ? 'purchase contract' : doc.kind === 'assignment' ? 'assignment agreement' : 'document') + (doc.propertyAddress ? ' for ' + doc.propertyAddress : '') + ' is ready to review and sign: ' + url;
   try {
     const from = resolveSender(doc.market);
     const send = smsImpl || ((opts) => telnyxLib.sendSms(opts));
@@ -640,7 +641,7 @@ async function createDocument(event, store, body, opts) {
   if (body.emailLink === true) {
     const mail = signingEmail(doc, url);
     try {
-      doc.email = Object.assign({ to: recipientEmail, subject: mail.subject, at: new Date().toISOString() }, await gmailSend({ to: recipientEmail, subject: mail.subject, body: mail.body }));
+      doc.email = Object.assign({ to: recipientEmail, subject: mail.subject, at: new Date().toISOString() }, await gmailSend({ to: recipientEmail, subject: mail.subject, body: mail.body, fromName: 'Fitness Lead Machine LLC' }));
     } catch (e) {
       doc.email = { to: recipientEmail, subject: mail.subject, at: new Date().toISOString(), sent: false, reason: String((e && e.message) || e) };
     }
@@ -669,7 +670,7 @@ exports.handler = async (event) => {
   if (method === 'GET' && action === 'document') {
     const doc = await readDocByToken(store, qs.token || '');
     if (!doc) return json(404, { error: 'This signing link is not valid.' });
-    if (Date.parse(doc.expiresAt || '') < Date.now()) return json(410, { error: 'This signing link has expired. Ask Direct Property Buyers for a fresh link.' });
+    if (Date.parse(doc.expiresAt || '') < Date.now()) return json(410, { error: 'This signing link has expired. Ask for a fresh link.' });
     if (!doc.viewedAt) {
       doc.viewedAt = new Date().toISOString();
       doc.updatedAt = doc.viewedAt;
@@ -685,7 +686,7 @@ exports.handler = async (event) => {
     const token = String(body.token || '');
     const doc = await readDocByToken(store, token);
     if (!doc) return json(404, { error: 'This signing link is not valid.' });
-    if (Date.parse(doc.expiresAt || '') < Date.now()) return json(410, { error: 'This signing link has expired. Ask Direct Property Buyers for a fresh link.' });
+    if (Date.parse(doc.expiresAt || '') < Date.now()) return json(410, { error: 'This signing link has expired. Ask for a fresh link.' });
     const headers = event.headers || {};
     const result = applySignature(doc, Object.assign({}, body, {
       ip: headers['x-forwarded-for'] || headers['x-nf-client-connection-ip'] || '',
