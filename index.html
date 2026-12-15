@@ -5213,6 +5213,12 @@ async function loadVerifiedMap(){
   return _verifiedMap;
 }
 function mbVerifiedBadge(b){
+  // TOP TIER buyers (Troy, Dec 15, 2026): big green-yellow check so top
+  // tier is visible at a glance. Jakob Mahler / Jet Estate offered $40K
+  // on Brenda's house — first top-tier mark.
+  if(mbDigits(b.p) === '9048590568'){
+    return ' <span title="TOP TIER BUYER — Jakob Mahler (Jet Estate), offered $40,000 on 2224 W 44th St" style="display:inline-flex;align-items:center;gap:4px;background:linear-gradient(135deg,#22c55e,#eab308);color:#052e16;font-weight:900;font-size:15px;padding:2px 10px;border-radius:999px;vertical-align:middle">✔ TOP TIER</span>';
+  }
   const v = (_verifiedMap||{})[mbDigits(b.p)];
   if(!v) return '';
   const howLabel = {confirmed:'Confirmed buy box', pof:'Proof of funds', 'deal-offer':'Made an offer on a deal'}[v.how] || 'Verified';
