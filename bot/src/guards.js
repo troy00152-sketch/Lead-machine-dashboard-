@@ -798,6 +798,17 @@ const BARE_NO_PATTERNS = [
   // statement seals silent; a factual answer ("Is it vacant?" ->
   // "Not really") stays live.
   /^\s*(no[,\s]+)?not really\s*[.!]*\s*$/i,
+  // Dec 15, 2026 (DAWNETIA BOUKNIGHT, Carolina, 202 N Caswell St):
+  // "Not now" answering "Is selling something you'd ever consider
+  // for 202 N Caswell St?" drew a closing line and no seal, leaving
+  // her live for revival/nurture. Bare "not now" / "not right now"
+  // (optional leading "no") joins the bare-No family, same context
+  // rule: cold / sell-interest / statement seals silent; a factual,
+  // price or time answer ("Would Monday at 9 work?" -> "Not now")
+  // stays live. Anchored bare only: "Not now, maybe in spring" and
+  // "Not now, call me in June" carry a future window and stay live.
+  // Identity denial is unchanged: "not now" is no wrong-person signal.
+  /^\s*(no[,\s]+)?not (right )?now\s*[.!]*\s*$/i,
 ];
 
 // The rest of the rejection family seals on the words alone — no context
