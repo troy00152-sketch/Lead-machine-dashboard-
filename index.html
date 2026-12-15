@@ -4402,6 +4402,14 @@ async function runBuyerMatch(prefill, page){
   if(fresh){
     const room = await bmFetchRoomForAddress(address);
     bmSubjectRoom = room;
+    /* Dec 14, 2026: a typed format the parser can't split ("2224 w
+       44th Jacksonville" — no suffix/state/ZIP) must not rank buyers
+       city-blind when the house's own deal room knows its city/state/
+       ZIP. Fill only the blanks; typed values win. */
+    if (room && room.address && (!subj.city || !subj.state || !subj.zip)) {
+      const rp = bmParseAddress(room.address);
+      subj = { city: subj.city || rp.city || '', state: subj.state || rp.state || '', zip: subj.zip || rp.zip || '' };
+    }
     price = bmHeaderPrice(room && room.askingPrice, typedPrice);
     if(room && Number(room.askingPrice) > 0) document.getElementById('bmPrice').value = Number(room.askingPrice);
     const facts = knownLead ? `${knownLead.bedrooms != null ? ' · ' + knownLead.bedrooms + ' bd / ' + (knownLead.bathrooms != null ? knownLead.bathrooms : '—') + ' ba' : ''}${propType ? ' · ' + esc(propType) : ''}` : '';
@@ -4453,6 +4461,7 @@ async function runBuyerMatch(prefill, page){
           <div style="color:var(--muted);font-size:12px;text-transform:capitalize">${esc(b.city||'')}${b.state?', ':''}${esc(b.state||'')} ${esc(b.zip||'')}</div>
           <div style="margin-top:4px">${bmBadges(b)}</div>
           <div id="bmMark-${i}"></div>
+          <div id="bmStrike-${i}" style="font-size:12px;color:var(--muted);margin-top:2px">🎯 Proven Strike Range: checking bid history…</div>
           ${b._match ? `<div style="margin-top:6px;font-size:12px;line-height:1.5"><strong style="color:var(--text)">🎯 Match ${b._match.score} · ${esc(b._match.label)}</strong><br><span style="color:var(--muted)">${esc(b._match.topReasons.join(' · '))}</span>${b._match.missing.length ? `<br><span style="color:var(--muted)">⚠️ ${esc(b._match.missing.join('; '))}</span>` : ''}</div>` : ''}
         </div>
         <div style="text-align:right;font-size:12px;color:var(--muted);flex-shrink:0">
@@ -4464,6 +4473,7 @@ async function runBuyerMatch(prefill, page){
     }).join('');
     bmRenderPagination();
     bmLoadContacted();
+    if(typeof bmLoadStrike==='function')bmLoadStrike();
   } catch(e){
     status.innerHTML = `<span style="color:var(--red)">Buyer Match failed: ${esc(e.message)}</span>`;
   }
@@ -4474,6 +4484,30 @@ async function runBuyerMatch(prefill, page){
    assets/buyer-contact-actions.js; if that module failed to load, the
    card falls back to the old tel: link rather than a dead button. */
 let bmProfileIndex = -1;
+
+/* Second Brain Phase 2: Proven Strike Range + Last Bid Behavior in
+   Buyer Match (VICTORIA). Honest "no bid history" when none. */
+async function bmLoadStrike(){
+  try{
+    var phones=(bmResults||[]).map(function(b){var ph=(b.phones||[])[0];return ph?String(ph.phone||'').replace(/\D/g,'').slice(-10):'';}).filter(Boolean);
+    if(!phones.length)return;
+    var r=await fetch('/.netlify/functions/cc-dossier-api',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'include',body:JSON.stringify({action:'bid-list',phones:phones})});
+    var data=await r.json().catch(function(){return{};});
+    var buyers=data.buyers||{};
+    (bmResults||[]).forEach(function(b,i){
+      var el=document.getElementById('bmStrike-'+i);if(!el)return;
+      var ph=(b.phones||[])[0];var pk=ph?String(ph.phone||'').replace(/\D/g,'').slice(-10):'';
+      var rec=buyers[pk];var sum=rec&&rec.summary;
+      if(!sum||!sum.hasHistory){el.textContent='🎯 Proven Strike Range: no bid history yet';return;}
+      var t='🎯 Proven Strike Range: '+(sum.strikeRange?'$'+sum.strikeRange.low.toLocaleString()+'–$'+sum.strikeRange.high.toLocaleString()+' ('+sum.strikeRange.count+' bids)':'no priced bids yet');
+      if(sum.lastBehavior)t+=' · Last: '+sum.lastBehavior.kind+(sum.lastBehavior.amount?' $'+sum.lastBehavior.amount.toLocaleString():'');
+      if(sum.rehabTolerance)t+=' · Rehab: '+sum.rehabTolerance;
+      if(sum.bidToClose)t+=' · Bid-to-close '+sum.bidToClose.closes+'/'+sum.bidToClose.bids;
+      el.textContent=t;
+      b._victoriaBoost=sum.victoriaBoost||0;
+    });
+  }catch(e){/* strike line stays "checking" only on network failure */}
+}
 function bmCallTextButtons(b, ph, i){
   if(!ph) return '';
   var digits = String(ph.phone || '').replace(/\D/g, '');
@@ -4516,7 +4550,11 @@ let bmContactedFor = '';     // deal key the loaded marks belong to
 let bmCallCtx = null;        // {phone, name} of the open in-page dialer
 function bmDealMarkKey(){
   if (!bmSubject || !bmSubject.address) return '';
-  return bmStreetKey(bmSubject.address) + '|' + String(bmSubject.zip || '').replace(/\D/g, '').slice(0, 5);
+  /* Dec 14, 2026: key marks on the room's canonical address when the
+     room resolved, so "2224 w 44th Jacksonville fl" and the canonical
+     form share one called/texted mark set instead of splitting. */
+  var addr = (bmSubjectRoom && bmSubjectRoom.address) || bmSubject.address;
+  return bmStreetKey(addr) + '|' + String(bmSubject.zip || '').replace(/\D/g, '').slice(0, 5);
 }
 function bmFmtMarkTime(ts){
   var d = new Date(ts);
@@ -4813,11 +4851,48 @@ function bmStreetKey(a){
   for (var i = 0; i < t.length; i++) { out.push(t[i]); if (types[t[i]] && out.length > 1) break; }
   return out.join('');
 }
+/* Format-proof address tokens (Dec 14, 2026 — Troy screenshot 2:23 PM:
+   "2224 w 44th Jacksonville fl" — no street suffix, no comma, no ZIP —
+   read "No deal-room link yet" though the room exists, because
+   bmStreetKey only stops at a suffix token and swallowed the city/
+   state into the key). Tokens fold directionals/suffixes, drop the
+   suffix, state (code or name) and ZIP, so every typed format of the
+   same house reduces to house + street (+ city when typed). */
+function bmAddrTokens(a){
+  var t = String(a || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
+  var suf = { street:'st', avenue:'ave', boulevard:'blvd', drive:'dr', road:'rd', lane:'ln', court:'ct', place:'pl', circle:'cir', terrace:'ter', highway:'hwy', parkway:'pkwy', north:'n', south:'s', east:'e', west:'w', northeast:'ne', northwest:'nw', southeast:'se', southwest:'sw' };
+  var types = { st:1, ave:1, blvd:1, dr:1, rd:1, ln:1, ct:1, pl:1, way:1, ter:1, cir:1, hwy:1, pkwy:1, trl:1 };
+  var states = { fl:1, al:1, nc:1, in:1, florida:1, alabama:1, indiana:1 };
+  t = t.map(function (w) { return suf[w] || w; });
+  /* "north carolina" as two tokens — drop the pair. */
+  var out = [], type = '';
+  for (var i = 0; i < t.length; i++) {
+    var w = t[i];
+    if (w === 'carolina') { if (out[out.length - 1] === 'n') out.pop(); continue; }
+    if (types[w]) { if (!type) type = w; continue; }
+    if (states[w]) continue;
+    if (/^\d{5}$/.test(w) && i > 0) continue; /* ZIP (house number is first) */
+    out.push(w);
+  }
+  return { tokens: out, type: type };
+}
 function bmAddrMatch(a, b){
   if (!a || !b) return false;
   if (bmNormAddr(a) === bmNormAddr(b)) return true;
-  var ka = bmStreetKey(a), kb = bmStreetKey(b);
-  return !!ka && ka === kb;
+  var pa = bmAddrTokens(a), pb = bmAddrTokens(b);
+  var ta = pa.tokens, tb = pb.tokens;
+  /* House number + at least one street token, identical. */
+  if (ta.length < 2 || tb.length < 2) return false;
+  if (ta[0] !== tb[0] || ta[1] !== tb[1]) return false;
+  /* Both sides named a street type and they differ = different street. */
+  if (pa.type && pb.type && pa.type !== pb.type) return false;
+  /* One side may stop at the street ("2224 W 44th") while the other
+     carries the city ("…Jacksonville") — prefix match, but the
+     shorter side must reach at least house + street name, and every
+     shared token must agree (direction included: E ≠ W). */
+  var n = Math.min(ta.length, tb.length);
+  for (var i = 0; i < n; i++) if (ta[i] !== tb[i]) return false;
+  return true;
 }
 /* Deal for the composer, in order: the approved Buyer Blast for this
    address, the blast form's current deal, the newest matching blast in

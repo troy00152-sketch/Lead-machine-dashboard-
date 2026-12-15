@@ -1402,23 +1402,7 @@ function ccHotDeals(board){
       return r || (new Date(b.lastActivityAt||0) - new Date(a.lastActivityAt||0));
     }).map(ccAdaptDeal);
 }
-/* Credit diet (Dec 10, 2026 — Troy: every page stays, pages load
-   smarter; KPI/counts every few minutes is fine): the overview is
-   two aggregate scans (pipeline board + conversations stats). It
-   used to re-run every 60 s even in a hidden tab. Now the periodic
-   tick runs it at most every 3 minutes and never while hidden, a
-   periodic run never stacks on one in flight, and the bell keeps
-   its 60 s visible-tab pace. Every manual ↻ (fresh=true) always
-   runs immediately, exactly as before. */
-var __overviewInFlight=false,__overviewFetchedAt=0;
-var CC_OVERVIEW_PERIODIC_MS=180000;
 async function loadOverview(fresh){
-  if(fresh!==true&&__overviewInFlight)return;
-  __overviewInFlight=true;__overviewFetchedAt=Date.now();
-  try{ return await loadOverviewInner(fresh); }
-  finally{ __overviewInFlight=false; }
-}
-async function loadOverviewInner(fresh){
   var boardP = ccpFetchBoard(30000, fresh === true);
   var statsP = fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials:'include' })
     .then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; });
@@ -1913,6 +1897,7 @@ function renderDealSheet(sheet){
     +'<div style="font-size:11px;color:var(--muted);margin-top:10px">Made '+esc(new Date(sheet.generatedAt).toLocaleString())+' · Direct Property Buyers · '+(sheet.isLot?'Lot value is from sold lots, not houses.':'ARV is from 3 sold comps.')+' Buyers are matched by ZIP and town — their records carry no map pin, so no miles are guessed.</div>';
   const modal=document.getElementById('dealSheetBody');
   if(modal)modal.innerHTML=bodyHtml;
+  if(typeof sbMount==='function')sbMount(sheet);
   // Print-only copy: same facts, plain black-on-white.
   const printEl=document.getElementById('dealSheetPrint');
   if(printEl){
@@ -1935,6 +1920,124 @@ function renderDealSheet(sheet){
       +'</table>';
   }
 }
+/* Second Brain Phase 2 (Dec 14, 2026): Deal Sheet dossier + brief +
+   buyer bid log + voice-memo walkthrough. Alerts Troy only. Voice
+   numbers are PROPOSED until Troy approves; buyer copy never auto-
+   changes and never shows contract price. */
+var sbState={address:'',events:null,brief:null,buyers:{},showTimeline:true,recorder:null,chunks:[],recording:false,error:'',sheet:null};
+async function sbFetch(path,body){
+  var opts={credentials:'include'};
+  if(body!==undefined){opts.method='POST';opts.headers={'Content-Type':'application/json'};opts.body=JSON.stringify(body);}
+  var r=await fetch('/.netlify/functions/cc-dossier-api'+path,opts);
+  var data=await r.json().catch(function(){return{};});
+  if(!r.ok||data.error)throw new Error(data.error||('Request failed ('+r.status+')'));
+  return data;
+}
+function sbStrikeText(summary){
+  if(!summary||!summary.hasHistory)return 'Proven Strike Range: no bid history yet';
+  var t='Proven Strike Range: '+(summary.strikeRange?fmtMoney(summary.strikeRange.low)+'–'+fmtMoney(summary.strikeRange.high)+' ('+summary.strikeRange.count+' bids)':'no priced bids yet');
+  if(summary.lastBehavior)t+=' · Last: '+summary.lastBehavior.kind+(summary.lastBehavior.amount?' '+fmtMoney(summary.lastBehavior.amount):'');
+  if(summary.rehabTolerance)t+=' · Rehab tolerance: '+summary.rehabTolerance;
+  if(summary.bidToClose)t+=' · Bid-to-close '+summary.bidToClose.closes+'/'+summary.bidToClose.bids;
+  return t;
+}
+function sbRender(){
+  var host=document.getElementById('sbDossier');if(!host)return;
+  var d=sbState;var html='<div style="font-weight:700;margin:14px 0 6px">🧠 AI Pre-Call &amp; Dispo Brief · Deal Dossier</div>';
+  if(d.error)html+='<div style="color:#ff8080;font-size:12px">'+esc(d.error)+'</div>';
+  if(d.brief&&d.brief.lines)html+=d.brief.lines.map(function(l){return '<div style="font-size:13px;margin:4px 0">'+esc(l)+'</div>';}).join('')
+    +'<div style="font-size:11px;color:var(--muted)">'+(d.brief.source==='gemini'?'Gemini brief':'Fallback brief from dossier facts')+' · OLIVE numbers · '+(d.brief.eventCount||0)+' events</div>';
+  else html+='<div style="font-size:12px;color:var(--muted)">Last touch, motivation, condition, numbers + next move.</div>';
+  html+='<div style="display:flex;gap:8px;margin:8px 0;flex-wrap:wrap">'
+    +'<button class="btn" id="sbBriefBtn">🧠 '+(d.brief?'Refresh brief':'Get brief')+'</button>'
+    +'<button class="btn" id="sbToggleBtn">'+(d.showTimeline?'Hide timeline':'Show timeline')+'</button>'
+    +'<button class="btn" id="sbRecordBtn">'+(d.recording?'⏹ Stop recording':'🎙️ Record Walkthrough')+'</button>'
+    +'<label class="btn" style="cursor:pointer">⬆ Upload audio<input type="file" id="sbAudioFile" accept="audio/*" style="display:none"></label></div>';
+  var pending=(d.events||[]).filter(function(e){return e.meta&&e.meta.status==='pending';});
+  pending.forEach(function(e){
+    var p=e.meta.proposed;
+    html+='<div style="border:1px solid #f5c542;border-radius:10px;padding:10px;margin:8px 0;font-size:12px"><b>🎙️ Voice note PROPOSED — your approval needed</b>'
+      +'<div>'+esc(e.body||'')+'</div>'
+      +(p?'<div>OLIVE recalc: repairs '+fmtMoney(p.repairs)+' · MAO '+fmtMoney(p.mao)+' · LAO '+fmtMoney(p.lao)+'</div>':'<div>No repair number stated — nothing to recalc.</div>')
+      +'<div style="color:var(--muted)">'+esc(e.meta.victoriaDraft||'')+'</div>'
+      +'<div style="display:flex;gap:8px;margin-top:6px"><button class="btn" data-sb-approve="'+esc(e.id)+'">✅ Approve</button><button class="btn" data-sb-reject="'+esc(e.id)+'">✖ Reject</button></div></div>';
+  });
+  if(d.showTimeline){
+    if(!d.events)html+='<div style="font-size:12px;color:var(--muted)">Loading timeline…</div>';
+    else html+='<div style="max-height:300px;overflow:auto">'+(d.events.length?d.events.slice().reverse().map(function(e){
+      return '<div style="font-size:12px;margin:6px 0;border-left:3px solid rgba(0,212,255,.4);padding-left:8px"><b>'+esc(e.title||e.type)+'</b> <span style="color:var(--muted)">'+esc(new Date(e.at||0).toLocaleString())+' · '+esc(e.source||'')+'</span>'+(e.body?'<div>'+esc(String(e.body).slice(0,300))+'</div>':'')+'</div>';
+    }).join(''):'<div style="font-size:12px;color:var(--muted)">No touchpoints logged yet.</div>')+'</div>';
+    html+='<div style="display:flex;gap:8px;margin-top:8px"><input id="sbNoteInput" placeholder="Add dossier note…" style="flex:1"><button class="btn" id="sbNoteBtn">Save note</button></div>';
+  }
+  html+='<div style="font-weight:700;margin:14px 0 6px">🎯 Buyer bid log (VICTORIA)</div>'
+    +'<div style="display:flex;gap:6px;flex-wrap:wrap"><input id="sbBidName" placeholder="Buyer name" style="flex:1;min-width:110px"><input id="sbBidPhone" placeholder="Buyer phone" style="flex:1;min-width:110px">'
+    +'<input id="sbBidAmount" placeholder="Amount $" type="number" style="width:110px"><select id="sbBidKind"><option value="bid">Bid</option><option value="pass">Pass</option><option value="walk">Walk</option><option value="objection">Objection</option><option value="close">Closed</option></select>'
+    +'<input id="sbBidNote" placeholder="Note / objection" style="flex:1;min-width:110px"><button class="btn" id="sbBidBtn">Log bid</button></div>';
+  var bk=Object.keys(d.buyers||{});
+  if(bk.length)html+=bk.map(function(k){var b=d.buyers[k];return '<div style="font-size:12px;margin:4px 0"><b>'+esc(b.buyerName||b.buyerPhone||k)+'</b> — '+esc(sbStrikeText(b.summary))+'</div>';}).join('');
+  host.innerHTML=html;
+  document.getElementById('sbBriefBtn').addEventListener('click',sbLoadBrief);
+  document.getElementById('sbToggleBtn').addEventListener('click',function(){sbState.showTimeline=!sbState.showTimeline;sbRender();});
+  document.getElementById('sbRecordBtn').addEventListener('click',sbToggleRecord);
+  document.getElementById('sbAudioFile').addEventListener('change',function(ev){if(ev.target.files&&ev.target.files[0])sbSendAudio(ev.target.files[0]);});
+  var nb=document.getElementById('sbNoteBtn');if(nb)nb.addEventListener('click',sbSaveNote);
+  document.getElementById('sbBidBtn').addEventListener('click',sbLogBid);
+  host.querySelectorAll('[data-sb-approve]').forEach(function(b){b.addEventListener('click',function(){sbDecide(b.getAttribute('data-sb-approve'),'approve');});});
+  host.querySelectorAll('[data-sb-reject]').forEach(function(b){b.addEventListener('click',function(){sbDecide(b.getAttribute('data-sb-reject'),'reject');});});
+}
+async function sbLoad(){
+  try{var data=await sbFetch('?address='+encodeURIComponent(sbState.address));
+    sbState.events=data.events||[];sbState.buyers=data.buyers||{};sbState.error='';
+  }catch(e){sbState.error=e.message||String(e);sbState.events=[];}
+  sbRender();
+}
+async function sbLoadBrief(){
+  try{var sh=sbState.sheet||{};
+    var data=await sbFetch('',{action:'brief',address:sbState.address,numbers:{arv:sh.arv||null,mao:sh.mao||null,lao:sh.lao||null,contractPrice:sh.contractValue||null}});
+    sbState.brief=data.brief||null;sbState.error='';
+  }catch(e){sbState.error=e.message||String(e);}
+  sbRender();
+}
+async function sbSaveNote(){
+  var v=(document.getElementById('sbNoteInput')||{}).value||'';
+  if(!v.trim())return;
+  try{await sbFetch('',{action:'note',address:sbState.address,body:v.trim()});await sbLoad();}catch(e){sbState.error=e.message;sbRender();}
+}
+async function sbLogBid(){
+  var g=function(id){return (document.getElementById(id)||{}).value||'';};
+  try{await sbFetch('',{action:'bid-log',address:sbState.address,buyerName:g('sbBidName'),buyerPhone:g('sbBidPhone'),amount:Number(g('sbBidAmount'))||null,kind:g('sbBidKind'),note:g('sbBidNote'),asking:(sbState.sheet||{}).contractValue?null:null});
+    await sbLoad();}catch(e){sbState.error=e.message;sbRender();}
+}
+async function sbDecide(id,decision){
+  try{await sbFetch('',{action:'voice-decide',address:sbState.address,id:id,decision:decision});await sbLoad();}catch(e){sbState.error=e.message;sbRender();}
+}
+function sbSendAudio(blob){
+  var reader=new FileReader();
+  reader.onload=async function(){
+    var b64=String(reader.result||'').split(',')[1]||'';
+    try{await sbFetch('',{action:'voice-memo',address:sbState.address,audioBase64:b64,mimeType:blob.type||'audio/webm',arv:(sbState.sheet||{}).arv||null});await sbLoad();}
+    catch(e){sbState.error='Voice note failed: '+e.message;sbRender();}
+  };
+  reader.readAsDataURL(blob);
+}
+async function sbToggleRecord(){
+  if(sbState.recording&&sbState.recorder){sbState.recorder.stop();return;}
+  try{
+    var stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    sbState.chunks=[];sbState.recorder=new MediaRecorder(stream);
+    sbState.recorder.ondataavailable=function(e){if(e.data.size)sbState.chunks.push(e.data);};
+    sbState.recorder.onstop=function(){sbState.recording=false;stream.getTracks().forEach(function(t){t.stop();});sbRender();sbSendAudio(new Blob(sbState.chunks,{type:sbState.recorder.mimeType||'audio/webm'}));};
+    sbState.recorder.start();sbState.recording=true;sbRender();
+  }catch(e){sbState.error='Microphone blocked — use Upload audio instead.';sbRender();}
+}
+function sbMount(sheet){
+  var modal=document.getElementById('dealSheetBody');if(!modal||!sheet||!sheet.address)return;
+  if(sbState.address!==sheet.address){sbState={address:sheet.address,events:null,brief:null,buyers:{},showTimeline:true,recorder:null,chunks:[],recording:false,error:'',sheet:sheet};}
+  else sbState.sheet=sheet;
+  var host=document.createElement('div');host.id='sbDossier';modal.appendChild(host);
+  sbRender();sbLoad();
+}
+
 function dealSheetCompsFor(address){
   const d=window._ccLastAnalysis;
   if(!d||!d.property)return null;
@@ -2540,17 +2643,9 @@ function drawArvChart(comps,arv,isLot){
 /* ============ MAP ============ */
 let ccMap=null,ccMarkers=[];
 function initMap(){
-  // Dec 10, 2026 live miss (11:15 PM): the map opened at whole-world
-  // zoom, pins cut off at the top, blank grey continent below. Two
-  // Whatever pin or sizing moment produced it, the code allowed it:
-  // a neutral-US zoom-4 start, no minimum zoom, and fitBounds
-  // trusting EVERY pin — the US guard allows lat 18-71.5 /
-  // lng -180..-66, so one stray far pin can frame the whole planet. Now: open on the markets themselves, never zoom out past
-  // the continental US, and pins frame the map only when they sit
-  // near a real market (ccFrameDealPins) — stray pins still plot,
-  // they just never own the view.
-  ccMap=L.map('ccMap',{minZoom:4,maxBounds:[[18,-130],[52,-60]],maxBoundsViscosity:0.8});
-  ccMap.fitBounds([[41.2,-88.6],[32.0,-75.2]]);
+  // Neutral US center — no hardcoded market. Pins (lead addresses +
+  // analyzed properties) re-center the map via fitBounds when they land.
+  ccMap=L.map('ccMap').setView([39.8283,-98.5795],4);
   var ccBaseLayer=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'©OpenStreetMap',maxZoom:19}).addTo(ccMap);
   /* Fresh imagery (Dec 5, 2026 — Troy: Google Earth shows OLD pictures):
      Street / Satellite switcher — Esri World Imagery shows the house as
@@ -2838,18 +2933,6 @@ function ccMapZoom(market){
   _ccMapUserMoved=true;
   if(ccMap&&v)ccMap.setView([v[0],v[1]],v[2]);
 }
-/* Which pins may frame the initial view: pins within 3.5 degrees
-   (~240 miles) of a real market center. No market pins yet -> any
-   continental-US pin. Pure, so the harness can prove a stray
-   far-away pin can never drag the view to world zoom again. */
-function ccFrameDealPins(pinned){
-  var pts=(pinned||[]).map(function(p){return [Number(p.lat),Number(p.lng)];})
-    .filter(function(a){return isFinite(a[0])&&isFinite(a[1]);});
-  var centers=Object.keys(CC_MARKET_VIEWS).map(function(k){return CC_MARKET_VIEWS[k];});
-  var near=pts.filter(function(a){return centers.some(function(c){return Math.abs(a[0]-c[0])<=3.5&&Math.abs(a[1]-c[1])<=3.5;});});
-  if(near.length)return near;
-  return pts.filter(function(a){return a[0]>=24&&a[0]<=50&&a[1]>=-125&&a[1]<=-66;});
-}
 let _ccDealMarkers=[];
 var _ccMapState=null,_ccGeoRunId=0;
 function ccRenderDealPins(){
@@ -2863,10 +2946,7 @@ function ccRenderDealPins(){
     const label=[d.name,d.address].filter(Boolean).join(' — ')||'Deal';
     const m=L.marker([p.lat,p.lng]).addTo(ccMap).bindPopup(
       '<strong>'+esc(label)+'</strong><br>'+esc(ccpStageLabel(d.stageId))+' · '+esc(ccpMarketLabel(d.market))
-      +(ccpThreadLink(d)?'<br><a href="'+esc(ccpThreadLink(d))+'">Open thread →</a>':''),
-      /* Dec 10 live: popup left edge clipped by the zoom controls at
-         phone width — auto-pan keeps it inside, clear of the controls. */
-      {maxWidth:260,keepInView:true,autoPanPaddingTopLeft:[56,16],autoPanPaddingBottomRight:[16,16]});
+      +(ccpThreadLink(d)?'<br><a href="'+esc(ccpThreadLink(d))+'">Open thread →</a>':''));
     _ccDealMarkers.push(m);
   });
   const zoomBtns=' <span style="white-space:nowrap">'+CCP_MARKETS.map(function(m){
@@ -2881,13 +2961,7 @@ function ccRenderDealPins(){
   /* Follow the pins as they land — unless Troy has taken the map
      himself (dragged it or tapped a market), then leave his view. */
   if(_ccDealMarkers.length&&!_ccMapUserMoved){
-    var frame=ccFrameDealPins(st.pinned);
-    if(frame.length){
-      try{
-        if(ccMap.invalidateSize)ccMap.invalidateSize();
-        ccMap.fitBounds(L.latLngBounds(frame).pad(0.15),{maxZoom:11,padding:[20,20]});
-      }catch(e){}
-    }
+    try{ ccMap.fitBounds(L.latLngBounds(_ccDealMarkers.map(function(m){return m.getLatLng();})).pad(0.2)); }catch(e){}
   }
 }
 function updateMapPins(deals){
@@ -2968,22 +3042,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   loadCcBell();
   wireCcNotifPanel();
   refreshCcBuyerStat();
-  // Credit diet (Dec 10, 2026): bell every 60 s while VISIBLE (alerts
-  // stay fast; Refresh in the panel is always immediate), aggregates
-  // (board + stats) at most every 3 minutes, nothing while hidden,
-  // and an immediate catch-up the moment the tab comes back.
-  // loadAlerts renders from overviewCache, so it runs AFTER the
-  // overview lands instead of painting the previous cycle.
-  const ccOverviewTick=(force)=>{
-    if(document.hidden)return;
-    if(!force&&(Date.now()-__overviewFetchedAt)<CC_OVERVIEW_PERIODIC_MS)return;
-    Promise.resolve(loadOverview()).then(()=>loadAlerts()).catch(()=>{});
-  };
-  setInterval(()=>{ if(document.hidden)return; loadCcBell(); ccOverviewTick(false); },60000);
-  document.addEventListener('visibilitychange',()=>{
-    if(document.hidden)return;
-    loadCcBell(); ccOverviewTick(false);
-  });
+  // Refresh every 60s
+  setInterval(()=>{loadOverview();loadAlerts();loadCcBell();},60000);
   // ⌘K / Ctrl+K opens quick search; Esc closes overlays.
   document.addEventListener('keydown',function(e){
     if((e.metaKey||e.ctrlKey)&&String(e.key||'').toLowerCase()==='k'){

@@ -2723,7 +2723,15 @@ function dossierSection() {
   html += '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">' +
     '<button type="button" class="btn small primary" id="btnDossierBrief"' + (!addr || d.briefBusy ? ' disabled' : '') + '>🧠 ' + (d.brief ? 'Refresh brief' : 'Get brief') + '</button>' +
     '<button type="button" class="btn small" id="btnDossierToggle">' + (d.showTimeline ? 'Hide timeline' : 'Show timeline') + '</button>' +
+    '<button type="button" class="btn small" id="btnDossierRecord">' + (d.recording ? '⏹ Stop recording' : '🎙️ Record Walkthrough') + '</button>' +
+    '<label class="btn small" style="cursor:pointer">⬆ Upload audio<input type="file" id="dossierAudioFile" accept="audio/*" style="display:none"></label>' +
     '</div>';
+  (d.events || []).filter(function (e) { return e.meta && e.meta.status === 'pending'; }).forEach(function (e) {
+    var p = e.meta.proposed;
+    html += '<div style="border:1px solid #f5c542;border-radius:10px;padding:10px;margin:8px 0;font-size:12px"><b>🎙️ Voice note PROPOSED — your approval needed</b><div>' + esc(e.body || '') + '</div>' +
+      (p ? '<div>OLIVE recalc: repairs $' + Number(p.repairs).toLocaleString() + ' · MAO $' + Number(p.mao).toLocaleString() + ' · LAO $' + Number(p.lao).toLocaleString() + '</div>' : '') +
+      '<div style="display:flex;gap:8px;margin-top:6px"><button type="button" class="btn small primary" data-voice-approve="' + esc(e.id) + '">✅ Approve</button><button type="button" class="btn small" data-voice-reject="' + esc(e.id) + '">✖ Reject</button></div></div>';
+  });
   if (d.showTimeline) {
     if (d.busy) html += '<div class="note" style="margin-top:8px">Loading timeline…</div>';
     else if (d.events) {
@@ -2792,6 +2800,43 @@ async function saveDossierNote() {
     loadDossier();
   } catch (e) { toast('Note failed: ' + (e.message || e)); }
 }
+
+var dossierRecorder = null, dossierChunks = [];
+function dossierSendAudio(blob) {
+  var t = state.selectedThread;
+  var reader = new FileReader();
+  reader.onload = async function () {
+    var b64 = String(reader.result || '').split(',')[1] || '';
+    try {
+      await dossierFetch('', { action: 'voice-memo', address: dossierAddress(), phone: t ? t.phone : '', audioBase64: b64, mimeType: blob.type || 'audio/webm' });
+      toast('Voice note saved — proposed numbers await your approval.');
+      state.dossier.events = null; state.dossier.key = null; loadDossier();
+    } catch (e) { toast('Voice note failed: ' + (e.message || e)); }
+  };
+  reader.readAsDataURL(blob);
+}
+async function toggleDossierRecord() {
+  if (state.dossier.recording && dossierRecorder) { dossierRecorder.stop(); return; }
+  try {
+    var stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    dossierChunks = []; dossierRecorder = new MediaRecorder(stream);
+    dossierRecorder.ondataavailable = function (e) { if (e.data.size) dossierChunks.push(e.data); };
+    dossierRecorder.onstop = function () {
+      state.dossier.recording = false;
+      stream.getTracks().forEach(function (tr) { tr.stop(); });
+      renderContactPanel();
+      dossierSendAudio(new Blob(dossierChunks, { type: dossierRecorder.mimeType || 'audio/webm' }));
+    };
+    dossierRecorder.start(); state.dossier.recording = true; renderContactPanel();
+  } catch (e) { toast('Microphone blocked — use Upload audio instead.'); }
+}
+async function decideVoiceNote(id, decision) {
+  try {
+    await dossierFetch('', { action: 'voice-decide', address: dossierAddress(), id: id, decision: decision });
+    toast('Voice note ' + decision + 'd.');
+    state.dossier.events = null; state.dossier.key = null; loadDossier();
+  } catch (e) { toast('Decision failed: ' + (e.message || e)); }
+}
 function wireDossier() {
   var b = document.getElementById('btnDossierBrief');
   if (b) b.addEventListener('click', loadDossierBrief);
@@ -2803,6 +2848,12 @@ function wireDossier() {
   });
   var n = document.getElementById('btnDossierNote');
   if (n) n.addEventListener('click', saveDossierNote);
+  var rec = document.getElementById('btnDossierRecord');
+  if (rec) rec.addEventListener('click', toggleDossierRecord);
+  var up = document.getElementById('dossierAudioFile');
+  if (up) up.addEventListener('change', function (ev) { if (ev.target.files && ev.target.files[0]) dossierSendAudio(ev.target.files[0]); });
+  document.querySelectorAll('[data-voice-approve]').forEach(function (b) { b.addEventListener('click', function () { decideVoiceNote(b.getAttribute('data-voice-approve'), 'approve'); }); });
+  document.querySelectorAll('[data-voice-reject]').forEach(function (b) { b.addEventListener('click', function () { decideVoiceNote(b.getAttribute('data-voice-reject'), 'reject'); }); });
 }
 function allFieldsSection() {
   var t = state.selectedThread;
