@@ -218,3 +218,10 @@
 # timeout — same 26s budget as the other model/comps functions.
 [functions."gemini-comps"]
   timeout = 26
+
+# Second Brain CEO Audit (Dec 14, 2026): Sunday 8 PM EST = Mon 01:00
+# UTC. Daylight time it lands Sun 9 PM EDT (UTC schedules do not
+# follow DST) — accepted drift, manual Run Audit button any time.
+[functions."cc-ceo-audit-scheduled"]
+  schedule = "0 1 * * 1"
+  timeout = 26

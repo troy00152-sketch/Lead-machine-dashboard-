@@ -131,8 +131,8 @@ async function dealRoomEvents(address, event, collect) {
       if (collect) {
         if (!collect.numbers) collect.numbers = {};
         if (d.askingPrice) collect.numbers.asking = d.askingPrice;
-        if (d.arv) collect.numbers.arv = d.arv;
-        if (d.estRepairs) collect.numbers.repairs = d.estRepairs;
+        if (d.arv) { collect.numbers.arv = d.arv; collect.numbers.arvSource = 'Deal-room ARV (VICTORIA dispo package)'; }
+        if (d.estRepairs) { collect.numbers.repairs = d.estRepairs; collect.numbers.repairsSource = 'Verified deal repairs (deal room)'; }
       }
       const offers = await readJson(s, 'deal:' + id + ':offers');
       for (const o of Array.isArray(offers) ? offers : []) {
@@ -213,7 +213,7 @@ async function mergedTimeline(address, phone, event) {
       if (a.addressKey && a.addressKey !== lib.dossierKey(address)) continue;
       derived.push({ id: 'bid-' + a.id, at: a.at, type: 'buyer', source: 'victoria',
         title: 'Buyer ' + a.kind + ' — ' + (a.buyerName || a.buyerPhone || 'buyer'),
-        body: [money(a.amount), a.note].filter(Boolean).join(' · '), meta: { amount: a.amount, kind: a.kind } });
+        body: [money(a.amount), a.note].filter(Boolean).join(' · '), meta: { amount: a.amount, kind: a.kind, activityId: a.id, buyerPhone: a.buyerPhone || '', buyerName: a.buyerName || '' } });
     }
   }
   const seen = new Set();
@@ -226,12 +226,26 @@ async function mergedTimeline(address, phone, event) {
   all.sort((a, b) => (a.at || 0) - (b.at || 0));
   // numbers: deal-room + latest stored underwriting meta
   const numbers = Object.assign({}, collect.numbers || {});
+  let comps = [];
   for (const e of all) {
     if (e.type === 'underwriting' && e.meta) {
       for (const f of ['arv', 'repairs', 'mao', 'lao', 'asking']) if (e.meta[f]) numbers[f] = e.meta[f];
+      if (e.meta.arv) numbers.arvSource = 'OLIVE sold-comps run (saved)';
+      if (e.meta.repairs) numbers.repairsSource = 'Verified repairs (OLIVE/voice approved)';
+      if (Array.isArray(e.meta.comps) && e.meta.comps.length) comps = e.meta.comps;
     }
   }
-  return { address: stored.address || address, events: all.slice(-200), numbers, buyers, linkedPhones: [...phones] };
+  // Phase 3 numbers sync (Troy catch Dec 14: brief had ARV, Deal
+  // Sheet header blank): derive MAO/LAO from best verified ARV with
+  // Troy tiers. Repairs: verified deal repairs win, else $30K
+  // standard — source labeled, never invented comps.
+  if (Number(numbers.arv) > 0 && !(Number(numbers.mao) > 0)) {
+    const repairs = Number(numbers.repairs) > 0 ? Number(numbers.repairs) : 30000;
+    if (!(Number(numbers.repairs) > 0)) { numbers.repairs = repairs; numbers.repairsSource = 'Standard $30K repairs (not verified)'; }
+    const r = recalc(numbers.arv, repairs);
+    if (r) { numbers.mao = r.mao; numbers.lao = r.lao; numbers.maoSource = 'Troy tier math on ' + (numbers.arvSource || 'ARV on file'); }
+  }
+  return { address: stored.address || address, events: all.slice(-200), numbers, comps, buyers, linkedPhones: [...phones] };
 }
 
 // ---- brief ----
@@ -418,22 +432,130 @@ async function voiceDecide(address, body, event) {
   return { decided: true, status, underwriting };
 }
 
+// ---- Phase 3: SOP Copilot + CEO Audit ----
+function sopRole(event, requested) {
+  let user = null;
+  try { user = require('./cc-auth').userId(event); } catch (e) { user = null; }
+  if (user === 'irish') return 'cold-caller'; // forced, no financials
+  if (user === 'paula' && requested !== 'dispo' && requested !== 'cold-caller') return 'contracts';
+  if (lib.SOP_ROLES.includes(requested)) return requested;
+  return user === 'paula' ? 'contracts' : 'admin';
+}
+async function sopAsk(body, event) {
+  const role = sopRole(event, body.role);
+  const entries = await lib.sopLoad(event);
+  const hits = lib.sopSearch(entries, body.question || '', role, body.market || '');
+  const extractive = hits.length
+    ? hits.map((h) => '• ' + h.title + ': ' + h.body).join('\n')
+    : 'No SOP entry matches that yet. Ask Troy, then Save Winning Response so the team has it.';
+  let answer = extractive, source = 'sop-kb';
+  try {
+    const router = deps.router || require('./cc-model-router');
+    const result = await router.complete({
+      job: 'thread-summarize', engine: 'gemini',
+      messages: [
+        { role: 'system', content: 'You are the SOP Copilot for Direct Property Buyers. Answer ONLY from the SOP entries given, in plain steps. Role: ' + role + '. Never reveal contract purchase price or financials to cold-caller role. If entries do not cover it, say so. Sold comps only.' },
+        { role: 'user', content: 'Property context: ' + String(body.address || 'none') + '\nQuestion: ' + String(body.question || '').slice(0, 1000) + '\n\nSOP entries:\n' + extractive.slice(0, 8000) },
+      ], maxTokens: 700, timeoutMs: 20000,
+    });
+    if (result && result.ok && result.content) { answer = String(result.content).slice(0, 6000); source = 'gemini+sop-kb'; }
+  } catch (e) { /* extractive fallback */ }
+  return { role, answer, source, hits: hits.map((h) => ({ id: h.id, title: h.title, markets: h.markets, stage: h.stage })) };
+}
+async function runCeoAudit(event, opts) {
+  const now = Date.now(); const weekAgo = now - 7 * 24 * 3600 * 1000;
+  const deals = [];
+  try {
+    const s = store('deal-rooms', event);
+    const idx = await readJson(s, 'deal:index');
+    for (const id of (idx && Array.isArray(idx.ids) ? idx.ids.slice(-60) : [])) {
+      const d = await readJson(s, 'deal:' + id);
+      if (!d) continue;
+      const offers = await readJson(s, 'deal:' + id + ':offers');
+      deals.push({ id, address: d.address || '', asking: d.askingPrice || null, arv: d.arv || null,
+        repairs: d.estRepairs || null, createdAt: d.createdAt || d.updatedAt || 0,
+        offers: Array.isArray(offers) ? offers : [] });
+    }
+  } catch (e) { /* honest empty */ }
+  let buyers = {};
+  try { buyers = await lib.buyerActivityFor([], '', event); } catch (e) { buyers = {}; }
+  // buyerActivityFor with no address/phones returns {} — scan store
+  if (!Object.keys(buyers).length) {
+    try {
+      const bs = store('cc-buyer-activity', event);
+      if (typeof bs.list === 'function') {
+        const l = await bs.list();
+        for (const b of ((l && l.blobs) || []).filter((x) => x.key && x.key.startsWith('buyer:')).slice(0, 200)) {
+          const rec = await readJson(bs, b.key);
+          if (rec) buyers[b.key.replace(/^buyer:/, '')] = { buyerName: rec.buyerName || '', buyerPhone: rec.buyerPhone || '', activity: rec.activity || [], summary: lib.strikeSummary(rec.activity || []) };
+        }
+      }
+    } catch (e) { /* honest */ }
+  }
+  const allActs = [];
+  for (const k of Object.keys(buyers)) for (const a of (buyers[k].activity || [])) allActs.push(a);
+  const weekActs = allActs.filter((a) => (a.at || 0) >= weekAgo);
+  const bottlenecks = [];
+  for (const d of deals) {
+    const ageDays = d.createdAt ? Math.floor((now - d.createdAt) / 86400000) : null;
+    const contacted = new Set(allActs.filter((a) => a.addressKey === lib.dossierKey(d.address)).map((a) => a.buyerPhone || a.buyerName)).size;
+    if (ageDays != null && ageDays >= 10) bottlenecks.push(d.address + ': day ' + ageDays + ' of 15-day diligence window' + (ageDays >= 15 ? ' — PAST window' : ''));
+    if (contacted < 20) bottlenecks.push(d.address + ': ' + contacted + ' direct buyers logged (target 20 contacted)');
+    if (d.asking && d.arv) { const spreadNote = ''; }
+  }
+  if (!bottlenecks.length) bottlenecks.push('No deal-room bottlenecks found in stored data this week.');
+  const byKind = {};
+  for (const a of weekActs) byKind[a.kind] = (byKind[a.kind] || 0) + 1;
+  const roi = [
+    'Buyer activity this week: ' + weekActs.length + ' events (' + Object.entries(byKind).map(([k, v]) => k + ' ' + v).join(', ') + ').',
+    'Deal rooms on file: ' + deals.length + '. Asking total ' + (money(deals.reduce((t, d) => t + (Number(d.asking) || 0), 0)) || '$0') + '.',
+    'Market/source ROI needs lead-source + spend feeds not stored yet — honest gap, wire in next phase. No numbers invented.',
+  ];
+  const accuracy = [];
+  for (const d of deals) {
+    const bids = allActs.filter((a) => a.addressKey === lib.dossierKey(d.address) && a.kind === 'bid' && a.amount > 0);
+    if (d.arv || bids.length) accuracy.push(d.address + ': OLIVE/deal ARV ' + (money(d.arv) || 'none') + ', repairs ' + (money(d.repairs) || 'none')
+      + ', asking ' + (money(d.asking) || 'none') + ', buyer bids ' + (bids.length ? bids.map((b) => money(b.amount)).join('/') : 'none yet')
+      + (bids.length && d.asking ? ' — strike vs asking ' + money(Math.max.apply(null, bids.map((b) => b.amount)) - d.asking) : ''));
+  }
+  if (!accuracy.length) accuracy.push('No ARV/bid pairs stored yet — accuracy check fills as OLIVE runs and bids log.');
+  const top5 = [];
+  for (const d of deals.slice(0, 5)) top5.push('Work ' + d.address + ' — asking ' + (money(d.asking) || 'unset') + ', follow up every logged buyer, log every bid.');
+  while (top5.length < 5) top5.push(['Publish/verify seller markets before 11 AM window', 'Call top Proven Strike buyers on live deals', 'Run OLIVE sold comps on every warm lead missing ARV', 'Chase seller photos on warm leads over 48 hours', 'Review sealed threads — no re-texting sealed sellers'][top5.length]);
+  const audit = { id: 'audit-' + now, at: now, sections: { bottlenecks, roi, accuracy, top5: top5.slice(0, 5) },
+    email: { to: ['troy00152@gmail.com', 'Paula22571@yahoo.com'], status: 'draft-stored-not-sent', note: 'No safe tested email route wired for audit yet — stored + bell/phone alert. Send manually until mail route verified.' } };
+  try {
+    const s = store('cc-ceo-audit', event);
+    const hist = (await readJson(s, 'history')) || { audits: [] };
+    hist.audits = (hist.audits || []).concat([audit]).slice(-52);
+    await s.set('history', JSON.stringify(hist), { contentType: 'application/json' });
+    await s.set('latest', JSON.stringify(audit), { contentType: 'application/json' });
+  } catch (e) { audit.storeError = String((e && e.message) || e).slice(0, 160); }
+  if (!opts || opts.alert !== false) {
+    audit.alert = await lib.alertTroy({ address: 'Weekly CEO Audit', title: '📊 Weekly CEO & Operations Briefing ready', preview: top5[0] || '', url: '/command-center.html' }, event);
+  }
+  return audit;
+}
+
 exports.handler = async (event) => {
   try {
     if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: JSON_HEADERS, body: '' };
-    if (!isAdmin(event)) return unauth();
+    let earlyBody = {};
+    if (event.httpMethod === 'POST') { try { earlyBody = JSON.parse(event.body || '{}'); } catch (e) { earlyBody = {}; } }
+    const irishSop = earlyBody.action === 'sop-ask';
+    if (!isAdmin(event) && !(irishSop && (() => { try { return require('./cc-auth').isIrish(event); } catch (e) { return false; } })())) return unauth();
     if (event.httpMethod === 'GET') {
       const qs = event.queryStringParameters || {};
       const address = String(qs.address || '').trim();
       if (!address) return bad('address required');
       const t = await mergedTimeline(address, qs.phone || '', event);
-      return ok({ ok: true, address: t.address, events: t.events, numbers: t.numbers || {}, buyers: t.buyers || {}, linkedPhones: t.linkedPhones || [] });
+      return ok({ ok: true, address: t.address, events: t.events, numbers: t.numbers || {}, comps: t.comps || [], buyers: t.buyers || {}, linkedPhones: t.linkedPhones || [] });
     }
     if (event.httpMethod !== 'POST') return json(405, { error: 'Method not allowed' });
     let body;
     try { body = JSON.parse(event.body || '{}'); } catch (e) { return bad('Bad JSON body'); }
     const address = String(body.address || '').trim();
-    if (!address && body.action !== 'bid-list' && body.action !== 'seed-dec14') return bad('address required');
+    if (!address && !['bid-list','seed-dec14','sop-ask','sop-save','sop-list','audit-run','audit-latest','dedupe-bids'].includes(body.action)) return bad('address required');
     if (body.action === 'brief') {
       const brief = await buildBrief(address, body.phone || '', body.numbers || {}, event);
       return ok({ ok: true, brief });
@@ -493,6 +615,37 @@ exports.handler = async (event) => {
       const r = await voiceDecide(address, body, event);
       return ok({ ok: true, decided: r.decided, status: r.status, underwriting: r.underwriting || null });
     }
+    if (body.action === 'delete-bid') {
+      const r = await lib.deleteBuyerActivity(body.buyerPhone || '', body.buyerName || '', String(body.id || ''), event);
+      return ok({ ok: true, deleted: r.deleted });
+    }
+    if (body.action === 'dedupe-bids') {
+      const r = await lib.dedupeBuyerActivity(address || body.address || '', event);
+      return ok({ ok: true, removed: r.removed, kept: r.kept });
+    }
+    if (body.action === 'sop-ask') {
+      const r = await sopAsk(body, event);
+      return ok({ ok: true, role: r.role, answer: r.answer, source: r.source, hits: r.hits });
+    }
+    if (body.action === 'sop-list') {
+      const role = sopRole(event, body.role);
+      const entries = (await lib.sopLoad(event)).filter((e) => lib.sopVisible(e, role));
+      return ok({ ok: true, role, entries: entries.map((e) => ({ id: e.id, title: e.title, markets: e.markets, stage: e.stage, roles: e.roles })) });
+    }
+    if (body.action === 'sop-save') {
+      const saved = await lib.sopSave({ title: body.title, body: body.body, roles: body.roles, markets: body.markets, stage: body.stage }, event);
+      await lib.alertTroy({ address: 'SOP Copilot', title: '📚 Winning response saved to SOPs', preview: saved.title, url: '/command-center.html' }, event);
+      return ok({ ok: true, entry: saved });
+    }
+    if (body.action === 'audit-run') {
+      const audit = await runCeoAudit(event, {});
+      return ok({ ok: true, audit });
+    }
+    if (body.action === 'audit-latest') {
+      let latest = null;
+      try { latest = await readJson(store('cc-ceo-audit', event), 'latest'); } catch (e) { latest = null; }
+      return ok({ ok: true, audit: latest });
+    }
     if (body.action === 'delete-event') {
       const r = await lib.deleteEvent(address, String(body.id || ''), event);
       return ok({ ok: true, deleted: r.deleted });
@@ -508,6 +661,6 @@ exports._test = {
   setStore(name, fn) { deps.stores[name] = fn || null; },
   setRouter(r) { deps.router = r || null; },
   setGeminiAudio(fn) { deps.geminiAudio = fn || null; },
-  recalc, parseVoiceJson, voiceMemo, voiceDecide,
+  recalc, parseVoiceJson, voiceMemo, voiceDecide, sopAsk, sopRole, runCeoAudit,
   reset() { deps.stores = {}; deps.router = null; deps.geminiAudio = null; },
 };

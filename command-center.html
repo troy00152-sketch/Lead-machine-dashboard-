@@ -1899,20 +1899,27 @@ function renderDealSheet(sheet){
     +'<tr><td>Address</td><td>'+esc(sheet.address)+'</td></tr>'
     +(sheet.stage?'<tr><td>Stage</td><td>'+esc(sheet.stage)+'</td></tr>':'')
     +(sheet.score!=null?'<tr><td>Score</td><td>'+sheet.score+' · '+esc(sheet.scoreLabel)+'</td></tr>':'')
-    +'<tr><td>'+ccValueLabel(sheet.isLot)+(sheet.isLot&&sheet.lotAcres?' · '+Number(sheet.lotAcres).toFixed(2)+' acres':'')+'</td><td>'+moneyOrDash(sheet.arv)+' <span style="font-weight:400;color:var(--muted);font-size:11px">('+esc(sheet.arvSource)+')</span></td></tr>'
-    +'<tr><td>MAO'+(ccPlainMaoLabel(sheet.maoLabel)?' ('+esc(ccPlainMaoLabel(sheet.maoLabel))+')':'')+'</td><td>'+(sheet.listed?'— PASS —':moneyOrDash(sheet.mao))+'</td></tr>'
-    +'<tr><td>LAO (70% of MAO)</td><td>'+(sheet.listed?'— PASS —':moneyOrDash(sheet.lao))+'</td></tr>'
-    +(sheet.isLot?'<tr><td>Repairs</td><td>None — vacant lot</td></tr>':(sheet.repairsLabel?'<tr><td>Repairs</td><td>'+esc(sheet.repairsLabel)+'</td></tr>':''))
+    +'<tr><td>'+ccValueLabel(sheet.isLot)+(sheet.isLot&&sheet.lotAcres?' · '+Number(sheet.lotAcres).toFixed(2)+' acres':'')+'</td><td id="dsArv">'+moneyOrDash(sheet.arv)+' <span style="font-weight:400;color:var(--muted);font-size:11px">('+esc(sheet.arvSource)+')</span></td></tr>'
+    +'<tr><td>MAO'+(ccPlainMaoLabel(sheet.maoLabel)?' ('+esc(ccPlainMaoLabel(sheet.maoLabel))+')':'')+'</td><td id="dsMao">'+(sheet.listed?'— PASS —':moneyOrDash(sheet.mao))+'</td></tr>'
+    +'<tr><td>LAO (70% of MAO)</td><td id="dsLao">'+(sheet.listed?'— PASS —':moneyOrDash(sheet.lao))+'</td></tr>'
+    +(sheet.isLot?'<tr><td>Repairs</td><td>None — vacant lot</td></tr>':'<tr><td>Repairs</td><td id="dsRepairs">'+esc(sheet.repairsLabel||'Medium $30K')+'</td></tr>')
     +(sheet.contractValue?'<tr><td>Contract value</td><td>'+fmtMoney(sheet.contractValue)+'</td></tr>':'')
     +'</table>'
     +(sheet.listed?'<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:10px;padding:12px;font-size:13px;font-weight:800;color:#ff8080;margin:10px 0">⛔ PASS — Listed with a realtor — no offer</div>':'')
-    +'<div style="font-weight:700;margin:14px 0 6px">📊 Comps ('+sheet.comps.length+')</div>'
-    +'<table class="ds-table"><tr><td style="color:var(--muted)">Address</td><td style="color:var(--muted)">Date</td><td style="color:var(--muted)">Sale price</td></tr>'+compRows+'</table>'
+    +'<div style="font-weight:700;margin:14px 0 6px">📊 <span id="dsCompsTitle">Comps ('+sheet.comps.length+')</span> <button class="btn" id="dsAnalyzeBtn" style="margin-left:8px">🔎 Analyze (OLIVE sold comps)</button></div>'
+    +'<table class="ds-table"><tbody id="dsCompsBody"><tr><td style="color:var(--muted)">Address</td><td style="color:var(--muted)">Date</td><td style="color:var(--muted)">Sale price</td></tr>'+compRows+'</tbody></table>'
     +'<div style="font-weight:700;margin:14px 0 6px">🏘️ Local buyer matches</div>'
     +'<table class="ds-table"><tr><td style="color:var(--muted)">Buyer</td><td style="color:var(--muted)">Match</td><td style="color:var(--muted)">Avg purchase</td></tr>'+buyerRows+'</table>'
     +'<div style="font-size:11px;color:var(--muted);margin-top:10px">Made '+esc(new Date(sheet.generatedAt).toLocaleString())+' · Direct Property Buyers · '+(sheet.isLot?'Lot value is from sold lots, not houses.':'ARV is from 3 sold comps.')+' Buyers are matched by ZIP and town — their records carry no map pin, so no miles are guessed.</div>';
   const modal=document.getElementById('dealSheetBody');
   if(modal)modal.innerHTML=bodyHtml;
+  var ab=document.getElementById('dsAnalyzeBtn');
+  if(ab)ab.addEventListener('click',function(){
+    var inp=document.getElementById('subjAddr'); if(inp)inp.value=sheet.address;
+    closeDealSheet();
+    if(typeof analyzeSubject==='function')analyzeSubject();
+    var out=document.getElementById('subjResult'); if(out&&out.scrollIntoView)out.scrollIntoView({behavior:'smooth'});
+  });
   if(typeof sbMount==='function')sbMount(sheet);
   // Print-only copy: same facts, plain black-on-white.
   const printEl=document.getElementById('dealSheetPrint');
@@ -1981,7 +1988,10 @@ function sbRender(){
   if(d.showTimeline){
     if(!d.events)html+='<div style="font-size:12px;color:var(--muted)">Loading timeline…</div>';
     else html+='<div style="max-height:300px;overflow:auto">'+(d.events.length?d.events.slice().reverse().map(function(e){
-      return '<div style="font-size:12px;margin:6px 0;border-left:3px solid rgba(0,212,255,.4);padding-left:8px"><b>'+esc(e.title||e.type)+'</b> <span style="color:var(--muted)">'+esc(new Date(e.at||0).toLocaleString())+' · '+esc(e.source||'')+'</span>'+(e.body?'<div>'+esc(String(e.body).slice(0,300))+'</div>':'')+'</div>';
+      var del='';
+      if(e.meta&&e.meta.activityId)del=' <button class="mini-btn" data-sb-del-bid="'+esc(e.meta.activityId)+'" data-phone="'+esc(e.meta.buyerPhone||'')+'" data-name="'+esc(e.meta.buyerName||'')+'" title="Delete this bid entry">🗑</button>';
+      else if(e.id&&!/^(thread-|room-|offer-|walk-|photos-|bid-)/.test(e.id))del=' <button class="mini-btn" data-sb-del="'+esc(e.id)+'" title="Delete this dossier event">🗑</button>';
+      return '<div style="font-size:12px;margin:6px 0;border-left:3px solid rgba(0,212,255,.4);padding-left:8px"><b>'+esc(e.title||e.type)+'</b> <span style="color:var(--muted)">'+esc(new Date(e.at||0).toLocaleString())+' · '+esc(e.source||'')+'</span>'+del+(e.body?'<div>'+esc(String(e.body).slice(0,300))+'</div>':'')+'</div>';
     }).join(''):'<div style="font-size:12px;color:var(--muted)">No touchpoints logged yet.</div>')+'</div>';
     html+='<div style="display:flex;gap:8px;margin-top:8px"><input id="sbNoteInput" placeholder="Add dossier note…" style="flex:1"><button class="btn" id="sbNoteBtn">Save note</button></div>';
   }
@@ -2000,16 +2010,42 @@ function sbRender(){
   document.getElementById('sbBidBtn').addEventListener('click',sbLogBid);
   host.querySelectorAll('[data-sb-approve]').forEach(function(b){b.addEventListener('click',function(){sbDecide(b.getAttribute('data-sb-approve'),'approve');});});
   host.querySelectorAll('[data-sb-reject]').forEach(function(b){b.addEventListener('click',function(){sbDecide(b.getAttribute('data-sb-reject'),'reject');});});
+  host.querySelectorAll('[data-sb-del]').forEach(function(b){b.addEventListener('click',function(){if(confirm('Delete this dossier event?'))sbDeleteEvent(b.getAttribute('data-sb-del'),'event');});});
+  host.querySelectorAll('[data-sb-del-bid]').forEach(function(b){b.addEventListener('click',function(){if(confirm('Delete this bid entry?'))sbDeleteEvent(b.getAttribute('data-sb-del-bid'),'bid',b.getAttribute('data-phone'),b.getAttribute('data-name'));});});
+}
+function sbSyncHeader(numbers,comps){
+  var n=numbers||{};var set=function(id,html){var el=document.getElementById(id);if(el&&html)el.innerHTML=html;};
+  if(n.arv)set('dsArv',fmtMoney(n.arv)+' <span style="font-weight:400;color:var(--muted);font-size:11px">('+esc(n.arvSource||'On file')+')</span>');
+  if(n.mao)set('dsMao',fmtMoney(n.mao)+(n.maoSource?' <span style="font-weight:400;color:var(--muted);font-size:11px">('+esc(n.maoSource)+')</span>':''));
+  if(n.lao)set('dsLao',fmtMoney(n.lao));
+  if(n.repairs)set('dsRepairs',fmtMoney(n.repairs)+' <span style="font-weight:400;color:var(--muted);font-size:11px">('+esc(n.repairsSource||'')+')</span>');
+  if(comps&&comps.length){
+    set('dsCompsTitle','Comps ('+comps.length+') — saved sold comps');
+    var body=document.getElementById('dsCompsBody');
+    if(body)body.innerHTML='<tr><td style="color:var(--muted)">Address</td><td style="color:var(--muted)">Date</td><td style="color:var(--muted)">Sale price</td></tr>'
+      +comps.map(function(c){return '<tr><td>'+esc(c.address||'—')+'</td><td>'+esc(c.date||'')+'</td><td>'+fmtMoney(c.amount)+'</td></tr>';}).join('');
+  }
+  sbState.numbers=n;
 }
 async function sbLoad(){
-  try{var data=await sbFetch('?address='+encodeURIComponent(sbState.address));
+  try{
+    try{await sbFetch('',{action:'dedupe-bids',address:sbState.address});}catch(e){}
+    var data=await sbFetch('?address='+encodeURIComponent(sbState.address));
     sbState.events=data.events||[];sbState.buyers=data.buyers||{};sbState.error='';
+    sbSyncHeader(data.numbers||{},data.comps||[]);
   }catch(e){sbState.error=e.message||String(e);sbState.events=[];}
   sbRender();
 }
+async function sbDeleteEvent(id,kind,phone,name){
+  try{
+    if(kind==='bid')await sbFetch('',{action:'delete-bid',address:sbState.address,id:id,buyerPhone:phone||'',buyerName:name||''});
+    else await sbFetch('',{action:'delete-event',address:sbState.address,id:id});
+    await sbLoad();
+  }catch(e){sbState.error=e.message;sbRender();}
+}
 async function sbLoadBrief(){
   try{var sh=sbState.sheet||{};
-    var data=await sbFetch('',{action:'brief',address:sbState.address,numbers:{arv:sh.arv||null,mao:sh.mao||null,lao:sh.lao||null,contractPrice:sh.contractValue||null}});
+    var data=await sbFetch('',{action:'brief',address:sbState.address,numbers:Object.assign({},sbState.numbers||{},{arv:(sbState.numbers&&sbState.numbers.arv)||sh.arv||null,mao:(sbState.numbers&&sbState.numbers.mao)||sh.mao||null,lao:(sbState.numbers&&sbState.numbers.lao)||sh.lao||null,contractPrice:sh.contractValue||null})});
     sbState.brief=data.brief||null;sbState.error='';
   }catch(e){sbState.error=e.message||String(e);}
   sbRender();
@@ -2050,7 +2086,7 @@ function sbMount(sheet){
   var modal=document.getElementById('dealSheetBody');if(!modal||!sheet||!sheet.address)return;
   if(sbState.address!==sheet.address){sbState={address:sheet.address,events:null,brief:null,buyers:{},showTimeline:true,recorder:null,chunks:[],recording:false,error:'',sheet:sheet};}
   else sbState.sheet=sheet;
-  var host=document.createElement('div');host.id='sbDossier';modal.appendChild(host);
+  var host=document.createElement('div');host.id='sbDossier';modal.insertBefore(host,modal.firstChild);
   sbRender();sbLoad();
 }
 
@@ -3122,5 +3158,89 @@ document.addEventListener('DOMContentLoaded',()=>{
 });
 </script>
 <div id="ccToast" hidden></div>
+
+<!-- Second Brain Phase 3: SOP Copilot + CEO Audit (Dec 14, 2026) -->
+<div id="sb3Fab" style="position:fixed;right:14px;bottom:14px;z-index:900;display:flex;gap:8px">
+  <button id="sb3SopBtn" style="background:#0b2a4a;color:#fff;border:1px solid rgba(0,212,255,.5);border-radius:999px;padding:10px 14px;font-weight:800;cursor:pointer">📚 Ask SOP Copilot</button>
+  <button id="sb3AuditBtn" style="background:#0b2a4a;color:#fff;border:1px solid rgba(0,212,255,.5);border-radius:999px;padding:10px 14px;font-weight:800;cursor:pointer">📊 CEO Audit</button>
+</div>
+<div id="sb3Drawer" style="display:none;position:fixed;right:0;top:0;height:100%;width:min(440px,94vw);background:#0b1626;color:#e8f4ff;z-index:950;border-left:1px solid rgba(0,212,255,.4);box-shadow:-18px 0 48px rgba(0,0,0,.7);padding:16px;overflow:auto">
+  <div style="display:flex;justify-content:space-between;align-items:center"><b id="sb3Title">📚 SOP Copilot</b><button id="sb3Close" style="background:none;border:none;color:#fff;font-size:20px;cursor:pointer">✕</button></div>
+  <div id="sb3SopPane">
+    <div style="font-size:12px;color:#9db8d6;margin:8px 0">Role-based scripts &amp; objections. Keyword retrieval over the SOP knowledge base + Gemini. Cold Caller sees no financials/contracts. Dispo role is not Halima.</div>
+    <label style="font-size:12px">Role
+      <select id="sb3Role" style="width:100%;margin:4px 0 8px;padding:8px">
+        <option value="">Auto-detect (signed-in user)</option>
+        <option value="cold-caller">Cold Caller (Irish)</option>
+        <option value="dispo">Dispo &amp; Follow-Up</option>
+        <option value="contracts">Contracts, Title &amp; Compliance (Paula)</option>
+        <option value="admin">Admin / Managing Member (Troy)</option>
+      </select></label>
+    <input id="sb3Addr" placeholder="Property address (context, optional)" style="width:100%;padding:8px;margin-bottom:8px;box-sizing:border-box">
+    <textarea id="sb3Q" rows="3" placeholder="Ask: seller says price is firm, what do I say?" style="width:100%;padding:8px;box-sizing:border-box"></textarea>
+    <button id="sb3Ask" style="margin-top:8px;padding:10px 16px;font-weight:800;cursor:pointer">Ask SOP Copilot</button>
+    <div id="sb3Answer" style="white-space:pre-wrap;font-size:13px;margin-top:12px"></div>
+    <hr style="border-color:rgba(0,212,255,.25);margin:16px 0">
+    <b>Save Winning Response to SOPs</b>
+    <input id="sb3SaveTitle" placeholder="Title (e.g. Probate heir out of state)" style="width:100%;padding:8px;margin:8px 0;box-sizing:border-box">
+    <textarea id="sb3SaveBody" rows="3" placeholder="The exact winning response / edge-case handling…" style="width:100%;padding:8px;box-sizing:border-box"></textarea>
+    <button id="sb3Save" style="margin-top:8px;padding:10px 16px;font-weight:800;cursor:pointer">💾 Save Winning Response</button>
+    <div id="sb3SaveMsg" style="font-size:12px;margin-top:8px"></div>
+  </div>
+  <div id="sb3AuditPane" style="display:none">
+    <div style="font-size:12px;color:#9db8d6;margin:8px 0">Weekly CEO &amp; Operations Briefing — Sundays 8 PM ET (scheduled), stored here + bell/phone to Troy. Email to Troy + Paula is draft-stored until the mail route is verified.</div>
+    <button id="sb3RunAudit" style="padding:10px 16px;font-weight:800;cursor:pointer">▶ Run Audit now</button>
+    <button id="sb3LatestAudit" style="padding:10px 16px;font-weight:800;cursor:pointer">Latest audit</button>
+    <div id="sb3AuditOut" style="white-space:pre-wrap;font-size:13px;margin-top:12px"></div>
+  </div>
+</div>
+<script>
+(function(){
+  function el(id){return document.getElementById(id);}
+  function open(pane){el('sb3Drawer').style.display='block';
+    el('sb3SopPane').style.display=pane==='sop'?'block':'none';
+    el('sb3AuditPane').style.display=pane==='audit'?'block':'none';
+    el('sb3Title').textContent=pane==='sop'?'📚 SOP Copilot':'📊 CEO Audit';}
+  function close(){el('sb3Drawer').style.display='none';}
+  el('sb3SopBtn').addEventListener('click',function(){open('sop');});
+  el('sb3AuditBtn').addEventListener('click',function(){open('audit');});
+  el('sb3Close').addEventListener('click',close);
+  async function post(body){
+    var r=await fetch('/.netlify/functions/cc-dossier-api',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    var d=await r.json().catch(function(){return{};});
+    if(!r.ok||d.error)throw new Error(d.error||('Failed '+r.status));
+    return d;
+  }
+  el('sb3Ask').addEventListener('click',async function(){
+    el('sb3Answer').textContent='Asking…';
+    try{var d=await post({action:'sop-ask',role:el('sb3Role').value||undefined,question:el('sb3Q').value,address:el('sb3Addr').value});
+      el('sb3Answer').textContent='['+d.role+' · '+d.source+']\n'+d.answer;
+    }catch(e){el('sb3Answer').textContent='SOP Copilot unavailable: '+e.message;}
+  });
+  el('sb3Save').addEventListener('click',async function(){
+    try{var roles=el('sb3Role').value?[el('sb3Role').value]:['cold-caller','dispo','contracts','admin'];
+      var d=await post({action:'sop-save',title:el('sb3SaveTitle').value,body:el('sb3SaveBody').value,roles:roles});
+      el('sb3SaveMsg').textContent='Saved: '+d.entry.title;
+    }catch(e){el('sb3SaveMsg').textContent='Save failed: '+e.message;}
+  });
+  function renderAudit(a){
+    if(!a){el('sb3AuditOut').textContent='No audit stored yet — Run Audit now.';return;}
+    var s=a.sections||{};
+    el('sb3AuditOut').textContent='Weekly CEO & Operations Briefing — '+new Date(a.at).toLocaleString()
+      +'\n\n1) Pipeline Bottlenecks & At-Risk Deals\n'+(s.bottlenecks||[]).map(function(x){return'• '+x;}).join('\n')
+      +'\n\n2) Market & Channel ROI\n'+(s.roi||[]).map(function(x){return'• '+x;}).join('\n')
+      +'\n\n3) Underwriting & Dispo Accuracy (OLIVE vs walkthrough vs buyer offers)\n'+(s.accuracy||[]).map(function(x){return'• '+x;}).join('\n')
+      +'\n\n4) Top 5 Monday Morning Priority Actions\n'+(s.top5||[]).map(function(x,i){return(i+1)+'. '+x;}).join('\n')
+      +'\n\nEmail: '+((a.email&&a.email.status)||'')+' — '+((a.email&&a.email.note)||'');
+  }
+  el('sb3RunAudit').addEventListener('click',async function(){
+    el('sb3AuditOut').textContent='Running audit…';
+    try{var d=await post({action:'audit-run'});renderAudit(d.audit);}catch(e){el('sb3AuditOut').textContent='Audit failed: '+e.message;}
+  });
+  el('sb3LatestAudit').addEventListener('click',async function(){
+    try{var d=await post({action:'audit-latest'});renderAudit(d.audit);}catch(e){el('sb3AuditOut').textContent='Load failed: '+e.message;}
+  });
+})();
+</script>
 </body>
 </html>

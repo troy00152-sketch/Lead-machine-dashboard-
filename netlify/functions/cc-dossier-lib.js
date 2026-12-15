@@ -56,7 +56,7 @@ function dossierKey(address) {
   return 'addr:' + n;
 }
 
-const deps = { storeFactory: null, notifStoreFactory: null, push: null, buyerStoreFactory: null };
+const deps = { storeFactory: null, notifStoreFactory: null, push: null, buyerStoreFactory: null, sopStoreFactory: null };
 function makeStore(name, factory, event) {
   if (factory) return factory();
   if (!blobs) throw new Error('The @netlify/blobs module is not installed.');
@@ -244,6 +244,11 @@ async function logBuyerActivity(input, event) {
   const cur = (await readJson(s, key)) || { buyerName: rec.buyerName, buyerPhone: rec.buyerPhone, activity: [] };
   if (!Array.isArray(cur.activity)) cur.activity = [];
   if (cur.activity.some((a) => a && a.id === rec.id)) return { record: rec, deduped: true };
+  // Phase 3 dedupe: identical kind+amount+address within 5 minutes is
+  // one bid logged twice (Dec 14 0985 reload-lag duplicate), not two.
+  const dupe = cur.activity.find((a) => a && a.kind === rec.kind && a.addressKey === rec.addressKey
+    && Number(a.amount || 0) === Number(rec.amount || 0) && Math.abs((a.at || 0) - rec.at) <= 5 * 60 * 1000);
+  if (dupe) return { record: dupe, deduped: true, duplicateOf: dupe.id };
   cur.activity.push(rec);
   cur.activity.sort((a, b) => (a.at || 0) - (b.at || 0));
   if (cur.activity.length > 500) cur.activity = cur.activity.slice(-500);
@@ -299,16 +304,123 @@ async function buyerActivityFor(phones, address, event) {
   return out;
 }
 
+// ---- Phase 3: bid delete/dedupe cleanup ----
+async function deleteBuyerActivity(buyerPhone, buyerName, id, event) {
+  const key = buyerKeyOf({ buyerPhone, buyerName });
+  if (!key || !id) return { deleted: false };
+  const s = buyerStore(event);
+  const cur = await readJson(s, key);
+  if (!cur || !Array.isArray(cur.activity)) return { deleted: false };
+  const before = cur.activity.length;
+  cur.activity = cur.activity.filter((a) => a && a.id !== id);
+  if (cur.activity.length === before) return { deleted: false };
+  cur.updatedAt = Date.now();
+  await writeJson(s, key, cur);
+  return { deleted: true, count: cur.activity.length };
+}
+// Remove identical kind+amount+address bids within 5 min, keep earliest.
+async function dedupeBuyerActivity(address, event) {
+  const s = buyerStore(event);
+  const idx = address ? await readJson(s, 'addr-index:' + (dossierKey(address) || '')) : null;
+  let keys = idx && Array.isArray(idx.buyers) ? idx.buyers : [];
+  if (!keys.length && typeof s.list === 'function') {
+    try { const l = await s.list(); keys = ((l && l.blobs) || []).map((b) => b.key).filter((k) => k && k.startsWith('buyer:')); } catch (e) { keys = []; }
+  }
+  let removed = 0; const kept = [];
+  for (const key of keys) {
+    const cur = await readJson(s, key);
+    if (!cur || !Array.isArray(cur.activity)) continue;
+    const sorted = cur.activity.slice().sort((a, b) => (a.at || 0) - (b.at || 0));
+    const out = [];
+    for (const a of sorted) {
+      const dup = out.find((b) => b.kind === a.kind && b.addressKey === a.addressKey
+        && Number(b.amount || 0) === Number(a.amount || 0) && Math.abs((b.at || 0) - (a.at || 0)) <= 5 * 60 * 1000);
+      if (dup) { removed++; } else { out.push(a); kept.push(a.id); }
+    }
+    if (out.length !== cur.activity.length) { cur.activity = out; cur.updatedAt = Date.now(); await writeJson(s, key, cur); }
+  }
+  return { removed, kept: kept.length };
+}
+
+// ---- Phase 3: SOP knowledge base ----
+// Seeded from Troy's locked rules. Roles: cold-caller (Irish, no
+// financials/contracts), dispo (NOT Halima), contracts (Paula),
+// admin (Troy, all). Retrieval = keyword scoring + Gemini in api
+// (embeddings not available in Blobs; honest label in UI).
+const SOP_SEED = [
+  { id:'sop-first-text', roles:['cold-caller','dispo','admin'], markets:['IN','NC','AL','FL'], stage:'first-touch', title:'First text rules', body:'First name only. No "Buyers", no company name, no drive-by claim. "Hi {name}, Alex. I came across…" Ends "reply OUT to opt out" appended at send. Mobile numbers only in text lanes; landline/untyped goes to email if one exists. Never drop zips. Buyer-tagged contacts never get seller SMS.' },
+  { id:'sop-qualification', roles:['cold-caller','admin'], markets:['IN','NC','AL','FL'], stage:'qualification', title:'Cold caller qualification checklist', body:'Motivation first, one question at a time, condition before any number. Confirm: owner/decision maker, timeline, condition (roof/HVAC ages exact), occupancy, price expectation (pull seller price first). Red-flag disqualifiers: condos, townhomes, mobile homes, red tags, flood zones, failed perc tests. Listed with a realtor = PASS, no offer. Seller picks the call time — offer 4 spread times, never book a time they did not pick.' },
+  { id:'sop-objections-seller', roles:['cold-caller','dispo','admin'], markets:['IN','NC','AL','FL'], stage:'objection', title:'Seller objection responses', body:'"Too low": hold the line, restate condition math, never chase. Firm price: one walkaway, then silence. Have-offer/under-contract: respect it, silence + seal, never offer call times. Death in family: one condolence, then seal. Plain "No" seals; a "no" answering a live question stays live. Never say "too far apart" without numbers. Never bundle condition questions with booking times.' },
+  { id:'sop-underwriting', roles:['dispo','contracts','admin'], markets:['IN','NC','AL','FL'], stage:'underwriting', title:'OLIVE underwriting standards', body:'Sold comps only, exact bed/bath first, never invent. Repairs $30,000 standard on houses unless verified otherwise; $0 lots. MAO = (ARV − repairs) × tier: 70% under $120K, 80% $120–220K, 81.5% $220–300K, 82.9% $300–400K, 84.9% $400K+. LAO = 70% of MAO. $10,000–$15,000 minimum assignment + $749 admin fee is the target floor (flag below, Troy decides). Zero condos/townhomes/mobile/red tags/flood/failed perc.' },
+  { id:'sop-dispo', roles:['dispo','admin'], markets:['IN','NC','AL','FL'], stage:'dispo', title:'Dispo / VICTORIA buyer rules', body:'Direct end buyers only — zero wholesalers. Verify phone + buy box; proof of funds + earnest money before lock; offer before walk/lockbox (Troy exceptions only). Buyer outreach NEVER discloses underlying contract purchase price, assignment fee, or Troy cell. One blast text: real front photo + asking + ARV + room link. No buyer blast without opt-in — call instead; "send me the info" permits that text. Rank by Proven Strike Range and bid-to-close, not buy-box tags alone.' },
+  { id:'sop-contracts', roles:['contracts','admin'], markets:['IN','NC','AL','FL'], stage:'contracts', title:'Contracts & legal description hard lock', body:'No contract leaves without the legal description rendered in the document: pull it (property detail + county cross-check), set it before creating, read the created document back to prove it rendered. Paula signs for Fitness Lead Machine LLC; Troy name/address/email/phone never on contracts. Seller contracts never name the title company ("of Buyer\'s choice"); assignment may. No exploding-offer clause. One seller = Seller 1 only. Signing link goes straight to sign, no password. Assignment fee disclosed in agreement Section 2, $749 admin fee its own line.' },
+  { id:'sop-title-in', roles:['contracts','admin'], markets:['IN'], stage:'title', title:'Indiana title/closing checklist', body:'Indianapolis: Momentum Title, Meridian backup. Marion County legal description cross-check via gis.indy.gov Parcel layer LEGAL_DESCRIPTION_ by STATEPARCELNUMBER. Indiana solicitation sentence stays OUT of all texts until Troy approves it back. Confirm municipal/code liens and tax payoff before closing.' },
+  { id:'sop-title-nc', roles:['contracts','admin'], markets:['NC'], stage:'title', title:'North Carolina title/closing checklist', body:'Greenville/Carolina: Innovative Closing. Confirm deed signer authority (probate heirs, LLC members), tax payoff, municipal liens. Carolina seller market runs Mon–Sat 11 AM–5 PM ET sends, never Sundays.' },
+  { id:'sop-title-fl', roles:['contracts','admin'], markets:['FL'], stage:'title', title:'Florida title/closing checklist', body:'Jacksonville: Mockingbird Title, Marina backup. Never Title Company of Florida, never Empora. Confirm vacant-at-closing in writing, tax split agreed in writing before closing, lockbox/access only after offer + POF + EMD.' },
+  { id:'sop-title-al', roles:['contracts','admin'], markets:['AL'], stage:'title', title:'Alabama title/closing checklist', body:'Alabama Act 2023-201: three written disclosures, Troy language verbatim (~/workspace/alabama-contracts/), formatting only. Locked deal gets Alabama closing-attorney sign-off. Magic City + Battles Law: confirm fees/sign-off on first deal. Birmingham sends start 11 AM Central.' },
+  { id:'sop-title-oh-mo', roles:['contracts','admin'], markets:['OH','MO'], stage:'title', title:'Ohio / Missouri (inactive markets)', body:'Dayton OH and Kansas City MO are PAUSED/inactive. No SMS to Dayton until FTC registry covers 937 + Ohio SB 155 disclosure handled. Do not open these markets without Troy word. Checklists here are reference only.' },
+  { id:'sop-compliance', roles:['cold-caller','dispo','contracts','admin'], markets:['IN','NC','AL','FL','OH','MO'], stage:'compliance', title:'Compliance & sealing rules', body:'Seal (silence + DND + dnc): booked, have-offer, listed, sold/not-my-property, don\'t-want-to-sell, firm price after one walkaway, $500K+ ask, ask over 2× MAO, stop-sign emoji, wrong number, hostile/legal. Bad numbers (30003/30005) tag bad-number, never re-text, never DND. Bot replies 8 AM–9 PM. Cold sends Mon–Sat 11–5 ET, never Sundays. Amber texts sellers only, never buyer lines; Sam voice inbound only, never texts.' },
+];
+const SOP_ROLES = ['cold-caller', 'dispo', 'contracts', 'admin'];
+function sopVisible(entry, role) {
+  if (role === 'admin') return true;
+  return (entry.roles || []).includes(role);
+}
+function sopSearch(entries, query, role, market) {
+  const q = String(query || '').toLowerCase();
+  const terms = q.split(/[^a-z0-9]+/).filter((t) => t.length > 2);
+  return (entries || []).filter((e) => sopVisible(e, role))
+    .map((e) => {
+      const hay = (e.title + ' ' + e.body + ' ' + (e.markets || []).join(' ') + ' ' + e.stage).toLowerCase();
+      let score = 0;
+      for (const t of terms) if (hay.includes(t)) score += hay.split(t).length - 1;
+      if (market && (e.markets || []).includes(String(market).toUpperCase())) score += 2;
+      return { entry: e, score };
+    })
+    .filter((x) => x.score > 0 || !terms.length)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 6)
+    .map((x) => x.entry);
+}
+async function sopLoad(event) {
+  const s = makeStore('cc-sop-kb', deps.sopStoreFactory, event);
+  const rec = await readJson(s, 'entries');
+  const saved = rec && Array.isArray(rec.entries) ? rec.entries : [];
+  const ids = new Set(saved.map((e) => e.id));
+  return SOP_SEED.filter((e) => !ids.has(e.id)).concat(saved);
+}
+async function sopSave(entry, event) {
+  const s = makeStore('cc-sop-kb', deps.sopStoreFactory, event);
+  const rec = (await readJson(s, 'entries')) || { entries: [] };
+  if (!Array.isArray(rec.entries)) rec.entries = [];
+  const clean = {
+    id: entry.id || ('sop-' + crypto.randomUUID()),
+    roles: (entry.roles || ['admin']).filter((r) => SOP_ROLES.includes(r)),
+    markets: (entry.markets || []).map((m) => String(m).toUpperCase().slice(0, 2)).slice(0, 8),
+    stage: String(entry.stage || 'general').slice(0, 40),
+    title: String(entry.title || 'Winning response').slice(0, 160),
+    body: String(entry.body || '').slice(0, 4000),
+    savedAt: Date.now(), source: 'troy-winning-response',
+  };
+  if (!clean.body) throw new Error('SOP body required');
+  if (!clean.roles.length) clean.roles = ['admin'];
+  rec.entries = rec.entries.filter((e) => e.id !== clean.id).concat([clean]).slice(-500);
+  await writeJson(s, 'entries', rec);
+  return clean;
+}
+
 module.exports = {
   STORE_NAME, EVENT_TYPES, MAX_EVENTS,
   normalizeAddress, dossierKey, cleanEvent,
   loadDossier, appendEvent, deleteEvent, alertTroy, linkPhone, updateEventMeta,
   logBuyerActivity, buyerActivityFor, strikeSummary, buyerKeyOf, phoneKeyOf, BID_KINDS,
+  deleteBuyerActivity, dedupeBuyerActivity, SOP_SEED, SOP_ROLES, sopSearch, sopVisible, sopLoad, sopSave,
   _test: {
     setStoreFactory(fn) { deps.storeFactory = fn || null; },
     setNotifStoreFactory(fn) { deps.notifStoreFactory = fn || null; },
     setPush(p) { deps.push = p || null; },
     setBuyerStoreFactory(fn) { deps.buyerStoreFactory = fn || null; },
-    reset() { deps.storeFactory = null; deps.notifStoreFactory = null; deps.push = null; deps.buyerStoreFactory = null; },
+    setSopStoreFactory(fn) { deps.sopStoreFactory = fn || null; },
+    reset() { deps.storeFactory = null; deps.notifStoreFactory = null; deps.push = null; deps.buyerStoreFactory = null; deps.sopStoreFactory = null; },
   },
 };
