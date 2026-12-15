@@ -1051,6 +1051,25 @@ function assignmentDisplayHtml(text, opts) {
   });
   return out.join('\n\n');
 }
+
+/* Purchase display (Troy Dec 15: bolding like GoHighLevel original —
+   numbered ALL-CAPS sections, bold labels, bold money). Display only. */
+function purchaseDisplayHtml(text) {
+  function e(x) { return String(x == null ? '' : x).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var out = [];
+  String(text || '').split('\n').forEach(function (line) {
+    var t = line.trim(); if (!t) return;
+    var html = e(t).replace(/(\$[\d,]+(?:\.\d{2})?)/g, '<b class="doc-money">$1</b>');
+    if (/^\d+\. [A-Z][A-Z &\-\/()"“”]+:/.test(t) || /^(PARTIES:|SIGNATURES & EXECUTION|BUYER:|SELLER:)$/.test(t)) {
+      var idx = html.indexOf(':');
+      html = idx >= 0 ? '<b class="doc-sec">' + html.slice(0, idx + 1) + '</b>' + html.slice(idx + 1) : '<b class="doc-sec">' + html + '</b>';
+    } else if (/^[A-Z][A-Za-z &\-\/()]{2,50}:/.test(t)) {
+      html = html.replace(/^([^:]{2,60}:)/, '<b class="doc-sec">$1</b>');
+    }
+    out.push(html);
+  });
+  return out.join('\n\n');
+}
 /* ==/PURE== */
 </script>
 
@@ -1267,7 +1286,7 @@ function detailHtml(d) {
     } else {
       var parts = splitAgreementTitle(ct.text);
       if (parts.title) html += '<div class="doc-title">' + esc(parts.title) + '</div>';
-      html += '<div class="doctext">' + esc(parts.rest) + '</div>';
+      html += '<div class="doctext">' + purchaseDisplayHtml(parts.rest) + '</div>';
     }
   }
   // Edit the contract fields here (price / EMD / APN / legal /
@@ -1312,7 +1331,7 @@ function templateDetailHtml(t) {
     } else {
       var parts = splitAgreementTitle(ct.text);
       if (parts.title) html += '<div class="doc-title">' + esc(parts.title) + '</div>';
-      html += '<div class="doctext">' + esc(parts.rest) + '</div>';
+      html += '<div class="doctext">' + purchaseDisplayHtml(parts.rest) + '</div>';
     }
     html += '<p><button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download template</button></p>';
   }

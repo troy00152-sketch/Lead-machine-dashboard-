@@ -106,6 +106,25 @@
     });
     return out.join('\n\n');
   }
+
+/* Purchase display (Troy Dec 15: bolding like GoHighLevel original —
+   numbered ALL-CAPS sections, bold labels, bold money). Display only. */
+function purchaseDisplayHtml(text) {
+  function e(x) { return String(x == null ? '' : x).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var out = [];
+  String(text || '').split('\n').forEach(function (line) {
+    var t = line.trim(); if (!t) return;
+    var html = e(t).replace(/(\$[\d,]+(?:\.\d{2})?)/g, '<b class="doc-money">$1</b>');
+    if (/^\d+\. [A-Z][A-Z &\-\/()"“”]+:/.test(t) || /^(PARTIES:|SIGNATURES & EXECUTION|BUYER:|SELLER:)$/.test(t)) {
+      var idx = html.indexOf(':');
+      html = idx >= 0 ? '<b class="doc-sec">' + html.slice(0, idx + 1) + '</b>' + html.slice(idx + 1) : '<b class="doc-sec">' + html + '</b>';
+    } else if (/^[A-Z][A-Za-z &\-\/()]{2,50}:/.test(t)) {
+      html = html.replace(/^([^:]{2,60}:)/, '<b class="doc-sec">$1</b>');
+    }
+    out.push(html);
+  });
+  return out.join('\n\n');
+}
   function signerHtml(s) {
     if (s.role === 'buyer') {
       return '<div class="signer reserved"><h3>' + esc(s.label || 'Buyer — Fitness Lead Machine LLC') + '</h3>' +
@@ -167,7 +186,7 @@
     if (doc.kind === 'assignment') {
       document.getElementById('contractText').innerHTML = assignmentDisplayHtml(doc.contractText);
     } else {
-      document.getElementById('contractText').textContent = stripTitle(doc.contractText);
+      document.getElementById('contractText').innerHTML = purchaseDisplayHtml(stripTitle(doc.contractText));
     }
     document.getElementById('contractCard').style.display = 'block';
     document.getElementById('signCard').style.display = 'block';
