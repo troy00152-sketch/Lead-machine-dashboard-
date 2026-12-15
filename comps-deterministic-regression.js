@@ -31,7 +31,7 @@ ok(JSON.stringify(t1) === JSON.stringify(t2), 'thin identical across surface fac
   const b = await call({ address: '2224 W 44th St, Jacksonville, FL', beds: 2, baths: 1, sqft: 888 }, 123000);
   const c = await call({ address: '2224 West 44th Street, Jacksonville, FL 32209' }, 88000);
   ok(a.thin && a.arv === 110000 && a.doNotStamp, 'deal-room 110 wins poisoned 88, thin');
-  ok(a.arv === b.arv && b.arv === c.arv && a.mode === b.mode && b.cached && c.cached, 'surfaces/repeats identical thin');
+  ok(a.arv === b.arv && a.mode === b.mode && !b.cached && c.thin && c.doNotStamp && !c.cached, 'thin never cached — Gemini/feed retries next run (Troy Dec 15)');
   ok(a.subject.beds === 2 && a.subject.sqft === 888, 'canonical facts 2/1/888');
   console.log('comps-deterministic ' + n + '/' + n + ' PASS');
 })().catch(e => { console.error(e); process.exit(1); });

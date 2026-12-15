@@ -1079,6 +1079,7 @@ function rowHtml(d) {
     .map(function (r) { return String((r && r.contactName) || '').trim(); })
     .filter(function (n) { return n && n !== seller.name; });
   var status = String(d.status || '');
+  if (d.kind === 'assignment' && d.draft === false && status === 'draft') status = 'sent';
   // Sent comes from the enriched createdAt; Viewed comes from the
   // enriched viewedAt — the document's updatedAt, which is the view
   // event only when the document is viewed and no recipient has

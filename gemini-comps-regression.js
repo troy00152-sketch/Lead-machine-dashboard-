@@ -145,7 +145,7 @@ check('rentcast: gemini flow never calls RentCast', !gcSrc.includes('rentcast') 
   delete process.env.GEMINI_API_KEY;
   const res = await g.handler({ httpMethod: 'POST', body: JSON.stringify({ subject, sales: [] }) });
   const body = JSON.parse(res.body);
-  check('handler: no sales + no grounding = no_sales labeled', body.status === 'no_sales' && body.mode === 'none');
+  check('handler: no sales + no key = honest thin, nothing invented/stamped', body.thin === true && body.doNotStamp === true && body.anchorCount === 0);
   const res2 = await g.handler({ httpMethod: 'POST', body: JSON.stringify({ sales }) });
   check('handler: missing address 400', res2.statusCode === 400);
   const resL = await g.handler({ httpMethod: 'POST', body: JSON.stringify({ mode: 'listing', subject: { address: '1622 S State Ave, Indianapolis, IN 46203' } }) });
