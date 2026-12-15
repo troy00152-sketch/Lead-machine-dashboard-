@@ -3773,18 +3773,19 @@ function panelGeminiHtml(g) {
    format as index.html — in-thread and Comps tab render SAME numbers
    per address+repairs this session, never 165/171/175K by button. */
 function panelGeminiCacheKeyV2(addr, repairs){
-  return 'ccGeminiCompsCacheV3conservative:' + new Date().toISOString().slice(0,10) + ':' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
+  return 'ccGeminiCompsCacheV4shared:' + new Date().toISOString().slice(0,10) + ':' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
 }
 function panelGeminiCacheGet(addr, repairs){
   try{
     var raw = localStorage.getItem(panelGeminiCacheKeyV2(addr, repairs));
     if(!raw) return null;
     var c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || Date.now() - c.ts > 24*60*60*1000) return null;
+    if(!c || !c.d || c.d.status !== 'ok' || c.d.doNotStamp || (c.d.anchorCount!=null&&c.d.anchorCount<1) || Date.now() - c.ts > 24*60*60*1000) return null;
     return c;
   }catch(e){ return null; }
 }
 function panelGeminiCacheSet(addr, repairs, d, fallback){
+  if(!d || d.doNotStamp || (d.anchorCount!=null&&d.anchorCount<1)) return; /* 0-anchor never saved */
   try{ localStorage.setItem(panelGeminiCacheKeyV2(addr, repairs), JSON.stringify({ ts: Date.now(), d: d, fallback: !!fallback })); }catch(e){}
 }
 
@@ -3795,6 +3796,7 @@ function panelGeminiCacheSet(addr, repairs, d, fallback){
 async function panelStampGeminiFallback(out, d, runPhone){
   try{
     if(!out || !d || d.status !== 'ok' || !d.arv || !d.mao || !d.lao) return;
+    if(d.doNotStamp || (d.anchorCount!=null&&d.anchorCount<1)) return; /* 0-anchor never stamps — prior ARV headline stands */
     /* Stamp whenever verified numbers did NOT stamp (thin/norecord/
        error/cap, sales or not) — Dec 12 live: sales existed so
        geminiFallback was false and/or out.arv was set thin, gate

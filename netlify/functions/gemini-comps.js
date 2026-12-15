@@ -258,13 +258,14 @@ function parseListing(l) {
     sourceUrl: /^https?:\/\//.test(String(l.sourceUrl || '')) ? String(l.sourceUrl).slice(0, 400) : '',
   };
 }
+const DIR = { west: 'w', east: 'e', north: 'n', south: 's', northwest: 'nw', northeast: 'ne', southwest: 'sw', southeast: 'se' };
 const SUFFIX = { street: 'st', st: 'st', avenue: 'ave', ave: 'ave', place: 'pl', pl: 'pl', road: 'rd', rd: 'rd', drive: 'dr', dr: 'dr', lane: 'ln', ln: 'ln', court: 'ct', ct: 'ct', boulevard: 'blvd', blvd: 'blvd', circle: 'cir', cir: 'cir', trail: 'trl', parkway: 'pkwy', highway: 'hwy', terrace: 'ter', way: 'way' };
 function normAddress(addr) {
   const raw = String(addr || '').toLowerCase();
   const zipM = raw.match(/\b(\d{5})(?:-\d{4})?\b/);
   const streetPart = raw.split(',')[0];
   const toks = streetPart.replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
-    .map((t) => SUFFIX[t] || t);
+    .map((t) => SUFFIX[t] || DIR[t] || t);
   return { key: toks.join(' '), number: toks[0] || '', zip: zipM ? zipM[1] : '' };
 }
 function exactAddressMatch(a, b) {
@@ -349,6 +350,7 @@ function guardRead(read, subjectAddress, sales, opts){
     if(hit&&hit.distressed){dropped.push(b.address+' (distressed-context — cannot anchor)');return;}
     if(hit&&hit.sqft>0&&areaPpsf>0&&(hit.amount/hit.sqft)<0.5*areaPpsf){dropped.push(b.address+' (fixer/distressed outlier vs area — cannot anchor)');return;}
     if(read.arv>0&&amt>0&&amt<0.55*read.arv){dropped.push(b.address+' (fixer/distressed outlier vs ARV — cannot anchor)');return;}
+    if(/fixer|unrenovated|as[- ]is|fire[- ]damag|distressed|needs (full|major) (rehab|work)|teardown/i.test(String(b.why||''))){dropped.push(b.address+' (not renovated retail — context only, cannot anchor)');return;}
     if(hit&&!b.sqft)b.sqft=hit.sqft||null;
     kept.push(b);
   });
@@ -678,6 +680,66 @@ function json(statusCode, headers, obj) {
   return { statusCode, headers, body: JSON.stringify(obj) };
 }
 
+
+/* SHARED COMPS CACHE (Dec 15, 2026 live mismatch): Deal Sheet 2224
+   ARV $95K 0 anchors vs Conversations $115K 3 anchors same house —
+   surfaces called Gemini separately, nondeterministic. ONE shared
+   Blobs cache keyed normalized address + bed/bath + ET day: every
+   surface (Deal Sheet/Conversations/Quick Offer/Comps tab) reads/
+   writes the SAME result same day, identical ARV + anchors.
+   0-anchor reads are NEVER cached or stamped. */
+let blobsMod = null;
+try { blobsMod = require('@netlify/blobs'); } catch (e) { blobsMod = null; }
+let cacheStoreOverride = null;
+function compsCacheStore(event) {
+  if (cacheStoreOverride) return cacheStoreOverride;
+  if (!blobsMod) return null;
+  try { if (typeof blobsMod.connectLambda === 'function' && event) blobsMod.connectLambda(event); } catch (e) {}
+  try { return blobsMod.getStore('cc-comps-cache'); } catch (e) { return null; }
+}
+function etDay(now) {
+  try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now || new Date()); }
+  catch (e) { return new Date(now || Date.now()).toISOString().slice(0, 10); }
+}
+function compsCacheKeys(subject, now) {
+  const n = normAddress(subject.address);
+  const base = 'v1:' + etDay(now) + ':' + n.key.replace(/[^a-z0-9]+/g, '-') + (n.zip ? '-' + n.zip : '');
+  const bb = (subject.beds != null || subject.baths != null)
+    ? ':' + (subject.beds != null ? subject.beds : '?') + 'bd' + (subject.baths != null ? subject.baths : '?') + 'ba' : '';
+  // Alias without bed/bath: Deal Sheet (facts unknown, feed capped)
+  // and Conversations (facts known) must hit the SAME entry.
+  return bb ? [base + bb, base] : [base];
+}
+async function compsCacheGet(event, subject) {
+  const store = compsCacheStore(event); if (!store) return null;
+  for (const k of compsCacheKeys(subject)) {
+    try {
+      const v = await store.get(k, { type: 'json' });
+      if (v && v.status === 'ok' && v.arv > 0 && (v.anchorCount || (v.best3 || []).length) >= 1 && !v.doNotStamp) return v;
+    } catch (e) {}
+  }
+  return null;
+}
+async function compsCacheSet(event, subject, payload) {
+  if (!payload || payload.status !== 'ok' || !(payload.arv > 0)) return false;
+  if ((payload.anchorCount || (payload.best3 || []).length) < 1 || payload.doNotStamp) return false; // 0-anchor never saved
+  const store = compsCacheStore(event); if (!store) return false;
+  let ok = false;
+  for (const k of compsCacheKeys(subject)) {
+    try { await store.setJSON(k, payload); ok = true; } catch (e) {}
+  }
+  return ok;
+}
+function widenPrompt(subject) {
+  const s = subject || {};
+  return [
+    'Use Google Search: recorded RENOVATED retail sales near ' + s.address + ' — WIDENED search: last 12 months, up to ~1 mile / adjacent ZIPs, exact bed/bath first then closest bed/bath labeled. Only sales actually found; never invent.',
+    (s.beds != null || s.baths != null) ? 'Subject: ' + (s.beds != null ? s.beds : '?') + ' bed / ' + (s.baths != null ? s.baths : '?') + ' bath' + (s.sqft ? ', ' + s.sqft + ' sqft' : '') : '',
+    'You MUST return best3 anchors: 3 renovated retail sold comps (name bed/bath + renovated condition in why). Exclude subject itself, distressed/fixer/as-is, high outliers. CONSERVATIVE: ARV lower-middle of cluster, never top comp alone, LOW confidence.',
+    'Reply ONLY this JSON, SHORT: {"arv":<number>,"arvLow":<number>,"arvHigh":<number>,"confidence":"low","best3":[{"address":"...","amount":<number>,"why":"2bd/1ba renovated, short"}],"excluded":[],"basis":"mixed","distressedRead":"","unsafe":"","verify":[],"read":"one sentence, widened search labeled","isLot":false}',
+  ].filter(Boolean).join('\n');
+}
+
 exports.handler = async (event) => {
   const corsHeaders = {
     'Content-Type': 'application/json',
@@ -740,6 +802,19 @@ exports.handler = async (event) => {
       listing: gateListing(r.listing, subject.address, 'listing') });
   }
 
+  // SHARED CACHE: same house same day = same ARV/anchors everywhere.
+  if (body.fresh !== true && body.force !== true) {
+    const hit = await compsCacheGet(event, subject);
+    if (hit) {
+      const repC = hit.isLot ? 0 : repairs;
+      const mathC = offerMath(hit.arv, repC);
+      return json(200, corsHeaders, Object.assign({}, hit, {
+        cached: true, sharedCache: true, repairs: repC,
+        mao: mathC.mao, lao: mathC.lao, spread: mathC.mao - mathC.lao, tier: mathC.tier, tierLabel: mathC.tierLabel,
+      }));
+    }
+  }
+
   // RACE: fed-sales flash (fast, ~5% close tested) vs Pro grounding
   // (live county/web). First ok read wins, labeled. Sequential order
   // timed out live Dec 11 10:04 PM ET — never again.
@@ -800,13 +875,37 @@ exports.handler = async (event) => {
   if (winner.kind === 'grounding') { mode = 'grounding'; sources = winner.sources || []; }
   else { mode = 'fed-sales'; dropped = winner.dropped || []; }
 
+  /* 0-ANCHOR (Dec 15 live: Deal Sheet $95K, 0 anchors, range only):
+     never saved, never headline. Widen search and retry once for
+     real anchors; still none = honest no-anchor, prior ARV headline,
+     doNotStamp so no surface stamps/saves it. */
+  let noAnchor = false;
+  if ((read.anchorCount || (read.best3 || []).length) < 1 && apiKey && deadline - Date.now() > 6000) {
+    const w = await tryGrounding(apiKey, widenPrompt(subject), deadline, null);
+    groundingAttempts = groundingAttempts.concat(w.attempts || []);
+    if (w.read) {
+      const wd = guardRead(w.read, subject.address, sales, { priorArv: opts.systemArv, subjectSqft: subject.sqft });
+      if ((w.read.anchorCount || (w.read.best3 || []).length) >= 1) {
+        read = w.read; model = w.model; sources = w.sources || []; mode = 'grounding';
+        dropped = dropped.concat(wd);
+        read.verify = (read.verify || []).concat(['Widened search (12 mo / ~1 mi) — first pass found 0 retail anchors.']);
+      }
+    }
+  }
+  if ((read.anchorCount || (read.best3 || []).length) < 1) {
+    noAnchor = true;
+    read.confidence = 'low';
+    if (opts.systemArv > 0) { read.rawArv = read.arv; read.arv = Math.round(opts.systemArv); read.priorArv = Math.round(opts.systemArv); }
+    read.verify = (read.verify || []).concat(['NO retail anchors found even widened — honest no-anchor read, NOT saved/stamped; headline keeps prior ARV. Run again or hand-check county sales before offering.']);
+  }
+
   // Lot auto-detect: subject hint OR the read itself says vacant
   // land — repairs drop to $0 and MAO/LAO recompute server-side.
   const isLot = subject.isLot === true || read.isLot === true;
   const repairsEff = isLot ? 0 : repairs;
   const math = offerMath(read.arv, repairsEff);
   const listing = gateListing(read.listing, subject.address, mode);
-  return json(200, corsHeaders, {
+  const payload = {
     status: 'ok',
     mode, // 'grounding' (live web sales) or 'fed-sales' (sales handed in)
     modeLabel: mode === 'grounding'
@@ -827,7 +926,10 @@ exports.handler = async (event) => {
     listing,
     mao: math.mao, lao: math.lao, spread: math.mao - math.lao, tier: math.tier, tierLabel: math.tierLabel,
     note: 'Gemini second read — shown alongside Troy\'s stamped tier MAO/LAO, which stays the system of record. Nothing here overwrites stamped numbers.',
-  });
+    doNotStamp: noAnchor, noAnchor, sharedCache: true, cached: false,
+  };
+  if (!noAnchor) await compsCacheSet(event, subject, payload);
+  return json(200, corsHeaders, payload);
 };
 
-exports._test = { truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { compsCacheKeys, compsCacheGet, compsCacheSet, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
