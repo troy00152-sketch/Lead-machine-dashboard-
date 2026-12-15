@@ -253,7 +253,7 @@ async function mergedTimeline(address, phone, event) {
   // Sheet header blank): derive MAO/LAO from best verified ARV with
   // Troy tiers. Repairs: verified deal repairs win, else $30K
   // standard — source labeled, never invented comps.
-  if (Number(numbers.arv) > 0 && !(Number(numbers.mao) > 0)) {
+  if (Number(numbers.arv) > 0 && (!(Number(numbers.mao) > 0) || numbers.flaggedArv)) { // poisoned stamp repair on read: deal-room ARV math wins, no new comps stamped
     const repairs = Number(numbers.repairs) > 0 ? Number(numbers.repairs) : 30000;
     if (!(Number(numbers.repairs) > 0)) { numbers.repairs = repairs; numbers.repairsSource = 'Standard $30K repairs (not verified)'; }
     const r = recalc(numbers.arv, repairs);
