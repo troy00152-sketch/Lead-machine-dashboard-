@@ -62,16 +62,68 @@ t('signers: Assignee + Paula Assignor reserved', () => {
   assert.equal(s[1].status, 'reserved');
 });
 
-t('clean display: centered title, bold headings/money, $749 visible, no raw tokens', () => {
+t('display = Troy contract look: same hooks as purchase, numbered caps sections, numbers same way', () => {
+  // Troy Dec 15 1:37 PM: "same way how I'm looking at the contracts
+  // that going to buyers in that big bulging letters and then you
+  // have the numbers same way. Why did you change it?"
   const h = ctx.assignmentDisplayHtml(text);
-  assert.ok(h.includes('text-align:center'));
-  assert.ok(h.includes('<b>RECITALS</b>') || h.includes('font-weight:700'));
-  assert.ok(h.includes('<b>$49,000.00</b>'));
-  assert.ok(h.includes('<b>$749.00</b>'));
-  assert.ok(!/\{\{/.test(h));
-  assert.ok(!/assignment fee payable|contract purchase price \(original/i.test(h));
+  assert.ok(h.includes('<div class="doc-title">ASSIGNMENT OF REAL ESTATE PURCHASE AND SALE AGREEMENT</div>'));
+  for (const sec of ['1. ASSIGNMENT OF RIGHTS:', '2. TOTAL PURCHASE PRICE &amp; PAYMENT:', '3. EARNEST MONEY DEPOSIT (EMD):', '4. CLOSING &amp; SETTLEMENT:', '5. PROPERTY CONDITION', '6. NON-CIRCUMVENTION', '7. TITLE &amp; DEFAULT:', '8. GOVERNING LAW:']) {
+    assert.ok(h.includes('<b class="doc-sec">' + sec), sec);
+  }
+  assert.ok(h.includes('<b class="doc-money">$49,000.00</b>'));
+  assert.ok(h.includes('<b class="doc-money">$749.00</b>'));
+  assert.ok(h.includes('<b class="doc-money">$2,000.00</b>'));
+  assert.ok(!/\{\{|style="margin|white-space:normal/.test(h), 'no divergent messy styling');
+  // Same hooks drive purchase + assignment in contracts.html, and
+  // the sign page carries the identical assignment display.
+  for (const hook of ['.doc-head{', '.doc-title{', '.doc-sec{', '.doc-money{']) assert.ok(html.includes(hook), hook);
+  assert.ok(html.includes('<div class="doc-head">PURCHASE CONTRACT</div>'));
+  assert.ok(html.includes('<div class="doc-head">ASSIGNMENT CONTRACT</div>'));
+  assert.ok(!html.includes('white-space:normal'), 'assignment uses plain .doctext like purchase');
+  const sign = fs.readFileSync('sign.html', 'utf8');
+  for (const hook of ['.doc-title{', '.doc-sec{', '.doc-money{', 'function assignmentDisplayHtml', '1. ASSIGNMENT OF RIGHTS:', '8. GOVERNING LAW:']) assert.ok(sign.includes(hook), 'sign ' + hook);
+  assert.ok(sign.includes("document.getElementById('contractText').innerHTML = assignmentDisplayHtml(doc.contractText)"));
 });
 
+t('clean paper: no Direct Property Buyers name/logo on assignment render, detail, sign page, email/SMS', async () => {
+  // Troy Dec 15, 2026: "You can't have the logo there going sending
+  // this to title." Shared header removed from contracts detail +
+  // template detail + sign.html (seller paper carried the identical
+  // shared header, so it is gone there too — clean paper both).
+  assert.ok(!/Direct Property Buyers|dpb-logo/i.test(text));
+  assert.ok(!/Direct Property Buyers|dpb-logo/i.test(ctx.assignmentDisplayHtml(text)));
+  assert.ok(!/dpb-logo/.test(html), 'contracts.html detail/template render has no logo');
+  const sign = fs.readFileSync('sign.html', 'utf8');
+  assert.ok(!/Direct Property Buyers|dpb-logo/i.test(sign), 'sign.html has no branding for any kind');
+  assert.ok(sign.includes("document.title = 'Sign Assignment Agreement'"));
+  const base = { templateName: 'ASSIGNMENT AGREEMENT TO BUYER — FINAL', contractText: text, seller1Name: F.assignee_name, legalDescription: F.legal_description };
+  assert.equal(signFn.validateSigningDocument(Object.assign({}, base, { contractText: text + '\nDirect Property Buyers' })).ok, false);
+  const mail = signFn.signingEmail({ kind: 'assignment', propertyAddress: '2224 W 44th St' }, 'https://x/sign.html?token=t');
+  assert.ok(!/Direct Property Buyers/.test(mail.subject + mail.body));
+  assert.ok(mail.body.includes('Fitness Lead Machine LLC'));
+  let smsBody = '';
+  await signFn.sendSigningSms({ kind: 'assignment', recipientPhone: '9045550100', market: 'florida', propertyAddress: '2224 W 44th St', signers: [{ name: 'Jet Estate' }] }, 'https://x/sign.html?token=t', async (o) => { smsBody = o.body; return { id: 'test' }; });
+  assert.ok(smsBody.includes('assignment agreement'));
+  assert.ok(!/Direct Property Buyers/.test(smsBody));
+  // Troy Dec 15 1:38 PM: logo/name out of ALL contracts including
+  // purchase — email subject/sign-off, SMS, expired link, and the
+  // document text itself (server rejects branded purchase paper).
+  const sellerMail = signFn.signingEmail({ kind: 'purchase', propertyAddress: '1 Main St' }, 'https://x/sign.html?token=t');
+  assert.ok(/purchase contract/i.test(sellerMail.subject));
+  assert.ok(!/Direct Property Buyers/.test(sellerMail.subject + sellerMail.body));
+  assert.ok(sellerMail.body.trimEnd().endsWith('Fitness Lead Machine LLC'));
+  let sellerSms = '';
+  await signFn.sendSigningSms({ kind: 'purchase', recipientPhone: '9045550100', market: 'florida', propertyAddress: '1 Main St', signers: [{ name: 'Brenda Onfroy' }] }, 'https://x/sign.html?token=t', async (o) => { sellerSms = o.body; return { id: 'test' }; });
+  assert.ok(sellerSms.includes('purchase contract'));
+  assert.ok(!/Direct Property Buyers/.test(sellerSms));
+  const server = fs.readFileSync('netlify/functions/cc-contract-sign.js', 'utf8');
+  assert.ok(!/Ask Direct Property Buyers|— Direct Property Buyers|Direct Property Buyers —/.test(server));
+  assert.ok(server.includes("fromName: 'Fitness Lead Machine LLC'"));
+  const brandedPurchase = signFn.validateSigningDocument({ templateName: 'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA', contractText: text + '\nDirect Property Buyers', seller1Name: 'Brenda Onfroy' });
+  assert.equal(brandedPurchase.ok, false);
+  assert.ok(brandedPurchase.errors.some((e) => /clean paper to title/.test(e)));
+});
 t('buyer signing = seller mechanism: token link, no password, one-tap prefill', () => {
   const sign = fs.readFileSync('sign.html', 'utf8');
   assert.ok(sign.includes("action=document&token="));

@@ -3,19 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign Purchase Contract — Direct Property Buyers</title>
+<title>Sign Contract</title>
 <meta name="theme-color" content="#ffffff">
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f3f5f7;color:#17202a}
   .wrap{max-width:860px;margin:0 auto;padding:18px 14px 48px}
   .card{background:#fff;border:1px solid #d9e0e7;border-radius:16px;padding:20px;margin:14px 0;box-shadow:0 2px 10px rgba(20,30,40,.06)}
-  .logo{display:block;max-width:230px;height:auto;margin:4px auto 10px}
   h1{text-align:center;font-size:24px;margin:8px 0 2px;letter-spacing:.02em}
   h2{text-align:center;font-size:19px;margin:4px 0 12px}
   .test{background:#fff3cd;border:1px solid #e6c34d;border-radius:12px;padding:12px 14px;font-weight:700;text-align:center}
   .meta{text-align:center;color:#5b6b7a;font-size:14px}
   .doctext{font-family:Georgia,'Times New Roman',serif;font-size:16px;line-height:1.58;white-space:pre-wrap;overflow-wrap:break-word}
+  /* Same contract hooks as contracts.html (Dec 15, 2026 — Troy:
+     buyer contract big bold letters + numbers like seller). */
+  .doc-title{text-align:center;font-size:18px;font-weight:700;margin:6px 0 2px}
+  .doc-sec{font-weight:700}
+  .doc-money{font-weight:700}
   .signer{border:2px solid #d9e0e7;border-radius:14px;padding:16px;margin:16px 0}
   .signer.signed{border-color:#2ea043;background:#f2fbf4}
   .signer.reserved{background:#f7f9fb;color:#435364}
@@ -39,7 +43,6 @@
 <body>
 <main class="wrap">
   <section class="card">
-    <img class="logo" src="/assets/dpb-logo.png" alt="Direct Property Buyers">
     <div id="testBanner" class="test" style="display:none">TEST ONLY — this is not a seller contract and signing it does not create a deal.</div>
     <h1 id="docTitle">PURCHASE CONTRACT</h1>
     <h2 id="docSubtitle">AGREEMENT TO PURCHASE REAL ESTATE</h2>
@@ -73,6 +76,35 @@
   }
   function stripTitle(text) {
     return String(text || '').replace(/^AGREEMENT TO PURCHASE REAL ESTATE\s*\n+/, '');
+  }
+  /* Assignment display — identical hooks/numbering to contracts.html
+     assignmentDisplayHtml (Dec 15, 2026). Display only. */
+  function assignmentDisplayHtml(text) {
+    var SECTIONS = [
+      [/^Assignment of Rights:/, '1. ASSIGNMENT OF RIGHTS:'],
+      [/^Total Purchase Price & Payment:/, '2. TOTAL PURCHASE PRICE & PAYMENT:'],
+      [/^Earnest Money Deposit \(EMD\):/, '3. EARNEST MONEY DEPOSIT (EMD):'],
+      [/^Closing & Settlement:/, '4. CLOSING & SETTLEMENT:'],
+      [/^Property Condition \("As-Is"\):/, '5. PROPERTY CONDITION ("AS-IS"):'],
+      [/^Non-Circumvention \/ No Contact with Seller:/, '6. NON-CIRCUMVENTION / NO CONTACT WITH SELLER:'],
+      [/^Title & Default:/, '7. TITLE & DEFAULT:'],
+      [/^Governing Law:/, '8. GOVERNING LAW:']
+    ];
+    var out = [];
+    String(text || '').split('\n').forEach(function (line, i) {
+      var t = line.trim();
+      if (!t) return;
+      if (i === 0 && /^ASSIGNMENT OF REAL ESTATE/.test(t)) return; // h1/h2 carry the title
+      var html = esc(t).replace(/(\$[\d,]+\.\d{2})/g, '<b class="doc-money">$1</b>');
+      var numbered = false;
+      for (var k = 0; k < SECTIONS.length; k++) {
+        if (SECTIONS[k][0].test(t)) { html = '<b class="doc-sec">' + esc(SECTIONS[k][1]) + '</b>' + html.slice(html.indexOf(':') + 1); numbered = true; break; }
+      }
+      if (!numbered && /^(RECITALS|ASSIGNOR:|ASSIGNEE \(END BUYER\):)$/.test(t)) html = '<b class="doc-sec">' + html + '</b>';
+      else if (!numbered && /^(Administrative Fee:|Marketable Title:|Assignee Default:|Owner\/Original Seller Default:)/.test(t)) html = html.replace(/^([^:]{2,60}:)/, '<b class="doc-sec">$1</b>');
+      out.push(html);
+    });
+    return out.join('\n\n');
   }
   function signerHtml(s) {
     if (s.role === 'buyer') {
@@ -129,6 +161,7 @@
   function render() {
     document.getElementById('testBanner').style.display = doc.test ? 'block' : 'none';
     if (doc.kind === 'assignment') {
+      document.title = 'Sign Assignment Agreement';
       document.getElementById('docTitle').textContent = 'ASSIGNMENT AGREEMENT';
       document.getElementById('docSubtitle').textContent = 'ASSIGNMENT OF REAL ESTATE PURCHASE AND SALE AGREEMENT';
       document.getElementById('signIntro').textContent = 'The Assignee (end buyer) signs on the Assignee line and enters the date. The Assignor line is reserved for Paula Thomas of Fitness Lead Machine LLC.';
@@ -136,7 +169,11 @@
     document.getElementById('meta').textContent =
       (doc.propertyAddress ? doc.propertyAddress + ' · ' : '') +
       (doc.status === 'sellers-signed' ? 'Signatures complete' : 'Please read the full contract, then sign below.');
-    document.getElementById('contractText').textContent = stripTitle(doc.contractText);
+    if (doc.kind === 'assignment') {
+      document.getElementById('contractText').innerHTML = assignmentDisplayHtml(doc.contractText);
+    } else {
+      document.getElementById('contractText').textContent = stripTitle(doc.contractText);
+    }
     document.getElementById('contractCard').style.display = 'block';
     document.getElementById('signCard').style.display = 'block';
     document.getElementById('signers').innerHTML = doc.signers.map(signerHtml).join('');
@@ -149,7 +186,7 @@
       btn.addEventListener('click', function () { submit(btn.getAttribute('data-sign'), btn); });
     });
     if (doc.status === 'sellers-signed') {
-      setMsg('doneMsg', 'Done — signature and date received electronically. A signed copy was sent to Direct Property Buyers. Paula Thomas signs the reserved line.', 'ok');
+      setMsg('doneMsg', 'Done — signature and date received electronically. A signed copy was sent for the file. Paula Thomas signs the reserved line.', 'ok');
     }
   }
   async function load() {
