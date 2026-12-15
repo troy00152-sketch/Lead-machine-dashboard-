@@ -2502,6 +2502,56 @@ function repairsLabel(rep){
    thread comps run rides alongside, once per tap; if it cannot
    answer, the panel says the listing was not checked rather than
    calling the house clear. */
+
+/* GEMINI FALLBACK (Dec 14, 2026 live fail): Realie capped and CC
+   Analyze/Deal Sheet dead-ended "could not run" while Conversations
+   had Gemini fallback. Same fallback here: labeled LOW confidence,
+   retail best-3 (server guard excludes subject/distressed/fixer),
+   one number set saved to dossier for header/brief. Listed = PASS,
+   nothing stamped. */
+async function ccGeminiFallback(addr, reason, subjFacts, listingNote, listed){
+  const out=document.getElementById('subjResult');
+  const repairs=Number((document.getElementById('subjRepairs')||{}).value||30000);
+  out.innerHTML='<div class="loading">Verified feed unavailable ('+esc(reason||'capped')+') — Gemini live-search fallback reading…</div>';
+  try{
+    const r=await fetch('/.netlify/functions/gemini-comps',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({subject:{address:addr,beds:subjFacts?subjFacts.beds:null,baths:subjFacts?subjFacts.baths:null,sqft:subjFacts?subjFacts.sqft:null,isLot:!!(subjFacts&&subjFacts.isLot)},sales:[],repairs:repairs})});
+    const d=await r.json().catch(function(){return null;});
+    if(!d||d.status!=='ok'||!d.arv)throw new Error('gemini unavailable');
+    const isLot=!!d.isLot;
+    const rep=isLot?0:repairs;
+    const m=isLot?ccLotCalc(d.arv):offerCalc(d.arv,rep,marketFromAddress(addr));
+    const best=(d.best3||[]);
+    let html='<div style="font-weight:800;margin-bottom:8px">✨ Gemini live-search fallback — LOW confidence, numbers to work off (not exact)</div>';
+    html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">'+esc(addr)+' · basis: '+esc(d.basis||'renovated retail')+' · subject/distressed/fixer sales excluded from anchors'+(listingNote?' · '+esc(listingNote):'')+'</div>';
+    if(listed)html+='<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:10px;padding:12px;font-size:13px;font-weight:800;color:#ff8080;margin-bottom:12px">⛔ PASS — Listed — reference only, nothing stamped</div>';
+    if(best.length)html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">'+best.map(function(c){return '⭐ '+esc(c.address||'—')+' · '+fmtMoney(c.amount)+(c.why?' · '+esc(c.why):'');}).join('<br>')+'</div>';
+    if(d.excluded&&d.excluded.length)html+='<div style="font-size:12px;color:#e6a200;margin-bottom:8px">⚠️ Excluded (never anchor): '+d.excluded.slice(0,4).map(function(c){return esc(c.address||'—')+(c.reason?' · '+esc(c.reason):'');}).join(' · ')+'</div>';
+    html+='<div class="calc-row"><div class="calc-box"><div class="k">'+(isLot?'Land value':'ARV')+' (LOW)</div><div class="v">'+fmtMoney(d.arv)+'</div></div>'
+      +'<div class="calc-box"><div class="k">MAO</div><div class="v">'+(listed?'— PASS —':(m.mao>0?fmtMoney(m.mao):'— no room at these repairs'))+'</div></div>'
+      +'<div class="calc-box"><div class="k">LAO (70% of MAO)</div><div class="v">'+(listed?'— PASS —':(m.lao>0?fmtMoney(m.lao):'—'))+'</div></div></div>';
+    if(d.read)html+='<div style="font-size:12px;color:var(--muted);margin-top:8px">'+esc(d.read)+'</div>';
+    out.innerHTML=html;
+    if(!listed){
+      const cache=renderHotLeads._cache||(renderHotLeads._cache=new Map());
+      const entry={prop:(subjFacts||{address:addr}),arv:d.arv,isLot:isLot,sourceLabel:'Gemini fallback — LOW confidence'};
+      [addr,String(addr).split(',')[0]].forEach(function(a){if(a)cache.set(ccAddrKey(a),entry);});
+      fetch('/.netlify/functions/cc-dossier-api',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({action:'event',address:addr,type:'underwriting',source:'gemini-fallback',
+          title:'Gemini fallback comps — ARV '+fmtMoney(d.arv)+' (LOW confidence)',
+          body:'Verified feed unavailable ('+(reason||'capped')+') · basis '+(d.basis||'renovated retail')+' · '+(listingNote||'listing not checked'),
+          meta:{arv:d.arv,repairs:rep,mao:m.mao>0?m.mao:null,lao:m.lao>0?m.lao:null,
+            comps:best.map(function(c){return{address:c.address,amount:c.amount};}),
+            range:(d.arvLow&&d.arvHigh)?{low:d.arvLow,high:d.arvHigh}:null,confidence:'low',basis:d.basis||'renovated retail',
+            listingNote:listingNote||''}})}).catch(function(){});
+      if(window._ccLeadCards){renderHotLeads(window._ccLeadCards);renderHitList(window._ccLeadCards);}
+    }
+    return true;
+  }catch(e){
+    out.innerHTML='<div class="err">The comps could not run just now — verified feed unavailable and Gemini fallback did not answer. Nothing was guessed — try again in a minute.</div>';
+    return false;
+  }
+}
 async function analyzeSubject(){
   const addr=document.getElementById('subjAddr').value.trim();
   const out=document.getElementById('subjResult');
@@ -2519,11 +2569,15 @@ async function analyzeSubject(){
     const r=await fetch('/.netlify/functions/realie-comps?address='+encodeURIComponent(addr));
     const d=await r.json().catch(function(){return null;});
     if(!r.ok||!d||!d.property){
-      out.innerHTML='<div class="err">'+(r.status===400
-        ? 'That address needs its city and 2-letter state (ZIP helps) — for example "123 Main St, Birmingham, AL 35211".'
-        : r.status===404
-          ? 'No property record found for that address — check the street, city and ZIP.'
-          : 'The comps could not run just now. Nothing was guessed — try again in a minute, or run it on the Comps tab.')+'</div>';
+      if(r.status===400){
+        out.innerHTML='<div class="err">That address needs its city and 2-letter state (ZIP helps) — for example "123 Main St, Birmingham, AL 35211".</div>';
+      }else{
+        const feed0=await listingPromise;
+        const fs0=String((feed0&&feed0.status)||'').toLowerCase();
+        const listed0=(fs0==='active'||fs0==='pending'||fs0==='sold'||fs0==='listed');
+        await ccGeminiFallback(addr,(d&&(d.code||d.error))||('feed http '+r.status),null,
+          !feed0?'⚠️ Listing not checked — check before offering.':listed0?'':'⚠️ Listing checked — confirm before offering.',listed0);
+      }
       btn.disabled=false;btn.textContent='Analyze';return;
     }
     const feed=await listingPromise;
@@ -2568,8 +2622,11 @@ async function analyzeSubject(){
             listingNote:d._ccListingNote||''}})}).catch(function(){});
     }
     if(window._ccLeadCards){renderHotLeads(window._ccLeadCards);renderHitList(window._ccLeadCards);}
+    if(!value&&!d._ccListed){
+      await ccGeminiFallback(d.property.address||addr,'thin verified comps',d.property,d._ccListingNote,false);
+    }
   }catch(e){
-    out.innerHTML='<div class="err">The comps could not run just now. Nothing was guessed — try again in a minute.</div>';
+    await ccGeminiFallback(addr,'feed error',null,'⚠️ Listing not checked — check before offering.',false);
   }
   btn.disabled=false;btn.textContent='Analyze';
 }
