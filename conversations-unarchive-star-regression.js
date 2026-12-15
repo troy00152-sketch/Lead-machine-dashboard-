@@ -318,6 +318,196 @@ const VOICEMAILS = [
     assert.ok(html.includes('assets/push.js'), 'pushBtn wired by assets/push.js');
   });
 
+  console.log('— mark read/unread cycle + Archive while unread (Dec 14 follow-up) —');
+
+  await check('mark-unread -> mark-read -> mark-unread -> mark-read cycle persists in list + totals', async () => {
+    freshStores();
+    try {
+      await seedThread(BUYER, VOICEMAILS, { lastAt: 2000 });
+      let res = await callApi({}, { action: 'mark-unread', phone: '+19045020985' });
+      assert.strictEqual(res.body.unread, 1, 'mark-unread sets 1');
+      let list = await callApi({ action: 'threads' });
+      assert.strictEqual(list.body.threads.find((t) => t.key === BUYER).unread, 1, 'row unread');
+      assert.strictEqual(list.body.unreadThreads, 1);
+      assert.strictEqual(list.body.unreadTotal, 1);
+      // The live fail: Mark as read on the already-open thread never
+      // reached the server. Explicit action must clear it.
+      res = await callApi({}, { action: 'mark-read', phone: '+19045020985' });
+      assert.strictEqual(res.body.unread, 0, 'mark-read clears');
+      assert.strictEqual(res.body.markedRead, 1, 'reports how many cleared');
+      list = await callApi({ action: 'threads' });
+      assert.strictEqual(list.body.threads.find((t) => t.key === BUYER).unread, 0, 'row read after mark-read');
+      assert.strictEqual(list.body.unreadThreads, 0, 'badge total down');
+      assert.strictEqual(list.body.unreadTotal, 0);
+      const peek = await callApi({ action: 'thread', phone: '+19045020985', peek: '1' });
+      assert.strictEqual(peek.body.thread.unread, 0, 'persisted read on reload (peek does not re-mark)');
+      // Toggle again both ways — repeatedly, not once.
+      res = await callApi({}, { action: 'mark-unread', phone: '+19045020985' });
+      assert.strictEqual(res.body.unread, 1, 'second mark-unread');
+      res = await callApi({}, { action: 'mark-read', phone: '+19045020985' });
+      assert.strictEqual(res.body.unread, 0, 'second mark-read');
+      list = await callApi({ action: 'threads', unread: '1' });
+      assert.strictEqual(list.body.threads.length, 0, 'gone from Unread tab');
+      const missing = await callApi({}, { action: 'mark-read', phone: '+19045559999' });
+      assert.ok(missing.status >= 400, 'mark-read on no conversation errors, no shell created');
+    } finally { resetApi(); }
+  });
+
+  await check('header: Archive visible while unread, envelope reads Mark as read', async () => {
+    const start = html.indexOf('function renderThreadHeaderIcons()');
+    const end = html.indexOf('\n}\n', start);
+    const fnSrc = html.slice(start, end + 3);
+    const els = {};
+    const mk = () => ({ textContent: '', title: '', classList: { _s: new Set(['hidden']), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, toggle(c, on) { if (on) this._s.add(c); else this._s.delete(c); }, contains(c) { return this._s.has(c); } } });
+    const sandbox = {
+      state: {
+        selectedThread: { key: BUYER, phone: '+19045020985', archived: false, starred: true, unread: 1 },
+        selectedKey: BUYER, threads: [{ key: BUYER, unread: 1, starred: true }],
+        selectedDnd: null, threadMsgFilter: 'all',
+      },
+      document: { getElementById: (id) => (els[id] = els[id] || mk()) },
+      fmtPhone: (p) => p,
+      refreshDialButtons: () => {},
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(fnSrc + '\nrenderThreadHeaderIcons();', sandbox);
+    assert.ok(!els.threadArchiveBtn.classList.contains('hidden'), 'Archive NOT hidden while unread');
+    assert.ok(els.threadArchiveBtn.textContent.includes('Archive'));
+    assert.ok(els.markUnreadBtn.textContent.includes('Mark as read'), 'envelope: ' + els.markUnreadBtn.textContent);
+    // Read state flips label back, Archive still visible.
+    sandbox.state.threads[0].unread = 0;
+    sandbox.state.selectedThread.unread = 0;
+    vm.runInContext('renderThreadHeaderIcons();', sandbox);
+    assert.ok(els.markUnreadBtn.textContent.includes('Mark unread'), 'envelope flips: ' + els.markUnreadBtn.textContent);
+    assert.ok(!els.threadArchiveBtn.classList.contains('hidden'), 'Archive visible while read too');
+  });
+
+  await check('envelope handler calls mark-read API (no selectThread re-open shortcut)', async () => {
+    const hStart = html.indexOf("getElementById('markUnreadBtn').addEventListener");
+    assert.ok(hStart !== -1, 'envelope handler exists');
+    const handler = html.slice(hStart, hStart + 2200);
+    assert.ok(handler.includes("'mark-read'"), 'mark-read action reachable');
+    assert.ok(handler.includes("'mark-unread'"), 'mark-unread action reachable');
+    assert.ok(!handler.includes('selectThread'), 'no re-open shortcut (already-open guard swallowed it)');
+    assert.ok(handler.includes("toast(wantRead ? 'Marked read.' : 'Marked unread.')"), 'correct toast per direction');
+    assert.ok(handler.includes('t.unread = now;'), 'open thread unread synced from server');
+    assert.ok(!html.includes('absent while unread'), 'old hide-Archive-while-unread rule gone');
+    const n = (apiSrc.match(/action === 'mark-read'/g) || []).length;
+    assert.strictEqual(n, 1, 'exactly one mark-read handler');
+  });
+
+  console.log('— toggle cycles both directions (Troy Dec 14 9:10 PM: wired is not working) —');
+
+  await check('star -> unstar -> star cycle, persisted payload each step', async () => {
+    freshStores();
+    try {
+      await seedThread(BUYER, VOICEMAILS, { lastAt: 2000 });
+      let res = await callApi({}, { action: 'star-set', phone: '+19045020985', starred: true });
+      assert.strictEqual(res.body.starred, true);
+      let open = await callApi({ action: 'thread', phone: '+19045020985', peek: '1' });
+      assert.strictEqual(open.body.thread.starred, true, 'star persists reload');
+      res = await callApi({}, { action: 'star-set', phone: '+19045020985', starred: false });
+      assert.strictEqual(res.body.starred, false, 'unstar');
+      open = await callApi({ action: 'thread', phone: '+19045020985', peek: '1' });
+      assert.strictEqual(open.body.thread.starred, false, 'unstar persists reload');
+      let starred = await callApi({ action: 'threads', starred: '1' });
+      assert.strictEqual(starred.body.threads.length, 0, 'out of Starred tab');
+      res = await callApi({}, { action: 'star-set', phone: '+19045020985', starred: true });
+      assert.strictEqual(res.body.starred, true, 're-star');
+      starred = await callApi({ action: 'threads', starred: '1' });
+      assert.deepStrictEqual(starred.body.threads.map((t) => t.key), [BUYER], 'back in Starred tab');
+    } finally { resetApi(); }
+  });
+
+  await check('archive -> unarchive -> archive -> unarchive cycle, list membership each step', async () => {
+    freshStores();
+    try {
+      await seedThread(BUYER, VOICEMAILS, { lastAt: 2000 });
+      const inAll = async () => (await callApi({ action: 'threads' })).body.threads.some((t) => t.key === BUYER);
+      assert.strictEqual(await inAll(), true, 'starts in All');
+      let res = await callApi({}, { action: 'archive-thread', phone: '+19045020985', archived: true });
+      assert.strictEqual(res.body.archived, true);
+      assert.strictEqual(await inAll(), false, 'archived out of All');
+      res = await callApi({}, { action: 'archive-thread', phone: '+19045020985', archived: false });
+      assert.strictEqual(res.body.archived, false);
+      assert.strictEqual(await inAll(), true, 'unarchived back in All');
+      res = await callApi({}, { action: 'archive-thread', phone: '+19045020985', archived: true });
+      assert.strictEqual(await inAll(), false, 're-archived out');
+      res = await callApi({}, { action: 'archive-thread', phone: '+19045020985', archived: false });
+      assert.strictEqual(await inAll(), true, 'ends unarchived in All');
+      const open = await callApi({ action: 'thread', phone: '+19045020985', peek: '1' });
+      assert.strictEqual(open.body.thread.archived, false, 'persisted unarchived reload');
+      assert.strictEqual(open.body.thread.messages.length, 2, 'voicemails intact through cycle');
+    } finally { resetApi(); }
+  });
+
+  await check('DND on -> off cycle returns state and writes timeline events', async () => {
+    freshStores();
+    try {
+      await seedThread(BUYER, VOICEMAILS, { lastAt: 2000 });
+      let dndState = { channels: { sms: false, email: false, call: false }, anyOn: false, allOn: false };
+      api._test.setDnd({
+        getState: async () => dndState,
+        setChannels: async (key, channels) => {
+          dndState = { channels, anyOn: !!(channels.sms || channels.email || channels.call), allOn: !!(channels.sms && channels.email && channels.call) };
+          return dndState;
+        },
+      });
+      let res = await callApi({}, { action: 'dnd-set', phone: '+19045020985', channels: { sms: true, email: true, call: true } });
+      assert.strictEqual(res.body.dnd.allOn, true, 'DND on all channels');
+      res = await callApi({}, { action: 'dnd-set', phone: '+19045020985', channels: { sms: false, email: false, call: false } });
+      assert.strictEqual(res.body.dnd.anyOn, false, 'DND off');
+      const open = await callApi({ action: 'thread', phone: '+19045020985', peek: '1' });
+      const events = open.body.thread.messages.filter((m) => m.kind === 'dnd-event');
+      assert.strictEqual(events.length, 2, 'both flips on timeline');
+      assert.ok(/DND enabled/.test(events[0].body) && /DND removed/.test(events[1].body), 'event wording per direction');
+      assert.strictEqual(open.body.thread.unread, 0, 'DND flips never bump unread');
+    } finally { resetApi(); }
+  });
+
+  await check('bulk select-all render + bulk archive/unarchive cycle + clear contract', async () => {
+    // renderSelectAllRow: count + checked state reflect selection
+    const rStart = html.indexOf('function renderSelectAllRow(list)');
+    const rEnd = html.indexOf('\n}\n', rStart);
+    const rowEl = { innerHTML: '' };
+    const sandbox = {
+      state: { selectedKeys: { [BUYER]: true, [OTHER]: true } },
+      document: { getElementById: () => rowEl },
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(html.slice(rStart, rEnd + 3) + '\nrenderSelectAllRow([{key:"' + BUYER + '"},{key:"' + OTHER + '"}]);', sandbox);
+    assert.ok(rowEl.innerHTML.includes('2 selected'), 'bulk count: ' + rowEl.innerHTML.slice(0, 120));
+    assert.ok(rowEl.innerHTML.includes('checked'), 'select-all checked when all selected');
+    assert.ok(rowEl.innerHTML.includes('bulkArchiveBtn') && rowEl.innerHTML.includes('bulkUnarchiveBtn') && rowEl.innerHTML.includes('bulkClearBtn'), 'bulk bar complete');
+    // bulkSetArchived both directions against a fake api
+    const bStart = html.indexOf('async function bulkSetArchived(wantArchived)');
+    const bEnd = html.indexOf('async function bulkDeleteSelected()');
+    const calls = []; const toasts = [];
+    const sb2 = {
+      state: {
+        selectedKeys: { [BUYER]: true }, selectedKey: BUYER,
+        selectedThread: { key: BUYER, archived: false },
+        threads: [{ key: BUYER, phone: '+19045020985' }], allThreads: null, listVersion: 'x',
+      },
+      api: async (p, body) => { calls.push(body); return { ok: true, archived: body.archived }; },
+      renderThreadHeaderIcons: () => {}, toast: (m) => toasts.push(m), loadThreads: async () => true,
+    };
+    vm.createContext(sb2);
+    await vm.runInContext(html.slice(bStart, bEnd) + '\nbulkArchiveSelected();', sb2);
+    assert.deepStrictEqual(calls.map((c) => c.archived), [true], 'bulk archive payload');
+    assert.strictEqual(sb2.state.selectedThread.archived, true, 'open thread state follows bulk archive');
+    assert.strictEqual(Object.keys(sb2.state.selectedKeys).length, 0, 'selection cleared after bulk');
+    sb2.state.selectedKeys = { [BUYER]: true };
+    await vm.runInContext('bulkUnarchiveSelected();', sb2);
+    assert.deepStrictEqual(calls.map((c) => c.archived), [true, false], 'bulk unarchive payload');
+    assert.strictEqual(sb2.state.selectedThread.archived, false, 'open thread state follows bulk unarchive');
+    assert.ok(toasts.some((t) => t.startsWith('Archived 1')) && toasts.some((t) => t.startsWith('Unarchived 1')), 'bulk toasts per direction: ' + toasts.join(' | '));
+    // select-all change + Clear wiring (inline init handlers)
+    assert.ok(html.includes("ev.target.id !== 'selectAllCheck'"), 'select-all change handler');
+    assert.ok(html.includes('delete state.selectedKeys[t.key]'), 'select-all uncheck deselects');
+    assert.ok(html.includes("closest('#bulkClearBtn')") && html.includes('state.selectedKeys = {}; renderThreads();'), 'Clear empties selection and re-renders');
+  });
+
   console.log('\nconversations-unarchive-star-regression: ' + passed + ' passed, ' + failed + ' failed');
   if (failures.length) { console.log('FAILURES:\n  - ' + failures.join('\n  - ')); process.exit(1); }
 })().catch((e) => { console.error(e); process.exit(1); });
