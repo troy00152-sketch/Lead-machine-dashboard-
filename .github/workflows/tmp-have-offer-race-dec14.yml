@@ -1,0 +1,17 @@
+name: tmp-have-offer-race-dec14
+on:
+  push:
+    branches: [tmp-have-offer-race-dec14]
+  workflow_dispatch:
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sizes syntax regression
+        run: |
+          wc -c bot/src/guards.js netlify/functions/cc-client.js netlify/functions/cc-bot-hook.js bot-have-offer-race-regression.js
+          node --check bot/src/guards.js
+          node --check netlify/functions/cc-client.js
+          node --check netlify/functions/cc-bot-hook.js
+          node bot-have-offer-race-regression.js
