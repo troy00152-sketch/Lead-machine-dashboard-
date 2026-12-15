@@ -944,7 +944,18 @@ function bareNoSeals(history, rawText) {
   const priorInbound = msgs.some((m, i) => i !== excludeIdx && m.direction === 'inbound');
   if (!priorInbound) return true; // cold first reply = refusal
   const q = lastOutboundQuestionText(history);
-  return !!q && SELL_INTEREST_QUESTION.test(q);
+  // Dec 15, 2026 (PAUL SPEARS, Indianapolis, 9435 Northeastern Ave):
+  // plain "No" drew "Thanks for letting me know, PAUL..." and no seal.
+  // Mid-conversation, a bare "No" seals UNLESS it answers a live
+  // factual / price / time question ("Is it listed?", "Do you owe
+  // anything?", "What price...?", "Would Monday at 9 work?"). No
+  // question on the last outbound (statement/intro/close) = the "No"
+  // refuses the pitch itself — seal, zero reply. Sell-interest asks
+  // seal as before.
+  if (!q) return true;
+  if (SELL_INTEREST_QUESTION.test(q)) return true;
+  const LIVE_ANSWER_QUESTION = /^(what|how|when|where|who|why)\b|\b(listed|realtor|owe|mortgage|loan|owner|own it|tenants?|occupied|vacant|roof|hvac|condition|repairs?|work for|work\?|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|morning|afternoon|evening|\d{1,2}(:\d{2})?\s*(am|pm))\b/;
+  return !LIVE_ANSWER_QUESTION.test(q);
 }
 
 /* ── Leading-"No" sentence rejection (Dec 11, 2026 — Leo Jolly) ────
