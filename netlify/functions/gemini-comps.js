@@ -950,7 +950,7 @@ exports.handler = async (event) => {
   // anchors only; thin identical cached. No Gemini ARV/anchors.
   {
     const hit = await compsCacheGet(event, subject);
-    if (hit) {
+    if (hit && !hit.thin && !hit.noAnchor) { // thin never blocks a later good pull (Dec 15 Troy: Gemini not pulling)
       const repC = hit.isLot ? 0 : repairs;
       const mathC = offerMath(hit.arv, repC);
       return json(200, corsHeaders, Object.assign({}, hit, { cached: true, sharedCache: true, repairs: repC, mao: mathC.mao, lao: mathC.lao, spread: mathC.spread, tier: mathC.tier, tierLabel: mathC.tierLabel }));
@@ -964,20 +964,34 @@ exports.handler = async (event) => {
     }
     let verified = sales;
     if (verified.length < 3) verified = verified.concat(await attomSales(subject));
-    const det = deterministicComps(subject, verified, opts.systemArv);
+    let det = deterministicComps(subject, verified, opts.systemArv);
+    let groundingModel = null, groundingSources = [], groundingDropped = [];
+    if (det.thin && apiKey) {
+      // Troy Dec 15: Gemini must pull comps. Gemini finds anchors ONLY;
+      // guardRead(requireVerified) rejects any anchor without date+
+      // bed/bath+sqft+sourceUrl, same ZIP, exact bed/bath, sqft ±20%.
+      // ARV is deterministic lowest-anchor math, never Gemini's number.
+      const g = await tryGrounding(apiKey, buildPrompt(subject, verified, Object.assign({ grounding: true }, opts)), Date.now() + budgetMs, buildShortGroundingPrompt(subject, opts));
+      if (g.read) {
+        groundingDropped = guardRead(g.read, subject.address, verified, { priorArv: opts.systemArv, subjectSqft: subject.sqft, subjectBeds: subject.beds, subjectBaths: subject.baths, requireVerified: true });
+        const anchors = (g.read.best3 || []).map(b => ({ address: b.address, amount: Number(b.amount), date: b.date, beds: b.beds, baths: b.baths, sqft: b.sqft, source: b.source || 'Gemini live search', sourceUrl: b.sourceUrl }));
+        const detG = deterministicComps(subject, verified.concat(anchors), opts.systemArv);
+        if (!detG.thin) { det = detG; det.basis = 'Gemini live-search sold comps (verified anchors, deterministic ARV)'; groundingModel = g.model; groundingSources = g.sources || []; }
+      }
+    }
     const isLot = subject.isLot === true;
     const repairsEff = isLot ? 0 : repairs;
     const math = offerMath(det.arv, repairsEff);
     const payload = Object.assign({ status: 'ok', mode: det.thin ? 'deterministic-thin' : 'deterministic-verified',
       modeLabel: det.thin ? 'Verified comps unavailable — prior/deal-room ARV headline, nothing stamped' : 'Verified sold comps (deterministic)',
-      model: null, sources: [], salesFed: verified.length, droppedInvented: [],
+      model: groundingModel, sources: groundingSources, salesFed: verified.length, droppedInvented: groundingDropped,
       subject: { address: subject.address, beds: subject.beds, baths: subject.baths, sqft: subject.sqft, isLot },
       isLot, repairs: repairsEff, excluded: [], distressedRead: '', unsafe: '', read: det.thin ? 'Thin: no 3 verified sold anchors — prior ARV stands.' : 'Verified sold anchors, conservative lowest-anchor ARV.',
       listing: { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' },
       mao: math.mao, lao: math.lao, spread: math.spread, tier: math.tier, tierLabel: math.tierLabel,
       note: det.thin ? 'Thin read — do not stamp new ARV/MAO.' : 'Deterministic verified comps.',
       sharedCache: true, cached: false }, det);
-    await compsCacheSet(event, subject, payload); // thin state cached identical even no-prior
+    if (!det.thin) await compsCacheSet(event, subject, payload); // thin NEVER cached — next run retries Gemini/feed
     return json(200, corsHeaders, payload);
   }
 
