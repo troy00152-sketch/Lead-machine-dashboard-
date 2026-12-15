@@ -962,8 +962,9 @@ function ccCompsSourceLabel(d, isLot){
   if(ae&&ae.fallback)return ae.subjectBedBathUnknown
     ? 'Closest sales, adjusted — beds/baths not on record, low confidence'
     : 'Closest sales, adjusted — low confidence, not exact matches';
-  if(ae&&ae.widened)return '3 exact bed/bath sales — wider search, size-adjusted';
-  return '3 sold comps, exact bed/bath';
+  if(c.basis==='distressed')return '3 distressed/as-is sales — LOW confidence, retail value not proven';
+  if(ae&&ae.widened)return '3 exact bed/bath retail sales — wider search, size-adjusted (distressed sales excluded)';
+  return '3 sold comps, exact bed/bath, renovated retail (distressed sales excluded)';
 }
 
 function ccToast(msg) {
@@ -1910,7 +1911,7 @@ function renderDealSheet(sheet){
     +'<table class="ds-table"><tbody id="dsCompsBody"><tr><td style="color:var(--muted)">Address</td><td style="color:var(--muted)">Date</td><td style="color:var(--muted)">Sale price</td></tr>'+compRows+'</tbody></table>'
     +'<div style="font-weight:700;margin:14px 0 6px">🏘️ Local buyer matches</div>'
     +'<table class="ds-table"><tr><td style="color:var(--muted)">Buyer</td><td style="color:var(--muted)">Match</td><td style="color:var(--muted)">Avg purchase</td></tr>'+buyerRows+'</table>'
-    +'<div style="font-size:11px;color:var(--muted);margin-top:10px">Made '+esc(new Date(sheet.generatedAt).toLocaleString())+' · Direct Property Buyers · '+(sheet.isLot?'Lot value is from sold lots, not houses.':'ARV is from 3 sold comps.')+' Buyers are matched by ZIP and town — their records carry no map pin, so no miles are guessed.</div>';
+    +'<div style="font-size:11px;color:var(--muted);margin-top:10px">Made '+esc(new Date(sheet.generatedAt).toLocaleString())+' · Direct Property Buyers · '+(sheet.isLot?'Lot value is from sold lots, not houses.':(sheet.arv?('ARV source: '+esc(sheet.arvSource||'on file')+(sheet.comps.length?(' · comps below are the '+sheet.comps.length+' saved sold comp(s) for this address.'):' · no saved comps on this sheet yet — Analyze to run OLIVE sold comps.')):'No ARV on file yet — Analyze to run OLIVE sold comps.'))+' Buyers are matched by ZIP and town — their records carry no map pin, so no miles are guessed.</div>';
   const modal=document.getElementById('dealSheetBody');
   if(modal)modal.innerHTML=bodyHtml;
   var ab=document.getElementById('dsAnalyzeBtn');
@@ -2550,6 +2551,22 @@ async function analyzeSubject(){
     });
     ccEnrichSessionCount++;
     renderSubjectAnalysis(d,addr);
+    /* One number set (Dec 14 comps fix): a completed OLIVE run saves
+       to the deal dossier as underwriting, so Deal Sheet header,
+       brief and buyer-match read the SAME ARV/MAO/LAO/comps. Listed
+       houses stamp nothing. Fire-and-forget, internal only. */
+    if(value&&best.length>=3){
+      var _rep=isLot?0:Number((document.getElementById('subjRepairs')||{}).value||30000);
+      var _m=isLot?ccLotCalc(value):offerCalc(value,_rep,marketFromAddress(d.property.address||addr));
+      fetch('/.netlify/functions/cc-dossier-api',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({action:'event',address:d.property.address||addr,type:'underwriting',source:'olive',
+          title:'OLIVE sold-comps run — ARV '+fmtMoney(value)+' ('+ccCompsSourceLabel(d,isLot)+')',
+          body:'Range '+(d.comps.range?fmtMoney(d.comps.range.low)+' – '+fmtMoney(d.comps.range.high):'—')+' · '+(d.comps.confidence||'')+' confidence · basis '+(d.comps.basis||'sold comps')+' · '+(d._ccListingNote||'listing status unknown'),
+          meta:{arv:value,repairs:_rep,mao:_m.mao>0?_m.mao:null,lao:_m.lao>0?_m.lao:null,
+            comps:best.map(function(c){return{address:c.address,amount:c.amount,date:c.date};}),
+            range:d.comps.range||null,confidence:d.comps.confidence||'',basis:d.comps.basis||'',
+            listingNote:d._ccListingNote||''}})}).catch(function(){});
+    }
     if(window._ccLeadCards){renderHotLeads(window._ccLeadCards);renderHitList(window._ccLeadCards);}
   }catch(e){
     out.innerHTML='<div class="err">The comps could not run just now. Nothing was guessed — try again in a minute.</div>';
@@ -2611,6 +2628,9 @@ function renderSubjectAnalysis(d,addr){
     +'<div><div class="k">County Value</div><strong>'+(p.marketValue?fmtMoney(p.marketValue):'—')+'</strong></div>'
     +'</div>';
   html+='<div style="font-weight:700;margin:14px 0 8px">📊 '+(compCount>=3?esc(ccCompsSourceLabel(d,isLot)):'Sold '+(isLot?'lots':'comps')+' — only '+compCount+' usable, so no '+(isLot?'lot value':'ARV')+' yet')+'</div>';
+  var dc=(d.comps&&d.comps.distressedContext)||[];
+  if(dc.length)html+='<div style="font-size:12px;color:#e6a200;margin-bottom:8px">⚠️ '+dc.length+' distressed/as-is sale(s) excluded from ARV (context only, never anchor): '+dc.slice(0,4).map(function(c){return esc(c.address||'—')+' · '+fmtMoney(c.amount);}).join(' · ')+'</div>';
+  if(d.comps&&d.comps.range)html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">ARV range '+fmtMoney(d.comps.range.low)+' – '+fmtMoney(d.comps.range.high)+' · '+(esc(d.comps.confidence||''))+' confidence · basis: '+esc(d.comps.basis||'sold comps')+'</div>';
   if(comps.length)html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">'+comps.map(function(c){
     return esc(c.address||'—')+' · '+fmtMoney(c.amount)+(c.distance!=null?' · '+Number(c.distance).toFixed(2)+' mi':'')+(c.date?' · '+esc(String(c.date).slice(0,10)):'');
   }).join('<br>')+'</div>';
@@ -2626,8 +2646,8 @@ function renderSubjectAnalysis(d,addr){
   }else if(arv){
     html+='<div class="calc-row">'
       +'<div class="calc-box"><div class="k">'+ccValueLabel(isLot)+'</div><div class="v">'+fmtMoney(arv)+'</div></div>'
-      +'<div class="calc-box"><div class="k">MAO ('+esc(maoLabel)+')</div><div class="v">'+fmtMoney(mao.mao)+'</div></div>'
-      +'<div class="calc-box"><div class="k">LAO (70% of MAO)</div><div class="v">'+fmtMoney(mao.lao)+'</div></div>'
+      +'<div class="calc-box"><div class="k">MAO ('+esc(maoLabel)+')</div><div class="v">'+(mao.mao>0?fmtMoney(mao.mao):'— no room at these repairs')+'</div></div>'
+      +'<div class="calc-box"><div class="k">LAO (70% of MAO)</div><div class="v">'+(mao.lao>0?fmtMoney(mao.lao):'—')+'</div></div>'
       +'</div>'
       +'<div style="font-size:12px;color:var(--muted);margin-top:8px">'+(isLot?'No repairs — vacant lot.':'Repairs: '+esc(repairsLabel(repairs))+'.')+' '+esc(ccCompsSourceLabel(d,isLot))+'. The Comps tab has every sale around it.</div>';
   }else{
