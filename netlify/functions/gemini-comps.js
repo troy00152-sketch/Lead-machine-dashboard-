@@ -160,7 +160,7 @@ function buildPrompt(subject, sales, opts) {
   lines.push('Repairs figure for offer math: $' + Number(repairs).toLocaleString() + (s.isLot ? ' (lot)' : ' (Troy standard $30,000 houses unless changed)'));
   lines.push('');
   if (opts.grounding) {
-    lines.push('Use Google Search: recent recorded sales near subject (same ZIP, last 12 mo), county records first. Only sales actually found. Never invent a sale, price, or date.');
+    lines.push('Use Google Search: recorded SOLD sales, SAME ZIP/neighborhood as subject, sold last 6 months (widen TIME to 12 months before widening radius; NEVER a better/different neighborhood). County records first. Only sales actually found with a source page. Never invent a sale, price, date, bed/bath, or sqft. Every best3 anchor MUST carry date, beds, baths, sqft, source, sourceUrl — an anchor missing any is rejected by code.');
   } else {
     lines.push('RECORDED SALES handed to you (live sales already pulled by the comps engine — this is your ONLY sales data):');
     sales.forEach((r, i) => {
@@ -192,7 +192,7 @@ function buildPrompt(subject, sales, opts) {
   lines.push('- LOT AUTO-DETECT (Dec 12, 2026): if the subject is vacant land / a lot with no house, set isLot=true and price off sold-lot land sales only (repairs $0). A house is isLot=false.');
   lines.push('');
   lines.push('Reply with ONLY this JSON object, no markdown, no extra text:');
-  lines.push('{"arv": <single number>, "arvLow": <number>, "arvHigh": <number>, "confidence": "high|medium|low", "best3": [{"address": "...", "amount": <number>, "why": "one short line"}], "excluded": [{"address": "...", "reason": "one short line"}], "basis": "renovated retail|distressed|mixed", "distressedRead": "<one line: distressed/as-is sales read if different from ARV, else empty>", "unsafe": "<one line if the asking/considered price is unsafe, else empty string>", "verify": ["max 3 short items"], "read": "<1-2 plain sentences>", "isLot": <true if vacant land/no house, else false>}');
+  lines.push('{"arv": <single number>, "arvLow": <number>, "arvHigh": <number>, "confidence": "high|medium|low", "best3": [{"address": "...", "amount": <number>, "date": "YYYY-MM-DD", "beds": <number>, "baths": <number>, "sqft": <number>, "source": "...", "sourceUrl": "https://...", "why": "one short line"}], "excluded": [{"address": "...", "reason": "one short line"}], "basis": "renovated retail|distressed|mixed", "distressedRead": "<one line: distressed/as-is sales read if different from ARV, else empty>", "unsafe": "<one line if the asking/considered price is unsafe, else empty string>", "verify": ["max 3 short items"], "read": "<1-2 plain sentences>", "isLot": <true if vacant land/no house, else false>}');
   return lines.join('\n');
 }
 
@@ -212,9 +212,13 @@ function parseRead(text) {
   }
   const arv = num(j.arv);
   if (!arv || arv <= 0) return null;
-  const best3 = (Array.isArray(j.best3) ? j.best3 : []).slice(0, 3).map((b) => ({
-    address: String((b && b.address) || '').slice(0, 160),
+  const best3 = (Array.isArray(j.best3) ? j.best3 : []).slice(0, 6).map((b) => ({
+    address: String((b && b.address) || '').slice(0, 200),
     amount: num(b && b.amount), sqft: num(b && b.sqft),
+    beds: num(b && b.beds), baths: num(b && b.baths),
+    date: /^\d{4}-\d{2}-\d{2}/.test(String((b && b.date) || '')) ? String(b.date).slice(0, 10) : null,
+    source: String((b && b.source) || '').slice(0, 80),
+    sourceUrl: /^https?:\/\//.test(String((b && b.sourceUrl) || '')) ? String(b.sourceUrl).slice(0, 400) : '',
     why: String((b && b.why) || '').slice(0, 220),
   })).filter((b) => b.address);
   const excluded = (Array.isArray(j.excluded) ? j.excluded : []).slice(0, 8).map((b) => ({
@@ -329,7 +333,7 @@ function conservativeArv(read, kept, subjectSqft, priorArv, trustedLow){
      never median/top: 521 129.9/119/115 -> $115K, not $119K). */
   const amts=kept.map(b=>Number(b.amount)).filter(v=>v>0).sort((a,b)=>a-b);
   if(!amts.length)return null;
-  if(amts.length>=3)return Math.round(amts[0]);
+  if(amts.length>=3)return Math.round(amts[0]); // lowest retail anchor (109/115/122.7 -> 109K; 521 -> <=115K)
   if(amts.length===2)return Math.round(amts[0]+0.35*(amts[1]-amts[0]));
   const amt=amts[0];
   const low=Number(read.arvLow)||0;
@@ -351,7 +355,28 @@ function guardRead(read, subjectAddress, sales, opts){
     if(hit&&hit.sqft>0&&areaPpsf>0&&(hit.amount/hit.sqft)<0.5*areaPpsf){dropped.push(b.address+' (fixer/distressed outlier vs area — cannot anchor)');return;}
     if(read.arv>0&&amt>0&&amt<0.55*read.arv){dropped.push(b.address+' (fixer/distressed outlier vs ARV — cannot anchor)');return;}
     if(/fixer|unrenovated|as[- ]is|fire[- ]damag|distressed|needs (full|major) (rehab|work)|teardown/i.test(String(b.why||''))){dropped.push(b.address+' (not renovated retail — context only, cannot anchor)');return;}
-    if(hit&&!b.sqft)b.sqft=hit.sqft||null;
+    if(hit){ // fed verified sale (Realie/county): enrich from feed
+      b.date=b.date||hit.date||null; b.beds=b.beds!=null?b.beds:hit.beds;
+      b.baths=b.baths!=null?b.baths:hit.baths; b.sqft=b.sqft||hit.sqft||null;
+      b.amount=hit.amount; b.verified='fed-sale';
+    } else if(opts.requireVerified){
+      // Grounding anchor: unverifiable = invented until proven.
+      const miss=[];
+      if(!b.sourceUrl)miss.push('sourceUrl');
+      if(!b.date)miss.push('sale date');
+      if(b.beds==null||b.baths==null)miss.push('bed/bath');
+      if(!b.sqft)miss.push('sqft');
+      if(miss.length){dropped.push(b.address+' (unverifiable anchor — missing '+miss.join('/')+', rejected)');return;}
+      const ageMo=(Date.now()-Date.parse(b.date+'T12:00:00Z'))/2629800000;
+      if(!(ageMo>=-1&&ageMo<=12)){dropped.push(b.address+' (sale date outside 12 mo — rejected)');return;}
+      if(ageMo>6)b.widenedTime=true;
+      const sZip=(String(subjectAddress||'').match(/\b(\d{5})\b/)||[])[1];
+      const aZip=(String(b.address||'').match(/\b(\d{5})\b/)||[])[1];
+      if(sZip&&aZip&&sZip!==aZip){dropped.push(b.address+' (different ZIP/neighborhood — widened-area anchor rejected)');return;}
+      if(opts.subjectBeds!=null&&(Number(b.beds)!==Number(opts.subjectBeds)||Number(b.baths)!==Number(opts.subjectBaths))){dropped.push(b.address+' (not exact bed/bath — context only)');return;}
+      if(opts.subjectSqft>0&&Math.abs(b.sqft-opts.subjectSqft)>0.2*opts.subjectSqft){dropped.push(b.address+' (sqft outside ±20% — context only)');return;}
+      b.verified='source';
+    }
     kept.push(b);
   });
   // Wide-spread screen (Dec 15 live 2224: 151.5/123/79, spread
@@ -495,10 +520,10 @@ async function tryGrounding(apiKey, prompt, deadline, shortPrompt) {
 function buildShortGroundingPrompt(subject, opts) {
   const s = subject || {};
   return [
-    'Use Google Search: recent recorded sales near ' + s.address + ' (same ZIP, last 12 mo). Only sales actually found; never invent.',
+    'Use Google Search: recorded SOLD sales SAME ZIP/neighborhood as ' + s.address + ', sold last 6 mo (widen time to 12 before radius, never better neighborhood). Only sales found with source page; never invent. Each best3 MUST carry date,beds,baths,sqft,source,sourceUrl or code rejects it.',
     (s.beds != null || s.baths != null) ? 'Subject: ' + (s.beds != null ? s.beds : '?') + ' bed / ' + (s.baths != null ? s.baths : '?') + ' bath' + (s.sqft ? ', ' + s.sqft + ' sqft' : '') + (s.isLot ? ', VACANT LOT' : '') : '',
     'Exact bed/bath first, close sqft, renovated sold 3-6 mo ~0.5 mi (widen labeled), exclude distressed/outliers incl. high outliers. CONSERVATIVE: 3 retail anchors, ARV lower-middle of cluster median, never top comp alone; <3 anchors LOW + low-end ARV. ARV ALWAYS a number.',
-    'Reply ONLY this JSON, keep it SHORT: {"arv":<number>,"arvLow":<number>,"arvHigh":<number>,"confidence":"low","best3":[{"address":"...","amount":<number>,"why":"short"}],"excluded":[],"basis":"mixed","distressedRead":"","unsafe":"","verify":[],"read":"one sentence","isLot":<true if vacant land/no house, else false>}',
+    'Reply ONLY this JSON, keep it SHORT: {"arv":<number>,"arvLow":<number>,"arvHigh":<number>,"confidence":"low","best3":[{"address":"...","amount":<number>,"date":"YYYY-MM-DD","beds":<n>,"baths":<n>,"sqft":<n>,"source":"...","sourceUrl":"https://...","why":"short"}],"excluded":[],"basis":"mixed","distressedRead":"","unsafe":"","verify":[],"read":"one sentence","isLot":<true if vacant land/no house, else false>}',
   ].filter(Boolean).join('\n');
 }
 
@@ -730,7 +755,7 @@ function compsCacheKeys(subject, now) {
      priorArv are NOT cache identity. Full city/state form first,
      street-only alias second (bridges no-city surface forms);
      set writes both, first valid 3-anchor result wins everywhere.
-     v2 orphans poisoned v1 entries ($86.3K 2-anchor, $123K wide). */
+     v3 orphans v2 unverified reads (2224 $88K, 521 $155K widened). */
   const raw = String(subject.address || '').toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g, ' ');
   const parts = raw.split(',').map((x) => x.trim()).filter(Boolean);
   const normPart = (x) => x.replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
@@ -739,8 +764,8 @@ function compsCacheKeys(subject, now) {
   const full = parts.map(normPart).filter(Boolean).join('-');
   const day = etDay(now);
   const keys = [];
-  if (full) keys.push('v2:' + day + ':' + full);
-  if (street && street !== full) keys.push('v2:' + day + ':' + street);
+  if (full) keys.push('v3:' + day + ':' + full);
+  if (street && street !== full) keys.push('v3:' + day + ':' + street);
   return keys;
 }
 async function compsCacheGet(event, subject) {
@@ -767,10 +792,10 @@ async function compsCacheSet(event, subject, payload) {
 function widenPrompt(subject) {
   const s = subject || {};
   return [
-    'Use Google Search: recorded RENOVATED retail sales near ' + s.address + ' — WIDENED search: last 12 months, up to ~1 mile / adjacent ZIPs, exact bed/bath first then closest bed/bath labeled. Only sales actually found; never invent.',
+    'Use Google Search: recorded RENOVATED retail SOLD sales SAME ZIP/neighborhood as ' + s.address + ' — widen TIME to 12 months only, never radius into a better/different neighborhood, exact bed/bath, sqft ±20%. Only sales found with source page; never invent. Each anchor MUST carry date,beds,baths,sqft,source,sourceUrl or code rejects it.',
     (s.beds != null || s.baths != null) ? 'Subject: ' + (s.beds != null ? s.beds : '?') + ' bed / ' + (s.baths != null ? s.baths : '?') + ' bath' + (s.sqft ? ', ' + s.sqft + ' sqft' : '') : '',
     'You MUST return best3 anchors: 3 renovated retail sold comps (name bed/bath + renovated condition in why). Exclude subject itself, distressed/fixer/as-is, high outliers. CONSERVATIVE: ARV lower-middle of cluster, never top comp alone, LOW confidence.',
-    'Reply ONLY this JSON, SHORT: {"arv":<number>,"arvLow":<number>,"arvHigh":<number>,"confidence":"low","best3":[{"address":"...","amount":<number>,"why":"2bd/1ba renovated, short"}],"excluded":[],"basis":"mixed","distressedRead":"","unsafe":"","verify":[],"read":"one sentence, widened search labeled","isLot":false}',
+    'Reply ONLY this JSON, SHORT: {"arv":<number>,"arvLow":<number>,"arvHigh":<number>,"confidence":"low","best3":[{"address":"...","amount":<number>,"date":"YYYY-MM-DD","beds":<n>,"baths":<n>,"sqft":<n>,"source":"...","sourceUrl":"https://...","why":"renovated, short"}],"excluded":[],"basis":"mixed","distressedRead":"","unsafe":"","verify":[],"read":"one sentence, widened search labeled","isLot":false}',
   ].filter(Boolean).join('\n');
 }
 
@@ -906,7 +931,7 @@ exports.handler = async (event) => {
     });
   }
   read = winner.read; model = winner.model;
-  dropped = dropped.concat(guardRead(read, subject.address, sales, { priorArv: opts.systemArv, subjectSqft: subject.sqft }));
+  dropped = dropped.concat(guardRead(read, subject.address, sales, { priorArv: opts.systemArv, subjectSqft: subject.sqft, subjectBeds: subject.beds, subjectBaths: subject.baths, requireVerified: winner.kind === 'grounding' }));
   if (winner.kind === 'grounding') { mode = 'grounding'; sources = winner.sources || []; }
   else { mode = 'fed-sales'; dropped = winner.dropped || []; }
 
@@ -920,7 +945,7 @@ exports.handler = async (event) => {
     const w = await tryGrounding(apiKey, widenPrompt(subject), deadline, null);
     groundingAttempts = groundingAttempts.concat(w.attempts || []);
     if (w.read) {
-      const wd = guardRead(w.read, subject.address, sales, { priorArv: opts.systemArv, subjectSqft: subject.sqft });
+      const wd = guardRead(w.read, subject.address, sales, { priorArv: opts.systemArv, subjectSqft: subject.sqft, subjectBeds: subject.beds, subjectBaths: subject.baths, requireVerified: true });
       const wn = (w.read.anchorCount != null ? w.read.anchorCount : (w.read.best3 || []).length);
       if (wn > anchorN()) {
         read = w.read; model = w.model; sources = w.sources || []; mode = 'grounding';
@@ -935,6 +960,8 @@ exports.handler = async (event) => {
        Prior ARV is NOT substituted — surfaces send different priors. */
     noAnchor = true;
     read.confidence = 'low';
+    read.thinArv = read.arv;
+    if (opts.systemArv > 0) read.arv = Math.round(opts.systemArv); // prior headline, thin read labeled, no stamp
     if (opts.systemArv > 0) read.priorArv = Math.round(opts.systemArv);
     read.verify = (read.verify || []).concat(['Only ' + anchorN() + ' retail anchor(s) even widened — thin read, NOT saved/stamped/cached; hand-check before offering.']);
   }
