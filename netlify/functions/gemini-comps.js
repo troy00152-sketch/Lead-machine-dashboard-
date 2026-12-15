@@ -183,6 +183,7 @@ function buildPrompt(subject, sales, opts) {
   lines.push('- Exact bed/bath matches FIRST; never stretch to bigger houses.');
   lines.push('- Stay close on square footage; name sqft adjustments.');
   lines.push('- Exclude distressed / non-arm\'s-length / outliers; name max 4 exclusions + reason.');
+  lines.push('- NEVER use the subject property itself as a comp, even if it sold recently. Best-3 = renovated retail sales only; fixer/as-is sales are excluded context, never anchors.');
   lines.push('- ARV ALWAYS comes back with a number: exact, else widen/adjust, else labeled close-match low-confidence. Never blank.');
   lines.push('- Flag asking price unsafe at repairs figure.');
   lines.push('- ARV = after-repair renovated retail value. Distressed/as-is sales are NOT ARV; name separately.');
@@ -303,7 +304,40 @@ function streetKey(addr) {
   const m = String(addr || '').toLowerCase().match(/^\s*(\d+)\s+([a-z]+)/);
   return m ? m[1] + ' ' + m[2] : String(addr || '').toLowerCase().trim();
 }
-function verifyBest3(read, sales) {
+/* SUBJECT + FIXER GUARD (Dec 14, 2026 live fail): Quick Offer Gemini
+   ARV $135K anchored on the SUBJECT itself ($90K) + a $48K fixer.
+   Every mode (grounding/fed/Quick Offer/Conversations/CC fallback)
+   passes through guardRead: subject sale never anchors, distressed/
+   fixer outliers (<55% of read ARV or <50% area median $/sqft) never
+   anchor, ARV recomputes from kept retail best-3, confidence LOW. */
+function medianNum(a){const x=a.filter(v=>v>0).sort((p,q)=>p-q);return x.length?x[Math.floor(x.length/2)]:0;}
+function guardRead(read, subjectAddress, sales){
+  const dropped=[];
+  if(!read||!Array.isArray(read.best3))return dropped;
+  const fed=sales||[];
+  const areaPpsf=medianNum(fed.filter(r=>r.sqft>0).map(r=>r.amount/r.sqft));
+  const kept=[];
+  read.best3.forEach(b=>{
+    const amt=Number(b.amount)||0;
+    if(subjectAddress&&exactAddressMatch(b.address,subjectAddress)){dropped.push(b.address+' (subject itself — cannot anchor)');return;}
+    const hit=fed.find(r=>streetKey(r.address)===streetKey(b.address));
+    if(hit&&hit.distressed){dropped.push(b.address+' (distressed-context — cannot anchor)');return;}
+    if(hit&&hit.sqft>0&&areaPpsf>0&&(hit.amount/hit.sqft)<0.5*areaPpsf){dropped.push(b.address+' (fixer/distressed outlier vs area — cannot anchor)');return;}
+    if(read.arv>0&&amt>0&&amt<0.55*read.arv){dropped.push(b.address+' (fixer/distressed outlier vs ARV — cannot anchor)');return;}
+    kept.push(b);
+  });
+  if(dropped.length){
+    read.excluded=(read.excluded||[]).concat(dropped.map(d=>({address:d.split(' (')[0],reason:d})));
+    read.confidence='low';
+    if(kept.length>=2){
+      const amts=kept.map(b=>Number(b.amount)).filter(v=>v>0);
+      if(amts.length>=2){read.arv=Math.round(amts.reduce((a,v)=>a+v,0)/amts.length);read.arvLow=Math.min(...amts);read.arvHigh=Math.max(...amts);}
+    }else if(kept.length===1&&Number(kept[0].amount)>0){read.arv=Math.round(Number(kept[0].amount));}
+  }
+  read.best3=kept;
+  return dropped;
+}
+function verifyBest3(read, sales, subjectAddress) {
   const keys = {};
   sales.forEach((r) => { keys[streetKey(r.address)] = r; });
   const kept = [];
@@ -313,7 +347,8 @@ function verifyBest3(read, sales) {
     // Distressed-anchor guard (Dec 14, 2026): a fed sale the engine
     // labeled distressed-context can never be a best-3 anchor, even
     // if the model picks it.
-    if (hit && hit.distressed) dropped.push(b.address + ' (distressed-context — cannot anchor)');
+    if (subjectAddress && exactAddressMatch(b.address, subjectAddress)) dropped.push(b.address + ' (subject itself — cannot anchor)');
+    else if (hit && hit.distressed) dropped.push(b.address + ' (distressed-context — cannot anchor)');
     else if (hit) kept.push({ address: hit.address, amount: hit.amount, why: b.why });
     else dropped.push(b.address);
   });
@@ -674,7 +709,7 @@ exports.handler = async (event) => {
       if (!result.ok) return { kind: 'fed', read: null, result };
       const r = parseRead(result.content);
       if (!r) return { kind: 'fed', read: null, result, unparseable: true };
-      const d = verifyBest3(r, sales);
+      const d = verifyBest3(r, sales, subject.address);
       if (d.length) r.confidence = 'low';
       return { kind: 'fed', read: r, model: result.model, dropped: d, result };
     }));
@@ -708,6 +743,7 @@ exports.handler = async (event) => {
     });
   }
   read = winner.read; model = winner.model;
+  dropped = dropped.concat(guardRead(read, subject.address, sales));
   if (winner.kind === 'grounding') { mode = 'grounding'; sources = winner.sources || []; }
   else { mode = 'fed-sales'; dropped = winner.dropped || []; }
 
@@ -741,4 +777,4 @@ exports.handler = async (event) => {
   });
 };
 
-exports._test = { truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
