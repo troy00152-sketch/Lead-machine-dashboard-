@@ -736,11 +736,11 @@ function json(statusCode, headers, obj) {
 let blobsMod = null;
 try { blobsMod = require('@netlify/blobs'); } catch (e) { blobsMod = null; }
 let cacheStoreOverride = null;
-function compsCacheStore(event) {
-  if (cacheStoreOverride) return cacheStoreOverride;
+function compsCacheStore(event, name) {
+  if (cacheStoreOverride) return typeof cacheStoreOverride === 'function' ? cacheStoreOverride(name || 'cc-comps-cache') : (name && name !== 'cc-comps-cache' ? null : cacheStoreOverride);
   if (!blobsMod) return null;
   try { if (typeof blobsMod.connectLambda === 'function' && event) blobsMod.connectLambda(event); } catch (e) {}
-  try { return blobsMod.getStore('cc-comps-cache'); } catch (e) { return null; }
+  try { return blobsMod.getStore(name || 'cc-comps-cache'); } catch (e) { return null; }
 }
 function etDay(now) {
   try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now || new Date()); }
@@ -764,8 +764,8 @@ function compsCacheKeys(subject, now) {
   const full = parts.map(normPart).filter(Boolean).join('-');
   const day = etDay(now);
   const keys = [];
-  if (full) keys.push('v3:' + day + ':' + full);
-  if (street && street !== full) keys.push('v3:' + day + ':' + street);
+  if (full) keys.push('v4:' + day + ':' + full);
+  if (street && street !== full) keys.push('v4:' + day + ':' + street);
   return keys;
 }
 async function compsCacheGet(event, subject) {
@@ -773,14 +773,14 @@ async function compsCacheGet(event, subject) {
   for (const k of compsCacheKeys(subject)) {
     try {
       const v = await store.get(k, { type: 'json' });
-      if (v && v.status === 'ok' && v.arv > 0 && (v.anchorCount || (v.best3 || []).length) >= 3 && (v.best3 || []).length >= 3 && !v.doNotStamp) return v;
+      if (v && v.status === 'ok' && v.arv > 0 && (v.deterministic && (v.anchorCount>=3 || v.thin))) return v;
     } catch (e) {}
   }
   return null;
 }
 async function compsCacheSet(event, subject, payload) {
   if (!payload || payload.status !== 'ok' || !(payload.arv > 0)) return false;
-  if ((payload.anchorCount || (payload.best3 || []).length) < 3 || (payload.best3 || []).length < 3 || payload.doNotStamp) return false; // <3 anchors never saved — first valid 3-anchor wins
+  if (!payload.deterministic || (payload.anchorCount < 3 && !payload.thin)) return false; // deterministic only; thin cached identical, never stamped
   const store = compsCacheStore(event); if (!store) return false;
   if (await compsCacheGet(event, subject)) return false; // first valid 3-anchor wins, never overwritten same day
   let ok = false;
@@ -797,6 +797,65 @@ function widenPrompt(subject) {
     'You MUST return best3 anchors: 3 renovated retail sold comps (name bed/bath + renovated condition in why). Exclude subject itself, distressed/fixer/as-is, high outliers. CONSERVATIVE: ARV lower-middle of cluster, never top comp alone, LOW confidence.',
     'Reply ONLY this JSON, SHORT: {"arv":<number>,"arvLow":<number>,"arvHigh":<number>,"confidence":"low","best3":[{"address":"...","amount":<number>,"date":"YYYY-MM-DD","beds":<n>,"baths":<n>,"sqft":<n>,"source":"...","sourceUrl":"https://...","why":"renovated, short"}],"excluded":[],"basis":"mixed","distressedRead":"","unsafe":"","verify":[],"read":"one sentence, widened search labeled","isLot":false}',
   ].filter(Boolean).join('\n');
+}
+
+
+/* DETERMINISTIC FINAL (Dec 15): Gemini never invents ARV/anchors.
+   Anchors ONLY verified fed sales (Realie) or ATTOM sales comps when
+   ATTOM_API_KEY env exists in Netlify (absent Dec 15 — key lives only
+   in Muse connector, cannot wire server-side until Troy adds env).
+   Canonical facts/prior from deal-room record win over surface facts
+   (Dashboard 3/2/1248 vs Conversations 2/1/888; poisoned prior $88K).
+   No 3 verified anchors = honest thin, headline prior/deal-room ARV,
+   doNotStamp, thin state cached v4 identical every surface/repeat. */
+function deterministicComps(subject, sales, priorArv) {
+  const fed = (sales || []).filter(r => r && r.amount > 0 && streetKey(r.address) !== streetKey(subject.address));
+  const ppsf = medianNum(fed.filter(r => r.sqft > 0).map(r => r.amount / r.sqft));
+  const now = Date.now();
+  const kept = fed.filter(r => {
+    if (subject.beds != null && r.beds != null && Number(r.beds) !== Number(subject.beds)) return false;
+    if (subject.baths != null && r.baths != null && Number(r.baths) !== Number(subject.baths)) return false;
+    if (subject.sqft && r.sqft && Math.abs(r.sqft - subject.sqft) > 0.2 * subject.sqft) return false;
+    if (r.date) { const t = Date.parse(r.date); if (isFinite(t) && now - t > 366 * 864e5) return false; }
+    if (ppsf > 0 && r.sqft > 0 && r.amount / r.sqft < 0.5 * ppsf) return false; // distressed context, never anchor
+    if (/distress|fixer|as-is|fire|foreclos|auction/i.test(String(r.why || r.condition || ''))) return false;
+    return true;
+  }).sort((a, b) => (Date.parse(b.date || 0) || 0) - (Date.parse(a.date || 0) || 0));
+  // wide-spread screen: drop extremes beyond 1.45x median
+  const med = medianNum(kept.map(r => r.amount));
+  const cluster = med > 0 ? kept.filter(r => r.amount <= 1.45 * med && r.amount >= med / 1.45) : kept;
+  const best3 = cluster.slice(0, 3).map(r => ({ address: r.address, amount: Math.round(r.amount), date: r.date || null, beds: r.beds != null ? r.beds : null, baths: r.baths != null ? r.baths : null, sqft: r.sqft || null, source: r.source || 'verified feed', verified: 'fed-sale', why: 'verified sold comp' }));
+  if (best3.length >= 3) {
+    const arv = Math.min(...best3.map(r => r.amount)); // conservative lowest retail anchor
+    return { deterministic: true, thin: false, arv, arvLow: arv, arvHigh: Math.max(...best3.map(r => r.amount)), best3, anchorCount: 3, confidence: 'medium', basis: 'verified sold comps', priorArv: priorArv || null };
+  }
+  return { deterministic: true, thin: true, noAnchor: true, doNotStamp: true, arv: priorArv > 0 ? Math.round(priorArv) : 0, arvLow: priorArv || null, arvHigh: priorArv || null, best3, anchorCount: best3.length, confidence: 'low', basis: 'thin — verified comps unavailable', priorArv: priorArv || null,
+    verify: ['Verified sold comps unavailable (feed capped/no ATTOM key) — headline is prior/deal-room ARV, NOT a new comp read. Nothing stamped.'] };
+}
+async function canonicalFromDealRoom(event, address) {
+  try {
+    const store = compsCacheStore(event, 'deal-rooms'); if (!store) return null;
+    const idx = await store.get('deal:index', { type: 'json' });
+    const ids = idx && Array.isArray(idx.ids) ? idx.ids.slice(-60) : [];
+    for (const id of ids) {
+      const d = await store.get('deal:' + id, { type: 'json' });
+      if (d && streetKey(d.address) === streetKey(address)) return d;
+    }
+  } catch (e) {}
+  return null;
+}
+async function attomSales(subject) {
+  const key = String(process.env.ATTOM_API_KEY || '').trim(); if (!key) return [];
+  try {
+    const m = String(subject.address).match(/^(.+?),\s*(.+?),\s*([A-Z]{2})\s*(\d{5})?/i); if (!m) return [];
+    const u = 'https://api.gateway.attomdata.com/propertyapi/v1.0.0/sale/snapshot?address1=' + encodeURIComponent(m[1]) + '&address2=' + encodeURIComponent(m[2] + ', ' + m[3] + ' ' + (m[4] || '')) + '&radius=1&minsaleamt=10000';
+    const res = await fetch(u, { headers: { apikey: key, Accept: 'application/json' } });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const rows = (data && data.property) || [];
+    return rows.map(r => { const s = r.sale || {}; const b = r.building || {}; const sz = b.size || {}; const rm = b.rooms || {};
+      return { address: (r.address && r.address.oneLine) || '', amount: num(s.amount && s.amount.saleamt), date: (s.amount && s.amount.saledate) || null, beds: num(rm.beds), baths: num(rm.bathstotal), sqft: num(sz.livingsize), source: 'ATTOM' }; }).filter(r => r.address && r.amount > 0);
+  } catch (e) { return []; }
 }
 
 exports.handler = async (event) => {
@@ -861,18 +920,39 @@ exports.handler = async (event) => {
       listing: gateListing(r.listing, subject.address, 'listing') });
   }
 
-  // SHARED CACHE: same house same day = same ARV/anchors everywhere.
-  // fresh/force ignored — no surface may bypass into a second read.
+  // DETERMINISTIC: fresh/force ignored — canonical deal-room facts/prior win; verified
+  // anchors only; thin identical cached. No Gemini ARV/anchors.
   {
     const hit = await compsCacheGet(event, subject);
     if (hit) {
       const repC = hit.isLot ? 0 : repairs;
       const mathC = offerMath(hit.arv, repC);
-      return json(200, corsHeaders, Object.assign({}, hit, {
-        cached: true, sharedCache: true, repairs: repC,
-        mao: mathC.mao, lao: mathC.lao, spread: mathC.mao - mathC.lao, tier: mathC.tier, tierLabel: mathC.tierLabel,
-      }));
+      return json(200, corsHeaders, Object.assign({}, hit, { cached: true, sharedCache: true, repairs: repC, mao: mathC.mao, lao: mathC.lao, spread: mathC.mao - mathC.lao, tier: mathC.tier, tierLabel: mathC.tierLabel }));
     }
+    const room = await canonicalFromDealRoom(event, subject.address);
+    if (room) {
+      if (num(room.beds) != null) subject.beds = num(room.beds);
+      if (num(room.baths) != null) subject.baths = num(room.baths);
+      if (num(room.sqft) != null) subject.sqft = num(room.sqft);
+      if (num(room.arv) > 0) opts.systemArv = num(room.arv); // deal-room $110K wins poisoned $88K prior
+    }
+    let verified = sales;
+    if (verified.length < 3) verified = verified.concat(await attomSales(subject));
+    const det = deterministicComps(subject, verified, opts.systemArv);
+    const isLot = subject.isLot === true;
+    const repairsEff = isLot ? 0 : repairs;
+    const math = offerMath(det.arv, repairsEff);
+    const payload = Object.assign({ status: 'ok', mode: det.thin ? 'deterministic-thin' : 'deterministic-verified',
+      modeLabel: det.thin ? 'Verified comps unavailable — prior/deal-room ARV headline, nothing stamped' : 'Verified sold comps (deterministic)',
+      model: null, sources: [], salesFed: verified.length, droppedInvented: [],
+      subject: { address: subject.address, beds: subject.beds, baths: subject.baths, sqft: subject.sqft, isLot },
+      isLot, repairs: repairsEff, excluded: [], distressedRead: '', unsafe: '', read: det.thin ? 'Thin: no 3 verified sold anchors — prior ARV stands.' : 'Verified sold anchors, conservative lowest-anchor ARV.',
+      listing: { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' },
+      mao: math.mao, lao: math.lao, spread: math.mao - math.lao, tier: math.tier, tierLabel: math.tierLabel,
+      note: det.thin ? 'Thin read — do not stamp new ARV/MAO.' : 'Deterministic verified comps.',
+      sharedCache: true, cached: false }, det);
+    if (det.arv > 0) await compsCacheSet(event, subject, payload);
+    return json(200, corsHeaders, payload);
   }
 
   // RACE: fed-sales flash (fast, ~5% close tested) vs Pro grounding
@@ -999,4 +1079,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { compsCacheKeys, compsCacheGet, compsCacheSet, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { deterministicComps, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

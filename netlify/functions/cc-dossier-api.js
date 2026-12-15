@@ -234,7 +234,7 @@ async function mergedTimeline(address, phone, event) {
       // Conservative cross-check: an underwriting ARV >25% over the
       // deal-room/prior verified ARV is flagged, never headline —
       // MAO stays on the conservative prior until Troy approves.
-      if (e.meta.arv && dealRoomArv > 0 && Number(e.meta.arv) > 1.25 * dealRoomArv) {
+      if (e.meta.arv && dealRoomArv > 0 && (Number(e.meta.arv) > 1.25 * dealRoomArv || Number(e.meta.arv) < 0.9 * dealRoomArv)) { // poisoned low stamp ($88K vs $110K deal-room) never headline; deal-room wins
         numbers.flaggedArv = Number(e.meta.arv);
         numbers.flaggedArvSource = e.source || 'underwriting';
         continue;
