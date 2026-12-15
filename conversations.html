@@ -1184,6 +1184,10 @@ var state = {
      the 30 s refresh re-renders it instead of wiping it. Reset on
      every thread open (selectThread). */
   panelComps: freshPanelComps(),
+  /* Second Brain Phase 1 (Dec 14, 2026): deal dossier + AI brief
+     for the open thread's property. Keyed by phone so the 30 s
+     refresh re-renders instead of refetching; reset on thread open. */
+  dossier: { key: null, busy: false, briefBusy: false, events: null, brief: null, error: '', showTimeline: true },
   stats: null,
   statsError: false,
   // Dec 2, 2026 — R3: the thread list must tell a failed load from
@@ -2566,7 +2570,7 @@ function renderContactPanel() {
     'pAssignmentFee', 'pAssigneeTotal', 'pAssigneeEmd', 'pLao', 'pMao', 'pLegal',
     'pInspection', 'pApn', 'pContractDate', 'pMortgage', 'pLender', 'pRate', 'pArv', 'panelCompsRepairs',
     'pListSources', 'pStackCount', 'pStackTier', 'pPropCounty', 'pPropState', 'pClosing',
-    'pConsent', 'pMarketingConsent'];
+    'pConsent', 'pMarketingConsent', 'dossierNoteInput'];
   var aeId = (ae && PANEL_FOCUS_IDS.indexOf(ae.id) !== -1) ? ae.id : null;
   var aePos = null;
   if (aeId && ae.selectionStart != null) { try { aePos = ae.selectionStart; } catch (e) { aePos = null; } }
@@ -2591,6 +2595,8 @@ function renderContactPanel() {
     }
   }
   filterPanelFields();
+  wireDossier();
+  if (tab === 'all-fields' && state.dossier && !state.dossier.events && !state.dossier.busy && dossierAddress()) loadDossier();
   var saveBtn = document.getElementById('btnSavePanelFields');
   if (saveBtn) saveBtn.addEventListener('click', savePanelFields);
   var sendBtn = document.getElementById('btnPanelSendContract');
@@ -2684,6 +2690,120 @@ function panelIconStrip() {
    before, so savePanelFields / the Send Contract sheet keep working)
    and defaults OPEN — Troy asked for APN/legal/ARV/MAO/LAO to be
    visible without digging. */
+/* Second Brain Phase 1 (Dec 14, 2026): Deal Dossier timeline + AI
+   Pre-Call & Dispo Brief at the top of the property panel. Brief is
+   Gemini via cc-dossier-api; fallback is labeled, never invented.
+   Alerts on note save go to Troy (bell + phone), never Halima. */
+function dossierAddress() {
+  var rc = resolvedThreadContact();
+  var c = state.selectedContact || {};
+  var parts = [rc.address1 || c.address1 || '', c.city || '', c.state || '', c.postalCode || ''].filter(Boolean);
+  return parts.join(', ');
+}
+function dossierNumbers() {
+  var c = state.selectedContact || {};
+  var p = (c.pricing && typeof c.pricing === 'object') ? c.pricing : {};
+  return { arv: p.arv || null, mao: p.mao || null, lao: p.lao || null, repairs: p.repairs || null, contractPrice: c.contractPrice || null, asking: null };
+}
+function dossierSection() {
+  var d = state.dossier || {};
+  var addr = dossierAddress();
+  var html = '<details class="panel-folder" open><summary>🧠 AI Pre-Call &amp; Dispo Brief</summary><div class="panel-folder-body">';
+  if (!addr) {
+    html += '<div class="note">No property address on this contact yet — add it below and the dossier builds itself.</div>';
+  } else if (d.briefBusy) {
+    html += '<div class="note">Reading the dossier…</div>';
+  } else if (d.brief && d.brief.lines) {
+    html += d.brief.lines.map(function (l) { return '<div style="font-size:13px;margin:4px 0">' + esc(l) + '</div>'; }).join('') +
+      '<div class="note">' + (d.brief.source === 'gemini' ? 'Gemini brief · OLIVE numbers' : 'Fallback brief from dossier facts (Gemini unavailable) · OLIVE numbers') + ' · ' + (d.brief.eventCount || 0) + ' events</div>';
+  } else {
+    html += '<div class="note">One tap: last touch, motivation, condition, numbers + next move.</div>';
+  }
+  if (d.error) html += '<div class="note" style="color:var(--danger,#e5534b)">' + esc(d.error) + '</div>';
+  html += '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">' +
+    '<button type="button" class="btn small primary" id="btnDossierBrief"' + (!addr || d.briefBusy ? ' disabled' : '') + '>🧠 ' + (d.brief ? 'Refresh brief' : 'Get brief') + '</button>' +
+    '<button type="button" class="btn small" id="btnDossierToggle">' + (d.showTimeline ? 'Hide timeline' : 'Show timeline') + '</button>' +
+    '</div>';
+  if (d.showTimeline) {
+    if (d.busy) html += '<div class="note" style="margin-top:8px">Loading timeline…</div>';
+    else if (d.events) {
+      html += '<div style="margin-top:8px;max-height:320px;overflow:auto">' + (d.events.length
+        ? d.events.slice().reverse().map(function (e) {
+            return '<div style="font-size:12px;margin:6px 0;border-left:3px solid var(--border,#444);padding-left:8px"><b>' + esc(e.title || e.type) + '</b> <span style="color:var(--muted)">' + esc(fmtTime(e.at)) + ' · ' + esc(e.source || '') + '</span>' +
+              (e.body ? '<div>' + esc(String(e.body).slice(0, 300)) + '</div>' : '') + '</div>';
+          }).join('')
+        : '<div class="note">No touchpoints logged yet for this address.</div>') + '</div>';
+    }
+    html += '<div style="display:flex;gap:8px;margin-top:8px"><input class="field" id="dossierNoteInput" placeholder="Add dossier note…" style="flex:1">' +
+      '<button type="button" class="btn small" id="btnDossierNote">Save note</button></div>';
+  }
+  html += '</div></details>';
+  return html;
+}
+async function dossierFetch(path, body) {
+  var opts = { credentials: 'include' };
+  if (body !== undefined) { opts.method = 'POST'; opts.headers = { 'Content-Type': 'application/json' }; opts.body = JSON.stringify(body); }
+  var r = await fetch('/.netlify/functions/cc-dossier-api' + path, opts);
+  var data = await r.json().catch(function () { return {}; });
+  if (!r.ok || data.error) throw new Error(data.error || ('Dossier request failed (' + r.status + ')'));
+  return data;
+}
+async function loadDossier() {
+  var t = state.selectedThread; if (!t) return;
+  var addr = dossierAddress(); if (!addr) return;
+  var key = t.phone + '|' + addr;
+  if (state.dossier.key === key && state.dossier.events) return;
+  state.dossier.key = key; state.dossier.busy = true; state.dossier.error = '';
+  renderContactPanel();
+  try {
+    var data = await dossierFetch('?address=' + encodeURIComponent(addr) + '&phone=' + encodeURIComponent(t.phone || ''));
+    if (state.dossier.key !== key) return;
+    state.dossier.events = data.events || [];
+  } catch (e) {
+    if (state.dossier.key === key) state.dossier.error = e.message || String(e);
+  } finally {
+    if (state.dossier.key === key) { state.dossier.busy = false; renderContactPanel(); }
+  }
+}
+async function loadDossierBrief() {
+  var t = state.selectedThread; if (!t) return;
+  var addr = dossierAddress(); if (!addr) return;
+  state.dossier.briefBusy = true; state.dossier.error = '';
+  renderContactPanel();
+  try {
+    var data = await dossierFetch('', { action: 'brief', address: addr, phone: t.phone || '', numbers: dossierNumbers() });
+    state.dossier.brief = data.brief || null;
+    if (!state.dossier.events) loadDossier();
+  } catch (e) {
+    state.dossier.error = e.message || String(e);
+  } finally {
+    state.dossier.briefBusy = false; renderContactPanel();
+  }
+}
+async function saveDossierNote() {
+  var t = state.selectedThread; if (!t) return;
+  var input = document.getElementById('dossierNoteInput');
+  var body = input ? String(input.value || '').trim() : '';
+  if (!body) { toast('Type the note first.'); return; }
+  try {
+    await dossierFetch('', { action: 'note', address: dossierAddress(), phone: t.phone || '', market: t.market || '', body: body });
+    toast('Dossier note saved — alert sent to you.');
+    state.dossier.events = null; state.dossier.key = null;
+    loadDossier();
+  } catch (e) { toast('Note failed: ' + (e.message || e)); }
+}
+function wireDossier() {
+  var b = document.getElementById('btnDossierBrief');
+  if (b) b.addEventListener('click', loadDossierBrief);
+  var tg = document.getElementById('btnDossierToggle');
+  if (tg) tg.addEventListener('click', function () {
+    state.dossier.showTimeline = !state.dossier.showTimeline;
+    renderContactPanel();
+    if (state.dossier.showTimeline) loadDossier();
+  });
+  var n = document.getElementById('btnDossierNote');
+  if (n) n.addEventListener('click', saveDossierNote);
+}
 function allFieldsSection() {
   var t = state.selectedThread;
   var c = state.selectedContact || {};
@@ -2703,6 +2823,7 @@ function allFieldsSection() {
   var legal = c.legalDescription || '';
   var contactType = hl.type || c.contactType || 'Lead';
   var html =
+    dossierSection() +
     fact('Phone', fmtPhone(t.phone)) +
     fact('Texting from', t.ourNumber ? fmtPhone(t.ourNumber) : '') +
     fact('Market', t.market ? (MARKET_LABELS[t.market] || t.market) : '') +
@@ -4597,6 +4718,7 @@ async function selectThread(key, opts) {
   cacheThreadData(threadKey, data);
   state.openrouter = { busy: false, status: null, text: '', model: '', provider: '', offerPrice: '', offerTerms: '' };
   state.panelComps = freshPanelComps();
+  state.dossier = { key: null, busy: false, briefBusy: false, events: null, brief: null, error: '', showTimeline: true };
   // Dec 4, 2026 — Conversations speed: the open renders only the
   // newest 50 messages at first (a long history used to build HTML
   // for every message on every open); "Show older messages" grows
