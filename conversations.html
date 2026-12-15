@@ -2057,21 +2057,30 @@ function renderSelectAllRow(list) {
     (sel.length ? '<span class="note">' + sel.length + ' selected</span>' : '') + '</label>';
   if (sel.length) {
     html += '<div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="btn small" id="bulkArchiveBtn">Archive</button>' +
+      '<button type="button" class="btn small" id="bulkUnarchiveBtn">Unarchive</button>' +
       '<button type="button" class="btn small danger" id="bulkDeleteBtn">Delete</button>' +
       '<button type="button" class="btn small" id="bulkClearBtn">Clear</button></div>';
   }
   row.innerHTML = html;
 }
-async function bulkArchiveSelected() {
+async function bulkSetArchived(wantArchived) {
   var keys = Object.keys(state.selectedKeys).filter(function (k) { return state.selectedKeys[k]; });
+  var done = 0, failed = 0;
   for (var i = 0; i < keys.length; i++) {
     var t = (state.allThreads || state.threads).find(function (x) { return x.key === keys[i]; });
     if (!t) continue;
-    try { await api('', { action: 'archive-thread', phone: t.phone, archived: true }); } catch (e) { /* per-thread, keep going */ }
+    try { await api('', { action: 'archive-thread', phone: t.phone, archived: wantArchived }); done++; }
+    catch (e) { failed++; }
   }
   state.selectedKeys = {};
+  state.listVersion = null;
+  if (state.selectedThread && keys.indexOf(state.selectedKey) !== -1) state.selectedThread.archived = wantArchived;
+  renderThreadHeaderIcons();
+  toast((wantArchived ? 'Archived ' : 'Unarchived ') + done + ' conversation' + (done === 1 ? '' : 's') + (failed ? ' — ' + failed + ' failed' : '') + '.');
   await loadThreads();
 }
+async function bulkArchiveSelected() { return bulkSetArchived(true); }
+async function bulkUnarchiveSelected() { return bulkSetArchived(false); }
 async function bulkDeleteSelected() {
   var keys = Object.keys(state.selectedKeys).filter(function (k) { return state.selectedKeys[k]; });
   if (!keys.length) return;
@@ -2145,7 +2154,12 @@ async function loadThreadsInner(opts) {
     return true;
   }
   var sortParam = state.sortMode || 'latest-all';
+  // Dec 14, 2026 — Starred is a SERVER list (?starred=1), not a
+  // filter over the 50 loaded rows: a starred buyer past page 1 or
+  // archived used to be invisible under the Starred tab.
   var base = '?action=threads&limit=50&sort=' + encodeURIComponent(sortParam) +
+    ((state.listTab || 'all') === 'starred' ? '&starred=1' : '') +
+    ((state.listTab || 'all') === 'unread' ? '&unread=1' : '') +
     (myMarket ? '&market=' + encodeURIComponent(myMarket) : '');
   if (opts.append) {
     // Load more: one more page after the loaded ones, appended in
@@ -4310,7 +4324,7 @@ function renderThreadHead() {
   // (avatarHtml renders the contact's real initials) — R4's removal
   // was about the SF-on-every-row pill, not initials in principle.
   title.innerHTML = avatarHtml(rc.name, t.phone, 'head') + esc(rc.name || fmtPhone(t.phone) || t.phone);
-  sub.textContent = fmtPhone(t.phone) + (t.market ? ' · ' + (MARKET_LABELS[t.market] || t.market) : '') +
+  sub.textContent = fmtPhone(t.phone) + (t.archived ? ' · Archived' : '') + (t.market ? ' · ' + (MARKET_LABELS[t.market] || t.market) : '') +
     (t.ourNumber ? ' · Texting from: ' + fmtPhone(t.ourNumber) : '') +
     (rc.address1 ? ' · ' + rc.address1 : '');
   renderDndBanner();
@@ -4350,7 +4364,12 @@ function renderThreadHeaderIcons() {
   // every header render re-applies the seal.
   refreshDialButtons();
   if (starBtn) {
-    var starred = !!(row && row.starred);
+    // Dec 14, 2026 — Troy: "make sure them stars working." An
+    // archived thread has no list row (the list excludes archived),
+    // so reading starred only off the row made its star always
+    // render outline and never visibly persist. The open thread
+    // payload carries starred now — fall back to it.
+    var starred = row ? !!row.starred : !!t.starred;
     starBtn.textContent = starred ? '★' : '☆';
     starBtn.title = starred ? 'Remove from Favorites' : 'Add to Favorites';
   }
@@ -4359,7 +4378,15 @@ function renderThreadHeaderIcons() {
     envBtn.title = unread > 0 ? 'Mark as read' : 'Mark as unread';
   }
   // Archive appears ONLY on read threads (HL) — absent while unread.
-  if (archBtn) archBtn.classList.toggle('hidden', !(t && unread === 0));
+  // Dec 14, 2026 — an ARCHIVED thread always shows the button as
+  // Unarchive (Troy archived a buyer by accident and there was NO
+  // way back in the UI; the API supported archived:false all along).
+  if (archBtn) {
+    var isArchived = !!t.archived;
+    archBtn.textContent = isArchived ? '🗀 Unarchive' : '🗀 Archive';
+    archBtn.title = isArchived ? 'Unarchive conversation' : 'Archive conversation';
+    archBtn.classList.toggle('hidden', !(t && (isArchived || unread === 0)));
+  }
   var f = state.threadMsgFilter || 'all';
   if (filterRow) {
     filterRow.classList.toggle('hidden', f === 'all');
@@ -8263,8 +8290,17 @@ function init() {
   document.getElementById('listTabs').addEventListener('click', function (ev) {
     var tab = ev.target.closest ? ev.target.closest('[data-list-tab]') : null;
     if (tab) {
+      var prevTab = state.listTab || 'all';
       state.listTab = tab.getAttribute('data-list-tab') || 'all';
       renderThreads();
+      // Dec 14, 2026 — Starred is fetched server-side; entering or
+      // leaving it must reload (the loaded rows are the other list).
+      if (prevTab !== state.listTab && (prevTab === 'starred' || state.listTab === 'starred' || prevTab === 'unread' || state.listTab === 'unread')) {
+        state.listVersion = null;
+        state.loadedPages = 1;
+        state.nextCursor = null;
+        loadThreads().catch(handleLoadError);
+      }
       return;
     }
     if (ev.target.closest && ev.target.closest('#sortBtn')) {
@@ -8379,13 +8415,16 @@ function init() {
       var sk = star.getAttribute('data-star-key');
       var row = state.threads.find(function (t) { return t.key === sk; });
       var want = !(row && row.starred);
-      api('', { action: 'star-set', phone: sk, starred: want }).then(function () {
-        if (row) row.starred = want;
+      api('', { action: 'star-set', phone: sk, starred: want }).then(function (res) {
+        var now = (res && typeof res.starred === 'boolean') ? res.starred : want;
+        if (row) row.starred = now;
         if (state.allThreads) {
           var all = state.allThreads.find(function (t) { return t.key === sk; });
-          if (all) all.starred = want;
+          if (all) all.starred = now;
         }
+        if (state.selectedThread && state.selectedKey === sk) state.selectedThread.starred = now;
         renderThreads();
+        renderThreadHeaderIcons();
       }).catch(function (e) { toast('Could not star: ' + (e && e.message ? e.message : e)); });
       return;
     }
@@ -8457,6 +8496,7 @@ function init() {
   });
   document.getElementById('selectAllRow').addEventListener('click', function (ev) {
     if (ev.target.closest && ev.target.closest('#bulkArchiveBtn')) { bulkArchiveSelected().catch(handleLoadError); return; }
+    if (ev.target.closest && ev.target.closest('#bulkUnarchiveBtn')) { bulkUnarchiveSelected().catch(handleLoadError); return; }
     if (ev.target.closest && ev.target.closest('#bulkDeleteBtn')) { bulkDeleteSelected().catch(handleLoadError); return; }
     if (ev.target.closest && ev.target.closest('#bulkClearBtn')) { state.selectedKeys = {}; renderThreads(); }
   });
@@ -8543,15 +8583,18 @@ function init() {
     var t = state.selectedThread;
     if (!t) return;
     var row = state.threads.find(function (x) { return x.key === state.selectedKey; });
-    var want = !(row && row.starred);
-    api('', { action: 'star-set', phone: t.phone, starred: want }).then(function () {
-      if (row) row.starred = want;
+    var want = !(row ? row.starred : t.starred);
+    api('', { action: 'star-set', phone: t.phone, starred: want }).then(function (res) {
+      var now = (res && typeof res.starred === 'boolean') ? res.starred : want;
+      t.starred = now;
+      if (row) row.starred = now;
       if (state.allThreads) {
         var all = state.allThreads.find(function (x) { return x.key === state.selectedKey; });
-        if (all) all.starred = want;
+        if (all) all.starred = now;
       }
       renderThreads();
       renderThreadHeaderIcons();
+      toast(now ? 'Starred — find it under the Starred tab.' : 'Removed from Starred.');
     }).catch(function (e) { toast('Could not star: ' + (e && e.message ? e.message : e)); });
   });
   // The envelope toggles: unread → mark read (re-open the thread,
@@ -8591,7 +8634,18 @@ function init() {
   document.getElementById('threadArchiveBtn').addEventListener('click', function () {
     var t = state.selectedThread;
     if (!t) return;
-    api('', { action: 'archive-thread', phone: t.phone, archived: true }).then(function () {
+    // Dec 14, 2026 — the button toggles: archived thread reads
+    // Unarchive and restores the thread to the list, staying open.
+    var wantArchived = !t.archived;
+    api('', { action: 'archive-thread', phone: t.phone, archived: wantArchived }).then(function (res) {
+      var nowArchived = (res && typeof res.archived === 'boolean') ? res.archived : wantArchived;
+      if (!nowArchived) {
+        t.archived = false;
+        state.listVersion = null;
+        renderThreadHead();
+        toast('Unarchived — back in your conversation list.');
+        return loadThreads();
+      }
       state.selectedKey = null;
       state.selectedThread = null;
       state.selectedContact = null;
@@ -8599,9 +8653,9 @@ function init() {
       renderContactPanel();
       renderThreadHead();
       renderMessages();
-      toast('Archived. Reopen it with the direct link (?thread=' + encodeURIComponent(t.phone) + ').');
+      toast('Archived. Reopen it with the direct link (?thread=' + encodeURIComponent(t.phone) + ') and tap Unarchive.');
       return loadThreads();
-    }).catch(function (e) { toast('Could not archive: ' + (e && e.message ? e.message : e)); });
+    }).catch(function (e) { toast('Could not ' + (wantArchived ? 'archive' : 'unarchive') + ': ' + (e && e.message ? e.message : e)); });
   });
   // Composer (Dec 1, 2026 — fresh parity, HL).
   document.getElementById('composerCollapseBtn').addEventListener('click', function () { setComposerExpanded(false); });
