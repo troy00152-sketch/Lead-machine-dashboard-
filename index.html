@@ -4453,6 +4453,7 @@ async function runBuyerMatch(prefill, page){
           <div style="color:var(--muted);font-size:12px;text-transform:capitalize">${esc(b.city||'')}${b.state?', ':''}${esc(b.state||'')} ${esc(b.zip||'')}</div>
           <div style="margin-top:4px">${bmBadges(b)}</div>
           <div id="bmMark-${i}"></div>
+          <div id="bmStrike-${i}" style="font-size:12px;color:var(--muted);margin-top:2px">🎯 Proven Strike Range: checking bid history…</div>
           ${b._match ? `<div style="margin-top:6px;font-size:12px;line-height:1.5"><strong style="color:var(--text)">🎯 Match ${b._match.score} · ${esc(b._match.label)}</strong><br><span style="color:var(--muted)">${esc(b._match.topReasons.join(' · '))}</span>${b._match.missing.length ? `<br><span style="color:var(--muted)">⚠️ ${esc(b._match.missing.join('; '))}</span>` : ''}</div>` : ''}
         </div>
         <div style="text-align:right;font-size:12px;color:var(--muted);flex-shrink:0">
@@ -4464,6 +4465,7 @@ async function runBuyerMatch(prefill, page){
     }).join('');
     bmRenderPagination();
     bmLoadContacted();
+    if(typeof bmLoadStrike==='function')bmLoadStrike();
   } catch(e){
     status.innerHTML = `<span style="color:var(--red)">Buyer Match failed: ${esc(e.message)}</span>`;
   }
@@ -4474,6 +4476,30 @@ async function runBuyerMatch(prefill, page){
    assets/buyer-contact-actions.js; if that module failed to load, the
    card falls back to the old tel: link rather than a dead button. */
 let bmProfileIndex = -1;
+
+/* Second Brain Phase 2: Proven Strike Range + Last Bid Behavior in
+   Buyer Match (VICTORIA). Honest "no bid history" when none. */
+async function bmLoadStrike(){
+  try{
+    var phones=(bmResults||[]).map(function(b){var ph=(b.phones||[])[0];return ph?String(ph.phone||'').replace(/\D/g,'').slice(-10):'';}).filter(Boolean);
+    if(!phones.length)return;
+    var r=await fetch('/.netlify/functions/cc-dossier-api',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'include',body:JSON.stringify({action:'bid-list',phones:phones})});
+    var data=await r.json().catch(function(){return{};});
+    var buyers=data.buyers||{};
+    (bmResults||[]).forEach(function(b,i){
+      var el=document.getElementById('bmStrike-'+i);if(!el)return;
+      var ph=(b.phones||[])[0];var pk=ph?String(ph.phone||'').replace(/\D/g,'').slice(-10):'';
+      var rec=buyers[pk];var sum=rec&&rec.summary;
+      if(!sum||!sum.hasHistory){el.textContent='🎯 Proven Strike Range: no bid history yet';return;}
+      var t='🎯 Proven Strike Range: '+(sum.strikeRange?'$'+sum.strikeRange.low.toLocaleString()+'–$'+sum.strikeRange.high.toLocaleString()+' ('+sum.strikeRange.count+' bids)':'no priced bids yet');
+      if(sum.lastBehavior)t+=' · Last: '+sum.lastBehavior.kind+(sum.lastBehavior.amount?' $'+sum.lastBehavior.amount.toLocaleString():'');
+      if(sum.rehabTolerance)t+=' · Rehab: '+sum.rehabTolerance;
+      if(sum.bidToClose)t+=' · Bid-to-close '+sum.bidToClose.closes+'/'+sum.bidToClose.bids;
+      el.textContent=t;
+      b._victoriaBoost=sum.victoriaBoost||0;
+    });
+  }catch(e){/* strike line stays "checking" only on network failure */}
+}
 function bmCallTextButtons(b, ph, i){
   if(!ph) return '';
   var digits = String(ph.phone || '').replace(/\D/g, '');

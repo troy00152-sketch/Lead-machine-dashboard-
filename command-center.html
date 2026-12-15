@@ -1913,6 +1913,7 @@ function renderDealSheet(sheet){
     +'<div style="font-size:11px;color:var(--muted);margin-top:10px">Made '+esc(new Date(sheet.generatedAt).toLocaleString())+' · Direct Property Buyers · '+(sheet.isLot?'Lot value is from sold lots, not houses.':'ARV is from 3 sold comps.')+' Buyers are matched by ZIP and town — their records carry no map pin, so no miles are guessed.</div>';
   const modal=document.getElementById('dealSheetBody');
   if(modal)modal.innerHTML=bodyHtml;
+  if(typeof sbMount==='function')sbMount(sheet);
   // Print-only copy: same facts, plain black-on-white.
   const printEl=document.getElementById('dealSheetPrint');
   if(printEl){
@@ -1935,6 +1936,124 @@ function renderDealSheet(sheet){
       +'</table>';
   }
 }
+/* Second Brain Phase 2 (Dec 14, 2026): Deal Sheet dossier + brief +
+   buyer bid log + voice-memo walkthrough. Alerts Troy only. Voice
+   numbers are PROPOSED until Troy approves; buyer copy never auto-
+   changes and never shows contract price. */
+var sbState={address:'',events:null,brief:null,buyers:{},showTimeline:true,recorder:null,chunks:[],recording:false,error:'',sheet:null};
+async function sbFetch(path,body){
+  var opts={credentials:'include'};
+  if(body!==undefined){opts.method='POST';opts.headers={'Content-Type':'application/json'};opts.body=JSON.stringify(body);}
+  var r=await fetch('/.netlify/functions/cc-dossier-api'+path,opts);
+  var data=await r.json().catch(function(){return{};});
+  if(!r.ok||data.error)throw new Error(data.error||('Request failed ('+r.status+')'));
+  return data;
+}
+function sbStrikeText(summary){
+  if(!summary||!summary.hasHistory)return 'Proven Strike Range: no bid history yet';
+  var t='Proven Strike Range: '+(summary.strikeRange?fmtMoney(summary.strikeRange.low)+'–'+fmtMoney(summary.strikeRange.high)+' ('+summary.strikeRange.count+' bids)':'no priced bids yet');
+  if(summary.lastBehavior)t+=' · Last: '+summary.lastBehavior.kind+(summary.lastBehavior.amount?' '+fmtMoney(summary.lastBehavior.amount):'');
+  if(summary.rehabTolerance)t+=' · Rehab tolerance: '+summary.rehabTolerance;
+  if(summary.bidToClose)t+=' · Bid-to-close '+summary.bidToClose.closes+'/'+summary.bidToClose.bids;
+  return t;
+}
+function sbRender(){
+  var host=document.getElementById('sbDossier');if(!host)return;
+  var d=sbState;var html='<div style="font-weight:700;margin:14px 0 6px">🧠 AI Pre-Call &amp; Dispo Brief · Deal Dossier</div>';
+  if(d.error)html+='<div style="color:#ff8080;font-size:12px">'+esc(d.error)+'</div>';
+  if(d.brief&&d.brief.lines)html+=d.brief.lines.map(function(l){return '<div style="font-size:13px;margin:4px 0">'+esc(l)+'</div>';}).join('')
+    +'<div style="font-size:11px;color:var(--muted)">'+(d.brief.source==='gemini'?'Gemini brief':'Fallback brief from dossier facts')+' · OLIVE numbers · '+(d.brief.eventCount||0)+' events</div>';
+  else html+='<div style="font-size:12px;color:var(--muted)">Last touch, motivation, condition, numbers + next move.</div>';
+  html+='<div style="display:flex;gap:8px;margin:8px 0;flex-wrap:wrap">'
+    +'<button class="btn" id="sbBriefBtn">🧠 '+(d.brief?'Refresh brief':'Get brief')+'</button>'
+    +'<button class="btn" id="sbToggleBtn">'+(d.showTimeline?'Hide timeline':'Show timeline')+'</button>'
+    +'<button class="btn" id="sbRecordBtn">'+(d.recording?'⏹ Stop recording':'🎙️ Record Walkthrough')+'</button>'
+    +'<label class="btn" style="cursor:pointer">⬆ Upload audio<input type="file" id="sbAudioFile" accept="audio/*" style="display:none"></label></div>';
+  var pending=(d.events||[]).filter(function(e){return e.meta&&e.meta.status==='pending';});
+  pending.forEach(function(e){
+    var p=e.meta.proposed;
+    html+='<div style="border:1px solid #f5c542;border-radius:10px;padding:10px;margin:8px 0;font-size:12px"><b>🎙️ Voice note PROPOSED — your approval needed</b>'
+      +'<div>'+esc(e.body||'')+'</div>'
+      +(p?'<div>OLIVE recalc: repairs '+fmtMoney(p.repairs)+' · MAO '+fmtMoney(p.mao)+' · LAO '+fmtMoney(p.lao)+'</div>':'<div>No repair number stated — nothing to recalc.</div>')
+      +'<div style="color:var(--muted)">'+esc(e.meta.victoriaDraft||'')+'</div>'
+      +'<div style="display:flex;gap:8px;margin-top:6px"><button class="btn" data-sb-approve="'+esc(e.id)+'">✅ Approve</button><button class="btn" data-sb-reject="'+esc(e.id)+'">✖ Reject</button></div></div>';
+  });
+  if(d.showTimeline){
+    if(!d.events)html+='<div style="font-size:12px;color:var(--muted)">Loading timeline…</div>';
+    else html+='<div style="max-height:300px;overflow:auto">'+(d.events.length?d.events.slice().reverse().map(function(e){
+      return '<div style="font-size:12px;margin:6px 0;border-left:3px solid rgba(0,212,255,.4);padding-left:8px"><b>'+esc(e.title||e.type)+'</b> <span style="color:var(--muted)">'+esc(new Date(e.at||0).toLocaleString())+' · '+esc(e.source||'')+'</span>'+(e.body?'<div>'+esc(String(e.body).slice(0,300))+'</div>':'')+'</div>';
+    }).join(''):'<div style="font-size:12px;color:var(--muted)">No touchpoints logged yet.</div>')+'</div>';
+    html+='<div style="display:flex;gap:8px;margin-top:8px"><input id="sbNoteInput" placeholder="Add dossier note…" style="flex:1"><button class="btn" id="sbNoteBtn">Save note</button></div>';
+  }
+  html+='<div style="font-weight:700;margin:14px 0 6px">🎯 Buyer bid log (VICTORIA)</div>'
+    +'<div style="display:flex;gap:6px;flex-wrap:wrap"><input id="sbBidName" placeholder="Buyer name" style="flex:1;min-width:110px"><input id="sbBidPhone" placeholder="Buyer phone" style="flex:1;min-width:110px">'
+    +'<input id="sbBidAmount" placeholder="Amount $" type="number" style="width:110px"><select id="sbBidKind"><option value="bid">Bid</option><option value="pass">Pass</option><option value="walk">Walk</option><option value="objection">Objection</option><option value="close">Closed</option></select>'
+    +'<input id="sbBidNote" placeholder="Note / objection" style="flex:1;min-width:110px"><button class="btn" id="sbBidBtn">Log bid</button></div>';
+  var bk=Object.keys(d.buyers||{});
+  if(bk.length)html+=bk.map(function(k){var b=d.buyers[k];return '<div style="font-size:12px;margin:4px 0"><b>'+esc(b.buyerName||b.buyerPhone||k)+'</b> — '+esc(sbStrikeText(b.summary))+'</div>';}).join('');
+  host.innerHTML=html;
+  document.getElementById('sbBriefBtn').addEventListener('click',sbLoadBrief);
+  document.getElementById('sbToggleBtn').addEventListener('click',function(){sbState.showTimeline=!sbState.showTimeline;sbRender();});
+  document.getElementById('sbRecordBtn').addEventListener('click',sbToggleRecord);
+  document.getElementById('sbAudioFile').addEventListener('change',function(ev){if(ev.target.files&&ev.target.files[0])sbSendAudio(ev.target.files[0]);});
+  var nb=document.getElementById('sbNoteBtn');if(nb)nb.addEventListener('click',sbSaveNote);
+  document.getElementById('sbBidBtn').addEventListener('click',sbLogBid);
+  host.querySelectorAll('[data-sb-approve]').forEach(function(b){b.addEventListener('click',function(){sbDecide(b.getAttribute('data-sb-approve'),'approve');});});
+  host.querySelectorAll('[data-sb-reject]').forEach(function(b){b.addEventListener('click',function(){sbDecide(b.getAttribute('data-sb-reject'),'reject');});});
+}
+async function sbLoad(){
+  try{var data=await sbFetch('?address='+encodeURIComponent(sbState.address));
+    sbState.events=data.events||[];sbState.buyers=data.buyers||{};sbState.error='';
+  }catch(e){sbState.error=e.message||String(e);sbState.events=[];}
+  sbRender();
+}
+async function sbLoadBrief(){
+  try{var sh=sbState.sheet||{};
+    var data=await sbFetch('',{action:'brief',address:sbState.address,numbers:{arv:sh.arv||null,mao:sh.mao||null,lao:sh.lao||null,contractPrice:sh.contractValue||null}});
+    sbState.brief=data.brief||null;sbState.error='';
+  }catch(e){sbState.error=e.message||String(e);}
+  sbRender();
+}
+async function sbSaveNote(){
+  var v=(document.getElementById('sbNoteInput')||{}).value||'';
+  if(!v.trim())return;
+  try{await sbFetch('',{action:'note',address:sbState.address,body:v.trim()});await sbLoad();}catch(e){sbState.error=e.message;sbRender();}
+}
+async function sbLogBid(){
+  var g=function(id){return (document.getElementById(id)||{}).value||'';};
+  try{await sbFetch('',{action:'bid-log',address:sbState.address,buyerName:g('sbBidName'),buyerPhone:g('sbBidPhone'),amount:Number(g('sbBidAmount'))||null,kind:g('sbBidKind'),note:g('sbBidNote'),asking:(sbState.sheet||{}).contractValue?null:null});
+    await sbLoad();}catch(e){sbState.error=e.message;sbRender();}
+}
+async function sbDecide(id,decision){
+  try{await sbFetch('',{action:'voice-decide',address:sbState.address,id:id,decision:decision});await sbLoad();}catch(e){sbState.error=e.message;sbRender();}
+}
+function sbSendAudio(blob){
+  var reader=new FileReader();
+  reader.onload=async function(){
+    var b64=String(reader.result||'').split(',')[1]||'';
+    try{await sbFetch('',{action:'voice-memo',address:sbState.address,audioBase64:b64,mimeType:blob.type||'audio/webm',arv:(sbState.sheet||{}).arv||null});await sbLoad();}
+    catch(e){sbState.error='Voice note failed: '+e.message;sbRender();}
+  };
+  reader.readAsDataURL(blob);
+}
+async function sbToggleRecord(){
+  if(sbState.recording&&sbState.recorder){sbState.recorder.stop();return;}
+  try{
+    var stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    sbState.chunks=[];sbState.recorder=new MediaRecorder(stream);
+    sbState.recorder.ondataavailable=function(e){if(e.data.size)sbState.chunks.push(e.data);};
+    sbState.recorder.onstop=function(){sbState.recording=false;stream.getTracks().forEach(function(t){t.stop();});sbRender();sbSendAudio(new Blob(sbState.chunks,{type:sbState.recorder.mimeType||'audio/webm'}));};
+    sbState.recorder.start();sbState.recording=true;sbRender();
+  }catch(e){sbState.error='Microphone blocked — use Upload audio instead.';sbRender();}
+}
+function sbMount(sheet){
+  var modal=document.getElementById('dealSheetBody');if(!modal||!sheet||!sheet.address)return;
+  if(sbState.address!==sheet.address){sbState={address:sheet.address,events:null,brief:null,buyers:{},showTimeline:true,recorder:null,chunks:[],recording:false,error:'',sheet:sheet};}
+  else sbState.sheet=sheet;
+  var host=document.createElement('div');host.id='sbDossier';modal.appendChild(host);
+  sbRender();sbLoad();
+}
+
 function dealSheetCompsFor(address){
   const d=window._ccLastAnalysis;
   if(!d||!d.property)return null;
