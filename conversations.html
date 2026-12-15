@@ -3772,12 +3772,12 @@ function panelGeminiHtml(g) {
 /* GEMINI ONE RECONCILED READ (Dec 12, 2026 polish): same cache key/
    format as index.html — in-thread and Comps tab render SAME numbers
    per address+repairs this session, never 165/171/175K by button. */
-function panelGeminiCacheKey(addr, repairs){
-  return 'ccGeminiCompsCacheV2:' + new Date().toISOString().slice(0,10) + ':' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
+function panelGeminiCacheKeyV2(addr, repairs){
+  return 'ccGeminiCompsCacheV3conservative:' + new Date().toISOString().slice(0,10) + ':' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
 }
 function panelGeminiCacheGet(addr, repairs){
   try{
-    var raw = localStorage.getItem(panelGeminiCacheKey(addr, repairs));
+    var raw = localStorage.getItem(panelGeminiCacheKeyV2(addr, repairs));
     if(!raw) return null;
     var c = JSON.parse(raw);
     if(!c || !c.d || c.d.status !== 'ok' || Date.now() - c.ts > 24*60*60*1000) return null;
@@ -3785,7 +3785,7 @@ function panelGeminiCacheGet(addr, repairs){
   }catch(e){ return null; }
 }
 function panelGeminiCacheSet(addr, repairs, d, fallback){
-  try{ localStorage.setItem(panelGeminiCacheKey(addr, repairs), JSON.stringify({ ts: Date.now(), d: d, fallback: !!fallback })); }catch(e){}
+  try{ localStorage.setItem(panelGeminiCacheKeyV2(addr, repairs), JSON.stringify({ ts: Date.now(), d: d, fallback: !!fallback })); }catch(e){}
 }
 
 /* FALLBACK STAMP (Dec 12, 2026 live verify): Gemini fallback numbers
@@ -3862,7 +3862,7 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
         subject: { address: out.address,
           beds: subjFacts ? subjFacts.beds : null, baths: subjFacts ? subjFacts.baths : null,
           sqft: subjFacts ? subjFacts.sqft : null, isLot: !!out.isLot },
-        sales: sales, repairs: out.repairs, systemArv: out.arv || null,
+        sales: sales, repairs: out.repairs, systemArv: out.priorArv || out.arv || null,
       }),
     }).then(function (r) { return r.json(); });
   };
@@ -3962,9 +3962,17 @@ function panelCompleteAddress(rc) {
     st = zipState[p3] || ({ '3': 'FL', '4': 'IN', '2': 'NC' })[p1] || '';
   }
   var marketMap = { indianapolis: ['Indianapolis', 'IN'], alabama: ['Birmingham', 'AL'], birmingham: ['Birmingham', 'AL'],
-    florida: ['', 'FL'], carolina: ['', 'NC'], kansascity: ['Kansas City', 'MO'], cleveland: ['Cleveland', 'OH'], dayton: ['Dayton', 'OH'] };
+    florida: ['', 'FL'], jacksonville: ['Jacksonville', 'FL'], carolina: ['', 'NC'], kansascity: ['Kansas City', 'MO'], cleveland: ['Cleveland', 'OH'], dayton: ['Dayton', 'OH'] };
   var mk = marketMap[String((rc && rc.market) || '').toLowerCase().replace(/[^a-z]/g, '')];
   if (mk) { city = city || mk[0]; st = st || mk[1]; }
+  /* Area-code linkage (Dec 14 late): 2224 thread knew FL only, no
+     city/ZIP — buyer/seller phone area + market names the city. */
+  var digits = String((rc && (rc.phone || rc.fromPhone)) || '').replace(/\D/g, '');
+  var area = digits.length >= 10 ? digits.slice(-10, -7) : '';
+  var areaMap = { '904': ['Jacksonville', 'FL'], '205': ['Birmingham', 'AL'], '317': ['Indianapolis', 'IN'],
+    '704': ['Charlotte', 'NC'], '216': ['Cleveland', 'OH'], '937': ['Dayton', 'OH'], '816': ['Kansas City', 'MO'] };
+  var am = areaMap[area];
+  if (am && (!st || st === am[1])) { city = city || am[0]; st = st || am[1]; }
   return { address1: a1, city: city, state: st, zip: zip };
 }
 function panelCompsAddress(rc) {
@@ -4127,6 +4135,21 @@ async function runPanelComps() {
     base.status = 'noaddr';
     base.message = 'No property address on this contact — add the street address and save first.';
     state.panelComps = base; renderContactPanel(); return;
+  }
+  /* Deal-dossier linkage: street-only address resolves city/state/
+     ZIP + prior ARV from the dossier/deal room (2224 W 44th ->
+     Jacksonville, FL 32209) before refusing. */
+  var doneAddr = panelCompleteAddress(rc);
+  if (!doneAddr.city || !doneAddr.zip || !doneAddr.state) {
+    try {
+      var dr = await fetch('/.netlify/functions/cc-dossier-api?address=' + encodeURIComponent(rc.address1) + '&phone=' + encodeURIComponent(runPhone), { credentials: 'include' });
+      var dd = await dr.json().catch(function () { return null; });
+      if (dd && dd.address && dd.address !== rc.address1) {
+        var dm = String(dd.address).match(/,\s*([A-Za-z .'-]+),\s*([A-Za-z]{2})\s*(\d{5})?/);
+        if (dm) { rc = Object.assign({}, rc, { city: rc.city || dm[1].trim(), state: rc.state || dm[2].toUpperCase(), zip: rc.zip || dm[3] || '' }); addr = panelCompsAddress(rc); }
+      }
+      if (dd && dd.numbers && Number(dd.numbers.arv) > 0) base.priorArv = Number(dd.numbers.arv);
+    } catch (e) {}
   }
   if (!panelCompleteAddress(rc).state) {
     base.status = 'error';
