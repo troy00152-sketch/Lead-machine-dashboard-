@@ -85,10 +85,32 @@
 
   /* Buy box, same definition as the list row and the bundle build:
      strategy + avg purchase. Empty string when neither is on file. */
+  /* Dec 15, 2026 (Troy): row/detail must show WHAT they buy — type,
+     avg purchase, portfolio count, flips, price band — derived only
+     from data on file, never invented. Band is the avg-purchase
+     bucket on file, labeled as such. */
+  function priceBand(ap) {
+    var v = Number(ap) || 0;
+    if (!v) return '';
+    if (v < 25000) return 'under $25K band';
+    if (v < 50000) return '$25K–$50K band';
+    if (v < 100000) return '$50K–$100K band';
+    if (v < 200000) return '$100K–$200K band';
+    if (v < 350000) return '$200K–$350K band';
+    return '$350K+ band';
+  }
   function buyBoxText(b) {
-    var s = (b && b.st) || '';
-    if (b && b.ap) s += (s ? ' · ' : '') + '$' + Math.round(Number(b.ap) / 1000) + 'K avg';
-    return s;
+    b = b || {};
+    if (!b.ap && !b.pc && !(b.fl > 0) && (!b.st || b.st === 'Buyer')) return '';
+    var parts = [];
+    var type = (b.st && b.st !== 'Buyer') ? b.st : 'Buyer';
+    parts.push(type);
+    if (b.ap) parts.push('$' + Math.round(Number(b.ap) / 1000) + 'K avg buy');
+    var band = priceBand(b.ap);
+    if (band) parts.push(band);
+    if (b.pc) parts.push(Number(b.pc).toLocaleString('en-US') + ' props');
+    if (b.fl && Number(b.fl) > 0) parts.push(Number(b.fl).toLocaleString('en-US') + ' flips');
+    return parts.join(' · ');
   }
 
   /* Performance-card metrics for the list row. `present` is false when the
@@ -261,6 +283,7 @@
     isLender: isLender,
     pillsHtml: pillsHtml,
     buyBoxText: buyBoxText,
+    priceBand: priceBand,
     cardMetrics: cardMetrics,
     scoreChip: scoreChip,
     detailHtml: detailHtml,
