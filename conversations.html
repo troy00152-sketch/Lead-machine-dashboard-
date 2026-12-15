@@ -2129,6 +2129,14 @@ async function loadThreads(opts) {
     throw e;
   }
   if (myGen === state.listGen) { state.listLoading = false; state.threadsError = null; }
+  // Dec 14, 2026 — a list reload can move the open thread's unread
+  // count under a stale header (envelope label vs click disagreed
+  // live). Re-render header icons from the fresh rows.
+  if (changed && state.selectedThread && typeof renderThreadHeaderIcons === 'function') {
+    var openRow = (state.threads || []).find(function (x) { return x.key === state.selectedKey; });
+    if (openRow) state.selectedThread.unread = openRow.unread || 0;
+    renderThreadHeaderIcons();
+  }
   return changed;
 }
 async function loadThreadsInner(opts) {
@@ -4333,8 +4341,8 @@ function renderThreadHead() {
 }
 /* Thread header icons (Dec 1, 2026 — fresh parity, HL): Call carries
    the number ("Call: +1…"), the envelope reads Mark as read on an
-   unread thread and Mark as unread on a read one, Archive shows ONLY
-   on read threads, and a sealed contact's Call button warns that DND
+   unread thread and Mark as unread on a read one, Archive/Unarchive
+   always shows on an open thread, and a sealed contact's Call button warns that DND
    is on for calls & voicemails. */
 function renderThreadHeaderIcons() {
   var t = state.selectedThread;
@@ -4352,7 +4360,11 @@ function renderThreadHeaderIcons() {
     return;
   }
   var row = (state.threads || []).find(function (x) { return x.key === state.selectedKey; });
-  var unread = row ? (row.unread || 0) : 0;
+  // Dec 14, 2026 — unread truth is row OR open-thread payload,
+  // whichever says unread (same class as the star fix: a thread
+  // with no list row, or a row refreshed under a stale header,
+  // made the envelope label and its click disagree live).
+  var unread = Math.max(row ? (row.unread || 0) : 0, t.unread || 0);
   if (callBtn) {
     callBtn.textContent = '📞 Call: ' + fmtPhone(t.phone);
     var callDnd = !!(state.selectedDnd && state.selectedDnd.channels && state.selectedDnd.channels.call);
@@ -4377,15 +4389,16 @@ function renderThreadHeaderIcons() {
     envBtn.textContent = unread > 0 ? '✉ Mark as read' : '✉ Mark unread';
     envBtn.title = unread > 0 ? 'Mark as read' : 'Mark as unread';
   }
-  // Archive appears ONLY on read threads (HL) — absent while unread.
-  // Dec 14, 2026 — an ARCHIVED thread always shows the button as
-  // Unarchive (Troy archived a buyer by accident and there was NO
-  // way back in the UI; the API supported archived:false all along).
+  // Dec 14, 2026 — Archive/Unarchive is ALWAYS visible on an open
+  // thread, read or unread (Troy: "every button working 100%").
+  // The old HL-parity rule hid Archive while unread, so after Mark
+  // unread the button vanished and never came back — a button that
+  // disappears reads as broken. Archived threads read Unarchive.
   if (archBtn) {
     var isArchived = !!t.archived;
     archBtn.textContent = isArchived ? '🗀 Unarchive' : '🗀 Archive';
     archBtn.title = isArchived ? 'Unarchive conversation' : 'Archive conversation';
-    archBtn.classList.toggle('hidden', !(t && (isArchived || unread === 0)));
+    archBtn.classList.remove('hidden');
   }
   var f = state.threadMsgFilter || 'all';
   if (filterRow) {
@@ -4627,6 +4640,10 @@ async function selectThread(key, opts) {
     local.unread = 0;
   }
   markThreadRowRead(threadKey);
+  // Dec 14, 2026 — the header rendered BEFORE the row sync above,
+  // so opening an unread thread left the envelope reading "Mark as
+  // read" on a now-read thread (label/click disagreement live).
+  renderThreadHeaderIcons();
 }
 
 /* Segment counter (Dec 1, 2026 — fresh parity, HL): "Chars: 0 |
@@ -8597,24 +8614,40 @@ function init() {
       toast(now ? 'Starred — find it under the Starred tab.' : 'Removed from Starred.');
     }).catch(function (e) { toast('Could not star: ' + (e && e.message ? e.message : e)); });
   });
-  // The envelope toggles: unread → mark read (re-open the thread,
-  // which clears unread server-side); read → mark unread (P40).
+  // The envelope toggles read/unread via explicit API actions.
+  // Dec 14, 2026 — mark-read used to re-open the thread through
+  // selectThread(atTop), whose already-open cache guard returns
+  // WITHOUT fetching, so the server never cleared unread: Troy
+  // clicked Mark as read 3x live and it stayed unread (final click
+  // even toasted "Marked unread" off a stale label). Both directions
+  // now call the server, trust its unread count, sync row +
+  // allThreads + open thread, and move the totals.
   document.getElementById('markUnreadBtn').addEventListener('click', function () {
     var t = state.selectedThread;
     if (!t) return;
     var row = state.threads.find(function (x) { return x.key === state.selectedKey; });
-    var unread = row ? (row.unread || 0) : 0;
-    if (unread > 0) {
-      selectThread(state.selectedKey, { atTop: true }).then(function () { loadThreads(); }).catch(handleLoadError);
-      return;
-    }
-    api('', { action: 'mark-unread', phone: t.phone }).then(function () {
+    var unread = Math.max(row ? (row.unread || 0) : 0, t.unread || 0);
+    var wantRead = unread > 0;
+    api('', { action: wantRead ? 'mark-read' : 'mark-unread', phone: t.phone }).then(function (res) {
+      var now = (res && typeof res.unread === 'number') ? res.unread : (wantRead ? 0 : Math.max(unread, 1));
+      var was = unread;
+      t.unread = now;
       var local = state.threads.find(function (x) { return x.key === state.selectedKey; });
-      if (local) local.unread = Math.max(local.unread || 0, 1);
+      if (local) local.unread = now;
+      if (state.allThreads) {
+        var all = state.allThreads.find(function (x) { return x.key === state.selectedKey; });
+        if (all) all.unread = now;
+      }
+      if (typeof state.unreadThreads === 'number') {
+        if (was > 0 && now === 0) state.unreadThreads = Math.max(0, state.unreadThreads - 1);
+        else if (was === 0 && now > 0) state.unreadThreads += 1;
+      }
+      if (typeof state.unreadTotal === 'number') state.unreadTotal = Math.max(0, state.unreadTotal + (now - was));
+      state.listVersion = null;
       renderThreads();
       renderThreadHeaderIcons();
-      toast('Marked unread.');
-    }).catch(function (e) { toast('Could not mark unread: ' + (e && e.message ? e.message : e)); });
+      toast(wantRead ? 'Marked read.' : 'Marked unread.');
+    }).catch(function (e) { toast('Could not mark ' + (wantRead ? 'read' : 'unread') + ': ' + (e && e.message ? e.message : e)); });
   });
   document.getElementById('threadDeleteBtn').addEventListener('click', function () {
     var t = state.selectedThread;

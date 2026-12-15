@@ -1882,6 +1882,32 @@ exports.handler = async (event) => {
       return ok({ ok: true, tags });
     }
 
+    if (action === 'mark-read') {
+      // Dec 14, 2026 — Troy: "every button working 100%." Mark as
+      // read had NO API action: the page re-opened the already-open
+      // thread via selectThread(atTop), which short-circuits without
+      // fetching (real-open cache guard), so the server never cleared
+      // unread — clicked 3x live, stayed unread. Explicit action now,
+      // symmetric with mark-unread; saveThread markRead:true so the
+      // concurrent-bump MAX merge cannot resurrect the count.
+      const rawPhone = body.phone;
+      if (!rawPhone) return bad('Missing phone.');
+      let key;
+      try {
+        key = lib.phoneKey(rawPhone);
+      } catch (e) {
+        return bad('Invalid phone number.');
+      }
+      const existing = await readJson(s, key);
+      if (!existing || !Array.isArray(existing.messages)) return bad('No conversation for this phone.');
+      const thread = await loadThread(s, key);
+      const wasUnread = thread.unread || 0;
+      thread.unread = 0;
+      thread.updatedAt = Date.now();
+      await saveThread(s, thread, { markRead: true });
+      return ok({ ok: true, unread: 0, markedRead: wasUnread });
+    }
+
     if (action === 'mark-unread') {
       // Dec 1, 2026 — Conversations parity (HL "Mark as unread"): the
       // thread action auto-marks read on open with no way back. Sets
