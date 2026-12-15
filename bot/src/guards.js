@@ -792,6 +792,12 @@ const BARE_NO_PATTERNS = [
   /^\s*no+\s*[.!]*\s*$/i,                    // "No", "No.", "Nope", "Nah"
   /^\s*nope\s*[.!]*\s*$/i,
   /^\s*nah\s*[.!]*\s*$/i,
+  // Dec 15, 2026 (NIDIA MARTINEZ, Carolina): "Not really" answering
+  // the sell-interest ask drew a referral question instead of a
+  // seal. Same context rule as bare "No": cold / sell-interest /
+  // statement seals silent; a factual answer ("Is it vacant?" ->
+  // "Not really") stays live.
+  /^\s*(no[,\s]+)?not really\s*[.!]*\s*$/i,
 ];
 
 // The rest of the rejection family seals on the words alone — no context

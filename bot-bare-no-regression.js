@@ -223,4 +223,33 @@ for (const lastOut of [
   });
 }
 
+// Dec 15, 2026 — Nidia Martinez (Carolina): "Not really" answering
+// sell-interest must seal silent, never draw a referral question.
+for (const reply of ['Not really', 'not really.', 'No, not really']) {
+  t(`Nidia shape: "${reply}" to sell-interest seals`, () => {
+    const hist = [
+      { direction: 'outbound', body: COLD[0] },
+      { direction: 'inbound', body: 'what is this about' },
+      { direction: 'outbound', body: 'Would you consider selling 118 Minuteman Ln as-is?' },
+      { direction: 'inbound', body: reply },
+    ];
+    const v = g.classifyInbound(reply, hist);
+    assert.equal(v.verdict, 'silence-dnd');
+    assert.equal(v.category, 'rejection');
+  });
+  t(`cold first reply "${reply}" seals`, () => {
+    const v = g.classifyInbound(reply, [{ direction: 'outbound', body: COLD[0] }]);
+    assert.equal(v.verdict, 'silence-dnd');
+  });
+}
+// Factual answer stays live.
+t('"Not really" answering a factual question stays live', () => {
+  const hist = [
+    { direction: 'outbound', body: COLD[0] },
+    { direction: 'inbound', body: 'maybe' },
+    { direction: 'outbound', body: 'Is the house vacant right now?' },
+  ];
+  assert.equal(g.classifyInbound('Not really', hist).verdict, 'proceed');
+});
+
 console.log(`\n${n} passed, 0 failed`);

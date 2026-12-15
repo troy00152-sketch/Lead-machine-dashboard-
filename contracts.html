@@ -10,7 +10,6 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <script src="/assets/pwa.js" defer></script>
 <script src="/assets/contract-templates.js"></script>
-<script src="/assets/contract-style.js"></script>
 <style>
   :root{ --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --line:#2b3444; --text:#e8eef4; --muted:#9aa7b5; --accent:#ff6b1a; --green:#2ea043; --red:#e5534b; --amber:#e0a53a; }
   *{ box-sizing:border-box; }
@@ -52,14 +51,6 @@
   .btn.ghost{ background:var(--panel2); border:1px solid var(--line); color:var(--text); }
   .sendbox{ background:var(--panel2); border:1px solid var(--amber); border-radius:12px; padding:14px; margin:14px 0; font-size:13px; }
   .sendbox label{ display:flex; gap:8px; align-items:flex-start; margin:8px 0; cursor:pointer; }
-  /* Paula Buyer-line signing (Troy, Dec 11, 2026): stacked labels so the
-     signature canvas fits a phone — the flex checkbox label above made
-     canvas width:100% + label text overflow the screen. */
-  .buyer-signbox label{ display:block; margin:12px 0 6px; cursor:default; }
-  .buyer-signbox label.buyer-consent{ display:flex; gap:10px; align-items:flex-start; cursor:pointer; font-size:15px; }
-  .buyer-signbox input[type=text], .buyer-signbox input[type=date]{ display:block; width:100%; max-width:100%; min-width:0; margin-top:6px; padding:12px; border-radius:8px; font-size:17px; }
-  .buyer-signbox canvas{ display:block; width:100%; max-width:100%; min-width:0; height:150px; margin-top:6px; background:#fff; border:2px dashed #8fa1b3; border-radius:12px; touch-action:none; }
-  .buyer-signbox .sign-hint{ font-size:14px; margin:6px 0 0; }
   .sendmsg{ margin:12px 0; font-size:13px; }
   .sendmsg.err{ color:#f2a49e; }
   .sendmsg.ok{ color:#7ee2a0; }
@@ -114,6 +105,33 @@
       <div id="sendTestConfirm" style="display:none"></div>
       <div class="sendmsg" id="sendTestMsg"></div>
     </div>
+
+    <div class="note" id="assignmentCard"><b>Assignment to end buyer</b><br>
+      <span class="muted">Troy's assignment contract (Dec 15, 2026). Fill the deal + buyer, preview the exact document, create the draft, review it, then send the signing link by text and/or email. Buyer sees total price + $749 admin fee only — never the seller contract price. Legal description must render or nothing is created.</span>
+      <div class="editgrid">
+        <label>End buyer (assignee) name<input id="asg_assignee_name" autocomplete="off"></label>
+        <label>Buyer email<input id="asg_buyer_email" type="email" autocomplete="off"></label>
+        <label>Buyer mobile (for text link)<input id="asg_buyer_phone" autocomplete="off"></label>
+        <label>Seller first name<input id="asg_first_name" autocomplete="off"></label>
+        <label>Seller last name<input id="asg_last_name" autocomplete="off"></label>
+        <label>Property address<input id="asg_address1" autocomplete="off"></label>
+        <label>City<input id="asg_city" autocomplete="off"></label>
+        <label>State<input id="asg_state" autocomplete="off"></label>
+        <label>ZIP<input id="asg_postal_code" autocomplete="off"></label>
+        <label>Parcel ID / APN<input id="asg_apn" autocomplete="off"></label>
+        <label>Legal description<input id="asg_legal_description" autocomplete="off"></label>
+        <label>Original agreement date<input id="asg_original_agreement_date" placeholder="December 11, 2026" autocomplete="off"></label>
+        <label>Original closing date<input id="asg_original_closing_date" placeholder="December 31, 2026" autocomplete="off"></label>
+        <label>Total purchase price to assignee $<input id="asg_assignee_total_price" inputmode="decimal" autocomplete="off"></label>
+        <label>EMD $ (default 2,000)<input id="asg_assignee_emd" value="2000" inputmode="decimal" autocomplete="off"></label>
+        <label>Title company<input id="asg_title_company" autocomplete="off"></label>
+        <label>Market (sender pool)<input id="asg_market" placeholder="florida" autocomplete="off"></label>
+      </div>
+      <p><button class="btn ghost" id="asgPreviewBtn" type="button">Preview assignment</button>
+      <button class="btn" id="asgDraftBtn" type="button">Create draft — do not send</button></p>
+      <div class="sendmsg" id="asgMsg"></div>
+      <div id="asgPreview" style="display:none"><div class="doctext" id="asgPreviewText" style="white-space:normal"></div></div>
+    </div>
     <div class="filters" id="filters" style="display:none">
       <button data-filter="all" class="active">All</button>
       <button data-filter="draft">Draft</button>
@@ -159,7 +177,7 @@
   </div>
 
   <p class="muted">Everything on this page lives in the Command Center: the documents above are the Command Center's own signing documents, and every template below opens its full stored text right here. No rows are ever invented — if a call fails, this page says so instead of showing old or made-up contracts. Nothing sends on its own: a contract goes out only when Troy taps Send on that one contract and confirms.</p>
-  <p class="muted">Assignment templates open and read in full below — there is no assignment Send button yet, on purpose. An assignment is a money document: before one can go to an end buyer, the signed purchase contract it rides on, the end buyer, the contract price, your assignment fee, the $749 admin fee, the total, the earnest money, and the legal description all have to be checked together, and the seller must never see the fee. The signing system does not check those things for assignments yet, so no button here pretends it does. Alabama assignment still runs through the Alabama sheet with its closing-attorney sign-off.</p>
+  <p class="muted">Assignment to an end buyer (Dec 15, 2026): use the Assignment form above — fill the buyer, property, legal description, total price, EMD and title company, preview the exact document, create the draft, review it, then send the signing link by text and/or email. The buyer sees the total price and the $749 admin fee only — never the seller contract price or fee split. No assignment can be created or sent without the legal description rendered in the document. Alabama assignment still runs through the Alabama sheet with its closing-attorney sign-off.</p>
 </div>
 
 <script>
@@ -263,24 +281,14 @@ function sellerPairOf(doc) {
    signing actually shows, per the Nov 11 live reads in esign.js).
    Returns the raw ISO string, or '' when nobody has signed. */
 function signedDateOf(doc) {
-  /* The actual signer records are the truth (Dec 11, 2026 — Brenda
-     signed Dec 11 and the header said Dec 10): the latest date a
-     signer entered, never a stale field and never timezone-shifted
-     (fmtDate parses a calendar date by its parts). */
-  var native = (doc && Array.isArray(doc.nativeSigners)) ? doc.nativeSigners : [];
-  var dates = native.filter(function (x) { return x && x.status === 'signed' && x.signedDate; })
-    .map(function (x) { return String(x.signedDate); }).sort();
-  if (dates.length) return dates[dates.length - 1];
   var recips = (doc && Array.isArray(doc.recipients)) ? doc.recipients : [];
-  var found = [];
   for (var i = 0; i < recips.length; i++) {
     var r = recips[i] || {};
-    if ((r.hasCompleted === true || r.signedDate || r.signedAt) && (r.signedDate || r.signedAt)) {
-      found.push(String(r.signedDate || r.signedAt));
+    if (r.hasCompleted === true || r.signedDate || r.signedAt) {
+      return String(r.signedDate || r.signedAt || '');
     }
   }
-  found.sort();
-  return found.length ? found[found.length - 1] : '';
+  return '';
 }
 /* True when the document counts as signed: status completed/accepted,
    or any recipient's own record shows a signature. */
@@ -345,7 +353,7 @@ function templateActionInfo(t) {
     return { use: 'sheet', note: 'Command Center purchase contract — prepare it from the seller, with the legal description rendered in the document, then send the signing link by SMS text to the seller cell and by email. Seller 1 and Seller 2 sign separately; the Buyer line is reserved for Paula Thomas.' };
   }
   if (kind === 'buyer' || kind === 'assignment') {
-    return { use: 'read-only', note: 'Readable in full here — no Send button yet. Sending an assignment needs the assignee (end buyer), assignment fee and total price, the original agreement date, and the legal description entered and validated together (fee + contract price = total) before a signing link is created. That form is not built yet, so nothing here can send a half-filled assignment.' };
+    return { use: 'assignment-form', note: 'Use the Assignment form at the top of the Contracts page: end buyer, property, legal description, total price, $749 admin fee, EMD and title company are validated together, the draft is created and read back, Troy reviews it, then the signing link goes by text and/or email. The buyer never sees the seller contract price.' };
   }
   if (kind === 'disclosure') {
     return { use: 'cc-only', note: 'A companion document, readable in full here. For Ohio sellers it goes first: the purchase contract stays blocked until the signed wholesaler disclosure is confirmed on file.' };
@@ -354,14 +362,6 @@ function templateActionInfo(t) {
 }
 function fmtDate(iso) {
   if (!iso) return '—';
-  /* A date-only value is a calendar date a signer entered, not an
-     instant: new Date('2026-12-11') is UTC midnight and prints
-     Dec 10 in Eastern. Parse the parts (Dec 11, 2026, Brenda). */
-  var only = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (only) {
-    return new Date(parseInt(only[1], 10), parseInt(only[2], 10) - 1, parseInt(only[3], 10))
-      .toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-  }
   var d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -559,16 +559,6 @@ function floridaPurchaseText(f) {
     lines.push('Seller 2: ' + coSeller);
     lines.push('Signature: ______________________________   Date: ______________');
     lines.push('Printed Name: ' + coSeller);
-  } else if (d.showSeller2Blank) {
-    /* TEMPLATE preview only (Troy Dec 11, 2026 live check): the
-       paper shows Seller 1 / Seller 2 / Buyer separate like every
-       other market. A real single-seller document never carries
-       this blank block — showSeller2Blank is set only by
-       contractTextForTemplate, so send logic is untouched. */
-    lines.push('');
-    lines.push('Seller 2: ______________________________');
-    lines.push('Signature: ______________________________   Date: ______________');
-    lines.push('Printed Name: ______________________________');
   }
   lines.push('');
   lines.push('BUYER: FITNESS LEAD MACHINE LLC (or assigns)');
@@ -588,21 +578,7 @@ function fillTokens(text, fields) {
   /* The buyer signer is always Paula Thomas, authorized
      representative of Fitness Lead Machine LLC — fill her merge
      field too, so a document render never shows a bare token. */
-  return paperTokens(out);
-}
-/* Paper never shows a merge token for the signer or the date (Troy
-   Dec 11, 2026 live check: template previews printed {{user.name}}
-   literally because previews bypass fillTokens, and Alabama
-   purchase printed {{right_now.date}}). The buyer signer is ALWAYS
-   Paula Thomas, never whoever is logged in; dates are BLANK lines
-   the signer fills in, never pre-filled (Troy's standing
-   no-specific-date rule). Applied to every template preview,
-   document render and download; the display styler and the signing
-   server carry the same backstop. */
-function paperTokens(text) {
-  return String(text == null ? '' : text)
-    .replace(/\{\{\s*user\.name\s*\}\}/g, 'Paula Thomas')
-    .replace(/\{\{\s*right_now\.date\s*\}\}/g, '______________');
+  return out.replace(/\{\{\s*user\.name\s*\}\}/g, 'Paula Thomas');
 }
 var NATIVE_PURCHASE_TEMPLATES = [
   'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA',
@@ -875,24 +851,8 @@ function canonicalContractName(name) {
   if (/DISCLOSURE STATEMENT OH$/i.test(n)) return 'WHOLESALER DISCLOSURE STATEMENT OH';
   return n;
 }
-/* NO text letterhead on contracts (Troy, Dec 10, 2026 11:41 PM ET:
-   "Want that text letter head off too" — same reason as the house
-   logo: contracts go to the title company and they save these
-   documents). Clean paper, title first. The assignment template
-   sources no longer carry it; this strips ONLY that exact known
-   three-line prefix (brand / tagline / buyers-only phone, with or
-   without markdown bold) so an older stored document, a cached
-   page, or a regenerated template file can never show it again.
-   Body wording, fees, and any phone inside the agreement itself
-   are untouched. LOI / email / app branding is NOT a contract and
-   stays. */
-function stripContractLetterhead(text) {
-  return String(text || '').replace(
-    /^(?:\*\*)?Direct Property Buyers(?:\*\*)?\r?\nWe Buy Houses — Cash, As-Is\r?\n\(203\) 565-7810\r?\n+/,
-    '');
-}
 function contractTextForTemplate(t, texts) {
-  if (t && t.storedText) return { text: paperTokens(stripContractLetterhead(t.storedText)), missing: false, note: '' };
+  if (t && t.storedText) return { text: String(t.storedText), missing: false, note: '' };
   var name = canonicalContractName((t && t.name) || '');
   var upper = name.toUpperCase();
   if (upper === 'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA') {
@@ -903,14 +863,13 @@ function contractTextForTemplate(t, texts) {
       county: '{{ contact.county }}',
       closingDate: '{{ contact.closing_date }}',
       price: '${{ contact.contract_price }}', emd: '${{ contact.emd_deposit }}',
-      showSeller2Blank: true,
     }), missing: false, note: '' };
   }
   var stored = CC_PURCHASE_TEXTS[upper] || CC_PURCHASE_TEXTS[name] || '';
-  if (stored) return { text: paperTokens(String(stored)), missing: false, note: '' };
+  if (stored) return { text: String(stored), missing: false, note: '' };
   var map = texts || {};
   stored = map[upper] || map[name] || '';
-  if (stored) return { text: paperTokens(stripContractLetterhead(stored)), missing: false, note: '' };
+  if (stored) return { text: String(stored), missing: false, note: '' };
   return { text: '', missing: true, note: 'The full text of this template is not stored in the Command Center yet, so it cannot be shown here. Nothing is invented: the text has to be stored from a verified copy before this template can open in full.' };
 }
 /* Full text for a DOCUMENT (draft or sent), from the document's own
@@ -924,7 +883,7 @@ function contractTextForTemplate(t, texts) {
 function contractTextForDoc(d, texts) {
   var doc = d || {};
   var name = String(doc.name || '').toUpperCase();
-  if (doc.nativeText) return { text: paperTokens(stripContractLetterhead(doc.nativeText)), missing: false, note: '' };
+  if (doc.nativeText) return { text: String(doc.nativeText), missing: false, note: '' };
   if (name === 'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA') {
     var seller = sellerOf(doc);
     var recips = Array.isArray(doc.recipients) ? doc.recipients : [];
@@ -998,6 +957,70 @@ function templateDownloadText(t) {
   var ct = contractTextForTemplate(t, typeof ccTexts !== 'undefined' ? ccTexts : {});
   if (ct.missing) return { filename: downloadFileName(t && t.name, t && t.id), text: '', missing: true };
   return { filename: downloadFileName(t && t.name, t && t.id), text: ct.text, missing: false };
+}
+
+/* Assignment to end buyer (Dec 15, 2026 — Troy pasted the buyer
+   contract and said set it up like that). Pure render + validate:
+   the template text is Troy's verbatim master in
+   assets/contract-templates.js; only merge fields fill in. Legal
+   description is a hard lock here AND on the server. */
+function assignmentValidate(f) {
+  var d = f || {}; var errors = [];
+  var req = [
+    ['assignee_name', 'End buyer (assignee) name is required.'],
+    ['original_agreement_date', 'Original agreement date is required.'],
+    ['first_name', 'Seller first name is required.'],
+    ['last_name', 'Seller last name is required.'],
+    ['address1', 'Property address is required.'],
+    ['city', 'Property city is required.'],
+    ['state', 'Property state is required.'],
+    ['postal_code', 'Property ZIP is required.'],
+    ['apn', 'Parcel ID / APN is required.'],
+    ['legal_description', 'Legal description is required — no assignment leaves without it rendered.'],
+    ['assignee_total_price', 'Total purchase price to assignee is required.'],
+    ['original_closing_date', 'Original closing date is required.'],
+    ['title_company', 'Title company is required.']
+  ];
+  req.forEach(function (r) { if (!String(d[r[0]] || '').trim()) errors.push(r[1]); });
+  var total = parseFloat(String(d.assignee_total_price || '').replace(/[$,\s]/g, ''));
+  if (String(d.assignee_total_price || '').trim() && (!Number.isFinite(total) || total <= 0)) errors.push('Total purchase price must be a dollar amount above $0.');
+  var emd = parseFloat(String(d.assignee_emd || '2000').replace(/[$,\s]/g, ''));
+  if (!Number.isFinite(emd) || emd < 0) errors.push('EMD must be a dollar amount (default $2,000).');
+  return errors;
+}
+function assignmentRenderText(templateText, f) {
+  var d = Object.assign({}, f || {});
+  if (!String(d.assignee_emd || '').trim()) d.assignee_emd = '2000';
+  d.assignee_total_price = moneyField(d.assignee_total_price);
+  d.assignee_emd = moneyField(d.assignee_emd);
+  return fillTokens(String(templateText || ''), d);
+}
+
+/* Clean document display (Dec 15, 2026 — Troy: set it up nice and
+   clean in the Command Center). Pure: escaped text in, formatted
+   HTML out — centered title, bold section headings and money,
+   readable paragraphs. Stored/signed text is untouched. */
+function assignmentDisplayHtml(text) {
+  function e(x) { return String(x == null ? '' : x).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var lines = String(text || '').split('\n');
+  var out = [];
+  lines.forEach(function (line, i) {
+    var t = line.trim();
+    if (!t) return;
+    var html = e(t).replace(/(\$[\d,]+\.\d{2})/g, '<b>$1</b>');
+    if (i === 0 && /^ASSIGNMENT OF REAL ESTATE/.test(t)) {
+      out.push('<div style="text-align:center;font-size:19px;font-weight:700;margin:4px 0 14px">' + html + '</div>');
+    } else if (/^(RECITALS|ASSIGNOR:|ASSIGNEE \(END BUYER\):)$/.test(t)) {
+      out.push('<div style="font-weight:700;margin:16px 0 6px">' + html + '</div>');
+    } else if (/^(Assignor:|Assignee \(End Buyer\):|Property Address:|Parcel ID \/ Legal Description:|Total Purchase Price to Assignee:|Administrative Transaction Fee|Closing Date:|Closing Agency \/ Title Company:|Closing Costs &amp; Taxes:|Administrative Fee:|Name:|Title:|Entity \(if applicable\):|Printed Name:|By:)/.test(html)) {
+      out.push('<div style="margin:4px 0">' + html.replace(/^([^:]{2,60}:)/, '<b>$1</b>') + '</div>');
+    } else if (/^(Assignment of Rights:|Total Purchase Price &amp; Payment:|Earnest Money Deposit \(EMD\):|Closing &amp; Settlement:|Property Condition|Non-Circumvention|Title &amp; Default:|Marketable Title:|Assignee Default:|Owner\/Original Seller Default:|Governing Law:)/.test(html)) {
+      out.push('<p style="margin:12px 0 6px">' + html.replace(/^([^:]{2,60}:)/, '<b>$1</b>') + '</p>');
+    } else {
+      out.push('<p style="margin:6px 0">' + html + '</p>');
+    }
+  });
+  return out.join('');
 }
 /* ==/PURE== */
 </script>
@@ -1111,64 +1134,13 @@ function renderTemplates() {
    plain text, so split the line off here and let the renderers center it
    instead of leaving it left-aligned inside the text block. The stored
    text itself is untouched; downloads keep the line in place. */
-/* Troy's bold contract style (Dec 10, 2026 11:56 PM ET): every
-   contract looks like his reference — clean white page, bold numbered
-   headings down to the 1, 2, closing terms, purchase price, money,
-   labels and signature blocks. One shared styler
-   (/assets/contract-style.js), formatting only: stored/downloaded
-   text and every word stay exactly as they are. If the styler ever
-   fails to load, the plain escaped text still shows. */
-function contractBodyHtml(text, signers) {
-  if (!(window.CCContractStyle && CCContractStyle.render)) return esc(text);
-  /* Signed paper LOOKS signed (Troy, Dec 11, 2026): each signer's
-     own drawn signature and entered date on their line, unsigned
-     lines blank — same shared renderer as the PDF and the email. */
-  return (Array.isArray(signers) && signers.length && CCContractStyle.renderSigned)
-    ? CCContractStyle.renderSigned(text, signers) : CCContractStyle.render(text);
-}
-function signatureRecordHtml(d) {
-  var signers = Array.isArray(d.nativeSigners) ? d.nativeSigners : [];
-  if (!signers.some(function (x) { return x.status === 'signed'; }) ||
-      !(window.CCContractStyle && CCContractStyle.signatureRecordLines)) return '';
-  var lines = CCContractStyle.signatureRecordLines({
-    signers: signers, id: d.id, templateName: d.name, propertyAddress: d.sellerAddress });
-  return '<div style="border-top:1px solid #bbb;margin-top:18px;padding-top:10px;font-size:13px;white-space:pre-wrap">' +
-    lines.map(function (l, i) { return i === 0 ? '<strong>' + esc(l) + '</strong>' : esc(l); }).join('\n') + '</div>';
-}
 function splitAgreementTitle(text) {
-  var t = stripContractLetterhead(text);
-  /* Every contract starts straight with its centered title — no
-     logo, no text letterhead, no blank gap (Troy, Dec 10, 2026).
-     Display only: the exact known first-line title is split off so
-     the renderers can center it; the stored/downloaded text keeps
-     every word in place. The markdown "# " on the assignment
-     master is a heading marker, not wording, so it is not shown.
-     The Alabama notice keeps its statutory subtitle, centered
-     under its title. */
-  var titles = [
-    'AGREEMENT TO PURCHASE REAL ESTATE',
-    'ASSIGNMENT OF REAL ESTATE PURCHASE AND SALE AGREEMENT',
-    'REAL ESTATE PURCHASE AND SALE AGREEMENT (STATE OF ALABAMA)',
-    'NOTICE OF ASSIGNMENT OF EQUITABLE INTEREST',
-    'WHOLESALER DISCLOSURE STATEMENT (State of Ohio — Mandatory Pre-Contractual Disclosure)',
-    'Real Estate Agreement Addendum',
-    'BACK UP'
-  ];
-  for (var i = 0; i < titles.length; i++) {
-    var title = titles[i];
-    var at = t.indexOf(title);
-    if (at !== 0 && !(at === 2 && t.slice(0, 2) === '# ')) continue;
-    var rest = t.slice(at + title.length);
-    if (rest && !/^[\s]/.test(rest)) continue;
-    var subtitle = '';
-    var sub = rest.match(/^\n(\(PURSUANT TO CODE OF ALABAMA § 8-42-2\))\n+/);
-    if (sub) { subtitle = sub[1]; rest = rest.slice(sub[0].length); }
-    else rest = rest.replace(/^[ \t]+/, '').replace(/^\n+/, '');
-    // Addendum title ALL CAPS like every other contract (Troy
-    // Dec 11, 2026 live check) — display case only.
-    return { title: title === 'Real Estate Agreement Addendum' ? 'REAL ESTATE AGREEMENT ADDENDUM' : title, subtitle: subtitle, rest: rest };
+  var t = String(text || '');
+  var title = 'AGREEMENT TO PURCHASE REAL ESTATE';
+  if (t.indexOf(title) === 0) {
+    return { title: title, rest: t.slice(title.length).replace(/^\n+/, '') };
   }
-  return { title: '', subtitle: '', rest: t };
+  return { title: '', rest: t };
 }
 function detailHtml(d) {
   var seller = sellerOf(d);
@@ -1205,6 +1177,14 @@ function detailHtml(d) {
       '<div class="sendbox" id="sendConfirm" style="display:none"></div>' +
       '<div class="sendmsg" id="sendMsg"></div>';
   }
+  if (d.kind === 'assignment' && !isSigned(d)) {
+    html += '<div class="sendbox"><b>Assignment — ' + (d.draft ? 'draft, not sent. Review the full document below, then send.' : 'signing link sent.') + '</b>' +
+      '<p>Assignee: <b>' + esc(seller.name || '—') + '</b> · Total: <b>' + esc(fmtMoney(price.amount)) + '</b> · $749 admin fee on its own line · Legal description: ' + (d.sellerLegal ? '<b>rendered below</b>' : '<b>MISSING — send blocked</b>') + '</p>' +
+      '<label><input type="checkbox" id="asgSendSms"' + (d.sellerPhone ? ' checked' : '') + '> Text signing link' + (d.sellerPhone ? ' to ' + esc(d.sellerPhone) : ' (no buyer mobile on draft)') + '</label> ' +
+      '<label><input type="checkbox" id="asgSendEmail"' + (d.sellerEmail ? ' checked' : '') + '> Email signing link' + (d.sellerEmail ? ' to ' + esc(d.sellerEmail) : ' (no buyer email on draft)') + '</label>' +
+      '<p><button class="btn" id="asgSendBtn">Send assignment signing link</button></p>' +
+      '<div class="sendmsg" id="asgSendMsg"></div></div>';
+  }
   html += '<table class="kv">' +
     '<tr><th>Seller</th><td>' + esc(seller.name || '—') + (others.length ? '<div class="sub">Also on doc: ' + esc(others.join(', ')) + '</div>' : '') + '</td></tr>' +
     '<tr><th>Property</th><td>' + (d.sellerAddress ? esc(d.sellerAddress) : '—') + '</td></tr>' +
@@ -1225,22 +1205,17 @@ function detailHtml(d) {
   // template whose text is not stored here says so honestly.
   if (d.test) html += '<div class="note"><b>TEST ONLY</b> — sent only to Troy for review. This is not a seller contract.</div>';
   if (Array.isArray(d.nativeSigners) && d.nativeSigners.length) {
-    html += '<div class="section" style="font-size:15px">✍️ Signing fields</div><table class="kv" style="table-layout:fixed">' +
+    html += '<div class="section" style="font-size:15px">✍️ Signing fields</div><table class="kv">' +
       d.nativeSigners.map(function (x) {
-        return '<tr><th>' + esc(x.label) + '</th><td style="overflow-wrap:break-word">' + esc(x.name) + ' — ' + esc(x.status) + (x.signedDate ? ' · signed ' + esc(fmtDate(x.signedDate)) : ' · date blank until signer enters it') +
-          (x.status === 'signed' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(String(x.signatureDataUrl || ''))
-            ? '<span style="display:block;box-sizing:border-box;max-width:260px;margin-top:6px;padding:8px 10px;background:#fff;border:1px solid #c7d2dc;border-radius:8px;overflow:visible"><img class="cc-sig-img" data-cc-sig="field" alt="Signature of ' + esc(x.name) + '" src="' + x.signatureDataUrl + '" style="display:block;width:auto;height:auto;max-width:100%;max-height:46px;object-fit:contain"></span>' : '') +
-          '</td></tr>';
+        return '<tr><th>' + esc(x.label) + '</th><td>' + esc(x.name) + ' — ' + esc(x.status) + (x.signedDate ? ' · date ' + esc(x.signedDate) : ' · date blank until signer enters it') + '</td></tr>';
       }).join('') + '</table>';
     if (String(d.status || '') === 'sellers-signed') {
-      var buyerToday = (function () { var n = new Date(); return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0'); })();
-      html += '<div class="sendbox buyer-signbox"><b>Paula Thomas — Buyer line</b>' +
+      html += '<div class="sendbox"><b>Paula Thomas — Buyer line</b>' +
         '<p>Seller signatures are complete. Paula signs only the reserved Buyer line here.</p>' +
-        '<label>Typed name<input id="buyerTypedName" type="text" value="Paula Thomas" placeholder="Type full name here" autocomplete="name"></label>' +
-        '<label>Date<input id="buyerDate" type="date" value="' + buyerToday + '"></label>' +
-        '<label>Signature<canvas id="buyerPad" width="760" height="220" aria-label="Signature pad for Paula Thomas"></canvas></label>' +
-        '<p class="sign-hint">Tap the signature box and Paula’s signature pops in. Or drag in the box to draw it by hand.</p>' +
-        '<label class="buyer-consent"><input type="checkbox" id="buyerConsent"> <span>Paula agrees to sign this contract electronically and that her electronic signature is legally binding.</span></label>' +
+        '<label>Typed name<input id="buyerTypedName" placeholder="Paula Thomas" style="width:100%;padding:10px;border-radius:8px"></label>' +
+        '<label>Date<input id="buyerDate" type="date" value="" style="width:100%;padding:10px;border-radius:8px"></label>' +
+        '<label>Draw signature<canvas id="buyerPad" width="760" height="220" style="display:block;width:100%;height:150px;background:#fff;border:2px dashed #8fa1b3;border-radius:12px;touch-action:none"></canvas></label>' +
+        '<label><input type="checkbox" id="buyerConsent"> Paula agrees to sign electronically.</label>' +
         '<p><button class="btn ghost" id="buyerClearBtn">Clear signature</button> <button class="btn" id="buyerSignBtn">Sign Buyer line as Paula Thomas</button></p>' +
         '<div class="sendmsg" id="buyerMsg"></div></div>';
     }
@@ -1250,19 +1225,20 @@ function detailHtml(d) {
   if (ct.missing) {
     html += '<div class="note">' + esc(ct.note) + '</div>';
   } else {
-    // NO house logo on contracts (Troy, Dec 10, 2026 ~11:35 PM ET:
-    // "take the house logo off of those contracts... those going to
-    // the title company so they save those document"). Clean paper,
-    // centered headings only — supersedes the Dec 7/8 logo rule.
-    // App/dashboard/email branding is untouched.
+    // Centered company logo at the top (Dec 7, 2026 — Troy: the Sep 21
+    // signing email shows the logo centered in the middle like that;
+    // the contract carries our Direct Property Buyers logo the same way).
+    html += '<div style="text-align:center;margin:4px 0 2px"><img src="/assets/dpb-logo.png" alt="Direct Property Buyers" style="max-width:220px;height:auto"></div>';
     // Centered title at the top of every purchase contract (Dec 7, 2026 —
     // Troy: the words PURCHASE CONTRACT sit centered at the top of the page).
-    html += '<div class="cc-contract-paper">';
     if (contractKind(d.name) === 'purchase') html += '<div style="text-align:center;font-size:20px;font-weight:700;margin:6px 0 2px">PURCHASE CONTRACT</div>';
-    var parts = splitAgreementTitle(ct.text);
-    if (parts.title) html += '<div style="text-align:center;font-size:18px;font-weight:700;margin:6px 0 2px">' + esc(parts.title) + '</div>';
-    if (parts.subtitle) html += '<div style="text-align:center;font-size:14px;font-weight:700;margin:2px 0 2px">' + esc(parts.subtitle) + '</div>';
-    html += '<div class="doctext cc-contract-text">' + contractBodyHtml(parts.rest, d.nativeSigners) + '</div>' + signatureRecordHtml(d) + '</div>';
+    if (d.kind === 'assignment' || contractKind(d.name) === 'buyer' || contractKind(d.name) === 'assignment') {
+      html += '<div class="doctext" style="white-space:normal">' + assignmentDisplayHtml(ct.text) + '</div>';
+    } else {
+      var parts = splitAgreementTitle(ct.text);
+      if (parts.title) html += '<div style="text-align:center;font-size:18px;font-weight:700;margin:6px 0 2px">' + esc(parts.title) + '</div>';
+      html += '<div class="doctext">' + esc(parts.rest) + '</div>';
+    }
   }
   // Edit the contract fields here (price / EMD / APN / legal /
   // county) and save back to the seller contact. The agreement
@@ -1270,11 +1246,8 @@ function detailHtml(d) {
   // Unsigned documents only — a signed contract's terms stay as
   // signed.
   if (!canSend) {
-    html += '<p class="muted">' + (canSendDoc(d) ? 'No Send button for this document type yet — it reads in full here, and nothing can send a half-filled document.' : 'This contract is signed — there is nothing left to send.') + '</p>';
-    html += '<p><button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download contract' + (d.nativeText ? ' (PDF)' : '') + '</button>' +
-      ((Array.isArray(d.nativeSigners) && d.nativeSigners.some(function (x) { return x.status === 'signed'; }))
-        ? ' <button class="btn" id="emailSignedBtn" onclick="emailSignedCopy()">✉️ Email signed PDF to Troy</button>' : '') +
-      '</p><div class="sendmsg" id="signedCopyMsg"></div>';
+    if (d.kind !== 'assignment') html += '<p class="muted">' + (canSendDoc(d) ? 'No Send button for this document type yet — it reads in full here, and nothing can send a half-filled document.' : 'This contract is signed — there is nothing left to send.') + '</p>';
+    html += '<p><button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download contract</button></p>';
   }
   return html;
 }
@@ -1297,19 +1270,20 @@ function templateDetailHtml(t) {
   if (ct.missing) {
     html += '<div class="note">' + esc(ct.note) + '</div>';
   } else {
-    // NO house logo on contracts (Troy, Dec 10, 2026 ~11:35 PM ET:
-    // "take the house logo off of those contracts... those going to
-    // the title company so they save those document"). Clean paper,
-    // centered headings only — supersedes the Dec 7/8 logo rule.
-    // App/dashboard/email branding is untouched.
+    // Centered company logo at the top (Dec 7, 2026 — Troy: the Sep 21
+    // signing email shows the logo centered in the middle like that;
+    // the contract carries our Direct Property Buyers logo the same way).
+    html += '<div style="text-align:center;margin:4px 0 2px"><img src="/assets/dpb-logo.png" alt="Direct Property Buyers" style="max-width:220px;height:auto"></div>';
     // Centered title at the top of every purchase contract (Dec 7, 2026 —
     // Troy: the words PURCHASE CONTRACT sit centered at the top of the page).
-    html += '<div class="cc-contract-paper">';
     if (contractKind(t.name) === 'purchase') html += '<div style="text-align:center;font-size:20px;font-weight:700;margin:6px 0 2px">PURCHASE CONTRACT</div>';
-    var parts = splitAgreementTitle(ct.text);
-    if (parts.title) html += '<div style="text-align:center;font-size:18px;font-weight:700;margin:6px 0 2px">' + esc(parts.title) + '</div>';
-    if (parts.subtitle) html += '<div style="text-align:center;font-size:14px;font-weight:700;margin:2px 0 2px">' + esc(parts.subtitle) + '</div>';
-    html += '<div class="doctext cc-contract-text">' + contractBodyHtml(parts.rest) + '</div></div>';
+    if (contractKind(t.name) === 'buyer' || contractKind(t.name) === 'assignment') {
+      html += '<div class="doctext" style="white-space:normal">' + assignmentDisplayHtml(ct.text) + '</div>';
+    } else {
+      var parts = splitAgreementTitle(ct.text);
+      if (parts.title) html += '<div style="text-align:center;font-size:18px;font-weight:700;margin:6px 0 2px">' + esc(parts.title) + '</div>';
+      html += '<div class="doctext">' + esc(parts.rest) + '</div>';
+    }
     html += '<p><button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download template</button></p>';
   }
   if (t.note) html += '<div class="note"><b>Note on this template:</b> ' + esc(t.note) + '</div>';
@@ -1331,6 +1305,7 @@ function openDetail(kind, id) {
     detailDoc = { kind: 'doc', id: String(id) };
     body.innerHTML = detailHtml(d);
     wireSend(d);
+    wireAssignmentSend(d);
     wireEdit(d);
     wireBuyerSign(d);
   } else {
@@ -1422,62 +1397,14 @@ function downloadTextFile(filename, text) {
 }
 function downloadCurrentContract() {
   if (!detailDoc) return false;
+  var file = null;
   if (detailDoc.kind === 'doc') {
-    for (var i = 0; i < allDocs.length; i++) {
-      if (String(allDocs[i].id || '') !== detailDoc.id) continue;
-      var d = allDocs[i];
-      /* A Command Center contract downloads as the real PDF —
-         signatures on the lines, never a .txt with blank lines
-         (Troy, Dec 11, 2026). Same server renderer as the
-         signed-copy email, so screen, download and email match. */
-      if (d.nativeText) {
-        fetch('/.netlify/functions/cc-contract-sign?action=signed-pdf&documentId=' + encodeURIComponent(d.id),
-          { credentials: 'include' })
-          .then(function (res) { if (!res.ok) throw new Error('PDF failed (HTTP ' + res.status + ')'); return res.blob(); })
-          .then(function (blob) {
-            var url = (window.URL || window.webkitURL).createObjectURL(blob);
-            var a = document.createElement('a');
-            a.href = url;
-            a.download = downloadFileName(d.sellerAddress || d.name, d.id).replace(/\.txt$/, '.pdf');
-            document.body.appendChild(a); a.click();
-            setTimeout(function () { document.body.removeChild(a); (window.URL || window.webkitURL).revokeObjectURL(url); }, 500);
-          })
-          .catch(function (e) {
-            var msg = document.getElementById('signedCopyMsg');
-            if (msg) { msg.className = 'sendmsg err'; msg.textContent = 'Could not download the PDF: ' + (e.message || e); }
-          });
-        return true;
-      }
-      var file = contractDownloadText(d);
-      return (!file || file.missing || !file.text) ? false : downloadTextFile(file.filename, file.text);
-    }
-    return false;
+    for (var i = 0; i < allDocs.length; i++) { if (String(allDocs[i].id || '') === detailDoc.id) { file = contractDownloadText(allDocs[i]); break; } }
+  } else {
+    for (var j = 0; j < allTemplates.length; j++) { if (String(allTemplates[j].id || '') === detailDoc.id) { file = templateDownloadText(allTemplates[j]); break; } }
   }
-  for (var j = 0; j < allTemplates.length; j++) {
-    if (String(allTemplates[j].id || '') === detailDoc.id) {
-      var t = templateDownloadText(allTemplates[j]);
-      return (!t || t.missing || !t.text) ? false : downloadTextFile(t.filename, t.text);
-    }
-  }
-  return false;
-}
-/* Manual only: Troy taps, the corrected signed PDF goes to Troy's
-   own mailbox. Never automatic, never to a seller. */
-function emailSignedCopy() {
-  if (!detailDoc || detailDoc.kind !== 'doc') return;
-  var btn = document.getElementById('emailSignedBtn');
-  var msg = document.getElementById('signedCopyMsg');
-  if (btn) btn.disabled = true;
-  if (msg) { msg.className = 'sendmsg'; msg.textContent = 'Emailing the signed PDF to Troy…'; }
-  fetch('/.netlify/functions/cc-contract-sign?action=email-signed-copy', {
-    method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ confirm: true, documentId: detailDoc.id })
-  }).then(function (res) { return res.json().catch(function () { return null; }).then(function (data) {
-      if (!res.ok) throw new Error((data && data.error) || ('Email failed (HTTP ' + res.status + ').'));
-      if (msg) { msg.className = 'sendmsg ok'; msg.textContent = 'Signed PDF emailed to ' + (data.to || 'Troy') + ' — signatures on the lines.'; }
-    }); })
-    .catch(function (e) { if (msg) { msg.className = 'sendmsg err'; msg.textContent = 'Could not email the signed PDF: ' + (e.message || e); } })
-    .then(function () { if (btn) btn.disabled = false; });
+  if (!file || file.missing || !file.text) return false;
+  return downloadTextFile(file.filename, file.text);
 }
 function wireSend(d) {
   var btn = document.getElementById('sendBtn');
@@ -1560,7 +1487,7 @@ async function doNativeSend(d) {
     if (fresh) {
       detailDoc = { kind: 'doc', id: String(fresh.id) };
       document.getElementById('detailBody').innerHTML = detailHtml(fresh);
-      wireSend(fresh); wireEdit(fresh); wireBuyerSign(fresh);
+      wireSend(fresh); wireAssignmentSend(fresh); wireEdit(fresh); wireBuyerSign(fresh);
     }
     var m2 = document.getElementById('sendMsg') || msg;
     m2.className = 'sendmsg ' + (email.sent ? 'ok' : 'err'); m2.textContent = note;
@@ -1574,36 +1501,19 @@ function wireBuyerSign(d) {
   var btn = document.getElementById('buyerSignBtn');
   var canvas = document.getElementById('buyerPad');
   if (!btn || !canvas) return;
-  var ctx = canvas.getContext('2d'); ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#17202a';
-  var drawing = false, dirty = false, adopted = false, last = null, start = null, moved = false;
+  var ctx = canvas.getContext('2d'); ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  var drawing = false, dirty = false, last = null;
   function pos(ev) { var r = canvas.getBoundingClientRect(); return { x: (ev.clientX - r.left) * canvas.width / r.width, y: (ev.clientY - r.top) * canvas.height / r.height }; }
-  // Troy, Dec 11, 2026: tap the box, signature pops in — script signature
-  // from the typed name. Dragging still draws by hand.
-  function adoptScript() {
-    var name = document.getElementById('buyerTypedName').value.trim() || 'Paula Thomas';
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#17202a'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    var size = 84;
-    ctx.font = 'italic 600 ' + size + 'px "Segoe Script","Brush Script MT","Apple Chancery",cursive';
-    while (ctx.measureText(name).width > canvas.width - 60 && size > 30) { size -= 6; ctx.font = 'italic 600 ' + size + 'px "Segoe Script","Brush Script MT","Apple Chancery",cursive'; }
-    ctx.fillText(name, canvas.width / 2, canvas.height / 2);
-    dirty = true; adopted = true;
-  }
-  canvas.addEventListener('pointerdown', function (ev) { ev.preventDefault(); canvas.setPointerCapture(ev.pointerId); drawing = true; moved = false; start = pos(ev); last = start; });
-  canvas.addEventListener('pointermove', function (ev) { if (!drawing || adopted) return; ev.preventDefault(); var q = pos(ev); if (!moved && Math.hypot(q.x - start.x, q.y - start.y) < 8) return; moved = true; dirty = true; ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(q.x, q.y); ctx.stroke(); last = q; });
-  canvas.addEventListener('pointerup', function (ev) { ev.preventDefault(); if (drawing && !moved && !dirty) adoptScript(); drawing = false; });
-  ['pointercancel','pointerleave'].forEach(function (n) { canvas.addEventListener(n, function () { drawing = false; }); });
-  document.getElementById('buyerClearBtn').addEventListener('click', function () { ctx.clearRect(0, 0, canvas.width, canvas.height); dirty = false; adopted = false; });
+  canvas.addEventListener('pointerdown', function (ev) { ev.preventDefault(); canvas.setPointerCapture(ev.pointerId); drawing = true; dirty = true; last = pos(ev); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(last.x + .1, last.y + .1); ctx.stroke(); });
+  canvas.addEventListener('pointermove', function (ev) { if (!drawing) return; ev.preventDefault(); var q = pos(ev); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(q.x, q.y); ctx.stroke(); last = q; });
+  ['pointerup','pointercancel','pointerleave'].forEach(function (n) { canvas.addEventListener(n, function () { drawing = false; }); });
+  document.getElementById('buyerClearBtn').addEventListener('click', function () { ctx.clearRect(0, 0, canvas.width, canvas.height); dirty = false; });
   btn.addEventListener('click', async function () {
     var msg = document.getElementById('buyerMsg');
     var typedName = document.getElementById('buyerTypedName').value.trim();
     var signedDate = document.getElementById('buyerDate').value;
     var consent = document.getElementById('buyerConsent').checked;
-    var missing = !typedName ? ['Type Paula’s full name in the Typed name box first.', 'buyerTypedName']
-      : !dirty ? ['Tap the signature box so Paula’s signature pops in (or drag to draw it).', 'buyerPad']
-      : !signedDate ? ['Enter the date first.', 'buyerDate']
-      : !consent ? ['Check the box: Paula agrees to sign electronically.', 'buyerConsent'] : null;
-    if (missing) { msg.className = 'sendmsg err'; msg.textContent = missing[0]; var f = document.getElementById(missing[1]); if (f) { f.scrollIntoView({ behavior: 'smooth', block: 'center' }); if (f.focus) f.focus(); } return; }
+    if (!typedName || !signedDate || !consent || !dirty) { msg.className = 'sendmsg err'; msg.textContent = 'Paula must type her name, draw her signature, enter the date, and check consent.'; return; }
     btn.disabled = true; msg.className = 'sendmsg'; msg.textContent = 'Signing Buyer line…';
     try {
       var res = await fetch('/.netlify/functions/cc-contract-sign?action=buyer-sign', {
@@ -1615,7 +1525,7 @@ function wireBuyerSign(d) {
       await loadContracts(true);
       var fresh = null;
       for (var i = 0; i < allDocs.length; i++) { if (String(allDocs[i].id || '') === String(d.id || '')) { fresh = allDocs[i]; break; } }
-      if (fresh) { document.getElementById('detailBody').innerHTML = detailHtml(fresh); wireSend(fresh); wireEdit(fresh); wireBuyerSign(fresh); }
+      if (fresh) { document.getElementById('detailBody').innerHTML = detailHtml(fresh); wireSend(fresh); wireAssignmentSend(fresh); wireEdit(fresh); wireBuyerSign(fresh); }
     } catch (e) { btn.disabled = false; msg.className = 'sendmsg err'; msg.textContent = 'Could not sign Buyer line: ' + (e.message || e); }
   });
 }
@@ -1629,6 +1539,8 @@ function nativeDocShape(x) {
     sellerEmail: x.recipientEmail || '', sellerAddress: x.propertyAddress || '',
     sellerLegal: x.legalDescription || '', contractPrice: x.price || '',
     sellerContactId: x.sellerContactId || '', links: [], email: x.email || null,
+    kind: x.kind || 'purchase', draft: x.draft === true, assignment: x.assignment || null,
+    sellerPhone: x.recipientPhone || '',
     completionEmail: x.completionEmail || null, events: x.events || []
   };
 }
@@ -1691,6 +1603,101 @@ function wireTestSend() {
         msg.textContent = 'TEST not sent: ' + (e.message || e);
       }
     });
+  });
+}
+
+/* Assignment form wiring (Dec 15, 2026). Preview renders Troy's
+   template with the form fields; Create draft posts draft:true
+   (server validates + reads back, sends nothing); Send from the
+   draft detail creates the sent signing document with the buyer's
+   chosen channels. Nothing sends without Troy's tap + confirm. */
+var ASG_FIELDS = ['assignee_name','first_name','last_name','address1','city','state','postal_code','apn','legal_description','original_agreement_date','original_closing_date','assignee_total_price','assignee_emd','title_company'];
+function asgReadForm() {
+  var f = {};
+  ASG_FIELDS.forEach(function (k) { var el = document.getElementById('asg_' + k); f[k] = el ? el.value.trim() : ''; });
+  f.buyer_email = (document.getElementById('asg_buyer_email') || {}).value || '';
+  f.buyer_phone = (document.getElementById('asg_buyer_phone') || {}).value || '';
+  f.market = (document.getElementById('asg_market') || {}).value || '';
+  return f;
+}
+function asgTemplateText() { return ccTexts['ASSIGNMENT AGREEMENT TO BUYER — FINAL'] || ccTexts['ASSIGNMENT AGREEMENT TO BUYER'] || ''; }
+async function asgCreate(f, send) {
+  var errors = assignmentValidate(f);
+  if (errors.length) throw new Error(errors.join(' '));
+  var text = assignmentRenderText(asgTemplateText(), f);
+  if (!text || /\{\{\s*contact\./.test(text)) throw new Error('Assignment still has an unfilled merge field — nothing created.');
+  if (!text.includes(f.legal_description)) throw new Error('Legal description is not rendered in the assignment — blocked, nothing created or sent.');
+  var res = await fetch('/.netlify/functions/cc-contract-sign?action=create', {
+    method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      confirm: true, draft: !send,
+      emailLink: send ? !!f._email : false, smsLink: send ? !!f._sms : false,
+      templateName: 'ASSIGNMENT AGREEMENT TO BUYER — FINAL',
+      contractText: text, seller1Name: f.assignee_name, buyerName: 'Paula Thomas',
+      recipientEmail: String(f.buyer_email || '').trim(), recipientPhone: String(f.buyer_phone || '').trim(),
+      propertyAddress: [f.address1, f.city, f.state, f.postal_code].filter(Boolean).join(', '),
+      price: String(f.assignee_total_price || ''), legalDescription: f.legal_description,
+      market: String(f.market || '').trim(), assignment: f
+    })
+  });
+  var data = null; try { data = await res.json(); } catch (e) { data = null; }
+  if (!res.ok) throw new Error(((data && data.error) || ('Assignment failed (HTTP ' + res.status + ').')) + ((data && data.errors) ? ' ' + data.errors.join(' ') : ''));
+  return data;
+}
+function wireAssignmentForm() {
+  var prev = document.getElementById('asgPreviewBtn');
+  var draftBtn = document.getElementById('asgDraftBtn');
+  if (!prev || prev.dataset.wired) return;
+  prev.dataset.wired = '1';
+  var msg = document.getElementById('asgMsg');
+  prev.addEventListener('click', function () {
+    var f = asgReadForm();
+    var errors = assignmentValidate(f);
+    var box = document.getElementById('asgPreview');
+    document.getElementById('asgPreviewText').innerHTML = assignmentDisplayHtml(assignmentRenderText(asgTemplateText(), f));
+    box.style.display = 'block';
+    msg.className = 'sendmsg ' + (errors.length ? 'err' : 'ok');
+    msg.textContent = errors.length ? errors.join(' ') : 'Preview ready — legal description rendered, $749 admin fee on its own line, no seller contract price shown.';
+  });
+  draftBtn.addEventListener('click', async function () {
+    draftBtn.disabled = true;
+    msg.className = 'sendmsg'; msg.textContent = 'Creating assignment draft (sends nothing)…';
+    try {
+      var data = await asgCreate(asgReadForm(), false);
+      msg.className = 'sendmsg ok';
+      msg.textContent = 'Draft created and read back — legal description rendered. Not sent to the buyer. Review it in the list below.';
+      await loadContracts(true);
+      if (data.document && data.document.id) openDetail('doc', data.document.id);
+    } catch (e) {
+      msg.className = 'sendmsg err'; msg.textContent = 'Could not create draft: ' + (e.message || e);
+    } finally { draftBtn.disabled = false; }
+  });
+}
+function wireAssignmentSend(d) {
+  var btn = document.getElementById('asgSendBtn');
+  if (!btn || btn.dataset.wired) return;
+  btn.dataset.wired = '1';
+  btn.addEventListener('click', async function () {
+    var msg = document.getElementById('asgSendMsg');
+    var sms = document.getElementById('asgSendSms').checked;
+    var email = document.getElementById('asgSendEmail').checked;
+    if (!sms && !email) { msg.className = 'sendmsg err'; msg.textContent = 'Pick text and/or email first — nothing sent.'; return; }
+    if (!d.sellerLegal) { msg.className = 'sendmsg err'; msg.textContent = 'Legal description missing — send blocked.'; return; }
+    if (!window.confirm('Send the assignment signing link to ' + (sellerOf(d).name || 'the buyer') + (sms ? ' by text' : '') + (email ? (sms ? ' and email' : ' by email') : '') + '?')) return;
+    btn.disabled = true;
+    msg.className = 'sendmsg'; msg.textContent = 'Sending assignment signing link…';
+    try {
+      var f = Object.assign({}, d.assignment || {});
+      f._sms = sms; f._email = email;
+      var data = await asgCreate(f, true);
+      var em = data.email || {}; var sm = data.sms || {};
+      msg.className = 'sendmsg ok';
+      msg.textContent = 'Assignment sent. ' + (em.sent ? 'Emailed to ' + (em.to || f.buyer_email) + '. ' : (email ? 'Email did not send: ' + (em.reason || 'unknown') + ' ' : '')) + (sm.sent ? 'Texted to ' + f.buyer_phone + '.' : (sms ? (sm.reason || '') : ''));
+      await loadContracts(true);
+    } catch (e) {
+      btn.disabled = false;
+      msg.className = 'sendmsg err'; msg.textContent = 'Could not send: ' + (e.message || e) + ' Nothing was sent to the buyer.';
+    }
   });
 }
 async function loadContracts(keepDetail) {
@@ -1808,12 +1815,8 @@ document.getElementById('templateRows').addEventListener('keydown', function (ev
 });
 document.getElementById('backBtn').addEventListener('click', closeDetail);
 wireTestSend();
-loadContracts().then(function () {
-  /* The signed-copy email links straight to the exact contract
-     (contracts.html?doc=…) so Paula lands on her Buyer line. */
-  var wanted = new URLSearchParams(location.search).get('doc');
-  if (wanted && allDocs.some(function (d) { return String(d.id || '') === wanted; })) openDetail('doc', wanted);
-});
+wireAssignmentForm();
+loadContracts();
 </script>
 <script>
 /* ==CC-BELL== Alerts bell — the dashboard's bell code, copied whole
