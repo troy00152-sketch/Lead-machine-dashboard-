@@ -322,18 +322,18 @@ function medianNum(a){const x=a.filter(v=>v>0).sort((p,q)=>p-q);if(!x.length)ret
    never top comp alone; <3 anchors LOW + low-end ARV; >25% jump
    vs prior verified/deal-room ARV flagged, headline keeps prior. */
 function conservativeArv(read, kept, subjectSqft, priorArv, trustedLow){
+  /* Dec 15 mismatch: CC sends sqft/prior null, Conversations sends
+     facts + stamped prior — guard must NOT price differently by
+     surface. Amount-only, prior/sqft ignored for ARV identity.
+     3+ anchors: ARV = lowest retail anchor (lower-middle cluster,
+     never median/top: 521 129.9/119/115 -> $115K, not $119K). */
   const amts=kept.map(b=>Number(b.amount)).filter(v=>v>0).sort((a,b)=>a-b);
   if(!amts.length)return null;
-  if(amts.length>=3){
-    const ppsf=kept.filter(b=>b.sqft>0).map(b=>Number(b.amount)/Number(b.sqft));
-    if(subjectSqft>0&&ppsf.length>=2)return Math.round(medianNum(ppsf)*subjectSqft);
-    return Math.round(medianNum(amts));
-  }
+  if(amts.length>=3)return Math.round(amts[0]);
   if(amts.length===2)return Math.round(amts[0]+0.35*(amts[1]-amts[0]));
   const amt=amts[0];
   const low=Number(read.arvLow)||0;
   let v=trustedLow?((low>=0.8*amt&&low<amt)?low:0.9*amt):0.75*amt;
-  if(priorArv>0)v=Math.min(v,1.05*priorArv);
   return Math.round(v);
 }
 function guardRead(read, subjectAddress, sales, opts){
@@ -354,6 +354,25 @@ function guardRead(read, subjectAddress, sales, opts){
     if(hit&&!b.sqft)b.sqft=hit.sqft||null;
     kept.push(b);
   });
+  // Wide-spread screen (Dec 15 live 2224: 151.5/123/79, spread
+  // 1.92x — not one cluster): drop farthest-from-median extreme,
+  // repeat. Result <3 anchors -> widen, never cache/headline.
+  for(let guard=0;guard<3&&kept.length>=3;guard++){
+    const sorted=kept.slice().sort((a,b)=>Number(a.amount)-Number(b.amount));
+    const lo=Number(sorted[0].amount)||0, hi=Number(sorted[sorted.length-1].amount)||0;
+    if(!(lo>0&&hi>1.45*lo))break;
+    const med=medianNum(sorted.map(b=>Number(b.amount)));
+    if(hi>1.6*lo){ // both extremes out (151.5/123/79 -> widen exact)
+      [sorted[0],sorted[sorted.length-1]].forEach((drop,i)=>{
+        dropped.push(drop.address+' (wide-spread '+(i?'high':'low')+' outlier vs cluster — context only, cannot anchor)');
+        kept=kept.filter(b=>b!==drop);
+      });
+    }else{
+      const drop=(Math.log(hi/med)>Math.log(med/lo))?sorted[sorted.length-1]:sorted[0];
+      dropped.push(drop.address+' (wide-spread '+(drop===sorted[0]?'low':'high')+' outlier vs cluster — context only, cannot anchor)');
+      kept=kept.filter(b=>b!==drop);
+    }
+  }
   // High-outlier screen vs renovated cluster (repeat: dropping the
   // top can expose the next).
   for(let guard=0;guard<3&&kept.length>=2;guard++){
@@ -379,10 +398,11 @@ function guardRead(read, subjectAddress, sales, opts){
   if(kept.length<3)read.confidence='low';
   const prior=Number(opts.priorArv)||0;
   if(prior>0&&read.arv>1.25*prior){
+    /* Flag only — prior differs by surface (CC dossier vs stamped
+       contact), so it must never rewrite ARV or cache identity. */
     read.flaggedJump=true; read.priorArv=Math.round(prior);
-    read.rawArv=read.arv; read.arv=Math.round(prior);
     read.confidence='low';
-    read.verify=(read.verify||[]).concat(['ARV jump >25% vs prior verified/deal-room $'+Math.round(prior).toLocaleString()+' — headline keeps prior until Troy approves; raw read $'+Math.round(read.rawArv).toLocaleString()+' shown labeled.']);
+    read.verify=(read.verify||[]).concat(['ARV jump >25% vs prior verified/deal-room $'+Math.round(prior).toLocaleString()+' — flagged for Troy; conservative anchor ARV stands labeled.']);
   }else if(prior>0){read.priorArv=Math.round(prior);}
   if(dropped.length){
     read.excluded=(read.excluded||[]).concat(dropped.map(d=>({address:d.split(' (')[0],reason:d})));
@@ -702,28 +722,42 @@ function etDay(now) {
   catch (e) { return new Date(now || Date.now()).toISOString().slice(0, 10); }
 }
 function compsCacheKeys(subject, now) {
-  const n = normAddress(subject.address);
-  const base = 'v1:' + etDay(now) + ':' + n.key.replace(/[^a-z0-9]+/g, '-') + (n.zip ? '-' + n.zip : '');
-  const bb = (subject.beds != null || subject.baths != null)
-    ? ':' + (subject.beds != null ? subject.beds : '?') + 'bd' + (subject.baths != null ? subject.baths : '?') + 'ba' : '';
-  // Alias without bed/bath: Deal Sheet (facts unknown, feed capped)
-  // and Conversations (facts known) must hit the SAME entry.
-  return bb ? [base + bb, base] : [base];
+  /* CANONICAL v2 (Dec 15 live mismatch root cause): v1 key included
+     ZIP when present — CC sent '2224 W 44th St, Jacksonville, FL
+     32209', Conversations sent '2224 W 44th St, Jacksonville, FL'
+     (no ZIP) -> different keys, cache miss, two Gemini reads.
+     Address ONLY + ET day: ZIP, bed/bath, sqft, mode, sales and
+     priorArv are NOT cache identity. Full city/state form first,
+     street-only alias second (bridges no-city surface forms);
+     set writes both, first valid 3-anchor result wins everywhere.
+     v2 orphans poisoned v1 entries ($86.3K 2-anchor, $123K wide). */
+  const raw = String(subject.address || '').toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g, ' ');
+  const parts = raw.split(',').map((x) => x.trim()).filter(Boolean);
+  const normPart = (x) => x.replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
+    .map((t) => SUFFIX[t] || DIR[t] || t).join('-');
+  const street = normPart(parts[0] || '');
+  const full = parts.map(normPart).filter(Boolean).join('-');
+  const day = etDay(now);
+  const keys = [];
+  if (full) keys.push('v2:' + day + ':' + full);
+  if (street && street !== full) keys.push('v2:' + day + ':' + street);
+  return keys;
 }
 async function compsCacheGet(event, subject) {
   const store = compsCacheStore(event); if (!store) return null;
   for (const k of compsCacheKeys(subject)) {
     try {
       const v = await store.get(k, { type: 'json' });
-      if (v && v.status === 'ok' && v.arv > 0 && (v.anchorCount || (v.best3 || []).length) >= 1 && !v.doNotStamp) return v;
+      if (v && v.status === 'ok' && v.arv > 0 && (v.anchorCount || (v.best3 || []).length) >= 3 && (v.best3 || []).length >= 3 && !v.doNotStamp) return v;
     } catch (e) {}
   }
   return null;
 }
 async function compsCacheSet(event, subject, payload) {
   if (!payload || payload.status !== 'ok' || !(payload.arv > 0)) return false;
-  if ((payload.anchorCount || (payload.best3 || []).length) < 1 || payload.doNotStamp) return false; // 0-anchor never saved
+  if ((payload.anchorCount || (payload.best3 || []).length) < 3 || (payload.best3 || []).length < 3 || payload.doNotStamp) return false; // <3 anchors never saved — first valid 3-anchor wins
   const store = compsCacheStore(event); if (!store) return false;
+  if (await compsCacheGet(event, subject)) return false; // first valid 3-anchor wins, never overwritten same day
   let ok = false;
   for (const k of compsCacheKeys(subject)) {
     try { await store.setJSON(k, payload); ok = true; } catch (e) {}
@@ -803,7 +837,8 @@ exports.handler = async (event) => {
   }
 
   // SHARED CACHE: same house same day = same ARV/anchors everywhere.
-  if (body.fresh !== true && body.force !== true) {
+  // fresh/force ignored — no surface may bypass into a second read.
+  {
     const hit = await compsCacheGet(event, subject);
     if (hit) {
       const repC = hit.isLot ? 0 : repairs;
@@ -880,23 +915,28 @@ exports.handler = async (event) => {
      real anchors; still none = honest no-anchor, prior ARV headline,
      doNotStamp so no surface stamps/saves it. */
   let noAnchor = false;
-  if ((read.anchorCount || (read.best3 || []).length) < 1 && apiKey && deadline - Date.now() > 6000) {
+  const anchorN = () => (read.anchorCount != null ? read.anchorCount : (read.best3 || []).length);
+  if (anchorN() < 3 && apiKey && deadline - Date.now() > 6000) {
     const w = await tryGrounding(apiKey, widenPrompt(subject), deadline, null);
     groundingAttempts = groundingAttempts.concat(w.attempts || []);
     if (w.read) {
       const wd = guardRead(w.read, subject.address, sales, { priorArv: opts.systemArv, subjectSqft: subject.sqft });
-      if ((w.read.anchorCount || (w.read.best3 || []).length) >= 1) {
+      const wn = (w.read.anchorCount != null ? w.read.anchorCount : (w.read.best3 || []).length);
+      if (wn > anchorN()) {
         read = w.read; model = w.model; sources = w.sources || []; mode = 'grounding';
         dropped = dropped.concat(wd);
-        read.verify = (read.verify || []).concat(['Widened search (12 mo / ~1 mi) — first pass found 0 retail anchors.']);
+        read.verify = (read.verify || []).concat(['Widened search (12 mo / ~1 mi) — first pass found <3 retail anchors.']);
       }
     }
   }
-  if ((read.anchorCount || (read.best3 || []).length) < 1) {
+  if (anchorN() < 3) {
+    /* <3 anchors: shown labeled LOW, NEVER cached/stamped/headline
+       (Dec 15: CC $86.3K 2-anchor vs Conversations $123K 3-anchor).
+       Prior ARV is NOT substituted — surfaces send different priors. */
     noAnchor = true;
     read.confidence = 'low';
-    if (opts.systemArv > 0) { read.rawArv = read.arv; read.arv = Math.round(opts.systemArv); read.priorArv = Math.round(opts.systemArv); }
-    read.verify = (read.verify || []).concat(['NO retail anchors found even widened — honest no-anchor read, NOT saved/stamped; headline keeps prior ARV. Run again or hand-check county sales before offering.']);
+    if (opts.systemArv > 0) read.priorArv = Math.round(opts.systemArv);
+    read.verify = (read.verify || []).concat(['Only ' + anchorN() + ' retail anchor(s) even widened — thin read, NOT saved/stamped/cached; hand-check before offering.']);
   }
 
   // Lot auto-detect: subject hint OR the read itself says vacant
