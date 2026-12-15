@@ -59,8 +59,8 @@ t('pillsHtml: Gills gets Landlord only, Martin gets none', BuyerDetail.pillsHtml
 t('pillsHtml escapes HTML', BuyerDetail.pillsHtml({ st: 'Flipper', n: 'X' }).indexOf('<script>') === -1 && BuyerDetail.pillsHtml({ st: '<script>' }).indexOf('<script>') === -1);
 
 /* ---- buy box ---- */
-t('buyBoxText: Latitude = Flipper+Landlord · $169K avg', BuyerDetail.buyBoxText(LATITUDE) === 'Flipper+Landlord · $169K avg');
-t('buyBoxText: Gills = Landlord · $45K avg', BuyerDetail.buyBoxText(GILLS) === 'Landlord · $45K avg');
+t('buyBoxText: Latitude shows type/avg/band/props/flips', BuyerDetail.buyBoxText(LATITUDE) === 'Flipper+Landlord · $169K avg buy · $100K–$200K band · 10 props · 4 flips');
+t('buyBoxText: Gills shows type/avg/band/props', BuyerDetail.buyBoxText(GILLS) === 'Landlord · $45K avg buy · $25K–$50K band · 11 props');
 t('buyBoxText empty when no strategy and no avg', BuyerDetail.buyBoxText(MARTIN) === '');
 
 /* ---- card metrics ---- */
@@ -79,7 +79,7 @@ t('detail Rei: rank + name + place', dRei.indexOf('#1 of 28,423') !== -1 && dRei
 t('detail Rei: phone as tel link', dRei.indexOf('tel:+19012772207') !== -1 && dRei.indexOf('9012772207') !== -1);
 t('detail Rei: BOTH Landlord and Flipper Insights', dRei.indexOf('Landlord Insights') !== -1 && dRei.indexOf('Flipper Insights') !== -1);
 t('detail Rei: flips 1,561 and portfolio $55,768,773', dRei.indexOf('1,561') !== -1 && dRei.indexOf('$55,768,773') !== -1);
-t('detail Rei: buy box + tier shown', dRei.indexOf('Flipper+Landlord · $136K avg') !== -1 && dRei.indexOf('A - Top buyer') !== -1);
+t('detail Rei: buy box + tier shown', dRei.indexOf('Flipper+Landlord · $136K avg buy') !== -1 && dRei.indexOf('A - Top buyer') !== -1);
 t('detail Rei: action buttons resolve to globalIndex 0', dRei.indexOf('mbShowOnMap(0)') !== -1 && dRei.indexOf('mbFocusBuyer(0)') !== -1 && dRei.indexOf('mbCloseDetail()') !== -1);
 
 /* ---- detail: landlord-only buyer (Gills) ---- */
@@ -122,12 +122,14 @@ var pop7 = BuyerMap.popupHtml({ rec: SLB, rank: 1, globalIndex: 7 });
 t('map popup for the same buyer calls mbOpenDetail(7) + mbFocusBuyer(7)', pop7.indexOf('mbOpenDetail(7)') !== -1 && pop7.indexOf('mbFocusBuyer(7)') !== -1);
 var d7 = BuyerDetail.detailHtml(SLB, { rank: 8, total: 28423, globalIndex: 7, verifiedBadge: '' });
 t('detail for the same buyer calls mbShowOnMap(7) + mbFocusBuyer(7)', d7.indexOf('mbShowOnMap(7)') !== -1 && d7.indexOf('mbFocusBuyer(7)') !== -1);
+t('detail for the same buyer carries a Download button (Dec 7, 2026: buyers open AND download in the Command Center)', d7.indexOf('mbDownloadBuyer(7)') !== -1 && d7.indexOf('Download buyer record') !== -1);
+t('downloadTextFile + buyerFileName are exported', typeof BuyerDetail.downloadTextFile === 'function' && BuyerDetail.buyerFileName('Rei Nation LLC') === 'buyer-rei-nation-llc.txt');
 t('map tooltip and detail agree on Slb figures (one source of truth)', BuyerMap.tooltipHtml({ rec: SLB, rank: 1, globalIndex: 7 }).indexOf('$140,251,214') !== -1 && d7.indexOf('$140,251,214') !== -1 && d7.indexOf('67') !== -1);
 
 /* ---- bundle field presence (full 34,788-record bundle; was 31,621 before the Nov 13 BuyerVault FL merges: +2,480 round-1 + 582 recovery merged; +105 from the Nov 16 weekly buyer pull) ---- */
-t('bundle has 34,788 records', BUNDLE.length === 34788);
+t('bundle has 6,473 records (Dec 15 cleanup)', BUNDLE.length === 6473);
 t('every bundle record carries fl (number)', BUNDLE.every(function (r) { return typeof r.fl === 'number'; }));
-t('bundle flips>0 count is exactly 2,657', BUNDLE.filter(function (r) { return r.fl > 0; }).length === 2657);
+t('bundle flips>0 count is exactly 1,826', BUNDLE.filter(function (r) { return r.fl > 0; }).length === 1826);
 t('bundle Rei Nation matches source JSON exactly', (function () {
   var r = BUNDLE.filter(function (x) { return x.n === 'Rei Nation LLC'; })[0];
   return r && r.pc === 220 && r.ap === 135738 && r.pv === 55768773 && r.fl === 1561 && r.sc === 85;
@@ -142,6 +144,8 @@ const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
 t('index.html loads assets/buyer-detail.js', html.indexOf('<script src="assets/buyer-detail.js"></script>') !== -1);
 t('index.html has the buyer detail modal markup', html.indexOf('id="mbDetailModal"') !== -1 && html.indexOf('id="mbDetailBody"') !== -1 && html.indexOf('id="mbDetailTitle"') !== -1);
 t('index.html defines mbOpenDetail / mbCloseDetail / mbShowOnMap', html.indexOf('function mbOpenDetail(') !== -1 && html.indexOf('function mbCloseDetail(') !== -1 && html.indexOf('function mbShowOnMap(') !== -1);
+t('index.html defines mbDownloadBuyer (buyer record downloads in the Command Center)', html.indexOf('function mbDownloadBuyer(') !== -1);
+t('index.html has no Back to CRM button and no HighLevel link (Dec 7, 2026)', html.indexOf('Back to CRM') === -1 && html.indexOf('data-crm-btn') === -1 && html.indexOf('app.gohighlevel.com') === -1);
 t('index.html list rows carry a Flips column + View button', html.indexOf('>Flips</th>') !== -1 && html.indexOf('mbOpenDetail(${gi})') !== -1);
 t('index.html list rows show strategy pills + portfolio value', html.indexOf('pillsHtml(b)') !== -1 && html.indexOf('shortMoney(b.pv)') !== -1);
 t('index.html map keeps a per-buyer marker index for View on map', html.indexOf('mbMapMarkerByIndex') !== -1 && html.indexOf('mbMapMarkerByIndex[p.globalIndex] = m') !== -1);

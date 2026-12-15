@@ -5471,7 +5471,7 @@ function renderMasterBuyers(results){
   for(let ri = 0; ri < page.length; ri++){
     const b = page[ri];
     const gi = start + ri; /* globalIndex into window._mbResults — the same index the map pin and detail use */
-    const buyBox = (b.st||'') + (b.ap ? ' · $' + Math.round(b.ap/1000) + 'K avg' : '');
+    const buyBox = (typeof BuyerDetail !== 'undefined' && BuyerDetail.buyBoxText) ? BuyerDetail.buyBoxText(b) : ((b.st||'') + (b.ap ? ' · $' + Math.round(b.ap/1000) + 'K avg' : ''));
     const pills = (typeof BuyerDetail !== 'undefined') ? BuyerDetail.pillsHtml(b) : '';
     const flipsCell = (typeof BuyerDetail !== 'undefined') ? BuyerDetail.flips(b.fl) : ((b.fl && b.fl > 0) ? b.fl.toLocaleString('en-US') : '—');
     const propsCell = (typeof BuyerDetail !== 'undefined')
