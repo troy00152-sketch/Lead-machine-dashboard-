@@ -115,13 +115,12 @@
     </div>
 
     <div class="note" id="assignmentCard"><b>Assignment to end buyer</b><br>
-      <span class="muted">Troy's assignment contract (Dec 15, 2026). Fill the deal + buyer, preview the exact document, create the draft, review it, then send the signing link by text and/or email. Buyer sees total price + $749 admin fee only — never the seller contract price. Legal description must render or nothing is created.</span>
+      <span class="muted">Troy's assignment contract (Dec 15, 2026). Fill the deal + buyer, preview the exact document, create the draft, review it, then send the signing link by text and/or email. Buyer sees total price + $749 admin fee only — never the seller name, seller contract price, or profit. Assignee signer name is prefilled for one-tap signing — no typing. Legal description must render or nothing is created.</span>
       <div class="editgrid">
         <label>End buyer (assignee) name<input id="asg_assignee_name" autocomplete="off"></label>
+        <label>Assignee signer name (one-tap, prefilled)<input id="asg_assignee_signer_name" autocomplete="off"></label>
         <label>Buyer email<input id="asg_buyer_email" type="email" autocomplete="off"></label>
         <label>Buyer mobile (for text link)<input id="asg_buyer_phone" autocomplete="off"></label>
-        <label>Seller first name<input id="asg_first_name" autocomplete="off"></label>
-        <label>Seller last name<input id="asg_last_name" autocomplete="off"></label>
         <label>Property address<input id="asg_address1" autocomplete="off"></label>
         <label>City<input id="asg_city" autocomplete="off"></label>
         <label>State<input id="asg_state" autocomplete="off"></label>
@@ -998,9 +997,8 @@ function assignmentValidate(f) {
   var d = f || {}; var errors = [];
   var req = [
     ['assignee_name', 'End buyer (assignee) name is required.'],
+    ['assignee_signer_name', 'Assignee signer name is required — it is prefilled for one-tap signing.'],
     ['original_agreement_date', 'Original agreement date is required.'],
-    ['first_name', 'Seller first name is required.'],
-    ['last_name', 'Seller last name is required.'],
     ['address1', 'Property address is required.'],
     ['city', 'Property city is required.'],
     ['state', 'Property state is required.'],
@@ -1246,7 +1244,7 @@ function rowHtml(d) {
     '<td><div class="name">' + esc(canonicalContractName(d.name) || 'Untitled document') + '</div><div class="sub">Doc ' + esc(d.id || '—') + '</div></td>' +
     '<td><span class="pill ' + esc(docStatusPill(status)) + '">' + esc(docStatusLabel(status)) + '</span>' +
       '<div class="sub">Updated ' + esc(fmtDate(d.updatedAt)) + '</div></td>' +
-    '<td>' + esc(fmtDate(d.createdAt)) + '</td>' +
+    '<td>' + (d.draft ? '— <span class="sub">not sent</span>' : esc(fmtDate(d.createdAt))) + '</td>' +
     '<td>' + esc(fmtDate(viewedInfo(d).date)) + '</td>' +
     '<td>' + esc(fmtDate(signed)) + '</td>' +
     '<td>' + (signingUrl ? '<a href="' + esc(signingUrl) + '" target="_blank" rel="noopener">Open signing link ↗</a>' : '—') + '</td>' +
@@ -1342,6 +1340,12 @@ function detailHtml(d) {
       '<p>Sellers: <b>' + esc(seller.name || '—') + '</b>' + (others.length ? ' and <b>' + esc(others.join(', ')) + '</b>' : '') + ' · Amended price: <b>' + esc(fmtMoney(price.amount)) + '</b> · Legal description: ' + (d.sellerLegal ? '<b>rendered below</b>' : '<b>MISSING — blocked</b>') + ' · Parcel: ' + (d.sellerApn ? '<b>' + esc(d.sellerApn) + '</b>' : '<b>MISSING</b>') + '</p>' +
       '<p class="muted">Nothing has been sent to the sellers. Seller 1 and Seller 2 each sign on their own line, one tap, name prefilled; Paula Thomas signs the Buyer line for Fitness Lead Machine LLC after the sellers.</p></div>';
   }
+  if (d.draft && !isSigned(d)) {
+    html += '<div class="sendbox"><b>Draft ready — not sent.</b>' +
+      '<p class="muted">Wrong paper? Delete this draft so it can never be sent. Signed or sent documents cannot be deleted here.</p>' +
+      '<p><button class="btn ghost" id="deleteDraftBtn">Delete this draft</button></p>' +
+      '<div class="sendmsg" id="deleteDraftMsg"></div></div>';
+  }
   if (d.kind === 'assignment' && !isSigned(d)) {
     html += '<div class="sendbox"><b>Assignment — ' + (d.draft ? 'draft, not sent. Review the full document below, then send.' : 'signing link sent.') + '</b>' +
       '<p>Assignee: <b>' + esc(seller.name || '—') + '</b> · Total: <b>' + esc(fmtMoney(price.amount)) + '</b> · $749 admin fee on its own line · Legal description: ' + (d.sellerLegal ? '<b>rendered below</b>' : '<b>MISSING — send blocked</b>') + '</p>' +
@@ -1356,11 +1360,11 @@ function detailHtml(d) {
     '<tr><th>APN</th><td>' + (d.sellerApn ? esc(d.sellerApn) : '—') + '</td></tr>' +
     '<tr><th>Legal description</th><td>' + (d.sellerLegal ? esc(d.sellerLegal) : '—') + '</td></tr>' +
     '<tr><th>Price</th><td>' + (price.amount != null ? esc(fmtMoney(price.amount)) + ' <span class="sub">(from the ' + (price.source === 'contact' ? 'seller contact’s contract price' : 'document') + ')</span>' : '—') + '</td></tr>' +
-    '<tr><th>Sent</th><td>' + esc(fmtDate(d.createdAt)) + '</td></tr>' +
+    '<tr><th>Sent</th><td>' + (d.draft ? '— <span class="sub">Draft ready — not sent</span>' : esc(fmtDate(d.createdAt))) + '</td></tr>' +
     '<tr><th>Viewed</th><td>' + (vi.date ? esc(fmtDate(vi.date)) : '—') + ' <span class="sub">(' + esc(vi.note) + ')</span></td></tr>' +
     '<tr><th>Signed</th><td>' + esc(fmtDate(signed)) + '</td></tr>' +
     '<tr><th>Last updated</th><td>' + esc(fmtDate(d.updatedAt)) + '</td></tr>' +
-    '<tr><th>Signing link</th><td>' + (signingUrl ? '<a href="' + esc(signingUrl) + '" target="_blank" rel="noopener">Open seller signing link ↗</a>' : d.nativeText ? 'Emailed from Troy’s Gmail — secure link is not stored in plain text here' : '— <span class="sub">(' + (String(d.status || '').toLowerCase() === 'draft' ? 'a draft has no link yet — the link is created when you send' : 'No signing link was returned for this document — send again to create a fresh one') + ')</span>') + '</td></tr>' +
+    '<tr><th>Signing link</th><td>' + (d.draft ? '— <span class="sub">Draft ready — not sent; the link is created when you send</span>' : signingUrl ? '<a href="' + esc(signingUrl) + '" target="_blank" rel="noopener">Open seller signing link ↗</a>' : d.nativeText ? 'Emailed from Troy’s Gmail — secure link is not stored in plain text here' : '— <span class="sub">(No signing link was returned for this document — send again to create a fresh one)</span>') + '</td></tr>' +
     '<tr><th>Contact / Thread</th><td>' + (seller.contactId ? '<a href="/contacts.html">View in Contacts ↗</a><br>' : '') +
       (thread ? '<a href="' + esc(thread) + '">Open thread ↗</a>' + (d.sellerPhone ? ' <span class="sub">' + esc(d.sellerPhone) + '</span>' : '') : '—') + '</td></tr>' +
     '</table>';
@@ -1473,7 +1477,7 @@ function openDetail(kind, id) {
     detailDoc = { kind: 'doc', id: String(id) };
     body.innerHTML = detailHtml(d);
     wireSend(d);
-    wireAssignmentSend(d);
+    wireAssignmentSend(d); wireDeleteDraft(d);
     wireEdit(d);
     wireBuyerSign(d);
   } else {
@@ -1655,7 +1659,7 @@ async function doNativeSend(d) {
     if (fresh) {
       detailDoc = { kind: 'doc', id: String(fresh.id) };
       document.getElementById('detailBody').innerHTML = detailHtml(fresh);
-      wireSend(fresh); wireAssignmentSend(fresh); wireEdit(fresh); wireBuyerSign(fresh);
+      wireSend(fresh); wireAssignmentSend(fresh); wireDeleteDraft(fresh); wireEdit(fresh); wireBuyerSign(fresh);
     }
     var m2 = document.getElementById('sendMsg') || msg;
     m2.className = 'sendmsg ' + (email.sent ? 'ok' : 'err'); m2.textContent = note;
@@ -1693,7 +1697,7 @@ function wireBuyerSign(d) {
       await loadContracts(true);
       var fresh = null;
       for (var i = 0; i < allDocs.length; i++) { if (String(allDocs[i].id || '') === String(d.id || '')) { fresh = allDocs[i]; break; } }
-      if (fresh) { document.getElementById('detailBody').innerHTML = detailHtml(fresh); wireSend(fresh); wireAssignmentSend(fresh); wireEdit(fresh); wireBuyerSign(fresh); }
+      if (fresh) { document.getElementById('detailBody').innerHTML = detailHtml(fresh); wireSend(fresh); wireAssignmentSend(fresh); wireDeleteDraft(fresh); wireEdit(fresh); wireBuyerSign(fresh); }
     } catch (e) { btn.disabled = false; msg.className = 'sendmsg err'; msg.textContent = 'Could not sign Buyer line: ' + (e.message || e); }
   });
 }
@@ -1702,12 +1706,12 @@ function nativeDocShape(x) {
   return {
     id: x.id, name: x.templateName, status: x.status, test: x.test === true,
     createdAt: x.createdAt, updatedAt: x.updatedAt || x.createdAt, viewedAt: x.viewedAt || '',
-    recipients: signers.map(function (sg) { return { id: '', contactName: sg.name, role: 'signer', signedDate: sg.signedDate || '', hasCompleted: sg.status === 'signed' }; }),
+    recipients: ((x.kind === 'assignment' && x.assignment && x.assignment.assignee_name) ? [{ id: '', contactName: x.assignment.assignee_name, role: 'signer', signedDate: '', hasCompleted: false }] : []).concat(signers.map(function (sg) { return { id: '', contactName: sg.name, role: 'signer', signedDate: sg.signedDate || '', hasCompleted: sg.status === 'signed' }; })),
     nativeSigners: signers, nativeText: x.contractText || '',
     sellerEmail: x.recipientEmail || '', sellerAddress: x.propertyAddress || '',
     sellerLegal: x.legalDescription || '', contractPrice: x.price || '',
     sellerContactId: x.sellerContactId || '', links: [], email: x.email || null,
-    kind: x.kind || 'purchase', draft: x.draft === true, assignment: x.assignment || null, addendum: x.addendum || null, sellerApn: x.apn || '',
+    kind: x.kind || 'purchase', draft: x.draft === true, assignment: x.assignment || null, addendum: x.addendum || null, sellerApn: x.apn || (x.assignment && x.assignment.apn) || (x.addendum && x.addendum.apn) || '',
     sellerPhone: x.recipientPhone || '',
     completionEmail: x.completionEmail || null, events: x.events || []
   };
@@ -1779,7 +1783,7 @@ function wireTestSend() {
    (server validates + reads back, sends nothing); Send from the
    draft detail creates the sent signing document with the buyer's
    chosen channels. Nothing sends without Troy's tap + confirm. */
-var ASG_FIELDS = ['assignee_name','first_name','last_name','address1','city','state','postal_code','apn','legal_description','original_agreement_date','original_closing_date','assignee_total_price','assignee_emd','title_company'];
+var ASG_FIELDS = ['assignee_name','assignee_signer_name','address1','city','state','postal_code','apn','legal_description','original_agreement_date','original_closing_date','assignee_total_price','assignee_emd','title_company'];
 function asgReadForm() {
   var f = {};
   ASG_FIELDS.forEach(function (k) { var el = document.getElementById('asg_' + k); f[k] = el ? el.value.trim() : ''; });
@@ -1804,7 +1808,7 @@ async function asgCreate(f, send) {
       contractText: text, seller1Name: f.assignee_name, buyerName: 'Paula Thomas',
       recipientEmail: String(f.buyer_email || '').trim(), recipientPhone: String(f.buyer_phone || '').trim(),
       propertyAddress: [f.address1, f.city, f.state, f.postal_code].filter(Boolean).join(', '),
-      price: String(f.assignee_total_price || ''), legalDescription: f.legal_description,
+      price: String(f.assignee_total_price || ''), legalDescription: f.legal_description, apn: f.apn,
       market: String(f.market || '').trim(), assignment: f
     })
   });
@@ -1819,13 +1823,20 @@ function wireAssignmentForm() {
   prev.dataset.wired = '1';
   var msg = document.getElementById('asgMsg');
   prev.addEventListener('click', function () {
+    var box = document.getElementById('asgPreview');
+    if (box.style.display === 'block') {
+      box.style.display = 'none';
+      prev.textContent = 'Preview assignment';
+      msg.className = 'sendmsg'; msg.textContent = 'Preview hidden. Nothing sent.';
+      return;
+    }
     var f = asgReadForm();
     var errors = assignmentValidate(f);
-    var box = document.getElementById('asgPreview');
     document.getElementById('asgPreviewText').innerHTML = assignmentDisplayHtml(assignmentRenderText(asgTemplateText(), f));
     box.style.display = 'block';
+    prev.textContent = 'Hide preview';
     msg.className = 'sendmsg ' + (errors.length ? 'err' : 'ok');
-    msg.textContent = errors.length ? errors.join(' ') : 'Preview ready — legal description rendered, $749 admin fee on its own line, no seller contract price shown.';
+    msg.textContent = errors.length ? errors.join(' ') : 'Preview ready — legal description rendered, $749 admin fee on its own line, no seller name or seller contract price shown, signer prefilled for one tap.';
   });
   draftBtn.addEventListener('click', async function () {
     draftBtn.disabled = true;
@@ -1839,6 +1850,37 @@ function wireAssignmentForm() {
     } catch (e) {
       msg.className = 'sendmsg err'; msg.textContent = 'Could not create draft: ' + (e.message || e);
     } finally { draftBtn.disabled = false; }
+  });
+}
+function wireDeleteDraft(d) {
+  var btn = document.getElementById('deleteDraftBtn');
+  if (!btn || btn.dataset.wired) return;
+  btn.dataset.wired = '1';
+  btn.addEventListener('click', async function () {
+    var msg = document.getElementById('deleteDraftMsg');
+    if (btn.dataset.confirm !== '1') {
+      btn.dataset.confirm = '1'; btn.textContent = 'Confirm — delete this draft';
+      msg.className = 'sendmsg'; msg.textContent = 'Tap Confirm to delete this draft. Nothing deleted yet.';
+      setTimeout(function () { if (btn.dataset.confirm === '1') { btn.dataset.confirm = ''; btn.textContent = 'Delete this draft'; } }, 15000);
+      return;
+    }
+    btn.dataset.confirm = ''; btn.disabled = true;
+    msg.className = 'sendmsg'; msg.textContent = 'Deleting draft…';
+    try {
+      var res = await fetch('/.netlify/functions/cc-contract-sign?action=delete-draft', {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm: true, documentId: d.id })
+      });
+      var data = null; try { data = await res.json(); } catch (e) { data = null; }
+      if (!res.ok) throw new Error((data && data.error) || ('Delete failed (HTTP ' + res.status + ').'));
+      detailDoc = null;
+      document.getElementById('detailView').style.display = 'none';
+      document.getElementById('listView').style.display = 'block';
+      await loadContracts(true);
+    } catch (e) {
+      btn.disabled = false;
+      msg.className = 'sendmsg err'; msg.textContent = 'Could not delete draft: ' + (e.message || e);
+    }
   });
 }
 function wireAssignmentSend(d) {

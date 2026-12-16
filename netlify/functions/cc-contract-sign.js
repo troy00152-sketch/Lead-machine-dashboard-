@@ -239,6 +239,18 @@ function validateSigningDocument(input) {
       if (!/Paula Thomas/.test(text) || !/FITNESS LEAD MACHINE LLC/i.test(text)) errors.push('Assignor block must name Paula Thomas, Fitness Lead Machine LLC.');
       // Buyer never sees the seller contract price / fee split.
       if (/Contract Purchase Price \(Original Agreement\)|Assignment Fee Payable to Assignor/i.test(text)) errors.push('Assignment must not show the seller contract price or assignment fee split to the buyer.');
+      // Dec 16, 2026 (Troy caught it on the Jakob draft): buyer
+      // paper never discloses the seller name, and one-tap means
+      // the assignee block is prefilled — no blank Entity/Printed
+      // Name/Title lines for the buyer to type into.
+      const asg = (o.assignment && typeof o.assignment === 'object') ? o.assignment : {};
+      const signerName = cleanStr(asg.assignee_signer_name, 160);
+      if (!signerName) errors.push('Assignee signer name is required — it is prefilled for one-tap signing.');
+      else if (!text.includes(signerName)) errors.push('Assignee signer name is not rendered in the assignment text.');
+      if (sellers.seller1 && !text.includes(sellers.seller1)) errors.push('Assignee name is not rendered in the assignment text.');
+      const sellerFull = [cleanStr(asg.first_name, 80), cleanStr(asg.last_name, 80)].filter(Boolean).join(' ');
+      if (sellerFull && text.toLowerCase().includes(sellerFull.toLowerCase())) errors.push('Assignment must not disclose the seller name to the buyer.');
+      if (/Entity \(if applicable\):\s*_+|Printed Name:\s*_+|Title:\s*_+/i.test(text)) errors.push('Assignment signature block must be prefilled for one-tap signing — no blank Entity/Printed Name/Title lines.');
       if (/565-7810|troy00152|Burgundy Hill/i.test(text)) errors.push('Assignment must never carry Troy personal contact details.');
     }
     return { ok: errors.length === 0, errors, sellers, buyerName, templateName, kind };
@@ -289,10 +301,15 @@ function validateSigningDocument(input) {
   }
   return { ok: errors.length === 0, errors, sellers, buyerName, templateName, kind };
 }
-function makeSigners(sellers, kind) {
+function makeSigners(sellers, kind, opts) {
   const label1 = kind === 'assignment' ? 'Assignee' : kind === 'notice' ? 'Seller (acknowledgment)' : kind === 'disclosure' ? 'Seller' : 'Seller 1';
+  // Assignment one-tap: the signer is the named person for the
+  // assignee entity (Jakob Mahler for Jet Estate Properties LLC),
+  // prefilled on the sign page — never the entity name as a
+  // typed signature, never blank lines to fill in.
+  const signer1Name = (kind === 'assignment' && opts && cleanStr(opts.signerName, 160)) || sellers.seller1;
   const signers = [{
-    role: 'seller1', label: label1, name: sellers.seller1,
+    role: 'seller1', label: label1, name: signer1Name,
     status: 'pending', typedName: '', signatureDataUrl: '', signedDate: '', signedAt: '',
   }];
   if (sellers.seller2) {
@@ -596,7 +613,7 @@ function signingEmail(doc, url) {
     doc.supersedesPrevious ? 'Please ignore the earlier signing link — it had the signature fields set up wrong. Use this corrected contract link instead:' : 'Your ' + (doc.kind === 'assignment' ? 'assignment agreement' : doc.kind === 'addendum' ? 'addendum' : 'purchase contract') + ' is ready to review and sign here:',
     url,
     '',
-    doc.kind === 'assignment' ? 'The Assignee signs on the Assignee line and enters the date. The Assignor line is reserved for Paula Thomas of Fitness Lead Machine LLC.' : 'Seller 1 and Seller 2 each have their own signature line and date line. The Buyer line is reserved for Paula Thomas of Fitness Lead Machine LLC.',
+    doc.kind === 'assignment' ? 'The Assignee signs on the Assignee line, one tap, name prefilled. The Assignor line is reserved for Paula Thomas of Fitness Lead Machine LLC.' : 'Seller 1 and Seller 2 each have their own signature line and date line. The Buyer line is reserved for Paula Thomas of Fitness Lead Machine LLC.',
     '',
     'Fitness Lead Machine LLC',
   ].join('\n');
@@ -650,7 +667,7 @@ async function createDocument(event, store, body, opts) {
     price: cleanStr(body.price, 80),
     legalDescription: cleanStr(body.legalDescription, 1000),
     contractText: String(body.contractText),
-    signers: makeSigners(validation.sellers, validation.kind),
+    signers: makeSigners(validation.sellers, validation.kind, { signerName: body.assignment && body.assignment.assignee_signer_name }),
     recipientEmail,
     recipientPhone,
     kind: validation.kind,
@@ -661,7 +678,7 @@ async function createDocument(event, store, body, opts) {
     draft,
     assignment: (body.assignment && typeof body.assignment === 'object') ? body.assignment : null,
     addendum: (body.addendum && typeof body.addendum === 'object') ? body.addendum : null,
-    apn: cleanStr(body.apn || (body.addendum && body.addendum.apn), 80),
+    apn: cleanStr(body.apn || (body.assignment && body.assignment.apn) || (body.addendum && body.addendum.apn), 80),
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString(),
@@ -795,6 +812,20 @@ exports.handler = async (event) => {
     await writeDocByKey(store, doc._key, doc);
     return ok({ document: adminDocument(doc) });
   }
+  if (method === 'POST' && action === 'delete-draft') {
+    // Dec 16, 2026: wrong-paper drafts must be removable so Troy
+    // can never send them. Drafts only — sent/signed documents
+    // are records and cannot be deleted here.
+    if (body.confirm !== true) return bad('Confirm deleting this draft.');
+    const docs = await listDocs(store);
+    const doc = docs.find((d) => d.id === cleanStr(body.documentId, 120));
+    if (!doc) return json(404, { error: 'Signing document not found.' });
+    if (doc.draft !== true) return bad('Only a draft can be deleted — sent or signed documents stay on record.');
+    if ((doc.signers || []).some((x) => x.status === 'signed')) return bad('A signed document cannot be deleted.');
+    if (!store.delete) return unavailable('Draft deletion is unavailable in signing storage.');
+    await store.delete(doc._key);
+    return ok({ deleted: true, documentId: doc.id });
+  }
   if (method === 'POST' && (action === 'create' || action === 'create-test')) {
     const test = action === 'create-test';
     if (test && body.confirm !== true) return bad('Confirm the TEST send to Troy before creating it.');
@@ -815,7 +846,7 @@ exports.handler = async (event) => {
       fields: created.doc.signers.map((s) => ({ role: s.role, label: s.label, name: s.name, status: s.status, date: '' })),
     });
   }
-  return bad('Unknown action. Use action=document|sign (public token) or action=list|create|create-test (admin).');
+  return bad('Unknown action. Use action=document|sign (public token) or action=list|create|create-test|delete-draft (admin).');
 };
 
 module.exports = {

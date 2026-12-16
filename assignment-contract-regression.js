@@ -16,8 +16,9 @@ const ctx = {};
 new Function('ctx', pure + '\nctx.assignmentValidate=assignmentValidate;ctx.assignmentRenderText=assignmentRenderText;ctx.assignmentDisplayHtml=assignmentDisplayHtml;')(ctx);
 
 const F = {
-  assignee_name: 'Jet Estate Properties LLC', buyer_email: 'buyer@example.com', buyer_phone: '9045550100',
-  first_name: 'Brenda', last_name: 'Onfroy', address1: '2224 W 44th St', city: 'Jacksonville',
+  assignee_name: 'Jet Estate Properties LLC', assignee_signer_name: 'Jakob Mahler',
+  buyer_email: 'buyer@example.com', buyer_phone: '9045550100',
+  address1: '2224 W 44th St', city: 'Jacksonville',
   state: 'FL', postal_code: '32209', apn: '086329-0000',
   legal_description: '18-26 39-1S-26E ROYAL TERRACE ADDN 2 LOT 4 BLK 3',
   original_agreement_date: 'December 11, 2026', original_closing_date: 'December 31, 2026',
@@ -39,24 +40,35 @@ t('render fills every merge field, EMD defaults $2,000', () => {
   assert.ok(text.includes('Total Purchase Price to Assignee: $49,000.00'));
   assert.ok(text.includes('agreed amount: $2,000.00'));
   assert.ok(text.includes('Administrative Transaction Fee (see Section 4): $749.00'));
-  assert.ok(text.includes('Name: Paula Thomas'));
+  assert.ok(text.includes('By: Paula Thomas, Managing Member / Authorized Representative'));
+  assert.ok(!/Brenda|Onfroy|Kamal|Malik/.test(text), 'seller name never on buyer paper');
+  assert.ok(text.includes('with the Owner of Record/Seller'));
+  assert.ok(text.includes('ASSIGNEE (END BUYER):\nJet Estate Properties LLC\nBy: Jakob Mahler, Authorized Signer'));
+  assert.ok(!/Entity \(if applicable\)|Printed Name:\s*_+|Title:\s*_+/.test(text), 'no blank typing lines');
+  assert.ok(!html.includes('id="asg_first_name"') && !html.includes('id="asg_last_name"'), 'seller name fields out of form');
+  assert.ok(html.includes('id="asg_assignee_signer_name"'), 'signer name field in form');
   assert.ok(!/40,000/.test(text), 'seller contract price never shown');
 });
 t('validate: complete fields pass, missing legal blocks', () => {
   assert.deepEqual(ctx.assignmentValidate(F), []);
   const errs = ctx.assignmentValidate(Object.assign({}, F, { legal_description: '' }));
   assert.ok(errs.some((e) => /Legal description is required/.test(e)));
+  assert.ok(ctx.assignmentValidate(Object.assign({}, F, { assignee_signer_name: '' })).some((e) => /signer name is required/.test(e)));
 });
 t('server validate: assignment ok; no legal / unrendered legal blocked', () => {
-  const base = { templateName: 'ASSIGNMENT AGREEMENT TO BUYER — FINAL', contractText: text, seller1Name: F.assignee_name, legalDescription: F.legal_description };
+  const base = { templateName: 'ASSIGNMENT AGREEMENT TO BUYER — FINAL', contractText: text, seller1Name: F.assignee_name, legalDescription: F.legal_description, assignment: F };
   assert.equal(signFn.validateSigningDocument(base).ok, true);
   assert.equal(signFn.validateSigningDocument(Object.assign({}, base, { legalDescription: '' })).ok, false);
   assert.equal(signFn.validateSigningDocument(Object.assign({}, base, { contractText: text.replace(F.legal_description, 'LOT X') })).ok, false);
   assert.equal(signFn.validateSigningDocument(Object.assign({}, base, { contractText: text + '\nContract Purchase Price (Original Agreement): $40,000' })).ok, false);
+  assert.equal(signFn.validateSigningDocument(Object.assign({}, base, { assignment: Object.assign({}, F, { assignee_signer_name: '' }) })).ok, false, 'missing signer blocked');
+  assert.equal(signFn.validateSigningDocument(Object.assign({}, base, { assignment: Object.assign({}, F, { first_name: 'Brenda', last_name: 'Onfroy' }), contractText: text + '\nSeller: Brenda Onfroy' })).ok, false, 'seller name disclosure blocked');
+  assert.equal(signFn.validateSigningDocument(Object.assign({}, base, { contractText: text + '\nEntity (if applicable): ____________________' })).ok, false, 'blank typing lines blocked');
 });
 t('signers: Assignee + Paula Assignor reserved', () => {
-  const s = signFn.makeSigners({ seller1: F.assignee_name, seller2: '' }, 'assignment');
+  const s = signFn.makeSigners({ seller1: F.assignee_name, seller2: '' }, 'assignment', { signerName: F.assignee_signer_name });
   assert.equal(s[0].label, 'Assignee');
+  assert.equal(s[0].name, 'Jakob Mahler', 'one-tap signer is the person, prefilled');
   assert.equal(s[1].label, 'Assignor — Fitness Lead Machine LLC');
   assert.equal(s[1].name, 'Paula Thomas');
   assert.equal(s[1].status, 'reserved');
@@ -103,7 +115,7 @@ t('clean paper: no Direct Property Buyers name/logo on assignment render, detail
   const sign = fs.readFileSync('sign.html', 'utf8');
   assert.ok(!/Direct Property Buyers|dpb-logo/i.test(sign), 'sign.html has no branding for any kind');
   assert.ok(sign.includes("document.title = 'Sign Assignment Agreement'"));
-  const base = { templateName: 'ASSIGNMENT AGREEMENT TO BUYER — FINAL', contractText: text, seller1Name: F.assignee_name, legalDescription: F.legal_description };
+  const base = { templateName: 'ASSIGNMENT AGREEMENT TO BUYER — FINAL', contractText: text, seller1Name: F.assignee_name, legalDescription: F.legal_description, assignment: F };
   assert.equal(signFn.validateSigningDocument(Object.assign({}, base, { contractText: text + '\nDirect Property Buyers' })).ok, false);
   const mail = signFn.signingEmail({ kind: 'assignment', propertyAddress: '2224 W 44th St' }, 'https://x/sign.html?token=t');
   assert.ok(!/Direct Property Buyers/.test(mail.subject + mail.body));
@@ -139,7 +151,7 @@ t('buyer signing = seller mechanism: token link, no password, one-tap prefill', 
   assert.ok(sign.includes('ASSIGNMENT AGREEMENT'));
 });
 t('signed render-back: legal + $749 present, no fee amount buyer-visible', () => {
-  const doc = { contractText: text, templateName: 'ASSIGNMENT AGREEMENT TO BUYER — FINAL', propertyAddress: '2224 W 44th St', id: 'ccsign-test', signers: signFn.makeSigners({ seller1: F.assignee_name, seller2: '' }, 'assignment') };
+  const doc = { contractText: text, templateName: 'ASSIGNMENT AGREEMENT TO BUYER — FINAL', propertyAddress: '2224 W 44th St', id: 'ccsign-test', signers: signFn.makeSigners({ seller1: F.assignee_name, seller2: '' }, 'assignment', { signerName: F.assignee_signer_name }) };
   doc.signers[0].status = 'signed'; doc.signers[0].signedDate = '2026-12-15'; doc.signers[0].signedAt = '2026-12-15T18:00:00Z';
   const signed = signFn.signedContractText(doc);
   assert.ok(signed.includes(F.legal_description));
@@ -169,6 +181,9 @@ t('signed render-back: legal + $749 present, no fee amount buyer-visible', () =>
     assert.equal(signFn.documentStatus(created.doc), 'draft');
     assert.equal(created.doc.email, null);
     assert.ok(!created.doc.sms);
+    assert.equal(created.doc.apn, F.apn, 'APN metadata stored');
+    assert.equal(created.doc.signers[0].name, 'Jakob Mahler');
+    assert.ok(!/Brenda|Onfroy/.test(created.doc.contractText));
     assert.ok(created.url.includes('/sign.html?token='));
     const pub = signFn.publicDocument(created.doc);
     assert.equal(pub.kind, 'assignment');
@@ -183,6 +198,65 @@ t('signed render-back: legal + $749 present, no fee amount buyer-visible', () =>
     }, {});
     assert.ok(created.error);
     assert.equal(mem.size, 0);
+  });
+  await t('draft labels: not-sent draft never shows SENT/Gmail; delete-draft guard', async () => {
+    assert.ok(html.includes('not sent</span>'), 'list Sent cell draft');
+    assert.ok(html.includes('Draft ready — not sent</span>'), 'detail Sent row draft');
+    assert.ok(html.includes('Draft ready — not sent; the link is created when you send'), 'detail signing link draft first');
+    assert.ok(html.includes('id="deleteDraftBtn"') && html.includes('action=delete-draft'));
+    const server = fs.readFileSync('netlify/functions/cc-contract-sign.js', 'utf8');
+    assert.ok(server.includes("action === 'delete-draft'"));
+    assert.ok(server.includes('Only a draft can be deleted'));
+    assert.ok(server.includes('A signed document cannot be deleted'));
+  });
+  await t('click-test: preview both directions, draft posts signer+apn, delete confirm both ways', async () => {
+    const els = {};
+    const stub = (id) => ({ id, value: '', textContent: '', innerHTML: '', className: '', disabled: false, style: {}, dataset: {}, _click: null,
+      addEventListener(ev, fn) { if (ev === 'click') this._click = fn; } });
+    const ids = ['asgPreviewBtn','asgDraftBtn','asgMsg','asgPreview','asgPreviewText','asg_buyer_email','asg_buyer_phone','asg_market','deleteDraftBtn','deleteDraftMsg','detailView','listView'];
+    for (const k of ['assignee_name','assignee_signer_name','address1','city','state','postal_code','apn','legal_description','original_agreement_date','original_closing_date','assignee_total_price','assignee_emd','title_company']) ids.push('asg_' + k);
+    ids.forEach((id) => { els[id] = stub(id); });
+    Object.keys(F).forEach((k) => { if (els['asg_' + k]) els['asg_' + k].value = F[k]; });
+    els.asgPreview.style.display = 'none';
+    const wiring = html.split('var ASG_FIELDS')[1].split('/* Price addendum form wiring')[0];
+    const calls = []; let opened = null; let loaded = 0;
+    const sandbox = { document: { getElementById: (id) => els[id] || null },
+      fetch: async (url, opts) => { calls.push({ url, body: JSON.parse(opts.body) });
+        return { ok: true, json: async () => ({ document: { id: 'ccsign-asg-test' }, deleted: true }) }; },
+      loadContracts: async () => { loaded++; },
+      openDetail: (kind, id) => { opened = [kind, id]; },
+      ccTexts: CC_CONTRACT_TEXTS };
+    new Function('ctx','document','fetch','loadContracts','openDetail','ccTexts',
+      pure + '\nvar ASG_FIELDS' + wiring + '\nctx.wireAssignmentForm=wireAssignmentForm;ctx.wireDeleteDraft=wireDeleteDraft;')(
+      sandbox, sandbox.document, sandbox.fetch, sandbox.loadContracts, sandbox.openDetail, sandbox.ccTexts);
+    sandbox.wireAssignmentForm();
+    els.asgPreviewBtn._click();
+    assert.equal(els.asgPreview.style.display, 'block');
+    assert.ok(els.asgPreviewText.innerHTML.includes('Jakob Mahler, Authorized Signer'));
+    assert.ok(!/Brenda|Onfroy/.test(els.asgPreviewText.innerHTML));
+    els.asgPreviewBtn._click();
+    assert.equal(els.asgPreview.style.display, 'none');
+    assert.equal(els.asgPreviewBtn.textContent, 'Preview assignment');
+    await els.asgDraftBtn._click();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].body.draft, true);
+    assert.equal(calls[0].body.emailLink, false);
+    assert.equal(calls[0].body.smsLink, false);
+    assert.equal(calls[0].body.apn, F.apn);
+    assert.equal(calls[0].body.assignment.assignee_signer_name, 'Jakob Mahler');
+    assert.ok(!/Brenda|Onfroy/.test(calls[0].body.contractText));
+    assert.deepEqual(opened, ['doc', 'ccsign-asg-test']);
+    sandbox.wireDeleteDraft({ id: 'ccsign-old-wrong' });
+    await els.deleteDraftBtn._click();
+    assert.equal(calls.length, 1, 'first tap deletes nothing');
+    assert.equal(els.deleteDraftBtn.textContent, 'Confirm — delete this draft');
+    await els.deleteDraftBtn._click();
+    assert.equal(calls.length, 2);
+    assert.ok(/action=delete-draft/.test(calls[1].url));
+    assert.equal(calls[1].body.documentId, 'ccsign-old-wrong');
+    assert.equal(els.detailView.style.display, 'none');
+    assert.equal(els.listView.style.display, 'block');
+    assert.equal(loaded, 2, 'draft create + delete both reload list');
   });
   console.log(`\n${n} passed, 0 failed`);
 })().catch((e) => { console.error(e); process.exit(1); });
