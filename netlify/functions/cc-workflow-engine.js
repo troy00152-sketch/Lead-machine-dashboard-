@@ -17,7 +17,15 @@
 //   assign to — the enrollment records the market; assignment happens
 //   when the seller engages)
 //   -> Random Split A–E (20% each)
-//   -> per-path bad-number guard -> ONE first-text SMS -> END
+//   -> per-path bad-number guard -> ONE first-text SMS
+//   -> seller follow-ups Day 30/60/90/120/150/180 after that first text
+//      (Troy, Dec 15, 2026; active markets only). Follow-ups share
+//      the market's daily drip cap + Mon-Sat 11-5 window and the
+//      1-send/minute drip. A seller who replied, booked, opted out,
+//      got sealed (Amber/DND), or went bad-number gets NO follow-up.
+//      Anchored at the first-text send: sellers texted before this
+//      shipped are NOT retro-blasted; their cadence starts with the
+//      next first text they receive.
 //
 // This engine models ONE first text per enrollment, exactly like HL:
 //   enroll(contact)  — only when the contact carries the market's
@@ -104,6 +112,7 @@ const deps = {
   sendSms: null,
   random: null,
   hlFetch: null,
+  appointmentsList: null,
 };
 function sendSmsImpl() {
   return deps.sendSms || lib.sendSms;
@@ -553,6 +562,16 @@ function preserveNewerMarkers(rec, fresh) {
   // see the rival's token, not overwrite it with its own. Only when
   // this copy carries a claim: a deliberate clear (send done / send
   // failed, claim set to null) must never resurrect a stale one.
+  // Follow-up progress: a copy further along the 30-180 cadence
+  // (higher nextStep, or done) wins, so a stale write can never
+  // re-arm a follow-up that already sent or was ended by a guard.
+  if (fresh.followUp && typeof fresh.followUp === 'object' && sameEnrollmentCopy(fresh, rec)) {
+    const fu = rec.followUp;
+    if (!fu || fresh.followUp.done === true && !fu.done ||
+        Number(fresh.followUp.nextStep || 0) > Number(fu.nextStep || 0)) {
+      rec.followUp = fresh.followUp;
+    }
+  }
   if (rec.sendClaim && fresh.sendClaim && typeof fresh.sendClaim === 'object' && fresh.sendClaim.at != null) {
     if (Number(fresh.sendClaim.at) > Number(rec.sendClaim.at || 0)) rec.sendClaim = fresh.sendClaim;
   }
@@ -680,7 +699,7 @@ async function saveEnrollment(s, rec, idxOpt, opts) {
   // A record without one keeps any enrolledAt already on the entry
   // (a re-save must never un-sort it); entries without one sort as
   // 0 — oldest — so legacy entries are attempted first.
-  idx.enrollments[rec.key] = { market: rec.market, stage: rec.stage, enrolledAt: rec.enrolledAt || (idx.enrollments[rec.key] || {}).enrolledAt || 0 };
+  idx.enrollments[rec.key] = { market: rec.market, stage: rec.stage, enrolledAt: rec.enrolledAt || (idx.enrollments[rec.key] || {}).enrolledAt || 0, fuDue: followUpDueAt(rec) || 0 };
   idx.updatedAt = Date.now();
   if (idxOpt) {
     // Threaded tick index: mutate in memory only and record the touch
@@ -1344,6 +1363,136 @@ async function countProviderFault(s, rec, idx, ts, res) {
   return res.providerSkips >= 3;
 }
 
+// ---- seller follow-ups: Day 30/60/90/120/150/180 (Troy, Dec 15, 2026) ----
+const DAY_MS = 24 * 60 * 60 * 1000;
+function followUpDueAt(rec) {
+  const fu = rec && rec.followUp;
+  if (!fu || fu.done || !fu.anchorAt || !Array.isArray(fu.days)) return null;
+  const day = fu.days[Number(fu.nextStep || 0)];
+  return day == null ? null : Number(fu.anchorAt) + Number(day) * DAY_MS;
+}
+async function endFollowUp(es, rec, idx, reason) {
+  rec.followUp.done = true;
+  rec.followUp.endedReason = reason;
+  rec.followUp.endedAt = Date.now();
+  await saveEnrollment(es, rec, idx);
+}
+async function hasBookedAppointment(rec, anchorAt, ts, event) {
+  const list = deps.appointmentsList || require('./cc-appointments').listBlobsAppointments;
+  const appts = await list({ fromMs: anchorAt, toMs: ts + 365 * DAY_MS }, event);
+  const digits = String(rec.phone || '').replace(/\D/g, '').slice(-10);
+  return (appts || []).some((a) => a && String(a.phone || '').replace(/\D/g, '').slice(-10) === digits && digits.length === 10);
+}
+// Sends at most ONE due follow-up for the market. Returns true when
+// the tick's one send slot was consumed (sent, or a provider fault
+// that must stop the market this tick); false to fall through to
+// first texts. Excluded sellers are ended and scanning continues.
+async function processDueFollowUp(workflow, es, cs, idx, ts, event, res) {
+  const market = workflow.id;
+  const dueKeys = Object.keys(idx.enrollments)
+    .filter((k) => { const e = idx.enrollments[k]; return e.market === market && e.stage === 'sent' && e.fuDue && e.fuDue <= ts; })
+    .sort((a, b) => idx.enrollments[a].fuDue - idx.enrollments[b].fuDue)
+    .slice(0, 25);
+  for (const key of dueKeys) {
+    const rec = await loadEnrollment(es, key);
+    if (!rec || rec.stage !== 'sent' || !rec.followUp || rec.followUp.done) continue;
+    const dueAt = followUpDueAt(rec);
+    if (!dueAt || dueAt > ts) continue;
+    const day = rec.followUp.days[Number(rec.followUp.nextStep || 0)];
+    const lt = lowerTags(rec.tags);
+    // Guards: DNC/seal (Amber seals land here), bad-number, booked tag.
+    if (isSealedRecord(rec) || (rec.dndChannels && rec.dndChannels.sms === true)) {
+      await endFollowUp(es, rec, idx, 'sealed'); continue;
+    }
+    if (lt.includes('bad-number')) { await endFollowUp(es, rec, idx, 'bad-number'); continue; }
+    if (lt.includes('appointment-reply') || lt.includes('booked') || lt.includes('appointment-set')) {
+      await endFollowUp(es, rec, idx, 'booked'); continue;
+    }
+    const thread = await readJson(cs, rec.key);
+    const msgs = thread && Array.isArray(thread.messages) ? thread.messages : [];
+    if (thread && thread.dnd === true) { await endFollowUp(es, rec, idx, 'sealed'); continue; }
+    // Replied at any point after the first text -> Amber/Troy own the
+    // conversation; a drip follow-up must never talk over them.
+    if (msgs.some((m) => m && m.dir === 'in' && Number(m.at || 0) >= Number(rec.followUp.anchorAt))) {
+      await endFollowUp(es, rec, idx, 'replied'); continue;
+    }
+    // Booked check fails CLOSED: if appointments cannot be read, skip
+    // this seller this tick (stays due) rather than risk texting a
+    // booked seller. Other candidates / first texts still flow.
+    let booked;
+    try { booked = await hasBookedAppointment(rec, rec.followUp.anchorAt, ts, event); }
+    catch (e) { res.followUpCheckError = String((e && e.message) || e); continue; }
+    if (booked) { await endFollowUp(es, rec, idx, 'booked'); continue; }
+    // Fresh re-read: a seal/reply landing after load must win.
+    const fresh = await loadEnrollment(es, rec.key);
+    if (fresh) preserveNewerMarkers(rec, fresh);
+    if (isSealedRecord(rec) || rec.followUp.done ||
+        Number(rec.followUp.nextStep || 0) !== (rec.followUp.days.indexOf(day))) continue;
+    if (fresh && fresh.sendClaim && isLiveClaim(fresh.sendClaim, ts)) continue;
+    const freshCounter = await loadCounter(es, ts);
+    if ((freshCounter.markets[market] || 0) >= workflow.dripPerDay) {
+      res.action = 'cap-reached'; res.sentToday = freshCounter.markets[market] || 0; return true;
+    }
+    let body;
+    try {
+      body = wfStore.renderFollowUpFrom(workflow, day, { firstName: rec.firstName, address1: rec.address1, city: rec.city });
+    } catch (e) { await endFollowUp(es, rec, idx, 'no-template'); continue; }
+    const triggers = typeof wfStore.scanTemplate === 'function' ? wfStore.scanTemplate(body) : [];
+    if (triggers.length) { res.action = 'template-blocked'; res.error = 'template blocked: ' + triggers.join(', '); return true; }
+    rec.sendClaim = { token: crypto.randomBytes(8).toString('hex'), at: ts };
+    await saveEnrollment(es, rec, idx);
+    let verify = await loadEnrollment(es, rec.key);
+    if (!verify || !verify.sendClaim || verify.sendClaim.token !== rec.sendClaim.token) {
+      await sleep(CLAIM_VERIFY_RETRY_MS);
+      verify = await loadEnrollment(es, rec.key);
+    }
+    if (!verify || !verify.sendClaim || verify.sendClaim.token !== rec.sendClaim.token ||
+        !verify.followUp || verify.followUp.done ||
+        Number(verify.followUp.nextStep || 0) !== Number(rec.followUp.nextStep || 0)) {
+      res.action = 'claim-lost'; return true;
+    }
+    let sent;
+    try {
+      sent = await sendSmsImpl()({ to: rec.phone, body, market: workflow.telnyxMarket });
+    } catch (e) {
+      rec.sendClaim = null;
+      rec.lastError = String((e && e.message) || e);
+      res.action = 'send-error'; res.error = rec.lastError;
+      if (/^Not a valid US phone number|^Message body is empty/.test(rec.lastError) ||
+          classifySendError(rec.lastError) === 'destination') {
+        await endFollowUp(es, rec, idx, 'bad-number'); return true;
+      }
+      await saveEnrollment(es, rec, idx);
+      return true; // provider/suspension: stop market this tick, stays due
+    }
+    if (!sent || !sent.id) {
+      rec.sendClaim = null;
+      rec.lastError = 'Telnyx accepted the send but returned no message id — follow-up not marked sent, will retry';
+      res.action = 'send-error'; res.error = rec.lastError;
+      await saveEnrollment(es, rec, idx);
+      return true;
+    }
+    const msg = { id: sent.id, dir: 'out', body, status: 'sent', at: ts, from: sent.from || '', to: rec.phone, kind: 'follow-up', followUpDay: day };
+    await appendOutbound(cs, rec.key, rec.phone, market, msg);
+    rec.followUp.sent = Array.isArray(rec.followUp.sent) ? rec.followUp.sent : [];
+    rec.followUp.sent.push({ day, at: ts, messageId: msg.id });
+    rec.followUp.nextStep = Number(rec.followUp.nextStep || 0) + 1;
+    if (rec.followUp.nextStep >= rec.followUp.days.length) rec.followUp.done = true;
+    rec.sendClaim = null;
+    rec.lastError = null;
+    rec.lastAttemptAt = ts;
+    await saveEnrollment(es, rec, idx);
+    res.sentToday = await bumpCounter(es, ts, market); // shared 500/day cap
+    try { await flushEnrollIndex(es, idx); } catch (e) { /* end-of-tick flush still runs */ }
+    res.action = 'follow-up-sent';
+    res.followUpDay = day;
+    res.key = rec.key;
+    res.messageId = msg.id;
+    return true;
+  }
+  return false;
+}
+
 // ---- tick ----
 // Processes at most ONE due enrollment per market (the 1/min drip).
 // Returns a per-market summary of what happened.
@@ -1379,6 +1528,14 @@ async function tick(now, event) {
       res.action = 'cap-reached';
       results.push(res);
       continue;
+    }
+
+    // Due follow-ups (30-180) go before new first texts (they are
+    // date-due; first texts are queue-ordered). Same window, same
+    // shared daily cap, same one-send-per-tick drip.
+    if (Array.isArray(workflow.followUps) && workflow.followUps.length) {
+      const consumed = await processDueFollowUp(workflow, es, cs, idx, ts, event, res);
+      if (consumed) { results.push(res); continue; }
     }
 
     // Dec 5, 2026 (Part 2, R2): at most one verify chunk per market
@@ -1840,6 +1997,9 @@ async function tick(now, event) {
       rec.stage = 'sent';
       rec.sentAt = ts;
       rec.messageId = msg.id;
+      if (Array.isArray(workflow.followUps) && workflow.followUps.length && !lt.includes('test')) {
+        rec.followUp = { anchorAt: ts, days: workflow.followUps.map((f) => f.day), nextStep: 0, sent: [], done: false };
+      }
       rec.sendClaim = null; // claim spent — the send landed
       rec.lastError = null;
       rec.lastAttemptAt = ts;
@@ -2090,12 +2250,17 @@ module.exports._test = {
   setHlFetch(fn) {
     deps.hlFetch = fn || null;
   },
+  setAppointmentsList(fn) {
+    deps.appointmentsList = fn || null;
+  },
+  followUpDueAt,
   reset() {
     deps.enrollStoreFactory = null;
     deps.convStoreFactory = null;
     deps.sendSms = null;
     deps.random = null;
     deps.hlFetch = null;
+    deps.appointmentsList = null;
     for (const k of Object.keys(lastIndexScanAt)) delete lastIndexScanAt[k];
     for (const k of Object.keys(verifyCursor)) delete verifyCursor[k];
     pipelineCache.clear();

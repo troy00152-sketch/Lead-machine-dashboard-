@@ -63,6 +63,21 @@ const AL_WAIT_WINDOW = {
   end: '17:00',
 };
 
+// Seller follow-ups (Troy, Dec 15, 2026): Day 30/60/90/120/150/180 after the
+// FIRST text, active markets only. Same rules as first texts: first
+// name + Alex, no company / "Buyers", opt-out line appended at render.
+// The engine shares the market's daily drip cap + Mon-Sat 11-5 window
+// and excludes sealed/DNC/bad-number/replied/booked sellers.
+const FOLLOW_UPS = [
+  { day: 30, text: "Hi {{first_name}}, Alex again. Just circling back on {{address1}} — open to a quick chat about it?" },
+  { day: 60, text: "Hi {{first_name}}, Alex. Still thinking about {{address1}} on my end. Would a quick call this week work?" },
+  { day: 90, text: "Hi {{first_name}}, Alex. Checking back on {{address1}} — want me to close the loop, or is a quick chat worth it?" },
+  { day: 120, text: "Hi {{first_name}}, Alex. Checking back on {{address1}} — has anything changed on your end?" },
+  { day: 150, text: "Hi {{first_name}}, Alex. Still open to a quick chat about {{address1}}, or should I leave it alone?" },
+  { day: 180, text: "Hi {{first_name}}, Alex. Final check-in from me on {{address1}} — if timing ever changes, just reply here." },
+]; // stops after Day 180 unless Troy says more
+function followUps() { return JSON.parse(JSON.stringify(FOLLOW_UPS)); }
+
 function market(cfg) {
   return Object.assign(
     {
@@ -87,6 +102,7 @@ function market(cfg) {
       allowReentry: true,
       allowMultipleOpportunities: false,
       stopOnResponse: false,
+      followUps: [],
       markAsRead: true,
     },
     cfg
@@ -107,6 +123,7 @@ const WORKFLOWS = {
     hlWorkflowId: '815cb6dc-fca0-4aa4-b36a-a27297b80b59',
     hlFromNumber: '+14632783964', // HL LC number — reference only, Telnyx pool replaces it
     telnyxMarket: 'indianapolis',
+    followUps: followUps(),
     firstTexts: {
       A: "Hi {{first_name}}, Alex. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       B: "Hey {{first_name}}, Jordan here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
@@ -124,6 +141,7 @@ const WORKFLOWS = {
     hlWorkflowId: 'a8605341-a779-4c16-bba2-a656c0f82691',
     hlFromNumber: '+19803721662',
     telnyxMarket: 'carolina',
+    followUps: followUps(),
     firstTexts: {
       A: "Hi {{first_name}}, Riley. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
       B: "Hey {{first_name}}, Avery here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
@@ -195,6 +213,7 @@ const WORKFLOWS = {
     hlWorkflowId: null, // CC-native — no HighLevel workflow (Troy is cancelling HL)
     hlFromNumber: null, // Telnyx 205 pool replaces it — fill after purchase
     telnyxMarket: 'alabama',
+    followUps: followUps(),
     // Drip: 500/day — RESOLVED Dec 3, 2026 per Troy's standing never-dry
     // re-lock (500/day Mon–Sat 11 AM–5 PM Central), applied by the
     // bot-patch deploy-readiness task. Staged value was 100/day (plan §6
@@ -257,23 +276,33 @@ function workflowByTag(tag) {
 }
 // Fill {{first_name}} / {{address1}} / {{city}} from a contact-ish object
 // ({firstName|first_name, address1, city}). Missing values become ''.
-function renderFirstText(workflowId, path, contact) {
-  const w = getWorkflow(workflowId);
-  if (!w) throw new Error('Unknown workflow: ' + workflowId);
-  const tpl = w.firstTexts[String(path || '').toUpperCase()];
-  if (!tpl) throw new Error('Unknown path ' + path + ' for workflow ' + workflowId);
+function renderTemplate(tpl, contact) {
   const c = contact || {};
   const vals = {
     first_name: c.first_name || c.firstName || '',
     address1: c.address1 || c.address || '',
     city: c.city || '',
   };
-  const body = tpl.replace(/\{\{(first_name|address1|city)\}\}/g, (m, k) => String(vals[k] || ''));
+  const body = String(tpl).replace(/\{\{(first_name|address1|city)\}\}/g, (m, k) => String(vals[k] || ''));
   // A2P opt-out line on EVERY first text (Troy, Nov 25: "put reply out").
   // OUT is a recognized opt-out keyword in cc-bot-hook (seals the enrollment).
   return /opt out/i.test(body) ? body : body + ' Reply OUT to opt out.';
 }
+function renderFirstText(workflowId, path, contact) {
+  const w = getWorkflow(workflowId);
+  if (!w) throw new Error('Unknown workflow: ' + workflowId);
+  const tpl = w.firstTexts[String(path || '').toUpperCase()];
+  if (!tpl) throw new Error('Unknown path ' + path + ' for workflow ' + workflowId);
+  return renderTemplate(tpl, contact);
+}
+function renderFollowUp(workflowId, day, contact) {
+  const w = getWorkflow(workflowId);
+  if (!w) throw new Error('Unknown workflow: ' + workflowId);
+  const step = (w.followUps || []).find((f) => f.day === Number(day));
+  if (!step) throw new Error('Unknown follow-up day ' + day + ' for workflow ' + workflowId);
+  return renderTemplate(step.text, contact);
+}
 
 // `market` is exported for cc-workflows-store.js: the workflow builder
 // builds NEW workflow definitions from the same shared structure.
-module.exports = { WORKFLOWS, BOT_REPLY_WORKFLOWS, ACTIVE_MARKETS, WAIT_WINDOW, ACTIVE_LEAD_TAGS, getWorkflow, workflowByTag, renderFirstText, market };
+module.exports = { WORKFLOWS, BOT_REPLY_WORKFLOWS, ACTIVE_MARKETS, WAIT_WINDOW, ACTIVE_LEAD_TAGS, FOLLOW_UPS, getWorkflow, workflowByTag, renderFirstText, renderFollowUp, renderTemplate, market };
