@@ -28,9 +28,24 @@
     p = Object.assign({}, p || {});
     if (!cl) return p;
     if (cl.found && cl.legal && cl.legal !== 'NOT FOUND') {
+      /* Exact county record wins legal AND APN together: Brenda's
+         source record carried a wrong LOT 6 BLK 8 / APN 023456 pair
+         and the old merge kept the wrong APN beside the correct
+         ROYAL TERRACE LOT 4 BLK 3 legal. Never split the pair. */
       p.legalDescription = cl.legal; p.legalSource = cl.source; p.legalStatus = cl.status;
-    } else if (!p.legalDescription && cl.status) p.legalStatus = cl.status;
-    if (cl.apn && !p.apn) p.apn = cl.apn;
+      p.apn = cl.apn || null; /* never keep source APN beside county legal */
+      p.legalCountyVerified = true;
+    } else {
+      /* County did not confirm: a source-record legal may still show
+         for manual review, but NEVER as FOUND — label it UNVERIFIED
+         so a wrong legal/APN cannot ride onto a contract. */
+      if (p.legalDescription) {
+        p.legalCountyVerified = false;
+        p.legalStatus = 'UNVERIFIED \u2014 county GIS did not confirm this legal/APN (' +
+          (cl.status || 'NOT FOUND') + '); verify vs county assessor/recorder + title before contract, never guessed';
+      } else if (cl.status) p.legalStatus = cl.status;
+      if (cl.apn && !p.apn && !p.legalDescription) p.apn = cl.apn;
+    }
     if (cl.county && !p.county) p.county = cl.county;
     if (cl.owner && !p.owner1) p.owner1 = cl.owner;
     if (cl.mailing && !p.mailingAddress) p.mailingAddress = cl.mailing;
@@ -89,11 +104,26 @@
               ' vs subject ' + subj.beds + '/' + subj.baths + ') \u2014 context only';
       if (why) { dropped.push({ address: (c && c.address) || '?', amount: amt || null, reason: why }); return; }
       var dist = (c.distance == null || +c.distance >= 99) ? null : +c.distance;
+      /* Sale-date screen (deep audit Dec 16): future-dated and
+         >36mo sales never anchor; >12mo cannot be tier-0, >24mo
+         cannot be tier-1 — widening time is labeled, never silent. */
+      var saleT = Date.parse(c.date), ageMo = (Date.now() - saleT) / 2629800000;
+      if (!isFinite(saleT) || ageMo < -1 || ageMo > 36) {
+        dropped.push({ address: c.address || '?', amount: amt,
+          reason: 'sale date ' + c.date + ' future/stale (>36 mo) \u2014 context only, never anchors' });
+        return;
+      }
+      var minTier = ageMo > 24 ? 2 : ageMo > 12 ? 1 : 0;
+      /* Unknown sqft (subject or comp, unadjusted) cannot claim the
+         normal tier: similarity unverified = widened, labeled. */
+      var sqftKnown = !!(subj.sqft && c.sqft) || c.adjustedAmount != null;
+      if (!sqftKnown) minTier = Math.max(minTier, 1);
       var sqftRatio = (subj.sqft && c.sqft && c.adjustedAmount == null)
         ? Math.abs(c.sqft - subj.sqft) / subj.sqft : 0;
       var tier = null;
       for (var i = 0; i < EXPANSION_TIERS.length; i++) {
         var t = EXPANSION_TIERS[i];
+        if (t.tier < minTier) continue;
         var distOk = dist != null ? dist <= t.radiusMi : t.tier === 3;
         if (distOk && sqftRatio <= t.sqftPct / 100) { tier = t; break; }
       }
@@ -116,11 +146,15 @@
       if (j === EXPANSION_TIERS.length - 1 && exact.length)
         chosen = EXPANSION_TIERS[Math.max.apply(null, exact.map(function (c) { return c.piTier; }))];
     }
-    /* Rank: normal tier keeps engine order; widened ranks closest /
-       closest-sqft first so the 3 anchors are the most comparable. */
-    if (chosen.tier > 0) kept = kept.slice().sort(function (a, b) {
+    /* Rank EVERY tier deterministically (closest, closest-sqft,
+       newest, price, address): pool/engine order varying run to
+       run must never change which 3 anchors price the house. */
+    kept = kept.slice().sort(function (a, b) {
       return ((a.piDist == null ? 99 : a.piDist) - (b.piDist == null ? 99 : b.piDist)) ||
-             (a.piSqftRatio - b.piSqftRatio) || (a.piPrice - b.piPrice);
+             (a.piSqftRatio - b.piSqftRatio) ||
+             String(b.date || '').localeCompare(String(a.date || '')) ||
+             (a.piPrice - b.piPrice) ||
+             String(a.address || '').localeCompare(String(b.address || ''));
     });
     kept = kept.slice(0, 6);
     /* Outlier screen vs cluster median, repeat: high >1.3x, low <0.6x.
@@ -157,16 +191,31 @@
      replaced `best`). Indication used ONLY for a normal-tier 3-anchor
      set inside its range; widened/thin sets price conservative
      lowest-anchor. Zero exact at widest tier = honest withheld. */
+  /* Troy's only assumed fact: 1 bath when baths ALONE is missing
+     (beds known), shown assumed. Indy 1622 S State came back ARV
+     withheld solely because subject baths was unknown and every
+     exact comp was dropped as unverifiable. Beds missing too =
+     no assumption, honest withheld. */
+  function normalizeSubject(p) {
+    p = Object.assign({}, p || {});
+    if ((p.baths == null || +p.baths <= 0) && p.beds != null && +p.beds > 0) {
+      p.baths = 1; p.bathsAssumed = true;
+    }
+    return p;
+  }
   function evaluate(d) {
     var p = Object.assign({}, (d && d.property) || {});
     var c = (d && d.comps) || {};
     var bb = c.bedBathMatch || {};
     if (p.beds == null && bb.subjectBeds != null) p.beds = bb.subjectBeds;
-    if (p.baths == null && bb.subjectBaths != null) p.baths = bb.subjectBaths;
+    if ((p.baths == null || +p.baths <= 0) && bb.subjectBaths != null && +bb.subjectBaths > 0) p.baths = bb.subjectBaths;
+    p = normalizeSubject(p);
     var seen = {}, pool = [];
     [].concat(c.best || [], c.candidates || [], c.allSales || []).forEach(function (x) {
       if (!x || !x.address) return;
-      var k = String(x.address).toLowerCase() + '|' + priceOf(x) + '|' + (x.date || '');
+      /* One house anchors ONCE: adjusted + raw copies of the same
+         sale (different priceOf) used to anchor twice. */
+      var k = normAddr(x.address);
       if (seen[k]) return; seen[k] = 1; pool.push(x);
     });
     var sel = selectAnchors(pool, p);
@@ -174,7 +223,7 @@
     if (anchors.length >= 1) {
       var prices = anchors.map(function (x) { return x.piPrice; }).sort(function (a, b) { return a - b; });
       var ind = +c.indication || 0;
-      var est = (anchors.length >= 3 && ex.tier === 0 && !c.appraiserFallback &&
+      var est = (anchors.length >= 3 && ex.tier === 0 && !c.appraiserFallback && !p.bathsAssumed &&
                  ind >= prices[0] && ind <= prices[prices.length - 1]) ? Math.round(ind) : prices[0];
       var conf;
       if (anchors.length < 3 || ex.tier >= 2) conf = 'LOW';
@@ -183,15 +232,17 @@
         conf = String(c.confidence || 'LOW').toUpperCase();
         if (conf === 'HIGH' && anchors.some(function (x) { return x.adjustedAmount != null; })) conf = 'MEDIUM';
       }
-      return { anchors: anchors, dropped: sel.dropped, expansion: ex,
+      if (p.bathsAssumed) conf = 'LOW'; /* assumed leg caps confidence */
+      return { anchors: anchors, dropped: sel.dropped, expansion: ex, subject: p,
                range: { low: prices[0], est: est, high: prices[prices.length - 1] },
                confidence: conf,
                confidenceText: conf + ' \u2014 ' + anchors.length + ' exact sold anchor(s), ' + ex.label +
+                 (p.bathsAssumed ? '; subject baths ASSUMED 1 (missing on record) \u2014 exact match on assumed bath, verify before offering' : '') +
                  (ex.thin ? '; thin exact set, conservative lowest-anchor ARV, verify before offering'
                           : ex.tier > 0 ? '; conservative lowest-anchor ARV, verify before offering' : ''),
                source: 'exact engine (best+candidates+allSales pooled, re-screened, ' + ex.label + ')' };
     }
-    return { anchors: anchors, dropped: sel.dropped, expansion: ex,
+    return { anchors: anchors, dropped: sel.dropped, expansion: ex, subject: p,
              range: { low: null, est: null, high: null },
              confidence: 'LOW',
              confidenceText: 'LOW \u2014 no exact sold anchor even at widest search (' + ex.label + '); ' +
@@ -203,15 +254,17 @@
   function evaluateGemini(gd, subj) {
     if (!gd || gd.status !== 'ok' || gd.thin || gd.doNotStamp || (gd.anchorCount != null && gd.anchorCount < 3))
       return null;
+    var nsubj = normalizeSubject(subj && subj.beds != null ? subj : (gd.subject || subj));
     var sel = selectAnchors((gd.best3 || []).map(function (b) {
       return Object.assign({}, b, { exactBedBath: true });
-    }), subj && subj.beds != null ? subj : (gd.subject || subj));
+    }), nsubj);
     /* Gemini anchors carry exact bed/bath per server guard; if subject
        legs were canonical-only, trust server exact screen, still apply
        distressed/outlier screens via selectAnchors when legs known. */
-    var anchors = sel.anchors.length >= 3 ? sel.anchors : (gd.best3 || []).filter(function (b) {
-      return b && +b.amount >= 5000 && b.date && !isDistressed(b);
-    }).map(function (b) { return Object.assign({}, b, { piPrice: +b.amount, piWhy: 'verified sold anchor (deterministic)' }); });
+    /* NO trust fallback (deep audit Dec 16): non-exact Gemini
+       anchors used to price when re-screening dropped them.
+       Exact re-screen or honest null — never unverified anchors. */
+    var anchors = sel.anchors;
     if (anchors.length < 3 || !(+gd.arv > 0)) return null;
     var prices = anchors.map(function (x) { return x.piPrice; }).sort(function (a, b) { return a - b; });
     var med = median(prices);
@@ -219,7 +272,9 @@
     var est = Math.min(Math.round(+gd.arv), prices[0]); /* conservative lowest anchor */
     return { anchors: anchors.slice(0, 3), dropped: sel.dropped,
              range: { low: prices[0], est: est, high: prices[prices.length - 1] },
-             confidence: 'LOW', confidenceText: 'LOW — deterministic verified anchors, conservative lowest-anchor ARV',
+             confidence: 'LOW', subject: nsubj,
+             confidenceText: 'LOW — deterministic verified anchors, conservative lowest-anchor ARV' +
+               (nsubj.bathsAssumed ? '; subject baths ASSUMED 1 (missing on record), verify before offering' : ''),
              source: 'deterministic verified comps' };
   }
   /* Source precedence (Dec 15 widened regression: Brenda jumped
@@ -231,8 +286,17 @@
      overrides a lower/equal deterministic read. If the widened
      read is lower, conservative lowest stands but is FLAGged
      against the deterministic read (Carolina $198k vs $200k). */
+  function isWideLow(ev) {
+    var prices = ((ev && ev.anchors) || []).map(function (x) { return x.piPrice; })
+      .filter(Boolean).sort(function (a, b) { return a - b; });
+    if (prices.length < 3 || !ev.range || ev.range.est !== prices[0]) return false;
+    var med = median(prices);
+    return med && (prices[prices.length - 1] > 1.25 * prices[0] || prices[0] < 0.90 * med);
+  }
   function reconcile(ev, gev) {
     if (!gev || !gev.range || !gev.range.est) return ev;
+    gev = Object.assign({}, gev, { confidenceText: gev.confidenceText || '' });
+    if (ev) ev = Object.assign({}, ev, { confidenceText: ev.confidenceText || '' });
     var dropped = ((ev && ev.dropped) || []).concat(gev.dropped || []);
     if (!ev || !ev.range || !ev.range.est) { gev.dropped = dropped; return gev; }
     /* LOW-TAIL / DISTRESSED-LOW-ANCHOR GUARD (live Dec 15 night:
@@ -264,6 +328,22 @@
       gev.confidenceText += '; superseded exact read $' +
         Math.round(ev.range.est).toLocaleString() +
         ' anchored on a distressed/low-tail sale — verified deterministic set stands';
+      return gev;
+    }
+    /* Wide-cluster tier-0 priced off its LOWEST anchor (live
+       Brenda $95k/$110k/$125k -> $95k) is a low-tail read, not a
+       tight closest cluster: a verified deterministic read inside
+       that cluster ($103k) stands. Indication-priced tier-0
+       (Birmingham $67,367, est != low anchor) is untouched. */
+    if (isWideLow(ev) && gev.range.est > ev.range.est &&
+        gev.range.est <= evPrices[evPrices.length - 1]) {
+      gev.dropped = dropped.concat([{ address: (ev.anchors.filter(function (x) {
+          return x.piPrice === evPrices[0]; })[0] || {}).address || 'low anchor',
+        amount: evPrices[0],
+        reason: 'wide-cluster low anchor — never anchors ARV over the verified deterministic set inside the cluster' }]);
+      gev.confidenceText += '; superseded wide-cluster low-anchor read $' +
+        Math.round(ev.range.est).toLocaleString() +
+        ' \u2014 verified deterministic set stands';
       return gev;
     }
     if (ev.expansion && ev.expansion.tier === 0 && ev.anchors && ev.anchors.length >= 3)
@@ -299,7 +379,16 @@
     return { low: p[0], est: est, high: p[p.length - 1] };
   }
   /* ---- edit persistence (reload-proof) ---- */
-  function normAddr(a) { return String(a || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+  var ADDR_CANON = { west: 'w', east: 'e', north: 'n', south: 's', street: 'st',
+    avenue: 'ave', road: 'rd', drive: 'dr', lane: 'ln', place: 'pl', court: 'ct',
+    boulevard: 'blvd', terrace: 'ter', trail: 'trl', circle: 'cir', highway: 'hwy' };
+  function normAddr(a) {
+    /* Canonical key: W 44th St 32209 == West 44th Street (no ZIP) —
+       address-form variants must hit the same guard/edit cache. */
+    return String(a || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
+      .filter(function (t) { return t && !/^\d{5}$/.test(t); })
+      .map(function (t) { return ADDR_CANON[t] || t; }).join(' ');
+  }
   function editKey(addr) { return 'ccPropertyIntelligenceEditsV1:' + normAddr(addr); }
   function saveEdit(storage, addr, edit) {
     try { storage.setItem(editKey(addr), JSON.stringify(Object.assign({ ts: Date.now() }, edit))); return true; }
@@ -349,23 +438,54 @@
       return v;
     } catch (e) { return null; }
   }
+  function isLowTail(ev, refEst) {
+    var prices = ((ev && ev.anchors) || []).map(function (x) { return x.piPrice; })
+      .filter(Boolean).sort(function (a, b) { return a - b; });
+    if (!prices.length || !ev.range || !(ev.range.est < 0.88 * refEst)) return false;
+    var med = median(prices);
+    return (prices.length >= 3 && med && prices[0] < 0.80 * med &&
+            prices[prices.length - 1] > 1.40 * prices[0]) || prices.length < 3;
+  }
   function applyCached(ev, cached) {
     if (!cached || !cached.range || !cached.range.est) return ev;
-    if (!ev || !ev.range || !ev.range.est) return cached;
-    if (ev.expansion && ev.expansion.tier === 0 && ev.anchors && ev.anchors.length >= 3)
-      return ev; /* tight closest exact fresh — never override (Birmingham) */
-    if (ev.range.est <= cached.range.est) return ev; /* conservative lower stands */
-    cached.dropped = ((ev.dropped || []).concat(cached.dropped || []));
-    cached.confidenceText += '; superseded widened/thin exact read $' +
-      Math.round(ev.range.est).toLocaleString() +
-      ' \u2014 deterministic read unavailable this run, cached verified read stands (saved ' +
-      new Date(cached.ts).toLocaleDateString() + ')';
-    return cached;
+    var held = Object.assign({}, cached, { _fromCache: true,
+      confidenceText: cached.confidenceText || '' });
+    var hold = function (why) {
+      held.dropped = ((ev && ev.dropped) || []).concat(cached.dropped || []);
+      held.confidenceText += '; ' + why + ' \u2014 cached verified read stands (saved ' +
+        new Date(cached.ts).toLocaleDateString() + ')';
+      return held;
+    };
+    if (!ev || !ev.range || !ev.range.est) return hold('no fresh exact read this run');
+    /* Fresh deterministic verified read always wins + refreshes. */
+    if (/deterministic/.test(ev.source || '')) return ev;
+    if (isLowTail(ev, cached.range.est))
+      return hold('superseded low-tail exact read $' + Math.round(ev.range.est).toLocaleString());
+    var evPrices = (ev.anchors || []).map(function (x) { return x.piPrice; })
+      .filter(Boolean).sort(function (a, b) { return a - b; });
+    if (isWideLow(ev) && cached.range.est > ev.range.est &&
+        evPrices.length && cached.range.est <= evPrices[evPrices.length - 1])
+      return hold('superseded wide-cluster low-anchor read $' + Math.round(ev.range.est).toLocaleString());
+    if (ev.expansion && ev.expansion.tier === 0 && ev.anchors && ev.anchors.length >= 3) {
+      /* Tight closest exact fresh stands ONLY within 5% of the
+         verified guard; a material jump either way is a flip
+         until verified — guard holds, labeled (Birmingham
+         indication $67,367 vs $60,000 lowest-anchor flip). */
+      if (Math.abs(ev.range.est - cached.range.est) <= 0.05 * cached.range.est) return ev;
+      return hold('superseded fresh read $' + Math.round(ev.range.est).toLocaleString() +
+        ' (material change vs verified guard, verify before offering)');
+    }
+    /* Widened/thin: conservative lower stands only within 5%
+       (Carolina $198k vs $200k); a deep drop or any rise is a
+       flip — guard holds. */
+    if (ev.range.est <= cached.range.est && ev.range.est >= 0.95 * cached.range.est) return ev;
+    return hold('superseded widened/thin exact read $' + Math.round(ev.range.est).toLocaleString());
   }
   var TRACE_ROUTE = 'Trace route: PropertyReach Core 60K free trace only \u2014 no other skip-trace source.';
   var PI = { tier: tier, TRACE_ROUTE: TRACE_ROUTE, EXPANSION_TIERS: EXPANSION_TIERS, math: math, legal: legal, rank: rank, arvRange: arvRange,
              selectAnchors: selectAnchors, evaluate: evaluate, evaluateGemini: evaluateGemini, reconcile: reconcile,
-             applyCountyLegal: applyCountyLegal, isGuardRead: isGuardRead,
+             normalizeSubject: normalizeSubject,
+             applyCountyLegal: applyCountyLegal, isGuardRead: isGuardRead, isWideLow: isWideLow,
              cacheKey: cacheKey, saveReconciled: saveReconciled,
              loadReconciled: loadReconciled, applyCached: applyCached,
              isDistressed: isDistressed, normAddr: normAddr, editKey: editKey,
@@ -397,7 +517,9 @@
     }
   };
 
+  var piRunSeq = 0;
   g.piAnalyze = async function () {
+    var runId = ++piRunSeq; /* stale run never overwrites newer */
     var fields = { street: q('piStreet').value, city: q('piCity').value, state: q('piState').value,
                    zip: q('piZip').value, county: q('piCounty') ? q('piCounty').value : '' };
     var addr = [fields.street, fields.city, fields.state, fields.zip].filter(Boolean).join(', ');
@@ -406,9 +528,15 @@
     out.innerHTML = 'Analyzing — property, legal, exact sold comps…';
     try {
       var r = await fetch('/.netlify/functions/realie-comps?address=' + encodeURIComponent(addr));
-      var d = await r.json();
+      var d = await r.json().catch(function () { return {}; });
+      if (runId !== piRunSeq) return;
       var p = d.property || {}, c = d.comps || {};
       var ev = evaluate(d);
+      if (ev.subject) { /* assumed-1-bath (Indy) shows in overview + Gemini subject */
+        if (p.beds == null) p.beds = ev.subject.beds;
+        if (p.baths == null || +p.baths <= 0) p.baths = ev.subject.baths;
+        p.bathsAssumed = !!ev.subject.bathsAssumed;
+      }
       var gev = null;
       {
         /* Deterministic verified-anchor read ALWAYS consulted, even
@@ -440,7 +568,8 @@
             body: JSON.stringify({ subject: { address: addr, beds: p.beds != null ? p.beds : null,
               baths: p.baths != null ? p.baths : null, sqft: p.sqft || null },
               sales: sales, repairs: 30000 }) });
-          gev = evaluateGemini(await gr.json(), p);
+          gev = evaluateGemini(await gr.json().catch(function () { return null; }), p);
+          if (runId !== piRunSeq) return;
           if (gev) ev = reconcile(ev, gev);
         } catch (e) { /* cached verified read guards below */ }
       }
@@ -449,8 +578,12 @@
          over a widened/thin higher read (Brenda $128,184). Legal
          merge below is untouched — county legal/APN still wins. */
       if (store()) {
-        if (gev || isGuardRead(ev)) saveReconciled(store(), addr, ev);
-        else ev = applyCached(ev, loadReconciled(store(), addr));
+        /* Guard applies EVERY run (not only when deterministic is
+           down): a fresh material flip never overwrites the
+           verified read. Held cache is never re-saved (its
+           timestamp/text must not refresh itself forever). */
+        ev = applyCached(ev, loadReconciled(store(), addr));
+        if (!ev._fromCache && isGuardRead(ev)) saveReconciled(store(), addr, ev);
       }
       /* Free county GIS legal/APN (Jefferson/Marion/Duval/Beaufort):
          exact county legal or NOT FOUND, source shown. Never invented,
@@ -459,7 +592,9 @@
         var cq = new URLSearchParams({ street: fields.street || '', city: fields.city || '',
           state: fields.state || '', zip: fields.zip || '', county: fields.county || '' });
         var cr = await fetch('/.netlify/functions/cc-county-legal?' + cq.toString());
-        p = applyCountyLegal(p, await cr.json());
+        var cl = await cr.json().catch(function () { return null; });
+        if (runId !== piRunSeq) return;
+        p = applyCountyLegal(p, cl);
       } catch (e3) { /* honest NOT FOUND stands */ }
       var saved = store() ? loadEdit(store(), addr) : null;
       var repairs = saved && saved.repairs != null ? saved.repairs
@@ -472,7 +607,9 @@
          Clear the stale ARV from storage so it cannot return. */
       var supersededEdit = saved && saved.arv && ev.range.est && +saved.arv !== +ev.range.est
         ? +saved.arv : null;
-      q('piArv').value = ev.range.est || (saved && saved.arv) || '';
+      /* Withheld means withheld: a saved edited ARV never fills a
+         fresh withheld read (stale bad value resurrection). */
+      q('piArv').value = ev.range.est || '';
       if (supersededEdit && store())
         saveEdit(store(), addr, { arv: null, repairs: repairs, range: ev.range,
           confidence: ev.confidence || null, fields: fields });
@@ -485,7 +622,8 @@
       out.innerHTML = '<h3>Property Overview</h3><p>' + esc(p.address || addr) + '<br>Owner: ' +
         esc(p.owner1 || 'NOT FOUND') + ' · Mailing: ' + esc(p.mailingAddress || 'NOT FOUND') +
         ' · APN: ' + esc(p.apn || 'NOT FOUND') + ' · County: ' + esc(p.county || '—') +
-        '<br>' + esc(p.beds == null ? '—' : p.beds) + 'bd/' + esc(p.baths == null ? '—' : p.baths) + 'ba · ' +
+        '<br>' + esc(p.beds == null ? '—' : p.beds) + 'bd/' + esc(p.baths == null ? '—' : p.baths) + 'ba' +
+        (p.bathsAssumed ? ' (baths assumed 1 — missing on record)' : '') + ' · ' +
         esc(p.sqft || '—') + ' sqft · lot ' + esc(p.lotSqft || '—') + ' · built ' + esc(p.yearBuilt || '—') +
         ' · ' + esc(p.propertyType || '—') + '<br>Assessed: ' + money(p.assessedValue) +
         ' · Last sale: ' + money(p.lastSaleAmount) + ' ' + esc(p.lastSaleDate || '') + ' · Tax: ' + money(p.taxAmount) + '</p>' +
@@ -510,7 +648,8 @@
         var pq = new URLSearchParams({ street: fields.street || '', city: fields.city || '',
           state: fields.state || '', zip: fields.zip || '', owner: p.owner1 || '' });
         var pr = await fetch('/.netlify/functions/cc-owner-phones?' + pq.toString());
-        var pd = await pr.json();
+        var pd = await pr.json().catch(function () { return {}; });
+        if (runId !== piRunSeq) return; /* never write phones into a newer run */
         var phEl = q('piPhones');
         if (phEl) {
           if (pd.phones && pd.phones.length) {

@@ -118,7 +118,7 @@ function cleanSale(r) {
     exactMatch: r.exactMatch === true || r.starred === true,
     distressed: r.distressed === true ||
       (Array.isArray(r.saleFlags) && r.saleFlags.length > 0) ||
-      /distressed|giveaway|low outlier|flagged transfer|non-arm/i.test(String(r.reason || '')),
+      /distress|giveaway|low outlier|flagged transfer|non-arm|fixer|as[- ]is|fire[- ]damag|foreclos|auction|teardown|nominal/i.test(String(r.reason || '')),
     note: r.reason ? String(r.reason).slice(0, 160) : null,
   };
 }
@@ -772,8 +772,11 @@ function compsCacheKeys(subject, now) {
   const full = parts.map(normPart).filter(Boolean).join('-');
   const day = etDay(now);
   const keys = [];
-  if (full) keys.push('v5:' + day + ':' + full); // v5 orphans $0/-$21K thin display
-  if (street && street !== full) keys.push('v5:' + day + ':' + street);
+  /* Full-address key ONLY (deep audit Dec 16): the street-only
+     alias let the same street in a DIFFERENT city read another
+     house's cached ARV. v6 orphans alias-poisoned v5 entries.
+     No-city forms simply recompute — never wrong-house. */
+  if (full) keys.push('v6:' + day + ':' + full);
   return keys;
 }
 async function compsCacheGet(event, subject) {
@@ -835,29 +838,50 @@ function widenPrompt(subject) {
    No 3 verified anchors = honest thin, headline prior/deal-room ARV,
    doNotStamp, thin state cached v4 identical every surface/repeat. */
 function deterministicComps(subject, sales, priorArv) {
-  const fed = (sales || []).filter(r => r && r.amount > 0 && streetKey(r.address) !== streetKey(subject.address));
+  /* Deep audit Dec 16: subject itself (any address form), duplicate
+     house, missing bed/bath legs, missing/future/stale dates and
+     far sales used to anchor. Exact verified only, deterministic
+     order (closest, newest, price, address) — same pool, same ARV
+     every run, every surface. */
+  const seenAddr = new Set();
+  const fed = (sales || []).filter(r => {
+    if (!r || !(r.amount > 0) || !r.address) return false;
+    if (streetKey(r.address) === streetKey(subject.address)) return false;
+    if (typeof exactAddressMatch === 'function' && exactAddressMatch(r.address, subject.address)) return false;
+    const k = String(r.address).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+      .split(/\s+/).filter(t => !/^\d{5}$/.test(t))
+      .map(t => ({ west: 'w', east: 'e', north: 'n', south: 's', street: 'st', avenue: 'ave', road: 'rd', drive: 'dr' }[t] || t)).join(' ');
+    if (seenAddr.has(k)) return false;
+    seenAddr.add(k);
+    return true;
+  });
   const ppsf = medianNum(fed.filter(r => r.sqft > 0).map(r => r.amount / r.sqft));
   const now = Date.now();
   const kept = fed.filter(r => {
-    if (subject.beds != null && r.beds != null && Number(r.beds) !== Number(subject.beds)) return false;
-    if (subject.baths != null && r.baths != null && Number(r.baths) !== Number(subject.baths)) return false;
+    if (subject.beds != null && (r.beds == null || Number(r.beds) !== Number(subject.beds))) return false;
+    if (subject.baths != null && (r.baths == null || Number(r.baths) !== Number(subject.baths))) return false;
     if (subject.sqft && r.sqft && Math.abs(r.sqft - subject.sqft) > 0.2 * subject.sqft) return false;
-    if (r.date) { const t = Date.parse(r.date); if (isFinite(t) && now - t > 366 * 864e5) return false; }
-    if (ppsf > 0 && r.sqft > 0 && r.amount / r.sqft < 0.5 * ppsf) return false; // distressed context, never anchor
-    if (r.distressed === true) return false; // flagged distressed/non-arm's-length — never anchor (Dec 15 low-anchor chain)
+    if (r.distance != null && Number(r.distance) > 15) return false;
+    const t = r.date ? Date.parse(r.date) : NaN;
+    if (!isFinite(t) || t > now + 31 * 864e5 || now - t > 366 * 864e5) return false;
+    if (ppsf > 0 && r.sqft > 0 && r.amount / r.sqft < 0.5 * ppsf) return false;
+    if (r.distressed === true) return false;
     if (/distress|fixer|as-is|fire|foreclos|auction|low outlier|flagged transfer|non-arm/i.test(String(r.why || r.condition || r.note || r.reason || ''))) return false;
     return true;
-  }).sort((a, b) => (Date.parse(b.date || 0) || 0) - (Date.parse(a.date || 0) || 0));
-  // wide-spread screen: drop extremes beyond 1.45x median
+  }).sort((a, b) =>
+    ((a.distance == null ? 99 : Number(a.distance)) - (b.distance == null ? 99 : Number(b.distance))) ||
+    (Date.parse(b.date || 0) - Date.parse(a.date || 0)) ||
+    (a.amount - b.amount) ||
+    String(a.address).localeCompare(String(b.address)));
   const med = medianNum(kept.map(r => r.amount));
   const cluster = med > 0 ? kept.filter(r => r.amount <= 1.45 * med && r.amount >= med / 1.45) : kept;
   const best3 = cluster.slice(0, 3).map(r => ({ address: r.address, amount: Math.round(r.amount), date: r.date || null, beds: r.beds != null ? r.beds : null, baths: r.baths != null ? r.baths : null, sqft: r.sqft || null, source: r.source || 'verified feed', verified: 'fed-sale', why: 'verified sold comp' }));
   if (best3.length >= 3) {
-    const arv = Math.min(...best3.map(r => r.amount)); // conservative lowest retail anchor
+    const arv = Math.min(...best3.map(r => r.amount));
     return { deterministic: true, thin: false, arv, arvLow: arv, arvHigh: Math.max(...best3.map(r => r.amount)), best3, anchorCount: 3, confidence: 'medium', basis: 'verified sold comps', priorArv: priorArv || null };
   }
-  return { deterministic: true, thin: true, noAnchor: true, doNotStamp: true, arv: priorArv > 0 ? Math.round(priorArv) : null, arvLow: priorArv || null, arvHigh: priorArv || null, best3, anchorCount: best3.length, confidence: 'low', basis: 'thin — verified comps unavailable', priorArv: priorArv || null,
-    verify: ['Verified sold comps unavailable (feed capped/no ATTOM key) — headline is prior/deal-room ARV, NOT a new comp read. Nothing stamped.'] };
+  return { deterministic: true, thin: true, noAnchor: true, doNotStamp: true, arv: priorArv > 0 ? Math.round(priorArv) : null, arvLow: priorArv || null, arvHigh: priorArv || null, best3, anchorCount: best3.length, confidence: 'low', basis: 'thin \u2014 verified comps unavailable', priorArv: priorArv || null,
+    verify: ['Verified sold comps unavailable (feed capped/no ATTOM key) \u2014 headline is prior/deal-room ARV, NOT a new comp read. Nothing stamped.'] };
 }
 async function canonicalFromDealRoom(event, address) {
   try {
