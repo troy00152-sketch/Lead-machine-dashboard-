@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
 <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
 <script src="assets/offer-math.js"></script>
+<script src="assets/property-intelligence.js"></script>
 <script src="assets/sellability.js"></script>
 <script src="assets/listing-insights.js"></script>
 <script src="assets/property-detail-view.js"></script>
@@ -1280,7 +1281,8 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 <!-- COMPS TAB -->
       <div class="tab-page" id="page-comps">
         <div class="sec-title">📊 Comps</div>
-        <!-- ⚡ QUICK OFFER: 60-second offer flow -->
+        <div class="card" style="border:2px solid var(--accent);margin-bottom:16px"><div style="font-weight:800;font-size:16px">🏠 Property Intelligence — Analyze Property</div><p style="color:var(--muted);font-size:12px">Property · legal description (NOT FOUND if missing, never invented) · sold comps only, ranked · ARV low/est/high · repairs · MAO/LAO. FL / IN / OH first.</p><div style="display:grid;grid-template-columns:2fr 1fr 70px 90px;gap:8px"><input class="field" id="piStreet" placeholder="Street address"><input class="field" id="piCity" placeholder="City"><input class="field" id="piState" placeholder="ST"><input class="field" id="piZip" placeholder="ZIP"></div><div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px"><input class="field" id="piCounty" placeholder="County / APN (optional)"><input class="field" id="piArv" type="number" placeholder="ARV $" oninput="piRecalc()"><input class="field" id="piRepairs" type="number" value="30000" oninput="piRecalc()"></div><button class="btn primary" style="margin-top:10px;font-weight:800" onclick="piAnalyze()">ANALYZE PROPERTY</button><div id="piOut" style="margin-top:12px;font-size:14px;line-height:1.5"></div></div>
+<!-- ⚡ QUICK OFFER: 60-second offer flow -->
         <div class="card" style="border:2px solid var(--accent);margin-bottom:16px">
           <div style="font-weight:800;font-size:15px;margin-bottom:8px">⚡ Quick Offer <span style="font-weight:400;font-size:12px;color:var(--muted)">— address → comps → offer in 60 seconds</span></div>
           <div style="display:flex;gap:8px;margin-bottom:10px">
