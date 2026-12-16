@@ -21,7 +21,7 @@ const F = {
   address1: '2224 W 44th St', city: 'Jacksonville',
   state: 'FL', postal_code: '32209', apn: '086329-0000',
   legal_description: '18-26 39-1S-26E ROYAL TERRACE ADDN 2 LOT 4 BLK 3',
-  original_agreement_date: 'December 11, 2026', original_closing_date: 'December 31, 2026',
+  original_agreement_date: 'December 11, 2026', original_closing_date: 'January 5, 2027',
   assignee_total_price: '49000', assignee_emd: '', title_company: 'Mockingbird Title', market: 'florida',
 };
 const TEMPLATE = CC_CONTRACT_TEXTS['ASSIGNMENT AGREEMENT TO BUYER — FINAL'];
@@ -54,6 +54,35 @@ t('validate: complete fields pass, missing legal blocks', () => {
   const errs = ctx.assignmentValidate(Object.assign({}, F, { legal_description: '' }));
   assert.ok(errs.some((e) => /Legal description is required/.test(e)));
   assert.ok(ctx.assignmentValidate(Object.assign({}, F, { assignee_signer_name: '' })).some((e) => /signer name is required/.test(e)));
+});
+t('closing date: Jan 5 stated plainly, never attributed to Original Agreement; blank = 30-day wording', () => {
+  // Dec 16, 2026 Troy: closing date on the paper so buyer cannot
+  // play — Jan 5, 2027 is the assignment deadline; the Original
+  // Agreement closing is 30 days after Dec 11 (Jan 10), so the
+  // paper must not claim Jan 5 came from the original contract.
+  const jakob = Object.assign({}, F, { assignee_total_price: '40000', assignee_emd: '2000' });
+  const jt = ctx.assignmentRenderText(TEMPLATE, jakob);
+  assert.ok(jt.includes('Closing Date: Closing shall occur on or before January 5, 2027, at Mockingbird Title, or as soon as marketable title is prepared upon mutual written agreement. Time is of the essence; any extension must be in writing signed by both parties.'));
+  assert.ok(!/specified in the Original Agreement \(January 5/.test(jt), 'no false attribution');
+  assert.ok(!/closing date specified in the Original Agreement/.test(jt));
+  assert.ok(jt.includes('Total Purchase Price to Assignee: $40,000.00'));
+  assert.ok(jt.includes('Administrative Transaction Fee (see Section 4): $749.00'));
+  assert.ok(jt.includes('agreed amount: $2,000.00'));
+  assert.ok(jt.includes(F.legal_description) && jt.includes(F.apn));
+  assert.ok(jt.includes('Closing Agency / Title Company: Mockingbird Title'));
+  assert.ok(!/Brenda|Onfroy|Kamal|Malik/.test(jt));
+  assert.ok(jt.includes('By: Jakob Mahler, Authorized Signer'));
+  assert.ok(!/\{\{\s*contact\./.test(jt), 'closing_sentence token filled');
+  const blank = Object.assign({}, jakob, { original_closing_date: '' });
+  assert.deepEqual(ctx.assignmentValidate(blank), [], 'closing date optional');
+  const bt = ctx.assignmentRenderText(TEMPLATE, blank);
+  assert.ok(bt.includes('Closing shall occur on or before thirty (30) days after the Effective Date of the Original Agreement'));
+  assert.ok(!/January 5, 2027/.test(bt));
+  assert.ok(html.includes('Closing date — on or before'), 'form label says assignment closing date');
+  const base = { templateName: 'ASSIGNMENT AGREEMENT TO BUYER — FINAL', contractText: jt, seller1Name: F.assignee_name, legalDescription: F.legal_description, assignment: jakob };
+  assert.equal(signFn.validateSigningDocument(base).ok, true);
+  const falseAttr = jt.replace('Closing shall occur on or before January 5, 2027, at Mockingbird Title', 'Closing shall occur on or before the closing date specified in the Original Agreement (January 5, 2027)');
+  assert.equal(signFn.validateSigningDocument(Object.assign({}, base, { contractText: falseAttr })).ok, false, 'server blocks false attribution');
 });
 t('server validate: assignment ok; no legal / unrendered legal blocked', () => {
   const base = { templateName: 'ASSIGNMENT AGREEMENT TO BUYER — FINAL', contractText: text, seller1Name: F.assignee_name, legalDescription: F.legal_description, assignment: F };
@@ -233,6 +262,8 @@ t('signed render-back: legal + $749 present, no fee amount buyer-visible', () =>
     els.asgPreviewBtn._click();
     assert.equal(els.asgPreview.style.display, 'block');
     assert.ok(els.asgPreviewText.innerHTML.includes('Jakob Mahler, Authorized Signer'));
+    assert.ok(els.asgPreviewText.innerHTML.includes('Closing shall occur on or before January 5, 2027, at Mockingbird Title'));
+    assert.ok(!/specified in the Original Agreement \(January 5/.test(els.asgPreviewText.innerHTML));
     assert.ok(!/Brenda|Onfroy/.test(els.asgPreviewText.innerHTML));
     els.asgPreviewBtn._click();
     assert.equal(els.asgPreview.style.display, 'none');
