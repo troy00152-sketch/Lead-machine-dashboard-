@@ -116,7 +116,9 @@ function cleanSale(r) {
     beds: num(r.beds), baths: num(r.baths), sqft: num(r.sqft),
     distance: num(r.distance),
     exactMatch: r.exactMatch === true || r.starred === true,
-    distressed: r.distressed === true || /distressed|giveaway/i.test(String(r.reason || '')),
+    distressed: r.distressed === true ||
+      (Array.isArray(r.saleFlags) && r.saleFlags.length > 0) ||
+      /distressed|giveaway|low outlier|flagged transfer|non-arm/i.test(String(r.reason || '')),
     note: r.reason ? String(r.reason).slice(0, 160) : null,
   };
 }
@@ -842,7 +844,8 @@ function deterministicComps(subject, sales, priorArv) {
     if (subject.sqft && r.sqft && Math.abs(r.sqft - subject.sqft) > 0.2 * subject.sqft) return false;
     if (r.date) { const t = Date.parse(r.date); if (isFinite(t) && now - t > 366 * 864e5) return false; }
     if (ppsf > 0 && r.sqft > 0 && r.amount / r.sqft < 0.5 * ppsf) return false; // distressed context, never anchor
-    if (/distress|fixer|as-is|fire|foreclos|auction/i.test(String(r.why || r.condition || ''))) return false;
+    if (r.distressed === true) return false; // flagged distressed/non-arm's-length — never anchor (Dec 15 low-anchor chain)
+    if (/distress|fixer|as-is|fire|foreclos|auction|low outlier|flagged transfer|non-arm/i.test(String(r.why || r.condition || r.note || r.reason || ''))) return false;
     return true;
   }).sort((a, b) => (Date.parse(b.date || 0) || 0) - (Date.parse(a.date || 0) || 0));
   // wide-spread screen: drop extremes beyond 1.45x median

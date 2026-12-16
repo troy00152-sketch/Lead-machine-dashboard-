@@ -29,7 +29,11 @@
   function isDistressed(c) {
     return !!(c && (c.distressed || c.distressedReason ||
       (Array.isArray(c.saleFlags) && c.saleFlags.length) ||
-      /distress|fixer|as[- ]is|fire[- ]damag|foreclos|auction|teardown/i.test(String(c.why || c.condition || c.reason || ''))));
+      /* Server-excluded exact sales re-enter via allSales with only a
+         reason string (compOut drops saleFlags): a flagged-transfer /
+         low-outlier / nominal exclusion must NEVER be recovered as a
+         widened anchor. Hard-rule exclusions (distance/sqft) may. */
+      /distress|fixer|as[- ]is|fire[- ]damag|foreclos|auction|teardown|low outlier|flagged transfer|non-arm|armslength|nominal|not sales evidence/i.test(String(c.why || c.condition || c.reason || ''))));
   }
   /* Re-screen engine picks + WIDENED EXACT ladder (Troy Dec 15 night:
      comps first, Indy/Carolina must not come back blank). Exact bed/bath
@@ -212,11 +216,41 @@
      against the deterministic read (Carolina $198k vs $200k). */
   function reconcile(ev, gev) {
     if (!gev || !gev.range || !gev.range.est) return ev;
-    if (ev && ev.range && ev.range.est && ev.expansion &&
-        ev.expansion.tier === 0 && ev.anchors && ev.anchors.length >= 3)
-      return ev; /* closest exact tier — widen/Gemini never override */
     var dropped = ((ev && ev.dropped) || []).concat(gev.dropped || []);
     if (!ev || !ev.range || !ev.range.est) { gev.dropped = dropped; return gev; }
+    /* LOW-TAIL / DISTRESSED-LOW-ANCHOR GUARD (live Dec 15 night:
+       Brenda anchors $84k/$125k/$114k priced ARV $84k vs verified
+       deterministic $103k set). Lowest-anchor math is only safe on a
+       TIGHT cluster: a low anchor far below its own cluster median
+       (84/114 = 0.74) with wide spread (125/84 = 1.49) is a
+       distressed/as-is low-tail sale until proven retail, and must
+       never set ARV when a verified deterministic cluster exists
+       materially above it (84/103 = 0.82). Tight conservative reads
+       (Carolina 198 vs 200, Indy 145 vs 150) are untouched. */
+    var evPrices = (ev.anchors || []).map(function (x) { return x.piPrice; })
+      .filter(Boolean).sort(function (a, b) { return a - b; });
+    var evMed = evPrices.length ? median(evPrices) : null;
+    var lowTail = ev.range.est < 0.88 * gev.range.est && (
+      (evPrices.length >= 3 && evMed &&
+        evPrices[0] < 0.80 * evMed &&
+        evPrices[evPrices.length - 1] > 1.40 * evPrices[0]) ||
+      /* Thin exact set (1-2 anchors) far below a verified 3-anchor
+         cluster: one low sale never outranks the verified set. */
+      evPrices.length < 3);
+    if (lowTail) {
+      gev.dropped = dropped.concat([{ address: (ev.anchors.filter(function (x) {
+          return x.piPrice === evPrices[0]; })[0] || {}).address || 'low anchor',
+        amount: evPrices[0],
+        reason: 'distressed/low-tail anchor ($' + Math.round(evPrices[0]).toLocaleString() +
+          ' vs cluster median $' + Math.round(evMed).toLocaleString() +
+          ') — never anchors ARV over the verified deterministic set' }]);
+      gev.confidenceText += '; superseded exact read $' +
+        Math.round(ev.range.est).toLocaleString() +
+        ' anchored on a distressed/low-tail sale — verified deterministic set stands';
+      return gev;
+    }
+    if (ev.expansion && ev.expansion.tier === 0 && ev.anchors && ev.anchors.length >= 3)
+      return ev; /* closest exact tier, tight cluster — never override */
     if (gev.range.est <= ev.range.est) {
       gev.dropped = dropped;
       gev.confidenceText += '; superseded widened/thin exact read $' +
@@ -302,13 +336,15 @@
       var d = await r.json();
       var p = d.property || {}, c = d.comps || {};
       var ev = evaluate(d);
-      if (!(ev.expansion && ev.expansion.tier === 0 && ev.anchors.length >= 3)) {
-        /* Not a closest-tier full exact set: deterministic verified-
-           anchor read ALWAYS consulted (widened/thin must not override
-           it — Brenda $128,184 widened vs $103k deterministic).
-           Widen only prices if no deterministic ARV. Fed sales =
-           context pool; server guard + deterministic math decide,
-           never Gemini's number. */
+      {
+        /* Deterministic verified-anchor read ALWAYS consulted, even
+           for a tier-0 full exact set: reconcile lets a tight closest
+           cluster stand, but a distressed/low-tail anchor inside it
+           (Brenda $84k/$125k/$114k -> $84k) must not set ARV over
+           the verified $103k set. Widened/thin likewise never
+           override it ($128,184 widened). Fed sales = context pool;
+           server guard + deterministic math decide, never Gemini's
+           number. Cached deterministic read = no extra data spend. */
         try {
           var seen = {}, sales = [];
           [].concat(c.best || [], c.candidates || [], c.allSales || []).forEach(function (x) {
@@ -317,7 +353,13 @@
             sales.push({ address: x.address, amount: +x.amount, date: x.date || null,
               beds: x.beds != null ? x.beds : null, baths: x.baths != null ? x.baths : null,
               sqft: x.sqft || null, distance: x.distance != null ? x.distance : null,
-              exactMatch: !!(x.exactMatch || x.exactBedBath), reason: x.reason || x.distressedReason || null });
+              exactMatch: !!(x.exactMatch || x.exactBedBath),
+              /* Distress flags must survive the feed: compOut drops
+                 saleFlags, so encode them in reason for the server
+                 cleanSale/deterministic screen. */
+              distressed: isDistressed(x),
+              reason: x.reason || x.distressedReason ||
+                (isDistressed(x) ? 'distressed/non-arm\u2019s-length sale — context only' : null) });
           });
           var gr = await fetch('/.netlify/functions/gemini-comps', { method: 'POST',
             headers: { 'Content-Type': 'application/json' },
