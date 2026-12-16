@@ -128,7 +128,7 @@
         <label>Parcel ID / APN<input id="asg_apn" autocomplete="off"></label>
         <label>Legal description<input id="asg_legal_description" autocomplete="off"></label>
         <label>Original agreement date<input id="asg_original_agreement_date" placeholder="December 11, 2026" autocomplete="off"></label>
-        <label>Original closing date<input id="asg_original_closing_date" placeholder="December 31, 2026" autocomplete="off"></label>
+        <label>Closing date — on or before (blank = 30 days after original agreement)<input id="asg_original_closing_date" placeholder="January 5, 2027" autocomplete="off"></label>
         <label>Total purchase price to assignee $<input id="asg_assignee_total_price" inputmode="decimal" autocomplete="off"></label>
         <label>EMD $ (default 2,000)<input id="asg_assignee_emd" value="2000" inputmode="decimal" autocomplete="off"></label>
         <label>Title company<input id="asg_title_company" autocomplete="off"></label>
@@ -1006,7 +1006,6 @@ function assignmentValidate(f) {
     ['apn', 'Parcel ID / APN is required.'],
     ['legal_description', 'Legal description is required — no assignment leaves without it rendered.'],
     ['assignee_total_price', 'Total purchase price to assignee is required.'],
-    ['original_closing_date', 'Original closing date is required.'],
     ['title_company', 'Title company is required.']
   ];
   req.forEach(function (r) { if (!String(d[r[0]] || '').trim()) errors.push(r[1]); });
@@ -1019,6 +1018,16 @@ function assignmentValidate(f) {
 function assignmentRenderText(templateText, f) {
   var d = Object.assign({}, f || {});
   if (!String(d.assignee_emd || '').trim()) d.assignee_emd = '2000';
+  // Dec 16, 2026 (Troy: "with no date we don't want him to play"):
+  // an entered closing date is THIS assignment's deadline, stated
+  // plainly — never attributed to the Original Agreement (whose
+  // closing is 30 days after its effective date). Blank keeps the
+  // original-agreement 30-day wording.
+  var closeDate = String(d.original_closing_date || '').trim();
+  var titleCo = String(d.title_company || '').trim();
+  d.closing_sentence = closeDate
+    ? 'Closing shall occur on or before ' + closeDate + (titleCo ? ', at ' + titleCo : '') + ', or as soon as marketable title is prepared upon mutual written agreement. Time is of the essence; any extension must be in writing signed by both parties.'
+    : 'Closing shall occur on or before thirty (30) days after the Effective Date of the Original Agreement, or as soon as marketable title is prepared upon mutual written agreement. Time is of the essence; any extension must be in writing signed by both parties.';
   d.assignee_total_price = moneyField(d.assignee_total_price);
   d.assignee_emd = moneyField(d.assignee_emd);
   return fillTokens(String(templateText || ''), d);

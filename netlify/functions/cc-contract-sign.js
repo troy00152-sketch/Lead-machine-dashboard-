@@ -251,6 +251,11 @@ function validateSigningDocument(input) {
       const sellerFull = [cleanStr(asg.first_name, 80), cleanStr(asg.last_name, 80)].filter(Boolean).join(' ');
       if (sellerFull && text.toLowerCase().includes(sellerFull.toLowerCase())) errors.push('Assignment must not disclose the seller name to the buyer.');
       if (/Entity \(if applicable\):\s*_+|Printed Name:\s*_+|Title:\s*_+/i.test(text)) errors.push('Assignment signature block must be prefilled for one-tap signing — no blank Entity/Printed Name/Title lines.');
+      // Dec 16, 2026: an entered closing date is the assignment
+      // deadline — never falsely attributed to the Original
+      // Agreement (Jan 5 is Troy's buyer deadline, not the
+      // original contract's Jan 10 closing).
+      if (/closing date specified in the Original Agreement \(/i.test(text)) errors.push('Assignment closing date must be stated plainly, not attributed to the Original Agreement.');
       if (/565-7810|troy00152|Burgundy Hill/i.test(text)) errors.push('Assignment must never carry Troy personal contact details.');
     }
     return { ok: errors.length === 0, errors, sellers, buyerName, templateName, kind };
