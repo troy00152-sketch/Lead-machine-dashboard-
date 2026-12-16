@@ -309,10 +309,65 @@
     try { var v = JSON.parse(storage.getItem(editKey(addr)) || 'null'); return v && typeof v === 'object' ? v : null; }
     catch (e) { return null; }
   }
+  /* ---- reconcile persistence (Dec 16: Brenda $128,184 regressed
+     AGAIN after county-legal deploy). Two resurrection paths, both
+     closed: (1) a stale saved edited ARV was applied OVER a fresh
+     ANALYZE, so a bad value saved during a bad run lived forever —
+     fresh reconciled ARV now wins on ANALYZE (saved edits still
+     restore on reload only); (2) when the deterministic read is
+     unavailable on a given run (thin/fetch fail), widened/thin
+     exact priced alone ($128,184). The verified deterministic read
+     (or a tight tier-0 exact set) is now cached per address and
+     guards later widened/thin higher reads. Widened reads are
+     NEVER cached as the guard, so a genuine improvement like
+     Birmingham $67,367 is never reverted by an old widened $60k.
+     Tight tier-0 fresh always wins and refreshes the cache. */
+  function cacheKey(addr) { return 'ccPropertyIntelligenceReconciledV1:' + normAddr(addr); }
+  function isGuardRead(ev) {
+    return !!(ev && ev.range && ev.range.est && ev.anchors && ev.anchors.length >= 3 &&
+      (/deterministic/.test(ev.source || '') ||
+       (ev.expansion && ev.expansion.tier === 0)));
+  }
+  function saveReconciled(storage, addr, ev) {
+    if (!storage || !isGuardRead(ev)) return false;
+    try {
+      storage.setItem(cacheKey(addr), JSON.stringify({ ts: Date.now(),
+        range: ev.range, confidence: ev.confidence, confidenceText: ev.confidenceText,
+        source: ev.source, expansion: ev.expansion || null,
+        anchors: ev.anchors.map(function (x) { return { address: x.address, amount: x.piPrice,
+          piPrice: x.piPrice, date: x.date, beds: x.beds, baths: x.baths, sqft: x.sqft,
+          distance: x.distance, piWhy: x.piWhy }; }),
+        dropped: (ev.dropped || []).slice(0, 8) }));
+      return true;
+    } catch (e) { return false; }
+  }
+  function loadReconciled(storage, addr) {
+    try {
+      var v = JSON.parse(storage.getItem(cacheKey(addr)) || 'null');
+      if (!v || !v.range || !v.range.est || !v.anchors || v.anchors.length < 3) return null;
+      if (Date.now() - (v.ts || 0) > 30 * 24 * 3600 * 1000) return null; /* 30d */
+      return v;
+    } catch (e) { return null; }
+  }
+  function applyCached(ev, cached) {
+    if (!cached || !cached.range || !cached.range.est) return ev;
+    if (!ev || !ev.range || !ev.range.est) return cached;
+    if (ev.expansion && ev.expansion.tier === 0 && ev.anchors && ev.anchors.length >= 3)
+      return ev; /* tight closest exact fresh — never override (Birmingham) */
+    if (ev.range.est <= cached.range.est) return ev; /* conservative lower stands */
+    cached.dropped = ((ev.dropped || []).concat(cached.dropped || []));
+    cached.confidenceText += '; superseded widened/thin exact read $' +
+      Math.round(ev.range.est).toLocaleString() +
+      ' \u2014 deterministic read unavailable this run, cached verified read stands (saved ' +
+      new Date(cached.ts).toLocaleDateString() + ')';
+    return cached;
+  }
   var TRACE_ROUTE = 'Trace route: PropertyReach Core 60K free trace only \u2014 no other skip-trace source.';
   var PI = { tier: tier, TRACE_ROUTE: TRACE_ROUTE, EXPANSION_TIERS: EXPANSION_TIERS, math: math, legal: legal, rank: rank, arvRange: arvRange,
              selectAnchors: selectAnchors, evaluate: evaluate, evaluateGemini: evaluateGemini, reconcile: reconcile,
-             applyCountyLegal: applyCountyLegal,
+             applyCountyLegal: applyCountyLegal, isGuardRead: isGuardRead,
+             cacheKey: cacheKey, saveReconciled: saveReconciled,
+             loadReconciled: loadReconciled, applyCached: applyCached,
              isDistressed: isDistressed, normAddr: normAddr, editKey: editKey,
              saveEdit: saveEdit, loadEdit: loadEdit };
   g.PropertyIntelligence = PI;
@@ -354,6 +409,7 @@
       var d = await r.json();
       var p = d.property || {}, c = d.comps || {};
       var ev = evaluate(d);
+      var gev = null;
       {
         /* Deterministic verified-anchor read ALWAYS consulted, even
            for a tier-0 full exact set: reconcile lets a tight closest
@@ -384,9 +440,17 @@
             body: JSON.stringify({ subject: { address: addr, beds: p.beds != null ? p.beds : null,
               baths: p.baths != null ? p.baths : null, sqft: p.sqft || null },
               sales: sales, repairs: 30000 }) });
-          var gev = evaluateGemini(await gr.json(), p);
+          gev = evaluateGemini(await gr.json(), p);
           if (gev) ev = reconcile(ev, gev);
-        } catch (e) { /* honest thin stands */ }
+        } catch (e) { /* cached verified read guards below */ }
+      }
+      /* Reconcile persistence: cache the verified guard read; when
+         deterministic is unavailable this run, cached guard stands
+         over a widened/thin higher read (Brenda $128,184). Legal
+         merge below is untouched — county legal/APN still wins. */
+      if (store()) {
+        if (gev || isGuardRead(ev)) saveReconciled(store(), addr, ev);
+        else ev = applyCached(ev, loadReconciled(store(), addr));
       }
       /* Free county GIS legal/APN (Jefferson/Marion/Duval/Beaufort):
          exact county legal or NOT FOUND, source shown. Never invented,
@@ -401,9 +465,19 @@
       var repairs = saved && saved.repairs != null ? saved.repairs
                   : (q('piRepairs').value === '' ? 30000 : +q('piRepairs').value);
       q('piRepairs').value = repairs;
-      q('piArv').value = saved && saved.arv ? saved.arv : (ev.range.est || '');
+      /* Fresh ANALYZE wins over a saved edited ARV: a stale bad
+         value ($128,184 saved during a bad run) must never
+         resurrect over the reconciled read. Saved edits still
+         restore on reload (restore()); repairs edit is kept.
+         Clear the stale ARV from storage so it cannot return. */
+      var supersededEdit = saved && saved.arv && ev.range.est && +saved.arv !== +ev.range.est
+        ? +saved.arv : null;
+      q('piArv').value = ev.range.est || (saved && saved.arv) || '';
+      if (supersededEdit && store())
+        saveEdit(store(), addr, { arv: null, repairs: repairs, range: ev.range,
+          confidence: ev.confidence || null, fields: fields });
       g.__pi = { range: ev.range, best: ev.anchors, p: p, addr: addr, fields: fields,
-                 confidence: ev.confidence, edited: !!(saved && (saved.arv || saved.repairs != null)) };
+                 confidence: ev.confidence, edited: !!(saved && saved.repairs != null) };
       var lg = legal(p);
       var droppedHtml = ev.dropped.length
         ? '<p><small>Excluded from ARV: ' + ev.dropped.slice(0, 8).map(function (x) {
@@ -425,7 +499,9 @@
         }).join('') : '<p>No exact sold anchor even at widest search \u2014 ARV withheld, manual review. Active listings, non-exact and distressed sales never substituted.</p>') +
         droppedHtml +
         '<h3>Underwriting</h3><div id="piMath"></div><p><small>Confidence: ' + esc(ev.confidence) + ' — ' +
-        esc(ev.confidenceText) + '<br>Source: ' + esc(ev.source) + '</small></p>' +
+        esc(ev.confidenceText) +
+        (supersededEdit ? '; fresh analysis superseded saved edited ARV $' + supersededEdit.toLocaleString() : '') +
+        '<br>Source: ' + esc(ev.source) + '</small></p>' +
         '<h3>Owner Phones (mobile only)</h3><div id="piPhones">Checking Command Center contacts\u2026</div>';
       g.piRecalc(false);
       /* Section 19: phones ALREADY in CC only. Skip trace route is
