@@ -6269,9 +6269,18 @@ function __spkPickDevice(devices) {
   for (var j = 0; j < outs.length; j++) {
     if (/speaker|built-in|built in|macbook|internal/i.test(outs[j].label || '')) { spk = outs[j]; break; }
   }
-  if (!spk) {
+  /* Dec 15, 2026 — phone one-way audio: the old fallback picked the
+     first non-default output, which on Android is the EARPIECE (or an
+     unlabeled sink) — Paula heard Troy, Troy heard nothing at arm's
+     length. On mobile only route to a device that NAMES itself
+     speaker/built-in, else stay on the default output. Desktop keeps
+     the unlabeled-alternate fallback (Mac USB output, Dec 2). */
+  var __mobile = false;
+  try { __mobile = /Android|iPhone|iPad|Mobile/i.test((typeof navigator !== 'undefined' && navigator && navigator.userAgent) || ''); } catch (e) {}
+  if (!spk && !__mobile) {
     for (var k = 0; k < outs.length; k++) {
-      if (outs[k].deviceId && outs[k].deviceId !== 'default' && outs[k].deviceId !== 'communications') { spk = outs[k]; break; }
+      if (outs[k].deviceId && outs[k].deviceId !== 'default' && outs[k].deviceId !== 'communications'
+          && !/earpiece|headphone|headset|airpods|buds/i.test(outs[k].label || '')) { spk = outs[k]; break; }
     }
   }
   return spk;
@@ -6300,7 +6309,12 @@ function __spkApply() {
   var id = (__spk.on && __spk.deviceId) ? __spk.deviceId : '';
   try {
     var p = audio.setSinkId(id);
-    if (p && p.catch) p.catch(function () {});
+    if (p && p.catch) p.catch(function () {
+      /* Dec 15: a refused sink must never strand audio on a dead
+         output — fall back to the default sink and unmute/play. */
+      try { var q = audio.setSinkId(''); if (q && q.catch) q.catch(function () {}); } catch (e2) {}
+      try { audio.muted = false; audio.volume = 1; var r = audio.play(); if (r && r.catch) r.catch(function () {}); } catch (e3) {}
+    });
   } catch (e) { return Promise.resolve(false); }
   return Promise.resolve(true);
 }
@@ -6664,12 +6678,55 @@ function __stopSdkRingtone(call) {
     if (el && !el.paused) { el.pause(); el.currentTime = 0; }
   } catch (e) {}
 }
+/* Dec 15, 2026 — phone one-way audio (Paula heard Troy, Troy heard
+   nothing on the phone; computer fine). Root cause: this page never
+   got dialer.html's Dec 12 fix. Outbound here awaits config/mic/SIP
+   after the tap, the agent leg auto-answers with NO tap, and
+   __attachRemoteAudio swallowed play() rejections — Android/PWA
+   autoplay policy left #remoteAudio paused forever while the mic
+   path worked. Desktop Chrome's engagement allowance masked it.
+   Fix mirrors dialer: prime inside the tap gesture, attach unmutes
+   + full volume, a refused play() is LOUD with tap-to-hear retry. */
+var __playWarned = false;
+function __primeRemoteAudio() {
+  try {
+    var audioEl = document.getElementById('remoteAudio');
+    if (!audioEl) return;
+    audioEl.muted = false; audioEl.volume = 1;
+    if (audioEl.paused && typeof audioEl.play === 'function') {
+      var p = audioEl.play();
+      if (p && p.catch) p.catch(function () {});
+    }
+  } catch (e) {}
+}
+function __playRemoteAudio(audioEl) {
+  try {
+    audioEl.muted = false; audioEl.volume = 1;
+    if (!audioEl.paused) return;
+    var p = audioEl.play();
+    if (p && p.catch) p.catch(function () {
+      if (!__playWarned) {
+        __playWarned = true;
+        if (typeof toast === 'function') toast('🔇 Call audio blocked by the browser — tap anywhere on this page to hear the caller.');
+        if (typeof setCallStatus === 'function') setCallStatus('Connected — tap page to enable call audio');
+      }
+      try {
+        document.addEventListener('pointerdown', function __hear() {
+          document.removeEventListener('pointerdown', __hear);
+          __playWarned = false;
+          var a = document.getElementById('remoteAudio');
+          if (a) __playRemoteAudio(a);
+        });
+      } catch (e) {}
+    });
+  } catch (e) {}
+}
 function __attachRemoteAudio(call) {
   try {
     var audioEl = document.getElementById('remoteAudio');
     if (audioEl && call && call.remoteStream) {
-      audioEl.srcObject = call.remoteStream;
-      if (audioEl.paused) { var p = audioEl.play(); if (p && p.catch) p.catch(function () {}); }
+      if (audioEl.srcObject !== call.remoteStream) audioEl.srcObject = call.remoteStream;
+      __playRemoteAudio(audioEl);
     }
   } catch (e) {}
 }
@@ -6691,17 +6748,14 @@ function __startRemoteReattach(call) {
       tries++;
       try {
         var live = (typeof callState !== 'undefined' && callState && (callState.agentCall === call || callState.inboundCall === call)) ? call : null;
-        if (!live || !callState.active || tries > 20) { try { clearInterval(__reattachTimer); } catch (e) {} __reattachTimer = null; return; }
+        if (!live || !callState.active || tries > 60) { try { clearInterval(__reattachTimer); } catch (e) {} __reattachTimer = null; return; }
         var audio = document.getElementById('remoteAudio');
         if (!audio) return;
         if (live.remoteStream && audio.srcObject !== live.remoteStream) {
           try { audio.srcObject = live.remoteStream; } catch (e) {}
         }
-        if (audio.srcObject && audio.paused && typeof audio.play === 'function') {
-          var p = audio.play();
-          if (p && p.catch) p.catch(function () {});
-        }
-        if (audio.srcObject && !audio.paused) { try { clearInterval(__reattachTimer); } catch (e) {} __reattachTimer = null; }
+        if (audio.srcObject && (audio.paused || audio.muted)) __playRemoteAudio(audio);
+        if (audio.srcObject && audio.srcObject === live.remoteStream && !audio.paused && !audio.muted) { try { clearInterval(__reattachTimer); } catch (e) {} __reattachTimer = null; }
       } catch (e) {}
     }, 500);
   } catch (e) {}
@@ -6980,6 +7034,7 @@ function __checkOutboundAnswerWatch() {
   __outboundAnswerWatch = null;
 }
 async function answerInboundCall() {
+  __primeRemoteAudio(); /* Dec 15: Answer tap unlocks mobile playout */
   var call = callState.inboundCall;
   if (!call) return;
   var legKey = __legKey(call);
@@ -7175,7 +7230,7 @@ async function ensureRtc(cfg) {
       // Dec 11: identity-checked — a stranger leg never steals the speaker.
       if (audio && call.remoteStream && __mayAttachRemote(call)) {
         if (audio.srcObject !== call.remoteStream) audio.srcObject = call.remoteStream;
-        if (audio.paused) { try { var p = audio.play(); if (p && p.catch) p.catch(function () {}); } catch (e2) {} }
+        __playRemoteAudio(audio);
       }
       // Track the newest Call object for every leg: the SDK can
       // replace the object under us (Attach), and the replacement is
@@ -7820,6 +7875,7 @@ async function onCallClick() {
 /* Dialer pod: dial whatever is in the pod's number box (defaults to the
    thread's number) from whichever of our numbers is picked. */
 async function onDialCallClick() {
+  __primeRemoteAudio(); /* Dec 15: unlock playout inside the tap gesture, before any await */
   if (callState.active) { await endCurrentCall(); return; }
   if (callDndOn()) { toast('DND is enabled for Calls & Voicemails — this contact is sealed. Unblock to call.'); return; }
   // Dec 4, 2026 — standalone dialer: no selectedThread gate. The pod
@@ -9111,7 +9167,7 @@ function init() {
   document.getElementById('dialKeypadToggle').addEventListener('click', function () {
     setDialKeypad(!state.dialKeypadOpen);
   });
-  document.getElementById('audioBtn').addEventListener('click', function () { connectAudioNow(true); });
+  document.getElementById('audioBtn').addEventListener('click', function () { __primeRemoteAudio(); connectAudioNow(true); });
   document.getElementById('callBoxEndBtn').addEventListener('click', function () { endCurrentCall(); });
   document.getElementById('qhCancelBtn').addEventListener('click', function () { __qhAnswer(false); });
   document.getElementById('qhAnywayBtn').addEventListener('click', function () { __qhAnswer(true); });

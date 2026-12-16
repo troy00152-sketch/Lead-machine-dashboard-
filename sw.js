@@ -13,6 +13,8 @@
  *   populated from the network on first use.
  *
  * Bump CACHE_NAME on any strategy change: activate deletes every old cache.
+ * v10 (Dec 15, 2026): phone one-way-audio fix — force fresh
+ * Conversations/Dialer on the phone PWA.
  * v9 (Nov 26, 2026): End Call button — a deploy must never again be
  * tested against a stale Conversations/Dialer page; bumping the cache
  * name forces every client onto the new worker + fresh pages. */
@@ -20,7 +22,7 @@
 // in sw-push.js so this file keeps only the caching strategy.
 importScripts('/sw-push.js');
 
-var CACHE_NAME = 'leadmachine-pwa-v9';
+var CACHE_NAME = 'leadmachine-pwa-v10';
 
 var PRECACHE_URLS = [
   '/manifest.webmanifest',

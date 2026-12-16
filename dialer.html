@@ -1810,9 +1810,18 @@ function __spkPickDevice(devices) {
   for (var j = 0; j < outs.length; j++) {
     if (/speaker|built-in|built in|macbook|internal/i.test(outs[j].label || '')) { spk = outs[j]; break; }
   }
-  if (!spk) {
+  /* Dec 15, 2026 — phone one-way audio: the old fallback picked the
+     first non-default output, which on Android is the EARPIECE (or an
+     unlabeled sink) — Paula heard Troy, Troy heard nothing at arm's
+     length. On mobile only route to a device that NAMES itself
+     speaker/built-in, else stay on the default output. Desktop keeps
+     the unlabeled-alternate fallback (Mac USB output, Dec 2). */
+  var __mobile = false;
+  try { __mobile = /Android|iPhone|iPad|Mobile/i.test((typeof navigator !== 'undefined' && navigator && navigator.userAgent) || ''); } catch (e) {}
+  if (!spk && !__mobile) {
     for (var k = 0; k < outs.length; k++) {
-      if (outs[k].deviceId && outs[k].deviceId !== 'default' && outs[k].deviceId !== 'communications') { spk = outs[k]; break; }
+      if (outs[k].deviceId && outs[k].deviceId !== 'default' && outs[k].deviceId !== 'communications'
+          && !/earpiece|headphone|headset|airpods|buds/i.test(outs[k].label || '')) { spk = outs[k]; break; }
     }
   }
   return spk;
@@ -1841,7 +1850,12 @@ function __spkApply() {
   var id = (__spk.on && __spk.deviceId) ? __spk.deviceId : '';
   try {
     var p = audio.setSinkId(id);
-    if (p && p.catch) p.catch(function () {});
+    if (p && p.catch) p.catch(function () {
+      /* Dec 15: a refused sink must never strand audio on a dead
+         output — fall back to the default sink and unmute/play. */
+      try { var q = audio.setSinkId(''); if (q && q.catch) q.catch(function () {}); } catch (e2) {}
+      try { audio.muted = false; audio.volume = 1; var r = audio.play(); if (r && r.catch) r.catch(function () {}); } catch (e3) {}
+    });
   } catch (e) { return Promise.resolve(false); }
   return Promise.resolve(true);
 }
@@ -2704,6 +2718,7 @@ function __checkOutboundAnswerWatch() {
   __outboundAnswerWatch = null;
 }
 async function answerInboundCall() {
+  __primeRemoteAudio(); /* Dec 15: Answer tap unlocks mobile playout */
   var call = state.inboundCall;
   if (!call) return;
   var legKey = __legKey(call);
@@ -4092,7 +4107,7 @@ function initListeners() {
   on('irishNumbersSaveBtn', 'click', function () { saveIrishNumbers(); });
   on('irishAccessBtn', 'click', function () { toggleIrishAccess(); });
   loadIrishAccess();
-  on('audioBtn', 'click', connectAudio);
+  on('audioBtn', 'click', function () { __primeRemoteAudio(); connectAudio(); });
   on('inboundAnswerBtn', 'click', function () { answerInboundCall(); });
   on('inboundDeclineBtn', 'click', function () { declineInboundCall(); });
   on('inboundEndBtn', 'click', function () { endManualCall(); });
