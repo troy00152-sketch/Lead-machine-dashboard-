@@ -73,12 +73,18 @@ const ID_RE = /^[a-z0-9][a-z0-9-]*$/;
 // Blobs, and every later seed fix was silently shadowed. Other
 // markets had no stored override, so they served the clean seeds.
 // FIX: cleanFirstTexts() now falls back to the base (seed) text for
-// any path whose stored value trips scanTemplate(), and strips a
-// stored "Reply OUT to opt out." line (that line is appended at
-// render time, never stored). The clean text is what gets served —
-// list, get, enroll, and tick all resolve through here — even while
-// the stale Blobs document still holds the old strings. The next
-// builder save / status flip rewrites the stored doc clean.
+// any path whose stored value trips scanTemplate(). A stored
+// "Reply OUT to opt out." line is KEPT (Dec 4, 2026 — Troy, Dec 2:
+// every first-text BODY must carry the opt-out line; the render-time
+// append is only the backstop, never the excuse). The Nov 28 version
+// stripped the line on every save/read, which made a builder edit
+// that added it silently revert — the save toasted success while the
+// stored copy kept the line-less text. renderFirstTextFrom /
+// renderFirstText still guard against a double append (/opt out/i),
+// so a stored line renders exactly once. The clean text is what gets
+// served — list, get, enroll, and tick all resolve through here —
+// even while the stale Blobs document still holds the old strings.
+// The next builder save / status flip rewrites the stored doc clean.
 const SPAM_TRIGGER_PATTERNS = [
   { re: /talk numbers/i, label: 'talk numbers' },
   { re: /sell as-is/i, label: 'sell as-is' },
@@ -145,15 +151,17 @@ function cleanWindow(w, base) {
   return { timezone: b.timezone || 'America/New_York', days, start, end };
 }
 // The opt-out line is appended at render time (renderFirstText /
-// renderFirstTextFrom) and must never live inside a stored template
-// field. Strip it if a stored value carries it.
-const STORED_OPT_OUT_RE = /\s*Reply OUT to opt out\.\s*$/i;
+// renderFirstTextFrom) when a stored template lacks it, and the
+// renderers never double-append (/opt out/i guard). A stored
+// template MAY carry the line (Troy, Dec 2) — it is stored verbatim
+// and rendered exactly once. Do NOT strip it here: stripping is what
+// made builder first-text edits silently revert (Dec 4, 2026).
 function cleanFirstTexts(ft, base) {
   const out = {};
   for (const p of PATHS) {
     const v = ft && typeof ft === 'object' ? ft[p] : undefined;
     let candidate = typeof v === 'string' ? v.slice(0, 1600) : (base && typeof base[p] === 'string' ? base[p] : '');
-    candidate = candidate.replace(STORED_OPT_OUT_RE, '').trim();
+    candidate = candidate.trim();
     // L14(1): a stored value that trips the spam scan never gets
     // served — fall back to the base (seed) text for that path.
     // This is what heals a stale pre-rewrite Blobs document: the
@@ -166,6 +174,18 @@ function cleanFirstTexts(ft, base) {
     out[p] = candidate;
   }
   return out;
+}
+// Follow-ups: days are LOCKED to the base cadence (30-180 on active
+// markets, none elsewhere); only the copy is builder-editable, and a
+// stored copy tripping the spam scan falls back to the seed copy.
+function cleanFollowUps(fu, base) {
+  const b = Array.isArray(base) ? base : [];
+  return b.map((step) => {
+    const hit = Array.isArray(fu) ? fu.find((f) => f && Number(f.day) === step.day) : null;
+    let text = hit && typeof hit.text === 'string' && hit.text.trim() ? hit.text.trim().slice(0, 1600) : step.text;
+    if (scanTemplate(text).length) text = step.text;
+    return { day: step.day, text };
+  });
 }
 function cleanDrip(v, base) {
   const n = Math.floor(Number(v));
@@ -188,6 +208,7 @@ function blankBase(id, raw) {
     opportunitySource: cleanStr(r.tag, 80, id),
     telnyxMarket: cleanStr(r.telnyxMarket, 80, id),
     firstTexts: { A: '', B: '', C: '', D: '', E: '' },
+    followUps: [],
   });
 }
 
@@ -205,6 +226,7 @@ function sanitizeWorkflow(input, base, defaultStatus) {
   def.window = cleanWindow(inp.window, base.window);
   def.settingsWindow = cleanWindow(inp.settingsWindow, base.settingsWindow || base.window);
   def.firstTexts = cleanFirstTexts(inp.firstTexts, base.firstTexts);
+  def.followUps = cleanFollowUps(inp.followUps, base.followUps);
   def.status = cleanStatus(inp.status, cleanStatus(base.status, defaultStatus || 'published'));
   return def;
 }
@@ -265,6 +287,13 @@ function renderFirstTextFrom(workflow, path, contact) {
   // A2P opt-out line on EVERY first text (Troy, Nov 25: "put reply out").
   // OUT is a recognized opt-out keyword in cc-bot-hook (seals the enrollment).
   return /opt out/i.test(body) ? body : body + ' Reply OUT to opt out.';
+}
+
+function renderFollowUpFrom(workflow, day, contact) {
+  if (!workflow) throw new Error('Unknown workflow');
+  const step = (workflow.followUps || []).find((f) => f.day === Number(day));
+  if (!step) throw new Error('Unknown follow-up day ' + day + ' for workflow ' + workflow.id);
+  return cfg.renderTemplate(step.text, contact);
 }
 
 // ---- persistence ----
@@ -379,6 +408,8 @@ module.exports = {
   resolveWorkflows,
   workflowByTagFrom,
   renderFirstTextFrom,
+  renderFollowUpFrom,
+  cleanFollowUps,
   blankBase,
   slugify,
   loadDefinitions,
