@@ -16,8 +16,25 @@
   }
   function legal(p) {
     var v = p && p.legalDescription;
-    return v ? { text: String(v), status: 'FOUND — source record, verify vs county before contract' }
-             : { text: 'NOT FOUND', status: 'NOT FOUND — never invented; pull county assessor/recorder before contract' };
+    if (v) return { text: String(v), status: p.legalStatus ||
+      ('FOUND — ' + (p.legalSource || 'source record') + ', verify vs recorded deed/title before contract') };
+    return { text: 'NOT FOUND', status: (p && p.legalStatus) ||
+      'NOT FOUND — never invented; pull county assessor/recorder before contract' };
+  }
+  /* Merge free county GIS result: county legal/APN wins (exact county
+     record), fills owner/mailing gaps. NOT FOUND never overwrites a
+     real legal already on the property record. */
+  function applyCountyLegal(p, cl) {
+    p = Object.assign({}, p || {});
+    if (!cl) return p;
+    if (cl.found && cl.legal && cl.legal !== 'NOT FOUND') {
+      p.legalDescription = cl.legal; p.legalSource = cl.source; p.legalStatus = cl.status;
+    } else if (!p.legalDescription && cl.status) p.legalStatus = cl.status;
+    if (cl.apn && !p.apn) p.apn = cl.apn;
+    if (cl.county && !p.county) p.county = cl.county;
+    if (cl.owner && !p.owner1) p.owner1 = cl.owner;
+    if (cl.mailing && !p.mailingAddress) p.mailingAddress = cl.mailing;
+    return p;
   }
   function median(a) {
     var s = a.slice().sort(function (x, y) { return x - y; });
@@ -295,6 +312,7 @@
   var TRACE_ROUTE = 'Trace route: PropertyReach Core 60K free trace only \u2014 no other skip-trace source.';
   var PI = { tier: tier, TRACE_ROUTE: TRACE_ROUTE, EXPANSION_TIERS: EXPANSION_TIERS, math: math, legal: legal, rank: rank, arvRange: arvRange,
              selectAnchors: selectAnchors, evaluate: evaluate, evaluateGemini: evaluateGemini, reconcile: reconcile,
+             applyCountyLegal: applyCountyLegal,
              isDistressed: isDistressed, normAddr: normAddr, editKey: editKey,
              saveEdit: saveEdit, loadEdit: loadEdit };
   g.PropertyIntelligence = PI;
@@ -370,6 +388,15 @@
           if (gev) ev = reconcile(ev, gev);
         } catch (e) { /* honest thin stands */ }
       }
+      /* Free county GIS legal/APN (Jefferson/Marion/Duval/Beaufort):
+         exact county legal or NOT FOUND, source shown. Never invented,
+         never overwrites a real legal with a NOT FOUND. */
+      try {
+        var cq = new URLSearchParams({ street: fields.street || '', city: fields.city || '',
+          state: fields.state || '', zip: fields.zip || '', county: fields.county || '' });
+        var cr = await fetch('/.netlify/functions/cc-county-legal?' + cq.toString());
+        p = applyCountyLegal(p, await cr.json());
+      } catch (e3) { /* honest NOT FOUND stands */ }
       var saved = store() ? loadEdit(store(), addr) : null;
       var repairs = saved && saved.repairs != null ? saved.repairs
                   : (q('piRepairs').value === '' ? 30000 : +q('piRepairs').value);
