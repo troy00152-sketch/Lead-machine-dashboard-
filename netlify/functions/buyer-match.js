@@ -10,7 +10,7 @@
 //     investorType: 'all'|'flipper'|'landlord',
 //     entityType: 'all'|'individual'|'entity',
 //     minProps, maxProps, minPortfolio, maxPortfolio, minAvg, maxAvg,
-//     excludeHighVolume: bool },
+//     excludeHighVolume: bool, hedgeFundOnly: bool },
 //     offset: 0-based index into the ranked list (default 0),
 //     limit: buyers per page, 1-100 (default 100) }
 // Pagination (Dec 11, 2026 — Troy: Buyer Match showed "top 100" with
@@ -191,8 +191,18 @@ function strategyScore(b) {
   return 5;
 }
 
+// HEDGE FUNDS (Troy, Dec 15, 2026): big portfolio / institutional
+// buyers separate behind their own button. Same definition as
+// index.html isHedgeFundBuyer: 100+ properties, OR 50+ properties
+// with $5M+ portfolio value.
+function isHedgeFundBuyer(b) {
+  const pc = Number(b && b.pc) || 0;
+  const pv = Number(b && b.pv) || 0;
+  return pc >= 100 || (pc >= 50 && pv >= 5000000);
+}
 function passesFilters(b, f) {
   if (!f) return true;
+  if (f.hedgeFundOnly && !isHedgeFundBuyer(b)) return false;
   if (f.excludeHighVolume && b.hv) return false;
   if (f.investorType === 'flipper' && !b.f) return false;
   if (f.investorType === 'landlord' && !b.l) return false;
@@ -270,6 +280,7 @@ exports.handler = async (event) => {
     verified: !!verified, verifiedHow: verified ? verified.how : '',
     portfolioCount: b.pc, portfolioValue: b.pv, avgPurchase: b.ap, flips: b.fl,
     isFlipper: !!b.f, isLandlord: !!b.l, isEntity: !!b.e, highVolume: !!b.hv,
+    hedgeFund: isHedgeFundBuyer(b),
     phones: b.ph.map(p => ({ phone: p[0], type: p[1], dnc: !!p[2] })),
     emails: b.em,
     mailingAddress: b.ma || '',
@@ -281,4 +292,4 @@ exports.handler = async (event) => {
 };
 
 // Offline checks (no network): node -e "const b=require('./buyer-match.js'); console.log(b._test.normalizeState('NC, NC'))"
-exports._test = { geoScore, normalizeState, normalizeCity, normalizeSubject, stateFromZip, stateFromCityData };
+exports._test = { geoScore, normalizeState, normalizeCity, normalizeSubject, stateFromZip, stateFromCityData, isHedgeFundBuyer, passesFilters };

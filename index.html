@@ -896,6 +896,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
             <div><label class="lbl">Your Asking Price ($) <span style="color:var(--muted);font-weight:400">— optional, defaults to the deal-room asking</span></label><input class="field" id="bmPrice" type="number" min="0" step="1000" placeholder="Enter asking price" /></div>
             <div style="display:flex;align-items:flex-end"><button class="btn primary" style="width:100%" onclick="runBuyerMatch()">🤖 Find Buyers</button></div>
           </div>
+          <div style="margin-bottom:12px"><button class="btn" id="bmHedgeBtn" aria-pressed="false" onclick="bmToggleHedgeFund()" title="Hedge funds only — big portfolio / institutional buyers: 100+ properties, or 50+ properties with $5M+ portfolio value. Separate from regular buyers.">🏦 Hedge Funds</button> <span style="font-size:12px;color:var(--muted)">Big portfolio / institutional buyers only — separate from regular buyers</span></div>
           <div id="bmPropSummary"></div>
           <details style="margin-top:6px">
             <summary style="cursor:pointer;font-size:13px;color:var(--accent);font-weight:600">🎛️ Buyer Filters</summary>
@@ -978,6 +979,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
             <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);white-space:nowrap;cursor:pointer" title="Show only ✅ Verified buyers">
               <input type="checkbox" id="mbVerifiedOnly" onchange="searchMasterBuyers()" style="width:16px;height:16px;accent-color:#22c55e" /> ✅ Verified only
             </label>
+            <button class="btn" id="mbHedgeBtn" aria-pressed="false" onclick="mbToggleHedgeFund()" title="Hedge funds only — big portfolio / institutional buyers: 100+ properties, or 50+ properties with $5M+ portfolio value. Separate from regular buyers.">🏦 Hedge Funds</button>
             <button class="btn primary" onclick="searchMasterBuyers()">🔍 Search</button>
           </div>
           <div style="display:flex;gap:8px;margin-bottom:12px;align-items:center;flex-wrap:wrap">
@@ -4314,6 +4316,40 @@ function bmParseAddress(a){
 /* Buyer Match pagination helpers — same "← Prev / Next →" pattern as
    Master Buyers (renderMasterBuyers). The server ranks once and slices
    by offset, so every page is the next 100 in the same ranking order. */
+/* HEDGE FUNDS (Troy, Dec 15, 2026): big portfolio / institutional
+   buyers kept SEPARATE behind their own button in Buyer Match and
+   Master Buyers — never mixed into the regular buyer list when the
+   button is on. One definition everywhere (client + buyer-match.js):
+   100+ properties, OR 50+ properties with $5M+ portfolio value. */
+let bmHedgeOnly = false;
+let mbHedgeOnly = false;
+function isHedgeFundBuyer(b){
+  const pc = Number(b && (b.pc != null ? b.pc : b.portfolioCount)) || 0;
+  const pv = Number(b && (b.pv != null ? b.pv : b.portfolioValue)) || 0;
+  return pc >= 100 || (pc >= 50 && pv >= 5000000);
+}
+function hedgeFundBadge(b){
+  if(!isHedgeFundBuyer(b)) return '';
+  return ' <span title="HEDGE FUND — big portfolio / institutional buyer (100+ properties, or 50+ with $5M+ portfolio)" style="display:inline-flex;align-items:center;gap:4px;background:linear-gradient(135deg,#7c3aed,#2563eb);color:#fff;font-weight:900;font-size:13px;padding:2px 10px;border-radius:999px;vertical-align:middle">🏦 HEDGE FUND</span>';
+}
+function hedgeBtnSync(id, on){
+  const btn = document.getElementById(id); if(!btn) return;
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  btn.className = on ? 'btn primary' : 'btn';
+  btn.textContent = on ? '🏦 Hedge Funds: ON' : '🏦 Hedge Funds';
+}
+function bmToggleHedgeFund(){
+  bmHedgeOnly = !bmHedgeOnly;
+  hedgeBtnSync('bmHedgeBtn', bmHedgeOnly);
+  if(bmHedgeOnly){ const ex = document.getElementById('bmFExclHv'); if(ex) ex.checked = false; }
+  const addr = document.getElementById('bmAddress');
+  if(addr && addr.value.trim()) runBuyerMatch();
+}
+function mbToggleHedgeFund(){
+  mbHedgeOnly = !mbHedgeOnly;
+  hedgeBtnSync('mbHedgeBtn', mbHedgeOnly);
+  searchMasterBuyers();
+}
 function bmReadFilters(){
   return {
     investorType: document.getElementById('bmFInvestor').value,
@@ -4325,6 +4361,7 @@ function bmReadFilters(){
     minPortfolio: document.getElementById('bmFMinPort').value || undefined,
     maxPortfolio: document.getElementById('bmFMaxPort').value || undefined,
     excludeHighVolume: document.getElementById('bmFExclHv').checked,
+    hedgeFundOnly: bmHedgeOnly,
   };
 }
 function bmFiltersKey(){ return JSON.stringify(bmReadFilters()); }
@@ -4450,7 +4487,7 @@ async function runBuyerMatch(prefill, page){
       return `<div class="card" data-bm-card="${i}" data-bm-phone="${ph10}" style="display:flex;gap:14px;align-items:center;padding:12px 14px;margin-bottom:10px;cursor:pointer" onclick="openBuyerProfile(${i})">
         <div style="flex-shrink:0">${bmRing(b.score)}</div>
         <div style="flex:1;min-width:0">
-          <div style="font-weight:700;font-size:15px">${esc(b.name)}</div>
+          <div style="font-weight:700;font-size:15px">${esc(b.name)}${hedgeFundBadge(b)}</div>
           <div style="color:var(--muted);font-size:12px;text-transform:capitalize">${esc(b.city||'')}${b.state?', ':''}${esc(b.state||'')} ${esc(b.zip||'')}</div>
           <div style="margin-top:4px">${bmBadges(b)}</div>
           <div id="bmMark-${i}"></div>
@@ -5216,6 +5253,11 @@ function mbVerifiedBadge(b){
   // TOP TIER buyers (Troy, Dec 15, 2026): big green-yellow check so top
   // tier is visible at a glance. Jakob Mahler / Jet Estate offered $40K
   // on Brenda's house — first top-tier mark.
+  // CALL THESE FIRST (Troy, Dec 15, 2026): five fresh Jacksonville buyers
+  // Troy has not called — click and call tomorrow.
+  if(['9045775117','9045098770','9042261129','9045252114','9047075275'].includes(mbDigits(b.p))){
+    return ' <span title="CALL THESE FIRST — fresh Jacksonville buyer, not called yet" style="display:inline-flex;align-items:center;gap:4px;background:#22c55e;color:#052e16;font-weight:900;font-size:15px;padding:2px 10px;border-radius:999px;vertical-align:middle">📞 CALL THESE FIRST</span>';
+  }
   if(mbDigits(b.p) === '9048590568'){
     return ' <span title="TOP TIER BUYER — Jakob Mahler (Jet Estate), offered $40,000 on 2224 W 44th St" style="display:inline-flex;align-items:center;gap:4px;background:linear-gradient(135deg,#22c55e,#eab308);color:#052e16;font-weight:900;font-size:15px;padding:2px 10px;border-radius:999px;vertical-align:middle">✔ TOP TIER</span>';
   }
@@ -5388,6 +5430,10 @@ async function searchMasterBuyers(){
   if(verifiedOnly){
     results = results.filter(b => vmap[mbDigits(b.p)]);
   }
+  if(mbHedgeOnly){
+    results = results.filter(b => isHedgeFundBuyer(b));
+    results = results.slice().sort((a,b) => ((b.pc||0) - (a.pc||0)) || ((b.pv||0) - (a.pv||0)));
+  }
   if(landOnly){
     /* Land investors: name contains 'land' (Land Trust, Land Co, etc.) + phone on file.
        Excludes 'landlord' name matches that aren't land-focused. */
@@ -5483,7 +5529,7 @@ function renderMasterBuyers(results){
     const propsCell = (typeof BuyerDetail !== 'undefined')
       ? (BuyerDetail.count(b.pc) + ' · ' + BuyerDetail.shortMoney(b.pv))
       : ((b.pc||0) + ' · ' + (b.pv ? '$' + Math.round(b.pv/1000) + 'K' : '—'));
-    html += `<tr id="mbRow-${ri}" data-mb-phone="${mbDigits(b.p)}" style="border-bottom:1px solid var(--line)"><td style="padding:8px">${mbScoreBadge(b)}</td><td style="padding:8px"><span style="cursor:pointer;color:#00d4ff" onclick="mbOpenDetail(${gi})" title="Open buyer detail">${esc(b.n||'—')}</span>${mbVerifiedBadge(b)}${pills ? ' ' + pills : ''}<span class="mb-called-slot"></span></td><td style="padding:8px">${b.p?esc(formatPhone(b.p)):'—'}</td><td style="padding:8px">${esc(buyBox||'—')}</td><td style="padding:8px">${flipsCell}</td><td style="padding:8px">${esc(b.c||'—')}</td><td style="padding:8px">${esc(b.s||'—')}</td><td style="padding:8px;white-space:nowrap">${propsCell}</td><td style="padding:8px"><button class="btn small" onclick="mbOpenDetail(${gi})" title="Open buyer detail">👁 View</button></td></tr>`;
+    html += `<tr id="mbRow-${ri}" data-mb-phone="${mbDigits(b.p)}" style="border-bottom:1px solid var(--line)"><td style="padding:8px">${mbScoreBadge(b)}</td><td style="padding:8px"><span style="cursor:pointer;color:#00d4ff" onclick="mbOpenDetail(${gi})" title="Open buyer detail">${esc(b.n||'—')}</span>${mbVerifiedBadge(b)}${hedgeFundBadge(b)}${pills ? ' ' + pills : ''}<span class="mb-called-slot"></span></td><td style="padding:8px">${b.p?esc(formatPhone(b.p)):'—'}</td><td style="padding:8px">${esc(buyBox||'—')}</td><td style="padding:8px">${flipsCell}</td><td style="padding:8px">${esc(b.c||'—')}</td><td style="padding:8px">${esc(b.s||'—')}</td><td style="padding:8px;white-space:nowrap">${propsCell}</td><td style="padding:8px"><button class="btn small" onclick="mbOpenDetail(${gi})" title="Open buyer detail">👁 View</button></td></tr>`;
   }
   html += '</tbody></table>';
   box.innerHTML = html;
