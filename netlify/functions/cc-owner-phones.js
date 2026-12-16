@@ -12,6 +12,8 @@ try { blobs = require('@netlify/blobs'); } catch (e) { blobs = null; }
 
 const ENROLL_STORE = 'cc-enrollments';
 const LIST_CAP = 3000;
+// Single trace-route wording everywhere. PropertyReach Core 60K ONLY.
+const TRACE_ROUTE = 'Trace route: PropertyReach Core 60K free trace only \u2014 no other skip-trace source.';
 
 function norm(s) {
   return String(s || '').toLowerCase()
@@ -84,10 +86,12 @@ function matchContacts(contacts, query) {
     }
   }
   const rank = { High: 3, Medium: 2, Low: 1 };
-  const phones = [...byPhone.values()].sort((a, b) =>
+  // MOBILE ONLY (Troy Dec 15): landlines never surface for outreach.
+  // Unknown type stays visible but is NOT text-lane eligible.
+  const phones = [...byPhone.values()].filter(p => p.type !== 'Landline').sort((a, b) =>
     (rank[b.confidence] - rank[a.confidence]) ||
     ((a.type === 'Mobile' ? 0 : 1) - (b.type === 'Mobile' ? 0 : 1)));
-  phones.forEach((p, i) => { p.primary = i === 0; });
+  phones.forEach((p, i) => { p.primary = i === 0; p.textingEligible = p.type === 'Mobile' && !p.dnc && !p.badNumber; });
   return phones;
 }
 
@@ -119,8 +123,8 @@ exports.handler = async (event) => {
     }
     const phones = matchContacts(contacts, q);
     return json(200, { phones, count: phones.length, scanned: contacts.length,
-      note: phones.length ? 'Phones already in Command Center — no new trace run.'
-        : 'No phones in Command Center for this property yet. Trace route: PropertyReach Core 60K free trace, then import — no other skip-trace source.' });
+      note: phones.length ? 'Mobile phones already in Command Center \u2014 no new trace run. Landlines excluded (mobile only).'
+        : 'No mobile phones in Command Center for this property yet. ' + TRACE_ROUTE + ' Then import.' });
   } catch (e) { return json(500, { error: 'Phone lookup failed: ' + e.message }); }
 };
-module.exports = { matchContacts, norm, digits, phoneType, handler: exports.handler };
+module.exports = { matchContacts, norm, digits, phoneType, TRACE_ROUTE, handler: exports.handler };
