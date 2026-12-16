@@ -368,11 +368,16 @@ function getCacheStore(event) {
 }
 
 async function cacheRead(event, key) {
-  if (_memCache.has(key)) return _memCache.get(key);
+  if (_memCache.has(key)) {
+    const v = _memCache.get(key);
+    if (v && v._cachedAt && Date.now() - v._cachedAt > 30 * 864e5) { _memCache.delete(key); return null; }
+    return v;
+  }
   const s = getCacheStore(event);
   if (!s) return null;
   try {
     const v = await s.get(key, { type: 'json' });
+    if (v && v._cachedAt && Date.now() - v._cachedAt > 30 * 864e5) return null; /* 30d TTL */
     if (v && typeof v === 'object') {
       _memCache.set(key, v);
       return v;
@@ -382,6 +387,7 @@ async function cacheRead(event, key) {
 }
 
 async function cacheWrite(event, key, body) {
+  if (body && typeof body === 'object' && !body._cachedAt) body._cachedAt = Date.now();
   _memCache.set(key, body);
   const s = getCacheStore(event);
   if (!s) return;
@@ -896,7 +902,7 @@ function screenCachedComps(body) {
     const prot = r => !!(r.starred || r.inBest || r.disposition === 'best' || r.disposition === 'exact' || r.disposition === 'fallback');
     const out = Object.assign({}, body, { comps: Object.assign({}, c) });
     out.comps.allSales = screenContextRows(c.allSales, ref, prot);
-    if (Array.isArray(c.excluded)) out.comps.excluded = screenContextRows(c.excluded, ref, () => false);
+    if (Array.isArray(c.excluded)) out.comps.excluded = screenContextRows(c.excluded, ref, r => /flagged transfer/.test(String(r.reason || '')));
     if (Array.isArray(c.upperPocket)) out.comps.upperPocket = screenContextRows(c.upperPocket, ref, () => false);
     return out;
   } catch (e) { return body; }
@@ -1527,7 +1533,7 @@ function shapeCompsResult(res, returnedCount) {
     excluded: screenContextRows(res.excluded.map(e => Object.assign({}, compOut(e.comp), {
       starred: false,
       reason: e.reason,
-    })), contextReferenceMedian(res), () => false),
+    })), contextReferenceMedian(res), r => /flagged transfer/.test(String(r.reason || ''))),
     upperPocket: screenContextRows((res.upperPocket || []).map(c => Object.assign({}, compOut(c), { starred: false, disposition: 'context' })), contextReferenceMedian(res), () => false),
     asIsAnchor: res.asIsAnchor ? Object.assign({}, compOut(res.asIsAnchor), { starred: false, disposition: 'context' }) : null,
     unverified: [],
@@ -1540,6 +1546,39 @@ function shapeCompsResult(res, returnedCount) {
       reason: c.distressedReason || 'distressed/as-is context — never anchors ARV',
     })), contextReferenceMedian(res), () => false),
   };
+}
+
+/* SUBJECT IDENTITY (deep audit Dec 16): upstream lookup is
+   street+state only — a same-street house in another city could
+   supply subject/legal/APN/comps-center (Brenda wrong-parcel
+   class). Returned record must agree on street tokens, city,
+   state and ZIP (each when both known) or it is NOT the house:
+   never priced, never cached. */
+function canonAddrToks(x) {
+  const M = { west: 'w', east: 'e', north: 'n', south: 's', street: 'st', avenue: 'ave',
+    road: 'rd', drive: 'dr', lane: 'ln', place: 'pl', court: 'ct', boulevard: 'blvd' };
+  return String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
+    .filter(Boolean).map(t => M[t] || t);
+}
+function subjectMatchesInput(property, parsed) {
+  if (!property || !parsed) return false;
+  const norm = x => String(x || '').toUpperCase().replace(/[^A-Z ]/g, '').trim();
+  if (parsed.state && property.state && norm(parsed.state) !== norm(property.state)) return false;
+  const pz = String(parsed.zip || '').replace(/\D/g, '').slice(0, 5);
+  const rz = String(property.zipCode || '').replace(/\D/g, '').slice(0, 5);
+  if (pz && rz && pz !== rz) return false;
+  if (parsed.city && property.city && norm(parsed.city) !== norm(property.city)) return false;
+  const want = canonAddrToks(parsed.street);
+  const got = canonAddrToks(String(property.address || '').split(',')[0]);
+  if (want.length && got.length) {
+    if (want[0] !== got[0]) return false;
+    if (!want.every(t => got.includes(t))) return false;
+    const dirs = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
+    const wd = want.find(t => dirs.includes(t)), gd = got.find(t => dirs.includes(t));
+    if (wd && gd && wd !== gd) return false;
+    if (wd && !gd) return false;
+  }
+  return true;
 }
 
 /* ---------------- handler ---------------- */
@@ -1595,12 +1634,16 @@ exports.handler = async (event) => {
     });
   }
 
-  const key = cacheKeyFor(input.address);
+  const key = cacheKeyFor(input.address) +
+    (input.beds != null ? '|beds' + input.beds : '') +
+    (input.baths != null ? '|baths' + input.baths : '');
   const cached = await cacheRead(event, key);
-  if (cached) {
+  if (cached && subjectMatchesInput(cached.property, parsed)) {
     console.log('[realie-comps] cache hit address=' + input.address);
+    if (!cached._cachedAt) await cacheWrite(event, key, cached);
     return json(200, corsHeaders, Object.assign({}, screenCachedComps(cached), { cached: true, tokensSpent: 0 }));
   }
+  if (cached) console.log('[realie-comps] cache REJECTED wrong-parcel address=' + input.address);
 
   try {
     // ---- Step 1: subject record (1 token on success).
@@ -1614,6 +1657,11 @@ exports.handler = async (event) => {
       return json(404, corsHeaders, { source: 'realie', error: 'not_found' });
     }
     const mapped = mapRealieSubject(prop, input, input.address);
+    if (!subjectMatchesInput(mapped.property, parsed)) {
+      console.log('[realie-comps] subject REJECTED wrong-parcel input=' + input.address +
+        ' returned=' + (mapped.property.address || '?') + ' ' + (mapped.property.city || '') + ' ' + (mapped.property.zipCode || ''));
+      return json(404, corsHeaders, { source: 'realie', error: 'not_found', code: 'wrong_parcel_rejected' });
+    }
     const { property, subject } = mapped;
     const { audit, missingFields } = buildFieldAudit(property, mapped.bathsFromExisting, mapped.bedsFromExisting);
     const vendorVal = (prop.realieValuation && prop.realieValuation.comp) || {};
@@ -1794,6 +1842,7 @@ exports._test = {
   allSalesOut,
   screenContextRows,
   screenCachedComps,
+  subjectMatchesInput,
   contextReferenceMedian,
   mapUpstreamError,
   _setStore(store) { _storeOverride = store; },

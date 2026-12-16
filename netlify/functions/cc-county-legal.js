@@ -10,54 +10,86 @@ const PROVIDERS = {
     county: 'Jefferson County, AL', source: 'Jefferson County AL GIS (jccgis.jccal.org) Basemap Parcels',
     url: 'https://jccgis.jccal.org/server/rest/services/Basemap/Parcels/MapServer/0/query',
     outFields: 'ParcelNo,PID,PARCELID,Legal_Desc,OWNERNAME,ADDR_APR,Bldg_Number,Street_Name,Street_Type,Street_Dir,Property_City,ZIP,SUBDIV_NAME,LegalRemarks',
-    where: q => [`Bldg_Number='${q.num}' AND UPPER(Street_Name) LIKE '%${q.core}%'`],
+    /* Bldg_Number is NUMERIC and Street_Name space-padded: quoted
+       number / UPPER() LIKE fails live ("Unable to complete
+       operation") — numeric + prefix LIKE is the working form. */
+    where: q => [`Bldg_Number=${+q.num} AND Street_Name LIKE '${q.core}%'`],
     parse: a => ({ apn: clean(a.ParcelNo) || clean(a.PARCELID), legal: clean(a.Legal_Desc),
-      owner: clean(a.OWNERNAME), address: clean(a.ADDR_APR), city: clean(a.Property_City), zip: clean(a.ZIP),
+      owner: clean(a.OWNERNAME),
+      address: clean(a.ADDR_APR) || [clean(a.Bldg_Number), clean(a.Street_Name), clean(a.Street_Type), clean(a.Street_Dir)].filter(Boolean).join(' '),
+      city: clean(a.Property_City), zip: clean(a.ZIP),
       subdivision: clean(a.SUBDIV_NAME), remarks: clean(a.LegalRemarks) }),
   },
   marion: {
     county: 'Marion County, IN', source: 'Marion County IN GIS (gis.indy.gov) MapIndyProperty Parcel',
     url: 'https://gis.indy.gov/server/rest/services/MapIndy/MapIndyProperty/MapServer/10/query',
-    outFields: 'STATEPARCELNUMBER,PARCEL_C,LEGAL_DESCRIPTION_,FULLOWNERNAME,OWNERADDRESS,OWNERCITY,OWNERSTATE,OWNERZIP,STNUMBER,FULL_STNAME,CITY,ZIPCODE,LOTNUM,BLOCK',
-    where: q => [`STNUMBER='${q.num}' AND UPPER(FULL_STNAME) LIKE '%${q.core}%'`],
+    outFields: 'STATEPARCELNUMBER,PARCEL_C,LEGAL_DESCRIPTION_,FULLOWNERNAME,OWNERADDRESS,OWNERCITY,OWNERSTATE,OWNERZIP,STNUMBER,PRE_DIR,STREET_NAME,SUFFIX,SUF_DIR,FULL_STNAME,CITY,ZIPCODE,LOTNUM,BLOCK',
+    where: q => [`STNUMBER='${q.num}' AND UPPER(STREET_NAME) LIKE '${q.core}%'`],
     parse: a => ({ apn: clean(a.STATEPARCELNUMBER) || clean(a.PARCEL_C), legal: clean(a.LEGAL_DESCRIPTION_),
       owner: clean(a.FULLOWNERNAME),
       mailing: [clean(a.OWNERADDRESS), clean(a.OWNERCITY), clean(a.OWNERSTATE), clean(a.OWNERZIP)].filter(Boolean).join(', ') || null,
-      address: [clean(a.STNUMBER), clean(a.FULL_STNAME)].filter(Boolean).join(' '), city: clean(a.CITY), zip: clean(a.ZIPCODE) }),
+      /* FULL_STNAME drops the directional ("STATE AVE" for S State):
+         rebuild with PRE_DIR/SUF_DIR so N vs S can never cross-match. */
+      address: [clean(a.STNUMBER), clean(a.PRE_DIR), clean(a.STREET_NAME) || clean(a.FULL_STNAME),
+        clean(a.STREET_NAME) ? clean(a.SUFFIX) : null, clean(a.SUF_DIR)].filter(Boolean).join(' '),
+      city: clean(a.CITY), zip: clean(a.ZIPCODE) }),
   },
   duval: {
     county: 'Duval County, FL', source: 'Duval County / City of Jacksonville GIS (maps.coj.net) CityBiz Parcels',
     url: 'https://maps.coj.net/coj/rest/services/CityBiz/Parcels/MapServer/0/query',
-    outFields: 'RE,LEGAL1,LEGAL2,LEGAL3,LEGAL4,LEGAL5,LNAMEOWNER,STREET_NO,ST_NAME,ADDRCITY,ZIPCODE,MAILADDR1,MAILCITY,MAILSTATE,MAILZIP',
-    where: q => [`STREET_NO='${q.num}' AND UPPER(ST_NAME) LIKE '%${q.core}%'`,
-                 `STREET_NO=${+q.num} AND UPPER(ST_NAME) LIKE '%${q.core}%'`],
-    parse: a => ({ apn: clean(a.RE),
+    outFields: 'RE,LEGAL1,LEGAL2,LEGAL3,LEGAL4,LEGAL5,LNAMEOWNER,STREET_NO,ST_DIR,ST_NAME,ST_TYPE,ADDRCITY,ZIPCODE,MAILADDR1,MAILCITY,MAILSTATE,MAILZIP',
+    where: q => [`STREET_NO='${q.num}' AND UPPER(ST_NAME) LIKE '${q.core}%'`],
+    /* RE comes back "086329 0000" — Troy/county form is 086329-0000.
+       ST_NAME alone is just "44TH": ST_DIR/ST_TYPE carry W/ST, and
+       dropping them let a wrong-direction parcel match Brenda. */
+    parse: a => ({ apn: (clean(a.RE) || '').replace(/^(\d{6})\s+(\d{4})$/, '$1-$2') || null,
       legal: [a.LEGAL1, a.LEGAL2, a.LEGAL3, a.LEGAL4, a.LEGAL5].map(clean).filter(Boolean).join(' ') || null,
       owner: clean(a.LNAMEOWNER),
       mailing: [clean(a.MAILADDR1), clean(a.MAILCITY), clean(a.MAILSTATE), clean(a.MAILZIP)].filter(Boolean).join(', ') || null,
-      address: [clean(a.STREET_NO), clean(a.ST_NAME)].filter(Boolean).join(' '), city: clean(a.ADDRCITY), zip: clean(a.ZIPCODE) }),
+      address: [clean(a.STREET_NO), clean(a.ST_DIR), clean(a.ST_NAME), clean(a.ST_TYPE)].filter(Boolean).join(' '),
+      city: clean(a.ADDRCITY), zip: clean(a.ZIPCODE) }),
   },
   beaufort: {
     county: 'Beaufort County, NC', source: 'Beaufort County NC parcels via NC OneMap (services.nconemap.gov) NC1Map_Parcels',
     url: 'https://services.nconemap.gov/secure/rest/services/NC1Map_Parcels/MapServer/1/query',
-    outFields: 'parno,legdecfull,ownname,siteadd,mailadd,mcity,mstate,mzip,cntyname',
-    where: q => [`cntyname='Beaufort' AND UPPER(siteadd) LIKE '%${q.num}%${q.core}%'`],
-    parse: a => ({ apn: clean(a.parno), legal: clean(a.legdecfull), owner: clean(a.ownname),
+    outFields: 'parno,legdecfull,ownname,siteadd,scity,szip,mailadd,mcity,mstate,mzip,cntyname',
+    where: q => [`cntyname='Beaufort' AND UPPER(siteadd) LIKE '${q.num} %${q.core}%'`],
+    /* parno now arrives county-prefixed ("37013_5668-46-3822"):
+       strip the prefix so APN matches the county form. */
+    parse: a => ({ apn: (clean(a.parno) || '').replace(/^\d+_/, '') || null, legal: clean(a.legdecfull), owner: clean(a.ownname),
       mailing: [clean(a.mailadd), clean(a.mcity), clean(a.mstate), clean(a.mzip)].filter(Boolean).join(', ') || null,
-      address: clean(a.siteadd) }),
+      address: clean(a.siteadd), city: clean(a.scity), zip: clean(a.szip) }),
   },
 };
 
 function clean(v) { const s = String(v == null ? '' : v).replace(/\s+/g, ' ').trim(); return s || null; }
 function escSql(s) { return String(s || '').replace(/'/g, "''").replace(/[%_]/g, ''); }
-/* Street core token for LIKE: first non-directional, non-suffix token.
-   "7122 2nd Ave S" -> num 7122 core 2ND ; "2224 W 44th St" -> 44TH */
+const DIRS = new Set(['N', 'S', 'E', 'W', 'NE', 'NW', 'SE', 'SW',
+  'NORTH', 'SOUTH', 'EAST', 'WEST', 'NORTHEAST', 'NORTHWEST', 'SOUTHEAST', 'SOUTHWEST']);
+const DIR_ABBR = { NORTH: 'N', SOUTH: 'S', EAST: 'E', WEST: 'W',
+  NORTHEAST: 'NE', NORTHWEST: 'NW', SOUTHEAST: 'SE', SOUTHWEST: 'SW' };
+const SUFFIXES = { ST: 'ST', STREET: 'ST', AVE: 'AVE', AVENUE: 'AVE', RD: 'RD', ROAD: 'RD',
+  DR: 'DR', DRIVE: 'DR', LN: 'LN', LANE: 'LN', PL: 'PL', PLACE: 'PL', CT: 'CT', COURT: 'CT',
+  BLVD: 'BLVD', BOULEVARD: 'BLVD', HWY: 'HWY', HIGHWAY: 'HWY', CIR: 'CIR', CIRCLE: 'CIR',
+  TER: 'TER', TERRACE: 'TER', TRL: 'TRL', TRAIL: 'TRL', WAY: 'WAY', PKWY: 'PKWY', PARKWAY: 'PKWY' };
+/* Parse house number + directional + ALL street-name tokens + suffix.
+   "7122 2nd Ave S" -> 7122 / dir S / [2ND] / AVE
+   "2224 W 44th St" -> 2224 / dir W / [44TH] / ST
+   Directional/suffix used to be DROPPED, so 2224 E 44th (or a
+   same-number parcel in another ZIP) could supply Brenda's legal. */
 function parseStreet(street) {
   const toks = String(street || '').toUpperCase().replace(/[^A-Z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
   const num = toks.find(t => /^\d+$/.test(t)) || '';
-  const skip = new Set(['N','S','E','W','NE','NW','SE','SW','ST','STREET','AVE','AVENUE','RD','ROAD','DR','DRIVE','LN','LANE','PL','PLACE','CT','COURT','BLVD','HWY','CIR','TER','TRL','WAY']);
-  const core = toks.find(t => t !== num && !skip.has(t)) || '';
-  return { num, core: escSql(core) };
+  let dir = '', suffix = '';
+  const name = [];
+  for (const t of toks) {
+    if (t === num && !name.length && !dir) continue;
+    if (DIRS.has(t) && !dir) { dir = DIR_ABBR[t] || t; continue; }
+    if (SUFFIXES[t] && !suffix) { suffix = SUFFIXES[t]; continue; }
+    if (/^\d+$/.test(t) && name.length) continue; /* unit-ish tail */
+    name.push(t);
+  }
+  return { num, core: escSql(name[0] || ''), name, dir, suffix };
 }
 function route(q) {
   const st = String(q.state || '').toUpperCase().trim();
@@ -68,13 +100,49 @@ function route(q) {
   if (county.includes('beaufort') || (st === 'NC' && /washington|belhaven|bath|chocowinity|aurora|pantego/.test(city))) return 'beaufort';
   return null;
 }
-function normAddr(s) {
-  return String(s || '').toUpperCase().replace(/\b(STREET|ST)\b/g, 'ST').replace(/\b(AVENUE|AVE)\b/g, 'AVE')
-    .replace(/\b(ROAD|RD)\b/g, 'RD').replace(/[^A-Z0-9]+/g, ' ').trim();
+function addrToks(s) {
+  return String(s || '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean)
+    .map(t => DIR_ABBR[t] || SUFFIXES[t] || t);
 }
-function exactMatch(rec, q) {
-  const a = normAddr(rec.address), toks = a.split(' ');
-  return !!q.num && toks.includes(q.num) && (!q.core || toks.some(t => t.includes(q.core) || q.core.includes(t)));
+/* EXACT county match — every leg must agree, token-for-token:
+   house number equal (not substring: 2224 != 12224, 44TH != 144TH),
+   ALL street-name tokens present, directional equal when the query
+   has one (W 44th != E 44th; a record with no directional does NOT
+   satisfy a directional query), suffix equal when both known, and
+   ZIP equal when both known (32209 != 32208). Anything less is
+   NOT FOUND, never a wrong-parcel legal/APN on a contract. */
+function exactMatch(rec, q, query) {
+  if (!q.num || !q.name || !q.name.length) return false;
+  const toks = addrToks(rec.address);
+  if (!toks.length || toks[0] !== q.num) return false;
+  if (q.dir && !toks.includes(q.dir)) return false;
+  const recSuffix = toks.find(t => Object.values(SUFFIXES).includes(t));
+  /* Query suffix must be PRESENT and equal on the record:
+     44th St != 44th Ave, and a suffix-less record cannot
+     confirm a suffixed query. */
+  if (q.suffix && recSuffix !== q.suffix) return false;
+  /* Street-name tokens EXACT sequence (deep audit Dec 16):
+     "State" must not match "State Line", "Cherry" must not
+     match "Cherry Run" unless the query said both. Unit
+     designators (APT 2) are stripped, nothing else is. */
+  const recName = [];
+  for (let i = 1; i < toks.length; i++) {
+    const t = toks[i];
+    if (['APT', 'UNIT', 'STE', 'SUITE'].includes(t)) break;
+    if (DIRS.has(t) || Object.values(SUFFIXES).includes(t)) continue;
+    recName.push(t);
+  }
+  if (recName.join(' ') !== q.name.join(' ')) return false;
+  const qzip = String((query && query.zip) || '').replace(/\D/g, '').slice(0, 5);
+  const rzip = String(rec.zip || '').replace(/\D/g, '').slice(0, 5);
+  if (qzip && rzip && qzip !== rzip) return false;
+  /* City must agree when both known: same street/number in
+     another city in the county (Baldwin vs Jacksonville)
+     must never supply the legal when ZIP was omitted. */
+  const qcity = String((query && query.city) || '').toUpperCase().replace(/[^A-Z ]/g, '').trim();
+  const rcity = String(rec.city || '').toUpperCase().replace(/[^A-Z ]/g, '').trim();
+  if (qcity && rcity && qcity !== rcity) return false;
+  return true;
 }
 
 async function lookup(query, fetchFn) {
@@ -90,7 +158,7 @@ async function lookup(query, fetchFn) {
   for (const where of prov.where(ps)) {
     const url = prov.url + '?where=' + encodeURIComponent(where) +
       '&outFields=' + encodeURIComponent(prov.outFields) +
-      '&returnGeometry=false&f=json&resultRecordCount=10';
+      '&returnGeometry=false&f=json&resultRecordCount=200';
     try {
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
@@ -102,15 +170,21 @@ async function lookup(query, fetchFn) {
       if (features.length) break;
     } catch (e) { lastErr = e.message; }
   }
-  const recs = features.map(x => prov.parse(x.attributes || {})).filter(r => exactMatch(r, ps));
+  /* Truncated result set could hide a second matching parcel:
+     never guess legal/APN off a partial county answer. */
+  if (features.length >= 200) return { found: false, legal: 'NOT FOUND', apn: null, county: prov.county, source: prov.source,
+    status: 'NOT FOUND — county GIS returned a truncated parcel set for this address; resolve APN with county/title, never guessed' };
+  const recs = features.map(x => prov.parse(x.attributes || {})).filter(r => exactMatch(r, ps, query));
   const byApn = new Map();
-  for (const r of recs) byApn.set(String(r.apn || r.legal || r.address), r);
+  /* Dedupe on APN+legal+address: same APN with DIFFERENT legal
+     is ambiguity (NOT FOUND), never last-row-wins wrong legal. */
+  for (const r of recs) byApn.set([r.apn || '', r.legal || '', r.address || ''].join('|'), r);
   const uniq = [...byApn.values()];
   if (!uniq.length) return { found: false, legal: 'NOT FOUND', apn: null, county: prov.county, source: prov.source,
     status: 'NOT FOUND in ' + prov.source + (lastErr ? ' (' + lastErr + ')' : '') + ' — never invented; verify county assessor/recorder before contract' };
-  if (uniq.length > 1 && new Set(uniq.map(r => r.legal)).size > 1)
+  if (uniq.length > 1 && (new Set(uniq.map(r => r.legal)).size > 1 || new Set(uniq.map(r => r.apn)).size > 1))
     return { found: false, legal: 'NOT FOUND', apn: null, county: prov.county, source: prov.source, ambiguous: uniq.length,
-      status: 'NOT FOUND — ' + uniq.length + ' county parcels match this address with different legals; resolve APN with county/title, never guessed' };
+      status: 'NOT FOUND — ' + uniq.length + ' county parcels match this address with different legal/APN; resolve APN with county/title, never guessed' };
   const r = uniq[0];
   if (!r.legal) return { found: false, legal: 'NOT FOUND', apn: r.apn || null, county: prov.county, source: prov.source,
     owner: r.owner || null, mailing: r.mailing || null,
