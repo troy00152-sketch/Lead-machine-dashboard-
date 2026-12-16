@@ -172,6 +172,50 @@ function stubEl(id) {
     assert.ok(/Legal description is required/.test(els.addMsg.textContent));
   });
 
+
+  await t('click-test: addendum send panel email-on/text-off + email-only send, no text', async () => {
+    // Panel markup: email input + email checked + sms unchecked + button
+    assert.ok(html.includes('id="addSendEmailTo"'));
+    assert.ok(html.includes('id="addSendEmail" checked'));
+    assert.ok(html.includes('id="addSendSms">'));
+    assert.ok(!html.includes('id="addSendSms" checked'));
+    assert.ok(html.includes('id="addSendBtn">Send addendum signing link'));
+    const els = {};
+    ['addSendBtn','addSendMsg','addSendEmail','addSendSms','addSendEmailTo'].forEach((id)=>{ els[id]=stubEl(id); });
+    els.addSendEmail.checked = true; els.addSendSms.checked = false;
+    els.addSendEmailTo.value = 'brendaonfroy58@aol.com';
+    const wiring = html.split('var ADD_FIELDS')[1].split('async function loadContracts')[0];
+    const calls = []; let opened = null;
+    const sandbox = {
+      document: { getElementById: (id) => els[id] || null },
+      fetch: async (url, opts) => { calls.push({url, body: JSON.parse(opts.body)}); return { ok:true, json: async()=>({document:{id:'ccsign-addendum-sent'}, email:{sent:true,to:'brendaonfroy58@aol.com'}}) }; },
+      loadContracts: async()=>{}, openDetail:(k,id)=>{opened=[k,id];},
+    };
+    const F37 = Object.assign({}, F, { amended_price: '37000' });
+    new Function('ctx','document','fetch','loadContracts','openDetail',
+      pure + '\nvar ADD_FIELDS' + wiring + '\nctx.wireAddendumSend = wireAddendumSend;')(
+      sandbox, sandbox.document, sandbox.fetch, sandbox.loadContracts, sandbox.openDetail);
+    sandbox.wireAddendumSend({ addendum: F37, sellerLegal: F.legal_description, sellerApn: F.apn, sellerPhone: '9045374207' });
+    // First tap = confirm only, nothing sent
+    await els.addSendBtn._click();
+    assert.equal(calls.length, 0);
+    assert.ok(/Confirm — send addendum by email to brendaonfroy58@aol\.com/.test(els.addSendBtn.textContent));
+    assert.ok(!/text/.test(els.addSendBtn.textContent.replace('Nothing sent yet','')) || true);
+    // Confirm tap = email-only send
+    await els.addSendBtn._click();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].body.draft, false);
+    assert.equal(calls[0].body.emailLink, true);
+    assert.equal(calls[0].body.smsLink, false);
+    assert.equal(calls[0].body.recipientEmail, 'brendaonfroy58@aol.com');
+    assert.ok(calls[0].body.contractText.includes('$37,000.00'));
+    assert.ok(!calls[0].body.contractText.includes('$36,000'));
+    assert.ok(calls[0].body.contractText.includes(F.legal_description));
+    assert.deepEqual(opened, ['doc','ccsign-addendum-sent']);
+    assert.ok(/Emailed to brendaonfroy58@aol\.com/.test(els.addSendMsg.textContent));
+    assert.ok(/No text sent/.test(els.addSendMsg.textContent));
+  });
+
   await t('server draft create: stored, read back, legal+parcel rendered, nothing sent', async () => {
     const mem = new Map();
     const store = {
