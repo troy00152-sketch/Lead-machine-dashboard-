@@ -957,7 +957,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
         <div class="card" style="margin-bottom:14px">
           <p style="color:var(--muted);font-size:13px;margin-bottom:12px">Search all buyers by name, city, state, or ZIP. The full database — not just the 3+ property filter.</p>
           <div style="display:flex;gap:10px;margin-bottom:12px">
-            <input class="field" id="mbSearch" placeholder="Search name, city, state, or ZIP..." style="flex:1" onkeydown="if(event.key==='Enter'){event.preventDefault();searchMasterBuyers();}" />
+            <input class="field" id="mbSearch" placeholder="Search name, person, company, phone, city, state, or ZIP..." style="flex:1" onkeydown="if(event.key==='Enter'){event.preventDefault();searchMasterBuyers();}" />
             <select class="field" id="mbTier" style="width:140px" onchange="searchMasterBuyers()" title="Filter by buyer score tier">
               <option value="">All tiers</option>
               <option value="A">🟢 A — Top</option>
@@ -4321,6 +4321,17 @@ function bmParseAddress(a){
    Master Buyers — never mixed into the regular buyer list when the
    button is on. One definition everywhere (client + buyer-match.js):
    100+ properties, OR 50+ properties with $5M+ portfolio value. */
+/* Person aliases for company-row buyers (Dec 15, 2026 fix): Troy searches
+   the PERSON (Chetan Patel, Mark Thompson) but the row is the COMPANY
+   (9256 5th Ave Land Trust, Amco Group Llc) — alias by phone makes the
+   person searchable + visible under the company name, both surfaces. */
+const BUYER_PERSON_ALIASES={'9045775117':{person:'Chetan Patel',rows:['9256 5th ave land trust']},'9045098770':{person:'Edward Malone',rows:['edward malone']},'9042261129':{person:'Eugene Johnson',rows:['eugene johnson']},'9045252114':{person:'Kaitlynn Loop',rows:['stf capital group llc']},'9047075275':{person:'Gregory Cohen',rows:['gregory cohen']},'9046747133':{person:'Mark Thompson',rows:['amco group llc']},'9048590568':{person:'Jakob Mahler',rows:['jet estate properties llc']}};
+const CALL_FIRST_PHONES=['9045775117','9045098770','9042261129','9045252114','9047075275'];
+function buyerPhone10s(b){const out=[];const push=v=>{const d=String(v||'').replace(/\D/g,'').slice(-10);if(d.length===10&&!out.includes(d))out.push(d)};if(b){push(b.p);push(b.phone);(b.phones||[]).forEach(x=>push(x&&x.phone));(b.ph||[]).forEach(x=>push(Array.isArray(x)?x[0]:x))}return out}
+function buyerPersonAlias(b){const n=buyerNorm(b&&(b.n||b.name));for(const d of buyerPhone10s(b)){const a=BUYER_PERSON_ALIASES[d];if(a&&a.rows.includes(n))return a.person}return ''}
+function buyerNorm(s){return String(s||'').toLowerCase().replace(/\s+/g,' ').trim()}
+function buyerAliasHtml(b){const a=buyerPersonAlias(b);if(!a)return '';const n=buyerNorm(b&&(b.n||b.name));if(n.includes(buyerNorm(a)))return '';return ' <span style="color:var(--muted);font-size:12px;font-weight:600">('+esc(a)+')</span>'}
+function buyerPriorityBadge(b){const ph=buyerPhone10s(b);if(!buyerPersonAlias(b))return '';if(ph.some(d=>CALL_FIRST_PHONES.includes(d)))return ' <span title="CALL THESE FIRST — Jacksonville buyer Troy marked to call first" style="display:inline-flex;align-items:center;gap:4px;background:#22c55e;color:#052e16;font-weight:900;font-size:15px;padding:2px 10px;border-radius:999px;vertical-align:middle">📞 CALL THESE FIRST</span>';if(ph.includes('9048590568'))return ' <span title="TOP TIER BUYER — Jakob Mahler (Jet Estate), offered $40,000 on 2224 W 44th St" style="display:inline-flex;align-items:center;gap:4px;background:linear-gradient(135deg,#22c55e,#eab308);color:#052e16;font-weight:900;font-size:15px;padding:2px 10px;border-radius:999px;vertical-align:middle">✔ TOP TIER</span>';return ''}
 let bmHedgeOnly = false;
 let mbHedgeOnly = false;
 function isHedgeFundBuyer(b){
@@ -4487,7 +4498,7 @@ async function runBuyerMatch(prefill, page){
       return `<div class="card" data-bm-card="${i}" data-bm-phone="${ph10}" style="display:flex;gap:14px;align-items:center;padding:12px 14px;margin-bottom:10px;cursor:pointer" onclick="openBuyerProfile(${i})">
         <div style="flex-shrink:0">${bmRing(b.score)}</div>
         <div style="flex:1;min-width:0">
-          <div style="font-weight:700;font-size:15px">${esc(b.name)}${hedgeFundBadge(b)}</div>
+          <div style="font-weight:700;font-size:15px">${esc(b.name)}${buyerAliasHtml(b)}${buyerPriorityBadge(b)}${hedgeFundBadge(b)}</div>
           <div style="color:var(--muted);font-size:12px;text-transform:capitalize">${esc(b.city||'')}${b.state?', ':''}${esc(b.state||'')} ${esc(b.zip||'')}</div>
           <div style="margin-top:4px">${bmBadges(b)}</div>
           <div id="bmMark-${i}"></div>
@@ -5255,12 +5266,7 @@ function mbVerifiedBadge(b){
   // on Brenda's house — first top-tier mark.
   // CALL THESE FIRST (Troy, Dec 15, 2026): five fresh Jacksonville buyers
   // Troy has not called — click and call tomorrow.
-  if(['9045775117','9045098770','9042261129','9045252114','9047075275'].includes(mbDigits(b.p))){
-    return ' <span title="CALL THESE FIRST — fresh Jacksonville buyer, not called yet" style="display:inline-flex;align-items:center;gap:4px;background:#22c55e;color:#052e16;font-weight:900;font-size:15px;padding:2px 10px;border-radius:999px;vertical-align:middle">📞 CALL THESE FIRST</span>';
-  }
-  if(mbDigits(b.p) === '9048590568'){
-    return ' <span title="TOP TIER BUYER — Jakob Mahler (Jet Estate), offered $40,000 on 2224 W 44th St" style="display:inline-flex;align-items:center;gap:4px;background:linear-gradient(135deg,#22c55e,#eab308);color:#052e16;font-weight:900;font-size:15px;padding:2px 10px;border-radius:999px;vertical-align:middle">✔ TOP TIER</span>';
-  }
+  const prio=buyerPriorityBadge(b); if(prio) return prio;
   const v = (_verifiedMap||{})[mbDigits(b.p)];
   if(!v) return '';
   const howLabel = {confirmed:'Confirmed buy box', pof:'Proof of funds', 'deal-offer':'Made an offer on a deal'}[v.how] || 'Verified';
@@ -5407,11 +5413,15 @@ async function searchMasterBuyers(){
   mbLoadContacted();
   let results = data;
   if(q){
+    const qn=buyerNorm(q), qd=q.replace(/\D/g,'');
     results = results.filter(b =>
-      (b.n||'').toLowerCase().includes(q) ||
-      (b.c||'').toLowerCase().includes(q) ||
-      (b.s||'').toLowerCase().includes(q) ||
-      (b.z||'').includes(q)
+      buyerNorm(b.n).includes(qn) ||
+      buyerNorm(buyerPersonAlias(b)).includes(qn) ||
+      buyerNorm(b.c).includes(qn) ||
+      buyerNorm(b.s).includes(qn) ||
+      (b.z||'').includes(q) ||
+      (qd.length>=7 && buyerPhone10s(b).some(d=>d.includes(qd.slice(-10)))) ||
+      ((qn.includes('call these first')||qn==='call first') && buyerPersonAlias(b)&&buyerPhone10s(b).some(d=>CALL_FIRST_PHONES.includes(d)))
     );
   }
   if(tier){
@@ -5529,7 +5539,7 @@ function renderMasterBuyers(results){
     const propsCell = (typeof BuyerDetail !== 'undefined')
       ? (BuyerDetail.count(b.pc) + ' · ' + BuyerDetail.shortMoney(b.pv))
       : ((b.pc||0) + ' · ' + (b.pv ? '$' + Math.round(b.pv/1000) + 'K' : '—'));
-    html += `<tr id="mbRow-${ri}" data-mb-phone="${mbDigits(b.p)}" style="border-bottom:1px solid var(--line)"><td style="padding:8px">${mbScoreBadge(b)}</td><td style="padding:8px"><span style="cursor:pointer;color:#00d4ff" onclick="mbOpenDetail(${gi})" title="Open buyer detail">${esc(b.n||'—')}</span>${mbVerifiedBadge(b)}${hedgeFundBadge(b)}${pills ? ' ' + pills : ''}<span class="mb-called-slot"></span></td><td style="padding:8px">${b.p?esc(formatPhone(b.p)):'—'}</td><td style="padding:8px">${esc(buyBox||'—')}</td><td style="padding:8px">${flipsCell}</td><td style="padding:8px">${esc(b.c||'—')}</td><td style="padding:8px">${esc(b.s||'—')}</td><td style="padding:8px;white-space:nowrap">${propsCell}</td><td style="padding:8px"><button class="btn small" onclick="mbOpenDetail(${gi})" title="Open buyer detail">👁 View</button></td></tr>`;
+    html += `<tr id="mbRow-${ri}" data-mb-phone="${mbDigits(b.p)}" style="border-bottom:1px solid var(--line)"><td style="padding:8px">${mbScoreBadge(b)}</td><td style="padding:8px"><span style="cursor:pointer;color:#00d4ff" onclick="mbOpenDetail(${gi})" title="Open buyer detail">${esc(b.n||'—')}</span>${buyerAliasHtml(b)}${mbVerifiedBadge(b)}${hedgeFundBadge(b)}${pills ? ' ' + pills : ''}<span class="mb-called-slot"></span></td><td style="padding:8px">${b.p?esc(formatPhone(b.p)):'—'}</td><td style="padding:8px">${esc(buyBox||'—')}</td><td style="padding:8px">${flipsCell}</td><td style="padding:8px">${esc(b.c||'—')}</td><td style="padding:8px">${esc(b.s||'—')}</td><td style="padding:8px;white-space:nowrap">${propsCell}</td><td style="padding:8px"><button class="btn small" onclick="mbOpenDetail(${gi})" title="Open buyer detail">👁 View</button></td></tr>`;
   }
   html += '</tbody></table>';
   box.innerHTML = html;
