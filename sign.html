@@ -151,7 +151,7 @@ function purchaseDisplayHtml(text) {
     }
     return '<div class="signer" id="box-' + esc(s.role) + '"><h3>' + esc(s.label) + ': ' + esc(s.name) + '</h3>' +
       '<label for="name-' + esc(s.role) + '">Your full legal name</label>' +
-      '<input id="name-' + esc(s.role) + '" type="text" autocomplete="name" value="' + esc(s.name) + '">' +
+      '<input id="name-' + esc(s.role) + '" type="text" autocomplete="name" value="' + esc(s.name) + '"' + (doc && doc.kind === 'assignment' ? ' readonly' : '') + '>' +
       '<p class="small">Tap Sign — that is your electronic signature, legally binding, dated today.</p>' +
       '<p><button type="button" class="primary" data-sign="' + esc(s.role) + '">Tap to sign as ' + esc(s.label) + '</button></p>' +
       '<div class="msg" id="msg-' + esc(s.role) + '"></div></div>';
@@ -197,7 +197,7 @@ function purchaseDisplayHtml(text) {
       document.title = 'Sign Assignment Agreement';
       document.getElementById('docTitle').textContent = 'ASSIGNMENT AGREEMENT';
       document.getElementById('docSubtitle').textContent = 'ASSIGNMENT OF REAL ESTATE PURCHASE AND SALE AGREEMENT';
-      document.getElementById('signIntro').textContent = 'The Assignee (end buyer) signs on the Assignee line and enters the date. The Assignor line is reserved for Paula Thomas of Fitness Lead Machine LLC.';
+      document.getElementById('signIntro').textContent = 'The Assignee (end buyer) signs on the Assignee line, one tap, name prefilled — no typing. The Assignor line is reserved for Paula Thomas of Fitness Lead Machine LLC.';
     }
     document.getElementById('meta').textContent =
       (doc.propertyAddress ? doc.propertyAddress + ' · ' : '') +
