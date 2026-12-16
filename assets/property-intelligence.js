@@ -225,7 +225,8 @@
         ? '<p><small>Excluded from ARV: ' + ev.dropped.map(function (x) {
             return esc(x.address) + ' ' + money(x.amount) + ' (' + esc(x.reason) + ')'; }).join(' · ') + '</small></p>' : '';
       out.innerHTML = '<h3>Property Overview</h3><p>' + esc(p.address || addr) + '<br>Owner: ' +
-        esc(p.owner1 || 'NOT FOUND') + ' · APN: ' + esc(p.apn || 'NOT FOUND') + ' · County: ' + esc(p.county || '—') +
+        esc(p.owner1 || 'NOT FOUND') + ' · Mailing: ' + esc(p.mailingAddress || 'NOT FOUND') +
+        ' · APN: ' + esc(p.apn || 'NOT FOUND') + ' · County: ' + esc(p.county || '—') +
         '<br>' + esc(p.beds == null ? '—' : p.beds) + 'bd/' + esc(p.baths == null ? '—' : p.baths) + 'ba · ' +
         esc(p.sqft || '—') + ' sqft · lot ' + esc(p.lotSqft || '—') + ' · built ' + esc(p.yearBuilt || '—') +
         ' · ' + esc(p.propertyType || '—') + '<br>Assessed: ' + money(p.assessedValue) +
@@ -240,8 +241,35 @@
         }).join('') : '<p>No verified exact sold anchors — ARV withheld, manual review. Active listings and non-exact sales never substituted.</p>') +
         droppedHtml +
         '<h3>Underwriting</h3><div id="piMath"></div><p><small>Confidence: ' + esc(ev.confidence) + ' — ' +
-        esc(ev.confidenceText) + '<br>Source: ' + esc(ev.source) + '</small></p>';
+        esc(ev.confidenceText) + '<br>Source: ' + esc(ev.source) + '</small></p>' +
+        '<h3>Owner Phones</h3><div id="piPhones">Checking Command Center contacts…</div>';
       g.piRecalc(false);
+      /* Section 19: phones ALREADY in CC only. Skip trace route is
+         PropertyReach Core 60K free trace — no other source, ever. */
+      try {
+        var pq = new URLSearchParams({ street: fields.street || '', city: fields.city || '',
+          state: fields.state || '', zip: fields.zip || '', owner: p.owner1 || '' });
+        var pr = await fetch('/.netlify/functions/cc-owner-phones?' + pq.toString());
+        var pd = await pr.json();
+        var phEl = q('piPhones');
+        if (phEl) {
+          if (pd.phones && pd.phones.length) {
+            phEl.innerHTML = pd.phones.map(function (x) {
+              return '<p>' + (x.primary ? '<b>Primary:</b> ' : 'Alternate: ') + '<b>' + esc(x.number) + '</b> · ' +
+                esc(x.type) + (x.carrier ? ' · ' + esc(x.carrier) : '') + ' · ' + esc(x.verified) +
+                ' · Confidence ' + esc(x.confidence) + '<br><small>' + esc(x.why) + ' · Source: ' + esc(x.source) +
+                (x.lastVerified ? ' · Record date: ' + esc(new Date(x.lastVerified).toLocaleDateString()) : '') +
+                '<br>DNC check: ' + esc(x.dncStatus) + '</small></p>';
+            }).join('') + '<p><small>' + esc(pd.note || '') + '</small></p>';
+          } else {
+            phEl.innerHTML = '<p>No owner phones in Command Center yet — none invented.<br><small>' +
+              esc(pd.note || 'Trace route: PropertyReach Core 60K free trace, then import.') + '</small></p>';
+          }
+        }
+      } catch (e2) {
+        var phEl2 = q('piPhones');
+        if (phEl2) phEl2.innerHTML = '<p>Phone lookup unavailable — nothing invented. Trace route: PropertyReach Core 60K free trace.</p>';
+      }
     } catch (e) { out.innerHTML = 'Analysis failed: ' + esc(e.message) + ' — nothing invented.'; }
   };
 
