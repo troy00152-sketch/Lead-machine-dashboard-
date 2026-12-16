@@ -441,7 +441,7 @@ function renderFlow(){
     <div class="muted small">Pipeline <b style="color:var(--text)">${esc(w.pipeline || 'Lead')}</b> · Stage <b style="color:var(--text)">${esc(w.stage || 'New Lead')}</b> · Source <b style="color:var(--text)">${esc(w.opportunitySource || '')}</b> — created by the bot/appointment flow when a seller engages.</div>`));
 
   steps.push(stepShell('💧', 'Drip', 'Daily drip limit', `
-    <label>Max new enrollments texted per day</label>
+    <label>Max texts per day (first texts + Day 30-180 follow-ups share this cap)</label>
     <input id="fDrip" type="number" min="1" max="5000" value="${esc(w.dripPerDay)}" style="width:140px">
     <div class="muted small" style="margin-top:6px">Sends then go out one per minute inside the send window below.</div>`));
 
@@ -479,6 +479,16 @@ function renderFlow(){
     </div>`).join('');
   steps.push(stepShell('💬', 'Send SMS', 'First texts — one per path', ftBody));
 
+  (w.followUps || []).forEach((fu) => {
+    steps.push(stepShell('⏳', 'Wait', 'Wait ' + fu.day + ' days after the first text', `
+      <div class="muted small">No follow-up if the seller replied, booked, opted out, was sealed, or went bad-number. Sends inside the window above, sharing the daily cap.</div>`));
+    steps.push(stepShell('💬', 'Send SMS', 'Day ' + fu.day + ' follow-up', `
+      <div class="ft-block">
+        <div class="ft-head"><span class="pname">Day ${fu.day}</span><span class="muted small">follow-up text</span><span class="cnt" id="fucnt-${fu.day}"></span></div>
+        <textarea id="fu-${fu.day}" data-day="${fu.day}">${esc(fu.text || '')}</textarea>
+      </div>`));
+  });
+
   $('flow').innerHTML = steps.join(arrow());
   PATHS.forEach((p) => {
     const ta = $('ft-' + p);
@@ -486,10 +496,21 @@ function renderFlow(){
     ta.addEventListener('input', upd);
     upd();
   });
+  (w.followUps || []).forEach((fu) => {
+    const ta = $('fu-' + fu.day);
+    if (!ta) return;
+    const upd = () => { $('fucnt-' + fu.day).textContent = ta.value.length + ' chars'; };
+    ta.addEventListener('input', upd);
+    upd();
+  });
 }
 function collectEdits(){
   const firstTexts = {};
   PATHS.forEach((p) => { firstTexts[p] = $('ft-' + p).value; });
+  const followUps = (current.followUps || []).map((fu) => ({
+    day: fu.day,
+    text: $('fu-' + fu.day) ? $('fu-' + fu.day).value : fu.text,
+  }));
   return Object.assign({}, current, {
     name: $('fName').value,
     tag: $('fTag').value,
@@ -497,6 +518,7 @@ function collectEdits(){
     window: collectWindow('win', current.window),
     settingsWindow: collectWindow('set', current.settingsWindow),
     firstTexts,
+    followUps,
   });
 }
 async function saveAs(status){
