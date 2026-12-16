@@ -31,31 +31,79 @@
       (Array.isArray(c.saleFlags) && c.saleFlags.length) ||
       /distress|fixer|as[- ]is|fire[- ]damag|foreclos|auction|teardown/i.test(String(c.why || c.condition || c.reason || ''))));
   }
-  /* Re-screen engine picks. Exact bed/bath vs subject is mandatory when
-     subject legs are known; unknown subject legs cannot verify exact, so
-     nothing anchors (deterministic gemini path uses canonical facts). */
+  /* Re-screen engine picks + WIDENED EXACT ladder (Troy Dec 15 night:
+     comps first, Indy/Carolina must not come back blank). Exact bed/bath
+     NEVER relaxes and distressed NEVER anchors, at any tier. What widens,
+     gradually and LABELED, is radius + sqft tolerance:
+       tier 0 normal:  <=2 mi,  sqft +/-20% (or sqft-adjusted)
+       tier 1 widened: <=5 mi,  sqft +/-35%
+       tier 2 widened: <=10 mi, sqft +/-50%
+       tier 3 widest:  <=15 mi / distance unknown, sqft +/-50%
+     First tier with 3 exact anchors wins; if no tier reaches 3, the
+     widest exact set in hand (1-2) still prices, LOW + labeled thin —
+     never blank when a widened exact sold comp exists. Non-exact /
+     fallback-only / distressed sales are context only, never math.
+     A fallbackPick flag alone does not drop a VERIFIED exact sale:
+     the server fallback replaces `best`, burying exact candidates —
+     exact ones are recovered here and labeled widened. */
+  var EXPANSION_TIERS = [
+    { tier: 0, radiusMi: 2, sqftPct: 20, label: 'normal exact search (<=2 mi, sqft +/-20%)' },
+    { tier: 1, radiusMi: 5, sqftPct: 35, label: 'WIDENED exact search (<=5 mi, sqft +/-35%)' },
+    { tier: 2, radiusMi: 10, sqftPct: 50, label: 'WIDENED exact search (<=10 mi, sqft +/-50%)' },
+    { tier: 3, radiusMi: 15, sqftPct: 50, label: 'WIDEST exact search (<=15 mi, sqft +/-50%)' }
+  ];
   function selectAnchors(best, subj) {
-    var kept = [], dropped = [];
+    var dropped = [], exact = [];
     var bedsKnown = subj && subj.beds != null && +subj.beds > 0;
     var bathsKnown = subj && subj.baths != null && +subj.baths > 0;
     (best || []).forEach(function (c) {
       var amt = priceOf(c);
       var why = null;
       if (!c || !(amt >= 5000) || !c.date) why = 'no verified sold price/date';
-      else if (c.fallbackPick) why = 'appraiser fallback pick — NOT exact, context only';
-      else if (isDistressed(c)) why = 'distressed/non-arm\u2019s-length — never anchors ARV';
-      else if (!bedsKnown || !bathsKnown) why = 'subject bed/bath unknown — exact match unverifiable';
+      else if (isDistressed(c)) why = 'distressed/non-arm\u2019s-length \u2014 never anchors ARV';
+      else if (!bedsKnown || !bathsKnown) why = 'subject bed/bath unknown \u2014 exact match unverifiable';
       else if (c.beds == null || +c.beds !== +subj.beds || c.baths == null || +c.baths !== +subj.baths)
-        why = 'not exact bed/bath (' + (c.beds == null ? '?' : c.beds) + '/' + (c.baths == null ? '?' : c.baths) +
-              ' vs subject ' + subj.beds + '/' + subj.baths + ') — context only';
-      else if (subj.sqft && c.sqft && c.adjustedAmount == null &&
-               Math.abs(c.sqft - subj.sqft) / subj.sqft > 0.20) why = 'sqft outside \u00b120% — context only';
-      else if (c.distance != null && +c.distance > 2) why = 'distance >2 mi — context only';
-      if (why) dropped.push({ address: (c && c.address) || '?', amount: amt || null, reason: why });
-      else kept.push(Object.assign({}, c, { piPrice: amt, piWhy: 'exact bed/bath sold anchor' +
-        (c.adjustedAmount != null ? ', sqft-adjusted (widened exact)' : '') }));
+        why = (c.fallbackPick ? 'appraiser fallback, not exact (' : 'not exact bed/bath (') +
+              (c.beds == null ? '?' : c.beds) + '/' + (c.baths == null ? '?' : c.baths) +
+              ' vs subject ' + subj.beds + '/' + subj.baths + ') \u2014 context only';
+      if (why) { dropped.push({ address: (c && c.address) || '?', amount: amt || null, reason: why }); return; }
+      var dist = (c.distance == null || +c.distance >= 99) ? null : +c.distance;
+      var sqftRatio = (subj.sqft && c.sqft && c.adjustedAmount == null)
+        ? Math.abs(c.sqft - subj.sqft) / subj.sqft : 0;
+      var tier = null;
+      for (var i = 0; i < EXPANSION_TIERS.length; i++) {
+        var t = EXPANSION_TIERS[i];
+        var distOk = dist != null ? dist <= t.radiusMi : t.tier === 3;
+        if (distOk && sqftRatio <= t.sqftPct / 100) { tier = t; break; }
+      }
+      if (!tier) {
+        dropped.push({ address: c.address || '?', amount: amt,
+          reason: 'exact bed/bath but outside widest search (' +
+            (dist == null ? 'distance unknown' : dist + ' mi') + ', sqft ' +
+            Math.round(sqftRatio * 100) + '% off) \u2014 context only' });
+        return;
+      }
+      exact.push(Object.assign({}, c, { piPrice: amt, piTier: tier.tier, piDist: dist, piSqftRatio: sqftRatio }));
     });
-    /* Outlier screen vs cluster median, repeat: high >1.3x, low <0.6x. */
+    /* Choose tier: first with 3+, else widest available (thin, labeled). */
+    var chosen = EXPANSION_TIERS[0], kept = [];
+    for (var j = 0; j < EXPANSION_TIERS.length; j++) {
+      var inTier = exact.filter(function (c) { return c.piTier <= EXPANSION_TIERS[j].tier; });
+      chosen = EXPANSION_TIERS[j]; kept = inTier;
+      if (inTier.length >= 3) break;
+      /* Thin: label the tier actually needed, not the widest possible. */
+      if (j === EXPANSION_TIERS.length - 1 && exact.length)
+        chosen = EXPANSION_TIERS[Math.max.apply(null, exact.map(function (c) { return c.piTier; }))];
+    }
+    /* Rank: normal tier keeps engine order; widened ranks closest /
+       closest-sqft first so the 3 anchors are the most comparable. */
+    if (chosen.tier > 0) kept = kept.slice().sort(function (a, b) {
+      return ((a.piDist == null ? 99 : a.piDist) - (b.piDist == null ? 99 : b.piDist)) ||
+             (a.piSqftRatio - b.piSqftRatio) || (a.piPrice - b.piPrice);
+    });
+    kept = kept.slice(0, 6);
+    /* Outlier screen vs cluster median, repeat: high >1.3x, low <0.6x.
+       Dropping below 3 does NOT blank the ARV \u2014 thin exact stands. */
     var guard = 0;
     while (kept.length >= 3 && guard++ < 6) {
       var med = median(kept.map(function (c) { return c.piPrice; }));
@@ -69,31 +117,65 @@
       kept = kept.filter(function (c) { return c !== bad; });
       dropped.push({ address: bad.address, amount: bad.piPrice,
         reason: (bad.piPrice > med ? 'high' : 'low') + ' outlier vs exact cluster median $' +
-                Math.round(med).toLocaleString() + ' — context only, never anchors' });
+                Math.round(med).toLocaleString() + ' \u2014 context only, never anchors' });
     }
-    return { anchors: kept.slice(0, 3), dropped: dropped };
+    kept = kept.slice(0, 3);
+    kept.forEach(function (c) {
+      c.piWhy = 'exact bed/bath sold anchor' +
+        (c.adjustedAmount != null ? ', sqft-adjusted' : '') +
+        (chosen.tier > 0 ? ' \u2014 ' + chosen.label : '') +
+        (kept.length < 3 ? ' \u2014 thin exact set (' + kept.length + '), LOW confidence' : '');
+    });
+    return { anchors: kept, dropped: dropped,
+             expansion: { tier: chosen.tier, radiusMi: chosen.radiusMi,
+                          sqftPct: chosen.sqftPct, label: chosen.label,
+                          thin: kept.length > 0 && kept.length < 3 } };
   }
-  /* Evaluate a realie-comps response. Indication used ONLY when 3 exact
-     anchors survive AND it sits inside their range; otherwise withheld. */
+  /* Evaluate a realie-comps response. Pool = best + candidates +
+     allSales (exact candidates survive even when server fallback
+     replaced `best`). Indication used ONLY for a normal-tier 3-anchor
+     set inside its range; widened/thin sets price conservative
+     lowest-anchor. Zero exact at widest tier = honest withheld. */
   function evaluate(d) {
-    var p = (d && d.property) || {}, c = (d && d.comps) || {};
-    var sel = selectAnchors(c.best || [], p);
-    var anchors = sel.anchors;
-    if (anchors.length >= 3 && !c.appraiserFallback) {
+    var p = Object.assign({}, (d && d.property) || {});
+    var c = (d && d.comps) || {};
+    var bb = c.bedBathMatch || {};
+    if (p.beds == null && bb.subjectBeds != null) p.beds = bb.subjectBeds;
+    if (p.baths == null && bb.subjectBaths != null) p.baths = bb.subjectBaths;
+    var seen = {}, pool = [];
+    [].concat(c.best || [], c.candidates || [], c.allSales || []).forEach(function (x) {
+      if (!x || !x.address) return;
+      var k = String(x.address).toLowerCase() + '|' + priceOf(x) + '|' + (x.date || '');
+      if (seen[k]) return; seen[k] = 1; pool.push(x);
+    });
+    var sel = selectAnchors(pool, p);
+    var anchors = sel.anchors, ex = sel.expansion;
+    if (anchors.length >= 1) {
       var prices = anchors.map(function (x) { return x.piPrice; }).sort(function (a, b) { return a - b; });
       var ind = +c.indication || 0;
-      var est = (ind >= prices[0] && ind <= prices[prices.length - 1]) ? Math.round(ind) : prices[0];
-      var conf = String(c.confidence || 'LOW').toUpperCase();
-      if (conf === 'HIGH' && anchors.some(function (x) { return x.adjustedAmount != null; })) conf = 'MEDIUM';
-      return { anchors: anchors, dropped: sel.dropped, range: { low: prices[0], est: est, high: prices[prices.length - 1] },
-               confidence: conf, confidenceText: c.confidenceText || '3 exact sold anchors',
-               source: 'exact engine (starred exact best-3, re-screened)' };
+      var est = (anchors.length >= 3 && ex.tier === 0 && !c.appraiserFallback &&
+                 ind >= prices[0] && ind <= prices[prices.length - 1]) ? Math.round(ind) : prices[0];
+      var conf;
+      if (anchors.length < 3 || ex.tier >= 2) conf = 'LOW';
+      else if (ex.tier === 1) conf = 'MEDIUM';
+      else {
+        conf = String(c.confidence || 'LOW').toUpperCase();
+        if (conf === 'HIGH' && anchors.some(function (x) { return x.adjustedAmount != null; })) conf = 'MEDIUM';
+      }
+      return { anchors: anchors, dropped: sel.dropped, expansion: ex,
+               range: { low: prices[0], est: est, high: prices[prices.length - 1] },
+               confidence: conf,
+               confidenceText: conf + ' \u2014 ' + anchors.length + ' exact sold anchor(s), ' + ex.label +
+                 (ex.thin ? '; thin exact set, conservative lowest-anchor ARV, verify before offering'
+                          : ex.tier > 0 ? '; conservative lowest-anchor ARV, verify before offering' : ''),
+               source: 'exact engine (best+candidates+allSales pooled, re-screened, ' + ex.label + ')' };
     }
-    return { anchors: anchors, dropped: sel.dropped, range: { low: null, est: null, high: null },
+    return { anchors: anchors, dropped: sel.dropped, expansion: ex,
+             range: { low: null, est: null, high: null },
              confidence: 'LOW',
-             confidenceText: 'LOW — only ' + anchors.length + ' exact sold anchor(s) verified; ' +
-               'non-exact/fallback/outlier sales are context only and never anchor ARV',
-             source: 'exact engine — thin' };
+             confidenceText: 'LOW \u2014 no exact sold anchor even at widest search (' + ex.label + '); ' +
+               'non-exact/fallback/distressed/outlier sales are context only and never anchor ARV',
+             source: 'exact engine \u2014 no exact anchor at widest tier' };
   }
   /* Deterministic gemini-comps read: anchors already guard-screened
      server-side; re-screen here too. Thin/doNotStamp never stamps ARV. */
@@ -147,7 +229,8 @@
     try { var v = JSON.parse(storage.getItem(editKey(addr)) || 'null'); return v && typeof v === 'object' ? v : null; }
     catch (e) { return null; }
   }
-  var PI = { tier: tier, math: math, legal: legal, rank: rank, arvRange: arvRange,
+  var TRACE_ROUTE = 'Trace route: PropertyReach Core 60K free trace only \u2014 no other skip-trace source.';
+  var PI = { tier: tier, TRACE_ROUTE: TRACE_ROUTE, EXPANSION_TIERS: EXPANSION_TIERS, math: math, legal: legal, rank: rank, arvRange: arvRange,
              selectAnchors: selectAnchors, evaluate: evaluate, evaluateGemini: evaluateGemini,
              isDistressed: isDistressed, normAddr: normAddr, editKey: editKey,
              saveEdit: saveEdit, loadEdit: loadEdit };
@@ -222,8 +305,8 @@
                  confidence: ev.confidence, edited: !!(saved && (saved.arv || saved.repairs != null)) };
       var lg = legal(p);
       var droppedHtml = ev.dropped.length
-        ? '<p><small>Excluded from ARV: ' + ev.dropped.map(function (x) {
-            return esc(x.address) + ' ' + money(x.amount) + ' (' + esc(x.reason) + ')'; }).join(' · ') + '</small></p>' : '';
+        ? '<p><small>Excluded from ARV: ' + ev.dropped.slice(0, 8).map(function (x) {
+            return esc(x.address) + ' ' + money(x.amount) + ' (' + esc(x.reason) + ')'; }).join(' · ') + (ev.dropped.length > 8 ? ' · +' + (ev.dropped.length - 8) + ' more excluded' : '') + '</small></p>' : '';
       out.innerHTML = '<h3>Property Overview</h3><p>' + esc(p.address || addr) + '<br>Owner: ' +
         esc(p.owner1 || 'NOT FOUND') + ' · Mailing: ' + esc(p.mailingAddress || 'NOT FOUND') +
         ' · APN: ' + esc(p.apn || 'NOT FOUND') + ' · County: ' + esc(p.county || '—') +
@@ -233,16 +316,16 @@
         ' · Last sale: ' + money(p.lastSaleAmount) + ' ' + esc(p.lastSaleDate || '') + ' · Tax: ' + money(p.taxAmount) + '</p>' +
         '<h3>Legal Description</h3><p><b>' + esc(lg.text) + '</b><br><small>' + esc(lg.status) +
         ' · APN ' + esc(p.apn || 'NOT FOUND') + '</small></p>' +
-        '<h3>Sold Comparable Sales (exact anchors only)</h3>' +
+        '<h3>Sold Comparable Sales (exact anchors' + (ev.expansion && ev.expansion.tier > 0 ? ' \u2014 ' + esc(ev.expansion.label) : '') + (ev.expansion && ev.expansion.thin ? ', thin set' : '') + ')</h3>' +
         (ev.anchors.length ? ev.anchors.map(function (x, i) {
           return '<p>⭐ #' + (i + 1) + ' ' + esc(x.address) + ' — <b>' + money(x.piPrice) + '</b> ' + esc(x.date || '') +
             ' · ' + esc(x.distance == null ? '—' : x.distance) + ' mi · ' + esc(x.beds == null ? '—' : x.beds) + '/' +
             esc(x.baths == null ? '—' : x.baths) + ' · ' + esc(x.sqft || '—') + 'sf<br><small>Why: ' + esc(x.piWhy) + '</small></p>';
-        }).join('') : '<p>No verified exact sold anchors — ARV withheld, manual review. Active listings and non-exact sales never substituted.</p>') +
+        }).join('') : '<p>No exact sold anchor even at widest search \u2014 ARV withheld, manual review. Active listings, non-exact and distressed sales never substituted.</p>') +
         droppedHtml +
         '<h3>Underwriting</h3><div id="piMath"></div><p><small>Confidence: ' + esc(ev.confidence) + ' — ' +
         esc(ev.confidenceText) + '<br>Source: ' + esc(ev.source) + '</small></p>' +
-        '<h3>Owner Phones</h3><div id="piPhones">Checking Command Center contacts…</div>';
+        '<h3>Owner Phones (mobile only)</h3><div id="piPhones">Checking Command Center contacts\u2026</div>';
       g.piRecalc(false);
       /* Section 19: phones ALREADY in CC only. Skip trace route is
          PropertyReach Core 60K free trace — no other source, ever. */
@@ -259,16 +342,16 @@
                 esc(x.type) + (x.carrier ? ' · ' + esc(x.carrier) : '') + ' · ' + esc(x.verified) +
                 ' · Confidence ' + esc(x.confidence) + '<br><small>' + esc(x.why) + ' · Source: ' + esc(x.source) +
                 (x.lastVerified ? ' · Record date: ' + esc(new Date(x.lastVerified).toLocaleDateString()) : '') +
-                '<br>DNC check: ' + esc(x.dncStatus) + '</small></p>';
+                '<br>DNC check: ' + esc(x.dncStatus) + (x.textingEligible ? ' \u00b7 mobile, text-lane eligible' : ' \u00b7 NOT text-lane eligible (mobile only)') + '</small></p>';
             }).join('') + '<p><small>' + esc(pd.note || '') + '</small></p>';
           } else {
             phEl.innerHTML = '<p>No owner phones in Command Center yet — none invented.<br><small>' +
-              esc(pd.note || 'Trace route: PropertyReach Core 60K free trace, then import.') + '</small></p>';
+              esc(pd.note || TRACE_ROUTE) + '</small></p>';
           }
         }
       } catch (e2) {
         var phEl2 = q('piPhones');
-        if (phEl2) phEl2.innerHTML = '<p>Phone lookup unavailable — nothing invented. Trace route: PropertyReach Core 60K free trace.</p>';
+        if (phEl2) phEl2.innerHTML = '<p>Phone lookup unavailable \u2014 nothing invented. ' + TRACE_ROUTE + '</p>';
       }
     } catch (e) { out.innerHTML = 'Analysis failed: ' + esc(e.message) + ' — nothing invented.'; }
   };
