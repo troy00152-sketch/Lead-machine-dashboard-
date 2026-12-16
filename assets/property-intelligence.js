@@ -201,6 +201,35 @@
              confidence: 'LOW', confidenceText: 'LOW — deterministic verified anchors, conservative lowest-anchor ARV',
              source: 'deterministic verified comps' };
   }
+  /* Source precedence (Dec 15 widened regression: Brenda jumped
+     $103k -> $128,184 widened-thin because a widened ARV short-
+     circuited the deterministic check). Closest full exact set
+     (tier 0, 3 anchors) wins outright. Otherwise the deterministic
+     verified-anchor read is ALWAYS consulted: widened/thin exact
+     only prices when there is no deterministic ARV, and never
+     overrides a lower/equal deterministic read. If the widened
+     read is lower, conservative lowest stands but is FLAGged
+     against the deterministic read (Carolina $198k vs $200k). */
+  function reconcile(ev, gev) {
+    if (!gev || !gev.range || !gev.range.est) return ev;
+    if (ev && ev.range && ev.range.est && ev.expansion &&
+        ev.expansion.tier === 0 && ev.anchors && ev.anchors.length >= 3)
+      return ev; /* closest exact tier — widen/Gemini never override */
+    var dropped = ((ev && ev.dropped) || []).concat(gev.dropped || []);
+    if (!ev || !ev.range || !ev.range.est) { gev.dropped = dropped; return gev; }
+    if (gev.range.est <= ev.range.est) {
+      gev.dropped = dropped;
+      gev.confidenceText += '; superseded widened/thin exact read $' +
+        Math.round(ev.range.est).toLocaleString() +
+        ' \u2014 widened never overrides the deterministic/closer read';
+      return gev;
+    }
+    ev.confidenceText += '; FLAG deterministic read $' +
+      Math.round(gev.range.est).toLocaleString() + ' vs widened conservative $' +
+      Math.round(ev.range.est).toLocaleString() + ' kept (lowest) \u2014 verify before offering';
+    ev.deterministicEst = gev.range.est;
+    return ev;
+  }
   function rank(comps, subj) { /* display ranking only — never ARV math */
     return (comps || []).filter(function (c) { return c && (c.amount || c.price) > 0 && c.date; })
       .map(function (c) {
@@ -231,7 +260,7 @@
   }
   var TRACE_ROUTE = 'Trace route: PropertyReach Core 60K free trace only \u2014 no other skip-trace source.';
   var PI = { tier: tier, TRACE_ROUTE: TRACE_ROUTE, EXPANSION_TIERS: EXPANSION_TIERS, math: math, legal: legal, rank: rank, arvRange: arvRange,
-             selectAnchors: selectAnchors, evaluate: evaluate, evaluateGemini: evaluateGemini,
+             selectAnchors: selectAnchors, evaluate: evaluate, evaluateGemini: evaluateGemini, reconcile: reconcile,
              isDistressed: isDistressed, normAddr: normAddr, editKey: editKey,
              saveEdit: saveEdit, loadEdit: loadEdit };
   g.PropertyIntelligence = PI;
@@ -273,10 +302,13 @@
       var d = await r.json();
       var p = d.property || {}, c = d.comps || {};
       var ev = evaluate(d);
-      if (!ev.range.est) {
-        /* Exact set thin: deterministic verified-anchor read (same engine
-           as Comps tab Gemini box). Fed sales = context pool; server
-           guard + deterministic math decide, never Gemini's number. */
+      if (!(ev.expansion && ev.expansion.tier === 0 && ev.anchors.length >= 3)) {
+        /* Not a closest-tier full exact set: deterministic verified-
+           anchor read ALWAYS consulted (widened/thin must not override
+           it — Brenda $128,184 widened vs $103k deterministic).
+           Widen only prices if no deterministic ARV. Fed sales =
+           context pool; server guard + deterministic math decide,
+           never Gemini's number. */
         try {
           var seen = {}, sales = [];
           [].concat(c.best || [], c.candidates || [], c.allSales || []).forEach(function (x) {
@@ -293,7 +325,7 @@
               baths: p.baths != null ? p.baths : null, sqft: p.sqft || null },
               sales: sales, repairs: 30000 }) });
           var gev = evaluateGemini(await gr.json(), p);
-          if (gev) { gev.dropped = ev.dropped.concat(gev.dropped || []); ev = gev; }
+          if (gev) ev = reconcile(ev, gev);
         } catch (e) { /* honest thin stands */ }
       }
       var saved = store() ? loadEdit(store(), addr) : null;
