@@ -1397,7 +1397,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
         <div class="card" style="margin-bottom:14px">
           <p style="color:var(--muted);font-size:13px;margin-bottom:12px">Upload a CSV of leads from anywhere. Every row is screened in order — duplicate guard, mobile-only phones, DNC, FTC — and only rows that pass get the market texting tag. Nothing here sends a text; passed rows enter that market's drip at its next window.</p>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
-            <div><label class="lbl">Market (one per run)</label><select class="field" id="liMarket"><option>Indianapolis</option><option>Cleveland</option><option>Kansas City</option><option>Carolina</option><option>Florida</option></select></div>
+            <div><label class="lbl">Market (one per run)</label><select class="field" id="liMarket"><option>Indianapolis</option><option>Cleveland</option><option>Kansas City</option><option>Carolina</option><option>Florida</option><option>Alabama</option></select></div>
             <div><label class="lbl">CSV file</label><input class="field" id="liFile" type="file" accept=".csv,text/csv" /></div>
           </div>
           <label style="display:flex;gap:8px;align-items:center;font-size:13px;cursor:pointer;margin-bottom:12px"><input type="checkbox" id="liDryRun" checked style="width:16px;height:16px" /> Dry run — screen and report only, write nothing (uncheck to write)</label>
@@ -4136,10 +4136,9 @@ function exportHitListCSV(){
 
 /* ============ LIST IMPORT (screened CSV import, List Import slice) ============
    Uploads a CSV to the dashboard's own list-import-proxy function, which
-   holds the import secret server-side (Netlify env CC_IMPORT_SECRET — same
-   value as the command-center site's CC_WEBHOOK_SECRET) and forwards the
-   request to the list-import function. The browser never sees the secret:
-   no key field, no localStorage. Dry run is ON by default: screen and
+   screens server-side (mobile-only, DNC excluded) and enrolls through
+   cc-enroll-api under Troy's lm_auth session. No import secret, no key
+   field, no localStorage (Dec 15, 2026 fix — CC_IMPORT_SECRET retired). Dry run is ON by default: screen and
    report only, write nothing, until the operator unchecks it. */
 function liFuncUrl(){ return '/.netlify/functions/list-import-proxy'; }
 async function runListImport(){
