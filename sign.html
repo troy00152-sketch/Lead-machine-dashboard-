@@ -187,6 +187,12 @@ function purchaseDisplayHtml(text) {
   }
   function render() {
     document.getElementById('testBanner').style.display = doc.test ? 'block' : 'none';
+    if (doc.kind === 'addendum') {
+      document.title = 'Sign Addendum';
+      document.getElementById('docTitle').textContent = 'ADDENDUM';
+      document.getElementById('docSubtitle').textContent = 'REAL ESTATE AGREEMENT ADDENDUM';
+      document.getElementById('signIntro').textContent = 'Seller 1 and Seller 2 each sign on their own line, one tap, name prefilled. The Buyer line is reserved for Paula Thomas of Fitness Lead Machine LLC.';
+    }
     if (doc.kind === 'assignment') {
       document.title = 'Sign Assignment Agreement';
       document.getElementById('docTitle').textContent = 'ASSIGNMENT AGREEMENT';
@@ -196,7 +202,9 @@ function purchaseDisplayHtml(text) {
     document.getElementById('meta').textContent =
       (doc.propertyAddress ? doc.propertyAddress + ' · ' : '') +
       (doc.status === 'sellers-signed' ? 'Signatures complete' : 'Please read the full contract, then sign below.');
-    if (doc.kind === 'assignment') {
+    if (doc.kind === 'addendum') {
+      document.getElementById('contractText').innerHTML = purchaseDisplayHtml(doc.contractText.replace(/^REAL ESTATE AGREEMENT ADDENDUM\s*\n+/, ''));
+    } else if (doc.kind === 'assignment') {
       document.getElementById('contractText').innerHTML = assignmentDisplayHtml(doc.contractText);
     } else {
       document.getElementById('contractText').innerHTML = purchaseDisplayHtml(stripTitle(doc.contractText));

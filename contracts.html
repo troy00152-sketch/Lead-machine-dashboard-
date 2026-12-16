@@ -140,6 +140,27 @@
       <div class="sendmsg" id="asgMsg"></div>
       <div id="asgPreview" style="display:none"><div class="doc-head">ASSIGNMENT CONTRACT</div><div class="doctext" id="asgPreviewText"></div></div>
     </div>
+
+    <div class="note" id="addendumCard"><b>Price addendum — draft ready, do not send</b><br>
+      <span class="muted">Addendum to a signed purchase contract (Dec 16, 2026 — Troy: get an addendum ready just in case, nice bold writing, same look like the contract). Preview the exact document, create the draft, review it here. Draft only — nothing is sent to the sellers from this card. Legal description must render or nothing is created.</span>
+      <div class="editgrid">
+        <label>Seller 1 name<input id="add_seller1_name" value="Brenda Onfroy" autocomplete="off"></label>
+        <label>Seller 2 name<input id="add_seller2_name" value="Kamal Malik" autocomplete="off"></label>
+        <label>Property address<input id="add_address1" value="2224 W 44th St" autocomplete="off"></label>
+        <label>City<input id="add_city" value="Jacksonville" autocomplete="off"></label>
+        <label>State<input id="add_state" value="FL" autocomplete="off"></label>
+        <label>ZIP<input id="add_postal_code" value="32209" autocomplete="off"></label>
+        <label>Parcel ID / APN<input id="add_apn" value="086329-0000" autocomplete="off"></label>
+        <label>Legal description<input id="add_legal_description" value="18-26 39-1S-26E ROYAL TERRACE ADDN 2 LOT 4 BLK 3" autocomplete="off"></label>
+        <label>Original agreement date<input id="add_original_agreement_date" value="December 11, 2026" autocomplete="off"></label>
+        <label>Original purchase price $<input id="add_original_price" value="40000" inputmode="decimal" autocomplete="off"></label>
+        <label>Amended purchase price $<input id="add_amended_price" value="36000" inputmode="decimal" autocomplete="off"></label>
+      </div>
+      <p><button class="btn ghost" id="addPreviewBtn" type="button">Preview addendum</button>
+      <button class="btn" id="addDraftBtn" type="button">Create draft — do not send</button></p>
+      <div class="sendmsg" id="addMsg"></div>
+      <div id="addPreview" style="display:none"><div class="doc-head">ADDENDUM</div><div class="doctext" id="addPreviewText"></div></div>
+    </div>
     <div class="filters" id="filters" style="display:none">
       <button data-filter="all" class="active">All</button>
       <button data-filter="draft">Draft</button>
@@ -152,6 +173,7 @@
       <button data-type="purchase">Purchase</button>
       <button data-type="assignment">Assignment</button>
       <button data-type="buyer">Buyer</button>
+      <button data-type="addendum">Addendum</button>
     </div>
     <div class="tablewrap" id="tablewrap" style="display:none">
       <table>
@@ -1070,6 +1092,95 @@ function purchaseDisplayHtml(text) {
   });
   return out.join('\n\n');
 }
+
+/* Price addendum (Dec 16, 2026 — Troy: create an addendum, get it
+   ready just in case for the thirty-six; nice bold writing, same
+   look like the contract; he wants to see how it looks). Draft
+   only from this card — nothing sends to the sellers. Legal
+   description is a hard lock here AND on the server. */
+function addendumValidate(f) {
+  var d = f || {}; var errors = [];
+  var req = [
+    ['seller1_name', 'Seller 1 name is required.'],
+    ['seller2_name', 'Seller 2 name is required.'],
+    ['address1', 'Property address is required.'],
+    ['city', 'Property city is required.'],
+    ['state', 'Property state is required.'],
+    ['postal_code', 'Property ZIP is required.'],
+    ['apn', 'Parcel ID / APN is required.'],
+    ['legal_description', 'Legal description is required — no addendum leaves without it rendered.'],
+    ['original_agreement_date', 'Original agreement date is required.'],
+    ['original_price', 'Original purchase price is required.'],
+    ['amended_price', 'Amended purchase price is required.']
+  ];
+  req.forEach(function (r) { if (!String(d[r[0]] || '').trim()) errors.push(r[1]); });
+  if (String(d.seller1_name || '').trim() && String(d.seller1_name).trim().toLowerCase() === String(d.seller2_name || '').trim().toLowerCase()) errors.push('Seller 1 and Seller 2 must be different people.');
+  ['original_price', 'amended_price'].forEach(function (k) {
+    var v = parseFloat(String(d[k] || '').replace(/[$,\s]/g, ''));
+    if (String(d[k] || '').trim() && (!Number.isFinite(v) || v <= 0)) errors.push('Purchase prices must be dollar amounts above $0.');
+  });
+  return errors;
+}
+function addendumRenderText(f) {
+  var d = f || {};
+  var address = [d.address1, d.city, [d.state, d.postal_code].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  var lines = [
+    'REAL ESTATE AGREEMENT ADDENDUM',
+    '',
+    'This Addendum is made part of the Real Estate Purchase and Sale Agreement (the "Original Agreement") by and between Seller 1: ' + d.seller1_name + ' and Seller 2: ' + d.seller2_name + ' (together, "Seller") and Buyer: FITNESS LEAD MACHINE LLC and/or assigns ("Buyer").',
+    '',
+    '1. PROPERTY: ' + address + '. Parcel ID / APN: ' + d.apn + '. Legal Description: ' + d.legal_description + '.',
+    '',
+    '2. ORIGINAL AGREEMENT: The Original Agreement is dated ' + d.original_agreement_date + ', for the Property above, at an original purchase price of $' + moneyField(d.original_price) + '.',
+    '',
+    '3. AMENDED PURCHASE PRICE: The purchase price is amended from $' + moneyField(d.original_price) + ' to $' + moneyField(d.amended_price) + '. Seller agrees to sell and Buyer agrees to buy the Property for the amended purchase price of $' + moneyField(d.amended_price) + ', on the terms of the Original Agreement as amended by this Addendum.',
+    '',
+    '4. CLOSING: Closing shall occur on or before thirty (30) days after the Effective Date of the Original Agreement. This Addendum does not extend the closing date.',
+    '',
+    '5. ALL OTHER TERMS UNCHANGED: Except as expressly modified by this Addendum, all other terms, conditions, and provisions of the Original Agreement shall remain completely unchanged, valid, and in full force and effect. If this Addendum conflicts with the Original Agreement, this Addendum controls.',
+    '',
+    '6. ELECTRONIC SIGNATURES: This Addendum may be signed electronically and in counterparts, each of which is an original. Electronic signatures are binding.',
+    '',
+    'SIGNATURES & EXECUTION',
+    '',
+    'SELLER 1:',
+    'Name: ' + d.seller1_name,
+    'Signature: ____________________',
+    'Date: ____________________',
+    '',
+    'SELLER 2:',
+    'Name: ' + d.seller2_name,
+    'Signature: ____________________',
+    'Date: ____________________',
+    '',
+    'BUYER:',
+    'FITNESS LEAD MACHINE LLC',
+    'By: Paula Thomas, Authorized Representative',
+    'Signature: ____________________',
+    'Date: ____________________'
+  ];
+  return lines.join('\n');
+}
+/* Addendum display — same hooks/look as purchase + assignment:
+   numbered ALL-CAPS bold sections, bold labels, bold money.
+   Display only; stored text is addendumRenderText verbatim. */
+function addendumDisplayHtml(text) {
+  function e(x) { return String(x == null ? '' : x).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var out = [];
+  String(text || '').split('\n').forEach(function (line, i) {
+    var t = line.trim(); if (!t) return;
+    if (i === 0 && /^REAL ESTATE AGREEMENT ADDENDUM$/.test(t)) { out.push('<div class="doc-title">' + e(t) + '</div>'); return; }
+    var html = e(t).replace(/(\$[\d,]+(?:\.\d{2})?)/g, '<b class="doc-money">$1</b>');
+    if (/^\d+\. [A-Z][A-Z0-9 ,&\-\/()"“”]+:/.test(t) || /^(SIGNATURES & EXECUTION|SELLER 1:|SELLER 2:|BUYER:)$/.test(t)) {
+      var idx = html.indexOf(':');
+      html = idx >= 0 ? '<b class="doc-sec">' + html.slice(0, idx + 1) + '</b>' + html.slice(idx + 1) : '<b class="doc-sec">' + html + '</b>';
+    } else if (/^(Name:|Signature:|Date:|By:|Parcel ID \/ APN:|Legal Description:)/.test(t)) {
+      html = html.replace(/^([^:]{2,60}:)/, '<b class="doc-sec">$1</b>');
+    }
+    out.push(html);
+  });
+  return out.join('\n\n');
+}
 /* ==/PURE== */
 </script>
 
@@ -1226,6 +1337,11 @@ function detailHtml(d) {
       '<div class="sendbox" id="sendConfirm" style="display:none"></div>' +
       '<div class="sendmsg" id="sendMsg"></div>';
   }
+  if (d.kind === 'addendum' && !isSigned(d)) {
+    html += '<div class="sendbox"><b>Addendum — ' + (d.draft ? 'draft, not sent. Ready just in case; review the full document below.' : 'signing link sent.') + '</b>' +
+      '<p>Sellers: <b>' + esc(seller.name || '—') + '</b>' + (others.length ? ' and <b>' + esc(others.join(', ')) + '</b>' : '') + ' · Amended price: <b>' + esc(fmtMoney(price.amount)) + '</b> · Legal description: ' + (d.sellerLegal ? '<b>rendered below</b>' : '<b>MISSING — blocked</b>') + ' · Parcel: ' + (d.sellerApn ? '<b>' + esc(d.sellerApn) + '</b>' : '<b>MISSING</b>') + '</p>' +
+      '<p class="muted">Nothing has been sent to the sellers. Seller 1 and Seller 2 each sign on their own line, one tap, name prefilled; Paula Thomas signs the Buyer line for Fitness Lead Machine LLC after the sellers.</p></div>';
+  }
   if (d.kind === 'assignment' && !isSigned(d)) {
     html += '<div class="sendbox"><b>Assignment — ' + (d.draft ? 'draft, not sent. Review the full document below, then send.' : 'signing link sent.') + '</b>' +
       '<p>Assignee: <b>' + esc(seller.name || '—') + '</b> · Total: <b>' + esc(fmtMoney(price.amount)) + '</b> · $749 admin fee on its own line · Legal description: ' + (d.sellerLegal ? '<b>rendered below</b>' : '<b>MISSING — send blocked</b>') + '</p>' +
@@ -1280,7 +1396,10 @@ function detailHtml(d) {
     // Centered title at the top of every purchase contract (Dec 7, 2026 —
     // Troy: the words PURCHASE CONTRACT sit centered at the top of the page).
     if (contractKind(d.name) === 'purchase') html += '<div class="doc-head">PURCHASE CONTRACT</div>';
-    if (d.kind === 'assignment' || contractKind(d.name) === 'buyer' || contractKind(d.name) === 'assignment') {
+    if (d.kind === 'addendum' || contractKind(d.name) === 'addendum') {
+      html += '<div class="doc-head">ADDENDUM</div>';
+      html += '<div class="doctext">' + addendumDisplayHtml(ct.text) + '</div>';
+    } else if (d.kind === 'assignment' || contractKind(d.name) === 'buyer' || contractKind(d.name) === 'assignment') {
       html += '<div class="doc-head">ASSIGNMENT CONTRACT</div>';
       html += '<div class="doctext">' + assignmentDisplayHtml(ct.text) + '</div>';
     } else {
@@ -1295,7 +1414,7 @@ function detailHtml(d) {
   // Unsigned documents only — a signed contract's terms stay as
   // signed.
   if (!canSend) {
-    if (d.kind !== 'assignment') html += '<p class="muted">' + (canSendDoc(d) ? 'No Send button for this document type yet — it reads in full here, and nothing can send a half-filled document.' : 'This contract is signed — there is nothing left to send.') + '</p>';
+    if (d.kind !== 'assignment' && d.kind !== 'addendum') html += '<p class="muted">' + (canSendDoc(d) ? 'No Send button for this document type yet — it reads in full here, and nothing can send a half-filled document.' : 'This contract is signed — there is nothing left to send.') + '</p>';
     html += '<p><button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download contract</button></p>';
   }
   return html;
@@ -1588,7 +1707,7 @@ function nativeDocShape(x) {
     sellerEmail: x.recipientEmail || '', sellerAddress: x.propertyAddress || '',
     sellerLegal: x.legalDescription || '', contractPrice: x.price || '',
     sellerContactId: x.sellerContactId || '', links: [], email: x.email || null,
-    kind: x.kind || 'purchase', draft: x.draft === true, assignment: x.assignment || null,
+    kind: x.kind || 'purchase', draft: x.draft === true, assignment: x.assignment || null, addendum: x.addendum || null, sellerApn: x.apn || '',
     sellerPhone: x.recipientPhone || '',
     completionEmail: x.completionEmail || null, events: x.events || []
   };
@@ -1750,6 +1869,75 @@ function wireAssignmentSend(d) {
     }
   });
 }
+
+/* Price addendum form wiring (Dec 16, 2026). Preview toggles the
+   exact document Troy asked to see; Create draft posts draft:true
+   (server validates + reads back, sends nothing) and opens the
+   draft detail. No send control exists on this card. */
+var ADD_FIELDS = ['seller1_name','seller2_name','address1','city','state','postal_code','apn','legal_description','original_agreement_date','original_price','amended_price'];
+function addReadForm() {
+  var f = {};
+  ADD_FIELDS.forEach(function (k) { var el = document.getElementById('add_' + k); f[k] = el ? el.value.trim() : ''; });
+  return f;
+}
+async function addCreateDraft(f) {
+  var errors = addendumValidate(f);
+  if (errors.length) throw new Error(errors.join(' '));
+  var text = addendumRenderText(f);
+  if (!text.includes(f.legal_description)) throw new Error('Legal description is not rendered in the addendum — blocked, nothing created.');
+  if (!text.includes(f.apn)) throw new Error('Parcel ID / APN is not rendered in the addendum — blocked, nothing created.');
+  var res = await fetch('/.netlify/functions/cc-contract-sign?action=create', {
+    method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      confirm: true, draft: true, emailLink: false, smsLink: false,
+      templateName: 'REAL ESTATE PRICE ADDENDUM',
+      contractText: text, seller1Name: f.seller1_name, seller2Name: f.seller2_name,
+      buyerName: 'Paula Thomas', recipientEmail: '', recipientPhone: '',
+      propertyAddress: [f.address1, f.city, f.state, f.postal_code].filter(Boolean).join(', '),
+      price: String(f.amended_price || ''), legalDescription: f.legal_description,
+      apn: f.apn, market: 'florida', addendum: f
+    })
+  });
+  var data = null; try { data = await res.json(); } catch (e) { data = null; }
+  if (!res.ok) throw new Error(((data && data.error) || ('Addendum draft failed (HTTP ' + res.status + ').')) + ((data && data.errors) ? ' ' + data.errors.join(' ') : ''));
+  return data;
+}
+function wireAddendumForm() {
+  var prev = document.getElementById('addPreviewBtn');
+  var draftBtn = document.getElementById('addDraftBtn');
+  if (!prev || prev.dataset.wired) return;
+  prev.dataset.wired = '1';
+  var msg = document.getElementById('addMsg');
+  prev.addEventListener('click', function () {
+    var box = document.getElementById('addPreview');
+    if (box.style.display === 'block') {
+      box.style.display = 'none';
+      prev.textContent = 'Preview addendum';
+      msg.className = 'sendmsg'; msg.textContent = 'Preview hidden. Nothing sent.';
+      return;
+    }
+    var f = addReadForm();
+    var errors = addendumValidate(f);
+    document.getElementById('addPreviewText').innerHTML = addendumDisplayHtml(addendumRenderText(f));
+    box.style.display = 'block';
+    prev.textContent = 'Hide preview';
+    msg.className = 'sendmsg ' + (errors.length ? 'err' : 'ok');
+    msg.textContent = errors.length ? errors.join(' ') : 'Preview ready — draft only, not sent. Legal description and parcel rendered, amended price in bold.';
+  });
+  draftBtn.addEventListener('click', async function () {
+    draftBtn.disabled = true;
+    msg.className = 'sendmsg'; msg.textContent = 'Creating addendum draft (sends nothing)…';
+    try {
+      var data = await addCreateDraft(addReadForm());
+      msg.className = 'sendmsg ok';
+      msg.textContent = 'Draft created and read back — legal description rendered. Not sent to the sellers. Review it below.';
+      await loadContracts(true);
+      if (data.document && data.document.id) openDetail('doc', data.document.id);
+    } catch (e) {
+      msg.className = 'sendmsg err'; msg.textContent = 'Could not create draft: ' + (e.message || e);
+    } finally { draftBtn.disabled = false; }
+  });
+}
 async function loadContracts(keepDetail) {
   var meta = document.getElementById('contractMeta');
   var errBox = document.getElementById('errorState');
@@ -1866,6 +2054,7 @@ document.getElementById('templateRows').addEventListener('keydown', function (ev
 document.getElementById('backBtn').addEventListener('click', closeDetail);
 wireTestSend();
 wireAssignmentForm();
+wireAddendumForm();
 loadContracts();
 </script>
 <script>

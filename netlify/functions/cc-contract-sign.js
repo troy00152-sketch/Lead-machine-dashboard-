@@ -62,6 +62,8 @@ const GENERIC_TEMPLATE_KINDS = {
   'WHOLESALER DISCLOSURE STATEMENT OH': 'disclosure',
   'WHOSALER DISCLOSURE STATEMENT OH': 'disclosure',
   'REAL ESTATE AGREEMENT ADDENDUM': 'addendum',
+  // Dec 16, 2026 price addendum (Brenda/Kamal $36,000 ready-draft).
+  'REAL ESTATE PRICE ADDENDUM': 'addendum',
 };
 function templateKind(templateName) {
   const n = cleanStr(templateName, 160).toUpperCase();
@@ -198,6 +200,34 @@ function validateSigningDocument(input) {
     if (/\$\$/.test(text)) errors.push('The document contains a "$$" money typo.');
     if (/\{\{\s*(contact|user|custom_values)\./i.test(text)) errors.push('The document still contains an unfilled merge field.');
     if (/\[Insert [^\]]+\]/.test(text)) errors.push('The document still contains an unfilled [Insert …] field.');
+    if (kind === 'addendum') {
+      // Dec 16, 2026 (Troy addendum ready-draft): legal + parcel hard
+      // lock, both sellers named separately, Paula/LLC buyer block,
+      // amended price rendered, closing stays 30 days after the
+      // original effective date — never the old template's
+      // Jan 15, 2027 / 60-day extension.
+      const legal = cleanStr(o.legalDescription, 1000);
+      if (!legal) errors.push('Legal description is required before an addendum can be created or sent.');
+      else if (!text.includes(legal)) errors.push('Legal description is not rendered in the addendum text.');
+      const apn = cleanStr(o.apn || (o.addendum && o.addendum.apn), 80);
+      if (!apn) errors.push('Parcel ID / APN is required before an addendum can be created or sent.');
+      else if (!text.includes(apn)) errors.push('Parcel ID / APN is not rendered in the addendum text.');
+      if (!sellers.seller2) errors.push('Seller 2 name is required on an addendum.');
+      if (sellers.seller2 && normalizeName(sellers.seller1) === normalizeName(sellers.seller2)) errors.push('Seller 1 and Seller 2 must be different people.');
+      if (!/Paula Thomas/.test(text) || !/FITNESS LEAD MACHINE LLC/i.test(text)) errors.push('Buyer block must name Paula Thomas, Fitness Lead Machine LLC.');
+      if (!/SELLER 1:/.test(text) || !/SELLER 2:/.test(text) || !/BUYER:/.test(text)) errors.push('Addendum signature blocks must carry SELLER 1, SELLER 2, and BUYER lines.');
+      if (sellers.seller1 && !text.includes(sellers.seller1)) errors.push('Seller 1 name is not rendered in the addendum text.');
+      if (sellers.seller2 && !text.includes(sellers.seller2)) errors.push('Seller 2 name is not rendered in the addendum text.');
+      if (!/thirty \(30\) days after the Effective Date of the Original Agreement/i.test(text)) errors.push('Addendum closing must stay on or before thirty (30) days after the Effective Date of the Original Agreement.');
+      if (/January 15, 2027|sixty \(60\) days|60-day/i.test(text)) errors.push('Addendum must not extend closing to January 15, 2027 or 60 days.');
+      const amended = parseFloat(String(o.price || (o.addendum && o.addendum.amended_price) || '').replace(/[$,\s]/g, ''));
+      if (!Number.isFinite(amended) || amended <= 0) errors.push('Amended purchase price is required on an addendum.');
+      else {
+        const rendered = '$' + amended.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        if (!text.includes(rendered)) errors.push('Amended purchase price ' + rendered + ' is not rendered in the addendum text.');
+      }
+      if (/565-7810|troy00152|Burgundy Hill/i.test(text)) errors.push('Addendum must never carry Troy personal contact details.');
+    }
     if (kind === 'assignment') {
       // Dec 15, 2026 (Troy assignment setup): legal-description hard
       // lock applies to assignments exactly as purchases — no legal
@@ -260,7 +290,7 @@ function validateSigningDocument(input) {
   return { ok: errors.length === 0, errors, sellers, buyerName, templateName, kind };
 }
 function makeSigners(sellers, kind) {
-  const label1 = kind === 'assignment' ? 'Assignee' : kind === 'notice' ? 'Seller (acknowledgment)' : kind === 'disclosure' || kind === 'addendum' ? 'Seller' : 'Seller 1';
+  const label1 = kind === 'assignment' ? 'Assignee' : kind === 'notice' ? 'Seller (acknowledgment)' : kind === 'disclosure' ? 'Seller' : 'Seller 1';
   const signers = [{
     role: 'seller1', label: label1, name: sellers.seller1,
     status: 'pending', typedName: '', signatureDataUrl: '', signedDate: '', signedAt: '',
@@ -315,6 +345,8 @@ function adminDocument(doc) {
     kind: doc.kind || 'purchase',
     draft: doc.draft === true,
     assignment: doc.assignment || null,
+    addendum: doc.addendum || null,
+    apn: doc.apn || '',
     sms: doc.sms || null,
     sourceDocumentId: doc.sourceDocumentId || '',
     sellerContactId: doc.sellerContactId || '',
@@ -555,11 +587,13 @@ function signingEmail(doc, url) {
     ? 'TEST — Command Center contract signing link for Troy to review'
     : doc.kind === 'assignment'
       ? 'Assignment agreement ready to sign' + (doc.propertyAddress ? ' — ' + doc.propertyAddress : '')
+      : doc.kind === 'addendum'
+        ? 'Addendum ready to sign' + (doc.propertyAddress ? ' — ' + doc.propertyAddress : '')
       : 'Purchase contract ready to sign' + (doc.propertyAddress ? ' — ' + doc.propertyAddress : '');
   const body = [
     doc.test ? 'TEST ONLY — this is not a seller contract and signing it does not create a deal.' : 'Hello,',
     '',
-    doc.supersedesPrevious ? 'Please ignore the earlier signing link — it had the signature fields set up wrong. Use this corrected contract link instead:' : 'Your ' + (doc.kind === 'assignment' ? 'assignment agreement' : 'purchase contract') + ' is ready to review and sign here:',
+    doc.supersedesPrevious ? 'Please ignore the earlier signing link — it had the signature fields set up wrong. Use this corrected contract link instead:' : 'Your ' + (doc.kind === 'assignment' ? 'assignment agreement' : doc.kind === 'addendum' ? 'addendum' : 'purchase contract') + ' is ready to review and sign here:',
     url,
     '',
     doc.kind === 'assignment' ? 'The Assignee signs on the Assignee line and enters the date. The Assignor line is reserved for Paula Thomas of Fitness Lead Machine LLC.' : 'Seller 1 and Seller 2 each have their own signature line and date line. The Buyer line is reserved for Paula Thomas of Fitness Lead Machine LLC.',
@@ -574,7 +608,7 @@ async function sendSigningSms(doc, url, smsImpl) {
   const to = doc.recipientPhone || '';
   if (!to) return { attempted: false, sent: false, at, reason: 'No mobile on file — signing link sent by email only.' };
   const first = String(((doc.signers || [])[0] || {}).name || 'there').split(' ')[0];
-  const body = (doc.test ? 'TEST — ' : '') + 'Hi ' + first + ' — your ' + (doc.kind === 'purchase' ? 'purchase contract' : doc.kind === 'assignment' ? 'assignment agreement' : 'document') + (doc.propertyAddress ? ' for ' + doc.propertyAddress : '') + ' is ready to review and sign: ' + url;
+  const body = (doc.test ? 'TEST — ' : '') + 'Hi ' + first + ' — your ' + (doc.kind === 'purchase' ? 'purchase contract' : doc.kind === 'assignment' ? 'assignment agreement' : doc.kind === 'addendum' ? 'addendum' : 'document') + (doc.propertyAddress ? ' for ' + doc.propertyAddress : '') + ' is ready to review and sign: ' + url;
   try {
     const from = resolveSender(doc.market);
     const send = smsImpl || ((opts) => telnyxLib.sendSms(opts));
@@ -604,7 +638,7 @@ async function createDocument(event, store, body, opts) {
   }
   const draft = body.draft === true;
   if (draft && (body.emailLink === true || body.smsLink === true)) {
-    return { error: bad('A draft assignment is never sent — create the draft first, review it, then send.') };
+    return { error: bad('A draft is never sent — create the draft first, review it, then send.') };
   }
   const token = crypto.randomBytes(32).toString('base64url');
   const now = new Date();
@@ -626,6 +660,8 @@ async function createDocument(event, store, body, opts) {
     sellerContactId: cleanStr(body.sellerContactId, 120),
     draft,
     assignment: (body.assignment && typeof body.assignment === 'object') ? body.assignment : null,
+    addendum: (body.addendum && typeof body.addendum === 'object') ? body.addendum : null,
+    apn: cleanStr(body.apn || (body.addendum && body.addendum.apn), 80),
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString(),
@@ -639,8 +675,11 @@ async function createDocument(event, store, body, opts) {
   // rendered before any link can go out (hard lock, Dec 15, 2026).
   const readBack = await readDocByToken(store, token);
   if (!readBack || readBack.id !== doc.id) return { error: unavailable('Created document could not be read back — nothing was sent.') };
-  if (doc.kind === 'assignment' && (!doc.legalDescription || !String(readBack.contractText || '').includes(doc.legalDescription))) {
-    return { error: bad('Legal description is not rendered in the created assignment — blocked, nothing was sent.') };
+  if ((doc.kind === 'assignment' || doc.kind === 'addendum') && (!doc.legalDescription || !String(readBack.contractText || '').includes(doc.legalDescription))) {
+    return { error: bad('Legal description is not rendered in the created ' + doc.kind + ' — blocked, nothing was sent.') };
+  }
+  if (doc.kind === 'addendum' && (!doc.apn || !String(readBack.contractText || '').includes(doc.apn))) {
+    return { error: bad('Parcel ID / APN is not rendered in the created addendum — blocked, nothing was sent.') };
   }
   const url = signingUrl(event, token);
   if (body.emailLink === true) {
