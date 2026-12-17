@@ -1,6 +1,7 @@
 // Comps display/stamp cleanup regression (Dec 15, 2026)
 const assert = require('assert');
 const fs = require('fs');
+process.env.CC_COUNTY_LEGAL_OFF='1';
 const gc = require('./netlify/functions/gemini-comps.js');
 const T = gc._test;
 let n = 0; const ok = (c, m) => { assert(c, m); n++; };
@@ -30,7 +31,7 @@ ok(conv.includes('ccGeminiCompsCacheV8shared') && idx.includes('ccGeminiCompsCac
   const b = await call({ subject: { address: '521 80th St S, Birmingham, AL 35206' }, sales: [], repairs: 30000 });
   const b2 = await call({ subject: { address: '521 80th St S, Birmingham, AL' }, sales: [], repairs: 30000 });
   ok(b.arv === null && b.mao === null && b.lao === null && b.spread === null, '521 handler withheld never 0/-21K');
-  ok(b2.cached && b2.arv === null, '521 thin cached identical');
+  ok(b2.cached && b2.arv === null && b2.thin, '521 thin cached 30m identical withheld, then retry (Dec 17 Kinston)');
   // listing cache first gated wins (521 listed PASS MLS591387 stands)
   const subj = { address: '521 80th St S, Birmingham, AL 35206' };
   const listed = { status: 'ok', mode: 'listing', listing: { status: 'listed', listed: true, pass: true, price: 19900, mls: '591387', label: 'LISTED — PASS (listed-first)' } };

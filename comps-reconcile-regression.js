@@ -13,7 +13,7 @@ const check = (n, ok) => { ok ? pass++ : fail++; console.log((ok ? 'ok - ' : 'FA
   const conv = { address: '2224 West 44th Street, Jacksonville, FL 32209', beds: 2, baths: 1 };
   const k1 = gem.compsCacheKeys(dealSheet), k2 = gem.compsCacheKeys(conv);
   check('2224 surface keys overlap (W/West, St/Street, facts/no-facts)', k1.some(k => k2.includes(k)));
-  check('canonical v5 address-only + ET day, facts ignored', k1[0]===k2[0] && /v5:\d{4}-\d{2}-\d{2}:/.test(k2[0]) && !/2bd|32209/.test(k2[0]));
+  check('canonical v6 address-only + ET day, facts ignored', k1[0]===k2[0] && /v6:\d{4}-\d{2}-\d{2}:/.test(k2[0]) && !/2bd|32209/.test(k2[0]));
 
   // Shared cache: first surface writes, second reads identical
   const mem = new Map();
@@ -46,7 +46,7 @@ const check = (n, ok) => { ok ? pass++ : fail++; console.log((ok ? 'ok - ' : 'FA
     { address: 'C St', amount: 105000, why: 'renovated' }] };
   gem.guardRead(rf, '521 80th St S, Birmingham, AL 35206', [], {});
   check('fixer/as-is anchor excluded', rf.best3.length === 2 && rf.excluded.some(e => /not renovated/.test(e.reason)));
-  check('widen prompt demands anchors', /widen TIME/.test(gem.widenPrompt({ address: 'x' })) && /MUST carry/.test(gem.widenPrompt({ address: 'x' })));
+  check('widen prompt demands anchors', /widen TIME to 12 months and RADIUS/.test(gem.widenPrompt({ address: 'x' })) && /MUST include city, state, ZIP/.test(gem.widenPrompt({ address: 'x' }))); /* Dec 17 Kinston widened-area */
 
   // Surface wiring: shared server cache + no-stamp guards everywhere
   const g = fs.readFileSync(path.join(__dirname, 'netlify/functions/gemini-comps.js'), 'utf8');

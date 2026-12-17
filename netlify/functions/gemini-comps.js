@@ -48,6 +48,23 @@
 'use strict';
 
 const router = require('./cc-model-router');
+let countyLegal = null;
+try { countyLegal = require('./cc-county-legal'); } catch (e) { countyLegal = null; }
+/* Subject legal/APN fallback (Dec 17 Kinston): when the paid feed is
+   capped the subject record (specs/legal/APN) never arrives. Free
+   county GIS fills legal/APN/owner exact-or-NOT-FOUND server-side so
+   every surface shows the same pair. Specs are never invented. */
+async function subjectCountyLegal(address) {
+  if (!countyLegal || !countyLegal.lookup || process.env.CC_COUNTY_LEGAL_OFF === '1') return null;
+  const parts = String(address || '').split(',').map(x => x.trim()).filter(Boolean);
+  if (!parts.length) return null;
+  const tail = parts.slice(1).join(' ');
+  const stZip = tail.match(/\b([A-Z]{2})\b\s*(\d{5})?/i);
+  try {
+    return await countyLegal.lookup({ street: parts[0], city: parts[1] || '',
+      state: stZip ? stZip[1].toUpperCase() : '', zip: (stZip && stZip[2]) || '' });
+  } catch (e) { return null; }
+}
 
 const MAX_SALES = 15; // closest 15 only — Dec 11 10:04 PM ET timeout: long prompt starved Netlify 26s
 // Dec 11 9:45 PM ET live failure (825 18th Pl SW): panel showed only
@@ -378,7 +395,16 @@ function guardRead(read, subjectAddress, sales, opts){
       if(ageMo>6)b.widenedTime=true;
       const sZip=(String(subjectAddress||'').match(/\b(\d{5})\b/)||[])[1];
       const aZip=(String(b.address||'').match(/\b(\d{5})\b/)||[])[1];
-      if(sZip&&aZip&&sZip!==aZip){dropped.push(b.address+' (different ZIP/neighborhood — widened-area anchor rejected)');return;}
+      if(sZip&&aZip&&sZip!==aZip){
+        /* WIDENED AREA (Dec 17 Kinston): small markets run out of
+           same-ZIP renovated sales. On the widen pass ONLY, a
+           same-city anchor in an adjacent ZIP may anchor, labeled
+           widened — never silent, never a different city. */
+        const cityOf=a=>String(a||'').split(',')[1]||'';
+        const normCity=a=>cityOf(a).toLowerCase().replace(/[^a-z ]/g,'').trim();
+        if(opts.allowWidenedArea&&normCity(b.address)&&normCity(b.address)===normCity(subjectAddress)){b.widenedArea=true;}
+        else{dropped.push(b.address+' (different ZIP/neighborhood — widened-area anchor rejected)');return;}
+      }
       if(opts.subjectBeds!=null&&(Number(b.beds)!==Number(opts.subjectBeds)||Number(b.baths)!==Number(opts.subjectBaths))){dropped.push(b.address+' (not exact bed/bath — context only)');return;}
       if(opts.subjectSqft>0&&Math.abs(b.sqft-opts.subjectSqft)>0.2*opts.subjectSqft){dropped.push(b.address+' (sqft outside ±20% — context only)');return;}
       b.verified='source';
@@ -507,22 +533,43 @@ async function groundingOne(apiKey, prompt, att, deadline, attempts, tag) {
     return null;
   }
 }
+/* Anchor pool merge (Dec 17 Kinston): each model/wave returned a
+   different partial anchor set and only the winner's survived, so
+   verified anchors found by the other models were thrown away and
+   repeats disagreed. Pool EVERY read's candidates, dedupe by house,
+   deterministic order — guard screens the merged pool once. */
+function mergeAnchorPool(reads) {
+  const seen = new Map();
+  (reads || []).forEach(r => ((r && r.best3) || []).forEach(b => {
+    if (!b || !b.address) return;
+    const k = streetKey(b.address);
+    const prev = seen.get(k);
+    /* Keep the most complete copy of the same house. */
+    const score = x => ['date','beds','baths','sqft','sourceUrl'].filter(f => x[f] != null && x[f] !== '').length;
+    if (!prev || score(b) > score(prev)) seen.set(k, b);
+  }));
+  return [...seen.values()].sort((a, b) =>
+    String(a.address).localeCompare(String(b.address)) || ((a.amount || 0) - (b.amount || 0)));
+}
 async function tryGrounding(apiKey, prompt, deadline, shortPrompt) {
   const attempts = [];
-  // Wave 1: flash / flash-lite / Pro in PARALLEL, first ok wins.
+  // Wave 1: flash / flash-lite / Pro in PARALLEL, pools merged.
   const wave1 = await Promise.all(GROUNDING_ATTEMPTS.map((att) =>
     groundingOne(apiKey, prompt, att, deadline, attempts, '').then((r) => r && Object.assign({ kind: 'grounding' }, r)).catch(() => null)));
-  let winner = wave1.filter(Boolean).sort((a,b)=>((b.read.best3||[]).length-(a.read.best3||[]).length))[0] || null;
-  if (winner && (winner.read.best3||[]).length >= 3) return { read: winner.read, model: winner.model, sources: winner.sources, attempts };
-  // Wave 2: all failed fast (429/timeout/unparseable) — short prompt,
-  // fast models, whatever budget remains. Never blank on one wave.
+  const reads1 = wave1.filter(Boolean);
+  let winner = reads1.slice().sort((a,b)=>((b.read.best3||[]).length-(a.read.best3||[]).length))[0] || null;
+  let pool = mergeAnchorPool(reads1.map(r => r.read));
+  if (winner && pool.length >= 3) return { read: Object.assign({}, winner.read, { best3: pool }), model: winner.model, sources: winner.sources, attempts };
+  // Wave 2: short prompt, fast models, whatever budget remains.
   if (shortPrompt && deadline - Date.now() > 4000) {
-    const wave2 = GROUNDING_ATTEMPTS.slice(0, 2);
-    ({ winner } = await firstOk(wave2.map((att) =>
-      groundingOne(apiKey, shortPrompt, att, deadline, attempts, ' (short retry)').then((r) => r && Object.assign({ kind: 'grounding' }, r)))));
-    if (winner && (!winner.read.best3 || winner.read.best3.length >= 3)) return { read: winner.read, model: winner.model, sources: winner.sources, attempts };
+    const wave2 = await Promise.all(GROUNDING_ATTEMPTS.slice(0, 2).map((att) =>
+      groundingOne(apiKey, shortPrompt, att, deadline, attempts, ' (short retry)').then((r) => r && Object.assign({ kind: 'grounding' }, r)).catch(() => null)));
+    const reads2 = wave2.filter(Boolean);
+    pool = mergeAnchorPool(reads1.concat(reads2).map(r => r.read));
+    if (!winner && reads2.length) winner = reads2[0];
+    if (winner && pool.length >= 3) return { read: Object.assign({}, winner.read, { best3: pool }), model: winner.model, sources: winner.sources, attempts };
   }
-  if (winner) return { read: winner.read, model: winner.model, sources: winner.sources, attempts };
+  if (winner) return { read: Object.assign({}, winner.read, { best3: pool }), model: winner.model, sources: winner.sources, attempts };
   return { read: null, attempts };
 }
 function buildShortGroundingPrompt(subject, opts) {
@@ -784,16 +831,22 @@ async function compsCacheGet(event, subject) {
   for (const k of compsCacheKeys(subject)) {
     try {
       const v = await store.get(k, { type: 'json' });
-      if (v && v.status === 'ok' && v.deterministic && (v.anchorCount>=3 || v.thin) && !(v.mao != null && v.mao <= 0)) return v;
+      /* Thin reads cache 30 min only (Dec 17 Kinston: thin never
+         cached = every repeat re-rolled Gemini and rejected anchors
+         changed run to run). Identical repeat inside the window,
+         fresh pull after — never thin-cached all day (Dec 15). */
+      const thinFresh = v && v.thin && v.cachedAt && (Date.now() - v.cachedAt < 30 * 60 * 1000);
+      if (v && v.status === 'ok' && v.deterministic && (v.anchorCount>=3 || thinFresh) && !(v.mao != null && v.mao <= 0)) return v;
     } catch (e) {}
   }
   return null;
 }
 async function compsCacheSet(event, subject, payload) {
   if (!payload || payload.status !== 'ok' || (payload.mao != null && payload.mao <= 0)) return false;
-  if (!payload.deterministic || (payload.anchorCount < 3 && !payload.thin)) return false; // deterministic only; thin cached identical, never stamped
+  if (!payload.deterministic || (payload.anchorCount < 3 && !payload.thin)) return false; // deterministic only; thin cached 30m identical, never stamped
   const store = compsCacheStore(event); if (!store) return false;
-  if (await compsCacheGet(event, subject)) return false; // first valid 3-anchor wins, never overwritten same day
+  const existing = await compsCacheGet(event, subject);
+  if (existing && !(existing.thin && !payload.thin)) return false; // first valid 3-anchor wins; a full read may replace a cached thin
   let ok = false;
   for (const k of compsCacheKeys(subject)) {
     try { await store.setJSON(k, payload); ok = true; } catch (e) {}
@@ -821,7 +874,7 @@ async function listingCacheSet(event, subject, payload) {
 function widenPrompt(subject) {
   const s = subject || {};
   return [
-    'Use Google Search: recorded RENOVATED retail SOLD sales SAME ZIP/neighborhood as ' + s.address + ' — widen TIME to 12 months only, never radius into a better/different neighborhood, exact bed/bath, sqft ±20%. Only sales found with source page; never invent. Each anchor MUST carry date,beds,baths,sqft,source,sourceUrl or code rejects it.',
+    'Use Google Search: recorded RENOVATED retail SOLD sales near ' + s.address + ' — widen TIME to 12 months and RADIUS to same city/county within ~3 miles (adjacent ZIP in the SAME city allowed, labeled widened; never a different city or better neighborhood), exact bed/bath, sqft ±20%. Only sales found with source page; never invent. Each anchor address MUST include city, state, ZIP and carry date,beds,baths,sqft,source,sourceUrl or code rejects it.',
     (s.beds != null || s.baths != null) ? 'Subject: ' + (s.beds != null ? s.beds : '?') + ' bed / ' + (s.baths != null ? s.baths : '?') + ' bath' + (s.sqft ? ', ' + s.sqft + ' sqft' : '') : '',
     'You MUST return best3 anchors: 3 renovated retail sold comps (name bed/bath + renovated condition in why). Exclude subject itself, distressed/fixer/as-is, high outliers. CONSERVATIVE: ARV lower-middle of cluster, never top comp alone, LOW confidence.',
     'Reply ONLY this JSON, SHORT: {"arv":<number>,"arvLow":<number>,"arvHigh":<number>,"confidence":"low","best3":[{"address":"...","amount":<number>,"date":"YYYY-MM-DD","beds":<n>,"baths":<n>,"sqft":<n>,"source":"...","sourceUrl":"https://...","why":"renovated, short"}],"excluded":[],"basis":"mixed","distressedRead":"","unsafe":"","verify":[],"read":"one sentence, widened search labeled","isLot":false}',
@@ -855,6 +908,9 @@ function deterministicComps(subject, sales, priorArv) {
     seenAddr.add(k);
     return true;
   });
+  /* Assumed 1 bath (beds known, baths alone missing) — shown assumed
+     by callers; exact screen uses it instead of blanking. */
+  if (subject.beds != null && subject.beds > 0 && (subject.baths == null || subject.baths <= 0)) subject = Object.assign({}, subject, { baths: 1, bathsAssumed: true });
   const ppsf = medianNum(fed.filter(r => r.sqft > 0).map(r => r.amount / r.sqft));
   const now = Date.now();
   const kept = fed.filter(r => {
@@ -873,12 +929,36 @@ function deterministicComps(subject, sales, priorArv) {
     (Date.parse(b.date || 0) - Date.parse(a.date || 0)) ||
     (a.amount - b.amount) ||
     String(a.address).localeCompare(String(b.address)));
-  const med = medianNum(kept.map(r => r.amount));
-  const cluster = med > 0 ? kept.filter(r => r.amount <= 1.45 * med && r.amount >= med / 1.45) : kept;
-  const best3 = cluster.slice(0, 3).map(r => ({ address: r.address, amount: Math.round(r.amount), date: r.date || null, beds: r.beds != null ? r.beds : null, baths: r.baths != null ? r.baths : null, sqft: r.sqft || null, source: r.source || 'verified feed', verified: 'fed-sale', why: 'verified sold comp' }));
+  /* Subject bed/bath unknown (feed capped, Kinston): anchors must at
+     least agree with EACH OTHER — one bed/bath cluster only, never a
+     mixed-size set pricing an unknown house. Largest cluster wins,
+     tie = lower median (conservative). */
+  let pool = kept;
+  if (subject.beds == null || subject.baths == null) {
+    const groups = new Map();
+    kept.forEach(r => { const k = (r.beds == null ? '?' : r.beds) + '/' + (r.baths == null ? '?' : r.baths);
+      if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+    pool = [...groups.values()].sort((a, b) =>
+      (b.length - a.length) || (medianNum(a.map(r => r.amount)) - medianNum(b.map(r => r.amount))))[0] || [];
+  }
+  const med = medianNum(pool.map(r => r.amount));
+  const cluster = med > 0 ? pool.filter(r => r.amount <= 1.45 * med && r.amount >= med / 1.45) : pool;
+  const best3 = cluster.slice(0, 3).map(r => ({ address: r.address, amount: Math.round(r.amount), date: r.date || null, beds: r.beds != null ? r.beds : null, baths: r.baths != null ? r.baths : null, sqft: r.sqft || null, source: r.source || 'verified feed', sourceUrl: r.sourceUrl || '', widenedArea: !!r.widenedArea, widenedTime: !!r.widenedTime, verified: 'fed-sale', why: 'verified sold comp' + (r.widenedArea ? ' — WIDENED same-city area' : '') + (r.widenedTime ? ' — widened time (>6 mo)' : '') }));
   if (best3.length >= 3) {
     const arv = Math.min(...best3.map(r => r.amount));
     return { deterministic: true, thin: false, arv, arvLow: arv, arvHigh: Math.max(...best3.map(r => r.amount)), best3, anchorCount: 3, confidence: 'medium', basis: 'verified sold comps', priorArv: priorArv || null };
+  }
+  /* Close-match thin (Dec 17 Kinston): 1-2 verified anchors and no
+     prior used to blank ARV/MAO/LAO entirely. Doctrine: widened/
+     close-match prices LOW and labeled, never blank for a found
+     house. Conservative lowest anchor, doNotStamp, hand-check. */
+  if (best3.length >= 1 && !(priorArv > 0)) {
+    const amts = best3.map(r => r.amount).sort((a, b) => a - b);
+    return { deterministic: true, thin: true, closeMatchThin: true, noAnchor: false, doNotStamp: true,
+      arv: amts[0], arvLow: amts[0], arvHigh: amts[amts.length - 1], best3, anchorCount: best3.length,
+      confidence: 'low', basis: 'close-match thin \u2014 ' + best3.length + ' verified sold anchor(s), LOW confidence, NOT stamped',
+      priorArv: null,
+      verify: ['Only ' + best3.length + ' verified sold anchor(s) even widened \u2014 close-match LOW read off the lowest anchor, NOT saved/stamped; hand-check before offering.'] };
   }
   return { deterministic: true, thin: true, noAnchor: true, doNotStamp: true, arv: priorArv > 0 ? Math.round(priorArv) : null, arvLow: priorArv || null, arvHigh: priorArv || null, best3, anchorCount: best3.length, confidence: 'low', basis: 'thin \u2014 verified comps unavailable', priorArv: priorArv || null,
     verify: ['Verified sold comps unavailable (feed capped/no ATTOM key) \u2014 headline is prior/deal-room ARV, NOT a new comp read. Nothing stamped.'] };
@@ -979,7 +1059,7 @@ exports.handler = async (event) => {
   // anchors only; thin identical cached. No Gemini ARV/anchors.
   {
     const hit = await compsCacheGet(event, subject);
-    if (hit && !hit.thin && !hit.noAnchor) { // thin never blocks a later good pull (Dec 15 Troy: Gemini not pulling)
+    if (hit) { // full read same-day; thin read only inside its 30m window (cache get enforces)
       const repC = hit.isLot ? 0 : repairs;
       const mathC = offerMath(hit.arv, repC);
       return json(200, corsHeaders, Object.assign({}, hit, { cached: true, sharedCache: true, repairs: repC, mao: mathC.mao, lao: mathC.lao, spread: mathC.spread, tier: mathC.tier, tierLabel: mathC.tierLabel }));
@@ -991,6 +1071,11 @@ exports.handler = async (event) => {
       if (num(room.sqft) != null) subject.sqft = num(room.sqft);
       if (num(room.arv) > 0) opts.systemArv = num(room.arv); // deal-room $110K wins poisoned $88K prior
     }
+    /* Troy's only assumed fact: 1 bath when baths ALONE is missing,
+       shown assumed — exact screen must not blank on it. */
+    if (subject.beds != null && subject.beds > 0 && (subject.baths == null || subject.baths <= 0)) {
+      subject.baths = 1; subject.bathsAssumed = true;
+    }
     let verified = sales;
     if (verified.length < 3) verified = verified.concat(await attomSales(subject));
     let det = deterministicComps(subject, verified, opts.systemArv);
@@ -1001,33 +1086,52 @@ exports.handler = async (event) => {
       // bed/bath+sqft+sourceUrl, same ZIP, exact bed/bath, sqft ±20%.
       // ARV is deterministic lowest-anchor math, never Gemini's number.
       let g = await tryGrounding(apiKey, buildPrompt(subject, verified, Object.assign({ grounding: true }, opts)), Date.now() + budgetMs, buildShortGroundingPrompt(subject, opts));
+      let widened = false;
       if (!g.read || (g.read.best3 || []).length < 3) {
         const w = await tryGrounding(apiKey, widenPrompt(subject), Date.now() + budgetMs, buildShortGroundingPrompt(subject, opts));
-        if (w.read && (w.read.best3 || []).length > ((g.read && g.read.best3) || []).length) g = w;
-        else if (!g.read) g = w;
+        widened = true;
+        /* Merge, never replace: anchors from BOTH passes pool together
+           (Dec 17 Kinston repeats disagreed because each pass threw
+           the other's anchors away). */
+        const pool = mergeAnchorPool([g.read, w.read].filter(Boolean));
+        if (pool.length) {
+          const base = (w.read && (w.read.best3 || []).length >= ((g.read && g.read.best3) || []).length) ? w : g;
+          g = { read: Object.assign({}, base.read, { best3: pool }), model: base.model, sources: base.sources, attempts: (g.attempts || []).concat(w.attempts || []) };
+        } else if (!g.read) g = w;
       }
       det.verify = (det.verify || []).concat(['Gemini grounding: ' + (g.read ? ((g.read.best3 || []).length + ' anchor(s) returned') : 'no read — ' + ((g.attempts || []).map(a => a.model + ':' + (a.error || 'fail')).join('; ') || 'no attempts'))]);
       if (g.read) {
-        groundingDropped = guardRead(g.read, subject.address, verified, { priorArv: opts.systemArv, subjectSqft: subject.sqft, subjectBeds: subject.beds, subjectBaths: subject.baths, requireVerified: true });
-        const anchors = (g.read.best3 || []).map(b => ({ address: b.address, amount: Number(b.amount), date: b.date, beds: b.beds, baths: b.baths, sqft: b.sqft, source: b.source || 'Gemini live search', sourceUrl: b.sourceUrl }));
+        groundingDropped = guardRead(g.read, subject.address, verified, { priorArv: opts.systemArv, subjectSqft: subject.sqft, subjectBeds: subject.beds, subjectBaths: subject.baths, requireVerified: true, allowWidenedArea: widened });
+        const anchors = (g.read.best3 || []).map(b => ({ address: b.address, amount: Number(b.amount), date: b.date, beds: b.beds, baths: b.baths, sqft: b.sqft, source: b.source || 'Gemini live search', sourceUrl: b.sourceUrl, widenedArea: !!b.widenedArea, widenedTime: !!b.widenedTime }));
         const detG = deterministicComps(subject, verified.concat(anchors), opts.systemArv);
         det.verify = (det.verify || []).concat(groundingDropped.map(d => 'Anchor rejected: ' + d));
-        if (!detG.thin) { det = detG; det.basis = 'Gemini live-search sold comps (verified anchors, deterministic ARV)'; groundingModel = g.model; groundingSources = g.sources || []; }
+        if (!detG.thin || detG.closeMatchThin) {
+          const priorVerify = det.verify;
+          det = detG; det.verify = priorVerify.concat(detG.verify || []);
+          if (!detG.thin) det.basis = 'Gemini live-search sold comps (verified anchors, deterministic ARV)' + (anchors.some(a => a.widenedArea) ? ' — WIDENED same-city area, labeled' : '');
+          groundingModel = g.model; groundingSources = g.sources || [];
+        }
       }
     }
     const isLot = subject.isLot === true;
     const repairsEff = isLot ? 0 : repairs;
     const math = offerMath(det.arv, repairsEff);
+    const cl = await subjectCountyLegal(subject.address);
     const payload = Object.assign({ status: 'ok', mode: det.thin ? 'deterministic-thin' : 'deterministic-verified',
-      modeLabel: det.thin ? 'Verified comps unavailable — prior/deal-room ARV headline, nothing stamped' : 'Verified sold comps (deterministic)',
+      modeLabel: det.closeMatchThin ? 'Close-match thin — LOW confidence, verified anchor(s) only, nothing stamped'
+        : det.thin ? 'Verified comps unavailable — prior/deal-room ARV headline, nothing stamped' : 'Verified sold comps (deterministic)',
       model: groundingModel, sources: groundingSources, salesFed: verified.length, droppedInvented: groundingDropped,
-      subject: { address: subject.address, beds: subject.beds, baths: subject.baths, sqft: subject.sqft, isLot },
-      isLot, repairs: repairsEff, excluded: [], distressedRead: '', unsafe: '', read: det.thin ? 'Thin: no 3 verified sold anchors — prior ARV stands.' : 'Verified sold anchors, conservative lowest-anchor ARV.',
+      subject: { address: subject.address, beds: subject.beds, baths: subject.baths, bathsAssumed: !!subject.bathsAssumed, sqft: subject.sqft, isLot,
+        legal: (cl && cl.found) ? cl.legal : 'NOT FOUND', apn: (cl && cl.apn) || null,
+        county: (cl && cl.county) || null, owner: (cl && cl.owner) || null,
+        legalStatus: (cl && cl.status) || 'NOT FOUND — never invented; pull county assessor/recorder before contract' },
+      isLot, repairs: repairsEff, excluded: [], distressedRead: '', unsafe: '', read: det.closeMatchThin ? 'Close-match thin: ' + det.anchorCount + ' verified anchor(s), LOW — numbers to work off, hand-check before offering.' : det.thin ? 'Thin: no 3 verified sold anchors — prior ARV stands.' : 'Verified sold anchors, conservative lowest-anchor ARV.',
       listing: { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' },
       mao: math.mao, lao: math.lao, spread: math.spread, tier: math.tier, tierLabel: math.tierLabel,
       note: det.thin ? 'Thin read — do not stamp new ARV/MAO.' : 'Deterministic verified comps.',
       sharedCache: true, cached: false }, det);
-    if (!det.thin) await compsCacheSet(event, subject, payload); // thin NEVER cached — next run retries Gemini/feed
+    payload.cachedAt = Date.now();
+    await compsCacheSet(event, subject, payload); // full same-day; thin 30m identical repeat, then retry
     return json(200, corsHeaders, payload);
   }
 
@@ -1155,4 +1259,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { deterministicComps, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { deterministicComps, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

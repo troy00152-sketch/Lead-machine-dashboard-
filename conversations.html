@@ -3751,6 +3751,15 @@ function panelGeminiHtml(g) {
     + '<div class="panel-comps-num">MAO ceiling <b>' + money(d.mao) + '</b> · LAO opening <b>' + money(d.lao) + '</b>'
     + ' <span style="color:var(--muted)">· ' + money(d.repairs) + ' repairs</span></div>'
     + '<div class="panel-comps-num" style="color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money((d.mao != null && d.lao != null) ? d.mao - d.lao : null) + '</b> <span>lowball opening, never over the ceiling — hefty assignment</span></div>';
+  if (d.subject) {
+    var sj = d.subject, sjParts = [];
+    if (sj.beds != null || sj.baths != null) sjParts.push((sj.beds != null ? sj.beds : '—') + 'bd/' + (sj.baths != null ? sj.baths : '—') + 'ba' + (sj.bathsAssumed ? ' (baths assumed 1)' : ''));
+    if (sj.sqft) sjParts.push(Number(sj.sqft).toLocaleString() + ' sqft');
+    if (sj.owner) sjParts.push(esc(sj.owner));
+    sjParts.push('APN ' + esc(sj.apn || 'NOT FOUND'));
+    sjParts.push('Legal: ' + esc(sj.legal || 'NOT FOUND'));
+    html += '<div class="panel-comps-note">🏠 ' + sjParts.join(' · ') + (sj.legalStatus ? '<br><span style="font-size:11px">' + esc(sj.legalStatus) + '</span>' : '') + '</div>';
+  }
   html += panelGeminiListingHtml(g);
   if (d.basis) html += '<div class="panel-comps-note">Basis: ' + esc(d.basis) + ' — ARV is after-repair value; distressed sales shown separately, never blended in.</div>';
   if (d.distressedRead) html += '<div class="panel-comps-note">Distressed/as-is read: ' + esc(d.distressedRead) + '</div>';
@@ -3796,6 +3805,14 @@ function panelGeminiCacheSet(addr, repairs, d, fallback){
 async function panelStampGeminiFallback(out, d, runPhone){
   try{
     if(!out || !d || d.status !== 'ok' || !d.arv || !d.mao || !d.lao) return;
+    if(d.closeMatchThin){
+      /* CLOSE-MATCH THIN (Dec 17 Kinston): 1-2 verified anchors price
+         LOW labeled on screen only — never stamped, never repairs
+         contact fields to a thin number. */
+      out.message='Close-match thin — LOW confidence numbers above are screen-only, not stamped. Hand-check before offering.';
+      renderContactPanel();
+      return;
+    }
     if(d.doNotStamp || (d.anchorCount!=null&&d.anchorCount<3)){
       /* DISPLAY/STAMP CLEANUP: thin headline prior repairs poisoned
          contact/Sam fields (2224 $88K/$40,600/$28,420 -> deal-room

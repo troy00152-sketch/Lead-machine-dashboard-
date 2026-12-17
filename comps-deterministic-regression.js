@@ -1,5 +1,6 @@
 // Deterministic comps final regression (Dec 15, 2026)
 const assert = require('assert');
+process.env.CC_COUNTY_LEGAL_OFF='1'; // no network in tests
 const gc = require('./netlify/functions/gemini-comps.js');
 const T = gc._test;
 let n = 0; const ok = (c, m) => { assert(c, m); n++; };
@@ -20,6 +21,16 @@ const t1 = T.deterministicComps(subj, [], 110000);
 const t2 = T.deterministicComps({ ...subj, beds: 3, baths: 2, sqft: 1248 }, [], 110000);
 ok(t1.thin && t1.doNotStamp && t1.arv === 110000, 'thin prior headline no stamp');
 ok(JSON.stringify(t1) === JSON.stringify(t2), 'thin identical across surface facts');
+
+// DEEP AUDIT Dec 16: subject variant / duplicate / missing legs /
+// future / stale / far sales never anchor.
+const deep=T.deterministicComps(subj,[
+  {address:'2224 West 44th Street',amount:90000,date:'2026-10-01',beds:2,baths:1,sqft:888,distance:0},
+  {address:'1 A St',amount:100000,date:null,beds:null,baths:null,sqft:900,distance:50},
+  {address:'1 A St',amount:100000,date:'2027-01-01',beds:2,baths:1,sqft:900,distance:50},
+  {address:'2 B St',amount:105000,date:'2020-01-01',beds:2,baths:1,sqft:900,distance:50}],110000);
+ok(deep.thin&&deep.best3.length===0,'deep: subject/dup/missing/future/stale/far never anchor');
+ok(T.compsCacheKeys({address:'1622 S State Ave, Indianapolis, IN 46203'}).length===1,'deep: no street-only cache alias (wrong-city)');
 // handler: surfaces/repeats identical via shared cache, deal-room prior wins poisoned 88
 (async () => {
   const stores = { 'cc-comps-cache': new Map(), 'deal-rooms': new Map() };
@@ -31,7 +42,7 @@ ok(JSON.stringify(t1) === JSON.stringify(t2), 'thin identical across surface fac
   const b = await call({ address: '2224 W 44th St, Jacksonville, FL', beds: 2, baths: 1, sqft: 888 }, 123000);
   const c = await call({ address: '2224 West 44th Street, Jacksonville, FL 32209' }, 88000);
   ok(a.thin && a.arv === 110000 && a.doNotStamp, 'deal-room 110 wins poisoned 88, thin');
-  ok(a.arv === b.arv && a.mode === b.mode && !b.cached && c.thin && c.doNotStamp && !c.cached, 'thin never cached — Gemini/feed retries next run (Troy Dec 15)');
+  ok(a.arv === b.arv && a.mode === b.mode && b.cached && c.thin && c.doNotStamp && c.cached, 'thin cached 30m identical repeat, then retry (Dec 17 Kinston; never all-day)');
   ok(a.subject.beds === 2 && a.subject.sqft === 888, 'canonical facts 2/1/888');
   console.log('comps-deterministic ' + n + '/' + n + ' PASS');
 })().catch(e => { console.error(e); process.exit(1); });

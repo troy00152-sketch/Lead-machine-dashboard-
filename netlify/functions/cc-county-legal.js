@@ -49,16 +49,31 @@ const PROVIDERS = {
       address: [clean(a.STREET_NO), clean(a.ST_DIR), clean(a.ST_NAME), clean(a.ST_TYPE)].filter(Boolean).join(' '),
       city: clean(a.ADDRCITY), zip: clean(a.ZIPCODE) }),
   },
-  beaufort: {
-    county: 'Beaufort County, NC', source: 'Beaufort County NC parcels via NC OneMap (services.nconemap.gov) NC1Map_Parcels',
+  /* NC STATEWIDE (Dec 17, 2026 Kinston fail): NC OneMap parcels cover
+     every NC county, but routing only wired Beaufort-area cities, so
+     Kinston (Lenoir County) legal/APN came back NOT FOUND with no
+     provider. Same free layer, city+ZIP filtered so the statewide
+     query stays exact; county name comes from the record itself. */
+  nc: {
+    county: null, source: 'NC parcels via NC OneMap (services.nconemap.gov) NC1Map_Parcels',
     url: 'https://services.nconemap.gov/secure/rest/services/NC1Map_Parcels/MapServer/1/query',
     outFields: 'parno,legdecfull,ownname,siteadd,scity,szip,mailadd,mcity,mstate,mzip,cntyname',
-    where: q => [`cntyname='Beaufort' AND UPPER(siteadd) LIKE '${q.num} %${q.core}%'`],
+    where: (q, query) => {
+      const city = escSql(String((query && query.city) || '').toUpperCase().trim());
+      const zip = String((query && query.zip) || '').replace(/\D/g, '').slice(0, 5);
+      const county = escSql(String((query && query.county) || '').replace(/\s+county$/i, '').trim());
+      let w = `UPPER(siteadd) LIKE '${q.num} %${q.core}%'`;
+      if (county) w += ` AND UPPER(cntyname)='${county.toUpperCase()}'`;
+      if (city) w += ` AND UPPER(scity)='${city}'`;
+      if (zip) w += ` AND szip='${zip}'`;
+      return [w];
+    },
     /* parno now arrives county-prefixed ("37013_5668-46-3822"):
        strip the prefix so APN matches the county form. */
     parse: a => ({ apn: (clean(a.parno) || '').replace(/^\d+_/, '') || null, legal: clean(a.legdecfull), owner: clean(a.ownname),
       mailing: [clean(a.mailadd), clean(a.mcity), clean(a.mstate), clean(a.mzip)].filter(Boolean).join(', ') || null,
-      address: clean(a.siteadd), city: clean(a.scity), zip: clean(a.szip) }),
+      address: clean(a.siteadd), city: clean(a.scity), zip: clean(a.szip),
+      county: clean(a.cntyname) ? clean(a.cntyname) + ' County, NC' : null }),
   },
 };
 
@@ -97,7 +112,7 @@ function route(q) {
   if (county.includes('jefferson') || (st === 'AL' && /birmingham|bessemer|hoover|vestavia|mountain brook|trussville|gardendale|hueytown|fairfield/.test(city))) return 'jefferson';
   if (county.includes('marion') || (st === 'IN' && /indianapolis|beech grove|lawrence|speedway|southport/.test(city))) return 'marion';
   if (county.includes('duval') || (st === 'FL' && /jacksonville|baldwin|atlantic beach|neptune beach|jacksonville beach/.test(city))) return 'duval';
-  if (county.includes('beaufort') || (st === 'NC' && /washington|belhaven|bath|chocowinity|aurora|pantego/.test(city))) return 'beaufort';
+  if (st === 'NC') return 'nc'; /* NC OneMap is statewide — every NC market (Kinston/Lenoir Dec 17) */
   return null;
 }
 function addrToks(s) {
@@ -155,7 +170,7 @@ async function lookup(query, fetchFn) {
     status: 'NOT FOUND — street number/name required for exact county match' };
   const prov = PROVIDERS[key];
   let features = [], lastErr = null;
-  for (const where of prov.where(ps)) {
+  for (const where of prov.where(ps, query)) {
     const url = prov.url + '?where=' + encodeURIComponent(where) +
       '&outFields=' + encodeURIComponent(prov.outFields) +
       '&returnGeometry=false&f=json&resultRecordCount=200';
@@ -186,10 +201,10 @@ async function lookup(query, fetchFn) {
     return { found: false, legal: 'NOT FOUND', apn: null, county: prov.county, source: prov.source, ambiguous: uniq.length,
       status: 'NOT FOUND — ' + uniq.length + ' county parcels match this address with different legal/APN; resolve APN with county/title, never guessed' };
   const r = uniq[0];
-  if (!r.legal) return { found: false, legal: 'NOT FOUND', apn: r.apn || null, county: prov.county, source: prov.source,
+  if (!r.legal) return { found: false, legal: 'NOT FOUND', apn: r.apn || null, county: r.county || prov.county, source: prov.source,
     owner: r.owner || null, mailing: r.mailing || null,
     status: 'APN found in ' + prov.source + ' but legal field empty — NOT FOUND, never invented' };
-  return { found: true, legal: r.legal, apn: r.apn || null, county: prov.county, source: prov.source,
+  return { found: true, legal: r.legal, apn: r.apn || null, county: r.county || prov.county, source: prov.source,
     owner: r.owner || null, mailing: r.mailing || null, address: r.address || null,
     subdivision: r.subdivision || null, retrievedAt: new Date().toISOString(),
     status: 'FOUND — ' + prov.source + '; verify vs recorded deed/title before contract (GIS is not title proof)' };
