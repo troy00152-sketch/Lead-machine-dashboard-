@@ -802,54 +802,92 @@ function etDay(now) {
   catch (e) { return new Date(now || Date.now()).toISOString().slice(0, 10); }
 }
 function compsCacheKeys(subject, now) {
-  /* CANONICAL v2 (Dec 15 live mismatch root cause): v1 key included
-     ZIP when present — CC sent '2224 W 44th St, Jacksonville, FL
-     32209', Conversations sent '2224 W 44th St, Jacksonville, FL'
-     (no ZIP) -> different keys, cache miss, two Gemini reads.
-     Address ONLY + ET day: ZIP, bed/bath, sqft, mode, sales and
-     priorArv are NOT cache identity. Full city/state form first,
-     street-only alias second (bridges no-city surface forms);
-     set writes both, first valid 3-anchor result wins everywhere.
-     v3 orphans v2 unverified reads (2224 $88K, 521 $155K widened). */
+  /* CANONICAL v7 (Dec 17 Welverly flip $90K/$134K/$90K): address
+     forms varied by surface (ZIP present/absent, state full/abbr,
+     USA tail) and split the cache; a repeat then re-rolled Gemini.
+     Identity = street + city (+state when known), ZIP/repairs/
+     bed/bath/prior NOT identity. Alias keys street-city-state AND
+     street-city are both read/written, so no-city-state form hits
+     the same first result. Street-only (no city) never aliases —
+     same street in another city must not read another house. */
+  const STATE_ABBR = { 'north carolina':'nc','south carolina':'sc','florida':'fl','alabama':'al','indiana':'in','georgia':'ga','ohio':'oh','kentucky':'ky','tennessee':'tn','virginia':'va','texas':'tx' };
   const raw = String(subject.address || '').toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g, ' ');
-  const parts = raw.split(',').map((x) => x.trim()).filter(Boolean);
+  const parts = raw.split(',').map((x) => x.trim()).filter(Boolean)
+    .filter((x) => !/^(usa|united states|united states of america)$/.test(x));
   const normPart = (x) => x.replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
     .map((t) => SUFFIX[t] || DIR[t] || t).join('-');
   const street = normPart(parts[0] || '');
-  const full = parts.map(normPart).filter(Boolean).join('-');
+  const city = normPart(parts[1] || '');
+  let state = '';
+  const tail = parts.slice(2).join(' ').trim();
+  if (tail) state = STATE_ABBR[tail] || normPart(tail).split('-')[0] || '';
   const day = etDay(now);
   const keys = [];
-  /* Full-address key ONLY (deep audit Dec 16): the street-only
-     alias let the same street in a DIFFERENT city read another
-     house's cached ARV. v6 orphans alias-poisoned v5 entries.
-     No-city forms simply recompute — never wrong-house. */
-  if (full) keys.push('v6:' + day + ':' + full);
+  if (street && city && state) keys.push('v7:' + day + ':' + street + '-' + city + '-' + state);
+  if (street && city) keys.push('v7:' + day + ':' + street + '-' + city);
+  if (!keys.length && street) keys.push('v7:' + day + ':' + street);
   return keys;
 }
+const memCompsCache = new Map(); /* warm-lambda first-result hold: Blobs lag must not flip a repeat */
+function cachePayloadValid(v) {
+  return !!(v && v.status === 'ok' && v.deterministic && !(v.mao != null && v.mao <= 0));
+}
 async function compsCacheGet(event, subject) {
+  for (const k of compsCacheKeys(subject)) {
+    const m = memCompsCache.get(k);
+    if (cachePayloadValid(m)) return m;
+  }
   const store = compsCacheStore(event); if (!store) return null;
   for (const k of compsCacheKeys(subject)) {
     try {
       const v = await store.get(k, { type: 'json' });
-      /* Thin reads cache 30 min only (Dec 17 Kinston: thin never
-         cached = every repeat re-rolled Gemini and rejected anchors
-         changed run to run). Identical repeat inside the window,
-         fresh pull after — never thin-cached all day (Dec 15). */
-      const thinFresh = v && v.thin && v.cachedAt && (Date.now() - v.cachedAt < 30 * 60 * 1000);
-      if (v && v.status === 'ok' && v.deterministic && (v.anchorCount>=3 || thinFresh) && !(v.mao != null && v.mao <= 0)) return v;
+      /* Same ET day, first result wins — thin included (Dec 17
+         Troy: same house same day repeat identical). Thin used to
+         expire after 30m / never cache, so repeats re-rolled
+         Gemini and flipped. Fresh pull next ET day. */
+      if (cachePayloadValid(v)) { memCompsCache.set(k, v); return v; }
     } catch (e) {}
   }
   return null;
 }
 async function compsCacheSet(event, subject, payload) {
-  if (!payload || payload.status !== 'ok' || (payload.mao != null && payload.mao <= 0)) return false;
-  if (!payload.deterministic || (payload.anchorCount < 3 && !payload.thin)) return false; // deterministic only; thin cached 30m identical, never stamped
-  const store = compsCacheStore(event); if (!store) return false;
+  if (!payload || payload.status !== 'ok' || (payload.mao != null && payload.mao <= 0)) return { stored: false, existing: null };
+  if (!payload.deterministic) return { stored: false, existing: null };
   const existing = await compsCacheGet(event, subject);
-  if (existing && !(existing.thin && !payload.thin)) return false; // first valid 3-anchor wins; a full read may replace a cached thin
+  if (existing) return { stored: false, existing }; /* first same-day result wins; caller MUST return it */
   let ok = false;
+  const store = compsCacheStore(event);
   for (const k of compsCacheKeys(subject)) {
-    try { await store.setJSON(k, payload); ok = true; } catch (e) {}
+    memCompsCache.set(k, payload);
+    if (store) { try { await store.setJSON(k, payload); ok = true; } catch (e) {} }
+  }
+  /* Re-read: a concurrent run may have won in Blobs while this one
+     computed — its result, not ours, is the same-day read. */
+  const winner = await compsCacheGet(event, subject);
+  if (winner && winner !== payload && winner.cachedAt && payload.cachedAt && winner.cachedAt < payload.cachedAt) {
+    for (const k of compsCacheKeys(subject)) memCompsCache.set(k, winner);
+    return { stored: false, existing: winner };
+  }
+  return { stored: ok, existing: null };
+}
+/* Same-day anchor pool: every verified anchor seen today for this
+   house pools together, so a later wave returning only the $134K
+   anchor still prices off the pooled $90K lowest cluster. */
+function anchorPoolKeys(subject) { return compsCacheKeys(subject).map(k => 'anchors:' + k); }
+async function anchorPoolGet(event, subject) {
+  const store = compsCacheStore(event); if (!store) return [];
+  for (const k of anchorPoolKeys(subject)) {
+    try { const v = await store.get(k, { type: 'json' }); if (v && Array.isArray(v.anchors)) return v.anchors; } catch (e) {}
+  }
+  return [];
+}
+async function anchorPoolSet(event, subject, anchors) {
+  const store = compsCacheStore(event); if (!store || !anchors || !anchors.length) return false;
+  const prior = await anchorPoolGet(event, subject);
+  const merged = mergeAnchorPool([{ best3: prior }, { best3: anchors }]);
+  let ok = false;
+  for (const k of anchorPoolKeys(subject)) {
+    try { await store.setJSON(k, { anchors: merged, cachedAt: Date.now() }); ok = true; } catch (e) {}
   }
   return ok;
 }
@@ -941,8 +979,16 @@ function deterministicComps(subject, sales, priorArv) {
     pool = [...groups.values()].sort((a, b) =>
       (b.length - a.length) || (medianNum(a.map(r => r.amount)) - medianNum(b.map(r => r.amount))))[0] || [];
   }
-  const med = medianNum(pool.map(r => r.amount));
-  const cluster = med > 0 ? pool.filter(r => r.amount <= 1.45 * med && r.amount >= med / 1.45) : pool;
+  /* Lowest verified cluster, amount-ordered (Dec 17 Welverly flip:
+     distance/date slice picked whichever anchor a wave returned —
+     $90K one run, $134K next). Sort by amount first; cluster is
+     anchors within 1.45x of the LOWEST verified anchor, best3 the
+     lowest three. Adding a higher anchor can never raise/flip ARV;
+     same pool in any order = same ARV. */
+  const byAmt = pool.slice().sort((a, b) => (a.amount - b.amount) ||
+    ((a.distance == null ? 99 : Number(a.distance)) - (b.distance == null ? 99 : Number(b.distance))) ||
+    String(a.address).localeCompare(String(b.address)));
+  const cluster = byAmt.length ? byAmt.filter(r => r.amount <= 1.45 * byAmt[0].amount) : byAmt;
   const best3 = cluster.slice(0, 3).map(r => ({ address: r.address, amount: Math.round(r.amount), date: r.date || null, beds: r.beds != null ? r.beds : null, baths: r.baths != null ? r.baths : null, sqft: r.sqft || null, source: r.source || 'verified feed', sourceUrl: r.sourceUrl || '', widenedArea: !!r.widenedArea, widenedTime: !!r.widenedTime, verified: 'fed-sale', why: 'verified sold comp' + (r.widenedArea ? ' — WIDENED same-city area' : '') + (r.widenedTime ? ' — widened time (>6 mo)' : '') }));
   if (best3.length >= 3) {
     const arv = Math.min(...best3.map(r => r.amount));
@@ -1103,10 +1149,14 @@ exports.handler = async (event) => {
       if (g.read) {
         groundingDropped = guardRead(g.read, subject.address, verified, { priorArv: opts.systemArv, subjectSqft: subject.sqft, subjectBeds: subject.beds, subjectBaths: subject.baths, requireVerified: true, allowWidenedArea: widened });
         const anchors = (g.read.best3 || []).map(b => ({ address: b.address, amount: Number(b.amount), date: b.date, beds: b.beds, baths: b.baths, sqft: b.sqft, source: b.source || 'Gemini live search', sourceUrl: b.sourceUrl, widenedArea: !!b.widenedArea, widenedTime: !!b.widenedTime }));
-        const detG = deterministicComps(subject, verified.concat(anchors), opts.systemArv);
+        const pooledAnchors = mergeAnchorPool([{ best3: await anchorPoolGet(event, subject) }, { best3: anchors }]);
+        await anchorPoolSet(event, subject, pooledAnchors);
+        const detG = deterministicComps(subject, verified.concat(pooledAnchors), opts.systemArv);
         det.verify = (det.verify || []).concat(groundingDropped.map(d => 'Anchor rejected: ' + d));
         if (!detG.thin || detG.closeMatchThin) {
-          const priorVerify = det.verify;
+          /* Close-match copy must not contradict itself: drop the
+             thin-prior headline line when screen-only numbers exist. */
+          const priorVerify = (det.verify || []).filter(v => !(detG.closeMatchThin && /prior\/deal-room ARV|Nothing stamped/i.test(v)));
           det = detG; det.verify = priorVerify.concat(detG.verify || []);
           if (!detG.thin) det.basis = 'Gemini live-search sold comps (verified anchors, deterministic ARV)' + (anchors.some(a => a.widenedArea) ? ' — WIDENED same-city area, labeled' : '');
           groundingModel = g.model; groundingSources = g.sources || [];
@@ -1131,7 +1181,16 @@ exports.handler = async (event) => {
       note: det.thin ? 'Thin read — do not stamp new ARV/MAO.' : 'Deterministic verified comps.',
       sharedCache: true, cached: false }, det);
     payload.cachedAt = Date.now();
-    await compsCacheSet(event, subject, payload); // full same-day; thin 30m identical repeat, then retry
+    payload.anchorPool = det.best3 || [];
+    const cacheRes = await compsCacheSet(event, subject, payload);
+    if (cacheRes && cacheRes.existing) {
+      /* First same-day result wins — return IT, never the repeat's
+         freshly rolled different numbers (Welverly flip root). */
+      const hit2 = cacheRes.existing;
+      const rep2 = hit2.isLot ? 0 : repairs;
+      const math2 = offerMath(hit2.arv, rep2);
+      return json(200, corsHeaders, Object.assign({}, hit2, { cached: true, sharedCache: true, repairs: rep2, mao: math2.mao, lao: math2.lao, spread: math2.spread, tier: math2.tier, tierLabel: math2.tierLabel }));
+    }
     return json(200, corsHeaders, payload);
   }
 
@@ -1255,8 +1314,8 @@ exports.handler = async (event) => {
     note: 'Gemini second read — shown alongside Troy\'s stamped tier MAO/LAO, which stays the system of record. Nothing here overwrites stamped numbers.',
     doNotStamp: noAnchor, noAnchor, sharedCache: true, cached: false,
   };
-  if (!noAnchor) await compsCacheSet(event, subject, payload);
+  if (!noAnchor) await compsCacheSet(event, subject, payload); /* first same-day wins */
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { deterministicComps, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { deterministicComps, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

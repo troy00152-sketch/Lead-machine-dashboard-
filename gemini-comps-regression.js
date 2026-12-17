@@ -66,7 +66,7 @@ check('cleanSale: price alias', T.cleanSale({ address: '1 A St', price: 50000 })
 const index = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
 const conv = fs.readFileSync(path.join(__dirname, 'conversations.html'), 'utf8');
 check('index: gemini box + runner + call', index.includes('id="geminiCompsBox"') && index.includes('async function runGeminiComps()') && index.includes('runGeminiComps(); /* Gemini second reader'));
-check('index: second-read label', index.includes('stays the number of record'));
+check('index: money-rule label', index.includes('Money stamps only on 3+ verified anchors'));
 check('conv: panel gemini html + runner', conv.includes('function panelGeminiHtml(g)') && conv.includes('function runPanelGemini(out, subjFacts, runPhone)'));
 check('conv: rendered in ok/thin/listed', (conv.match(/panelGeminiHtml\(g\)/g) || []).length >= 3);
 check('conv: thread-switch guard', conv.includes('state.selectedThread.phone !== runPhone'));

@@ -8643,20 +8643,27 @@ function fireGeminiListingCheck(addr){
    the session (localStorage, 60-min TTL, shared with conversations.html
    same key/format) — every button renders the SAME numbers. */
 function geminiCacheKey(addr, repairs){
-  return 'ccGeminiCompsCacheV8shared:' + new Date().toISOString().slice(0,10) + ':' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
+  /* Shared v9 with conversations.html: same-day first read wins,
+     thin included, normalized address, ET day (Welverly flip). */
+  let day=''; try{ day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()); }catch(e){ day=new Date().toISOString().slice(0,10); }
+  const norm=String(addr||'').toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g,' ').replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/)
+    .map(t=>({street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',place:'pl',court:'ct',north:'n',south:'s',east:'e',west:'w'})[t]||t)
+    .filter(t=>t!=='usa').join('-');
+  return 'ccGeminiCompsCacheV9shared:' + day + ':' + norm + '|' + Math.round(Number(repairs)||0);
 }
 function geminiCacheGet(addr, repairs){
   try{
     const raw = localStorage.getItem(geminiCacheKey(addr, repairs));
     if(!raw) return null;
     const c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || c.d.doNotStamp || (c.d.anchorCount!=null&&c.d.anchorCount<3) || Date.now() - c.ts > 24*60*60*1000) return null;
+    if(!c || !c.d || c.d.status !== 'ok' || Date.now() - c.ts > 24*60*60*1000) return null;
     return c;
   }catch(e){ return null; }
 }
 function geminiCacheSet(addr, repairs, d, fallback){
-  if(!d || d.doNotStamp || (d.anchorCount!=null&&d.anchorCount<3)) return; /* <3-anchor never saved */
-  try{ localStorage.setItem(geminiCacheKey(addr, repairs), JSON.stringify({ ts: Date.now(), d: d, fallback: !!fallback })); }catch(e){}
+  if(!d || d.status !== 'ok') return;
+  try{ const k=geminiCacheKey(addr, repairs); if(localStorage.getItem(k)) return; /* first same-day wins */
+    localStorage.setItem(k, JSON.stringify({ ts: Date.now(), d: d, fallback: !!fallback })); }catch(e){}
 }
 async function runGeminiComps(){
   const box = document.getElementById('geminiCompsBox'); if(!box) return;
@@ -8749,13 +8756,16 @@ async function runGeminiComps(){
       + ' <span style="color:var(--muted);font-size:12px">· ' + money(d.repairs) + ' repairs</span></div>'
       + '<div style="font-size:13px;margin-top:2px;color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money((d.mao != null && d.lao != null) ? d.mao - d.lao : null) + '</b> <span style="font-size:12px">lowball opening, never over the ceiling — hefty assignment</span></div>'
       + listingLine
+      + (d.subject ? '<div style="color:var(--muted);font-size:12px;margin-top:4px">🏠 APN ' + esc(d.subject.apn || 'NOT FOUND') + ' · Legal: ' + esc(d.subject.legal || 'NOT FOUND') + (d.subject.legalStatus ? '<br>' + esc(d.subject.legalStatus) : '') + '</div>' : '')
       + (d.basis ? '<div style="color:var(--muted);font-size:12px;margin-top:4px">Basis: ' + esc(d.basis) + ' — ARV is after-repair value; distressed sales shown separately, never blended in.</div>' : '')
       + (d.distressedRead ? '<div style="font-size:13px;margin-top:4px">Distressed/as-is read: ' + esc(d.distressedRead) + '</div>' : '')
       + (d.unsafe ? '<div style="color:#ff8080;font-weight:700;font-size:13px;margin-top:6px">⚠️ ' + esc(d.unsafe) + '</div>' : '')
       + best + excl
       + (d.read ? '<div style="font-size:13px;margin-top:6px">' + esc(d.read) + '</div>' : '')
       + verify
-      + '<div style="color:var(--muted);font-size:11px;margin-top:8px">Second read only — your stamped MAO/LAO above stays the number of record. Gemini never overwrites it.</div>'
+      + '<div style="color:var(--muted);font-size:11px;margin-top:8px">' + ((d.doNotStamp || (d.anchorCount!=null&&d.anchorCount<3))
+        ? 'Screen-only ' + (d.closeMatchThin ? 'close-match' : 'thin') + ' read — NOT stamped. Money stamps only on 3+ verified anchors.'
+        : 'Money rule: 3+ verified anchors stamp ARV/MAO/LAO.') + '</div>'
       + '</div>';
   }catch(e){
     if(compLoadedAddr && compLoadedAddr !== addr) return;

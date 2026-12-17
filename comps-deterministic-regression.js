@@ -30,7 +30,7 @@ const deep=T.deterministicComps(subj,[
   {address:'1 A St',amount:100000,date:'2027-01-01',beds:2,baths:1,sqft:900,distance:50},
   {address:'2 B St',amount:105000,date:'2020-01-01',beds:2,baths:1,sqft:900,distance:50}],110000);
 ok(deep.thin&&deep.best3.length===0,'deep: subject/dup/missing/future/stale/far never anchor');
-ok(T.compsCacheKeys({address:'1622 S State Ave, Indianapolis, IN 46203'}).length===1,'deep: no street-only cache alias (wrong-city)');
+ok(T.compsCacheKeys({address:'1622 S State Ave, Indianapolis, IN 46203'}).every(k=>k.includes('indianapolis')),'deep: cache alias carries city (wrong-city guard)');
 // handler: surfaces/repeats identical via shared cache, deal-room prior wins poisoned 88
 (async () => {
   const stores = { 'cc-comps-cache': new Map(), 'deal-rooms': new Map() };

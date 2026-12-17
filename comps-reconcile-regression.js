@@ -13,7 +13,7 @@ const check = (n, ok) => { ok ? pass++ : fail++; console.log((ok ? 'ok - ' : 'FA
   const conv = { address: '2224 West 44th Street, Jacksonville, FL 32209', beds: 2, baths: 1 };
   const k1 = gem.compsCacheKeys(dealSheet), k2 = gem.compsCacheKeys(conv);
   check('2224 surface keys overlap (W/West, St/Street, facts/no-facts)', k1.some(k => k2.includes(k)));
-  check('canonical v6 address-only + ET day, facts ignored', k1[0]===k2[0] && /v6:\d{4}-\d{2}-\d{2}:/.test(k2[0]) && !/2bd|32209/.test(k2[0]));
+  check('canonical v7 address-only + ET day, facts ignored', k1[0]===k2[0] && /v7:\d{4}-\d{2}-\d{2}:/.test(k2[0]) && !/2bd|32209/.test(k2[0]));
 
   // Shared cache: first surface writes, second reads identical
   const mem = new Map();
@@ -21,15 +21,15 @@ const check = (n, ok) => { ok ? pass++ : fail++; console.log((ok ? 'ok - ' : 'FA
   const payload = { status: 'ok', deterministic: true, arv: 115000, anchorCount: 3, best3: [
     { address: '2205 W 44th St', amount: 109000 }, { address: '2108 W 44th St', amount: 115000 },
     { address: '1807 W 44th St', amount: 122700 }] };
-  check('cache write anchored ok', await gem.compsCacheSet(null, conv, payload) === true);
+  check('cache write anchored ok', (await gem.compsCacheSet(null, conv, payload)).stored === true);
   const hit = await gem.compsCacheGet(null, dealSheet);
   check('Deal Sheet reads Conversations result identical', !!hit && hit.arv === 115000 && hit.best3.length === 3 && hit.best3[1].amount === 115000);
 
   // 0-anchor never saved / never read back
   const zero = { status: 'ok', deterministic: true, arv: 95000, anchorCount: 0, best3: [], doNotStamp: true, noAnchor: true };
-  check('0-anchor cache write refused', await gem.compsCacheSet(null, { address: '1 Nowhere St, Jacksonville, FL 32209' }, zero) === false);
+  check('0-anchor thin cached same-day screen-only (identical repeat)', (await gem.compsCacheSet(null, { address: '1 Nowhere St, Jacksonville, FL 32209' }, zero)).stored === true && zero.doNotStamp === true);
   mem.set(gem.compsCacheKeys({ address: '2 Nowhere St, Jacksonville, FL 32209' })[0], zero);
-  check('0-anchor cache read refused', (await gem.compsCacheGet(null, { address: '2 Nowhere St, Jacksonville, FL 32209' })) === null);
+  check('0-anchor thin read back identical same day', (await gem.compsCacheGet(null, { address: '2 Nowhere St, Jacksonville, FL 32209' })).doNotStamp === true);
   gem.setCacheStore(null);
 
   // 521 anchors: conservative lower-middle, ARV <= 111.5K median
@@ -53,9 +53,9 @@ const check = (n, ok) => { ok ? pass++ : fail++; console.log((ok ? 'ok - ' : 'FA
   check('server shared Blobs cache wired', /cc-comps-cache/.test(g) && /compsCacheGet\(event, subject\)/.test(g) && /compsCacheSet\(event, subject, payload\)/.test(g));
   check('0-anchor widen + doNotStamp wired', /widenPrompt\(subject\)/.test(g) && /doNotStamp: noAnchor/.test(g));
   const convHtml = fs.readFileSync(path.join(__dirname, 'conversations.html'), 'utf8');
-  check('conversations v6 cache + stamp guard', /ccGeminiCompsCacheV8shared/.test(convHtml) && /contact fields repaired to headline/.test(convHtml));
+  check('conversations v9 cache + stamp guard', /ccGeminiCompsCacheV9shared/.test(convHtml) && /Money stamps only on 3\+ verified anchors/.test(convHtml));
   const idx = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
-  check('index/Quick Offer v6 cache + no-fill guard', /ccGeminiCompsCacheV8shared/.test(idx) && /<3-anchor never saved/.test(idx));
+  check('index/Quick Offer v9 cache + no-fill guard', /ccGeminiCompsCacheV9shared/.test(idx) && /Money stamps only on 3\+ verified anchors/.test(idx));
   const cc = fs.readFileSync(path.join(__dirname, 'command-center.html'), 'utf8');
   check('Deal Sheet no-anchor honest + no dossier save', /No retail anchors found even widened/.test(cc) && /!d\.doNotStamp/.test(cc));
   const doss = fs.readFileSync(path.join(__dirname, 'netlify/functions/cc-dossier-api.js'), 'utf8');

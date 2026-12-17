@@ -64,8 +64,13 @@ const PROVIDERS = {
       const county = escSql(String((query && query.county) || '').replace(/\s+county$/i, '').trim());
       let w = `UPPER(siteadd) LIKE '${q.num} %${q.core}%'`;
       if (county) w += ` AND UPPER(cntyname)='${county.toUpperCase()}'`;
-      if (city) w += ` AND UPPER(scity)='${city}'`;
-      if (zip) w += ` AND szip='${zip}'`;
+      /* OneMap scity/szip are NULL on many county parcels (live
+         Dec 17: 108 N Dover Kinston + 770 Swindell Pantego both
+         exact parcels, scity/szip null) — requiring them made
+         exact legal/APN NOT FOUND. Null/blank passes the query;
+         exactMatch + ambiguity guard still protect the result. */
+      if (city) w += ` AND (scity IS NULL OR scity='' OR UPPER(scity)='${city}')`;
+      if (zip) w += ` AND (szip IS NULL OR szip='' OR szip='${zip}')`;
       return [w];
     },
     /* parno now arrives county-prefixed ("37013_5668-46-3822"):

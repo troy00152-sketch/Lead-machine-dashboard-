@@ -3774,7 +3774,12 @@ function panelGeminiHtml(g) {
   }
   if (d.read) html += '<div class="panel-comps-note">' + esc(d.read) + '</div>';
   if ((d.verify || []).length) html += '<div class="panel-comps-note">Verify: ' + d.verify.map(esc).join(' · ') + '</div>';
-  html += '<div class="panel-comps-note">Second read only — stamped MAO/LAO above stays the number of record.</div></div>';
+  /* Money rule, one copy everywhere: 3+ verified anchors stamp the
+     contact; 1-2 close-match/thin is screen-only, never stamped,
+     contact fields unchanged. Legal/APN found always fills fields. */
+  html += '<div class="panel-comps-note">' + ((d.doNotStamp || (d.anchorCount != null && d.anchorCount < 3))
+    ? 'Screen-only ' + (d.closeMatchThin ? 'close-match' : 'thin') + ' read — NOT stamped. Contact ARV/MAO/LAO unchanged; hand-check before offering. Money stamps only on 3+ verified anchors.'
+    : 'Money rule: 3+ verified anchors stamp ARV/MAO/LAO on this contact.') + '</div></div>';
   return html;
 }
 
@@ -3782,20 +3787,66 @@ function panelGeminiHtml(g) {
    format as index.html — in-thread and Comps tab render SAME numbers
    per address+repairs this session, never 165/171/175K by button. */
 function panelGeminiCacheKeyV2(addr, repairs){
-  return 'ccGeminiCompsCacheV8shared:' + new Date().toISOString().slice(0,10) + ':' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() + '|' + Math.round(Number(repairs)||0);
+  /* Same-day first read wins in-browser too (Dec 17 Welverly flip):
+     thin/close-match cached, address normalized (ZIP/suffix/state
+     form must not split identity), ET day not UTC. */
+  var day = '';
+  try { day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
+  catch (e) { day = new Date().toISOString().slice(0, 10); }
+  var norm = String(addr || '').toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
+    .map(function (t) { return ({ street:'st', avenue:'ave', road:'rd', drive:'dr', lane:'ln', place:'pl', court:'ct', north:'n', south:'s', east:'e', west:'w' })[t] || t; })
+    .filter(function (t) { return t !== 'usa'; }).join('-');
+  return 'ccGeminiCompsCacheV9shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 0);
 }
 function panelGeminiCacheGet(addr, repairs){
   try{
     var raw = localStorage.getItem(panelGeminiCacheKeyV2(addr, repairs));
     if(!raw) return null;
     var c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || c.d.doNotStamp || (c.d.anchorCount!=null&&c.d.anchorCount<3) || Date.now() - c.ts > 24*60*60*1000) return null;
+    if(!c || !c.d || c.d.status !== 'ok' || Date.now() - c.ts > 24*60*60*1000) return null;
     return c;
   }catch(e){ return null; }
 }
 function panelGeminiCacheSet(addr, repairs, d, fallback){
-  if(!d || d.doNotStamp || (d.anchorCount!=null&&d.anchorCount<3)) return; /* <3-anchor never saved */
-  try{ localStorage.setItem(panelGeminiCacheKeyV2(addr, repairs), JSON.stringify({ ts: Date.now(), d: d, fallback: !!fallback })); }catch(e){}
+  if(!d || d.status !== 'ok') return;
+  try{
+    var k = panelGeminiCacheKeyV2(addr, repairs);
+    if(localStorage.getItem(k)) return; /* first same-day read wins */
+    localStorage.setItem(k, JSON.stringify({ ts: Date.now(), d: d, fallback: !!fallback }));
+  }catch(e){}
+}
+/* Legal/APN found = fields filled (Dec 17 Matthew Indy: panel said
+   legal found, pLegal/pApn stayed empty). Pure extractor + applier:
+   county/Realie legal exact-or-nothing, never NOT FOUND text saved. */
+function panelLegalFromSubject(sj){
+  if(!sj || typeof sj !== 'object') return null;
+  var legal = String(sj.legal || sj.legalDescription || '').trim();
+  var apn = String(sj.apn || '').trim();
+  if(!legal || /^not found$/i.test(legal)) legal = '';
+  if(!apn || /^not found$/i.test(apn)) apn = '';
+  if(!legal && !apn) return null;
+  return { legalDescription: legal, apn: apn, county: String(sj.county || '').trim() };
+}
+async function panelApplyLegal(out, sj, runPhone){
+  try{
+    var lf = panelLegalFromSubject(sj);
+    if(!lf) return false;
+    if(!state.selectedThread || state.selectedThread.phone !== runPhone) return false;
+    var changed = false;
+    [['pLegal', lf.legalDescription], ['pApn', lf.apn], ['pCounty', lf.county]].forEach(function (kv) {
+      if(!kv[1]) return;
+      var el = document.getElementById(kv[0]);
+      if(el && el.value !== kv[1]) { el.value = kv[1]; changed = true; }
+    });
+    var c = state.selectedContact || {};
+    if(lf.legalDescription && c.legalDescription !== lf.legalDescription) changed = true;
+    if(lf.apn && c.apn !== lf.apn) changed = true;
+    if(!changed) return true;
+    await savePanelFields(null); /* pricing inputs preserved; legal/APN/county ride the save */
+    if(state.panelComps === out) renderContactPanel();
+    return true;
+  }catch(e){ return false; }
 }
 
 /* FALLBACK STAMP (Dec 12, 2026 live verify): Gemini fallback numbers
@@ -3804,7 +3855,9 @@ function panelGeminiCacheSet(addr, repairs, d, fallback){
    only. Fallback-only (no verified numbers, not listed) stamps. */
 async function panelStampGeminiFallback(out, d, runPhone){
   try{
-    if(!out || !d || d.status !== 'ok' || !d.arv || !d.mao || !d.lao) return;
+    if(!out || !d || d.status !== 'ok') return;
+    await panelApplyLegal(out, d.subject, runPhone); /* legal fills even when money is screen-only */
+    if(!d.arv || !d.mao || !d.lao) return;
     if(d.closeMatchThin){
       /* CLOSE-MATCH THIN (Dec 17 Kinston): 1-2 verified anchors price
          LOW labeled on screen only — never stamped, never repairs
@@ -4388,6 +4441,7 @@ async function runPanelComps() {
       if (subjFacts.apn) sfParts.push('APN ' + subjFacts.apn);
       if (sfParts.length) out.subjectLine = sfParts.join(' · ');
     }
+    if (subjFacts) panelApplyLegal(out, subjFacts, runPhone);
     /* Listing-first gate — provider subject first, else Realie
        subject, merged with the listing feed (feed PASS beats an
        empty/provider status; see panelCompsMergeListing). */
