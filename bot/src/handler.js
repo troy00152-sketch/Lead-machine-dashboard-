@@ -81,7 +81,7 @@
  */
 'use strict';
 
-const { classifyInbound, isOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, isNamedPriceAsk, sellerEngagedQualify, sellerAsksCall, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, closingAlreadySent, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, detectAddressQuestion, COMPANY_WEBSITE_TEXT, establishedListedSeal, isDeceased, CONDOLENCE_TEXT, condolenceAlreadySent } = require('./guards');
+const { classifyInbound, isOptOut, isHardOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, isNamedPriceAsk, sellerEngagedQualify, sellerAsksCall, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, closingAlreadySent, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, detectAddressQuestion, COMPANY_WEBSITE_TEXT, establishedListedSeal, isDeceased, CONDOLENCE_TEXT, condolenceAlreadySent, threadHasContractorIntent, isInPersonServiceConfirmation, hasExplicitSellingIntent, CONTRACTOR_CLOSE_TEXT, contractorCloseAlreadySent } = require('./guards');
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
@@ -562,6 +562,45 @@ function createHandler(deps) {
         }
         return respond(200, 'silence-appointment', { category: 'appointment-reply' });
       }
+    }
+
+    // 6.05 — CONTRACTOR/SERVICE DISQUALIFY (Dec 17, 2026, Patrick
+    // Flaherty, Indianapolis): three trim-work quote/price/charge
+    // asks, never a word about selling — Amber said not-a-contractor
+    // twice, pushed "when ideally?", read his repair-visit "Yes,
+    // Saturday morning, 9am" as a seller-call pick and booked it.
+    // Contractor/repair/service-request intent anywhere in the
+    // thread with NO explicit selling intent seals here: ONE polite
+    // not-contractor close max (never a second/third), no times
+    // offer, no booking, DND + dnc. "Meet at property / do not
+    // call / bring materials" after a booking is the same signal —
+    // flag Troy (appointment-reply) + seal, no further texts; the
+    // bot never cancels (Troy does), so a wrong booking is flagged,
+    // never silently cancelled or confirmed. A seller who ALSO
+    // explicitly wants to sell stays live (selling intent wins).
+    if (!contactIsBuyer(contact) && !isDeceased(inboundText)
+      && !(isHardOptOut(inboundText) && !isInPersonServiceConfirmation(inboundText))
+      && !hasExplicitSellingIntent(history, inboundText)
+      && (threadHasContractorIntent(history, inboundText)
+        || isInPersonServiceConfirmation(inboundText))) {
+      const inPerson = isInPersonServiceConfirmation(inboundText);
+      log(`guard: contractor-service from contact ${evt.contactId}${inPerson ? ' (in-person service confirmation)' : ''} — no selling intent, sealing`);
+      try {
+        await hl.addTags(evt.contactId, inPerson
+          ? ['contractor-service', 'appointment-reply']
+          : ['contractor-service']);
+      } catch (e) {
+        log(`GUARD-ACTION-FAILED addTags contractor-service ${evt.contactId}: ${e.message}`);
+      }
+      if (!inPerson && !contractorCloseAlreadySent(history)) {
+        try {
+          await hl.sendSms({ contactId: evt.contactId, conversationId, message: CONTRACTOR_CLOSE_TEXT, fromNumber: replyFromNumber, replyTo: inboundId });
+          log(`contractor close sent for ${evt.contactId} — sealing`);
+        } catch (e) {
+          log(`GUARD-ACTION-FAILED contractor close sendSms ${evt.contactId}: ${e.message} — sealing anyway`);
+        }
+      }
+      return applySilenceWithDnd(evt.contactId, 'contractor-service');
     }
 
     // 6 — guard classification (24/7, before hours gate). The thread
@@ -1566,6 +1605,16 @@ function createHandler(deps) {
       log(`deterministic pick blocked for ${evt.contactId}: seller did not choose ${pickSlot.label} (inbound ${JSON.stringify(inboundText.slice(0, 60))}) — offering times instead, seller-pick-gate v2`);
       pickSlot = null;
     }
+    // Dec 17, 2026 (Patrick Flaherty): a chosen time is not selling
+    // intent. Booking requires explicit confirmed selling intent in
+    // the thread BEFORE any date/time can book — affirmative +
+    // date/time alone never books, and a seller-supplied time only
+    // books when selling intent is already confirmed. Blocked picks
+    // fall through to the model (qualify/offer), never confirm.
+    if (pickSlot && !hasExplicitSellingIntent(history, inboundText)) {
+      log(`deterministic pick blocked for ${evt.contactId}: no explicit selling intent in thread for ${pickSlot.label} (inbound ${JSON.stringify(inboundText.slice(0, 60))}) — not booking, selling-intent gate`);
+      pickSlot = null;
+    }
     if (pickSlot) {
       // NO-RESCHEDULE RULE: a booked seller naming a new time is a move
       // request, not a booking — acknowledge and leave the calendar alone.
@@ -2376,6 +2425,11 @@ function createHandler(deps) {
             // is a move request — never execute it, and never send the
             // claim as a false confirmation.
             text = noRescheduleAck(existing);
+          } else if (!hasExplicitSellingIntent(history, inboundText)) {
+            // Dec 17, 2026 (Patrick Flaherty): prose claim + a picked
+            // time still never books without confirmed selling intent.
+            log(`booking claim blocked for ${evt.contactId}: no explicit selling intent in thread for ${claimedSlot.label} — offering times instead, selling-intent gate`);
+            text = offerOrHandoff(slots, undefined, offerMax);
           } else if (!sellerChoseSlot(inboundText, history, claimedSlot, now(), displayTz)) {
             // Dec 12, 2026 (Aiman Elkassabany): "You can call" named
             // no time, yet a 3:30 confirmation went out. Permission
@@ -2414,7 +2468,13 @@ function createHandler(deps) {
       const slot = verifyPool.find(
         (s) => new Date(s.startISO).getTime() === new Date(result.slotStart).getTime()
       );
-      if (slot && !sellerChoseSlot(inboundText, history, slot, now(), displayTz)) {
+      if (slot && !hasExplicitSellingIntent(history, inboundText)) {
+        // Dec 17, 2026 (Patrick Flaherty): model book action never
+        // executes without explicit confirmed selling intent, even
+        // when the seller named a time.
+        log(`model booking blocked for ${evt.contactId}: no explicit selling intent in thread for ${slot.label} — offering times instead, selling-intent gate`);
+        text = offerOrHandoff(slots, undefined, offerMax);
+      } else if (slot && !sellerChoseSlot(inboundText, history, slot, now(), displayTz)) {
         // Dec 12, 2026 (Aiman Elkassabany): the model booked 3:30 PM
         // off "You can call" — no time was ever picked. A model book
         // action is only executed when the seller's own words chose

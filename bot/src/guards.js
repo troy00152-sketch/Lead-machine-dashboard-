@@ -2341,6 +2341,153 @@ function detectAddressQuestion(rawText) {
 }
 
 
+/* ── Contractor/service intent + selling-intent booking gate ─────────
+ * Dec 17, 2026 (Patrick Flaherty, Indianapolis, 6615 Townsend Way):
+ * the seller NEVER said selling — three times he asked for a trim-work
+ * quote/price/charge. Amber twice said not-a-contractor, then pushed
+ * "if you were to move on... when ideally?"; Patrick's "Yes, Saturday
+ * morning, 9am" meant a REPAIR visit, and "meet you at property, do
+ * not call" / "Bring materials, I have paint already" confirmed it —
+ * yet Amber booked a Sat Dec 19 9 AM seller call. Root cause: no
+ * contractor-intent disqualifier, and the pick path booked any
+ * affirmative + date/time with no confirmed selling intent behind it.
+ * Rules (hard):
+ *  1. Contractor/repair/service-request intent with NO explicit
+ *     selling intent = disqualify/seal (one polite not-contractor
+ *     close max, no times offer, no booking, DND + dnc).
+ *  2. Booking requires explicit confirmed selling intent in the
+ *     thread BEFORE a date/time can book. Affirmative + date/time
+ *     alone never books; a seller-supplied time books only when
+ *     selling intent is already confirmed.
+ *  3. "Meet at property / do not call / bring materials" is an
+ *     in-person service confirmation, never a seller-call pick.
+ * Narrow by construction: a seller DESCRIBING condition ("needs a
+ * new roof, trim is rotting") is not requesting service and stays
+ * live; service patterns require request framing (quote/charge for
+ * work, can-you-fix, need-a-contractor, bring materials...). */
+const SERVICE_WORK = '(trim|repair|fix|paint|roof|hvac|plumbing|electrical|flooring|drywall|siding|gutter|deck|fence|kitchen|bathroom|remodel|renovation|handyman|contractor|work)';
+const CONTRACTOR_SERVICE_PATTERNS = [
+  // Quote / price / charge FOR WORK (Patrick's three asks).
+  new RegExp(`\\b(quote|estimate|bid)\\b[^.!?]{0,40}\\b${SERVICE_WORK}\\b`),
+  new RegExp(`\\b${SERVICE_WORK}\\b[^.!?]{0,40}\\b(quote|estimate|bid)\\b`),
+  /\bhow much (do|would|will|can) you charge\b/,
+  /\bwhat (do|would|will) you charge\b/,
+  new RegExp(`\\b(price|cost|charge)\\b[^.!?]{0,30}\\b(for|to)\\b[^.!?]{0,30}\\b${SERVICE_WORK}\\b`),
+  new RegExp(`\\bhow much\\b[^.!?]{0,30}\\b(to|for)\\b[^.!?]{0,30}\\b(fix|repair|paint|install|replace|${SERVICE_WORK})\\b`),
+  // Can/do/will you do the work.
+  /\b(can|could|do|will|would) you (come )?(fix|repair|paint|install|replace|patch|do the work|handle the work)\b/,
+  /\bdo you do (repairs?|trim|painting|roofing|plumbing|electrical|handyman|contractor|remodel)/,
+  // Need / looking for a tradesperson.
+  /\b(need|looking for|hire|hiring|want|get) (a |an |someone|somebody)?(contractor|handyman|plumber|electrician|roofer|painter|carpenter)\b/,
+  /\b(need|looking for) someone to (fix|repair|paint|install|replace)\b/,
+  /\bare you (a |an )?(contractor|handyman|plumber|electrician|roofer|painter|carpenter)\b/,
+  // Trim-work / job framing Patrick used verbatim in substance.
+  /\btrim work\b/,
+  // In-person service logistics: materials/paint on hand.
+  /\bbring (the |your )?(materials|paint|tools|supplies|lumber)\b/,
+  /\bi (already )?have (the )?paint( already)?\b/,
+  /\bi'?ll (supply|provide|buy) (the )?(materials|paint)\b/,
+];
+
+/** True when ONE inbound asks for contractor/repair service. */
+function isContractorServiceRequest(rawText) {
+  const text = normalize(rawText);
+  if (!text) return false;
+  return CONTRACTOR_SERVICE_PATTERNS.some((re) => re.test(text));
+}
+
+/** Inbound bodies from history + current (deduped newest repeat). */
+function threadInboundBodies(history, currentText) {
+  const bodies = (Array.isArray(history) ? history : [])
+    .filter((m) => m && m.direction === 'inbound' && m.body)
+    .map((m) => String(m.body));
+  const cur = String(currentText || '').trim();
+  if (cur && normalize(bodies[bodies.length - 1] || '') !== normalize(cur)) bodies.push(cur);
+  return bodies;
+}
+
+/** True when any inbound in the thread requested contractor service. */
+function threadHasContractorIntent(history, currentText) {
+  return threadInboundBodies(history, currentText).some(isContractorServiceRequest);
+}
+
+/* "Meet at the property / do not call / bring materials" — an
+ * in-person (service) confirmation. Never a seller-call pick, and
+ * after a booking it means the booking is wrong: flag + seal, no
+ * further texts (bot never cancels — Troy does; see handler). */
+function isInPersonServiceConfirmation(rawText) {
+  const text = normalize(rawText);
+  if (!text) return false;
+  if (/\bbring (the |your )?(materials|paint|tools|supplies|lumber)\b/.test(text)) return true;
+  const meetAtProperty = /\bmeet (you |me )?(at|@) (the |my )?(property|house|home|place)\b/.test(text)
+    || /\bsee you at (the |my )?(property|house|home|place)\b/.test(text);
+  const noCall = /\b(do not|don'?t|dont|no need to|never) call\b/.test(text);
+  return meetAtProperty && (noCall || /\bmaterials|paint|tools\b/.test(text));
+}
+
+const STRONG_SELL_PATTERNS = [
+  /\b(want|wanna|looking|thinking|considering|open|ready|need|have|trying|plan|planning|hoping|interested|willing) (to |in |about )?(sell|selling)\b/,
+  /\b(sell|selling) (it|the|my|our|this|that) (house|home|property|place|lot)?\b/,
+  /\bfor sale by owner\b/,
+  /\bmake me (an |and |the )?offer\b/,
+  /\b(make|send|give) (me )?(an |and |the )?offer\b/,
+  /\bwant (an |a )?(cash )?offer\b/,
+  /\btalk about selling\b/,
+  /\bchat about selling\b/,
+];
+const AFFIRMATIVE_RE = /^\s*(yes|yeah|yep|yup|sure|ok|okay|sounds good|i am|i do|absolutely|definitely)\b/i;
+const SELL_QUESTION_RE = /\b(sell|selling|offer|open to (a )?(quick )?(chat|call|talk)|quick chat about|talk about (it|the (house|property|place)))\b/i;
+
+/**
+ * Explicit confirmed selling intent in the thread: strong sell/offer
+ * language, asking our price/offer, asking for a call about the
+ * property, a yes to a sell/chat-about-it question, own-other-
+ * property, a visit invitation, or engaged qualify answers
+ * (condition/motivation substance in a selling conversation).
+ * Affirmative + date/time alone is NOT intent. Contractor-service
+ * intent with no strong sell language cancels every weaker signal —
+ * Patrick's "Yes, Saturday 9am" can never read as selling intent.
+ */
+function hasExplicitSellingIntent(history, currentText) {
+  const bodies = threadInboundBodies(history, currentText);
+  const strong = bodies.some((b) => STRONG_SELL_PATTERNS.some((re) => re.test(normalize(b))))
+    || bodies.some((b) => !!detectOwnOtherProperty(b));
+  if (threadHasContractorIntent(history, currentText) && !strong) return false;
+  if (strong) return true;
+  if (bodies.some((b) => isPriceAsk(b) || isNamedPriceAsk(b))) return true;
+  if (bodies.some((b) => sellerAsksCall(b))) return true;
+  if (bodies.some((b) => isVisitInvitation(b))) return true;
+  if (sellerEngagedQualify(history, currentText)) return true;
+  // Yes answering a sell / chat-about-the-property question.
+  const msgs = Array.isArray(history) ? history : [];
+  let lastOutbound = '';
+  for (const m of msgs) {
+    if (!m || !m.body) continue;
+    if (m.direction === 'outbound') { lastOutbound = String(m.body); continue; }
+    // Affirmative WITH a time in the same breath is a pick, not a
+    // yes to selling — intent must be confirmed separately first.
+    if (m.direction === 'inbound' && AFFIRMATIVE_RE.test(String(m.body))
+      && !hasExplicitTimeMention(m.body)
+      && SELL_QUESTION_RE.test(lastOutbound)) return true;
+  }
+  const cur = String(currentText || '');
+  if (AFFIRMATIVE_RE.test(cur) && !hasExplicitTimeMention(cur) && SELL_QUESTION_RE.test(lastOutbound)) return true;
+  return false;
+}
+
+/** One polite not-contractor close; sent at most once per thread. */
+const CONTRACTOR_CLOSE_TEXT = "Sorry for the mix-up — we're not contractors, so we can't quote or do repair work. I'll make sure we don't reach out again. Take care.";
+function contractorCloseAlreadySent(history) {
+  return (Array.isArray(history) ? history : []).some((m) => {
+    if (!m || m.direction !== 'outbound') return false;
+    const body = String(m.body || '');
+    return body.trim() === CONTRACTOR_CLOSE_TEXT
+      || /\bnot (a )?contractors?\b/i.test(body)
+      || /\bwe'?re not contractors\b/i.test(body)
+      || /\bdon'?t do (repairs?|contractor|that kind of) work\b/i.test(body);
+  });
+}
+
 module.exports = {
   classifyInbound,
   isOptOut,
@@ -2422,4 +2569,10 @@ module.exports = {
   detectWholesalerQuestion,
   detectAddressQuestion,
   COMPANY_WEBSITE_TEXT,
+  isContractorServiceRequest,
+  threadHasContractorIntent,
+  isInPersonServiceConfirmation,
+  hasExplicitSellingIntent,
+  CONTRACTOR_CLOSE_TEXT,
+  contractorCloseAlreadySent,
 };
