@@ -63,8 +63,8 @@ const sale = (address, amount, beds, baths, sqft, extra) =>
   const heldEv = PI.holdPrior(ev80, prior);
   ok(heldEv.range.est === 110900 && heldEv.range.high === 125000 && heldEv.headlineHeld,
      'holdPrior: $80K flip held to restored $110,900');
-  const nearEv = { range: { low: 112000, est: 112000, high: 120000 }, anchors: [], dropped: [] };
-  ok(PI.holdPrior(nearEv, prior).range.est === 112000, 'within-3% fresh read may stand');
+  const nearEv = { range: { low: 112300, est: 112300, high: 120000 }, anchors: [], dropped: [] };
+  ok(PI.holdPrior(nearEv, prior).range.est === 112300, 'within-3% higher non-rounded fresh may stand (round5)');
 
   // --- Welverly legal: GIS dead -> verified seed exact + cached
   const legalStores = {};
@@ -89,9 +89,9 @@ const sale = (address, amount, beds, baths, sqft, extra) =>
   const conv = fs.readFileSync(__dirname + '/conversations.html', 'utf8');
   ok(/SCREEN-ONLY MEANS SCREEN-ONLY/.test(conv) && /establishedHeadline/.test(conv),
      'Conversations: no headline = no field populate');
-  ok(/ccGeminiCompsCacheV10shared/.test(conv), 'Conversations browser cache V10 orphans poisoned reads');
+  ok(/ccGeminiCompsCacheV11shared/.test(conv), 'Conversations browser cache V11 orphans poisoned reads');
   const idx = fs.readFileSync(__dirname + '/index.html', 'utf8');
-  ok(/ccGeminiCompsCacheV10shared/.test(idx), 'Index browser cache V10');
+  ok(/ccGeminiCompsCacheV11shared/.test(idx), 'Index browser cache V11');
   const gsrc = fs.readFileSync(__dirname + '/netlify/functions/gemini-comps.js', 'utf8');
   ok(/'v8:' \+ day/.test(gsrc) && /lockCachedPayload/.test(gsrc) && /legalPromise/.test(gsrc),
      'server cache v8 + cache-hit lock + parallel legal');

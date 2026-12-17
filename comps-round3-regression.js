@@ -97,8 +97,8 @@ const sale = (address, amount, beds, baths, sqft, extra) =>
     anchors: brenda80.map(a => ({ address: a.address, piPrice: a.amount, date: a.date, beds: 2, baths: 1, sqft: a.sqft })) };
   const held = PI.applyCached(fresh80, cached);
   ok(held.range.est === 110900 && held._fromCache, 'PI Analyze Brenda guard holds $110,900 over fresh $80K');
-  const freshNear = Object.assign({}, fresh80, { range: { low: 112000, est: 112000, high: 120000 } });
-  ok(PI.applyCached(freshNear, cached).range.est === 112000, 'PI fresh deterministic within 3% may supersede');
+  const freshNear = Object.assign({}, fresh80, { range: { low: 112300, est: 112300, high: 120000 } });
+  ok(PI.applyCached(freshNear, cached).range.est === 112300, 'PI fresh deterministic within 3% higher non-rounded may supersede (round5)');
 
   // --- Welverly NC legal: abort retry succeeds; cache serves thereafter
   const legalStores = {};

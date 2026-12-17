@@ -409,7 +409,7 @@ function guardRead(read, subjectAddress, sales, opts){
       if(!b.sqft)miss.push('sqft');
       if(miss.length){dropped.push(b.address+' (unverifiable anchor — missing '+miss.join('/')+', rejected)');return;}
       const ageMo=(Date.now()-Date.parse(b.date+'T12:00:00Z'))/2629800000;
-      if(!(ageMo>=-1&&ageMo<=12)){dropped.push(b.address+' (sale date outside 12 mo — rejected)');return;}
+      const maxAgeMo=opts.allowWidenedArea?24:12; if(!(ageMo>=-1&&ageMo<=maxAgeMo)){dropped.push(b.address+' (sale date outside '+maxAgeMo+' mo — rejected)');return;} if(ageMo>12)b.widenedTime=true;
       if(ageMo>6)b.widenedTime=true;
       const sZip=(String(subjectAddress||'').match(/\b(\d{5})\b/)||[])[1];
       const aZip=(String(b.address||'').match(/\b(\d{5})\b/)||[])[1];
@@ -424,7 +424,7 @@ function guardRead(read, subjectAddress, sales, opts){
         else{dropped.push(b.address+' (different ZIP/neighborhood — widened-area anchor rejected)');return;}
       }
       if(opts.subjectBeds!=null&&(Number(b.beds)!==Number(opts.subjectBeds)||Number(b.baths)!==Number(opts.subjectBaths))){dropped.push(b.address+' (not exact bed/bath — context only)');return;}
-      if(opts.subjectSqft>0&&Math.abs(b.sqft-opts.subjectSqft)>0.2*opts.subjectSqft){dropped.push(b.address+' (sqft outside ±20% — context only)');return;}
+      const sqTol=opts.allowWidenedArea?0.5:0.2; if(opts.subjectSqft>0&&Math.abs(b.sqft-opts.subjectSqft)>sqTol*opts.subjectSqft){dropped.push(b.address+' (sqft outside ±'+Math.round(sqTol*100)+'% — context only)');return;} if(opts.allowWidenedArea&&opts.subjectSqft>0&&Math.abs(b.sqft-opts.subjectSqft)>0.2*opts.subjectSqft)b.widenedSqft=true;
       b.verified='source';
     }
     kept.push(b);
@@ -958,6 +958,19 @@ function anchorSetQuality(subject, det) {
     Math.max(...anchors.map(a => a.amount)) <= 1.45 * Math.min(...anchors.map(a => a.amount)));
   return { exact3, widened, specsKnown, anchorCount: anchors.length };
 }
+/* Round 5 Brenda: deal-room MARKETING $110,000 (rounded) replaced
+   deterministic $110,900 on Analyze/Quick Offer. A persisted
+   non-rounded deterministic headline outranks a rounded
+   marketing/prior number; a non-rounded prior still corrects a
+   poisoned rounded headline ($80K). One headline, every surface. */
+function establishedFor(headlineRec, systemArv, room) {
+  const sys = systemArv > 0 ? Math.round(systemArv) : 0;
+  if (headlineRec && headlineRec.arv > 0 && sys && Math.round(headlineRec.arv) !== sys &&
+      Math.round(headlineRec.arv) % 1000 !== 0 && sys % 1000 === 0)
+    return Object.assign({}, headlineRec, { source: 'deterministic headline (marketing/rounded $' + sys.toLocaleString() + ' does not replace it)' });
+  if (sys) return { arv: sys, source: (room && num(room.arv) > 0 && Math.round(num(room.arv)) === sys) ? 'deal-room ARV' : 'prior/deal-room/stamped ARV' };
+  return headlineRec || null;
+}
 function applyHeadlineLock(subject, det, established) {
   if (!det || !(det.arv > 0)) return det;
   const q = anchorSetQuality(subject, det);
@@ -977,7 +990,7 @@ function applyHeadlineLock(subject, det, established) {
   const est = Math.round(established.arv);
   if (Math.round(det.arv) === est) { det.headlineArv = est; return det; }
   const change = Math.abs(det.arv - est) / est;
-  if (q.exact3 && change <= 0.03) {
+  if (q.exact3 && change <= 0.03 && Math.round(det.arv) > est) { /* round5: lower/rounded fresh never supersedes deterministic headline */
     det.supersededHeadline = { from: est, to: Math.round(det.arv),
       reason: 'stronger exact 3-anchor close set within 3% of established headline' };
     det.verify = (det.verify || []).concat(['Headline superseded $' + est.toLocaleString() + ' -> $' +
@@ -1102,6 +1115,46 @@ function deterministicComps(subject, sales, priorArv) {
     const arv = Math.min(...best3.map(r => r.amount));
     return { deterministic: true, thin: false, arv, arvLow: arv, arvHigh: Math.max(...best3.map(r => r.amount)), best3, anchorCount: 3, confidence: 'medium', basis: 'verified sold comps', priorArv: priorArv || null };
   }
+  /* FRESH-HOUSE WIDEN (round 5 Donald Joyner withheld, no numbers):
+     strict screens (12mo, sqft ±20%, exact legs) zeroed every anchor
+     though verified sales existed. Widen labeled: 36mo, sqft ±50%,
+     bed/bath cluster, distressed/subject still never anchor.
+     Close-match LOW lowest anchor, doNotStamp — never blank. */
+  if (!best3.length && fed.length && !(priorArv > 0)) {
+    const widenedPool = fed.filter(r => {
+      const t = r.date ? Date.parse(r.date) : NaN;
+      if (!isFinite(t) || t > now + 31 * 864e5 || now - t > 36 * 30.44 * 864e5) return false;
+      if (subject.sqft && r.sqft && Math.abs(r.sqft - subject.sqft) > 0.5 * subject.sqft) return false;
+      if (r.distance != null && Number(r.distance) > 15) return false;
+      if (r.distressed === true) return false;
+      if (/distress|fixer|as-is|fire|foreclos|auction|low outlier|flagged transfer|non-arm/i.test(String(r.why || r.condition || r.note || r.reason || ''))) return false;
+      return r.amount >= 5000;
+    });
+    const groups = new Map();
+    widenedPool.forEach(r => { const k = (r.beds == null ? '?' : r.beds) + '/' + (r.baths == null ? '?' : r.baths);
+      if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+    const subjKey = (subject.beds != null && subject.baths != null) ? subject.beds + '/' + subject.baths : null;
+    const clusterPool = (subjKey && groups.get(subjKey) && groups.get(subjKey).length)
+      ? groups.get(subjKey)
+      : ([...groups.values()].sort((a, b) => (b.length - a.length) ||
+          (medianNum(a.map(r => r.amount)) - medianNum(b.map(r => r.amount))))[0] || []);
+    const wByAmt = clusterPool.slice().sort((a, b) => a.amount - b.amount);
+    const wCluster = wByAmt.length ? wByAmt.filter(r => r.amount <= 1.45 * wByAmt[0].amount) : [];
+    if (wCluster.length) {
+      const wBest = wCluster.slice(0, 3).map(r => ({ address: r.address, amount: Math.round(r.amount),
+        date: r.date || null, beds: r.beds != null ? r.beds : null, baths: r.baths != null ? r.baths : null,
+        sqft: r.sqft || null, source: r.source || 'verified feed', sourceUrl: r.sourceUrl || '',
+        widenedTime: true, verified: 'fed-sale',
+        why: 'verified sold comp — WIDENED close-match (36mo/sqft ±50%), LOW, hand-check' }));
+      const amts = wBest.map(r => r.amount).sort((a, b) => a - b);
+      return { deterministic: true, thin: true, closeMatchThin: true, widenedCloseMatch: true,
+        noAnchor: false, doNotStamp: true, arv: amts[0], arvLow: amts[0],
+        arvHigh: amts[amts.length - 1], best3: wBest, anchorCount: wBest.length,
+        confidence: 'low', priorArv: null,
+        basis: 'widened close-match — ' + wBest.length + ' verified sold anchor(s), LOW confidence, NOT stamped',
+        verify: ['Widened close-match (36mo, sqft ±50%, bed/bath cluster) — LOW, NOT stamped; hand-check before offering. Legal/APN from free county GIS or honest NOT FOUND.'] };
+    }
+  }
   /* Close-match thin (Dec 17 Kinston): 1-2 verified anchors and no
      prior used to blank ARV/MAO/LAO entirely. Doctrine: widened/
      close-match prices LOW and labeled, never blank for a found
@@ -1161,10 +1214,7 @@ async function lockCachedPayload(event, subject, payload, opts, room) {
        persisted headline: a poisoned first read can persist itself
        as the headline ($80K Brenda), and the established prior is
        the correction. */
-    let established = headlineRec;
-    if (opts && opts.systemArv > 0)
-      established = { arv: Math.round(opts.systemArv),
-        source: (room && num(room.arv) > 0) ? 'deal-room ARV' : 'prior/deal-room/stamped ARV' };
+    let established = establishedFor(headlineRec, opts && opts.systemArv, room);
     if (established && Math.round(out.arv) !== Math.round(established.arv)) {
       const det = applyHeadlineLock(subject, Object.assign({}, out, {
         best3: out.best3 || [], anchorCount: out.anchorCount != null ? out.anchorCount : (out.best3 || []).length,
@@ -1336,11 +1386,7 @@ exports.handler = async (event) => {
        stamped ARV seeds it. Troy explicit edit is the only manual
        supersede. Fresh widened/thin/material sets never flip it. */
     const headlineRec = await headlineGet(event, subject);
-    let established = headlineRec;
-    if (troyEdit) established = null;
-    else if (opts.systemArv > 0)
-      established = { arv: Math.round(opts.systemArv),
-        source: (room && num(room.arv) > 0) ? 'deal-room ARV' : 'prior/deal-room/stamped ARV' }; /* prior/deal-room wins stale/poisoned persisted headline */
+    let established = troyEdit ? null : establishedFor(headlineRec, opts.systemArv, room);
     det = applyHeadlineLock(subject, det, established);
     if (det.best3 && det.best3.length) await anchorPoolSet(event, subject, det.best3);
     if (det.arv > 0 && (troyEdit || !established || det.supersededHeadline || Math.round(det.arv) === Math.round(established.arv))) {
@@ -1515,4 +1561,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { deterministicComps, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { deterministicComps, establishedFor, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

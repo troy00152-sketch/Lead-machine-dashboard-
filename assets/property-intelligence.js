@@ -273,6 +273,20 @@
                  ' set is screen-only context, NOT stamped',
                source: 'deterministic verified comps (headline lock)' };
     }
+    /* FRESH CLOSE-MATCH (round 5 Donald withheld): 1-3 widened/thin
+       verified anchors price LOW labeled, never blank Analyze. */
+    if ((gd.closeMatchThin || gd.widenedCloseMatch) && +gd.arv > 0 && (gd.best3 || []).length) {
+      var cAnchors = (gd.best3 || []).map(function (b) {
+        return Object.assign({}, b, { piPrice: +b.amount || null });
+      }).filter(function (b) { return b.piPrice > 0; });
+      if (cAnchors.length) return { anchors: cAnchors, dropped: gd.excluded || [],
+        range: { low: +gd.arvLow || +gd.arv, est: Math.round(+gd.arv), high: +gd.arvHigh || +gd.arv },
+        confidence: 'LOW', closeMatchThin: true, doNotStamp: true,
+        subject: normalizeSubject(subj && subj.beds != null ? subj : (gd.subject || subj)),
+        confidenceText: 'LOW \u2014 widened close-match, ' + cAnchors.length +
+          ' verified anchor(s), NOT stamped; hand-check before offering',
+        source: 'deterministic verified comps (widened close-match)' };
+    }
     if (gd.thin || gd.doNotStamp || (gd.anchorCount != null && gd.anchorCount < 3))
       return null;
     var nsubj = normalizeSubject(subj && subj.beds != null ? subj : (gd.subject || subj));
@@ -495,7 +509,11 @@
        whatever the fresh source. Within 3% a fresh deterministic/
        tight tier-0 set may supersede + refresh, documented. */
     if (/deterministic/.test(ev.source || '')) {
-      if (Math.abs(ev.range.est - cached.range.est) <= 0.03 * cached.range.est) return ev;
+      /* Round 5: rounded marketing $110,000 / any lower fresh never
+         replaces deterministic $110,900 guard. */
+      if (Math.round(ev.range.est) === Math.round(cached.range.est)) return ev;
+      if (ev.range.est > cached.range.est && Math.round(ev.range.est) % 1000 !== 0 &&
+          Math.abs(ev.range.est - cached.range.est) <= 0.03 * cached.range.est) return ev;
       return hold('superseded fresh deterministic read $' + Math.round(ev.range.est).toLocaleString() +
         ' (material change vs established headline — Troy edit or stronger exact set within 3% required)');
     }
@@ -511,14 +529,15 @@
          verified guard; a material jump either way is a flip
          until verified — guard holds, labeled (Birmingham
          indication $67,367 vs $60,000 lowest-anchor flip). */
-      if (Math.abs(ev.range.est - cached.range.est) <= 0.03 * cached.range.est) return ev;
+      if (ev.range.est > cached.range.est && Math.round(ev.range.est) % 1000 !== 0 &&
+          Math.abs(ev.range.est - cached.range.est) <= 0.03 * cached.range.est) return ev;
       return hold('superseded fresh read $' + Math.round(ev.range.est).toLocaleString() +
         ' (material change vs verified guard, verify before offering)');
     }
     /* Widened/thin: conservative lower stands only within 3%
        (Carolina $198k vs $200k); a deep drop or any rise is a
        flip — guard holds. */
-    if (ev.range.est <= cached.range.est && ev.range.est >= 0.97 * cached.range.est) return ev;
+    if (ev.range.est < cached.range.est && ev.range.est >= 0.97 * cached.range.est && !(Math.round(cached.range.est) % 1000 !== 0 && Math.round(ev.range.est) % 1000 === 0)) return ev; /* rounded marketing vs deterministic guard stands; Carolina conservative lower stands */
     return hold('superseded widened/thin exact read $' + Math.round(ev.range.est).toLocaleString());
   }
 
@@ -545,7 +564,10 @@
      anchors stay as context; money is the headline. */
   function holdPrior(ev, prior) {
     if (!prior || !(prior.arv > 0) || !ev || !ev.range || !ev.range.est) return ev;
-    if (Math.abs(ev.range.est - prior.arv) <= 0.03 * prior.arv) return ev;
+    if (Math.round(ev.range.est) === prior.arv) return ev;
+    if (Math.abs(ev.range.est - prior.arv) <= 0.03 * prior.arv &&
+        !(prior.arv % 1000 !== 0 && Math.round(ev.range.est) % 1000 === 0) &&
+        !(ev.range.est < prior.arv && prior.arv % 1000 !== 0)) return ev; /* lower/rounded vs deterministic never supersedes */
     return { anchors: ev.anchors || [], dropped: ev.dropped || [],
              expansion: ev.expansion || null, subject: ev.subject,
              range: { low: prior.range.low || prior.arv, est: prior.arv,
@@ -666,7 +688,7 @@
            timestamp/text must not refresh itself forever). */
         ev = applyCached(ev, loadReconciled(store(), addr));
         if (!ev.headlineHeld) ev = holdPrior(ev, priorHeadline(store(), addr));
-        if (!ev._fromCache && !ev.headlineHeld && isGuardRead(ev)) saveReconciled(store(), addr, ev);
+        if (!ev._fromCache && isGuardRead(ev)) saveReconciled(store(), addr, ev); /* headline-held heals rounded guard cache to deterministic */
       }
       /* Free county GIS legal/APN (Jefferson/Marion/Duval/Beaufort):
          exact county legal or NOT FOUND, source shown. Never invented,

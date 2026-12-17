@@ -6700,6 +6700,16 @@ let compRows = [];
 let compPicks = [];
 let compExcludedRows = []; // feed-rejected sales + why (OfferX parity) — display-only, never in the math
 let compLoadedAddr = '';
+let compHeadlineArv = 0; /* round5 one headline every surface */
+function compEstablishedHeadline(addr){ try{ const pi=window.PropertyIntelligence; const norm=pi&&pi.normAddr?pi.normAddr(addr):String(addr||'').toLowerCase();
+  const saved=parseFloat(window.localStorage.getItem('ccHeadlineArvV1:'+norm))||0;
+  const h=pi&&pi.priorHeadline?pi.priorHeadline(window.localStorage,addr):null;
+  const guard=h&&h.arv>0?Math.round(h.arv):0;
+  /* deterministic non-rounded beats rounded marketing, either store */
+  if(saved>0 && guard>0 && saved!==guard) return (saved%1000!==0&&guard%1000===0)?saved:(guard%1000!==0&&saved%1000===0)?guard:saved;
+  return saved||guard; }catch(e){ return 0; } }
+function compSaveHeadline(addr,arv){ try{ const pi=window.PropertyIntelligence; const norm=pi&&pi.normAddr?pi.normAddr(addr):String(addr||'').toLowerCase();
+  if(arv>0) window.localStorage.setItem('ccHeadlineArvV1:'+norm,String(Math.round(arv))); }catch(e){} }
 let compListingAddr = ''; /* last address the listing auto-fill fired for (once per search; retry re-runs loadCompsForAddress) */
 let compLeadFacts = null; /* { address, facts } stashed by openCompsForLead — the lead's own subject facts, merged UNDER the data-provider subject in loadCompsForAddress (address-keyed so a different search never inherits them) */
 let compLeadId = null; /* lead id the tab was opened for (openCompsForLead) — the verified-comp count stamps back onto this lead (stampLeadCompCount) */
@@ -7893,7 +7903,7 @@ function calcComp(){
      completed; with no load, a hand-typed ARV still runs the math (manual
      path, per the footer note). */
   const pickedCount = compPickedCount();
-  if(compLoadForAddr() && pickedCount < 3){
+  if(compLoadForAddr() && pickedCount < 3 && !(compHeadlineArv>0 && Math.round(arv)===compHeadlineArv)){ /* headline math stands, thin picks context */
     if(compRows.length){
       /* BED/BATH SHORTFALL (Dec 5, 2026 — 303 Elizabeth St): when the
          set is short BECAUSE the exact-match screen verified fewer
@@ -7921,7 +7931,7 @@ function calcComp(){
      warn bar, via compArvDivergence). A hand-typed ARV bypasses the
      hold (compArvIsManual) — Troy's number, his call. */
   const _div = compArvDivergence();
-  if(_div.diverges && !compArvIsManual(arv)){
+  if(_div.diverges && !compArvIsManual(arv) && !(compHeadlineArv>0 && Math.round(arv)===compHeadlineArv)){
     el.innerHTML = '<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:8px;padding:12px;font-size:13px;font-weight:800;color:#ff8080">⛔ ARV METHODS DIVERGE — MAO/LAO withheld. Price average $' + _div.avg.toLocaleString() + ' vs $/sqft method $' + _div.ppsfVal.toLocaleString() + ' (' + Math.round(Math.abs(_div.avg - _div.ppsfVal)/_div.avg*100) + '% apart — over the 10% limit). Reconcile the comps, or type your own ARV to override.</div>';
     const tt = document.getElementById('compTierTable'); if(tt) tt.innerHTML = '';
     renderCompWarnBar();
@@ -8322,7 +8332,8 @@ function toggleCompPick(i){
   if(at >= 0) compPicks.splice(at, 1); else compPicks.push(r.address);
   const avg = compPickAvg();
   const arvEl = document.getElementById('compARV');
-  if(avg && arvEl) arvEl.value = avg;
+  if(compHeadlineArv>0 && arvEl) arvEl.value = compHeadlineArv; /* picks avg = screen context only */
+  else if(avg && arvEl) arvEl.value = avg;
   renderCompList();
   calcComp();
   stampLeadCompCount(); /* a pick change re-backs the lead's ARV count */
@@ -8649,7 +8660,7 @@ function geminiCacheKey(addr, repairs){
   const norm=String(addr||'').toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g,' ').replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/)
     .map(t=>({street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',place:'pl',court:'ct',north:'n',south:'s',east:'e',west:'w'})[t]||t)
     .filter(t=>t!=='usa').join('-');
-  return 'ccGeminiCompsCacheV10shared:' + day + ':' + norm + '|' + Math.round(Number(repairs)||0);
+  return 'ccGeminiCompsCacheV11shared:' + day + ':' + norm + '|' + Math.round(Number(repairs)||0);
 }
 function geminiCacheGet(addr, repairs){
   try{
@@ -8686,7 +8697,7 @@ async function runGeminiComps(){
   fireGeminiListingCheck(addr); /* parallel — comps numbers never wait on listing */
   box.innerHTML = '<p style="color:var(--muted);font-size:12px">✨ ' + (geminiFallback ? 'Verified feed returned no sales — Gemini live-search fallback reading…' : 'Gemini is reading these sales…') + '</p>' + geminiListingLineHtml(null);
   try{
-    const arvNow = parseFloat((document.getElementById('compARV')||{}).value) || null;
+    const arvNow = compEstablishedHeadline(addr) || compHeadlineArv || null; /* never send widened avg as prior */
     const cached = geminiCacheGet(addr, geminiRepairs);
     let d = cached ? cached.d : null;
     if(!d){
@@ -8731,8 +8742,14 @@ async function runGeminiComps(){
        fills compARV + math when no verified ARV stands; verified
        ARV already in the field is never overwritten. */
     const arvField = document.getElementById('compARV');
-    if(arvField && !(parseFloat(arvField.value) > 0) && d.arv > 0 && !d.doNotStamp && !(d.anchorCount!=null&&d.anchorCount<3)){
+    if(arvField && (d.headlineHeld || d.headlineArv) && d.arv > 0){
+      compHeadlineArv = Math.round(d.headlineArv || d.arv); compSaveHeadline(addr, compHeadlineArv); arvField.value = String(compHeadlineArv);
+      if(typeof calcComp === 'function') calcComp(); /* Quick Offer = headline exact */
+    } else if(arvField && !(parseFloat(arvField.value) > 0) && d.arv > 0 && !d.doNotStamp && !(d.anchorCount!=null&&d.anchorCount<3)){
       arvField.value = String(Math.round(d.arv));
+      if(typeof calcComp === 'function') calcComp();
+    } else if(arvField && !(parseFloat(arvField.value) > 0) && d.arv > 0 && (d.closeMatchThin || d.widenedCloseMatch)){
+      arvField.value = String(Math.round(d.arv)); /* fresh close-match numbers, LOW labeled in Gemini box */
       if(typeof calcComp === 'function') calcComp();
     }
     /* MLS listing read (Dec 11, 2026 — RentCast OFF, Gemini live search):
@@ -9495,9 +9512,14 @@ async function loadCompsForAddressInner(retryAttempt){
     /* HEADLINE LOCK (round 3): an established ARV in the field for
        this house cannot be flipped by a fresh material average. */
     const priorFieldArv = arvEl ? (parseFloat(arvEl.value) || 0) : 0;
-    if(avg && arvEl && priorFieldArv > 0 && Math.abs(avg - priorFieldArv) > 0.03 * priorFieldArv){
-      if(msg) msg.textContent += ' Headline lock — established ARV $' + Math.round(priorFieldArv).toLocaleString() +
-        ' stands; fresh $' + Math.round(avg).toLocaleString() + ' average is screen-only context, NOT stamped.';
+    compHeadlineArv = compEstablishedHeadline(addr) || 0; /* per-address, never carry prior house */
+    const headlineArv = compHeadlineArv || priorFieldArv;
+    if(avg && arvEl && headlineArv > 0 && Math.round(avg) !== Math.round(headlineArv)){
+      /* Round5 Quick Offer $204,688 widened avg flip: headline exact
+         stands in compARV/Quick Offer; starred avg screen context. */
+      compHeadlineArv = Math.round(headlineArv); arvEl.value = compHeadlineArv;
+      if(msg) msg.textContent += ' Headline lock — established ARV $' + compHeadlineArv.toLocaleString() +
+        ' stands on every surface; fresh $' + Math.round(avg).toLocaleString() + ' starred average is screen-only context, NOT stamped.';
     } else if(avg && arvEl) arvEl.value = avg;
     else if(arvEl && compPicks.length < 3) arvEl.value = ''; /* no stale ARV under a thin/context-only set */
     renderCompList();

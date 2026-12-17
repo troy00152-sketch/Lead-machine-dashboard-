@@ -19,7 +19,7 @@ const cc = fs.readFileSync(__dirname + '/command-center.html', 'utf8');
 ok(conv.includes('contact fields repaired to headline'), 'conversations contact repair');
 ok(conv.includes("Number(n) > 0") && idx.includes("Number(n) > 0"), 'display money guards');
 ok(cc.includes('withheld — thin, no prior ARV'), 'cc thin withheld display');
-ok(conv.includes('ccGeminiCompsCacheV10shared') && idx.includes('ccGeminiCompsCacheV10shared'), 'local cache v10 orphans poisoned');
+ok(conv.includes('ccGeminiCompsCacheV11shared') && idx.includes('ccGeminiCompsCacheV11shared'), 'local cache v11 orphans poisoned');
 (async () => {
   const stores = { 'cc-comps-cache': new Map(), 'deal-rooms': new Map() };
   stores['deal-rooms'].set('deal:index', { ids: ['d1'] });
