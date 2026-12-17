@@ -14,7 +14,7 @@
 //   seller1 (required), seller2 (optional), buyer = Paula Thomas.
 // The public signing link can complete seller roles only. Paula's buyer
 // role is reserved and cannot be signed through the seller link.
-// Dates start blank and are entered by each signer. A test envelope is
+// Dates auto-fill server-side on tap; signer never types a date. A test envelope is
 // hard-locked to Troy's email; request data cannot redirect it.
 'use strict';
 
@@ -174,7 +174,7 @@ function signatureSection(text) {
 }
 function hasBlankDateNear(text, startIndex) {
   const slice = String(text || '').slice(Math.max(0, startIndex), startIndex + 500);
-  return /Date:\s*_{3,}/i.test(slice);
+  return /Date:\s*(_{3,}|\(auto-filled on signing\))/i.test(slice);
 }
 // The agreement text is the document of record. Refuse to mint a link
 // unless its signature blocks prove the exact field assignment Troy
@@ -292,12 +292,12 @@ function validateSigningDocument(input) {
     if (sellers.seller2 && buyerBlock.toLowerCase().includes(sellers.seller2.toLowerCase())) errors.push('Seller 2 name appears in the Buyer block.');
   }
   const dateLines = sig.match(/Date:\s*[^\n]*/gi) || [];
-  if (!dateLines.length || dateLines.some((line) => !/Date:\s*_{3,}\s*$/i.test(line.trim()))) {
-    errors.push('Every signature date must start blank for the signer to fill in.');
+  if (!dateLines.length || dateLines.some((line) => !/Date:\s*(_{3,}|\(auto-filled on signing\))\s*$/i.test(line.trim()))) {
+    errors.push('Every signature date must auto-fill on signing — no typed date.');
   }
-  if (seller1Idx >= 0 && !hasBlankDateNear(sig, seller1Idx)) errors.push('Seller 1 date line is not blank.');
-  if (seller2Idx >= 0 && !hasBlankDateNear(sig, seller2Idx)) errors.push('Seller 2 date line is not blank.');
-  if (buyerIdx >= 0 && !hasBlankDateNear(sig, buyerIdx)) errors.push('Buyer date line is not blank.');
+  if (seller1Idx >= 0 && !hasBlankDateNear(sig, seller1Idx)) errors.push('Seller 1 date line does not auto-fill.');
+  if (seller2Idx >= 0 && !hasBlankDateNear(sig, seller2Idx)) errors.push('Seller 2 date line does not auto-fill.');
+  if (buyerIdx >= 0 && !hasBlankDateNear(sig, buyerIdx)) errors.push('Buyer date line does not auto-fill.');
   const legal = cleanStr(o.legalDescription, 1000);
   if (!legal) errors.push('Legal description is required before a purchase contract can be sent.');
   else if (!text.includes(legal) && !legal.split(/[()]/).filter((x)=>x.trim().length>3).every((part)=>text.includes(part.trim()))) errors.push('Legal description is not rendered in the contract text.');
@@ -380,6 +380,7 @@ function adminDocument(doc) {
     events: doc.events || [],
   });
 }
+function todayET(nowIso){return new Date(nowIso||Date.now()).toLocaleDateString('en-CA',{timeZone:'America/New_York'});}
 function applySignature(doc, input, nowIso) {
   const o = input || {};
   const role = cleanStr(o.role, 30);
@@ -399,10 +400,7 @@ function applySignature(doc, input, nowIso) {
   if (normalizeName(typedName) !== normalizeName(signer.name)) {
     return { ok: false, status: 400, error: 'Type the exact name shown for ' + signer.label + ': ' + signer.name + '.' };
   }
-  const signedDate = cleanStr(o.signedDate, 20);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(signedDate) || Number.isNaN(Date.parse(signedDate + 'T12:00:00Z'))) {
-    return { ok: false, status: 400, error: 'Enter the signing date.' };
-  }
+  const signedDate = todayET(nowIso); // auto-filled, signer never types it
   const signatureDataUrl = String(o.signatureDataUrl || '');
   if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(signatureDataUrl) || signatureDataUrl.length > 450000) {
     return { ok: false, status: 400, error: 'Draw your signature in the signature box.' };
@@ -618,7 +616,7 @@ function signingEmail(doc, url) {
     doc.supersedesPrevious ? 'Please ignore the earlier signing link — it had the signature fields set up wrong. Use this corrected contract link instead:' : 'Your ' + (doc.kind === 'assignment' ? 'assignment agreement' : doc.kind === 'addendum' ? 'addendum' : 'purchase contract') + ' is ready to review and sign here:',
     url,
     '',
-    doc.kind === 'assignment' ? 'The Assignee signs on the Assignee line, one tap, name prefilled. The Assignor line is reserved for Paula Thomas of Fitness Lead Machine LLC.' : 'Seller 1 and Seller 2 each have their own signature line and date line. The Buyer line is reserved for Paula Thomas of Fitness Lead Machine LLC.',
+    doc.kind === 'assignment' ? 'The Assignee signs on the Assignee line, one tap, name prefilled. The Assignor line is reserved for Paula Thomas of Fitness Lead Machine LLC.' : 'Seller 1 and Seller 2 each tap once, date auto-fills. The Buyer line is reserved for Paula Thomas of Fitness Lead Machine LLC.',
     '',
     'Fitness Lead Machine LLC',
   ].join('\n');
@@ -796,8 +794,7 @@ exports.handler = async (event) => {
     if (!buyer || buyer.name !== BUYER_SIGNER_NAME) return bad('Buyer signer is not Paula Thomas.');
     if (body.consent !== true) return bad('Consent to sign electronically is required.');
     if (normalizeName(body.typedName) !== normalizeName(BUYER_SIGNER_NAME)) return bad('Type the exact Buyer name: ' + BUYER_SIGNER_NAME + '.');
-    const signedDate = cleanStr(body.signedDate, 20);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(signedDate) || Number.isNaN(Date.parse(signedDate + 'T12:00:00Z'))) return bad('Enter Paula’s signing date.');
+    const signedDate = todayET(); // auto-filled
     const signatureDataUrl = String(body.signatureDataUrl || '');
     if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(signatureDataUrl) || signatureDataUrl.length > 450000) return bad('Draw Paula’s signature in the signature box.');
     buyer.status = 'signed'; buyer.typedName = BUYER_SIGNER_NAME; buyer.signatureDataUrl = signatureDataUrl;
