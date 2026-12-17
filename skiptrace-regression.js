@@ -39,5 +39,15 @@ ok('nav link',idx.includes('/skiptrace.html'));
 // Neighbors untouched markers
 ok('comps untouched marker',fs.existsSync(path.join(__dirname,'assets/property-intelligence.js')));
 ok('contracts untouched marker',fs.existsSync(path.join(__dirname,'contracts.html')));
+
+// House picture on side (Troy Dec 16)
+const pic=st.normalizeRecord({address:'2224 W 44th St',city:'Jacksonville',state:'FL',zip:'32209',owner:'B',latitude:30.36,longitude:-81.68,photoUrl:'https://example.com/house.jpg',phones:[]},now);
+ok('coords+photo stored',pic.latitude===30.36&&pic.longitude===-81.68&&pic.photoUrl.includes('house.jpg'));
+const bad=st.normalizeRecord({address:'X',city:'Y',state:'FL',zip:'32209',owner:'B',latitude:999,longitude:999,photoUrl:'javascript:alert(1)',phones:[]},now);
+ok('bogus coords/photo rejected',bad.latitude===null&&bad.photoUrl===null);
+for(const m of ['cc-imagery.js','house-pic','picSlot','sellerPhotos','streetPhotos','photoList','No house picture available','Never a substitute','Latitude','PhotoUrl'])
+  ok('picture marker '+m,html.includes(m));
+ok('house column first',html.indexOf('<th>House</th>')<html.indexOf('<th>Property</th>'));
+
 console.log('\n'+pass+' passed, '+fail+' failed');
 process.exit(fail?1:0);

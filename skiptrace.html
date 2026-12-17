@@ -15,6 +15,10 @@ table{width:100%;border-collapse:collapse;background:#121a2e}td,th{padding:8px;b
 .verified{background:#14532d}.possible{background:#713f12}.bad{background:#7f1d1d}
 #msg{white-space:pre-wrap;color:#fbbf24;margin:10px 0}
 progress{width:100%;height:18px}
+.house-pic{width:150px;min-height:96px;border-radius:10px;border:1px solid #2a3757;background:#182036;display:flex;align-items:center;justify-content:center;color:#9fb0c9;font-size:12px;text-align:center;overflow:hidden;position:relative}
+.house-pic img{width:150px;height:104px;object-fit:cover;display:block;cursor:zoom-in}
+.house-pic .addr{position:absolute;top:4px;left:4px;max-width:92%;background:rgba(0,0,0,.65);color:#fff;border-radius:6px;padding:2px 6px;font-size:10px;font-weight:700;text-align:left}
+.pic-label{font-size:11px;color:#9fb0c9;margin-top:3px;max-width:150px}
 </style></head><body>
 <h1>🔎 Skip Tracing — owned engine</h1>
 <p class="sub">Your data, kept forever in Command Center. Free sources first: county/GIS + existing contacts + PropertyReach Core 60K traced CSV import. Budget <b>$0</b> — paid sources are <b>PAID SOURCE — NOT AUTHORIZED</b> and disabled. Never invents a number. VERIFIED OWNER MOBILE requires owner link + mobile evidence.</p>
@@ -39,8 +43,9 @@ progress{width:100%;height:18px}
  <button id="clearBtn" class="ghost">Clear</button>
 </div>
 <div class="card"><h3>Sources</h3><div id="sources"></div></div>
-<table><thead><tr><th>Property</th><th>Owner</th><th>Best number</th><th>Category</th><th>Conf.</th><th>Source / date</th><th>Eligibility</th></tr></thead>
+<table><thead><tr><th>House</th><th>Property</th><th>Owner</th><th>Best number</th><th>Category</th><th>Conf.</th><th>Source / date</th><th>Eligibility</th></tr></thead>
 <tbody id="rows"></tbody></table>
+<script src="cc-imagery.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 const CATS=['VERIFIED OWNER MOBILE','POSSIBLE OWNER MOBILE','MOBILE — OWNER NOT CONFIRMED','LANDLINE','DISCONNECTED','NO MATCH FOUND','NEEDS REVIEW'];
@@ -77,7 +82,7 @@ function mapRow(o){
     city:pick(o,['PropertyCity','city','City']),state:pick(o,['PropertyState','state','State']),
     zip:pick(o,['PropertyPostalCode','zip','Zip Code','Zip','ZIP']),
     owner,mailing:[pick(o,['RecipientAddress','Mailing Address']),pick(o,['RecipientCity','Mailing City']),pick(o,['RecipientState','Mailing State']),pick(o,['RecipientPostalCode','Mailing Zip'])].filter(Boolean).join(', '),
-    parcel:pick(o,['APN','Parcel ID','Parcel','parcel']),source:'PropertyReach Core 60K traced CSV import',phones};
+    parcel:pick(o,['APN','Parcel ID','Parcel','parcel']),latitude:pick(o,['Latitude','latitude','Lat','lat']),longitude:pick(o,['Longitude','longitude','Lng','lng','Lon','lon']),photoUrl:pick(o,['PhotoUrl','Photo URL','photo_url','ImageUrl','Image URL','image_url']),source:'PropertyReach Core 60K traced CSV import',phones};
 }
 async function api(path,opts){const r=await fetch('/.netlify/functions/cc-skiptrace'+path,opts);
   const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);return d;}
@@ -114,18 +119,42 @@ $('matchBtn').onclick=async()=>{try{$('msg').textContent='Matching CC contacts�
   const d=await api('?action=match-contacts',{method:'POST'});renderStats(d.stats);
   $('msg').textContent='Added '+d.added+' numbers from existing Command Center contacts. $0 spend.';search();
  }catch(e){$('msg').textContent=e.message;}};
+
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function picSlot(r,i){
+ const full=[r.address,r.city,r.state,r.zip].filter(Boolean).join(', ');
+ return '<td><div class="house-pic" id="pic'+i+'" data-address="'+esc(full)+'" data-lat="'+esc(r.latitude==null?'':r.latitude)+'" data-lng="'+esc(r.longitude==null?'':r.longitude)+'" data-photo="'+esc(r.photoUrl||'')+'">📷 Loading house picture…</div><div class="pic-label" id="piclabel'+i+'"></div></td>';
+}
+function showPic(i,photo,address){
+ const el=$('pic'+i);if(!el)return;
+ if(!photo||!photo.src){el.innerHTML='📷 No house picture available for this address';$('piclabel'+i).textContent='Free sources checked — no real photo of this house. Never a substitute.';return;}
+ el.innerHTML='<img src="'+esc(photo.src)+'" alt="House at '+esc(address)+'" title="Click to zoom" onclick="window.open(this.src,\'_blank\')" onerror="this.parentNode.innerHTML=\'📷 No house picture available for this address\'"><div class="addr">📍 '+esc(address)+'</div>';
+ const chip=(window.ccImagery&&ccImagery.photoChip)?ccImagery.photoChip(photo):'';
+ $('piclabel'+i).textContent=(photo.label||'House picture')+(chip?' · '+chip:'');
+}
+async function loadPic(i){
+ const el=$('pic'+i);if(!el||el.dataset.done)return;el.dataset.done='1';
+ const address=el.dataset.address,lat=el.dataset.lat,lng=el.dataset.lng;
+ try{
+  if(window.ccImagery&&ccImagery.sellerPhotos){const sp=await ccImagery.sellerPhotos(address);if(sp&&sp.length)return showPic(i,sp[0],address);}
+  if(window.ccImagery&&ccImagery.streetPhotos&&lat&&lng){const st=await ccImagery.streetPhotos(lat,lng);if(st&&st.photos&&st.photos.length)return showPic(i,st.photos[0],address);}
+  const list=(window.ccImagery&&ccImagery.photoList)?ccImagery.photoList(lat,lng,el.dataset.photo||null,address):[];
+  showPic(i,list[0]||null,address);
+ }catch(e){showPic(i,null,address);}
+}
+const picObserver=('IntersectionObserver' in window)?new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){loadPic(e.target.id.replace('pic',''));picObserver.unobserve(e.target);}}),{rootMargin:'200px'}):null;
 function badge(c){return c==='VERIFIED OWNER MOBILE'?'badge verified':c==='POSSIBLE OWNER MOBILE'?'badge possible':(c==='DISCONNECTED'||c==='NO MATCH FOUND')?'badge bad':'badge';}
 async function search(){
   const p=new URLSearchParams({action:'search',city:$('fCity').value,state:$('fState').value,
     zip:$('fZip').value,owner:$('fOwner').value,status:$('fStatus').value,limit:'200'});
   try{const d=await api('?'+p);renderStats(d.stats);
-    $('rows').innerHTML=d.records.map(r=>{const ph=(r.phones||[])[0];
-      return '<tr><td>'+r.address+'<br>'+r.city+', '+r.state+' '+r.zip+(r.parcel?'<br>APN '+r.parcel:'')+'</td><td>'+r.owner+'</td><td>'+
+    $('rows').innerHTML=d.records.map((r,i)=>{const ph=(r.phones||[])[0];
+      return '<tr>'+picSlot(r,i)+'<td>'+esc(r.address)+'<br>'+esc(r.city)+', '+esc(r.state)+' '+esc(r.zip)+(r.parcel?'<br>APN '+esc(r.parcel):'')+'</td><td>'+esc(r.owner)+'</td><td>'+
       (ph?ph.number+' ('+ph.type+')':'—')+'</td><td><span class="'+badge(r.status)+'">'+r.status+'</span></td><td>'+
       (ph?ph.confidence+'%':'—')+'</td><td>'+(ph?ph.source+'<br>'+String(ph.discoveredAt).slice(0,10):r.source)+'</td><td>'+
       (ph?ph.eligibility:'No number — trace via PropertyReach Core 60K, then import')+'</td></tr>';}).join('')
-      ||'<tr><td colspan="7">No stored properties match. Import a traced CSV first.</td></tr>';
-    $('msg').textContent=d.total+' matching properties.';
+      ||'<tr><td colspan="8">No stored properties match. Import a traced CSV first.</td></tr>';
+    $('msg').textContent=d.total+' matching properties.';document.querySelectorAll('.house-pic').forEach(el=>picObserver?picObserver.observe(el):loadPic(el.id.replace('pic','')));
   }catch(e){$('msg').textContent=e.message;}
 }
 $('searchBtn').onclick=search;

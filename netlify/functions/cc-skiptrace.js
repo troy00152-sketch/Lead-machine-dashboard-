@@ -77,7 +77,10 @@ function normalizeRecord(row, now){
   }
   const phones=[...seen.values()].sort((a,b)=>b.confidence-a.confidence);
   const status = phones.length? phones[0].category : 'NO MATCH FOUND';
-  return {id:row.id||null,address:String(row.address||'').trim(),city:String(row.city||'').trim(),
+  const lat=Number(row.latitude!=null?row.latitude:row.lat),lng=Number(row.longitude!=null?row.longitude:row.lng);
+  const coords=(isFinite(lat)&&isFinite(lng)&&lat>=18&&lat<=71.5&&lng>=-180&&lng<=-66)?{latitude:lat,longitude:lng}:{latitude:null,longitude:null};
+  const photoUrl=/^https?:\/\//i.test(String(row.photoUrl||row.photo||''))?String(row.photoUrl||row.photo).trim():null;
+  return {id:row.id||null,...coords,photoUrl,address:String(row.address||'').trim(),city:String(row.city||'').trim(),
     state:String(row.state||'').trim().toUpperCase(),zip:digits(row.zip).slice(0,5),
     owner,mailing:String(row.mailing||'').trim(),parcel:String(row.parcel||'').trim(),
     source:row.source||'Imported CSV',phones,status,duplicatesRemoved:dupes,
