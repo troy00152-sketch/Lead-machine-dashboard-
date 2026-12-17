@@ -417,17 +417,63 @@ function applySignature(doc, input, nowIso) {
   doc.events.push({ at: signer.signedAt, action: role + '-signed', detail: signer.label + ' signed and dated ' + signedDate + '.' });
   return { ok: true, signer, status: documentStatus(doc) };
 }
+/* Signed export (Dec 17, 2026): stored text is the unsigned master;
+   render /s/ + name + signed date into each signed block plus the
+   signature record, so title copies never show blank lines on
+   signed paper. Unsigned lines stay pending — never invented. */
 function signedContractText(doc) {
-  const lines = [String(doc.contractText || ''), '', 'ELECTRONIC SIGNATURE RECORD'];
-  for (const s of doc.signers || []) {
-    lines.push(s.label + ': ' + s.name + ' — ' + (s.status === 'signed'
-      ? 'signed ' + s.signedDate + ' (recorded ' + s.signedAt + ')'
+  const signers = (doc.signers || []).map((x) => ({
+    role: x.role || '', label: x.label || x.role || 'Signer',
+    name: x.typedName || x.name || '', status: x.status || '',
+    signedDate: x.signedDate || '', signedAt: x.signedAt || '',
+  }));
+  const isSigned = (x) => !!x && (x.status === 'signed' || !!x.signedDate);
+  const byRole = (role) => signers.find((x) => x.role === role) || null;
+  const lines = String(doc.contractText || '').split('\n');
+  let sigStart = -1;
+  lines.forEach((line, i) => { if (/SIGNATURES\s*(&|AND)?\s*EXECUTION/i.test(line)) sigStart = i; });
+  if (sigStart === -1) lines.forEach((line, i) => { if (/^ASSIGNOR:/i.test(line.trim())) sigStart = i; });
+  if (sigStart === -1) sigStart = Math.max(0, lines.length - 30);
+  let current = null;
+  const out = [];
+  lines.forEach((line, i) => {
+    const t = line.trim();
+    if (i < sigStart || !signers.some(isSigned)) { out.push(line); return; }
+    if (/^SELLER\s*1\b/i.test(t)) current = byRole('seller1') || current;
+    else if (/^SELLER\s*2\b/i.test(t)) current = byRole('seller2') || current;
+    else if (/^(BUYER|ASSIGNOR)\b/i.test(t)) current = byRole('buyer') || current;
+    else if (/^ASSIGNEE\b/i.test(t)) current = byRole('seller1') || current;
+    else if (/^(Name|By|Printed Name|Authorized Representative):/i.test(t)) {
+      const match = signers.filter((x) => x.name && t.includes(x.name)).sort((a, b) => b.name.length - a.name.length)[0];
+      if (match) current = match;
+    }
+    if (/^Signature:/i.test(t) && isSigned(current)) {
+      let rest = line.replace(/^(\s*Signature:)\s*_*\s*/i, '$1 /s/ ' + current.name + ' (electronically signed) ');
+      if (/Date:/i.test(rest)) rest = rest.replace(/Date:\s*.*$/i, 'Date: ' + current.signedDate);
+      out.push(rest.replace(/\s+$/, ''));
+      return;
+    }
+    if (/^Date:/i.test(t) && isSigned(current)) {
+      out.push(line.replace(/^(\s*Date:).*$/i, '$1 ' + current.signedDate));
+      return;
+    }
+    out.push(line);
+    if (/^By:/i.test(t) && isSigned(current)) {
+      const next = lines.slice(i + 1).map((x) => x.trim()).find(Boolean) || '';
+      if (!/^Signature:/i.test(next)) out.push('Signature: /s/ ' + current.name + ' (electronically signed)');
+    }
+  });
+  out.push('', 'ELECTRONIC SIGNATURE RECORD');
+  for (const s of signers) {
+    out.push(s.label + ': ' + s.name + ' — ' + (isSigned(s)
+      ? 'signed ' + s.signedDate + (s.signedAt ? ' (recorded ' + s.signedAt + ')' : '')
       : s.status));
   }
-  lines.push('Document ID: ' + doc.id);
-  lines.push('Template: ' + doc.templateName);
-  if (doc.propertyAddress) lines.push('Property: ' + doc.propertyAddress);
-  return lines.join('\n');
+  out.push('Document ID: ' + doc.id);
+  out.push('Template: ' + doc.templateName);
+  if (doc.propertyAddress) out.push('Property: ' + doc.propertyAddress);
+  out.push('/s/ denotes the electronic signature recorded in the Command Center for that signer.');
+  return out.join('\n');
 }
 
 function getCookie(header, name) {
