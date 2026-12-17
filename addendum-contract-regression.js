@@ -47,11 +47,11 @@ t('closing: 30 days after original effective date, no extension', () => {
   assert.ok(/ALL OTHER TERMS UNCHANGED/.test(text));
 });
 
-t('signature blocks: Seller 1, Seller 2, Paula buyer, blank dates', () => {
+t('signature blocks: Seller 1, Seller 2, Paula buyer, auto-filled dates', () => {
   for (const s of ['SIGNATURES & EXECUTION', 'SELLER 1:', 'Name: Brenda Onfroy', 'SELLER 2:', 'Name: Kamal Malik', 'BUYER:', 'By: Paula Thomas, Authorized Representative']) {
     assert.ok(text.includes(s), s);
   }
-  assert.equal((text.match(/Date: ____________________/g) || []).length, 3);
+  assert.equal((text.match(/Date: \(auto-filled on signing\)/g) || []).length, 3);
   assert.equal((text.match(/Signature: ____________________/g) || []).length, 3);
 });
 
