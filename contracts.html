@@ -977,10 +977,92 @@ function downloadFileName(name, id) {
   var suffix = String(id || '').replace(/[^a-z0-9]/gi, '').slice(0, 8);
   return s + (suffix ? '-' + suffix : '') + '.txt';
 }
+
+/* Signed export (Dec 17, 2026 — title downloads showed blank
+   Signature/Date lines on fully signed paper). The stored contract
+   text is the unsigned master; signer records carry who signed and
+   when. Export/display/print render /s/ + name + signed date into
+   each signed block and append the electronic signature record.
+   Unsigned lines stay blank/pending — never invented. Stored text
+   and signed terms are never mutated. */
+function exportSignersOf(doc) {
+  var d = doc || {};
+  var raw = (Array.isArray(d.nativeSigners) && d.nativeSigners.length) ? d.nativeSigners
+    : (Array.isArray(d.signers) && d.signers.length) ? d.signers : null;
+  if (raw) return raw.map(function (x) {
+    return { role: String(x.role || ''), label: String(x.label || x.role || 'Signer'),
+      name: String(x.typedName || x.name || ''), status: String(x.status || ''),
+      signedDate: String(x.signedDate || ''), signedAt: String(x.signedAt || '') };
+  });
+  return (Array.isArray(d.recipients) ? d.recipients : []).map(function (r) {
+    return { role: '', label: 'Signer', name: String(r.contactName || ''),
+      status: (r.hasCompleted || r.signedDate || r.signedAt) ? 'signed' : 'pending',
+      signedDate: String(r.signedDate || ''), signedAt: String(r.signedAt || '') };
+  }).filter(function (x) { return x.name; });
+}
+function signedExportText(text, doc) {
+  var signers = exportSignersOf(doc);
+  var signed = signers.filter(function (x) { return x.status === 'signed' || x.signedDate; });
+  if (!signed.length) return String(text || '');
+  function byRole(role) { for (var i = 0; i < signers.length; i++) if (signers[i].role === role) return signers[i]; return null; }
+  function isSigned(x) { return !!x && (x.status === 'signed' || !!x.signedDate); }
+  var lines = String(text || '').split('\n');
+  var sigStart = -1;
+  lines.forEach(function (line, i) { if (/SIGNATURES\s*(&|AND)?\s*EXECUTION/i.test(line)) sigStart = i; });
+  if (sigStart === -1) lines.forEach(function (line, i) { if (/^ASSIGNOR:/i.test(line.trim())) sigStart = i; });
+  if (sigStart === -1) sigStart = Math.max(0, lines.length - 30);
+  var current = null;
+  var out = [];
+  lines.forEach(function (line, i) {
+    var t = line.trim();
+    if (i >= sigStart) {
+      if (/^SELLER\s*1\b/i.test(t)) current = byRole('seller1') || current;
+      else if (/^SELLER\s*2\b/i.test(t)) current = byRole('seller2') || current;
+      else if (/^(BUYER|ASSIGNOR)\b/i.test(t)) current = byRole('buyer') || current;
+      else if (/^ASSIGNEE\b/i.test(t)) current = byRole('seller1') || current;
+      else if (/^(Name|By|Printed Name|Authorized Representative):/i.test(t)) {
+        var match = null;
+        signers.forEach(function (x) { if (x.name && t.indexOf(x.name) !== -1 && (!match || x.name.length > match.name.length)) match = x; });
+        if (match) current = match;
+      }
+      if (/^Signature:/i.test(t) && isSigned(current)) {
+        var rest = line.replace(/^(\s*Signature:)\s*_*\s*/i, '$1 /s/ ' + current.name + ' (electronically signed) ');
+        if (/Date:/i.test(rest)) rest = rest.replace(/Date:\s*.*$/i, 'Date: ' + (current.signedDate || ''));
+        out.push(rest.replace(/\s+$/, ''));
+        return;
+      }
+      if (/^Date:/i.test(t) && isSigned(current)) {
+        out.push(line.replace(/^(\s*Date:).*$/i, '$1 ' + (current.signedDate || '')));
+        return;
+      }
+      out.push(line);
+      if (/^By:/i.test(t) && isSigned(current)) {
+        var next = '';
+        for (var j = i + 1; j < lines.length; j++) { if (lines[j].trim()) { next = lines[j].trim(); break; } }
+        if (!/^Signature:/i.test(next)) out.push('Signature: /s/ ' + current.name + ' (electronically signed)');
+      }
+      return;
+    }
+    out.push(line);
+  });
+  var d = doc || {};
+  out.push('', 'ELECTRONIC SIGNATURE RECORD');
+  signers.forEach(function (x) {
+    out.push(x.label + ': ' + x.name + ' — ' + (isSigned(x)
+      ? 'signed ' + (x.signedDate || '') + (x.signedAt ? ' (recorded ' + x.signedAt + ')' : '')
+      : (x.status || 'pending')));
+  });
+  if (d.id) out.push('Document ID: ' + d.id);
+  if (d.name || d.templateName) out.push('Document: ' + (d.name || d.templateName));
+  if (d.sellerAddress || d.propertyAddress) out.push('Property: ' + (d.sellerAddress || d.propertyAddress));
+  out.push('/s/ denotes the electronic signature recorded in the Command Center for that signer.');
+  return out.join('\n');
+}
+
 function contractDownloadText(d) {
   var ct = contractTextForDoc(d, typeof ccTexts !== 'undefined' ? ccTexts : {});
   if (ct.missing) return { filename: downloadFileName(d && d.name, d && d.id), text: '', missing: true };
-  return { filename: downloadFileName(d && d.name, d && d.id), text: ct.text, missing: false };
+  return { filename: downloadFileName(d && d.name, d && d.id), text: signedExportText(ct.text, d), missing: false };
 }
 function templateDownloadText(t) {
   var ct = contractTextForTemplate(t, typeof ccTexts !== 'undefined' ? ccTexts : {});
@@ -1337,7 +1419,7 @@ function detailHtml(d) {
   // on open, or on a timer. Signed contracts get no button.
   if (canSend) {
     html += '<p><button class="btn" id="sendBtn" style="font-size:16px;padding:12px 26px">' + esc(label) + '</button> ' +
-      '<button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download contract</button></p>' +
+      '<button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download contract</button> <button class="btn ghost" id="printBtn" onclick="printCurrentContract()">🖨 Print / Save PDF</button></p>' +
       (isNativePurchaseTemplate(d.name)
         ? '<p class="muted">Command Center signing: Seller 1 ' + esc(sellerPairOf(d).seller1 || '—') + (sellerPairOf(d).seller2 ? ' and Seller 2 ' + esc(sellerPairOf(d).seller2) : '') + ' sign separately, one tap each, date auto-fills. The Buyer line is reserved for Paula Thomas. The link is texted to the seller cell' + (d.sellerPhone ? ' (' + esc(d.sellerPhone) + ')' : '') + ' and emailed from Troy’s Gmail to ' + esc(d.sellerEmail || 'the seller email on file') + '. This creates a new corrected signing document; it does not resend the old link.</p>'
         : '<p class="muted">One click sends the signing link to ' + esc(seller.name || 'the seller') + ' by email' + (d.sellerEmail ? ' (' + esc(d.sellerEmail) + ')' : '') + ' and text' + (d.sellerPhone ? ' (' + esc(d.sellerPhone) + ')' : '') + '. The seller taps the link on their phone and signs there. Troy is CC’d on the email. Download saves the full agreement text as a file, right here in the Command Center.</p>') +
@@ -1390,7 +1472,7 @@ function detailHtml(d) {
   if (Array.isArray(d.nativeSigners) && d.nativeSigners.length) {
     html += '<div class="section" style="font-size:15px">✍️ Signing fields</div><table class="kv">' +
       d.nativeSigners.map(function (x) {
-        return '<tr><th>' + esc(x.label) + '</th><td>' + esc(x.name) + ' — ' + esc(x.status) + (x.signedDate ? ' · date ' + esc(x.signedDate) : ' · date blank until signer enters it') + '</td></tr>';
+        return '<tr><th>' + esc(x.label) + '</th><td>' + esc(x.name) + ' — ' + esc(x.status) + (x.signedDate ? ' · date ' + esc(x.signedDate) : ' · date auto-fills on signing') + '</td></tr>';
       }).join('') + '</table>';
     if (String(d.status || '') === 'sellers-signed') {
       html += '<div class="sendbox"><b>Paula Thomas — Buyer line</b>' +
@@ -1403,7 +1485,8 @@ function detailHtml(d) {
         '<div class="sendmsg" id="buyerMsg"></div></div>';
     }
   }
-  var ct = contractTextForDoc(d, ccTexts);
+  var ct0 = contractTextForDoc(d, ccTexts);
+  var ct = ct0.missing ? ct0 : { text: signedExportText(ct0.text, d), missing: false, note: '' };
   html += '<div class="section" style="font-size:15px">📄 Full agreement — in the Command Center</div>';
   if (ct.missing) {
     html += '<div class="note">' + esc(ct.note) + '</div>';
@@ -1433,7 +1516,7 @@ function detailHtml(d) {
   // signed.
   if (!canSend) {
     if (d.kind !== 'assignment' && d.kind !== 'addendum') html += '<p class="muted">' + (canSendDoc(d) ? 'No Send button for this document type yet — it reads in full here, and nothing can send a half-filled document.' : 'This contract is signed — there is nothing left to send.') + '</p>';
-    html += '<p><button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download contract</button></p>';
+    html += '<p><button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download contract</button> <button class="btn ghost" id="printBtn" onclick="printCurrentContract()">🖨 Print / Save PDF</button></p>';
   }
   return html;
 }
@@ -1591,6 +1674,27 @@ function downloadCurrentContract() {
   }
   if (!file || file.missing || !file.text) return false;
   return downloadTextFile(file.filename, file.text);
+}
+/* Print / Save-as-PDF: same signed export text as the download,
+   clean black-on-white paper, signatures + dates rendered. */
+function printCurrentContract() {
+  if (!detailDoc) return false;
+  var file = null;
+  if (detailDoc.kind === 'doc') {
+    for (var i = 0; i < allDocs.length; i++) { if (String(allDocs[i].id || '') === detailDoc.id) { file = contractDownloadText(allDocs[i]); break; } }
+  } else {
+    for (var j = 0; j < allTemplates.length; j++) { if (String(allTemplates[j].id || '') === detailDoc.id) { file = templateDownloadText(allTemplates[j]); break; } }
+  }
+  if (!file || file.missing || !file.text) return false;
+  var w = window.open('', '_blank');
+  if (!w) return false;
+  w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>' + esc(file.filename) + '</title>' +
+    '<style>body{font-family:Georgia,serif;font-size:14pt;line-height:1.55;color:#000;margin:48px}pre{white-space:pre-wrap;overflow-wrap:break-word;font:inherit}</style></head><body><pre>' +
+    esc(file.text) + '</pre></body></html>');
+  w.document.close();
+  w.focus();
+  w.print();
+  return true;
 }
 function wireSend(d) {
   var btn = document.getElementById('sendBtn');
