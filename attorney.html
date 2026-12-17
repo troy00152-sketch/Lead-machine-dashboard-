@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Attorney Assistant — Command Center</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#0f1420;color:#e8ecf4;margin:0;padding:20px}
+h1{font-size:24px}.sub{color:#9fb0c9;max-width:950px}
+.warn{background:#451a03;border:1px solid #f59e0b;border-radius:12px;padding:12px;max-width:950px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:16px 0}
+.card{background:#182036;border:1px solid #2a3757;border-radius:12px;padding:14px;margin:12px 0}
+.card b{font-size:17px}input,select,button,textarea{background:#121a2e;color:#e8ecf4;border:1px solid #2a3757;border-radius:8px;padding:10px;margin:4px}
+textarea{width:96%;min-height:110px}button{background:#f59e0b;color:#111;font-weight:700;cursor:pointer}
+button.ghost{background:#182036;color:#e8ecf4}button.tab.on{background:#f59e0b;color:#111}
+a{color:#fbbf24}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #24304f;text-align:left;font-size:14px;vertical-align:top}
+.badge{padding:2px 9px;border-radius:20px;background:#24304f;font-size:12px;white-space:nowrap}
+.LOW{background:#14532d}.MEDIUM{background:#713f12}.HIGH{background:#7f1d1d}.ATTORNEY{background:#7f1d1d;border:1px solid #f59e0b}
+.out{white-space:pre-wrap;line-height:1.5}.small{color:#9fb0c9;font-size:13px}
+</style></head><body>
+<h1>⚖️ AI Attorney Assistant — research &amp; document analysis</h1>
+<div class="warn"><b>Not a licensed attorney.</b> Research assistance only — not legal advice, no guarantee of any legal outcome. Never fabricates laws/statutes/cases. Citations show jurisdiction + date checked or say UNVERIFIED. Never auto-signs or auto-sends. A licensed attorney in the property state reviews before you rely, sign, or send.</div>
+<div id="tabs" style="margin:14px 0"></div>
+<div id="panel"></div>
+<script>
+const $=id=>document.getElementById(id);
+const SECTIONS=['Ask Legal AI','Review a Contract','Generate a Document','State Legal Research','Wholesaling Compliance','Legal Risk Reports','Document Library'];
+let HOME=null,lastReview=null;
+async function api(action,opts){const r=await fetch('/.netlify/functions/cc-attorney?action='+action,opts);return r.json();}
+function esc(s){return String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function stateSel(id){return '<select id="'+id+'"><option value="">State (required)</option>'+['FL','IN','OH','CT','AL'].map(s=>'<option>'+s+'</option>').join('')+'</select>';}
+SECTIONS.forEach((s,i)=>{const b=document.createElement('button');b.className='tab ghost'+(i===0?' on':'');b.textContent=s;b.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));b.classList.add('on');show(s);};$('tabs').appendChild(b);});
+async function show(s){
+  if(!HOME)HOME=await api('home');
+  const p=$('panel');
+  if(s==='Ask Legal AI'){p.innerHTML='<div class="card"><b>Ask Legal AI</b><p class="small">Wholesaling, assignments, double closings, purchase agreements. State-specific — never cross-applied.</p>'+stateSel('askState')+'<textarea id="askQ" placeholder="Your legal research question"></textarea><br><button id="askBtn">Ask</button><div class="out" id="askOut"></div></div>';
+    $('askBtn').onclick=async()=>{$('askOut').textContent='Researching…';const r=await api('ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:$('askState').value,question:$('askQ').value})});
+      $('askOut').innerHTML=esc(r.answer||r.error)+'\n\nJurisdiction: '+esc(r.jurisdiction||'')+' · Date checked: '+esc(r.dateChecked||'')+(r.unverified?' · UNVERIFIED':'')+'\nSources: '+((r.sources||[]).map(x=>'<a href="'+x.url+'" target="_blank">'+esc(x.label)+'</a>').join(' · '))+'\n\n'+esc(r.disclaimer||'');};}
+  if(s==='Review a Contract'){p.innerHTML='<div class="card"><b>Review a Contract</b><p class="small">Upload PDF/DOCX/text or paste. Scans EMD, deadlines, inspection, termination, assignment restrictions, disclosures, legal description, price — exact language shown.</p>'+stateSel('revState')+'<input type="file" id="revFile" accept=".pdf,.docx,.txt"><textarea id="revText" placeholder="…or paste contract text"></textarea><br><button id="revBtn">Review contract</button> <button id="saveBtn" class="ghost">Save to Document Library</button><div id="revOut"></div></div>';
+    $('revFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;
+      if(/\.txt$/i.test(f.name)){$('revText').value=await f.text();}
+      else{$('revText').value='';$('revOut').innerHTML='<p class="small">PDF/DOCX received: '+esc(f.name)+'. Text extraction for binary files: paste the contract text (or save the file record to the library) — the scan runs on exact text only, never guessed.</p>';}};
+    $('revBtn').onclick=async()=>{const r=await api('review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:$('revState').value,text:$('revText').value})});lastReview=r;renderReview(r,$('revOut'));};
+    $('saveBtn').onclick=async()=>{const r=await api('save-doc',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({property:prompt('Property address for this document?')||'',type:'Contract review',state:$('revState').value,text:$('revText').value,risk:lastReview?lastReview.level:null,reviewStatus:lastReview?'Reviewed — '+lastReview.level:'Not reviewed'})});
+      $('revOut').innerHTML='<p>'+esc(r.note||r.error||'Saved.')+'</p>';};}
+  if(s==='Generate a Document'){p.innerHTML='<div class="card"><b>Generate a Document</b><p class="small">Only existing Troy-approved / attorney-reviewed templates. No invented clauses. Nothing auto-signed or auto-sent — Troy reviews, then sends from Contracts.</p>'+HOME.templates.map(t=>'<p><b>'+esc(t.name)+'</b> — '+esc(t.status)+(t.where?' · <a href="'+t.where+'">Open in Command Center</a>':'')+'</p>').join('')+'</div>';}
+  if(s==='State Legal Research'){p.innerHTML='<div class="card"><b>State Legal Research</b><p class="small">FL / IN / OH / CT first (+ AL disclosures). Authoritative statutes, commission guidance, court opinions.</p>'+stateSel('resState')+'<button id="resBtn">Research</button><div class="out" id="resOut"></div></div>';
+    $('resBtn').onclick=async()=>{const r=await api('research&state='+$('resState').value);
+      $('resOut').innerHTML=r.error?esc(r.error):('<b>'+esc(r.name)+'</b> · Date checked: '+esc(r.dateChecked)+'\n'+r.sources.map(x=>'<a href="'+x.url+'" target="_blank">'+esc(x.label)+'</a>').join('\n')+'\n\nTopics:\n• '+r.topics.join('\n• ')+'\n\n'+esc(r.note)+'\n'+esc(r.disclaimer));};}
+  if(s==='Wholesaling Compliance'){p.innerHTML='<div class="card"><b>Wholesaling Compliance</b>'+HOME.compliance.map(c=>'<p>• '+esc(c)+'</p>').join('')+'<p class="small">Legal changes: check State Legal Research sources regularly — flag changes to Troy, attorney confirms before process changes.</p></div>';}
+  if(s==='Legal Risk Reports'){p.innerHTML='<div class="card"><b>Legal Risk Reports</b><p class="small">LOW / MEDIUM / HIGH / ATTORNEY REVIEW REQUIRED — from Review a Contract, exact language per flag.</p><div id="riskOut">'+(lastReview?'':'No review run yet this session. Run Review a Contract first.')+'</div></div>';
+    if(lastReview)renderReview(lastReview,$('riskOut'));}
+  if(s==='Document Library'){const r=await api('library');
+    p.innerHTML='<div class="card"><b>Document Library</b><p class="small">Confidential — Command Center only. Property / type / state / date / review / version / attorney approval. Linked records: <a href="/contracts.html">Contracts</a> · <a href="/pipeline.html">Pipeline deals</a> · <a href="/contacts.html">Contacts / owners</a></p>'+
+    (r.docs&&r.docs.length?'<table><tr><th>Property</th><th>Type</th><th>State</th><th>Uploaded</th><th>Review</th><th>Version</th><th>Attorney approval</th><th>Risk</th></tr>'+r.docs.map(d=>'<tr><td>'+esc(d.property)+'</td><td>'+esc(d.type)+'</td><td>'+esc(d.state)+'</td><td>'+esc((d.uploadedAt||'').slice(0,10))+'</td><td>'+esc(d.reviewStatus)+'</td><td>'+d.version+'</td><td>'+esc(d.attorneyApproval)+'</td><td>'+esc(d.risk||'')+'</td></tr>').join('')+'</table>':'<p>No documents stored yet. Review a contract and save it here.</p>')+'</div>';}
+}
+function renderReview(r,el){if(r.error){el.innerHTML=esc(r.error);return;}
+  const cls=r.level.split(' ')[0];
+  el.innerHTML='<p><span class="badge '+cls+'">'+esc(r.level)+'</span> <span class="small">score '+r.score+' · state '+esc(r.state||'—')+'</span></p>'+
+  '<table><tr><th>Provision</th><th>Found</th><th>Risk</th><th>Exact language / note</th></tr>'+
+  r.findings.map(f=>'<tr><td>'+esc(f.label)+'</td><td>'+(f.found?'Yes':'MISSING')+'</td><td><span class="badge '+f.risk.split(' ')[0]+'">'+esc(f.risk)+'</span></td><td>'+esc(f.language||f.note)+'</td></tr>').join('')+'</table>'+
+  (r.unusual.length?'<p><b>Unusual language:</b></p>'+r.unusual.map(u=>'<p><span class="badge '+u.risk+'">'+esc(u.risk)+'</span> '+esc(u.label)+'<br><span class="small">'+esc(u.language)+'</span></p>').join(''):'')+
+  '<p class="small">'+esc(r.note)+'<br>'+esc(r.disclaimer)+'</p>';}
+show('Ask Legal AI');
+</script></body></html>
