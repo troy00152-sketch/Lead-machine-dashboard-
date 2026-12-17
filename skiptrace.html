@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Skip Tracing — Command Center</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#0f1420;color:#e8ecf4;margin:0;padding:20px}
+h1{font-size:24px}.sub{color:#9fb0c9;max-width:900px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:16px 0}
+.card{background:#182036;border:1px solid #2a3757;border-radius:12px;padding:14px}
+.card b{font-size:26px;display:block}.card span{color:#9fb0c9;font-size:13px}
+input,select,button{background:#182036;color:#e8ecf4;border:1px solid #2a3757;border-radius:8px;padding:10px;margin:4px}
+button{background:#f59e0b;color:#111;font-weight:700;cursor:pointer}
+button.ghost{background:#182036;color:#e8ecf4}
+table{width:100%;border-collapse:collapse;background:#121a2e}td,th{padding:8px;border-bottom:1px solid #24304f;text-align:left;font-size:14px}
+.badge{padding:2px 8px;border-radius:20px;background:#24304f;font-size:12px;white-space:nowrap}
+.verified{background:#14532d}.possible{background:#713f12}.bad{background:#7f1d1d}
+#msg{white-space:pre-wrap;color:#fbbf24;margin:10px 0}
+progress{width:100%;height:18px}
+</style></head><body>
+<h1>🔎 Skip Tracing — owned engine</h1>
+<p class="sub">Your data, kept forever in Command Center. Free sources first: county/GIS + existing contacts + PropertyReach Core 60K traced CSV import. Budget <b>$0</b> — paid sources are <b>PAID SOURCE — NOT AUTHORIZED</b> and disabled. Never invents a number. VERIFIED OWNER MOBILE requires owner link + mobile evidence.</p>
+<div class="grid" id="stats"></div>
+<div class="card">
+ <h3>Import traced CSV (PropertyReach 60K export / county / generic)</h3>
+ <input type="file" id="file" accept=".csv">
+ <label><input type="checkbox" id="testMode"> Test mode — first 1,000 records only</label>
+ <button id="importBtn">Import + classify</button>
+ <button id="matchBtn" class="ghost">Match existing CC contacts ($0)</button>
+ <progress id="prog" value="0" max="100" hidden></progress>
+ <div id="msg"></div>
+</div>
+<div class="card">
+ <h3>Search stored properties</h3>
+ <input id="fCity" placeholder="City (e.g. Jacksonville)">
+ <input id="fState" placeholder="State" size="6">
+ <input id="fZip" placeholder="ZIP" size="8">
+ <input id="fOwner" placeholder="Owner name">
+ <select id="fStatus"><option value="">Any status</option></select>
+ <button id="searchBtn">Search</button>
+ <button id="clearBtn" class="ghost">Clear</button>
+</div>
+<div class="card"><h3>Sources</h3><div id="sources"></div></div>
+<table><thead><tr><th>Property</th><th>Owner</th><th>Best number</th><th>Category</th><th>Conf.</th><th>Source / date</th><th>Eligibility</th></tr></thead>
+<tbody id="rows"></tbody></table>
+<script>
+const $=id=>document.getElementById(id);
+const CATS=['VERIFIED OWNER MOBILE','POSSIBLE OWNER MOBILE','MOBILE — OWNER NOT CONFIRMED','LANDLINE','DISCONNECTED','NO MATCH FOUND','NEEDS REVIEW'];
+CATS.forEach(c=>{const o=document.createElement('option');o.value=o.textContent=c;$('fStatus').appendChild(o);});
+function parseCSV(text){
+  const rows=[];let row=[],cur='',q=false;
+  for(let i=0;i<text.length;i++){const ch=text[i];
+    if(q){if(ch==='"'){if(text[i+1]==='"'){cur+='"';i++;}else q=false;}else cur+=ch;}
+    else if(ch==='"')q=true;
+    else if(ch===','){row.push(cur);cur='';}
+    else if(ch==='\n'){row.push(cur);rows.push(row);row=[];cur='';}
+    else if(ch!=='\r')cur+=ch;}
+  if(cur||row.length){row.push(cur);rows.push(row);}
+  const head=rows.shift().map(h=>h.replace(/^\ufeff/,'').trim());
+  return rows.filter(r=>r.some(c=>c.trim())).map(r=>{const o={};head.forEach((h,i)=>o[h]=(r[i]||'').trim());return o;});
+}
+function pick(o,names){for(const n of names){if(o[n])return o[n];}return '';}
+function mapRow(o){
+  const phones=[];
+  // PropertyReach-style Owner N Phone M / ContactNPhone_M, plus generic.
+  for(const k of Object.keys(o)){
+    if(/phone(_?\d+)?$/i.test(k)&&o[k]&&!/type|dnc|score|seen|litigator/i.test(k)){
+      const base=k.replace(/phone(_?\d+)?$/i,'');
+      phones.push({number:o[k],type:o[k+' Type']||o[k+'_Type']||o[base+'PhoneType']||'',
+        dnc:o[k+' DNC']||o[k+'_DNC']||'',lastSeen:o[k+' Last Seen']||'',
+        ownerName:o[base+'Name']||''});
+    }
+  }
+  if(o.primary_phone)phones.push({number:o.primary_phone,type:''});
+  const owner=pick(o,['owner_name','Owner','Owner Name'])||
+    [pick(o,['Owner 1 First Name','FirstName']),pick(o,['Owner 1 Last Name','LastName'])].filter(Boolean).join(' ')||
+    pick(o,['Contact1Name']);
+  return {address:pick(o,['PropertyAddress','property_address','Address','address']),
+    city:pick(o,['PropertyCity','city','City']),state:pick(o,['PropertyState','state','State']),
+    zip:pick(o,['PropertyPostalCode','zip','Zip Code','Zip','ZIP']),
+    owner,mailing:[pick(o,['RecipientAddress','Mailing Address']),pick(o,['RecipientCity','Mailing City']),pick(o,['RecipientState','Mailing State']),pick(o,['RecipientPostalCode','Mailing Zip'])].filter(Boolean).join(', '),
+    parcel:pick(o,['APN','Parcel ID','Parcel','parcel']),source:'PropertyReach Core 60K traced CSV import',phones};
+}
+async function api(path,opts){const r=await fetch('/.netlify/functions/cc-skiptrace'+path,opts);
+  const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);return d;}
+function renderStats(s){
+  const items=[['Properties',s.total],['Searched',s.searched],['Numbers found',s.numbers],['Mobiles',s.mobiles],
+   ['Verified owner mobile',s.verified],['Possible',s.possible],['Landlines',s.landlines],
+   ['Disconnected',s.disconnected],['No match',s.noMatch],['Needs review',s.needsReview],
+   ['Remaining',s.remaining],['API spend','$'+s.apiSpendUsd+' / $'+s.budgetUsd]];
+  $('stats').innerHTML=items.map(([k,v])=>'<div class="card"><b>'+v+'</b><span>'+k+'</span></div>').join('');
+}
+async function refresh(){try{const d=await api('?action=stats');renderStats(d.stats);
+  $('sources').innerHTML=d.sources.map(s=>'<div>'+(s.enabled?'✅':'⛔')+' '+s.name+' — '+s.cost+'</div>').join('');
+ }catch(e){$('msg').textContent=e.message;}}
+$('importBtn').onclick=async()=>{
+  const f=$('file').files[0];if(!f){$('msg').textContent='Pick a CSV first.';return;}
+  let rows=parseCSV(await f.text()).map(mapRow).filter(r=>r.address||r.owner);
+  const test=$('testMode').checked; if(test)rows=rows.slice(0,1000);
+  const B=500;let done=0;const batchBase='b'+Date.now().toString(36);
+  $('prog').hidden=false;
+  try{
+    for(let i=0;i<rows.length;i+=B){
+      const chunk=rows.slice(i,i+B);
+      await api('?action=import',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({batchId:batchBase+'-'+(i/B),records:chunk})});
+      done+=chunk.length;$('prog').value=Math.round(done/rows.length*100);
+      $('msg').textContent='Imported '+done+' / '+rows.length+' (resumable batches of '+B+')';
+      localStorage.setItem('skiptrace-import-progress',JSON.stringify({file:f.name,done,total:rows.length,at:Date.now()}));
+    }
+    $('msg').textContent='Done: '+done+' records stored + classified. $0 spend.'+(test?' Test mode (1,000 cap) — check stats for honest match rate before expanding.':'');
+    refresh();search();
+  }catch(e){$('msg').textContent='Stopped at '+done+'/'+rows.length+': '+e.message+' — re-import resumes in batches, duplicates deduped by number.';}
+};
+$('matchBtn').onclick=async()=>{try{$('msg').textContent='Matching CC contacts…';
+  const d=await api('?action=match-contacts',{method:'POST'});renderStats(d.stats);
+  $('msg').textContent='Added '+d.added+' numbers from existing Command Center contacts. $0 spend.';search();
+ }catch(e){$('msg').textContent=e.message;}};
+function badge(c){return c==='VERIFIED OWNER MOBILE'?'badge verified':c==='POSSIBLE OWNER MOBILE'?'badge possible':(c==='DISCONNECTED'||c==='NO MATCH FOUND')?'badge bad':'badge';}
+async function search(){
+  const p=new URLSearchParams({action:'search',city:$('fCity').value,state:$('fState').value,
+    zip:$('fZip').value,owner:$('fOwner').value,status:$('fStatus').value,limit:'200'});
+  try{const d=await api('?'+p);renderStats(d.stats);
+    $('rows').innerHTML=d.records.map(r=>{const ph=(r.phones||[])[0];
+      return '<tr><td>'+r.address+'<br>'+r.city+', '+r.state+' '+r.zip+(r.parcel?'<br>APN '+r.parcel:'')+'</td><td>'+r.owner+'</td><td>'+
+      (ph?ph.number+' ('+ph.type+')':'—')+'</td><td><span class="'+badge(r.status)+'">'+r.status+'</span></td><td>'+
+      (ph?ph.confidence+'%':'—')+'</td><td>'+(ph?ph.source+'<br>'+String(ph.discoveredAt).slice(0,10):r.source)+'</td><td>'+
+      (ph?ph.eligibility:'No number — trace via PropertyReach Core 60K, then import')+'</td></tr>';}).join('')
+      ||'<tr><td colspan="7">No stored properties match. Import a traced CSV first.</td></tr>';
+    $('msg').textContent=d.total+' matching properties.';
+  }catch(e){$('msg').textContent=e.message;}
+}
+$('searchBtn').onclick=search;
+$('clearBtn').onclick=()=>{['fCity','fState','fZip','fOwner'].forEach(i=>$(i).value='');$('fStatus').value='';search();};
+refresh();search();
+</script></body></html>
