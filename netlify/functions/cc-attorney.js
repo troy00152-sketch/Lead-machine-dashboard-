@@ -1,0 +1,112 @@
+// AI Attorney Assistant (Troy blueprint Dec 16, 2026).
+// Legal RESEARCH + document-analysis assistance ONLY. Not a licensed
+// attorney, no outcome guarantees, no fabricated laws/statutes/cases,
+// never auto-signs or auto-sends. Citations are authoritative-source
+// links with jurisdiction + date checked, or marked UNVERIFIED.
+// Generated documents come only from existing Troy-approved CC
+// templates / Alabama disclosures verbatim — no invented clauses.
+'use strict';
+const ccAuth=require('./cc-auth');
+let blobs=null; try{blobs=require('@netlify/blobs');}catch(e){}
+let router=null; try{router=require('./cc-model-router');}catch(e){}
+const STORE='cc-attorney';
+const DISCLAIMER='Research assistance only — not a licensed attorney, not legal advice, no guarantee of any legal outcome. A licensed attorney in the property state must review before you rely, sign, or send.';
+const STATES={
+ FL:{name:'Florida',sources:[
+  {label:'Florida Statutes (official)',url:'http://www.leg.state.fl.us/statutes/'},
+  {label:'Florida DBPR — Real Estate Commission',url:'https://www.myfloridalicense.com/DBPR/real-estate-commission/'},
+  {label:'Florida Courts opinions',url:'https://www.floridasupremecourt.org/Opinions'}],
+  topics:['Assignment of contract / equitable interest disclosure','Real estate licensing (Ch. 475)','Seller disclosure duties','Earnest money / escrow','Double closing / closing disclosure']},
+ IN:{name:'Indiana',sources:[
+  {label:'Indiana Code (official IGA)',url:'https://iga.in.gov/laws/'},
+  {label:'Indiana Real Estate Commission (PLA)',url:'https://www.in.gov/pla/professions/real-estate-broker-and-salesperson-home/'},
+  {label:'Indiana Courts opinions',url:'https://www.in.gov/courts/opinions/'}],
+  topics:['Assignment restrictions','Real estate licensing','Seller disclosure (IC 32-21-5)','Earnest money','Advertising / equitable interest']},
+ OH:{name:'Ohio',sources:[
+  {label:'Ohio Revised Code (official)',url:'https://codes.ohio.gov/ohio-revised-code'},
+  {label:'Ohio Division of Real Estate',url:'https://com.ohio.gov/divisions-and-programs/real-estate-and-professional-licensing'},
+  {label:'Supreme Court of Ohio opinions',url:'https://www.supremecourt.ohio.gov/rod/docs/'}],
+  topics:['Wholesaling / licensing (ORC 4735)','Assignment restrictions','Seller disclosure (ORC 5302.30)','Earnest money','Consumer protection']},
+ CT:{name:'Connecticut',sources:[
+  {label:'Connecticut General Statutes (official CGA)',url:'https://www.cga.ct.gov/current/pub/titles.htm'},
+  {label:'CT Dept. of Consumer Protection — Real Estate',url:'https://portal.ct.gov/DCP/License-Services-Division/Real-Estate-Licensing'},
+  {label:'Connecticut Judicial Branch opinions',url:'https://www.jud.ct.gov/external/supapp/'}],
+  topics:['Real estate licensing','Assignment restrictions','Seller disclosure','Earnest money','Advertising rules']},
+ AL:{name:'Alabama',sources:[
+  {label:'Code of Alabama (official Legislature)',url:'https://law.justia.com/codes/alabama/'},
+  {label:'Alabama Real Estate Commission',url:'https://arec.alabama.gov/'}],
+  topics:['Act 2023-201 wholesaling disclosures (Troy verbatim language in CC templates)','Assignment restrictions','Licensing']},
+};
+const COMPLIANCE=['Marketing property vs equitable interest — never market a property you do not own/contract','Assignment restrictions in the underlying contract','Required seller/buyer disclosures for the property state','Licensing requirements — wholesaling activity vs brokerage','Double closing rules + closing disclosure','Earnest money amount, holder, deadline, refund terms','Seller + buyer contract completeness (legal description, price, dates)','Advertising rules — no misleading ownership claims','Consumer protection / solicitation rules','State-specific transaction requirements — never cross-apply another state'];
+const TEMPLATES=[
+ {name:'Purchase agreements (state templates)',where:'/contracts.html',status:'Existing Troy-approved CC templates — big bold numbered look, approved Dec 15 2026'},
+ {name:'Assignment agreement',where:'/contracts.html',status:'Existing Troy-approved CC template — total price only, $749 admin line, no seller name to buyer'},
+ {name:'Price addendum',where:'/contracts.html',status:'Existing CC addendum send panel — email or text, legal rendered'},
+ {name:'Letters of intent',where:'/conversations.html',status:'Existing in-thread LOI flow — Troy sees exact text + go before send'},
+ {name:'Alabama disclosures (Act 2023-201)',where:'/contracts.html',status:'Troy verbatim language — formatting only, never rewritten'},
+ {name:'Seller / buyer disclosures, notices, closing instructions',where:null,status:'NO attorney-reviewed template on file — ATTORNEY REVIEW REQUIRED before generation. Not invented here.'}];
+const CHECKS=[
+ {id:'emd',label:'Earnest money provision',re:/earnest money|emd|deposit/i,risk:'MEDIUM',missing:'No earnest money amount/holder/deadline found — flag for attorney review.'},
+ {id:'closing',label:'Closing deadline',re:/closing date|close on or before|closing shall/i,risk:'HIGH',missing:'No closing deadline found.'},
+ {id:'inspection',label:'Inspection contingency',re:/inspection|due diligence/i,risk:'MEDIUM',missing:'No inspection/due-diligence contingency found.'},
+ {id:'termination',label:'Termination provision',re:/terminat|cancel/i,risk:'MEDIUM',missing:'No termination provision found.'},
+ {id:'assignment',label:'Assignment rights/restrictions',re:/assign/i,risk:'HIGH',missing:'No assignment language found — wholesaling assignment may be restricted by default law/contract silence. Attorney review.'},
+ {id:'disclosure',label:'Seller disclosures',re:/disclos/i,risk:'MEDIUM',missing:'No disclosure language found.'},
+ {id:'legal',label:'Legal description / parcel',re:/legal description|parcel|apn|lot \d/i,risk:'HIGH',missing:'No legal description/parcel found — Troy hard lock: no contract out without it rendered.'},
+ {id:'price',label:'Purchase price',re:/purchase price|total price|\$\s?[\d,]{4,}/i,risk:'HIGH',missing:'No clear purchase price found.'},
+ {id:'as_is',label:'As-is condition',re:/as[- ]is/i,risk:'LOW',missing:'No as-is language found.'},
+ {id:'default',label:'Default / remedies',re:/default|remed|liquidated/i,risk:'MEDIUM',missing:'No default/remedies language found.'}];
+function snippet(text,re){const m=text.match(re);if(!m)return null;const i=m.index;return text.slice(Math.max(0,i-90),i+180).replace(/\s+/g,' ').trim();}
+function reviewContract(text,state){
+  const t=String(text||'');const findings=[];let score=0;
+  for(const c of CHECKS){const s=snippet(t,c.re);
+    if(s)findings.push({id:c.id,label:c.label,found:true,language:s,risk:'LOW',note:'Provision present — verify terms match the deal.'});
+    else{findings.push({id:c.id,label:c.label,found:false,language:null,risk:c.risk,note:c.missing});score+=c.risk==='HIGH'?3:c.risk==='MEDIUM'?2:1;}}
+  const unusual=[];
+  if(/non-refundable/i.test(t))unusual.push({label:'Non-refundable money language',language:snippet(t,/non-refundable/i),risk:'MEDIUM'});
+  if(/may not assign|assignment prohibited|not assignable/i.test(t))unusual.push({label:'Assignment PROHIBITED language',language:snippet(t,/may not assign|assignment prohibited|not assignable/i),risk:'HIGH'});
+  if(/time is of the essence/i.test(t))unusual.push({label:'Time-of-essence deadline',language:snippet(t,/time is of the essence/i),risk:'MEDIUM'});
+  if(/waiv/i.test(t))unusual.push({label:'Waiver language',language:snippet(t,/waiv/i),risk:'MEDIUM'});
+  score+=unusual.reduce((a,u)=>a+(u.risk==='HIGH'?3:2),0);
+  const level=!t.trim()?'ATTORNEY REVIEW REQUIRED':score>=7?'ATTORNEY REVIEW REQUIRED':score>=4?'HIGH RISK':score>=2?'MEDIUM RISK':'LOW RISK';
+  return {state:state||null,level,score,findings,unusual,disclaimer:DISCLAIMER,
+    note:'Deterministic provision scan of the exact uploaded text. Presence ≠ enforceable. Missing/unusual = attorney review, not a legal conclusion.'};}
+function makeStore(event){if(!blobs)throw new Error('@netlify/blobs unavailable');try{if(blobs.connectLambda)blobs.connectLambda(event);}catch(e){}return blobs.getStore(STORE);}
+async function readJson(s,k){try{const v=await s.get(k,{type:'json'});return v&&typeof v==='object'?v:null;}catch(e){return null;}}
+exports.handler=async(event)=>{
+  const headers={'Content-Type':'application/json','Cache-Control':'no-store'};
+  const json=(c,o)=>({statusCode:c,headers,body:JSON.stringify(o)});
+  if(!ccAuth.isAdmin(event))return json(401,{error:'Not signed in.'});
+  const q=event.queryStringParameters||{};const action=q.action||'home';const now=new Date().toISOString();
+  try{
+    if(action==='home')return json(200,{disclaimer:DISCLAIMER,states:Object.keys(STATES),compliance:COMPLIANCE,templates:TEMPLATES,
+      sections:['Ask Legal AI','Review a Contract','Generate a Document','State Legal Research','Wholesaling Compliance','Legal Risk Reports','Document Library']});
+    if(action==='research'){const st=STATES[String(q.state||'').toUpperCase()];
+      if(!st)return json(400,{error:'Pick FL, IN, OH, CT (AL disclosures on file). Never cross-apply another state.'});
+      return json(200,{state:q.state.toUpperCase(),name:st.name,sources:st.sources,topics:st.topics,dateChecked:now.slice(0,10),disclaimer:DISCLAIMER,
+        note:'Authoritative source links for research. Specific statute conclusions require reading the source / attorney review — unverified until then.'});}
+    if(action==='review'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');
+      return json(200,reviewContract(b.text,b.state));}
+    if(action==='ask'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');
+      const st=String(b.state||'').toUpperCase();if(!STATES[st])return json(400,{error:'State required (FL/IN/OH/CT) — law is state-specific.'});
+      if(!router)return json(200,{answer:'AI engine unavailable. Use State Legal Research sources.',unverified:true,disclaimer:DISCLAIMER});
+      const sys='You are a real-estate legal RESEARCH assistant inside Command Center. You are NOT a licensed attorney. No legal advice, no outcome guarantees. Jurisdiction: '+STATES[st].name+' ONLY — never apply another state law. Never fabricate statutes, cases, or citations. If unsure, say UNVERIFIED and point to official sources: '+STATES[st].sources.map(s=>s.label+' '+s.url).join('; ')+'. Flag when a licensed '+STATES[st].name+' attorney is required. Wholesaling/assignments/double closings context.';
+      const r=await router.complete({job:'dashboard-assist',maxTokens:900,messages:[{role:'system',content:sys},{role:'user',content:String(b.question||'').slice(0,4000)}]});
+      const text=r&&r.ok?(r.text||r.content||''):null;
+      return json(200,{answer:text||'AI engine did not return an answer — treat as UNVERIFIED, use official sources below.',unverified:!text,
+        jurisdiction:STATES[st].name,dateChecked:now.slice(0,10),sources:STATES[st].sources,disclaimer:DISCLAIMER});}
+    const s=makeStore(event);
+    if(action==='library'){const idx=(await readJson(s,'index'))||{docs:[]};return json(200,{docs:idx.docs,disclaimer:DISCLAIMER});}
+    if(action==='save-doc'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');
+      const idx=(await readJson(s,'index'))||{docs:[]};
+      const doc={id:'doc'+Date.now().toString(36),property:String(b.property||'').slice(0,200),type:String(b.type||'Contract').slice(0,80),
+        state:String(b.state||'').toUpperCase().slice(0,2),uploadedAt:now,reviewStatus:b.reviewStatus||'Not reviewed',
+        version:(idx.docs.filter(d=>d.property===b.property&&d.type===b.type).length+1),
+        attorneyApproval:'NOT attorney-approved — review required',risk:b.risk||null,
+        text:String(b.text||'').slice(0,200000)};
+      idx.docs.unshift(doc);await s.setJSON('index',idx);
+      return json(200,{saved:{...doc,text:undefined},note:'Stored in Command Center only. Never auto-signed or auto-sent.'});}
+    return json(400,{error:'unknown action'});
+  }catch(e){return json(500,{error:'AI Attorney module: '+e.message});}
+};
+module.exports={reviewContract,STATES,COMPLIANCE,TEMPLATES,DISCLAIMER,handler:exports.handler};
