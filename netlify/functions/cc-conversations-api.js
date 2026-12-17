@@ -527,6 +527,8 @@ async function saveThread(s, thread, opts) {
     if (!thread.phone && fresh.phone) thread.phone = fresh.phone;
     if (!thread.market && fresh.market) thread.market = fresh.market;
     if (!thread.name && fresh.name) thread.name = fresh.name;
+    if (!thread.address1 && (fresh.address1 || fresh.address)) thread.address1 = fresh.address1 || fresh.address;
+    if (!thread.apn && fresh.apn) thread.apn = fresh.apn;
     if (!thread.ourNumber && fresh.ourNumber) thread.ourNumber = fresh.ourNumber;
     // Dec 1, 2026 (archive): a stored archived flag survives a
     // save that never set it — but an EXPLICIT in-memory value
@@ -560,6 +562,10 @@ function indexEntryFor(thread) {
   return {
     phone: thread.phone,
     name: thread.name || '',
+    address1: thread.address1 || thread.address || '',
+    city: thread.city || '',
+    state: thread.state || '',
+    apn: thread.apn || '',
     market: thread.market || '',
     preview: last ? previewText(last.body, 120) : '',
     lastAt: last ? last.at : thread.updatedAt || 0,
@@ -749,6 +755,44 @@ function nameIsPhoneLike(name) {
 // Fail-soft: any store/read failure returns null and the caller
 // keeps whatever the thread itself carries — a missing enrollment
 // never breaks the list or the thread view.
+/* Round7 search (Terry Jackson unsearchable by name): token match
+   (every query token in haystack, punctuation/order-proof) + direct
+   enrollment scan. Index name is '' for most threads and enriching
+   ALL entries timed out at 6s before reaching recent sellers. */
+function searchTokens(q) {
+  return String(q || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+}
+function searchHayHit(hay, rawQ) {
+  const h = ' ' + String(hay || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  const toks = searchTokens(rawQ);
+  if (!toks.length) return false;
+  if (h.indexOf(' ' + toks.join(' ') + ' ') !== -1) return true;
+  return toks.every((t) => h.indexOf(t) !== -1);
+}
+async function searchEnrollmentsByName(event, rawQ, entriesByKey) {
+  const out = [];
+  try {
+    const es = enrollStore(event);
+    if (!es || typeof es.list !== 'function') return out;
+    const listed = await es.list();
+    const keys = ((listed && listed.blobs) || []).map((b) => (b && b.key) || '')
+      .filter((k) => /^\d{10,11}$/.test(k));
+    const scanned = await withDeadline(pmap(keys, 100, async (key) => {
+      const contact = await loadEnrollmentContact(event, key);
+      if (!contact) return null;
+      const hay = [contact.name, contact.address1, contact.city, contact.state, contact.apn, key].join(' ');
+      if (!searchHayHit(hay, rawQ)) return null;
+      const base = (entriesByKey && entriesByKey[key]) || { key, phone: key, preview: '', lastAt: 0, unread: 0 };
+      const entry = Object.assign({}, base, { key });
+      applyEnrollmentContact(entry, contact);
+      if (contact.apn && !entry.apn) entry.apn = contact.apn;
+      return entry;
+    }), 15000);
+    const rows = (scanned && !scanned.timedOut && Array.isArray(scanned.value)) ? scanned.value : [];
+    for (const r of rows) if (r) out.push(r);
+  } catch (e) { /* fail-soft: index/body search still answers */ }
+  return out;
+}
 async function loadEnrollmentContact(event, key) {
   try {
     const es = enrollStore(event);
@@ -1772,7 +1816,8 @@ exports.handler = async (event) => {
       // Enrich first (same parallel batches of 50 + 6 s deadline as
       // the threads action); on timeout the search runs on whatever
       // enriched, never dies.
-      const needsEnrich = entries.filter((t) => !t.name || !t.address1);
+      const needsEnrich = entries.filter((t) => !t.name || !t.address1)
+        .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0)); /* recent sellers enrich first — Terry */
       const enrichRes = await withDeadline(pmap(needsEnrich, 50, async (t) => {
         const contact = await loadEnrollmentContact(event, t.key);
         applyEnrollmentContact(t, contact);
@@ -1781,15 +1826,25 @@ exports.handler = async (event) => {
       if (enrichRes.timedOut) {
         console.error('[cc-conversations-api] search enrichment timed out after 6s — searching unenriched index');
       }
-      const hit = (t) => {
-        const hay = [t.name || '', t.phone || '', t.address1 || '', t.address || '', t.preview || ''].join(' ').toLowerCase();
-        return hay.indexOf(rawQ) !== -1;
-      };
+      const hit = (t) => searchHayHit(
+        [t.name || '', t.phone || '', t.address1 || '', t.address || '', t.city || '', t.apn || '', t.preview || ''].join(' '), rawQ);
       const found = [];
       const seen = new Set();
       for (const t of entries) {
         if (found.length >= 20) break;
         if (hit(t)) { found.push(t); seen.add(t.key); }
+      }
+      if (found.length < 20) {
+        /* Round7: direct enrollment name/address/APN scan — contact
+           findable even when index name is blank, enrichment timed
+           out, or the thread index entry is missing entirely. */
+        const byKey = {};
+        for (const t of entries) byKey[t.key] = t;
+        const enrollHits = await searchEnrollmentsByName(event, rawQ, byKey);
+        for (const t of enrollHits) {
+          if (found.length >= 20) break;
+          if (!seen.has(t.key)) { found.push(t); seen.add(t.key); }
+        }
       }
       if (found.length < 20) {
         // Dec 2, 2026 — R2: this scanned thread records SEQUENTIALLY
@@ -1807,9 +1862,9 @@ exports.handler = async (event) => {
         }
         const scanned = await pmap(candidates, 50, async (t) => {
           const thread = await loadThread(s, t.key);
-          const bodyHit = (thread.messages || []).find((m) => m && typeof m.body === 'string' && m.body.toLowerCase().indexOf(rawQ) !== -1);
+          const bodyHit = (thread.messages || []).find((m) => m && typeof m.body === 'string' && searchHayHit(m.body, rawQ));
           if (!bodyHit) return null;
-          const at = bodyHit.body.toLowerCase().indexOf(rawQ);
+          const at = Math.max(0, bodyHit.body.toLowerCase().indexOf(searchTokens(rawQ)[0] || rawQ));
           const start = Math.max(0, at - 40);
           return { ...t, preview: (start > 0 ? '…' : '') + bodyHit.body.slice(start, start + 120) };
         });
@@ -2543,6 +2598,9 @@ exports._test = {
   formatOpportunity,
   nameIsPhoneLike,
   loadEnrollmentContact,
+  searchTokens,
+  searchHayHit,
+  searchEnrollmentsByName,
   extractAddressFromMessages,
   applyEnrollmentContact,
   parseFailureCode,

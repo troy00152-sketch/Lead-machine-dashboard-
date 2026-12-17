@@ -42,7 +42,7 @@ const panelCompleteAddress=eval('('+m[0].replace(/\nfunction panelCompsAddress$/
 let a=panelCompleteAddress({address1:'2224 West 44th Street',city:'',state:'FL',zip:'',market:'florida',phone:'+19045020985'});
 check('2224 904 -> Jacksonville FL', a.city==='Jacksonville'&&a.state==='FL');
 check('dossier linkage lookup wired', /cc-dossier-api\?address=/.test(conv)&&/priorArv/.test(conv));
-check('cache bust shared', /ccGeminiCompsCacheV12shared/.test(conv));
+check('cache bust shared', /ccGeminiCompsCacheV13shared/.test(conv));
 const cc=fs.readFileSync(path.join(__dirname,'command-center.html'),'utf8');
 check('CC prior ARV + flagged display', /systemArv:priorArv/.test(cc)&&/flagged >25% jump/.test(cc));
 const doss=fs.readFileSync(path.join(__dirname,'netlify/functions/cc-dossier-api.js'),'utf8');

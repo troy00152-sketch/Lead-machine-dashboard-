@@ -275,11 +275,11 @@
     }
     /* FRESH CLOSE-MATCH (round 5 Donald withheld): 1-3 widened/thin
        verified anchors price LOW labeled, never blank Analyze. */
-    if ((gd.closeMatchThin || gd.widenedCloseMatch || gd.thin || gd.doNotStamp || gd.headlineArv) && +gd.arv > 0 && (gd.best3 || []).length) { /* round6 Analyze=in-thread: close-match/stamped headline numbers never withheld */
+    if ((((gd.closeMatchThin || gd.widenedCloseMatch || gd.headlineArv || gd.priorArv) && +gd.arv > 0)) || ((gd.thin || gd.doNotStamp) && +gd.arv > 0 && (gd.best3 || []).length)) { /* round6/7 Analyze=in-thread: headline/close-match numbers never withheld; plain thin no-anchor still null */
       var cAnchors = (gd.best3 || []).map(function (b) {
         return Object.assign({}, b, { piPrice: +b.amount || null });
       }).filter(function (b) { return b.piPrice > 0; });
-      if (cAnchors.length) return { anchors: cAnchors, dropped: gd.excluded || [],
+      return { anchors: cAnchors, dropped: gd.excluded || [],
         range: { low: +gd.arvLow || +gd.arv, est: Math.round(+gd.arv), high: +gd.arvHigh || +gd.arv },
         confidence: 'LOW', closeMatchThin: true, doNotStamp: true,
         subject: normalizeSubject(subj && subj.beds != null ? subj : (gd.subject || subj)),
@@ -574,8 +574,35 @@
       confidence:saved.confidence||'LOW',fields:saved.fields||null,purgedEditedArv:vals.filter(Boolean)[0]});
     return true;
   }
+  /* Round7 Analyze=in-thread same browser: Conversations writes the
+     shared comps cache; Analyze reads it as an established headline
+     source so Loviette/Terry numbers show in Analyze even before
+     the server round-trip. Withheld entries never count. */
+  function sharedCacheKey(addr, repairs) {
+    var day = '';
+    try { day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
+    catch (e) { day = new Date().toISOString().slice(0, 10); }
+    var norm = String(addr || '').toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g, ' ')
+      .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
+      .map(function (t) { return ({ street:'st', avenue:'ave', road:'rd', drive:'dr', lane:'ln', place:'pl', court:'ct', north:'n', south:'s', east:'e', west:'w' })[t] || t; })
+      .filter(function (t) { return ['usa','nc','sc','fl','al','in','ga','oh','ky','tn','va','tx','north','carolina','south','florida','alabama','indiana','georgia','ohio','kentucky','tennessee','virginia','texas'].indexOf(t) < 0; }).join('-');
+    return 'ccGeminiCompsCacheV13shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 30000);
+  }
+  function sharedHeadline(storage, addr) {
+    if (!storage) return null;
+    try {
+      var raw = storage.getItem(sharedCacheKey(addr, 30000));
+      var c = raw ? JSON.parse(raw) : null;
+      var d = c && c.d;
+      if (!d || d.status !== 'ok' || !(+d.arv > 0)) return null;
+      return { arv: Math.round(+d.arv),
+        range: { low: +d.arvLow || +d.arv, est: Math.round(+d.arv), high: +d.arvHigh || +d.arv },
+        anchors: d.best3 || [], source: 'in-thread Run Comps read (shared cache)' };
+    } catch (e) { return null; }
+  }
   function priorHeadline(storage, addr) {
     var seed=seedHeadline(addr); if(seed) return seed;
+    var shared = sharedHeadline(storage, addr); if (shared) return shared;
     if(storage) purgePoisonedEdit(storage,addr);
     var guard = storage ? loadReconciled(storage, addr) : null;
     if (guard && guard.range && guard.range.est)
@@ -616,7 +643,7 @@
              applyCountyLegal: applyCountyLegal, isGuardRead: isGuardRead, isWideLow: isWideLow,
              cacheKey: cacheKey, saveReconciled: saveReconciled,
              loadReconciled: loadReconciled, applyCached: applyCached,
-             priorHeadline: priorHeadline, holdPrior: holdPrior, seedHeadline: seedHeadline, purgePoisonedEdit: purgePoisonedEdit,
+             priorHeadline: priorHeadline, sharedHeadline: sharedHeadline, sharedCacheKey: sharedCacheKey, holdPrior: holdPrior, seedHeadline: seedHeadline, purgePoisonedEdit: purgePoisonedEdit,
              isDistressed: isDistressed, normAddr: normAddr, editKey: editKey,
              saveEdit: saveEdit, loadEdit: loadEdit };
   g.PropertyIntelligence = PI;
@@ -696,13 +723,25 @@
           var gr = await fetch('/.netlify/functions/gemini-comps', { method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ subject: { address: addr, beds: p.beds != null ? p.beds : null,
-              baths: p.baths != null ? p.baths : null, sqft: p.sqft || null },
+              baths: p.baths != null ? p.baths : null, sqft: p.sqft || null,
+              /* Round7: APN canonical identity — realie APN, else an
+                 APN typed in the County/APN field (digits/dashes). */
+              apn: p.apn || (/^[0-9][0-9\-. ]{4,}$/.test(String(fields.county || '').trim()) ? String(fields.county).trim() : null) },
               sales: sales, repairs: 30000,
               /* Headline lock: established guard rides every Analyze
                  run. A saved edited ARV is NOT trusted as Troy edit
                  here (stale bad-run edits resurrected before). */
               systemArv: (guardPrior && guardPrior.arv) || null }) });
-          gev = evaluateGemini(await gr.json().catch(function () { return null; }), p);
+          var gdRaw = await gr.json().catch(function () { return null; });
+          if (gdRaw && gdRaw.subject) { /* server legal/APN fills Analyze overview */
+            if (!p.apn && gdRaw.subject.apn) p.apn = gdRaw.subject.apn;
+            if (!p.legalDescription && gdRaw.subject.legal && !/^not found$/i.test(gdRaw.subject.legal)) {
+              p.legalDescription = gdRaw.subject.legal; p.legalStatus = gdRaw.subject.legalStatus;
+            }
+            if (!p.county && gdRaw.subject.county) p.county = gdRaw.subject.county;
+            if (!p.owner1 && gdRaw.subject.owner) p.owner1 = gdRaw.subject.owner;
+          }
+          gev = evaluateGemini(gdRaw, p);
           if (runId !== piRunSeq) return;
           if (gev) ev = reconcile(ev, gev);
         } catch (e) { /* cached verified read guards below */ }

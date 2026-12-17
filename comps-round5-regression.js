@@ -44,9 +44,9 @@ const sale=(a,amt,b,ba,sq,x)=>Object.assign({address:a,amount:amt,date:recent,be
  const idx=fs.readFileSync(__dirname+'/index.html','utf8');
  ok(/compHeadlineArv/.test(idx)&&/starred average is screen-only context/.test(idx),'QuickOffer headline lock, avg context only');
  ok(/never send widened avg as prior/.test(idx)&&/Quick Offer = headline exact/.test(idx),'Gemini systemArv headline only + sync back');
- ok(/ccGeminiCompsCacheV12shared/.test(idx),'index cache V11 orphans poisoned');
+ ok(/ccGeminiCompsCacheV13shared/.test(idx),'index cache V11 orphans poisoned');
  const conv=fs.readFileSync(__dirname+'/conversations.html','utf8');
- ok(/ccGeminiCompsCacheV12shared/.test(conv),'conversations cache V11');
+ ok(/ccGeminiCompsCacheV13shared/.test(conv),'conversations cache V11');
  // Fresh withheld: only old/sqft-off verified sales -> widened close-match numbers
  const freshSubj={address:'100 Fresh St, Birmingham, AL 35211',beds:3,baths:1,sqft:1000};
  const freshSales=[sale('101 Fresh St, Birmingham, AL 35211',70000,3,1,1450,{date:old}),

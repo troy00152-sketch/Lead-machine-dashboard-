@@ -8663,20 +8663,20 @@ function geminiCacheKey(addr, repairs){
   let day=''; try{ day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()); }catch(e){ day=new Date().toISOString().slice(0,10); }
   const norm=String(addr||'').toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g,' ').replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/)
     .map(t=>({street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',place:'pl',court:'ct',north:'n',south:'s',east:'e',west:'w'})[t]||t)
-    .filter(t=>t!=='usa').join('-');
-  return 'ccGeminiCompsCacheV12shared:' + day + ':' + norm + '|' + Math.round(Number(repairs)||0);
+    .filter(t=>['usa','nc','sc','fl','al','in','ga','oh','ky','tn','va','tx','carolina','florida','alabama','indiana','georgia','ohio','kentucky','tennessee','virginia','texas'].indexOf(t)<0).join('-');
+  return 'ccGeminiCompsCacheV13shared:' + day + ':' + norm + '|' + Math.round(Number(repairs)||0);
 }
 function geminiCacheGet(addr, repairs){
   try{
     const raw = localStorage.getItem(geminiCacheKey(addr, repairs));
     if(!raw) return null;
     const c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || Date.now() - c.ts > 24*60*60*1000) return null;
+    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || Date.now() - c.ts > 24*60*60*1000) return null; /* withheld never serves */
     return c;
   }catch(e){ return null; }
 }
 function geminiCacheSet(addr, repairs, d, fallback){
-  if(!d || d.status !== 'ok') return;
+  if(!d || d.status !== 'ok' || !(+d.arv > 0)) return; /* withheld never caches */
   try{ const k=geminiCacheKey(addr, repairs); if(localStorage.getItem(k)) return; /* first same-day wins */
     localStorage.setItem(k, JSON.stringify({ ts: Date.now(), d: d, fallback: !!fallback })); }catch(e){}
 }

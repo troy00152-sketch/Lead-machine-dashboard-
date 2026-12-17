@@ -3796,20 +3796,20 @@ function panelGeminiCacheKeyV2(addr, repairs){
   var norm = String(addr || '').toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
     .map(function (t) { return ({ street:'st', avenue:'ave', road:'rd', drive:'dr', lane:'ln', place:'pl', court:'ct', north:'n', south:'s', east:'e', west:'w' })[t] || t; })
-    .filter(function (t) { return t !== 'usa'; }).join('-');
-  return 'ccGeminiCompsCacheV12shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 0);
+    .filter(function (t) { return ['usa','nc','sc','fl','al','in','ga','oh','ky','tn','va','tx','carolina','florida','alabama','indiana','georgia','ohio','kentucky','tennessee','virginia','texas'].indexOf(t) < 0; }).join('-');
+  return 'ccGeminiCompsCacheV13shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 0);
 }
 function panelGeminiCacheGet(addr, repairs){
   try{
     var raw = localStorage.getItem(panelGeminiCacheKeyV2(addr, repairs));
     if(!raw) return null;
     var c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || Date.now() - c.ts > 24*60*60*1000) return null;
+    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || Date.now() - c.ts > 24*60*60*1000) return null; /* withheld never serves */
     return c;
   }catch(e){ return null; }
 }
 function panelGeminiCacheSet(addr, repairs, d, fallback){
-  if(!d || d.status !== 'ok') return;
+  if(!d || d.status !== 'ok' || !(+d.arv > 0)) return; /* withheld never caches (Ya Chen) */
   try{
     var k = panelGeminiCacheKeyV2(addr, repairs);
     if(localStorage.getItem(k)) return; /* first same-day read wins */
@@ -3973,7 +3973,9 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
       body: JSON.stringify({
         subject: { address: out.address,
           beds: subjFacts ? subjFacts.beds : null, baths: subjFacts ? subjFacts.baths : null,
-          sqft: subjFacts ? subjFacts.sqft : null, isLot: !!out.isLot },
+          sqft: subjFacts ? subjFacts.sqft : null, isLot: !!out.isLot,
+          apn: (subjFacts && subjFacts.apn) || (state.selectedContact && state.selectedContact.apn) ||
+            ((document.getElementById('pApn') || {}).value || null) },
         sales: sales, repairs: out.repairs, systemArv: out.priorArv || out.arv || null,
       }),
     }).then(function (r) { return r.json(); });

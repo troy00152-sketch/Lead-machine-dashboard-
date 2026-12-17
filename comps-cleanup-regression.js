@@ -19,7 +19,7 @@ const cc = fs.readFileSync(__dirname + '/command-center.html', 'utf8');
 ok(conv.includes('contact fields repaired to headline'), 'conversations contact repair');
 ok(conv.includes("Number(n) > 0") && idx.includes("Number(n) > 0"), 'display money guards');
 ok(cc.includes('withheld — thin, no prior ARV'), 'cc thin withheld display');
-ok(conv.includes('ccGeminiCompsCacheV12shared') && idx.includes('ccGeminiCompsCacheV12shared'), 'local cache v11 orphans poisoned');
+ok(conv.includes('ccGeminiCompsCacheV13shared') && idx.includes('ccGeminiCompsCacheV13shared'), 'local cache v11 orphans poisoned');
 (async () => {
   const stores = { 'cc-comps-cache': new Map(), 'deal-rooms': new Map() };
   stores['deal-rooms'].set('deal:index', { ids: ['d1'] });
@@ -31,7 +31,7 @@ ok(conv.includes('ccGeminiCompsCacheV12shared') && idx.includes('ccGeminiCompsCa
   const b = await call({ subject: { address: '521 80th St S, Birmingham, AL 35206' }, sales: [], repairs: 30000 });
   const b2 = await call({ subject: { address: '521 80th St S, Birmingham, AL' }, sales: [], repairs: 30000 });
   ok(b.arv === null && b.mao === null && b.lao === null && b.spread === null, '521 handler withheld never 0/-21K');
-  ok(b2.cached && b2.arv === null && b2.thin, '521 thin cached 30m identical withheld, then retry (Dec 17 Kinston)');
+  ok(!b2.cached && b2.arv === null && b2.thin, '521 withheld never caches — repeat retries, never frozen withheld (round7 Ya)');
   // listing cache first gated wins (521 listed PASS MLS591387 stands)
   const subj = { address: '521 80th St S, Birmingham, AL 35206' };
   const listed = { status: 'ok', mode: 'listing', listing: { status: 'listed', listed: true, pass: true, price: 19900, mls: '591387', label: 'LISTED — PASS (listed-first)' } };

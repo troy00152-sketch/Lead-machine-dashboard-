@@ -409,7 +409,7 @@ function guardRead(read, subjectAddress, sales, opts){
       if(!b.sqft)miss.push('sqft');
       if(miss.length){dropped.push(b.address+' (unverifiable anchor — missing '+miss.join('/')+', rejected)');return;}
       const ageMo=(Date.now()-Date.parse(b.date+'T12:00:00Z'))/2629800000;
-      const maxAgeMo=opts.allowWidenedArea?24:12; if(!(ageMo>=-1&&ageMo<=maxAgeMo)){dropped.push(b.address+' (sale date outside '+maxAgeMo+' mo — rejected)');return;} if(ageMo>12)b.widenedTime=true;
+      const maxAgeMo=opts.allowWidenedArea?36:12; /* round7 fresh widen labeled to 36mo, same as deterministic widen */ if(!(ageMo>=-1&&ageMo<=maxAgeMo)){dropped.push(b.address+' (sale date outside '+maxAgeMo+' mo — rejected)');return;} if(ageMo>12)b.widenedTime=true;
       if(ageMo>6)b.widenedTime=true;
       const sZip=(String(subjectAddress||'').match(/\b(\d{5})\b/)||[])[1];
       const aZip=(String(b.address||'').match(/\b(\d{5})\b/)||[])[1];
@@ -819,6 +819,10 @@ function etDay(now) {
   try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now || new Date()); }
   catch (e) { return new Date(now || Date.now()).toISOString().slice(0, 10); }
 }
+function normApn(v) {
+  const a = String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return /\d/.test(a) && a.length >= 5 ? a : '';
+}
 function compsCacheKeys(subject, now) {
   /* CANONICAL v7 (Dec 17 Welverly flip $90K/$134K/$90K): address
      forms varied by surface (ZIP present/absent, state full/abbr,
@@ -844,11 +848,20 @@ function compsCacheKeys(subject, now) {
   if (street && city && state) keys.push('v9:' + day + ':' + street + '-' + city + '-' + state);
   if (street && city) keys.push('v9:' + day + ':' + street + '-' + city);
   if (!keys.length && street) keys.push('v9:' + day + ':' + street);
+  /* Round7 Analyze=in-thread: APN is a canonical alias identity.
+     Analyze may carry only APN (piCounty field / county GIS) while
+     in-thread carried the contact address form — same parcel must
+     hit the same headline/anchor pool/cache, never withheld. */
+  const apn = normApn(subject.apn || subject.parcelNumber || subject.parcel_number);
+  if (apn) keys.push('v9:' + day + ':apn-' + apn);
   return keys;
 }
 const memCompsCache = new Map(); /* warm-lambda first-result hold: Blobs lag must not flip a repeat */
 function cachePayloadValid(v) {
-  return !!(v && v.status === 'ok' && v.deterministic && !(v.mao != null && v.mao <= 0));
+  /* Round7: a withheld payload (arv null) is NEVER a valid same-day
+     cache hit — it blocked Analyze/in-thread from the established
+     headline and froze fresh houses withheld on repeat (Ya Chen). */
+  return !!(v && v.status === 'ok' && v.deterministic && +v.arv > 0 && !(v.mao != null && v.mao <= 0));
 }
 async function compsCacheGet(event, subject) {
   for (const k of compsCacheKeys(subject)) {
@@ -869,7 +882,7 @@ async function compsCacheGet(event, subject) {
   return null;
 }
 async function compsCacheSet(event, subject, payload) {
-  if (!payload || payload.status !== 'ok' || (payload.mao != null && payload.mao <= 0)) return { stored: false, existing: null };
+  if (!payload || payload.status !== 'ok' || !(+payload.arv > 0) || (payload.mao != null && payload.mao <= 0)) return { stored: false, existing: null };
   if (!payload.deterministic) return { stored: false, existing: null };
   const existing = await compsCacheGet(event, subject);
   if (existing) return { stored: false, existing }; /* first same-day result wins; caller MUST return it */
@@ -1143,8 +1156,21 @@ function deterministicComps(subject, sales, priorArv) {
       if (/distress|fixer|as-is|fire|foreclos|auction|low outlier|flagged transfer|non-arm/i.test(String(r.why || r.condition || r.note || r.reason || ''))) return false;
       return r.amount >= 5000;
     });
+    /* Round7 fresh (Ya Chen withheld x2, legal/APN found): anchors
+       existed but every one sat outside 36mo/sqft±50%/15mi. Second
+       labeled widen tier — 60mo, any sqft, <=25mi, bed/bath cluster,
+       distressed/subject/nominal still never anchor. Numbers LOW
+       close-match, never blank when verified anchors exist. */
+    const ultraPool = widenedPool.length ? widenedPool : fed.filter(r => {
+      const t = r.date ? Date.parse(r.date) : NaN;
+      if (!isFinite(t) || t > now + 31 * 864e5 || now - t > 60 * 30.44 * 864e5) return false;
+      if (r.distance != null && Number(r.distance) > 25) return false;
+      if (r.distressed === true) return false;
+      if (/distress|fixer|as-is|fire|foreclos|auction|low outlier|flagged transfer|non-arm/i.test(String(r.why || r.condition || r.note || r.reason || ''))) return false;
+      return r.amount >= 5000;
+    });
     const groups = new Map();
-    widenedPool.forEach(r => { const k = (r.beds == null ? '?' : r.beds) + '/' + (r.baths == null ? '?' : r.baths);
+    ultraPool.forEach(r => { const k = (r.beds == null ? '?' : r.beds) + '/' + (r.baths == null ? '?' : r.baths);
       if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
     const subjKey = (subject.beds != null && subject.baths != null) ? subject.beds + '/' + subject.baths : null;
     const clusterPool = (subjKey && groups.get(subjKey) && groups.get(subjKey).length)
@@ -1158,14 +1184,14 @@ function deterministicComps(subject, sales, priorArv) {
         date: r.date || null, beds: r.beds != null ? r.beds : null, baths: r.baths != null ? r.baths : null,
         sqft: r.sqft || null, source: r.source || 'verified feed', sourceUrl: r.sourceUrl || '',
         widenedTime: true, verified: 'fed-sale',
-        why: 'verified sold comp — WIDENED close-match (36mo/sqft ±50%), LOW, hand-check' }));
+        why: 'verified sold comp — WIDENED close-match (' + (widenedPool.length ? '36mo/sqft ±50%' : '60mo/any sqft/25mi') + '), LOW, hand-check' }));
       const amts = wBest.map(r => r.amount).sort((a, b) => a - b);
       return { deterministic: true, thin: true, closeMatchThin: true, widenedCloseMatch: true,
         noAnchor: false, doNotStamp: true, arv: amts[0], arvLow: amts[0],
         arvHigh: amts[amts.length - 1], best3: wBest, anchorCount: wBest.length,
         confidence: 'low', priorArv: null,
-        basis: 'widened close-match — ' + wBest.length + ' verified sold anchor(s), LOW confidence, NOT stamped',
-        verify: ['Widened close-match (36mo, sqft ±50%, bed/bath cluster) — LOW, NOT stamped; hand-check before offering. Legal/APN from free county GIS or honest NOT FOUND.'] };
+        basis: 'widened close-match (' + (widenedPool.length ? '36mo/sqft ±50%' : '60mo/any sqft/25mi') + ') — ' + wBest.length + ' verified sold anchor(s), LOW confidence, NOT stamped',
+        verify: ['Widened close-match (' + (widenedPool.length ? '36mo, sqft ±50%' : '60mo, any sqft, 25mi') + ', bed/bath cluster) — LOW, NOT stamped; hand-check before offering. Legal/APN from free county GIS or honest NOT FOUND.'] };
     }
   }
   /* Close-match thin (Dec 17 Kinston): 1-2 verified anchors and no
@@ -1219,7 +1245,7 @@ async function attomSales(subject) {
    payload now passes the established-headline lock and a legal
    refresh before it can leave the function. */
 async function lockCachedPayload(event, subject, payload, opts, room) {
-  if (!payload || !(payload.arv > 0)) return payload;
+  if (!payload) return payload;
   let out = payload;
   try {
     const headlineRec = await headlineGet(event, subject);
@@ -1228,7 +1254,24 @@ async function lockCachedPayload(event, subject, payload, opts, room) {
        as the headline ($80K Brenda), and the established prior is
        the correction. */
     let established = establishedFor(headlineRec, opts && opts.systemArv, room, subject);
-    if (established && Math.round(out.arv) !== Math.round(established.arv)) {
+    if (established && !(+out.arv > 0)) {
+      /* Round7 Loviette/Terry Analyze withheld: in-thread headline
+         exists (persisted/contact/deal-room) — Analyze NEVER
+         withheld. Headline money + its anchors stand. */
+      const pool = await anchorPoolGet(event, subject).catch(() => []);
+      const best3 = (out.best3 && out.best3.length) ? out.best3
+        : (established.anchors && established.anchors.length) ? established.anchors : pool.slice(0, 3);
+      const math0 = offerMath(established.arv, out.repairs != null ? out.repairs : 30000);
+      out = Object.assign({}, out, { arv: Math.round(established.arv),
+        arvLow: Math.round(established.arv), arvHigh: Math.round(established.arv),
+        headlineArv: Math.round(established.arv), headlineHeld: true, thin: true,
+        doNotStamp: true, confidence: 'low', best3, anchorCount: best3.length,
+        mao: math0.mao, lao: math0.lao, spread: math0.spread, tier: math0.tier, tierLabel: math0.tierLabel,
+        modeLabel: 'Headline lock — established in-thread ARV stands in Analyze, nothing stamped',
+        basis: 'headline lock — established ARV $' + Math.round(established.arv).toLocaleString() +
+          ' (same read as in-thread Run Comps) stands; fresh Analyze anchors unavailable/thin',
+        verify: ['Established headline from in-thread/persisted read — Analyze shows the same numbers, never withheld. Hand-check before offering.'] });
+    } else if (established && Math.round(out.arv) !== Math.round(established.arv)) {
       const det = applyHeadlineLock(subject, Object.assign({}, out, {
         best3: out.best3 || [], anchorCount: out.anchorCount != null ? out.anchorCount : (out.best3 || []).length,
       }), established);
@@ -1275,6 +1318,7 @@ exports.handler = async (event) => {
   subject.beds = num(subject.beds); subject.baths = num(subject.baths);
   subject.sqft = num(subject.sqft); subject.yearBuilt = num(subject.yearBuilt);
   subject.isLot = subject.isLot === true;
+  subject.apn = normApn(subject.apn || subject.parcelNumber || subject.parcel_number || body.apn) || null;
   const sales = trimSales((Array.isArray(body.sales) ? body.sales : []).map(cleanSale).filter(Boolean));
   // Dec 12, 2026 (make-me-an-offer bot): the bot hook budget is 22s
   // end-to-end, so the bot caps this call (body.budgetMs). Clamped so
@@ -1338,6 +1382,14 @@ exports.handler = async (event) => {
       if (_seed) opts.systemArv = _seed.arv; /* deterministic exact > deal-room marketing rounded */
       else if (num(room.arv) > 0 && !(opts.systemArv>0&&Math.round(opts.systemArv)%1000!==0&&Math.round(num(room.arv))%1000===0)) opts.systemArv = num(room.arv);
     }
+    /* Round7: persisted headline resolved BEFORE pricing/cache.
+       It used to be read after deterministicComps, so a no-anchor
+       Analyze det (arv null) never saw the in-thread headline and
+       withheld Loviette $153K / Terry $140K even with APN. */
+    const headlineRecEarly = troyEdit ? null : await headlineGet(event, subject).catch(() => null);
+    const establishedEarly = troyEdit ? null : establishedFor(headlineRecEarly, opts.systemArv, room, subject);
+    if (establishedEarly && establishedEarly.arv > 0 && !(opts.systemArv > 0))
+      opts.systemArv = Math.round(establishedEarly.arv);
     const hit = troyEdit ? null : await compsCacheGet(event, subject);
     if (hit) { // same-day first read wins ONLY after headline lock + legal refresh
       const lockedHit = await lockCachedPayload(event, subject, hit, opts, room);
@@ -1399,12 +1451,27 @@ exports.handler = async (event) => {
         }
       }
     }
+    const cl = await legalPromise; /* started in parallel at block top */
+    if (cl && cl.apn && !subject.apn) subject.apn = normApn(cl.apn) || null; /* APN alias keys written below */
     /* HEADLINE LOCK: persisted headline wins; prior/deal-room/
        stamped ARV seeds it. Troy explicit edit is the only manual
        supersede. Fresh widened/thin/material sets never flip it. */
     const headlineRec = await headlineGet(event, subject);
     let established = troyEdit ? null : establishedFor(headlineRec, opts.systemArv, room, subject);
     det = applyHeadlineLock(subject, det, established);
+    if (!(det.arv > 0) && established && established.arv > 0) {
+      const pool0 = await anchorPoolGet(event, subject).catch(() => []);
+      det = Object.assign({}, det, { arv: Math.round(established.arv),
+        arvLow: Math.round(established.arv), arvHigh: Math.round(established.arv),
+        headlineArv: Math.round(established.arv), headlineHeld: true, thin: true,
+        doNotStamp: true, confidence: 'low',
+        best3: (det.best3 && det.best3.length) ? det.best3
+          : (established.anchors && established.anchors.length) ? established.anchors : pool0.slice(0, 3),
+        basis: 'headline lock — established ARV $' + Math.round(established.arv).toLocaleString() +
+          ' (same read as in-thread Run Comps) stands; fresh anchors unavailable/thin',
+        verify: (det.verify || []).concat(['Established headline stands in Analyze — never withheld when an in-thread headline exists.']) });
+      det.anchorCount = det.best3.length;
+    }
     if (det.best3 && det.best3.length) await anchorPoolSet(event, subject, det.best3);
     if (det.arv > 0 && (troyEdit || !established || det.supersededHeadline || Math.round(det.arv) === Math.round(established.arv))) {
       const q = anchorSetQuality(subject, det);
@@ -1424,7 +1491,6 @@ exports.handler = async (event) => {
     const isLot = subject.isLot === true;
     const repairsEff = isLot ? 0 : repairs;
     const math = offerMath(det.arv, repairsEff);
-    const cl = await legalPromise; /* started in parallel at block top */
     const payload = Object.assign({ status: 'ok', mode: det.thin ? 'deterministic-thin' : 'deterministic-verified',
       modeLabel: det.headlineHeld ? 'Headline lock — established ARV stands, fresh set screen-only, nothing stamped'
         : det.closeMatchThin ? 'Close-match thin — LOW confidence, verified anchor(s) only, nothing stamped'
@@ -1578,4 +1644,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
