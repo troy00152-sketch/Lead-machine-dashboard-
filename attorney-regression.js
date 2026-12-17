@@ -16,4 +16,29 @@ for(const s of ['Ask Legal AI','Review a Contract','Generate a Document','State 
 const idx=fs.readFileSync('index.html','utf8');ok('nav attorney',idx.includes('/attorney.html'));
 const be=fs.readFileSync('netlify/functions/cc-attorney.js','utf8');
 ok('auth gate',be.includes('isAdmin'));ok('no auto sign/send',!/signDocument|sendEmail|sendSms/.test(be));
+
+// --- Document-type flaw fix (Troy Dec 16 2026 11:38 PM ET) ---
+const addendum='ADDENDUM TO PURCHASE AGREEMENT. This addendum amends the original purchase agreement for 2224 W 44th St. Legal description: 18-26 39-1S-26E ROYAL TERRACE ADDN 2 LOT 4 BLK 3, APN 086329-0000. The amended purchase price is $37,000. Closing date on or before January 10, 2027. All other terms of the original agreement remain unchanged and in full force.';
+r=A.reviewContract(addendum,'FL');
+ok('addendum auto-detected',r.docType==='addendum'&&r.docTypeSource==='auto-detected');
+ok('addendum no false ATTORNEY REVIEW',r.level==='LOW RISK'&&r.score===0);
+ok('addendum inherited provisions IN ORIGINAL',r.findings.some(f=>f.status==='in-original'));
+ok('addendum price/legal/closing/unchanged found',['price','legal','closing','unchanged'].every(id=>r.findings.find(f=>f.id===id).found));
+r=A.reviewContract('ADDENDUM. Amended purchase price $37,000.','FL');
+ok('addendum missing legal+unchanged flagged',r.findings.find(f=>f.id==='legal').found===false&&r.findings.find(f=>f.id==='unchanged').found===false&&r.level!=='LOW RISK');
+r=A.reviewContract(addendum,'FL','purchase');
+ok('selectable type overrides auto',r.docType==='purchase'&&r.docTypeSource==='selected'&&r.score>0);
+const assignment='ASSIGNMENT AGREEMENT. Assignor Fitness Lead Machine LLC assigns all of its right, title and interest in the purchase agreement to Assignee LAX property partners LLC. Legal description LOT 4 BLK 3, APN 086329-0000. Total price $40,000. Earnest money deposit $2,000 non-refundable, held by Mockingbird Title within 24 hours, except refunded if seller cannot deliver marketable title or owner default. Closing date on or before January 5, 2027. Property sold as-is, no representations. Default remedies apply.';
+r=A.reviewContract(assignment,'FL');
+ok('assignment auto-detected',r.docType==='assignment');
+ok('assignment no false HIGH',r.level==='LOW RISK'&&r.score===0);
+ok('assignment disclosure INTENDED TERM',r.findings.find(f=>f.id==='disclosure').status==='intended');
+ok('assignment non-refundable intended w/ exception LOW',r.unusual.some(u=>/INTENDED TERM/.test(u.label)&&u.risk==='LOW'));
+r=A.reviewContract(assignment.replace(', except refunded if seller cannot deliver marketable title or owner default',''),'FL');
+ok('non-refundable NO exception still MEDIUM',r.unusual.some(u=>/NO exception/.test(u.label)&&u.risk==='MEDIUM')&&r.score>=2);
+r=A.reviewContract('ASSIGNMENT AGREEMENT. Assignor A assigns interest to Assignee B. Total price $40,000. Legal description Lot 4, APN 1. Closing date Jan 5.','FL');
+ok('assignment no as-is/no disclosure flagged',r.findings.find(f=>f.id==='disclosure').found===false);
+ok('detect purchase stays purchase',A.detectDocType(full)==='purchase');
+for(const s2 of ['revType','Auto-detect','Addendum / amendment','Assignment agreement','IN ORIGINAL','INTENDED TERM'])ok('page type: '+s2,html.includes(s2));
+
 console.log('\n'+pass+' passed, '+fail+' failed');process.exit(fail?1:0);

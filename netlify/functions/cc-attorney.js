@@ -57,20 +57,74 @@ const CHECKS=[
  {id:'as_is',label:'As-is condition',re:/as[- ]is/i,risk:'LOW',missing:'No as-is language found.'},
  {id:'default',label:'Default / remedies',re:/default|remed|liquidated/i,risk:'MEDIUM',missing:'No default/remedies language found.'}];
 function snippet(text,re){const m=text.match(re);if(!m)return null;const i=m.index;return text.slice(Math.max(0,i-90),i+180).replace(/\s+/g,' ').trim();}
-function reviewContract(text,state){
+const DOC_TYPES={purchase:'Purchase agreement',addendum:'Addendum / amendment',assignment:'Assignment agreement'};
+// Document type drives which provisions are REQUIRED in THIS document.
+// An addendum inherits EMD/inspection/termination/disclosure/default from
+// the original agreement it amends — flagging those missing in the
+// addendum itself was a false ATTORNEY REVIEW alarm (Brenda $37K addendum,
+// Dec 16 2026). An assignment is as-is with no seller disclosure and a
+// non-refundable EMD (with title/default exception) as INTENDED terms.
+function detectDocType(text){
+  const t=String(text||'');let add=0,asg=0,pur=0;
+  if(/\b(addendum|amendment)\b/i.test(t))add+=3;
+  if(/original (purchase )?(agreement|contract)/i.test(t))add+=2;
+  if(/all other terms[^.]{0,80}(unchanged|remain|in full force)/i.test(t))add+=3;
+  if(/hereby amended|is amended (to|as follows)|amended (purchase )?price/i.test(t))add+=2;
+  if(/assignment (agreement|of contract)/i.test(t))asg+=4;
+  if(/\bassignor\b/i.test(t)&&/\bassignee\b/i.test(t))asg+=3;
+  if(/assigns? (all )?(of )?(its|his|her|their)? ?(right,? title|interest) in/i.test(t))asg+=2;
+  if(/purchase (and sale )?agreement|contract for sale/i.test(t))pur+=3;
+  if(/\bseller\b/i.test(t)&&/\bbuyer\b/i.test(t))pur+=1;
+  if(add>=3&&add>=asg)return 'addendum';
+  if(asg>=4&&asg>add)return 'assignment';
+  return 'purchase';}
+const ADDENDUM_CHECKS=[
+ {id:'price',label:'Amended purchase price',re:/amended (purchase )?price|purchase price|total price|\$\s?[\d,]{4,}/i,risk:'HIGH',missing:'No amended price found in the addendum.'},
+ {id:'legal',label:'Legal description / parcel (APN)',re:/legal description|parcel|apn|lot \d/i,risk:'HIGH',missing:'No legal description/APN in the addendum — Troy hard lock: no contract out without it rendered.'},
+ {id:'closing',label:'Closing deadline',re:/closing date|close on or before|closing shall|closing[^.]{0,60}(unchanged|original)/i,risk:'MEDIUM',missing:'No closing deadline (or unchanged-closing reference) found in the addendum.'},
+ {id:'unchanged',label:'Unchanged-terms / original-agreement reference',re:/all other terms[^.]{0,80}(unchanged|remain|in full force)|original (purchase )?(agreement|contract)[^.]{0,80}(unchanged|remains|ratified|in full force)|no other (changes|terms)/i,risk:'HIGH',missing:'No unchanged-terms reference — addendum must state all other original terms remain unchanged, or every original provision is in doubt.'}];
+const ASSIGNMENT_CHECKS=[
+ {id:'parties',label:'Assignor / assignee',re:/assignor[\s\S]{0,400}assignee|assignee[\s\S]{0,400}assignor/i,risk:'HIGH',missing:'Assignor/assignee not both identified.'},
+ {id:'legal',label:'Legal description / parcel (APN)',re:/legal description|parcel|apn|lot \d/i,risk:'HIGH',missing:'No legal description/APN — Troy hard lock.'},
+ {id:'price',label:'Total price to assignee',re:/total price|purchase price|assignment (fee|price)|\$\s?[\d,]{4,}/i,risk:'HIGH',missing:'No total price found.'},
+ {id:'emd',label:'Earnest money amount / holder / deadline',re:/earnest money|emd/i,risk:'MEDIUM',missing:'No earnest money provision found.'},
+ {id:'closing',label:'Closing deadline',re:/closing date|close on or before|closing shall/i,risk:'HIGH',missing:'No closing deadline found.'},
+ {id:'assignment',label:'Assignment of interest language',re:/assigns?|assignment/i,risk:'HIGH',missing:'No assignment-of-interest language found.'},
+ {id:'as_is',label:'As-is condition',re:/as[- ]is/i,risk:'MEDIUM',missing:'No as-is language — buyer may expect representations/disclosures.'},
+ {id:'default',label:'Default / remedies',re:/default|remed|liquidated/i,risk:'MEDIUM',missing:'No default/remedies language found.'}];
+function reviewContract(text,state,docType){
   const t=String(text||'');const findings=[];let score=0;
-  for(const c of CHECKS){const s=snippet(t,c.re);
-    if(s)findings.push({id:c.id,label:c.label,found:true,language:s,risk:'LOW',note:'Provision present — verify terms match the deal.'});
-    else{findings.push({id:c.id,label:c.label,found:false,language:null,risk:c.risk,note:c.missing});score+=c.risk==='HIGH'?3:c.risk==='MEDIUM'?2:1;}}
+  const selected=DOC_TYPES[String(docType||'').toLowerCase()]?String(docType).toLowerCase():null;
+  const type=selected||detectDocType(t);
+  const checks=type==='addendum'?ADDENDUM_CHECKS:type==='assignment'?ASSIGNMENT_CHECKS:CHECKS;
+  for(const c of checks){const s=snippet(t,c.re);
+    if(s)findings.push({id:c.id,label:c.label,found:true,status:'found',language:s,risk:'LOW',note:'Provision present — verify terms match the deal.'});
+    else{findings.push({id:c.id,label:c.label,found:false,status:'missing',language:null,risk:c.risk,note:c.missing});score+=c.risk==='HIGH'?3:c.risk==='MEDIUM'?2:1;}}
+  if(type==='addendum'){
+    findings.push({id:'inherited',label:'EMD / inspection / termination / disclosure / as-is / default',found:true,status:'in-original',language:snippet(t,/all other terms|original (purchase )?(agreement|contract)/i),risk:'LOW',
+      note:'IN ORIGINAL AGREEMENT — inherited by the unchanged-terms reference, not required to repeat in the addendum. Verify the original agreement actually contains them.'});}
+  if(type==='assignment'){
+    const disc=snippet(t,/disclos/i),asis=/as[- ]is|no representations/i.test(t);
+    if(disc)findings.push({id:'disclosure',label:'Seller disclosures',found:true,status:'found',language:disc,risk:'LOW',note:'Disclosure language present — verify terms match the deal.'});
+    else if(asis)findings.push({id:'disclosure',label:'Seller disclosures',found:true,status:'intended',language:snippet(t,/as[- ]is|no representations/i),risk:'LOW',
+      note:'INTENDED TERM — assignment is as-is / no representations, no seller disclosure. Confirm buyer understands no disclosure is being made.'});
+    else{findings.push({id:'disclosure',label:'Seller disclosures',found:false,status:'missing',language:null,risk:'MEDIUM',note:'No disclosure AND no as-is/no-representations language — buyer expectation gap. Attorney review.'});score+=2;}}
   const unusual=[];
-  if(/non-refundable/i.test(t))unusual.push({label:'Non-refundable money language',language:snippet(t,/non-refundable/i),risk:'MEDIUM'});
-  if(/may not assign|assignment prohibited|not assignable/i.test(t))unusual.push({label:'Assignment PROHIBITED language',language:snippet(t,/may not assign|assignment prohibited|not assignable/i),risk:'HIGH'});
-  if(/time is of the essence/i.test(t))unusual.push({label:'Time-of-essence deadline',language:snippet(t,/time is of the essence/i),risk:'MEDIUM'});
-  if(/waiv/i.test(t))unusual.push({label:'Waiver language',language:snippet(t,/waiv/i),risk:'MEDIUM'});
-  score+=unusual.reduce((a,u)=>a+(u.risk==='HIGH'?3:2),0);
+  if(/non-refundable/i.test(t)){
+    const exc=snippet(t,/except[^.]{0,120}(title|seller[^.]{0,40}default|owner[^.]{0,40}default)|refund[^.]{0,80}if[^.]{0,80}(title|default)/i);
+    if(exc)unusual.push({label:'Non-refundable EMD — INTENDED TERM with exception',language:snippet(t,/non-refundable/i)+' … Exception: '+exc,risk:'LOW',
+      note:'Non-refundable except seller title failure / owner default, as written. Confirm buyer accepts before signing.'});
+    else{unusual.push({label:'Non-refundable money language — NO exception found',language:snippet(t,/non-refundable/i),risk:'MEDIUM',
+      note:'No title/default refund exception found near the non-refundable language — attorney review.'});score+=2;}}
+  if(/may not assign|assignment prohibited|not assignable/i.test(t)){
+    if(type==='assignment')unusual.push({label:'Further-assignment restriction (intended term — confirm)',language:snippet(t,/may not assign|assignment prohibited|not assignable/i),risk:'LOW',
+      note:'Assignment document restricting FURTHER assignment — confirm that is intended, not a bar on this assignment.'});
+    else{unusual.push({label:'Assignment PROHIBITED language',language:snippet(t,/may not assign|assignment prohibited|not assignable/i),risk:'HIGH'});score+=3;}}
+  if(/time is of the essence/i.test(t)){unusual.push({label:'Time-of-essence deadline',language:snippet(t,/time is of the essence/i),risk:'MEDIUM'});score+=2;}
+  if(/waiv/i.test(t)){unusual.push({label:'Waiver language',language:snippet(t,/waiv/i),risk:'MEDIUM'});score+=2;}
   const level=!t.trim()?'ATTORNEY REVIEW REQUIRED':score>=7?'ATTORNEY REVIEW REQUIRED':score>=4?'HIGH RISK':score>=2?'MEDIUM RISK':'LOW RISK';
-  return {state:state||null,level,score,findings,unusual,disclaimer:DISCLAIMER,
-    note:'Deterministic provision scan of the exact uploaded text. Presence ≠ enforceable. Missing/unusual = attorney review, not a legal conclusion.'};}
+  return {state:state||null,docType:type,docTypeLabel:DOC_TYPES[type],docTypeSource:selected?'selected':'auto-detected',level,score,findings,unusual,disclaimer:DISCLAIMER,
+    note:'Deterministic '+DOC_TYPES[type].toLowerCase()+' scan of the exact uploaded text. Presence ≠ enforceable. Missing/unusual = attorney review, not a legal conclusion.'};}
 function makeStore(event){if(!blobs)throw new Error('@netlify/blobs unavailable');try{if(blobs.connectLambda)blobs.connectLambda(event);}catch(e){}return blobs.getStore(STORE);}
 async function readJson(s,k){try{const v=await s.get(k,{type:'json'});return v&&typeof v==='object'?v:null;}catch(e){return null;}}
 exports.handler=async(event)=>{
@@ -86,7 +140,7 @@ exports.handler=async(event)=>{
       return json(200,{state:q.state.toUpperCase(),name:st.name,sources:st.sources,topics:st.topics,dateChecked:now.slice(0,10),disclaimer:DISCLAIMER,
         note:'Authoritative source links for research. Specific statute conclusions require reading the source / attorney review — unverified until then.'});}
     if(action==='review'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');
-      return json(200,reviewContract(b.text,b.state));}
+      return json(200,reviewContract(b.text,b.state,b.docType));}
     if(action==='ask'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');
       const st=String(b.state||'').toUpperCase();if(!STATES[st])return json(400,{error:'State required (FL/IN/OH/CT) — law is state-specific.'});
       if(!router)return json(200,{answer:'AI engine unavailable. Use State Legal Research sources.',unverified:true,disclaimer:DISCLAIMER});
@@ -109,4 +163,4 @@ exports.handler=async(event)=>{
     return json(400,{error:'unknown action'});
   }catch(e){return json(500,{error:'AI Attorney module: '+e.message});}
 };
-module.exports={reviewContract,STATES,COMPLIANCE,TEMPLATES,DISCLAIMER,handler:exports.handler};
+module.exports={reviewContract,detectDocType,DOC_TYPES,STATES,COMPLIANCE,TEMPLATES,DISCLAIMER,handler:exports.handler};
