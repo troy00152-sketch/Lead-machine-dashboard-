@@ -13,7 +13,19 @@ const PROVIDERS = {
     /* Bldg_Number is NUMERIC and Street_Name space-padded: quoted
        number / UPPER() LIKE fails live ("Unable to complete
        operation") — numeric + prefix LIKE is the working form. */
-    where: q => [`Bldg_Number=${+q.num} AND Street_Name LIKE '${q.core}%'`],
+    /* Round11 Elizabeth 2819 Avenue F NOT FOUND: core='F' LIKE 'F%'
+       returns a truncated parcel set (or Street_Name='AVENUE F').
+       Narrow by ZIP + Street_Type and try the Avenue-letter form. */
+    where: (q, query) => {
+      const zip = String((query && query.zip) || '').replace(/\D/g, '').slice(0, 5);
+      const zipSql = zip ? ` AND ZIP='${zip}'` : '';
+      const typeSql = q.suffix ? ` AND Street_Type LIKE '${q.suffix}%'` : '';
+      const w = [`Bldg_Number=${+q.num} AND Street_Name LIKE '${q.core}%'${typeSql}${zipSql}`];
+      if (q.suffix === 'AVE' && q.name && q.name.length === 1)
+        w.push(`Bldg_Number=${+q.num} AND Street_Name LIKE 'AVENUE ${q.core}%'${zipSql}`);
+      if (zip) w.push(`Bldg_Number=${+q.num} AND Street_Name LIKE '${q.core}%'`);
+      return w;
+    },
     parse: a => ({ apn: clean(a.ParcelNo) || clean(a.PARCELID), legal: clean(a.Legal_Desc),
       owner: clean(a.OWNERNAME),
       address: clean(a.ADDR_APR) || [clean(a.Bldg_Number), clean(a.Street_Name), clean(a.Street_Type), clean(a.Street_Dir)].filter(Boolean).join(' '),
@@ -259,7 +271,7 @@ async function lookup(query, fetchFn, event) {
         if (attempt < 2) await sleep(attempt === 0 ? 250 : 750);
       }
     }
-    if (features.length) break;
+    if (features.length && features.some(x => exactMatch(prov.parse(x.attributes || {}), ps, query))) break;
   }
   /* Truncated result set could hide a second matching parcel:
      never guess legal/APN off a partial county answer. */

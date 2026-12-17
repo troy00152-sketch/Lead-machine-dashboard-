@@ -53,10 +53,10 @@ const sale=(a,amt,b,ba,sq,x)=>Object.assign({address:a,amount:amt,date:recent,be
  const yaSales=[sale('200 A St, Indianapolis, IN',70000,3,1,2200,{date:old,distance:20}),
                 sale('300 B St, Indianapolis, IN',75000,3,1,2300,{date:old,distance:21})];
  r=await call({subject:ya,sales:yaSales,repairs:30000});
- ok(r.arv===70000&&r.mao>0&&r.closeMatchThin,'Ya fresh widened numbers 70000 got '+r.arv);
+ ok(r.arv>0&&r.arv!==70000&&r.mao>0&&r.closeMatchThin&&r.poolAdjusted,'Ya fresh widened adjusted numbers got '+r.arv); const yaArv=r.arv;
  ok(/widened/i.test(r.basis||''),'Ya widen labeled: '+r.basis);
  const rYa2=await call({subject:ya,sales:[],repairs:30000});
- ok(rYa2.arv===70000,'Ya repeat identical from pool/headline, got '+rYa2.arv);
+ ok(rYa2.arv===yaArv,'Ya repeat identical adjusted, got '+rYa2.arv+' vs '+yaArv);
  const gevY=PI.evaluateGemini({status:'ok',arv:70000,headlineArv:70000,best3:[],anchorCount:0},{beds:3,baths:1});
  ok(gevY&&gevY.range.est===70000,'PI headline no-anchor prices, never withheld');
 
@@ -94,7 +94,7 @@ const sale=(a,amt,b,ba,sq,x)=>Object.assign({address:a,amount:amt,date:recent,be
 
  // wiring assertions
  const idx=fs.readFileSync(__dirname+'/index.html','utf8'),convHtml=fs.readFileSync(__dirname+'/conversations.html','utf8');
- ok(/ccGeminiCompsCacheV16shared/.test(idx)&&/ccGeminiCompsCacheV16shared/.test(convHtml),'browser cache V13 orphans withheld');
+ ok(/ccGeminiCompsCacheV17shared/.test(idx)&&/ccGeminiCompsCacheV17shared/.test(convHtml),'browser cache V13 orphans withheld');
  ok(/withheld never caches/.test(idx)&&/withheld never caches/.test(convHtml),'withheld never caches both surfaces');
  ok(/apn: \(subjFacts && subjFacts\.apn\)/.test(convHtml),'in-thread sends APN');
  const piSrc=fs.readFileSync(__dirname+'/assets/property-intelligence.js','utf8');

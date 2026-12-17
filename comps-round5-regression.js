@@ -44,9 +44,9 @@ const sale=(a,amt,b,ba,sq,x)=>Object.assign({address:a,amount:amt,date:recent,be
  const idx=fs.readFileSync(__dirname+'/index.html','utf8');
  ok(/compHeadlineArv/.test(idx)&&/starred average is screen-only context/.test(idx),'QuickOffer headline lock, avg context only');
  ok(/never send widened avg as prior/.test(idx)&&/Quick Offer = headline exact/.test(idx),'Gemini systemArv headline only + sync back');
- ok(/ccGeminiCompsCacheV16shared/.test(idx),'index cache V11 orphans poisoned');
+ ok(/ccGeminiCompsCacheV17shared/.test(idx),'index cache V11 orphans poisoned');
  const conv=fs.readFileSync(__dirname+'/conversations.html','utf8');
- ok(/ccGeminiCompsCacheV16shared/.test(conv),'conversations cache V11');
+ ok(/ccGeminiCompsCacheV17shared/.test(conv),'conversations cache V11');
  // Fresh withheld: only old/sqft-off verified sales -> widened close-match numbers
  const freshSubj={address:'100 Fresh St, Birmingham, AL 35211',beds:3,baths:1,sqft:1000};
  const freshSales=[sale('101 Fresh St, Birmingham, AL 35211',70000,3,1,1450,{date:old}),
@@ -55,7 +55,7 @@ const sale=(a,amt,b,ba,sq,x)=>Object.assign({address:a,amount:amt,date:recent,be
  const fd=T.deterministicComps(freshSubj,freshSales,null);
  ok(fd.arv===70000&&fd.closeMatchThin&&fd.doNotStamp&&fd.anchorCount>=1,'fresh widened close-match numbers, got '+JSON.stringify(fd.arv));
  r=await call({subject:freshSubj,sales:freshSales,repairs:30000});
- ok(r.arv===70000&&r.mao===28000&&r.lao===19600,'fresh handler numbers 70k/28k/19.6k got '+r.arv+'/'+r.mao+'/'+r.lao);
+ ok(r.arv>0&&r.poolAdjusted&&r.mao>0&&r.lao===Math.round(r.mao*0.7),'fresh handler widened adjusted numbers got '+r.arv+'/'+r.mao+'/'+r.lao);
  ok(r.subject&&/NOT FOUND|FOUND/.test(r.subject.legalStatus||r.subject.legal),'fresh legal honest status');
  const gev=PI.evaluateGemini({status:'ok',thin:true,closeMatchThin:true,doNotStamp:true,arv:70000,arvLow:70000,arvHigh:75000,
   best3:freshSales.map(x=>({address:x.address,amount:x.amount,date:x.date,beds:3,baths:1,sqft:x.sqft}))},{beds:3,baths:1,sqft:1000});

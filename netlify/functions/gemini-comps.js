@@ -862,15 +862,15 @@ function compsCacheKeys(subject, now) {
   if (tail) state = STATE_ABBR[tail] || normPart(tail).split('-')[0] || '';
   const day = etDay(now);
   const keys = [];
-  if (street && city && state) keys.push('v10:' + day /* round10 orphan identical-pool same-day cache */ + ':' + street + '-' + city + '-' + state);
-  if (street && city) keys.push('v10:' + day /* round10 orphan identical-pool same-day cache */ + ':' + street + '-' + city);
-  if (!keys.length && street) keys.push('v10:' + day /* round10 orphan identical-pool same-day cache */ + ':' + street);
+  if (street && city && state) keys.push('v11:' + day /* round11 orphan identical-pool headline-lock cache */ + ':' + street + '-' + city + '-' + state);
+  if (street && city) keys.push('v11:' + day /* round11 orphan identical-pool headline-lock cache */ + ':' + street + '-' + city);
+  if (!keys.length && street) keys.push('v11:' + day /* round11 orphan identical-pool headline-lock cache */ + ':' + street);
   /* Round7 Analyze=in-thread: APN is a canonical alias identity.
      Analyze may carry only APN (piCounty field / county GIS) while
      in-thread carried the contact address form — same parcel must
      hit the same headline/anchor pool/cache, never withheld. */
   const apn = normApn(subject.apn || subject.parcelNumber || subject.parcel_number);
-  if (apn) keys.push('v10:' + day /* round10 orphan identical-pool same-day cache */ + ':apn-' + apn);
+  if (apn) keys.push('v11:' + day /* round11 orphan identical-pool headline-lock cache */ + ':apn-' + apn);
   return keys;
 }
 const memCompsCache = new Map(); /* warm-lambda first-result hold: Blobs lag must not flip a repeat */
@@ -925,7 +925,7 @@ async function compsCacheSet(event, subject, payload) {
    Deterministic lowest-cluster pricing over the pooled set is
    stable; stale anchors age out in deterministicComps (>12 mo). */
 function propertyKeys(subject, prefix) {
-  return compsCacheKeys(subject).map(k => prefix + k.replace(/^v10:\d{4}-\d{2}-\d{2}:/, 'v7:')); /* persisted headline/anchor/legal keys stay v7 */
+  return compsCacheKeys(subject).map(k => prefix + k.replace(/^v11:\d{4}-\d{2}-\d{2}:/, 'v7:')); /* persisted headline/anchor/legal keys stay v7 */
 }
 function anchorPoolKeys(subject) { return propertyKeys(subject, 'anchors:'); }
 function headlineKeys(subject) { return propertyKeys(subject, 'headline:'); }
@@ -1147,8 +1147,29 @@ const SEED_HEADLINES=[{match:/2224\s+(w|west)\s+44th/,city:/jacksonville/,arv:11
  source:'verified deterministic exact headline (seeded exact anchors)'}];
 function seedHeadline(subject){const a=String((subject&&subject.address)||subject||'').toLowerCase();
  const s=SEED_HEADLINES.find(x=>x.match.test(a)&&x.city.test(a));return s?Object.assign({},s,{seeded:true}):null;}
+/* Round11: pool-derived headlines (owned market-pool / widened
+   close-match, NOT exact-anchor established) were persisted and
+   headline-locked, so Pauline/Marlow/Elizabeth/Apasra all held the
+   identical raw $114,900 pool anchor live round10 and adjustment
+   never ran. Pool reads are screen-only close-match — they must
+   NEVER become the established headline. Invalidate + recompute
+   adjusted every run; exact3/Troy-edit/deal-room headlines stand. */
+function isPoolDerivedHeadline(rec) {
+  if (!rec || !(rec.arv > 0) || rec.exact3) return false;
+  if (rec.poolDerived || rec.ownedFallback || rec.poolAdjusted) return true;
+  const src = String(rec.source || rec.basis || '');
+  return /market pool|owned fallback|pool-adjusted|widened close-match|county appraised value close-match/i.test(src);
+}
 function establishedFor(headlineRec, systemArv, room, subject) {
   const seed=seedHeadline(subject);
+  if (isPoolDerivedHeadline(headlineRec) && !seed) {
+    /* Stamped/saved pool number sent back as systemArv is the same
+       poison — ignore it too; a DIFFERENT prior still stands. */
+    if (systemArv > 0 && Math.round(systemArv) !== Math.round(headlineRec.arv) &&
+        !(room && num(room.arv) > 0 && Math.round(num(room.arv)) === Math.round(headlineRec.arv)))
+      return { arv: Math.round(systemArv), source: 'prior/deal-room/stamped ARV (pool headline invalidated)' };
+    return null;
+  }
   if(seed && !(headlineRec&&Math.round(headlineRec.arv)%1000!==0&&Math.round(headlineRec.arv)!==seed.arv&&headlineRec.source==='Troy explicit edit')) return seed;
   const sys = systemArv > 0 ? Math.round(systemArv) : 0;
   if (headlineRec && headlineRec.arv > 0 && sys && Math.round(headlineRec.arv) !== sys &&
@@ -1447,7 +1468,10 @@ async function lockCachedPayload(event, subject, payload, opts, room) {
   try {
     /* Round10: cached raw pool read (round8/9 identical $114,900)
        re-adjusts on serve with county appraised — never raw again. */
-    if (out.ownedFallback && !out.poolAdjusted && out.best3 && out.best3.length) {
+    const poolishCached = out.ownedFallback || out.poolDerived ||
+      /market pool|owned fallback|pool-adjusted|widened close-match/i.test(String(out.basis || ''));
+    if (poolishCached && out.best3 && out.best3.length &&
+        !out.best3.some(a => a.adjustedAmount != null && a.adjustedAmount !== a.amount)) {
       const cl0 = await subjectCountyLegal(subject.address, event).catch(() => null);
       const adj = adjustPoolRead(subject, out, (cl0 && cl0.appraisedValue) || subject.appraisedValue, cl0);
       if (adj && adj.poolAdjusted) { const m0 = offerMath(adj.arv, out.repairs != null ? out.repairs : 30000);
@@ -1637,7 +1661,13 @@ exports.handler = async (event) => {
     const creditState = geminiCreditState(groundingAttemptsAll);
     if (creditState === 'exhausted')
       console.log('[gemini-comps] Gemini credit state: EXHAUSTED (RESOURCE_EXHAUSTED/prepayment) — owned fallback pricing, no credits bought');
-    if (!(det.arv > 0) && !(opts.systemArv > 0)) {
+    const poolHeadlineInvalidated = isPoolDerivedHeadline(headlineRecEarly);
+    if (cl && cl.appraisedValue > 0 && !(subject.appraisedValue > 0)) subject.appraisedValue = cl.appraisedValue;
+    if (cl) { if (subject.beds == null && cl.beds > 0) subject.beds = cl.beds;
+      if (subject.baths == null && cl.baths > 0) subject.baths = cl.baths;
+      if (!(subject.sqft > 0) && cl.sqft > 0) subject.sqft = cl.sqft; }
+    if ((!(det.arv > 0) && !(opts.systemArv > 0)) ||
+        (poolHeadlineInvalidated && det.thin && !anchorSetQuality(subject, det).exact3)) {
       const tryPool = async (scope) => {
         const pool = await marketPoolGet(event, subject, scope).catch(() => []);
         if (!pool.length) return null;
@@ -1662,7 +1692,7 @@ exports.handler = async (event) => {
       }
       if (!owned) { owned = await tryPool('city'); if (owned) owned = adjustPoolRead(subject, owned, (cl && cl.appraisedValue) || subject.appraisedValue, cl); ownedKind = owned ? 'same-city verified market pool (WIDENED area)' : null; }
       if (owned) {
-        owned.closeMatchThin = true; owned.thin = true; owned.doNotStamp = true;
+        owned.closeMatchThin = true; owned.thin = true; owned.doNotStamp = true; owned.poolDerived = true;
         owned.confidence = 'low'; owned.ownedFallback = ownedKind;
         owned.verify = (owned.verify || []).concat([
           'Owned fallback (' + ownedKind + ') — Gemini ' +
@@ -1670,6 +1700,12 @@ exports.handler = async (event) => {
           ', numbers labeled LOW close-match, NOT stamped; hand-check before offering.']);
         det = owned;
       }
+    }
+    /* Round11: widened close-match read adjusts to subject on FIRST
+       run too — else pool-headline invalidation makes repeat differ. */
+    if (det.closeMatchThin && /widened/i.test(det.basis || '') && det.best3 && det.best3.length && !det.poolAdjusted) {
+      det = adjustPoolRead(subject, det, (cl && cl.appraisedValue) || subject.appraisedValue, cl);
+      det.poolDerived = true; det.closeMatchThin = true; det.thin = true; det.doNotStamp = true;
     }
     /* HEADLINE LOCK: persisted headline wins; prior/deal-room/
        stamped ARV seeds it. Troy explicit edit is the only manual
@@ -1690,8 +1726,8 @@ exports.handler = async (event) => {
         verify: (det.verify || []).concat(['Established headline stands in Analyze — never withheld when an in-thread headline exists.']) });
       det.anchorCount = det.best3.length;
     }
-    if (det.best3 && det.best3.length) await anchorPoolSet(event, subject, det.best3);
-    if (det.arv > 0 && (troyEdit || !established || det.supersededHeadline || Math.round(det.arv) === Math.round(established.arv))) {
+    if (det.best3 && det.best3.length && !det.ownedFallback && !det.poolDerived) await anchorPoolSet(event, subject, det.best3); /* round11 pool anchors stay market-pool only */
+    if (det.arv > 0 && !det.ownedFallback && !det.poolDerived && !det.poolAdjusted && (troyEdit || !established || det.supersededHeadline || Math.round(det.arv) === Math.round(established.arv))) { /* round11 pool read never persists as headline */
       const q = anchorSetQuality(subject, det);
       await headlineSet(event, subject, { arv: Math.round(det.arv), anchors: det.best3 || [],
         anchorCount: det.anchorCount != null ? det.anchorCount : (det.best3 || []).length,
@@ -1864,4 +1900,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

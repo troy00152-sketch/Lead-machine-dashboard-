@@ -8074,7 +8074,7 @@ function renderCompBest3(){
       + '<span style="font-weight:800;color:var(--green)">⭐ #' + (n+1) + '</span>'
       + compPhotoCellHtml(compPhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address))
       + '<span style="font-weight:700">' + esc(r.address) + '</span>'
-      + '<span><b>$' + Number(r.amount).toLocaleString() + '</b>' + (r.adjustedAmount != null && r.adjustedAmount !== r.amount ? ' <span style="color:#e6a200;font-weight:700">→ adj $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</span>'
+      + '<span><b>$' + Number(r.amount).toLocaleString() + '</b>' + (r.adjustedAmount != null ? ' <span style="color:#e6a200;font-weight:700">→ adj $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</span>'
       + '<span style="color:var(--muted);font-size:12px">' + esc(reason(r)) + (r.sqftAdjustment ? ' · sqft adj ' + (r.sqftAdjustment > 0 ? '+' : '−') + '$' + Math.abs(r.sqftAdjustment).toLocaleString() : '') + '</span>'
       + '</div>';
   });
@@ -8681,7 +8681,7 @@ function geminiCacheKey(addr, repairs){
   const norm=String(addr||'').toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g,' ').replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/)
     .map(t=>({street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',place:'pl',court:'ct',north:'n',south:'s',east:'e',west:'w'})[t]||t)
     .filter(t=>['usa','nc','sc','fl','al','in','ga','oh','ky','tn','va','tx','carolina','florida','alabama','indiana','georgia','ohio','kentucky','tennessee','virginia','texas'].indexOf(t)<0).join('-');
-  return 'ccGeminiCompsCacheV16shared:' + day + ':' + norm + '|' + Math.round(Number(repairs)||0);
+  return 'ccGeminiCompsCacheV17shared:' + day + ':' + norm + '|' + Math.round(Number(repairs)||0);
 }
 function geminiCacheGet(addr, repairs){
   try{

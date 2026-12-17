@@ -784,24 +784,32 @@ async function searchEnrollmentsByName(event, rawQ, entriesByKey) {
     const lastAt = (k) => (entriesByKey && entriesByKey[k] && entriesByKey[k].lastAt) || 0;
     keys.sort((a, b) => lastAt(b) - lastAt(a));
     const partial = [];
-    /* Round10 fast search: recent-first CHUNKS, stop at first chunk
-       with a hit — scanning every enrollment (thousands) made
-       Apasra/Matthew time out / return 0 in Conversations. */
-    for (let ci = 0; ci < keys.length && !partial.length; ci += 200) {
-    const scanned = await withDeadline(pmap(keys.slice(ci, ci + 200), 100, async (key) => {
-      const contact = await loadEnrollmentContact(event, key);
-      if (!contact) return null;
-      const hay = [contact.name, contact.address1, contact.city, contact.state, contact.apn, key].join(' ');
-      if (!searchHayHit(hay, rawQ)) return null;
-      const base = (entriesByKey && entriesByKey[key]) || { key, phone: key, preview: '', lastAt: 0, unread: 0 };
-      const entry = Object.assign({}, base, { key });
-      applyEnrollmentContact(entry, contact);
-      if (contact.apn && !entry.apn) entry.apn = contact.apn;
-      partial.push(entry); /* survive deadline */
-      return entry;
-    }), 2500);
-    if (partial.length) break;
-    }
+    /* Round11 Apasra instant: chunked 200/2.5s-deadline scan made an
+       older thread wait chunk after chunk (0, then appears on retry).
+       Continuous parallel scan recent-first, stop taking new keys on
+       first hit, partial hits always returned inside 7s. */
+    let nextKey = 0, stopped = false;
+    const scan = Promise.all(Array.from({ length: Math.min(100, keys.length || 1) }, async () => {
+      for (;;) {
+        if (stopped) return;
+        const i = nextKey++;
+        if (i >= keys.length) return;
+        const key = keys[i];
+        try {
+          const contact = await loadEnrollmentContact(event, key);
+          if (!contact) continue;
+          const hay = [contact.name, contact.address1, contact.city, contact.state, contact.apn, key].join(' ');
+          if (!searchHayHit(hay, rawQ)) continue;
+          const base = (entriesByKey && entriesByKey[key]) || { key, phone: key, preview: '', lastAt: 0, unread: 0 };
+          const entry = Object.assign({}, base, { key });
+          applyEnrollmentContact(entry, contact);
+          if (contact.apn && !entry.apn) entry.apn = contact.apn;
+          partial.push(entry);
+          stopped = true; /* first hit: in-flight workers finish, no new keys */
+        } catch (e) {}
+      }
+    }));
+    await withDeadline(scan, 7000);
     const rows = partial;
     for (const r of rows) if (r && !out.some(x => x.key === r.key)) out.push(r);
   } catch (e) { /* fail-soft: index/body search still answers */ }

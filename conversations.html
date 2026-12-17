@@ -3668,7 +3668,7 @@ function panelCompsBestRows(g) {
   return (g.best || []).map(function (r, i) {
     return '<div class="panel-comps-row"><span style="font-weight:800;color:var(--green)">⭐ #' + (i + 1) + '</span>' +
       '<span style="font-weight:700">' + esc(r.address) + '</span>' +
-      '<span><b>$' + Number(r.amount).toLocaleString() + '</b>' + (r.adjustedAmount != null && r.adjustedAmount !== r.amount ? ' <span style="color:#e6a200;font-weight:700">→ adj $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</span>' +
+      '<span><b>$' + Number(r.amount).toLocaleString() + '</b>' + (r.adjustedAmount != null ? ' <span style="color:#e6a200;font-weight:700">→ adj $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</span>' +
       '<span style="color:var(--muted);font-size:12px">' + esc(panelCompsReason(r)) + (r.sqftAdjustment ? ' · sqft adj ' + (r.sqftAdjustment > 0 ? '+' : '−') + '$' + Math.abs(r.sqftAdjustment).toLocaleString() : '') + '</span></div>';
   }).join('');
 }
@@ -3797,7 +3797,7 @@ function panelGeminiCacheKeyV2(addr, repairs){
     .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
     .map(function (t) { return ({ street:'st', avenue:'ave', road:'rd', drive:'dr', lane:'ln', place:'pl', court:'ct', north:'n', south:'s', east:'e', west:'w' })[t] || t; })
     .filter(function (t) { return ['usa','nc','sc','fl','al','in','ga','oh','ky','tn','va','tx','carolina','florida','alabama','indiana','georgia','ohio','kentucky','tennessee','virginia','texas'].indexOf(t) < 0; }).join('-');
-  return 'ccGeminiCompsCacheV16shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 0);
+  return 'ccGeminiCompsCacheV17shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 0);
 }
 function panelGeminiCacheGet(addr, repairs){
   try{

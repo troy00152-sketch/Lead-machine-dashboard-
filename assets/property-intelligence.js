@@ -586,7 +586,7 @@
       .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
       .map(function (t) { return ({ street:'st', avenue:'ave', road:'rd', drive:'dr', lane:'ln', place:'pl', court:'ct', north:'n', south:'s', east:'e', west:'w' })[t] || t; })
       .filter(function (t) { return ['usa','nc','sc','fl','al','in','ga','oh','ky','tn','va','tx','north','carolina','south','florida','alabama','indiana','georgia','ohio','kentucky','tennessee','virginia','texas'].indexOf(t) < 0; }).join('-');
-    return 'ccGeminiCompsCacheV16shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 30000);
+    return 'ccGeminiCompsCacheV17shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 30000);
   }
   function sharedHeadline(storage, addr) {
     if (!storage) return null;

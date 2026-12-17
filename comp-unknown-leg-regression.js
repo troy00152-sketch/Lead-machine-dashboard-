@@ -26,7 +26,7 @@ subj={beds:2,baths:1,sqft:1135,propertyType:'Single Family'};
 r=R.analyzeComps(subj, JSON.parse(JSON.stringify(sales)), {y:2026,mo:12,d:10}, {widened:false,radiusMi:1,months:18,allowFallback:true});
 check('exact 3: no fallback', !r.appraiserFallback && r.best.length===3 && r.best.every(c=>c.beds===2&&c.baths===1));
 // cache v10 ($/sqft outlier screen orphans v9 renovated-flip picks)
-check('cache v10', R.cacheKeyFor('3122 Ruckle St').startsWith('v10:'));
+check('cache v10', R.cacheKeyFor('3122 Ruckle St').startsWith("v11:"));
 
 // --- Dec 10 additions: data-api + both-surface ranking + labels ---
 const fs=require('fs'); const path=require('path');

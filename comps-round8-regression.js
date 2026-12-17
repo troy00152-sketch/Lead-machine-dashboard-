@@ -82,7 +82,7 @@ const sale=(a,amt,b,ba,sq)=>({address:a,amount:amt,date:recent,beds:b,baths:ba,s
 
  // wiring
  const idx=fs.readFileSync(__dirname+'/index.html','utf8'),convHtml=fs.readFileSync(__dirname+'/conversations.html','utf8');
- ok(/ccGeminiCompsCacheV16shared/.test(idx)&&/ccGeminiCompsCacheV16shared/.test(convHtml),'browser cache V16 orphans withheld');
+ ok(/ccGeminiCompsCacheV17shared/.test(idx)&&/ccGeminiCompsCacheV17shared/.test(convHtml),'browser cache V16 orphans withheld');
  const gcSrc=fs.readFileSync(__dirname+'/netlify/functions/gemini-comps.js','utf8');
  ok(/geminiCreditState/.test(gcSrc)&&/county appraised value close-match/.test(gcSrc)&&/marketPoolGet/.test(gcSrc),'owned fallback wired');
  ok(!/buy.*credits|purchase.*credits/i.test(gcSrc),'no credit purchase in code');

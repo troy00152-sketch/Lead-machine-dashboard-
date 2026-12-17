@@ -47,7 +47,7 @@ const sale=(a,amt)=>({address:a,amount:amt,date:recent,beds:3,baths:1,sqft:1100,
  ok(read.arv===114900,'specs-known appraised-above never raises');
  // Wiring
  const gcSrc=fs.readFileSync(__dirname+'/netlify/functions/gemini-comps.js','utf8');
- ok(/'v10:' \+ day/.test(gcSrc),'server cache v10 orphans identical-pool payloads');
+ ok(/'v11:' \+ day/.test(gcSrc),'server cache v10 orphans identical-pool payloads');
  ok(/subjectCountyLegal\(subject\.address, event\)/.test(gcSrc)&&!/await legalPromise; \/\* started in parallel at block top \*\/\n    const sj/.test(gcSrc),'lockCachedPayload legal bug fixed');
  ok(/countyLegal\.lookup\([\s\S]{0,200}\}, null, event\)/.test(gcSrc),'county lookup gets event (cache/appraised stores)');
  const cl=fs.readFileSync(__dirname+'/netlify/functions/cc-county-legal.js','utf8');
@@ -56,10 +56,10 @@ const sale=(a,amt)=>({address:a,amount:amt,date:recent,beds:3,baths:1,sqft:1100,
  const idx=fs.readFileSync(__dirname+'/index.html','utf8');
  const conv=fs.readFileSync(__dirname+'/conversations.html','utf8');
  const pi=fs.readFileSync(__dirname+'/assets/property-intelligence.js','utf8');
- ok(/ccGeminiCompsCacheV16shared/.test(idx)&&/ccGeminiCompsCacheV16shared/.test(conv)&&/ccGeminiCompsCacheV16shared/.test(pi),'browser cache V16');
+ ok(/ccGeminiCompsCacheV17shared/.test(idx)&&/ccGeminiCompsCacheV17shared/.test(conv)&&/ccGeminiCompsCacheV17shared/.test(pi),'browser cache V16');
  ok(/adj \$/.test(conv)&&/adj \$/.test(idx),'adjusted amount displayed both surfaces');
  const api=fs.readFileSync(__dirname+'/netlify/functions/cc-conversations-api.js','utf8');
- ok(/recent-first CHUNKS, stop at first chunk/.test(api),'enrollment search chunked early-exit');
+ ok(/Round11 Apasra instant/.test(api),'enrollment search chunked early-exit');
  ok(/strong hit answers fast/.test(api)&&/body scan only when nothing found/.test(api),
     'search skips enrich/body scan on strong hit');
  console.log('comps-round10-regression: '+n+'/'+n+' pass');
