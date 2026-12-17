@@ -344,7 +344,38 @@ async function ccpFetchBoard(timeoutMs, fresh) {
 'use strict';
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 function pipeMoney(v){ var n=Number(v); return (!isFinite(n)||!n)?'':'$'+Math.round(n).toLocaleString('en-US'); }
-var PIPE = { board:null, market:'', query:'', loading:true, error:null, loadedAt:null };
+var PIPE = { board:null, market:'', query:'', loading:true, error:null, loadedAt:null, unified:[], unifiedQ:'' };
+/* Round9 all-surface search: Pipeline searched only board cards
+   (200 recent New Lead), so Terry Jackson showed 0 while
+   Conversations found him. Unified Conversations search (same
+   index) renders as a strip above the board. */
+var pipeSearchSeq = 0, pipeSearchTimer = null;
+function pipeUnifiedSearch(q){
+  var seq = ++pipeSearchSeq;
+  fetch('/.netlify/functions/cc-conversations-api?action=search&q=' + encodeURIComponent(q), { credentials:'include' })
+    .then(function(r){ return r.json().catch(function(){ return null; }); })
+    .then(function(d){
+      if(seq !== pipeSearchSeq) return;
+      PIPE.unified = ((d && d.threads) || []).filter(function(t){
+        var digits = String(t.phone || t.key || '').replace(/\D/g,'');
+        return digits && !(PIPE.board && PIPE.board.deals.some(function(x){
+          return String(x.phone||'').replace(/\D/g,'') === digits; }));
+      });
+      PIPE.unifiedQ = q;
+      renderBoard();
+    }).catch(function(){ /* board cards still answer */ });
+}
+function pipeUnifiedHtml(){
+  if(!PIPE.query.trim() || PIPE.unifiedQ !== PIPE.query.trim() || !PIPE.unified.length) return '';
+  return '<div class="empty" style="text-align:left;margin-bottom:10px"><b>' + PIPE.unified.length +
+    ' seller' + (PIPE.unified.length===1?'':'s') + ' found in Conversations</b> (not on a pipeline card yet):<br>' +
+    PIPE.unified.map(function(t){
+      var phone = String(t.phone || t.key || '');
+      var place = [t.address1 || t.address, t.city, t.state].filter(Boolean).join(', ');
+      return esc(t.name || phone) + (place ? ' · ' + esc(place) : '') +
+        ' · <a href="/conversations.html?thread=' + encodeURIComponent(phone) + '">Open thread →</a>';
+    }).join('<br>') + '</div>';
+}
 var PIPE_CARD_MAX = 60; /* per column paint cap — the rest counted, never hidden */
 
 function pipeVisibleDeals(){
@@ -454,7 +485,7 @@ function renderBoard(){
   var truncNote = pipeTruncationNote(PIPE.board.raw);
   if(truncNote) bits.push(truncNote);
   meta.textContent = bits.join(' · ');
-  board.innerHTML = '<div class="board">' +
+  board.innerHTML = pipeUnifiedHtml() + '<div class="board">' +
     PIPE.board.stages.map(function(s){ return pipeColumnHtml(s, deals); }).join('') + '</div>';
 }
 async function loadPipeline(fresh){
@@ -512,6 +543,10 @@ document.getElementById('pipeControls').addEventListener('click', function(ev){
 document.getElementById('pipeSearch').addEventListener('input', function(ev){
   PIPE.query = ev.target.value || '';
   renderBoard();
+  clearTimeout(pipeSearchTimer);
+  var q = PIPE.query.trim();
+  if(q.length >= 3) pipeSearchTimer = setTimeout(function(){ pipeUnifiedSearch(q); }, 350);
+  else { PIPE.unified = []; PIPE.unifiedQ = ''; }
 });
 document.getElementById('pipeRefresh').addEventListener('click', function(){ loadPipeline(true); });
 document.getElementById('board').addEventListener('change', function(ev){

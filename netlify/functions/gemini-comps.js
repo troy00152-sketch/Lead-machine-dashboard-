@@ -986,6 +986,54 @@ async function marketPoolWrite(event, anchors) {
     } catch (e) {}
   }
 }
+/* Round9 pool differentiation: same-ZIP pool priced EVERY fresh
+   Birmingham house at the identical lowest anchor ($114,900 live x4).
+   Pool anchors are adjusted to THIS subject before pricing: sqft
+   ($/sqft blend, capped), bed/bath steps, then reconciled toward
+   the subject's own county appraised value when that is lower
+   (geometric mean of the two indications — sales pool + county —
+   labeled, conservative, never raises above the pool read). */
+function adjustPoolAnchor(subject, a) {
+  let amt = +a.amount || 0; const notes = [];
+  if (subject && subject.sqft > 0 && a.sqft > 0 && Math.abs(a.sqft - subject.sqft) > 0.05 * subject.sqft) {
+    const ppsfImplied = (amt / a.sqft) * subject.sqft;
+    const blended = 0.5 * amt + 0.5 * ppsfImplied;
+    const capped = Math.max(0.65 * amt, Math.min(1.35 * amt, blended));
+    notes.push('sqft ' + a.sqft + '\u2192' + subject.sqft + ' adj');
+    amt = capped;
+  }
+  if (subject && subject.beds != null && a.beds != null && Number(subject.beds) !== Number(a.beds)) {
+    const d = Math.max(-2, Math.min(2, Number(subject.beds) - Number(a.beds)));
+    amt *= (1 + 0.04 * d); notes.push((d > 0 ? '+' : '') + d + 'bd adj');
+  }
+  if (subject && subject.baths != null && a.baths != null && Number(subject.baths) !== Number(a.baths)) {
+    const d = Math.max(-2, Math.min(2, Number(subject.baths) - Number(a.baths)));
+    amt *= (1 + 0.03 * d); notes.push((d > 0 ? '+' : '') + d + 'ba adj');
+  }
+  return { amount: Math.round(amt), notes };
+}
+function adjustPoolRead(subject, det, appraisedValue) {
+  if (!det || !(det.arv > 0) || !Array.isArray(det.best3) || !det.best3.length) return det;
+  const adj = det.best3.map(a => {
+    const r = adjustPoolAnchor(subject, a);
+    return Object.assign({}, a, { adjustedAmount: r.amount,
+      why: (a.why || 'verified sold comp') + (r.notes.length ? ' \u2014 pool-adjusted to subject (' + r.notes.join(', ') + ')' : '') });
+  });
+  const amts = adj.map(a => a.adjustedAmount).sort((x, y) => x - y);
+  let arv = amts[0]; const notes = [];
+  if (adj.some(a => a.adjustedAmount !== a.amount)) notes.push('sqft/bed/bath-adjusted to this house');
+  if (appraisedValue > 0 && appraisedValue < arv) {
+    arv = Math.round(Math.sqrt(arv * appraisedValue));
+    notes.push('reconciled toward county appraised $' + Math.round(appraisedValue).toLocaleString());
+  }
+  if (!notes.length) return det;
+  return Object.assign({}, det, { arv, arvLow: arv,
+    arvHigh: Math.max(arv, amts[amts.length - 1]), best3: adj, poolAdjusted: true,
+    basis: (det.basis || 'verified market pool') + ' \u2014 ' + notes.join('; ') +
+      ', LOW close-match, NOT stamped',
+    verify: (det.verify || []).concat(['Pool read adjusted to this subject (' +
+      notes.join('; ') + ') \u2014 not the raw ZIP anchor; LOW, NOT stamped, hand-check.']) });
+}
 async function marketPoolGet(event, subject, scope) {
   const store = compsCacheStore(event); if (!store) return [];
   const keys = subjectMarketKeys(subject).filter(k => scope === 'zip' ? k.startsWith('market:zip:') : k.startsWith('market:city:'));
@@ -1559,6 +1607,7 @@ exports.handler = async (event) => {
         return (d.arv > 0) ? d : null;
       };
       let owned = await tryPool('zip');
+      if (owned) owned = adjustPoolRead(subject, owned, cl && cl.appraisedValue);
       let ownedKind = owned ? 'same-ZIP verified market pool' : null;
       if (!owned && cl && cl.appraisedValue > 0) {
         const arvC = Math.round(cl.appraisedValue);
@@ -1572,7 +1621,7 @@ exports.handler = async (event) => {
             ') — numbers off the free county appraised value, LOW, NOT stamped; hand-check comps before offering.'] };
         ownedKind = 'county appraised value';
       }
-      if (!owned) { owned = await tryPool('city'); ownedKind = owned ? 'same-city verified market pool (WIDENED area)' : null; }
+      if (!owned) { owned = await tryPool('city'); if (owned) owned = adjustPoolRead(subject, owned, cl && cl.appraisedValue); ownedKind = owned ? 'same-city verified market pool (WIDENED area)' : null; }
       if (owned) {
         owned.closeMatchThin = true; owned.thin = true; owned.doNotStamp = true;
         owned.confidence = 'low'; owned.ownedFallback = ownedKind;
@@ -1776,4 +1825,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

@@ -1859,6 +1859,23 @@ async function ccSearchPipeline(q){
       return hit([a.name,a.title,a.address,ccpMarketLabel(a.market)], a.phone)
         && arr.findIndex(function(x){ return (x.phone||x.name)===(a.phone||a.name) && String(x.startTime)===String(a.startTime); }) === idx;
     }).slice(0, 8);
+  /* Round9 all-surface search: dashboard searched only pipeline-board
+     deals, so Terry Jackson (thread-only) found nothing here while
+     Conversations found him. Merge the unified Conversations search
+     (index + enrollment scan — same index every surface). */
+  if(q.trim().length >= 3){
+    try{
+      var sr = await fetch('/.netlify/functions/cc-conversations-api?action=search&q=' + encodeURIComponent(q), { credentials:'include' });
+      var sd = await sr.json().catch(function(){ return null; });
+      ((sd && sd.threads) || []).forEach(function(t){
+        var phone = String(t.phone || t.key || '');
+        if(sellers.some(function(d){ return String(d.phone||'').replace(/\D/g,'') === phone.replace(/\D/g,'') && phone; })) return;
+        sellers.push({ name:t.name || '', address:t.address1 || t.address || '', city:t.city || '',
+          state:t.state || '', zip:t.postalCode || '', phone:phone, stageId:'', market:t.market || '' });
+      });
+      sellers = sellers.slice(0, 12);
+    }catch(e){ /* board hits still answer */ }
+  }
   if(!sellers.length && !appts.length){ zone.innerHTML = ''; return false; }
   var h = '<div class="sec-title">🔍 "' + esc(q) + '" — sellers &amp; appointments</div>';
   if(sellers.length) h += '<div class="cards" style="margin-bottom:8px">' + sellers.map(function(d){
@@ -8664,7 +8681,7 @@ function geminiCacheKey(addr, repairs){
   const norm=String(addr||'').toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g,' ').replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/)
     .map(t=>({street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',place:'pl',court:'ct',north:'n',south:'s',east:'e',west:'w'})[t]||t)
     .filter(t=>['usa','nc','sc','fl','al','in','ga','oh','ky','tn','va','tx','carolina','florida','alabama','indiana','georgia','ohio','kentucky','tennessee','virginia','texas'].indexOf(t)<0).join('-');
-  return 'ccGeminiCompsCacheV14shared:' + day + ':' + norm + '|' + Math.round(Number(repairs)||0);
+  return 'ccGeminiCompsCacheV15shared:' + day + ':' + norm + '|' + Math.round(Number(repairs)||0);
 }
 function geminiCacheGet(addr, repairs){
   try{

@@ -1228,6 +1228,35 @@ function populateFilterOptions() {
   bw.value = bwCur;
 }
 
+/* Round9 all-surface search: Contacts searched only its loaded set,
+   so a thread-only seller (Terry Jackson) showed 0 while
+   Conversations found him. On a name/address search with no local
+   hit, merge the unified Conversations search rows (same index)
+   and re-render. Seq-guarded; never loops (merged rows hit). */
+var ctSearchSeq = 0, ctSearchInFlightQ = '';
+function ctUnifiedSearch(q) {
+  if (ctSearchInFlightQ === q) return;
+  ctSearchInFlightQ = q;
+  var seq = ++ctSearchSeq;
+  api('cc-conversations-api?action=search&q=' + encodeURIComponent(q), null, 15000)
+    .then(function (r) {
+      if (seq !== ctSearchSeq || !r || r.status !== 200 || !r.data) return;
+      var added = 0;
+      (r.data.threads || []).forEach(function (t) {
+        var phone = String(t.phone || t.key || '');
+        var digits = phone.replace(/\D/g, '');
+        if (!digits) return;
+        if (state.contacts.some(function (c) { return String(c.phone || '').replace(/\D/g, '') === digits; })) return;
+        state.contacts.push({ id: 'thread-' + digits, name: t.name || '', phone: phone,
+          email: t.email || '', address1: t.address1 || t.address || '', city: t.city || '',
+          state: t.state || '', postalCode: t.postalCode || '', tags: t.tags || [],
+          source: 'thread', stage: '', enrolledAt: t.lastAt || null });
+        added++;
+      });
+      ctSearchInFlightQ = '';
+      if (added) renderList();
+    }).catch(function () { ctSearchInFlightQ = ''; /* local set still answers */ });
+}
 function renderList() {
   var f = currentFilters();
   // A filter/search/smart-list change starts back at page 1; a
@@ -1240,6 +1269,7 @@ function renderList() {
   // the 100 rows below reach the DOM. Selection, select-all and CSV
   // export all read state.filtered / state.contacts, never the page.
   state.filtered = applyFilters(state.contacts, f, state.workflows);
+  if (!state.filtered.length && String(f.q || '').trim().length >= 3) ctUnifiedSearch(String(f.q).trim());
   var pg = ctPaginate(state.filtered, state.page, CT_PAGE_SIZE);
   state.page = pg.page;
   var body = document.getElementById('contactsBody');

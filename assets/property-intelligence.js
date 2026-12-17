@@ -586,7 +586,7 @@
       .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
       .map(function (t) { return ({ street:'st', avenue:'ave', road:'rd', drive:'dr', lane:'ln', place:'pl', court:'ct', north:'n', south:'s', east:'e', west:'w' })[t] || t; })
       .filter(function (t) { return ['usa','nc','sc','fl','al','in','ga','oh','ky','tn','va','tx','north','carolina','south','florida','alabama','indiana','georgia','ohio','kentucky','tennessee','virginia','texas'].indexOf(t) < 0; }).join('-');
-    return 'ccGeminiCompsCacheV14shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 30000);
+    return 'ccGeminiCompsCacheV15shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 30000);
   }
   function sharedHeadline(storage, addr) {
     if (!storage) return null;
@@ -808,7 +808,9 @@
           return '<p>⭐ #' + (i + 1) + ' ' + esc(x.address) + ' — <b>' + money(x.piPrice) + '</b> ' + esc(x.date || '') +
             ' · ' + esc(x.distance == null ? '—' : x.distance) + ' mi · ' + esc(x.beds == null ? '—' : x.beds) + '/' +
             esc(x.baths == null ? '—' : x.baths) + ' · ' + esc(x.sqft || '—') + 'sf<br><small>Why: ' + esc(x.piWhy) + '</small></p>';
-        }).join('') : '<p>No exact sold anchor even at widest search \u2014 ARV withheld, manual review. Active listings, non-exact and distressed sales never substituted.</p>') +
+        }).join('') : (ev.range && ev.range.est > 0
+          ? '<p>No exact sold anchor shown \u2014 underwriting below is the labeled close-match / headline read (see Confidence + Source), NOT withheld. Active listings, non-exact and distressed sales never substituted.</p>'
+          : '<p>No exact sold anchor even at widest search \u2014 ARV withheld, manual review. Active listings, non-exact and distressed sales never substituted.</p>')) +
         droppedHtml +
         '<h3>Underwriting</h3><div id="piMath"></div><p><small>Confidence: ' + esc(ev.confidence) + ' — ' +
         esc(ev.confidenceText) +
@@ -860,14 +862,30 @@
       q('piStreet').value = saved.fields.street || ''; q('piCity').value = saved.fields.city || '';
       q('piState').value = saved.fields.state || ''; q('piZip').value = saved.fields.zip || '';
       if (q('piCounty')) q('piCounty').value = saved.fields.county || '';
-      var _seed=seedHeadline([saved.fields.street,saved.fields.city].join(', ')); if(_seed){q('piArv').value=_seed.arv;saved.range=_seed.range;saved.arv=null;}
-      else if (saved.arv && Math.round(+saved.arv)%1000!==0) q('piArv').value = saved.arv;
-      if (saved.repairs != null) q('piRepairs').value = saved.repairs;
       var addr = [saved.fields.street, saved.fields.city, saved.fields.state, saved.fields.zip].filter(Boolean).join(', ');
-      g.__pi = { range: saved.range || {}, addr: addr, fields: saved.fields,
-                 confidence: saved.confidence, edited: !_seed };
+      /* Round9 restored-withheld: a saved edit with blank/rounded ARV
+         (or a withheld range) restored as Estimated/MAO/LAO withheld
+         on a FOUND house with a live headline. Restored panel prices
+         off the same headline every surface uses: seed -> shared
+         in-thread/guard headline -> saved range -> saved edit. No
+         headline anywhere = no restored panel (never withheld). */
+      var _seed=seedHeadline(addr);
+      var _prior=_seed || priorHeadline(s, addr);
+      var _range=(saved.range && (+saved.range.est>0||+saved.range.low>0)) ? saved.range : null;
+      var _arv=_prior ? _prior.arv
+        : _range ? Math.round(+_range.est||+_range.low)
+        : (saved.arv && Math.round(+saved.arv)%1000!==0 ? Math.round(+saved.arv) : 0);
+      if (!_arv) return; /* nothing established — blank panel, not withheld */
+      if (_prior && _prior.range) _range=_prior.range;
+      if (!_range) _range={low:_arv,est:_arv,high:_arv};
+      q('piArv').value=_arv;
+      if (saved.repairs != null) q('piRepairs').value = saved.repairs;
+      var _edited=!!(saved.arv && Math.round(+saved.arv)===_arv && !_prior);
+      g.__pi = { range: _range, addr: addr, fields: saved.fields,
+                 confidence: saved.confidence, edited: _edited };
       q('piOut').innerHTML = '<h3>Underwriting (restored)</h3><div id="piMath"></div>' +
-        '<p><small>Your edited ARV/repairs for ' + esc(addr) + ' restored after reload. ' +
+        '<p><small>' + (_edited ? 'Your edited ARV/repairs' : 'Established headline ARV (' + esc((_prior&&_prior.source)||'saved read') + ')') +
+        ' for ' + esc(addr) + ' restored after reload. ' +
         'Hit ANALYZE PROPERTY for fresh exact comps.</small></p>';
       g.piRecalc(false);
     } catch (e) {}
