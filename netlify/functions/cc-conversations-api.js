@@ -769,6 +769,26 @@ function searchHayHit(hay, rawQ) {
   if (h.indexOf(' ' + toks.join(' ') + ' ') !== -1) return true;
   return toks.every((t) => h.indexOf(t) !== -1);
 }
+/* Strong name hit (Dec 17 Apasra/Ya Chen full-name misses): the
+   query is the person's name — exact phrase, or every token a
+   WHOLE word of the name in any order ("Hayes, Apasra",
+   "Apasra M Hayes"), or one token that is a whole name word /
+   name-word prefix ("Apasra", "Ya"). Substring-only token hits
+   are WEAK: "Ya Chen" substring-matches "Yasmin Cheney" (ya in
+   yasmin, chen in cheney) and the old first-hit stop ended the
+   scan there, so the real Ya Chen later in the store was never
+   reached. Only a strong hit may stop the scan early. */
+function searchStrongName(name, rawQ) {
+  const toks = searchTokens(rawQ);
+  if (!toks.length || toks.some((t) => /\d/.test(t))) return false;
+  const words = searchTokens(name);
+  if (!words.length) return false;
+  if (words.join(' ').indexOf(toks.join(' ')) !== -1 &&
+      (' ' + words.join(' ') + ' ').indexOf(' ' + toks.join(' ') + ' ') !== -1) return true;
+  if (toks.every((t) => words.includes(t))) return true;
+  return toks.length === 1 && toks[0].length >= 2 &&
+    words.some((w) => w.startsWith(toks[0]));
+}
 async function searchEnrollmentsByName(event, rawQ, entriesByKey) {
   const out = [];
   try {
@@ -781,17 +801,28 @@ async function searchEnrollmentsByName(event, rawQ, entriesByKey) {
        in arbitrary order under a 15s deadline, and a timeout
        DISCARDED every hit found. Recent threads first (index lastAt),
        hits collected as found, partial results always returned. */
-    const lastAt = (k) => (entriesByKey && entriesByKey[k] && entriesByKey[k].lastAt) || 0;
+    /* Thread index keys are 11-digit E164 digits; some enrollment
+       records are keyed 10-digit. Canonicalize so recency sort,
+       index merge and row key all name the SAME thread — a
+       10-digit row beside its 11-digit thread is a duplicate
+       that opens nothing. */
+    const canon = (k) => (k.length === 10 ? '1' + k : k);
+    const lastAt = (k) => {
+      const e = entriesByKey && (entriesByKey[k] || entriesByKey[canon(k)]);
+      return (e && e.lastAt) || 0;
+    };
     keys.sort((a, b) => lastAt(b) - lastAt(a));
     const partial = [];
-    /* Round11 Apasra instant: chunked 200/2.5s-deadline scan made an
-       older thread wait chunk after chunk (0, then appears on retry).
-       Continuous parallel scan recent-first, stop taking new keys on
-       first hit, partial hits always returned inside 7s. */
-    let nextKey = 0, stopped = false;
+    /* Round11 Apasra instant: continuous parallel scan recent-first,
+       partial hits always returned inside 7s. Dec 17: only a STRONG
+       name hit stops the scan — a weak substring hit ("Yasmin
+       Cheney" for "Ya Chen") keeps scanning (2.5s grace past the
+       first weak hit) so the real full-name match is still found,
+       and strong rows rank ahead of weak ones. */
+    let nextKey = 0, stopped = false, weakStopAt = 0;
     const scan = Promise.all(Array.from({ length: Math.min(100, keys.length || 1) }, async () => {
       for (;;) {
-        if (stopped) return;
+        if (stopped || (weakStopAt && Date.now() > weakStopAt)) return;
         const i = nextKey++;
         if (i >= keys.length) return;
         const key = keys[i];
@@ -800,18 +831,22 @@ async function searchEnrollmentsByName(event, rawQ, entriesByKey) {
           if (!contact) continue;
           const hay = [contact.name, contact.address1, contact.city, contact.state, contact.apn, key].join(' ');
           if (!searchHayHit(hay, rawQ)) continue;
-          const base = (entriesByKey && entriesByKey[key]) || { key, phone: key, preview: '', lastAt: 0, unread: 0 };
-          const entry = Object.assign({}, base, { key });
+          const strong = searchStrongName(contact.name, rawQ);
+          const base = (entriesByKey && (entriesByKey[key] || entriesByKey[canon(key)])) ||
+            { key: canon(key), phone: canon(key), preview: '', lastAt: 0, unread: 0 };
+          const entry = Object.assign({}, base, { key: base.key || canon(key), _searchStrong: strong });
           applyEnrollmentContact(entry, contact);
           if (contact.apn && !entry.apn) entry.apn = contact.apn;
           partial.push(entry);
-          stopped = true; /* first hit: in-flight workers finish, no new keys */
+          if (strong) stopped = true; /* strong hit: in-flight workers finish, no new keys */
+          else if (!weakStopAt) weakStopAt = Date.now() + 2500;
         } catch (e) {}
       }
     }));
     await withDeadline(scan, 7000);
-    const rows = partial;
-    for (const r of rows) if (r && !out.some(x => x.key === r.key)) out.push(r);
+    partial.sort((a, b) => ((b._searchStrong ? 1 : 0) - (a._searchStrong ? 1 : 0)) ||
+      ((b.lastAt || 0) - (a.lastAt || 0)));
+    for (const r of partial) if (r && !out.some(x => x.key === r.key)) out.push(r);
   } catch (e) { /* fail-soft: index/body search still answers */ }
   return out;
 }
@@ -1826,7 +1861,10 @@ exports.handler = async (event) => {
       // the 120-char list preview. Bounded: index hits first (free),
       // then thread-record scan until 20 matches or 150 loads.
       const rawQ = cleanStr(params.q || body.q, 200).toLowerCase();
-      if (!rawQ || rawQ.length < 3) return ok({ threads: [], count: 0 });
+      /* 2-char NAME queries search too ("Ya" -> Ya Chen): the old
+         3-char floor made her unfindable by first name. */
+      if (!rawQ || rawQ.length < 2 || (rawQ.length < 3 && /\d/.test(rawQ)))
+        return ok({ threads: [], count: 0 });
       // Dec 2, 2026 — R3: search reads through the rebuild too — a
       // dead index must not make a known seller unfindable.
       const { index: idx } = await loadIndexWithRebuild(s);
@@ -1850,9 +1888,14 @@ exports.handler = async (event) => {
       const seen = new Set();
       for (const t of entries.slice().sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0))) {
         if (found.length >= 20) break;
-        if (hit(t)) { found.push(t); seen.add(t.key); }
+        if (hit(t)) { t._searchStrong = searchStrongName(t.name, rawQ); found.push(t); seen.add(t.key); }
       }
-      if (found.length < 20) {
+      /* Enrollment scan also runs when 20 weak index hits filled the
+         page but none is the named person — otherwise a full-name
+         search ("Apasra Hayes") could be crowded out by preview
+         substring hits and the real thread never surfaces. */
+      const nameLike = searchTokens(rawQ).every((t) => !/\d/.test(t));
+      if (found.length < 20 || (nameLike && !found.some((t) => t._searchStrong))) {
         /* Round7: direct enrollment name/address/APN scan — contact
            findable even when index name is blank, enrichment timed
            out, or the thread index entry is missing entirely. */
@@ -1860,8 +1903,12 @@ exports.handler = async (event) => {
         for (const t of entries) byKey[t.key] = t;
         const enrollHits = await searchEnrollmentsByName(event, rawQ, byKey);
         for (const t of enrollHits) {
-          if (found.length >= 20) break;
+          if (found.length >= 40) break; /* ranked + sliced to 20 below */
           if (!seen.has(t.key)) { found.push(t); seen.add(t.key); }
+          else if (t._searchStrong) {
+            const existing = found.find((x) => x.key === t.key);
+            if (existing) existing._searchStrong = true;
+          }
         }
       }
       if (!found.length && Date.now() - searchT0 < 5000) { /* round10 strong hit answers fast, no enrich scan */
@@ -1904,7 +1951,11 @@ exports.handler = async (event) => {
           if (hitT) { found.push(hitT); seen.add(hitT.key); }
         }
       }
-      found.sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+      /* Strong name hit first (Enter opens the top row — it must be
+         the person named, not the newest substring hit), then newest. */
+      found.sort((a, b) => ((b._searchStrong ? 1 : 0) - (a._searchStrong ? 1 : 0)) ||
+        ((b.lastAt || 0) - (a.lastAt || 0)));
+      if (found.length > 20) found.length = 20;
       // Name/address enrichment, same as the threads action
       // (Dec 2, 2026 — R2: parallel batches of 50, not 10); a missing
       // enrollment leaves the entry as-is.
@@ -1915,7 +1966,7 @@ exports.handler = async (event) => {
         return true;
       });
       const searchStars = (await readJson(s, 'stars').catch(() => null)) || {};
-      for (const t of found) t.starred = !!searchStars[t.key];
+      for (const t of found) { t.starred = !!searchStars[t.key]; delete t._searchStrong; }
       return ok({ threads: found, count: found.length });
     }
 
@@ -2631,6 +2682,7 @@ exports._test = {
   loadEnrollmentContact,
   searchTokens,
   searchHayHit,
+  searchStrongName,
   searchEnrollmentsByName,
   extractAddressFromMessages,
   applyEnrollmentContact,

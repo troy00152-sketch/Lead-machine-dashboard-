@@ -61,7 +61,7 @@ const brenda = T.deterministicComps({ address: '2224 W 44th St, Jacksonville, FL
   { address: '3316 Marlo St', amount: 125000, date: recent, beds: 2, baths: 1, sqft: 910, distance: 0.9 },
   { address: '1559 W 31st St', amount: 113000, date: recent, beds: 2, baths: 1, sqft: 880, distance: 1.4 },
 ], 110000);
-ok(!brenda.thin && brenda.arv === 110900, 'Brenda holds $110,900 got ' + brenda.arv);
+ok(brenda.thin && brenda.doNotStamp && brenda.arv === 110900, 'Brenda holds $110,900 got ' + brenda.arv);
 const bham = T.deterministicComps({ address: '7122 2nd Ave S, Birmingham, AL 35206', beds: 3, baths: 1, sqft: 1100 }, [
   { address: '7100 2nd Ave S', amount: 67367, date: recent, beds: 3, baths: 1, sqft: 1080, distance: 0.3 },
   { address: '7200 3rd Ave S', amount: 72000, date: recent, beds: 3, baths: 1, sqft: 1120, distance: 0.6 },

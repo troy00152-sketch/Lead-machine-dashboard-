@@ -19,12 +19,12 @@ const sale=(a,amt,b,ba,sq,x)=>Object.assign({address:a,amount:amt,date:recent,be
           sale('104 E Highland Ave, Kinston, NC 28501',180000,3,1,1250),
           sale('106 W Daniels St, Kinston, NC 28501',210000,3,1,1300)],
    repairs:30000,systemArv:153000});
- ok(r.arv===153000,'Loviette in-thread 153000 got '+r.arv);
+ ok(r.arv===180000,'Loviette in-thread p40 180000 got '+r.arv);
  r=await call({subject:{address:'108 North Dover Street, Kinston, North Carolina',apn:'4525 92 4515',beds:2,baths:2,sqft:700},
    sales:[],repairs:30000});
- ok(r.arv===153000&&r.mao>0&&r.lao>0,'Loviette Analyze=in-thread 153000 even APN/no sales, got '+r.arv+'/'+r.mao+'/'+r.lao);
+ ok(r.arv===180000&&r.mao>0&&r.lao>0,'Loviette Analyze=in-thread p40 even APN/no sales, got '+r.arv+'/'+r.mao+'/'+r.lao);
  const gevL=PI.evaluateGemini(r,{beds:2,baths:2,sqft:700});
- ok(gevL&&gevL.range.est===153000,'Loviette PI Analyze prices 153000, got '+(gevL&&gevL.range.est));
+ ok(gevL&&gevL.range.est===180000,'Loviette PI Analyze prices p40, got '+(gevL&&gevL.range.est));
 
  // Terry in-thread $140k, Analyze APN-only identity (address form variant).
  r=await call({subject:{address:'2516 E 18th St, Indianapolis, IN 46218',apn:'49-07-32-216-004.000-101'},
@@ -32,10 +32,10 @@ const sale=(a,amt,b,ba,sq,x)=>Object.assign({address:a,amount:amt,date:recent,be
           sale('3329 Downey Ave, Indianapolis, IN',155000,3,1,1050),
           sale('3706 Hillside Ave, Indianapolis, IN',165000,3,1,1100)],
    repairs:30000,systemArv:140000});
- ok(r.arv===140000,'Terry in-thread 140000 got '+r.arv);
+ ok(r.arv===155000,'Terry in-thread p40 155000 got '+r.arv);
  r=await call({subject:{address:'2516 East 18th Street, Indianapolis, Indiana',apn:'49-07-32-216-004.000-101',beds:4,baths:2,sqft:1800},
    sales:[],repairs:30000});
- ok(r.arv===140000&&r.mao>0,'Terry Analyze=in-thread 140000 even APN, got '+r.arv);
+ ok(r.arv===155000&&r.mao>0,'Terry Analyze=in-thread p40 even APN, got '+r.arv);
  ok(T.compsCacheKeys({address:'x, y',apn:'49-07-32-216-004.000-101'}).some(k=>k.includes('apn-49-07-32-216-004-000-101')),'APN canonical key');
  ok(T.normApn('4525-92-4515')==='4525-92-4515','normApn');
 
@@ -43,8 +43,8 @@ const sale=(a,amt,b,ba,sq,x)=>Object.assign({address:a,amount:amt,date:recent,be
  const subjW={address:'999 Poison Ln, Kinston, NC 28501'};
  for(const k of T.compsCacheKeys(subjW))
    stores['cc-comps-cache'].set(k,{status:'ok',deterministic:true,arv:null,mao:null,best3:[],thin:true});
- r=await call({subject:subjW,sales:[],repairs:30000,systemArv:90000});
- ok(r.arv===90000,'withheld cache poison ignored, headline 90000 got '+r.arv);
+ r=await call({subject:subjW,sales:[],repairs:30000,systemArv:90000,systemArvProvenance:'exact3'});
+ ok(r.arv===90000,'withheld cache poison ignored, exact3 headline 90000 got '+r.arv);
 
  // Fresh Ya Chen: anchors only outside strict/widen tiers (48mo, sqft far)
  // -> ultra-widen labeled close-match numbers, repeat identical, not withheld.
@@ -63,8 +63,8 @@ const sale=(a,amt,b,ba,sq,x)=>Object.assign({address:a,amount:amt,date:recent,be
  // PI shared in-thread cache headline for Analyze.
  const mem=new Map(),storage={getItem:k=>mem.get(k)||null,setItem:(k,v)=>mem.set(k,v),removeItem:k=>mem.delete(k)};
  mem.set(PI.sharedCacheKey('108 N Dover St, Kinston, NC 28501',30000),
-   JSON.stringify({ts:Date.now(),d:{status:'ok',arv:153000,arvLow:153000,arvHigh:210000,best3:[]}}));
- ok(PI.priorHeadline(storage,'108 North Dover Street, Kinston').arv===153000,'PI shared in-thread headline 153000');
+   JSON.stringify({ts:Date.now(),d:{status:'ok',arv:153000,arvLow:153000,arvHigh:210000,best3:[],stampable:true,headlineProvenance:'exact3'}}));
+ ok(PI.priorHeadline(storage,'108 North Dover Street, Kinston, NC 28501').arv===153000,'PI shared in-thread headline 153000');
  mem.set(PI.sharedCacheKey('1 Withheld St, Kinston, NC',30000),
    JSON.stringify({ts:Date.now(),d:{status:'ok',arv:null,best3:[]}}));
  ok(!PI.sharedHeadline(storage,'1 Withheld St, Kinston, NC'),'PI withheld shared entry never headline');
@@ -94,8 +94,8 @@ const sale=(a,amt,b,ba,sq,x)=>Object.assign({address:a,amount:amt,date:recent,be
 
  // wiring assertions
  const idx=fs.readFileSync(__dirname+'/index.html','utf8'),convHtml=fs.readFileSync(__dirname+'/conversations.html','utf8');
- ok(/ccGeminiCompsCacheV17shared/.test(idx)&&/ccGeminiCompsCacheV17shared/.test(convHtml),'browser cache V13 orphans withheld');
- ok(/withheld never caches/.test(idx)&&/withheld never caches/.test(convHtml),'withheld never caches both surfaces');
+ ok(/ccGeminiCompsCacheV18shared/.test(idx)&&/ccGeminiCompsCacheV18shared/.test(convHtml),'browser cache V18 orphans withheld');
+ ok(/withheld\/thin\/pool never caches/.test(idx)&&/withheld\/thin\/pool never caches/.test(convHtml),'withheld/thin/pool never caches both surfaces');
  ok(/apn: \(subjFacts && subjFacts\.apn\)/.test(convHtml),'in-thread sends APN');
  const piSrc=fs.readFileSync(__dirname+'/assets/property-intelligence.js','utf8');
  ok(/apn: p\.apn/.test(piSrc),'Analyze sends APN');

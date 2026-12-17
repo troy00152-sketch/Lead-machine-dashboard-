@@ -1827,6 +1827,12 @@ function threadMatchesQuery(t, rawQ) {
   if (!q && qDigits.length < 3) return true;
   var hayNorm = threadSearchHay(t).replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (q && hayNorm.indexOf(q) !== -1) return true;
+  /* Full-name token match (Dec 17 Apasra/Ya Chen): phrase-only
+     missed "Apasra Hayes" against "Hayes, Apasra" / "Apasra M
+     Hayes" in the loaded list, so the client merge could not
+     rescue a server miss. Every query token present, any order —
+     same predicate as the server's searchHayHit. */
+  if (q && q.split(' ').every(function (tok) { return hayNorm.indexOf(tok) !== -1; })) return true;
   if (qDigits.length >= 3) {
     var phoneDigits = String(t.phone || '').replace(/\D/g, '');
     if (phoneDigits.indexOf(qDigits) !== -1) return true;
@@ -1859,7 +1865,19 @@ function mergeSearchResults(serverThreads, boxQ) {
   }
   (serverThreads || []).forEach(add);
   clientSearchMatches(boxQ).forEach(add);
-  merged.sort(function (a, b) { return (b.lastAt || 0) - (a.lastAt || 0); });
+  /* Dec 17: strong name match first, server rank preserved inside
+     each group (stable sort) — recency re-sort buried the named
+     person under newer substring hits and Enter opened the wrong
+     thread. Strong = every query token a whole word of the name. */
+  var toks = String(boxQ || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+  function strong(t) {
+    if (!toks.length || toks.some(function (x) { return /\d/.test(x); })) return 0;
+    var words = String((t && t.name) || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+    if (toks.every(function (x) { return words.indexOf(x) !== -1; })) return 1;
+    return (toks.length === 1 && toks[0].length >= 2 &&
+      words.some(function (w) { return w.indexOf(toks[0]) === 0; })) ? 1 : 0;
+  }
+  merged.sort(function (a, b) { return strong(b) - strong(a); });
   return merged;
 }
 function visibleThreads() {
@@ -1881,6 +1899,9 @@ function visibleThreads() {
   // lastAt). The SLA sorts are disabled in the menu and never reach
   // this switch.
   var mode = state.sortMode || 'latest-all';
+  /* Dec 17: during search keep the ranked order (strong name hit
+     first) — the list sort re-buried it under newer weak hits. */
+  if (state.searchActive) mode = 'search-rank';
   // SLA sorts (Dec 1, 2026 — one-clean-fix): enabled by an SLA in
   // Settings. Longest overdue first = smallest due time first, unread
   // (SLA-relevant) always ahead of read; Next target = earliest due
@@ -1892,7 +1913,7 @@ function visibleThreads() {
       var aDue = slaDueAt(a), bDue = slaDueAt(b);
       return aDue - bDue;
     });
-  } else {
+  } else if (mode !== 'search-rank') {
     tabbed.sort(function (a, b) {
       var manual = mode.indexOf('manual') !== -1;
       var am = manual ? ((a.lastManualAt || 0) || (a.lastAt || 0)) : (a.lastAt || 0);
@@ -2148,7 +2169,7 @@ async function loadThreadsInner(opts) {
   var myGen = (state.listGen = (state.listGen || 0) + 1);
   var myMarket = state.market || '';
   var boxQ = (document.getElementById('searchBox').value || '').trim();
-  if (boxQ.length >= 3) {
+  if (boxQ.length >= 3 || (boxQ.length === 2 && !/\d/.test(boxQ))) { /* "Ya" searches */
     var sdata = await api('?action=search&q=' + encodeURIComponent(boxQ));
     if (isStaleListResponse(myGen, myMarket)) return false;
     if ((document.getElementById('searchBox').value || '').trim() !== boxQ) return; // a newer query owns the box
@@ -2160,7 +2181,10 @@ async function loadThreadsInner(opts) {
     // phase) or threads past its 150-thread body scan; the client
     // filter over the loaded enriched list can. A server 0 used to
     // wipe the list, and the 30 s tick re-wiped it every 30 s.
-    state.threads = filterThreadsForMarket(mergeSearchResults(Array.isArray(sdata.threads) ? sdata.threads : [], boxQ), myMarket);
+    // Dec 17: search is ALL-market — a name search under the
+    // Indianapolis chip must still find Apasra (Birmingham); the
+    // market filter was silently dropping the found row.
+    state.threads = mergeSearchResults(Array.isArray(sdata.threads) ? sdata.threads : [], boxQ);
     state.listMarket = myMarket; state.listLoading = false;
     renderThreads();
     return true;
@@ -2708,6 +2732,12 @@ function dossierNumbers() {
 function dossierSection() {
   var d = state.dossier || {};
   var addr = dossierAddress();
+  /* Stale-house guard: a brief/timeline keyed to another phone+address
+     never renders under this contact (switch mid-load, cached open). */
+  var dossierKey = ((state.selectedThread || {}).phone || '') + '|' + addr;
+  if ((d.key && d.key !== dossierKey) || (d.briefKey && d.briefKey !== dossierKey)) {
+    d = Object.assign({}, d, { events: null, brief: null, error: '', busy: false, briefBusy: false });
+  }
   var html = '<details class="panel-folder" open><summary>🧠 AI Pre-Call &amp; Dispo Brief</summary><div class="panel-folder-body">';
   if (!addr) {
     html += '<div class="note">No property address on this contact yet — add it below and the dossier builds itself.</div>';
@@ -2776,16 +2806,24 @@ async function loadDossier() {
 async function loadDossierBrief() {
   var t = state.selectedThread; if (!t) return;
   var addr = dossierAddress(); if (!addr) return;
+  var briefKey = (t.phone || '') + '|' + addr;
+  var dossierRef = state.dossier;
+  state.dossier.briefKey = briefKey;
   state.dossier.briefBusy = true; state.dossier.error = '';
   renderContactPanel();
+  function briefCurrent() {
+    return state.dossier === dossierRef && state.selectedThread && state.selectedThread.phone === t.phone
+      && dossierAddress() === addr;
+  }
   try {
     var data = await dossierFetch('', { action: 'brief', address: addr, phone: t.phone || '', numbers: dossierNumbers() });
+    if (!briefCurrent()) return; /* switched house mid-brief — drop it */
     state.dossier.brief = data.brief || null;
     if (!state.dossier.events) loadDossier();
   } catch (e) {
-    state.dossier.error = e.message || String(e);
+    if (briefCurrent()) state.dossier.error = e.message || String(e);
   } finally {
-    state.dossier.briefBusy = false; renderContactPanel();
+    if (briefCurrent()) { state.dossier.briefBusy = false; renderContactPanel(); }
   }
 }
 async function saveDossierNote() {
@@ -2796,6 +2834,7 @@ async function saveDossierNote() {
   try {
     await dossierFetch('', { action: 'note', address: dossierAddress(), phone: t.phone || '', market: t.market || '', body: body });
     toast('Dossier note saved — alert sent to you.');
+    if (!state.selectedThread || state.selectedThread.phone !== t.phone) return;
     state.dossier.events = null; state.dossier.key = null;
     loadDossier();
   } catch (e) { toast('Note failed: ' + (e.message || e)); }
@@ -2810,6 +2849,7 @@ function dossierSendAudio(blob) {
     try {
       await dossierFetch('', { action: 'voice-memo', address: dossierAddress(), phone: t ? t.phone : '', audioBase64: b64, mimeType: blob.type || 'audio/webm' });
       toast('Voice note saved — proposed numbers await your approval.');
+      if (!t || !state.selectedThread || state.selectedThread.phone !== t.phone) return;
       state.dossier.events = null; state.dossier.key = null; loadDossier();
     } catch (e) { toast('Voice note failed: ' + (e.message || e)); }
   };
@@ -2834,6 +2874,7 @@ async function decideVoiceNote(id, decision) {
   try {
     await dossierFetch('', { action: 'voice-decide', address: dossierAddress(), id: id, decision: decision });
     toast('Voice note ' + decision + 'd.');
+    if (!state.selectedThread || state.selectedThread.phone !== t.phone) return;
     state.dossier.events = null; state.dossier.key = null; loadDossier();
   } catch (e) { toast('Decision failed: ' + (e.message || e)); }
 }
@@ -3059,6 +3100,7 @@ function panelPricing() {
    and a manual save sends none of them (stored facts stay put). */
 async function savePanelFields(facts, pricingOverride) {
   var t = state.selectedThread;
+  var savePhone = t ? t.phone : null;
   var msg = document.getElementById('panelFieldsMsg');
   if (!t || !t.phone) { if (msg) msg.textContent = 'No conversation selected.'; return; }
   function v(id) { var el = document.getElementById(id); return el ? el.value : ''; }
@@ -3101,6 +3143,11 @@ async function savePanelFields(facts, pricingOverride) {
     var data = null;
     try { data = await res.json(); } catch (e) { data = null; }
     if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || ('Save failed (HTTP ' + res.status + ').'));
+    /* Switched contact while the save was out: the server write went to
+       savePhone (correct), but merging cf into state.selectedContact now
+       would stamp the OLD house's legal/APN/pricing onto the NEW contact
+       panel. Drop the local merge + render entirely. */
+    if (!state.selectedThread || state.selectedThread.phone !== savePhone) return;
     // Keep the panel's own copy in sync so the 30s refresh shows the
     // saved values instead of the pre-save ones.
     var c = state.selectedContact || {};
@@ -3120,9 +3167,10 @@ async function savePanelFields(facts, pricingOverride) {
     // (created:true) says so plainly.
     notes.push('Saved.' + (data.created ? ' New Command Center record created.' : ''));
   } catch (e) {
-    if (msg) msg.textContent = 'Could not save the fields: ' + (e.message || 'unknown error');
+    if (msg && state.selectedThread && state.selectedThread.phone === savePhone) msg.textContent = 'Could not save the fields: ' + (e.message || 'unknown error');
     return;
   }
+  if (!state.selectedThread || state.selectedThread.phone !== savePhone) return;
   if (msg) msg.textContent = notes.join(' ');
   renderContactPanel();
 }
@@ -3346,6 +3394,8 @@ async function runOpenRouter(action) {
   // 2026): five rapid Draft LOI taps fired five overlapping calls
   // and the panel showed a different answer per click.
   if (state.openrouter && state.openrouter.busy) return;
+  var assistPhone = state.selectedThread ? state.selectedThread.phone : null;
+  var assistSeq = (typeof assistRunSeq !== 'undefined') ? ++assistRunSeq : 0;
   var text = threadText();
   if (!text) { toast('No messages in this thread yet.'); return; }
   // The answering model rides in state like offerPrice/offerTerms:
@@ -3371,6 +3421,8 @@ async function runOpenRouter(action) {
     });
     var data = {};
     try { data = await r.json(); } catch (e) { data = {}; }
+    if ((typeof assistRunSeq !== 'undefined' && assistSeq !== assistRunSeq)
+        || !state.selectedThread || state.selectedThread.phone !== assistPhone) return;
     if (data.status === 'ok') {
       var resultText = data.result || '';
       if (action === 'draft') resultText = sanitizeDraftText(resultText);
@@ -3381,8 +3433,13 @@ async function runOpenRouter(action) {
       state.openrouter = { busy: false, status: 'error', text: data.error || 'Deep read request failed — try again in a moment.', model: (state.openrouter && state.openrouter.model) || '', provider: (state.openrouter && state.openrouter.provider) || '', offerPrice: (state.openrouter && state.openrouter.offerPrice) || '', offerTerms: (state.openrouter && state.openrouter.offerTerms) || '' };
     }
   } catch (e) {
+    if ((typeof assistRunSeq !== 'undefined' && assistSeq !== assistRunSeq)
+        || !state.selectedThread || state.selectedThread.phone !== assistPhone) return;
     state.openrouter = { busy: false, status: 'error', text: 'Deep read request failed — try again in a moment.', model: (state.openrouter && state.openrouter.model) || '', provider: (state.openrouter && state.openrouter.provider) || '', offerPrice: (state.openrouter && state.openrouter.offerPrice) || '', offerTerms: (state.openrouter && state.openrouter.offerTerms) || '' };
   }
+  /* Switched thread mid-assist: this answer belongs to the old thread. */
+  if ((typeof assistRunSeq !== 'undefined' && assistSeq !== assistRunSeq)
+      || !state.selectedThread || state.selectedThread.phone !== assistPhone) return;
   renderContactPanel();
 }
 /* ---- Panel comps — Run comps from inside the conversation (Dec 2,
@@ -3403,6 +3460,35 @@ async function runOpenRouter(action) {
    state.panelComps (like openrouter) so the 30 s refresh re-renders
    it instead of wiping it; a thread switch mid-run abandons the
    stamp — a run never writes another thread's contact. */
+/* STALE-HOUSE GUARD (Dec 17, 2026): every panel async run carries a
+   request token + runPhone + street key. Switching contact/address
+   bumps the token and resets the house panels immediately, and the
+   render path refuses a result whose phone/street is not the open
+   house — a slow Gemini/comps/brief answer for the previous house
+   can never render (or stamp) under the new one. */
+var panelRunSeq = 0;
+var assistRunSeq = 0;
+function panelStreetKey(addr) {
+  var street = String(addr || '').split(',')[0].toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
+    .map(function (t) { return ({ street: 'st', avenue: 'ave', road: 'rd', drive: 'dr', lane: 'ln', place: 'pl', court: 'ct', boulevard: 'blvd', north: 'n', south: 's', east: 'e', west: 'w' })[t] || t; })
+    .join(' ');
+  return street;
+}
+function panelCompsStale(g, addr) {
+  if (!g) return true;
+  var t = state.selectedThread;
+  if (g.runPhone && t && g.runPhone !== t.phone) return true;
+  if (g.address && addr && panelStreetKey(g.address) !== panelStreetKey(addr)) return true;
+  return false;
+}
+function resetPanelHouseState() {
+  panelRunSeq++;
+  assistRunSeq++;
+  state.panelComps = freshPanelComps();
+  state.dossier = { key: null, busy: false, briefBusy: false, events: null, brief: null, briefKey: null, error: '', showTimeline: true };
+  state.openrouter = { busy: false, status: null, text: '', model: '', provider: '', offerPrice: '', offerTerms: '' };
+}
 function freshPanelComps() {
   // REPAIRS DEFAULT $30,000 (Dec 5, 2026, Troy: $30,000 on EVERY deal
   // unless he says otherwise). A fresh panel run prices MAO/LAO off
@@ -3659,7 +3745,8 @@ function panelCompsAllRows(g) {
     if (r.reason && !r.starred) label += ' · ' + r.reason;
     return '<div class="panel-comps-row"' + (r.starred ? ' style="background:rgba(46,204,113,0.12);border-radius:6px;padding:2px 6px"' : '') + '>' +
       '<span style="font-weight:700">' + (r.starred ? '⭐ ' : '') + esc(r.address) + '</span>' +
-      '<span><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b></span>' +
+      '<span><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b>' +
+      (r.adjustedAmount != null ? ' <span style="color:#e6a200;font-weight:700">→ adjustedAmount $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</span>' +
       '<span style="color:var(--muted);font-size:12px">' + esc(panelCompsReason(r)) + ' · ' + esc(label) + '</span></div>';
   }).join('');
   return html;
@@ -3668,7 +3755,7 @@ function panelCompsBestRows(g) {
   return (g.best || []).map(function (r, i) {
     return '<div class="panel-comps-row"><span style="font-weight:800;color:var(--green)">⭐ #' + (i + 1) + '</span>' +
       '<span style="font-weight:700">' + esc(r.address) + '</span>' +
-      '<span><b>$' + Number(r.amount).toLocaleString() + '</b>' + (r.adjustedAmount != null ? ' <span style="color:#e6a200;font-weight:700">→ adj $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</span>' +
+      '<span><b>$' + Number(r.amount).toLocaleString() + '</b>' + (r.adjustedAmount != null ? ' <span style="color:#e6a200;font-weight:700">→ adjustedAmount $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</span>' +
       '<span style="color:var(--muted);font-size:12px">' + esc(panelCompsReason(r)) + (r.sqftAdjustment ? ' · sqft adj ' + (r.sqftAdjustment > 0 ? '+' : '−') + '$' + Math.abs(r.sqftAdjustment).toLocaleString() : '') + '</span></div>';
   }).join('');
 }
@@ -3706,9 +3793,13 @@ function panelFrontierLoad() {
   var m = String(addr).match(/\b(\d{5})\b/); var zip = m ? m[1] : '';
   box.textContent = 'Checking buyer demand…';
   fetch('/.netlify/functions/cc-frontier-api?action=state&zip=' + encodeURIComponent(zip)).then(function(r){return r.json();}).then(function(d){
+    if (box.isConnected === false) return; /* panel re-rendered for another house */
+    var curAddr = ''; try { curAddr = panelCompsAddress() || ''; } catch (e) {}
+    var curZip = (String(curAddr).match(/\b(\d{5})\b/) || [])[1] || '';
+    if (curZip && zip && curZip !== zip) return;
     var L = d.liquidity || {};
     box.innerHTML = '🏠 Buyer demand, ZIP ' + esc(L.zip || zip || '—') + ': ' + (L.calibratedPpsf ? '<b>$' + L.calibratedPpsf + '/sqft</b> from real sales' : 'no recorded closings, bids or sales yet') + ' · based on ' + (L.sampleSize || 0) + ' records<br>🏛️ Title: unknown until checked — never treat it as clear. <a href="/frontier.html" target="_blank" rel="noopener">More market details ↗</a>';
-  }).catch(function(e){ box.textContent = 'Buyer demand could not load right now.'; });
+  }).catch(function(e){ if (box.isConnected !== false) box.textContent = 'Buyer demand could not load right now.'; });
 }
 /* GEMINI SECOND READER (Dec 11, 2026 — Troy: "Build Gemini with the
    tighter handoff so it can actually [pull live data]... ARV very,
@@ -3765,21 +3856,24 @@ function panelGeminiHtml(g) {
   if (d.distressedRead) html += '<div class="panel-comps-note">Distressed/as-is read: ' + esc(d.distressedRead) + '</div>';
   if (d.unsafe) html += '<div class="panel-comps-warn">⚠️ ' + esc(d.unsafe) + '</div>';
   html += (d.best3 || []).map(function (b, i) {
+    var adjNote = (b.adjustmentNotes && b.adjustmentNotes.length) ? b.adjustmentNotes.join('; ') : '';
     return '<div class="panel-comps-row"><span style="font-weight:800;color:var(--green)">⭐ #' + (i + 1) + '</span>'
-      + '<span style="font-weight:700">' + esc(b.address) + '</span><span><b>' + money(b.amount) + '</b></span>'
-      + (b.why ? '<span style="color:var(--muted);font-size:12px">' + esc(b.why) + '</span>' : '') + '</div>';
+      + '<span style="font-weight:700">' + esc(b.address) + '</span><span><b>' + money(b.amount) + '</b>'
+      + (b.adjustedAmount != null ? ' <span style="color:#e6a200;font-weight:700">→ adjustedAmount ' + money(b.adjustedAmount) + '</span>' : '') + '</span>'
+      + ((b.why || adjNote) ? '<span style="color:var(--muted);font-size:12px">' + esc([b.why || '', adjNote].filter(Boolean).join(' · ')) + '</span>' : '') + '</div>';
   }).join('');
   if ((d.excluded || []).length) {
     html += '<div class="panel-comps-note">Excluded: ' + d.excluded.map(function (x) { return esc(x.address) + ' (' + esc(x.reason) + ')'; }).join(' · ') + '</div>';
   }
   if (d.read) html += '<div class="panel-comps-note">' + esc(d.read) + '</div>';
   if ((d.verify || []).length) html += '<div class="panel-comps-note">Verify: ' + d.verify.map(esc).join(' · ') + '</div>';
-  /* Money rule, one copy everywhere: 3+ verified anchors stamp the
-     contact; 1-2 close-match/thin is screen-only, never stamped,
-     contact fields unchanged. Legal/APN found always fills fields. */
-  html += '<div class="panel-comps-note">' + ((d.doNotStamp || (d.anchorCount != null && d.anchorCount < 3))
-    ? 'Screen-only ' + (d.headlineHeld ? 'headline-lock' : d.closeMatchThin ? 'close-match' : 'widened/thin') + ' read — NOT stamped. Contact ARV/MAO/LAO unchanged; hand-check before offering. Money stamps only on an exact 3-anchor close set.'
-    : 'Money rule: exact 3-anchor close set stamps ARV/MAO/LAO on this contact.') + '</div></div>';
+  /* Money rule P0, one copy everywhere: ONLY stampable===true
+     (exact3/Troy) stamps the contact. doNotStamp/thin/pool/widened
+     never stamp — anchorCount>=3 alone is NOT a stamp. Legal/APN
+     found always fills fields. */
+  html += '<div class="panel-comps-note">' + (d.stampable !== true
+    ? 'Screen-only ' + (d.headlineHeld ? 'headline-lock' : d.closeMatchThin ? 'close-match' : 'widened/thin/pool') + ' read — NOT stamped. Contact ARV/MAO/LAO unchanged; hand-check before offering. Money stamps only when stampable (exact3/Troy).'
+    : 'Money rule: stampable exact3/Troy read stamps ARV/MAO/LAO on this contact.') + '</div></div>';
   return html;
 }
 
@@ -3788,28 +3882,29 @@ function panelGeminiHtml(g) {
    per address+repairs this session, never 165/171/175K by button. */
 function panelGeminiCacheKeyV2(addr, repairs){
   /* Same-day first read wins in-browser too (Dec 17 Welverly flip):
-     thin/close-match cached, address normalized (ZIP/suffix/state
-     form must not split identity), ET day not UTC. */
+     thin/close-match cached, address normalized, ET day not UTC.
+     V18: ZIP stays in the identity — same street in 35218 vs 35211
+     is a different house and must never share a cached read. */
   var day = '';
   try { day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
   catch (e) { day = new Date().toISOString().slice(0, 10); }
-  var norm = String(addr || '').toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g, ' ')
+  var norm = String(addr || '').toLowerCase() /* ZIP kept in identity (V18) */
     .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
     .map(function (t) { return ({ street:'st', avenue:'ave', road:'rd', drive:'dr', lane:'ln', place:'pl', court:'ct', north:'n', south:'s', east:'e', west:'w' })[t] || t; })
-    .filter(function (t) { return ['usa','nc','sc','fl','al','in','ga','oh','ky','tn','va','tx','carolina','florida','alabama','indiana','georgia','ohio','kentucky','tennessee','virginia','texas'].indexOf(t) < 0; }).join('-');
-  return 'ccGeminiCompsCacheV17shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 0);
+    .filter(function (t) { return ['usa','nc','sc','fl','al','in','ga','oh','ky','tn','va','tx','north','carolina','south','florida','alabama','indiana','georgia','ohio','kentucky','tennessee','virginia','texas'].indexOf(t) < 0; }).join('-');
+  return 'ccGeminiCompsCacheV18shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 0);
 }
 function panelGeminiCacheGet(addr, repairs){
   try{
     var raw = localStorage.getItem(panelGeminiCacheKeyV2(addr, repairs));
     if(!raw) return null;
     var c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || Date.now() - c.ts > 24*60*60*1000) return null; /* withheld never serves */
+    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool never serves */
     return c;
   }catch(e){ return null; }
 }
 function panelGeminiCacheSet(addr, repairs, d, fallback){
-  if(!d || d.status !== 'ok' || !(+d.arv > 0)) return; /* withheld never caches (Ya Chen) */
+  if(!d || d.status !== 'ok' || !(+d.arv > 0) || d.stampable !== true) return; /* P0 withheld/thin/pool never caches (Ya Chen) */
   try{
     var k = panelGeminiCacheKeyV2(addr, repairs);
     if(localStorage.getItem(k)) return; /* first same-day read wins */
@@ -3833,6 +3928,10 @@ async function panelApplyLegal(out, sj, runPhone){
     var lf = panelLegalFromSubject(sj);
     if(!lf) return false;
     if(!state.selectedThread || state.selectedThread.phone !== runPhone) return false;
+    /* Same contact, different house (address edited mid-run): the old
+       house's legal/APN must not fill the new house's fields. */
+    if(out && out.address && typeof panelCompsStale === 'function'
+        && panelCompsStale(out, panelCompsAddress(resolvedThreadContact()))) return false;
     var changed = false;
     [['pLegal', lf.legalDescription], ['pApn', lf.apn], ['pCounty', lf.county]].forEach(function (kv) {
       if(!kv[1]) return;
@@ -3865,6 +3964,10 @@ async function panelStampGeminiFallback(out, d, runPhone){
         : 'Verified feed capped — deterministic verified-anchor read below (' + (d.best3 || []).length + ' anchor(s)' + (d.doNotStamp ? ', screen-only, nothing stamped' : '') + ').';
     }
     await panelApplyLegal(out, d.subject, runPhone); /* legal fills even when money is screen-only */
+    /* Switched house while legal was saving: no render/stamp for the old. */
+    if(!state.selectedThread || state.selectedThread.phone !== runPhone) return;
+    if(state.panelComps !== out) return;
+    if(typeof panelCompsStale === 'function' && panelCompsStale(out, panelCompsAddress(resolvedThreadContact()))) return;
     if(!d.arv || !d.mao || !d.lao) return;
     if(d.closeMatchThin){
       /* CLOSE-MATCH THIN (Dec 17 Kinston): 1-2 verified anchors price
@@ -3874,43 +3977,22 @@ async function panelStampGeminiFallback(out, d, runPhone){
       renderContactPanel();
       return;
     }
-    if(d.doNotStamp || (d.anchorCount!=null&&d.anchorCount<3)){
-      /* SCREEN-ONLY MEANS SCREEN-ONLY (round 4 Chesterlene fresh
-         house: blank fields populated $70K under NOT-stamped copy).
-         Repair-to-headline runs ONLY when an established headline
-         exists and d.arv IS that headline; a fresh widened/thin
-         number with no prior never touches contact fields. */
-      var establishedHeadline = d.headlineHeld ||
-        (Number(d.headlineArv) > 0 && Math.round(Number(d.headlineArv)) === Math.round(d.arv)) ||
-        (Number(d.priorArv) > 0 && Math.round(Number(d.priorArv)) === Math.round(d.arv));
-      if(!establishedHeadline){
-        out.message='Screen-only widened/thin read — NOT stamped. Contact ARV/MAO/LAO unchanged; hand-check before offering.';
-        renderContactPanel();
-        return;
-      }
-      /* DISPLAY/STAMP CLEANUP: thin headline prior repairs poisoned
-         contact/Sam fields (2224 $88K/$40,600/$28,420 -> deal-room
-         $110K headline math) WITHOUT stamping new comps. */
-      if(out.status === 'listed') return;
-      if(!state.selectedThread || state.selectedThread.phone !== runPhone) return;
-      if(state.panelComps !== out) return;
-      var cur=(state.selectedContact && state.selectedContact.pricing)||{};
-      out.arv=Math.round(d.arv); out.mao=Math.round(d.mao); out.lao=Math.round(d.lao);
-      if(String(cur.arv)!==String(out.arv)||String(cur.mao)!==String(out.mao)||String(cur.lao)!==String(out.lao)){
-        var a2=document.getElementById('pArv'); if(a2) a2.value=String(out.arv);
-        var m2=document.getElementById('pMao'); if(m2) m2.value=String(out.mao);
-        var l2=document.getElementById('pLao'); if(l2) l2.value=String(out.lao);
-        await savePanelFields(null, { arv: String(out.arv), mao: String(out.mao), lao: String(out.lao) });
-      }
-      out.repaired=true; out.stamped=false;
-      out.message='Thin — headline prior/deal-room ARV stands; contact fields repaired to headline, no new comps stamped.';
+    if(d.stampable !== true){
+      /* P0 STAMP GATE: only stampable===true (exact3/Troy) writes
+         contact ARV/MAO/LAO. doNotStamp/thin/pool/widened/headline-
+         held NEVER stamp — anchorCount>=3 does not override, and
+         there is no headline-repair write either: screen-only means
+         the contact fields are not touched at all. */
+      out.stamped = false;
+      out.message = d.headlineHeld
+        ? 'Headline stands on screen — NOT stamped (stampable exact3/Troy only). Contact ARV/MAO/LAO unchanged.'
+        : 'Screen-only ' + (d.closeMatchThin ? 'close-match' : 'widened/thin/pool') + ' read — NOT stamped. Contact ARV/MAO/LAO unchanged; hand-check before offering.';
       renderContactPanel();
       return;
     }
-    /* Stamp whenever verified numbers did NOT stamp (thin/norecord/
-       error/cap, sales or not) — Dec 12 live: sales existed so
-       geminiFallback was false and/or out.arv was set thin, gate
-       returned, fields+Sam stayed blank. Verified stamped = keep. */
+    /* Stampable exact3/Troy only (P0 gate above). Verified stamped
+       already = keep; listed = never. */
+    if(d.stampable !== true) return;
     if(out.status === 'listed') return;
     if(out.status === 'ok' && out.stamped) return;
     if(!state.selectedThread || state.selectedThread.phone !== runPhone) return;
@@ -3930,6 +4012,15 @@ function runPanelGemini(out, subjFacts, runPhone) {
   try { runPanelGeminiInner(out, subjFacts, runPhone); } catch (e) { /* second read must never break comps */ }
 }
 function runPanelGeminiInner(out, subjFacts, runPhone) {
+  var geminiSeq = out.runSeq;
+  function geminiCurrent() {
+    if (!state.selectedThread || state.selectedThread.phone !== runPhone) return false;
+    if (state.panelComps !== out) return false;
+    if (typeof panelRunSeq !== 'undefined' && geminiSeq != null && geminiSeq !== panelRunSeq) return false;
+    if (typeof panelCompsStale === 'function' && panelCompsStale(out, panelCompsAddress(resolvedThreadContact()))) return false;
+    return true;
+  }
+  if (!geminiCurrent()) return;
   var sales = (out.allSales || []).filter(function (r) { return r && r.address && r.amount != null; })
     .map(function (r) {
       return { address: r.address, amount: r.amount, date: r.date || null,
@@ -3949,18 +4040,17 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ mode: 'listing', subject: { address: out.address } }),
   }).then(function (r) { return r.json(); }).then(function (d) {
-    if (!state.selectedThread || state.selectedThread.phone !== runPhone) return;
-    if (state.panelComps !== out) return;
+    if (!geminiCurrent()) return;
     out.geminiListing = (d && d.listing) || { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
     renderContactPanel();
   }).catch(function () {
-    if (!state.selectedThread || state.selectedThread.phone !== runPhone) return;
-    if (state.panelComps !== out) return;
+    if (!geminiCurrent()) return;
     out.geminiListing = { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
     renderContactPanel();
   });
   var cachedGemini = panelGeminiCacheGet(out.address, out.repairs);
   if (cachedGemini) {
+    if (!geminiCurrent()) return;
     out.gemini = (out.geminiFallback || cachedGemini.fallback)
       ? Object.assign({}, cachedGemini.d, { confidence: 'low' }) : cachedGemini.d;
     renderContactPanel();
@@ -3976,7 +4066,7 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
           sqft: subjFacts ? subjFacts.sqft : null, isLot: !!out.isLot,
           apn: (subjFacts && subjFacts.apn) || (state.selectedContact && state.selectedContact.apn) ||
             ((document.getElementById('pApn') || {}).value || null) },
-        sales: sales, repairs: out.repairs, systemArv: out.priorArv || out.arv || null,
+        sales: sales, repairs: out.repairs, systemArv: out.priorArv || out.arv || null, systemArvProvenance: out.priorArvProvenance || (out.stampable===true?'exact3':null),
       }),
     }).then(function (r) { return r.json(); });
   };
@@ -3990,16 +4080,14 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
       if (out.geminiFallback) d.confidence = 'low';
       panelGeminiCacheSet(out.address, out.repairs, d, out.geminiFallback);
     }
-    /* Thread switch / newer run mid-flight: never write another
-       thread's panel — same guard as the stamp. */
-    if (!state.selectedThread || state.selectedThread.phone !== runPhone) return;
-    if (state.panelComps !== out) return;
+    /* Thread/address switch or newer run mid-flight: never write
+       another house's panel — token + phone + street guard. */
+    if (!geminiCurrent()) return;
     out.gemini = d || { status: 'error', error: 'unavailable right now — the numbers above still stand.' };
     renderContactPanel();
     panelStampGeminiFallback(out, out.gemini, runPhone);
   }).catch(function () {
-    if (!state.selectedThread || state.selectedThread.phone !== runPhone) return;
-    if (state.panelComps !== out) return;
+    if (!geminiCurrent()) return;
     out.gemini = { status: 'error', error: 'unavailable right now — the numbers above still stand.' };
     renderContactPanel();
   });
@@ -4098,6 +4186,10 @@ function panelCompsSection() {
   var g = state.panelComps || (state.panelComps = freshPanelComps());
   var rc = resolvedThreadContact();
   var addr = panelCompsAddress(rc);
+  /* Render guard: a result for another phone/street (cached-open race,
+     address edited, refresh swapped the contact) renders as a fresh
+     panel — previous house legal/APN/numbers never show here. */
+  if (typeof panelCompsStale === 'function' && panelCompsStale(g, addr)) g = freshPanelComps();
   var busy = g.busy ? ' disabled' : '';
   return '<div class="panel-comps"><h3>🏘️ Comps</h3>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
@@ -4233,13 +4325,17 @@ function panelThinSubjectMessage(resp, property, refBeds, refBaths) {
 }
 async function runPanelComps() {
   var g = state.panelComps || (state.panelComps = freshPanelComps());
-  if (g.busy) return;
   var t = state.selectedThread;
   if (!t || !t.phone) { toast('No conversation selected.'); return; }
   var runPhone = t.phone;
   var rc = resolvedThreadContact();
   var addr = panelCompsAddress(rc);
+  /* A busy run for THIS house blocks a duplicate; a busy run left over
+     from another house never blocks (or renders for) this one. */
+  if (g.busy && !(typeof panelCompsStale === 'function' && panelCompsStale(g, addr))) return;
+  var mySeq = (typeof panelRunSeq !== 'undefined') ? ++panelRunSeq : 0;
   var base = freshPanelComps();
+  base.runSeq = mySeq; base.runPhone = runPhone;
   /* REPAIRS FAIL-SAFE $30,000 (Dec 5, 2026): the $30,000 standard is
      the fallback, never $0 — if g.repairs is ever undefined the run
      still prices off $30,000. An explicit 0 Troy typed stays 0
@@ -4250,6 +4346,7 @@ async function runPanelComps() {
   var stampedPricing = (state.selectedContact && state.selectedContact.pricing) || {};
   if (Number(stampedPricing.arv) > 0) base.priorArv = Number(stampedPricing.arv);
   if (!rc.address1) {
+    base.address = addr;
     base.status = 'noaddr';
     base.message = 'No property address on this contact — add the street address and save first.';
     state.panelComps = base; renderContactPanel(); return;
@@ -4269,6 +4366,8 @@ async function runPanelComps() {
       if (dd && dd.numbers && Number(dd.numbers.arv) > 0) base.priorArv = Number(dd.numbers.arv);
     } catch (e) {}
   }
+  if ((typeof panelRunSeq !== 'undefined' && mySeq !== panelRunSeq)
+      || !state.selectedThread || state.selectedThread.phone !== runPhone) return;
   if (!panelCompleteAddress(rc).state) {
     base.status = 'error';
     base.address = addr;
@@ -4278,7 +4377,15 @@ async function runPanelComps() {
   /* A thread switch mid-run abandons the result — a run never writes
      another thread's contact. Checked again before the stamp and
      before every state write after an await. */
-  function current() { var nt = state.selectedThread; return !!(nt && nt.phone === runPhone); }
+  function current() {
+    var nt = state.selectedThread;
+    if (!nt || nt.phone !== runPhone) return false;
+    if (typeof panelRunSeq !== 'undefined' && mySeq !== panelRunSeq) return false;
+    /* Same contact, address changed mid-run: old house result is stale. */
+    if (typeof panelCompsStale === 'function'
+        && panelCompsStale({ address: addr, runPhone: runPhone }, panelCompsAddress(resolvedThreadContact()))) return false;
+    return true;
+  }
   base.busy = true; base.address = addr;
   state.panelComps = base; renderContactPanel();
   var d = null; var compSource = ''; var prSubject = null; var prData = null; var realieSubject = null; var realieBedBath = null; var rj = null;
@@ -4454,6 +4561,7 @@ async function runPanelComps() {
     }
     if (!current()) return;
     var out = freshPanelComps();
+    out.runSeq = mySeq; out.runPhone = runPhone;
     out.address = addr; out.source = compSource; out.repairs = base.repairs; out.priorArv = base.priorArv || null;
     /* Found-house facts line (Dec 8, 2026): when a subject record
        exists, the thin result shows it — owner / beds / baths / sqft /
@@ -4619,11 +4727,30 @@ async function runPanelComps() {
     var m = panelCompsMath(arv, out.repairs);
     out.tier = m.tier; out.tierLabel = panelCompsTierLabel(arv); out.mao = m.mao; out.lao = m.lao;
     out.status = 'ok';
+    /* P0 STAMP GATE (verified leg): contact ARV/MAO/LAO write ONLY on
+       exact3 proof — >=3 verified exact matches screened for this
+       subject, not fallback/close-match/widened/pool/thin, and never
+       when the engine flags doNotStamp/stampable:false. Anything else
+       is screen-only numbers; the Gemini stampable read may still
+       stamp after. Lots: >=3 sold-lot matches, not fallback. */
+    var bbMatch = (d.comps && d.comps.bedBathMatch) || null;
+    var exact3Stamp = out.isLot
+      ? (best.length >= 3 && !out.isFallback && d.doNotStamp !== true && d.stampable !== false)
+      : (best.length >= 3 && bbMatch && Number(bbMatch.matched) >= 3 && !bbMatch.widened
+         && !out.isFallback && !out.isCloseMatch
+         && d.doNotStamp !== true && d.stampable !== false && !d.poolDerived && !d.thin);
+    out.stampable = !!exact3Stamp;
+    if (!exact3Stamp) {
+      out.stamped = false;
+      out.message = 'Screen-only read — NOT stamped. Contact ARV/MAO/LAO unchanged; money stamps only on exact3/Troy (stampable). Hand-check before offering.';
+      state.panelComps = out; renderContactPanel(); (typeof runPanelGemini === 'function' && runPanelGemini(out, subjFacts, runPhone)); return;
+    }
     /* Stamp ARV/MAO/LAO on the contact through the panel's own save
        path (cc-enroll-api update + HighLevel sync) — the same fields
        the Save fields button writes. The panel re-renders from
        state.selectedContact.pricing after the save, so the inputs
        show the stamped values. */
+    if (!current()) return;
     var arvEl = document.getElementById('pArv'); if (arvEl) arvEl.value = String(arv);
     var maoEl = document.getElementById('pMao'); if (maoEl) maoEl.value = String(m.mao);
     var laoEl = document.getElementById('pLao'); if (laoEl) laoEl.value = String(m.lao);
@@ -4640,6 +4767,7 @@ async function runPanelComps() {
   } catch (e) {
     if (!current()) return;
     var err = freshPanelComps();
+    err.runSeq = mySeq; err.runPhone = runPhone;
     err.address = addr; err.repairs = base.repairs; err.status = 'error';
     err.message = 'Verified comps unavailable right now — Gemini live-search fallback below.';
     state.panelComps = err; renderContactPanel(); (typeof runPanelGemini === 'function' && runPanelGemini(err, null, runPhone));
@@ -4890,6 +5018,7 @@ async function selectThread(key, opts) {
   // key so the list highlight still matches.
   var entry = state.threads.find(function (t) { return t.key === key || t.phone === key; });
   var threadKey = entry ? entry.key : key;
+  var prevSelectedKey = state.selectedKey;
   state.selectedKey = threadKey;
   // Dec 1, 2026 — re-opening the thread that is already open as a
   // REAL open must not re-fetch: the pane already holds its
@@ -4913,6 +5042,11 @@ async function selectThread(key, opts) {
   // above still follows the latest tap immediately; only the late
   // RESPONSE is dropped below.
   var myGen = (state.threadGen = (state.threadGen || 0) + 1);
+  /* Switching houses: kill the previous house's panel state NOW, not
+     after the thread fetch lands — until then the old legal/APN/comps/
+     brief sat under the new contact (and any in-flight async answer
+     for the old house could still render). Token bump drops them. */
+  if (threadKey !== prevSelectedKey && typeof resetPanelHouseState === 'function') resetPanelHouseState();
   hideDispositions();
   // Dec 4, 2026 — Conversations speed: the old code rebuilt the whole
   // ~2,058-row list HERE, before the fetch even started — the tap
@@ -4936,6 +5070,14 @@ async function selectThread(key, opts) {
     if (opts.atTop) state.msgCap = 50;
     renderThreadHead();
     renderMessages({ atTop: true });
+    renderContactPanel(); /* cached contact owns the panel immediately */
+  } else if (threadKey !== prevSelectedKey) {
+    /* No cache: clear the previous house's panel while this thread
+       loads instead of leaving its legal/APN/numbers on screen. */
+    try {
+      var panelEl = document.getElementById('contactPanel');
+      if (panelEl) panelEl.innerHTML = '<div class="empty"><div>Loading contact…</div></div>';
+    } catch (e) {}
   }
   var data = await api('?action=thread&fast=1&phone=' + encodeURIComponent(phone) + (peek ? '&peek=1' : ''));
   if (myGen !== state.threadGen) return; // a newer load started — its response owns the pane
@@ -4953,9 +5095,12 @@ async function selectThread(key, opts) {
   if (data.thread && !data.thread.opportunity && cached && cached.thread) data.thread.opportunity = cached.thread.opportunity || null;
   if (data.thread && data.opportunity) data.thread.opportunity = data.opportunity;
   cacheThreadData(threadKey, data);
-  state.openrouter = { busy: false, status: null, text: '', model: '', provider: '', offerPrice: '', offerTerms: '' };
-  state.panelComps = freshPanelComps();
-  state.dossier = { key: null, busy: false, briefBusy: false, events: null, brief: null, error: '', showTimeline: true };
+  if (typeof resetPanelHouseState === 'function') resetPanelHouseState();
+  else {
+    state.openrouter = { busy: false, status: null, text: '', model: '', provider: '', offerPrice: '', offerTerms: '' };
+    state.panelComps = freshPanelComps();
+    state.dossier = { key: null, busy: false, briefBusy: false, events: null, brief: null, error: '', showTimeline: true };
+  }
   // Dec 4, 2026 — Conversations speed: the open renders only the
   // newest 50 messages at first (a long history used to build HTML
   // for every message on every open); "Show older messages" grows
@@ -8763,7 +8908,7 @@ function init() {
   document.getElementById('searchBox').addEventListener('input', function () {
     var q = document.getElementById('searchBox').value.trim();
     if (searchTimer) clearTimeout(searchTimer);
-    if (q.length < 3) {
+    if (q.length < 2 || (q.length < 3 && /\d/.test(q))) { /* 2-char name ("Ya") searches */
       state.searchActive = false;
       state.threads = state.allThreads || state.threads;
       renderThreads();
@@ -8775,7 +8920,8 @@ function init() {
         if (!state.allThreads) state.allThreads = state.threads;
         state.searchActive = true;
         // Dec 2, 2026 — R5: merge, never replace (see loadThreadsInner).
-        state.threads = filterThreadsForMarket(mergeSearchResults(Array.isArray(data.threads) ? data.threads : [], q), state.market);
+        // Dec 17: all-market search — never market-filter a found name.
+        state.threads = mergeSearchResults(Array.isArray(data.threads) ? data.threads : [], q);
         renderThreads();
       }).catch(function () {
         // Dec 2, 2026 — R5: a failed server search falls back to the
@@ -8784,7 +8930,7 @@ function init() {
         if (document.getElementById('searchBox').value.trim() !== q) return;
         if (!state.allThreads) state.allThreads = state.threads;
         state.searchActive = true;
-        state.threads = filterThreadsForMarket(clientSearchMatches(q), state.market);
+        state.threads = clientSearchMatches(q); /* all-market, as above */
         renderThreads();
       });
     }, 300);

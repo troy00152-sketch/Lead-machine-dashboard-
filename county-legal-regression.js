@@ -90,5 +90,47 @@ r=await CL.lookup({street:'2224 W 44th St',city:'Jacksonville',state:'FL',zip:'3
   mock([duval('AVE LOT','111111 0000',{ST_TYPE:'AVE'})]));
 t('deep-suffix-mismatch-rejected',!r.found);
 
+// ELIZABETH WITT 2819 Avenue F (live Jefferson GIS Dec 17, 2026):
+// Street_Name='AVENUE F', Street_Type blank, ZIP numeric 35218.
+// Quoted ZIP='35218' is a GIS 400; core 'F%' matches only FAIRFAX.
+const witt={ParcelNo:'30 00 01 1 032 005.000',Legal_Desc:'LOT 5 BLK 28-F 8TH ADD TO ENSLEY LAND COMPANY',
+  OWNERNAME:'WITT ELIZABETH',ADDR_APR:'2819 AVENUE F',Bldg_Number:2819,Street_Name:'AVENUE F',
+  Street_Type:'',Street_Dir:'',Property_City:'Birmingham',ZIP:35218,PrevParcelTotal:61000};
+const fairfax={ParcelNo:'38 00 02 3 037 015.000',Legal_Desc:'LOT 13 BL 55 BESS',OWNERNAME:'MCCONNICO MARY ANN',
+  ADDR_APR:'2819 FAIRFAX AVE',Bldg_Number:2819,Street_Name:'FAIRFAX',Street_Type:'AVE',
+  Property_City:'Bessemer',ZIP:35020,PrevParcelTotal:87500};
+// Where-aware GIS double: quoted ZIP errors like the real service.
+const jeffGis=(extra)=>{let calls=0;const fn=async(url)=>{calls++;
+  const where=decodeURIComponent((url.split('where=')[1]||'').split('&')[0]);
+  if(/ZIP='\d+'/.test(where))return{ok:true,json:async()=>({error:{code:400,message:'Unable to complete operation.'}})};
+  let feats=[];
+  if(/AVENUE F/.test(where))feats=[witt].concat(extra||[]);
+  else if(/Street_Name LIKE 'F%'/.test(where))feats=[fairfax];
+  if(/ZIP=(\d+)/.test(where)){const z=+RegExp.$1;feats=feats.filter(a=>a.ZIP===z);}
+  return{ok:true,json:async()=>({features:feats.map(a=>({attributes:a}))})};};
+  fn.calls=()=>calls;return fn;};
+CL.setLegalStore(()=>({get:async()=>null,setJSON:async()=>{}}));
+let wheres=CL.PROVIDERS.jefferson.where(CL.parseStreet('2819 Avenue F'),{zip:'35218'});
+t('elizabeth-zip-numeric-not-quoted',wheres.every(w=>!/ZIP='\d+'/.test(w))&&wheres.some(w=>/ZIP=35218/.test(w)));
+t('elizabeth-avenue-letter-first',/AVENUE F/.test(wheres[0])&&wheres.some(w=>/AVENUE F/.test(w)&&!/ZIP=/.test(w)));
+r=await CL.lookup({street:'2819 Avenue F',city:'Birmingham',state:'AL',zip:'35218'},jeffGis(),null);
+t('elizabeth-35218-found',r.found&&r.legal==='LOT 5 BLK 28-F 8TH ADD TO ENSLEY LAND COMPANY'&&r.apn==='30 00 01 1 032 005.000'&&r.owner==='WITT ELIZABETH'&&!r.zipMismatch);
+r=await CL.lookup({street:'2819 Avenue F',city:'Birmingham',state:'AL',zip:'35211'},jeffGis(),null);
+t('elizabeth-stale-35211-unique-found',r.found&&r.apn==='30 00 01 1 032 005.000'&&r.zipMismatch&&r.zipMismatch.queryZip==='35211'&&r.zipMismatch.countyZip==='35218'&&/county ZIP 35218 differs/.test(r.status));
+r=await CL.lookup({street:'2819 F Ave',city:'Birmingham',state:'AL',zip:'35218'},jeffGis(),null);
+t('elizabeth-f-ave-form-found',r.found&&r.owner==='WITT ELIZABETH');
+// Two exact-street parcels in other ZIPs -> ambiguous, never guessed
+r=await CL.lookup({street:'2819 Avenue F',city:'Birmingham',state:'AL',zip:'35211'},
+  jeffGis([Object.assign({},witt,{ParcelNo:'99 00 01 1 001 001.000',Legal_Desc:'OTHER LOT',ZIP:35208})]),null);
+t('elizabeth-zip-mismatch-ambiguous-notfound',!r.found&&r.legal==='NOT FOUND');
+// Wrong city exact street -> never accepted on ZIP mismatch
+r=await CL.lookup({street:'2819 Avenue F',city:'Bessemer',state:'AL',zip:'35211'},jeffGis(),null);
+t('elizabeth-wrong-city-rejected',!r.found);
+// GIS error body is not retried 3x per WHERE (deterministic query error)
+let errCalls=0;
+r=await CL.lookup({street:'2819 Avenue F',city:'Birmingham',state:'AL',zip:'35218'},
+  async()=>{errCalls++;return{ok:true,json:async()=>({error:{code:400,message:'Unable to complete operation.'}})};},null);
+t('gis-error-no-retry-storm',!r.found&&errCalls===wheres.length);
+
 console.log(`county-legal ${p}/${p+f} PASS`);process.exit(f?1:0);
 })();

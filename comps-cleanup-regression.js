@@ -19,7 +19,7 @@ const cc = fs.readFileSync(__dirname + '/command-center.html', 'utf8');
 ok(conv.includes('contact fields repaired to headline'), 'conversations contact repair');
 ok(conv.includes("Number(n) > 0") && idx.includes("Number(n) > 0"), 'display money guards');
 ok(cc.includes('withheld — thin, no prior ARV'), 'cc thin withheld display');
-ok(conv.includes('ccGeminiCompsCacheV17shared') && idx.includes('ccGeminiCompsCacheV17shared'), 'local cache v11 orphans poisoned');
+ok(conv.includes('ccGeminiCompsCacheV18shared') && idx.includes('ccGeminiCompsCacheV18shared'), 'local cache v11 orphans poisoned');
 (async () => {
   const stores = { 'cc-comps-cache': new Map(), 'deal-rooms': new Map() };
   stores['deal-rooms'].set('deal:index', { ids: ['d1'] });
@@ -37,8 +37,9 @@ ok(conv.includes('ccGeminiCompsCacheV17shared') && idx.includes('ccGeminiCompsCa
   const listed = { status: 'ok', mode: 'listing', listing: { status: 'listed', listed: true, pass: true, price: 19900, mls: '591387', label: 'LISTED — PASS (listed-first)' } };
   ok(await T.listingCacheSet(null, subj, listed), 'listing cache set');
   ok(!(await T.listingCacheSet(null, subj, { status: 'ok', listing: { status: 'not-found', listed: false } })), 'listing first wins');
-  const hit = await T.listingCacheGet(null, { address: '521 80th St S, Birmingham, AL' });
-  ok(hit && hit.listing.mls === '591387' && hit.listing.listed, 'listing cached identical no-ZIP surface');
+  const hit = await T.listingCacheGet(null, subj);
+  ok(hit && hit.listing.mls === '591387' && hit.listing.listed, 'listing cached identical same-ZIP surface');
+  ok(!(await T.listingCacheGet(null, { address: '521 80th St S, Birmingham, AL 35211' })), 'P0 listing canonical ZIP separate (35211 != 35206)');
   const lc = await call({ mode: 'listing', subject: subj });
   ok(lc.cached && lc.listing.mls === '591387', 'listing handler serves cache deterministic');
   console.log('comps-cleanup ' + n + '/' + n + ' PASS');

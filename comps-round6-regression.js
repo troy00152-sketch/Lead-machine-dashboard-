@@ -51,8 +51,8 @@ const sale=(a,amt,b,ba,sq,x)=>Object.assign({address:a,amount:amt,date:recent,be
  const idx=fs.readFileSync(__dirname+'/index.html','utf8'),conv=fs.readFileSync(__dirname+'/conversations.html','utf8');
  ok(/seedHeadline/.test(idx)&&/purgePoisonedEdit/.test(idx),'QuickOffer seed+purge');
  ok(!/ARV from picks/.test(idx)&&/picks average context only, NOT ARV/.test(idx)&&/picks average hidden/.test(idx),'picks avg never labeled ARV, hidden under headline');
- ok(/ccGeminiCompsCacheV17shared/.test(idx)&&/ccGeminiCompsCacheV17shared/.test(conv),'browser cache V13 orphans withheld poison');
+ ok(/ccGeminiCompsCacheV18shared/.test(idx)&&/ccGeminiCompsCacheV18shared/.test(conv),'browser cache V18 orphans withheld poison');
  const gsrc=fs.readFileSync(__dirname+'/netlify/functions/gemini-comps.js','utf8');
- ok(/'v11:' \+ day/.test(gsrc),'server cache v10 orphans poison');
+ ok(/'v12:' \+ ENGINE_VERSION \+ ':' \+ day/.test(gsrc),'server cache v12 P0 orphans poison');
  console.log('comps-round6-regression: '+n+'/'+n+' pass');
 })().catch(e=>{console.error(e);process.exit(1);});

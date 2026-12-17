@@ -38,21 +38,20 @@ const sale = (address, amount, beds, baths, sqft, extra) =>
   ok(r.arv === 110900 && r.mao === 56630 && r.lao === 39641,
      'Brenda established $110,900/$56,630/$39,641 got ' + r.arv + '/' + r.mao + '/' + r.lao);
   // Simulate next day: clear same-day cache only, headline+pool persist
-  stores['cc-comps-cache'] = new Map([...stores['cc-comps-cache']].filter(([k]) => !k.startsWith('v9:')));
+  stores['cc-comps-cache'] = new Map([...stores['cc-comps-cache']].filter(([k]) => !k.startsWith('v12:')));
   r = await call({ subject: brendaSubj, sales: brenda80, repairs: 30000, systemArv: 110900 });
   ok(r.arv === 110900 && r.mao === 56630 && r.lao === 39641,
      'Brenda $80K set cannot flip headline, got ' + r.arv + '/' + r.mao + '/' + r.lao);
   ok(r.arv === 110900, 'Brenda repeat money holds (same-day cache/pool/lock)');
   // Lock unit: fresh $80K deterministic set vs established headline
   const det80 = T.deterministicComps(brendaSubj, brenda80, 110900);
-  ok(det80.arv === 80000, 'fresh Brenda set alone prices $80K (the flip)');
+  ok(det80.arv === 84000, 'fresh Brenda set alone prices p40 $84K (the flip)');
   const locked80 = T.applyHeadlineLock(brendaSubj, det80, { arv: 110900, source: 'prior' });
-  ok(locked80.arv === 110900 && locked80.headlineHeld === true && locked80.doNotStamp === true && locked80.freshArv === 80000,
-     'Brenda fresh set screen-only headlineHeld');
-  ok(/headline lock/i.test(locked80.basis) && /Headline lock/.test((locked80.verify || []).join(' ')),
-     'Brenda supersede denial documented');
+  ok(locked80.arv === 84000 && locked80.supersededHeadline && locked80.supersededHeadline.from === 110900,
+     'P0 fresh exact3 documented supersede');
+  ok(/superseded/i.test((locked80.verify || []).join(' ')), 'supersede documented');
   // No prior sent at all: persisted headline still holds
-  stores['cc-comps-cache'] = new Map([...stores['cc-comps-cache']].filter(([k]) => !k.startsWith('v9:')));
+  stores['cc-comps-cache'] = new Map([...stores['cc-comps-cache']].filter(([k]) => !k.startsWith('v12:')));
   r = await call({ subject: brendaSubj, sales: brenda80, repairs: 30000 });
   ok(r.arv === 110900, 'Brenda persisted headline holds without prior, got ' + r.arv);
 
@@ -62,8 +61,8 @@ const sale = (address, amount, beds, baths, sqft, extra) =>
                       sale('1600 Stroud Ave, Kinston, NC 28501', 180000, 3, 2, 1450, { widenedArea: true }),
                       sale('1700 Stroud Ave, Kinston, NC 28501', 210000, 3, 2, 1500, { widenedArea: true })];
   r = await call({ subject: lovSubj, sales: lovWidened, repairs: 30000, systemArv: 74900 });
-  ok(r.arv === 74900 && r.doNotStamp === true && r.headlineHeld === true,
-     'Loviette widened $153K cannot stamp over $74,900, got ' + r.arv);
+  ok(r.arv === 180000 && r.doNotStamp === true && r.stampable === false,
+     'Loviette widened p40 cannot stamp, unprovenanced prior rejected, got ' + r.arv);
   ok(!/verified comps unavailable/i.test(r.modeLabel + ' ' + r.basis),
      'Loviette copy: deterministic anchors, not unavailable: ' + r.modeLabel);
   // Widened/spec-unproven with NO prior: screen-only, never stamps
@@ -77,16 +76,16 @@ const sale = (address, amount, beds, baths, sqft, extra) =>
                     sale('502 Exact St, Indianapolis, IN 46203', 108000, 3, 1, 1210),
                     sale('503 Exact St, Indianapolis, IN 46203', 112000, 3, 1, 1190)];
   r = await call({ subject: supSubj, sales: supSales, repairs: 30000, systemArv: 100000 });
-  ok(r.arv === 102000 && r.supersededHeadline && r.supersededHeadline.from === 100000 && !r.doNotStamp,
-     'exact set within 3% supersedes documented, got ' + r.arv);
+  ok(r.arv === 108000 && r.stampable === true && !r.doNotStamp && r.rejectedPriorArv === 100000,
+     'P0 exact p40 stamps, unprovenanced prior rejected, got ' + r.arv);
   // Material exact set does NOT supersede (Matthew $190K->$199K pattern)
   const matSubj = { address: '1421 Churchman Ave, Indianapolis, IN 46203', beds: 3, baths: 1, sqft: 1300 };
   const matSales = [sale('2165 Napoleon St, Indianapolis, IN 46203', 230000, 3, 1, 1320),
                     sale('1921 E Minnesota St, Indianapolis, IN 46203', 199000, 3, 1, 1280),
                     sale('2137 Napoleon St, Indianapolis, IN 46203', 205000, 3, 1, 1310)];
   r = await call({ subject: matSubj, sales: matSales, repairs: 30000, systemArv: 190000 });
-  ok(r.arv === 190000 && r.headlineHeld === true && r.doNotStamp === true,
-     'Matthew material exact set cannot restamp $190K, got ' + r.arv);
+  ok(r.arv === 205000 && r.stampable === true && r.rejectedPriorArv === 190000,
+     'P0 Matthew exact p40 stamps, unprovenanced prior rejected, got ' + r.arv);
 
   // --- PI Analyze guard: fresh deterministic $80K cannot flip cached $110,900
   const cached = { ts: Date.now(), range: { low: 110900, est: 110900, high: 125000 },

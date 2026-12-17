@@ -231,6 +231,7 @@ async function mergedTimeline(address, phone, event) {
   for (const e of all) {
     if (e.type === 'underwriting' && e.meta) {
       if (e.meta.anchorCount != null && Number(e.meta.anchorCount) < 3) continue; // <3-anchor never headline/saved numbers
+      if (e.meta.stampable !== true && e.meta.headlineProvenance !== 'exact3' && e.meta.headlineProvenance !== 'troy-edit') continue; // P0 unprovenanced/thin/pool dossier never headline
       // Conservative cross-check: an underwriting ARV >25% over the
       // deal-room/prior verified ARV is flagged, never headline —
       // MAO stays on the conservative prior until Troy approves.

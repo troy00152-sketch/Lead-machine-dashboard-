@@ -33,7 +33,7 @@ const sale=(a,amt,b,ba,sq)=>({address:a,amount:amt,date:recent,beds:b,baths:ba,s
   sales:[sale('1700 Mims Ave SW, Birmingham, AL 35211',114900,3,1,1100),
          sale('1800 Mims Ave SW, Birmingham, AL 35211',125000,3,1,1150),
          sale('1900 Mims Ave SW, Birmingham, AL 35211',140000,3,1,1200)],repairs:30000});
- ok(r.arv===114900,'seed house 114900 got '+r.arv);
+ ok(r.arv===125000,'seed house p40 125000 got '+r.arv);
  // Fresh bigger house, specs known -> adjusted, not 114900
  r=await call({subject:{address:'1892 Fulton Ave SW, Birmingham, AL 35211',beds:4,baths:2,sqft:1700},sales:[],repairs:30000});
  ok(r.arv>0&&r.arv!==114900,'fresh bigger house differentiated, got '+r.arv);
@@ -45,7 +45,7 @@ const sale=(a,amt,b,ba,sq)=>({address:a,amount:amt,date:recent,beds:b,baths:ba,s
  ok(r.arv>0&&r.arv!==114900&&r.arv!==bigArv,'fresh smaller house differentiated, got '+r.arv);
  ok(r.closeMatchThin&&r.doNotStamp,'pool read labeled close-match not stamped');
 
- // Wiring: restored headline, wording, all-surface search, cache V16
+ // Wiring: restored headline, wording, all-surface search, cache V18
  const pi=fs.readFileSync(__dirname+'/assets/property-intelligence.js','utf8');
  ok(/Round9 restored-withheld/.test(pi)&&/priorHeadline\(s, addr\)/.test(pi),'restored panel prices off headline');
  ok(/if \(!_arv\) return;/.test(pi),'no headline = no withheld restored panel');
@@ -54,7 +54,7 @@ const sale=(a,amt,b,ba,sq)=>({address:a,amount:amt,date:recent,beds:b,baths:ba,s
  const conv=fs.readFileSync(__dirname+'/conversations.html','utf8');
  const contacts=fs.readFileSync(__dirname+'/contacts.html','utf8');
  const pipe=fs.readFileSync(__dirname+'/pipeline.html','utf8');
- ok(/ccGeminiCompsCacheV17shared/.test(idx)&&/ccGeminiCompsCacheV17shared/.test(conv)&&/ccGeminiCompsCacheV17shared/.test(pi),'browser cache V16');
+ ok(/ccGeminiCompsCacheV18shared/.test(idx)&&/ccGeminiCompsCacheV18shared/.test(conv)&&/ccGeminiCompsCacheV18shared/.test(pi),'browser cache V18');
  ok(/Round9 all-surface search/.test(idx)&&/action=search&q=/.test(idx),'dashboard unified search wired');
  ok(/ctUnifiedSearch/.test(contacts)&&/action=search&q=/.test(contacts),'contacts unified search wired');
  ok(/pipeUnifiedSearch/.test(pipe)&&/action=search&q=/.test(pipe),'pipeline unified search wired');

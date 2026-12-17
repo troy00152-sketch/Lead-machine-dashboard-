@@ -3568,7 +3568,12 @@ function stampLeadCompCount(){
   if(!l) return;
   const tabAddr = (document.getElementById('compListAddr')||{}).value || '';
   if(!tabAddr || compLeadFacts.address !== tabAddr) return;
-  l.verifiedCompCount = compPickedCount();
+  /* P0: a >=3 count backs the lead ARV only on exact3/Troy proof
+     (compExact3Stampable, set by the load / Troy's own pick toggle).
+     Pool/widened/thin picks stamp at most 2 so the <3 gate holds. */
+  var pickedN = compPickedCount();
+  if(pickedN >= 3 && typeof compExact3Stampable !== 'undefined' && !compExact3Stampable) pickedN = 2;
+  l.verifiedCompCount = pickedN;
   if(typeof saveState === 'function') saveState();
 }
 /* How many verified comps back this lead's ARV: the stamped count
@@ -3959,7 +3964,7 @@ function propertyRecordsPanelHtml(d, l){
   const rows = c.best.map(x => '<tr>'
     + '<td>' + esc(x.address) + (x.deviations && x.deviations.length ? '<br><small style="color:var(--muted)">' + x.deviations.map(esc).join('; ') + '</small>' : '') + '</td>'
     + '<td>' + (x.date ? fmtDate(x.date) : '—') + '</td>'
-    + '<td><b>' + fmtMoney(x.amount) + '</b></td>'
+    + '<td><b>' + fmtMoney(x.amount) + '</b>' + (x.adjustedAmount != null ? '<br><span style="color:#e6a200;font-weight:700;font-size:11px">→ adjustedAmount ' + fmtMoney(x.adjustedAmount) + '</span>' : '') + '</td>'
     + '<td>' + (x.distance != null ? Number(x.distance).toFixed(2) + ' mi' : '—') + '</td>'
     + '<td>' + (x.sqft ? Number(x.sqft).toLocaleString() : '—') + '</td>'
     + '<td>' + (x.beds != null ? x.beds : '—') + ' / ' + (x.baths != null ? x.baths : '—') + '</td>'
@@ -6717,20 +6722,34 @@ let compRows = [];
 let compPicks = [];
 let compExcludedRows = []; // feed-rejected sales + why (OfferX parity) — display-only, never in the math
 let compLoadedAddr = '';
+/* STALE-HOUSE GUARD (Dec 17, 2026): one request token for the whole
+   comps panel. Bumped on address change, page reset, every new load
+   and every Gemini run; each async leg captures it and drops its
+   answer if the token moved — a slow result for the previous house
+   (legal/APN/numbers) never renders under the new address. */
+let compPanelSeq = 0;
+let geminiPanelSeq = 0; /* separate: a Gemini run must not kill the load's listing/county legs */
+let compExact3Stampable = false; /* P0: last load was exact3 (or Troy picked) — only then may ARV fields/count stamp */
+function compPanelStale(seq, addr, curSeq){
+  if(seq != null && seq !== (curSeq !== undefined ? curSeq : compPanelSeq)) return true;
+  const boxAddr = ((document.getElementById('compListAddr')||{}).value || '').trim();
+  if(addr && boxAddr && boxAddr !== addr) return true;
+  return false;
+}
 let compHeadlineArv = 0; /* round5 one headline every surface */
 function compEstablishedHeadline(addr){ try{ const pi=window.PropertyIntelligence; const norm=pi&&pi.normAddr?pi.normAddr(addr):String(addr||'').toLowerCase();
   const seed=pi&&pi.seedHeadline?pi.seedHeadline(addr):null;
   if(pi&&pi.purgePoisonedEdit) pi.purgePoisonedEdit(window.localStorage,addr);
-  let saved=parseFloat(window.localStorage.getItem('ccHeadlineArvV1:'+norm))||0;
-  if(seed){ if(saved&&Math.round(saved)%1000===0&&Math.round(saved)!==seed.arv){window.localStorage.removeItem('ccHeadlineArvV1:'+norm);saved=0;}
-    compSaveHeadline(addr,seed.arv); return seed.arv; }
+  let savedRec=null; try{savedRec=JSON.parse(window.localStorage.getItem('ccHeadlineArvV2:'+norm)||'null');}catch(e){} let saved=(savedRec&&(savedRec.provenance==='exact3'||savedRec.provenance==='troy-edit'||savedRec.provenance==='seed-exact3'))?parseFloat(savedRec.arv)||0:0; /* P0 unprovenanced localStorage headline rejected */
+  if(seed){ if(saved&&Math.round(saved)%1000===0&&Math.round(saved)!==seed.arv){window.localStorage.removeItem('ccHeadlineArvV2:'+norm);saved=0;}
+    compSaveHeadline(addr,seed.arv,'seed-exact3'); return seed.arv; }
   const h=pi&&pi.priorHeadline?pi.priorHeadline(window.localStorage,addr):null;
   const guard=h&&h.arv>0?Math.round(h.arv):0;
   /* deterministic non-rounded beats rounded marketing, either store */
   if(saved>0 && guard>0 && saved!==guard) return (saved%1000!==0&&guard%1000===0)?saved:(guard%1000!==0&&saved%1000===0)?guard:saved;
   return saved||guard; }catch(e){ return 0; } }
-function compSaveHeadline(addr,arv){ try{ const pi=window.PropertyIntelligence; const norm=pi&&pi.normAddr?pi.normAddr(addr):String(addr||'').toLowerCase();
-  if(arv>0) window.localStorage.setItem('ccHeadlineArvV1:'+norm,String(Math.round(arv))); }catch(e){} }
+function compSaveHeadline(addr,arv,provenance){ try{ const pi=window.PropertyIntelligence; const norm=pi&&pi.normAddr?pi.normAddr(addr):String(addr||'').toLowerCase();
+  if(arv>0&&(provenance==='exact3'||provenance==='troy-edit'||provenance==='seed-exact3')) window.localStorage.setItem('ccHeadlineArvV2:'+norm,JSON.stringify({arv:Math.round(arv),provenance:provenance})); }catch(e){} }
 let compListingAddr = ''; /* last address the listing auto-fill fired for (once per search; retry re-runs loadCompsForAddress) */
 let compLeadFacts = null; /* { address, facts } stashed by openCompsForLead — the lead's own subject facts, merged UNDER the data-provider subject in loadCompsForAddress (address-keyed so a different search never inherits them) */
 let compLeadId = null; /* lead id the tab was opened for (openCompsForLead) — the verified-comp count stamps back onto this lead (stampLeadCompCount) */
@@ -6901,6 +6920,9 @@ function resetCompListingGate(){
    on rows existing or fields being set: a typed-but-never-loaded address,
    a 0-row load, and a lead prefill all clear the same way. */
 function resetCompsPage(){
+  if(typeof compPanelSeq !== 'undefined'){ compPanelSeq++; geminiPanelSeq++; } /* in-flight answers die with the page */
+  geminiListingState = null; compHeadlineArv = 0; compExcludedRows = []; compAppraiserFallback = null; compExact3Stampable = false;
+  const cvEl = document.getElementById('countyVerifyBox'); if(cvEl) cvEl.innerHTML = '';
   const a = document.getElementById('compListAddr'); if(a) a.value = '';
   const qoEl = document.getElementById('qoAddr'); if(qoEl) qoEl.value = '';
   const trEl = document.getElementById('compTruliaLink'); if(trEl){ trEl.href = 'https://www.trulia.com/'; trEl.textContent = '🏠 Trulia (search — no house page found)'; }
@@ -6996,6 +7018,13 @@ function updateCompLinks(){
     resetCompListingGate();
   }
   if(addrChanged){
+    if(typeof compPanelSeq !== 'undefined'){ compPanelSeq++; geminiPanelSeq++; } /* old-house async answers are dead */
+    /* The Gemini box carries the previous house's legal/APN/ARV/MAO/LAO —
+       it clears with the address, loaded rows or not (thin/no-record
+       houses have no rows, so the rows branch below never cleared it). */
+    const gbStale = document.getElementById('geminiCompsBox'); if(gbStale) gbStale.innerHTML = '';
+    const cvStale = document.getElementById('countyVerifyBox'); if(cvStale) cvStale.innerHTML = '';
+    geminiListingState = null; compHeadlineArv = 0; compExcludedRows = []; compAppraiserFallback = null; compExact3Stampable = false;
     /* Stale offer math belongs to the old address: clear the ARV field and
        the MAO/LAO/spread display, plus the "Loaded N verified sale(s)"
        label (label text only — it must clear like everything else). This
@@ -7503,7 +7532,7 @@ function downloadCompReport(){
       const picked = compPicks.indexOf(r.address) >= 0;
       const repPhotos = compPhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address);
       const repPhoto = repPhotos.length ? '<img src="' + esc(repPhotos[0].src) + '" alt="House photo" style="width:72px;height:54px;object-fit:cover;border-radius:6px" onerror="this.style.display=\'none\'">' : '—';
-      return '<tr' + (picked ? ' style="background:#e8f7ee"' : '') + '><td>' + (r.starred ? '⭐ ' : '') + esc(r.address) + (picked ? ' ⭐ Exact match, in ARV' : (r.exactMatch ? ' (exact bed/bath, not picked)' : ' (not exact — context only)')) + '</td><td>' + repPhoto + '</td><td>' + (r.distance != null ? Number(r.distance).toFixed(2) + ' mi' : '—') + '</td><td>Sold</td><td>Public Record</td><td>—</td><td>' + (r.beds != null ? r.beds : '—') + ' / ' + (r.baths != null ? r.baths : '—') + '</td><td>' + (r.sqft ? Number(r.sqft).toLocaleString() : '—') + '</td><td>' + (r.ppsf ? '$' + Number(r.ppsf).toLocaleString() : '—') + '</td><td>' + (r.date ? fmtDate(r.date) : '—') + '</td><td><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b></td></tr>';
+      return '<tr' + (picked ? ' style="background:#e8f7ee"' : '') + '><td>' + (r.starred ? '⭐ ' : '') + esc(r.address) + (picked ? ' ⭐ Exact match, in ARV' : (r.exactMatch ? ' (exact bed/bath, not picked)' : ' (not exact — context only)')) + '</td><td>' + repPhoto + '</td><td>' + (r.distance != null ? Number(r.distance).toFixed(2) + ' mi' : '—') + '</td><td>Sold</td><td>Public Record</td><td>—</td><td>' + (r.beds != null ? r.beds : '—') + ' / ' + (r.baths != null ? r.baths : '—') + '</td><td>' + (r.sqft ? Number(r.sqft).toLocaleString() : '—') + '</td><td>' + (r.ppsf ? '$' + Number(r.ppsf).toLocaleString() : '—') + '</td><td>' + (r.date ? fmtDate(r.date) : '—') + '</td><td><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b>' + (r.adjustedAmount != null ? '<br><span style="color:#b26a00;font-weight:700">→ adjustedAmount $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</td></tr>';
     }).join('');
     compRowsHtml = '<table><thead><tr><th>Address</th><th>Photo</th><th>Dist</th><th>Status</th><th>Source</th><th>DOM</th><th>Bd/Ba</th><th>Sq Ft</th><th>$/Sqft</th><th>Sold</th><th>Price</th></tr></thead><tbody>' + rows + '</tbody></table>';
   }
@@ -8074,7 +8103,7 @@ function renderCompBest3(){
       + '<span style="font-weight:800;color:var(--green)">⭐ #' + (n+1) + '</span>'
       + compPhotoCellHtml(compPhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address))
       + '<span style="font-weight:700">' + esc(r.address) + '</span>'
-      + '<span><b>$' + Number(r.amount).toLocaleString() + '</b>' + (r.adjustedAmount != null ? ' <span style="color:#e6a200;font-weight:700">→ adj $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</span>'
+      + '<span><b>$' + Number(r.amount).toLocaleString() + '</b>' + (r.adjustedAmount != null ? ' <span style="color:#e6a200;font-weight:700">→ adjustedAmount $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</span>'
       + '<span style="color:var(--muted);font-size:12px">' + esc(reason(r)) + (r.sqftAdjustment ? ' · sqft adj ' + (r.sqftAdjustment > 0 ? '+' : '−') + '$' + Math.abs(r.sqftAdjustment).toLocaleString() : '') + '</span>'
       + '</div>';
   });
@@ -8140,7 +8169,7 @@ function renderCompList(){
       + '<td>' + (pickable ? '<input type="checkbox" ' + (picked ? 'checked' : '') + ' onchange="toggleCompPick(' + i + ')" />' : '—') + '</td>'
       + '<td>' + (r.starred ? '⭐ ' : '') + esc(r.address) + '</td>'
       + '<td>' + compPhotoCellHtml(compPhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address)) + '</td>'
-      + '<td><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b></td>'
+      + '<td><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b>' + (r.adjustedAmount != null ? '<br><span style="color:#e6a200;font-weight:700;font-size:11px">→ adjustedAmount $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</td>'
       + '<td>' + (r.date ? fmtDate(r.date) : '—') + '</td>'
       + '<td>' + (r.distance != null ? Number(r.distance).toFixed(2) + ' mi' : '—') + '</td>'
       + '<td>' + (r.beds != null ? r.beds : '—') + '</td>'
@@ -8348,10 +8377,12 @@ function renderCompMap(){
 }
 function toggleCompPick(i){
   const r = compRows[i]; if(!r) return;
+  /* Troy's own pick change is Troy proof for the count/field stamp. */
   if(r.kind && r.kind !== 'best') return; // excluded rows are display-only, never pickable
   const at = compPicks.indexOf(r.address);
   if(at >= 0) compPicks.splice(at, 1); else compPicks.push(r.address);
   const avg = compPickAvg();
+  compExact3Stampable = compPickedCount() >= 3;
   const arvEl = document.getElementById('compARV');
   if(compHeadlineArv>0 && arvEl) arvEl.value = compHeadlineArv; /* picks avg = screen context only */
   else if(avg && arvEl) arvEl.value = avg;
@@ -8651,18 +8682,25 @@ function geminiListingLineHtml(li){
   return '<div id="geminiListingLine" style="color:#e6a200;font-size:13px;margin-top:6px">⚠️ ' + esc(li.label || 'Listing not checked — hand-check before offering') + '</div>';
 }
 function fireGeminiListingCheck(addr){
-  geminiListingState = { addr: addr, li: null };
+  const listingSeq = (typeof geminiPanelSeq !== 'undefined') ? geminiPanelSeq : null;
+  const listingState = { addr: addr, li: null };
+  geminiListingState = listingState;
+  function listingCurrent(){
+    if(geminiListingState !== listingState) return false;
+    if(typeof compPanelStale === 'function' && compPanelStale(listingSeq, addr, (typeof geminiPanelSeq !== 'undefined') ? geminiPanelSeq : null)) return false;
+    return true;
+  }
   fetch('/.netlify/functions/gemini-comps', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({ mode: 'listing', subject: { address: addr } }),
   }).then(r => r.json().catch(() => null)).then(d => {
     const li = (d && d.listing) || { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
-    if(!geminiListingState || geminiListingState.addr !== addr) return; /* stale */
+    if(!listingCurrent()) return; /* stale — another house owns the panel */
     geminiListingState.li = li;
     const el = document.getElementById('geminiListingLine');
     if(el) el.outerHTML = geminiListingLineHtml(li);
   }).catch(() => {
-    if(!geminiListingState || geminiListingState.addr !== addr) return;
+    if(!listingCurrent()) return;
     geminiListingState.li = { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
     const el = document.getElementById('geminiListingLine');
     if(el) el.outerHTML = geminiListingLineHtml(geminiListingState.li);
@@ -8675,25 +8713,27 @@ function fireGeminiListingCheck(addr){
    the session (localStorage, 60-min TTL, shared with conversations.html
    same key/format) — every button renders the SAME numbers. */
 function geminiCacheKey(addr, repairs){
-  /* Shared v9 with conversations.html: same-day first read wins,
-     thin included, normalized address, ET day (Welverly flip). */
+  /* Shared V18 with conversations.html + property-intelligence.js:
+     same-day first read wins, thin included, normalized address with
+     ZIP kept in the identity (35218 vs 35211 = different houses),
+     ET day (Welverly flip). */
   let day=''; try{ day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()); }catch(e){ day=new Date().toISOString().slice(0,10); }
-  const norm=String(addr||'').toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g,' ').replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/)
+  const norm=String(addr||'').toLowerCase() /* ZIP kept in identity (V18) */.replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/)
     .map(t=>({street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',place:'pl',court:'ct',north:'n',south:'s',east:'e',west:'w'})[t]||t)
-    .filter(t=>['usa','nc','sc','fl','al','in','ga','oh','ky','tn','va','tx','carolina','florida','alabama','indiana','georgia','ohio','kentucky','tennessee','virginia','texas'].indexOf(t)<0).join('-');
-  return 'ccGeminiCompsCacheV17shared:' + day + ':' + norm + '|' + Math.round(Number(repairs)||0);
+    .filter(t=>['usa','nc','sc','fl','al','in','ga','oh','ky','tn','va','tx','north','carolina','south','florida','alabama','indiana','georgia','ohio','kentucky','tennessee','virginia','texas'].indexOf(t)<0).join('-');
+  return 'ccGeminiCompsCacheV18shared:' + day + ':' + norm + '|' + Math.round(Number(repairs)||0);
 }
 function geminiCacheGet(addr, repairs){
   try{
     const raw = localStorage.getItem(geminiCacheKey(addr, repairs));
     if(!raw) return null;
     const c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || Date.now() - c.ts > 24*60*60*1000) return null; /* withheld never serves */
+    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool never serves */
     return c;
   }catch(e){ return null; }
 }
 function geminiCacheSet(addr, repairs, d, fallback){
-  if(!d || d.status !== 'ok' || !(+d.arv > 0)) return; /* withheld never caches */
+  if(!d || d.status !== 'ok' || !(+d.arv > 0) || d.stampable !== true) return; /* P0 withheld/thin/pool never caches */
   try{ const k=geminiCacheKey(addr, repairs); if(localStorage.getItem(k)) return; /* first same-day wins */
     localStorage.setItem(k, JSON.stringify({ ts: Date.now(), d: d, fallback: !!fallback })); }catch(e){}
 }
@@ -8715,6 +8755,16 @@ async function runGeminiComps(){
      fallback. Never blank ARV/MAO/LAO. */
   const geminiFallback = !sales.length;
   const geminiRepairs = compRepairsValue();
+  const geminiSeq = (typeof geminiPanelSeq !== 'undefined') ? ++geminiPanelSeq : null;
+  function geminiStale(){
+    /* Old guard passed when compLoadedAddr was '' (new load in flight /
+       address just changed / page reset) — the previous house's Gemini
+       legal/APN/numbers then rendered under the new address. Token +
+       loaded-address + address-box must ALL still name this house. */
+    if(typeof compPanelStale === 'function' && compPanelStale(geminiSeq, addr, (typeof geminiPanelSeq !== 'undefined') ? geminiPanelSeq : null)) return true;
+    if(compLoadedAddr !== addr) return true;
+    return false;
+  }
   fireGeminiListingCheck(addr); /* parallel — comps numbers never wait on listing */
   box.innerHTML = '<p style="color:var(--muted);font-size:12px">✨ ' + (geminiFallback ? 'Verified feed returned no sales — Gemini live-search fallback reading…' : 'Gemini is reading these sales…') + '</p>' + geminiListingLineHtml(null);
   try{
@@ -8732,7 +8782,7 @@ async function runGeminiComps(){
             subject: { address: addr, beds: compSubjectBeds,
               baths: (compBedBathMatch && compBedBathMatch.subjectBaths != null) ? compBedBathMatch.subjectBaths : null,
               sqft: compSubjectSqft, isLot: !!compSubjectIsLot },
-            sales: sales, repairs: geminiRepairs, systemArv: arvNow,
+            sales: sales, repairs: geminiRepairs, systemArv: arvNow, systemArvProvenance: (window.PropertyIntelligence&&window.PropertyIntelligence.seedHeadline&&window.PropertyIntelligence.seedHeadline(addr))?'seed-exact3':(compExact3Stampable?'exact3':null),
           }),
         }).then(r => r.json().catch(() => null));
         /* Dec 12 Carolyn blank: retry ONCE automatically before error. */
@@ -8749,7 +8799,7 @@ async function runGeminiComps(){
     } else if(geminiFallback || cached.fallback){
       d = Object.assign({}, d, { confidence: 'low' });
     }
-    if(compLoadedAddr && compLoadedAddr !== addr) return; /* stale answer */
+    if(geminiStale()) return; /* stale answer — another house owns the panel */
     if(!d || d.status !== 'ok'){
       box.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px">'
         + '<div style="font-weight:800">✨ Gemini second read</div>'
@@ -8759,19 +8809,20 @@ async function runGeminiComps(){
       return;
     }
     const money = n => (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : 'withheld'; /* never $0/negative */
-    /* Dashboard ARV never blank (Dec 12 live): Gemini reconciled read
-       fills compARV + math when no verified ARV stands; verified
-       ARV already in the field is never overwritten. */
+    /* P0 STAMP GATE: compARV/headline writes ONLY when
+       d.stampable===true (exact3/Troy). doNotStamp/thin/pool/
+       close-match/headline-held reads are screen-only in the Gemini
+       box — anchorCount>=3 alone never fills the field or saves a
+       headline. A verified ARV already in the field is never
+       overwritten except by a stampable headline. */
     const arvField = document.getElementById('compARV');
-    if(arvField && (d.headlineHeld || d.headlineArv) && d.arv > 0){
-      compHeadlineArv = Math.round(d.headlineArv || d.arv); compSaveHeadline(addr, compHeadlineArv); arvField.value = String(compHeadlineArv);
-      if(typeof calcComp === 'function') calcComp(); /* Quick Offer = headline exact */
-    } else if(arvField && !(parseFloat(arvField.value) > 0) && d.arv > 0 && !d.doNotStamp && !(d.anchorCount!=null&&d.anchorCount<3)){
-      arvField.value = String(Math.round(d.arv));
-      if(typeof calcComp === 'function') calcComp();
-    } else if(arvField && !(parseFloat(arvField.value) > 0) && d.arv > 0 && (d.closeMatchThin || d.widenedCloseMatch)){
-      arvField.value = String(Math.round(d.arv)); /* fresh close-match numbers, LOW labeled in Gemini box */
-      if(typeof calcComp === 'function') calcComp();
+    if(arvField && d.stampable === true && d.arv > 0){
+      compHeadlineArv = Math.round(d.headlineArv || d.arv);
+      compSaveHeadline(addr, compHeadlineArv, d.headlineProvenance || 'exact3');
+      if(d.headlineHeld || !(parseFloat(arvField.value) > 0)){
+        arvField.value = String(compHeadlineArv);
+        if(typeof calcComp === 'function') calcComp();
+      }
     }
     /* MLS listing read (Dec 11, 2026 — RentCast OFF, Gemini live search):
        LISTED only on exact-address gate server-side; no-hit / not-checked
@@ -8779,7 +8830,8 @@ async function runGeminiComps(){
     const listingLine = geminiListingLineHtml(geminiListingState && geminiListingState.addr === addr ? geminiListingState.li : null);
     const best = (d.best3 || []).map((b, i) =>
       '<div style="padding:4px 0;font-size:13px"><strong>⭐ #' + (i + 1) + ' ' + esc(b.address) + '</strong> — <b>' + money(b.amount) + '</b>'
-      + (b.why ? '<div style="color:var(--muted);font-size:12px">' + esc(b.why) + '</div>' : '') + '</div>').join('');
+      + (b.adjustedAmount != null ? ' <span style="color:#e6a200;font-weight:700">→ adjustedAmount ' + money(b.adjustedAmount) + '</span>' : '')
+      + ((b.why || (b.adjustmentNotes && b.adjustmentNotes.length)) ? '<div style="color:var(--muted);font-size:12px">' + esc([b.why || '', (b.adjustmentNotes || []).join('; ')].filter(Boolean).join(' · ')) + '</div>' : '') + '</div>').join('');
     const excl = (d.excluded || []).length
       ? '<div style="color:var(--muted);font-size:12px;margin-top:6px">Excluded: '
         + d.excluded.map(x => esc(x.address) + ' (' + esc(x.reason) + ')').join(' · ') + '</div>' : '';
@@ -8801,18 +8853,19 @@ async function runGeminiComps(){
       + best + excl
       + (d.read ? '<div style="font-size:13px;margin-top:6px">' + esc(d.read) + '</div>' : '')
       + verify
-      + '<div style="color:var(--muted);font-size:11px;margin-top:8px">' + ((d.doNotStamp || (d.anchorCount!=null&&d.anchorCount<3))
-        ? 'Screen-only ' + (d.headlineHeld ? 'headline-lock' : d.closeMatchThin ? 'close-match' : 'widened/thin') + ' read — NOT stamped. Money stamps only on an exact 3-anchor close set.'
-        : 'Money rule: exact 3-anchor close set stamps ARV/MAO/LAO.') + '</div>'
+      + '<div style="color:var(--muted);font-size:11px;margin-top:8px">' + (d.stampable !== true
+        ? 'Screen-only ' + (d.headlineHeld ? 'headline-lock' : d.closeMatchThin ? 'close-match' : 'widened/thin/pool') + ' read — NOT stamped. Money stamps only when stampable (exact3/Troy).'
+        : 'Money rule: stampable exact3/Troy read stamps ARV/MAO/LAO.') + '</div>'
       + '</div>';
   }catch(e){
-    if(compLoadedAddr && compLoadedAddr !== addr) return;
+    if(geminiStale()) return;
     box.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px"><div style="font-weight:800">✨ Gemini second read</div><div style="color:var(--muted);margin-top:4px">Gemini read unavailable right now — the numbers above still stand.</div></div>';
   }
 }
 async function runCountyVerify(){
   const box = document.getElementById('countyVerifyBox'); if(!box) return;
   box.innerHTML = '';
+  let countySeq = null, subjAddr = '';
   try{
     const picks = (typeof compRows !== 'undefined' ? compRows : []).filter(r => (typeof compPicks !== 'undefined' ? compPicks : []).indexOf(r.address) >= 0);
     if(!picks.length) return;
@@ -8820,16 +8873,19 @@ async function runCountyVerify(){
     // the state from their address string, so checking each comp's address
     // for ", OH" silently skips everything. Comps are nearby the subject,
     // so subject-in-OH means comps-in-OH.
-    const subjAddr = (typeof compLoadedAddr !== 'undefined' && compLoadedAddr) ? compLoadedAddr : ((document.getElementById('compListAddr')||{}).value || '');
+    subjAddr = (typeof compLoadedAddr !== 'undefined' && compLoadedAddr) ? compLoadedAddr : ((document.getElementById('compListAddr')||{}).value || '');
     const subjState = (subjAddr.match(/,\s*([A-Z]{2})\s+\d{5}/) || [])[1] || (/,\s*OH\b/i.test(subjAddr) ? 'OH' : null);
     if(subjState !== 'OH') return; // county check covers Ohio only right now
+    countySeq = (typeof compPanelSeq !== 'undefined') ? compPanelSeq : null;
     box.innerHTML = '<p style="color:var(--muted);font-size:12px">🏛️ Checking picked comps against Cuyahoga County records…</p>';
     const res = await fetch('/.netlify/functions/data-verify', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({ state: 'OH', comps: picks.map(r => ({ address: r.address, amount: r.amount, date: r.date })) }),
     });
+    if(typeof compPanelStale === 'function' && compPanelStale(countySeq, subjAddr)) return;
     if(!res.ok){ box.innerHTML = ''; return; }
     const data = await res.json();
+    if(typeof compPanelStale === 'function' && compPanelStale(countySeq, subjAddr)) return;
     const results = data.results || [];
     if(!results.length){ box.innerHTML = ''; return; }
     const badge = (s) => ({ verified: '✅ County verified', resold: '🔄 Resold since', mismatch: '⚠️ County mismatch', 'no-record': '❓ No county record', error: '—', unsupported: '—' }[s] || '—');
@@ -8843,7 +8899,7 @@ async function runCountyVerify(){
       + '<div style="font-weight:800;font-size:13px;margin-bottom:6px">🏛️ County verification — Cuyahoga County, OH</div>'
       + rows
       + '<div style="color:var(--muted);font-size:11px;margin-top:6px">County records confirm the sale actually happened at that price. A mismatch means the comp needs review before it carries the ARV.</div></div>';
-  }catch(e){ box.innerHTML = ''; }
+  }catch(e){ if(!(typeof compPanelStale === 'function' && compPanelStale(countySeq, subjAddr))) box.innerHTML = ''; }
 }
 /* Listing-insights auto-fill (Dec 5, 2026): ONE call site for the fetch —
    the normal flow and the bed/bath-unknown branch both route through it,
@@ -8852,7 +8908,17 @@ async function runCountyVerify(){
    fetchListingInsights call — listing-insights-regression pins a single
    call site. */
 function fireListingInsightsForLoad(addr){
-  if(window.ListingInsights && compListingAddr !== addr){ compListingAddr = addr; window.ListingInsights.fetchListingInsights((compDetailData && compDetailData.matchedAddress) || addr).then(function(data){ if(data && window.ListingInsights.applyListingInsights(data)){ calcComp(); } }); }
+  if(window.ListingInsights && compListingAddr !== addr){
+    compListingAddr = addr;
+    const listingSeq = (typeof compPanelSeq !== 'undefined') ? compPanelSeq : null;
+    window.ListingInsights.fetchListingInsights((compDetailData && compDetailData.matchedAddress) || addr).then(function(data){
+      /* A slow listing read for the previous house must not fill this
+         house's listing gate fields. */
+      if(compListingAddr !== addr) return;
+      if(typeof compPanelStale === 'function' && compPanelStale(listingSeq, addr)) return;
+      if(data && window.ListingInsights.applyListingInsights(data)){ calcComp(); }
+    });
+  }
 }
 /* VERIFIED-EXACT RANKING (Dec 5, 2026 — 303 Elizabeth St): which
    engine's comp set wins the tab. The old rule was count-only —
@@ -9127,7 +9193,11 @@ async function loadCompsForAddressInner(retryAttempt){
      property feed is touched without a ZIP. */
   if(!addressHasZip(addr)){
     if(msg) msg.textContent = 'No ZIP on that address — checking your leads and the free address list…';
+    var zipAddr = addr;
     var resolvedZip = await compResolveZip(addr);
+    /* Address box moved on while resolving: never write the old house
+       (or its ZIP) back over the new search. */
+    if(addrEl && addrEl.value.trim() !== zipAddr) return;
     if(resolvedZip){
       addr = addr + ' ' + resolvedZip;
       if(addrEl) addrEl.value = addr;
@@ -9147,6 +9217,27 @@ async function loadCompsForAddressInner(retryAttempt){
     return;
   }
   if(!retryAttempt && msg) msg.textContent = 'Loading verified comps…';
+  /* Token for this load: any address change / reset / newer load bumps
+     compPanelSeq and this load's answer is dropped whole — subject
+     card (legal/APN), rows, numbers, lead stamp, Gemini fire. */
+  const loadSeq = (typeof compPanelSeq !== 'undefined') ? ++compPanelSeq : null;
+  if(typeof geminiPanelSeq !== 'undefined') geminiPanelSeq++; /* previous house Gemini dies too */
+  function loadStale(){ return typeof compPanelStale === 'function' && compPanelStale(loadSeq, addr); }
+  if(compLoadedAddr && compLoadedAddr !== addr){
+    /* Different house than the one on screen: clear its legal/APN/
+       numbers now, not when this load lands. Same-address re-runs keep
+       the panel (and the ARV headline field) untouched. */
+    const gbPrev = document.getElementById('geminiCompsBox'); if(gbPrev) gbPrev.innerHTML = '';
+    const cvPrev = document.getElementById('countyVerifyBox'); if(cvPrev) cvPrev.innerHTML = '';
+    geminiListingState = null; compHeadlineArv = 0;
+    compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compDetailData = null;
+    compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compAppraiserFallback = null;
+    compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null;
+    compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compStabilityWarns = [];
+    const scPrev = document.getElementById('compSubjectCard'); if(scPrev){ scPrev.innerHTML = ''; scPrev.style.display = 'none'; }
+    if(typeof renderCompList === 'function') renderCompList();
+    if(typeof renderCompInsights === 'function') renderCompInsights();
+  }
   try{
     /* Comp source priority (Nov 19, Troy): Realie is the property-data
        + comp feed — its subject record (APN, legal description, owner,
@@ -9232,6 +9323,7 @@ async function loadCompsForAddressInner(retryAttempt){
         try{ const rej = await reResp.json(); realieFeedError = (rej && rej.error) || ('http_' + reResp.status); }catch(e2){ realieFeedError = 'http_' + reResp.status; }
       }
     }catch(e){ /* fall through to data provider */ }
+    if(loadStale()) return; /* switched house mid-load — drop this answer whole */
     /* VERIFIED-EXACT WINNER (Dec 5, 2026 — 303 Elizabeth St): rank by
        verified exact matches FOR THE REFERENCE SUBJECT — never by raw
        best length, never displacing a screened set with one screened
@@ -9497,6 +9589,7 @@ async function loadCompsForAddressInner(retryAttempt){
         if(msg) msg.textContent = 'No verified sales found — retrying once…';
         renderCompList();
         await new Promise(r => setTimeout(r, 1200));
+        if(loadStale()) return;
         if((document.getElementById('compListAddr')||{}).value.trim() !== addr) return;
         return loadCompsForAddress(1);
       }
@@ -9529,6 +9622,15 @@ async function loadCompsForAddressInner(retryAttempt){
         ? 'Loaded all ' + rows.length + ' comparable sale(s), closest first — ⭐ ' + compPicks.length + ' exact match(es) starred and picked for the math.'
         : 'House found — ' + exactN + ' verified exact match(es) (need 3). Showing all ' + rows.length + ' comparable sale(s), closest first; ⭐ starred exact sale(s) only, the rest are context. MAO/LAO withheld.'));
     const avg = compPickAvg();
+    /* P0 STAMP GATE (verified leg): fresh avg fills compARV only on
+       exact3 proof — >=3 verified exact matches, not fallback/
+       widened/pool/thin/set-aside. Otherwise screen-only (best-3 avg
+       context + Gemini box); Gemini stampable may still fill. */
+    compExact3Stampable = !!((compSubjectIsLot
+        ? (compPicks.length >= 3 && !compAppraiserFallback)
+        : (compPicks.length >= 3 && compBedBathMatch && Number(compBedBathMatch.matched) >= 3
+           && !compBedBathMatch.widened && !compAppraiserFallback && !compSetAsideMsg))
+      && d.doNotStamp !== true && d.stampable !== false && !d.poolDerived && !d.thin);
     const arvEl = document.getElementById('compARV');
     /* HEADLINE LOCK (round 3): an established ARV in the field for
        this house cannot be flipped by a fresh material average. */
@@ -9541,8 +9643,8 @@ async function loadCompsForAddressInner(retryAttempt){
       compHeadlineArv = Math.round(headlineArv); arvEl.value = compHeadlineArv;
       if(msg) msg.textContent += ' Headline lock — established ARV $' + compHeadlineArv.toLocaleString() +
         ' stands on every surface; fresh $' + Math.round(avg).toLocaleString() + ' starred average is screen-only context, NOT stamped.';
-    } else if(avg && arvEl) arvEl.value = avg;
-    else if(arvEl && compPicks.length < 3) arvEl.value = ''; /* no stale ARV under a thin/context-only set */
+    } else if(avg && arvEl && compExact3Stampable) arvEl.value = avg;
+    else if(arvEl && !compExact3Stampable && !(headlineArv > 0)) arvEl.value = ''; /* screen-only set never leaves a stamped-looking ARV in the field */
     renderCompList();
     calcComp();
     stampLeadCompCount(); /* the load's picked count backs the lead's ARV */
@@ -9555,6 +9657,7 @@ async function loadCompsForAddressInner(retryAttempt){
        map. Fire-and-forget; never touches the subject or the offer math. */
     geocodeMissingCompRows();
   }catch(e){
+    if(loadStale()) return;
     const assumedNoteElErr = document.getElementById('compAssumedNote');
     if(assumedNoteElErr) assumedNoteElErr.style.display = 'none';
     renderCompSubjectCard(null, addr, '', true);

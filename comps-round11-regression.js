@@ -19,7 +19,7 @@ const sale=(a,amt)=>({address:a,amount:amt,date:recent,beds:3,baths:1,sqft:1100,
   sales:[sale('1725 Mims Ave SW, Birmingham, AL 35211',114900),
          sale('140 Grove Dr, Birmingham, AL 35211',140000),
          sale('1440 16th Way SW, Birmingham, AL 35211',160000)],repairs:30000});
- ok(r.arv===114900,'seed pool 114900 got '+r.arv);
+ ok(r.arv===140000,'seed pool p40 140000 got '+r.arv);
  // Live shape: identical pool headline persisted + sent back as systemArv
  const houses=[
   ['1620 Tuscaloosa Ave SW, Birmingham, AL 35211',62200],
@@ -47,18 +47,30 @@ const sale=(a,amt)=>({address:a,amount:amt,date:recent,beds:3,baths:1,sqft:1100,
  ok(T.isPoolDerivedHeadline({arv:110900,exact3:true,source:'widened close-match'})===false,'exact3 never pool-derived');
  ok(T.establishedFor({arv:114900,source:'same-ZIP verified market pool'},114900,null,{address:'x'})===null,'pool headline+sys ignored');
  ok(T.establishedFor({arv:140000,exact3:true,source:'exact'},null,null,{address:'x'}).arv===140000,'exact headline stands');
- // Elizabeth legal: Avenue-letter GIS forms
+ // Elizabeth legal: Avenue-letter GIS forms. LIVE shape Dec 17:
+ // Street_Name='AVENUE F', ZIP numeric 35218 — quoted ZIP='35218'
+ // is a GIS 400, core 'F%' matches only 2819 FAIRFAX AVE Bessemer.
  const wheres=county.PROVIDERS.jefferson.where(county.parseStreet('2819 Avenue F'),{zip:'35218'});
- ok(wheres.some(w=>/ZIP='35218'/.test(w))&&wheres.some(w=>/AVENUE F/.test(w)),'jefferson Avenue F wheres: '+wheres.join(' | '));
+ ok(wheres.every(w=>!/ZIP='\d+'/.test(w))&&wheres.some(w=>/ZIP=35218/.test(w))&&/AVENUE F/.test(wheres[0]),
+   'jefferson Avenue F wheres numeric ZIP: '+wheres.join(' | '));
  county.setLegalStore(()=>({get:async()=>null,setJSON:async()=>{}}));
- let calls=0;
- const fetchFn=async(url)=>{calls++;
-  const feats=calls===1?[{attributes:{Bldg_Number:2819,Street_Name:'FARGO',Street_Type:'AVE',ZIP:'35218',Legal_Desc:'WRONG',ParcelNo:'x'}}]
-   :[{attributes:{Bldg_Number:2819,Street_Name:'AVENUE F',Street_Type:'',ZIP:'35218',ADDR_APR:'2819 AVENUE F',
-      Legal_Desc:'LOT 1 BLK 2 TEST',ParcelNo:'29 00 01 1 001 001.000',OWNERNAME:'WITT ELIZABETH',PrevParcelTotal:141000}}];
-  return{ok:true,json:async()=>({features:feats})};};
+ const witt={Bldg_Number:2819,Street_Name:'AVENUE F',Street_Type:'',ZIP:35218,ADDR_APR:'2819 AVENUE F',
+   Property_City:'Birmingham',Legal_Desc:'LOT 5 BLK 28-F 8TH ADD TO ENSLEY LAND COMPANY',
+   ParcelNo:'30 00 01 1 032 005.000',OWNERNAME:'WITT ELIZABETH',PrevParcelTotal:61000};
+ const fairfax={Bldg_Number:2819,Street_Name:'FAIRFAX',Street_Type:'AVE',ZIP:35020,
+   ADDR_APR:'2819 FAIRFAX AVE',Property_City:'Bessemer',Legal_Desc:'LOT 13 BL 55 BESS',ParcelNo:'38 00 02 3 037 015.000'};
+ const fetchFn=async(url)=>{
+  const where=decodeURIComponent((url.split('where=')[1]||'').split('&')[0]);
+  if(/ZIP='\d+'/.test(where))return{ok:true,json:async()=>({error:{code:400,message:'Unable to complete operation.'}})};
+  let feats=/AVENUE F/.test(where)?[witt]:[fairfax];
+  if(/ZIP=(\d+)/.test(where)){const z=+RegExp.$1;feats=feats.filter(a=>a.ZIP===z);}
+  return{ok:true,json:async()=>({features:feats.map(a=>({attributes:a}))})};};
  const legal=await county.lookup({street:'2819 Avenue F',city:'Birmingham',state:'AL',zip:'35218'},fetchFn,null);
- ok(legal.found&&legal.legal==='LOT 1 BLK 2 TEST'&&legal.appraisedValue===141000,'Elizabeth legal found via Avenue F form: '+JSON.stringify(legal));
+ ok(legal.found&&legal.legal==='LOT 5 BLK 28-F 8TH ADD TO ENSLEY LAND COMPANY'&&legal.apn==='30 00 01 1 032 005.000',
+   'Elizabeth legal found via Avenue F form: '+JSON.stringify(legal));
+ const legalStaleZip=await county.lookup({street:'2819 Avenue F',city:'Birmingham',state:'AL',zip:'35211'},fetchFn,null);
+ ok(legalStaleZip.found&&legalStaleZip.zipMismatch&&legalStaleZip.zipMismatch.countyZip==='35218',
+   'Elizabeth stale lead ZIP 35211 unique exact parcel, mismatch disclosed');
  // Apasra search: old enrollment among 2000, continuous parallel scan
  const enroll=new Map();
  for(let i=0;i<2000;i++)enroll.set('205555'+String(1000+i),{name:'Seller '+i,address1:i+' Main St',city:'Birmingham',state:'AL'});
@@ -72,11 +84,11 @@ const sale=(a,amt)=>({address:a,amount:amt,date:recent,beds:3,baths:1,sqft:1100,
  ok(Date.now()-t0<5000,'Apasra search fast '+(Date.now()-t0)+'ms');
  // Wiring / cache orphans
  const gcSrc=fs.readFileSync(__dirname+'/netlify/functions/gemini-comps.js','utf8');
- ok(/'v11:' \+ day/.test(gcSrc)&&/pool read never persists as headline/.test(gcSrc),'server cache v11 + pool headline not persisted');
+ ok(/'v12:' \+ ENGINE_VERSION \+ ':' \+ day/.test(gcSrc)&&/P0 headline persistence ONLY/.test(gcSrc),'server cache v12 P0 + pool headline not persisted');
  const idx=fs.readFileSync(__dirname+'/index.html','utf8');
  const conv=fs.readFileSync(__dirname+'/conversations.html','utf8');
  const pi=fs.readFileSync(__dirname+'/assets/property-intelligence.js','utf8');
- ok(/ccGeminiCompsCacheV17shared/.test(idx)&&/ccGeminiCompsCacheV17shared/.test(conv)&&/ccGeminiCompsCacheV17shared/.test(pi),'browser cache V17');
+ ok(/ccGeminiCompsCacheV18shared/.test(idx)&&/ccGeminiCompsCacheV18shared/.test(conv)&&/ccGeminiCompsCacheV18shared/.test(pi),'browser cache V18');
  ok(/adjustedAmount != null \? ' <span/.test(idx)&&/adjustedAmount != null \? ' <span/.test(conv),'adj label always displayed both surfaces');
  const api=fs.readFileSync(__dirname+'/netlify/functions/cc-conversations-api.js','utf8');
  ok(/Round11 Apasra instant/.test(api),'continuous parallel enrollment search');

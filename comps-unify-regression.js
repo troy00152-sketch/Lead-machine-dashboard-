@@ -13,11 +13,11 @@ const check = (n, ok) => { ok ? pass++ : fail++; console.log((ok ? 'ok - ' : 'FA
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
 (async () => {
-  const cc = { address: '2224 W 44th St, Jacksonville, FL 32209', beds: null, baths: null, sqft: null };
-  const conv = { address: '2224 W 44th St, Jacksonville, FL', beds: 2, baths: 1, sqft: 888 };
+  const cc = { address: '2224 W 44th St, Jacksonville, FL 32209', beds: 2, baths: 1, sqft: 888 };
+  const conv = { address: '2224 W 44th St, Jacksonville, FL 32209', beds: 2, baths: 1, sqft: 888 };
   const dash = { address: '2224 West 44th Street, Jacksonville, FL 32209', beds: 2, baths: 1, sqft: 888 };
   const streetOnly = { address: '2224 W 44th St' };
-  check('CC/Conv/Dash canonical key identical (ZIP+facts ignored)',
+  check('CC/Conv/Dash canonical key identical (same ZIP+facts)',
     gem.compsCacheKeys(cc)[0] === gem.compsCacheKeys(conv)[0] &&
     gem.compsCacheKeys(cc)[0] === gem.compsCacheKeys(dash)[0]);
   check('street-only form NO alias (wrong-city guard, Dec 16)',
@@ -26,7 +26,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
   // First valid 3-anchor wins all surfaces; never overwritten
   const mem = new Map();
   gem.setCacheStore({ get: async k => mem.get(k) || null, setJSON: async (k, v) => mem.set(k, v) });
-  const good = { status: 'ok', deterministic: true, arv: 109000, anchorCount: 3, best3: [
+  const good = { status: 'ok', deterministic: true, engineVersion: gem.ENGINE_VERSION, arv: 109000, anchorCount: 3, best3: [
     { address: '2205 W 44th St', amount: 109000 }, { address: '2108 W 44th St', amount: 115000 },
     { address: '1807 W 44th St', amount: 122700 }] };
   check('Conv writes 3-anchor result', (await gem.compsCacheSet(null, conv, good)).stored === true);
@@ -40,7 +40,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
     (await gem.compsCacheGet(null, conv)).arv === 109000);
 
   // 2-anchor ($86,300 live CC) never cached/read
-  const two = { status: 'ok', deterministic: true, arv: 86300, anchorCount: 2, best3: [
+  const two = { status: 'ok', deterministic: true, engineVersion: gem.ENGINE_VERSION, arv: 86300, anchorCount: 2, best3: [
     { address: '2715 Myrtle Ave', amount: 98000 }, { address: '1643 W 34th St', amount: 80000 }] };
   check('2-anchor thin cached same-day screen-only', (await gem.compsCacheSet(null, { address: '9 Thin St, Jacksonville, FL' }, two)).stored === true);
   mem.set(gem.compsCacheKeys({ address: '8 Thin St, Jacksonville, FL' })[0], two);
@@ -79,10 +79,10 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
   check('fresh/force cannot bypass shared cache', /fresh\/force ignored/.test(g) && !/body\.fresh !== true/.test(g));
   for (const f of ['conversations.html', 'index.html']) {
     const h = fs.readFileSync(path.join(__dirname, f), 'utf8');
-    check(f + ' v11 cache + <3 guard', /ccGeminiCompsCacheV17shared/.test(h) && /anchorCount<3/.test(h) && !/anchorCount<1/.test(h));
+    check(f + ' V18 cache + stampable guard', /ccGeminiCompsCacheV18shared/.test(h) && /stampable/.test(h));
   }
   const ccHtml = fs.readFileSync(path.join(__dirname, 'command-center.html'), 'utf8');
-  check('CC dossier save <3 guard', /d\.anchorCount<3/.test(ccHtml));
+  check('CC dossier save stampable guard', /stampable/.test(ccHtml));
   const doss = fs.readFileSync(path.join(__dirname, 'netlify/functions/cc-dossier-api.js'), 'utf8');
   check('dossier <3 never headline', /anchorCount\) < 3/.test(doss));
 

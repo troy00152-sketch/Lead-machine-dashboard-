@@ -9,16 +9,16 @@ const check = (n, ok) => { ok ? pass++ : fail++; console.log((ok ? 'ok - ' : 'FA
 
 (async () => {
   // Same house, different surface address forms + facts -> same key hit
-  const dealSheet = { address: '2224 W 44th St, Jacksonville, FL 32209', beds: null, baths: null };
-  const conv = { address: '2224 West 44th Street, Jacksonville, FL 32209', beds: 2, baths: 1 };
+  const dealSheet = { address: '2224 W 44th St, Jacksonville, FL 32209', beds: 2, baths: 1, sqft: 888 };
+  const conv = { address: '2224 West 44th Street, Jacksonville, FL 32209', beds: 2, baths: 1, sqft: 888 };
   const k1 = gem.compsCacheKeys(dealSheet), k2 = gem.compsCacheKeys(conv);
-  check('2224 surface keys overlap (W/West, St/Street, facts/no-facts)', k1.some(k => k2.includes(k)));
-  check('canonical v11 address-only + ET day, facts ignored', k1[0]===k2[0] && /v11:\d{4}-\d{2}-\d{2}:/.test(k2[0]) && !/2bd|32209/.test(k2[0]));
+  check('2224 surface keys overlap (W/West, St/Street, same ZIP+facts)', k1.some(k => k2.includes(k)));
+  check('canonical v12 ZIP+county+facts+version+ET day', k1[0]===k2[0] && /v12:p0-1:\d{4}-\d{2}-\d{2}:/.test(k2[0]) && /32209/.test(k2[0]) && /2x1x888/.test(k2[0]));
 
   // Shared cache: first surface writes, second reads identical
   const mem = new Map();
   gem.setCacheStore({ get: async k => mem.get(k) || null, setJSON: async (k, v) => mem.set(k, v) });
-  const payload = { status: 'ok', deterministic: true, arv: 115000, anchorCount: 3, best3: [
+  const payload = { status: 'ok', deterministic: true, engineVersion: gem.ENGINE_VERSION, arv: 115000, anchorCount: 3, best3: [
     { address: '2205 W 44th St', amount: 109000 }, { address: '2108 W 44th St', amount: 115000 },
     { address: '1807 W 44th St', amount: 122700 }] };
   check('cache write anchored ok', (await gem.compsCacheSet(null, conv, payload)).stored === true);
@@ -26,7 +26,7 @@ const check = (n, ok) => { ok ? pass++ : fail++; console.log((ok ? 'ok - ' : 'FA
   check('Deal Sheet reads Conversations result identical', !!hit && hit.arv === 115000 && hit.best3.length === 3 && hit.best3[1].amount === 115000);
 
   // 0-anchor never saved / never read back
-  const zero = { status: 'ok', deterministic: true, arv: 95000, anchorCount: 0, best3: [], doNotStamp: true, noAnchor: true };
+  const zero = { status: 'ok', deterministic: true, engineVersion: gem.ENGINE_VERSION, arv: 95000, anchorCount: 0, best3: [], doNotStamp: true, noAnchor: true };
   check('0-anchor thin cached same-day screen-only (identical repeat)', (await gem.compsCacheSet(null, { address: '1 Nowhere St, Jacksonville, FL 32209' }, zero)).stored === true && zero.doNotStamp === true);
   mem.set(gem.compsCacheKeys({ address: '2 Nowhere St, Jacksonville, FL 32209' })[0], zero);
   check('0-anchor thin read back identical same day', (await gem.compsCacheGet(null, { address: '2 Nowhere St, Jacksonville, FL 32209' })).doNotStamp === true);
@@ -53,9 +53,9 @@ const check = (n, ok) => { ok ? pass++ : fail++; console.log((ok ? 'ok - ' : 'FA
   check('server shared Blobs cache wired', /cc-comps-cache/.test(g) && /compsCacheGet\(event, subject\)/.test(g) && /compsCacheSet\(event, subject, payload\)/.test(g));
   check('0-anchor widen + doNotStamp wired', /widenPrompt\(subject\)/.test(g) && /doNotStamp: noAnchor/.test(g));
   const convHtml = fs.readFileSync(path.join(__dirname, 'conversations.html'), 'utf8');
-  check('conversations v11 cache + stamp guard', /ccGeminiCompsCacheV17shared/.test(convHtml) && /Money stamps only on an exact 3-anchor close set/.test(convHtml));
+  check('conversations v11 cache + stamp guard', /ccGeminiCompsCacheV18shared/.test(convHtml) && /Money stamps only on an exact 3-anchor close set/.test(convHtml));
   const idx = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
-  check('index/Quick Offer v11 cache + no-fill guard', /ccGeminiCompsCacheV17shared/.test(idx) && /Money stamps only on an exact 3-anchor close set/.test(idx));
+  check('index/Quick Offer v11 cache + no-fill guard', /ccGeminiCompsCacheV18shared/.test(idx) && /Money stamps only when stampable \(exact3\/Troy\)/.test(idx));
   const cc = fs.readFileSync(path.join(__dirname, 'command-center.html'), 'utf8');
   check('Deal Sheet no-anchor honest + no dossier save', /No retail anchors found even widened/.test(cc) && /!d\.doNotStamp/.test(cc));
   const doss = fs.readFileSync(path.join(__dirname, 'netlify/functions/cc-dossier-api.js'), 'utf8');

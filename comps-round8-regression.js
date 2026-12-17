@@ -25,7 +25,7 @@ const sale=(a,amt,b,ba,sq)=>({address:a,amount:amt,date:recent,beds:b,baths:ba,s
   sales:[sale('1700 Mims Ave SW, Birmingham, AL 35211',70000,3,1,1050),
          sale('1800 Mims Ave SW, Birmingham, AL 35211',76000,3,1,1150),
          sale('1900 Mims Ave SW, Birmingham, AL 35211',82000,3,1,1200)],repairs:30000});
- ok(r.arv===70000,'Apasra seed house 70000 got '+r.arv);
+ ok(r.arv===76000,'Apasra seed house p40 76000 got '+r.arv);
  r=await call({subject:{address:'1620 Tuscaloosa Ave SW, Birmingham, AL 35211'},sales:[],repairs:30000});
  ok(r.arv>0&&r.mao>0&&r.lao>0,'Pauline fresh numbers from same-ZIP market pool, got '+r.arv+'/'+r.mao+'/'+r.lao);
  ok(r.closeMatchThin&&r.doNotStamp,'Pauline labeled close-match not stamped');
@@ -82,7 +82,7 @@ const sale=(a,amt,b,ba,sq)=>({address:a,amount:amt,date:recent,beds:b,baths:ba,s
 
  // wiring
  const idx=fs.readFileSync(__dirname+'/index.html','utf8'),convHtml=fs.readFileSync(__dirname+'/conversations.html','utf8');
- ok(/ccGeminiCompsCacheV17shared/.test(idx)&&/ccGeminiCompsCacheV17shared/.test(convHtml),'browser cache V16 orphans withheld');
+ ok(/ccGeminiCompsCacheV18shared/.test(idx)&&/ccGeminiCompsCacheV18shared/.test(convHtml),'browser cache V18 orphans withheld');
  const gcSrc=fs.readFileSync(__dirname+'/netlify/functions/gemini-comps.js','utf8');
  ok(/geminiCreditState/.test(gcSrc)&&/county appraised value close-match/.test(gcSrc)&&/marketPoolGet/.test(gcSrc),'owned fallback wired');
  ok(!/buy.*credits|purchase.*credits/i.test(gcSrc),'no credit purchase in code');

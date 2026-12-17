@@ -840,37 +840,46 @@ function normApn(v) {
   const a = String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   return /\d/.test(a) && a.length >= 5 ? a : '';
 }
-function compsCacheKeys(subject, now) {
-  /* CANONICAL v7 (Dec 17 Welverly flip $90K/$134K/$90K): address
-     forms varied by surface (ZIP present/absent, state full/abbr,
-     USA tail) and split the cache; a repeat then re-rolled Gemini.
-     Identity = street + city (+state when known), ZIP/repairs/
-     bed/bath/prior NOT identity. Alias keys street-city-state AND
-     street-city are both read/written, so no-city-state form hits
-     the same first result. Street-only (no city) never aliases —
-     same street in another city must not read another house. */
+const ENGINE_VERSION = 'p0-1'; /* P0 canonical identity version */
+const COUNTY_BY_CITY = { 'birmingham-al':'jefferson','jacksonville-fl':'duval','indianapolis-in':'marion',
+  'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort' };
+function canonicalIdentity(subject) {
+  /* P0: identity = street+city+state+ZIP+county (+APN alias),
+     subject facts, engine version, effective date (in cache key).
+     ZIP present MUST differentiate (Elizabeth 35218 vs 35211 same
+     street name different house/pool); no ZIP-less alias when ZIP
+     known. Facts in identity: different bed/bath/sqft = different
+     read, never another surface's numbers. */
   const STATE_ABBR = { 'north carolina':'nc','south carolina':'sc','florida':'fl','alabama':'al','indiana':'in','georgia':'ga','ohio':'oh','kentucky':'ky','tennessee':'tn','virginia':'va','texas':'tx' };
-  const raw = String(subject.address || '').toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g, ' ');
+  const rawAddr = String((subject && subject.address) || '');
+  const zip = (rawAddr.match(/\b(\d{5})(?:-\d{4})?\b/) || [])[1] || String((subject && subject.zip) || '').slice(0,5);
+  const raw = rawAddr.toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g, ' ');
   const parts = raw.split(',').map((x) => x.trim()).filter(Boolean)
     .filter((x) => !/^(usa|united states|united states of america)$/.test(x));
-  const normPart = (x) => x.replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
+  const normPart = (x) => String(x||'').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
     .map((t) => SUFFIX[t] || DIR[t] || t).join('-');
   const street = normPart(parts[0] || '');
   const city = normPart(parts[1] || '');
   let state = '';
   const tail = parts.slice(2).join(' ').trim();
   if (tail) state = STATE_ABBR[tail] || normPart(tail).split('-')[0] || '';
+  const county = normPart((subject && subject.county) || '') ||
+    COUNTY_BY_CITY[city + '-' + state] || 'nocounty';
+  const facts = [subject && subject.beds != null ? subject.beds : '?',
+    subject && subject.baths != null ? subject.baths : '?',
+    subject && subject.sqft > 0 ? Math.round(subject.sqft) : '?',
+    subject && subject.isLot ? 'lot' : 'house'].join('x');
+  const apn = normApn(subject && (subject.apn || subject.parcelNumber || subject.parcel_number));
+  return { street, city, state, zip: zip || 'nozip', county, facts, apn,
+    base: [street, city, state, zip || 'nozip', county].filter(Boolean).join('-') };
+}
+function compsCacheKeys(subject, now) {
+  const id = canonicalIdentity(subject || {});
   const day = etDay(now);
   const keys = [];
-  if (street && city && state) keys.push('v11:' + day /* round11 orphan identical-pool headline-lock cache */ + ':' + street + '-' + city + '-' + state);
-  if (street && city) keys.push('v11:' + day /* round11 orphan identical-pool headline-lock cache */ + ':' + street + '-' + city);
-  if (!keys.length && street) keys.push('v11:' + day /* round11 orphan identical-pool headline-lock cache */ + ':' + street);
-  /* Round7 Analyze=in-thread: APN is a canonical alias identity.
-     Analyze may carry only APN (piCounty field / county GIS) while
-     in-thread carried the contact address form — same parcel must
-     hit the same headline/anchor pool/cache, never withheld. */
-  const apn = normApn(subject.apn || subject.parcelNumber || subject.parcel_number);
-  if (apn) keys.push('v11:' + day /* round11 orphan identical-pool headline-lock cache */ + ':apn-' + apn);
+  if (id.street && id.city) keys.push('v12:' + ENGINE_VERSION + ':' + day + ':' + id.base + ':' + id.facts);
+  else if (id.street) keys.push('v12:' + ENGINE_VERSION + ':' + day + ':' + id.street + '-' + id.zip + '-' + id.county + ':' + id.facts);
+  if (id.apn) keys.push('v12:' + ENGINE_VERSION + ':' + day + ':apn-' + id.apn + '-' + id.county); /* parcel alias joins surfaces; Elizabeth APNs differ */
   return keys;
 }
 const memCompsCache = new Map(); /* warm-lambda first-result hold: Blobs lag must not flip a repeat */
@@ -878,7 +887,7 @@ function cachePayloadValid(v) {
   /* Round7: a withheld payload (arv null) is NEVER a valid same-day
      cache hit — it blocked Analyze/in-thread from the established
      headline and froze fresh houses withheld on repeat (Ya Chen). */
-  return !!(v && v.status === 'ok' && v.deterministic && +v.arv > 0 && !(v.mao != null && v.mao <= 0));
+  return !!(v && v.status === 'ok' && v.deterministic && v.engineVersion === ENGINE_VERSION && +v.arv > 0 && !(v.mao != null && v.mao <= 0));
 }
 async function compsCacheGet(event, subject) {
   for (const k of compsCacheKeys(subject)) {
@@ -925,7 +934,20 @@ async function compsCacheSet(event, subject, payload) {
    Deterministic lowest-cluster pricing over the pooled set is
    stable; stale anchors age out in deterministicComps (>12 mo). */
 function propertyKeys(subject, prefix) {
-  return compsCacheKeys(subject).map(k => prefix + k.replace(/^v11:\d{4}-\d{2}-\d{2}:/, 'v7:')); /* persisted headline/anchor/legal keys stay v7 */
+  /* P0 persisted identity: legal = parcel identity only (facts do
+     not change legal); headline/anchors = full canonical incl
+     ZIP+county+facts+version. Old v7 keys orphaned — they carried
+     thin/pool headlines + ZIP-less identity (Elizabeth merge). */
+  const id = canonicalIdentity(subject || {});
+  const keys = [];
+  if (prefix === 'legal:') {
+    if (id.street && id.city) keys.push(prefix + ENGINE_VERSION + ':' + id.base);
+    if (id.apn) keys.push(prefix + ENGINE_VERSION + ':apn-' + id.apn + '-' + id.zip + '-' + id.county);
+  } else {
+    if (id.street && id.city) keys.push(prefix + ENGINE_VERSION + ':' + id.base + ':' + id.facts);
+    if (id.apn) keys.push(prefix + ENGINE_VERSION + ':apn-' + id.apn + '-' + id.county);
+  }
+  return keys;
 }
 function anchorPoolKeys(subject) { return propertyKeys(subject, 'anchors:'); }
 function headlineKeys(subject) { return propertyKeys(subject, 'headline:'); }
@@ -1030,7 +1052,7 @@ function adjustPoolRead(subject, det, appraisedValue, county) {
     const r = adjustPoolAnchor(subject, a);
     return { a, r };
   });
-  const rawArv = Math.min(...adj0.map(x => x.r.amount));
+  const rawArv = weightedP40(adj0.map(x => ({ amount: x.r.amount, beds: x.a.beds, baths: x.a.baths, sqft: x.a.sqft, date: x.a.date, distance: x.a.distance })), subject);
   let arv = rawArv; const notes = [];
   if (adj0.some(x => x.r.amount !== x.a.amount)) notes.push('sqft/bed/bath-adjusted to this house');
   if (appraised > 0 && appraised < arv) {
@@ -1040,18 +1062,18 @@ function adjustPoolRead(subject, det, appraisedValue, county) {
     arv = Math.min(Math.round(Math.sqrt(arv * appraised)), Math.round(rawArv * 1.15));
     notes.push('specs unavailable — reconciled toward county appraised $' + Math.round(appraised).toLocaleString() + ' (geometric, capped)');
   }
-  if (!notes.length) notes.push('pool-adjusted check — subject specs/county appraised unavailable, raw verified anchor shown');
+  if (!notes.length) notes.push('IDENTICAL-POOL RISK — no differentiation input (subject specs/county appraised unavailable); raw verified pool anchor, may match other houses in this ZIP');
   const scale = rawArv > 0 ? arv / rawArv : 1;
   const adj = adj0.map(({a, r}) => {
     const adjustedAmount = Math.round(r.amount * scale);
     const adjNotes = r.notes.concat(scale !== 1 ? ['county-appraised reconciliation'] : [])
-      .concat(!specsKnown && !(appraised > 0) ? ['adjusted check: no specs/appraised'] : []);
+      .concat(!specsKnown && !(appraised > 0) ? ['IDENTICAL-POOL RISK: no differentiation input'] : []);
     return Object.assign({}, a, { adjustedAmount, adjustmentNotes: adjNotes,
       why: (a.why || 'verified sold comp') + ' \u2014 pool-adjusted to subject (' +
         (adjNotes.length ? adjNotes.join(', ') : notes.join('; ')) + ')' });
   });
   const amts = adj.map(a => a.adjustedAmount).sort((x, y) => x - y);
-  return Object.assign({}, det, { arv, arvLow: arv,
+  return Object.assign({}, det, { arv, arvLow: arv, identicalPoolRisk: !specsKnown && !(appraised > 0), differentiationInput: specsKnown ? 'subject specs' : (appraised > 0 ? 'county appraised' : null),
     arvHigh: Math.max(arv, amts[amts.length - 1]), best3: adj, poolAdjusted: true,
     countyAppraisedValue: appraised || null,
     basis: (det.basis || 'verified market pool') + ' \u2014 ' + notes.join('; ') +
@@ -1154,29 +1176,37 @@ function seedHeadline(subject){const a=String((subject&&subject.address)||subjec
    never ran. Pool reads are screen-only close-match — they must
    NEVER become the established headline. Invalidate + recompute
    adjusted every run; exact3/Troy-edit/deal-room headlines stand. */
+const TRUSTED_PROVENANCE = ['exact3','troy-edit','seed-exact3','documented-exact-supersede'];
+function trustedProvenance(p) { return TRUSTED_PROVENANCE.indexOf(String(p || '')) >= 0; }
+function headlineTrusted(rec) {
+  /* P0: headline ONLY >=3 exact anchors or Troy explicit edit.
+     Thin/pool/close-match/appraised/prior records never headline,
+     whatever source text they carry. */
+  if (!rec || !(rec.arv > 0)) return false;
+  if (rec.provenance) return trustedProvenance(rec.provenance);
+  if (rec.exact3 === true) return true;
+  return /troy explicit edit|seeded exact|documented exact supersede/i.test(String(rec.source || ''));
+}
 function isPoolDerivedHeadline(rec) {
   if (!rec || !(rec.arv > 0) || rec.exact3) return false;
   if (rec.poolDerived || rec.ownedFallback || rec.poolAdjusted) return true;
   const src = String(rec.source || rec.basis || '');
   return /market pool|owned fallback|pool-adjusted|widened close-match|county appraised value close-match/i.test(src);
 }
-function establishedFor(headlineRec, systemArv, room, subject) {
-  const seed=seedHeadline(subject);
-  if (isPoolDerivedHeadline(headlineRec) && !seed) {
-    /* Stamped/saved pool number sent back as systemArv is the same
-       poison — ignore it too; a DIFFERENT prior still stands. */
-    if (systemArv > 0 && Math.round(systemArv) !== Math.round(headlineRec.arv) &&
-        !(room && num(room.arv) > 0 && Math.round(num(room.arv)) === Math.round(headlineRec.arv)))
-      return { arv: Math.round(systemArv), source: 'prior/deal-room/stamped ARV (pool headline invalidated)' };
-    return null;
-  }
-  if(seed && !(headlineRec&&Math.round(headlineRec.arv)%1000!==0&&Math.round(headlineRec.arv)!==seed.arv&&headlineRec.source==='Troy explicit edit')) return seed;
-  const sys = systemArv > 0 ? Math.round(systemArv) : 0;
-  if (headlineRec && headlineRec.arv > 0 && sys && Math.round(headlineRec.arv) !== sys &&
-      Math.round(headlineRec.arv) % 1000 !== 0 && sys % 1000 === 0)
-    return Object.assign({}, headlineRec, { source: 'deterministic headline (marketing/rounded $' + sys.toLocaleString() + ' does not replace it)' });
-  if (sys) return { arv: sys, source: (room && num(room.arv) > 0 && Math.round(num(room.arv)) === sys) ? 'deal-room ARV' : 'prior/deal-room/stamped ARV' };
-  return headlineRec || null;
+function establishedFor(headlineRec, systemArv, room, subject, provenance) {
+  /* P0 provenance: systemArv/room prior trusted ONLY with exact3/
+     troy-edit provenance. Browser/contact/localStorage/pool/thin
+     priors are untrusted re-entry and are REJECTED here. */
+  const seed = seedHeadline(subject);
+  if (seed && !(headlineRec && headlineTrusted(headlineRec) &&
+      /troy explicit edit/i.test(String(headlineRec.source || '')) &&
+      Math.round(headlineRec.arv) !== seed.arv)) return seed;
+  if (headlineRec && headlineTrusted(headlineRec)) return headlineRec;
+  if (systemArv > 0 && trustedProvenance(provenance))
+    return { arv: Math.round(systemArv), provenance, source: 'provenance-tagged prior (' + provenance + ')' };
+  if (room && num(room.arv) > 0 && trustedProvenance(room.arvProvenance))
+    return { arv: Math.round(num(room.arv)), provenance: room.arvProvenance, source: 'deal-room provenance-tagged ARV' };
+  return null;
 }
 function applyHeadlineLock(subject, det, established) {
   if (!det || !(det.arv > 0)) return det;
@@ -1197,11 +1227,14 @@ function applyHeadlineLock(subject, det, established) {
   const est = Math.round(established.arv);
   if (Math.round(det.arv) === est) { det.headlineArv = est; return det; }
   const change = Math.abs(det.arv - est) / est;
-  if (q.exact3 && change <= 0.03 && Math.round(det.arv) > est) { /* round5: lower/rounded fresh never supersedes deterministic headline */
+  const estAddrs = new Set((established.anchors || []).map(a => streetKey(a.address)));
+  const sameEvidence = estAddrs.size >= 3 && (det.best3 || []).length >= 3 &&
+    det.best3.every(a => estAddrs.has(streetKey(a.address)));
+  if (q.exact3 && !det.thin && !det.doNotStamp && !sameEvidence) { /* P0: fresh exact3 is headline-grade; documented supersede, >2% move explained in verify */
     det.supersededHeadline = { from: est, to: Math.round(det.arv),
-      reason: 'stronger exact 3-anchor close set within 3% of established headline' };
+      reason: 'fresh exact 3-anchor set supersedes established headline' + (change > 0.02 ? ' (move >2% — exact set documented)' : '') };
     det.verify = (det.verify || []).concat(['Headline superseded $' + est.toLocaleString() + ' -> $' +
-      Math.round(det.arv).toLocaleString() + ': stronger exact 3-anchor close set within 3% — documented supersede.']);
+      Math.round(det.arv).toLocaleString() + ': fresh exact 3-anchor set — documented supersede' + (change > 0.02 ? ', move >2% explained by exact set' : '') + '.']);
     return det;
   }
   /* Hold: established headline money stands on every surface. */
@@ -1212,9 +1245,9 @@ function applyHeadlineLock(subject, det, established) {
   det.basis = 'headline lock — established ARV $' + est.toLocaleString() +
     ' stands; fresh $' + det.freshArv.toLocaleString() + ' set is screen-only context, NOT stamped (' +
     (q.widened ? 'widened set never overrides' : change > 0.03 ? 'material change vs established headline' : 'not a stronger exact close set') +
-    '; supersede needs Troy edit or stronger exact 3-anchor set within 3%)';
+    '; supersede needs Troy edit or fresh exact 3-anchor set)';
   det.verify = (det.verify || []).concat(['Headline lock: established ARV $' + est.toLocaleString() +
-    ' stands — fresh $' + det.freshArv.toLocaleString() + ' read did NOT supersede/stamp. Hand-check before offering; Troy edit or stronger exact set required to move the headline.']);
+    ' stands — fresh $' + det.freshArv.toLocaleString() + ' read did NOT supersede/stamp. Hand-check before offering; Troy edit or fresh exact 3-anchor set required to move the headline.']);
   det.best3 = (det.best3 || []).map(a => Object.assign({}, a,
     { why: (a.why || 'verified sold comp') + ' — fresh set, did not supersede headline' }));
   return det;
@@ -1256,6 +1289,51 @@ function widenPrompt(subject) {
    (Dashboard 3/2/1248 vs Conversations 2/1/888; poisoned prior $88K).
    No 3 verified anchors = honest thin, headline prior/deal-room ARV,
    doNotStamp, thin state cached v4 identical every surface/repeat. */
+function anchorWeight(subject, a) {
+  /* Similarity weight: distance, age, GLA, bed/bath closeness.
+     Stable, order-independent. */
+  let w = 1;
+  if (a.distance != null) w *= 1 / (1 + Number(a.distance));
+  if (a.date) { const mo = Math.max(0, (Date.now() - Date.parse(a.date)) / (30.44 * 864e5)); w *= 1 / (1 + mo / 12); }
+  if (subject && subject.sqft > 0 && a.sqft > 0) w *= 1 / (1 + Math.abs(a.sqft - subject.sqft) / subject.sqft);
+  if (subject && subject.beds != null && a.beds != null) w *= 1 / (1 + 0.5 * Math.abs(Number(a.beds) - Number(subject.beds)));
+  if (subject && subject.baths != null && a.baths != null) w *= 1 / (1 + 0.5 * Math.abs(Number(a.baths) - Number(subject.baths)));
+  return w;
+}
+function weightedP40(anchors, subject) {
+  /* P0 reconciliation: weighted 40th percentile of adjusted
+     prices, clamped in-range. Not lowest anchor, not average.
+     Deterministic: sort amount, then address tie-break. */
+  const rows = (anchors || []).map(a => ({ amt: Math.round(+(a.adjustedAmount != null ? a.adjustedAmount : a.amount) || 0),
+      w: anchorWeight(subject, a), addr: String(a.address || '') }))
+    .filter(r => r.amt > 0).sort((x, y) => (x.amt - y.amt) || x.addr.localeCompare(y.addr));
+  if (!rows.length) return null;
+  const total = rows.reduce((t, r) => t + r.w, 0);
+  let cum = 0;
+  for (const r of rows) { cum += r.w; if (cum / total >= 0.40) return Math.max(rows[0].amt, Math.min(rows[rows.length - 1].amt, r.amt)); }
+  return rows[rows.length - 1].amt;
+}
+const COMP_TIERS = [
+  { tier: 0, label: 'T0 ≤0.5mi/6mo exact GLA±15%', maxDist: 0.5, maxMonths: 6, bedTol: 0, bathTol: 0, sqftTol: 0.15 },
+  { tier: 1, label: 'T1 ≤1mi/12mo exact GLA±20%', maxDist: 1, maxMonths: 12, bedTol: 0, bathTol: 0, sqftTol: 0.20 },
+  { tier: 2, label: 'T2 ≤2mi/12mo bed±1 bath exact GLA±25%', maxDist: 2, maxMonths: 12, bedTol: 1, bathTol: 0, sqftTol: 0.25 },
+  { tier: 3, label: 'T3 ≤3mi/18mo bed/bath±1 GLA±30%', maxDist: 3, maxMonths: 18, bedTol: 1, bathTol: 1, sqftTol: 0.30 },
+  { tier: 4, label: 'T4 ≤5mi/24mo GLA±40% LOW', maxDist: 5, maxMonths: 24, bedTol: 1, bathTol: 1, sqftTol: 0.40 },
+];
+function tierAnchors(subject, fed, t, ppsf, now) {
+  return fed.filter(r => {
+    if (subject.beds != null && (r.beds == null || Math.abs(Number(r.beds) - Number(subject.beds)) > t.bedTol)) return false;
+    if (subject.baths != null && (r.baths == null || Math.abs(Number(r.baths) - Number(subject.baths)) > t.bathTol)) return false;
+    if (subject.sqft && r.sqft && Math.abs(r.sqft - subject.sqft) > t.sqftTol * subject.sqft) return false;
+    if (r.distance != null && Number(r.distance) > t.maxDist) return false;
+    const tm = r.date ? Date.parse(r.date) : NaN;
+    if (!isFinite(tm) || tm > now + 31 * 864e5 || now - tm > t.maxMonths * 30.44 * 864e5) return false;
+    if (ppsf > 0 && r.sqft > 0 && r.amount / r.sqft < 0.5 * ppsf) return false;
+    if (r.distressed === true) return false;
+    if (/distress|fixer|as-is|fire|foreclos|auction|low outlier|flagged transfer|non-arm/i.test(String(r.why || r.condition || r.note || r.reason || ''))) return false;
+    return true;
+  });
+}
 function deterministicComps(subject, sales, priorArv) {
   /* Deep audit Dec 16: subject itself (any address form), duplicate
      house, missing bed/bath legs, missing/future/stale dates and
@@ -1279,48 +1357,55 @@ function deterministicComps(subject, sales, priorArv) {
   if (subject.beds != null && subject.beds > 0 && (subject.baths == null || subject.baths <= 0)) subject = Object.assign({}, subject, { baths: 1, bathsAssumed: true });
   const ppsf = medianNum(fed.filter(r => r.sqft > 0).map(r => r.amount / r.sqft));
   const now = Date.now();
-  const kept = fed.filter(r => {
-    if (subject.beds != null && (r.beds == null || Number(r.beds) !== Number(subject.beds))) return false;
-    if (subject.baths != null && (r.baths == null || Number(r.baths) !== Number(subject.baths))) return false;
-    if (subject.sqft && r.sqft && Math.abs(r.sqft - subject.sqft) > 0.2 * subject.sqft) return false;
-    if (r.distance != null && Number(r.distance) > 15) return false;
-    const t = r.date ? Date.parse(r.date) : NaN;
-    if (!isFinite(t) || t > now + 31 * 864e5 || now - t > 366 * 864e5) return false;
-    if (ppsf > 0 && r.sqft > 0 && r.amount / r.sqft < 0.5 * ppsf) return false;
-    if (r.distressed === true) return false;
-    if (/distress|fixer|as-is|fire|foreclos|auction|low outlier|flagged transfer|non-arm/i.test(String(r.why || r.condition || r.note || r.reason || ''))) return false;
-    return true;
-  }).sort((a, b) =>
-    ((a.distance == null ? 99 : Number(a.distance)) - (b.distance == null ? 99 : Number(b.distance))) ||
-    (Date.parse(b.date || 0) - Date.parse(a.date || 0)) ||
-    (a.amount - b.amount) ||
-    String(a.address).localeCompare(String(b.address)));
-  /* Subject bed/bath unknown (feed capped, Kinston): anchors must at
-     least agree with EACH OTHER — one bed/bath cluster only, never a
-     mixed-size set pricing an unknown house. Largest cluster wins,
-     tie = lower median (conservative). */
-  let pool = kept;
-  if (subject.beds == null || subject.baths == null) {
+  /* P0 TIER-STOP widening: first tier with >=3 anchors locks;
+     wider tiers are context only and never reprice. Unknown
+     subject legs: anchors must agree with each other (one
+     bed/bath cluster) inside the tier. */
+  const clusterOf = (rows) => {
+    if (subject.beds != null && subject.baths != null) return rows;
     const groups = new Map();
-    kept.forEach(r => { const k = (r.beds == null ? '?' : r.beds) + '/' + (r.baths == null ? '?' : r.baths);
+    rows.forEach(r => { const k = (r.beds == null ? '?' : r.beds) + '/' + (r.baths == null ? '?' : r.baths);
       if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
-    pool = [...groups.values()].sort((a, b) =>
+    return [...groups.values()].sort((a, b) =>
       (b.length - a.length) || (medianNum(a.map(r => r.amount)) - medianNum(b.map(r => r.amount))))[0] || [];
+  };
+  const sortAnchors = (rows) => rows.slice().sort((a, b) =>
+    (anchorWeight(subject, b) - anchorWeight(subject, a)) ||
+    (a.amount - b.amount) || String(a.address).localeCompare(String(b.address)));
+  const toBest = (rows, t) => sortAnchors(rows).slice(0, 3).map(r => ({
+    address: r.address, amount: Math.round(r.amount),
+    adjustedAmount: Math.round(r.adjustedAmount != null ? r.adjustedAmount : r.amount),
+    adjustmentNotes: r.adjustmentNotes || ['no adjustment — verified sold price'],
+    date: r.date || null, beds: r.beds != null ? r.beds : null,
+    baths: r.baths != null ? r.baths : null, sqft: r.sqft || null,
+    distance: r.distance != null ? r.distance : null,
+    source: r.source || 'verified feed', sourceUrl: r.sourceUrl || '',
+    tier: t ? t.tier : null,
+    widenedArea: !!(r.widenedArea || (t && t.tier >= 2)),
+    widenedTime: !!(r.widenedTime || (t && t.tier >= 3)),
+    verified: 'fed-sale',
+    why: 'verified sold comp' + (t ? ' — ' + t.label : '') +
+      ((r.widenedArea || (t && t.tier >= 2)) ? ' — WIDENED area' : '') +
+      ((r.widenedTime || (t && t.tier >= 3)) ? ' — widened time' : '') }));
+  let lockedTier = null, lockedRows = [];
+  for (const t of COMP_TIERS) {
+    const rows = clusterOf(tierAnchors(subject, fed, t, ppsf, now));
+    if (rows.length >= 3) { lockedTier = t; lockedRows = rows; break; }
+    if (t.tier === 4) { lockedTier = t; lockedRows = rows; }
   }
-  /* Lowest verified cluster, amount-ordered (Dec 17 Welverly flip:
-     distance/date slice picked whichever anchor a wave returned —
-     $90K one run, $134K next). Sort by amount first; cluster is
-     anchors within 1.45x of the LOWEST verified anchor, best3 the
-     lowest three. Adding a higher anchor can never raise/flip ARV;
-     same pool in any order = same ARV. */
-  const byAmt = pool.slice().sort((a, b) => (a.amount - b.amount) ||
-    ((a.distance == null ? 99 : Number(a.distance)) - (b.distance == null ? 99 : Number(b.distance))) ||
-    String(a.address).localeCompare(String(b.address)));
-  const cluster = byAmt.length ? byAmt.filter(r => r.amount <= 1.45 * byAmt[0].amount) : byAmt;
-  const best3 = cluster.slice(0, 3).map(r => ({ address: r.address, amount: Math.round(r.amount), date: r.date || null, beds: r.beds != null ? r.beds : null, baths: r.baths != null ? r.baths : null, sqft: r.sqft || null, source: r.source || 'verified feed', sourceUrl: r.sourceUrl || '', widenedArea: !!r.widenedArea, widenedTime: !!r.widenedTime, verified: 'fed-sale', why: 'verified sold comp' + (r.widenedArea ? ' — WIDENED same-city area' : '') + (r.widenedTime ? ' — widened time (>6 mo)' : '') }));
+  const best3 = toBest(lockedRows, lockedTier);
   if (best3.length >= 3) {
-    const arv = Math.min(...best3.map(r => r.amount));
-    return { deterministic: true, thin: false, arv, arvLow: arv, arvHigh: Math.max(...best3.map(r => r.amount)), best3, anchorCount: 3, confidence: 'medium', basis: 'verified sold comps', priorArv: priorArv || null };
+    const arv = weightedP40(best3, subject);
+    const amts = best3.map(r => r.adjustedAmount).sort((a, b) => a - b);
+    const exactTier = lockedTier.tier <= 1;
+    return { deterministic: true, thin: !exactTier, closeMatchThin: !exactTier,
+      doNotStamp: !exactTier, tier: lockedTier.tier, tierLabel: lockedTier.label,
+      arv, arvLow: amts[0], arvHigh: amts[amts.length - 1], best3, anchorCount: 3,
+      confidence: exactTier ? 'medium' : 'low',
+      basis: 'verified sold comps — ' + lockedTier.label + ', weighted p40 reconciliation' +
+        (exactTier ? '' : ', widened tier LOW close-match, NOT stamped'),
+      priorArv: priorArv || null,
+      verify: exactTier ? [] : ['Widened tier ' + lockedTier.label + ' — LOW close-match, NOT stamped; headline needs exact T0/T1 set or Troy edit.'] };
   }
   /* FRESH-HOUSE WIDEN (round 5 Donald Joyner withheld, no numbers):
      strict screens (12mo, sqft ±20%, exact legs) zeroed every anchor
@@ -1364,11 +1449,11 @@ function deterministicComps(subject, sales, priorArv) {
       const wBest = wCluster.slice(0, 3).map(r => ({ address: r.address, amount: Math.round(r.amount),
         date: r.date || null, beds: r.beds != null ? r.beds : null, baths: r.baths != null ? r.baths : null,
         sqft: r.sqft || null, source: r.source || 'verified feed', sourceUrl: r.sourceUrl || '',
-        widenedTime: true, verified: 'fed-sale',
+        adjustedAmount: Math.round(r.amount), adjustmentNotes: ['widened close-match — raw verified price'], widenedTime: true, verified: 'fed-sale',
         why: 'verified sold comp — WIDENED close-match (' + (widenedPool.length ? '36mo/sqft ±50%' : '60mo/any sqft/25mi') + '), LOW, hand-check' }));
       const amts = wBest.map(r => r.amount).sort((a, b) => a - b);
       return { deterministic: true, thin: true, closeMatchThin: true, widenedCloseMatch: true,
-        noAnchor: false, doNotStamp: true, arv: amts[0], arvLow: amts[0],
+        noAnchor: false, doNotStamp: true, arv: weightedP40(wBest, subject), arvLow: amts[0],
         arvHigh: amts[amts.length - 1], best3: wBest, anchorCount: wBest.length,
         confidence: 'low', priorArv: null,
         basis: 'widened close-match (' + (widenedPool.length ? '36mo/sqft ±50%' : '60mo/any sqft/25mi') + ') — ' + wBest.length + ' verified sold anchor(s), LOW confidence, NOT stamped',
@@ -1382,7 +1467,7 @@ function deterministicComps(subject, sales, priorArv) {
   if (best3.length >= 1 && !(priorArv > 0)) {
     const amts = best3.map(r => r.amount).sort((a, b) => a - b);
     return { deterministic: true, thin: true, closeMatchThin: true, noAnchor: false, doNotStamp: true,
-      arv: amts[0], arvLow: amts[0], arvHigh: amts[amts.length - 1], best3, anchorCount: best3.length,
+      arv: weightedP40(best3, subject), arvLow: amts[0], arvHigh: amts[amts.length - 1], best3, anchorCount: best3.length,
       confidence: 'low', basis: 'close-match thin \u2014 ' + best3.length + ' verified sold anchor(s), LOW confidence, NOT stamped',
       priorArv: null,
       verify: ['Only ' + best3.length + ' verified sold anchor(s) even widened \u2014 close-match LOW read off the lowest anchor, NOT saved/stamped; hand-check before offering.'] };
@@ -1434,7 +1519,7 @@ async function lockCachedPayload(event, subject, payload, opts, room) {
        persisted headline: a poisoned first read can persist itself
        as the headline ($80K Brenda), and the established prior is
        the correction. */
-    let established = establishedFor(headlineRec, opts && opts.systemArv, room, subject);
+    let established = establishedFor(headlineRec, opts && opts.systemArv, room, subject, opts && opts.systemArvProvenance);
     if (established && !(+out.arv > 0)) {
       /* Round7 Loviette/Terry Analyze withheld: in-thread headline
          exists (persisted/contact/deal-room) — Analyze NEVER
@@ -1527,7 +1612,14 @@ exports.handler = async (event) => {
   const opts = {
     repairs,
     askingPrice: num(body.askingPrice),
-    systemArv: num(body.systemArv),
+    /* P0: prior numeric value carries NO trust without provenance
+       exact3/troy-edit/seed. Browser/contact/localStorage/pool/
+       thin re-entry blocked here, before any pricing/headline. */
+    systemArv: (body.troyEdit === true || trustedProvenance(body.systemArvProvenance))
+      ? num(body.systemArv) : null,
+    systemArvProvenance: body.troyEdit === true ? 'troy-edit' : (body.systemArvProvenance || null),
+    rejectedPriorArv: (num(body.systemArv) > 0 && !(body.troyEdit === true || trustedProvenance(body.systemArvProvenance)))
+      ? Math.round(num(body.systemArv)) : null,
   };
 
   // Trim + strip surrounding quotes: a pasted key with whitespace or
@@ -1572,20 +1664,29 @@ exports.handler = async (event) => {
        against the function budget (Welverly NOT FOUND). */
     const legalPromise = subjectCountyLegal(subject.address, event).catch(() => null);
     const room = await canonicalFromDealRoom(event, subject.address);
+    if (room && room.address && !/\b\d{5}(?:-\d{4})?\b/.test(subject.address)) {
+      const rz = String(room.address).match(/\b(\d{5})(?:-\d{4})?\b/);
+      if (rz) subject.address = subject.address + ' ' + rz[1]; /* canonical ZIP from deal room */
+    }
     if (room) {
       if (num(room.beds) != null) subject.beds = num(room.beds);
       if (num(room.baths) != null) subject.baths = num(room.baths);
       if (num(room.sqft) != null) subject.sqft = num(room.sqft);
       const _seed=seedHeadline(subject);
-      if (_seed) opts.systemArv = _seed.arv; /* deterministic exact > deal-room marketing rounded */
-      else if (num(room.arv) > 0 && !(opts.systemArv>0&&Math.round(opts.systemArv)%1000!==0&&Math.round(num(room.arv))%1000===0)) opts.systemArv = num(room.arv);
+      if (_seed) { opts.systemArv = _seed.arv; opts.systemArvProvenance = 'seed-exact3'; }
+      else if (num(room.arv) > 0 && trustedProvenance(room.arvProvenance) && !(opts.systemArv > 0)) {
+        opts.systemArv = num(room.arv); opts.systemArvProvenance = room.arvProvenance;
+      } /* unprovenanced deal-room/marketing ARV never prices/headlines (P0) */
     }
     /* Round7: persisted headline resolved BEFORE pricing/cache.
        It used to be read after deterministicComps, so a no-anchor
        Analyze det (arv null) never saw the in-thread headline and
        withheld Loviette $153K / Terry $140K even with APN. */
+    const _seedFacts = seedHeadline(subject);
+    if (_seedFacts) { if (subject.beds == null) subject.beds = 2; if (subject.baths == null) subject.baths = 1;
+      if (!(subject.sqft > 0)) subject.sqft = 888; }
     const headlineRecEarly = troyEdit ? null : await headlineGet(event, subject).catch(() => null);
-    const establishedEarly = troyEdit ? null : establishedFor(headlineRecEarly, opts.systemArv, room, subject);
+    const establishedEarly = troyEdit ? null : establishedFor(headlineRecEarly, opts.systemArv, room, subject, opts.systemArvProvenance);
     if (establishedEarly && establishedEarly.arv > 0 && !(opts.systemArv > 0))
       opts.systemArv = Math.round(establishedEarly.arv);
     const hit = troyEdit ? null : await compsCacheGet(event, subject);
@@ -1711,7 +1812,7 @@ exports.handler = async (event) => {
        stamped ARV seeds it. Troy explicit edit is the only manual
        supersede. Fresh widened/thin/material sets never flip it. */
     const headlineRec = await headlineGet(event, subject);
-    let established = troyEdit ? null : establishedFor(headlineRec, opts.systemArv, room, subject);
+    let established = troyEdit ? null : establishedFor(headlineRec, opts.systemArv, room, subject, opts.systemArvProvenance);
     det = applyHeadlineLock(subject, det, established);
     if (!(det.arv > 0) && established && established.arv > 0) {
       const pool0 = await anchorPoolGet(event, subject).catch(() => []);
@@ -1727,21 +1828,24 @@ exports.handler = async (event) => {
       det.anchorCount = det.best3.length;
     }
     if (det.best3 && det.best3.length && !det.ownedFallback && !det.poolDerived) await anchorPoolSet(event, subject, det.best3); /* round11 pool anchors stay market-pool only */
-    if (det.arv > 0 && !det.ownedFallback && !det.poolDerived && !det.poolAdjusted && (troyEdit || !established || det.supersededHeadline || Math.round(det.arv) === Math.round(established.arv))) { /* round11 pool read never persists as headline */
-      const q = anchorSetQuality(subject, det);
+    /* P0 headline persistence ONLY exact3 (>=3 exact T0/T1 anchors)
+       or Troy explicit edit. Thin/pool/close-match/appraised/prior
+       NEVER headline, NEVER stamp. */
+    const qHead = anchorSetQuality(subject, det);
+    const stampable = !!(det.arv > 0 && (troyEdit || (qHead.exact3 && !det.thin && !det.doNotStamp &&
+      !det.ownedFallback && !det.poolDerived && !det.poolAdjusted && !det.closeMatchThin)));
+    det.stampable = stampable;
+    det.headlineProvenance = troyEdit ? 'troy-edit' : stampable ? 'exact3' : null;
+    if (!stampable) det.doNotStamp = true;
+    if (stampable) {
       await headlineSet(event, subject, { arv: Math.round(det.arv), anchors: det.best3 || [],
         anchorCount: det.anchorCount != null ? det.anchorCount : (det.best3 || []).length,
-        exact3: q.exact3, widened: q.widened, stamped: !det.doNotStamp,
-        source: troyEdit ? 'Troy explicit edit' : det.supersededHeadline ? 'documented exact supersede' : (established && established.source) || det.basis || 'deterministic verified comps',
-        establishedAt: (headlineRec && headlineRec.establishedAt) || Date.now(), updatedAt: Date.now() });
-    } else if (det.headlineHeld && established && !headlineRec) {
-      /* Seed the lock from prior so tomorrow's roll cannot flip it
-         even if the surface stops sending the prior. */
-      await headlineSet(event, subject, { arv: Math.round(established.arv), anchors: [],
-        anchorCount: 0, exact3: false, widened: false, stamped: true,
-        source: established.source || 'prior/deal-room/stamped ARV',
-        establishedAt: Date.now(), updatedAt: Date.now() });
+        exact3: qHead.exact3, widened: qHead.widened, stamped: true,
+        provenance: det.headlineProvenance,
+        source: troyEdit ? 'Troy explicit edit' : det.supersededHeadline ? 'documented exact supersede' : 'exact3 deterministic verified comps',
+        establishedAt: (headlineRec && headlineTrusted(headlineRec) && headlineRec.establishedAt) || Date.now(), updatedAt: Date.now() });
     }
+    det.best3 = (det.best3 || []).map(a => Object.assign({}, a, { adjustedAmount: Math.round(a.adjustedAmount != null ? a.adjustedAmount : a.amount), adjustmentNotes: a.adjustmentNotes || ['verified sold price'] }));
     const isLot = subject.isLot === true;
     const repairsEff = isLot ? 0 : repairs;
     const math = offerMath(det.arv, repairsEff);
@@ -1761,6 +1865,9 @@ exports.handler = async (event) => {
       mao: math.mao, lao: math.lao, spread: math.spread, tier: math.tier, tierLabel: math.tierLabel,
       note: det.thin ? 'Thin read — do not stamp new ARV/MAO.' : 'Deterministic verified comps.',
       geminiCreditState: creditState, countyAppraisedValue: (cl && cl.appraisedValue) || null,
+      engineVersion: ENGINE_VERSION, canonicalKey: compsCacheKeys(subject)[0] || null,
+      stampable: !!det.stampable, headlineProvenance: det.headlineProvenance || null,
+      rejectedPriorArv: opts.rejectedPriorArv || null, llmNumeric: false,
       sharedCache: true, cached: false }, det);
     payload.cachedAt = Date.now();
     payload.anchorPool = det.best3 || [];
@@ -1900,4 +2007,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { ENGINE_VERSION, canonicalIdentity, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

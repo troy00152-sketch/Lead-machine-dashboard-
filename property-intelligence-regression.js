@@ -128,7 +128,7 @@ const brendaWidenedThin={property:{beds:2,baths:1,sqft:888},comps:{indication:20
   {address:'Far exact',amount:128184,date:'2026-09-16',beds:2,baths:1,sqft:1250,distance:7}]}};
 let evW=PI.evaluate(brendaWidenedThin);
 t('brenda-widened-thin-alone-128184',evW.range.est===128184&&evW.expansion.tier>0&&evW.expansion.thin);
-let gev103=PI.evaluateGemini({status:'ok',arv:103000,arvLow:103000,arvHigh:114000,anchorCount:3,best3:[
+let gev103=PI.evaluateGemini({status:'ok',stampable:true,headlineProvenance:'exact3',arv:103000,arvLow:103000,arvHigh:114000,anchorCount:3,best3:[
   {address:'2022 W 16th St',amount:103000,date:'2026-10-01',beds:2,baths:1,sqft:900},
   {address:'1536 W 3rd St',amount:107000,date:'2026-10-01',beds:2,baths:1,sqft:850},
   {address:'821 W 30th St',amount:114000,date:'2026-10-01',beds:2,baths:1,sqft:950}]},{beds:2,baths:1,sqft:888});
@@ -326,7 +326,7 @@ t('deep-gemini-nonexact-null',PI.evaluateGemini({status:'ok',arv:200000,anchorCo
   {address:'y',amount:210000,date:'2026-10-01',beds:5,baths:4,sqft:3100},
   {address:'z',amount:220000,date:'2026-10-01',beds:5,baths:4,sqft:3200}]},{beds:2,baths:1,sqft:888})===null);
 // Canonical cache key across address forms.
-t('deep-cache-key-canonical',PI.cacheKey('2224 W 44th St, Jacksonville, FL 32209')===PI.cacheKey('2224 West 44th Street, Jacksonville, FL'));
+t('deep-cache-key-canonical',PI.cacheKey('2224 W 44th St, Jacksonville, FL 32209')===PI.cacheKey('2224 West 44th Street, Jacksonville, FL 32209'));
 // County legal without APN clears source APN (no split pair).
 t('deep-county-noapn-clears-source',PI.applyCountyLegal({legalDescription:'WRONG',apn:'023456-0000'},
   {found:true,legal:'ROYAL TERRACE LOT 4 BLK 3',apn:null,source:'county',status:'FOUND'}).apn===null);
@@ -348,7 +348,7 @@ t('deep-run-race-guard',/piRunSeq/.test(piSrc)&&/runId !== piRunSeq/.test(piSrc)
     const bPool=shuffle([brenda95,brendaLowAnchor,brendaWidenedThin,brendaGood],i)[0];
     let bEv=PI.evaluate(JSON.parse(JSON.stringify(bPool)));
     if(i%2===0) bEv=PI.reconcile(bEv,gev103);
-    bEv=PI.applyCached(bEv,PI.loadReconciled(store,'2224 West 44th Street, Jacksonville, FL'));
+    bEv=PI.applyCached(bEv,PI.loadReconciled(store,'2224 West 44th Street, Jacksonville, FL 32209'));
     if(bEv.range.est!==103000) okAll=false;
     let bhEv=PI.evaluate(bhamInd(i%2?67367:null));
     bhEv=PI.applyCached(bhEv,PI.loadReconciled(store,'7122 2nd Ave S, Birmingham, AL 35206'));

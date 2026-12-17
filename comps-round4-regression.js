@@ -87,14 +87,14 @@ const sale = (address, amount, beds, baths, sqft, extra) =>
 
   // --- Chesterlene screen-only: surface guard present, cache orphaned
   const conv = fs.readFileSync(__dirname + '/conversations.html', 'utf8');
-  ok(/SCREEN-ONLY MEANS SCREEN-ONLY/.test(conv) && /establishedHeadline/.test(conv),
+  ok(/P0 STAMP GATE/.test(conv) && /d\.stampable !== true/.test(conv),
      'Conversations: no headline = no field populate');
-  ok(/ccGeminiCompsCacheV17shared/.test(conv), 'Conversations browser cache V11 orphans poisoned reads');
+  ok(/ccGeminiCompsCacheV18shared/.test(conv), 'Conversations browser cache V18 orphans poisoned reads');
   const idx = fs.readFileSync(__dirname + '/index.html', 'utf8');
-  ok(/ccGeminiCompsCacheV17shared/.test(idx), 'Index browser cache V11');
+  ok(/ccGeminiCompsCacheV18shared/.test(idx), 'Index browser cache V18');
   const gsrc = fs.readFileSync(__dirname + '/netlify/functions/gemini-comps.js', 'utf8');
-  ok(/'v11:' \+ day/.test(gsrc) && /lockCachedPayload/.test(gsrc) && /legalPromise/.test(gsrc),
-     'server cache v10 + cache-hit lock + parallel legal');
+  ok(/'v12:' \+ ENGINE_VERSION \+ ':' \+ day/.test(gsrc) && /lockCachedPayload/.test(gsrc) && /legalPromise/.test(gsrc),
+     'server cache v12 P0 + cache-hit lock + parallel legal');
 
   console.log('comps-round4-regression: ' + n + '/' + n + ' pass');
 })().catch(e => { console.error(e); process.exit(1); });

@@ -10,21 +10,33 @@ const PROVIDERS = {
     county: 'Jefferson County, AL', source: 'Jefferson County AL GIS (jccgis.jccal.org) Basemap Parcels',
     url: 'https://jccgis.jccal.org/server/rest/services/Basemap/Parcels/MapServer/0/query',
     outFields: 'ParcelNo,PID,PARCELID,Legal_Desc,OWNERNAME,ADDR_APR,Bldg_Number,Street_Name,Street_Type,Street_Dir,Property_City,ZIP,SUBDIV_NAME,LegalRemarks,PrevParcelTotal,PrevParcelLand,PrevParcelImp,ACRES_APR,GIS_ACRES,AssdValue',
-    /* Bldg_Number is NUMERIC and Street_Name space-padded: quoted
-       number / UPPER() LIKE fails live ("Unable to complete
-       operation") — numeric + prefix LIKE is the working form. */
-    /* Round11 Elizabeth 2819 Avenue F NOT FOUND: core='F' LIKE 'F%'
-       returns a truncated parcel set (or Street_Name='AVENUE F').
-       Narrow by ZIP + Street_Type and try the Avenue-letter form. */
+    /* Bldg_Number AND ZIP are NUMERIC and Street_Name space-padded:
+       quoted number/ZIP / UPPER() LIKE fails live ("Unable to
+       complete operation", GIS 400 — verified Dec 17, 2026 against
+       jccgis: ZIP='35218' errors, ZIP=35218 returns the parcel).
+       Numeric + prefix LIKE is the working form. */
+    /* Elizabeth Witt 2819 Avenue F (live GIS Dec 17, 2026):
+       Street_Name='AVENUE F', Street_Type blank, ZIP=35218,
+       ADDR_APR='2819 AVENUE F'. core='F' LIKE 'F%' matches only
+       2819 FAIRFAX AVE (Bessemer) — never her parcel — and the
+       quoted-ZIP clauses errored, so every ZIP'd lookup missed.
+       Avenue-letter form first, then core form, then ZIP-less
+       forms of BOTH so a stale lead ZIP (35211 vs county 35218)
+       still proves uniqueness county-wide before any acceptance. */
+    zipMismatchUniqueOk: true,
     where: (q, query) => {
       const zip = String((query && query.zip) || '').replace(/\D/g, '').slice(0, 5);
-      const zipSql = zip ? ` AND ZIP='${zip}'` : '';
+      const zipSql = zip ? ` AND ZIP=${+zip}` : '';
       const typeSql = q.suffix ? ` AND Street_Type LIKE '${q.suffix}%'` : '';
-      const w = [`Bldg_Number=${+q.num} AND Street_Name LIKE '${q.core}%'${typeSql}${zipSql}`];
-      if (q.suffix === 'AVE' && q.name && q.name.length === 1)
-        w.push(`Bldg_Number=${+q.num} AND Street_Name LIKE 'AVENUE ${q.core}%'${zipSql}`);
-      if (zip) w.push(`Bldg_Number=${+q.num} AND Street_Name LIKE '${q.core}%'`);
-      return w;
+      const avenueLetter = q.suffix === 'AVE' && q.name && q.name.length === 1 && /^[A-Z]$/.test(q.core);
+      const w = [];
+      if (avenueLetter) w.push(`Bldg_Number=${+q.num} AND Street_Name LIKE 'AVENUE ${q.core}%'${zipSql}`);
+      w.push(`Bldg_Number=${+q.num} AND Street_Name LIKE '${q.core}%'${typeSql}${zipSql}`);
+      if (zip) {
+        if (avenueLetter) w.push(`Bldg_Number=${+q.num} AND Street_Name LIKE 'AVENUE ${q.core}%'`);
+        w.push(`Bldg_Number=${+q.num} AND Street_Name LIKE '${q.core}%'`);
+      }
+      return [...new Set(w)];
     },
     parse: a => ({ apn: clean(a.ParcelNo) || clean(a.PARCELID), legal: clean(a.Legal_Desc),
       owner: clean(a.OWNERNAME),
@@ -150,7 +162,7 @@ function addrToks(s) {
    satisfy a directional query), suffix equal when both known, and
    ZIP equal when both known (32209 != 32208). Anything less is
    NOT FOUND, never a wrong-parcel legal/APN on a contract. */
-function exactMatch(rec, q, query) {
+function exactMatch(rec, q, query, opts) {
   if (!q.num || !q.name || !q.name.length) return false;
   const toks = addrToks(rec.address);
   if (!toks.length || toks[0] !== q.num) return false;
@@ -174,7 +186,7 @@ function exactMatch(rec, q, query) {
   if (recName.join(' ') !== q.name.join(' ')) return false;
   const qzip = String((query && query.zip) || '').replace(/\D/g, '').slice(0, 5);
   const rzip = String(rec.zip || '').replace(/\D/g, '').slice(0, 5);
-  if (qzip && rzip && qzip !== rzip) return false;
+  if (!(opts && opts.ignoreZip) && qzip && rzip && qzip !== rzip) return false;
   /* City must agree when both known: same street/number in
      another city in the county (Baldwin vs Jacksonville)
      must never supply the legal when ZIP was omitted. */
@@ -245,13 +257,21 @@ async function lookup(query, fetchFn, event) {
   if (!ps.num || !ps.core) return { found: false, legal: 'NOT FOUND', apn: null, source: PROVIDERS[key].source,
     status: 'NOT FOUND — street number/name required for exact county match' };
   const prov = PROVIDERS[key];
-  let features = [], lastErr = null;
+  /* ACCUMULATE across WHERE forms (Dec 17 Elizabeth): overwriting
+     per form threw away the AVENUE F parcel when the later core
+     form returned only FAIRFAX AVE, and uniqueness for a ZIP
+     mismatch can only be proven over every form's answer. */
+  let features = [], lastErr = null, truncated = false;
   for (const where of prov.where(ps, query)) {
     const url = prov.url + '?where=' + encodeURIComponent(where) +
       '&outFields=' + encodeURIComponent(prov.outFields) +
       '&returnGeometry=false&f=json&resultRecordCount=200';
-    /* Retry transient aborts/errors with backoff (250ms, 750ms):
-       one OneMap abort must not erase a known legal/APN. */
+    /* Retry transient aborts/5xx with backoff (250ms, 750ms):
+       one OneMap abort must not erase a known legal/APN. A GIS
+       error BODY (400 "Unable to complete operation") is a
+       deterministic query error — retrying it only burns seconds
+       (the quoted-ZIP clauses did exactly that), so move on to
+       the next WHERE form instead. */
     for (let attempt = 0; attempt < 3; attempt++) {
       let timer = null;
       try {
@@ -261,8 +281,10 @@ async function lookup(query, fetchFn, event) {
         if (timer) clearTimeout(timer);
         if (r && r.ok === false && r.status >= 500) throw new Error('GIS HTTP ' + r.status);
         const d = await r.json();
-        if (d && d.error) throw new Error(d.error.message || 'GIS error');
-        features = (d && d.features) || [];
+        if (d && d.error) { lastErr = d.error.message || 'GIS error'; break; }
+        const got = (d && d.features) || [];
+        if (got.length >= 200) truncated = true;
+        features = features.concat(got);
         lastErr = null;
         break;
       } catch (e) {
@@ -271,13 +293,31 @@ async function lookup(query, fetchFn, event) {
         if (attempt < 2) await sleep(attempt === 0 ? 250 : 750);
       }
     }
-    if (features.length && features.some(x => exactMatch(prov.parse(x.attributes || {}), ps, query))) break;
+    if (features.some(x => exactMatch(prov.parse(x.attributes || {}), ps, query))) break;
   }
   /* Truncated result set could hide a second matching parcel:
      never guess legal/APN off a partial county answer. */
-  if (features.length >= 200) return { found: false, legal: 'NOT FOUND', apn: null, county: prov.county, source: prov.source,
-    status: 'NOT FOUND — county GIS returned a truncated parcel set for this address; resolve APN with county/title, never guessed' };
-  const recs = features.map(x => prov.parse(x.attributes || {})).filter(r => exactMatch(r, ps, query));
+  if (truncated)
+    return { found: false, legal: 'NOT FOUND', apn: null, county: prov.county, source: prov.source,
+      status: 'NOT FOUND — county GIS returned a truncated parcel set for this address; resolve APN with county/title, never guessed' };
+  let recs = features.map(x => prov.parse(x.attributes || {})).filter(r => exactMatch(r, ps, query));
+  let zipMismatch = null;
+  if (!recs.length && prov.zipMismatchUniqueOk && !truncated) {
+    /* Stale lead ZIP vs county ZIP (Elizabeth: lead 35211, county
+       35218): accept ONLY a single unique parcel matching house
+       number + full street + directional + suffix + city exactly
+       over the ZIP-less county-wide forms, with the mismatch
+       disclosed — never a guess, never when two parcels qualify.
+       Other providers keep the strict ZIP guard (Brenda). */
+    const qzip = String((query && query.zip) || '').replace(/\D/g, '').slice(0, 5);
+    const cand = features.map(x => prov.parse(x.attributes || {}))
+      .filter(r => exactMatch(r, ps, query, { ignoreZip: true }));
+    const uniqCand = [...new Map(cand.map(r =>
+      [[r.apn || '', r.legal || '', r.address || ''].join('|'), r])).values()];
+    const rzip = uniqCand.length === 1
+      ? String(uniqCand[0].zip || '').replace(/\D/g, '').slice(0, 5) : '';
+    if (qzip && rzip && qzip !== rzip) { recs = uniqCand; zipMismatch = { queryZip: qzip, countyZip: rzip }; }
+  }
   const byApn = new Map();
   /* Dedupe on APN+legal+address: same APN with DIFFERENT legal
      is ambiguity (NOT FOUND), never last-row-wins wrong legal. */
@@ -311,7 +351,11 @@ async function lookup(query, fetchFn, event) {
     appraisedImprovement: r.appraisedImprovement || null, acres: r.acres || null,
     beds: r.beds || null, baths: r.baths || null, sqft: r.sqft || null,
     subdivision: r.subdivision || null, retrievedAt: new Date().toISOString(),
-    status: 'FOUND — ' + prov.source + '; verify vs recorded deed/title before contract (GIS is not title proof)' };
+    zip: r.zip || null, zipMismatch: zipMismatch || null,
+    status: 'FOUND — ' + prov.source +
+      (zipMismatch ? '; county ZIP ' + zipMismatch.countyZip + ' differs from lead ZIP ' +
+        zipMismatch.queryZip + ' (unique exact street/city parcel)' : '') +
+      '; verify vs recorded deed/title before contract (GIS is not title proof)' };
   if (store && cacheKey) { try { await store.setJSON(cacheKey, found); } catch (e) {} }
   return found;
 }
