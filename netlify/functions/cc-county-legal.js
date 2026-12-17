@@ -9,7 +9,7 @@ const PROVIDERS = {
   jefferson: {
     county: 'Jefferson County, AL', source: 'Jefferson County AL GIS (jccgis.jccal.org) Basemap Parcels',
     url: 'https://jccgis.jccal.org/server/rest/services/Basemap/Parcels/MapServer/0/query',
-    outFields: 'ParcelNo,PID,PARCELID,Legal_Desc,OWNERNAME,ADDR_APR,Bldg_Number,Street_Name,Street_Type,Street_Dir,Property_City,ZIP,SUBDIV_NAME,LegalRemarks',
+    outFields: 'ParcelNo,PID,PARCELID,Legal_Desc,OWNERNAME,ADDR_APR,Bldg_Number,Street_Name,Street_Type,Street_Dir,Property_City,ZIP,SUBDIV_NAME,LegalRemarks,PrevParcelTotal,AssdValue',
     /* Bldg_Number is NUMERIC and Street_Name space-padded: quoted
        number / UPPER() LIKE fails live ("Unable to complete
        operation") — numeric + prefix LIKE is the working form. */
@@ -18,18 +18,22 @@ const PROVIDERS = {
       owner: clean(a.OWNERNAME),
       address: clean(a.ADDR_APR) || [clean(a.Bldg_Number), clean(a.Street_Name), clean(a.Street_Type), clean(a.Street_Dir)].filter(Boolean).join(' '),
       city: clean(a.Property_City), zip: clean(a.ZIP),
-      subdivision: clean(a.SUBDIV_NAME), remarks: clean(a.LegalRemarks) }),
+      subdivision: clean(a.SUBDIV_NAME), remarks: clean(a.LegalRemarks),
+      /* Round8 owned fallback: county APPRAISED total (PrevParcelTotal;
+         AssdValue is the 10% assessed figure, never used as value). */
+      appraisedValue: +a.PrevParcelTotal > 0 ? Math.round(+a.PrevParcelTotal) : null }),
   },
   marion: {
     county: 'Marion County, IN', source: 'Marion County IN GIS (gis.indy.gov) MapIndyProperty Parcel',
     url: 'https://gis.indy.gov/server/rest/services/MapIndy/MapIndyProperty/MapServer/10/query',
-    outFields: 'STATEPARCELNUMBER,PARCEL_C,LEGAL_DESCRIPTION_,FULLOWNERNAME,OWNERADDRESS,OWNERCITY,OWNERSTATE,OWNERZIP,STNUMBER,PRE_DIR,STREET_NAME,SUFFIX,SUF_DIR,FULL_STNAME,CITY,ZIPCODE,LOTNUM,BLOCK',
+    outFields: 'STATEPARCELNUMBER,PARCEL_C,LEGAL_DESCRIPTION_,FULLOWNERNAME,OWNERADDRESS,OWNERCITY,OWNERSTATE,OWNERZIP,STNUMBER,PRE_DIR,STREET_NAME,SUFFIX,SUF_DIR,FULL_STNAME,CITY,ZIPCODE,LOTNUM,BLOCK,ASSESSORYEAR_TOTALAV',
     where: q => [`STNUMBER='${q.num}' AND UPPER(STREET_NAME) LIKE '${q.core}%'`],
     parse: a => ({ apn: clean(a.STATEPARCELNUMBER) || clean(a.PARCEL_C), legal: clean(a.LEGAL_DESCRIPTION_),
       owner: clean(a.FULLOWNERNAME),
       mailing: [clean(a.OWNERADDRESS), clean(a.OWNERCITY), clean(a.OWNERSTATE), clean(a.OWNERZIP)].filter(Boolean).join(', ') || null,
       /* FULL_STNAME drops the directional ("STATE AVE" for S State):
          rebuild with PRE_DIR/SUF_DIR so N vs S can never cross-match. */
+      appraisedValue: +a.ASSESSORYEAR_TOTALAV > 0 ? Math.round(+a.ASSESSORYEAR_TOTALAV) : null,
       address: [clean(a.STNUMBER), clean(a.PRE_DIR), clean(a.STREET_NAME) || clean(a.FULL_STNAME),
         clean(a.STREET_NAME) ? clean(a.SUFFIX) : null, clean(a.SUF_DIR)].filter(Boolean).join(' '),
       city: clean(a.CITY), zip: clean(a.ZIPCODE) }),
@@ -185,7 +189,7 @@ function legalCacheKey(query) {
   const st = String((query && query.state) || '').toLowerCase().trim();
   if (!ps.num || !ps.name.length || !city) return null;
   const street = [ps.num, ps.dir, ...ps.name, ps.suffix].filter(Boolean).join('-').toLowerCase();
-  return 'legal:v7:' + street + '-' + city + (st ? '-' + st : '');
+  return 'legal:v8:' + street + '-' + city + (st ? '-' + st : '');
 }
 
 /* VERIFIED LEGAL SEED (round 4): exact county records verified live
@@ -285,6 +289,7 @@ async function lookup(query, fetchFn, event) {
     status: 'APN found in ' + prov.source + ' but legal field empty — NOT FOUND, never invented' };
   const found = { found: true, legal: r.legal, apn: r.apn || null, county: r.county || prov.county, source: prov.source,
     owner: r.owner || null, mailing: r.mailing || null, address: r.address || null,
+    appraisedValue: r.appraisedValue || null,
     subdivision: r.subdivision || null, retrievedAt: new Date().toISOString(),
     status: 'FOUND — ' + prov.source + '; verify vs recorded deed/title before contract (GIS is not title proof)' };
   if (store && cacheKey) { try { await store.setJSON(cacheKey, found); } catch (e) {} }

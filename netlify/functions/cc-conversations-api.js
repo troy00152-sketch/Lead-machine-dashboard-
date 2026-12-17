@@ -775,8 +775,15 @@ async function searchEnrollmentsByName(event, rawQ, entriesByKey) {
     const es = enrollStore(event);
     if (!es || typeof es.list !== 'function') return out;
     const listed = await es.list();
-    const keys = ((listed && listed.blobs) || []).map((b) => (b && b.key) || '')
+    let keys = ((listed && listed.blobs) || []).map((b) => (b && b.key) || '')
       .filter((k) => /^\d{10,11}$/.test(k));
+    /* Round8 Terry search timeout: thousands of enrollments scanned
+       in arbitrary order under a 15s deadline, and a timeout
+       DISCARDED every hit found. Recent threads first (index lastAt),
+       hits collected as found, partial results always returned. */
+    const lastAt = (k) => (entriesByKey && entriesByKey[k] && entriesByKey[k].lastAt) || 0;
+    keys.sort((a, b) => lastAt(b) - lastAt(a));
+    const partial = [];
     const scanned = await withDeadline(pmap(keys, 100, async (key) => {
       const contact = await loadEnrollmentContact(event, key);
       if (!contact) return null;
@@ -786,10 +793,12 @@ async function searchEnrollmentsByName(event, rawQ, entriesByKey) {
       const entry = Object.assign({}, base, { key });
       applyEnrollmentContact(entry, contact);
       if (contact.apn && !entry.apn) entry.apn = contact.apn;
+      partial.push(entry); /* survive deadline */
       return entry;
-    }), 15000);
-    const rows = (scanned && !scanned.timedOut && Array.isArray(scanned.value)) ? scanned.value : [];
-    for (const r of rows) if (r) out.push(r);
+    }), 4000);
+    const rows = (scanned && !scanned.timedOut && Array.isArray(scanned.value))
+      ? scanned.value.filter(Boolean) : partial;
+    for (const r of rows) if (r && !out.some(x => x.key === r.key)) out.push(r);
   } catch (e) { /* fail-soft: index/body search still answers */ }
   return out;
 }
@@ -1816,21 +1825,17 @@ exports.handler = async (event) => {
       // Enrich first (same parallel batches of 50 + 6 s deadline as
       // the threads action); on timeout the search runs on whatever
       // enriched, never dies.
-      const needsEnrich = entries.filter((t) => !t.name || !t.address1)
-        .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0)); /* recent sellers enrich first — Terry */
-      const enrichRes = await withDeadline(pmap(needsEnrich, 50, async (t) => {
-        const contact = await loadEnrollmentContact(event, t.key);
-        applyEnrollmentContact(t, contact);
-        return true;
-      }), 6000);
-      if (enrichRes.timedOut) {
-        console.error('[cc-conversations-api] search enrichment timed out after 6s — searching unenriched index');
-      }
+      /* Round8 search order (Terry inconsistent/timeout live):
+         enriching EVERY entry first burned 6s+ before any answer.
+         Raw index hits + enrollment name scan answer FIRST; capped
+         recent enrichment + body scan only fill remaining slots,
+         inside one 8s budget. Same index every surface. */
+      const searchT0 = Date.now();
       const hit = (t) => searchHayHit(
         [t.name || '', t.phone || '', t.address1 || '', t.address || '', t.city || '', t.apn || '', t.preview || ''].join(' '), rawQ);
       const found = [];
       const seen = new Set();
-      for (const t of entries) {
+      for (const t of entries.slice().sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0))) {
         if (found.length >= 20) break;
         if (hit(t)) { found.push(t); seen.add(t.key); }
       }
@@ -1846,7 +1851,20 @@ exports.handler = async (event) => {
           if (!seen.has(t.key)) { found.push(t); seen.add(t.key); }
         }
       }
-      if (found.length < 20) {
+      if (found.length < 20 && Date.now() - searchT0 < 5000) {
+        const needsEnrich = entries.filter((t) => (!t.name || !t.address1) && !seen.has(t.key))
+          .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0)).slice(0, 300);
+        await withDeadline(pmap(needsEnrich, 50, async (t) => {
+          const contact = await loadEnrollmentContact(event, t.key);
+          applyEnrollmentContact(t, contact);
+          return true;
+        }), 2500);
+        for (const t of needsEnrich) {
+          if (found.length >= 20) break;
+          if (!seen.has(t.key) && hit(t)) { found.push(t); seen.add(t.key); }
+        }
+      }
+      if (found.length < 20 && Date.now() - searchT0 < 6500) {
         // Dec 2, 2026 — R2: this scanned thread records SEQUENTIALLY
         // (up to 150 loads) — at production Blobs latency that is
         // ~30 s, a guaranteed 10 s function timeout, so a body-only

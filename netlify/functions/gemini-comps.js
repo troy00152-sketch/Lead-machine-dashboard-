@@ -55,7 +55,7 @@ try { countyLegal = require('./cc-county-legal'); } catch (e) { countyLegal = nu
    county GIS fills legal/APN/owner exact-or-NOT-FOUND server-side so
    every surface shows the same pair. Specs are never invented. */
 async function subjectCountyLegal(address, event) {
-  if (!countyLegal || !countyLegal.lookup || process.env.CC_COUNTY_LEGAL_OFF === '1') return null;
+  if (!countyLegal || !countyLegal.lookup) return null;
   const parts = String(address || '').split(',').map(x => x.trim()).filter(Boolean);
   if (!parts.length) return null;
   const tail = parts.slice(1).join(' ');
@@ -69,8 +69,12 @@ async function subjectCountyLegal(address, event) {
   const keys = typeof legalCacheKeys === 'function' ? legalCacheKeys({ address }) : [];
   const store = typeof compsCacheStore === 'function' ? compsCacheStore(event, 'cc-legal-cache') : null;
   if (store) for (const k of keys) {
-    try { const v = await store.get(k, { type: 'json' }); if (v && v.found && v.legal) return v; } catch (e) {}
+    try { const v = await store.get(k, { type: 'json' });
+      /* Round8: pre-appraised cache entries for IN/AL refetch once so
+         the county-appraised owned fallback has its value. */
+      if (v && v.found && v.legal && (v.appraisedValue > 0 || !/\b(IN|AL)\b/i.test(address))) return v; } catch (e) {}
   }
+  if (process.env.CC_COUNTY_LEGAL_OFF === '1') return null; /* cached owned legal above still serves */
   try {
     const r = await countyLegal.lookup({ street: parts[0], city: parts[1] || '',
       state: stZip ? stZip[1].toUpperCase() : '', zip: (stZip && stZip[2]) || '' });
@@ -569,6 +573,17 @@ function mergeAnchorPool(reads) {
   return [...seen.values()].sort((a, b) =>
     String(a.address).localeCompare(String(b.address)) || ((a.amount || 0) - (b.amount || 0)));
 }
+/* Round8 Gemini credit exhaustion (live Dec17: RESOURCE_EXHAUSTED
+   prepayment depleted blanked fresh Ya/Pauline): exhaustion is a
+   CREDIT STATE, never a blank-numbers verdict. Owned fallback
+   (market pool / county appraised) prices the house; state is
+   logged + carried on the payload, no credits bought here. */
+function geminiCreditState(attempts) {
+  const a = attempts || [];
+  const hit = a.find(x => x && (x.httpStatus === 429 ||
+    /RESOURCE_EXHAUSTED|prepayment|credits? (are )?depleted|quota/i.test(String(x.error || ''))));
+  return hit ? 'exhausted' : (a.some(x => x && x.status === 'ok') ? 'ok' : 'unavailable');
+}
 async function tryGrounding(apiKey, prompt, deadline, shortPrompt) {
   const attempts = [];
   // Wave 1: flash / flash-lite / Pro in PARALLEL, pools merged.
@@ -579,7 +594,9 @@ async function tryGrounding(apiKey, prompt, deadline, shortPrompt) {
   let pool = mergeAnchorPool(reads1.map(r => r.read));
   if (winner && pool.length >= 3) return { read: Object.assign({}, winner.read, { best3: pool }), model: winner.model, sources: winner.sources, attempts };
   // Wave 2: short prompt, fast models, whatever budget remains.
-  if (shortPrompt && deadline - Date.now() > 4000) {
+  // Round8: credits exhausted = wave 2 only burns budget; skip it
+  // and let the owned fallback price the house fast.
+  if (shortPrompt && deadline - Date.now() > 4000 && geminiCreditState(attempts) !== 'exhausted') {
     const wave2 = await Promise.all(GROUNDING_ATTEMPTS.slice(0, 2).map((att) =>
       groundingOne(apiKey, shortPrompt, att, deadline, attempts, ' (short retry)').then((r) => r && Object.assign({ kind: 'grounding' }, r)).catch(() => null)));
     const reads2 = wave2.filter(Boolean);
@@ -931,7 +948,77 @@ async function anchorPoolSet(event, subject, anchors) {
   for (const k of anchorPoolKeys(subject)) {
     try { await store.setJSON(k, { anchors: merged, cachedAt: Date.now() }); ok = true; } catch (e) {}
   }
+  await marketPoolWrite(event, merged); /* round8 owned market pool */
   return ok;
+}
+/* MARKET ANCHOR POOL (round8 owned/free): every verified anchor
+   also pools by its ZIP + city-state, so a FRESH house with no fed
+   sales and Gemini credits exhausted still prices off verified
+   nearby sales Troy's own system already proved — labeled widened
+   close-match, never invented, never stamped. Backfill scans the
+   persisted per-property pools/headlines once (bounded). */
+function anchorMarketKeys(a) {
+  const addr = String((a && a.address) || '');
+  const zip = (addr.match(/\b(\d{5})(?:-\d{4})?\b/) || [])[1];
+  const parts = addr.split(',').map(x => x.trim()).filter(Boolean);
+  const city = (parts[1] || '').toLowerCase().replace(/[^a-z ]/g, '').trim().replace(/\s+/g, '-');
+  const st = ((parts[2] || '').match(/\b([A-Za-z]{2})\b/) || [])[1];
+  const keys = [];
+  if (zip) keys.push('market:zip:' + zip);
+  if (city && st) keys.push('market:city:' + city + '-' + st.toLowerCase());
+  return keys;
+}
+function subjectMarketKeys(subject) {
+  return anchorMarketKeys({ address: subject && subject.address });
+}
+async function marketPoolWrite(event, anchors) {
+  const store = compsCacheStore(event); if (!store || !anchors || !anchors.length) return;
+  const byKey = new Map();
+  for (const a of anchors) for (const k of anchorMarketKeys(a)) {
+    if (!byKey.has(k)) byKey.set(k, []);
+    byKey.get(k).push(a);
+  }
+  for (const [k, list] of byKey) {
+    try {
+      const prior = await store.get(k, { type: 'json' }).catch(() => null);
+      const merged = mergeAnchorPool([{ best3: (prior && prior.anchors) || [] }, { best3: list }]).slice(-120);
+      await store.setJSON(k, { anchors: merged, cachedAt: Date.now() });
+    } catch (e) {}
+  }
+}
+async function marketPoolGet(event, subject, scope) {
+  const store = compsCacheStore(event); if (!store) return [];
+  const keys = subjectMarketKeys(subject).filter(k => scope === 'zip' ? k.startsWith('market:zip:') : k.startsWith('market:city:'));
+  let pooled = [];
+  for (const k of keys) {
+    try { const v = await store.get(k, { type: 'json' });
+      if (v && Array.isArray(v.anchors)) pooled = mergeAnchorPool([{ best3: pooled }, { best3: v.anchors }]); } catch (e) {}
+  }
+  if (pooled.length || typeof store.list !== 'function') return pooled;
+  /* Backfill: anchors verified before round8 live only in
+     per-property pools/headlines. Bounded scan, matching scope
+     only, then written to the market pool for next time. */
+  try {
+    const wantZip = scope === 'zip' ? (subjectMarketKeys(subject).find(k => k.startsWith('market:zip:')) || '').slice(11) : '';
+    const wantCity = scope === 'city' ? (subjectMarketKeys(subject).find(k => k.startsWith('market:city:')) || '') : '';
+    const listed = await store.list({ prefix: 'anchors:' }).catch(() => null);
+    const hListed = await store.list({ prefix: 'headline:' }).catch(() => null);
+    const keysAll = (((listed && listed.blobs) || []).concat((hListed && hListed.blobs) || []))
+      .map(b => b && b.key).filter(Boolean).slice(0, 400);
+    for (const k of keysAll) {
+      try {
+        const v = await store.get(k, { type: 'json' });
+        const anchors = (v && (v.anchors || v.best3)) || [];
+        for (const a of anchors) {
+          const mk = anchorMarketKeys(a);
+          if ((wantZip && mk.includes('market:zip:' + wantZip)) || (wantCity && mk.includes(wantCity)))
+            pooled = mergeAnchorPool([{ best3: pooled }, { best3: [a] }]);
+        }
+      } catch (e) {}
+    }
+    if (pooled.length) await marketPoolWrite(event, pooled);
+  } catch (e) {}
+  return pooled;
 }
 /* HEADLINE LOCK (Dec 17 round 3, Troy: system must be right, take
    time properly). Established verified/prior/deal-room ARV is
@@ -1413,7 +1500,7 @@ exports.handler = async (event) => {
     const _seedH=seedHeadline(subject);
     if(_seedH) verified=mergeAnchorPool([{best3:verified},{best3:_seedH.anchors}]).map(a=>Object.assign({exactMatch:true},a));
     let det = deterministicComps(subject, verified, opts.systemArv);
-    let groundingModel = null, groundingSources = [], groundingDropped = [];
+    let groundingModel = null, groundingSources = [], groundingDropped = [], groundingAttemptsAll = [];
     if (det.thin && apiKey) {
       // Troy Dec 15: Gemini must pull comps. Gemini finds anchors ONLY;
       // guardRead(requireVerified) rejects any anchor without date+
@@ -1433,6 +1520,7 @@ exports.handler = async (event) => {
           g = { read: Object.assign({}, base.read, { best3: pool }), model: base.model, sources: base.sources, attempts: (g.attempts || []).concat(w.attempts || []) };
         } else if (!g.read) g = w;
       }
+      groundingAttemptsAll = g.attempts || [];
       det.verify = (det.verify || []).concat(['Gemini grounding: ' + (g.read ? ((g.read.best3 || []).length + ' anchor(s) returned') : 'no read — ' + ((g.attempts || []).map(a => a.model + ':' + (a.error || 'fail')).join('; ') || 'no attempts'))]);
       if (g.read) {
         groundingDropped = guardRead(g.read, subject.address, verified, { priorArv: opts.systemArv, subjectSqft: subject.sqft, subjectBeds: subject.beds, subjectBaths: subject.baths, requireVerified: true, allowWidenedArea: widened });
@@ -1453,6 +1541,48 @@ exports.handler = async (event) => {
     }
     const cl = await legalPromise; /* started in parallel at block top */
     if (cl && cl.apn && !subject.apn) subject.apn = normApn(cl.apn) || null; /* APN alias keys written below */
+    /* ROUND8 OWNED FALLBACK — Gemini credits exhausted / feed capped
+       must NEVER blank a found house (fresh Ya Chen + Pauline
+       withheld live). Order: same-ZIP verified market pool ->
+       county APPRAISED value (free GIS, conservative) -> same-city
+       verified market pool. All labeled LOW close-match, NOT
+       stamped, hand-check. No paid pull, no credits bought. */
+    const creditState = geminiCreditState(groundingAttemptsAll);
+    if (creditState === 'exhausted')
+      console.log('[gemini-comps] Gemini credit state: EXHAUSTED (RESOURCE_EXHAUSTED/prepayment) — owned fallback pricing, no credits bought');
+    if (!(det.arv > 0) && !(opts.systemArv > 0)) {
+      const tryPool = async (scope) => {
+        const pool = await marketPoolGet(event, subject, scope).catch(() => []);
+        if (!pool.length) return null;
+        const d = deterministicComps(subject,
+          pool.map(a => Object.assign({ widenedArea: scope === 'city' }, a)), null);
+        return (d.arv > 0) ? d : null;
+      };
+      let owned = await tryPool('zip');
+      let ownedKind = owned ? 'same-ZIP verified market pool' : null;
+      if (!owned && cl && cl.appraisedValue > 0) {
+        const arvC = Math.round(cl.appraisedValue);
+        owned = { deterministic: true, thin: true, closeMatchThin: true, countyAppraised: true,
+          noAnchor: false, doNotStamp: true, arv: arvC, arvLow: arvC, arvHigh: arvC,
+          best3: [], anchorCount: 0, confidence: 'low', priorArv: null,
+          basis: 'county appraised value close-match — ' + (cl.county || 'county') +
+            ' GIS appraised $' + arvC.toLocaleString() + ', LOW confidence, NOT stamped',
+          verify: ['No verified sold anchor available (feed capped' +
+            (creditState === 'exhausted' ? ', Gemini credits exhausted' : '') +
+            ') — numbers off the free county appraised value, LOW, NOT stamped; hand-check comps before offering.'] };
+        ownedKind = 'county appraised value';
+      }
+      if (!owned) { owned = await tryPool('city'); ownedKind = owned ? 'same-city verified market pool (WIDENED area)' : null; }
+      if (owned) {
+        owned.closeMatchThin = true; owned.thin = true; owned.doNotStamp = true;
+        owned.confidence = 'low'; owned.ownedFallback = ownedKind;
+        owned.verify = (owned.verify || []).concat([
+          'Owned fallback (' + ownedKind + ') — Gemini ' +
+          (creditState === 'exhausted' ? 'credits EXHAUSTED' : 'unavailable/thin') +
+          ', numbers labeled LOW close-match, NOT stamped; hand-check before offering.']);
+        det = owned;
+      }
+    }
     /* HEADLINE LOCK: persisted headline wins; prior/deal-room/
        stamped ARV seeds it. Troy explicit edit is the only manual
        supersede. Fresh widened/thin/material sets never flip it. */
@@ -1500,11 +1630,13 @@ exports.handler = async (event) => {
       subject: { address: subject.address, beds: subject.beds, baths: subject.baths, bathsAssumed: !!subject.bathsAssumed, sqft: subject.sqft, isLot,
         legal: (cl && cl.found) ? cl.legal : 'NOT FOUND', apn: (cl && cl.apn) || null,
         county: (cl && cl.county) || null, owner: (cl && cl.owner) || null,
-        legalStatus: (cl && cl.status) || 'NOT FOUND — never invented; pull county assessor/recorder before contract' },
+        legalStatus: (cl && cl.status) || 'NOT FOUND — never invented; pull county assessor/recorder before contract',
+        appraisedValue: (cl && cl.appraisedValue) || null },
       isLot, repairs: repairsEff, excluded: [], distressedRead: '', unsafe: '', read: det.headlineHeld ? 'Headline lock: established ARV stands; fresh set shown as screen-only context, nothing stamped.' : det.closeMatchThin ? 'Close-match thin: ' + det.anchorCount + ' verified anchor(s), LOW — numbers to work off, hand-check before offering.' : det.thin ? 'Thin: fewer than 3 exact verified sold anchors — prior ARV stands.' : 'Verified sold anchors, conservative lowest-anchor ARV.',
       listing: { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' },
       mao: math.mao, lao: math.lao, spread: math.spread, tier: math.tier, tierLabel: math.tierLabel,
       note: det.thin ? 'Thin read — do not stamp new ARV/MAO.' : 'Deterministic verified comps.',
+      geminiCreditState: creditState, countyAppraisedValue: (cl && cl.appraisedValue) || null,
       sharedCache: true, cached: false }, det);
     payload.cachedAt = Date.now();
     payload.anchorPool = det.best3 || [];
@@ -1644,4 +1776,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

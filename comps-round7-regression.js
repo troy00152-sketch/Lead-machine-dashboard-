@@ -94,7 +94,7 @@ const sale=(a,amt,b,ba,sq,x)=>Object.assign({address:a,amount:amt,date:recent,be
 
  // wiring assertions
  const idx=fs.readFileSync(__dirname+'/index.html','utf8'),convHtml=fs.readFileSync(__dirname+'/conversations.html','utf8');
- ok(/ccGeminiCompsCacheV13shared/.test(idx)&&/ccGeminiCompsCacheV13shared/.test(convHtml),'browser cache V13 orphans withheld');
+ ok(/ccGeminiCompsCacheV14shared/.test(idx)&&/ccGeminiCompsCacheV14shared/.test(convHtml),'browser cache V13 orphans withheld');
  ok(/withheld never caches/.test(idx)&&/withheld never caches/.test(convHtml),'withheld never caches both surfaces');
  ok(/apn: \(subjFacts && subjFacts\.apn\)/.test(convHtml),'in-thread sends APN');
  const piSrc=fs.readFileSync(__dirname+'/assets/property-intelligence.js','utf8');
