@@ -841,9 +841,9 @@ function compsCacheKeys(subject, now) {
   if (tail) state = STATE_ABBR[tail] || normPart(tail).split('-')[0] || '';
   const day = etDay(now);
   const keys = [];
-  if (street && city && state) keys.push('v7:' + day + ':' + street + '-' + city + '-' + state);
-  if (street && city) keys.push('v7:' + day + ':' + street + '-' + city);
-  if (!keys.length && street) keys.push('v7:' + day + ':' + street);
+  if (street && city && state) keys.push('v8:' + day + ':' + street + '-' + city + '-' + state);
+  if (street && city) keys.push('v8:' + day + ':' + street + '-' + city);
+  if (!keys.length && street) keys.push('v8:' + day + ':' + street);
   return keys;
 }
 const memCompsCache = new Map(); /* warm-lambda first-result hold: Blobs lag must not flip a repeat */
@@ -895,7 +895,7 @@ async function compsCacheSet(event, subject, payload) {
    Deterministic lowest-cluster pricing over the pooled set is
    stable; stale anchors age out in deterministicComps (>12 mo). */
 function propertyKeys(subject, prefix) {
-  return compsCacheKeys(subject).map(k => prefix + k.replace(/^v7:\d{4}-\d{2}-\d{2}:/, 'v7:'));
+  return compsCacheKeys(subject).map(k => prefix + k.replace(/^v8:\d{4}-\d{2}-\d{2}:/, 'v7:')); /* persisted headline/anchor/legal keys stay v7 */
 }
 function anchorPoolKeys(subject) { return propertyKeys(subject, 'anchors:'); }
 function headlineKeys(subject) { return propertyKeys(subject, 'headline:'); }
@@ -1146,6 +1146,52 @@ async function attomSales(subject) {
   } catch (e) { return []; }
 }
 
+/* CACHE-HIT LOCK (round 4, Brenda live flip after round 3): the
+   same-day cache returned BEFORE the headline lock, so a poisoned
+   first read today ($80K) served all day and the lock never ran;
+   baked-in NOT FOUND legal likewise never refreshed. Every cached
+   payload now passes the established-headline lock and a legal
+   refresh before it can leave the function. */
+async function lockCachedPayload(event, subject, payload, opts, room) {
+  if (!payload || !(payload.arv > 0)) return payload;
+  let out = payload;
+  try {
+    const headlineRec = await headlineGet(event, subject);
+    /* Prior/deal-room/stamped ARV sent by the surface outranks a
+       persisted headline: a poisoned first read can persist itself
+       as the headline ($80K Brenda), and the established prior is
+       the correction. */
+    let established = headlineRec;
+    if (opts && opts.systemArv > 0)
+      established = { arv: Math.round(opts.systemArv),
+        source: (room && num(room.arv) > 0) ? 'deal-room ARV' : 'prior/deal-room/stamped ARV' };
+    if (established && Math.round(out.arv) !== Math.round(established.arv)) {
+      const det = applyHeadlineLock(subject, Object.assign({}, out, {
+        best3: out.best3 || [], anchorCount: out.anchorCount != null ? out.anchorCount : (out.best3 || []).length,
+      }), established);
+      if (det.headlineHeld) {
+        const math = offerMath(det.arv, out.repairs != null ? out.repairs : 30000);
+        out = Object.assign({}, out, det, { mao: math.mao, lao: math.lao, spread: math.spread,
+          tier: math.tier, tierLabel: math.tierLabel,
+          modeLabel: 'Headline lock — established ARV stands, fresh set screen-only, nothing stamped',
+          note: 'Thin read — do not stamp new ARV/MAO.' });
+      }
+    }
+  } catch (e) {}
+  try {
+    const sj = out.subject || {};
+    if (!sj.legal || /^not found$/i.test(String(sj.legal))) {
+      const cl = await legalPromise; /* started in parallel at block top */
+      if (cl && cl.found && cl.legal) {
+        out = Object.assign({}, out, { subject: Object.assign({}, sj, {
+          legal: cl.legal, apn: cl.apn || sj.apn || null, county: cl.county || sj.county || null,
+          owner: cl.owner || sj.owner || null, legalStatus: cl.status || sj.legalStatus }) });
+      }
+    }
+  } catch (e) {}
+  return out;
+}
+
 exports.handler = async (event) => {
   const corsHeaders = {
     'Content-Type': 'application/json',
@@ -1216,18 +1262,23 @@ exports.handler = async (event) => {
   // anchors only; thin identical cached. No Gemini ARV/anchors.
   {
     const troyEdit = body.troyEdit === true && opts.systemArv > 0;
-    const hit = troyEdit ? null : await compsCacheGet(event, subject);
-    if (hit) { // same-day first read wins; Troy explicit edit bypasses
-      const repC = hit.isLot ? 0 : repairs;
-      const mathC = offerMath(hit.arv, repC);
-      return json(200, corsHeaders, Object.assign({}, hit, { cached: true, sharedCache: true, repairs: repC, mao: mathC.mao, lao: mathC.lao, spread: mathC.spread, tier: mathC.tier, tierLabel: mathC.tierLabel }));
-    }
+    /* Legal lookup starts NOW, in parallel with grounding: NC OneMap
+       takes 5-6s+ live and starting it after grounding aborted it
+       against the function budget (Welverly NOT FOUND). */
+    const legalPromise = subjectCountyLegal(subject.address, event).catch(() => null);
     const room = await canonicalFromDealRoom(event, subject.address);
     if (room) {
       if (num(room.beds) != null) subject.beds = num(room.beds);
       if (num(room.baths) != null) subject.baths = num(room.baths);
       if (num(room.sqft) != null) subject.sqft = num(room.sqft);
       if (num(room.arv) > 0) opts.systemArv = num(room.arv); // deal-room $110K wins poisoned $88K prior
+    }
+    const hit = troyEdit ? null : await compsCacheGet(event, subject);
+    if (hit) { // same-day first read wins ONLY after headline lock + legal refresh
+      const lockedHit = await lockCachedPayload(event, subject, hit, opts, room);
+      const repC = lockedHit.isLot ? 0 : repairs;
+      const mathC = offerMath(lockedHit.arv, repC);
+      return json(200, corsHeaders, Object.assign({}, lockedHit, { cached: true, sharedCache: true, repairs: repC, mao: mathC.mao, lao: mathC.lao, spread: mathC.spread, tier: mathC.tier, tierLabel: mathC.tierLabel }));
     }
     /* Troy's only assumed fact: 1 bath when baths ALONE is missing,
        shown assumed — exact screen must not blank on it. */
@@ -1287,11 +1338,9 @@ exports.handler = async (event) => {
     const headlineRec = await headlineGet(event, subject);
     let established = headlineRec;
     if (troyEdit) established = null;
-    else if (!established && opts.systemArv > 0)
-      established = { arv: Math.round(opts.systemArv), source: 'prior/deal-room/stamped ARV' };
-    else if (established && opts.systemArv > 0 && Math.round(opts.systemArv) !== Math.round(established.arv)
-        && room && num(room.arv) > 0)
-      established = { arv: Math.round(room.arv), source: 'deal-room ARV' }; /* canonical deal room wins stale headline */
+    else if (opts.systemArv > 0)
+      established = { arv: Math.round(opts.systemArv),
+        source: (room && num(room.arv) > 0) ? 'deal-room ARV' : 'prior/deal-room/stamped ARV' }; /* prior/deal-room wins stale/poisoned persisted headline */
     det = applyHeadlineLock(subject, det, established);
     if (det.best3 && det.best3.length) await anchorPoolSet(event, subject, det.best3);
     if (det.arv > 0 && (troyEdit || !established || det.supersededHeadline || Math.round(det.arv) === Math.round(established.arv))) {
@@ -1312,7 +1361,7 @@ exports.handler = async (event) => {
     const isLot = subject.isLot === true;
     const repairsEff = isLot ? 0 : repairs;
     const math = offerMath(det.arv, repairsEff);
-    const cl = await subjectCountyLegal(subject.address, event);
+    const cl = await legalPromise; /* started in parallel at block top */
     const payload = Object.assign({ status: 'ok', mode: det.thin ? 'deterministic-thin' : 'deterministic-verified',
       modeLabel: det.headlineHeld ? 'Headline lock — established ARV stands, fresh set screen-only, nothing stamped'
         : det.closeMatchThin ? 'Close-match thin — LOW confidence, verified anchor(s) only, nothing stamped'
@@ -1334,7 +1383,7 @@ exports.handler = async (event) => {
     if (cacheRes && cacheRes.existing) {
       /* First same-day result wins — return IT, never the repeat's
          freshly rolled different numbers (Welverly flip root). */
-      const hit2 = cacheRes.existing;
+      const hit2 = await lockCachedPayload(event, subject, cacheRes.existing, opts, room);
       const rep2 = hit2.isLot ? 0 : repairs;
       const math2 = offerMath(hit2.arv, rep2);
       return json(200, corsHeaders, Object.assign({}, hit2, { cached: true, sharedCache: true, repairs: rep2, mao: math2.mao, lao: math2.lao, spread: math2.spread, tier: math2.tier, tierLabel: math2.tierLabel }));
@@ -1466,4 +1515,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { deterministicComps, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { deterministicComps, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

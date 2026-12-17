@@ -3797,7 +3797,7 @@ function panelGeminiCacheKeyV2(addr, repairs){
     .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
     .map(function (t) { return ({ street:'st', avenue:'ave', road:'rd', drive:'dr', lane:'ln', place:'pl', court:'ct', north:'n', south:'s', east:'e', west:'w' })[t] || t; })
     .filter(function (t) { return t !== 'usa'; }).join('-');
-  return 'ccGeminiCompsCacheV9shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 0);
+  return 'ccGeminiCompsCacheV10shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 0);
 }
 function panelGeminiCacheGet(addr, repairs){
   try{
@@ -3875,6 +3875,19 @@ async function panelStampGeminiFallback(out, d, runPhone){
       return;
     }
     if(d.doNotStamp || (d.anchorCount!=null&&d.anchorCount<3)){
+      /* SCREEN-ONLY MEANS SCREEN-ONLY (round 4 Chesterlene fresh
+         house: blank fields populated $70K under NOT-stamped copy).
+         Repair-to-headline runs ONLY when an established headline
+         exists and d.arv IS that headline; a fresh widened/thin
+         number with no prior never touches contact fields. */
+      var establishedHeadline = d.headlineHeld ||
+        (Number(d.headlineArv) > 0 && Math.round(Number(d.headlineArv)) === Math.round(d.arv)) ||
+        (Number(d.priorArv) > 0 && Math.round(Number(d.priorArv)) === Math.round(d.arv));
+      if(!establishedHeadline){
+        out.message='Screen-only widened/thin read — NOT stamped. Contact ARV/MAO/LAO unchanged; hand-check before offering.';
+        renderContactPanel();
+        return;
+      }
       /* DISPLAY/STAMP CLEANUP: thin headline prior repairs poisoned
          contact/Sam fields (2224 $88K/$40,600/$28,420 -> deal-room
          $110K headline math) WITHOUT stamping new comps. */

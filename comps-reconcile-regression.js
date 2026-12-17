@@ -13,7 +13,7 @@ const check = (n, ok) => { ok ? pass++ : fail++; console.log((ok ? 'ok - ' : 'FA
   const conv = { address: '2224 West 44th Street, Jacksonville, FL 32209', beds: 2, baths: 1 };
   const k1 = gem.compsCacheKeys(dealSheet), k2 = gem.compsCacheKeys(conv);
   check('2224 surface keys overlap (W/West, St/Street, facts/no-facts)', k1.some(k => k2.includes(k)));
-  check('canonical v7 address-only + ET day, facts ignored', k1[0]===k2[0] && /v7:\d{4}-\d{2}-\d{2}:/.test(k2[0]) && !/2bd|32209/.test(k2[0]));
+  check('canonical v8 address-only + ET day, facts ignored', k1[0]===k2[0] && /v8:\d{4}-\d{2}-\d{2}:/.test(k2[0]) && !/2bd|32209/.test(k2[0]));
 
   // Shared cache: first surface writes, second reads identical
   const mem = new Map();
@@ -53,9 +53,9 @@ const check = (n, ok) => { ok ? pass++ : fail++; console.log((ok ? 'ok - ' : 'FA
   check('server shared Blobs cache wired', /cc-comps-cache/.test(g) && /compsCacheGet\(event, subject\)/.test(g) && /compsCacheSet\(event, subject, payload\)/.test(g));
   check('0-anchor widen + doNotStamp wired', /widenPrompt\(subject\)/.test(g) && /doNotStamp: noAnchor/.test(g));
   const convHtml = fs.readFileSync(path.join(__dirname, 'conversations.html'), 'utf8');
-  check('conversations v9 cache + stamp guard', /ccGeminiCompsCacheV9shared/.test(convHtml) && /Money stamps only on an exact 3-anchor close set/.test(convHtml));
+  check('conversations v10 cache + stamp guard', /ccGeminiCompsCacheV10shared/.test(convHtml) && /Money stamps only on an exact 3-anchor close set/.test(convHtml));
   const idx = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
-  check('index/Quick Offer v9 cache + no-fill guard', /ccGeminiCompsCacheV9shared/.test(idx) && /Money stamps only on an exact 3-anchor close set/.test(idx));
+  check('index/Quick Offer v10 cache + no-fill guard', /ccGeminiCompsCacheV10shared/.test(idx) && /Money stamps only on an exact 3-anchor close set/.test(idx));
   const cc = fs.readFileSync(path.join(__dirname, 'command-center.html'), 'utf8');
   check('Deal Sheet no-anchor honest + no dossier save', /No retail anchors found even widened/.test(cc) && /!d\.doNotStamp/.test(cc));
   const doss = fs.readFileSync(path.join(__dirname, 'netlify/functions/cc-dossier-api.js'), 'utf8');

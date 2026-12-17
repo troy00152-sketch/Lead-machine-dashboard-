@@ -252,7 +252,28 @@
   /* Deterministic gemini-comps read: anchors already guard-screened
      server-side; re-screen here too. Thin/doNotStamp never stamps ARV. */
   function evaluateGemini(gd, subj) {
-    if (!gd || gd.status !== 'ok' || gd.thin || gd.doNotStamp || (gd.anchorCount != null && gd.anchorCount < 3))
+    if (!gd || gd.status !== 'ok') return null;
+    /* HEADLINE-HELD (round 4 Brenda Analyze flip): server lock marks
+       the held read thin/doNotStamp, and this function used to
+       discard it — so the fresh $80K exact-engine read priced
+       Analyze over the established $110,900. A held headline IS
+       the read: established money, fresh anchors as context. */
+    if (gd.headlineHeld && +gd.arv > 0) {
+      var hAnchors = (gd.best3 || []).map(function (b) {
+        return Object.assign({}, b, { piPrice: +b.amount || +b.piPrice || null });
+      }).filter(function (b) { return b.piPrice > 0; });
+      return { anchors: hAnchors, dropped: gd.excluded || [],
+               range: { low: +gd.arvLow || +gd.arv, est: Math.round(+gd.arv),
+                        high: +gd.arvHigh || +gd.arv },
+               confidence: 'LOW', headlineHeld: true,
+               subject: normalizeSubject(subj && subj.beds != null ? subj : (gd.subject || subj)),
+               confidenceText: 'LOW \u2014 headline lock: established ARV $' +
+                 Math.round(+gd.arv).toLocaleString() + ' stands; fresh $' +
+                 (gd.freshArv ? Math.round(+gd.freshArv).toLocaleString() : '?') +
+                 ' set is screen-only context, NOT stamped',
+               source: 'deterministic verified comps (headline lock)' };
+    }
+    if (gd.thin || gd.doNotStamp || (gd.anchorCount != null && gd.anchorCount < 3))
       return null;
     var nsubj = normalizeSubject(subj && subj.beds != null ? subj : (gd.subject || subj));
     var sel = selectAnchors((gd.best3 || []).map(function (b) {
@@ -295,6 +316,15 @@
   }
   function reconcile(ev, gev) {
     if (!gev || !gev.range || !gev.range.est) return ev;
+    /* Headline lock outranks every fresh surface read (round 4). */
+    if (gev.headlineHeld) {
+      gev = Object.assign({}, gev, { confidenceText: gev.confidenceText || '' });
+      gev.dropped = ((ev && ev.dropped) || []).concat(gev.dropped || []);
+      if (ev && ev.range && ev.range.est && Math.round(ev.range.est) !== Math.round(gev.range.est))
+        gev.confidenceText += '; superseded fresh read $' + Math.round(ev.range.est).toLocaleString() +
+          ' \u2014 established headline stands';
+      return gev;
+    }
     gev = Object.assign({}, gev, { confidenceText: gev.confidenceText || '' });
     if (ev) ev = Object.assign({}, ev, { confidenceText: ev.confidenceText || '' });
     var dropped = ((ev && ev.dropped) || []).concat(gev.dropped || []);
@@ -386,7 +416,8 @@
     /* Canonical key: W 44th St 32209 == West 44th Street (no ZIP) —
        address-form variants must hit the same guard/edit cache. */
     return String(a || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
-      .filter(function (t) { return t && !/^\d{5}$/.test(t); })
+      .filter(function (t) { return t && !/^\d{5}$/.test(t) &&
+        ['fl','nc','sc','al','in','ga','oh','ky','tn','va','tx','florida','alabama','indiana','georgia','ohio','kentucky','tennessee','virginia','texas','usa'].indexOf(t) < 0; })
       .map(function (t) { return ADDR_CANON[t] || t; }).join(' ');
   }
   function editKey(addr) { return 'ccPropertyIntelligenceEditsV1:' + normAddr(addr); }
@@ -490,6 +521,42 @@
     if (ev.range.est <= cached.range.est && ev.range.est >= 0.97 * cached.range.est) return ev;
     return hold('superseded widened/thin exact read $' + Math.round(ev.range.est).toLocaleString());
   }
+
+  /* PRIOR HEADLINE SOURCES (round 4): Analyze lock must see every
+     established source — reconciled guard cache, saved/restored
+     range Estimated, and restored Low when Estimated is withheld
+     (Brenda restored Low $110,900 / Estimated withheld / High
+     $125,000 priced nothing, fresh $80K flipped her). Saved edited
+     ARV alone is NOT a headline (stale bad-run resurrection). */
+  function priorHeadline(storage, addr) {
+    var guard = storage ? loadReconciled(storage, addr) : null;
+    if (guard && guard.range && guard.range.est)
+      return { arv: Math.round(guard.range.est), range: guard.range, source: 'verified guard cache' };
+    var saved = storage ? loadEdit(storage, addr) : null;
+    var r = saved && saved.range;
+    if (r && (+r.est > 0 || +r.low > 0))
+      return { arv: Math.round(+r.est || +r.low),
+               range: { low: +r.low || +r.est, est: Math.round(+r.est || +r.low), high: +r.high || +r.est || +r.low },
+               source: +r.est > 0 ? 'restored Estimated' : 'restored Low (Estimated withheld)' };
+    return null;
+  }
+  /* Hold a prior headline over a material fresh flip when no guard
+     cache / server lock answered (server down, first run). Fresh
+     anchors stay as context; money is the headline. */
+  function holdPrior(ev, prior) {
+    if (!prior || !(prior.arv > 0) || !ev || !ev.range || !ev.range.est) return ev;
+    if (Math.abs(ev.range.est - prior.arv) <= 0.03 * prior.arv) return ev;
+    return { anchors: ev.anchors || [], dropped: ev.dropped || [],
+             expansion: ev.expansion || null, subject: ev.subject,
+             range: { low: prior.range.low || prior.arv, est: prior.arv,
+                      high: prior.range.high || prior.arv },
+             confidence: 'LOW', headlineHeld: true,
+             confidenceText: 'LOW \u2014 headline lock (' + prior.source + '): established ARV $' +
+               prior.arv.toLocaleString() + ' stands; fresh $' +
+               Math.round(ev.range.est).toLocaleString() +
+               ' read is screen-only context, NOT stamped',
+             source: 'deterministic verified comps (headline lock)' };
+  }
   var TRACE_ROUTE = 'Trace route: PropertyReach Core 60K free trace only \u2014 no other skip-trace source.';
   var PI = { tier: tier, TRACE_ROUTE: TRACE_ROUTE, EXPANSION_TIERS: EXPANSION_TIERS, math: math, legal: legal, rank: rank, arvRange: arvRange,
              selectAnchors: selectAnchors, evaluate: evaluate, evaluateGemini: evaluateGemini, reconcile: reconcile,
@@ -497,6 +564,7 @@
              applyCountyLegal: applyCountyLegal, isGuardRead: isGuardRead, isWideLow: isWideLow,
              cacheKey: cacheKey, saveReconciled: saveReconciled,
              loadReconciled: loadReconciled, applyCached: applyCached,
+             priorHeadline: priorHeadline, holdPrior: holdPrior,
              isDistressed: isDistressed, normAddr: normAddr, editKey: editKey,
              saveEdit: saveEdit, loadEdit: loadEdit };
   g.PropertyIntelligence = PI;
@@ -572,7 +640,7 @@
               reason: x.reason || x.distressedReason ||
                 (isDistressed(x) ? 'distressed/non-arm\u2019s-length sale — context only' : null) });
           });
-          var guardPrior = store() ? loadReconciled(store(), addr) : null;
+          var guardPrior = store() ? priorHeadline(store(), addr) : null;
           var gr = await fetch('/.netlify/functions/gemini-comps', { method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ subject: { address: addr, beds: p.beds != null ? p.beds : null,
@@ -581,7 +649,7 @@
               /* Headline lock: established guard rides every Analyze
                  run. A saved edited ARV is NOT trusted as Troy edit
                  here (stale bad-run edits resurrected before). */
-              systemArv: (guardPrior && guardPrior.range && guardPrior.range.est) || null }) });
+              systemArv: (guardPrior && guardPrior.arv) || null }) });
           gev = evaluateGemini(await gr.json().catch(function () { return null; }), p);
           if (runId !== piRunSeq) return;
           if (gev) ev = reconcile(ev, gev);
@@ -597,7 +665,8 @@
            verified read. Held cache is never re-saved (its
            timestamp/text must not refresh itself forever). */
         ev = applyCached(ev, loadReconciled(store(), addr));
-        if (!ev._fromCache && isGuardRead(ev)) saveReconciled(store(), addr, ev);
+        if (!ev.headlineHeld) ev = holdPrior(ev, priorHeadline(store(), addr));
+        if (!ev._fromCache && !ev.headlineHeld && isGuardRead(ev)) saveReconciled(store(), addr, ev);
       }
       /* Free county GIS legal/APN (Jefferson/Marion/Duval/Beaufort):
          exact county legal or NOT FOUND, source shown. Never invented,
