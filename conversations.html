@@ -3797,7 +3797,7 @@ function panelGeminiCacheKeyV2(addr, repairs){
     .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
     .map(function (t) { return ({ street:'st', avenue:'ave', road:'rd', drive:'dr', lane:'ln', place:'pl', court:'ct', north:'n', south:'s', east:'e', west:'w' })[t] || t; })
     .filter(function (t) { return t !== 'usa'; }).join('-');
-  return 'ccGeminiCompsCacheV11shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 0);
+  return 'ccGeminiCompsCacheV12shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 0);
 }
 function panelGeminiCacheGet(addr, repairs){
   try{

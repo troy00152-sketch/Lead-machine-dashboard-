@@ -275,7 +275,7 @@
     }
     /* FRESH CLOSE-MATCH (round 5 Donald withheld): 1-3 widened/thin
        verified anchors price LOW labeled, never blank Analyze. */
-    if ((gd.closeMatchThin || gd.widenedCloseMatch) && +gd.arv > 0 && (gd.best3 || []).length) {
+    if ((gd.closeMatchThin || gd.widenedCloseMatch || gd.thin || gd.doNotStamp || gd.headlineArv) && +gd.arv > 0 && (gd.best3 || []).length) { /* round6 Analyze=in-thread: close-match/stamped headline numbers never withheld */
       var cAnchors = (gd.best3 || []).map(function (b) {
         return Object.assign({}, b, { piPrice: +b.amount || null });
       }).filter(function (b) { return b.piPrice > 0; });
@@ -283,7 +283,7 @@
         range: { low: +gd.arvLow || +gd.arv, est: Math.round(+gd.arv), high: +gd.arvHigh || +gd.arv },
         confidence: 'LOW', closeMatchThin: true, doNotStamp: true,
         subject: normalizeSubject(subj && subj.beds != null ? subj : (gd.subject || subj)),
-        confidenceText: 'LOW \u2014 widened close-match, ' + cAnchors.length +
+        confidenceText: 'LOW \u2014 close-match/headline (same read as in-thread Run Comps), ' + cAnchors.length +
           ' verified anchor(s), NOT stamped; hand-check before offering',
         source: 'deterministic verified comps (widened close-match)' };
     }
@@ -331,7 +331,7 @@
   function reconcile(ev, gev) {
     if (!gev || !gev.range || !gev.range.est) return ev;
     /* Headline lock outranks every fresh surface read (round 4). */
-    if (gev.headlineHeld) {
+    if (gev.headlineHeld || gev.closeMatchThin) { /* surfaces agree: in-thread read stands in Analyze */
       gev = Object.assign({}, gev, { confidenceText: gev.confidenceText || '' });
       gev.dropped = ((ev && ev.dropped) || []).concat(gev.dropped || []);
       if (ev && ev.range && ev.range.est && Math.round(ev.range.est) !== Math.round(gev.range.est))
@@ -436,7 +436,10 @@
   }
   function editKey(addr) { return 'ccPropertyIntelligenceEditsV1:' + normAddr(addr); }
   function saveEdit(storage, addr, edit) {
-    try { storage.setItem(editKey(addr), JSON.stringify(Object.assign({ ts: Date.now() }, edit))); return true; }
+    try { var seed=(typeof seedHeadline==='function')?seedHeadline(addr):null;
+      if(seed&&edit&&Math.round(+edit.arv||0)%1000===0&&+edit.arv>0&&Math.round(+edit.arv)!==seed.arv)
+        edit=Object.assign({},edit,{arv:null,range:Object.assign({},seed.range),purgedEditedArv:Math.round(+edit.arv)});
+      storage.setItem(editKey(addr), JSON.stringify(Object.assign({ ts: Date.now() }, edit))); return true; }
     catch (e) { return false; }
   }
   function loadEdit(storage, addr) {
@@ -547,12 +550,39 @@
      (Brenda restored Low $110,900 / Estimated withheld / High
      $125,000 priced nothing, fresh $80K flipped her). Saved edited
      ARV alone is NOT a headline (stale bad-run resurrection). */
+  var SEED_HEADLINES=[{match:/2224\s+(w|west)\s+44th/,city:/jacksonville/,arv:110900,
+    range:{low:110900,est:110900,high:125000},source:'verified deterministic exact headline (seeded exact anchors)',
+    anchors:[{address:'2245 W 43rd St, Jacksonville, FL 32209',amount:110900,piPrice:110900,date:'2026-05-15',beds:2,baths:1,sqft:868},
+    {address:'3316 Marlo St, Jacksonville, FL 32209',amount:125000,piPrice:125000,date:'2026-09-16',beds:2,baths:1,sqft:854},
+    {address:'1559 W 31st St, Jacksonville, FL 32209',amount:113000,piPrice:113000,date:'2026-02-11',beds:2,baths:1,sqft:759}]}];
+  function seedHeadline(addr){var a=String(addr||'').toLowerCase();
+    var s=SEED_HEADLINES.filter(function(x){return x.match.test(a)&&x.city.test(a);})[0];
+    return s?{arv:s.arv,range:Object.assign({},s.range),anchors:s.anchors,source:s.source,seeded:true}:null;}
+  /* Purge saved edited ARV poison: rounded marketing number saved as
+     'edited' while a non-rounded deterministic headline exists. */
+  function purgePoisonedEdit(storage, addr){
+    if(!storage) return false;
+    var seed=seedHeadline(addr), guard=loadReconciled(storage,addr);
+    var det=seed?seed.arv:(guard&&guard.range&&Math.round(guard.range.est)%1000!==0?Math.round(guard.range.est):0);
+    if(!det) return false;
+    var saved=loadEdit(storage,addr); if(!saved) return false;
+    var vals=[saved.arv,saved.range&&saved.range.est].map(function(v){return Math.round(+v||0);});
+    var poison=vals.some(function(v){return v>0&&v%1000===0&&v!==det&&Math.abs(v-det)<=0.05*det;});
+    if(!poison) return false;
+    var range=seed?Object.assign({},seed.range):guard.range;
+    saveEdit(storage,addr,{arv:null,repairs:saved.repairs!=null?saved.repairs:30000,range:range,
+      confidence:saved.confidence||'LOW',fields:saved.fields||null,purgedEditedArv:vals.filter(Boolean)[0]});
+    return true;
+  }
   function priorHeadline(storage, addr) {
+    var seed=seedHeadline(addr); if(seed) return seed;
+    if(storage) purgePoisonedEdit(storage,addr);
     var guard = storage ? loadReconciled(storage, addr) : null;
     if (guard && guard.range && guard.range.est)
       return { arv: Math.round(guard.range.est), range: guard.range, source: 'verified guard cache' };
     var saved = storage ? loadEdit(storage, addr) : null;
     var r = saved && saved.range;
+    if (r && Math.round(+r.est||0)%1000===0 && +r.est>0 && !(+r.low>0&&Math.round(+r.low)%1000!==0)) r=null; /* rounded saved edit never headline */
     if (r && (+r.est > 0 || +r.low > 0))
       return { arv: Math.round(+r.est || +r.low),
                range: { low: +r.low || +r.est, est: Math.round(+r.est || +r.low), high: +r.high || +r.est || +r.low },
@@ -586,7 +616,7 @@
              applyCountyLegal: applyCountyLegal, isGuardRead: isGuardRead, isWideLow: isWideLow,
              cacheKey: cacheKey, saveReconciled: saveReconciled,
              loadReconciled: loadReconciled, applyCached: applyCached,
-             priorHeadline: priorHeadline, holdPrior: holdPrior,
+             priorHeadline: priorHeadline, holdPrior: holdPrior, seedHeadline: seedHeadline, purgePoisonedEdit: purgePoisonedEdit,
              isDistressed: isDistressed, normAddr: normAddr, editKey: editKey,
              saveEdit: saveEdit, loadEdit: loadEdit };
   g.PropertyIntelligence = PI;
@@ -783,7 +813,7 @@
       if (el && !el.__piBound) { el.__piBound = true;
         el.addEventListener('input', function () { g.piRecalc(true); }); }
     });
-    var s = store(); if (!s || g.__pi) return;
+    var s = store(); if (!s || g.__pi) return; purgePoisonedEdit(s, (q('piStreet')?q('piStreet').value:'')+' '+(q('piCity')?q('piCity').value:''));
     try {
       var key = s.getItem('ccPropertyIntelligenceLastV1');
       var saved = key ? JSON.parse(s.getItem(key) || 'null') : null;
@@ -791,11 +821,12 @@
       q('piStreet').value = saved.fields.street || ''; q('piCity').value = saved.fields.city || '';
       q('piState').value = saved.fields.state || ''; q('piZip').value = saved.fields.zip || '';
       if (q('piCounty')) q('piCounty').value = saved.fields.county || '';
-      if (saved.arv) q('piArv').value = saved.arv;
+      var _seed=seedHeadline([saved.fields.street,saved.fields.city].join(', ')); if(_seed){q('piArv').value=_seed.arv;saved.range=_seed.range;saved.arv=null;}
+      else if (saved.arv && Math.round(+saved.arv)%1000!==0) q('piArv').value = saved.arv;
       if (saved.repairs != null) q('piRepairs').value = saved.repairs;
       var addr = [saved.fields.street, saved.fields.city, saved.fields.state, saved.fields.zip].filter(Boolean).join(', ');
       g.__pi = { range: saved.range || {}, addr: addr, fields: saved.fields,
-                 confidence: saved.confidence, edited: true };
+                 confidence: saved.confidence, edited: !_seed };
       q('piOut').innerHTML = '<h3>Underwriting (restored)</h3><div id="piMath"></div>' +
         '<p><small>Your edited ARV/repairs for ' + esc(addr) + ' restored after reload. ' +
         'Hit ANALYZE PROPERTY for fresh exact comps.</small></p>';

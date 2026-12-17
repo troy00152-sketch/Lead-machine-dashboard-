@@ -38,7 +38,7 @@ const sale = (address, amount, beds, baths, sqft, extra) =>
   ok(r.arv === 110900 && r.mao === 56630 && r.lao === 39641,
      'Brenda established $110,900/$56,630/$39,641 got ' + r.arv + '/' + r.mao + '/' + r.lao);
   // Simulate next day: clear same-day cache only, headline+pool persist
-  stores['cc-comps-cache'] = new Map([...stores['cc-comps-cache']].filter(([k]) => !k.startsWith('v8:')));
+  stores['cc-comps-cache'] = new Map([...stores['cc-comps-cache']].filter(([k]) => !k.startsWith('v9:')));
   r = await call({ subject: brendaSubj, sales: brenda80, repairs: 30000, systemArv: 110900 });
   ok(r.arv === 110900 && r.mao === 56630 && r.lao === 39641,
      'Brenda $80K set cannot flip headline, got ' + r.arv + '/' + r.mao + '/' + r.lao);
@@ -52,7 +52,7 @@ const sale = (address, amount, beds, baths, sqft, extra) =>
   ok(/headline lock/i.test(locked80.basis) && /Headline lock/.test((locked80.verify || []).join(' ')),
      'Brenda supersede denial documented');
   // No prior sent at all: persisted headline still holds
-  stores['cc-comps-cache'] = new Map([...stores['cc-comps-cache']].filter(([k]) => !k.startsWith('v8:')));
+  stores['cc-comps-cache'] = new Map([...stores['cc-comps-cache']].filter(([k]) => !k.startsWith('v9:')));
   r = await call({ subject: brendaSubj, sales: brenda80, repairs: 30000 });
   ok(r.arv === 110900, 'Brenda persisted headline holds without prior, got ' + r.arv);
 

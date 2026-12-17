@@ -1343,7 +1343,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
           <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><button class="btn" id="compMortBtn" onclick="loadCompMortgage()">🏦 Load mortgage data</button><span id="compMortMsg" style="font-size:12px;color:var(--muted)"></span></div>
           <div id="compMortgageBox" style="margin-bottom:12px"><p style="color:var(--muted);font-size:13px">No mortgage data yet — it fills automatically when verified comps load.</p></div>
           <div class="sec-title" style="font-size:14px">🏘️ Verified Comps</div>
-          <p style="color:var(--muted);font-size:12px;margin:0 0 10px">Live recorded sales for the address above. Pick your best 3 — ARV follows your picks. Listed properties show comps reference-only.</p>
+          <p style="color:var(--muted);font-size:12px;margin:0 0 10px">Live recorded sales for the address above. Pick your best 3 — headline ARV stands; picks average is context only, never ARV. Listed properties show comps reference-only.</p>
           <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><button class="btn primary" id="compLoadBtn" onclick="loadCompsForAddress()">🏘️ Load verified comps</button><span id="compLoadMsg" style="font-size:12px;color:var(--muted)"></span></div>
           <div class="sec-title" style="font-size:14px">🗺️ Map — comps near the subject</div>
           <div id="compMap" style="height:320px;border-radius:10px;border:1px solid var(--line);margin-bottom:8px"></div>
@@ -1390,7 +1390,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
           <div id="compOfferLine" style="margin-top:14px"></div>
           <div id="compPayoff" style="margin-top:14px"></div>
           <div id="compTierTable" style="margin-top:14px"></div>
-          <p style="color:var(--muted2);font-size:11px;margin-top:12px">MAO tiers: 70% under $120K · 80% $120–220K · 81.5% $220–300K · 82.9% $300–400K · 84.9% $400K+. LAO = MAO × 70%. Manual ARV always wins — typing your own ARV overrides the picks average until picks change.</p>
+          <p style="color:var(--muted2);font-size:11px;margin-top:12px">MAO tiers: 70% under $120K · 80% $120–220K · 81.5% $220–300K · 82.9% $300–400K · 84.9% $400K+. LAO = MAO × 70%. Headline ARV stands on every surface — picks average is context only, never ARV.</p>
           <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px"><button class="btn primary" onclick="downloadCompReport()">📄 Download comp report</button><span style="font-size:12px;color:var(--muted)">Prints the current page state — picks, ARV, offer math, listing, and mortgage.</span></div>
         </div>
       </div>
@@ -6702,7 +6702,11 @@ let compExcludedRows = []; // feed-rejected sales + why (OfferX parity) — disp
 let compLoadedAddr = '';
 let compHeadlineArv = 0; /* round5 one headline every surface */
 function compEstablishedHeadline(addr){ try{ const pi=window.PropertyIntelligence; const norm=pi&&pi.normAddr?pi.normAddr(addr):String(addr||'').toLowerCase();
-  const saved=parseFloat(window.localStorage.getItem('ccHeadlineArvV1:'+norm))||0;
+  const seed=pi&&pi.seedHeadline?pi.seedHeadline(addr):null;
+  if(pi&&pi.purgePoisonedEdit) pi.purgePoisonedEdit(window.localStorage,addr);
+  let saved=parseFloat(window.localStorage.getItem('ccHeadlineArvV1:'+norm))||0;
+  if(seed){ if(saved&&Math.round(saved)%1000===0&&Math.round(saved)!==seed.arv){window.localStorage.removeItem('ccHeadlineArvV1:'+norm);saved=0;}
+    compSaveHeadline(addr,seed.arv); return seed.arv; }
   const h=pi&&pi.priorHeadline?pi.priorHeadline(window.localStorage,addr):null;
   const guard=h&&h.arv>0?Math.round(h.arv):0;
   /* deterministic non-rounded beats rounded marketing, either store */
@@ -7510,7 +7514,7 @@ function downloadCompReport(){
       const on = t.tier === tier;
       return '<tr' + (on ? ' style="background:#e8f7ee"' : '') + '><td>' + t.label + ' · ' + (t.tier*100).toFixed(1) + '%' + (on ? ' (ACTIVE)' : '') + '</td><td>$' + m.toLocaleString() + '</td><td>$' + l.toLocaleString() + '</td><td>$' + (m-l).toLocaleString() + '</td></tr>';
     }).join('');
-    mathHtml = kv('ARV (from picks)', '$' + arv.toLocaleString())
+    mathHtml = kv(compHeadlineArv>0?'ARV (headline)':'ARV (context average)', '$' + arv.toLocaleString())
       + kv('Repairs', '$' + rep.toLocaleString())
       + kv('MAO (ceiling)', '$' + mao.toLocaleString() + ' — ' + (tier*100).toFixed(1) + '% tier')
       + kv('LAO (opening)', '$' + lao.toLocaleString())
@@ -8047,7 +8051,7 @@ function renderCompBest3(){
   const avg = Math.round(best.reduce((s,r)=>s+Number(r.adjustedAmount != null ? r.adjustedAmount : r.amount),0)/best.length);
   const exactN = (compBedBathMatch && compBedBathMatch.matched != null) ? compBedBathMatch.matched : best.length;
   let html = '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px">'
-    + '<div style="font-weight:800;font-size:13px;margin-bottom:8px">⭐ ' + (compAppraiserFallback ? ((compAppraiserFallback.closeMatch || compAppraiserFallback.subjectBedBathUnknown) ? 'Close-match estimate — subject bed/bath unknown, adjusted, NOT exact, starred three used for the math (LOW confidence)' : 'Appraiser fallback picks — closest bed/bath, adjusted, NOT exact, starred three used for the math (LOW confidence)') : (best.length >= 3 ? 'Exact matches — starred three used for the math' : 'Exact matches found — ' + exactN + ' of 3 needed, MAO/LAO withheld')) + ' <span style="color:var(--muted);font-weight:400;font-size:12px">· average $' + avg.toLocaleString() + (best.length < 3 ? ' (screen only)' : '') + (listed ? ' · reference only' : '') + '</span></div>';
+    + '<div style="font-weight:800;font-size:13px;margin-bottom:8px">⭐ ' + (compAppraiserFallback ? ((compAppraiserFallback.closeMatch || compAppraiserFallback.subjectBedBathUnknown) ? 'Close-match estimate — subject bed/bath unknown, adjusted, NOT exact, starred three used for the math (LOW confidence)' : 'Appraiser fallback picks — closest bed/bath, adjusted, NOT exact, starred three used for the math (LOW confidence)') : (best.length >= 3 ? 'Exact matches — starred three used for the math' : 'Exact matches found — ' + exactN + ' of 3 needed, MAO/LAO withheld')) + (compHeadlineArv>0 ? ' <span style="color:var(--muted);font-weight:400;font-size:12px">· headline ARV $' + compHeadlineArv.toLocaleString() + ' stands; picks average hidden (context only, NOT ARV)</span>' : ' <span style="color:var(--muted);font-weight:400;font-size:12px">· picks average (context only, NOT ARV) $' + avg.toLocaleString() + (best.length < 3 ? ' (screen only)' : '') + (listed ? ' · reference only' : '') + '</span>') + '</div>';
   best.forEach((r,n)=>{
     html += '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;padding:6px 0;border-top:1px solid var(--line)">'
       + '<span style="font-weight:800;color:var(--green)">⭐ #' + (n+1) + '</span>'
@@ -8155,7 +8159,7 @@ function renderCompList(){
       const col = compConfidence === 'HIGH' ? 'var(--green)' : (compConfidence === 'MEDIUM' ? '#e6a200' : '#ff4d4d');
       conf = '<div style="font-size:12px;margin-top:6px">Confidence: <strong style="color:' + col + '">' + esc(compConfidence) + '</strong>' + (compConfidenceText ? ' <span style="color:var(--muted)">— ' + esc(compConfidenceText) + '</span>' : '') + '</div>';
     }
-    bar.innerHTML = '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px"><strong>' + picked.length + ' picked · ARV from picks: $' + avg.toLocaleString() + '</strong> <span style="color:var(--muted)">· avg $/sqft ' + (avgPpsf ? '$' + avgPpsf.toLocaleString() : '—') + recon + ' · avg distance ' + avgDist + ' mi</span>' + conf + '</div>';
+    bar.innerHTML = '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px"><strong>' + picked.length + ' picked · ' + (compHeadlineArv>0 ? 'Headline ARV: $' + compHeadlineArv.toLocaleString() + ' (picks average context only, NOT ARV)' : 'Picks average (context only, NOT ARV): $' + avg.toLocaleString()) + '</strong> <span style="color:var(--muted)">· avg $/sqft ' + (avgPpsf ? '$' + avgPpsf.toLocaleString() : '—') + recon + ' · avg distance ' + avgDist + ' mi</span>' + conf + '</div>';
   }
 }
 /* ---- Live map on the Comps page: same Leaflet approach as the property
@@ -8660,7 +8664,7 @@ function geminiCacheKey(addr, repairs){
   const norm=String(addr||'').toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g,' ').replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/)
     .map(t=>({street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',place:'pl',court:'ct',north:'n',south:'s',east:'e',west:'w'})[t]||t)
     .filter(t=>t!=='usa').join('-');
-  return 'ccGeminiCompsCacheV11shared:' + day + ':' + norm + '|' + Math.round(Number(repairs)||0);
+  return 'ccGeminiCompsCacheV12shared:' + day + ':' + norm + '|' + Math.round(Number(repairs)||0);
 }
 function geminiCacheGet(addr, repairs){
   try{

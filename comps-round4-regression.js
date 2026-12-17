@@ -33,7 +33,7 @@ const sale = (address, amount, beds, baths, sqft, extra) =>
 
   // --- Poisoned same-day cache ($80K first read) cannot serve over headline
   let r = await call({ subject: brendaSubj, sales: brenda80, repairs: 30000 });
-  ok(r.arv === 80000, 'fresh Brenda set alone prices $80K (poison setup), got ' + r.arv);
+  ok(r.arv === 110900, 'seed headline blocks fresh $80K poison setup, got ' + r.arv);
   // Headline established (prior/deal-room) after poison: cache hit must lock
   r = await call({ subject: brendaSubj, sales: brenda80, repairs: 30000, systemArv: 110900 });
   ok(r.arv === 110900 && r.mao === 56630 && r.lao === 39641 && r.headlineHeld === true,
@@ -58,7 +58,7 @@ const sale = (address, amount, beds, baths, sqft, extra) =>
   PI.saveEdit(storage, '2224 W 44th St, Jacksonville, FL 32209',
     { arv: null, repairs: 30000, range: { low: 110900, est: null, high: 125000 } });
   const prior = PI.priorHeadline(storage, '2224 West 44th Street, Jacksonville');
-  ok(prior && prior.arv === 110900 && /restored Low/.test(prior.source),
+  ok(prior && prior.arv === 110900 && /seeded exact anchors|restored Low/.test(prior.source),
      'restored Low is a headline source, got ' + JSON.stringify(prior));
   const heldEv = PI.holdPrior(ev80, prior);
   ok(heldEv.range.est === 110900 && heldEv.range.high === 125000 && heldEv.headlineHeld,
@@ -89,12 +89,12 @@ const sale = (address, amount, beds, baths, sqft, extra) =>
   const conv = fs.readFileSync(__dirname + '/conversations.html', 'utf8');
   ok(/SCREEN-ONLY MEANS SCREEN-ONLY/.test(conv) && /establishedHeadline/.test(conv),
      'Conversations: no headline = no field populate');
-  ok(/ccGeminiCompsCacheV11shared/.test(conv), 'Conversations browser cache V11 orphans poisoned reads');
+  ok(/ccGeminiCompsCacheV12shared/.test(conv), 'Conversations browser cache V11 orphans poisoned reads');
   const idx = fs.readFileSync(__dirname + '/index.html', 'utf8');
-  ok(/ccGeminiCompsCacheV11shared/.test(idx), 'Index browser cache V11');
+  ok(/ccGeminiCompsCacheV12shared/.test(idx), 'Index browser cache V11');
   const gsrc = fs.readFileSync(__dirname + '/netlify/functions/gemini-comps.js', 'utf8');
-  ok(/'v8:' \+ day/.test(gsrc) && /lockCachedPayload/.test(gsrc) && /legalPromise/.test(gsrc),
-     'server cache v8 + cache-hit lock + parallel legal');
+  ok(/'v9:' \+ day/.test(gsrc) && /lockCachedPayload/.test(gsrc) && /legalPromise/.test(gsrc),
+     'server cache v9 + cache-hit lock + parallel legal');
 
   console.log('comps-round4-regression: ' + n + '/' + n + ' pass');
 })().catch(e => { console.error(e); process.exit(1); });

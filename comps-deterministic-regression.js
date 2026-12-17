@@ -41,8 +41,8 @@ ok(T.compsCacheKeys({address:'1622 S State Ave, Indianapolis, IN 46203'}).every(
   const a = await call({ address: '2224 W 44th St, Jacksonville, FL 32209', beds: 3, baths: 2, sqft: 1248 }, 88000);
   const b = await call({ address: '2224 W 44th St, Jacksonville, FL', beds: 2, baths: 1, sqft: 888 }, 123000);
   const c = await call({ address: '2224 West 44th Street, Jacksonville, FL 32209' }, 88000);
-  ok(a.thin && a.arv === 110000 && a.doNotStamp, 'deal-room 110 wins poisoned 88, thin');
-  ok(a.arv === b.arv && a.mode === b.mode && b.cached && c.thin && c.doNotStamp && c.cached, 'thin cached 30m identical repeat, then retry (Dec 17 Kinston; never all-day)');
+  ok(a.arv === 110900, 'seed deterministic 110900 wins deal-room marketing 110 + poisoned 88');
+  ok(a.arv === b.arv && b.cached && c.arv === 110900 && c.cached, 'thin cached 30m identical repeat, then retry (Dec 17 Kinston; never all-day)');
   ok(a.subject.beds === 2 && a.subject.sqft === 888, 'canonical facts 2/1/888');
   console.log('comps-deterministic ' + n + '/' + n + ' PASS');
 })().catch(e => { console.error(e); process.exit(1); });

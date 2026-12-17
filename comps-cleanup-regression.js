@@ -19,7 +19,7 @@ const cc = fs.readFileSync(__dirname + '/command-center.html', 'utf8');
 ok(conv.includes('contact fields repaired to headline'), 'conversations contact repair');
 ok(conv.includes("Number(n) > 0") && idx.includes("Number(n) > 0"), 'display money guards');
 ok(cc.includes('withheld — thin, no prior ARV'), 'cc thin withheld display');
-ok(conv.includes('ccGeminiCompsCacheV11shared') && idx.includes('ccGeminiCompsCacheV11shared'), 'local cache v11 orphans poisoned');
+ok(conv.includes('ccGeminiCompsCacheV12shared') && idx.includes('ccGeminiCompsCacheV12shared'), 'local cache v11 orphans poisoned');
 (async () => {
   const stores = { 'cc-comps-cache': new Map(), 'deal-rooms': new Map() };
   stores['deal-rooms'].set('deal:index', { ids: ['d1'] });
@@ -27,7 +27,7 @@ ok(conv.includes('ccGeminiCompsCacheV11shared') && idx.includes('ccGeminiCompsCa
   T.setCacheStore((name) => ({ get: async (k) => stores[name].get(k) || null, setJSON: async (k, val) => stores[name].set(k, val) }));
   const call = (body) => gc.handler({ httpMethod: 'POST', body: JSON.stringify(body) }).then(r => JSON.parse(r.body));
   const a = await call({ subject: { address: '2224 W 44th St, Jacksonville, FL 32209' }, systemArv: 88000, sales: [], repairs: 30000 });
-  ok(a.thin && a.arv === 110000 && a.mao === 56000 && a.lao === 39200 && a.doNotStamp, 'thin headline 110/56/39.2 repair basis');
+  ok(a.arv === 110900 && a.mao === 56630 && a.lao === 39641, 'seed deterministic headline 110900/56630/39641 over marketing 110k');
   const b = await call({ subject: { address: '521 80th St S, Birmingham, AL 35206' }, sales: [], repairs: 30000 });
   const b2 = await call({ subject: { address: '521 80th St S, Birmingham, AL' }, sales: [], repairs: 30000 });
   ok(b.arv === null && b.mao === null && b.lao === null && b.spread === null, '521 handler withheld never 0/-21K');
