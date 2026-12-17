@@ -29,7 +29,7 @@
   canvas{display:block;width:100%;height:150px;border:2px dashed #8fa1b3;border-radius:12px;background:#fff;touch-action:none}
   .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
   button{border:0;border-radius:999px;padding:13px 22px;font-size:16px;font-weight:750;cursor:pointer}
-  .primary{background:#ff6b1a;color:#fff}
+  .primary{background:#ff6b1a;color:#fff;width:100%;padding:20px;font-size:20px}
   .ghost{background:#eef2f5;color:#17202a;border:1px solid #c7d2dc}
   button:disabled{opacity:.45;cursor:default}
   .msg{margin:12px 0;font-size:15px}
@@ -54,7 +54,7 @@
   </section>
   <section class="card" id="signCard" style="display:none">
     <h2 style="text-align:left">Sign here</h2>
-    <p id="signIntro">Seller 1 and Seller 2 each sign on their own line and enter their own date. The Buyer line is reserved for Paula Thomas of Fitness Lead Machine LLC.</p>
+    <p id="signIntro">Seller 1 and Seller 2 each tap once on their own line. Date auto-fills — do not type it. The Buyer line is reserved for Paula Thomas of Fitness Lead Machine LLC.</p>
     <div id="signers"></div>
     <div class="msg" id="doneMsg"></div>
   </section>
@@ -125,6 +125,7 @@ function purchaseDisplayHtml(text) {
   });
   return out.join('\n\n');
 }
+  function todayStr(){return new Date().toLocaleDateString('en-US',{timeZone:'America/New_York',month:'long',day:'numeric',year:'numeric'});}
   function signerHtml(s) {
     if (s.role === 'buyer' && s.status === 'signed') {
       return '<div class="signer signed"><h3>' + esc(s.label) + ': ' + esc(s.name) + ' \u2713 Signed</h3>' +
@@ -135,7 +136,7 @@ function purchaseDisplayHtml(text) {
       return '<div class="signer" id="box-buyer"><h3>' + esc(s.label) + ': ' + esc(s.name) + '</h3>' +
         '<label for="name-buyer">Your full legal name</label>' +
         '<input id="name-buyer" type="text" autocomplete="name" value="' + esc(s.name) + '">' +
-        '<p class="small">Paula — tap Sign, that is your electronic signature, dated today. One tap.</p>' +
+        '<p><strong>Date: ' + todayStr() + '</strong> (auto-filled — you do not type it)</p><p class="small">Paula — tap Sign, that is your electronic signature. One tap.</p>' +
         '<p><button type="button" class="primary" data-sign="buyer">Tap to sign as Paula Thomas</button></p>' +
         '<div class="msg" id="msg-buyer"></div></div>';
     }
@@ -152,7 +153,7 @@ function purchaseDisplayHtml(text) {
     return '<div class="signer" id="box-' + esc(s.role) + '"><h3>' + esc(s.label) + ': ' + esc(s.name) + '</h3>' +
       '<label for="name-' + esc(s.role) + '">Your full legal name</label>' +
       '<input id="name-' + esc(s.role) + '" type="text" autocomplete="name" value="' + esc(s.name) + '"' + (doc && doc.kind === 'assignment' ? ' readonly' : '') + '>' +
-      '<p class="small">Tap Sign — that is your electronic signature, legally binding, dated today.</p>' +
+      '<p><strong>Date: ' + todayStr() + '</strong> (auto-filled — you do not type it)</p><p class="small">Tap the orange button — that is your electronic signature, legally binding. Nothing to type.</p>' +
       '<p><button type="button" class="primary" data-sign="' + esc(s.role) + '">Tap to sign as ' + esc(s.label) + '</button></p>' +
       '<div class="msg" id="msg-' + esc(s.role) + '"></div></div>';
   }
@@ -209,6 +210,7 @@ function purchaseDisplayHtml(text) {
     } else {
       document.getElementById('contractText').innerHTML = purchaseDisplayHtml(stripTitle(doc.contractText));
     }
+    document.getElementById('contractText').innerHTML=document.getElementById('contractText').innerHTML.replace(/Date:\s*_{3,}/g,'Date: '+todayStr()+' (auto-filled on signing)').replace(/Date:\s*\(auto-filled on signing\)/g,'Date: '+todayStr()+' (auto-filled on signing)');
     document.getElementById('contractCard').style.display = 'block';
     document.getElementById('signCard').style.display = 'block';
     document.getElementById('signers').innerHTML = doc.signers.map(signerHtml).join('');
@@ -251,7 +253,6 @@ function purchaseDisplayHtml(text) {
     var consent = true; // tap on Sign = consent
     var pad = pads[role];
     if (!typedName) return setMsg(msgId, 'Type your full legal name first.', 'err');
-    if (!signedDate) return setMsg(msgId, 'Tap the date field and enter today’s date.', 'err');
     if (!consent) return setMsg(msgId, 'Check the electronic-signature agreement box first.', 'err');
     btn.disabled = true;
     setMsg(msgId, 'Sending your signature…', '');

@@ -581,17 +581,17 @@ function floridaPurchaseText(f) {
   lines.push('');
   lines.push('SIGNATURES & EXECUTION:');
   lines.push('Seller 1: ' + seller);
-  lines.push('Signature: ______________________________   Date: ______________');
+  lines.push('Signature: ______________________________   Date: (auto-filled on signing)');
   lines.push('Printed Name: ' + seller);
   if (coSeller) {
     lines.push('');
     lines.push('Seller 2: ' + coSeller);
-    lines.push('Signature: ______________________________   Date: ______________');
+    lines.push('Signature: ______________________________   Date: (auto-filled on signing)');
     lines.push('Printed Name: ' + coSeller);
   }
   lines.push('');
   lines.push('BUYER: FITNESS LEAD MACHINE LLC (or assigns)');
-  lines.push('Signature: ______________________________   Date: ______________');
+  lines.push('Signature: ______________________________   Date: (auto-filled on signing)');
   lines.push('Authorized Representative: Paula Thomas   Title: Managing Member / Authorized Signatory');
   return lines.join('\n');
 }
@@ -694,15 +694,15 @@ var CC_PURCHASE_TEXTS = {
     '9. GOVERNING LAW, ENTIRETY & SEVERABILITY: This Agreement constitutes the entire agreement between the Parties and supersedes all prior negotiations. Amendments must be in writing and signed by both Parties. If any provision is held invalid, the remainder shall remain in full force. This Agreement may be executed in counterparts and via electronic signature (such as DocuSign or similar platforms), each of which shall be deemed an original and legally binding document.',
     'SIGNATURES & EXECUTION:',
     'SELLER:',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Printed Name: {{contact.name}}',
     '',
     'SELLER 2:',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Printed Name: {{contact.name}}',
     '',
     'BUYER: FITNESS LEAD MACHINE LLC (or assigns)',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Authorized Representative: {{user.name}}   Title: Managing Member / Authorized Signatory'
   ].join('\n'),
 /* NC — NOTES (Dec 7, 2026): (1) live §3 PROPERTY SOLD "AS-IS" body was filled from the targeted re-read of the live NC template §3 (Dec 7, 2026, 11:00 PM) and now renders verbatim below. (2) The property-description line above is UNNUMBERED in the live template: the first capture's text layer numbered it "1. PROPERTY DESCRIPTION", but the live headings check (Dec 7, 2026, 10:24 PM) shows live §1 is PURCHASE PRICE — the line is kept verbatim (address/county/parcel/legal must render) without a number. (3) The stored §6 sentence "Buyer shall cooperate fully with the closing attorney to execute closing documents." was dropped: the targeted re-read (Dec 7, 2026, 10:52 PM) gives the ENTIRE live §6 and it does not include that sentence. Do not re-add it without a live read. */
@@ -720,15 +720,15 @@ var CC_PURCHASE_TEXTS = {
     '7. ENTIRE AGREEMENT & ELECTRONIC SIGNATURES: This document constitutes the entire agreement between the parties regarding the Property and supersedes all prior oral or written negotiations, representations, or agreements. This Agreement may only be amended by a written instrument signed by both parties. Electronic signatures (e-signatures) on this document shall be deemed original signatures and legally binding for all purposes under North Carolina law.',
     'SIGNATURES & EXECUTION:',
     'SELLER 1:',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Printed Name: {{contact.name}}',
     '',
     'SELLER 2:',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Printed Name: {{contact.name}}',
     '',
     'BUYER: FITNESS LEAD MACHINE LLC (or assigns)',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Authorized Representative: {{user.name}}   Title: Managing Member / Authorized Signatory'
   ].join('\n'),
 /* KC — FLAGGED ITEMS (Dec 7, 2026): (1) §4 release clause: the ending words after "released from all further obligations" were never read in either capture — the sentence is rendered as captured, ending at "obligations." Do not invent an ending. (2) §6 "cure such defects" punctuation was never verified — rendered as a period per the stored text's own sentence break; the wide-screen capture's comma answer applies to "reveals any defects, liens, or uninsurable encumbrances" (fixed verbatim). (3) The stored §8 "Missouri Disclosures:" summary paragraph was superseded by the live §8 three full disclosure paragraphs (targeted re-read, Dec 7, 2026, 10:52 PM) and is not preserved. (4) The stored §10 e-signature sentence ("Electronic signatures (e.g., DocuSign, GoHighLevel) are fully binding and enforceable.") does NOT appear in the re-read's ENTIRE live §10 body and was removed — this also removes one of the file's two verbatim "GoHighLevel" mentions. Do not re-add without a live read. */
@@ -748,15 +748,15 @@ var CC_PURCHASE_TEXTS = {
     '10. GOVERNING LAW, ENTIRETY & SEVERABILITY: Governing Law & Venue: This Agreement shall be governed, construed, and enforced in accordance with the laws of the State of Missouri. Venue for any dispute arising hereunder shall lie exclusively in the county where the Property is located. Entire Agreement: This Agreement, together with any addenda attached hereto, constitutes the entire agreement between the Parties with respect to the Property and supersedes all prior oral or written negotiations, representations, and agreements. This Agreement may only be amended or modified by a written instrument signed by both Parties. Severability & Counterparts: If any provision of this Agreement is held to be invalid, illegal, or unenforceable, the remaining provisions shall continue in full force and effect. This Agreement may be executed in counterparts, each of which shall be deemed an original and legally binding document.',
     'SIGNATURES & EXECUTION:',
     'SELLER:',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Printed Name: {{contact.name}}',
     '',
     'SELLER 2:',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Printed Name: {{contact.name}}',
     '',
     'BUYER: FITNESS LEAD MACHINE LLC (or assigns)',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Authorized Representative: {{user.name}}   Title: Managing Member / Authorized Signatory'
   ].join('\n'),
   'AGREEMENT TO PURCHASE REAL ESTATE OH': [
@@ -774,15 +774,15 @@ var CC_PURCHASE_TEXTS = {
     '9. GOVERNING LAW, ENTIRETY & SEVERABILITY: This Agreement constitutes the entire understanding between the Parties. Facsimile, PDF, and electronic signatures shall be binding, and fully enforceable.',
     'SIGNATURES & EXECUTION:',
     'SELLER 1:',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Printed Name: {{contact.name}}',
     '',
     'SELLER 2:',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Printed Name: {{contact.name}}',
     '',
     'BUYER: FITNESS LEAD MACHINE LLC (or assigns)',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Authorized Representative: {{user.name}}   Title: Managing Member / Authorized Signatory'
   ].join('\n'),
 /* WHOLESALER §4/§5 — FILLED (Dec 7, 2026, 10:55 PM targeted re-read): the live §4/§5 bodies are rendered below verbatim. The first capture's stale §4 "NO GUARANTEE OF CLOSING" and §5 "ACKNOWLEDGMENT OF OHIO LAW (R.C. 4735.01)" bodies were DELETED here — they have no live home and must not be rendered as contract text. The stored Seller Certification paragraph was likewise stale — the live certification (wide-screen capture, Dec 7, 2026) reads "By signing below, I certify that I have read this Disclosure Statement, that the contents are true and accurate to the best of my knowledge, and that I understand the Buyer is acting as a principal and intends to assign the Contract for profit." and is rendered below with the live labels. */
@@ -795,11 +795,11 @@ var CC_PURCHASE_TEXTS = {
     '5. RIGHT TO CANCEL FOR NON-DISCLOSURE: In the event this Disclosure Statement is not provided to Seller prior to the execution of the Purchase Contract, or if any material fact herein is found to be inaccurate, Seller shall have the right to cancel the Purchase Contract and receive a full refund of any Earnest Money Deposit paid, without penalty, by providing written notice to Buyer within three (3) business days of discovery.',
     'Seller Certification: By signing below, I certify that I have read this Disclosure Statement, that the contents are true and accurate to the best of my knowledge, and that I understand the Buyer is acting as a principal and intends to assign the Contract for profit.',
     'Seller Signature:',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Printed Name: {{contact.name}}',
     '',
     'Buyer Authorized Signature: Fitness Lead Machine LLC AND/OR/ASSIGNS.',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Authorized Representative: {{user.name}}'
   ].join('\n'),
 /* BACK UP §3/§5/§6 — FILLED (Dec 7, 2026, 10:55 PM targeted re-read): live bodies rendered below verbatim. The first capture's stale §3 EMD line ("EARNEST MONEY: Buyer shall deposit the sum of ${{ contact.emd_deposit }} as earnest money.") was DELETED here — there is no EMD section in the live BACK UP template and it must not be rendered as contract text. The stored §6 leases body and §7 entire-agreement body were superseded by the wide-screen capture's verbatim live §8/§9 texts (same sections, live wording) and are not preserved — the live texts are rendered instead. */
@@ -818,15 +818,15 @@ var CC_PURCHASE_TEXTS = {
     '9. ENTIRE AGREEMENT This contract constitutes the entire agreement between the parties and may not be modified except in writing signed by both Buyer and Seller.',
     'SIGNATURES & EXECUTION:',
     'SELLER:',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Printed Name: {{contact.name}}',
     '',
     'SELLER 2:',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Printed Name: {{contact.name}}',
     '',
     'BUYER: FITNESS LEAD MACHINE LLC (or assigns)',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Authorized Representative: {{user.name}}   Title: Managing Member / Authorized Signatory'
   ].join('\n'),
   'REAL ESTATE AGREEMENT ADDENDUM': [
@@ -838,11 +838,11 @@ var CC_PURCHASE_TEXTS = {
     'Terms & Conditions: Except as expressly modified by this Addendum, all other terms, conditions, and provisions of the original Purchase and Sale Agreement shall remain completely unchanged, valid, and in full force and effect.',
     'SIGNATURES & EXECUTION:',
     'SELLER:',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Printed Name: {{contact.name}}',
     '',
     'BUYER: FITNESS LEAD MACHINE LLC (or assigns)',
-    'Signature: ______________________________   Date: ______________',
+    'Signature: ______________________________   Date: (auto-filled on signing)',
     'Authorized Representative: {{user.name}}   Title: Managing Member / Authorized Signatory'
   ].join('\n'),
 };
@@ -1153,18 +1153,18 @@ function addendumRenderText(f) {
     'SELLER 1:',
     'Name: ' + d.seller1_name,
     'Signature: ____________________',
-    'Date: ____________________',
+    'Date: (auto-filled on signing)______',
     '',
     'SELLER 2:',
     'Name: ' + d.seller2_name,
     'Signature: ____________________',
-    'Date: ____________________',
+    'Date: (auto-filled on signing)______',
     '',
     'BUYER:',
     'FITNESS LEAD MACHINE LLC',
     'By: Paula Thomas, Authorized Representative',
     'Signature: ____________________',
-    'Date: ____________________'
+    'Date: (auto-filled on signing)______'
   ];
   return lines.join('\n');
 }
@@ -1339,7 +1339,7 @@ function detailHtml(d) {
     html += '<p><button class="btn" id="sendBtn" style="font-size:16px;padding:12px 26px">' + esc(label) + '</button> ' +
       '<button class="btn" id="downloadBtn" onclick="downloadCurrentContract()">⬇ Download contract</button></p>' +
       (isNativePurchaseTemplate(d.name)
-        ? '<p class="muted">Command Center signing: Seller 1 ' + esc(sellerPairOf(d).seller1 || '—') + (sellerPairOf(d).seller2 ? ' and Seller 2 ' + esc(sellerPairOf(d).seller2) : '') + ' sign separately and enter their own dates. The Buyer line is reserved for Paula Thomas. The link is texted to the seller cell' + (d.sellerPhone ? ' (' + esc(d.sellerPhone) + ')' : '') + ' and emailed from Troy’s Gmail to ' + esc(d.sellerEmail || 'the seller email on file') + '. This creates a new corrected signing document; it does not resend the old link.</p>'
+        ? '<p class="muted">Command Center signing: Seller 1 ' + esc(sellerPairOf(d).seller1 || '—') + (sellerPairOf(d).seller2 ? ' and Seller 2 ' + esc(sellerPairOf(d).seller2) : '') + ' sign separately, one tap each, date auto-fills. The Buyer line is reserved for Paula Thomas. The link is texted to the seller cell' + (d.sellerPhone ? ' (' + esc(d.sellerPhone) + ')' : '') + ' and emailed from Troy’s Gmail to ' + esc(d.sellerEmail || 'the seller email on file') + '. This creates a new corrected signing document; it does not resend the old link.</p>'
         : '<p class="muted">One click sends the signing link to ' + esc(seller.name || 'the seller') + ' by email' + (d.sellerEmail ? ' (' + esc(d.sellerEmail) + ')' : '') + ' and text' + (d.sellerPhone ? ' (' + esc(d.sellerPhone) + ')' : '') + '. The seller taps the link on their phone and signs there. Troy is CC’d on the email. Download saves the full agreement text as a file, right here in the Command Center.</p>') +
       '<div class="sendbox" id="sendConfirm" style="display:none"></div>' +
       '<div class="sendmsg" id="sendMsg"></div>';
