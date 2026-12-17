@@ -79,3 +79,21 @@ t('download + display + print wiring uses signed export', () => {
   assert.ok(!html.includes('date blank until signer enters it'), 'no stale typed-date wording');
 });
 console.log('\n' + n + '/' + n + ' signed-export tests passed');
+t('title print/PDF: BIG BOLD numbered sections, signatures+dates, terms preserved', () => {
+  const ctx2 = {};
+  new Function('ctx', pure + '\nctx.contractPrintHtml=contractPrintHtml;ctx.signedExportText=signedExportText;')(ctx2);
+  const p = ctx2.contractPrintHtml(ctx.signedExportText(purchaseText, { nativeSigners: sellers }), 'purchase');
+  assert.ok(p.includes('font-weight:700') && p.includes('font-size:13.5pt'), 'big bold body');
+  assert.ok(p.includes('<h1>AGREEMENT TO PURCHASE REAL ESTATE</h1>'));
+  for (const h of ['<h2>1. PROPERTY DESCRIPTION:</h2>', '<h2>2. PURCHASE PRICE', '<h2>10. GOVERNING LAW']) assert.ok(p.includes(h), h);
+  assert.ok(p.includes('sig-line') && p.includes('/s/ Brenda Onfroy') && p.includes('Date: 2026-12-11'));
+  const a = ctx2.contractPrintHtml(ctx.signedExportText(addendumText, { nativeSigners: addSigners }), 'addendum');
+  for (const h of ['<h2>1. PROPERTY:</h2>', '<h2>3. AMENDED PURCHASE PRICE:</h2>', '<h2>6. ELECTRONIC SIGNATURES:</h2>']) assert.ok(a.includes(h), h);
+  assert.ok(a.includes('/s/ Kamal Malik') && a.includes('Date: 2026-12-17'));
+  const j = ctx2.contractPrintHtml(ctx.signedExportText(assignmentText, { nativeSigners: asgSigners }), 'assignment');
+  for (const h of ['<h2>1. ASSIGNMENT OF RIGHTS:</h2>', '<h2>2. TOTAL PURCHASE PRICE', '<h2>3. EARNEST MONEY DEPOSIT (EMD):</h2>', '<h2>4. ADMINISTRATIVE FEE:</h2>', '<h2>8. GOVERNING LAW:</h2>']) assert.ok(j.includes(h), h);
+  assert.ok(j.includes('/s/ Jakob Mahler') && j.includes('/s/ Paula Thomas'));
+  assert.ok(!/<pre>/.test(p + a + j), 'no plain pre print');
+  assert.ok(html.includes('contractPrintHtml(file.text, file.filename)'), 'print button uses formatter');
+});
+console.log('signed-export-regression: ' + n + ' passed');
