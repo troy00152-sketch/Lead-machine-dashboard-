@@ -92,7 +92,7 @@ ok(!T.compsCacheKeys({ address: '770 Swindell Rd, Greenville, NC 27834' }).some(
   ok(lf && lf.legalDescription === 'LOT 6 BLK 2 EAST LAKE' && lf.apn, 'legal found extractor fills fields');
   ok(fns.panelLegalFromSubject({ legal: 'NOT FOUND', apn: null }) === null, 'NOT FOUND never saved as legal');
   ok(html.includes('panelApplyLegal(out, d.subject, runPhone)'), 'gemini legal applied to fields even screen-only');
-  ok(html.includes('Screen-only ') && html.includes('Money stamps only on 3+ verified anchors'), 'stamping copy consistent in panel');
+  ok(html.includes('Screen-only ') && html.includes('Money stamps only on an exact 3-anchor close set'), 'stamping copy consistent in panel');
   const thin = { status: 'ok', closeMatchThin: true, doNotStamp: true, anchorCount: 1, arv: 90000, mao: 42000, lao: 29400 };
   fns.panelGeminiCacheSet('770 Swindell Rd, Pantego, NC 27860', 30000, thin, true);
   fns.panelGeminiCacheSet('770 Swindell Road, Pantego, NC', 30000, { ...thin, arv: 134000 }, true);

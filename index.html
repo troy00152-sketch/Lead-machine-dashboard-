@@ -8764,8 +8764,8 @@ async function runGeminiComps(){
       + (d.read ? '<div style="font-size:13px;margin-top:6px">' + esc(d.read) + '</div>' : '')
       + verify
       + '<div style="color:var(--muted);font-size:11px;margin-top:8px">' + ((d.doNotStamp || (d.anchorCount!=null&&d.anchorCount<3))
-        ? 'Screen-only ' + (d.closeMatchThin ? 'close-match' : 'thin') + ' read — NOT stamped. Money stamps only on 3+ verified anchors.'
-        : 'Money rule: 3+ verified anchors stamp ARV/MAO/LAO.') + '</div>'
+        ? 'Screen-only ' + (d.headlineHeld ? 'headline-lock' : d.closeMatchThin ? 'close-match' : 'widened/thin') + ' read — NOT stamped. Money stamps only on an exact 3-anchor close set.'
+        : 'Money rule: exact 3-anchor close set stamps ARV/MAO/LAO.') + '</div>'
       + '</div>';
   }catch(e){
     if(compLoadedAddr && compLoadedAddr !== addr) return;
@@ -9492,7 +9492,13 @@ async function loadCompsForAddressInner(retryAttempt){
         : 'House found — ' + exactN + ' verified exact match(es) (need 3). Showing all ' + rows.length + ' comparable sale(s), closest first; ⭐ starred exact sale(s) only, the rest are context. MAO/LAO withheld.'));
     const avg = compPickAvg();
     const arvEl = document.getElementById('compARV');
-    if(avg && arvEl) arvEl.value = avg;
+    /* HEADLINE LOCK (round 3): an established ARV in the field for
+       this house cannot be flipped by a fresh material average. */
+    const priorFieldArv = arvEl ? (parseFloat(arvEl.value) || 0) : 0;
+    if(avg && arvEl && priorFieldArv > 0 && Math.abs(avg - priorFieldArv) > 0.03 * priorFieldArv){
+      if(msg) msg.textContent += ' Headline lock — established ARV $' + Math.round(priorFieldArv).toLocaleString() +
+        ' stands; fresh $' + Math.round(avg).toLocaleString() + ' average is screen-only context, NOT stamped.';
+    } else if(avg && arvEl) arvEl.value = avg;
     else if(arvEl && compPicks.length < 3) arvEl.value = ''; /* no stale ARV under a thin/context-only set */
     renderCompList();
     calcComp();

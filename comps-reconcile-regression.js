@@ -53,9 +53,9 @@ const check = (n, ok) => { ok ? pass++ : fail++; console.log((ok ? 'ok - ' : 'FA
   check('server shared Blobs cache wired', /cc-comps-cache/.test(g) && /compsCacheGet\(event, subject\)/.test(g) && /compsCacheSet\(event, subject, payload\)/.test(g));
   check('0-anchor widen + doNotStamp wired', /widenPrompt\(subject\)/.test(g) && /doNotStamp: noAnchor/.test(g));
   const convHtml = fs.readFileSync(path.join(__dirname, 'conversations.html'), 'utf8');
-  check('conversations v9 cache + stamp guard', /ccGeminiCompsCacheV9shared/.test(convHtml) && /Money stamps only on 3\+ verified anchors/.test(convHtml));
+  check('conversations v9 cache + stamp guard', /ccGeminiCompsCacheV9shared/.test(convHtml) && /Money stamps only on an exact 3-anchor close set/.test(convHtml));
   const idx = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
-  check('index/Quick Offer v9 cache + no-fill guard', /ccGeminiCompsCacheV9shared/.test(idx) && /Money stamps only on 3\+ verified anchors/.test(idx));
+  check('index/Quick Offer v9 cache + no-fill guard', /ccGeminiCompsCacheV9shared/.test(idx) && /Money stamps only on an exact 3-anchor close set/.test(idx));
   const cc = fs.readFileSync(path.join(__dirname, 'command-center.html'), 'utf8');
   check('Deal Sheet no-anchor honest + no dossier save', /No retail anchors found even widened/.test(cc) && /!d\.doNotStamp/.test(cc));
   const doss = fs.readFileSync(path.join(__dirname, 'netlify/functions/cc-dossier-api.js'), 'utf8');

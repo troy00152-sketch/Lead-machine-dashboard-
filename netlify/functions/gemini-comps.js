@@ -54,15 +54,30 @@ try { countyLegal = require('./cc-county-legal'); } catch (e) { countyLegal = nu
    capped the subject record (specs/legal/APN) never arrives. Free
    county GIS fills legal/APN/owner exact-or-NOT-FOUND server-side so
    every surface shows the same pair. Specs are never invented. */
-async function subjectCountyLegal(address) {
+async function subjectCountyLegal(address, event) {
   if (!countyLegal || !countyLegal.lookup || process.env.CC_COUNTY_LEGAL_OFF === '1') return null;
   const parts = String(address || '').split(',').map(x => x.trim()).filter(Boolean);
   if (!parts.length) return null;
   const tail = parts.slice(1).join(' ');
   const stZip = tail.match(/\b([A-Z]{2})\b\s*(\d{5})?/i);
+  /* Legal/APN cache (Dec 17 round 3: NC OneMap aborted, Welverly
+     legal flipped FOUND -> NOT FOUND run to run). Once county GIS
+     confirms exact legal/APN for a property it is cached per
+     property (no day expiry) and served from cache; NOT FOUND is
+     never cached, so a transient abort cannot erase a known legal
+     and a later successful lookup still fills it. */
+  const keys = typeof legalCacheKeys === 'function' ? legalCacheKeys({ address }) : [];
+  const store = typeof compsCacheStore === 'function' ? compsCacheStore(event, 'cc-legal-cache') : null;
+  if (store) for (const k of keys) {
+    try { const v = await store.get(k, { type: 'json' }); if (v && v.found && v.legal) return v; } catch (e) {}
+  }
   try {
-    return await countyLegal.lookup({ street: parts[0], city: parts[1] || '',
+    const r = await countyLegal.lookup({ street: parts[0], city: parts[1] || '',
       state: stZip ? stZip[1].toUpperCase() : '', zip: (stZip && stZip[2]) || '' });
+    if (r && r.found && r.legal && store) {
+      for (const k of keys) { try { await store.setJSON(k, r); } catch (e) {} }
+    }
+    return r;
   } catch (e) { return null; }
 }
 
@@ -133,6 +148,9 @@ function cleanSale(r) {
     beds: num(r.beds), baths: num(r.baths), sqft: num(r.sqft),
     distance: num(r.distance),
     exactMatch: r.exactMatch === true || r.starred === true,
+    widenedArea: r.widenedArea === true, widenedTime: r.widenedTime === true,
+    source: r.source ? String(r.source).slice(0, 80) : null,
+    sourceUrl: /^https?:\/\//.test(String(r.sourceUrl || '')) ? String(r.sourceUrl).slice(0, 400) : '',
     distressed: r.distressed === true ||
       (Array.isArray(r.saleFlags) && r.saleFlags.length > 0) ||
       /distress|giveaway|low outlier|flagged transfer|non-arm|fixer|as[- ]is|fire[- ]damag|foreclos|auction|teardown|nominal/i.test(String(r.reason || '')),
@@ -870,16 +888,27 @@ async function compsCacheSet(event, subject, payload) {
   }
   return { stored: ok, existing: null };
 }
-/* Same-day anchor pool: every verified anchor seen today for this
-   house pools together, so a later wave returning only the $134K
-   anchor still prices off the pooled $90K lowest cluster. */
-function anchorPoolKeys(subject) { return compsCacheKeys(subject).map(k => 'anchors:' + k); }
+/* Persisted anchor pool (Dec 17 round 3): verified anchors pool
+   PER PROPERTY across days, not same-day only — day-to-day anchor
+   churn (Brenda $110,900 -> $80K set, Loviette $74,900 -> $153K
+   widened set) flipped ARV because yesterday's anchors vanished.
+   Deterministic lowest-cluster pricing over the pooled set is
+   stable; stale anchors age out in deterministicComps (>12 mo). */
+function propertyKeys(subject, prefix) {
+  return compsCacheKeys(subject).map(k => prefix + k.replace(/^v7:\d{4}-\d{2}-\d{2}:/, 'v7:'));
+}
+function anchorPoolKeys(subject) { return propertyKeys(subject, 'anchors:'); }
+function headlineKeys(subject) { return propertyKeys(subject, 'headline:'); }
+function legalCacheKeys(subject) { return propertyKeys(subject, 'legal:'); }
 async function anchorPoolGet(event, subject) {
   const store = compsCacheStore(event); if (!store) return [];
-  for (const k of anchorPoolKeys(subject)) {
-    try { const v = await store.get(k, { type: 'json' }); if (v && Array.isArray(v.anchors)) return v.anchors; } catch (e) {}
+  /* Persisted keys first, legacy same-day keys as fallback seed. */
+  const keys = anchorPoolKeys(subject).concat(compsCacheKeys(subject).map(k => 'anchors:' + k));
+  let pooled = [];
+  for (const k of keys) {
+    try { const v = await store.get(k, { type: 'json' }); if (v && Array.isArray(v.anchors)) pooled = mergeAnchorPool([{ best3: pooled }, { best3: v.anchors }]); } catch (e) {}
   }
-  return [];
+  return pooled;
 }
 async function anchorPoolSet(event, subject, anchors) {
   const store = compsCacheStore(event); if (!store || !anchors || !anchors.length) return false;
@@ -890,6 +919,85 @@ async function anchorPoolSet(event, subject, anchors) {
     try { await store.setJSON(k, { anchors: merged, cachedAt: Date.now() }); ok = true; } catch (e) {}
   }
   return ok;
+}
+/* HEADLINE LOCK (Dec 17 round 3, Troy: system must be right, take
+   time properly). Established verified/prior/deal-room ARV is
+   persisted per property and CANNOT be overwritten/flipped by a
+   fresh widened/thin/Gemini set or a materially different anchor
+   roll. Supersede only: (a) Troy's explicit edit, or (b) a
+   stronger EXACT 3-anchor close set (exact bed/bath, sqft ±20%
+   proven, not widened area/time, <=6 mo, tight cluster) landing
+   within 3% of the headline — documented in verify/basis.
+   Anything else: headline money stands, fresh set is screen-only
+   context, doNotStamp. Widened/thin/spec-unproven sets never
+   stamp, even with no prior headline. */
+async function headlineGet(event, subject) {
+  const store = compsCacheStore(event); if (!store) return null;
+  for (const k of headlineKeys(subject)) {
+    try { const v = await store.get(k, { type: 'json' }); if (v && v.arv > 0) return v; } catch (e) {}
+  }
+  return null;
+}
+async function headlineSet(event, subject, rec) {
+  const store = compsCacheStore(event); if (!store || !rec || !(rec.arv > 0)) return false;
+  let ok = false;
+  for (const k of headlineKeys(subject)) {
+    try { await store.setJSON(k, rec); ok = true; } catch (e) {}
+  }
+  return ok;
+}
+function anchorSetQuality(subject, det) {
+  const anchors = (det && det.best3) || [];
+  const widened = anchors.some(a => a.widenedArea || a.widenedTime);
+  const specsKnown = subject && subject.beds != null && subject.baths != null && !subject.bathsAssumed && subject.sqft > 0;
+  const exact3 = !!(anchors.length >= 3 && specsKnown && !widened && anchors.every(a =>
+    Number(a.beds) === Number(subject.beds) && Number(a.baths) === Number(subject.baths) &&
+    a.sqft > 0 && Math.abs(a.sqft - subject.sqft) <= 0.2 * subject.sqft &&
+    a.date && (Date.now() - Date.parse(a.date + 'T12:00:00Z')) <= 183 * 864e5 &&
+    (Date.now() - Date.parse(a.date + 'T12:00:00Z')) >= -31 * 864e5) &&
+    Math.max(...anchors.map(a => a.amount)) <= 1.45 * Math.min(...anchors.map(a => a.amount)));
+  return { exact3, widened, specsKnown, anchorCount: anchors.length };
+}
+function applyHeadlineLock(subject, det, established) {
+  if (!det || !(det.arv > 0)) return det;
+  const q = anchorSetQuality(subject, det);
+  det.widened = q.widened; det.exactSet = q.exact3;
+  if (!established || !(established.arv > 0)) {
+    /* No headline yet: only a proven exact 3-anchor set stamps.
+       Widened/thin/spec-unproven = screen-only, labeled. */
+    if (!q.exact3 && !det.doNotStamp) {
+      det.doNotStamp = true;
+      det.basis = (det.basis || 'verified anchors') + ' — screen-only (' +
+        (q.widened ? 'widened set' : !q.specsKnown ? 'subject bed/bath/sqft not proven exact' : 'not an exact close set') +
+        '), NOT stamped; money stamps only on an exact 3-anchor close set';
+      det.verify = (det.verify || []).concat(['Screen-only read — NOT stamped. Money stamps only on an exact 3-anchor close set (exact bed/bath, sqft ±20%, not widened).']);
+    }
+    return det;
+  }
+  const est = Math.round(established.arv);
+  if (Math.round(det.arv) === est) { det.headlineArv = est; return det; }
+  const change = Math.abs(det.arv - est) / est;
+  if (q.exact3 && change <= 0.03) {
+    det.supersededHeadline = { from: est, to: Math.round(det.arv),
+      reason: 'stronger exact 3-anchor close set within 3% of established headline' };
+    det.verify = (det.verify || []).concat(['Headline superseded $' + est.toLocaleString() + ' -> $' +
+      Math.round(det.arv).toLocaleString() + ': stronger exact 3-anchor close set within 3% — documented supersede.']);
+    return det;
+  }
+  /* Hold: established headline money stands on every surface. */
+  det.freshArv = Math.round(det.arv);
+  det.headlineArv = est; det.headlineHeld = true;
+  det.arv = est; det.arvLow = est; det.arvHigh = est;
+  det.thin = true; det.doNotStamp = true; det.confidence = 'low';
+  det.basis = 'headline lock — established ARV $' + est.toLocaleString() +
+    ' stands; fresh $' + det.freshArv.toLocaleString() + ' set is screen-only context, NOT stamped (' +
+    (q.widened ? 'widened set never overrides' : change > 0.03 ? 'material change vs established headline' : 'not a stronger exact close set') +
+    '; supersede needs Troy edit or stronger exact 3-anchor set within 3%)';
+  det.verify = (det.verify || []).concat(['Headline lock: established ARV $' + est.toLocaleString() +
+    ' stands — fresh $' + det.freshArv.toLocaleString() + ' read did NOT supersede/stamp. Hand-check before offering; Troy edit or stronger exact set required to move the headline.']);
+  det.best3 = (det.best3 || []).map(a => Object.assign({}, a,
+    { why: (a.why || 'verified sold comp') + ' — fresh set, did not supersede headline' }));
+  return det;
 }
 /* LISTING CACHE (Dec 15): listing line varied run to run (521
    listed PASS MLS#591387 one run, not-checked next). First gated
@@ -1006,8 +1114,11 @@ function deterministicComps(subject, sales, priorArv) {
       priorArv: null,
       verify: ['Only ' + best3.length + ' verified sold anchor(s) even widened \u2014 close-match LOW read off the lowest anchor, NOT saved/stamped; hand-check before offering.'] };
   }
-  return { deterministic: true, thin: true, noAnchor: true, doNotStamp: true, arv: priorArv > 0 ? Math.round(priorArv) : null, arvLow: priorArv || null, arvHigh: priorArv || null, best3, anchorCount: best3.length, confidence: 'low', basis: 'thin \u2014 verified comps unavailable', priorArv: priorArv || null,
-    verify: ['Verified sold comps unavailable (feed capped/no ATTOM key) \u2014 headline is prior/deal-room ARV, NOT a new comp read. Nothing stamped.'] };
+  return { deterministic: true, thin: true, noAnchor: best3.length === 0, doNotStamp: true, arv: priorArv > 0 ? Math.round(priorArv) : null, arvLow: priorArv || null, arvHigh: priorArv || null, best3, anchorCount: best3.length, confidence: 'low',
+    basis: best3.length ? 'thin \u2014 ' + best3.length + ' verified sold anchor(s), headline prior/deal-room ARV stands' : 'thin \u2014 verified comps unavailable', priorArv: priorArv || null,
+    verify: [best3.length
+      ? 'Only ' + best3.length + ' verified sold anchor(s) \u2014 deterministic anchors shown, headline is prior/deal-room ARV, NOT a new stamped read. Nothing stamped.'
+      : 'Verified sold comps unavailable (feed capped/no ATTOM key) \u2014 headline is prior/deal-room ARV, NOT a new comp read. Nothing stamped.'] };
 }
 async function canonicalFromDealRoom(event, address) {
   try {
@@ -1104,8 +1215,9 @@ exports.handler = async (event) => {
   // DETERMINISTIC: fresh/force ignored — canonical deal-room facts/prior win; verified
   // anchors only; thin identical cached. No Gemini ARV/anchors.
   {
-    const hit = await compsCacheGet(event, subject);
-    if (hit) { // full read same-day; thin read only inside its 30m window (cache get enforces)
+    const troyEdit = body.troyEdit === true && opts.systemArv > 0;
+    const hit = troyEdit ? null : await compsCacheGet(event, subject);
+    if (hit) { // same-day first read wins; Troy explicit edit bypasses
       const repC = hit.isLot ? 0 : repairs;
       const mathC = offerMath(hit.arv, repC);
       return json(200, corsHeaders, Object.assign({}, hit, { cached: true, sharedCache: true, repairs: repC, mao: mathC.mao, lao: mathC.lao, spread: mathC.spread, tier: mathC.tier, tierLabel: mathC.tierLabel }));
@@ -1123,6 +1235,12 @@ exports.handler = async (event) => {
       subject.baths = 1; subject.bathsAssumed = true;
     }
     let verified = sales;
+    /* Persisted per-property anchor pool merges into every run:
+       yesterday's verified anchors still price today, so a fresh
+       partial roll cannot flip the cluster (round 3). */
+    const pooledPrior = await anchorPoolGet(event, subject);
+    if (pooledPrior.length) verified = mergeAnchorPool([{ best3: verified }, { best3: pooledPrior }])
+      .map(a => Object.assign({ exactMatch: true }, a));
     if (verified.length < 3) verified = verified.concat(await attomSales(subject));
     let det = deterministicComps(subject, verified, opts.systemArv);
     let groundingModel = null, groundingSources = [], groundingDropped = [];
@@ -1163,19 +1281,49 @@ exports.handler = async (event) => {
         }
       }
     }
+    /* HEADLINE LOCK: persisted headline wins; prior/deal-room/
+       stamped ARV seeds it. Troy explicit edit is the only manual
+       supersede. Fresh widened/thin/material sets never flip it. */
+    const headlineRec = await headlineGet(event, subject);
+    let established = headlineRec;
+    if (troyEdit) established = null;
+    else if (!established && opts.systemArv > 0)
+      established = { arv: Math.round(opts.systemArv), source: 'prior/deal-room/stamped ARV' };
+    else if (established && opts.systemArv > 0 && Math.round(opts.systemArv) !== Math.round(established.arv)
+        && room && num(room.arv) > 0)
+      established = { arv: Math.round(room.arv), source: 'deal-room ARV' }; /* canonical deal room wins stale headline */
+    det = applyHeadlineLock(subject, det, established);
+    if (det.best3 && det.best3.length) await anchorPoolSet(event, subject, det.best3);
+    if (det.arv > 0 && (troyEdit || !established || det.supersededHeadline || Math.round(det.arv) === Math.round(established.arv))) {
+      const q = anchorSetQuality(subject, det);
+      await headlineSet(event, subject, { arv: Math.round(det.arv), anchors: det.best3 || [],
+        anchorCount: det.anchorCount != null ? det.anchorCount : (det.best3 || []).length,
+        exact3: q.exact3, widened: q.widened, stamped: !det.doNotStamp,
+        source: troyEdit ? 'Troy explicit edit' : det.supersededHeadline ? 'documented exact supersede' : (established && established.source) || det.basis || 'deterministic verified comps',
+        establishedAt: (headlineRec && headlineRec.establishedAt) || Date.now(), updatedAt: Date.now() });
+    } else if (det.headlineHeld && established && !headlineRec) {
+      /* Seed the lock from prior so tomorrow's roll cannot flip it
+         even if the surface stops sending the prior. */
+      await headlineSet(event, subject, { arv: Math.round(established.arv), anchors: [],
+        anchorCount: 0, exact3: false, widened: false, stamped: true,
+        source: established.source || 'prior/deal-room/stamped ARV',
+        establishedAt: Date.now(), updatedAt: Date.now() });
+    }
     const isLot = subject.isLot === true;
     const repairsEff = isLot ? 0 : repairs;
     const math = offerMath(det.arv, repairsEff);
-    const cl = await subjectCountyLegal(subject.address);
+    const cl = await subjectCountyLegal(subject.address, event);
     const payload = Object.assign({ status: 'ok', mode: det.thin ? 'deterministic-thin' : 'deterministic-verified',
-      modeLabel: det.closeMatchThin ? 'Close-match thin — LOW confidence, verified anchor(s) only, nothing stamped'
-        : det.thin ? 'Verified comps unavailable — prior/deal-room ARV headline, nothing stamped' : 'Verified sold comps (deterministic)',
+      modeLabel: det.headlineHeld ? 'Headline lock — established ARV stands, fresh set screen-only, nothing stamped'
+        : det.closeMatchThin ? 'Close-match thin — LOW confidence, verified anchor(s) only, nothing stamped'
+        : det.doNotStamp && det.anchorCount >= 3 ? 'Widened/spec-unproven verified anchors — LOW confidence, screen-only, nothing stamped'
+        : det.thin ? ((det.anchorCount > 0) ? 'Deterministic verified anchor(s) — headline prior ARV stands, nothing stamped' : 'Verified comps unavailable — prior/deal-room ARV headline, nothing stamped') : 'Verified sold comps (deterministic)',
       model: groundingModel, sources: groundingSources, salesFed: verified.length, droppedInvented: groundingDropped,
       subject: { address: subject.address, beds: subject.beds, baths: subject.baths, bathsAssumed: !!subject.bathsAssumed, sqft: subject.sqft, isLot,
         legal: (cl && cl.found) ? cl.legal : 'NOT FOUND', apn: (cl && cl.apn) || null,
         county: (cl && cl.county) || null, owner: (cl && cl.owner) || null,
         legalStatus: (cl && cl.status) || 'NOT FOUND — never invented; pull county assessor/recorder before contract' },
-      isLot, repairs: repairsEff, excluded: [], distressedRead: '', unsafe: '', read: det.closeMatchThin ? 'Close-match thin: ' + det.anchorCount + ' verified anchor(s), LOW — numbers to work off, hand-check before offering.' : det.thin ? 'Thin: no 3 verified sold anchors — prior ARV stands.' : 'Verified sold anchors, conservative lowest-anchor ARV.',
+      isLot, repairs: repairsEff, excluded: [], distressedRead: '', unsafe: '', read: det.headlineHeld ? 'Headline lock: established ARV stands; fresh set shown as screen-only context, nothing stamped.' : det.closeMatchThin ? 'Close-match thin: ' + det.anchorCount + ' verified anchor(s), LOW — numbers to work off, hand-check before offering.' : det.thin ? 'Thin: fewer than 3 exact verified sold anchors — prior ARV stands.' : 'Verified sold anchors, conservative lowest-anchor ARV.',
       listing: { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' },
       mao: math.mao, lao: math.lao, spread: math.spread, tier: math.tier, tierLabel: math.tierLabel,
       note: det.thin ? 'Thin read — do not stamp new ARV/MAO.' : 'Deterministic verified comps.',
@@ -1318,4 +1466,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { deterministicComps, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { deterministicComps, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

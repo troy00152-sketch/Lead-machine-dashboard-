@@ -165,8 +165,36 @@ function exactMatch(rec, q, query) {
   return true;
 }
 
-async function lookup(query, fetchFn) {
+/* Legal/APN cache + retry (Dec 17 round 3): NC OneMap aborted
+   mid-verify and Welverly legal flipped FOUND -> NOT FOUND.
+   Transient GIS failures (abort/network/5xx/GIS error) retry with
+   backoff; a confirmed exact legal/APN is cached per property in
+   Blobs and served thereafter. NOT FOUND is never cached. */
+let blobsMod = null;
+try { blobsMod = require('@netlify/blobs'); } catch (e) { blobsMod = null; }
+let legalStoreOverride = null;
+function legalCacheStore(event) {
+  if (legalStoreOverride) return typeof legalStoreOverride === 'function' ? legalStoreOverride('cc-legal-cache') : legalStoreOverride;
+  if (!blobsMod) return null;
+  try { if (typeof blobsMod.connectLambda === 'function' && event) blobsMod.connectLambda(event); } catch (e) {}
+  try { return blobsMod.getStore('cc-legal-cache'); } catch (e) { return null; }
+}
+function legalCacheKey(query) {
+  const ps = parseStreet(query && query.street);
+  const city = String((query && query.city) || '').toLowerCase().replace(/[^a-z ]/g, '').trim().replace(/\s+/g, '-');
+  const st = String((query && query.state) || '').toLowerCase().trim();
+  if (!ps.num || !ps.name.length || !city) return null;
+  const street = [ps.num, ps.dir, ...ps.name, ps.suffix].filter(Boolean).join('-').toLowerCase();
+  return 'legal:v7:' + street + '-' + city + (st ? '-' + st : '');
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function lookup(query, fetchFn, event) {
   const f = fetchFn || fetch;
+  const cacheKey = legalCacheKey(query);
+  const store = cacheKey ? legalCacheStore(event) : null;
+  if (store) {
+    try { const v = await store.get(cacheKey, { type: 'json' }); if (v && v.found && v.legal) return v; } catch (e) {}
+  }
   const key = route(query || {});
   const ps = parseStreet(query && query.street);
   if (!key) return { found: false, legal: 'NOT FOUND', apn: null, source: null,
@@ -179,16 +207,28 @@ async function lookup(query, fetchFn) {
     const url = prov.url + '?where=' + encodeURIComponent(where) +
       '&outFields=' + encodeURIComponent(prov.outFields) +
       '&returnGeometry=false&f=json&resultRecordCount=200';
-    try {
-      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
-      const r = await f(url, ctrl ? { signal: ctrl.signal } : undefined);
-      if (timer) clearTimeout(timer);
-      const d = await r.json();
-      if (d && d.error) { lastErr = d.error.message || 'GIS error'; continue; }
-      features = (d && d.features) || [];
-      if (features.length) break;
-    } catch (e) { lastErr = e.message; }
+    /* Retry transient aborts/errors with backoff (250ms, 750ms):
+       one OneMap abort must not erase a known legal/APN. */
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let timer = null;
+      try {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
+        const r = await f(url, ctrl ? { signal: ctrl.signal } : undefined);
+        if (timer) clearTimeout(timer);
+        if (r && r.ok === false && r.status >= 500) throw new Error('GIS HTTP ' + r.status);
+        const d = await r.json();
+        if (d && d.error) throw new Error(d.error.message || 'GIS error');
+        features = (d && d.features) || [];
+        lastErr = null;
+        break;
+      } catch (e) {
+        if (timer) clearTimeout(timer);
+        lastErr = e.message;
+        if (attempt < 2) await sleep(attempt === 0 ? 250 : 750);
+      }
+    }
+    if (features.length) break;
   }
   /* Truncated result set could hide a second matching parcel:
      never guess legal/APN off a partial county answer. */
@@ -209,10 +249,12 @@ async function lookup(query, fetchFn) {
   if (!r.legal) return { found: false, legal: 'NOT FOUND', apn: r.apn || null, county: r.county || prov.county, source: prov.source,
     owner: r.owner || null, mailing: r.mailing || null,
     status: 'APN found in ' + prov.source + ' but legal field empty — NOT FOUND, never invented' };
-  return { found: true, legal: r.legal, apn: r.apn || null, county: r.county || prov.county, source: prov.source,
+  const found = { found: true, legal: r.legal, apn: r.apn || null, county: r.county || prov.county, source: prov.source,
     owner: r.owner || null, mailing: r.mailing || null, address: r.address || null,
     subdivision: r.subdivision || null, retrievedAt: new Date().toISOString(),
     status: 'FOUND — ' + prov.source + '; verify vs recorded deed/title before contract (GIS is not title proof)' };
+  if (store && cacheKey) { try { await store.setJSON(cacheKey, found); } catch (e) {} }
+  return found;
 }
 
 exports.handler = async (event) => {
@@ -221,7 +263,8 @@ exports.handler = async (event) => {
   if (!ccAuth.isAdmin(event)) return json(401, { error: 'Not signed in.' });
   const q = event.queryStringParameters || {};
   if (!q.street) return json(400, { error: 'street required' });
-  try { return json(200, await lookup(q)); }
+  try { return json(200, await lookup(q, null, event)); }
   catch (e) { return json(200, { found: false, legal: 'NOT FOUND', apn: null, status: 'NOT FOUND — county GIS lookup failed (' + e.message + '), nothing invented' }); }
 };
-module.exports = { lookup, route, parseStreet, exactMatch, PROVIDERS, handler: exports.handler };
+module.exports = { lookup, route, parseStreet, exactMatch, PROVIDERS, legalCacheKey,
+  setLegalStore: (st) => { legalStoreOverride = st; }, handler: exports.handler };

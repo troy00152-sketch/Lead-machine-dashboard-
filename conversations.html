@@ -3778,8 +3778,8 @@ function panelGeminiHtml(g) {
      contact; 1-2 close-match/thin is screen-only, never stamped,
      contact fields unchanged. Legal/APN found always fills fields. */
   html += '<div class="panel-comps-note">' + ((d.doNotStamp || (d.anchorCount != null && d.anchorCount < 3))
-    ? 'Screen-only ' + (d.closeMatchThin ? 'close-match' : 'thin') + ' read — NOT stamped. Contact ARV/MAO/LAO unchanged; hand-check before offering. Money stamps only on 3+ verified anchors.'
-    : 'Money rule: 3+ verified anchors stamp ARV/MAO/LAO on this contact.') + '</div></div>';
+    ? 'Screen-only ' + (d.headlineHeld ? 'headline-lock' : d.closeMatchThin ? 'close-match' : 'widened/thin') + ' read — NOT stamped. Contact ARV/MAO/LAO unchanged; hand-check before offering. Money stamps only on an exact 3-anchor close set.'
+    : 'Money rule: exact 3-anchor close set stamps ARV/MAO/LAO on this contact.') + '</div></div>';
   return html;
 }
 
@@ -3856,6 +3856,14 @@ async function panelApplyLegal(out, sj, runPhone){
 async function panelStampGeminiFallback(out, d, runPhone){
   try{
     if(!out || !d || d.status !== 'ok') return;
+    /* Copy consistency (round 3 Loviette): deterministic verified
+       anchors below must not sit under "verified comps unavailable"
+       copy. Feed capped != no anchors. */
+    if ((d.best3 || []).length && /verified comps (unavailable|feed is capped)|no ownership records/i.test(String(out.message || ''))) {
+      out.message = d.headlineHeld
+        ? 'Verified feed capped — deterministic verified-anchor read below; headline lock stands, fresh set screen-only, nothing stamped.'
+        : 'Verified feed capped — deterministic verified-anchor read below (' + (d.best3 || []).length + ' anchor(s)' + (d.doNotStamp ? ', screen-only, nothing stamped' : '') + ').';
+    }
     await panelApplyLegal(out, d.subject, runPhone); /* legal fills even when money is screen-only */
     if(!d.arv || !d.mao || !d.lao) return;
     if(d.closeMatchThin){
@@ -4222,6 +4230,10 @@ async function runPanelComps() {
      still prices off $30,000. An explicit 0 Troy typed stays 0
      (his override); only undefined/null falls back. */
   base.repairs = (g && g.repairs != null) ? g.repairs : 30000;
+  /* HEADLINE LOCK (round 3): stamped contact ARV is the established
+     headline every run — fresh sets cannot flip/restamp it. */
+  var stampedPricing = (state.selectedContact && state.selectedContact.pricing) || {};
+  if (Number(stampedPricing.arv) > 0) base.priorArv = Number(stampedPricing.arv);
   if (!rc.address1) {
     base.status = 'noaddr';
     base.message = 'No property address on this contact — add the street address and save first.';
@@ -4427,7 +4439,7 @@ async function runPanelComps() {
     }
     if (!current()) return;
     var out = freshPanelComps();
-    out.address = addr; out.source = compSource; out.repairs = base.repairs;
+    out.address = addr; out.source = compSource; out.repairs = base.repairs; out.priorArv = base.priorArv || null;
     /* Found-house facts line (Dec 8, 2026): when a subject record
        exists, the thin result shows it — owner / beds / baths / sqft /
        APN from the record itself, never invented. */
@@ -4570,6 +4582,23 @@ async function runPanelComps() {
          thin banner — not just the generic thin text. */
       var bbShort = d.comps && d.comps.bedBathMatch && d.comps.bedBathMatch.shortfall && d.comps.bedBathMatch.message;
       if (bbShort) out.message = bbShort;
+      state.panelComps = out; renderContactPanel(); (typeof runPanelGemini === 'function' && runPanelGemini(out, subjFacts, runPhone)); return;
+    }
+    /* HEADLINE LOCK (round 3: Apasra $114,900->$125K, Matthew
+       $190K->$199K restamped): established stamped ARV cannot be
+       flipped by a fresh material set; fallback/close-match sets
+       are screen-only and never stamp. */
+    var priorHeadline = Number(out.priorArv) || 0;
+    var materialFlip = priorHeadline > 0 && Math.abs(arv - priorHeadline) > 0.03 * priorHeadline;
+    if (materialFlip || out.isFallback || out.isCloseMatch) {
+      var holdArv = materialFlip ? priorHeadline : arv;
+      var hm = panelCompsMath(holdArv, out.repairs);
+      out.arv = holdArv; out.tier = hm.tier; out.tierLabel = panelCompsTierLabel(holdArv);
+      out.mao = hm.mao; out.lao = hm.lao; out.status = 'ok'; out.stamped = false;
+      out.headlineHeld = materialFlip;
+      out.message = materialFlip
+        ? 'Headline lock — established ARV $' + priorHeadline.toLocaleString() + ' stands; fresh $' + arv.toLocaleString() + ' set is screen-only context, NOT stamped. Supersede needs Troy edit or stronger exact set within 3%.'
+        : 'Screen-only fallback/close-match read — NOT stamped. Money stamps only on an exact 3-anchor close set.';
       state.panelComps = out; renderContactPanel(); (typeof runPanelGemini === 'function' && runPanelGemini(out, subjFacts, runPhone)); return;
     }
     var m = panelCompsMath(arv, out.repairs);

@@ -457,8 +457,17 @@
       return held;
     };
     if (!ev || !ev.range || !ev.range.est) return hold('no fresh exact read this run');
-    /* Fresh deterministic verified read always wins + refreshes. */
-    if (/deterministic/.test(ev.source || '')) return ev;
+    /* HEADLINE LOCK (Dec 17 round 3: Brenda Analyze flipped
+       $110,900 -> $80,000 fresh deterministic set). Fresh
+       deterministic no longer always wins: a material change
+       (>3%) vs the established verified guard holds the guard,
+       whatever the fresh source. Within 3% a fresh deterministic/
+       tight tier-0 set may supersede + refresh, documented. */
+    if (/deterministic/.test(ev.source || '')) {
+      if (Math.abs(ev.range.est - cached.range.est) <= 0.03 * cached.range.est) return ev;
+      return hold('superseded fresh deterministic read $' + Math.round(ev.range.est).toLocaleString() +
+        ' (material change vs established headline — Troy edit or stronger exact set within 3% required)');
+    }
     if (isLowTail(ev, cached.range.est))
       return hold('superseded low-tail exact read $' + Math.round(ev.range.est).toLocaleString());
     var evPrices = (ev.anchors || []).map(function (x) { return x.piPrice; })
@@ -467,18 +476,18 @@
         evPrices.length && cached.range.est <= evPrices[evPrices.length - 1])
       return hold('superseded wide-cluster low-anchor read $' + Math.round(ev.range.est).toLocaleString());
     if (ev.expansion && ev.expansion.tier === 0 && ev.anchors && ev.anchors.length >= 3) {
-      /* Tight closest exact fresh stands ONLY within 5% of the
+      /* Tight closest exact fresh stands ONLY within 3% of the
          verified guard; a material jump either way is a flip
          until verified — guard holds, labeled (Birmingham
          indication $67,367 vs $60,000 lowest-anchor flip). */
-      if (Math.abs(ev.range.est - cached.range.est) <= 0.05 * cached.range.est) return ev;
+      if (Math.abs(ev.range.est - cached.range.est) <= 0.03 * cached.range.est) return ev;
       return hold('superseded fresh read $' + Math.round(ev.range.est).toLocaleString() +
         ' (material change vs verified guard, verify before offering)');
     }
-    /* Widened/thin: conservative lower stands only within 5%
+    /* Widened/thin: conservative lower stands only within 3%
        (Carolina $198k vs $200k); a deep drop or any rise is a
        flip — guard holds. */
-    if (ev.range.est <= cached.range.est && ev.range.est >= 0.95 * cached.range.est) return ev;
+    if (ev.range.est <= cached.range.est && ev.range.est >= 0.97 * cached.range.est) return ev;
     return hold('superseded widened/thin exact read $' + Math.round(ev.range.est).toLocaleString());
   }
   var TRACE_ROUTE = 'Trace route: PropertyReach Core 60K free trace only \u2014 no other skip-trace source.';
@@ -563,11 +572,16 @@
               reason: x.reason || x.distressedReason ||
                 (isDistressed(x) ? 'distressed/non-arm\u2019s-length sale — context only' : null) });
           });
+          var guardPrior = store() ? loadReconciled(store(), addr) : null;
           var gr = await fetch('/.netlify/functions/gemini-comps', { method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ subject: { address: addr, beds: p.beds != null ? p.beds : null,
               baths: p.baths != null ? p.baths : null, sqft: p.sqft || null },
-              sales: sales, repairs: 30000 }) });
+              sales: sales, repairs: 30000,
+              /* Headline lock: established guard rides every Analyze
+                 run. A saved edited ARV is NOT trusted as Troy edit
+                 here (stale bad-run edits resurrected before). */
+              systemArv: (guardPrior && guardPrior.range && guardPrior.range.est) || null }) });
           gev = evaluateGemini(await gr.json().catch(function () { return null; }), p);
           if (runId !== piRunSeq) return;
           if (gev) ev = reconcile(ev, gev);
