@@ -45,7 +45,7 @@ const sale=(a,amt,b,ba,sq)=>({address:a,amount:amt,date:recent,beds:b,baths:ba,s
  ok(r.arv>0&&r.arv!==114900&&r.arv!==bigArv,'fresh smaller house differentiated, got '+r.arv);
  ok(r.closeMatchThin&&r.doNotStamp,'pool read labeled close-match not stamped');
 
- // Wiring: restored headline, wording, all-surface search, cache V15
+ // Wiring: restored headline, wording, all-surface search, cache V16
  const pi=fs.readFileSync(__dirname+'/assets/property-intelligence.js','utf8');
  ok(/Round9 restored-withheld/.test(pi)&&/priorHeadline\(s, addr\)/.test(pi),'restored panel prices off headline');
  ok(/if \(!_arv\) return;/.test(pi),'no headline = no withheld restored panel');
@@ -54,11 +54,11 @@ const sale=(a,amt,b,ba,sq)=>({address:a,amount:amt,date:recent,beds:b,baths:ba,s
  const conv=fs.readFileSync(__dirname+'/conversations.html','utf8');
  const contacts=fs.readFileSync(__dirname+'/contacts.html','utf8');
  const pipe=fs.readFileSync(__dirname+'/pipeline.html','utf8');
- ok(/ccGeminiCompsCacheV15shared/.test(idx)&&/ccGeminiCompsCacheV15shared/.test(conv)&&/ccGeminiCompsCacheV15shared/.test(pi),'browser cache V15');
+ ok(/ccGeminiCompsCacheV16shared/.test(idx)&&/ccGeminiCompsCacheV16shared/.test(conv)&&/ccGeminiCompsCacheV16shared/.test(pi),'browser cache V16');
  ok(/Round9 all-surface search/.test(idx)&&/action=search&q=/.test(idx),'dashboard unified search wired');
  ok(/ctUnifiedSearch/.test(contacts)&&/action=search&q=/.test(contacts),'contacts unified search wired');
  ok(/pipeUnifiedSearch/.test(pipe)&&/action=search&q=/.test(pipe),'pipeline unified search wired');
  const gcSrc=fs.readFileSync(__dirname+'/netlify/functions/gemini-comps.js','utf8');
- ok(/adjustPoolRead\(subject, owned, cl && cl\.appraisedValue\)/.test(gcSrc),'pool adjustment wired both scopes');
+ ok(/adjustPoolRead\(subject, owned, \(cl && cl\.appraisedValue\)/.test(gcSrc),'pool adjustment wired both scopes');
  console.log('comps-round9-regression: '+n+'/'+n+' pass');
 })().catch(e=>{console.error(e);process.exit(1);});

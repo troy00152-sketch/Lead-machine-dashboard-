@@ -784,7 +784,11 @@ async function searchEnrollmentsByName(event, rawQ, entriesByKey) {
     const lastAt = (k) => (entriesByKey && entriesByKey[k] && entriesByKey[k].lastAt) || 0;
     keys.sort((a, b) => lastAt(b) - lastAt(a));
     const partial = [];
-    const scanned = await withDeadline(pmap(keys, 100, async (key) => {
+    /* Round10 fast search: recent-first CHUNKS, stop at first chunk
+       with a hit — scanning every enrollment (thousands) made
+       Apasra/Matthew time out / return 0 in Conversations. */
+    for (let ci = 0; ci < keys.length && !partial.length; ci += 200) {
+    const scanned = await withDeadline(pmap(keys.slice(ci, ci + 200), 100, async (key) => {
       const contact = await loadEnrollmentContact(event, key);
       if (!contact) return null;
       const hay = [contact.name, contact.address1, contact.city, contact.state, contact.apn, key].join(' ');
@@ -795,9 +799,10 @@ async function searchEnrollmentsByName(event, rawQ, entriesByKey) {
       if (contact.apn && !entry.apn) entry.apn = contact.apn;
       partial.push(entry); /* survive deadline */
       return entry;
-    }), 4000);
-    const rows = (scanned && !scanned.timedOut && Array.isArray(scanned.value))
-      ? scanned.value.filter(Boolean) : partial;
+    }), 2500);
+    if (partial.length) break;
+    }
+    const rows = partial;
     for (const r of rows) if (r && !out.some(x => x.key === r.key)) out.push(r);
   } catch (e) { /* fail-soft: index/body search still answers */ }
   return out;
@@ -1851,7 +1856,7 @@ exports.handler = async (event) => {
           if (!seen.has(t.key)) { found.push(t); seen.add(t.key); }
         }
       }
-      if (found.length < 20 && Date.now() - searchT0 < 5000) {
+      if (!found.length && Date.now() - searchT0 < 5000) { /* round10 strong hit answers fast, no enrich scan */
         const needsEnrich = entries.filter((t) => (!t.name || !t.address1) && !seen.has(t.key))
           .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0)).slice(0, 300);
         await withDeadline(pmap(needsEnrich, 50, async (t) => {
@@ -1864,7 +1869,7 @@ exports.handler = async (event) => {
           if (!seen.has(t.key) && hit(t)) { found.push(t); seen.add(t.key); }
         }
       }
-      if (found.length < 20 && Date.now() - searchT0 < 6500) {
+      if (!found.length && Date.now() - searchT0 < 6500) { /* round10 body scan only when nothing found */
         // Dec 2, 2026 — R2: this scanned thread records SEQUENTIALLY
         // (up to 150 loads) — at production Blobs latency that is
         // ~30 s, a guaranteed 10 s function timeout, so a body-only

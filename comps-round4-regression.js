@@ -89,12 +89,12 @@ const sale = (address, amount, beds, baths, sqft, extra) =>
   const conv = fs.readFileSync(__dirname + '/conversations.html', 'utf8');
   ok(/SCREEN-ONLY MEANS SCREEN-ONLY/.test(conv) && /establishedHeadline/.test(conv),
      'Conversations: no headline = no field populate');
-  ok(/ccGeminiCompsCacheV15shared/.test(conv), 'Conversations browser cache V11 orphans poisoned reads');
+  ok(/ccGeminiCompsCacheV16shared/.test(conv), 'Conversations browser cache V11 orphans poisoned reads');
   const idx = fs.readFileSync(__dirname + '/index.html', 'utf8');
-  ok(/ccGeminiCompsCacheV15shared/.test(idx), 'Index browser cache V11');
+  ok(/ccGeminiCompsCacheV16shared/.test(idx), 'Index browser cache V11');
   const gsrc = fs.readFileSync(__dirname + '/netlify/functions/gemini-comps.js', 'utf8');
-  ok(/'v9:' \+ day/.test(gsrc) && /lockCachedPayload/.test(gsrc) && /legalPromise/.test(gsrc),
-     'server cache v9 + cache-hit lock + parallel legal');
+  ok(/'v10:' \+ day/.test(gsrc) && /lockCachedPayload/.test(gsrc) && /legalPromise/.test(gsrc),
+     'server cache v10 + cache-hit lock + parallel legal');
 
   console.log('comps-round4-regression: ' + n + '/' + n + ' pass');
 })().catch(e => { console.error(e); process.exit(1); });

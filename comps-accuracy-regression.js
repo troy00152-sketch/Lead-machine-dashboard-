@@ -65,7 +65,7 @@ check('fed-sale anchors verified', r.anchorCount === 3 && r.arv >= 105000 && r.a
 
 // Cache v3 orphans 88/155
 const keys = gem.compsCacheKeys({ address: '2224 W 44th St, Jacksonville, FL 32209' });
-check('cache v9', keys.every((k) => k.startsWith('v9:')));
+check('cache v10', keys.every((k) => k.startsWith('v10:')));
 
 // Prompts demand verification fields
 check('prompt sourceUrl', /sourceUrl/.test(gem.buildPrompt({ address: 'x' }, [], { repairs: 30000, grounding: true })));

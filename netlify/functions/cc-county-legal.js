@@ -9,7 +9,7 @@ const PROVIDERS = {
   jefferson: {
     county: 'Jefferson County, AL', source: 'Jefferson County AL GIS (jccgis.jccal.org) Basemap Parcels',
     url: 'https://jccgis.jccal.org/server/rest/services/Basemap/Parcels/MapServer/0/query',
-    outFields: 'ParcelNo,PID,PARCELID,Legal_Desc,OWNERNAME,ADDR_APR,Bldg_Number,Street_Name,Street_Type,Street_Dir,Property_City,ZIP,SUBDIV_NAME,LegalRemarks,PrevParcelTotal,AssdValue',
+    outFields: 'ParcelNo,PID,PARCELID,Legal_Desc,OWNERNAME,ADDR_APR,Bldg_Number,Street_Name,Street_Type,Street_Dir,Property_City,ZIP,SUBDIV_NAME,LegalRemarks,PrevParcelTotal,PrevParcelLand,PrevParcelImp,ACRES_APR,GIS_ACRES,AssdValue',
     /* Bldg_Number is NUMERIC and Street_Name space-padded: quoted
        number / UPPER() LIKE fails live ("Unable to complete
        operation") — numeric + prefix LIKE is the working form. */
@@ -21,7 +21,10 @@ const PROVIDERS = {
       subdivision: clean(a.SUBDIV_NAME), remarks: clean(a.LegalRemarks),
       /* Round8 owned fallback: county APPRAISED total (PrevParcelTotal;
          AssdValue is the 10% assessed figure, never used as value). */
-      appraisedValue: +a.PrevParcelTotal > 0 ? Math.round(+a.PrevParcelTotal) : null }),
+      appraisedValue: +a.PrevParcelTotal > 0 ? Math.round(+a.PrevParcelTotal) : null,
+      appraisedLand: +a.PrevParcelLand > 0 ? Math.round(+a.PrevParcelLand) : null,
+      appraisedImprovement: +a.PrevParcelImp > 0 ? Math.round(+a.PrevParcelImp) : null,
+      acres: +a.ACRES_APR > 0 ? +a.ACRES_APR : (+a.GIS_ACRES > 0 ? +a.GIS_ACRES : null) }),
   },
   marion: {
     county: 'Marion County, IN', source: 'Marion County IN GIS (gis.indy.gov) MapIndyProperty Parcel',
@@ -189,7 +192,7 @@ function legalCacheKey(query) {
   const st = String((query && query.state) || '').toLowerCase().trim();
   if (!ps.num || !ps.name.length || !city) return null;
   const street = [ps.num, ps.dir, ...ps.name, ps.suffix].filter(Boolean).join('-').toLowerCase();
-  return 'legal:v8:' + street + '-' + city + (st ? '-' + st : '');
+  return 'legal:v9:' + street + '-' + city + (st ? '-' + st : '');
 }
 
 /* VERIFIED LEGAL SEED (round 4): exact county records verified live
@@ -218,7 +221,10 @@ async function lookup(query, fetchFn, event) {
   const cacheKey = legalCacheKey(query);
   const store = cacheKey ? legalCacheStore(event) : null;
   if (store) {
-    try { const v = await store.get(cacheKey, { type: 'json' }); if (v && v.found && v.legal) return v; } catch (e) {}
+    try { const v = await store.get(cacheKey, { type: 'json' });
+      /* Round10: pre-appraised AL/IN cache must refetch — serving it
+         starved pool adjustment and priced fresh houses identical. */
+      if (v && v.found && v.legal && (v.appraisedValue > 0 || !/^(AL|IN)$/i.test(String(query.state||'')))) return v; } catch (e) {}
   }
   const key = route(query || {});
   const ps = parseStreet(query && query.street);
@@ -289,7 +295,9 @@ async function lookup(query, fetchFn, event) {
     status: 'APN found in ' + prov.source + ' but legal field empty — NOT FOUND, never invented' };
   const found = { found: true, legal: r.legal, apn: r.apn || null, county: r.county || prov.county, source: prov.source,
     owner: r.owner || null, mailing: r.mailing || null, address: r.address || null,
-    appraisedValue: r.appraisedValue || null,
+    appraisedValue: r.appraisedValue || null, appraisedLand: r.appraisedLand || null,
+    appraisedImprovement: r.appraisedImprovement || null, acres: r.acres || null,
+    beds: r.beds || null, baths: r.baths || null, sqft: r.sqft || null,
     subdivision: r.subdivision || null, retrievedAt: new Date().toISOString(),
     status: 'FOUND — ' + prov.source + '; verify vs recorded deed/title before contract (GIS is not title proof)' };
   if (store && cacheKey) { try { await store.setJSON(cacheKey, found); } catch (e) {} }

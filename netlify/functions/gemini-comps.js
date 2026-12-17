@@ -77,7 +77,7 @@ async function subjectCountyLegal(address, event) {
   if (process.env.CC_COUNTY_LEGAL_OFF === '1') return null; /* cached owned legal above still serves */
   try {
     const r = await countyLegal.lookup({ street: parts[0], city: parts[1] || '',
-      state: stZip ? stZip[1].toUpperCase() : '', zip: (stZip && stZip[2]) || '' });
+      state: stZip ? stZip[1].toUpperCase() : '', zip: (stZip && stZip[2]) || '' }, null, event); /* round10 pass event so county cache/appraised actually stores */
     if (r && r.found && r.legal && store) {
       for (const k of keys) { try { await store.setJSON(k, r); } catch (e) {} }
     }
@@ -862,15 +862,15 @@ function compsCacheKeys(subject, now) {
   if (tail) state = STATE_ABBR[tail] || normPart(tail).split('-')[0] || '';
   const day = etDay(now);
   const keys = [];
-  if (street && city && state) keys.push('v9:' + day + ':' + street + '-' + city + '-' + state);
-  if (street && city) keys.push('v9:' + day + ':' + street + '-' + city);
-  if (!keys.length && street) keys.push('v9:' + day + ':' + street);
+  if (street && city && state) keys.push('v10:' + day /* round10 orphan identical-pool same-day cache */ + ':' + street + '-' + city + '-' + state);
+  if (street && city) keys.push('v10:' + day /* round10 orphan identical-pool same-day cache */ + ':' + street + '-' + city);
+  if (!keys.length && street) keys.push('v10:' + day /* round10 orphan identical-pool same-day cache */ + ':' + street);
   /* Round7 Analyze=in-thread: APN is a canonical alias identity.
      Analyze may carry only APN (piCounty field / county GIS) while
      in-thread carried the contact address form — same parcel must
      hit the same headline/anchor pool/cache, never withheld. */
   const apn = normApn(subject.apn || subject.parcelNumber || subject.parcel_number);
-  if (apn) keys.push('v9:' + day + ':apn-' + apn);
+  if (apn) keys.push('v10:' + day /* round10 orphan identical-pool same-day cache */ + ':apn-' + apn);
   return keys;
 }
 const memCompsCache = new Map(); /* warm-lambda first-result hold: Blobs lag must not flip a repeat */
@@ -925,7 +925,7 @@ async function compsCacheSet(event, subject, payload) {
    Deterministic lowest-cluster pricing over the pooled set is
    stable; stale anchors age out in deterministicComps (>12 mo). */
 function propertyKeys(subject, prefix) {
-  return compsCacheKeys(subject).map(k => prefix + k.replace(/^v9:\d{4}-\d{2}-\d{2}:/, 'v7:')); /* persisted headline/anchor/legal keys stay v7 */
+  return compsCacheKeys(subject).map(k => prefix + k.replace(/^v10:\d{4}-\d{2}-\d{2}:/, 'v7:')); /* persisted headline/anchor/legal keys stay v7 */
 }
 function anchorPoolKeys(subject) { return propertyKeys(subject, 'anchors:'); }
 function headlineKeys(subject) { return propertyKeys(subject, 'headline:'); }
@@ -1012,23 +1012,48 @@ function adjustPoolAnchor(subject, a) {
   }
   return { amount: Math.round(amt), notes };
 }
-function adjustPoolRead(subject, det, appraisedValue) {
+function adjustPoolRead(subject, det, appraisedValue, county) {
   if (!det || !(det.arv > 0) || !Array.isArray(det.best3) || !det.best3.length) return det;
-  const adj = det.best3.map(a => {
+  /* Round10: adjustment ALWAYS applied + displayed. Live round9
+     Pauline/Marlow/Elizabeth priced identical $114,900 with no adj
+     labels because subject specs were missing, county appraised
+     never arrived (pre-appraised cache), and no-notes returned the
+     raw det unannotated. Now: specs adj, else county-appraised
+     geometric reconciliation (either direction when specs missing,
+     capped +15% upward, never above pool when specs known), else
+     explicit adjusted-check label on every anchor. */
+  const appraised = appraisedValue > 0 ? appraisedValue
+    : (county && county.appraisedImprovement > 0)
+      ? county.appraisedImprovement + (county.appraisedLand || 0) : null;
+  const specsKnown = !!(subject && (subject.sqft > 0 || subject.beds != null || subject.baths != null));
+  const adj0 = det.best3.map(a => {
     const r = adjustPoolAnchor(subject, a);
-    return Object.assign({}, a, { adjustedAmount: r.amount,
-      why: (a.why || 'verified sold comp') + (r.notes.length ? ' \u2014 pool-adjusted to subject (' + r.notes.join(', ') + ')' : '') });
+    return { a, r };
+  });
+  const rawArv = Math.min(...adj0.map(x => x.r.amount));
+  let arv = rawArv; const notes = [];
+  if (adj0.some(x => x.r.amount !== x.a.amount)) notes.push('sqft/bed/bath-adjusted to this house');
+  if (appraised > 0 && appraised < arv) {
+    arv = Math.round(Math.sqrt(arv * appraised));
+    notes.push('reconciled toward county appraised $' + Math.round(appraised).toLocaleString());
+  } else if (appraised > 0 && appraised > arv && !specsKnown) {
+    arv = Math.min(Math.round(Math.sqrt(arv * appraised)), Math.round(rawArv * 1.15));
+    notes.push('specs unavailable — reconciled toward county appraised $' + Math.round(appraised).toLocaleString() + ' (geometric, capped)');
+  }
+  if (!notes.length) notes.push('pool-adjusted check — subject specs/county appraised unavailable, raw verified anchor shown');
+  const scale = rawArv > 0 ? arv / rawArv : 1;
+  const adj = adj0.map(({a, r}) => {
+    const adjustedAmount = Math.round(r.amount * scale);
+    const adjNotes = r.notes.concat(scale !== 1 ? ['county-appraised reconciliation'] : [])
+      .concat(!specsKnown && !(appraised > 0) ? ['adjusted check: no specs/appraised'] : []);
+    return Object.assign({}, a, { adjustedAmount, adjustmentNotes: adjNotes,
+      why: (a.why || 'verified sold comp') + ' \u2014 pool-adjusted to subject (' +
+        (adjNotes.length ? adjNotes.join(', ') : notes.join('; ')) + ')' });
   });
   const amts = adj.map(a => a.adjustedAmount).sort((x, y) => x - y);
-  let arv = amts[0]; const notes = [];
-  if (adj.some(a => a.adjustedAmount !== a.amount)) notes.push('sqft/bed/bath-adjusted to this house');
-  if (appraisedValue > 0 && appraisedValue < arv) {
-    arv = Math.round(Math.sqrt(arv * appraisedValue));
-    notes.push('reconciled toward county appraised $' + Math.round(appraisedValue).toLocaleString());
-  }
-  if (!notes.length) return det;
   return Object.assign({}, det, { arv, arvLow: arv,
     arvHigh: Math.max(arv, amts[amts.length - 1]), best3: adj, poolAdjusted: true,
+    countyAppraisedValue: appraised || null,
     basis: (det.basis || 'verified market pool') + ' \u2014 ' + notes.join('; ') +
       ', LOW close-match, NOT stamped',
     verify: (det.verify || []).concat(['Pool read adjusted to this subject (' +
@@ -1420,9 +1445,22 @@ async function lockCachedPayload(event, subject, payload, opts, room) {
     }
   } catch (e) {}
   try {
+    /* Round10: cached raw pool read (round8/9 identical $114,900)
+       re-adjusts on serve with county appraised — never raw again. */
+    if (out.ownedFallback && !out.poolAdjusted && out.best3 && out.best3.length) {
+      const cl0 = await subjectCountyLegal(subject.address, event).catch(() => null);
+      const adj = adjustPoolRead(subject, out, (cl0 && cl0.appraisedValue) || subject.appraisedValue, cl0);
+      if (adj && adj.poolAdjusted) { const m0 = offerMath(adj.arv, out.repairs != null ? out.repairs : 30000);
+        out = Object.assign({}, out, adj, { mao: m0.mao, lao: m0.lao, spread: m0.spread }); }
+    }
     const sj = out.subject || {};
     if (!sj.legal || /^not found$/i.test(String(sj.legal))) {
-      const cl = await legalPromise; /* started in parallel at block top */
+      const cl = await subjectCountyLegal(subject.address, event).catch(() => null); /* round10 was undefined legalPromise */
+    /* Round10 fetch subject specs/appraised BEFORE pool pricing. */
+    if (cl) { if (subject.beds == null && cl.beds > 0) subject.beds = cl.beds;
+      if (subject.baths == null && cl.baths > 0) subject.baths = cl.baths;
+      if (!(subject.sqft > 0) && cl.sqft > 0) subject.sqft = cl.sqft;
+      if (!(subject.appraisedValue > 0) && cl.appraisedValue > 0) subject.appraisedValue = cl.appraisedValue; }
       if (cl && cl.found && cl.legal) {
         out = Object.assign({}, out, { subject: Object.assign({}, sj, {
           legal: cl.legal, apn: cl.apn || sj.apn || null, county: cl.county || sj.county || null,
@@ -1453,6 +1491,7 @@ exports.handler = async (event) => {
   subject.beds = num(subject.beds); subject.baths = num(subject.baths);
   subject.sqft = num(subject.sqft); subject.yearBuilt = num(subject.yearBuilt);
   subject.isLot = subject.isLot === true;
+  subject.appraisedValue = num(subject.appraisedValue); /* round10 known county appraised rides subject */
   subject.apn = normApn(subject.apn || subject.parcelNumber || subject.parcel_number || body.apn) || null;
   const sales = trimSales((Array.isArray(body.sales) ? body.sales : []).map(cleanSale).filter(Boolean));
   // Dec 12, 2026 (make-me-an-offer bot): the bot hook budget is 22s
@@ -1607,7 +1646,7 @@ exports.handler = async (event) => {
         return (d.arv > 0) ? d : null;
       };
       let owned = await tryPool('zip');
-      if (owned) owned = adjustPoolRead(subject, owned, cl && cl.appraisedValue);
+      if (owned) owned = adjustPoolRead(subject, owned, (cl && cl.appraisedValue) || subject.appraisedValue, cl);
       let ownedKind = owned ? 'same-ZIP verified market pool' : null;
       if (!owned && cl && cl.appraisedValue > 0) {
         const arvC = Math.round(cl.appraisedValue);
@@ -1621,7 +1660,7 @@ exports.handler = async (event) => {
             ') — numbers off the free county appraised value, LOW, NOT stamped; hand-check comps before offering.'] };
         ownedKind = 'county appraised value';
       }
-      if (!owned) { owned = await tryPool('city'); if (owned) owned = adjustPoolRead(subject, owned, cl && cl.appraisedValue); ownedKind = owned ? 'same-city verified market pool (WIDENED area)' : null; }
+      if (!owned) { owned = await tryPool('city'); if (owned) owned = adjustPoolRead(subject, owned, (cl && cl.appraisedValue) || subject.appraisedValue, cl); ownedKind = owned ? 'same-city verified market pool (WIDENED area)' : null; }
       if (owned) {
         owned.closeMatchThin = true; owned.thin = true; owned.doNotStamp = true;
         owned.confidence = 'low'; owned.ownedFallback = ownedKind;
