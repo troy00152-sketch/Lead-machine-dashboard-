@@ -81,7 +81,7 @@
  */
 'use strict';
 
-const { classifyInbound, isOptOut, isHardOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, isNamedPriceAsk, sellerEngagedQualify, sellerAsksCall, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, closingAlreadySent, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, detectAddressQuestion, COMPANY_WEBSITE_TEXT, establishedListedSeal, isDeceased, CONDOLENCE_TEXT, condolenceAlreadySent, threadHasContractorIntent, isInPersonServiceConfirmation, hasExplicitSellingIntent, CONTRACTOR_CLOSE_TEXT, contractorCloseAlreadySent } = require('./guards');
+const { classifyInbound, isOptOut, isHardOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, isConditionalFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, isNamedPriceAsk, sellerEngagedQualify, sellerAsksCall, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, closingAlreadySent, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, detectAddressQuestion, COMPANY_WEBSITE_TEXT, establishedListedSeal, isDeceased, CONDOLENCE_TEXT, condolenceAlreadySent, threadHasContractorIntent, isInPersonServiceConfirmation, hasExplicitSellingIntent, CONTRACTOR_CLOSE_TEXT, contractorCloseAlreadySent } = require('./guards');
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
@@ -795,13 +795,30 @@ function createHandler(deps) {
         }
       }
       if (gatedFire) {
-        log(`absurd-price silence for ${evt.contactId}: ask absurd (mao=${mao})`);
+        // Dec 18, 2026 (Wesley $550k / Healal $850k / Jordan $500k):
+        // the $500K+ ask only got the absurd-price TAG — no DND, no
+        // dnc — so the watchdog/watch-lib kept flagging the thread
+        // unanswered/bot-silent forever (price alerts open 30+ min)
+        // and the contact was never sealed. Seal now, same as every
+        // other seal family: silence + DND + dnc (+ absurd-price tag
+        // for reporting). No walkaway — absurd asks get no reply.
+        log(`absurd-price silence for ${evt.contactId}: ask absurd (mao=${mao}) — sealing DND + dnc`);
         try {
           await hl.addTags(evt.contactId, ['absurd-price']);
         } catch (e) {
           log(`GUARD-ACTION-FAILED addTags absurd-price ${evt.contactId}: ${e.message}`);
         }
-        return respond(200, 'absurd-price-silent');
+        try {
+          await hl.setDnd(evt.contactId);
+        } catch (e) {
+          log(`GUARD-ACTION-FAILED setDnd absurd-price ${evt.contactId}: ${e.message}`);
+        }
+        try {
+          await hl.addTags(evt.contactId, ['dnc']);
+        } catch (e) {
+          log(`GUARD-ACTION-FAILED addTags dnc absurd-price ${evt.contactId}: ${e.message}`);
+        }
+        return respond(200, 'absurd-price-silent', { category: 'absurd-price' });
       }
     }
 
@@ -827,20 +844,42 @@ function createHandler(deps) {
         const walkawayMsg = bpFirm
           ? "Totally understand — sounds like we're just too far apart right now. If things change, we're an easy call away."
           : "Totally understand — appreciate you letting me know. If things change, we're an easy call away.";
-        log(`firm-price walkaway for ${evt.contactId}`);
+        // Dec 18, 2026 (Chad Roland): a conditional gate — "continue
+        // only if there is a 300k offer, if not then no" — is firm
+        // price AND an explicit contact gate. One walkaway, then seal
+        // immediately (DND + dnc, silence after): no repairs question,
+        // no booking, no times, no nurture tail. A plain firm price
+        // keeps the long-standing tag-only behavior (seal lands on a
+        // follow-up via 6.2). The seal lands even if the walkaway
+        // send fails — the gate was stated either way.
+        const conditionalGate = isConditionalFirmPriceBurst(burstBodies);
+        log(`firm-price walkaway for ${evt.contactId}${conditionalGate ? ' (conditional gate — sealing DND + dnc)' : ''}`);
         try {
           await hl.addTags(evt.contactId, ['firm-price']);
         } catch (e) {
           log(`GUARD-ACTION-FAILED addTags firm-price ${evt.contactId}: ${e.message}`);
         }
-        // Send the walkaway message via the normal send path
+        let walkawaySent = true;
         try {
           await hl.sendSms({ contactId: evt.contactId, conversationId: evt.conversationId, message: walkawayMsg, replyTo: inboundId });
-          return respond(200, 'firm-price-walkaway');
         } catch (e) {
+          walkawaySent = false;
           log(`GUARD-ACTION-FAILED sendSms firm-price ${evt.contactId}: ${e.message}`);
-          return respond(200, 'firm-price-walkaway-failed');
         }
+        if (conditionalGate) {
+          try {
+            await hl.setDnd(evt.contactId);
+          } catch (e) {
+            log(`GUARD-ACTION-FAILED setDnd firm-price ${evt.contactId}: ${e.message}`);
+          }
+          try {
+            await hl.addTags(evt.contactId, ['dnc']);
+          } catch (e) {
+            log(`GUARD-ACTION-FAILED addTags dnc firm-price ${evt.contactId}: ${e.message}`);
+          }
+        }
+        return respond(200, walkawaySent ? 'firm-price-walkaway' : 'firm-price-walkaway-failed',
+          conditionalGate ? { category: 'firm-price-conditional' } : undefined);
       }
     }
 

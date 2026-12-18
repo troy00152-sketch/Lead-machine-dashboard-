@@ -1092,6 +1092,50 @@ const FIRM_PRICE_PATTERNS = [
   /\bprice\s+is\s+the\s+price\b/,
 ];
 
+// Conditional-gate firm price (Dec 18, 2026 — Chad Roland): the seller
+// gates CONTINUING the conversation on one number — "continue only if
+// there is a 300k offer, if not then no" matched NO firm pattern, so
+// Amber asked about repairs instead of walking away. A money figure
+// (required separately, same as every firm pattern) plus condition
+// language tied to that figure/offer is firm: only if/with/for <money>,
+// unless <money>, don't contact unless, otherwise/if-not-then no.
+// The condition must be tied to the money or carry an explicit
+// rejection tail — a plain price mention ("I'd take 300k"), a price
+// question ("thinking around 150k, what can you do?", "can you do
+// 300k?"), and a non-price condition ("only if it's after 5, asking
+// 300k" — money outside the conditional clause window) stay live.
+// Tested against the lowercased text. MONEY = $300,000 / $300k / 300k /
+// 300 grand forms.
+const CONDITIONAL_MONEY = String.raw`(?:\$\s?\d[\d,]*(?:\.\d+)?\s?(?:k|grand|thousand|million|m)?\b|\b\d+(?:\.\d+)?\s?(?:k|grand)\b)`;
+const CONDITIONAL_FIRM_PRICE_PATTERNS = [
+  // "continue only if there is a 300k offer" / "only with a $300k
+  // offer" / "will only sell for 300k" / "only interested if you can
+  // do 300k" — money must sit inside the conditional clause (<=36
+  // chars after the gate word), so a time/logistics condition with a
+  // price mentioned later in the message does not seal.
+  new RegExp(String.raw`\bonly\s+(?:interested\s+|continue\s+|talk\s+|sell\s+|deal\s+)?(?:if|with|for|at)\b[^.,?!]{0,36}?` + CONDITIONAL_MONEY),
+  // "only contact/text/call me if ..." (money anywhere in the burst).
+  /\bonly\s+(?:contact|text|call|message|reach\s+out)\b[^.?!]{0,40}?\b(?:if|with|when)\b/,
+  // "don't contact me unless ..." / "never text me unless ..."
+  // (money anywhere in the burst).
+  /\b(?:don'?t|do\s+not|never)\s+(?:contact|text|call|message|reach\s+out)\b[^.?!]{0,30}?\bunless\b/,
+  // "not interested unless it's 300k" / "unless you can do $300k" /
+  // "unless 300k" — the unless clause itself must carry the money,
+  // so "unless you want photos first, it's 300k" stays live.
+  new RegExp(String.raw`\bunless\s+(?:it'?s|it\s+is|you\s+(?:can|will|are|have|bring|pay|do|offer)|there'?s|there\s+is|the\s+(?:offer|price)\s+is|i\s+get|we\s+get)\b[^.,?!]{0,30}?` + CONDITIONAL_MONEY),
+  new RegExp(String.raw`\bunless\s+` + CONDITIONAL_MONEY),
+  // "not interested unless ..." (money anywhere in the burst).
+  /\b(?:not\s+interested|no\s+interest)\b[^.?!]{0,24}?\bunless\b/,
+  // Explicit rejection tails (money anywhere in the burst):
+  // "300k, otherwise no" / "if not then no" / "if not, no".
+  /\botherwise\s+(?:no\b|not\s+interested|don'?t\b|no\s+thanks)/,
+  /\bif\s+not\b[,.]?\s*(?:then\s+)?no\b/,
+  // "if you can't do 300k then no" / "if you can't, don't contact me"
+  /\bif\s+you\s+can'?t\b[^.?!]{0,36}?\b(?:then\s+no|no\b|don'?t\b|not\s+interested)/,
+  // "300k or nothing" / "$300k or no deal"
+  new RegExp(CONDITIONAL_MONEY + String.raw`\s+or\s+(?:nothing|no\s+deal|forget\s+it|i\s+walk)\b`),
+];
+
 /** True when the text names a money figure ($70,000 or 70k). */
 function hasMoneyFigure(rawText) {
   const figures = extractMoneyFigures(rawText);
@@ -1100,13 +1144,36 @@ function hasMoneyFigure(rawText) {
   return /\b\d+(?:\.\d+)?k\b/.test(String(rawText).toLowerCase());
 }
 
+/** True when the text carries conditional-gate language (above). */
+function hasConditionalFirmLanguage(rawText) {
+  return CONDITIONAL_FIRM_PRICE_PATTERNS.some((p) => p.test(String(rawText).toLowerCase()));
+}
+
 /** True when the text carries firm / non-negotiable language. */
 function hasFirmLanguage(rawText) {
-  return FIRM_PRICE_PATTERNS.some((p) => p.test(String(rawText).toLowerCase()));
+  return FIRM_PRICE_PATTERNS.some((p) => p.test(String(rawText).toLowerCase()))
+    || hasConditionalFirmLanguage(rawText);
 }
 
 function isFirmPrice(rawText) {
   return hasMoneyFigure(rawText) && hasFirmLanguage(rawText);
+}
+
+/**
+ * True when the text is a conditional-gate firm price (Chad Roland,
+ * Dec 18): money figure + condition language. The handler gives this
+ * family one walkaway AND an immediate seal (DND + dnc) — the seller
+ * explicitly gated further contact on a number we are not meeting,
+ * so unlike a plain firm price there is no nurture tail.
+ */
+function isConditionalFirmPrice(rawText) {
+  return hasMoneyFigure(rawText) && hasConditionalFirmLanguage(rawText);
+}
+
+/** Burst version: money in any message, gate language in any message. */
+function isConditionalFirmPriceBurst(bodies) {
+  const list = Array.isArray(bodies) ? bodies : [bodies];
+  return list.some((t) => hasMoneyFigure(t)) && list.some((t) => hasConditionalFirmLanguage(t));
 }
 
 /**
@@ -2517,6 +2584,8 @@ module.exports = {
   ABSURD_PRICE_ABSOLUTE,
   isFirmPrice,
   isFirmPriceBurst,
+  isConditionalFirmPrice,
+  isConditionalFirmPriceBurst,
   contactIsDnd,
   contactIsLandline,
   contactIsBuyer,
