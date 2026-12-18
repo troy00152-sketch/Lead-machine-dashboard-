@@ -377,6 +377,9 @@ function adminDocument(doc) {
     updatedAt: doc.updatedAt || doc.createdAt,
     email: doc.email || null,
     completionEmail: doc.completionEmail || null,
+    paulaSigningEmail: doc.paulaSigningEmail || null,
+    troySellersSignedEmail: doc.troySellersSignedEmail || null,
+    fullySignedEmail: doc.fullySignedEmail || null,
     events: doc.events || [],
   });
 }
@@ -685,6 +688,71 @@ async function sendSigningSms(doc, url, smsImpl) {
   }
 }
 
+
+/* Signed notifications (Dec 17, 2026 — Troy never got the signed
+   email): sellers-signed emails Paula her one-tap link AND Troy a
+   notification; Paula's tap (public link or admin) emails Troy the
+   Fully signed record. Each notice has its OWN idempotent field —
+   a replay/retry after a successful send never duplicates, and the
+   recorded `to` is the actual recipient. TEST docs notify Troy
+   only (never Paula by email/SMS). */
+const PAULA_EMAIL = 'paula22571@yahoo.com';
+async function sendNotice(doc, field, mail, sendImpl, eventAction) {
+  if (doc[field] && doc[field].sent) return doc[field];
+  const send = sendImpl || gmailSend;
+  let rec;
+  try {
+    rec = Object.assign({ to: mail.to, subject: mail.subject, at: new Date().toISOString() }, await send(mail));
+  } catch (e) {
+    rec = { to: mail.to, subject: mail.subject, at: new Date().toISOString(), sent: false, reason: String((e && e.message) || e) };
+  }
+  doc[field] = rec;
+  doc.events = Array.isArray(doc.events) ? doc.events : [];
+  doc.events.push({ at: rec.at, action: rec.sent ? eventAction : eventAction + '-failed',
+    detail: rec.sent ? 'Emailed ' + mail.to + ': ' + mail.subject : (rec.reason || 'Email failed.') });
+  return rec;
+}
+async function notifySellersSigned(doc, event, token, opts) {
+  const o = opts || {};
+  const subject = (doc.test ? 'TEST — ' : '') + 'Seller signatures complete' + (doc.propertyAddress ? ' — ' + doc.propertyAddress : '');
+  const url = signingUrl(event, token);
+  const paulaTo = doc.test ? OPERATOR.email : PAULA_EMAIL;
+  const paula = await sendNotice(doc, 'paulaSigningEmail', {
+    to: paulaTo,
+    subject: 'Paula — tap to sign: ' + subject,
+    body: 'Signatures complete. Paula — open this link and tap to sign your line, one tap: ' + url + ' Signed record attached.',
+    attachmentName: 'signed-contract-' + doc.id + '.txt',
+    attachmentText: signedContractText(doc),
+  }, o.sendImpl, 'paula-signing-emailed');
+  doc.completionEmail = paula; // legacy field = Paula notice, correct recipient
+  const troy = await sendNotice(doc, 'troySellersSignedEmail', {
+    to: OPERATOR.email,
+    subject,
+    body: 'Seller signatures are complete' + (doc.propertyAddress ? ' for ' + doc.propertyAddress : '') + '. Paula has been emailed her one-tap signing link. Signed record attached.',
+    attachmentName: 'signed-contract-' + doc.id + '.txt',
+    attachmentText: signedContractText(doc),
+  }, o.sendImpl, 'troy-sellers-signed-emailed');
+  if (!doc.test && paula.sent && !doc.paulaSigningSms) {
+    doc.paulaSigningSms = { to: '2034196726', at: new Date().toISOString(), sent: false };
+    try {
+      const sms = o.smsImpl || ((x) => telnyxLib.sendSms(x));
+      await sms({ to: '2034196726', body: 'Paula — contract ready for your signature. Open and tap to sign, one tap: ' + url, market: doc.market, from: resolveSender(doc.market) });
+      doc.paulaSigningSms.sent = true;
+    } catch (e) { doc.paulaSigningSms.reason = String((e && e.message) || e); }
+  }
+  return { paula, troy };
+}
+async function notifyFullySigned(doc, opts) {
+  const o = opts || {};
+  return sendNotice(doc, 'fullySignedEmail', {
+    to: OPERATOR.email,
+    subject: (doc.test ? 'TEST — ' : '') + 'Fully signed ' + (doc.kind === 'assignment' ? 'assignment' : doc.kind === 'addendum' ? 'addendum' : 'purchase contract') + ' — ' + (doc.propertyAddress || doc.templateName),
+    body: 'Fully signed. Every signer, including Paula Thomas, has signed and dated it. The signed contract text and electronic signature record are attached.',
+    attachmentName: 'signed-contract-' + doc.id + '.txt',
+    attachmentText: signedContractText(doc),
+  }, o.sendImpl, 'fully-signed-emailed');
+}
+
 async function createDocument(event, store, body, opts) {
   const o = opts || {};
   const test = o.test === true || body.test === true;
@@ -734,6 +802,9 @@ async function createDocument(event, store, body, opts) {
     viewedAt: '',
     email: null,
     completionEmail: null,
+    paulaSigningEmail: null,
+    troySellersSignedEmail: null,
+    fullySignedEmail: null,
     events: [{ at: now.toISOString(), action: 'created', detail: test ? 'TEST signing document created for Troy only.' : 'Command Center signing document created.' }],
   };
   await writeDoc(store, token, doc);
@@ -803,21 +874,10 @@ exports.handler = async (event) => {
       userAgent: headers['user-agent'] || headers['User-Agent'] || '',
     }));
     if (!result.ok) return json(result.status || 400, { error: result.error });
-    if (result.status === 'sellers-signed' && !doc.completionEmail) {
-      const subject = (doc.test ? 'TEST — ' : '') + 'Seller signatures complete' + (doc.propertyAddress ? ' — ' + doc.propertyAddress : '');
-      try {
-        doc.completionEmail = Object.assign({ to: OPERATOR.email, subject, at: new Date().toISOString() }, await gmailSend({
-          to: 'paula22571@yahoo.com',
-          subject: 'Paula — tap to sign: ' + subject,
-          body: 'Signatures complete. Paula — open this link and tap to sign your line, one tap: ' + signingUrl(event, token) + ' Signed record attached.',
-          attachmentName: 'signed-contract-' + doc.id + '.txt',
-          attachmentText: signedContractText(doc),
-        }));
-      } catch (e) {
-        doc.completionEmail = { to: OPERATOR.email, subject, at: new Date().toISOString(), sent: false, reason: String((e && e.message) || e) };
-      }
-      doc.events.push({ at: doc.completionEmail.at, action: doc.completionEmail.sent ? 'completion-emailed' : 'completion-email-failed', detail: doc.completionEmail.sent ? 'Paula emailed one-tap signing link.' : doc.completionEmail.reason });
-      try { await telnyxLib.sendSms({ to: '2034196726', body: 'Paula — contract ready for your signature. Open and tap to sign, one tap: ' + signingUrl(event, token), market: doc.market, from: resolveSender(doc.market) }); } catch (e) {}
+    if (result.status === 'sellers-signed') {
+      await notifySellersSigned(doc, event, token);
+    } else if (result.status === 'completed') {
+      await notifyFullySigned(doc);
     }
     await writeDoc(store, token, doc);
     return ok({ document: publicDocument(doc), signedRole: result.signer.role });
@@ -847,16 +907,7 @@ exports.handler = async (event) => {
     buyer.signedDate = signedDate; buyer.signedAt = new Date().toISOString(); doc.updatedAt = buyer.signedAt;
     doc.events = Array.isArray(doc.events) ? doc.events : [];
     doc.events.push({ at: buyer.signedAt, action: 'buyer-signed', detail: 'Paula Thomas signed the reserved Buyer line and dated ' + signedDate + '.' });
-    try {
-      doc.completionEmail = Object.assign({ to: OPERATOR.email, at: new Date().toISOString() }, await gmailSend({
-        to: OPERATOR.email,
-        subject: (doc.test ? 'TEST — ' : '') + 'Fully signed purchase contract — ' + (doc.propertyAddress || doc.templateName),
-        body: 'The purchase contract is fully signed. Seller 1, Seller 2, and Paula Thomas on the Buyer line have signed and dated it. The signed contract text and electronic signature record are attached.',
-        attachmentName: 'signed-purchase-contract.txt', attachmentText: signedContractText(doc),
-      }));
-    } catch (e) {
-      doc.completionEmail = { to: OPERATOR.email, at: new Date().toISOString(), sent: false, reason: String((e && e.message) || e) };
-    }
+    await notifyFullySigned(doc);
     await writeDocByKey(store, doc._key, doc);
     return ok({ document: adminDocument(doc) });
   }
@@ -907,6 +958,8 @@ module.exports = {
   applySignature,
   signedContractText,
   signingEmail,
+  notifySellersSigned,
+  notifyFullySigned,
   createDocument,
   adminDocument,
   PURCHASE_TEMPLATE_NAMES,
