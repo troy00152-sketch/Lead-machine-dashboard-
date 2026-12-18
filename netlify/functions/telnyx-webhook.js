@@ -457,7 +457,7 @@ function finalizedStatus(payload) {
 }
 
 // ---- core event application (pure store logic; unit-tested) ----
-async function applyEvent(s, evt) {
+async function applyEvent(s, evt, event) {
   const type = evt && evt.event_type;
   const payload = (evt && evt.payload) || {};
   const msgId = payload.id || null;
@@ -571,6 +571,13 @@ async function applyEvent(s, evt) {
     if (changed) {
       thread.updatedAt = Date.now();
       await saveThread(s, thread);
+      if (msg.status === 'delivered' || msg.status === 'failed') {
+        // Delivery landed — clear any stuck-send bell flag. The
+        // store handle here is the conversations store; the alerts
+        // module resolves against its own store via event-less
+        // factories in tests and Blobs in prod. Best-effort.
+        try { await resolveStuckSend(event || null, thread); } catch (e) { /* best-effort */ }
+      }
     }
     return { handled: true, changed, thread: key };
   }
@@ -610,6 +617,39 @@ async function applyEvent(s, evt) {
 // sweep summary / watcher readers.
 const RECONCILE_STALE_MS = 3 * 60 * 1000;
 const RECONCILE_RECHECK_MS = 60 * 60 * 1000;
+// Dec 18, 2026: an Amber text sat Sent/awaiting 66+ min with KPI
+// queued 1 and NO bell flag — reconcile checked at 3 min, Telnyx
+// still said sent, the 1-hour recheck backoff hid it, and nothing
+// ever flagged. Past 15 min unconfirmed (queued or sent, incl. a
+// local cc- record that never got a carrier id) the bell gets ONE
+// 'stuck-send' flag per contact (eventAt = message time); delivery
+// or failure resolves it. Flagging does not consume a lookup slot
+// and is not gated by the recheck backoff.
+const STUCK_SEND_MS = 15 * 60 * 1000;
+async function flagStuckSend(event, thread, m, now) {
+  try {
+    const ageMin = Math.floor((now - (m.at || now)) / 60000);
+    await alerts.flagNotification(event, {
+      type: 'stuck-send',
+      key: String(thread.key || ''),
+      phone: thread.phone || '',
+      name: thread.name || '',
+      market: thread.market || '',
+      messageId: String(m.id || ''),
+      eventAt: m.at || now,
+      preview: 'Text stuck on ' + (m.status === 'queued' ? 'Queued' : 'Sent') +
+        ' for ' + ageMin + ' min — no delivery confirmation yet',
+    });
+    return true;
+  } catch (e) { return false; }
+}
+async function resolveStuckSend(event, thread) {
+  try {
+    if (alerts.resolveFlagsForKey) {
+      await alerts.resolveFlagsForKey(event, 'stuck-send', String(thread.key || ''));
+    }
+  } catch (e) { /* bell is best-effort */ }
+}
 const RECONCILE_MAX_PER_TICK = 10;
 const RECONCILE_WINDOW_MS = 48 * 60 * 60 * 1000;
 
@@ -630,6 +670,7 @@ async function reconcileQueuedStatuses(event, opts) {
   let pendingApplied = 0;
   let ghostHealed = 0;
   let skippedLocal = 0;
+  let stuckFlagged = 0;
   const checkedIds = [];
   for (const key of keys) {
     if (checked >= maxPerTick) break;
@@ -653,9 +694,15 @@ async function reconcileQueuedStatuses(event, opts) {
       }
     }
     for (const m of thread.messages) {
-      if (checked >= maxPerTick) break;
       if (!m || m.dir !== 'out' || (m.status !== 'queued' && m.status !== 'sent')) continue;
       if (!m.id || /^(pending|in)-/.test(String(m.id))) continue;
+      // Stuck-send bell flag (Dec 18): past 15 min unconfirmed it
+      // flags whether or not a lookup slot / recheck window allows
+      // asking Telnyx again this tick. Dedupe keeps it one flag.
+      if (m.at && now - m.at > STUCK_SEND_MS && now - m.at <= RECONCILE_WINDOW_MS) {
+        if (await flagStuckSend(event, thread, m, now)) stuckFlagged += 1;
+      }
+      if (checked >= maxPerTick) continue;
       // A 'cc-<uuid>' id is local-only — Telnyx can never resolve
       // it, so a lookup burns a call and always fails (the old
       // behavior: failed + stamped, forever). Ghosts were dropped
@@ -707,6 +754,9 @@ async function reconcileQueuedStatuses(event, opts) {
           console.error('[telnyx-webhook] reconcile lookup failed for ' + m.id + ':', String((e && e.message) || e));
         }
       }
+      if (m.status === 'delivered' || m.status === 'failed') {
+        await resolveStuckSend(event, thread);
+      }
       dirty = true;
     }
     if (dirty) {
@@ -714,7 +764,7 @@ async function reconcileQueuedStatuses(event, opts) {
       await saveThread(s, thread);
     }
   }
-  return { ok: true, checked, advanced, stillQueued, failed, pendingApplied, ghostHealed, skippedLocal, checkedIds };
+  return { ok: true, checked, advanced, stillQueued, failed, pendingApplied, ghostHealed, skippedLocal, stuckFlagged, checkedIds };
 }
 
 // ---- signature verification (Ed25519) ----
@@ -763,7 +813,7 @@ exports.handler = async (event) => {
     }
     const evt = parsed && parsed.data ? parsed.data : parsed;
     const s = convStore(event);
-    const result = await applyEvent(s, evt);
+    const result = await applyEvent(s, evt, event);
     // Phase 5: hand inbound messages to the bot adapter — AWAITED,
     // bounded (BOT_HOOK_TIMEOUT_MS). Nov 26, 2026 lesson: this used to
     // be fire-and-forget, so the Lambda froze the moment the handler
@@ -868,6 +918,9 @@ exports.handler = async (event) => {
           phone: result.phone || ('+' + String(result.thread)),
           preview: result.preview || '',
           dir: 'in',
+          eventAt: (result.message && result.message.at) || Date.now(),
+          inboundAt: (result.message && result.message.at) || null,
+          inboundId: (result.message && result.message.id) || null,
         });
       } catch (e) { /* flag is best-effort */ }
     }
@@ -919,6 +972,7 @@ exports._test = {
   verifySignature,
   hasBotDecisionFor,
   reconcileQueuedStatuses,
+  STUCK_SEND_MS,
   BOT_HOOK_TIMEOUT_MS,
   BOT_IN_FLIGHT_MS,
   setStoreFactory(fn) {

@@ -361,12 +361,15 @@ async function adminGetBoard(s) {
     if (d) deals.push(d);
   }
   for (const d of deals) {
-    closingTracker.ensureAutoMilestones(d);
-    closingTracker.inferTitleOpened(d);
+    // Display inference (EMD stage<->dropdown, title opened,
+    // closing scheduled from date). In-memory only here — a
+    // lagging Blobs read must never write back over a manual edit;
+    // syncContracts / manual actions persist the same inference.
+    closingTracker.inferDealState(d);
     if (!d.titleCompany && d.market) Object.assign(d, resolveTitle(d.market, d.titleKey || null));
   }
-  deals.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  return ok({ deals });
+  // Real deals first, TEST deals below them (Dec 18 audit).
+  return ok({ deals: closingTracker.sortDeals(deals) });
 }
 
 async function adminCreateDeal(s, body) {
@@ -410,6 +413,10 @@ async function adminCreateDeal(s, body) {
     },
     resolveTitle(market, titleKey),
   );
+  if (body.emdStatus !== undefined && EMD_STATUSES.includes(cleanStr(body.emdStatus, 40))) {
+    deal.emdStatus = cleanStr(body.emdStatus, 40);
+  }
+  closingTracker.inferDealState(deal);
   await writeJson(s, dealKey(deal.id), deal);
   await indexAdd(s, deal.id);
   return ok({ id: deal.id, deal });
@@ -447,6 +454,24 @@ async function adminUpdateDeal(s, body) {
     Object.assign(d, resolveTitle(m, tk));
   }
   markManual(d, Object.keys(body).filter((k) => k !== 'id' && k !== 'action'));
+  // Explicit evidence edits move stages both ways: a closing date
+  // entered by hand schedules closing (clearing it unchecks); a
+  // title file number entered by hand opens title.
+  d.manualStages = Array.isArray(d.manualStages) ? d.manualStages : [];
+  if (body.closingDate !== undefined) {
+    if (d.closingDate) {
+      d.manualStages = d.manualStages.filter((k) => k !== 'closing');
+    } else {
+      closingTracker.ensureAutoMilestones(d);
+      const m = d.milestones.find((x) => x.key === 'closing');
+      if (m) { m.done = false; m.doneAt = null; m.dueDate = null; }
+      if (!d.manualStages.includes('closing')) d.manualStages.push('closing');
+    }
+  }
+  if (body.titleFileNumber !== undefined && cleanStr(body.titleFileNumber, 80)) {
+    d.manualStages = d.manualStages.filter((k) => k !== 'title-opened');
+  }
+  closingTracker.inferDealState(d);
   d.updatedAt = Date.now();
   await writeJson(s, dealKey(id), d);
   return ok({ ok: true, deal: d });
@@ -536,10 +561,21 @@ async function adminSetMilestoneDone(s, body) {
   const m = (d.milestones || []).find((x) => x.id === milestoneId);
   if (!m) return notFound('Milestone not found.');
   m.done = body.done === true || body.done === 'true';
+  m.doneAt = m.done ? (m.doneAt || new Date().toISOString()) : null;
   if (m.key) { d.manualStages = Array.isArray(d.manualStages) ? d.manualStages : []; if (!d.manualStages.includes(m.key)) d.manualStages.push(m.key); }
+  // Both directions (Dec 18): checking EMD by hand moves the EMD
+  // dropdown to confirmed-at-title (and title opens via inference);
+  // unchecking it moves a non-manual dropdown back to due.
+  if (m.key === 'emd') {
+    if (m.done) d.emdStatus = 'confirmed at title';
+    else if (d.emdStatus === 'confirmed at title' && !(Array.isArray(d.manualFields) && d.manualFields.includes('emdStatus'))) {
+      d.emdStatus = d.emdAmount ? 'due' : 'not due';
+    }
+  }
+  closingTracker.inferDealState(d);
   d.updatedAt = Date.now();
   await writeJson(s, dealKey(id), d);
-  return ok({ ok: true });
+  return ok({ ok: true, deal: d });
 }
 
 async function adminDeleteMilestone(s, body) {
@@ -584,10 +620,23 @@ async function adminSetEmdStatus(s, body) {
   if (!EMD_STATUSES.includes(v)) return bad('Unknown EMD status.');
   d.emdStatus = v;
   markManual(d, ['emdStatus']);
-  if (v === 'confirmed at title') closingTracker.setStage(d, 'emd', true, new Date().toISOString());
+  d.manualStages = Array.isArray(d.manualStages) ? d.manualStages : [];
+  if (v === 'confirmed at title') {
+    // Explicit dropdown move wins over an earlier manual uncheck.
+    d.manualStages = d.manualStages.filter((k) => k !== 'emd');
+    closingTracker.setStage(d, 'emd', true, new Date().toISOString());
+  } else {
+    // Dropdown moved away from confirmed by hand: stage unchecks
+    // and inference must not immediately re-check it.
+    closingTracker.ensureAutoMilestones(d);
+    const m = d.milestones.find((x) => x.key === 'emd');
+    if (m) { m.done = false; m.doneAt = null; }
+    if (!d.manualStages.includes('emd')) d.manualStages.push('emd');
+  }
+  closingTracker.inferDealState(d);
   d.updatedAt = Date.now();
   await writeJson(s, dealKey(id), d);
-  return ok({ ok: true });
+  return ok({ ok: true, deal: d });
 }
 
 async function adminSetDealStatus(s, body) {
@@ -599,10 +648,14 @@ async function adminSetDealStatus(s, body) {
   if (!DEAL_STATUSES.includes(v)) return bad('Unknown deal status.');
   d.status = v;
   markManual(d, ['status']);
-  if (v === 'closed') closingTracker.setStage(d, 'closing', true, new Date().toISOString());
+  if (v === 'closed') {
+    d.manualStages = (Array.isArray(d.manualStages) ? d.manualStages : []).filter((k) => k !== 'closing');
+    closingTracker.setStage(d, 'closing', true, new Date().toISOString());
+  }
+  closingTracker.inferDealState(d);
   d.updatedAt = Date.now();
   await writeJson(s, dealKey(id), d);
-  return ok({ ok: true });
+  return ok({ ok: true, deal: d });
 }
 
 // Backfill / self-heal: every signed Command Center contract drops

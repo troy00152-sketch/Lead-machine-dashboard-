@@ -1218,7 +1218,14 @@ function groupNotifFlags(flags) {
     if (!byPhone.has(key)) byPhone.set(key, []);
     byPhone.get(key).push(f);
   }
-  const atOf = (f) => (typeof f.flaggedAt === 'number' ? f.flaggedAt : (f.at || 0));
+  // Event date first (Dec 18, 2026): a late-raised flag for an old
+  // inbound must not become today's bell row / group representative.
+  const atOf = (f) => {
+    for (const v of [f.eventAt, f.inboundAt, f.flaggedAt, f.at]) {
+      if (typeof v === 'number' && v > 0) return v;
+    }
+    return 0;
+  };
   const groups = [];
   for (const [groupKey, list] of byPhone.entries()) {
     const sorted = list.slice().sort((a, b) => atOf(b) - atOf(a));

@@ -97,7 +97,7 @@ const cfg = require('./cc-workflows-config');
 const wfStore = require('./cc-workflows-store');
 // Dec 5, 2026 (send-stall watchdog): destination-vs-suspension
 // classification for send errors — see cc-send-error-classify.js.
-const { classifySendError } = require('./cc-send-error-classify');
+const { classifySendError, threadBadNumberFailure } = require('./cc-send-error-classify');
 
 const ENROLL_STORE = 'cc-enrollments';
 const CONV_STORE = 'cc-conversations';
@@ -831,6 +831,17 @@ async function enroll(contact, event) {
     return { ok: false, reason: 'workflow "' + workflow.id + '" is a draft (not published)' };
   }
 
+  // Inactive-market gate (Dec 18, 2026 audit): Florida/KC/Cleveland
+  // display INACTIVE (not in cfg.ACTIVE_MARKETS) but their seeds
+  // resolve 'published', so enroll+tick used to run them anyway —
+  // Florida showed Sent 5 under an INACTIVE pill. Inactive means
+  // inactive: no enrollment, no campaign text, whatever the stored
+  // status says. Existing queued records stay queued (tick skips the
+  // market), exactly like an unpublish.
+  if (cfg.isInactiveMarket(workflow)) {
+    return { ok: false, reason: 'workflow "' + workflow.id + '" is inactive (market not active) — not enrolled, nothing sent' };
+  }
+
   // Trigger: the contact must carry the market's trigger tag (HL fires
   // on "Contact Tag Added" for exactly this tag).
   if (!lt.includes(workflow.tag.toLowerCase())) {
@@ -1416,6 +1427,15 @@ async function processDueFollowUp(workflow, es, cs, idx, ts, event, res) {
     if (msgs.some((m) => m && m.dir === 'in' && Number(m.at || 0) >= Number(rec.followUp.anchorAt))) {
       await endFollowUp(es, rec, idx, 'replied'); continue;
     }
+    // Bad-number evidence in the thread (Dec 18, 2026): a 30003/30005/
+    // landline/invalid delivery failure tags the record 'bad-number'
+    // (never DND) and ends the cadence — the tag guards read it from
+    // here on. A 40002 spam block is NOT bad-number evidence.
+    if (threadBadNumberFailure(msgs)) {
+      if (!Array.isArray(rec.tags)) rec.tags = [];
+      ensureTag(rec.tags, 'bad-number');
+      await endFollowUp(es, rec, idx, 'bad-number'); continue;
+    }
     // Booked check fails CLOSED: if appointments cannot be read, skip
     // this seller this tick (stays due) rather than risk texting a
     // booked seller. Other candidates / first texts still flow.
@@ -1508,6 +1528,19 @@ async function tick(now, event) {
   for (const workflow of eff.list) {
     const market = workflow.id;
     const res = { market, action: 'idle' };
+
+    // Inactive-market gate (Dec 18, 2026): a market outside
+    // cfg.ACTIVE_MARKETS sends ZERO campaign texts — first texts and
+    // follow-ups alike — even if its stored status is 'published'
+    // (the Florida Sent-5-under-INACTIVE bug). Queued records stay
+    // queued; bot/manual replies to inbound are a different path and
+    // are not campaign sends.
+    if (cfg.isInactiveMarket(workflow)) {
+      res.action = 'inactive-market';
+      res.inactive = true;
+      results.push(res);
+      continue;
+    }
 
     // Draft safety: a draft workflow never sends, even for contacts
     // enrolled before it was unpublished — they stay queued.
@@ -1699,13 +1732,31 @@ async function tick(now, event) {
       // return the PRE-ENROLLMENT copy, whose audit predates this
       // enrollment — only a same-enrollment copy proves a concurrent
       // send there.
+      const priorThread = await readJson(cs, rec.key);
+      // Bad-number evidence (Dec 18, 2026): a prior delivery failure
+      // proving the number itself is bad (30003/30005/landline/
+      // invalid — never a 40002 spam block) tags 'bad-number' and
+      // ends the enrollment with NO send. Before this, nothing wrote
+      // the tag, so a re-enrolled landline/invalid number was
+      // re-texted because the duplicate lock ignores failed sends.
+      if (
+        !lt.includes('test') &&
+        priorThread &&
+        threadBadNumberFailure(priorThread.messages)
+      ) {
+        if (!Array.isArray(rec.tags)) rec.tags = [];
+        ensureTag(rec.tags, 'bad-number');
+        rec.stage = 'ended-bad-number';
+        await saveEnrollment(es, rec, idx);
+        res.action = 'ended-bad-number';
+        continue;
+      }
       if (rec.sentAt != null && !lt.includes('test')) {
         rec.stage = 'ended-already-texted';
         await saveEnrollment(es, rec, idx);
         res.action = 'ended-already-texted';
         continue;
       }
-      const priorThread = await readJson(cs, rec.key);
       if (
         !lt.includes('test') &&
         priorThread &&
@@ -1991,6 +2042,11 @@ async function tick(now, event) {
         at: ts,
         from: sent.from || '',
         to: rec.phone,
+        // Attribution stamp (Dec 18, 2026): KPI 'Sent' counts every
+        // outbound in the thread (first text / follow-up / bot /
+        // manual), so an inactive market's Sent row could not be
+        // told apart from campaign sends. First texts now say so.
+        kind: 'first-text',
       };
       await appendOutbound(cs, rec.key, rec.phone, market, msg);
 
@@ -2111,6 +2167,13 @@ async function tick(now, event) {
 // flag: the merge-atomic re-read would otherwise resurrect them.
 async function retryFailedSends(market, event, opts) {
   const dryRun = !opts || opts.dryRun !== false;
+  // Inactive markets never re-queue (Dec 18, 2026): re-queued records
+  // drip through the tick, and the tick now refuses inactive markets
+  // — refuse here too so the retry list never promises sends that
+  // cannot happen.
+  if (cfg.isInactiveMarket(market)) {
+    return { market, dryRun, requeued: [], skipped: [{ key: '', phone: '', reason: 'inactive-market' }], indexRecovered: 0, inactive: true, at: Date.now() };
+  }
   const ts = Date.now();
   const es = enrollStore(event);
   const cs = convStore(event);
@@ -2130,6 +2193,20 @@ async function retryFailedSends(market, event, opts) {
     if (!outs.length) { skipped.push({ key, phone: rec.phone || '', reason: 'no-outbound' }); return; }
     if (msgs.some((m) => m && m.dir === 'in')) { skipped.push({ key, phone: rec.phone || '', reason: 'has-inbound' }); return; }
     if (!outs.every((m) => m.status === 'failed')) { skipped.push({ key, phone: rec.phone || '', reason: 'not-all-failed' }); return; }
+    // Bad numbers never re-queue (Dec 18, 2026): this path exists for
+    // spam-filter failures (40002); a landline/invalid/unreachable
+    // failure (30003/30005/40001/40012) or an existing bad-number tag
+    // means the number itself is bad — tag it (execute only; a dry
+    // run writes nothing) and skip, never re-text.
+    if (lt.includes('bad-number') || threadBadNumberFailure(msgs)) {
+      if (!dryRun && !lt.includes('bad-number')) {
+        if (!Array.isArray(rec.tags)) rec.tags = [];
+        ensureTag(rec.tags, 'bad-number');
+        await saveEnrollment(es, rec, idx);
+      }
+      skipped.push({ key, phone: rec.phone || '', reason: 'bad-number' });
+      return;
+    }
     const failedIds = outs.map((m) => m.id).filter(Boolean);
     if (!dryRun) {
       rec.stage = 'queued';

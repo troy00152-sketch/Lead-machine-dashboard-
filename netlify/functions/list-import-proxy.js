@@ -151,7 +151,11 @@ exports.handler = async (event) => {
   if (body.csv.length > 4 * 1024 * 1024) return json(200, { outcome: 'refused', reason: 'body-too-large' });
 
   const dryRun = body.dryRun !== false;
-  const batchTag = 'list-import-' + new Date().toISOString().slice(0, 10);
+  // Batch tag date is the ET calendar day (Dec 18, 2026): the UTC
+  // date rolled over at 7 PM ET, so an evening import was tagged
+  // tomorrow and vanished from today's tag count in Contacts.
+  const etDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const batchTag = 'list-import-' + etDay;
   const screened = screenCsv(body.csv, body.market, batchTag);
   if (screened.error) return json(200, { outcome: 'refused', reason: screened.error });
 
@@ -163,6 +167,13 @@ exports.handler = async (event) => {
     enrolled: 0, merged: 0, enrollSkipped: 0,
   };
   if (dryRun || !screened.contacts.length) return json(200, report);
+  // Inactive markets enroll nobody (Dec 18, 2026): the engine refuses
+  // Florida/KC/Cleveland enrollments outright, so say so here instead
+  // of reporting rows 'passed' that all skip at enroll.
+  const cfg = require('./cc-workflows-config');
+  if (cfg.isInactiveMarket(screened.market.id)) {
+    return json(200, { ...report, outcome: 'refused', reason: 'inactive-market', detail: screened.market.id + ' is inactive — imports enroll nobody and send nothing there.' });
+  }
 
   // Enroll through cc-enroll-api on this site, forwarding Troy's
   // lm_auth cookie — same auth, index repair, trigger enforcement.

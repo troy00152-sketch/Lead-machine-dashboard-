@@ -164,6 +164,21 @@ try {
   pushModule = null;
 }
 
+// Dec 18, 2026 (bell 183 open / Omar / Samuel): shared flag-date,
+// reply-needed and duplicate-merge rules live in cc-bot-alerts so
+// every flag writer/reader agrees. Guarded — a missing module
+// degrades to the local fallbacks below, never breaks the scan.
+let botAlerts = null;
+try { botAlerts = require('./cc-bot-alerts'); } catch (e) { botAlerts = null; }
+function flagEventAt(f) {
+  if (botAlerts && botAlerts.flagEventAt) return botAlerts.flagEventAt(f);
+  if (!f) return 0;
+  for (const v of [f.eventAt, f.inboundAt, f.flaggedAt, f.at, f.createdAt]) {
+    if (typeof v === 'number' && v > 0) return v;
+  }
+  return 0;
+}
+
 // Destination-vs-suspension classification for send errors (Dec 5,
 // 2026 — see cc-send-error-classify.js). Guarded like wfStore /
 // pushModule: a missing module must never break the watchdog —
@@ -463,6 +478,10 @@ async function isSuppressed(es, thread, prefetched) {
   if (es && thread.key) {
     const rec = prefetched && thread.key in prefetched ? prefetched[thread.key] : await readJsonSafe(es, thread.key);
     if (rec && rec.dnd === true) return true;
+    // Dec 18 lane H: pre-fix absurd-price threads carry the tag but
+    // never got DND — they are sealed in intent; do not flag them.
+    const tags = (rec && Array.isArray(rec.tags) ? rec.tags : []).map((t) => String(t).toLowerCase());
+    if (tags.includes('dnc') || tags.includes('absurd-price')) return true;
   }
   return false;
 }
@@ -897,21 +916,61 @@ async function scan(opts, event) {
     null;
   const threadForPhone = (phone) => (phone && byPhone.get(digitsOf(phone))) || null;
 
-  // Auto-resolve: an outbound message after the flagged inbound means a
-  // human (or the bot) already answered.
+  // Dec 18, 2026: collapse duplicate open flags (same contact+type)
+  // before judging any of them — the hourly re-flag stacked 183.
   let resolved = 0;
+  if (botAlerts && botAlerts.mergeDuplicateOpenFlags) {
+    resolved += botAlerts.mergeDuplicateOpenFlags(flags, now);
+  }
+  // Suppression records up front (also reused by the flag pass
+  // below): a thread sealed since its flag was raised (absurd-price
+  // $500K+ seal, opt-out, firm gate) is correctly silent — its
+  // reply-needed flag resolves instead of sitting open forever
+  // (Wesley $550k / Healal $850k / Jordan $500k, Dec 18).
+  const suppressRecs = {};
+  if (es) {
+    const inboundKeys = threads.filter((t) => t && t.key && Array.isArray(t.messages) &&
+      t.messages.some((m) => m && m.dir === 'in')).map((t) => t.key);
+    const recs = await pmapDiet(inboundKeys, 60, (k) => readJsonSafe(es, k));
+    inboundKeys.forEach((k, i) => { suppressRecs[k] = recs[i]; });
+  }
+  // Auto-resolve: an outbound message after the flagged event means
+  // a human (or the bot) already answered. Baseline is the EVENT
+  // date (eventAt/inboundAt/flaggedAt) — Dec 18 Omar: bot-error /
+  // new-reply flags carry no inboundAt, so `out.at > undefined` was
+  // always false and the alert never cleared after Amber replied.
+  // Only reply-needed families resolve this way; stuck-call /
+  // engine-stall / stuck-send own their close-outs.
   for (const f of flags) {
     if (f.status !== 'open') continue;
+    const replyNeeded = botAlerts && botAlerts.isReplyNeededFlag
+      ? botAlerts.isReplyNeededFlag(f)
+      : !f.type;
+    if (!replyNeeded) continue;
     const t = threadForFlag(f);
     if (!t || !Array.isArray(t.messages)) continue;
-    const answered = t.messages.some(
-      (m) => m && m.dir === 'out' && typeof m.at === 'number' && m.at > f.inboundAt
+    const baseline = flagEventAt(f);
+    const answered = baseline > 0 && t.messages.some(
+      (m) => m && m.dir === 'out' && typeof m.at === 'number' && m.at > baseline
     );
     if (answered) {
       f.status = 'resolved';
       f.resolvedAt = now;
+      f.resolvedReason = 'replied';
+      resolved += 1;
+      continue;
+    }
+    if (await isSuppressed(es, t, suppressRecs)) {
+      f.status = 'resolved';
+      f.resolvedAt = now;
+      f.resolvedReason = 'sealed';
       resolved += 1;
     }
+  }
+  for (const f of flags) {
+    if (f.status !== 'open') continue;
+    const t = threadForFlag(f);
+    if (!t || !Array.isArray(t.messages)) continue;
     // Call-history entries are not texts (Nov 27, 2026): an open
     // unreplied flag whose flagged inbound IS a call entry was
     // created by the same bug the flag pass below now skips — the
@@ -945,15 +1004,7 @@ async function scan(opts, event) {
 
   // Flag newly-stale unanswered inbounds.
   let flagged = 0;
-  // Credit diet: suppression records for inbound-last threads in one
-  // parallel pool, not a sequential read per seller in the loop.
-  const suppressRecs = {};
-  if (es) {
-    const inboundKeys = threads.filter((t) => t && t.key && Array.isArray(t.messages) &&
-      t.messages.some((m) => m && m.dir === 'in')).map((t) => t.key);
-    const recs = await pmapDiet(inboundKeys, 60, (k) => readJsonSafe(es, k));
-    inboundKeys.forEach((k, i) => { suppressRecs[k] = recs[i]; });
-  }
+  // (suppression records loaded above, before auto-resolve)
   for (const t of threads) {
     const msgs = Array.isArray(t.messages) ? t.messages : [];
     if (!msgs.length) continue;
@@ -984,6 +1035,19 @@ async function scan(opts, event) {
     if (typeof last.at !== 'number') continue;
     if (!(now - last.at > thresholdMs)) continue;
     if (await isSuppressed(es, t, suppressRecs)) continue;
+    // One open unanswered flag per contact (Dec 18): a newer inbound
+    // refreshes the existing flag's event instead of stacking.
+    const openUnanswered = flags.find((f) => f.key === t.key && !f.type && f.status === 'open');
+    if (openUnanswered) {
+      if (openUnanswered.inboundId !== last.id) {
+        openUnanswered.inboundId = last.id;
+        openUnanswered.inboundAt = last.at;
+        openUnanswered.eventAt = last.at;
+        openUnanswered.preview = previewText(last.body, 120);
+        openUnanswered.updatedAt = now;
+      }
+      continue;
+    }
     if (flags.some((f) => f.key === t.key && f.inboundId === last.id)) continue;
     // No outbound after that inbound (the last-message check above makes
     // this belt-and-braces for unsorted histories).
@@ -1000,6 +1064,7 @@ async function scan(opts, event) {
       preview: previewText(last.body, 120),
       dir: 'in',
       inboundAt: last.at,
+      eventAt: last.at,
       flaggedAt: now,
       status: 'open',
     });
@@ -1077,6 +1142,7 @@ async function scan(opts, event) {
         200
       ),
       dir: 'in',
+      eventAt: skipAt || now,
       flaggedAt: now,
       status: 'open',
     });
@@ -1152,6 +1218,7 @@ async function scan(opts, event) {
             ')',
             200
           ),
+          eventAt: e.enqueuedAt || now,
           flaggedAt: now,
           status: 'open',
         });
@@ -1930,7 +1997,7 @@ async function listFlags(event) {
   const rank = (f) => (isOpenFlag(f) ? 0 : 1);
   const sorted = flags
     .slice()
-    .sort((a, b) => rank(a) - rank(b) || (b.flaggedAt || 0) - (a.flaggedAt || 0));
+    .sort((a, b) => rank(a) - rank(b) || flagEventAt(b) - flagEventAt(a));
   return { flags: sorted, openCount: flags.filter(isOpenFlag).length };
 }
 

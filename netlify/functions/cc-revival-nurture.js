@@ -84,7 +84,12 @@ const DAILY_CAP_PER_MARKET = 300; // engine dripPerDay, same ceiling
 const DEFAULT_RUN_LIMIT = 50;
 const MAX_RUN_LIMIT = 200;
 
-// ---- copy: EXACT templates from revival.py / nurture.py ----
+// ---- copy: templates from revival.py / nurture.py, company name
+// REMOVED (Dec 12, 2026, Troy: no company / "Buyers" in seller texts
+// — same rule as first texts in cc-workflows-config.js). Threads
+// sent before that change hold the old "... with Direct Property
+// Buyers" body; dedupe below matches BOTH variants so a copy change
+// can never re-text someone who already got the step.
 // Do not invent new copy. {first} / {address} / {city} are filled
 // from the CC enrollment record (address1 / city), with the same
 // fallbacks the Python scripts used ("there" / "your property" /
@@ -401,6 +406,22 @@ function hasOutboundBody(thread, body) {
   const msgs = (thread && Array.isArray(thread.messages)) ? thread.messages : [];
   return msgs.some((m) => m && m.dir === 'out' && m.status !== 'failed' && String(m.body || '') === String(body));
 }
+// Pre-Dec-12 copy carried the company name ("it's Troy with Direct
+// Property Buyers — ..."). A thread holding that exact legacy body
+// means the step WAS sent; exact-match dedupe on the new copy alone
+// would re-send it. Match both variants, never re-text.
+function legacyBodyVariants(body) {
+  const b = String(body);
+  const variants = [b];
+  for (const name of ['Troy', 'Ashley']) {
+    const legacy = b.replace("it's " + name + ' —', "it's " + name + ' with Direct Property Buyers —');
+    if (legacy !== b) variants.push(legacy);
+  }
+  return variants;
+}
+function hasOutboundBodyVariant(thread, body) {
+  return legacyBodyVariants(body).some((v) => hasOutboundBody(thread, v));
+}
 // DND check, FAILS CLOSED. Returns {dnc:boolean, reason:string|null,
 // unverified:boolean}. An enrollment record the function cannot load
 // is UNVERIFIED — the send is skipped and the candidate is NOT marked
@@ -567,12 +588,19 @@ async function processRevivalCandidate(ctx, key, entry) {
   const body = renderRevival(days, contactFacts(rec));
   // 8. Dedupe: the thread already holds this exact outbound (a prior
   // send whose state write was lost) — repair state, never re-send.
-  if (hasOutboundBody(thread, body)) {
+  if (hasOutboundBodyVariant(thread, body)) {
     return { action: 'skipped', reason: 'already-sent', markDone: 'step', days };
   }
   // 9. Caps.
   const market = String((rec && rec.market) || (thread && thread.market) || '').toLowerCase();
   if (!market) return { action: 'skipped', reason: 'no-market', markDone: false };
+  // Inactive-market gate (Dec 18, 2026): revival is a campaign text —
+  // an inactive market (Florida/KC/Cleveland) sends zero, dry-run
+  // included (never report a would-send for a market that cannot
+  // send). markDone:false — the entry survives if the market returns.
+  if (cfg.isInactiveMarket && cfg.isInactiveMarket(market)) {
+    return { action: 'skipped', reason: 'inactive-market', markDone: false };
+  }
   const sentToday = (counters.markets[market] || 0);
   if (sentToday >= ctx.dailyCap) return { action: 'skipped', reason: 'cap-reached', markDone: false, stopRun: true };
   if (ctx.sentThisRun >= runLimit) return { action: 'skipped', reason: 'run-limit', markDone: false, stopRun: true };
@@ -621,11 +649,14 @@ async function processNurtureCandidate(ctx, key, entry) {
   }
   if (!nurtureDue(entry, nowMs)) return { action: 'skipped', reason: 'not-due', markDone: false };
   const body = renderNurture(contactFacts(rec));
-  if (hasOutboundBody(thread, body)) {
+  if (hasOutboundBodyVariant(thread, body)) {
     return { action: 'skipped', reason: 'already-sent', markDone: true };
   }
   const market = String((rec && rec.market) || (thread && thread.market) || '').toLowerCase();
   if (!market) return { action: 'skipped', reason: 'no-market', markDone: false };
+  if (cfg.isInactiveMarket && cfg.isInactiveMarket(market)) {
+    return { action: 'skipped', reason: 'inactive-market', markDone: false };
+  }
   if ((counters.markets[market] || 0) >= ctx.dailyCap) {
     return { action: 'skipped', reason: 'cap-reached', markDone: false, stopRun: true };
   }
@@ -659,6 +690,7 @@ async function appendOutbound(convStore, key, rec, thread, result) {
     at: Date.now(),
     from: result.from || '',
     to: rec.phone,
+    kind: 'revival-nurture', // KPI/audit attribution (Dec 18, 2026)
   });
   t.updatedAt = Date.now();
   await writeJson(convStore, key, t);

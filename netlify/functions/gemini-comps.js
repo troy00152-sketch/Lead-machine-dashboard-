@@ -157,12 +157,22 @@ function cleanSale(r) {
     beds: num(r.beds), baths: num(r.baths), sqft: num(r.sqft),
     distance: num(r.distance),
     exactMatch: r.exactMatch === true || r.starred === true,
+    kind: r.kind ? String(r.kind).slice(0, 24) : null,
+    adjustedAmount: num(r.adjustedAmount),
+    /* Dec 18 Hillside: rows the feed already adjudicated excluded/
+       context (upper/anchor/unverified/context) were re-fed without
+       their kind and re-anchored server math at distressed levels.
+       Adjudicated-excluded never anchors again, whatever the reason
+       text says. Exact/best rows still anchor. */
+    excluded: r.excluded === true ||
+      (r.kind && r.kind !== 'best' && r.kind !== 'exact') ||
+      /upper-pocket|unverified|as-is anchor|context only|not exact|outlier|excluded/i.test(String(r.reason || '')),
     widenedArea: r.widenedArea === true, widenedTime: r.widenedTime === true,
     source: r.source ? String(r.source).slice(0, 80) : null,
     sourceUrl: /^https?:\/\//.test(String(r.sourceUrl || '')) ? String(r.sourceUrl).slice(0, 400) : '',
     distressed: r.distressed === true ||
       (Array.isArray(r.saleFlags) && r.saleFlags.length > 0) ||
-      /distress|giveaway|low outlier|flagged transfer|non-arm|fixer|as[- ]is|fire[- ]damag|foreclos|auction|teardown|nominal/i.test(String(r.reason || '')),
+      /distress|giveaway|low outlier|flagged transfer|non-arm|arm's-length unverified|fixer|as[- ]is|fire[- ]damag|foreclos|auction|teardown|nominal/i.test(String(r.reason || '')),
     note: r.reason ? String(r.reason).slice(0, 160) : null,
   };
 }
@@ -865,30 +875,53 @@ function canonicalIdentity(subject) {
     const m = parts[0].match(/^(.+?\b(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|way|ter|cir))\s+([a-z ]+?)\s+(nc|sc|fl|al|in|ga|oh|ky|tn|va|tx)$/i);
     if (m) parts = [m[1], m[2], m[3]];
   }
-  const normPart = (x) => String(x||'').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
+  const normPart = (x) => String(x||'').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
     .map((t) => SUFFIX[t] || DIR[t] || t).join('-');
+  /* Dec 18 Hillside canonical split: PI sent county 'Marion County, IN'
+     and normPart (no lowercase) mangled it to 'arion-ounty', while
+     Quick Offer sent no county and derived 'marion' — headline/cache/
+     anchor-pool split by surface, so the established $131,100 never
+     joined the Quick Offer read. County identity is the bare county
+     name; legacy mangled/county-suffixed forms stay as read aliases. */
+  const normCounty = (x) => normPart(x).split('-').filter((t) => t &&
+    ['county','parish','borough','nc','sc','fl','al','in','ga','oh','ky','tn','va','tx',
+     'north','carolina','south','florida','alabama','indiana','georgia','ohio','kentucky',
+     'tennessee','virginia','texas'].indexOf(t) < 0).join('-');
+  const legacyCountyForms = (county, state) => {
+    if (!county || county === 'nocounty') return [];
+    const cap = county.charAt(0).toUpperCase() + county.slice(1);
+    const oldNorm = (x) => String(x).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
+      .map((t) => SUFFIX[t] || DIR[t] || t).join('-');
+    return [...new Set([oldNorm(cap + ' County, ' + String(state || '').toUpperCase()),
+      county + '-county', state ? county + '-county-' + state : ''].filter((x) => x && x !== county))];
+  };
   const street = normPart(parts[0] || '');
   const city = normPart(parts[1] || '');
   let state = '';
   const tail = parts.slice(2).join(' ').trim();
   if (tail) state = STATE_ABBR[tail] || normPart(tail).split('-')[0] || '';
-  const county = normPart((subject && subject.county) || '') ||
+  const county = normCounty((subject && subject.county) || '') ||
     COUNTY_BY_CITY[city + '-' + state] || 'nocounty';
   const facts = [subject && subject.beds != null ? subject.beds : '?',
     subject && subject.baths != null ? subject.baths : '?',
     subject && subject.sqft > 0 ? Math.round(subject.sqft) : '?',
     subject && subject.isLot ? 'lot' : 'house'].join('x');
   const apn = normApn(subject && (subject.apn || subject.parcelNumber || subject.parcel_number));
+  const baseOf = (c) => [street, city, state, zip || 'nozip', c].filter(Boolean).join('-');
   return { street, city, state, zip: zip || 'nozip', county, facts, apn,
-    base: [street, city, state, zip || 'nozip', county].filter(Boolean).join('-') };
+    base: baseOf(county),
+    baseAliases: legacyCountyForms(county, state).map(baseOf),
+    countyAliases: legacyCountyForms(county, state) };
 }
 function compsCacheKeys(subject, now) {
   const id = canonicalIdentity(subject || {});
   const day = etDay(now);
   const keys = [];
-  if (id.street && id.city) keys.push('v12:' + ENGINE_VERSION + ':' + day + ':' + id.base); /* ONE canonical result: surface facts never split identity (Garrie Run vs Analyze) */
+  if (id.street && id.city) { keys.push('v12:' + ENGINE_VERSION + ':' + day + ':' + id.base); /* ONE canonical result: surface facts never split identity (Garrie Run vs Analyze) */
+    (id.baseAliases || []).forEach((b) => keys.push('v12:' + ENGINE_VERSION + ':' + day + ':' + b)); }
   else if (id.street) keys.push('v12:' + ENGINE_VERSION + ':' + day + ':' + id.street + '-' + id.zip + '-' + id.county);
-  if (id.apn) keys.push('v12:' + ENGINE_VERSION + ':' + day + ':apn-' + id.apn + '-' + id.county); /* parcel alias joins surfaces; Elizabeth APNs differ */
+  if (id.apn) { keys.push('v12:' + ENGINE_VERSION + ':' + day + ':apn-' + id.apn + '-' + id.county); /* parcel alias joins surfaces; Elizabeth APNs differ */
+    (id.countyAliases || []).forEach((c) => keys.push('v12:' + ENGINE_VERSION + ':' + day + ':apn-' + id.apn + '-' + c)); }
   return keys;
 }
 const memCompsCache = new Map(); /* warm-lambda first-result hold: Blobs lag must not flip a repeat */
@@ -920,7 +953,11 @@ async function compsCacheSet(event, subject, payload) {
   if (!payload || payload.status !== 'ok' || !(+payload.arv > 0) || (payload.mao != null && payload.mao <= 0)) return { stored: false, existing: null };
   if (!payload.deterministic) return { stored: false, existing: null };
   const existing = await compsCacheGet(event, subject);
-  if (existing) return { stored: false, existing }; /* first same-day result wins; caller MUST return it */
+  /* Dec 18 Hillside: a non-stampable screen-only first read ($22,075
+     LOW) froze the house all day; a later exact3 stampable read must
+     supersede it. Stampable-vs-stampable still first-wins. */
+  if (existing && !(payload.stampable === true && existing.stampable !== true))
+    return { stored: false, existing }; /* first same-day result wins; caller MUST return it */
   let ok = false;
   const store = compsCacheStore(event);
   for (const k of compsCacheKeys(subject)) {
@@ -930,7 +967,8 @@ async function compsCacheSet(event, subject, payload) {
   /* Re-read: a concurrent run may have won in Blobs while this one
      computed — its result, not ours, is the same-day read. */
   const winner = await compsCacheGet(event, subject);
-  if (winner && winner !== payload && winner.cachedAt && payload.cachedAt && winner.cachedAt < payload.cachedAt) {
+  if (winner && winner !== payload && winner.cachedAt && payload.cachedAt && winner.cachedAt < payload.cachedAt &&
+      !(payload.stampable === true && winner.stampable !== true)) {
     for (const k of compsCacheKeys(subject)) memCompsCache.set(k, winner);
     return { stored: false, existing: winner };
   }
@@ -949,13 +987,13 @@ function propertyKeys(subject, prefix) {
      thin/pool headlines + ZIP-less identity (Elizabeth merge). */
   const id = canonicalIdentity(subject || {});
   const keys = [];
+  if (id.street && id.city) { keys.push(prefix + ENGINE_VERSION + ':' + id.base);
+    (id.baseAliases || []).forEach((b) => keys.push(prefix + ENGINE_VERSION + ':' + b)); }
   if (prefix === 'legal:') {
-    if (id.street && id.city) keys.push(prefix + ENGINE_VERSION + ':' + id.base);
-    if (id.apn) keys.push(prefix + ENGINE_VERSION + ':apn-' + id.apn + '-' + id.zip + '-' + id.county);
-  } else {
-    if (id.street && id.city) keys.push(prefix + ENGINE_VERSION + ':' + id.base);
-    if (id.apn) keys.push(prefix + ENGINE_VERSION + ':apn-' + id.apn + '-' + id.county);
-  }
+    if (id.apn) { keys.push(prefix + ENGINE_VERSION + ':apn-' + id.apn + '-' + id.zip + '-' + id.county);
+      (id.countyAliases || []).forEach((c) => keys.push(prefix + ENGINE_VERSION + ':apn-' + id.apn + '-' + id.zip + '-' + c)); }
+  } else if (id.apn) { keys.push(prefix + ENGINE_VERSION + ':apn-' + id.apn + '-' + id.county);
+    (id.countyAliases || []).forEach((c) => keys.push(prefix + ENGINE_VERSION + ':apn-' + id.apn + '-' + c)); }
   return keys;
 }
 function anchorPoolKeys(subject) { return propertyKeys(subject, 'anchors:'); }
@@ -1338,10 +1376,21 @@ function tierAnchors(subject, fed, t, ppsf, now) {
     const tm = r.date ? Date.parse(r.date) : NaN;
     if (!isFinite(tm) || tm > now + 31 * 864e5 || now - tm > t.maxMonths * 30.44 * 864e5) return false;
     if (ppsf > 0 && r.sqft > 0 && r.amount / r.sqft < 0.5 * ppsf) return false;
-    if (r.distressed === true) return false;
+    if (r.distressed === true || r.excluded === true) return false;
     if (/distress|fixer|as-is|fire|foreclos|auction|low outlier|flagged transfer|non-arm/i.test(String(r.why || r.condition || r.note || r.reason || ''))) return false;
     return true;
   });
+}
+/* Low-outlier cluster guard: distressed-level sales inside an exact
+   tier (or a widened pool) must not tier-stop/lock the read at
+   distressed money when a retail cluster exists. Drop anchors under
+   half the tier median only when >=3 retail anchors remain. */
+function dropLowOutliers(rows) {
+  if (!rows || rows.length < 4) return rows;
+  const med = medianNum(rows.map((r) => r.amount));
+  if (!(med > 0)) return rows;
+  const kept = rows.filter((r) => r.amount >= 0.5 * med);
+  return kept.length >= 3 ? kept : rows;
 }
 function deterministicComps(subject, sales, priorArv) {
   /* Deep audit Dec 16: subject itself (any address form), duplicate
@@ -1398,7 +1447,7 @@ function deterministicComps(subject, sales, priorArv) {
       ((r.widenedTime || (t && t.tier >= 3)) ? ' — widened time' : '') }));
   let lockedTier = null, lockedRows = [];
   for (const t of COMP_TIERS) {
-    const rows = clusterOf(tierAnchors(subject, fed, t, ppsf, now));
+    const rows = dropLowOutliers(clusterOf(tierAnchors(subject, fed, t, ppsf, now)));
     if (rows.length >= 3) { lockedTier = t; lockedRows = rows; break; }
     if (t.tier === 4) { lockedTier = t; lockedRows = rows; }
   }
@@ -1427,7 +1476,7 @@ function deterministicComps(subject, sales, priorArv) {
       if (!isFinite(t) || t > now + 31 * 864e5 || now - t > 36 * 30.44 * 864e5) return false;
       if (subject.sqft && r.sqft && Math.abs(r.sqft - subject.sqft) > 0.5 * subject.sqft) return false;
       if (r.distance != null && Number(r.distance) > 15) return false;
-      if (r.distressed === true) return false;
+      if (r.distressed === true || r.excluded === true) return false;
       if (/distress|fixer|as-is|fire|foreclos|auction|low outlier|flagged transfer|non-arm/i.test(String(r.why || r.condition || r.note || r.reason || ''))) return false;
       return r.amount >= 5000;
     });
@@ -1440,7 +1489,7 @@ function deterministicComps(subject, sales, priorArv) {
       const t = r.date ? Date.parse(r.date) : NaN;
       if (!isFinite(t) || t > now + 31 * 864e5 || now - t > 60 * 30.44 * 864e5) return false;
       if (r.distance != null && Number(r.distance) > 25) return false;
-      if (r.distressed === true) return false;
+      if (r.distressed === true || r.excluded === true) return false;
       if (/distress|fixer|as-is|fire|foreclos|auction|low outlier|flagged transfer|non-arm/i.test(String(r.why || r.condition || r.note || r.reason || ''))) return false;
       return r.amount >= 5000;
     });
@@ -1452,7 +1501,7 @@ function deterministicComps(subject, sales, priorArv) {
       ? groups.get(subjKey)
       : ([...groups.values()].sort((a, b) => (b.length - a.length) ||
           (medianNum(a.map(r => r.amount)) - medianNum(b.map(r => r.amount))))[0] || []);
-    const wByAmt = clusterPool.slice().sort((a, b) => a.amount - b.amount);
+    const wByAmt = dropLowOutliers(clusterPool).slice().sort((a, b) => a.amount - b.amount);
     const wCluster = wByAmt.length ? wByAmt.filter(r => r.amount <= 1.45 * wByAmt[0].amount) : [];
     if (wCluster.length) {
       const wBest = wCluster.slice(0, 3).map(r => ({ address: r.address, amount: Math.round(r.amount),
@@ -1694,11 +1743,22 @@ exports.handler = async (event) => {
     const _seedFacts = seedHeadline(subject);
     if (_seedFacts) { if (subject.beds == null) subject.beds = 2; if (subject.baths == null) subject.baths = 1;
       if (!(subject.sqft > 0)) subject.sqft = 888; }
+    /* Assumed 1 bath BEFORE cache/headline lock too: the cache-hit
+       lock judged exact3 against baths=null and withheld a stampable
+       Indy set (only assumed fact, shown assumed). */
+    if (subject.beds != null && subject.beds > 0 && (subject.baths == null || subject.baths <= 0)) {
+      subject.baths = 1; subject.bathsAssumed = true;
+    }
     const headlineRecEarly = troyEdit ? null : await headlineGet(event, subject).catch(() => null);
     const establishedEarly = troyEdit ? null : establishedFor(headlineRecEarly, opts.systemArv, room, subject, opts.systemArvProvenance);
     if (establishedEarly && establishedEarly.arv > 0 && !(opts.systemArv > 0))
       opts.systemArv = Math.round(establishedEarly.arv);
-    const hit = troyEdit ? null : await compsCacheGet(event, subject);
+    let hit = troyEdit ? null : await compsCacheGet(event, subject);
+    /* Non-stampable same-day freeze must not block a surface now
+       feeding >=3 exact verified sales: recompute; a stampable
+       result supersedes the cached screen read in compsCacheSet. */
+    if (hit && hit.stampable !== true &&
+        sales.filter((r) => r.exactMatch && !r.excluded && !r.distressed).length >= 3) hit = null;
     if (hit) { // same-day first read wins ONLY after headline lock + legal refresh
       let lockedHit = await lockCachedPayload(event, subject, hit, opts, room);
       try { const lc = await listingCacheGet(event, subject);
@@ -1838,7 +1898,8 @@ exports.handler = async (event) => {
         verify: (det.verify || []).concat(['Established headline stands in Analyze — never withheld when an in-thread headline exists.']) });
       det.anchorCount = det.best3.length;
     }
-    if (det.best3 && det.best3.length && !det.ownedFallback && !det.poolDerived) await anchorPoolSet(event, subject, det.best3); /* round11 pool anchors stay market-pool only */
+    if (det.best3 && det.best3.length && !det.ownedFallback && !det.poolDerived &&
+        anchorSetQuality(subject, det).exact3) await anchorPoolSet(event, subject, det.best3); /* exact3 only: a thin/low set must never poison the per-property pool */
     /* P0 headline persistence ONLY exact3 (>=3 exact T0/T1 anchors)
        or Troy explicit edit. Thin/pool/close-match/appraised/prior
        NEVER headline, NEVER stamp. */
