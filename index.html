@@ -7722,7 +7722,9 @@ function ccFetchTimeout(url, opts, ms){
   const ctrl = new AbortController();
   const timer = setTimeout(function(){ try{ ctrl.abort(); }catch(e){} }, ms);
   const merged = Object.assign({}, opts, { signal: ctrl.signal });
-  return fetch(url, merged).finally(function(){ clearTimeout(timer); });
+  /* Round4: do NOT clear on headers — a hung body read (r.json())
+     after fast headers was unbounded. Abort at ms bounds both. */
+  return fetch(url, merged);
 }
 function ccIsTimeoutErr(e){ return !!(e && (e.name === 'AbortError' || e.ccTimeout)); }
 async function runQuickOffer(){
@@ -7737,10 +7739,34 @@ async function runQuickOffer(){
   // Default listing status to not-listed if not set (user can override)
   const st = document.getElementById('compListStatus');
   if(st && !st.value) st.value = 'not-listed';
+  /* Round4 overall deadline: serial legs (Realie + canonical +
+     retry) each bounded still summed >65s blank live. At 25s the
+     card paints plain Retry (never blank); the load keeps running
+     and overwrites with numbers when it lands. */
+  var qoSettled = false;
+  var qoWatchdog = setTimeout(function(){
+    if(qoSettled) return;
+    var qoResW = document.getElementById('qoResult');
+    if(qoResW && (!qoResW.innerHTML.trim() || qoResW.style.display === 'none')){
+      qoResW.style.display = 'block';
+      qoResW.innerHTML = '<div style="border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px">'
+        + '<div style="font-weight:800">Still loading comps for this address…</div>'
+        + '<div style="color:var(--muted);margin-top:4px">The comp load is taking longer than 25 seconds. Numbers will fill in here when it lands, or tap Run again.</div>'
+        + '<div style="margin-top:10px"><button class="btn small primary" onclick="runQuickOffer()">⚡ Run again</button></div></div>';
+    }
+    var gbW = document.getElementById('geminiCompsBox');
+    if(gbW && !gbW.innerHTML.trim()){
+      gbW.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px">'
+        + '<div style="font-weight:800">Verified comps still loading…</div>'
+        + '<div style="margin-top:10px"><button class="btn small primary" onclick="loadCompsForAddress()">↻ Retry comps</button></div></div>';
+    }
+    if(status) status.textContent = 'Still loading — numbers or Retry above.';
+  }, (typeof window !== 'undefined' && window.__ccQuickOfferWatchdogMs) || 25000);
   try{ await loadCompsForAddress(); }
   catch(e){ if(typeof console !== 'undefined' && console.warn) console.warn('Quick Offer load failed:', e); }
+  qoSettled = true; clearTimeout(qoWatchdog);
   if(status) status.textContent = '';
-  updateQuickOfferResult();
+  try{ updateQuickOfferResult(); }catch(e){ if(typeof console !== 'undefined' && console.warn) console.warn('Quick Offer render failed:', e); }
   /* Never blank: a gated/failed/timed-out load leaves a plain reason
      + one-tap Run again in the card itself (calcComp's gates clear
      the card during the load; this post-load state is the truth). */
@@ -8155,7 +8181,7 @@ function renderCompWarnBar(){
 function compPickAvg(){
   const picked = compPickedRows();
   if(!picked.length) return 0;
-  return Math.round(picked.reduce((s,r)=>s+(r.adjustedAmount != null ? r.adjustedAmount : r.amount),0)/picked.length); /* appraiser widened tier: sqft-adjusted exact price (Dec 9) */
+  return Math.round(picked.reduce((s,r)=>s+((r.adjustedAmount != null && r.adjustedAmount >= 0.5*r.amount && r.adjustedAmount <= 1.5*r.amount) ? r.adjustedAmount : r.amount),0)/picked.length); /* round4 poisoned adjusted never prices */ /* appraiser widened tier: sqft-adjusted exact price (Dec 9) */
 }
 /* Best-3 card (approved demo look, Oct 29): the system's top 3 filter-best
    rows with a one-line reason each, composed from REAL row data only — never
@@ -8174,7 +8200,7 @@ function renderCompBest3(){
     if(r.date) parts.push('sold ' + fmtDate(r.date));
     return parts.join(' · ') || 'recorded sale';
   };
-  const avg = Math.round(best.reduce((s,r)=>s+Number(r.adjustedAmount != null ? r.adjustedAmount : r.amount),0)/best.length);
+  const avg = Math.round(best.reduce((s,r)=>s+Number((r.adjustedAmount != null && r.adjustedAmount >= 0.5*r.amount && r.adjustedAmount <= 1.5*r.amount) ? r.adjustedAmount : r.amount),0)/best.length);
   const exactN = (compBedBathMatch && compBedBathMatch.matched != null) ? compBedBathMatch.matched : best.length;
   let html = '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px">'
     + '<div style="font-weight:800;font-size:13px;margin-bottom:8px">⭐ ' + (compAppraiserFallback ? ((compAppraiserFallback.closeMatch || compAppraiserFallback.subjectBedBathUnknown) ? 'Close-match estimate — subject bed/bath unknown, adjusted, NOT exact, starred three used for the math (LOW confidence)' : 'Appraiser fallback picks — closest bed/bath, adjusted, NOT exact, starred three used for the math (LOW confidence)') : (best.length >= 3 ? 'Exact matches — starred three used for the math' : 'Exact matches found — ' + exactN + ' of 3 needed, MAO/LAO withheld')) + (compHeadlineArv>0 ? ' <span style="color:var(--muted);font-weight:400;font-size:12px">· headline ARV $' + compHeadlineArv.toLocaleString() + ' stands; picks average hidden (context only, NOT ARV)</span>' : ' <span style="color:var(--muted);font-weight:400;font-size:12px">· picks average (context only, NOT ARV) $' + avg.toLocaleString() + (best.length < 3 ? ' (screen only)' : '') + (listed ? ' · reference only' : '') + '</span>') + '</div>';
@@ -9174,9 +9200,9 @@ async function runGeminiComps(){
               sqft: compSubjectSqft, isLot: !!compSubjectIsLot,
               apn: (compDetailData && compDetailData.property && compDetailData.property.apn) || null,
               county: (compDetailData && compDetailData.property && compDetailData.property.county) || null },
-            sales: sales, repairs: geminiRepairs, systemArv: arvNow, systemArvProvenance: (window.PropertyIntelligence&&window.PropertyIntelligence.seedHeadline&&window.PropertyIntelligence.seedHeadline(addr))?'seed-exact3':(compExact3Stampable?'exact3':null),
+            sales: sales, repairs: geminiRepairs, budgetMs: 14000, systemArv: arvNow, systemArvProvenance: (window.PropertyIntelligence&&window.PropertyIntelligence.seedHeadline&&window.PropertyIntelligence.seedHeadline(addr))?'seed-exact3':(compExact3Stampable?'exact3':null),
           }),
-        }, 22000).then(r => r.json().catch(() => null));
+        }, 16000).then(r => r.json().catch(() => null)); /* round4 serial budget */
         /* Dec 12 Carolyn blank: retry ONCE automatically before error —
            but ONLY a fast failure. Retrying a slow/timed-out canonical
            leg doubled the hang (26s function limit x2 + Realie =
@@ -9721,7 +9747,7 @@ async function loadCompsForAddressInner(retryAttempt){
         ['propertyType', gapFill(prSubject ? prSubject.propertyType : null, leadFacts ? leadFacts.propertyType : null)]
       ];
       factParams.forEach(([k, v]) => { if(v != null && v !== '') reUrl += '&' + k + '=' + encodeURIComponent(v); });
-      const reResp = await ccFetchTimeout(reUrl, {}, 18000);
+      const reResp = await ccFetchTimeout(reUrl, {}, 12000); /* round4 serial budget */
       if(reResp.ok){
         rj = await reResp.json();
         if(rj && rj.property){
@@ -11761,8 +11787,14 @@ function pipelineStripRender(){
   zone.innerHTML = h;
 }
 var ccStripGen = 0;
+var ccStripInFlight = null;
 async function renderPipelineStrip(fresh){
   if(!ccEl('pipelineStripZone')) return;
+  /* Round4: renderExtras re-fires on every saveState/showPage; each
+     call gen-bumped and spawned a parallel 3-attempt scan sequence
+     server-side, and concurrent scans clobbered checkpoints so the
+     board never converged. Join the in-flight load instead. */
+  if(ccStripInFlight && !ccStrip.board) return ccStripInFlight;
   var gen = ++ccStripGen;
   ccStrip.loading = true;
   try{ pipelineStripRender(); }catch(e){ /* a render fault must not kill the fetch below */ }
@@ -11782,7 +11814,7 @@ async function renderPipelineStrip(fresh){
      bounded at 10s. */
   var wantFresh = fresh === true && !!ccStrip.board;
   var delays = (typeof window !== 'undefined' && Array.isArray(window.__ccStripRetryDelays))
-    ? window.__ccStripRetryDelays : [1500, 3000];
+    ? window.__ccStripRetryDelays : [4000, 9000, 18000]; /* spaced wider than one server scan so checkpoint resume converges */
   var pBoard = (async function(){
     var lastErr = null;
     for(var attempt = 0; attempt <= delays.length; attempt++){
@@ -11810,7 +11842,7 @@ async function renderPipelineStrip(fresh){
     if(typeof console !== 'undefined' && console.warn) console.warn('Today\'s Pipeline board load failed:', lastErr);
     ccStrip.boardError = (lastErr && lastErr.name === 'AbortError') ? 'timed out after 30s'
       : (lastErr && (lastErr.status === 401 || lastErr.status === 403)) ? 'not signed in — sign in and tap Retry'
-      : 'the pipeline board did not answer cleanly';
+      : 'the pipeline board did not answer cleanly' + (lastErr && lastErr.message ? ' (' + String(lastErr.message).slice(0, 120) + ')' : '');
     try{ pipelineStripRender(); }catch(e){}
   })();
   var pStats = (typeof ccFetchTimeout === 'function' ? ccFetchTimeout('/.netlify/functions/cc-conversations-api?action=stats', { credentials:'include' }, 10000) : fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials:'include' }))
@@ -11826,7 +11858,8 @@ async function renderPipelineStrip(fresh){
       ccStrip.statsError = null;
       try{ pipelineStripRender(); }catch(e){}
     }).catch(function(){ if(gen === ccStripGen){ ccStrip.statsError = 'unavailable'; try{ pipelineStripRender(); }catch(e){} } });
-  await Promise.all([pBoard, pStats]);
+  ccStripInFlight = Promise.all([pBoard, pStats]);
+  try{ await ccStripInFlight; } finally { if(gen === ccStripGen) ccStripInFlight = null; }
   if(gen !== ccStripGen) return;
   ccStrip.loading = false;
   if(ccStrip.board && !ccStrip.loadedAt) ccStrip.loadedAt = new Date().toISOString();
