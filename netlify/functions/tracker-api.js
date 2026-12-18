@@ -344,7 +344,12 @@ async function indexRemove(s, id) {
 }
 function markManual(d, fields) {
   d.manualFields = Array.isArray(d.manualFields) ? d.manualFields : [];
-  for (const f of fields) if (!d.manualFields.includes(f)) d.manualFields.push(f);
+  d.manualFieldAt = (d.manualFieldAt && typeof d.manualFieldAt === 'object') ? d.manualFieldAt : {};
+  const now = new Date().toISOString();
+  for (const f of fields) {
+    if (!d.manualFields.includes(f)) d.manualFields.push(f);
+    d.manualFieldAt[f] = now;
+  }
 }
 async function loadDeal(s, id) {
   if (!id) return null;
@@ -416,6 +421,10 @@ async function adminCreateDeal(s, body) {
   if (body.emdStatus !== undefined && EMD_STATUSES.includes(cleanStr(body.emdStatus, 40))) {
     deal.emdStatus = cleanStr(body.emdStatus, 40);
   }
+  markManual(deal, ['city', 'state', 'zip', 'seller', 'market', 'titleKey', 'contractPrice',
+    'emdAmount', 'contractDate', 'closingDate', 'apn', 'legalDescription', 'assigneeName',
+    'assigneeTotal', 'titleFileNumber', 'notes', 'emdStatus']
+    .filter((f) => deal[f] !== null && deal[f] !== undefined && deal[f] !== '' && deal[f] !== 'not due'));
   closingTracker.inferDealState(deal);
   await writeJson(s, dealKey(deal.id), deal);
   await indexAdd(s, deal.id);
@@ -427,6 +436,7 @@ async function adminUpdateDeal(s, body) {
   if (!id) return bad('Missing id.');
   const d = await loadDeal(s, id);
   if (!d) return notFound('Deal not found.');
+  const beforeEdit = JSON.parse(JSON.stringify(d));
   if (body.address !== undefined) {
     const a = cleanStr(body.address, 200);
     if (!a) return bad('Address cannot be empty.');
@@ -453,7 +463,12 @@ async function adminUpdateDeal(s, body) {
     d.titleKey = tk;
     Object.assign(d, resolveTitle(m, tk));
   }
-  markManual(d, Object.keys(body).filter((k) => k !== 'id' && k !== 'action'));
+  // Manual = actually changed by hand (Dec 18 round 2): the edit
+  // form resubmits EVERY field, and marking them all manual froze a
+  // stale EMD $1,000 against the signed assignment's $2,000 forever.
+  // Unchanged carried-through values stay syncable.
+  markManual(d, Object.keys(body).filter((k) => k !== 'id' && k !== 'action' &&
+    JSON.stringify(d[k] == null ? null : d[k]) !== JSON.stringify(beforeEdit[k] == null ? null : beforeEdit[k])));
   // Explicit evidence edits move stages both ways: a closing date
   // entered by hand schedules closing (clearing it unchecks); a
   // title file number entered by hand opens title.

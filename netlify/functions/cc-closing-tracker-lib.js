@@ -191,6 +191,43 @@ function extractClosingDate(doc) {
   }
   return null;
 }
+// EMD amount from a signed assignment record (Dec 18 round 2 live
+// fail: tracker showed $1,000 confirmed, actual signed EMD $2,000).
+// Structured keys first (every spelling the creators use), then the
+// rendered contract text — the signed paper itself. The assignment
+// template reads "deposit $2,000.00 (or agreed amount: $X)": the
+// agreed amount X is the deal's EMD when present.
+function extractEmdAmount(doc) {
+  if (!doc) return null;
+  const a = doc.assignment || {};
+  for (const v of [a.assignee_emd, a.assigneeEmd, a.emd, a.emd_amount, a.emdAmount,
+    a.earnest_money, a.earnestMoney, doc.emdAmount, doc.emd_amount, doc.emd]) {
+    const n = money(v);
+    if (n) return n;
+  }
+  const text = String(doc.contractText || '');
+  let m = /deposit\s+\$([\d,]+(?:\.\d{2})?)\s*\(or agreed amount:\s*\$?([\d,]+(?:\.\d{2})?)\)/i.exec(text);
+  if (m) return money(m[2]) || money(m[1]);
+  m = /earnest money deposit \(emd\)[^$\n]{0,80}\$([\d,]+(?:\.\d{2})?)/i.exec(text);
+  if (m) return money(m[1]);
+  m = /\bemd\b[^$\n]{0,60}\$([\d,]+(?:\.\d{2})?)/i.exec(text);
+  if (m) return money(m[1]);
+  m = /deposit (?:an earnest money deposit of|the sum of|\$)?\s*\$([\d,]+(?:\.\d{2})?)/i.exec(text);
+  if (m) return money(m[1]);
+  return null;
+}
+// Manual-wins, temporal: a hand edit made AFTER the assignment
+// signed wins; a value carried on the deal from before signing (or
+// frozen by the old mark-every-field-manual edit save, which left
+// no per-field timestamp) does not block the signed paper.
+function manualAfter(deal, field, iso) {
+  if (!isManual(deal, field)) return false;
+  const at = deal.manualFieldAt && deal.manualFieldAt[field];
+  if (!at) return false; // legacy over-mark, no proof of a hand edit
+  const t = Date.parse(at);
+  const ref = Date.parse(iso || '');
+  return !Number.isNaN(t) && (Number.isNaN(ref) || t > ref);
+}
 // Title evidence carried on a contract/title record: file number or
 // title-order/opened stamps, in structured fields, doc events, or
 // notes. A named title company alone is NOT proof title opened.
@@ -466,8 +503,18 @@ async function syncContractToTracker(trackerStore, doc, opts) {
       fillBlank(deal, 'assigneeName', cleanStr(a.assignee_name, 200) || sellerNames);
       fillBlank(deal, 'assigneeTotal', money(a.assignee_total_price) || money(doc.price));
     }
-    const emd = money(a.assignee_emd);
-    if (emd && !isManual(deal, 'emdAmount')) { if (wins && sellersDone) deal.emdAmount = emd; else fillBlank(deal, 'emdAmount', emd); if (deal.emdStatus === 'not due' && !stageDone(deal, 'emd')) deal.emdStatus = 'due'; }
+    const emd = extractEmdAmount(doc);
+    if (emd && sellersDone && wins && !manualAfter(deal, 'emdAmount', incomingAt)) {
+      // Winning signed assignment is the EMD record: it supersedes a
+      // stale pre-signing amount ($1,000 carried on the deal vs the
+      // signed $2,000). A hand edit after signing still wins above.
+      deal.emdAmount = emd;
+      if (Array.isArray(deal.manualFields)) deal.manualFields = deal.manualFields.filter((f) => f !== 'emdAmount');
+      if (deal.emdStatus === 'not due' && !stageDone(deal, 'emd')) deal.emdStatus = 'due';
+    } else if (emd && !isManual(deal, 'emdAmount')) {
+      fillBlank(deal, 'emdAmount', emd);
+      if (deal.emdStatus === 'not due' && !stageDone(deal, 'emd')) deal.emdStatus = 'due';
+    }
     // Closing date: assignment.original_closing_date is human-form
     // ("January 5, 2027") — parse every explicit form, plus the
     // rendered closing sentence. Winning assignment supersedes a
@@ -510,6 +557,6 @@ module.exports = {
   AUTO_STAGES, parseAddress, normAddr, marketKey, seedAutoMilestones,
   ensureAutoMilestones, setStage, syncContractToTracker, loadAllDeals,
   isTestLike, docIsTest, inferTitleOpened, recordTombstone, loadTombstones,
-  parseDateLoose, extractClosingDate, extractTitleEvidence,
+  parseDateLoose, extractClosingDate, extractTitleEvidence, extractEmdAmount, manualAfter,
   inferDealState, isTestDeal, sortDeals, stageDone,
 };

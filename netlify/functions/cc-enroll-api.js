@@ -16,6 +16,15 @@
 //   GET  ?action=list                            every enrollment
 //                                                record, normalized
 //                                                for the Contacts table
+//   GET  ?action=list&limit=&offset=             one newest-first page
+//                                                (+ totalKeys/nextOffset;
+//                                                &facets=1 adds all-tags
+//                                                counts from the server)
+//   GET  ?action=list&q=&tag=&limit=&offset=     server-side search /
+//                                                tag filter over EVERY
+//                                                record (q matches tag
+//                                                names too), paged the
+//                                                same way (+ matchedTotal)
 //   POST {action:'tag', phone, add:[], remove:[]}  tag writes on the
 //                                                record (same store
 //                                                the engine reads, so
@@ -320,8 +329,19 @@ async function allRecordKeys(s) {
     (a < b ? -1 : 1));
   const capped = sorted.slice(0, LIST_CAP);
   capped.etags = etags;
+  // Dec 18, 2026 (round 2 — Troy live: Contacts showed 10,010 partial
+  // rows, tag filter only "All tags", tag search 0): the unpaged
+  // 10,000-row list response outgrew the function response limit, so
+  // the CRM list never landed and the page fell back to tag-less
+  // thread rows. The list is paged now (limit/offset) and tag/search
+  // run server-side over allKeys, so callers need every key (and its
+  // etag, for the 304) — not just the capped slice. `keys` keeps its
+  // old capped meaning for existing callers/tests.
+  sorted.etags = etags;
   return {
     keys: capped,
+    allKeys: sorted,
+    etags,
     totalKeys: sorted.length,
     truncated: sorted.length > LIST_CAP,
   };
@@ -337,12 +357,54 @@ async function allRecordKeys(s) {
 // Dec 18: cap is 10,000 newest-first; the etag covers exactly the
 // capped key set served, so truncation changes the etag too.
 const recordEtagCache = new Map(); // key -> {etag, json}
-function listEtagOf(keys) {
+function listEtagOf(keys, salt) {
   const etags = keys.etags || {};
   if (!keys.length || keys.some((k) => !etags[k])) return '';
   const h = crypto.createHash('sha256');
+  // Salt = the query shape (page offset/limit, q/tag, facets): two
+  // different views of the same book must never share an etag, or a
+  // 304 could answer one view with another view's cached body.
+  h.update(String(salt || '') + '|');
   for (const k of keys) h.update(k + ':' + etags[k] + ';');
   return '"contacts-' + h.digest('hex').slice(0, 24) + '"';
+}
+// Server-side Contacts search/tag match (Dec 18, 2026 round 2): the
+// page used to filter only the rows it had loaded, so a tag whose
+// rows fell outside the loaded slice searched to 0 — and the search
+// haystack never included tag names at all. q matches name / phone
+// digits / email / address / market / stage / TAG NAMES; tag is an
+// exact case-insensitive tag match (same rule as the page filter).
+function contactMatchesQuery(rec, q, tag) {
+  const tags = Array.isArray(rec.tags) ? rec.tags.map((t) => String(t)) : [];
+  if (tag && !tags.some((t) => t.trim().toLowerCase() === tag)) return false;
+  if (!q) return true;
+  const hay = [rec.name, rec.firstName, rec.lastName, rec.businessName, rec.phone,
+    rec.email, rec.address1 || rec.address, rec.city, rec.state,
+    rec.postalCode || rec.zip, rec.market, rec.stage || rec.status,
+    tags.join(' ')].join(' ').toLowerCase();
+  if (hay.includes(q)) return true;
+  const qd = q.replace(/\D/g, '');
+  return qd.length >= 4 && String(rec.phone || '').replace(/\D/g, '').includes(qd);
+}
+// All-tags facet counts over the whole book (Dec 18, 2026 round 2):
+// the tag dropdown used to be built from loaded rows only, so a
+// partial load showed "All tags" and nothing else. Counts are exact
+// over every record scanned; tag spelling keeps its first-seen form.
+function tagFacetsOf(records) {
+  const byLower = new Map();
+  for (const rec of records) {
+    const seen = new Set();
+    for (const t of (Array.isArray(rec.tags) ? rec.tags : [])) {
+      const name = String(t).trim();
+      const lower = name.toLowerCase();
+      if (!name || seen.has(lower)) continue;
+      seen.add(lower);
+      const hit = byLower.get(lower);
+      if (hit) hit.count += 1;
+      else byLower.set(lower, { tag: name, count: 1 });
+    }
+  }
+  return [...byLower.values()].sort((a, b) => a.tag.toLowerCase() < b.tag.toLowerCase() ? -1 : 1);
 }
 async function loadRecordCached(s, key, etags) {
   const etag = (etags || {})[key] || '';
@@ -517,30 +579,80 @@ exports.handler = async (event) => {
         const found = rec ? [normalizeContact(rec)].filter((n) => n && n.key) : [];
         return ok({ contacts: found, count: found.length });
       }
-      const { keys, totalKeys, truncated } = await allRecordKeys(s);
-      const listEtag = listEtagOf(keys);
+      // Paged + server-filtered list (Dec 18, 2026 round 2 — Troy
+      // live: 10,010 partial rows, tag filter only "All tags", tag
+      // search 0). Root cause: the single unpaged response carried
+      // up to LIST_CAP (10,000) normalized records and outgrew the
+      // function response limit, so the CRM list never landed; the
+      // page rendered tag-less thread rows (10,000 thread cap + 10
+      // leads) and both the tag dropdown and search ran over that
+      // partial set — and the search haystack excluded tag names.
+      // Now: limit/offset pages (newest first), q/tag matched on the
+      // server over EVERY record, &facets=1 returns all-tags counts.
+      // No limit = the old whole-list behavior (capped, truncated
+      // reported) for any caller that still asks that way.
+      // Credit diet preserved: the etag covers exactly the key set
+      // the answer depends on (the page, or the whole book for a
+      // q/tag/facets answer) plus the query salt, an unchanged book
+      // answers 304 before any record read, and record reads stay
+      // etag-cached 60-wide.
+      const { keys, allKeys, totalKeys } = await allRecordKeys(s);
+      const q = cleanStr(params.q || (body && body.q) || '', 200).toLowerCase();
+      const tag = cleanStr(params.tag || (body && body.tag) || '', 80).toLowerCase();
+      const wantFacets = String(params.facets || '') === '1';
+      const rawLimit = params.limit != null ? Number(params.limit) : null;
+      const limit = rawLimit == null || !Number.isFinite(rawLimit)
+        ? null : Math.min(2000, Math.max(1, Math.floor(rawLimit)));
+      const offset = Math.max(0, Math.floor(Number(params.offset) || 0));
+      const filtered = !!(q || tag);
+      const scanAll = filtered || wantFacets;
+      // Keys whose etags prove this exact answer is unchanged.
+      const etagKeys = scanAll ? allKeys : (limit == null ? keys : allKeys.slice(offset, offset + limit));
+      const salt = 'q=' + q + '&tag=' + tag + '&facets=' + (wantFacets ? 1 : 0) +
+        '&limit=' + (limit == null ? 'all' : limit) + '&offset=' + offset + '&total=' + totalKeys;
+      const listEtag = listEtagOf(etagKeys, salt);
       const listHeaders = { ...JSON_HEADERS, 'Cache-Control': 'private, max-age=0, must-revalidate', ...(listEtag ? { ETag: listEtag } : {}) };
       const inm = (event.headers || {})['if-none-match'] || (event.headers || {})['If-None-Match'] || '';
       if (listEtag && inm === listEtag && event.httpMethod === 'GET') {
         return { statusCode: 304, headers: listHeaders, body: '' };
       }
-      // Parallel reads (Nov 28, 2026): the old sequential loop did
-      // one Blobs read per record — 274 sequential reads was the ~20s
-      // Contacts stall. Dec 18, 2026: list up to LIST_CAP records,
-      // but unchanged records come from the etag cache (credit diet)
-      // and reads run 60 in flight; the sort below restores
-      // newest-first order.
-      const contacts = [];
-      for (let i = 0; i < keys.length; i += 60) {
-        const chunk = keys.slice(i, i + 60);
-        const recs = await Promise.all(chunk.map((k) => loadRecordCached(s, k, keys.etags)));
-        for (const rec of recs) {
-          const n = normalizeContact(rec);
-          if (n && n.key) contacts.push(n);
+      async function loadKeys(ks) {
+        const out = [];
+        for (let i = 0; i < ks.length; i += 60) {
+          const chunk = ks.slice(i, i + 60);
+          const recs = await Promise.all(chunk.map((k) => loadRecordCached(s, k, allKeys.etags)));
+          for (const rec of recs) if (rec && rec.key) out.push(rec);
         }
+        return out;
       }
+      let matchedTotal = null;
+      let facets = null;
+      let pageRecs;
+      let nextOffset = null;
+      let truncated = false;
+      if (scanAll) {
+        const all = await loadKeys(allKeys);
+        if (wantFacets) facets = tagFacetsOf(all);
+        const matched = filtered ? all.filter((rec) => contactMatchesQuery(rec, q, tag)) : all;
+        matchedTotal = matched.length;
+        const page = limit == null ? matched.slice(0, LIST_CAP) : matched.slice(offset, offset + limit);
+        truncated = limit == null && matched.length > LIST_CAP;
+        nextOffset = limit != null && offset + page.length < matched.length ? offset + page.length : null;
+        pageRecs = page;
+      } else if (limit == null) {
+        pageRecs = await loadKeys(keys);
+        truncated = totalKeys > LIST_CAP;
+      } else {
+        const pageKeys = allKeys.slice(offset, offset + limit);
+        pageRecs = await loadKeys(pageKeys);
+        nextOffset = offset + pageKeys.length < totalKeys ? offset + pageKeys.length : null;
+      }
+      const contacts = pageRecs.map(normalizeContact).filter((n) => n && n.key);
       contacts.sort((a, b) => (b.enrolledAt || b.updatedAt || 0) - (a.enrolledAt || a.updatedAt || 0));
-      return { statusCode: 200, headers: listEtag && event.httpMethod === 'GET' ? listHeaders : JSON_HEADERS, body: JSON.stringify({ contacts, count: contacts.length, totalKeys, truncated }) };
+      const payload = { contacts, count: contacts.length, totalKeys, truncated, nextOffset };
+      if (matchedTotal != null) payload.matchedTotal = matchedTotal;
+      if (facets) payload.facets = { tags: facets };
+      return { statusCode: 200, headers: listEtag && event.httpMethod === 'GET' ? listHeaders : JSON_HEADERS, body: JSON.stringify(payload) };
     }
 
     if (action === 'tag' || action === 'note' || action === 'update' || action === 'delete') {
@@ -765,6 +877,8 @@ exports.handler = async (event) => {
 exports._test = {
   normalizeContact,
   allRecordKeys,
+  contactMatchesQuery,
+  tagFacetsOf,
   LIST_CAP,
   appendNoteToThread,
   lastManualAtOf,

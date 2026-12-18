@@ -353,7 +353,10 @@ function publicDocument(doc) {
       // Paula prefill heal (Dec 18 audit): a legacy doc with a blank
       // buyer signer name rendered a BLANK one-tap name field. The
       // Buyer/Assignor line is always Paula Thomas — never blank.
-      name: cleanStr(s.name, 160) || (s.role === 'buyer' ? BUYER_SIGNER_NAME : ''),
+      name: (s.role === 'buyer' || s.role === 'assignor') &&
+        (!cleanStr(s.name, 160) || /^\{\{.*\}\}$/.test(cleanStr(s.name, 160)) ||
+         /^(buyer|assignor|authorized representative|fitness lead machine llc)$/i.test(cleanStr(s.name, 160)))
+        ? BUYER_SIGNER_NAME : cleanStr(s.name, 160),
       status: s.status,
       signedDate: s.signedDate || '', signedAt: s.signedAt || '',
       signatureDataUrl: s.status === 'signed' ? (s.signatureDataUrl || '') : '',
