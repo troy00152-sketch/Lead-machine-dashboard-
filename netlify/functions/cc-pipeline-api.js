@@ -373,7 +373,11 @@ async function loadRecords(event) {
       queue(async () => {
         let r;
         try { r = await readRecord(s, e.key); }
-        catch (err) { if (isParseError(err)) { unreadable++; return 'unreadable'; } failed++; return 'failed'; }
+        catch (err) {
+          if (isParseError(err)) { unreadable++; return 'unreadable'; }
+          try { r = await readRecord(s, e.key); } /* one retry: a single throttled read must not 503 the board */
+          catch (err2) { if (isParseError(err2)) { unreadable++; return 'unreadable'; } failed++; return 'failed'; }
+        }
         if (!r.value) { plan.dirty = true; return 'gone'; } // deleted between listing and read
         const summary = summarize(r.value, e.key);
         plan.records.set(e.key, summary);
@@ -391,15 +395,19 @@ async function loadRecords(event) {
       queue(async () => {
         let r;
         try { r = await readRecord(s, k); }
-        catch (err) { if (isParseError(err)) { unreadable++; return 'unreadable'; } failed++; return 'failed'; }
+        catch (err) {
+          if (isParseError(err)) { unreadable++; return 'unreadable'; }
+          try { r = await readRecord(s, k); }
+          catch (err2) { if (isParseError(err2)) { unreadable++; return 'unreadable'; } failed++; return 'failed'; }
+        }
         if (r.value) out.push(r.value);
         return 'ok';
       });
     }
     return out;
   }
-  const enrollPlan = bigStore('enrollments', enrollS, enrollList, enrollSnap, 'board-scan-enrollments', summarizeEnrollment);
-  const threadPlan = bigStore('threads', convS, threadList, threadSnap, 'board-scan-threads', summarizeThread);
+  /* Round4: small stores first — queued after ~30k big-store reads
+     they were first skipped/failed at the deadline every scan. */
   const appointments = smallStore(apptS, ((apptIdx && Array.isArray(apptIdx.ids)) ? apptIdx.ids : [])
     .map((id) => (String(id).startsWith('appt-') ? String(id) : 'appt-' + id)));
   const docs = smallStore(signS, docList.map((e) => e.key));
@@ -407,6 +415,8 @@ async function loadRecords(event) {
   const emailLoi = smallStore(emailS, emailList.map((e) => e.key));
   const mailLoi = smallStore(mailS, mailList.map((e) => e.key));
   const ccOffers = smallStore(offersS, offerList.map((e) => e.key));
+  const enrollPlan = bigStore('enrollments', enrollS, enrollList, enrollSnap, 'board-scan-enrollments', summarizeEnrollment);
+  const threadPlan = bigStore('threads', convS, threadList, threadSnap, 'board-scan-threads', summarizeThread);
 
   let saving = null;
   async function checkpoint() {
@@ -415,8 +425,15 @@ async function loadRecords(event) {
       for (const plan of [enrollPlan, threadPlan]) {
         if (!plan.dirty || !Object.keys(plan.snapRecords).length) continue;
         plan.dirty = false;
-        try { await writeJson(stageS, plan.snapKey, { v: SNAPSHOT_V, at: Date.now(), records: plan.snapRecords }); }
-        catch (e) { plan.dirty = true; } // a failed checkpoint never fails an exact scan
+        try {
+          /* Round4: merge, never whole-snapshot overwrite — concurrent
+             instances checkpointing only their own subset regressed
+             each other's progress and the scan never converged. */
+          const existing = await readSnapshot(stageS, plan.snapKey).catch(() => null);
+          const merged = Object.assign({}, (existing && existing.records) || {}, plan.snapRecords);
+          await writeJson(stageS, plan.snapKey, { v: SNAPSHOT_V, at: Date.now(), records: merged });
+          plan.snapRecords = merged;
+        } catch (e) { plan.dirty = true; console.warn('[cc-pipeline] checkpoint write failed', plan.snapKey, e && e.message); }
       }
     })().finally(() => { saving = null; });
     return saving;
@@ -438,7 +455,9 @@ async function loadRecords(event) {
   await checkpoint();
   const skipped = results.filter((r) => r === 'skipped').length + (tasks.length - settled);
   if (failed || skipped > 0) {
-    throw new Error('pipeline scan incomplete (' + (skipped > 0 ? skipped + ' reads past the time budget' : failed + ' reads failed') +
+    throw new Error('pipeline scan incomplete (skipped=' + skipped + ' failed=' + failed +
+      ' settled=' + settled + '/' + tasks.length +
+      ' enroll=' + enrollPlan.records.size + ' threads=' + threadPlan.records.size +
       '; progress saved, next load resumes)');
   }
   if (unreadable) truncated.unreadable = unreadable;
@@ -730,7 +749,7 @@ async function buildBoard(event, opts) {
     throw e;
   }
   memCache = { at: nowMs, payload };
-  try { await writeJson(stageS, 'board-cache', memCache); } catch (e) {}
+  try { await writeJson(stageS, 'board-cache', memCache); } catch (e) { console.warn('[cc-pipeline] board-cache write failed', e && e.message); }
   return payload;
 }
 // Small-store guard for follow-ups: signed/closed/manual-blocked
@@ -803,8 +822,12 @@ exports.handler = async (event) => {
         source: str(body.source) || 'command-center-offer',
       });
       if (!out.ok) return json(400, { error: 'That offer could not be recorded (' + (out.reason || 'unknown') + ').' });
-      memCache = null;
-      try { await writeJson(makeStore('cc-deal-stages', event), 'board-cache', { at: 0, payload: null }); } catch (e) {}
+      /* Round4: never null the stale board — a write invalidates
+         freshness (at:0) but the last good payload must survive
+         to serve stale when the next scan cannot finish. */
+      if (memCache && memCache.payload) memCache = { at: 0, payload: memCache.payload };
+      try { const bs = makeStore('cc-deal-stages', event); const old = await readJson(bs, 'board-cache');
+        await writeJson(bs, 'board-cache', { at: 0, payload: (old && old.payload) || (memCache && memCache.payload) || null }); } catch (e) { console.warn('[cc-pipeline] board-cache invalidate failed', e && e.message); }
       return json(200, { ok: true, key: out.key, deduped: !!out.deduped });
     }
     if (action === 'move') {
@@ -819,8 +842,9 @@ exports.handler = async (event) => {
       else doc.overrides[key] = { stageId, at: nowFn(), by: ccAuth.userId ? ccAuth.userId(event) : 'troy' };
       doc.updatedAt = nowFn();
       await writeJson(s, 'overrides', doc);
-      memCache = null;
-      try { await writeJson(s, 'board-cache', { at: 0, payload: null }); } catch (e) {}
+      if (memCache && memCache.payload) memCache = { at: 0, payload: memCache.payload };
+      try { const old = await readJson(s, 'board-cache');
+        await writeJson(s, 'board-cache', { at: 0, payload: (old && old.payload) || (memCache && memCache.payload) || null }); } catch (e) { console.warn('[cc-pipeline] board-cache invalidate failed', e && e.message); }
       return json(200, { ok: true, dealId: key, stageId });
     }
     return json(400, { error: 'Unknown action.' });

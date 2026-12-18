@@ -959,6 +959,13 @@ function cachePayloadValid(v) {
   const amts = (v.best3 || []).map(a => +a.amount).filter(x => x > 0).sort((x, y) => x - y);
   if (amts.length >= 3 && amts[amts.length - 1] > 1.45 * amts[0] &&
       +v.arv <= amts[0] && amts[0] < 0.5 * medianNum(amts)) return false;
+  /* Round4 Hillside: poisoned payload rebuilt its range around
+     $22,075 (arvLow=arv) so range check passed, anchors $143-190k.
+     ARV below half the anchor-sale median, or any adjustedAmount
+     outside 0.5-1.5x its sale, is poison — recompute, never serve. */
+  if (amts.length && +v.arv < 0.5 * medianNum(amts)) return false;
+  if ((v.best3 || []).some(a => a.adjustedAmount != null && +a.amount > 0 &&
+      !(a.adjustedAmount >= 0.5 * a.amount && a.adjustedAmount <= 1.5 * a.amount))) return false;
   return true;
 }
 async function compsCacheGet(event, subject) {
@@ -1136,17 +1143,35 @@ function adjustPoolRead(subject, det, appraisedValue, county) {
   const rawArv = weightedP40(adj0.map(x => ({ amount: x.r.amount, beds: x.a.beds, baths: x.a.baths, sqft: x.a.sqft, date: x.a.date, distance: x.a.distance })), subject);
   let arv = rawArv; const notes = [];
   if (adj0.some(x => x.r.amount !== x.a.amount)) notes.push('sqft/bed/bath-adjusted to this house');
-  if (appraised > 0 && appraised < arv) {
-    arv = Math.round(Math.sqrt(arv * appraised));
+  /* Round4 Hillside live $22,075: county appraised ~$3.1k (land/
+     partial record) geometric-reconciled $156k verified sales to
+     distressed money and manufactured adjustedAmount at 0.15x
+     AFTER the round3 ingest discard. County appraised is not
+     market value: it may only nudge inside a sane band vs the
+     verified-sale read (0.25-1.5x; Birmingham county reads ~0.44x
+     sales legitimately, Hillside poison was 0.02x) and never
+     below 0.65x the sale read. Outside the band it is a
+     partial/wrong record — ignored, labeled, sales stand. */
+  const appraisedSane = appraised > 0 && rawArv > 0 &&
+    appraised >= 0.25 * rawArv && appraised <= 1.5 * rawArv;
+  if (appraised > 0 && !appraisedSane)
+    notes.push('county appraised $' + Math.round(appraised).toLocaleString() +
+      ' outside sane band vs verified sales — not used, sale prices stand');
+  if (appraisedSane && appraised < arv) {
+    arv = Math.max(Math.round(Math.sqrt(arv * appraised)), Math.round(rawArv * 0.65));
     notes.push('reconciled toward county appraised $' + Math.round(appraised).toLocaleString());
-  } else if (appraised > 0 && appraised > arv && !specsKnown) {
+  } else if (appraisedSane && appraised > arv && !specsKnown) {
     arv = Math.min(Math.round(Math.sqrt(arv * appraised)), Math.round(rawArv * 1.15));
     notes.push('specs unavailable — reconciled toward county appraised $' + Math.round(appraised).toLocaleString() + ' (geometric, capped)');
   }
   if (!notes.length) notes.push('IDENTICAL-POOL RISK — no differentiation input (subject specs/county appraised unavailable); raw verified pool anchor, may match other houses in this ZIP');
   const scale = rawArv > 0 ? arv / rawArv : 1;
   const adj = adj0.map(({a, r}) => {
-    const adjustedAmount = Math.round(r.amount * scale);
+    /* Round4: adjustedAmount manufactured here must obey the same
+       0.5-1.5x sale-price band as fed rows — outside it, raw sale. */
+    let adjustedAmount = Math.round(r.amount * scale);
+    if (!(adjustedAmount >= 0.5 * a.amount && adjustedAmount <= 1.5 * a.amount))
+      adjustedAmount = Math.round(a.amount);
     const adjNotes = r.notes.concat(scale !== 1 ? ['county-appraised reconciliation'] : [])
       .concat(!specsKnown && !(appraised > 0) ? ['IDENTICAL-POOL RISK: no differentiation input'] : []);
     return Object.assign({}, a, { adjustedAmount, adjustmentNotes: adjNotes,
@@ -1154,8 +1179,11 @@ function adjustPoolRead(subject, det, appraisedValue, county) {
         (adjNotes.length ? adjNotes.join(', ') : notes.join('; ')) + ')' });
   });
   const amts = adj.map(a => a.adjustedAmount).sort((x, y) => x - y);
-  return Object.assign({}, det, { arv, arvLow: arv, identicalPoolRisk: !specsKnown && !(appraised > 0), differentiationInput: specsKnown ? 'subject specs' : (appraised > 0 ? 'county appraised' : null),
-    arvHigh: Math.max(arv, amts[amts.length - 1]), best3: adj, poolAdjusted: true,
+  /* Round4: headline inside its own anchor range, always. Range is
+     the adjusted anchor span; arv clamped into it. */
+  arv = Math.max(amts[0], Math.min(amts[amts.length - 1], arv));
+  return Object.assign({}, det, { arv, arvLow: amts[0], identicalPoolRisk: !specsKnown && !(appraised > 0), differentiationInput: specsKnown ? 'subject specs' : (appraisedSane ? 'county appraised' : null),
+    arvHigh: amts[amts.length - 1], best3: adj, poolAdjusted: true,
     countyAppraisedValue: appraised || null,
     basis: (det.basis || 'verified market pool') + ' \u2014 ' + notes.join('; ') +
       ', LOW close-match, NOT stamped',
@@ -1385,7 +1413,9 @@ function weightedP40(anchors, subject) {
   /* P0 reconciliation: weighted 40th percentile of adjusted
      prices, clamped in-range. Not lowest anchor, not average.
      Deterministic: sort amount, then address tie-break. */
-  const rows = (anchors || []).map(a => ({ amt: Math.round(+(a.adjustedAmount != null ? a.adjustedAmount : a.amount) || 0),
+  const rows = (anchors || []).map(a => ({ amt: Math.round(+((a.adjustedAmount != null && +a.amount > 0 &&
+      a.adjustedAmount >= 0.5 * a.amount && a.adjustedAmount <= 1.5 * a.amount)
+      ? a.adjustedAmount : a.amount) || 0), /* round4: poisoned adjusted never prices */
       w: anchorWeight(subject, a), addr: String(a.address || '') }))
     .filter(r => r.amt > 0).sort((x, y) => (x.amt - y.amt) || x.addr.localeCompare(y.addr));
   if (!rows.length) return null;
@@ -2182,4 +2212,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { ENGINE_VERSION, canonicalIdentity, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { ENGINE_VERSION, cachePayloadValid, canonicalIdentity, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
