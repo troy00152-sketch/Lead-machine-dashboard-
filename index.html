@@ -8283,9 +8283,23 @@ async function geocodeCompAddress(query){
 /* Geocode comp rows missing coordinates, ~1.1s apart (Nominatim policy),
    re-rendering the map as pins land. Fire-and-forget: safe to call right
    after any comps load. Never touches the subject. */
+function mergeCanonicalAnchorsToMap(d){
+  /* Realie capped => compRows empty, but canonical county/Gemini anchors
+     (d.best3) exist. Map must use them — pins always, never empty. */
+  const anchors=(d&&d.best3)||[]; if(!anchors.length) return 0;
+  const have=new Set(compRows.map(r=>String(r.address||'').toLowerCase()));
+  let added=0;
+  anchors.forEach(a=>{ if(!a||!a.address||!(+a.amount>0))return;
+    const k=String(a.address).toLowerCase(); if(have.has(k))return; have.add(k);
+    compRows.push({address:a.address,amount:+a.amount,date:a.date||null,beds:a.beds??null,baths:a.baths??null,sqft:a.sqft||null,distance:a.distance??null,latitude:a.latitude??a.lat??null,longitude:a.longitude??a.lng??a.lon??null,exactMatch:true,kind:'best',source:a.source||'canonical anchor'});
+    if(compPicks.indexOf(a.address)<0) compPicks.push(a.address); added++; });
+  if(added){ renderCompList(); renderCompMap({fit:true}); geocodeMissingCompRows(); }
+  return added;
+}
 function geocodeMissingCompRows(){
-  if(compGeocodeRunning) return;
+  if(compGeocodeRunning){ setTimeout(geocodeMissingCompRows,1300); return; }
   const missing = compRows.filter(r => (r.latitude == null || r.longitude == null) && r.address);
+  if((compSubjectLat==null||compSubjectLng==null)&&compLoadedAddr) missing.unshift({address:compLoadedAddr,_subject:true});
   if(!missing.length) return;
   compGeocodeRunning = true;
   let done = 0;
@@ -8302,7 +8316,7 @@ function geocodeMissingCompRows(){
       if(cur !== compLoadedAddr) break;
       const q = String(r.address || '').trim();
       const hit = await geocodeCompAddress(q);
-      if(hit){ r.latitude = hit.latitude; r.longitude = hit.longitude; }
+      if(hit){ if(r._subject){ compSubjectLat=hit.latitude; compSubjectLng=hit.longitude; } else { r.latitude = hit.latitude; r.longitude = hit.longitude; } }
       tick();
       await compGeocodeDelay(1100);   // Nominatim: max 1 request/second
     }
@@ -8950,6 +8964,7 @@ async function runGeminiComps(){
     /* MLS listing read (Dec 11, 2026 — RentCast OFF, Gemini live search):
        LISTED only on exact-address gate server-side; no-hit / not-checked
        never reads clear. */
+    mergeCanonicalAnchorsToMap(d); /* pins from canonical anchors even if Realie capped */
     const listingLine = geminiListingLineHtml(geminiListingState && geminiListingState.addr === addr ? geminiListingState.li : null);
     const best = (d.best3 || []).map((b, i) =>
       '<div style="padding:4px 0;font-size:13px"><strong>⭐ #' + (i + 1) + ' ' + esc(b.address) + '</strong> — <b>' + money(b.amount) + '</b>'
