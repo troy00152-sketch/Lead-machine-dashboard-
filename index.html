@@ -8385,7 +8385,7 @@ function toggleCompPick(i){
   compExact3Stampable = compPickedCount() >= 3;
   const arvEl = document.getElementById('compARV');
   if(compHeadlineArv>0 && arvEl) arvEl.value = compHeadlineArv; /* picks avg = screen context only */
-  else if(avg && arvEl) arvEl.value = avg;
+  /* picks avg context only — ARV field only canonical server/Troy */
   renderCompList();
   calcComp();
   stampLeadCompCount(); /* a pick change re-backs the lead's ARV count */
@@ -8632,6 +8632,24 @@ function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linked
   // (feed photo kept when there is one). Runs after render so the
   // house photo shows immediately when coverage exists.
   if (sv.photos.length && galleryGid) compStreetViewCheck(sv.metaLoc, galleryGid);
+  /* County legal/APN merge (Indy detail blank while Analyze found):
+     free county GIS fills blank APN/legal/owner on this card too. */
+  if ((!prop.apn || !prop.legalDescription) && showAddr && !renderCompSubjectCard._countyFor) {
+    renderCompSubjectCard._countyFor = showAddr;
+    const _parts = showAddr.split(',').map(x=>x.trim());
+    const _tail = _parts.slice(1).join(' ');
+    const _sz = _tail.match(/\b([A-Z]{2})\b\s*(\d{5})?/i);
+    const _q = new URLSearchParams({ street: _parts[0]||'', city: _parts[1]||'', state: _sz?_sz[1]:'', zip: (_sz&&_sz[2])||'' });
+    fetch('/.netlify/functions/cc-county-legal?' + _q.toString()).then(r=>r.json()).then(cl=>{
+      renderCompSubjectCard._countyFor = null;
+      if (cl && cl.found && cl.legal) {
+        const merged = Object.assign({}, prop, { apn: cl.apn || prop.apn, legalDescription: cl.legal,
+          owner1: prop.owner1 || cl.owner || '' });
+        if (merged.apn !== prop.apn || merged.legalDescription !== prop.legalDescription)
+          renderCompSubjectCard(merged, typedAddr, matchedAddr, unavailable, linkedProperties);
+      }
+    }).catch(()=>{ renderCompSubjectCard._countyFor = null; });
+  }
 }
 /* ── Linked Properties (Nov 4, Troy: "some sellers mite have more then one
    house") — shows other properties owned by the same owner, via
@@ -9643,7 +9661,7 @@ async function loadCompsForAddressInner(retryAttempt){
       compHeadlineArv = Math.round(headlineArv); arvEl.value = compHeadlineArv;
       if(msg) msg.textContent += ' Headline lock — established ARV $' + compHeadlineArv.toLocaleString() +
         ' stands on every surface; fresh $' + Math.round(avg).toLocaleString() + ' starred average is screen-only context, NOT stamped.';
-    } else if(avg && arvEl && compExact3Stampable) arvEl.value = avg;
+    } /* exact3 avg never fills ARV — canonical server weighted-p40 fills via runGeminiComps */
     else if(arvEl && !compExact3Stampable && !(headlineArv > 0)) arvEl.value = ''; /* screen-only set never leaves a stamped-looking ARV in the field */
     renderCompList();
     calcComp();

@@ -88,28 +88,33 @@ const PROVIDERS = {
   nc: {
     county: null, source: 'NC parcels via NC OneMap (services.nconemap.gov) NC1Map_Parcels',
     url: 'https://services.nconemap.gov/secure/rest/services/NC1Map_Parcels/MapServer/1/query',
-    outFields: 'parno,legdecfull,ownname,siteadd,scity,szip,mailadd,mcity,mstate,mzip,cntyname',
+    outFields: 'parno,legdecfull,ownname,siteadd,scity,szip,mailadd,mcity,mstate,mzip,cntyname,parval,subdivisio',
     where: (q, query) => {
       const city = escSql(String((query && query.city) || '').toUpperCase().trim());
       const zip = String((query && query.zip) || '').replace(/\D/g, '').slice(0, 5);
       const NC_COUNTY={greenville:'Pitt',kinston:'Lenoir',washington:'Beaufort',pantego:'Beaufort'}; const county = escSql(String((query && query.county) || NC_COUNTY[String((query&&query.city)||'').toLowerCase().trim()] || '').replace(/\s+county$/i, '').trim());
-      let w = `UPPER(siteadd) LIKE '${q.num} %${q.core}%'`;
-      if (county) w += ` AND UPPER(cntyname)='${county.toUpperCase()}'`;
-      /* OneMap scity/szip are NULL on many county parcels (live
-         Dec 17: 108 N Dover Kinston + 770 Swindell Pantego both
-         exact parcels, scity/szip null) — requiring them made
-         exact legal/APN NOT FOUND. Null/blank passes the query;
-         exactMatch + ambiguity guard still protect the result. */
-      if (city) w += ` AND (scity IS NULL OR TRIM(scity)='' OR UPPER(TRIM(scity))='${city}')`;
+      /* Dec 17 Garrie Moore root causes, verified live OneMap:
+         (1) standardized queries REJECT TRIM() — "Unable to
+         complete operation" on every form that used it;
+         (2) Pitt siteadd is "1701 BROOK HAVEN DR" (two words)
+         vs lead "Brookhaven", scity/szip NULL county-wide.
+         Subsequence LIKE matches spaced/unspaced street names;
+         exactMatch (space-insensitive) + county guard protect. */
+      const subseq = (q.name && q.name.length ? q.name.join('') : q.core).split('').join('%');
+      const countySql = county ? ` AND UPPER(cntyname)='${county.toUpperCase()}'` : '';
+      let w = `UPPER(siteadd) LIKE '${q.num} %${subseq}%'${countySql}`;
+      if (city) w += ` AND (scity IS NULL OR scity='' OR UPPER(scity) LIKE '${city}%')`;
       if (zip) w += ` AND (szip IS NULL OR szip='' OR szip='${zip}')`;
-      const forms=[w]; if(county||city){ let w2=`UPPER(siteadd) LIKE '${q.num} %${q.core}%'`; if(county) w2+=` AND UPPER(TRIM(cntyname))='${county.toUpperCase()}'`; forms.push(w2); } return forms;
+      const forms=[w, `UPPER(siteadd) LIKE '${q.num} %${subseq}%'${countySql}`];
+      return [...new Set(forms)];
     },
     /* parno now arrives county-prefixed ("37013_5668-46-3822"):
        strip the prefix so APN matches the county form. */
     parse: a => ({ apn: (clean(a.parno) || '').replace(/^\d+_/, '') || null, legal: clean(a.legdecfull), owner: clean(a.ownname),
       mailing: [clean(a.mailadd), clean(a.mcity), clean(a.mstate), clean(a.mzip)].filter(Boolean).join(', ') || null,
       address: clean(a.siteadd), city: clean(a.scity), zip: clean(a.szip),
-      county: clean(a.cntyname) ? clean(a.cntyname) + ' County, NC' : null }),
+      county: clean(a.cntyname) ? clean(a.cntyname) + ' County, NC' : null,
+      subdivision: clean(a.subdivisio), appraisedValue: +a.parval > 0 ? Math.round(+a.parval) : null }),
   },
 };
 
@@ -183,7 +188,7 @@ function exactMatch(rec, q, query, opts) {
     if (DIRS.has(t) || Object.values(SUFFIXES).includes(t)) continue;
     recName.push(t);
   }
-  if (recName.join(' ') !== q.name.join(' ')) return false;
+  if (recName.join('') !== q.name.join('')) return false; /* BROOK HAVEN == BROOKHAVEN (Pitt) */
   const qzip = String((query && query.zip) || '').replace(/\D/g, '').slice(0, 5);
   const rzip = String(rec.zip || '').replace(/\D/g, '').slice(0, 5);
   if (!(opts && opts.ignoreZip) && qzip && rzip && qzip !== rzip) return false;
@@ -338,7 +343,7 @@ async function lookup(query, fetchFn, event) {
       if (store && cacheKey) { try { await store.setJSON(cacheKey, seeded); } catch (e) {} }
       return seeded;
     }
-    return { found: false, legal: 'NOT FOUND', apn: null, county: prov.county, source: prov.source,
+    return { found: false, legal: 'NOT FOUND', apn: null, county: prov.county || (query.county ? query.county + ' County, ' + (query.state || 'NC') : null), source: prov.source,
       status: 'NOT FOUND in ' + prov.source + (lastErr ? ' (' + lastErr + ')' : '') + ' — never invented; verify county assessor/recorder before contract' };
   }
   if (uniq.length > 1 && (new Set(uniq.map(r => r.legal)).size > 1 || new Set(uniq.map(r => r.apn)).size > 1))
@@ -355,7 +360,7 @@ async function lookup(query, fetchFn, event) {
     beds: r.beds || null, baths: r.baths || null, sqft: r.sqft || null,
     subdivision: r.subdivision || null, retrievedAt: new Date().toISOString(),
     zip: r.zip || null, zipMismatch: zipMismatch || null,
-    status: 'FOUND — ' + prov.source +
+    status: 'FOUND — ' + prov.source + (r.subdivision && r.legal === r.subdivision ? '; county legal field is subdivision-only — lot/block from deed/plat required before contract' : '') +
       (zipMismatch ? '; county ZIP ' + zipMismatch.countyZip + ' differs from lead ZIP ' +
         zipMismatch.queryZip + ' (unique exact street/city parcel)' : '') +
       '; verify vs recorded deed/title before contract (GIS is not title proof)' };

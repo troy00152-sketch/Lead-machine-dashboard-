@@ -845,7 +845,7 @@ function normApn(v) {
   const a = String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   return /\d/.test(a) && a.length >= 5 ? a : '';
 }
-const ENGINE_VERSION = 'p0-2'; /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
+const ENGINE_VERSION = 'p0-3'; /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
 const COUNTY_BY_CITY = { 'birmingham-al':'jefferson','jacksonville-fl':'duval','indianapolis-in':'marion',
   'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort' };
 function canonicalIdentity(subject) {
@@ -859,8 +859,12 @@ function canonicalIdentity(subject) {
   const rawAddr = String((subject && subject.address) || '');
   const zip = (rawAddr.match(/\b(\d{5})(?:-\d{4})?\b/) || [])[1] || String((subject && subject.zip) || '').slice(0,5);
   const raw = rawAddr.toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g, ' ');
-  const parts = raw.split(',').map((x) => x.trim()).filter(Boolean)
+  let parts = raw.split(',').map((x) => x.trim()).filter(Boolean)
     .filter((x) => !/^(usa|united states|united states of america)$/.test(x));
+  if (parts.length === 1) { /* no-comma surface form joins comma form */
+    const m = parts[0].match(/^(.+?\b(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|way|ter|cir))\s+([a-z ]+?)\s+(nc|sc|fl|al|in|ga|oh|ky|tn|va|tx)$/i);
+    if (m) parts = [m[1], m[2], m[3]];
+  }
   const normPart = (x) => String(x||'').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
     .map((t) => SUFFIX[t] || DIR[t] || t).join('-');
   const street = normPart(parts[0] || '');
@@ -882,8 +886,8 @@ function compsCacheKeys(subject, now) {
   const id = canonicalIdentity(subject || {});
   const day = etDay(now);
   const keys = [];
-  if (id.street && id.city) keys.push('v12:' + ENGINE_VERSION + ':' + day + ':' + id.base + ':' + id.facts);
-  else if (id.street) keys.push('v12:' + ENGINE_VERSION + ':' + day + ':' + id.street + '-' + id.zip + '-' + id.county + ':' + id.facts);
+  if (id.street && id.city) keys.push('v12:' + ENGINE_VERSION + ':' + day + ':' + id.base); /* ONE canonical result: surface facts never split identity (Garrie Run vs Analyze) */
+  else if (id.street) keys.push('v12:' + ENGINE_VERSION + ':' + day + ':' + id.street + '-' + id.zip + '-' + id.county);
   if (id.apn) keys.push('v12:' + ENGINE_VERSION + ':' + day + ':apn-' + id.apn + '-' + id.county); /* parcel alias joins surfaces; Elizabeth APNs differ */
   return keys;
 }
@@ -949,7 +953,7 @@ function propertyKeys(subject, prefix) {
     if (id.street && id.city) keys.push(prefix + ENGINE_VERSION + ':' + id.base);
     if (id.apn) keys.push(prefix + ENGINE_VERSION + ':apn-' + id.apn + '-' + id.zip + '-' + id.county);
   } else {
-    if (id.street && id.city) keys.push(prefix + ENGINE_VERSION + ':' + id.base + ':' + id.facts);
+    if (id.street && id.city) keys.push(prefix + ENGINE_VERSION + ':' + id.base);
     if (id.apn) keys.push(prefix + ENGINE_VERSION + ':apn-' + id.apn + '-' + id.county);
   }
   return keys;
@@ -1148,7 +1152,7 @@ async function headlineSet(event, subject, rec) {
 }
 function anchorSetQuality(subject, det) {
   const anchors = (det && det.best3) || [];
-  const widened = anchors.some(a => a.widenedArea || a.widenedTime);
+  const widened = det && det.tier != null ? det.tier >= 2 : anchors.some(a => a.widenedArea || a.widenedTime); /* tier-stop truth over pass flags */
   const specsKnown = subject && subject.beds != null && subject.baths != null;
   const exact3 = !!(anchors.length >= 3 && specsKnown && !widened && anchors.every(a =>
     Number(a.beds) === Number(subject.beds) && Number(a.baths) === Number(subject.baths) &&
@@ -1696,7 +1700,9 @@ exports.handler = async (event) => {
       opts.systemArv = Math.round(establishedEarly.arv);
     const hit = troyEdit ? null : await compsCacheGet(event, subject);
     if (hit) { // same-day first read wins ONLY after headline lock + legal refresh
-      const lockedHit = await lockCachedPayload(event, subject, hit, opts, room);
+      let lockedHit = await lockCachedPayload(event, subject, hit, opts, room);
+      try { const lc = await listingCacheGet(event, subject);
+        if (lc && lc.listing) lockedHit = Object.assign({}, lockedHit, { listing: lc.listing }); } catch (e) {}
       const repC = lockedHit.isLot ? 0 : repairs;
       const mathC = offerMath(lockedHit.arv, repC);
       return json(200, corsHeaders, Object.assign({}, lockedHit, { cached: true, sharedCache: true, repairs: repC, mao: mathC.mao, lao: mathC.lao, spread: mathC.spread, tier: mathC.tier, tierLabel: mathC.tierLabel }));
@@ -1866,7 +1872,7 @@ exports.handler = async (event) => {
         legalStatus: (cl && cl.status) || 'NOT FOUND — never invented; pull county assessor/recorder before contract',
         appraisedValue: (cl && cl.appraisedValue) || null },
       isLot, repairs: repairsEff, excluded: [], distressedRead: '', unsafe: '', read: det.headlineHeld ? 'Headline lock: established ARV stands; fresh set shown as screen-only context, nothing stamped.' : det.closeMatchThin ? 'Close-match thin: ' + det.anchorCount + ' verified anchor(s), LOW — numbers to work off, hand-check before offering.' : det.thin ? 'Thin: fewer than 3 exact verified sold anchors — prior ARV stands.' : 'Verified sold anchors, weighted p40 ARV of adjusted verified anchors.',
-      listing: { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' },
+      listing: { status: 'checking', listed: false, label: 'Checking listing…' },
       mao: math.mao, lao: math.lao, spread: math.spread, tier: math.tier, tierLabel: math.tierLabel,
       note: det.thin ? 'Thin read — do not stamp new ARV/MAO.' : 'Deterministic verified comps.',
       geminiCreditState: creditState, geminiUsed: !!groundingModel, arvSource: groundingModel ? 'gemini-anchors-owned-math' : (det.ownedFallback ? 'owned-fallback' : 'owned-deterministic'), countyAppraisedValue: (cl && cl.appraisedValue) || null,
@@ -1874,6 +1880,7 @@ exports.handler = async (event) => {
       stampable: !!det.stampable, headlineProvenance: det.headlineProvenance || null,
       rejectedPriorArv: opts.rejectedPriorArv || null, llmNumeric: false,
       sharedCache: true, cached: false }, det);
+    try { const lc = await listingCacheGet(event, subject); if (lc && lc.listing) payload.listing = lc.listing; } catch (e) {}
     payload.cachedAt = Date.now();
     payload.anchorPool = det.best3 || [];
     const cacheRes = await compsCacheSet(event, subject, payload);
