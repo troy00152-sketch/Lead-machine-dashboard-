@@ -991,7 +991,7 @@ function ccToast(msg) {
    has its own bell (#notifBtn/#notifPanel) owned by that page. */
 var ccNotifFlags = [];
 var ccNotifResolvedFlags = [];
-var ccNotifMeta = { loadedAt: null, error: null, busy: null, everLoaded: false };
+var ccNotifMeta = { loadedAt: null, error: null, busy: null, everLoaded: false, readAllArmed: false };
 /* ONE owner of open/closed (Dec 10, 2026 — Refresh closed the panel
    on Troy's phone). The old code let three things fight over it: the
    panel re-render replaced the clicked Refresh button mid-click, so
@@ -1207,7 +1207,9 @@ function renderCcNotifPanel() {
   html += '<div class="ccn-tools">' +
     (flags.length
       ? '<button type="button" class="ccn-btn" data-ccn-readall="1"' + (busy ? ' disabled' : '') + '>' +
-        (busy === 'readall' ? '<span class="ccn-spin">↻</span> Clearing…' : '✓ Mark all read (' + flags.length + ')') + '</button>'
+        (busy === 'readall' ? '<span class="ccn-spin">↻</span> Clearing…'
+          : ccNotifMeta.readAllArmed ? 'Tap again to mark all ' + flags.length + ' read — they move to Resolved'
+          : '✓ Mark all read (' + flags.length + ')') + '</button>'
       : '<span style="font-size:12px;color:#7a9cc6">All clear.</span>') +
     '</div>';
   if (!ccNotifMeta.everLoaded && !ccNotifMeta.error) {
@@ -1236,6 +1238,7 @@ function renderCcNotifPanel() {
 function ccNotifPanelOpen() { return ccNotifIsOpen === true; }
 function closeCcNotifPanel() {
   ccNotifIsOpen = false;
+  ccNotifMeta.readAllArmed = false;
   var p = document.getElementById('ccNotifPanel');
   if (p) { p.hidden = true; p.classList.add('hidden'); }
 }
@@ -1296,7 +1299,16 @@ async function ccNotifMarkAllRead() {
     String(f.id || '').split(',').forEach(function (id) { if (id.trim()) ids.push(id.trim()); });
   });
   if (!ids.length) return;
-  if (!confirm('Mark all ' + ccNotifFlags.length + ' open alerts read? They move to Resolved — no seller message is touched.')) return;
+  /* In-panel two-tap confirm, never native confirm(): native dialogs
+     are auto-cancelled in the cloud browser (PR #123 L16), so Mark
+     all read silently did nothing there. First tap arms, second
+     tap clears; closing the panel disarms. */
+  if (!ccNotifMeta.readAllArmed) {
+    ccNotifMeta.readAllArmed = true;
+    renderCcNotifPanel();
+    return;
+  }
+  ccNotifMeta.readAllArmed = false;
   ccNotifMeta.busy = 'readall';
   renderCcNotifPanel();
   try {
@@ -2503,7 +2515,7 @@ function repairsLabel(rep){
    answer, the panel says the listing was not checked rather than
    calling the house clear. */
 
-/* GEMINI FALLBACK (Dec 14, 2026 live fail): Realie capped and CC
+/* GEMINI FALLBACK (Dec 14, 2026 live fail): Realie hit its limit and CC
    Analyze/Deal Sheet dead-ended "could not run" while Conversations
    had Gemini fallback. Same fallback here: labeled LOW confidence,
    retail best-3 (server guard excludes subject/distressed/fixer),
@@ -2512,7 +2524,7 @@ function repairsLabel(rep){
 async function ccGeminiFallback(addr, reason, subjFacts, listingNote, listed){
   const out=document.getElementById('subjResult');
   const repairs=Number((document.getElementById('subjRepairs')||{}).value||30000);
-  out.innerHTML='<div class="loading">Verified feed unavailable ('+esc(reason||'capped')+') — Gemini live-search fallback reading…</div>';
+  out.innerHTML='<div class="loading">Verified feed unavailable ('+esc(reason||'at its limit')+') — Gemini live-search fallback reading…</div>';
   try{
     let priorArv=null;
     try{const dr=await fetch('/.netlify/functions/cc-dossier-api?address='+encodeURIComponent(addr),{credentials:'include'});
@@ -2545,7 +2557,7 @@ async function ccGeminiFallback(addr, reason, subjFacts, listingNote, listed){
       fetch('/.netlify/functions/cc-dossier-api',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({action:'event',address:addr,type:'underwriting',source:'gemini-fallback',
           title:'Gemini fallback comps — ARV '+fmtMoney(d.arv)+' (LOW confidence)',
-          body:'Verified feed unavailable ('+(reason||'capped')+') · basis '+(d.basis||'renovated retail')+' · '+(listingNote||'listing not checked'),
+          body:'Verified feed unavailable ('+(reason||'at its limit')+') · basis '+(d.basis||'renovated retail')+' · '+(listingNote||'listing not checked'),
           meta:{arv:d.arv,repairs:rep,mao:m.mao>0?m.mao:null,lao:m.lao>0?m.lao:null,
             comps:best.map(function(c){return{address:c.address,amount:c.amount};}),
             range:(d.arvLow&&d.arvHigh)?{low:d.arvLow,high:d.arvHigh}:null,confidence:'low',anchorCount:d.anchorCount,rawArv:d.rawArv||null,priorArv:d.priorArv||null,flaggedJump:!!d.flaggedJump,basis:d.basis||'renovated retail',
