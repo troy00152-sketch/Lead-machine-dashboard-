@@ -8383,18 +8383,22 @@ function renderCompMap(opts){
     compMap.on('dragstart', ()=>{ compMapUserMoved = true; });
   }
   const popupOpts = { maxWidth:320, minWidth:220, autoPan:true, autoPanPaddingTopLeft:[24,80], autoPanPaddingBottomRight:[24,24], keepInView:true };
-  const tileUrl = propMapTiles('satellite');
+  /* PropertyReach-style labeled street/city map by default (Troy Dec 17):
+     place names (Greenwood, Center Grove, surrounding towns), streets and
+     neighborhoods labeled inside the map, big price pins on top.
+     Satellite stays available in the basemap switcher. */
+  const tileUrl = propMapTiles('street');
   if(compMapTileLayer){
-    if(typeof ccImagery !== 'undefined' && ccImagery.applyBaseKind) ccImagery.applyBaseKind(compMap, compMapTileLayer, 'satellite');
+    if(typeof ccImagery !== 'undefined' && ccImagery.applyBaseKind) ccImagery.applyBaseKind(compMap, compMapTileLayer, 'street');
     else compMapTileLayer.setUrl(tileUrl);
   }
   else{
     compMapTileLayer = L.tileLayer(tileUrl, {
-      attribution: (typeof ccImagery !== 'undefined' && ccImagery.TILES) ? ccImagery.TILES.satellite.attribution : '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       maxZoom: 19
     }).addTo(compMap);
     if(typeof ccImagery !== 'undefined' && ccImagery.addBasemapSwitcher){
-      ccImagery.addBasemapSwitcher(compMap, compMapTileLayer, { defaultKind: 'satellite' });
+      ccImagery.addBasemapSwitcher(compMap, compMapTileLayer, { defaultKind: 'street' });
       ccImagery.watchPopups(compMap);
     }
   }
