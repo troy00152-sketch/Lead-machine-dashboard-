@@ -6876,6 +6876,7 @@ let compMapMarkers = [];
 let compMapCluster = null;
 let compMapCircle = null;
 let compMapFitAddr = '';
+let compMapFitSig = '';
 let compMapUserMoved = false;
 let compMapCentered = false;
 let compSubjectLat = null;
@@ -8322,7 +8323,7 @@ function geocodeMissingCompRows(){
   let done = 0;
   const tick = ()=>{
     done++;
-    renderCompMap({preserveView:true});   // pins land as they resolve; never snap user's zoom
+    renderCompMap({fitPending:true});   // pins land as they resolve; frame grows to keep every pin inside the circle (dragged view still respected)
     const note = document.getElementById('compMapNote');
     if(note && done < missing.length) note.textContent = 'Locating comps on map… (' + done + ' of ' + missing.length + ') · ' + note.textContent;
   };
@@ -8338,7 +8339,7 @@ function geocodeMissingCompRows(){
       await compGeocodeDelay(1100);   // Nominatim: max 1 request/second
     }
     compGeocodeRunning = false;
-    renderCompMap();   // final note text reflects any still-pinless rows
+    renderCompMap({fit:true});   // final frame: subject + circle + ALL landed pins inside it
   })();
 }
 function compMapRunHouse(addr){
@@ -8451,23 +8452,29 @@ function renderCompMap(opts){
       + '<div style="margin-top:6px">' + aerialLinkHtml(r.address || '', num(r.latitude), num(r.longitude)) + '</div>'
       + '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(r.address || '', num(r.latitude), num(r.longitude)) + lidarLinkHtml(r.address || '', num(r.latitude), num(r.longitude)) + truliaLinkHtml(r.address || '') + countyGisLinkHtml(num(r.latitude), num(r.longitude)) + '</div>'
       + '</div>', popupOpts);
-    compMapMarkers.push(m); bounds.extend([num(r.latitude), num(r.longitude)]); hasPin = true;
+    compMapMarkers.push(m); if(!useSeed || r.subjectSeed) bounds.extend([num(r.latitude), num(r.longitude)]); hasPin = true;
   });
   /* Circle around the subject enclosing ALL pinned sold comps
      (Troy: show all the comps in the circle around Hillside). */
+  let circleRadiusM = 0;
   if(subjLat != null && subjLng != null && typeof L.circle === 'function'){
     let maxM = 1609; /* 1 mile floor */
-    pinned.forEach(r=>{ if(r.subjectSeed) return; const la=num(r.latitude), lo=num(r.longitude); if(la==null||lo==null) return;
+    /* Seed mode: other-market seed houses are NOT Hillside comps — counting
+       them blew the circle across states so no pin sat inside it on screen. */
+    (useSeed ? [] : pinned).forEach(r=>{ const la=num(r.latitude), lo=num(r.longitude); if(la==null||lo==null) return;
       const dLat=(la-subjLat)*111320, dLng=(lo-subjLng)*111320*Math.cos(subjLat*Math.PI/180);
-      maxM = Math.max(maxM, Math.sqrt(dLat*dLat+dLng*dLng)*1.15); });
+      maxM = Math.max(maxM, Math.sqrt(dLat*dLat+dLng*dLng)*1.25 + 150); });
+    circleRadiusM = maxM;
     compMapCircle = L.circle([subjLat, subjLng], { radius:maxM, color:'#ff6b1a', weight:3, fillColor:'#ff6b1a', fillOpacity:0.06 }).addTo(compMap);
-    bounds.extend([subjLat + maxM/111320, subjLng]); bounds.extend([subjLat - maxM/111320, subjLng]);
+    const dLatB = maxM/111320, dLngB = maxM/(111320*Math.max(0.2,Math.cos(subjLat*Math.PI/180)));
+    bounds.extend([subjLat + dLatB, subjLng]); bounds.extend([subjLat - dLatB, subjLng]);
+    bounds.extend([subjLat, subjLng + dLngB]); bounds.extend([subjLat, subjLng - dLngB]);
   }
   if(note){
     const parts = [];
     if(hasPin){
       parts.push(useSeed ? '3638 Hillside Ave SUBJECT — loading ALL its sold comps into the circle around it, big price pins' : (subjLat != null ? 'Subject + ' : '') + pinned.length + ' sold comp pin' + (pinned.length === 1 ? '' : 's') + ' in the circle');
-      if(noCoords) parts.push(noCoords + ' comp row' + (noCoords === 1 ? '' : 's') + ' without coordinates — no pin placed');
+      if(noCoords) parts.push('locating ' + noCoords + ' more comp' + (noCoords === 1 ? '' : 's') + ' — every verified comp pins inside the circle once located');
     }else if(compRows.length){
       parts.push('Map pins need coordinates — the comp feed does not include them yet, so no comp pins can be placed. The list below still works.');
     }else if(useSeed){
@@ -8485,8 +8492,14 @@ function renderCompMap(opts){
      but do not stamp, so the final render frames every pin once. */
   const fitKey = useSeed ? '__seed_indy__' : (compLoadedAddr || '');
   if(fitKey !== compMapFitAddr && !opts.preserveView) compMapUserMoved = false;
+  /* Reframe whenever the pinned set / circle grows (geocode landings,
+     canonical anchors) so ALL verified pins stay inside the framed
+     circle — first-pin fit alone left later pins outside Troy's view.
+     A view Troy dragged himself is never snapped back. */
+  const fitSig = fitKey + '|' + pinned.map(r=>String(r.address||'')+'@'+num(r.latitude)+','+num(r.longitude)).join(';') + '|' + Math.round(circleRadiusM);
   if(hasPin && bounds.isValid()){
-    if(!opts.preserveView && !compMapUserMoved && (opts.fit || fitKey !== compMapFitAddr)){
+    if(!opts.preserveView && !compMapUserMoved && (opts.fit || fitKey !== compMapFitAddr || fitSig !== compMapFitSig)){
+      if(compMap.invalidateSize) compMap.invalidateSize({pan:false});
       /* Default view = Indianapolis framed south through Greenwood /
          Center Grove (Troy Dec 17: PropertyReach look, labels inside).
          NEVER fit the seed pins themselves — they span FL/AL/NC/IN and
@@ -8494,7 +8507,7 @@ function renderCompMap(opts){
          The other seed pins still exist; pan/zoom out to reach them. */
       if(useSeed) compMap.fitBounds(bounds.pad(0.12), { maxZoom:14, padding:[20,20] }); /* Hillside subject + circle frame */
       else compMap.fitBounds(bounds.pad(0.18), { maxZoom:17, padding:[30,30] });
-      if(!opts.fitPending) compMapFitAddr = fitKey;
+      compMapFitAddr = fitKey; if(!opts.fitPending) compMapFitSig = fitSig;
     }
     compMapCentered = true;
   }
