@@ -1283,6 +1283,12 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 <!-- COMPS TAB -->
       <div class="tab-page" id="page-comps">
         <div class="sec-title">📊 Comps</div>
+        <div class="card" style="border:2px solid var(--accent);margin-bottom:16px;padding:10px">
+          <div style="font-weight:900;font-size:20px;margin:2px 2px 8px">🗺️ House Price Map <span style="font-size:13px;color:var(--muted);font-weight:600">— big sold prices · click a house to run its comps</span></div>
+          <div id="compMap" style="height:540px;border-radius:12px;border:1px solid var(--line);margin-bottom:8px;z-index:0"></div>
+          <div id="compMapNote" style="color:var(--muted);font-size:13px;margin-bottom:6px"></div>
+          <div style="font-size:13px;color:var(--muted)"><span style="display:inline-block;background:#ff6b1a;color:#fff;font-weight:900;padding:5px 11px;border-radius:9px">SUBJECT</span> &nbsp;<span style="display:inline-block;background:#2ecc71;color:#fff;font-weight:900;padding:5px 11px;border-radius:9px">⭐ picked comp</span> &nbsp;<span style="display:inline-block;background:#1e8449;color:#fff;font-weight:900;padding:5px 11px;border-radius:9px">$ sold comp</span></div>
+        </div>
         <div class="card" style="border:2px solid var(--accent);margin-bottom:16px"><div style="font-weight:800;font-size:16px">🏠 Property Intelligence — Analyze Property</div><p style="color:var(--muted);font-size:12px">Property · legal description (NOT FOUND if missing, never invented) · sold comps only, ranked · ARV low/est/high · repairs · MAO/LAO. FL / IN / OH first.</p><div style="display:grid;grid-template-columns:2fr 1fr 70px 90px;gap:8px"><input class="field" id="piStreet" placeholder="Street address"><input class="field" id="piCity" placeholder="City"><input class="field" id="piState" placeholder="ST"><input class="field" id="piZip" placeholder="ZIP"></div><div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px"><input class="field" id="piCounty" placeholder="County / APN (optional)"><input class="field" id="piArv" type="number" placeholder="ARV $" oninput="piRecalc()"><input class="field" id="piRepairs" type="number" value="30000" oninput="piRecalc()"></div><button class="btn primary" style="margin-top:10px;font-weight:800" onclick="piAnalyze()">ANALYZE PROPERTY</button><div id="piOut" style="margin-top:12px;font-size:14px;line-height:1.5"></div></div>
 <!-- ⚡ QUICK OFFER: 60-second offer flow -->
         <div class="card" style="border:2px solid var(--accent);margin-bottom:16px">
@@ -1345,9 +1351,6 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
           <div class="sec-title" style="font-size:14px">🏘️ Verified Comps</div>
           <p style="color:var(--muted);font-size:12px;margin:0 0 10px">Live recorded sales for the address above. Pick your best 3 — headline ARV stands; picks average is context only, never ARV. Listed properties show comps reference-only.</p>
           <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><button class="btn primary" id="compLoadBtn" onclick="loadCompsForAddress()">🏘️ Load verified comps</button><span id="compLoadMsg" style="font-size:12px;color:var(--muted)"></span></div>
-          <div class="sec-title" style="font-size:14px">🗺️ Map — comps near the subject</div>
-          <div id="compMap" style="height:320px;border-radius:10px;border:1px solid var(--line);margin-bottom:8px"></div>
-          <div id="compMapNote" style="color:var(--muted);font-size:12px;margin-bottom:6px"></div>
           <div style="font-size:12px;color:var(--muted);margin-bottom:10px">Map key: <span style="display:inline-block;background:#ff6b1a;color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:8px">SUBJECT</span> &nbsp; <span style="display:inline-block;background:#2ecc71;color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:8px">✓ picked comp — in ARV</span> &nbsp; <span style="display:inline-block;background:#1e8449;color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:8px">comp</span> &nbsp; <span style="display:inline-block;background:#e6a200;color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:8px">pending</span></div>
           <div id="compFilterChips" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin:0 0 10px">
             <div><label class="lbl">Property Type</label><select class="field" id="compPropType" onchange="setCompPropType(this.value)"><option value="house">🏠 House</option><option value="land">🌱 Land</option></select></div>
@@ -8232,7 +8235,7 @@ function compMapPriceLabel(amount){
 function priceTagIcon(label, bg){
   return L.divIcon({ className: '', iconSize: [0, 0], iconAnchor: [0, 0],
     html: '<div style="transform:translate(-50%,-100%);text-align:center;line-height:1">'
-      + '<div style="display:inline-block;background:' + bg + ';color:#fff;font-weight:800;font-size:11px;padding:5px 9px;border-radius:8px;border:2px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.45);white-space:nowrap">' + esc(label) + '</div>'
+      + '<div style="display:inline-block;background:' + bg + ';color:#fff;font-weight:900;font-size:18px;padding:8px 13px;border-radius:11px;border:2px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.45);white-space:nowrap">' + esc(label) + '</div>'
       + '<div style="width:10px;height:10px;background:' + bg + ';transform:rotate(45deg);margin:-5px auto 0;border-right:2px solid #fff;border-bottom:2px solid #fff"></div>'
       + '</div>' });
 }
@@ -8299,6 +8302,7 @@ function geocodeMissingCompRows(){
     renderCompMap();   // final note text reflects any still-pinless rows
   })();
 }
+function compMapRunHouse(addr){ if(!addr) return; const q=document.getElementById('qoAddr'); if(q) q.value=addr; const c=document.getElementById('compListAddr'); if(c) c.value=addr; if(compMap) compMap.closePopup(); loadCompsForAddress(); }
 function renderCompMap(){
   const el = document.getElementById('compMap');
   const note = document.getElementById('compMapNote');
@@ -8352,7 +8356,7 @@ function renderCompMap(){
       + '<div>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + (r.distance != null ? ' · ' + Number(r.distance).toFixed(2) + ' mi' : '') + '</div>'
       + '<div>' + (r.beds != null ? r.beds : '—') + 'bd / ' + (r.baths != null ? r.baths : '—') + 'ba' + (r.sqft ? ' · ' + Number(r.sqft).toLocaleString() + ' sqft' : '') + '</div>'
       + '<div>' + (r.date ? fmtDate(r.date) : '') + (picked ? ' · ⭐ Exact match, in ARV' : (r.exactMatch ? ' · Exact bed/bath, not picked' : ' · Not exact — context only')) + '</div>'
-      + compPhotoPopupHtml(compPhotos, r.address, num(r.latitude), num(r.longitude))
+      + compPhotoPopupHtml(compPhotos, r.address, num(r.latitude), num(r.longitude)) + '<div style="margin-top:8px"><button onclick="compMapRunHouse(this.dataset.addr)" data-addr="' + esc(r.address||'') + '" style="background:#1e8449;color:#fff;border:0;border-radius:9px;padding:11px 16px;font-size:15px;font-weight:900;cursor:pointer">🏠 Run comps on this house</button></div>'
       + '<div style="margin-top:6px">' + aerialLinkHtml(r.address || '', num(r.latitude), num(r.longitude)) + '</div>'
       + '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(r.address || '', num(r.latitude), num(r.longitude)) + lidarLinkHtml(r.address || '', num(r.latitude), num(r.longitude)) + truliaLinkHtml(r.address || '') + countyGisLinkHtml(num(r.latitude), num(r.longitude)) + '</div>'
       + '</div>');
@@ -8366,7 +8370,7 @@ function renderCompMap(){
     }else if(compRows.length){
       parts.push('Map pins need coordinates — the comp feed does not include them yet, so no comp pins can be placed. The list below still works.');
     }else{
-      parts.push('Load verified comps to place pins.');
+      parts.push('Search a house below — sold houses around it show here with big prices. Click any house to run its comps.');
     }
     if(listed && compRows.length) parts.push('Reference only — listed property, do not offer.');
     note.textContent = parts.join(' · ');
@@ -8376,7 +8380,7 @@ function renderCompMap(){
      neutral US center instead of Leaflet's default [0,0] view — a
      grey ocean off Africa reads as a broken map (Dec 5, item 12:
      ZIP-less search left a blank grey map with no pins). */
-  else { try{ compMap.setView([39.8283,-98.5795],4); }catch(e){} }
+  else { try{ compMap.setView([39.7684,-86.1581],12); }catch(e){} }
 }
 function toggleCompPick(i){
   const r = compRows[i]; if(!r) return;
