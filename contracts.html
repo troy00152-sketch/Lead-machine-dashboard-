@@ -118,7 +118,8 @@
       <span class="muted">Troy's assignment contract (Dec 15, 2026). Fill the deal + buyer, preview the exact document, create the draft, review it, then send the signing link by text and/or email. Buyer sees total price + $749 admin fee only — never the seller name, seller contract price, or profit. Assignee signer name is prefilled for one-tap signing — no typing. Legal description must render or nothing is created.</span>
       <div class="editgrid">
         <label>End buyer (assignee) name<input id="asg_assignee_name" autocomplete="off"></label>
-        <label>Assignee signer name (one-tap, prefilled)<input id="asg_assignee_signer_name" autocomplete="off"></label>
+        <label>Assignee signer name (one-tap, prefilled from assignee)<input id="asg_assignee_signer_name" autocomplete="off"></label>
+        <label>Assignor signer name (Paula Thomas — one-tap, prefilled)<input id="asg_assignor_signer_name" value="Paula Thomas" autocomplete="off"></label>
         <label>Buyer email<input id="asg_buyer_email" type="email" autocomplete="off"></label>
         <label>Buyer mobile (for text link)<input id="asg_buyer_phone" autocomplete="off"></label>
         <label>Property address<input id="asg_address1" autocomplete="off"></label>
@@ -608,6 +609,27 @@ function fillTokens(text, fields) {
      representative of Fitness Lead Machine LLC — fill her merge
      field too, so a document render never shows a bare token. */
   return out.replace(/\{\{\s*user\.name\s*\}\}/g, 'Paula Thomas');
+}
+/* Paula signer heal (Dec 18, 2026 live fail, round 2): the prior
+   prefill only rendered the Paula textbox when status was exactly
+   'sellers-signed' and only healed an exactly-empty stored name, so
+   on a draft/sent/completed contract (and on the assignment card,
+   which had no Paula field at all) the Paula signer surface was
+   absent/blank live. Every Paula surface now renders prefilled and
+   heals blank/placeholder/token values to Paula Thomas; a real
+   typed edit is left alone (the server still requires Paula). */
+var PAULA_SIGNER_NAME = 'Paula Thomas';
+function paulaSignerNameOf(v) {
+  var n = String(v == null ? '' : v).trim();
+  if (!n) return PAULA_SIGNER_NAME;
+  if (/^\{\{.*\}\}$/.test(n)) return PAULA_SIGNER_NAME;
+  if (/^(buyer|assignor|authorized representative|fitness lead machine llc)$/i.test(n)) return PAULA_SIGNER_NAME;
+  return n;
+}
+function isPaulaSigner(x) {
+  if (!x) return false;
+  if (x.role === 'buyer' || x.role === 'assignor') return true;
+  return /buyer|assignor/i.test(String(x.label || '')) && /fitness lead machine/i.test(String(x.label || ''));
 }
 var NATIVE_PURCHASE_TEMPLATES = [
   'AGREEMENT TO PURCHASE REAL ESTATE FLORIDA',
@@ -1397,6 +1419,7 @@ function templateRowHtml(t) {
     '</tr>';
 }
 function render() {
+  healPaulaSignerFields();
   var rows = document.getElementById('contractRows');
   var shown = filterDocs(allDocs, activeFilter, activeType);
   var counts = docTypeCounts(allDocs);
@@ -1516,13 +1539,19 @@ function detailHtml(d) {
   if (Array.isArray(d.nativeSigners) && d.nativeSigners.length) {
     html += '<div class="section" style="font-size:15px">✍️ Signing fields</div><table class="kv">' +
       d.nativeSigners.map(function (x) {
-        return '<tr><th>' + esc(x.label) + '</th><td>' + esc(String(x.name || '').trim() || (x.role === 'buyer' ? 'Paula Thomas' : '')) + ' — ' + esc(x.status) + (x.signedDate ? ' · date ' + esc(x.signedDate) : ' · date auto-fills on signing') + '</td></tr>';
+        return '<tr><th>' + esc(x.label) + '</th><td>' + esc(isPaulaSigner(x) ? paulaSignerNameOf(x.name) : String(x.name || '').trim()) + ' — ' + esc(x.status) + (x.signedDate ? ' · date ' + esc(x.signedDate) : ' · date auto-fills on signing') + '</td></tr>';
       }).join('') + '</table>';
-    if (String(d.status || '') === 'sellers-signed') {
-      html += '<div class="sendbox"><b>Paula Thomas — Buyer line</b>' +
-        '<p>Seller signatures are complete. Paula — one tap signs. No typing, no drawing, date auto-fills.</p>' +
-        '<label>Signer name (prefilled)<input id="buyerSignerName" value="Paula Thomas" readonly autocomplete="off" style="width:100%;padding:10px;border-radius:8px"></label>' +
-        '<p><button class="btn" id="buyerSignBtn" style="width:100%;padding:18px;font-size:18px">Tap to sign as Paula Thomas</button></p>' +
+    var paulaSigner = null;
+    for (var pi = 0; pi < d.nativeSigners.length; pi++) if (isPaulaSigner(d.nativeSigners[pi])) { paulaSigner = d.nativeSigners[pi]; break; }
+    if (paulaSigner) {
+      var paulaReady = String(d.status || '') === 'sellers-signed';
+      var paulaSigned = paulaSigner.status === 'signed';
+      html += '<div class="sendbox"><b>Paula Thomas — ' + (d.kind === 'assignment' ? 'Assignor' : 'Buyer') + ' line</b>' +
+        '<p>' + (paulaSigned ? 'Paula Thomas has signed this line. Date auto-filled on signing.'
+          : paulaReady ? 'Seller signatures are complete. Paula — one tap signs. No typing, no drawing, date auto-fills.'
+          : 'Reserved for Paula Thomas, Fitness Lead Machine LLC — she signs here, one tap, after the other signatures are complete. No typing, no drawing, date auto-fills.') + '</p>' +
+        '<label>Signer name (prefilled)<input id="buyerSignerName" value="' + esc(paulaSignerNameOf(paulaSigner.name)) + '" autocomplete="off" style="width:100%;padding:10px;border-radius:8px"></label>' +
+        (paulaReady && !paulaSigned ? '<p><button class="btn" id="buyerSignBtn" style="width:100%;padding:18px;font-size:18px">Tap to sign as Paula Thomas</button></p>' : '') +
         '<div class="sendmsg" id="buyerMsg"></div></div>';
     }
   }
@@ -1627,12 +1656,14 @@ function openDetail(kind, id) {
   }
   document.getElementById('listView').style.display = 'none';
   document.getElementById('detailView').style.display = 'block';
+  healPaulaSignerFields();
   window.scrollTo(0, 0);
 }
 function closeDetail() {
   detailDoc = null;
   document.getElementById('detailView').style.display = 'none';
   document.getElementById('listView').style.display = 'block';
+  healPaulaSignerFields();
 }
 /* The confirm panel content for a document send. Pure string
    building (tested) — wireSend only shows it and binds the
@@ -1835,19 +1866,21 @@ function wireBuyerSign(d) {
     try {
       var res = await fetch('/.netlify/functions/cc-contract-sign?action=buyer-sign', {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ confirm: true, documentId: d.id, typedName: 'Paula Thomas', consent: true })
+        body: JSON.stringify({ confirm: true, documentId: d.id, typedName: paulaSignerNameOf((document.getElementById('buyerSignerName') || {}).value), consent: true })
       });
       var data = null; try { data = await res.json(); } catch (e) { data = null; }
       if (!res.ok) throw new Error((data && data.error) || ('Buyer signature failed (HTTP ' + res.status + ').'));
       await loadContracts(true);
       var fresh = null;
       for (var i = 0; i < allDocs.length; i++) { if (String(allDocs[i].id || '') === String(d.id || '')) { fresh = allDocs[i]; break; } }
-      if (fresh) { document.getElementById('detailBody').innerHTML = detailHtml(fresh); wireSend(fresh); wireAssignmentSend(fresh); wireAddendumSend(fresh); wireDeleteDraft(fresh); wireEdit(fresh); wireBuyerSign(fresh); }
+      if (fresh) { document.getElementById('detailBody').innerHTML = detailHtml(fresh); wireSend(fresh); wireAssignmentSend(fresh); wireAddendumSend(fresh); wireDeleteDraft(fresh); wireEdit(fresh); wireBuyerSign(fresh); healPaulaSignerFields(); }
     } catch (e) { btn.disabled = false; msg.className = 'sendmsg err'; msg.textContent = 'Could not sign Buyer line: ' + (e.message || e); }
   });
 }
 function nativeDocShape(x) {
-  var signers = Array.isArray(x.signers) ? x.signers : [];
+  var signers = (Array.isArray(x.signers) ? x.signers : []).map(function (sg) {
+    return isPaulaSigner(sg) ? Object.assign({}, sg, { name: paulaSignerNameOf(sg.name) }) : sg;
+  });
   return {
     id: x.id, name: x.templateName, status: x.status, test: x.test === true,
     createdAt: x.createdAt, updatedAt: x.updatedAt || x.createdAt, viewedAt: x.viewedAt || '',
@@ -1935,6 +1968,8 @@ function asgReadForm() {
   f.buyer_email = (document.getElementById('asg_buyer_email') || {}).value || '';
   f.buyer_phone = (document.getElementById('asg_buyer_phone') || {}).value || '';
   f.market = (document.getElementById('asg_market') || {}).value || '';
+  if (!String(f.assignee_signer_name || '').trim()) f.assignee_signer_name = String(f.assignee_name || '').trim();
+  f.assignor_signer_name = paulaSignerNameOf((document.getElementById('asg_assignor_signer_name') || {}).value);
   return f;
 }
 function asgTemplateText() { return ccTexts['ASSIGNMENT AGREEMENT TO BUYER — FINAL'] || ccTexts['ASSIGNMENT AGREEMENT TO BUYER'] || ''; }
@@ -1961,11 +1996,36 @@ async function asgCreate(f, send) {
   if (!res.ok) throw new Error(((data && data.error) || ('Assignment failed (HTTP ' + res.status + ').')) + ((data && data.errors) ? ' ' + data.errors.join(' ') : ''));
   return data;
 }
+/* Heal every Paula signer textbox on the page (assignment card +
+   contract detail) and mirror the assignee signer from the assignee
+   name until Troy edits it by hand. Called on load, after the async
+   contract list render, and after every detail render — an async
+   re-render can never leave a Paula field blank. A non-blank typed
+   edit is never overwritten. */
+function healPaulaSignerFields() {
+  ['asg_assignor_signer_name', 'buyerSignerName'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el && paulaSignerNameOf(el.value) !== String(el.value || '').trim()) el.value = paulaSignerNameOf(el.value);
+    if (el && !String(el.value || '').trim()) el.value = PAULA_SIGNER_NAME;
+  });
+  var asgName = document.getElementById('asg_assignee_name');
+  var asgSigner = document.getElementById('asg_assignee_signer_name');
+  if (asgName && asgSigner && !asgSigner.dataset.edited &&
+      (!asgSigner.value.trim() || asgSigner.value.trim() === (asgSigner.dataset.mirroredFrom || ''))) {
+    asgSigner.value = asgName.value.trim();
+    asgSigner.dataset.mirroredFrom = asgSigner.value;
+  }
+}
 function wireAssignmentForm() {
   var prev = document.getElementById('asgPreviewBtn');
   var draftBtn = document.getElementById('asgDraftBtn');
   if (!prev || prev.dataset.wired) return;
   prev.dataset.wired = '1';
+  var asgNameEl = document.getElementById('asg_assignee_name');
+  var asgSignerEl = document.getElementById('asg_assignee_signer_name');
+  if (asgNameEl) asgNameEl.addEventListener('input', healPaulaSignerFields);
+  if (asgSignerEl) asgSignerEl.addEventListener('input', function () { asgSignerEl.dataset.edited = asgSignerEl.value.trim() ? '1' : ''; });
+  healPaulaSignerFields();
   var msg = document.getElementById('asgMsg');
   prev.addEventListener('click', function () {
     var box = document.getElementById('asgPreview');

@@ -855,7 +855,7 @@ function normApn(v) {
   const a = String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   return /\d/.test(a) && a.length >= 5 ? a : '';
 }
-const ENGINE_VERSION = 'p0-3'; /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
+const ENGINE_VERSION = 'p0-4'; /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
 const COUNTY_BY_CITY = { 'birmingham-al':'jefferson','jacksonville-fl':'duval','indianapolis-in':'marion',
   'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort' };
 function canonicalIdentity(subject) {
@@ -1748,6 +1748,23 @@ exports.handler = async (event) => {
        Indy set (only assumed fact, shown assumed). */
     if (subject.beds != null && subject.beds > 0 && (subject.baths == null || subject.baths <= 0)) {
       subject.baths = 1; subject.bathsAssumed = true;
+    }
+    /* CANONICAL IDENTITY JOIN (Dec 18 round2): a ZIP-less / city-less
+       surface form (Conversations contact, Check-a-House typed, PI
+       blank ZIP) keyed 'nozip'/street-only and never joined the
+       ZIP-known canonical cache/headline — each surface re-rolled
+       its own anchors. Resolve identity from free county GIS first
+       (only when incomplete; full-address surfaces stay parallel). */
+    if (!/\b\d{5}(?:-\d{4})?\b/.test(subject.address) || !/,/.test(subject.address)) {
+      const clId = await legalPromise.catch(() => null);
+      if (clId) {
+        if (clId.zip && !/\b\d{5}(?:-\d{4})?\b/.test(subject.address)) subject.address = subject.address + ' ' + clId.zip;
+        if (clId.county && !subject.county) subject.county = clId.county;
+        if (clId.apn && !subject.apn) subject.apn = normApn(clId.apn) || null;
+        if (subject.beds == null && clId.beds > 0) subject.beds = clId.beds;
+        if (subject.baths == null && clId.baths > 0) subject.baths = clId.baths;
+        if (!(subject.sqft > 0) && clId.sqft > 0) subject.sqft = clId.sqft;
+      }
     }
     const headlineRecEarly = troyEdit ? null : await headlineGet(event, subject).catch(() => null);
     const establishedEarly = troyEdit ? null : establishedFor(headlineRecEarly, opts.systemArv, room, subject, opts.systemArvProvenance);

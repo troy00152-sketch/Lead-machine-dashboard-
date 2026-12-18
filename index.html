@@ -6755,10 +6755,11 @@ function compPanelStale(seq, addr, curSeq){
   return false;
 }
 let compHeadlineArv = 0; /* round5 one headline every surface */
+let compCanonicalArv = 0; /* Dec18 round2: ONE canonical server ARV this load — display/math every surface; stamp only when stampable */
 function compEstablishedHeadline(addr){ try{ const pi=window.PropertyIntelligence; const norm=pi&&pi.normAddr?pi.normAddr(addr):String(addr||'').toLowerCase();
   const seed=pi&&pi.seedHeadline?pi.seedHeadline(addr):null;
   if(pi&&pi.purgePoisonedEdit) pi.purgePoisonedEdit(window.localStorage,addr);
-  let savedRec=null; try{savedRec=JSON.parse(window.localStorage.getItem('ccHeadlineArvV2:'+norm)||'null');}catch(e){} let saved=(savedRec&&(savedRec.provenance==='exact3'||savedRec.provenance==='troy-edit'||savedRec.provenance==='seed-exact3'))?parseFloat(savedRec.arv)||0:0; /* P0 unprovenanced localStorage headline rejected */
+  let savedRec=null; try{savedRec=JSON.parse(window.localStorage.getItem('ccHeadlineArvV2:'+norm)||'null');}catch(e){} let saved=(savedRec&&savedRec.engineVersion==='p0-4'&&(savedRec.provenance==='exact3'||savedRec.provenance==='troy-edit'||savedRec.provenance==='seed-exact3'))?parseFloat(savedRec.arv)||0:0; /* P0 unprovenanced/pre-canonical localStorage headline rejected (Dec18 $156,479/$60k stale) */
   if(seed){ if(saved&&Math.round(saved)%1000===0&&Math.round(saved)!==seed.arv){window.localStorage.removeItem('ccHeadlineArvV2:'+norm);saved=0;}
     compSaveHeadline(addr,seed.arv,'seed-exact3'); return seed.arv; }
   const h=pi&&pi.priorHeadline?pi.priorHeadline(window.localStorage,addr):null;
@@ -6767,7 +6768,7 @@ function compEstablishedHeadline(addr){ try{ const pi=window.PropertyIntelligenc
   if(saved>0 && guard>0 && saved!==guard) return (saved%1000!==0&&guard%1000===0)?saved:(guard%1000!==0&&saved%1000===0)?guard:saved;
   return saved||guard; }catch(e){ return 0; } }
 function compSaveHeadline(addr,arv,provenance){ try{ const pi=window.PropertyIntelligence; const norm=pi&&pi.normAddr?pi.normAddr(addr):String(addr||'').toLowerCase();
-  if(arv>0&&(provenance==='exact3'||provenance==='troy-edit'||provenance==='seed-exact3')) window.localStorage.setItem('ccHeadlineArvV2:'+norm,JSON.stringify({arv:Math.round(arv),provenance:provenance})); }catch(e){} }
+  if(arv>0&&(provenance==='exact3'||provenance==='troy-edit'||provenance==='seed-exact3')) window.localStorage.setItem('ccHeadlineArvV2:'+norm,JSON.stringify({arv:Math.round(arv),provenance:provenance,engineVersion:'p0-4'})); }catch(e){} }
 /* STALE-RESTORE (Dec 18): PI Analyze underwriting (window.__pi/piOut)
    is keyed to ITS subject. Switching the comps subject must clear a
    different house's restored underwriting (Birmingham $60k under
@@ -6964,7 +6965,7 @@ function resetCompListingGate(){
    a 0-row load, and a lead prefill all clear the same way. */
 function resetCompsPage(){
   if(typeof compPanelSeq !== 'undefined'){ compPanelSeq++; geminiPanelSeq++; } /* in-flight answers die with the page */
-  geminiListingState = null; compHeadlineArv = 0; compExcludedRows = []; compAppraiserFallback = null; compExact3Stampable = false;
+  geminiListingState = null; compHeadlineArv = 0; compCanonicalArv = 0; compExcludedRows = []; compAppraiserFallback = null; compExact3Stampable = false;
   const cvEl = document.getElementById('countyVerifyBox'); if(cvEl) cvEl.innerHTML = '';
   const a = document.getElementById('compListAddr'); if(a) a.value = '';
   const qoEl = document.getElementById('qoAddr'); if(qoEl) qoEl.value = '';
@@ -7071,7 +7072,7 @@ function updateCompLinks(){
        houses have no rows, so the rows branch below never cleared it). */
     const gbStale = document.getElementById('geminiCompsBox'); if(gbStale) gbStale.innerHTML = '';
     const cvStale = document.getElementById('countyVerifyBox'); if(cvStale) cvStale.innerHTML = '';
-    geminiListingState = null; compHeadlineArv = 0; compExcludedRows = []; compAppraiserFallback = null; compExact3Stampable = false;
+    geminiListingState = null; compHeadlineArv = 0; compCanonicalArv = 0; compExcludedRows = []; compAppraiserFallback = null; compExact3Stampable = false;
     if(typeof clearPiUnderwritingFor === 'function') clearPiUnderwritingFor(v);
     /* Stale offer math belongs to the old address: clear the ARV field and
        the MAO/LAO/spread display, plus the "Loaded N verified sale(s)"
@@ -8004,7 +8005,7 @@ function calcComp(){
      completed; with no load, a hand-typed ARV still runs the math (manual
      path, per the footer note). */
   const pickedCount = compPickedCount();
-  if(compLoadForAddr() && pickedCount < 3 && !(compHeadlineArv>0 && Math.round(arv)===compHeadlineArv)){ /* headline math stands, thin picks context */
+  if(compLoadForAddr() && pickedCount < 3 && !(compHeadlineArv>0 && Math.round(arv)===compHeadlineArv) && !(compCanonicalArv>0 && Math.round(arv)===compCanonicalArv)){ /* headline/canonical math stands, thin picks context */
     if(compRows.length){
       /* BED/BATH SHORTFALL (Dec 5, 2026 — 303 Elizabeth St): when the
          set is short BECAUSE the exact-match screen verified fewer
@@ -8032,7 +8033,7 @@ function calcComp(){
      warn bar, via compArvDivergence). A hand-typed ARV bypasses the
      hold (compArvIsManual) — Troy's number, his call. */
   const _div = compArvDivergence();
-  if(_div.diverges && !compArvIsManual(arv) && !(compHeadlineArv>0 && Math.round(arv)===compHeadlineArv)){
+  if(_div.diverges && !compArvIsManual(arv) && !(compHeadlineArv>0 && Math.round(arv)===compHeadlineArv) && !(compCanonicalArv>0 && Math.round(arv)===compCanonicalArv)){
     el.innerHTML = '<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:8px;padding:12px;font-size:13px;font-weight:800;color:#ff8080">⛔ ARV METHODS DIVERGE — MAO/LAO withheld. Price average $' + _div.avg.toLocaleString() + ' vs $/sqft method $' + _div.ppsfVal.toLocaleString() + ' (' + Math.round(Math.abs(_div.avg - _div.ppsfVal)/_div.avg*100) + '% apart — over the 10% limit). Reconcile the comps, or type your own ARV to override.</div>';
     const tt = document.getElementById('compTierTable'); if(tt) tt.innerHTML = '';
     renderCompWarnBar();
@@ -9083,7 +9084,7 @@ function geminiCacheGet(addr, repairs){
     const raw = localStorage.getItem(geminiCacheKey(addr, repairs));
     if(!raw) return null;
     const c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool never serves */
+    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-4') || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical poison never serves */
     return c;
   }catch(e){ return null; }
 }
@@ -9179,11 +9180,23 @@ async function runGeminiComps(){
        headline. A verified ARV already in the field is never
        overwritten except by a stampable headline. */
     const arvField = document.getElementById('compARV');
-    if(arvField && d.stampable === true && d.arv > 0){
-      compHeadlineArv = Math.round(d.headlineArv || d.arv);
-      compSaveHeadline(addr, compHeadlineArv, d.headlineProvenance || 'exact3');
-      if(d.headlineHeld || !(parseFloat(arvField.value) > 0)){
-        arvField.value = String(compHeadlineArv);
+    /* CANONICAL (Dec 18 round2): server arv is THE number on Comps/
+       Verified/Quick Offer/PI/Conversations/Check-a-House. It fills
+       the ARV field + MAO/LAO math even when screen-only (labeled
+       below, NOT stamped) — blank Verified ARV / empty Quick Offer
+       was the live failure. Headline save + stamp remain stampable
+       exact3/Troy only. A hand-typed different ARV is Troy's edit
+       and is never overwritten by a screen-only canonical read. */
+    if(arvField && d.arv > 0){
+      compCanonicalArv = Math.round(d.arv);
+      if(d.stampable === true){
+        compHeadlineArv = Math.round(d.headlineArv || d.arv);
+        compSaveHeadline(addr, compHeadlineArv, d.headlineProvenance || 'exact3');
+      }
+      const fieldArv = parseFloat(arvField.value) || 0;
+      if(d.stampable === true || d.headlineHeld || !fieldArv || Math.round(fieldArv) === compCanonicalArv ||
+         (compHeadlineArv > 0 && Math.round(fieldArv) === compHeadlineArv)){
+        arvField.value = String(compCanonicalArv);
         if(typeof calcComp === 'function') calcComp();
       }
     }
@@ -9593,7 +9606,9 @@ async function loadCompsForAddressInner(retryAttempt){
        the panel (and the ARV headline field) untouched. */
     const gbPrev = document.getElementById('geminiCompsBox'); if(gbPrev) gbPrev.innerHTML = '';
     const cvPrev = document.getElementById('countyVerifyBox'); if(cvPrev) cvPrev.innerHTML = '';
-    geminiListingState = null; compHeadlineArv = 0;
+    geminiListingState = null; compHeadlineArv = 0; compCanonicalArv = 0;
+    const arvPrev = document.getElementById('compARV'); if(arvPrev) arvPrev.value = ''; /* prior house ARV (Birmingham $60k) never becomes this house headline */
+    if(typeof clearQuickOfferResult === 'function') clearQuickOfferResult();
     if(typeof clearPiUnderwritingFor === 'function') clearPiUnderwritingFor(addr);
     compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compDetailData = null;
     compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compAppraiserFallback = null;
@@ -9885,9 +9900,9 @@ async function loadCompsForAddressInner(retryAttempt){
       if(d.property && d.property.sqft){ const sqEl = document.getElementById('compListSqft'); if(sqEl && !sqEl.value) sqEl.value = d.property.sqft; }
       fireListingInsightsForLoad(addr);
       if(msg) msg.textContent = d.bedBathMessage || 'Close-match estimate unavailable — no usable comparable sales returned for this subject.';
-      compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') runGeminiComps(); return;
+      compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps(); return;
     }
-    if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compSubjectBaths = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); /* Dec 8, 2026: the red no-record card renders ONLY when no subject record exists — a carried property always renders as the found house, INCLUDING Property Detail (coords/facts/imagery flow through compDetailData; nulling it was the 825 "1 unit / no location" screenshot). */ compDetailData = d.property ? {property: d.property, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''} : null; if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); } renderCompSubjectCard(d.property || null, addr, d.address || '', !d.property && !!realieFeedError); if(msg) msg.textContent = d.property ? compThinSubjectMessage(d, d.property, refBeds, refBaths) : (realieFeedError === 'credits_exhausted' ? 'Verified comps feed is capped right now (Realie spending cap) — NOT a missing house. Gemini live-search fallback below for ARV/MAO/LAO.' : realieFeedError ? 'Verified comps feed unavailable right now — Gemini live-search fallback below for ARV/MAO/LAO.' : 'No ownership records found for this address — Gemini live-search fallback below for ARV/MAO/LAO.'); compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') runGeminiComps(); return; }
+    if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compSubjectBaths = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); /* Dec 8, 2026: the red no-record card renders ONLY when no subject record exists — a carried property always renders as the found house, INCLUDING Property Detail (coords/facts/imagery flow through compDetailData; nulling it was the 825 "1 unit / no location" screenshot). */ compDetailData = d.property ? {property: d.property, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''} : null; if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); } renderCompSubjectCard(d.property || null, addr, d.address || '', !d.property && !!realieFeedError); if(msg) msg.textContent = d.property ? compThinSubjectMessage(d, d.property, refBeds, refBaths) : (realieFeedError === 'credits_exhausted' ? 'Verified comps feed is capped right now (Realie spending cap) — NOT a missing house. Gemini live-search fallback below for ARV/MAO/LAO.' : realieFeedError ? 'Verified comps feed unavailable right now — Gemini live-search fallback below for ARV/MAO/LAO.' : 'No ownership records found for this address — Gemini live-search fallback below for ARV/MAO/LAO.'); compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps(); return; }
     renderCompSubjectCard(d.property || null, addr, d.address || '', null, d.linkedProperties || []);
     applyCompMortgageFromRecords(d.property || null, addr);
     compConfidence = (d.comps && d.comps.confidence) || '';
@@ -9941,7 +9956,7 @@ async function loadCompsForAddressInner(retryAttempt){
          the retry loop: re-running the same calls returns the same set. */
       if(compSetAsideMsg){
         if(msg) msg.textContent = compSetAsideMsg;
-        renderCompList(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') runGeminiComps(); return;
+        renderCompList(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps(); return;
       }
       /* BED/BATH UNKNOWN (defense in depth — the branch above should
          have caught it; a response shape that slips past still gets
@@ -9949,7 +9964,7 @@ async function loadCompsForAddressInner(retryAttempt){
          thin" text). */
       if(d && (d.error === 'bed_bath_unknown' || d.bedBathUnknown) && !((d.comps && d.comps.best || []).length >= 3)){
         if(msg) msg.textContent = d.bedBathMessage || 'Close-match estimate unavailable — no usable comparable sales returned for this subject.';
-        renderCompList(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') runGeminiComps(); return;
+        renderCompList(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps(); return;
       }
       if(!retryAttempt){
         if(msg) msg.textContent = 'No verified sales found — retrying once…';
@@ -9960,7 +9975,7 @@ async function loadCompsForAddressInner(retryAttempt){
         return loadCompsForAddress(1);
       }
       if(msg) msg.textContent = 'No verified sales found on two attempts — Gemini live-search fallback below for ARV/MAO/LAO.';
-      renderCompList(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') runGeminiComps(); return;
+      renderCompList(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps(); return;
     }
     /* PRICE-STABILITY CHECK: compare picked prices against the last load
        for this same address (page session only). A >2% move means county
@@ -10000,7 +10015,10 @@ async function loadCompsForAddressInner(retryAttempt){
     const arvEl = document.getElementById('compARV');
     /* HEADLINE LOCK (round 3): an established ARV in the field for
        this house cannot be flipped by a fresh material average. */
-    const priorFieldArv = arvEl ? (parseFloat(arvEl.value) || 0) : 0;
+    /* Prior field ARV is a headline ONLY on a same-house re-run.
+       Browser-restored/programmatic fields (compLoadedAddr blank or
+       another house) carried Birmingham $60k into Hillside live. */
+    const priorFieldArv = (arvEl && compLoadedAddr === addr) ? (parseFloat(arvEl.value) || 0) : 0;
     compHeadlineArv = compEstablishedHeadline(addr) || 0; /* per-address, never carry prior house */
     const headlineArv = compHeadlineArv || priorFieldArv;
     if(avg && arvEl && headlineArv > 0 && Math.round(avg) !== Math.round(headlineArv)){
@@ -10017,7 +10035,7 @@ async function loadCompsForAddressInner(retryAttempt){
     /* County sale cross-check (Nov 4): verifies picked OH comps against
        Cuyahoga County records. Fire-and-forget; never touches offer math. */
     runCountyVerify();
-    if(typeof runGeminiComps === 'function') runGeminiComps(); /* Gemini second reader — fire-and-forget, never touches stamped math */
+    if(typeof runGeminiComps === 'function') await runGeminiComps(); /* canonical leg awaited: Quick Offer/Verified read the one result, never blank-before-Gemini */
     /* data provider comp rows carry no per-row coordinates — geocode the
        missing ones browser-side (Nominatim, ~1 req/sec) so pins land on the
        map. Fire-and-forget; never touches the subject or the offer math. */
@@ -10029,7 +10047,7 @@ async function loadCompsForAddressInner(retryAttempt){
     if(assumedNoteElErr) assumedNoteElErr.style.display = 'none';
     renderCompSubjectCard(null, addr, '', true);
     if(msg) msg.textContent = 'Verified comps unavailable right now — Gemini live-search fallback below for ARV/MAO/LAO.';
-    compLoadedAddr = addr; renderCompMap(); if(typeof runGeminiComps === 'function') runGeminiComps();
+    compLoadedAddr = addr; renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps();
   }
 }
 /* 📞 LIVE CALL: one click from a lead opens the prep card pre-filled — the
@@ -10221,6 +10239,20 @@ function ccpAppt(a) {
 }
 function ccpNormalize(d) {
   if (!d || typeof d !== 'object') return null;
+  /* Dec 18, 2026 round 2 (Troy live: Today's Pipeline stuck on
+     "Cannot read properties of undefined (reading 'forEach')",
+     retry included): every array field is coerced, never trusted.
+     A partial/older board payload (bookedToday/underContract as
+     plain arrays, deals keyed by stage, a missing appointments or
+     names list) maps to the same board shape instead of throwing
+     and leaving the widget on a raw JS error. */
+  var asArr = function (v) {
+    if (Array.isArray(v)) return v;
+    if (v && typeof v === 'object') return Object.keys(v).reduce(function (out, k) {
+      return out.concat(Array.isArray(v[k]) ? v[k] : [v[k]]);
+    }, []);
+    return [];
+  };
   var stages = (Array.isArray(d.stages) && d.stages.length)
     ? d.stages.map(function (s) { return { id: String(s.id || s), label: String(s.label || s.name || s.id || s) }; })
     : CCP_STAGES.slice();
@@ -10234,7 +10266,7 @@ function ccpNormalize(d) {
     var ib = CCP_STAGES.findIndex(function (s) { return s.id === b.id; });
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
   });
-  var deals = (d.deals || d.cards || []).map(ccpDeal)
+  var deals = asArr(d.deals || d.cards).map(ccpDeal)
     .filter(function (x) { return x.name || x.address; });
   var counts = d.counts || {};
   var byStage = {};
@@ -10249,24 +10281,25 @@ function ccpNormalize(d) {
     byMarket[ccpMarketId(k)] = entry;
   });
   var bt = d.bookedToday || {};
-  var bookedAppts = (bt.appointments || d.bookedTodayAppointments || []).map(ccpAppt);
-  var bookedNames = (bt.names || []).filter(Boolean);
+  var bookedAppts = asArr(Array.isArray(bt) ? bt : (bt.appointments || d.bookedTodayAppointments)).map(ccpAppt);
+  var bookedNames = asArr(Array.isArray(bt) ? [] : bt.names).filter(Boolean);
   if (!bookedNames.length) bookedNames = bookedAppts.map(function (a) { return a.name; }).filter(Boolean);
-  var today = (d.todayAppointments || d.appointmentsToday || []).map(ccpAppt);
+  var today = asArr(d.todayAppointments || d.appointmentsToday).map(ccpAppt);
   var closed = d.closed || {}, uc = d.underContract || {};
+  var ucNames = asArr(Array.isArray(uc) ? uc.map(function (x) { return x && (x.name || x.address); }) : uc.names).filter(Boolean);
   return {
     raw: d, stale: !!d.stale, updatedAt: d.updatedAt || d.fetchedAt || null,
     stages: stages, deals: deals,
     counts: { total: ccpNum(counts.total), byStage: byStage, byMarket: byMarket },
     bookedToday: {
-      count: ccpNum(typeof bt === 'number' ? bt : bt.count),
+      count: ccpNum(typeof bt === 'number' ? bt : (Array.isArray(bt) ? bt.length : bt.count)),
       names: bookedNames, appointments: bookedAppts
     },
     todayAppointments: today,
-    closed: { count: ccpNum(typeof closed === 'number' ? closed : closed.count), volume: ccpNum(closed.volume) },
+    closed: { count: ccpNum(typeof closed === 'number' ? closed : (Array.isArray(closed) ? closed.length : closed.count)), volume: ccpNum(Array.isArray(closed) ? null : closed.volume) },
     underContract: {
-      count: ccpNum(typeof uc === 'number' ? uc : uc.count),
-      names: (uc.names || []).filter(Boolean)
+      count: ccpNum(typeof uc === 'number' ? uc : (Array.isArray(uc) ? uc.length : uc.count)),
+      names: ucNames
     }
   };
 }
@@ -10276,7 +10309,7 @@ function ccpNormalize(d) {
    counts.byMarket[m].byStage — without it the total is null and the
    UI labels what it shows as cards, never as the market total. */
 function ccpStageTotal(board, stageId, market) {
-  if (!board) return null;
+  if (!board || !board.counts || !Array.isArray(board.deals)) return null;
   if (market) {
     var m = board.counts.byMarket[ccpMarketId(market)];
     if (m && m.byStage && m.byStage[stageId] != null) return m.byStage[stageId];
@@ -11654,26 +11687,29 @@ function pipelineStripRender(){
     return lines.length ? '<div style="font-size:12px;color:var(--muted);margin-top:8px;line-height:1.55">'
       + lines.map(function(l){ return '<div>' + esc(l) + '</div>'; }).join('') + '</div>' : '';
   };
-  var booked = b.bookedToday;
-  var bookedLines = booked.appointments.length
-    ? booked.appointments.map(function(a){ return (a.name || a.title) + (a.startTime ? ' · ' + ccpWhenEt(a.startTime, true) : ''); })
-    : booked.names.slice();
+  var booked = b.bookedToday || {};
+  var bookedAppts = Array.isArray(booked.appointments) ? booked.appointments : [];
+  var bookedNames = Array.isArray(booked.names) ? booked.names : [];
+  var bookedLines = bookedAppts.length
+    ? bookedAppts.map(function(a){ a = a || {}; return (a.name || a.title || 'Seller call') + (a.startTime ? ' · ' + ccpWhenEt(a.startTime, true) : ''); })
+    : bookedNames.slice();
   if(!bookedLines.length && booked.count === 0) bookedLines = ['Nobody booked yet today'];
-  var todayLines = b.todayAppointments.map(function(a){
+  var todayAppts = Array.isArray(b.todayAppointments) ? b.todayAppointments : [];
+  var todayLines = todayAppts.map(function(a){ a = a || {};
     return (a.startTime ? ccpWhenEt(a.startTime) + ' — ' : '') + (a.name || a.title || 'Seller call')
       + (a.address ? ' · ' + a.address : '');
   });
   if(!todayLines.length) todayLines = ['Nothing happening today'];
-  var ucDeals = b.deals.filter(function(d){ return d.stageId === 'under-contract'; });
-  var ucLines = ucDeals.map(function(d){ return [d.name, d.address].filter(Boolean).join(' — '); });
-  if(!ucLines.length) ucLines = b.underContract.names.slice();
+  var ucDeals = (Array.isArray(b.deals) ? b.deals : []).filter(function(d){ return d && d.stageId === 'under-contract'; });
+  var ucLines = ucDeals.map(function(d){ return [d.name, d.address].filter(Boolean).join(' — '); }).filter(Boolean);
+  if(!ucLines.length) ucLines = (b.underContract && Array.isArray(b.underContract.names) ? b.underContract.names : []).slice();
   if(!ucLines.length) ucLines = ['No signed contracts yet'];
   var ucTotal = ccpStageTotal(b, 'under-contract');
   var h = '<div class="sec-title">📡 Today\'s Pipeline <span class="badge green" style="font-size:10px">COMMAND CENTER</span></div><div class="cards" style="margin-bottom:8px">';
   h += '<div class="card"><div class="num">' + cell(st && st.replies) + '</div><div class="lbl">💬 Seller replies today</div></div>';
   h += '<div class="card"><div class="num">' + cell(st && st.messages) + '</div><div class="lbl">💬 Messages today</div></div>';
   h += '<div class="card"><div class="num">' + (booked.count == null ? '—' : booked.count) + '</div><div class="lbl">📅 Booked today</div>' + detail(bookedLines) + '</div>';
-  h += '<div class="card"><div class="num">' + b.todayAppointments.length + '</div><div class="lbl">📞 Appointments today</div>' + detail(todayLines) + '</div>';
+  h += '<div class="card"><div class="num">' + todayAppts.length + '</div><div class="lbl">📞 Appointments today</div>' + detail(todayLines) + '</div>';
   h += '<div class="card"><div class="num">' + (ucTotal == null ? '—' : ucTotal) + '</div><div class="lbl">📝 Under Contract</div>' + detail(ucLines) + '</div>';
   h += '</div>';
   var foot = ccStrip.loadedAt ? 'Updated ' + ccpWhenEt(ccStrip.loadedAt) : '';
@@ -11689,13 +11725,19 @@ var ccStripGen = 0;
 async function renderPipelineStrip(fresh){
   if(!ccEl('pipelineStripZone')) return;
   var gen = ++ccStripGen;
-  ccStrip.loading = true; pipelineStripRender();
+  ccStrip.loading = true;
+  try{ pipelineStripRender(); }catch(e){ /* a render fault must not kill the fetch below */ }
   var pBoard = ccpFetchBoard(30000, fresh === true).then(function(b){
     if(gen !== ccStripGen) return;
     ccStrip.board = b; window._ccBoard = b; ccStrip.boardError = null;
   }).catch(function(e){
     if(gen !== ccStripGen) return;
-    ccStrip.boardError = (e && e.name === 'AbortError') ? 'timed out after 30s' : String((e && e.message) || e).slice(0, 80);
+    /* Plain words for Troy, never a raw JS error (Dec 18 round 2:
+       the widget sat on "Cannot read properties of undefined
+       (reading 'forEach')" through retries). Detail stays in the
+       console for diagnosis; the card says what happened + Retry. */
+    if(typeof console !== 'undefined' && console.warn) console.warn('Today\'s Pipeline board load failed:', e);
+    ccStrip.boardError = (e && e.name === 'AbortError') ? 'timed out after 30s' : 'the pipeline board did not answer cleanly';
   });
   var pStats = fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials:'include' })
     .then(function(r){ return r.ok ? r.json() : null; })
@@ -11713,7 +11755,15 @@ async function renderPipelineStrip(fresh){
   if(gen !== ccStripGen) return;
   ccStrip.loading = false;
   if(ccStrip.board) ccStrip.loadedAt = new Date().toISOString();
-  pipelineStripRender();
+  try{ pipelineStripRender(); }
+  catch(e){
+    /* Honest empty state, never a throw (Dec 18 round 2). */
+    if(typeof console !== 'undefined' && console.warn) console.warn('Today\'s Pipeline render failed:', e);
+    var zone = ccEl('pipelineStripZone');
+    if(zone) zone.innerHTML = '<div class="sec-title">📡 Today\'s Pipeline <span class="badge gray" style="font-size:10px">COULD NOT LOAD</span></div>'
+      + '<div class="card" style="margin-bottom:8px"><div style="font-size:13px;color:var(--muted)">Your Command Center pipeline could not load just now. Your saved leads below are unaffected.</div>'
+      + '<div style="margin-top:10px"><button class="btn small" onclick="renderPipelineStrip(true)">↻ Retry</button></div></div>';
+  }
 }
 
 /* ---- Seller Call Coach + Deal Sheet (injected into the lead view) ---- */

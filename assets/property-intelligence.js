@@ -265,7 +265,7 @@
       return { anchors: hAnchors, dropped: gd.excluded || [],
                range: { low: +gd.arvLow || +gd.arv, est: Math.round(+gd.arv),
                         high: +gd.arvHigh || +gd.arv },
-               confidence: 'LOW', headlineHeld: true,
+               confidence: 'LOW', headlineHeld: true, canonicalServer: true,
                subject: normalizeSubject(subj && subj.beds != null ? subj : (gd.subject || subj)),
                confidenceText: 'LOW \u2014 headline lock: established ARV $' +
                  Math.round(+gd.arv).toLocaleString() + ' stands; fresh $' +
@@ -281,11 +281,30 @@
       }).filter(function (b) { return b.piPrice > 0; });
       return { anchors: cAnchors, dropped: gd.excluded || [],
         range: { low: +gd.arvLow || +gd.arv, est: Math.round(+gd.arv), high: +gd.arvHigh || +gd.arv },
-        confidence: 'LOW', closeMatchThin: true, doNotStamp: true,
+        confidence: 'LOW', closeMatchThin: true, doNotStamp: true, canonicalServer: true,
         subject: normalizeSubject(subj && subj.beds != null ? subj : (gd.subject || subj)),
         confidenceText: 'LOW \u2014 close-match/headline (same read as in-thread Run Comps), ' + cAnchors.length +
           ' verified anchor(s), NOT stamped; hand-check before offering',
         source: 'deterministic verified comps (widened close-match)' };
+    }
+    /* CANONICAL (Dec 18 round2): a server arv>0 is the ONE result
+       every surface shows — thin/close-match/pool included, labeled
+       screen-only + doNotStamp preserved. Returning null here sent
+       Analyze to its local Realie reconcile ($190k Hillside) while
+       other surfaces showed the server read. Stamp gate unchanged:
+       only stampable exact3/Troy stamps. */
+    if ((gd.thin || gd.doNotStamp || (gd.anchorCount != null && gd.anchorCount < 3)) && +gd.arv > 0) {
+      var tAnchors = (gd.best3 || []).map(function (b) {
+        return Object.assign({}, b, { piPrice: +(b.adjustedAmount != null ? b.adjustedAmount : b.amount) || null });
+      }).filter(function (b) { return b.piPrice > 0; });
+      return { anchors: tAnchors, dropped: gd.excluded || [], canonicalServer: true,
+        range: { low: +gd.arvLow || +gd.arv, est: Math.round(+gd.arv), high: +gd.arvHigh || +gd.arv },
+        confidence: 'LOW', closeMatchThin: !!gd.closeMatchThin, doNotStamp: true,
+        stampable: false, headlineProvenance: gd.headlineProvenance || null,
+        subject: normalizeSubject(subj && subj.beds != null ? subj : (gd.subject || subj)),
+        confidenceText: 'LOW \u2014 canonical server read (same ARV/MAO/LAO every surface), ' +
+          tAnchors.length + ' verified anchor(s), screen-only, NOT stamped; hand-check before offering',
+        source: 'canonical server comps (screen-only)' };
     }
     if (gd.thin || gd.doNotStamp || (gd.anchorCount != null && gd.anchorCount < 3))
       return null;
@@ -310,7 +329,7 @@
              confidence: 'LOW', subject: nsubj,
              confidenceText: 'LOW — deterministic verified anchors, weighted p40 ARV (server result)' +
                (nsubj.bathsAssumed ? '; subject baths ASSUMED 1 (missing on record), verify before offering' : ''),
-             source: 'deterministic verified comps', stampable: gd.stampable === true,
+             source: 'canonical server comps', canonicalServer: true, stampable: gd.stampable === true,
              headlineProvenance: gd.headlineProvenance || null };
   }
   /* Source precedence (Dec 15 widened regression: Brenda jumped
@@ -474,7 +493,7 @@
     try {
       storage.setItem(cacheKey(addr), JSON.stringify({ ts: Date.now(),
         range: ev.range, confidence: ev.confidence, confidenceText: ev.confidenceText,
-        source: ev.source, expansion: ev.expansion || null, provenance: ev.headlineProvenance || 'exact3', stampable: true,
+        source: ev.source, expansion: ev.expansion || null, provenance: ev.headlineProvenance || 'exact3', stampable: true, engineVersion: 'p0-4',
         anchors: ev.anchors.map(function (x) { return { address: x.address, amount: x.piPrice,
           piPrice: x.piPrice, date: x.date, beds: x.beds, baths: x.baths, sqft: x.sqft,
           distance: x.distance, piWhy: x.piWhy }; }),
@@ -487,6 +506,7 @@
       var v = JSON.parse(storage.getItem(cacheKey(addr)) || 'null');
       if (!v || !v.range || !v.range.est || !v.anchors || v.anchors.length < 3) return null;
       if (v.provenance !== 'exact3' && v.provenance !== 'troy-edit') return null; /* P0 unprovenanced guard rejected */
+      if (v.engineVersion !== 'p0-4') return null; /* Dec18 round2: pre-canonical guard poison orphaned */
       if (Date.now() - (v.ts || 0) > 30 * 24 * 3600 * 1000) return null; /* 30d */
       return v;
     } catch (e) { return null; }
@@ -601,6 +621,7 @@
       var d = c && c.d;
       if (!d || d.status !== 'ok' || !(+d.arv > 0)) return null;
       if (!(d.stampable === true || d.headlineProvenance === 'exact3' || d.headlineProvenance === 'troy-edit')) return null; /* P0 browser cache thin/pool never headline */
+      if (d.engineVersion && d.engineVersion !== 'p0-4') return null; /* Dec18 round2: p0-3 surface-local poison never headlines */
       return { arv: Math.round(+d.arv),
         range: { low: +d.arvLow || +d.arv, est: Math.round(+d.arv), high: +d.arvHigh || +d.arv },
         anchors: d.best3 || [], provenance: d.headlineProvenance || 'exact3', source: 'in-thread exact3 read (shared cache)' };
@@ -717,7 +738,9 @@
             sales.push({ address: x.address, amount: +x.amount, date: x.date || null,
               beds: x.beds != null ? x.beds : null, baths: x.baths != null ? x.baths : null,
               sqft: x.sqft || null, distance: x.distance != null ? x.distance : null,
-              exactMatch: !!(x.exactMatch || x.exactBedBath),
+              exactMatch: !!(x.exactMatch || x.exactBedBath || x.starred),
+              kind: x.kind || null,
+              adjustedAmount: x.adjustedAmount != null ? x.adjustedAmount : null,
               /* Distress flags must survive the feed: compOut drops
                  saleFlags, so encode them in reason for the server
                  cleanSale/deterministic screen. */
@@ -751,7 +774,16 @@
           }
           gdRawSaved = gdRaw; gev = evaluateGemini(gdRaw, p);
           if (runId !== piRunSeq) return;
-          if (gev) ev = reconcile(ev, gev);
+          /* CANONICAL (Dec 18 round2): server result is the one
+             ARV/MAO/LAO every surface shows. Local Realie evaluate/
+             reconcile (indication/lowest-anchor) is context only —
+             it priced Hillside $190k while Check-a-House read
+             $156,479 and the headline stood $131,100. */
+          if (gev && gev.canonicalServer) {
+            gev.dropped = ((ev && ev.dropped) || []).concat(gev.dropped || []);
+            if (!gev.subject || gev.subject.beds == null) gev.subject = ev.subject;
+            ev = gev;
+          } else if (gev) ev = reconcile(ev, gev);
         } catch (e) { /* cached verified read guards below */ }
       }
       /* Reconcile persistence: cache the verified guard read; when
@@ -763,8 +795,10 @@
            down): a fresh material flip never overwrites the
            verified read. Held cache is never re-saved (its
            timestamp/text must not refresh itself forever). */
-        ev = applyCached(ev, loadReconciled(store(), addr));
-        if (!ev.headlineHeld) ev = holdPrior(ev, priorHeadline(store(), addr));
+        if (!ev.canonicalServer) { /* server already headline-locked; local cache/prior never flips it */
+          ev = applyCached(ev, loadReconciled(store(), addr));
+          if (!ev.headlineHeld) ev = holdPrior(ev, priorHeadline(store(), addr));
+        }
         if (!ev._fromCache && isGuardRead(ev)) saveReconciled(store(), addr, ev); /* headline-held heals rounded guard cache to deterministic */
       }
       try { var lr = await fetch('/.netlify/functions/gemini-comps',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'listing',subject:{address:addr}})});

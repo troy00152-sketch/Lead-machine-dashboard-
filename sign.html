@@ -132,29 +132,38 @@ function purchaseDisplayHtml(text) {
      Paula Thomas, Fitness Lead Machine LLC — preprinted, readonly,
      one tap, no typed date/draw. */
   var PAULA_SIGNER_NAME = 'Paula Thomas';
+  function isPaula(s) {
+    return !!s && (s.role === 'buyer' || s.role === 'assignor' ||
+      (/buyer|assignor/i.test(String(s.label || '')) && /fitness lead machine/i.test(String(s.label || ''))));
+  }
   function signerName(s) {
     var n = String((s && s.name) || '').trim();
-    if (n) return n;
-    return s && s.role === 'buyer' ? PAULA_SIGNER_NAME : '';
+    if (isPaula(s) && (!n || /^\{\{.*\}\}$/.test(n) ||
+        /^(buyer|assignor|authorized representative|fitness lead machine llc)$/i.test(n))) return PAULA_SIGNER_NAME;
+    return n;
   }
   function signerHtml(s) {
-    if (s.role === 'buyer' && s.status === 'signed') {
+    if (isPaula(s) && s.status === 'signed') {
       return '<div class="signer signed"><h3>' + esc(s.label) + ': ' + esc(signerName(s)) + ' \u2713 Signed</h3>' +
+        '<label for="name-buyer">Signer name (prefilled)</label>' +
+        '<input id="name-buyer" type="text" autocomplete="name" value="' + esc(signerName(s)) + '">' +
         (s.signatureDataUrl ? '<img class="sigimg" alt="Signature" src="' + s.signatureDataUrl + '">' : '') +
         '<p>Signed date: <strong>' + esc(s.signedDate) + '</strong></p></div>';
     }
-    if (s.role === 'buyer' && doc && doc.status === 'sellers-signed') {
+    if (isPaula(s) && doc && doc.status === 'sellers-signed') {
       return '<div class="signer" id="box-buyer"><h3>' + esc(s.label) + ': ' + esc(signerName(s)) + '</h3>' +
         '<label for="name-buyer">Signer name (prefilled)</label>' +
-        '<input id="name-buyer" type="text" autocomplete="name" readonly value="' + esc(signerName(s)) + '">' +
+        '<input id="name-buyer" type="text" autocomplete="name" value="' + esc(signerName(s)) + '">' +
         '<p><strong>Date: ' + todayStr() + '</strong> (auto-filled — you do not type it)</p><p class="small">Paula — tap Sign, that is your electronic signature. One tap.</p>' +
         '<p><button type="button" class="primary" data-sign="buyer">Tap to sign as Paula Thomas</button></p>' +
         '<div class="msg" id="msg-buyer"></div></div>';
     }
-    if (s.role === 'buyer') {
+    if (isPaula(s)) {
       return '<div class="signer reserved"><h3>' + esc(s.label || 'Buyer — Fitness Lead Machine LLC') + '</h3>' +
+        '<label for="name-buyer">Signer name (prefilled)</label>' +
+        '<input id="name-buyer" type="text" autocomplete="name" value="' + esc(signerName(s)) + '">' +
         '<p><strong>' + esc(signerName(s)) + '</strong>, Authorized Representative</p>' +
-        '<p class="small">Reserved for Paula Thomas. Do not sign on this line.</p></div>';
+        '<p class="small">Reserved for Paula Thomas — she signs here, one tap, after the other signatures are complete. Do not sign on this line.</p></div>';
     }
     if (s.status === 'signed') {
       return '<div class="signer signed"><h3>' + esc(s.label) + ': ' + esc(s.name) + ' ✓ Signed</h3>' +
@@ -225,6 +234,8 @@ function purchaseDisplayHtml(text) {
     document.getElementById('contractCard').style.display = 'block';
     document.getElementById('signCard').style.display = 'block';
     document.getElementById('signers').innerHTML = doc.signers.map(signerHtml).join('');
+    var paulaEl = document.getElementById('name-buyer');
+    if (paulaEl && !paulaEl.value.trim()) paulaEl.value = PAULA_SIGNER_NAME;
     pads = {};
     doc.signers.forEach(function (s) { if (s.role !== 'buyer' && s.status !== 'signed') setupPad(s.role); });
     document.querySelectorAll('[data-clear]').forEach(function (btn) {

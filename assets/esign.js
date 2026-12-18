@@ -162,7 +162,16 @@
       html += '<div class="sec-title" style="font-size:14px;margin-top:14px">✍️ Signers</div>';
       html += '<ul style="margin:0;padding-left:18px;font-size:14px">';
       (env.signers || []).forEach(function (s) {
-        html += '<li><b>' + esc(s.name) + '</b> — ' + esc(s.role) + (s.email ? ' · ' + esc(s.email) : '') + (s.note ? '<br><span style="color:var(--muted);font-size:12px">' + esc(s.note) + '</span>' : '') + '</li>';
+        // Paula signer surface (Dec 18 round 2): always a prefilled
+        // textbox, healed when the envelope name is blank/placeholder
+        // — never a blank signer line. Editable; server requires Paula.
+        var isPaula = s.role === 'buyer' || s.role === 'assignor';
+        var nm = String(s.name || '').trim();
+        if (isPaula && (!nm || /^\{\{.*\}\}$/.test(nm))) nm = 'Paula Thomas';
+        html += '<li>' + (isPaula
+          ? '<label>Signer name (prefilled) <input id="esignPaulaSignerName" type="text" autocomplete="off" value="' + esc(nm) + '" style="padding:6px;border:1px solid #ddd;border-radius:6px"></label>'
+          : '<b>' + esc(nm) + '</b>') +
+          ' — ' + esc(s.role) + (s.email ? ' · ' + esc(s.email) : '') + (s.note ? '<br><span style="color:var(--muted);font-size:12px">' + esc(s.note) + '</span>' : '') + '</li>';
       });
       html += '</ul>';
       if (env.draftRecipients && env.draftRecipients.length) {
@@ -240,6 +249,8 @@
       html += '<p style="font-size:12px;color:var(--muted)">Sending emails the contract to the seller and Troy at the same time, and texts the seller their signing link (unless they are DND).</p>';
     }
     b.innerHTML = html;
+    var paulaEl = document.getElementById('esignPaulaSignerName');
+    if (paulaEl && !String(paulaEl.value || '').trim()) paulaEl.value = 'Paula Thomas';
   }
 
   window.esignOpenSheet = async function (leadId) {

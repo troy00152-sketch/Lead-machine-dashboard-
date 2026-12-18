@@ -193,7 +193,7 @@
     <div class="smart-chips" id="smartChips"></div>
     <div class="card">
       <div class="filters">
-        <input id="fSearch" type="text" placeholder="Search name, phone, email, address…">
+        <input id="fSearch" type="text" placeholder="Search name, phone, email, address, tag…">
         <select id="fMarket"><option value="">All markets</option></select>
         <select id="fTag"><option value="">All tags</option></select>
         <select id="fStage"><option value="">All stages</option></select>
@@ -721,7 +721,10 @@ function applyFilters(list, f, workflows) {
     if (f.dnd === 'on' && !(r.dnd && r.dnd.anyOn)) return false;
     if (f.dnd === 'off' && !(r.dnd && !r.dnd.anyOn)) return false;
     if (q) {
-      var hay = [r.name, r.phone, r.email, r.address1, r.city, r.state, r.postalCode, r.market, r.stage, ctStageLabel(r.stage), ctMarketLabel(ctMarketKey(r, workflows))]
+      // Tag names are searchable (Dec 18, 2026 round 2): searching
+      // "list-import-2026-12-18" returned 0 even for loaded rows
+      // because the haystack never included tags.
+      var hay = [r.name, r.firstName, r.lastName, r.businessName, r.phone, r.email, r.address1, r.city, r.state, r.postalCode, r.market, r.stage, ctStageLabel(r.stage), ctMarketLabel(ctMarketKey(r, workflows)), (r.tags || []).join(' ')]
         .join(' ').toLowerCase();
       var phoneHit = qd && ctDigits10(r.phone).indexOf(qd) !== -1;
       if (hay.indexOf(q) === -1 && !phoneHit) return false;
@@ -956,6 +959,9 @@ var state = {
   filterSig: null,
   loadNotice: '',
   loadFailed: false,
+  tagFacets: null,      // server all-tags counts [{tag,count}] or null
+  crmIncomplete: false, // some server pages did not land this load
+  serverFilterDone: {}, // 'q|tag' keys already verified on the server
   loadSeq: 0,
   taskContactsStale: true,
 };
@@ -1059,25 +1065,59 @@ async function fetchAllThreads() {
    non-200 / non-list answer as a failure — a 502 used to be read
    as "0 contacts" in silence. Auth is never retried. */
 async function fetchEnrollList(onRetry) {
-  var lastErr = null;
-  for (var attempt = 0; attempt < 2; attempt++) {
-    if (attempt && onRetry) onRetry();
-    try {
-      var r = await api('cc-enroll-api?action=list', null, 30000);
-      if (r.status !== 200 || !r.data || !Array.isArray(r.data.contacts)) {
-        throw new Error('contacts list returned ' + r.status);
+  // Paged load (Dec 18, 2026 round 2 — Troy live: 10,010 partial
+  // rows, tag filter only "All tags", tag search 0). The old single
+  // request asked for up to 10,000 normalized records in one
+  // response; that outgrew the function response limit, the CRM
+  // list never landed, and the page fell back to tag-less thread
+  // rows. Now the book loads 1,000 newest-first rows per request
+  // (each well under the limit), the first page also carries the
+  // server's all-tags facet counts, and a page that fails after
+  // some pages landed returns what loaded flagged incomplete —
+  // never a silent partial, never throwing away good pages.
+  var PAGE = 1000;
+  var contacts = [];
+  var facets = null;
+  var totalKeys = 0;
+  var offset = 0;
+  var pages = 0;
+  while (true) {
+    var page = null;
+    var lastErr = null;
+    for (var attempt = 0; attempt < 2 && !page; attempt++) {
+      if (attempt && onRetry) onRetry();
+      try {
+        var q = 'cc-enroll-api?action=list&limit=' + PAGE + '&offset=' + offset + (pages === 0 ? '&facets=1' : '');
+        var r = await api(q, null, 30000);
+        if (r.status !== 200 || !r.data || !Array.isArray(r.data.contacts)) {
+          throw new Error('contacts list returned ' + r.status);
+        }
+        page = r.data;
+      } catch (e) {
+        if (e && e.auth) throw e;
+        lastErr = e;
+        if (attempt === 0) await new Promise(function (done) { setTimeout(done, 800); });
       }
-      // Dec 18, 2026: the server reports totalKeys/truncated — a
-      // capped list must reach the load notice, never pass as whole
-      // (the list-import tag showed 29 of +135 enrolled that way).
-      return { contacts: r.data.contacts, totalKeys: r.data.totalKeys || r.data.contacts.length, truncated: r.data.truncated === true };
-    } catch (e) {
-      if (e && e.auth) throw e;
-      lastErr = e;
-      if (attempt === 0) await new Promise(function (done) { setTimeout(done, 800); });
     }
+    if (!page) {
+      if (contacts.length) {
+        return { contacts: contacts, totalKeys: totalKeys || contacts.length, truncated: true, incomplete: true, facets: facets };
+      }
+      throw lastErr || new Error('contacts list failed');
+    }
+    contacts = contacts.concat(page.contacts);
+    if (page.facets && Array.isArray(page.facets.tags)) facets = page.facets.tags;
+    totalKeys = page.totalKeys || totalKeys || contacts.length;
+    pages += 1;
+    if (page.nextOffset == null || pages >= 50) {
+      return {
+        contacts: contacts, totalKeys: totalKeys,
+        truncated: page.nextOffset != null || page.truncated === true,
+        incomplete: page.nextOffset != null, facets: facets,
+      };
+    }
+    offset = page.nextOffset;
   }
-  throw lastErr || new Error('contacts list failed');
 }
 
 /* The load notice lives in its own element, not glued onto the
@@ -1127,6 +1167,9 @@ async function loadContacts() {
   var crmResult = settled[0].status === 'fulfilled' ? settled[0].value : null;
   var crm = crmResult ? (Array.isArray(crmResult) ? crmResult : (crmResult.contacts || [])) : [];
   var crmTruncated = !!(crmResult && crmResult.truncated);
+  state.tagFacets = (crmResult && crmResult.facets) || null;
+  state.crmIncomplete = !!(crmResult && crmResult.incomplete);
+  state.serverFilterDone = {};
   var threads = [];
   var threadsComplete = true;
   if (settled[1].status === 'fulfilled') {
@@ -1185,7 +1228,7 @@ async function loadContacts() {
   } else if (!crmOk) {
     state.loadNotice = 'The full contacts list did not load just now — showing conversations and saved leads only, so counts are not complete yet.';
   } else if (crmTruncated) {
-    state.loadNotice = 'Showing the newest ' + crm.length.toLocaleString() + ' of ' + (crmResult.totalKeys || crm.length).toLocaleString() + ' server contacts — older rows are not in this list, so tag/market counts cover the shown set only.';
+    state.loadNotice = 'Loaded ' + crm.length.toLocaleString() + ' of ' + (crmResult.totalKeys || crm.length).toLocaleString() + ' server contacts — the rest did not load just now. Tag filter and search still check the full server list; retry to load everything.';
   } else if (!threadsOk) {
     state.loadNotice = 'Contacts loaded, but some conversation-only rows may be missing just now.';
   } else {
@@ -1225,7 +1268,22 @@ function populateFilterOptions() {
     return '<option value="' + esc(m.id) + '">' + esc(m.label) + '</option>';
   }).join('');
   mSel.value = mCur;
-  fill('fTag', Object.keys(tags).sort(), 'All tags');
+  // Tag options come from the server's all-tags facet counts when
+  // available (Dec 18, 2026 round 2), so the dropdown lists every
+  // tag with its real count even if this load is partial; local-only
+  // tags (saved leads) are added, and the currently selected tag is
+  // always kept as an option so a filter never silently drops.
+  var tagSel = document.getElementById('fTag');
+  var tagCur = tagSel.value;
+  var facetCounts = {};
+  (state.tagFacets || []).forEach(function (f) { if (f && f.tag) facetCounts[f.tag] = f.count; });
+  Object.keys(tags).forEach(function (t) { if (!(t in facetCounts)) facetCounts[t] = null; });
+  if (tagCur && !(tagCur in facetCounts)) facetCounts[tagCur] = null;
+  tagSel.innerHTML = '<option value="">All tags</option>' + Object.keys(facetCounts).sort().map(function (t) {
+    var label = facetCounts[t] == null ? t : t + ' (' + Number(facetCounts[t]).toLocaleString() + ')';
+    return '<option value="' + esc(t) + '">' + esc(label) + '</option>';
+  }).join('');
+  tagSel.value = tagCur;
   fill('fStage', Object.keys(stages).sort(function (a, b) { return ctStageLabel(a).localeCompare(ctStageLabel(b)); }), 'All stages', ctStageLabel);
   var bw = document.getElementById('bulkWorkflow');
   var bwCur = bw.value;
@@ -1264,6 +1322,63 @@ function ctUnifiedSearch(q) {
       if (added) renderList();
     }).catch(function () { ctSearchInFlightQ = ''; /* local set still answers */ });
 }
+/* Server-side tag/search verification (Dec 18, 2026 round 2): the
+   local filter runs over loaded rows, which is the whole book on a
+   clean load — but on a partial load (or a tag whose rows never
+   landed) local-only filtering is how a real tag searched to 0.
+   Once per distinct search/tag, ask the server (it matches over
+   EVERY record, tag names included), merge any rows the page was
+   missing, and re-render. Debounced so typing does not scan per
+   keystroke; seq-guarded so a stale answer never merges over a
+   newer filter; a failed check leaves the local result standing. */
+var ctServerFilterTimer = null;
+var ctServerFilterSeq = 0;
+function ctServerFilterCheck(f) {
+  var q = String((f && f.q) || '').trim();
+  var tag = String((f && f.tag) || '').trim();
+  if (!tag && q.length < 3) return;
+  var key = q.toLowerCase() + '|' + tag.toLowerCase();
+  if (state.serverFilterDone[key]) return;
+  state.serverFilterDone[key] = true;
+  clearTimeout(ctServerFilterTimer);
+  ctServerFilterTimer = setTimeout(function () {
+    var seq = ++ctServerFilterSeq;
+    (async function () {
+      var offset = 0;
+      var pages = 0;
+      var found = [];
+      while (pages < 20) {
+        var url = 'cc-enroll-api?action=list&limit=1000&offset=' + offset +
+          (q ? '&q=' + encodeURIComponent(q) : '') +
+          (tag ? '&tag=' + encodeURIComponent(tag) : '');
+        var r = await api(url, null, 30000);
+        if (seq !== ctServerFilterSeq) return;
+        if (!r || r.status !== 200 || !r.data || !Array.isArray(r.data.contacts)) return;
+        found = found.concat(r.data.contacts);
+        pages += 1;
+        if (r.data.nextOffset == null) break;
+        offset = r.data.nextOffset;
+      }
+      if (seq !== ctServerFilterSeq || !found.length) return;
+      var have = {};
+      state.contacts.forEach(function (c) {
+        have[c.id] = true;
+        var d = ctDigits10(c.phone);
+        if (d) have['phone:' + d] = true;
+      });
+      var added = 0;
+      mergeContacts(found, [], []).forEach(function (row) {
+        var d = ctDigits10(row.phone);
+        if (have[row.id] || (d && have['phone:' + d])) return;
+        state.contacts.push(row);
+        have[row.id] = true;
+        if (d) have['phone:' + d] = true;
+        added += 1;
+      });
+      if (added) { populateFilterOptions(); renderList(); }
+    })().catch(function () { /* local set still answers */ });
+  }, 400);
+}
 function renderList() {
   var f = currentFilters();
   // A filter/search/smart-list change starts back at page 1; a
@@ -1276,6 +1391,7 @@ function renderList() {
   // the 100 rows below reach the DOM. Selection, select-all and CSV
   // export all read state.filtered / state.contacts, never the page.
   state.filtered = applyFilters(state.contacts, f, state.workflows);
+  ctServerFilterCheck(f);
   if (!state.filtered.length && String(f.q || '').trim().length >= 3) ctUnifiedSearch(String(f.q).trim());
   var pg = ctPaginate(state.filtered, state.page, CT_PAGE_SIZE);
   state.page = pg.page;

@@ -3913,7 +3913,7 @@ function panelGeminiCacheGet(addr, repairs){
     var raw = localStorage.getItem(panelGeminiCacheKeyV2(addr, repairs));
     if(!raw) return null;
     var c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool never serves */
+    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-4') || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical poison never serves */
     return c;
   }catch(e){ return null; }
 }
@@ -3987,7 +3987,17 @@ async function panelStampGeminiFallback(out, d, runPhone){
     if(!state.selectedThread || state.selectedThread.phone !== runPhone) return;
     if(state.panelComps !== out) return;
     if(typeof panelCompsStale === 'function' && panelCompsStale(out, panelCompsAddress(resolvedThreadContact()))) return;
-    if(!d.arv || !d.mao || !d.lao) return;
+    if(!d.arv) return;
+    /* CANONICAL (Dec 18 round2): server arv/MAO/LAO replace the
+       surface-local best-3 average on screen every run — Run Comps
+       must read the same numbers as Comps/Quick Offer/PI/Check-a-
+       House. MAO/LAO recomputed at this panel's repairs (tier math,
+       $30k house standard). Contact stamp below stays stampable-only. */
+    out.arv = Math.round(d.arv);
+    var cm = panelCompsMath(out.arv, out.repairs);
+    out.mao = cm.mao; out.lao = cm.lao; out.tier = cm.tier; out.tierLabel = panelCompsTierLabel(out.arv);
+    out.canonicalArv = out.arv; out.canonicalStampable = d.stampable === true;
+    if(out.status === 'thin' || out.status === 'norecord') out.status = 'ok';
     if(d.closeMatchThin){
       /* CLOSE-MATCH THIN (Dec 17 Kinston): 1-2 verified anchors price
          LOW labeled on screen only — never stamped, never repairs
@@ -4013,14 +4023,15 @@ async function panelStampGeminiFallback(out, d, runPhone){
        already = keep; listed = never. */
     if(d.stampable !== true) return;
     if(out.status === 'listed') return;
-    if(out.status === 'ok' && out.stamped) return;
+    /* Canonical stampable read stamps even if the provisional average
+       already wrote the contact — average is never the record. */
     if(!state.selectedThread || state.selectedThread.phone !== runPhone) return;
     if(state.panelComps !== out) return;
-    out.arv = Math.round(d.arv); out.mao = Math.round(d.mao); out.lao = Math.round(d.lao);
+    out.arv = Math.round(d.arv); var sm = panelCompsMath(out.arv, out.repairs); out.mao = sm.mao; out.lao = sm.lao;
     var a=document.getElementById('pArv'); if(a) a.value=String(out.arv);
     var m=document.getElementById('pMao'); if(m) m.value=String(out.mao);
     var l=document.getElementById('pLao'); if(l) l.value=String(out.lao);
-    await savePanelFields(null, { arv: String(out.arv), mao: String(out.mao), lao: String(out.lao) });
+    await savePanelFields(out._engineFacts || null, { arv: String(out.arv), mao: String(out.mao), lao: String(out.lao) });
     if(state.panelComps !== out) return;
     var after=(state.selectedContact && state.selectedContact.pricing)||{};
     out.stamped=(String(after.arv)===String(out.arv)&&String(after.mao)===String(out.mao)&&String(after.lao)===String(out.lao));
@@ -4028,10 +4039,11 @@ async function panelStampGeminiFallback(out, d, runPhone){
   }catch(e){}
 }
 function runPanelGemini(out, subjFacts, runPhone) {
-  try { runPanelGeminiInner(out, subjFacts, runPhone); } catch (e) { /* second read must never break comps */ }
+  try { return runPanelGeminiInner(out, subjFacts, runPhone); } catch (e) { /* second read must never break comps */ return Promise.resolve(); }
 }
 function runPanelGeminiInner(out, subjFacts, runPhone) {
   var geminiSeq = out.runSeq;
+  try { if (subjFacts && typeof panelCompsFacts === 'function') out._engineFacts = panelCompsFacts(subjFacts, out.isLot, out.lotAcres); } catch (e) {}
   function geminiCurrent() {
     if (!state.selectedThread || state.selectedThread.phone !== runPhone) return false;
     if (state.panelComps !== out) return false;
@@ -4073,12 +4085,11 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
   });
   var cachedGemini = panelGeminiCacheGet(out.address, out.repairs);
   if (cachedGemini) {
-    if (!geminiCurrent()) return;
+    if (!geminiCurrent()) return Promise.resolve();
     out.gemini = (out.geminiFallback || cachedGemini.fallback)
       ? Object.assign({}, cachedGemini.d, { confidence: 'low' }) : cachedGemini.d;
     renderContactPanel();
-    panelStampGeminiFallback(out, out.gemini, runPhone);
-    return;
+    return panelStampGeminiFallback(out, out.gemini, runPhone);
   }
   var geminiAsk = function () {
     return fetch('/.netlify/functions/gemini-comps', {
@@ -4095,7 +4106,7 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
   };
   /* Dec 12 Carolyn blank: one failed Gemini call rendered blank/manual.
      Retry ONCE automatically (fresh server budget) before any error. */
-  geminiAsk().then(function (d) {
+  return geminiAsk().then(function (d) {
     if (d && d.status === 'ok') return d;
     return geminiAsk();
   }).catch(function () { return geminiAsk(); }).then(function (d) {
@@ -4108,7 +4119,7 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
     if (!geminiCurrent()) return;
     out.gemini = d || { status: 'error', error: 'unavailable right now — the numbers above still stand.' };
     renderContactPanel();
-    panelStampGeminiFallback(out, out.gemini, runPhone);
+    return panelStampGeminiFallback(out, out.gemini, runPhone);
   }).catch(function () {
     if (!geminiCurrent()) return;
     out.gemini = { status: 'error', error: 'unavailable right now — the numbers above still stand.' };
@@ -4750,6 +4761,12 @@ async function runPanelComps() {
     var m = panelCompsMath(arv, out.repairs);
     out.tier = m.tier; out.tierLabel = panelCompsTierLabel(arv); out.mao = m.mao; out.lao = m.lao;
     out.status = 'ok';
+    /* CANONICAL (Dec 18 round2): best-3 average is provisional
+       screen context only — it never stamps the contact. The
+       canonical server read (awaited below) is the one ARV/MAO/LAO
+       every surface shows, and only its stampable exact3 form
+       writes the contact. */
+    out.provisionalAvgArv = arv;
     /* P0 STAMP GATE (verified leg): contact ARV/MAO/LAO write ONLY on
        exact3 proof — >=3 verified exact matches screened for this
        subject, not fallback/close-match/widened/pool/thin, and never
@@ -4763,30 +4780,10 @@ async function runPanelComps() {
          && !out.isFallback && !out.isCloseMatch
          && d.doNotStamp !== true && d.stampable !== false && !d.poolDerived && !d.thin);
     out.stampable = !!exact3Stamp;
-    if (!exact3Stamp) {
-      out.stamped = false;
-      out.message = 'Screen-only read — NOT stamped. Contact ARV/MAO/LAO unchanged; money stamps only on exact3/Troy (stampable). Hand-check before offering.';
-      state.panelComps = out; renderContactPanel(); (typeof runPanelGemini === 'function' && runPanelGemini(out, subjFacts, runPhone)); return;
-    }
-    /* Stamp ARV/MAO/LAO on the contact through the panel's own save
-       path (cc-enroll-api update + HighLevel sync) — the same fields
-       the Save fields button writes. The panel re-renders from
-       state.selectedContact.pricing after the save, so the inputs
-       show the stamped values. */
-    if (!current()) return;
-    var arvEl = document.getElementById('pArv'); if (arvEl) arvEl.value = String(arv);
-    var maoEl = document.getElementById('pMao'); if (maoEl) maoEl.value = String(m.mao);
-    var laoEl = document.getElementById('pLao'); if (laoEl) laoEl.value = String(m.lao);
-    /* Facts ride the same save (Dec 10, 2026) — engine-returned
-       subject only, lot acres falling back to the lot source the
-       banner already read. Fail-safe: savePanelFields reports its
-       own failure and the stamped check below stays pricing-only. */
-    await savePanelFields(panelCompsFacts(subjFacts, out.isLot, out.lotAcres));
-    if (!current()) return;
-    var after = state.selectedContact && state.selectedContact.pricing ? state.selectedContact.pricing : {};
-    out.stamped = (String(after.arv) === String(arv) && String(after.mao) === String(m.mao) && String(after.lao) === String(m.lao));
-    if (!out.stamped) out.message = 'Comps ran but the save did not stick — tap Save fields to retry.';
-    state.panelComps = out; renderContactPanel(); (typeof runPanelGemini === 'function' && runPanelGemini(out, subjFacts, runPhone));
+    out.stamped = false;
+    out.message = 'Canonical comps read loading — same ARV/MAO/LAO every surface; contact stamps only on stampable exact3/Troy.';
+    state.panelComps = out; renderContactPanel();
+    if (typeof runPanelGemini === 'function') await runPanelGemini(out, subjFacts, runPhone);
   } catch (e) {
     if (!current()) return;
     var err = freshPanelComps();
