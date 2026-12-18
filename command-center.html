@@ -955,8 +955,10 @@ function ccCachedCheck(address){
    the comps engine actually matched exact bed/bath. */
 function ccCompsSourceLabel(d, isLot){
   var c=(d&&d.comps)||{};
-  var best=c.best||[];
-  if(best.length<3||!(Number(c.indication)>0))return '';
+  var best=(d&&d._ccCanonical&&d._ccCanonical.best3)||c.best||[];
+  if(d&&d._ccCanonical&&Number(d._ccCanonical.arv)>0)
+    return d._ccCanonical.stampable===true?'Canonical exact comps — same ARV/MAO/LAO every surface':'Canonical comps — LOW/screen-only, same ARV/MAO/LAO every surface, not stamped';
+  if(best.length<3)return '';
   if(isLot)return '3 sold lots, sized to this lot';
   var ae=c.appraiserEstimate||null;
   if(ae&&ae.fallback)return ae.subjectBedBathUnknown
@@ -1651,8 +1653,8 @@ function offerCtxForSubject(){
   if(!d||!d.property)return null;
   const p=d.property;
   const isLot=ccIsLotRecord(p,d);
-  const comps=(d.comps&&d.comps.best)||[];
-  const arv=(comps.length>=3&&Number(d.comps.indication)>0)?Number(d.comps.indication):null;
+  const comps=(d._ccCanonical&&d._ccCanonical.best3&&d._ccCanonical.best3.length)?d._ccCanonical.best3:((d.comps&&d.comps.best)||[]);
+  const arv=(d._ccCanonical&&Number(d._ccCanonical.arv)>0)?Number(d._ccCanonical.arv):null;
   return {
     kind:'subject',address:p.address||window._ccLastAddr||'',stage:'',isLot:isLot,
     score:null,scoreLabel:'',
@@ -1669,7 +1671,7 @@ function renderOfferMode(){
   if(!ctx||!body)return;
   const repairs=ctx.isLot?0:Number(window._ccOfferRepairs||30000);
   const market=marketFromAddress(ctx.address);
-  const calc=ctx.isLot?ccLotCalc(ctx.arv):offerCalc(ctx.arv,repairs,market);
+  const calc=calcMAO(ctx.arv,ctx.isLot?0:repairs);
   if(line)line.textContent=ctx.address+(ctx.stage?' · '+ctx.stage:'')+(ctx.score!=null?' · Score '+ctx.score+' '+ctx.scoreLabel:'');
   let html='';
   if(ctx.listed===true){
@@ -2185,12 +2187,12 @@ function openDealSheetSubject(){
   const d=window._ccLastAnalysis;
   if(!d||!d.property)return;
   const p=d.property;
-  const comps=(d.comps&&d.comps.best)||[];
+  const comps=(d._ccCanonical&&d._ccCanonical.best3&&d._ccCanonical.best3.length)?d._ccCanonical.best3:((d.comps&&d.comps.best)||[]);
   const isLot=ccIsLotRecord(p,d);
-  const arv=(comps.length>=3&&Number(d.comps.indication)>0)?Number(d.comps.indication):null;
+  const arv=(d._ccCanonical&&Number(d._ccCanonical.arv)>0)?Number(d._ccCanonical.arv):null;
   const market=marketFromAddress(p.address||window._ccLastAddr||'');
   const repairs=isLot?0:Number((document.getElementById('subjRepairs')||{}).value||30000);
-  const mao=isLot?ccLotCalc(arv):offerCalc(arv,repairs,market);
+  const mao=calcMAO(arv,repairs); /* canonical tier MAO/LAO, same every surface */
   openDealSheetFor({
     address:p.address||window._ccLastAddr||'',stage:'',isLot:isLot,lotAcres:p.lotAcres,
     city:p.city,state:p.state,zip:p.zipCode||p.zip,propertyType:p.propertyType,
@@ -2521,22 +2523,57 @@ function repairsLabel(rep){
    retail best-3 (server guard excludes subject/distressed/fixer),
    one number set saved to dossier for header/brief. Listed = PASS,
    nothing stamped. */
-async function ccGeminiFallback(addr, reason, subjFacts, listingNote, listed){
+/* CANONICAL COMPS (Dec 18 round2): Check-a-House used to price off
+   Realie comps.indication directly ($156,479 Hillside / $204,688
+   2224) with Indianapolis-calibrated MAO — a surface-local read no
+   other surface shared. Now every Check-a-House run feeds its sales
+   to the ONE canonical server result (gemini-comps deterministic
+   weighted-p40 + headline lock) and displays that ARV with tier
+   MAO/LAO, identical to Comps/Quick Offer/PI/Conversations.
+   Indication is context only when canonical is unavailable. */
+function ccCanonicalSales(d){
+  const c=(d&&d.comps)||{}; const seen={}; const out=[];
+  const push=(r,kind)=>{ if(!r||!r.address||!(Number(r.amount)>0)||seen[r.address])return; seen[r.address]=1;
+    out.push({address:r.address,amount:Number(r.amount),date:r.date||null,
+      beds:r.beds!=null?r.beds:null,baths:r.baths!=null?r.baths:null,sqft:r.sqft||null,
+      distance:r.distance!=null?r.distance:null,exactMatch:!!(r.exactMatch||r.exactBedBath||r.starred),
+      kind:r.kind||kind||null,adjustedAmount:r.adjustedAmount!=null?r.adjustedAmount:null,
+      distressed:!!(r.distressed||r.distressedReason||(r.kind&&r.kind!=='best'&&r.kind!=='exact')),
+      reason:r.reason||r.distressedReason||null}); };
+  (c.best||[]).forEach(r=>push(r,'best'));
+  (c.candidates||[]).forEach(r=>push(r,r.exactMatch?'exact':'context'));
+  (c.allSales||[]).forEach(r=>push(r,r.disposition==='exact'?'exact':'context'));
+  (c.excluded||[]).forEach(r=>push(r,'context'));
+  (c.distressedContext||[]).forEach(r=>push(r,'context'));
+  return out;
+}
+async function ccCanonicalComps(addr, subjFacts, sales, repairs){
+  try{
+    const r=await fetch('/.netlify/functions/gemini-comps',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({subject:{address:addr,beds:subjFacts?subjFacts.beds:null,baths:subjFacts?subjFacts.baths:null,
+        sqft:subjFacts?subjFacts.sqft:null,isLot:!!(subjFacts&&subjFacts.isLot),
+        apn:(subjFacts&&subjFacts.apn)||null,county:(subjFacts&&subjFacts.county)||null},
+        sales:sales||[],repairs:repairs})});
+    const d=await r.json().catch(function(){return null;});
+    return (d&&d.status==='ok'&&Number(d.arv)>0)?d:null;
+  }catch(e){ return null; }
+}
+async function ccGeminiFallback(addr, reason, subjFacts, listingNote, listed, fedSales){
   const out=document.getElementById('subjResult');
   const repairs=Number((document.getElementById('subjRepairs')||{}).value||30000);
   out.innerHTML='<div class="loading">Verified feed unavailable ('+esc(reason||'at its limit')+') — Gemini live-search fallback reading…</div>';
   try{
-    let priorArv=null;
+    let priorArv=null, priorProv=null;
     try{const dr=await fetch('/.netlify/functions/cc-dossier-api?address='+encodeURIComponent(addr),{credentials:'include'});
       const dd=await dr.json().catch(function(){return null;});
-      if(dd&&dd.numbers&&Number(dd.numbers.arv)>0)priorArv=Number(dd.numbers.arv);}catch(e){}
+      if(dd&&dd.numbers&&Number(dd.numbers.arv)>0&&['exact3','troy-edit','seed-exact3'].indexOf(dd.numbers.headlineProvenance)>=0){priorArv=Number(dd.numbers.arv);priorProv=dd.numbers.headlineProvenance;}}catch(e){}
     const r=await fetch('/.netlify/functions/gemini-comps',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({subject:{address:addr,beds:subjFacts?subjFacts.beds:null,baths:subjFacts?subjFacts.baths:null,sqft:subjFacts?subjFacts.sqft:null,isLot:!!(subjFacts&&subjFacts.isLot)},sales:[],repairs:repairs,systemArv:priorArv})});
+      body:JSON.stringify({subject:{address:addr,beds:subjFacts?subjFacts.beds:null,baths:subjFacts?subjFacts.baths:null,sqft:subjFacts?subjFacts.sqft:null,isLot:!!(subjFacts&&subjFacts.isLot),apn:(subjFacts&&subjFacts.apn)||null,county:(subjFacts&&subjFacts.county)||null},sales:fedSales||[],repairs:repairs,systemArv:priorArv,systemArvProvenance:priorProv})});
     const d=await r.json().catch(function(){return null;});
     if(!d||d.status!=='ok')throw new Error('gemini unavailable'); /* thin no-prior: arv null withheld, never $0 */
     const isLot=!!d.isLot;
     const rep=isLot?0:repairs;
-    const m=(d.arv>0)?(isLot?ccLotCalc(d.arv):offerCalc(d.arv,rep,marketFromAddress(addr))):{mao:null,lao:null};
+    const m=(d.arv>0)?calcMAO(d.arv,rep):{mao:null,lao:null}; /* canonical tier math every surface, no market calibration */
     const best=(d.best3||[]);
     let html='<div style="font-weight:800;margin-bottom:8px">✨ Gemini live-search fallback — LOW confidence, numbers to work off (not exact)</div>';
     html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">'+esc(addr)+' · basis: '+esc(d.basis||'renovated retail')+' · subject/distressed/fixer sales excluded from anchors'+(listingNote?' · '+esc(listingNote):'')+'</div>';
@@ -2607,6 +2644,9 @@ async function analyzeSubject(){
       :(fs==='expired'||fs==='withdrawn'||fs==='not-listed'||(feed.checked&&feed.found===false))
         ?'✓ Listing checked — no live listing found.'
         :'⚠️ Listing checked — status unknown. Check before offering.';
+    /* Canonical leg awaited before any number renders/stamps. */
+    const _repairs0=Number((document.getElementById('subjRepairs')||{}).value||30000);
+    d._ccCanonical=await ccCanonicalComps(d.property.address||addr,d.property,ccCanonicalSales(d),_repairs0);
     window._ccLastAnalysis=d;
     window._ccLastAddr=addr;
     /* The cards learn what this check proved — lot or house, and the
@@ -2614,7 +2654,7 @@ async function analyzeSubject(){
     const isLot=ccIsLotRecord(d.property,d);
     const best=(d.comps&&d.comps.best)||[];
     /* A listed house stamps nothing onto the cards — PASS stays PASS. */
-    const value=(!d._ccListed&&best.length>=3&&Number(d.comps.indication)>0)?Number(d.comps.indication):null;
+    const value=(!d._ccListed&&d._ccCanonical&&Number(d._ccCanonical.arv)>0)?Number(d._ccCanonical.arv):null; /* canonical only; indication never prices */
     const cache=renderHotLeads._cache||(renderHotLeads._cache=new Map());
     const entry={prop:d.property,arv:value,isLot:isLot,lotAcres:d.property.lotAcres,
       sourceLabel:ccCompsSourceLabel(d,isLot)||'Checked just now'};
@@ -2627,9 +2667,9 @@ async function analyzeSubject(){
        to the deal dossier as underwriting, so Deal Sheet header,
        brief and buyer-match read the SAME ARV/MAO/LAO/comps. Listed
        houses stamp nothing. Fire-and-forget, internal only. */
-    if(value&&best.length>=3){
+    if(value&&d._ccCanonical&&d._ccCanonical.stampable===true){
       var _rep=isLot?0:Number((document.getElementById('subjRepairs')||{}).value||30000);
-      var _m=isLot?ccLotCalc(value):offerCalc(value,_rep,marketFromAddress(d.property.address||addr));
+      var _m=calcMAO(value,_rep);
       fetch('/.netlify/functions/cc-dossier-api',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({action:'event',address:d.property.address||addr,type:'underwriting',source:'olive',
           title:'OLIVE sold-comps run — ARV '+fmtMoney(value)+' ('+ccCompsSourceLabel(d,isLot)+')',
@@ -2637,11 +2677,11 @@ async function analyzeSubject(){
           meta:{arv:value,repairs:_rep,mao:_m.mao>0?_m.mao:null,lao:_m.lao>0?_m.lao:null,
             comps:best.map(function(c){return{address:c.address,amount:c.amount,date:c.date};}),
             range:d.comps.range||null,confidence:d.comps.confidence||'',basis:d.comps.basis||'',
-            listingNote:d._ccListingNote||''}})}).catch(function(){});
+            listingNote:d._ccListingNote||'',stampable:true,headlineProvenance:d._ccCanonical.headlineProvenance||'exact3'}})}).catch(function(){});
     }
     if(window._ccLeadCards){renderHotLeads(window._ccLeadCards);renderHitList(window._ccLeadCards);}
     if(!value&&!d._ccListed){
-      await ccGeminiFallback(d.property.address||addr,'thin verified comps',d.property,d._ccListingNote,false);
+      await ccGeminiFallback(d.property.address||addr,'thin verified comps',d.property,d._ccListingNote,false,ccCanonicalSales(d));
     }
   }catch(e){
     await ccGeminiFallback(addr,'feed error',null,'⚠️ Listing not checked — check before offering.',false);
@@ -2654,17 +2694,19 @@ async function analyzeSubject(){
 function renderSubjectAnalysis(d,addr){
   const out=document.getElementById('subjResult');
   const p=d.property;
-  const comps=(d.comps&&d.comps.best)||[];
+  const canon=d._ccCanonical||null;
+  const comps=(canon&&canon.best3&&canon.best3.length)?canon.best3:((d.comps&&d.comps.best)||[]);
   const compCount=comps.length;
   const isLot=ccIsLotRecord(p,d);
   const listed=d._ccListed===true||isListedProperty(p);
-  // The number is the 3-sale value only, and only when not listed.
-  const arv=(!listed&&compCount>=3&&Number(d.comps.indication)>0)?Number(d.comps.indication):null;
+  // CANONICAL: the one server ARV every surface shows. Realie
+  // indication ($156,479/$204,688) is context only, never the number.
+  const arv=(!listed&&canon&&Number(canon.arv)>0)?Number(canon.arv):null;
   // Fewer than 3 sales: the county value is an anchor, never an ARV.
   const countyVal=(!listed&&!arv)?(p.marketValue||null):null;
   const repairs=isLot?0:Number((document.getElementById('subjRepairs')||{}).value||30000);
   const market=marketFromAddress(p.address||addr);
-  const mao=isLot?ccLotCalc(arv):offerCalc(arv,repairs,market);
+  const mao=calcMAO(arv,repairs);
   const maoLabel=mao.label||'—';
   /* Dec 5, 2026 (Troy): Google Street View REMOVED — the fallback photo
      is now the fresh aerial (county first, else Esri snapshot) from
@@ -2712,7 +2754,7 @@ function renderSubjectAnalysis(d,addr){
   html+='<canvas id="arvChart" width="600" height="220"></canvas>';
   // Offer math — gated by listing status AND the 3-comp minimum.
   if(listed){
-    const refArv=(d.comps&&d.comps.indication)||p.marketValue||null;
+    const refArv=(canon&&canon.arv)||p.marketValue||null;
     html+='<div class="calc-row">'
       +'<div class="calc-box"><div class="k">'+ccValueLabel(isLot)+' · reference only</div><div class="v">'+fmtMoney(refArv)+'</div></div>'
       +'<div class="calc-box"><div class="k">MAO</div><div class="v">— PASS —</div></div>'
