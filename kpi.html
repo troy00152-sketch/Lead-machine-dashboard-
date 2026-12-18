@@ -634,7 +634,7 @@ if (typeof esc !== 'function') {
    has its own bell (#notifBtn/#notifPanel) owned by that page. */
 var ccNotifFlags = [];
 var ccNotifResolvedFlags = [];
-var ccNotifMeta = { loadedAt: null, error: null, busy: null, everLoaded: false };
+var ccNotifMeta = { loadedAt: null, error: null, busy: null, everLoaded: false, readAllArmed: false };
 (function () {
   var css = document.createElement('style');
   css.textContent =
@@ -818,7 +818,9 @@ function renderCcNotifPanel() {
   html += '<div class="ccn-tools">' +
     (flags.length
       ? '<button type="button" class="ccn-btn" data-ccn-readall="1"' + (busy ? ' disabled' : '') + '>' +
-        (busy === 'readall' ? '<span class="ccn-spin">↻</span> Clearing…' : '✓ Mark all read (' + flags.length + ')') + '</button>'
+        (busy === 'readall' ? '<span class="ccn-spin">↻</span> Clearing…'
+          : ccNotifMeta.readAllArmed ? 'Tap again to mark all ' + flags.length + ' read — they move to Resolved'
+          : '✓ Mark all read (' + flags.length + ')') + '</button>'
       : '<span style="font-size:12px;color:#7a9cc6">All clear.</span>') +
     '</div>';
   if (!ccNotifMeta.everLoaded && !ccNotifMeta.error) {
@@ -845,6 +847,7 @@ function ccNotifPanelOpen() {
 }
 function closeCcNotifPanel() {
   ccNotifRefreshKeepOpen = false;
+  ccNotifMeta.readAllArmed = false;
   var p = document.getElementById('ccNotifPanel');
   if (p) { p.hidden = true; p.classList.add('hidden'); }
 }
@@ -915,7 +918,16 @@ async function ccNotifMarkAllRead() {
     String(f.id || '').split(',').forEach(function (id) { if (id.trim()) ids.push(id.trim()); });
   });
   if (!ids.length) return;
-  if (!confirm('Mark all ' + ccNotifFlags.length + ' open alerts read? They move to Resolved — no seller message is touched.')) return;
+  /* In-panel two-tap confirm, never native confirm(): native dialogs
+     are auto-cancelled in the cloud browser (PR #123 L16), so Mark
+     all read silently did nothing there. First tap arms, second
+     tap clears; closing the panel disarms. */
+  if (!ccNotifMeta.readAllArmed) {
+    ccNotifMeta.readAllArmed = true;
+    renderCcNotifPanel();
+    return;
+  }
+  ccNotifMeta.readAllArmed = false;
   ccNotifMeta.busy = 'readall';
   renderCcNotifPanel();
   try {

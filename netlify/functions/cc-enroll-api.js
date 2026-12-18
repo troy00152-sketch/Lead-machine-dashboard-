@@ -72,7 +72,18 @@ const MAX_THREAD_MESSAGES = 500;
 // 3,000 covers the current 2,626 with headroom. The decisive
 // per-phone check is the ?phone= lookup in the list action below —
 // it reads the record directly and never touches the cap.
-const LIST_CAP = 3000;
+//
+// Dec 18, 2026 audit (tag list-import-2026-12-18: 29 visible, 7 added
+// today, vs +135 enrolled): the 3,000 cap is long outgrown (merged
+// Contacts rows were 6,636 on Dec 10) and allRecordKeys sliced in
+// index-insertion order, so the NEWEST enrollments — today's imports
+// — were exactly the ones invisible to the tag filter. Fix: cap
+// 10,000 (the rebuild safety valve), keys sorted newest-enrolled
+// first so any future truncation drops the OLDEST rows, counter-*
+// bookkeeping keys excluded from the cap, list() cursors followed,
+// and the response carries totalKeys/truncated so the page can say
+// the list is partial instead of presenting a slice as the whole.
+const LIST_CAP = 10000;
 let storeFactory = null; // (name) -> store; tests only
 let convStoreFactory = null; // () -> conversations store; tests only
 function makeStore(event) {
@@ -273,36 +284,58 @@ async function appendNoteToThread(event, rec, text) {
 // listing when the backend offers one (catches records written
 // outside saveEnrollment, e.g. cc-dnd stubs).
 async function allRecordKeys(s) {
-  const keys = new Set();
-  const etags = {};
   const idx = (await readJson(s, ENROLL_INDEX_KEY)) || { enrollments: {} };
-  for (const k of Object.keys(idx.enrollments || {})) keys.add(k);
+  const entries = idx.enrollments || {};
+  const keys = new Set(Object.keys(entries));
+  const etags = {}; // credit diet: storage etags ride along
   if (typeof s.list === 'function') {
     try {
-      const res = await s.list();
-      const blobsList = (res && (res.blobs || res.keys)) || [];
-      for (const b of blobsList) {
-        const k = typeof b === 'string' ? b : (b && b.key);
-        if (k && k !== ENROLL_INDEX_KEY) {
-          keys.add(String(k));
-          if (b && typeof b === 'object' && b.etag) etags[String(k)] = String(b.etag);
+      // Follow list() cursors (same as the engine's rebuild scan) —
+      // a single page can silently omit records past the first page.
+      let cursor;
+      do {
+        const res = await s.list(cursor ? { cursor } : {});
+        const blobsList = (res && (res.blobs || res.keys)) || [];
+        for (const b of blobsList) {
+          const k = typeof b === 'string' ? b : (b && b.key);
+          if (k) {
+            keys.add(String(k));
+            if (b && typeof b === 'object' && b.etag) etags[String(k)] = String(b.etag);
+          }
         }
-      }
+        cursor = res && res.cursor ? res.cursor : null;
+      } while (cursor);
     } catch (e) { /* index-only fallback */ }
   }
+  // Bookkeeping keys are not contacts and must not eat cap slots.
   keys.delete(ENROLL_INDEX_KEY);
-  const capped = [...keys].slice(0, LIST_CAP);
-  capped.etags = etags; // credit diet: storage etags ride along
-  return capped;
+  for (const k of [...keys]) {
+    if (k.startsWith('counter-') || k.startsWith('stats-cache-')) keys.delete(k);
+  }
+  // Newest-enrolled first (index enrolledAt; orphans with no index
+  // entry sort last): if the cap ever binds again, today's imports
+  // stay visible and the truncation is reported, never silent.
+  const sorted = [...keys].sort((a, b) =>
+    (Number((entries[b] || {}).enrolledAt || 0) - Number((entries[a] || {}).enrolledAt || 0)) ||
+    (a < b ? -1 : 1));
+  const capped = sorted.slice(0, LIST_CAP);
+  capped.etags = etags;
+  return {
+    keys: capped,
+    totalKeys: sorted.length,
+    truncated: sorted.length > LIST_CAP,
+  };
 }
-// Credit diet (Dec 10, 2026): the Contacts list re-read up to 3,000
-// records (20 in flight) and re-sent the whole book on every page
+// Credit diet (Dec 10, 2026; kept Dec 18 parity merge): the Contacts
+// list re-read every record and re-sent the whole book on every page
 // load. The store listing's etags prove what changed: an unchanged
 // book answers 304 with no body, a warm instance re-reads only
 // changed records (etag of the version actually fetched, the
 // cc-pipeline-api rule), and reads run 60 in flight. Any key with
 // no etag disables the 304 and is always read fresh — the list is
 // never served from a guess, and an edit is visible on next load.
+// Dec 18: cap is 10,000 newest-first; the etag covers exactly the
+// capped key set served, so truncation changes the etag too.
 const recordEtagCache = new Map(); // key -> {etag, json}
 function listEtagOf(keys) {
   const etags = keys.etags || {};
@@ -484,7 +517,7 @@ exports.handler = async (event) => {
         const found = rec ? [normalizeContact(rec)].filter((n) => n && n.key) : [];
         return ok({ contacts: found, count: found.length });
       }
-      const keys = await allRecordKeys(s);
+      const { keys, totalKeys, truncated } = await allRecordKeys(s);
       const listEtag = listEtagOf(keys);
       const listHeaders = { ...JSON_HEADERS, 'Cache-Control': 'private, max-age=0, must-revalidate', ...(listEtag ? { ETag: listEtag } : {}) };
       const inm = (event.headers || {})['if-none-match'] || (event.headers || {})['If-None-Match'] || '';
@@ -493,8 +526,10 @@ exports.handler = async (event) => {
       }
       // Parallel reads (Nov 28, 2026): the old sequential loop did
       // one Blobs read per record — 274 sequential reads was the ~20s
-      // Contacts stall. 20 in flight keeps the same read pattern,
-      // just concurrent; the sort below restores newest-first order.
+      // Contacts stall. Dec 18, 2026: list up to LIST_CAP records,
+      // but unchanged records come from the etag cache (credit diet)
+      // and reads run 60 in flight; the sort below restores
+      // newest-first order.
       const contacts = [];
       for (let i = 0; i < keys.length; i += 60) {
         const chunk = keys.slice(i, i + 60);
@@ -505,7 +540,7 @@ exports.handler = async (event) => {
         }
       }
       contacts.sort((a, b) => (b.enrolledAt || b.updatedAt || 0) - (a.enrolledAt || a.updatedAt || 0));
-      return { statusCode: 200, headers: listEtag && event.httpMethod === 'GET' ? listHeaders : JSON_HEADERS, body: JSON.stringify({ contacts, count: contacts.length }) };
+      return { statusCode: 200, headers: listEtag && event.httpMethod === 'GET' ? listHeaders : JSON_HEADERS, body: JSON.stringify({ contacts, count: contacts.length, totalKeys, truncated }) };
     }
 
     if (action === 'tag' || action === 'note' || action === 'update' || action === 'delete') {
@@ -704,7 +739,11 @@ exports.handler = async (event) => {
         const s = makeStore(event);
         const entries = {};
         for (const e of enrolledRecs) {
-          if (e && e.key) entries[e.key] = { market: e.market, stage: e.stage };
+          // enrolledAt rides the entry (Dec 18, 2026): it is the
+          // Contacts list's newest-first sort key and the tick load
+          // window's sort key — entries written without it sorted as
+          // oldest and fell off the capped list first.
+          if (e && e.key) entries[e.key] = { market: e.market, stage: e.stage, enrolledAt: e.enrolledAt || 0 };
         }
         if (Object.keys(entries).length) {
           const w = await engine.mergeIndexEntriesVerified(s, entries, {});
@@ -725,6 +764,8 @@ exports.handler = async (event) => {
 // Test hooks (not part of the deployed surface).
 exports._test = {
   normalizeContact,
+  allRecordKeys,
+  LIST_CAP,
   appendNoteToThread,
   lastManualAtOf,
   setStoreFactory(fn) {

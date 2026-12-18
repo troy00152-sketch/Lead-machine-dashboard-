@@ -152,6 +152,8 @@
         <div><label>Closing date</label><input class="field" id="f-closing-date" type="date"></div>
         <div><label>APN</label><input class="field" id="f-apn" placeholder="APN"></div>
         <div><label>Legal description</label><input class="field" id="f-legal" placeholder="Legal description"></div>
+        <div><label>Title file number</label><input class="field" id="f-title-file" placeholder="e.g. file number from title"></div>
+        <div class="full"><label>Notes (title opened / EMD received / closing date evidence)</label><input class="field" id="f-notes" placeholder="e.g. Title opened — file … · EMD received · Closing …"></div>
       </div>
       <div class="row" style="margin-top:14px">
         <button class="btn primary" type="submit" id="formSubmitBtn">Add deal</button>
@@ -521,7 +523,7 @@ function statusPill(status) {
   return '<span class="pill">Under contract</span>';
 }
 function emdPill(s) {
-  if (s === 'confirmed at title') return '<span class="pill green">EMD confirmed</span>';
+  if (s === 'confirmed at title') return '<span class="pill green">EMD received — confirmed at title</span>';
   if (s === 'sent') return '<span class="pill orange">EMD sent</span>';
   if (s === 'due') return '<span class="pill orange">EMD due</span>';
   return '<span class="pill grey">EMD not due</span>';
@@ -563,6 +565,7 @@ function dealCard(d) {
       fact('Title phone', tc ? tc.phone : 'TBD', !tc) +
       (d.assigneeName ? fact('Buyer / assignee', d.assigneeName + (d.assigneeTotal ? ' · ' + fmtMoney(d.assigneeTotal) : ''), false) : '') +
       (d.titleFileNumber ? fact('Title file', d.titleFileNumber, false) : '') +
+      (d.notes ? fact('Notes', d.notes, false) : '') +
     '</div>' +
     '<div class="row">' +
       '<label style="margin:0">Status</label>' +
@@ -574,7 +577,7 @@ function dealCard(d) {
       '<label style="margin:0">EMD</label>' +
       '<select class="field" style="width:auto" data-emd="' + esc(d.id) + '">' +
         ['not due', 'due', 'sent', 'confirmed at title'].map(function (s) {
-          return '<option value="' + s + '"' + (d.emdStatus === s ? ' selected' : '') + '>' + s + '</option>';
+          return '<option value="' + s + '"' + (d.emdStatus === s ? ' selected' : '') + '>' + (s === 'confirmed at title' ? 'received — confirmed at title' : s) + '</option>';
         }).join('') +
       '</select>' +
       '<span class="spacer"></span>' +
@@ -599,13 +602,26 @@ function dealCard(d) {
   '</div>';
 }
 
+/* Real deals first, TEST deals below them; newest first within
+   each group (Dec 18 audit: newer TEST deals sat above the real
+   deal). Server sorts too — this guards a lagging/older response. */
+function isTestDeal(d) {
+  return !!d && (d.test === true || /\bTEST\b/i.test(String(d.address || '')) ||
+    /\bTEST\b/i.test(String(d.seller || '')) || /\bTEST\b/i.test(String(d.assigneeName || '')));
+}
+function sortBoard(deals) {
+  return (deals || []).slice().sort(function (a, b) {
+    return (isTestDeal(a) ? 1 : 0) - (isTestDeal(b) ? 1 : 0) ||
+      (b.createdAt || 0) - (a.createdAt || 0);
+  });
+}
 function renderBoard() {
   const el = document.getElementById('board');
   if (!board.length) {
     el.innerHTML = '<div class="card empty"><div class="big">📁</div><div>No deals under contract yet.</div><div class="note">Signed Command Center contracts drop in here automatically and move stages themselves. You can also add or edit a deal by hand above — manual edits are never overwritten.</div><div class="note" style="margin-top:8px">Birmingham, AL: no closing attorney confirmed yet — a Birmingham deal still saves here without one, and the closer gets added the moment they confirm. Nothing is invented.</div></div>';
     return;
   }
-  el.innerHTML = board.map(dealCard).join('');
+  el.innerHTML = sortBoard(board).map(dealCard).join('');
 }
 
 var autoSyncDone = false;
@@ -651,6 +667,8 @@ function fillForm(d) {
   document.getElementById('f-closing-date').value = d.closingDate ? String(d.closingDate).slice(0, 10) : '';
   document.getElementById('f-apn').value = d.apn || '';
   document.getElementById('f-legal').value = d.legalDescription || '';
+  document.getElementById('f-title-file').value = d.titleFileNumber || '';
+  document.getElementById('f-notes').value = d.notes || '';
   prevMarket = d.market || '';
   refreshTitleField(d.titleKey || '');
 }
@@ -669,6 +687,8 @@ function readForm() {
     closingDate: document.getElementById('f-closing-date').value,
     apn: document.getElementById('f-apn').value.trim(),
     legalDescription: document.getElementById('f-legal').value.trim(),
+    titleFileNumber: document.getElementById('f-title-file').value.trim(),
+    notes: document.getElementById('f-notes').value.trim(),
   };
 }
 function resetForm() {
@@ -991,9 +1011,13 @@ function init() {
     const t = ev.target;
     if (t.matches('[data-ms]')) {
       try {
-        await api('setMilestoneDone', { id: t.getAttribute('data-deal'), milestoneId: t.getAttribute('data-ms'), done: t.checked });
+        const resMs = await api('setMilestoneDone', { id: t.getAttribute('data-deal'), milestoneId: t.getAttribute('data-ms'), done: t.checked });
         const d = board.find(function (x) { return x.id === t.getAttribute('data-deal'); });
-        if (d) {
+        if (d && resMs && resMs.deal) {
+          /* Server deal carries both-directions side effects
+             (EMD stage <-> dropdown, title inference). */
+          Object.assign(d, resMs.deal);
+        } else if (d) {
           const m = (d.milestones || []).find(function (x) { return x.id === t.getAttribute('data-ms'); });
           if (m) m.done = t.checked;
         }
@@ -1006,11 +1030,11 @@ function init() {
     }
     if (t.matches('[data-status]')) {
       try {
-        await api('setDealStatus', { id: t.getAttribute('data-status'), status: t.value });
+        const resStatus = await api('setDealStatus', { id: t.getAttribute('data-status'), status: t.value });
         /* Trust the response: update local state and render. No
            loadBoard() — a lagging re-read can revert the status. */
         const d = board.find(function (x) { return x.id === t.getAttribute('data-status'); });
-        if (d) { d.status = t.value; renderBoard(); } else { await loadBoard(); }
+        if (d) { if (resStatus && resStatus.deal) Object.assign(d, resStatus.deal); else d.status = t.value; renderBoard(); } else { await loadBoard(); }
         toast('Status updated.');
       } catch (e) {
         toast('Could not update status: ' + (e && e.message ? e.message : e));
@@ -1020,11 +1044,11 @@ function init() {
     }
     if (t.matches('[data-emd]')) {
       try {
-        await api('setEmdStatus', { id: t.getAttribute('data-emd'), emdStatus: t.value });
+        const resEmd = await api('setEmdStatus', { id: t.getAttribute('data-emd'), emdStatus: t.value });
         /* Trust the response: update local state and render. No
            loadBoard() — a lagging re-read can revert the EMD status. */
         const d = board.find(function (x) { return x.id === t.getAttribute('data-emd'); });
-        if (d) { d.emdStatus = t.value; renderBoard(); } else { await loadBoard(); }
+        if (d) { if (resEmd && resEmd.deal) Object.assign(d, resEmd.deal); else d.emdStatus = t.value; renderBoard(); } else { await loadBoard(); }
         toast('EMD status updated.');
       } catch (e) {
         toast('Could not update EMD status: ' + (e && e.message ? e.message : e));
@@ -1095,7 +1119,7 @@ function ccpMarketLabel(m) {
    has its own bell (#notifBtn/#notifPanel) owned by that page. */
 var ccNotifFlags = [];
 var ccNotifResolvedFlags = [];
-var ccNotifMeta = { loadedAt: null, error: null, busy: null, everLoaded: false };
+var ccNotifMeta = { loadedAt: null, error: null, busy: null, everLoaded: false, readAllArmed: false };
 (function () {
   var css = document.createElement('style');
   css.textContent =
@@ -1279,7 +1303,9 @@ function renderCcNotifPanel() {
   html += '<div class="ccn-tools">' +
     (flags.length
       ? '<button type="button" class="ccn-btn" data-ccn-readall="1"' + (busy ? ' disabled' : '') + '>' +
-        (busy === 'readall' ? '<span class="ccn-spin">↻</span> Clearing…' : '✓ Mark all read (' + flags.length + ')') + '</button>'
+        (busy === 'readall' ? '<span class="ccn-spin">↻</span> Clearing…'
+          : ccNotifMeta.readAllArmed ? 'Tap again to mark all ' + flags.length + ' read — they move to Resolved'
+          : '✓ Mark all read (' + flags.length + ')') + '</button>'
       : '<span style="font-size:12px;color:#7a9cc6">All clear.</span>') +
     '</div>';
   if (!ccNotifMeta.everLoaded && !ccNotifMeta.error) {
@@ -1306,6 +1332,7 @@ function ccNotifPanelOpen() {
 }
 function closeCcNotifPanel() {
   ccNotifRefreshKeepOpen = false;
+  ccNotifMeta.readAllArmed = false;
   var p = document.getElementById('ccNotifPanel');
   if (p) { p.hidden = true; p.classList.add('hidden'); }
 }
@@ -1376,7 +1403,16 @@ async function ccNotifMarkAllRead() {
     String(f.id || '').split(',').forEach(function (id) { if (id.trim()) ids.push(id.trim()); });
   });
   if (!ids.length) return;
-  if (!confirm('Mark all ' + ccNotifFlags.length + ' open alerts read? They move to Resolved — no seller message is touched.')) return;
+  /* In-panel two-tap confirm, never native confirm(): native dialogs
+     are auto-cancelled in the cloud browser (PR #123 L16), so Mark
+     all read silently did nothing there. First tap arms, second
+     tap clears; closing the panel disarms. */
+  if (!ccNotifMeta.readAllArmed) {
+    ccNotifMeta.readAllArmed = true;
+    renderCcNotifPanel();
+    return;
+  }
+  ccNotifMeta.readAllArmed = false;
   ccNotifMeta.busy = 'readall';
   renderCcNotifPanel();
   try {

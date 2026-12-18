@@ -106,20 +106,46 @@ async function writeJson(s, key, obj) {
 // flagNotification(event, flag, opts) -> {ok, flagged, reason?}
 // flag: {type, key, phone, name, market, preview, ...extra fields
 //   carried verbatim onto the flag object}.
-// opts.dedupeMs (default 60 min): an open flag with the same type +
-// key younger than this suppresses the new one.
+// Dedupe (Dec 18, 2026 — bell at 183 open): ONE open flag per
+// contact+type, regardless of age. The old 60-min window stacked a
+// fresh duplicate every hour the condition persisted. The existing
+// open flag is refreshed in place (preview + event date move to the
+// newest event; flaggedAt keeps the first raise). Explicit
+// opts.dedupeMs === 0 still means every event is its own flag
+// (dialer appointment / hot-lead bells).
+// Event date (Dec 18 — Samuel Linkous Dec 2 alert shown as today):
+// `eventAt` is when the thing HAPPENED (flag.eventAt / inboundAt /
+// at), `flaggedAt` is when the flag was raised. The bell displays
+// eventAt; a late-raised flag for an old inbound must never read
+// as today's news.
 async function flagNotification(event, flag, opts) {
   const o = opts || {};
-  const dedupeMs = typeof o.dedupeMs === 'number' ? o.dedupeMs : 60 * 60 * 1000;
+  const noDedupe = o.dedupeMs === 0;
   const now = Date.now();
+  const eventAt = [flag && flag.eventAt, flag && flag.inboundAt, flag && flag.at]
+    .find((v) => typeof v === 'number' && v > 0) || now;
   try {
     const ns = notifStore(event);
     const rec = await readJson(ns, FLAGS_KEY);
     const flags = rec && Array.isArray(rec.flags) ? rec.flags : [];
-    const dup = flags.some((f) => f && f.type === flag.type
+    const dup = noDedupe ? null : flags.find((f) => f && f.type === flag.type
       && String(f.key || '') === String(flag.key || '')
-      && f.status === 'open' && (f.flaggedAt || 0) > now - dedupeMs);
-    if (dup) return { ok: true, flagged: false, reason: 'duplicate-open-flag' };
+      && (f.status === 'open' || f.status == null));
+    if (dup) {
+      // Same event re-flagged (e.g. stuck-send every sweep tick):
+      // no store rewrite — the open flag already says it.
+      if (flag.messageId && dup.messageId === flag.messageId && dup.eventAt === eventAt) {
+        return { ok: true, flagged: false, reason: 'duplicate-open-flag' };
+      }
+      dup.preview = String(flag.preview || dup.preview || '').slice(0, 200);
+      dup.eventAt = eventAt;
+      if (flag.inboundAt) dup.inboundAt = flag.inboundAt;
+      if (flag.messageId) dup.messageId = flag.messageId;
+      if (flag.name) dup.name = flag.name;
+      dup.updatedAt = now;
+      await writeJson(ns, FLAGS_KEY, { flags });
+      return { ok: true, flagged: false, reason: 'duplicate-open-flag' };
+    }
     const entry = {
       id: (typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
@@ -130,6 +156,7 @@ async function flagNotification(event, flag, opts) {
       name: flag.name || '',
       market: flag.market || '',
       preview: String(flag.preview || '').slice(0, 200),
+      eventAt,
       flaggedAt: now,
       status: 'open',
     };
@@ -171,6 +198,114 @@ async function resolveFlags(event, type) {
   }
 }
 
+// Reply-needed flag families: an outbound reply (bot or Troy) after
+// the flagged event answers them. Dec 18, 2026 (Omar Hasan): his
+// alert stayed open after Amber replied — these types carried no
+// inboundAt, so the watchdog's `out.at > f.inboundAt` test compared
+// against undefined and never resolved. Baseline is the event date
+// (eventAt / inboundAt / flaggedAt), whichever the flag carries.
+const REPLY_NEEDED_TYPES = new Set([
+  '', 'new-reply', 'bot-silence', 'bot-error', 'bot-missed-no-trail',
+  'bot-retry-enqueue-failed', 'bot-retry-exhausted', 'bot-not-configured',
+]);
+function flagEventAt(f) {
+  if (!f) return 0;
+  for (const v of [f.eventAt, f.inboundAt, f.flaggedAt, f.at, f.createdAt]) {
+    if (typeof v === 'number' && v > 0) return v;
+  }
+  return 0;
+}
+function isReplyNeededFlag(f) {
+  return !!f && REPLY_NEEDED_TYPES.has(String(f.type || ''));
+}
+
+// resolveAnsweredFlags(event, key, answeredAt) -> {ok, resolved}:
+// a reply just landed on this thread — clear its reply-needed open
+// flags whose event predates the reply. Never throws.
+async function resolveAnsweredFlags(event, key, answeredAt) {
+  const at = typeof answeredAt === 'number' ? answeredAt : Date.now();
+  try {
+    const ns = notifStore(event);
+    const rec = await readJson(ns, FLAGS_KEY);
+    const flags = rec && Array.isArray(rec.flags) ? rec.flags : [];
+    let resolved = 0;
+    for (const f of flags) {
+      if (!f || (f.status !== 'open' && f.status != null)) continue;
+      if (String(f.key || '') !== String(key || '')) continue;
+      if (!isReplyNeededFlag(f)) continue;
+      if (flagEventAt(f) && flagEventAt(f) >= at) continue;
+      f.status = 'resolved';
+      f.resolvedAt = Date.now();
+      f.resolvedReason = 'replied';
+      resolved += 1;
+    }
+    if (resolved) await writeJson(ns, FLAGS_KEY, { flags });
+    return { ok: true, resolved };
+  } catch (e) {
+    console.error('[cc-bot-alerts] could not resolve answered flags for ' + key + ':', String((e && e.message) || e));
+    return { ok: false, resolved: 0, error: String((e && e.message) || e) };
+  }
+}
+
+// resolveFlagsForKey(event, type, key) -> {ok, resolved}: clear open
+// flags of one type for one contact (e.g. stuck-send once delivery
+// lands). Never throws.
+async function resolveFlagsForKey(event, type, key) {
+  try {
+    const ns = notifStore(event);
+    const rec = await readJson(ns, FLAGS_KEY);
+    const flags = rec && Array.isArray(rec.flags) ? rec.flags : [];
+    let resolved = 0;
+    for (const f of flags) {
+      if (!f || f.type !== type || (f.status !== 'open' && f.status != null)) continue;
+      if (String(f.key || '') !== String(key || '')) continue;
+      f.status = 'resolved';
+      f.resolvedAt = Date.now();
+      f.resolvedReason = 'cleared';
+      resolved += 1;
+    }
+    if (resolved) await writeJson(ns, FLAGS_KEY, { flags });
+    return { ok: true, resolved };
+  } catch (e) {
+    console.error('[cc-bot-alerts] could not resolve flags ' + type + ' for ' + key + ':', String((e && e.message) || e));
+    return { ok: false, resolved: 0, error: String((e && e.message) || e) };
+  }
+}
+
+// mergeDuplicateOpenFlags(flags, now) -> count merged: collapse
+// duplicate OPEN flags of the same contact+type (reply-needed and
+// bot/stuck-send families) to the newest-event one; the rest
+// resolve as 'duplicate-merged'. Call/stuck-call/silent-call flags
+// are per-call incidents and are never merged. Pure — mutates the
+// array the caller already loaded. Dec 18, 2026: drains the 183.
+const MERGEABLE_TYPES = new Set([
+  ...REPLY_NEEDED_TYPES, 'stuck-send', 'stale-status', 'conv-sync-missing',
+  'sweep-stale', 'sweep-error', 'bot-no-transport',
+]);
+function mergeDuplicateOpenFlags(flags, now) {
+  const at = typeof now === 'number' ? now : Date.now();
+  const groups = new Map();
+  for (const f of flags || []) {
+    if (!f || (f.status !== 'open' && f.status != null)) continue;
+    if (!MERGEABLE_TYPES.has(String(f.type || ''))) continue;
+    const gk = String(f.type || '') + '|' + String(f.key || '');
+    if (!groups.has(gk)) groups.set(gk, []);
+    groups.get(gk).push(f);
+  }
+  let merged = 0;
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => flagEventAt(b) - flagEventAt(a));
+    for (let i = 1; i < list.length; i++) {
+      list[i].status = 'resolved';
+      list[i].resolvedAt = at;
+      list[i].resolvedReason = 'duplicate-merged';
+      merged += 1;
+    }
+  }
+  return merged;
+}
+
 // writeSweepHeartbeat(event, summary) — the sweep proves it is alive.
 // Never throws (returns {ok:false} on store failure).
 async function writeSweepHeartbeat(event, summary) {
@@ -207,6 +342,11 @@ module.exports = {
   SWEEP_STALE_MS,
   flagNotification,
   resolveFlags,
+  resolveAnsweredFlags,
+  resolveFlagsForKey,
+  mergeDuplicateOpenFlags,
+  flagEventAt,
+  isReplyNeededFlag,
   writeSweepHeartbeat,
   readSweepHeartbeat,
   _test: {

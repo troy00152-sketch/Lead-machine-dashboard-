@@ -3594,7 +3594,14 @@ function stampLeadCompCount(){
 function leadVerifiedCompCount(l){
   if(!l) return 0;
   if(l.verifiedCompCount != null) return Math.max(0, Number(l.verifiedCompCount) || 0);
-  if(compLeadId && compLeadId === l.id && compLoadForAddr()) return compPickedCount();
+  if(compLeadId && compLeadId === l.id && compLoadForAddr()){
+    /* Same P0 cap as stampLeadCompCount: live picks >=3 back the ARV
+       only on exact3/Troy proof; pool/widened/thin picks count at
+       most 2 so the <3 gate holds even if the stamp never landed. */
+    var liveN = compPickedCount();
+    if(liveN >= 3 && typeof compExact3Stampable !== 'undefined' && !compExact3Stampable) liveN = 2;
+    return liveN;
+  }
   return 0;
 }
 function setLeadRepairs(id, val){
@@ -6761,6 +6768,24 @@ function compEstablishedHeadline(addr){ try{ const pi=window.PropertyIntelligenc
   return saved||guard; }catch(e){ return 0; } }
 function compSaveHeadline(addr,arv,provenance){ try{ const pi=window.PropertyIntelligence; const norm=pi&&pi.normAddr?pi.normAddr(addr):String(addr||'').toLowerCase();
   if(arv>0&&(provenance==='exact3'||provenance==='troy-edit'||provenance==='seed-exact3')) window.localStorage.setItem('ccHeadlineArvV2:'+norm,JSON.stringify({arv:Math.round(arv),provenance:provenance})); }catch(e){} }
+/* STALE-RESTORE (Dec 18): PI Analyze underwriting (window.__pi/piOut)
+   is keyed to ITS subject. Switching the comps subject must clear a
+   different house's restored underwriting (Birmingham $60k under
+   Hillside) — never render it under the new subject. Same subject
+   (normalized) keeps its panel. */
+function clearPiUnderwritingFor(addr){
+  try{
+    const pi = window.PropertyIntelligence;
+    const norm = (a)=> pi && pi.normAddr ? pi.normAddr(a) : String(a||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+    const cur = window.__pi && window.__pi.addr;
+    if(cur && norm(cur) === norm(addr)) return;
+    if(cur || document.getElementById('piOut')){
+      window.__pi = null;
+      const out = document.getElementById('piOut'); if(out) out.innerHTML = '';
+      const arv = document.getElementById('piArv'); if(arv) arv.value = '';
+    }
+  }catch(e){}
+}
 let compListingAddr = ''; /* last address the listing auto-fill fired for (once per search; retry re-runs loadCompsForAddress) */
 let compLeadFacts = null; /* { address, facts } stashed by openCompsForLead — the lead's own subject facts, merged UNDER the data-provider subject in loadCompsForAddress (address-keyed so a different search never inherits them) */
 let compLeadId = null; /* lead id the tab was opened for (openCompsForLead) — the verified-comp count stamps back onto this lead (stampLeadCompCount) */
@@ -6776,7 +6801,8 @@ let compLotMarketValue = null;
 let compLotAcres = null; /* bed/bath match block of the WINNING engine's set (Dec 5, 2026 — 303 Elizabeth St): stashed at load so calcComp's thin gate can show the engine's shortfall message ("Only 1 verified 3bd/1ba match — need 3") instead of the generic thin text. Cleared with everything else on address change. */
 let compSubjectSqft = null;
 let compSubjectAvm = null; // AVM value from the comps lookup (provider market value — screen only) — reference for the panel's above/below when no ARV is picked; never an offer basis.
-let compSubjectBeds = null;
+let compSubjectBeds = null; compSubjectBaths = null;
+let compSubjectBaths = null; /* Dec 18: baths rode only bedBathMatch.subjectBaths; a null match sent baths=null and the exact3 stamp gate withheld a verified set */
 let compStabilityWarns = [];
 let compPrevLoads = {};
 /* Display-only table filters (approved demo look, Oct 29). Filters change the
@@ -6953,10 +6979,10 @@ function resetCompsPage(){
   const n = document.getElementById('compCheckedNote'); if(n) n.textContent = '';
   compGateAddr = ''; compLastAddr = ''; compListingAddr = ''; compMapFitAddr = ''; compMapUserMoved = false;
   ['piStreet','piCity','piState','piZip','piCounty','piArv'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
-  const piOutEl=document.getElementById('piOut'); if(piOutEl) piOutEl.innerHTML='';
+  const piOutEl=document.getElementById('piOut'); if(piOutEl) piOutEl.innerHTML=''; window.__pi = null; /* restored underwriting dies with the page reset */
   const sc = document.getElementById('compSubjectCard'); if(sc){ sc.innerHTML = ''; sc.style.display = 'none'; }
   compRows = []; compPicks = []; compLoadedAddr = '';
-  compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; resetCompFilters(); compStabilityWarns = []; compPrevLoads = {};
+  compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compSubjectBaths = null; compDetailData = null; resetCompFilters(); compStabilityWarns = []; compPrevLoads = {};
   const wb = document.getElementById('compWarnBar'); if(wb) wb.innerHTML = '';
   const arvEl = document.getElementById('compARV'); if(arvEl) arvEl.value = '';
   const repEl = document.getElementById('compRepairs'); if(repEl) repEl.value = '30000';
@@ -7046,6 +7072,7 @@ function updateCompLinks(){
     const gbStale = document.getElementById('geminiCompsBox'); if(gbStale) gbStale.innerHTML = '';
     const cvStale = document.getElementById('countyVerifyBox'); if(cvStale) cvStale.innerHTML = '';
     geminiListingState = null; compHeadlineArv = 0; compExcludedRows = []; compAppraiserFallback = null; compExact3Stampable = false;
+    if(typeof clearPiUnderwritingFor === 'function') clearPiUnderwritingFor(v);
     /* Stale offer math belongs to the old address: clear the ARV field and
        the MAO/LAO/spread display, plus the "Loaded N verified sale(s)"
        label (label text only — it must clear like everything else). This
@@ -7060,7 +7087,7 @@ function updateCompLinks(){
        property under a new address. Confidence, subject sqft, and price
        warnings are load-derived too, so they clear here as well. */
     const sc = document.getElementById('compSubjectCard'); if(sc){ sc.innerHTML = ''; sc.style.display = 'none'; }
-    compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; resetCompFilters(); compStabilityWarns = [];
+    compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compSubjectBaths = null; compDetailData = null; resetCompFilters(); compStabilityWarns = [];
     const wb = document.getElementById('compWarnBar'); if(wb) wb.innerHTML = '';
   }
   compLastAddr = v;
@@ -7074,7 +7101,7 @@ function updateCompLinks(){
     if(bar) bar.innerHTML = '';
     const b3 = document.getElementById('compBest3');
     if(b3) b3.innerHTML = '';
-    compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; resetCompFilters(); compStabilityWarns = [];
+    compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compSubjectBaths = null; compDetailData = null; resetCompFilters(); compStabilityWarns = [];
     const wb2 = document.getElementById('compWarnBar'); if(wb2) wb2.innerHTML = '';
     renderCompMap();
   }
@@ -8368,6 +8395,7 @@ function compMapRunHouse(addr){
   if(m){ setF('piStreet',m[1]); setF('piCity',m[2]); setF('piState',m[3].toUpperCase()); setF('piZip',m[4]); }
   else { setF('piStreet',addr); setF('piCity',''); setF('piState',''); setF('piZip',''); }
   setF('piArv','');
+  if(typeof clearPiUnderwritingFor === 'function') clearPiUnderwritingFor(addr);
   if(typeof updateCompLinks === 'function') updateCompLinks();
   loadCompsForAddress();
 }
@@ -9073,6 +9101,11 @@ async function runGeminiComps(){
       beds: r.beds != null ? r.beds : null, baths: r.baths != null ? r.baths : null,
       sqft: r.sqft || null, distance: r.distance != null ? r.distance : null,
       exactMatch: !!(r.exactMatch || compPicks.indexOf(r.address) >= 0),
+      /* Dec 18 Hillside: adjudicated kind must survive the feed —
+         excluded/context rows re-anchored server math without it. */
+      kind: r.kind || null,
+      distressed: !!(r.distressed || (r.kind && r.kind !== 'best' && r.kind !== 'exact')),
+      adjustedAmount: r.adjustedAmount != null ? r.adjustedAmount : null,
       reason: r.reason || null }));
   if(!addr){ box.innerHTML = ''; return; }
   /* ALWAYS-NUMBERS FALLBACK (Troy, Dec 9 + Dec 12, 2026 — 5611
@@ -9107,8 +9140,11 @@ async function runGeminiComps(){
           method: 'POST', headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
             subject: { address: addr, beds: compSubjectBeds,
-              baths: (compBedBathMatch && compBedBathMatch.subjectBaths != null) ? compBedBathMatch.subjectBaths : null,
-              sqft: compSubjectSqft, isLot: !!compSubjectIsLot },
+              baths: (compBedBathMatch && compBedBathMatch.subjectBaths != null) ? compBedBathMatch.subjectBaths
+                : (typeof compSubjectBaths !== 'undefined' ? compSubjectBaths : null),
+              sqft: compSubjectSqft, isLot: !!compSubjectIsLot,
+              apn: (compDetailData && compDetailData.property && compDetailData.property.apn) || null,
+              county: (compDetailData && compDetailData.property && compDetailData.property.county) || null },
             sales: sales, repairs: geminiRepairs, systemArv: arvNow, systemArvProvenance: (window.PropertyIntelligence&&window.PropertyIntelligence.seedHeadline&&window.PropertyIntelligence.seedHeadline(addr))?'seed-exact3':(compExact3Stampable?'exact3':null),
           }),
         }).then(r => r.json().catch(() => null));
@@ -9541,7 +9577,7 @@ async function loadCompsForAddressInner(retryAttempt){
      view (renderCompMap's no-pin default) — never a blank grey map. */
   if(!addressHasZip(addr)){
     if(msg) msg.textContent = 'Add the ZIP to search — comps need the full address with ZIP, e.g. "5121 Bertha St, Indianapolis, IN 46241".';
-    compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); renderCompSubjectCard(null, addr, ''); renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); renderCompInsights();
+    compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compSubjectBaths = null; compDetailData = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); renderCompSubjectCard(null, addr, ''); renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); renderCompInsights();
     return;
   }
   if(!retryAttempt && msg) msg.textContent = 'Loading verified comps…';
@@ -9558,10 +9594,11 @@ async function loadCompsForAddressInner(retryAttempt){
     const gbPrev = document.getElementById('geminiCompsBox'); if(gbPrev) gbPrev.innerHTML = '';
     const cvPrev = document.getElementById('countyVerifyBox'); if(cvPrev) cvPrev.innerHTML = '';
     geminiListingState = null; compHeadlineArv = 0;
+    if(typeof clearPiUnderwritingFor === 'function') clearPiUnderwritingFor(addr);
     compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compDetailData = null;
     compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compAppraiserFallback = null;
     compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null;
-    compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compStabilityWarns = [];
+    compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compSubjectBaths = null; compStabilityWarns = [];
     const scPrev = document.getElementById('compSubjectCard'); if(scPrev){ scPrev.innerHTML = ''; scPrev.style.display = 'none'; }
     if(typeof renderCompList === 'function') renderCompList();
     if(typeof renderCompInsights === 'function') renderCompInsights();
@@ -9841,7 +9878,7 @@ async function loadCompsForAddressInner(retryAttempt){
        error 'bed_bath_unknown'; data-api returns matched:true with
        comps:null and bedBathUnknown. */
     if(d && (d.error === 'bed_bath_unknown' || d.bedBathUnknown) && !((d.comps && d.comps.best || []).length >= 3)){
-      compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = (d.property && d.property.sqft) ? Number(d.property.sqft) : null; compSubjectAvm = (d.avm && d.avm.value != null) ? Number(d.avm.value) : null; compSubjectBeds = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage();
+      compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = (d.property && d.property.sqft) ? Number(d.property.sqft) : null; compSubjectAvm = (d.avm && d.avm.value != null) ? Number(d.avm.value) : null; compSubjectBeds = null; compSubjectBaths = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage();
       compDetailData = {property: d.property || null, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''};
       if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); }
       renderCompSubjectCard(d.property || null, addr, d.address || '', null, d.linkedProperties || []);
@@ -9850,7 +9887,7 @@ async function loadCompsForAddressInner(retryAttempt){
       if(msg) msg.textContent = d.bedBathMessage || 'Close-match estimate unavailable — no usable comparable sales returned for this subject.';
       compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') runGeminiComps(); return;
     }
-    if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); /* Dec 8, 2026: the red no-record card renders ONLY when no subject record exists — a carried property always renders as the found house, INCLUDING Property Detail (coords/facts/imagery flow through compDetailData; nulling it was the 825 "1 unit / no location" screenshot). */ compDetailData = d.property ? {property: d.property, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''} : null; if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); } renderCompSubjectCard(d.property || null, addr, d.address || '', !d.property && !!realieFeedError); if(msg) msg.textContent = d.property ? compThinSubjectMessage(d, d.property, refBeds, refBaths) : (realieFeedError === 'credits_exhausted' ? 'Verified comps feed is capped right now (Realie spending cap) — NOT a missing house. Gemini live-search fallback below for ARV/MAO/LAO.' : realieFeedError ? 'Verified comps feed unavailable right now — Gemini live-search fallback below for ARV/MAO/LAO.' : 'No ownership records found for this address — Gemini live-search fallback below for ARV/MAO/LAO.'); compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') runGeminiComps(); return; }
+    if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compSubjectBaths = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); /* Dec 8, 2026: the red no-record card renders ONLY when no subject record exists — a carried property always renders as the found house, INCLUDING Property Detail (coords/facts/imagery flow through compDetailData; nulling it was the 825 "1 unit / no location" screenshot). */ compDetailData = d.property ? {property: d.property, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''} : null; if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); } renderCompSubjectCard(d.property || null, addr, d.address || '', !d.property && !!realieFeedError); if(msg) msg.textContent = d.property ? compThinSubjectMessage(d, d.property, refBeds, refBaths) : (realieFeedError === 'credits_exhausted' ? 'Verified comps feed is capped right now (Realie spending cap) — NOT a missing house. Gemini live-search fallback below for ARV/MAO/LAO.' : realieFeedError ? 'Verified comps feed unavailable right now — Gemini live-search fallback below for ARV/MAO/LAO.' : 'No ownership records found for this address — Gemini live-search fallback below for ARV/MAO/LAO.'); compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') runGeminiComps(); return; }
     renderCompSubjectCard(d.property || null, addr, d.address || '', null, d.linkedProperties || []);
     applyCompMortgageFromRecords(d.property || null, addr);
     compConfidence = (d.comps && d.comps.confidence) || '';
@@ -9867,6 +9904,7 @@ async function loadCompsForAddressInner(retryAttempt){
     compSubjectAvm = (d.avm && d.avm.value != null) ? Number(d.avm.value) : null;
     compDetailData = {property: d.property || null, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''};
     compSubjectBeds = (d.property && d.property.beds != null && d.property.beds !== '') ? Number(d.property.beds) : null;
+    compSubjectBaths = (d.property && d.property.baths != null && d.property.baths !== '' && Number(d.property.baths) > 0) ? Number(d.property.baths) : null;
     resetCompFilters();
     /* Listing Insights live feed (ON — Troy, Nov 9, free tier 50/mo):
        fetchListingInsights() fills only EMPTY listing fields, never
@@ -10307,7 +10345,7 @@ async function ccpFetchBoard(timeoutMs, fresh) {
    has its own bell (#notifBtn/#notifPanel) owned by that page. */
 var ccNotifFlags = [];
 var ccNotifResolvedFlags = [];
-var ccNotifMeta = { loadedAt: null, error: null, busy: null, everLoaded: false };
+var ccNotifMeta = { loadedAt: null, error: null, busy: null, everLoaded: false, readAllArmed: false };
 (function () {
   var css = document.createElement('style');
   css.textContent =
@@ -10491,7 +10529,9 @@ function renderCcNotifPanel() {
   html += '<div class="ccn-tools">' +
     (flags.length
       ? '<button type="button" class="ccn-btn" data-ccn-readall="1"' + (busy ? ' disabled' : '') + '>' +
-        (busy === 'readall' ? '<span class="ccn-spin">↻</span> Clearing…' : '✓ Mark all read (' + flags.length + ')') + '</button>'
+        (busy === 'readall' ? '<span class="ccn-spin">↻</span> Clearing…'
+          : ccNotifMeta.readAllArmed ? 'Tap again to mark all ' + flags.length + ' read — they move to Resolved'
+          : '✓ Mark all read (' + flags.length + ')') + '</button>'
       : '<span style="font-size:12px;color:#7a9cc6">All clear.</span>') +
     '</div>';
   if (!ccNotifMeta.everLoaded && !ccNotifMeta.error) {
@@ -10518,6 +10558,7 @@ function ccNotifPanelOpen() {
 }
 function closeCcNotifPanel() {
   ccNotifRefreshKeepOpen = false;
+  ccNotifMeta.readAllArmed = false;
   var p = document.getElementById('ccNotifPanel');
   if (p) { p.hidden = true; p.classList.add('hidden'); }
 }
@@ -10588,7 +10629,16 @@ async function ccNotifMarkAllRead() {
     String(f.id || '').split(',').forEach(function (id) { if (id.trim()) ids.push(id.trim()); });
   });
   if (!ids.length) return;
-  if (!confirm('Mark all ' + ccNotifFlags.length + ' open alerts read? They move to Resolved — no seller message is touched.')) return;
+  /* In-panel two-tap confirm, never native confirm(): native dialogs
+     are auto-cancelled in the cloud browser (PR #123 L16), so Mark
+     all read silently did nothing there. First tap arms, second
+     tap clears; closing the panel disarms. */
+  if (!ccNotifMeta.readAllArmed) {
+    ccNotifMeta.readAllArmed = true;
+    renderCcNotifPanel();
+    return;
+  }
+  ccNotifMeta.readAllArmed = false;
   ccNotifMeta.busy = 'readall';
   renderCcNotifPanel();
   try {

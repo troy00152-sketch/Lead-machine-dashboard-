@@ -126,23 +126,34 @@ function purchaseDisplayHtml(text) {
   return out.join('\n\n');
 }
   function todayStr(){return new Date().toLocaleDateString('en-US',{timeZone:'America/New_York',month:'long',day:'numeric',year:'numeric'});}
+  /* Paula one-tap prefill (Dec 18, 2026 audit: signer name field
+     rendered BLANK despite "prefilled" text when the stored buyer
+     signer name was empty). The Buyer/Assignor line is always
+     Paula Thomas, Fitness Lead Machine LLC — preprinted, readonly,
+     one tap, no typed date/draw. */
+  var PAULA_SIGNER_NAME = 'Paula Thomas';
+  function signerName(s) {
+    var n = String((s && s.name) || '').trim();
+    if (n) return n;
+    return s && s.role === 'buyer' ? PAULA_SIGNER_NAME : '';
+  }
   function signerHtml(s) {
     if (s.role === 'buyer' && s.status === 'signed') {
-      return '<div class="signer signed"><h3>' + esc(s.label) + ': ' + esc(s.name) + ' \u2713 Signed</h3>' +
+      return '<div class="signer signed"><h3>' + esc(s.label) + ': ' + esc(signerName(s)) + ' \u2713 Signed</h3>' +
         (s.signatureDataUrl ? '<img class="sigimg" alt="Signature" src="' + s.signatureDataUrl + '">' : '') +
         '<p>Signed date: <strong>' + esc(s.signedDate) + '</strong></p></div>';
     }
     if (s.role === 'buyer' && doc && doc.status === 'sellers-signed') {
-      return '<div class="signer" id="box-buyer"><h3>' + esc(s.label) + ': ' + esc(s.name) + '</h3>' +
-        '<label for="name-buyer">Your full legal name</label>' +
-        '<input id="name-buyer" type="text" autocomplete="name" value="' + esc(s.name) + '">' +
+      return '<div class="signer" id="box-buyer"><h3>' + esc(s.label) + ': ' + esc(signerName(s)) + '</h3>' +
+        '<label for="name-buyer">Signer name (prefilled)</label>' +
+        '<input id="name-buyer" type="text" autocomplete="name" readonly value="' + esc(signerName(s)) + '">' +
         '<p><strong>Date: ' + todayStr() + '</strong> (auto-filled — you do not type it)</p><p class="small">Paula — tap Sign, that is your electronic signature. One tap.</p>' +
         '<p><button type="button" class="primary" data-sign="buyer">Tap to sign as Paula Thomas</button></p>' +
         '<div class="msg" id="msg-buyer"></div></div>';
     }
     if (s.role === 'buyer') {
       return '<div class="signer reserved"><h3>' + esc(s.label || 'Buyer — Fitness Lead Machine LLC') + '</h3>' +
-        '<p><strong>' + esc(s.name) + '</strong>, Authorized Representative</p>' +
+        '<p><strong>' + esc(signerName(s)) + '</strong>, Authorized Representative</p>' +
         '<p class="small">Reserved for Paula Thomas. Do not sign on this line.</p></div>';
     }
     if (s.status === 'signed') {
@@ -248,7 +259,7 @@ function purchaseDisplayHtml(text) {
   }
   async function submit(role, btn) {
     var msgId = 'msg-' + role;
-    var typedName = document.getElementById('name-' + role).value.trim();
+    var typedName = document.getElementById('name-' + role).value.trim() || (role === 'buyer' ? PAULA_SIGNER_NAME : '');
     var signedDate = new Date().toLocaleDateString('en-CA');
     var consent = true; // tap on Sign = consent
     var pad = pads[role];

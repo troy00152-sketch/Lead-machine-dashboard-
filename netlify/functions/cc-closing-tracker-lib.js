@@ -136,21 +136,186 @@ function docIsTest(doc) {
 function isManual(deal, field) {
   return Array.isArray(deal.manualFields) && deal.manualFields.includes(field);
 }
+// ---- date / evidence parsing (Dec 18, 2026 audit fix) ----
+// Root causes found live: (1) the assignment form stores the closing
+// date as assignment.original_closing_date in human form
+// ("January 5, 2027") but sync only read ISO closing_date/close_date,
+// so closingDate stayed TBD and the closing stage never checked;
+// (2) EMD stage -> dropdown and EMD-at-title -> title-opened had no
+// reverse inference, so a checked EMD stage left the dropdown on
+// "due" and title unchecked; (3) title evidence fields
+// (titleOrderSentAt/titleFileNumber/notes) are empty when title was
+// opened by email outside the tracker, and nothing populated them
+// from contract records. All inference below is generic evidence —
+// no deal-specific values.
+const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+function parseDateLoose(v) {
+  const s = cleanStr(v, 60);
+  if (!s) return null;
+  let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  if (m) return validYmd(+m[1], +m[2], +m[3]);
+  m = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/i.exec(s);
+  if (m) return validYmd(+m[3], MONTHS[m[1].slice(0, 3).toLowerCase()], +m[2]);
+  m = /\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/.exec(s);
+  if (m) return validYmd(+m[3], +m[1], +m[2]);
+  return null;
+}
+function validYmd(y, mo, d) {
+  if (!(y >= 2000 && y <= 2100 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31)) return null;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  return y + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+}
+// Explicit closing date from a contract record: structured fields
+// first (assignment form's original_closing_date included), then the
+// rendered contract text. A "30 days after" clause with no explicit
+// date yields null — never compute/invent a closing date.
+function extractClosingDate(doc) {
+  if (!doc) return null;
+  const a = doc.assignment || {};
+  const add = doc.addendum || {};
+  for (const v of [a.closing_date, a.close_date, a.original_closing_date, a.closingDate,
+    doc.closingDate, doc.closing_date, add.closing_date, add.original_closing_date]) {
+    const d = parseDateLoose(v);
+    if (d) return d;
+  }
+  const text = String(doc.contractText || '');
+  const pats = [
+    /closing shall occur on or before\s+([^,.;\n]+)/i,
+    /closing date[:\s]+(?:on or before\s+)?([^,.;\n]+)/i,
+    /close on or before\s+([^,.;\n]+)/i,
+  ];
+  for (const re of pats) {
+    const m = re.exec(text);
+    if (m) { const d = parseDateLoose(m[1]); if (d) return d; }
+  }
+  return null;
+}
+// Title evidence carried on a contract/title record: file number or
+// title-order/opened stamps, in structured fields, doc events, or
+// notes. A named title company alone is NOT proof title opened.
+function extractTitleEvidence(doc) {
+  const out = { titleFileNumber: '', titleOrderSentAt: null };
+  if (!doc) return out;
+  const a = doc.assignment || {};
+  out.titleFileNumber = cleanStr(doc.titleFileNumber || doc.title_file_number ||
+    a.titleFileNumber || a.title_file_number || a.file_number || a.title_file, 80);
+  const sent = doc.titleOrderSentAt || doc.titleOpenedAt || a.title_order_sent_at || a.title_opened_at;
+  if (sent && !Number.isNaN(Date.parse(sent))) out.titleOrderSentAt = new Date(sent).toISOString();
+  const hay = [doc.notes, a.notes,
+    ...(Array.isArray(doc.events) ? doc.events.map((e) => e && e.detail) : [])]
+    .filter(Boolean).join('\n');
+  if (!out.titleFileNumber) {
+    const m = /(?:title\s+)?file\s*(?:#|no\.?|number)?\s*[:#]?\s*((?=[A-Za-z0-9-]*\d)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)/i.exec(hay);
+    if (m) out.titleFileNumber = cleanStr(m[1], 80);
+  }
+  if (!out.titleOrderSentAt && /title (opened|order sent)|sent to title|opened with/i.test(hay)) {
+    out.titleOrderSentAt = doc.updatedAt && !Number.isNaN(Date.parse(doc.updatedAt))
+      ? new Date(doc.updatedAt).toISOString() : new Date().toISOString();
+  }
+  return out;
+}
+function stageDone(deal, key) {
+  ensureAutoMilestones(deal);
+  const m = deal.milestones.find((x) => x.key === key);
+  return !!(m && m.done);
+}
+function stageDoneAt(deal, key) {
+  ensureAutoMilestones(deal);
+  const m = deal.milestones.find((x) => x.key === key);
+  return (m && m.done && m.doneAt) || null;
+}
+function dealStamp(deal) {
+  return deal.updatedAt ? new Date(deal.updatedAt).toISOString() : new Date().toISOString();
+}
+// Notes are an evidence field Troy/Allister can write by hand:
+// "Title opened, file MBTA-…", "EMD received", "Closing Jan 5, 2027"
+// populate the structured fields (blanks only, manual fields win).
+function inferFromNotes(deal) {
+  const notes = String(deal.notes || '');
+  if (!notes) return;
+  if (!cleanStr(deal.titleFileNumber, 80) && !isManual(deal, 'titleFileNumber')) {
+    const m = /(?:title\s+)?file\s*(?:#|no\.?|number)?\s*[:#]?\s*((?=[A-Za-z0-9-]*\d)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)/i.exec(notes);
+    if (m) deal.titleFileNumber = cleanStr(m[1], 80);
+  }
+  if (!deal.closingDate && !isManual(deal, 'closingDate')) {
+    const m = /closing(?:\s+scheduled)?(?:\s+date)?\s*(?:on|:|is)?\s+([A-Za-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})/i.exec(notes);
+    if (m) { const d = parseDateLoose(m[1]); if (d) deal.closingDate = d; }
+  }
+}
+function emdAtTitleProof(deal) {
+  if (deal.emdStatus === 'confirmed at title') return dealStamp(deal);
+  if (deal.emdReceivedAt && !Number.isNaN(Date.parse(deal.emdReceivedAt))) return new Date(deal.emdReceivedAt).toISOString();
+  if (deal.emdConfirmedAt && !Number.isNaN(Date.parse(deal.emdConfirmedAt))) return new Date(deal.emdConfirmedAt).toISOString();
+  if (stageDone(deal, 'emd')) return stageDoneAt(deal, 'emd') || dealStamp(deal);
+  if (/\bemd\b[^.\n]{0,40}\b(received|confirmed|collected|deposited)\b/i.test(String(deal.notes || ''))) return dealStamp(deal);
+  return null;
+}
 // Title opened proof beyond the tracker button: title order stamp,
-// a title file number, notes saying title opened/sent, or the deal
-// already moved to closing/closed (Brenda: Mockingbird file opened
-// by email, stage sat unchecked).
+// a title file number, notes saying title opened/sent, the deal
+// already moved to closing/closed, EMD confirmed AT TITLE (title
+// must be open for title to hold the EMD — Dec 18 live deal), or
+// the closing stage itself done.
 function titleOpenedProof(deal) {
   if (deal.titleOrderSentAt) return deal.titleOrderSentAt;
-  if (cleanStr(deal.titleFileNumber, 80)) return deal.updatedAt ? new Date(deal.updatedAt).toISOString() : new Date().toISOString();
-  if (/title (opened|order sent)|sent to title|opened with/i.test(String(deal.notes || ''))) return deal.updatedAt ? new Date(deal.updatedAt).toISOString() : new Date().toISOString();
-  if (deal.status === 'closing' || deal.status === 'closed') return deal.updatedAt ? new Date(deal.updatedAt).toISOString() : new Date().toISOString();
+  if (cleanStr(deal.titleFileNumber, 80)) return dealStamp(deal);
+  if (/title (opened|order sent)|sent to title|opened with/i.test(String(deal.notes || ''))) return dealStamp(deal);
+  if (deal.status === 'closing' || deal.status === 'closed') return dealStamp(deal);
+  const emd = emdAtTitleProof(deal);
+  if (emd) return emd;
+  if (stageDone(deal, 'closing')) return stageDoneAt(deal, 'closing') || dealStamp(deal);
   return null;
 }
 function inferTitleOpened(deal) {
+  ensureAutoMilestones(deal);
+  inferFromNotes(deal);
   const at = titleOpenedProof(deal);
   if (at) setStage(deal, 'title-opened', true, at);
   return !!at;
+}
+// Full board-state inference, both directions, manual wins:
+// - EMD stage/dropdown/notes agree (checked stage => dropdown
+//   "confirmed at title" unless Troy set the dropdown by hand;
+//   a manual stage uncheck is never re-checked by inference).
+// - Title opened from any title/EMD-at-title evidence.
+// - Closing scheduled from an explicit closing date (stage
+//   dueDate carries it); manual uncheck stays unchecked.
+function inferDealState(deal) {
+  if (!deal) return deal;
+  ensureAutoMilestones(deal);
+  if (deal.status === 'dead') return deal; // dead deals never advance
+  inferFromNotes(deal);
+  const emdAt = emdAtTitleProof(deal);
+  if (emdAt) {
+    setStage(deal, 'emd', true, emdAt);
+    if (stageDone(deal, 'emd') && deal.emdStatus !== 'confirmed at title' && !isManual(deal, 'emdStatus')) {
+      deal.emdStatus = 'confirmed at title';
+    }
+  }
+  inferTitleOpened(deal);
+  const close = parseDateLoose(deal.closingDate);
+  if (close) {
+    if (deal.closingDate !== close && !isManual(deal, 'closingDate')) deal.closingDate = close;
+    const m = deal.milestones.find((x) => x.key === 'closing');
+    if (m && !m.dueDate) m.dueDate = close;
+    setStage(deal, 'closing', true, dealStamp(deal));
+  } else if (deal.status === 'closed') {
+    setStage(deal, 'closing', true, dealStamp(deal));
+  }
+  ensureAutoMilestones(deal);
+  return deal;
+}
+// Real deals first, TEST deals below them; newest first within each
+// group (Dec 18: two newer TEST deals sat above the real deal).
+function isTestDeal(deal) {
+  if (!deal) return false;
+  if (deal.test === true) return true;
+  return isTestLike(deal.address) || isTestLike(deal.seller) || isTestLike(deal.assigneeName);
+}
+function sortDeals(deals) {
+  return (deals || []).slice().sort((a, b) =>
+    (isTestDeal(a) ? 1 : 0) - (isTestDeal(b) ? 1 : 0) ||
+    (b.createdAt || 0) - (a.createdAt || 0));
 }
 // Server tombstones: deleting an auto-synced deal must stick —
 // syncContracts on next load recreated deleted TEST deals.
@@ -302,17 +467,29 @@ async function syncContractToTracker(trackerStore, doc, opts) {
       fillBlank(deal, 'assigneeTotal', money(a.assignee_total_price) || money(doc.price));
     }
     const emd = money(a.assignee_emd);
-    if (emd && !isManual(deal, 'emdAmount')) { if (wins && sellersDone) deal.emdAmount = emd; else fillBlank(deal, 'emdAmount', emd); if (deal.emdStatus === 'not due') deal.emdStatus = 'due'; }
-    const close = cleanStr(a.closing_date || a.close_date, 10);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(close) && !isManual(deal, 'closingDate')) { if (wins && sellersDone) deal.closingDate = close; else fillBlank(deal, 'closingDate', close); }
+    if (emd && !isManual(deal, 'emdAmount')) { if (wins && sellersDone) deal.emdAmount = emd; else fillBlank(deal, 'emdAmount', emd); if (deal.emdStatus === 'not due' && !stageDone(deal, 'emd')) deal.emdStatus = 'due'; }
+    // Closing date: assignment.original_closing_date is human-form
+    // ("January 5, 2027") — parse every explicit form, plus the
+    // rendered closing sentence. Winning assignment supersedes a
+    // purchase-paper date; manual closingDate is never overwritten.
+    const close = extractClosingDate(doc);
+    if (close && !isManual(deal, 'closingDate')) { if (wins && sellersDone) deal.closingDate = close; else fillBlank(deal, 'closingDate', close); }
     if (sellersDone) setStage(deal, 'assignment-signed', true, lastSellerAt);
   }
+  if (kind === 'purchase' || kind === 'addendum') {
+    const close = extractClosingDate(doc);
+    if (close && !isManual(deal, 'closingDate')) fillBlank(deal, 'closingDate', close);
+  }
+  // Title evidence from the contract/title record populates the
+  // deal's evidence fields (blanks only) so title-opened can check
+  // even when title was opened outside the tracker button.
+  const tev = extractTitleEvidence(doc);
+  if (tev.titleFileNumber && !isManual(deal, 'titleFileNumber')) fillBlank(deal, 'titleFileNumber', tev.titleFileNumber);
+  if (tev.titleOrderSentAt && !isManual(deal, 'titleOrderSentAt')) fillBlank(deal, 'titleOrderSentAt', tev.titleOrderSentAt);
   if (paulaDone) setStage(deal, 'paula-signed', true, signedAt(buyer));
-  // Title already sent by hand before this sync existed: stage proves it.
-  inferTitleOpened(deal);
-  if (deal.emdStatus === 'confirmed at title') setStage(deal, 'emd', true, deal.updatedAt ? new Date(deal.updatedAt).toISOString() : null);
-  if (deal.status === 'closed') setStage(deal, 'closing', true, null);
-  ensureAutoMilestones(deal);
+  // EMD-at-title / title / closing-scheduled inference, both
+  // directions, manual stages + fields preserved.
+  inferDealState(deal);
   // No-change sync writes NOTHING. Rewriting the whole deal on
   // every board load clobbered manual status/APN edits when the
   // sync read a lagging pre-edit copy (Dec 17 live fail).
@@ -333,4 +510,6 @@ module.exports = {
   AUTO_STAGES, parseAddress, normAddr, marketKey, seedAutoMilestones,
   ensureAutoMilestones, setStage, syncContractToTracker, loadAllDeals,
   isTestLike, docIsTest, inferTitleOpened, recordTombstone, loadTombstones,
+  parseDateLoose, extractClosingDate, extractTitleEvidence,
+  inferDealState, isTestDeal, sortDeals, stageDone,
 };

@@ -33,6 +33,26 @@
     for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(id)) return list[i];
     return null;
   }
+  // Pre-select the template for a state by its declared states[] (the
+  // server attaches them from the known-template table), never by
+  // substring: 'IN' is inside 'FINAL', so the old name.indexOf(st)
+  // match pre-selected the buyer Assignment Agreement for Indiana
+  // sellers, and Ohio got the disclosure instead of its agreement.
+  // Among state matches the purchase agreement wins (mirrors the
+  // server's templateForState); preparing it here is then blocked
+  // with directions to the Contracts page, never silently swapped
+  // for a different document. Name-token fallback covers a template
+  // the server does not know yet ('... OH', '... KC' for MO/KS).
+  function preferredTemplateForState(templates, st) {
+    if (!st) return null;
+    var matches = (templates || []).filter(function (t) {
+      if ((t.states || []).indexOf(st) !== -1) return true;
+      var name = String(t.name || '').toUpperCase().trim();
+      if ((st === 'MO' || st === 'KS') && /(^|\s)KC$/.test(name)) return true;
+      return new RegExp('(^|\\s)' + st + '(\\s|$)').test(name);
+    });
+    return matches.find(function (t) { return /AGREEMENT TO PURCHASE/.test(String(t.name || '').toUpperCase()); }) || matches[0] || null;
+  }
   async function callEsign(action, body) {
     var url = ESIGN_FN + '?action=' + encodeURIComponent(action);
     var opts = { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' } };
@@ -241,13 +261,7 @@
       current.staleTemplates = Boolean(tpl.stale);
       // Pre-select the template matching the lead's state.
       var st = String((lead.state || lead.propertyState || '')).toUpperCase();
-      var match = null;
-      current.templates.forEach(function (t) {
-        var name = String(t.name || '').toUpperCase();
-        if (!match && st && name.indexOf(st) !== -1) match = t;
-        if (!match && st === 'MO' && name.indexOf(' KC') !== -1) match = t;
-        if (!match && st === 'KS' && name.indexOf(' KC') !== -1) match = t;
-      });
+      var match = preferredTemplateForState(current.templates, st);
       if (match) current.preferredTemplateId = match.id;
       renderSheet();
       // Pre-select in the dropdown.
@@ -283,13 +297,7 @@
       current.templates = tpl.templates || [];
       current.staleTemplates = Boolean(tpl.stale);
       var st = String((c.state || '')).toUpperCase();
-      var match = null;
-      current.templates.forEach(function (t) {
-        var name = String(t.name || '').toUpperCase();
-        if (!match && st && name.indexOf(st) !== -1) match = t;
-        if (!match && st === 'MO' && name.indexOf(' KC') !== -1) match = t;
-        if (!match && st === 'KS' && name.indexOf(' KC') !== -1) match = t;
-      });
+      var match = preferredTemplateForState(current.templates, st);
       if (match) current.preferredTemplateId = match.id;
       // Assignment send (Mission C P9, Dec 1): an explicit templateId
       // wins over the state match — the buyer profile passes the

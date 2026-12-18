@@ -67,6 +67,25 @@ try {
 } catch (e) {
   botGuards = null; // bare-opt-out gate below still applies
 }
+// One-question send gate (Dec 18, 2026 — Omar Hasan compound
+// question): the model path trims in handler post-process, but
+// deterministic paths send straight through here. This is the last
+// gate every bot text crosses, so the trim lives here too.
+let botWordfilter = null;
+try {
+  botWordfilter = require('../../bot/src/wordfilter');
+} catch (e) {
+  botWordfilter = null;
+}
+// Bell auto-resolve on reply (Dec 18 — Omar alert open after Amber
+// replied): a landed bot reply clears the thread's reply-needed
+// flags immediately; the watchdog scan is the backstop.
+let botAlerts = null;
+try {
+  botAlerts = require('./cc-bot-alerts');
+} catch (e) {
+  botAlerts = null;
+}
 function sendTimeSealCategory(body, history) {
   if (isSendTimeOptOut(body)) return 'opt-out';
   if (!botGuards) return null;
@@ -854,7 +873,10 @@ class CcClient {
 
   async sendSms(opts, event) {
     const o = opts || {};
-    const message = o.message != null ? o.message : o.body;
+    let message = o.message != null ? o.message : o.body;
+    if (botWordfilter && typeof message === 'string') {
+      message = botWordfilter.enforceOneQuestion(message);
+    }
     const key = keyOf(o.contactId || o.conversationId);
     const enrollment = await this._loadEnrollment(key, event);
     let thread = await this._loadThread(key, event);
@@ -1030,6 +1052,12 @@ class CcClient {
       thread.ourNumber = effectiveFrom;
     }
     await this._saveThread(thread, event);
+    // Live client only: Suggest/dry-run capture runs on injected
+    // mem stores + a capturing transport and must never clear real
+    // bell flags for a draft that did not go out.
+    if (botAlerts && botAlerts.resolveAnsweredFlags && !this._conversations && !this._sendSms) {
+      try { await botAlerts.resolveAnsweredFlags(this._eventOr(event), key, msg.at); } catch (e) { /* bell best-effort */ }
+    }
     return { id: telnyxId, conversationId: key, fromNumber: effectiveFrom };
   }
 

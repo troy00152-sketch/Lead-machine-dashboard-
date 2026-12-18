@@ -1067,7 +1067,10 @@ async function fetchEnrollList(onRetry) {
       if (r.status !== 200 || !r.data || !Array.isArray(r.data.contacts)) {
         throw new Error('contacts list returned ' + r.status);
       }
-      return r.data.contacts;
+      // Dec 18, 2026: the server reports totalKeys/truncated — a
+      // capped list must reach the load notice, never pass as whole
+      // (the list-import tag showed 29 of +135 enrolled that way).
+      return { contacts: r.data.contacts, totalKeys: r.data.totalKeys || r.data.contacts.length, truncated: r.data.truncated === true };
     } catch (e) {
       if (e && e.auth) throw e;
       lastErr = e;
@@ -1121,7 +1124,9 @@ async function loadContacts() {
   ]);
   if (seq !== state.loadSeq) return;
   var authDown = !!((settled[0].reason && settled[0].reason.auth) || (settled[1].reason && settled[1].reason.auth));
-  var crm = settled[0].status === 'fulfilled' ? settled[0].value : [];
+  var crmResult = settled[0].status === 'fulfilled' ? settled[0].value : null;
+  var crm = crmResult ? (Array.isArray(crmResult) ? crmResult : (crmResult.contacts || [])) : [];
+  var crmTruncated = !!(crmResult && crmResult.truncated);
   var threads = [];
   var threadsComplete = true;
   if (settled[1].status === 'fulfilled') {
@@ -1179,6 +1184,8 @@ async function loadContacts() {
       : 'Contacts could not load just now. Nothing is lost — give it a moment and retry.';
   } else if (!crmOk) {
     state.loadNotice = 'The full contacts list did not load just now — showing conversations and saved leads only, so counts are not complete yet.';
+  } else if (crmTruncated) {
+    state.loadNotice = 'Showing the newest ' + crm.length.toLocaleString() + ' of ' + (crmResult.totalKeys || crm.length).toLocaleString() + ' server contacts — older rows are not in this list, so tag/market counts cover the shown set only.';
   } else if (!threadsOk) {
     state.loadNotice = 'Contacts loaded, but some conversation-only rows may be missing just now.';
   } else {
@@ -2718,7 +2725,7 @@ function ccpMarketLabel(m) {
    has its own bell (#notifBtn/#notifPanel) owned by that page. */
 var ccNotifFlags = [];
 var ccNotifResolvedFlags = [];
-var ccNotifMeta = { loadedAt: null, error: null, busy: null, everLoaded: false };
+var ccNotifMeta = { loadedAt: null, error: null, busy: null, everLoaded: false, readAllArmed: false };
 (function () {
   var css = document.createElement('style');
   css.textContent =
@@ -2902,7 +2909,9 @@ function renderCcNotifPanel() {
   html += '<div class="ccn-tools">' +
     (flags.length
       ? '<button type="button" class="ccn-btn" data-ccn-readall="1"' + (busy ? ' disabled' : '') + '>' +
-        (busy === 'readall' ? '<span class="ccn-spin">↻</span> Clearing…' : '✓ Mark all read (' + flags.length + ')') + '</button>'
+        (busy === 'readall' ? '<span class="ccn-spin">↻</span> Clearing…'
+          : ccNotifMeta.readAllArmed ? 'Tap again to mark all ' + flags.length + ' read — they move to Resolved'
+          : '✓ Mark all read (' + flags.length + ')') + '</button>'
       : '<span style="font-size:12px;color:#7a9cc6">All clear.</span>') +
     '</div>';
   if (!ccNotifMeta.everLoaded && !ccNotifMeta.error) {
@@ -2929,6 +2938,7 @@ function ccNotifPanelOpen() {
 }
 function closeCcNotifPanel() {
   ccNotifRefreshKeepOpen = false;
+  ccNotifMeta.readAllArmed = false;
   var p = document.getElementById('ccNotifPanel');
   if (p) { p.hidden = true; p.classList.add('hidden'); }
 }
@@ -2999,7 +3009,16 @@ async function ccNotifMarkAllRead() {
     String(f.id || '').split(',').forEach(function (id) { if (id.trim()) ids.push(id.trim()); });
   });
   if (!ids.length) return;
-  if (!confirm('Mark all ' + ccNotifFlags.length + ' open alerts read? They move to Resolved — no seller message is touched.')) return;
+  /* In-panel two-tap confirm, never native confirm(): native dialogs
+     are auto-cancelled in the cloud browser (PR #123 L16), so Mark
+     all read silently did nothing there. First tap arms, second
+     tap clears; closing the panel disarms. */
+  if (!ccNotifMeta.readAllArmed) {
+    ccNotifMeta.readAllArmed = true;
+    renderCcNotifPanel();
+    return;
+  }
+  ccNotifMeta.readAllArmed = false;
   ccNotifMeta.busy = 'readall';
   renderCcNotifPanel();
   try {

@@ -115,6 +115,7 @@
 const crypto = require('crypto');
 
 const lib = require('./telnyx-lib');
+const cfg = require('./cc-workflows-config');
 
 let blobs = null;
 try {
@@ -764,6 +765,11 @@ async function handlePromote(event, deps) {
     const recMarketId = normMarketId(rec.market);
     const recTriggerTag = MARKET_TRIGGER_TAGS[recMarketId];
     if (!recTriggerTag) { done('skipped', 'no trigger tag for market'); continue; }
+    // Inactive-market gate (Dec 18, 2026): promotion writes queued
+    // records directly, bypassing engine.enroll — an inactive market
+    // (Florida/KC/Cleveland) must never queue, or its active count
+    // promises sends the tick now refuses.
+    if (cfg.isInactiveMarket && cfg.isInactiveMarket(recMarketId)) { done('skipped', 'inactive-market'); continue; }
     // No phone: an address-only record cannot be texted.
     if (!rec.phone) { done('skipped', 'no phone'); continue; }
     // DND on the record itself — fail closed.

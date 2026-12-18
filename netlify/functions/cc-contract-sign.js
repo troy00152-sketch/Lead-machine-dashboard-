@@ -349,7 +349,12 @@ function publicDocument(doc) {
     propertyAddress: doc.propertyAddress || '',
     contractText: doc.contractText,
     signers: (doc.signers || []).map((s) => ({
-      role: s.role, label: s.label, name: s.name, status: s.status,
+      role: s.role, label: s.label,
+      // Paula prefill heal (Dec 18 audit): a legacy doc with a blank
+      // buyer signer name rendered a BLANK one-tap name field. The
+      // Buyer/Assignor line is always Paula Thomas — never blank.
+      name: cleanStr(s.name, 160) || (s.role === 'buyer' ? BUYER_SIGNER_NAME : ''),
+      status: s.status,
       signedDate: s.signedDate || '', signedAt: s.signedAt || '',
       signatureDataUrl: s.status === 'signed' ? (s.signatureDataUrl || '') : '',
       typedName: s.status === 'signed' ? (s.typedName || '') : '',
@@ -401,7 +406,8 @@ function applySignature(doc, input, nowIso) {
   if (!signer) return { ok: false, status: 404, error: 'That seller signer is not on this contract.' };
   if (signer.status === 'signed') return { ok: false, status: 409, error: signer.label + ' has already signed.' };
   if (o.consent !== true) return { ok: false, status: 400, error: 'Consent to sign electronically is required.' };
-  const typedName = cleanStr(o.typedName, 160);
+  if (role === 'buyer' && !cleanStr(signer.name, 160)) signer.name = BUYER_SIGNER_NAME;
+  const typedName = cleanStr(o.typedName, 160) || (role === 'buyer' ? BUYER_SIGNER_NAME : '');
   if (normalizeName(typedName) !== normalizeName(signer.name)) {
     return { ok: false, status: 400, error: 'Type the exact name shown for ' + signer.label + ': ' + signer.name + '.' };
   }
@@ -916,7 +922,9 @@ exports.handler = async (event) => {
     if (!doc) return json(404, { error: 'Signing document not found.' });
     if (documentStatus(doc) !== 'sellers-signed') return bad('Seller signatures must be complete before Paula signs the Buyer line.');
     const buyer = (doc.signers || []).find((x) => x.role === 'buyer');
-    if (!buyer || buyer.name !== BUYER_SIGNER_NAME) return bad('Buyer signer is not Paula Thomas.');
+    if (!buyer) return bad('Buyer signer is not Paula Thomas.');
+    if (!cleanStr(buyer.name, 160)) buyer.name = BUYER_SIGNER_NAME; // prefill heal, Dec 18
+    if (buyer.name !== BUYER_SIGNER_NAME) return bad('Buyer signer is not Paula Thomas.');
     if (body.consent !== true) return bad('Consent to sign electronically is required.');
     // Paula one-tap (Troy Dec 17): tap IS the signature — no typing,
     // no drawing, date auto-fills. Typed name optional, must match if sent.

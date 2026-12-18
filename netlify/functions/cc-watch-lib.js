@@ -73,6 +73,19 @@ try { wfStore = require('./cc-workflows-store'); } catch (e) { wfStore = null; }
 let pushModule = null;
 try { pushModule = require('./cc-push'); } catch (e) { pushModule = null; }
 
+// Dec 18, 2026 (bell 183 / Omar / Samuel): shared flag-date and
+// duplicate-merge rules from cc-bot-alerts. Guarded like the rest.
+let botAlerts = null;
+try { botAlerts = require('./cc-bot-alerts'); } catch (e) { botAlerts = null; }
+function flagEventAt(f) {
+  if (botAlerts && botAlerts.flagEventAt) return botAlerts.flagEventAt(f);
+  if (!f) return 0;
+  for (const v of [f.eventAt, f.inboundAt, f.flaggedAt, f.at, f.createdAt]) {
+    if (typeof v === 'number' && v > 0) return v;
+  }
+  return 0;
+}
+
 const CONV_STORE = 'cc-conversations';
 const ENROLL_STORE = 'cc-enrollments';
 const ENROLL_INDEX_KEY = 'index';
@@ -645,7 +658,7 @@ async function watchStaleStatus(ctx) {
         (name ? name + ': ' : '') + 'first text went out but still shows Queued ' +
         Math.floor((now - rec.sentAt) / 60000) + ' min later (msg ' +
         String(rec.messageId).slice(-8) + ')', 200),
-      flaggedAt: now, status: 'open',
+      eventAt: rec.sentAt, flaggedAt: now, status: 'open',
     };
     await raiseFlag(flags, flag, {
       type: 'stale-status', tagKey: k, market: flag.market, at: now,
@@ -851,10 +864,21 @@ async function watchBotSilence(ctx) {
     if (!t) continue;
     const msgs = Array.isArray(t.messages) ? t.messages : [];
     const inbound = msgs.find((m) => m && m.id && f.inboundId && String(m.id) === String(f.inboundId));
-    if (!inbound) continue;
-    const answered = msgs.some((m) => m && m.dir === 'out' && typeof m.at === 'number' && m.at > inbound.at);
-    if (answered || hasBotDecision(t, inbound)) {
-      f.status = 'resolved'; f.resolvedAt = now; f.resolvedReason = 'replied';
+    // Dec 18: baseline is the event date even when the inbound id
+    // no longer matches a stored message, and a since-sealed thread
+    // (absurd-price/opt-out DND) resolves — correct silence is not
+    // an open alert (Wesley/Healal/Jordan price flags).
+    const baseline = inbound ? inbound.at : flagEventAt(f);
+    const answered = baseline > 0 && msgs.some((m) => m && m.dir === 'out' && typeof m.at === 'number' && m.at > baseline);
+    let sealed = t.dnd === true;
+    if (!sealed && es && t.key) {
+      const rec = await readJsonSafe(es, t.key);
+      const tags = (rec && Array.isArray(rec.tags) ? rec.tags : []).map((x) => String(x).toLowerCase());
+      if (rec && (rec.dnd === true || tags.includes('dnc') || tags.includes('absurd-price'))) sealed = true;
+    }
+    if (answered || sealed || (inbound && hasBotDecision(t, inbound))) {
+      f.status = 'resolved'; f.resolvedAt = now;
+      f.resolvedReason = sealed && !answered ? 'sealed' : 'replied';
       out.resolved += 1;
     }
   }
@@ -888,8 +912,18 @@ async function watchBotSilence(ctx) {
       e && e.messageId && last.id && String(e.messageId) === String(last.id) &&
       (e.attempts || 0) < 3 && (now - (e.at || 0)) < 15 * 60000);
     if (pending) { out.skippedRetryPending += 1; continue; }
-    if (flags.some((f) => f.type === 'bot-silence' && f.key === t.key &&
-      f.inboundId === last.id && f.status === 'open')) continue;
+    // One open bot-silence flag per contact (Dec 18): refresh the
+    // existing flag to the newest unanswered inbound, never stack.
+    const openSilence = flags.find((f) => f.type === 'bot-silence' && f.key === t.key && f.status === 'open');
+    if (openSilence) {
+      if (openSilence.inboundId !== last.id) {
+        openSilence.inboundId = last.id;
+        openSilence.inboundAt = last.at;
+        openSilence.eventAt = last.at;
+        openSilence.updatedAt = now;
+      }
+      continue;
+    }
     const ageMin = Math.floor((now - last.at) / 60000);
     const flag = {
       id: crypto.randomUUID(), type: 'bot-silence',
@@ -898,7 +932,7 @@ async function watchBotSilence(ctx) {
       preview: previewText(
         (t.name ? t.name + ': ' : '') + 'seller text got no bot reply in ' +
         ageMin + ' min — "' + String(last.body || '').slice(0, 60) + '"', 200),
-      dir: 'in', flaggedAt: now, status: 'open',
+      dir: 'in', eventAt: last.at, flaggedAt: now, status: 'open',
     };
     await raiseFlag(flags, flag, {
       type: 'bot-silence', tagKey: t.key, market: flag.market, at: now,
@@ -956,7 +990,7 @@ async function watchConvSync(ctx) {
       preview: previewText(
         'Contact shows sent but no conversation thread exists for this seller — check Conversations sync',
         200),
-      flaggedAt: now, status: 'open',
+      eventAt: now, flaggedAt: now, status: 'open',
     };
     await raiseFlag(flags, flag, {
       type: 'conv-sync-missing', tagKey: k, market: flag.market, at: now,
@@ -1047,6 +1081,13 @@ async function scanAll(opts, event) {
     return summary;
   }
   const flagsBefore = JSON.stringify(flags);
+  // Dec 18: collapse duplicate open flags (same contact+type)
+  // before the watchers judge them — drains the stacked bell.
+  // flagsBefore was snapshotted above, so the merge drain still
+  // counts as a change for the unchanged-bell guard below.
+  if (botAlerts && botAlerts.mergeDuplicateOpenFlags) {
+    summary.resolved += botAlerts.mergeDuplicateOpenFlags(flags, now);
+  }
   const ctx = { now, threads, indexKeys, enrollments, counter, workflows, flags, event, cs, es };
   const runners = [
     ['sendGap', watchSendGap],

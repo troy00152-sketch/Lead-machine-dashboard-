@@ -96,8 +96,56 @@ function isSuspensionFault(message) {
   return classifySendError(message) === 'suspension';
 }
 
+// ---- bad-number delivery failures (Dec 18, 2026 audit) ----
+// Troy's rule: bad numbers tag 'bad-number', never re-text, never DND.
+// The guards all READ that tag, but nothing ever WROTE it from a
+// delivery failure — a landline/invalid number stayed re-textable via
+// re-enrollment, retry-failed, and follow-ups. Codes that prove the
+// NUMBER is bad (not the message):
+//   30003 unreachable handset / 30005 unknown destination /
+//   30006 landline (Twilio-era codes still present in old threads)
+//   40001 landline / 40012 invalid destination (Telnyx; both seen
+//   live in the Dec 1/3 failure censuses)
+// Spam blocks are NOT bad numbers: 40002 (temporary) / 40003
+// (permanent) / 40015 (Telnyx internal filter) / 30007 mean the
+// carrier filtered the MESSAGE — the number may be perfectly good,
+// so tagging it bad-number would kill a live lead. 40002 was most of
+// Dec 18's 166 failures (15%); that handling stays as-is (no tag, no
+// auto-retry — retrying into a spam filter makes it worse).
+const BAD_NUMBER_CODES = ['30003', '30005', '30006', '40001', '40012'];
+const BAD_NUMBER_RE = new RegExp('\\b(' + BAD_NUMBER_CODES.join('|') + ')\\b');
+// Accepts a thread message ({failureCode, failureReason}), a bare
+// code, or a reason string. Only the failure fields are read — a
+// message BODY containing one of these numbers is not a failure code.
+function isBadNumberFailure(msgOrCode) {
+  if (!msgOrCode) return false;
+  if (typeof msgOrCode === 'object') {
+    return BAD_NUMBER_RE.test(String(msgOrCode.failureCode || '')) ||
+      BAD_NUMBER_RE.test(String(msgOrCode.failureReason || ''));
+  }
+  return BAD_NUMBER_RE.test(String(msgOrCode));
+}
+// True when the thread proves this number is bad AND nothing since
+// proves it works: a later inbound, or a later sent/delivered
+// outbound, means the number is reachable and must not be tagged.
+function threadBadNumberFailure(messages) {
+  const msgs = Array.isArray(messages) ? messages : [];
+  let badAt = null;
+  for (const m of msgs) {
+    if (m && m.dir === 'out' && m.status === 'failed' && isBadNumberFailure(m)) {
+      badAt = Math.max(badAt || 0, Number(m.at || 0));
+    }
+  }
+  if (badAt == null) return false;
+  return !msgs.some((m) => m && Number(m.at || 0) > badAt &&
+    (m.dir === 'in' || (m.dir === 'out' && (m.status === 'sent' || m.status === 'delivered'))));
+}
+
 module.exports = {
   classifySendError,
   isDestinationRejection,
   isSuspensionFault,
+  BAD_NUMBER_CODES,
+  isBadNumberFailure,
+  threadBadNumberFailure,
 };

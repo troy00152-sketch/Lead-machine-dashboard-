@@ -3956,7 +3956,12 @@ async function panelApplyLegal(out, sj, runPhone){
     if(lf.legalDescription && c.legalDescription !== lf.legalDescription) changed = true;
     if(lf.apn && c.apn !== lf.apn) changed = true;
     if(!changed) return true;
-    await savePanelFields(null); /* pricing inputs preserved; legal/APN/county ride the save */
+    /* Legal/APN fill must never rewrite money: preserve the contact's
+       current pricing explicitly (blank/stale inputs on a thin or
+       listed run must not blank a headline). No pricing yet = plain
+       save, inputs are blank either way. */
+    var keepPricing = (c.pricing && (c.pricing.arv || c.pricing.mao || c.pricing.lao)) ? c.pricing : null;
+    await savePanelFields(null, keepPricing);
     if(state.panelComps === out) renderContactPanel();
     return true;
   }catch(e){ return false; }
@@ -4040,7 +4045,11 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
       return { address: r.address, amount: r.amount, date: r.date || null,
         beds: r.beds != null ? r.beds : null, baths: r.baths != null ? r.baths : null,
         sqft: r.sqft || null, distance: r.distance != null ? r.distance : null,
-        exactMatch: !!(r.exactMatch || r.starred), reason: r.reason || null };
+        exactMatch: !!(r.exactMatch || r.starred),
+        kind: r.kind || null,
+        distressed: !!(r.distressed || (r.kind && r.kind !== 'best' && r.kind !== 'exact')),
+        adjustedAmount: r.adjustedAmount != null ? r.adjustedAmount : null,
+        reason: r.reason || null };
     });
   if (!out.address) return;
   /* ALWAYS-NUMBERS FALLBACK (Troy, Dec 12, 2026 — 5611 Stantonsburg Rd):
@@ -8471,11 +8480,13 @@ function notifDirLabel(f) {
   if (d === 'call') return 'Call';
   return '';
 }
-// When a bell row happened. Watchdog flags carry `flaggedAt` (not
-// `at`), so reading `at` first made every row time-less.
+// When a bell row happened: the EVENT date, not the flag-raise
+// date (Dec 18, 2026 — Samuel Linkous Dec 2 alert shown as today
+// because the flag was raised/re-raised today). eventAt/inboundAt
+// carry when it happened; flaggedAt is only the fallback.
 function notifWhen(f) {
   if (!f) return 0;
-  return f.flaggedAt || f.at || f.createdAt || f.updatedAt || 0;
+  return f.eventAt || f.inboundAt || f.flaggedAt || f.at || f.createdAt || f.updatedAt || 0;
 }
 /* Dec 10 polish (Troy): alerts in plain words — never a code, an
    event name, or a seconds count. Old stored flags read like
@@ -8506,6 +8517,7 @@ function notifPlainPreview(f) {
   }
   if (type === 'failure-rate') return 'A lot of texts are failing in this market right now.';
   if (type === 'stale-status') return 'Some texts are still waiting on delivery confirmation.';
+  if (type === 'stuck-send') return raw || 'A text is stuck waiting on delivery confirmation.';
   /* Anything else that still carries machinery gets the machinery
      cut off, not shown; a seller's own words pass through. */
   if (type !== 'new-reply' && /(last event|error:|call\.|unbridged|\b\d+s\b|http \d{3}|stack|undefined|null)/i.test(raw)) {
