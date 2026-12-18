@@ -6802,7 +6802,19 @@ let compLotMarketValue = null;
 let compLotAcres = null; /* bed/bath match block of the WINNING engine's set (Dec 5, 2026 — 303 Elizabeth St): stashed at load so calcComp's thin gate can show the engine's shortfall message ("Only 1 verified 3bd/1ba match — need 3") instead of the generic thin text. Cleared with everything else on address change. */
 let compSubjectSqft = null;
 let compSubjectAvm = null; // AVM value from the comps lookup (provider market value — screen only) — reference for the panel's above/below when no ARV is picked; never an offer basis.
-let compSubjectBeds = null; compSubjectBaths = null;
+let compSubjectBeds = null;
+/* Dec 18 round 6 ROOT CAUSE (Today's Pipeline COULD NOT LOAD
+   "Cannot read properties of undefined (reading 'forEach')", live
+   b2a23d6, Retry/hard-reload included): this declaration used to sit
+   AFTER a same-line assignment of this same variable on the beds
+   line above. Assigning a let before its declaration executes is a
+   TDZ ReferenceError, and at top level it killed the ENTIRE main
+   script block at that line — every later initializer never ran,
+   including the CCP_STAGES stage list (hoisted, so undefined), the
+   notification bell vars and theme init. Function declarations
+   hoist, so the dashboard tiles still rendered, but ccpNormalize
+   hit CCP_STAGES.forEach on undefined on every board load. Never
+   assign a let/const above its declaration line. */
 let compSubjectBaths = null; /* Dec 18: baths rode only bedBathMatch.subjectBaths; a null match sent baths=null and the exact3 stamp gate withheld a verified set */
 let compStabilityWarns = [];
 let compPrevLoads = {};
@@ -7727,44 +7739,124 @@ function ccFetchTimeout(url, opts, ms){
   return fetch(url, merged);
 }
 function ccIsTimeoutErr(e){ return !!(e && (e.name === 'AbortError' || e.ccTimeout)); }
+/* COMP-LOAD WATCHDOG (Dec 18 round 5 — round4 Retry never painted
+   live, blank >65s on b2a23d6). Root causes, each reproduced in the
+   real extracted scripts: (1) the 25s timer lived ONLY in
+   runQuickOffer — Search / Load verified comps / Enter / map click /
+   lead open all call loadCompsForAddress directly, so no timer was
+   ever set on those entries; (2) it painted qoResult + geminiCompsBox
+   but never compListBox, the actual Verified Comps rows; (3) the
+   Gemini box already holds "reading…" text during the canonical leg,
+   so its empty-check suppressed the Retry; (4) it fired ONCE — a
+   later calcComp gate (clearQuickOfferResult) wiped the Retry while
+   the next leg still hung; (5) stale previous-house numbers in
+   qoResult suppressed it entirely. Fix: arm in loadCompsForAddress
+   (the one funnel every entry shares), paint loading at t0, Retry at
+   25s into all three targets, re-paint on an interval until the load
+   settles, and never overwrite real numbers/rows for this house. */
+function ccCompLoadPaint(addr, phase){
+  try{
+    var curEl = document.getElementById('compListAddr');
+    var cur = curEl ? curEl.value.trim() : '';
+    if(!cur){ var qoEl = document.getElementById('qoAddr'); cur = qoEl ? qoEl.value.trim() : ''; }
+    if(cur && cur !== addr && cur.indexOf(addr) !== 0 && addr.indexOf(cur) !== 0) return; /* panel moved to another house */
+    var sameHouse = (typeof compLoadedAddr !== 'undefined' && compLoadedAddr === addr);
+    var rowsHere = sameHouse && typeof compRows !== 'undefined' && compRows && compRows.length > 0;
+    var why = ((document.getElementById('compLoadMsg') || {}).textContent || '').trim();
+    var head = phase === 'loading' ? 'Loading comps for this address…'
+      : phase === 'retry' ? 'Still loading comps for this address…'
+      : 'No offer numbers yet for this address.';
+    var gateHtml = ((document.getElementById('compResult') || {}).innerHTML || '');
+    var sub = phase === 'loading' ? 'Property, verified sales, map pins, and offer math fill in here when they land.'
+      : phase === 'retry' ? 'The comp load is taking longer than 25 seconds. Numbers will fill in here when it lands, or tap Retry.'
+      : /PASS/.test(gateHtml) ? 'Listed with a realtor — PASS, no MAO/LAO/offer. Comps are reference only.'
+      : /THIN COMPS/.test(gateHtml) ? 'Thin comps — MAO/LAO withheld on this set. Verified sales are shown below.'
+      : (why || 'The comp load did not finish cleanly. Your address is still in the box above.');
+    var card = '<div data-cc-load-watchdog="1" style="border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px">'
+      + '<div style="font-weight:800">' + head + '</div>'
+      + '<div style="color:var(--muted);margin-top:4px">' + esc(sub) + '</div>'
+      + (phase === 'loading' ? '' : '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn small primary" onclick="loadCompsForAddress()">↻ Retry comps</button><button class="btn small" onclick="runQuickOffer()">⚡ Run again</button></div>')
+      + '</div>';
+    var qoRes = document.getElementById('qoResult');
+    if(qoRes){
+      var qoHtml = qoRes.innerHTML || '';
+      var qoNumbers = sameHouse && /MAO \(ceiling\)/.test(qoHtml) && /\$[\d,]+/.test(qoHtml);
+      var qoWatchdogCard = qoHtml.indexOf('data-cc-load-watchdog') >= 0;
+      if(!qoNumbers && (phase !== 'settled' || qoWatchdogCard || !qoHtml.trim() || qoRes.style.display === 'none')){
+        qoRes.style.display = 'block';
+        qoRes.innerHTML = card;
+      }
+    }
+    var listBox = document.getElementById('compListBox');
+    if(listBox && !rowsHere){
+      var listHtml = listBox.innerHTML || '';
+      var listWatchdogCard = listHtml.indexOf('data-cc-load-watchdog') >= 0;
+      /* Settled: leave a real empty-state/excluded render alone (not
+         blank); only replace our own card or a truly empty box. */
+      if(phase !== 'settled' || listWatchdogCard || !listHtml.trim()) listBox.innerHTML = card;
+    }
+    var gb = document.getElementById('geminiCompsBox');
+    if(gb){
+      var gbHtml = gb.innerHTML || '';
+      var gbDone = sameHouse && /Gemini ARV|Retry comps/.test(gbHtml) && gbHtml.indexOf('data-cc-load-watchdog') < 0;
+      if(!gbDone && (phase !== 'loading' || !gbHtml.trim() || !sameHouse)) gb.innerHTML = card;
+    }
+    if(phase === 'retry'){
+      var status = document.getElementById('qoStatus');
+      if(status) status.textContent = 'Still loading — numbers or Retry above.';
+      var msg = document.getElementById('compLoadMsg');
+      if(msg && (!msg.textContent.trim() || /loading|retrying/i.test(msg.textContent))) msg.textContent = 'Still loading verified comps — numbers or Retry above.';
+    }
+  }catch(e){ if(typeof console !== 'undefined' && console.warn) console.warn('Comp load watchdog paint failed:', e); }
+}
+function ccArmCompLoadWatchdog(addr){
+  if(!addr || typeof window === 'undefined') return null;
+  var prev = window._ccCompLoadWatchdog;
+  if(prev && prev.addr === addr && !prev.settled) return prev; /* deduped flight / retry recursion share one watchdog */
+  if(prev){ prev.settled = true; clearTimeout(prev.timer); if(prev.interval) clearInterval(prev.interval); }
+  var state = { addr: addr, settled: false, timer: null, interval: null };
+  window._ccCompLoadWatchdog = state;
+  ccCompLoadPaint(addr, 'loading');
+  var ms = window.__ccQuickOfferWatchdogMs || 25000;
+  var tickMs = window.__ccCompLoadWatchdogTickMs || 5000;
+  state.timer = setTimeout(function(){
+    if(state.settled) return;
+    ccCompLoadPaint(addr, 'retry');
+    if(typeof setInterval === 'function'){
+      state.interval = setInterval(function(){ if(!state.settled) ccCompLoadPaint(addr, 'retry'); }, tickMs);
+      if(state.interval && state.interval.unref) state.interval.unref();
+    }
+  }, ms);
+  if(state.timer && state.timer.unref) state.timer.unref();
+  return state;
+}
+function ccSettleCompLoadWatchdog(addr){
+  if(typeof window === 'undefined') return;
+  var state = window._ccCompLoadWatchdog;
+  if(!state || state.addr !== addr) return;
+  state.settled = true;
+  clearTimeout(state.timer);
+  if(state.interval) clearInterval(state.interval);
+  window._ccCompLoadWatchdog = null;
+  ccCompLoadPaint(addr, 'settled');
+}
 async function runQuickOffer(){
   const qo = document.getElementById('qoAddr');
   const status = document.getElementById('qoStatus');
   const addr = (qo ? qo.value.trim() : '') || ((document.getElementById('compListAddr')||{}).value || '').trim();
   if(qo && addr && !qo.value.trim()) qo.value = addr;
   if(!addr){ if(status) status.textContent = 'Enter a property address first.'; return; }
-  // Sync to the main comp field and run the full engine
-  syncQuickOfferAddr();
+  // Sync to the main comp field and run the full engine. Guarded: a
+  // sync throw must never kill the load before the watchdog arms
+  // (round5 — the timer now lives in loadCompsForAddress, the funnel
+  // every entry shares, not only here).
+  try{ syncQuickOfferAddr(); }catch(e){ if(typeof console !== 'undefined' && console.warn) console.warn('Quick Offer sync failed:', e); }
   if(status) status.textContent = '⚡ Loading property, comps, and offer math…';
   // Default listing status to not-listed if not set (user can override)
   const st = document.getElementById('compListStatus');
   if(st && !st.value) st.value = 'not-listed';
-  /* Round4 overall deadline: serial legs (Realie + canonical +
-     retry) each bounded still summed >65s blank live. At 25s the
-     card paints plain Retry (never blank); the load keeps running
-     and overwrites with numbers when it lands. */
-  var qoSettled = false;
-  var qoWatchdog = setTimeout(function(){
-    if(qoSettled) return;
-    var qoResW = document.getElementById('qoResult');
-    if(qoResW && (!qoResW.innerHTML.trim() || qoResW.style.display === 'none')){
-      qoResW.style.display = 'block';
-      qoResW.innerHTML = '<div style="border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px">'
-        + '<div style="font-weight:800">Still loading comps for this address…</div>'
-        + '<div style="color:var(--muted);margin-top:4px">The comp load is taking longer than 25 seconds. Numbers will fill in here when it lands, or tap Run again.</div>'
-        + '<div style="margin-top:10px"><button class="btn small primary" onclick="runQuickOffer()">⚡ Run again</button></div></div>';
-    }
-    var gbW = document.getElementById('geminiCompsBox');
-    if(gbW && !gbW.innerHTML.trim()){
-      gbW.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px">'
-        + '<div style="font-weight:800">Verified comps still loading…</div>'
-        + '<div style="margin-top:10px"><button class="btn small primary" onclick="loadCompsForAddress()">↻ Retry comps</button></div></div>';
-    }
-    if(status) status.textContent = 'Still loading — numbers or Retry above.';
-  }, (typeof window !== 'undefined' && window.__ccQuickOfferWatchdogMs) || 25000);
   try{ await loadCompsForAddress(); }
   catch(e){ if(typeof console !== 'undefined' && console.warn) console.warn('Quick Offer load failed:', e); }
-  qoSettled = true; clearTimeout(qoWatchdog);
   if(status) status.textContent = '';
   try{ updateQuickOfferResult(); }catch(e){ if(typeof console !== 'undefined' && console.warn) console.warn('Quick Offer render failed:', e); }
   /* Never blank: a gated/failed/timed-out load leaves a plain reason
@@ -9601,20 +9693,34 @@ async function loadCompsForAddress(retryAttempt){
   retryAttempt = retryAttempt || 0;
   const addrEl = document.getElementById('compListAddr');
   const msg = document.getElementById('compLoadMsg');
-  /* Dec 12 polish: Quick Offer + listing fields both filled could
-     race (Run/Search/Load) into a blank page. Sync fields, refresh
-     Trulia/links even on programmatic fill, and dedupe concurrent
-     loads for the same address into one. */
-  if(!retryAttempt && typeof syncQuickOfferAddr === 'function') syncQuickOfferAddr();
-  else if(typeof updateCompLinks === 'function') updateCompLinks();
-  let addr = addrEl ? addrEl.value.trim() : '';
-  if(!retryAttempt && addr){
-    if(window._compLoadFlight && window._compLoadFlight.addr === addr) return window._compLoadFlight.promise;
-    const promise = loadCompsForAddressInner(0);
-    window._compLoadFlight = { addr: addr, promise: promise };
-    try{ return await promise; } finally { if(window._compLoadFlight && window._compLoadFlight.promise === promise) window._compLoadFlight = null; }
+  /* Round5 watchdog: arm FIRST, in this funnel — Run, Search, Load
+     verified comps, Enter, map click, and lead open all land here,
+     so every entry gets the loading paint + 25s Retry. Armed before
+     the sync below so a sync throw cannot leave a blank with no
+     timer. Settles in the finally on every path (success, gated,
+     503, empty, throw); the retry recursion and deduped callers
+     share the one watchdog for the address. */
+  let addr = (addrEl ? addrEl.value.trim() : '') || ((document.getElementById('qoAddr') || {}).value || '').trim();
+  if(addr && typeof ccArmCompLoadWatchdog === 'function') ccArmCompLoadWatchdog(addr);
+  try{
+    /* Dec 12 polish: Quick Offer + listing fields both filled could
+       race (Run/Search/Load) into a blank page. Sync fields, refresh
+       Trulia/links even on programmatic fill, and dedupe concurrent
+       loads for the same address into one. */
+    if(!retryAttempt && typeof syncQuickOfferAddr === 'function') syncQuickOfferAddr();
+    else if(typeof updateCompLinks === 'function') updateCompLinks();
+    addr = addrEl ? addrEl.value.trim() : addr;
+    if(addr && typeof ccArmCompLoadWatchdog === 'function') ccArmCompLoadWatchdog(addr);
+    if(!retryAttempt && addr){
+      if(window._compLoadFlight && window._compLoadFlight.addr === addr) return await window._compLoadFlight.promise;
+      const promise = loadCompsForAddressInner(0);
+      window._compLoadFlight = { addr: addr, promise: promise };
+      try{ return await promise; } finally { if(window._compLoadFlight && window._compLoadFlight.promise === promise) window._compLoadFlight = null; }
+    }
+    return await loadCompsForAddressInner(retryAttempt);
+  } finally {
+    if(addr && typeof ccSettleCompLoadWatchdog === 'function') ccSettleCompLoadWatchdog(addr);
   }
-  return loadCompsForAddressInner(retryAttempt);
 }
 async function loadCompsForAddressInner(retryAttempt){
   retryAttempt = retryAttempt || 0;
@@ -10249,12 +10355,14 @@ function ccpMarketId(m) {
 }
 function ccpMarketLabel(m) {
   var id = ccpMarketId(m);
-  for (var i = 0; i < CCP_MARKETS.length; i++) if (CCP_MARKETS[i].id === id) return CCP_MARKETS[i].label;
+  var markets = (typeof CCP_MARKETS !== 'undefined' && Array.isArray(CCP_MARKETS)) ? CCP_MARKETS : [];
+  for (var i = 0; i < markets.length; i++) if (markets[i] && markets[i].id === id) return markets[i].label;
   return m ? String(m) : '';
 }
 function ccpStageLabel(id, stages) {
-  var list = stages || CCP_STAGES;
-  for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i].label;
+  var list = Array.isArray(stages) ? stages
+    : ((typeof CCP_STAGES !== 'undefined' && Array.isArray(CCP_STAGES)) ? CCP_STAGES : []);
+  for (var i = 0; i < list.length; i++) if (list[i] && list[i].id === id) return list[i].label;
   return id || '';
 }
 function ccpNum(v) {
@@ -10313,17 +10421,29 @@ function ccpNormalize(d) {
     }, []);
     return [];
   };
+  /* Dec 18 round 6: never trust the module-level stage list either.
+     If anything upstream ever stops the main script block before the
+     CCP_STAGES initializer executes again, the strip must still
+     render tiles from this literal fallback instead of dying on
+     CCP_STAGES.forEach (the exact live b2a23d6 failure). */
+  var stageDefs = (typeof CCP_STAGES !== 'undefined' && Array.isArray(CCP_STAGES) && CCP_STAGES.length)
+    ? CCP_STAGES
+    : [
+      { id: 'new-lead', label: 'New Lead' }, { id: 'replied', label: 'Replied / Warm' },
+      { id: 'appointment-set', label: 'Appointment Set' }, { id: 'offer-made', label: 'Offer Made' },
+      { id: 'under-contract', label: 'Under Contract' }, { id: 'closed', label: 'Closed' }
+    ];
   var stages = (Array.isArray(d.stages) && d.stages.length)
     ? d.stages.filter(Boolean).map(function (s) { return { id: String((s && s.id) || s), label: String((s && (s.label || s.name || s.id)) || s) }; })
-    : CCP_STAGES.slice();
+    : stageDefs.slice();
   /* The six Command Center stages always render, in order, even if
      the payload only names the ones with deals. */
-  CCP_STAGES.forEach(function (s) {
+  stageDefs.forEach(function (s) {
     if (!stages.some(function (x) { return x.id === s.id; })) stages.push(s);
   });
   stages.sort(function (a, b) {
-    var ia = CCP_STAGES.findIndex(function (s) { return s.id === a.id; });
-    var ib = CCP_STAGES.findIndex(function (s) { return s.id === b.id; });
+    var ia = stageDefs.findIndex(function (s) { return s.id === a.id; });
+    var ib = stageDefs.findIndex(function (s) { return s.id === b.id; });
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
   });
   var deals = asArr(d.deals || d.cards).map(ccpDeal)
@@ -10369,9 +10489,11 @@ function ccpNormalize(d) {
    counts.byMarket[m].byStage — without it the total is null and the
    UI labels what it shows as cards, never as the market total. */
 function ccpStageTotal(board, stageId, market) {
-  if (!board || !board.counts || !Array.isArray(board.deals)) return null;
+  if (!board || !board.counts || typeof board.counts !== 'object' || !Array.isArray(board.deals)) return null;
+  var byStageAll = (board.counts.byStage && typeof board.counts.byStage === 'object') ? board.counts.byStage : {};
+  var byMarketAll = (board.counts.byMarket && typeof board.counts.byMarket === 'object') ? board.counts.byMarket : {};
   if (market) {
-    var m = board.counts.byMarket[ccpMarketId(market)];
+    var m = byMarketAll[ccpMarketId(market)];
     if (m && m.byStage && m.byStage[stageId] != null) return m.byStage[stageId];
     if (stageId === 'new-lead') {
       /* byMarket is a flat total and every other stage is returned
@@ -10386,9 +10508,9 @@ function ccpStageTotal(board, stageId, market) {
     }
     return board.deals.filter(function (x) { return x.stageId === stageId && x.market === ccpMarketId(market); }).length;
   }
-  if (board.counts.byStage[stageId] != null) return board.counts.byStage[stageId];
-  if (stageId === 'closed' && board.closed.count != null) return board.closed.count;
-  if (stageId === 'under-contract' && board.underContract.count != null) return board.underContract.count;
+  if (byStageAll[stageId] != null) return byStageAll[stageId];
+  if (stageId === 'closed' && board.closed && board.closed.count != null) return board.closed.count;
+  if (stageId === 'under-contract' && board.underContract && board.underContract.count != null) return board.underContract.count;
   if (stageId === 'new-lead') return null;
   return board.deals.filter(function (x) { return x.stageId === stageId; }).length;
 }
@@ -11749,10 +11871,16 @@ function pipelineStripRender(){
   var st = ccStrip.stats;
   var cell = function(v){ return (v === null || v === undefined) ? (ccStrip.statsError ? '—' : '…') : v; };
   var detail = function(lines){
+    lines = Array.isArray(lines) ? lines : [];
     return lines.length ? '<div style="font-size:12px;color:var(--muted);margin-top:8px;line-height:1.55">'
       + lines.map(function(l){ return '<div>' + esc(l) + '</div>'; }).join('') + '</div>' : '';
   };
-  var booked = b.bookedToday || {};
+  /* Dec 18 round 6: a board object that did not come through
+     ccpNormalize (older cached shape, partial payload) must still
+     render tiles — every field below is shape-checked, none trusted. */
+  var booked = (b.bookedToday && typeof b.bookedToday === 'object' && !Array.isArray(b.bookedToday)) ? b.bookedToday
+    : (Array.isArray(b.bookedToday) ? { count: b.bookedToday.length, appointments: b.bookedToday, names: [] }
+    : (typeof b.bookedToday === 'number' ? { count: b.bookedToday, appointments: [], names: [] } : {}));
   var bookedAppts = Array.isArray(booked.appointments) ? booked.appointments : [];
   var bookedNames = Array.isArray(booked.names) ? booked.names : [];
   var bookedLines = bookedAppts.length
@@ -11842,7 +11970,10 @@ async function renderPipelineStrip(fresh){
     if(typeof console !== 'undefined' && console.warn) console.warn('Today\'s Pipeline board load failed:', lastErr);
     ccStrip.boardError = (lastErr && lastErr.name === 'AbortError') ? 'timed out after 30s'
       : (lastErr && (lastErr.status === 401 || lastErr.status === 403)) ? 'not signed in — sign in and tap Retry'
-      : 'the pipeline board did not answer cleanly' + (lastErr && lastErr.message ? ' (' + String(lastErr.message).slice(0, 120) + ')' : '');
+      /* Dec 18 round 6: plain words on screen, raw error in console
+         only (warned just above). A JS TypeError or a 503 detail
+         string must never be what Troy reads in the strip. */
+      : 'the pipeline board did not answer cleanly — tap Retry in a moment';
     try{ pipelineStripRender(); }catch(e){}
   })();
   var pStats = (typeof ccFetchTimeout === 'function' ? ccFetchTimeout('/.netlify/functions/cc-conversations-api?action=stats', { credentials:'include' }, 10000) : fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials:'include' }))
