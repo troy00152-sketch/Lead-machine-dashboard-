@@ -92,7 +92,7 @@ const PROVIDERS = {
     where: (q, query) => {
       const city = escSql(String((query && query.city) || '').toUpperCase().trim());
       const zip = String((query && query.zip) || '').replace(/\D/g, '').slice(0, 5);
-      const county = escSql(String((query && query.county) || '').replace(/\s+county$/i, '').trim());
+      const NC_COUNTY={greenville:'Pitt',kinston:'Lenoir',washington:'Beaufort',pantego:'Beaufort'}; const county = escSql(String((query && query.county) || NC_COUNTY[String((query&&query.city)||'').toLowerCase().trim()] || '').replace(/\s+county$/i, '').trim());
       let w = `UPPER(siteadd) LIKE '${q.num} %${q.core}%'`;
       if (county) w += ` AND UPPER(cntyname)='${county.toUpperCase()}'`;
       /* OneMap scity/szip are NULL on many county parcels (live
@@ -100,9 +100,9 @@ const PROVIDERS = {
          exact parcels, scity/szip null) — requiring them made
          exact legal/APN NOT FOUND. Null/blank passes the query;
          exactMatch + ambiguity guard still protect the result. */
-      if (city) w += ` AND (scity IS NULL OR scity='' OR UPPER(scity)='${city}')`;
+      if (city) w += ` AND (scity IS NULL OR TRIM(scity)='' OR UPPER(TRIM(scity))='${city}')`;
       if (zip) w += ` AND (szip IS NULL OR szip='' OR szip='${zip}')`;
-      return [w];
+      const forms=[w]; if(county||city){ let w2=`UPPER(siteadd) LIKE '${q.num} %${q.core}%'`; if(county) w2+=` AND UPPER(TRIM(cntyname))='${county.toUpperCase()}'`; forms.push(w2); } return forms;
     },
     /* parno now arrives county-prefixed ("37013_5668-46-3822"):
        strip the prefix so APN matches the county form. */
@@ -301,6 +301,9 @@ async function lookup(query, fetchFn, event) {
     return { found: false, legal: 'NOT FOUND', apn: null, county: prov.county, source: prov.source,
       status: 'NOT FOUND — county GIS returned a truncated parcel set for this address; resolve APN with county/title, never guessed' };
   let recs = features.map(x => prov.parse(x.attributes || {})).filter(r => exactMatch(r, ps, query));
+  if(recs.length>1){ const qc=String(query.city||'').toUpperCase().trim(), qco=String(query.county||'').toLowerCase();
+    const pref=recs.filter(r=>(qc&&String(r.city||'').toUpperCase().trim()===qc)||(qco&&String(r.county||'').toLowerCase().includes(qco)));
+    if(pref.length) recs=pref; }
   let zipMismatch = null;
   if (!recs.length && prov.zipMismatchUniqueOk && !truncated) {
     /* Stale lead ZIP vs county ZIP (Elizabeth: lead 35211, county

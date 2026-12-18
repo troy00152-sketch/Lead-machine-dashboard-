@@ -699,7 +699,7 @@
         if (p.baths == null || +p.baths <= 0) p.baths = ev.subject.baths;
         p.bathsAssumed = !!ev.subject.bathsAssumed;
       }
-      var gev = null;
+      var gev = null; var gdRawSaved = null; var listingSaved = null;
       {
         /* Deterministic verified-anchor read ALWAYS consulted, even
            for a tier-0 full exact set: reconcile lets a tight closest
@@ -749,7 +749,7 @@
             if (!p.county && gdRaw.subject.county) p.county = gdRaw.subject.county;
             if (!p.owner1 && gdRaw.subject.owner) p.owner1 = gdRaw.subject.owner;
           }
-          gev = evaluateGemini(gdRaw, p);
+          gdRawSaved = gdRaw; gev = evaluateGemini(gdRaw, p);
           if (runId !== piRunSeq) return;
           if (gev) ev = reconcile(ev, gev);
         } catch (e) { /* cached verified read guards below */ }
@@ -767,6 +767,8 @@
         if (!ev.headlineHeld) ev = holdPrior(ev, priorHeadline(store(), addr));
         if (!ev._fromCache && isGuardRead(ev)) saveReconciled(store(), addr, ev); /* headline-held heals rounded guard cache to deterministic */
       }
+      try { var lr = await fetch('/.netlify/functions/gemini-comps',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'listing',subject:{address:addr}})});
+        var ld = await lr.json().catch(function(){return null;}); listingSaved = ld && ld.listing; } catch(eL) {}
       /* Free county GIS legal/APN (Jefferson/Marion/Duval/Beaufort):
          exact county legal or NOT FOUND, source shown. Never invented,
          never overwrites a real legal with a NOT FOUND. */
@@ -824,6 +826,8 @@
         esc(ev.confidenceText) +
         (supersededEdit ? '; fresh analysis superseded saved edited ARV $' + supersededEdit.toLocaleString() : '') +
         '<br>Source: ' + esc(ev.source) + '</small></p>' +
+        '<h3>Listing Check</h3><p>' + esc(listingSaved ? (listingSaved.listed ? ('LISTED — PASS · $'+Number(listingSaved.price||0).toLocaleString()+(listingSaved.mls?' · MLS#'+listingSaved.mls:'')+(listingSaved.source?' · '+listingSaved.source:'')) : (listingSaved.label || 'No exact-address listing found')) : 'Listing not checked — hand-check before offering') + '</p>' +
+        '<h3>Gemini Second Read</h3><p>' + esc(gdRawSaved && gdRawSaved.status==='ok' ? ((gdRawSaved.geminiUsed||gdRawSaved.model ? 'Gemini-found anchors, owned weighted-p40 math' : 'Owned deterministic read (Gemini not used this run)') + ' · ARV ' + money(gdRawSaved.arv) + ' · MAO ' + money(gdRawSaved.mao) + ' · LAO ' + money(gdRawSaved.lao) + (gdRawSaved.basis ? ' · Basis: '+gdRawSaved.basis : '')) : 'Gemini second read unavailable — owned numbers above stand') + '</p>' +
         '<h3>Owner Phones (mobile only)</h3><div id="piPhones">Checking Command Center contacts\u2026</div>';
       g.piRecalc(false);
       /* Section 19: phones ALREADY in CC only. Skip trace route is

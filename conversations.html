@@ -1888,7 +1888,7 @@ function visibleThreads() {
   // results (P4) are already matches — they bypass the client query
   // filter (their match may live in a body the client never loaded)
   // but still honor the tab + the Unread-only checkbox.
-  var tab = state.listTab || 'all';
+  var tab = state.searchActive ? 'all' : (state.listTab || 'all');
   var tabbed = state.threads.filter(function (t) {
     if (tab === 'unread' && !(t.unread > 0)) return false;
     if (tab === 'starred' && !t.starred) return false;
@@ -1922,7 +1922,7 @@ function visibleThreads() {
     });
   }
   // List filter (Dec 1, 2026 — fresh parity, HL Filters slide-over).
-  if (state.listFilter) {
+  if (state.listFilter && !state.searchActive) {
     var lf = state.listFilter;
     tabbed = tabbed.filter(function (t) {
       var hit = false;
@@ -1933,7 +1933,7 @@ function visibleThreads() {
     });
   }
   if (state.searchActive) {
-    return tabbed.filter(function (t) { return !unreadOnly || (t.unread > 0); });
+    return tabbed; /* search: all-market, no tab/filter/unread narrowing */
   }
   return tabbed.filter(function (t) {
     if (unreadOnly && !(t.unread > 0)) return false;
@@ -3357,6 +3357,20 @@ function buildAssistDeal() {
   if (rc.address1) deal.address = rc.address1;
   if (rc.city) deal.city = rc.city;
   if (rc.state) deal.state = rc.state;
+  if (rc.postalCode || rc.zip) deal.zip = rc.postalCode || rc.zip;
+  var pc = state.panelComps || {}, gd = pc.gemini || {};
+  var pricing = rc.pricing || {};
+  deal.arv = gd.arv || pc.arv || pricing.arv || rc.arv || null;
+  deal.mao = gd.mao || pc.mao || pricing.mao || rc.mao || null;
+  deal.lao = gd.lao || pc.lao || pricing.lao || rc.lao || null;
+  deal.repairs = gd.repairs || pc.repairs || 30000;
+  deal.legalDescription = rc.legalDescription || (gd.subject && gd.subject.legal) || null;
+  deal.apn = rc.apn || (gd.subject && gd.subject.apn) || null;
+  deal.listing = pc.geminiListing || gd.listing || null;
+  deal.compsBasis = gd.basis || pc.basis || null;
+  deal.compsConfidence = gd.confidence || pc.confidence || null;
+  deal.screenOnly = gd.stampable !== true;
+  deal.anchors = (gd.best3 || pc.best || []).slice(0,3).map(function(a){return {address:a.address,amount:a.amount,adjustedAmount:a.adjustedAmount||null,date:a.date||null};});
   var op = (state.openrouter && state.openrouter.offerPrice) || '';
   var ot = (state.openrouter && state.openrouter.offerTerms) || '';
   if (op) deal.offerAmount = op;
@@ -3834,9 +3848,9 @@ function panelGeminiHtml(g) {
       + (d.diag ? '<br><span style="font-size:11px">' + esc(d.diag) + '</span>' : '') + '</div>' + panelGeminiListingHtml(g);
   }
   var money = function (n) { return (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : 'withheld'; }; /* never $0/negative */
-  var html = '<div style="margin-top:10px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px">'
-    + '<div style="font-weight:800;font-size:13px">✨ ' + (g.geminiFallback ? 'Gemini live-search fallback — LOW confidence, numbers to work off (not exact)' : 'Gemini second read') + ' <span style="color:var(--muted);font-weight:400">· ' + esc(d.modeLabel || d.mode) + ' · ' + esc(d.model || '') + '</span></div>'
-    + '<div class="panel-comps-num">Gemini ARV <b>' + money(d.arv) + '</b>'
+  var ownedRead = !d.geminiUsed && !d.model; var html = '<div style="margin-top:10px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px">'
+    + '<div style="font-weight:800;font-size:13px">✨ ' + (ownedRead ? 'Owned deterministic read — LOW confidence, numbers to work off (not exact)' : g.geminiFallback ? 'Gemini-found anchors, owned math — LOW confidence (not exact)' : 'Gemini second read, owned math') + ' <span style="color:var(--muted);font-weight:400">· ' + esc(d.modeLabel || d.mode) + ' · ' + esc(d.model || '') + '</span></div>'
+    + '<div class="panel-comps-num">' + (ownedRead ? 'Owned ARV' : 'Gemini-anchor ARV') + ' <b>' + money(d.arv) + '</b>'
     + ((d.arvLow && d.arvHigh) ? ' <span style="color:var(--muted)">range ' + money(d.arvLow) + '–' + money(d.arvHigh) + '</span>' : '')
     + ' <span style="color:var(--muted)">· ' + esc(g.geminiFallback ? 'low' : d.confidence) + ' confidence · one reconciled read (same numbers every button today)</span></div>'
     + '<div class="panel-comps-num">MAO ceiling <b>' + money(d.mao) + '</b> · LAO opening <b>' + money(d.lao) + '</b>'
@@ -8914,8 +8928,14 @@ function init() {
       renderThreads();
       return;
     }
+    /* Instant client hits first — Brenda search must never sit
+       blank waiting on server scan; server merges after. */
+    if (!state.allThreads) state.allThreads = state.threads;
+    var instant = clientSearchMatches(q);
+    if (instant.length) { state.searchActive = true; state.threads = mergeSearchResults([], q); renderThreads(); }
     searchTimer = setTimeout(function () {
-      api('?action=search&q=' + encodeURIComponent(q)).then(function (data) {
+      var searchAsk = function(){ return api('?action=search&q=' + encodeURIComponent(q)); };
+      searchAsk().catch(function(){ return searchAsk(); }).then(function (data) {
         if (document.getElementById('searchBox').value.trim() !== q) return; // a newer query owns the box
         if (!state.allThreads) state.allThreads = state.threads;
         state.searchActive = true;

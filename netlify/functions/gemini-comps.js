@@ -76,7 +76,12 @@ async function subjectCountyLegal(address, event) {
   }
   if (process.env.CC_COUNTY_LEGAL_OFF === '1') return null; /* cached owned legal above still serves */
   try {
-    const r = await countyLegal.lookup({ street: parts[0], city: parts[1] || '',
+    let street=parts[0], city=parts[1]||'';
+    if(!city){ const m=String(address).match(/^(.+?\b(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Ct|Court|Pl|Place|Blvd|Way|Ter|Cir))\s+([A-Za-z ]+?)\s+([A-Z]{2})\b/i);
+      if(m){street=m[1];city=m[2].trim();} else { const m2=String(address).match(/^(\d+\s+\S+)\s+([A-Za-z ]+?)\s+(NC|SC|FL|AL|IN)\b/i); if(m2){street=m2[1];city=m2[2].trim();} } }
+    const NC_COUNTY={'greenville':'Pitt','kinston':'Lenoir','washington':'Beaufort','pantego':'Beaufort'};
+    const r = await countyLegal.lookup({ street, city,
+      county: NC_COUNTY[city.toLowerCase()]||'',
       state: stZip ? stZip[1].toUpperCase() : '', zip: (stZip && stZip[2]) || '' }, null, event); /* round10 pass event so county cache/appraised actually stores */
     if (r && r.found && r.legal && store) {
       for (const k of keys) { try { await store.setJSON(k, r); } catch (e) {} }
@@ -840,7 +845,7 @@ function normApn(v) {
   const a = String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   return /\d/.test(a) && a.length >= 5 ? a : '';
 }
-const ENGINE_VERSION = 'p0-1'; /* P0 canonical identity version */
+const ENGINE_VERSION = 'p0-2'; /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
 const COUNTY_BY_CITY = { 'birmingham-al':'jefferson','jacksonville-fl':'duval','indianapolis-in':'marion',
   'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort' };
 function canonicalIdentity(subject) {
@@ -887,7 +892,7 @@ function cachePayloadValid(v) {
   /* Round7: a withheld payload (arv null) is NEVER a valid same-day
      cache hit — it blocked Analyze/in-thread from the established
      headline and froze fresh houses withheld on repeat (Ya Chen). */
-  return !!(v && v.status === 'ok' && v.deterministic && v.engineVersion === ENGINE_VERSION && +v.arv > 0 && !(v.mao != null && v.mao <= 0));
+  return !!(v && v.status === 'ok' && v.deterministic && v.engineVersion === ENGINE_VERSION && +v.arv > 0 && !(v.mao != null && v.mao <= 0) && v.geminiCreditState !== 'exhausted' && !/credits exhausted/i.test(String(v.basis||'')+' '+((v.verify||[]).join(' '))));
 }
 async function compsCacheGet(event, subject) {
   for (const k of compsCacheKeys(subject)) {
@@ -1144,11 +1149,11 @@ async function headlineSet(event, subject, rec) {
 function anchorSetQuality(subject, det) {
   const anchors = (det && det.best3) || [];
   const widened = anchors.some(a => a.widenedArea || a.widenedTime);
-  const specsKnown = subject && subject.beds != null && subject.baths != null && !subject.bathsAssumed && subject.sqft > 0;
+  const specsKnown = subject && subject.beds != null && subject.baths != null;
   const exact3 = !!(anchors.length >= 3 && specsKnown && !widened && anchors.every(a =>
     Number(a.beds) === Number(subject.beds) && Number(a.baths) === Number(subject.baths) &&
-    a.sqft > 0 && Math.abs(a.sqft - subject.sqft) <= 0.2 * subject.sqft &&
-    a.date && (Date.now() - Date.parse(a.date + 'T12:00:00Z')) <= 183 * 864e5 &&
+    (!(subject.sqft > 0) || (a.sqft > 0 && Math.abs(a.sqft - subject.sqft) <= 0.25 * subject.sqft)) &&
+    a.date && (Date.now() - Date.parse(a.date + 'T12:00:00Z')) <= 365 * 864e5 &&
     (Date.now() - Date.parse(a.date + 'T12:00:00Z')) >= -31 * 864e5) &&
     Math.max(...anchors.map(a => a.amount)) <= 1.45 * Math.min(...anchors.map(a => a.amount)));
   return { exact3, widened, specsKnown, anchorCount: anchors.length };
@@ -1470,7 +1475,7 @@ function deterministicComps(subject, sales, priorArv) {
       arv: weightedP40(best3, subject), arvLow: amts[0], arvHigh: amts[amts.length - 1], best3, anchorCount: best3.length,
       confidence: 'low', basis: 'close-match thin \u2014 ' + best3.length + ' verified sold anchor(s), LOW confidence, NOT stamped',
       priorArv: null,
-      verify: ['Only ' + best3.length + ' verified sold anchor(s) even widened \u2014 close-match LOW read off the lowest anchor, NOT saved/stamped; hand-check before offering.'] };
+      verify: ['Only ' + best3.length + ' verified sold anchor(s) even widened \u2014 close-match LOW read (weighted p40 of adjusted anchors), NOT saved/stamped; hand-check before offering.'] };
   }
   return { deterministic: true, thin: true, noAnchor: best3.length === 0, doNotStamp: true, arv: priorArv > 0 ? Math.round(priorArv) : null, arvLow: priorArv || null, arvHigh: priorArv || null, best3, anchorCount: best3.length, confidence: 'low',
     basis: best3.length ? 'thin \u2014 ' + best3.length + ' verified sold anchor(s), headline prior/deal-room ARV stands' : 'thin \u2014 verified comps unavailable', priorArv: priorArv || null,
@@ -1733,7 +1738,7 @@ exports.handler = async (event) => {
         } else if (!g.read) g = w;
       }
       groundingAttemptsAll = g.attempts || [];
-      det.verify = (det.verify || []).concat(['Gemini grounding: ' + (g.read ? ((g.read.best3 || []).length + ' anchor(s) returned') : 'no read — ' + ((g.attempts || []).map(a => a.model + ':' + (a.error || 'fail')).join('; ') || 'no attempts'))]);
+      det.groundingDiag = 'Gemini grounding: ' + (g.read ? ((g.read.best3 || []).length + ' anchor(s) returned') : 'no read');
       if (g.read) {
         groundingDropped = guardRead(g.read, subject.address, verified, { priorArv: opts.systemArv, subjectSqft: subject.sqft, subjectBeds: subject.beds, subjectBaths: subject.baths, requireVerified: true, allowWidenedArea: widened });
         const anchors = (g.read.best3 || []).map(b => ({ address: b.address, amount: Number(b.amount), date: b.date, beds: b.beds, baths: b.baths, sqft: b.sqft, source: b.source || 'Gemini live search', sourceUrl: b.sourceUrl, widenedArea: !!b.widenedArea, widenedTime: !!b.widenedTime }));
@@ -1746,7 +1751,7 @@ exports.handler = async (event) => {
              thin-prior headline line when screen-only numbers exist. */
           const priorVerify = (det.verify || []).filter(v => !(detG.closeMatchThin && /prior\/deal-room ARV|Nothing stamped/i.test(v)));
           det = detG; det.verify = priorVerify.concat(detG.verify || []);
-          if (!detG.thin) det.basis = 'Gemini live-search sold comps (verified anchors, deterministic ARV)' + (anchors.some(a => a.widenedArea) ? ' — WIDENED same-city area, labeled' : '');
+          if (!detG.thin) det.basis = (g.model ? 'Gemini-found verified sold anchors, owned deterministic weighted-p40 ARV' : 'Owned deterministic verified anchors, weighted-p40 ARV') + (anchors.some(a => a.widenedArea) ? ' — WIDENED same-city area, labeled' : '');
           groundingModel = g.model; groundingSources = g.sources || [];
         }
       }
@@ -1860,11 +1865,11 @@ exports.handler = async (event) => {
         county: (cl && cl.county) || null, owner: (cl && cl.owner) || null,
         legalStatus: (cl && cl.status) || 'NOT FOUND — never invented; pull county assessor/recorder before contract',
         appraisedValue: (cl && cl.appraisedValue) || null },
-      isLot, repairs: repairsEff, excluded: [], distressedRead: '', unsafe: '', read: det.headlineHeld ? 'Headline lock: established ARV stands; fresh set shown as screen-only context, nothing stamped.' : det.closeMatchThin ? 'Close-match thin: ' + det.anchorCount + ' verified anchor(s), LOW — numbers to work off, hand-check before offering.' : det.thin ? 'Thin: fewer than 3 exact verified sold anchors — prior ARV stands.' : 'Verified sold anchors, conservative lowest-anchor ARV.',
+      isLot, repairs: repairsEff, excluded: [], distressedRead: '', unsafe: '', read: det.headlineHeld ? 'Headline lock: established ARV stands; fresh set shown as screen-only context, nothing stamped.' : det.closeMatchThin ? 'Close-match thin: ' + det.anchorCount + ' verified anchor(s), LOW — numbers to work off, hand-check before offering.' : det.thin ? 'Thin: fewer than 3 exact verified sold anchors — prior ARV stands.' : 'Verified sold anchors, weighted p40 ARV of adjusted verified anchors.',
       listing: { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' },
       mao: math.mao, lao: math.lao, spread: math.spread, tier: math.tier, tierLabel: math.tierLabel,
       note: det.thin ? 'Thin read — do not stamp new ARV/MAO.' : 'Deterministic verified comps.',
-      geminiCreditState: creditState, countyAppraisedValue: (cl && cl.appraisedValue) || null,
+      geminiCreditState: creditState, geminiUsed: !!groundingModel, arvSource: groundingModel ? 'gemini-anchors-owned-math' : (det.ownedFallback ? 'owned-fallback' : 'owned-deterministic'), countyAppraisedValue: (cl && cl.appraisedValue) || null,
       engineVersion: ENGINE_VERSION, canonicalKey: compsCacheKeys(subject)[0] || null,
       stampable: !!det.stampable, headlineProvenance: det.headlineProvenance || null,
       rejectedPriorArv: opts.rejectedPriorArv || null, llmNumeric: false,
