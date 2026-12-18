@@ -1322,7 +1322,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
             <p style="color:var(--muted);font-size:12px;margin:0 0 10px">If it's listed with a realtor, PASS immediately — no MAO, no LAO, no offer. Listing fields fill themselves in automatically — anything the feed can't find, check the listing by hand and set it here. The panel below shows the full picture: status, price + $/sqft, status-change date, above/below value, and the description.</p>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:10px">
               <div><label class="lbl">Property address (for listing links)</label><input class="field" id="compListAddr" placeholder="e.g. 123 Main St, Indianapolis, IN 46205" oninput="updateCompLinks()" onkeydown="if(event.key==='Enter'){event.preventDefault();loadCompsForAddress();}" /><button class="btn primary" style="margin-top:8px" onclick="loadCompsForAddress()" title="Load everything for this address — comps, map, mortgage, and offer math">🔍 Search</button></div>
-              <div><label class="lbl">Listing status *</label><select class="field" id="compListStatus" onchange="calcComp()"><option value="">Not checked yet</option><option value="active">Active — listed with a realtor — PASS</option><option value="pending">Pending — under contract — PASS</option><option value="expired">Expired — no live listing</option><option value="withdrawn">Withdrawn — no live listing</option><option value="sold">Sold — PASS</option><option value="inactive">Inactive — reason unknown (confirm)</option><option value="not-listed">Not listed — clear to comp</option></select></div>
+              <div><label class="lbl">Listing status *</label><select class="field" id="compListStatus" onchange="calcComp();renderCompMap({preserveView:true})"><option value="">Not checked yet</option><option value="active">Active — listed with a realtor — PASS</option><option value="pending">Pending — under contract — PASS</option><option value="expired">Expired — no live listing</option><option value="withdrawn">Withdrawn — no live listing</option><option value="sold">Sold — PASS</option><option value="inactive">Inactive — reason unknown (confirm)</option><option value="not-listed">Not listed — clear to comp</option></select></div>
               <div><label class="lbl">Listing agent</label><input class="field" id="compListAgent" placeholder="Agent name / brokerage" oninput="calcComp()" /></div>
               <div><label class="lbl">List price ($)</label><input class="field" id="compListPrice" type="number" placeholder="Enter list price" oninput="calcComp()" /></div>
               <div><label class="lbl">Days on market</label><input class="field" id="compListDom" type="number" placeholder="Enter DOM" oninput="calcComp()" /></div>
@@ -6865,6 +6865,10 @@ let compLastAddr = '';
 let compMap = null;
 let compMapTileLayer = null;
 let compMapMarkers = [];
+let compMapCluster = null;
+let compMapFitAddr = '';
+let compMapUserMoved = false;
+let compMapCentered = false;
 let compSubjectLat = null;
 let compSubjectLng = null;
 let compDataSource = '';
@@ -6937,7 +6941,9 @@ function resetCompsPage(){
   const st = document.getElementById('compListStatus'); if(st) st.value = '';
   ['compListAgent','compListPrice','compListDom','compListDate','compListSqft','compListStatusDate','compListMls','compListDesc','compListType','compListAgentPhone','compListAgentEmail','compListOffice'].forEach(id=>{ const el = document.getElementById(id); if(el) el.value = ''; });
   const n = document.getElementById('compCheckedNote'); if(n) n.textContent = '';
-  compGateAddr = ''; compLastAddr = '';
+  compGateAddr = ''; compLastAddr = ''; compListingAddr = ''; compMapFitAddr = ''; compMapUserMoved = false;
+  ['piStreet','piCity','piState','piZip','piCounty','piArv'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
+  const piOutEl=document.getElementById('piOut'); if(piOutEl) piOutEl.innerHTML='';
   const sc = document.getElementById('compSubjectCard'); if(sc){ sc.innerHTML = ''; sc.style.display = 'none'; }
   compRows = []; compPicks = []; compLoadedAddr = '';
   compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compDetailData = null; resetCompFilters(); compStabilityWarns = []; compPrevLoads = {};
@@ -6954,6 +6960,7 @@ function resetCompsPage(){
   renderCompList();
   renderCompMortgage();
   renderCompWarnBar();
+  renderCompMap({preserveView:true});
 }
 
 /* TRULIA HOUSE PAGE (Dec 12, 2026 polish): keyword search excludes
@@ -7017,6 +7024,7 @@ function updateCompLinks(){
      gate-field edit, so load-filled or pre-typed values slipped through live.
      First-ever entry (no last address) never wipes anything. */
   const addrChanged = !!(compLastAddr && v !== compLastAddr);
+  if(addrChanged) compListingAddr = '';
   if(addrChanged && compListingGroupSet()){
     resetCompListingGate();
   }
@@ -7462,7 +7470,7 @@ function renderCompTierTable(){
    data, no vendor names, no new libraries: a clean document in a new window
    with a Print / Save as PDF button. ---- */
 function downloadCompReport(){
-  const addr = (document.getElementById('compListAddr')||{}).value || 'Subject property';
+  const addr = compLoadedAddr || (document.getElementById('compListAddr')||{}).value || 'Subject property';
   const st = compStatus();
   const agent = (document.getElementById('compListAgent')||{}).value || '';
   const agentPhone = (document.getElementById('compListAgentPhone')||{}).value || '';
@@ -8283,7 +8291,7 @@ function geocodeMissingCompRows(){
   let done = 0;
   const tick = ()=>{
     done++;
-    renderCompMap();   // pins land as they resolve; note shows pin counts
+    renderCompMap({preserveView:true});   // pins land as they resolve; never snap user's zoom
     const note = document.getElementById('compMapNote');
     if(note && done < missing.length) note.textContent = 'Locating comps on map… (' + done + ' of ' + missing.length + ') · ' + note.textContent;
   };
@@ -8302,8 +8310,28 @@ function geocodeMissingCompRows(){
     renderCompMap();   // final note text reflects any still-pinless rows
   })();
 }
-function compMapRunHouse(addr){ if(!addr) return; const q=document.getElementById('qoAddr'); if(q) q.value=addr; const c=document.getElementById('compListAddr'); if(c) c.value=addr; if(compMap) compMap.closePopup(); loadCompsForAddress(); }
-function renderCompMap(){
+function compMapRunHouse(addr){
+  addr = String(addr||'').trim(); if(!addr) return;
+  const loaded = (typeof compLoadedAddr !== 'undefined') ? compLoadedAddr : '';
+  if(compMap) compMap.closePopup();
+  if(addr === loaded) return; /* same house: never clear its own comps/listing */
+  /* Listing gate belongs to the OLD subject — reset deterministically,
+     even when compLastAddr is blank (updateCompLinks alone would skip). */
+  if(typeof resetCompListingGate === 'function') resetCompListingGate();
+  compListingAddr = '';
+  if(typeof geminiListingState !== 'undefined') geminiListingState = null;
+  const q=document.getElementById('qoAddr'); if(q) q.value=addr;
+  const c=document.getElementById('compListAddr'); if(c) c.value=addr;
+  const m = addr.match(/^(.+?),\s*(.+?),\s*([A-Za-z]{2})\s+(\d{5})/);
+  const setF=(id,v)=>{ const el=document.getElementById(id); if(el) el.value=v; };
+  if(m){ setF('piStreet',m[1]); setF('piCity',m[2]); setF('piState',m[3].toUpperCase()); setF('piZip',m[4]); }
+  else { setF('piStreet',addr); setF('piCity',''); setF('piState',''); setF('piZip',''); }
+  setF('piArv','');
+  if(typeof updateCompLinks === 'function') updateCompLinks();
+  loadCompsForAddress();
+}
+function renderCompMap(opts){
+  opts = opts || {};
   const el = document.getElementById('compMap');
   const note = document.getElementById('compMapNote');
   if(!el) return;
@@ -8317,7 +8345,9 @@ function renderCompMap(){
     compMap = L.map('compMap', { scrollWheelZoom: false });
     compMap.on('focus', ()=> compMap.scrollWheelZoom.enable());
     compMap.on('blur', ()=> compMap.scrollWheelZoom.disable());
+    compMap.on('dragstart', ()=>{ compMapUserMoved = true; });
   }
+  const popupOpts = { maxWidth:320, minWidth:220, autoPan:true, autoPanPaddingTopLeft:[24,80], autoPanPaddingBottomRight:[24,24], keepInView:true };
   const tileUrl = propMapTiles('satellite');
   if(compMapTileLayer){
     if(typeof ccImagery !== 'undefined' && ccImagery.applyBaseKind) ccImagery.applyBaseKind(compMap, compMapTileLayer, 'satellite');
@@ -8335,13 +8365,23 @@ function renderCompMap(){
   }
   compMapMarkers.forEach(m => compMap.removeLayer(m));
   compMapMarkers = [];
+  if(compMapCluster){ compMap.removeLayer(compMapCluster); compMapCluster = null; }
+  /* Overlapping big price tags cluster; zoom/tap separates them
+     (spiderfy at max zoom). Subject always stays unclustered on top. */
+  const useCluster = (typeof L.markerClusterGroup === 'function');
+  if(useCluster){
+    compMapCluster = L.markerClusterGroup({ showCoverageOnHover:false, maxClusterRadius:48, disableClusteringAtZoom:17, spiderfyOnMaxZoom:true, zoomToBoundsOnClick:true,
+      iconCreateFunction:(cl)=> L.divIcon({ className:'', iconSize:[0,0], iconAnchor:[0,0],
+        html:'<div style="transform:translate(-50%,-100%);background:#14532d;color:#fff;font-weight:900;font-size:16px;padding:8px 12px;border-radius:11px;border:2px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.45);white-space:nowrap">' + cl.getChildCount() + ' houses · zoom</div>' }) });
+    compMap.addLayer(compMapCluster);
+  }
   const bounds = L.latLngBounds();
   let hasPin = false;
   if(subjLat != null && subjLng != null){
-    const m = L.marker([subjLat, subjLng], { icon: priceTagIcon('SUBJECT', '#ff6b1a') }).addTo(compMap);
-    const addr = (document.getElementById('compListAddr')||{}).value || 'Subject property';
+    const m = L.marker([subjLat, subjLng], { icon: priceTagIcon('SUBJECT', '#ff6b1a'), zIndexOffset:1000 }).addTo(compMap);
+    const addr = compLoadedAddr || (document.getElementById('compListAddr')||{}).value || 'Subject property';
     const subjPhotos = compPhotoList(subjLat, subjLng, null, addr);
-    m.bindPopup('<div style="font-size:13px;line-height:1.7;color:#182234"><b>' + esc(addr) + '</b><div>Subject property</div>' + compPhotoPopupHtml(subjPhotos, addr, subjLat, subjLng) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(addr, subjLat, subjLng) + lidarLinkHtml(addr, subjLat, subjLng) + truliaLinkHtml(addr) + countyGisLinkHtml(subjLat, subjLng) + '</div></div>');
+    m.bindPopup('<div style="font-size:13px;line-height:1.7;color:#182234"><b>' + esc(addr) + '</b><div>Subject property</div>' + compPhotoPopupHtml(subjPhotos, addr, subjLat, subjLng) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(addr, subjLat, subjLng) + lidarLinkHtml(addr, subjLat, subjLng) + truliaLinkHtml(addr) + countyGisLinkHtml(subjLat, subjLng) + '</div></div>', popupOpts);
     compMapMarkers.push(m); bounds.extend([subjLat, subjLng]); hasPin = true;
   }
   pinned.forEach(r=>{
@@ -8349,7 +8389,8 @@ function renderCompMap(){
     const status = String(r.status || 'sold').toLowerCase();
     const bg = status === 'pending' ? '#e6a200' : (picked ? '#2ecc71' : '#1e8449');
     const label = (picked ? '⭐ ' : '') + compMapPriceLabel(r.amount);
-    const m = L.marker([num(r.latitude), num(r.longitude)], { icon: priceTagIcon(label, bg) }).addTo(compMap);
+    const m = L.marker([num(r.latitude), num(r.longitude)], { icon: priceTagIcon(label, bg), zIndexOffset: picked ? 500 : 0 });
+    if(compMapCluster) compMapCluster.addLayer(m); else m.addTo(compMap);
     const compPhotos = compPhotoList(num(r.latitude), num(r.longitude), r.photoUrl || r.photo_url || null, r.address);
     m.bindPopup('<div style="font-size:13px;line-height:1.7;min-width:170px;color:#182234">'
       + '<div style="font-weight:700">' + esc(r.address || '') + '</div>'
@@ -8359,7 +8400,7 @@ function renderCompMap(){
       + compPhotoPopupHtml(compPhotos, r.address, num(r.latitude), num(r.longitude)) + '<div style="margin-top:8px"><button onclick="compMapRunHouse(this.dataset.addr)" data-addr="' + esc(r.address||'') + '" style="background:#1e8449;color:#fff;border:0;border-radius:9px;padding:11px 16px;font-size:15px;font-weight:900;cursor:pointer">🏠 Run comps on this house</button></div>'
       + '<div style="margin-top:6px">' + aerialLinkHtml(r.address || '', num(r.latitude), num(r.longitude)) + '</div>'
       + '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(r.address || '', num(r.latitude), num(r.longitude)) + lidarLinkHtml(r.address || '', num(r.latitude), num(r.longitude)) + truliaLinkHtml(r.address || '') + countyGisLinkHtml(num(r.latitude), num(r.longitude)) + '</div>'
-      + '</div>');
+      + '</div>', popupOpts);
     compMapMarkers.push(m); bounds.extend([num(r.latitude), num(r.longitude)]); hasPin = true;
   });
   if(note){
@@ -8372,15 +8413,27 @@ function renderCompMap(){
     }else{
       parts.push('Search a house below — sold houses around it show here with big prices. Click any house to run its comps.');
     }
+    if(pinned.length > 1) parts.push('Overlapping prices cluster — zoom in or tap a cluster to separate');
     if(listed && compRows.length) parts.push('Reference only — listed property, do not offer.');
     note.textContent = parts.join(' · ');
   }
-  if(hasPin && bounds.isValid()) compMap.fitBounds(bounds.pad(0.25));
-  /* No pins (nothing loaded / nothing matched): park the map on the
-     neutral US center instead of Leaflet's default [0,0] view — a
-     grey ocean off Africa reads as a broken map (Dec 5, item 12:
-     ZIP-less search left a blank grey map with no pins). */
-  else { try{ compMap.setView([39.7684,-86.1581],12); }catch(e){} }
+  /* Fit ONCE per loaded house (or explicit opts.fit). Re-renders —
+     geocode ticks, pick toggles, listing changes, tab re-entry — must
+     never snap back the zoom Troy used to separate overlapping tags.
+     While geocoding is still landing pins (opts.fitPending) fit now
+     but do not stamp, so the final render frames every pin once. */
+  const fitKey = compLoadedAddr || '';
+  if(fitKey !== compMapFitAddr && !opts.preserveView) compMapUserMoved = false;
+  if(hasPin && bounds.isValid()){
+    if(!opts.preserveView && !compMapUserMoved && (opts.fit || fitKey !== compMapFitAddr)){
+      compMap.fitBounds(bounds.pad(0.18), { maxZoom:16, padding:[30,30] });
+      if(!opts.fitPending) compMapFitAddr = fitKey;
+    }
+    compMapCentered = true;
+  }
+  /* No pins: park on neutral center ONLY before first centering —
+     clearing for a new search keeps the current view, never jumps. */
+  else if(!compMapCentered){ try{ compMap.setView([39.7684,-86.1581],12); compMapCentered = true; }catch(e){} }
 }
 function toggleCompPick(i){
   const r = compRows[i]; if(!r) return;
@@ -8395,6 +8448,7 @@ function toggleCompPick(i){
   /* picks avg context only — ARV field only canonical server/Troy */
   renderCompList();
   calcComp();
+  renderCompMap({preserveView:true});
   stampLeadCompCount(); /* a pick change re-backs the lead's ARV count */
 }
 /* ONE-PAGE FLOW: one search lands on the Comps page with everything
@@ -8985,7 +9039,7 @@ function fireListingInsightsForLoad(addr){
          house's listing gate fields. */
       if(compListingAddr !== addr) return;
       if(typeof compPanelStale === 'function' && compPanelStale(listingSeq, addr)) return;
-      if(data && window.ListingInsights.applyListingInsights(data)){ calcComp(); }
+      if(data && window.ListingInsights.applyListingInsights(data)){ calcComp(); renderCompMap({preserveView:true}); }
     });
   }
 }
@@ -9589,9 +9643,9 @@ async function loadCompsForAddressInner(retryAttempt){
       if(d.property && d.property.sqft){ const sqEl = document.getElementById('compListSqft'); if(sqEl && !sqEl.value) sqEl.value = d.property.sqft; }
       fireListingInsightsForLoad(addr);
       if(msg) msg.textContent = d.bedBathMessage || 'Close-match estimate unavailable — no usable comparable sales returned for this subject.';
-      compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); if(typeof runGeminiComps === 'function') runGeminiComps(); return;
+      compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') runGeminiComps(); return;
     }
-    if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); /* Dec 8, 2026: the red no-record card renders ONLY when no subject record exists — a carried property always renders as the found house, INCLUDING Property Detail (coords/facts/imagery flow through compDetailData; nulling it was the 825 "1 unit / no location" screenshot). */ compDetailData = d.property ? {property: d.property, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''} : null; if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); } renderCompSubjectCard(d.property || null, addr, d.address || '', !d.property && !!realieFeedError); if(msg) msg.textContent = d.property ? compThinSubjectMessage(d, d.property, refBeds, refBaths) : (realieFeedError === 'credits_exhausted' ? 'Verified comps feed is capped right now (Realie spending cap) — NOT a missing house. Gemini live-search fallback below for ARV/MAO/LAO.' : realieFeedError ? 'Verified comps feed unavailable right now — Gemini live-search fallback below for ARV/MAO/LAO.' : 'No ownership records found for this address — Gemini live-search fallback below for ARV/MAO/LAO.'); compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); if(typeof runGeminiComps === 'function') runGeminiComps(); return; }
+    if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); /* Dec 8, 2026: the red no-record card renders ONLY when no subject record exists — a carried property always renders as the found house, INCLUDING Property Detail (coords/facts/imagery flow through compDetailData; nulling it was the 825 "1 unit / no location" screenshot). */ compDetailData = d.property ? {property: d.property, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''} : null; if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); } renderCompSubjectCard(d.property || null, addr, d.address || '', !d.property && !!realieFeedError); if(msg) msg.textContent = d.property ? compThinSubjectMessage(d, d.property, refBeds, refBaths) : (realieFeedError === 'credits_exhausted' ? 'Verified comps feed is capped right now (Realie spending cap) — NOT a missing house. Gemini live-search fallback below for ARV/MAO/LAO.' : realieFeedError ? 'Verified comps feed unavailable right now — Gemini live-search fallback below for ARV/MAO/LAO.' : 'No ownership records found for this address — Gemini live-search fallback below for ARV/MAO/LAO.'); compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') runGeminiComps(); return; }
     renderCompSubjectCard(d.property || null, addr, d.address || '', null, d.linkedProperties || []);
     applyCompMortgageFromRecords(d.property || null, addr);
     compConfidence = (d.comps && d.comps.confidence) || '';
@@ -9644,7 +9698,7 @@ async function loadCompsForAddressInner(retryAttempt){
          the retry loop: re-running the same calls returns the same set. */
       if(compSetAsideMsg){
         if(msg) msg.textContent = compSetAsideMsg;
-        renderCompList(); calcComp(); if(typeof runGeminiComps === 'function') runGeminiComps(); return;
+        renderCompList(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') runGeminiComps(); return;
       }
       /* BED/BATH UNKNOWN (defense in depth — the branch above should
          have caught it; a response shape that slips past still gets
@@ -9652,7 +9706,7 @@ async function loadCompsForAddressInner(retryAttempt){
          thin" text). */
       if(d && (d.error === 'bed_bath_unknown' || d.bedBathUnknown) && !((d.comps && d.comps.best || []).length >= 3)){
         if(msg) msg.textContent = d.bedBathMessage || 'Close-match estimate unavailable — no usable comparable sales returned for this subject.';
-        renderCompList(); calcComp(); if(typeof runGeminiComps === 'function') runGeminiComps(); return;
+        renderCompList(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') runGeminiComps(); return;
       }
       if(!retryAttempt){
         if(msg) msg.textContent = 'No verified sales found — retrying once…';
@@ -9663,7 +9717,7 @@ async function loadCompsForAddressInner(retryAttempt){
         return loadCompsForAddress(1);
       }
       if(msg) msg.textContent = 'No verified sales found on two attempts — Gemini live-search fallback below for ARV/MAO/LAO.';
-      renderCompList(); calcComp(); if(typeof runGeminiComps === 'function') runGeminiComps(); return;
+      renderCompList(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') runGeminiComps(); return;
     }
     /* PRICE-STABILITY CHECK: compare picked prices against the last load
        for this same address (page session only). A >2% move means county
@@ -9724,6 +9778,7 @@ async function loadCompsForAddressInner(retryAttempt){
     /* data provider comp rows carry no per-row coordinates — geocode the
        missing ones browser-side (Nominatim, ~1 req/sec) so pins land on the
        map. Fire-and-forget; never touches the subject or the offer math. */
+    renderCompMap({ fitPending: compRows.some(r => (r.latitude == null || r.longitude == null) && r.address) });
     geocodeMissingCompRows();
   }catch(e){
     if(loadStale()) return;
@@ -9731,7 +9786,7 @@ async function loadCompsForAddressInner(retryAttempt){
     if(assumedNoteElErr) assumedNoteElErr.style.display = 'none';
     renderCompSubjectCard(null, addr, '', true);
     if(msg) msg.textContent = 'Verified comps unavailable right now — Gemini live-search fallback below for ARV/MAO/LAO.';
-    compLoadedAddr = addr; if(typeof runGeminiComps === 'function') runGeminiComps();
+    compLoadedAddr = addr; renderCompMap(); if(typeof runGeminiComps === 'function') runGeminiComps();
   }
 }
 /* 📞 LIVE CALL: one click from a lead opens the prep card pre-filled — the
