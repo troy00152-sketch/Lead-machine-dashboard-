@@ -158,15 +158,24 @@ function cleanSale(r) {
     distance: num(r.distance),
     exactMatch: r.exactMatch === true || r.starred === true,
     kind: r.kind ? String(r.kind).slice(0, 24) : null,
-    adjustedAmount: num(r.adjustedAmount),
+    /* Dec 18 round3 Hillside: a fed adjustedAmount at distressed
+       level ($22,075 on a $138,548 sale) priced canonical below its
+       own range. Appraiser adjustments are capped +/-25% upstream;
+       anything outside 0.5-1.5x the verified sale price is not an
+       adjustment, it is poison re-entry — raw amount anchors. */
+    adjustedAmount: (num(r.adjustedAmount) > 0 &&
+      num(r.adjustedAmount) >= 0.5 * amount && num(r.adjustedAmount) <= 1.5 * amount)
+      ? num(r.adjustedAmount) : null,
     /* Dec 18 Hillside: rows the feed already adjudicated excluded/
        context (upper/anchor/unverified/context) were re-fed without
        their kind and re-anchored server math at distressed levels.
        Adjudicated-excluded never anchors again, whatever the reason
-       text says. Exact/best rows still anchor. */
+       text says. Exact/best rows still anchor. Round3: PI feeds
+       kind:null, so the adjudicated reason text itself must carry
+       the exclusion (mismatch/hard-rule/nominal/cannot-confirm). */
     excluded: r.excluded === true ||
       (r.kind && r.kind !== 'best' && r.kind !== 'exact') ||
-      /upper-pocket|unverified|as-is anchor|context only|not exact|outlier|excluded/i.test(String(r.reason || '')),
+      /upper-pocket|unverified|as-is anchor|context only|not exact|outlier|excluded|mismatch|hard rule|nominal|not comparable|exact match required|cannot confirm|sqft outside|sold >|distance >/i.test(String(r.reason || '')),
     widenedArea: r.widenedArea === true, widenedTime: r.widenedTime === true,
     source: r.source ? String(r.source).slice(0, 80) : null,
     sourceUrl: /^https?:\/\//.test(String(r.sourceUrl || '')) ? String(r.sourceUrl).slice(0, 400) : '',
@@ -178,8 +187,14 @@ function cleanSale(r) {
 }
 
 // Closest sales first: exact bed/bath, then distance, then recency.
+// Round3 Hillside: adjudicated excluded/distressed exact rows sat
+// closest and crowded retail anchors out of the fed 15 entirely —
+// clean rows first, context rows only fill leftover slots.
 function trimSales(sales) {
   return sales.slice().sort((a, b) => {
+    const ctxA = (a.excluded || a.distressed) ? 1 : 0;
+    const ctxB = (b.excluded || b.distressed) ? 1 : 0;
+    if (ctxA !== ctxB) return ctxA - ctxB;
     if (!!b.exactMatch !== !!a.exactMatch) return b.exactMatch ? 1 : -1;
     const da = a.distance == null ? 999 : a.distance;
     const db = b.distance == null ? 999 : b.distance;
@@ -412,6 +427,11 @@ function guardRead(read, subjectAddress, sales, opts){
     if(subjectAddress&&exactAddressMatch(b.address,subjectAddress)){dropped.push(b.address+' (subject itself — cannot anchor)');return;}
     const hit=fed.find(r=>streetKey(r.address)===streetKey(b.address));
     if(hit&&hit.distressed){dropped.push(b.address+' (distressed-context — cannot anchor)');return;}
+    /* Round3 Hillside: excluded (not distressed-flagged) fed rows
+       survived guardRead, then re-entered deterministic math via
+       the anchor pool with their flags stripped. Excluded = context
+       only, whatever Gemini picks. */
+    if(hit&&hit.excluded){dropped.push(b.address+' (adjudicated excluded/context — cannot anchor)');return;}
     if(hit&&hit.sqft>0&&areaPpsf>0&&(hit.amount/hit.sqft)<0.5*areaPpsf){dropped.push(b.address+' (fixer/distressed outlier vs area — cannot anchor)');return;}
     if(read.arv>0&&amt>0&&amt<0.55*read.arv){dropped.push(b.address+' (fixer/distressed outlier vs ARV — cannot anchor)');return;}
     if(/fixer|unrenovated|as[- ]is|fire[- ]damag|distressed|needs (full|major) (rehab|work)|teardown/i.test(String(b.why||''))){dropped.push(b.address+' (not renovated retail — context only, cannot anchor)');return;}
@@ -518,6 +538,7 @@ function verifyBest3(read, sales, subjectAddress) {
     // if the model picks it.
     if (subjectAddress && exactAddressMatch(b.address, subjectAddress)) dropped.push(b.address + ' (subject itself — cannot anchor)');
     else if (hit && hit.distressed) dropped.push(b.address + ' (distressed-context — cannot anchor)');
+    else if (hit && hit.excluded) dropped.push(b.address + ' (adjudicated excluded/context — cannot anchor)');
     else if (hit) kept.push({ address: hit.address, amount: hit.amount, why: b.why });
     else dropped.push(b.address);
   });
@@ -928,8 +949,17 @@ const memCompsCache = new Map(); /* warm-lambda first-result hold: Blobs lag mus
 function cachePayloadValid(v) {
   /* Round7: a withheld payload (arv null) is NEVER a valid same-day
      cache hit — it blocked Analyze/in-thread from the established
-     headline and froze fresh houses withheld on repeat (Ya Chen). */
-  return !!(v && v.status === 'ok' && v.deterministic && v.engineVersion === ENGINE_VERSION && +v.arv > 0 && !(v.mao != null && v.mao <= 0) && v.geminiCreditState !== 'exhausted' && !/credits exhausted/i.test(String(v.basis||'')+' '+((v.verify||[]).join(' '))));
+     headline and froze fresh houses withheld on repeat (Ya Chen).
+     Round3 Hillside: an inconsistent payload (ARV $22,075 below its
+     own $138,548-$185,830 range, or at a low-tail extreme of a
+     wide-spread anchor set) is poison, never a same-day freeze —
+     recompute with current math instead of serving it all day. */
+  if (!(v && v.status === 'ok' && v.deterministic && v.engineVersion === ENGINE_VERSION && +v.arv > 0 && !(v.mao != null && v.mao <= 0) && v.geminiCreditState !== 'exhausted' && !/credits exhausted/i.test(String(v.basis||'')+' '+((v.verify||[]).join(' '))))) return false;
+  if (+v.arvLow > 0 && +v.arvHigh > 0 && (+v.arv < +v.arvLow || +v.arv > +v.arvHigh)) return false;
+  const amts = (v.best3 || []).map(a => +a.amount).filter(x => x > 0).sort((x, y) => x - y);
+  if (amts.length >= 3 && amts[amts.length - 1] > 1.45 * amts[0] &&
+      +v.arv <= amts[0] && amts[0] < 0.5 * medianNum(amts)) return false;
+  return true;
 }
 async function compsCacheGet(event, subject) {
   for (const k of compsCacheKeys(subject)) {
@@ -1011,6 +1041,10 @@ async function anchorPoolGet(event, subject) {
 }
 async function anchorPoolSet(event, subject, anchors) {
   const store = compsCacheStore(event); if (!store || !anchors || !anchors.length) return false;
+  /* Round3: adjudicated excluded/distressed rows never persist as
+     anchors — pooled poison re-anchored later runs flag-free. */
+  anchors = anchors.filter(a => a && !a.excluded && !a.distressed);
+  if (!anchors.length) return false;
   const prior = await anchorPoolGet(event, subject);
   const merged = mergeAnchorPool([{ best3: prior }, { best3: anchors }]);
   let ok = false;
@@ -1383,14 +1417,43 @@ function tierAnchors(subject, fed, t, ppsf, now) {
 }
 /* Low-outlier cluster guard: distressed-level sales inside an exact
    tier (or a widened pool) must not tier-stop/lock the read at
-   distressed money when a retail cluster exists. Drop anchors under
-   half the tier median only when >=3 retail anchors remain. */
+   distressed money when a retail cluster exists. Round3 Hillside:
+   the old >=4-rows/>=3-kept constraint let an exactly-3 wide-spread
+   set ($22,075 / $138,548 / $185,830) lock T1 at the low anchor —
+   dropping the low tail to a 2-anchor retail close-match is the
+   honest read, never a distressed lock. */
 function dropLowOutliers(rows) {
-  if (!rows || rows.length < 4) return rows;
+  if (!rows || rows.length < 3) return rows;
   const med = medianNum(rows.map((r) => r.amount));
   if (!(med > 0)) return rows;
   const kept = rows.filter((r) => r.amount >= 0.5 * med);
-  return kept.length >= 3 ? kept : rows;
+  return kept.length ? kept : rows;
+}
+/* Retail-cluster screen (round3 Hillside): a >1.45x gap between
+   consecutive sorted sale prices splits distressed/context sales
+   from the renovated retail cluster. Keep the larger side; on a
+   tie keep the upper side only when the lower side is distressed-
+   level (<half the upper median), else keep the lower side
+   (conservative, high outlier is context). Tight golden sets
+   (spread <=1.45, no gap) pass through untouched. */
+function clusterRetail(rows) {
+  if (!rows || rows.length < 2) return rows;
+  const sorted = rows.slice().sort((a, b) => a.amount - b.amount);
+  let gapAt = -1, gapRatio = 1.45;
+  for (let i = 1; i < sorted.length; i++) {
+    const ratio = sorted[i - 1].amount > 0 ? sorted[i].amount / sorted[i - 1].amount : 0;
+    if (ratio > gapRatio) { gapRatio = ratio; gapAt = i; }
+  }
+  if (gapAt < 0) return rows;
+  const lower = sorted.slice(0, gapAt), upper = sorted.slice(gapAt);
+  if (upper.length > lower.length) return upper;
+  if (lower.length > upper.length) return lower;
+  return medianNum(lower.map(r => r.amount)) < 0.5 * medianNum(upper.map(r => r.amount))
+    ? upper : lower;
+}
+function anchorVerifyLine(best3) {
+  return 'Anchors: ' + (best3 || []).map(a =>
+    a.address + ' $' + Math.round(a.amount).toLocaleString()).join('; ') + '.';
 }
 function deterministicComps(subject, sales, priorArv) {
   /* Deep audit Dec 16: subject itself (any address form), duplicate
@@ -1409,11 +1472,18 @@ function deterministicComps(subject, sales, priorArv) {
     if (seenAddr.has(k)) return false;
     seenAddr.add(k);
     return true;
-  });
+  }).map(r => (r.adjustedAmount != null &&
+      !(r.adjustedAmount >= 0.5 * r.amount && r.adjustedAmount <= 1.5 * r.amount))
+    ? Object.assign({}, r, { adjustedAmount: null }) : r);
   /* Assumed 1 bath (beds known, baths alone missing) — shown assumed
      by callers; exact screen uses it instead of blanking. */
   if (subject.beds != null && subject.beds > 0 && (subject.baths == null || subject.baths <= 0)) subject = Object.assign({}, subject, { baths: 1, bathsAssumed: true });
-  const ppsf = medianNum(fed.filter(r => r.sqft > 0).map(r => r.amount / r.sqft));
+  /* Round3: area $/sqft median over CLEAN rows only — a distressed-
+     heavy fed pool depressed the median until a $22,075 sale passed
+     the fixer screen as retail. */
+  const cleanFed = fed.filter(r => !r.excluded && !r.distressed);
+  const ppsf = medianNum((cleanFed.length ? cleanFed : fed)
+    .filter(r => r.sqft > 0).map(r => r.amount / r.sqft));
   const now = Date.now();
   /* P0 TIER-STOP widening: first tier with >=3 anchors locks;
      wider tiers are context only and never reprice. Unknown
@@ -1447,7 +1517,7 @@ function deterministicComps(subject, sales, priorArv) {
       ((r.widenedTime || (t && t.tier >= 3)) ? ' — widened time' : '') }));
   let lockedTier = null, lockedRows = [];
   for (const t of COMP_TIERS) {
-    const rows = dropLowOutliers(clusterOf(tierAnchors(subject, fed, t, ppsf, now)));
+    const rows = clusterRetail(dropLowOutliers(clusterOf(tierAnchors(subject, fed, t, ppsf, now))));
     if (rows.length >= 3) { lockedTier = t; lockedRows = rows; break; }
     if (t.tier === 4) { lockedTier = t; lockedRows = rows; }
   }
@@ -1463,7 +1533,7 @@ function deterministicComps(subject, sales, priorArv) {
       basis: 'verified sold comps — ' + lockedTier.label + ', weighted p40 reconciliation' +
         (exactTier ? '' : ', widened tier LOW close-match, NOT stamped'),
       priorArv: priorArv || null,
-      verify: exactTier ? [] : ['Widened tier ' + lockedTier.label + ' — LOW close-match, NOT stamped; headline needs exact T0/T1 set or Troy edit.'] };
+      verify: [anchorVerifyLine(best3)].concat(exactTier ? [] : ['Widened tier ' + lockedTier.label + ' — LOW close-match, NOT stamped; headline needs exact T0/T1 set or Troy edit.']) };
   }
   /* FRESH-HOUSE WIDEN (round 5 Donald Joyner withheld, no numbers):
      strict screens (12mo, sqft ±20%, exact legs) zeroed every anchor
@@ -1501,8 +1571,11 @@ function deterministicComps(subject, sales, priorArv) {
       ? groups.get(subjKey)
       : ([...groups.values()].sort((a, b) => (b.length - a.length) ||
           (medianNum(a.map(r => r.amount)) - medianNum(b.map(r => r.amount))))[0] || []);
-    const wByAmt = dropLowOutliers(clusterPool).slice().sort((a, b) => a.amount - b.amount);
-    const wCluster = wByAmt.length ? wByAmt.filter(r => r.amount <= 1.45 * wByAmt[0].amount) : [];
+    /* Round3: widened cluster was anchored on the LOWEST sale
+       (<=1.45x low), so a distressed low sale defined the cluster
+       and retail sales were the outliers. Retail-gap cluster now. */
+    const wCluster = clusterRetail(dropLowOutliers(clusterPool))
+      .slice().sort((a, b) => a.amount - b.amount);
     if (wCluster.length) {
       const wBest = wCluster.slice(0, 3).map(r => ({ address: r.address, amount: Math.round(r.amount),
         date: r.date || null, beds: r.beds != null ? r.beds : null, baths: r.baths != null ? r.baths : null,
@@ -1515,7 +1588,7 @@ function deterministicComps(subject, sales, priorArv) {
         arvHigh: amts[amts.length - 1], best3: wBest, anchorCount: wBest.length,
         confidence: 'low', priorArv: null,
         basis: 'widened close-match (' + (widenedPool.length ? '36mo/sqft ±50%' : '60mo/any sqft/25mi') + ') — ' + wBest.length + ' verified sold anchor(s), LOW confidence, NOT stamped',
-        verify: ['Widened close-match (' + (widenedPool.length ? '36mo, sqft ±50%' : '60mo, any sqft, 25mi') + ', bed/bath cluster) — LOW, NOT stamped; hand-check before offering. Legal/APN from free county GIS or honest NOT FOUND.'] };
+        verify: [anchorVerifyLine(wBest), 'Widened close-match (' + (widenedPool.length ? '36mo, sqft ±50%' : '60mo, any sqft, 25mi') + ', bed/bath cluster) — LOW, NOT stamped; hand-check before offering. Legal/APN from free county GIS or honest NOT FOUND.'] };
     }
   }
   /* Close-match thin (Dec 17 Kinston): 1-2 verified anchors and no
@@ -1528,7 +1601,7 @@ function deterministicComps(subject, sales, priorArv) {
       arv: weightedP40(best3, subject), arvLow: amts[0], arvHigh: amts[amts.length - 1], best3, anchorCount: best3.length,
       confidence: 'low', basis: 'close-match thin \u2014 ' + best3.length + ' verified sold anchor(s), LOW confidence, NOT stamped',
       priorArv: null,
-      verify: ['Only ' + best3.length + ' verified sold anchor(s) even widened \u2014 close-match LOW read (weighted p40 of adjusted anchors), NOT saved/stamped; hand-check before offering.'] };
+      verify: [anchorVerifyLine(best3), 'Only ' + best3.length + ' verified sold anchor(s) even widened \u2014 close-match LOW read (weighted p40 of adjusted anchors), NOT saved/stamped; hand-check before offering.'] };
   }
   return { deterministic: true, thin: true, noAnchor: best3.length === 0, doNotStamp: true, arv: priorArv > 0 ? Math.round(priorArv) : null, arvLow: priorArv || null, arvHigh: priorArv || null, best3, anchorCount: best3.length, confidence: 'low',
     basis: best3.length ? 'thin \u2014 ' + best3.length + ' verified sold anchor(s), headline prior/deal-room ARV stands' : 'thin \u2014 verified comps unavailable', priorArv: priorArv || null,
@@ -1553,7 +1626,10 @@ async function attomSales(subject) {
   try {
     const m = String(subject.address).match(/^(.+?),\s*(.+?),\s*([A-Z]{2})\s*(\d{5})?/i); if (!m) return [];
     const u = 'https://api.gateway.attomdata.com/propertyapi/v1.0.0/sale/snapshot?address1=' + encodeURIComponent(m[1]) + '&address2=' + encodeURIComponent(m[2] + ', ' + m[3] + ' ' + (m[4] || '')) + '&radius=1&minsaleamt=10000';
-    const res = await fetch(u, { headers: { apikey: key, Accept: 'application/json' } });
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000); /* canonical never hangs on a feed */
+    const res = await fetch(u, { headers: { apikey: key, Accept: 'application/json' }, signal: ctrl.signal })
+      .finally(() => clearTimeout(timer));
     if (!res.ok) return [];
     const data = await res.json();
     const rows = (data && data.property) || [];
@@ -1801,15 +1877,24 @@ exports.handler = async (event) => {
     if(_seedH) verified=mergeAnchorPool([{best3:verified},{best3:_seedH.anchors}]).map(a=>Object.assign({exactMatch:true},a));
     let det = deterministicComps(subject, verified, opts.systemArv);
     let groundingModel = null, groundingSources = [], groundingDropped = [], groundingAttemptsAll = [];
-    if (det.thin && apiKey) {
+    /* Lane B Dec 18: canonical latency was grounding-bound (30-60s
+       Quick Offer/Verified blanks) — each grounding wave got a
+       FRESH budgetMs deadline. Deterministic numbers never wait on
+       Gemini: exact3/stampable (not thin) and proven retail
+       close-match (>=2 anchors, ARV>0) return fast; grounding only
+       hunts anchors when deterministic is truly thin (<2 anchors),
+       under ONE shared deadline for both waves. */
+    const detSufficient = det.arv > 0 && (det.best3 || []).length >= 2;
+    if (det.thin && apiKey && !detSufficient) {
       // Troy Dec 15: Gemini must pull comps. Gemini finds anchors ONLY;
       // guardRead(requireVerified) rejects any anchor without date+
       // bed/bath+sqft+sourceUrl, same ZIP, exact bed/bath, sqft ±20%.
       // ARV is deterministic lowest-anchor math, never Gemini's number.
-      let g = await tryGrounding(apiKey, buildPrompt(subject, verified, Object.assign({ grounding: true }, opts)), Date.now() + budgetMs, buildShortGroundingPrompt(subject, opts));
+      const groundingDeadline = Date.now() + budgetMs;
+      let g = await tryGrounding(apiKey, buildPrompt(subject, verified, Object.assign({ grounding: true }, opts)), groundingDeadline, buildShortGroundingPrompt(subject, opts));
       let widened = false;
       if (!g.read || (g.read.best3 || []).length < 3) {
-        const w = await tryGrounding(apiKey, widenPrompt(subject), Date.now() + budgetMs, buildShortGroundingPrompt(subject, opts));
+        const w = await tryGrounding(apiKey, widenPrompt(subject), groundingDeadline, buildShortGroundingPrompt(subject, opts));
         widened = true;
         /* Merge, never replace: anchors from BOTH passes pool together
            (Dec 17 Kinston repeats disagreed because each pass threw
@@ -1824,7 +1909,7 @@ exports.handler = async (event) => {
       det.groundingDiag = 'Gemini grounding: ' + (g.read ? ((g.read.best3 || []).length + ' anchor(s) returned') : 'no read');
       if (g.read) {
         groundingDropped = guardRead(g.read, subject.address, verified, { priorArv: opts.systemArv, subjectSqft: subject.sqft, subjectBeds: subject.beds, subjectBaths: subject.baths, requireVerified: true, allowWidenedArea: widened });
-        const anchors = (g.read.best3 || []).map(b => ({ address: b.address, amount: Number(b.amount), date: b.date, beds: b.beds, baths: b.baths, sqft: b.sqft, source: b.source || 'Gemini live search', sourceUrl: b.sourceUrl, widenedArea: !!b.widenedArea, widenedTime: !!b.widenedTime }));
+        const anchors = (g.read.best3 || []).map(b => ({ address: b.address, amount: Number(b.amount), date: b.date, beds: b.beds, baths: b.baths, sqft: b.sqft, source: b.source || 'Gemini live search', sourceUrl: b.sourceUrl, widenedArea: !!b.widenedArea, widenedTime: !!b.widenedTime, excluded: b.excluded === true, distressed: b.distressed === true }));
         const pooledAnchors = mergeAnchorPool([{ best3: await anchorPoolGet(event, subject) }, { best3: anchors }]);
         await anchorPoolSet(event, subject, pooledAnchors);
         const detG = deterministicComps(subject, verified.concat(pooledAnchors), opts.systemArv);

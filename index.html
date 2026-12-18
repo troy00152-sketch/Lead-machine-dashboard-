@@ -7024,11 +7024,11 @@ function resolveTruliaHouse(addr){
   }catch(e){}
   if(window._truliaFlight === v) return;
   window._truliaFlight = v;
-  const truliaAsk = () => fetch('/.netlify/functions/gemini-comps', {
+  const truliaAsk = () => ccFetchTimeout('/.netlify/functions/gemini-comps', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({ mode: 'trulia', subject: { address: v } }),
-  }).then(r => r.json().catch(() => null));
-  truliaAsk().then(d => (d && d.url) ? d : truliaAsk()).catch(() => truliaAsk()).then(d => {
+  }, 12000).then(r => r.json().catch(() => null));
+  truliaAsk().then(d => (d && d.url) ? d : truliaAsk()).catch(e => ccIsTimeoutErr(e) ? null : truliaAsk()).then(d => {
     if(window._truliaFlight === v) window._truliaFlight = '';
     if(d && d.url && /^https:\/\/www\.trulia\.com\/home\//.test(d.url)){
       try{ localStorage.setItem(truliaCacheKey(v), d.url); }catch(e){}
@@ -7710,6 +7710,21 @@ function syncQuickOfferAddr(){
   else if(main.value.trim() && !qo.value.trim()) qo.value = main.value.trim();
   if(typeof updateCompLinks === 'function') updateCompLinks();
 }
+/* BOUNDED FETCH (Dec 18 round 3 — Quick Offer/Verified blank 30-60s+
+   live): every leg of a comp load used to await a fetch with NO
+   timeout, and the canonical leg retried a slow failure once more,
+   so one hung function (26s Netlify limit, twice) blanked Quick
+   Offer and held the map pins hostage. Every awaited leg now has a
+   hard bound; a timeout is a plain error + Retry, never a blank. */
+function ccFetchTimeout(url, opts, ms){
+  opts = opts || {};
+  if(typeof AbortController === 'undefined' || !ms) return fetch(url, opts);
+  const ctrl = new AbortController();
+  const timer = setTimeout(function(){ try{ ctrl.abort(); }catch(e){} }, ms);
+  const merged = Object.assign({}, opts, { signal: ctrl.signal });
+  return fetch(url, merged).finally(function(){ clearTimeout(timer); });
+}
+function ccIsTimeoutErr(e){ return !!(e && (e.name === 'AbortError' || e.ccTimeout)); }
 async function runQuickOffer(){
   const qo = document.getElementById('qoAddr');
   const status = document.getElementById('qoStatus');
@@ -7722,9 +7737,22 @@ async function runQuickOffer(){
   // Default listing status to not-listed if not set (user can override)
   const st = document.getElementById('compListStatus');
   if(st && !st.value) st.value = 'not-listed';
-  await loadCompsForAddress();
+  try{ await loadCompsForAddress(); }
+  catch(e){ if(typeof console !== 'undefined' && console.warn) console.warn('Quick Offer load failed:', e); }
   if(status) status.textContent = '';
   updateQuickOfferResult();
+  /* Never blank: a gated/failed/timed-out load leaves a plain reason
+     + one-tap Run again in the card itself (calcComp's gates clear
+     the card during the load; this post-load state is the truth). */
+  const qoRes0 = document.getElementById('qoResult');
+  if(qoRes0 && (!qoRes0.innerHTML.trim() || qoRes0.style.display === 'none')){
+    const why = ((document.getElementById('compLoadMsg')||{}).textContent || '').trim();
+    qoRes0.style.display = 'block';
+    qoRes0.innerHTML = '<div style="border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px">'
+      + '<div style="font-weight:800">No offer numbers yet for this address.</div>'
+      + '<div style="color:var(--muted);margin-top:4px">' + esc(why || 'The comp load did not finish cleanly. Your address is still in the box above.') + '</div>'
+      + '<div style="margin-top:10px"><button class="btn small primary" onclick="runQuickOffer()">⚡ Run again</button></div></div>';
+  }
   // Scroll to the result
   const res = document.getElementById('qoResult');
   if(res) res.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -8313,7 +8341,7 @@ async function geocodeCompAddress(query){
     // Browsers send their own User-Agent + Referer automatically (both are
     // forbidden headers for fetch); Nominatim's policy is satisfied by the
     // browser's real UA/Referer.
-    const resp = await fetch(url, { headers: { 'Accept': 'application/json' } });
+    const resp = await ccFetchTimeout(url, { headers: { 'Accept': 'application/json' } }, 8000);
     if(!resp.ok) throw new Error('HTTP ' + resp.status);
     const arr = await resp.json();
     const hit = (Array.isArray(arr) && arr[0]) || null;
@@ -8322,7 +8350,7 @@ async function geocodeCompAddress(query){
       : null;
     if(!out){ /* Census geocoder fallback (free, CORS) — pins must land */
       try{
-        const cr = await fetch('https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?benchmark=Public_AR_Current&format=json&address=' + encodeURIComponent(query));
+        const cr = await ccFetchTimeout('https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?benchmark=Public_AR_Current&format=json&address=' + encodeURIComponent(query), {}, 8000);
         const cj = await cr.json();
         const m = cj && cj.result && cj.result.addressMatches && cj.result.addressMatches[0];
         if(m && m.coordinates) out = { latitude: Number(m.coordinates.y), longitude: Number(m.coordinates.x) };
@@ -9046,10 +9074,10 @@ function fireGeminiListingCheck(addr){
     if(typeof compPanelStale === 'function' && compPanelStale(listingSeq, addr, (typeof geminiPanelSeq !== 'undefined') ? geminiPanelSeq : null)) return false;
     return true;
   }
-  fetch('/.netlify/functions/gemini-comps', {
+  ccFetchTimeout('/.netlify/functions/gemini-comps', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({ mode: 'listing', subject: { address: addr } }),
-  }).then(r => r.json().catch(() => null)).then(d => {
+  }, 15000).then(r => r.json().catch(() => null)).then(d => {
     const li = (d && d.listing) || { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
     if(!listingCurrent()) return; /* stale — another house owns the panel */
     geminiListingState.li = li;
@@ -9137,7 +9165,7 @@ async function runGeminiComps(){
       const flightKey = geminiCacheKey(addr, geminiRepairs);
       if(!window._geminiFlight) window._geminiFlight = {};
       if(!window._geminiFlight[flightKey]){
-        const geminiAsk = () => fetch('/.netlify/functions/gemini-comps', {
+        const geminiAsk = () => ccFetchTimeout('/.netlify/functions/gemini-comps', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
             subject: { address: addr, beds: compSubjectBeds,
@@ -9148,11 +9176,15 @@ async function runGeminiComps(){
               county: (compDetailData && compDetailData.property && compDetailData.property.county) || null },
             sales: sales, repairs: geminiRepairs, systemArv: arvNow, systemArvProvenance: (window.PropertyIntelligence&&window.PropertyIntelligence.seedHeadline&&window.PropertyIntelligence.seedHeadline(addr))?'seed-exact3':(compExact3Stampable?'exact3':null),
           }),
-        }).then(r => r.json().catch(() => null));
-        /* Dec 12 Carolyn blank: retry ONCE automatically before error. */
+        }, 22000).then(r => r.json().catch(() => null));
+        /* Dec 12 Carolyn blank: retry ONCE automatically before error —
+           but ONLY a fast failure. Retrying a slow/timed-out canonical
+           leg doubled the hang (26s function limit x2 + Realie =
+           the Dec 18 60s+ blank). A timeout errors plainly + Retry. */
+        const askT0 = Date.now();
         window._geminiFlight[flightKey] = geminiAsk()
-          .then(d => (d && d.status === 'ok') ? d : geminiAsk())
-          .catch(() => geminiAsk())
+          .then(d => (d && d.status === 'ok') ? d : (Date.now() - askT0 < 8000 ? geminiAsk() : d))
+          .catch(e => (ccIsTimeoutErr(e) || Date.now() - askT0 >= 8000) ? { status: 'error', error: 'The canonical comp read timed out — verified sales above still stand. Tap Retry to run it again.' } : geminiAsk())
           .finally(() => { delete window._geminiFlight[flightKey]; });
       }
       d = await window._geminiFlight[flightKey];
@@ -9169,6 +9201,7 @@ async function runGeminiComps(){
         + '<div style="font-weight:800">✨ Gemini second read</div>'
         + '<div style="color:var(--muted);margin-top:4px">' + esc((d && d.error) || 'Gemini read unavailable right now — the numbers above still stand.') + '</div>'
         + ((d && d.diag) ? '<div style="color:var(--muted);font-size:11px;margin-top:4px">' + esc(d.diag) + '</div>' : '')
+        + '<div style="margin-top:10px"><button class="btn small primary" onclick="loadCompsForAddress()">↻ Retry comps</button></div>'
         + geminiListingLineHtml(geminiListingState && geminiListingState.addr === addr ? geminiListingState.li : null) + '</div>';
       return;
     }
@@ -9236,7 +9269,7 @@ async function runGeminiComps(){
       + '</div>';
   }catch(e){
     if(geminiStale()) return;
-    box.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px"><div style="font-weight:800">✨ Gemini second read</div><div style="color:var(--muted);margin-top:4px">Gemini read unavailable right now — the numbers above still stand.</div></div>';
+    box.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px"><div style="font-weight:800">✨ Gemini second read</div><div style="color:var(--muted);margin-top:4px">Gemini read unavailable right now — the numbers above still stand.</div><div style="margin-top:10px"><button class="btn small primary" onclick="loadCompsForAddress()">↻ Retry comps</button></div></div>';
   }
 }
 async function runCountyVerify(){
@@ -9531,7 +9564,7 @@ async function compResolveZip(addr){
   var local = compExactZip(addr, candidates);
   if(local) return local;
   try {
-    var r = await fetch('/.netlify/functions/address-suggest?q=' + encodeURIComponent(addr));
+    var r = await ccFetchTimeout('/.netlify/functions/address-suggest?q=' + encodeURIComponent(addr), {}, 8000);
     if(!r.ok) return '';
     var d = await r.json();
     return compExactZip(addr, (d && d.suggestions) || []);
@@ -9688,7 +9721,7 @@ async function loadCompsForAddressInner(retryAttempt){
         ['propertyType', gapFill(prSubject ? prSubject.propertyType : null, leadFacts ? leadFacts.propertyType : null)]
       ];
       factParams.forEach(([k, v]) => { if(v != null && v !== '') reUrl += '&' + k + '=' + encodeURIComponent(v); });
-      const reResp = await fetch(reUrl);
+      const reResp = await ccFetchTimeout(reUrl, {}, 18000);
       if(reResp.ok){
         rj = await reResp.json();
         if(rj && rj.property){
@@ -9702,7 +9735,7 @@ async function loadCompsForAddressInner(retryAttempt){
       } else {
         try{ const rej = await reResp.json(); realieFeedError = (rej && rej.error) || ('http_' + reResp.status); }catch(e2){ realieFeedError = 'http_' + reResp.status; }
       }
-    }catch(e){ /* fall through to data provider */ }
+    }catch(e){ if(ccIsTimeoutErr(e)) realieFeedError = 'timeout'; /* fall through: canonical fallback still runs, never a blank hang */ }
     if(loadStale()) return; /* switched house mid-load — drop this answer whole */
     /* VERIFIED-EXACT WINNER (Dec 5, 2026 — 303 Elizabeth St): rank by
        verified exact matches FOR THE REFERENCE SUBJECT — never by raw
@@ -9966,7 +9999,7 @@ async function loadCompsForAddressInner(retryAttempt){
         if(msg) msg.textContent = d.bedBathMessage || 'Close-match estimate unavailable — no usable comparable sales returned for this subject.';
         renderCompList(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps(); return;
       }
-      if(!retryAttempt){
+      if(!retryAttempt && !realieFeedError){
         if(msg) msg.textContent = 'No verified sales found — retrying once…';
         renderCompList();
         await new Promise(r => setTimeout(r, 1200));
@@ -9974,7 +10007,7 @@ async function loadCompsForAddressInner(retryAttempt){
         if((document.getElementById('compListAddr')||{}).value.trim() !== addr) return;
         return loadCompsForAddress(1);
       }
-      if(msg) msg.textContent = 'No verified sales found on two attempts — Gemini live-search fallback below for ARV/MAO/LAO.';
+      if(msg) msg.textContent = realieFeedError ? 'Verified comps feed did not answer in time — canonical fallback below for ARV/MAO/LAO. Tap Load verified comps to retry.' : 'No verified sales found on two attempts — Gemini live-search fallback below for ARV/MAO/LAO.';
       renderCompList(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps(); return;
     }
     /* PRICE-STABILITY CHECK: compare picked prices against the last load
@@ -10035,12 +10068,13 @@ async function loadCompsForAddressInner(retryAttempt){
     /* County sale cross-check (Nov 4): verifies picked OH comps against
        Cuyahoga County records. Fire-and-forget; never touches offer math. */
     runCountyVerify();
-    if(typeof runGeminiComps === 'function') await runGeminiComps(); /* canonical leg awaited: Quick Offer/Verified read the one result, never blank-before-Gemini */
-    /* data provider comp rows carry no per-row coordinates — geocode the
-       missing ones browser-side (Nominatim, ~1 req/sec) so pins land on the
-       map. Fire-and-forget; never touches the subject or the offer math. */
+    /* Pins FIRST (Dec 18 round 3): verified rows + map render before
+       the canonical leg is awaited — a slow canonical read must never
+       leave Verified blank / pin-less. Canonical anchors merge in
+       when they land (mergeCanonicalAnchorsToMap). */
     renderCompMap({ fitPending: compRows.some(r => (r.latitude == null || r.longitude == null) && r.address) });
     geocodeMissingCompRows();
+    if(typeof runGeminiComps === 'function') await runGeminiComps(); /* canonical leg awaited (bounded): Quick Offer/Verified read the one result */
   }catch(e){
     if(loadStale()) return;
     const assumedNoteElErr = document.getElementById('compAssumedNote');
@@ -10254,7 +10288,7 @@ function ccpNormalize(d) {
     return [];
   };
   var stages = (Array.isArray(d.stages) && d.stages.length)
-    ? d.stages.map(function (s) { return { id: String(s.id || s), label: String(s.label || s.name || s.id || s) }; })
+    ? d.stages.filter(Boolean).map(function (s) { return { id: String((s && s.id) || s), label: String((s && (s.label || s.name || s.id)) || s) }; })
     : CCP_STAGES.slice();
   /* The six Command Center stages always render, in order, even if
      the payload only names the ones with deals. */
@@ -10268,11 +10302,11 @@ function ccpNormalize(d) {
   });
   var deals = asArr(d.deals || d.cards).map(ccpDeal)
     .filter(function (x) { return x.name || x.address; });
-  var counts = d.counts || {};
+  var counts = (d.counts && typeof d.counts === 'object' && !Array.isArray(d.counts)) ? d.counts : {};
   var byStage = {};
-  Object.keys(counts.byStage || {}).forEach(function (k) { byStage[k] = ccpNum(counts.byStage[k]); });
+  Object.keys((counts.byStage && typeof counts.byStage === 'object') ? counts.byStage : {}).forEach(function (k) { byStage[k] = ccpNum(counts.byStage[k]); });
   var byMarket = {};
-  Object.keys(counts.byMarket || {}).forEach(function (k) {
+  Object.keys((counts.byMarket && typeof counts.byMarket === 'object') ? counts.byMarket : {}).forEach(function (k) {
     var v = counts.byMarket[k], entry = { total: ccpNum(v), byStage: null };
     if (v && typeof v === 'object' && v.byStage) {
       entry.byStage = {};
@@ -10355,7 +10389,12 @@ async function ccpFetchBoard(timeoutMs, fresh) {
       credentials: 'include', signal: controller ? controller.signal : undefined
     });
     var d = await res.json().catch(function () { return null; });
-    if (!res.ok || !d || d.ok === false) throw new Error((d && (d.error || d.detail)) || ('HTTP ' + res.status));
+    if (d && d.ok !== false && d.board && typeof d.board === 'object') d = d.board;
+    if (d && d.ok !== false && d.data && typeof d.data === 'object' && (d.data.deals || d.data.counts)) d = d.data;
+    if (!res.ok || !d || d.ok === false) {
+      var err = new Error((d && (d.error || d.detail)) || ('HTTP ' + res.status));
+      err.status = res.status; throw err;
+    }
     var board = ccpNormalize(d);
     if (!board) throw new Error('empty pipeline payload');
     return board;
@@ -11677,7 +11716,7 @@ function pipelineStripRender(){
       + (ccStrip.boardError
           ? 'Your Command Center pipeline could not load (' + esc(ccStrip.boardError) + '). Your saved leads below are unaffected.'
           : 'Loading your Command Center pipeline…')
-      + '</div>' + (ccStrip.boardError ? '<div style="margin-top:10px"><button class="btn small" onclick="renderPipelineStrip(true)">↻ Retry</button></div>' : '')
+      + '</div>' + (ccStrip.boardError ? '<div style="margin-top:10px"><button class="btn small" onclick="renderPipelineStrip()">↻ Retry</button></div>' : '')
       + '</div>';
     return;
   }
@@ -11727,19 +11766,54 @@ async function renderPipelineStrip(fresh){
   var gen = ++ccStripGen;
   ccStrip.loading = true;
   try{ pipelineStripRender(); }catch(e){ /* a render fault must not kill the fetch below */ }
-  var pBoard = ccpFetchBoard(30000, fresh === true).then(function(b){
+  /* Dec 18 round 3 root causes (COULD NOT LOAD first/retry/+17min):
+     (1) Retry/Refresh passed fresh=1, which bypasses the server's
+     board cache + stale-board serve and forces a full rescan every
+     tap — when the scan cannot finish inside the function budget
+     (503, checkpointed to resume), every retry re-ran the same
+     doomed full scan instead of letting the cached/stale board
+     answer and the checkpoint converge. Fresh is now honored only
+     when a board is already on screen (a true refresh); with no
+     board, the load is non-fresh and auto-retries twice (the
+     server scan resumes from its checkpoint each attempt).
+     (2) The stats fetch had NO timeout and the board render waited
+     on Promise.all([board, stats]) — a hung census held real tiles
+     hostage. Board and stats now render independently, stats
+     bounded at 10s. */
+  var wantFresh = fresh === true && !!ccStrip.board;
+  var delays = (typeof window !== 'undefined' && Array.isArray(window.__ccStripRetryDelays))
+    ? window.__ccStripRetryDelays : [1500, 3000];
+  var pBoard = (async function(){
+    var lastErr = null;
+    for(var attempt = 0; attempt <= delays.length; attempt++){
+      try{
+        var b = await ccpFetchBoard(30000, wantFresh && attempt === 0);
+        if(gen !== ccStripGen) return;
+        ccStrip.board = b; window._ccBoard = b; ccStrip.boardError = null;
+        ccStrip.loadedAt = new Date().toISOString();
+        try{ pipelineStripRender(); }catch(e){}
+        return;
+      }catch(e){
+        lastErr = e;
+        if(gen !== ccStripGen) return;
+        if(e && (e.status === 401 || e.status === 403)) break; /* sign-in, retrying cannot help */
+        if(ccStrip.board) break; /* refresh failed: keep last board, no retry storm */
+        if(attempt < delays.length){
+          ccStrip.boardError = null; /* still loading — plain retrying state, not COULD NOT LOAD yet */
+          try{ pipelineStripRender(); }catch(e2){}
+          await new Promise(function(r){ setTimeout(r, delays[attempt]); });
+          if(gen !== ccStripGen) return;
+        }
+      }
+    }
     if(gen !== ccStripGen) return;
-    ccStrip.board = b; window._ccBoard = b; ccStrip.boardError = null;
-  }).catch(function(e){
-    if(gen !== ccStripGen) return;
-    /* Plain words for Troy, never a raw JS error (Dec 18 round 2:
-       the widget sat on "Cannot read properties of undefined
-       (reading 'forEach')" through retries). Detail stays in the
-       console for diagnosis; the card says what happened + Retry. */
-    if(typeof console !== 'undefined' && console.warn) console.warn('Today\'s Pipeline board load failed:', e);
-    ccStrip.boardError = (e && e.name === 'AbortError') ? 'timed out after 30s' : 'the pipeline board did not answer cleanly';
-  });
-  var pStats = fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials:'include' })
+    if(typeof console !== 'undefined' && console.warn) console.warn('Today\'s Pipeline board load failed:', lastErr);
+    ccStrip.boardError = (lastErr && lastErr.name === 'AbortError') ? 'timed out after 30s'
+      : (lastErr && (lastErr.status === 401 || lastErr.status === 403)) ? 'not signed in — sign in and tap Retry'
+      : 'the pipeline board did not answer cleanly';
+    try{ pipelineStripRender(); }catch(e){}
+  })();
+  var pStats = (typeof ccFetchTimeout === 'function' ? ccFetchTimeout('/.netlify/functions/cc-conversations-api?action=stats', { credentials:'include' }, 10000) : fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials:'include' }))
     .then(function(r){ return r.ok ? r.json() : null; })
     .then(function(d){
       if(gen !== ccStripGen) return;
@@ -11750,19 +11824,20 @@ async function renderPipelineStrip(fresh){
           : ((d.totals.sent || 0) + (d.totals.failed || 0) + (d.totals.queued || 0))
       };
       ccStrip.statsError = null;
-    }).catch(function(){ if(gen === ccStripGen) ccStrip.statsError = 'unavailable'; });
+      try{ pipelineStripRender(); }catch(e){}
+    }).catch(function(){ if(gen === ccStripGen){ ccStrip.statsError = 'unavailable'; try{ pipelineStripRender(); }catch(e){} } });
   await Promise.all([pBoard, pStats]);
   if(gen !== ccStripGen) return;
   ccStrip.loading = false;
-  if(ccStrip.board) ccStrip.loadedAt = new Date().toISOString();
+  if(ccStrip.board && !ccStrip.loadedAt) ccStrip.loadedAt = new Date().toISOString();
   try{ pipelineStripRender(); }
   catch(e){
     /* Honest empty state, never a throw (Dec 18 round 2). */
     if(typeof console !== 'undefined' && console.warn) console.warn('Today\'s Pipeline render failed:', e);
     var zone = ccEl('pipelineStripZone');
-    if(zone) zone.innerHTML = '<div class="sec-title">📡 Today\'s Pipeline <span class="badge gray" style="font-size:10px">COULD NOT LOAD</span></div>'
+    if(zone && !ccStrip.board) zone.innerHTML = '<div class="sec-title">📡 Today\'s Pipeline <span class="badge gray" style="font-size:10px">COULD NOT LOAD</span></div>'
       + '<div class="card" style="margin-bottom:8px"><div style="font-size:13px;color:var(--muted)">Your Command Center pipeline could not load just now. Your saved leads below are unaffected.</div>'
-      + '<div style="margin-top:10px"><button class="btn small" onclick="renderPipelineStrip(true)">↻ Retry</button></div></div>';
+      + '<div style="margin-top:10px"><button class="btn small" onclick="renderPipelineStrip()">↻ Retry</button></div></div>';
   }
 }
 
