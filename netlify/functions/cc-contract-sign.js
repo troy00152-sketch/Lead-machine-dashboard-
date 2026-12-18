@@ -918,10 +918,12 @@ exports.handler = async (event) => {
     const buyer = (doc.signers || []).find((x) => x.role === 'buyer');
     if (!buyer || buyer.name !== BUYER_SIGNER_NAME) return bad('Buyer signer is not Paula Thomas.');
     if (body.consent !== true) return bad('Consent to sign electronically is required.');
-    if (normalizeName(body.typedName) !== normalizeName(BUYER_SIGNER_NAME)) return bad('Type the exact Buyer name: ' + BUYER_SIGNER_NAME + '.');
+    // Paula one-tap (Troy Dec 17): tap IS the signature — no typing,
+    // no drawing, date auto-fills. Typed name optional, must match if sent.
+    if (body.typedName && normalizeName(body.typedName) !== normalizeName(BUYER_SIGNER_NAME)) return bad('Buyer name must be ' + BUYER_SIGNER_NAME + '.');
     const signedDate = todayET(); // auto-filled
     const signatureDataUrl = String(body.signatureDataUrl || '');
-    if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(signatureDataUrl) || signatureDataUrl.length > 450000) return bad('Draw Paula’s signature in the signature box.');
+    if (signatureDataUrl && (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(signatureDataUrl) || signatureDataUrl.length > 450000)) return bad('Signature image was not valid.');
     buyer.status = 'signed'; buyer.typedName = BUYER_SIGNER_NAME; buyer.signatureDataUrl = signatureDataUrl;
     buyer.signedDate = signedDate; buyer.signedAt = new Date().toISOString(); doc.updatedAt = buyer.signedAt;
     doc.events = Array.isArray(doc.events) ? doc.events : [];

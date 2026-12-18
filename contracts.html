@@ -1520,12 +1520,8 @@ function detailHtml(d) {
       }).join('') + '</table>';
     if (String(d.status || '') === 'sellers-signed') {
       html += '<div class="sendbox"><b>Paula Thomas — Buyer line</b>' +
-        '<p>Seller signatures are complete. Paula signs only the reserved Buyer line here.</p>' +
-        '<label>Typed name<input id="buyerTypedName" placeholder="Paula Thomas" style="width:100%;padding:10px;border-radius:8px"></label>' +
-        '<label>Date<input id="buyerDate" type="date" value="" style="width:100%;padding:10px;border-radius:8px"></label>' +
-        '<label>Draw signature<canvas id="buyerPad" width="760" height="220" style="display:block;width:100%;height:150px;background:#fff;border:2px dashed #8fa1b3;border-radius:12px;touch-action:none"></canvas></label>' +
-        '<label><input type="checkbox" id="buyerConsent"> Paula agrees to sign electronically.</label>' +
-        '<p><button class="btn ghost" id="buyerClearBtn">Clear signature</button> <button class="btn" id="buyerSignBtn">Sign Buyer line as Paula Thomas</button></p>' +
+        '<p>Seller signatures are complete. Paula — one tap signs. No typing, no drawing, date auto-fills.</p>' +
+        '<p><button class="btn" id="buyerSignBtn" style="width:100%;padding:18px;font-size:18px">Tap to sign as Paula Thomas</button></p>' +
         '<div class="sendmsg" id="buyerMsg"></div></div>';
     }
   }
@@ -1831,26 +1827,14 @@ async function doNativeSend(d) {
 }
 function wireBuyerSign(d) {
   var btn = document.getElementById('buyerSignBtn');
-  var canvas = document.getElementById('buyerPad');
-  if (!btn || !canvas) return;
-  var ctx = canvas.getContext('2d'); ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  var drawing = false, dirty = false, last = null;
-  function pos(ev) { var r = canvas.getBoundingClientRect(); return { x: (ev.clientX - r.left) * canvas.width / r.width, y: (ev.clientY - r.top) * canvas.height / r.height }; }
-  canvas.addEventListener('pointerdown', function (ev) { ev.preventDefault(); canvas.setPointerCapture(ev.pointerId); drawing = true; dirty = true; last = pos(ev); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(last.x + .1, last.y + .1); ctx.stroke(); });
-  canvas.addEventListener('pointermove', function (ev) { if (!drawing) return; ev.preventDefault(); var q = pos(ev); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(q.x, q.y); ctx.stroke(); last = q; });
-  ['pointerup','pointercancel','pointerleave'].forEach(function (n) { canvas.addEventListener(n, function () { drawing = false; }); });
-  document.getElementById('buyerClearBtn').addEventListener('click', function () { ctx.clearRect(0, 0, canvas.width, canvas.height); dirty = false; });
+  if (!btn) return;
   btn.addEventListener('click', async function () {
     var msg = document.getElementById('buyerMsg');
-    var typedName = document.getElementById('buyerTypedName').value.trim();
-    var signedDate = document.getElementById('buyerDate').value;
-    var consent = document.getElementById('buyerConsent').checked;
-    if (!typedName || !signedDate || !consent || !dirty) { msg.className = 'sendmsg err'; msg.textContent = 'Paula must type her name, draw her signature, enter the date, and check consent.'; return; }
     btn.disabled = true; msg.className = 'sendmsg'; msg.textContent = 'Signing Buyer line…';
     try {
       var res = await fetch('/.netlify/functions/cc-contract-sign?action=buyer-sign', {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ confirm: true, documentId: d.id, typedName: typedName, signedDate: signedDate, consent: true, signatureDataUrl: canvas.toDataURL('image/png') })
+        body: JSON.stringify({ confirm: true, documentId: d.id, typedName: 'Paula Thomas', consent: true })
       });
       var data = null; try { data = await res.json(); } catch (e) { data = null; }
       if (!res.ok) throw new Error((data && data.error) || ('Buyer signature failed (HTTP ' + res.status + ').'));

@@ -342,6 +342,10 @@ async function indexRemove(s, id) {
   idx.ids = idx.ids.filter((x) => x !== id);
   await writeJson(s, 'deal:index', idx);
 }
+function markManual(d, fields) {
+  d.manualFields = Array.isArray(d.manualFields) ? d.manualFields : [];
+  for (const f of fields) if (!d.manualFields.includes(f)) d.manualFields.push(f);
+}
 async function loadDeal(s, id) {
   if (!id) return null;
   return readJson(s, dealKey(id), null);
@@ -358,6 +362,7 @@ async function adminGetBoard(s) {
   }
   for (const d of deals) {
     closingTracker.ensureAutoMilestones(d);
+    closingTracker.inferTitleOpened(d);
     if (!d.titleCompany && d.market) Object.assign(d, resolveTitle(d.market, d.titleKey || null));
   }
   deals.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -441,6 +446,7 @@ async function adminUpdateDeal(s, body) {
     d.titleKey = tk;
     Object.assign(d, resolveTitle(m, tk));
   }
+  markManual(d, Object.keys(body).filter((k) => k !== 'id' && k !== 'action'));
   d.updatedAt = Date.now();
   await writeJson(s, dealKey(id), d);
   return ok({ ok: true, deal: d });
@@ -452,7 +458,16 @@ async function adminDeleteDeal(s, body) {
   // Idempotent: already gone means the delete already landed — report
   // success, not "not found" (Nov 28: Troy's first tap had deleted the
   // deal; the second tap's 404 made it look like the delete failed).
-  if (!(await loadDeal(s, id))) return ok({ ok: true, deleted: id, alreadyDeleted: true });
+  const existing = await loadDeal(s, id);
+  // Server tombstone first: auto-sync must never recreate a deal
+  // Troy deleted (Dec 17: deleted TEST deal came back on reload).
+  try {
+    await closingTracker.recordTombstone(s, existing || {
+      test: body.test === true, address: cleanStr(body.address, 200), zip: cleanStr(body.zip, 20),
+      sourceDocIds: Array.isArray(body.sourceDocIds) ? body.sourceDocIds.map((x) => cleanStr(x, 120)).filter(Boolean) : [],
+    });
+  } catch (e) { /* delete still proceeds */ }
+  if (!existing) return ok({ ok: true, deleted: id, alreadyDeleted: true });
   let deleteErr = null;
   try { await s.delete(dealKey(id)); } catch (e) { deleteErr = e; }
   // Index cleanup is best-effort: a failure here must not report the
@@ -484,6 +499,7 @@ async function adminMarkTitleOrderSent(s, body) {
   }
   d.titleOrderSentAt = new Date().toISOString();
   d.titleOrderSentTo = to;
+  d.manualStages = (d.manualStages || []).filter((k) => k !== 'title-opened');
   closingTracker.setStage(d, 'title-opened', true, d.titleOrderSentAt);
   if (d.status === 'under contract') d.status = 'closing';
   d.updatedAt = Date.now();
@@ -520,6 +536,7 @@ async function adminSetMilestoneDone(s, body) {
   const m = (d.milestones || []).find((x) => x.id === milestoneId);
   if (!m) return notFound('Milestone not found.');
   m.done = body.done === true || body.done === 'true';
+  if (m.key) { d.manualStages = Array.isArray(d.manualStages) ? d.manualStages : []; if (!d.manualStages.includes(m.key)) d.manualStages.push(m.key); }
   d.updatedAt = Date.now();
   await writeJson(s, dealKey(id), d);
   return ok({ ok: true });
@@ -566,6 +583,7 @@ async function adminSetEmdStatus(s, body) {
   const v = cleanStr(body.emdStatus, 40);
   if (!EMD_STATUSES.includes(v)) return bad('Unknown EMD status.');
   d.emdStatus = v;
+  markManual(d, ['emdStatus']);
   if (v === 'confirmed at title') closingTracker.setStage(d, 'emd', true, new Date().toISOString());
   d.updatedAt = Date.now();
   await writeJson(s, dealKey(id), d);
@@ -580,6 +598,7 @@ async function adminSetDealStatus(s, body) {
   const v = cleanStr(body.status, 40);
   if (!DEAL_STATUSES.includes(v)) return bad('Unknown deal status.');
   d.status = v;
+  markManual(d, ['status']);
   if (v === 'closed') closingTracker.setStage(d, 'closing', true, new Date().toISOString());
   d.updatedAt = Date.now();
   await writeJson(s, dealKey(id), d);
@@ -597,12 +616,19 @@ async function adminSyncContracts(event, s) {
   const contractStore = blobs.getStore('cc-contract-signing');
   let synced = 0; let created = 0; const dealIds = [];
   const listed = await contractStore.list({ prefix: 'doc-' });
+  const docs = [];
   for (const k of (listed && listed.blobs) || []) {
     const key = typeof k === 'string' ? k : k.key;
     if (!key) continue;
     let doc = null;
     try { const raw = await contractStore.get(key, { type: 'text' }); doc = raw ? JSON.parse(raw) : null; } catch (e) { doc = null; }
-    if (!doc) continue;
+    if (doc) docs.push(doc);
+  }
+  // Oldest signed first so the latest real assignment lands last
+  // and wins (never TEST BUYER over Jakob).
+  const signedKey = (d) => Math.max(0, ...(d.signers || []).map((x) => Date.parse(x.signedAt || '') || 0), Date.parse(d.createdAt || '') || 0);
+  docs.sort((a, b) => signedKey(a) - signedKey(b));
+  for (const doc of docs) {
     try {
       const out = await closingTracker.syncContractToTracker(s, doc);
       if (out) { synced += 1; if (out.created) created += 1; if (!dealIds.includes(out.deal.id)) dealIds.push(out.deal.id); }

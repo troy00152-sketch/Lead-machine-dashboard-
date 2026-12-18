@@ -101,6 +101,11 @@ function ensureAutoMilestones(deal) {
   return deal;
 }
 function setStage(deal, key, done, at) {
+  // A stage Troy unchecked by hand stays unchecked (manual both ways).
+  if (done && Array.isArray(deal.manualStages) && deal.manualStages.includes(key)) {
+    const cur = (deal.milestones || []).find((x) => x.key === key);
+    if (cur && !cur.done) return false;
+  }
   ensureAutoMilestones(deal);
   const m = deal.milestones.find((x) => x.key === key);
   if (!m) return false;
@@ -112,6 +117,57 @@ function setStage(deal, key, done, at) {
 function fillBlank(deal, field, value) {
   if (value == null || value === '') return;
   if (deal[field] == null || deal[field] === '') deal[field] = value;
+}
+// TEST paper detection (Dec 17 live fail): a TEST assignment naming
+// "TEST BUYER" $49k merged into Brenda's real deal and won over
+// Jakob's real $40k assignment. doc.test alone is not enough —
+// test markers in signer/assignee/address/legal also make it TEST,
+// and TEST paper never touches a real deal (or vice versa).
+function isTestLike(v) { return /\bTEST\b/i.test(String(v == null ? '' : v)); }
+function docIsTest(doc) {
+  if (!doc) return false;
+  if (doc.test === true) return true;
+  const a = doc.assignment || {};
+  if (isTestLike(a.assignee_name) || isTestLike(a.assignee_signer_name)) return true;
+  if (isTestLike(doc.propertyAddress)) return true;
+  if (/TEST ONLY/i.test(String(doc.legalDescription || ''))) return true;
+  return (doc.signers || []).some((x) => x.role !== 'buyer' && isTestLike(x.name));
+}
+function isManual(deal, field) {
+  return Array.isArray(deal.manualFields) && deal.manualFields.includes(field);
+}
+// Title opened proof beyond the tracker button: title order stamp,
+// a title file number, notes saying title opened/sent, or the deal
+// already moved to closing/closed (Brenda: Mockingbird file opened
+// by email, stage sat unchecked).
+function titleOpenedProof(deal) {
+  if (deal.titleOrderSentAt) return deal.titleOrderSentAt;
+  if (cleanStr(deal.titleFileNumber, 80)) return deal.updatedAt ? new Date(deal.updatedAt).toISOString() : new Date().toISOString();
+  if (/title (opened|order sent)|sent to title|opened with/i.test(String(deal.notes || ''))) return deal.updatedAt ? new Date(deal.updatedAt).toISOString() : new Date().toISOString();
+  if (deal.status === 'closing' || deal.status === 'closed') return deal.updatedAt ? new Date(deal.updatedAt).toISOString() : new Date().toISOString();
+  return null;
+}
+function inferTitleOpened(deal) {
+  const at = titleOpenedProof(deal);
+  if (at) setStage(deal, 'title-opened', true, at);
+  return !!at;
+}
+// Server tombstones: deleting an auto-synced deal must stick —
+// syncContracts on next load recreated deleted TEST deals.
+async function loadTombstones(s) {
+  const t = await readJson(s, 'deal:tombstones', null);
+  return t && Array.isArray(t.docIds) ? t : { docIds: [], keys: [] };
+}
+function tombstoneKey(test, address, zip) {
+  return (test ? 'test:' : 'real:') + normAddr(address) + ':' + cleanStr(zip, 10);
+}
+async function recordTombstone(s, deal) {
+  if (!s || !deal) return;
+  const t = await loadTombstones(s);
+  for (const id of deal.sourceDocIds || []) if (id && !t.docIds.includes(id)) t.docIds.push(id);
+  const k = tombstoneKey(deal.test === true, deal.address, deal.zip);
+  if (!t.keys.includes(k)) t.keys.push(k);
+  await writeJson(s, 'deal:tombstones', t);
 }
 
 async function readJson(s, key, fallback) {
@@ -144,7 +200,7 @@ async function loadAllDeals(s) {
 function findDeal(allDeals, doc, parsed) {
   // TEST paper never merges into a real deal (same APN/address on a
   // test envelope must not touch Brenda's board), and vice versa.
-  const deals = allDeals.filter((d) => (d.test === true) === (doc.test === true));
+  const deals = allDeals.filter((d) => (d.test === true) === docIsTest(doc));
   const byDoc = deals.find((d) => Array.isArray(d.sourceDocIds) && d.sourceDocIds.includes(doc.id));
   if (byDoc) return byDoc;
   const apn = cleanStr(doc.apn, 80);
@@ -176,6 +232,9 @@ async function syncContractToTracker(trackerStore, doc, opts) {
   if (!sellersDone && !paulaDone) return null; // drops in when signed
 
   const parsed = parseAddress(doc.propertyAddress);
+  const tomb = await loadTombstones(trackerStore);
+  if (tomb.docIds.includes(doc.id)) return null; // deleted by hand — stays deleted
+  if (tomb.keys.includes(tombstoneKey(docIsTest(doc), parsed.address, parsed.zip))) return null;
   const { idx, deals } = await loadAllDeals(trackerStore);
   let deal = findDeal(deals, doc, parsed);
   const created = !deal;
@@ -194,7 +253,8 @@ async function syncContractToTracker(trackerStore, doc, opts) {
   }
   deal.sourceDocIds = Array.isArray(deal.sourceDocIds) ? deal.sourceDocIds : [];
   if (!deal.sourceDocIds.includes(doc.id)) deal.sourceDocIds.push(doc.id);
-  if (doc.test === true) deal.test = true;
+  if (docIsTest(doc)) deal.test = true;
+  const beforeSync = JSON.stringify(deal);
   deal.autoSynced = true;
   deal.lastAutoSyncAt = new Date(now).toISOString();
 
@@ -204,6 +264,11 @@ async function syncContractToTracker(trackerStore, doc, opts) {
   fillBlank(deal, 'apn', cleanStr(doc.apn, 80));
   fillBlank(deal, 'legalDescription', cleanStr(doc.legalDescription, 500));
   if (!deal.market) deal.market = marketKey(doc, parsed);
+  // Heal a real deal already polluted by TEST paper.
+  if (deal.test !== true && isTestLike(deal.assigneeName) && !isManual(deal, 'assigneeName')) {
+    deal.assigneeName = ''; deal.assigneeTotal = null; deal.assignmentDocId = null; deal.assignmentSignedAt = null;
+  }
+  if (deal.test !== true && isTestLike(deal.seller) && !isManual(deal, 'seller')) deal.seller = '';
 
   const sellerNames = sellers.map((x) => x.name).filter(Boolean).join(' and ');
   const signedAt = (x) => (x && x.signedAt) || new Date(now).toISOString();
@@ -222,20 +287,37 @@ async function syncContractToTracker(trackerStore, doc, opts) {
   }
   if (kind === 'assignment') {
     const a = doc.assignment || {};
-    fillBlank(deal, 'assigneeName', cleanStr(a.assignee_name, 200) || sellerNames);
-    fillBlank(deal, 'assigneeTotal', money(a.assignee_total_price) || money(doc.price));
+    // Latest signed real assignment wins (Jakob $40k over any older
+    // or TEST paper); an older replay never downgrades it, and a
+    // manual assignee edit is never overwritten.
+    const incomingAt = lastSellerAt || signedAt(buyer) || new Date(now).toISOString();
+    const wins = !deal.assignmentSignedAt || incomingAt >= deal.assignmentSignedAt || isTestLike(deal.assigneeName);
+    if (wins && sellersDone) {
+      if (!isManual(deal, 'assigneeName')) deal.assigneeName = cleanStr(a.assignee_name, 200) || sellerNames;
+      if (!isManual(deal, 'assigneeTotal')) deal.assigneeTotal = money(a.assignee_total_price) || money(doc.price);
+      deal.assignmentDocId = doc.id;
+      deal.assignmentSignedAt = incomingAt;
+    } else {
+      fillBlank(deal, 'assigneeName', cleanStr(a.assignee_name, 200) || sellerNames);
+      fillBlank(deal, 'assigneeTotal', money(a.assignee_total_price) || money(doc.price));
+    }
     const emd = money(a.assignee_emd);
-    if (emd) { fillBlank(deal, 'emdAmount', emd); if (deal.emdStatus === 'not due') deal.emdStatus = 'due'; }
+    if (emd && !isManual(deal, 'emdAmount')) { if (wins && sellersDone) deal.emdAmount = emd; else fillBlank(deal, 'emdAmount', emd); if (deal.emdStatus === 'not due') deal.emdStatus = 'due'; }
     const close = cleanStr(a.closing_date || a.close_date, 10);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(close)) fillBlank(deal, 'closingDate', close);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(close) && !isManual(deal, 'closingDate')) { if (wins && sellersDone) deal.closingDate = close; else fillBlank(deal, 'closingDate', close); }
     if (sellersDone) setStage(deal, 'assignment-signed', true, lastSellerAt);
   }
   if (paulaDone) setStage(deal, 'paula-signed', true, signedAt(buyer));
   // Title already sent by hand before this sync existed: stage proves it.
-  if (deal.titleOrderSentAt) setStage(deal, 'title-opened', true, deal.titleOrderSentAt);
+  inferTitleOpened(deal);
   if (deal.emdStatus === 'confirmed at title') setStage(deal, 'emd', true, deal.updatedAt ? new Date(deal.updatedAt).toISOString() : null);
   if (deal.status === 'closed') setStage(deal, 'closing', true, null);
   ensureAutoMilestones(deal);
+  // No-change sync writes NOTHING. Rewriting the whole deal on
+  // every board load clobbered manual status/APN edits when the
+  // sync read a lagging pre-edit copy (Dec 17 live fail).
+  const changed = created || JSON.stringify(Object.assign({}, deal, { updatedAt: 0, lastAutoSyncAt: 0 })) !== JSON.stringify(Object.assign(JSON.parse(beforeSync), { updatedAt: 0, lastAutoSyncAt: 0 }));
+  if (!changed) return { deal, created: false, unchanged: true };
   deal.updatedAt = now;
 
   await writeJson(trackerStore, 'deal:' + deal.id, deal);
@@ -250,4 +332,5 @@ async function syncContractToTracker(trackerStore, doc, opts) {
 module.exports = {
   AUTO_STAGES, parseAddress, normAddr, marketKey, seedAutoMilestones,
   ensureAutoMilestones, setStage, syncContractToTracker, loadAllDeals,
+  isTestLike, docIsTest, inferTitleOpened, recordTombstone, loadTombstones,
 };

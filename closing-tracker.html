@@ -774,7 +774,7 @@ async function confirmDelete() {
   try {
     var err = null;
     try {
-      await api('deleteDeal', { id: id });
+      await api('deleteDeal', { id: id, test: deal.test === true, address: deal.address || '', zip: deal.zip || '', sourceDocIds: deal.sourceDocIds || [] });
     } catch (e) {
       err = e;
       /* Retry once: the server is idempotent — if the first call
@@ -782,7 +782,7 @@ async function confirmDelete() {
          instead of a 500. (A lagging verification read can fool the
          server's own post-delete check into a false 500.) */
       try {
-        await api('deleteDeal', { id: id });
+        await api('deleteDeal', { id: id, test: deal.test === true, address: deal.address || '', zip: deal.zip || '', sourceDocIds: deal.sourceDocIds || [] });
         err = null;
       } catch (e2) { err = e2; }
     }
