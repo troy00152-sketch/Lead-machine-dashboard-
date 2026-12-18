@@ -46,6 +46,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const closingTracker = require('./cc-closing-tracker-lib');
 
 let blobs = null;
 try {
@@ -307,12 +308,10 @@ function cleanTitleKey(v, market) {
   return null;
 }
 function seedMilestones() {
-  return STANDARD_MILESTONES.map((label) => ({
-    id: newId('m_', 8),
-    label,
-    done: false,
-    dueDate: null,
-  }));
+  // Dec 17, 2026: the 6 stages Troy named — seller signed, Paula
+  // signed, assignment signed, title opened, EMD, closing. Auto-sync
+  // checks them; manual checking still works both ways.
+  return closingTracker.seedAutoMilestones();
 }
 
 async function getIndex(s) {
@@ -357,6 +356,10 @@ async function adminGetBoard(s) {
     const d = await loadDeal(s, id);
     if (d) deals.push(d);
   }
+  for (const d of deals) {
+    closingTracker.ensureAutoMilestones(d);
+    if (!d.titleCompany && d.market) Object.assign(d, resolveTitle(d.market, d.titleKey || null));
+  }
   deals.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   return ok({ deals });
 }
@@ -390,6 +393,12 @@ async function adminCreateDeal(s, body) {
       status: 'under contract',
       titleOrderSentAt: null,
       titleOrderSentTo: null,
+      assigneeName: cleanStr(body.assigneeName, 200),
+      assigneeTotal: cleanNum(body.assigneeTotal),
+      titleFileNumber: cleanStr(body.titleFileNumber, 80),
+      notes: cleanStr(body.notes, 1000),
+      autoSynced: false,
+      sourceDocIds: [],
       milestones: seedMilestones(),
       createdAt: now,
       updatedAt: now,
@@ -411,10 +420,10 @@ async function adminUpdateDeal(s, body) {
     if (!a) return bad('Address cannot be empty.');
     d.address = a;
   }
-  for (const f of ['city', 'state', 'zip', 'seller', 'apn', 'legalDescription']) {
+  for (const f of ['city', 'state', 'zip', 'seller', 'apn', 'legalDescription', 'assigneeName', 'titleFileNumber', 'notes']) {
     if (body[f] !== undefined) d[f] = cleanStr(body[f], f === 'legalDescription' ? 500 : 200);
   }
-  for (const f of ['contractPrice', 'emdAmount']) {
+  for (const f of ['contractPrice', 'emdAmount', 'assigneeTotal']) {
     if (body[f] !== undefined) d[f] = cleanNum(body[f]);
   }
   for (const f of ['contractDate', 'closingDate']) {
@@ -475,6 +484,8 @@ async function adminMarkTitleOrderSent(s, body) {
   }
   d.titleOrderSentAt = new Date().toISOString();
   d.titleOrderSentTo = to;
+  closingTracker.setStage(d, 'title-opened', true, d.titleOrderSentAt);
+  if (d.status === 'under contract') d.status = 'closing';
   d.updatedAt = Date.now();
   await writeJson(s, dealKey(id), d);
   return ok({ ok: true, titleOrderSentAt: d.titleOrderSentAt, titleOrderSentTo: d.titleOrderSentTo });
@@ -555,6 +566,7 @@ async function adminSetEmdStatus(s, body) {
   const v = cleanStr(body.emdStatus, 40);
   if (!EMD_STATUSES.includes(v)) return bad('Unknown EMD status.');
   d.emdStatus = v;
+  if (v === 'confirmed at title') closingTracker.setStage(d, 'emd', true, new Date().toISOString());
   d.updatedAt = Date.now();
   await writeJson(s, dealKey(id), d);
   return ok({ ok: true });
@@ -568,9 +580,35 @@ async function adminSetDealStatus(s, body) {
   const v = cleanStr(body.status, 40);
   if (!DEAL_STATUSES.includes(v)) return bad('Unknown deal status.');
   d.status = v;
+  if (v === 'closed') closingTracker.setStage(d, 'closing', true, new Date().toISOString());
   d.updatedAt = Date.now();
   await writeJson(s, dealKey(id), d);
   return ok({ ok: true });
+}
+
+// Backfill / self-heal: every signed Command Center contract drops
+// into the tracker (Brenda's existing signed paper included), deduped
+// by document/APN/address — opening the board can never duplicate a
+// deal, and manual edits are preserved (auto-sync only fills blanks
+// and advances stages). Page calls this once on load.
+async function adminSyncContracts(event, s) {
+  if (!blobs) return serverError('blobs unavailable');
+  try { if (typeof blobs.connectLambda === 'function') blobs.connectLambda(event); } catch (e) {}
+  const contractStore = blobs.getStore('cc-contract-signing');
+  let synced = 0; let created = 0; const dealIds = [];
+  const listed = await contractStore.list({ prefix: 'doc-' });
+  for (const k of (listed && listed.blobs) || []) {
+    const key = typeof k === 'string' ? k : k.key;
+    if (!key) continue;
+    let doc = null;
+    try { const raw = await contractStore.get(key, { type: 'text' }); doc = raw ? JSON.parse(raw) : null; } catch (e) { doc = null; }
+    if (!doc) continue;
+    try {
+      const out = await closingTracker.syncContractToTracker(s, doc);
+      if (out) { synced += 1; if (out.created) created += 1; if (!dealIds.includes(out.deal.id)) dealIds.push(out.deal.id); }
+    } catch (e) { /* one bad doc never blocks the board */ }
+  }
+  return ok({ ok: true, synced, created, dealIds });
 }
 
 // ================= HANDLER =================
@@ -578,7 +616,7 @@ async function adminSetDealStatus(s, body) {
 const ADMIN_ACTIONS = new Set([
   'getBoard', 'createDeal', 'updateDeal', 'deleteDeal', 'markTitleOrderSent',
   'addMilestone', 'setMilestoneDone', 'deleteMilestone', 'updateMilestone',
-  'setEmdStatus', 'setDealStatus',
+  'setEmdStatus', 'setDealStatus', 'syncContracts',
 ]);
 
 exports.handler = async (event) => {
@@ -623,6 +661,7 @@ exports.handler = async (event) => {
       case 'updateMilestone': return await adminUpdateMilestone(s, body);
       case 'setEmdStatus': return await adminSetEmdStatus(s, body);
       case 'setDealStatus': return await adminSetDealStatus(s, body);
+      case 'syncContracts': return await adminSyncContracts(event, s);
       default: return bad('Unknown action.');
     }
   } catch (err) {

@@ -23,6 +23,7 @@ const https = require('https');
 const { refreshAccessToken } = require('./gmail-token.js');
 const libClient = require('./lib-client');
 const telnyxLib = require('./telnyx-lib');
+const closingTracker = require('./cc-closing-tracker-lib');
 
 let blobs = null;
 try { blobs = require('@netlify/blobs'); } catch (e) { blobs = null; }
@@ -380,6 +381,7 @@ function adminDocument(doc) {
     paulaSigningEmail: doc.paulaSigningEmail || null,
     troySellersSignedEmail: doc.troySellersSignedEmail || null,
     fullySignedEmail: doc.fullySignedEmail || null,
+    trackerSync: doc.trackerSync || null,
     events: doc.events || [],
   });
 }
@@ -524,6 +526,21 @@ function getStore(event) {
     return blobs.getStore(STORE_NAME);
   } catch (e) {
     return null;
+  }
+}
+/* Closing Tracker auto-sync (Dec 17, 2026 — Troy: automatic +
+   manual both ways). Signed paper drops into the tracker and moves
+   stages itself. Best-effort: a tracker hiccup never breaks a
+   signature; the result is recorded on the doc either way. */
+async function syncToClosingTracker(event, doc) {
+  try {
+    if (!blobs) return;
+    try { if (event && typeof blobs.connectLambda === 'function') blobs.connectLambda(event); } catch (e) {}
+    const trackerStore = blobs.getStore('closing-tracker');
+    const out = await closingTracker.syncContractToTracker(trackerStore, doc);
+    if (out) doc.trackerSync = { dealId: out.deal.id, created: out.created, at: new Date().toISOString() };
+  } catch (e) {
+    doc.trackerSync = { error: String((e && e.message) || e).slice(0, 200), at: new Date().toISOString() };
   }
 }
 function tokenHash(token) {
@@ -876,8 +893,10 @@ exports.handler = async (event) => {
     if (!result.ok) return json(result.status || 400, { error: result.error });
     if (result.status === 'sellers-signed') {
       await notifySellersSigned(doc, event, token);
+      await syncToClosingTracker(event, doc);
     } else if (result.status === 'completed') {
       await notifyFullySigned(doc);
+      await syncToClosingTracker(event, doc);
     }
     await writeDoc(store, token, doc);
     return ok({ document: publicDocument(doc), signedRole: result.signer.role });
@@ -908,6 +927,7 @@ exports.handler = async (event) => {
     doc.events = Array.isArray(doc.events) ? doc.events : [];
     doc.events.push({ at: buyer.signedAt, action: 'buyer-signed', detail: 'Paula Thomas signed the reserved Buyer line and dated ' + signedDate + '.' });
     await notifyFullySigned(doc);
+    await syncToClosingTracker(event, doc);
     await writeDocByKey(store, doc._key, doc);
     return ok({ document: adminDocument(doc) });
   }

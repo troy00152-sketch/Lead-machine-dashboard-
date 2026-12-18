@@ -549,7 +549,7 @@ function dealCard(d) {
       '<button class="ms-x" data-ms-del="' + esc(m.id) + '" data-deal="' + esc(d.id) + '" title="Remove step">×</button></div>';
   }).join('');
   return '<div class="card" data-deal-card="' + esc(d.id) + '">' +
-    '<div class="row"><h2 style="flex:1">' + esc(d.address) + '</h2>' + statusPill(d.status) + ' ' + emdPill(d.emdStatus) + '</div>' +
+    '<div class="row"><h2 style="flex:1">' + esc(d.address) + (d.test ? ' (TEST)' : '') + '</h2>' + statusPill(d.status) + ' ' + emdPill(d.emdStatus) + (d.autoSynced ? ' <span class="pill green">Auto-synced</span>' : '') + '</div>' +
     '<div class="sub">' + esc(fullAddress(d)) + (tc ? ' · ' + esc(tc.market) : '') + '</div>' +
     '<div class="facts">' +
       fact('Seller', d.seller || 'TBD', !d.seller) +
@@ -561,6 +561,8 @@ function dealCard(d) {
       fact('Legal description', d.legalDescription || 'TBD', !d.legalDescription) +
       fact('Title company', tc ? tc.company : 'TBD', !tc) +
       fact('Title phone', tc ? tc.phone : 'TBD', !tc) +
+      (d.assigneeName ? fact('Buyer / assignee', d.assigneeName + (d.assigneeTotal ? ' · ' + fmtMoney(d.assigneeTotal) : ''), false) : '') +
+      (d.titleFileNumber ? fact('Title file', d.titleFileNumber, false) : '') +
     '</div>' +
     '<div class="row">' +
       '<label style="margin:0">Status</label>' +
@@ -600,14 +602,22 @@ function dealCard(d) {
 function renderBoard() {
   const el = document.getElementById('board');
   if (!board.length) {
-    el.innerHTML = '<div class="card empty"><div class="big">📁</div><div>No deals under contract yet.</div><div class="note">Add a deal above when a contract is signed — the board is under-contract deals only.</div><div class="note" style="margin-top:8px">Birmingham, AL: no closing attorney confirmed yet — a Birmingham deal still saves here without one, and the closer gets added the moment they confirm. Nothing is invented.</div></div>';
+    el.innerHTML = '<div class="card empty"><div class="big">📁</div><div>No deals under contract yet.</div><div class="note">Signed Command Center contracts drop in here automatically and move stages themselves. You can also add or edit a deal by hand above — manual edits are never overwritten.</div><div class="note" style="margin-top:8px">Birmingham, AL: no closing attorney confirmed yet — a Birmingham deal still saves here without one, and the closer gets added the moment they confirm. Nothing is invented.</div></div>';
     return;
   }
   el.innerHTML = board.map(dealCard).join('');
 }
 
+var autoSyncDone = false;
 async function loadBoard() {
   try {
+    /* Automatic + manual both ways (Dec 17, 2026): signed Command
+       Center contracts drop in by themselves on first load; manual
+       add/edit/check below still works and is never clobbered. */
+    if (!autoSyncDone) {
+      autoSyncDone = true;
+      try { await api('syncContracts', {}); } catch (e) { /* board still loads manual */ }
+    }
     const data = await api('getBoard');
     /* Filter tombstoned ids: Blobs list/index reads lag writes by
        ~1–2 min, so a re-read right after a delete can still return
