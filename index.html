@@ -2402,7 +2402,7 @@ function renderPropMap(){
   propMapMarkers = [];
   if(!visible.length) return;
   const bounds = L.latLngBounds();
-  const useCluster = (typeof L.markerClusterGroup === 'function');
+  const useCluster = false; /* big prices always visible — never clustered away */
   if(useCluster){
     propMapCluster = L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 55 });
     propMap.addLayer(propMapCluster);
@@ -5682,7 +5682,7 @@ function renderBuyerMap(){
     return;
   }
   const bounds = L.latLngBounds();
-  const useCluster = (typeof L.markerClusterGroup === 'function');
+  const useCluster = false; /* big prices always visible — never clustered away */
   if(useCluster){
     mbMapCluster = L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 55 });
     mbMap.addLayer(mbMapCluster);
@@ -5997,7 +5997,7 @@ function renderPortfolioMap(){
     return;
   }
   const bounds = L.latLngBounds();
-  const useCluster = (typeof L.markerClusterGroup === 'function');
+  const useCluster = false; /* big prices always visible — never clustered away */
   if(useCluster){
     mbPfCluster = L.markerClusterGroup({ showCoverageOnHover: false, maxClusterRadius: 55 });
     mbPfMap.addLayer(mbPfCluster);
@@ -8270,9 +8270,17 @@ async function geocodeCompAddress(query){
     if(!resp.ok) throw new Error('HTTP ' + resp.status);
     const arr = await resp.json();
     const hit = (Array.isArray(arr) && arr[0]) || null;
-    const out = (hit && hit.lat != null && hit.lon != null)
+    let out = (hit && hit.lat != null && hit.lon != null)
       ? { latitude: Number(hit.lat), longitude: Number(hit.lon) }
       : null;
+    if(!out){ /* Census geocoder fallback (free, CORS) — pins must land */
+      try{
+        const cr = await fetch('https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?benchmark=Public_AR_Current&format=json&address=' + encodeURIComponent(query));
+        const cj = await cr.json();
+        const m = cj && cj.result && cj.result.addressMatches && cj.result.addressMatches[0];
+        if(m && m.coordinates) out = { latitude: Number(m.coordinates.y), longitude: Number(m.coordinates.x) };
+      }catch(e2){}
+    }
     compGeocodeCache.set(key, out);
     return out;
   }catch(e){
@@ -8298,7 +8306,7 @@ function mergeCanonicalAnchorsToMap(d){
 }
 function geocodeMissingCompRows(){
   if(compGeocodeRunning){ setTimeout(geocodeMissingCompRows,1300); return; }
-  const missing = compRows.filter(r => (r.latitude == null || r.longitude == null) && r.address);
+  const missing = compRows.concat(typeof compExcludedRows!=='undefined'?compExcludedRows:[]).filter(r => (r.latitude == null || r.longitude == null) && r.address && r.amount>0);
   if((compSubjectLat==null||compSubjectLng==null)&&compLoadedAddr) missing.unshift({address:compLoadedAddr,_subject:true});
   if(!missing.length) return;
   compGeocodeRunning = true;
@@ -8352,8 +8360,21 @@ function renderCompMap(opts){
   if(typeof L === 'undefined'){ if(note) note.textContent = 'Map needs an internet connection to load.'; return; }
   const listed = compPassStatus();
   const num = (v)=> (v != null && v !== '' && !isNaN(Number(v))) ? Number(v) : null;
-  const pinned = compRows.filter(r => num(r.latitude) != null && num(r.longitude) != null);
-  const noCoords = compRows.length - pinned.length;
+  /* Troy Dec 17 night: big price pins ALWAYS — default view shows our
+     live houses (real ARVs, click runs comps); after a run, subject +
+     every sold row (picked, context, excluded) pins big, NO clustering
+     hiding prices behind a count. */
+  const seedPins = [
+    {address:'3638 Hillside Ave, Indianapolis, IN 46218', amount:131100, latitude:39.8227097, longitude:-86.1231010, seed:true},
+    {address:'2224 W 44th St, Jacksonville, FL 32209', amount:110900, latitude:30.3706405, longitude:-81.6976991, seed:true},
+    {address:'7122 2nd Ave S, Birmingham, AL 35206', amount:60000, latitude:33.5530679, longitude:-86.7318631, seed:true},
+    {address:'1701 Brookhaven Dr, Greenville, NC 27834', amount:240000, latitude:35.6719140, longitude:-77.3621310, seed:true}
+  ];
+  const allRows = compRows.concat((typeof compExcludedRows!=='undefined'?compExcludedRows:[]).filter(r=>r&&r.amount>0));
+  const useSeed = !compRows.length && !compLoadedAddr;
+  const pinned = useSeed ? seedPins : allRows.filter(r => num(r.latitude) != null && num(r.longitude) != null);
+  const noCoords = useSeed ? 0 : allRows.length - pinned.length;
+  if(!useSeed && noCoords > 0 && typeof geocodeMissingCompRows === 'function' && !compGeocodeRunning) setTimeout(geocodeMissingCompRows, 50);
   const subjLat = num(compSubjectLat), subjLng = num(compSubjectLng);
   if(!compMap){
     compMap = L.map('compMap', { scrollWheelZoom: false });
@@ -8382,7 +8403,7 @@ function renderCompMap(opts){
   if(compMapCluster){ compMap.removeLayer(compMapCluster); compMapCluster = null; }
   /* Overlapping big price tags cluster; zoom/tap separates them
      (spiderfy at max zoom). Subject always stays unclustered on top. */
-  const useCluster = (typeof L.markerClusterGroup === 'function');
+  const useCluster = false; /* big prices always visible — never clustered away */
   if(useCluster){
     compMapCluster = L.markerClusterGroup({ showCoverageOnHover:false, maxClusterRadius:48, disableClusteringAtZoom:17, spiderfyOnMaxZoom:true, zoomToBoundsOnClick:true,
       iconCreateFunction:(cl)=> L.divIcon({ className:'', iconSize:[0,0], iconAnchor:[0,0],
@@ -8392,7 +8413,8 @@ function renderCompMap(opts){
   const bounds = L.latLngBounds();
   let hasPin = false;
   if(subjLat != null && subjLng != null){
-    const m = L.marker([subjLat, subjLng], { icon: priceTagIcon('SUBJECT', '#ff6b1a'), zIndexOffset:1000 }).addTo(compMap);
+    const subjArv = (typeof compHeadlineArv!=='undefined' && compHeadlineArv>0) ? compHeadlineArv : parseFloat((document.getElementById('compARV')||{}).value);
+    const m = L.marker([subjLat, subjLng], { icon: priceTagIcon(subjArv>0 ? 'SUBJECT ' + compMapPriceLabel(subjArv) : 'SUBJECT', '#ff6b1a'), zIndexOffset:1000 }).addTo(compMap);
     const addr = compLoadedAddr || (document.getElementById('compListAddr')||{}).value || 'Subject property';
     const subjPhotos = compPhotoList(subjLat, subjLng, null, addr);
     m.bindPopup('<div style="font-size:13px;line-height:1.7;color:#182234"><b>' + esc(addr) + '</b><div>Subject property</div>' + compPhotoPopupHtml(subjPhotos, addr, subjLat, subjLng) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(addr, subjLat, subjLng) + lidarLinkHtml(addr, subjLat, subjLng) + truliaLinkHtml(addr) + countyGisLinkHtml(subjLat, subjLng) + '</div></div>', popupOpts);
@@ -8420,14 +8442,15 @@ function renderCompMap(opts){
   if(note){
     const parts = [];
     if(hasPin){
-      parts.push((subjLat != null ? 'Subject + ' : '') + pinned.length + ' comp pin' + (pinned.length === 1 ? '' : 's'));
+      parts.push(useSeed ? 'Our houses with big prices — click any pin to run its comps, or search a house below' : (subjLat != null ? 'Subject + ' : '') + pinned.length + ' comp pin' + (pinned.length === 1 ? '' : 's'));
       if(noCoords) parts.push(noCoords + ' comp row' + (noCoords === 1 ? '' : 's') + ' without coordinates — no pin placed');
     }else if(compRows.length){
       parts.push('Map pins need coordinates — the comp feed does not include them yet, so no comp pins can be placed. The list below still works.');
+    }else if(useSeed){
+      parts.push('Our houses with big prices — click any pin to run its comps, or search a house below');
     }else{
-      parts.push('Search a house below — sold houses around it show here with big prices. Click any house to run its comps.');
+      parts.push('Locating sold houses… big price pins land here. Click any house to run its comps.');
     }
-    if(pinned.length > 1) parts.push('Overlapping prices cluster — zoom in or tap a cluster to separate');
     if(listed && compRows.length) parts.push('Reference only — listed property, do not offer.');
     note.textContent = parts.join(' · ');
   }
@@ -8436,11 +8459,11 @@ function renderCompMap(opts){
      never snap back the zoom Troy used to separate overlapping tags.
      While geocoding is still landing pins (opts.fitPending) fit now
      but do not stamp, so the final render frames every pin once. */
-  const fitKey = compLoadedAddr || '';
+  const fitKey = useSeed ? '__seed__' : (compLoadedAddr || '');
   if(fitKey !== compMapFitAddr && !opts.preserveView) compMapUserMoved = false;
   if(hasPin && bounds.isValid()){
     if(!opts.preserveView && !compMapUserMoved && (opts.fit || fitKey !== compMapFitAddr)){
-      compMap.fitBounds(bounds.pad(0.18), { maxZoom:16, padding:[30,30] });
+      compMap.fitBounds(bounds.pad(0.18), { maxZoom:17, padding:[30,30] });
       if(!opts.fitPending) compMapFitAddr = fitKey;
     }
     compMapCentered = true;
