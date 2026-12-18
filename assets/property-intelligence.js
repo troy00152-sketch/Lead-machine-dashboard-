@@ -57,7 +57,17 @@
     var m = Math.floor(s.length / 2);
     return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
   }
-  function priceOf(c) { return +(c && (c.adjustedAmount != null ? c.adjustedAmount : (c.amount != null ? c.amount : c.price))) || 0; }
+  /* Round4 Hillside: adjustedAmount at 0.15x sale price priced PI
+     Analyze $22,075 under $143-190k anchors. Adjusted outside
+     0.5-1.5x the verified sale is poison — sale price stands. */
+  function priceOf(c) {
+    if (!c) return 0;
+    var sale = +(c.amount != null ? c.amount : c.price) || 0;
+    if (c.adjustedAmount != null && sale > 0 &&
+        c.adjustedAmount >= 0.5 * sale && c.adjustedAmount <= 1.5 * sale)
+      return +c.adjustedAmount || 0;
+    return sale;
+  }
   function isDistressed(c) {
     return !!(c && (c.distressed || c.distressedReason ||
       (Array.isArray(c.saleFlags) && c.saleFlags.length) ||
@@ -251,6 +261,20 @@
   }
   /* Deterministic gemini-comps read: anchors already guard-screened
      server-side; re-screen here too. Thin/doNotStamp never stamps ARV. */
+  /* Round4: server ARV poisoned below its own anchors ($22,075
+     under $143-190k sales) must never display — lowest verified
+     anchor prices LOW, range from sale prices. Headline-held
+     established money is exempt (fresh anchors are context). */
+  function saneRange(gd, anchors) {
+    var amts = (anchors || []).map(function (b) { return +b.amount || 0; })
+      .filter(function (x) { return x > 0; }).sort(function (a, b) { return a - b; });
+    var est = Math.round(+gd.arv);
+    if (amts.length && !gd.headlineHeld && est < 0.5 * median(amts))
+      return { low: amts[0], est: amts[0], high: amts[amts.length - 1] };
+    var low = +gd.arvLow || est, high = +gd.arvHigh || est;
+    if (amts.length) { low = Math.min(low, amts[0]); high = Math.max(high, amts[amts.length - 1]); }
+    return { low: Math.min(low, est), est: est, high: Math.max(high, est) };
+  }
   function evaluateGemini(gd, subj) {
     if (!gd || gd.status !== 'ok') return null;
     /* HEADLINE-HELD (round 4 Brenda Analyze flip): server lock marks
@@ -260,11 +284,10 @@
        the read: established money, fresh anchors as context. */
     if (gd.headlineHeld && +gd.arv > 0) {
       var hAnchors = (gd.best3 || []).map(function (b) {
-        return Object.assign({}, b, { piPrice: +(b.adjustedAmount != null ? b.adjustedAmount : b.amount) || +b.piPrice || null });
+        return Object.assign({}, b, { piPrice: priceOf(b) || +b.piPrice || null });
       }).filter(function (b) { return b.piPrice > 0; });
       return { anchors: hAnchors, dropped: gd.excluded || [],
-               range: { low: +gd.arvLow || +gd.arv, est: Math.round(+gd.arv),
-                        high: +gd.arvHigh || +gd.arv },
+               range: saneRange(gd, hAnchors),
                confidence: 'LOW', headlineHeld: true, canonicalServer: true,
                subject: normalizeSubject(subj && subj.beds != null ? subj : (gd.subject || subj)),
                confidenceText: 'LOW \u2014 headline lock: established ARV $' +
@@ -277,10 +300,10 @@
        verified anchors price LOW labeled, never blank Analyze. */
     if ((((gd.closeMatchThin || gd.widenedCloseMatch || gd.headlineArv || gd.priorArv) && +gd.arv > 0)) || ((gd.thin || gd.doNotStamp) && +gd.arv > 0 && (gd.best3 || []).length)) { /* round6/7 Analyze=in-thread: headline/close-match numbers never withheld; plain thin no-anchor still null */
       var cAnchors = (gd.best3 || []).map(function (b) {
-        return Object.assign({}, b, { piPrice: +(b.adjustedAmount != null ? b.adjustedAmount : b.amount) || null });
+        return Object.assign({}, b, { piPrice: priceOf(b) || null });
       }).filter(function (b) { return b.piPrice > 0; });
       return { anchors: cAnchors, dropped: gd.excluded || [],
-        range: { low: +gd.arvLow || +gd.arv, est: Math.round(+gd.arv), high: +gd.arvHigh || +gd.arv },
+        range: saneRange(gd, cAnchors),
         confidence: 'LOW', closeMatchThin: true, doNotStamp: true, canonicalServer: true,
         subject: normalizeSubject(subj && subj.beds != null ? subj : (gd.subject || subj)),
         confidenceText: 'LOW \u2014 close-match/headline (same read as in-thread Run Comps), ' + cAnchors.length +
@@ -295,10 +318,10 @@
        only stampable exact3/Troy stamps. */
     if ((gd.thin || gd.doNotStamp || (gd.anchorCount != null && gd.anchorCount < 3)) && +gd.arv > 0) {
       var tAnchors = (gd.best3 || []).map(function (b) {
-        return Object.assign({}, b, { piPrice: +(b.adjustedAmount != null ? b.adjustedAmount : b.amount) || null });
+        return Object.assign({}, b, { piPrice: priceOf(b) || null });
       }).filter(function (b) { return b.piPrice > 0; });
       return { anchors: tAnchors, dropped: gd.excluded || [], canonicalServer: true,
-        range: { low: +gd.arvLow || +gd.arv, est: Math.round(+gd.arv), high: +gd.arvHigh || +gd.arv },
+        range: saneRange(gd, tAnchors),
         confidence: 'LOW', closeMatchThin: !!gd.closeMatchThin, doNotStamp: true,
         stampable: false, headlineProvenance: gd.headlineProvenance || null,
         subject: normalizeSubject(subj && subj.beds != null ? subj : (gd.subject || subj)),
@@ -740,7 +763,7 @@
               sqft: x.sqft || null, distance: x.distance != null ? x.distance : null,
               exactMatch: !!(x.exactMatch || x.exactBedBath || x.starred),
               kind: x.kind || null,
-              adjustedAmount: x.adjustedAmount != null ? x.adjustedAmount : null,
+              adjustedAmount: (x.adjustedAmount != null && x.adjustedAmount >= 0.5 * x.amount && x.adjustedAmount <= 1.5 * x.amount) ? x.adjustedAmount : null,
               /* Distress flags must survive the feed: compOut drops
                  saleFlags, so encode them in reason for the server
                  cleanSale/deterministic screen. */
