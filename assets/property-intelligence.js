@@ -871,6 +871,16 @@
       var key = s.getItem('ccPropertyIntelligenceLastV1');
       var saved = key ? JSON.parse(s.getItem(key) || 'null') : null;
       if (!saved || !saved.fields) return;
+      /* STALE-RESTORE (Dec 18): restored underwriting is keyed to its
+         own subject. A key/fields mismatch is corrupt — never restore.
+         And if the PI fields already name a DIFFERENT subject (the
+         comps tab loaded Hillside), the last house (Birmingham $60k)
+         must never overwrite/restore underneath it. */
+      var savedAddr = [saved.fields.street, saved.fields.city, saved.fields.state, saved.fields.zip].filter(Boolean).join(', ');
+      if (key !== editKey(savedAddr)) return;
+      var curAddr = [q('piStreet') ? q('piStreet').value : '', q('piCity') ? q('piCity').value : '',
+                     q('piState') ? q('piState').value : '', q('piZip') ? q('piZip').value : ''].filter(Boolean).join(', ');
+      if (curAddr && normAddr(curAddr) !== normAddr(savedAddr)) return;
       q('piStreet').value = saved.fields.street || ''; q('piCity').value = saved.fields.city || '';
       q('piState').value = saved.fields.state || ''; q('piZip').value = saved.fields.zip || '';
       if (q('piCounty')) q('piCounty').value = saved.fields.county || '';
