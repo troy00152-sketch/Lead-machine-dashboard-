@@ -1285,7 +1285,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
         <div class="sec-title">📊 Comps</div>
         <div class="card" style="border:2px solid var(--accent);margin-bottom:16px;padding:10px">
           <div style="font-weight:900;font-size:20px;margin:2px 2px 8px">🗺️ House Price Map <span style="font-size:13px;color:var(--muted);font-weight:600">— big sold prices · click a house to run its comps</span></div>
-          <div id="compMap" style="height:540px;border-radius:12px;border:1px solid var(--line);margin-bottom:8px;z-index:0"></div>
+          <div id="compMap" style="height:720px;border-radius:12px;border:1px solid var(--line);margin-bottom:8px;z-index:0"></div>
           <div id="compMapNote" style="color:var(--muted);font-size:13px;margin-bottom:6px"></div>
           <div style="font-size:13px;color:var(--muted)"><span style="display:inline-block;background:#ff6b1a;color:#fff;font-weight:900;padding:5px 11px;border-radius:9px">SUBJECT</span> &nbsp;<span style="display:inline-block;background:#2ecc71;color:#fff;font-weight:900;padding:5px 11px;border-radius:9px">⭐ picked comp</span> &nbsp;<span style="display:inline-block;background:#1e8449;color:#fff;font-weight:900;padding:5px 11px;border-radius:9px">$ sold comp</span></div>
         </div>
@@ -8252,11 +8252,19 @@ function compMapPriceLabel(amount){
    same renderer (blue = absentee, orange = other). */
 function priceTagIcon(label, bg, dx, dy){
   dx = dx || 0; dy = dy || 0;
+  /* Spread-out tags (declutter offset) keep a leader line + dot on the
+     real house so a fanned price still points at its own roof. */
+  const dist = Math.sqrt(dx*dx + (dy-23)*(dy-23));
+  const leader = dist > 60
+    ? '<div style="position:absolute;left:0;top:0;width:' + Math.round(dist) + 'px;height:2px;background:' + bg + ';opacity:.65;transform-origin:0 50%;transform:rotate(' + (Math.atan2(dy-23, dx)*180/Math.PI).toFixed(1) + 'deg)"></div>'
+      + '<div style="position:absolute;left:-5px;top:-5px;width:10px;height:10px;border-radius:50%;background:' + bg + ';border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.5)"></div>'
+    : '';
   return L.divIcon({ className: '', iconSize: [0, 0], iconAnchor: [0, 0],
-    html: '<div style="transform:translate(calc(-50% + ' + dx + 'px),calc(-100% + ' + dy + 'px));text-align:center;line-height:1">'
+    html: '<div style="position:relative;width:0;height:0;line-height:1">' + leader
+      + '<div style="position:absolute;left:0;top:0;transform:translate(calc(-50% + ' + dx + 'px),calc(-100% + ' + dy + 'px));text-align:center;line-height:1">'
       + '<div style="display:inline-block;background:' + bg + ';color:#fff;font-weight:900;font-size:18px;padding:8px 13px;border-radius:11px;border:2px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.45);white-space:nowrap">' + esc(label) + '</div>'
       + '<div style="width:10px;height:10px;background:' + bg + ';transform:rotate(45deg);margin:-5px auto 0;border-right:2px solid #fff;border-bottom:2px solid #fff"></div>'
-      + '</div>' });
+      + '</div></div>' });
 }
 /* ---- Comp pin geocoding: data provider comp rows carry NO per-row
    coordinates, so pins can't be placed from the feed alone. This falls back
@@ -8466,27 +8474,95 @@ function renderCompMap(opts){
     m.bindPopup('<div style="font-size:13px;line-height:1.7;color:#182234"><b>' + esc(addr) + '</b><div>Subject property</div>' + compPhotoPopupHtml(subjPhotos, addr, subjLat, subjLng) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(addr, subjLat, subjLng) + lidarLinkHtml(addr, subjLat, subjLng) + truliaLinkHtml(addr) + countyGisLinkHtml(subjLat, subjLng) + '</div></div>', popupOpts);
     compMapMarkers.push(m); bounds.extend([subjLat, subjLng]); hasPin = true;
   }
-  /* Bubble declutter: big tags on near-identical spots fan out on a
-     deterministic spiral (pixel offset only — the marker point stays on
-     the real house, inside the circle; zooming in separates them fully).
-     Picked comps claim the center spot first. */
-  const placedTags = (subjLat != null && subjLng != null) ? [[subjLat, subjLng]] : [];
-  const tagOffset = (r)=>{
-    const la = num(r.latitude), lo = num(r.longitude);
-    let n = 0;
-    placedTags.forEach(p=>{ const dLa = (la - p[0]) * 111320, dLo = (lo - p[1]) * 111320 * Math.cos(la * Math.PI / 180);
-      if(Math.sqrt(dLa*dLa + dLo*dLo) < 160) n++; });
-    placedTags.push([la, lo]);
-    if(!n) return [0, 0];
-    const ring = Math.ceil(Math.sqrt(n)), ang = n * 2.399963; /* golden angle */
-    return [Math.round(Math.cos(ang) * 52 * ring), Math.round(Math.sin(ang) * 34 * ring)];
-  };
-  pinned.slice().sort((a,b)=> (compPicks.indexOf(b.address) >= 0) - (compPicks.indexOf(a.address) >= 0)).forEach(r=>{
+  /* Bubble declutter — SPREAD THE WHOLE BUNDLE (Troy Dec 17 night,
+     Brenda: 94 big tags heaped in the middle, only $52k/$100k/$65k +
+     SUBJECT readable). Old rule only fanned tags <160m apart, but at
+     circle-fit zoom houses 200-600m apart are still <40px apart on
+     screen while a tag is ~80px wide — so they stacked anyway. Now:
+     project every pin to screen pixels at the zoom the circle fit will
+     use, then greedily place each tag rectangle (subject first, picked
+     next, then nearest) on a spiral of candidate offsets, taking the
+     closest spot with ZERO overlap. Marker points stay on the real
+     houses inside the circle; fanned tags get a leader line back. */
+  const orderedPins = pinned.slice().sort((a,b)=>{
+    const pa = compPicks.indexOf(a.address) >= 0 ? 0 : (a.exactMatch ? 1 : 2);
+    const pb = compPicks.indexOf(b.address) >= 0 ? 0 : (b.exactMatch ? 1 : 2);
+    if(pa !== pb) return pa - pb;
+    const da = (subjLat != null) ? Math.pow(num(a.latitude)-subjLat,2) + Math.pow(num(a.longitude)-subjLng,2) : 0;
+    const db = (subjLat != null) ? Math.pow(num(b.latitude)-subjLat,2) + Math.pow(num(b.longitude)-subjLng,2) : 0;
+    return (da - db) || String(a.address||'').localeCompare(String(b.address||''));
+  });
+  const pinLabel = (r)=> r.subjectSeed ? 'SUBJECT ' + compMapPriceLabel(r.amount)
+    : ((compPicks.indexOf(r.address) >= 0 ? '⭐ ' : '') + compMapPriceLabel(r.amount));
+  const tagOffsets = (()=>{
+    const mapW = el.clientWidth || 1100, mapH = el.clientHeight || 720;
+    const refLat = (subjLat != null ? subjLat : (orderedPins[0] ? num(orderedPins[0].latitude) : 39.8)) || 39.8;
+    const cosLat = Math.max(0.2, Math.cos(refLat * Math.PI / 180));
+    /* Zoom the fit below will land on: whole (bigger) circle framed in
+       the taller map. A view Troy already zoomed uses its real zoom. */
+    let zoom = null;
+    if(opts.preserveView && compMap && typeof compMap.getZoom === 'function'){ try{ zoom = compMap.getZoom(); }catch(e){} }
+    if(!(zoom > 0)){
+      let farM = 1609;
+      orderedPins.forEach(r=>{ if(subjLat == null) return;
+        const dLa=(num(r.latitude)-subjLat)*111320, dLo=(num(r.longitude)-subjLng)*111320*cosLat;
+        farM = Math.max(farM, Math.sqrt(dLa*dLa+dLo*dLo)*1.45 + 300); });
+      const mpp = Math.max((2*farM)/(mapH*0.92), (2*farM)/(mapW*0.96));
+      zoom = Math.max(10, Math.min(17, Math.log2(156543.03 * cosLat / mpp)));
+    }
+    const mpp = 156543.03 * cosLat / Math.pow(2, zoom); /* metres per pixel */
+    const toPx = (la, lo)=> subjLat != null
+      ? [(lo - subjLng) * 111320 * cosLat / mpp, -(la - subjLat) * 111320 / mpp]
+      : [0, 0];
+    const rectFor = (px, label, dx, dy)=>{
+      const w = 30 + String(label).length * 10.5;
+      return { x: px[0] + dx - w/2 - 2, y: px[1] + dy - 45, w: w + 4, h: 47 };
+    };
+    const overlap = (a, b)=>{
+      const ox = Math.min(a.x+a.w, b.x+b.w) - Math.max(a.x, b.x);
+      const oy = Math.min(a.y+a.h, b.y+b.h) - Math.max(a.y, b.y);
+      return (ox > 0 && oy > 0) ? ox * oy : 0;
+    };
+    const placed = [];
+    if(subjLat != null && subjLng != null && !useSeed){
+      const arv = (typeof compHeadlineArv!=='undefined' && compHeadlineArv>0) ? compHeadlineArv : 0;
+      placed.push(rectFor([0,0], arv>0 ? 'SUBJECT ' + compMapPriceLabel(arv) : 'SUBJECT', 0, 0));
+    }
+    /* Candidate offsets: centre, then widening rings — enough room to
+       fan a 94-tag bundle across the whole taller map. */
+    const candidates = [];
+    for(let gx=-560; gx<=560; gx+=24) for(let gy=-440; gy<=440; gy+=22){
+      if((gx*gx)/(560*560) + (gy*gy)/(440*440) <= 1) candidates.push([gx, gy]);
+    }
+    candidates.sort((a,b)=>(a[0]*a[0]+a[1]*a[1]) - (b[0]*b[0]+b[1]*b[1]));
+    const out = new Map();
+    orderedPins.forEach(r=>{
+      if(r.subjectSeed){ out.set(r, [0,0]); placed.push(rectFor(toPx(num(r.latitude), num(r.longitude)), pinLabel(r), 0, 0)); return; }
+      const px = toPx(num(r.latitude), num(r.longitude)), label = pinLabel(r);
+      let best = null, bestScore = Infinity;
+      for(const c of candidates){
+        const dist2 = c[0]*c[0] + c[1]*c[1];
+        if(dist2 * 0.001 >= bestScore) break; /* farther can only score worse */
+        const rect = rectFor(px, label, c[0], c[1]);
+        let ov = 0, dominated = false;
+        for(const p of placed){ ov += overlap(rect, p); if(ov * 50 >= bestScore){ dominated = true; break; } }
+        if(dominated) continue; /* partial overlap already worse than best */
+        /* Keep tags on the map where possible (subject ≈ centre). */
+        const offMap = Math.max(0, -mapW/2 - rect.x) + Math.max(0, rect.x+rect.w - mapW/2)
+                     + Math.max(0, -mapH/2 - rect.y) + Math.max(0, rect.y+rect.h - mapH/2);
+        const score = ov * 50 + offMap * 400 + dist2 * 0.001;
+        if(score < bestScore){ bestScore = score; best = { c:c, rect:rect }; }
+      }
+      out.set(r, best.c); placed.push(best.rect);
+    });
+    return out;
+  })();
+  orderedPins.forEach(r=>{
     const picked = compPicks.indexOf(r.address) >= 0;
     const status = String(r.status || 'sold').toLowerCase();
     const bg = r.subjectSeed ? '#ff6b1a' : (status === 'pending' ? '#e6a200' : (picked ? '#2ecc71' : '#1e8449'));
-    const label = r.subjectSeed ? 'SUBJECT ' + compMapPriceLabel(r.amount) : ((picked ? '⭐ ' : '') + compMapPriceLabel(r.amount));
-    const off = r.subjectSeed ? [0,0] : tagOffset(r);
+    const label = pinLabel(r);
+    const off = tagOffsets.get(r) || [0,0];
     const m = L.marker([num(r.latitude), num(r.longitude)], { icon: priceTagIcon(label, bg, off[0], off[1]), zIndexOffset: picked ? 500 : 0 });
     if(compMapCluster) compMapCluster.addLayer(m); else m.addTo(compMap);
     const compPhotos = compPhotoList(num(r.latitude), num(r.longitude), r.photoUrl || r.photo_url || null, r.address);
@@ -8510,7 +8586,7 @@ function renderCompMap(opts){
        them blew the circle across states so no pin sat inside it on screen. */
     (useSeed ? [] : pinned).forEach(r=>{ const la=num(r.latitude), lo=num(r.longitude); if(la==null||lo==null) return;
       const dLat=(la-subjLat)*111320, dLng=(lo-subjLng)*111320*Math.cos(subjLat*Math.PI/180);
-      maxM = Math.max(maxM, Math.sqrt(dLat*dLat+dLng*dLng)*1.25 + 150); });
+      maxM = Math.max(maxM, Math.sqrt(dLat*dLat+dLng*dLng)*1.45 + 300); }); /* bigger circle: room for spread tags inside it */
     circleRadiusM = maxM;
     compMapCircle = L.circle([subjLat, subjLng], { radius:maxM, color:'#ff6b1a', weight:3, fillColor:'#ff6b1a', fillOpacity:0.06 }).addTo(compMap);
     const dLatB = maxM/111320, dLngB = maxM/(111320*Math.max(0.2,Math.cos(subjLat*Math.PI/180)));
@@ -8521,6 +8597,7 @@ function renderCompMap(opts){
     const parts = [];
     if(hasPin){
       parts.push(useSeed ? '3638 Hillside Ave SUBJECT — loading ALL its sold comps into the circle around it, big price pins' : (subjLat != null ? 'Subject + ' : '') + pinned.length + ' sold comp pin' + (pinned.length === 1 ? '' : 's') + ' in the circle');
+      if(pinned.length > 12) parts.push('pins spread out so every price reads — zoom in for streets');
       if(noCoords) parts.push('locating ' + noCoords + ' more comp' + (noCoords === 1 ? '' : 's') + ' — every verified comp pins inside the circle once located');
     }else if(compRows.length){
       parts.push('Map pins need coordinates — the comp feed does not include them yet, so no comp pins can be placed. The list below still works.');
@@ -8553,7 +8630,7 @@ function renderCompMap(opts){
          fitting them zooms out to New York/Toronto with no local labels.
          The other seed pins still exist; pan/zoom out to reach them. */
       if(useSeed) compMap.fitBounds(bounds.pad(0.12), { maxZoom:14, padding:[20,20] }); /* Hillside subject + circle frame */
-      else compMap.fitBounds(bounds.pad(0.18), { maxZoom:17, padding:[30,30] });
+      else compMap.fitBounds(bounds.pad(0.05), { maxZoom:17, padding:[16,16] }); /* circle fills the taller map — zoomed in, pins spread readable */
       compMapFitAddr = fitKey; if(!opts.fitPending) compMapFitSig = fitSig;
     }
     compMapCentered = true;
