@@ -7137,6 +7137,9 @@ function compDetailPhotos(prop, addr){
 function compDetailViewData(){
   const listing = compListingData();
   const addr = (document.getElementById('compListAddr')||{}).value.trim();
+  const _cl = compCountyLegalCached(addr) || compCountyLegalCached((compDetailData && compDetailData.matchedAddress) || '');
+  if(_cl) compMergeCountyLegal(addr, _cl);
+  else if(addr) compFetchCountyLegal(addr);
   const prop = (compDetailData && compDetailData.property) || null;
   const avmRaw = (compDetailData && compDetailData.avm) || null;
   if(!prop && !compListingGroupSet() && !addr) return null;
@@ -8536,6 +8539,65 @@ function compMissingFieldsHtml(prop){
   if(!missing.length) return '';
   return '<div style="grid-column:1/-1;font-size:12px;color:#d97706">⚠️ Not on record: ' + esc(missing.join(' · ')) + '</div>';
 }
+
+/* County legal/APN merge — ALL markets, ALL cards (Dec 17 Garrie/Indy:
+   Analyze/fallback filled APN/legal while Quick Offer Property
+   Detail/Overview stayed blank). Root cause: the old merge patched a
+   throwaway copy for the subject card only, never compDetailData
+   (which feeds Property Detail Overview), and never ran at all when
+   the feed returned no property record. Now: one per-address fetch,
+   result cached + merged into compDetailData.property (created
+   minimal when feed missed), then subject card AND Property Detail
+   re-render. Free county GIS only; NOT FOUND stays honest blank. */
+function compCountyLegalKey(addr){ return String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim(); }
+function compCountyLegalCached(addr){
+  const c=(window._compCountyLegal||{})[compCountyLegalKey(addr)];
+  return (c && c.found) ? c : null;
+}
+function compMergeCountyLegal(addr, cl){
+  if(!cl || !cl.found || !(cl.apn || cl.legal)) return false;
+  if(!compDetailData) compDetailData={property:null,avm:null,linkedProperties:[],address:addr,matchedAddress:addr};
+  const prop=compDetailData.property||{address:addr};
+  let changed=false;
+  if(cl.apn && !prop.apn){ prop.apn=cl.apn; changed=true; }
+  if(cl.legal && cl.legal!=='NOT FOUND' && !prop.legalDescription){ prop.legalDescription=cl.legal; changed=true; }
+  if(cl.owner && !prop.owner1){ prop.owner1=cl.owner; changed=true; }
+  if(cl.county && !prop.county){ prop.county=cl.county; changed=true; }
+  if(cl.appraisedValue>0 && !(prop.marketValue>0)){ prop.marketValue=cl.appraisedValue; changed=true; }
+  compDetailData.property=prop;
+  return changed;
+}
+function compFetchCountyLegal(addr){
+  if(!addr || !compZipOf(addr)) return;
+  const key=compCountyLegalKey(addr);
+  window._compCountyLegal=window._compCountyLegal||{};
+  window._compCountyLegalPending=window._compCountyLegalPending||{};
+  const cached=window._compCountyLegal[key];
+  if(cached){ if(compMergeCountyLegal(addr,cached)) renderCompInsights(); return; }
+  if(window._compCountyLegalPending[key]) return;
+  window._compCountyLegalPending[key]=true;
+  const parts=String(addr).split(',').map(x=>x.trim()).filter(Boolean);
+  let street=parts[0]||'', city=parts[1]||'';
+  const tail=parts.slice(1).join(' ')||String(addr);
+  const sz=tail.match(/\b([A-Z]{2})\b\s*(\d{5})?/i);
+  if(parts.length<2){ /* no-comma form: street+city run together */
+    const m=String(addr).match(/^(.*?)\s+([A-Z]{2})\s+(\d{5})\s*$/i);
+    if(m){ street=m[1].trim(); city=''; }
+  }
+  if(city && sz && city.toUpperCase()===sz[1].toUpperCase()) city='';
+  const q=new URLSearchParams({street:street,city:city,state:sz?sz[1]:'',zip:(sz&&sz[2])||compZipOf(addr)||''});
+  fetch('/.netlify/functions/cc-county-legal?'+q.toString()).then(r=>r.json()).then(cl=>{
+    delete window._compCountyLegalPending[key];
+    window._compCountyLegal[key]=cl||{found:false};
+    if(!cl || !cl.found) return;
+    compMergeCountyLegal(addr,cl);
+    const cur=((document.getElementById('compListAddr')||{}).value||'').trim();
+    if(cur && compCountyLegalKey(cur)!==key && compCountyLegalKey(compLoadedAddr||'')!==key) return; /* stale house */
+    const prop=(compDetailData&&compDetailData.property)||null;
+    if(prop) renderCompSubjectCard(prop,addr,(compDetailData&&compDetailData.matchedAddress)||addr,null,(compDetailData&&compDetailData.linkedProperties)||[]);
+    renderCompInsights();
+  }).catch(()=>{ delete window._compCountyLegalPending[key]; });
+}
 function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linkedProperties){
   const el = document.getElementById('compSubjectCard'); if(!el) return;
   el.style.display = 'block';
@@ -8553,6 +8615,7 @@ function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linked
       return;
     }
     el.innerHTML = '<div style="font-weight:800;font-size:14px;margin-bottom:4px">🏠 This is the property you searched</div><p style="color:var(--red);font-size:13px;margin:0">No property record found for this address' + (typedAddr ? ' — ' + esc(typedAddr) : '') + '. Check the address and ZIP, then search again.</p>';
+    compFetchCountyLegal(typedAddr); /* county APN/legal still fills Property Detail */
     return;
   }
   const lot = prop.lotSqft ? Number(prop.lotSqft).toLocaleString('en-US') + ' sq ft' : (prop.lotAcres ? prop.lotAcres + ' acres' : '—');
@@ -8632,24 +8695,8 @@ function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linked
   // (feed photo kept when there is one). Runs after render so the
   // house photo shows immediately when coverage exists.
   if (sv.photos.length && galleryGid) compStreetViewCheck(sv.metaLoc, galleryGid);
-  /* County legal/APN merge (Indy detail blank while Analyze found):
-     free county GIS fills blank APN/legal/owner on this card too. */
-  if ((!prop.apn || !prop.legalDescription) && showAddr && !renderCompSubjectCard._countyFor) {
-    renderCompSubjectCard._countyFor = showAddr;
-    const _parts = showAddr.split(',').map(x=>x.trim());
-    const _tail = _parts.slice(1).join(' ');
-    const _sz = _tail.match(/\b([A-Z]{2})\b\s*(\d{5})?/i);
-    const _q = new URLSearchParams({ street: _parts[0]||'', city: _parts[1]||'', state: _sz?_sz[1]:'', zip: (_sz&&_sz[2])||'' });
-    fetch('/.netlify/functions/cc-county-legal?' + _q.toString()).then(r=>r.json()).then(cl=>{
-      renderCompSubjectCard._countyFor = null;
-      if (cl && cl.found && cl.legal) {
-        const merged = Object.assign({}, prop, { apn: cl.apn || prop.apn, legalDescription: cl.legal,
-          owner1: prop.owner1 || cl.owner || '' });
-        if (merged.apn !== prop.apn || merged.legalDescription !== prop.legalDescription)
-          renderCompSubjectCard(merged, typedAddr, matchedAddr, unavailable, linkedProperties);
-      }
-    }).catch(()=>{ renderCompSubjectCard._countyFor = null; });
-  }
+  /* County legal/APN merge — subject card + Property Detail Overview. */
+  if(!prop.apn || !prop.legalDescription) compFetchCountyLegal(showAddr);
 }
 /* ── Linked Properties (Nov 4, Troy: "some sellers mite have more then one
    house") — shows other properties owned by the same owner, via
