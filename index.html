@@ -1769,7 +1769,15 @@ function showPage(name){
   if(el) el.classList.add('active');
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active', b.dataset.nav===name));
   if(name === 'dealrooms' && typeof drLoadDeals === 'function') drLoadDeals();
-  if(name === 'comps'){ renderCompMap(); setTimeout(()=>{ if(compMap){ compMap.invalidateSize(); renderCompMap(); } }, 150); }
+  if(name === 'comps'){ renderCompMap(); setTimeout(()=>{ if(compMap){ compMap.invalidateSize(); renderCompMap(); } }, 150);
+    /* Troy Dec 17 night: default Comps = Hillside SUBJECT with ALL its
+       sold comps pinned in the circle around it — never one lone pin.
+       Auto-load Hillside once per session; engine returns every sold
+       row (picked + context + excluded) and they all pin big. */
+    if(!window._compHillsideAutoLoaded && !compLoadedAddr && !(typeof compRows!=='undefined' && compRows.length)){
+      window._compHillsideAutoLoaded = true;
+      setTimeout(()=>{ if(typeof compMapRunHouse==='function') compMapRunHouse('3638 Hillside Ave, Indianapolis, IN 46218'); }, 250);
+    } }
   if(name === 'masterbuyers'){
     if(typeof syncMbView === 'function'){ setTimeout(()=>{ if(mbMap){ mbMap.invalidateSize(); if(mbView === 'map') renderBuyerMap(); } }, 150); }
     /* First open auto-loads the list: #mbResults starts empty and
@@ -6866,6 +6874,7 @@ let compMap = null;
 let compMapTileLayer = null;
 let compMapMarkers = [];
 let compMapCluster = null;
+let compMapCircle = null;
 let compMapFitAddr = '';
 let compMapUserMoved = false;
 let compMapCentered = false;
@@ -8365,7 +8374,7 @@ function renderCompMap(opts){
      every sold row (picked, context, excluded) pins big, NO clustering
      hiding prices behind a count. */
   const seedPins = [
-    {address:'3638 Hillside Ave, Indianapolis, IN 46218', amount:131100, latitude:39.8227097, longitude:-86.1231010, seed:true},
+    {address:'3638 Hillside Ave, Indianapolis, IN 46218', amount:131100, latitude:39.8227097, longitude:-86.1231010, seed:true, subjectSeed:true},
     {address:'2224 W 44th St, Jacksonville, FL 32209', amount:110900, latitude:30.3706405, longitude:-81.6976991, seed:true},
     {address:'7122 2nd Ave S, Birmingham, AL 35206', amount:60000, latitude:33.5530679, longitude:-86.7318631, seed:true},
     {address:'1701 Brookhaven Dr, Greenville, NC 27834', amount:240000, latitude:35.6719140, longitude:-77.3621310, seed:true}
@@ -8375,7 +8384,7 @@ function renderCompMap(opts){
   const pinned = useSeed ? seedPins : allRows.filter(r => num(r.latitude) != null && num(r.longitude) != null);
   const noCoords = useSeed ? 0 : allRows.length - pinned.length;
   if(!useSeed && noCoords > 0 && typeof geocodeMissingCompRows === 'function' && !compGeocodeRunning) setTimeout(geocodeMissingCompRows, 50);
-  const subjLat = num(compSubjectLat), subjLng = num(compSubjectLng);
+  const subjLat = num(compSubjectLat) != null ? num(compSubjectLat) : (useSeed ? seedPins[0].latitude : null), subjLng = num(compSubjectLng) != null ? num(compSubjectLng) : (useSeed ? seedPins[0].longitude : null);
   if(!compMap){
     compMap = L.map('compMap', { scrollWheelZoom: false });
     compMap.on('focus', ()=> compMap.scrollWheelZoom.enable());
@@ -8404,6 +8413,7 @@ function renderCompMap(opts){
   }
   compMapMarkers.forEach(m => compMap.removeLayer(m));
   compMapMarkers = [];
+  if(compMapCircle){ compMap.removeLayer(compMapCircle); compMapCircle = null; }
   if(compMapCluster){ compMap.removeLayer(compMapCluster); compMapCluster = null; }
   /* Overlapping big price tags cluster; zoom/tap separates them
      (spiderfy at max zoom). Subject always stays unclustered on top. */
@@ -8416,7 +8426,7 @@ function renderCompMap(opts){
   }
   const bounds = L.latLngBounds();
   let hasPin = false;
-  if(subjLat != null && subjLng != null){
+  if(!useSeed && subjLat != null && subjLng != null){
     const subjArv = (typeof compHeadlineArv!=='undefined' && compHeadlineArv>0) ? compHeadlineArv : parseFloat((document.getElementById('compARV')||{}).value);
     const m = L.marker([subjLat, subjLng], { icon: priceTagIcon(subjArv>0 ? 'SUBJECT ' + compMapPriceLabel(subjArv) : 'SUBJECT', '#ff6b1a'), zIndexOffset:1000 }).addTo(compMap);
     const addr = compLoadedAddr || (document.getElementById('compListAddr')||{}).value || 'Subject property';
@@ -8427,8 +8437,8 @@ function renderCompMap(opts){
   pinned.forEach(r=>{
     const picked = compPicks.indexOf(r.address) >= 0;
     const status = String(r.status || 'sold').toLowerCase();
-    const bg = status === 'pending' ? '#e6a200' : (picked ? '#2ecc71' : '#1e8449');
-    const label = (picked ? '⭐ ' : '') + compMapPriceLabel(r.amount);
+    const bg = r.subjectSeed ? '#ff6b1a' : (status === 'pending' ? '#e6a200' : (picked ? '#2ecc71' : '#1e8449'));
+    const label = r.subjectSeed ? 'SUBJECT ' + compMapPriceLabel(r.amount) : ((picked ? '⭐ ' : '') + compMapPriceLabel(r.amount));
     const m = L.marker([num(r.latitude), num(r.longitude)], { icon: priceTagIcon(label, bg), zIndexOffset: picked ? 500 : 0 });
     if(compMapCluster) compMapCluster.addLayer(m); else m.addTo(compMap);
     const compPhotos = compPhotoList(num(r.latitude), num(r.longitude), r.photoUrl || r.photo_url || null, r.address);
@@ -8443,15 +8453,25 @@ function renderCompMap(opts){
       + '</div>', popupOpts);
     compMapMarkers.push(m); bounds.extend([num(r.latitude), num(r.longitude)]); hasPin = true;
   });
+  /* Circle around the subject enclosing ALL pinned sold comps
+     (Troy: show all the comps in the circle around Hillside). */
+  if(subjLat != null && subjLng != null && typeof L.circle === 'function'){
+    let maxM = 1609; /* 1 mile floor */
+    pinned.forEach(r=>{ if(r.subjectSeed) return; const la=num(r.latitude), lo=num(r.longitude); if(la==null||lo==null) return;
+      const dLat=(la-subjLat)*111320, dLng=(lo-subjLng)*111320*Math.cos(subjLat*Math.PI/180);
+      maxM = Math.max(maxM, Math.sqrt(dLat*dLat+dLng*dLng)*1.15); });
+    compMapCircle = L.circle([subjLat, subjLng], { radius:maxM, color:'#ff6b1a', weight:3, fillColor:'#ff6b1a', fillOpacity:0.06 }).addTo(compMap);
+    bounds.extend([subjLat + maxM/111320, subjLng]); bounds.extend([subjLat - maxM/111320, subjLng]);
+  }
   if(note){
     const parts = [];
     if(hasPin){
-      parts.push(useSeed ? 'Indianapolis · Greenwood / Center Grove — our houses with big prices, click any pin to run its comps, or search a house below' : (subjLat != null ? 'Subject + ' : '') + pinned.length + ' comp pin' + (pinned.length === 1 ? '' : 's'));
+      parts.push(useSeed ? '3638 Hillside Ave SUBJECT — loading ALL its sold comps into the circle around it, big price pins' : (subjLat != null ? 'Subject + ' : '') + pinned.length + ' sold comp pin' + (pinned.length === 1 ? '' : 's') + ' in the circle');
       if(noCoords) parts.push(noCoords + ' comp row' + (noCoords === 1 ? '' : 's') + ' without coordinates — no pin placed');
     }else if(compRows.length){
       parts.push('Map pins need coordinates — the comp feed does not include them yet, so no comp pins can be placed. The list below still works.');
     }else if(useSeed){
-      parts.push('Indianapolis · Greenwood / Center Grove — our houses with big prices, click any pin to run its comps, or search a house below');
+      parts.push('3638 Hillside Ave SUBJECT — loading ALL its sold comps into the circle around it, big price pins');
     }else{
       parts.push('Locating sold houses… big price pins land here. Click any house to run its comps.');
     }
@@ -8472,7 +8492,7 @@ function renderCompMap(opts){
          NEVER fit the seed pins themselves — they span FL/AL/NC/IN and
          fitting them zooms out to New York/Toronto with no local labels.
          The other seed pins still exist; pan/zoom out to reach them. */
-      if(useSeed) compMap.fitBounds([[39.54,-86.34],[39.90,-85.98]], { padding:[10,10] });
+      if(useSeed) compMap.fitBounds(bounds.pad(0.12), { maxZoom:14, padding:[20,20] }); /* Hillside subject + circle frame */
       else compMap.fitBounds(bounds.pad(0.18), { maxZoom:17, padding:[30,30] });
       if(!opts.fitPending) compMapFitAddr = fitKey;
     }
