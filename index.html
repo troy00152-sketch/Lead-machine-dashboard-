@@ -8446,12 +8446,12 @@ function renderCompMap(opts){
   if(note){
     const parts = [];
     if(hasPin){
-      parts.push(useSeed ? 'Our houses with big prices — click any pin to run its comps, or search a house below' : (subjLat != null ? 'Subject + ' : '') + pinned.length + ' comp pin' + (pinned.length === 1 ? '' : 's'));
+      parts.push(useSeed ? 'Indianapolis · Greenwood / Center Grove — our houses with big prices, click any pin to run its comps, or search a house below' : (subjLat != null ? 'Subject + ' : '') + pinned.length + ' comp pin' + (pinned.length === 1 ? '' : 's'));
       if(noCoords) parts.push(noCoords + ' comp row' + (noCoords === 1 ? '' : 's') + ' without coordinates — no pin placed');
     }else if(compRows.length){
       parts.push('Map pins need coordinates — the comp feed does not include them yet, so no comp pins can be placed. The list below still works.');
     }else if(useSeed){
-      parts.push('Our houses with big prices — click any pin to run its comps, or search a house below');
+      parts.push('Indianapolis · Greenwood / Center Grove — our houses with big prices, click any pin to run its comps, or search a house below');
     }else{
       parts.push('Locating sold houses… big price pins land here. Click any house to run its comps.');
     }
@@ -8463,18 +8463,24 @@ function renderCompMap(opts){
      never snap back the zoom Troy used to separate overlapping tags.
      While geocoding is still landing pins (opts.fitPending) fit now
      but do not stamp, so the final render frames every pin once. */
-  const fitKey = useSeed ? '__seed__' : (compLoadedAddr || '');
+  const fitKey = useSeed ? '__seed_indy__' : (compLoadedAddr || '');
   if(fitKey !== compMapFitAddr && !opts.preserveView) compMapUserMoved = false;
   if(hasPin && bounds.isValid()){
     if(!opts.preserveView && !compMapUserMoved && (opts.fit || fitKey !== compMapFitAddr)){
-      compMap.fitBounds(bounds.pad(0.18), { maxZoom:17, padding:[30,30] });
+      /* Default view = Indianapolis framed south through Greenwood /
+         Center Grove (Troy Dec 17: PropertyReach look, labels inside).
+         NEVER fit the seed pins themselves — they span FL/AL/NC/IN and
+         fitting them zooms out to New York/Toronto with no local labels.
+         The other seed pins still exist; pan/zoom out to reach them. */
+      if(useSeed) compMap.fitBounds([[39.54,-86.34],[39.90,-85.98]], { padding:[10,10] });
+      else compMap.fitBounds(bounds.pad(0.18), { maxZoom:17, padding:[30,30] });
       if(!opts.fitPending) compMapFitAddr = fitKey;
     }
     compMapCentered = true;
   }
-  /* No pins: park on neutral center ONLY before first centering —
+  /* No pins: park on Indianapolis/Greenwood ONLY before first centering —
      clearing for a new search keeps the current view, never jumps. */
-  else if(!compMapCentered){ try{ compMap.setView([39.7684,-86.1581],12); compMapCentered = true; }catch(e){} }
+  else if(!compMapCentered){ try{ compMap.setView([39.70,-86.16],11); compMapCentered = true; }catch(e){} }
 }
 function toggleCompPick(i){
   const r = compRows[i]; if(!r) return;
