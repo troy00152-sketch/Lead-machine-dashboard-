@@ -8250,9 +8250,10 @@ function compMapPriceLabel(amount){
    orange = subject, green = picked comp (in ARV),
    dark green = unpicked comp, amber = pending. Search-map tags reuse this
    same renderer (blue = absentee, orange = other). */
-function priceTagIcon(label, bg){
+function priceTagIcon(label, bg, dx, dy){
+  dx = dx || 0; dy = dy || 0;
   return L.divIcon({ className: '', iconSize: [0, 0], iconAnchor: [0, 0],
-    html: '<div style="transform:translate(-50%,-100%);text-align:center;line-height:1">'
+    html: '<div style="transform:translate(calc(-50% + ' + dx + 'px),calc(-100% + ' + dy + 'px));text-align:center;line-height:1">'
       + '<div style="display:inline-block;background:' + bg + ';color:#fff;font-weight:900;font-size:18px;padding:8px 13px;border-radius:11px;border:2px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.45);white-space:nowrap">' + esc(label) + '</div>'
       + '<div style="width:10px;height:10px;background:' + bg + ';transform:rotate(45deg);margin:-5px auto 0;border-right:2px solid #fff;border-bottom:2px solid #fff"></div>'
       + '</div>' });
@@ -8380,7 +8381,37 @@ function renderCompMap(opts){
     {address:'7122 2nd Ave S, Birmingham, AL 35206', amount:60000, latitude:33.5530679, longitude:-86.7318631, seed:true},
     {address:'1701 Brookhaven Dr, Greenville, NC 27834', amount:240000, latitude:35.6719140, longitude:-77.3621310, seed:true}
   ];
-  const allRows = compRows.concat((typeof compExcludedRows!=='undefined'?compExcludedRows:[]).filter(r=>r&&r.amount>0));
+  /* DEDUPE (Brenda Dec 17 night: 182 pins, ~94 real bubbles overlapping):
+     the same sale arrives in compRows AND compExcludedRows, again as a
+     canonical anchor, and under address variants (St vs Street, with /
+     without city+zip). One house = ONE bubble. Match on normalized
+     street address OR same coords+amount+sale month; keep the best copy
+     (picked > exact > compRows over excluded > photo > coords). The
+     subject itself never pins as its own comp. */
+  const normAddr = (a)=>{
+    let s = String(a || '').toLowerCase().split(',')[0];
+    s = s.replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const suf = {street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',boulevard:'blvd',court:'ct',place:'pl',terrace:'ter',circle:'cir',highway:'hwy',parkway:'pkwy',trail:'trl',north:'n',south:'s',east:'e',west:'w',northeast:'ne',northwest:'nw',southeast:'se',southwest:'sw'};
+    return s.split(' ').map(w=>suf[w]||w).join(' ');
+  };
+  const dedupeRows = (rows)=>{
+    const byAddr = new Map(), bySale = new Map(), out = [];
+    const score = (x)=> (compPicks.indexOf(x.r.address) >= 0 ? 8 : 0) + (x.r.exactMatch ? 4 : 0) + (x.excl ? 0 : 2) + ((x.r.photoUrl || x.r.photo_url) ? 1 : 0) + ((num(x.r.latitude) != null && num(x.r.longitude) != null) ? 1 : 0);
+    rows.forEach(x=>{
+      const ak = normAddr(x.r.address);
+      const sk = (num(x.r.latitude) != null && num(x.r.longitude) != null && x.r.amount > 0)
+        ? num(x.r.latitude).toFixed(5) + ',' + num(x.r.longitude).toFixed(5) + '|' + Math.round(x.r.amount) + '|' + String(x.r.date || '').slice(0, 7) : '';
+      const hit = (ak && byAddr.get(ak)) || (sk && bySale.get(sk)) || null;
+      if(!hit){ out.push(x); if(ak) byAddr.set(ak, x); if(sk) bySale.set(sk, x); return; }
+      if(score(x) > score(hit)){ const i = out.indexOf(hit); if(i >= 0) out[i] = x; if(ak) byAddr.set(ak, x); if(sk) bySale.set(sk, x); }
+    });
+    return out.map(x=>x.r);
+  };
+  const subjKey = normAddr(compLoadedAddr || '');
+  const allRows = dedupeRows(
+    compRows.map(r=>({r:r, excl:false}))
+      .concat((typeof compExcludedRows!=='undefined'?compExcludedRows:[]).filter(r=>r&&r.amount>0).map(r=>({r:r, excl:true})))
+  ).filter(r=>!subjKey || normAddr(r.address) !== subjKey);
   const useSeed = !compRows.length && !compLoadedAddr;
   const pinned = useSeed ? seedPins : allRows.filter(r => num(r.latitude) != null && num(r.longitude) != null);
   const noCoords = useSeed ? 0 : allRows.length - pinned.length;
@@ -8435,12 +8466,28 @@ function renderCompMap(opts){
     m.bindPopup('<div style="font-size:13px;line-height:1.7;color:#182234"><b>' + esc(addr) + '</b><div>Subject property</div>' + compPhotoPopupHtml(subjPhotos, addr, subjLat, subjLng) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(addr, subjLat, subjLng) + lidarLinkHtml(addr, subjLat, subjLng) + truliaLinkHtml(addr) + countyGisLinkHtml(subjLat, subjLng) + '</div></div>', popupOpts);
     compMapMarkers.push(m); bounds.extend([subjLat, subjLng]); hasPin = true;
   }
-  pinned.forEach(r=>{
+  /* Bubble declutter: big tags on near-identical spots fan out on a
+     deterministic spiral (pixel offset only — the marker point stays on
+     the real house, inside the circle; zooming in separates them fully).
+     Picked comps claim the center spot first. */
+  const placedTags = (subjLat != null && subjLng != null) ? [[subjLat, subjLng]] : [];
+  const tagOffset = (r)=>{
+    const la = num(r.latitude), lo = num(r.longitude);
+    let n = 0;
+    placedTags.forEach(p=>{ const dLa = (la - p[0]) * 111320, dLo = (lo - p[1]) * 111320 * Math.cos(la * Math.PI / 180);
+      if(Math.sqrt(dLa*dLa + dLo*dLo) < 160) n++; });
+    placedTags.push([la, lo]);
+    if(!n) return [0, 0];
+    const ring = Math.ceil(Math.sqrt(n)), ang = n * 2.399963; /* golden angle */
+    return [Math.round(Math.cos(ang) * 52 * ring), Math.round(Math.sin(ang) * 34 * ring)];
+  };
+  pinned.slice().sort((a,b)=> (compPicks.indexOf(b.address) >= 0) - (compPicks.indexOf(a.address) >= 0)).forEach(r=>{
     const picked = compPicks.indexOf(r.address) >= 0;
     const status = String(r.status || 'sold').toLowerCase();
     const bg = r.subjectSeed ? '#ff6b1a' : (status === 'pending' ? '#e6a200' : (picked ? '#2ecc71' : '#1e8449'));
     const label = r.subjectSeed ? 'SUBJECT ' + compMapPriceLabel(r.amount) : ((picked ? '⭐ ' : '') + compMapPriceLabel(r.amount));
-    const m = L.marker([num(r.latitude), num(r.longitude)], { icon: priceTagIcon(label, bg), zIndexOffset: picked ? 500 : 0 });
+    const off = r.subjectSeed ? [0,0] : tagOffset(r);
+    const m = L.marker([num(r.latitude), num(r.longitude)], { icon: priceTagIcon(label, bg, off[0], off[1]), zIndexOffset: picked ? 500 : 0 });
     if(compMapCluster) compMapCluster.addLayer(m); else m.addTo(compMap);
     const compPhotos = compPhotoList(num(r.latitude), num(r.longitude), r.photoUrl || r.photo_url || null, r.address);
     m.bindPopup('<div style="font-size:13px;line-height:1.7;min-width:170px;color:#182234">'
