@@ -728,7 +728,7 @@ async function notifySellersSigned(doc, event, token, opts) {
   const troy = await sendNotice(doc, 'troySellersSignedEmail', {
     to: OPERATOR.email,
     subject,
-    body: 'Seller signatures are complete' + (doc.propertyAddress ? ' for ' + doc.propertyAddress : '') + '. Paula has been emailed her one-tap signing link. Signed record attached.',
+    body: 'Seller signatures are complete' + (doc.propertyAddress ? ' for ' + doc.propertyAddress : '') + '. Paula has been emailed her one-tap signing link. Troy — you can also tap for Paula from this same link, one tap: ' + url + ' Signed record attached.',
     attachmentName: 'signed-contract-' + doc.id + '.txt',
     attachmentText: signedContractText(doc),
   }, o.sendImpl, 'troy-sellers-signed-emailed');
