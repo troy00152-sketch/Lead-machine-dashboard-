@@ -140,30 +140,87 @@ async function runBackup(getStore,key,opts){
  return run;
 }
 
+// Restore drill — RESUMABLE + TIMEBOXED (Dec 19 live bug #5: backup hit
+// 35/35 but drill timed out with no progress). Old drill rewrote every
+// record of every store sequentially in ONE call, read every record
+// back, and saved results only at the very end — a 26s function timeout
+// (or the page's 30s abort) lost everything, and the next click restarted
+// at store #1 forever. Now: a time budget like runBackup, progress
+// persisted to the vault after every chunk (intra-store offset included,
+// so one huge store like cc-conversations resumes mid-store), parallel
+// chunk writes, and verification by restored-key count + sha256 of the
+// decrypted payload + deterministic sample read-back instead of a full
+// second pass over every record. Stores already drilled ok against the
+// SAME backup entry are skipped; a newer backup re-drills that store.
 async function restoreDrill(getStore,key,opts){
- opts=opts||{};
+ opts=opts||{};const budgetMs=opts.budgetMs||20000;const chunkSize=opts.chunkSize||25;
+ const start=Date.now();const over=()=>Date.now()-start>budgetMs;
  const manifest=(await getStore(VAULT).get('manifest',{type:'json'}))||[];
  const latest={};
  for(const m of manifest)for(const e of (m.entries||[]))if(e.status==='ok'&&!latest[e.store])latest[e.store]=e;
- const names=(opts.stores||Object.keys(latest)).slice(0,opts.limit||50);
- const results=[];
+ const names=(opts.stores||PROTECTED.filter(s=>latest[s])).slice(0,opts.limit||50);
+ let state=null;try{state=await getStore(VAULT).get('drill-progress',{type:'json'});}catch(e){}
+ if(!state||typeof state!=='object'||!state.results)state={startedAt:new Date().toISOString(),results:{},partial:null};
+ let progressed=false;
+ const save=async()=>{
+  const results=names.map(n=>state.results[n]||{store:n,status:'pending'});
+  const drill={at:new Date().toISOString(),startedAt:state.startedAt,results,
+   passed:results.filter(r=>r.status==='ok').length,total:names.length,
+   complete:names.length>0&&results.every(r=>r.status==='ok'),
+   partial:state.partial?{store:state.partial.store,written:state.partial.offset,records:state.partial.total}:null};
+  await getStore(VAULT).setJSON('drill-progress',state);
+  let drills=[];try{drills=(await getStore(VAULT).get('drills',{type:'json'}))||[];}catch(e){}
+  // Keep ONE rolling entry for this cycle until it completes, then it
+  // becomes history; a fresh cycle (newer backups) starts a new entry.
+  if(drills[0]&&drills[0].startedAt===state.startedAt)drills[0]=drill;else drills.unshift(drill);
+  await getStore(VAULT).setJSON('drills',drills.slice(0,30));
+  return drill;
+ };
  for(const name of names){
-  const e=latest[name];if(!e){results.push({store:name,status:'no-backup'});continue;}
+  const e=latest[name];
+  if(!e){state.results[name]={store:name,status:'no-backup'};continue;}
+  const prev=state.results[name];
+  if(prev&&prev.status==='ok'&&prev.backupAt===e.at&&prev.sha256===e.sha256)continue;
+  if(over()&&progressed)break; // always make some progress per call
   try{
    const saved=await getStore(VAULT).get('backup/'+e.at.slice(0,10)+'/'+name,{type:'json'});
+   if(!saved||!saved.enc)throw new Error('backup payload missing in vault');
    const plain=decrypt(saved.enc,key);
+   const shaOk=sha256(plain)===e.sha256;
    const parsed=JSON.parse(plain.toString('utf8'));
+   const records=parsed.records||[];
    const target=getStore('cc-restore-test-'+name);
-   for(const r of parsed.records)await target.set(r.key,Buffer.from(r.value,'base64'));
-   const back=await readStoreRecords(target);
-   const ok=back.length===parsed.records.length&&sha256(plain)===e.sha256;
-   results.push({store:name,status:ok?'ok':'mismatch',records:parsed.records.length,restored:back.length,sha256Match:sha256(plain)===e.sha256});
-  }catch(err){results.push({store:name,status:'failed',error:String(err&&err.message||err).slice(0,200)});}
+   let offset=(state.partial&&state.partial.store===name&&state.partial.backupAt===e.at&&state.partial.sha256===e.sha256)
+    ?Math.min(state.partial.offset||0,records.length):0;
+   while(offset<records.length){
+    const chunk=records.slice(offset,offset+chunkSize);
+    await Promise.all(chunk.map(r=>target.set(r.key,Buffer.from(r.value,'base64'))));
+    offset+=chunk.length;progressed=true;
+    state.partial={store:name,offset,total:records.length,backupAt:e.at,sha256:e.sha256};
+    if(offset<records.length&&over())return save();
+   }
+   // Verify: restored key count + payload checksum + sample content.
+   const listed=await target.list();
+   const restored=((listed&&listed.blobs)||[]).length;
+   let sampleOk=true;
+   const idx=[...new Set([0,Math.floor(records.length/2),records.length-1].filter(i=>i>=0&&i<records.length))];
+   for(const i of idx){
+    const v=await target.get(records[i].key,{type:'arrayBuffer'});
+    if(!v||Buffer.from(v).toString('base64')!==records[i].value){sampleOk=false;break;}
+   }
+   const ok=shaOk&&sampleOk&&restored>=records.length;
+   state.results[name]={store:name,status:ok?'ok':'mismatch',records:records.length,restored,
+    sha256Match:shaOk,sampleMatch:sampleOk,backupAt:e.at,sha256:e.sha256,at:new Date().toISOString()};
+   if(state.partial&&state.partial.store===name)state.partial=null;
+   await save(); // progress survives a timeout after this store
+  }catch(err){
+   state.results[name]={store:name,status:'failed',backupAt:e.at,sha256:e.sha256,
+    error:String(err&&err.message||err).slice(0,200),at:new Date().toISOString()};
+   if(state.partial&&state.partial.store===name)state.partial=null;
+   await save();
+  }
  }
- const drill={at:new Date().toISOString(),results,passed:results.filter(r=>r.status==='ok').length,total:results.length};
- let drills=[];try{drills=(await getStore(VAULT).get('drills',{type:'json'}))||[];}catch(e){}
- drills.unshift(drill);await getStore(VAULT).setJSON('drills',drills.slice(0,30));
- return drill;
+ return save();
 }
 
 function statusSummary(manifest,drills,keyPresent){
@@ -241,7 +298,9 @@ exports.handler=async(event)=>{
   }
   if(action==='drill'){
    const drill=await restoreDrill(getStore,key,{});
-   return json(200,{drill,note:'Restored into cc-restore-test-* stores only. Production untouched.'});
+   return json(200,{drill,note:drill.complete
+    ?'Restore drill complete: every store restored into cc-restore-test-* only, counts + checksums verified. Production untouched.'
+    :'Partial drill (time budget) — progress saved in vault; run again to resume where it stopped. Test stores only, production untouched.'});
   }
   if(action==='download'){
    const manifest=(await getStore(VAULT).get('manifest',{type:'json'}))||[];

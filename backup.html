@@ -29,7 +29,7 @@ async function load(){$('stores').innerHTML='Loading…';
  $('cards').innerHTML=[['Encryption key',d.keyConfigured?'Configured':'NOT SET',d.keyConfigured?'ok':'bad'],
  ['Protected stores',d.protectedStores+' / '+d.totalProtected,''],
  ['Last backup run',d.lastRun?new Date(d.lastRun.at).toLocaleString():'Never',d.lastRun?'':'warn'],
- ['Restore drill',d.lastDrill?d.lastDrill.passed+'/'+d.lastDrill.total+' passed':'Not run yet',d.lastDrill?'ok':'warn'],
+ ['Restore drill',d.lastDrill?d.lastDrill.passed+'/'+d.lastDrill.total+' passed'+(d.lastDrill.complete?'':' (partial — run again to resume)'):'Not run yet',d.lastDrill&&d.lastDrill.complete?'ok':'warn'],
  ['Retention',d.retentionDays+' days',''],['Vault',d.vault,'']]
  .map(x=>'<div class="card"><div class="muted">'+x[0]+'</div><div class="big '+x[2]+'">'+esc(x[1])+'</div></div>').join('');
  $('stores').innerHTML=(d.warning?'<p class="warn">'+esc(d.warning)+'</p>':'')+'<table><tr><th>Store</th><th>Tier</th><th>What</th><th>Last backup</th><th>Records</th></tr>'+
@@ -38,9 +38,19 @@ async function load(){$('stores').innerHTML='Loading…';
   (d.history||[]).map(h=>'<div>'+new Date(h.at).toLocaleString()+' — '+h.done+'/'+h.total+(h.complete?' complete':' partial')+'</div>').join('');
  }catch(e){renderError(e.message);}}
 async function act(a){$('out').textContent='Working…';
- try{const d=await fetchJSON('/.netlify/functions/cc-backup?action='+a,{method:'POST'},30000);
- $('out').textContent=JSON.stringify(d,null,2);}
- catch(e){$('out').textContent='Failed: '+e.message;}
+ // Backup + drill are resumable/timeboxed server-side: keep calling
+ // until complete so one click finishes the cycle (progress is saved
+ // in the vault each round, so even a closed tab loses nothing).
+ try{let d=null;
+  for(let round=1;round<=40;round++){
+   d=await fetchJSON('/.netlify/functions/cc-backup?action='+a,{method:'POST'},30000);
+   const prog=a==='drill'&&d.drill?d.drill.passed+'/'+d.drill.total+' stores verified'+(d.drill.partial?' · writing '+d.drill.partial.store+' '+d.drill.partial.written+'/'+d.drill.partial.records:'')
+    :a==='run'&&d.run?d.run.done+'/'+d.run.total+' stores backed up':'';
+   $('out').textContent='Round '+round+(prog?' — '+prog:'')+'\n'+JSON.stringify(d,null,2);
+   const done=a==='drill'?d.drill&&d.drill.complete:a==='run'?d.run&&d.run.complete:true;
+   if(done||d.error)break;
+  }}
+ catch(e){$('out').textContent='Failed: '+e.message+' (progress saved — run again to resume)';}
  load();}
 load();
 </script></body></html>

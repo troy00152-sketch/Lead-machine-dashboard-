@@ -102,5 +102,34 @@ function fakeStore(){const m=new Map();return{
   assert(!/n=>blobs\.getStore\(n\)/.test(src),'no bare getStore left');
   const wrap=require('fs').readFileSync(__dirname+'/netlify/functions/cc-backup-scheduled.js','utf8');
   assert(/runNightlyBackup\(event\)/.test(wrap),'wrapper passes scheduler event');});
+ // Dec 19 live bug #5: backup 35/35, drill timed out, NO progress —
+ // old drill did every store/record in one call and saved only at the
+ // end, so each click restarted at store #1. Drill must be resumable:
+ // timeboxed, progress persisted per chunk (intra-store offset), and a
+ // later call resumes instead of rewriting from zero.
+ const stores2={};let writes=0;
+ const getStore2=name=>stores2[name]||(stores2[name]=(()=>{const s=fakeStore();const orig=s.set;
+  s.set=async(k,v)=>{if(name.startsWith('cc-restore-test-')){writes++;await new Promise(r=>setTimeout(r,3));}return orig(k,v);};return s;})());
+ for(let i=0;i<30;i++)await getStore2('cc-conversations').setJSON('thread:'+i,{i,msgs:['x'.repeat(50)]});
+ await getStore2('cc-enrollments').setJSON('c1',{phone:'3175550100'});
+ await B.runBackup(getStore2,key,{stores:['cc-conversations','cc-enrollments']});
+ const d1=await B.restoreDrill(getStore2,key,{budgetMs:1,chunkSize:5});
+ t('drill: timeboxed partial saves progress, total is all stores',()=>{
+  assert.strictEqual(d1.complete,false);assert.strictEqual(d1.total,2);
+  assert(d1.partial&&d1.partial.store==='cc-conversations'&&d1.partial.written===5,JSON.stringify(d1.partial));});
+ const prog=await getStore2(B.VAULT).get('drill-progress',{type:'json'});
+ t('drill: progress persisted in vault for resume',()=>{
+  assert(prog&&prog.partial&&prog.partial.offset===5);});
+ let dLast=d1,rounds=1;
+ while(!dLast.complete&&rounds<20){dLast=await B.restoreDrill(getStore2,key,{budgetMs:1,chunkSize:5});rounds++;}
+ t('drill: repeated calls resume and complete, no rewrite from zero',()=>{
+  assert.strictEqual(dLast.complete,true);assert.strictEqual(dLast.passed,2);
+  assert.strictEqual(writes,31,'each record written exactly once across resumes, got '+writes);
+  assert(stores2['cc-restore-test-cc-conversations']._m.size===30);});
+ const dAgain=await B.restoreDrill(getStore2,key,{budgetMs:1,chunkSize:5});
+ t('drill: already-verified stores skipped on re-run',()=>{
+  assert.strictEqual(dAgain.complete,true);assert.strictEqual(writes,31);});
+ t('page: drill auto-continues rounds until complete',()=>{
+  assert(/round<=40/.test(html)&&/d\.drill\.complete/.test(html));});
  console.log('backup-phase1',n+'/'+n);
 })().catch(e=>{console.error(e);process.exit(1);});
