@@ -7,10 +7,11 @@
 <title>Conversations — Direct Property Buyers</title>
 <style>
   :root{
-    --bg:#0d1117; --bg2:#131a24; --panel:#161e2b; --panel2:#1c2536;
-    --line:#26314a; --text:#e8edf5; --muted:#8b96ad; --muted2:#5d6a84;
-    --accent:#ff6b1a; --accent2:#ff8c42; --green:#2ecc71; --red:#e74c3c;
-    --blue:#3498db; --chip:#223052;
+    /* Elite luxury dark enterprise tokens (Dec 19, 2026 — Troy) */
+    --bg:#0B1220; --bg2:#101a2c; --panel:#151E2D; --panel2:#1B2638;
+    --line:#263650; --text:#F8FAFC; --muted:#94A3B8; --muted2:#64748B;
+    --accent:#3987FF; --accent2:#20D5E8; --green:#16C784; --red:#F43F5E;
+    --blue:#3987FF; --chip:#1B2638; --gold:#D6AD60;
     --hl-out:#006a5c; --hl-in:#e3e4e9; --hl-bg:#ebf3f6; --hl-in-text:#23262b;
     --radius:10px;
   }
@@ -614,6 +615,25 @@
     .topbar .back{margin-left:0}
     img,select,input,textarea{max-width:100%}
   }
+
+  /* ---- Elite Single-Line Dialer (Dec 19, 2026) ---- */
+  .dialer-pod{background:linear-gradient(160deg,rgba(27,38,56,.92),rgba(11,18,32,.96));border:1px solid #263650;border-radius:16px;box-shadow:0 18px 44px rgba(0,0,0,.45);backdrop-filter:blur(8px)}
+  .dial-keypad-wrap{background:rgba(21,30,45,.97);border:1px solid #263650;border-radius:16px;box-shadow:0 18px 44px rgba(0,0,0,.5)}
+  .keypad .btn{padding:16px 0;font-size:19px;border-radius:12px;background:#1B2638}
+  .keypad .btn:hover{border-color:#20D5E8;color:#20D5E8}
+  #dialNumber{font-size:19px;font-weight:700;letter-spacing:.04em;text-align:center}
+  .call-box{border-color:rgba(22,199,132,.55);background:rgba(22,199,132,.08);border-radius:14px}
+  .elite-single{margin-top:12px;border-top:1px solid #263650;padding-top:12px}
+  .es-head{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.es-status{color:#20D5E8;font-weight:700}
+  .es-gate{font-size:12.5px;border:1px solid #263650;border-radius:9px;padding:7px 10px;margin:9px 0;color:#94A3B8}
+  .es-gate.ok{border-color:rgba(22,199,132,.5);color:#7ee8c3}.es-gate.blocked{border-color:rgba(244,63,94,.6);color:#fda4af}
+  .es-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:11px}
+  .es-grid h4{font-size:12px;color:#D6AD60;text-transform:uppercase;letter-spacing:.05em;margin-bottom:7px}
+  .es-fact{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:4px 0;border-bottom:1px solid rgba(38,54,80,.6)}
+  .es-fact span{color:#94A3B8}.es-note{color:#94A3B8;font-size:12.5px;line-height:1.5;margin:7px 0}
+  .es-rec{background:rgba(214,173,96,.12);border:1px solid #D6AD60;border-radius:9px;padding:9px;font-size:13px}
+  .es-btns{display:flex;gap:7px;flex-wrap:wrap}.es-btns button{background:#1B2638;border:1px solid #263650;color:#F8FAFC;border-radius:9px;padding:8px 11px;font-weight:700;cursor:pointer}
+  .es-btns button:hover{border-color:#20D5E8}
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />
@@ -9831,5 +9851,5 @@ if (typeof document !== 'undefined' && document.readyState === 'loading') {
   });
 })();
 </script>
-</body>
+<script src="/assets/elite-single-dialer.js" defer></script></body>
 </html>
