@@ -85,6 +85,7 @@ const { classifyInbound, isOptOut, isHardOptOut, isListed, contactIsDnd, contact
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
+const { memoryContextLines } = require('./memory');
 const { getOfferSlots, getBookableSlots, getDaySlots, getMonthSlots, getSyntheticDaySlots, getSyntheticMonthSlots, verifySyntheticDatePick, resolveNamedDay, resolveDayFromHistory, findBareTimePickSlot, buildInSchedulePickSlot, resolveNamedMonth, resolveSchedulingMonth, hasSchedulingMonthIntent, findDatePick, findInboundPickSlot, displayTimeZoneFor, tzShortName, relabelSlots, resolveAvailabilityWindow, resolveWindowFromHistory, getWindowSlots, formatOfferQuestion, ashleyLabel, formatSlot, parseCounterTimes, findCounterTimeSlot, inWindowHour24, etDateParts, matchOfferedPick, resolveDaypartWindow, spreadWindowSlots, sellerChoseSlot } = require('./booking');
 const { ensureLeadOpportunity } = require('./pipeline');
 const wf = require('./wordfilter');
@@ -2313,6 +2314,8 @@ function createHandler(deps) {
       extraNote += ` The seller's message matches a vetted objection ("${objection.trigger}"). Approved wording — adapt it to plain, spam-safe language, keeping the meaning: "${objection.reply}"`;
     }
 
+    const memLines = memoryContextLines(history);
+    if (memLines) extraNote += (extraNote ? '\n' : '') + memLines;
     const system = buildSystemPrompt({ contact, ballpark, slots, extraNote: extraNote || undefined, tzName, persona: config.botPersona });
     const messages = history
       .filter((m) => m.body)
