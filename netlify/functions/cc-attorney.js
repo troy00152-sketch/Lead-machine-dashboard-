@@ -73,12 +73,19 @@ const COMPLIANCE=['Marketing property vs equitable interest — never market a p
 const SECTIONS12=['Legal Command Dashboard','Ask Legal AI','Contract Analyzer','Contract Generator','National Law Research','Wholesaling Compliance','Legal Risk Center','Legal Updates','Attorney Review Center','Legal Document Vault','Legal Reports','System Settings'];
 const STRUCTURES=['Assignment of purchase contract','Double closing','Marketing equitable interest','Cash purchase / resale','Seller finance / subject-to (attorney review)'];
 const TEMPLATES=[
+ // Phase 2 registry fields added below per record (honest nulls).
  {name:'Purchase agreements (state templates)',where:'/contracts.html',status:'Existing Troy-approved CC templates — big bold numbered look, approved Dec 15 2026'},
  {name:'Assignment agreement',where:'/contracts.html',status:'Existing Troy-approved CC template — total price only, $749 admin line, no seller name to buyer'},
  {name:'Price addendum',where:'/contracts.html',status:'Existing CC addendum send panel — email or text, legal rendered'},
  {name:'Letters of intent',where:'/conversations.html',status:'Existing in-thread LOI flow — Troy sees exact text + go before send'},
  {name:'Alabama disclosures (Act 2023-201)',where:'/contracts.html',status:'Troy verbatim language — formatting only, never rewritten'},
  {name:'Seller / buyer disclosures, notices, closing instructions',where:null,status:'NO attorney-reviewed template on file — ATTORNEY REVIEW REQUIRED before generation. Not invented here.'}];
+
+for(const t of TEMPLATES){Object.assign(t,{id:t.name.toLowerCase().replace(/[^a-z0-9]+/g,'-').slice(0,40),
+  state:t.name.startsWith('Alabama')?'AL':null,docType:t.name,version:'existing CC version',
+  attorneyReviewer:null,attorneyJurisdiction:null,approvalStatus:'NOT attorney-approved',
+  approvalDate:null,lastReviewDate:null,effectiveDate:null,changeHistory:[],
+  kind:/NO attorney-reviewed/.test(t.status)?'missing':'existing-template'});}
 const CHECKS=[
  {id:'emd',label:'Earnest money provision',re:/earnest money|emd|deposit/i,risk:'MEDIUM',missing:'No earnest money amount/holder/deadline found — flag for attorney review.'},
  {id:'closing',label:'Closing deadline',re:/closing date|close on or before|closing shall/i,risk:'HIGH',missing:'No closing deadline found.'},
@@ -156,10 +163,10 @@ function reviewContract(text,state,docType){
     else{unusual.push({label:'Assignment PROHIBITED language',language:snippet(t,/may not assign|assignment prohibited|not assignable/i),risk:'HIGH'});score+=3;}}
   if(/time is of the essence/i.test(t)){unusual.push({label:'Time-of-essence deadline',language:snippet(t,/time is of the essence/i),risk:'MEDIUM'});score+=2;}
   if(/waiv/i.test(t)){unusual.push({label:'Waiver language',language:snippet(t,/waiv/i),risk:'MEDIUM'});score+=2;}
-  const level=!t.trim()?'ATTORNEY REVIEW REQUIRED':score>=7?'ATTORNEY REVIEW REQUIRED':score>=4?'HIGH RISK':score>=2?'MEDIUM RISK':'LOW RISK';
+  let level=!t.trim()?'ATTORNEY REVIEW REQUIRED':score>=7?'ATTORNEY REVIEW REQUIRED':score>=4?'HIGH RISK':score>=2?'MEDIUM RISK':'LOW RISK';
   const dates=[...t.matchAll(/\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}\b|\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/g)].slice(0,20).map(m=>m[0]);
   const money=[...t.matchAll(/\$\s?[\d,]+(?:\.\d{2})?/g)].slice(0,20).map(m=>m[0]);
-  const missing=findings.filter(f=>!f.found);
+  const missing=findings.filter(f=>!f.found);const advanced=advancedReview(t);const entities=extractEntities(t);for(const f of findings)if(f.language){const i=t.replace(/\s+/g,' ').indexOf(String(f.language).slice(0,40));f.page=i>=0?pageOf(t,i):null;}for(const a of advanced)if(a.id==='conflicting-dates')score+=2;/* sig/initials flagged in advanced list; presence scan cannot prove execution, so no score change */if(t.trim())level=score>=7?'ATTORNEY REVIEW REQUIRED':score>=4?'HIGH RISK':score>=2?'MEDIUM RISK':'LOW RISK';
   return {executiveSummary:DOC_TYPES[type]+' scan: '+findings.filter(f=>f.found).length+' provisions found, '+missing.length+' missing/flagged, '+unusual.length+' unusual-language flags. Presence is not enforceability; this is not a validity opinion.',
     importantDates:dates,financialExposure:money,
     buyerObligations:findings.filter(f=>/earnest|closing|price|inspection/i.test(f.label)).map(f=>f.label+': '+(f.found?'present — verify exact terms':'MISSING/flagged')),
@@ -167,8 +174,126 @@ function reviewContract(text,state,docType){
     unfavorable:unusual,missingProvisions:missing,conflictingLanguage:/not assignable|may not assign/i.test(t)&&/assign/i.test(t)?['Assignment language and an assignment restriction both appear — attorney must reconcile which controls.']:[],
     complianceConcerns:missing.map(f=>f.label+' — '+(f.note||'attorney review')),
     attorneyQuestions:missing.map(f=>'Confirm: '+f.label.toLowerCase()+' requirement and cure language.').concat(unusual.map(u=>'Review unusual language: '+u.label)),
-    state:state||null,docType:type,docTypeLabel:DOC_TYPES[type],docTypeSource:selected?'selected':'auto-detected',level,score,findings,unusual,disclaimer:DISCLAIMER,
+    advanced,entities,state:state||null,docType:type,docTypeLabel:DOC_TYPES[type],docTypeSource:selected?'selected':'auto-detected',level,score,findings,unusual,disclaimer:DISCLAIMER,
     note:'Deterministic '+DOC_TYPES[type].toLowerCase()+' scan of the exact uploaded text. Presence ≠ enforceable. Missing/unusual = attorney review, not a legal conclusion.'};}
+
+// ===== PHASE 2 (Troy Dec 19 2026): structured research DB, registry,
+// advanced review, deal risk, source monitor, QC counts. Honest rules:
+// a topic is VERIFIED only with a recorded official citation checked
+// Dec 19 2026; everything else is RESEARCH NEEDED with the official
+// portal linked. Selectable != verified. No invented approvals/law.
+const RESEARCH_TOPICS=['Wholesaling law','Assignment restrictions','Equitable-interest marketing','Disclosure requirements','Licensing requirements','Double closings','Purchase agreements','Earnest money','Advertising regulations','Consumer protection','State contract requirements'];
+const VERIFIED_RULES=[
+ {state:'FL',topic:'Licensing requirements',citation:'Fla. Stat. ch. 475 (real estate brokers/sales associates)',url:'http://www.leg.state.fl.us/statutes/',summary:'Florida real estate licensing is governed by ch. 475, administered by DBPR/FREC. Whether specific wholesaling activity requires a license is fact-specific — attorney review.',effectiveDate:null,lastVerified:'2026-12-19'},
+ {state:'IN',topic:'Disclosure requirements',citation:'Ind. Code 32-21-5 (residential seller disclosure)',url:'https://iga.in.gov/laws/',summary:'Indiana residential seller disclosure duties are in IC 32-21-5. Exemptions and form specifics must be read in the statute / confirmed by counsel.',effectiveDate:null,lastVerified:'2026-12-19'},
+ {state:'IN',topic:'Licensing requirements',citation:'Ind. Code 25-34.1 (real estate brokers)',url:'https://iga.in.gov/laws/',summary:'Indiana real estate broker licensing is in IC 25-34.1, administered by the Real Estate Commission (PLA).',effectiveDate:null,lastVerified:'2026-12-19'},
+ {state:'OH',topic:'Licensing requirements',citation:'Ohio Rev. Code ch. 4735 (real estate brokers)',url:'https://codes.ohio.gov/ohio-revised-code',summary:'Ohio real estate licensing is in ORC ch. 4735. Wholesaling/assignment marketing against licensing lines is fact-specific — attorney review.',effectiveDate:null,lastVerified:'2026-12-19'},
+ {state:'OH',topic:'Disclosure requirements',citation:'Ohio Rev. Code 5302.30 (residential property disclosure)',url:'https://codes.ohio.gov/ohio-revised-code',summary:'Ohio residential property disclosure form duty is in ORC 5302.30, with statutory exemptions to confirm.',effectiveDate:null,lastVerified:'2026-12-19'},
+ {state:'CT',topic:'Licensing requirements',citation:'Conn. Gen. Stat. ch. 392 (real estate brokers/salespersons)',url:'https://www.cga.ct.gov/current/pub/titles.htm',summary:'Connecticut real estate licensing is in CGS ch. 392, administered by DCP.',effectiveDate:null,lastVerified:'2026-12-19'},
+ {state:'CT',topic:'Disclosure requirements',citation:'Conn. Gen. Stat. 20-327b (residential condition report)',url:'https://www.cga.ct.gov/current/pub/titles.htm',summary:'Connecticut residential property condition disclosure report duty is in CGS 20-327b; exemptions to confirm.',effectiveDate:null,lastVerified:'2026-12-19'},
+ {state:'AL',topic:'Wholesaling law',citation:'Alabama Act 2023-201 (wholesaling disclosures)',url:'https://arec.alabama.gov/',summary:'Alabama Act 2023-201 wholesaling disclosure language is in CC templates verbatim (Troy-approved formatting only, never rewritten). Closing-attorney sign-off required on locked Alabama deals.',effectiveDate:null,lastVerified:'2026-12-19'},
+ {state:'AL',topic:'Disclosure requirements',citation:'Alabama Act 2023-201',url:'https://arec.alabama.gov/',summary:'See wholesaling entry — verbatim Act 2023-201 disclosures in CC; do not paraphrase into contracts.',effectiveDate:null,lastVerified:'2026-12-19'}];
+function researchDb(){
+  const rows=[];
+  for(const code of Object.keys(STATES)){
+    for(const topic of RESEARCH_TOPICS){
+      const v=VERIFIED_RULES.find(r=>r.state===code&&r.topic===topic);
+      if(v)rows.push({state:code,topic,citation:v.citation,sourceUrl:v.url,summary:v.summary,effectiveDate:v.effectiveDate,lastVerified:v.lastVerified,researchStatus:'VERIFIED',attorneyReviewStatus:'Not attorney-reviewed'});
+      else rows.push({state:code,topic,citation:null,sourceUrl:STATES[code].sources[0].url,summary:'RESEARCH NEEDED — '+topic+' for '+STATES[code].name+' not yet verified against the official source. Never cross-apply another state.',effectiveDate:null,lastVerified:null,researchStatus:'RESEARCH NEEDED',attorneyReviewStatus:'Attorney review required before relying'});
+    }
+  }
+  return rows;
+}
+function qcCounts(docs,registry){
+  const db=researchDb();const verified=db.filter(r=>r.researchStatus==='VERIFIED');
+  const cutoff=Date.now()-180*864e5;
+  return {statesSelectable:Object.keys(STATES).length,
+    statesVerifiedDetail:Object.keys(STATES).filter(k=>STATES[k].verified).length,
+    topicsTotal:db.length,verifiedTopics:verified.length,
+    researchNeeded:db.length-verified.length,
+    sourcesChecked:new Set(verified.map(r=>r.sourceUrl)).size,
+    outdatedSources:verified.filter(r=>!r.lastVerified||new Date(r.lastVerified).getTime()<cutoff).length,
+    templatesTotal:TEMPLATES.length,
+    attorneyApprovedTemplates:(registry||[]).filter(r=>r.approvalStatus==='Attorney approved').length,
+    documentsProcessed:(docs||[]).filter(d=>d.extractionStatus==='extracted').length,
+    documentsFailedExtraction:(docs||[]).filter(d=>d.extractionStatus==='failed').length,
+    documentsInVault:(docs||[]).length};
+}
+function pageOf(text,index){const before=String(text||'').slice(0,index+60);const m=[...before.matchAll(/\[Page (\d+)\]/g)];return m.length?Number(m[m.length-1][1]):null;}
+function advancedReview(text){
+  const t=String(text||'');const out=[];
+  const sig=/signature|signed:|sign here|\/s\//i.test(t);
+  out.push({id:'signatures',label:'Signatures',found:sig,risk:sig?'LOW':'HIGH',language:snippet(t,/signature|signed:|\/s\//i),note:sig?'Signature language present — verify every party actually signed (scan cannot prove a signature).':'No signature language found — missing signatures block closing.'});
+  const ini=/initial/i.test(t);
+  out.push({id:'initials',label:'Initials',found:ini,risk:ini?'LOW':'MEDIUM',language:snippet(t,/initial/i),note:ini?'Initials language present — verify each page/change initialed.':'No initials language found.'});
+  const closingDates=[...t.matchAll(/closing[^.]{0,60}?((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}|\d{1,2}\/\d{1,2}\/\d{2,4})/gi)].map(m=>m[1]);
+  const uniq=[...new Set(closingDates)];
+  if(uniq.length>1)out.push({id:'conflicting-dates',label:'Conflicting closing dates',found:false,risk:'HIGH',language:uniq.join(' vs '),note:'More than one closing date appears — attorney must reconcile which controls.'});
+  const exhibits=[...t.matchAll(/exhibit\s+([A-Z0-9]+)|addendum\s+([A-Z0-9]+)/gi)].map(m=>(m[1]||m[2]));
+  if(exhibits.length)out.push({id:'exhibits',label:'Exhibits/addendums referenced',found:true,risk:'MEDIUM',language:'Referenced: '+[...new Set(exhibits)].join(', '),note:'Verify every referenced exhibit/addendum is attached and signed — missing exhibits are a closing risk.'});
+  const liab=snippet(t,/indemnif|hold harmless|liable|liability/i);
+  if(liab)out.push({id:'liability',label:'Liability / indemnity language',found:true,risk:'MEDIUM',language:liab,note:'Unusual liability provisions need attorney review before signing.'});
+  const term=snippet(t,/terminat[^.]{0,120}/i);
+  out.push({id:'termination-rights',label:'Termination rights clarity',found:!!term,risk:term?'LOW':'MEDIUM',language:term,note:term?'Termination language present — verify who can terminate, when, and EMD consequence.':'Unclear/absent termination rights.'});
+  return out;
+}
+function extractEntities(text){
+  const t=String(text||'');
+  return {addresses:[...new Set([...t.matchAll(/\b\d{2,6}\s+[A-Z][A-Za-z0-9. ]{2,40}?\b(?:St|Street|Ave|Avenue|Rd|Road|Ln|Lane|Dr|Drive|Blvd|Ct|Court|Pl|Place)\b/g)].map(m=>m[0].trim()))].slice(0,10),
+    prices:[...new Set([...t.matchAll(/\$\s?[\d,]+(?:\.\d{2})?/g)].map(m=>m[0]))].slice(0,15),
+    dates:[...new Set([...t.matchAll(/\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}\b|\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/g)].map(m=>m[0]))].slice(0,15),
+    parties:[...new Set([...t.matchAll(/(?:Seller|Buyer|Assignor|Assignee)\s*[:\-]\s*([A-Z][A-Za-z .,&-]{2,50})/g)].map(m=>m[1].trim()))].slice(0,10)};
+}
+function dealRisk(deal){
+  const d=deal||{};const flags=[];let score=0;
+  const add=(risk,issue,why)=>{flags.push({risk,issue,why});score+=risk==='HIGH'?3:risk==='MEDIUM'?2:1;};
+  const st=String(d.state||'').toUpperCase();
+  if(!STATES[st])add('HIGH','Property state unknown','Legal rules are state-specific; no risk opinion without jurisdiction.');
+  else if(!STATES[st].verified)add('MEDIUM',STATES[st].name+' wholesaling specifics RESEARCH NEEDED','Licensed '+STATES[st].name+' attorney review required; never cross-apply.');
+  if(!d.address)add('MEDIUM','No property address on deal record','Cannot tie documents/legal description to the property.');
+  if(!d.seller)add('MEDIUM','Seller not identified','Authority to sell / signatures cannot be verified.');
+  if(d.stage==='under-contract'||d.underContract){
+    if(!d.buyer)add('MEDIUM','No buyer/assignee identified','Assignment cannot close without an identified assignee.');
+    if(d.emdStatus!=='confirmed at title')add('HIGH','EMD not confirmed at title','EMD status: '+(d.emdStatus||'not recorded')+' — verify amount, holder, deadline, refund terms.');
+    if(!d.closingDate)add('HIGH','No closing date recorded','Deadline risk cannot be managed.');
+    else{const days=Math.round((new Date(d.closingDate)-Date.now())/864e5);
+      if(days<0)add('HIGH','Closing date passed ('+d.closingDate+')','Extension/amendment or termination decision needed now.');
+      else if(days<=7)add('MEDIUM','Closing within '+days+' day(s) ('+d.closingDate+')','Title commitment, signatures, funds must be confirmed.');}
+    const docs=Array.isArray(d.documents)?d.documents:[];
+    if(!docs.length)add('MEDIUM','No contract documents linked in Vault','Run Contract Analyzer on purchase + assignment and save to Vault.');
+    for(const doc of docs)if(doc.risk&&/HIGH|ATTORNEY/.test(doc.risk))add('HIGH','Document flagged '+doc.risk+': '+(doc.type||'document'),'Attorney review before closing.');
+  }
+  const level=score>=7?'ATTORNEY REVIEW REQUIRED':score>=4?'HIGH RISK':score>=2?'MEDIUM RISK':'LOW RISK';
+  return {deal:{address:d.address||null,state:st||null,stage:d.stage||null,closingDate:d.closingDate||null,emdStatus:d.emdStatus||null},
+    level,score,flags,affectedTemplates:TEMPLATES.filter(t=>!t.state||t.state===st).map(t=>t.name),
+    nextSteps:flags.map(f=>f.issue),disclaimer:DISCLAIMER,
+    note:'Deterministic deal-record risk scan. Missing data is flagged, never filled in. Not a legal opinion.'};
+}
+async function monitorCheck(store,codes){
+  const prev=(await readJson(store,'monitor'))||{hashes:{},alerts:[]};
+  const crypto=require('crypto');const results=[];
+  for(const code of codes){
+    const st=STATES[code];if(!st){results.push({state:code,status:'unknown-state'});continue;}
+    const url=st.sources[0].url;
+    try{
+      const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),8000);
+      const r=await fetch(url,{signal:ctl.signal,headers:{'User-Agent':'CommandCenter-LegalMonitor/1.0'}});clearTimeout(timer);
+      const body=await r.text();
+      const hash=crypto.createHash('sha256').update(body).digest('hex').slice(0,16);
+      const before=prev.hashes[code];
+      const status=!r.ok?'unreachable':!before?'baseline-recorded':before===hash?'unchanged':'CHANGED — attorney review';
+      results.push({state:code,url,httpStatus:r.status,status,checkedAt:new Date().toISOString(),
+        affectedTemplates:status.startsWith('CHANGED')?TEMPLATES.filter(t=>!t.state||t.state===code).map(t=>t.name):[]});
+      if(r.ok)prev.hashes[code]=hash;
+      if(status.startsWith('CHANGED'))prev.alerts.unshift({state:code,url,at:new Date().toISOString(),note:'Official source content changed since last check. Flag templates for attorney review — never auto-modify approved templates.'});
+    }catch(e){results.push({state:code,url,status:'unreachable',error:String(e&&e.message||e).slice(0,120),checkedAt:new Date().toISOString(),affectedTemplates:[]});}
+  }
+  prev.alerts=prev.alerts.slice(0,100);prev.lastCheck=new Date().toISOString();
+  await store.setJSON('monitor',prev);
+  return {results,alerts:prev.alerts.slice(0,20),lastCheck:prev.lastCheck,
+    note:'Manual official-source check (content hash). Automatic scheduled monitoring is NOT configured — run this check; changes flag for attorney review, templates are never auto-modified.'};
+}
+
 function makeStore(event){if(!blobs)throw new Error('@netlify/blobs unavailable');try{if(blobs.connectLambda)blobs.connectLambda(event);}catch(e){}return blobs.getStore(STORE);}
 async function readJson(s,k){try{const v=await s.get(k,{type:'json'});return v&&typeof v==='object'?v:null;}catch(e){return null;}}
 exports.handler=async(event)=>{
@@ -178,10 +303,10 @@ exports.handler=async(event)=>{
   const q=event.queryStringParameters||{};const action=q.action||'home';const now=new Date().toISOString();
   try{
     if(action==='home')return json(200,{disclaimer:DISCLAIMER,states:Object.keys(STATES),compliance:COMPLIANCE,templates:TEMPLATES,
-      sections:SECTIONS12,structures:STRUCTURES,verifiedStates:Object.keys(STATES).filter(k=>STATES[k].verified),stateCount:Object.keys(STATES).length,updates:[{title:'No live law-monitoring feed configured',detail:'No paid feed activated. Check official state sources in National Law Research; changes flag templates for attorney review — never silently rewrite approved templates.',attorneyReview:true}],qc:{verified:['All 50 states selectable','FL/IN/OH/CT/AL detailed official sources','Contract scan exact-language flags','No auto-sign / no auto-send'],failed:[],unresolved:['45 states wholesaling specifics RESEARCH NEEDED','PDF/DOCX/image OCR extraction not built — paste exact text','No attorney-approved template registry beyond existing CC templates','Live legislative monitoring feed not configured']}});
+      sections:SECTIONS12,structures:STRUCTURES,verifiedStates:Object.keys(STATES).filter(k=>STATES[k].verified),stateCount:Object.keys(STATES).length,updates:[{title:'No live law-monitoring feed configured',detail:'No paid feed activated. Check official state sources in National Law Research; changes flag templates for attorney review — never silently rewrite approved templates.',attorneyReview:true}],qcCounts:qcCounts([],[]),researchTopics:RESEARCH_TOPICS,qc:{verified:['All 50 states selectable','FL/IN/OH/CT/AL detailed official sources','Contract scan exact-language flags','No auto-sign / no auto-send'],failed:[],unresolved:['45 states wholesaling specifics RESEARCH NEEDED','45-state topic research still RESEARCH NEEDED (structured DB, official portals)','No attorney approvals recorded in registry yet — AI drafts stay separate','Automatic scheduled law monitoring not configured — manual official-source check in Legal Updates']}});
     if(action==='research'){const st=STATES[String(q.state||'').toUpperCase()];
       if(!st)return json(400,{error:'Pick a state (all 50 available). Never cross-apply another state.'});
-      return json(200,{state:q.state.toUpperCase(),name:st.name,sources:st.sources,topics:st.topics,dateChecked:now.slice(0,10),disclaimer:DISCLAIMER,
+      return json(200,{state:q.state.toUpperCase(),name:st.name,sources:st.sources,topics:st.topics,rules:researchDb().filter(r=>r.state===q.state.toUpperCase()),dateChecked:now.slice(0,10),disclaimer:DISCLAIMER,
         verified:!!st.verified,note:st.verified?'Authoritative source links for research. Specific statute conclusions require reading the source / attorney review — unverified until then.':'RESEARCH NEEDED — official '+st.name+' source linked, wholesaling specifics not yet verified in CC. Licensed '+st.name+' attorney review required; never cross-apply another state.'});}
     if(action==='review'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');
       return json(200,reviewContract(b.text,b.state,b.docType));}
@@ -192,12 +317,42 @@ exports.handler=async(event)=>{
       const r=await router.complete({job:'dashboard-assist',maxTokens:900,messages:[{role:'system',content:sys},{role:'user',content:String(b.question||'').slice(0,4000)}]});
       const text=r&&r.ok?(r.text||r.content||''):null;
       return json(200,{answer:text||'AI engine did not return an answer — treat as UNVERIFIED, use official sources below.',unverified:!text,
-        jurisdiction:STATES[st].name,verified:!!STATES[st].verified,dateChecked:now.slice(0,10),sources:STATES[st].sources,disclaimer:DISCLAIMER});}
+        jurisdiction:STATES[st].name,state:st,verified:!!STATES[st].verified,dateChecked:now.slice(0,10),sources:STATES[st].sources,disclaimer:DISCLAIMER,classification:STATES[st].verified?'VERIFIED LAW SOURCES LINKED — AI answer itself UNVERIFIED until source read':'RESEARCH NEEDED',rules:researchDb().filter(r=>r.state===st&&r.researchStatus==='VERIFIED'),uncertainty:STATES[st].verified?'Specific conclusions require reading the cited official source.':'Wholesaling specifics for '+STATES[st].name+' are not verified in CC.',nextSteps:['Read the official source linked','Confirm effective date','Licensed '+STATES[st].name+' attorney review before relying/signing/sending'],attorneyReviewRecommended:true});}
     if(action==='compliance'){const st=STATES[String(q.state||'').toUpperCase()];if(!st)return json(400,{error:'Pick a state — compliance is state-specific.'});
       return json(200,{state:q.state.toUpperCase(),name:st.name,verified:!!st.verified,structure:q.structure||STRUCTURES[0],checklist:COMPLIANCE.concat(st.verified?[]:['RESEARCH NEEDED: '+st.name+' wholesaling specifics unverified — licensed attorney review required before proceeding']),sources:st.sources,dateChecked:now.slice(0,10),disclaimer:DISCLAIMER});}
     if(action==='generate'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');const t=TEMPLATES.find(x=>x.name===b.template)||TEMPLATES[0];
       return json(200,{draft:'DRAFT — NOT ATTORNEY-APPROVED\nTemplate: '+t.name+'\nState: '+(b.state||'REQUIRED')+'\nStatus: '+t.status+'\nAttorney approval: NOT attorney-approved unless a licensed attorney records approval in Attorney Review Center.\nRequired fields / deal notes:\n'+String(b.fields||'').slice(0,4000)+'\n\nGenerate the operative document only from the existing Command Center template'+(t.where?' at '+t.where:'')+'. Do not auto-sign, execute, or send.',template:t,disclaimer:DISCLAIMER});}
     const s=makeStore(event);
+
+    if(action==='qc'){const idx=(await readJson(s,'index'))||{docs:[]};const reg=(await readJson(s,'registry'))||{records:[]};
+      return json(200,{qcCounts:qcCounts(idx.docs,reg.records),disclaimer:DISCLAIMER});}
+    if(action==='registry'){const reg=(await readJson(s,'registry'))||{records:[]};
+      return json(200,{templates:TEMPLATES,records:reg.records,disclaimer:DISCLAIMER,
+        note:'AI-generated drafts are separate from attorney-approved templates. Approval exists only when a licensed attorney record is entered here — never invented.'});}
+    if(action==='record-approval'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');
+      if(!b.template||!b.attorneyReviewer||!b.attorneyJurisdiction||!['Attorney approved','Attorney rejected'].includes(b.approvalStatus))
+        return json(400,{error:'Template, attorney reviewer, jurisdiction, and approved/rejected decision are all required — approvals are never invented.'});
+      const reg=(await readJson(s,'registry'))||{records:[]};
+      const rec={template:String(b.template).slice(0,160),state:String(b.state||'').toUpperCase().slice(0,2)||null,
+        version:String(b.version||'').slice(0,40)||null,attorneyReviewer:String(b.attorneyReviewer).slice(0,120),
+        attorneyJurisdiction:String(b.attorneyJurisdiction).slice(0,80),approvalStatus:b.approvalStatus,
+        approvalDate:now.slice(0,10),lastReviewDate:now.slice(0,10),effectiveDate:b.effectiveDate||null,
+        changeHistory:[{at:now,change:'Attorney decision recorded by Troy/admin entry'}]};
+      reg.records.unshift(rec);await s.setJSON('registry',reg);
+      return json(200,{recorded:rec,note:'Recorded exactly as entered. This module did not approve anything.'});}
+    if(action==='deal-risk'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');
+      const idx=(await readJson(s,'index'))||{docs:[]};
+      const deal=b.deal||{};if(deal.address&&!Array.isArray(deal.documents))
+        deal.documents=idx.docs.filter(d=>d.property&&deal.address.toLowerCase().includes(String(d.property).toLowerCase().slice(0,12)));
+      return json(200,dealRisk(deal));}
+    if(action==='monitor-check'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');
+      const codes=(Array.isArray(b.states)&&b.states.length?b.states:['FL','IN','OH','CT','AL']).map(x=>String(x).toUpperCase()).slice(0,10);
+      return json(200,await monitorCheck(s,codes));}
+    if(action==='monitor'){const mon=(await readJson(s,'monitor'))||{hashes:{},alerts:[],lastCheck:null};
+      return json(200,{alerts:mon.alerts||[],lastCheck:mon.lastCheck||null,baselines:Object.keys(mon.hashes||{}),
+        note:'Manual official-source check only; automatic schedule NOT configured. Changes flag templates for attorney review — never auto-modified.'});}
+    if(action==='audit'){const idx=(await readJson(s,'index'))||{docs:[],audit:[]};
+      return json(200,{audit:(idx.audit||[]).slice(0,100),disclaimer:DISCLAIMER});}
     if(action==='library'){const idx=(await readJson(s,'index'))||{docs:[]};return json(200,{docs:idx.docs,disclaimer:DISCLAIMER});}
     if(action==='save-doc'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');
       const idx=(await readJson(s,'index'))||{docs:[]};
@@ -205,10 +360,10 @@ exports.handler=async(event)=>{
         state:String(b.state||'').toUpperCase().slice(0,2),uploadedAt:now,reviewStatus:b.reviewStatus||'Not reviewed',
         version:(idx.docs.filter(d=>d.property===b.property&&d.type===b.type).length+1),
         attorneyApproval:'NOT attorney-approved — review required',risk:b.risk||null,
-        text:String(b.text||'').slice(0,200000)};
-      idx.docs.unshift(doc);await s.setJSON('index',idx);
+        text:String(b.text||'').slice(0,200000),extractionStatus:b.extractionStatus||null,extractionMethod:b.extractionMethod||null,originalName:String(b.originalName||'').slice(0,160)||null,pages:b.pages||null};
+      idx.docs.unshift(doc);idx.audit=idx.audit||[];idx.audit.unshift({at:now,action:'save-doc',property:doc.property,type:doc.type,extractionStatus:doc.extractionStatus});idx.audit=idx.audit.slice(0,200);await s.setJSON('index',idx);
       return json(200,{saved:{...doc,text:undefined},note:'Stored in Command Center only. Never auto-signed or auto-sent.'});}
     return json(400,{error:'unknown action'});
   }catch(e){return json(500,{error:'AI Attorney module: '+e.message});}
 };
-module.exports={reviewContract,detectDocType,DOC_TYPES,STATES,COMPLIANCE,TEMPLATES,SECTIONS12,STRUCTURES,DISCLAIMER,handler:exports.handler};
+module.exports={reviewContract,detectDocType,DOC_TYPES,STATES,COMPLIANCE,TEMPLATES,SECTIONS12,STRUCTURES,DISCLAIMER,researchDb,qcCounts,advancedReview,extractEntities,dealRisk,RESEARCH_TOPICS,VERIFIED_RULES,handler:exports.handler};

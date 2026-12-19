@@ -12,7 +12,7 @@ ok('disclaimer not attorney',/not a licensed attorney/i.test(A.DISCLAIMER));
 ok('templates no invented disclosures',A.TEMPLATES.some(t=>/ATTORNEY REVIEW REQUIRED/.test(t.status)));
 ok('compliance topics',A.COMPLIANCE.length>=10);
 const html=fs.readFileSync('attorney.html','utf8');
-for(const s of ['Ask Legal AI','Review a Contract','Generate a Document','State Legal Research','Wholesaling Compliance','Legal Risk Reports','Document Library','Not a licensed attorney','UNVERIFIED','Never auto-signs'])ok('page: '+s,html.includes(s));
+for(const s of ['Ask Legal AI','Contract Analyzer','Contract Generator','National Law Research','Wholesaling Compliance','Legal Risk Center','Legal Document Vault','Not a licensed attorney','RESEARCH NEEDED','Never auto-signs'])ok('page: '+s,html.includes(s));
 const idx=fs.readFileSync('index.html','utf8');ok('nav attorney',idx.includes('/attorney.html'));
 const be=fs.readFileSync('netlify/functions/cc-attorney.js','utf8');
 ok('auth gate',be.includes('isAdmin'));ok('no auto sign/send',!/signDocument|sendEmail|sendSms/.test(be));

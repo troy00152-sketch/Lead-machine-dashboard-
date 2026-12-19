@@ -789,12 +789,12 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
               <div class="bp-kpi" style="--bp-c:#ff5a3c"><div class="ic">🔥</div><div class="lb">Hot Leads</div><div class="vl" id="bpHot">…</div><div class="ft" id="bpHotFt">Loading real replies…</div></div>
               <div class="bp-kpi" style="--bp-c:#22d3ee"><div class="ic">📅</div><div class="lb">Appointments</div><div class="vl" id="bpAppt">…</div><div class="ft" id="bpApptFt">Loading today…</div></div>
               <div class="bp-kpi" style="--bp-c:#a855f7"><div class="ic">📄</div><div class="lb">Contracts</div><div class="vl" id="bpContracts">…</div><div class="ft" id="bpContractsFt">Under contract</div></div>
-              <div class="bp-kpi" style="--bp-c:#d6ad60"><div class="ic">🏆</div><div class="lb">Closing Revenue</div><div class="vl" id="bpRevenue">…</div><div class="ft" id="bpRevenueFt">Closing Tracker contract value — not collected cash</div></div>
+              <div class="bp-kpi" style="--bp-c:#d6ad60"><div class="ic">🏆</div><div class="lb">Expected Revenue</div><div class="vl" id="bpRevenue">…</div><div class="ft" id="bpRevenueFt">Buyer total − seller price + $749 admin — not collected cash</div></div>
             </div>
             <div class="bp-hero"><h3>⭐ Deal Commander</h3><div class="bp-muted">Your highest-value deals &amp; next best actions · AI-Powered</div><div id="bpHero"><div class="bp-muted" style="padding:18px 0">Loading your real top deal…</div></div><div id="bpNext"></div></div>
             <div class="bp-props" id="bpProps"></div>
             <div class="bp-bottom">
-              <div class="bp-panel"><h3>Closing Revenue</h3><div class="bp-muted">Contract value by closing month · Closing Tracker</div><div id="bpChart" style="margin-top:10px"></div></div>
+              <div class="bp-panel"><h3>Expected Revenue</h3><div class="bp-muted">Expected spread + $749 admin by closing month · Closing Tracker</div><div id="bpChart" style="margin-top:10px"></div></div>
               <div class="bp-panel"><h3>Pipeline by Stage</h3><div class="bp-muted"><a href="/pipeline.html" style="color:#7fe3ff">View Pipeline →</a></div><div id="bpStages"></div></div>
             </div>
           </div>
@@ -12513,6 +12513,29 @@ function pipelineStripRender(){
 var _bpClosing=null,_bpClosingTried=false;
 function bpSet(id,v){var e=ccEl(id);if(e)e.textContent=v;}
 function bpMoney(v){return (v&&isFinite(v))?fmtMoney(v):'—';}
+/* Expected revenue per closing deal (Troy Dec 19): buyer/assignee
+   total minus seller contract price, plus the $749 admin/coordinator
+   fee. Brenda fixture: $40,000 - $37,000 + $749 = $3,749 — never
+   seller+buyer summed ($77,000 double-count). Missing either price =
+   unknown (null), never invented. Duplicate tracker records for the
+   same property count once (record with both prices wins); TEST
+   deals never count. */
+function bpExpectedRevenue(x){
+  if(!x||x.test===true)return null;
+  var buyer=Number(x.assigneeTotal),seller=Number(x.contractPrice);
+  if(!isFinite(buyer)||!isFinite(seller)||buyer<=0||seller<=0)return null;
+  return buyer-seller+749;
+}
+function bpRevenueDeals(tDeals){
+  var byKey={};
+  (Array.isArray(tDeals)?tDeals:[]).forEach(function(x){
+    if(!x||x.test===true)return;
+    var k=String(x.address||x.id||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()+'|'+String(x.zip||'').slice(0,5);
+    var cur=byKey[k];
+    if(!cur||(bpExpectedRevenue(cur)==null&&bpExpectedRevenue(x)!=null))byKey[k]=x;
+  });
+  return Object.keys(byKey).map(function(k){return byKey[k]});
+}
 function renderBlueprintHome(){
   if(!ccEl('bpHome'))return;
   var dEl=ccEl('bpDate'); if(dEl)dEl.textContent='Executive Overview · '+new Date().toLocaleDateString('en-US',{timeZone:'America/New_York',weekday:'long',month:'long',day:'numeric',year:'numeric'})+' · Direct Property Buyers';
@@ -12532,9 +12555,11 @@ function renderBlueprintHome(){
   /* closing tracker once */
   if(!_bpClosingTried){_bpClosingTried=true;fetch('/.netlify/functions/tracker-api?action=getBoard',{credentials:'include',cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(d){_bpClosing=d;renderBlueprintHome();}).catch(function(){_bpClosing={};renderBlueprintHome();});}
   var tDeals=[]; if(_bpClosing){tDeals=_bpClosing.deals||_bpClosing.board&&_bpClosing.board.deals||_bpClosing.data&&_bpClosing.data.deals||[]; if(!Array.isArray(tDeals))tDeals=[];}
-  var rev=tDeals.reduce(function(a,x){return a+(Number(x.contractPrice)||0)},0);
-  bpSet('bpRevenue',_bpClosing?(rev?bpMoney(rev):'—'):'…');
-  bpSet('bpRevenueFt',tDeals.length?tDeals.length+' closing record(s) · contract value, not collected cash':'No closing value on record — never invented');
+  var revDeals=bpRevenueDeals(tDeals);
+  var revKnown=revDeals.filter(function(x){return bpExpectedRevenue(x)!=null});
+  var rev=revKnown.reduce(function(a,x){return a+bpExpectedRevenue(x)},0);
+  bpSet('bpRevenue',_bpClosing?(revKnown.length?bpMoney(rev):'—'):'…');
+  bpSet('bpRevenueFt',revKnown.length?revKnown.length+' deal(s) · buyer − seller + $749 admin · not collected cash':(revDeals.length?'Buyer/seller price incomplete — expected revenue never invented':'No closing deal on record — never invented'));
   /* hero: under-contract first, else hottest scored, else replied deal */
   var heroDeal=uc[0]||null, heroLead=scored[0]?scored[0].l:null;
   var hName=heroDeal?(heroDeal.name||'Seller'):(heroLead?(leadOwnerName(heroLead)||'Seller lead'):'No hot deal yet');
@@ -12543,15 +12568,17 @@ function renderBlueprintHome(){
   var ml=heroLead?leadMaoLao(heroLead):{};
   var hVal=heroDeal&&heroDeal.contractPrice?Number(heroDeal.contractPrice):(ml.mao||null);
   var score=heroDeal?92:(scored[0]?Math.min(98,Math.round(scored[0].ws.score/10)):0);
-  var stageIdx=heroDeal?3:(heroLead?1:0);
-  var steps=['Lead','Tour','Offer','Under Contract','Inspection','Appraisal','Closing'];
+  var _td=tDeals.filter(function(x){return x&&x.address&&heroDeal&&heroDeal.address&&String(x.address).toLowerCase().indexOf(String(heroDeal.address).toLowerCase().slice(0,10))>=0})[0]||null;
+  var waitingClose=!!(heroDeal&&_td&&_td.emdStatus==='confirmed at title');
+  var stageIdx=waitingClose?5:(heroDeal?4:(heroLead?1:0));
+  var steps=['Lead','Tour','Offer','Under Contract','Title / EMD','Waiting for Close','Closing']; /* wholesale only — no Inspection/Appraisal (Troy Dec 19) */
   ccEl('bpHero').innerHTML='<div class="bp-hero-grid"><div class="bp-photo"><div class="pr">'+bpMoney(hVal)+'</div><div>'+esc(hAddr)+'</div><div class="bp-muted">'+esc(hMarket)+'</div></div>'
-    +'<div><div class="bp-name">'+esc(hName)+' <span style="color:#22d3ee">✓</span></div><div class="bp-muted">'+(heroDeal?'Under contract — verify EMD, title commitment and signatures':'Hottest scored seller — condition before number, comps before offer')+'</div>'
+    +'<div><div class="bp-name">'+esc(hName)+' <span style="color:#22d3ee">✓</span></div><div class="bp-muted">'+(waitingClose?'On contract — EMD received, waiting for close':heroDeal?'Under contract — verify EMD, title commitment and signatures':'Hottest scored seller — condition before number, comps before offer')+'</div>'
     +(score?'<div class="bp-muted" style="margin-top:10px">Deal score '+score+'%</div><div class="bp-bar"><i style="width:'+score+'%"></i></div>':'')
     +'<div class="bp-steps">'+steps.map(function(x,i){return '<span class="bp-step'+(i===stageIdx?' on':'')+'">'+(i<stageIdx?'✓ ':'')+x+'</span>'}).join('')+'</div></div>'
     +'<div><div class="bp-muted">DEAL VALUE / MAO</div><div style="color:#fff;font-size:22px;font-weight:850">'+bpMoney(hVal)+'</div><div class="bp-muted">'+(heroLead&&heroLead.closingDate?'Close '+esc(fmtDate(heroLead.closingDate)):'Closing date in Closing Tracker')+'</div><div class="bp-muted" style="margin-top:12px">AGENT</div><div style="color:#fff;font-weight:750">Troy Thomas</div><div style="color:#d6ad60;font-size:11px">Priority: High</div></div></div>';
-  var nextTxt=appts.length?'Prep today’s appointment: seller thread first, then comps before photos.':(st&&st.replies?'Work today’s seller replies — condition first, pull price, never offer without ARV/repairs/sqft.':(uc.length?'Verify EMD and title commitment on the signed deal — closing stays on track.':'Check Conversations for priced replies and keep quality queues full.'));
-  ccEl('bpNext').innerHTML='<div class="bp-next"><div style="flex:1;min-width:220px"><b style="color:#22d3ee">⚡ NEXT BEST ACTION</b><div style="color:#eef4ff;font-size:13px;margin-top:4px">'+esc(nextTxt)+'</div></div><a class="btn primary" href="/commander.html" style="text-decoration:none">Execute Action →</a><a class="btn" href="/pipeline.html" style="text-decoration:none">View Deal</a></div>';
+  var nextTxt=waitingClose?('Waiting for close'+(_td&&_td.closingDate?' — closing '+fmtDate(_td.closingDate):'')+'. EMD received; title/closing follow-up only.'):(appts.length?'Prep today’s appointment: seller thread first, then comps before photos.':(st&&st.replies?'Work today’s seller replies — condition first, pull price, never offer without ARV/repairs/sqft.':(uc.length?'Verify EMD and title commitment on the signed deal — closing stays on track.':'Check Conversations for priced replies and keep quality queues full.')));
+  ccEl('bpNext').innerHTML='<div class="bp-next"><div style="flex:1;min-width:220px"><b style="color:#22d3ee">⚡ NEXT BEST ACTION</b><div style="color:#eef4ff;font-size:13px;margin-top:4px">'+esc(nextTxt)+'</div></div>'+(waitingClose?'<a class="btn primary" href="/closing-tracker.html" style="text-decoration:none">Waiting for Close →</a>':'<a class="btn primary" href="/commander.html" style="text-decoration:none">Execute Action →</a>')+'<a class="btn" href="/pipeline.html" style="text-decoration:none">View Deal</a></div>';
   /* property cards */
   var cards=scored.slice(0,4);
   ccEl('bpProps').innerHTML=cards.length?cards.map(function(x){var m=leadMaoLao(x.l);return '<div class="bp-prop" onclick="openLead(\''+x.l.id+'\')"><div class="ph">'+bpMoney(m.mao)+'</div><div class="bd"><div class="ad">'+esc(x.l.address)+'</div><div class="bp-muted">'+esc(x.l.market||'')+' · '+esc(x.l.status||'Lead')+'</div><div class="bp-bar"><i style="width:'+Math.min(98,Math.round(x.ws.score/10))+'%"></i></div><div class="bp-muted">Score '+x.ws.score+' · '+esc(x.ws.label)+'</div></div></div>'}).join('')
@@ -12563,11 +12590,11 @@ function renderBlueprintHome(){
   var cols=['#22d3ee','#3987ff','#a855f7','#ec4899','#d6ad60','#16c784','#f59e0b','#64748b'];
   ccEl('bpStages').innerHTML=counts.length?counts.map(function(x,i){return '<div class="bp-stage"><span>'+esc(x.label)+'</span><div class="bp-bar" style="margin:0"><i style="width:'+Math.max(3,Math.round(Math.sqrt(x.n/max)*100))+'%;background:'+cols[i%cols.length]+'"></i></div><b style="color:#fff;text-align:right">'+Number(x.n).toLocaleString()+'</b></div>'}).join(''):'<div class="bp-muted">Pipeline loading…</div>';
   /* closing chart by month */
-  var byM={}; tDeals.forEach(function(x){var k=String(x.closingDate||'').slice(0,7); if(k)byM[k]=(byM[k]||0)+(Number(x.contractPrice)||0);});
+  var byM={}; revKnown.forEach(function(x){var k=String(x.closingDate||'').slice(0,7); if(k)byM[k]=(byM[k]||0)+bpExpectedRevenue(x);});
   var mk=Object.keys(byM).sort();
   if(mk.length){var mx=Math.max.apply(null,mk.map(function(k){return byM[k]}).concat([1]));var pts=mk.map(function(k,i){return (mk.length===1?150:i*(300/(mk.length-1)))+','+(88-(byM[k]/mx)*72)}).join(' ');
     ccEl('bpChart').innerHTML='<svg viewBox="0 0 300 100" style="width:100%;height:110px"><polyline points="'+pts+'" fill="none" stroke="#d6ad60" stroke-width="3"/></svg><div style="display:flex;justify-content:space-between" class="bp-muted">'+mk.map(function(k){return '<span>'+esc(k)+' · '+bpMoney(byM[k])+'</span>'}).join('')+'</div>';}
-  else ccEl('bpChart').innerHTML='<div class="bp-muted" style="padding:22px 0">No dated closing value on record yet. Signed contract value will chart here by closing month — estimates are never shown as revenue.</div>';
+  else ccEl('bpChart').innerHTML='<div class="bp-muted" style="padding:22px 0">No dated expected revenue on record yet. Buyer − seller + $749 admin will chart here by closing month — contract totals are never shown as revenue.</div>';
   /* rail */
   var hotDeals=(b&&Array.isArray(b.deals))?b.deals.filter(function(x){return x.stageId==='replied'||x.stageId==='appointment-set'}).slice(0,4):[];
   ccEl('bpHotList').innerHTML=hotDeals.length?hotDeals.map(function(x){var link=ccpThreadLink(x);return '<div class="bp-row" '+(link?'onclick="location.href=\''+link+'\'"':'')+'><b>'+esc(x.name||'Seller')+'</b><div class="bp-muted">'+esc([x.address,x.market].filter(Boolean).join(' · '))+'</div></div>'}).join('')
