@@ -59,9 +59,26 @@
     if (composer && composer.dataset && composer.dataset.eliteNotes) notes = composer.value;
     var rec = recommend(notes);
     function fact(k, v) { return '<div class="es-fact"><span>' + esc(k) + '</span><strong>' + esc(v || 'Not on record') + '</strong></div>'; }
+    var sayLine = '', sayTag = '';
+    var spm = document.getElementById('scriptPanelMount');
+    if (spm && spm.querySelector) {
+      var sl = spm.querySelector('.ccsp-line'), sb = spm.querySelector('.ccsp-say label');
+      if (sl) sayLine = sl.textContent.trim();
+      if (sb) sayTag = sb.textContent.trim();
+    }
+    if (!sayLine) { sayLine = 'Call a seller — your opening line appears here before they answer, then motivation, condition, timeline and price follow the live coach.'; sayTag = 'Ready'; }
     host.innerHTML =
       '<div class="es-head"><strong>⚡ Elite Single-Line</strong><span class="es-status">' + esc(status) + (dur ? ' · ' + esc(dur) : '') + '</span></div>' +
+      '<div class="es-avatar"><span class="orb" aria-hidden="true">⚡</span><span><strong>Allister · Single-Line</strong><small>Live Telnyx · seller beside the keypad</small></span></div>' +
+      '<div class="es-kpis">' +
+      '<div class="es-kpi"><strong>' + esc(elite.calls) + '</strong><span>Calls started · real</span></div>' +
+      '<div class="es-kpi k2"><strong>' + esc(elite.connects) + '</strong><span>Connected · real</span></div>' +
+      '<div class="es-kpi k3"><strong>' + esc(Object.keys(elite.dispositions).reduce(function (a, k) { return a + elite.dispositions[k]; }, 0)) + '</strong><span>Dispositions · real</span></div></div>' +
       '<div class="es-gate ' + (g.ok ? 'ok' : 'blocked') + '">' + (g.ok ? '✓ ' : '⛔ ') + esc(g.reason) + '</div>' +
+      '<section class="es-saythis"><h4>🗣 SAY THIS — what to say next</h4>' +
+      '<span class="es-say-tag">' + esc(sayTag || 'Live coach') + '</span>' +
+      '<p class="es-say-line">“' + esc(sayLine) + '”</p>' +
+      '<p class="es-note">Opening → Motivation → Condition → Timeline → Price → Next step. Objections: “think about it” → process, paperwork, or price? · “too low” → as-is and close fast, that\'s where we have to be. Seller facts beside the keypad below.</p></section>' +
       '<div class="es-grid"><section><h4>Seller</h4>' +
       fact('Name', seller) + fact('Number', number) + fact('Property', txt('#threadAddress') || txt('.t-address')) +
       fact('Value / equity', '') + fact('Mortgage / foreclosure', '') + fact('Tags', txt('.thread-tags')) +

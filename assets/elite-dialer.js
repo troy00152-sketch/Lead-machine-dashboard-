@@ -127,6 +127,35 @@
       c(s.interested, 'Interested') + c(s.appointments, 'Appointments') + c(s.callbacks, 'Callbacks') + c(s.done, 'Completed') + '</div>';
   }
 
+  /* Sparkline from the same real/sim stats the KPIs show — labeled
+     by mode in the strip, never decorative fake data. */
+  function sparkHtml(vals, color) {
+    var max = Math.max.apply(null, vals.concat([1]));
+    var pts = vals.map(function (v, i) {
+      return (i * (100 / (vals.length - 1))).toFixed(1) + ',' + (30 - (v / max) * 26).toFixed(1);
+    }).join(' ');
+    return '<svg class="elite-spark" viewBox="0 0 100 34" preserveAspectRatio="none" aria-hidden="true">' +
+      '<polyline points="' + pts + '" fill="none" stroke="' + color + '" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/></svg>';
+  }
+  function kpiStripHtml(queueLen) {
+    var s, label;
+    if (elite.mode === 'sim') { s = elite.simStats; label = 'SIMULATION'; }
+    else {
+      var sess = liveSession(); var st = (sess && sess.stats) || {};
+      s = { dials: st.dials || 0, connects: st.connects || 0, interested: st.hotLeads || 0, appointments: st.appointments || 0, callbacks: st.callbacks || 0, done: (sess && sess.counts && sess.counts.done) || 0 };
+      label = 'LIVE';
+    }
+    var rate = s.dials ? Math.round(100 * s.connects / s.dials) + '%' : '—';
+    var vals = [s.dials, s.connects, s.interested, s.appointments, s.callbacks, s.done];
+    function k(cls, n, name, color) {
+      return '<div class="elite-kpi ' + cls + '"><strong>' + esc(n) + '</strong><span>' + esc(name) + ' · ' + label + '</span>' + sparkHtml(vals, color) + '</div>';
+    }
+    return '<div class="elite-kpis">' +
+      k('', s.dials, 'Calls attempted', '#a3e635') + k('k2', s.connects, 'Connected', '#20D5E8') +
+      k('k3', rate, 'Answer rate', '#3987FF') + k('k4', queueLen, 'Leads in queue', '#D6AD60') +
+      k('k5', s.appointments, 'Appointments', '#f59e0b') + '</div>';
+  }
+
   function lineCardsHtml() {
     var html = '';
     for (var i = 0; i < 3; i++) {
@@ -139,13 +168,13 @@
         if (leg) { st = liveLineState(leg); from = leg.from || ''; lead = { name: leg.name || '', phone: leg.phone, address1: leg.address1 || '', city: leg.city || '', market: leg.market || '' }; }
       }
       var dur = since ? fmtDur((Date.now() - since) / 1000) : '00:00';
-      html += '<article class="elite-line elite-' + st + '" data-line="' + i + '">' +
+      html += '<article class="elite-line elite-line-' + i + ' elite-' + st + '" data-line="' + i + '">' +
         '<header><span class="elite-line-no">LINE ' + (i + 1) + '</span><span class="elite-badge">' + esc(lineStateLabel(st)) + '</span><span class="elite-timer">' + dur + '</span></header>' +
         (lead
           ? '<div class="elite-lead">' + esc(lead.name || fmtPhone(lead.phone)) + '</div><div class="elite-sub">' + esc(fmtPhone(lead.phone)) +
             (lead.address1 ? ' · ' + esc(lead.address1) : '') + (lead.city ? ', ' + esc(lead.city) : '') +
             (lead.market ? ' · ' + esc(MARKETS[lead.market] || lead.market) : '') + (from ? '<br>Caller ID ' + esc(fmtPhone(from)) + ' (rotation)' : '') + '</div>' +
-            (st === 'connected' ? '<div class="elite-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>' : '')
+            (st === 'connected' || st === 'ringing' ? '<div class="elite-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>' : '')
           : '<div class="elite-empty">Ready — waiting for lead</div>') +
         '<div class="elite-line-btns">' +
         (elite.mode === 'sim' && lead && (st === 'ringing' || st === 'dialing')
@@ -156,6 +185,41 @@
     }
     return html;
   }
+
+  /* SAY THIS — seller intelligence tells you what to say (Troy).
+     Mirrors the EXISTING live script coach (cc-script-panel.js
+     .ccsp-line in #scriptPanelMount) so the elite panel and the
+     coach below always show the same line. Sim mode personalizes
+     the existing opener move for the sim seller, labeled. */
+  function sayThisHtml(connected) {
+    var line = '', tag = '';
+    var mount = document.getElementById('scriptPanelMount');
+    if (mount && mount.querySelector) {
+      var l = mount.querySelector('.ccsp-line');
+      var lb = mount.querySelector('.ccsp-say label');
+      if (l) line = l.textContent.trim();
+      if (lb) tag = lb.textContent.trim();
+    }
+    if (!line && elite.mode === 'sim' && connected) {
+      var first = String(connected.name || '').split(' ')[0];
+      line = 'Hi, is this ' + first + '? This is Alex — I was calling about your house on ' +
+        (connected.address1 || 'your street') + '. I know this is out of the blue, but do you have about 30 seconds?';
+      tag = 'Opening · SIMULATION';
+    }
+    if (!line) {
+      line = 'Dial a seller — your opening line appears here before they answer, then motivation, condition, timeline and price questions follow the live coach.';
+      tag = 'Ready';
+    }
+    var flow = ['Opening', 'Motivation', 'Condition', 'Timeline', 'Price', 'Next step']
+      .map(function (f) { return '<span class="elite-chip">' + f + '</span>'; }).join('<span class="elite-arrow">→</span>');
+    return '<section class="elite-card elite-saythis"><h3>🗣 SAY THIS — what to say next</h3>' +
+      '<div class="elite-say-tag">' + esc(tag || 'Live coach') + '</div>' +
+      '<p class="elite-say-line">“' + esc(line) + '”</p>' +
+      '<div class="elite-flow">' + flow + '</div>' +
+      '<div class="elite-note"><strong>Objection replies (existing script):</strong> “I need to think” → What part — process, paperwork, or price? · “Too low” → To take it as-is and close fast, that\'s where we have to be. · “I\'m busy” → Thirty seconds — are you the owner, and would you ever consider selling?</div>' +
+      '<div class="elite-note">Next question comes from the live coach below as the seller answers — same line, never two scripts. Seller facts are beside this panel.</div></section>';
+  }
+  elite.sayThisHtml = sayThisHtml;
 
   function render() {
     var root = document.getElementById('eliteDialer');
@@ -173,11 +237,13 @@
 
     root.innerHTML =
       '<div class="elite-head"><div><h2>⚡ Elite Triple-Line Dialer</h2><p>Direct Property Buyers · Power Dialer · number rotation stays on</p></div>' +
+      '<div class="elite-avatar"><span class="orb" aria-hidden="true">⚡</span><span><strong>Allister · Power Dialer</strong><small>' + (elite.mode === 'sim' ? 'Simulation — collision lock test' : 'Live Telnyx · rotation on') + '</small></span></div>' +
       '<div class="elite-mode" role="tablist" aria-label="Dialer mode">' +
       '<button type="button" data-elite="mode-live" class="' + (elite.mode === 'live' ? 'on' : '') + '">Live Telnyx</button>' +
       '<button type="button" data-elite="mode-sim" class="' + (elite.mode === 'sim' ? 'on' : '') + '">Simulation</button></div></div>' +
       (elite.mode === 'sim' ? '<div class="elite-sim-banner">SIMULATION MODE — no real calls, no CRM writes, fake 555 sellers for testing the collision lock.</div>' : '') +
       '<div class="elite-gate ' + (gate.ok ? 'ok' : 'blocked') + '">' + (gate.ok ? '✓ ' : '⛔ ') + esc(gate.reason) + ' · DNC / sealed / bad-number suppressed server-side · buyer numbers never triple-dialed</div>' +
+      kpiStripHtml(queue.length) +
       '<div class="elite-controls">' +
       (elite.mode === 'sim'
         ? '<button type="button" class="elite-btn primary big" data-elite="sim-start">▶ START DIALING (3 LINES)</button>' +
@@ -191,10 +257,10 @@
       '<button type="button" class="elite-btn big" data-elite="transfer" title="No transfer backend configured — honest disabled state">⇄ Transfer</button>' +
       '<button type="button" class="elite-btn big" data-elite="next">⏭ Next lead</button></div>' +
       '<div class="elite-lines">' + lineCardsHtml() + '</div>' +
-      '<div class="elite-grid">' +
-      '<section class="elite-card"><h3>Seller intelligence</h3>' + sellerIntel(connected) + '</section>' +
+      '<div class="elite-grid">' + sayThisHtml(connected) +
+      '<section class="elite-card"><h3>Seller intelligence — facts beside the script</h3>' + sellerIntel(connected) + '</section>' +
       '<section class="elite-card"><h3>AI call intelligence</h3>' +
-      '<div class="elite-note">Live script coach below stays the in-call brain. Post-call: recordings pane → Transcribe → Summarize / Check deal (existing Scribe + router). Live transcription: not configured — never faked.</div>' +
+      '<div class="elite-note">SAY THIS above mirrors the live script coach below — one script, in-call brain. Post-call: recordings pane → Transcribe → Summarize / Check deal (existing Scribe + router). Live transcription: not configured — never faked.</div>' +
       (rec ? '<div class="elite-rec">AI recommends <strong>' + esc(rec.d) + '</strong> — ' + esc(rec.why) + '. You file it; nothing auto-files.</div>'
            : '<div class="elite-note">AI disposition recommendation appears from your call notes — no notes, no guess.</div>') +
       '<div class="elite-dispos">' + ['Hot Lead', 'Appointment Set', 'Callback Later', 'Not Interested', 'No Answer', 'Voicemail', 'Wrong Number', 'DNC'].map(function (d) {
