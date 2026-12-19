@@ -1817,7 +1817,7 @@ function showPage(name){
        sold comps pinned in the circle around it — never one lone pin.
        Auto-load Hillside once per session; engine returns every sold
        row (picked + context + excluded) and they all pin big. */
-    if(!window._compHillsideAutoLoaded && !compLoadedAddr && !(typeof compRows!=='undefined' && compRows.length)){
+    if(!window._compHillsideAutoLoaded && !window._compExplicitAddr && !compLoadedAddr && !(typeof compRows!=='undefined' && compRows.length)){
       window._compHillsideAutoLoaded = true;
       setTimeout(()=>{ if(typeof compMapRunHouse==='function') compMapRunHouse('3638 Hillside Ave, Indianapolis, IN 46218'); }, 250);
     } }
@@ -7175,11 +7175,35 @@ function resetCompsPage(){
 const COMP_PERSIST_FIELDS = ['compListAddr','qoAddr','compListStatus','compListAgent','compListPrice','compListDom','compListDate','compListStatusDate','compListMls','compListType','compListAgentPhone','compListAgentEmail','compListOffice','compListSqft','compListDesc','compARV','compRepairs','compMortAmt','compMortLender','compLandValue','compBuyerPrice','compLandFee','compPropType','piStreet','piCity','piState','piZip','piCounty','piArv','piRepairs'];
 let compRestoring = false;
 function compHashFor(addr){ return '#comps/' + encodeURIComponent(addr || ''); }
+/* Dec 19 post-deploy live bug: Run Comps from the 2224 lead modal
+   restored the persisted Hillside panel — showPage restored first,
+   then syncQuickOfferAddr let the stale Hillside qoAddr overwrite
+   the new compListAddr. An EXPLICIT new subject (lead modal, map
+   house click, one-page search) now wins over persistence: both
+   address fields take it, a different-house snapshot is dropped,
+   and restore/persist/sync all defer to it. Reload/Back with no
+   explicit subject still restores the same house verbatim. */
+function compExplicitSubject(addr){
+  addr = String(addr || '').trim(); if(!addr) return addr;
+  window._compExplicitAddr = addr;
+  const a = document.getElementById('compListAddr'); if(a) a.value = addr;
+  const q = document.getElementById('qoAddr'); if(q) q.value = addr;
+  try{
+    const raw = sessionStorage.getItem('ccCompsStateV1');
+    if(raw){ const s = JSON.parse(raw);
+      if(s && s.addr && !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(s.addr, addr)))
+        sessionStorage.removeItem('ccCompsStateV1'); }
+    if(location.hash !== compHashFor(addr)) history.replaceState(null, '', compHashFor(addr));
+  }catch(e){}
+  return addr;
+}
 function compPersistState(){
   try{
     if(compRestoring) return;
     const addr = compLoadedAddr || ((document.getElementById('compListAddr')||{}).value || '').trim();
     if(!addr) return;
+    /* Explicit new subject pending: never re-persist the old house. */
+    if(window._compExplicitAddr && typeof compAddrSameHouse === 'function' && !compAddrSameHouse(window._compExplicitAddr, addr)) return;
     const fields = {};
     COMP_PERSIST_FIELDS.forEach(id => { const el = document.getElementById(id); if(el) fields[id] = el.value; });
     const html = {};
@@ -7218,6 +7242,11 @@ function compRestoreState(){
     if(!raw) return false;
     const s = JSON.parse(raw);
     if(!s || !s.addr) return false;
+    /* Explicit new subject wins: a different-house snapshot is dead. */
+    if(window._compExplicitAddr && typeof compAddrSameHouse === 'function' && !compAddrSameHouse(window._compExplicitAddr, s.addr)){
+      try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){}
+      return false;
+    }
     const hashAddr = (location.hash || '').indexOf('#comps/') === 0
       ? decodeURIComponent(location.hash.slice(7)) : '';
     if(hashAddr && hashAddr !== s.addr) return false; /* hash names another house */
@@ -8023,7 +8052,18 @@ function syncQuickOfferAddr(keepLoaded){
   const qo = document.getElementById('qoAddr');
   const main = document.getElementById('compListAddr');
   if(!qo || !main) return;
+  /* Explicit new subject wins over any stale field (Dec 19 bug). */
+  if(window._compExplicitAddr && main.value.trim() && compAddrSameHouse(window._compExplicitAddr, main.value)){
+    qo.value = main.value.trim(); return;
+  }
   const loaded = (typeof compLoadedAddr !== 'undefined' && compLoadedAddr) ? compLoadedAddr : '';
+  /* Main names a new house, qo still holds the loaded/persisted one:
+     main is the explicit subject — qo follows, never overwrites. */
+  if(loaded && main.value.trim() && !compAddrSameHouse(main.value, loaded) && compAddrSameHouse(qo.value, loaded)){
+    qo.value = main.value.trim();
+    if(typeof updateCompLinks === 'function') updateCompLinks();
+    return;
+  }
   if(loaded && main.value.trim() === loaded){
     /* Loaded house wins over a stale/differently-formatted qoAddr. */
     if(qo.value.trim() !== main.value.trim()) qo.value = main.value.trim();
@@ -8928,6 +8968,7 @@ function compMapRunHouse(addr){
   if(addr === loaded) return; /* same house: never clear its own comps/listing */
   /* Listing gate belongs to the OLD subject — reset deterministically,
      even when compLastAddr is blank (updateCompLinks alone would skip). */
+  if(typeof compExplicitSubject === 'function') compExplicitSubject(addr);
   if(typeof resetCompListingGate === 'function') resetCompListingGate();
   compListingAddr = '';
   if(typeof geminiListingState !== 'undefined') geminiListingState = null;
@@ -9248,6 +9289,7 @@ function toggleCompPick(i){
    the comps load, which fills mortgage, map, picks/ARV, and math from the
    same response. No lead-modal detour, no extra lookup. */
 function openCompsForAddress(addr){
+  if(typeof compExplicitSubject === 'function') compExplicitSubject(addr);
   const a = document.getElementById('compListAddr');
   if(a) a.value = addr;
   compLastAddr = '__force_reset__';
@@ -10146,6 +10188,8 @@ async function loadCompsForAddress(retryAttempt){
     else if(typeof updateCompLinks === 'function') updateCompLinks();
     addr = addrEl ? addrEl.value.trim() : addr;
     if(addr && typeof ccArmCompLoadWatchdog === 'function') ccArmCompLoadWatchdog(addr);
+    /* Any load naming a house is explicit vs persistence. */
+    if(addr && typeof compExplicitSubject === 'function') compExplicitSubject(addr);
     if(!retryAttempt && addr){
       if(window._compLoadFlight && window._compLoadFlight.addr === addr) return await window._compLoadFlight.promise;
       const promise = loadCompsForAddressInner(0);
@@ -10670,10 +10714,14 @@ function getARV(id){
 function openCompsForLead(id){
   const l = leads.find(x=>x.id===id); if(!l) return;
   closeModal();
+  const addr = [l.address, l.city, l.state, l.zip].filter(Boolean).join(', ');
+  /* Explicit subject BEFORE showPage: restore must not replay the
+     previous house over this lead (Dec 19 2224/Hillside live bug). */
+  if(typeof compExplicitSubject === 'function') compExplicitSubject(addr);
   showPage('comps');
   compLeadId = id; /* the verified-comp count stamps back onto this lead */
-  const addr = [l.address, l.city, l.state, l.zip].filter(Boolean).join(', ');
   const addrEl = document.getElementById('compListAddr'); if(addrEl) addrEl.value = addr;
+  const qoEl2 = document.getElementById('qoAddr'); if(qoEl2) qoEl2.value = addr;
   /* Stash the lead's own subject facts for loadCompsForAddress: its
      Realie call merges them UNDER the data-provider subject
      (provider wins per-field, lead fills gaps) — the rescue path when
