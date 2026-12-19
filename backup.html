@@ -16,17 +16,32 @@
 </main>
 <script>
 const $=id=>document.getElementById(id);const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-async function load(){const r=await fetch('/.netlify/functions/cc-backup?action=status');const d=await r.json();
+async function fetchJSON(url,opts,ms){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms||12000);
+ try{const r=await fetch(url,{...(opts||{}),signal:c.signal});const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d;}
+ catch(e){throw new Error(e&&e.name==='AbortError'?'Timed out waiting for the backup service — tap Retry.':String(e&&e.message||e));}
+ finally{clearTimeout(t);}}
+function renderError(msg){const html='<p class="bad">Could not load backup status: '+esc(msg)+'</p><button onclick="load()">Retry</button>';
+ $('stores').innerHTML=html;$('cards').innerHTML='';$('hist').innerHTML='';}
+async function load(){$('stores').innerHTML='Loading…';
+ try{const d=await fetchJSON('/.netlify/functions/cc-backup?action=status');
+ if(!d||!Array.isArray(d.inventory))throw new Error(d&&d.error?d.error:'Unexpected response from backup service.');
  $('cards').innerHTML=[['Encryption key',d.keyConfigured?'Configured':'NOT SET',d.keyConfigured?'ok':'bad'],
  ['Protected stores',d.protectedStores+' / '+d.totalProtected,''],
  ['Last backup run',d.lastRun?new Date(d.lastRun.at).toLocaleString():'Never',d.lastRun?'':'warn'],
  ['Restore drill',d.lastDrill?d.lastDrill.passed+'/'+d.lastDrill.total+' passed':'Not run yet',d.lastDrill?'ok':'warn'],
  ['Retention',d.retentionDays+' days',''],['Vault',d.vault,'']]
  .map(x=>'<div class="card"><div class="muted">'+x[0]+'</div><div class="big '+x[2]+'">'+esc(x[1])+'</div></div>').join('');
- $('stores').innerHTML='<table><tr><th>Store</th><th>Tier</th><th>What</th><th>Last backup</th><th>Records</th></tr>'+
+ $('stores').innerHTML=(d.warning?'<p class="warn">'+esc(d.warning)+'</p>':'')+'<table><tr><th>Store</th><th>Tier</th><th>What</th><th>Last backup</th><th>Records</th></tr>'+
   d.inventory.map(s=>'<tr><td>'+esc(s.store)+'</td><td>'+esc(s.tier)+'</td><td>'+esc(s.desc)+'</td><td>'+(s.lastBackup?new Date(s.lastBackup).toLocaleString():(s.tier==='cache'?'excluded':'<span class="warn">pending</span>'))+'</td><td>'+(s.records??'—')+'</td></tr>').join('')+'</table>';
  $('hist').innerHTML='<p>'+esc(d.storageNote)+'</p><p><b>RPO:</b> '+esc(d.rpo)+'<br><b>RTO:</b> '+esc(d.rto)+'</p>'+
-  (d.history||[]).map(h=>'<div>'+new Date(h.at).toLocaleString()+' — '+h.done+'/'+h.total+(h.complete?' complete':' partial')+'</div>').join('');}
-async function act(a){$('out').textContent='Working…';const r=await fetch('/.netlify/functions/cc-backup?action='+a,{method:'POST'});const d=await r.json();$('out').textContent=JSON.stringify(d,null,2);load();}
+  (d.history||[]).map(h=>'<div>'+new Date(h.at).toLocaleString()+' — '+h.done+'/'+h.total+(h.complete?' complete':' partial')+'</div>').join('');
+ }catch(e){renderError(e.message);}}
+async function act(a){$('out').textContent='Working…';
+ try{const d=await fetchJSON('/.netlify/functions/cc-backup?action='+a,{method:'POST'},30000);
+ $('out').textContent=JSON.stringify(d,null,2);}
+ catch(e){$('out').textContent='Failed: '+e.message;}
+ load();}
+load();}
 load();
 </script></body></html>

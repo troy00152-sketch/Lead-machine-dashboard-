@@ -182,6 +182,21 @@ function statusSummary(manifest,drills,keyPresent){
   storageNote:'Encrypted vault store in Troy\'s Netlify account, separate from production stores; downloadable encrypted archive for offline copy under Troy\'s control. No paid service.'};
 }
 
+function withTimeout(promise,ms,label){
+ return Promise.race([promise,new Promise((_,rej)=>setTimeout(()=>rej(new Error((label||'operation')+' timed out after '+ms+'ms')),ms))]);
+}
+async function safeStatus(getStore,keyPresent,timeoutMs){
+ // Status must NEVER hang or 500 the page into 'Loading forever':
+ // vault reads are time-boxed and any failure degrades to an honest
+ // empty summary + warning the UI renders, inventory still listed.
+ const ms=timeoutMs||8000;let warning=null;
+ const read=async k=>{try{return (await withTimeout(getStore(VAULT).get(k,{type:'json'}),ms,'vault '+k+' read'))||[];}
+  catch(e){warning='Vault read failed ('+String(e&&e.message||e).slice(0,160)+') — showing inventory with no backup history yet.';return[];}};
+ const [manifest,drills]=await Promise.all([read('manifest'),read('drills')]);
+ const out=statusSummary(Array.isArray(manifest)?manifest:[],Array.isArray(drills)?drills:[],keyPresent);
+ if(warning)out.warning=warning;
+ return out;
+}
 exports.handler=async(event)=>{
  const headers={'Content-Type':'application/json','Cache-Control':'no-store'};
  const json=(c,o)=>({statusCode:c,headers,body:JSON.stringify(o)});
@@ -193,9 +208,7 @@ exports.handler=async(event)=>{
  const q=event.queryStringParameters||{};const action=isScheduled?'run':(q.action||'status');
  try{
   if(action==='status'){
-   const manifest=(await getStore(VAULT).get('manifest',{type:'json'}))||[];
-   const drills=(await getStore(VAULT).get('drills',{type:'json'}))||[];
-   return json(200,statusSummary(manifest,drills,!!key));
+   return json(200,await safeStatus(getStore,!!key));
   }
   if(!key)return json(200,{error:'BACKUP_ENCRYPTION_KEY not set in Netlify env — backup cannot run. Troy: add a 32-byte key (64 hex chars) in Netlify env vars; never share it in chat.',keyConfigured:false});
   if(action==='run'){
@@ -213,4 +226,4 @@ exports.handler=async(event)=>{
   return json(400,{error:'Unknown action.'});
  }catch(e){return json(500,{error:String(e&&e.message||e).slice(0,300)});}
 };
-module.exports={INVENTORY,PROTECTED,VAULT,encrypt,decrypt,sha256,keyFromEnv,runBackup,restoreDrill,statusSummary,handler:exports.handler};
+module.exports={INVENTORY,PROTECTED,VAULT,encrypt,decrypt,sha256,keyFromEnv,runBackup,restoreDrill,statusSummary,safeStatus,withTimeout,handler:exports.handler};

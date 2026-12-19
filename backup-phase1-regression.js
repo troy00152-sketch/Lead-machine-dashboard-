@@ -43,5 +43,21 @@ function fakeStore(){const m=new Map();return{
  t('status summary honest counts/RPO/RTO',()=>{
   assert.strictEqual(st.protectedStores,2);assert(st.totalProtected>=30);
   assert(/24h/.test(st.rpo));assert(st.lastDrill.passed===2);});
+ // Dec 19 live bug: stores 'Loading forever' — status must time-box vault
+ // reads and degrade honestly; page must render error+Retry, never hang.
+ const hangStore=()=>({get:()=>new Promise(()=>{})});
+ const t0=Date.now();const hs=await B.safeStatus(hangStore,false,150);
+ t('status: hanging vault times out, inventory still returned',()=>{
+  assert(Date.now()-t0<3000);assert(Array.isArray(hs.inventory)&&hs.inventory.length>=30);
+  assert(/timed out/.test(hs.warning));assert.strictEqual(hs.protectedStores,0);});
+ const throwStore=()=>({get:async()=>{throw new Error('blobs down');}});
+ const ts=await B.safeStatus(throwStore,true,150);
+ t('status: vault error degrades to warning, not 500/hang',()=>{
+  assert(/blobs down/.test(ts.warning));assert.strictEqual(ts.keyConfigured,true);});
+ const html=require('fs').readFileSync(__dirname+'/backup.html','utf8');
+ t('page: fetch timeout + error render + retry (no Loading forever)',()=>{
+  assert(/AbortController/.test(html));assert(/renderError/.test(html));
+  assert(/Retry/.test(html));assert(/Array\.isArray\(d\.inventory\)/.test(html));
+  assert(!/const r=await fetch\('\/\.netlify\/functions\/cc-backup\?action=status'\)/.test(html));});
  console.log('backup-phase1',n+'/'+n);
 })().catch(e=>{console.error(e);process.exit(1);});
