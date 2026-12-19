@@ -1,0 +1,40 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>County Import — Direct Property Buyers</title>
+<style>body{margin:0;font-family:system-ui;background:linear-gradient(160deg,#04140d,#071a2e);color:#eafff3;min-height:100vh}main{max-width:860px;margin:auto;padding:24px}h1{color:#ffd76a}.card{background:rgba(255,255,255,.06);border:1px solid #1f7a55;border-radius:16px;padding:18px;margin:14px 0;box-shadow:0 0 24px rgba(0,255,170,.15)}button{background:linear-gradient(90deg,#00c853,#00b0ff);border:0;border-radius:10px;padding:12px 18px;font-weight:800;cursor:pointer;margin:6px 6px 6px 0}button:disabled{opacity:.4}button.live{background:linear-gradient(90deg,#ffb300,#ff7043)}textarea{width:100%;min-height:140px;background:#02120b;color:#c8ffe2;border-radius:10px}pre{white-space:pre-wrap;word-break:break-word}.muted{color:#9fd8bb}</style></head>
+<body><main><h1>🏛️ County Import</h1>
+<p class="muted">Signed-in session import — no runner secret needed. Rows land <b>staged</b> only; nothing texts from an import. Dry-run first, always.</p>
+<div class="card"><label><b>Payload file(s)</b> — cc-import-payload.json (multiple ok)<br><input id="files" type="file" accept=".json,application/json" multiple></label>
+<p class="muted">…or paste one payload JSON:</p><textarea id="paste" placeholder='{"county":"Marion County","rows":[...]}'></textarea>
+<div><button id="dryBtn">Dry-run (writes nothing)</button><button id="liveBtn" class="live" disabled>Import live (staged)</button><button id="statusBtn">Store status</button></div>
+<p id="summary" class="muted">No payload loaded.</p></div>
+<div class="card"><pre id="out">Ready.</pre></div></main>
+<script>
+'use strict';
+var payloads=[];
+function $(id){return document.getElementById(id)}
+function show(o){$('out').textContent=typeof o==='string'?o:JSON.stringify(o,null,2)}
+function refresh(){var n=payloads.reduce(function(a,p){return a+(p.rows||[]).length},0);
+ $('summary').textContent=payloads.length?payloads.length+' payload(s), '+n+' rows loaded.':'No payload loaded.';
+ $('liveBtn').disabled=!payloads.length;}
+$('files').addEventListener('change',async function(){payloads=[];
+ for(var f of this.files){try{var d=JSON.parse(await f.text());if(d&&Array.isArray(d.rows))payloads.push(d);else show('Skipped '+f.name+': no rows[]');}catch(e){show('Bad JSON in '+f.name)}}
+ refresh();});
+$('paste').addEventListener('change',function(){try{var d=JSON.parse(this.value);if(d&&Array.isArray(d.rows)){payloads=[d];refresh();}}catch(e){show('Paste is not valid payload JSON.')}});
+async function run(dryRun){if(!payloads.length)return show('Load a payload first.');
+ if(!dryRun&&!confirm('Import live? Rows land staged only — no texts.'))return;
+ var totals={received:0,imported:0,wouldImport:0,duplicates:0,promoted:0,wouldPromote:0,malformed:0};
+ for(var p of payloads){for(var i=0;i<p.rows.length;i+=500){
+  var body=Object.assign({},p,{rows:p.rows.slice(i,i+500),dryRun:dryRun});
+  var r=await fetch('/.netlify/functions/cc-county-import',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  var d=await r.json().catch(function(){return{}});
+  if(!r.ok)return show({error:r.status,detail:d,hint:r.status===401?'Sign in to Command Center first, then reload this page.':undefined,totalsSoFar:totals});
+  for(var k in totals)totals[k]+=(d[k]||0);
+  show({dryRun:dryRun,county:p.county,totalsSoFar:totals});}}
+ show({done:true,dryRun:dryRun,totals:totals,note:dryRun?'Nothing written.':'Imported staged — promotion is a separate step.'});}
+$('dryBtn').addEventListener('click',function(){run(true)});
+$('liveBtn').addEventListener('click',function(){run(false)});
+$('statusBtn').addEventListener('click',async function(){
+ var r=await fetch('/.netlify/functions/cc-county-import?action=status',{credentials:'include'});
+ show({status:r.status,body:await r.json().catch(function(){return{}})});});
+refresh();
+</script></body></html>
