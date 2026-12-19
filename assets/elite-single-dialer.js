@@ -7,7 +7,7 @@
    text only, never invents seller answers. */
 (function () {
   'use strict';
-  var elite = { calls: 0, connects: 0, dispositions: {}, startedAt: null, muted: false, held: false, speaker: false };
+  var elite = { expanded: true, calls: 0, connects: 0, dispositions: {}, startedAt: null, muted: false, held: false, speaker: false };
   window.__eliteSingle = elite;
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function txt(sel) { var e = document.querySelector(sel); return e ? e.textContent.trim() : ''; }
@@ -50,7 +50,15 @@
     var host = document.getElementById('eliteSingle');
     if (!host) return;
     var g = gate();
-    var seller = txt('#threadTitle') || txt('.thread-head h2') || txt('#callBoxTitle');
+    var seller = '';
+    var titleEl = document.getElementById('threadTitle');
+    if (titleEl && titleEl.childNodes) {
+      for (var i = titleEl.childNodes.length - 1; i >= 0; i--) {
+        var nd = titleEl.childNodes[i];
+        if (nd && nd.nodeType === 3 && nd.textContent.trim()) { seller = nd.textContent.trim(); break; }
+      }
+    }
+    if (!seller) seller = txt('#threadTitle') || txt('.thread-head h2') || txt('#callBoxTitle');
     var number = (document.getElementById('dialNumber') || {}).value || '';
     var status = txt('#callBoxTitle') || 'Ready';
     var dur = txt('#callBoxDur');
@@ -67,8 +75,10 @@
       if (sb) sayTag = sb.textContent.trim();
     }
     if (!sayLine) { sayLine = 'Call a seller — your opening line appears here before they answer, then motivation, condition, timeline and price follow the live coach.'; sayTag = 'Ready'; }
+    if (host.classList && host.classList.toggle) host.classList.toggle('es-collapsed', !elite.expanded);
     host.innerHTML =
-      '<div class="es-head"><strong>⚡ Elite Single-Line</strong><span class="es-status">' + esc(status) + (dur ? ' · ' + esc(dur) : '') + '</span></div>' +
+      '<div class="es-head"><strong>⚡ Elite Single-Line</strong><span class="es-status">' + esc(status) + (dur ? ' · ' + esc(dur) : '') + '</span>' +
+      '<button type="button" class="es-toggle" data-es="toggle" aria-expanded="' + (elite.expanded ? 'true' : 'false') + '">' + (elite.expanded ? 'Hide details ▴' : 'Seller details ▾') + '</button></div>' +
       '<div class="es-avatar"><span class="orb" aria-hidden="true">⚡</span><span><strong>Allister · Single-Line</strong><small>Live Telnyx · seller beside the keypad</small></span></div>' +
       '<div class="es-kpis">' +
       '<div class="es-kpi"><strong>' + esc(elite.calls) + '</strong><span>Calls started · real</span></div>' +
@@ -99,11 +109,13 @@
   elite.render = render;
 
   document.addEventListener('click', function (ev) {
+    if (ev.target.closest && ev.target.closest('.thread-item')) setTimeout(render, 50);
     var b = ev.target.closest && ev.target.closest('[data-es]');
     if (b) {
       var act = b.getAttribute('data-es');
       function clickId(id) { var e = document.getElementById(id); if (e) { e.click(); return true; } return false; }
-      if (act === 'prev') stepLead(-1);
+      if (act === 'toggle') elite.expanded = !elite.expanded;
+      else if (act === 'prev') stepLead(-1);
       else if (act === 'next') stepLead(1);
       else if (act === 'mute') { elite.muted = !elite.muted; clickId('callBoxMuteBtn'); }
       else if (act === 'hold') { elite.held = !elite.held; clickId('callBoxHoldBtn'); }
@@ -126,6 +138,10 @@
     div.id = 'eliteSingle'; div.className = 'elite-single';
     pod.appendChild(div);
     render();
+    var titleEl2 = document.getElementById('threadTitle');
+    if (titleEl2 && typeof MutationObserver !== 'undefined') {
+      new MutationObserver(function () { render(); }).observe(titleEl2, { childList: true, characterData: true, subtree: true });
+    }
     setInterval(function () {
       var ae = document.activeElement;
       if (ae && (ae.id === 'dialNumber')) return;
