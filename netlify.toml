@@ -372,3 +372,8 @@
 [functions."cc-ceo-audit-scheduled"]
   schedule = "0 1 * * 1"
   timeout = 26
+
+# Phase 1 Data Protection (Dec 19 2026): nightly 07:00 UTC = 2 AM EST.
+[functions."cc-backup"]
+  schedule = "0 7 * * *"
+  timeout = 26

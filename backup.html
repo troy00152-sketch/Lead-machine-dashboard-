@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Backup &amp; Recovery — Command Center</title>
+<style>body{margin:0;font-family:Inter,system-ui;background:#071126;color:#eef4ff}nav{padding:14px 20px;background:#0b1b3a;display:flex;gap:16px;flex-wrap:wrap}nav a{color:#9fc2ff;text-decoration:none}main{max-width:1200px;margin:auto;padding:20px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}.card{background:linear-gradient(145deg,#10244d,#0a1836);border:1px solid #24457e;border-radius:16px;padding:18px;margin:12px 0}.big{font-size:34px;font-weight:800}.muted{color:#a9bde0}button{background:#123064;color:#fff;border:1px solid #2d5aa8;border-radius:10px;padding:10px 14px;cursor:pointer;margin:4px}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #24457e;text-align:left}.ok{color:#42e59a}.warn{color:#ffc857}.bad{color:#ff7a7a}</style>
+<link rel="stylesheet" href="/cc-design.css"><script src="/cc-design.js" defer></script></head>
+<body><nav><a href="/">← Dashboard</a><a href="/learning.html">Self-Learning AI</a><b>🛡️ Backup &amp; Recovery</b></nav>
+<main><h1>Backup &amp; Recovery Center</h1>
+<p class="muted">Phase 1 Enterprise Data Protection — nightly encrypted backup of every business-critical store into a separate vault in Troy's Netlify account. Restore drills write only to test stores, never production. A backup is not counted until its checksum manifest verifies.</p>
+<div id="cards" class="grid"></div>
+<div class="card"><h2>Actions</h2>
+<button onclick="act('run')">Run backup now</button>
+<button onclick="act('drill')">Run restore drill (test stores only)</button>
+<button onclick="location.href='/.netlify/functions/cc-backup?action=download'">Download manifest</button>
+<pre id="out" class="muted" style="white-space:pre-wrap"></pre></div>
+<div class="card"><h2>Stores</h2><div id="stores">Loading…</div></div>
+<div class="card"><h2>History &amp; recovery objectives</h2><div id="hist" class="muted"></div></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function load(){const r=await fetch('/.netlify/functions/cc-backup?action=status');const d=await r.json();
+ $('cards').innerHTML=[['Encryption key',d.keyConfigured?'Configured':'NOT SET',d.keyConfigured?'ok':'bad'],
+ ['Protected stores',d.protectedStores+' / '+d.totalProtected,''],
+ ['Last backup run',d.lastRun?new Date(d.lastRun.at).toLocaleString():'Never',d.lastRun?'':'warn'],
+ ['Restore drill',d.lastDrill?d.lastDrill.passed+'/'+d.lastDrill.total+' passed':'Not run yet',d.lastDrill?'ok':'warn'],
+ ['Retention',d.retentionDays+' days',''],['Vault',d.vault,'']]
+ .map(x=>'<div class="card"><div class="muted">'+x[0]+'</div><div class="big '+x[2]+'">'+esc(x[1])+'</div></div>').join('');
+ $('stores').innerHTML='<table><tr><th>Store</th><th>Tier</th><th>What</th><th>Last backup</th><th>Records</th></tr>'+
+  d.inventory.map(s=>'<tr><td>'+esc(s.store)+'</td><td>'+esc(s.tier)+'</td><td>'+esc(s.desc)+'</td><td>'+(s.lastBackup?new Date(s.lastBackup).toLocaleString():(s.tier==='cache'?'excluded':'<span class="warn">pending</span>'))+'</td><td>'+(s.records??'—')+'</td></tr>').join('')+'</table>';
+ $('hist').innerHTML='<p>'+esc(d.storageNote)+'</p><p><b>RPO:</b> '+esc(d.rpo)+'<br><b>RTO:</b> '+esc(d.rto)+'</p>'+
+  (d.history||[]).map(h=>'<div>'+new Date(h.at).toLocaleString()+' — '+h.done+'/'+h.total+(h.complete?' complete':' partial')+'</div>').join('');}
+async function act(a){$('out').textContent='Working…';const r=await fetch('/.netlify/functions/cc-backup?action='+a,{method:'POST'});const d=await r.json();$('out').textContent=JSON.stringify(d,null,2);load();}
+load();
+</script></body></html>

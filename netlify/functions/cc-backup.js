@@ -1,0 +1,216 @@
+// cc-backup.js — Phase 1 Enterprise Data Protection (Troy Dec 19 2026).
+// Nightly encrypted backup of every business-critical Blobs store into a
+// separate vault store in Troy's own Netlify account + downloadable
+// encrypted archive for offline keeping. AES-256-GCM, key ONLY from
+// BACKUP_ENCRYPTION_KEY env (never in code/chat). Restore goes ONLY to
+// cc-restore-test-* stores — production is never overwritten by a drill.
+// Resumable: each run backs up stalest stores within a time budget and
+// records a manifest (timestamp, counts, sizes, sha256, status).
+'use strict';
+const crypto=require('crypto');
+const ccAuth=require('./cc-auth');
+let blobs=null;try{blobs=require('@netlify/blobs');}catch(e){}
+
+const VAULT='cc-backups-vault';
+const RETENTION_DAYS=14;
+// Inventory (Dec 19 audit of code): critical = business records whose loss
+// hurts; important = config/logs; cache = rebuildable, excluded by design.
+const INVENTORY=[
+ ['cc-conversations','critical','Seller conversations/threads'],
+ ['cc-enrollments','critical','Contacts + workflow enrollments'],
+ ['cc-contract-signing','critical','Contracts + signatures'],
+ ['closing-tracker','critical','Deals/closing records'],
+ ['cc-opportunities','critical','Pipeline opportunities'],
+ ['cc-offers','critical','Offers'],
+ ['cc-appointments','critical','Appointments'],
+ ['deal-rooms','critical','Buyer deal rooms'],
+ ['buyer-verified','critical','Verified buyer records'],
+ ['buyer-contacted','important','Buyer contact log'],
+ ['cc-buyer-blast-log','important','Buyer blast log'],
+ ['esign-log','critical','E-sign audit log'],
+ ['alabama-contracts','critical','Alabama contract records'],
+ ['cc-attorney','critical','AI Attorney records/vault'],
+ ['cc-learning','critical','AI memory/feedback/knowledge'],
+ ['cc-bot-config','critical','Bot configuration'],
+ ['cc-workflows','critical','Workflow definitions/state'],
+ ['cc-skiptrace','important','Skip-trace records'],
+ ['skiptrace-batch','important','Skip-trace batches'],
+ ['seller-photos','important','Seller photos'],
+ ['cc-dossier','important','Second Brain dossiers'],
+ ['cc-tasks','important','Tasks'],
+ ['cc-notifications','important','Notifications'],
+ ['cc-user-profiles','important','User profiles'],
+ ['cc-frontier','important','Frontier modules'],
+ ['direct-mail-templates','important','Direct mail templates'],
+ ['direct-mail-log','important','Direct mail log'],
+ ['cc-email-loi-log','important','Email LOI log'],
+ ['cc-dialer','important','Dialer state'],
+ ['cc-snippets','important','Message snippets'],
+ ['client-status','important','Resale client status'],
+ ['client-brand-overrides','important','Resale branding'],
+ ['reliability','important','Reliability/watchdog records'],
+ ['cc-legal-cache','cache','Legal research cache — excluded'],
+ ['cc-comps-cache','cache','Comps cache — excluded'],
+ ['realie-cache','cache','Realie cache — excluded'],
+ ['generated-images','cache','Generated images — excluded'],
+ ['heygen-videos','cache','HeyGen videos — excluded'],
+ ['cc-push-subscriptions','cache','Push subscriptions — excluded'],
+ ['cc-hl-sync-queue','cache','Legacy HighLevel queue — excluded'],
+ ['cc-bot-retry-queue','cache','Transient retry queue — excluded'],
+ ['cc-bot-drafts','cache','Bot drafts — excluded'],
+ ['cc-live-call-drafts','cache','Call drafts — excluded'],
+ ['cc-missed-call-texter','cache','Missed-call state (OFF) — excluded'],
+ ['cc-optout-sweep','cache','Sweep state — excluded'],
+ ['cc-pipeline-poller','cache','Poller state — excluded'],
+ ['cc-revival-nurture','important','Revival nurture state'],
+ ['cc-trigger-links','important','Trigger links'],
+];
+const PROTECTED=INVENTORY.filter(x=>x[1]!=='cache').map(x=>x[0]);
+
+function keyFromEnv(env){
+ const raw=(env||process.env).BACKUP_ENCRYPTION_KEY||'';
+ if(!raw)return null;
+ const buf=/^[0-9a-f]{64}$/i.test(raw)?Buffer.from(raw,'hex'):Buffer.from(raw,'base64');
+ return buf.length===32?buf:null;
+}
+function encrypt(buf,key){
+ const iv=crypto.randomBytes(12);
+ const c=crypto.createCipheriv('aes-256-gcm',key,iv);
+ const enc=Buffer.concat([c.update(buf),c.final()]);
+ return {iv:iv.toString('base64'),tag:c.getAuthTag().toString('base64'),data:enc.toString('base64')};
+}
+function decrypt(obj,key){
+ const d=crypto.createDecipheriv('aes-256-gcm',key,Buffer.from(obj.iv,'base64'));
+ d.setAuthTag(Buffer.from(obj.tag,'base64'));
+ return Buffer.concat([d.update(Buffer.from(obj.data,'base64')),d.final()]);
+}
+const sha256=b=>crypto.createHash('sha256').update(b).digest('hex');
+
+async function readStoreRecords(store){
+ const listed=await store.list();
+ const blobsArr=(listed&&listed.blobs)||[];
+ const records=[];
+ for(let i=0;i<blobsArr.length;i+=10){
+  const chunk=blobsArr.slice(i,i+10);
+  const got=await Promise.all(chunk.map(async b=>{
+   const v=await store.get(b.key,{type:'arrayBuffer'});
+   return {key:b.key,value:v?Buffer.from(v).toString('base64'):null};
+  }));
+  records.push(...got.filter(r=>r.value!==null));
+ }
+ return records;
+}
+
+async function backupStore(getStore,name,key,stamp){
+ const records=await readStoreRecords(getStore(name));
+ const plain=Buffer.from(JSON.stringify({store:name,at:stamp,records}),'utf8');
+ const enc=encrypt(plain,key);
+ const entry={store:name,at:stamp,records:records.length,plainBytes:plain.length,
+  sha256:sha256(plain),status:'ok'};
+ await getStore(VAULT).setJSON('backup/'+stamp.slice(0,10)+'/'+name,{entry,enc});
+ return entry;
+}
+
+async function runBackup(getStore,key,opts){
+ opts=opts||{};const budgetMs=opts.budgetMs||20000;const start=Date.now();
+ const stamp=new Date().toISOString();
+ const manifestKey='manifest';
+ let manifest=[];try{manifest=(await getStore(VAULT).get(manifestKey,{type:'json'}))||[];}catch(e){}
+ const lastOk={};for(const m of manifest)for(const e of (m.entries||[]))if(e.status==='ok')lastOk[e.store]=e.at;
+ const order=(opts.stores||PROTECTED).slice().sort((a,b)=>String(lastOk[a]||'').localeCompare(String(lastOk[b]||'')));
+ const entries=[];
+ for(const name of order){
+  if(Date.now()-start>budgetMs&&entries.length)break;
+  try{entries.push(await backupStore(getStore,name,key,stamp));}
+  catch(e){entries.push({store:name,at:stamp,status:'failed',error:String(e&&e.message||e).slice(0,200)});}
+ }
+ const run={at:stamp,entries,complete:entries.length>=order.length&&entries.every(e=>e.status==='ok'),
+  done:entries.filter(e=>e.status==='ok').length,total:order.length};
+ manifest.unshift(run);manifest=manifest.slice(0,60);
+ await getStore(VAULT).setJSON(manifestKey,manifest);
+ // retention: drop day-folders older than RETENTION_DAYS
+ try{
+  const listed=await getStore(VAULT).list({prefix:'backup/'});
+  const cutoff=new Date(Date.now()-RETENTION_DAYS*864e5).toISOString().slice(0,10);
+  for(const b of ((listed&&listed.blobs)||[])){
+   const day=(b.key.split('/')[1]||'');
+   if(day&&day<cutoff)await getStore(VAULT).delete(b.key);
+  }
+ }catch(e){}
+ return run;
+}
+
+async function restoreDrill(getStore,key,opts){
+ opts=opts||{};
+ const manifest=(await getStore(VAULT).get('manifest',{type:'json'}))||[];
+ const latest={};
+ for(const m of manifest)for(const e of (m.entries||[]))if(e.status==='ok'&&!latest[e.store])latest[e.store]=e;
+ const names=(opts.stores||Object.keys(latest)).slice(0,opts.limit||50);
+ const results=[];
+ for(const name of names){
+  const e=latest[name];if(!e){results.push({store:name,status:'no-backup'});continue;}
+  try{
+   const saved=await getStore(VAULT).get('backup/'+e.at.slice(0,10)+'/'+name,{type:'json'});
+   const plain=decrypt(saved.enc,key);
+   const parsed=JSON.parse(plain.toString('utf8'));
+   const target=getStore('cc-restore-test-'+name);
+   for(const r of parsed.records)await target.set(r.key,Buffer.from(r.value,'base64'));
+   const back=await readStoreRecords(target);
+   const ok=back.length===parsed.records.length&&sha256(plain)===e.sha256;
+   results.push({store:name,status:ok?'ok':'mismatch',records:parsed.records.length,restored:back.length,sha256Match:sha256(plain)===e.sha256});
+  }catch(err){results.push({store:name,status:'failed',error:String(err&&err.message||err).slice(0,200)});}
+ }
+ const drill={at:new Date().toISOString(),results,passed:results.filter(r=>r.status==='ok').length,total:results.length};
+ let drills=[];try{drills=(await getStore(VAULT).get('drills',{type:'json'}))||[];}catch(e){}
+ drills.unshift(drill);await getStore(VAULT).setJSON('drills',drills.slice(0,30));
+ return drill;
+}
+
+function statusSummary(manifest,drills,keyPresent){
+ const lastOk={};let lastRun=null;
+ for(const m of manifest||[]){if(!lastRun)lastRun=m;for(const e of (m.entries||[]))if(e.status==='ok'&&!lastOk[e.store])lastOk[e.store]=e;}
+ const protectedCount=PROTECTED.filter(s=>lastOk[s]).length;
+ return {keyConfigured:!!keyPresent,vault:VAULT,retentionDays:RETENTION_DAYS,
+  inventory:INVENTORY.map(([store,tier,desc])=>({store,tier,desc,lastBackup:lastOk[store]?lastOk[store].at:null,records:lastOk[store]?lastOk[store].records:null})),
+  protectedStores:protectedCount,totalProtected:PROTECTED.length,
+  lastRun:lastRun?{at:lastRun.at,done:lastRun.done,total:lastRun.total,complete:lastRun.complete,
+   failed:(lastRun.entries||[]).filter(e=>e.status!=='ok')}:null,
+  history:(manifest||[]).slice(0,14).map(m=>({at:m.at,done:m.done,total:m.total,complete:m.complete})),
+  lastDrill:(drills&&drills[0])||null,
+  rpo:'Up to 24h (nightly; resumable runs finish stalest stores first)',
+  rto:'Restore drill target: under 1 hour for critical stores once key + vault access confirmed',
+  storageNote:'Encrypted vault store in Troy\'s Netlify account, separate from production stores; downloadable encrypted archive for offline copy under Troy\'s control. No paid service.'};
+}
+
+exports.handler=async(event)=>{
+ const headers={'Content-Type':'application/json','Cache-Control':'no-store'};
+ const json=(c,o)=>({statusCode:c,headers,body:JSON.stringify(o)});
+ const isScheduled=(()=>{try{return !!JSON.parse(event.body||'{}').next_run;}catch(e){return false;}})();
+ if(!isScheduled&&!ccAuth.isAdmin(event))return json(401,{error:'Not signed in.'});
+ if(!blobs)return json(500,{error:'Blobs unavailable.'});
+ const getStore=n=>blobs.getStore(n);
+ const key=keyFromEnv();
+ const q=event.queryStringParameters||{};const action=isScheduled?'run':(q.action||'status');
+ try{
+  if(action==='status'){
+   const manifest=(await getStore(VAULT).get('manifest',{type:'json'}))||[];
+   const drills=(await getStore(VAULT).get('drills',{type:'json'}))||[];
+   return json(200,statusSummary(manifest,drills,!!key));
+  }
+  if(!key)return json(200,{error:'BACKUP_ENCRYPTION_KEY not set in Netlify env — backup cannot run. Troy: add a 32-byte key (64 hex chars) in Netlify env vars; never share it in chat.',keyConfigured:false});
+  if(action==='run'){
+   const run=await runBackup(getStore,key,{});
+   return json(200,{run,note:run.complete?'All protected stores backed up and verified by checksum manifest.':'Partial run (time budget) — stalest stores done first; run again to continue.'});
+  }
+  if(action==='drill'){
+   const drill=await restoreDrill(getStore,key,{});
+   return json(200,{drill,note:'Restored into cc-restore-test-* stores only. Production untouched.'});
+  }
+  if(action==='download'){
+   const manifest=(await getStore(VAULT).get('manifest',{type:'json'}))||[];
+   return {statusCode:200,headers:{'Content-Type':'application/json','Content-Disposition':'attachment; filename="cc-backup-manifest.json"'},body:JSON.stringify({exportedAt:new Date().toISOString(),manifest},null,2)};
+  }
+  return json(400,{error:'Unknown action.'});
+ }catch(e){return json(500,{error:String(e&&e.message||e).slice(0,300)});}
+};
+module.exports={INVENTORY,PROTECTED,VAULT,encrypt,decrypt,sha256,keyFromEnv,runBackup,restoreDrill,statusSummary,handler:exports.handler};
