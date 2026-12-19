@@ -7,10 +7,11 @@
 <title>Dialer — Direct Property Buyers</title>
 <style>
   :root{
-    --bg:#0d1117; --bg2:#131a24; --panel:#161e2b; --panel2:#1c2536;
-    --line:#26314a; --text:#e8edf5; --muted:#8b96ad; --muted2:#5d6a84;
-    --accent:#ff6b1a; --accent2:#ff8c42; --green:#2ecc71; --red:#e74c3c;
-    --blue:#3498db; --chip:#223052;
+    /* Elite luxury dark enterprise tokens (Dec 19, 2026 — Troy) */
+    --bg:#0B1220; --bg2:#101a2c; --panel:#151E2D; --panel2:#1B2638;
+    --line:#263650; --text:#F8FAFC; --muted:#94A3B8; --muted2:#64748B;
+    --accent:#3987FF; --accent2:#20D5E8; --green:#16C784; --red:#F43F5E;
+    --blue:#3987FF; --chip:#1B2638; --gold:#D6AD60;
     --radius:10px;
   }
   *{box-sizing:border-box;margin:0;padding:0}
@@ -174,6 +175,52 @@
   body.embed-buyer .grid > div:not(:first-child){display:none !important}
   body.embed-buyer .wrap{padding:8px}
   body.embed-buyer .grid{display:block}
+
+  /* ---- Elite Triple-Line Dialer (Dec 19, 2026) ---- */
+  .elite-wrap{background:linear-gradient(160deg,#151E2D,#0B1220 70%);border:1px solid #263650;border-radius:16px;padding:18px;margin:0 0 16px;box-shadow:0 18px 44px rgba(0,0,0,.45)}
+  body.embed-buyer .elite-wrap{display:none!important}
+  .elite-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center}
+  .elite-head h2{font-size:21px;letter-spacing:.01em}.elite-head p{color:var(--muted);font-size:13px}
+  .elite-mode{display:flex;border:1px solid var(--line);border-radius:99px;overflow:hidden}
+  .elite-mode button{background:transparent;border:0;color:var(--muted);padding:9px 16px;font-weight:700;cursor:pointer}
+  .elite-mode button.on{background:var(--accent);color:#fff}
+  .elite-sim-banner{background:rgba(214,173,96,.14);border:1px solid var(--gold);color:var(--gold);border-radius:10px;padding:9px 12px;margin-top:12px;font-weight:700;font-size:13px}
+  .elite-gate{margin-top:12px;font-size:13px;border-radius:10px;padding:9px 12px;border:1px solid var(--line);color:var(--muted)}
+  .elite-gate.ok{border-color:rgba(22,199,132,.5);color:#7ee8c3}.elite-gate.blocked{border-color:rgba(244,63,94,.6);color:#fda4af}
+  .elite-controls{display:flex;gap:9px;flex-wrap:wrap;margin:14px 0}
+  .elite-btn{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:9px 14px;font-weight:700;cursor:pointer}
+  .elite-btn:hover{border-color:var(--accent2)}.elite-btn.primary{background:linear-gradient(90deg,#16C784,#20D5E8);border:0;color:#04121f}
+  .elite-btn.danger{border-color:rgba(244,63,94,.6);color:#fda4af}.elite-btn.gold{border-color:var(--gold);color:var(--gold)}
+  .elite-btn.big{padding:13px 18px;font-size:15px}.elite-btn.on{background:var(--accent);color:#fff}
+  .elite-lines{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  @media(max-width:900px){.elite-lines{grid-template-columns:1fr}}
+  .elite-line{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:15px;min-height:150px;transition:border-color .25s,box-shadow .25s}
+  .elite-line header{display:flex;gap:8px;align-items:center}.elite-line-no{font-weight:800;letter-spacing:.06em;font-size:12px;color:var(--muted)}
+  .elite-badge{margin-left:auto;font-size:11px;font-weight:800;border-radius:99px;padding:3px 10px;background:var(--chip);color:var(--muted)}
+  .elite-timer{font-variant-numeric:tabular-nums;color:var(--muted);font-size:13px}
+  .elite-connected{border-color:var(--green);box-shadow:0 0 0 3px rgba(22,199,132,.16)}.elite-connected .elite-badge{background:rgba(22,199,132,.18);color:var(--green)}
+  .elite-ringing,.elite-dialing{border-color:var(--gold)}.elite-ringing .elite-badge,.elite-dialing .elite-badge{background:rgba(214,173,96,.16);color:var(--gold)}
+  .elite-dropped{opacity:.65;border-color:rgba(244,63,94,.5)}
+  .elite-lead{font-size:19px;font-weight:800;margin-top:12px}.elite-sub{color:var(--muted);font-size:13px;margin-top:3px}
+  .elite-empty{color:var(--muted);padding:22px 0;text-align:center}
+  .elite-line-btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:13px}
+  .elite-wave{display:flex;gap:3px;align-items:flex-end;height:22px;margin-top:10px}
+  .elite-wave i{width:4px;background:var(--green);border-radius:2px;animation:eliteWave .8s ease-in-out infinite alternate}
+  .elite-wave i:nth-child(2n){animation-delay:.15s}.elite-wave i:nth-child(3n){animation-delay:.3s}
+  @keyframes eliteWave{from{height:6px}to{height:22px}}
+  .elite-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:12px}
+  .elite-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:15px}
+  .elite-card h3{font-size:14px;margin-bottom:10px;color:var(--gold);letter-spacing:.04em;text-transform:uppercase}
+  .elite-fact{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid rgba(38,54,80,.6);font-size:13px}
+  .elite-fact span{color:var(--muted)}.elite-note{color:var(--muted);font-size:12.5px;margin:9px 0;line-height:1.5}
+  .elite-rec{background:rgba(214,173,96,.12);border:1px solid var(--gold);border-radius:10px;padding:10px;font-size:13px;margin:9px 0}
+  .elite-dispos{display:flex;gap:7px;flex-wrap:wrap}
+  .elite-perfs{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:9px}
+  .elite-perf{background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:11px;text-align:center}
+  .elite-perf strong{display:block;font-size:20px;color:var(--accent2)}.elite-perf span{font-size:11px;color:var(--muted);text-transform:uppercase}
+  .elite-queue{max-height:240px;overflow:auto;margin:10px 0}
+  .elite-q{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 2px;border-bottom:1px solid rgba(38,54,80,.6)}
+  .elite-q small{display:block;color:var(--muted)}
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />
@@ -541,6 +588,7 @@
 <!-- Live script panel (Dec 5, 2026): shared cc-script-panel.js, same
      panel as the thread dialer. Loads before the main script. -->
 <script src="cc-script-panel.js"></script>
+<script src="/assets/elite-dialer.js" defer></script>
 <script src="cc-live-listen.js"></script>
 <script>
 'use strict';
