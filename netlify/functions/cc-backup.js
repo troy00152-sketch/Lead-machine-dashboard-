@@ -152,14 +152,82 @@ async function runBackup(getStore,key,opts){
 // decrypted payload + deterministic sample read-back instead of a full
 // second pass over every record. Stores already drilled ok against the
 // SAME backup entry are skipped; a newer backup re-drills that store.
+function latestEntries(manifest){
+ const latest={};
+ for(const m of manifest||[])for(const e of (m.entries||[]))if(e.status==='ok'&&!latest[e.store])latest[e.store]=e;
+ return latest;
+}
+// Offsite (Dec 19, Troy approved Google Drive): encrypted archive export
+// is chunked per store (archive >> one function response), import is
+// chunked into vault staging, offsite drill decrypts the STAGED import
+// and restores ONLY to cc-restore-test-offsite-* — production untouched.
+const IMPORT_ID_RE=/^[A-Za-z0-9_-]{8,64}$/;
+async function exportMeta(getStore){
+ const manifest=(await getStore(VAULT).get('manifest',{type:'json'}))||[];
+ const latest=latestEntries(manifest);
+ const stores=PROTECTED.filter(n=>latest[n]).map(n=>({store:n,entry:latest[n]}));
+ return {format:'cc-encrypted-backup-archive',version:1,exportedAt:new Date().toISOString(),
+  stores,totalStores:stores.length,
+  totalRecords:stores.reduce((a,x)=>a+(x.entry.records||0),0)};
+}
+async function exportChunk(getStore,store,offset,length){
+ if(!PROTECTED.includes(store))throw new Error('Unknown store.');
+ const manifest=(await getStore(VAULT).get('manifest',{type:'json'}))||[];
+ const e=latestEntries(manifest)[store];
+ if(!e)throw new Error('No backup for '+store);
+ const saved=await getStore(VAULT).get('backup/'+e.at.slice(0,10)+'/'+store,{type:'json'});
+ if(!saved||!saved.enc)throw new Error('backup payload missing in vault');
+ const off=Math.max(0,offset|0),len=Math.min(Math.max(1,length|0||800000),1000000);
+ const data=saved.enc.data.slice(off,off+len);
+ const next=off+data.length<saved.enc.data.length?off+data.length:null;
+ return {store,entry:e,iv:saved.enc.iv,tag:saved.enc.tag,offset:off,nextOffset:next,
+  totalLength:saved.enc.data.length,data};
+}
+async function importChunk(getStore,body){
+ const {importId,store,offset,data,entry,iv,tag,totalLength}=body||{};
+ if(!IMPORT_ID_RE.test(importId||''))throw new Error('Bad importId.');
+ if(!PROTECTED.includes(store))throw new Error('Unknown store.');
+ if(!Number.isInteger(offset)||offset<0)throw new Error('Bad offset.');
+ if(typeof data!=='string'||data.length>1200000)throw new Error('Chunk too large.');
+ const vault=getStore(VAULT);
+ await vault.set('offsite-import/'+importId+'/'+store+'/chunk-'+String(offset).padStart(12,'0'),data);
+ if(entry&&iv&&tag){
+  await vault.setJSON('offsite-import/'+importId+'/'+store+'/meta',{store,entry,iv,tag,totalLength});
+  let idx=[];try{idx=(await vault.get('offsite-import/'+importId+'/index',{type:'json'}))||[];}catch(e){}
+  if(!idx.find(x=>x.store===store)){idx.push({store,entry});await vault.setJSON('offsite-import/'+importId+'/index',idx);}
+ }
+ return {ok:true,store,offset,bytes:data.length};
+}
+async function assembleImport(getStore,importId,store){
+ const vault=getStore(VAULT);
+ const meta=await vault.get('offsite-import/'+importId+'/'+store+'/meta',{type:'json'});
+ if(!meta)throw new Error('import meta missing for '+store);
+ const listed=await vault.list({prefix:'offsite-import/'+importId+'/'+store+'/chunk-'});
+ const keys=((listed&&listed.blobs)||[]).map(b=>b.key).sort();
+ let data='';
+ for(const k of keys){const v=await vault.get(k,{type:'arrayBuffer'});data+=Buffer.from(v).toString('utf8');}
+ if(meta.totalLength&&data.length!==meta.totalLength)
+  throw new Error('import incomplete for '+store+': '+data.length+'/'+meta.totalLength);
+ return {entry:meta.entry,enc:{iv:meta.iv,tag:meta.tag,data}};
+}
 async function restoreDrill(getStore,key,opts){
  opts=opts||{};const budgetMs=opts.budgetMs||20000;const chunkSize=opts.chunkSize||25;
  const start=Date.now();const over=()=>Date.now()-start>budgetMs;
- const manifest=(await getStore(VAULT).get('manifest',{type:'json'}))||[];
- const latest={};
- for(const m of manifest)for(const e of (m.entries||[]))if(e.status==='ok'&&!latest[e.store])latest[e.store]=e;
+ const offsite=opts.source==='offsite';
+ if(offsite&&!IMPORT_ID_RE.test(opts.importId||''))throw new Error('Bad importId.');
+ const progressKey=offsite?'offsite-drill-progress-'+opts.importId:'drill-progress';
+ const drillsKey=offsite?'offsite-drills':'drills';
+ const targetPrefix=offsite?'cc-restore-test-offsite-':'cc-restore-test-';
+ let latest;
+ if(offsite){
+  const idx=(await getStore(VAULT).get('offsite-import/'+opts.importId+'/index',{type:'json'}))||[];
+  latest={};for(const x of idx)latest[x.store]=x.entry;
+ }else{
+  const manifest=(await getStore(VAULT).get('manifest',{type:'json'}))||[];
+  latest=latestEntries(manifest);
+ }
  const names=(opts.stores||PROTECTED.filter(s=>latest[s])).slice(0,opts.limit||50);
- let state=null;try{state=await getStore(VAULT).get('drill-progress',{type:'json'});}catch(e){}
+ let state=null;try{state=await getStore(VAULT).get(progressKey,{type:'json'});}catch(e){}
  if(!state||typeof state!=='object'||!state.results)state={startedAt:new Date().toISOString(),results:{},partial:null};
  let progressed=false;
  const save=async()=>{
@@ -168,12 +236,18 @@ async function restoreDrill(getStore,key,opts){
    passed:results.filter(r=>r.status==='ok').length,total:names.length,
    complete:names.length>0&&results.every(r=>r.status==='ok'),
    partial:state.partial?{store:state.partial.store,written:state.partial.offset,records:state.partial.total}:null};
-  await getStore(VAULT).setJSON('drill-progress',state);
-  let drills=[];try{drills=(await getStore(VAULT).get('drills',{type:'json'}))||[];}catch(e){}
+  await getStore(VAULT).setJSON(progressKey,state);
+  let drills=[];try{drills=(await getStore(VAULT).get(drillsKey,{type:'json'}))||[];}catch(e){}
   // Keep ONE rolling entry for this cycle until it completes, then it
   // becomes history; a fresh cycle (newer backups) starts a new entry.
   if(drills[0]&&drills[0].startedAt===state.startedAt)drills[0]=drill;else drills.unshift(drill);
-  await getStore(VAULT).setJSON('drills',drills.slice(0,30));
+  await getStore(VAULT).setJSON(drillsKey,drills.slice(0,30));
+  if(offsite&&drill.complete){
+   try{const os=(await getStore(VAULT).get('offsite-status',{type:'json'}))||{};
+    os.drill={passed:drill.passed,total:drill.total,complete:true,at:drill.at,importId:opts.importId,
+     records:drill.results.reduce((a,r)=>a+(r.records||0),0)};
+    await getStore(VAULT).setJSON('offsite-status',os);}catch(e){}
+  }
   return drill;
  };
  for(const name of names){
@@ -183,13 +257,14 @@ async function restoreDrill(getStore,key,opts){
   if(prev&&prev.status==='ok'&&prev.backupAt===e.at&&prev.sha256===e.sha256)continue;
   if(over()&&progressed)break; // always make some progress per call
   try{
-   const saved=await getStore(VAULT).get('backup/'+e.at.slice(0,10)+'/'+name,{type:'json'});
+   const saved=offsite?await assembleImport(getStore,opts.importId,name)
+    :await getStore(VAULT).get('backup/'+e.at.slice(0,10)+'/'+name,{type:'json'});
    if(!saved||!saved.enc)throw new Error('backup payload missing in vault');
    const plain=decrypt(saved.enc,key);
    const shaOk=sha256(plain)===e.sha256;
    const parsed=JSON.parse(plain.toString('utf8'));
    const records=parsed.records||[];
-   const target=getStore('cc-restore-test-'+name);
+   const target=getStore(targetPrefix+name);
    let offset=(state.partial&&state.partial.store===name&&state.partial.backupAt===e.at&&state.partial.sha256===e.sha256)
     ?Math.min(state.partial.offset||0,records.length):0;
    while(offset<records.length){
@@ -223,7 +298,7 @@ async function restoreDrill(getStore,key,opts){
  return save();
 }
 
-function statusSummary(manifest,drills,keyPresent){
+function statusSummary(manifest,drills,keyPresent,offsite){
  const lastOk={};let lastRun=null;
  for(const m of manifest||[]){if(!lastRun)lastRun=m;for(const e of (m.entries||[]))if(e.status==='ok'&&!lastOk[e.store])lastOk[e.store]=e;}
  const protectedCount=PROTECTED.filter(s=>lastOk[s]).length;
@@ -234,9 +309,10 @@ function statusSummary(manifest,drills,keyPresent){
    failed:(lastRun.entries||[]).filter(e=>e.status!=='ok')}:null,
   history:(manifest||[]).slice(0,14).map(m=>({at:m.at,done:m.done,total:m.total,complete:m.complete})),
   lastDrill:(drills&&drills[0])||null,
+  offsite:offsite||null,
   rpo:'Up to 24h (nightly; resumable runs finish stalest stores first)',
   rto:'Restore drill target: under 1 hour for critical stores once key + vault access confirmed',
-  storageNote:'Encrypted vault store in Troy\'s Netlify account, separate from production stores; downloadable encrypted archive for offline copy under Troy\'s control. No paid service.'};
+  storageNote:'Encrypted vault in Troy\'s Netlify + independent offsite encrypted archive in Troy\'s Google Drive (private, $0 incremental). No paid service.'};
 }
 
 function withTimeout(promise,ms,label){
@@ -249,8 +325,9 @@ async function safeStatus(getStore,keyPresent,timeoutMs){
  const ms=timeoutMs||8000;let warning=null;
  const read=async k=>{try{return (await withTimeout(getStore(VAULT).get(k,{type:'json'}),ms,'vault '+k+' read'))||[];}
   catch(e){warning='Vault read failed ('+String(e&&e.message||e).slice(0,160)+') — showing inventory with no backup history yet.';return[];}};
- const [manifest,drills]=await Promise.all([read('manifest'),read('drills')]);
- const out=statusSummary(Array.isArray(manifest)?manifest:[],Array.isArray(drills)?drills:[],keyPresent);
+ const [manifest,drills,offsite]=await Promise.all([read('manifest'),read('drills'),read('offsite-status')]);
+ const out=statusSummary(Array.isArray(manifest)?manifest:[],Array.isArray(drills)?drills:[],keyPresent,
+  offsite&&!Array.isArray(offsite)?offsite:null);
  if(warning)out.warning=warning;
  return out;
 }
@@ -302,6 +379,31 @@ exports.handler=async(event)=>{
     ?'Restore drill complete: every store restored into cc-restore-test-* only, counts + checksums verified. Production untouched.'
     :'Partial drill (time budget) — progress saved in vault; run again to resume where it stopped. Test stores only, production untouched.'});
   }
+  if(action==='export-meta')return json(200,await exportMeta(getStore));
+  if(action==='export-chunk')
+   return json(200,await exportChunk(getStore,q.store,parseInt(q.offset||'0',10),parseInt(q.length||'800000',10)));
+  if(action==='import-chunk'){
+   let body={};try{body=JSON.parse(event.body||'{}');}catch(e){return json(400,{error:'Bad JSON body.'});}
+   return json(200,await importChunk(getStore,body));
+  }
+  if(action==='offsite-drill'){
+   const drill=await restoreDrill(getStore,key,{source:'offsite',importId:q.importId});
+   return json(200,{drill,note:drill.complete
+    ?'Offsite restore drill complete: archive decrypted, every store restored into cc-restore-test-offsite-* only, counts + checksums verified. Production untouched.'
+    :'Partial offsite drill (time budget) — progress saved; run again to resume. Test stores only, production untouched.'});
+  }
+  if(action==='offsite-record'){
+   let body={};try{body=JSON.parse(event.body||'{}');}catch(e){return json(400,{error:'Bad JSON body.'});}
+   const prev=(await getStore(VAULT).get('offsite-status',{type:'json'}))||{};
+   const rec={...prev,destination:String(body.destination||'Google Drive').slice(0,80),
+    fileName:String(body.fileName||'').slice(0,200),fileId:String(body.fileId||'').slice(0,200),
+    archiveSha256:/^[0-9a-f]{64}$/i.test(body.archiveSha256||'')?body.archiveSha256:null,
+    bytes:Number(body.bytes)||null,stores:Number(body.stores)||null,records:Number(body.records)||null,
+    uploadedAt:body.uploadedAt||new Date().toISOString(),verifiedAt:body.verifiedAt||null,
+    recordedAt:new Date().toISOString()};
+   await getStore(VAULT).setJSON('offsite-status',rec);
+   return json(200,{offsite:rec});
+  }
   if(action==='download'){
    const manifest=(await getStore(VAULT).get('manifest',{type:'json'}))||[];
    return {statusCode:200,headers:{'Content-Type':'application/json','Content-Disposition':'attachment; filename="cc-backup-manifest.json"'},body:JSON.stringify({exportedAt:new Date().toISOString(),manifest},null,2)};
@@ -318,4 +420,4 @@ async function runNightlyBackup(event){
  const run=await runBackup(getStoreFor(event),key,{});
  return {ok:true,run};
 }
-module.exports={INVENTORY,PROTECTED,VAULT,encrypt,decrypt,sha256,keyFromEnv,runBackup,restoreDrill,statusSummary,safeStatus,withTimeout,runNightlyBackup,connectBlobs,getStoreFor,handler:exports.handler};
+module.exports={INVENTORY,PROTECTED,VAULT,encrypt,decrypt,sha256,keyFromEnv,runBackup,restoreDrill,statusSummary,safeStatus,withTimeout,runNightlyBackup,connectBlobs,getStoreFor,latestEntries,exportMeta,exportChunk,importChunk,assembleImport,handler:exports.handler};

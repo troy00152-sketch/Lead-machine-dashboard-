@@ -10,6 +10,13 @@
 <button onclick="act('run')">Run backup now</button>
 <button onclick="act('drill')">Run restore drill (test stores only)</button>
 <button onclick="location.href='/.netlify/functions/cc-backup?action=download'">Download manifest</button>
+<button onclick="exportArchive()">Export encrypted archive (offsite)</button>
+<label style="display:inline-block;margin:4px">Import offsite archive + drill <input type="file" id="impFile" accept=".json,application/json" onchange="importArchive(this.files[0])"></label>
+<div style="margin-top:10px"><input id="offFileId" placeholder="Google Drive file ID" size="34">
+<input id="offFileName" placeholder="Archive file name" size="34">
+<input id="offSha" placeholder="Archive SHA-256" size="40">
+<input id="offBytes" placeholder="Bytes" size="12">
+<button onclick="recordOffsite()">Record offsite copy</button></div>
 <pre id="out" class="muted" style="white-space:pre-wrap"></pre></div>
 <div class="card"><h2>Stores</h2><div id="stores">Loading…</div></div>
 <div class="card"><h2>History &amp; recovery objectives</h2><div id="hist" class="muted"></div></div>
@@ -30,27 +37,71 @@ async function load(){$('stores').innerHTML='Loading…';
  ['Protected stores',d.protectedStores+' / '+d.totalProtected,''],
  ['Last backup run',d.lastRun?new Date(d.lastRun.at).toLocaleString():'Never',d.lastRun?'':'warn'],
  ['Restore drill',d.lastDrill?d.lastDrill.passed+'/'+d.lastDrill.total+' passed'+(d.lastDrill.complete?'':' (partial — run again to resume)'):'Not run yet',d.lastDrill&&d.lastDrill.complete?'ok':'warn'],
- ['Retention',d.retentionDays+' days',''],['Vault',d.vault,'']]
+ ['Retention',d.retentionDays+' days',''],['Vault',d.vault,''],
+ ['Offsite (Google Drive)',d.offsite?(d.offsite.stores||'?')+' stores · '+(d.offsite.records||'?')+' records'+(d.offsite.drill&&d.offsite.drill.complete?' · drill '+d.offsite.drill.passed+'/'+d.offsite.drill.total+' passed':' · drill pending'):'Not recorded yet',d.offsite&&d.offsite.drill&&d.offsite.drill.complete?'ok':'warn']]
  .map(x=>'<div class="card"><div class="muted">'+x[0]+'</div><div class="big '+x[2]+'">'+esc(x[1])+'</div></div>').join('');
  $('stores').innerHTML=(d.warning?'<p class="warn">'+esc(d.warning)+'</p>':'')+'<table><tr><th>Store</th><th>Tier</th><th>What</th><th>Last backup</th><th>Records</th></tr>'+
   d.inventory.map(s=>'<tr><td>'+esc(s.store)+'</td><td>'+esc(s.tier)+'</td><td>'+esc(s.desc)+'</td><td>'+(s.lastBackup?new Date(s.lastBackup).toLocaleString():(s.tier==='cache'?'excluded':'<span class="warn">pending</span>'))+'</td><td>'+(s.records??'—')+'</td></tr>').join('')+'</table>';
  $('hist').innerHTML='<p>'+esc(d.storageNote)+'</p><p><b>RPO:</b> '+esc(d.rpo)+'<br><b>RTO:</b> '+esc(d.rto)+'</p>'+
   (d.history||[]).map(h=>'<div>'+new Date(h.at).toLocaleString()+' — '+h.done+'/'+h.total+(h.complete?' complete':' partial')+'</div>').join('');
  }catch(e){renderError(e.message);}}
-async function act(a){$('out').textContent='Working…';
+async function act(a,extra){$('out').textContent='Working…';
  // Backup + drill are resumable/timeboxed server-side: keep calling
  // until complete so one click finishes the cycle (progress is saved
  // in the vault each round, so even a closed tab loses nothing).
  try{let d=null;
   for(let round=1;round<=40;round++){
-   d=await fetchJSON('/.netlify/functions/cc-backup?action='+a,{method:'POST'},30000);
-   const prog=a==='drill'&&d.drill?d.drill.passed+'/'+d.drill.total+' stores verified'+(d.drill.partial?' · writing '+d.drill.partial.store+' '+d.drill.partial.written+'/'+d.drill.partial.records:'')
+   d=await fetchJSON('/.netlify/functions/cc-backup?action='+a+(extra||''),{method:'POST'},30000);
+   const prog=(a==='drill'||a==='offsite-drill')&&d.drill?d.drill.passed+'/'+d.drill.total+' stores verified'+(d.drill.partial?' · writing '+d.drill.partial.store+' '+d.drill.partial.written+'/'+d.drill.partial.records:'')
     :a==='run'&&d.run?d.run.done+'/'+d.run.total+' stores backed up':'';
    $('out').textContent='Round '+round+(prog?' — '+prog:'')+'\n'+JSON.stringify(d,null,2);
-   const done=a==='drill'?d.drill&&d.drill.complete:a==='run'?d.run&&d.run.complete:true;
+   const done=(a==='drill'||a==='offsite-drill')?d.drill&&d.drill.complete:a==='run'?d.run&&d.run.complete:true;
    if(done||d.error)break;
   }}
  catch(e){$('out').textContent='Failed: '+e.message+' (progress saved — run again to resume)';}
  load();}
+async function sha256Hex(buf){const h=await crypto.subtle.digest('SHA-256',buf);
+ return [...new Uint8Array(h)].map(b=>b.toString(16).padStart(2,'0')).join('');}
+async function exportArchive(){$('out').textContent='Exporting encrypted archive (chunked)…';
+ try{const meta=await fetchJSON('/.netlify/functions/cc-backup?action=export-meta',{},30000);
+  const archive={format:meta.format,version:meta.version,exportedAt:meta.exportedAt,stores:{}};
+  let done=0;
+  for(const s of meta.stores){let offset=0,data='',first=null;
+   while(offset!==null){const c=await fetchJSON('/.netlify/functions/cc-backup?action=export-chunk&store='+encodeURIComponent(s.store)+'&offset='+offset+'&length=800000',{},30000);
+    if(!first)first=c;data+=c.data;offset=c.nextOffset;}
+   archive.stores[s.store]={entry:first.entry,enc:{iv:first.iv,tag:first.tag,data}};
+   done++;$('out').textContent='Exporting… '+done+'/'+meta.totalStores+' stores';}
+  const text=JSON.stringify(archive);const blob=new Blob([text],{type:'application/json'});
+  const sha=await sha256Hex(await blob.arrayBuffer());
+  const name='cc-encrypted-backup-'+meta.exportedAt.slice(0,10)+'.json';
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();
+  $('offFileName').value=name;$('offSha').value=sha;$('offBytes').value=blob.size;
+  window._offMeta={stores:meta.totalStores,records:meta.totalRecords};
+  $('out').textContent='Archive exported: '+name+'\nStores '+meta.totalStores+' · Records '+meta.totalRecords+' · Bytes '+blob.size+'\nSHA-256 '+sha+'\nUpload this file to private Google Drive, verify, then Record offsite copy.';
+ }catch(e){$('out').textContent='Export failed: '+e.message;}}
+async function recordOffsite(){try{const m=window._offMeta||{};
+  const d=await fetchJSON('/.netlify/functions/cc-backup?action=offsite-record',{method:'POST',
+   headers:{'Content-Type':'application/json'},body:JSON.stringify({destination:'Google Drive',
+   fileId:$('offFileId').value.trim(),fileName:$('offFileName').value.trim(),
+   archiveSha256:$('offSha').value.trim(),bytes:Number($('offBytes').value)||null,
+   stores:m.stores||null,records:m.records||null,verifiedAt:new Date().toISOString()})},30000);
+  $('out').textContent='Offsite copy recorded:\n'+JSON.stringify(d.offsite,null,2);load();
+ }catch(e){$('out').textContent='Record failed: '+e.message;}}
+async function importArchive(file){if(!file)return;
+ $('out').textContent='Reading archive…';
+ try{const archive=JSON.parse(await file.text());
+  if(archive.format!=='cc-encrypted-backup-archive')throw new Error('Not a cc encrypted backup archive.');
+  const importId='imp-'+Date.now().toString(36);
+  const names=Object.keys(archive.stores||{});let done=0;
+  for(const name of names){const s=archive.stores[name];const data=s.enc.data;
+   for(let off=0;off<data.length||off===0;off+=800000){
+    await fetchJSON('/.netlify/functions/cc-backup?action=import-chunk',{method:'POST',
+     headers:{'Content-Type':'application/json'},body:JSON.stringify({importId,store:name,offset:off,
+     data:data.slice(off,off+800000),entry:s.entry,iv:s.enc.iv,tag:s.enc.tag,totalLength:data.length})},30000);
+    if(off+800000>=data.length)break;}
+   done++;$('out').textContent='Importing… '+done+'/'+names.length+' stores';}
+  $('out').textContent='Imported '+names.length+' stores. Running offsite drill (test stores only)…';
+  await act('offsite-drill','&importId='+encodeURIComponent(importId));
+ }catch(e){$('out').textContent='Import failed: '+e.message;}}
 load();
 </script></body></html>

@@ -131,5 +131,53 @@ function fakeStore(){const m=new Map();return{
   assert.strictEqual(dAgain.complete,true);assert.strictEqual(writes,31);});
  t('page: drill auto-continues rounds until complete',()=>{
   assert(/round<=40/.test(html)&&/d\.drill\.complete/.test(html));});
+ // Offsite (Troy approved Google Drive Dec 19): chunked encrypted export,
+ // chunked import staging, drill from staged import into
+ // cc-restore-test-offsite-* ONLY, offsite status recorded.
+ const meta=await B.exportMeta(getStore2);
+ t('offsite: export meta lists backed-up stores + records',()=>{
+  assert.strictEqual(meta.format,'cc-encrypted-backup-archive');
+  assert.strictEqual(meta.totalStores,2);assert.strictEqual(meta.totalRecords,31);});
+ const archive={format:meta.format,version:1,exportedAt:meta.exportedAt,stores:{}};
+ for(const s of meta.stores){let offset=0,data='',first=null;
+  while(offset!==null){const c=await B.exportChunk(getStore2,s.store,offset,64);
+   if(!first)first=c;data+=c.data;offset=c.nextOffset;}
+  archive.stores[s.store]={entry:first.entry,enc:{iv:first.iv,tag:first.tag,data}};}
+ t('offsite: chunked export reassembles, still encrypted',()=>{
+  const enc=archive.stores['cc-conversations'].enc;
+  assert(!enc.data.includes('thread:1'));
+  const plain=JSON.parse(B.decrypt(enc,key).toString());
+  assert.strictEqual(plain.records.length,30);});
+ await assert.rejects(()=>B.exportChunk(getStore2,'realie-cache',0,10),/Unknown store/);
+ n++;console.log('ok offsite: export rejects cache/unknown store');
+ const importId='imp-test1234';
+ for(const name of Object.keys(archive.stores)){const s=archive.stores[name];
+  for(let off=0;off<s.enc.data.length;off+=100)
+   await B.importChunk(getStore2,{importId,store:name,offset:off,data:s.enc.data.slice(off,off+100),
+    entry:s.entry,iv:s.enc.iv,tag:s.enc.tag,totalLength:s.enc.data.length});}
+ const od=await B.restoreDrill(getStore2,key,{source:'offsite',importId});
+ t('offsite: drill from staged import passes, test stores only',()=>{
+  assert.strictEqual(od.complete,true);assert.strictEqual(od.passed,2);
+  assert(stores2['cc-restore-test-offsite-cc-conversations']._m.size===30);
+  assert(stores2['cc-conversations']._m.size===30,'production untouched');});
+ const osRec=await getStore2(B.VAULT).get('offsite-status',{type:'json'});
+ t('offsite: drill result recorded in offsite status',()=>{
+  assert(osRec&&osRec.drill&&osRec.drill.complete===true&&osRec.drill.records===31);});
+ const st2=B.statusSummary(manifest,drills,true,{destination:'Google Drive',stores:2,records:31,drill:osRec.drill});
+ t('offsite: status summary carries offsite block',()=>{
+  assert.strictEqual(st2.offsite.destination,'Google Drive');
+  assert.strictEqual(st2.offsite.drill.passed,2);});
+ // Tampered import must fail drill, never pass.
+ const badId='imp-bad12345';
+ for(const name of Object.keys(archive.stores)){const s=archive.stores[name];
+  const bad=Buffer.from('x'.repeat(40)).toString('base64');
+  await B.importChunk(getStore2,{importId:badId,store:name,offset:0,data:bad,
+   entry:s.entry,iv:s.enc.iv,tag:s.enc.tag,totalLength:bad.length});}
+ const bd=await B.restoreDrill(getStore2,key,{source:'offsite',importId:badId});
+ t('offsite: tampered archive drill fails honestly',()=>{
+  assert.strictEqual(bd.complete,false);assert.strictEqual(bd.passed,0);});
+ t('page: offsite export/import/record controls present',()=>{
+  assert(/exportArchive/.test(html)&&/importArchive/.test(html)&&/recordOffsite/.test(html));
+  assert(/Offsite \(Google Drive\)/.test(html));assert(/offsite-drill/.test(html));});
  console.log('backup-phase1',n+'/'+n);
 })().catch(e=>{console.error(e);process.exit(1);});
