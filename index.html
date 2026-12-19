@@ -664,6 +664,35 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
   #mbVerifyPhone{flex:1 1 100%;width:auto!important;min-width:0}
 }
 </style>
+<style>
+/* BLUEPRINT LAYOUT Dec19 Troy picture exact structure */
+.bp-wrap{display:grid;grid-template-columns:minmax(0,1fr) 302px;gap:14px;margin-bottom:18px}
+.bp-main{min-width:0}.bp-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:2px 0 12px}
+.bp-head h2{font-size:22px;color:#fff;margin:0}.bp-live{color:#16c784;font-size:11px;font-weight:800}.bp-sub{color:#8fa8cc;font-size:11px;width:100%}
+.bp-search{margin-left:auto;display:flex;gap:8px;align-items:center}.bp-search input{background:rgba(6,18,42,.85);border:1px solid rgba(56,130,246,.4);color:#fff;border-radius:9px;padding:8px 12px;min-width:210px}
+.bp-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:12px}
+.bp-kpi,.bp-panel,.bp-hero,.bp-prop{background:linear-gradient(155deg,rgba(16,36,77,.82),rgba(7,17,38,.92));border:1px solid rgba(56,130,246,.35);border-radius:14px;box-shadow:0 14px 34px rgba(0,0,0,.35),inset 0 1px 0 rgba(147,197,253,.14)}
+.bp-kpi{padding:14px;position:relative;overflow:hidden}.bp-kpi:before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:var(--bp-c,#22d3ee)}
+.bp-kpi .ic{font-size:20px}.bp-kpi .lb{font-size:10px;letter-spacing:.12em;color:#9db4d8;font-weight:800;text-transform:uppercase}
+.bp-kpi .vl{font-size:32px;font-weight:850;color:#fff;line-height:1.1}.bp-kpi .ft{font-size:11px;color:#8fa8cc;border-top:1px solid rgba(56,130,246,.2);padding-top:7px;margin-top:7px}
+.bp-hero{padding:16px;margin-bottom:12px}.bp-hero h3,.bp-panel h3{color:#fff;font-size:13px;letter-spacing:.08em;text-transform:uppercase;margin:0 0 4px}
+.bp-hero-grid{display:grid;grid-template-columns:230px minmax(0,1fr) 170px;gap:16px;margin-top:12px}
+.bp-photo{min-height:132px;border-radius:12px;background:linear-gradient(160deg,#12315f,#071126 60%),radial-gradient(circle at 70% 20%,rgba(214,173,96,.5),transparent 45%);border:1px solid rgba(56,130,246,.4);display:flex;flex-direction:column;justify-content:flex-end;padding:12px;color:#fff}
+.bp-photo .pr{font-size:20px;font-weight:850}.bp-name{color:#fff;font-size:17px;font-weight:800}.bp-muted{color:#9db4d8;font-size:12px}
+.bp-bar{height:7px;background:rgba(255,255,255,.12);border-radius:99px;overflow:hidden;margin:8px 0}.bp-bar i{display:block;height:100%;background:linear-gradient(90deg,#22d3ee,#3987ff);border-radius:99px}
+.bp-steps{display:flex;gap:4px;flex-wrap:wrap;margin-top:12px}.bp-step{font-size:10px;padding:5px 8px;border-radius:99px;border:1px solid rgba(56,130,246,.35);color:#8fa8cc}.bp-step.on{background:rgba(34,211,238,.2);color:#fff;border-color:#22d3ee;font-weight:800}
+.bp-next{border:1px solid rgba(34,211,238,.45);background:rgba(34,211,238,.08);border-radius:12px;padding:13px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.bp-props{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:12px}.bp-prop{overflow:hidden;cursor:pointer}
+.bp-prop .ph{height:74px;background:linear-gradient(150deg,#173a6e,#071126);display:flex;align-items:flex-end;padding:9px;color:#d6ad60;font-weight:850}
+.bp-prop .bd{padding:10px}.bp-prop .ad{color:#fff;font-weight:750;font-size:12px;min-height:32px}
+.bp-bottom{display:grid;grid-template-columns:1.25fr 1fr;gap:12px}.bp-panel{padding:14px;margin-bottom:12px}
+.bp-stage{display:grid;grid-template-columns:104px 1fr 52px;gap:9px;align-items:center;font-size:11px;color:#c3d4f2;margin:8px 0}
+.bp-rail .bp-panel{margin-bottom:12px}.bp-row{padding:9px 0;border-bottom:1px solid rgba(56,130,246,.16);cursor:pointer}.bp-row:last-child{border:0}
+.bp-row b{color:#fff;font-size:13px}.bp-task{display:flex;gap:9px;padding:8px 0;border-bottom:1px solid rgba(56,130,246,.16);font-size:12px;color:#c3d4f2;cursor:pointer}
+.bp-ai{margin:12px;padding:14px;border-radius:14px;border:1px solid rgba(34,211,238,.5);background:linear-gradient(155deg,rgba(16,36,77,.9),rgba(7,17,38,.95));color:#c3d4f2;font-size:12px}
+@media(max-width:1180px){.bp-wrap{grid-template-columns:1fr}.bp-kpis,.bp-props{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:720px){.bp-kpis,.bp-props,.bp-bottom,.bp-hero-grid{grid-template-columns:1fr}.bp-search{margin-left:0;width:100%}.bp-search input{flex:1;min-width:0}}
+</style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />
 <meta name="theme-color" content="#050a14" />
@@ -682,11 +711,11 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
   <aside class="sidebar" id="sidebar">
     <div class="brand">
       <img class="brand-logo" src="/assets/dpb-logo.png" alt="Direct Property Buyers" style="width:100%;max-width:200px;height:auto;display:block;margin:0 auto 8px">
-      <h1>Acquisition <span>Command</span> Center</h1>
+      <h1>ESTATE <span>COMMAND</span></h1><small style="letter-spacing:.18em">ENTERPRISE</small>
       <small>Direct Property Buyers</small>
     </div>
     <nav class="nav">
-      <div class="nav-sec">Main</div>
+      <div class="nav-sec">Overview</div>
       <button class="nav-item active" data-nav="dashboard"><span class="ico">🏠</span> Dashboard</button>
       <a class="nav-item" href="/command-center.html" style="text-decoration:none"><span class="ico">🎯</span> Command Center</a>
       <a class="nav-item" href="/kpi.html" style="text-decoration:none"><span class="ico">📈</span> KPI Dashboard</a>
@@ -706,7 +735,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <button class="nav-item" data-nav="paste"><span class="ico">📋</span> Paste Leads</button>
       <button class="nav-item" data-nav="myleads"><span class="ico">📁</span> My Leads <span class="cnt" id="leadCountNav">0</span></button>
       <button class="nav-item" data-nav="listimport"><span class="ico">📥</span> List Import</button>
-      <div class="nav-sec">Tools</div>
+      <div class="nav-sec">Departments</div>
       <button class="nav-item" data-nav="buyers"><span class="ico">🤝</span> Buyer Match Ai</button>
       <button class="nav-item" data-nav="masterbuyers"><span class="ico">📋</span> Master Buyers</button>
       <button class="nav-item" data-nav="buyervault"><span class="ico">🗄️</span> BuyerVault</button>
@@ -717,12 +746,12 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <button class="nav-item" data-nav="comps"><span class="ico">📊</span> Comps</button>
       <a class="nav-item" href="/live-call.html" style="text-decoration:none"><span class="ico">📞</span> Live Call</a>
       <button class="nav-item" data-nav="aichat"><span class="ico">💬</span> AI Assistant</button>
-      <div class="nav-sec">System</div>
+      <div class="nav-sec">Workspace</div>
       <button class="nav-item" data-nav="settings"><span class="ico">⚙️</span> Settings</button>
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
     </nav>
-    <div class="sidebar-foot">
+    <div class="bp-ai"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div></div><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
     </div>
@@ -748,6 +777,32 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
     <div class="content" id="content">
       <!-- DASHBOARD TAB -->
       <div class="tab-page active" id="page-dashboard">
+        <!-- BLUEPRINT HOME Dec19: Troy picture layout, real CC data only -->
+        <section class="bp-wrap" id="bpHome" aria-label="Real Estate Command Center">
+          <div class="bp-main">
+            <div class="bp-head"><h2>Real Estate Command Center</h2><span class="bp-live">● Live</span>
+              <div class="bp-search"><input id="bpSearch" placeholder="Search deals, leads, properties…" onkeypress="if(event.key==='Enter'){document.getElementById('globalSearch').value=this.value;doGlobalSearch()}"><button class="btn small" onclick="renderPipelineStrip(true)">↻ Live data</button></div>
+              <div class="bp-sub" id="bpDate">Executive Overview · Direct Property Buyers</div></div>
+            <div class="bp-kpis">
+              <div class="bp-kpi" style="--bp-c:#ff5a3c"><div class="ic">🔥</div><div class="lb">Hot Leads</div><div class="vl" id="bpHot">…</div><div class="ft" id="bpHotFt">Loading real replies…</div></div>
+              <div class="bp-kpi" style="--bp-c:#22d3ee"><div class="ic">📅</div><div class="lb">Appointments</div><div class="vl" id="bpAppt">…</div><div class="ft" id="bpApptFt">Loading today…</div></div>
+              <div class="bp-kpi" style="--bp-c:#a855f7"><div class="ic">📄</div><div class="lb">Contracts</div><div class="vl" id="bpContracts">…</div><div class="ft" id="bpContractsFt">Under contract</div></div>
+              <div class="bp-kpi" style="--bp-c:#d6ad60"><div class="ic">🏆</div><div class="lb">Closing Revenue</div><div class="vl" id="bpRevenue">…</div><div class="ft" id="bpRevenueFt">Closing Tracker contract value — not collected cash</div></div>
+            </div>
+            <div class="bp-hero"><h3>⭐ Deal Commander</h3><div class="bp-muted">Your highest-value deals &amp; next best actions · AI-Powered</div><div id="bpHero"><div class="bp-muted" style="padding:18px 0">Loading your real top deal…</div></div><div id="bpNext"></div></div>
+            <div class="bp-props" id="bpProps"></div>
+            <div class="bp-bottom">
+              <div class="bp-panel"><h3>Closing Revenue</h3><div class="bp-muted">Contract value by closing month · Closing Tracker</div><div id="bpChart" style="margin-top:10px"></div></div>
+              <div class="bp-panel"><h3>Pipeline by Stage</h3><div class="bp-muted"><a href="/pipeline.html" style="color:#7fe3ff">View Pipeline →</a></div><div id="bpStages"></div></div>
+            </div>
+          </div>
+          <aside class="bp-rail">
+            <div class="bp-panel"><h3>🔥 Hot Leads Now</h3><div id="bpHotList"><div class="bp-muted">Loading…</div></div></div>
+            <div class="bp-panel"><h3>📅 Today's Appointments</h3><div id="bpAppts"><div class="bp-muted">Loading…</div></div></div>
+            <div class="bp-panel"><h3>✦ AI Tasks &amp; Follow-Ups</h3><div id="bpTasks"></div></div>
+          </aside>
+        </section>
+
         <div id="pipelineStripZone"><div class="sec-title">📡 Today's Pipeline <span class="badge gray" style="font-size:10px">LOADING…</span></div><div class="card" style="margin-bottom:8px"><div style="font-size:13px;color:var(--muted)">Loading your Command Center pipeline…</div></div></div>
         <div id="ccSearchResults"></div>
         <div class="card" style="padding:0;overflow:hidden;margin-bottom:20px">
@@ -12451,6 +12506,80 @@ function pipelineStripRender(){
     + '<a class="btn small ghost" href="/pipeline.html" style="text-decoration:none">📊 Open Pipeline</a></div>';
   zone.innerHTML = h;
 }
+
+/* BLUEPRINT HOME render — real ccStrip board/stats + leads + tracker only */
+var _bpClosing=null,_bpClosingTried=false;
+function bpSet(id,v){var e=ccEl(id);if(e)e.textContent=v;}
+function bpMoney(v){return (v&&isFinite(v))?fmtMoney(v):'—';}
+function renderBlueprintHome(){
+  if(!ccEl('bpHome'))return;
+  var dEl=ccEl('bpDate'); if(dEl)dEl.textContent='Executive Overview · '+new Date().toLocaleDateString('en-US',{timeZone:'America/New_York',weekday:'long',month:'long',day:'numeric',year:'numeric'})+' · Direct Property Buyers';
+  var b=(typeof ccStrip!=='undefined')?ccStrip.board:null, st=(typeof ccStrip!=='undefined')?ccStrip.stats:null;
+  var all=(typeof leads!=='undefined'&&leads)?leads:[];
+  var scored=[]; try{scored=all.filter(function(l){return ccHitListEligible(l)}).map(function(l){return{l:l,ws:wholesaleScore(l)}}).filter(function(x){return x.ws.score>=550}).sort(function(a,c){return c.ws.score-a.ws.score});}catch(e){}
+  var replied=b?ccpStageTotal(b,'replied'):null;
+  bpSet('bpHot',replied!=null?Number(replied).toLocaleString():(scored.length||'—'));
+  bpSet('bpHotFt',(st&&st.replies!=null?st.replies+' seller replies today':'Replied / Warm stage')+' · '+scored.length+' scored hot in My Leads');
+  var appts=(b&&Array.isArray(b.todayAppointments))?b.todayAppointments:[];
+  var booked=(b&&b.bookedToday&&typeof b.bookedToday==='object')?(b.bookedToday.count||0):0;
+  bpSet('bpAppt',b?appts.length:'…'); bpSet('bpApptFt',booked+' booked today · '+(st&&st.messages!=null?st.messages+' messages today':'messages loading'));
+  var uc=(b&&Array.isArray(b.deals))?b.deals.filter(function(x){return x.stageId==='under-contract'}):[];
+  var ucTotal=b?ccpStageTotal(b,'under-contract'):null;
+  bpSet('bpContracts',ucTotal!=null?ucTotal:'…');
+  bpSet('bpContractsFt',uc.length?uc.map(function(x){return x.address||x.name}).filter(Boolean).slice(0,2).join(' · '):'Signed deals in pipeline');
+  /* closing tracker once */
+  if(!_bpClosingTried){_bpClosingTried=true;fetch('/.netlify/functions/tracker-api?action=getBoard',{credentials:'include',cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(d){_bpClosing=d;renderBlueprintHome();}).catch(function(){_bpClosing={};renderBlueprintHome();});}
+  var tDeals=[]; if(_bpClosing){tDeals=_bpClosing.deals||_bpClosing.board&&_bpClosing.board.deals||_bpClosing.data&&_bpClosing.data.deals||[]; if(!Array.isArray(tDeals))tDeals=[];}
+  var rev=tDeals.reduce(function(a,x){return a+(Number(x.contractPrice)||0)},0);
+  bpSet('bpRevenue',_bpClosing?(rev?bpMoney(rev):'—'):'…');
+  bpSet('bpRevenueFt',tDeals.length?tDeals.length+' closing record(s) · contract value, not collected cash':'No closing value on record — never invented');
+  /* hero: under-contract first, else hottest scored, else replied deal */
+  var heroDeal=uc[0]||null, heroLead=scored[0]?scored[0].l:null;
+  var hName=heroDeal?(heroDeal.name||'Seller'):(heroLead?(leadOwnerName(heroLead)||'Seller lead'):'No hot deal yet');
+  var hAddr=heroDeal?(heroDeal.address||''):(heroLead?heroLead.address:'New replies land in Conversations');
+  var hMarket=heroDeal?(heroDeal.market||''):(heroLead?(heroLead.market||''):'');
+  var ml=heroLead?leadMaoLao(heroLead):{};
+  var hVal=heroDeal&&heroDeal.contractPrice?Number(heroDeal.contractPrice):(ml.mao||null);
+  var score=heroDeal?92:(scored[0]?Math.min(98,Math.round(scored[0].ws.score/10)):0);
+  var stageIdx=heroDeal?3:(heroLead?1:0);
+  var steps=['Lead','Tour','Offer','Under Contract','Inspection','Appraisal','Closing'];
+  ccEl('bpHero').innerHTML='<div class="bp-hero-grid"><div class="bp-photo"><div class="pr">'+bpMoney(hVal)+'</div><div>'+esc(hAddr)+'</div><div class="bp-muted">'+esc(hMarket)+'</div></div>'
+    +'<div><div class="bp-name">'+esc(hName)+' <span style="color:#22d3ee">✓</span></div><div class="bp-muted">'+(heroDeal?'Under contract — verify EMD, title commitment and signatures':'Hottest scored seller — condition before number, comps before offer')+'</div>'
+    +(score?'<div class="bp-muted" style="margin-top:10px">Deal score '+score+'%</div><div class="bp-bar"><i style="width:'+score+'%"></i></div>':'')
+    +'<div class="bp-steps">'+steps.map(function(x,i){return '<span class="bp-step'+(i===stageIdx?' on':'')+'">'+(i<stageIdx?'✓ ':'')+x+'</span>'}).join('')+'</div></div>'
+    +'<div><div class="bp-muted">DEAL VALUE / MAO</div><div style="color:#fff;font-size:22px;font-weight:850">'+bpMoney(hVal)+'</div><div class="bp-muted">'+(heroLead&&heroLead.closingDate?'Close '+esc(fmtDate(heroLead.closingDate)):'Closing date in Closing Tracker')+'</div><div class="bp-muted" style="margin-top:12px">AGENT</div><div style="color:#fff;font-weight:750">Troy Thomas</div><div style="color:#d6ad60;font-size:11px">Priority: High</div></div></div>';
+  var nextTxt=appts.length?'Prep today’s appointment: seller thread first, then comps before photos.':(st&&st.replies?'Work today’s seller replies — condition first, pull price, never offer without ARV/repairs/sqft.':(uc.length?'Verify EMD and title commitment on the signed deal — closing stays on track.':'Check Conversations for priced replies and keep quality queues full.'));
+  ccEl('bpNext').innerHTML='<div class="bp-next"><div style="flex:1;min-width:220px"><b style="color:#22d3ee">⚡ NEXT BEST ACTION</b><div style="color:#eef4ff;font-size:13px;margin-top:4px">'+esc(nextTxt)+'</div></div><a class="btn primary" href="/commander.html" style="text-decoration:none">Execute Action →</a><a class="btn" href="/pipeline.html" style="text-decoration:none">View Deal</a></div>';
+  /* property cards */
+  var cards=scored.slice(0,4);
+  ccEl('bpProps').innerHTML=cards.length?cards.map(function(x){var m=leadMaoLao(x.l);return '<div class="bp-prop" onclick="openLead(\''+x.l.id+'\')"><div class="ph">'+bpMoney(m.mao)+'</div><div class="bd"><div class="ad">'+esc(x.l.address)+'</div><div class="bp-muted">'+esc(x.l.market||'')+' · '+esc(x.l.status||'Lead')+'</div><div class="bp-bar"><i style="width:'+Math.min(98,Math.round(x.ws.score/10))+'%"></i></div><div class="bp-muted">Score '+x.ws.score+' · '+esc(x.ws.label)+'</div></div></div>'}).join('')
+    :'<div class="bp-panel" style="grid-column:1/-1"><div class="bp-muted">No scored property cards yet — real hot leads appear here, nothing fake fills the space.</div></div>';
+  /* pipeline stages */
+  var stages=(b&&Array.isArray(b.stages))?b.stages:[];
+  var counts=stages.map(function(x){return{label:x.label,n:ccpStageTotal(b,x.id)}}).filter(function(x){return x.n!=null});
+  var max=Math.max.apply(null,counts.map(function(x){return x.n}).concat([1]));
+  var cols=['#22d3ee','#3987ff','#a855f7','#ec4899','#d6ad60','#16c784','#f59e0b','#64748b'];
+  ccEl('bpStages').innerHTML=counts.length?counts.map(function(x,i){return '<div class="bp-stage"><span>'+esc(x.label)+'</span><div class="bp-bar" style="margin:0"><i style="width:'+Math.max(3,Math.round(Math.sqrt(x.n/max)*100))+'%;background:'+cols[i%cols.length]+'"></i></div><b style="color:#fff;text-align:right">'+Number(x.n).toLocaleString()+'</b></div>'}).join(''):'<div class="bp-muted">Pipeline loading…</div>';
+  /* closing chart by month */
+  var byM={}; tDeals.forEach(function(x){var k=String(x.closingDate||'').slice(0,7); if(k)byM[k]=(byM[k]||0)+(Number(x.contractPrice)||0);});
+  var mk=Object.keys(byM).sort();
+  if(mk.length){var mx=Math.max.apply(null,mk.map(function(k){return byM[k]}).concat([1]));var pts=mk.map(function(k,i){return (mk.length===1?150:i*(300/(mk.length-1)))+','+(88-(byM[k]/mx)*72)}).join(' ');
+    ccEl('bpChart').innerHTML='<svg viewBox="0 0 300 100" style="width:100%;height:110px"><polyline points="'+pts+'" fill="none" stroke="#d6ad60" stroke-width="3"/></svg><div style="display:flex;justify-content:space-between" class="bp-muted">'+mk.map(function(k){return '<span>'+esc(k)+' · '+bpMoney(byM[k])+'</span>'}).join('')+'</div>';}
+  else ccEl('bpChart').innerHTML='<div class="bp-muted" style="padding:22px 0">No dated closing value on record yet. Signed contract value will chart here by closing month — estimates are never shown as revenue.</div>';
+  /* rail */
+  var hotDeals=(b&&Array.isArray(b.deals))?b.deals.filter(function(x){return x.stageId==='replied'||x.stageId==='appointment-set'}).slice(0,4):[];
+  ccEl('bpHotList').innerHTML=hotDeals.length?hotDeals.map(function(x){var link=ccpThreadLink(x);return '<div class="bp-row" '+(link?'onclick="location.href=\''+link+'\'"':'')+'><b>'+esc(x.name||'Seller')+'</b><div class="bp-muted">'+esc([x.address,x.market].filter(Boolean).join(' · '))+'</div></div>'}).join('')
+    :(scored.length?scored.slice(0,4).map(function(x){return '<div class="bp-row" onclick="openLead(\''+x.l.id+'\')"><b>'+esc(x.l.address)+'</b><div class="bp-muted">'+esc(x.l.market||'')+' · Score '+x.ws.score+'</div></div>'}).join(''):'<div class="bp-muted">No hot replies right now.</div>');
+  ccEl('bpAppts').innerHTML=appts.length?appts.map(function(a){return '<div class="bp-row"><b>'+esc(a.startTime?ccpWhenEt(a.startTime):'Today')+'</b><div class="bp-muted">'+esc([a.name||a.title||'Seller call',a.address].filter(Boolean).join(' · '))+'</div></div>'}).join(''):'<div class="bp-muted">Nothing happening today.</div>';
+  var tasks=[];
+  if(st&&st.replies)tasks.push(['Work '+st.replies+' seller repl'+(st.replies===1?'y':'ies')+' today','/conversations.html']);
+  if(appts.length)tasks.push(['Prep '+appts.length+' appointment(s) today','/calendar.html']);
+  if(uc.length)tasks.push(['Verify EMD/title on '+uc.length+' signed deal(s)','/closing-tracker.html']);
+  tasks.push(['Run comps before any offer','/index.html#comps'],['Check quality queues — never dry','/workflows.html']);
+  ccEl('bpTasks').innerHTML=tasks.map(function(t){return '<div class="bp-task" onclick="location.href=\''+t[1]+'\'"><span>☐</span><span>'+esc(t[0])+'</span></div>'}).join('');
+}
+setInterval(function(){var pg=ccEl('page-dashboard');if(pg&&pg.classList.contains('active'))try{renderBlueprintHome()}catch(e){}},4000);
+
 var ccStripGen = 0;
 var ccStripInFlight = null;
 async function renderPipelineStrip(fresh){

@@ -779,8 +779,10 @@
     .thread-idrow #threadBackBtn{padding:5px 9px;font-size:12px}
     .thread-idrow #threadTitle{font-size:17px}
     .thread-idrow #threadSub{font-size:12px;line-height:1.35}
-    #threadPane .pane-head>div[style]{flex-wrap:nowrap!important;overflow-x:auto;margin-top:4px!important;scrollbar-width:none}
-    #threadPane .pane-head>div[style] .btn{padding:6px 10px;font-size:12px;white-space:nowrap;flex:none}
+    /* Dec19 Troy: DND was off-screen sideways — action row WRAPS, every button incl DND fully visible, no sideways scroll */
+    #threadPane .pane-head>div[style]{flex-wrap:wrap!important;overflow-x:visible!important;margin-top:4px!important;gap:5px!important}
+    #threadPane .pane-head>div[style] .btn{padding:6px 8px;font-size:12px;white-space:nowrap;flex:1 1 auto;min-width:0}
+    #threadPane .pane-head>div[style] #threadDndBtn{flex:1 1 84px;font-weight:800}
     .panes.thread-open #threadPane .messages{flex:1 1 auto;min-height:42dvh;padding:10px}
     #messages .msg{padding:9px 12px}
     #messages .msg .m-body{font-size:15px;line-height:1.45}
