@@ -240,6 +240,12 @@
     var notesEl = document.getElementById('callNotes');
     var rec = recommendDisposition(notesEl ? notesEl.value : '');
     var queue = elite.mode === 'sim' ? elite.simQueue : ((sess && sess.queue) || []);
+    var queueLeft = elite.mode === 'sim' ? elite.simQueue.length
+      : (sess && sess.counts && typeof sess.counts.pending === 'number' ? sess.counts.pending
+        : queue.filter(function (l) { return !l.status || l.status === 'queued' || l.status === 'pending'; }).length);
+    var simRunning = elite.mode === 'sim' && (elite.simConnected != null || elite.simLines.some(function (l) { return l && (l.state === 'dialing' || l.state === 'ringing'); }));
+    var liveRunning = elite.mode === 'live' && sess && (sess.status === 'running' || sess.status === 'connected');
+    var startOff = simRunning || liveRunning;
     var q = (document.getElementById('eliteQueueSearch') || {}).value || '';
     var shown = queue.filter(function (l) { return !q || (l.name + ' ' + l.phone + ' ' + (l.address1 || '')).toLowerCase().indexOf(q.toLowerCase()) >= 0; }).slice(0, 30);
 
@@ -252,13 +258,13 @@
       '<button type="button" data-elite="mode-sim" class="' + (elite.mode === 'sim' ? 'on' : '') + '">Simulation</button></div>') + '</div>' +
       (elite.mode === 'sim' ? '<div class="elite-sim-banner">SIMULATION MODE — no real calls, no CRM writes, fake 555 sellers for testing the collision lock.</div>' : '') +
       '<div class="elite-gate ' + (gate.ok ? 'ok' : 'blocked') + '">' + (gate.ok ? '✓ ' : '⛔ ') + esc(gate.reason) + ' · DNC / sealed / bad-number suppressed server-side · buyer numbers never triple-dialed</div>' +
-      kpiStripHtml(queue.length) +
+      kpiStripHtml(queueLeft) +
       '<div class="elite-controls">' +
       (elite.mode === 'sim'
-        ? '<button type="button" class="elite-btn primary big" data-elite="sim-start">▶ START DIALING (3 LINES)</button>' +
+        ? '<button type="button" class="elite-btn primary big" data-elite="sim-start"' + (startOff ? ' disabled aria-disabled="true"' : '') + '>' + (startOff ? '▶ DIALING…' : '▶ START DIALING (3 LINES)') + '</button>' +
           '<button type="button" class="elite-btn big" data-elite="sim-pause">' + (elite.simPaused ? '▶ Resume' : '⏸ Pause') + '</button>' +
           '<button type="button" class="elite-btn danger big" data-elite="sim-stop">⏹ Stop</button>'
-        : '<button type="button" class="elite-btn primary big" data-elite="live-start">▶ START DIALING (3 LINES)</button>' +
+        : '<button type="button" class="elite-btn primary big" data-elite="live-start"' + (startOff ? ' disabled aria-disabled="true"' : '') + '>' + (startOff ? '▶ DIALING…' : '▶ START DIALING (3 LINES)') + '</button>' +
           '<button type="button" class="elite-btn big" data-elite="live-pause">⏸ Pause / Resume</button>' +
           '<button type="button" class="elite-btn danger big" data-elite="live-stop">⏹ Stop</button>') +
       '<button type="button" class="elite-btn big' + (elite.muted ? ' on' : '') + '" data-elite="mute">' + (elite.muted ? '🔇 Unmute' : '🎙 Mute') + '</button>' +
@@ -277,7 +283,7 @@
       }).join('') + '</div>' +
       '<div class="elite-note">DNC seals silently everywhere. Interested/appointment/callback update contact + pipeline through the existing disposition engine — no duplicate opportunities.</div></section>' +
       '<section class="elite-card"><h3>Live performance center</h3>' + perfHtml() + '</section>' +
-      '<section class="elite-card"><h3>' + (irish ? 'Your Birmingham queue' : 'Lead queue') + '</h3>' +
+      '<section class="elite-card"><h3>' + (irish ? 'Your Birmingham queue' : 'Lead queue') + ' — ' + queueLeft + ' left</h3>' +
       '<input class="field" id="eliteQueueSearch" type="search" placeholder="Search queue…" value="' + esc(q) + '">' +
       '<div class="elite-queue">' + (shown.length ? shown.map(function (l) {
         return '<div class="elite-q"><span><strong>' + esc(l.name || fmtPhone(l.phone)) + '</strong><small>' + esc(fmtPhone(l.phone)) + (l.address1 ? ' · ' + esc(l.address1) : '') + '</small></span><span class="elite-badge">' + esc(l.disposition || l.status || 'queued') + '</span></div>';
@@ -293,6 +299,7 @@
   function simClearTimers() { elite.simLines.forEach(function (l) { if (l && l.timer) clearTimeout(l.timer); }); }
   function simStart() {
     if (elite.simConnected != null) return; // pause till disposition
+    if (elite.simLines.some(function (l) { return l && (l.state === 'dialing' || l.state === 'ringing'); })) return; // already running
     var gate = callingGate('indianapolis');
     // Simulation is a test harness: gate is shown, not enforced, and
     // the banner says no real calls happen.
@@ -354,12 +361,12 @@
     elite.simStats.durSecs += Math.floor((Date.now() - line.since) / 1000);
     if (d === 'Hot Lead') elite.simStats.interested++;
     if (d === 'Appointment Set') elite.simStats.appointments++;
-    if (d === 'Callback Later') elite.simStats.callbacks++;
+    if (d === 'Callback Later') { elite.simStats.callbacks++; elite.simPaused = true; }
     elite.simStats.done++;
     line.lead.disposition = d; line.state = 'completed';
     elite.simLog.push({ lead: line.lead, disposition: d, at: new Date().toISOString(), sim: true });
     elite.simConnected = null;
-    render(); simMaybeNext();
+    render(); if (!elite.simPaused) simMaybeNext();
   }
   elite.simStart = simStart; elite.simAnswer = simAnswer; elite.simDisposition = simDisposition;
 
@@ -397,12 +404,12 @@
     else if (act === 'live-pause') { clickExisting('pauseBtn'); }
     else if (act === 'live-stop') { clickExisting('stopBtn'); }
     else if (act === 'mute') {
-      elite.muted = !elite.muted;
-      if (!clickExisting('inboundMuteBtn')) clickExisting('manualMuteBtn');
+      var liveMute = elite.mode === 'sim' ? elite.simConnected != null : !!((liveSession() || {}).connectedLead);
+      if (liveMute) { elite.muted = !elite.muted; if (!clickExisting('inboundMuteBtn')) clickExisting('manualMuteBtn'); }
       render();
     } else if (act === 'hold') {
-      elite.held = !elite.held;
-      if (!clickExisting('inboundHoldBtn')) clickExisting('manualHoldBtn');
+      var liveHold = elite.mode === 'sim' ? elite.simConnected != null : !!((liveSession() || {}).connectedLead);
+      if (liveHold) { elite.held = !elite.held; if (!clickExisting('inboundHoldBtn')) clickExisting('manualHoldBtn'); }
       render();
     } else if (act === 'transfer') {
       btn.textContent = '⇄ Transfer — not configured';

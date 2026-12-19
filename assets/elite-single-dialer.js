@@ -11,6 +11,10 @@
   window.__eliteSingle = elite;
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function txt(sel) { var e = document.querySelector(sel); return e ? e.textContent.trim() : ''; }
+  function digits(p) { var d = String(p || '').replace(/\D/g, ''); if (d.length === 11 && d[0] === '1') d = d.slice(1); return d; }
+  function fmtNum(p) { var d = digits(p); return d.length === 10 ? '(' + d.slice(0,3) + ') ' + d.slice(3,6) + '-' + d.slice(6) : String(p || ''); }
+  function callLive() { var b = document.getElementById('callBox'); return !!(b && !b.hidden); }
+  elite.callLive = callLive; elite.fmtNum = fmtNum;
 
   function recommend(notes) {
     var t = String(notes || '').toLowerCase();
@@ -60,8 +64,11 @@
     }
     if (!seller) seller = txt('#threadTitle') || txt('.thread-head h2') || txt('#callBoxTitle');
     var number = (document.getElementById('dialNumber') || {}).value || '';
-    var status = txt('#callBoxTitle') || 'Ready';
-    var dur = txt('#callBoxDur');
+    var threadPhone = txt('#threadSub').match(/\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}/);
+    var manual = digits(number).length === 10 && threadPhone && digits(number) !== digits(threadPhone[0]);
+    if (manual) seller = 'Manual number — not in system';
+    var status = callLive() ? (txt('#callBoxTitle') || 'On call') : 'Ready — no call yet';
+    var dur = callLive() ? txt('#callBoxDur') : '';
     var notes = '';
     var composer = document.querySelector('#composer textarea, textarea#msgBody, #msgInput');
     if (composer && composer.dataset && composer.dataset.eliteNotes) notes = composer.value;
@@ -76,6 +83,8 @@
     }
     if (!sayLine) { sayLine = 'Call a seller — your opening line appears here before they answer, then motivation, condition, timeline and price follow the live coach.'; sayTag = 'Ready'; }
     if (host.classList && host.classList.toggle) host.classList.toggle('es-collapsed', !elite.expanded);
+    var pod = document.getElementById('dialerPod');
+    var keepScroll = pod ? pod.scrollTop : 0;
     host.innerHTML =
       '<div class="es-head"><strong>⚡ Elite Single-Line</strong><span class="es-status">' + esc(status) + (dur ? ' · ' + esc(dur) : '') + '</span>' +
       '<button type="button" class="es-toggle" data-es="toggle" aria-expanded="' + (elite.expanded ? 'true' : 'false') + '">' + (elite.expanded ? 'Hide details ▴' : 'Seller details ▾') + '</button></div>' +
@@ -90,7 +99,7 @@
       '<p class="es-say-line">“' + esc(sayLine) + '”</p>' +
       '<p class="es-note">Opening → Motivation → Condition → Timeline → Price → Next step. Objections: “think about it” → process, paperwork, or price? · “too low” → as-is and close fast, that\'s where we have to be. Seller facts beside the keypad below.</p></section>' +
       '<div class="es-grid"><section><h4>Seller</h4>' +
-      fact('Name', seller) + fact('Number', number) + fact('Property', txt('#threadAddress') || txt('.t-address')) +
+      fact('Name', seller) + fact('Number', fmtNum(number)) + fact('Property', manual ? '' : (txt('#threadAddress') || txt('.t-address'))) +
       fact('Value / equity', '') + fact('Mortgage / foreclosure', '') + fact('Tags', txt('.thread-tags')) +
       '<p class="es-note">Real thread data only — missing says so. Full property intel: Run Comps in thread.</p></section>' +
       '<section><h4>AI assistant</h4><p class="es-note">Live script coach in thread stays the in-call brain. Transcription/summary after call via recordings where configured — never faked live.</p>' +
@@ -105,6 +114,7 @@
       fact('Calls started', String(elite.calls)) + fact('Connected', String(elite.connects)) +
       fact('Dispositions filed', String(Object.keys(elite.dispositions).reduce(function (a, k) { return a + elite.dispositions[k]; }, 0))) +
       '<p class="es-note">Counts only real call events on this page this session. No simulated analytics.</p></section></div>';
+    if (pod && keepScroll) pod.scrollTop = keepScroll;
   }
   elite.render = render;
 
@@ -117,9 +127,9 @@
       if (act === 'toggle') elite.expanded = !elite.expanded;
       else if (act === 'prev') stepLead(-1);
       else if (act === 'next') stepLead(1);
-      else if (act === 'mute') { elite.muted = !elite.muted; clickId('callBoxMuteBtn'); }
-      else if (act === 'hold') { elite.held = !elite.held; clickId('callBoxHoldBtn'); }
-      else if (act === 'speaker') { elite.speaker = !elite.speaker; clickId('callBoxSpeakerBtn'); }
+      else if (act === 'mute') { if (callLive()) { clickId('callBoxMuteBtn'); var mb = document.getElementById('callBoxMuteBtn'); elite.muted = !!(mb && /Muted/.test(mb.textContent || '')); } }
+      else if (act === 'hold') { if (callLive()) { clickId('callBoxHoldBtn'); var hb = document.getElementById('callBoxHoldBtn'); elite.held = !!(hb && /Resume/.test(hb.textContent || '')); } }
+      else if (act === 'speaker') { if (callLive()) { clickId('callBoxSpeakerBtn'); var sb2 = document.getElementById('callBoxSpeakerBtn'); elite.speaker = !!(sb2 && /Speaker on/.test(sb2.textContent || '')); } }
       render(); return;
     }
     // Real-event analytics: count existing call/disposition controls.
@@ -147,7 +157,7 @@
       if (ae && (ae.id === 'dialNumber')) return;
       var box = document.getElementById('callBox');
       if (box && !box.hidden && !elite._wasConnected) { elite._wasConnected = true; elite.connects++; }
-      if (box && box.hidden) elite._wasConnected = false;
+      if (box && box.hidden) { elite._wasConnected = false; elite.muted = false; elite.held = false; }
       render();
     }, 4000);
   }
