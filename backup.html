@@ -17,7 +17,7 @@
 <script>
 const $=id=>document.getElementById(id);const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 async function fetchJSON(url,opts,ms){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms||12000);
- try{const r=await fetch(url,{...(opts||{}),signal:c.signal});const d=await r.json().catch(()=>({}));
+ try{const r=await fetch(url,{credentials:'include',...(opts||{}),signal:c.signal});const d=await r.json().catch(()=>({}));
   if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d;}
  catch(e){throw new Error(e&&e.name==='AbortError'?'Timed out waiting for the backup service — tap Retry.':String(e&&e.message||e));}
  finally{clearTimeout(t);}}

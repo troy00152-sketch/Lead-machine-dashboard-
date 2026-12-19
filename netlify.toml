@@ -374,6 +374,12 @@
   timeout = 26
 
 # Phase 1 Data Protection (Dec 19 2026): nightly 07:00 UTC = 2 AM EST.
+# Schedule on the WRAPPER only — cc-backup itself is the admin HTTP API
+# for the Backup Center; a scheduled function has no public URL and
+# Netlify 403s direct HTTP to it (live bug Dec 19, status never loaded).
 [functions."cc-backup"]
+  timeout = 26
+
+[functions."cc-backup-scheduled"]
   schedule = "0 7 * * *"
   timeout = 26

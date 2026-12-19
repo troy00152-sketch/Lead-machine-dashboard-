@@ -67,5 +67,22 @@ function fakeStore(){const m=new Map();return{
   assert(scripts.length>=1);
   for(const s of scripts)new (require('vm').Script)(s); // throws on syntax error
   assert(/\nload\(\);\s*$/.test(scripts[scripts.length-1].trimEnd()+'\n'));});
+ // Dec 19 live bug #3: status HTTP 403 — schedule was bound to the API
+ // function itself; scheduled functions have no public URL. Schedule
+ // must live on the wrapper only, API stays admin-HTTP like cc-learning.
+ const toml=require('fs').readFileSync(__dirname+'/netlify.toml','utf8');
+ t('toml: schedule on wrapper, NOT on cc-backup API',()=>{
+  const api=/\[functions\."cc-backup"\]([^\[]*)/.exec(toml)[1];
+  assert(!/schedule/.test(api),'cc-backup must not be scheduled');
+  const wrap=/\[functions\."cc-backup-scheduled"\]([^\[]*)/.exec(toml)[1];
+  assert(/schedule = "0 7 \* \* \*"/.test(wrap));});
+ const unauth=await B.handler({headers:{},queryStringParameters:{action:'status'},body:JSON.stringify({next_run:'x'})});
+ t('api: unauth status 401 even with spoofed next_run body',()=>{
+  assert.strictEqual(unauth.statusCode,401);});
+ const sched=require('./netlify/functions/cc-backup-scheduled');
+ const denied=await sched.handler({headers:{}});
+ t('wrapper: non-scheduler invocation 403',()=>assert.strictEqual(denied.statusCode,403));
+ t('page: fetch sends credentials like other admin pages',()=>{
+  assert(/credentials:'include'/.test(html));});
  console.log('backup-phase1',n+'/'+n);
 })().catch(e=>{console.error(e);process.exit(1);});

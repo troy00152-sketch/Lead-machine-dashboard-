@@ -200,12 +200,17 @@ async function safeStatus(getStore,keyPresent,timeoutMs){
 exports.handler=async(event)=>{
  const headers={'Content-Type':'application/json','Cache-Control':'no-store'};
  const json=(c,o)=>({statusCode:c,headers,body:JSON.stringify(o)});
- const isScheduled=(()=>{try{return !!JSON.parse(event.body||'{}').next_run;}catch(e){return false;}})();
- if(!isScheduled&&!ccAuth.isAdmin(event))return json(401,{error:'Not signed in.'});
+ // HTTP API: full-tier admin only, same as cc-learning/cc-attorney.
+ // The nightly schedule lives in cc-backup-scheduled.js — a scheduled
+ // function has no public URL (Netlify answers direct HTTP with 403),
+ // which is why status 403'd live Dec 19. No next_run auth bypass here:
+ // this endpoint IS HTTP-reachable, so a spoofed scheduler body must
+ // never skip the admin check.
+ if(!ccAuth.isAdmin(event))return json(401,{error:'Not signed in.'});
  if(!blobs)return json(500,{error:'Blobs unavailable.'});
  const getStore=n=>blobs.getStore(n);
  const key=keyFromEnv();
- const q=event.queryStringParameters||{};const action=isScheduled?'run':(q.action||'status');
+ const q=event.queryStringParameters||{};const action=q.action||'status';
  try{
   if(action==='status'){
    return json(200,await safeStatus(getStore,!!key));
@@ -226,4 +231,13 @@ exports.handler=async(event)=>{
   return json(400,{error:'Unknown action.'});
  }catch(e){return json(500,{error:String(e&&e.message||e).slice(0,300)});}
 };
-module.exports={INVENTORY,PROTECTED,VAULT,encrypt,decrypt,sha256,keyFromEnv,runBackup,restoreDrill,statusSummary,safeStatus,withTimeout,handler:exports.handler};
+// Internal nightly entry — called ONLY by cc-backup-scheduled.js after
+// it verifies the scheduler shape. Not reachable over HTTP.
+async function runNightlyBackup(){
+ if(!blobs)throw new Error('Blobs unavailable.');
+ const key=keyFromEnv();
+ if(!key)return {ok:false,error:'BACKUP_ENCRYPTION_KEY not set — nightly backup skipped, nothing faked.'};
+ const run=await runBackup(n=>blobs.getStore(n),key,{});
+ return {ok:true,run};
+}
+module.exports={INVENTORY,PROTECTED,VAULT,encrypt,decrypt,sha256,keyFromEnv,runBackup,restoreDrill,statusSummary,safeStatus,withTimeout,runNightlyBackup,handler:exports.handler};
