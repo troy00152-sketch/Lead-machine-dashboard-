@@ -7072,7 +7072,7 @@ function updateCompLinks(){
      event. Never gate this on compGateAddr — that stamp only exists after a
      gate-field edit, so load-filled or pre-typed values slipped through live.
      First-ever entry (no last address) never wipes anything. */
-  const addrChanged = !!(compLastAddr && v !== compLastAddr);
+  const addrChanged = !!(compLastAddr && v !== compLastAddr && !compAddrSameHouse(v, compLastAddr));
   if(addrChanged) compListingAddr = '';
   if(addrChanged && compListingGroupSet()){
     resetCompListingGate();
@@ -7703,22 +7703,44 @@ if(window.attachAddressAutocomplete){
   });
 }
 /* ⚡ QUICK OFFER: 60-second offer flow — reuses the full Comps engine */
+function compAddrSameHouse(a,b){
+  const key = v => String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().split(' ')
+    .filter(t=>t && ['st','street','ave','avenue','rd','road','dr','drive','ln','lane','ct','court','pl','place','n','s','e','w','north','south','east','west'].indexOf(t)<0)
+    .slice(0,3).join(' ');
+  const ka=key(a), kb=key(b);
+  return !!ka && ka===kb;
+}
 function setQuickRepairs(amt){
   const repEl = document.getElementById('compRepairs');
   if(repEl){ repEl.value = amt; }
-  // Also sync the Quick Offer address to the main comp field
-  syncQuickOfferAddr();
+  /* Round6 live: Medium $30K tap blanked Quick Offer + reset Verified —
+     sync let a stale qoAddr overwrite the loaded main address, firing
+     the address-change reset. A repairs tap never changes the house. */
+  syncQuickOfferAddr(true);
   calcComp();
   updateQuickOfferResult();
 }
-function syncQuickOfferAddr(){
+function syncQuickOfferAddr(keepLoaded){
   const qo = document.getElementById('qoAddr');
   const main = document.getElementById('compListAddr');
   if(!qo || !main) return;
+  const loaded = (typeof compLoadedAddr !== 'undefined' && compLoadedAddr) ? compLoadedAddr : '';
+  if(loaded && main.value.trim() === loaded){
+    /* Loaded house wins over a stale/differently-formatted qoAddr. */
+    if(qo.value.trim() !== main.value.trim()) qo.value = main.value.trim();
+    return; /* no updateCompLinks: nothing changed, no reset */
+  }
+  if(keepLoaded && main.value.trim()){
+    if(qo.value.trim() !== main.value.trim() && compAddrSameHouse(qo.value, main.value)) qo.value = main.value.trim();
+    return;
+  }
   /* Dec 12 polish blank sequence: both fields filled (often
      programmatically, no input events) left Trulia/Gemini stale.
      Sync either direction and ALWAYS refresh links. */
-  if(qo.value.trim() && qo.value.trim() !== main.value.trim()) main.value = qo.value.trim();
+  if(qo.value.trim() && qo.value.trim() !== main.value.trim()){
+    if(compAddrSameHouse(qo.value, main.value)){ qo.value = main.value.trim(); return; }
+    main.value = qo.value.trim();
+  }
   else if(main.value.trim() && !qo.value.trim()) qo.value = main.value.trim();
   if(typeof updateCompLinks === 'function') updateCompLinks();
 }
@@ -7910,6 +7932,19 @@ function updateQuickOfferResult(){
     if(maoM){ mao = parseInt(maoM[1].replace(/,/g, ''), 10) || 0; hasOfferMath = true; }
     if(laoM) lao = parseInt(laoM[1].replace(/,/g, ''), 10) || 0;
     if(tierM) tier = tierM[1];
+  }
+  /* Round6 headline lock: established/canonical ARV stands but compResult
+     was gated empty (blank listing status / thin fresh set), so Quick
+     Offer showed "No offer numbers yet" with MAO/LAO nowhere. Established
+     ARV still produces tier math here — PASS-listed never does. */
+  if(arv > 0 && !hasOfferMath && !(typeof compPassStatus === 'function' && compPassStatus())
+     && ((typeof compHeadlineArv !== 'undefined' && compHeadlineArv > 0 && Math.round(arv) === compHeadlineArv)
+      || (typeof compCanonicalArv !== 'undefined' && compCanonicalArv > 0 && Math.round(arv) === compCanonicalArv))){
+    const t = compTier(arv);
+    mao = Math.max(0, Math.round((arv - repairs) * t));
+    lao = Math.round(mao * .70);
+    tier = (t * 100).toFixed(1).replace(/\.0$/, '') + '%';
+    hasOfferMath = mao > 0;
   }
   // No offer math rendered (THIN/listed/land/no-ARV gate) — never show a
   // card with $0 MAO/LAO. The gate's own warning already explains why.
@@ -8103,7 +8138,11 @@ function calcComp(){
      PASS return above. Genuinely off-market houses need that one
      hand-set tap per comp run — the price of never offering on a
      listed house. */
-  if(compStatus() === ''){
+  const _arvGate = parseFloat((arvEl||{}).value) || 0;
+  const headlineMathStands = _arvGate > 0 && compLoadForAddr()
+    && ((compHeadlineArv > 0 && Math.round(_arvGate) === compHeadlineArv)
+     || (compCanonicalArv > 0 && Math.round(_arvGate) === compCanonicalArv));
+  if(compStatus() === '' && !headlineMathStands){
     if(el) el.innerHTML = '';
     const tt = document.getElementById('compTierTable'); if(tt) tt.innerHTML = '';
     renderCompWarnBar();
@@ -9343,6 +9382,10 @@ async function runGeminiComps(){
       if(d.stampable === true){
         compHeadlineArv = Math.round(d.headlineArv || d.arv);
         compSaveHeadline(addr, compHeadlineArv, d.headlineProvenance || 'exact3');
+      } else if(d.headlineHeld){
+        /* Round6: server-held headline must register locally or calcComp
+           thin/divergence/status gates clear Quick Offer math. */
+        compHeadlineArv = Math.round(d.headlineArv || d.arv);
       }
       const fieldArv = parseFloat(arvField.value) || 0;
       if(d.stampable === true || d.headlineHeld || !fieldArv || Math.round(fieldArv) === compCanonicalArv ||
