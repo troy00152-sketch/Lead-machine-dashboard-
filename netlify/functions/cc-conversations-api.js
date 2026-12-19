@@ -1298,7 +1298,15 @@ function marketFromArea(phone) {
 }
 function resolveSendFrom(from, threadMarket, sellerPhone, bodyMarket) {
   const pools = (lib && lib.SENDER_POOLS) || {};
-  const market = (threadMarket && String(threadMarket).trim()) || marketFromArea(sellerPhone) || (bodyMarket && String(bodyMarket).trim()) || '';
+  // Dec 19, 2026 Jacksonville test-send: explicit body market whose
+  // pool contains the requested from-number wins over the thread's
+  // stored market (Troy's test thread is Carolina; a Florida proof
+  // send must leave from the 904 seller pool, never buyer number).
+  const bm = (bodyMarket && String(bodyMarket).trim()) || '';
+  const reqDigits = String(from || '').replace(/\D/g, '').slice(-10);
+  const bmPool = (bm && pools[bm]) || [];
+  const explicitPoolPick = bm && reqDigits && bmPool.some((n) => String(n).replace(/\D/g, '').slice(-10) === reqDigits);
+  const market = explicitPoolPick ? bm : ((threadMarket && String(threadMarket).trim()) || marketFromArea(sellerPhone) || bm || '');
   const want = (market && pools[market] && pools[market][0]) || '';
   const req = String(from || '').trim();
   if (!req) return { from: want || '', overridden: false, market };
