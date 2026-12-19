@@ -271,7 +271,7 @@ const ACTIVE_MARKETS = ['indianapolis', 'carolina', 'alabama'];
 // in the engine (enroll + tick + retry) and revival/nurture, not just
 // a label. Builder-created workflows on an active market's sender pool
 // are unaffected; anything riding an inactive market's pool is gated.
-const INACTIVE_MARKETS = ['kansascity', 'cleveland', 'florida'];
+const INACTIVE_MARKETS = ['kansascity', 'cleveland', 'florida']; // florida/Jacksonville READY Dec 19 (5x904 pool wired) but held INACTIVE until 11 AM provisioning + test-send + Sam proof pass — then move 'florida' to ACTIVE_MARKETS + BOT_REPLY_WORKFLOWS row. Do not activate/send before proof.
 function marketKeyOf(workflowOrMarket) {
   if (!workflowOrMarket) return '';
   if (typeof workflowOrMarket === 'string') return workflowOrMarket.trim().toLowerCase();
