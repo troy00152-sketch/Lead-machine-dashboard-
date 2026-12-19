@@ -59,5 +59,13 @@ function fakeStore(){const m=new Map();return{
   assert(/AbortController/.test(html));assert(/renderError/.test(html));
   assert(/Retry/.test(html));assert(/Array\.isArray\(d\.inventory\)/.test(html));
   assert(!/const r=await fetch\('\/\.netlify\/functions\/cc-backup\?action=status'\)/.test(html));});
+ // Dec 19 live bug #2: stray '}' after load(); made the WHOLE inline script
+ // a SyntaxError — load() never ran, page stuck on Loading with no Retry.
+ // Static string guards cannot catch that; compile the inline script.
+ t('page: inline script parses (no stray brace killing load)',()=>{
+  const scripts=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+  assert(scripts.length>=1);
+  for(const s of scripts)new (require('vm').Script)(s); // throws on syntax error
+  assert(/\nload\(\);\s*$/.test(scripts[scripts.length-1].trimEnd()+'\n'));});
  console.log('backup-phase1',n+'/'+n);
 })().catch(e=>{console.error(e);process.exit(1);});
