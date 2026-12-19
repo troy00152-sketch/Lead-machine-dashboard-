@@ -757,6 +757,39 @@
     .thread-idrow #threadTitle{font-size:19px}
     .thread-idrow #threadSub{font-size:13px}
   }
+
+  /* Dec 19, 2026 — Troy screenshot (Alphonso Stovall, phone): header
+     fixed but messages still cut off — topbar+tabs+2 button rows+
+     wrapped composer left ~120px, incoming/outgoing trapped in
+     inner scroll. Thread-open phone = compact chrome, messages win:
+     one slim top row, tabs hidden, one action row, one composer row,
+     messages flex to fill so both directions read clean. */
+  @media (max-width:720px){
+    .wrap.thread-open{height:calc(100dvh - 64px)}
+    .wrap.thread-open .topbar{flex-wrap:nowrap;gap:6px;margin-bottom:6px;overflow:hidden}
+    .wrap.thread-open .topbar h1{font-size:16px;white-space:nowrap}
+    .wrap.thread-open #pushBtn,.wrap.thread-open .topbar .back{display:none}
+    .wrap.thread-open .topbar .btn,.wrap.thread-open #dialerDropBtn{padding:6px 10px;font-size:12px;white-space:nowrap}
+    .wrap.thread-open .cc-top-tabs{display:none}
+    .wrap.thread-open [data-cc-account] .cc-acct-btn{width:32px;height:32px}
+    body:has(.wrap.thread-open) #sb3Fab{display:none!important}
+    #threadPane .pane-head{padding:8px 10px}
+    .thread-idrow{gap:6px}
+    .thread-idrow #threadBackBtn{padding:5px 9px;font-size:12px}
+    .thread-idrow #threadTitle{font-size:17px}
+    .thread-idrow #threadSub{font-size:12px;line-height:1.35}
+    #threadPane .pane-head>div[style]{flex-wrap:nowrap!important;overflow-x:auto;margin-top:4px!important;scrollbar-width:none}
+    #threadPane .pane-head>div[style] .btn{padding:6px 10px;font-size:12px;white-space:nowrap;flex:none}
+    .panes.thread-open #threadPane .messages{flex:1 1 auto;min-height:42dvh;padding:10px}
+    #messages .msg{padding:9px 12px}
+    #messages .msg .m-body{font-size:15px;line-height:1.45}
+    #threadPane .sendbox{padding:6px 8px}
+    .composer-collapsed{flex-wrap:nowrap;gap:6px}
+    .composer-collapsed .composer-channel{flex:none;width:66px;max-width:66px;padding:8px 4px}
+    .composer-collapsed textarea{flex:1 1 auto;min-width:0;min-height:38px;max-height:76px}
+    .composer-collapsed .btn{padding:8px 12px;flex:none}
+    #sendOptionsBtn{padding:8px 9px}
+  }
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />
