@@ -319,6 +319,22 @@ function optOutKeyword(body) {
   // never sealed: word patterns can't see a stop-sign emoji. Stop /
   // no-entry / prohibited emoji anywhere seals at the adapter too.
   if (/🛑|⛔|🚫/u.test(raw)) return 'STOP-SIGN';
+  // Dec 19, 2026 — SIETE SANDERS (Birmingham) "Dude stop" never
+  // sealed: bare STOP only matched as the whole body. Imperative
+  // embedded stop seals at the adapter too ("dude stop", "please
+  // just stop", "stop it", "I said stop"). Benign "stop by",
+  // "don't stop", "bus stop", "where do we stop" stay live.
+  // Mirrors guards.isEmbeddedStopOptOut.
+  if (/\bstop\s+(it|now|already|please|dude|man|bro)\s*[.!]*$/.test(raw)
+    || /\b(please|just|seriously|really)\s+(just\s+)?stop\s*[.!]*$/.test(raw)
+    || /\b(i said|i told you( to)?|you need to|need to|have to|gotta|must)\s+(just\s+)?stop\s*[.!]*$/.test(raw)) return 'STOP-EMBEDDED';
+  {
+    const words = raw.replace(/[^a-z' ]/g, ' ').split(/\s+/).filter(Boolean).map((w) => w.replace(/'/g, ''));
+    const denyPrev = new Set(['dont','wont','cant','couldnt','shouldnt','wouldnt','never','not','a','the','one','bus','full','next','last','first','pit','non','truck','rest','whistle','to']);
+    const denyFirst = new Set(['when','where','what','why','how','do','does','did','can','could','will','would','should','is','are','if']);
+    if (words.length >= 2 && words.length <= 4 && words[words.length - 1] === 'stop'
+      && !denyFirst.has(words[0]) && !denyPrev.has(words[words.length - 2])) return 'STOP-EMBEDDED';
+  }
   // Dec 12, 2026 — HARRIETT LUCAS "Lose my number OUT" never sealed:
   // the keyword was not the entire body and no phrase pattern existed.
   // Lose/delete/remove/erase/drop my|this number|info seals at the

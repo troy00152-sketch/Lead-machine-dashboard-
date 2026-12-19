@@ -68,6 +68,33 @@ function isLoseNumberOptOut(text) {
 // sign / no-entry / prohibited emoji anywhere in the reply is a
 // hard opt-out — the seller is saying STOP without the word.
 // Benign emoji (👍, 🏠) never match.
+// Dec 19, 2026 — SIETE SANDERS (Birmingham) inbound 1:28 PM ET
+// "Dude stop" drew NO seal: bare "stop" only seals as the WHOLE
+// message and every phrase pattern needs stop+text/call/contact.
+// An imperative stop embedded in a short message ("dude stop",
+// "please just stop", "stop it", "I said stop") is the same hard
+// opt-out. Benign stop stays live: "stop by Saturday", "don't
+// stop", "won't stop", "bus stop", "full stop", "where do we
+// stop", "next stop" — negations, question starters, and noun
+// modifiers before a trailing stop never seal.
+const EMBEDDED_STOP_RES = [
+  /\bstop\s+(it|now|already|please|dude|man|bro)\s*[.!]*$/,
+  /\b(please|just|seriously|really)\s+(just\s+)?stop\s*[.!]*$/,
+  /\b(i said|i told you( to)?|you need to|need to|have to|gotta|must)\s+(just\s+)?stop\s*[.!]*$/,
+];
+const EMBEDDED_STOP_DENY_PREV = new Set(['dont','wont','cant','couldnt','shouldnt','wouldnt','never','not','a','the','one','bus','full','next','last','first','pit','non','truck','rest','whistle','to']);
+const EMBEDDED_STOP_DENY_FIRST = new Set(['when','where','what','why','how','do','does','did','can','could','will','would','should','is','are','if']);
+function isEmbeddedStopOptOut(text) {
+  if (EMBEDDED_STOP_RES.some((re) => re.test(text))) return true;
+  const words = text.replace(/[^a-z' ]/g, ' ').split(/\s+/).filter(Boolean)
+    .map((w) => w.replace(/'/g, ''));
+  if (words.length < 2 || words.length > 4) return false;
+  if (words[words.length - 1] !== 'stop') return false;
+  if (EMBEDDED_STOP_DENY_FIRST.has(words[0])) return false;
+  if (EMBEDDED_STOP_DENY_PREV.has(words[words.length - 2])) return false;
+  return true;
+}
+
 const STOP_SIGN_RE = /🛑|⛔|🚫/u;
 function isStopSignOptOut(rawText) {
   return STOP_SIGN_RE.test(String(rawText || ''));
@@ -322,6 +349,7 @@ function isOptOut(rawText) {
   const bare = text.replace(/[^a-z]/g, '');
   if (SINGLE_WORD_OPTOUT.has(bare)) return true;
   if (isStopSignOptOut(rawText)) return true;
+  if (isEmbeddedStopOptOut(text)) return true;
   if (isLoseNumberOptOut(text)) return true;
   if (isOnlyTimeWindowRestriction(text)) return false;
   return OPTOUT_PATTERNS.some((re) => re.test(stripCallbackSuggestion(text)));
@@ -347,6 +375,7 @@ function isHardOptOut(rawText) {
   const bare = text.replace(/[^a-z]/g, '');
   if (SINGLE_WORD_OPTOUT.has(bare)) return true;
   if (isStopSignOptOut(rawText)) return true;
+  if (isEmbeddedStopOptOut(text)) return true;
   if (isLoseNumberOptOut(text)) return true;
   if (isOnlyTimeWindowRestriction(text)) return false;
   return HARD_OPTOUT_PATTERNS.some((re) => re.test(stripCallbackSuggestion(text)));

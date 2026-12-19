@@ -44,7 +44,9 @@ function normalizeReplyBody(text) {
 // inbound (newer than the inbound being answered) that is a bare
 // opt-out, suppresses the send. Narrow opt-out shapes only — a normal
 // seller reply never matches.
-const SEND_TIME_OPTOUT = /^(out|stop|unsubscribe|opt[\s-]?out|remove me|leave me alone|don'?t (text|contact|call|message)( me)?( again)?|stop (texting|messaging|contacting)( me)?|delete my (number|info))[!.,\s]*$/i;
+// Dec 19, 2026 — Siete Sanders "Dude stop": embedded imperative
+// stop joins the send-time shapes so a queued reply never sends.
+const SEND_TIME_OPTOUT = /^(out|stop|unsubscribe|opt[\s-]?out|remove me|leave me alone|don'?t (text|contact|call|message)( me)?( again)?|stop (texting|messaging|contacting)( me)?|delete my (number|info)|(dude|man|bro|hey|yo|please|just|no|nah|seriously|really)[ ,]+(just )?stop|stop (it|now|already|please|dude|man|bro))[!.,\s]*$/i;
 function isSendTimeOptOut(body) {
   return SEND_TIME_OPTOUT.test(String(body || '').trim());
 }

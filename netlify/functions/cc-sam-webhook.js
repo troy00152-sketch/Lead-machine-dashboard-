@@ -175,6 +175,7 @@ const VOICE_SEAL_PATTERNS = [
   // don't call again — seller first person
   [/\b(?:do not|don'?t|never) call (?:me|us|this number|again)\b/i, 'do-not-call'],
   [/\bstop calling\b/i, 'do-not-call'],
+  [/\b(dude|man|please|just) stop\b/i, 'do-not-call'], // Dec 19 Siete Sanders embedded stop, seller transcript form
   [/\bquit calling\b/i, 'do-not-call'],
   // don't call again — summary third person ("requested that the
   // agent not call them again", "asked not to be called again")

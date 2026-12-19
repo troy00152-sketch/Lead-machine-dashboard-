@@ -275,7 +275,7 @@ async function scanQueuedRecords(s, market, idx) {
   const missing = [];
   for (const b of listed) {
     const k = typeof b === 'string' ? b : (b && b.key);
-    if (k && k !== ENROLL_INDEX_KEY && !known.has(String(k))) missing.push(String(k));
+    if (k && k !== ENROLL_INDEX_KEY && !String(k).startsWith('prop:') && !known.has(String(k))) missing.push(String(k));
   }
   if (!missing.length) return [];
   const out = [];
@@ -796,6 +796,28 @@ function contactFactsOf(c) {
   return out;
 }
 
+// PROPERTY DEDUPE (Dec 19, 2026): one contact per house. Cheryl
+// McLanahan (5534 Gable Ln) and George/Dorothy Kinard (3522 Plum St)
+// each got first texts on two numbers — phone dedupe cannot see
+// that. Normalized address+zip claim in enrollments store; enroll
+// claims/ends, tick re-checks before send (pre-fix queued dupes).
+const STREET_SUFFIX={street:'st',st:'st',avenue:'ave',ave:'ave',road:'rd',rd:'rd',lane:'ln',ln:'ln',drive:'dr',dr:'dr',court:'ct',ct:'ct',place:'pl',pl:'pl',boulevard:'blvd',blvd:'blvd',circle:'cir',cir:'cir',trail:'trl',trl:'trl',parkway:'pkwy',pkwy:'pkwy',north:'n',south:'s',east:'e',west:'w'};
+function propertyKeyOf(rec){
+ const addr=String((rec&&(rec.address1||rec.address))||'').toLowerCase().replace(/[^a-z0-9 ]+/g,' ').split(/\s+/).filter(Boolean).map(w=>STREET_SUFFIX[w]||w).join(' ');
+ const zip=String((rec&&(rec.postalCode||rec.zip))||'').replace(/\D/g,'').slice(0,5);
+ if(!addr||!/^\d/.test(addr)||zip.length!==5)return null;
+ return 'prop:'+addr+'|'+zip;
+}
+async function propertyClaimCheck(s,rec){
+ const pk=propertyKeyOf(rec); if(!pk)return {ok:true};
+ const claim=await readJson(s,pk);
+ if(!claim||claim.key===rec.key){await writeJson(s,pk,{key:rec.key,at:Date.now()});return {ok:true};}
+ const other=await loadEnrollment(s,claim.key);
+ const otherLive=other&&(other.sentAt!=null||other.stage==='queued'||other.stage==='sent');
+ if(!otherLive){await writeJson(s,pk,{key:rec.key,at:Date.now()});return {ok:true};}
+ return {ok:false,duplicateOf:claim.key};
+}
+
 // enroll(contact, event?) -> {ok:true, enrollment} | {ok:false, reason}
 // contact: {phone, name, firstName?, address1, city, state?, postalCode?/zip?, email?, market?, tags: []}
 async function enroll(contact, event) {
@@ -1021,6 +1043,10 @@ async function enroll(contact, event) {
   // records pass no opts, so their save is byte-for-byte the old
   // behavior. The flag reads isTest (incoming tags UNION the record
   // on file), matching the bypass above.
+  if (rec.stage === 'queued' && !isTest && !rec.dnd) {
+    const pc = await propertyClaimCheck(s, rec);
+    if (!pc.ok) { rec.stage = 'ended-duplicate-property'; rec.duplicateOf = pc.duplicateOf; }
+  }
   await saveEnrollment(s, rec, undefined, isTest ? { clearSendAudit: true } : undefined);
   lastIndexScanAt[workflow.id] = 0; // fresh enrollment: let the next tick scan if the index comes up empty
   // "Create opportunity" step (Nov 27, P1-4): the HL workflow creates
@@ -1708,6 +1734,16 @@ async function tick(now, event) {
         continue;
       }
 
+      // PROPERTY DEDUPE send-time guard (Dec 19, 2026).
+      if (!lt.includes('test')) {
+        const pc = await propertyClaimCheck(es, rec);
+        if (!pc.ok) {
+          rec.stage = 'ended-duplicate-property'; rec.duplicateOf = pc.duplicateOf;
+          await saveEnrollment(es, rec, idx);
+          res.action = 'ended-duplicate-property';
+          continue;
+        }
+      }
       // DUPLICATE-SEND LOCK (Troy, 2026-11-21): never a second first
       // text to the same phone — not from a re-enrollment, not from
       // another market's list, not after a manual send. Two proofs,
@@ -2331,6 +2367,7 @@ module.exports._test = {
     deps.appointmentsList = fn || null;
   },
   followUpDueAt,
+  propertyKeyOf,
   reset() {
     deps.enrollStoreFactory = null;
     deps.convStoreFactory = null;

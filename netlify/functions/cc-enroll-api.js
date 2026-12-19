@@ -319,7 +319,7 @@ async function allRecordKeys(s) {
   // Bookkeeping keys are not contacts and must not eat cap slots.
   keys.delete(ENROLL_INDEX_KEY);
   for (const k of [...keys]) {
-    if (k.startsWith('counter-') || k.startsWith('stats-cache-')) keys.delete(k);
+    if (k.startsWith('counter-') || k.startsWith('stats-cache-') || k.startsWith('prop:')) keys.delete(k);
   }
   // Newest-enrolled first (index enrolledAt; orphans with no index
   // entry sort last): if the cap ever binds again, today's imports
