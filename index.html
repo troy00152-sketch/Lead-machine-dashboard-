@@ -252,6 +252,35 @@
 [data-theme="holographic"] .holo-marker{filter:drop-shadow(0 0 8px rgba(0,212,255,.9))}
 [data-theme="holographic"] .map-glow-frame{position:relative}
 [data-theme="holographic"] .map-glow-frame::after{content:'';position:absolute;inset:0;pointer-events:none;border-radius:inherit;box-shadow:inset 0 0 60px rgba(0,212,255,.08), inset 0 0 8px rgba(0,212,255,.15)}
+
+/* ============ BLUEPRINT HOME (Dec 19, 2026 — Troy's picture) ============
+   Premium dark-navy enterprise look is now the HOME default, not an
+   opt-in theme Troy has to find. Commander-only was the miss: he opens
+   Dashboard first and it still looked old. Palette from the blueprint
+   picture: midnight navy #071126/#0B1220, graphite-navy glass panels,
+   electric blue/cyan, emerald, gold #D6AD60, purple/red KPI accents. */
+[data-theme="holographic"]{--bg:#040b1a;--bg2:#050e20;--panel:rgba(10,27,56,.72);--panel2:rgba(16,36,77,.62);--line:rgba(56,130,246,.30);--text:#eef4ff;--muted:#9db4d8;--muted2:#6f87ad;--accent:#22d3ee;--accent2:#3987ff;--green:#16c784;--red:#ff5a3c;--blue:#3987ff;--chip:rgba(34,211,238,.13);--radius:16px}
+[data-theme="holographic"] body{background:radial-gradient(ellipse 75% 45% at 18% 0%,rgba(34,211,238,.10),transparent 60%),radial-gradient(ellipse 65% 50% at 88% 8%,rgba(57,135,255,.12),transparent 60%),radial-gradient(ellipse 55% 40% at 55% 105%,rgba(214,173,96,.07),transparent 65%),linear-gradient(180deg,#071126,#040b1a 55%,#030814)}
+[data-theme="holographic"] .sidebar{background:linear-gradient(180deg,rgba(7,17,38,.97),rgba(4,11,26,.97));border-right:1px solid rgba(56,130,246,.30);box-shadow:12px 0 40px rgba(0,0,0,.35)}
+[data-theme="holographic"] .nav-sec{color:#7d94ba;letter-spacing:.14em}
+[data-theme="holographic"] .nav-item{border-radius:10px;color:#c3d4f2}
+[data-theme="holographic"] .nav-item.active{background:linear-gradient(90deg,rgba(34,211,238,.30),rgba(57,135,255,.18));color:#fff;box-shadow:inset 0 0 0 1px rgba(34,211,238,.55),0 0 20px rgba(34,211,238,.28)}
+[data-theme="holographic"] .topbar{background:linear-gradient(135deg,rgba(11,27,58,.94),rgba(7,17,38,.92) 60%,rgba(5,13,32,.94));border-bottom:1px solid rgba(56,130,246,.32)}
+[data-theme="holographic"] .search-box{border-radius:12px;background:rgba(6,18,42,.82);border-color:rgba(56,130,246,.38)}
+[data-theme="holographic"] .card,[data-theme="holographic"] .qs-card,[data-theme="holographic"] .rs-list,[data-theme="holographic"] .tbl-wrap{background:linear-gradient(155deg,rgba(16,36,77,.78),rgba(7,17,38,.88));border:1px solid rgba(56,130,246,.32);border-radius:16px;box-shadow:0 14px 38px rgba(0,0,0,.38),inset 0 1px 0 rgba(147,197,253,.14)}
+[data-theme="holographic"] .cards{gap:14px}
+[data-theme="holographic"] .cards .card{padding:18px;position:relative;overflow:hidden}
+[data-theme="holographic"] .cards .card::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,#ff5a3c,transparent)}
+[data-theme="holographic"] .cards .card:nth-child(2)::before{background:linear-gradient(90deg,#22d3ee,transparent)}
+[data-theme="holographic"] .cards .card:nth-child(3)::before{background:linear-gradient(90deg,#a855f7,transparent)}
+[data-theme="holographic"] .cards .card:nth-child(4)::before{background:linear-gradient(90deg,#d6ad60,transparent)}
+[data-theme="holographic"] .cards .card:nth-child(5)::before{background:linear-gradient(90deg,#16c784,transparent)}
+[data-theme="holographic"] .cards .card .num{color:#fff;font-size:34px;font-weight:800;letter-spacing:-.02em;text-shadow:none}
+[data-theme="holographic"] .cards .card .lbl{text-transform:uppercase;letter-spacing:.09em;font-size:11px;color:#9db4d8;font-weight:700}
+[data-theme="holographic"] .sec-title{color:#fff;letter-spacing:.02em}
+[data-theme="holographic"] .sec-title::before{background:linear-gradient(180deg,#22d3ee,#3987ff);box-shadow:0 0 14px rgba(34,211,238,.8)}
+[data-theme="holographic"] .btn.primary{background:linear-gradient(90deg,#22d3ee,#3987ff);color:#02101f;font-weight:800;box-shadow:0 0 22px rgba(34,211,238,.35)}
+[data-theme="holographic"] .badge.orange{background:rgba(214,173,96,.16);color:#d6ad60}
 /* Theme toggle button */
 .theme-toggle{margin-left:auto;display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:18px;cursor:pointer;flex-shrink:0}
 .theme-toggle:hover{border-color:var(--accent)}
@@ -10784,7 +10813,18 @@ function openCompsForLead(id){
 }
 
 /* ============ THEME (dark/light) ============ */
-function getThemePref(){ return localStorage.getItem('acc_theme') || 'dark'; }
+function getThemePref(){
+  /* Blueprint default (Dec 19): premium dark-navy is the home look.
+     One-time migrate a stored old 'dark' so Troy's computer flips on
+     refresh without logout; a later manual choice is respected. */
+  try{
+    if(!localStorage.getItem('acc_blueprint_v1')){
+      localStorage.setItem('acc_blueprint_v1','1');
+      if(!localStorage.getItem('acc_theme')||localStorage.getItem('acc_theme')==='dark') localStorage.setItem('acc_theme','holographic');
+    }
+  }catch(e){}
+  return localStorage.getItem('acc_theme') || 'holographic';
+}
 function getEffectiveTheme(){
   const p = getThemePref();
   if(p === 'system') return (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
@@ -10795,7 +10835,7 @@ function applyTheme(){
   const attr = t === 'light' ? 'light' : (t === 'holographic' ? 'holographic' : 'dark');
   document.documentElement.setAttribute('data-theme', attr);
   const icon = t === 'light' ? '☀️' : (t === 'holographic' ? '✨' : '🌙');
-  const label = t === 'light' ? 'Light mode' : (t === 'holographic' ? 'Holographic' : 'Dark mode');
+  const label = t === 'light' ? 'Light mode' : (t === 'holographic' ? 'Blueprint Navy' : 'Dark mode');
   ['themeToggleTop','themeToggleSide'].forEach(id=>{ const b=document.getElementById(id); if(b) b.textContent = icon; });
   const sl = document.getElementById('themeLabelSide'); if(sl) sl.textContent = label;
   document.querySelectorAll('.theme-btn').forEach(b=>b.classList.toggle('active', b.dataset.mode===getThemePref()));

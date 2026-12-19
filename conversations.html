@@ -401,6 +401,7 @@
   /* Dec 12, 2026 — DND Calls seal: every Call button in a sealed
      thread is disabled AND visibly grey (Harriett Lucas: buttons
      stayed green/blue clickable-looking under the DNC banner). */
+  .btn.dnd-on{background:rgba(231,76,60,.22);color:#ff8a7a;border-color:var(--red)}
   .btn.dnd-call-off,.btn.dnd-call-off:disabled{background:var(--panel2);color:var(--muted2);border-color:var(--line);opacity:.55;cursor:not-allowed;box-shadow:none}
   /* Dec 19 Troy: he could not even see where to type the number.
      Big visible manual-number field FIRST in the opened dialer. */
@@ -920,6 +921,7 @@
           <button class="btn small" id="threadStarBtn" type="button" disabled title="Add to Favorites">☆</button>
           <button class="btn small" id="markUnreadBtn" type="button" disabled title="Mark as read / unread">✉ Mark unread</button>
           <button class="btn small" id="threadDeleteBtn" type="button" disabled title="Delete Conversation">🗑</button>
+          <button class="btn small" id="threadDndBtn" type="button" disabled title="Do not contact — tap to block texts, calls and email">🚫 DND</button>
           <button class="btn small hidden" id="contactPanelReopen" type="button" title="Show contact details">Contact details ›</button>
           <span class="note" id="callStatus"></span>
           <!-- Connect audio (same softphone as the Dialer page): connect once
@@ -5031,6 +5033,7 @@ function renderThreadHead() {
   document.getElementById('threadStarBtn').disabled = !t;
   document.getElementById('threadDeleteBtn').disabled = !t;
   document.getElementById('threadArchiveBtn').disabled = !t;
+  document.getElementById('threadDndBtn').disabled = !t;
   document.getElementById('sendText').placeholder = smsDnd ? 'DND is on for text messages — unblock SMS to send.' : 'Type a text…';
   // Dec 4, 2026 — standalone dialer: the Call buttons are NOT tied
   // to canSend (texting) — the pod dials any typed number with no
@@ -5078,6 +5081,8 @@ function renderThreadHeaderIcons() {
     if (starBtn) starBtn.textContent = '☆';
     if (envBtn) envBtn.textContent = '✉ Mark unread';
     if (archBtn) archBtn.classList.add('hidden');
+    var dndBtn0 = document.getElementById('threadDndBtn');
+    if (dndBtn0) { dndBtn0.textContent = '🚫 DND'; dndBtn0.classList.remove('dnd-on'); }
     if (filterRow) filterRow.classList.add('hidden');
     return;
   }
@@ -5121,6 +5126,16 @@ function renderThreadHeaderIcons() {
     archBtn.textContent = isArchived ? '🗀 Unarchive' : '🗀 Archive';
     archBtn.title = isArchived ? 'Unarchive conversation' : 'Archive conversation';
     archBtn.classList.remove('hidden');
+  }
+  // Dec 19, 2026 — Troy (phone): manual DND was only in the right
+  // contact panel, below the fold / unseen on the phone thread.
+  // Visible toggle in the action row, both ways, label = real state.
+  var dndBtn = document.getElementById('threadDndBtn');
+  if (dndBtn) {
+    var dd = state.selectedDnd;
+    if (dd && dd.allOn) { dndBtn.textContent = '🚫 DND ON — Allow'; dndBtn.title = 'Do not contact is ON — tap to allow contact again'; dndBtn.classList.add('dnd-on'); }
+    else if (dd && dd.anyOn) { dndBtn.textContent = '🚫 DND (partial)'; dndBtn.title = 'Some channels blocked — tap to block texts, calls and email'; dndBtn.classList.add('dnd-on'); }
+    else { dndBtn.textContent = '🚫 DND'; dndBtn.title = 'Do not contact — tap to block texts, calls and email'; dndBtn.classList.remove('dnd-on'); }
   }
   var f = state.threadMsgFilter || 'all';
   if (filterRow) {
@@ -9521,6 +9536,14 @@ function init() {
   // even toasted "Marked unread" off a stale label). Both directions
   // now call the server, trust its unread count, sync row +
   // allThreads + open thread, and move the totals.
+  document.getElementById('threadDndBtn').addEventListener('click', function () {
+    var t = state.selectedThread;
+    if (!t) return;
+    var on = !!(state.selectedDnd && state.selectedDnd.allOn);
+    setDnd(on ? { sms: false, email: false, call: false } : { sms: true, email: true, call: true }).catch(function (e) {
+      toast('DND update failed: ' + (e && e.message ? e.message : e));
+    });
+  });
   document.getElementById('markUnreadBtn').addEventListener('click', function () {
     var t = state.selectedThread;
     if (!t) return;
