@@ -876,7 +876,7 @@ function normApn(v) {
   const a = String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   return /\d/.test(a) && a.length >= 5 ? a : '';
 }
-const ENGINE_VERSION = 'p0-4'; /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
+const ENGINE_VERSION = 'p0-5'; /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
 const COUNTY_BY_CITY = { 'birmingham-al':'jefferson','jacksonville-fl':'duval','indianapolis-in':'marion',
   'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort' };
 function canonicalIdentity(subject) {
@@ -1527,7 +1527,20 @@ function deterministicComps(subject, sales, priorArv) {
     return [...groups.values()].sort((a, b) =>
       (b.length - a.length) || (medianNum(a.map(r => r.amount)) - medianNum(b.map(r => r.amount))))[0] || [];
   };
+  /* EXACT-FIRST (Dec 19 Hillside): exact bed/bath (assumed 1 bath
+     shown) anchors before exact-bed, before bed/bath distance —
+     sqft/distance weight never lets a 3bd sale jump a 4bd sale
+     for a 4bd subject. */
+  const exactRankG = (r) => {
+    if (subject.beds == null || r.beds == null) return 2;
+    const bedEq = Number(r.beds) === Number(subject.beds);
+    const bathEq = subject.baths != null && r.baths != null && Number(r.baths) === Number(subject.baths);
+    return (bedEq && bathEq) ? 0 : bedEq ? 1 : 2;
+  };
   const sortAnchors = (rows) => rows.slice().sort((a, b) =>
+    (exactRankG(a) - exactRankG(b)) ||
+    ((subject.beds != null && a.beds != null ? Math.abs(Number(a.beds) - Number(subject.beds)) : 0)
+      - (subject.beds != null && b.beds != null ? Math.abs(Number(b.beds) - Number(subject.beds)) : 0)) ||
     (anchorWeight(subject, b) - anchorWeight(subject, a)) ||
     (a.amount - b.amount) || String(a.address).localeCompare(String(b.address)));
   const toBest = (rows, t) => sortAnchors(rows).slice(0, 3).map(r => ({
@@ -1551,7 +1564,24 @@ function deterministicComps(subject, sales, priorArv) {
     if (rows.length >= 3) { lockedTier = t; lockedRows = rows; break; }
     if (t.tier === 4) { lockedTier = t; lockedRows = rows; }
   }
-  const best3 = toBest(lockedRows, lockedTier);
+  let best3 = toBest(lockedRows, lockedTier);
+  /* Exact sales anywhere in the fed retail pool anchor before a
+     widened-tier bed/bath mismatch locks (Dec 19 Hillside: T3
+     locked three 3bd sales while 4bd exact-bed sales sat in the
+     pool outside sqft tolerance). Exact widened = labeled thin/
+     close-match below via tier, never silently exact-stamped. */
+  const exactFed = clusterRetail(dropLowOutliers(fed.filter(r =>
+    exactRankG(r) <= 1 && !r.excluded && !r.distressed
+    && !(ppsf > 0 && r.sqft > 0 && r.amount / r.sqft < 0.5 * ppsf))));
+  if (exactFed.length && best3.some(a => exactRankG(a) === 2)) {
+    const exactBest = toBest(exactFed, lockedTier);
+    const fill = best3.filter(a => exactRankG(a) < 2);
+    const seenA = new Set(fill.map(a => a.address));
+    for (const a of exactBest) if (!seenA.has(a.address) && fill.length < 3) { fill.push(a); seenA.add(a.address); }
+    for (const a of best3) if (!seenA.has(a.address) && fill.length < 3) { fill.push(a); seenA.add(a.address); }
+    best3 = sortAnchors(fill).slice(0, 3);
+    if (lockedTier && lockedTier.tier <= 1) lockedTier = COMP_TIERS[2];
+  }
   if (best3.length >= 3) {
     const arv = weightedP40(best3, subject);
     const amts = best3.map(r => r.adjustedAmount).sort((a, b) => a - b);
