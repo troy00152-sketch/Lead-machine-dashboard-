@@ -690,6 +690,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 .bp-rail .bp-panel{margin-bottom:12px}.bp-row{padding:9px 0;border-bottom:1px solid rgba(56,130,246,.16);cursor:pointer}.bp-row:last-child{border:0}
 .bp-row b{color:#fff;font-size:13px}.bp-task{display:flex;gap:9px;padding:8px 0;border-bottom:1px solid rgba(56,130,246,.16);font-size:12px;color:#c3d4f2;cursor:pointer}
 .bp-ai{margin:12px;padding:14px;border-radius:14px;border:1px solid rgba(34,211,238,.5);background:linear-gradient(155deg,rgba(16,36,77,.9),rgba(7,17,38,.95));color:#c3d4f2;font-size:12px}
+.bp-ai-bottom{margin:18px 4px 8px}
 @media(max-width:1180px){.bp-wrap{grid-template-columns:1fr}.bp-kpis,.bp-props{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:720px){.bp-kpis,.bp-props,.bp-bottom,.bp-hero-grid{grid-template-columns:1fr}.bp-search{margin-left:0;width:100%}.bp-search input{flex:1;min-width:0}}
 </style>
@@ -750,8 +751,9 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <button class="nav-item" data-nav="settings"><span class="ico">⚙️</span> Settings</button>
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
-    </nav>
-    <div class="bp-ai"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div></div><div class="sidebar-foot">
+      <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div></div>
+    </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
     </div>
