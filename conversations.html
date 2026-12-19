@@ -738,6 +738,25 @@
   .dialer-drop-head strong{font-size:16px;color:#a7f3d0}
   #dialerDropClose{background:rgba(244,63,94,.18);border:1px solid rgba(244,63,94,.6);color:#fda4af;border-radius:99px;padding:6px 14px;font-weight:800;cursor:pointer}
   @media (max-width:720px){#dialerPod.dialer-drop{top:8px;right:8px;left:8px;width:auto;max-height:calc(100dvh - 16px)}}
+
+  /* Dec 19, 2026 — Troy screenshot (Genadio Rodriguez, phone):
+     thread header squeezed phone/market/texting-from/address into a
+     clipped vertical column at the right edge. Cause: back button +
+     long name (flex:none) left #threadSub only the leftover sliver.
+     Fix: subtitle takes its own full-width row under the name and
+     wraps normally; title may shrink/wrap; nothing clips. */
+  .thread-idrow #threadSub{overflow-wrap:break-word;line-height:1.45}
+  @media (max-width:1100px){
+    .thread-idrow{align-items:flex-start}
+    .thread-idrow #threadBackBtn{flex:none}
+    .thread-idrow #threadTitle{flex:1 1 auto;min-width:0;overflow-wrap:break-word;line-height:1.25}
+    .thread-idrow #threadSub{flex:1 1 100%;order:3;min-width:0;max-width:100%}
+  }
+  @media (max-width:720px){
+    .thread-idrow{gap:8px}
+    .thread-idrow #threadTitle{font-size:19px}
+    .thread-idrow #threadSub{font-size:13px}
+  }
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />
