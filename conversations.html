@@ -1441,7 +1441,10 @@ function esc(s) {
    does not balance an opener inside the URL. */
 function linkifyBody(s) {
   var text = esc(s);
-  return text.replace(/https?:\/\/[^\s<>"']+/g, function (url, offset) {
+  // Dec 19, 2026: bare domains (directpropertybuyersllc.com) sat as
+  // dead text / phone auto-link split ".com" outside the href. Bare
+  // domain alternative linkifies the WHOLE domain, TLD inside.
+  return text.replace(/https?:\/\/[^\s<>"']+|\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|co|app|gov|edu|info|biz|us)(?:\/[^\s<>"']*)?/gi, function (url, offset) {
     var before = text.slice(0, offset);
     if (/(&quot;|&#39;|&lt;)$/.test(before)) return url;
     var tail = '';
@@ -1456,7 +1459,8 @@ function linkifyBody(s) {
       }
       if (closes > opens) { tail = url.charAt(url.length - 1) + tail; url = url.slice(0, -1); } else break;
     }
-    return '<a href="' + url + '" target="_blank" rel="noopener">' + url + '</a>' + tail;
+    var href = /^https?:\/\//i.test(url) ? url : 'https://' + url;
+    return '<a href="' + href + '" target="_blank" rel="noopener">' + url + '</a>' + tail;
   });
 }
 function toast(msg) {
