@@ -134,9 +134,14 @@
       }).join('');
       var f = el('bvFresh');
       if (f && state.meta) {
+        /* Dec 19 sweep stats: the snapshot's 34,683 is the Nov 13
+           pre-filter book; the live Master Buyers file (6,505) is the
+           canonical current count shown on the dashboard/Master
+           Buyers tab. Label the snapshot number as snapshot-only so
+           the two never read as the same stat disagreeing. */
         f.innerHTML = 'Stored BuyerVault snapshot · data as of <strong>' + esc(stamp(state.meta.generatedAt))
-          + '</strong> · ' + count(state.meta.sources.masterBuyers.buyers) + ' master buyers ('
-          + count(state.meta.sources.masterBuyers.qualified) + ' qualified) · '
+          + '</strong> · ' + count(state.meta.sources.masterBuyers.buyers) + ' buyers in that snapshot (pre-filter; live Master Buyers count is on the Master Buyers tab) ('
+          + count(state.meta.sources.masterBuyers.qualified) + ' qualified then) · '
           + count(state.meta.sources.candidatesFL.rows + state.meta.sources.candidatesNC.rows)
           + ' harvested candidates · ' + count(state.meta.sources.entities.rows)
           + ' Sunbiz-linked entities. Instant results read stored data only — no vendor calls.';
@@ -157,13 +162,16 @@
   }
 
   /* ---- (1) market search + jobs ---- */
+  var searchSeq = 0; /* Dec 19: stale market replies never paint under a newer heading */
   async function search() {
+    var seq = ++searchSeq;
     var q = (el('bvQuery').value || '').trim();
     var box = el('bvMarketResult');
     if (!q) { box.innerHTML = '<p class="bv-muted">Enter a city, county, or ZIP to search the owned BuyerVault data.</p>'; return; }
     box.innerHTML = '<p class="bv-muted">Searching stored BuyerVault data…</p>';
     try {
       var r = await get('buyervault-markets', 'action=resolve&q=' + encodeURIComponent(q));
+      if (seq !== searchSeq) return;
       if (!r.match) {
         state.market = null;
         box.innerHTML = '<div class="card" style="text-align:center;padding:28px"><div style="font-size:16px;font-weight:700;margin-bottom:6px">No stored data for that market yet</div><p class="bv-muted" style="font-size:13px">' + esc(r.note || '') + '</p></div>';
@@ -171,8 +179,9 @@
       }
       state.market = r.match;
       renderMarket(r);
-      loadMarketTables(r.match);
+      loadMarketTables(r.match, seq);
     } catch (e) {
+      if (seq !== searchSeq) return;
       box.innerHTML = '<p class="bv-muted">Market search unavailable right now — ' + esc(e.message) + '</p>';
     }
   }
@@ -202,9 +211,10 @@
       + '<div class="bv-grid">' + stats + '</div>'
       + '<div id="bvBuyersTable"></div><div id="bvCandidatesTable" style="margin-top:14px"></div>';
   }
-  async function loadMarketTables(m) {
+  async function loadMarketTables(m, seq) {
     try {
       var b = await get('buyervault-markets', 'action=buyers&market=' + encodeURIComponent(m.key) + '&limit=100');
+      if (seq !== undefined && seq !== searchSeq) return;
       var box = el('bvBuyersTable');
       if (box) {
         if (!b.buyers.length) {
@@ -218,7 +228,7 @@
                 + (allPhonesDnc(x.phones) ? ' <span class="bv-pill red">DNC</span>' : '')
                 + (x.phones.length > 1 ? ' <span class="bv-small bv-muted">+' + (x.phones.length - 1) + ' more</span>' : '')
               : '—';
-            return '<tr><td><span class="bv-link" onclick="BuyerVaultUI.buyerDetail(' + i + ')"><strong>' + esc(x.name) + '</strong></span><div class="bv-small bv-muted">' + esc([x.city, x.state, x.zip].filter(Boolean).join(', ')) + '</div></td>'
+            return '<tr><td><span class="bv-link" onclick="BuyerVaultUI.buyerDetail(' + i + ')"><strong>' + esc(x.name) + '</strong></span><div class="bv-small bv-muted">Buys in ' + esc([x.city, x.state].filter(Boolean).join(', ')) + ((x.alsoBuysIn && x.alsoBuysIn.length) ? ' · also ' + esc(x.alsoBuysIn.slice(0, 3).join(', ')) : '') + '</div></td>'
               + '<td>' + ph + '</td><td>' + count(x.props) + '</td><td>' + shortMoney(x.portfolioValue) + '</td>'
               + '<td>' + money(x.avgPurchase) + '</td><td>' + esc([x.isFlipper ? 'Flipper' : '', x.isLandlord ? 'Landlord' : ''].filter(Boolean).join(' + ') || '—') + '</td></tr>';
           }).join('');
@@ -232,6 +242,7 @@
     } catch (e) { /* leave section empty */ }
     try {
       var c = await get('buyervault-markets', 'action=candidates&market=' + encodeURIComponent(m.key) + '&limit=100');
+      if (seq !== undefined && seq !== searchSeq) return;
       var cbox = el('bvCandidatesTable');
       if (cbox && c.candidates.length) {
         var crows = c.candidates.map(function (x) {
@@ -310,7 +321,7 @@
       + '<span style="flex:1"></span>'
       + '<button class="btn small" onclick="BuyerVaultUI.downloadBuyer(' + idx + ')">⬇ Download buyer record</button>'
       + '<button class="btn small" onclick="BuyerVaultUI.entityFor(\'' + esc(x.name).replace(/'/g, "\\'") + '\')">🏛️ Sunbiz entity</button></div>'
-      + '<p class="bv-small bv-muted" style="margin-bottom:12px">' + esc([x.city, x.state, x.zip].filter(Boolean).join(', '))
+      + '<p class="bv-small bv-muted" style="margin-bottom:12px">Buys in ' + esc([x.city, x.state].filter(Boolean).join(', ')) + ((x.alsoBuysIn && x.alsoBuysIn.length) ? ' · also ' + esc(x.alsoBuysIn.join(', ')) : '')
       + ' · ' + count(cleanPhoneCount(x.phones)) + ' clean of ' + count((x.phones || []).length) + ' numbers on file'
       + ' · DNC flags are per-number, from the skip trace — a DNC number is never the one shown first when a clean number exists.</p>'
       + '<div class="bv-kv">'
@@ -342,7 +353,7 @@
     var lines = [
       'BUYER RECORD — Direct Property Buyers (Command Center)',
       'Name: ' + (x.name || '—'),
-      'City / State / ZIP: ' + ([x.city || '', x.state || '', x.zip || ''].filter(Boolean).join(', ') || 'not on file'),
+      'Buys in: ' + ([x.city || '', x.state || ''].filter(Boolean).join(', ') || 'not on file') + ((x.alsoBuysIn && x.alsoBuysIn.length) ? ' · also ' + x.alsoBuysIn.join(', ') : ''),
       'Mailing address: ' + (x.mailingAddress || 'not on file'),
       'Email: ' + (((x.emails || []).filter(Boolean).join(', ')) || 'not on file'),
       'Phone: ' + (clean.length ? clean[0].phone + (clean[0].type ? ' (' + clean[0].type + ')' : '') : 'not on file'),

@@ -516,7 +516,7 @@
     try {
       storage.setItem(cacheKey(addr), JSON.stringify({ ts: Date.now(),
         range: ev.range, confidence: ev.confidence, confidenceText: ev.confidenceText,
-        source: ev.source, expansion: ev.expansion || null, provenance: ev.headlineProvenance || 'exact3', stampable: true, engineVersion: 'p0-4',
+        source: ev.source, expansion: ev.expansion || null, provenance: ev.headlineProvenance || 'exact3', stampable: true, engineVersion: 'p0-5',
         anchors: ev.anchors.map(function (x) { return { address: x.address, amount: x.piPrice,
           piPrice: x.piPrice, date: x.date, beds: x.beds, baths: x.baths, sqft: x.sqft,
           distance: x.distance, piWhy: x.piWhy }; }),
@@ -529,7 +529,7 @@
       var v = JSON.parse(storage.getItem(cacheKey(addr)) || 'null');
       if (!v || !v.range || !v.range.est || !v.anchors || v.anchors.length < 3) return null;
       if (v.provenance !== 'exact3' && v.provenance !== 'troy-edit') return null; /* P0 unprovenanced guard rejected */
-      if (v.engineVersion !== 'p0-4') return null; /* Dec18 round2: pre-canonical guard poison orphaned */
+      if (v.engineVersion !== 'p0-5') return null; /* Dec18 round2: pre-canonical guard poison orphaned */
       if (Date.now() - (v.ts || 0) > 30 * 24 * 3600 * 1000) return null; /* 30d */
       return v;
     } catch (e) { return null; }
@@ -644,7 +644,7 @@
       var d = c && c.d;
       if (!d || d.status !== 'ok' || !(+d.arv > 0)) return null;
       if (!(d.stampable === true || d.headlineProvenance === 'exact3' || d.headlineProvenance === 'troy-edit')) return null; /* P0 browser cache thin/pool never headline */
-      if (d.engineVersion && d.engineVersion !== 'p0-4') return null; /* Dec18 round2: p0-3 surface-local poison never headlines */
+      if (d.engineVersion && d.engineVersion !== 'p0-5') return null; /* Dec18 round2: p0-3 surface-local poison never headlines */
       return { arv: Math.round(+d.arv),
         range: { low: +d.arvLow || +d.arv, est: Math.round(+d.arv), high: +d.arvHigh || +d.arv },
         anchors: d.best3 || [], provenance: d.headlineProvenance || 'exact3', source: 'in-thread exact3 read (shared cache)' };

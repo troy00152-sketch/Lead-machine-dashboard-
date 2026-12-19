@@ -174,19 +174,14 @@
     if (u) return '<a class="img-view-link secondary" href="' + esc(u) + '" target="_blank" rel="noopener">🌐 Google Earth 3D ↗ (backup)</a>';
     return '<span class="img-view-link disabled" title="' + esc(opts.disabledReason || 'No location on file for this property — add an address or coordinates to open Google Earth') + '">🌐 Google Earth 3D — no location</span>';
   }
-  /* Trulia link-out (Dec 11, 2026 — Troy). Same URL pattern as
-     cc-imagery.js truliaUrl; inline copy covers no-module case. */
+  /* Trulia (Dec 19, 2026 no-slip): keyword/ZIP search drops the address
+     (live-verified Hillside) and house pages need a zpid ID only the
+     server resolver can verify. Disabled chip, no href, until then —
+     same contract as cc-imagery.js truliaLinkHtml. */
   function pdvTruliaLinkHtml(addr) {
-    var a = String(addr || '').trim();
-    if (!a) return '';
-    var zip = (a.match(/\b(\d{5})(?:-\d{4})?\b/) || [])[1];
-    var street = a.split(',')[0].trim().toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-    var u = '';
-    if (zip && street) u = 'https://www.trulia.com/for_sale/' + zip + '_zip/' + street + '/';
-    else if (zip) u = 'https://www.trulia.com/for_sale/' + zip + '_zip/';
-    if (!u) return '';
-    return '<a class="img-view-link secondary" data-trulia-addr="' + esc(addr) + '" href="' + esc(u) + '" target="_blank" rel="noopener">🏠 Trulia (search — no house page found)</a>';
+    if (!String(addr || '').trim()) return '';
+    return '<a class="img-view-link secondary disabled" data-trulia-addr="' + esc(addr)
+      + '" aria-disabled="true" title="No verified Trulia house page for this address yet">🏠 Trulia — no house page found</a>';
   }
   function viewLinksHtml(v) {
     v = v || {};
@@ -222,7 +217,7 @@
         + root.ccImagery.earthLinkHtml(full, v.latitude, v.longitude, { allowAddressFallback: false })
         + (root.ccImagery.lidarLinkHtml ? root.ccImagery.lidarLinkHtml(full, v.latitude, v.longitude) : '')
         + (root.ccImagery.truliaLinkHtml ? root.ccImagery.truliaLinkHtml(full, v.latitude, v.longitude) : '')
-        + root.ccImagery.countyGisLinkHtml(v.latitude, v.longitude) + '</span>';
+        + root.ccImagery.countyGisLinkHtml(v.latitude, v.longitude, { address: full }) + '</span>';
     }
     return '<span class="img-view-actions" style="display:flex;margin:0 0 12px">'
       + pdvAerialLinkHtml(full, v.latitude, v.longitude)
@@ -272,7 +267,6 @@
       + ai
       + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:4px">'
       + '<button class="btn" onclick="detailAddToLeads()">➕ Add to My Leads</button>'
-      + '<button class="btn" onclick="detailGoBuyerMatch()">🎯 Target Match AI</button>'
       + '<button class="btn" onclick="detailGoBuyerMatch()">🤝 Buyer Match AI</button>'
       + '<button class="btn" onclick="detailGoogleResults()">🔍 Google Results</button>'
       + '<button class="btn" onclick="detailPostDeal()">📣 Post My Deal</button>'
