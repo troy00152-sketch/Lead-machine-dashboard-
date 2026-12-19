@@ -79,8 +79,9 @@
 //     address-keyed record is promoted to the phone key (old record
 //     deleted, tags + enrolledAt carried over), counted `promoted`.
 //   - Two identical rows inside one batch dedupe against each other.
-// The dedupe scan reads the store's records (bounded at LIST_CAP, the
-// same cap cc-enroll-api.js uses for its list action).
+// The dedupe/status/promote scans read ALL store records, following
+// list() cursors with no cap (Dec 19, 2026: a 2,000 cap hid 607
+// freshly staged county rows from status and dedupe).
 //
 // ZIP RULE (standing, Nov 16 scrub bug — 550 contacts went into HL
 // zip-less): a row's zip is ALWAYS carried through as `postalCode` on
@@ -126,7 +127,6 @@ try {
 
 const ENROLL_STORE = 'cc-enrollments';
 const ENROLL_INDEX_KEY = 'index';
-const LIST_CAP = 2000;
 const MAX_ROWS = 500;
 const COOKIE_NAME = 'lm_auth';
 
@@ -267,16 +267,22 @@ async function allRecordKeys(s) {
   for (const k of Object.keys(idx.enrollments || {})) keys.add(k);
   if (typeof s.list === 'function') {
     try {
-      const res = await s.list();
-      const list = (res && (res.blobs || res.keys)) || [];
-      for (const b of list) {
-        const k = typeof b === 'string' ? b : (b && b.key);
-        if (k && k !== ENROLL_INDEX_KEY) keys.add(String(k));
-      }
+      // Follow list() cursors to the end — a single page (and the old
+      // 2,000 slice) silently omitted records past it.
+      let cursor;
+      do {
+        const res = await s.list(cursor ? { cursor } : {});
+        const list = (res && (res.blobs || res.keys)) || [];
+        for (const b of list) {
+          const k = typeof b === 'string' ? b : (b && b.key);
+          if (k && k !== ENROLL_INDEX_KEY) keys.add(String(k));
+        }
+        cursor = res && res.cursor ? res.cursor : null;
+      } while (cursor);
     } catch (e) { /* index-only fallback */ }
   }
   keys.delete(ENROLL_INDEX_KEY);
-  return [...keys].slice(0, LIST_CAP);
+  return [...keys];
 }
 
 let convStoreFactory = null; // (name) -> store; tests only
