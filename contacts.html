@@ -420,8 +420,9 @@ var REAL_MARKETS = [
   { id: 'indianapolis', label: 'Indianapolis' },
   { id: 'carolina', label: 'Carolina' },
   { id: 'alabama', label: 'Birmingham' },
+  { id: 'florida', label: 'Jacksonville' },
 ];
-var CT_MARKET_LABELS = { indianapolis: 'Indianapolis', carolina: 'Carolina', alabama: 'Birmingham', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida', dayton: 'Dayton' };
+var CT_MARKET_LABELS = { indianapolis: 'Indianapolis', carolina: 'Carolina', alabama: 'Birmingham', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Jacksonville', dayton: 'Dayton' };
 function ctIsActiveMarket(id) {
   return REAL_MARKETS.some(function (m) { return m.id === id; });
 }
@@ -448,6 +449,7 @@ var CT_MARKET_BY_CITY = {
   'kansas city': 'kansascity',
   'cleveland': 'cleveland',
   'dayton': 'dayton',
+  'jacksonville': 'florida',
 };
 /* One raw string -> market slug: workflow id, display name, trigger
    tag, or city. '' when it names no real market. */

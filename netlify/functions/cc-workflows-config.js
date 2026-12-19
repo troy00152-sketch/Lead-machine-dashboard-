@@ -261,7 +261,7 @@ function getWorkflow(id) {
 // cc-workflows-api reads the live cc-bot-config (ashley.on / mode)
 // on every list. Inactive markets get no bot row — the bot does not
 // run there — and their SMS workflows display INACTIVE.
-const ACTIVE_MARKETS = ['indianapolis', 'carolina', 'alabama'];
+const ACTIVE_MARKETS = ['indianapolis', 'carolina', 'alabama', 'florida']; // florida/Jacksonville ACTIVE Dec 19, 2026 (Troy reopened; 5x904 pool, window 11-5 ET queue)
 // Dec 18, 2026 audit (Florida Sent 5 / Replies 7 while INACTIVE):
 // INACTIVE was DISPLAY-ONLY — cc-workflows-api/workflows.html derived
 // it from ACTIVE_MARKETS, but the engine only checked draft/published,
@@ -271,7 +271,7 @@ const ACTIVE_MARKETS = ['indianapolis', 'carolina', 'alabama'];
 // in the engine (enroll + tick + retry) and revival/nurture, not just
 // a label. Builder-created workflows on an active market's sender pool
 // are unaffected; anything riding an inactive market's pool is gated.
-const INACTIVE_MARKETS = ['kansascity', 'cleveland', 'florida']; // florida/Jacksonville READY Dec 19 (5x904 pool wired) but held INACTIVE until 11 AM provisioning + test-send + Sam proof pass — then move 'florida' to ACTIVE_MARKETS + BOT_REPLY_WORKFLOWS row. Do not activate/send before proof.
+const INACTIVE_MARKETS = ['kansascity', 'cleveland'];
 function marketKeyOf(workflowOrMarket) {
   if (!workflowOrMarket) return '';
   if (typeof workflowOrMarket === 'string') return workflowOrMarket.trim().toLowerCase();
@@ -287,6 +287,7 @@ const BOT_REPLY_WORKFLOWS = [
   { id: 'bot-reply-indianapolis', market: 'indianapolis', name: 'Command Center Bot Reply — Indianapolis', trigger: 'Inbound SMS', kind: 'bot-reply', readOnly: true },
   { id: 'bot-reply-carolina', market: 'carolina', name: 'Command Center Bot Reply — Carolina', trigger: 'Inbound SMS', kind: 'bot-reply', readOnly: true },
   { id: 'bot-reply-alabama', market: 'alabama', name: 'Command Center Bot Reply — Birmingham', trigger: 'Inbound SMS', kind: 'bot-reply', readOnly: true },
+  { id: 'bot-reply-florida', market: 'florida', name: 'Command Center Bot Reply — Jacksonville', trigger: 'Inbound SMS', kind: 'bot-reply', readOnly: true },
 ];
 function workflowByTag(tag) {
   const t = String(tag || '').trim().toLowerCase();

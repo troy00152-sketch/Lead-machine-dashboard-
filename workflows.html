@@ -222,8 +222,8 @@ function handleErr(e){
    stored record is never touched, and no Publish control is offered
    for it. The API may also flag inactive/active/displayStatus
    directly; that flag wins when present. */
-const CC_ACTIVE_MARKETS = ['indianapolis','carolina','alabama','birmingham'];
-const CC_INACTIVE_MARKETS = ['kansascity','kansas-city','cleveland','florida','dayton'];
+const CC_ACTIVE_MARKETS = ['indianapolis','carolina','alabama','birmingham','florida','jacksonville'];
+const CC_INACTIVE_MARKETS = ['kansascity','kansas-city','cleveland','dayton'];
 function wfMarketKey(w){
   const m = String((w && (w.market || w.telnyxMarket)) || '').toLowerCase().replace(/[^a-z-]/g,'');
   if (m) return m;
