@@ -38,6 +38,12 @@
     muted: false, held: false, startedAt: null, tick: null
   };
   window.__eliteDialer = elite;
+  /* Irish tier (Dec 19, 2026 — Troy: her dialer looks like this too):
+     same colorful elite panel, scoped to her Birmingham single-family
+     queue. No simulation, no CSV export, no other markets — her
+     permissions/queue/numbers are unchanged, server still enforces. */
+  function isIrish() { return !!(document.body && document.body.classList && document.body.classList.contains('tier-irish')); }
+  elite.isIrish = isIrish;
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function fmtPhone(p) { var d = String(p || '').replace(/\D/g, ''); if (d.length === 11 && d[0] === '1') d = d.slice(1); return d.length === 10 ? '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) : (p || '—'); }
@@ -228,7 +234,9 @@
     var connected = elite.mode === 'sim'
       ? (elite.simConnected != null && elite.simLines[elite.simConnected] ? elite.simLines[elite.simConnected].lead : null)
       : (sess && sess.connectedLead);
-    var gate = callingGate(connected && connected.market);
+    var irish = isIrish();
+    if (irish) elite.mode = 'live';
+    var gate = callingGate(irish ? 'birmingham' : ((connected && connected.market) || 'indianapolis'));
     var notesEl = document.getElementById('callNotes');
     var rec = recommendDisposition(notesEl ? notesEl.value : '');
     var queue = elite.mode === 'sim' ? elite.simQueue : ((sess && sess.queue) || []);
@@ -236,11 +244,12 @@
     var shown = queue.filter(function (l) { return !q || (l.name + ' ' + l.phone + ' ' + (l.address1 || '')).toLowerCase().indexOf(q.toLowerCase()) >= 0; }).slice(0, 30);
 
     root.innerHTML =
-      '<div class="elite-head"><div><h2>⚡ Elite Triple-Line Dialer</h2><p>Direct Property Buyers · Power Dialer · number rotation stays on</p></div>' +
-      '<div class="elite-avatar"><span class="orb" aria-hidden="true">⚡</span><span><strong>Allister · Power Dialer</strong><small>' + (elite.mode === 'sim' ? 'Simulation — collision lock test' : 'Live Telnyx · rotation on') + '</small></span></div>' +
+      '<div class="elite-head"><div><h2>' + (irish ? '⚡ Irish · Birmingham Power Dialer' : '⚡ Elite Triple-Line Dialer') + '</h2><p>' + (irish ? 'Birmingham single-family · your five numbers rotate' : 'Direct Property Buyers · Power Dialer · number rotation stays on') + '</p></div>' +
+      '<div class="elite-avatar"><span class="orb" aria-hidden="true">⚡</span><span><strong>' + (irish ? 'Irish · Power Dialer' : 'Allister · Power Dialer') + '</strong><small>' + (irish ? 'Live · your Birmingham numbers' : (elite.mode === 'sim' ? 'Simulation — collision lock test' : 'Live Telnyx · rotation on')) + '</small></span></div>' +
+      (irish ? '' :
       '<div class="elite-mode" role="tablist" aria-label="Dialer mode">' +
       '<button type="button" data-elite="mode-live" class="' + (elite.mode === 'live' ? 'on' : '') + '">Live Telnyx</button>' +
-      '<button type="button" data-elite="mode-sim" class="' + (elite.mode === 'sim' ? 'on' : '') + '">Simulation</button></div></div>' +
+      '<button type="button" data-elite="mode-sim" class="' + (elite.mode === 'sim' ? 'on' : '') + '">Simulation</button></div>') + '</div>' +
       (elite.mode === 'sim' ? '<div class="elite-sim-banner">SIMULATION MODE — no real calls, no CRM writes, fake 555 sellers for testing the collision lock.</div>' : '') +
       '<div class="elite-gate ' + (gate.ok ? 'ok' : 'blocked') + '">' + (gate.ok ? '✓ ' : '⛔ ') + esc(gate.reason) + ' · DNC / sealed / bad-number suppressed server-side · buyer numbers never triple-dialed</div>' +
       kpiStripHtml(queue.length) +
@@ -260,7 +269,7 @@
       '<div class="elite-grid">' + sayThisHtml(connected) +
       '<section class="elite-card"><h3>Seller intelligence — facts beside the script</h3>' + sellerIntel(connected) + '</section>' +
       '<section class="elite-card"><h3>AI call intelligence</h3>' +
-      '<div class="elite-note">SAY THIS above mirrors the live script coach below — one script, in-call brain. Post-call: recordings pane → Transcribe → Summarize / Check deal (existing Scribe + router). Live transcription: not configured — never faked.</div>' +
+      '<div class="elite-note">SAY THIS above mirrors the live script coach below — one script, in-call brain.' + (irish ? '' : ' Post-call: recordings pane → Transcribe → Summarize / Check deal (existing Scribe + router). Live transcription: not configured — never faked.') + '</div>' +
       (rec ? '<div class="elite-rec">AI recommends <strong>' + esc(rec.d) + '</strong> — ' + esc(rec.why) + '. You file it; nothing auto-files.</div>'
            : '<div class="elite-note">AI disposition recommendation appears from your call notes — no notes, no guess.</div>') +
       '<div class="elite-dispos">' + ['Hot Lead', 'Appointment Set', 'Callback Later', 'Not Interested', 'No Answer', 'Voicemail', 'Wrong Number', 'DNC'].map(function (d) {
@@ -268,13 +277,13 @@
       }).join('') + '</div>' +
       '<div class="elite-note">DNC seals silently everywhere. Interested/appointment/callback update contact + pipeline through the existing disposition engine — no duplicate opportunities.</div></section>' +
       '<section class="elite-card"><h3>Live performance center</h3>' + perfHtml() + '</section>' +
-      '<section class="elite-card"><h3>Lead queue</h3>' +
+      '<section class="elite-card"><h3>' + (irish ? 'Your Birmingham queue' : 'Lead queue') + '</h3>' +
       '<input class="field" id="eliteQueueSearch" type="search" placeholder="Search queue…" value="' + esc(q) + '">' +
       '<div class="elite-queue">' + (shown.length ? shown.map(function (l) {
         return '<div class="elite-q"><span><strong>' + esc(l.name || fmtPhone(l.phone)) + '</strong><small>' + esc(fmtPhone(l.phone)) + (l.address1 ? ' · ' + esc(l.address1) : '') + '</small></span><span class="elite-badge">' + esc(l.disposition || l.status || 'queued') + '</span></div>';
-      }).join('') : '<div class="elite-empty">Queue empty — build a list below (live) or reset simulation.</div>') + '</div>' +
+      }).join('') : '<div class="elite-empty">' + (irish ? 'Queue empty — your Birmingham list loads below.' : 'Queue empty — build a list below (live) or reset simulation.') + '</div>') + '</div>' +
       (elite.mode === 'sim' ? '<button type="button" class="elite-btn" data-elite="sim-reset">Reset simulation</button> ' : '') +
-      '<button type="button" class="elite-btn" data-elite="export">Export call log CSV</button></section>' +
+      (irish ? '' : '<button type="button" class="elite-btn" data-elite="export">Export call log CSV</button>') + '</section>' +
       '</div>';
     var search = document.getElementById('eliteQueueSearch');
     if (search) search.addEventListener('input', function () { var v = search.value, pos = search.selectionStart; render(); var s2 = document.getElementById('eliteQueueSearch'); if (s2) { s2.focus(); s2.setSelectionRange(pos, pos); s2.value = v; } });
@@ -376,6 +385,7 @@
     var btn = ev.target.closest && ev.target.closest('[data-elite]');
     if (!btn) return;
     var act = btn.getAttribute('data-elite');
+    if (isIrish() && (act === 'mode-sim' || act === 'export' || act.indexOf('sim-') === 0)) return;
     if (act === 'mode-live') { elite.mode = 'live'; render(); }
     else if (act === 'mode-sim') { elite.mode = 'sim'; render(); }
     else if (act === 'sim-start') simStart();
@@ -421,10 +431,13 @@
     if (!anchor || !anchor.parentNode) return;
     var sec = document.createElement('section');
     sec.id = 'eliteDialer';
-    sec.className = 'elite-wrap full-only';
+    sec.className = 'elite-wrap';
     sec.setAttribute('aria-label', 'Elite triple-line dialer');
     anchor.parentNode.insertBefore(sec, anchor.nextSibling);
     render();
+    if (window.MutationObserver && document.body) {
+      new MutationObserver(function () { render(); }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    }
     elite.tick = setInterval(function () {
       // Re-render only when something visible can have changed, and
       // never while the agent is typing in queue search / notes.
