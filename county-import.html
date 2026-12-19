@@ -3,7 +3,7 @@
 <style>body{margin:0;font-family:system-ui;background:linear-gradient(160deg,#04140d,#071a2e);color:#eafff3;min-height:100vh}main{max-width:860px;margin:auto;padding:24px}h1{color:#ffd76a}.card{background:rgba(255,255,255,.06);border:1px solid #1f7a55;border-radius:16px;padding:18px;margin:14px 0;box-shadow:0 0 24px rgba(0,255,170,.15)}button{background:linear-gradient(90deg,#00c853,#00b0ff);border:0;border-radius:10px;padding:12px 18px;font-weight:800;cursor:pointer;margin:6px 6px 6px 0}button:disabled{opacity:.4}button.live{background:linear-gradient(90deg,#ffb300,#ff7043)}button.live.armed{background:linear-gradient(90deg,#ff1744,#ff9100);color:#fff;outline:3px solid #ffd76a}textarea{width:100%;min-height:140px;background:#02120b;color:#c8ffe2;border-radius:10px}pre{white-space:pre-wrap;word-break:break-word}.muted{color:#9fd8bb}</style><link rel="stylesheet" href="/cc-design.css">
 <script src="/cc-design.js" defer></script>
 </head>
-<body><main><h1>🏛️ County Import</h1>
+<body><main><p style="margin:0 0 14px"><a class="back" href="/index.html" style="color:#9fd8bb;font-weight:700;text-decoration:none">← Back to Dashboard</a></p><h1>🏛️ County Import</h1>
 <p class="muted">Signed-in session import — no runner secret needed. Rows land <b>staged</b> only; nothing texts from an import. Dry-run first, always.</p>
 <div class="card"><label><b>Payload file(s)</b> — cc-import-payload.json (multiple ok)<br><input id="files" type="file" accept=".json,application/json" multiple></label>
 <p class="muted">…or paste one payload JSON:</p><textarea id="paste" placeholder='{"county":"Marion County","rows":[...]}'></textarea>
