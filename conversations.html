@@ -836,6 +836,11 @@
             <option value="carolina" selected>Carolina</option>
             <option value="indianapolis">Indianapolis</option>
             <option value="alabama">Birmingham</option>
+            <option value="florida">Jacksonville</option>
+          </select>
+          <label for="newFrom" style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;display:block;margin:8px 0 4px">From number</label>
+          <select class="field" id="newFrom" aria-label="Send from number">
+            <option value="">Auto (market rotation)</option>
           </select>
           <div style="display:flex;gap:8px;margin-top:8px">
             <button class="btn primary small" id="newSendBtn" type="button">Send</button>
@@ -8496,6 +8501,7 @@ async function loadOurNumbers() {
   renderDialFrom();
   applyDialFromDefault();
   renderComposerFrom();
+  renderNewFrom();
 }
 function renderDialFrom() {
   var sel = document.getElementById('dialFrom');
@@ -8643,6 +8649,22 @@ function dialClear() {
   if (input) input.value = '';
   refreshDialButtons();
 }
+/* Dec 19, 2026 — New conversation from-picker: the chosen market's
+   seller pool only (buyer numbers never offered — Troy-only), so a
+   Jacksonville test/manual text can leave from a picked 904 seller
+   number. Auto = server market rotation. */
+function renderNewFrom() {
+  var sel = document.getElementById('newFrom');
+  var marketSel = document.getElementById('newMarket');
+  if (!sel || !marketSel) return;
+  var market = marketSel.value || 'carolina';
+  var pool = (ourNumbers && ourNumbers.numbers && ourNumbers.numbers[market]) || [];
+  var prev = sel.value;
+  sel.innerHTML = '<option value="">Auto (market rotation)</option>' + pool.map(function (n) {
+    return '<option value="' + esc(n) + '">' + esc(fmtPhone(n) + ' · ' + (MARKET_LABELS[market] || market)) + '</option>';
+  }).join('');
+  if (prev && pool.indexOf(prev) >= 0) sel.value = prev;
+}
 async function sendNewThread() {
   var phoneEl = document.getElementById('newPhone');
   var msgEl = document.getElementById('newMsg');
@@ -8660,7 +8682,9 @@ async function sendNewThread() {
     // numbers from it, and a missing market fails the send.
     var marketSel = document.getElementById('newMarket');
     var market = (marketSel && marketSel.value) || state.market || 'carolina';
-    await api('', { action: 'send', phone: phone, body: body, market: market });
+    var fromSel = document.getElementById('newFrom');
+    var from = (fromSel && fromSel.value) ? fromSel.value : undefined;
+    await api('', { action: 'send', phone: phone, body: body, market: market, from: from });
     phoneEl.value = '';
     msgEl.value = '';
     document.getElementById('newThreadForm').classList.add('hidden');
@@ -9721,8 +9745,9 @@ function init() {
   document.getElementById('newThreadBtn').addEventListener('click', function () {
     var f = document.getElementById('newThreadForm');
     f.classList.toggle('hidden');
-    if (!f.classList.contains('hidden')) document.getElementById('newPhone').focus();
+    if (!f.classList.contains('hidden')) { renderNewFrom(); document.getElementById('newPhone').focus(); }
   });
+  document.getElementById('newMarket').addEventListener('change', renderNewFrom);
   document.getElementById('newCancelBtn').addEventListener('click', function () {
     document.getElementById('newThreadForm').classList.add('hidden');
   });
