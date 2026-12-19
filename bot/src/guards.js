@@ -2431,7 +2431,7 @@ const ADDRESS_QUESTION_PATTERNS = [
   /\bdo you have (an? )?(office|location|address)\b/,
   /\bwhat (city|town|state) are you (in|from|based)\b/,
 ];
-const COMPANY_WEBSITE_TEXT = "We're Direct Property Buyers — you can find us at https://directpropertybuyersllc.com.";
+const COMPANY_WEBSITE_TEXT = "We're Direct Property Buyers — you can find us at https://directpropertybuyersllc.com anytime.";
 function detectAddressQuestion(rawText) {
   const text = normalize(rawText);
   if (/\b(stop|unsubscribe|remove me|do not text|dont text|leave me alone)\b/.test(text)) return false;

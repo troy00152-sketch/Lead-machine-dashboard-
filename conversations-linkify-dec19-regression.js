@@ -50,4 +50,20 @@ t('escape-first: injected markup inert', () => {
 t('plain text untouched', () => {
   assert.equal(linkifyBody('the house on 44th St. needs work'), 'the house on 44th St. needs work');
 });
+
+t('Maria exact stored spaced-TLD text links whole .com', () => {
+  const out = linkifyBody("We're Direct Property Buyers — you can find us at https://directpropertybuyersllc. com. What's got you thinking about selling 2105 N Meridian St #100?");
+  assert.ok(out.includes('<a href="https://directpropertybuyersllc.com" target="_blank" rel="noopener">https://directpropertybuyersllc.com</a>.'), out);
+  assert.ok(!out.includes('. com'), out);
+});
+t('spaced TLD bare + space-before-dot variants', () => {
+  assert.ok(linkifyBody('at directpropertybuyersllc. com today').includes('>directpropertybuyersllc.com</a> today'));
+  assert.ok(linkifyBody('at directpropertybuyersllc .com today').includes('>directpropertybuyersllc.com</a> today'));
+});
+t('canonical Amber text: URL not sentence-final', () => {
+  const g = require('./bot/src/guards.js');
+  assert.ok(g.COMPANY_WEBSITE_TEXT.includes('https://directpropertybuyersllc.com anytime.'), g.COMPANY_WEBSITE_TEXT);
+  assert.ok(!/\.com\.$/.test(g.COMPANY_WEBSITE_TEXT));
+});
+
 console.log(`\n${n}/${n} linkify regression checks passed`);

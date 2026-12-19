@@ -1441,6 +1441,11 @@ function esc(s) {
    does not balance an opener inside the URL. */
 function linkifyBody(s) {
   var text = esc(s);
+  // Dec 19, 2026 (Maria Langston): stored body had a spaced TLD
+  // ("directpropertybuyersllc. com") so the regex linked only the
+  // host and ". com" sat outside. Normalize spaced TLDs first.
+  text = text.replace(/([a-z0-9-])\.\s+(com|net|org|io|co|app|gov|edu|info|biz|us)\b/gi, '$1.$2')
+             .replace(/([a-z0-9-])\s+\.(com|net|org|io|co|app|gov|edu|info|biz|us)\b/gi, '$1.$2');
   // Dec 19, 2026: bare domains (directpropertybuyersllc.com) sat as
   // dead text / phone auto-link split ".com" outside the href. Bare
   // domain alternative linkifies the WHOLE domain, TLD inside.

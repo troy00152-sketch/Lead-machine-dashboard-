@@ -46,7 +46,7 @@ for (const body of NO) {
 }
 t('reply text company + clickable website only', () => {
   assert.equal(g.COMPANY_WEBSITE_TEXT,
-    "We're Direct Property Buyers — you can find us at https://directpropertybuyersllc.com.");
+    "We're Direct Property Buyers — you can find us at https://directpropertybuyersllc.com anytime.");
   assert.ok(!/haha|remote|burgundy|middletown/i.test(g.COMPANY_WEBSITE_TEXT));
 });
 t('handler deterministic, no joke text in handler/prompt', () => {
