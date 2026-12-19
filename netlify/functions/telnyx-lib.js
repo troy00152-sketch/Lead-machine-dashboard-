@@ -26,7 +26,7 @@ const SENDER_POOLS = {
   carolina: ['+12525387760', '+12523243038', '+12522623080', '+12525092142', '+12528097976'], // 252 — purchased Nov 25, 2026 (Order 0002f7f5-772e-4f42-b934-a5cbb5875d49)
   kansascity: [], // 816 — fill after purchase
   cleveland: [], // 216 — fill after purchase
-  florida: ['+19045611969'], // 904 — Jacksonville buyer number, purchased Dec 11, 2026 (Troy order, Dec 11 ~6:08 PM ET: call AND text Jacksonville buyers from it). DELIBERATE EXCEPTION to the Nov 16 rule below: Florida has no seller queue (Jacksonville seller market is INACTIVE) and no separate buyer-blast number was bought, so the one 904 rides BOTH pools — dial-out caller ID and buyer-blast sender — on Troy's explicit order. Do not "fix" this by removing it from either pool without Troy's say-so.
+  florida: ['+19043396544', '+19045954848', '+19043396593', '+19043396540', '+19043396048'], // 904 — Jacksonville SELLER numbers, purchased Dec 18, 2026 (Troy reopened Jacksonville). Buyer 904-561-1969 REMOVED from seller rotation Dec 19 — Troy-only, stays in BUYER_BLAST_SENDERS below, never seller SMS/calls.
   alabama: ['+12059739511', '+12059739467', '+12058789454', '+12059279237', '+12059907274'], // 205 — purchased Dec 3, 2026 (Order 18da5df1-3047-4d5d-b287-05dec01b93eb)
 };
 
@@ -38,11 +38,10 @@ const SENDER_POOLS = {
 // number). cc-buyer-blast.js sends from the market's entry here when
 // one exists, and falls back to the market's SENDER_POOLS round-robin
 // when it does not (kansascity / cleveland have no dedicated
-// buyer-blast number yet). EXCEPTION, Dec 11, 2026: florida's 904 IS
-// in SENDER_POOLS too (see above) — Troy ordered the one purchased
-// 904 to be both the Jacksonville dial-out caller ID and the buyer
-// text sender, and Florida has no seller queue to protect. The OTHER
-// three buyer numbers below deliberately stay OUT of SENDER_POOLS:
+// buyer-blast number yet). Dec 19, 2026: Jacksonville seller market
+// reopened with five dedicated 904 seller numbers, so florida's
+// buyer 904-561-1969 left SENDER_POOLS — Troy-only. ALL FOUR buyer
+// numbers below deliberately stay OUT of SENDER_POOLS:
 // Alabama / Carolina / Indianapolis seller queues are LIVE, and
 // seller rotation round-robins SENDER_POOLS — putting a buyer number
 // in would let seller calls/texts go out from it. Buyer-card calls
@@ -66,7 +65,7 @@ const BUYER_BLAST_SENDERS = {
 // must not run on it, and the thread gets that market's label even
 // though the number is deliberately out of SENDER_POOLS.
 function buyerMarketForNumber(e164) {
-  const want = digitsOnly(e164);
+  let want = digitsOnly(e164); if (want.length===10) want='1'+want;
   for (const [market, num] of Object.entries(BUYER_BLAST_SENDERS)) {
     if (digitsOnly(num) === want) return market;
   }

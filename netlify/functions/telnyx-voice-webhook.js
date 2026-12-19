@@ -988,7 +988,7 @@ function isSamCall(fromStr, toStr, extraNumbers) {
     return false;
   }
   const pools = (telnyxLib.SENDER_POOLS) || {};
-  const pool = [...(pools.carolina || []), ...(pools.indianapolis || []), ...(pools.alabama || []), ...(extraNumbers || [])];
+  const pool = [...(pools.carolina || []), ...(pools.indianapolis || []), ...(pools.alabama || []), ...(pools.florida || []), ...(extraNumbers || [])]; // florida = Jacksonville seller 904s -> Sam inbound (buyer 904 not in pool, forwards to Troy)
   const samKeys = pool.map((n) => {
     try {
       return telnyxLib.phoneKey(n);

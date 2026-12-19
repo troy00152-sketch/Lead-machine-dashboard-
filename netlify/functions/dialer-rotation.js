@@ -44,7 +44,7 @@ const MAX_STICKY = 5000; // oldest entries pruned past this
 // is the HighLevel "Irish - Indianapolis" number (Dec 6, 2026): her
 // Command Center calls dial ONLY on her five dedicated Indy numbers;
 // the HighLevel number never dials from the Command Center.
-const NEVER_PICK = ['+13177793263'];
+const NEVER_PICK = ['+13177793263', ...Object.values(lib.BUYER_BLAST_SENDERS || {})]; // + every buyer number (incl. Jacksonville 904-561-1969, Troy-only) — never seller rotation, even if pooled by mistake
 
 // ---- time (ET day — the dialer's day runs on Eastern, like the bot) ----
 function todayKey(now) {
