@@ -1228,17 +1228,19 @@ var API = '/.netlify/functions/cc-conversations-api';
 /* Dec 10 polish (Troy): filter buttons are the ACTIVE markets only.
    MARKET_LABELS still names the old markets so an old thread under
    All markets reads plainly instead of breaking or showing a code. */
-var ACTIVE_MARKETS = ['indianapolis', 'carolina', 'alabama'];
+var ACTIVE_MARKETS = ['indianapolis', 'carolina', 'alabama', 'florida'];
 var MARKETS = [
   { id: '', label: 'All markets' },
   { id: 'indianapolis', label: 'Indianapolis' },
   { id: 'carolina', label: 'Carolina' },
   { id: 'alabama', label: 'Birmingham' },
+  { id: 'florida', label: 'Jacksonville' },
 ];
-var MARKET_LABELS = { indianapolis: 'Indianapolis', carolina: 'Carolina', alabama: 'Birmingham', birmingham: 'Birmingham', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Florida', dayton: 'Dayton' };
+var MARKET_LABELS = { indianapolis: 'Indianapolis', carolina: 'Carolina', alabama: 'Birmingham', birmingham: 'Birmingham', kansascity: 'Kansas City', cleveland: 'Cleveland', florida: 'Jacksonville', jacksonville: 'Jacksonville', dayton: 'Dayton' };
 function normMarketId(m) {
   var x = String(m || '').trim().toLowerCase();
   if (x === 'birmingham') return 'alabama';
+  if (x === 'jacksonville') return 'florida';
   if (x === 'kansas city' || x === 'kansas-city') return 'kansascity';
   return x;
 }
