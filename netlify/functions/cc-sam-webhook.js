@@ -193,7 +193,7 @@ const VOICE_SEAL_PATTERNS = [
   [/\bwrong (?:number|person|#)\b/i, 'wrong-number'],
   [/\bnot my (?:number|#)\b/i, 'wrong-number'],
   // deceased owner reported on the call
-  [/\b(?:owner|seller|husband|wife|mother|father|mom|dad) (?:has |have )?(?:passed away|passed on|died|is deceased)\b/i, 'deceased'],
+  [/\b(?:owner|seller|husband|wife|mother|father|mom|dad) (?:has |have )?(?:pass(?:ed)? away|passed on|died|is deceased)\b/i, 'deceased'],
 ];
 // Explicit future-contact / time-window language keeps the seller
 // LIVE unless a hard do-not-call/remove/opt-out also fired:
