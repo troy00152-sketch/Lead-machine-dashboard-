@@ -1,10 +1,13 @@
-/* Command Center elite design tokens (Dec 19, 2026 — Troy).
-   Luxury dark enterprise. Dialer applies these now; other surfaces
-   adopt page-by-page after click-testing (no-slip: no blind restyle
-   of working screens). */
+/* Command Center elite tokens (Dec 19, 2026 — Troy's picture).
+   Nexvora-style deep green-black glass, glowing emerald/cyan/blue,
+   gold/amber accents. Dialers apply now; other surfaces adopt
+   page-by-page after click-testing (no-slip). */
 :root{
-  --cc-bg:#0B1220; --cc-panel:#151E2D; --cc-panel-2:#1B2638;
-  --cc-accent:#3987FF; --cc-cyan:#20D5E8; --cc-success:#16C784;
-  --cc-gold:#D6AD60; --cc-text:#F8FAFC; --cc-muted:#94A3B8;
-  --cc-line:#263650; --cc-danger:#F43F5E; --cc-radius:14px;
+  --cc-bg:#04120c; --cc-bg2:#071c12; --cc-panel:rgba(13,42,28,.72);
+  --cc-panel-2:rgba(18,56,36,.78); --cc-accent:#3987FF; --cc-cyan:#20D5E8;
+  --cc-success:#16C784; --cc-lime:#a3e635; --cc-gold:#D6AD60; --cc-amber:#f59e0b;
+  --cc-text:#F8FAFC; --cc-muted:#a7c4b5; --cc-line:rgba(74,222,128,.28);
+  --cc-danger:#F43F5E; --cc-radius:16px;
+  --cc-glass:linear-gradient(155deg,rgba(22,78,48,.55),rgba(6,26,17,.82) 60%,rgba(4,18,12,.94));
+  --cc-glow:0 0 24px rgba(22,199,132,.28),0 18px 44px rgba(0,0,0,.5);
 }
