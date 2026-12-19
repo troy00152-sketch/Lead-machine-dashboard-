@@ -84,5 +84,23 @@ function fakeStore(){const m=new Map();return{
  t('wrapper: non-scheduler invocation 403',()=>assert.strictEqual(denied.statusCode,403));
  t('page: fetch sends credentials like other admin pages',()=>{
   assert(/credentials:'include'/.test(html));});
+ // Dec 19 live bug #4: "Vault read failed (environment has not been
+ // configured to use Netlify Blobs…)" — cc-backup called getStore()
+ // without connectLambda(event), unlike every working function.
+ // Behavioral: connectLambda must fire with the event BEFORE getStore.
+ t('blobs: connectLambda(event) before getStore, both entries wired',()=>{
+  const calls=[];const fakeMod={
+   connectLambda(ev){calls.push(['connect',ev]);},
+   getStore(name){calls.push(['getStore',name]);return fakeStore();}};
+  const ev={headers:{'x-nf-event':'schedule'}};
+  const gs=B.getStoreFor(ev,fakeMod);gs(B.VAULT);
+  assert.deepStrictEqual(calls[0],['connect',ev],'connectLambda first, with event');
+  assert.deepStrictEqual(calls[1],['getStore',B.VAULT]);
+  const src=require('fs').readFileSync(__dirname+'/netlify/functions/cc-backup.js','utf8');
+  assert(/const getStore=getStoreFor\(event\)/.test(src),'HTTP handler connects');
+  assert(/runBackup\(getStoreFor\(event\)/.test(src),'nightly connects');
+  assert(!/n=>blobs\.getStore\(n\)/.test(src),'no bare getStore left');
+  const wrap=require('fs').readFileSync(__dirname+'/netlify/functions/cc-backup-scheduled.js','utf8');
+  assert(/runNightlyBackup\(event\)/.test(wrap),'wrapper passes scheduler event');});
  console.log('backup-phase1',n+'/'+n);
 })().catch(e=>{console.error(e);process.exit(1);});

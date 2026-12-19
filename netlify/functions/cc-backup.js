@@ -197,6 +197,25 @@ async function safeStatus(getStore,keyPresent,timeoutMs){
  if(warning)out.warning=warning;
  return out;
 }
+// Blobs context (Dec 19 live bug #4): v1 functions MUST call
+// connectLambda(event) before getStore() or getStore throws
+// MissingBlobsEnvironmentError ("environment has not been configured
+// to use Netlify Blobs") — vault read failed live while every other
+// function worked, because they all connect (cc-learning makeStore,
+// mail-templates Nov 11 lesson). Applies to BOTH entry points: the
+// admin HTTP handler and the scheduled wrapper (cc-missed-call-texter
+// / cc-pipeline-poller pass their scheduler event the same way).
+function connectBlobs(event,mod){
+ const m=mod||blobs;
+ if(m&&typeof m.connectLambda==='function'&&event){
+  try{m.connectLambda(event);}catch(e){/* best-effort; getStore may still work with ambient context */}
+ }
+}
+function getStoreFor(event,mod){
+ const m=mod||blobs;
+ connectBlobs(event,m);
+ return n=>m.getStore(n);
+}
 exports.handler=async(event)=>{
  const headers={'Content-Type':'application/json','Cache-Control':'no-store'};
  const json=(c,o)=>({statusCode:c,headers,body:JSON.stringify(o)});
@@ -208,7 +227,7 @@ exports.handler=async(event)=>{
  // never skip the admin check.
  if(!ccAuth.isAdmin(event))return json(401,{error:'Not signed in.'});
  if(!blobs)return json(500,{error:'Blobs unavailable.'});
- const getStore=n=>blobs.getStore(n);
+ const getStore=getStoreFor(event);
  const key=keyFromEnv();
  const q=event.queryStringParameters||{};const action=q.action||'status';
  try{
@@ -233,11 +252,11 @@ exports.handler=async(event)=>{
 };
 // Internal nightly entry — called ONLY by cc-backup-scheduled.js after
 // it verifies the scheduler shape. Not reachable over HTTP.
-async function runNightlyBackup(){
+async function runNightlyBackup(event){
  if(!blobs)throw new Error('Blobs unavailable.');
  const key=keyFromEnv();
  if(!key)return {ok:false,error:'BACKUP_ENCRYPTION_KEY not set — nightly backup skipped, nothing faked.'};
- const run=await runBackup(n=>blobs.getStore(n),key,{});
+ const run=await runBackup(getStoreFor(event),key,{});
  return {ok:true,run};
 }
-module.exports={INVENTORY,PROTECTED,VAULT,encrypt,decrypt,sha256,keyFromEnv,runBackup,restoreDrill,statusSummary,safeStatus,withTimeout,runNightlyBackup,handler:exports.handler};
+module.exports={INVENTORY,PROTECTED,VAULT,encrypt,decrypt,sha256,keyFromEnv,runBackup,restoreDrill,statusSummary,safeStatus,withTimeout,runNightlyBackup,connectBlobs,getStoreFor,handler:exports.handler};

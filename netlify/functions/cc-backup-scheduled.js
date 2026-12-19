@@ -12,6 +12,8 @@ exports.handler = async (event) => {
   if (headers['x-nf-event'] !== 'schedule') {
     return { statusCode: 403, body: JSON.stringify({ error: 'Scheduled only — use Run backup in the Backup Center' }) };
   }
-  const out = await backup.runNightlyBackup();
+  // Pass the scheduler event through: cc-backup needs it for
+  // connectLambda(event) before getStore(), same as HTTP entry.
+  const out = await backup.runNightlyBackup(event);
   return { statusCode: 200, body: JSON.stringify(out) };
 };
