@@ -664,6 +664,62 @@
   .es-saythis h4{color:#67e8f9;font-size:14px;text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px}
   .es-say-tag{display:inline-block;font-size:10.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#032117;background:linear-gradient(90deg,#a3e635,#20D5E8);border-radius:99px;padding:3px 11px}
   .es-say-line{font-size:21px;line-height:1.4;font-weight:800;margin:10px 0;color:#f0fdf4;text-shadow:0 0 16px rgba(22,199,132,.45)}
+
+  /* ---- Dec 19, 2026 — Troy live: Conversations thread too small.
+     Root causes: (1) elite panel inside dialer pod ate the messages
+     flex height; (2) phone stacked list+thread, click scrolled
+     1052px down to a squeezed thread; (3) .msg word-break broke
+     INCOMING mid-word in shrink-to-fit bubbles; (4) composer row
+     overflowed/clipped on phone. Thread is the product: it wins. */
+  #threadBackBtn{display:none}
+  @media (min-width:1101px){
+    .panes{grid-template-columns:300px minmax(560px,1fr) 280px;gap:12px}
+    #threadPane .messages{flex:1 1 auto;min-height:300px}
+    #threadPane .pane-head,#threadPane .sendbox{flex:none}
+    #threadPane #dialerPod{flex:none;max-height:36vh;overflow-y:auto}
+  }
+  @media (min-width:721px) and (max-width:1100px){
+    .panes{grid-template-columns:280px minmax(0,1fr)}
+    #threadPane .messages{min-height:420px}
+    #threadPane #dialerPod{max-height:40vh;overflow-y:auto}
+  }
+  .elite-single{max-height:300px;overflow-y:auto}
+  .elite-single.es-collapsed .es-avatar,.elite-single.es-collapsed .es-kpis,.elite-single.es-collapsed .es-grid{display:none}
+  .es-toggle{background:rgba(10,38,25,.85);border:1px solid rgba(214,173,96,.6);color:#fde68a;border-radius:99px;padding:5px 12px;font-weight:700;cursor:pointer;font-size:12px}
+  #messages .msg{min-width:min(230px,88%);word-break:normal;overflow-wrap:break-word}
+  #messages .msg .m-dir{white-space:nowrap;word-break:normal}
+  #messages .msg .m-body{overflow-wrap:anywhere}
+  #messages .msg-wrap{min-width:min(230px,88%)}
+  @media (max-width:720px){
+    .panes.thread-open{grid-template-columns:1fr}
+    .panes.thread-open>.pane:first-child,.panes.thread-open>.pane-side{display:none}
+    .wrap.thread-open{height:100dvh;display:flex;flex-direction:column}
+    .wrap.thread-open .panes{flex:1;min-height:0;overflow:hidden}
+    .wrap.thread-open #threadPane{height:auto;min-height:0}
+    .panes.thread-open #threadPane .messages{height:auto;flex:1;min-height:0}
+    .panes.thread-open #threadBackBtn{display:inline-block}
+    #threadPane #dialerPod{flex:none;max-height:32dvh;overflow-y:auto}
+    .elite-single{max-height:200px}
+    .composer-collapsed{flex-wrap:wrap}
+    .composer-collapsed .composer-channel{flex:0 1 auto;max-width:92px}
+    .composer-collapsed textarea{flex:1 1 130px;min-width:0}
+    .composer-collapsed .btn{flex:none}
+    #messages .msg{max-width:92%}
+    #messages .msg-wrap{max-width:92%}
+    #messages .msg .m-body{font-size:16px;line-height:1.55}
+  }
+
+  /* Dec 19 Troy design: single dialer is a TOP dropdown next to
+     Contacts, closed by default — conversation keeps full room.
+     Whole dialer (keypad/call box/SAY THIS/elite) opens as overlay. */
+  #dialerDropBtn{background:linear-gradient(140deg,rgba(22,199,132,.35),rgba(214,173,96,.25));border:1px solid rgba(74,222,128,.6);color:#ecfdf5;border-radius:24px;padding:9px 16px;font-size:13px;font-weight:800;cursor:pointer;white-space:nowrap}
+  #dialerDropBtn:hover{box-shadow:0 0 16px rgba(22,199,132,.45)}
+  #dialerPod.dialer-drop{position:fixed;top:66px;right:16px;width:min(540px,94vw);max-height:calc(100dvh - 86px);overflow-y:auto;z-index:130;margin:0;flex:none}
+  #dialerPod.dialer-drop.hidden{display:none}
+  .dialer-drop-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+  .dialer-drop-head strong{font-size:16px;color:#a7f3d0}
+  #dialerDropClose{background:rgba(244,63,94,.18);border:1px solid rgba(244,63,94,.6);color:#fda4af;border-radius:99px;padding:6px 14px;font-weight:800;cursor:pointer}
+  @media (max-width:720px){#dialerPod.dialer-drop{top:8px;right:8px;left:8px;width:auto;max-height:calc(100dvh - 16px)}}
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />
@@ -707,6 +763,7 @@
     <button class="btn small" id="pushBtn" type="button">🔔 Phone alerts</button>
     <div id="notifPanel" class="hidden"></div>
     <a class="back" href="/contacts.html" style="margin-left:0">👥 Contacts</a>
+    <button type="button" id="dialerDropBtn" aria-expanded="false" aria-haspopup="true">📞 Dialer ▾</button>
     <a class="back" href="/index.html">← Back to Dashboard</a>
     <span data-cc-account></span>
   </div>
@@ -775,6 +832,7 @@
     <section class="pane" id="threadPane" aria-label="Open conversation">
       <div class="pane-head">
         <div class="thread-idrow">
+          <button class="btn small" id="threadBackBtn" type="button">‹ Conversations</button>
           <h2 id="threadTitle">No conversation selected</h2>
           <div class="note" id="threadSub"></div>
         </div>
@@ -891,7 +949,8 @@
            so the keypad used to sit ~100,000px below the fold. The
            drawer opens from the Call button / keypad toggle / whenever
            the call box shows. All ids are unchanged. -->
-      <div id="dialerPod" class="dialer-pod hidden">
+      <div id="dialerPod" class="dialer-pod dialer-drop hidden">
+        <div class="dialer-drop-head"><strong>📞 Single-Line Dialer</strong><button type="button" id="dialerDropClose">✕ Close</button></div>
         <div class="dial-bar">
           <label class="lbl" for="dialNumber">Call</label>
           <input class="field" id="dialNumber" type="tel" placeholder="(555) 123-4567" autocomplete="off">
@@ -2544,6 +2603,31 @@ function renderMessages(opts) {
    on a phone (one-column layout: thread list first, open thread below
    it) it jumps past the list to the thread. Instant, not smooth — the
    conversation is there the moment the tap lands. */
+
+function setMobileThreadOpen(open) {
+  try {
+    var panes = document.querySelector('.panes');
+    var wrap = document.querySelector('.wrap');
+    if (panes && panes.classList) panes.classList.toggle('thread-open', !!open);
+    if (wrap && wrap.classList) wrap.classList.toggle('thread-open', !!open);
+    if (open && typeof window !== 'undefined' && window.innerWidth <= 720) window.scrollTo(0, 0);
+  } catch (e) {}
+}
+function syncDialerDropBtn() {
+  var b = document.getElementById('dialerDropBtn');
+  if (b) { b.setAttribute('aria-expanded', state.dialerDropOpen ? 'true' : 'false'); b.textContent = state.dialerDropOpen ? '📞 Dialer ▴' : '📞 Dialer ▾'; }
+}
+function toggleDialerDrop(open) {
+  state.dialerDropOpen = (typeof open === 'boolean') ? open : !state.dialerDropOpen;
+  if (state.dialerDropOpen && !state.selectedThread) state.dialPodStandalone = true;
+  syncDialerDropBtn();
+  renderDialPod();
+  if (state.dialerDropOpen) {
+    var input = document.getElementById('dialNumber');
+    if (input && state.selectedThread && !input.value.trim()) input.value = fmtPhone(state.selectedThread.phone) || state.selectedThread.phone;
+    if (input) input.focus();
+  }
+}
 function scrollThreadIntoView() {
   var pane = document.getElementById('threadPane');
   var box = document.getElementById('messages');
@@ -2555,6 +2639,7 @@ function scrollThreadIntoView() {
       needsScroll = r.top < 0 || r.bottom > window.innerHeight;
     }
   } catch (e) { needsScroll = true; }
+  if (typeof window !== 'undefined' && window.innerWidth <= 720) { setMobileThreadOpen(true); return; }
   if (!needsScroll) return;
   if (typeof pane.scrollIntoView === 'function') pane.scrollIntoView({ behavior: 'auto', block: 'start' });
 }
@@ -8187,6 +8272,7 @@ async function onCallClick() {
   // And it NEVER overwrites a number Troy already typed: the
   // thread's number pre-fills ONLY when the box is empty.
   if (!t) state.dialPodStandalone = true;
+  state.dialerDropOpen = true; syncDialerDropBtn();
   var pod = document.getElementById('dialerPod');
   if (pod) {
     pod.classList.remove('hidden');
@@ -8438,7 +8524,7 @@ function renderDialPod() {
   // not just when a thread is selected. Selecting a thread clears
   // standalone mode — the pod then follows the thread as before.
   if (t) state.dialPodStandalone = false;
-  pod.classList.toggle('hidden', !t && !state.dialPodStandalone);
+  pod.classList.toggle('hidden', !state.dialerDropOpen && !(typeof callState !== 'undefined' && callState.active));
   if (!t) { dialPodThreadKey = null; refreshDialButtons(); return; }
   renderDialFrom();
   // Dec 1, 2026 — the composer From used to render only at
@@ -9235,6 +9321,13 @@ function init() {
     state.threadMsgFilter = 'all';
     renderThreadHeaderIcons();
     renderMessages();
+  });
+  document.getElementById('dialerDropBtn').addEventListener('click', function () { toggleDialerDrop(); });
+  document.getElementById('dialerDropClose').addEventListener('click', function () { toggleDialerDrop(false); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && state.dialerDropOpen) toggleDialerDrop(false); });
+  document.getElementById('threadBackBtn').addEventListener('click', function () {
+    setMobileThreadOpen(false);
+    if (typeof window !== 'undefined') window.scrollTo(0, 0);
   });
   document.getElementById('threadStarBtn').addEventListener('click', function () {
     var t = state.selectedThread;
