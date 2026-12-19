@@ -270,8 +270,8 @@ function parseCompRow(r, sourceLabel) {
     sqft,
     beds: r.bedrooms != null ? r.bedrooms : null,
     baths: r.bathrooms != null ? r.bathrooms : null,
-    latitude: null,
-    longitude: null,
+    latitude: r.latitude != null ? Number(r.latitude) : null,
+    longitude: r.longitude != null ? Number(r.longitude) : null,
     arms: armsFromSituation(r.saleSituation),
     saleSituation: r.saleSituation || null,
     listingStatus: r.listingStatus || null,
@@ -357,9 +357,15 @@ function exactBedBathFor(subj, c, isVacant) {
   if (isVacant) return null;
   const bedsKnown = !!(subj && !isMissingCount(subj.beds));
   const bathsKnown = !!(subj && !isMissingCount(subj.baths));
-  if (!bedsKnown || !bathsKnown) return null; /* Dec 10: missing subject leg can never claim exact */
-  if (bedsKnown && (isMissingCount(c.beds) || Number(c.beds) !== Number(subj.beds))) return false;
-  if (bathsKnown && (isMissingCount(c.baths) || Number(c.baths) !== Number(subj.baths))) return false;
+  if (!bedsKnown) return null; /* no bed leg = no exact claim */
+  /* Dec 19, 2026 (3638 Hillside, Troy live): baths ALONE missing =
+     assumed 1 bath (only assumed fact, shown assumed everywhere the
+     count is printed) — exact is beds + assumed bath, so exact-bed
+     sales anchor before any 3bd fallback instead of being flagged
+     exact-but-unpicked under a "Verified exact: 0" header. */
+  const effBaths = bathsKnown ? Number(subj.baths) : 1;
+  if (isMissingCount(c.beds) || Number(c.beds) !== Number(subj.beds)) return false;
+  if (isMissingCount(c.baths) || Number(c.baths) !== effBaths) return false;
   return true;
 }
 function allSalesOut(res) {
@@ -382,7 +388,7 @@ function allSalesOut(res) {
       exactMatch: exact,
       starred,
       inBest: starred,
-      disposition: starred ? (c.fallbackPick ? 'fallback' : 'best') : (candSet.has(c) ? 'exact' : (exact ? 'exact-excluded' : 'context')),
+      disposition: starred ? (c.fallbackPick ? 'fallback' : 'best') : (exact ? (candSet.has(c) ? 'exact' : 'exact-excluded') : 'context'),
       reason: starred ? null : (reasonByComp.get(c) || null),
     }));
   }
@@ -564,7 +570,8 @@ function analyzeComps(subj, comps, today) {
   result.bedBathMatch = {
     subjectBeds: subj && subj.beds != null ? Number(subj.beds) : null,
     subjectBaths: subj && subj.baths != null ? Number(subj.baths) : null,
-    matched: bbBothKnown ? candidates.length : 0,
+    matched: candidates.filter(c => c.exactBedBath === true).length,
+    assumedBaths: (!isVacant && !isMissingCount(subj && subj.beds) && isMissingCount(subj && subj.baths)) ? 1 : null,
     required: 3,
     shortfall: bbBothKnown ? candidates.length < 3 : false,
     unknownLegs: bbUnknownLegs,
@@ -577,8 +584,11 @@ function analyzeComps(subj, comps, today) {
       ? 'No verified ' + bbLabel + ' matches in this set — MAO/LAO withheld (no bigger-house substitutes)'
       : 'Only ' + candidates.length + ' verified ' + bbLabel + ' match' + (candidates.length === 1 ? '' : 'es') + ' — need 3 exact matches for MAO/LAO (no bigger-house substitutes)';
   } else if (bbUnknownLegs.length) {
-    result.bedBathMatch.message = 'Close-match estimate — subject ' + bbUnknownLegs.join(' + ')
-      + ' not on record, LOW confidence. ARV/MAO/LOA shown to work off — not exact matches.';
+    result.bedBathMatch.message = result.bedBathMatch.assumedBaths
+      ? 'Baths not on record — assumed 1 bath (shown assumed); ' + result.bedBathMatch.matched
+        + ' exact ' + bedBathLabel(subj && subj.beds, 1) + ' match(es) anchor first, LOW confidence, hand-check baths before offering.'
+      : 'Close-match estimate — subject ' + bbUnknownLegs.join(' + ')
+        + ' not on record, LOW confidence. ARV/MAO/LOA shown to work off — not exact matches.';
   }
 
   // CLOSE-MATCH FALLBACK (Dec 10, 2026 — 3122 Ruckle St): a house
@@ -589,7 +599,11 @@ function analyzeComps(subj, comps, today) {
   // close-match / subject bed/bath unknown / LOW. Known-subject
   // exact/thin behavior is untouched.
   result.appraiserFallback = null;
-  if (!isVacant && bbUnknownLegs.length) {
+  /* Exact set in hand (incl. assumed-bath exact) = NO fallback:
+     best is the exact three, labeled assumed where it applies. */
+  const exactCands = candidates.filter(c => c.exactBedBath === true);
+  if (!isVacant && exactCands.length >= 3) { best = exactCands.slice(0, 3); result.best = best; }
+  if (!isVacant && bbUnknownLegs.length && exactCands.length < 3) {
     const bedsKnown = !isMissingCount(subj && subj.beds);
     const bathsKnown = !isMissingCount(subj && subj.baths);
     const eligible = comps.filter(c => c.amount && c.amount >= 5000 && c.arms !== 'N'
@@ -670,7 +684,18 @@ function analyzeComps(subj, comps, today) {
           + unknownPenalty + pricePenalty);
         c.deviations = c.deviations || [];
       }
-      usePool.sort((a, b) => (a.fallbackScore - b.fallbackScore)
+      /* EXACT-FIRST (Dec 19 Hillside): exact bed/bath (assumed bath
+         shown) anchors first, then exact-bed, then bed/bath distance
+         — sqft closeness never lets a 3bd sale jump a 4bd exact-bed
+         sale for a 4bd subject. Screens above may not drop exacts. */
+      for (const c of pool) if ((c.exactBedBath === true || (bedsKnown && Number(c.beds) === Number(subj.beds))) && usePool.indexOf(c) < 0) usePool.push(c);
+      const effBathsFb = bathsKnown ? Number(subj.baths) : 1;
+      const exactRank = c => c.exactBedBath === true ? 0
+        : (bedsKnown && Number(c.beds) === Number(subj.beds)) ? 1 : 2;
+      usePool.sort((a, b) => (exactRank(a) - exactRank(b))
+        || ((bedsKnown ? Math.abs(Number(a.beds) - Number(subj.beds)) : 0) - (bedsKnown ? Math.abs(Number(b.beds) - Number(subj.beds)) : 0))
+        || (Math.abs((Number(a.baths) || effBathsFb) - effBathsFb) - Math.abs((Number(b.baths) || effBathsFb) - effBathsFb))
+        || (a.fallbackScore - b.fallbackScore)
         || (a.amount - b.amount) || String(a.address || '').localeCompare(String(b.address || '')));
       const picks = usePool.slice(0, 3);
       for (const c of picks) {
@@ -701,12 +726,14 @@ function analyzeComps(subj, comps, today) {
         adjustmentRatePerSqft: sqftRate ? Math.round(sqftRate * 100) / 100 : null,
         bedAdjustmentPerBed: 5000, bathAdjustmentPerBath: 7500,
         method: 'closest sales on known leg(s) + sqft; bed $5,000/bed + bath $7,500/bath (known legs only) + sqft at 50% of pool median $/sqft, total capped +/-25% of sale price',
-        label: 'Close-match estimate \u2014 subject bed/bath unknown ('
-          + bbUnknownLegs.join(' + ') + ' not on record), LOW confidence',
+        label: result.bedBathMatch.assumedBaths
+          ? 'Close-match estimate \u2014 baths not on record, assumed 1 bath (shown assumed); exact-bed sales anchor first, LOW confidence'
+          : 'Close-match estimate \u2014 subject bed/bath unknown ('
+            + bbUnknownLegs.join(' + ') + ' not on record), LOW confidence',
       };
       result.bedBathMatch.fallback = true;
       result.bedBathMatch.message = result.appraiserFallback.label
-        + '. ARV/MAO/LOA shown to work off — not exact matches.';
+        + '. ' + result.bedBathMatch.matched + ' exact match(es) starred first. ARV/MAO/LOA shown to work off.';
     }
   }
 
@@ -766,8 +793,8 @@ function compOut(c) {
     sqft: c.sqft || null,
     beds: c.beds != null && c.beds !== '' ? c.beds : null,
     baths: c.baths != null && c.baths !== '' ? c.baths : null,
-    latitude: null,
-    longitude: null,
+    latitude: c.latitude != null ? c.latitude : null,
+    longitude: c.longitude != null ? c.longitude : null,
     ppsf: c.ppsf ? Math.round(c.ppsf * 100) / 100 : null,
     score: c.score != null ? c.score : null,
     adjustedAmount: c.adjustedAmount != null ? Math.round(c.adjustedAmount) : null,

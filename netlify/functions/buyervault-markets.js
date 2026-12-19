@@ -36,7 +36,11 @@ function marketBuyers(market, limit) {
     if (!hit) continue;
     const phones = (b.ph || []).map((p) => ({ phone: p[0], type: p[1], dnc: !!p[2] }));
     out.push({
-      name: b.n, city: (b.ct || [])[0] || '', state: (b.st || [])[0] || '',
+      // Dec 19 no-slip: city/state are the MARKET this buyer matched
+      // (evidence they buy here), never ct[0] — a multi-market buyer
+      // whose first city is Tampa read as a Tampa buyer under Indy.
+      name: b.n, city: market.city, state: market.state,
+      alsoBuysIn: (b.ct || []).filter((c) => c !== market.city.toLowerCase()),
       zip: b.z || '', props: b.pc || 0, portfolioValue: b.pv || 0,
       avgPurchase: b.ap || 0, flips: b.fl || 0,
       isFlipper: !!b.f, isLandlord: !!b.l, isEntity: !!b.e,

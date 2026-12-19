@@ -78,12 +78,12 @@
   .pick-grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:10px; margin-bottom:12px; }
   .pick-card{ background:var(--panel2); border:1px solid var(--line); border-radius:12px; padding:12px 14px; cursor:pointer; text-align:left; color:var(--text); font-family:inherit; width:100%; }
   .pick-card:hover{ border-color:var(--accent); }
-  .pick-card.selected{ border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+  .pick-card.selected{ border-color:var(--accent); box-shadow:0 0 0 2px var(--accent); background:var(--panel); }
   .pick-card .pname{ font-weight:700; font-size:14.5px; display:block; margin-bottom:4px; }
   .pick-card .prow{ display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
   .add-bot{ border-top:1px solid var(--line); padding-top:12px; }
   /* bot editor extras */
-  .bot-card.selected{ border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+  .bot-card.selected{ border-color:var(--accent); box-shadow:0 0 0 2px var(--accent); }
   .name-row{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
   .name-row .lbl, .voice-row .lbl{ font-size:12px; color:var(--muted); font-weight:600; }
   .name-row input{ flex:1; min-width:140px; }
@@ -2087,6 +2087,36 @@ function selectedBot() {
 var CAI_CONFIG_URL = '/.netlify/functions/cc-bot-config';
 var caiApplyingServer = false;
 var caiSaveTimer = null;
+var caiLoadWatchdog = null;
+var caiLoadInFlight = false;
+var caiLoadSeq = 0;
+var caiSelectedDirty = false; /* Dec 19: a pick made while the server
+   config loads must never be flipped back by the stale server copy. */
+var caiSelectedDirty = false; /* Dec 19: a pick made while the server
+   config loads must never be flipped back by the stale server copy. */
+/* Pill watchdog (Nov 28, 2026, fix round 3 — L11): the 15s fetch
+   abort only settles the pill when the fetch promise itself
+   rejects. A hung response body (headers in, body never completes,
+   so res.json() never settles), a throw before the try, or a second
+   load re-setting Loading… after the first resolved can all strand
+   the pill anyway — and the live check showed exactly that: still
+   "Loading…" 20s after load with the 15s abort shipped. This timer
+   is independent of the fetch promise: armed the moment the pill
+   goes to Loading…, it forces the honest Offline state if the pill
+   still reads Loading… ~16s later. No exit path, no re-invocation,
+   no hung fetch may strand it. The seq guard means a stale watchdog
+   never clobbers a newer load's pill. */
+function caiArmLoadWatchdog(seq) {
+  clearTimeout(caiLoadWatchdog);
+  caiLoadWatchdog = setTimeout(function () {
+    if (seq !== caiLoadSeq) return;
+    var el = document.getElementById('saveState');
+    if (el && !el.hidden && el.textContent === 'Loading…') {
+      setSaveState('Offline — using saved copy on this device', 'amber');
+    }
+    caiLoadInFlight = false;
+  }, 9000);
+}
 function setSaveState(text, cls) {
   var el = document.getElementById('saveState');
   if (!el) return;
@@ -2102,12 +2132,29 @@ function scheduleServerSave() {
 }
 async function postServerConfig() {
   if (TENANT !== 'troy') return;
+  /* Deadline (Nov 28, 2026, fix round 3 — L11 hardening): the save
+     POST had no timeout, so a hung POST stranded the pill on
+     "Saving…" forever — the same never-resolves class as the
+     Loading… pill. 15s aborts the POST and, if the pill still reads
+     Saving… (a hung fetch may ignore the abort signal, exactly as
+     the config load did), forces the Offline state directly — the
+     timer settles the pill, not the fetch promise. A late success
+     still overwrites Offline with Saved afterwards. */
+  var controller = new AbortController();
+  var saveTimer = setTimeout(function () {
+    controller.abort();
+    var pillEl = document.getElementById('saveState');
+    if (pillEl && !pillEl.hidden && pillEl.textContent === 'Saving…') {
+      setSaveState('Offline — saved on this device', 'amber');
+    }
+  }, 15000);
   try {
     var res = await fetch(CAI_CONFIG_URL, {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ config: caiServerConfigFromState(state, BRAND_NAME) }),
+      signal: controller.signal,
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     var data = null;
@@ -2125,6 +2172,8 @@ async function postServerConfig() {
   } catch (e) {
     /* Offline: the localStorage fallback cache already holds the edit. */
     setSaveState('Offline — saved on this device', 'amber');
+  } finally {
+    clearTimeout(saveTimer);
   }
 }
 /* Sam live-voice status (Nov 27, 2026): the voice pick only counts
@@ -2177,14 +2226,23 @@ function renderSamRouteNote() {
 }
 async function loadServerConfig() {
   if (TENANT !== 'troy') return;
+  /* Re-entry is a no-op while a load owns the pill (Nov 28, 2026,
+     fix round 3 — L11): a second call must not re-set Loading…
+     after the first resolved, and the first call's watchdog stays
+     armed for the one in-flight load. The seq number lets a stale
+     load's late settle never clobber a newer load's pill. */
+  if (caiLoadInFlight) return;
+  caiLoadInFlight = true;
+  var mySeq = ++caiLoadSeq;
   var tenantAtFetch = TENANT;
   setSaveState('Loading…', 'amber');
+  caiArmLoadWatchdog(mySeq);
   // Timeout (Nov 28, 2026): the old fetch had no deadline, so a hung
   // config read left the "Loading…" pill beside the title forever
   // even though the rest of the page had rendered. 15s now ends in
   // the Offline state below — never a stuck pill.
   var controller = new AbortController();
-  var loadTimer = setTimeout(function () { controller.abort(); }, 15000);
+  var loadTimer = setTimeout(function () { controller.abort(); }, 8000); /* Dec 19: 15s read as stuck; 8s settles to honest Offline/Saved */
   try {
     var res = await fetch(CAI_CONFIG_URL, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -2195,7 +2253,7 @@ async function loadServerConfig() {
        pill must clear on this return too (Nov 28, 2026): it used to
        sit on "Loading…" forever, because this was the one exit that
        never touched the save state. */
-    if (TENANT !== 'troy' || TENANT !== tenantAtFetch) { setSaveState(null); return; }
+    if (TENANT !== 'troy' || TENANT !== tenantAtFetch) { if (mySeq === caiLoadSeq) setSaveState(null); return; }
     var patch = caiApplyServerToState(data.config, BRAND_NAME);
     caiApplyingServer = true;
     try {
@@ -2222,24 +2280,25 @@ async function loadServerConfig() {
         state.voiceDepth = caiSaveVoiceDepth(localStorage, TENANT, mergedDepth);
       }
       if (patch.profiles) state.profiles = caiSaveProfiles(localStorage, TENANT, patch.profiles);
-      if (patch.selected) {
+      if (patch.selected && !caiSelectedDirty) {
         state.selected = caiValidSelected(patch.selected, caiAllBots(state.names, state.bots, state.profiles, state.avatars));
         caiSaveSelected(localStorage, TENANT, state.selected);
       }
     } finally {
       caiApplyingServer = false;
     }
-    setSaveState('Saved to your account', 'green');
+    if (mySeq === caiLoadSeq) setSaveState('Saved to your account', 'green');
     if (data && data.voiceApply) {
       setSamVoiceNote(data.voiceApply, state.voice);
-      if (!data.voiceApply.ok) setSaveState('Saved — Sam voice NOT applied live (see Voice library note)', 'red');
+      if (!data.voiceApply.ok && mySeq === caiLoadSeq) setSaveState('Saved — Sam voice NOT applied live (see Voice library note)', 'red');
     }
     renderAll();
   } catch (e) {
     /* Offline: keep the localStorage fallback cache, say so. */
-    setSaveState('Offline — using saved copy on this device', 'amber');
+    if (mySeq === caiLoadSeq) setSaveState('Offline — using saved copy on this device', 'amber');
   } finally {
     clearTimeout(loadTimer);
+    if (mySeq === caiLoadSeq) { clearTimeout(caiLoadWatchdog); caiLoadInFlight = false; }
   }
 }
 /* The hook the pure storage layer calls after every local save. */
@@ -2544,7 +2603,7 @@ function botStatePill(b) {
 function renderPicker() {
   var grid = document.getElementById('pickGrid');
   grid.innerHTML = allBots().map(function (b) {
-    return '<button type="button" class="pick-card' + (b.id === state.selected ? ' selected' : '') + '" data-pick="' + esc(b.id) + '">' +
+    return '<button type="button" aria-pressed="' + (b.id === state.selected ? 'true' : 'false') + '" class="pick-card' + (b.id === state.selected ? ' selected' : '') + '" data-pick="' + esc(b.id) + '">' +
       '<span class="pick-top"><span class="bot-avatar">' + caiAvatarSvg(b.avatar, b.name, ACCENT) + '</span>' +
       '<span class="pick-main">' +
       '<span class="pname">' + (b.channel === 'voice' ? '📞 ' : '💬 ') + esc(b.name) + '</span>' +
@@ -2559,6 +2618,7 @@ function renderPicker() {
   renderTestBotLabel();
 }
 function selectBot(id, scroll) {
+  caiSelectedDirty = true;
   var next = caiValidSelected(id, allBots());
   if (callActive && next !== callBotId) endTestCall();
   state.selected = next;
@@ -2575,6 +2635,28 @@ function selectBot(id, scroll) {
 document.getElementById('pickGrid').addEventListener('click', function (e) {
   var btn = e.target.closest('[data-pick]');
   if (btn) selectBot(btn.dataset.pick, true);
+});
+/* Dec 19 no-slip: tapping Amber's/Sam's editor card itself now selects
+   that bot (the sweep read the unselected card as broken selected
+   state). Interactive controls inside the card keep their own job. */
+[['ashleyCard', 'ashley'], ['samCard', 'sam']].forEach(function (pair) {
+  var card = document.getElementById(pair[0]);
+  if (!card) return;
+  card.addEventListener('click', function (e) {
+    if (e.target.closest('button, input, select, textarea, label, a')) return;
+    if (state.selected !== pair[1]) selectBot(pair[1], false);
+  });
+});
+/* Dec 19 no-slip: tapping Amber's/Sam's editor card itself now selects
+   that bot (the sweep read the unselected card as broken selected
+   state). Interactive controls inside the card keep their own job. */
+[['ashleyCard', 'ashley'], ['samCard', 'sam']].forEach(function (pair) {
+  var card = document.getElementById(pair[0]);
+  if (!card) return;
+  card.addEventListener('click', function (e) {
+    if (e.target.closest('button, input, select, textarea, label, a')) return;
+    if (state.selected !== pair[1]) selectBot(pair[1], false);
+  });
 });
 document.getElementById('btnAddBot').addEventListener('click', function () {
   var res = caiAddProfile(state.profiles, {
@@ -2813,15 +2895,30 @@ function botById(id) {
    onDone (optional) fires when the line finishes or fails, so a
    test call can reopen the microphone afterwards. */
 var caiCurrentAudio = null;
+var caiSpeechSeq = 0;
+/* Dec 19 no-slip: ElevenLabs previews overlapped — a second Listen
+   never stopped the first audio, and two in-flight TTS fetches both
+   played. One speech at a time: every new line stops the current
+   audio + device speech and strands any stale fetch by sequence. */
+function caiStopSpeech() {
+  caiSpeechSeq++;
+  if (caiCurrentAudio) {
+    try { caiCurrentAudio.pause(); } catch (e) {}
+    caiCurrentAudio = null;
+  }
+  if ('speechSynthesis' in window) { try { window.speechSynthesis.cancel(); } catch (e) {} }
+}
 function speakWithSelection(text, selId, onDone, depth) {
+  caiStopSpeech();
+  var seq = caiSpeechSeq;
   var s = caiSanitizeVoiceSel(selId);
-  if (s.indexOf('el:') === 0) return speakWithElVoice(text, s.slice(3), onDone, depth);
+  if (s.indexOf('el:') === 0) return speakWithElVoice(text, s.slice(3), onDone, depth, seq);
   return speakWithDevice(text, s, onDone, depth);
 }
 /* Speak through the real-voice service. On any failure (service
    not connected yet, offline) fall back to the device path with
    the matching built-in style so a preview never goes silent. */
-function speakWithElVoice(text, voiceId, onDone, depth) {
+function speakWithElVoice(text, voiceId, onDone, depth, seq) {
   var done = false;
   function finish() { if (!done) { done = true; if (onDone) onDone(); } }
   try {
@@ -2833,6 +2930,7 @@ function speakWithElVoice(text, voiceId, onDone, depth) {
       if (!res.ok) throw new Error('tts');
       return res.blob();
     }).then(function (blob) {
+      if (seq !== caiSpeechSeq) return; /* superseded while fetching — never play */
       var url = URL.createObjectURL(blob);
       var audio = new Audio(url);
       caiCurrentAudio = audio;
@@ -2842,6 +2940,7 @@ function speakWithElVoice(text, voiceId, onDone, depth) {
       var p = audio.play();
       if (p && p.catch) p.catch(function () { finish(); });
     }).catch(function () {
+      if (seq !== caiSpeechSeq) return; /* superseded — no fallback voice over the new line */
       var v = caiElVoice('el:' + voiceId);
       var style = v && v.gender === 'female' ? 'female-warm' : v && v.gender === 'neutral' ? 'neutral' : 'male-friendly';
       if (!speakWithDevice(text, style, onDone, depth)) finish();
@@ -3220,7 +3319,7 @@ function endTestCall() {
   callActive = false;
   callSpeaking = false;
   stopListening();
-  if ('speechSynthesis' in window) { try { window.speechSynthesis.cancel(); } catch (e) { /* nothing playing */ } }
+  caiStopSpeech(); /* stops ElevenLabs audio too, not just device speech */
   var start = document.getElementById('btnStartCall');
   var end = document.getElementById('btnEndCall');
   if (start) start.hidden = false;

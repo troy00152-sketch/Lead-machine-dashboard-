@@ -158,6 +158,8 @@
     <div class="note" style="margin-top:6px">A booking needs a property address. Fill it in here — or leave it blank when the phone already belongs to a seller in the system and the address fills in from their record. A booking that cannot name its property is not confirmed.</div>
     <div style="display:flex;gap:10px;align-items:center">
       <button class="btn primary" id="apptSaveBtn" type="submit">Save</button>
+      <button class="btn" id="apptCancelBtn" type="button">Cancel</button>
+      <button class="btn" id="apptCancelBtn" type="button">Cancel</button>
       <span class="note" id="apptFormNote"></span>
     </div>
   </form>
@@ -455,6 +457,24 @@ function init() {
     document.getElementById('apptFormWrap').classList.toggle('hidden');
   });
   document.getElementById('apptFormWrap').addEventListener('submit', saveAppointment);
+  // Dec 19 no-slip: New appointment had no way out but Save/toggle.
+  // Cancel closes the form and clears it — nothing is booked.
+  document.getElementById('apptCancelBtn').addEventListener('click', function () {
+    document.getElementById('apptFormWrap').classList.add('hidden');
+    ['apptName','apptPhone','apptStart','apptAddress','apptCity','apptState','apptZip'].forEach(function (id) {
+      document.getElementById(id).value = '';
+    });
+    document.getElementById('apptFormNote').textContent = '';
+  });
+  // Dec 19 no-slip: New appointment had no way out but Save/toggle.
+  // Cancel closes the form and clears it — nothing is booked.
+  document.getElementById('apptCancelBtn').addEventListener('click', function () {
+    document.getElementById('apptFormWrap').classList.add('hidden');
+    ['apptName','apptPhone','apptStart','apptAddress','apptCity','apptState','apptZip'].forEach(function (id) {
+      document.getElementById(id).value = '';
+    });
+    document.getElementById('apptFormNote').textContent = '';
+  });
   document.getElementById('apptList').addEventListener('click', function (ev) {
     var btn = ev.target.closest ? ev.target.closest('[data-cancel]') : null;
     if (btn) {

@@ -1075,7 +1075,7 @@ async function fetchEnrollList(onRetry) {
   // server's all-tags facet counts, and a page that fails after
   // some pages landed returns what loaded flagged incomplete —
   // never a silent partial, never throwing away good pages.
-  var PAGE = 1000;
+  var PAGE = 2000; /* server max; halves the sequential page walks */
   var contacts = [];
   var facets = null;
   var totalKeys = 0;
@@ -1087,7 +1087,13 @@ async function fetchEnrollList(onRetry) {
     for (var attempt = 0; attempt < 2 && !page; attempt++) {
       if (attempt && onRetry) onRetry();
       try {
-        var q = 'cc-enroll-api?action=list&limit=' + PAGE + '&offset=' + offset + (pages === 0 ? '&facets=1' : '');
+        /* Dec 19 sweep (Contacts 0 of 0 with 15k leads): facets=1 made
+           the FIRST page scan every record server-side (scanAll), so
+           page 1 timed out, the retry timed out the same way, and the
+           page rendered 0 of 0. The paged load walks the whole book
+           anyway, so tag counts are computed from loaded rows in
+           populateFilterOptions — no all-record scan on the load path. */
+        var q = 'cc-enroll-api?action=list&limit=' + PAGE + '&offset=' + offset;
         var r = await api(q, null, 30000);
         if (r.status !== 200 || !r.data || !Array.isArray(r.data.contacts)) {
           throw new Error('contacts list returned ' + r.status);
@@ -1219,6 +1225,7 @@ async function loadContacts() {
   // rows that look complete, and never silence over a partial set.
   // No data at all is a load failure, not "no contacts yet".
   state.loadFailed = !crmOk && settled[1].status === 'rejected';
+  state.crmFailed = !crmOk;
   if (authDown) {
     state.loadNotice = ''; // the sign-in banner already says it
   } else if (!crmOk && settled[1].status === 'rejected') {
@@ -1247,7 +1254,7 @@ async function loadContacts() {
 function populateFilterOptions() {
   var tags = {}, stages = {};
   state.contacts.forEach(function (r) {
-    (r.tags || []).forEach(function (t) { tags[t] = true; });
+    (r.tags || []).forEach(function (t) { tags[t] = (tags[t] || 0) + 1; });
     if (r.stage) stages[r.stage] = true;
   });
   function fill(id, values, label, labelFn) {
@@ -1277,7 +1284,7 @@ function populateFilterOptions() {
   var tagCur = tagSel.value;
   var facetCounts = {};
   (state.tagFacets || []).forEach(function (f) { if (f && f.tag) facetCounts[f.tag] = f.count; });
-  Object.keys(tags).forEach(function (t) { if (!(t in facetCounts)) facetCounts[t] = null; });
+  Object.keys(tags).forEach(function (t) { if (!(t in facetCounts)) facetCounts[t] = tags[t]; });
   if (tagCur && !(tagCur in facetCounts)) facetCounts[tagCur] = null;
   tagSel.innerHTML = '<option value="">All tags</option>' + Object.keys(facetCounts).sort().map(function (t) {
     var label = facetCounts[t] == null ? t : t + ' (' + Number(facetCounts[t]).toLocaleString() + ')';
@@ -1426,7 +1433,11 @@ function renderList() {
     empty.hidden = true;
   }
   function num(n) { return Number(n).toLocaleString('en-US'); }
-  document.getElementById('listMeta').textContent = !pg.total
+  /* Never a fake 0 of 0: if the server list did not land, the count
+     line says so (the notice above carries Retry). */
+  document.getElementById('listMeta').textContent = (!state.contacts.length && (state.loadFailed || state.crmFailed))
+    ? 'Contacts did not load just now — nothing is lost, tap Retry above.'
+    : !pg.total
     ? 'Showing 0 of ' + num(state.contacts.length) + ' contacts'
     : 'Showing ' + num(pg.start) + '–' + num(pg.end) + ' of ' + num(pg.total) +
       (pg.total === state.contacts.length
@@ -1476,8 +1487,15 @@ document.getElementById('listPager').addEventListener('click', function (e) {
 function renderBulkBar() {
   var bar = document.getElementById('bulkBar');
   var n = state.selected.size;
-  bar.hidden = n === 0;
+  /* Dec 19 sweep: bulk actions stay visible but DISABLED at 0
+     selected (enabled the moment a row is picked, both directions). */
+  bar.hidden = false;
   document.getElementById('bulkCount').textContent = n + ' selected';
+  ['bulkTagInput', 'bulkAddTag', 'bulkRemoveTag', 'bulkWorkflow',
+   'bulkAddWorkflow', 'bulkExport', 'bulkDelete', 'bulkClear'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.disabled = n === 0;
+  });
 }
 function selectedRows() {
   return state.contacts.filter(function (r) { return state.selected.has(r.id); });
