@@ -155,7 +155,7 @@ function fakeStore(){const m=new Map();return{
   for(let off=0;off<s.enc.data.length;off+=100)
    await B.importChunk(getStore2,{importId,store:name,offset:off,data:s.enc.data.slice(off,off+100),
     entry:s.entry,iv:s.enc.iv,tag:s.enc.tag,totalLength:s.enc.data.length});}
- const od=await B.restoreDrill(getStore2,key,{source:'offsite',importId});
+ const od=await B.restoreDrill(getStore2,key,{source:'offsite',importId,stores:Object.keys(archive.stores)});
  t('offsite: drill from staged import passes, test stores only',()=>{
   assert.strictEqual(od.complete,true);assert.strictEqual(od.passed,2);
   assert(stores2['cc-restore-test-offsite-cc-conversations']._m.size===30);
@@ -173,9 +173,37 @@ function fakeStore(){const m=new Map();return{
   const bad=Buffer.from('x'.repeat(40)).toString('base64');
   await B.importChunk(getStore2,{importId:badId,store:name,offset:0,data:bad,
    entry:s.entry,iv:s.enc.iv,tag:s.enc.tag,totalLength:bad.length});}
- const bd=await B.restoreDrill(getStore2,key,{source:'offsite',importId:badId});
+ const bd=await B.restoreDrill(getStore2,key,{source:'offsite',importId:badId,stores:Object.keys(archive.stores)});
  t('offsite: tampered archive drill fails honestly',()=>{
   assert.strictEqual(bd.complete,false);assert.strictEqual(bd.passed,0);});
+ // Dec 19 live bug #6: offsite drill completed 17/17 on a 35-store
+ // archive. importChunk RMW'd one shared 'index' key per chunk; Blobs
+ // eventual consistency let stale reads overwrite earlier stores, and
+ // drill total came from that shrunken index. Fix: per-store meta only,
+ // discovery by listing meta keys, total = archive's expected list.
+ const src2=require('fs').readFileSync(__dirname+'/netlify/functions/cc-backup.js','utf8');
+ t('offsite bug6: importChunk does no shared-index read-modify-write',()=>{
+  const body=/async function importChunk[\s\S]*?\n}/.exec(src2)[0];
+  assert(!/\/index'/.test(body),'index RMW must be gone from importChunk');});
+ // Simulate the live loss: legacy index holds only ONE of two stores,
+ // meta keys hold both — discovery must recover both.
+ await getStore2(B.VAULT).setJSON('offsite-import/'+importId+'/index',
+  [{store:'cc-conversations',entry:archive.stores['cc-conversations'].entry}]);
+ const disc=await B.discoverImportEntries(getStore2,importId);
+ t('offsite bug6: discovery recovers stores the stale index lost',()=>{
+  assert(disc['cc-conversations']&&disc['cc-enrollments'],Object.keys(disc).join(','));});
+ const od2=await B.restoreDrill(getStore2,key,{source:'offsite',importId,stores:Object.keys(archive.stores)});
+ t('offsite bug6: drill total is expected list, completes 2/2',()=>{
+  assert.strictEqual(od2.total,2);assert.strictEqual(od2.passed,2);assert.strictEqual(od2.complete,true);});
+ // Expected store not yet discovered = pending/missing, NEVER complete.
+ const od3=await B.restoreDrill(getStore2,key,{source:'offsite',importId:'imp-notyet123',
+  stores:['cc-conversations','cc-enrollments','cc-contract-signing']});
+ t('offsite bug6: undiscovered expected stores block complete',()=>{
+  assert.strictEqual(od3.total,3);assert.strictEqual(od3.complete,false);
+  assert.strictEqual(od3.missing,3);});
+ t('page: offsite drill passes archive expected store list',()=>{
+  assert(/stores='\+encodeURIComponent\(names\.join/.test(html));
+  assert(/d\.drill\.missing/.test(html));});
  t('page: offsite export/import/record controls present',()=>{
   assert(/exportArchive/.test(html)&&/importArchive/.test(html)&&/recordOffsite/.test(html));
   assert(/Offsite \(Google Drive\)/.test(html));assert(/offsite-drill/.test(html));});

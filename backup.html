@@ -57,6 +57,9 @@ async function act(a,extra){$('out').textContent='Working…';
    $('out').textContent='Round '+round+(prog?' — '+prog:'')+'\n'+JSON.stringify(d,null,2);
    const done=(a==='drill'||a==='offsite-drill')?d.drill&&d.drill.complete:a==='run'?d.run&&d.run.complete:true;
    if(done||d.error)break;
+   // Import discovery can lag (eventual consistency): missing stores
+   // are pending, not done — wait, then next round re-discovers.
+   if(d.drill&&d.drill.missing)await new Promise(r=>setTimeout(r,2000));
   }}
  catch(e){$('out').textContent='Failed: '+e.message+' (progress saved — run again to resume)';}
  load();}
@@ -101,7 +104,9 @@ async function importArchive(file){if(!file)return;
     if(off+800000>=data.length)break;}
    done++;$('out').textContent='Importing… '+done+'/'+names.length+' stores';}
   $('out').textContent='Imported '+names.length+' stores. Running offsite drill (test stores only)…';
-  await act('offsite-drill','&importId='+encodeURIComponent(importId));
+  // Expected list from the archive itself: drill total must equal it,
+  // so a lagging import listing can never read as a false complete.
+  await act('offsite-drill','&importId='+encodeURIComponent(importId)+'&stores='+encodeURIComponent(names.join(',')));
  }catch(e){$('out').textContent='Import failed: '+e.message;}}
 load();
 </script></body></html>

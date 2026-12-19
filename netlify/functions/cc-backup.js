@@ -192,18 +192,50 @@ async function importChunk(getStore,body){
  const vault=getStore(VAULT);
  await vault.set('offsite-import/'+importId+'/'+store+'/chunk-'+String(offset).padStart(12,'0'),data);
  if(entry&&iv&&tag){
+  // Per-store meta ONLY — no shared index read-modify-write. Dec 19 live
+  // bug #6: every chunk RMW'd one 'index' key; Blobs is eventual-
+  // consistency (strong throws in prod, Dec 5 lesson), so stale index
+  // reads overwrote stores imported seconds earlier. Archive had 35
+  // stores, surviving index had 17, drill falsely completed 17/17.
+  // Drill now discovers stores from these meta keys by listing.
   await vault.setJSON('offsite-import/'+importId+'/'+store+'/meta',{store,entry,iv,tag,totalLength});
-  let idx=[];try{idx=(await vault.get('offsite-import/'+importId+'/index',{type:'json'}))||[];}catch(e){}
-  if(!idx.find(x=>x.store===store)){idx.push({store,entry});await vault.setJSON('offsite-import/'+importId+'/index',idx);}
  }
  return {ok:true,store,offset,bytes:data.length};
+}
+async function listAllKeys(store,prefix){
+ const keys=[];let cursor;
+ do{
+  const res=await store.list(cursor?{prefix,cursor}:{prefix});
+  for(const b of ((res&&res.blobs)||[]))keys.push(b.key);
+  cursor=res&&res.cursor?res.cursor:null;
+ }while(cursor);
+ return keys;
+}
+async function discoverImportEntries(getStore,importId){
+ // Union of per-store meta keys (authoritative, no RMW) + legacy index
+ // (pre-fix imports). Listing can lag under eventual consistency, so
+ // callers must treat a short list as pending, never as complete.
+ const vault=getStore(VAULT);const latest={};
+ try{
+  const idx=(await vault.get('offsite-import/'+importId+'/index',{type:'json'}))||[];
+  for(const x of idx)if(x&&x.store&&x.entry)latest[x.store]=x.entry;
+ }catch(e){}
+ const prefix='offsite-import/'+importId+'/';
+ let keys=[];try{keys=await listAllKeys(vault,prefix);}catch(e){}
+ const metaKeys=keys.filter(k=>k.endsWith('/meta'));
+ await Promise.all(metaKeys.map(async k=>{
+  const store=k.slice(prefix.length,-'/meta'.length);
+  if(!PROTECTED.includes(store))return;
+  try{const meta=await vault.get(k,{type:'json'});
+   if(meta&&meta.entry)latest[store]=meta.entry;}catch(e){}
+ }));
+ return latest;
 }
 async function assembleImport(getStore,importId,store){
  const vault=getStore(VAULT);
  const meta=await vault.get('offsite-import/'+importId+'/'+store+'/meta',{type:'json'});
  if(!meta)throw new Error('import meta missing for '+store);
- const listed=await vault.list({prefix:'offsite-import/'+importId+'/'+store+'/chunk-'});
- const keys=((listed&&listed.blobs)||[]).map(b=>b.key).sort();
+ const keys=(await listAllKeys(vault,'offsite-import/'+importId+'/'+store+'/chunk-')).sort();
  let data='';
  for(const k of keys){const v=await vault.get(k,{type:'arrayBuffer'});data+=Buffer.from(v).toString('utf8');}
  if(meta.totalLength&&data.length!==meta.totalLength)
@@ -220,13 +252,19 @@ async function restoreDrill(getStore,key,opts){
  const targetPrefix=offsite?'cc-restore-test-offsite-':'cc-restore-test-';
  let latest;
  if(offsite){
-  const idx=(await getStore(VAULT).get('offsite-import/'+opts.importId+'/index',{type:'json'}))||[];
-  latest={};for(const x of idx)latest[x.store]=x.entry;
+  latest=await discoverImportEntries(getStore,opts.importId);
  }else{
   const manifest=(await getStore(VAULT).get('manifest',{type:'json'}))||[];
   latest=latestEntries(manifest);
  }
- const names=(opts.stores||PROTECTED.filter(s=>latest[s])).slice(0,opts.limit||50);
+ // Offsite total = the archive's expected store list (page passes it),
+ // defaulting to ALL protected stores — never just whatever the import
+ // index/listing happens to show yet. A short discovery reads pending,
+ // not complete (Dec 19 bug #6: 17/17 false-complete on a 35 archive).
+ const expected=Array.isArray(opts.stores)&&opts.stores.length
+  ?[...new Set(opts.stores.filter(s=>PROTECTED.includes(s)))]
+  :(offsite?PROTECTED.slice():PROTECTED.filter(s=>latest[s]));
+ const names=expected.slice(0,opts.limit||50);
  let state=null;try{state=await getStore(VAULT).get(progressKey,{type:'json'});}catch(e){}
  if(!state||typeof state!=='object'||!state.results)state={startedAt:new Date().toISOString(),results:{},partial:null};
  let progressed=false;
@@ -234,6 +272,7 @@ async function restoreDrill(getStore,key,opts){
   const results=names.map(n=>state.results[n]||{store:n,status:'pending'});
   const drill={at:new Date().toISOString(),startedAt:state.startedAt,results,
    passed:results.filter(r=>r.status==='ok').length,total:names.length,
+   missing:results.filter(r=>r.status==='no-backup'||r.status==='pending').length,
    complete:names.length>0&&results.every(r=>r.status==='ok'),
    partial:state.partial?{store:state.partial.store,written:state.partial.offset,records:state.partial.total}:null};
   await getStore(VAULT).setJSON(progressKey,state);
@@ -387,7 +426,8 @@ exports.handler=async(event)=>{
    return json(200,await importChunk(getStore,body));
   }
   if(action==='offsite-drill'){
-   const drill=await restoreDrill(getStore,key,{source:'offsite',importId:q.importId});
+   const stores=q.stores?String(q.stores).split(',').map(s=>s.trim()).filter(Boolean):undefined;
+   const drill=await restoreDrill(getStore,key,{source:'offsite',importId:q.importId,stores});
    return json(200,{drill,note:drill.complete
     ?'Offsite restore drill complete: archive decrypted, every store restored into cc-restore-test-offsite-* only, counts + checksums verified. Production untouched.'
     :'Partial offsite drill (time budget) — progress saved; run again to resume. Test stores only, production untouched.'});
@@ -420,4 +460,4 @@ async function runNightlyBackup(event){
  const run=await runBackup(getStoreFor(event),key,{});
  return {ok:true,run};
 }
-module.exports={INVENTORY,PROTECTED,VAULT,encrypt,decrypt,sha256,keyFromEnv,runBackup,restoreDrill,statusSummary,safeStatus,withTimeout,runNightlyBackup,connectBlobs,getStoreFor,latestEntries,exportMeta,exportChunk,importChunk,assembleImport,handler:exports.handler};
+module.exports={INVENTORY,PROTECTED,VAULT,encrypt,decrypt,sha256,keyFromEnv,runBackup,restoreDrill,statusSummary,safeStatus,withTimeout,runNightlyBackup,connectBlobs,getStoreFor,latestEntries,exportMeta,exportChunk,importChunk,assembleImport,discoverImportEntries,listAllKeys,handler:exports.handler};
