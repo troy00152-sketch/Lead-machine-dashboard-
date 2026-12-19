@@ -165,6 +165,7 @@
      rotation, upload/paste, or Troy's numbers pane. applyTier()
      removes .tier-pending and toggles .full-only by tier. */
   body.tier-pending .full-only{display:none !important}
+  body.tier-pending .elite-wrap{display:none !important}
   body.tier-irish .full-only{display:none !important}
   /* Buyer embed (Dec 12, 2026 — Troy): dialer.html?embed=buyer inside
      the Buyer Match modal. ONLY the manual-dial pane shows — no
@@ -282,6 +283,19 @@
   .elite-chip:nth-child(3){border-color:rgba(32,213,232,.55);color:#a5f3fc}.elite-chip:nth-child(5){border-color:rgba(57,135,255,.6);color:#bfdbfe}
   .elite-chip:nth-child(7){border-color:rgba(214,173,96,.65);color:#fde68a}.elite-chip:nth-child(9){border-color:rgba(245,158,11,.6);color:#fcd34d}
   .elite-arrow{color:#6ee7b7;font-weight:800}
+  /* ---- Irish tier: same colorful look on her whole surface ---- */
+  body.tier-irish .pane-head h2{background:linear-gradient(90deg,#ecfdf5,#6ee7b7 55%,#D6AD60);-webkit-background-clip:text;background-clip:text;color:transparent}
+  body.tier-irish .keypad .btn{background:linear-gradient(155deg,rgba(22,78,48,.65),rgba(6,26,17,.9));border:1px solid rgba(74,222,128,.45);color:#d1fae5;font-weight:800;box-shadow:0 0 12px rgba(22,199,132,.18)}
+  body.tier-irish .keypad .btn:nth-child(3n+2){border-color:rgba(32,213,232,.55);color:#a5f3fc;box-shadow:0 0 12px rgba(32,213,232,.2)}
+  body.tier-irish .keypad .btn:nth-child(3n){border-color:rgba(214,173,96,.6);color:#fde68a;box-shadow:0 0 12px rgba(214,173,96,.22)}
+  body.tier-irish .keypad .btn:hover{border-color:#20D5E8;box-shadow:0 0 18px rgba(32,213,232,.4)}
+  body.tier-irish .slot{background:linear-gradient(160deg,rgba(255,255,255,.06),rgba(5,24,15,.88));border-radius:14px}
+  body.tier-irish .slot:nth-child(1){border-color:rgba(22,199,132,.6);box-shadow:0 0 18px rgba(22,199,132,.22)}
+  body.tier-irish .slot:nth-child(2){border-color:rgba(32,213,232,.6);box-shadow:0 0 18px rgba(32,213,232,.22)}
+  body.tier-irish .slot:nth-child(3){border-color:rgba(214,173,96,.65);box-shadow:0 0 18px rgba(214,173,96,.25)}
+  body.tier-irish .q-item:hover{background:rgba(22,199,132,.1)}
+  body.tier-irish #irishMyNumbers{color:#fcd34d;font-weight:700}
+  body.tier-irish .script-pane{border-color:rgba(32,213,232,.55);box-shadow:0 0 26px rgba(32,213,232,.25)}
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />
@@ -314,7 +328,7 @@
   <div class="topbar">
     <div>
       <h1>📞 <span>Dialer</span></h1>
-      <small>Triple-line seller dialer — our own numbers, answering-machine detection on</small>
+      <small id="dialerSub">Triple-line seller dialer — our own numbers, answering-machine detection on</small>
     </div>
     <button class="btn small" id="refreshBtn" type="button">↻ Refresh</button>
     <a class="back full-only" href="/contacts.html" style="margin-left:0">👥 Contacts</a>
@@ -866,6 +880,8 @@ function applyTier() {
     if (irishRadio) irishRadio.checked = true;
     showListSourceFields();
   }
+  var sub = document.getElementById('dialerSub');
+  if (sub) sub.textContent = irish ? 'Birmingham single-family — your five numbers, answering-machine detection on' : 'Triple-line seller dialer — our own numbers, answering-machine detection on';
   renderIrishNumbers();
 }
 
