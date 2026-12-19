@@ -1558,12 +1558,15 @@ function renderKpis(board){
 /* ============ UNDER CONTRACT STRIP ============
    Signed purchase contracts from the Command Center pipeline only —
    no test documents, nothing unsigned. */
+function ccIsTestDeal(d){
+  return !!d && (d.test===true || /\bTEST\b/i.test([d.name,d.address].join(' ')));
+}
 function renderContractStrip(deals, loadError, totalUnder){
   const strip=document.getElementById('ucStrip');
   const note=document.getElementById('ucStripNote');
   const count=document.getElementById('ucStripCount');
   if(!strip)return;
-  const list=deals||[];
+  const list=(deals||[]).slice().sort(function(a,b){return (ccIsTestDeal(a)?1:0)-(ccIsTestDeal(b)?1:0);});
   window._ccContracts=list;
   if(count)count.textContent=list.length?('· '+list.length+' signed deal'+(list.length===1?'':'s')):'';
   if(loadError&&!list.length){
@@ -1578,7 +1581,7 @@ function renderContractStrip(deals, loadError, totalUnder){
   }
   strip.innerHTML=list.map(function(d,i){
     return '<div class="uc-chip" onclick="openDealSheetContract('+i+')">'
-      +'<div class="addr">'+esc(d.name||d.address||'—')+'</div>'
+      +'<div class="addr">'+esc(d.name||d.address||'—')+(ccIsTestDeal(d)?' <span class="pill">TEST</span>':'')+'</div>'
       +(d.name&&d.address?'<div class="meta">'+esc(d.address)+'</div>':'')
       +'<div class="meta">'+esc(ccpMarketLabel(d.market))+(d.price?' · '+fmtMoney(d.price):'')+(d.lastActivityAt?' · '+timeAgo(d.lastActivityAt):'')+'</div>'
       +'<div class="meta" style="margin-top:4px;color:var(--accent)">Deal Sheet →</div></div>';
@@ -1592,7 +1595,7 @@ function renderContractStrip(deals, loadError, totalUnder){
 function renderHitList(leads){
   const body=document.getElementById('hitListBody');
   if(!body)return;
-  window._ccHitList=(leads||[]).slice(0,5);
+  window._ccHitList=(leads||[]).filter(function(d){return !ccIsTestDeal(d);}).slice(0,5);
   if(!window._ccHitList.length){body.innerHTML='<div class="empty">No named sellers in play yet — replies, appointments and offers land here.</div>';return;}
   const cache=renderHotLeads._cache||(renderHotLeads._cache=new Map());
   body.innerHTML=window._ccHitList.map(function(lead,i){
@@ -2319,7 +2322,7 @@ function renderCmdk(res,q){
 function renderHotLeads(leads){
   const grid=document.getElementById('leadsGrid');
   const cache=renderHotLeads._cache||(renderHotLeads._cache=new Map());
-  const sorted=dedupeHotLeads((leads||[]).filter(function(d){return d.name;}));
+  const sorted=dedupeHotLeads((leads||[]).filter(function(d){return d.name && !ccIsTestDeal(d);}));
   window._ccLeadCards=sorted;
   if(!sorted.length){grid.innerHTML='<div class="empty">No named sellers in play yet — when a seller replies, books, or gets an offer, they land here.</div>';return;}
   grid.innerHTML=sorted.slice(0,9).map((lead,i)=>{

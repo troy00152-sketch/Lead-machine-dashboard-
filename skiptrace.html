@@ -39,8 +39,8 @@ progress{width:100%;height:18px}
  <input id="fZip" placeholder="ZIP" size="8">
  <input id="fOwner" placeholder="Owner name">
  <select id="fStatus"><option value="">Any status</option></select>
- <button id="searchBtn">Search</button>
- <button id="clearBtn" class="ghost">Clear</button>
+ <button type="button" id="searchBtn">Search</button>
+ <button type="button" id="clearBtn" class="ghost">Clear</button>
 </div>
 <div class="card"><h3>Sources</h3><div id="sources"></div></div>
 <table><thead><tr><th>House</th><th>Property</th><th>Owner</th><th>Best number</th><th>Category</th><th>Conf.</th><th>Source / date</th><th>Eligibility</th></tr></thead>
@@ -84,8 +84,16 @@ function mapRow(o){
     owner,mailing:[pick(o,['RecipientAddress','Mailing Address']),pick(o,['RecipientCity','Mailing City']),pick(o,['RecipientState','Mailing State']),pick(o,['RecipientPostalCode','Mailing Zip'])].filter(Boolean).join(', '),
     parcel:pick(o,['APN','Parcel ID','Parcel','parcel']),latitude:pick(o,['Latitude','latitude','Lat','lat']),longitude:pick(o,['Longitude','longitude','Lng','lng','Lon','lon']),photoUrl:pick(o,['PhotoUrl','Photo URL','photo_url','ImageUrl','Image URL','image_url']),source:'PropertyReach Core 60K traced CSV import',phones};
 }
-async function api(path,opts){const r=await fetch('/.netlify/functions/cc-skiptrace'+path,opts);
-  const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);return d;}
+async function api(path,opts){
+  // Dec 19 no-slip: a hung/slow search read as Search/Clear "blocked"
+  // with no way out. 15s deadline, honest error, buttons re-enable.
+  const ctl=('AbortController' in window)?new AbortController():null;
+  const timer=ctl?setTimeout(()=>ctl.abort(),15000):null;
+  try{const r=await fetch('/.netlify/functions/cc-skiptrace'+path,Object.assign({},opts||{},ctl?{signal:ctl.signal}:{}));
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d;
+  }catch(e){throw new Error(e&&e.name==='AbortError'?'Search timed out after 15s — tap Search to retry.':(e&&e.message)||String(e));}
+  finally{if(timer)clearTimeout(timer);}}
 function renderStats(s){
   const items=[['Properties',s.total],['Searched',s.searched],['Numbers found',s.numbers],['Mobiles',s.mobiles],
    ['Verified owner mobile',s.verified],['Possible',s.possible],['Landlines',s.landlines],
@@ -144,10 +152,13 @@ async function loadPic(i){
 }
 const picObserver=('IntersectionObserver' in window)?new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){loadPic(e.target.id.replace('pic',''));picObserver.unobserve(e.target);}}),{rootMargin:'200px'}):null;
 function badge(c){return c==='VERIFIED OWNER MOBILE'?'badge verified':c==='POSSIBLE OWNER MOBILE'?'badge possible':(c==='DISCONNECTED'||c==='NO MATCH FOUND')?'badge bad':'badge';}
+let searchSeq=0;
 async function search(){
+  const seq=++searchSeq;
+  const btn=$('searchBtn');btn.disabled=true;btn.textContent='Searching…';
   const p=new URLSearchParams({action:'search',city:$('fCity').value,state:$('fState').value,
     zip:$('fZip').value,owner:$('fOwner').value,status:$('fStatus').value,limit:'200'});
-  try{const d=await api('?'+p);renderStats(d.stats);
+  try{const d=await api('?'+p);if(seq!==searchSeq)return;renderStats(d.stats);
     $('rows').innerHTML=d.records.map((r,i)=>{const ph=(r.phones||[])[0];
       return '<tr>'+picSlot(r,i)+'<td>'+esc(r.address)+'<br>'+esc(r.city)+', '+esc(r.state)+' '+esc(r.zip)+(r.parcel?'<br>APN '+esc(r.parcel):'')+'</td><td>'+esc(r.owner)+'</td><td>'+
       (ph?ph.number+' ('+ph.type+')':'—')+'</td><td><span class="'+badge(r.status)+'">'+r.status+'</span></td><td>'+
@@ -155,9 +166,19 @@ async function search(){
       (ph?ph.eligibility:'No number — trace via PropertyReach Core 60K, then import')+'</td></tr>';}).join('')
       ||'<tr><td colspan="8">No stored properties match. Import a traced CSV first.</td></tr>';
     $('msg').textContent=d.total+' matching properties.';document.querySelectorAll('.house-pic').forEach(el=>picObserver?picObserver.observe(el):loadPic(el.id.replace('pic','')));
-  }catch(e){$('msg').textContent=e.message;}
+  }catch(e){if(seq===searchSeq)$('msg').textContent=e.message;}
+  finally{if(seq===searchSeq){btn.disabled=false;btn.textContent='Search';}}
 }
 $('searchBtn').onclick=search;
-$('clearBtn').onclick=()=>{['fCity','fState','fZip','fOwner'].forEach(i=>$(i).value='');$('fStatus').value='';search();};
+// Dec 19 no-slip: Clear must visibly clear — fields AND results —
+// and must not re-search (the old Clear re-ran an unfiltered search
+// and repainted the table, so it read as "Clear doesn't clear").
+// searchSeq++ strands any in-flight search so its late reply can
+// never repaint over the cleared table.
+$('clearBtn').onclick=()=>{searchSeq++;['fCity','fState','fZip','fOwner'].forEach(i=>$(i).value='');$('fStatus').value='';
+  $('rows').innerHTML='<tr><td colspan="8">Filters cleared — tap Search to list stored properties.</td></tr>';
+  $('msg').textContent='Filters cleared.';
+  const btn=$('searchBtn');btn.disabled=false;btn.textContent='Search';$('fCity').focus();};
+['fCity','fState','fZip','fOwner'].forEach(i=>$(i).addEventListener('keydown',e=>{if(e.key==='Enter')search();}));
 refresh();search();
 </script></body></html>

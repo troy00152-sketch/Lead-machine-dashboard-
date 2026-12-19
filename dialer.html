@@ -427,6 +427,8 @@
             <button type="button" class="btn" data-key="*">*</button>
             <button type="button" class="btn" data-key="0">0</button>
             <button type="button" class="btn" data-key="#">#</button>
+            <button type="button" class="btn" id="manualBackspaceBtn" aria-label="Backspace — delete last digit" title="Delete last digit">⌫</button>
+            <button type="button" class="btn" id="manualClearBtn" aria-label="Clear number" title="Clear the whole number">Clear</button>
           </div>
           <div class="row">
             <button class="btn primary" id="manualCallBtn" type="button">📞 Call</button>
@@ -3814,6 +3816,20 @@ async function onManualCallClick() {
     toast('Call failed: ' + (e && e.message ? e.message : e));
   }
 }
+function manualKeypadBackspace() {
+  // Dec 19 no-slip: keypad had no backspace — a mistyped digit meant
+  // retyping the whole number. Deletes the last character only;
+  // never sends DTMF (backspace is not a tone).
+  var input = document.getElementById('manualNumber');
+  if (input) input.value = (input.value || '').slice(0, -1);
+}
+function manualKeypadBackspace() {
+  // Dec 19 no-slip: keypad had no backspace — a mistyped digit meant
+  // retyping the whole number. Deletes the last character only;
+  // never sends DTMF (backspace is not a tone).
+  var input = document.getElementById('manualNumber');
+  if (input) input.value = (input.value || '').slice(0, -1);
+}
 function manualKeypadPress(key) {
   var input = document.getElementById('manualNumber');
   if (input) input.value = (input.value || '') + key;
@@ -4117,6 +4133,10 @@ function initListeners() {
     onManualCallClick().catch(function (e) { toast('Call failed: ' + (e && e.message ? e.message : e)); });
   });
   on('manualKeypad', 'click', function (ev) {
+    if (ev.target.closest && ev.target.closest('#manualBackspaceBtn')) { manualKeypadBackspace(); return; }
+    if (ev.target.closest && ev.target.closest('#manualClearBtn')) {
+      var inp = document.getElementById('manualNumber'); if (inp) inp.value = ''; return;
+    }
     var b = ev.target.closest ? ev.target.closest('[data-key]') : null;
     if (b) manualKeypadPress(b.getAttribute('data-key'));
   });

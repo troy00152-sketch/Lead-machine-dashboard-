@@ -29,9 +29,56 @@
 const API='/.netlify/functions/cc-frontier-api';
 const sigKeys=[['codeViolations','Open code violations'],['taxDelinquent','Tax delinquent'],['openPermits','Open permits'],['probate','Probate / heirship'],['municipalLiens','Municipal liens/fines'],['redTag','Red-tag (walk)'],['floodZone','FEMA flood zone (walk)']];
 document.getElementById('signals').innerHTML=sigKeys.map(([k,l])=>`<label>${l}</label><select id="sig-${k}"><option value="">Unknown / not checked</option><option value="true">Yes — present</option><option value="false">No — checked clear</option></select>`).join('');
+// Dec 19 no-slip: output was raw JSON. Render plain lines a person
+// reads; unknown shapes still render key: value, never braces/quotes.
+function human(v,indent){
+ indent=indent||'';
+ if(v===null||v===undefined||v==='')return '—';
+ if(Array.isArray(v))return v.length?v.map(x=>typeof x==='object'&&x!==null?'\n'+indent+'• '+human(x,indent+'  ').replace(/^\s+/,''):String(x)).join(typeof v[0]==='object'?'':'\n'+indent+'• '):'none';
+ if(typeof v==='object')return Object.keys(v).map(k=>{
+   const label=k.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/_/g,' ').replace(/^./,c=>c.toUpperCase());
+   const val=v[k];
+   return indent+label+': '+(val!==null&&typeof val==='object'?'\n'+human(val,indent+'  '):human(val,indent));
+ }).join('\n');
+ if(typeof v==='boolean')return v?'Yes':'No';
+ return String(v);
+}
+function frontierText(action,d){
+ if(!d||typeof d!=='object')return String(d==null?'No result.':d);
+ if(d.error&&d.ok===false)return '⚠ '+d.error+(d.detail?'\n'+d.detail:'');
+ if(action==='state'||action==='record'){
+   const L=d.liquidity||{};const lines=[];
+   if(d.record)lines.push('✓ Recorded: '+(d.record.kind||'')+(d.record.buyer?' — '+d.record.buyer:'')+(d.record.zip?' · ZIP '+d.record.zip:'')+(d.record.price?' · $'+Number(d.record.price).toLocaleString():''));
+   lines.push('ZIP '+(L.zip||'—')+' liquidity — confidence: '+(L.confidence||'—'));
+   lines.push('Records: '+(L.sampleSize||0)+' total · '+(L.closed||0)+' closed · '+(L.bids||0)+' bids · '+(L.deeds||0)+' deeds');
+   if(L.calibratedPpsf)lines.push('Calibrated $/sq ft: $'+L.calibratedPpsf);
+   if(L.note)lines.push(L.note);
+   if(d.deedSignal)lines.push('','Deed-watch: '+(d.deedSignal.classification||''),d.deedSignal.note||'');
+   if(d.modules)lines.push('','Modules:',human(d.modules,'  '));
+   if(Array.isArray(d.records))lines.push('','Recent records: '+(d.records.length?d.records.slice(-5).map(r=>(r.kind||'')+' '+(r.buyer||r.address||'')+' '+(r.zip||'')).join(' · '):'none yet'));
+   return lines.filter(x=>x!==undefined).join('\n');
+ }
+ if(action==='sam-plan'){
+   const p=d.plan||{};if(!p.ok)return '⚠ '+(p.error||'Sam plan needs verified numbers first.');
+   return ['Sam concession ladder (draft only — '+(d.send||'not sent')+')',
+     'Opening: $'+Number(p.opening).toLocaleString()+' · Hard ceiling: $'+Number(p.ceiling).toLocaleString()+' · ARV $'+Number(p.arv).toLocaleString()+' · Repairs $'+Number(p.repairs).toLocaleString(),
+     ...(p.ladder||[]).map(s=>'Step '+s.step+': $'+Number(s.offer).toLocaleString()+' — '+s.trade),
+     '',...(p.rules||[]).map(r=>'• '+r),'',d.loiDraft||''].join('\n');
+ }
+ if(action==='title-check'){const r=d.result||{};
+   return ['Verdict: '+(r.clearance||'—'),'Next: '+(r.next||'—'),
+     (r.flags&&r.flags.length?'Flags:\n'+r.flags.map(f=>'• '+(typeof f==='object'?human(f):f)).join('\n'):'Flags: none from checked signals'),
+     r.unknownNote||''].join('\n');}
+ if(action==='tenant-plan'){const r=d.result||{};
+   return [(r.ok?'✓ Tenant setup checks out':'⚠ Fix first: '+((r.errors||[]).join('; ')||'invalid setup')),
+     'Slug: '+(r.slug||'—')+' · Plan: '+(r.plan||'—'),r.status||'',
+     r.isolation?'Isolation:\n'+human(r.isolation,'  '):''].join('\n');}
+ return human(d);
+}
 async function call(action,body,out){const el=document.getElementById(out);el.textContent='Working…';
+ const base=action.split('&')[0];
  try{const r=await fetch(API+'?action='+action,{method:body?'POST':'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
- const d=await r.json();el.textContent=JSON.stringify(d,null,2);return d;}catch(e){el.textContent='Error: '+e.message;}}
+ const d=await r.json();el.textContent=frontierText(base,d);return d;}catch(e){el.textContent='Error: '+e.message;}}
 const v=id=>document.getElementById(id).value;
 function record(){call('record',{kind:v('kind'),zip:v('zip'),price:v('price'),sqft:v('sqft'),buyer:v('buyer'),address:v('address'),cash:document.getElementById('cash').checked},'out1');}
 function state(){call('state&zip='+encodeURIComponent(v('zip')),null,'out1');}

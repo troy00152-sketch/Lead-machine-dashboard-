@@ -1357,6 +1357,16 @@ var activeType = 'all';
 var detailDoc = null;      // { kind: 'doc'|'template', id } when the detail view is open
 var sendBusy = false;
 
+/* Dec 19 no-slip: TEST deals/contracts never sit in the prod list
+   as if real — labeled TEST and sunk below every real row. */
+function isTestDoc(d) {
+  if (!d) return false;
+  if (d.test === true || d.isTest === true) return true;
+  var hay = [d.name, d.sellerAddress, d.address].join(' ');
+  var recips = Array.isArray(d.recipients) ? d.recipients : [];
+  hay += ' ' + recips.map(function (r) { return (r && r.contactName) || ''; }).join(' ');
+  return /\bTEST\b/i.test(hay);
+}
 function rowHtml(d) {
   var seller = sellerOf(d);
   var recips = Array.isArray(d.recipients) ? d.recipients : [];
@@ -1392,7 +1402,7 @@ function rowHtml(d) {
     contactCell += '<div class="sub">No seller phone on this document, so there is no conversation to open</div>';
   }
   return '<tr data-doc-id="' + esc(d.id || '') + '" class="clickable" tabindex="0" title="Click to open">' +
-    '<td><div class="name">' + esc(seller.name || '—') + '</div>' +
+    '<td><div class="name">' + esc(seller.name || '—') + (isTestDoc(d) ? ' <span class="pill">TEST</span>' : '') + '</div>' +
       (others.length ? '<div class="sub">Also on doc: ' + esc(others.join(', ')) + '</div>' : '') +
       '</td>' +
     '<td>' + (d.sellerAddress ? esc(d.sellerAddress) : '—') + '</td>' +
@@ -1421,7 +1431,8 @@ function templateRowHtml(t) {
 function render() {
   healPaulaSignerFields();
   var rows = document.getElementById('contractRows');
-  var shown = filterDocs(allDocs, activeFilter, activeType);
+  var shown = filterDocs(allDocs, activeFilter, activeType)
+    .slice().sort(function (a, b) { return (isTestDoc(a) ? 1 : 0) - (isTestDoc(b) ? 1 : 0); });
   var counts = docTypeCounts(allDocs);
   if (!shown.length && allDocs.length) {
     var why = activeType !== 'all'

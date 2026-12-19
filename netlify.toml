@@ -170,6 +170,153 @@
   to = "/command-center.html"
   status = 302
 
+# Nav deep-link aliases (Dec 19, 2026 no-slip sweep): the spoken/typed
+# names 404'd — the real pages are kpi.html / skiptrace.html /
+# attorney.html. 302 (not 301) like /acquisitions, trailing-slash
+# forms included; auth gate still runs first.
+[[redirects]]
+  from = "/kpi-dashboard"
+  to = "/kpi.html"
+  status = 302
+
+[[redirects]]
+  from = "/kpi-dashboard/"
+  to = "/kpi.html"
+  status = 302
+
+[[redirects]]
+  from = "/kpi"
+  to = "/kpi.html"
+  status = 302
+
+[[redirects]]
+  from = "/skip-tracing"
+  to = "/skiptrace.html"
+  status = 302
+
+[[redirects]]
+  from = "/skip-tracing/"
+  to = "/skiptrace.html"
+  status = 302
+
+[[redirects]]
+  from = "/skiptrace"
+  to = "/skiptrace.html"
+  status = 302
+
+[[redirects]]
+  from = "/ai-attorney"
+  to = "/attorney.html"
+  status = 302
+
+[[redirects]]
+  from = "/ai-attorney/"
+  to = "/attorney.html"
+  status = 302
+
+[[redirects]]
+  from = "/attorney"
+  to = "/attorney.html"
+  status = 302
+
+# Nav deep-link aliases (Dec 19, 2026 no-slip sweep): the spoken/typed
+# names 404'd — the real pages are kpi.html / skiptrace.html /
+# attorney.html. 302 (not 301) like /acquisitions, trailing-slash
+# forms included; auth gate still runs first.
+[[redirects]]
+  from = "/kpi-dashboard"
+  to = "/kpi.html"
+  status = 302
+
+[[redirects]]
+  from = "/kpi-dashboard/"
+  to = "/kpi.html"
+  status = 302
+
+[[redirects]]
+  from = "/kpi"
+  to = "/kpi.html"
+  status = 302
+
+[[redirects]]
+  from = "/skip-tracing"
+  to = "/skiptrace.html"
+  status = 302
+
+[[redirects]]
+  from = "/skip-tracing/"
+  to = "/skiptrace.html"
+  status = 302
+
+[[redirects]]
+  from = "/skiptrace"
+  to = "/skiptrace.html"
+  status = 302
+
+[[redirects]]
+  from = "/ai-attorney"
+  to = "/attorney.html"
+  status = 302
+
+[[redirects]]
+  from = "/ai-attorney/"
+  to = "/attorney.html"
+  status = 302
+
+[[redirects]]
+  from = "/attorney"
+  to = "/attorney.html"
+  status = 302
+
+# Nav deep-link aliases (Dec 19, 2026 no-slip sweep): the spoken/typed
+# names 404'd — the real pages are kpi.html / skiptrace.html /
+# attorney.html. 302 (not 301) like /acquisitions, trailing-slash
+# forms included; auth gate still runs first.
+[[redirects]]
+  from = "/kpi-dashboard"
+  to = "/kpi.html"
+  status = 302
+
+[[redirects]]
+  from = "/kpi-dashboard/"
+  to = "/kpi.html"
+  status = 302
+
+[[redirects]]
+  from = "/kpi"
+  to = "/kpi.html"
+  status = 302
+
+[[redirects]]
+  from = "/skip-tracing"
+  to = "/skiptrace.html"
+  status = 302
+
+[[redirects]]
+  from = "/skip-tracing/"
+  to = "/skiptrace.html"
+  status = 302
+
+[[redirects]]
+  from = "/skiptrace"
+  to = "/skiptrace.html"
+  status = 302
+
+[[redirects]]
+  from = "/ai-attorney"
+  to = "/attorney.html"
+  status = 302
+
+[[redirects]]
+  from = "/ai-attorney/"
+  to = "/attorney.html"
+  status = 302
+
+[[redirects]]
+  from = "/attorney"
+  to = "/attorney.html"
+  status = 302
+
 # Credit diet — static media cache (Dec 10, 2026, Troy: pages load
 # smarter, every page/feature stays). ONLY exact paths and directory
 # splats live here, on purpose: a Netlify header pattern like "/*.js"

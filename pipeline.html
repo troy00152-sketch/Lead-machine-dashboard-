@@ -390,6 +390,9 @@ function pipeVisibleDeals(){
     return qDigits.length >= 4 && String(d.phone||'').replace(/\D/g,'').indexOf(qDigits) !== -1;
   });
 }
+function pipeIsTest(d){
+  return !!d && (d.test === true || /\bTEST\b/i.test([d.name,d.address].join(' ')));
+}
 function pipeCardHtml(d){
   var thread = ccpThreadLink(d);
   var money = [];
@@ -399,7 +402,7 @@ function pipeCardHtml(d){
   if(d.lao) money.push('LAO ' + pipeMoney(d.lao));
   var place = [d.address, [d.city, d.state].filter(Boolean).join(', '), d.zip].filter(Boolean).join(' · ');
   return '<div class="card" data-card-stage="' + esc(d.stageId) + '" data-deal="' + esc(d.id) + '" ' + (thread ? 'title="Open the seller thread"' : '') + '>' +
-    '<div class="name">' + esc(d.name || d.address || 'Seller') + '</div>' +
+    '<div class="name">' + esc(d.name || d.address || 'Seller') + (pipeIsTest(d) ? ' <span class="pill">TEST</span>' : '') + '</div>' +
     (d.name && place ? '<div class="sub">' + esc(place) + '</div>' : '') +
     '<div class="sub"><span class="pill">' + esc(ccpMarketLabel(d.market) || 'Market —') + '</span>' +
       (d.source === 'manual' ? ' <span class="pill">moved by you</span>' : '') + '</div>' +
@@ -419,7 +422,7 @@ function pipeCardHtml(d){
 }
 function pipeColumnHtml(stage, deals){
   var cards = deals.filter(function(d){ return d.stageId === stage.id; })
-    .sort(function(a,b){ return new Date(b.lastActivityAt||0) - new Date(a.lastActivityAt||0); });
+    .sort(function(a,b){ return ((pipeIsTest(a)?1:0)-(pipeIsTest(b)?1:0)) || (new Date(b.lastActivityAt||0) - new Date(a.lastActivityAt||0)); });
   var total = ccpStageTotal(PIPE.board, stage.id, PIPE.market);
   var searching = !!PIPE.query.trim();
   var countLine;

@@ -193,15 +193,19 @@
      never embedded — countyGisLinkHtml() renders a plain outbound
      link in popups. Bboxes are the county bounds (approx); the first
      match wins — none of the six overlap. */
+  /* Dec 19, 2026 (Troy live click-test): every generic county viewer
+     homepage removed — MapIndy opened county-wide with an empty search
+     box, no parcel (same failure as Birmingham GISWEB, removed Dec 9).
+     Doctrine: a GIS link lands on the house/parcel or it does not ship.
+     Marion is the one verified parcel source (gis.indy.gov MapIndyProperty
+     Parcel layer + spring aerial, CORS-open, fixture-verified Dec 19), so
+     Marion renders an in-Command-Center parcel view; other counties get
+     NO GIS link until a parcel deep-link / overlay is verified live. */
   var COUNTY_GIS = [
-    { id: 'marion', name: 'Marion County GIS (MapIndy)', url: 'https://maps.indy.gov/MapIndy/', bbox: [39.63, -86.34, 39.94, -85.93] },
-    { id: 'pitt', name: 'Pitt County OPIS Maps', url: 'https://www.pittcountync.gov/486/OPIS-Maps', bbox: [35.35, -77.75, 35.75, -77.15] },
-    /* Dec 9, 2026: Birmingham GISWEB removed — it only opened the generic
-       homepage, never the parcel (Troy caught it live on 825 18th Pl SW).
-       No documented parcel deep link; a generic link is worse than none. */
-    { id: 'jackson-mo', name: 'Jackson County Parcel Viewer', url: 'https://jcgis.jacksongov.org/parcelviewer/', bbox: [38.85, -94.65, 39.35, -94.05] },
-    { id: 'cuyahoga', name: 'Cuyahoga County GIS', url: 'https://geospatial.gis.cuyahogacounty.gov/', bbox: [41.20, -81.95, 41.65, -81.40] },
-    { id: 'duval', name: 'Duval County Property (JaxGIS)', url: 'http://maps.coj.net/DuvalProperty/', bbox: [30.15, -81.85, 30.65, -81.35] }
+    { id: 'marion', name: 'Marion County GIS (parcel)', bbox: [39.63, -86.34, 39.94, -85.93],
+      parcelExport: 'https://gis.indy.gov/server/rest/services/MapIndy/MapIndyProperty/MapServer/export',
+      parcelQuery: 'https://gis.indy.gov/server/rest/services/MapIndy/MapIndyProperty/MapServer/10/query',
+      viewer: 'https://maps.indy.gov/MapIndy/' }
   ];
 
   /* ---------------- seller-photo walkthrough step labels ---------------- */
@@ -580,7 +584,7 @@
         + '<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);font-size:42px;line-height:1;text-shadow:0 1px 6px rgba(0,0,0,.9)">📍</div>'
         + '<div style="position:absolute;left:12px;bottom:12px;background:rgba(0,0,0,.65);color:#fff;border-radius:999px;padding:5px 12px;font-size:12px;font-weight:700">📍 ' + escHtml(addr || 'This property') + '</div>'
         + '</div>'
-        + '<div style="color:rgba(255,255,255,.7);margin-top:10px;font-size:12px">Aerial fly-around — pin lands on this house/lot</div>'
+        + '<div style="color:rgba(255,255,255,.7);margin-top:10px;font-size:12px">Animated aerial fly-in — still aerial photos zooming in, not 3D video. Pin lands on this house/lot.</div>'
         + '<div style="margin-top:12px;display:flex;gap:8px">'
         + '<button type="button" data-fly-replay="1" style="padding:9px 18px;border-radius:10px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:13px;font-weight:800;cursor:pointer">↻ Replay</button>'
         + '<button type="button" data-fly-close="1" style="padding:9px 18px;border-radius:10px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:13px;font-weight:800;cursor:pointer">Close</button>'
@@ -588,20 +592,31 @@
       document.body.appendChild(ov);
       var img = ov.querySelector('[data-fly-img]');
       var timer = null, idx = 0;
-      frames.forEach(function (f) { var pre = new Image(); pre.src = f.url; });
+      /* Dec 19 sweep: it showed the same static JPG — frames swapped
+         on a timer whether or not the export had loaded (tight-box
+         exports are slow/500), so nothing visibly moved. Now: real
+         animation always (CSS transform orbit-in on the loaded
+         aerial), and a frame only swaps in after it has LOADED. */
+      var loaded = {};
+      frames.forEach(function (f, i) {
+        var pre = new Image();
+        pre.onload = function () { loaded[i] = f.url; };
+        pre.src = f.url;
+      });
       function play() {
         idx = 0; if (timer) clearInterval(timer);
+        img.style.transition = 'none';
+        img.style.transform = 'scale(1.02) translate(2.5%,1.5%)';
         img.style.opacity = '1';
         img.src = frames[0].url;
+        /* Force reflow so the transition below actually animates. */
+        void img.offsetWidth;
+        img.style.transition = 'transform 9.5s ease-in-out, opacity .45s ease';
+        img.style.transform = 'scale(1.85) translate(-1.5%,-1%)';
         timer = setInterval(function () {
           idx++;
           if (idx >= frames.length) { clearInterval(timer); timer = null; return; }
-          img.style.opacity = '0.35';
-          setTimeout(function () {
-            img.src = frames[idx].url;
-            img.style.transform = 'scale(' + (1 + frames[idx].t * 0.12) + ')';
-            img.style.opacity = '1';
-          }, 160);
+          if (loaded[idx] && img.src !== loaded[idx]) img.src = loaded[idx];
         }, 620);
       }
       play();
@@ -719,28 +734,20 @@
      aerial: ZIP centroid / no coords / non-US -> disabled with reason,
      never a pin on the wrong place. Address is never geocoded. */
 
-  /* Trulia (Dec 11, 2026 — Troy likes Trulia view instead of Google).
-     Free link-out only, no scraping/API. Pattern verified from indexed
-     Trulia URLs: /for_sale/<zip>_zip/<keyword-slug>/ keyword search
-     (e.g. /for_sale/47304_zip/in-law-unit/). Street slug as keyword
-     narrows to the exact address; no zip -> city/state search slug
-     /<ST>/<City>/ (indexed pattern). No address -> ''. */
-  function truliaUrl(addr) {
-    var a = String(addr || '').trim();
-    if (!a) return '';
-    var zip = (a.match(/\b(\d{5})(?:-\d{4})?\b/) || [])[1];
-    var street = a.split(',')[0].trim().toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-    if (zip && street) return 'https://www.trulia.com/for_sale/' + zip + '_zip/' + street + '/';
-    if (zip) return 'https://www.trulia.com/for_sale/' + zip + '_zip/';
-    var m = a.match(/(?:^|,\s*)([^,]+),\s*([A-Z]{2})\b/i);
-    if (m) return 'https://www.trulia.com/' + m[2].toUpperCase() + '/' + m[1].trim().replace(/\s+/g, '_') + '/';
-    return '';
-  }
+  /* Trulia (Dec 11, 2026 — Troy likes Trulia view; Dec 19 no-slip fix).
+     Live click-test Dec 19: /for_sale/<zip>_zip/<street-slug>/ DROPS the
+     address and lands on a generic ZIP page (3638 Hillside -> 46218,
+     200 homes). Trulia has NO deterministic address URL: house pages are
+     /home/<slug>-<zpid> and need the ID, so only the server resolver
+     (gemini-comps mode:'trulia', slug+body verified) may produce a link.
+     Until it verifies a house page, render an honest DISABLED chip with
+     no href — never a generic search/homepage landing. applyTruliaHouseUrl
+     (index.html) upgrades [data-trulia-addr] chips in place. */
+  function truliaUrl(addr) { return ''; }
   function truliaLinkHtml(addr, lat, lng, opts) {
-    var u = truliaUrl(addr);
-    if (!u) return '';
-    return '<a class="img-view-link secondary" data-trulia-addr="' + escHtml(addr) + '" href="' + escHtml(u) + '" target="_blank" rel="noopener" >🏠 Trulia (search — no house page found)</a>';
+    if (!String(addr || '').trim()) return '';
+    return '<a class="img-view-link secondary disabled" data-trulia-addr="' + escHtml(addr)
+      + '" aria-disabled="true" title="No verified Trulia house page for this address yet">🏠 Trulia — no house page found</a>';
   }
   function lidarLinkHtml(addr, lat, lng, opts) {
     opts = opts || {};
@@ -756,23 +763,84 @@
     var reason = opts.disabledReason || 'No exact location on file — add coordinates to open LiDAR';
     return '<span class="img-view-link disabled" title="' + escHtml(reason) + '">⛰️ LiDAR — no location</span>';
   }
-  function lidarOverlayHtml(addr, lat, lng, half) {
-    var link = lidarUrl(lat, lng, half);
-    if (!link) return lidarErrorHtml(addr);
+  /* Structures view (Dec 19, 2026 — Troy: LiDAR must show structures,
+     not bare-earth hillshade). No free DSM/first-return ImageServer
+     exists for IN/NC/US (probed Dec 19: Indiana elevation services are
+     bare-earth DEM only), so structures = free aerial (county spring
+     flight where verified, else Esri) + verified parcel-line overlay
+     (Marion) at the same bbox, pin centered. Terrain hillshade stays
+     as the toggle, honestly labeled. Square frame so aerial and
+     parcel overlay register exactly. */
+  function structuresView(lat, lng, half) {
+    if (!hasCoords(lat, lng) || !isUSCoords(lat, lng)) return null;
+    var h = LIDAR_ZOOMS.indexOf(Number(half)) >= 0 ? Number(half) : 140;
+    var bbox = bboxAround(lat, lng, h);
+    var aerial, label, source;
+    if (inBbox(lat, lng, [39.63, -86.34, 39.94, -85.93])) {
+      aerial = 'https://gis.indy.gov/server/rest/services/Imagery/IMAGE2026_SPRING_WebMercator/ImageServer/exportImage?bbox='
+        + bbox + '&bboxSR=3857&imageSR=3857&size=900,900&format=jpg&f=image';
+      label = 'Marion County aerial — spring 2026, leaves off'; source = 'marion';
+    } else if (inBbox(lat, lng, [33.84, -84.32, 36.59, -75.41])) {
+      aerial = 'https://services.gis.nc.gov/secure/rest/services/Imagery/Orthoimagery_Latest/ImageServer/exportImage?bbox='
+        + bbox + '&bboxSR=3857&imageSR=3857&size=900,900&format=jpg&f=image';
+      label = 'NC OneMap ortho — latest flight'; source = 'nc-latest';
+    } else {
+      /* Esri export 500s below a 280 m box (Dec 9) — clamp. */
+      var eh = Math.max(h, 140);
+      aerial = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?bbox='
+        + bboxAround(lat, lng, eh) + '&bboxSR=3857&imageSR=3857&size=900,900&format=jpg&f=image';
+      label = 'Esri World Imagery aerial'; source = 'esri';
+      if (eh !== h) bbox = bboxAround(lat, lng, eh);
+    }
+    var parcel = null;
+    if (source === 'marion') {
+      parcel = COUNTY_GIS[0].parcelExport + '?bbox=' + bbox
+        + '&bboxSR=3857&imageSR=3857&size=900,900&format=png32&transparent=true&layers=show:10&f=image';
+    }
+    return { aerial: aerial, parcel: parcel, label: label, source: source, halfMeters: h };
+  }
+  function lidarOverlayHtml(addr, lat, lng, half, mode) {
+    mode = mode === 'terrain' ? 'terrain' : 'structures';
+    var h = Number(half) || (mode === 'structures' ? 140 : 280);
+    var frame, caption, sub;
+    if (mode === 'structures') {
+      var sv = structuresView(lat, lng, h);
+      if (!sv) return lidarErrorHtml(addr);
+      h = sv.halfMeters;
+      frame = '<img data-lidar-img="1" src="' + escHtml(sv.aerial) + '" alt="Aerial view with structures" '
+        + 'onerror="ccImagery.lidarImgError(this)" '
+        + 'style="width:min(94vw,76vh,900px);aspect-ratio:1;object-fit:cover;border-radius:12px;display:block;background:#222">'
+        + (sv.parcel ? '<img data-parcel-overlay="1" src="' + escHtml(sv.parcel) + '" alt="" '
+          + 'onerror="this.style.display=\'none\'" '
+          + 'style="position:absolute;inset:0;width:100%;height:100%;border-radius:12px;pointer-events:none">' : '');
+      caption = 'Structures — ' + sv.label + (sv.parcel ? ' + parcel lines' : '');
+      sub = (sv.parcel ? 'Roofs + parcel boundaries. ' : 'Roofs visible; no verified parcel overlay for this county yet. ')
+        + 'Pin = this property.';
+    } else {
+      var link = lidarUrl(lat, lng, h);
+      if (!link) return lidarErrorHtml(addr);
+      h = link.halfMeters;
+      frame = '<img data-lidar-img="1" src="' + escHtml(link.url) + '" alt="LiDAR hillshade" '
+        + 'onerror="ccImagery.lidarImgError(this)" '
+        + 'style="width:min(94vw,900px);max-height:76vh;object-fit:contain;border-radius:12px;display:block;background:#222">';
+      caption = 'LiDAR hillshade — ' + link.label;
+      sub = 'Bare-earth LiDAR — terrain only, not condition. Pin = this property.';
+    }
+    var btn = 'padding:8px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:13px;font-weight:700;cursor:pointer';
     return (addr ? '<div style="color:#fff;font-size:15px;font-weight:700;margin-bottom:10px">📍 ' + escHtml(addr) + '</div>' : '')
-      + '<div style="position:relative;max-width:94vw" data-lidar-frame="1">'
-      + '<img data-lidar-img="1" src="' + escHtml(link.url) + '" alt="LiDAR hillshade" '
-      + 'onerror="ccImagery.lidarImgError(this)" '
-      + 'style="width:min(94vw,900px);max-height:76vh;object-fit:contain;border-radius:12px;display:block;background:#222">'
-      + '<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);font-size:34px;line-height:1;text-shadow:0 1px 4px rgba(0,0,0,.8)">📍</div>'
+      + '<div style="position:relative;max-width:94vw" data-lidar-frame="1" data-lidar-mode="' + mode + '">'
+      + frame
+      + '<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);font-size:34px;line-height:1;text-shadow:0 1px 4px rgba(0,0,0,.8);pointer-events:none">📍</div>'
       + '</div>'
-      + '<div style="color:#fff;margin-top:10px;font-size:13px;font-weight:700">LiDAR hillshade — ' + escHtml(link.label) + '</div>'
-      + '<div style="color:rgba(255,255,255,.65);margin-top:4px;font-size:12px">Bare-earth LiDAR — terrain only, not condition. Pin = this property.</div>'
-      + '<div style="margin-top:12px;display:flex;gap:8px;align-items:center">'
-      + '<button type="button" data-lidar-zoom="-1" onclick="event.stopPropagation();return ccImagery.lidarZoom(this,-1)" style="padding:8px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:16px;font-weight:700;cursor:pointer">−</button>'
-      + '<span data-lidar-half-label="1" style="color:rgba(255,255,255,.75);font-size:12px">' + link.halfMeters + ' m view</span>'
-      + '<button type="button" data-lidar-zoom="1" onclick="event.stopPropagation();return ccImagery.lidarZoom(this,1)" style="padding:8px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:16px;font-weight:700;cursor:pointer">+</button>'
-      + '<button type="button" data-lidar-close="1" style="padding:8px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:13px;font-weight:700;cursor:pointer">Close</button>'
+      + '<div style="color:#fff;margin-top:10px;font-size:13px;font-weight:700">' + escHtml(caption) + '</div>'
+      + '<div style="color:rgba(255,255,255,.65);margin-top:4px;font-size:12px">' + escHtml(sub) + '</div>'
+      + '<div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center">'
+      + '<button type="button" data-lidar-mode-btn="structures" onclick="event.stopPropagation();return ccImagery.lidarMode(this,\'structures\')" style="' + btn + (mode === 'structures' ? ';background:rgba(255,255,255,.25)' : '') + '">🏠 Structures</button>'
+      + '<button type="button" data-lidar-mode-btn="terrain" onclick="event.stopPropagation();return ccImagery.lidarMode(this,\'terrain\')" style="' + btn + (mode === 'terrain' ? ';background:rgba(255,255,255,.25)' : '') + '">⛰️ Terrain (LiDAR)</button>'
+      + '<button type="button" data-lidar-zoom="-1" onclick="event.stopPropagation();return ccImagery.lidarZoom(this,-1)" style="' + btn + ';font-size:16px">−</button>'
+      + '<span data-lidar-half-label="1" style="color:rgba(255,255,255,.75);font-size:12px">' + h + ' m view</span>'
+      + '<button type="button" data-lidar-zoom="1" onclick="event.stopPropagation();return ccImagery.lidarZoom(this,1)" style="' + btn + ';font-size:16px">+</button>'
+      + '<button type="button" data-lidar-close="1" style="' + btn + '">Close</button>'
       + '</div>';
   }
   function openLidar(el) {
@@ -780,7 +848,7 @@
       var lat = el && el.getAttribute('data-lidar-lat');
       var lng = el && el.getAttribute('data-lidar-lng');
       var addr = el && el.getAttribute('data-lidar-address');
-      if (!lidarUrl(lat, lng, 280) || typeof document === 'undefined') return true;
+      if (!structuresView(lat, lng, 140) || typeof document === 'undefined') return true;
       var old = document.getElementById('ccLidarFull');
       if (old) old.remove();
       var ov = document.createElement('div');
@@ -788,15 +856,28 @@
       ov.setAttribute('data-lidar-lat', lat);
       ov.setAttribute('data-lidar-lng', lng);
       ov.setAttribute('data-lidar-address', addr || '');
-      ov.setAttribute('data-lidar-half', '280');
-      ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:99999;display:flex;align-items:center;justify-content:center;flex-direction:column;padding:16px';
-      ov.innerHTML = lidarOverlayHtml(addr, lat, lng, 280);
+      ov.setAttribute('data-lidar-half', '140');
+      ov.setAttribute('data-lidar-mode', 'structures');
+      ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:99999;display:flex;align-items:center;justify-content:center;flex-direction:column;padding:16px;overflow:auto';
+      ov.innerHTML = lidarOverlayHtml(addr, lat, lng, 140, 'structures');
       ov.addEventListener('click', function (ev) {
         if (ev.target === ov || (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-lidar-close'))) ov.remove();
       });
       document.body.appendChild(ov);
       return false;
     } catch (e) { return true; }
+  }
+  function lidarMode(btn, mode) {
+    try {
+      var ov = document.getElementById('ccLidarFull');
+      if (!ov) return false;
+      mode = mode === 'terrain' ? 'terrain' : 'structures';
+      ov.setAttribute('data-lidar-mode', mode);
+      ov.innerHTML = lidarOverlayHtml(ov.getAttribute('data-lidar-address'),
+        ov.getAttribute('data-lidar-lat'), ov.getAttribute('data-lidar-lng'),
+        ov.getAttribute('data-lidar-half'), mode);
+      return false;
+    } catch (e) { return false; }
   }
   function lidarZoom(btn, dir) {
     try {
@@ -806,7 +887,7 @@
       var addr = ov.getAttribute('data-lidar-address');
       var half = lidarZoomHalf(ov.getAttribute('data-lidar-half'), dir);
       ov.setAttribute('data-lidar-half', String(half));
-      ov.innerHTML = lidarOverlayHtml(addr, lat, lng, half);
+      ov.innerHTML = lidarOverlayHtml(addr, lat, lng, half, ov.getAttribute('data-lidar-mode'));
       return false;
     } catch (e) { return false; }
   }
@@ -827,7 +908,7 @@
       ov.innerHTML = (addr ? '<div style="color:#fff;font-size:15px;font-weight:700;margin-bottom:10px">📍 ' + escHtml(addr) + '</div>' : '')
         + lidarErrorHtml(addr)
         + '<div style="margin-top:12px;display:flex;gap:8px">'
-        + '<button type="button" data-lidar-retry="1" onclick="event.stopPropagation();return ccImagery.lidarRetry(this)" style="padding:8px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:13px;font-weight:700;cursor:pointer">Retry LiDAR</button>'
+        + '<button type="button" data-lidar-retry="1" onclick="event.stopPropagation();return ccImagery.lidarRetry(this)" style="padding:8px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:13px;font-weight:700;cursor:pointer">Retry</button>'
         + '<button type="button" data-lidar-close="1" style="padding:8px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:13px;font-weight:700;cursor:pointer">Close</button>'
         + '</div>';
     } catch (e) { if (img) img.style.display = 'none'; }
@@ -838,7 +919,7 @@
       if (!ov) return false;
       ov.innerHTML = lidarOverlayHtml(ov.getAttribute('data-lidar-address'),
         ov.getAttribute('data-lidar-lat'), ov.getAttribute('data-lidar-lng'),
-        ov.getAttribute('data-lidar-half'));
+        ov.getAttribute('data-lidar-half'), ov.getAttribute('data-lidar-mode'));
       return false;
     } catch (e) { return false; }
   }
@@ -846,23 +927,115 @@
   /* ---------------- county GIS link-outs ------------------------------ */
   /* The county viewer covering this point, or null. Link-out only —
      no county viewer has a documented embed / redistribution right. */
-  function countyGisLink(lat, lng) {
+  function countyGisLink(lat, lng, address) {
     if (!hasCoords(lat, lng) || !isUSCoords(lat, lng)) return null;
     for (var i = 0; i < COUNTY_GIS.length; i++) {
       var g = COUNTY_GIS[i];
-      if (inBbox(lat, lng, g.bbox)) return { url: g.url, label: g.name, county: g.id };
+      if (inBbox(lat, lng, g.bbox)) {
+        /* MapIndy is an Esri Web AppBuilder app; ?find= is its documented
+           address-search parameter. It is the SECONDARY link only — the
+           primary click opens the in-CC parcel view, which is verified
+           to land on the parcel. No address -> viewer root. */
+        var find = address ? g.viewer + '?find=' + encodeURIComponent(address) : g.viewer;
+        return { url: find, label: g.name, county: g.id, inCc: true };
+      }
     }
     return null;
   }
-  /* Plain outbound link in popups, or '' when no county viewer
-     covers the point. opts.coordsOnly (ZIP centroid) renders ''
-     — a centroid's county is the ZIP's county, not the house's. */
+  /* Marion: in-CC parcel modal (aerial + parcel lines + parcel record
+     fetched by point). opts.coordsOnly (ZIP centroid) renders ''.
+     opts.address feeds the MapIndy ?find= secondary link. */
   function countyGisLinkHtml(lat, lng, opts) {
     opts = opts || {};
     if (opts.coordsOnly) return '';
-    var link = countyGisLink(lat, lng);
+    var link = countyGisLink(lat, lng, opts.address);
     if (!link) return '';
-    return '<a class="img-view-link secondary" href="' + escHtml(link.url) + '" target="_blank" rel="noopener">🏛️ ' + escHtml(link.label) + ' ↗</a>';
+    return '<a class="img-view-link secondary" href="' + escHtml(link.url) + '" target="_blank" rel="noopener"'
+      + ' data-gis-lat="' + escHtml(lat) + '" data-gis-lng="' + escHtml(lng) + '"'
+      + ' data-gis-address="' + escHtml(opts.address || '') + '"'
+      + ' onclick="return ccImagery.openCountyGis(this)">🏛️ ' + escHtml(link.label) + '</a>';
+  }
+  function countyGisOverlayHtml(addr, lat, lng, half) {
+    var sv = structuresView(lat, lng, half || 140);
+    if (!sv) return lidarErrorHtml(addr);
+    var find = addr ? COUNTY_GIS[0].viewer + '?find=' + encodeURIComponent(addr) : COUNTY_GIS[0].viewer;
+    var btn = 'padding:8px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;font-size:13px;font-weight:700;cursor:pointer';
+    return (addr ? '<div style="color:#fff;font-size:15px;font-weight:700;margin-bottom:10px">📍 ' + escHtml(addr) + '</div>' : '')
+      + '<div style="position:relative;max-width:94vw" data-gis-frame="1">'
+      + '<img data-gis-img="1" src="' + escHtml(sv.aerial) + '" alt="County aerial with parcel lines" '
+      + 'onerror="ccImagery.lidarImgError(this)" '
+      + 'style="width:min(94vw,72vh,900px);aspect-ratio:1;object-fit:cover;border-radius:12px;display:block;background:#222">'
+      + (sv.parcel ? '<img data-parcel-overlay="1" src="' + escHtml(sv.parcel) + '" alt="" '
+        + 'onerror="this.style.display=\'none\'" '
+        + 'style="position:absolute;inset:0;width:100%;height:100%;border-radius:12px;pointer-events:none">' : '')
+      + '<div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);font-size:34px;line-height:1;text-shadow:0 1px 4px rgba(0,0,0,.8);pointer-events:none">📍</div>'
+      + '</div>'
+      + '<div data-gis-parcel-info="1" style="color:#fff;margin-top:10px;font-size:13px;font-weight:700;text-align:center">Marion County parcel — loading record…</div>'
+      + '<div style="color:rgba(255,255,255,.65);margin-top:4px;font-size:12px;text-align:center">County aerial (spring 2026) + parcel lines, Marion County GIS. Pin = this property.</div>'
+      + '<div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center">'
+      + '<button type="button" data-gis-zoom="-1" onclick="event.stopPropagation();return ccImagery.countyGisZoom(this,-1)" style="' + btn + ';font-size:16px">−</button>'
+      + '<span data-gis-half-label="1" style="color:rgba(255,255,255,.75);font-size:12px">' + sv.halfMeters + ' m view</span>'
+      + '<button type="button" data-gis-zoom="1" onclick="event.stopPropagation();return ccImagery.countyGisZoom(this,1)" style="' + btn + ';font-size:16px">+</button>'
+      + '<a href="' + escHtml(find) + '" target="_blank" rel="noopener" style="' + btn + ';text-decoration:none">Open in MapIndy ↗</a>'
+      + '<button type="button" data-gis-close="1" style="' + btn + '">Close</button>'
+      + '</div>';
+  }
+  function openCountyGis(el) {
+    try {
+      var lat = el && el.getAttribute('data-gis-lat');
+      var lng = el && el.getAttribute('data-gis-lng');
+      var addr = el && el.getAttribute('data-gis-address');
+      if (!countyGisLink(lat, lng, addr) || typeof document === 'undefined') return true;
+      var old = document.getElementById('ccCountyGisFull');
+      if (old) old.remove();
+      var ov = document.createElement('div');
+      ov.id = 'ccCountyGisFull';
+      ov.setAttribute('data-gis-lat', lat);
+      ov.setAttribute('data-gis-lng', lng);
+      ov.setAttribute('data-gis-address', addr || '');
+      ov.setAttribute('data-gis-half', '140');
+      ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:99999;display:flex;align-items:center;justify-content:center;flex-direction:column;padding:16px;overflow:auto';
+      ov.innerHTML = countyGisOverlayHtml(addr, lat, lng, 140);
+      ov.addEventListener('click', function (ev) {
+        if (ev.target === ov || (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-gis-close'))) ov.remove();
+      });
+      document.body.appendChild(ov);
+      fetchParcelInfo(ov, lat, lng);
+      return false;
+    } catch (e) { return true; }
+  }
+  /* Parcel record by point (CORS-open county service, verified Dec 19).
+     Failure is honest text, never a guessed parcel. */
+  function fetchParcelInfo(ov, lat, lng) {
+    try {
+      var url = COUNTY_GIS[0].parcelQuery + '?geometry=' + encodeURIComponent(lng + ',' + lat)
+        + '&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects'
+        + '&outFields=STATEPARCELNUMBER,STNUMBER,FULL_STNAME,FULLOWNERNAME&returnGeometry=false&f=json';
+      fetch(url).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+        var info = ov.querySelector('[data-gis-parcel-info]');
+        if (!info) return;
+        var f = d && d.features && d.features[0] && d.features[0].attributes;
+        if (!f) { info.textContent = 'Marion County parcel — no parcel record at this pin'; return; }
+        info.textContent = 'Parcel ' + (f.STATEPARCELNUMBER || '—')
+          + ' · ' + ((f.STNUMBER || '') + ' ' + (f.FULL_STNAME || '')).trim()
+          + (f.FULLOWNERNAME ? ' · ' + String(f.FULLOWNERNAME).replace(/[,\s]+$/, '') : '');
+      }).catch(function () {
+        var info = ov.querySelector('[data-gis-parcel-info]');
+        if (info) info.textContent = 'Marion County parcel — record didn\'t load, parcel lines still shown';
+      });
+    } catch (e) { /* honest loading text stays */ }
+  }
+  function countyGisZoom(btn, dir) {
+    try {
+      var ov = document.getElementById('ccCountyGisFull');
+      if (!ov) return false;
+      var half = lidarZoomHalf(ov.getAttribute('data-gis-half'), dir);
+      ov.setAttribute('data-gis-half', String(half));
+      var lat = ov.getAttribute('data-gis-lat'), lng = ov.getAttribute('data-gis-lng');
+      ov.innerHTML = countyGisOverlayHtml(ov.getAttribute('data-gis-address'), lat, lng, half);
+      fetchParcelInfo(ov, lat, lng);
+      return false;
+    } catch (e) { return false; }
   }
 
   /* ---------------- street ladder: Mapillary -> KartaView ------------- */
@@ -1312,6 +1485,8 @@
     truliaUrl: truliaUrl,
     truliaLinkHtml: truliaLinkHtml,
     lidarOverlayHtml: lidarOverlayHtml,
+    lidarMode: lidarMode,
+    structuresView: structuresView,
     lidarErrorHtml: lidarErrorHtml,
     openLidar: openLidar,
     lidarZoom: lidarZoom,
@@ -1319,6 +1494,9 @@
     lidarRetry: lidarRetry,
     countyGisLink: countyGisLink,
     countyGisLinkHtml: countyGisLinkHtml,
+    countyGisOverlayHtml: countyGisOverlayHtml,
+    openCountyGis: openCountyGis,
+    countyGisZoom: countyGisZoom,
     addressLabelHtml: addressLabelHtml,
     photoChip: photoChip,
     photoChipHtml: photoChipHtml,
