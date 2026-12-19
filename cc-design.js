@@ -102,7 +102,43 @@
     if (btn) { btn.scrollIntoView({ block: 'center' }); btn.style.outline = '3px solid #00d4ff'; btn.focus(); }
   }
 
-  function init() { paintSkeletons(); bottomNav(); maybeBanner(); phoneAlertsDeepLink(); }
+
+  /* Premium collapsible navigation (Dec 19, 2026). Desktop sidebar
+     only; adds one toggle in the sidebar foot, labels become hover
+     tooltips via data-tip, choice persists. No nav behavior changes:
+     every item keeps its href / data-nav handler untouched. */
+  function navCollapse() {
+    var sidebar = document.querySelector('.sidebar');
+    if (!sidebar || document.getElementById('ccNavCollapse')) return;
+    sidebar.querySelectorAll('.nav-item').forEach(function (el) {
+      var label = (el.textContent || '').replace(/\s+/g, ' ').trim()
+        .replace(/^[^A-Za-z]+/, '').replace(/\s*\d+$/, '');
+      if (label) el.setAttribute('data-tip', label);
+    });
+    var btn = document.createElement('button');
+    btn.id = 'ccNavCollapse'; btn.type = 'button';
+    btn.setAttribute('aria-label', 'Collapse or expand navigation');
+    function paint() {
+      var on = document.body.classList.contains('cc-nav-collapsed');
+      btn.textContent = on ? '\u00bb' : '\u00ab';
+      btn.title = on ? 'Expand navigation' : 'Collapse navigation';
+    }
+    try {
+      if (localStorage.getItem('ccNavCollapsed') === '1' && window.innerWidth > 820) {
+        document.body.classList.add('cc-nav-collapsed');
+      }
+    } catch (e) {}
+    btn.onclick = function () {
+      var on = document.body.classList.toggle('cc-nav-collapsed');
+      try { localStorage.setItem('ccNavCollapsed', on ? '1' : '0'); } catch (e) {}
+      paint();
+    };
+    var foot = sidebar.querySelector('.sidebar-foot') || sidebar;
+    foot.appendChild(btn);
+    paint();
+  }
+
+  function init() { paintSkeletons(); bottomNav(); maybeBanner(); phoneAlertsDeepLink(); navCollapse(); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 

@@ -108,3 +108,172 @@ th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--cc-m
   .panes .msg{max-width:88%}
   .panes .thread-item{padding:13px 12px}
 }
+
+/* =====================================================================
+   PREMIUM ENTERPRISE LAYER — Dec 19, 2026 (Troy: Ultimate Premium
+   Visual Upgrade). One design system, every department: deep midnight
+   navy, royal-blue panels, electric cyan, white type, gray secondary,
+   green success / amber warning / red critical. Loaded LAST so it
+   re-skins page-local vars without rewriting pages. Light theme is
+   explicitly excluded — Troy's light mode stays light. Bare `button`
+   backgrounds are NEVER recolored here (county-import armed/live and
+   dialer call controls are safety states); only .btn / tabs / nav.
+   Dialer + live-call + coach keep Troy's approved colorful elite
+   look and do not load this sheet. No invented data, no layout changes
+   beyond spacing/radius/shadow — functionality untouched.
+   ===================================================================== */
+:root{
+  --cc-bg:#040b1a; --cc-bg2:#071126; --cc-panel:rgba(13,32,68,.72);
+  --cc-panel2:rgba(18,44,92,.62); --cc-line:rgba(56,130,246,.32);
+  --cc-text:#f8fafc; --cc-muted:#9db4d8; --cc-muted2:#6f87ad;
+  --cc-accent:#22d3ee; --cc-accent2:#3987ff; --cc-royal:#1d4ed8;
+  --cc-success:#16c784; --cc-amber:#f59e0b; --cc-danger:#f43f5e;
+  --cc-gold:#d6ad60; --cc-radius:16px; --cc-radius-sm:12px;
+  --cc-shadow:0 14px 38px rgba(0,0,0,.38),inset 0 1px 0 rgba(147,197,253,.14);
+  --cc-glow:0 0 22px rgba(34,211,238,.28);
+  --cc-panel-grad:linear-gradient(155deg,rgba(16,36,77,.82),rgba(7,17,38,.92));
+  --cc-font:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+}
+/* Re-map the page-local token names every department already uses. */
+html:not([data-theme="light"]){
+  --bg:#040b1a; --bg2:#071126; --panel:rgba(13,32,68,.72);
+  --panel2:rgba(18,44,92,.62); --line:rgba(56,130,246,.32);
+  --text:#f8fafc; --muted:#9db4d8; --muted2:#6f87ad;
+  --accent:#22d3ee; --accent2:#3987ff; --green:#16c784; --red:#f43f5e;
+  --amber:#f59e0b; --blue:#3987ff; --card:rgba(13,32,68,.72);
+  --ink:#f8fafc; --ink-dim:#9db4d8; --border:rgba(56,130,246,.32);
+  --good:#16c784; --warn:#f59e0b; --bad:#f43f5e; --info:#3987ff;
+  --chip:rgba(34,211,238,.13); --radius:16px;
+}
+html:not([data-theme="light"]) body{
+  background:
+    radial-gradient(ellipse 75% 45% at 18% 0%,rgba(34,211,238,.10),transparent 60%),
+    radial-gradient(ellipse 65% 50% at 88% 8%,rgba(57,135,255,.12),transparent 60%),
+    linear-gradient(180deg,#071126,#040b1a 55%,#030814);
+  background-attachment:fixed; color:var(--cc-text);
+}
+::selection{background:rgba(34,211,238,.35);color:#fff}
+*{scrollbar-width:thin;scrollbar-color:rgba(56,130,246,.55) rgba(7,17,38,.6)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:rgba(7,17,38,.6)}
+::-webkit-scrollbar-thumb{background:linear-gradient(180deg,#1d4ed8,#0e7490);border-radius:99px;border:2px solid #040b1a}
+
+/* ---- Premium navigation ---- */
+.sidebar{background:linear-gradient(180deg,rgba(7,17,38,.97),rgba(4,11,26,.97))!important;
+  border-right:1px solid var(--cc-line)!important;box-shadow:12px 0 40px rgba(0,0,0,.35);
+  transition:width .22s ease,transform .25s ease}
+.brand{border-bottom:1px solid var(--cc-line)!important}
+.brand h1{color:#fff!important;letter-spacing:.02em}
+.brand h1 span{color:var(--cc-accent)!important}
+.nav-sec{color:#7d94ba!important;letter-spacing:.14em!important;font-weight:800}
+.nav-item{border-radius:12px!important;color:#c3d4f2!important;gap:11px!important;
+  transition:background .15s ease,color .15s ease,transform .15s ease,box-shadow .15s ease!important}
+.nav-item:hover{background:rgba(34,211,238,.08)!important;color:#fff!important;transform:translateX(2px)}
+.nav-item.active{background:linear-gradient(90deg,rgba(34,211,238,.30),rgba(57,135,255,.18))!important;
+  color:#fff!important;box-shadow:inset 0 0 0 1px rgba(34,211,238,.55),0 0 20px rgba(34,211,238,.28)!important}
+.nav-item .ico{width:30px!important;height:30px;flex:none;display:inline-flex;align-items:center;justify-content:center;
+  border-radius:9px;background:rgba(34,211,238,.08);border:1px solid rgba(56,130,246,.28);font-size:15px!important}
+.nav-item.active .ico{background:rgba(34,211,238,.22);border-color:rgba(34,211,238,.6)}
+.nav-item .cnt{background:linear-gradient(135deg,#22d3ee,#3987ff)!important;color:#02101f!important;
+  box-shadow:0 0 12px rgba(34,211,238,.45)}
+/* Collapsible nav (cc-design.js toggle, desktop only, persisted) */
+#ccNavCollapse{margin-left:auto;flex:none;width:34px;height:34px;border-radius:10px;cursor:pointer;
+  background:rgba(34,211,238,.08);border:1px solid var(--cc-line);color:var(--cc-muted);font-size:15px}
+#ccNavCollapse:hover{color:#fff;border-color:var(--cc-accent)}
+@media(min-width:821px){
+  body.cc-nav-collapsed .sidebar{width:78px!important}
+  body.cc-nav-collapsed .main{margin-left:78px!important}
+  body.cc-nav-collapsed .brand h1,body.cc-nav-collapsed .brand small,
+  body.cc-nav-collapsed .brand-logo,body.cc-nav-collapsed .nav-sec,
+  body.cc-nav-collapsed .bp-ai,body.cc-nav-collapsed .sidebar-foot .lbl,
+  body.cc-nav-collapsed .nav-item .cnt{display:none!important}
+  body.cc-nav-collapsed .nav-item{font-size:0!important;justify-content:center;padding:8px 0!important}
+  body.cc-nav-collapsed .nav-item .ico{font-size:16px!important}
+  body.cc-nav-collapsed .nav-item{position:relative}
+  body.cc-nav-collapsed .nav-item:hover::after{content:attr(data-tip);position:absolute;left:calc(100% + 12px);
+    top:50%;transform:translateY(-50%);z-index:600;white-space:nowrap;font-size:12px;font-weight:700;color:#fff;
+    background:linear-gradient(155deg,#10244d,#071126);border:1px solid var(--cc-line);
+    border-radius:9px;padding:6px 10px;box-shadow:var(--cc-shadow)}
+}
+/* Department top navs (attorney / commander) */
+nav.top a,nav a{transition:filter .15s ease,border-color .15s ease}
+nav.top a:hover{border-color:var(--cc-accent)!important;filter:brightness(1.25)}
+button.tab{border-radius:12px!important;transition:filter .15s ease,transform .15s ease}
+button.tab:hover{filter:brightness(1.2);transform:translateX(2px)}
+button.tab.on{background:linear-gradient(90deg,#1d4ed8,#0891b2)!important;border-color:var(--cc-accent)!important;
+  box-shadow:var(--cc-glow)}
+
+/* ---- Cards, KPI, panels ---- */
+.card,.panel,.qs-card,.mkt,.bp-kpi,.bp-panel,.bp-hero,.bp-prop,.lead-card,.opp-card{
+  background:var(--cc-panel-grad)!important;border:1px solid var(--cc-line)!important;
+  border-radius:var(--cc-radius)!important;box-shadow:var(--cc-shadow)!important}
+.bp-kpi,.bp-prop,.cards .card,.lead-card{transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease}
+.bp-kpi:hover,.bp-prop:hover,.cards .card:hover,.lead-card:hover{
+  transform:translateY(-2px);border-color:rgba(34,211,238,.55)!important;
+  box-shadow:0 18px 44px rgba(0,0,0,.45),0 0 22px rgba(34,211,238,.18)!important}
+.bp-kpi .vl,.cards .num,.kpi,.big{color:#fff!important;letter-spacing:-.02em}
+.bp-kpi .lb,.cards .lbl{color:var(--cc-muted)!important}
+.sec-title{color:#fff!important;letter-spacing:.02em}
+.topbar{background:linear-gradient(135deg,rgba(11,27,58,.94),rgba(7,17,38,.92) 60%,rgba(5,13,32,.94))!important;
+  border-bottom:1px solid var(--cc-line)!important}
+.search-box{border-radius:12px!important;background:rgba(6,18,42,.85)!important;border:1px solid rgba(56,130,246,.4)!important}
+.search-box button{background:linear-gradient(90deg,#0891b2,#1d4ed8)!important;color:#fff!important;font-weight:800}
+
+/* ---- Buttons / inputs / tables / modals ---- */
+.btn,button.btn{background:linear-gradient(155deg,rgba(18,44,92,.85),rgba(10,27,56,.9));
+  border:1px solid var(--cc-line);color:var(--cc-text);border-radius:var(--cc-radius-sm)!important;
+  transition:transform .15s ease,filter .15s ease,box-shadow .15s ease}
+.btn:hover{filter:brightness(1.18);transform:translateY(-1px)}
+.btn:active{transform:translateY(0) scale(.98)}
+.btn.primary,button.act{background:linear-gradient(90deg,#22d3ee,#3987ff)!important;color:#02101f!important;
+  border:none!important;font-weight:800;box-shadow:var(--cc-glow)}
+.btn.danger{background:linear-gradient(90deg,#e11d48,#f43f5e)!important;color:#fff!important;border:none!important}
+.btn:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--cc-accent);outline-offset:2px}
+html:not([data-theme="light"]) input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+html:not([data-theme="light"]) select,html:not([data-theme="light"]) textarea{
+  background:rgba(6,18,42,.85);border:1px solid rgba(56,130,246,.4);color:var(--cc-text);
+  border-radius:var(--cc-radius-sm)!important;transition:border-color .15s ease,box-shadow .15s ease}
+html:not([data-theme="light"]) input:focus,html:not([data-theme="light"]) select:focus,
+html:not([data-theme="light"]) textarea:focus{outline:none;border-color:var(--cc-accent);
+  box-shadow:0 0 0 3px rgba(34,211,238,.22)}
+input::placeholder,textarea::placeholder{color:var(--cc-muted2)}
+th{color:var(--cc-muted)!important;border-bottom:1px solid var(--cc-line)}
+td{border-bottom:1px solid rgba(56,130,246,.16)}
+tbody tr{transition:background .12s ease}
+tbody tr:hover{background:rgba(34,211,238,.05)}
+.modal-overlay{background:rgba(2,6,17,.72)!important;backdrop-filter:blur(6px)}
+.modal,.dropdown-menu{background:var(--cc-panel-grad)!important;border:1px solid var(--cc-line)!important;
+  border-radius:var(--cc-radius)!important;box-shadow:0 24px 60px rgba(0,0,0,.55)!important}
+.badge{border:1px solid var(--cc-line)}
+/* Status colors — success / warning / critical, everywhere */
+.ok,.success,.good{color:var(--cc-success)}
+.warning{color:var(--cc-amber)} /* .warn left alone: attorney warning box skin */
+.hot,.danger,.bad,.error{color:var(--cc-danger)}
+/* Toasts / alerts keep their page logic; only the skin is premium */
+[class*="toast"],[class*="alert-box"]{border-radius:12px!important;border:1px solid var(--cc-line)!important;
+  box-shadow:var(--cc-shadow)!important;background:var(--cc-panel-grad)!important;color:var(--cc-text)!important}
+
+/* ---- Charts: real data only, premium skin ---- */
+#bpChart polyline{stroke:var(--cc-accent)!important;filter:drop-shadow(0 0 6px rgba(34,211,238,.55))}
+.bp-bar i{background:linear-gradient(90deg,#22d3ee,#3987ff)!important}
+.bp-step.on{background:rgba(34,211,238,.2)!important;border-color:var(--cc-accent)!important}
+.progress i{background:linear-gradient(90deg,#16c784,#22d3ee)!important}
+/* Conversations: outbound royal-blue (was orange), inbound navy glass */
+.panes .msg.out{background:linear-gradient(135deg,#1d4ed8,#0891b2)!important;color:#fff!important;
+  box-shadow:0 6px 18px rgba(29,78,216,.35)}
+.panes .thread-item.active{background:rgba(34,211,238,.10)!important;box-shadow:inset 3px 0 0 var(--cc-accent)!important}
+
+/* ---- Motion: subtle, never excessive ---- */
+@keyframes ccPageIn{from{opacity:0}to{opacity:1}} /* opacity only: transform would trap fixed modals */
+.content>*,main>*{animation:ccPageIn .25s ease both}
+@media(prefers-reduced-motion:reduce){
+  .content>*,main>*{animation:none}
+  .nav-item,.btn,.bp-kpi,.bp-prop,.cards .card,.lead-card{transition:none}
+  .nav-item:hover,.btn:hover,.bp-kpi:hover,.bp-prop:hover{transform:none}
+}
+/* Phone: same system, thumb-first (existing bottom nav reskinned) */
+@media(max-width:820px){
+  #ccBottomNav{background:rgba(4,11,26,.96)!important;border-top:1px solid var(--cc-line)!important}
+  #ccBottomNav a.on{color:var(--cc-accent)!important;background:rgba(34,211,238,.12)!important}
+  .content{padding:14px!important}
+}

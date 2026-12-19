@@ -840,6 +840,12 @@ const REJECTION_PATTERNS = [
   /\b(i'?m|i am|we'?re|we are)\s+renting\s+(it|this|the house|the property)?\s*out\b/i,
   /\brenting\s+(it|this)\s+out\b/i,
   /\bnot interested\b/i,
+  // Dec 19, 2026 (MARIA LANGSTON, Indianapolis): bare "No interest"
+  // was not DND-sealed — family had "not interested" but not the
+  // noun form. "No/zero interest" seals; finance talk ("no interest
+  // rate/loan/payment") stays live. Conditional firm-price carve-out
+  // ("no interest unless 300k") already handled above.
+  /\b(no|zero) interest\b(?!\s+(rate|rates|loan|mortgage|payment|payments|charge|charges)\b)/i,
   /\bnot any ?time soon\b/i,              // Nov 6, Johnny Wynne: "Not anytime soon. We love it too!" drew a reply — a soft rejection is still a rejection
   /\bno thanks?\b/i,
   /\bno thank you\b/i,
@@ -2422,7 +2428,6 @@ const ADDRESS_QUESTION_PATTERNS = [
   /\b(your|company|office|business) address\b/,
   /\bwhere (are|is) (you|yall|you guys|your (company|office|business)) (located|based|at)?\b/,
   /\bwhere (is|are) your (office|company|business)\b/,
-  /\bare (you|yall|you guys) local\b/,
   /\bdo you have (an? )?(office|location|address)\b/,
   /\bwhat (city|town|state) are you (in|from|based)\b/,
 ];
@@ -2434,6 +2439,26 @@ function detectAddressQuestion(rawText) {
   if (/\b(come|go|stop|swing) (by |over )?(to )?(my|our|the) (house|home|place)\b/.test(text)) return false;
   if (/\bwhere is (the|that|this) (house|property|place|lot)\b/.test(text)) return false;
   return ADDRESS_QUESTION_PATTERNS.some((re) => re.test(text));
+}
+
+// Dec 19, 2026 (Troy): "Are you local?" is NOT an address question —
+// answer local presence honestly, NO company name / website unless
+// the seller asked for address/site. Honest: we buy in their market
+// and close through local title, but Amber/Troy are not based in
+// town — never claim a local office/team we don't have.
+const LOCAL_QUESTION_PATTERNS = [
+  /\bare (you|yall|you guys) (local|from (around )?here|in town|based (here|locally))\b/,
+  /\bis (this|that) (a )?local (company|business|number)\b/,
+  /\b(local company|based locally|from around here)\b/,
+  /\bdo you (live|work) (here|locally|in town|around here)\b/,
+];
+const LOCAL_PRESENCE_TEXT = "We buy houses in your area and close through a local title company, but I'm not based right there in town.";
+function detectLocalQuestion(rawText) {
+  const text = normalize(rawText);
+  if (/\b(stop|unsubscribe|remove me|do not text|dont text|leave me alone)\b/.test(text)) return false;
+  // Address/site asked in same breath -> address branch owns it.
+  if (detectAddressQuestion(rawText)) return false;
+  return LOCAL_QUESTION_PATTERNS.some((re) => re.test(text));
 }
 
 
@@ -2667,6 +2692,8 @@ module.exports = {
   detectWholesalerQuestion,
   detectAddressQuestion,
   COMPANY_WEBSITE_TEXT,
+  detectLocalQuestion,
+  LOCAL_PRESENCE_TEXT,
   isContractorServiceRequest,
   threadHasContractorIntent,
   isInPersonServiceConfirmation,

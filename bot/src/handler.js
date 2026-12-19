@@ -81,7 +81,7 @@
  */
 'use strict';
 
-const { classifyInbound, isOptOut, isHardOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, isConditionalFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, isNamedPriceAsk, sellerEngagedQualify, sellerAsksCall, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, closingAlreadySent, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, detectAddressQuestion, COMPANY_WEBSITE_TEXT, establishedListedSeal, isDeceased, CONDOLENCE_TEXT, condolenceAlreadySent, threadHasContractorIntent, isInPersonServiceConfirmation, hasExplicitSellingIntent, CONTRACTOR_CLOSE_TEXT, contractorCloseAlreadySent } = require('./guards');
+const { classifyInbound, isOptOut, isHardOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, isConditionalFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, isNamedPriceAsk, sellerEngagedQualify, sellerAsksCall, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, closingAlreadySent, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, detectAddressQuestion, COMPANY_WEBSITE_TEXT, detectLocalQuestion, LOCAL_PRESENCE_TEXT, establishedListedSeal, isDeceased, CONDOLENCE_TEXT, condolenceAlreadySent, threadHasContractorIntent, isInPersonServiceConfirmation, hasExplicitSellingIntent, CONTRACTOR_CLOSE_TEXT, contractorCloseAlreadySent } = require('./guards');
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
@@ -2179,6 +2179,24 @@ function createHandler(deps) {
       return respond(200, 'qualify-first', { category: 'qualify-first' });
     }
 
+
+    // 8.664 — ARE-YOU-LOCAL (Dec 19, 2026, Troy): honest local
+    // presence, NO company/website unless address/site asked
+    // (address branch below owns that). Never claim local office.
+    if (detectLocalQuestion(inboundText)) {
+      const street = String(propertyAddress || '').split(',')[0].trim();
+      const localText = street
+        ? `${LOCAL_PRESENCE_TEXT} What's got you thinking about selling ${street}?`
+        : LOCAL_PRESENCE_TEXT;
+      try {
+        await hl.sendSms({ contactId: evt.contactId, conversationId, message: localText, fromNumber: replyFromNumber, replyTo: inboundId });
+      } catch (e) {
+        log(`send failed for ${evt.contactId}: ${e.message}`);
+        return respond(200, 'send-failed');
+      }
+      log(`outcome=local-answer action=local-answer booked=false moved=false cancelled=false`);
+      return respond(200, 'local-answer', { category: 'local-presence' });
+    }
 
     // 8.665 — ADDRESS / LOCATION / VISIT-US (Dec 12, 2026, Troy
     // 1:40 PM, Edith 642 Second St "How about I go to your house?"

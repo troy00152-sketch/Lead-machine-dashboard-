@@ -16,8 +16,6 @@ const YES = [
   'What is your address?',
   'where are you located',
   'Where are you located?',
-  'are you local',
-  'Are you local?',
   'can I come to your office',
   'Can I come by your office?',
   'where is your office',
@@ -32,6 +30,8 @@ for (const body of YES) {
   t(`address question: "${body}"`, () => assert.equal(g.detectAddressQuestion(body), true, body));
 }
 const NO = [
+  'are you local', // Dec 19: local-presence branch, no company/site
+  'Are you local?',
   'come to my house',
   'you can come by my house anytime',
   'stop by the house tomorrow',

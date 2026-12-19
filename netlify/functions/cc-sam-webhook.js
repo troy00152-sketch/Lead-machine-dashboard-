@@ -172,6 +172,7 @@ const VOICE_SEAL_PATTERNS = [
   [/\b(?:i'?m|i am|we'?re|we are|they'?re|he'?s|she'?s|owner is|seller is) not (?:selling|interested in selling)\b/i, 'not-selling'],
   [/\bnot interested in selling\b/i, 'not-selling'],
   [/\bno (?:interest|intention) in selling\b/i, 'not-selling'],
+  [/\b(?:no|zero) interest\b(?!\s+(?:rate|rates|loan|mortgage|payment|payments)\b)/i, 'not-selling'], // Dec 19 Maria Langston bare "No interest"
   // don't call again — seller first person
   [/\b(?:do not|don'?t|never) call (?:me|us|this number|again)\b/i, 'do-not-call'],
   [/\bstop calling\b/i, 'do-not-call'],
