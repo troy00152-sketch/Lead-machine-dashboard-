@@ -417,7 +417,7 @@ function applySignature(doc, input, nowIso) {
   const signedDate = todayET(nowIso); // auto-filled, signer never types it
   const signatureDataUrl = String(o.signatureDataUrl || '');
   if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(signatureDataUrl) || signatureDataUrl.length > 450000) {
-    return { ok: false, status: 400, error: 'Draw your signature in the signature box.' };
+    return { ok: false, status: 400, error: 'Signature could not be captured — tap Sign again. Nothing to draw or type.' };
   }
   signer.status = 'signed';
   signer.typedName = typedName;
