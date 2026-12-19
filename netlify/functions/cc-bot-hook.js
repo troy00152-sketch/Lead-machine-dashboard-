@@ -181,7 +181,7 @@ function optOutKeyword(body) {
   const PERSON = '(mom|dad|mother|father|husband|wife|brother|sister|son|daughter|grandmother|grandfather|grandma|grandpa|aunt|uncle|owner|parent|parents|spouse)';
   const strong = [
     /\bdeceased\b/,
-    /\bpassed away\b/,
+    /\bpass(ed)? away\b/,
     new RegExp('\\b(my|the|our|his|her|their) ' + PERSON + ' (has |have |had )?(passed( away| on)?|died|is dead|is deceased)\\b'),
     new RegExp('\\b' + PERSON + ' (has |have |had )?(passed( away| on)?|died)\\b'),
     /\b(he'?s|she'?s|they'?re|he is|she is) dead\b/,

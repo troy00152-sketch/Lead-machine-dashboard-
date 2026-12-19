@@ -402,6 +402,16 @@
      thread is disabled AND visibly grey (Harriett Lucas: buttons
      stayed green/blue clickable-looking under the DNC banner). */
   .btn.dnd-call-off,.btn.dnd-call-off:disabled{background:var(--panel2);color:var(--muted2);border-color:var(--line);opacity:.55;cursor:not-allowed;box-shadow:none}
+  /* Dec 19 Troy: he could not even see where to type the number.
+     Big visible manual-number field FIRST in the opened dialer. */
+  #dialerPod .dial-bar{display:grid;grid-template-columns:1fr auto auto auto;gap:8px;align-items:center;background:linear-gradient(160deg,rgba(22,199,132,.22),rgba(214,173,96,.14));border:2px solid rgba(74,222,128,.65);border-radius:16px;padding:12px;box-shadow:0 0 22px rgba(22,199,132,.3)}
+  #dialerPod .dial-bar .lbl[for=dialNumber]{grid-column:1/-1;font-size:17px;font-weight:900;color:#a7f3d0;margin:0}
+  #dialNumber{grid-column:1/-1;width:100%;box-sizing:border-box;font-size:30px!important;font-weight:900;letter-spacing:.06em;text-align:center;padding:14px 10px;border:2px solid #d6ad60;border-radius:14px;background:rgba(2,20,12,.92);color:#ecfdf5}
+  #dialNumber::placeholder{color:#6ee7b7;opacity:.75;font-size:24px}
+  #dialFromRow{display:flex;gap:6px;align-items:center;min-width:0}
+  #dialCallBtn{font-size:17px;font-weight:900;padding:12px 20px}
+  #dialCallBtn.dial-ready{background:linear-gradient(135deg,#16c784,#65a30d 55%,#d6ad60);border-color:#d6ad60;color:#fff;box-shadow:0 0 18px rgba(22,199,132,.65),0 0 10px rgba(214,173,96,.5);opacity:1}
+  #dialFromNote{color:#fbbf24;font-weight:700;margin-top:6px}
   /* ---- Dec 2, 2026 — Messages-bigger fix (Troy, live: the messages
      area is too small to read — at 1440x900 it held 68px and zero
      whole bubbles; at 1512x982, 167px and one). The thread head
@@ -952,11 +962,13 @@
       <div id="dialerPod" class="dialer-pod dialer-drop hidden">
         <div class="dialer-drop-head"><strong>📞 Single-Line Dialer</strong><button type="button" id="dialerDropClose">✕ Close</button></div>
         <div class="dial-bar">
-          <label class="lbl" for="dialNumber">Call</label>
-          <input class="field" id="dialNumber" type="tel" placeholder="(555) 123-4567" autocomplete="off">
+          <label class="lbl" for="dialNumber">☎️ Type number to call</label>
+          <input class="field" id="dialNumber" type="tel" inputmode="tel" placeholder="Type number here — (555) 123-4567" autocomplete="off" aria-label="Type number to call">
           <span id="dialFromRow"><label class="lbl" for="dialFrom" style="margin-bottom:0">From</label>
           <select class="field" id="dialFrom" aria-label="Call from"></select></span>
           <button class="btn small primary" id="dialCallBtn" type="button" disabled>📞 Call</button>
+          <button class="btn small" id="dialBackspaceBtn" type="button" title="Delete last digit" aria-label="Delete last digit">⌫</button>
+          <button class="btn small" id="dialClearBtn" type="button" title="Clear number">Clear</button>
           <button class="btn small" id="dialKeypadToggle" type="button" title="Show keypad" aria-expanded="false">⌨️ Keypad</button>
         </div>
         <!-- Dec 2, 2026 — messages-room round 2: the ONE audio pair
@@ -965,6 +977,7 @@
              to live in the thread head, with a duplicate pair here in
              the pod; both are gone, one pair in the pod, so the head's
              action row fits one line and the messages gain ~26px. -->
+        <div class="note" id="dialFromNote" hidden></div>
         <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
           <button class="btn small" id="audioBtn" type="button">🎧 Connect audio</button>
           <span class="note" id="audioStatus">Audio not connected yet.</span>
@@ -7802,25 +7815,58 @@ function dialDigits() {
 function callDndOn() {
   return !!(state.selectedThread && state.selectedDnd && state.selectedDnd.channels && state.selectedDnd.channels.call);
 }
+function dialTargetDigitsOf(phone) {
+  var d = String(phone || '').replace(/\D/g, '');
+  if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+  return d;
+}
+function dialTargetDigits() { return dialTargetDigitsOf(document.getElementById('dialNumber') && document.getElementById('dialNumber').value); }
+function dialFromDigits() {
+  var sel = document.getElementById('dialFrom');
+  return dialTargetDigitsOf(sel && sel.value);
+}
+/* Dec 19, 2026 — Troy: manual number not in the system, Call greyed
+   out, could not see where to type. The open thread's DND seal only
+   seals THAT contact's number: a different typed/keypad number must
+   dial. Pod Call lights gold/green on a valid 10-digit target + a
+   Calling-From pick; missing Calling-From is shown, never silent. */
 function refreshDialButtons() {
   var cb = document.getElementById('callBtn');
   var db = document.getElementById('dialCallBtn');
   var dialing = !!callState.dialing;
   var active = !!callState.active;
   var sealed = callDndOn() && !active;
-  [cb, db].forEach(function (b) {
-    if (!b) return;
-    if (b.classList && b.classList.toggle) b.classList.toggle('dnd-call-off', sealed);
-    if (sealed) { if (b.setAttribute) b.setAttribute('aria-disabled', 'true'); b.title = 'DND is enabled for Calls & Voicemails'; }
-    else if (b.removeAttribute) b.removeAttribute('aria-disabled');
-  });
+  var target = dialTargetDigits();
+  var targetSealed = sealed && !!target && target === dialTargetDigitsOf(state.selectedThread && state.selectedThread.phone);
+  var validTarget = target.length === 10;
+  var hasFrom = dialFromDigits().length === 10;
+  var note = document.getElementById('dialFromNote');
+  if (note) {
+    var showNote = !active && !hasFrom;
+    note.hidden = !showNote;
+    if (showNote) note.textContent = '⚠️ Calling-From number required — pick one above before calling.';
+  }
   if (cb) {
+    if (cb.classList && cb.classList.toggle) cb.classList.toggle('dnd-call-off', sealed);
+    if (sealed) { if (cb.setAttribute) cb.setAttribute('aria-disabled', 'true'); cb.title = 'DND is enabled for Calls & Voicemails'; }
+    else if (cb.removeAttribute) cb.removeAttribute('aria-disabled');
     cb.disabled = dialing || sealed;
     if (!sealed && state.selectedThread) cb.title = 'Call ' + fmtPhone(state.selectedThread.phone);
   }
   if (db) {
-    db.disabled = sealed ? true : (dialing ? true : (active ? false : dialDigits().length < 7));
-    if (!sealed) db.title = active ? 'End call' : 'Call';
+    var ready = !active && !dialing && validTarget && hasFrom && !targetSealed;
+    db.disabled = active ? false : !ready;
+    if (db.classList && db.classList.toggle) {
+      db.classList.toggle('dnd-call-off', targetSealed);
+      db.classList.toggle('dial-ready', ready);
+    }
+    if (targetSealed) { if (db.setAttribute) db.setAttribute('aria-disabled', 'true'); }
+    else if (db.removeAttribute) db.removeAttribute('aria-disabled');
+    db.title = active ? 'End call'
+      : targetSealed ? 'DND is enabled for Calls & Voicemails for this number'
+      : !validTarget ? 'Type a 10-digit number to call'
+      : !hasFrom ? 'Pick a Calling-From number first'
+      : 'Call ' + fmtPhone(target);
   }
 }
 function finishCallUI(kind) {
@@ -8293,13 +8339,18 @@ async function onCallClick() {
 async function onDialCallClick() {
   __primeRemoteAudio(); /* Dec 15: unlock playout inside the tap gesture, before any await */
   if (callState.active) { await endCurrentCall(); return; }
-  if (callDndOn()) { toast('DND is enabled for Calls & Voicemails — this contact is sealed. Unblock to call.'); return; }
   // Dec 4, 2026 — standalone dialer: no selectedThread gate. The pod
   // dials whatever is typed (startCall falls back to state.market).
+  // Dec 19, 2026 — thread DND blocks only that contact's own number;
+  // a different manual number dials freely.
   var phone = document.getElementById('dialNumber').value.trim();
-  if (!phone) { toast('Enter a number to call.'); return; }
+  if (dialTargetDigits().length !== 10) { toast('Type a 10-digit number to call.'); refreshDialButtons(); return; }
+  if (callDndOn() && dialTargetDigits() === dialTargetDigitsOf(state.selectedThread && state.selectedThread.phone)) {
+    toast('DND is enabled for Calls & Voicemails — this contact is sealed. Unblock to call.'); return;
+  }
   var fromSel = document.getElementById('dialFrom');
-  var from = (fromSel && !fromSel.classList.contains('hidden')) ? fromSel.value : null;
+  var from = fromSel ? fromSel.value : null;
+  if (dialFromDigits().length !== 10) { toast('Pick a Calling-From number first.'); refreshDialButtons(); return; }
   await startCall(phone, from);
 }
 
@@ -8458,11 +8509,13 @@ function renderDialFrom() {
   // Rebuild only when the option set changes, so a 30s refresh never
   // clobbers a "Call from" pick the user already made.
   var sig = opts.map(function (o) { return o.value; }).join('|');
-  if (sig === dialFromSig) return;
+  if (sig === dialFromSig) { refreshDialButtons(); return; }
   dialFromSig = sig;
   if (!opts.length) {
-    sel.innerHTML = '';
-    if (row) row.classList.add('hidden');
+    // Dec 19, 2026 — never hide a missing Calling-From.
+    sel.innerHTML = '<option value="">No Calling-From number available</option>';
+    if (row) row.classList.remove('hidden');
+    refreshDialButtons();
     return;
   }
   if (row) row.classList.remove('hidden');
@@ -8470,6 +8523,7 @@ function renderDialFrom() {
     return '<option value="' + esc(o.value) + '"' + (o.title ? ' title="' + esc(o.title) + '"' : '') + '>' + esc(o.label) + '</option>';
   }).join('');
   applyDialFromDefault();
+  refreshDialButtons();
 }
 function applyDialFromDefault() {
   var sel = document.getElementById('dialFrom');
@@ -8552,6 +8606,18 @@ function dialKeypadPress(key) {
       if (typeof callState.agentCall.dtmf === 'function') callState.agentCall.dtmf(key);
     } catch (e) { /* DTMF is best-effort — the digit still landed in the box */ }
   }
+}
+/* Dec 19, 2026 — manual dial editing: backspace/clear re-evaluate
+   Call both ways (ready -> grey, grey -> ready). */
+function dialBackspace() {
+  var input = document.getElementById('dialNumber');
+  if (input) input.value = String(input.value || '').slice(0, -1);
+  refreshDialButtons();
+}
+function dialClear() {
+  var input = document.getElementById('dialNumber');
+  if (input) input.value = '';
+  refreshDialButtons();
 }
 async function sendNewThread() {
   var phoneEl = document.getElementById('newPhone');
@@ -9596,6 +9662,9 @@ function init() {
   // enables the pod Call button the moment the box holds a dialable
   // number (7+ digits), with or without a thread selected.
   document.getElementById('dialNumber').addEventListener('input', function () { refreshDialButtons(); });
+  document.getElementById('dialFrom').addEventListener('change', function () { refreshDialButtons(); });
+  document.getElementById('dialBackspaceBtn').addEventListener('click', dialBackspace);
+  document.getElementById('dialClearBtn').addEventListener('click', dialClear);
   // Dec 2, 2026 — Mac Conversations fix: the keypad drawer toggle.
   document.getElementById('dialKeypadToggle').addEventListener('click', function () {
     setDialKeypad(!state.dialKeypadOpen);

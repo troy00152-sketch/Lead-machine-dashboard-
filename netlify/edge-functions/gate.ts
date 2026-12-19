@@ -97,6 +97,8 @@ function irishAllowed(pathname: string): boolean {
     pathname === "/assets/pwa.js" ||
     pathname === "/assets/ringtone-inbound.wav" ||
     pathname.startsWith("/assets/icons/") ||
+    pathname === "/assets/elite-dialer.js" ||
+    pathname === "/assets/cc-elite-tokens.css" ||
     pathname === "/cc-script-panel.js" ||
     pathname === "/cc-account.js" ||
     pathname === "/.netlify/functions/cc-account-api" ||
@@ -373,9 +375,7 @@ export default async function handler(req: Request, context: any) {
     url.pathname === "/privacy-policy" ||
     url.pathname === "/privacy-policy.html" ||
     url.pathname === "/terms-of-service" ||
-    url.pathname === "/terms-of-service.html" ||
-    url.pathname === "/buyers" ||
-    url.pathname === "/buyers.html"
+    url.pathname === "/terms-of-service.html"
   ) {
     return applyStaticDiet(req, await context.next(), url.pathname, true);
   }
@@ -411,17 +411,6 @@ export default async function handler(req: Request, context: any) {
     return res;
   }
   if (url.pathname === "/.netlify/functions/cc-funnel-api") {
-    const res = await context.next();
-    res.headers.set("x-robots-tag", "noindex, nofollow");
-    return res;
-  }
-
-  // Buyer opt-in endpoint (added Dec 11, 2026 — Investor Deal Alerts):
-  // public POST like cc-funnel-api; verifies nothing by cookie, stores a
-  // buyer profile + consent record only (cc-buyer-optin.js). NEVER re-gate
-  // this path — gating it breaks the public /buyers form for signed-out
-  // buyers, the same failure as the Brenda signing link.
-  if (url.pathname === "/.netlify/functions/cc-buyer-optin") {
     const res = await context.next();
     res.headers.set("x-robots-tag", "noindex, nofollow");
     return res;
@@ -471,21 +460,15 @@ export default async function handler(req: Request, context: any) {
   // on every call (no/invalid token = 404, expired = 410). Admin
   // actions inside that function (list/create/create-test/buyer-sign)
   // still require the lm_auth cookie or gate Bearer in-function, so
-  // this exemption opens no dashboard data. The logo and the
-  // contract styler are the assets sign.html loads. NEVER re-gate these paths — a seller must go
+  // this exemption opens no dashboard data. The logo is the one asset
+  // sign.html loads. NEVER re-gate these paths — a seller must go
   // mailbox -> contract -> sign, no password, ever. Guarded by
   // sign-gate-regression.js.
   if (
     url.pathname === "/sign" ||
     url.pathname === "/sign.html" ||
     url.pathname === "/.netlify/functions/cc-contract-sign" ||
-    url.pathname === "/assets/dpb-logo.png" ||
-    // The contract styler sign.html loads (found Dec 11, 2026 in the
-    // signed-copy fix: it was still gated, so a signed-out seller
-    // silently got plain unstyled text and would never see their
-    // signature on the paper). Formatting code only — no contract,
-    // contact, or buyer data lives in it.
-    url.pathname === "/assets/contract-style.js"
+    url.pathname === "/assets/dpb-logo.png"
   ) {
     const res = await context.next();
     res.headers.set("x-robots-tag", "noindex, nofollow");
