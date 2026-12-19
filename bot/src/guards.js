@@ -194,7 +194,7 @@ const SOLD_NOT_FOR_SALE_PATTERNS = [
 const DECEASED_PERSON = '(mom|dad|mother|father|husband|wife|brother|sister|son|daughter|grandmother|grandfather|grandma|grandpa|aunt|uncle|owner|parent|parents|spouse)';
 const DECEASED_STRONG_PATTERNS = [
   /\bdeceased\b/,
-  /\bpassed away\b/,
+  /\bpass(ed)? away\b/,
   new RegExp(`\\b(my|the|our|his|her|their) ${DECEASED_PERSON} (has |have |had )?(passed( away| on)?|died|is dead|is deceased)\\b`),
   new RegExp(`\\b${DECEASED_PERSON} (has |have |had )?(passed( away| on)?|died)\\b`),
   /\b(he'?s|she'?s|they'?re|he is|she is) dead\b/,
