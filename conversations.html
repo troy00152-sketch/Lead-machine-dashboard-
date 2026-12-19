@@ -409,8 +409,16 @@
   #dialNumber{grid-column:1/-1;width:100%;box-sizing:border-box;font-size:30px!important;font-weight:900;letter-spacing:.06em;text-align:center;padding:14px 10px;border:2px solid #d6ad60;border-radius:14px;background:rgba(2,20,12,.92);color:#ecfdf5}
   #dialNumber::placeholder{color:#6ee7b7;opacity:.75;font-size:24px}
   #dialFromRow{display:flex;gap:6px;align-items:center;min-width:0}
+  #dialerPod .dial-bar{grid-template-columns:auto auto auto 1fr}
+  #dialFromRow{grid-column:1/-1}
+  #dialFrom{flex:1;min-width:0}
   #dialCallBtn{font-size:17px;font-weight:900;padding:12px 20px}
-  #dialCallBtn.dial-ready{background:linear-gradient(135deg,#16c784,#65a30d 55%,#d6ad60);border-color:#d6ad60;color:#fff;box-shadow:0 0 18px rgba(22,199,132,.65),0 0 10px rgba(214,173,96,.5);opacity:1}
+  #dialCallBtn:disabled,#dialCallBtn.dial-dim{background:#26302b!important;border-color:#3a4740!important;color:#8fa39a!important;opacity:.42!important;filter:grayscale(.85);box-shadow:none!important;cursor:not-allowed}
+  #dialCallBtn.dial-ready{background:linear-gradient(135deg,#16c784,#65a30d 55%,#d6ad60);border-color:#d6ad60;color:#fff;box-shadow:0 0 18px rgba(22,199,132,.65),0 0 10px rgba(214,173,96,.5);opacity:1;filter:none;cursor:pointer}
+  #dialBackspaceBtn,#dialClearBtn,#dialKeypadToggle{font-size:15px;font-weight:800;padding:12px 14px;white-space:nowrap}
+  #dialKeypadToggle{justify-self:end}
+  #dialKeypadWrap .keypad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  #dialKeypadWrap .keypad .btn{min-height:52px;cursor:pointer;pointer-events:auto}
   #dialFromNote{color:#fbbf24;font-weight:700;margin-top:6px}
   /* ---- Dec 2, 2026 — Messages-bigger fix (Troy, live: the messages
      area is too small to read — at 1440x900 it held 68px and zero
@@ -693,7 +701,7 @@
     #threadPane .messages{min-height:420px}
     #threadPane #dialerPod{max-height:40vh;overflow-y:auto}
   }
-  .elite-single{max-height:300px;overflow-y:auto}
+  .elite-single{max-height:none;overflow:visible}
   .elite-single.es-collapsed .es-avatar,.elite-single.es-collapsed .es-kpis,.elite-single.es-collapsed .es-grid{display:none}
   .es-toggle{background:rgba(10,38,25,.85);border:1px solid rgba(214,173,96,.6);color:#fde68a;border-radius:99px;padding:5px 12px;font-weight:700;cursor:pointer;font-size:12px}
   #messages .msg{min-width:min(230px,88%);word-break:normal;overflow-wrap:break-word}
@@ -709,7 +717,7 @@
     .panes.thread-open #threadPane .messages{height:auto;flex:1;min-height:0}
     .panes.thread-open #threadBackBtn{display:inline-block}
     #threadPane #dialerPod{flex:none;max-height:32dvh;overflow-y:auto}
-    .elite-single{max-height:200px}
+    .elite-single{max-height:none;overflow:visible}
     .composer-collapsed{flex-wrap:wrap}
     .composer-collapsed .composer-channel{flex:0 1 auto;max-width:92px}
     .composer-collapsed textarea{flex:1 1 130px;min-width:0}
@@ -2635,6 +2643,7 @@ function toggleDialerDrop(open) {
   if (state.dialerDropOpen && !state.selectedThread) state.dialPodStandalone = true;
   syncDialerDropBtn();
   renderDialPod();
+  if (state.dialerDropOpen && typeof setDialKeypad === 'function') setDialKeypad(true);
   if (state.dialerDropOpen) {
     var input = document.getElementById('dialNumber');
     if (input && state.selectedThread && !input.value.trim()) input.value = fmtPhone(state.selectedThread.phone) || state.selectedThread.phone;
@@ -7859,6 +7868,7 @@ function refreshDialButtons() {
     if (db.classList && db.classList.toggle) {
       db.classList.toggle('dnd-call-off', targetSealed);
       db.classList.toggle('dial-ready', ready);
+      db.classList.toggle('dial-dim', !ready && !active);
     }
     if (targetSealed) { if (db.setAttribute) db.setAttribute('aria-disabled', 'true'); }
     else if (db.removeAttribute) db.removeAttribute('aria-disabled');
@@ -8595,9 +8605,17 @@ function renderDialPod() {
   // sync with Troy's choice across thread opens and refreshes.
   setDialKeypad(!!state.dialKeypadOpen);
 }
+function formatDialNumberInput() {
+  var input = document.getElementById('dialNumber');
+  if (!input) return;
+  var d = dialTargetDigitsOf(input.value);
+  if (d.length === 10) input.value = fmtPhone(d) || d;
+  else if (d.length > 10) input.value = d;
+}
 function dialKeypadPress(key) {
   var input = document.getElementById('dialNumber');
   if (input) input.value = (input.value || '') + key;
+  if (/[0-9]/.test(key)) formatDialNumberInput();
   // Dec 4, 2026 — standalone dialer: a keypad digit can make the box
   // dialable, so re-evaluate the pod Call button on every press.
   refreshDialButtons();
@@ -8611,7 +8629,11 @@ function dialKeypadPress(key) {
    Call both ways (ready -> grey, grey -> ready). */
 function dialBackspace() {
   var input = document.getElementById('dialNumber');
-  if (input) input.value = String(input.value || '').slice(0, -1);
+  if (input) {
+    var d = String(input.value || '').replace(/\D/g, '');
+    if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+    input.value = d.slice(0, -1);
+  }
   refreshDialButtons();
 }
 function dialClear() {
