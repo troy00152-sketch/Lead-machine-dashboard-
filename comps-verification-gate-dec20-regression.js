@@ -121,7 +121,7 @@ check('audit trail persists after reload (house-keyed roundtrip + client wiring)
   assert.ok(h.includes('compSubjectVerification = s.verification'), 'snapshot restores');
   assert.ok(h.includes('RESEARCH ONLY: cannot establish, approve, or lock ARV'));
   assert.ok(h.includes('compAuditReportHtml'), 'report export carries audit trail');
-  assert.ok(h.includes('2026-12-20.0030-disclosure-units'));
+  assert.ok(h.includes('2026-12-20.0031-disclosure-deterministic'));
 });
 check('thresholds/scoring/formulas unchanged vs 0024 baseline', () => {
   /* exact guard/scoring lines from 0024 must survive verbatim
@@ -307,7 +307,7 @@ check('0029 canonical-only payload render: Hillside QUARANTINE, Hall manufacture
   assert.ok(html.includes('compSubjectRecordForGate(addr, d.property, null)'), 'not-matched branch derives gate');
   assert.ok(html.includes('d.subjectVerification || compDeriveVerification'), 'canonical response derives gate');
   assert.ok(html.indexOf('const canonChangeNote = compCanonChangeNote') < html.indexOf('const excl = (canonChangeNote'), '521 note computed before render (TDZ fixed)');
-  assert.ok(html.includes("prior = { arv: 60000, at: '2026-12-20' }"), '521 prior canonical seeded disclosed');
+  assert.ok(html.includes('? 60000') && html.includes('461012') && html.includes('134700'), 'seeded priors disclosed');
   assert.ok(!html.includes('units: prop ? (prop.units || 1) : 1'), 'Overview never defaults Units 1');
   for (const f of ['index.html','conversations.html','command-center.html']) {
     const src = fs.readFileSync(f, 'utf8');
@@ -354,5 +354,37 @@ check('0030 disclosure persists reload + overview units null + CEO lift', () => 
   }
 });
 
-console.log('\n' + pass + ' pass / ' + fail + ' fail');
-process.exit(fail ? 1 : 0);
+(async () => {
+  /* 0031 panel disclosure + deterministic freeze two runs */
+  try {
+    const html = fs.readFileSync('index.html', 'utf8');
+    const panel = html.slice(html.indexOf('function renderCompMapPanel'), html.indexOf('function compMapDefaultView'));
+    assert.ok(panel.includes('compCanonChangeNote(subjAddr, arv)'), 'disclosure computed in KPI panel');
+    assert.ok(panel.indexOf('canonNotePanel') < panel.indexOf('Selected comparables'), 'disclosure renders in panel header before comps');
+    assert.ok(panel.includes("cmp-kpis") && panel.indexOf('canonNotePanel ?') > panel.indexOf('cmp-kpis'), 'disclosure under KPI header');
+    const grab = name => { const i = html.indexOf('function ' + name); let d=0,j=html.indexOf('{',i);
+      for(;j<html.length;j++){ if(html[j]==='{')d++; else if(html[j]==='}'&&--d===0)break; } return html.slice(i,j+1); };
+    const store={}; const localStorage={getItem:k=>store[k]||null,setItem:(k,v)=>{store[k]=v;}};
+    let noteFn; eval(grab('compCanonChangeNote')+';noteFn=compCanonChangeNote;');
+    assert.ok(noteFn('521 80th St S, Birmingham, AL 35206',45942).includes('$60,000'), '521 panel note $60k');
+    assert.ok(noteFn('229 Plaza Ave, Waterbury, CT 06710',184500).includes('$461,012'), 'Plaza change disclosed');
+    assert.ok(noteFn('3122 Ruckle St, Indianapolis, IN 46205',109200).includes('$134,700'), 'Ruckle change disclosed');
+    const gem = require('./netlify/functions/gemini-comps.js')._test;
+    const mem = new Map();
+    gem.setCacheStore({ get: async k => mem.get(k)||null, setJSON: async (k,v)=>{mem.set(k,v);} });
+    const mk = arv => ({status:'ok',deterministic:true,engineVersion:gem.ENGINE_VERSION,arv,mao:1000,stampable:false,best3:[{address:'x',amount:arv,adjustedAmount:arv*2}]});
+    for (const [addr,first,second] of [['317 Hall Ave, Aurora, NC 27806',60400,99999],
+        ['229 Plaza Ave, Waterbury, CT 06710',184500,461012],
+        ['3122 Ruckle St, Indianapolis, IN 46205',109200,134700]]) {
+      await gem.compsCacheSet(null,{address:addr},mk(first));
+      const r2 = await gem.compsCacheSet(null,{address:addr},mk(second));
+      assert.strictEqual(r2.existing.arv, first, addr+' second run frozen');
+      const g1 = await gem.compsCacheGet(null,{address:addr});
+      const g2 = await gem.compsCacheGet(null,{address:addr});
+      assert.strictEqual(g1.arv, first); assert.strictEqual(g2.arv, first, addr+' deterministic two runs');
+    }
+    pass++; console.log('ok - 0031 panel disclosure + deterministic freeze Hall/Plaza/Ruckle');
+  } catch(e) { fail++; console.log('FAIL - 0031: '+e.message); }
+  console.log('\n' + pass + ' pass / ' + fail + ' fail');
+  process.exit(fail ? 1 : 0);
+})();

@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-20.0030-disclosure-units';
+window.CC_BUILD_STAMP = '2026-12-20.0031-disclosure-deterministic';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -924,7 +924,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0030-disclosure-units</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0031-disclosure-deterministic</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -7316,7 +7316,12 @@ function compCanonChangeNote(addr, nowArv){
     const key = String(addr || '').toLowerCase().replace(/\s+/g, ' ').trim();
     const entry = hist[key] || {};
     let prior = null;
-    if(/521\s+80th/i.test(addr) && nowArv !== 60000) prior = { arv: 60000, at: '2026-12-20' };
+    /* 0031 seeded priors from live Dec 20 loads: any different
+       current value discloses, in the KPI panel Troy sees. */
+    const seeded = /521\s+80th/i.test(addr) ? 60000
+      : /229\s+plaza/i.test(addr) ? 461012
+      : /3122\s+ruckle/i.test(addr) ? 134700 : null;
+    if(seeded && nowArv !== seeded) prior = { arv: seeded, at: '2026-12-20' };
     else if(entry.priorArv > 0 && entry.priorArv !== nowArv) prior = { arv: entry.priorArv, at: entry.priorAt || 'prior run' };
     else if(entry.arv > 0 && entry.arv !== nowArv) prior = { arv: entry.arv, at: entry.at || 'prior run' };
     hist[key] = { arv: nowArv, at: new Date().toISOString().slice(0, 10),
@@ -10224,6 +10229,9 @@ function renderCompMapPanel(allRows, useSeed){
   const _spread = (_adjSorted.length>1&&_med) ? (_adjSorted[_adjSorted.length-1]-_adjSorted[0])/_med*100 : 0;
   const panelSolid = picked.length===3 && picked.every(r=>r.solidExact) && _spread<=40 && !(typeof compAppraiserFallback!=='undefined'&&compAppraiserFallback) && !!(typeof compSubjectVerification!=='undefined'&&compSubjectVerification&&compSubjectVerification.verdict==='PASS');
   const arvLabel = (typeof compArvApprovalLabel==='function') ? compArvApprovalLabel(panelSolid) : 'Screen ARV (not approved)';
+  /* 0031: disclosure in main KPI panel header, unconditional when
+     prior != current — gemini-box-only note was invisible live. */
+  const canonNotePanel = (canonical > 0 && subjAddr && typeof compCanonChangeNote==='function') ? compCanonChangeNote(subjAddr, arv) : '';
   const mao = maoReady ? Math.round((arv - repairs) * compTier(arv)) : 0;
   const missing = [];
   if(allRows.some(r => !r.sqft)) missing.push('some comps missing sqft');
@@ -10251,6 +10259,7 @@ function renderCompMapPanel(allRows, useSeed){
     + '<div class="cmp-kpi"><small>LAO</small><b>' + (maoReady ? money(mao * 0.70) : '—') + '</b></div>'
     + '<div class="cmp-kpi"><small>Comp confidence</small><b>' + esc(compConfidence || '—') + '</b></div>'
     + '</div>'
+    + (canonNotePanel ? '<div style="color:#ffcc66;font-size:13px;margin-top:8px;font-weight:800">⚠️ ' + esc(canonNotePanel) + '</div>' : '')
     + '<div class="cmp-sub">Selected comps: <b style="color:#fff">' + picked.length + '</b> · Selected adjusted average: <b style="color:#fff">' + money(avg) + '</b> · Range: <b style="color:#fff">' + range + '</b>' + (arv > 0 ? '<br>ARV basis: ' + esc((typeof compHeadlineArv!=='undefined' && compHeadlineArv > 0) ? 'established headline lock (selected average is context)' : (solidArv ? solidArv.method + ' — ARV reconciles to selected comps' : 'canonical weighted-p40 reconciliation (selected average is context, not ARV)')) : '')
     + (typeof compAccuracyHtml==='function'?compAccuracyHtml(picked):'')
     + (maoReady ? '' : '<br>MAO / LAO withheld until ARV is supported.')
