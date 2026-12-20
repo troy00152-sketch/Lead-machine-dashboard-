@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-19.2358-live15-accuracy2';
+window.CC_BUILD_STAMP = '2026-12-19.2359-feed-pi-city-fix';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -924,7 +924,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2358-live15-accuracy2</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2359-feed-pi-city-fix</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -7212,11 +7212,12 @@ function clearPiUnderwritingFor(addr){
     const norm = (a)=> pi && pi.normAddr ? pi.normAddr(a) : String(a||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
     const cur = window.__pi && window.__pi.addr;
     if(cur && norm(cur) === norm(addr)) return;
-    if(cur || document.getElementById('piOut')){
-      window.__pi = null;
-      const out = document.getElementById('piOut'); if(out) out.innerHTML = '';
-      const arv = document.getElementById('piArv'); if(arv) arv.value = '';
-    }
+    /* Cross-house PI stale: fields + in-flight Analyze die with the
+       old house — a slow PI run must never render under the new one. */
+    if(typeof window.__piBumpSeq === 'function') window.__piBumpSeq();
+    window.__pi = null;
+    const out = document.getElementById('piOut'); if(out) out.innerHTML = '';
+    ['piStreet','piCity','piState','piZip','piCounty','piArv'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
   }catch(e){}
 }
 let compListingAddr = ''; /* last address the listing auto-fill fired for (once per search; retry re-runs loadCompsForAddress) */
@@ -7486,6 +7487,9 @@ function compExplicitSubject(addr){
   addr = String(addr || '').trim(); if(!addr) return addr;
   window._compExplicitAddr = addr;
   if(compLoadedAddr && !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr))){
+    if(typeof clearPiUnderwritingFor === 'function') clearPiUnderwritingFor(addr);
+    if(typeof resetCompListingGate === 'function') resetCompListingGate(); /* sqft/listing belong to old house */
+    compSubjectSqft = null; compSubjectBeds = null; compSubjectBaths = null;
     const panel = document.getElementById('compMapPanel');
     if(panel) panel.innerHTML = '<div class="cmp-h">Subject property</div><div style="color:#9fc7e8;font-size:13px">Loading ' + esc(addr) + ' — previous house numbers cleared.</div>';
     if(typeof compMapPanelSig !== 'undefined') compMapPanelSig = '';
@@ -7513,7 +7517,7 @@ function compPersistState(){
     const html = {};
     ['compSubjectCard','geminiCompsBox','countyVerifyBox'].forEach(id => { const el = document.getElementById(id); if(el) html[id] = el.innerHTML; });
     const head = document.getElementById('compSubjectHead');
-    const snap = { v:4, addr:addr, /* v4: v3 could restore unscored canonical anchors as picks (2224) */ ts:Date.now(), fields:fields, html:html,
+    const snap = { v:5, addr:addr, /* v5: v4 could restore cross-house PI/sqft fields */ ts:Date.now(), fields:fields, html:html,
       subjectHead: head ? head.textContent : '',
       subjectCardShown: !!(document.getElementById('compSubjectCard') && document.getElementById('compSubjectCard').style.display !== 'none'),
       loadMsg: ((document.getElementById('compLoadMsg')||{}).textContent || ''),
@@ -7545,7 +7549,7 @@ function compRestoreState(){
     const raw = sessionStorage.getItem('ccCompsStateV1');
     if(!raw) return false;
     const s = JSON.parse(raw);
-    if(!s || !s.addr || s.v !== 4){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* stale snapshot: re-pull */
+    if(!s || !s.addr || s.v !== 5){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* stale snapshot: re-pull */
     const _snapPicked = (s.rows || []).filter(r => (s.picks || []).indexOf(r.address) >= 0 || r.starred);
     if(_snapPicked.some(r => r.accuracyScore == null)){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* unscored picks never restore */
     /* Explicit new subject wins: a different-house snapshot is dead. */
@@ -8347,11 +8351,38 @@ if(window.attachAddressAutocomplete){
 }
 /* ⚡ QUICK OFFER: 60-second offer flow — reuses the full Comps engine */
 function compAddrSameHouse(a,b){
-  const key = v => String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().split(' ')
-    .filter(t=>t && ['st','street','ave','avenue','rd','road','dr','drive','ln','lane','ct','court','pl','place','n','s','e','w','north','south','east','west'].indexOf(t)<0)
-    .slice(0,3).join(' ');
-  const ka=key(a), kb=key(b);
-  return !!ka && ka===kb;
+  /* Full identity: street + city + state (+ZIP when both known).
+     Old 3-token key dropped the city on two-word streets
+     (3324 Cherry Run Rd Washington == same street any city) —
+     cross-house panel/canonical inheritance. Unit ignored. */
+  const parse = v => {
+    const raw = String(v||'').toLowerCase();
+    const zip = (raw.match(/\b(\d{5})(?:-\d{4})?\b/)||[])[1] || '';
+    const noZip = raw.replace(/\b\d{5}(?:-\d{4})?\b/g,' ');
+    const parts = noZip.split(',').map(x=>x.trim()).filter(Boolean);
+    let street='', city='', state='';
+    const norm = x => String(x||'').replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/).filter(Boolean)
+      .map(t=>({street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',court:'ct',place:'pl',north:'n',south:'s',east:'e',west:'w',northeast:'ne',northwest:'nw',southeast:'se',southwest:'sw'})[t]||t)
+      .filter(t=>t!=='usa').join(' ');
+    if(parts.length>=2){
+      street = norm(parts[0].replace(/#.*$/,'').replace(/\b(apt|unit|ste|suite)\s*\S+$/,''));
+      city = norm(parts[1]);
+      state = (parts.slice(2).join(' ').match(/\b([a-z]{2})\b/)||[])[1] || '';
+    } else {
+      const m = (parts[0]||'').match(/^(.+?\b(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|way|ter|cir)(?:\s+(?:n|s|e|w|ne|nw|se|sw))?)\s+([a-z ]+?)\s+([a-z]{2})$/);
+      if(m){ street=norm(m[1]); city=norm(m[2]); state=m[3]; }
+      else street = norm(parts[0]||'');
+    }
+    return { street, city, state, zip };
+  };
+  const x=parse(a), y=parse(b);
+  if(!x.street || x.street!==y.street) return false;
+  if(x.city && y.city && x.city!==y.city) return false;
+  if(x.state && y.state && x.state!==y.state) return false;
+  if(x.zip && y.zip && x.zip!==y.zip) return false;
+  /* Street-only on both sides with no city anywhere: not proven same. */
+  if(!x.city && !y.city && !x.zip && !y.zip) return false;
+  return true;
 }
 function setQuickRepairs(amt){
   const repEl = document.getElementById('compRepairs');
@@ -11493,6 +11524,7 @@ async function loadCompsForAddressInner(retryAttempt){
     if(typeof clearQuickOfferResult === 'function') clearQuickOfferResult();
     if(typeof clearPiUnderwritingFor === 'function') clearPiUnderwritingFor(addr);
     compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compDetailData = null;
+    if(typeof resetCompListingGate === 'function') resetCompListingGate(); /* PI cleared above; sqft/listing never cross houses */
     compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compAppraiserFallback = null;
     compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null;
     compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compSubjectBaths = null; compStabilityWarns = [];
@@ -11570,7 +11602,7 @@ async function loadCompsForAddressInner(retryAttempt){
         ['propertyType', gapFill(prSubject ? prSubject.propertyType : null, leadFacts ? leadFacts.propertyType : null)]
       ];
       factParams.forEach(([k, v]) => { if(v != null && v !== '') reUrl += '&' + k + '=' + encodeURIComponent(v); });
-      const reResp = await ccFetchTimeout(reUrl, {}, 12000); /* round4 serial budget */
+      const reResp = await ccFetchTimeout(reUrl, {}, 20000); /* Dec 19 live-15: server widening budget 18s; 12s client bound = 8/15 feed-unavailable */
       if(reResp.ok){
         rj = await reResp.json();
         if(rj && rj.property){
@@ -11580,6 +11612,7 @@ async function loadCompsForAddressInner(retryAttempt){
           realieSubject = rj.property;
           if(rj.fieldAudit) realieSubject.fieldAudit = rj.fieldAudit;
         }
+        if(rj && rj.feedError) realieFeedError = rj.feedError; /* subject-preserving feed error */
         if(rj && (rj.error === 'bed_bath_unknown' || rj.bedBathUnknown) && !((rj.comps && rj.comps.best || []).length >= 3)) realieBedBathUnknown = rj; /* Dec 10: a close-match set with numbers is never dead-ended */
       } else {
         try{ const rej = await reResp.json(); realieFeedError = (rej && rej.error) || ('http_' + reResp.status); }catch(e2){ realieFeedError = 'http_' + reResp.status; }
@@ -11779,7 +11812,7 @@ async function loadCompsForAddressInner(retryAttempt){
       compDetailData = {property: d.property || null, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''};
       if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); }
       renderCompSubjectCard(d.property || null, addr, d.address || '', null, d.linkedProperties || []);
-      if(d.property && d.property.sqft){ const sqEl = document.getElementById('compListSqft'); if(sqEl && !sqEl.value) sqEl.value = d.property.sqft; }
+      if(d.property && d.property.sqft){ const sqEl = document.getElementById('compListSqft'); if(sqEl) sqEl.value = d.property.sqft; /* overwrite: prior house sqft never stands */ }
       fireListingInsightsForLoad(addr);
       if(msg) msg.textContent = d.bedBathMessage || 'Close-match estimate unavailable — no usable comparable sales returned for this subject.';
       compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps(); return;
@@ -11827,10 +11860,8 @@ async function loadCompsForAddressInner(retryAttempt){
     compLoadedAddr = addr;
     compLastAddr = addr;
     if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); }
-    if(d.property && d.property.sqft){
-      const sqEl = document.getElementById('compListSqft');
-      if(sqEl && !sqEl.value) sqEl.value = d.property.sqft;
-    }
+    { const sqEl = document.getElementById('compListSqft');
+      if(sqEl) sqEl.value = (d.property && d.property.sqft) ? d.property.sqft : ''; /* this house sqft or blank, never stale */ }
     if(!rows.length){
       /* SET-ASIDE SET (Dec 5, 2026 — 303 Elizabeth St): a set existed but
          was screened for a different bed/bath (or unscreened) — the tab
@@ -11848,8 +11879,8 @@ async function loadCompsForAddressInner(retryAttempt){
         if(msg) msg.textContent = d.bedBathMessage || 'Close-match estimate unavailable — no usable comparable sales returned for this subject.';
         renderCompList(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps(); return;
       }
-      if(!retryAttempt && !realieFeedError){
-        if(msg) msg.textContent = 'No verified sales found — retrying once…';
+      if(!retryAttempt && (!realieFeedError || realieFeedError === 'timeout' || realieFeedError === 'upstream_error' || realieFeedError === 'upstream_failed')){
+        if(msg) msg.textContent = realieFeedError ? 'Verified feed timed out — retrying once…' : 'No verified sales found — retrying once…';
         renderCompList();
         await new Promise(r => setTimeout(r, 1200));
         if(loadStale()) return;

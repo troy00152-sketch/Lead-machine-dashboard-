@@ -76,7 +76,7 @@ for (const [name, analyze] of [['data-api', dataApi.analyzeComps], ['realie', re
 }
 check('index accuracy panel + monitor + learning + stamp', () => {
   const h = fs.readFileSync('index.html', 'utf8');
-  assert.ok(h.includes('2026-12-19.2358-live15-accuracy2'));
+  assert.ok(h.includes('2026-12-19.2359-feed-pi-city-fix'));
   assert.ok(h.includes('compAccuracyHtml') && h.includes('ccCompAccuracyMonitorV1') && h.includes('ccCompAccuracyLearningV1'));
   assert.ok(h.includes('formulas never auto-change'));
   assert.ok(h.includes('compMapShowMobileSheet'));
@@ -123,7 +123,7 @@ check('rootfix: index never invents 55/92/40 scores; unscored = stale label', ()
   assert.ok(!h.includes('r.exactMatch?55:40'));
   assert.ok(h.includes('NOT SCORED — stale pre-accuracy comp set'));
   assert.ok(h.includes('compCountyCrossCheck') && h.includes('Why not solid:'));
-  assert.ok(h.includes('s.v !== 4'));
+  assert.ok(h.includes('s.v !== 5'));
 });
 
 /* Dec 19 live-15 failures: wrong parcel x4, 6418 outlier indication,
@@ -204,9 +204,9 @@ check('live15-2: no-ZIP street+city+state loads; ZIP optional', () => {
   assert.ok(h.includes('_hasCS') && h.includes('ZIP optional') && h.includes('parcel identity gate still applies'));
   assert.ok(!h.includes('Add the ZIP to search'));
 });
-check('live15-2: 2224 stale unscored — anchors never picks, snapshot v4 rejects unscored', () => {
+check('live15-2: 2224 stale unscored — anchors never picks, snapshot v5 rejects unscored/cross-house fields', () => {
   const h=fs.readFileSync('index.html','utf8');
-  assert.ok(h.includes('unscored rows NEVER become picks') && h.includes('s.v !== 4') && h.includes('unscored picks never restore'));
+  assert.ok(h.includes('unscored rows NEVER become picks') && h.includes('s.v !== 5') && h.includes('unscored picks never restore'));
   assert.ok(!/mergeCanonicalAnchorsToMap[\s\S]{0,900}compPicks\.push/.test(h));
 });
 check('live15-2: solid ARV reconciles to selected average/median, never withheld (521/Plum/Plantation)', () => {
@@ -228,6 +228,56 @@ check('live15-2: condo sel0 — unit sqft not building sum, same-type screen bot
     assert.ok(r.excluded.some(e=>/property type mismatch/.test(e.reason)),'SFR excluded named');
   }
 });
+
+check('live15-3: feed-unavailable budget — per-call 7s, handler deadline, subject-preserving feedError, client 20s+retry', () => {
+  const r=fs.readFileSync('netlify/functions/realie-comps.js','utf8');
+  const h=fs.readFileSync('index.html','utf8');
+  assert.ok(r.includes('const TIMEOUT_MS = 7000') && r.includes('HANDLER_BUDGET_MS = 18000'));
+  assert.ok(r.includes("feedError: 'timeout'") && r.includes('widening stopped on budget'));
+  assert.ok(h.includes('ccFetchTimeout(reUrl, {}, 20000)') && h.includes('rj.feedError'));
+  assert.ok(h.includes("realieFeedError === 'timeout'") && h.includes('retrying once'));
+});
+check('live15-3: cross-house PI/sqft stale cleared; PI in-flight killed; sqft overwritten', () => {
+  const h=fs.readFileSync('index.html','utf8');
+  const pi=fs.readFileSync('assets/property-intelligence.js','utf8');
+  assert.ok(h.includes('__piBumpSeq') && h.includes("'piStreet','piCity','piState','piZip','piCounty','piArv'"));
+  assert.ok(pi.includes('g.__piBumpSeq') && pi.includes('d.feedError'));
+  assert.ok(h.includes('prior house sqft never stands') && h.includes('this house sqft or blank, never stale'));
+  assert.ok(!h.includes("if(sqEl && !sqEl.value) sqEl.value = d.property.sqft"));
+});
+check('live15-3: canonical fallback wrong-city — exact15 identity, post-directional, same-house city gate', () => {
+  const gem=require('./netlify/functions/gemini-comps.js')._test;
+  const exact15=[
+    ['3638 Hillside Ave, Indianapolis, IN 46218','indianapolis','in'],
+    ['3051 Eastern Ave, Indianapolis, IN 46218','indianapolis','in'],
+    ['3122 Ruckle St, Indianapolis, IN 46205','indianapolis','in'],
+    ['1622 S State Ave, Indianapolis, IN 46203','indianapolis','in'],
+    ['2105 N Meridian St, Indianapolis, IN 46202','indianapolis','in'],
+    ['2224 W 44th St, Jacksonville, FL 32209','jacksonville','fl'],
+    ['5534 Gable Ln, Jacksonville, FL 32209','jacksonville','fl'],
+    ['3522 Plum St, Jacksonville, FL 32206','jacksonville','fl'],
+    ['4841 NW 7th Dr, Plantation, FL 33317','plantation','fl'],
+    ['825 18th Pl SW, Birmingham, AL 35211','birmingham','al'],
+    ['521 80th St S, Birmingham, AL 35206','birmingham','al'],
+    ['6418 5th Ct S, Birmingham, AL 35212','birmingham','al'],
+    ['3324 Cherry Run Rd, Washington, NC 27889','washington','nc'],
+    ['317 Hall Ave, Aurora, NC 27806','aurora','nc'],
+    ['229 Plaza Ave, Waterbury, CT 06710','waterbury','ct']];
+  for(const [addr,city,st] of exact15){
+    const id=gem.canonicalIdentity({address:addr});
+    assert.strictEqual(id.city,city,addr+' city='+id.city);
+    assert.strictEqual(id.state,st,addr);
+    const noComma=addr.replace(/,/g,'');
+    const id2=gem.canonicalIdentity({address:noComma});
+    assert.strictEqual(id2.city,city,noComma+' comma-less city='+id2.city);
+  }
+  assert.strictEqual(gem.exactAddressMatch('3324 Cherry Run Rd, Washington, NC 27889','3324 Cherry Run Rd, Greenville, NC 27889'),false,'same street diff city never exact');
+  assert.ok(gem.compsCacheKeys({address:'825 18th Pl SW Birmingham AL 35211'})[0].includes('birmingham'),'post-directional not city');
+  assert.ok(gem.compsCacheKeys({address:'825 18th Pl SW, Birmingham, AL 35211'})[0].startsWith('v13:'),'wrong-city cache orphaned');
+  const h=fs.readFileSync('index.html','utf8');
+  assert.ok(h.includes('Full identity: street + city + state') && !h.includes('.slice(0,3).join'));
+});
+
 
 console.log(pass + ' pass, ' + fail + ' fail');
 process.exit(fail ? 1 : 0);
