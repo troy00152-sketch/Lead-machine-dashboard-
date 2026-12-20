@@ -69,5 +69,13 @@ check('panel + layout + mobile stack',html.includes('id="compMapPanel"')&&html.i
 check('zoomend re-spread preserveView',html.includes("compMap.on('zoomend'"));
 check('basemap layer switcher kept',html.includes('addBasemapSwitcher(compMap'));
 check('no new paid photo API',!/photo.*api.*key|unsplash|pexels|shutterstock/i.test(html.slice(html.indexOf('Premium comps photo map'),html.indexOf('Premium comps photo map')+4000)));
+// subject overlap + comp tap detail switch (Dec 19 fix)
+check('subject footprint reserved wider/taller than comp',html.includes('const w = subject ? 114 : 92, h = subject ? 104 : 94'));
+check('subject rect placed with subject footprint (live + seed)',(html.match(/, 0, 0, true\)\)/g)||[]).length>=2);
+check('overlap penalty dominates distance',html.includes('ov * 500'));
+check('subject marker always on top',html.includes('zIndexOffset:10000')&&html.includes('r.subjectSeed ? 10000'));
+check('focus remembers desired detail + closes current card',html.includes('window._compMapDesiredPopupAddr = address')&&html.includes('compMap.closePopup()'));
+check('re-render captures open detail house',html.includes('m.isPopupOpen()')&&html.includes('reopenPopupAddr = m._compAddr'));
+check('rebuilt marker reopens detail (switch survives zoom re-spread)',html.includes('rm.openPopup()')&&html.includes('m._compAddr = r.address'));
 console.log(`comps-photo-map: ${pass}/${pass+fail} passed`);
 process.exit(fail?1:0);

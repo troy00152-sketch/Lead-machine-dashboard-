@@ -9156,6 +9156,11 @@ function compMapTogglePick(address){
 function compMapFocus(address){
   const m = (window._compMapMarkerByAddr || {})[address];
   if(!m || !compMap) return;
+  /* Detail switch: remember target across the zoomend re-render (which
+     recreates every marker and would otherwise kill the popup), and
+     close the current card first so the new house visibly replaces it. */
+  window._compMapDesiredPopupAddr = address;
+  try{ compMap.closePopup(); }catch(e){}
   const open = ()=>{ try{ m.openPopup(); }catch(e){} };
   if(compMapCluster && typeof compMapCluster.zoomToShowLayer === 'function') compMapCluster.zoomToShowLayer(m, open);
   else { compMap.panTo(m.getLatLng()); open(); }
@@ -9362,6 +9367,10 @@ function renderCompMap(opts){
       ccImagery.watchPopups(compMap);
     }
   }
+  /* Preserve the open detail card across re-renders (zoom re-spread,
+     pick toggle): capture its house, reopen the rebuilt marker below. */
+  let reopenPopupAddr = window._compMapDesiredPopupAddr || null;
+  compMapMarkers.forEach(m => { try{ if(m && m.isPopupOpen && m.isPopupOpen() && m._compAddr) reopenPopupAddr = m._compAddr; }catch(e){} });
   compMapMarkers.forEach(m => compMap.removeLayer(m));
   compMapMarkers = [];
   window._compMapMarkerByAddr = {};
@@ -9380,7 +9389,7 @@ function renderCompMap(opts){
   let hasPin = false;
   if(!useSeed && subjLat != null && subjLng != null){
     const subjArv = (typeof compCanonicalArvValue === 'function') ? compCanonicalArvValue() : parseFloat((document.getElementById('compARV')||{}).value); /* pin = canonical, never avg */
-    const m = L.marker([subjLat, subjLng], { icon: compPhotoMarkerIcon({ subject:true, address: compLoadedAddr || 'Subject property', photo: compMapSubjectPhoto(subjLat, subjLng, compLoadedAddr || ''), label: subjArv>0 ? 'SUBJECT ' + compMapPriceLabel(subjArv) : 'SUBJECT' }), zIndexOffset:1000 }).addTo(compMap);
+    const m = L.marker([subjLat, subjLng], { icon: compPhotoMarkerIcon({ subject:true, address: compLoadedAddr || 'Subject property', photo: compMapSubjectPhoto(subjLat, subjLng, compLoadedAddr || ''), label: subjArv>0 ? 'SUBJECT ' + compMapPriceLabel(subjArv) : 'SUBJECT' }), zIndexOffset:10000 }).addTo(compMap);
     const addr = compLoadedAddr || (document.getElementById('compListAddr')||{}).value || 'Subject property';
     /* Dec 19 sweep: subject popup uses the SAME photo source as the
        Street View strip (feed photo + Google Street View headings) —
@@ -9396,7 +9405,7 @@ function renderCompMap(opts){
       if(!subjPhotos.some(x => x.src === p.src)) subjPhotos.push(p);
     });
     m.bindPopup('<div style="font-size:13px;line-height:1.7"><b>' + esc(addr) + '</b><div>Subject property · ' + pinned.length + ' comparable sale(s) on this map</div>' + compPhotoPopupHtml(subjPhotos, addr, null, null) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(addr, subjLat, subjLng) + lidarLinkHtml(addr, subjLat, subjLng) + truliaLinkHtml(addr) + countyGisLinkHtml(subjLat, subjLng, { address: addr }) + '</div></div>', popupOpts);
-    compMapMarkers.push(m); bounds.extend([subjLat, subjLng]); hasPin = true;
+    m._compAddr = addr; compMapMarkers.push(m); bounds.extend([subjLat, subjLng]); hasPin = true;
   }
   /* Bubble declutter — SPREAD THE WHOLE BUNDLE (Troy Dec 17 night,
      Brenda: 94 big tags heaped in the middle, only $52k/$100k/$65k +
@@ -9438,9 +9447,12 @@ function renderCompMap(opts){
     const toPx = (la, lo)=> subjLat != null
       ? [(lo - subjLng) * 111320 * cosLat / mpp, -(la - subjLat) * 111320 / mpp]
       : [0, 0];
-    const rectFor = (px, label, dx, dy)=>{
-      const w = 92; /* photo card footprint — houses spread, never stacked */
-      return { x: px[0] + dx - w/2 - 2, y: px[1] + dy - 92, w: w + 4, h: 94 };
+    const rectFor = (px, label, dx, dy, subject)=>{
+      /* Real card footprint + margin: comp 84 wide, subject 104 wide and
+         taller — reserving comp size for the subject let comps overlap
+         its edges. Houses spread, never stacked, subject never covered. */
+      const w = subject ? 114 : 92, h = subject ? 104 : 94;
+      return { x: px[0] + dx - w/2, y: px[1] + dy - h + 2, w: w, h: h };
     };
     const overlap = (a, b)=>{
       const ox = Math.min(a.x+a.w, b.x+b.w) - Math.max(a.x, b.x);
@@ -9450,16 +9462,16 @@ function renderCompMap(opts){
     const placed = [];
     if(subjLat != null && subjLng != null && !useSeed){
       const arv = (typeof compCanonicalArvValue === 'function') ? compCanonicalArvValue() : 0;
-      placed.push(rectFor([0,0], arv>0 ? 'SUBJECT ' + compMapPriceLabel(arv) : 'SUBJECT', 0, 0));
+      placed.push(rectFor([0,0], arv>0 ? 'SUBJECT ' + compMapPriceLabel(arv) : 'SUBJECT', 0, 0, true));
     }
     const candidates = [];
-    for(let gx=-560; gx<=560; gx+=24) for(let gy=-440; gy<=440; gy+=22){
-      if((gx*gx)/(560*560) + (gy*gy)/(440*440) <= 1) candidates.push([gx, gy]);
+    for(let gx=-760; gx<=760; gx+=20) for(let gy=-580; gy<=580; gy+=20){
+      if((gx*gx)/(760*760) + (gy*gy)/(580*580) <= 1) candidates.push([gx, gy]);
     }
     candidates.sort((a,b)=>(a[0]*a[0]+a[1]*a[1]) - (b[0]*b[0]+b[1]*b[1]));
     const out = new Map();
     orderedPins.forEach(r=>{
-      if(r.subjectSeed){ out.set(r, [0,0]); placed.push(rectFor(toPx(num(r.latitude), num(r.longitude)), pinLabel(r), 0, 0)); return; }
+      if(r.subjectSeed){ out.set(r, [0,0]); placed.push(rectFor(toPx(num(r.latitude), num(r.longitude)), pinLabel(r), 0, 0, true)); return; }
       const px = toPx(num(r.latitude), num(r.longitude)), label = pinLabel(r);
       let best = null, bestScore = Infinity;
       for(const c of candidates){
@@ -9467,11 +9479,11 @@ function renderCompMap(opts){
         if(dist2 * 0.001 >= bestScore) break;
         const rect = rectFor(px, label, c[0], c[1]);
         let ov = 0, dominated = false;
-        for(const p of placed){ ov += overlap(rect, p); if(ov * 50 >= bestScore){ dominated = true; break; } }
+        for(const p of placed){ ov += overlap(rect, p); if(ov * 500 >= bestScore){ dominated = true; break; } }
         if(dominated) continue;
         const offMap = Math.max(0, -mapW/2 - rect.x) + Math.max(0, rect.x+rect.w - mapW/2)
                      + Math.max(0, -mapH/2 - rect.y) + Math.max(0, rect.y+rect.h - mapH/2);
-        const score = ov * 50 + offMap * 400 + dist2 * 0.001;
+        const score = ov * 500 + offMap * 400 + dist2 * 0.001;
         if(score < bestScore){ bestScore = score; best = { c:c, rect:rect }; }
       }
       out.set(r, best.c); placed.push(best.rect);
@@ -9489,7 +9501,7 @@ function renderCompMap(opts){
       icon: compPhotoMarkerIcon({ subject: !!r.subjectSeed, picked: picked, pending: status === 'pending',
         address: r.address, photo: photo, dx: off[0], dy: off[1],
         label: (picked && !r.subjectSeed ? '⭐ ' : '') + pinLabel(r) }),
-      zIndexOffset: r.subjectSeed ? 1000 : (picked ? 500 : 0) });
+      zIndexOffset: r.subjectSeed ? 10000 : (picked ? 500 : 0) });
     if(compMapCluster && !r.subjectSeed) compMapCluster.addLayer(m); else m.addTo(compMap);
     window._compMapMarkerByAddr[r.address] = m;
     if(!useSeed && picked && subjLat != null && subjLng != null && typeof L.polyline === 'function'){
@@ -9499,6 +9511,7 @@ function renderCompMap(opts){
     }
     const exclRow = (typeof compExcludedRows !== 'undefined' ? compExcludedRows : []).find(x => x && x.address === r.address);
     const exclReason = (!compRows.some(x => x.address === r.address) && exclRow) ? (exclRow.reason || 'rejected by comp screen') : null;
+    m._compAddr = r.address;
     m.bindPopup(compMapDetailHtml(r, picked, exclReason), popupOpts);
     compMapMarkers.push(m); if(!useSeed || r.subjectSeed) bounds.extend([num(r.latitude), num(r.longitude)]); hasPin = true;
   });
@@ -9517,6 +9530,14 @@ function renderCompMap(opts){
     const dLatB = maxM/111320, dLngB = maxM/(111320*Math.max(0.2,Math.cos(subjLat*Math.PI/180)));
     bounds.extend([subjLat + dLatB, subjLng]); bounds.extend([subjLat - dLatB, subjLng]);
     bounds.extend([subjLat, subjLng + dLngB]); bounds.extend([subjLat, subjLng - dLngB]);
+  }
+  if(reopenPopupAddr && window._compMapMarkerByAddr[reopenPopupAddr]){
+    const rm = window._compMapMarkerByAddr[reopenPopupAddr];
+    window._compMapDesiredPopupAddr = null;
+    setTimeout(()=>{ try{ rm.openPopup(); }catch(e){} }, 30);
+  } else if(reopenPopupAddr && !useSeed){
+    const sm = compMapMarkers.find(m => m && m._compAddr === reopenPopupAddr);
+    if(sm){ window._compMapDesiredPopupAddr = null; setTimeout(()=>{ try{ sm.openPopup(); }catch(e){} }, 30); }
   }
   if(typeof renderCompMapPanel === 'function') renderCompMapPanel(useSeed ? [] : allRows, useSeed);
   if(note){
