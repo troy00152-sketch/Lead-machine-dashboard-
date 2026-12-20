@@ -22,16 +22,16 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
-  function dash(v) { return (v === null || v === undefined || v === '') ? '—' : String(v); }
+  function dash(v) { return (v === null || v === undefined || v === '') ? '—' : esc(String(v)); } /* chip values are HTML — always escape shared-record text */
   function money(n) {
     var v = Number(n);
-    return (v > 0 || v === 0) && n !== null && n !== undefined && n !== '' ? '$' + Math.round(v).toLocaleString('en-US') : '—';
+    return (isFinite(v) && v > 0) ? '$' + Math.round(v).toLocaleString('en-US') : '—'; /* $0/Infinity is missing data, never a value */
   }
   function fmtDate(v) {
     if (!v) return '—';
     var p = String(v).split('-');
-    if (p.length === 3) return p[1] + '/' + p[2] + '/' + p[0];
-    return String(v);
+    if (p.length === 3 && /^\d{4}$/.test(p[0]) && /^\d{1,2}$/.test(p[1]) && /^\d{1,2}$/.test(p[2])) return p[1] + '/' + p[2] + '/' + p[0];
+    return esc(String(v));
   }
   function yearsOwned(lastSaleDate) {
     if (!lastSaleDate) return null;
@@ -40,7 +40,7 @@
     return Math.max(0, Math.floor((Date.now() - d.getTime()) / (365.25 * 24 * 3600 * 1000)));
   }
   function chip(k, v) {
-    return '<div class="prop-chip"><span class="k">' + esc(k) + '</span><span class="v">' + v + '</span></div>';
+    return '<div class="prop-chip" style="min-width:0;overflow-wrap:anywhere"><span class="k">' + esc(k) + '</span><span class="v">' + v + '</span></div>';
   }
   function section(id, title, inner, isOpen) {
     return '<details data-detail-section="' + esc(id) + '"' + (isOpen ? ' open' : '') + ' style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px">'
@@ -85,7 +85,7 @@
         /* Pin + address label overlay (Dec 8, 2026): identity on the
            image itself, aerial or Street View — never guess which
            house this is. */
-        + (address ? '<div style="position:absolute;top:8px;left:8px;max-width:90%;background:rgba(0,0,0,.65);color:#fff;border-radius:8px;padding:4px 8px;font-size:12px;font-weight:700">📍 ' + esc(address) + '</div>' : '')
+        + (address ? '<div style="position:absolute;top:8px;left:8px;max-width:90%;overflow-wrap:anywhere;background:rgba(0,0,0,.65);color:#fff;border-radius:8px;padding:4px 8px;font-size:12px;font-weight:700">📍 ' + esc(address) + '</div>' : '')
         + '</div>'
         + '<div id="' + gid + '_label" style="font-size:12px;color:var(--muted);margin-top:4px">' + esc(main.label || 'Property photo') + ' — ' + photos.length + ' photo' + (photos.length === 1 ? '' : 's') + ' · click to zoom 🔍</div>'
         + (function () {
@@ -195,13 +195,13 @@
     if (v.noVerifiedLocation) {
       var reason = 'No property record found for this address — no verified location to open the fresh aerial';
       if (typeof root !== 'undefined' && root.ccImagery && root.ccImagery.aerialLinkHtml) {
-        return '<span class="img-view-actions" style="display:flex;margin:0 0 12px">'
+        return '<span class="img-view-actions" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px">'
           + root.ccImagery.aerialLinkHtml(full, v.latitude, v.longitude,
             { coordsOnly: true, disabledReason: reason })
           + root.ccImagery.earthLinkHtml(full, v.latitude, v.longitude,
             { coordsOnly: true, disabledReason: reason }) + '</span>';
       }
-      return '<span class="img-view-actions" style="display:flex;margin:0 0 12px">'
+      return '<span class="img-view-actions" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px">'
         + pdvAerialLinkHtml(full, v.latitude, v.longitude, { coordsOnly: true, disabledReason: reason })
         + pdvEarthLinkHtml(full, v.latitude, v.longitude, { coordsOnly: true, disabledReason: reason }) + '</span>';
     }
@@ -211,7 +211,7 @@
        allowAddressFallback is false here: a matched record without
        coords gets DISABLED Earth, never an address-search link. */
     if (typeof root !== 'undefined' && root.ccImagery && root.ccImagery.aerialLinkHtml) {
-      return '<span class="img-view-actions" style="display:flex;margin:0 0 12px">'
+      return '<span class="img-view-actions" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px">'
         + root.ccImagery.aerialLinkHtml(full, v.latitude, v.longitude)
         + (root.ccImagery.flyLinkHtml ? root.ccImagery.flyLinkHtml(full, v.latitude, v.longitude) : '')
         + root.ccImagery.earthLinkHtml(full, v.latitude, v.longitude, { allowAddressFallback: false })
@@ -219,7 +219,7 @@
         + (root.ccImagery.truliaLinkHtml ? root.ccImagery.truliaLinkHtml(full, v.latitude, v.longitude) : '')
         + root.ccImagery.countyGisLinkHtml(v.latitude, v.longitude, { address: full }) + '</span>';
     }
-    return '<span class="img-view-actions" style="display:flex;margin:0 0 12px">'
+    return '<span class="img-view-actions" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px">'
       + pdvAerialLinkHtml(full, v.latitude, v.longitude)
       + pdvEarthLinkHtml(full, v.latitude, v.longitude, { allowAddressFallback: false })
       + pdvTruliaLinkHtml(full) + '</span>';
@@ -254,7 +254,7 @@
       ? root.ccImagery.addressLabelHtml(fullAddr)
       : (fullAddr ? '<div style="display:inline-block;max-width:520px;background:rgba(0,212,255,.12);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:12px;font-weight:700;margin-bottom:6px">📍 ' + esc(fullAddr) + '</div>' : '');
     return addrLabel
-      + '<div style="font-size:19px;font-weight:800">' + esc(v.address || 'Property') + '</div>'
+      + '<div style="font-size:19px;font-weight:800;overflow-wrap:anywhere">' + esc(v.address || 'Property') + '</div>'
       + '<div style="color:var(--muted);font-size:13px;margin:2px 0 8px">' + esc(addr2) + (v.county ? ' · ' + esc(v.county) : '') + '</div>'
       + '<div style="font-size:13px;margin-bottom:8px">' + esc(facts.join(' · ') || '—') + '</div>'
       + carouselHtml(v.photos || [], v.zillowUrl || '', fullAddr)
@@ -276,7 +276,7 @@
   // ---- Sections ----
   function overviewHtml(v) {
     var lot = v.lotSqft ? Number(v.lotSqft).toLocaleString('en-US') + ' sq ft' : (v.lotAcres ? v.lotAcres + ' acres' : '—');
-    return '<div class="prop-grid">'
+    return '<div class="prop-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px;min-width:0">'
       + chip('Beds', dash(v.beds)) + chip('Baths', dash(v.baths))
       + chip('Sq Ft', v.sqft ? Number(v.sqft).toLocaleString('en-US') : '—')
       + chip('Year Built', dash(v.yearBuilt)) + chip('Type', dash(v.type))
@@ -290,7 +290,7 @@
   function dealInsightsHtml(v) {
     var s = v.sellability || {};
     if (s.score == null) return '<p style="color:var(--muted);font-size:13px">No deal signals on this record yet.</p>';
-    return '<div class="prop-grid">'
+    return '<div class="prop-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px;min-width:0">'
       + chip('Sellability Score', esc(String(s.score)) + ' / 1000')
       + chip('Tier', dash(s.label))
       + '</div>'
@@ -302,7 +302,7 @@
     var linkedHtml = linked.length
       ? '<div style="font-size:13px;margin-top:8px">Other properties (' + linked.length + '):<br>' + linked.map(function (p) { return '• ' + esc(p.address || p); }).join('<br>') + '</div>'
       : '<div style="font-size:13px;color:var(--muted);margin-top:8px">Other properties: —</div>';
-    return '<div class="prop-grid">'
+    return '<div class="prop-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px;min-width:0">'
       + chip('Owner', dash(v.owner))
       + chip('Years Owned', yrs != null ? yrs + ' years' : '—')
       + chip('Mailing Address', dash(v.ownerMailing))
@@ -329,13 +329,13 @@
         + ((x.beds != null || x.baths != null) ? '<div>' + dash(x.beds) + 'bd / ' + dash(x.baths) + 'ba</div>' : '')
         + (x.mls ? '<div>MLS#' + esc(String(x.mls)) + '</div>' : '')
         + (x.agent ? '<div>Agent: ' + esc(x.agent) + '</div>' : '')
-        + (x.description ? '<div style="color:var(--muted);margin-top:6px;white-space:pre-wrap">' + esc(x.description) + '</div>' : '')
+        + (x.description ? '<div style="color:var(--muted);margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere">' + esc(x.description) + '</div>' : '')
         + '</div></div>';
     };
-    return '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">' + col('Before', b) + col('After', a) + '</div>';
+    return '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:16px;min-width:0">' + col('Before', b) + col('After', a) + '</div>';
   }
   function propertyInsightsHtml(v) {
-    return '<div class="prop-grid">'
+    return '<div class="prop-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px;min-width:0">'
       + chip('Beds', dash(v.beds)) + chip('Baths', dash(v.baths))
       + chip('Sq Ft', v.sqft ? Number(v.sqft).toLocaleString('en-US') : '—')
       + chip('Year Built', dash(v.yearBuilt)) + chip('Type', dash(v.type))
@@ -349,9 +349,9 @@
     var avm = v.avm || {};
     var county = (v.countyValue != null) ? Number(v.countyValue) : null;
     var avmV = (avm.value != null) ? Number(avm.value) : null;
-    var value = (avmV != null && county != null) ? Math.floor((avmV + county) / 2) : null;
-    return '<div class="prop-grid">'
-      + chip('Value', value != null ? money(value) + ' <span style="color:var(--muted);font-size:11px">(avg of AVM + County)</span>' : '—')
+    var value = null; /* ELITE sweep A: no blended AVM+county 'Value' — canonical comps ARV (Screen/Approved) is the only headline value; AVM and county stay separate context below. */
+    return '<div class="prop-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px;min-width:0">'
+      + chip('Value', '— <span style="color:var(--muted);font-size:11px">(canonical comps ARV only — AVM/county are context, not value)</span>')
       + chip('AVM', avmV != null ? money(avmV) : '—')
       + chip('County (assessor market)', county != null ? money(county) + (v.assessedYear ? ' (' + esc(String(v.assessedYear)) + ')' : '') : '—')
       + chip('Assessed', v.assessedValue != null ? money(v.assessedValue) : '—')
@@ -363,7 +363,7 @@
       + '</div>';
   }
   function buildingInsightsHtml(v) {
-    return '<div class="prop-grid">'
+    return '<div class="prop-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px;min-width:0">'
       + chip('Beds', dash(v.beds)) + chip('Baths', dash(v.baths))
       + chip('Sq Ft', v.sqft ? Number(v.sqft).toLocaleString('en-US') : '—')
       + chip('Year Built', dash(v.yearBuilt)) + chip('Stories', dash(v.stories))
@@ -372,7 +372,7 @@
       + '</div>';
   }
   function constructionHtml(v) {
-    return '<div class="prop-grid">'
+    return '<div class="prop-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px;min-width:0">'
       + chip('Construction', dash(v.construction)) + chip('Exterior', dash(v.exterior))
       + chip('Roof', dash(v.roof)) + chip('Heating', dash(v.heating))
       + chip('Cooling', dash(v.cooling)) + chip('Condition', dash(v.condition))
@@ -382,7 +382,7 @@
     var m = v.mortgage || {};
     if (m.freeClear) return '<p style="font-size:13px"><strong>Free &amp; Clear</strong> — no mortgage on record, no payoff to clear at closing.</p>';
     if (m.amount == null && !m.lender) return '<p style="color:var(--muted);font-size:13px">No mortgage data on file for this address.</p>';
-    return '<div class="prop-grid">'
+    return '<div class="prop-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px;min-width:0">'
       + chip('Amount Owed', m.amount != null ? money(m.amount) : '—')
       + chip('Lender', dash(m.lender)) + chip('Loan Type', dash(m.loanType))
       + chip('Term', dash(m.termMonths != null ? m.termMonths + ' mo' : ''))
@@ -402,7 +402,7 @@
         + '<td>' + ps + '</td><td>' + esc(r.deedType || '—') + '</td>'
         + '<td>' + esc(r.seller || '—') + '</td><td>' + esc(r.buyer || '—') + '</td></tr>';
     }).join('');
-    return '<table style="width:100%;font-size:13px;border-collapse:collapse"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Price</th><th style="text-align:left">$/Sqft</th><th style="text-align:left">Deed</th><th style="text-align:left">Seller</th><th style="text-align:left">Buyer</th></tr></thead><tbody>' + trs + '</tbody></table>';
+    return '<div style="overflow-x:auto;max-width:100%"><table style="width:100%;min-width:520px;font-size:13px;border-collapse:collapse"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Price</th><th style="text-align:left">$/Sqft</th><th style="text-align:left">Deed</th><th style="text-align:left">Seller</th><th style="text-align:left">Buyer</th></tr></thead><tbody>' + trs + '</tbody></table></div>';
   }
   function preForeclosureHtml(v) {
     var d = v.distress || {};
@@ -438,7 +438,7 @@
     (openSections || ['overview', 'listing']).forEach(function (id) { open[id] = true; });
     var secs = SECTIONS.map(function (s) { return section(s[0], s[1], s[2](v), !!open[s[0]]); }).join('');
     return '<div style="border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px">'
-      + '<div style="display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:10px">'
+      + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:10px">'
       + '<span style="font-weight:800;font-size:13px">☰ Property Detail</span>'
       + '<span><button class="btn ghost" style="padding:4px 8px" onclick="detailCollapseAll()">Collapse All</button> '
       + '<button class="btn ghost" style="padding:4px 8px" onclick="detailExpandAll()">Expand All</button></span>'

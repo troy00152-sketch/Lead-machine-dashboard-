@@ -36,11 +36,14 @@
     'listed':    { label: 'Listed with a realtor', pass: true, passReason: 'Listed with a realtor' }
   };
 
-  function statusInfo(status) { return STATUSES[status] || STATUSES['']; }
+  function normStatus(status) {
+    return String(status == null ? '' : status).trim().toLowerCase().replace(/[\s_]+/g, '-');
+  }
+  function statusInfo(status) { return STATUSES[normStatus(status)] || STATUSES['']; }
   function isPassStatus(status) { return !!statusInfo(status).pass; }
   function passReason(status) { return statusInfo(status).passReason || ''; }
   function statusLabel(status) {
-    var st = status || '';
+    var st = normStatus(status);
     if (st === 'active') return '⛔ Active — listed with a realtor — PASS';
     if (st === 'pending') return '⛔ Pending — under contract — PASS';
     if (st === 'expired') return '⚠️ Expired — no live listing';
@@ -52,7 +55,7 @@
     return '⚠️ Not checked yet';
   }
   function statusDateLabel(status) {
-    var st = status || '';
+    var st = normStatus(status);
     if (st === 'expired') return 'Expired date';
     if (st === 'withdrawn') return 'Withdrawn date';
     if (st === 'sold') return 'Sold date';
@@ -145,7 +148,7 @@
   // reference value the chip reads "—".
   function panelHtml(d) {
     d = d || {};
-    var st = d.status || '';
+    var st = normStatus(d.status);
     var lp = Number(d.price) || 0;
     var sq = Number(d.sqft) || 0;
     var ps = ppsf(lp, sq);
@@ -154,12 +157,12 @@
     var ref = avm > 0 ? { value: avm, label: 'vs AVM' } : arv > 0 ? { value: arv, label: 'vs ARV' } : null;
     var ab = (lp > 0 && ref) ? aboveBelow(lp, ref.value) : null;
     var chip = function (k, v) {
-      return '<div class="prop-chip"><span class="k">' + esc(k) + '</span><span class="v">' + v + '</span></div>';
+      return '<div class="prop-chip" style="min-width:0;overflow-wrap:anywhere"><span class="k">' + esc(k) + '</span><span class="v">' + v + '</span></div>';
     };
     var priceV = lp > 0 ? esc(money(lp)) + (ps ? ' ($' + ps + '/sqft)' : '') : '—';
     var agentV = d.agent ? esc(d.agent) : '—';
     var html = '<div class="sec-title" style="font-size:14px">📋 Listing Insights</div>'
-      + '<div class="prop-grid">'
+      + '<div class="prop-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px;min-width:0">'
       + chip('Listing Status', esc(statusLabel(st)))
       + chip('Listing Price', priceV)
       + chip(statusDateLabel(st), d.statusDate ? esc(fmtDate(d.statusDate)) : '—')
@@ -174,7 +177,7 @@
       + chip('Above / Below Value', ab ? esc(ab.text + ' ' + ref.label) : '—')
       + '</div>';
     html += '<div style="margin-top:10px"><div style="font-size:12px;font-weight:800;color:var(--muted);margin-bottom:4px">Listing Description</div>'
-      + '<div style="font-size:13px;line-height:1.5;white-space:pre-wrap">' + (d.description ? esc(d.description) : '—') + '</div></div>';
+      + '<div style="font-size:13px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere">' + (d.description ? esc(d.description) : '—') + '</div></div>';
     html += '<div style="font-size:11px;color:var(--muted);margin-top:8px">Source: hand-checked · listing not checked — hand-check before offering.</div>';
     return html;
   }
@@ -208,11 +211,12 @@
     // compListStatus even when it already holds a value. Non-pass
     // data keeps fill-only-empty (never overwrite Troy's hand
     // entries with a weaker status).
-    if (data.status && isPassStatus(data.status)) {
+    var dataStatus = normStatus(data.status);
+    if (dataStatus && isPassStatus(dataStatus)) {
       var st = document.getElementById('compListStatus');
-      if (st && st.value !== data.status) { st.value = data.status; filled++; }
-    } else if (data.status) {
-      set('compListStatus', data.status);
+      if (st && st.value !== dataStatus) { st.value = dataStatus; filled++; }
+    } else if (dataStatus) {
+      set('compListStatus', dataStatus);
     }
     if (data.price) set('compListPrice', String(data.price));
     if (data.listedDate) set('compListDate', data.listedDate);
@@ -230,6 +234,7 @@
 
   var api = {
     STATUSES: STATUSES,
+    normStatus: normStatus,
     LISTING_AUTOFETCH_ENABLED: LISTING_AUTOFETCH_ENABLED,
     isPassStatus: isPassStatus,
     passReason: passReason,

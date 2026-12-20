@@ -57,9 +57,21 @@
 
   function isAffirmative(v) {
     if (v === true || v === 1) return true;
-    if (v == null) return false;
+    if (v == null || v === false || v === 0) return false;
     var s = String(v).trim().toLowerCase();
-    return ['','no','n','false','0','none','n/a','na'].indexOf(s) === -1;
+    /* ELITE sweep A: 'unknown'/blank/garbage is NOT a distress signal.
+       Only an explicit yes/true or a real year (tax-delinquent year)
+       counts — shared records carry 'unknown' placeholders. */
+    if (['yes','y','true','1'].indexOf(s) !== -1) return true;
+    if (/^(19|20)\d{2}$/.test(s)) return true;
+    if (/^(pre-?foreclosure|foreclosure|active|delinquent|vacant|probate|bankrupt|absentee|out.of.state)$/.test(s)) return true;
+    return false;
+  }
+  function asArray(v) { return Array.isArray(v) ? v : []; }
+  function finiteNum(v) {
+    if (v == null || v === '' || typeof v === 'boolean') return null;
+    var n = Number(v);
+    return isFinite(n) ? n : null;
   }
 
   var KNOWN_SIGNALS = ['Pre-Foreclosure','Foreclosure','Tax Delinquent','Delinquent Tax Activity','Code Violations','Vacant / Abandoned','Vacancy','Probate / Inherited','Deceased / Probate','Divorce','Bankruptcy','Liens / Judgments','Absentee Owner','Tired Landlord'];
@@ -88,8 +100,8 @@
     if (isAffirmative(x.bankruptcy)) add('Bankruptcy');
     if (isAffirmative(x.vacant)) add('Vacant / Abandoned');
     if ((Number(x.numLiens) || 0) > 0 || (Number(x.lienCount) || 0) > 0) add('Liens / Judgments');
-    (x._stackSignals || x.stackSignals || []).forEach(function (s) { if (KNOWN_SIGNALS.indexOf(s) !== -1) add(s); });
-    (x.flags || []).forEach(function (f) {
+    asArray(x._stackSignals || x.stackSignals).forEach(function (s) { if (KNOWN_SIGNALS.indexOf(s) !== -1) add(s); });
+    asArray(x.flags).forEach(function (f) {
       var fl = String(f || '');
       if (FLAG_TO_SIGNAL[fl]) add(FLAG_TO_SIGNAL[fl]);
       else if (/^tax_delinquent/.test(fl)) add('Tax Delinquent');
@@ -112,31 +124,35 @@
     // Candidates in order: explicit percents (0-100), then ratios (0-1).
     var pct = x.dmEquityPct != null ? x.dmEquityPct : (x.equityPct != null ? x.equityPct : (x.estimatedEquityPct != null ? x.estimatedEquityPct : null));
     if (pct != null) {
-      pct = Number(pct);
-      if (!isNaN(pct)) return pct > 0 && pct <= 1.5 ? pct * 100 : pct;
+      pct = finiteNum(pct);
+      if (pct != null) {
+        var p = pct > 0 && pct <= 1.5 ? pct * 100 : pct;
+        return (p >= 0 && p <= 100) ? p : null; /* 150% equity is bad data, not 300 pts */
+      }
     }
-    var ratio = x.estimatedEquityRatio != null ? Number(x.estimatedEquityRatio) : NaN;
-    if (!isNaN(ratio)) return ratio * 100;
-    var val = Number(x.estimatedValue != null ? x.estimatedValue : x.arv) || null;
-    var eq = Number(x.dmEquity != null ? x.dmEquity : x.equityAmount);
-    if (val && !isNaN(eq) && (x.dmEquity != null || x.equityAmount != null)) return Math.max(0, Math.min(100, eq / val * 100));
+    var ratio = finiteNum(x.estimatedEquityRatio);
+    if (ratio != null) return (ratio >= 0 && ratio <= 1) ? ratio * 100 : null;
+    var val = finiteNum(x.estimatedValue != null ? x.estimatedValue : x.arv);
+    var eq = finiteNum(x.dmEquity != null ? x.dmEquity : x.equityAmount);
+    if (val && val > 0 && eq != null) return Math.max(0, Math.min(100, eq / val * 100));
     if (isFreeAndClear(x)) return 100;
     return null;
   }
 
   function isFreeAndClear(x) {
     if (x.freeAndClear === true) return true;
-    if (x.dmNumMortgages != null && Number(x.dmNumMortgages) === 0) return true;
-    if (x._freeAndClear) return true;
-    var rawStack = x._stackSignals || x.stackSignals || [];
+    if (finiteNum(x.dmNumMortgages) === 0) return true; /* '' is unknown, never free & clear */
+    if (x._freeAndClear === true) return true;
+    var rawStack = asArray(x._stackSignals || x.stackSignals);
     return rawStack.indexOf('Free & Clear') !== -1;
   }
 
   function yearsOwned(x) {
-    if (x.ownershipMonths != null && !isNaN(Number(x.ownershipMonths))) return Number(x.ownershipMonths) / 12;
+    var months = finiteNum(x.ownershipMonths);
+    if (months != null && months >= 0 && months <= 1200) return months / 12;
     if (x.lastSaleDate) {
       var d = new Date(x.lastSaleDate);
-      if (!isNaN(d)) return (Date.now() - d.getTime()) / (365.25 * 24 * 3600 * 1000);
+      if (!isNaN(d) && d.getTime() <= Date.now()) return (Date.now() - d.getTime()) / (365.25 * 24 * 3600 * 1000);
     }
     return null;
   }
@@ -163,7 +179,7 @@
 
   function wholesaleScore(x) {
     var empty = { score: 0, score100: 0, label: 'NO DATA', color: 'gray', parts: [], signals: [], distressPts: 0, equityPts: 0, ownPts: 0, stackPts: 0, distress: 0, equity: 0, own: 0, topReasons: [], missing: ['No property data on this record'], coverage: 0 };
-    if (!x) return empty;
+    if (!x || typeof x !== 'object') return empty;
     var signals = signalList(x);
     var parts = [];
     var missing = [];
@@ -177,15 +193,19 @@
       parts.push({ label: s, pts: pts });
     });
     distressPts = Math.min(400, distressPts);
+    var knownField = function (v) {
+      return v === true || v === false || finiteNum(v) != null || isAffirmative(v)
+        || ['no','n','false','0','none'].indexOf(String(v == null ? '' : v).trim().toLowerCase()) !== -1;
+    };
     var signalsKnown = signals.length > 0
-      || (x._stackSignals || x.stackSignals || []).length > 0
-      || (x.flags || []).length > 0
+      || asArray(x._stackSignals || x.stackSignals).length > 0
+      || asArray(x.flags).length > 0
       || String(x.distressSignal || '').length > 0
-      || x.preforeclosure !== undefined || x.preForeclosure !== undefined
-      || x.foreclosureStatus !== undefined || x.taxDelinquent !== undefined
-      || x.taxDelinquency !== undefined || x.preProbate !== undefined
-      || x.bankruptcy !== undefined || x.vacant !== undefined
-      || x.numLiens !== undefined || x.lienCount !== undefined;
+      || knownField(x.preforeclosure) || knownField(x.preForeclosure)
+      || knownField(x.foreclosureStatus) || knownField(x.taxDelinquent)
+      || knownField(x.taxDelinquency) || knownField(x.preProbate)
+      || knownField(x.bankruptcy) || knownField(x.vacant)
+      || finiteNum(x.numLiens) != null || finiteNum(x.lienCount) != null;
 
     // ---- Equity /300 ----
     var pct = equityPct(x);
@@ -209,7 +229,7 @@
       if (yPts) { ownPts += yPts; parts.push({ label: 'Owned ' + Math.floor(yrs) + ' yrs', pts: yPts }); }
     }
     if (isFreeAndClear(x)) { ownPts += 40; parts.push({ label: 'Free & clear', pts: 40 }); ownKnown = true; }
-    if (x.dmNumMortgages != null || x.freeAndClear === true || x.freeAndClear === false) ownKnown = ownKnown || (x.dmNumMortgages != null);
+    if (finiteNum(x.dmNumMortgages) != null || x.freeAndClear === true || x.freeAndClear === false) ownKnown = true;
     if (!ownKnown) missing.push('Ownership history unknown — no sale date, tenure, or occupancy on this record');
     ownPts = Math.min(150, ownPts);
 
@@ -221,9 +241,10 @@
       stackPts += sPts;
       parts.push({ label: 'On ' + listCount + ' distress list' + (listCount > 1 ? 's' : ''), pts: sPts });
     }
-    var ageKnown = x.yearBuilt != null && !isNaN(Number(x.yearBuilt));
+    var ybNum = finiteNum(x.yearBuilt);
+    var ageKnown = ybNum != null && ybNum >= 1600 && ybNum <= new Date().getFullYear() + 1;
     if (ageKnown) {
-      var yb = Number(x.yearBuilt);
+      var yb = Math.round(ybNum);
       var aPts = yb < 1960 ? 30 : yb < 1980 ? 15 : 0;
       if (aPts) { stackPts += aPts; parts.push({ label: 'Built ' + yb + ' — older home', pts: aPts }); }
     }
