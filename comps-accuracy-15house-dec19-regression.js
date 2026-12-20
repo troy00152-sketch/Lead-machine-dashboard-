@@ -76,7 +76,7 @@ for (const [name, analyze] of [['data-api', dataApi.analyzeComps], ['realie', re
 }
 check('index accuracy panel + monitor + learning + stamp', () => {
   const h = fs.readFileSync('index.html', 'utf8');
-  assert.ok(h.includes('2026-12-19.2359-feed-pi-city-fix'));
+  assert.ok(h.includes('2026-12-20.0022-searched-abbr-feed-county'));
   assert.ok(h.includes('compAccuracyHtml') && h.includes('ccCompAccuracyMonitorV1') && h.includes('ccCompAccuracyLearningV1'));
   assert.ok(h.includes('formulas never auto-change'));
   assert.ok(h.includes('compMapShowMobileSheet'));
@@ -123,7 +123,7 @@ check('rootfix: index never invents 55/92/40 scores; unscored = stale label', ()
   assert.ok(!h.includes('r.exactMatch?55:40'));
   assert.ok(h.includes('NOT SCORED — stale pre-accuracy comp set'));
   assert.ok(h.includes('compCountyCrossCheck') && h.includes('Why not solid:'));
-  assert.ok(h.includes('s.v !== 5'));
+  assert.ok(h.includes('s.v !== 6'));
 });
 
 /* Dec 19 live-15 failures: wrong parcel x4, 6418 outlier indication,
@@ -204,9 +204,9 @@ check('live15-2: no-ZIP street+city+state loads; ZIP optional', () => {
   assert.ok(h.includes('_hasCS') && h.includes('ZIP optional') && h.includes('parcel identity gate still applies'));
   assert.ok(!h.includes('Add the ZIP to search'));
 });
-check('live15-2: 2224 stale unscored — anchors never picks, snapshot v5 rejects unscored/cross-house fields', () => {
+check('live15-2: 2224 stale unscored — anchors never picks, snapshot v6 rejects unscored/cross-house fields', () => {
   const h=fs.readFileSync('index.html','utf8');
-  assert.ok(h.includes('unscored rows NEVER become picks') && h.includes('s.v !== 5') && h.includes('unscored picks never restore'));
+  assert.ok(h.includes('unscored rows NEVER become picks') && h.includes('s.v !== 6') && h.includes('unscored picks never restore'));
   assert.ok(!/mergeCanonicalAnchorsToMap[\s\S]{0,900}compPicks\.push/.test(h));
 });
 check('live15-2: solid ARV reconciles to selected average/median, never withheld (521/Plum/Plantation)', () => {
@@ -273,11 +273,56 @@ check('live15-3: canonical fallback wrong-city — exact15 identity, post-direct
   }
   assert.strictEqual(gem.exactAddressMatch('3324 Cherry Run Rd, Washington, NC 27889','3324 Cherry Run Rd, Greenville, NC 27889'),false,'same street diff city never exact');
   assert.ok(gem.compsCacheKeys({address:'825 18th Pl SW Birmingham AL 35211'})[0].includes('birmingham'),'post-directional not city');
-  assert.ok(gem.compsCacheKeys({address:'825 18th Pl SW, Birmingham, AL 35211'})[0].startsWith('v13:'),'wrong-city cache orphaned');
+  assert.ok(gem.compsCacheKeys({address:'825 18th Pl SW, Birmingham, AL 35211'})[0].startsWith('v14:'),'wrong-city cache orphaned');
   const h=fs.readFileSync('index.html','utf8');
   assert.ok(h.includes('Full identity: street + city + state') && !h.includes('.slice(0,3).join'));
 });
 
+
+check('dec20: abbreviated=full canonical identity + cache key + same-house', () => {
+  const gem=require('./netlify/functions/gemini-comps.js')._test;
+  const pairs=[
+    ['229 Plaza Ave, Waterbury, CT 06710','229 Plaza Avenue, Waterbury, Connecticut 06710'],
+    ['2105 N Meridian St #100, Indianapolis, IN 46202','2105 North Meridian Street, Indianapolis, Indiana 46202'],
+    ['2224 W 44th St, Jacksonville, FL 32209','2224 West 44 Street, Jacksonville, Florida 32209'],
+    ['6418 5th Ct S, Birmingham, AL 35212','6418 Fifth Court South, Birmingham, Alabama 35212'],
+    ['3638 Hillside Ave, Indianapolis, IN 46218','3638 Hillside Avenue, Indianapolis, Indiana 46218'],
+    ['825 18th Pl SW, Birmingham, AL 35211','825 Eighteenth Place Southwest, Birmingham, Alabama 35211']];
+  for(const [a,b] of pairs){
+    assert.strictEqual(gem.canonicalIdentity({address:a}).base, gem.canonicalIdentity({address:b}).base, a+' vs '+b);
+    assert.strictEqual(gem.exactAddressMatch(a,b), true, a+' exact '+b);
+    assert.strictEqual(gem.compsCacheKeys({address:a})[0], gem.compsCacheKeys({address:b})[0], a+' cachekey');
+  }
+  assert.strictEqual(gem.canonicalIdentity({address:'229 Plaza Ave, Waterbury, CT 06710',county:'New Haven County, CT'}).county,'new-haven','county state suffix stripped');
+  assert.ok(gem.compsCacheKeys({address:'3638 Hillside Ave, Indianapolis, IN 46218'}).some(k=>k.includes('nocounty')),'nocounty surface joins canonical');
+  const h=fs.readFileSync('index.html','utf8'), cv=fs.readFileSync('conversations.html','utf8'), pi=fs.readFileSync('assets/property-intelligence.js','utf8');
+  for(const src of [h,cv,pi]) assert.ok(src.includes('ccGeminiCompsCacheV19shared:'),'shared cache V19 all surfaces');
+  assert.ok(!h.includes('ccGeminiCompsCacheV18shared:') && !cv.includes('ccGeminiCompsCacheV18shared:') && !pi.includes('ccGeminiCompsCacheV18shared:'),'V18 orphaned');
+});
+check('dec20: stale searched card cleared on explicit + render guard + snapshot v6', () => {
+  const h=fs.readFileSync('index.html','utf8');
+  assert.ok(h.includes('Stale searched card: explicit new house replaces the searched'));
+  assert.ok(h.includes('Stale searched card guard: a slow answer for the previous house'));
+  assert.ok(h.includes('v:6, addr:addr') && h.includes('s.v !== 6'));
+  assert.ok(h.includes("if(!compLoadedAddr || !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr))) html.compSubjectCard = '';"));
+});
+check('dec20: feed unavailable fallback PI canonical, never dead-end', () => {
+  const pi=fs.readFileSync('assets/property-intelligence.js','utf8');
+  assert.ok(pi.includes('canonical fallback below, LOW confidence'));
+  assert.ok(pi.includes("d = { feedError: 'timeout', property: null, comps: null }"));
+  assert.ok(!pi.includes('Tap ANALYZE PROPERTY to retry'),'no feed dead-end');
+  const h=fs.readFileSync('index.html','utf8');
+  assert.ok(h.includes('canonical fallback below; hit Search again to retry the verified feed'));
+});
+check('dec20: county row + derive + county-only merge + no-ZIP fetch', () => {
+  const h=fs.readFileSync('index.html','utf8');
+  assert.ok(h.includes('compCountyForCard') && h.includes('County:</span>'));
+  assert.ok(h.includes('county missing fetches too'));
+  assert.ok(h.includes('county-only answer still fills county'));
+  assert.ok(h.includes('exact street+city+state, ZIP optional'));
+  const r=fs.readFileSync('netlify/functions/realie-comps.js','utf8');
+  assert.ok(r.includes("'waterbury-ct':'NEW HAVEN'") && r.includes('county missing on feed record'));
+});
 
 console.log(pass + ' pass, ' + fail + ' fail');
 process.exit(fail ? 1 : 0);

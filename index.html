@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-19.2359-feed-pi-city-fix';
+window.CC_BUILD_STAMP = '2026-12-20.0022-searched-abbr-feed-county';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -924,7 +924,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2359-feed-pi-city-fix</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0022-searched-abbr-feed-county</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -7493,6 +7493,15 @@ function compExplicitSubject(addr){
     const panel = document.getElementById('compMapPanel');
     if(panel) panel.innerHTML = '<div class="cmp-h">Subject property</div><div style="color:#9fc7e8;font-size:13px">Loading ' + esc(addr) + ' — previous house numbers cleared.</div>';
     if(typeof compMapPanelSig !== 'undefined') compMapPanelSig = '';
+    /* Stale searched card: explicit new house replaces the searched
+       card NOW (loading, naming this house) — previous house card,
+       Gemini box and county box never sit under a new search, even
+       if the load is slow or the feed is unavailable. */
+    const scNew = document.getElementById('compSubjectCard');
+    if(scNew){ scNew.style.display = 'block'; scNew.innerHTML = '<div style="font-weight:800;font-size:14px;margin-bottom:4px">🏠 This is the property you searched</div><p style="color:var(--muted);font-size:13px;margin:0">Loading ' + esc(addr) + '…</p>'; }
+    const gbNew = document.getElementById('geminiCompsBox'); if(gbNew) gbNew.innerHTML = '';
+    const cvNew = document.getElementById('countyVerifyBox'); if(cvNew) cvNew.innerHTML = '';
+    if(typeof compPanelSeq !== 'undefined'){ compPanelSeq++; geminiPanelSeq++; } /* prior-house async answers dead */
   }
   const a = document.getElementById('compListAddr'); if(a) a.value = addr;
   const q = document.getElementById('qoAddr'); if(q) q.value = addr;
@@ -7516,8 +7525,12 @@ function compPersistState(){
     COMP_PERSIST_FIELDS.forEach(id => { const el = document.getElementById(id); if(el) fields[id] = el.value; });
     const html = {};
     ['compSubjectCard','geminiCompsBox','countyVerifyBox'].forEach(id => { const el = document.getElementById(id); if(el) html[id] = el.innerHTML; });
+    /* Searched card persists ONLY when it belongs to the loaded house:
+       a typed/explicit new house with the old card still up must never
+       snapshot that card under the new address. */
+    if(!compLoadedAddr || !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr))) html.compSubjectCard = '';
     const head = document.getElementById('compSubjectHead');
-    const snap = { v:5, addr:addr, /* v5: v4 could restore cross-house PI/sqft fields */ ts:Date.now(), fields:fields, html:html,
+    const snap = { v:6, addr:addr, /* v6: v5 could restore a stale searched card under a new house */ ts:Date.now(), fields:fields, html:html,
       subjectHead: head ? head.textContent : '',
       subjectCardShown: !!(document.getElementById('compSubjectCard') && document.getElementById('compSubjectCard').style.display !== 'none'),
       loadMsg: ((document.getElementById('compLoadMsg')||{}).textContent || ''),
@@ -7549,7 +7562,7 @@ function compRestoreState(){
     const raw = sessionStorage.getItem('ccCompsStateV1');
     if(!raw) return false;
     const s = JSON.parse(raw);
-    if(!s || !s.addr || s.v !== 5){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* stale snapshot: re-pull */
+    if(!s || !s.addr || s.v !== 6){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* stale snapshot: re-pull */
     const _snapPicked = (s.rows || []).filter(r => (s.picks || []).indexOf(r.address) >= 0 || r.starred);
     if(_snapPicked.some(r => r.accuracyScore == null)){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* unscored picks never restore */
     /* Explicit new subject wins: a different-house snapshot is dead. */
@@ -8362,15 +8375,16 @@ function compAddrSameHouse(a,b){
     const parts = noZip.split(',').map(x=>x.trim()).filter(Boolean);
     let street='', city='', state='';
     const norm = x => String(x||'').replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/).filter(Boolean)
-      .map(t=>({street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',court:'ct',place:'pl',north:'n',south:'s',east:'e',west:'w',northeast:'ne',northwest:'nw',southeast:'se',southwest:'sw'})[t]||t)
+      .map(t=>{const o=t.replace(/^(\d+)(?:st|nd|rd|th)$/,'$1');return ({street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',court:'ct',place:'pl',boulevard:'blvd',circle:'cir',terrace:'ter',trail:'trl',parkway:'pkwy',highway:'hwy',square:'sq',alley:'aly',crossing:'xing',freeway:'fwy',extension:'ext',point:'pt',cove:'cv',landing:'lndg',plaza:'plz',ridge:'rdg',trace:'trce',hollow:'holw',fort:'ft',saint:'st',mount:'mt',north:'n',south:'s',east:'e',west:'w',northeast:'ne',northwest:'nw',southeast:'se',southwest:'sw',first:'1',second:'2',third:'3',fourth:'4',fifth:'5',sixth:'6',seventh:'7',eighth:'8',ninth:'9',tenth:'10',eleventh:'11',twelfth:'12',thirteenth:'13',fourteenth:'14',fifteenth:'15',sixteenth:'16',seventeenth:'17',eighteenth:'18',nineteenth:'19',twentieth:'20'})[o]||o;})
       .filter(t=>t!=='usa').join(' ');
     if(parts.length>=2){
       street = norm(parts[0].replace(/#.*$/,'').replace(/\b(apt|unit|ste|suite)\s*\S+$/,''));
       city = norm(parts[1]);
-      state = (parts.slice(2).join(' ').match(/\b([a-z]{2})\b/)||[])[1] || '';
+      const tail = parts.slice(2).join(' ').trim();
+      state = ({connecticut:'ct',indiana:'in',florida:'fl',alabama:'al','north carolina':'nc','south carolina':'sc',ohio:'oh',georgia:'ga',kentucky:'ky',tennessee:'tn',virginia:'va',texas:'tx'})[tail] || (tail.match(/\b([a-z]{2})\b/)||[])[1] || '';
     } else {
-      const m = (parts[0]||'').match(/^(.+?\b(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|way|ter|cir)(?:\s+(?:n|s|e|w|ne|nw|se|sw))?)\s+([a-z ]+?)\s+([a-z]{2})$/);
-      if(m){ street=norm(m[1]); city=norm(m[2]); state=m[3]; }
+      const m = (parts[0]||'').match(/^(.+?\b(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|boulevard|way|ter|terrace|cir|circle|trl|trail|pkwy|parkway|hwy|highway|sq|square|aly|alley|xing|crossing|fwy|freeway|ext|extension|pt|point|cv|cove)(?:\s+(?:n|s|e|w|ne|nw|se|sw|north|south|east|west|northeast|northwest|southeast|southwest))?)\s+([a-z ]+?)\s+([a-z]{2}|connecticut|indiana|florida|alabama|ohio|georgia|kentucky|tennessee|virginia|texas)$/);
+      if(m){ street=norm(m[1]); city=norm(m[2]); state=({connecticut:'ct',indiana:'in',florida:'fl',alabama:'al',ohio:'oh',georgia:'ga',kentucky:'ky',tennessee:'tn',virginia:'va',texas:'tx'})[m[3]]||m[3]; }
       else street = norm(parts[0]||'');
     }
     return { street, city, state, zip };
@@ -10471,7 +10485,7 @@ function compCountyCrossCheck(){
   /* County record (Realie building/room facts on compDetailData) vs
      lead-known facts + subject sqft discrepancy. Mismatch = NOT SOLID. */
   const prop=(typeof compDetailData!=='undefined'&&compDetailData&&compDetailData.property)||null;
-  const lead=(compLeadFacts&&compLeadFacts.address===compLoadedAddr)?compLeadFacts.facts:null;
+  const lead=(compLeadFacts&&compLoadedAddr&&typeof compAddrSameHouse==='function'&&compAddrSameHouse(compLeadFacts.address,compLoadedAddr))?compLeadFacts.facts:null;
   const reasons=[];
   if(prop&&prop.sqftDiscrepancy) reasons.push(prop.sqftDiscrepancy);
   if(prop&&lead){
@@ -10720,7 +10734,7 @@ function compCountyLegalCached(addr){
   return (c && c.found) ? c : null;
 }
 function compMergeCountyLegal(addr, cl){
-  if(!cl || !cl.found || !(cl.apn || cl.legal)) return false;
+  if(!cl || !(cl.county || (cl.found && (cl.apn || cl.legal)))) return false; /* county-only answer still fills county */
   if(!compDetailData) compDetailData={property:null,avm:null,linkedProperties:[],address:addr,matchedAddress:addr};
   const prop=compDetailData.property||{address:addr};
   let changed=false;
@@ -10733,7 +10747,7 @@ function compMergeCountyLegal(addr, cl){
   return changed;
 }
 function compFetchCountyLegal(addr){
-  if(!addr || !compZipOf(addr)) return;
+  if(!addr || !(compZipOf(addr) || /,\s*[^,]+,\s*[A-Za-z]{2}\b/.test(addr))) return; /* exact street+city+state, ZIP optional */
   const key=compCountyLegalKey(addr);
   window._compCountyLegal=window._compCountyLegal||{};
   window._compCountyLegalPending=window._compCountyLegalPending||{};
@@ -10754,7 +10768,7 @@ function compFetchCountyLegal(addr){
   fetch('/.netlify/functions/cc-county-legal?'+q.toString()).then(r=>r.json()).then(cl=>{
     delete window._compCountyLegalPending[key];
     window._compCountyLegal[key]=cl||{found:false};
-    if(!cl || !cl.found) return;
+    if(!cl || !(cl.found || cl.county)) return;
     compMergeCountyLegal(addr,cl);
     const cur=((document.getElementById('compListAddr')||{}).value||'').trim();
     if(cur && compCountyLegalKey(cur)!==key && compCountyLegalKey(compLoadedAddr||'')!==key) return; /* stale house */
@@ -10763,11 +10777,23 @@ function compFetchCountyLegal(addr){
     renderCompInsights();
   }).catch(()=>{ delete window._compCountyLegalPending[key]; });
 }
+function compCountyForCard(prop, addr){
+  if(prop && prop.county) return String(prop.county);
+  const m = String(addr||'').match(/,\s*([^,]+),\s*([A-Za-z]{2})\b/);
+  if(!m) return '';
+  const key = m[1].trim().toLowerCase().replace(/[^a-z]+/g,'-') + '-' + m[2].toLowerCase();
+  const known = {'indianapolis-in':'Marion County, IN','jacksonville-fl':'Duval County, FL','birmingham-al':'Jefferson County, AL','washington-nc':'Beaufort County, NC','aurora-nc':'Beaufort County, NC','plantation-fl':'Broward County, FL','waterbury-ct':'New Haven County, CT','cleveland-oh':'Cuyahoga County, OH','kansas-city-mo':'Jackson County, MO','middletown-ct':'Middlesex County, CT','greenville-nc':'Pitt County, NC','kinston-nc':'Lenoir County, NC'};
+  return known[key] || '';
+}
 function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linkedProperties){
   const el = document.getElementById('compSubjectCard'); if(!el) return;
+  /* Stale searched card guard: a slow answer for the previous house
+     never renders under the current explicit/typed search. */
+  const curSearch = window._compExplicitAddr || ((document.getElementById('compListAddr')||{}).value || '').trim();
+  if(curSearch && typedAddr && typeof compAddrSameHouse === 'function' && !compAddrSameHouse(curSearch, typedAddr)) return;
   el.style.display = 'block';
   if(unavailable){
-    el.innerHTML = '<div style="font-weight:800;font-size:14px;margin-bottom:4px">🏠 This is the property you searched</div><p style="color:var(--muted);font-size:13px;margin:0">Property record unavailable right now — hit Search again.</p>';
+    el.innerHTML = '<div style="font-weight:800;font-size:14px;margin-bottom:4px">🏠 This is the property you searched</div><p style="color:var(--muted);font-size:13px;margin:0">Property record unavailable right now' + (typedAddr ? ' for ' + esc(typedAddr) : '') + ' — canonical fallback below; hit Search again to retry the verified feed.</p>';
     return;
   }
   if(!prop){
@@ -10852,6 +10878,7 @@ function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linked
     + '<div><span style="color:var(--muted)">Lot size:</span> <strong>' + esc(lot) + '</strong></div>'
     + '<div style="grid-column:1/-1"><span style="color:var(--muted)">Owner:</span> <strong>' + esc(owners || '—') + '</strong></div>'
     + '<div style="grid-column:1/-1"><span style="color:var(--muted)">Last sale:</span> <strong>' + esc(sale) + '</strong></div>'
+    + '<div style="grid-column:1/-1"><span style="color:var(--muted)">County:</span> <strong>' + esc(compCountyForCard(prop, showAddr) || '—') + '</strong></div>'
     + '<div style="grid-column:1/-1"><span style="color:var(--muted)">APN:</span> <strong>' + esc(prop.apn || '—') + '</strong></div>'
     + '<div style="grid-column:1/-1"><span style="color:var(--muted)">Legal description:</span> <strong>' + esc(prop.legalDescription || '—') + '</strong></div>'
     + compMissingFieldsHtml(prop)
@@ -10864,7 +10891,7 @@ function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linked
   // house photo shows immediately when coverage exists.
   if (sv.photos.length && galleryGid) compStreetViewCheck(sv.metaLoc, galleryGid);
   /* County legal/APN merge — subject card + Property Detail Overview. */
-  if(!prop.apn || !prop.legalDescription) compFetchCountyLegal(showAddr);
+  if(!prop.apn || !prop.legalDescription || !compCountyForCard(prop, showAddr)) compFetchCountyLegal(showAddr); /* county missing fetches too */
 }
 /* ── Linked Properties (Nov 4, Troy: "some sellers mite have more then one
    house") — shows other properties owned by the same owner, via
@@ -10946,15 +10973,20 @@ function fireGeminiListingCheck(addr){
    the session (localStorage, 60-min TTL, shared with conversations.html
    same key/format) — every button renders the SAME numbers. */
 function geminiCacheKey(addr, repairs){
-  /* Shared V18 with conversations.html + property-intelligence.js:
+  /* Shared V19 with conversations.html + property-intelligence.js:
      same-day first read wins, thin included, normalized address with
      ZIP kept in the identity (35218 vs 35211 = different houses),
      ET day (Welverly flip). */
   let day=''; try{ day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()); }catch(e){ day=new Date().toISOString().slice(0,10); }
-  const norm=String(addr||'').toLowerCase() /* ZIP kept in identity (V18) */.replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/)
-    .map(t=>({street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',place:'pl',court:'ct',north:'n',south:'s',east:'e',west:'w'})[t]||t)
-    .filter(t=>['usa','nc','sc','fl','al','in','ga','oh','ky','tn','va','tx','north','carolina','south','florida','alabama','indiana','georgia','ohio','kentucky','tennessee','virginia','texas'].indexOf(t)<0).join('-');
-  return 'ccGeminiCompsCacheV18shared:' + day + ':' + norm + '|' + Math.round(Number(repairs)||0);
+  /* V19 abbreviated=full: suffix/directional/ordinal/unit/state-name
+     normalized identically on Comps/Conversations/PI — CT vs
+     Connecticut, Ave vs Avenue, #100 vs no unit never split cache. */
+  const norm=String(addr||'').toLowerCase().replace(/#\S+/g,' ').replace(/\b(?:apt|unit|ste|suite)\s+\S+/g,' ')
+    .replace(/\b(?:al|ak|az|ar|ca|co|ct|de|dc|fl|ga|hi|id|il|in|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|nj|nm|ny|nc|nd|oh|ok|or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy|alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|district of columbia|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming)(?=\s+\d{5}(?:-\d{4})?\s*$|\s*$)/,' ')
+    .replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/)
+    .map(t=>({street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',place:'pl',court:'ct',boulevard:'blvd',circle:'cir',terrace:'ter',trail:'trl',parkway:'pkwy',highway:'hwy',square:'sq',alley:'aly',crossing:'xing',freeway:'fwy',extension:'ext',point:'pt',cove:'cv',landing:'lndg',plaza:'plz',ridge:'rdg',trace:'trce',hollow:'holw',fort:'ft',saint:'st',mount:'mt',north:'n',south:'s',east:'e',west:'w',northeast:'ne',northwest:'nw',southeast:'se',southwest:'sw',first:'1',second:'2',third:'3',fourth:'4',fifth:'5',sixth:'6',seventh:'7',eighth:'8',ninth:'9',tenth:'10',eleventh:'11',twelfth:'12',thirteenth:'13',fourteenth:'14',fifteenth:'15',sixteenth:'16',seventeenth:'17',eighteenth:'18',nineteenth:'19',twentieth:'20'})[t.replace(/^(\d+)(?:st|nd|rd|th)$/,'$1')]||t.replace(/^(\d+)(?:st|nd|rd|th)$/,'$1'))
+    .filter(t=>t&&t!=='usa').join('-');
+  return 'ccGeminiCompsCacheV19shared:' + day + ':' + norm + '|' + Math.round(Number(repairs)||0);
 }
 function geminiCacheGet(addr, repairs){
   try{
@@ -11513,7 +11545,7 @@ async function loadCompsForAddressInner(retryAttempt){
   const loadSeq = (typeof compPanelSeq !== 'undefined') ? ++compPanelSeq : null;
   if(typeof geminiPanelSeq !== 'undefined') geminiPanelSeq++; /* previous house Gemini dies too */
   function loadStale(){ return typeof compPanelStale === 'function' && compPanelStale(loadSeq, addr); }
-  if(compLoadedAddr && compLoadedAddr !== addr){
+  if(compLoadedAddr && !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr))){
     /* Different house than the one on screen: clear its legal/APN/
        numbers now, not when this load lands. Same-address re-runs keep
        the panel (and the ARV headline field) untouched. */
@@ -11558,7 +11590,7 @@ async function loadCompsForAddressInner(retryAttempt){
        — the tab's subject of record for the screen legs. Hoisted so the
        data-api call, the reference subject, the Realie fact params and
        the display overwrite all read the same object. */
-    const leadFacts = (compLeadFacts && compLeadFacts.address === addr) ? compLeadFacts.facts : null;
+    const leadFacts = (compLeadFacts && typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLeadFacts.address, addr)) ? compLeadFacts.facts : null;
     try{
       /* Caller facts (Dec 5, 2026 — 303 Elizabeth St): the lead's known
          facts ride WITH the address so the provider engine screens on
@@ -11931,7 +11963,7 @@ async function loadCompsForAddressInner(retryAttempt){
     /* Prior field ARV is a headline ONLY on a same-house re-run.
        Browser-restored/programmatic fields (compLoadedAddr blank or
        another house) carried Birmingham $60k into Hillside live. */
-    const priorFieldArv = (arvEl && compLoadedAddr === addr) ? (parseFloat(arvEl.value) || 0) : 0;
+    const priorFieldArv = (arvEl && compLoadedAddr && typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr)) ? (parseFloat(arvEl.value) || 0) : 0;
     compHeadlineArv = compEstablishedHeadline(addr) || 0; /* per-address, never carry prior house */
     const headlineArv = compHeadlineArv || priorFieldArv;
     if(avg && arvEl && headlineArv > 0 && Math.round(avg) !== Math.round(headlineArv)){

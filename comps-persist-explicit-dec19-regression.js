@@ -22,7 +22,7 @@ const HILL = '3638 Hillside Ave, Indianapolis, IN 46218';
 const JAX = '2224 W 44th St, Jacksonville, FL 32209';
 const els = {};
 const mkEl = () => ({ value:'', textContent:'', innerHTML:'', style:{}, classList:{add(){},remove(){}} });
-['compListAddr','qoAddr','compARV','compSubjectHead','compSubjectCard','compLoadMsg','compMortMsg']
+['compListAddr','qoAddr','compARV','compSubjectHead','compSubjectCard','compLoadMsg','compMortMsg','geminiCompsBox','countyVerifyBox','compMapPanel']
   .forEach(id => els[id] = mkEl());
 const store = {};
 const ctx = {
@@ -49,7 +49,7 @@ ctx.localStorage={getItem:()=>{throw new Error('storage blocked');},setItem:()=>
 vm.runInContext(['compHashFor','compExplicitSubject','compRestoreState','compAddrSameHouse','syncQuickOfferAddr','compPhotoCellHtml','compCountyCrossCheck','compAccuracyHtml']
   .map(extractFn).join('\n'), ctx);
 
-const snap = (addr, arv) => JSON.stringify({ v:5, addr, fields:{compListAddr:addr, qoAddr:addr, compARV:String(arv)},
+const snap = (addr, arv) => JSON.stringify({ v:6, addr, fields:{compListAddr:addr, qoAddr:addr, compARV:String(arv)},
   html:{}, subjectHead:'📍 '+addr, subjectCardShown:true, rows:[{address:'x',amount:arv}], picks:[],
   headlineArv:arv, canonicalArv:arv, filters:{radius:0,recency:0,beds:'any',sqft:'any'}, propType:'house' });
 
@@ -126,6 +126,19 @@ check('6418 why never blank: guard reasons named, empty picks named, storage fai
   ctx.compRows = [];
   assert.ok(ctx.compAccuracyHtml([]).includes('Why not solid: no picked/starred comps'), 'empty picks why');
   assert.ok(idx.includes('picked0.map(r => [r.address, r.accuracyScore'), 'panel sig tracks accuracy enrichment');
+});
+
+check('dec20: explicit new house replaces stale searched card; abbreviated same-house', () => {
+  els.compSubjectCard.innerHTML = '🏠 This is the property you searched ' + HILL;
+  els.geminiCompsBox.innerHTML = 'Hillside Gemini'; els.countyVerifyBox.innerHTML = 'Hillside county';
+  ctx.compLoadedAddr = HILL;
+  ctx.compExplicitSubject(JAX);
+  assert.ok(els.compSubjectCard.innerHTML.includes(JAX) && !els.compSubjectCard.innerHTML.includes(HILL), 'searched card is new house');
+  assert.strictEqual(els.geminiCompsBox.innerHTML, ''); assert.strictEqual(els.countyVerifyBox.innerHTML, '');
+  assert.strictEqual(ctx.compAddrSameHouse('229 Plaza Ave, Waterbury, CT 06710','229 Plaza Avenue, Waterbury, Connecticut 06710'), true);
+  assert.strictEqual(ctx.compAddrSameHouse('2105 N Meridian St #100, Indianapolis, IN 46202','2105 North Meridian Street, Indianapolis, Indiana 46202'), true);
+  assert.strictEqual(ctx.compAddrSameHouse('6418 5th Ct S, Birmingham, AL 35212','6418 Fifth Court South, Birmingham, Alabama 35212'), true);
+  assert.strictEqual(ctx.compAddrSameHouse(HILL, JAX), false);
 });
 console.log(pass + '/' + (pass + fail) + ' pass');
 process.exit(fail ? 1 : 0);
