@@ -1,3 +1,4 @@
+const ccAuth = require('./cc-auth');
 // netlify/functions/pipeline-activity-proxy.js
 // Pipeline-strip proxy — keeps the strip key server-side only.
 // PIPELINE_STRIP_KEY lives in Netlify env vars (Functions scope) on THIS site;
@@ -15,6 +16,7 @@ var UPSTREAM = 'https://profound-nasturtium-bdce9c.netlify.app/.netlify/function
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'GET, OPTIONS' }, body: '' };
   if (event.httpMethod !== 'GET') return { statusCode: 405, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ outcome: 'method-not-allowed', expected: 'GET' }) };
+  if (!ccAuth.isAdmin(event)) return { statusCode: 401, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ outcome: 'not-signed-in' }) };
   var key = process.env.PIPELINE_STRIP_KEY || '';
   if (!key) return { statusCode: 503, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ outcome: 'not-configured', reason: 'PIPELINE_STRIP_KEY not set in Netlify env' }) };
   try {

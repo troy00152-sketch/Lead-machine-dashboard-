@@ -89,6 +89,9 @@ async function runSearch(apiKey, estimate) {
 }
 
 exports.handler = async (event) => {
+  /* HARD-DISABLED (sweep E, Dec 20, 2026): vendor not in use —
+     refuse before key/upstream, zero credit spend. */
+  return { statusCode: 200, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify({ matched: false, disabled: true, error: 'paid_api_disabled' }) };
   const corsHeaders = {
     'Content-Type': 'application/json',
     'Access-Control-Allow-Origin': '*',

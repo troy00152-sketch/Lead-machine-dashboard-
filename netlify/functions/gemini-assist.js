@@ -1,3 +1,4 @@
+const ccAuth = require('./cc-auth');
 // gemini-assist.js — Gemini (Google) assist for the Conversations page.
 // POST { action, text } -> { status: 'ok', result } for two actions:
 //   'summarize'  — one-line summary of a seller thread + suggested next move.
@@ -100,6 +101,7 @@ exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') {
     return { statusCode: 204, headers: corsHeaders, body: '' };
   }
+  if (!ccAuth.isAdmin(event)) return { statusCode: 401, headers: corsHeaders, body: JSON.stringify({ error: 'Not signed in.' }) }; /* sweep E: paid AI endpoint, full tier only */
   // Self-test: GET ?selftest=1 runs a summarize over a fixed sample thread
   // so the wiring can be verified from a plain browser visit — the request
   // still passes the site's sign-in gate. No other GET allowed.

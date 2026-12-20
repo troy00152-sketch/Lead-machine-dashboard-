@@ -1521,8 +1521,29 @@ function analyzeComps(subj, comps, today, opts) {
   // exact everywhere; exactMatch stays false on non-exact picks.
   result.appraiserFallback = null;
   const exactCandsR = candidates.filter(c => c.exactBedBath === true);
-  if (!isVacant && exactCandsR.length >= 3) { const ranked=exactCandsR.slice().sort((a,b)=>((a.guardReasons||[]).length-(b.guardReasons||[]).length)||(a.score-b.score)||(a.amount-b.amount)); best=ranked.slice(0,3); result.best=best; result.solidExactCount=exactCandsR.filter(c=>c.solidExact).length; }
-  if (opts.allowFallback && !isVacant && exactCandsR.length < 3 && (candidates.length < 3 || isMissingCount(subj && subj.beds) || isMissingCount(subj && subj.baths))) {
+  const exactRankedR = exactCandsR.slice().sort((a,b)=>((a.guardReasons||[]).length-(b.guardReasons||[]).length)||(a.score-b.score)||(a.amount-b.amount));
+  /* Dec 20, 2026 (3122 Ruckle St REAL pool): the assumed-1-bath
+     exact set was exactly 3 — $410K flip at $305/sqft, $380K at
+     $172/sqft, $166K at $96/sqft — so the exact>=3 shortcut priced
+     it ($272,145 vs the ~$167K benchmark) and the fallback $/sqft
+     outlier screen (1.5x the sqft-similar median, ~$145/sqft)
+     never ran. An assumed bath is unverified, so its exact picks
+     get the SAME outlier screen as the fallback path: a would-be
+     pick carrying an existing outlier guard, or over 1.5x the
+     sqft-similar median $/sqft, routes the set through the
+     screened fallback instead of the shortcut. Clean assumed-
+     exact sets keep the shortcut (no fallback, no number move).
+     Thresholds unchanged. */
+  const assumedSimPpsfsR = comps.filter(c => c.amount >= 5000 && c.ppsf > 0 && subj && subj.sqft && c.sqft
+    && Math.abs(c.sqft - subj.sqft) / subj.sqft <= 0.4
+    && !(Array.isArray(c.saleFlags) && c.saleFlags.length) && !c.distressedReason
+    && !isMissingCount(c.beds) && !isFactLessComp(c) && !compTypeGate(subj, c).mismatch).map(c => c.ppsf);
+  const assumedPpsfMedR = assumedSimPpsfsR.length >= 5 ? median(assumedSimPpsfsR) : null;
+  const assumedBathOutlierR = !!(result.bedBathMatch.assumedBaths && exactCandsR.length >= 3
+    && exactRankedR.slice(0, 3).some(c => (c.guardReasons || []).some(r => /outlier/.test(r))
+      || (assumedPpsfMedR && c.ppsf > 1.5 * assumedPpsfMedR)));
+  if (!isVacant && exactCandsR.length >= 3) { best=exactRankedR.slice(0,3); result.best=best; result.solidExactCount=exactCandsR.filter(c=>c.solidExact).length; }
+  if (opts.allowFallback && !isVacant && (exactCandsR.length < 3 || assumedBathOutlierR) && (candidates.length < 3 || isMissingCount(subj && subj.beds) || isMissingCount(subj && subj.baths))) {
     const bedsKnown = !isMissingCount(subj && subj.beds);
     const bathsKnown = !isMissingCount(subj && subj.baths);
     const eligibleAll = comps.filter(c => c.amount && c.amount >= 5000
@@ -1614,11 +1635,18 @@ function analyzeComps(subj, comps, today, opts) {
       /* EXACT-FIRST (Dec 19 Hillside): exact bed/bath (assumed bath
          shown) anchors first, then exact-bed, then bed/bath distance
          — sqft closeness never lets a 3bd sale jump a 4bd exact-bed
-         sale for a 4bd subject. Screens above may not drop exacts. */
+         sale for a 4bd subject. Screens above may not drop exacts.
+         Dec 20 Ruckle exception, outlier-routed assumed-bath sets
+         only: surviving exact sales still anchor first, but the
+         fill pick is the closest screened sale — exact-bed rank
+         there forced a 2,128-sqft 4/2 fill (bath mismatch vs the
+         assumed 1, ~2x subject size) over close 3/1 sales and the
+         median indication landed $127,493, below the benchmark
+         range the screen exists to protect. */
       for (const c of pool) if ((c.exactBedBath === true || (bedsKnown && Number(c.beds) === Number(subj.beds))) && !(c.guardReasons&&c.guardReasons.length) && usePool.indexOf(c) < 0) usePool.push(c); /* exact label never bypasses guard */
       const effBathsFb = bathsKnown ? Number(subj.baths) : 1;
       const exactRank = c => c.exactBedBath === true ? 0
-        : (bedsKnown && Number(c.beds) === Number(subj.beds)) ? 1 : 2;
+        : (!assumedBathOutlierR && bedsKnown && Number(c.beds) === Number(subj.beds)) ? 1 : 2;
       usePool.sort((a, b) => (exactRank(a) - exactRank(b)) || (((a.guardReasons||[]).length)-((b.guardReasons||[]).length))
         || ((bedsKnown ? Math.abs(Number(a.beds) - Number(subj.beds)) : 0) - (bedsKnown ? Math.abs(Number(b.beds) - Number(subj.beds)) : 0))
         || (Math.abs((Number(a.baths) || effBathsFb) - effBathsFb) - Math.abs((Number(b.baths) || effBathsFb) - effBathsFb))

@@ -918,7 +918,7 @@ function json(statusCode, headers, obj) {
   return { statusCode, headers, body: JSON.stringify(obj) };
 }
 
-exports.handler = async (event) => {
+async function handlerFixture(event) {
   const corsHeaders = {
     'Content-Type': 'application/json',
     'Access-Control-Allow-Origin': '*',
@@ -1197,3 +1197,14 @@ exports._test = {
   shapeCompsResult,
   mapUpstreamError,
 };
+
+/* HARD-DISABLED public handler (sweep E, Dec 20, 2026): vendor
+   cancelled Nov 26, 2026 — no paid comp feed may run. Refuse before
+   key/cache/upstream. handlerFixture retained ONLY for the offline
+   regression (stubbed fetch); not reachable over HTTP. */
+exports.handler = async (event) => {
+  const corsHeaders = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' };
+  if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: corsHeaders, body: '' };
+  return json(200, corsHeaders, { matched: false, disabled: true, error: 'paid_api_disabled', feedError: 'paid_api_disabled', message: 'Cancelled paid comp feed is disconnected. Owned canonical/county evidence only.' });
+};
+exports._test = Object.assign({}, exports._test || {}, { handlerFixture });
