@@ -1,0 +1,16 @@
+name: md5-verify
+on:
+  push:
+    branches: [tmp-county-comps-3files]
+  workflow_dispatch:
+jobs:
+  md5:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: MD5
+        run: |
+          md5sum index.html netlify/functions/gemini-comps.js netlify/functions/cc-county-evidence.js
+          echo "7551e8452b3aacd75da582936d64d8a9  index.html" | md5sum -c -
+          echo "57a71ff997f907fbd70f7e74a6e41edf  netlify/functions/gemini-comps.js" | md5sum -c -
+          echo "c9cb8f07857a873218803fb74cae0216  netlify/functions/cc-county-evidence.js" | md5sum -c -
