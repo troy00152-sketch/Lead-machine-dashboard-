@@ -115,8 +115,8 @@ const KC = '1619 E 33rd St, Kansas City, MO 64109';
   check('normalizeAddress: comma-less typed address rebuilt', T.normalizeAddress('3051 eastern ave indianapolis in 46218') === '3051 Eastern Ave, Indianapolis, IN 46218', T.normalizeAddress('3051 eastern ave indianapolis in 46218'));
   check('normalizeAddress: comma form untouched', T.normalizeAddress(EAST) === EAST);
   check('cacheKeyFor: case/space-insensitive', T.cacheKeyFor('  3051  Eastern Ave, Indianapolis, IN 46218 ') === T.cacheKeyFor(EAST.toLowerCase()));
-  check('cacheKeyFor: version is v13 (Dec 19 accuracy root-fix; v12 pre-accuracy bodies orphaned)',
-    T.cacheKeyFor(EAST).indexOf('v13:') === 0, T.cacheKeyFor(EAST));
+  check('cacheKeyFor: version is v14 (Dec 19 live-15 fix; v13 outlier-indication bodies orphaned)',
+    T.cacheKeyFor(EAST).indexOf('v14:') === 0, T.cacheKeyFor(EAST));
   check('comps pool: maxResults=50 (exact matches beyond closest 10)',
     T.buildCompsUrl(33.5, -86.85).indexOf('maxResults=50') > 0, T.buildCompsUrl(33.5, -86.85));
   const su = T.buildSubjectUrl('3051 Eastern Ave', 'IN');
@@ -272,7 +272,7 @@ const KC = '1619 E 33rd St, Kansas City, MO 64109';
   check('handler: Eastern matched end-to-end', r.statusCode === 200 && b.matched === true && b.source === 'realie', r.statusCode + ' ' + (b.error || ''));
   check('handler: subject carries APN + legal', b.property.apn === '49-07-20-115-077.000-101' && b.property.legalDescription === 'TACOMA VILLAGE L140');
   check('handler: caller baths rescue surfaced', b.bathsFromExisting === true && b.property.baths === 1 && b.fieldAudit.baths === 'from-existing-record', JSON.stringify({ f: b.bathsFromExisting, fa: b.fieldAudit && b.fieldAudit.baths }));
-  check('handler: vendor valuation reference-only (vendorArv/avm, indication differs)', b.vendorArv === 98920 && b.avm && b.avm.value === 98920 && b.comps.indication === 83101 /* Dec19 root-fix: fallback picks now guard-scored, unscored no longer rank first */, JSON.stringify({ v: b.vendorArv, ind: b.comps && b.comps.indication }));
+  check('handler: vendor valuation reference-only (vendorArv/avm, indication differs)', b.vendorArv === 98920 && b.avm && b.avm.value === 98920 && b.comps.indication === 65164 /* Dec19 live-15: fallback best contained a >1.7x-median outlier — indication is median-screened, not outlier-dragged mean 83101 */, JSON.stringify({ v: b.vendorArv, ind: b.comps && b.comps.indication }));
   check('handler: Eastern 2 verified exact -> always-LOA fallback prices LOW (never withheld)', b.comps.bedBathMatch && b.comps.bedBathMatch.subjectBeds === 2 && b.comps.bedBathMatch.subjectBaths === 1 && b.comps.bedBathMatch.matched === 2 && b.comps.best.length === 3 && b.comps.confidence === 'LOW' && b.comps.appraiserEstimate && b.comps.appraiserEstimate.fallback === true, JSON.stringify(b.comps.bedBathMatch));
   check('handler: tokens spent = 7 (subject + 6 widening comps calls to 15mi/60mo; Eastern exact=2 <3)', b.tokensSpent === 7 && fetchCalls.length === 7, 'calls=' + fetchCalls.length);
   check('handler: auth header is the raw env key', fetchCalls[0].opts.headers.Authorization === FAKE_KEY);

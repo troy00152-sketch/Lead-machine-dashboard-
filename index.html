@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-19.2324-accuracy-rootfix';
+window.CC_BUILD_STAMP = '2026-12-19.2340-live15-fix';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -924,7 +924,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2324-accuracy-rootfix</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2340-live15-fix</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -7494,7 +7494,7 @@ function compPersistState(){
     const html = {};
     ['compSubjectCard','geminiCompsBox','countyVerifyBox'].forEach(id => { const el = document.getElementById(id); if(el) html[id] = el.innerHTML; });
     const head = document.getElementById('compSubjectHead');
-    const snap = { v:2, addr:addr, /* v2: v1 rows predate accuracy fields (invented 55) */ ts:Date.now(), fields:fields, html:html,
+    const snap = { v:3, addr:addr, /* v3: v2 rows predate live-15 fixes (wrong-parcel/outlier indication/no solid reasons) */ ts:Date.now(), fields:fields, html:html,
       subjectHead: head ? head.textContent : '',
       subjectCardShown: !!(document.getElementById('compSubjectCard') && document.getElementById('compSubjectCard').style.display !== 'none'),
       loadMsg: ((document.getElementById('compLoadMsg')||{}).textContent || ''),
@@ -7526,7 +7526,7 @@ function compRestoreState(){
     const raw = sessionStorage.getItem('ccCompsStateV1');
     if(!raw) return false;
     const s = JSON.parse(raw);
-    if(!s || !s.addr || s.v !== 2) return false; /* stale pre-accuracy snapshot: re-pull */
+    if(!s || !s.addr || s.v !== 3) return false; /* stale pre-live15-fix snapshot: re-pull */
     /* Explicit new subject wins: a different-house snapshot is dead. */
     if(window._compExplicitAddr && typeof compAddrSameHouse === 'function' && !compAddrSameHouse(window._compExplicitAddr, s.addr)){
       try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){}
@@ -10417,18 +10417,29 @@ function compAccuracyHtml(picked){
         +(county.reasons.length?' · County: '+esc(county.reasons.join('; ')):'');
     }
     const score=Math.round(rows.reduce((a,r)=>a+r.accuracyScore,0)/rows.length);
-    const solid=rows.length===3&&rows.every(r=>r.solidExact)&&county.ok;
+    /* Dec 19 live-15: NOT SOLID always names why — count, non-exact,
+       spread, fallback and county included, not guard strings alone. */
+    const amounts=rows.map(r=>Number(r.adjustedAmount||r.amount)||0).filter(Boolean).sort((a,b)=>a-b);
+    const medAmt=amounts.length?amounts[Math.floor(amounts.length/2)]:0;
+    const spreadPct=(amounts.length>1&&medAmt)?Math.round((amounts[amounts.length-1]-amounts[0])/medAmt*100):0;
+    const solid=rows.length===3&&rows.every(r=>r.solidExact)&&county.ok&&spreadPct<=40&&!compAppraiserFallback;
+    const whyNotSolid=[];
+    if(rows.length!==3)whyNotSolid.push('only '+rows.length+' picked comp(s) — need 3 solid exact');
+    rows.forEach(r=>{if(!r.solidExact)whyNotSolid.push((r.address||'comp')+': '+(((r.guardReasons||[]).length)?r.guardReasons.join('; '):(!r.exactMatch?'not exact bed/bath':'accuracy '+(r.accuracyScore!=null?r.accuracyScore:'unscored')+' below solid floor')));});
+    if(spreadPct>40)whyNotSolid.push('picked price spread '+spreadPct+'% over 40% solid gate');
+    if(compAppraiserFallback)whyNotSolid.push('appraiser fallback set — not exact');
+    county.reasons.forEach(r=>whyNotSolid.push('county: '+r));
     const gates=[['Exact',rows.every(r=>r.exactMatch)],['Size/date/dist',!guardReasons.length],['County',county.ok],['Solid 3',solid]];
     const sig=(compLoadedAddr||'')+'|'+rows.map(r=>r.address).join(',')+'|'+score;
     if(window.__compAccSig!==sig){window.__compAccSig=sig;
       const mon=JSON.parse(localStorage.getItem('ccCompAccuracyMonitorV1')||'[]');
       const prev=mon.filter(m=>m.addr===compLoadedAddr).slice(-1)[0];
-      mon.push({at:new Date().toISOString(),addr:compLoadedAddr,score,solid,best:rows.map(r=>r.address),guardReasons:guardReasons,countyReasons:county.reasons,drift:prev?score-prev.score:null,bestChanged:prev?prev.best.join(',')!==rows.map(r=>r.address).join(','):false});
+      mon.push({at:new Date().toISOString(),addr:compLoadedAddr,score,solid,best:rows.map(r=>r.address),guardReasons:guardReasons,solidReasons:whyNotSolid,countyReasons:county.reasons,drift:prev?score-prev.score:null,bestChanged:prev?prev.best.join(',')!==rows.map(r=>r.address).join(','):false});
       localStorage.setItem('ccCompAccuracyMonitorV1',JSON.stringify(mon.slice(-100)));
     }
     const learn=JSON.parse(localStorage.getItem('ccCompAccuracyLearningV1')||'[]');
     return '<br>Accuracy: <b style="color:'+(solid?'#34d399':'#ffcc66')+'">'+score+'/100 '+(solid?'SOLID':'NOT SOLID')+'</b> · '+gates.map(g=>(g[1]?'✓ ':'✗ ')+g[0]).join(' · ')
-      +(guardReasons.length?'<br>Why not solid: '+esc(guardReasons.join('; ')):'')
+      +(!solid&&whyNotSolid.length?'<br>Why not solid: '+esc([...new Set(whyNotSolid)].join('; ')):'')
       +(county.reasons.length?'<br>County cross-check: '+esc(county.reasons.join('; ')):'')
       +' · Monitor on · Learning records: '+learn.length+' (record-only, formulas never auto-change)';
   }catch(e){return '';}

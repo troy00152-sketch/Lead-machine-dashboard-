@@ -76,16 +76,16 @@ for (const [name, analyze] of [['data-api', dataApi.analyzeComps], ['realie', re
 }
 check('index accuracy panel + monitor + learning + stamp', () => {
   const h = fs.readFileSync('index.html', 'utf8');
-  assert.ok(h.includes('2026-12-19.2324-accuracy-rootfix'));
+  assert.ok(h.includes('2026-12-19.2340-live15-fix'));
   assert.ok(h.includes('compAccuracyHtml') && h.includes('ccCompAccuracyMonitorV1') && h.includes('ccCompAccuracyLearningV1'));
   assert.ok(h.includes('formulas never auto-change'));
   assert.ok(h.includes('compMapShowMobileSheet'));
 });
 
 /* Dec 19 live root-fix: accuracy 55 both houses + solid 0 */
-check('rootfix: realie cache v13 orphans pre-accuracy v12 bodies', () => {
+check('live15: realie cache v14 orphans pre-fix v13 bodies', () => {
   const r = require('./netlify/functions/realie-comps.js')._test;
-  assert.ok(r.cacheKeyFor('3638 Hillside Ave').startsWith('v13:'));
+  assert.ok(r.cacheKeyFor('3638 Hillside Ave, Indianapolis, IN 46218').startsWith('v14:'));
   const src = fs.readFileSync('netlify/functions/realie-comps.js', 'utf8');
   assert.ok(!/thin set: no 30d cache[\s\S]{0,80}cacheWrite/.test(src));
 });
@@ -123,7 +123,75 @@ check('rootfix: index never invents 55/92/40 scores; unscored = stale label', ()
   assert.ok(!h.includes('r.exactMatch?55:40'));
   assert.ok(h.includes('NOT SCORED — stale pre-accuracy comp set'));
   assert.ok(h.includes('compCountyCrossCheck') && h.includes('Why not solid:'));
-  assert.ok(h.includes('s.v !== 2'));
+  assert.ok(h.includes('s.v !== 3'));
+});
+
+/* Dec 19 live-15 failures: wrong parcel x4, 6418 outlier indication,
+   address/ZIP forms, NOT SOLID without reasons. */
+check('live15: all 15 real address forms parse (zip/no-zip/comma-zip/post-directional)', () => {
+  const forms = [
+    ['3638 Hillside Ave, Indianapolis, IN 46218','3638 Hillside Ave','Indianapolis','IN','46218'],
+    ['3051 Eastern Ave Indianapolis IN 46218','3051 Eastern Ave','Indianapolis','IN','46218'],
+    ['3122 Ruckle St, Indianapolis, IN','3122 Ruckle St','Indianapolis','IN',''],
+    ['1622 S State Ave, Indianapolis, IN','1622 S State Ave','Indianapolis','IN',''],
+    ['2105 N Meridian St #100, Indianapolis, IN 46202','2105 N Meridian St #100','Indianapolis','IN','46202'],
+    ['2224 W 44th St, Jacksonville, FL','2224 W 44th St','Jacksonville','FL',''],
+    ['5534 Gable Ln Jacksonville FL','5534 Gable Ln','Jacksonville','FL',''],
+    ['3522 Plum St, Jacksonville, FL, 32206','3522 Plum St','Jacksonville','FL','32206'],
+    ['4841 NW 7th Dr, Plantation, FL 33317','4841 NW 7th Dr','Plantation','FL','33317'],
+    ['825 18th Pl SW Birmingham AL','825 18th Pl SW','Birmingham','AL',''],
+    ['521 80th St S, Birmingham, AL, 35206','521 80th St S','Birmingham','AL','35206'],
+    ['6418 5th Ct S Birmingham AL 35212','6418 5th Ct S','Birmingham','AL','35212'],
+    ['3324 Cherry Run Rd, Washington, NC','3324 Cherry Run Rd','Washington','NC',''],
+    ['317 Hall Ave Aurora NC 27806','317 Hall Ave','Aurora','NC','27806'],
+    ['229 Plaza Ave, Waterbury, CT','229 Plaza Ave','Waterbury','CT',''],
+  ];
+  assert.strictEqual(forms.length, 15);
+  for (const [input, street, city, state, zip] of forms) {
+    const p = realie.parseAddress(realie.normalizeAddress(input));
+    assert.deepStrictEqual([p.street, p.city, p.state, p.zip], [street, city, state, zip], input + ' -> ' + JSON.stringify(p));
+    const d = dataApi.parseAddress(input);
+    assert.strictEqual(d.city, city, 'data-api city ' + input + ' ' + JSON.stringify(d));
+    assert.strictEqual(d.state, state, 'data-api state ' + input);
+  }
+  /* one house, every ZIP form, one cache identity */
+  const k = realie.cacheKeyFor('6418 5th Ct S, Birmingham, AL, 35212');
+  assert.strictEqual(k, realie.cacheKeyFor('6418 5th Ct S Birmingham AL'));
+  assert.strictEqual(k, realie.cacheKeyFor('6418 5th Ct S, Birmingham, AL 35212'));
+});
+check('live15: wrong-parcel gate — zip/unit/directional-omission tolerated, city/directional conflict rejected', () => {
+  const m = (prop, a) => realie.subjectMatchDetail(prop, realie.parseAddress(realie.normalizeAddress(a)));
+  assert.ok(m({address:'6418 5TH COURT S',city:'Birmingham',state:'AL',zipCode:'35212'},'6418 5th Ct S, Birmingham, AL, 35212').ok);
+  const zipOff = m({address:'6418 5th Ct',city:'Birmingham',state:'AL',zipCode:'35228'},'6418 5th Ct S, Birmingham, AL 35212');
+  assert.ok(zipOff.ok && zipOff.zipMismatch, 'zip mismatch flagged, not fatal');
+  assert.ok(!m({address:'6418 5th Ct N',city:'Birmingham',state:'AL',zipCode:'35212'},'6418 5th Ct S, Birmingham, AL 35212').ok, 'directional conflict rejects');
+  assert.ok(m({address:'2105 N Meridian St',city:'Indianapolis',state:'IN',zipCode:'46202'},'2105 N Meridian St #100, Indianapolis, IN 46202').ok, 'unit omission same parcel');
+  const wrongCity = m({address:'317 Hall Ave',city:'Greenville',state:'NC',zipCode:'27834'},'317 Hall Ave, Aurora, NC 27806');
+  assert.ok(!wrongCity.ok && /city/.test(wrongCity.reasons.join(' ')), 'wrong city rejects with reason');
+  const src = fs.readFileSync('netlify/functions/realie-comps.js','utf8');
+  assert.ok(src.includes('subject retry variant=') && src.includes('wrong_parcel_rejected'), 'city-qualified retry before reject');
+});
+check('live15: 6418 outlier indication — median screen, outlier guard fires on 3-exact pool, reasons named', () => {
+  for (const analyze of [dataApi.analyzeComps, realie.analyzeComps]) {
+    const subj = { address:'6418 5th Ct S', beds:2, baths:1, sqft:750, propertyType:'Single Family' };
+    const sale=(a,amt)=>({address:a,amount:amt,beds:2,baths:1,sqft:750,distance:0.3,date:recent,dateParts:null,ppsf:amt/750,arms:'Y',distanceVerifiedRadiusMi:2});
+    const r = analyze(subj,[sale('1 A',90000),sale('2 B',95000),sale('3 C',180000),sale('4 D',190000),sale('5 Outlier',333600)],undefined,{allowFallback:true,widened:true,radiusMi:2,months:18});
+    assert.strictEqual(r.indicationMethod,'median-outlier-screen', JSON.stringify(r.best.map(c=>c.amount)));
+    assert.strictEqual(Math.round(r.indication),190000,'outlier may not drag indication by mean (mean would be 234533)');
+    assert.ok(r.best.some(c=>(c.guardReasons||[]).some(g=>/outlier/.test(g))),'outlier guard named on 3-exact pool');
+    assert.strictEqual(r.accuracy.solid,false);
+    assert.ok(r.accuracy.solidReasons.length && /outlier|spread/.test(r.accuracy.solidReasons.join(' ')),'solid reasons: '+r.accuracy.solidReasons);
+  }
+});
+check('live15: NOT SOLID always carries solidReasons (thin + fallback + spread)', () => {
+  for (const analyze of [dataApi.analyzeComps, realie.analyzeComps]) {
+    const subj={address:'x',beds:3,baths:1,sqft:1000,propertyType:'Single Family'};
+    const sale=(a,amt,beds)=>({address:a,amount:amt,beds:beds||3,baths:1,sqft:1000,distance:0.3,date:recent,dateParts:null,ppsf:amt/1000,arms:'Y',distanceVerifiedRadiusMi:2});
+    const thin=analyze(subj,[sale('1 A',100000)],undefined,{allowFallback:true,widened:true,radiusMi:2,months:18});
+    assert.ok(thin.accuracy.solidReasons.some(x=>/only 1|need 3/.test(x)),JSON.stringify(thin.accuracy.solidReasons));
+    const h=fs.readFileSync('index.html','utf8');
+    assert.ok(h.includes('whyNotSolid') && h.includes('picked price spread') && h.includes('appraiser fallback set — not exact'));
+  }
 });
 
 console.log(pass + ' pass, ' + fail + ' fail');
