@@ -449,6 +449,22 @@ export default async function handler(req: Request, context: any) {
     return res;
   }
 
+  // Background backup worker (added Dec 20, 2026 — r2 Run-now timeout
+  // x4, cycle stuck 7/42): the nightly scheduler triggers this
+  // 15-minute background function with ONLY the x-cc-tick-secret
+  // header (CC_TICK_SECRET) — no dashboard cookie — so without this
+  // exemption the gate 401s it and the nightly backup dies before
+  // the function runs, same shape as cc-revival-nurture above. The
+  // function enforces auth in-function (admin cookie OR tick secret,
+  // fail closed when the secret is unset) before any work, so this
+  // exemption opens no dashboard data. NEVER re-gate this path —
+  // gating it breaks the nightly backup with no visible error.
+  if (url.pathname === "/.netlify/functions/cc-backup-run-background") {
+    const res = await context.next();
+    res.headers.set("x-robots-tag", "noindex, nofollow");
+    return res;
+  }
+
   // Seller photo walkthrough (added Nov 18, 2026): photos.html is a
   // per-seller private link (photos.html?k=TOKEN) Troy texts out — the
   // unguessable token IS the credential, checked server-side by
