@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-19.2240-premium-clean-comps';
+window.CC_BUILD_STAMP = '2026-12-19.2249-comp-tap-reset-fab';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -385,6 +385,7 @@ function ccShouldReloadForBuild(current, fetched, alreadyReloadedFor){
 #compMapPanel .cmp-row img{width:88px;height:64px}
 #compMapPanel .cmp-none{width:88px;height:64px}
 @media(max-width:900px){#compMapLayout{grid-template-columns:1fr}#compMap{height:560px!important}#compMapPanel{max-height:none}}
+body.cc-comps-active #sb3Fab{display:none!important}
 @media(max-width:600px){.comp-photo-card{width:76px}.comp-photo-card img,.comp-photo-card .cpm-photo-wrap{height:50px}.comp-photo-card.subject{width:96px}.comp-photo-card.subject img,.comp-photo-card.subject .cpm-photo-wrap{height:64px}.comp-photo-card .cpm-price{font-size:12px;padding:4px 1px}#compMapToolbar button{padding:7px 10px;font-size:12px}}
 /* Holographic marker-cluster overrides (cyan glass, matching theme) */
 [data-theme="holographic"] .marker-cluster-small,
@@ -904,7 +905,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2240-premium-clean-comps</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2249-comp-tap-reset-fab</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -2062,6 +2063,7 @@ function showPage(name){
   const el = document.getElementById('page-'+name);
   if(el) el.classList.add('active');
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active', b.dataset.nav===name));
+  document.body.classList.toggle('cc-comps-active', name==='comps'); /* floating SOP/CEO pills never overlay comps map/panel */
   if(name === 'dealrooms' && typeof drLoadDeals === 'function') drLoadDeals();
   if(name === 'comps'){ if(typeof compRestoreState === 'function') compRestoreState(); renderCompMap(); setTimeout(()=>{ if(compMap){ compMap.invalidateSize(); renderCompMap(); } }, 150);
     /* Troy Dec 17 night: default Comps = Hillside SUBJECT with ALL its
@@ -9644,7 +9646,16 @@ function compMapBindHouseClick(m){
   m._compHouseClickBound = true;
   m.on('click', (e)=>{
     if(e && e.originalEvent && typeof L !== 'undefined' && L.DomEvent) L.DomEvent.stopPropagation(e.originalEvent);
-    if(m._compAddr) compMapOpenDetailByAddr(m._compAddr);
+    if(!m._compAddr) return;
+    window._compMapDesiredPopupAddr = m._compAddr;
+    /* ROOT (Dec 19 live): Leaflet bindPopup adds its own click TOGGLE.
+       Comp markers bound this handler BEFORE bindPopup, so we opened
+       the detail and Leaflet's toggle instantly closed it; verify
+       retries re-opened + autoPan panned north into dots. Subject
+       bound bindPopup first, so it worked. Defer our verified open
+       one tick - after the toggle - then open exact if still closed. */
+    const addr = m._compAddr;
+    setTimeout(()=>{ if(window._compMapDesiredPopupAddr === addr) compMapOpenDetailByAddr(addr); }, 0);
   });
   return m;
 }
@@ -9724,9 +9735,19 @@ function compMapZoomBy(d){ if(compMap){ if(d>0) compMap.zoomIn(); else compMap.z
 function compMapToggleCoverage(){ const w=document.getElementById('compMapCoverageWrap'); if(w) w.open=!w.open; }
 function compMapResetView(){
   compMapUserMoved=false;
-  const v=window._compMapDefaultView;
-  if(compMap && v) compMap.setView([v.lat,v.lng], v.zoom);
+  /* Reset must land and STAY: clear desired/open detail first (render
+     reopen + popup autoPan was dragging the view back north), show
+     all comps, render, then set the default view LAST. */
+  window._compMapDesiredPopupAddr=null; window._compMapOpenDetailAddr=null;
+  if(compMap && compMap.closePopup) try{ compMap.closePopup(); }catch(e){}
+  if(window._compMapFilter==='selected'){
+    window._compMapFilter='all';
+    const a=document.getElementById('cmtAll'), s2=document.getElementById('cmtSelected');
+    if(a) a.classList.add('on'); if(s2) s2.classList.remove('on');
+  }
   renderCompMap({preserveView:true});
+  const v=window._compMapDefaultView;
+  if(compMap && v){ if(compMap.invalidateSize) compMap.invalidateSize({pan:false}); compMap.setView([v.lat,v.lng], v.zoom); }
 }
 let compMapPanelSig = '';
 function renderCompMapPanel(allRows, useSeed){
@@ -9893,7 +9914,7 @@ function renderCompMap(opts){
   if(!useSeed && noCoords > 0 && typeof geocodeMissingCompRows === 'function' && !compGeocodeRunning) setTimeout(geocodeMissingCompRows, 50);
   const subjLat = num(compSubjectLat) != null ? num(compSubjectLat) : (useSeed ? seedPins[0].latitude : null), subjLng = num(compSubjectLng) != null ? num(compSubjectLng) : (useSeed ? seedPins[0].longitude : null);
   if(!compMap){
-    compMap = L.map('compMap', { scrollWheelZoom: false, doubleClickZoom: false });
+    compMap = L.map('compMap', { scrollWheelZoom: false, doubleClickZoom: false, closePopupOnClick: false }); /* detail closes via its X, never the same tap that opened it */
     compMap.on('focus', ()=> compMap.scrollWheelZoom.enable());
     compMap.on('blur', ()=> compMap.scrollWheelZoom.disable());
     compMap.on('dragstart', ()=>{ compMapUserMoved = true; });
@@ -9902,7 +9923,7 @@ function renderCompMap(opts){
     let compMapZoomTimer = null;
     compMap.on('zoomend', ()=>{ clearTimeout(compMapZoomTimer); compMapZoomTimer = setTimeout(()=>{ if(compMapShouldRespread()) renderCompMap({preserveView:true}); }, 180); });
   }
-  const popupOpts = { maxWidth:320, minWidth:220, autoPan:true, autoPanPaddingTopLeft:[24,80], autoPanPaddingBottomRight:[24,24], keepInView:true };
+  const popupOpts = { maxWidth:320, minWidth:220, maxHeight:440, autoPan:true, autoPanPaddingTopLeft:[16,16], autoPanPaddingBottomRight:[16,16], keepInView:false }; /* tall detail scrolls in popup; no autoPan march north */
   /* PropertyReach-style labeled street/city map by default (Troy Dec 17):
      place names (Greenwood, Center Grove, surrounding towns), streets and
      neighborhoods labeled inside the map, big price pins on top.
@@ -10089,8 +10110,9 @@ function renderCompMap(opts){
     }
     const exclRow = (typeof compExcludedRows !== 'undefined' ? compExcludedRows : []).find(x => x && x.address === r.address);
     const exclReason = (!compRows.some(x => x.address === r.address) && exclRow) ? (exclRow.reason || 'rejected by comp screen') : null;
-    compMapBindDetailTracking(m); compMapBindHouseClick(m);
+    compMapBindDetailTracking(m);
     m.bindPopup(compMapDetailHtml(r, picked, exclReason), popupOpts);
+    compMapBindHouseClick(m); /* after bindPopup, same order as subject */
     compMapMarkers.push(m); if(!useSeed || r.subjectSeed) bounds.extend([num(r.latitude), num(r.longitude)]); hasPin = true;
   });
   /* Circle around the subject enclosing ALL pinned sold comps

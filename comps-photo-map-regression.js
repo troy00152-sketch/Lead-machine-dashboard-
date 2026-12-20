@@ -129,6 +129,25 @@ C._onMap=true;flushTimers();
 check('behavioral: retry opens exact C and clears desired',C.isPopupOpen()&&window._compMapDesiredPopupAddr===null&&window._compMapOpenDetailAddr==='30 C St');
 compMap.closePopup();
 check('behavioral: close clears tracking, zoom re-spread allowed again',window._compMapOpenDetailAddr===null&&compMapShouldRespread()===true);
+// REAL Leaflet bindPopup semantics: bindPopup adds a click TOGGLE handler.
+// Comp markers bound house-click BEFORE bindPopup live: our handler opened,
+// toggle closed, retries autoPan-panned north. Deferred verified open wins.
+const D=fakeMarker('40 D St',true,true);
+compMapMarkers=[A,B2,C,D];window._compMapMarkerByAddr['40 D St']=D;
+compMapBindHouseClick(D); /* bound first, exactly like live comps */
+D.on('click',()=>{ if(D._open){D._open=false;D.fire('popupclose')} else D.openPopup(); }); /* Leaflet toggle */
+D.fire('click');flushTimers();flushTimers();
+check('behavioral: comp tap survives Leaflet popup toggle (detail stays open exact)',D.isPopupOpen()&&window._compMapOpenDetailAddr==='40 D St'&&window._compMapDesiredPopupAddr===null);
+D.fire('click');flushTimers();flushTimers();
+check('behavioral: second comp tap reopens exact, never pans/closes away',D.isPopupOpen()&&window._compMapOpenDetailAddr==='40 D St');
+// Reset: clears desired/open, all-filter, default view set LAST after render
+let compMapUserMoved=true;const resetOrder=[];
+global.renderCompMap=()=>{resetOrder.push('render')};
+eval(extractFn('compMapResetView'));
+window._compMapDefaultView={lat:39.8227,lng:-86.1231,zoom:15};window._compMapFilter='selected';
+compMap.setView=(ll,z)=>{resetOrder.push('setView:'+z)};compMap.invalidateSize=()=>{};
+compMapResetView();
+check('behavioral: reset clears detail+filter, view lands last',window._compMapDesiredPopupAddr===null&&!D.isPopupOpen()&&window._compMapFilter==='all'&&resetOrder.join()=== 'render,setView:15');
 global.setTimeout=realSetTimeout;
 
 // ---- Permanent photo visibility (Dec 19, Troy): badges, loading,
@@ -347,7 +366,7 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     compMapSvImgFallback(compMapPhotoKey('20 B St, Indianapolis, IN 46218',resolved))===true
     &&compMapPhotoKind(compMapPhotoFor(39.825,-86.126,null,'20 B St, Indianapolis, IN 46218'))==='aerial');
   check('bell + stamp preserved with streetview comps',
-    html.includes('open alerts — not SMS sent')&&html.includes('2026-12-19.2240-premium-clean-comps'));
+    html.includes('open alerts — not SMS sent')&&html.includes('2026-12-19.2249-comp-tap-reset-fab'));
   // ---- Map house click (Dec 19 night, Troy): detail + big photo in
   // place, never zoom away into dots; list lightbox pass preserved.
   check('map click: house tap bound subject+comps, stops map zoom/pan',
@@ -367,7 +386,7 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     && detailBig.includes('🔍 Zoom big photo')&&detailBig.includes('openCompLightbox('));
   check('list lightbox pass preserved (cell tap opens same gallery)',
     listCell.includes('openCompLightbox(')&&html.includes("function openCompLightbox(gid, idx)"));
-  check('stamp bumped for premium clean build',html.includes('2026-12-19.2240-premium-clean-comps'));
+  check('stamp bumped for premium clean build',html.includes('2026-12-19.2249-comp-tap-reset-fab'));
   // Premium clean redesign (Dec 19 night): visual only, engine preserved
   check('clean toolbar: street/satellite/selected/all/coverage/reset/zoom',
     ['compMapSetBase(\'street\')','compMapSetBase(\'satellite\')','compMapSetFilter(\'all\')','compMapSetFilter(\'selected\')','compMapToggleCoverage()','compMapResetView()','compMapZoomBy(1)','compMapZoomBy(-1)'].every(x=>html.includes(x)));
@@ -388,6 +407,10 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     &&html.includes('renderCompMapPanel(useSeed ? [] : allRows, useSeed)'));
   check('mobile stack + no-overflow guards',html.includes('@media(max-width:900px){#compMapLayout{grid-template-columns:1fr}#compMap{height:560px!important}')
     &&html.includes('min-width:0')&&html.includes('@media(max-width:600px){.comp-photo-card{width:76px}'));
+  check('comp bindPopup before house-click (subject order) + deferred verified open',html.indexOf('m.bindPopup(compMapDetailHtml')<html.indexOf('compMapBindHouseClick(m); /* after bindPopup')&&html.includes('Defer our verified open'));
+  check('popup scrolls capped, no keepInView autoPan march',html.includes('maxHeight:440')&&html.includes('keepInView:false'));
+  check('map tap cannot close just-opened detail',html.includes('closePopupOnClick: false'));
+  check('floating SOP/CEO pills hidden on comps page',html.includes('body.cc-comps-active #sb3Fab{display:none!important}')&&html.includes("classList.toggle('cc-comps-active', name==='comps')"));
   check('80+ markers: clustering + declutter + subject on top preserved',
     html.includes('useCluster = pinned.length > 12')&&html.includes('maxClusterRadius:42')&&html.includes('zIndexOffset:10000'));
   console.log(`comps-photo-map: ${pass}/${pass+fail} passed`);
