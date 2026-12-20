@@ -724,6 +724,7 @@
   };
 
   var piRunSeq = 0;
+  g.__piBumpSeq = function () { piRunSeq++; }; /* comps house switch kills in-flight PI */
   g.piAnalyze = async function () {
     var runId = ++piRunSeq; /* stale run never overwrites newer */
     var fields = { street: q('piStreet').value, city: q('piCity').value, state: q('piState').value,
@@ -733,8 +734,12 @@
     if (!addr) { out.innerHTML = 'Enter an address.'; return; }
     out.innerHTML = 'Analyzing — property, legal, exact sold comps…';
     try {
-      var r = await fetch('/.netlify/functions/realie-comps?address=' + encodeURIComponent(addr));
+      var _ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      var _timer = _ctrl ? setTimeout(function () { _ctrl.abort(); }, 20000) : null;
+      var r = await fetch('/.netlify/functions/realie-comps?address=' + encodeURIComponent(addr), _ctrl ? { signal: _ctrl.signal } : undefined)
+        .finally(function () { if (_timer) clearTimeout(_timer); });
       var d = await r.json().catch(function () { return {}; });
+      if (d && d.feedError && !d.comps) { if (runId === piRunSeq) out.innerHTML = 'Verified comps feed unavailable (' + esc(d.feedError) + ') — subject record ' + (d.property ? 'found' : 'not returned') + ', nothing invented. Tap ANALYZE PROPERTY to retry.'; return; }
       if (runId !== piRunSeq) return;
       var p = d.property || {}, c = d.comps || {};
       var ev = evaluate(d);
