@@ -383,14 +383,14 @@ let _storeOverride = null; // tests only (see _test)
 // entries are orphaned by the bump; every address re-pulls once
 // (~$0.15) and is re-cached under the screen-aware shape.
 function cacheKeyFor(normalizedAddress) {
-  /* Dec 19 live-15: v14 — v13 bodies can hold outlier-mean indication
+  /* Dec 19 live-15: v15 — v13 bodies can hold outlier-mean indication
      + no solidReasons; key is parcel identity street|city|state so
      ZIP/no-ZIP/comma-ZIP forms of one house share one entry. */
   const p = parseAddress(normalizeAddress(normalizedAddress));
   const id = (p.street && p.city && p.state)
     ? (p.street + '|' + p.city + '|' + p.state).toLowerCase().replace(/\s+/g, ' ')
     : String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  return 'v14:' + id;
+  return 'v15:' + id;
 }
 
 function getCacheStore(event) {
@@ -604,7 +604,7 @@ function mapRealieSubject(p, input, fallbackAddress) {
      units/outbuildings, NOT disagreeing sources. Multi-unit subject
      sqft = TOTAL living area (comp sqft is total); single-family =
      largest building (outbuilding excluded). No false discrepancy. */
-  const sqft=(unitCount>1&&buildingAreas.length>1)?buildingAreas.reduce((a,b)=>a+b,0):numOrNull(building.livingArea);
+  const _isCondoUnit=!!(p.propertyClassification&&p.propertyClassification.condo); const sqft=(!_isCondoUnit&&unitCount>1&&buildingAreas.length>1)?buildingAreas.reduce((a,b)=>a+b,0):numOrNull(building.livingArea); /* condo: unit living area only, never whole-building sum (sel0) */
   const sqftAlternates=buildingAreas.map((v,i)=>({source:'county building livingArea #'+(i+1),sqft:v}));
   const sqftDiscrepancy=null;
   /* County cross-check, real sub-sources: roomInformation vs building
@@ -700,7 +700,7 @@ function mapRealieSubject(p, input, fallbackAddress) {
     beds,
     baths,
     sqft,
-    sqftSource: sqft?((unitCount>1&&buildingAreas.length>1)?'county buildings total living area ('+unitCount+' units)':'county building livingArea (largest building)'):null,
+    sqftSource: sqft?((!_isCondoUnit&&unitCount>1&&buildingAreas.length>1)?'county buildings total living area ('+unitCount+' units)':'county building livingArea (largest building)'):null,
     sqftAlternates,
     sqftDiscrepancy,
     countyBeds, countyBaths, units: unitCount || null,
@@ -818,6 +818,7 @@ function mapRealieComp(c, subjLat, subjLon) {
     buildings: numOrNull(nested.generalInformation && nested.generalInformation.numberOfBuildings),
     marketValue: numOrNull(nested.valuationInformation && nested.valuationInformation.totalMarketValue),
     zoning: (nested.zoningInfo && nested.zoningInfo.zoningCode) || null,
+    propertyType: realiePropertyType(nested) || null,
   };
 }
 
@@ -1062,6 +1063,15 @@ function analyzeComps(subj, comps, today, opts) {
       excluded.push({ comp: c, reason: c.distressedReason });
       continue;
     }
+    const _subjType = String((subj && subj.propertyType) || '').toLowerCase();
+    const _compType = String(c.propertyType || '').toLowerCase();
+    const _subjCondo = /condo|townhouse|townhome/.test(_subjType);
+    const _compCondo = /condo|townhouse|townhome/.test(_compType);
+    if (!isVacant && _compType && _subjCondo !== _compCondo) {
+      excluded.push({ comp: c, reason: 'property type mismatch — comp ' + c.propertyType + ' vs subject ' + subj.propertyType + ' (same-type comps only)' });
+      continue;
+    }
+    c.typeUnverified = !isVacant && /condo|townhouse|townhome/.test(_subjType) && !_compType; /* condo type is value-critical; SFR unknown-type stays selectable */
     // LAND MODE (Dec 9, 2026 — 317 Pleasant Valley Dr): a vacant-lot
     // subject is priced ONLY off sold-lot sales. House sales are
     // context, never math. Lot sales that cannot price this lot are
@@ -1198,6 +1208,7 @@ function analyzeComps(subj, comps, today, opts) {
     else if (c.distance>2) reasons.push('distance >2 mi');
     if (exactMed && c.amount>1.7*exactMed) reasons.push('price outlier >1.7x exact median');
     if (exactMedPpsf && c.ppsf>1.5*exactMedPpsf) reasons.push('$/sqft outlier >1.5x exact median');
+    if (c.typeUnverified) reasons.push('property type unverified — same-type match not proven');
     if (subj && subj.sqftDiscrepancy) reasons.push('subject sqft source discrepancy');
     if (subj && subj.countySqft && subj.sqft && Math.abs(subj.countySqft-subj.sqft)/subj.sqft>0.20) reasons.push('county sqft mismatch ('+subj.countySqft+' county vs '+subj.sqft+' subject)');
     if (subj && subj.countyBeds && subj.beds && Number(subj.countyBeds)!==Number(subj.beds)) reasons.push('county beds mismatch');
@@ -1640,6 +1651,7 @@ function compOut(c) {
     solidExact: !!c.solidExact,
     guardReasons: c.guardReasons || [], accuracyScore: c.accuracyScore != null ? c.accuracyScore : null, accuracyGrade: c.accuracyGrade || null,
     exactBedBath: c.exactBedBath != null ? c.exactBedBath : null,
+    propertyType: c.propertyType || null,
     source: 'Realie',
   };
 }

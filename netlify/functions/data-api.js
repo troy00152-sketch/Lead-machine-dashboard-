@@ -462,6 +462,13 @@ function analyzeComps(subj, comps, today) {
       excluded.push({ comp: c, reason: c.distressedReason });
       continue;
     }
+    const _subjType = String((subj && subj.propertyType) || '').toLowerCase();
+    const _compType = String(c.propertyType || c.type || '').toLowerCase();
+    if (!isVacant && _compType && /condo|townhouse|townhome/.test(_subjType) !== /condo|townhouse|townhome/.test(_compType)) {
+      excluded.push({ comp: c, reason: 'property type mismatch — comp ' + (c.propertyType || c.type) + ' vs subject ' + subj.propertyType + ' (same-type comps only)' });
+      continue;
+    }
+    c.typeUnverified = !isVacant && /condo|townhouse|townhome/.test(_subjType) && !_compType; /* condo type is value-critical; SFR unknown-type stays selectable */
     if (c.arms === 'N') {
       excluded.push({ comp: c, reason: `not arm's-length (sale situation: ${c.saleSituation})` });
       continue;
@@ -570,6 +577,7 @@ function analyzeComps(subj, comps, today) {
     if (!isVacant && !isMissingCount(subj.beds) && isMissingCount(subj.baths)) reasons.push('subject baths assumed 1 — unverified');
     if (exactMed && c.amount>1.7*exactMed) reasons.push('price outlier >1.7x exact median');
     if (exactMedPpsf && c.ppsf>1.5*exactMedPpsf) reasons.push('$/sqft outlier >1.5x exact median');
+    if (c.typeUnverified) reasons.push('property type unverified — same-type match not proven');
     if (subj.sqftDiscrepancy) reasons.push('subject sqft source discrepancy');
     if (subj.countySqft && subj.sqft && Math.abs(subj.countySqft-subj.sqft)/subj.sqft>0.20) reasons.push('county sqft mismatch ('+subj.countySqft+' county vs '+subj.sqft+' subject)');
     if (subj.countyBeds && subj.beds && Number(subj.countyBeds)!==Number(subj.beds)) reasons.push('county beds mismatch');
