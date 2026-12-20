@@ -108,6 +108,8 @@
       if (!c || !(amt >= 5000) || !c.date) why = 'no verified sold price/date';
       else if (isDistressed(c)) why = 'distressed/non-arm\u2019s-length \u2014 never anchors ARV';
       else if (!bedsKnown || !bathsKnown) why = 'subject bed/bath unknown \u2014 exact match unverifiable';
+      else if (c.propertyClass && subj.propertyClass && c.propertyClass !== 'unknown' && subj.propertyClass !== 'unknown' && c.propertyClass !== subj.propertyClass)
+        why = 'property type mismatch \u2014 comp ' + c.propertyClass + ' vs subject ' + subj.propertyClass + ' \u2014 context only, never anchors';
       else if (c.beds == null || +c.beds !== +subj.beds || c.baths == null || +c.baths !== +subj.baths)
         why = (c.fallbackPick ? 'appraiser fallback, not exact (' : 'not exact bed/bath (') +
               (c.beds == null ? '?' : c.beds) + '/' + (c.baths == null ? '?' : c.baths) +
@@ -219,6 +221,7 @@
     var bb = c.bedBathMatch || {};
     if (p.beds == null && bb.subjectBeds != null) p.beds = bb.subjectBeds;
     if ((p.baths == null || +p.baths <= 0) && bb.subjectBaths != null && +bb.subjectBaths > 0) p.baths = bb.subjectBaths;
+    if (!p.propertyClass && c.subjectVerification) p.propertyClass = c.subjectVerification.propertyClass;
     p = normalizeSubject(p);
     var seen = {}, pool = [];
     [].concat(c.best || [], c.candidates || [], c.allSales || []).forEach(function (x) {
@@ -243,11 +246,16 @@
         if (conf === 'HIGH' && anchors.some(function (x) { return x.adjustedAmount != null; })) conf = 'MEDIUM';
       }
       if (p.bathsAssumed) conf = 'LOW'; /* assumed leg caps confidence */
+      var _ver = c.subjectVerification || (c.accuracy && c.accuracy.subjectVerification);
+      if (_ver && _ver.verdict !== 'PASS') conf = 'LOW'; /* Phase 2 gate: REVIEW/QUARANTINE/INSUFFICIENT never confident */
+      if (c.appraiserEstimate && c.appraiserEstimate.fallback) conf = 'LOW'; /* fallback research only */
       return { anchors: anchors, dropped: sel.dropped, expansion: ex, subject: p,
                range: { low: prices[0], est: est, high: prices[prices.length - 1] },
                confidence: conf,
                confidenceText: conf + ' \u2014 ' + anchors.length + ' exact sold anchor(s), ' + ex.label +
                  (p.bathsAssumed ? '; subject baths ASSUMED 1 (missing on record) \u2014 exact match on assumed bath, verify before offering' : '') +
+                 ((_ver && _ver.verdict !== 'PASS') ? '; subject verification ' + _ver.verdict + ' \u2014 ' + ((_ver.reasons || []).join('; ')) : '') +
+                 ((c.appraiserEstimate && c.appraiserEstimate.fallback) ? '; appraiser fallback RESEARCH ONLY \u2014 cannot establish/approve/lock ARV' : '') +
                  (ex.thin ? '; thin exact set, conservative lowest-anchor ARV, verify before offering'
                           : ex.tier > 0 ? '; conservative lowest-anchor ARV, verify before offering' : ''),
                source: 'exact engine (best+candidates+allSales pooled, re-screened, ' + ex.label + ')' };
