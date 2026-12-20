@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-19.2257-mobile-popup-fit';
+window.CC_BUILD_STAMP = '2026-12-19.2303-photo-intelligence';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -921,7 +921,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2257-mobile-popup-fit</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2303-photo-intelligence</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -3675,6 +3675,7 @@ function compPhotoPopupHtml(photos, address, lat, lng){
     + 'onerror="compPhotoFailed(this)">'
     + '<div data-cc-photo-caption style="font-size:11px;color:var(--muted);margin-top:2px">' + esc(main.label || 'Property photo') + ' · ' + photos.length + ' photo' + (photos.length === 1 ? '' : 's') + ' — tap to view 🔍</div>'
     + chipHtml
+    + (typeof compPhotoIntelHtml === 'function' ? compPhotoIntelHtml(main, address) : '')
     + '<button onclick="openCompLightbox(\'' + gid + '\',0)" style="background:#0e7490;color:#fff;border:0;border-radius:9px;padding:10px 14px;font-size:14px;font-weight:900;cursor:pointer;margin-top:8px;max-width:100%;white-space:normal">🔍 Zoom big photo</button>'
     + streetSlotFor(gid)
     + slotFor(gid);
@@ -9352,11 +9353,17 @@ function compMapSvPump(){
     const job = window._compMapSvQueue.shift();
     window._compMapSvActive++;
     const done = function(photo){
-      window._compMapSvActive--;
-      job.entry.state = photo ? 'exterior' : 'aerial';
-      job.entry.photo = photo || job.entry.aerial || null;
-      compMapSvRerenderSoon();
-      compMapSvPump();
+      const settle = function(finalPhoto){
+        window._compMapSvActive--;
+        job.entry.state = finalPhoto ? 'exterior' : 'aerial';
+        job.entry.photo = finalPhoto || job.entry.aerial || null;
+        compMapSvRerenderSoon();
+        compMapSvPump();
+      };
+      if(photo){ settle(photo); return; }
+      /* Street View miss -> Mapillary/KartaView street-level before
+         aerial (free sources, miss-only so calls stay bounded). */
+      compMapStreetFallback(job.lat, job.lng).then(settle).catch(function(){ settle(null); });
     };
     try{
       fetch('https://maps.googleapis.com/maps/api/streetview/metadata?location='
@@ -9367,8 +9374,79 @@ function compMapSvPump(){
     }catch(e){ done(null); }
   }
 }
-function compMapPhotoFor(lat, lng, photoUrl, address){
+
+/* ---- Property Photo Intelligence (Dec 19, Troy): priority ladder
+   1 verified provider exterior, 2 authorized MLS listing photo (only
+   when a feed actually supplies one — no MLS feed is connected today,
+   never scraped), 3 Google Street View (free metadata availability
+   check BEFORE any image request; pano verified <=80m, heading aimed
+   at the house), 4 Mapillary (free token required — none set, so it
+   skips cleanly) + KartaView (free, no key) street-level, 5 county/
+   Esri aerial, 6 labeled unavailable. Street ladder runs ONLY on a
+   Street View miss, so free-source calls stay a handful per map.
+   Every photo carries source / capture date / type / confidence /
+   attribution; duplicates and mismatched/stock images never enter. */
+function compPhotoNormAddress(address){
+  return String(address || '').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
+}
+function compPhotoIntel(photo, address){
+  const src = String((photo && photo.source) || '').toLowerCase();
+  const kind = (typeof compMapPhotoKind === 'function') ? compMapPhotoKind(photo) : 'unavailable';
+  const dist = (photo && photo.distanceM != null) ? Number(photo.distanceM) : null;
+  const table = {
+    provider:{name:'Verified property exterior', conf:95, attr:'Property record photo'},
+    mls:{name:'Authorized MLS listing photo', conf:98, attr:'MLS listing photo — authorized feed'},
+    streetview:{name:'Google Street View', conf:(dist != null && dist <= 30) ? 92 : 85, attr:'© Google Street View'},
+    mapillary:{name:'Mapillary street-level', conf:(photo && photo.isPano) ? 88 : 80, attr:'© Mapillary contributors (CC BY-SA)'},
+    kartaview:{name:'KartaView street-level', conf:78, attr:'© KartaView contributors (CC BY-SA)'}
+  };
+  let row = table[src];
+  if(!row && kind === 'aerial') row = {name:'County / aerial imagery', conf:70, attr:'County GIS / Esri aerial'};
+  if(!row) row = (photo && photo.src)
+    ? {name:'Property exterior', conf:90, attr:'Property record photo'}
+    : {name:'Unavailable', conf:0, attr:''};
+  return { source: src || (kind === 'aerial' ? 'aerial' : 'unavailable'),
+    sourceName: row.name, type: kind, confidence: row.conf,
+    capturedAt: (photo && photo.capturedAt) || null,
+    distanceM: dist, attribution: row.attr,
+    normalizedAddress: compPhotoNormAddress(address) };
+}
+function compPhotoIntelHtml(photo, address){
+  if(!photo || photo.svPending) return '';
+  const i = compPhotoIntel(photo, address);
+  const bits = ['📷 ' + i.sourceName, i.type, 'confidence ' + i.confidence + '%'];
+  if(i.capturedAt) bits.push('captured ' + String(i.capturedAt).slice(0,10));
+  if(i.distanceM != null) bits.push(i.distanceM + ' m from house');
+  if(i.attribution) bits.push(i.attribution);
+  return '<div data-cc-photo-intel style="font-size:11px;color:var(--muted);margin-top:2px">' + esc(bits.join(' · ')) + '</div>';
+}
+/* Street-level fallback on a Street View miss only. Resolves to the
+   best accepted Mapillary/KartaView photo or null (aerial stands).
+   Bounded wait so a slow free source never holds the map hostage. */
+function compMapStreetFallback(lat, lng){
+  if(typeof ccImagery === 'undefined' || !ccImagery.streetPhotos) return Promise.resolve(null);
+  let settled = false;
+  return new Promise(function(resolve){
+    const finish = function(ph){ if(!settled){ settled = true; resolve(ph || null); } };
+    const timer = setTimeout(function(){ finish(null); }, 6000);
+    if(timer && typeof timer.unref === 'function') timer.unref();
+    try{
+      ccImagery.streetPhotos(lat, lng).then(function(r){
+        clearTimeout(timer);
+        const photos = (r && r.photos) || [];
+        const seen = new Set();
+        const best = photos.filter(function(ph){
+          if(!ph || !ph.src || seen.has(ph.src)) return false; /* dedupe */
+          seen.add(ph.src); return true;
+        })[0] || null;
+        finish(best);
+      }).catch(function(){ clearTimeout(timer); finish(null); });
+    }catch(e){ clearTimeout(timer); finish(null); }
+  });
+}
+function compMapPhotoFor(lat, lng, photoUrl, address, mlsPhotoUrl){
   if(photoUrl) return { src: photoUrl, label: 'Property photo', source: 'provider' };
+  if(mlsPhotoUrl) return { src: mlsPhotoUrl, label: 'MLS listing photo', source: 'mls' };
   const list = compPhotoList(lat, lng, null, address);
   const aerial = (list && list[0]) || null;
   /* No coords -> cannot verify the pano is this house; aerial/none stands. */
@@ -9405,7 +9483,7 @@ function compMapPhotoKind(photo){
   if(photo && photo.svPending) return 'loading';
   if(!photo || !photo.src) return 'unavailable';
   const src = String(photo.source || '').toLowerCase(), label = String(photo.label || '').toLowerCase();
-  if(photo.sv || src === 'provider' || /street view|property photo|exterior|front/.test(label)) return 'exterior';
+  if(photo.sv || ['provider','mls','mapillary','kartaview','streetview'].includes(src) || /street view|street photo|property photo|mls|exterior|front/.test(label)) return 'exterior';
   if(/aerial|ortho|satellite|top-down|naip|esri|county/.test(label) || ['marion','esri','nc','county','naip'].includes(src)) return 'aerial';
   return 'exterior'; /* a sourced photo with no aerial marker is the house photo */
 }
@@ -9423,8 +9501,22 @@ function compMapPhotoState(address, photo){
   return 'loading';
 }
 function compMapPhotoCoverage(entries){
-  const counts = { exterior:0, aerial:0, loading:0, unavailable:0, total:0 };
-  (entries || []).forEach(e=>{ counts[compMapPhotoState(e.address, e.photo)]++; counts.total++; });
+  const counts = { exterior:0, aerial:0, loading:0, unavailable:0, total:0,
+    bySource:{ provider:0, mls:0, streetview:0, mapillary:0, kartaview:0, aerial:0, unavailable:0, loading:0 } };
+  (entries || []).forEach(e=>{
+    const state = compMapPhotoState(e.address, e.photo);
+    counts[state]++; counts.total++;
+    const intel = compPhotoIntel(e.photo, e.address);
+    const key = state === 'loading' ? 'loading'
+      : state === 'unavailable' ? 'unavailable'
+      : (counts.bySource[intel.source] != null ? intel.source : 'aerial');
+    counts.bySource[key]++;
+  });
+  counts.streetLevel = counts.bySource.provider + counts.bySource.mls
+    + counts.bySource.streetview + counts.bySource.mapillary + counts.bySource.kartaview;
+  counts.streetLevelPct = counts.total ? Math.round(counts.streetLevel / counts.total * 100) : 0;
+  counts.mapillaryStatus = (typeof ccImagery !== 'undefined' && ccImagery.mapillaryStatus)
+    ? ccImagery.mapillaryStatus() : 'no-token';
   return counts;
 }
 function compMapRefreshCoverage(){
@@ -9435,7 +9527,14 @@ function compMapRefreshCoverage(){
     + '<span class="cpm-cov">🏠 Verified exterior: ' + c.exterior + '</span>'
     + '<span class="cpm-cov">🛰 Verified aerial: ' + c.aerial + '</span>'
     + '<span class="cpm-cov">⏳ Photo loading: ' + c.loading + '</span>'
-    + '<span class="cpm-cov">🚫 Photo unavailable: ' + c.unavailable + '</span>';
+    + '<span class="cpm-cov">🚫 Photo unavailable: ' + c.unavailable + '</span>'
+    + '<span class="cpm-cov">🏠 Street-level: ' + c.streetLevel + '/' + c.total + ' (' + c.streetLevelPct + '%)</span>'
+    + '<span class="cpm-cov">Sources — provider ' + c.bySource.provider + ' · MLS ' + c.bySource.mls
+    + ' · Street View ' + c.bySource.streetview + ' · Mapillary ' + c.bySource.mapillary
+    + ' · KartaView ' + c.bySource.kartaview + ' · aerial ' + c.bySource.aerial + '</span>'
+    + '<span class="cpm-cov">' + (c.mapillaryStatus === 'ready'
+        ? 'Mapillary: active (free token)'
+        : 'Mapillary: not active — free token needed, no paid API') + '</span>';
 }
 /* Coverage preload (Dec 19 night, Troy): clustered / off-screen markers
    never enter the DOM, so their lazy <img> never loads and coverage sat
@@ -9708,6 +9807,17 @@ function compMapClampPopup(e){
   if(!popupEl || !mapEl || !popupEl.style) return;
   const apply = ()=>{
     if(typeof popup.isOpen === 'function' && !popup.isOpen()) return;
+    /* Leaflet anchors the popup by BOTTOM + transform, so marginTop
+       cannot move it down — a top-clipped card stayed clipped with
+       the close button above the map (Troy, Dec 19 night). Shift via
+       an appended translate on Leaflet's own transform instead:
+       strip our previous translate, measure at the true anchor,
+       then translate the whole card inside the map. Top edge wins
+       when the card is taller than the map, so the close button is
+       always reachable; the map itself never pans on tap. */
+    const base = String(popupEl.style.transform || '')
+      .replace(/\s*translate\(-?\d+(?:\.\d+)?px,\s*-?\d+(?:\.\d+)?px\)\s*$/, '');
+    popupEl.style.transform = base;
     popupEl.style.marginLeft = '0px'; popupEl.style.marginTop = '0px';
     const mr = mapEl.getBoundingClientRect(), pr = popupEl.getBoundingClientRect();
     if(!mr.width || !pr.width) return;
@@ -9716,8 +9826,10 @@ function compMapClampPopup(e){
     else if(pr.right > mr.right - pad) dx = mr.right - pad - pr.right;
     if(pr.top < mr.top + pad) dy = mr.top + pad - pr.top;
     else if(pr.bottom > mr.bottom - pad) dy = mr.bottom - pad - pr.bottom;
-    popupEl.style.marginLeft = Math.round(dx) + 'px';
-    popupEl.style.marginTop = Math.round(dy) + 'px';
+    dx = Math.round(dx); dy = Math.round(dy);
+    popupEl.style.transform = base + ' translate(' + dx + 'px, ' + dy + 'px)';
+    popupEl.dataset = popupEl.dataset || {};
+    popupEl.dataset.cpmClampDx = String(dx); popupEl.dataset.cpmClampDy = String(dy);
     /* Tip keeps pointing at the house when the card shifts sideways. */
     const tipMax = Math.max(0, pr.width / 2 - 28);
     if(popupEl.style.setProperty) popupEl.style.setProperty('--cpm-tip-x',
@@ -9726,6 +9838,7 @@ function compMapClampPopup(e){
   if(typeof window !== 'undefined' && window.requestAnimationFrame) window.requestAnimationFrame(apply);
   else apply();
   setTimeout(apply, 320); /* async street/seller slots + image load */
+  setTimeout(apply, 900); /* late photo load can grow the card upward */
 }
 function compMapDetailHtml(r, picked, exclReason){
   const allPhotos = compHousePhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address);
@@ -9866,7 +9979,7 @@ function renderCompMapPanel(allRows, useSeed){
   ordered.forEach(r=>{
     const isPicked = compPicks.indexOf(r.address) >= 0;
     const excl = exclByAddr[r.address] && !compRows.some(x => x.address === r.address) ? exclByAddr[r.address] : null;
-    const photo = compMapPhotoFor(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address);
+    const photo = compMapPhotoFor(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address, r.mlsPhotoUrl || r.mls_photo_url || r.listingPhotoUrl || null);
     const ppsf = r.ppsf || (r.amount && r.sqft ? Math.round(r.amount / r.sqft) : null);
     html += '<div class="cmp-row' + (isPicked ? ' picked' : '') + '" onclick="compMapFocus(this.dataset.addr)" data-addr="' + esc(r.address || '') + '">'
       + compMapPhotoThumbHtml(photo, r.address)
@@ -9975,6 +10088,7 @@ function renderCompMap(opts){
     compMap.on('dragstart', ()=>{ compMapUserMoved = true; });
     compMap.on('popupopen', compMapClampPopup); /* card shifts inside map, map never pans on tap */
     compMap.on('resize', ()=>{ if(compMap._popup) compMapClampPopup({popup: compMap._popup}); });
+    compMap.on('moveend', ()=>{ if(compMap._popup) compMapClampPopup({popup: compMap._popup}); }); /* Leaflet resets popup transform on move — re-clamp, close stays reachable */
     /* Street level reveals individual house photos: re-spread cards at
        the new zoom (preserveView — never snap Troy's view back). */
     let compMapZoomTimer = null;
@@ -10150,7 +10264,7 @@ function renderCompMap(opts){
     const off = tagOffsets.get(r) || [0,0];
     const photo = r.subjectSeed
       ? compMapSubjectPhoto(num(r.latitude), num(r.longitude), r.address)
-      : compMapPhotoFor(num(r.latitude), num(r.longitude), r.photoUrl || r.photo_url || null, r.address);
+      : compMapPhotoFor(num(r.latitude), num(r.longitude), r.photoUrl || r.photo_url || null, r.address, r.mlsPhotoUrl || r.mls_photo_url || r.listingPhotoUrl || null);
     const m = L.marker([num(r.latitude), num(r.longitude)], {
       icon: compPhotoMarkerIcon({ subject: !!r.subjectSeed, picked: picked, pending: status === 'pending',
         address: r.address, photo: photo, dx: off[0], dy: off[1],
@@ -10196,7 +10310,7 @@ function renderCompMap(opts){
     setTimeout(()=>compMapOpenDetailByAddr(reopenPopupAddr), 30);
   }
   if(!useSeed) allRows.filter(r => !coveragePhotos.some(c=>c.address===r.address))
-    .forEach(r=>coveragePhotos.push({ address: r.address, photo: compMapPhotoFor(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address) }));
+    .forEach(r=>coveragePhotos.push({ address: r.address, photo: compMapPhotoFor(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address, r.mlsPhotoUrl || r.mls_photo_url || r.listingPhotoUrl || null) }));
   window._compMapCoveragePhotos = coveragePhotos;
   compMapRefreshCoverage();
   if(typeof renderCompMapPanel === 'function') renderCompMapPanel(useSeed ? [] : allRows, useSeed);

@@ -21,7 +21,7 @@ const compPickedRows=()=>compRows.filter(r=>compPicks.includes(r.address));
 const compPickAvg=()=>{const p=compPickedRows();return p.length?Math.round(p.reduce((s,r)=>s+r.amount,0)/p.length):0};
 const aerialLinkHtml=()=>'<a>aerial</a>',earthLinkHtml=()=>'',lidarLinkHtml=()=>'',truliaLinkHtml=()=>'',countyGisLinkHtml=()=>'';
 let compMapPanelSig='';let toggled=null;const toggleCompPick=i=>{toggled=i};
-for(const n of ['geoHasCoords','geoIsUSCoords','countyAerialUrl','esriSnapshotUrl','compPhotoList','compPhotoRegister','compPhotoPopupHtml','compMapThumbUrl','compMapSvDistanceM','compMapSvHeading','compMapSvPhotoFromMetadata','compMapSvKey','compMapSvRerenderSoon','compMapSvResolve','compMapSvPump','compMapSubjectPhoto','compMapPhotoFor','compHousePhotoList','compMapSvImgFallback','compPhotoCellHtml','compMapPhotoKind','compMapPhotoBadge','compMapPhotoKey','compMapPhotoState','compMapPhotoCoverage','compMapRefreshCoverage','compMapPhotoLoaded','compMapPhotoFailed','compMapPhotoThumbHtml','compPhotoMarkerIcon','compMapTogglePick','compMapDetailHtml','renderCompMapPanel'])
+for(const n of ['geoHasCoords','geoIsUSCoords','countyAerialUrl','esriSnapshotUrl','compPhotoList','compPhotoRegister','compPhotoPopupHtml','compMapThumbUrl','compMapSvDistanceM','compMapSvHeading','compMapSvPhotoFromMetadata','compMapSvKey','compMapSvRerenderSoon','compMapSvResolve','compMapSvPump','compMapSubjectPhoto','compPhotoNormAddress','compPhotoIntel','compPhotoIntelHtml','compMapStreetFallback','compMapPhotoFor','compHousePhotoList','compMapSvImgFallback','compPhotoCellHtml','compMapPhotoKind','compMapPhotoBadge','compMapPhotoKey','compMapPhotoState','compMapPhotoCoverage','compMapRefreshCoverage','compMapPhotoLoaded','compMapPhotoFailed','compMapPhotoThumbHtml','compPhotoMarkerIcon','compMapTogglePick','compMapDetailHtml','renderCompMapPanel'])
   eval(extractFn(n));
 // photo-to-property matching: provider first, own coords aerial, no generic
 const r1={address:'10 A St, Indianapolis, IN 46218',amount:120000,date:'2026-10-01',beds:4,baths:1,sqft:1200,distance:.4,latitude:39.823,longitude:-86.124,photoUrl:'https://cdn.example/10a.jpg',ppsf:100};
@@ -199,7 +199,7 @@ check('coverage element + refresh on render',html.includes('id="compMapCoverage"
 check('coverage counts subject + pins + unlocated comps',html.includes("coveragePhotos.push({ address: addr")&&html.includes("coveragePhotos.push({ address: r.address, photo: photo })")&&html.includes('!coveragePhotos.some(c=>c.address===r.address)'));
 check('cluster shows own-house photo strip + count',html.includes('comp-cluster-imgs')&&html.includes('getAllChildMarkers')&&html.includes('m._compPhoto'));
 check('cluster photo set before cluster add',html.indexOf('m._compPhoto = photo;')<html.indexOf('compMapCluster.addLayer(m)'));
-check('pan never re-renders/removes markers',!html.includes("compMap.on('moveend'")&&html.includes("compMap.on('dragstart'"));
+check('pan never re-renders/removes markers (moveend only re-clamps popup)',html.includes("compMap.on('moveend', ()=>{ if(compMap._popup) compMapClampPopup")&&!html.includes("compMap.on('moveend', ()=>renderCompMap")&&html.includes("compMap.on('dragstart'"));
 check('layer switch touches tile layer only, markers stay',html.includes('applyBaseKind(compMap, compMapTileLayer')&&html.includes('addBasemapSwitcher(compMap'));
 check('select/exclude re-render preserves view + photo markers',html.includes('renderCompMap({preserveView:true});\n  stampLeadCompCount()'));
 check('panel thumbs badge/loading via same helper',html.includes('compMapPhotoThumbHtml(photo, r.address)')&&html.includes("compMapPhotoThumbHtml(sPhoto, subjAddr"));
@@ -336,7 +336,7 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     !!noCov&&compMapPhotoKind(noCov)==='aerial'&&noCov.src.includes('gis.indy.gov'),JSON.stringify(noCov));
   const far=compMapPhotoFor(39.84,-86.14,null,'77 Far St');
   check('pano too far -> aerial fallback, never wrong house',!!far&&compMapPhotoKind(far)==='aerial');
-  check('verdict cached: re-render spends no new lookup',fetchUrls.length===3);
+  check('verdict cached: re-render spends no new lookup (extra calls are miss-only KartaView)',fetchUrls.filter(u=>u.includes('/streetview/metadata?')).length===3&&fetchUrls.filter(u=>!u.includes('/streetview/metadata?')).every(u=>u.includes('kartaview')));
   // coverage: exterior counts once the SV thumb loads
   window._compMapPhotoLoadedKeys=new Set([compMapPhotoKey('20 B St, Indianapolis, IN 46218',resolved),compMapPhotoKey('99 X St',noCov)]);
   window._compMapPhotoFailedKeys=new Set();
@@ -366,7 +366,7 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     compMapSvImgFallback(compMapPhotoKey('20 B St, Indianapolis, IN 46218',resolved))===true
     &&compMapPhotoKind(compMapPhotoFor(39.825,-86.126,null,'20 B St, Indianapolis, IN 46218'))==='aerial');
   check('bell + stamp preserved with streetview comps',
-    html.includes('open alerts — not SMS sent')&&html.includes('2026-12-19.2257-mobile-popup-fit'));
+    html.includes('open alerts — not SMS sent')&&html.includes('2026-12-19.2303-photo-intelligence'));
   // ---- Map house click (Dec 19 night, Troy): detail + big photo in
   // place, never zoom away into dots; list lightbox pass preserved.
   check('map click: house tap bound subject+comps, stops map zoom/pan',
@@ -386,7 +386,7 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     && detailBig.includes('🔍 Zoom big photo')&&detailBig.includes('openCompLightbox('));
   check('list lightbox pass preserved (cell tap opens same gallery)',
     listCell.includes('openCompLightbox(')&&html.includes("function openCompLightbox(gid, idx)"));
-  check('stamp bumped for premium clean build',html.includes('2026-12-19.2257-mobile-popup-fit'));
+  check('stamp bumped for premium clean build',html.includes('2026-12-19.2303-photo-intelligence'));
   // Premium clean redesign (Dec 19 night): visual only, engine preserved
   check('clean toolbar: street/satellite/selected/all/coverage/reset/zoom',
     ['compMapSetBase(\'street\')','compMapSetBase(\'satellite\')','compMapSetFilter(\'all\')','compMapSetFilter(\'selected\')','compMapToggleCoverage()','compMapResetView()','compMapZoomBy(1)','compMapZoomBy(-1)'].every(x=>html.includes(x)));
@@ -443,18 +443,70 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     html.includes("compMap.on('popupopen', compMapClampPopup)")
     &&html.includes("compMap.on('resize'")&&html.includes('Defer our verified open'));
   // behavioral clamp: card clipped right+top shifts inside, map unmoved
-  const popStyle={setProperty(k,v){this[k]=v}};
+  const popStyle={transform:'translate3d(100px, 200px, 0px)',setProperty(k,v){this[k]=v}};
   const popEl={style:popStyle,getBoundingClientRect:()=>({left:180,right:372,top:-30,bottom:410,width:192,height:440})};
   compMap={getContainer:()=>({getBoundingClientRect:()=>({left:10,right:350,top:100,bottom:660,width:340,height:560})})};
   compMapClampPopup({popup:{isOpen:()=>true,getElement:()=>popEl}});
   check('behavioral: clipped popup shifted inside map (right+top), tip re-aimed',
-    popStyle.marginLeft==='-30px'&&popStyle.marginTop==='138px'&&popStyle['--cpm-tip-x']==='30px',
+    popStyle.transform==='translate3d(100px, 200px, 0px) translate(-30px, 138px)'&&popStyle['--cpm-tip-x']==='30px',
     JSON.stringify(popStyle));
   const popStyle2={setProperty(k,v){this[k]=v}};
   const popEl2={style:popStyle2,getBoundingClientRect:()=>({left:-40,right:240,top:200,bottom:640,width:280,height:440})};
   compMapClampPopup({popup:{isOpen:()=>true,getElement:()=>popEl2}});
   check('behavioral: left-clipped popup shifted right inside map',
-    popStyle2.marginLeft==='58px'&&popStyle2.marginTop==='0px',JSON.stringify(popStyle2));
+    popStyle2.transform===' translate(58px, 0px)',JSON.stringify(popStyle2));
+
+
+  // top-clipped taller-than-map card: top wins, close reachable; re-clamp idempotent
+  const popStyle3={transform:'translate3d(50px, 60px, 0px)',setProperty(k,v){this[k]=v}};
+  const popEl3={style:popStyle3,dataset:{},getBoundingClientRect:()=>({left:60,right:340,top:20,bottom:720,width:280,height:700})};
+  compMapClampPopup({popup:{isOpen:()=>true,getElement:()=>popEl3}});
+  const once3=popStyle3.transform;
+  compMapClampPopup({popup:{isOpen:()=>true,getElement:()=>popEl3}});
+  check('behavioral: above-map popup translated down, close inside, re-clamp idempotent',
+    once3==='translate3d(50px, 60px, 0px) translate(0px, 88px)'&&popStyle3.transform===once3
+    &&popEl3.dataset.cpmClampDy==='88',popStyle3.transform);
+  check('clamp re-runs on moveend + late photo load (900ms)',
+    html.includes("compMap.on('moveend'")&&html.includes('setTimeout(apply, 900)'));
+  // Photo intelligence (Dec 19 night, Troy): ladder + intel + analytics
+  eval(extractFn('compPhotoNormAddress'));eval(extractFn('compPhotoIntel'));
+  eval(extractFn('compPhotoIntelHtml'));eval(extractFn('compMapStreetFallback'));
+  check('intel: Street View source/date/confidence/attribution/normalized address',
+    (()=>{const i=compPhotoIntel({src:'x',source:'streetview',sv:true,capturedAt:'2024-06',distanceM:12},'3638 Hillside Ave, Indianapolis, IN 46218');
+      return i.sourceName==='Google Street View'&&i.confidence===92&&i.capturedAt==='2024-06'
+      &&i.attribution.includes('Google')&&i.normalizedAddress==='3638 HILLSIDE AVE INDIANAPOLIS IN 46218';})());
+  check('intel: Mapillary pano + KartaView attribution CC BY-SA, MLS highest confidence',
+    compPhotoIntel({src:'x',source:'mapillary',isPano:true},'a').confidence===88
+    &&compPhotoIntel({src:'x',source:'kartaview'},'a').attribution.includes('CC BY-SA')
+    &&compPhotoIntel({src:'x',source:'mls'},'a').confidence===98
+    &&compPhotoIntel(null,'a').confidence===0);
+  check('kind: mapillary/kartaview/mls are exterior, never aerial',
+    compMapPhotoKind({src:'x',source:'mapillary',label:'Street photo — Mapillary'})==='exterior'
+    &&compMapPhotoKind({src:'x',source:'kartaview',label:'Street photo — KartaView'})==='exterior'
+    &&compMapPhotoKind({src:'x',source:'mls',label:'MLS listing photo'})==='exterior');
+  check('ladder: provider beats MLS, MLS beats Street View check',
+    compMapPhotoFor(39.8,-86.1,'prov.jpg','a','mls.jpg').source==='provider'
+    &&compMapPhotoFor(39.8,-86.1,null,'a','mls.jpg').source==='mls');
+  check('ladder: Street View miss runs street fallback before aerial (miss-only)',
+    html.includes('compMapStreetFallback(job.lat, job.lng).then(settle)')
+    &&html.includes('ccImagery.streetPhotos(lat, lng)'));
+  check('no scraping / no paid activation in photo ladder',
+    !/zillow\.com\/.*photo|redfin.*photo|realtor.*photo/i.test(html.slice(html.indexOf('Property Photo Intelligence'),html.indexOf('function compMapPhotoFor')))
+    &&html.includes('Mapillary: not active — free token needed, no paid API'));
+  const covIntel=compMapPhotoCoverage([
+    {address:'a',photo:{src:'1',source:'provider'}},
+    {address:'b',photo:{src:'2',source:'streetview',sv:true}},
+    {address:'c',photo:{src:'3',source:'kartaview',label:'Street photo — KartaView'}},
+    {address:'d',photo:{src:'4',source:'esri',label:'Fresh aerial — Esri'}}]);
+  // loaded-keys empty in harness: states may read loading; bySource settles live.
+  check('analytics: coverage carries bySource + street-level share + mapillary status',
+    !!covIntel.bySource&&'streetLevelPct' in covIntel&&covIntel.mapillaryStatus==='no-token'
+    &&html.includes('Street-level: ')&&html.includes('Sources — provider '));
+  check('detail intel line renders source + confidence + attribution',
+    compPhotoIntelHtml({src:'x',source:'kartaview',capturedAt:'2022-05-01',distanceM:40},'a')
+      .includes('KartaView street-level')&&compPhotoIntelHtml({src:'x',source:'kartaview'},'a').includes('confidence 78%'));
+  check('stamp bumped photo intelligence, mobile popup preserved',
+    html.includes('2026-12-19.2303-photo-intelligence')&&html.includes('compMapPopupOpts'));
   console.log(`comps-photo-map: ${pass}/${pass+fail} passed`);
   process.exit(fail?1:0);
 })();
