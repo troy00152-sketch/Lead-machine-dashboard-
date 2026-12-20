@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-20.0029-gate-canonical';
+window.CC_BUILD_STAMP = '2026-12-20.0030-disclosure-units';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -817,7 +817,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
    sit above it; content keeps scroll clearance. Master Buyers search
    row never wrapped, so the input was squeezed invisible on phones. */
 @media(max-width:820px){
-  #sb3Fab{bottom:calc(96px + env(safe-area-inset-bottom))!important;right:10px;left:10px;justify-content:flex-end;flex-wrap:wrap;z-index:99990!important}
+  #sb3Fab{bottom:calc(104px + env(safe-area-inset-bottom))!important;right:10px;pointer-events:auto;left:10px;justify-content:flex-end;flex-wrap:wrap;z-index:99990!important}
   #sb3Fab button{min-height:44px}
   #sb3Drawer{z-index:99995!important;box-sizing:border-box;padding-bottom:calc(96px + env(safe-area-inset-bottom))!important}
   .filter-drawer,.drawer{z-index:99995!important}
@@ -924,7 +924,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0029-gate-canonical</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0030-disclosure-units</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -7305,6 +7305,27 @@ function compDeriveVerification(prop, assumedFacts){
     propertyClass: cls, retrievedAt: today, solidEligible: verdict === 'PASS',
     bathResolution: assumedList.includes('baths') ? ['1) county assessor/GIS bath count on parcel-matched record','2) verified source (listing/photos) recorded with source','3) Troy manual confirm with source note','seller-stated baths stay unverified — SOLID blocked until resolved'] : null };
 }
+/* 0030: canonical-change disclosure must survive reload. 0029 wrote
+   history={arv:now} on first render, so reload compared now==now and
+   the note vanished (and a pre-0029 history entry blocked the seed).
+   Prior is preserved alongside current; seeded 521 prior wins. */
+function compCanonChangeNote(addr, nowArv){
+  try{
+    nowArv = Math.round(nowArv || 0); if(!(nowArv > 0)) return '';
+    const hist = JSON.parse(localStorage.getItem('ccCanonicalHistoryV1') || '{}');
+    const key = String(addr || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const entry = hist[key] || {};
+    let prior = null;
+    if(/521\s+80th/i.test(addr) && nowArv !== 60000) prior = { arv: 60000, at: '2026-12-20' };
+    else if(entry.priorArv > 0 && entry.priorArv !== nowArv) prior = { arv: entry.priorArv, at: entry.priorAt || 'prior run' };
+    else if(entry.arv > 0 && entry.arv !== nowArv) prior = { arv: entry.arv, at: entry.at || 'prior run' };
+    hist[key] = { arv: nowArv, at: new Date().toISOString().slice(0, 10),
+      priorArv: prior ? prior.arv : (entry.priorArv || null), priorAt: prior ? prior.at : (entry.priorAt || null) };
+    localStorage.setItem('ccCanonicalHistoryV1', JSON.stringify(hist));
+    if(!prior) return '';
+    return 'Canonical ARV changed $' + prior.arv.toLocaleString() + ' (' + prior.at + ') \u2192 $' + nowArv.toLocaleString() + ' \u2014 anchor pool refreshed; screen only until reviewed, prior number not silently replaced.';
+  }catch(e){ return ''; }
+}
 function compArvApprovalLabel(solid){
   const v = compSubjectVerification;
   if(solid && v && v.verdict === 'PASS') return 'Approved ARV';
@@ -11029,6 +11050,7 @@ function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linked
     + (prop.sqftDiscrepancy ? '<div style="grid-column:1/-1;color:#ffcc66;font-weight:700">⚠️ ' + esc(prop.sqftDiscrepancy) + '</div>' : '')
     + '<div><span style="color:var(--muted)">Year built:</span> <strong>' + esc(compField(prop.yearBuilt)) + '</strong></div>'
     + '<div><span style="color:var(--muted)">Type:</span> <strong>' + esc(compField(prop.propertyType)) + '</strong></div>'
+    + '<div><span style="color:var(--muted)">Units:</span> <strong>' + esc(prop.units != null && prop.units !== '' ? prop.units : '—') + '</strong></div>'
     + '<div><span style="color:var(--muted)">Lot size:</span> <strong>' + esc(lot) + '</strong></div>'
     + '<div style="grid-column:1/-1"><span style="color:var(--muted)">Owner:</span> <strong>' + esc(owners || '—') + '</strong></div>'
     + '<div style="grid-column:1/-1"><span style="color:var(--muted)">Last sale:</span> <strong>' + esc(sale) + '</strong></div>'
@@ -11303,17 +11325,8 @@ async function runGeminiComps(){
     /* 0029 521: canonical moves when anchor pool refreshes
        ($45,942 <-> $60,000 Dec 20) — disclose, never silent.
        Computed BEFORE excl renders it (0028 TDZ hid the note). */
-    let canonChangeNote = '';
-    try{
-      const _hist = JSON.parse(localStorage.getItem('ccCanonicalHistoryV1') || '{}');
-      const _key = String(addr || '').toLowerCase().replace(/\s+/g, ' ').trim();
-      let _prior = _hist[_key];
-      if(!_prior && /521\s+80th/i.test(addr)) _prior = { arv: 60000, at: '2026-12-20' }; /* seeded prior canonical, disclosed */
-      const _nowArv = Math.round(d.arv || 0);
-      if(_prior && _prior.arv > 0 && _nowArv > 0 && _prior.arv !== _nowArv)
-        canonChangeNote = 'Canonical ARV changed $' + _prior.arv.toLocaleString() + ' (' + (_prior.at || 'prior run') + ') → $' + _nowArv.toLocaleString() + ' — anchor pool refreshed; screen only until reviewed, prior number not silently replaced.';
-      if(_nowArv > 0){ _hist[_key] = { arv: _nowArv, at: new Date().toISOString().slice(0, 10) }; localStorage.setItem('ccCanonicalHistoryV1', JSON.stringify(_hist)); }
-    }catch(e){}
+    const dispArv0 = (typeof compCanonicalArvValue === 'function' && compCanonicalArvValue()) || d.arv;
+    const canonChangeNote = compCanonChangeNote(addr, dispArv0);
     const excl = (canonChangeNote ? '<div style="color:#ffcc66;font-size:12px;margin-top:6px;font-weight:700">⚠️ ' + esc(canonChangeNote) + '</div>' : '') + ((d.excluded || []).length
       ? '<div style="color:var(--muted);font-size:12px;margin-top:6px">Excluded: '
         + d.excluded.map(x => esc(x.address) + ' (' + esc(x.reason) + ')').join(' · ') + '</div>' : '');

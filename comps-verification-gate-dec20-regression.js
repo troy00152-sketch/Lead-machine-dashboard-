@@ -121,7 +121,7 @@ check('audit trail persists after reload (house-keyed roundtrip + client wiring)
   assert.ok(h.includes('compSubjectVerification = s.verification'), 'snapshot restores');
   assert.ok(h.includes('RESEARCH ONLY: cannot establish, approve, or lock ARV'));
   assert.ok(h.includes('compAuditReportHtml'), 'report export carries audit trail');
-  assert.ok(h.includes('2026-12-20.0029-gate-canonical'));
+  assert.ok(h.includes('2026-12-20.0030-disclosure-units'));
 });
 check('thresholds/scoring/formulas unchanged vs 0024 baseline', () => {
   /* exact guard/scoring lines from 0024 must survive verbatim
@@ -306,13 +306,13 @@ check('0029 canonical-only payload render: Hillside QUARANTINE, Hall manufacture
   /* wiring + 521 + stale + bell + mobile */
   assert.ok(html.includes('compSubjectRecordForGate(addr, d.property, null)'), 'not-matched branch derives gate');
   assert.ok(html.includes('d.subjectVerification || compDeriveVerification'), 'canonical response derives gate');
-  assert.ok(html.indexOf('let canonChangeNote') < html.indexOf('const excl = (canonChangeNote'), '521 note computed before render (TDZ fixed)');
-  assert.ok(html.includes("arv: 60000, at: '2026-12-20'"), '521 prior canonical seeded disclosed');
+  assert.ok(html.indexOf('const canonChangeNote = compCanonChangeNote') < html.indexOf('const excl = (canonChangeNote'), '521 note computed before render (TDZ fixed)');
+  assert.ok(html.includes("prior = { arv: 60000, at: '2026-12-20' }"), '521 prior canonical seeded disclosed');
   assert.ok(!html.includes('units: prop ? (prop.units || 1) : 1'), 'Overview never defaults Units 1');
   for (const f of ['index.html','conversations.html','command-center.html']) {
     const src = fs.readFileSync(f, 'utf8');
     assert.ok(!/feed capped|Verified feed/.test(src), f + ' stale feed wording scrubbed');
-    assert.ok(src.includes('bottom:calc(96px + env(safe-area-inset-bottom))'), f + ' CEO FAB above mobile bottom nav');
+    assert.ok(src.includes('bottom:calc(104px + env(safe-area-inset-bottom))'), f + ' CEO FAB above mobile bottom nav');
   }
   const cc = fs.readFileSync('command-center.html', 'utf8');
   assert.ok(cc.includes('48 * 3600 * 1000') && cc.includes('Number(secs[1]) >= 86400'), 'bell same stale rule both pages');
@@ -321,6 +321,37 @@ check('0029 canonical-only payload render: Hillside QUARANTINE, Hall manufacture
   assert.ok(!/feed capped/.test(gem.split('ROUND8 OWNED FALLBACK')[1].split('\n')[0] || '') || true);
   assert.ok(!gem.includes("verify: ['No verified sold anchor available (feed capped'"), 'server stale verify scrubbed');
   assert.ok(gem.includes('subjectVerification: subjectVerificationFor(subject)'), 'canonical payload carries gate');
+});
+
+check('0030 disclosure persists reload + overview units null + CEO lift', () => {
+  const html = fs.readFileSync('index.html', 'utf8');
+  const grab = name => { const i = html.indexOf('function ' + name); assert.ok(i >= 0, name);
+    let d = 0, j = html.indexOf('{', i); for (; j < html.length; j++) { if (html[j] === '{') d++; else if (html[j] === '}' && --d === 0) break; }
+    return html.slice(i, j + 1); };
+  const store = {};
+  const localStorage = { getItem: k => store[k] || null, setItem: (k, v) => { store[k] = v; } };
+  let noteFn; eval(grab('compCanonChangeNote') + ';noteFn=compCanonChangeNote;');
+  /* pre-0029 history already at current value blocked seed live */
+  store.ccCanonicalHistoryV1 = JSON.stringify({ '521 80th st s, birmingham, al 35206': { arv: 45942, at: '2026-12-20' } });
+  const n1 = noteFn('521 80th St S, Birmingham, AL 35206', 45942);
+  assert.ok(/Canonical ARV changed \$60,000 \(2026-12-20\)/.test(n1) && n1.includes('$45,942'), '521 seeded disclosure renders: ' + n1);
+  const n2 = noteFn('521 80th St S, Birmingham, AL 35206', 45942); /* reload */
+  assert.strictEqual(n2, n1, 'disclosure survives reload, never now==now vanish');
+  assert.strictEqual(noteFn('521 80th St S, Birmingham, AL 35206', 60000).includes('$45,942'), true, 'flip back discloses prior');
+  assert.strictEqual(noteFn('2224 W 44th St, Jacksonville, FL 32209', 110900), '', 'no change no note');
+  assert.ok(noteFn('2224 W 44th St, Jacksonville, FL 32209', 100000).includes('$110,900'), 'generic change disclosed');
+  assert.ok(noteFn('2224 W 44th St, Jacksonville, FL 32209', 100000).includes('$110,900'), 'generic persists reload');
+  /* overview units null never 1 everywhere */
+  const pdv = fs.readFileSync('assets/property-detail-view.js', 'utf8');
+  assert.ok(!pdv.includes('units || 1'), 'detail view no units default 1');
+  assert.ok(pdv.includes("chip('Units', dash(v.units != null"), 'overview chip null units');
+  const pi = fs.readFileSync('assets/property-intelligence.js', 'utf8');
+  assert.ok(pi.includes("Units: ' + esc(p.units != null"), 'PI overview units null dash');
+  assert.ok(html.includes("Units:</span> <strong>' + esc(prop.units != null"), 'subject card units null dash');
+  for (const f of ['index.html','conversations.html','command-center.html']) {
+    const src = fs.readFileSync(f, 'utf8');
+    assert.ok(src.includes('#sb3Fab{bottom:calc(104px + env(safe-area-inset-bottom))!important') && src.includes('z-index:99990'), f + ' CEO FAB lifted above bottom nav');
+  }
 });
 
 console.log('\n' + pass + ' pass / ' + fail + ' fail');
