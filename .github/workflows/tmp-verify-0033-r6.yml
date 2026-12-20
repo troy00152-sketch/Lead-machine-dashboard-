@@ -18,3 +18,4 @@ jobs:
           echo "14cffe5d5d49b4006ff72a73aece1c3e  index.html" | md5sum -c -
           echo "3765bd0d8bdd69b8f5f413eeaf28f6eb  netlify/functions/cc-inbound-sweep.js" | md5sum -c -
           grep -c "2026-12-20.0033-canonical-audit-r6" index.html || true
+# trigger r6 verify
