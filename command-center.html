@@ -953,20 +953,64 @@ function ccCachedCheck(address){
 }
 /* Where the value came from, plainly — exact is claimed only when
    the comps engine actually matched exact bed/bath. */
+/* 0033 r5 Check-a-House evidence gate (Dec 20): verified status
+   derives ONLY from the current audit — >=3 distinct non-subject
+   evidence-verified SOLD selected + PASS + SOLID. PASS/SOLID/scores/
+   seed/context/historical provenance never substitute. Approved is
+   separate and never claimed here. */
+function ccAuditSaleEvidence(r){
+  r=r||{};
+  var status=String(r.soldStatus||r.saleStatus||r.listingStatus||r.status||'').toLowerCase();
+  var sold=r.sold===true||/^(sold|closed|sale closed|recorded sale)$/.test(status);
+  var generic=/^(verified feed|gemini live search|canonical.*|seed.*|feed|source|source not recorded|not recorded|unavailable|missing|unknown|n\/a)$/i;
+  var sourceName=(r.source&&!generic.test(String(r.source).trim()))?String(r.source).trim():null;
+  var sourceRef=r.sourceRef||r.sourceRecordId||r.recordId||r.parcel||r.apn||r.mlsId||r.mlsNumber||r.deedRef||r.sourceUrl||null;
+  var dateOk=true;
+  if(r.date){var t=Date.parse(String(r.date).slice(0,10)+'T12:00:00Z');dateOk=isFinite(t)&&t<=Date.now()+864e5;}
+  return !!(r.address&&Number(r.amount)>0&&sold&&sourceName&&sourceRef&&dateOk);
+}
+function ccAddrNormKey(a){return String(a||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();}
+function ccVerifiedSelectedCount(canon,subjectAddr){
+  if(!canon)return 0;
+  var rows=(canon.auditTrail&&Array.isArray(canon.auditTrail.selected))?canon.auditTrail.selected:(canon.best3||[]);
+  var seen={},n=0,subj=ccAddrNormKey(subjectAddr||(canon.subject&&canon.subject.address)||(canon.auditTrail&&canon.auditTrail.subject));
+  rows.forEach(function(r){if(!r||!r.address)return;var k=ccAddrNormKey(r.address);
+    if(!k||k===subj||seen[k])return;seen[k]=1;
+    if(ccAuditSaleEvidence(r))n++;});
+  return n;
+}
+function ccEvidenceStatus(canon,subjectAddr){
+  var n=ccVerifiedSelectedCount(canon,subjectAddr);
+  var pass=!!(canon&&canon.subjectVerification&&canon.subjectVerification.verdict==='PASS');
+  var solid=!!(canon&&((canon.accuracy&&(canon.accuracy.solid===true||canon.accuracy.verdict==='SOLID'))||canon.solid===true));
+  var verified=!!(canon&&Number(canon.arv)>0&&n>=3&&pass&&solid);
+  return {verifiedSelected:n,pass:pass,solid:solid,verified:verified,
+    disclosure:verified?'Verified sold-comp-supported ARV — '+n+' evidence-verified sold comps, PASS + SOLID (Approved status separate, existing approval rules)'
+      :'Screen ARV — Not Approved — supporting sale evidence unverified'};
+}
+function ccScreenDisclosureHtml(canon,subjectAddr){
+  var st=(typeof ccEvidenceStatus==='function')?ccEvidenceStatus(canon,subjectAddr)
+    :{verified:false,disclosure:'Screen ARV — Not Approved — supporting sale evidence unverified'};
+  return '<div style="background:'+(st.verified?'#0d2b1a;border:1px solid #2e7d4f;color:#8fe3b0':'#3d2b0d;border:1px solid #e6a200;color:#ffcf6e')
+    +';border-radius:10px;padding:10px 12px;font-size:13px;font-weight:800;margin-bottom:12px">'+esc(st.disclosure)+'</div>';
+}
 function ccCompsSourceLabel(d, isLot){
   var c=(d&&d.comps)||{};
   var best=(d&&d._ccCanonical&&d._ccCanonical.best3)||c.best||[];
-  if(d&&d._ccCanonical&&Number(d._ccCanonical.arv)>0)
-    return d._ccCanonical.stampable===true?'Canonical exact comps — same ARV/MAO/LAO every surface':'Canonical comps — LOW/screen-only, same ARV/MAO/LAO every surface, not stamped';
+  if(d&&d._ccCanonical&&Number(d._ccCanonical.arv)>0){
+    var _st=(typeof ccEvidenceStatus==='function')?ccEvidenceStatus(d._ccCanonical,(d.property&&d.property.address)||null)
+      :{verified:false,disclosure:'Screen ARV — Not Approved — supporting sale evidence unverified'};
+    return _st.disclosure+' · Canonical comps — same ARV/MAO/LAO every surface'+(d._ccCanonical.stampable===true?'':' · LOW/screen-only, not stamped');
+  }
   if(best.length<3)return '';
-  if(isLot)return '3 sold lots, sized to this lot';
+  if(isLot)return 'Screen ARV — Not Approved — supporting sale evidence unverified · 3 lot anchors, sized to this lot';
   var ae=c.appraiserEstimate||null;
   if(ae&&ae.fallback)return ae.subjectBedBathUnknown
     ? 'Closest sales, adjusted — beds/baths not on record, low confidence'
     : 'Closest sales, adjusted — low confidence, not exact matches';
   if(c.basis==='distressed')return '3 distressed/as-is sales — LOW confidence, retail value not proven';
-  if(ae&&ae.widened)return '3 exact bed/bath retail sales — wider search, size-adjusted (distressed sales excluded)';
-  return '3 sold comps, exact bed/bath, renovated retail (distressed sales excluded)';
+  if(ae&&ae.widened)return 'Screen ARV — Not Approved — supporting sale evidence unverified · 3 exact bed/bath retail anchors — wider search, size-adjusted (distressed sales excluded)';
+  return 'Screen ARV — Not Approved — supporting sale evidence unverified · 3 exact bed/bath retail anchors (distressed sales excluded)';
 }
 
 function ccToast(msg) {
@@ -2575,8 +2619,10 @@ async function ccGeminiFallback(addr, reason, subjFacts, listingNote, listed, fe
     const m=(d.arv>0)?calcMAO(d.arv,rep):{mao:null,lao:null}; /* canonical tier math every surface, no market calibration */
     const best=(d.best3||[]);
     let html='<div style="font-weight:800;margin-bottom:8px">✨ Gemini live-search fallback — LOW confidence, numbers to work off (not exact)</div>';
+    html+=(typeof ccScreenDisclosureHtml==='function')?ccScreenDisclosureHtml(d,addr)
+      :'<div style="background:#3d2b0d;border:1px solid #e6a200;border-radius:10px;padding:10px 12px;font-size:13px;font-weight:800;color:#ffcf6e;margin-bottom:12px">Screen ARV — Not Approved — supporting sale evidence unverified</div>';
     html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">'+esc(addr)+' · basis: '+esc(d.basis||'renovated retail')+' · subject/distressed/fixer sales excluded from anchors'+(listingNote?' · '+esc(listingNote):'')+'</div>';
-    html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">Conservative ARV — '+(d.anchorCount!=null?d.anchorCount:best.length)+' retail anchor(s)'+(d.arvLow&&d.arvHigh?' · range '+fmtMoney(d.arvLow)+'–'+fmtMoney(d.arvHigh):'')+(d.priorArv?' · prior verified/deal-room ARV '+fmtMoney(d.priorArv):'')+(d.flaggedJump?' · ⚠️ raw read '+fmtMoney(d.rawArv)+' flagged >25% jump vs prior — conservative anchor ARV stands':'')+'</div>';
+    html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">Conservative ARV — '+(d.anchorCount!=null?d.anchorCount:best.length)+' retail anchor(s)'+(d.arvLow&&d.arvHigh?' · range '+fmtMoney(d.arvLow)+'–'+fmtMoney(d.arvHigh):'')+(d.priorArv?' · prior headline ARV '+fmtMoney(d.priorArv)+' (historical provenance only — not current verified evidence)':'')+(d.flaggedJump?' · ⚠️ raw read '+fmtMoney(d.rawArv)+' flagged >25% jump vs prior — conservative anchor ARV stands':'')+'</div>';
     if(listed)html+='<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:10px;padding:12px;font-size:13px;font-weight:800;color:#ff8080;margin-bottom:12px">⛔ PASS — Listed — reference only, nothing stamped</div>';
     if(d.noAnchor)html+='<div style="background:#3d2b0d;border:1px solid #e6a200;border-radius:10px;padding:12px;font-size:13px;font-weight:800;color:#ffcf6e;margin-bottom:12px">⚠️ No retail anchors found even widened — nothing saved/stamped, headline keeps prior ARV. Hand-check before offering.</div>';
     if(best.length)html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">'+best.map(function(c){return '⭐ '+esc(c.address||'—')+' · '+fmtMoney(c.amount)+(c.why?' · '+esc(c.why):'');}).join('<br>')+'</div>';
@@ -2597,7 +2643,7 @@ async function ccGeminiFallback(addr, reason, subjFacts, listingNote, listed, fe
           meta:{arv:d.arv,repairs:rep,mao:m.mao>0?m.mao:null,lao:m.lao>0?m.lao:null,
             comps:best.map(function(c){return{address:c.address,amount:c.amount};}),
             range:(d.arvLow&&d.arvHigh)?{low:d.arvLow,high:d.arvHigh}:null,confidence:'low',anchorCount:d.anchorCount,rawArv:d.rawArv||null,priorArv:d.priorArv||null,flaggedJump:!!d.flaggedJump,basis:d.basis||'renovated retail',
-            listingNote:listingNote||'',stampable:true,headlineProvenance:d.headlineProvenance||'exact3'}})}).catch(function(){});
+            listingNote:listingNote||'',stampable:true,headlineProvenance:d.headlineProvenance||null}})}).catch(function(){});
       if(window._ccLeadCards){renderHotLeads(window._ccLeadCards);renderHitList(window._ccLeadCards);}
     }
     return true;
@@ -2672,12 +2718,12 @@ async function analyzeSubject(){
       var _m=calcMAO(value,_rep);
       fetch('/.netlify/functions/cc-dossier-api',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({action:'event',address:d.property.address||addr,type:'underwriting',source:'olive',
-          title:'OLIVE sold-comps run — ARV '+fmtMoney(value)+' ('+ccCompsSourceLabel(d,isLot)+')',
-          body:'Range '+(d.comps.range?fmtMoney(d.comps.range.low)+' – '+fmtMoney(d.comps.range.high):'—')+' · '+(d.comps.confidence||'')+' confidence · basis '+(d.comps.basis||'sold comps')+' · '+(d._ccListingNote||'listing status unknown'),
+          title:'OLIVE comps run — ARV '+fmtMoney(value)+' ('+ccCompsSourceLabel(d,isLot)+')',
+          body:'Range '+(d.comps.range?fmtMoney(d.comps.range.low)+' – '+fmtMoney(d.comps.range.high):'—')+' · '+ccCompsSourceLabel(d,isLot)+' · basis '+(d.comps.basis||'selected anchors')+' · '+(d._ccListingNote||'listing status unknown'),
           meta:{arv:value,repairs:_rep,mao:_m.mao>0?_m.mao:null,lao:_m.lao>0?_m.lao:null,
             comps:best.map(function(c){return{address:c.address,amount:c.amount,date:c.date};}),
-            range:d.comps.range||null,confidence:d.comps.confidence||'',basis:d.comps.basis||'',
-            listingNote:d._ccListingNote||'',stampable:true,headlineProvenance:d._ccCanonical.headlineProvenance||'exact3'}})}).catch(function(){});
+            range:d.comps.range||null,confidence:((typeof ccEvidenceStatus==='function'&&ccEvidenceStatus(d._ccCanonical,d.property.address||addr).verified)?(d.comps.confidence||''):'low'),basis:d.comps.basis||'',
+            listingNote:d._ccListingNote||'',stampable:true,headlineProvenance:d._ccCanonical.headlineProvenance||null}})}).catch(function(){});
     }
     if(window._ccLeadCards){renderHotLeads(window._ccLeadCards);renderHitList(window._ccLeadCards);}
     if(!value&&!d._ccListed){
@@ -2744,10 +2790,13 @@ function renderSubjectAnalysis(d,addr){
     +'<div><div class="k">Last Sale</div><strong>'+(p.lastSaleAmount?fmtMoney(p.lastSaleAmount):'—')+'</strong></div>'
     +'<div><div class="k">County Value</div><strong>'+(p.marketValue?fmtMoney(p.marketValue):'—')+'</strong></div>'
     +'</div>';
-  html+='<div style="font-weight:700;margin:14px 0 8px">📊 '+(compCount>=3?esc(ccCompsSourceLabel(d,isLot)):'Sold '+(isLot?'lots':'comps')+' — only '+compCount+' usable, so no '+(isLot?'lot value':'ARV')+' yet')+'</div>';
+  html+='<div style="font-weight:700;margin:14px 0 8px">📊 '+(compCount>=3?esc(ccCompsSourceLabel(d,isLot)):'Selected '+(isLot?'lot anchors':'anchors')+' — only '+compCount+' usable, so no '+(isLot?'lot value':'ARV')+' yet')+'</div>';
   var dc=(d.comps&&d.comps.distressedContext)||[];
   if(dc.length)html+='<div style="font-size:12px;color:#e6a200;margin-bottom:8px">⚠️ '+dc.length+' distressed/as-is sale(s) excluded from ARV (context only, never anchor): '+dc.slice(0,4).map(function(c){return esc(c.address||'—')+' · '+fmtMoney(c.amount);}).join(' · ')+'</div>';
-  if(d.comps&&d.comps.range)html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">ARV range '+fmtMoney(d.comps.range.low)+' – '+fmtMoney(d.comps.range.high)+' · '+(esc(d.comps.confidence||''))+' confidence · basis: '+esc(d.comps.basis||'sold comps')+'</div>';
+  var _evSt=(typeof ccEvidenceStatus==='function')?ccEvidenceStatus(canon,p.address||addr):{verified:false,disclosure:'Screen ARV — Not Approved — supporting sale evidence unverified'};
+  if(arv||listed)html+=(typeof ccScreenDisclosureHtml==='function')?ccScreenDisclosureHtml(canon,p.address||addr)
+    :'<div style="background:#3d2b0d;border:1px solid #e6a200;border-radius:10px;padding:10px 12px;font-size:13px;font-weight:800;color:#ffcf6e;margin-bottom:12px">Screen ARV — Not Approved — supporting sale evidence unverified</div>';
+  if(d.comps&&d.comps.range)html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">ARV range '+fmtMoney(d.comps.range.low)+' – '+fmtMoney(d.comps.range.high)+' · '+esc(_evSt.verified?(d.comps.confidence||'LOW'):'LOW')+' confidence · basis: '+esc(d.comps.basis||'selected anchors')+'</div>';
   if(comps.length)html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">'+comps.map(function(c){
     return esc(c.address||'—')+' · '+fmtMoney(c.amount)+(c.distance!=null?' · '+Number(c.distance).toFixed(2)+' mi':'')+(c.date?' · '+esc(String(c.date).slice(0,10)):'');
   }).join('<br>')+'</div>';
@@ -2773,7 +2822,7 @@ function renderSubjectAnalysis(d,addr){
       +'<div class="calc-box"><div class="k">MAO</div><div class="v">—</div></div>'
       +'<div class="calc-box"><div class="k">LAO</div><div class="v">—</div></div>'
       +'</div>'
-      +'<div style="font-size:12px;color:var(--muted);margin-top:8px">The '+(isLot?'lot':'house')+' is on record, but only '+compCount+' usable sold '+(isLot?'lot':'comp')+(compCount===1?'':'s')+' came back — 3 are needed before a number is put on it. MAO and LAO stay blank rather than guessed. The Comps tab shows every sale around it.</div>';
+      +'<div style="font-size:12px;color:var(--muted);margin-top:8px">The '+(isLot?'lot':'house')+' is on record, but only '+compCount+' usable '+(isLot?'lot anchor':'anchor')+(compCount===1?'':'s')+' came back — 3 are needed before a number is put on it. MAO and LAO stay blank rather than guessed. The Comps tab shows every sale around it.</div>';
   }
   // Linked properties
   const linked=d.linkedProperties||[];

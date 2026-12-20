@@ -15,6 +15,7 @@
 <script src="assets/sellability.js"></script>
 <script src="assets/listing-insights.js"></script>
 <script src="assets/property-detail-view.js"></script>
+<script src="assets/comps-self-audit.js"></script>
 <script src="assets/buyer-match-score.js"></script>
 <script src="assets/buyer-map-data.js"></script>
 <script src="assets/buyer-map.js"></script>
@@ -38,7 +39,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-20.0031-disclosure-deterministic';
+window.CC_BUILD_STAMP = '2026-12-20.0033-canonical-audit-r5';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -385,6 +386,12 @@ function ccShouldReloadForBuild(current, fetched, alreadyReloadedFor){
 #compMapPanel .cmp-row img{width:88px;height:64px}
 #compMapPanel .cmp-none{width:88px;height:64px}
 @media(max-width:900px){#compMapLayout{grid-template-columns:1fr}#compMap{height:560px!important}#compMapPanel{max-height:none}}
+.comp-sbs-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin-top:10px;border:1px solid var(--line);border-radius:10px;max-width:100%}
+.comp-sbs{min-width:640px;width:100%;border-collapse:collapse;font-size:12px}
+.comp-sbs th,.comp-sbs td{border-bottom:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.comp-sbs thead th{background:rgba(34,211,238,.10);font-size:12px}
+.comp-sbs th:first-child,.comp-sbs td:first-child{position:sticky;left:0;background:var(--panel2);font-weight:800;min-width:118px;z-index:1}
+@media(max-width:640px){.comp-sbs{min-width:560px;font-size:11px}.comp-sbs th,.comp-sbs td{padding:6px 7px}}
 body.cc-comps-active #sb3Fab{display:none!important}
 /* Mobile popup fit (Dec 19 night, Troy): detail card was clipped on
    the right with close/controls cut off. Popup is capped to the map,
@@ -924,7 +931,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0031-disclosure-deterministic</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0033-canonical-audit-r5</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -1650,17 +1657,17 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
           </div>
           <div id="compInsights" style="margin-bottom:12px"></div>
           <div class="sec-title" style="font-size:14px">🏦 Mortgage — does the seller owe on the home?</div>
-          <p style="color:var(--muted);font-size:12px;margin:0 0 10px">Fills itself automatically when verified comps load — no typing needed. A $0 amount means free &amp; clear. The manual load below is only for when property records carry nothing.</p>
+          <p style="color:var(--muted);font-size:12px;margin:0 0 10px">Fills itself automatically when comparable sales load — no typing needed. A $0 amount means free &amp; clear. The manual load below is only for when property records carry nothing.</p>
           <div id="compMortManualWrap" style="display:none;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:10px">
             <div><label class="lbl">Mortgage amount owed ($) — last resort, by hand only</label><input class="field" id="compMortAmt" type="number" placeholder="0 = free &amp; clear" oninput="compMortManual()" /></div>
             <div><label class="lbl">Lender — last resort, by hand only</label><input class="field" id="compMortLender" placeholder="Lender name" oninput="compMortManual()" /></div>
           </div>
           <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><button class="btn" id="compMortBtn" onclick="loadCompMortgage()">🏦 Load mortgage data</button><span id="compMortMsg" style="font-size:12px;color:var(--muted)"></span></div>
-          <div id="compMortgageBox" style="margin-bottom:12px"><p style="color:var(--muted);font-size:13px">No mortgage data yet — it fills automatically when verified comps load.</p></div>
-          <div class="sec-title" style="font-size:14px">🏘️ Verified Comps</div>
-          <p style="color:var(--muted);font-size:12px;margin:0 0 10px">Live recorded sales for the address above. Pick your best 3 — headline ARV stands; picks average is context only, never ARV. Listed properties show comps reference-only.</p>
-          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><button class="btn primary" id="compLoadBtn" onclick="loadCompsForAddress()">🏘️ Load verified comps</button><span id="compLoadMsg" style="font-size:12px;color:var(--muted)"></span></div>
-          <div style="font-size:12px;color:var(--muted);margin-bottom:10px">Map key: <span style="display:inline-block;background:#ff6b1a;color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:8px">SUBJECT</span> &nbsp; <span style="display:inline-block;background:#2ecc71;color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:8px">✓ picked comp — in ARV</span> &nbsp; <span style="display:inline-block;background:#1e8449;color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:8px">comp</span> &nbsp; <span style="display:inline-block;background:#e6a200;color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:8px">pending</span></div>
+          <div id="compMortgageBox" style="margin-bottom:12px"><p style="color:var(--muted);font-size:13px">No mortgage data yet — it fills automatically when comparable sales load.</p></div>
+          <div class="sec-title" style="font-size:14px">🏘️ Comparable Sales — Screen</div>
+          <p style="color:var(--muted);font-size:12px;margin:0 0 10px">Comparable sales for the address above — a sale is verified only where the comp audit trail says so; otherwise it is unverified context. Pick your best 3 — headline Screen ARV stands (not approved unless the map panel shows Approved); picks average is context only, never ARV. Listed properties show comps reference-only.</p>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><button class="btn primary" id="compLoadBtn" onclick="loadCompsForAddress()">🏘️ Load comparable sales</button><span id="compLoadMsg" style="font-size:12px;color:var(--muted)"></span></div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:10px">Map key: <span style="display:inline-block;background:#ff6b1a;color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:8px">SUBJECT</span> &nbsp; <span style="display:inline-block;background:#2ecc71;color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:8px">✓ picked comp — in Screen ARV math</span> &nbsp; <span style="display:inline-block;background:#1e8449;color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:8px">comp</span> &nbsp; <span style="display:inline-block;background:#e6a200;color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:8px">pending</span></div>
           <div id="compFilterChips" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin:0 0 10px">
             <div><label class="lbl">Property Type</label><select class="field" id="compPropType" onchange="setCompPropType(this.value)"><option value="house">🏠 House</option><option value="land">🌱 Land</option></select></div>
             <div><label class="lbl">Radius</label><select class="field" id="compFRadius" onchange="setCompFilter('radius', this.value)"><option value="0">Any distance</option><option value="0.5">≤ 0.5 mi</option><option value="1">≤ 1 mi</option><option value="2">≤ 2 mi</option></select></div>
@@ -1677,7 +1684,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
           <p style="color:var(--muted);font-size:12px;margin:0 0 10px">As-is screen only — NOT a renovated ARV. Real offers still get the airtight comp flow.</p>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
             <div><label class="lbl">ARV ($)</label><input class="field" id="compARV" type="number" placeholder="Auto from comps" oninput="calcComp()" /></div>
-            <div><label class="lbl">Repairs ($)</label><input class="field" id="compRepairs" type="number" value="30000" placeholder="Enter repairs" oninput="calcComp()" /></div>
+            <div><label class="lbl">Repairs ($)</label><input class="field" id="compRepairs" type="number" value="30000" placeholder="Enter repairs" oninput="this.dataset.conditionSet='1';calcComp()" /></div>
           </div>
           <div id="compResult" style="margin-top:14px"></div>
           <div id="geminiCompsBox" style="margin-top:14px"></div>
@@ -3226,7 +3233,7 @@ function renderLeads(){
     const _taxVal = Number(l.assessedValue != null ? l.assessedValue : (l.taxAssessed != null ? l.taxAssessed : l.annualTax)) || 0;
     const _estVal = Number(l.estimatedValue) || 0;
     const arvHtml = _canonArv
-      ? `<div style="margin:6px 0;padding:8px;background:var(--panel2);border-radius:8px"><div style="font-size:11px;color:var(--muted)">ARV (verified comps)</div><div style="font-size:18px;font-weight:700;color:var(--green)">$${Number(_canonArv).toLocaleString()}</div>${l.arvLow?`<div style="font-size:11px;color:var(--muted)">Range: $${Number(l.arvLow).toLocaleString()} – $${Number(l.arvHigh).toLocaleString()}</div>`:''}</div>`
+      ? `<div style="margin:6px 0;padding:8px;background:var(--panel2);border-radius:8px"><div style="font-size:11px;color:var(--muted)">${((typeof leadVerifiedCompCount === 'function') ? leadVerifiedCompCount(l) : 0) >= 3 ? 'ARV (canonical comps)' : 'Screen ARV — Not Approved — supporting sale evidence unverified'}</div><div style="font-size:18px;font-weight:700;color:var(--green)">$${Number(_canonArv).toLocaleString()}</div>${l.arvLow?`<div style="font-size:11px;color:var(--muted)">Range: $${Number(l.arvLow).toLocaleString()} – $${Number(l.arvHigh).toLocaleString()}</div>`:''}</div>`
       : ((_taxVal || _estVal)
         ? `<div style="margin:6px 0;padding:8px;background:var(--panel2);border-radius:8px;font-size:12px;color:var(--muted)">${_estVal ? 'Estimate (not ARV): <strong style="color:var(--text)">$' + _estVal.toLocaleString() + '</strong>' : ''}${_estVal && _taxVal ? ' · ' : ''}${_taxVal ? 'Tax assessed: <strong style="color:var(--text)">$' + _taxVal.toLocaleString() + '</strong>' : ''}<div style="font-size:11px;margin-top:2px">Run comps for ARV</div></div>`
         : '');
@@ -3945,12 +3952,23 @@ function stampLeadCompCount(){
   if(!l) return;
   const tabAddr = (document.getElementById('compListAddr')||{}).value || '';
   if(!tabAddr || compLeadFacts.address !== tabAddr) return;
-  /* P0: a >=3 count backs the lead ARV only on exact3/Troy proof
-     (compExact3Stampable, set by the load / Troy's own pick toggle).
-     Pool/widened/thin picks stamp at most 2 so the <3 gate holds. */
+  /* 0033-r2 B2: verifiedCompCount counts ONLY evidence-verified
+     selected/picked sales (audit recount). Stampable flags, Troy
+     toggling any 3 picks, and legacy counts assert nothing. */
   var pickedN = compPickedCount();
-  if(pickedN >= 3 && typeof compExact3Stampable !== 'undefined' && !compExact3Stampable) pickedN = 2;
+  var verifiedN = Math.max(
+    (typeof compVerifiedSelectedCount === 'function') ? compVerifiedSelectedCount() : 0,
+    (typeof compPickedVerifiedCount === 'function') ? compPickedVerifiedCount() : 0);
+  pickedN = Math.min(pickedN, verifiedN);
+  /* Preserve a legacy stored value as historical when the current
+     audit recount replaces it — historical never counts current. */
+  if(l.verifiedCompCount != null && l.verifiedCompCountSource !== 'audit-evidence'
+     && Number(l.verifiedCompCount) !== pickedN)
+    l.verifiedCompCountHistorical = Math.max(0, Number(l.verifiedCompCount) || 0);
   l.verifiedCompCount = pickedN;
+  l.verifiedCompCountSource = 'audit-evidence';
+  l.verifiedCompCountAddress = tabAddr;
+  l.verifiedCompCountAt = new Date().toISOString();
   /* Dec 19 sweep: the canonical comps ARV stamps onto the lead so My
      Leads shows the same number as Comps — never the $3,500 tax value. */
   const canon = (typeof compCanonicalArvValue === 'function') ? compCanonicalArvValue() : 0;
@@ -3963,15 +3981,29 @@ function stampLeadCompCount(){
    else 0 (unknown = unverified — the gate holds). */
 function leadVerifiedCompCount(l){
   if(!l) return 0;
-  if(l.verifiedCompCount != null) return Math.max(0, Number(l.verifiedCompCount) || 0);
-  if(compLeadId && compLeadId === l.id && compLoadForAddr()){
-    /* Same P0 cap as stampLeadCompCount: live picks >=3 back the ARV
-       only on exact3/Troy proof; pool/widened/thin picks count at
-       most 2 so the <3 gate holds even if the stamp never landed. */
-    var liveN = compPickedCount();
-    if(liveN >= 3 && typeof compExact3Stampable !== 'undefined' && !compExact3Stampable) liveN = 2;
-    return liveN;
+  var liveForLead = (typeof compLeadId !== 'undefined' && compLeadId && compLeadId === l.id);
+  var liveVerified = liveForLead ? Math.max(
+    (typeof compVerifiedSelectedCount === 'function') ? compVerifiedSelectedCount() : 0,
+    (typeof compPickedVerifiedCount === 'function') ? compPickedVerifiedCount() : 0) : 0;
+  var liveCapped = liveForLead && typeof compPickedCount === 'function'
+    ? Math.min(compPickedCount(), liveVerified) : liveVerified;
+  /* Stored count WITHOUT a live audit counts only when it was stamped
+     by stampLeadCompCount from an audit recount
+     (verifiedCompCountSource 'audit-evidence', same address when
+     recorded). A legacy/provenance-only stored count is historical:
+     preserved on the lead, never current verified. A live audit for
+     this lead always caps/overrides the stored value. */
+  if(l.verifiedCompCount != null && l.verifiedCompCountSource === 'audit-evidence'){
+    var normA = function(x){ return String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); };
+    if(l.verifiedCompCountAddress && l.address &&
+       normA(l.verifiedCompCountAddress) !== normA(l.address)) return liveCapped;
+    var storedN = Math.max(0, Number(l.verifiedCompCount) || 0);
+    if(liveForLead && typeof compAuditTrail !== 'undefined' && compAuditTrail)
+      return Math.min(storedN, liveVerified);
+    return storedN;
   }
+  if(liveForLead && typeof compLoadForAddr === 'function' && compLoadForAddr())
+    return liveCapped;
   return 0;
 }
 function setLeadRepairs(id, val){
@@ -3996,7 +4028,8 @@ function setLeadRepairs(id, val){
   if(el && arv != null && tier){
     const mao = Math.max(0, roundHalfEven((arv - l.repairs) * tier));
     const lao = roundHalfEven(mao * 0.70);
-    el.innerHTML = fmtMoney(mao) + ' / ' + fmtMoney(lao) + ' <span style="color:var(--muted)">(' + label + ', ' + fmtMoney(l.repairs) + ' repairs)</span>';
+    el.innerHTML = fmtMoney(mao) + ' / ' + fmtMoney(lao) + ' <span style="color:var(--muted)">(' + label + ', ' + fmtMoney(l.repairs) + ' repairs)</span>'
+      + (_verified < 3 ? '<br><span style="color:#ffcc66;font-weight:700">Screen ARV — Not Approved — supporting sale evidence unverified</span>' : '');
   }
 }
 function analyzeDeal(id){
@@ -4072,11 +4105,11 @@ function analyzeDeal(id){
     <div class="sec-title" style="font-size:14px;margin-top:14px">🤖 Deal Analysis</div>
     <div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;font-size:13px;line-height:1.6">
       <div style="font-weight:700;color:${vColor};font-size:15px;margin-bottom:8px">${verdict}</div>
-      <div style="margin-bottom:6px"><strong>Value (ARV proxy):</strong> ${fmtMoney(arv)}${arv ? ' <span style="color:var(--muted)">(data estimate)</span>' : ''}</div>
+      <div style="margin-bottom:6px"><strong>${verifiedComps >= 3 ? 'Value (ARV proxy)' : 'Screen ARV — Not Approved — supporting sale evidence unverified'}:</strong> ${fmtMoney(arv)}${arv ? ' <span style="color:var(--muted)">(data estimate)</span>' : ''}</div>
       <div style="margin-bottom:6px"><strong>🎯 Motivation Score:</strong> <span class="badge ${_ws.color}">${_ws.score} · ${_ws.label}</span> <span style="color:var(--muted)">Distress ${_ws.distressPts}/400 · Equity ${_ws.equityPts}/300 · Ownership ${_ws.ownPts}/150 · Stack &amp; Condition ${_ws.stackPts}/150</span></div>
       <div style="margin-bottom:6px"><strong>Equity:</strong> ${numMort === 0 ? '<span style="color:var(--green);font-weight:700">Free & clear — no payoff friction</span>' : fmtMoney(eq) + (eqPct != null ? ' (' + Math.round(eqPct) + '%)' : '') + ' across ' + numMort + ' mortgage(s), balance ' + fmtMoney(bal)}</div>
       <div style="margin-bottom:6px"><strong>Repairs ($):</strong> <input id="anRepairs" type="number" min="0" step="500" value="${repairs}" style="width:110px;padding:4px 8px;border-radius:6px" oninput="setLeadRepairs('${l.id}', this.value)"> <span style="color:var(--muted)">type your repair estimate — MAO/LAO update instantly and stay saved on this lead</span></div>
-      <div style="margin-bottom:6px"><strong>MAO / LAO:</strong> ${thinHold ? '<span style="color:#ff8080;font-weight:800">⛔ THIN COMPS — do not offer on this set. Only ' + verifiedComps + ' verified comp(s) back this ARV. Verify against county records and add comps before any number is quoted.</span>' : (mao != null ? '<span id="anMaoLao">' + fmtMoney(mao) + ' / ' + fmtMoney(lao) + ' <span style="color:var(--muted)">(' + label + ', ' + fmtMoney(repairs) + ' repairs)</span></span><br><span style="color:var(--muted)">LAO = your opening offer · MAO = your ceiling — never offer above it</span>' : '<span style="color:var(--muted)">Need ARV to calculate</span>')}</div>
+      <div style="margin-bottom:6px"><strong>MAO / LAO:</strong> ${thinHold ? '<span style="color:#ff8080;font-weight:800">⛔ THIN COMPS — do not offer on this set. Only ' + verifiedComps + ' verified comp(s) back this ARV. Verify against county records and add comps before any number is quoted.</span>' : (mao != null ? '<span id="anMaoLao">' + fmtMoney(mao) + ' / ' + fmtMoney(lao) + ' <span style="color:var(--muted)">(' + label + ', ' + fmtMoney(repairs) + ' repairs)</span></span>' + (verifiedComps < 3 ? '<br><span style="color:#ffcc66;font-weight:700">Screen ARV — Not Approved — supporting sale evidence unverified</span>' : '') + '<br><span style="color:var(--muted)">LAO = your opening offer · MAO = your ceiling — never offer above it</span>' : '<span style="color:var(--muted)">Need ARV to calculate</span>')}</div>
       ${distress.length ? '<div style="margin-bottom:6px"><strong>🚨 Distress:</strong> ' + distress.map(esc).join(' · ') + '</div>' : '<div style="margin-bottom:6px"><strong>Distress:</strong> <span style="color:var(--muted)">None flagged</span></div>'}
       ${flags.length ? '<div style="margin-bottom:6px"><strong>Flags:</strong> ' + flags.map(esc).join(' · ') + '</div>' : ''}
       <div style="margin-bottom:8px"><strong>Phones:</strong> ${mobiles.length ? '<span style="color:var(--green)">' + mobiles.length + ' mobile number(s) ready for outreach</span>' : '<span style="color:var(--muted)">No mobile numbers — run Skip Trace</span>'}</div>
@@ -4334,23 +4367,27 @@ function propertyRecordsPanelHtml(d, l){
     html += '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;font-size:13px;line-height:1.6">'
       + '<div style="font-size:20px;font-weight:800">' + fmtMoney(d.avm.value) + '</div>'
       + '<div style="color:var(--muted)">Likely range ' + fmtMoney(d.avm.low) + ' – ' + fmtMoney(d.avm.high) + (d.avm.score != null ? ' · estimate confidence ' + d.avm.score + '/100' : '') + '</div>'
-      + '<div style="color:var(--muted);margin-top:6px">Automated estimate for quick screening only — always run the full verified comp check before making an offer.</div>'
+      + '<div style="color:var(--muted);margin-top:6px">Automated estimate for quick screening only — always run the full comparable-sales check before making an offer.</div>'
       + '</div>';
   } else {
-    html += '<p style="color:var(--muted);font-size:13px">No automated estimate for this property (common for vacant land) — the verified comps below carry the value.</p>';
+    html += '<p style="color:var(--muted);font-size:13px">No automated estimate for this property (common for vacant land) — the comparable sales below carry the Screen value.</p>';
   }
 
   /* Verified comps — filtered best 3 with logged exclusions */
   const c = d.comps;
   const confColor = c ? ({ 'HIGH':'green', 'MEDIUM':'orange', 'LOW-MEDIUM':'orange', 'LOW':'red' }[c.confidence] || 'gray') : 'gray';
-  html += '<div class="sec-title" style="font-size:14px;margin-top:14px">🏘️ Verified Comps' + (c && c.best && c.best.length ? ' <span class="badge ' + confColor + '" style="font-size:10px">' + c.confidence + ' CONFIDENCE</span>' : '') + '</div>';
+  const _discLead = (typeof compScreenDisclosure === 'function')
+    ? compScreenDisclosure({ selected: (c && c.best) || [] })
+    : 'Screen ARV — Not Approved — supporting sale evidence unverified';
+  html += '<div class="sec-title" style="font-size:14px;margin-top:14px">🏘️ Comparable Sales — Screen' + (c && c.best && c.best.length ? ' <span class="badge ' + confColor + '" style="font-size:10px">' + c.confidence + ' CONFIDENCE</span>' : '') + '</div>'
+    + (_discLead ? '<div style="background:#3d2e0d;border:1px solid #e6a200;border-radius:8px;padding:8px 10px;font-size:12px;font-weight:800;color:#ffcc66;margin:8px 0">⚠️ ' + esc(_discLead) + '</div>' : '');
   if(l && l.listingStatus === 'listed') html += '<p style="color:#ff8080;font-size:12px;font-weight:700">⛔ PASS — reference only, do not offer.</p>';
   if(!c || !c.best || !c.best.length){
-    html += '<p style="color:var(--muted);font-size:13px">No verified comparable sales found for this property yet.</p>';
+    html += '<p style="color:var(--muted);font-size:13px">No comparable sales found for this property yet.</p>';
     return html;
   }
   const rows = c.best.map(x => '<tr>'
-    + '<td>' + esc(x.address) + (x.deviations && x.deviations.length ? '<br><small style="color:var(--muted)">' + x.deviations.map(esc).join('; ') + '</small>' : '') + '</td>'
+    + '<td>' + esc(x.address) + (((typeof compRowEvidenceLabel === 'function') && !compRowEvidenceLabel(x).verified) ? '<br><small style="color:#ffcc66;font-weight:700">sale evidence unverified · ' + esc(compRowEvidenceLabel(x).status) + ' · ' + esc(compRowEvidenceLabel(x).source) + '</small>' : '') + (x.deviations && x.deviations.length ? '<br><small style="color:var(--muted)">' + x.deviations.map(esc).join('; ') + '</small>' : '') + '</td>'
     + '<td>' + (x.date ? fmtDate(x.date) : '—') + '</td>'
     + '<td><b>' + fmtMoney(x.amount) + '</b>' + (x.adjustedAmount != null ? '<br><span style="color:#e6a200;font-weight:700;font-size:11px">→ adjusted ' + fmtMoney(x.adjustedAmount) + '</span>' : '') + '</td>'
     + '<td>' + (x.distance != null ? Number(x.distance).toFixed(2) + ' mi' : '—') + '</td>'
@@ -4358,15 +4395,15 @@ function propertyRecordsPanelHtml(d, l){
     + '<td>' + (x.beds != null ? x.beds : '—') + ' / ' + (x.baths != null ? x.baths : '—') + '</td>'
     + '</tr>').join('');
   html += '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;font-size:13px;line-height:1.6">'
-    + '<div style="margin-bottom:6px"><strong>Comp indication:</strong> <span style="font-size:16px;font-weight:800">' + fmtMoney(c.indication) + '</span>'
-    + (c.range ? ' <span style="color:var(--muted)">avg of best 3 verified sales · range ' + fmtMoney(c.range.low) + ' – ' + fmtMoney(c.range.high) + '</span>' : '')
+    + '<div style="margin-bottom:6px"><strong>' + (_discLead ? esc(_discLead) + ' — comp indication' : 'Comp indication') + ':</strong> <span style="font-size:16px;font-weight:800">' + fmtMoney(c.indication) + '</span>'
+    + (c.range ? ' <span style="color:var(--muted)">avg of best 3 selected anchors · range ' + fmtMoney(c.range.low) + ' – ' + fmtMoney(c.range.high) + '</span>' : '')
     + '</div>'
     + (c.ppsfCheck ? '<div style="margin-bottom:6px"><strong>$/sqft cross-check:</strong> ' + fmtMoney(c.ppsfCheck) + '</div>' : '')
     + '<div style="color:var(--muted);margin-bottom:8px">' + esc(c.confidenceText || '') + (c.basis ? ' Basis: ' + esc(c.basis) + ' — distressed sales never anchor ARV.' : '') + '</div>'
     + (c.distressedContext && c.distressedContext.length ? '<div style="margin-bottom:8px;color:#e6a200"><strong>Distressed/as-is context (excluded from ARV):</strong> ' + c.distressedContext.map(x => esc(x.address) + ' — ' + fmtMoney(x.amount)).join(' · ') + '</div>' : '')
-    + '<div class="tbl-wrap"><table><thead><tr><th>Address</th><th>Sold</th><th>Price</th><th>Dist</th><th>Sq Ft</th><th>Bd/Ba</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+    + '<div class="tbl-wrap"><table><thead><tr><th>Address</th><th>Sale date</th><th>Price</th><th>Dist</th><th>Sq Ft</th><th>Bd/Ba</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
     + (c.upperPocket && c.upperPocket.length ? '<div style="margin-top:8px"><strong>Upper-pocket sales nearby (excluded):</strong> ' + c.upperPocket.map(x => esc(x.address) + ' — ' + fmtMoney(x.amount)).join(' · ') + '</div>' : '')
-    + (c.asIsAnchor ? '<div style="margin-top:8px"><strong>As-is anchor:</strong> ' + esc(c.asIsAnchor.address) + ' at ' + fmtMoney(c.asIsAnchor.amount) + ' <span style="color:var(--muted)">(lowest $/sqft verified sale — distressed-condition evidence)</span></div>' : '')
+    + (c.asIsAnchor ? '<div style="margin-top:8px"><strong>As-is anchor:</strong> ' + esc(c.asIsAnchor.address) + ' at ' + fmtMoney(c.asIsAnchor.amount) + ' <span style="color:var(--muted)">(lowest $/sqft selected anchor — reported amount, sale unverified; distressed-condition evidence)</span></div>' : '')
     + (c.excluded && c.excluded.length ? '<details style="margin-top:8px"><summary style="cursor:pointer;color:var(--muted);font-size:12px">' + c.excluded.length + ' nearby sale(s) excluded — see why</summary><ul style="margin:6px 0 0 18px;padding:0;color:var(--muted);font-size:12px">' + c.excluded.map(x => '<li><strong style="color:var(--text)">' + esc(x.address) + ' · ' + fmtMoney(x.amount) + '</strong> — ' + esc(x.reason) + '</li>').join('') + '</ul></details>' : '')
     + '</div>';
   return html;
@@ -7162,11 +7199,12 @@ function compTaxLikeValue(l, v){
 function leadCanonicalArv(l){
   if(!l) return null;
   const arv = Number(l.arv) || 0;
+  const _leadVerified = (typeof leadVerifiedCompCount === 'function') ? leadVerifiedCompCount(l) : 0;
   if(arv > 0 && !compTaxLikeValue(l, arv)
      && (l.arvSource === 'canonical-comps' || l.arvSource === 'troy-edit'
-         || Number(l.verifiedCompCount) >= 3 || l.estimatedValue == null)) return arv;
+         || _leadVerified >= 3 || l.estimatedValue == null)) return arv;
   const est = Number(l.estimatedValue) || 0;
-  if(est > 0 && !compTaxLikeValue(l, est) && Number(l.verifiedCompCount) >= 3) return est;
+  if(est > 0 && !compTaxLikeValue(l, est) && _leadVerified >= 3) return est;
   if(arv > 0 && !compTaxLikeValue(l, arv) && l.estimatedValue == null) return arv; /* Troy hand-typed */
   return null; /* tax/estimate alone never prices a lead */
 }
@@ -7178,7 +7216,17 @@ function compAdjustedHtml(amount, source){
 function compEstablishedHeadline(addr){ try{ const pi=window.PropertyIntelligence; const norm=pi&&pi.normAddr?pi.normAddr(addr):String(addr||'').toLowerCase();
   const seed=pi&&pi.seedHeadline?pi.seedHeadline(addr):null;
   if(pi&&pi.purgePoisonedEdit) pi.purgePoisonedEdit(window.localStorage,addr);
-  let savedRec=null; try{savedRec=JSON.parse(window.localStorage.getItem('ccHeadlineArvV2:'+norm)||'null');}catch(e){} let saved=(savedRec&&savedRec.engineVersion==='p0-5'&&(savedRec.provenance==='exact3'||savedRec.provenance==='troy-edit'||savedRec.provenance==='seed-exact3'))?parseFloat(savedRec.arv)||0:0; /* P0 unprovenanced/pre-canonical localStorage headline rejected (Dec18 $156,479/$60k stale) */
+  let savedRec=null; try{savedRec=JSON.parse(window.localStorage.getItem('ccHeadlineArvV2:'+norm)||'null');}catch(e){}
+  /* 0033-r2 B2: legacy exact3/seed-exact3 provenance is DOWNGRADED
+     on restore — the number is retained as Screen only and asserts
+     no exact3/verified provenance (compHeadlineAssertionProvenance
+     gates the server assertion). troy-edit stays distinguishable;
+     the 2224 seed branch below re-saves seed-exact3 on seed match. */
+  if(savedRec&&savedRec.engineVersion==='p0-5'&&(savedRec.provenance==='exact3'||savedRec.provenance==='seed-exact3')&&!(pi&&pi.seedHeadline&&pi.seedHeadline(addr))){
+    savedRec=Object.assign({},savedRec,{provenance:'exact3-unverified-anchors'});
+    try{window.localStorage.setItem('ccHeadlineArvV2:'+norm,JSON.stringify(savedRec));}catch(e){}
+  }
+  let saved=(savedRec&&savedRec.engineVersion==='p0-5'&&(savedRec.provenance==='exact3'||savedRec.provenance==='troy-edit'||savedRec.provenance==='seed-exact3'||savedRec.provenance==='exact3-unverified-anchors'))?parseFloat(savedRec.arv)||0:0; /* P0 unprovenanced/pre-canonical localStorage headline rejected (Dec18 $156,479/$60k stale) */
   if(seed){ if(saved&&Math.round(saved)%1000===0&&Math.round(saved)!==seed.arv){window.localStorage.removeItem('ccHeadlineArvV2:'+norm);saved=0;}
     compSaveHeadline(addr,seed.arv,'seed-exact3'); return seed.arv; }
   const h=pi&&pi.priorHeadline?pi.priorHeadline(window.localStorage,addr):null;
@@ -7187,7 +7235,16 @@ function compEstablishedHeadline(addr){ try{ const pi=window.PropertyIntelligenc
   if(saved>0 && guard>0 && saved!==guard) return (saved%1000!==0&&guard%1000===0)?saved:(guard%1000!==0&&saved%1000===0)?guard:saved;
   return saved||guard; }catch(e){ return 0; } }
 function compSaveHeadline(addr,arv,provenance){ try{ const pi=window.PropertyIntelligence; const norm=pi&&pi.normAddr?pi.normAddr(addr):String(addr||'').toLowerCase();
-  if(arv>0&&(provenance==='exact3'||provenance==='troy-edit'||provenance==='seed-exact3')) window.localStorage.setItem('ccHeadlineArvV2:'+norm,JSON.stringify({arv:Math.round(arv),provenance:provenance,engineVersion:'p0-5'})); }catch(e){} }
+  /* 0033-r2 B2: exact3 writes downgrade to exact3-unverified-anchors
+     unless the live audit recounts >=3 evidence-verified selected
+     sales; seed-exact3 only on an actual seed match; troy-edit is
+     stored verbatim and distinguishable. The downgraded record
+     REPLACES any legacy exact3 record instead of leaving it live. */
+  let prov=provenance;
+  if(prov==='exact3'&&!((typeof compVerifiedSelectedCount==='function'&&compVerifiedSelectedCount()>=3)
+     ||(typeof compPickedVerifiedCount==='function'&&compPickedVerifiedCount()>=3))) prov='exact3-unverified-anchors'; /* no live audit = no exact3 write */
+  if(prov==='seed-exact3'&&pi&&pi.seedHeadline&&!pi.seedHeadline(addr)) prov='exact3-unverified-anchors';
+  if(arv>0&&(prov==='exact3'||prov==='troy-edit'||prov==='seed-exact3'||prov==='exact3-unverified-anchors')) window.localStorage.setItem('ccHeadlineArvV2:'+norm,JSON.stringify({arv:Math.round(arv),provenance:prov,engineVersion:'p0-5'})); }catch(e){} }
 /* STALE-RESTORE (Dec 18): PI Analyze underwriting (window.__pi/piOut)
    is keyed to ITS subject. Switching the comps subject must clear a
    different house's restored underwriting (Birmingham $60k under
@@ -7219,17 +7276,465 @@ let compBedBathMatch = null;
 let compAppraiserFallback = null; /* Dec 9 evening: closest bed/bath fallback set (NOT exact) — banners label it */
 let compSubjectVerification = null; /* Dec 20 Phase 2: subject verification gate verdict + per-field provenance */
 let compAuditTrail = null; /* Dec 20 Phase 2: selected+rejected comp evidence, persisted per house */
-function compPersistAuditTrail(){
+let compAuditPropertyId = ''; /* 0033: stable normalized-address key owning compAuditTrail */
+/* 0033 AUDIT MODULE START — canonical audit trail client repair.
+   Root cause (0032 investigation): audit was only built by the
+   disconnected feed engines, the canonical client path nulled /
+   never assigned it, the page rendered counts only, and the
+   per-house store was written but never read back. This module:
+   stable property id, same-property preserve/merge with history
+   (feed-era included), dedupe, never cross-property attach,
+   save AND read persistence, malformed-storage safe, never
+   overwrite a valid trail with null/empty, full on-page sections.
+   Audit existence never approves ARV/MAO — readiness/SOLID gates
+   still decide that. */
+function compAuditKey(addr){
+  const norm = String(addr || '').toLowerCase().replace(/#\S+/g, ' ')
+    .replace(/\b(?:apt|unit|ste|suite)\s+\S+/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean)
+    .map(t => { const o = t.replace(/^(\d+)(?:st|nd|rd|th)$/, '$1');
+      return ({street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',place:'pl',court:'ct',boulevard:'blvd',circle:'cir',terrace:'ter',trail:'trl',parkway:'pkwy',highway:'hwy',square:'sq',alley:'aly',crossing:'xing',freeway:'fwy',extension:'ext',point:'pt',cove:'cv',landing:'lndg',plaza:'plz',ridge:'rdg',trace:'trce',hollow:'holw',fort:'ft',saint:'st',mount:'mt',north:'n',south:'s',east:'e',west:'w',northeast:'ne',northwest:'nw',southeast:'se',southwest:'sw',first:'1',second:'2',third:'3',fourth:'4',fifth:'5',sixth:'6',seventh:'7',eighth:'8',ninth:'9',tenth:'10',eleventh:'11',twelfth:'12',thirteenth:'13',fourteenth:'14',fifteenth:'15',sixteenth:'16',seventeenth:'17',eighteenth:'18',nineteenth:'19',twentieth:'20',alabama:'al',alaska:'ak',arizona:'az',arkansas:'ar',california:'ca',colorado:'co',connecticut:'ct',delaware:'de',florida:'fl',georgia:'ga',hawaii:'hi',idaho:'id',illinois:'il',indiana:'in',iowa:'ia',kansas:'ks',kentucky:'ky',louisiana:'la',maine:'me',maryland:'md',massachusetts:'ma',michigan:'mi',minnesota:'mn',mississippi:'ms',missouri:'mo',montana:'mt',nebraska:'ne',nevada:'nv','new hampshire':'nh','new jersey':'nj','new mexico':'nm','new york':'ny','north carolina':'nc','north dakota':'nd',ohio:'oh',oklahoma:'ok',oregon:'or',pennsylvania:'pa','rhode island':'ri','south carolina':'sc','south dakota':'sd',tennessee:'tn',texas:'tx',utah:'ut',vermont:'vt',virginia:'va',washington:'wa','west virginia':'wv',wisconsin:'wi',wyoming:'wy'})[o] || o; })
+    .filter(t => t && t !== 'usa').join('-');
+  return norm;
+}
+function compAuditSameHouse(a, b){
+  if(!a || !b) return false;
+  if(typeof compAddrSameHouse === 'function') return compAddrSameHouse(a, b);
+  return compAuditKey(a) === compAuditKey(b);
+}
+function compAuditStoreRead(){
+  try{ const store = JSON.parse(localStorage.getItem('ccCompAuditTrailV1') || '{}');
+    return (store && typeof store === 'object' && !Array.isArray(store)) ? store : {}; }
+  catch(e){ return {}; } /* malformed storage never blanks the panel */
+}
+function compAuditRestoreFor(addr){
+  const store = compAuditStoreRead(); const key = compAuditKey(addr);
+  compAuditTrail = store[key] ? compAuditNormalize(store[key].auditTrail || store[key], addr)
+    : compAuditLegacyRestore(store, addr);
+  /* Saved/restored trail is historical evidence for display/history;
+     it cannot create CURRENT verified status until a fresh canonical
+     audit is adopted for this house (compAuditAdopt). */
+  if(compAuditTrail) compAuditTrail.restoredHistorical = true;
+  compAuditPropertyId = compAuditTrail ? key : '';
+  return compAuditTrail;
+}
+function compAuditLegacyRestore(store, addr){
+  /* Pre-0033 entries keyed by raw lowercase address (feed era). */
+  for(const k of Object.keys(store || {})){
+    const e = store[k]; if(!e || typeof e !== 'object') continue;
+    const entryAddr = e.addr || (e.auditTrail && e.auditTrail.subject) || k;
+    if(compAuditSameHouse(entryAddr, addr)){
+      const t = compAuditNormalize(e.auditTrail || e, addr);
+      if(t) return t;
+    }
+  }
+  return null;
+}
+function compAuditSaleEvidence(r){
+  r = r || {}; const missing = [];
+  const numv = v => (v != null && v !== '' && isFinite(Number(v))) ? Number(v) : null;
+  if(!r.address) missing.push('property identity');
+  if(!(numv(r.amount) > 0)) missing.push('reported sale price');
+  const status = String(r.soldStatus || r.saleStatus || r.listingStatus || r.status || '').toLowerCase();
+  const sold = r.sold === true || /^(sold|closed|sale closed|recorded sale)$/.test(status);
+  if(!sold) missing.push('actual sold status');
+  const generic = /^(verified feed|gemini live search|canonical.*|seed.*|feed|source|source not recorded|not recorded|unavailable|missing|unknown|n\/a)$/i;
+  const sourceName = (r.source && !generic.test(String(r.source).trim())) ? String(r.source).trim() : null;
+  const sourceRef = r.sourceRef || r.sourceRecordId || r.recordId || r.parcel || r.apn || r.mlsId || r.mlsNumber || r.deedRef || r.sourceUrl || null;
+  if(!sourceName) missing.push('identifiable source name');
+  if(!sourceRef) missing.push('source record/reference');
+  let date = r.date ? String(r.date).slice(0, 10) : null;
+  if(date && !(Date.parse(date + 'T12:00:00Z') <= Date.now() + 864e5)){ missing.push('valid sale date (record date is future/invalid)'); date = null; }
+  return { verified: missing.length === 0, missing, soldStatus: sold ? 'sold' : (status || null),
+    sourceName, sourceRef: sourceRef ? String(sourceRef) : null, date };
+}
+/* Task B factor transparency: the server audit rows / best3 carry
+   compFactorBreakdown (12 factors, scoredInSelection per factor),
+   but compAuditRowNorm used to strip it, so no Comps surface could
+   show it and reload/snapshot restore lost it. Normalize here:
+   every row leaves with all 12 canonical labels in order, missing
+   explanations labeled missing (never invented), scored vs
+   informational preserved exactly as the server stated it. */
+const COMP_FACTOR_LABELS = ['subdivision/neighborhood', 'distance', 'recency',
+  'living area (sqft)', 'beds', 'baths', 'year built', 'lot size',
+  'property type/style', 'condition/renovation', 'price/$sqft',
+  'evidence (sold status)'];
+const COMP_FACTOR_SCORED = { distance: true, recency: true,
+  'living area (sqft)': true, beds: true, baths: true };
+function compFactorValueNorm(v){
+  if(v == null) return null;
+  if(typeof v === 'number') return isFinite(v) ? v : null;
+  const s = String(v).slice(0, 160);
+  return s === '' ? null : s;
+}
+function compFactorEntryNorm(f, label){
+  const scored = f ? f.scoredInSelection === true : !!COMP_FACTOR_SCORED[label];
+  return { factor: label,
+    status: f ? String(f.status || 'missing').slice(0, 40) : 'missing',
+    subject: f ? compFactorValueNorm(f.subject) : null,
+    comp: f ? compFactorValueNorm(f.comp) : null,
+    detail: f ? String(f.detail || 'missing — factor explanation not on comp record').slice(0, 400)
+      : 'missing — factor explanation not on comp record (not recorded for this row)',
+    scoredInSelection: scored,
+    scoringNote: f && f.scoringNote ? String(f.scoringNote).slice(0, 400)
+      : scored ? 'selection-affecting (scored in selection) — explanation missing on this record'
+      : 'informational only — not scored in selection; explanation missing on this record' };
+}
+function compFactorBreakdownNorm(r){
+  const raw = (r && Array.isArray(r.factorBreakdown)) ? r.factorBreakdown : [];
+  const by = {};
+  raw.forEach(f => { if(f && typeof f === 'object' && f.factor && !by[String(f.factor)])
+    by[String(f.factor)] = f; });
+  const out = COMP_FACTOR_LABELS.map(label => compFactorEntryNorm(by[label] || null, label));
+  raw.forEach(f => { if(f && f.factor && COMP_FACTOR_LABELS.indexOf(String(f.factor)) < 0)
+    out.push(compFactorEntryNorm(f, String(f.factor).slice(0, 80))); });
+  return out;
+}
+function compFactorSourceRow(row){
+  if(row && Array.isArray(row.factorBreakdown) && row.factorBreakdown.length) return row;
+  if(row && row.address && typeof compAuditTrail !== 'undefined' && compAuditTrail){
+    const k = compAuditKey(row.address);
+    const hit = (compAuditTrail.selected || []).concat(compAuditTrail.rejected || [])
+      .find(r => r && compAuditKey(r.address) === k
+        && Array.isArray(r.factorBreakdown) && r.factorBreakdown.length);
+    if(hit) return hit;
+  }
+  return row || {};
+}
+function compFactorBreakdownHtml(row, opts){
+  const fb = compFactorBreakdownNorm(compFactorSourceRow(row));
+  const scoredN = fb.filter(f => f.scoredInSelection).length;
+  const infoN = fb.length - scoredN;
+  const missingN = fb.filter(f => f.status === 'missing').length;
+  const val = v => (v != null && v !== '') ? esc(String(v)) : 'missing / not on record';
+  const item = f => '<li style="margin:0 0 8px;min-width:0;overflow-wrap:anywhere">'
+    + '<b>' + esc(f.factor) + '</b> '
+    + '<span style="display:inline-block;border:1px solid rgba(127,127,127,.5);border-radius:999px;padding:0 7px;font-size:11px;font-weight:800">'
+    + (f.scoredInSelection ? 'selection-affecting' : 'informational only') + '</span> '
+    + '<span style="font-size:11px;font-weight:700">' + esc(f.status)
+    + (f.status === 'missing' ? ' — missing' : '') + '</span>'
+    + '<br>' + esc(f.detail)
+    + '<br><span style="opacity:.85">Subject: ' + val(f.subject)
+    + ' · Comp: ' + val(f.comp) + '</span>'
+    + '<br><span style="opacity:.75">' + (f.scoredInSelection
+        ? 'Selection-affecting (scored in selection): ' : 'Informational only (not scored in selection): ')
+    + esc(f.scoringNote) + '</span></li>';
+  const title = fb.length + '-factor explanation — ' + scoredN
+    + ' selection-affecting · ' + infoN + ' informational only · '
+    + missingN + ' missing';
+  const body = '<div style="font-size:11px;opacity:.85;margin:6px 0">'
+    + 'Selection-affecting factors are scored in selection; informational-only '
+    + 'factors are shown for review and did not score selection. Missing means '
+    + 'not on the record — labeled, never invented.</div>'
+    + '<ul style="margin:0;padding:0 0 0 16px;font-size:12px;min-width:0">'
+    + fb.map(item).join('') + '</ul>';
+  if((opts && opts.report) || (typeof window !== 'undefined' && window._compFactorReport))
+    return '<div class="comp-factor-breakdown" style="margin-top:8px;min-width:0;overflow-wrap:anywhere">'
+      + '<div style="font-weight:800;font-size:12px">' + esc(title) + '</div>' + body + '</div>';
+  return '<details class="comp-factor-breakdown" style="margin-top:8px;min-width:0;overflow-wrap:anywhere">'
+    + '<summary style="font-weight:800;font-size:12px;cursor:pointer">' + esc(title) + '</summary>'
+    + body + '</details>';
+}
+function compAuditRowNorm(r, disposition){
+  if(!r || typeof r !== 'object' || !r.address) return null;
+  const num = v => (v != null && v !== '' && isFinite(Number(v))) ? Number(v) : null;
+  return { id: r.id || compAuditKey(r.address), address: String(r.address), disposition,
+    classification: r.classification || r.verificationStatus || (disposition === 'selected' ? 'selected' : 'rejected/excluded'),
+    amount: num(r.amount), adjustedAmount: num(r.adjustedAmount),
+    date: compAuditSaleEvidence(r).date,
+    distance: num(r.distance), beds: num(r.beds), baths: num(r.baths), sqft: num(r.sqft),
+    propertyType: r.propertyType || r.propertyClass || null, units: num(r.units),
+    source: compAuditSaleEvidence(r).sourceName, sourceUrl: r.sourceUrl || '',
+    sourceRef: compAuditSaleEvidence(r).sourceRef,
+    soldStatus: compAuditSaleEvidence(r).soldStatus,
+    verificationStatus: compAuditSaleEvidence(r).verified ? 'Verified sold comp' : 'Unverified \u2014 needs verification',
+    verificationMissing: compAuditSaleEvidence(r).missing,
+    evaluated: r.evaluated !== false,
+    evidenceBasis: compAuditSaleEvidence(r).verified ? 'verified evidence' : 'incomplete record',
+    similarity: r.similarity || null,
+    subdivision: r.subdivision ? String(r.subdivision).slice(0, 80) : null,
+    neighborhood: r.neighborhood ? String(r.neighborhood).slice(0, 80) : null,
+    yearBuilt: num(r.yearBuilt != null ? r.yearBuilt : r.year_built),
+    lotSizeSqft: num(r.lotSizeSqft != null ? r.lotSizeSqft : (r.lotSqft != null ? r.lotSqft : r.lotSize)),
+    lotAcres: num(r.lotAcres != null ? r.lotAcres : r.acres),
+    style: r.style ? String(r.style).slice(0, 60) : null,
+    condition: (r.conditionText || r.condition) ? String(r.conditionText || r.condition).slice(0, 80) : null,
+    renovated: r.renovated === true ? true : (r.renovated === false ? false : null),
+    pricePerSqft: num(r.pricePerSqft),
+    evidenceClass: r.evidenceClass ? String(r.evidenceClass).slice(0, 40) : null,
+    evidenceLabel: r.evidenceLabel ? String(r.evidenceLabel).slice(0, 200) : null,
+    factorBreakdown: compFactorBreakdownNorm(r),
+    missingFactors: compFactorBreakdownNorm(r).filter(f => f.status === 'missing')
+      .map(f => f.factor + ' — missing'),
+    reason: r.reason || null, effectOnArv: r.effectOnArv || null };
+}
+function compAuditNormalize(trail, addr){
+  if(!trail || typeof trail !== 'object' || Array.isArray(trail)) return null;
+  if(!Array.isArray(trail.selected) && !Array.isArray(trail.rejected)) return null;
+  const dedupe = (rows, disposition, excludeIds) => {
+    const seen = new Set(), out = [];
+    (rows || []).forEach(r => { const row = compAuditRowNorm(r, disposition);
+      if(!row || seen.has(row.id) || (excludeIds && excludeIds.has(row.id))) return;
+      seen.add(row.id); out.push(row); });
+    return out;
+  };
+  const selRaw = dedupe(trail.selected, 'selected', null);
+  const subjKeyN = compAuditKey(addr || trail.subject || '');
+  const isSubjectRow = r => !!(subjKeyN && compAuditKey(r.address) === subjKeyN);
+  const selected = selRaw.filter(r => compAuditSaleEvidence(r).verified && !isSubjectRow(r));
+  const downgraded = selRaw.filter(r => !compAuditSaleEvidence(r).verified || isSubjectRow(r)).map(r =>
+    Object.assign({}, r, { disposition: 'rejected',
+      classification: 'Unverified \u2014 context only / needs verification (not a verified selected sale)',
+      reason: isSubjectRow(r) ? 'subject itself — cannot anchor or count as a verified selected comp'
+        : 'downgraded on evidence review: missing ' + compAuditSaleEvidence(r).missing.join(', ')
+        + (r.reason ? ' (prior note: ' + r.reason + ')' : '') }));
+  const rejected = dedupe((trail.rejected || []).concat(downgraded), 'rejected', new Set(selected.map(r => r.id)));
+  const history = (Array.isArray(trail.history) ? trail.history : [])
+    .filter(h => h && typeof h === 'object' && (Array.isArray(h.selected) || Array.isArray(h.rejected)))
+    .map(h => { const hsRaw = dedupe(h.selected, 'selected', null);
+      const hs = hsRaw.filter(r => compAuditSaleEvidence(r).verified);
+      const hd = hsRaw.filter(r => !compAuditSaleEvidence(r).verified)
+        .map(r => Object.assign({}, r, { disposition: 'rejected',
+          classification: 'Unverified \u2014 context only / needs verification (not a verified selected sale)' }));
+      const hr = dedupe((h.rejected || []).concat(hd), 'rejected', new Set(hs.map(r => r.id)));
+      return { at: h.at || null, source: h.source || 'saved audit trail', arv: h.arv != null ? Number(h.arv) : null,
+        selected: hs, rejected: hr, counts: { selected: hs.length, rejected: hr.length } }; })
+    .slice(-10);
+  return { version: trail.version || 'comp-audit-trail-saved', at: trail.at || null,
+    restoredHistorical: trail.restoredHistorical === true,
+    subject: trail.subject || addr || null,
+    propertyId: compAuditKey(addr || trail.subject || ''),
+    serverPropertyId: trail.propertyId || null,
+    source: trail.source || 'saved audit trail',
+    arv: trail.arv != null && isFinite(Number(trail.arv)) ? Number(trail.arv) : null,
+    selectionExplanation: (trail.selectionExplanation && typeof trail.selectionExplanation === 'object'
+      && !Array.isArray(trail.selectionExplanation)) ? trail.selectionExplanation : null,
+    marketContext: (trail.marketContext && typeof trail.marketContext === 'object'
+      && !Array.isArray(trail.marketContext)) ? trail.marketContext
+      : (trail.selectionExplanation && trail.selectionExplanation.marketContext) || null,
+    insufficient: trail.insufficient === true
+      || !!(trail.selectionExplanation && trail.selectionExplanation.insufficient),
+    insufficientReasons: (Array.isArray(trail.insufficientReasons) ? trail.insufficientReasons
+      : (trail.selectionExplanation && Array.isArray(trail.selectionExplanation.insufficientReasons)
+        ? trail.selectionExplanation.insufficientReasons : []))
+      .slice(0, 20).map(x => String(x).slice(0, 400)),
+    selected, rejected, history,
+    counts: { selected: selected.length, rejected: rejected.length } };
+}
+function compAuditSnapshot(trail){
+  return { at: trail.at || null, source: trail.source || 'saved audit trail',
+    arv: trail.arv != null ? trail.arv : null,
+    selected: trail.selected || [], rejected: trail.rejected || [],
+    counts: { selected: (trail.selected || []).length, rejected: (trail.rejected || []).length } };
+}
+function compAuditMergeHistory(prev, next){
+  if(!prev) return next;
+  const sameRows = JSON.stringify([prev.selected.map(r => r.id), prev.rejected.map(r => r.id)])
+    === JSON.stringify([next.selected.map(r => r.id), next.rejected.map(r => r.id)]);
+  const history = (prev.history || []).concat(next.history || []);
+  if(!(sameRows && prev.at === next.at)) history.push(compAuditSnapshot(prev));
+  const seen = new Set(), deduped = [];
+  history.forEach(h => { const k = [h.at || '', h.source || '',
+      (h.selected || []).map(r => r.id).join(','), (h.rejected || []).map(r => r.id).join(',')].join('|');
+    if(seen.has(k)) return; seen.add(k); deduped.push(h); });
+  next.history = deduped.slice(-10);
+  return next;
+}
+function compAuditBuildFromCanonical(addr, d){
+  /* Old cached canonical response without auditTrail: build the
+     same honest record client-side from its anchors/excluded/
+     dropped. Context anchors stay context — never fake verified. */
+  if(!d || typeof d !== 'object') return null;
+  const anchors = Array.isArray(d.best3) ? d.best3 : [];
+  const excluded = Array.isArray(d.excluded) ? d.excluded : [];
+  const dropped = Array.isArray(d.droppedInvented) ? d.droppedInvented : [];
+  if(!anchors.length && !excluded.length && !dropped.length) return null;
+  const subjBeds = (typeof compSubjectBeds !== 'undefined') ? compSubjectBeds : null;
+  const subjBaths = (typeof compSubjectBaths !== 'undefined') ? compSubjectBaths : null;
+  const subjSqft = (typeof compSubjectSqft !== 'undefined') ? compSubjectSqft : null;
+  const similarity = r => { const bits = [];
+    if(subjBeds != null && r.beds != null) bits.push(Number(r.beds) === Number(subjBeds) ? 'exact beds' : 'beds ' + r.beds + ' vs subject ' + subjBeds);
+    if(subjBaths != null && r.baths != null) bits.push(Number(r.baths) === Number(subjBaths) ? 'exact baths' : 'baths ' + r.baths + ' vs subject ' + subjBaths);
+    if(subjSqft > 0 && r.sqft > 0) bits.push('sqft ' + Number(r.sqft).toLocaleString() + ' vs subject ' + Number(subjSqft).toLocaleString());
+    if(r.distance != null) bits.push(Number(r.distance).toFixed(2) + ' mi');
+    return bits.length ? bits.join(' · ') : null; };
+  const selected = [], rejected = [];
+  anchors.forEach(a => { if(!a || !a.address) return;
+    const why = String(a.why || '');
+    const ev = compAuditSaleEvidence(a);
+    const row = Object.assign({}, a, { similarity: similarity(a) });
+    if(!ev.verified || /context only/i.test(why))
+      rejected.push(Object.assign({}, row, { disposition: 'rejected',
+        classification: 'Unverified — context only / needs verification (not a verified selected sale)',
+        reason: 'Unverified \u2014 context only, needs verification: missing ' + ev.missing.join(', ') + '. Date/source-name/beds/baths/sqft alone do not prove a verified sale' + (why ? ' (engine note: ' + why + ')' : ''),
+        effectOnArv: 'not counted as a verified selected sold comp; this label does not change canonical screen ARV math' }));
+    else selected.push(Object.assign({}, row, { disposition: 'selected',
+      classification: d.stampable ? 'Verified sold comp \u2014 selected' : 'Verified sold comp \u2014 screen-only read (not approved)',
+      reason: why || 'selected \u2014 verified sold status, reported price and source record on file',
+      effectOnArv: /did not supersede/i.test(why)
+        ? 'verified sold comp in the fresh set; headline ARV' + (d.arv ? ' $' + Number(d.arv).toLocaleString() : '') + ' stands — fresh reconciliation did not supersede, no change to headline math'
+        : 'in the canonical anchor set pricing ARV' + (d.arv ? ' $' + Number(d.arv).toLocaleString() : '') + ' via weighted-p40 reconciliation' }));
+  });
+  excluded.forEach(x => { if(x && x.address) rejected.push(Object.assign({}, x,
+    { disposition: 'rejected', classification: 'rejected/excluded',
+      reason: x.reason || 'excluded by the canonical read',
+      effectOnArv: 'excluded from ARV math — context/rejected only' })); });
+  dropped.forEach(dstr => { const s = String(dstr || '');
+    const m = s.match(/^(.*?)\s*\((.*)\)\s*$/);
+    if(m && m[1]) rejected.push({ address: m[1], disposition: 'rejected',
+      classification: 'rejected/excluded', reason: 'anchor rejected: ' + m[2],
+      effectOnArv: 'excluded from ARV math — context/rejected only' }); });
+  return compAuditNormalize({ version: 'comp-audit-trail-v2-canonical-0033-client',
+    at: new Date().toISOString(), subject: addr,
+    source: 'canonical response (client-built from anchors, no Realie/data-api)',
+    arv: d.arv != null ? Number(d.arv) : null, selected, rejected }, addr);
+}
+function compAuditAdopt(addr, incoming, response){
+  /* One assignment path for feed, canonical, snapshot, restore.
+     Cross-property incoming is refused; a response without audit
+     preserves same-property history instead of nulling it. */
+  const key = compAuditKey(addr);
+  let next = compAuditNormalize(incoming, addr);
+  if(next && next.subject && addr && !compAuditSameHouse(next.subject, addr)) next = null;
+  if(!next && response) next = compAuditBuildFromCanonical(addr, response);
+  const prevCurrent = (compAuditTrail && compAuditPropertyId === key) ? compAuditTrail : null;
+  const prevStored = compAuditRestoreFor(addr);
+  const prev = prevCurrent || prevStored;
+  if(!next){ compAuditTrail = prev || null; compAuditPropertyId = compAuditTrail ? key : '';
+    return compAuditTrail; }
+  if(prev && !(prev.at === next.at
+      && JSON.stringify(prev.selected.map(r => r.id)) === JSON.stringify(next.selected.map(r => r.id))
+      && JSON.stringify(prev.rejected.map(r => r.id)) === JSON.stringify(next.rejected.map(r => r.id))))
+    next = compAuditMergeHistory(prev, next);
+  else if(prev) next.history = prev.history || [];
+  compAuditTrail = next; compAuditPropertyId = key;
+  compPersistAuditTrail(addr);
+  return compAuditTrail;
+}
+function compPersistAuditTrail(addrOpt){
   try{
-    if(!compLoadedAddr || !compAuditTrail) return;
-    const store = JSON.parse(localStorage.getItem('ccCompAuditTrailV1') || '{}');
-    store[compLoadedAddr.toLowerCase()] = { addr: compLoadedAddr, at: new Date().toISOString(),
-      verification: compSubjectVerification, auditTrail: compAuditTrail };
-    const keys = Object.keys(store);
+    if(!compAuditTrail) return; /* never overwrite valid with null */
+    const addr = addrOpt || (typeof compLoadedAddr !== 'undefined' ? compLoadedAddr : '') || compAuditTrail.subject || '';
+    if(!addr) return;
+    if(compAuditTrail.subject && !compAuditSameHouse(compAuditTrail.subject, addr)) return; /* never cross-attach */
+    const key = compAuditKey(addr);
+    const store = compAuditStoreRead();
+    const existing = store[key] ? compAuditNormalize(store[key].auditTrail || store[key], addr)
+      : compAuditLegacyRestore(store, addr);
+    const newRows = compAuditTrail.selected.length + compAuditTrail.rejected.length;
+    if(existing && (existing.selected.length + existing.rejected.length) > 0 && newRows === 0){
+      compAuditTrail = existing; compAuditPropertyId = key; return; /* valid history stands */
+    }
+    if(existing && existing.at !== compAuditTrail.at
+        && !(compAuditTrail.history || []).some(h => h.at === existing.at))
+      compAuditTrail = compAuditMergeHistory(existing, compAuditTrail);
+    store[key] = { addr: addr, propertyId: key, at: compAuditTrail.at || new Date().toISOString(),
+      verification: (typeof compSubjectVerification !== 'undefined') ? compSubjectVerification : null,
+      auditTrail: compAuditTrail };
+    Object.keys(store).forEach(k => { if(k !== key && store[k] && store[k].addr
+      && compAuditSameHouse(store[k].addr, addr)) delete store[k]; }); /* legacy key migrated */
+    const keys = Object.keys(store).sort((a, b) =>
+      String((store[a] && store[a].at) || '').localeCompare(String((store[b] && store[b].at) || '')));
     keys.slice(0, Math.max(0, keys.length - 50)).forEach(k => delete store[k]); /* cap 50 houses */
     localStorage.setItem('ccCompAuditTrailV1', JSON.stringify(store));
   }catch(e){}
 }
+function compAuditComplete(trail){
+  const a = trail || compAuditTrail;
+  if(!a || !Array.isArray(a.selected) || !Array.isArray(a.rejected)) return false;
+  return a.selected.concat(a.rejected).every(r => r.address && r.reason && r.effectOnArv);
+}
+function compAuditRowHtml(r, opts){
+  const money = v => (v != null && Number(v) > 0) ? '$' + Number(v).toLocaleString() : 'price unavailable';
+  const facts = [r.date ? 'sold ' + esc(r.date) : 'sold date unavailable',
+    r.distance != null ? Number(r.distance).toFixed(2) + ' mi' : 'distance unavailable',
+    (r.beds != null || r.baths != null) ? (r.beds != null ? r.beds : '?') + 'bd/' + (r.baths != null ? r.baths : '?') + 'ba' : 'bed/bath unavailable',
+    r.sqft ? Number(r.sqft).toLocaleString() + ' sqft' : 'sqft unavailable',
+    r.similarity ? esc(r.similarity) : 'similarity unavailable'].join(' · ');
+  return '<div style="border:1px solid rgba(127,127,127,.35);border-radius:10px;padding:10px;min-width:0;overflow-wrap:anywhere;background:rgba(127,127,127,.07)">'
+    + '<div style="font-weight:800;font-size:13px">' + esc(r.address) + '</div>'
+    + '<div style="font-size:13px;margin-top:2px"><b>' + money(r.amount) + '</b>'
+    + (r.adjustedAmount != null && r.adjustedAmount !== r.amount ? ' → adjusted <b>' + money(r.adjustedAmount) + '</b>' : '')
+    + ' · <span style="opacity:.85">' + esc(r.classification || r.disposition) + '</span></div>'
+    + '<div style="font-size:12px;opacity:.8;margin-top:2px">' + facts
+    + (r.source ? ' · source: ' + esc(r.source) : ' · source unavailable')
+    + (r.sourceRef ? ' · record: ' + esc(r.sourceRef) : ' · source record unavailable')
+    + ' · verification: ' + esc(r.verificationStatus || 'Unverified \u2014 needs verification')
+    + ((r.verificationMissing && r.verificationMissing.length) ? ' (missing: ' + esc(r.verificationMissing.join(', ')) + ')' : '')
+    + (r.disposition === 'rejected' ? ' · evaluated: ' + (r.evaluated === false ? 'no' : 'yes') + ' · basis: ' + esc(r.evidenceBasis || 'incomplete record') : '')
+    + '</div>'
+    + '<div style="font-size:12px;margin-top:4px"><b>Reason:</b> ' + esc(r.reason || 'reason unavailable — not recorded for this row') + '</div>'
+    + '<div style="font-size:12px;margin-top:2px"><b>Valuation effect:</b> ' + esc(r.effectOnArv || 'effect unavailable — not recorded for this row') + '</div>'
+    + (r.evidenceLabel ? '<div style="font-size:12px;margin-top:2px"><b>Evidence:</b> ' + esc(r.evidenceLabel) + '</div>' : '')
+    + compFactorBreakdownHtml(r, opts)
+    + '</div>';
+}
+function compAuditTrailHtml(trailOpt, opts){
+  const a = trailOpt || compAuditTrail;
+  if(!a) return '<div style="font-size:13px;opacity:.85">No comp audit trail loaded for this house yet — load comps first. Nothing invented.</div>';
+  const grid = rows => '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px;margin-top:6px">'
+    + rows.map(r => compAuditRowHtml(r, opts)).join('') + '</div>';
+  const se = (a.selectionExplanation && typeof a.selectionExplanation === 'object')
+    ? a.selectionExplanation : null;
+  const seList = v => (Array.isArray(v) && v.length)
+    ? v.map(x => String(x)).join(', ') : 'not recorded on this trail';
+  const mc = (a.marketContext && typeof a.marketContext === 'object') ? a.marketContext
+    : (se && se.marketContext) || null;
+  const factorLegend = '<div style="font-size:12px;opacity:.9;margin-top:8px;min-width:0;overflow-wrap:anywhere">'
+    + '<b>12-factor explanation per comp:</b> selection-affecting (scored in selection): '
+    + esc(seList(se && se.scoredFactors && se.scoredFactors.length ? se.scoredFactors
+        : COMP_FACTOR_LABELS.filter(l => COMP_FACTOR_SCORED[l])))
+    + ' · informational only (not scored in selection): '
+    + esc(seList(se && se.unscoredFactorsShownForReview && se.unscoredFactorsShownForReview.length
+        ? se.unscoredFactorsShownForReview
+        : COMP_FACTOR_LABELS.filter(l => !COMP_FACTOR_SCORED[l])))
+    + ((se && se.screenedFactors && se.screenedFactors.length)
+        ? ' · screened, not similarity-scored: ' + esc(seList(se.screenedFactors)) : '')
+    + '. Missing factors are labeled missing per comp — never invented.'
+    + (se && se.evidencePriority ? '<br><b>Evidence priority:</b> ' + esc(se.evidencePriority) : '')
+    + ((a.insufficientReasons && a.insufficientReasons.length)
+        ? '<br><b>Why this set may be insufficient:</b> ' + esc(a.insufficientReasons.join('; ')) : '')
+    + (mc ? '<br><b>Market context:</b> '
+        + esc([mc.city, mc.state, mc.zip].filter(Boolean).join(', ') || 'city/state/ZIP not on record')
+        + (mc.county ? ' · county: ' + esc(mc.county) : '')
+        + (mc.density ? ' · density: ' + esc(mc.density) : '')
+        + (mc.dataAvailability ? ' · ' + esc(mc.dataAvailability) : '') : '')
+    + '</div>';
+  const reasonGroups = {};
+  (a.rejected || []).forEach(r => { const k = r.reason || 'reason unavailable — not recorded for this row';
+    (reasonGroups[k] = reasonGroups[k] || []).push(r.address); });
+  const history = a.history || [];
+  return '<div class="comp-audit-trail" style="margin-top:10px;border:1px solid rgba(127,127,127,.35);border-radius:12px;padding:12px;min-width:0;overflow-wrap:anywhere">'
+    + '<div style="font-weight:900;font-size:14px">🧾 Comp audit trail — Selected + rejected</div>'
+    + '<div style="font-size:12px;opacity:.85;margin-top:2px">' + esc(a.source || 'saved audit trail')
+    + (a.at ? ' · ' + esc(String(a.at).slice(0, 10)) : '') + ' · ' + a.counts.selected + ' selected · '
+    + a.counts.rejected + ' rejected/excluded · survives reload for this property. '
+    + 'Audit trail alone does not approve ARV/MAO — SOLID/readiness gates still apply.'
+    + (((typeof compScreenDisclosure === 'function') && compScreenDisclosure(a)) ? ' <b>' + esc(compScreenDisclosure(a)) + '</b>' : '') + '</div>'
+    + factorLegend
+    + '<div style="font-weight:800;font-size:13px;margin-top:12px">Selected Comparable Sales — verified sold (' + a.counts.selected + ')</div>'
+    + (a.selected.length ? grid(a.selected)
+      : '<div style="font-size:13px;opacity:.85;margin-top:4px">No verified selected comparable sales in this read — canonical anchors below are context only, not verified selected sales.</div>')
+    + '<div style="font-weight:800;font-size:13px;margin-top:12px">Rejected / Excluded Comparable Sales (' + a.counts.rejected + ')</div>'
+    + (a.rejected.length ? grid(a.rejected)
+      : '<div style="font-size:13px;opacity:.85;margin-top:4px">No rejected/excluded comparable sales recorded in this read.</div>')
+    + '<div style="font-weight:800;font-size:13px;margin-top:12px">Rejection Reasons</div>'
+    + (a.rejected.length ? '<ul style="margin:4px 0 0 18px;padding:0;font-size:12px">'
+        + Object.keys(reasonGroups).map(k => '<li><b>' + esc(k) + '</b> — ' + esc(reasonGroups[k].join('; ')) + '</li>').join('') + '</ul>'
+      : '<div style="font-size:13px;opacity:.85;margin-top:4px">No rejection reasons — nothing was rejected in this read.</div>')
+    + '<div style="font-weight:800;font-size:13px;margin-top:12px">Audit History</div>'
+    + '<div style="font-size:12px;opacity:.9;margin-top:4px">Current: ' + esc(a.source || 'saved audit trail')
+    + (a.at ? ' · ' + esc(String(a.at).slice(0, 10)) : '') + ' · ' + a.counts.selected + ' selected / '
+    + a.counts.rejected + ' rejected'
+    + (history.length ? history.map(h => '<br>Prior: ' + esc(h.source || 'saved audit trail')
+        + (h.at ? ' · ' + esc(String(h.at).slice(0, 10)) : '') + ' · ' + h.counts.selected + ' selected / '
+        + h.counts.rejected + ' rejected'
+        + ((h.selected || []).length ? ' · selected: ' + esc(h.selected.map(r => r.address).join('; ')) : '')
+        + ((h.rejected || []).length ? ' · rejected: ' + esc(h.rejected.map(r => r.address + ' (' + (r.reason || 'reason unavailable') + ')').join('; ')) : '')
+      ).join('') : '<br>No prior audit snapshots for this property yet.')
+    + '</div></div>';
+}
+/* 0033 AUDIT MODULE END */
 /* 0027: server/cache body without verification (pre-0025 cache) must
    not collapse to blank INSUFFICIENT — derive gate from subject record
    already in response. Honest statuses only, never fabricated verified. */
@@ -7331,13 +7836,241 @@ function compCanonChangeNote(addr, nowArv){
     return 'Canonical ARV changed $' + prior.arv.toLocaleString() + ' (' + prior.at + ') \u2192 $' + nowArv.toLocaleString() + ' \u2014 anchor pool refreshed; screen only until reviewed, prior number not silently replaced.';
   }catch(e){ return ''; }
 }
+/* 0032 EVIDENCE RELIABILITY & UNDERWRITING READINESS (staged, not
+   deployed): feed-failure safety + readiness gate on top of the
+   0025 verification gate. Formulas/thresholds untouched; Realie
+   stays disconnected. Pure evaluators first (regression-tested),
+   browser wrappers gather live state. */
+var COMP_EVIDENCE_STALE_DAYS = { county: 30, listing: 7, owned: 30 };
+function compEvidenceEvaluate(sources, nowIso){
+  sources = sources || {};
+  const now = nowIso ? Date.parse(nowIso) : Date.now();
+  const out = {}; let allCurrent = true;
+  ['county','listing','owned'].forEach(k => {
+    const src = sources[k] || {};
+    const retrieved = src.retrievedAt ? Date.parse(src.retrievedAt) : NaN;
+    const ageDays = isNaN(retrieved) ? null : Math.floor((now - retrieved) / 864e5);
+    let state;
+    if(src.status === 'unavailable') state = 'unavailable';
+    else if(src.status !== 'ok' || isNaN(retrieved)) state = 'unchecked';
+    else if(ageDays > COMP_EVIDENCE_STALE_DAYS[k]) state = 'stale';
+    else state = 'current';
+    if(state !== 'current') allCurrent = false;
+    out[k] = { state, lastSuccessAt: src.lastSuccessAt || (state === 'current' || state === 'stale' ? src.retrievedAt : null) || null,
+      retrievedAt: src.retrievedAt || null, ageDays, stale: state === 'stale',
+      detail: src.detail || null };
+  });
+  out.allCurrent = allCurrent;
+  return out;
+}
+function compReadinessEvaluate(inp){
+  inp = inp || {};
+  const f = inp.fields || {}, checks = [], missing = [];
+  const chk = (name, ok, detail) => { checks.push({ name, ok: !!ok, detail: detail || '' }); if(!ok) missing.push(name + (detail ? ' — ' + detail : '')); };
+  chk('property identity/address', !!inp.identity, inp.identity ? '' : 'subject address not confirmed');
+  ['beds','baths','sqft'].forEach(k => chk(k + ' verified', f[k] && f[k].status === 'verified', f[k] ? f[k].status : 'missing'));
+  chk('property type verified', f.propertyType && f.propertyType.status === 'verified', f.propertyType ? f.propertyType.status : 'missing');
+  chk('unit count verified', f.units && f.units.status === 'verified', f.units ? f.units.status : 'missing');
+  chk('manufactured classification verified', f.manufactured && f.manufactured.status === 'verified', f.manufactured ? f.manufactured.status : 'missing');
+  chk('comparable sales quality SOLID', !!inp.solid && !inp.fallback, inp.fallback ? 'appraiser fallback is research-only' : (inp.solid ? '' : 'comp set not SOLID'));
+  chk('selected+rejected audit trail', !!(inp.audit && inp.audit.selected >= 3 && (inp.audit.verifiedSelected == null ? inp.audit.selected : inp.audit.verifiedSelected) >= 3 && inp.audit.rejected >= 0 && inp.audit.complete), inp.audit ? inp.audit.selected + ' selected / ' + (inp.audit.verifiedSelected == null ? inp.audit.selected : inp.audit.verifiedSelected) + ' verified / ' + inp.audit.rejected + ' rejected' : 'no audit trail');
+  chk('listing status checked, not listed', !!(inp.listing && inp.listing.checked && !inp.listing.listed), inp.listing && inp.listing.listed ? 'LISTED — PASS, no offer' : 'listing not checked');
+  chk('condition evidence', !!(inp.condition && inp.condition.known), 'condition/repairs not confirmed — $30k standard is an assumption, not evidence');
+  const ev = inp.evidence || {};
+  ['county','listing','owned'].forEach(k => chk(k + ' source current', ev[k] && ev[k].state === 'current',
+    ev[k] ? ev[k].state + (ev[k].lastSuccessAt ? ', last success ' + ev[k].lastSuccessAt : ', no successful retrieval on record') : 'unchecked'));
+  const conflict = ['beds','baths','sqft','propertyType','units','manufactured'].some(k => f[k] && f[k].status === 'conflicting');
+  const ready = missing.length === 0;
+  return { ready, verdict: ready ? 'APPROVED-READY' : (conflict ? 'QUARANTINE' : (inp.gateVerdict === 'INSUFFICIENT' ? 'INSUFFICIENT' : 'REVIEW')),
+    missing, checks };
+}
+function compEvidenceState(){
+  /* Gather live source state; persist last-success per source so an
+     unavailable source shows when it last worked. Stale evidence is
+     labeled stale, never silently reused as current. */
+  let stored = {};
+  try{ stored = JSON.parse(localStorage.getItem('ccEvidenceSourcesV1') || '{}'); }catch(e){}
+  const v = compSubjectVerification;
+  const countyDate = v && v.retrievedAt ? v.retrievedAt : null;
+  const listingChecked = (typeof compStatus === 'function' && compStatus() !== '');
+  const today = new Date().toISOString().slice(0,10);
+  const sources = {
+    county: v ? { status:'ok', retrievedAt: countyDate, detail:'county/feed subject record' }
+              : { status:'unavailable', retrievedAt: null, detail:'subject verification not returned' },
+    listing: listingChecked ? { status:'ok', retrievedAt: today, detail:'listing check on Comps tab' }
+              : { status:'unchecked', retrievedAt: null, detail:'listing check not run for this house' },
+    owned: (compAuditTrail && compAuditTrail.counts) ? { status:'ok',
+      retrievedAt: compAuditTrail.restoredHistorical
+        ? String(compAuditTrail.at || '').slice(0, 10) || null : today,
+      detail: compAuditTrail.restoredHistorical
+        ? 'saved audit trail (historical — fresh canonical audit required for current verified)'
+        : 'owned canonical anchors + audit trail' }
+              : { status:'unchecked', retrievedAt: null, detail:'no owned audit trail this load' }
+  };
+  ['county','listing','owned'].forEach(k => {
+    if(sources[k].status === 'ok') stored[k] = { lastSuccessAt: sources[k].retrievedAt };
+    else if(stored[k] && stored[k].lastSuccessAt) sources[k].lastSuccessAt = stored[k].lastSuccessAt;
+  });
+  try{ localStorage.setItem('ccEvidenceSourcesV1', JSON.stringify(stored)); }catch(e){}
+  return compEvidenceEvaluate(sources);
+}
+function compUnderwritingReadiness(solid){
+  const v = compSubjectVerification;
+  const repEl = document.getElementById('compRepairs');
+  return compReadinessEvaluate({
+    identity: !!compLoadedAddr,
+    fields: v ? v.fields : {},
+    gateVerdict: v ? v.verdict : 'INSUFFICIENT',
+    solid: !!solid,
+    fallback: !!compAppraiserFallback,
+    audit: compAuditTrail && compAuditTrail.counts ? { selected: compAuditTrail.counts.selected, verifiedSelected: (typeof compVerifiedSelectedCount === 'function' ? compVerifiedSelectedCount() : 0), rejected: compAuditTrail.counts.rejected, complete: (typeof compAuditComplete === 'function' ? compAuditComplete(compAuditTrail) : true) } : null,
+    listing: { checked: (typeof compStatus === 'function' && compStatus() !== ''), listed: (typeof compPassStatus === 'function' && compPassStatus()) },
+    condition: { known: !!(repEl && repEl.dataset && repEl.dataset.conditionSet === '1') },
+    evidence: compEvidenceState()
+  });
+}
+function compEvidenceHtml(solid){
+  if(!compLoadedAddr) return '';
+  const ev = compEvidenceState(), r = compUnderwritingReadiness(solid);
+  const srcLine = k => { const x = ev[k];
+    return k + ': <b>' + esc(x.state.toUpperCase()) + '</b>' + (x.state === 'current' ? ' (' + esc(x.retrievedAt || '') + ')'
+      : ' — last successful retrieval: ' + esc(x.lastSuccessAt || 'none on record') + (x.stale ? ' · STALE evidence, not current' : '')); };
+  return '<br><span style="color:var(--muted);font-size:12px">Evidence sources — ' + ['county','listing','owned'].map(srcLine).join(' · ') + '</span>'
+    + '<br>Underwriting readiness: <b style="color:' + (r.ready ? '#34d399' : '#ffcc66') + '">' + esc(r.verdict) + '</b>'
+    + (r.ready ? ' — all evidence checks pass' : ' — missing: ' + esc(r.missing.join('; ')));
+}
+/* 0033-r2 B3/B2: ONE Screen disclosure, threaded everywhere.
+   Verified-selected is RECOUNTED from audit selected rows'
+   evidence — counts/stampable/legacy flags alone never assert
+   verified. <3 evidence-verified selected = unverified Screen. */
+function compVerifiedSelectedCount(auditOpt){
+  const a = auditOpt || ((typeof compAuditTrail !== 'undefined') ? compAuditTrail : null);
+  if(!a || !Array.isArray(a.selected)) return 0;
+  if(a.restoredHistorical === true || a.historical === true) return 0; /* saved audit != current verified */
+  /* Evidence recount is self-contained: label strings/counts never
+     assert verified, even if the shared evidence helper is absent. */
+  const evOk = (typeof compAuditSaleEvidence === 'function')
+    ? (r => compAuditSaleEvidence(r).verified)
+    : (r => { if(!r || !r.address || !(Number(r.amount) > 0)) return false;
+        const st = String(r.soldStatus || r.saleStatus || r.listingStatus || r.status || '').toLowerCase();
+        if(!(r.sold === true || /^(sold|closed|sale closed|recorded sale)$/.test(st))) return false;
+        if(!r.source || /^(verified feed|gemini live search|canonical.*|seed.*|feed|source|source not recorded|not recorded|unavailable|missing|unknown|n\/a)$/i.test(String(r.source).trim())) return false;
+        if(!(r.sourceRef || r.sourceRecordId || r.recordId || r.parcel || r.apn || r.mlsId || r.mlsNumber || r.deedRef || r.sourceUrl)) return false;
+        if(r.date && !(Date.parse(String(r.date).slice(0,10) + 'T12:00:00Z') <= Date.now() + 864e5)) return false;
+        return true; });
+  const normK = x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    .split(' ').map(t => ({street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',place:'pl',court:'ct',boulevard:'blvd',west:'w',east:'e',north:'n',south:'s'}[t] || t)).join(' ');
+  const subjKey = normK(a.subject || ((typeof compLoadedAddr !== 'undefined') ? compLoadedAddr : ''));
+  const seen = new Set(); let n = 0;
+  a.selected.forEach(r => {
+    if(!r || !evOk(r)) return;
+    const k = normK(r.address);
+    if(!k || k === subjKey || seen.has(k)) return;
+    seen.add(k); n++;
+  });
+  return n;
+}
+function compPickedVerifiedCount(){
+  try{
+    const normK = x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+      .split(' ').map(t => ({street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',place:'pl',court:'ct',boulevard:'blvd',west:'w',east:'e',north:'n',south:'s'}[t] || t)).join(' ');
+    const subjKey = normK((typeof compLoadedAddr !== 'undefined') ? compLoadedAddr : '');
+    const seen = new Set(); let n = 0;
+    compPickedRows().forEach(r => {
+      if(!r || !compAuditSaleEvidence(r).verified) return;
+      const k = normK(r.address);
+      if(!k || k === subjKey || seen.has(k)) return;
+      seen.add(k); n++;
+    });
+    return n;
+  }catch(e){ return 0; }
+}
+function compScreenDisclosure(auditOpt){
+  return compVerifiedSelectedCount(auditOpt) >= 3 ? ''
+    : 'Screen ARV — Not Approved — supporting sale evidence unverified';
+}
+function compScreenDisclosureHtml(auditOpt){
+  const d = (typeof compScreenDisclosure === 'function') ? compScreenDisclosure(auditOpt) : '';
+  if(!d) return '';
+  const e = (typeof esc === 'function') ? esc(d) : d;
+  return '<div style="background:#3d2e0d;border:1px solid #e6a200;border-radius:8px;padding:8px 10px;font-size:12px;font-weight:800;color:#ffcc66;margin:8px 0">⚠️ ' + e + '</div>';
+}
+function compRowEvidenceLabel(r){
+  const ev = (typeof compAuditSaleEvidence === 'function') ? compAuditSaleEvidence(r || {}) : null;
+  const verified = !!(ev && ev.verified);
+  const rawStatus = String((r && (r.soldStatus || r.saleStatus || r.listingStatus || r.status)) || '').trim();
+  const rawSource = String((r && r.source) || '').trim();
+  const genericSource = /^(verified feed|gemini live search|canonical.*|seed.*|feed|source|source not recorded|not recorded|unavailable|missing|unknown|n\/a|public record)$/i.test(rawSource);
+  return { verified: verified,
+    status: verified ? 'Sold'
+      : (rawStatus && !/^sold$/i.test(rawStatus) ? 'Unverified — reported status: ' + rawStatus
+        : 'Unverified — status unavailable'),
+    source: (rawSource && !genericSource) ? rawSource
+      : (verified && rawSource ? rawSource : 'Source unavailable — unverified') };
+}
+function compExact3EvidenceAssertable(){
+  return compVerifiedSelectedCount() >= 3
+    || ((typeof compPickedVerifiedCount === 'function') && compPickedVerifiedCount() >= 3);
+}
+function compSeedScreenMatch(addr, arv){
+  try{ const pi = window.PropertyIntelligence;
+    const seed = (pi && pi.seedHeadline) ? pi.seedHeadline(addr) : null;
+    return !!(seed && seed.arv > 0 && Math.round(arv || seed.arv) === Math.round(seed.arv));
+  }catch(e){ return false; }
+}
+/* Provenance the client may ASSERT to the server. Legacy exact3 /
+   seed-exact3 records and stampable flags assert nothing without
+   >=3 evidence-verified selected sales; troy-edit stands as its
+   own distinguishable provenance; the 2224 seed asserts only on
+   an actual seed match (Screen label server-side). */
+function compHeadlineAssertionProvenance(addr, arv){
+  try{
+    if(typeof compSeedScreenMatch === 'function' && compSeedScreenMatch(addr, arv)) return 'seed-exact3';
+    const pi = window.PropertyIntelligence;
+    const norm = (pi && pi.normAddr) ? pi.normAddr(addr) : String(addr || '').toLowerCase();
+    let rec = null;
+    try{ rec = JSON.parse(window.localStorage.getItem('ccHeadlineArvV2:' + norm) || 'null'); }catch(e){}
+    if(rec && rec.provenance === 'troy-edit' && rec.engineVersion === 'p0-5') return 'troy-edit';
+    const trailOtherHouse = (typeof compAuditTrail !== 'undefined' && compAuditTrail && compAuditTrail.subject
+      && typeof compAuditSameHouse === 'function' && !compAuditSameHouse(compAuditTrail.subject, addr));
+    if(!trailOtherHouse && (typeof compExact3EvidenceAssertable === 'function') && compExact3EvidenceAssertable()) return 'exact3';
+    return null;
+  }catch(e){ return null; }
+}
+function compGeminiPayloadEvidenceOk(addr, d){
+  if(!d) return false;
+  if(d.headlineProvenance === 'troy-edit') return true;
+  if(typeof compSeedScreenMatch === 'function' && compSeedScreenMatch(addr, d.arv)) return true;
+  if(d.auditTrail && d.auditTrail.subject && typeof compAuditSameHouse === 'function'
+     && !compAuditSameHouse(d.auditTrail.subject, addr)) return false; /* other house audit */
+  return (typeof compVerifiedSelectedCount === 'function')
+    && compVerifiedSelectedCount(d.auditTrail) >= 3;
+}
 function compArvApprovalLabel(solid){
   const v = compSubjectVerification;
-  if(solid && v && v.verdict === 'PASS') return 'Approved ARV';
+  if(solid && v && v.verdict === 'PASS' && (typeof compVerifiedSelectedCount !== 'function' || compVerifiedSelectedCount() >= 3) && compUnderwritingReadiness(solid).ready) return 'Approved ARV';
+  const disc = (typeof compScreenDisclosure === 'function') ? compScreenDisclosure() : '';
   const verdict = v && v.verdict && v.verdict !== 'PASS' ? v.verdict : 'REVIEW';
+  /* Exact disclosure + verdict prefix (QUARANTINE/INSUFFICIENT
+     stays visible; pinned 'not approved' wording retained). */
+  if(disc) return verdict + ' — ' + disc + ' (not approved)';
   return verdict + ' — Screen ARV (not approved)';
 }
-function compVerificationHtml(){
+function compMaoApprovalLabel(solid){
+  const v = compSubjectVerification;
+  if(solid && v && v.verdict === 'PASS' && (typeof compVerifiedSelectedCount !== 'function' || compVerifiedSelectedCount() >= 3) && compUnderwritingReadiness(solid).ready) return 'Approved MAO';
+  const disc = (typeof compScreenDisclosure === 'function') ? compScreenDisclosure() : '';
+  return disc ? 'Screen MAO (not approved) — ' + disc : 'Screen MAO (not approved)';
+}
+function compLaoApprovalLabel(solid){
+  const v = compSubjectVerification;
+  if(solid && v && v.verdict === 'PASS' && (typeof compVerifiedSelectedCount !== 'function' || compVerifiedSelectedCount() >= 3) && compUnderwritingReadiness(solid).ready) return 'Approved LAO';
+  const disc = (typeof compScreenDisclosure === 'function') ? compScreenDisclosure() : '';
+  return disc ? 'Screen LAO (not approved) — ' + disc : 'Screen LAO (not approved)';
+}
+function compVerificationHtml(solid){
+  const a = compAuditTrail;
+  const _auditRejReasons = a ? (a.rejected || []).map(r => r.reason).filter(Boolean) : [];
   let v = compSubjectVerification;
   if(!v){
     if(!compLoadedAddr) return '';
@@ -7358,8 +8091,11 @@ function compVerificationHtml(){
     + [line('Beds','beds'), line('Baths','baths'), line('Sqft','sqft'), line('Type','propertyType'), line('Units','units'), line('Manufactured','manufactured')].filter(Boolean).join('<br>')
     + '</span>';
   if(v.bathResolution) h += '<br><span style="color:#ffcc66;font-size:12px">Assumed-bath resolution: ' + esc(v.bathResolution.join(' · ')) + '</span>';
-  if(compAppraiserFallback) h += '<br><span style="color:#e6a200;font-weight:800">Appraiser fallback — RESEARCH ONLY: cannot establish, approve, or lock ARV. Verdict REVIEW/INSUFFICIENT until verified exact comps exist.</span>';
-  if(compAuditTrail && compAuditTrail.counts) h += '<br><span style="color:var(--muted);font-size:12px">Comp audit trail saved: ' + compAuditTrail.counts.selected + ' selected · ' + compAuditTrail.counts.rejected + ' rejected, each with reason (survives reload, in comp report).</span>';
+  if(compAppraiserFallback) h += '<br><span style="color:#e6a200;font-weight:800">Appraiser fallback — RESEARCH ONLY: cannot establish, approve, or lock ARV. Verdict REVIEW/INSUFFICIENT until evidence-verified exact comps exist.</span>';
+  if(typeof compEvidenceHtml === 'function') h += compEvidenceHtml(!!solid);
+  if(a && a.counts) h += '<br><span style="color:var(--muted);font-size:12px">Comp audit trail saved: ' + a.counts.selected + ' selected · ' + a.counts.rejected + ' rejected (' + _auditRejReasons.length + ' rejection reasons on page below, survives reload, also in Property Detail Expand All + comp report).</span>'
+    + (typeof compAuditTrailHtml === 'function' ? compAuditTrailHtml(a) : '');
+  else if(compLoadedAddr) h += '<br><span style="color:#ffcc66;font-size:12px">Comp audit trail: none recorded for this house yet — canonical load creates it; nothing invented.</span>';
   return h;
 }
 let compSubjectIsLot = false; /* vacant-lot auto-detect (Dec 9, 2026 — Michael Sosebee): lot repairs $0 automatically, $30K standard is houses only */
@@ -7561,7 +8297,7 @@ function resetCompListingGate(){
 function resetCompsPage(){
   try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){}
   if(typeof compPanelSeq !== 'undefined'){ compPanelSeq++; geminiPanelSeq++; } /* in-flight answers die with the page */
-  geminiListingState = null; compHeadlineArv = 0; compCanonicalArv = 0; compExcludedRows = []; compAppraiserFallback = null; compSubjectVerification = null; compAuditTrail = null; compExact3Stampable = false;
+  geminiListingState = null; compHeadlineArv = 0; compCanonicalArv = 0; compExcludedRows = []; compAppraiserFallback = null; compSubjectVerification = null; compAuditTrail = null; compAuditPropertyId = ''; compExact3Stampable = false; /* page reset wipes view; per-property store preserved */
   const cvEl = document.getElementById('countyVerifyBox'); if(cvEl) cvEl.innerHTML = '';
   const a = document.getElementById('compListAddr'); if(a) a.value = '';
   const qoEl = document.getElementById('qoAddr'); if(qoEl) qoEl.value = '';
@@ -7685,7 +8421,7 @@ function compPersistState(){
       mortMsg: ((document.getElementById('compMortMsg')||{}).textContent || ''),
       rows: compRows, picks: compPicks, excluded: compExcludedRows,
       headlineArv: compHeadlineArv, canonicalArv: compCanonicalArv,
-      exact3: compExact3Stampable, confidence: compConfidence, confidenceText: compConfidenceText,
+      exact3: !!(compExact3Stampable && (typeof compExact3EvidenceAssertable === 'function') && compExact3EvidenceAssertable()), confidence: compConfidence, confidenceText: compConfidenceText,
       bedBath: compBedBathMatch, fallback: compAppraiserFallback,
       verification: compSubjectVerification, auditTrail: compAuditTrail,
       isLot: compSubjectIsLot, lotValue: compLotMarketValue, lotAcres: compLotAcres,
@@ -7726,9 +8462,10 @@ function compRestoreState(){
     compRows = s.rows || []; compPicks = s.picks || []; compExcludedRows = s.excluded || [];
     compLoadedAddr = s.addr; compLastAddr = s.addr; compGateAddr = s.addr; compListingAddr = s.addr;
     compHeadlineArv = s.headlineArv || 0; compCanonicalArv = s.canonicalArv || 0;
-    compExact3Stampable = !!s.exact3; compConfidence = s.confidence || '';
+    compExact3Stampable = false; /* B2: re-verified after audit adopt below, never trusted from snapshot */
+    compConfidence = s.confidence || '';
     compConfidenceText = s.confidenceText || ''; compBedBathMatch = s.bedBath || null;
-    compAppraiserFallback = s.fallback || null; compSubjectVerification = s.verification || compDeriveVerification(s.detail && s.detail.property, null); /* 0027 */ compAuditTrail = s.auditTrail || null; compSubjectIsLot = !!s.isLot;
+    compAppraiserFallback = s.fallback || null; compSubjectVerification = s.verification || compDeriveVerification(s.detail && s.detail.property, null); /* 0027 */ compAuditTrail = (typeof compAuditAdopt === 'function') ? compAuditAdopt(s.addr, s.auditTrail, null) : (s.auditTrail || null); compSubjectIsLot = !!s.isLot;
     compLotMarketValue = s.lotValue != null ? s.lotValue : null;
     compLotAcres = s.lotAcres != null ? s.lotAcres : null;
     compSubjectSqft = s.sqft != null ? s.sqft : null; compSubjectAvm = s.avm != null ? s.avm : null;
@@ -7751,7 +8488,19 @@ function compRestoreState(){
     if(canon > 0 && arvEl) arvEl.value = String(canon);
     const head = document.getElementById('compSubjectHead');
     if(head) head.textContent = '📍 ' + s.addr; /* stored heading could lag one house (0023 cert) */
+    /* B2/B3 snapshot restore: exact3 re-verified against the adopted
+       audit recount; legacy snapshot exact3/solid claims assert
+       nothing. Verbatim restored boxes get the Screen disclosure
+       appended when unverified (main surfaces re-render below). */
+    compExact3Stampable = !!(s.exact3 && (typeof compExact3EvidenceAssertable === 'function') && compExact3EvidenceAssertable());
     Object.keys(s.html || {}).forEach(id => { const el = document.getElementById(id); if(el && s.html[id]) el.innerHTML = s.html[id]; });
+    if(typeof compScreenDisclosureHtml === 'function'){
+      const _discHtml = compScreenDisclosureHtml();
+      if(_discHtml) ['geminiCompsBox','compSubjectCard'].forEach(id => {
+        const el = document.getElementById(id);
+        if(el && el.innerHTML && el.innerHTML.indexOf('supporting sale evidence unverified') < 0) el.innerHTML += _discHtml;
+      });
+    }
     const sc = document.getElementById('compSubjectCard');
     if(sc && s.subjectCardShown) sc.style.display = 'block';
     const lm = document.getElementById('compLoadMsg');
@@ -7879,7 +8628,7 @@ function updateCompLinks(){
        houses have no rows, so the rows branch below never cleared it). */
     const gbStale = document.getElementById('geminiCompsBox'); if(gbStale) gbStale.innerHTML = '';
     const cvStale = document.getElementById('countyVerifyBox'); if(cvStale) cvStale.innerHTML = '';
-    geminiListingState = null; compHeadlineArv = 0; compCanonicalArv = 0; compExcludedRows = []; compAppraiserFallback = null; compSubjectVerification = null; compAuditTrail = null; compExact3Stampable = false;
+    geminiListingState = null; compHeadlineArv = 0; compCanonicalArv = 0; compExcludedRows = []; compAppraiserFallback = null; compSubjectVerification = null; compAuditTrail = compAuditRestoreFor(v); compExact3Stampable = false; /* 0033: switch restores THAT property audit, never the prior house */
     if(typeof clearPiUnderwritingFor === 'function') clearPiUnderwritingFor(v);
     /* Stale offer math belongs to the old address: clear the ARV field and
        the MAO/LAO/spread display, plus the "Loaded N verified sale(s)"
@@ -7907,7 +8656,7 @@ function updateCompLinks(){
     compRows = []; compPicks = []; compLoadedAddr = '';
     compSubjectLat = null; compSubjectLng = null;
     const box = document.getElementById('compListBox');
-    if(box) box.innerHTML = '<p style="color:var(--muted);font-size:13px">Address changed — load verified comps again for the new property.</p>';
+    if(box) box.innerHTML = '<p style="color:var(--muted);font-size:13px">Address changed — load comparable sales again for the new property.</p>';
     const bar = document.getElementById('compPickBar');
     if(bar) bar.innerHTML = '';
     const b3 = document.getElementById('compBest3');
@@ -7918,7 +8667,7 @@ function updateCompLinks(){
   }
   if(compMortLoadedAddr && v !== compMortLoadedAddr){
     resetCompMortgage();
-    const mm = document.getElementById('compMortMsg'); if(mm) mm.textContent = 'Address changed — mortgage data refills automatically when verified comps load.';
+    const mm = document.getElementById('compMortMsg'); if(mm) mm.textContent = 'Address changed — mortgage data refills automatically when comparable sales load.';
     renderCompMortgage();
   }
 }
@@ -7938,18 +8687,31 @@ function compPpsf(){
   const sq = parseFloat((document.getElementById('compListSqft')||{}).value)||0;
   return (lp && sq) ? Math.round(lp/sq) : null;
 }
+function compAuditDetailSectionHtml(isOpen){
+  /* Property Detail Expand All audit section: same selected +
+     rejected evidence as the verification panel, opened by
+     detailExpandAll() with every other detail section. */
+  return '<details data-detail-section="comp-audit"' + (isOpen ? ' open' : '')
+    + ' style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px">'
+    + '<summary style="font-weight:800;font-size:14px;cursor:pointer;list-style:none">🧾 Comp Audit Trail — Selected + Rejected (Expand All)</summary>'
+    + ((typeof compScreenDisclosureHtml === 'function') ? compScreenDisclosureHtml() : '')
+    + '<div style="margin-top:10px">' + compAuditTrailHtml() + ((typeof compSideBySideHtml === 'function') ? compSideBySideHtml() : '') + ((typeof compSelfAuditSummaryHtml === 'function') ? compSelfAuditSummaryHtml() : '') + '</div></details>';
+}
 function renderCompInsights(){
   const box = document.getElementById('compInsights'); if(!box) return;
+  const open = [];
+  box.querySelectorAll('details[data-detail-section][open]').forEach(function(d){ open.push(d.getAttribute('data-detail-section')); });
   if(!window.PropertyDetailView){
     box.innerHTML = '<div class="sec-title" style="font-size:14px">📋 Listing Insights</div>'
-      + '<div style="font-size:13px;color:var(--muted)">Listing Insights failed to load — check the listing fields above.</div>';
+      + '<div style="font-size:13px;color:var(--muted)">Listing Insights failed to load — check the listing fields above.</div>'
+      + (compAuditTrail ? compAuditDetailSectionHtml(true) : '');
     return;
   }
   const data = compDetailViewData();
-  if(!data){ box.innerHTML = ''; return; }
-  const open = [];
-  box.querySelectorAll('details[data-detail-section][open]').forEach(function(d){ open.push(d.getAttribute('data-detail-section')); });
-  box.innerHTML = window.PropertyDetailView.detailViewHtml(data, open.length ? open : undefined);
+  if(!data){ box.innerHTML = compAuditTrail ? compAuditDetailSectionHtml(true) : ''; return; }
+  box.innerHTML = ((typeof compScreenDisclosureHtml === 'function') ? compScreenDisclosureHtml() : '')
+    + window.PropertyDetailView.detailViewHtml(data, open.length ? open : undefined)
+    + compAuditDetailSectionHtml(open.indexOf('comp-audit') >= 0);
   /* Street View no-coverage swap (Dec 8, 2026): grey tiles are not the
      house — metadata check removes SV photos, keeping feed/aerial. */
   const svWrap = box.querySelector('[data-sv-meta]');
@@ -8235,9 +8997,9 @@ function renderCompMortgage(){
   } else if(compMortSource === 'records-none'){
     box.innerHTML = '<p style="color:var(--muted);font-size:13px">No mortgage data in property records for this address. Use the mortgage load below — if that also finds nothing, hand entry opens as a last resort.</p>' + compMortTakeHtml();
   } else if(compMortSource === 'lookup-none'){
-    box.innerHTML = '<p style="color:var(--muted);font-size:13px">No mortgage data yet. Load verified comps so the property record can fill the mortgage block.</p>' + compMortTakeHtml();
+    box.innerHTML = '<p style="color:var(--muted);font-size:13px">No mortgage data yet. Load comparable sales so the property record can fill the mortgage block.</p>' + compMortTakeHtml();
   } else {
-    box.innerHTML = '<p style="color:var(--muted);font-size:13px">No mortgage data yet — it fills automatically when verified comps load.</p>' + compMortTakeHtml();
+    box.innerHTML = '<p style="color:var(--muted);font-size:13px">No mortgage data yet — it fills automatically when comparable sales load.</p>' + compMortTakeHtml();
   }
 }
 /* Auto-fill the mortgage block from the comps lookup response: d.property
@@ -8319,9 +9081,11 @@ function renderCompTierTable(){
   const mao = Math.round((arv-rep)*active);
   const lao = Math.round(mao*.70);
   const mid = Math.round((mao+lao)/2);
-  box.innerHTML = '<div class="sec-title" style="font-size:14px">📊 Offer Math</div>'
+  const _discT = (typeof compScreenDisclosure === 'function') ? compScreenDisclosure() : '';
+  box.innerHTML = '<div class="sec-title" style="font-size:14px">📊 Offer Math' + (_discT ? ' — ' + _discT : '') + '</div>'
+    + ((_discT && typeof compScreenDisclosureHtml === 'function') ? compScreenDisclosureHtml() : '')
     + '<div class="tbl-wrap"><table><thead><tr><th>MAO tier</th><th>MAO</th><th>LAO (70%)</th><th>Spread</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-    + '<div style="font-size:13px;margin-top:8px"><strong>Offer scenarios:</strong> open at <strong>$' + lao.toLocaleString() + '</strong> (LAO) · midpoint <strong>$' + mid.toLocaleString() + '</strong> · ceiling <strong>$' + mao.toLocaleString() + '</strong> (MAO — never offer above it).</div>'
+    + '<div style="font-size:13px;margin-top:8px"><strong>Offer scenarios:</strong> open at <strong>$' + lao.toLocaleString() + '</strong> (LAO) · midpoint <strong>$' + mid.toLocaleString() + '</strong> · ceiling <strong>$' + mao.toLocaleString() + '</strong> (MAO — never offer above it).' + (_discT ? ' <strong style="color:#ffcc66">' + _discT + '</strong>' : '') + '</div>'
     + '<div style="font-size:13px;color:var(--muted);margin-top:4px">Repairs sensitivity at this ARV: −$10K repairs → MAO $' + Math.round((arv-Math.max(0,rep-10000))*active).toLocaleString() + ' · as entered → MAO $' + mao.toLocaleString() + ' · +$10K repairs → MAO $' + Math.round((arv-(rep+10000))*active).toLocaleString() + '.</div>';
 }
 /* ---- Download comp report: a printable report of the CURRENT page state —
@@ -8329,17 +9093,16 @@ function renderCompTierTable(){
    data, no vendor names, no new libraries: a clean document in a new window
    with a Print / Save as PDF button. ---- */
 function compAuditReportHtml(){
+  const kv = (k, val) => '<p style="margin:4px 0"><b>' + k + ':</b> ' + val + '</p>';
   const v = compSubjectVerification, a = compAuditTrail;
-  if(!v && !a) return '<p>No verification/audit trail loaded for this house yet — load verified comps first.</p>';
+  if(!v && !a) return '<p>No verification/audit trail loaded for this house yet — load comparable sales first.</p>';
   let h = '';
   if(v){ h += kv('Subject verification', esc(v.verdict) + (v.reasons && v.reasons.length ? ' — ' + esc(v.reasons.join('; ')) : ''));
     Object.keys(v.fields || {}).forEach(k => { const x = v.fields[k];
       h += kv(k, esc(x.value != null ? String(x.value) : '—') + ' (' + esc(x.status) + ', ' + esc(x.source || '') + ', ' + esc(x.retrievedAt || '') + ')' + (x.note ? ' — ' + esc(x.note) : '')); });
     if(v.bathResolution) h += kv('Assumed-bath resolution', esc(v.bathResolution.join(' · '))); }
   if(compAppraiserFallback) h += '<p><b>Appraiser fallback — RESEARCH ONLY: cannot establish, approve, or lock ARV.</b></p>';
-  if(a){ const row = r => '<tr><td>' + esc(r.disposition) + '</td><td>' + esc(r.address || '') + '</td><td>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</td><td>' + esc(r.date || '—') + '</td><td>' + (r.distance != null ? r.distance + ' mi' : '—') + '</td><td>' + (r.beds != null ? r.beds : '—') + '/' + (r.baths != null ? r.baths : '—') + '</td><td>' + (r.sqft ? Number(r.sqft).toLocaleString() : '—') + '</td><td>' + esc(r.propertyType || r.propertyClass || '—') + (r.units != null ? ' · ' + r.units + 'u' : '') + '</td><td>' + esc(r.source || '') + ' · ' + esc(r.verificationStatus || '') + '</td><td>' + esc(r.reason || '') + '<br>' + esc(r.effectOnArv || '') + '</td></tr>';
-    h += '<table><thead><tr><th>Disposition</th><th>Address</th><th>Price</th><th>Sold</th><th>Dist</th><th>Bd/Ba</th><th>Sq Ft</th><th>Type/Units</th><th>Source/Verification</th><th>Reason + ARV effect</th></tr></thead><tbody>'
-      + (a.selected || []).map(row).join('') + (a.rejected || []).map(row).join('') + '</tbody></table>'; }
+  if(a) h += compAuditTrailHtml(a, { report: true }); /* same sections as on page, 12-factor explanations expanded for print/PDF */
   return h;
 }
 function downloadCompReport(){
@@ -8360,6 +9123,7 @@ function downloadCompReport(){
   const ppsf = compPpsf();
   const arv = parseFloat((document.getElementById('compARV')||{}).value)||0;
   const rep = compRepairsValue();
+  const _discRep = (typeof compScreenDisclosure === 'function') ? compScreenDisclosure() : '';
   const listed = compPassStatus();
   const statusLabel = compStatusLabel();
   let abv = '—';
@@ -8392,7 +9156,7 @@ function downloadCompReport(){
   let mortHtml = '';
   if(compMortFreeClear || amt === 0){
     mortHtml = '<p><b>Free &amp; Clear</b> — no mortgage on record, no payoff to clear at closing.</p>'
-      + (arv ? '<p><b>Equity vs ARV:</b> $' + arv.toLocaleString() + ' (100%)</p>' : '');
+      + (arv ? '<p><b>Equity vs ARV:</b> $' + arv.toLocaleString() + ' (100%)' + (_discRep ? ' — ' + esc(_discRep) : '') + '</p>' : '');
   } else if(amt != null || lender || compMortDetail){
     const d = compMortDetail || {};
     const term = d.termMonths != null ? (d.termMonths + ' mo' + (d.termMonths % 12 === 0 && d.termMonths > 0 ? ' (' + (d.termMonths/12) + ' yr)' : '')) : '';
@@ -8404,7 +9168,7 @@ function downloadCompReport(){
       + kv('Due', compSafeDate(d.dueDate) || '—');
     if(arv && amt != null){
       const eq = arv - amt;
-      mortHtml += kv('Equity vs ARV', '$' + eq.toLocaleString() + ' (' + Math.round(eq/arv*100) + '%)');
+      mortHtml += kv('Equity vs ARV', '$' + eq.toLocaleString() + ' (' + Math.round(eq/arv*100) + '%)' + (_discRep ? ' — ' + esc(_discRep) : ''));
     }
   } else if(compMortSource === 'none'){
     mortHtml = '<p>No mortgage data on the property record.</p>';
@@ -8413,15 +9177,16 @@ function downloadCompReport(){
   }
   let compRowsHtml = '';
   if(!compRows.length){
-    compRowsHtml = '<p>No verified comps loaded.</p>';
+    compRowsHtml = '<p>No comparable sales loaded.</p>';
   } else {
     const rows = compRows.map(r=>{
       const picked = compPicks.indexOf(r.address) >= 0;
       const repPhotos = compHousePhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address).filter(ph => ph && ph.src);
       const repPhoto = repPhotos.length ? '<img src="' + esc(typeof compMapThumbUrl === 'function' ? compMapThumbUrl(repPhotos[0]) : repPhotos[0].src) + '" alt="House photo" style="width:72px;height:54px;object-fit:cover;border-radius:6px" onerror="this.style.display=\'none\'">' : '⏳';
-      return '<tr' + (picked ? ' style="background:#e8f7ee"' : '') + '><td>' + (r.starred ? '⭐ ' : '') + esc(r.address) + (picked ? ' ⭐ Exact match, in ARV' : (r.exactMatch ? ' (exact bed/bath, not picked)' : ' (not exact — context only)')) + '</td><td>' + repPhoto + '</td><td>' + (r.distance != null ? Number(r.distance).toFixed(2) + ' mi' : '—') + '</td><td>Sold</td><td>Public Record</td><td>—</td><td>' + (r.beds != null ? r.beds : '—') + ' / ' + (r.baths != null ? r.baths : '—') + '</td><td>' + (r.sqft ? Number(r.sqft).toLocaleString() : '—') + '</td><td>' + (r.ppsf ? '$' + Number(r.ppsf).toLocaleString() : '—') + '</td><td>' + (r.date ? fmtDate(r.date) : '—') + '</td><td><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b>' + (r.adjustedAmount != null ? '<br><span style="color:#b26a00;font-weight:700">→ adjusted $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</td></tr>';
+      const _evR = (typeof compRowEvidenceLabel === 'function') ? compRowEvidenceLabel(r) : { verified:false, status:'Unverified — status unavailable', source:'Source unavailable — unverified' };
+      return '<tr' + (picked ? ' style="background:#e8f7ee"' : '') + '><td>' + (r.starred ? '⭐ ' : '') + esc(r.address) + (picked ? (_evR.verified ? ' ⭐ Exact match, in ARV' : ' ⭐ Picked — in Screen ARV math (sale evidence unverified)') : (r.exactMatch ? ' (exact bed/bath, not picked)' : ' (not exact — context only)')) + '</td><td>' + repPhoto + '</td><td>' + (r.distance != null ? Number(r.distance).toFixed(2) + ' mi' : '—') + '</td><td>' + esc(_evR.status) + '</td><td>' + esc(_evR.source) + '</td><td>—</td><td>' + (r.beds != null ? r.beds : '—') + ' / ' + (r.baths != null ? r.baths : '—') + '</td><td>' + (r.sqft ? Number(r.sqft).toLocaleString() : '—') + '</td><td>' + (r.ppsf ? '$' + Number(r.ppsf).toLocaleString() : '—') + '</td><td>' + (r.date ? fmtDate(r.date) : '—') + '</td><td>' + esc((typeof compConditionLabel === 'function') ? compConditionLabel(r, false) : 'Condition unavailable') + '</td><td>' + esc((typeof compAdjustmentLabel === 'function') ? compAdjustmentLabel(r) : 'Adjustment unavailable') + '</td><td><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b>' + (r.adjustedAmount != null ? '<br><span style="color:#b26a00;font-weight:700">→ adjusted $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</td></tr>';
     }).join('');
-    compRowsHtml = '<table><thead><tr><th>Address</th><th>Photo</th><th>Dist</th><th>Status</th><th>Source</th><th>DOM</th><th>Bd/Ba</th><th>Sq Ft</th><th>$/Sqft</th><th>Sold</th><th>Price</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    compRowsHtml = '<table><thead><tr><th>Address</th><th>Photo</th><th>Dist</th><th>Status</th><th>Source</th><th>DOM</th><th>Bd/Ba</th><th>Sq Ft</th><th>$/Sqft</th><th>Sale date</th><th>Condition</th><th>Adjustment</th><th>Price</th></tr></thead><tbody>' + rows + '</tbody></table>';
   }
   let mathHtml = '';
   if(listed){
@@ -8447,10 +9212,11 @@ function downloadCompReport(){
       const on = t.tier === tier;
       return '<tr' + (on ? ' style="background:#e8f7ee"' : '') + '><td>' + t.label + ' · ' + (t.tier*100).toFixed(1) + '%' + (on ? ' (ACTIVE)' : '') + '</td><td>$' + m.toLocaleString() + '</td><td>$' + l.toLocaleString() + '</td><td>$' + (m-l).toLocaleString() + '</td></tr>';
     }).join('');
-    mathHtml = kv(compHeadlineArv>0?'ARV (headline)':'ARV (context average)', '$' + arv.toLocaleString())
+    mathHtml = (_discRep ? '<p><b>' + esc(_discRep) + '</b></p>' : '')
+      + kv(_discRep || (compHeadlineArv>0?'ARV (headline)':'ARV (context average)'), '$' + arv.toLocaleString())
       + kv('Repairs', '$' + rep.toLocaleString())
-      + kv('MAO (ceiling)', '$' + mao.toLocaleString() + ' — ' + (tier*100).toFixed(1) + '% tier')
-      + kv('LAO (opening)', '$' + lao.toLocaleString())
+      + kv('MAO (ceiling)', '$' + mao.toLocaleString() + ' — ' + (tier*100).toFixed(1) + '% tier' + (_discRep ? ' — ' + esc(_discRep) : ''))
+      + kv('LAO (opening)', '$' + lao.toLocaleString() + (_discRep ? ' — ' + esc(_discRep) : ''))
       + kv('Spread', '$' + (mao-lao).toLocaleString())
       + kv('Offer scenarios', 'open at $' + lao.toLocaleString() + ' (LAO) · midpoint $' + mid.toLocaleString() + ' · ceiling $' + mao.toLocaleString() + ' (MAO)')
       + '<table style="margin-top:10px"><thead><tr><th>MAO tier</th><th>MAO</th><th>LAO (70%)</th><th>Spread</th></tr></thead><tbody>' + tierRows + '</tbody></table>';
@@ -8459,16 +9225,20 @@ function downloadCompReport(){
     mathHtml = '<p>No ARV set — pick comps or enter an ARV to run the offer math.</p>';
   }
   const today = new Date().toLocaleDateString();
+  window._compFactorReport = true; /* report render: factor explanations expanded for print/PDF */
   const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Comp Report — ' + esc(addr) + '</title>'
     + '<style>body{font-family:Arial,Helvetica,sans-serif;color:#182234;margin:32px}h1{font-size:22px}h2{font-size:16px;margin-top:24px;border-bottom:2px solid #ff6b1a;padding-bottom:4px}table{border-collapse:collapse;width:100%;font-size:13px}th,td{border:1px solid #ccc;padding:6px 8px;text-align:left}p{font-size:14px;line-height:1.6}@media print{button{display:none}}</style></head><body>'
     + '<h1>Comp Report</h1><p>' + esc(addr) + ' · ' + esc(today) + '</p>'
+    + (_discRep ? '<p style="border:2px solid #e6a200;padding:8px 10px;font-weight:800">⚠️ ' + esc(_discRep) + '</p>' : '')
     + '<h2>Listing Check</h2>' + listingHtml
     + '<h2>Mortgage</h2>' + mortHtml
-    + '<h2>Comparable Sales' + (compPicks.length ? ' — ' + compPicks.length + ' picked for ARV' : '') + '</h2>' + compRowsHtml
+    + '<h2>Comparable Sales' + (compPicks.length ? ' — ' + compPicks.length + ' picked for ' + (_discRep ? 'Screen ARV math' : 'ARV') : '') + (_discRep ? ' — ' + esc(_discRep) : '') + '</h2>' + compRowsHtml
+    + '<h2>Side-by-Side — Subject vs Selected' + (_discRep ? ' — ' + esc(_discRep) : '') + '</h2>' + ((typeof compSideBySideHtml === 'function') ? compSideBySideHtml() : '<p>Side-by-side unavailable.</p>')
     + '<h2>Subject Verification + Comp Audit Trail</h2>' + compAuditReportHtml()
-    + '<h2>Offer Math</h2>' + mathHtml
+    + '<h2>Offer Math' + (_discRep ? ' — ' + esc(_discRep) : '') + '</h2>' + mathHtml
     + '<button onclick="window.print()" style="margin-top:24px;padding:10px 18px;font-size:15px">Print / Save as PDF</button>'
     + '</body></html>';
+  window._compFactorReport = false;
   const w = window.open('', '_blank');
   if(!w){ alert('Allow pop-ups to download the comp report.'); return; }
   w.document.write(html); w.document.close(); w.focus();
@@ -8627,7 +9397,7 @@ function ccIsTimeoutErr(e){ return !!(e && (e.name === 'AbortError' || e.ccTimeo
 /* COMP-LOAD WATCHDOG (Dec 18 round 5 — round4 Retry never painted
    live, blank >65s on b2a23d6). Root causes, each reproduced in the
    real extracted scripts: (1) the 25s timer lived ONLY in
-   runQuickOffer — Search / Load verified comps / Enter / map click /
+   runQuickOffer — Search / Load comparable sales / Enter / map click /
    lead open all call loadCompsForAddress directly, so no timer was
    ever set on those entries; (2) it painted qoResult + geminiCompsBox
    but never compListBox, the actual Verified Comps rows; (3) the
@@ -8652,10 +9422,10 @@ function ccCompLoadPaint(addr, phase){
       : phase === 'retry' ? 'Still loading comps for this address…'
       : 'No offer numbers yet for this address.';
     var gateHtml = ((document.getElementById('compResult') || {}).innerHTML || '');
-    var sub = phase === 'loading' ? 'Property, verified sales, map pins, and offer math fill in here when they land.'
+    var sub = phase === 'loading' ? 'Property, comparable sales, map pins, and offer math fill in here when they land.'
       : phase === 'retry' ? 'The comp load is taking longer than 25 seconds. Numbers will fill in here when it lands, or tap Retry.'
       : /PASS/.test(gateHtml) ? 'Listed with a realtor — PASS, no MAO/LAO/offer. Comps are reference only.'
-      : /THIN COMPS/.test(gateHtml) ? 'Thin comps — MAO/LAO withheld on this set. Verified sales are shown below.'
+      : /THIN COMPS/.test(gateHtml) ? 'Thin comps — MAO/LAO withheld on this set. Comparable sales are shown below.'
       : (why || 'The comp load did not finish cleanly. Your address is still in the box above.');
     var card = '<div data-cc-load-watchdog="1" style="border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px">'
       + '<div style="font-weight:800">' + head + '</div>'
@@ -8694,7 +9464,7 @@ function ccCompLoadPaint(addr, phase){
       var status = document.getElementById('qoStatus');
       if(status) status.textContent = 'Still loading — numbers or Retry above.';
       var msg = document.getElementById('compLoadMsg');
-      if(msg && (!msg.textContent.trim() || /loading|retrying/i.test(msg.textContent))) msg.textContent = 'Still loading verified comps — numbers or Retry above.';
+      if(msg && (!msg.textContent.trim() || /loading|retrying/i.test(msg.textContent))) msg.textContent = 'Still loading comparable sales — numbers or Retry above.';
     }
   }catch(e){ if(typeof console !== 'undefined' && console.warn) console.warn('Comp load watchdog paint failed:', e); }
 }
@@ -8846,14 +9616,15 @@ function updateQuickOfferResult(){
   res.style.display = 'block';
   if(copyBtn) copyBtn.style.display = '';
   const picks = (typeof compPicks !== 'undefined' ? compPicks.length : 0);
-  res.innerHTML = `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:8px">
-    <div class="card" style="text-align:center;padding:12px"><div style="font-size:11px;color:var(--muted);font-weight:700">ARV</div><div style="font-size:22px;font-weight:800">$${arv.toLocaleString()}</div><div style="font-size:11px;color:var(--muted)">${picks} comps</div></div>
-    <div class="card" style="text-align:center;padding:12px;border-color:var(--green)"><div style="font-size:11px;color:var(--muted);font-weight:700">MAO (ceiling)</div><div style="font-size:22px;font-weight:800;color:var(--green)">$${mao.toLocaleString()}</div><div style="font-size:11px;color:var(--muted)">${tier ? tier + ' tier' : ''}</div></div>
-    <div class="card" style="text-align:center;padding:12px;border-color:var(--blue)"><div style="font-size:11px;color:var(--muted);font-weight:700">LAO (open)</div><div style="font-size:22px;font-weight:800;color:var(--blue)">$${lao.toLocaleString()}</div><div style="font-size:11px;color:var(--muted)">start here</div></div>
+  const disclosure = (typeof compScreenDisclosure === 'function') ? compScreenDisclosure() : '';
+  res.innerHTML = (disclosure && typeof compScreenDisclosureHtml === 'function' ? compScreenDisclosureHtml() : '') + `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:8px">
+    <div class="card" style="text-align:center;padding:12px"><div style="font-size:11px;color:var(--muted);font-weight:700">${disclosure || 'ARV'}</div><div style="font-size:22px;font-weight:800">$${arv.toLocaleString()}</div><div style="font-size:11px;color:var(--muted)">${picks} comps${disclosure ? '<br>' + disclosure : ''}</div></div>
+    <div class="card" style="text-align:center;padding:12px;border-color:var(--green)"><div style="font-size:11px;color:var(--muted);font-weight:700">MAO (ceiling)</div><div style="font-size:22px;font-weight:800;color:var(--green)">$${mao.toLocaleString()}</div><div style="font-size:11px;color:var(--muted)">${tier ? tier + ' tier' : ''}${disclosure ? '<br>' + disclosure : ''}</div></div>
+    <div class="card" style="text-align:center;padding:12px;border-color:var(--blue)"><div style="font-size:11px;color:var(--muted);font-weight:700">LAO (open)</div><div style="font-size:22px;font-weight:800;color:var(--blue)">$${lao.toLocaleString()}</div><div style="font-size:11px;color:var(--muted)">start here${disclosure ? '<br>' + disclosure : ''}</div></div>
   </div>
-  <div style="font-size:12px;color:var(--muted);margin-top:8px">${addr} · Repairs $${repairs.toLocaleString()}</div>`;
-  // Store for copy
-  window._qoData = { addr, arv, repairs, mao, lao, tier, picks };
+  <div style="font-size:12px;color:var(--muted);margin-top:8px">${addr} · Repairs $${repairs.toLocaleString()}${disclosure ? ' · ' + disclosure : ''}</div>`;
+  // Store for copy (disclosure travels with the numbers)
+  window._qoData = { addr, arv, repairs, mao, lao, tier, picks, disclosure };
 }
 /* 📞 LIVE CALL from Quick Offer: opens the prep card with the comps address
    + ARV + repairs as URL params. Reads the live fields at click time, so a
@@ -8873,7 +9644,8 @@ function openLiveCallFromComps(){
 function copyQuickOffer(){
   const d = window._qoData;
   if(!d) return;
-  const text = `QUICK OFFER — ${d.addr}\nARV: $${d.arv.toLocaleString()} (${d.picks} comps)\nRepairs: $${d.repairs.toLocaleString()}\nMAO (ceiling): $${d.mao.toLocaleString()}${d.tier ? ' @ ' + d.tier : ''}\nLAO (open): $${d.lao.toLocaleString()}\nFormula: (ARV − repairs) × tier = MAO; LAO = MAO × 70%`;
+  const disclosure = d.disclosure || ((typeof compScreenDisclosure === 'function') ? compScreenDisclosure() : '');
+  const text = `QUICK OFFER — ${d.addr}${disclosure ? '\n' + disclosure : ''}\n${disclosure || 'ARV'}: $${d.arv.toLocaleString()} (${d.picks} comps)\nRepairs: $${d.repairs.toLocaleString()}\nMAO (ceiling): $${d.mao.toLocaleString()}${d.tier ? ' @ ' + d.tier : ''}${disclosure ? ' — ' + disclosure : ''}\nLAO (open): $${d.lao.toLocaleString()}${disclosure ? ' — ' + disclosure : ''}\nFormula: (ARV − repairs) × tier = MAO; LAO = MAO × 70%`;
   navigator.clipboard.writeText(text).then(()=>{
     const btn = document.getElementById('qoCopyBtn');
     if(btn){ const orig = btn.textContent; btn.textContent = '✓ Copied!'; setTimeout(()=>{ btn.textContent = orig; }, 1500); }
@@ -8905,13 +9677,13 @@ function renderCompOfferLine(arv, mao, lao){
       + '<div style="font-size:11px;color:var(--text);white-space:nowrap">' + money(v) + '</div></div></div>';
   };
   box.innerHTML = '<div style="background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 14px 8px">'
-    + '<div style="font-size:12px;color:var(--muted);margin-bottom:16px">📏 <strong style="color:var(--text)">Offer number line</strong> — open at LAO, target the midpoint, never above MAO. ARV is the ceiling of value, not an offer.</div>'
+    + '<div style="font-size:12px;color:var(--muted);margin-bottom:16px">📏 <strong style="color:var(--text)">Offer number line</strong> — open at LAO, target the midpoint, never above MAO. ARV is the ceiling of value, not an offer.' + (((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? ' <strong style="color:#ffcc66">' + compScreenDisclosure() + '</strong>' : '') + '</div>'
     + '<div style="position:relative;height:6px;background:var(--line);border-radius:3px;margin:0 6px 78px">'
     + '<div style="position:absolute;left:0;width:' + pct(mao).toFixed(1) + '%;top:0;bottom:0;background:var(--green);opacity:.45;border-radius:3px"></div>'
     + marker(lao, 'LAO · open', 'var(--green)', 0)
     + marker(mid, 'TARGET', 'var(--blue)', 1)
     + marker(mao, 'MAO · ceiling', 'var(--text)', 0)
-    + marker(arv, 'ARV', 'var(--muted)', 1)
+    + marker(arv, ((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? compScreenDisclosure() : 'ARV', 'var(--muted)', 1)
     + '</div></div>';
 }
 function renderCompPayoff(mao, lao){
@@ -8937,7 +9709,7 @@ function renderCompPayoff(mao, lao){
       + warn + '</div>';
     return;
   }
-  box.innerHTML = '<div style="' + okStyle + '">💰 <strong>Seller payoff — balance unknown.</strong> No mortgage balance on record — confirm the payoff with the seller before offering. Gross offers (before any payoff): <strong>' + money(lao) + ' at LAO</strong> · <strong>' + money(mao) + ' at MAO</strong>.</div>';
+  box.innerHTML = '<div style="' + okStyle + '">💰 <strong>Seller payoff — balance unknown.</strong> No mortgage balance on record — confirm the payoff with the seller before offering. Gross offers (before any payoff): <strong>' + money(lao) + ' at LAO</strong> · <strong>' + money(mao) + ' at MAO</strong>.' + (((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? '<br><strong style="color:#ffcc66">' + compScreenDisclosure() + '</strong>' : '') + '</div>';
 }
 /* Rejected comps + why (Nov 28, 2026 — OfferX parity): the feed's
    excluded sales (distressed / non-arm's-length / nominal / outliers)
@@ -9121,10 +9893,11 @@ function calcComp(){
   const tier = compTier(arv);
   const mao = Math.round((arv-rep)*tier);
   const lao = Math.round(mao*.70);
-  el.innerHTML = `<div class="cards">
-    <div class="card"><div class="num">$${mao.toLocaleString()}</div><div class="lbl">MAO (ceiling)</div><div class="sub">${(tier*100).toFixed(1)}% tier</div></div>
-    <div class="card"><div class="num" style="color:var(--green)">$${lao.toLocaleString()}</div><div class="lbl">LAO (opening)</div><div class="sub">70% of MAO</div></div>
-    <div class="card"><div class="num" style="color:var(--blue)">$${(mao-lao).toLocaleString()}</div><div class="lbl">Negotiation Room</div></div>
+  const _disc = (typeof compScreenDisclosure === 'function') ? compScreenDisclosure() : '';
+  el.innerHTML = ((_disc && typeof compScreenDisclosureHtml === 'function') ? compScreenDisclosureHtml() : '') + `<div class="cards">
+    <div class="card"><div class="num">$${mao.toLocaleString()}</div><div class="lbl">MAO (ceiling)</div><div class="sub">${(tier*100).toFixed(1)}% tier${_disc ? '<br>' + _disc : ''}</div></div>
+    <div class="card"><div class="num" style="color:var(--green)">$${lao.toLocaleString()}</div><div class="lbl">LAO (opening)</div><div class="sub">70% of MAO${_disc ? '<br>' + _disc : ''}</div></div>
+    <div class="card"><div class="num" style="color:var(--blue)">$${(mao-lao).toLocaleString()}</div><div class="lbl">Negotiation Room</div>${_disc ? '<div class="sub">' + _disc + '</div>' : ''}</div>
   </div>`;
   renderCompOfferLine(arv, mao, lao);
   renderCompPayoff(mao, lao);
@@ -9136,10 +9909,10 @@ function calcComp(){
   // ⚡ Quick Offer: refresh the summary card live
   if(typeof updateQuickOfferResult === 'function') updateQuickOfferResult();
 }
-/* ---- Verified comps on the Comps page: driven by the typed address.
-   Comp rows are recorded closed sales, so status is Sold and source is
-   Public Record; the feeds supply no DOM, so DOM renders as — (never
-   invented). ---- */
+/* ---- Comparable sales on the Comps page: driven by the typed
+   address. Status/source render per-row from sale evidence
+   (compRowEvidenceLabel) — unverified rows never read Sold or
+   Public Record; DOM renders as — (never invented). ---- */
 /* ---- Comp correctness gates: a pick is a filter-best row only. Excluded
    (upper-pocket / as-is anchor / arm's-length-unverified) rows are display
    only and can never enter the average, the count, or the offer math. ---- */
@@ -9207,7 +9980,7 @@ function renderCompWarnBar(){
   if(_div.diverges && !_canon){
     parts.push('<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:8px;padding:10px;font-size:13px;font-weight:700;color:#ff8080">Price average and $/sqft methods disagree — do not lock a number until reconciled. (Picks average $' + _div.avg.toLocaleString() + ' vs $/sqft method $' + _div.ppsfVal.toLocaleString() + ' — both context, neither is ARV.)</div>');
   } else if(_div.diverges && _canon){
-    parts.push('<div style="background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px;color:var(--muted)">Canonical ARV $' + _canon.toLocaleString() + ' stands. Picks average $' + _div.avg.toLocaleString() + ' and $/sqft method $' + _div.ppsfVal.toLocaleString() + ' are context only, NOT ARV.</div>');
+    parts.push('<div style="background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px;color:var(--muted)">Canonical ARV $' + _canon.toLocaleString() + ' stands. Picks average $' + _div.avg.toLocaleString() + ' and $/sqft method $' + _div.ppsfVal.toLocaleString() + ' are context only, NOT ARV.' + (((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? ' <strong style="color:#ffcc66">' + compScreenDisclosure() + '</strong>' : '') + '</div>');
   }
   bar.innerHTML = parts.join('');
 }
@@ -9233,6 +10006,153 @@ function compSolidArv(){
    rows with a one-line reason each, composed from REAL row data only — never
    invented. This is the suggested starting point; the pick bar below reflects
    the actual picks. */
+
+/* 0033-r3 PREMIUM COMPS UX COMPLETION — side-by-side subject vs
+   selected comps + condition/adjustment transparency. DISPLAY ONLY:
+   reads current picks/audit rows, never feeds ARV/MAO/LAO, formulas
+   and thresholds locked, goldens untouched. Anything a record does
+   not carry renders "unavailable" — no condition, adjustment
+   breakdown, source or verification is ever invented. */
+function compConditionLabel(r, isSubject){
+  r = r || {};
+  const c = r.condition || r.conditionNotes || r.propertyCondition || '';
+  if(c) return String(c);
+  if(isSubject){
+    if(r.repairs != null) return (r.conditionKnown
+      ? 'Repairs $' + Number(r.repairs).toLocaleString() + ' (confirmed on page)'
+      : 'Repairs $' + Number(r.repairs).toLocaleString() + ' standard assumption — condition not confirmed, not evidence');
+    return 'Condition unavailable — not confirmed on page';
+  }
+  return 'Condition unavailable — not in comp record; no condition adjustment invented';
+}
+function compAdjustmentLabel(r){
+  r = r || {};
+  if(r.amount == null) return 'Sale price unavailable — no adjustment computed';
+  if(r.adjustedAmount == null) return 'No adjusted price in record — unadjusted sale price shown; no adjustment invented';
+  const delta = Math.round(Number(r.adjustedAmount) - Number(r.amount));
+  const signed = v => (v > 0 ? '+' : v < 0 ? '−' : '') + '$' + Math.abs(v).toLocaleString();
+  if(delta === 0) return 'Adjusted = sale price (Δ $0)';
+  let out = 'Δ ' + signed(delta) + ' → adjusted $' + Number(r.adjustedAmount).toLocaleString();
+  if(r.sqftAdjustment != null && Number(r.sqftAdjustment) !== 0){
+    out += ' · sqft adj ' + signed(Math.round(Number(r.sqftAdjustment)));
+    const rest = delta - Math.round(Number(r.sqftAdjustment));
+    out += rest !== 0 ? ' · remaining Δ ' + signed(rest) + ' — breakdown unavailable in record'
+                      : ' · fully explained by sqft adjustment';
+  } else out += ' · adjustment breakdown unavailable in record — adjusted total only';
+  return out;
+}
+function compSideBySideSubject(){
+  const prop = (typeof compDetailData !== 'undefined' && compDetailData && compDetailData.property) || {};
+  const repEl = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('compRepairs') : null;
+  return {
+    address: (typeof compLoadedAddr !== 'undefined' && compLoadedAddr) || prop.address || 'Subject property',
+    beds: (typeof compSubjectBeds !== 'undefined' && compSubjectBeds != null) ? compSubjectBeds : (prop.beds != null ? prop.beds : null),
+    baths: (typeof compSubjectBaths !== 'undefined' && compSubjectBaths != null) ? compSubjectBaths : (prop.baths != null ? prop.baths : null),
+    sqft: (typeof compSubjectSqft !== 'undefined' && compSubjectSqft) ? compSubjectSqft : (prop.sqft || null),
+    yearBuilt: prop.yearBuilt || null,
+    condition: prop.condition || '',
+    repairs: (typeof compRepairsValue === 'function') ? compRepairsValue() : null,
+    conditionKnown: !!(repEl && repEl.dataset && repEl.dataset.conditionSet === '1')
+  };
+}
+function compSideBySideRows(){
+  const picked = (typeof compPickedRows === 'function') ? compPickedRows() : [];
+  if(picked.length) return picked;
+  const best = (typeof compRows !== 'undefined' ? compRows : []).filter(r => (!r.kind || r.kind === 'best') && r.amount != null).slice(0, 3);
+  if(best.length) return best;
+  return (typeof compAuditTrail !== 'undefined' && compAuditTrail && compAuditTrail.selected) ? compAuditTrail.selected : [];
+}
+function compSideBySideHtml(rowsOpt, subjectOpt, opts){
+  const rows = Array.isArray(rowsOpt) ? rowsOpt : compSideBySideRows();
+  const subj = subjectOpt || compSideBySideSubject();
+  if(!rows.length) return '<div class="comp-sbs-empty" style="font-size:12px;color:var(--muted);margin-top:10px">Side-by-side comparison: no selected comps yet — pick comps above and the subject-vs-selected table appears here. Nothing invented.</div>';
+  const money = v => (v != null && Number(v) > 0) ? '$' + Number(v).toLocaleString() : 'unavailable';
+  const num = v => (v != null && v !== '') ? String(v) : 'unavailable';
+  const deltaSqft = r => (subj.sqft && r.sqft)
+    ? Number(r.sqft).toLocaleString() + ' sqft (' + (Number(r.sqft) - Number(subj.sqft) >= 0 ? '+' : '−')
+      + Math.abs(Number(r.sqft) - Number(subj.sqft)).toLocaleString() + ' vs subject)'
+    : (r.sqft ? Number(r.sqft).toLocaleString() + ' sqft' : 'sqft unavailable');
+  const evidence = r => {
+    if(typeof compRowEvidenceLabel === 'function'){ const e = compRowEvidenceLabel(r); return e.status + ' · ' + e.source; }
+    return (r.verificationStatus || 'Verification unavailable — unverified') + ' · source: ' + (r.source || 'unavailable');
+  };
+  const why = r => r.reason
+    || ((r.guardReasons && r.guardReasons.length) ? 'Guard: ' + r.guardReasons.join('; ') : '')
+    || ((r.deviations && r.deviations.length) ? r.deviations.join('; ') : '')
+    || (r.solidExact ? 'Solid exact bed/bath match' : r.exactMatch ? 'Exact bed/bath match' : 'Selected in current picks — reason not recorded');
+  const line = (label, subjVal, fn) => '<tr><td>' + label + '</td><td><b>' + esc(subjVal) + '</b></td>'
+    + rows.map(r => '<td>' + esc(fn(r)) + '</td>').join('') + '</tr>';
+  const disc = (typeof compScreenDisclosure === 'function') ? compScreenDisclosure() : '';
+  return '<div class="comp-sbs-wrap" role="region" aria-label="Side-by-side subject versus selected comparables">'
+    + '<table class="comp-sbs" style="min-width:640px;width:100%;border-collapse:collapse;font-size:12px"><thead><tr>'
+    + '<th>Side-by-side</th><th>🏠 Subject<br>' + esc(subj.address || 'Subject property') + '</th>'
+    + rows.map((r, i) => '<th>⭐ Selected #' + (i + 1) + '<br>' + esc(r.address || 'address unavailable') + '</th>').join('')
+    + '</tr></thead><tbody>'
+    + line('Sale price', '— (subject)', r => money(r.amount))
+    + line('Adjusted price', '—', r => r.adjustedAmount != null ? money(r.adjustedAmount) : 'unavailable — unadjusted shown')
+    + line('Adjustment', '—', r => compAdjustmentLabel(r))
+    + line('$/sqft', '—', r => r.ppsf ? '$' + Number(r.ppsf).toLocaleString() : (r.amount && r.sqft ? '$' + Math.round(r.amount / r.sqft).toLocaleString() + ' (computed from sale price/sqft)' : 'unavailable'))
+    + line('Sale date', '—', r => r.date ? ((typeof fmtDate === 'function') ? fmtDate(r.date) : String(r.date)) : 'unavailable')
+    + line('Distance', '—', r => r.distance != null ? Number(r.distance).toFixed(2) + ' mi' : 'unavailable')
+    + line('Beds', num(subj.beds), r => num(r.beds))
+    + line('Baths', num(subj.baths), r => num(r.baths))
+    + line('Sqft', subj.sqft ? Number(subj.sqft).toLocaleString() + ' sqft' : 'sqft unavailable', deltaSqft)
+    + line('Year built', num(subj.yearBuilt), r => num(r.yearBuilt))
+    + line('Condition', compConditionLabel(subj, true), r => compConditionLabel(r, false))
+    + line('Source / verification', 'Subject record as loaded', evidence)
+    + line('Why selected', '—', why)
+    + '</tbody></table></div>'
+    + ((typeof compFactorBreakdownHtml === 'function')
+        ? '<div class="comp-sbs-factors" style="margin-top:10px;min-width:0;overflow-wrap:anywhere">'
+          + '<div style="font-weight:800;font-size:13px">12-factor explanation — selected comps</div>'
+          + rows.map((r, i) => '<div style="margin-top:8px;min-width:0;overflow-wrap:anywhere">'
+              + '<div style="font-weight:700;font-size:12px">⭐ Selected #' + (i + 1) + ' '
+              + esc(r.address || 'address unavailable') + '</div>'
+              + compFactorBreakdownHtml(r, opts) + '</div>').join('')
+          + '</div>' : '')
+    + '<div style="font-size:11px;color:var(--muted);margin-top:6px">Side-by-side is display-only transparency — it does not change canonical ARV/MAO/LAO.'
+    + (disc ? ' <b>' + esc(disc) + '</b>' : '') + ' Scroll sideways on phone; first column stays pinned.</div>';
+}
+/* Self-audit summary (parallel assets/comps-self-audit.js): rendered
+   ONLY if that module is actually loaded and exposes a summary —
+   absent module = no panel, nothing invented. */
+function compSelfAuditSummaryHtml(){
+  try{
+    const g = (typeof window !== 'undefined') ? window : {};
+    const mod = g.CompsSelfAudit;
+    if(mod && typeof mod.summaryHtml === 'function'){
+      const out = mod.summaryHtml((typeof compAuditTrail !== 'undefined') ? compAuditTrail : null);
+      return out ? '<div class="comp-self-audit" style="margin-top:10px">' + out + '</div>' : '';
+    }
+    if(!mod || typeof mod.auditCompSelection !== 'function') return '';
+    const trail = (typeof compAuditTrail !== 'undefined') ? compAuditTrail : null;
+    if(!trail || (!trail.selected.length && !trail.rejected.length)) return '';
+    /* Audit rows carry amount; self-audit normalizeComp reads price. */
+    const mapRow = r => Object.assign({}, r, { price: (r.price != null ? r.price : r.amount),
+      verified: (typeof compAuditSaleEvidence === 'function') ? !!compAuditSaleEvidence(r).verified : r.verified === true });
+    const subj = compSideBySideSubject();
+    const audit = mod.auditCompSelection({ subject: subj,
+      selected: trail.selected.map(mapRow), rejected: trail.rejected.map(mapRow) });
+    const flags = audit.flags || [];
+    const lines = (audit.explanation && audit.explanation.summaryLines) || [];
+    const cap = (arr, n, label) => arr.slice(0, n).map(x => '<li>' + esc(x) + '</li>').join('')
+      + (arr.length > n ? '<li>…and ' + (arr.length - n) + ' more ' + label + ' (full trail above)</li>' : '');
+    return '<div class="comp-self-audit" style="margin-top:10px;border:1px solid rgba(127,127,127,.35);border-radius:12px;padding:12px">'
+      + '<div style="font-weight:900;font-size:14px">🔎 Comps self-audit summary</div>'
+      + '<div style="font-size:12px;opacity:.9;margin-top:2px">Verdict: <b>' + esc(audit.verdict || 'unavailable') + '</b>'
+      + ' · ' + audit.selectedCount + ' selected / ' + audit.rejectedCount + ' rejected'
+      + ' · evidence completeness ' + (audit.evidenceCompletenessPct != null ? audit.evidenceCompletenessPct + '%' : 'unavailable')
+      + ' · flags: ' + ((audit.counts && audit.counts.critical) || 0) + ' critical / '
+      + ((audit.counts && audit.counts.warning) || 0) + ' warning / ' + ((audit.counts && audit.counts.info) || 0) + ' info'
+      + ' · audit-only — never changes ARV/MAO/LAO, formulas or thresholds; rule changes are proposals needing Troy approval.</div>'
+      + (flags.length ? '<ul style="margin:6px 0 0 18px;padding:0;font-size:12px">'
+          + cap(flags.map(f => '[' + f.severity + '] ' + f.code + (f.compAddress ? ' — ' + f.compAddress : '') + ': ' + f.message), 30, 'flags') + '</ul>'
+        : '<div style="font-size:12px;margin-top:6px">No self-audit flags on this selection.</div>')
+      + (lines.length ? '<div style="font-weight:800;font-size:13px;margin-top:10px">Why selected / why rejected (self-audit)</div>'
+          + '<ul style="margin:4px 0 0 18px;padding:0;font-size:12px">' + cap(lines, 30, 'explanation lines') + '</ul>' : '')
+      + '</div>';
+  }catch(e){ return ''; }
+}
 function renderCompBest3(){
   const el = document.getElementById('compBest3'); if(!el) return;
   const listed = compPassStatus();
@@ -9251,13 +10171,16 @@ function renderCompBest3(){
     if(r.distance != null) parts.push(Number(r.distance).toFixed(2) + ' mi');
     if(r.beds != null || r.baths != null) parts.push((r.beds != null ? r.beds : '—') + 'bd/' + (r.baths != null ? r.baths : '—') + 'ba');
     if(r.sqft) parts.push(Number(r.sqft).toLocaleString() + ' sqft');
-    if(r.date) parts.push('sold ' + fmtDate(r.date));
-    return parts.join(' · ') || 'recorded sale';
+    if(r.date) parts.push((((typeof compRowEvidenceLabel === 'function') && compRowEvidenceLabel(r).verified) ? 'sold ' : 'sale date ') + fmtDate(r.date)
+      + (((typeof compRowEvidenceLabel === 'function') && !compRowEvidenceLabel(r).verified) ? ' (sale evidence unverified)' : ''));
+    return parts.join(' · ') || 'comparable sale — sale evidence unverified';
   };
   const avg = Math.round(best.reduce((s,r)=>s+Number((r.adjustedAmount != null && r.adjustedAmount >= 0.5*r.amount && r.adjustedAmount <= 1.5*r.amount) ? r.adjustedAmount : r.amount),0)/best.length);
   const exactN = (compBedBathMatch && compBedBathMatch.matched != null) ? compBedBathMatch.matched : best.length;
+  const _discB = (typeof compScreenDisclosure === 'function') ? compScreenDisclosure() : '';
   let html = '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px">'
-    + '<div style="font-weight:800;font-size:13px;margin-bottom:8px">⭐ ' + (compAppraiserFallback ? ((compAppraiserFallback.closeMatch || compAppraiserFallback.subjectBedBathUnknown) ? ((compBedBathMatch && compBedBathMatch.assumedBaths) ? 'Close-match estimate — baths not on record, assumed 1 bath (shown assumed), exact-bed sales starred first, adjusted (LOW confidence)' : 'Close-match estimate — subject bed/bath unknown, adjusted, NOT exact, starred three used for the math (LOW confidence)') : 'Appraiser fallback picks — closest bed/bath, adjusted, NOT exact, starred three used for the math (LOW confidence)') : (best.length >= 3 ? 'Exact matches — starred three used for the math' : 'Exact matches found — ' + exactN + ' of 3 needed, MAO/LAO withheld')) + ((typeof compCanonicalArvValue==='function'&&compCanonicalArvValue()>0) ? ' <span style="color:var(--muted);font-weight:400;font-size:12px">· canonical ARV $' + compCanonicalArvValue().toLocaleString() + ' stands; picks average $' + avg.toLocaleString() + ' is context only, NOT ARV</span>' : ' <span style="color:var(--muted);font-weight:400;font-size:12px">· picks average (context only, NOT ARV) $' + avg.toLocaleString() + (best.length < 3 ? ' (screen only)' : '') + (listed ? ' · reference only' : '') + '</span>') + '</div>';
+    + ((_discB && typeof compScreenDisclosureHtml === 'function') ? compScreenDisclosureHtml() : '')
+    + '<div style="font-weight:800;font-size:13px;margin-bottom:8px">⭐ ' + (compAppraiserFallback ? ((compAppraiserFallback.closeMatch || compAppraiserFallback.subjectBedBathUnknown) ? ((compBedBathMatch && compBedBathMatch.assumedBaths) ? 'Close-match estimate — baths not on record, assumed 1 bath (shown assumed), exact-bed sales starred first, adjusted (LOW confidence)' : 'Close-match estimate — subject bed/bath unknown, adjusted, NOT exact, starred three used for the math (LOW confidence)') : 'Appraiser fallback picks — closest bed/bath, adjusted, NOT exact, starred three used for the math (LOW confidence)') : (best.length >= 3 ? 'Exact matches — starred three used for the math' : 'Exact matches found — ' + exactN + ' of 3 needed, MAO/LAO withheld')) + ((typeof compCanonicalArvValue==='function'&&compCanonicalArvValue()>0) ? ' <span style="color:var(--muted);font-weight:400;font-size:12px">· canonical ARV $' + compCanonicalArvValue().toLocaleString() + ' stands; picks average $' + avg.toLocaleString() + ' is context only, NOT ARV' + (_discB ? ' · ' + _discB : '') + '</span>' : ' <span style="color:var(--muted);font-weight:400;font-size:12px">· picks average (context only, NOT ARV) $' + avg.toLocaleString() + (best.length < 3 ? ' (screen only)' : '') + (listed ? ' · reference only' : '') + '</span>') + '</div>';
   best.forEach((r,n)=>{
     html += '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;padding:6px 0;border-top:1px solid var(--line)">'
       + '<span style="font-weight:800;color:var(--green)">⭐ #' + (n+1) + '</span>'
@@ -9267,6 +10190,7 @@ function renderCompBest3(){
       + '<span style="color:var(--muted);font-size:12px">' + esc(reason(r)) + (r.sqftAdjustment ? ' · sqft adj ' + (r.sqftAdjustment > 0 ? '+' : '−') + '$' + Math.abs(r.sqftAdjustment).toLocaleString() : '') + '</span>'
       + '</div>';
   });
+  if(typeof compSideBySideHtml === 'function') html += compSideBySideHtml();
   if(best.length < 3) html += '<p style="color:var(--muted);font-size:12px;margin:8px 0 0">Only ' + best.length + ' exact sale(s) starred — nothing filled in to reach 3. All comparable sales are listed below, closest first.</p>';
   html += '</div>';
   el.innerHTML = html;
@@ -9278,7 +10202,7 @@ function renderCompList(){
   renderCompMap();
   renderCompBest3();
   if(!compRows.length){
-    box.innerHTML = '<p style="color:var(--muted);font-size:13px">No verified comps loaded yet. Enter the property address above, then load verified comps — or type an ARV below to run the math manually.</p>' + compExcludedHtml();
+    box.innerHTML = '<p style="color:var(--muted);font-size:13px">No comparable sales loaded yet. Enter the property address above, then load comparable sales — or type an ARV below to run the math manually.</p>' + compExcludedHtml();
     if(bar) bar.innerHTML = '';
     return;
   }
@@ -9294,6 +10218,7 @@ function renderCompList(){
       ? '⭐ ' + starredCount + ' appraiser fallback pick(s) starred — closest bed/bath, adjusted, NOT exact; the math runs off the starred three. <span style="color:var(--muted)">Solid exact: ' + solidCount + ' · exact bed/bath only: ' + exactCount + '. Unstarred sales are context until you check Pick.</span>'
       : '⭐ ' + starredCount + ' exact match(es) starred' + (starredCount >= 3 ? ' — the math runs off the starred three.' : ' — need 3 exact matches, MAO/LAO withheld.')
         + ' <span style="color:var(--muted)">Solid exact: ' + solidCount + ' (need 3 solid) · exact bed/bath only: ' + exactCount + '. Unstarred sales are context until you check Pick — then your picks drive the math.</span>')
+    + (((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? '<div style="margin-top:6px;color:#ffcc66;font-weight:800">⚠️ ' + esc(compScreenDisclosure()) + '</div>' : '')
     + (compAppraiserFallback ? '<div style="margin-top:6px;color:#e6a200;font-weight:800">📐 ' + esc(compAppraiserFallback.label || 'Appraiser fallback — LOW confidence') + '. ARV/MAO/LAO shown to work off.</div>'
       : ((compBedBathMatch && compBedBathMatch.widened) ? '<div style="margin-top:6px;color:#e6a200;font-weight:800">📐 Appraiser estimate — widened search (' + compBedBathMatch.searchRadiusMi + ' mi / ' + compBedBathMatch.searchMonths + ' months), exact bed/bath only' + (starredCount >= 3 ? ', sqft-adjusted starred three drive ARV/MAO/LAO.' : ' — still under 3 exact, MAO/LAO withheld.') + '</div>' : ''))
     + '</div>';
@@ -9331,6 +10256,7 @@ function renderCompList(){
     else if(r.kind === 'anchor') flags.push('As-is anchor — context; pick only if you mean it');
     else if(r.kind === 'unverified') flags.push("arm's-length unverified — context; pick only if you mean it");
     else if(r.kind === 'context') flags.push(r.exactMatch ? 'Exact bed/bath but excluded — check Pick to use it anyway' : 'Not exact — check Pick to use it anyway');
+    if((typeof compRowEvidenceLabel === 'function') && !compRowEvidenceLabel(r).verified) flags.push('sale evidence unverified');
     if(r.guardReasons && r.guardReasons.length) flags.push('Guard: ' + r.guardReasons.join('; '));
     if(r.reason && !r.starred) flags.push(r.reason);
     if(r.kind === 'best' || r.starred) {
@@ -9348,13 +10274,15 @@ function renderCompList(){
       + '<td>' + (r.baths != null ? r.baths : '—') + '</td>'
       + '<td>' + (r.sqft ? Number(r.sqft).toLocaleString() : '—') + '</td>'
       + '<td>' + (r.ppsf ? '$' + Number(r.ppsf).toLocaleString() : '—') + '</td>'
-      + '<td><span class="badge red">Sold</span></td>'
-      + '<td>Public Record</td>'
+      + '<td><span class="badge ' + (((typeof compRowEvidenceLabel === 'function') ? compRowEvidenceLabel(r) : {verified:false}).verified ? 'red' : 'gray') + '">' + esc(((typeof compRowEvidenceLabel === 'function') ? compRowEvidenceLabel(r) : {status:'Unverified — status unavailable'}).status) + '</span></td>'
+      + '<td>' + esc(((typeof compRowEvidenceLabel === 'function') ? compRowEvidenceLabel(r) : {source:'Source unavailable — unverified'}).source) + '</td>'
       + '<td>—</td>'
+      + '<td style="font-size:12px">' + esc((typeof compConditionLabel === 'function') ? compConditionLabel(r, false) : 'Condition unavailable') + '</td>'
+      + '<td style="font-size:12px">' + esc((typeof compAdjustmentLabel === 'function') ? compAdjustmentLabel(r) : 'Adjustment unavailable') + '</td>'
       + '<td style="font-size:12px;color:var(--muted)">' + (flags.length ? esc(flags.join('; ')) : '—') + '</td>'
       + '</tr>';
   }).join('');
-  html += '<div class="tbl-wrap"><table><thead><tr><th>Pick</th><th>Address</th><th>Photo</th><th>Sale price</th><th>Sale date</th><th>Distance</th><th>Beds</th><th>Baths</th><th>Sqft</th><th>$/Sqft</th><th>Status</th><th>Source</th><th>DOM</th><th>Flags</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+  html += '<div class="tbl-wrap"><table><thead><tr><th>Pick</th><th>Address</th><th>Photo</th><th>Sale price</th><th>Sale date</th><th>Distance</th><th>Beds</th><th>Baths</th><th>Sqft</th><th>$/Sqft</th><th>Status</th><th>Source</th><th>DOM</th><th>Condition</th><th>Adjustment</th><th>Flags</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
   html += compExcludedHtml();
   box.innerHTML = html;
   if(bar){
@@ -9377,7 +10305,8 @@ function renderCompList(){
       const col = compConfidence === 'HIGH' ? 'var(--green)' : (compConfidence === 'MEDIUM' ? '#e6a200' : '#ff4d4d');
       conf = '<div style="font-size:12px;margin-top:6px">Confidence: <strong style="color:' + col + '">' + esc(compConfidence) + '</strong>' + (compConfidenceText ? ' <span style="color:var(--muted)">— ' + esc(compConfidenceText) + '</span>' : '') + '</div>';
     }
-    bar.innerHTML = '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px"><strong>' + picked.length + ' picked · ' + ((typeof compCanonicalArvValue==='function'&&compCanonicalArvValue()>0) ? 'Canonical ARV: $' + compCanonicalArvValue().toLocaleString() + ' · picks average $' + avg.toLocaleString() + ' (context only, NOT ARV)' : 'Picks average (context only, NOT ARV): $' + avg.toLocaleString()) + '</strong> <span style="color:var(--muted)">· avg $/sqft ' + (avgPpsf ? '$' + avgPpsf.toLocaleString() : '—') + recon + ' · avg distance ' + avgDist + ' mi</span>' + conf + '</div>';
+    const _discP = (typeof compScreenDisclosure === 'function') ? compScreenDisclosure() : '';
+    bar.innerHTML = '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px"><strong>' + picked.length + ' picked · ' + ((typeof compCanonicalArvValue==='function'&&compCanonicalArvValue()>0) ? 'Canonical ARV: $' + compCanonicalArvValue().toLocaleString() + ' · picks average $' + avg.toLocaleString() + ' (context only, NOT ARV)' : 'Picks average (context only, NOT ARV): $' + avg.toLocaleString()) + (_discP ? ' · ' + _discP : '') + '</strong> <span style="color:var(--muted)">· avg $/sqft ' + (avgPpsf ? '$' + avgPpsf.toLocaleString() : '—') + recon + ' · avg distance ' + avgDist + ' mi</span>' + conf + '</div>';
   }
 }
 /* ---- Live map on the Comps page: same Leaflet approach as the property
@@ -9465,8 +10394,12 @@ function mergeCanonicalAnchorsToMap(d){
   const have=new Set(compRows.map(r=>String(r.address||'').toLowerCase()));
   let added=0;
   anchors.forEach(a=>{ if(!a||!a.address||!(+a.amount>0))return;
-    const k=String(a.address).toLowerCase(); if(have.has(k))return; have.add(k);
-    compRows.push({address:a.address,amount:+a.amount,date:a.date||null,beds:a.beds??null,baths:a.baths??null,sqft:a.sqft||null,distance:a.distance??null,latitude:a.latitude??a.lat??null,longitude:a.longitude??a.lng??a.lon??null,exactMatch:false,starred:false,kind:'context',accuracyScore:null,solidExact:false,guardReasons:['canonical anchor — not accuracy-scored, context pin only'],reason:'canonical anchor — context only, not a selected comp',source:a.source||'canonical anchor'});
+    const k=String(a.address).toLowerCase();
+    if(have.has(k)){ const ex=compRows.find(r=>String(r.address||'').toLowerCase()===k);
+      if(ex && !ex.factorBreakdown && a.factorBreakdown){ ex.factorBreakdown=a.factorBreakdown; ex.missingFactors=a.missingFactors||ex.missingFactors; ex.evidenceClass=a.evidenceClass||ex.evidenceClass; ex.evidenceLabel=a.evidenceLabel||ex.evidenceLabel; }
+      return; }
+    have.add(k);
+    compRows.push({address:a.address,amount:+a.amount,date:a.date||null,beds:a.beds??null,baths:a.baths??null,sqft:a.sqft||null,distance:a.distance??null,latitude:a.latitude??a.lat??null,longitude:a.longitude??a.lng??a.lon??null,exactMatch:false,starred:false,kind:'context',accuracyScore:null,solidExact:false,guardReasons:['canonical anchor — not accuracy-scored, context pin only'],reason:'canonical anchor — context only, not a selected comp',source:a.source||'canonical anchor',factorBreakdown:a.factorBreakdown||null,missingFactors:a.missingFactors||null,evidenceClass:a.evidenceClass||null,evidenceLabel:a.evidenceLabel||null,subdivision:a.subdivision||null,neighborhood:a.neighborhood||null,yearBuilt:a.yearBuilt??null,lotSizeSqft:a.lotSizeSqft??null,lotAcres:a.lotAcres??null,propertyType:a.propertyType||null,style:a.style||null,condition:a.condition||null,renovated:a.renovated??null});
     added++; }); /* anchors pin for context; unscored rows NEVER become picks (2224 stale-unscored) */
   if(added){ renderCompList(); renderCompMap({fit:true}); geocodeMissingCompRows(); }
   return added;
@@ -10135,7 +11068,7 @@ function compMapDetailHtml(r, picked, exclReason){
     + fld('Lot size', r.lotSize || r.lot || null)
     + fld('$/sqft', ppsf ? '$' + Number(ppsf).toLocaleString() : null)
     + fld('Distance', r.distance != null ? Number(r.distance).toFixed(2) + ' mi' : null)
-    + fld('Status', r.status || 'Sold')
+    + fld('Status', ((typeof compRowEvidenceLabel === 'function') ? compRowEvidenceLabel(r) : {status:'Unverified — status unavailable'}).status)
     + fld('Selection', picked ? '⭐ Selected — in analysis' : (exclReason ? 'Excluded' : 'Not selected — context'))
     + fld('Accuracy',(r.accuracyScore!=null?r.accuracyScore+'/100 ('+(r.accuracyGrade||'')+')':'—'))
     + fld('Exact status', r.solidExact ? '✅ Solid exact — bed/bath + size/date/distance/outlier guards pass' : (r.exactMatch ? 'Exact bed/bath only — NOT solid' : 'Not exact'))
@@ -10143,7 +11076,7 @@ function compMapDetailHtml(r, picked, exclReason){
     + ((r.guardReasons&&r.guardReasons.length) ? '<div style="color:#ffcc66;margin-top:6px">Guard: ' + esc(r.guardReasons.join('; ')) + '</div>' : '')
     + (exclReason ? '<div style="color:#ffcc66;margin-top:6px">Why excluded: ' + esc(exclReason) + '</div>' : '')
     + (r.reason && !picked && !exclReason ? '<div style="color:#ffcc66;margin-top:6px">' + esc(r.reason) + '</div>' : '')
-    + '<div style="color:#9fc7e8;font-size:11px;margin-top:6px">Source: ' + esc(r.source || 'Public Record')
+    + '<div style="color:#9fc7e8;font-size:11px;margin-top:6px">Source: ' + esc(((typeof compRowEvidenceLabel === 'function') ? compRowEvidenceLabel(r) : {source:'Source unavailable — unverified'}).source)
     + (photo ? ' · Photo: ' + compMapPhotoBadge(compMapPhotoKind(photo)) + ' — ' + esc(photo.label || 'property photo') + (photo.capturedAt ? ' (' + esc(photo.capturedAt) + ')' : '') : ' · Photo: 🚫 Unavailable — no verified image for this house')
     + '</div>'
     + '<div class="comp-detail-actions">'
@@ -10206,7 +11139,7 @@ function renderCompMapPanel(allRows, useSeed){
   const picked0 = compPickedRows();
   const sig = [compLoadedAddr, (typeof compCurrentHouseAddr==='function'?compCurrentHouseAddr():''), useSeed, arv, compPicks.join('|'), (typeof compConfidence !== 'undefined' ? compConfidence : '') || '', (typeof compAppraiserFallback !== 'undefined' && compAppraiserFallback) ? 'fb' : '',
     (typeof compRepairsValue==='function'?compRepairsValue():30000), picked0.map(r => [r.address, r.accuracyScore, r.solidExact ? 1 : 0, (r.guardReasons || []).join(',')].join(':')).join(';'),
-    allRows.map(r => r.address + ':' + (r.latitude != null ? 1 : 0)).join(';'), (typeof compSubjectVerification!=='undefined'&&compSubjectVerification)?JSON.stringify(compSubjectVerification):'nover', (typeof compAuditTrail!=='undefined'&&compAuditTrail&&compAuditTrail.counts)?compAuditTrail.counts.selected+'/'+compAuditTrail.counts.rejected:'noaudit'].join('#'); /* 0026: gate arrival must repaint panel, snapshot sig must not swallow it */
+    allRows.map(r => r.address + ':' + (r.latitude != null ? 1 : 0)).join(';'), (typeof compSubjectVerification!=='undefined'&&compSubjectVerification)?JSON.stringify(compSubjectVerification):'nover', (typeof compAuditTrail!=='undefined'&&compAuditTrail&&compAuditTrail.counts)?compAuditTrail.counts.selected+'/'+compAuditTrail.counts.rejected+'@'+(compAuditTrail.at||'')+':'+compAuditTrail.selected.map(r=>r.id).join(',')+':'+compAuditTrail.rejected.map(r=>r.id).join(','):'noaudit'].join('#'); /* 0026: gate arrival must repaint panel, snapshot sig must not swallow it */
   if(sig === compMapPanelSig) return; /* geocode ticks must not flicker the panel */
   compMapPanelSig = sig;
   const money = (v)=> v > 0 ? '$' + Math.round(v).toLocaleString() : '—';
@@ -10248,19 +11181,19 @@ function renderCompMapPanel(allRows, useSeed){
   let html = '<div class="cmp-h">Subject property</div>'
     + compMapPhotoThumbHtml(sPhoto, subjAddr, { wrapClass:'cpm-subject-wrap' })
     + '<div style="font-weight:800;margin-top:8px">' + esc(subjAddr || 'No subject loaded yet') + '</div>'
-    + '<div style="font-size:13px;color:#c7dcf5">Value / ARV: <b style="color:#fff">' + money(arv) + '</b>'
+    + '<div style="font-size:13px;color:#c7dcf5">' + esc(((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? compScreenDisclosure() : 'Value / ARV') + ': <b style="color:#fff">' + money(arv) + '</b>'
     + ' · ' + (sBeds != null ? sBeds : '—') + 'bd / ' + (sBaths != null ? sBaths : '—') + 'ba'
     + (sSqft ? ' · ' + Number(sSqft).toLocaleString() + ' sqft' : '')
-    + '<br>Underwriting: ' + (compPassStatus() ? '⛔ PASS — listed, reference only' : (canonical > 0 ? (panelSolid ? 'canonical ARV stands — SOLID, gate PASS' : ((typeof compSubjectVerification!=='undefined'&&compSubjectVerification&&compSubjectVerification.verdict&&compSubjectVerification.verdict!=='PASS') ? 'subject verification '+compSubjectVerification.verdict+' — screen only, not approved' : 'canonical screen ARV — REVIEW, not approved')) : (picked.length >= 3 ? 'your picks drive the math' : 'need 3 selected comps or canonical ARV')))
+    + '<br>Underwriting: ' + (compPassStatus() ? '⛔ PASS — listed, reference only' : (canonical > 0 ? (panelSolid ? (((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? compScreenDisclosure() + ' · SOLID (comp quality only) — Not Approved, gate PASS' : 'canonical ARV stands — SOLID, gate PASS') : ((typeof compSubjectVerification!=='undefined'&&compSubjectVerification&&compSubjectVerification.verdict&&compSubjectVerification.verdict!=='PASS') ? 'subject verification '+compSubjectVerification.verdict+' — screen only, not approved' : 'canonical screen ARV — REVIEW, not approved')) : (picked.length >= 3 ? 'your picks drive the math' : 'need 3 selected comps or canonical ARV')))
     + '<br>Comparable sales available: <b style="color:#fff">' + allRows.length + '</b></div>'
     + '<div class="cmp-kpis">'
     + '<div class="cmp-kpi"><small>' + esc(arvLabel) + '</small><b>' + money(arv) + '</b></div>'
-    + '<div class="cmp-kpi"><small>MAO · ' + money(repairs) + ' repairs · ' + (compTier(arv)*100).toFixed(1) + '% tier</small><b>' + (maoReady ? money(mao) : '—') + '</b></div>'
-    + '<div class="cmp-kpi"><small>LAO</small><b>' + (maoReady ? money(mao * 0.70) : '—') + '</b></div>'
+    + '<div class="cmp-kpi"><small>' + esc(typeof compMaoApprovalLabel==='function' ? compMaoApprovalLabel(panelSolid) : 'Screen MAO (not approved)') + ' · ' + money(repairs) + ' repairs · ' + (compTier(arv)*100).toFixed(1) + '% tier</small><b>' + (maoReady ? money(mao) : '—') + '</b></div>'
+    + '<div class="cmp-kpi"><small>' + esc((typeof compLaoApprovalLabel === 'function') ? compLaoApprovalLabel(panelSolid) : (arvLabel === 'Approved ARV' ? 'Approved LAO' : 'Screen LAO (not approved)')) + '</small><b>' + (maoReady ? money(mao * 0.70) : '—') + '</b></div>'
     + '<div class="cmp-kpi"><small>Comp confidence</small><b>' + esc(compConfidence || '—') + '</b></div>'
     + '</div>'
     + (canonNotePanel ? '<div style="color:#ffcc66;font-size:13px;margin-top:8px;font-weight:800">⚠️ ' + esc(canonNotePanel) + '</div>' : '')
-    + '<div class="cmp-sub">Selected comps: <b style="color:#fff">' + picked.length + '</b> · Selected adjusted average: <b style="color:#fff">' + money(avg) + '</b> · Range: <b style="color:#fff">' + range + '</b>' + (arv > 0 ? '<br>ARV basis: ' + esc((typeof compHeadlineArv!=='undefined' && compHeadlineArv > 0) ? 'established headline lock (selected average is context)' : (solidArv ? solidArv.method + ' — ARV reconciles to selected comps' : 'canonical weighted-p40 reconciliation (selected average is context, not ARV)')) : '')
+    + '<div class="cmp-sub">Selected comps: <b style="color:#fff">' + picked.length + '</b> · Selected adjusted average: <b style="color:#fff">' + money(avg) + '</b> · Range: <b style="color:#fff">' + range + '</b>' + (arv > 0 ? '<br>ARV basis: ' + esc((typeof compHeadlineArv!=='undefined' && compHeadlineArv > 0) ? 'established headline lock (selected average is context)' : (solidArv ? solidArv.method + ' — ARV reconciles to selected comps' : 'canonical weighted-p40 reconciliation (selected average is context, not ARV)')) + (((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? ' · ' + compScreenDisclosure() : '') : '')
     + (typeof compAccuracyHtml==='function'?compAccuracyHtml(picked):'')
     + (maoReady ? '' : '<br>MAO / LAO withheld until ARV is supported.')
     + (missing.length ? '<br><span style="color:#ffcc66">⚠️ ' + esc(missing.join(' · ')) + '</span>' : '')
@@ -10277,7 +11210,7 @@ function renderCompMapPanel(allRows, useSeed){
       + '<div style="flex:1;min-width:0;font-size:12px;line-height:1.45">'
       + '<b style="font-size:14px">' + money(r.amount) + '</b> ' + (isPicked ? '<span style="color:#22d3ee;font-weight:900">⭐ Selected</span>' : (excl ? '<span style="color:#ffcc66;font-weight:800">Excluded</span>' : '<span style="color:#9fc7e8">Context</span>'))
       + '<br><span style="font-weight:700">' + esc(r.address || '') + '</span>'
-      + '<br><span style="color:#9fc7e8">' + (r.date ? 'sold ' + fmtDate(r.date) : 'sold date —')
+      + '<br><span style="color:#9fc7e8">' + (r.date ? ((((typeof compRowEvidenceLabel === 'function') && compRowEvidenceLabel(r).verified) ? 'sold ' : 'sale date ') + fmtDate(r.date) + (((typeof compRowEvidenceLabel === 'function') && !compRowEvidenceLabel(r).verified) ? ' (sale evidence unverified)' : '')) : 'sale date —')
       + (r.sqft ? ' · ' + Number(r.sqft).toLocaleString() + ' sqft' : '')
       + (r.distance != null ? ' · ' + Number(r.distance).toFixed(2) + ' mi' : '')
       + (ppsf ? ' · $' + Number(ppsf).toLocaleString() + '/sqft' : '') + '</span>'
@@ -10701,6 +11634,7 @@ function compAccuracyHtml(picked){
     if(compSubjectVerification&&compSubjectVerification.verdict!=='PASS')whyNotSolid.push('subject verification '+compSubjectVerification.verdict+' — '+(compSubjectVerification.reasons||[]).join('; '));
     county.reasons.forEach(r=>whyNotSolid.push('county: '+r));
     if(!solid&&!whyNotSolid.length)whyNotSolid.push('solid gate not met: '+rows.length+' picked, '+rows.filter(r=>r.solidExact).length+' solid exact, spread '+spreadPct+'%');
+    if(solid&&(typeof compScreenDisclosure==='function')&&compScreenDisclosure())whyNotSolid.push('sale evidence unverified — fewer than 3 evidence-verified selected sales in audit; SOLID is comp quality only, not Approved');
     const gates=[['Subject',!compSubjectVerification||compSubjectVerification.verdict==='PASS'],['Exact',rows.every(r=>r.exactMatch)],['Size/date/dist',!guardReasons.length],['County',county.ok],['Solid 3',solid]];
     const sig=(compLoadedAddr||'')+'|'+rows.map(r=>r.address).join(',')+'|'+score;
     let learnCount=0;
@@ -10713,10 +11647,11 @@ function compAccuracyHtml(picked){
       }
       learnCount=JSON.parse(localStorage.getItem('ccCompAccuracyLearningV1')||'[]').length;
     }catch(e2){}
-    return '<br>Accuracy: <b style="color:'+(solid?'#34d399':'#ffcc66')+'">'+score+'/100 '+(solid?'SOLID':'NOT SOLID')+'</b> · '+gates.map(g=>(g[1]?'✓ ':'✗ ')+g[0]).join(' · ')
-      +(!solid&&whyNotSolid.length?'<br>Why not solid: '+esc([...new Set(whyNotSolid)].join('; ')):'')
+    const _discAcc = (typeof compScreenDisclosure === 'function') ? compScreenDisclosure() : '';
+    return '<br>Accuracy: <b style="color:'+(solid&&!_discAcc?'#34d399':'#ffcc66')+'">'+score+'/100 '+(solid?(_discAcc?'SOLID (comp quality only) — Not Approved — supporting sale evidence unverified':'SOLID'):'NOT SOLID')+'</b>'+(_discAcc?' · <b style="color:#ffcc66">'+esc(_discAcc)+'</b>':'')+' · '+gates.map(g=>(g[1]?'✓ ':'✗ ')+g[0]).join(' · ')
+      +((!solid||(typeof compScreenDisclosure==='function'&&compScreenDisclosure()))&&whyNotSolid.length?'<br>'+(solid?'Why not Approved: ':'Why not solid: ')+esc([...new Set(whyNotSolid)].join('; ')):'')
       +(county.reasons.length?'<br>County cross-check: '+esc(county.reasons.join('; ')):'')
-      +(typeof compVerificationHtml==='function'?compVerificationHtml():'')
+      +(typeof compVerificationHtml==='function'?compVerificationHtml(solid):'')
       +' · Monitor on · Learning records: '+learnCount+' (record-only, formulas never auto-change)';
   }catch(e){return '<br>Accuracy: <b style="color:#ffcc66">NOT SOLID</b><br>Why not solid: accuracy check failed to render for this set — reload comps';}
 }
@@ -10728,7 +11663,10 @@ function toggleCompPick(i){
   if(at >= 0) compPicks.splice(at, 1); else compPicks.push(r.address);
   try{const learn=JSON.parse(localStorage.getItem('ccCompAccuracyLearningV1')||'[]');learn.push({at:new Date().toISOString(),addr:compLoadedAddr,comp:r.address,action:at>=0?'troy-unpicked':'troy-picked',engineSolid:!!r.solidExact,accuracyScore:r.accuracyScore!=null?r.accuracyScore:null});localStorage.setItem('ccCompAccuracyLearningV1',JSON.stringify(learn.slice(-200)));}catch(e){}
   const avg = compPickAvg();
-  compExact3Stampable = compPickedCount() >= 3;
+  /* B2: Troy toggling any 3 picks asserts no exact3 — stampable
+     only when >=3 picked/audit-selected sales are evidence-verified. */
+  compExact3Stampable = compPickedCount() >= 3
+    && ((typeof compExact3EvidenceAssertable === 'function') && compExact3EvidenceAssertable());
   const arvEl = document.getElementById('compARV');
   if(compHeadlineArv>0 && arvEl) arvEl.value = compHeadlineArv; /* canonical stands; picks avg = context only */
   else if(compCanonicalArv>0 && arvEl) arvEl.value = compCanonicalArv;
@@ -11179,11 +12117,15 @@ function geminiCacheGet(addr, repairs){
     if(!raw) return null;
     const c = JSON.parse(raw);
     if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-5') || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical poison never serves */
+    /* B2: legacy stampable cache with <3 evidence-verified selected
+       sales never serves as exact3 (troy-edit/2224-seed excepted). */
+    if(typeof compGeminiPayloadEvidenceOk === 'function' && !compGeminiPayloadEvidenceOk(addr, c.d)) return null;
     return c;
   }catch(e){ return null; }
 }
 function geminiCacheSet(addr, repairs, d, fallback){
   if(!d || d.status !== 'ok' || !(+d.arv > 0) || d.stampable !== true) return; /* P0 withheld/thin/pool never caches */
+  if(typeof compGeminiPayloadEvidenceOk === 'function' && !compGeminiPayloadEvidenceOk(addr, d)) return; /* B2 unverified stampable never caches */
   try{ const k=geminiCacheKey(addr, repairs); if(localStorage.getItem(k)) return; /* first same-day wins */
     localStorage.setItem(k, JSON.stringify({ ts: Date.now(), d: d, fallback: !!fallback })); }catch(e){}
 }
@@ -11201,10 +12143,28 @@ async function runGeminiComps(){
       kind: r.kind || null,
       distressed: !!(r.distressed || (r.kind && r.kind !== 'best' && r.kind !== 'exact')),
       adjustedAmount: r.adjustedAmount != null ? r.adjustedAmount : null,
+      /* B2: carry sale-evidence fields so fed rows can pass/fail the
+         audit on evidence, not on stripped shapes. */
+      soldStatus: r.soldStatus || r.saleStatus || r.status || null,
+      source: r.source || null,
+      sourceRef: r.sourceRef || r.sourceRecordId || r.recordId || r.deedRef || null,
+      sourceUrl: r.sourceUrl || null,
+      /* Task B: factor fields survive the feed so the server
+         12-factor explanation can show them; cleanSale stores
+         condition as conditionText — selection unchanged. */
+      subdivision: r.subdivision || null, neighborhood: r.neighborhood || null,
+      yearBuilt: r.yearBuilt != null ? r.yearBuilt : (r.year_built != null ? r.year_built : null),
+      lotSizeSqft: r.lotSizeSqft != null ? r.lotSizeSqft : (r.lotSqft != null ? r.lotSqft : (r.lotSize != null ? r.lotSize : null)),
+      lotAcres: r.lotAcres != null ? r.lotAcres : (r.acres != null ? r.acres : null),
+      propertyType: r.propertyType || null, style: r.style || null,
+      condition: r.conditionText || r.condition || null,
+      renovated: r.renovated === true ? true : (r.renovated === false ? false : null),
+      units: r.units != null ? r.units : null,
+      valueKind: r.valueKind || r.recordType || r.amountKind || null,
       reason: r.reason || null }));
   if(!addr){ box.innerHTML = ''; return; }
   /* ALWAYS-NUMBERS FALLBACK (Troy, Dec 9 + Dec 12, 2026 — 5611
-     Stantonsburg Rd): verified feed returned NO sales (Realie cap /
+     Stantonsburg Rd): comp feed returned NO sales (Realie cap /
      no record / thin). Gemini live-search read still fires with the
      address alone — server grounding mode — labeled LOW-confidence
      fallback. Never blank ARV/MAO/LAO. */
@@ -11239,8 +12199,14 @@ async function runGeminiComps(){
                 : (typeof compSubjectBaths !== 'undefined' ? compSubjectBaths : null),
               sqft: compSubjectSqft, isLot: !!compSubjectIsLot,
               apn: (compDetailData && compDetailData.property && compDetailData.property.apn) || null,
-              county: (compDetailData && compDetailData.property && compDetailData.property.county) || null },
-            sales: sales, repairs: geminiRepairs, budgetMs: 14000, systemArv: arvNow, systemArvProvenance: (window.PropertyIntelligence&&window.PropertyIntelligence.seedHeadline&&window.PropertyIntelligence.seedHeadline(addr))?'seed-exact3':(compExact3Stampable?'exact3':null),
+              county: (compDetailData && compDetailData.property && compDetailData.property.county) || null,
+              subdivision: (compDetailData && compDetailData.property && compDetailData.property.subdivision) || null,
+              neighborhood: (compDetailData && compDetailData.property && compDetailData.property.neighborhood) || null,
+              lotSizeSqft: (compDetailData && compDetailData.property && (compDetailData.property.lotSizeSqft != null ? compDetailData.property.lotSizeSqft : compDetailData.property.lotSqft)) || null,
+              lotAcres: (compDetailData && compDetailData.property && compDetailData.property.lotAcres) || null,
+              style: (compDetailData && compDetailData.property && compDetailData.property.style) || null,
+              conditionText: (compDetailData && compDetailData.property && (compDetailData.property.conditionText || compDetailData.property.condition)) || null },
+            sales: sales, repairs: geminiRepairs, budgetMs: 14000, systemArv: arvNow, systemArvProvenance: (typeof compHeadlineAssertionProvenance === 'function') ? compHeadlineAssertionProvenance(addr, arvNow) : null, /* B2: stampable/legacy alone asserts no exact3 */
           }),
         }, 16000).then(r => r.json().catch(() => null)); /* round4 serial budget */
         /* Dec 12 Carolyn blank: retry ONCE automatically before error —
@@ -11250,7 +12216,7 @@ async function runGeminiComps(){
         const askT0 = Date.now();
         window._geminiFlight[flightKey] = geminiAsk()
           .then(d => (d && d.status === 'ok') ? d : (Date.now() - askT0 < 8000 ? geminiAsk() : d))
-          .catch(e => (ccIsTimeoutErr(e) || Date.now() - askT0 >= 8000) ? { status: 'error', error: 'The canonical comp read timed out — verified sales above still stand. Tap Retry to run it again.' } : geminiAsk())
+          .catch(e => (ccIsTimeoutErr(e) || Date.now() - askT0 >= 8000) ? { status: 'error', error: 'The canonical comp read timed out — comparable sales above still stand. Tap Retry to run it again.' } : geminiAsk())
           .finally(() => { delete window._geminiFlight[flightKey]; });
       }
       d = await window._geminiFlight[flightKey];
@@ -11272,6 +12238,12 @@ async function runGeminiComps(){
       return;
     }
     const money = n => (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : 'withheld'; /* never $0/negative */
+    /* 0033: canonical audit assignment — server auditTrail adopted
+       for THIS property (history merged, deduped, persisted);
+       a response without one preserves same-property history /
+       builds honestly from its anchors, never nulls a valid trail. */
+    compAuditTrail = compAuditAdopt(addr, d.auditTrail, d);
+    if(typeof compMapPanelSig !== 'undefined') compMapPanelSig = '';
     /* P0 STAMP GATE: compARV/headline writes ONLY when
        d.stampable===true (exact3/Troy). doNotStamp/thin/pool/
        close-match/headline-held reads are screen-only in the Gemini
@@ -11293,7 +12265,7 @@ async function runGeminiComps(){
       compCanonicalArv = Math.round(d.arv);
       if(d.stampable === true && !compAppraiserFallback){ /* Phase 2: fallback never stamps a lock */
         compHeadlineArv = Math.round(d.headlineArv || d.arv);
-        compSaveHeadline(addr, compHeadlineArv, d.headlineProvenance || 'exact3');
+        compSaveHeadline(addr, compHeadlineArv, d.headlineProvenance); /* 0033 Task A: no provenance on payload = no trusted headline write; never mint exact3 by default (legacy cached stampable) */
       } else if(d.headlineHeld){
         /* Round6: server-held headline must register locally or calcComp
            thin/divergence/status gates clear Quick Offer math. */
@@ -11330,7 +12302,10 @@ async function runGeminiComps(){
       + (tableAdj[String(b.address || '').toLowerCase()] != null
           ? ' <span style="color:#e6a200;font-weight:700">→ adjusted ' + money(tableAdj[String(b.address).toLowerCase()]) + ' (table)</span>'
           : (b.adjustedAmount != null ? ' <span style="color:#e6a200;font-weight:700">→ adjusted ' + money(b.adjustedAmount) + ' (Gemini)</span>' : ''))
-      + ((b.why || (b.adjustmentNotes && b.adjustmentNotes.length)) ? '<div style="color:var(--muted);font-size:12px">' + esc([b.why || '', (b.adjustmentNotes || []).join('; ')].filter(Boolean).join(' · ')) + '</div>' : '') + '</div>').join('');
+      + (((typeof compRowEvidenceLabel === 'function') && !compRowEvidenceLabel(b).verified) ? ' <span style="color:#ffcc66;font-size:12px;font-weight:700">sale evidence unverified</span>' : '')
+      + ((b.why || (b.adjustmentNotes && b.adjustmentNotes.length)) ? '<div style="color:var(--muted);font-size:12px">' + esc([b.why || '', (b.adjustmentNotes || []).join('; ')].filter(Boolean).join(' · ')) + '</div>' : '')
+      + ((typeof compFactorBreakdownHtml === 'function') ? compFactorBreakdownHtml(b) : '')
+      + '</div>').join('');
     /* 0029 521: canonical moves when anchor pool refreshes
        ($45,942 <-> $60,000 Dec 20) — disclose, never silent.
        Computed BEFORE excl renders it (0028 TDZ hid the note). */
@@ -11346,10 +12321,11 @@ async function runGeminiComps(){
     const dispLao = (dispMao != null) ? Math.round(dispMao * 0.70) : d.lao;
     box.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px">'
       + '<div style="font-weight:800;font-size:13px">✨ ' + (geminiFallback ? 'Owned canonical/county read — paid comp feed disconnected, LOW confidence, numbers to work off (not exact matches)' : 'Gemini second read') + ' <span style="color:var(--muted);font-weight:400">· ' + esc(d.modeLabel || d.mode) + ' · ' + esc(d.model || '') + '</span></div>'
-      + '<div style="font-size:15px;margin-top:6px">Canonical ARV <b>' + money(dispArv) + '</b>'
+      + (((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? '<div style="color:#ffcc66;font-weight:800;font-size:13px;margin-top:6px">⚠️ ' + esc(compScreenDisclosure()) + '</div>' : '')
+      + '<div style="font-size:15px;margin-top:6px">Canonical ARV <b>' + money(dispArv) + '</b>' + (((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? ' <span style="color:#ffcc66;font-weight:700">' + esc(compScreenDisclosure()) + '</span>' : '')
       + ((d.arvLow && d.arvHigh) ? ' <span style="color:var(--muted);font-size:12px">range ' + money(d.arvLow) + '–' + money(d.arvHigh) + '</span>' : '')
       + ' <span style="color:var(--muted);font-size:12px">· ' + esc(geminiFallback ? 'low' : d.confidence) + ' confidence · one reconciled read (same numbers every button today)</span></div>'
-      + '<div style="font-size:13px;margin-top:2px">MAO ceiling <b>' + money(dispMao) + '</b> · LAO opening <b style="color:var(--green)">' + money(dispLao) + '</b>'
+      + '<div style="font-size:13px;margin-top:2px">MAO ceiling <b>' + money(dispMao) + '</b> · LAO opening <b style="color:var(--green)">' + money(dispLao) + '</b>' + (((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? ' <span style="color:#ffcc66;font-weight:700">' + esc(compScreenDisclosure()) + '</span>' : '')
       + ' <span style="color:var(--muted);font-size:12px">· ' + money(geminiRepairs) + ' repairs · ' + (compTier(dispArv)*100).toFixed(1) + '% tier on displayed ARV</span></div>'
       + '<div style="font-size:13px;margin-top:2px;color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money((dispMao != null && dispLao != null) ? dispMao - dispLao : null) + '</b> <span style="font-size:12px">lowball opening, never over the ceiling — hefty assignment</span></div>'
       + listingLine
@@ -11358,12 +12334,15 @@ async function runGeminiComps(){
       + (d.distressedRead ? '<div style="font-size:13px;margin-top:4px">Distressed/as-is read: ' + esc(d.distressedRead) + '</div>' : '')
       + (d.unsafe ? '<div style="color:#ff8080;font-weight:700;font-size:13px;margin-top:6px">⚠️ ' + esc(d.unsafe) + '</div>' : '')
       + best + excl
+      + (compAuditTrail ? '<div style="color:var(--muted);font-size:12px;margin-top:6px">🧾 Comp audit trail: ' + compAuditTrail.counts.selected + ' selected · ' + compAuditTrail.counts.rejected + ' rejected/excluded, each with reason + valuation effect — full Selected + rejected sections in the verification panel and Property Detail Expand All (survives reload).</div>' : '')
       + (d.read ? '<div style="font-size:13px;margin-top:6px">' + esc(d.read) + '</div>' : '')
       + verify
       + '<div style="color:var(--muted);font-size:11px;margin-top:8px">' + (d.stampable !== true
         ? 'Screen-only ' + (d.headlineHeld ? 'headline-lock' : d.closeMatchThin ? 'close-match' : 'widened/thin/pool') + ' read — NOT stamped. Money stamps only when stampable (exact3/Troy).'
-        : 'Money rule: stampable exact3/Troy read stamps ARV/MAO/LAO.') + '</div>'
+        : 'Money rule: stampable exact3/Troy read stamps ARV/MAO/LAO.')
+      + (((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? ' ' + esc(compScreenDisclosure()) + '.' : '') + '</div>'
       + '</div>';
+    if(typeof renderCompInsights === 'function') renderCompInsights(); /* Expand All audit section refresh */
     if(typeof compPersistState === 'function') compPersistState();
   }catch(e){
     if(geminiStale()) return;
@@ -11593,15 +12572,15 @@ function compThinSubjectMessage(resp, property, refBeds, refBaths){
      present its count as this subject's verified matches. */
   if(bb && ((refBeds != null && bb.subjectBeds != refBeds) || (refBaths != null && bb.subjectBaths != refBaths))){
     const refLabel = ((refBeds != null ? refBeds : '—') + 'bd/' + (refBaths != null ? refBaths : '—') + 'ba');
-    return 'House found — no verified ' + refLabel + ' matches; the available set was screened for ' + (label || 'a different bed/bath') + ', not this subject. MAO/LAO withheld — no bigger-house substitutes.';
+    return 'House found — no exact bed/bath ' + refLabel + ' matches; the available set was screened for ' + (label || 'a different bed/bath') + ', not this subject. MAO/LAO withheld — no bigger-house substitutes.';
   }
   if(resp && resp.error === 'insufficient_comps'){
-    return 'House found — fewer than 3 verified sales returned' + (label ? ' for this ' + label + ' house' : '') + ' (need 3). MAO/LAO withheld — no bigger-house substitutes.';
+    return 'House found — fewer than 3 comparable sales returned' + (label ? ' for this ' + label + ' house' : '') + ' (need 3). MAO/LAO withheld — no bigger-house substitutes.';
   }
   if(bb && bb.matched != null){
-    return 'House found — ' + bb.matched + ' verified exact ' + (label || 'bed/bath') + ' match' + (bb.matched === 1 ? '' : 'es') + ' (need 3). MAO/LAO withheld — no bigger-house substitutes.';
+    return 'House found — ' + bb.matched + ' exact bed/bath ' + (label || 'bed/bath') + ' match' + (bb.matched === 1 ? '' : 'es') + ' (need 3). MAO/LAO withheld — no bigger-house substitutes.';
   }
-  return 'House found — 0 verified exact ' + (label || 'bed/bath') + ' matches (need 3). MAO/LAO withheld — no bigger-house substitutes.';
+  return 'House found — 0 exact bed/bath ' + (label || 'bed/bath') + ' matches (need 3). MAO/LAO withheld — no bigger-house substitutes.';
 }
 
 /* ZIP RESOLVE (Dec 10, 2026 — "303 Elizabeth St, Greenville, NC"
@@ -11750,7 +12729,7 @@ async function loadCompsForAddressInner(retryAttempt){
       addr = addr + ' ' + resolvedZip;
       if(addrEl) addrEl.value = addr;
       if(typeof updateCompLinks === 'function') updateCompLinks();
-      if(msg) msg.textContent = 'ZIP ' + resolvedZip + ' matched exactly — loading verified comps…';
+      if(msg) msg.textContent = 'ZIP ' + resolvedZip + ' matched exactly — loading comparable sales…';
     }
   }
   /* Dec 5, 2026 (item 12): no ZIP, no lookup — neither feed can match
@@ -11787,7 +12766,7 @@ async function loadCompsForAddressInner(retryAttempt){
     resetCompFilters(); resetCompMortgage(); renderCompSubjectCard(null, addr, ''); renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); renderCompInsights();
     return; }
   }
-  if(!retryAttempt && msg) msg.textContent = 'Loading verified comps…';
+  if(!retryAttempt && msg) msg.textContent = 'Loading comparable sales…';
   /* Token for this load: any address change / reset / newer load bumps
      compPanelSeq and this load's answer is dropped whole — subject
      card (legal/APN), rows, numbers, lead stamp, Gemini fire. */
@@ -11806,7 +12785,7 @@ async function loadCompsForAddressInner(retryAttempt){
     if(typeof clearPiUnderwritingFor === 'function') clearPiUnderwritingFor(addr);
     compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compDetailData = null;
     if(typeof resetCompListingGate === 'function') resetCompListingGate(); /* PI cleared above; sqft/listing never cross houses */
-    compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compAppraiserFallback = null; compSubjectVerification = null; compAuditTrail = null;
+    compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compAppraiserFallback = null; compSubjectVerification = null; compAuditTrail = compAuditRestoreFor(addr); /* 0033 switch/return: that property history, no cross-house attach */
     compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null;
     compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compSubjectBaths = null; compStabilityWarns = [];
     const scPrev = document.getElementById('compSubjectCard'); if(scPrev){ scPrev.innerHTML = ''; scPrev.style.display = 'none'; }
@@ -11977,7 +12956,7 @@ async function loadCompsForAddressInner(retryAttempt){
               : rj.comps)
           : ((rj && rj.allSales && rj.allSales.length)
               ? { best: [], excluded: [], upperPocket: [], asIsAnchor: null, unverified: [],
-                  allSales: compContextSales(rj.allSales, 'fewer than 3 verified sales returned — context only, not used in math'),
+                  allSales: compContextSales(rj.allSales, 'fewer than 3 comparable sales returned — context only, not used in math'),
                   bedBathMatch: null, confidence: 'LOW', confidenceText: '' }
               : null),
         avm: (rj && rj.avm) || null,
@@ -12071,11 +13050,11 @@ async function loadCompsForAddressInner(retryAttempt){
       if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); }
       renderCompSubjectCard(d.property || null, addr, d.address || '', null, d.linkedProperties || []);
       if(d.property && d.property.sqft){ const sqEl = document.getElementById('compListSqft'); if(sqEl) sqEl.value = d.property.sqft; /* overwrite: prior house sqft never stands */ }
-      fireListingInsightsForLoad(addr);
+      compAuditTrail = compAuditRestoreFor(addr); fireListingInsightsForLoad(addr);
       if(msg) msg.textContent = d.bedBathMessage || 'Close-match estimate unavailable — no usable comparable sales returned for this subject.';
       compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps(); return;
     }
-    if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compSubjectBaths = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); /* Dec 8, 2026: the red no-record card renders ONLY when no subject record exists — a carried property always renders as the found house, INCLUDING Property Detail (coords/facts/imagery flow through compDetailData; nulling it was the 825 "1 unit / no location" screenshot). */ compSubjectVerification = compDeriveVerification(compSubjectRecordForGate(addr, d.property, null), d.assumedFacts); compAuditTrail = null; if(typeof compMapPanelSig !== 'undefined') compMapPanelSig = ''; compDetailData = (d.property || compPriorVerifiedFacts(addr)) ? {property: compSubjectRecordForGate(addr, d.property, null), avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''} : null; if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); } renderCompSubjectCard(d.property || null, addr, d.address || '', !d.property && !!realieFeedError); if(msg) msg.textContent = d.property ? compThinSubjectMessage(d, d.property, refBeds, refBaths) : 'Paid comp feed disconnected (Troy, Dec 20) — owned canonical/county evidence below for ARV/MAO/LAO, honest REVIEW/INSUFFICIENT if evidence is thin. That does not mean the house does not exist.'; compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps(); return; }
+    if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compSubjectBaths = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); /* Dec 8, 2026: the red no-record card renders ONLY when no subject record exists — a carried property always renders as the found house, INCLUDING Property Detail (coords/facts/imagery flow through compDetailData; nulling it was the 825 "1 unit / no location" screenshot). */ compSubjectVerification = compDeriveVerification(compSubjectRecordForGate(addr, d.property, null), d.assumedFacts); compAuditTrail = compAuditRestoreFor(addr); if(typeof compMapPanelSig !== 'undefined') compMapPanelSig = ''; /* 0033: not-matched preserves same-property audit; canonical leg creates/refreshes it */ compDetailData = (d.property || compPriorVerifiedFacts(addr)) ? {property: compSubjectRecordForGate(addr, d.property, null), avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''} : null; if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); } renderCompSubjectCard(d.property || null, addr, d.address || '', !d.property && !!realieFeedError); if(msg) msg.textContent = d.property ? compThinSubjectMessage(d, d.property, refBeds, refBaths) : 'Paid comp feed disconnected (Troy, Dec 20) — owned canonical/county evidence below for ARV/MAO/LAO, honest REVIEW/INSUFFICIENT if evidence is thin. That does not mean the house does not exist.'; compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps(); return; }
     renderCompSubjectCard(d.property || null, addr, d.address || '', null, d.linkedProperties || []);
     applyCompMortgageFromRecords(d.property || null, addr);
     compConfidence = (d.comps && d.comps.confidence) || '';
@@ -12083,7 +13062,7 @@ async function loadCompsForAddressInner(retryAttempt){
     compBedBathMatch = (d.comps && d.comps.bedBathMatch) || null; /* winning engine's bed/bath match block — feeds the thin gate's shortfall line (Dec 5, 2026) */
     compAppraiserFallback = (d.comps && d.comps.appraiserEstimate && d.comps.appraiserEstimate.fallback) ? d.comps.appraiserEstimate : null;
     compSubjectVerification = (d.comps && d.comps.subjectVerification) || (d.comps && d.comps.accuracy && d.comps.accuracy.subjectVerification) || compDeriveVerification(d.property, d.assumedFacts); /* 0027 cached-body fallback */
-    compAuditTrail = (d.comps && d.comps.auditTrail) || null; if(typeof compMapPanelSig !== 'undefined') compMapPanelSig = ''; /* 0026 gate repaint */
+    compAuditTrail = compAuditAdopt(addr, d.comps && d.comps.auditTrail, null); if(typeof compMapPanelSig !== 'undefined') compMapPanelSig = ''; /* 0026 gate repaint + 0033 adopt/preserve */
     compSubjectIsLot = compIsLotSubject(d, d.property) || compIsLotSubject(rj, realieSubject);
     compLotMarketValue = (d.property && d.property.marketValue) ? Number(d.property.marketValue) : ((realieSubject && realieSubject.marketValue) ? Number(realieSubject.marketValue) : null);
     compLotAcres = (d.property && d.property.lotAcres) ? Number(d.property.lotAcres) : ((realieSubject && realieSubject.lotAcres) ? Number(realieSubject.lotAcres) : null);
@@ -12141,14 +13120,14 @@ async function loadCompsForAddressInner(retryAttempt){
         renderCompList(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps(); return;
       }
       if(!retryAttempt && (!realieFeedError || realieFeedError === 'timeout' || realieFeedError === 'upstream_error' || realieFeedError === 'upstream_failed')){
-        if(msg) msg.textContent = realieFeedError ? 'Paid comp feed disconnected — owned canonical/county read below…' : 'No verified sales found — retrying once…';
+        if(msg) msg.textContent = realieFeedError ? 'Paid comp feed disconnected — owned canonical/county read below…' : 'No comparable sales found — retrying once…';
         renderCompList();
         await new Promise(r => setTimeout(r, 1200));
         if(loadStale()) return;
         if((document.getElementById('compListAddr')||{}).value.trim() !== addr) return;
         return loadCompsForAddress(1);
       }
-      if(msg) msg.textContent = realieFeedError ? 'Paid comp feed disconnected (Troy, Dec 20) — owned canonical/county evidence below for ARV/MAO/LAO, honest REVIEW/INSUFFICIENT if thin.' : 'No verified sales in owned evidence — canonical/county read below for ARV/MAO/LAO, screen only.';
+      if(msg) msg.textContent = realieFeedError ? 'Paid comp feed disconnected (Troy, Dec 20) — owned canonical/county evidence below for ARV/MAO/LAO, honest REVIEW/INSUFFICIENT if thin.' : 'No comparable sales in owned evidence — canonical/county read below for ARV/MAO/LAO, screen only.';
       renderCompList(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps(); return;
     }
     /* PRICE-STABILITY CHECK: compare picked prices against the last load
@@ -12175,7 +13154,7 @@ async function loadCompsForAddressInner(retryAttempt){
         ? 'Loaded all ' + rows.length + ' comparable sale(s), closest first — 📐 ' + (compAppraiserFallback.label || 'appraiser fallback — LOW confidence') + '. Starred picks adjusted (NOT exact). ARV/MAO/LAO shown to work off.'
         : (compPicks.length >= 3
         ? 'Loaded all ' + rows.length + ' comparable sale(s), closest first — ⭐ ' + compPicks.length + ' exact match(es) starred and picked for the math.'
-        : 'House found — ' + exactN + ' verified exact match(es) (need 3). Showing all ' + rows.length + ' comparable sale(s), closest first; ⭐ starred exact sale(s) only, the rest are context. MAO/LAO withheld.'));
+        : 'House found — ' + exactN + ' exact bed/bath match(es) (need 3). Showing all ' + rows.length + ' comparable sale(s), closest first; ⭐ starred exact sale(s) only, the rest are context. MAO/LAO withheld.'));
     const avg = compPickAvg();
     /* P0 STAMP GATE (verified leg): fresh avg fills compARV only on
        exact3 proof — >=3 verified exact matches, not fallback/
@@ -12185,7 +13164,10 @@ async function loadCompsForAddressInner(retryAttempt){
         ? (compPicks.length >= 3 && !compAppraiserFallback)
         : (compPicks.length >= 3 && compBedBathMatch && Number(compBedBathMatch.matched) >= 3
            && !compBedBathMatch.widened && !compAppraiserFallback && !compSetAsideMsg))
-      && d.doNotStamp !== true && d.stampable !== false && !d.poolDerived && !d.thin);
+      && d.doNotStamp !== true && d.stampable !== false && !d.poolDerived && !d.thin
+      /* B2: exact-bed/bath quality alone asserts no exact3 — need
+         >=3 evidence-verified selected/picked sales in the audit. */
+      && (typeof compExact3EvidenceAssertable === 'function') && compExact3EvidenceAssertable());
     const arvEl = document.getElementById('compARV');
     /* HEADLINE LOCK (round 3): an established ARV in the field for
        this house cannot be flipped by a fresh material average. */
@@ -12223,7 +13205,7 @@ async function loadCompsForAddressInner(retryAttempt){
     const assumedNoteElErr = document.getElementById('compAssumedNote');
     if(assumedNoteElErr) assumedNoteElErr.style.display = 'none';
     renderCompSubjectCard(null, addr, '', true);
-    if(msg) msg.textContent = 'Verified comps unavailable right now — Gemini live-search fallback below for ARV/MAO/LAO.';
+    if(msg) msg.textContent = 'Comparable sales unavailable right now — owned canonical/county read below for ARV/MAO/LAO.';
     compLoadedAddr = addr; renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps();
   }
 }
