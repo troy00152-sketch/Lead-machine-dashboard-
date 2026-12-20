@@ -24,5 +24,7 @@ t('nav link in index',/market-intel\.html/.test(idx));
 const fn=fs.readFileSync(path.join(__dirname,'netlify/functions/cc-market-intel.js'),'utf8');
 t('admin gate + connectLambda + audit',/roleAccess\(tier\)/.test(fn)&&/connectLambda/.test(fn)&&/audit/.test(fn));
 t('no paid provider calls',!/fetch\(|https?:\/\//.test(fn.replace(/\/\/.*/g,'')));
+t('buyer entries vs store records labeled',(()=>{const b=M.buyerDemand({a:{how:'pof'},b:{how:'pof'},c:{how:'pof'},d:{how:'pof'},e:{how:'pof'},f:{how:'pof'}},[],1);return b.verifiedBuyers===6&&b.buyerStoreRecords===1&&/correct buyer count is entries/.test(b.countExplanation);})());
+t('mobile table scroll wrapper',/tblwrap/.test(html)&&/overflow-x:auto/.test(html)&&/position:sticky/.test(html));
 console.log(`market-intel-phase4: ${pass}/${pass+fail}`);
 process.exit(fail?1:0);
