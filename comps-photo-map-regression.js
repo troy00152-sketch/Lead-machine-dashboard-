@@ -199,5 +199,65 @@ check('note says house photos shown by default + zoom out for all',html.includes
 check('bell fix preserved (alerts not SMS + SMS sent strip)',html.includes('open alerts — not SMS sent')&&html.includes('SMS sent today'));
 check('permanent photo coverage preserved',html.includes('Photo coverage — ')&&html.includes('comp-cluster-imgs'));
 
+// ---- Coverage preload (Dec 19 night): clustered/off-screen thumbs never
+// enter the DOM, so lazy imgs left coverage at "loading 58" until zoom.
+// Preload must resolve EVERY entry to exterior/aerial/unavailable, no zoom.
+for(const n of ['compMapPhotoDomSync','compMapPreloadCoveragePhotos']) eval(extractFn(n));
+check('preload wired on every map render after panel',html.includes('compMapPreloadCoveragePhotos(coveragePhotos);')&&html.indexOf('renderCompMapPanel(useSeed ? [] : allRows, useSeed);')<html.indexOf('compMapPreloadCoveragePhotos(coveragePhotos);'));
+check('preload uses same thumb URL as markers (cache hit)',html.includes('src:compMapThumbUrl(e.photo)'));
+let preloadImgs=[];
+global.Image=class{constructor(){preloadImgs.push(this)}};
+let covEl2={innerHTML:''};global.document={getElementById:id=>id==='compMapCoverage'?covEl2:null,querySelectorAll:()=>[]};
+const extPhoto={src:'https://cdn.example/ext.jpg',source:'provider',label:'Property photo'};
+const failPhoto={src:'https://cdn.example/dead.jpg',source:'provider',label:'Property photo'};
+window._compMapCoveragePhotos=[
+  {address:'1 Ext St',photo:extPhoto},
+  {address:'2 B',photo:aerial},
+  {address:'3 Dead St',photo:failPhoto},
+  {address:'4 None St',photo:null},
+  {address:'1 Ext St',photo:extPhoto}]; /* duplicate key: preload once */
+window._compMapPhotoLoadedKeys=new Set();window._compMapPhotoFailedKeys=new Set();window._compMapPhotoPreloadingKeys=new Set();
+compMapRefreshCoverage();
+check('coverage starts loading before preload resolves',covEl2.innerHTML.includes('Photo loading: 4'));
+const queued=compMapPreloadCoveragePhotos(window._compMapCoveragePhotos);
+check('preload queues every unresolved thumb once, skips unavailable',queued===3&&preloadImgs.length===3,queued+'/'+preloadImgs.length);
+check('preload srcs are the marker thumb urls',preloadImgs.some(i=>i.src===extPhoto.src)&&preloadImgs.some(i=>i.src===compMapThumbUrl(aerial))&&preloadImgs.some(i=>i.src===failPhoto.src));
+compMapPreloadCoveragePhotos(window._compMapCoveragePhotos);
+check('re-render preload dedupes in-flight (no double fetch)',preloadImgs.length===3);
+preloadImgs.find(i=>i.src===extPhoto.src).onload();
+preloadImgs.find(i=>i.src===compMapThumbUrl(aerial)).onload();
+preloadImgs.find(i=>i.src===failPhoto.src).onerror();
+check('preload resolves coverage: loading 0 without zoom',covEl2.innerHTML.includes('Photo loading: 0')&&covEl2.innerHTML.includes('Verified exterior: 2')&&covEl2.innerHTML.includes('Verified aerial: 1')&&covEl2.innerHTML.includes('Photo unavailable: 2'),covEl2.innerHTML);
+check('preloaded houses render loaded badge immediately (clustered too)',compMapPhotoThumbHtml(aerial,'2 B').includes('🛰 Aerial')&&!compMapPhotoThumbHtml(aerial,'2 B').includes('cpm-loading'));
+check('preload-failed house stays unavailable placeholder',compMapPhotoThumbHtml(failPhoto,'3 Dead St').includes('Photo unavailable')&&!compMapPhotoThumbHtml(failPhoto,'3 Dead St').includes('<img'));
+// bounded concurrency: 25 pending -> 10 in flight, rest pump as they settle
+preloadImgs=[];window._compMapPhotoLoadedKeys=new Set();window._compMapPhotoFailedKeys=new Set();window._compMapPhotoPreloadingKeys=new Set();
+const many=Array.from({length:25},(_,i)=>({address:i+' Many St',photo:{src:'https://cdn.example/m'+i+'.jpg',source:'provider',label:'Property photo'}}));
+window._compMapCoveragePhotos=many;
+compMapPreloadCoveragePhotos(many);
+check('preload concurrency bounded at 10',preloadImgs.length===10,preloadImgs.length);
+preloadImgs.slice().forEach(i=>i.onload());
+check('preload pumps queue as thumbs settle',preloadImgs.length===20,preloadImgs.length);
+let guard=0;while(preloadImgs.some(i=>!i._done)&&guard++<10)preloadImgs.filter(i=>!i._done).forEach(i=>{i._done=true;i.onload()});
+check('all 25 preloads eventually resolve, loading 0',preloadImgs.length===25&&covEl2.innerHTML.includes('Photo loading: 0')&&covEl2.innerHTML.includes('Verified exterior: 25'),covEl2.innerHTML);
+check('hung thumbnail times out to unavailable, never loading forever',html.includes('setTimeout(()=>settle(false), 20000)'));
+check('bell + default-view fixes preserved with preload',html.includes('open alerts — not SMS sent')&&html.includes('compMapDefaultView')&&html.includes('Photo coverage — '));
+
+// ---- Build stamp + stale-page auto-refresh (Dec 19 night: Troy's open
+// session/bfcache sat on the old Hillside-only build after deploy).
+for(const n of ['ccBuildStampOf','ccShouldReloadForBuild']) eval(extractFn(n));
+const stampMatch=html.match(/window\.CC_BUILD_STAMP = '([^']+)'/);
+check('build stamp present in head (Range fetch can reach it)',!!stampMatch&&html.indexOf('CC_BUILD_STAMP')<8192,stampMatch&&stampMatch[1]);
+check('visible build stamp matches code stamp',!!stampMatch&&html.includes('id="ccBuildStamp"')&&html.includes('Build '+stampMatch[1]));
+check('stamp parses from fetched head text',ccBuildStampOf("x CC_BUILD_STAMP = '2026-12-19.2212-photo-preload'; y")==='2026-12-19.2212-photo-preload'&&ccBuildStampOf('no stamp here')===null);
+check('newer server stamp -> reload once',ccShouldReloadForBuild('old','new',null)===true);
+check('same stamp -> no reload',ccShouldReloadForBuild('same','same',null)===false);
+check('loop guard: already reloaded for that stamp -> no reload',ccShouldReloadForBuild('old','new','new')===false);
+check('missing fetched stamp -> never reload blind',ccShouldReloadForBuild('old',null,null)===false);
+check('checker fetches own page no-store, range-limited',html.includes("fetch(location.pathname + '?ccbuild=' + now, { cache:'no-store'")&&html.includes("'Range':'bytes=0-8191'"));
+check('checker runs on load, interval, tab return, bfcache restore',html.includes('setTimeout(check, 3000)')&&html.includes('setInterval(check, 120000)')&&html.includes("visibilitychange")&&html.includes('e.persisted'));
+check('checker never reloads while typing, loop-guarded in sessionStorage',html.includes('!typing()')&&html.includes("sessionStorage.setItem('ccBuildReloadedFor', fetched)"));
+check('preload + bell + map preserved with stamp',html.includes('compMapPreloadCoveragePhotos(coveragePhotos);')&&html.includes('open alerts — not SMS sent')&&html.includes('compMapDefaultView'));
+
 console.log(`comps-photo-map: ${pass}/${pass+fail} passed`);
 process.exit(fail?1:0);

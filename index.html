@@ -30,6 +30,54 @@
 <script src="/cc-account.js" defer></script>
 <title>Acquisition Command Center</title>
 <script>
+/* Build stamp + stale-page auto-refresh (Dec 19 night, Troy still saw
+   Hillside-only after deploy): HTML already revalidates (edge gate
+   max-age=0), but an open SPA session / phone bfcache never reloads, so
+   Troy sat on the old build. This page carries a stamp; it re-fetches
+   its own head no-store (Range-limited) on load, tab return, bfcache
+   restore, and every 2 min — a different stamp on the server means a
+   newer deploy, so reload once (hash preserved, loop-guarded, never
+   while Troy is typing). Bump the stamp on every index deploy. */
+window.CC_BUILD_STAMP = '2026-12-19.2212-photo-preload';
+function ccBuildStampOf(text){
+  const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
+  return m ? m[1] : null;
+}
+function ccShouldReloadForBuild(current, fetched, alreadyReloadedFor){
+  return !!(fetched && current && fetched !== current && fetched !== alreadyReloadedFor);
+}
+(function(){
+  let lastCheck = 0;
+  function typing(){
+    const a = document.activeElement;
+    return !!(a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName || '') || a.isContentEditable));
+  }
+  function check(){
+    const now = Date.now();
+    if(now - lastCheck < 30000 || document.hidden) return;
+    lastCheck = now;
+    fetch(location.pathname + '?ccbuild=' + now, { cache:'no-store', credentials:'same-origin',
+        headers:{ 'Range':'bytes=0-8191' } })
+      .then(r => r.text())
+      .then(text => {
+        const fetched = ccBuildStampOf(text);
+        let guard = null;
+        try{ guard = sessionStorage.getItem('ccBuildReloadedFor'); }catch(e){}
+        if(ccShouldReloadForBuild(window.CC_BUILD_STAMP, fetched, guard) && !typing()){
+          try{ sessionStorage.setItem('ccBuildReloadedFor', fetched); }catch(e){}
+          location.reload();
+        }
+      })
+      .catch(()=>{});
+  }
+  setTimeout(check, 3000);
+  setInterval(check, 120000);
+  document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) check(); });
+  window.addEventListener('pageshow', e=>{ if(e.persisted){ lastCheck = 0; check(); } });
+  window.addEventListener('focus', check);
+})();
+</script>
+<script>
 /* White-label branding hook — additive, fails safe to Troy's defaults.
    Fetches public client config (companyName, logo, primaryColor,
    accentColor) from /.netlify/functions/client-config
@@ -809,7 +857,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2212-photo-preload</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -9197,6 +9245,75 @@ function compMapRefreshCoverage(){
     + '<span class="cpm-cov">⏳ Photo loading: ' + c.loading + '</span>'
     + '<span class="cpm-cov">🚫 Photo unavailable: ' + c.unavailable + '</span>';
 }
+/* Coverage preload (Dec 19 night, Troy): clustered / off-screen markers
+   never enter the DOM, so their lazy <img> never loads and coverage sat
+   at "loading 58" until Troy zoomed. Preload EVERY coverage thumbnail
+   eagerly (subject + all comps, pinned or locating) so each resolves to
+   exterior / aerial / unavailable at first glance — no zoom, no pan.
+   Bounded concurrency so 80 aerial exports don't hammer the county GIS;
+   deduped by photo key across re-renders; a hung export times out to
+   labeled unavailable instead of loading forever. Same thumb URL the
+   marker/panel/cluster use, so the browser cache serves them instantly. */
+function compMapPhotoDomSync(key, ok){
+  try{
+    if(!document.querySelectorAll) return;
+    document.querySelectorAll('.cpm-photo-wrap').forEach(wrap=>{
+      if(!wrap.dataset || wrap.dataset.photoKey !== key) return;
+      if(!ok){
+        wrap.innerHTML = '<span class="cpm-badge unavailable">' + compMapPhotoBadge('unavailable') + '</span>'
+          + '<div class="comp-photo-none">🏠<span>Photo unavailable</span></div>';
+        return;
+      }
+      const badge = wrap.querySelector('.cpm-badge'), kind = wrap.dataset.photoKind || 'exterior';
+      if(badge){ badge.className = 'cpm-badge ' + kind; badge.textContent = compMapPhotoBadge(kind); }
+      const load = wrap.querySelector('.cpm-loading'); if(load) load.remove();
+      const img = wrap.querySelector('img'); if(img) img.classList.add('cpm-loaded');
+    });
+  }catch(e){}
+}
+function compMapPreloadCoveragePhotos(entries){
+  if(typeof Image === 'undefined') return 0;
+  if(!window._compMapPhotoLoadedKeys) window._compMapPhotoLoadedKeys = new Set();
+  if(!window._compMapPhotoFailedKeys) window._compMapPhotoFailedKeys = new Set();
+  if(!window._compMapPhotoPreloadingKeys) window._compMapPhotoPreloadingKeys = new Set();
+  const queue = [], seen = new Set();
+  (entries || []).forEach(e=>{
+    if(compMapPhotoState(e.address, e.photo) !== 'loading') return; /* resolved/unavailable already */
+    const key = compMapPhotoKey(e.address, e.photo);
+    if(seen.has(key) || window._compMapPhotoPreloadingKeys.has(key)) return;
+    seen.add(key);
+    queue.push({ key:key, src:compMapThumbUrl(e.photo) });
+  });
+  let active = 0;
+  const pump = ()=>{
+    while(active < 10 && queue.length){
+      const job = queue.shift();
+      if(window._compMapPhotoLoadedKeys.has(job.key) || window._compMapPhotoFailedKeys.has(job.key)) continue;
+      window._compMapPhotoPreloadingKeys.add(job.key);
+      active++;
+      const img = new Image();
+      let settled = false;
+      const settle = (ok)=>{
+        if(settled) return; settled = true;
+        clearTimeout(timer);
+        window._compMapPhotoPreloadingKeys.delete(job.key);
+        if(ok) window._compMapPhotoLoadedKeys.add(job.key);
+        else window._compMapPhotoFailedKeys.add(job.key);
+        compMapPhotoDomSync(job.key, ok);
+        compMapRefreshCoverage();
+        active--; pump();
+      };
+      const timer = setTimeout(()=>settle(false), 20000);
+      if(timer && typeof timer.unref === 'function') timer.unref();
+      img.decoding = 'async';
+      img.onload = ()=>settle(!!(img.naturalWidth === undefined || img.naturalWidth > 0));
+      img.onerror = ()=>settle(false);
+      img.src = job.src;
+    }
+  };
+  pump();
+  return seen.size;
+}
 function compMapPhotoLoaded(img){
   try{
     const wrap = img.closest('.cpm-photo-wrap'); if(!wrap) return;
@@ -9741,6 +9858,9 @@ function renderCompMap(opts){
   window._compMapCoveragePhotos = coveragePhotos;
   compMapRefreshCoverage();
   if(typeof renderCompMapPanel === 'function') renderCompMapPanel(useSeed ? [] : allRows, useSeed);
+  /* Resolve every thumbnail now — clustered/off-screen houses included —
+     so coverage reaches exterior/aerial/unavailable without zooming. */
+  compMapPreloadCoveragePhotos(coveragePhotos);
   if(note){
     const parts = [];
     if(hasPin){
