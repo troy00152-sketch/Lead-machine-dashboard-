@@ -132,6 +132,66 @@ function tierFor(arv) {
 // Troy Dec 11, 2026: no "70% crap" wording — show MAO ceiling / LAO
 // opening / spread only. Tier math stays internal, label is empty.
 function tierLabel() { return ''; }
+
+/* 0029 canonical-path subject verification (display/gate only, no
+   math change): prior verified facts Dec 19-20 2026 merge under the
+   request subject; Hillside QUARANTINE, Hall manufactured unknown. */
+function priorVerifiedFacts(address) {
+  const a = String(address || '');
+  if (/3638\s+hillside/i.test(a)) return { beds: 4, baths: 2, bathsAssumed: true, sqft: 754, units: 2,
+    propertyType: 'Multi-unit (2 units)',
+    _factSource: 'prior verified record Dec 19-20, 2026 (754 largest building + 518 = 1,272 total; baths assumed, county card owed)' };
+  if (/317\s+hall/i.test(a)) return { beds: null, baths: null, sqft: null, units: null, propertyType: '',
+    _factSource: 'prior county evidence Dec 20, 2026 (singlewide manufactured, assessed $30,713 — parcel-match confirm owed)' };
+  return null;
+}
+function subjectVerificationFor(subject) {
+  const prior = priorVerifiedFacts(subject && subject.address);
+  const rec = Object.assign({}, prior || {});
+  Object.keys(subject || {}).forEach(k => { if (subject[k] != null && subject[k] !== '' && k !== 'units') rec[k] = subject[k];
+    if (k === 'units' && Number(subject[k]) > 1) rec.units = Number(subject[k]);
+    else if (k === 'units' && rec.units == null && subject[k] != null) rec.units = Number(subject[k]); });
+  const today = new Date().toISOString().slice(0, 10);
+  const src = rec._factSource || 'canonical subject record (gate derived 0029)';
+  const type = String(rec.propertyType || '');
+  const cls = /manufactured|mobile|single ?wide|double ?wide/i.test(type) ? 'manufactured'
+    : /vacant|lot|land/i.test(type) || rec.isLot ? 'vacant' : /condo|townhouse/i.test(type) ? 'condo'
+    : ((rec.units != null && Number(rec.units) > 1) || /duplex|triplex|fourplex|multi|two.family|2.family/i.test(type)) ? 'multi-unit'
+    : /single|detached|residential|sfr|house/i.test(type) ? 'single-family' : 'unknown';
+  const fields = {}, conflicts = [], missing = [], assumed = [];
+  const F = (k, v, st, note) => { fields[k] = { value: v != null && v !== '' ? v : null, status: st, source: src, retrievedAt: today, note: note || null };
+    if (st === 'conflicting') conflicts.push(k); if (st === 'missing') missing.push(k); if (st === 'assumed') assumed.push(k); };
+  const bathsAssumed = rec.bathsAssumed === true;
+  F('beds', rec.beds != null ? Number(rec.beds) : null, rec.beds > 0 ? 'verified' : 'missing', rec.beds > 0 ? null : 'beds not on record');
+  if (bathsAssumed) F('baths', rec.baths != null ? Number(rec.baths) : 1, 'assumed', 'baths not on record — resolve via county assessor record card');
+  else F('baths', rec.baths != null ? Number(rec.baths) : null, rec.baths > 0 ? 'verified' : 'missing', rec.baths > 0 ? null : 'baths not on record');
+  if (!rec.sqft) F('sqft', null, 'missing', 'living sqft not on record');
+  else if (rec.units > 1 && (bathsAssumed || !(rec.baths > 0)))
+    F('sqft', Number(rec.sqft), 'conflicting', rec.sqft + ' sqft on a ' + rec.units + '-unit record with assumed baths — total living area unverified (largest-building vs total ambiguous)' +
+      (/3638\s+hillside/i.test(String(rec.address || '')) ? '; prior verified record Dec 19-20, 2026: buildings 754 + 518 = 1,272 sqft' : '') + ' — county assessor card required, shown not corrected');
+  else F('sqft', Number(rec.sqft), 'verified', null);
+  F('propertyType', type || null, cls === 'unknown' ? 'missing' : 'verified', cls === 'unknown' ? 'property type not on record — type compatibility unverified' : 'class: ' + cls);
+  F('manufactured', cls === 'unknown' ? null : cls === 'manufactured', cls === 'unknown' ? 'missing' : 'verified',
+    cls === 'manufactured' ? 'manufactured/mobile classification on record'
+    : cls === 'unknown' ? 'manufactured unknown / county check required — site-built sales excluded/flagged until type verified' : 'not classified manufactured/mobile');
+  const units = rec.units != null ? Number(rec.units) : (['single-family','manufactured','condo'].includes(cls) ? 1 : null);
+  if (units == null) F('units', null, 'missing', 'unit count not on record');
+  else if (units > 1 && cls === 'single-family') F('units', units, 'conflicting', units + ' units on a single-family type record — shown not corrected');
+  else F('units', units, 'verified', rec.units != null ? null : 'implied by verified property type (' + cls + ')');
+  let verdict; const reasons = [];
+  if (cls === 'unknown' || (cls !== 'vacant' && fields.beds.status === 'missing' && fields.baths.status === 'missing')) {
+    verdict = 'INSUFFICIENT';
+    if (cls === 'unknown') reasons.push('manufactured unknown / county check required before same-type comps can price this house');
+    if (fields.beds.status === 'missing' && fields.baths.status === 'missing') reasons.push('subject beds + baths not on record — exact matching impossible');
+  } else if (conflicts.length) { verdict = 'QUARANTINE'; reasons.push('conflicting subject facts: ' + conflicts.join(', ') + ' — re-pull/verify county record before underwriting'); }
+  else if (assumed.length || missing.length) { verdict = 'REVIEW';
+    if (assumed.includes('baths')) reasons.push('subject baths assumed — unverified; resolution: county assessor record card');
+    missing.forEach(m => reasons.push('subject ' + m + ' missing — unverified')); }
+  else verdict = 'PASS';
+  return { version: 'subject-verification-v1-dec20', verdict, reasons, fields, conflicts, missing, assumed,
+    propertyClass: cls, retrievedAt: today, solidEligible: verdict === 'PASS' };
+}
+
 function offerMath(arv, repairs) {
   const tier = tierFor(arv);
   // DISPLAY/STAMP CLEANUP (Dec 15): never $0/negative MAO/LAO.
@@ -1701,7 +1761,7 @@ function deterministicComps(subject, sales, priorArv) {
     basis: best3.length ? 'thin \u2014 ' + best3.length + ' verified sold anchor(s), headline prior/deal-room ARV stands' : 'thin \u2014 verified comps unavailable', priorArv: priorArv || null,
     verify: [best3.length
       ? 'Only ' + best3.length + ' verified sold anchor(s) \u2014 deterministic anchors shown, headline is prior/deal-room ARV, NOT a new stamped read. Nothing stamped.'
-      : 'Verified sold comps unavailable (feed capped/no ATTOM key) \u2014 headline is prior/deal-room ARV, NOT a new comp read. Nothing stamped.'] };
+      : 'Paid comp feed disconnected (Troy, Dec 20) — owned canonical/county evidence only; headline is prior/deal-room ARV, NOT a new comp read. Nothing stamped.'] };
 }
 async function canonicalFromDealRoom(event, address) {
   try {
@@ -2053,9 +2113,7 @@ exports.handler = async (event) => {
           best3: [], anchorCount: 0, confidence: 'low', priorArv: null,
           basis: 'county appraised value close-match — ' + (cl.county || 'county') +
             ' GIS appraised $' + arvC.toLocaleString() + ', LOW confidence, NOT stamped',
-          verify: ['No verified sold anchor available (feed capped' +
-            (creditState === 'exhausted' ? ', Gemini credits exhausted' : '') +
-            ') — numbers off the free county appraised value, LOW, NOT stamped; hand-check comps before offering.'] };
+          verify: ['No verified sold anchor in owned evidence (paid comp feed disconnected, Troy Dec 20) — numbers off the free county appraised value, LOW, NOT stamped; hand-check comps before offering.'] };
         ownedKind = 'county appraised value';
       }
       if (!owned) { owned = await tryPool('city'); if (owned) owned = adjustPoolRead(subject, owned, (cl && cl.appraisedValue) || subject.appraisedValue, cl); ownedKind = owned ? 'same-city verified market pool (WIDENED area)' : null; }
@@ -2063,9 +2121,7 @@ exports.handler = async (event) => {
         owned.closeMatchThin = true; owned.thin = true; owned.doNotStamp = true; owned.poolDerived = true;
         owned.confidence = 'low'; owned.ownedFallback = ownedKind;
         owned.verify = (owned.verify || []).concat([
-          'Owned fallback (' + ownedKind + ') — Gemini ' +
-          (creditState === 'exhausted' ? 'credits EXHAUSTED' : 'unavailable/thin') +
-          ', numbers labeled LOW close-match, NOT stamped; hand-check before offering.']);
+          'Owned fallback (' + ownedKind + ') — paid comp feed disconnected (Troy, Dec 20), numbers labeled LOW close-match, NOT stamped; hand-check before offering.']);
         det = owned;
       }
     }
@@ -2123,7 +2179,8 @@ exports.handler = async (event) => {
         : det.doNotStamp && det.anchorCount >= 3 ? 'Widened/spec-unproven verified anchors — LOW confidence, screen-only, nothing stamped'
         : det.thin ? ((det.anchorCount > 0) ? 'Deterministic verified anchor(s) — headline prior ARV stands, nothing stamped' : 'Verified comps unavailable — prior/deal-room ARV headline, nothing stamped') : 'Verified sold comps (deterministic)',
       model: groundingModel, sources: groundingSources, salesFed: verified.length, droppedInvented: groundingDropped,
-      subject: { address: subject.address, beds: subject.beds, baths: subject.baths, bathsAssumed: !!subject.bathsAssumed, sqft: subject.sqft, isLot,
+      subjectVerification: subjectVerificationFor(subject),
+      subject: { address: subject.address, beds: subject.beds, baths: subject.baths, bathsAssumed: !!subject.bathsAssumed, sqft: subject.sqft, units: subject.units != null ? subject.units : null, propertyType: subject.propertyType || '', isLot,
         legal: (cl && cl.found) ? cl.legal : 'NOT FOUND', apn: (cl && cl.apn) || null,
         county: (cl && cl.county) || null, owner: (cl && cl.owner) || null,
         legalStatus: (cl && cl.status) || 'NOT FOUND — never invented; pull county assessor/recorder before contract',
@@ -2260,7 +2317,8 @@ exports.handler = async (event) => {
     salesFed: sales.length,
     groundingAttempts, diag: diagLine(groundingAttempts, fedAttempts),
     droppedInvented: dropped,
-    subject: { address: subject.address, beds: subject.beds, baths: subject.baths, sqft: subject.sqft, isLot },
+    subjectVerification: subjectVerificationFor(subject),
+    subject: { address: subject.address, beds: subject.beds, baths: subject.baths, bathsAssumed: !!subject.bathsAssumed, sqft: subject.sqft, units: subject.units != null ? subject.units : null, propertyType: subject.propertyType || '', isLot },
     isLot,
     repairs: repairsEff,
     arv: read.arv, arvLow: read.arvLow, arvHigh: read.arvHigh,
@@ -2276,4 +2334,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { ENGINE_VERSION, cachePayloadValid, canonicalIdentity, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
