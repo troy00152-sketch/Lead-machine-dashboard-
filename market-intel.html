@@ -5,11 +5,11 @@
 <body><nav><a href="/">← Dashboard</a><a href="/master-brain.html">Master AI Brain</a><a href="/control-tower.html">Control Tower</a><a href="/commander.html">Deal Commander</a><b>🗺️ National Market &amp; Deal Intelligence</b></nav>
 <main><h1>National Market &amp; Deal Intelligence</h1>
 <p class="muted">Phase 4 — all 50 states, ranked only on verified Command Center records. External population/foreclosure/vacancy/competition data is unavailable (no approved paid feed) and is labeled, never fabricated. AI recommends; Troy approves expansion and production changes.</p>
-<button onclick="load()">↻ Refresh live</button><button onclick="snapshot()">📸 Record trend snapshot</button><pre id="out" class="muted" style="white-space:pre-wrap"></pre>
+<button id="btn-refresh" onclick="load()">↻ Refresh live</button><button id="btn-snapshot" onclick="snapshot()">📸 Record trend snapshot</button><pre id="out" class="muted" style="white-space:pre-wrap"></pre>
 <div id="cards" class="grid"></div>
 <div class="card"><h2>👔 Executive — National Intelligence</h2><div id="exec">Loading…</div></div>
 <div class="card"><h2>🏆 Market Ranking Engine (transparent, internal records)</h2><div id="rank"></div>
-<h3>Scoring weights (admin, audit-logged)</h3><div id="weights"></div><button onclick="saveWeights()">Save weights (confirm)</button></div>
+<h3>Scoring weights (admin, audit-logged)</h3><div id="weights"></div><button id="btn-weights" onclick="saveWeights()">Save weights (confirm)</button></div>
 <div class="card"><h2>🗺️ National Map — state view (click to inspect)</h2><p class="muted">Cyan = active Command Center market · Green border = strong internal signal · Plain = limited data, no fabricated heat values. County/ZIP limited to recorded deal locations.</p><div id="map" class="states"></div><div id="inspect"></div><div id="countyzip"></div></div>
 <div class="card"><h2>🤝 Buyer Demand Intelligence</h2><div id="buyers"></div></div>
 <div class="card"><h2>🧭 National Expansion Planner</h2><div id="expand"></div></div>
@@ -17,9 +17,14 @@
 <div class="card"><h2>🔐 Security, unavailable data &amp; audit</h2><div id="sec"></div></div>
 </main><script>
 const $=id=>document.getElementById(id);const esc=s=>String(s??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let DATA=null;
-async function api(action,body){const r=await fetch('/.netlify/functions/cc-market-intel?action='+action,{method:body?'POST':'GET',credentials:'include',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d;}
-async function load(){try{const d=await api('home');DATA=d;const e=d.executive;
+let DATA=null;let TIMER=null;let LOCKED=false;
+function lockOut(status){LOCKED=true;DATA=null;if(TIMER){clearInterval(TIMER);TIMER=null;}
+ for(const id of['cards','rank','weights','map','inspect','countyzip','buyers','expand','learn','sec']){const el=$(id);if(el)el.innerHTML='';}
+ for(const id of['btn-refresh','btn-snapshot','btn-weights']){const el=$(id);if(el)el.disabled=true;}
+ $('exec').innerHTML='<p class="bad">🔐 '+(status===403?'Access restricted — this department is admin full-tier only.':'Not signed in — market intelligence data is protected.')+'</p><p><a href="/" style="color:#22d3ee">Sign in to Command Center</a></p>';}
+function authFail(e){if(e&&(e.status===401||e.status===403)){lockOut(e.status);return true;}return false;}
+async function api(action,body){const r=await fetch('/.netlify/functions/cc-market-intel?action='+action,{method:body?'POST':'GET',credentials:'include',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const d=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(d.error||('HTTP '+r.status));e.status=r.status;throw e;}return d;}
+async function load(){if(LOCKED)return;try{const d=await api('home');DATA=d;const e=d.executive;
  $('cards').innerHTML=[['Active markets',e.activeMarkets],['Deals under review',e.dealsUnderReview],['Appointments',e.appointments],['Contracts',e.contracts],['Closed deals',e.closedDeals],['Recorded revenue',e.recordedAssignmentRevenue==null?'— none recorded':'$'+e.recordedAssignmentRevenue.toLocaleString()],['Verified buyer entries',e.buyerCoverage],['Load time',d.processingMs+'ms']].map(x=>'<div class="card"><div class="muted">'+x[0]+'</div><div class="big">'+esc(x[1]??'—')+'</div></div>').join('');
  $('exec').innerHTML='<p>'+esc(e.revenueNote)+'</p><p class="warn">Qualified opportunities: '+esc(e.qualifiedOpportunities??'—')+' '+(e.qualifiedNote?esc(e.qualifiedNote):'')+'</p><p class="muted">Data freshness: '+esc(e.dataFreshness)+' · Connected: '+d.connected.map(esc).join(' · ')+'</p>'+e.dataQualityWarnings.map(w=>'<p class="warn">⚠ '+esc(w)+'</p>').join('');
  $('rank').innerHTML=d.markets.length?'<div class="tblwrap"><table><tr><th>Rank / market</th><th>Score</th><th>Live records</th><th>Why (factors)</th></tr>'+d.markets.map(m=>'<tr><td><b>'+esc(m.rank??'—')+'. '+esc(m.market)+'</b> '+(m.state?'('+esc(m.state)+')':'')+'<br><span class="muted">'+esc(m.status)+' · '+esc(m.source)+' · '+esc(m.asOf)+'</span></td><td class="'+(m.scoring.score>=65?'ok':m.scoring.score>=40?'warn':'bad')+'"><b>'+esc(m.scoring.score??'—')+'</b><br>'+esc(m.scoring.label)+'<br><span class="muted">confidence: '+esc(m.scoring.confidence)+' · coverage '+m.scoring.coverage+'%</span></td><td>queued '+m.queued+'<br>sent-stage '+m.sent+'<br>ended-error '+m.endedError+'<br>deals '+m.deals+'</td><td class="muted">'+esc(m.scoring.why)+'</td></tr>').join('')+'</table></div>':'<p class="warn">No market records returned.</p>';
@@ -30,9 +35,9 @@ async function load(){try{const d=await api('home');DATA=d;const e=d.executive;
  $('expand').innerHTML=d.expansion.map(x=>'<p><b>'+esc(x.market)+'</b> score '+esc(x.opportunityScore??'—')+' ('+esc(x.confidence||'')+') · buyers '+esc(x.buyerCoverage??'—')+' · queued '+esc(x.leadCoverage??'—')+' · deals '+esc(x.dealHistory??'—')+'<br><span class="muted">Next: '+x.nextSteps.map(esc).join(' → ')+'<br>Missing: '+x.missing.map(esc).join(' · ')+'</span></p>').join('')+'<p class="warn">Compare side by side above. Troy approves expansion before any spend/sending.</p>';
  const l=d.learning;$('learn').innerHTML='<p>Recorded outcomes sample: <b>'+l.sample+'</b></p><p>By market: '+esc(JSON.stringify(l.byMarket))+'</p><p>By lead source: '+esc(JSON.stringify(l.byLeadSource))+'</p><p class="muted">'+esc(l.note)+' '+esc((l.patterns&&l.patterns.note)||'')+'</p><p class="muted">Trend snapshots recorded: '+d.history.length+(d.history[0]?' · latest '+esc(d.history[0].at):' — record one above to start trend history')+'</p>';
  $('sec').innerHTML='<p>'+d.security.rules.map(esc).join('<br>')+'</p><p class="warn">Unavailable / needs approved integration: '+d.unavailable.map(esc).join(' · ')+'</p><div class="muted">'+(d.audit.length?d.audit.map(a=>esc(a.at)+' · '+esc(a.actor)+' · '+esc(a.action)).join('<br>'):'No Market Intelligence admin actions recorded yet.')+'</div>';
-}catch(e){$('exec').innerHTML='<p class="bad">Failed: '+esc(e.message)+'</p><button onclick="load()">Retry</button>';}}
+}catch(e){if(authFail(e))return;$('exec').innerHTML='<p class="bad">Failed: '+esc(e.message)+'</p><button onclick="load()">Retry</button>';}}
 function inspect(st){const s=DATA.states.find(x=>x.state===st);$('inspect').innerHTML='<p><b>'+esc(st)+'</b> — '+esc(s.indicator)+'<br><span class="muted">'+esc(s.detail)+'</span></p>';}
-async function saveWeights(){if(!confirm('Change market scoring weights? This is audit-logged.'))return;const w={};for(const k of Object.keys(DATA.weights))w[k]=Number($('w-'+k).value);try{const r=await api('weights',{weights:w,confirm:true});$('out').textContent='Weights saved: '+JSON.stringify(r.weights);}catch(e){$('out').textContent='Failed: '+e.message;}load();}
-async function snapshot(){try{const r=await api('snapshot',{});$('out').textContent='Snapshot recorded '+r.at+' ('+r.markets.length+' markets) for trend history.';}catch(e){$('out').textContent='Failed: '+e.message;}load();}
-load();setInterval(load,60000);
+async function saveWeights(){if(LOCKED||!DATA)return;if(!confirm('Change market scoring weights? This is audit-logged.'))return;const w={};for(const k of Object.keys(DATA.weights))w[k]=Number($('w-'+k).value);try{const r=await api('weights',{weights:w,confirm:true});$('out').textContent='Weights saved: '+JSON.stringify(r.weights);}catch(e){if(authFail(e))return;$('out').textContent='Failed: '+e.message;}load();}
+async function snapshot(){if(LOCKED)return;try{const r=await api('snapshot',{});$('out').textContent='Snapshot recorded '+r.at+' ('+r.markets.length+' markets) for trend history.';}catch(e){if(authFail(e))return;$('out').textContent='Failed: '+e.message;}load();}
+load();TIMER=setInterval(load,60000);
 </script></body></html>
