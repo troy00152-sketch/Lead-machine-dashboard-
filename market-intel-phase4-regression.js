@@ -26,5 +26,22 @@ t('admin gate + connectLambda + audit',/roleAccess\(tier\)/.test(fn)&&/connectLa
 t('no paid provider calls',!/fetch\(|https?:\/\//.test(fn.replace(/\/\/.*/g,'')));
 t('buyer entries vs store records labeled',(()=>{const b=M.buyerDemand({a:{how:'pof'},b:{how:'pof'},c:{how:'pof'},d:{how:'pof'},e:{how:'pof'},f:{how:'pof'}},[],1);return b.verifiedBuyers===6&&b.buyerStoreRecords===1&&/correct buyer count is entries/.test(b.countExplanation);})());
 t('mobile table scroll wrapper',/tblwrap/.test(html)&&/overflow-x:auto/.test(html)&&/position:sticky/.test(html));
-console.log(`market-intel-phase4: ${pass}/${pass+fail}`);
-process.exit(fail?1:0);
+t('page signed-out lockout clears data+controls',/function lockOut/.test(html)&&/e\.status===401\|\|e\.status===403/.test(html)&&/clearInterval\(TIMER\)/.test(html)&&/Sign in to Command Center/.test(html)&&/btn-weights/.test(html));
+// Handler-level signed-out / Irish / forged / expired auth (real cc-auth cookies)
+process.env.GATE_SECRET='regression-secret';
+const crypto=require('crypto');const H=require('./netlify/functions/cc-market-intel').handler;
+const hmac=m=>crypto.createHmac('sha256','regression-secret').update(m).digest('hex');
+const exp=Math.floor(Date.now()/1000)+3600;
+(async()=>{const cases=[
+ ['signed-out 401 no data','',401,'NOT_SIGNED_IN'],
+ ['irish 403 no data','lm_irish='+exp+'.irish.'+hmac(exp+'.irish'),403,'FORBIDDEN_TIER'],
+ ['forged full 401','lm_auth='+exp+'.deadbeef',401,'NOT_SIGNED_IN'],
+ ['expired full 401','lm_auth=1000.'+hmac('1000'),401,'NOT_SIGNED_IN']];
+ for(const [n,cookie,code,err] of cases){
+  const r=await H({httpMethod:'GET',headers:{cookie},queryStringParameters:{action:'home'}});
+  const b=JSON.parse(r.body);
+  t('handler '+n,r.statusCode===code&&b.code===err&&!b.markets&&!b.executive);}
+ const post=await H({httpMethod:'POST',headers:{},queryStringParameters:{action:'weights'},body:JSON.stringify({weights:{},confirm:true})});
+ t('handler signed-out POST weights 401',post.statusCode===401);
+ console.log(`market-intel-phase4: ${pass}/${pass+fail}`);
+ process.exit(fail?1:0);})();

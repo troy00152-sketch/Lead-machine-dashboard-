@@ -181,7 +181,7 @@ async function home(event){
 exports.handler=async(event)=>{
  const headers={'Content-Type':'application/json','Cache-Control':'no-store'};const json=(c,o)=>({statusCode:c,headers,body:JSON.stringify(o)});
  const tier=ccAuth.authTier?ccAuth.authTier(event):(ccAuth.isAdmin(event)?'full':null);
- if(!roleAccess(tier).access)return json(tier==='irish'?403:401,{error:roleAccess(tier).reason});
+ if(!roleAccess(tier).access)return json(tier==='irish'?403:401,{error:roleAccess(tier).reason,code:tier==='irish'?'FORBIDDEN_TIER':'NOT_SIGNED_IN'});
  const q=event.queryStringParameters||{};const action=q.action||'home';
  const body=()=>{try{return JSON.parse(event.body||'{}');}catch(e){return{};}};
  try{
