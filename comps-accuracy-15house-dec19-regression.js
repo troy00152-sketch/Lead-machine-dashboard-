@@ -76,16 +76,16 @@ for (const [name, analyze] of [['data-api', dataApi.analyzeComps], ['realie', re
 }
 check('index accuracy panel + monitor + learning + stamp', () => {
   const h = fs.readFileSync('index.html', 'utf8');
-  assert.ok(h.includes('2026-12-20.0026-gate-render-fix'));
+  assert.ok(h.includes('2026-12-20.0027-gate-data'));
   assert.ok(h.includes('compAccuracyHtml') && h.includes('ccCompAccuracyMonitorV1') && h.includes('ccCompAccuracyLearningV1'));
   assert.ok(h.includes('formulas never auto-change'));
   assert.ok(h.includes('compMapShowMobileSheet'));
 });
 
 /* Dec 19 live root-fix: accuracy 55 both houses + solid 0 */
-check('live15: realie cache v15 orphans pre-fix v14 bodies', () => {
+check('live15: realie cache v16 orphans pre-gate v15 bodies', () => {
   const r = require('./netlify/functions/realie-comps.js')._test;
-  assert.ok(r.cacheKeyFor('3638 Hillside Ave, Indianapolis, IN 46218').startsWith('v15:'));
+  assert.ok(r.cacheKeyFor('3638 Hillside Ave, Indianapolis, IN 46218').startsWith('v16:'));
   const src = fs.readFileSync('netlify/functions/realie-comps.js', 'utf8');
   assert.ok(!/thin set: no 30d cache[\s\S]{0,80}cacheWrite/.test(src));
 });
@@ -123,7 +123,7 @@ check('rootfix: index never invents 55/92/40 scores; unscored = stale label', ()
   assert.ok(!h.includes('r.exactMatch?55:40'));
   assert.ok(h.includes('NOT SCORED — stale pre-accuracy comp set'));
   assert.ok(h.includes('compCountyCrossCheck') && h.includes('Why not solid:'));
-  assert.ok(h.includes('s.v !== 6'));
+  assert.ok(h.includes('s.v !== 7'));
 });
 
 /* Dec 19 live-15 failures: wrong parcel x4, 6418 outlier indication,
@@ -204,9 +204,9 @@ check('live15-2: no-ZIP street+city+state loads; ZIP optional', () => {
   assert.ok(h.includes('_hasCS') && h.includes('ZIP optional') && h.includes('parcel identity gate still applies'));
   assert.ok(!h.includes('Add the ZIP to search'));
 });
-check('live15-2: 2224 stale unscored — anchors never picks, snapshot v6 rejects unscored/cross-house fields', () => {
+check('live15-2: 2224 stale unscored — anchors never picks, snapshot v7 rejects unscored/cross-house fields', () => {
   const h=fs.readFileSync('index.html','utf8');
-  assert.ok(h.includes('unscored rows NEVER become picks') && h.includes('s.v !== 6') && h.includes('unscored picks never restore'));
+  assert.ok(h.includes('unscored rows NEVER become picks') && h.includes('s.v !== 7') && h.includes('unscored picks never restore'));
   assert.ok(!/mergeCanonicalAnchorsToMap[\s\S]{0,900}compPicks\.push/.test(h));
 });
 check('live15-2: solid ARV reconciles to selected average/median, never withheld (521/Plum/Plantation)', () => {
@@ -296,14 +296,14 @@ check('dec20: abbreviated=full canonical identity + cache key + same-house', () 
   assert.strictEqual(gem.canonicalIdentity({address:'229 Plaza Ave, Waterbury, CT 06710',county:'New Haven County, CT'}).county,'new-haven','county state suffix stripped');
   assert.ok(gem.compsCacheKeys({address:'3638 Hillside Ave, Indianapolis, IN 46218'}).some(k=>k.includes('nocounty')),'nocounty surface joins canonical');
   const h=fs.readFileSync('index.html','utf8'), cv=fs.readFileSync('conversations.html','utf8'), pi=fs.readFileSync('assets/property-intelligence.js','utf8');
-  for(const src of [h,cv,pi]) assert.ok(src.includes('ccGeminiCompsCacheV19shared:'),'shared cache V19 all surfaces');
+  for(const src of [h,cv,pi]) assert.ok(src.includes('ccGeminiCompsCacheV20shared:'),'shared cache V20 all surfaces');
   assert.ok(!h.includes('ccGeminiCompsCacheV18shared:') && !cv.includes('ccGeminiCompsCacheV18shared:') && !pi.includes('ccGeminiCompsCacheV18shared:'),'V18 orphaned');
 });
-check('dec20: stale searched card cleared on explicit + render guard + snapshot v6', () => {
+check('dec20: stale searched card cleared on explicit + render guard + snapshot v7', () => {
   const h=fs.readFileSync('index.html','utf8');
   assert.ok(h.includes('Stale searched card: explicit new house replaces the searched'));
   assert.ok(h.includes('Stale searched card guard: a slow answer for the previous house'));
-  assert.ok(h.includes('v:6, addr:addr') && h.includes('s.v !== 6'));
+  assert.ok(h.includes('v:7,') && h.includes('s.v !== 7'));
   assert.ok(h.includes("if(!compLoadedAddr || !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr))) html.compSubjectCard = '';"));
 });
 check('dec20: feed unavailable fallback PI canonical, never dead-end', () => {

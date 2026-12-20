@@ -33,7 +33,7 @@ const ctx = {
   compRows:[], compPicks:[], compExcludedRows:[], compLoadedAddr:'', compLastAddr:'',
   compGateAddr:'', compListingAddr:'', compHeadlineArv:0, compCanonicalArv:0,
   compExact3Stampable:false, compConfidence:'', compConfidenceText:'', compBedBathMatch:null,
-  compAppraiserFallback:null, compSubjectIsLot:false, compLotMarketValue:null, compLotAcres:null,
+  compAppraiserFallback:null, compSubjectVerification:null, compAuditTrail:null, compSubjectIsLot:false, compLotMarketValue:null, compLotAcres:null,
   compSubjectSqft:null, compSubjectAvm:null, compSubjectBeds:null, compSubjectBaths:null,
   compDetailData:null, compStabilityWarns:[], compSubjectLat:null, compSubjectLng:null,
   compFilters:{}, compLeadId:null, compLeadFacts:null, compMortFreeClear:false,
@@ -46,10 +46,10 @@ const ctx = {
 };
 ctx.window = ctx; vm.createContext(ctx);
 ctx.localStorage={getItem:()=>{throw new Error('storage blocked');},setItem:()=>{throw new Error('storage blocked');}};
-vm.runInContext(['compHashFor','compExplicitSubject','compRestoreState','compAddrSameHouse','syncQuickOfferAddr','compPhotoCellHtml','compCountyCrossCheck','compAccuracyHtml']
+vm.runInContext(['compHashFor','compExplicitSubject','compRestoreState','compAddrSameHouse','syncQuickOfferAddr','compPhotoCellHtml','compCountyCrossCheck','compAccuracyHtml','compDeriveVerification','compVerificationHtml','compArvApprovalLabel']
   .map(extractFn).join('\n'), ctx);
 
-const snap = (addr, arv) => JSON.stringify({ v:6, addr, fields:{compListAddr:addr, qoAddr:addr, compARV:String(arv)},
+const snap = (addr, arv) => JSON.stringify({ v:7, addr, fields:{compListAddr:addr, qoAddr:addr, compARV:String(arv)},
   html:{}, subjectHead:'📍 '+addr, subjectCardShown:true, rows:[{address:'x',amount:arv}], picks:[],
   headlineArv:arv, canonicalArv:arv, filters:{radius:0,recency:0,beds:'any',sqft:'any'}, propType:'house' });
 

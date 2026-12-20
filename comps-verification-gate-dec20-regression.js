@@ -118,7 +118,7 @@ check('audit trail persists after reload (house-keyed roundtrip + client wiring)
   assert.ok(h.includes('compSubjectVerification = s.verification'), 'snapshot restores');
   assert.ok(h.includes('RESEARCH ONLY: cannot establish, approve, or lock ARV'));
   assert.ok(h.includes('compAuditReportHtml'), 'report export carries audit trail');
-  assert.ok(h.includes('2026-12-20.0026-gate-render-fix'));
+  assert.ok(h.includes('2026-12-20.0027-gate-data'));
 });
 check('thresholds/scoring/formulas unchanged vs 0024 baseline', () => {
   /* exact guard/scoring lines from 0024 must survive verbatim
@@ -199,5 +199,52 @@ check('0026 rendered gate HTML + APPROVED label rules (Hillside/Hall/Plaza/Plant
   }
 });
 
+
+/* 0027 END-TO-END: actual cached server body JSON (pre-0025 shape, no
+   verification) -> server backfillGate -> client derive/render/label.
+   Local engine tests missed this because fixtures were hand-shaped. */
+check('0027 cached-body e2e: Plantation PASS/Approved, Hillside QUARANTINE, Hall manufactured, prohibited Screen, 2224 golden Screen', () => {
+  const html = fs.readFileSync(__dirname + '/index.html', 'utf8');
+  const grab = name => { const i = html.indexOf('function ' + name); assert.ok(i >= 0, name + ' present');
+    let d = 0, j = html.indexOf('{', i); const start = j;
+    for (; j < html.length; j++) { if (html[j] === '{') d++; else if (html[j] === '}' && --d === 0) break; }
+    return html.slice(i, j + 1); };
+  let compSubjectVerification = null;
+  const esc = x => String(x == null ? '' : x);
+  let compAppraiserFallback = null, compAuditTrail = null, compLoadedAddr = 'x';
+  let _derive, _label, _html; eval(grab('compDeriveVerification') + ';' + grab('compArvApprovalLabel') + ';' + grab('compVerificationHtml') + ';_derive=compDeriveVerification;_label=compArvApprovalLabel;_html=compVerificationHtml;');
+  const cachedBody = prop => JSON.parse(JSON.stringify({ matched: true, property: prop, _cachedAt: Date.now(),
+    comps: { best: [{ address: 'c1', amount: 100000, date: recent, distance: 0.3, beds: prop.beds, baths: prop.baths, sqft: prop.sqft, propertyType: 'Single Family', source: 'Realie' }],
+      excluded: [{ address: 'c2', amount: 90000, reason: 'guard: sqft outside band', source: 'Realie' }],
+      accuracy: { verdict: 'REVIEW' } } }));
+  const cases = [
+    ['Plantation', { beds: 3, baths: 2, sqft: 1800, propertyType: 'Single Family', units: 1 }, 'PASS', true],
+    ['Hillside', { beds: 4, baths: null, sqft: 754, sqftAlternates: [{ sqft: 754 }, { sqft: 518 }], propertyType: 'Single Family', units: 2 }, 'QUARANTINE', false],
+    ['Hall', { beds: 3, baths: 1, sqft: 1000, propertyType: 'Manufactured', units: 1 }, 'PASS', false],
+    ['Plaza', { beds: 7, baths: 2.5, sqft: 3930, propertyType: 'Two Family', units: 2 }, 'PASS', false],
+    ['6418', { beds: 2, baths: 1, sqft: 750, propertyType: 'Single Family', units: 1 }, 'PASS', false],
+    ['Ruckle', { beds: 4, baths: null, sqft: 1019, propertyType: 'Single Family', units: 1 }, 'REVIEW', false],
+    ['2224', { beds: 2, baths: 1, sqft: 888, propertyType: 'Single Family', units: 1 }, 'PASS', false],
+  ];
+  for (const [name, prop, verdict, approved] of cases) {
+    const body = R.backfillGate(cachedBody(prop));
+    const ver = body.comps.subjectVerification;
+    assert.ok(ver && ver.fields && ver.fields.beds.source && ver.fields.beds.retrievedAt, name + ' server gate fields+source+date');
+    assert.strictEqual(ver.verdict, verdict, name + ' server verdict ' + ver.verdict);
+    assert.ok(body.comps.auditTrail.counts.selected === 1 && body.comps.auditTrail.counts.rejected === 1, name + ' audit backfilled');
+    const derived = _derive(prop, null);
+    assert.strictEqual(derived.verdict, verdict, name + ' client derive verdict');
+    compSubjectVerification = ver;
+    const solid = name === 'Plantation';
+    const label = _label(solid);
+    assert.strictEqual(label === 'Approved ARV', approved, name + ' label ' + label);
+    const rendered = _html();
+    assert.ok(rendered.includes(verdict) && rendered.includes('Beds:') && rendered.includes('Manufactured:'), name + ' rendered gate rows');
+    if (name === 'Hall') assert.ok(/manufactured\/mobile classification on record/.test(rendered), 'Hall manufactured row');
+    if (name === 'Hillside') assert.ok(/754/.test(rendered) && /1272|1,272/.test(rendered), 'Hillside both sqft figures');
+  }
+  assert.ok(R.cacheKeyFor('2224 W 44th St, Jacksonville, FL 32209').startsWith('v16:'), 'cache v16');
+  assert.ok(R.legacyCacheKeyFor('2224 W 44th St, Jacksonville, FL 32209').startsWith('v15:'), 'legacy v15 migration key');
+});
 console.log('\n' + pass + ' pass / ' + fail + ' fail');
 process.exit(fail ? 1 : 0);

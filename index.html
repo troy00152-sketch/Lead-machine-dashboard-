@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-20.0026-gate-render-fix';
+window.CC_BUILD_STAMP = '2026-12-20.0027-gate-data';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -924,7 +924,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0026-gate-render-fix</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0027-gate-data</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -7243,6 +7243,49 @@ function compPersistAuditTrail(){
     localStorage.setItem('ccCompAuditTrailV1', JSON.stringify(store));
   }catch(e){}
 }
+/* 0027: server/cache body without verification (pre-0025 cache) must
+   not collapse to blank INSUFFICIENT — derive gate from subject record
+   already in response. Honest statuses only, never fabricated verified. */
+function compDeriveVerification(prop, assumedFacts){
+  if(!prop) return null;
+  const assumed = Array.isArray(assumedFacts) ? assumedFacts : [];
+  const today = new Date().toISOString().slice(0,10);
+  const src = 'county/feed subject record (gate derived 0027)';
+  const type = String(prop.propertyType || '');
+  const cls = /manufactured|mobile|single ?wide|double ?wide/i.test(type) ? 'manufactured'
+    : /vacant|lot|land/i.test(type) ? 'vacant' : /condo|townhouse/i.test(type) ? 'condo'
+    : ((prop.units != null && Number(prop.units) > 1) || /duplex|triplex|fourplex|multi|two.family|2.family/i.test(type)) ? 'multi-unit'
+    : /single|detached|residential|sfr|house/i.test(type) ? 'single-family' : 'unknown';
+  const fields = {}, conflicts = [], missing = [], assumedList = [];
+  const F = (k, v, st, note) => { fields[k] = { value: v != null && v !== '' ? v : null, status: st, source: src, retrievedAt: today, note: note || null };
+    if(st === 'conflicting') conflicts.push(k); if(st === 'missing') missing.push(k); if(st === 'assumed') assumedList.push(k); };
+  const beds = assumed.includes('beds') ? null : prop.beds, baths = assumed.includes('baths') ? null : prop.baths;
+  F('beds', beds != null ? Number(beds) : null, beds != null && Number(beds) > 0 ? 'verified' : 'missing', beds == null ? 'beds not on record' : null);
+  if(baths == null && beds != null && cls !== 'vacant') F('baths', 1, 'assumed', 'baths not on record — resolve via county assessor record card');
+  else F('baths', baths != null ? Number(baths) : null, baths != null && Number(baths) > 0 ? 'verified' : 'missing', baths == null ? 'baths not on record' : null);
+  const alts = Array.isArray(prop.sqftAlternates) ? prop.sqftAlternates : [];
+  const altSum = alts.reduce((a,x) => a + (Number(x && x.sqft) || 0), 0);
+  if(!prop.sqft) F('sqft', null, 'missing', 'living sqft not on record');
+  else if(alts.length > 1 && altSum > 0 && Math.abs(altSum - Number(prop.sqft)) / Number(prop.sqft) > 0.20)
+    F('sqft', Number(prop.sqft), 'conflicting', 'largest building ' + prop.sqft + ' vs buildings total ' + altSum + ' (' + alts.map(x=>x.sqft).join(' + ') + ') — shown, not corrected');
+  else F('sqft', Number(prop.sqft), 'verified', alts.length > 1 ? 'buildings: ' + alts.map(x=>x.sqft).join(' + ') : null);
+  F('propertyType', type || null, cls === 'unknown' ? 'missing' : 'verified', cls === 'unknown' ? 'property type not on record — type compatibility unverified' : 'class: ' + cls);
+  F('manufactured', cls === 'manufactured', cls === 'unknown' ? 'missing' : 'verified', cls === 'manufactured' ? 'manufactured/mobile classification on record' : cls === 'unknown' ? 'manufactured classification unverified — type missing' : 'not classified manufactured/mobile');
+  const units = prop.units != null && prop.units !== '' ? Number(prop.units) : (['single-family','manufactured','condo'].includes(cls) ? 1 : null);
+  if(units == null) F('units', null, 'missing', 'unit count not on record');
+  else if(units > 1 && cls === 'single-family') F('units', units, 'conflicting', units + ' units on a single-family type record — shown not corrected');
+  else F('units', units, 'verified', prop.units != null ? null : 'implied by verified property type (' + cls + ')');
+  let verdict; const reasons = [];
+  if(cls !== 'vacant' && fields.beds.status === 'missing' && fields.baths.status === 'missing'){ verdict = 'INSUFFICIENT'; reasons.push('subject beds + baths not on record — exact matching impossible'); }
+  else if(conflicts.length){ verdict = 'QUARANTINE'; reasons.push('conflicting subject facts: ' + conflicts.join(', ') + ' — re-pull/verify county record before underwriting'); }
+  else if(assumedList.length || missing.length){ verdict = 'REVIEW';
+    if(assumedList.includes('baths')) reasons.push('subject baths assumed 1 — unverified; resolution: county assessor record card, then verified source, then Troy manual confirm with source note');
+    missing.forEach(m => reasons.push('subject ' + m + ' missing — unverified')); }
+  else verdict = 'PASS';
+  return { version:'subject-verification-v1-dec20', verdict, reasons, fields, conflicts, missing, assumed: assumedList,
+    propertyClass: cls, retrievedAt: today, solidEligible: verdict === 'PASS',
+    bathResolution: assumedList.includes('baths') ? ['1) county assessor/GIS bath count on parcel-matched record','2) verified source (listing/photos) recorded with source','3) Troy manual confirm with source note','seller-stated baths stay unverified — SOLID blocked until resolved'] : null };
+}
 function compArvApprovalLabel(solid){
   const v = compSubjectVerification;
   if(solid && v && v.verdict === 'PASS') return 'Approved ARV';
@@ -7590,7 +7633,7 @@ function compPersistState(){
        snapshot that card under the new address. */
     if(!compLoadedAddr || !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr))) html.compSubjectCard = '';
     const head = document.getElementById('compSubjectHead');
-    const snap = { v:6, addr:addr, /* v6: v5 could restore a stale searched card under a new house */ ts:Date.now(), fields:fields, html:html,
+    const snap = { v:7, /* v7 0027: v6 snapshots lack gate data */ addr:addr, /* v6: v5 could restore a stale searched card under a new house */ ts:Date.now(), fields:fields, html:html,
       subjectHead: '📍 ' + addr, /* derived from snapshot house, never a lagging heading */
       subjectCardShown: !!(document.getElementById('compSubjectCard') && document.getElementById('compSubjectCard').style.display !== 'none'),
       loadMsg: ((document.getElementById('compLoadMsg')||{}).textContent || ''),
@@ -7623,7 +7666,7 @@ function compRestoreState(){
     const raw = sessionStorage.getItem('ccCompsStateV1');
     if(!raw) return false;
     const s = JSON.parse(raw);
-    if(!s || !s.addr || s.v !== 6){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* stale snapshot: re-pull */
+    if(!s || !s.addr || s.v !== 7){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* stale snapshot: re-pull */
     const _snapPicked = (s.rows || []).filter(r => (s.picks || []).indexOf(r.address) >= 0 || r.starred);
     if(_snapPicked.some(r => r.accuracyScore == null)){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* unscored picks never restore */
     /* Explicit new subject wins: a different-house snapshot is dead. */
@@ -7640,7 +7683,7 @@ function compRestoreState(){
     compHeadlineArv = s.headlineArv || 0; compCanonicalArv = s.canonicalArv || 0;
     compExact3Stampable = !!s.exact3; compConfidence = s.confidence || '';
     compConfidenceText = s.confidenceText || ''; compBedBathMatch = s.bedBath || null;
-    compAppraiserFallback = s.fallback || null; compSubjectVerification = s.verification || null; compAuditTrail = s.auditTrail || null; compSubjectIsLot = !!s.isLot;
+    compAppraiserFallback = s.fallback || null; compSubjectVerification = s.verification || compDeriveVerification(s.detail && s.detail.property, null); /* 0027 */ compAuditTrail = s.auditTrail || null; compSubjectIsLot = !!s.isLot;
     compLotMarketValue = s.lotValue != null ? s.lotValue : null;
     compLotAcres = s.lotAcres != null ? s.lotAcres : null;
     compSubjectSqft = s.sqft != null ? s.sqft : null; compSubjectAvm = s.avm != null ? s.avm : null;
@@ -11078,7 +11121,7 @@ function geminiCacheKey(addr, repairs){
     .replace(/[^a-z0-9]+/g,' ').trim().split(/\s+/)
     .map(t=>({street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',place:'pl',court:'ct',boulevard:'blvd',circle:'cir',terrace:'ter',trail:'trl',parkway:'pkwy',highway:'hwy',square:'sq',alley:'aly',crossing:'xing',freeway:'fwy',extension:'ext',point:'pt',cove:'cv',landing:'lndg',plaza:'plz',ridge:'rdg',trace:'trce',hollow:'holw',fort:'ft',saint:'st',mount:'mt',north:'n',south:'s',east:'e',west:'w',northeast:'ne',northwest:'nw',southeast:'se',southwest:'sw',first:'1',second:'2',third:'3',fourth:'4',fifth:'5',sixth:'6',seventh:'7',eighth:'8',ninth:'9',tenth:'10',eleventh:'11',twelfth:'12',thirteenth:'13',fourteenth:'14',fifteenth:'15',sixteenth:'16',seventeenth:'17',eighteenth:'18',nineteenth:'19',twentieth:'20'})[t.replace(/^(\d+)(?:st|nd|rd|th)$/,'$1')]||t.replace(/^(\d+)(?:st|nd|rd|th)$/,'$1'))
     .filter(t=>t&&t!=='usa').join('-');
-  return 'ccGeminiCompsCacheV19shared:' + day + ':' + norm + '|' + Math.round(Number(repairs)||0);
+  return 'ccGeminiCompsCacheV20shared:' + day + ':' + norm + '|' + Math.round(Number(repairs)||0);
 }
 function geminiCacheGet(addr, repairs){
   try{
@@ -11998,7 +12041,7 @@ async function loadCompsForAddressInner(retryAttempt){
     compConfidenceText = (d.comps && d.comps.confidenceText) || '';
     compBedBathMatch = (d.comps && d.comps.bedBathMatch) || null; /* winning engine's bed/bath match block — feeds the thin gate's shortfall line (Dec 5, 2026) */
     compAppraiserFallback = (d.comps && d.comps.appraiserEstimate && d.comps.appraiserEstimate.fallback) ? d.comps.appraiserEstimate : null;
-    compSubjectVerification = (d.comps && d.comps.subjectVerification) || (d.comps && d.comps.accuracy && d.comps.accuracy.subjectVerification) || null;
+    compSubjectVerification = (d.comps && d.comps.subjectVerification) || (d.comps && d.comps.accuracy && d.comps.accuracy.subjectVerification) || compDeriveVerification(d.property, d.assumedFacts); /* 0027 cached-body fallback */
     compAuditTrail = (d.comps && d.comps.auditTrail) || null; if(typeof compMapPanelSig !== 'undefined') compMapPanelSig = ''; /* 0026 gate repaint */
     compSubjectIsLot = compIsLotSubject(d, d.property) || compIsLotSubject(rj, realieSubject);
     compLotMarketValue = (d.property && d.property.marketValue) ? Number(d.property.marketValue) : ((realieSubject && realieSubject.marketValue) ? Number(realieSubject.marketValue) : null);
