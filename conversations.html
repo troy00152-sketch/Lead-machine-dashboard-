@@ -4078,7 +4078,7 @@ function panelGeminiListingHtml(g) {
 function panelGeminiHtml(g) {
   var d = g && g.gemini;
   if (!d) return panelGeminiListingHtml(g);
-  if (d.status === 'busy') return '<div class="panel-comps-note">✨ ' + (g.geminiFallback ? 'Verified feed returned no sales — Gemini live-search fallback reading…' : 'Gemini is reading these sales…') + '</div>' + panelGeminiListingHtml(g);
+  if (d.status === 'busy') return '<div class="panel-comps-note">✨ ' + (g.geminiFallback ? 'Paid comp feed disconnected — owned canonical/county read…' : 'Gemini is reading these sales…') + '</div>' + panelGeminiListingHtml(g);
   if (d.status !== 'ok') {
     return '<div class="panel-comps-note">✨ Gemini second read: ' + esc(d.error || 'unavailable right now — the numbers above still stand.')
       + (d.diag ? '<br><span style="font-size:11px">' + esc(d.diag) + '</span>' : '') + '</div>' + panelGeminiListingHtml(g);
@@ -4216,8 +4216,8 @@ async function panelStampGeminiFallback(out, d, runPhone){
        copy. Feed capped != no anchors. */
     if ((d.best3 || []).length && /verified comps (unavailable|feed is capped)|no ownership records/i.test(String(out.message || ''))) {
       out.message = d.headlineHeld
-        ? 'Verified feed capped — deterministic verified-anchor read below; headline lock stands, fresh set screen-only, nothing stamped.'
-        : 'Verified feed capped — deterministic verified-anchor read below (' + (d.best3 || []).length + ' anchor(s)' + (d.doNotStamp ? ', screen-only, nothing stamped' : '') + ').';
+        ? 'Paid comp feed disconnected (Troy, Dec 20) — owned deterministic verified-anchor read below; headline lock stands, fresh set screen-only, nothing stamped.'
+        : 'Paid comp feed disconnected (Troy, Dec 20) — owned deterministic verified-anchor read below (' + (d.best3 || []).length + ' anchor(s)' + (d.doNotStamp ? ', screen-only, nothing stamped' : '') + ').';
     }
     await panelApplyLegal(out, d.subject, runPhone); /* legal fills even when money is screen-only */
     /* Switched house while legal was saving: no render/stamp for the old. */
@@ -10073,6 +10073,7 @@ if (typeof document !== 'undefined' && document.readyState === 'loading') {
 <script src="/cc-account.js" defer></script>
 
 <!-- Second Brain Phase 3: SOP Copilot + CEO Audit (Dec 14, 2026) -->
+<style>@media(max-width:820px){#sb3Fab{bottom:calc(96px + env(safe-area-inset-bottom))!important;right:10px;left:10px;justify-content:flex-end;flex-wrap:wrap;z-index:99990!important}#sb3Fab button{min-height:44px}#sb3Drawer{z-index:99995!important}}</style>
 <div id="sb3Fab" style="position:fixed;right:14px;bottom:14px;z-index:900;display:flex;gap:8px">
   <button id="sb3SopBtn" style="background:#0b2a4a;color:#fff;border:1px solid rgba(0,212,255,.5);border-radius:999px;padding:10px 14px;font-weight:800;cursor:pointer">📚 Ask SOP Copilot</button>
   <button id="sb3AuditBtn" style="background:#0b2a4a;color:#fff;border:1px solid rgba(0,212,255,.5);border-radius:999px;padding:10px 14px;font-weight:800;cursor:pointer">📊 CEO Audit</button>

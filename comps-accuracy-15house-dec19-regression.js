@@ -76,7 +76,7 @@ for (const [name, analyze] of [['data-api', dataApi.analyzeComps], ['realie', re
 }
 check('index accuracy panel + monitor + learning + stamp', () => {
   const h = fs.readFileSync('index.html', 'utf8');
-  assert.ok(h.includes('2026-12-20.0028-realie-disconnect'));
+  assert.ok(h.includes('2026-12-20.0029-gate-canonical'));
   assert.ok(h.includes('compAccuracyHtml') && h.includes('ccCompAccuracyMonitorV1') && h.includes('ccCompAccuracyLearningV1'));
   assert.ok(h.includes('formulas never auto-change'));
   assert.ok(h.includes('compMapShowMobileSheet'));

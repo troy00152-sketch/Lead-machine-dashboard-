@@ -1118,22 +1118,18 @@ function ccNotifCallLabel(f) {
    whole: a real text must not disappear with a dead call. Recent
    calls always show, in plain words. */
 function ccNotifIsStaleTerminal(f, now) {
-  if (!ccNotifIsCall(f)) return false;
-  if (Number(f.count) > 1) return false;
-  var c = ccNotifCallFacts(f);
-  var t = String(f.type || '');
-  var terminal = c.hungUp || c.couldNotAnswer || t === 'silent-call' || t === 'stuck-call' ||
-    /unbridged|call (stuck|has not connected)/.test(c.text);
-  if (!terminal) return false;
-  var at = now || Date.now();
-  var day = 24 * 60 * 60 * 1000;
-  function ms(v) { var n = Number(v); if (isFinite(n) && n > 0) return n; var d = Date.parse(v); return isNaN(d) ? null : d; }
-  var started = ms(f.startedAt), ended = ms(f.endedAt), flagged = ms(f.flaggedAt || f.at || f.createdAt);
-  if (Number(f.ageSeconds) > 86400) return true;
-  if (started && at - started > day) return true;
-  if (ended && at - ended > day) return true;
-  if (!started && !ended && flagged && at - flagged > day) return true;
-  return false;
+  /* 0029 bell unify: identical rule to dashboard index.html
+     ccNotifIsStaleTerminalCall — same notifications endpoint, same
+     visible set, same badge (was 332 here vs 320 dashboard). */
+  if (!f || ccNotifDir(f) !== 'call') return false;
+  var s = (String(f.type || '') + ' ' + String(f.preview || '') + ' ' + String(f.lastEvent || '') + ' ' + String(f.lastError || '')).toLowerCase();
+  if (!/stuck-call|silent-call|unbridged|hangup|hung.?up|ended|failed|completed|missed/.test(s)) return false;
+  var secs = String(f.preview || '').match(/(\d+)\s*s\b/);
+  if (secs && Number(secs[1]) >= 86400) return true;
+  var ts = f.startedAt || f.endedAt || f.flaggedAt || f.at || f.createdAt || 0;
+  var t = typeof ts === 'number' ? ts : (Number(ts) || Date.parse(ts));
+  if (!t || isNaN(t)) return false;
+  return ((now || Date.now()) - t) > 48 * 3600 * 1000;
 }
 function ccNotifVisible(flags, now) {
   return (flags || []).filter(function (f) { return !ccNotifIsStaleTerminal(f, now); });
@@ -2564,7 +2560,7 @@ async function ccCanonicalComps(addr, subjFacts, sales, repairs){
 async function ccGeminiFallback(addr, reason, subjFacts, listingNote, listed, fedSales){
   const out=document.getElementById('subjResult');
   const repairs=Number((document.getElementById('subjRepairs')||{}).value||30000);
-  out.innerHTML='<div class="loading">Verified feed unavailable ('+esc(reason||'at its limit')+') — Gemini live-search fallback reading…</div>';
+  out.innerHTML='<div class="loading">Paid comp feed disconnected (Troy, Dec 20) — owned canonical/county read…</div>';
   try{
     let priorArv=null, priorProv=null;
     try{const dr=await fetch('/.netlify/functions/cc-dossier-api?address='+encodeURIComponent(addr),{credentials:'include'});
@@ -2597,7 +2593,7 @@ async function ccGeminiFallback(addr, reason, subjFacts, listingNote, listed, fe
       fetch('/.netlify/functions/cc-dossier-api',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({action:'event',address:addr,type:'underwriting',source:'gemini-fallback',
           title:'Gemini fallback comps — ARV '+fmtMoney(d.arv)+' (LOW confidence)',
-          body:'Verified feed unavailable ('+(reason||'at its limit')+') · basis '+(d.basis||'renovated retail')+' · '+(listingNote||'listing not checked'),
+          body:'Paid comp feed disconnected (Troy, Dec 20) · basis '+(d.basis||'renovated retail')+' · '+(listingNote||'listing not checked'),
           meta:{arv:d.arv,repairs:rep,mao:m.mao>0?m.mao:null,lao:m.lao>0?m.lao:null,
             comps:best.map(function(c){return{address:c.address,amount:c.amount};}),
             range:(d.arvLow&&d.arvHigh)?{low:d.arvLow,high:d.arvHigh}:null,confidence:'low',anchorCount:d.anchorCount,rawArv:d.rawArv||null,priorArv:d.priorArv||null,flaggedJump:!!d.flaggedJump,basis:d.basis||'renovated retail',
@@ -3301,6 +3297,7 @@ document.addEventListener('DOMContentLoaded',()=>{
 <div id="ccToast" hidden></div>
 
 <!-- Second Brain Phase 3: SOP Copilot + CEO Audit (Dec 14, 2026) -->
+<style>@media(max-width:820px){#sb3Fab{bottom:calc(96px + env(safe-area-inset-bottom))!important;right:10px;left:10px;justify-content:flex-end;flex-wrap:wrap;z-index:99990!important}#sb3Fab button{min-height:44px}#sb3Drawer{z-index:99995!important}}</style>
 <div id="sb3Fab" style="position:fixed;right:14px;bottom:14px;z-index:900;display:flex;gap:8px">
   <button id="sb3SopBtn" style="background:#0b2a4a;color:#fff;border:1px solid rgba(0,212,255,.5);border-radius:999px;padding:10px 14px;font-weight:800;cursor:pointer">📚 Ask SOP Copilot</button>
   <button id="sb3AuditBtn" style="background:#0b2a4a;color:#fff;border:1px solid rgba(0,212,255,.5);border-radius:999px;padding:10px 14px;font-weight:800;cursor:pointer">📊 CEO Audit</button>

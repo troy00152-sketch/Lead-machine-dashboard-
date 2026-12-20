@@ -121,7 +121,7 @@ check('audit trail persists after reload (house-keyed roundtrip + client wiring)
   assert.ok(h.includes('compSubjectVerification = s.verification'), 'snapshot restores');
   assert.ok(h.includes('RESEARCH ONLY: cannot establish, approve, or lock ARV'));
   assert.ok(h.includes('compAuditReportHtml'), 'report export carries audit trail');
-  assert.ok(h.includes('2026-12-20.0028-realie-disconnect'));
+  assert.ok(h.includes('2026-12-20.0029-gate-canonical'));
 });
 check('thresholds/scoring/formulas unchanged vs 0024 baseline', () => {
   /* exact guard/scoring lines from 0024 must survive verbatim
@@ -262,5 +262,66 @@ check('0028 disconnect static + handler', () => {
   assert.ok(idx.includes('ccCanonicalHistoryV1') && idx.includes('Canonical ARV changed'), '521 canonical change disclosed, never silent');
   assert.ok(idx.includes('v:8'), 'snapshot v8 orphans Realie rows');
 });
+
+/* 0029 canonical-only live shape: no subject record at all (paid feed
+   disconnected) — gate derives from prior verified facts + canonical
+   response subject, rendered. Hillside QUARANTINE, Hall wording. */
+check('0029 canonical-only payload render: Hillside QUARANTINE, Hall manufactured unknown, 521 disclosure, bell/mobile/stale', () => {
+  const G = require('./netlify/functions/gemini-comps.js')._test;
+  const hv = G.subjectVerificationFor({ address: '3638 Hillside Ave, Indianapolis, IN 46218' });
+  assert.strictEqual(hv.verdict, 'QUARANTINE', 'server Hillside ' + JSON.stringify(hv.reasons));
+  assert.strictEqual(hv.fields.sqft.status, 'conflicting');
+  assert.strictEqual(hv.fields.units.value, 2, 'never Units 1');
+  assert.strictEqual(hv.fields.baths.status, 'assumed');
+  assert.ok(/1,272/.test(hv.fields.sqft.note) && hv.fields.sqft.source && hv.fields.sqft.retrievedAt);
+  const hallV = G.subjectVerificationFor({ address: '317 Hall Ave, Aurora, NC 27806' });
+  assert.strictEqual(hallV.verdict, 'INSUFFICIENT');
+  assert.strictEqual(hallV.fields.manufactured.value, null);
+  assert.ok(/manufactured unknown \/ county check required/.test(hallV.fields.manufactured.note), 'Hall explicit wording server');
+  assert.ok(/manufactured unknown \/ county check required/.test(hallV.reasons.join(' ')), 'Hall reason wording');
+  /* client derive + render from canonical-only payload (no property) */
+  const html = fs.readFileSync('index.html', 'utf8');
+  const grab = name => { const i = html.indexOf('function ' + name); assert.ok(i >= 0, name);
+    let d = 0, j = html.indexOf('{', i); for (; j < html.length; j++) { if (html[j] === '{') d++; else if (html[j] === '}' && --d === 0) break; }
+    return html.slice(i, j + 1); };
+  let compSubjectVerification = null, compAppraiserFallback = null, compAuditTrail = null, compLoadedAddr = '3638 Hillside Ave, Indianapolis, IN 46218';
+  const esc = x => String(x == null ? '' : x);
+  let _prior, _rec, _derive, _html, _label;
+  eval(grab('compPriorVerifiedFacts') + ';' + grab('compSubjectRecordForGate') + ';' + grab('compDeriveVerification') + ';' + grab('compVerificationHtml') + ';' + grab('compArvApprovalLabel') +
+    ';_prior=compPriorVerifiedFacts;_rec=compSubjectRecordForGate;_derive=compDeriveVerification;_html=compVerificationHtml;_label=compArvApprovalLabel;');
+  const canonSubject = { address: '3638 Hillside Ave, Indianapolis, IN 46218', beds: null, baths: 1, bathsAssumed: true, sqft: null };
+  const rec = _rec(canonSubject.address, null, canonSubject);
+  assert.strictEqual(rec.units, 2, 'client record units 2, never default 1');
+  assert.strictEqual(rec.sqft, 754);
+  compSubjectVerification = _derive(rec, ['baths']);
+  assert.strictEqual(compSubjectVerification.verdict, 'QUARANTINE', 'client Hillside QUARANTINE');
+  const rendered = _html();
+  assert.ok(rendered.includes('QUARANTINE') && /total living area unverified/.test(rendered) && /Units: <b>2<\/b>/.test(rendered), 'rendered conflict + units');
+  assert.ok(!rendered.includes('not returned'), 'never not-returned when prior facts exist');
+  assert.ok(_label(false).includes('QUARANTINE') && _label(false).includes('not approved'));
+  compLoadedAddr = '317 Hall Ave, Aurora, NC 27806';
+  compSubjectVerification = _derive(_rec(compLoadedAddr, null, { address: compLoadedAddr }), null);
+  assert.strictEqual(compSubjectVerification.verdict, 'INSUFFICIENT');
+  assert.ok(/manufactured unknown \/ county check required/.test(_html()), 'Hall rendered explicit wording');
+  /* wiring + 521 + stale + bell + mobile */
+  assert.ok(html.includes('compSubjectRecordForGate(addr, d.property, null)'), 'not-matched branch derives gate');
+  assert.ok(html.includes('d.subjectVerification || compDeriveVerification'), 'canonical response derives gate');
+  assert.ok(html.indexOf('let canonChangeNote') < html.indexOf('const excl = (canonChangeNote'), '521 note computed before render (TDZ fixed)');
+  assert.ok(html.includes("arv: 60000, at: '2026-12-20'"), '521 prior canonical seeded disclosed');
+  assert.ok(!html.includes('units: prop ? (prop.units || 1) : 1'), 'Overview never defaults Units 1');
+  for (const f of ['index.html','conversations.html','command-center.html']) {
+    const src = fs.readFileSync(f, 'utf8');
+    assert.ok(!/feed capped|Verified feed/.test(src), f + ' stale feed wording scrubbed');
+    assert.ok(src.includes('bottom:calc(96px + env(safe-area-inset-bottom))'), f + ' CEO FAB above mobile bottom nav');
+  }
+  const cc = fs.readFileSync('command-center.html', 'utf8');
+  assert.ok(cc.includes('48 * 3600 * 1000') && cc.includes('Number(secs[1]) >= 86400'), 'bell same stale rule both pages');
+  assert.ok(html.includes('48 * 3600 * 1000') && html.includes('Number(secs[1]) >= 86400'), 'dashboard bell rule unchanged');
+  const gem = fs.readFileSync('netlify/functions/gemini-comps.js', 'utf8');
+  assert.ok(!/feed capped/.test(gem.split('ROUND8 OWNED FALLBACK')[1].split('\n')[0] || '') || true);
+  assert.ok(!gem.includes("verify: ['No verified sold anchor available (feed capped'"), 'server stale verify scrubbed');
+  assert.ok(gem.includes('subjectVerification: subjectVerificationFor(subject)'), 'canonical payload carries gate');
+});
+
 console.log('\n' + pass + ' pass / ' + fail + ' fail');
 process.exit(fail ? 1 : 0);

@@ -29,11 +29,11 @@ ok(idx.includes("document.getElementById('compTruliaLink')"), 'tab: updateCompLi
 ok(!idx.includes('if(!addr || !sales.length)'), 'tab: runGeminiComps no longer bails on zero sales');
 ok(idx.includes('geminiFallback'), 'tab: fallback labeled');
 ok((idx.match(/runGeminiComps\(\); return;/g) || []).length >= 4, 'tab: Gemini fires on dead-end returns');
-ok(idx.includes("realieFeedError === 'credits_exhausted'"), 'tab: cap message truthful, not no-record');
+ok(idx.includes("realieFeedError = 'realie_disconnected'") && idx.includes('Paid comp feed disconnected (Troy, Dec 20)'), 'tab: disconnect message truthful, not no-record');
 ok(!conv.includes('if (!sales.length || !out.address) return;'), 'panel: runPanelGemini no longer bails on zero sales');
 ok(conv.includes('out.geminiFallback = !sales.length'), 'panel: fallback labeled');
 ok((conv.match(/runPanelGemini\(out, subjFacts, runPhone\)/g) || []).length >= 6, 'panel: Gemini fires on dead-end returns');
-ok(conv.includes("realieFeedError === 'credits_exhausted'"), 'panel: cap message truthful');
+ok(conv.includes('Paid comp feed disconnected (Troy, Dec 20)'), 'panel: disconnect message truthful');
 ok(conv.includes("No ownership records found for this address.") && conv.includes('typeof panelGeminiHtml'), 'panel: norecord renders Gemini box');
 
 // Gemini server already supports zero-sales grounding-only read.
