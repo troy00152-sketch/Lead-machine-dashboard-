@@ -159,7 +159,6 @@
     <div style="display:flex;gap:10px;align-items:center">
       <button class="btn primary" id="apptSaveBtn" type="submit">Save</button>
       <button class="btn" id="apptCancelBtn" type="button">Cancel</button>
-      <button class="btn" id="apptCancelBtn" type="button">Cancel</button>
       <span class="note" id="apptFormNote"></span>
     </div>
   </form>
@@ -190,6 +189,9 @@ var state = {
 // delete?"), second tap within 10 s executes; a tap anywhere else
 // disarms. No native dialog anywhere on this page.
 var armedDeleteBtn = null;
+var loadWeekSeq = 0;
+var savingAppt = false;
+function apptStatus(a){ return String((a && a.status) || '').trim().toLowerCase().replace('canceled','cancelled'); }
 var armedDeleteTimer = null;
 function disarmDelete() {
   if (armedDeleteTimer) { clearTimeout(armedDeleteTimer); armedDeleteTimer = null; }
@@ -296,8 +298,8 @@ function renderWeek() {
   // could never reach it. The note below toggles the cancelled rows
   // visible (greyed, Delete available, no Cancel) instead of dropping
   // them outright. Never silently drop rows.
-  var cancelled = all.filter(function (a) { return a.status === 'cancelled'; });
-  var list = all.filter(function (a) { return a.status !== 'cancelled'; });
+  var cancelled = all.filter(function (a) { return apptStatus(a) === 'cancelled'; });
+  var list = all.filter(function (a) { return apptStatus(a) !== 'cancelled'; });
   var hiddenNote = cancelled.length
     ? '<div class="note" style="margin-bottom:8px"><button type="button" class="btn small" id="showCancelledBtn">' +
       (state.showCancelled ? 'Hide ' : 'Show ') + cancelled.length + ' cancelled this week</button></div>'
@@ -334,8 +336,8 @@ function renderWeek() {
       '<span class="a-title">' + esc(a.title || '') + '</span>' +
       addrHtml +
       '<span class="spacer"></span>' +
-      '<span class="pill ' + esc(a.status || '') + '">' + esc(a.status || '') + '</span>' +
-      (a.status === 'confirmed'
+      '<span class="pill ' + esc(apptStatus(a)) + '">' + esc(apptStatus(a) || 'confirmed') + '</span>' +
+      (apptStatus(a) !== 'cancelled' && apptStatus(a) !== 'deleted' && apptStatus(a) !== 'invalid'
         ? '<button class="btn small" type="button" data-cancel="' + esc(a.id) + '">Cancel</button>' +
           '<button class="btn small" type="button" data-delete="' + esc(a.id) + '">Delete</button>'
         : '') +
@@ -376,15 +378,25 @@ function wireCancelledToggle() {
 async function loadWeek() {
   // Loading state on every load — never a blank week or last week's
   // rows standing in for this one while the fetch is out.
+  // Seq guard: rapid Prev/Next clicks raced — a slower earlier week
+  // could land after a later one and paint its rows under the new
+  // week's label. Only the newest load may render.
+  var seq = ++loadWeekSeq;
   document.getElementById('apptList').innerHTML = '<div class="empty"><div class="big">📅</div><div>Loading appointments…</div></div>';
   var range = weekRange();
   var data = await api('?action=list&from=' + range.fromMs + '&to=' + range.toMs);
+  if (seq !== loadWeekSeq) return;
   state.appointments = Array.isArray(data.appointments) ? data.appointments : [];
   renderWeek();
 }
 
 async function saveAppointment(ev) {
   ev.preventDefault();
+  if (savingAppt) return; // double-tap Save must not double-book
+  savingAppt = true;
+  try { return await saveAppointmentInner(); } finally { savingAppt = false; }
+}
+async function saveAppointmentInner() {
   var name = document.getElementById('apptName').value.trim();
   var phone = document.getElementById('apptPhone').value.trim();
   var startVal = document.getElementById('apptStart').value;
@@ -457,15 +469,6 @@ function init() {
     document.getElementById('apptFormWrap').classList.toggle('hidden');
   });
   document.getElementById('apptFormWrap').addEventListener('submit', saveAppointment);
-  // Dec 19 no-slip: New appointment had no way out but Save/toggle.
-  // Cancel closes the form and clears it — nothing is booked.
-  document.getElementById('apptCancelBtn').addEventListener('click', function () {
-    document.getElementById('apptFormWrap').classList.add('hidden');
-    ['apptName','apptPhone','apptStart','apptAddress','apptCity','apptState','apptZip'].forEach(function (id) {
-      document.getElementById(id).value = '';
-    });
-    document.getElementById('apptFormNote').textContent = '';
-  });
   // Dec 19 no-slip: New appointment had no way out but Save/toggle.
   // Cancel closes the form and clears it — nothing is booked.
   document.getElementById('apptCancelBtn').addEventListener('click', function () {

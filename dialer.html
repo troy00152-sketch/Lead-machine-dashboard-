@@ -3975,14 +3975,6 @@ function manualKeypadBackspace() {
   if (input) input.value = manualDigitsOf(input.value).slice(0, -1);
   refreshManualCallBtn();
 }
-function manualKeypadBackspace() {
-  // Dec 19 no-slip: keypad had no backspace — a mistyped digit meant
-  // retyping the whole number. Deletes the last character only;
-  // never sends DTMF (backspace is not a tone).
-  var input = document.getElementById('manualNumber');
-  if (input) input.value = manualDigitsOf(input.value).slice(0, -1);
-  refreshManualCallBtn();
-}
 function manualKeypadPress(key) {
   var input = document.getElementById('manualNumber');
   if (input) input.value = (input.value || '') + key;

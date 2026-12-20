@@ -277,3 +277,23 @@ tbody tr:hover{background:rgba(34,211,238,.05)}
   #ccBottomNav a.on{color:var(--cc-accent)!important;background:rgba(34,211,238,.12)!important}
   .content{padding:14px!important}
 }
+
+/* =====================================================================
+   ELITE DEPT SWEEP D — Dec 20, 2026 (Analytics / Brain / Tower /
+   Market / Dominance / Learning / Commander / Frontier).
+   Additive only: wide tables scroll inside their card instead of
+   clipping the page on phone/tablet, long values wrap inside cards,
+   dept nav links get a real tap target, and the fixed-attachment
+   premium background (mobile scroll jank) scrolls on small screens.
+   No colors/layout of approved surfaces changed.
+   ===================================================================== */
+.tblwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+.tblwrap table{min-width:640px}
+.card,.panel{overflow-wrap:break-word}
+.big{overflow-wrap:anywhere}
+img{max-width:100%}
+body>nav a{display:inline-flex;align-items:center;min-height:40px}
+@media(max-width:820px){
+  html:not([data-theme="light"]) body{background-attachment:scroll}
+}
+@media(prefers-reduced-motion:reduce){.live-dot{animation:none!important}}

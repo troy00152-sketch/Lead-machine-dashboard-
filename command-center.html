@@ -591,16 +591,18 @@ function timeAgo(iso){try{const d=new Date(iso);const s=(Date.now()-d.getTime())
    estimatedEquityRatio, absentee, freeAndClear, ownershipMonths,
    yearBuilt, flags). */
 function wholesaleScoreSimple(prop){
-  if(!prop) return {score:0,label:'NO DATA',distress:0,equity:0,own:0};
-  if(typeof wholesaleScore !== 'function'){ console.warn('sellability.js not loaded — score unavailable'); return {score:0,label:'NO DATA',distress:0,equity:0,own:0}; }
+  var empty={score:0,score100:0,label:'NO DATA',color:'gray',parts:[],signals:[],distressPts:0,equityPts:0,ownPts:0,stackPts:0,distress:0,equity:0,own:0,topReasons:[],missing:['No property data on this record'],coverage:0};
+  if(!prop||typeof prop!=='object') return empty;
+  if(typeof wholesaleScore !== 'function'){ console.warn('sellability.js not loaded — score unavailable'); return empty; }
   return wholesaleScore(prop);
 }
-function scoreClass(label){return label==='LAYUP'?'score-layup':label==='HOT'?'score-hot':label==='WARM'?'score-warm':'score-cool';}
+function scoreClass(label){var l=String(label||'').toUpperCase();return l.indexOf('LAYUP')===0?'score-layup':l==='HOT'?'score-hot':l==='WARM'?'score-warm':'score-cool';}
 
 /* ============ MAO/LAO ============ */
 function calcMAO(arv, repairs){
-  if(!arv||arv<=0)return{mao:null,lao:null};
-  const r=repairs||0;
+  if(!isFinite(Number(arv))||Number(arv)<=0)return{mao:null,lao:null};
+  arv=Number(arv);
+  const r=(isFinite(Number(repairs))&&Number(repairs)>0)?Number(repairs):0;
   const t=arv<120000?0.70:arv<220000?0.80:arv<300000?0.815:arv<400000?0.829:0.849;
   const mao=Math.round((arv-r)*t);
   return{mao,lao:Math.round(mao*0.70),tier:Math.round(t*1000)/10};
@@ -613,9 +615,11 @@ function resolveLeadValues(lead, propArv, isLot){
   const feedArv=Number(lead&&lead.arv);
   const feedMao=Number(lead&&lead.mao);
   const feedLao=Number(lead&&lead.lao);
-  if(propArv&&propArv>0)return{arv:propArv,mao:null,lao:null,valueSrc:'property'};
+  if(Number.isFinite(Number(propArv))&&Number(propArv)>0)return{arv:Number(propArv),mao:null,lao:null,valueSrc:'property'};
   if(Number.isFinite(feedArv)&&feedArv>0){
-    if(Number.isFinite(feedMao)&&feedMao>0&&Number.isFinite(feedLao)&&feedLao>0)
+    /* Shared-record sanity: MAO above ARV / LAO above MAO is corrupt
+       written data — derive from ARV instead of displaying it. */
+    if(Number.isFinite(feedMao)&&feedMao>0&&feedMao<=feedArv&&Number.isFinite(feedLao)&&feedLao>0&&feedLao<=feedMao)
       return{arv:feedArv,mao:feedMao,lao:feedLao,valueSrc:'cc'};
     const m=calcMAO(feedArv,isLot?0:30000);
     return{arv:feedArv,mao:m.mao,lao:m.lao,valueSrc:'cc'};
@@ -1643,14 +1647,18 @@ function renderHitList(leads){
     const cached=ccCachedCheck(addr);
     const isLot=ccIsLotRecord(lead)||!!(cached&&cached.isLot);
     const resolved=resolveLeadValues(lead,cached?cached.arv:null,isLot);
+    const ws=(cached&&cached.prop)?wholesaleScoreSimple(cached.prop):null;
+    const wsHtml=(ws&&ws.label!=='NO DATA')?'<div style="font-size:12px;margin-top:6px;overflow-wrap:anywhere"><strong>Sellability '+ws.score+'/1000 · '+esc(ws.label)+'</strong> <span style="color:var(--muted)">Distress '+ws.distress+'/400 · Equity '+ws.equity+'/300 · Ownership '+ws.own+'/150 · Stack '+ws.stackPts+'/150</span>'+(ws.topReasons&&ws.topReasons.length?'<br>'+esc(ws.topReasons.join(' · ')):'')+'</div>':'';
     const mao=(resolved.valueSrc==='cc'&&resolved.mao!=null)?{mao:resolved.mao,lao:resolved.lao}:calcMAO(resolved.arv,isLot?0:30000);
     const moneyOrDash=function(v){return (v&&v>0)?fmtMoney(v):'—';};
     return '<div class="hit-row" onclick="analyzeLeadAddress('+i+')" title="Tap to check this '+(isLot?'lot':'house')+'">'
       +'<div class="rank">#'+(i+1)+'</div>'
       +'<div style="min-width:0"><div class="addr">'+esc(lead.name||addr||'—')+'</div>'
       +'<div class="sub">'+esc([addr,ccpMarketLabel(lead.market)].filter(Boolean).join(' · '))
-      +(lead.appointmentAt?' · 📅 '+esc(ccpWhenEt(lead.appointmentAt,true)):'')+'</div></div>'
-      +'<span class="score-badge score-hot">'+esc(lead.stage||ccpStageLabel(lead.stageId))+'</span>'
+      +(lead.appointmentAt?' · 📅 '+esc(ccpWhenEt(lead.appointmentAt,true)):'')+'</div>'
+      +(lead.score!=null&&isFinite(Number(lead.score))?'<div class="sub">Lead score '+Math.round(Number(lead.score)*10)+'/1000 · '+esc(lead.scoreLabel||'')+((lead.listSignals&&lead.listSignals.length)?' · '+esc(lead.listSignals.slice(0,3).join(' · ')):'')+'</div>':'')
+      +wsHtml+'</div>'
+      +'<span class="score-badge '+scoreClass(lead.scoreLabel)+'">'+esc(lead.stage||ccpStageLabel(lead.stageId))+'</span>'
       +'<div class="amt"><div class="k">'+ccValueLabel(isLot)+'</div><div class="v">'+moneyOrDash(resolved.arv)+'</div></div>'
       +'<div class="amt"><div class="k">MAO / LAO</div><div class="v">'+moneyOrDash(mao.mao)+' / '+moneyOrDash(mao.lao)+'</div></div>'
       +'<div class="hit-actions"><button class="mini-btn" onclick="event.stopPropagation();openOfferModeLead('+i+')">💰 Offer</button>'
@@ -2370,6 +2378,8 @@ function renderHotLeads(leads){
     const cached=ccCachedCheck(addr);
     const isLot=ccIsLotRecord(lead)||!!(cached&&cached.isLot);
     const resolved=resolveLeadValues(lead,cached?cached.arv:null,isLot);
+    const ws=(cached&&cached.prop)?wholesaleScoreSimple(cached.prop):null;
+    const wsHtml=(ws&&ws.label!=='NO DATA')?'<div style="font-size:12px;margin-top:6px;overflow-wrap:anywhere"><strong>Sellability '+ws.score+'/1000 · '+esc(ws.label)+'</strong> <span style="color:var(--muted)">Distress '+ws.distress+'/400 · Equity '+ws.equity+'/300 · Ownership '+ws.own+'/150 · Stack '+ws.stackPts+'/150</span>'+(ws.topReasons&&ws.topReasons.length?'<br>'+esc(ws.topReasons.join(' · ')):'')+'</div>':'';
     const mao=(resolved.valueSrc==='cc'&&resolved.mao!=null)?{mao:resolved.mao,lao:resolved.lao}:(isLot?ccLotCalc(resolved.arv):calcMAO(resolved.arv,30000));
     const moneyOrDash=v=>(v&&v>0)?fmtMoney(v):'—';
     const thread=ccpThreadLink(lead);
@@ -2379,13 +2389,21 @@ function renderHotLeads(leads){
     return '<div class="lead-card" onclick="analyzeLeadAddress('+i+')">'
       +'<div class="addr">'+esc(lead.name)+'</div>'
       +(addr?'<div style="font-size:12px;color:var(--muted);margin:2px 0 6px">'+esc([addr,lead.city,lead.zip].filter(Boolean).join(' · '))+'</div>':'')
-      +'<span class="score-badge score-hot">'+esc(lead.stage||ccpStageLabel(lead.stageId))+'</span> '
+      +'<span class="score-badge '+scoreClass(lead.scoreLabel)+'">'+esc(lead.stage||ccpStageLabel(lead.stageId))+'</span> '
       +'<span style="font-size:11px;color:var(--muted)">'+esc(ccpMarketLabel(lead.market))+'</span>'
+      +(lead.score!=null&&isFinite(Number(lead.score))?'<div style="font-size:12px;margin-top:6px;overflow-wrap:anywhere"><strong>Lead score '+Math.round(Number(lead.score)*10)+'/1000 · '+esc(lead.scoreLabel||'')+'</strong>'
+        +(lead.scoreParts?' <span style="color:var(--muted)">Distress '+Math.round(Number(lead.scoreParts.distress)||0)+'/45 · Equity '+(lead.scoreSource==='crm'||lead.scoreSource==='crm-cheap'?'unmeasured':Math.round(Number(lead.scoreParts.equity)||0)+'/35')+' · Ownership '+Math.round(Number(lead.scoreParts.own)||0)+'/20</span>':'')
+        +((lead.listSignals&&lead.listSignals.length)?'<br>'+esc(lead.listSignals.slice(0,4).join(' · ')):'')
+        +(lead.stackCount>1?' · Stack '+esc(String(lead.stackCount)):'')
+        +(lead.instantHot&&lead.hotTrigger?' · ⚡ '+esc(lead.hotTrigger):'')
+        +((lead.warnings&&lead.warnings.length)?'<br><span style="color:#e6a200">⚠️ '+esc(lead.warnings.slice(0,3).join(' · '))+'</span>':'')
+        +'</div>':'')
       +'<div class="nums">'
       +'<div><div class="k">'+ccValueLabel(isLot)+'</div><div class="v">'+moneyOrDash(resolved.arv)+'</div></div>'
       +'<div><div class="k">MAO</div><div class="v">'+moneyOrDash(mao.mao)+'</div></div>'
       +'<div><div class="k">LAO</div><div class="v">'+moneyOrDash(mao.lao)+'</div></div>'
       +'</div>'
+      +wsHtml
       +(lead.appointmentAt?'<div style="font-size:12px">📅 '+esc(ccpWhenEt(lead.appointmentAt,true))+'</div>':'')
       +'<div style="font-size:11px;color:var(--muted)">Last activity '+esc(timeAgo(lead.lastActivityAt))+' · tap to analyze ↓</div>'
       +(thread?'<div style="margin-top:6px"><a href="'+esc(thread)+'" onclick="event.stopPropagation()" style="color:var(--accent);font-size:12px;font-weight:700;text-decoration:none">💬 Open thread →</a></div>':'')
@@ -2400,8 +2418,8 @@ let ccEnrichSessionCount=0;
    credits an address, and "all visible leads" could burn nine
    houses in one tap. That pool is totally banned, so there is no
    call to it anywhere on this page: one tap checks one house through
-   the same Realie comps the Comps tab uses, and there is no bulk
-   button at all — Realie is pay-as-you-go, so bulk stays off. */
+   the owned canonical comps the Comps tab uses (paid comp feed
+   disconnected Dec 20 — zero Realie calls), and there is no bulk button. */
 function enrichLead(i){ analyzeLeadAddress(i); }
 function enrichAllLeads(){
   ccToast('One house at a time — tap Check value on the seller you want. Nothing runs in bulk.');
@@ -2544,21 +2562,13 @@ function repairsLabel(rep){
 }
 /* ANALYZE = THE COMPS TAB'S OWN ENGINE (Dec 10, 2026). This used to
    run the banned PropertyReach API pool — about two credits a tap,
-   and the pool is totally banned. It now calls realie-comps, the
-   same function the Comps tab and the thread Run Comps button use:
-   Troy's pay-as-you-go Realie, cents a house, repeat addresses
-   cached server-side, and only ever on his explicit tap. Checked
-   against that function's real answer before wiring: the property
-   block carries the same facts this page renders (address, beds,
-   baths, sqft, year, owner, last sale, county value, lot acres,
-   type, coordinates), the sold picks ride in comps.best with the
-   value in comps.indication, a lot is named by its type and by the
-   skipped bed/bath screen, and a thin set still returns the house
-   itself — so "found, comps thin" is said instead of "no record".
-   Realie carries no listing status, so the same listing check the
-   thread comps run rides alongside, once per tap; if it cannot
-   answer, the panel says the listing was not checked rather than
-   calling the house clear. */
+   and the pool is totally banned. Paid comp feed is DISCONNECTED
+   (Troy, Dec 20 — zero Realie calls): Analyze runs the owned
+   canonical/county read (gemini-comps deterministic engine, same
+   ARV/MAO/LAO every surface, Screen vs Approved honest) only on
+   his explicit tap. The listing check rides alongside once per
+   tap; if it cannot answer, the panel says the listing was not
+   checked rather than calling the house clear. */
 
 /* GEMINI FALLBACK (Dec 14, 2026 live fail): Realie hit its limit and CC
    Analyze/Deal Sheet dead-ended "could not run" while Conversations
@@ -2576,13 +2586,18 @@ function repairsLabel(rep){
    Indication is context only when canonical is unavailable. */
 function ccCanonicalSales(d){
   const c=(d&&d.comps)||{}; const seen={}; const out=[];
-  const push=(r,kind)=>{ if(!r||!r.address||!(Number(r.amount)>0)||seen[r.address])return; seen[r.address]=1;
-    out.push({address:r.address,amount:Number(r.amount),date:r.date||null,
+  const push=(r,kind)=>{ if(!r||!r.address||!(Number(r.amount)>0))return;
+    var dk=ccAddrNormKey(r.address); if(!dk||seen[dk])return; seen[dk]=1;
+    /* Shared property data: sold-evidence fields ride through intact —
+       dropping them made every CC-fed sale unverifiable downstream. */
+    out.push({address:r.address,amount:Number(r.amount),date:r.date||r.saleDate||r.soldDate||null,
       beds:r.beds!=null?r.beds:null,baths:r.baths!=null?r.baths:null,sqft:r.sqft||null,
       distance:r.distance!=null?r.distance:null,exactMatch:!!(r.exactMatch||r.exactBedBath||r.starred),
       kind:r.kind||kind||null,adjustedAmount:r.adjustedAmount!=null?r.adjustedAmount:null,
       distressed:!!(r.distressed||r.distressedReason||(r.kind&&r.kind!=='best'&&r.kind!=='exact')),
-      reason:r.reason||r.distressedReason||null}); };
+      reason:r.reason||r.distressedReason||null,
+      sold:r.sold===true,soldStatus:r.soldStatus||r.saleStatus||r.listingStatus||r.status||null,
+      source:r.source||null,sourceRef:r.sourceRef||r.sourceRecordId||r.recordId||r.parcel||r.apn||r.mlsId||r.mlsNumber||r.deedRef||r.sourceUrl||null}); };
   (c.best||[]).forEach(r=>push(r,'best'));
   (c.candidates||[]).forEach(r=>push(r,r.exactMatch?'exact':'context'));
   (c.allSales||[]).forEach(r=>push(r,r.disposition==='exact'?'exact':'context'));

@@ -430,6 +430,10 @@ function ctIsActiveMarket(id) {
    market at all) — an inactive market's workflow is never offered. */
 function ctWorkflowOffered(w) {
   w = w || {};
+  /* Read-only bot-reply rows are not enrollable workflows: offering
+     one sent market='bot-reply-<m>' + tag 'Inbound SMS' to the
+     engine, which refused every row in the batch. */
+  if (w.kind === 'bot-reply' || w.readOnly) return false;
   var slug = ctMarketSlug(w.market || '') || ctMarketSlug(w.id || '') || ctMarketSlug(w.name || '');
   return !slug || ctIsActiveMarket(slug);
 }
@@ -605,12 +609,16 @@ function contactFromThread(t) {
     phone: String(t.phone || (key ? '+' + key : '')),
     name: String(t.name || ''),
     firstName: '',
-    email: '',
-    address1: '',
-    city: '',
-    state: '',
-    postalCode: '',
-    tags: [],
+    /* The threads index carries address/city/state/zip/tags — dropping
+       them made a thread-only seller address-less here (search by
+       address missed, market-by-city failed) while Conversations
+       showed the house. Carry what the record actually has. */
+    email: String(t.email || ''),
+    address1: String(t.address1 || t.address || ''),
+    city: String(t.city || ''),
+    state: String(t.state || ''),
+    postalCode: String(t.postalCode || t.zip || ''),
+    tags: Array.isArray(t.tags) ? t.tags.map(String) : [],
     signal: '',
     market: String(t.market || ''),
     stage: '',
@@ -669,8 +677,19 @@ function mergeContacts(crmRows, leadRows, threadRows) {
   var byPhone = {};
   (crmRows || []).forEach(function (r) {
     var row = Object.assign({}, r, { id: 'crm:' + r.key, source: r.source || 'crm' });
-    out.push(row);
     var d = ctDigits10(row.phone);
+    /* Same phone twice in the CRM list (key-format twins) rendered as
+       two contacts and bulk actions hit both; keep the first, fold
+       any missing display fields from the twin. */
+    if (d && byPhone[d] && byPhone[d].source !== 'lead') {
+      var keep = byPhone[d];
+      ['name','email','address1','city','state','postalCode','market','stage'].forEach(function (k) {
+        if (!keep[k] && row[k]) keep[k] = row[k];
+      });
+      if ((!keep.tags || !keep.tags.length) && row.tags && row.tags.length) keep.tags = row.tags;
+      return;
+    }
+    out.push(row);
     if (d) byPhone[d] = row;
   });
   (leadRows || []).forEach(function (lead) {
@@ -1154,6 +1173,7 @@ async function loadContacts() {
   // after a Retry must never overwrite the fresh result (or revive
   // its error over good data).
   var seq = ++state.loadSeq;
+  ccBoardPromise = null; // drawer deal section re-reads the board after any reload
   var meta = document.getElementById('listMeta');
   var body = document.getElementById('contactsBody');
   state.loadNotice = '';
@@ -2141,6 +2161,10 @@ async function setDnd(channels) {
   if (!r || !r.phone) return;
   try {
     var res = await convPost({ action: 'dnd-set', phone: r.phone, channels: channels });
+    /* Switched contact while the write was out: applying this DND
+       state to the new drawer's contact would show (and invite
+       unblocking) the wrong seller's seal. */
+    if (state.detail !== r) { renderList(); return; }
     if (res.data && res.data.dnd) {
       state.detailDnd = res.data.dnd;
       var row = state.contacts.find(function (x) { return x.id === r.id; });
@@ -2594,8 +2618,15 @@ function fmtMoneyShort(v) {
    is fetched once per page session; a contact with no deal card
    (or past the board's new-lead card cap) says so plainly. */
 var ccBoardPromise = null;
+var ccBoardAt = 0;
 function ccPipelineBoard() {
+  /* Was cached for the whole page session: after a move/offer/
+     contract the drawer kept showing the old stage/price until a
+     full reload. 60s TTL (the board's own cache window) + cleared
+     on every loadContacts below. */
+  if (ccBoardPromise && Date.now() - ccBoardAt > 60000) ccBoardPromise = null;
   if (!ccBoardPromise) {
+    ccBoardAt = Date.now();
     ccBoardPromise = api('cc-pipeline-api?action=board').then(function (res) {
       if (!res.data || res.data.ok === false || !Array.isArray(res.data.deals)) throw new Error((res.data && res.data.error) || 'no board');
       return res.data;
