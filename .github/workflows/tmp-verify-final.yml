@@ -1,0 +1,86 @@
+name: tmp-verify-final
+on:
+  push:
+    branches: [tmp-final-elite]
+  workflow_dispatch:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: MD5 verify 70
+        run: |
+          cat > /tmp/manifest.txt <<'EOF'
+          28c1c77bcf94ba66b4f909ea6aef7bcf  BACKUP-ROLLBACK.md
+          6c4bfb8d7377c962b91b1285877dcf43  assets/listing-insights.js
+          8a52862b5c92c324d815d3c3be639da3  assets/property-detail-view.js
+          39dff618b2dac09dc3592a15425a7786  assets/sellability.js
+          2e8ab830af60e837d200875fa8d599b5  attorney.html
+          9fc1dbe29413a8fa1d560b89bd73f41d  bot/src/handler.js
+          b56ea58ea76ff7b57c91d2f5a451d406  calendar.html
+          603d7089a6e3626ae401f16e9200b83f  cc-design.css
+          d59654bf64fe4f9d1a40586ccb80930e  command-center.html
+          c92227a44b0e5bfa784baa6616afd456  commander.html
+          0e377f1b2bbb0db9f16cd944f6ccb0e1  contacts.html
+          b162d3791034c573a47feff7163d3bfa  contracts.html
+          c54a98d9178b6feeea39df407531cbab  control-tower.html
+          2be1308fb51b59fb66ff7d4781291a95  conversation-ai.html
+          c430c921cfb1ea172dfac9044d5c5ce9  dialer.html
+          2b8d31a08b9841eac132864853235296  dominance.html
+          4f3f9ce81539027b35ec49d9fec56540  frontier.html
+          e4c78f816dfb8893f3bc4cdd61ad651a  index.html
+          112df80360f68d52c1541490fa019ec2  kpi.html
+          fb7190551240b8887a24e2ecc1e36ba4  learning.html
+          69af2e3ac0a9fb52c8a9cf6f396c943c  live-call.html
+          716186100167b7a127bf2dfd18a6d679  market-intel.html
+          bf94f01b6b8db61a50e0a313af7056bc  master-brain.html
+          6eacbed18729d85193c0434769f5b16a  netlify/functions/address-suggest.js
+          0ad25e0bab29a420d5a23776e476001c  netlify/functions/bread-hl.js
+          cbfcd802eaa5854b220f229374a88395  netlify/functions/buyer-match.js
+          f6669024ec7e73acd437c2ef39706cdd  netlify/functions/buyervault-entities.js
+          61456a6e377abd981533762dd91892d2  netlify/functions/buyervault-markets.js
+          6d600a2b37ebca1700c938bfe0825c8d  netlify/functions/cc-appointments.js
+          2230430f9bbf8a36a127839fc84c5bf3  netlify/functions/cc-attorney-research.js
+          605173ba6bfd2f90cd93b2a671b1f429  netlify/functions/cc-attorney.js
+          faafc1aba5fdffe25722314163d5e699  netlify/functions/cc-backup.js
+          b57992b1e5b9d4ac94ff03808f7c8a49  netlify/functions/cc-bot-alerts.js
+          fa84b11cdd8edad02b5275956db61820  netlify/functions/cc-bot-diag.js
+          48f7d2a6a62618a3cc265a45684a8587  netlify/functions/cc-buyer-blast.js
+          41535181b1a4da24d198777c98fd723f  netlify/functions/cc-call-api.js
+          7a5055dad5e03a8610ba71e51b36ae9e  netlify/functions/cc-client.js
+          1953b5128918321bd2aadbe1cc94e11e  netlify/functions/cc-contract-sign.js
+          783a75df112f43345dd585e9716f649d  netlify/functions/cc-conversations-api.js
+          5f655a7bb66a2ff04f5281c67c2ff604  netlify/functions/cc-data.js
+          72f5f0c46532c96c4aff150ee0aba2cb  netlify/functions/cc-dialer-api.js
+          130616b5fb05ac6d50a98e0901d8c3d8  netlify/functions/cc-enroll-api.js
+          4945e951cf7c2ec2cb0e6a0e1fca8c95  netlify/functions/cc-funnel-api.js
+          bb7fecce5f8842cc9a114d156a20fcb0  netlify/functions/cc-pipeline-api.js
+          04cd6b6b6030be22d7e7bd979730f0c7  netlify/functions/cc-stage-api.js
+          7525d0087fb7197cb7a1e4c4901cc48d  netlify/functions/cc-workflow-engine.js
+          11870e240a7515622e020e89b5396486  netlify/functions/cc-workflows-store.js
+          e13200ef836e12680900de0c5f78055f  netlify/functions/coach-suggest.js
+          448f5dd498d0af48002be58f1f848c8a  netlify/functions/dashboard-ai.js
+          116199293b8c2d4bc32ca694400d30b2  netlify/functions/data-api.js
+          6fd88ccd7f8d1d2e59b7e15e54ec19f2  netlify/functions/data-search.js
+          c890a50e91c8f6485097a4bb272c8346  netlify/functions/data-skiptrace-batch-background.js
+          db3cf370379a68bb9bc3701a3cbb99d6  netlify/functions/data-skiptrace-batch.js
+          266ba70b2d5fe9890cb1d2b91cad4ca  netlify/functions/data-skiptrace.js
+          e1a53a99279ee5effef7828ccecbbf25  netlify/functions/data-suggest.js
+          36e29bd946a9014f1b0187541fa46e08  netlify/functions/data-verify.js
+          e89e7625e30b5f05c04dcf15655dc82c  netlify/functions/dealmachine-comps-benchmark.js
+          16742f966e46e5d783980a72d9c13299  netlify/functions/dealmachine-dnc.js
+          7ce506dd5d198b906a5a920de340af70  netlify/functions/dealmachine-lookup.js
+          2f9f4cf58a8329ceca91da5ccb009dc1  netlify/functions/dealmachine-person.js
+          a97c0d32fe1a4af844e9dc24942129a8  netlify/functions/dealmachine-reverse.js
+          237f1bc6ac899ae968c261c2640ffdfc  netlify/functions/dealmachine-search.js
+          540b27607a03dce106d9b6d88f78f8e9  netlify/functions/gemini-assist.js
+          237cd11c833f7ed9c5ead8e96ee964d7  netlify/functions/grok-assist.js
+          ae4dd74eb9af6566855c4ac29de0fe68  netlify/functions/openrouter-assist.js
+          c0f0015ceafa27993640509a91a6783c  netlify/functions/pipeline-activity-proxy.js
+          8663e1c6b39bd7d9e9d6144f0f3d716f  netlify/functions/realie-comps.js
+          23011fd3610e265296cd7a1f08ade259  netlify/functions/resideline-comps.js
+          0049c9b7177260b51d48a6bc71bbac78  pipeline.html
+          17801ed24a9663da5ce2b5b8a6fffbab  workflows.html
+          EOF
+          wc -l /tmp/manifest.txt
+          md5sum -c /tmp/manifest.txt
