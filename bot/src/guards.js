@@ -2461,6 +2461,47 @@ function detectLocalQuestion(rawText) {
   return LOCAL_QUESTION_PATTERNS.some((re) => re.test(text));
 }
 
+// Dec 20, 2026 (Troy, AI dry-run): "Who is this?" drew the
+// qualify-first line ("Fair question — we work directly with
+// owners…") — no name at all, and in the test panel it wore Sam's
+// face/voice. Identity is deterministic now, channel-true: Amber
+// texts as Alex (the first-text name), working with sellers in the
+// area. Company + website ONLY when the seller asks for the
+// company/address/website (detectCompanyQuestion /
+// detectAddressQuestion own that turn); a plain who-is-this never
+// volunteers them, matching the first-text rules (no company, no
+// "Buyers", first name only). Sam is inbound voice only and never
+// texts — nothing here names Sam.
+const COMPANY_QUESTION_PATTERNS = [
+  /\bwhat (company|business) (is this|are you( with)?|do you work for)\b/,
+  /\bwho (are you|do you work) with\b/,
+  /\bwhat('?s| is) (the |your )?(company|business)( name)?\b/,
+  /\b(company|business) name\b/,
+  /\b(do you have|what('?s| is) (your|the)) (a )?(website|site|web ?site)\b/,
+  /\bwebsite\b/,
+];
+function detectCompanyQuestion(rawText) {
+  const text = normalize(rawText);
+  if (/\b(stop|unsubscribe|remove me|do not text|dont text|leave me alone)\b/.test(text)) return false;
+  return COMPANY_QUESTION_PATTERNS.some((re) => re.test(text));
+}
+const IDENTITY_QUESTION_PATTERNS = [
+  /\bwho is this\b/,
+  /\bwho('?s| is) (this|texting|messaging|calling)\b/,
+  /\bwho are you\b/,
+  /\bwho am i (talking|speaking|texting) (to|with)\b/,
+  /\bwhat('?s| is) your name\b/,
+  /\byour name\b[^.!?]{0,16}\?/,
+];
+function detectIdentityQuestion(rawText) {
+  const text = normalize(rawText);
+  if (/\b(stop|unsubscribe|remove me|do not text|dont text|leave me alone)\b/.test(text)) return false;
+  // Company/address asked in the same breath -> that branch owns
+  // the turn (company + website are allowed only then).
+  if (detectCompanyQuestion(rawText) || detectAddressQuestion(rawText)) return false;
+  return IDENTITY_QUESTION_PATTERNS.some((re) => re.test(text));
+}
+
 
 /* ── Contractor/service intent + selling-intent booking gate ─────────
  * Dec 17, 2026 (Patrick Flaherty, Indianapolis, 6615 Townsend Way):
@@ -2694,6 +2735,8 @@ module.exports = {
   COMPANY_WEBSITE_TEXT,
   detectLocalQuestion,
   LOCAL_PRESENCE_TEXT,
+  detectCompanyQuestion,
+  detectIdentityQuestion,
   isContractorServiceRequest,
   threadHasContractorIntent,
   isInPersonServiceConfirmation,

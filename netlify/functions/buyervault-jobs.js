@@ -78,6 +78,7 @@ async function runRefresh(event, market, trigger, savedId) {
 exports.handler = async (event) => {
   try {
     if (event.httpMethod === 'OPTIONS') return lib.json(200, {});
+    if (!lib.isAdmin(event)) return lib.json(401, { error: 'Not signed in.' }); /* raw-401: reads are admin too */
     const p = event.queryStringParameters || {};
     let body = {};
     if (event.body) { try { body = JSON.parse(event.body); } catch (e) { return lib.json(400, { error: 'Bad JSON body.' }); } }

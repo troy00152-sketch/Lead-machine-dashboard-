@@ -41,6 +41,37 @@
       return '<a href="' + it[0] + '"' + on + '><span class="ico">' + it[1] + '</span>' + it[2] + '</a>';
     }).join('');
     document.body.appendChild(nav);
+    /* SOP/CEO pills (final-elite r2, Dec 20, 2026): the floating
+       #sb3Fab pills covered list rows/composer on phone. On pages
+       that carry them (index / conversations / command-center),
+       they move behind a reserved-space SOP/CEO item in this nav:
+       body.cc-sb3-nav hides the pills on phone (cc-design.css),
+       the toggle opens them as a sheet above the nav, and picking
+       SOP/CEO, re-tapping, or Escape closes the sheet. Pages
+       without the pills get no toggle and no body class; if this
+       script never runs, the pills keep their old floating spot. */
+    var fab = document.getElementById('sb3Fab');
+    if (fab && !document.getElementById('ccSb3Toggle')) {
+      var toggle = document.createElement('button');
+      toggle.id = 'ccSb3Toggle'; toggle.type = 'button';
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.setAttribute('aria-controls', 'sb3Fab');
+      toggle.setAttribute('aria-label', 'SOP Copilot and CEO Audit');
+      toggle.innerHTML = '<span class="ico" aria-hidden="true">📚</span>SOP/CEO';
+      var setOpen = function (open) {
+        document.body.classList.toggle('sb3-fab-open', !!open);
+        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      };
+      toggle.onclick = function () {
+        setOpen(!document.body.classList.contains('sb3-fab-open'));
+      };
+      fab.addEventListener('click', function () { setOpen(false); });
+      document.addEventListener('keydown', function (e) {
+        if (e && e.key === 'Escape') setOpen(false);
+      });
+      nav.appendChild(toggle);
+      document.body.classList.add('cc-sb3-nav');
+    }
   }
 
   /* Install + alerts banner. Paula's gap (Dec 8): alerts didn't pop on
@@ -142,6 +173,6 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 
-  window.ccDesign = { emptyStateHtml: emptyStateHtml, skeletonHtml: skeletonHtml };
+  window.ccDesign = { emptyStateHtml: emptyStateHtml, skeletonHtml: skeletonHtml, bottomNav: bottomNav };
   if (typeof module !== 'undefined' && module.exports) module.exports = window.ccDesign;
 })();

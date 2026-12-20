@@ -345,17 +345,47 @@ function buyerOptedOut(b) {
 // BLAST_MODE=live would have texted the whole matched list with
 // zero opt-ins on record. Opt-in must be explicit on the buyer
 // record (smsOptIn / emailOptIn true, or an opt-in tag).
+function consentObjEarly(b, channel) {
+  if (!b || typeof b !== 'object') return null;
+  for (const o of [b[channel + 'Consent'], b.consent, b.optIn, b[channel + 'OptInRecord']]) {
+    if (o && typeof o === 'object' && (o[channel] === true || o.optedIn === true || o.consented === true)) return o;
+  }
+  return null;
+}
 function buyerSmsOptedIn(b) {
   if (!b) return false;
   if (b.smsOptIn === true || b.smsOptedIn === true) return true;
+  if (consentObjEarly(b, 'sms')) return true;
   const tags = buyerTags(b);
   return tags.includes('sms-opt-in') || tags.includes('buyer-opt-in') || tags.includes('opted-in');
 }
 function buyerEmailOptedIn(b) {
   if (!b) return false;
   if (b.emailOptIn === true || b.emailOptedIn === true) return true;
+  if (consentObjEarly(b, 'email')) return true;
   const tags = buyerTags(b);
   return tags.includes('email-opt-in') || tags.includes('buyer-opt-in') || tags.includes('opted-in');
+}
+// Visible opt-in record (Dec 20, 2026 final-elite r2): the panel must
+// show per-buyer opt-in status + source/date where the record carries
+// them, and honest 'no opt-in on file — excluded' where it does not.
+// Source/date are read ONLY from explicit fields / a consent object
+// (buyer-optin record shape consent:{sms:true,source,timestamp}) —
+// never invented. Mirror of assets/cc-buyer-blast-optin.js optInStatus.
+function consentObj(b, channel) { return consentObjEarly(b, channel); }
+function buyerOptInInfo(b, channel) {
+  channel = channel === 'email' ? 'email' : 'sms';
+  const optedOut = !!b && (buyerOptedOut(b) || (channel === 'sms' ? !!(b && b.smsDnd === true) : !!(b && b.emailDnd === true))
+    || !!(b && b.suppression && b.suppression.stopped));
+  if (optedOut) return { optedIn: false, status: 'opted-out', source: '', date: '', label: 'opted out / DND — excluded' };
+  const optedIn = channel === 'sms' ? buyerSmsOptedIn(b) : buyerEmailOptedIn(b);
+  if (!optedIn) return { optedIn: false, status: 'no-opt-in', source: '', date: '', label: 'no opt-in on file — excluded' };
+  const c = consentObj(b, channel) || {};
+  const pick = (keys, obj) => { for (const k of keys) { const v = String((obj && obj[k]) || '').trim(); if (v) return v.slice(0, 120); } return ''; };
+  const source = pick([channel + 'OptInSource', 'optInSource', 'consentSource', channel + 'ConsentSource'], b) || pick(['source'], c);
+  const date = pick([channel + 'OptInDate', channel + 'OptInAt', 'optInDate', 'optInAt', 'consentDate', 'consentAt'], b) || pick(['timestamp', 'date', 'at'], c);
+  return { optedIn: true, status: 'opted-in', source, date,
+    label: 'opted in' + (source ? ' · source: ' + source : ' · source not on file') + (date ? ' · ' + date : ' · date not on file') };
 }
 function selectSmsPhone(b) {
   if (!buyerSmsOptedIn(b)) return null;
@@ -681,6 +711,9 @@ async function handle(event, deps = {}) {
       dailyCap: env.dailyCap, runCap: env.runCap,
       windowOpen: winOpen, window: 'Mon–Sat 11:00–17:00 America/New_York',
       marketsWithSenders, market: statusMarket || null, sentToday,
+      optInGate: { required: true,
+        rule: 'No buyer blast without explicit opt-in on record — buyers with no opt-in on file are excluded, never assumed opted in.',
+        sourceDate: 'Shown per buyer where the record carries source/date; missing source/date is labeled not on file, never invented.' },
       note: env.mode === 'live'
         ? 'LIVE MODE — sends go out via Telnyx / Mailgun.'
         : 'TEST MODE — dry-run only, nothing sends.',
@@ -813,7 +846,7 @@ async function handle(event, deps = {}) {
   const skipped = []; // { buyer, channel, to, code, reason }
   const pushSkip = (buyer, ch, to, code, reason) => skipped.push({
     buyer: String((buyer && buyer.name) || 'unknown'), channel: ch, to: to || '',
-    code, reason,
+    code, reason, optIn: buyerOptInInfo(buyer, ch),
   });
 
   for (const b of buyers) {
@@ -823,9 +856,9 @@ async function handle(event, deps = {}) {
       if (!mobile) {
         let code = 'not_textable';
         let reason = 'No confirmed mobile on file (type mobile, DNC explicitly clear).';
-        if (!buyerSmsOptedIn(b)) { code = 'no_opt_in'; reason = 'No SMS opt-in on record — no blast without opt-in, call instead.'; }
-        else if (buyerOptedOut(b)) { code = 'opted_out'; reason = 'Buyer is DND / dnc-tagged — never texted.'; }
+        if (buyerOptedOut(b)) { code = 'opted_out'; reason = 'Buyer is DND / dnc-tagged — never texted.'; }
         else if (b && b.smsDnd === true) { code = 'opted_out'; reason = 'Buyer opted out of SMS.'; }
+        else if (!buyerSmsOptedIn(b)) { code = 'no_opt_in'; reason = 'no opt-in on file — excluded. No blast without opt-in; call instead.'; }
         else if (Array.isArray(b && b.phones) && b.phones.some((p) => p && /mobi/i.test(String(p.type || '')) && p.dnc === true)) {
           code = 'dnc_flagged'; reason = 'Mobile is DNC-flagged — never texted.';
         } else if (Array.isArray(b && b.phones) && b.phones.some((p) => p && /mobi/i.test(String(p.type || '')) && p.dnc !== false)) {
@@ -839,7 +872,7 @@ async function handle(event, deps = {}) {
           pushSkip(b, 'sms', mobile.e164, 'duplicate_in_run', 'Same buyer appears twice in this run — blasted once.');
         } else {
           seenInRun.add('sms:' + mobile.phone);
-          candidates.push({ buyer: b, channel: 'sms', to: mobile.e164, buyerKey, hash, name });
+          candidates.push({ buyer: b, channel: 'sms', to: mobile.e164, buyerKey, hash, name, optIn: buyerOptInInfo(b, 'sms') });
         }
       }
     }
@@ -848,9 +881,9 @@ async function handle(event, deps = {}) {
       if (!email) {
         let code = 'not_emailable';
         let reason = 'No valid email on file with explicitly-cleared opt-out status.';
-        if (!buyerEmailOptedIn(b)) { code = 'no_opt_in'; reason = 'No email opt-in on record — no blast without opt-in, call instead.'; }
-        else if (buyerOptedOut(b)) { code = 'opted_out'; reason = 'Buyer is DND / dnc-tagged — never emailed.'; }
+        if (buyerOptedOut(b)) { code = 'opted_out'; reason = 'Buyer is DND / dnc-tagged — never emailed.'; }
         else if (b && b.emailDnd === true) { code = 'opted_out'; reason = 'Buyer opted out of email.'; }
+        else if (!buyerEmailOptedIn(b)) { code = 'no_opt_in'; reason = 'no opt-in on file — excluded. No blast without opt-in; call instead.'; }
         else if (b && b.emailDnd !== false) { code = 'dnd_unknown'; reason = 'Email DND status is unknown (emailDnd not explicitly false) — fail closed, skipped.'; }
         pushSkip(b, 'email', '', code, reason);
       } else {
@@ -860,7 +893,7 @@ async function handle(event, deps = {}) {
           pushSkip(b, 'email', email, 'duplicate_in_run', 'Same buyer appears twice in this run — blasted once.');
         } else {
           seenInRun.add('email:' + email);
-          candidates.push({ buyer: b, channel: 'email', to: email, buyerKey, hash, name });
+          candidates.push({ buyer: b, channel: 'email', to: email, buyerKey, hash, name, optIn: buyerOptInInfo(b, 'email') });
         }
       }
     }
@@ -973,7 +1006,7 @@ async function handle(event, deps = {}) {
       at: new Date(ts).toISOString(), date: dateStr, runId,
     });
     return { sent: { buyer: item.name, channel: 'sms', to: item.to, messageId: res.id,
-      from: res.from || '', smsSegments, photoUrl: photoUrl || null, mms: !!photoUrl,
+      from: res.from || '', smsSegments, photoUrl: photoUrl || null, mms: !!photoUrl, optIn: item.optIn || buyerOptInInfo(item.buyer, 'sms'),
       testOnly: false, status: 'sent' } };
   }
 
@@ -999,7 +1032,7 @@ async function handle(event, deps = {}) {
       at: new Date(ts).toISOString(), date: dateStr, runId,
     });
     return { sent: { buyer: item.name, channel: 'email', to: item.to, messageId: created.id || null,
-      subject: rendered.subject, testOnly: false, status: 'sent' } };
+      subject: rendered.subject, optIn: item.optIn || buyerOptInInfo(item.buyer, 'email'), testOnly: false, status: 'sent' } };
   }
 
   function runOneDry(item) {
@@ -1009,6 +1042,7 @@ async function handle(event, deps = {}) {
     // still carries the photo, so the preview proves the MMS
     // payload (mediaUrls) end to end without sending.
     return { sent: { buyer: item.name, channel: item.channel, to: item.to,
+      optIn: item.optIn || buyerOptInInfo(item.buyer, item.channel),
       testOnly: true, status: 'dry-run',
       ...(item.channel === 'sms' ? { smsSegments, photoUrl: photoUrl || null, mms: !!photoUrl } : {}),
       ...(item.channel === 'email' ? { subject: subjectFor(deal) } : {}) } };
@@ -1417,7 +1451,7 @@ exports.handler = async (event) => {
 exports._test = {
   handle, readEnv, windowOpen, etDateString,
   normDealKey, dedupeKey, digits10, normEmail, validEmail,
-  selectSmsPhone, selectEmail, buyerOptedOut, buyerSmsOptedIn, buyerEmailOptedIn, assertBuyerSafeNotes,
+  selectSmsPhone, selectEmail, buyerOptedOut, buyerSmsOptedIn, buyerEmailOptedIn, buyerOptInInfo, assertBuyerSafeNotes,
   renderSmsBlast, renderEmailBlast, subjectFor, validPhotoUrl, normalizeTestNumber,
   BUYER_PHONE, SELLER_GV_PHONE, TELNYX_MARKETS, canonicalMarket,
   DEFAULT_DAILY_CAP, DEFAULT_RUN_CAP, LOG_STORE, logStoreOptions,

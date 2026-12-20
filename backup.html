@@ -34,14 +34,15 @@ async function load(){$('stores').innerHTML='Loading…';
  try{const d=await fetchJSON('/.netlify/functions/cc-backup?action=status');
  if(!d||!Array.isArray(d.inventory))throw new Error(d&&d.error?d.error:'Unexpected response from backup service.');
  $('cards').innerHTML=[['Encryption key',d.keyConfigured?'Configured':'NOT SET',d.keyConfigured?'ok':'bad'],
- ['Protected stores',d.protectedStores+' / '+d.totalProtected,''],
+ ['Protected stores',d.protectedStores+' / '+d.totalProtected+(d.needsFirstBackup?' — '+d.needsFirstBackup+' pending first backup':''),d.needsFirstBackup?'warn':'ok'],
+ ['Backup cycle',d.backupCycle?(d.backupCycle.done+' / '+d.backupCycle.total+(d.backupCycle.complete?' complete':' — run backup to continue')):'Not started — Run backup now starts it',d.backupCycle&&d.backupCycle.complete?'ok':'warn'],
  ['Last backup run',d.lastRun?new Date(d.lastRun.at).toLocaleString():'Never',d.lastRun?'':'warn'],
  ['Restore drill',d.lastDrill?d.lastDrill.passed+'/'+d.lastDrill.total+' passed'+(d.lastDrill.complete?'':' (partial — run again to resume)'):'Not run yet',d.lastDrill&&d.lastDrill.complete?'ok':'warn'],
  ['Retention',d.retentionDays+' days',''],['Vault',d.vault,''],
  ['Offsite (Google Drive)',d.offsite?(d.offsite.stores||'?')+' stores · '+(d.offsite.records||'?')+' records'+(d.offsite.drill&&d.offsite.drill.complete?' · drill '+d.offsite.drill.passed+'/'+d.offsite.drill.total+' passed':' · drill pending'):'Not recorded yet',d.offsite&&d.offsite.drill&&d.offsite.drill.complete?'ok':'warn']]
  .map(x=>'<div class="card"><div class="muted">'+x[0]+'</div><div class="big '+x[2]+'">'+esc(x[1])+'</div></div>').join('');
  $('stores').innerHTML=(d.warning?'<p class="warn">'+esc(d.warning)+'</p>':'')+'<table><tr><th>Store</th><th>Tier</th><th>What</th><th>Last backup</th><th>Records</th></tr>'+
-  d.inventory.map(s=>'<tr><td>'+esc(s.store)+'</td><td>'+esc(s.tier)+'</td><td>'+esc(s.desc)+'</td><td>'+(s.lastBackup?new Date(s.lastBackup).toLocaleString():(s.tier==='cache'?'excluded':'<span class="warn">pending</span>'))+'</td><td>'+(s.records??'—')+'</td></tr>').join('')+'</table>';
+  d.inventory.map(s=>'<tr><td>'+esc(s.store)+'</td><td>'+esc(s.tier)+'</td><td>'+esc(s.desc)+'</td><td>'+(s.lastBackup?new Date(s.lastBackup).toLocaleString():(s.tier==='cache'?'excluded':'<span class="warn">pending first backup</span>'))+'</td><td>'+(s.records??'—')+'</td></tr>').join('')+'</table>';
  $('hist').innerHTML='<p>'+esc(d.storageNote)+'</p><p><b>RPO:</b> '+esc(d.rpo)+'<br><b>RTO:</b> '+esc(d.rto)+'</p>'+
   (d.history||[]).map(h=>'<div>'+new Date(h.at).toLocaleString()+' — '+h.done+'/'+h.total+(h.complete?' complete':' partial')+'</div>').join('');
  }catch(e){renderError(e.message);}}
@@ -68,6 +69,7 @@ async function sha256Hex(buf){const h=await crypto.subtle.digest('SHA-256',buf);
 async function exportArchive(){$('out').textContent='Exporting encrypted archive (chunked)…';
  try{const meta=await fetchJSON('/.netlify/functions/cc-backup?action=export-meta',{},30000);
   const archive={format:meta.format,version:meta.version,exportedAt:meta.exportedAt,stores:{}};
+  if(meta.complete===false)$('out').textContent='WARNING: archive is INCOMPLETE — '+meta.totalStores+'/'+meta.totalProtected+' stores; pending first backup: '+((meta.pending||[]).join(', '))+'. Run backup to 42/42 first for a complete archive. Exporting what exists…';
   let done=0;
   for(const s of meta.stores){let offset=0,data='',first=null;
    while(offset!==null){const c=await fetchJSON('/.netlify/functions/cc-backup?action=export-chunk&store='+encodeURIComponent(s.store)+'&offset='+offset+'&length=800000',{},30000);
@@ -80,7 +82,7 @@ async function exportArchive(){$('out').textContent='Exporting encrypted archive
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();
   $('offFileName').value=name;$('offSha').value=sha;$('offBytes').value=blob.size;
   window._offMeta={stores:meta.totalStores,records:meta.totalRecords};
-  $('out').textContent='Archive exported: '+name+'\nStores '+meta.totalStores+' · Records '+meta.totalRecords+' · Bytes '+blob.size+'\nSHA-256 '+sha+'\nUpload this file to private Google Drive, verify, then Record offsite copy.';
+  $('out').textContent='Archive exported: '+name+(meta.complete===false?'\nWARNING INCOMPLETE: pending '+(meta.pending||[]).join(', '):'')+'\nStores '+meta.totalStores+'/'+(meta.totalProtected||meta.totalStores)+' · Records '+meta.totalRecords+' · Bytes '+blob.size+'\nSHA-256 '+sha+'\nUpload this file to private Google Drive, verify, then Record offsite copy.';
  }catch(e){$('out').textContent='Export failed: '+e.message;}}
 async function recordOffsite(){try{const m=window._offMeta||{};
   const d=await fetchJSON('/.netlify/functions/cc-backup?action=offsite-record',{method:'POST',

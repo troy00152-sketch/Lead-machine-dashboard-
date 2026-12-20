@@ -1,3 +1,4 @@
+const ccAuth = require('./cc-auth');
 /* pr-suggest.js — data provider /v1/suggestions wrapper for address auto-complete.
    GET /.netlify/functions/data-suggest?query=...
    Cost: 0.01 API credits per successful call. */
@@ -33,6 +34,7 @@ const corsHeaders = {
 };
 
 exports.handler = async (event) => {
+  if (event.httpMethod !== 'OPTIONS' && !ccAuth.isAdmin(event)) return { statusCode: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'Not signed in.' }) }; /* raw-401 Dec 20: protected/PII endpoint — 401 JSON signed-out, defense in depth behind gate.ts; signed-in behavior unchanged */
   if (event.httpMethod === 'OPTIONS') return { statusCode: 200, headers: corsHeaders, body: '' };
   /* HARD-DISABLED (sweep E, Dec 20, 2026): banned paid-credit pool —
      Troy: never use the API 1,000 at all, Core 60K in-app only.

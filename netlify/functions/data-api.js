@@ -1,3 +1,4 @@
+const ccAuth = require('./cc-auth');
 // netlify/functions/data-api.js
 // data provider property records + MLS/public-record comparables via Netlify
 // serverless function. Keeps the data API key server-side (Netlify env).
@@ -1401,6 +1402,7 @@ exports._test = { parseAddress, parseSubject, parseCompRow, analyzeComps, subjec
    offline MLS-filter regression can exercise the engine with a
    stubbed fetch; it is not reachable over HTTP. */
 exports.handler = async (event) => {
+  if (event.httpMethod !== 'OPTIONS' && !ccAuth.isAdmin(event)) return { statusCode: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'Not signed in.' }) }; /* raw-401 Dec 20: protected/PII endpoint — 401 JSON signed-out, defense in depth behind gate.ts; signed-in behavior unchanged */
   const corsHeaders = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' };
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: corsHeaders, body: '' };
   return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ matched: false, disabled: true, error: 'paid_api_disabled', message: 'Paid API property lookup is disconnected. Owned canonical/county evidence only.' }) };

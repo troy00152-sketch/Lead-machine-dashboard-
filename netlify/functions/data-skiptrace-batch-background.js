@@ -36,6 +36,7 @@
  *   SKIPTRACE_BATCH_DELAY_MS (200)    — polite pause between PR calls
  */
 'use strict';
+const ccAuth = require('./cc-auth');
 
 const https = require('https');
 
@@ -246,6 +247,7 @@ function parseBody(event) {
 }
 
 exports.handler = async (event) => {
+  if (event.httpMethod !== 'OPTIONS' && !ccAuth.isAdmin(event)) return { statusCode: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'Not signed in.' }) }; /* raw-401 Dec 20: protected/PII endpoint — 401 JSON signed-out, defense in depth behind gate.ts; signed-in behavior unchanged */
   /* HARD-DISABLED (sweep E, Dec 20, 2026): banned paid-credit pool —
      refuse before any upstream call; the job record is left untouched
      (not marked complete/failed) so existing data is preserved. */

@@ -289,8 +289,9 @@
       Live dry-run — your message goes to the real bot engine on the server (same reply logic, same
       stored settings, same mode gate) and nothing here is ever sent to a seller. If the server
       can't be reached, the panel falls back to a local simulation and labels it as one. The
-      dry-run runs the live text-bot engine; for a voice bot the reply is spoken back in that
-      bot's voice on a test call. You are testing: <b id="testBotLabel"></b>
+      dry-run runs the live text-bot engine; text tests are always Amber (Sam is inbound
+      voice only and never texts) — Sam's voice is used only on a voice test call.
+      You are testing: <b id="testBotLabel"></b>
       <span class="muted">(switch bots in the picker at the top of this page)</span>
     </p>
     <div class="test-modes">
@@ -1770,6 +1771,31 @@ function caiTestReply(text, ctx) {
   if (amt !== null && amt >= 500000) {
     return { type: 'silence', text: '', note: 'The AI stays silent on asks of $500K or more.', faqId: '' };
   }
+  /* Identity (Dec 20, 2026 dry-run defect): the offline fallback
+     used to read the starter FAQ answer verbatim — instructions
+     and all — with the picked bot's name swapped in, so a text
+     test with Sam picked answered as Sam and never clearly named
+     itself. Amber texts as Alex; company + website only when the
+     seller asks for the company/address/website. Sam is inbound
+     voice only and never texts. */
+  var low = raw.toLowerCase();
+  if (/\b(what (company|business)|who (are you|do you work) with|company name|website)\b/.test(low)) {
+    var biz = String(ctx.bizName || '').trim() || 'Direct Property Buyers';
+    var site = /direct property buyers/i.test(biz) ? ' — you can find us at https://directpropertybuyersllc.com anytime.' : '.';
+    return { type: 'reply', text: "We're " + biz + site, note: '', faqId: '' };
+  }
+  if (/\b(who is this|who'?s this|who are you|who am i (talking|speaking|texting) (to|with)|what'?s your name)\b/.test(low)) {
+    /* Owner tenant (shipped names / Direct Property Buyers): Alex,
+       no company unasked. A renamed white-label bot speaks under
+       its own name + its tenant's business, as before. */
+    var bizName = String(ctx.bizName || '').trim();
+    var ownerTenant = !bizName || /direct property buyers/i.test(bizName)
+      || /^(amber|ashley|sam)$/i.test(botName);
+    if (!ownerTenant) {
+      return { type: 'reply', text: 'This is ' + botName + ' with ' + bizName + " — I work with sellers in the area. I reached out about your place to see if you'd ever consider moving on from it. Is selling something you'd even consider, or not really?", note: '', faqId: '' };
+    }
+    return { type: 'reply', text: "This is Alex — I work with sellers in the area. I reached out about your place to see if you'd ever consider moving on from it. Is selling something you'd even consider, or not really?", note: '', faqId: '' };
+  }
   var faq = caiMatchFaq(ctx.faqs || [], raw);
   if (faq) {
     return { type: 'reply', text: caiSwapPersona(faq.answer, botName), note: '', faqId: faq.id };
@@ -3031,7 +3057,12 @@ var testLog = [];
 function renderTestBotLabel() {
   var el = document.getElementById('testBotLabel');
   if (!el) return;
-  var b = selectedBot();
+  /* Channel-true (Dec 20, 2026): text tests are always Amber —
+     Sam is inbound voice only and never texts, even when Sam is
+     the picked bot. The label says who actually answers. */
+  var b = (typeof testMode !== 'undefined' && testMode === 'voice')
+    ? selectedBot()
+    : (botById('ashley') || selectedBot());
   el.textContent = b.name + (b.channel === 'voice' ? ' (voice bot)' : ' (text bot)');
 }
 function renderTestLog() {
@@ -3086,7 +3117,11 @@ async function caiPostDryRun(payload) {
    passes as the live bot. */
 async function testExchange(msg) {
   if (!String(msg == null ? '' : msg).trim()) return null;
-  var bot = selectedBot();
+  /* Channel-true (Dec 20, 2026 dry-run defect): a typed test is a
+     TEXT — Amber answers it, wearing her own name/face, even when
+     Sam is the picked bot. Sam is inbound voice only and never
+     texts; his voice is used only on a live test call. */
+  var bot = callActive ? selectedBot() : (botById('ashley') || selectedBot());
   var payload = caiDryRunPayload(msg, testLog, bot.id);
   testLog.push({ who: 'user', text: msg });
   renderTestLog();
@@ -3186,6 +3221,7 @@ function renderTestMode() {
   textBtn.classList.toggle('active', testMode === 'text');
   voiceBtn.classList.toggle('active', testMode === 'voice');
   area.hidden = testMode !== 'voice';
+  renderTestBotLabel();
   if (testMode !== 'voice') return;
   var bot = selectedBot();
   var isVoice = !!bot && bot.channel === 'voice';

@@ -1,3 +1,4 @@
+const ccAuth = require('./cc-auth');
 // netlify/functions/dealmachine-search.js
 // DealMachine v2 API filtered property search via Netlify serverless function.
 // Keeps the DEALMACHINE_API_KEY server-side (set in Netlify env vars).
@@ -51,6 +52,7 @@ function findOptionId(catalog, filterId, optionName) {
 }
 
 exports.handler = async (event) => {
+  if (event.httpMethod !== 'OPTIONS' && !ccAuth.isAdmin(event)) return { statusCode: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'Not signed in.' }) }; /* raw-401 Dec 20: protected/PII endpoint — 401 JSON signed-out, defense in depth behind gate.ts; signed-in behavior unchanged */
   /* HARD-DISABLED (sweep E, Dec 20, 2026): vendor not in use —
      refuse before key/upstream, zero credit spend. */
   return { statusCode: 200, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify({ matched: false, disabled: true, error: 'paid_api_disabled' }) };

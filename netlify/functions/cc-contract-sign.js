@@ -911,6 +911,10 @@ exports.handler = async (event) => {
   let body = {};
   if (event.body) { try { body = JSON.parse(event.body); } catch (e) { return bad('Request body must be valid JSON.'); } }
   const action = qs.action || body.action || (method === 'GET' ? 'document' : '');
+  // Raw-401: only token document/sign are public; everything else
+  // answers 401 signed-out before storage is touched.
+  const isPublicTokenAction = (method === 'GET' && action === 'document') || (method === 'POST' && action === 'sign');
+  if (!isPublicTokenAction && !isAdmin(event)) return unauth();
   const store = getStore(event);
   if (!store) return unavailable('Command Center signing storage is unavailable.');
 

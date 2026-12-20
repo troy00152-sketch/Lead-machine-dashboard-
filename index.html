@@ -21,6 +21,7 @@
 <script src="assets/buyer-map.js"></script>
 <script src="assets/buyer-detail.js"></script>
 <script src="assets/buyer-contact-actions.js"></script>
+<script src="assets/cc-buyer-blast-optin.js"></script>
 <script src="assets/buyer-portfolio-data.js"></script>
 <script src="assets/buyer-portfolio.js"></script>
 <script src="assets/mail.js"></script>
@@ -39,7 +40,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-20.final-elite';
+window.CC_BUILD_STAMP = '2026-12-20.final-elite-r2';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -931,7 +932,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.final-elite</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.final-elite-r2</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -1369,7 +1370,8 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <div class="tab-page" id="page-blast">
         <div class="sec-title">📣 Buyer Blast <span class="badge orange" style="font-size:10px">REVIEW REQUIRED — NOTHING SENDS ITSELF</span></div>
         <div class="card" style="margin-bottom:14px">
-          <p style="color:var(--muted);font-size:13px;margin-bottom:12px">Enter the deal — Buyer Blast auto-matches <strong>textable</strong> cash buyers (confirmed mobile, never DNC) from your buyer database, builds the deal room, and drafts the blast SMS with the <strong>house photo in the text (MMS)</strong> — buyers see the real house without clicking. Review it, approve it, then send it from this page or copy it and send from your market's buyer-blast number. Nothing sends until you say so.</p>
+          <p style="color:var(--muted);font-size:13px;margin-bottom:12px">Enter the deal — Buyer Blast auto-matches cash buyers and keeps only <strong>opted-in</strong> buyers (explicit opt-in on record with source/date, confirmed mobile, never DNC) — buyers with <strong>no opt-in on file are excluded</strong> from your buyer database, builds the deal room, and drafts the blast SMS with the <strong>house photo in the text (MMS)</strong> — buyers see the real house without clicking. Review it, approve it, then send it from this page or copy it and send from your market's buyer-blast number. Nothing sends until you say so.</p>
+          <div id="bbOptInGateSlot"></div>
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:12px">
             <div><label class="lbl">Market</label><select class="field" id="bbMarket" onchange="bbMarketChanged()">
               <option value="">Select market…</option>
@@ -6780,20 +6782,15 @@ async function runBuyerBlast(){
     });
     const d = await r.json();
     const all = d.buyers || [];
-    bbMatches = []; bbExcluded = []; bbSelected = {};
-    all.forEach(b => {
-      const m = bbMobilePhone(b);
-      if(m) bbMatches.push(Object.assign({}, b, { mobile: m.phone }));
-      else {
-        const hasPhone = (b.phones || []).length > 0;
-        const dncOnly = hasPhone && (b.phones || []).every(p => p.dnc || !/mobi/i.test(p.type || ''));
-        bbExcluded.push({ name: b.name, reason: !hasPhone ? 'No phone on file' : (dncOnly ? 'Mobile is DNC-flagged or no confirmed mobile' : 'No confirmed mobile') });
-      }
-    });
+    const gate = CcBuyerBlastOptIn.gateBuyers(all, 'sms');
+    bbMatches = gate.eligible.map(x => Object.assign({}, x.buyer, { mobile: CcBuyerBlastOptIn.confirmedMobile(x.buyer).phone, optIn: x.optIn }));
+    bbExcluded = gate.excluded.map(x => ({ name: x.buyer.name, reason: x.reason, optIn: x.optIn }));
+    bbSelected = {};
+    document.getElementById('bbOptInGateSlot').innerHTML = CcBuyerBlastOptIn.gateBannerHtml({ eligible: bbMatches.length, excluded: bbExcluded.length });
     bbMatches.forEach((b, i) => { bbSelected[i] = true; });
     if(!bbMatches.length){
       status.innerHTML = '';
-      results.innerHTML = '<div class="card" style="text-align:center;padding:34px"><div style="font-size:17px;font-weight:700;margin-bottom:6px">No Textable Buyers Found</div><p style="color:var(--muted);font-size:13px">' + all.length + ' buyers matched the area, but none have a confirmed mobile number that is safe to text. Excluded buyers are listed below — nothing was silently dropped.</p></div>' + bbExcludedHtml();
+      results.innerHTML = '<div class="card" style="text-align:center;padding:34px"><div style="font-size:17px;font-weight:700;margin-bottom:6px">No Opted-In Buyers Found</div><p style="color:var(--muted);font-size:13px">' + all.length + ' buyers matched the area, but none are opted-in with source/date on record and a confirmed mobile safe to text. No opt-in on file = excluded. Excluded buyers are listed below — nothing was silently dropped.</p></div>' + bbExcludedHtml();
       return;
     }
     // One-click dispo: room first, so the draft can carry its link and
@@ -6801,7 +6798,7 @@ async function runBuyerBlast(){
     // the room, so replies land in this blast view.
     await bbEnsureDealRoom();
     await bbLoadDealActivity();
-    status.innerHTML = '✅ <strong>' + bbMatches.length + '</strong> textable buyers matched' + (bbExcluded.length ? ' · <span style="color:var(--muted)">' + bbExcluded.length + ' excluded (see below)</span>' : '') + bbRoomNote;
+    status.innerHTML = '✅ <strong>' + bbMatches.length + '</strong> opted-in buyers matched' + (bbExcluded.length ? ' · <span style="color:var(--muted)">' + bbExcluded.length + ' excluded (see below)</span>' : '') + bbRoomNote;
     const msg = bbDraftMessage();
     results.innerHTML =
       '<div class="card" style="margin-bottom:14px"><div class="sec-title" style="font-size:14px">✉️ Blast Message <span style="color:var(--muted);font-weight:400;font-size:12px">— edit before review</span></div>' +
@@ -6818,7 +6815,7 @@ async function runBuyerBlast(){
         '<div class="buyer-rank">' + (i + 1) + '</div>' +
         '<div style="flex:1;min-width:0"><div style="font-weight:700;font-size:14px">' + esc(b.name) + (b.verified ? ' ✅' : '') + '</div>' +
         '<div style="color:var(--muted);font-size:12px;text-transform:capitalize">' + esc(b.city || '') + (b.state ? ', ' : '') + esc(b.state || '') + ' · match ' + b.score + '% · avg buy ' + bbMoney(b.avgPurchase) + '</div></div>' +
-        '<div style="font-size:13px;flex-shrink:0">📱 ' + esc(b.mobile) + ' <span class="badge green" style="font-size:10px">✅ mobile</span></div></label>'
+        '<div style="font-size:13px;flex-shrink:0">📱 ' + esc(b.mobile) + ' <span class="badge green" style="font-size:10px">✅ mobile</span> ' + CcBuyerBlastOptIn.rowBadgeHtml(b) + '</div></label>'
       ).join('') + '</div>' +
       bbExcludedHtml() +
       '<div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" id="bbReviewBtn" onclick="bbReviewBlast()">👁️ Review Blast</button></div></div>';
@@ -6830,9 +6827,7 @@ async function runBuyerBlast(){
 }
 function bbExcludedHtml(){
   if(!bbExcluded.length) return '';
-  return '<details style="margin-top:12px"><summary style="cursor:pointer;font-size:13px;color:var(--muted)">🚫 ' + bbExcluded.length + ' matched buyers excluded — no confirmed mobile (click to see)</summary>' +
-    '<div style="margin-top:8px;font-size:13px;color:var(--muted)">' +
-    bbExcluded.map(x => '<div style="padding:6px 0;border-bottom:1px solid var(--line)">🔒 ' + esc(x.name) + ' — ' + esc(x.reason) + '</div>').join('') + '</div></details>';
+  return CcBuyerBlastOptIn.excludedHtml(bbExcluded);
 }
 function bbReviewBlast(){
   const msg = document.getElementById('bbMsg').value;
@@ -6844,14 +6839,14 @@ function bbReviewBlast(){
     '<div class="card" style="margin-top:14px;border:2px solid var(--accent)"><div class="sec-title" style="font-size:15px">👁️ Review — read every word before approving</div>' +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">' +
     '<div><div class="lbl">Deal</div><div style="font-size:13px"><strong>' + esc(d.address) + '</strong><br>' + esc([d.city, d.state, d.zip].filter(Boolean).join(' ')) + (d.price ? '<br>Asking ' + bbMoney(d.price) : '') + '<br>Market: ' + esc(d.market) + (bbRoomLink ? '<br>Room: <a href="' + esc(bbRoomLink) + '" target="_blank" style="color:var(--accent)">buyer link</a> — also in the message below' : '') + '</div></div>' +
-    '<div><div class="lbl">Recipients</div><div style="font-size:13px"><strong>' + sel.length + ' buyers</strong><br>Send-from: <span style="color:var(--muted)">' + esc(BB_MARKET_SENDERS[d.marketKey] || 'your market buyer-blast number') + '</span><br><span style="color:var(--muted)">Only confirmed-mobile, non-DNC numbers. ' + bbExcluded.length + ' excluded buyers stay out.</span></div></div></div>' +
+    '<div><div class="lbl">Recipients</div><div style="font-size:13px"><strong>' + sel.length + ' buyers</strong><br>Send-from: <span style="color:var(--muted)">' + esc(BB_MARKET_SENDERS[d.marketKey] || 'your market buyer-blast number') + '</span><br><span style="color:var(--muted)">Only opted-in buyers (source/date shown per buyer), confirmed-mobile, non-DNC. No opt-in on file = excluded. ' + bbExcluded.length + ' excluded buyers stay out.</span></div></div></div>' +
     bbPhotoHtml() +
     '<div class="lbl">Exact message — this is what each buyer would receive</div>' +
     '<div style="background:#0d1626;border:1px solid var(--line);border-radius:14px;padding:14px 16px;font-size:14px;line-height:1.55;max-width:420px;margin-bottom:6px">' + esc(msg).replace(/\n/g, '<br>') + '</div>' +
     '<div style="font-size:12px;color:var(--muted);margin-bottom:12px">' + msg.length + ' chars · ' + bbSegCount(msg) + ' segment' + (bbSegCount(msg) > 1 ? 's' : '') + ' per recipient' + (bbPhotoUrl ? ' · 📷 house photo attached as MMS' : ' · 📷 no photo — sends as text-only') + '</div>' +
     bbDealActivityHtml() +
     '<div style="max-height:220px;overflow-y:auto;border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:12px;font-size:13px">' +
-    sel.map(x => '<div style="padding:4px 0;border-bottom:1px solid var(--line)">' + (x.i + 1) + '. <strong>' + esc(x.b.name) + (x.b.verified ? ' ✅' : '') + '</strong> — 📱 ' + esc(x.b.mobile) + '</div>').join('') + '</div>' +
+    sel.map(x => '<div style="padding:4px 0;border-bottom:1px solid var(--line)">' + (x.i + 1) + '. <strong>' + esc(x.b.name) + (x.b.verified ? ' ✅' : '') + '</strong> — 📱 ' + esc(x.b.mobile) + ' ' + CcBuyerBlastOptIn.rowBadgeHtml(x.b) + '</div>').join('') + '</div>' +
     '<label style="display:flex;gap:10px;align-items:flex-start;font-size:13px;cursor:pointer;margin-bottom:14px"><input type="checkbox" id="bbReviewChk" style="width:18px;height:18px;margin-top:2px" /> <span>I reviewed the message word-for-word and the recipient list. Approving stages this blast — I can then send it from the button below, or copy it and send from the market number.</span></label>' +
     '<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" onclick="bbApproveBlast()">✅ Approve Blast</button><button class="btn ghost" onclick="document.getElementById(\'bbReview\').innerHTML=\'\'">← Back to edit</button></div></div>';
   document.getElementById('bbReview').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -7166,7 +7161,7 @@ function bbDeleteHistory(idx){
 const _bbShowPage = showPage;
 showPage = function(name){
   _bbShowPage(name);
-  if(name === 'blast') bbRenderHistory();
+  if(name === 'blast'){ bbRenderHistory(); var s=document.getElementById('bbOptInGateSlot'); if(s && !s.innerHTML) s.innerHTML = CcBuyerBlastOptIn.gateBannerHtml(); }
 };
 
 /* ============ COMPS CALC ============ */

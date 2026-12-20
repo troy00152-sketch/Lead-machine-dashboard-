@@ -37,6 +37,7 @@
    cached 10 min; contact enrichment capped at 100 leads with 20 in
    flight (was: every lead, sequential chunks of 10). */
 'use strict';
+const ccAuth = require('./cc-auth');
 
 const { resolveClient, resolveClientData, LEGACY_TROY_LOCATION_ID, LEGACY_TROY_CALENDAR_ID } = require('./lib-client');
 const { getOverride } = require('./lib-client-status');
@@ -1497,6 +1498,7 @@ let fullOppsCacheMem = null; // { key, body, at }
 let oppCountsCacheMem = null; // { key, body, at }
 
 exports.handler = async (event) => {
+  if (event.httpMethod !== 'OPTIONS' && !ccAuth.isAdmin(event)) return { statusCode: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'Not signed in.' }) }; /* raw-401 Dec 20: protected/PII endpoint — 401 JSON signed-out, defense in depth behind gate.ts; signed-in behavior unchanged */
   if (event.httpMethod === 'OPTIONS') return { statusCode: 200, headers: corsHeaders, body: '' };
   const action = (event.queryStringParameters && event.queryStringParameters.action) || 'overview';
 

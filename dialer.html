@@ -298,6 +298,17 @@
   body.tier-irish .q-item:hover{background:rgba(22,199,132,.1)}
   body.tier-irish #irishMyNumbers{color:#fcd34d;font-weight:700}
   body.tier-irish .script-pane{border-color:rgba(32,213,232,.55);box-shadow:0 0 26px rgba(32,213,232,.25)}
+  /* Dec 20, 2026 final-elite r2 — manual Call tap target: .btn padding
+     alone gave ~42px tall, under the 44px floor, and the
+     Call/Speaker/Mute/Hold row could squeeze on a 360px phone.
+     Call is >=52px and flexes; the row wraps, nothing clips. */
+  #manualCallBtn{min-height:52px}
+  @media (max-width:720px){
+    #manualCallBtn{flex:1 1 140px;min-width:0;white-space:nowrap}
+    #manualSpeakerBtn,#manualMuteBtn,#manualHoldBtn{min-height:48px;flex:1 1 100px;min-width:0;white-space:nowrap}
+    .keypad .btn{min-height:48px}
+    .mtab{min-height:44px}
+  }
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />

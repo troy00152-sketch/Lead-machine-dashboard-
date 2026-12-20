@@ -717,6 +717,7 @@ exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') {
     return { statusCode: 204, headers: JSON_HEADERS, body: '' };
   }
+  if (!isAdmin(event)) return unauth(); /* raw-401 before storage */
 
   let s;
   try {

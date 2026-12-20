@@ -140,11 +140,11 @@ function screenCsv(csvText, marketLabel, batchTag) {
 let fetchImpl = null; // tests only
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' }, body: '' };
-  if (event.httpMethod !== 'POST') return json(405, { outcome: 'method-not-allowed', expected: 'POST { market, csv, dryRun }' });
-  if (!ccAuth.isAdmin(event)) {
+  if (!ccAuth.isAdmin(event)) { /* raw-401 before method */
     if (ccAuth.isIrish(event)) return json(403, { outcome: 'unauthorized', reason: 'Calling access only.' });
-    return json(401, { outcome: 'unauthorized' });
+    return json(401, { outcome: 'unauthorized', error: 'Not signed in.' });
   }
+  if (event.httpMethod !== 'POST') return json(405, { outcome: 'method-not-allowed', expected: 'POST { market, csv, dryRun }' });
   let body = {};
   try { body = JSON.parse(event.body || '{}'); } catch (e) { return json(400, { outcome: 'refused', reason: 'bad-json' }); }
   if (typeof body.csv !== 'string' || !body.csv.trim()) return json(200, { outcome: 'refused', reason: 'missing-csv' });

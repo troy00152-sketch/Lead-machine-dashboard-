@@ -81,7 +81,7 @@
  */
 'use strict';
 
-const { classifyInbound, isOptOut, isHardOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, isConditionalFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, isNamedPriceAsk, sellerEngagedQualify, sellerAsksCall, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, closingAlreadySent, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, detectAddressQuestion, COMPANY_WEBSITE_TEXT, detectLocalQuestion, LOCAL_PRESENCE_TEXT, establishedListedSeal, isDeceased, CONDOLENCE_TEXT, condolenceAlreadySent, threadHasContractorIntent, isInPersonServiceConfirmation, hasExplicitSellingIntent, CONTRACTOR_CLOSE_TEXT, contractorCloseAlreadySent } = require('./guards');
+const { classifyInbound, isOptOut, isHardOptOut, isListed, contactIsDnd, contactIsLandline, contactIsBuyer, contactPropertyAddress, withinHours, detectDecline, isAcknowledgment, lastOutboundWasBookingConfirmation, lastOutboundConfirmedCall, offerAlreadySent, replyAlreadySent, replyAlreadySentForInbound, lastOutboundInfo, historyTailDebug, weekdayOf, isAbsurdPrice, absurdPriceBranches, ABSURD_PRICE_MULTIPLE, isFirmPrice, isFirmPriceBurst, isConditionalFirmPriceBurst, establishedPriceSeal, isVisitInvitation, hasExplicitTimeMention, lastOutboundAskedForPhotos, isPhotoSendReply, countPriceAsks, isPriceAsk, isNamedPriceAsk, sellerEngagedQualify, sellerAsksCall, inboundBurst, normalize, isClearWrongPerson, isBareWrongNumber, threadShowsNegotiation, detectOwnerReferral, detectOwnOtherProperty, isQualifyFirstQuestion, isTimesRejectedAskWindow, isPostClosingPushback, closingAlreadySent, stripForeignMonth, detectClosingCostsQuestion, detectWholesalerQuestion, detectAddressQuestion, COMPANY_WEBSITE_TEXT, detectLocalQuestion, LOCAL_PRESENCE_TEXT, detectCompanyQuestion, detectIdentityQuestion, establishedListedSeal, isDeceased, CONDOLENCE_TEXT, condolenceAlreadySent, threadHasContractorIntent, isInPersonServiceConfirmation, hasExplicitSellingIntent, CONTRACTOR_CLOSE_TEXT, contractorCloseAlreadySent } = require('./guards');
 const { getBallpark, getVerifiedPrice, normalizePhoneDigits } = require('./hl');
 const { buildSystemPrompt, parseModelOutput, loadKnowledge } = require('./prompt');
 const { matchObjection } = require('./objections');
@@ -2164,6 +2164,36 @@ function createHandler(deps) {
       }
       log(`outcome=window-asked action=window-ask booked=false moved=false cancelled=false`);
       return respond(200, 'window-asked', { category: 'times-rejected' });
+    }
+    // 8.663 — IDENTITY / COMPANY (Dec 20, 2026, Troy, AI dry-run):
+    // "Who is this?" must name the texter directly — Alex, working
+    // with sellers in the area (the first-text name; Amber texts,
+    // Sam is inbound voice only and never texts). No company/site
+    // on a plain identity ask (first-text rules); company +
+    // website ONLY when the seller asks for the company, address,
+    // or website. Deterministic, before qualify-first (which used
+    // to swallow who-is-this into a nameless line) and before the
+    // model — so it can never improvise a name or a booking. No
+    // times, no booking attempt: identity alone is not selling
+    // intent and no time was picked. Outcome stays qualify-first
+    // (the established contract for this turn); category names it.
+    if (!existing.length && (detectCompanyQuestion(inboundText) || detectIdentityQuestion(inboundText))) {
+      const street = String(propertyAddress || '').split(',')[0].trim();
+      const identityText = detectCompanyQuestion(inboundText)
+        ? (street
+          ? `${COMPANY_WEBSITE_TEXT} What's got you thinking about selling ${street}?`
+          : COMPANY_WEBSITE_TEXT)
+        : (street
+          ? `This is Alex — I work with sellers in the area. I reached out about your place on ${street} to see if you'd ever consider moving on from it. Is selling something you'd even consider, or not really?`
+          : "This is Alex — I work with sellers in the area, reaching out to owners who might consider selling. Is that something you'd even consider, or not really?");
+      try {
+        await hl.sendSms({ contactId: evt.contactId, conversationId, message: identityText, fromNumber: replyFromNumber, replyTo: inboundId });
+      } catch (e) {
+        log(`send failed for ${evt.contactId}: ${e.message}`);
+        return respond(200, 'send-failed');
+      }
+      log(`outcome=qualify-first action=identity-answer booked=false moved=false cancelled=false`);
+      return respond(200, 'qualify-first', { category: 'identity' });
     }
     if (isQualifyFirstQuestion(inboundText) && !existing.length) {
       const street = String(propertyAddress || '').split(',')[0].trim();

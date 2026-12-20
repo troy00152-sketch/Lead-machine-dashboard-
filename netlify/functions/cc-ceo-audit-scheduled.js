@@ -10,7 +10,7 @@ const api = require('./cc-dossier-api');
 exports.handler = async (event) => {
   const headers = (event && event.headers) || {};
   if (headers['x-nf-event'] !== 'schedule') {
-    return { statusCode: 403, body: JSON.stringify({ error: 'Scheduled only — use Run Audit in Command Center' }) };
+    return { statusCode: 403, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'Scheduled only — use Run Audit in Command Center' }) };
   }
   const audit = await api._test.runCeoAudit(event, {});
   return { statusCode: 200, body: JSON.stringify({ ok: true, auditId: audit.id, at: audit.at }) };

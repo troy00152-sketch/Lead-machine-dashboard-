@@ -214,7 +214,10 @@ function cleanDrip(v, base) {
   return Math.min(5000, Math.max(1, n));
 }
 function cleanStatus(v, fallback) {
-  return v === 'draft' || v === 'published' ? v : fallback;
+  // Normalize case/space: a stored 'Draft'/' draft ' must freeze,
+  // never fall back to a seed's 'published' and resurrect sends.
+  const n = typeof v === 'string' ? v.trim().toLowerCase() : v;
+  return n === 'draft' || n === 'published' ? n : fallback;
 }
 
 // The blank base for a builder-created workflow: the shared market

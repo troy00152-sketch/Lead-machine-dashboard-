@@ -208,16 +208,17 @@ exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') {
     return { statusCode: 204, headers: corsHeaders, body: '' };
   }
+  // Dec 9, 2026 Irish audit: the coach suggestion endpoint is part of
+  // the dialer, so her calling-only login may use it — but never an
+  // unauthenticated caller (the gate is not the only lock).
+  // Raw-401: auth before method/selftest.
+  if (!ccAuth.isAdmin(event) && !ccAuth.isIrish(event)) {
+    return json(401, corsHeaders, { status: 'error', error: 'Not signed in.' });
+  }
   var isSelftest = event.httpMethod === 'GET'
     && !!(event.queryStringParameters && event.queryStringParameters.selftest === '1');
   if (event.httpMethod !== 'POST' && !isSelftest) {
     return json(405, corsHeaders, { status: 'error', error: 'Method Not Allowed' });
-  }
-  // Dec 9, 2026 Irish audit: the coach suggestion endpoint is part of
-  // the dialer, so her calling-only login may use it — but never an
-  // unauthenticated caller (the gate is not the only lock).
-  if (!ccAuth.isAdmin(event) && !ccAuth.isIrish(event)) {
-    return json(401, corsHeaders, { status: 'error', error: 'Not signed in.' });
   }
 
   var apiKey = process.env.OPENROUTER_API_KEY;

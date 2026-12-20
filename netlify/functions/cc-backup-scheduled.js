@@ -10,7 +10,7 @@ const backup = require('./cc-backup');
 exports.handler = async (event) => {
   const headers = (event && event.headers) || {};
   if (headers['x-nf-event'] !== 'schedule') {
-    return { statusCode: 403, body: JSON.stringify({ error: 'Scheduled only — use Run backup in the Backup Center' }) };
+    return { statusCode: 403, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'Scheduled only — use Run backup in the Backup Center' }) };
   }
   // Pass the scheduler event through: cc-backup needs it for
   // connectLambda(event) before getStore(), same as HTTP entry.

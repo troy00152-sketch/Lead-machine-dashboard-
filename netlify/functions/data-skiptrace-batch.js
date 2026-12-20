@@ -33,6 +33,7 @@
  *   GET  ?action=results&jobId=...&offset=0&limit=500 -> traced results
  */
 'use strict';
+const ccAuth = require('./cc-auth');
 
 let blobs = null;
 try {
@@ -337,6 +338,7 @@ async function actionResults(s, qs) {
 
 // ---- handler ----
 exports.handler = async (event) => {
+  if (event.httpMethod !== 'OPTIONS' && !ccAuth.isAdmin(event)) return { statusCode: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'Not signed in.' }) }; /* raw-401 Dec 20: protected/PII endpoint — 401 JSON signed-out, defense in depth behind gate.ts; signed-in behavior unchanged */
   if (event.httpMethod === 'OPTIONS') {
     return { statusCode: 204, headers: JSON_HEADERS, body: '' };
   }

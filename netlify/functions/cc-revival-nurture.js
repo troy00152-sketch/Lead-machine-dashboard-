@@ -795,6 +795,8 @@ async function handle(event, depsIn = {}) {
   const env = depsIn.env || readEnv();
   if (depsIn.sendSms) deps.sendSms = depsIn.sendSms;
   if (depsIn.storeFactory) deps.storeFactory = depsIn.storeFactory;
+  if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: JSON_HEADERS, body: '' };
+  if (!isAdmin(event)) return unauth(); /* raw-401 before storage */
   const now = depsIn.now ? depsIn.now() : new Date();
   const nowMs = now instanceof Date ? now.getTime() : Number(now);
   const storeFactory = depsIn.storeFactory || null;

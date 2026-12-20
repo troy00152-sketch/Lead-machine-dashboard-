@@ -120,7 +120,7 @@ function json(status, obj) {
     body: JSON.stringify(obj),
   };
 }
-const unauth = () => text(401, 'Not signed in — open the dashboard and sign in first.');
+const unauth = () => json(401, { error: 'Not signed in — open the dashboard and sign in first.' }); /* raw-401: JSON, not text */
 const KEY_ERROR = 'Could not play that recording (the Telnyx key is not configured — add TELNYX_API_KEY to this Netlify site’s environment variables, then redeploy).';
 
 // ---- admin auth: verify the dashboard lm_auth cookie (same HMAC as
