@@ -148,7 +148,7 @@ const renderCompMap = extractFn(scripts, 'renderCompMap');
 const compMapDetailHtml = extractFn(scripts, 'compMapDetailHtml');
 check('wiring: comps map comp pin popup builds photos + popup html',
   renderCompMap && renderCompMap.indexOf('compMapDetailHtml(r, picked, exclReason)') > 0
-  && compMapDetailHtml && compMapDetailHtml.indexOf('compPhotoList(r.latitude, r.longitude') > 0
+  && compMapDetailHtml && compMapDetailHtml.indexOf('compHousePhotoList(r.latitude, r.longitude') > 0
   && compMapDetailHtml.indexOf('compPhotoPopupHtml(photos, r.address, r.latitude, r.longitude)') > 0);
 check('wiring: comps map subject pin popup builds photos from subject coords',
   renderCompMap && renderCompMap.indexOf('compPhotoList(subjLat, subjLng') > 0 && renderCompMap.indexOf('compPhotoPopupHtml(subjPhotos, addr, null, null)') > 0 /* Dec 19: no Mapillary slot under subject strip */);
@@ -160,14 +160,14 @@ check('wiring: comps map popups append the Earth backup link + county GIS link-o
 
 const renderCompList = extractFn(scripts, 'renderCompList');
 check('wiring: comps table has a Photo column', renderCompList && renderCompList.indexOf('<th>Photo</th>') > 0);
-check('wiring: comps table row renders the photo cell', renderCompList && renderCompList.indexOf('compPhotoCellHtml(compPhotoList(r.latitude') > 0);
+check('wiring: comps table row renders the photo cell', renderCompList && renderCompList.indexOf('compPhotoCellHtml(compHousePhotoList(r.latitude') > 0);
 
 const renderCompBest3 = extractFn(scripts, 'renderCompBest3');
-check('wiring: best-3 card renders the photo cell', renderCompBest3 && renderCompBest3.indexOf('compPhotoCellHtml(compPhotoList(r.latitude') > 0);
+check('wiring: best-3 card renders the photo cell', renderCompBest3 && renderCompBest3.indexOf('compPhotoCellHtml(compHousePhotoList(r.latitude') > 0);
 
 const downloadCompReport = extractFn(scripts, 'downloadCompReport');
 check('wiring: comp report table has a Photo column', downloadCompReport && downloadCompReport.indexOf('<th>Photo</th>') > 0);
-check('wiring: comp report row renders the first photo', downloadCompReport && downloadCompReport.indexOf('compPhotoList(r.latitude') > 0);
+check('wiring: comp report row renders the first photo', downloadCompReport && downloadCompReport.indexOf('compHousePhotoList(r.latitude') > 0);
 
 const renderPropMapSrc = scripts;
 check('wiring: property-search map popup builds photos',

@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-19.2217-bell-all-sources';
+window.CC_BUILD_STAMP = '2026-12-19.2222-streetview-every-comp';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -857,7 +857,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2217-bell-all-sources</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2222-streetview-every-comp</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -3609,20 +3609,31 @@ function compPhotoPopupHtml(photos, address, lat, lng){
     + slotFor(gid);
 }
 function compPhotoCellHtml(photos, address){
-  /* Dec 19, 2026 (Troy): sold comp rows show the real house picture
-     when one exists — provider photo, else county/Esri aerial of
-     THAT house's coords. Load failure walks the list, then honest
+  /* Dec 19, 2026 (Troy): comp list shows the SAME ground-level house
+     photo as the map — verified Street View exterior first, aerial
+     only where no Street View. Pending check = loading, never bare
+     land. Load failure walks the list (SV -> aerial), then honest
      none. Never stock, never a wrong house. */
   if(!photos || !photos.length){
     return '<span style="font-size:11px;color:var(--muted)">📷 No photo</span>';
   }
-  var gid = compPhotoRegister(photos, address);
   var main = photos[0];
+  if(main && main.svPending){
+    return '<span style="display:inline-block;text-align:center"><span style="width:72px;height:54px;border-radius:6px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);font-size:16px">⏳</span>'
+      + '<span style="font-size:11px;color:var(--muted)">⏳ Loading</span></span>';
+  }
+  var real = photos.filter(function(ph){ return ph && ph.src; });
+  if(!real.length) return '<span style="font-size:11px;color:var(--muted)">📷 No photo</span>';
+  var gid = compPhotoRegister(real, address);
+  main = real[0];
+  var kind = (typeof compMapPhotoKind === 'function') ? compMapPhotoKind(main) : 'exterior';
+  var badge = (typeof compMapPhotoBadge === 'function') ? compMapPhotoBadge(kind) : '';
+  var src = (typeof compMapThumbUrl === 'function') ? compMapThumbUrl(main) : main.src;
   return '<span onclick="openCompLightbox(\'' + gid + '\',0)" style="cursor:pointer;display:inline-block;text-align:center" title="Tap to view all photos">'
-    + '<img src="' + esc(main.src) + '" alt="' + esc(main.label || 'Property photo') + '" loading="lazy" '
+    + '<img src="' + esc(src) + '" alt="' + esc(main.label || 'Property photo') + '" loading="lazy" '
     + 'style="width:72px;height:54px;object-fit:cover;border-radius:6px;display:block;border:1px solid var(--line)" '
     + 'onerror="compPhotoCellFailed(this,\'' + gid + '\')">'
-    + '<span style="font-size:11px;color:var(--muted)">📷 ' + photos.length + ' photo' + (photos.length === 1 ? '' : 's') + '</span></span>';
+    + '<span style="font-size:11px;color:var(--muted)">' + badge + ' · ' + real.length + ' photo' + (real.length === 1 ? '' : 's') + '</span></span>';
 }
 function compPhotoCellFailed(img, gid){
   var gal = (typeof window !== 'undefined' && window._compGalleries) ? window._compGalleries[gid] : null;
@@ -8121,8 +8132,8 @@ function downloadCompReport(){
   } else {
     const rows = compRows.map(r=>{
       const picked = compPicks.indexOf(r.address) >= 0;
-      const repPhotos = compPhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address);
-      const repPhoto = repPhotos.length ? '<img src="' + esc(repPhotos[0].src) + '" alt="House photo" style="width:72px;height:54px;object-fit:cover;border-radius:6px" onerror="this.style.display=\'none\'">' : '—';
+      const repPhotos = compHousePhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address).filter(ph => ph && ph.src);
+      const repPhoto = repPhotos.length ? '<img src="' + esc(typeof compMapThumbUrl === 'function' ? compMapThumbUrl(repPhotos[0]) : repPhotos[0].src) + '" alt="House photo" style="width:72px;height:54px;object-fit:cover;border-radius:6px" onerror="this.style.display=\'none\'">' : '⏳';
       return '<tr' + (picked ? ' style="background:#e8f7ee"' : '') + '><td>' + (r.starred ? '⭐ ' : '') + esc(r.address) + (picked ? ' ⭐ Exact match, in ARV' : (r.exactMatch ? ' (exact bed/bath, not picked)' : ' (not exact — context only)')) + '</td><td>' + repPhoto + '</td><td>' + (r.distance != null ? Number(r.distance).toFixed(2) + ' mi' : '—') + '</td><td>Sold</td><td>Public Record</td><td>—</td><td>' + (r.beds != null ? r.beds : '—') + ' / ' + (r.baths != null ? r.baths : '—') + '</td><td>' + (r.sqft ? Number(r.sqft).toLocaleString() : '—') + '</td><td>' + (r.ppsf ? '$' + Number(r.ppsf).toLocaleString() : '—') + '</td><td>' + (r.date ? fmtDate(r.date) : '—') + '</td><td><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b>' + (r.adjustedAmount != null ? '<br><span style="color:#b26a00;font-weight:700">→ adjusted $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</td></tr>';
     }).join('');
     compRowsHtml = '<table><thead><tr><th>Address</th><th>Photo</th><th>Dist</th><th>Status</th><th>Source</th><th>DOM</th><th>Bd/Ba</th><th>Sq Ft</th><th>$/Sqft</th><th>Sold</th><th>Price</th></tr></thead><tbody>' + rows + '</tbody></table>';
@@ -8917,7 +8928,7 @@ function renderCompBest3(){
   best.forEach((r,n)=>{
     html += '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;padding:6px 0;border-top:1px solid var(--line)">'
       + '<span style="font-weight:800;color:var(--green)">⭐ #' + (n+1) + '</span>'
-      + compPhotoCellHtml(compPhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address), r.address)
+      + compPhotoCellHtml(compHousePhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address), r.address)
       + '<span style="font-weight:700">' + esc(r.address) + '</span>'
       + '<span><b>$' + Number(r.amount).toLocaleString() + '</b>' + (r.adjustedAmount != null ? ' <span style="color:#e6a200;font-weight:700">→ adjusted $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</span>'
       + '<span style="color:var(--muted);font-size:12px">' + esc(reason(r)) + (r.sqftAdjustment ? ' · sqft adj ' + (r.sqftAdjustment > 0 ? '+' : '−') + '$' + Math.abs(r.sqftAdjustment).toLocaleString() : '') + '</span>'
@@ -8993,7 +9004,7 @@ function renderCompList(){
     return '<tr' + (r.starred ? ' style="background:rgba(46,204,113,0.12)"' : '') + '>'
       + '<td>' + (pickable ? '<input type="checkbox" ' + (picked ? 'checked' : '') + ' onchange="toggleCompPick(' + i + ')" />' : '—') + '</td>'
       + '<td>' + (r.starred ? '⭐ ' : '') + esc(r.address) + '</td>'
-      + '<td>' + compPhotoCellHtml(compPhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address), r.address) + '</td>'
+      + '<td>' + compPhotoCellHtml(compHousePhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address), r.address) + '</td>'
       + '<td><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b>' + (r.adjustedAmount != null ? '<br><span style="color:#e6a200;font-weight:700;font-size:11px">→ adjusted $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</td>'
       + '<td>' + (r.date ? fmtDate(r.date) : '—') + '</td>'
       + '<td>' + (r.distance != null ? Number(r.distance).toFixed(2) + ' mi' : '—') + '</td>'
@@ -9183,27 +9194,135 @@ function compMapRunHouse(addr){
   loadCompsForAddress();
 }
 /* ---- Premium comps photo map (Dec 19, Troy): ACTUAL houses on the map.
-   Photo source is the existing compPhotoList contract — provider exterior
-   photo first, else THAT house's own county/Esri aerial from its own
-   coords. Never a generic/stock house, never another property's photo.
-   No verified image -> labeled placeholder, never a substitute. ---- */
+   Troy Dec 19 night: comps showed aerial "bare land" while the subject
+   showed the real Street View house — "how do I get the real images
+   like the street view... actually seeing the house itself?" Every comp
+   now resolves the SAME existing Street View source the subject uses
+   (Troy's GOOGLE_MAPS_KEY, no new/paid provider): provider exterior
+   first, else verified Street View of THAT house, else THAT house's own
+   county/Esri aerial. Correct-house proof before any Street View image
+   is shown: the free metadata call must return a pano within 80m of the
+   comp's own coords, and the image heading is computed pano -> house so
+   the house is centered, never a neighbor. No coverage / pano too far /
+   lookup failure -> aerial fallback, labeled aerial. While the check
+   runs the card shows the loading thumbnail — never bare land first.
+   One thumb-sized image per house, browser-cached, verdict cached per
+   house for the session; metadata checks bounded-concurrency. Never a
+   generic/stock house, never another property's photo. ---- */
 function compMapThumbUrl(photo){
   if(!photo || !photo.src) return '';
-  /* Aerial exports shrink to thumbnail size for markers/panel (detail
-     card keeps the full image); provider photos ride as-is. */
-  return String(photo.src).replace(/([?&]size=)\d+,\d+/i, '$1240,160');
+  /* Street View + aerial exports shrink to thumbnail size for
+     markers/panel (detail card keeps the full image); provider photos
+     ride as-is. */
+  const src = String(photo.src);
+  if(src.indexOf('maps.googleapis.com/maps/api/streetview?') >= 0)
+    return src.replace(/([?&]size=)\d+x\d+/i, '$1320x200');
+  return src.replace(/([?&]size=)\d+,\d+/i, '$1240,160');
+}
+function compMapSvDistanceM(lat1, lng1, lat2, lng2){
+  const rad = Math.PI / 180, R = 6371000;
+  const dLat = (lat2 - lat1) * rad, dLng = (lng2 - lng1) * rad;
+  const a = Math.sin(dLat/2)*Math.sin(dLat/2)
+    + Math.cos(lat1*rad)*Math.cos(lat2*rad)*Math.sin(dLng/2)*Math.sin(dLng/2);
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+function compMapSvHeading(fromLat, fromLng, toLat, toLng){
+  const rad = Math.PI / 180;
+  const y = Math.sin((toLng - fromLng) * rad) * Math.cos(toLat * rad);
+  const x = Math.cos(fromLat * rad) * Math.sin(toLat * rad)
+    - Math.sin(fromLat * rad) * Math.cos(toLat * rad) * Math.cos((toLng - fromLng) * rad);
+  return Math.round((Math.atan2(y, x) / rad + 360) % 360);
+}
+/* Pure verdict from a Street View metadata response: exterior photo
+   only when the pano is verified at THIS house; else null (aerial). */
+function compMapSvPhotoFromMetadata(j, lat, lng){
+  if(!j || j.status !== 'OK' || !j.location) return null;
+  const pLat = Number(j.location.lat), pLng = Number(j.location.lng);
+  if(!isFinite(pLat) || !isFinite(pLng)) return null;
+  const distM = compMapSvDistanceM(pLat, pLng, Number(lat), Number(lng));
+  if(distM > 80) return null; /* pano not at this house — wrong-house risk */
+  const heading = compMapSvHeading(pLat, pLng, Number(lat), Number(lng));
+  const loc = j.pano_id ? ('pano=' + encodeURIComponent(j.pano_id))
+    : ('location=' + pLat + ',' + pLng);
+  return { src: 'https://maps.googleapis.com/maps/api/streetview?size=640x400&' + loc
+      + '&heading=' + heading + '&fov=85&pitch=2&key=' + GOOGLE_MAPS_KEY,
+    label: 'Street View — front of this house', sv: true, source: 'streetview',
+    capturedAt: j.date || null, distanceM: Math.round(distM), heading: heading };
+}
+function compMapSvKey(lat, lng, address){
+  return String(address || '') + '|' + Number(lat).toFixed(5) + ',' + Number(lng).toFixed(5);
+}
+function compMapSvRerenderSoon(){
+  if(window._compMapSvRerenderTimer) return;
+  window._compMapSvRerenderTimer = setTimeout(function(){
+    window._compMapSvRerenderTimer = null;
+    compMapPanelSig = ''; /* panel thumbs pick up resolved exteriors */
+    if(typeof renderCompList === 'function' && typeof compRows !== 'undefined' && compRows.length
+       && typeof document !== 'undefined' && document.getElementById && document.getElementById('compListBox'))
+      renderCompList(); /* list + best-3 + map all pick up the same exterior */
+    else if(typeof renderCompMap === 'function') renderCompMap({preserveView:true});
+  }, 250);
+}
+function compMapSvResolve(lat, lng, address, aerial){
+  const key = compMapSvKey(lat, lng, address);
+  if(!window._compMapSvCache) window._compMapSvCache = {};
+  if(window._compMapSvCache[key]) return window._compMapSvCache[key];
+  const entry = { state:'pending', photo:null, aerial:aerial || null };
+  window._compMapSvCache[key] = entry;
+  if(!window._compMapSvQueue) window._compMapSvQueue = [];
+  window._compMapSvQueue.push({ key:key, lat:Number(lat), lng:Number(lng), entry:entry });
+  compMapSvPump();
+  return entry;
+}
+function compMapSvPump(){
+  if(!window._compMapSvQueue) window._compMapSvQueue = [];
+  if(window._compMapSvActive == null) window._compMapSvActive = 0;
+  while(window._compMapSvActive < 8 && window._compMapSvQueue.length){
+    const job = window._compMapSvQueue.shift();
+    window._compMapSvActive++;
+    const done = function(photo){
+      window._compMapSvActive--;
+      job.entry.state = photo ? 'exterior' : 'aerial';
+      job.entry.photo = photo || job.entry.aerial || null;
+      compMapSvRerenderSoon();
+      compMapSvPump();
+    };
+    try{
+      fetch('https://maps.googleapis.com/maps/api/streetview/metadata?location='
+        + job.lat + ',' + job.lng + '&radius=50&source=outdoor&key=' + GOOGLE_MAPS_KEY)
+        .then(function(r){ return r.json(); })
+        .then(function(j){ done(compMapSvPhotoFromMetadata(j, job.lat, job.lng)); })
+        .catch(function(){ done(null); }); /* lookup failed -> aerial, never grey tile */
+    }catch(e){ done(null); }
+  }
 }
 function compMapPhotoFor(lat, lng, photoUrl, address){
-  const list = compPhotoList(lat, lng, photoUrl || null, address);
-  return (list && list[0]) || null;
+  if(photoUrl) return { src: photoUrl, label: 'Property photo', source: 'provider' };
+  const list = compPhotoList(lat, lng, null, address);
+  const aerial = (list && list[0]) || null;
+  /* No coords -> cannot verify the pano is this house; aerial/none stands. */
+  if(!geoHasCoords(lat, lng) || !geoIsUSCoords(lat, lng)) return aerial;
+  if(typeof GOOGLE_MAPS_KEY === 'undefined' || !GOOGLE_MAPS_KEY
+     || typeof fetch === 'undefined') return aerial;
+  const entry = compMapSvResolve(lat, lng, address, aerial);
+  if(entry.state === 'pending')
+    return { src:'', label:'Street View — checking this house', svPending:true, source:'streetview' };
+  return entry.photo || aerial;
+}
+/* ONE lead photo per house on every comp surface — map marker, panel
+   row, detail card, comp list, best-3, report: verified Street View
+   exterior (or provider), aerials ride after as gallery fallback. */
+function compHousePhotoList(lat, lng, photoUrl, address){
+  const lead = compMapPhotoFor(lat, lng, photoUrl || null, address);
+  const rest = compPhotoList(lat, lng, photoUrl || null, address)
+    .filter(ph => !lead || ph.src !== lead.src);
+  return lead ? [lead].concat(rest) : rest;
 }
 function compMapSubjectPhoto(lat, lng, address){
   const prop = (typeof compDetailData !== 'undefined' && compDetailData && compDetailData.property) || null;
   if(prop && (prop.photoUrl || prop.photo_url)) return { src: prop.photoUrl || prop.photo_url, label: 'Property photo', source: 'provider' };
-  if(typeof compSubjectStreetView === 'function'){
-    const sv = compSubjectStreetView(lat, lng, address);
-    if(sv && sv.photos && sv.photos[0]) return sv.photos[0]; /* existing subject-card source */
-  }
+  /* Same verified Street View path as every comp (heading aimed at the
+     house, not a fixed north view); aerial only if no pano at the house. */
   return compMapPhotoFor(lat, lng, null, address);
 }
 /* Permanent photo visibility (Dec 19, Troy): classify every property
@@ -9212,6 +9331,7 @@ function compMapSubjectPhoto(lat, lng, address){
    house; aerial = that house's own county/Esri top-down; anything else
    is unavailable — never a generic or another property's photo. */
 function compMapPhotoKind(photo){
+  if(photo && photo.svPending) return 'loading';
   if(!photo || !photo.src) return 'unavailable';
   const src = String(photo.source || '').toLowerCase(), label = String(photo.label || '').toLowerCase();
   if(photo.sv || src === 'provider' || /street view|property photo|exterior|front/.test(label)) return 'exterior';
@@ -9224,6 +9344,7 @@ function compMapPhotoBadge(kind){
 function compMapPhotoKey(address, photo){ return String(address || '') + '|' + String((photo && photo.src) || ''); }
 function compMapPhotoState(address, photo){
   const kind = compMapPhotoKind(photo);
+  if(kind === 'loading') return 'loading'; /* Street View check in flight */
   if(kind === 'unavailable') return 'unavailable';
   const key = compMapPhotoKey(address, photo);
   if(window._compMapPhotoFailedKeys && window._compMapPhotoFailedKeys.has(key)) return 'unavailable';
@@ -9278,6 +9399,7 @@ function compMapPreloadCoveragePhotos(entries){
   if(!window._compMapPhotoPreloadingKeys) window._compMapPhotoPreloadingKeys = new Set();
   const queue = [], seen = new Set();
   (entries || []).forEach(e=>{
+    if(!e.photo || !e.photo.src) return; /* Street View check pending — queued after resolve */
     if(compMapPhotoState(e.address, e.photo) !== 'loading') return; /* resolved/unavailable already */
     const key = compMapPhotoKey(e.address, e.photo);
     if(seen.has(key) || window._compMapPhotoPreloadingKeys.has(key)) return;
@@ -9298,6 +9420,7 @@ function compMapPreloadCoveragePhotos(entries){
         clearTimeout(timer);
         window._compMapPhotoPreloadingKeys.delete(job.key);
         if(ok) window._compMapPhotoLoadedKeys.add(job.key);
+        else if(typeof compMapSvImgFallback === 'function' && compMapSvImgFallback(job.key)){ /* aerial re-render resolves it */ }
         else window._compMapPhotoFailedKeys.add(job.key);
         compMapPhotoDomSync(job.key, ok);
         compMapRefreshCoverage();
@@ -9327,10 +9450,27 @@ function compMapPhotoLoaded(img){
   }catch(e){}
   compMapRefreshCoverage();
 }
+function compMapSvImgFallback(photoKey){
+  const cache = window._compMapSvCache || {};
+  for(const k in cache){
+    const e = cache[k];
+    if(e && e.state === 'exterior' && e.photo && e.aerial
+       && photoKey.indexOf('|' + e.photo.src) >= 0){
+      e.state = 'aerial'; e.photo = e.aerial;
+      compMapSvRerenderSoon();
+      return true;
+    }
+  }
+  return false;
+}
 function compMapPhotoFailed(img){
   try{
     const wrap = img.closest('.cpm-photo-wrap'); if(!wrap) return;
     const key = wrap.dataset.photoKey || '';
+    /* Street View image failed (quota/network): fall back to that
+       house's own aerial — never a grey tile, never unavailable while
+       a verified aerial exists. */
+    if(typeof compMapSvImgFallback === 'function' && compMapSvImgFallback(key)) return;
     if(!window._compMapPhotoFailedKeys) window._compMapPhotoFailedKeys = new Set();
     window._compMapPhotoFailedKeys.add(key);
     wrap.innerHTML = '<span class="cpm-badge unavailable">' + compMapPhotoBadge('unavailable') + '</span>'
@@ -9346,6 +9486,9 @@ function compMapPhotoThumbHtml(photo, address, opts){
   if(state === 'unavailable')
     return '<div class="' + wrapCls + '" data-photo-kind="' + kind + '">' + badge
       + '<div class="comp-photo-none">🏠<span>Photo unavailable</span></div></div>';
+  if(photo && photo.svPending)
+    return '<div class="' + wrapCls + '" data-photo-kind="loading">' + badge
+      + '<div class="cpm-loading">⏳<span>Loading photo</span></div></div>';
   const loaded = state !== 'loading';
   return '<div class="' + wrapCls + '" data-photo-kind="' + kind + '" data-photo-key="' + esc(compMapPhotoKey(address, photo)) + '">'
     + badge
@@ -9442,8 +9585,9 @@ function compMapBindDetailTracking(m){
   return m;
 }
 function compMapDetailHtml(r, picked, exclReason){
-  const photos = compPhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address);
-  const photo = photos[0] || null;
+  const allPhotos = compHousePhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address);
+  const photos = allPhotos.filter(p => p && p.src);
+  const photo = allPhotos[0] || null;
   const ppsf = r.ppsf || (r.amount && r.sqft ? Math.round(r.amount / r.sqft) : null);
   const fld = (k, v)=> '<div><span style="color:#9fc7e8">' + k + ':</span> <b>' + esc(v == null || v === '' ? '—' : v) + '</b></div>';
   const inRows = compRows.some(x => x.address === r.address);
@@ -9693,7 +9837,7 @@ function renderCompMap(opts){
         /* Clustered view stays a PHOTO map: strip of up to 3 of its own
            houses' thumbnails + count; expand reveals every photo card. */
         const kids = (typeof cl.getAllChildMarkers === 'function' ? cl.getAllChildMarkers() : []);
-        const thumbs = kids.map(m=>m && m._compPhoto).filter(Boolean).slice(0, 3)
+        const thumbs = kids.map(m=>m && m._compPhoto).filter(ph=>ph && ph.src).slice(0, 3)
           .map(ph=>'<img src="' + esc(compMapThumbUrl(ph)) + '" alt="" loading="lazy" decoding="async" onerror="this.outerHTML=\'<span class=&quot;comp-cluster-none&quot;>🏠</span>\'">').join('');
         return L.divIcon({ className:'', iconSize:[0,0], iconAnchor:[0,0],
           html:'<div class="comp-cluster"><div class="comp-cluster-imgs">' + (thumbs || '<span class="comp-cluster-none">🏠</span>') + '</div>'
@@ -9864,7 +10008,7 @@ function renderCompMap(opts){
   if(note){
     const parts = [];
     if(hasPin){
-      parts.push(useSeed ? '3638 Hillside Ave SUBJECT house — loading ALL its sold comps, actual house photos on the map' : (subjLat != null ? 'Subject house + ' : '') + pinned.length + ' sold comp house' + (pinned.length === 1 ? '' : 's') + ' in the circle — photo = that house (provider exterior, else its own aerial)');
+      parts.push(useSeed ? '3638 Hillside Ave SUBJECT house — loading ALL its sold comps, actual house photos on the map' : (subjLat != null ? 'Subject house + ' : '') + pinned.length + ' sold comp house' + (pinned.length === 1 ? '' : 's') + ' in the circle — photo = that house (Street View exterior, aerial only where no Street View)');
       if(pinned.length > 12) parts.push('showing ' + Math.min(pinned.length, (window._compMapDefaultView||{}).visible || pinned.length) + ' house photos around the subject by default — zoom out for all ' + pinned.length + ' in the circle');
       if(noCoords) parts.push('locating ' + noCoords + ' more comp' + (noCoords === 1 ? '' : 's') + ' — every verified comp pins inside the circle once located');
     }else if(compRows.length){

@@ -21,7 +21,7 @@ const compPickedRows=()=>compRows.filter(r=>compPicks.includes(r.address));
 const compPickAvg=()=>{const p=compPickedRows();return p.length?Math.round(p.reduce((s,r)=>s+r.amount,0)/p.length):0};
 const aerialLinkHtml=()=>'<a>aerial</a>',earthLinkHtml=()=>'',lidarLinkHtml=()=>'',truliaLinkHtml=()=>'',countyGisLinkHtml=()=>'';
 let compMapPanelSig='';let toggled=null;const toggleCompPick=i=>{toggled=i};
-for(const n of ['geoHasCoords','geoIsUSCoords','countyAerialUrl','esriSnapshotUrl','compPhotoList','compPhotoRegister','compPhotoPopupHtml','compMapThumbUrl','compMapSubjectPhoto','compMapPhotoFor','compMapPhotoKind','compMapPhotoBadge','compMapPhotoKey','compMapPhotoState','compMapPhotoCoverage','compMapRefreshCoverage','compMapPhotoLoaded','compMapPhotoFailed','compMapPhotoThumbHtml','compPhotoMarkerIcon','compMapTogglePick','compMapDetailHtml','renderCompMapPanel'])
+for(const n of ['geoHasCoords','geoIsUSCoords','countyAerialUrl','esriSnapshotUrl','compPhotoList','compPhotoRegister','compPhotoPopupHtml','compMapThumbUrl','compMapSvDistanceM','compMapSvHeading','compMapSvPhotoFromMetadata','compMapSvKey','compMapSvRerenderSoon','compMapSvResolve','compMapSvPump','compMapSubjectPhoto','compMapPhotoFor','compHousePhotoList','compMapSvImgFallback','compPhotoCellHtml','compMapPhotoKind','compMapPhotoBadge','compMapPhotoKey','compMapPhotoState','compMapPhotoCoverage','compMapRefreshCoverage','compMapPhotoLoaded','compMapPhotoFailed','compMapPhotoThumbHtml','compPhotoMarkerIcon','compMapTogglePick','compMapDetailHtml','renderCompMapPanel'])
   eval(extractFn(n));
 // photo-to-property matching: provider first, own coords aerial, no generic
 const r1={address:'10 A St, Indianapolis, IN 46218',amount:120000,date:'2026-10-01',beds:4,baths:1,sqft:1200,distance:.4,latitude:39.823,longitude:-86.124,photoUrl:'https://cdn.example/10a.jpg',ppsf:100};
@@ -259,5 +259,91 @@ check('checker runs on load, interval, tab return, bfcache restore',html.include
 check('checker never reloads while typing, loop-guarded in sessionStorage',html.includes('!typing()')&&html.includes("sessionStorage.setItem('ccBuildReloadedFor', fetched)"));
 check('preload + bell + map preserved with stamp',html.includes('compMapPreloadCoveragePhotos(coveragePhotos);')&&html.includes('open alerts — not SMS sent')&&html.includes('compMapDefaultView'));
 
-console.log(`comps-photo-map: ${pass}/${pass+fail} passed`);
-process.exit(fail?1:0);
+
+// ---- Street View every comp (Dec 19 night, Troy: aerial = bare land,
+// wants the real house like the subject). Same existing key/source,
+// correct-house verified, aerial only as fallback.
+check('streetview: every comp resolves SV, aerial is fallback only',
+  html.includes('compMapSvResolve(lat, lng, address, aerial)')
+  && html.includes('radius=50&source=outdoor')
+  && html.includes('photo = that house (Street View exterior, aerial only where no Street View)'));
+check('streetview: subject uses same verified path, no fixed north heading',
+  html.includes('return compMapPhotoFor(lat, lng, null, address);')
+  && !extractFn('compMapSubjectPhoto').includes('compSubjectStreetView'));
+check('heading pano->house: north=0 east=90 south=180 west=270',
+  compMapSvHeading(39.82,-86.12,39.83,-86.12)===0
+  && compMapSvHeading(39.82,-86.12,39.82,-86.11)===90
+  && compMapSvHeading(39.82,-86.12,39.81,-86.12)===180
+  && compMapSvHeading(39.82,-86.12,39.82,-86.13)===270);
+check('distance pano->house metres',Math.abs(compMapSvDistanceM(39.82,-86.12,39.821,-86.12)-111)<3);
+global.GOOGLE_MAPS_KEY='TESTKEY';
+const svNear=compMapSvPhotoFromMetadata({status:'OK',pano_id:'PANO1',date:'2024-06',location:{lat:39.8248,lng:-86.1262}},39.825,-86.126);
+check('metadata pano at house -> exterior, pano pinned, heading aimed at house',
+  !!svNear&&svNear.sv===true&&svNear.src.includes('pano=PANO1')&&svNear.heading>0&&svNear.heading<90
+  &&svNear.distanceM<=80&&compMapPhotoKind(svNear)==='exterior',JSON.stringify(svNear));
+check('metadata pano far from house -> rejected (wrong house)',compMapSvPhotoFromMetadata({status:'OK',pano_id:'FAR',location:{lat:39.84,lng:-86.126}},39.825,-86.126)===null);
+check('metadata ZERO_RESULTS -> rejected (aerial fallback)',compMapSvPhotoFromMetadata({status:'ZERO_RESULTS'},39.825,-86.126)===null);
+check('streetview thumb shrinks to 320x200',compMapThumbUrl(svNear).includes('size=320x200'));
+let fetchUrls=[];
+global.fetch=(url)=>{fetchUrls.push(url);
+  const loc=decodeURIComponent(url.split('location=')[1].split('&')[0]);
+  const body = loc.startsWith('39.825') ? {status:'OK',pano_id:'PANO1',date:'2024-06',location:{lat:39.8248,lng:-86.1262}}
+    : loc.startsWith('39.84') ? {status:'OK',pano_id:'FAR',location:{lat:39.855,lng:-86.14}}
+    : {status:'ZERO_RESULTS'};
+  return Promise.resolve({json:()=>Promise.resolve(body)});};
+window._compMapSvCache={};window._compMapSvQueue=[];window._compMapSvActive=0;
+const pendingPhoto=compMapPhotoFor(39.825,-86.126,null,'20 B St, Indianapolis, IN 46218');
+check('comp pending check: loading thumbnail, never bare-land aerial first',
+  pendingPhoto.svPending===true&&compMapPhotoKind(pendingPhoto)==='loading'
+  &&compMapPhotoState('20 B St, Indianapolis, IN 46218',pendingPhoto)==='loading'
+  &&compMapPhotoThumbHtml(pendingPhoto,'20 B St').includes('Loading photo')
+  &&!compMapPhotoThumbHtml(pendingPhoto,'20 B St').includes('<img'));
+check('provider photo still wins, no SV lookup spent',compMapPhotoFor(39.825,-86.126,r1.photoUrl,'20 B St').src===r1.photoUrl);
+const noCovPending=compMapPhotoFor(39.83,-86.13,null,'99 X St');
+const farPending=compMapPhotoFor(39.84,-86.14,null,'77 Far St');
+check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.length===3&&fetchUrls.every(u=>u.includes('/streetview/metadata?')));
+(async()=>{
+  await new Promise(r=>setTimeout(r,30));
+  const resolved=compMapPhotoFor(39.825,-86.126,null,'20 B St, Indianapolis, IN 46218');
+  check('comp resolves to real Street View exterior of that house',
+    resolved.sv===true&&resolved.src.includes('pano=PANO1')&&compMapPhotoKind(resolved)==='exterior',JSON.stringify(resolved));
+  const noCov=compMapPhotoFor(39.83,-86.13,null,'99 X St');
+  check('no Street View coverage -> own aerial fallback, labeled aerial',
+    !!noCov&&compMapPhotoKind(noCov)==='aerial'&&noCov.src.includes('gis.indy.gov'),JSON.stringify(noCov));
+  const far=compMapPhotoFor(39.84,-86.14,null,'77 Far St');
+  check('pano too far -> aerial fallback, never wrong house',!!far&&compMapPhotoKind(far)==='aerial');
+  check('verdict cached: re-render spends no new lookup',fetchUrls.length===3);
+  // coverage: exterior counts once the SV thumb loads
+  window._compMapPhotoLoadedKeys=new Set([compMapPhotoKey('20 B St, Indianapolis, IN 46218',resolved),compMapPhotoKey('99 X St',noCov)]);
+  window._compMapPhotoFailedKeys=new Set();
+  const covSv=compMapPhotoCoverage([
+    {address:'20 B St, Indianapolis, IN 46218',photo:resolved},
+    {address:'99 X St',photo:noCov},
+    {address:'55 Pending St',photo:pendingPhoto}]);
+  check('coverage exterior/aerial/loading with Street View comps',
+    covSv.exterior===1&&covSv.aerial===1&&covSv.loading===1&&covSv.total===3,JSON.stringify(covSv));
+  // same ground-level photo on list / panel / detail as the map
+  const listCell=compPhotoCellHtml(compHousePhotoList(39.825,-86.126,null,'20 B St, Indianapolis, IN 46218'),'20 B St, Indianapolis, IN 46218');
+  check('comp list cell: same Street View exterior + badge, thumb-sized',
+    listCell.includes('pano=PANO1')&&listCell.includes('size=320x200')&&listCell.includes('🏠 Exterior'),listCell);
+  check('comp list cell pending: loading, no aerial bare land',
+    compPhotoCellHtml([pendingPhoto],'55 Pending St').includes('⏳ Loading')
+    &&!compPhotoCellHtml([pendingPhoto],'55 Pending St').includes('<img'));
+  check('detail card lead = same Street View exterior',
+    compMapDetailHtml(r2,false,null).includes('pano=PANO1'));
+  compMapPanelSig='';panel={innerHTML:''};
+  global.document={getElementById:id=>id==='compMapPanel'?panel:(id==='compARV'?{value:'138187'}:null)};
+  renderCompMapPanel([r2],false);
+  check('panel row = same Street View exterior',panel.innerHTML.includes('pano=PANO1'));
+  check('list/best3/report wired to unified house photo list',
+    (html.match(/compHousePhotoList\(r\.latitude/g)||[]).length>=3);
+  // SV image load failure -> aerial fallback, not unavailable
+  check('SV image failure falls back to aerial',
+    compMapSvImgFallback(compMapPhotoKey('20 B St, Indianapolis, IN 46218',resolved))===true
+    &&compMapPhotoKind(compMapPhotoFor(39.825,-86.126,null,'20 B St, Indianapolis, IN 46218'))==='aerial');
+  check('bell + stamp preserved with streetview comps',
+    html.includes('open alerts — not SMS sent')&&html.includes('2026-12-19.2222-streetview-every-comp'));
+  console.log(`comps-photo-map: ${pass}/${pass+fail} passed`);
+  process.exit(fail?1:0);
+})();
+

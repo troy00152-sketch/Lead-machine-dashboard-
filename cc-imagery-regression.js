@@ -366,32 +366,30 @@ check('earth: no Street View URL in any Earth render',
    ccImagery.earthLinkHtml('', null, null)].every(h => h.indexOf('streetview') < 0 && h.indexOf('google.com/maps') < 0));
 
 /* --- county GIS link-outs --- */
-check('gis: Bertha -> Marion County GIS (MapIndy)',
-  (function (l) { return !!l && l.county === 'marion' && l.url === 'https://maps.indy.gov/MapIndy/'; })(ccImagery.countyGisLink(39.76044, -86.24651)));
-check('gis: Greenville -> Pitt County OPIS',
-  (function (l) { return !!l && l.county === 'pitt' && l.url === 'https://www.pittcountync.gov/486/OPIS-Maps'; })(ccImagery.countyGisLink(35.6076, -77.3839)));
+check('gis: Bertha -> Marion in-CC parcel view (Dec 19, no generic homepage)',
+  (function (l) { return !!l && l.county === 'marion' && l.inCc === true && l.url.indexOf('?find=') > 0; })(ccImagery.countyGisLink(39.76044, -86.24651, '5121 Bertha St, Indianapolis, IN')));
+check('gis: Greenville generic OPIS removed (Dec 19 doctrine)',
+  ccImagery.countyGisLink(35.6076, -77.3839) === null);
 check('gis: Birmingham GISWEB removed (generic homepage only, Dec 9)',
   ccImagery.countyGisLink(33.5186, -86.8104) === null
   && ccImagery.countyGisLinkHtml(33.5186, -86.8104) === '');
-check('gis: Kansas City -> Jackson County Parcel Viewer',
-  (function (l) { return !!l && l.county === 'jackson-mo' && l.url === 'https://jcgis.jacksongov.org/parcelviewer/'; })(ccImagery.countyGisLink(39.0997, -94.5786)));
-check('gis: Cleveland -> Cuyahoga County GIS',
-  (function (l) { return !!l && l.county === 'cuyahoga'; })(ccImagery.countyGisLink(41.4993, -81.6944)));
-check('gis: Jacksonville -> Duval County Property',
-  (function (l) { return !!l && l.county === 'duval' && l.url === 'http://maps.coj.net/DuvalProperty/'; })(ccImagery.countyGisLink(30.3322, -81.6557)));
+check('gis: KC/Cleveland/Jacksonville generic viewers removed (Dec 19)',
+  ccImagery.countyGisLink(39.0997, -94.5786) === null
+  && ccImagery.countyGisLink(41.4993, -81.6944) === null
+  && ccImagery.countyGisLink(30.3322, -81.6557) === null);
 check('gis: no county covers the point -> null',
   ccImagery.countyGisLink(41.0, -100.0) === null);
 check('gis: no coords -> null', ccImagery.countyGisLink(null, null) === null);
 check('gis: bogus coords -> null', ccImagery.countyGisLink(-7.1531514, 109.1315726) === null);
-check('gis: link html is a live outbound link for Bertha',
-  ccImagery.countyGisLinkHtml(39.76044, -86.24651).indexOf('https://maps.indy.gov/MapIndy/') > 0
-  && ccImagery.countyGisLinkHtml(39.76044, -86.24651).indexOf('Marion County GIS (MapIndy)') > 0);
+check('gis: link html opens in-CC parcel modal for Bertha',
+  ccImagery.countyGisLinkHtml(39.76044, -86.24651, { address: '5121 Bertha St' }).indexOf('ccImagery.openCountyGis') > 0
+  && ccImagery.countyGisLinkHtml(39.76044, -86.24651).indexOf('Marion County GIS (parcel)') > 0);
 check('gis: link html empty where no county covers the point',
   ccImagery.countyGisLinkHtml(41.0, -100.0) === '');
 check('gis: coordsOnly (ZIP centroid) -> empty',
   ccImagery.countyGisLinkHtml(39.76044, -86.24651, { coordsOnly: true }) === '');
-check('gis: table entries (5, GISWEB removed)',
-  ccImagery.COUNTY_GIS.length === 5);
+check('gis: table entries (1, Marion verified only, Dec 19)',
+  ccImagery.COUNTY_GIS.length === 1);
 
 /* --- Mapillary token status: NO token exists yet --- */
 check('mapillary: no token set -> status is no-token (skip cleanly, never invent one)',
@@ -593,9 +591,11 @@ async function streetTests() {
      Street View URL builder lives ONLY in compSubjectStreetView
      (subject card + Property Detail house photo); cc-imagery itself
      still builds no Street View URL. */
-  check('wire: Street View URL only in compSubjectStreetView builder',
-    (scripts.match(/maps\.googleapis\.com\/maps\/api\/streetview\?/g) || []).length === 1
-    && scripts.indexOf('function compSubjectStreetView(') > 0);
+  check('wire: Street View URL only in subject + verified-comp builders',
+    (scripts.match(/maps\.googleapis\.com\/maps\/api\/streetview\?size=/g) || []).length === 2
+    && scripts.indexOf('function compSubjectStreetView(') > 0
+    && scripts.indexOf('function compMapSvPhotoFromMetadata(') > 0
+    && scripts.includes('radius=50&source=outdoor'));
 })();
 
 /* --- basemap switcher: NAIP layer --- */
@@ -878,11 +878,15 @@ async function popupTests() {
   check('lidar: ZIP centroid -> disabled, never a link', centroid.indexOf('disabled') >= 0 && centroid.indexOf('<a ') < 0 && centroid.indexOf('ZIP centroid') >= 0);
   const ov = ccImagery.lidarOverlayHtml('317 Pleasant Valley Dr, Birmingham, AL 35217', 33.61, -86.68, 280);
   check('lidar: overlay has pin + address label', ov.indexOf('📍 317 Pleasant Valley Dr') >= 0 && ov.indexOf('📍</div>') >= 0);
-  check('lidar: overlay source line + honesty caption', ov.indexOf('LiDAR hillshade — USGS 3DEP DEM') >= 0 && ov.indexOf('Bare-earth LiDAR — terrain only, not condition') >= 0);
+  check('lidar: overlay defaults to structures, terrain toggle honest (Dec 19)',
+    ov.indexOf('Structures — ') >= 0 && ov.indexOf('data-lidar-mode-btn="terrain"') >= 0
+    && ccImagery.lidarOverlayHtml('317 Pleasant Valley Dr, Birmingham, AL 35217', 33.61, -86.68, 280, 'terrain').indexOf('Bare-earth LiDAR — terrain only, not condition') >= 0);
   check('lidar: overlay zoom controls present', ov.indexOf('data-lidar-zoom="-1"') >= 0 && ov.indexOf('data-lidar-zoom="1"') >= 0 && ov.indexOf('280 m view') >= 0);
   check('lidar: overlay img has error handler (no broken icon)', ov.indexOf('lidarImgError') >= 0);
   const ovIn = ccImagery.lidarOverlayHtml('5121 Bertha St, Indianapolis, IN', 39.7604, -86.2465, 140);
-  check('lidar: Indy overlay labels Indiana DEM + 140m', ovIn.indexOf('Indiana 2016') >= 0 && ovIn.indexOf('140 m view') >= 0);
+  check('lidar: Indy structures overlay = county aerial + parcel lines + 140m (Dec 19)',
+    ovIn.indexOf('Marion County aerial') >= 0 && ovIn.indexOf('data-parcel-overlay') >= 0 && ovIn.indexOf('140 m view') >= 0
+    && ccImagery.lidarOverlayHtml('5121 Bertha St, Indianapolis, IN', 39.7604, -86.2465, 140, 'terrain').indexOf('Indiana 2016') >= 0);
   const err = ccImagery.lidarErrorHtml('x');
   check('lidar: error state is clear + names fallback', err.indexOf("didn't load") >= 0 && err.indexOf('Fresh aerial') >= 0);
   const idx = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
