@@ -26,8 +26,19 @@ t('workflow dry alert',/DRY/.test(d.workflowHealth([{market:'indy',queued:0,sent
 t('phases 5-12',d.PHASES.length===8&&d.PHASES[0].phase===5);
 t('qc limits labeled',d.QC.some(q=>/research-needed|synthetic/.test(q.status)));
 t('finance ledger actuals',d.financeLedger([{type:'marketing',amount:100},{type:'expense',amount:40}]).expenses===40&&d.finance({assignmentCollected:3749,expenses:40}).netProfit===3709);
+// Missing cost/net must be null (page renders —), never fake 0. Number(null)===0 was the bug.
+const fm=d.finance({leads:17083,marketingCost:null,expenses:null,assignmentCollected:null});
+t('finance missing cost/net null not 0',fm.marketingCost===null&&fm.expenses===null&&fm.costPerLead===null&&fm.netProfit===null);
+const fe=d.finance({leads:100,marketingCost:'',expenses:'',assignmentCollected:''});
+t('finance blank cost/net null not 0',fe.costPerLead===null&&fe.netProfit===null&&fe.marketingCost===null);
+t('finance ledger empty nulls',d.financeLedger([]).marketingCost===null&&d.financeLedger([]).expenses===null);
+t('finance ledger one-sided missing',d.financeLedger([{type:'expense',amount:40}]).marketingCost===null&&d.financeLedger([{type:'marketing',amount:100}]).expenses===null);
+const fz=d.finance({leads:10,marketingCost:0,assignmentCollected:0,expenses:0});
+t('finance recorded zero stays zero',fz.costPerLead===0&&fz.netProfit===0&&fz.marketingCost===0);
+t('finance cost per lead actual',d.finance({leads:100,marketingCost:250}).costPerLead===2.5);
 const html=fs.readFileSync(path.join(__dirname,'dominance.html'),'utf8');
 t('page lockout+mobile',html.includes('lockOut')&&html.includes('tblwrap')&&html.includes('@media(max-width:640px)'));
+t('page finance honest dashes',html.includes('— missing marketing cost')&&html.includes('— missing collected/expenses')&&html.includes("blank is not $0"));
 try{new Function(html.match(/<script>([\s\S]*)<\/script>/)[1]);t('page script parses',true);}catch(e){t('page script parses',false);}
 const idx=fs.readFileSync(path.join(__dirname,'index.html'),'utf8');
 t('nav link',idx.includes('/dominance.html'));
