@@ -78,12 +78,12 @@ function expansionPlan(m){
   missing,
   nextSteps:['Verify buyer bench in market','Confirm lead source quality (county/GIS free first)','Attorney state check','Troy approves expansion before any spend or sending'],
   recommendation:'Recommend only — Troy approves expansion; AI never expands or spends alone.'};}
-function buyerDemand(verifiedMap,deals){
+function buyerDemand(verifiedMap,deals,storeRecords){
  const map=verifiedMap&&typeof verifiedMap==='object'?verifiedMap:{};
  const entries=Object.values(map);const byHow={};
  for(const b of entries)byHow[b.how||'unknown']=(byHow[b.how||'unknown']||0)+1;
  const byState={};for(const d of deals||[])if(d.state)byState[d.state]=(byState[d.state]||0)+1;
- return{verifiedBuyers:entries.length,byHow,dealStates:byState,
+ return{verifiedBuyers:entries.length,buyerEntries:entries.length,buyerStoreRecords:(storeRecords==null?null:storeRecords),countExplanation:entries.length+' verified buyer entr'+(entries.length===1?'y':'ies')+' stored inside '+(storeRecords==null?'the buyer-verified map record':storeRecords+' buyer-verified store record(s) (one map key holds all entries)')+' — store record count is keys, not buyers; correct buyer count is entries.',byHow,dealStates:byState,
   strongest:Object.entries(byState).sort((a,b)=>b[1]-a[1]).map(([state,deals])=>({state,deals})),
   note:'Verified = confirmed buy box / POF / deal-room offer only. Master buyer database (assets/master-buyers.js) is not aggregated server-side; purchase history/preferences shown only where recorded — never invented, unverified ≠ cash-ready.',
   missing:['Buyer purchase locations/preferences/price ranges beyond recorded deals','Buyer response/engagement aggregation']}; }
@@ -115,7 +115,7 @@ function executiveMetrics(d){
   recordedAssignmentRevenue:d.recordedRevenue??null,
   projectedRevenue:d.projectedRevenue??null,
   revenueNote:'Recorded = closed outcomes only. Projected/expected is NOT collected cash and never merged with recorded.',
-  buyerCoverage:d.verifiedBuyers??null,dataFreshness:d.at||null,
+  buyerCoverage:d.verifiedBuyers??null,buyerCoverageNote:d.buyerCoverageNote||null,dataFreshness:d.at||null,
   dataQualityWarnings:d.warnings||[]};}
 function storeFor(event,name){if(!blobs)throw new Error('blobs unavailable');try{blobs.connectLambda&&blobs.connectLambda(event);}catch(e){}return blobs.getStore(name);}
 async function listCount(event,name){try{const r=await storeFor(event,name).list();return{store:name,records:((r&&r.blobs)||[]).length,ok:true};}catch(e){return{store:name,records:null,ok:false,error:String(e.message||e).slice(0,140)};}}
@@ -162,7 +162,7 @@ async function home(event){
   dealsUnderReview:storeCounts['cc-opportunities'].records,appointments:storeCounts['cc-calendar'].records,
   contracts:storeCounts['cc-contract-signing'].records,
   closedDeals:deals.filter(d=>String(d.status||'').toLowerCase()==='closed').length,
-  recordedRevenue,projectedRevenue:null,verifiedBuyers:Object.keys(verifiedMap).length,
+  recordedRevenue,projectedRevenue:null,verifiedBuyers:Object.keys(verifiedMap).length,buyerCoverageNote:Object.keys(verifiedMap).length+' buyer entries in '+(storeCounts['buyer-verified'].records??'—')+' store record(s) (map key)',
   at:new Date().toISOString(),warnings});
  return{at:new Date().toISOString(),processingMs:Date.now()-started,
   phase3:{note:'Phase 3 Master AI Brain verified live before Phase 4 (10/10 agents, Eval Lab 19/19, commit ae9e13f) — parent live check Dec 19 2026.'},
@@ -170,7 +170,7 @@ async function home(event){
   weights,markets:ranked,states:stateGrid(ranked),
   countyZip:{deals:deals.slice(0,50).map(d=>({city:d.city||null,state:d.state||null,zip:d.zip||null,market:d.market||null,status:d.status||null})),
    note:'County/ZIP analysis limited to recorded closing-deal locations; no external county/ZIP feed approved — not fabricated.'},
-  buyerDemand:buyerDemand(verifiedMap,deals),
+  buyerDemand:buyerDemand(verifiedMap,deals,storeCounts['buyer-verified'].records),
   expansion:ranked.slice(0,6).map(expansionPlan),
   learning:learningInsights(learn.outcomes),executive:exec,history:history.slice(0,30),
   stores:storeCounts,
