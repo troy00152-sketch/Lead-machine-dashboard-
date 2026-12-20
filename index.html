@@ -9153,17 +9153,76 @@ function compMapTogglePick(address){
   if(i < 0) return; /* excluded-feed rows stay display-only, reason shown */
   toggleCompPick(i); /* existing engine: list + calcComp + map, canonical ARV stands */
 }
+/* Comp detail identity (Dec 19 live fail: tap opened wrong/no detail).
+   A clustered-away marker's bare openPopup() is a Leaflet no-op (marker
+   not on the map), and the zoom re-spread recreates every marker +
+   cluster, killing spiderfy/popups. So: desired house is kept until
+   the popup is VERIFIED open on the marker whose _compAddr matches
+   exactly, clustered markers open only via zoomToShowLayer, and the
+   zoom re-spread never runs while a detail is open/desired. */
+function compMapDetailOpenAddr(){
+  const open = (compMapMarkers || []).find(m => { try{ return m && m._compAddr && m.isPopupOpen && m.isPopupOpen(); }catch(e){ return false; } });
+  return open ? open._compAddr : (window._compMapOpenDetailAddr || null);
+}
+function compMapShouldRespread(){
+  return !window._compMapDesiredPopupAddr && !compMapDetailOpenAddr();
+}
+function compMapOpenDetailByAddr(address, attempt){
+  attempt = attempt || 0;
+  if(!address || !compMap) return false;
+  window._compMapDesiredPopupAddr = address;
+  const m = (window._compMapMarkerByAddr || {})[address]
+    || (compMapMarkers || []).find(x => x && x._compAddr === address);
+  if(!m) return false; /* desired kept: a later render reopens it */
+  const verify = ()=>{
+    const fm = (window._compMapMarkerByAddr || {})[address]
+      || (compMapMarkers || []).find(x => x && x._compAddr === address);
+    if(fm && fm._compAddr === address && fm.isPopupOpen && fm.isPopupOpen()){
+      window._compMapOpenDetailAddr = address;
+      if(window._compMapDesiredPopupAddr === address) window._compMapDesiredPopupAddr = null;
+      return true;
+    }
+    if(attempt < 2) setTimeout(()=>compMapOpenDetailByAddr(address, attempt + 1), 120);
+    return false; /* never clear desired on an unverified open */
+  };
+  const openExact = ()=>{
+    const fm = (window._compMapMarkerByAddr || {})[address]
+      || (compMapMarkers || []).find(x => x && x._compAddr === address);
+    if(!fm || fm._compAddr !== address) return verify();
+    try{ fm.openPopup(); }catch(e){}
+    return verify();
+  };
+  let visibleParent = m;
+  try{
+    if(compMapCluster && typeof compMapCluster.getVisibleParent === 'function'
+       && typeof compMapCluster.hasLayer === 'function' && compMapCluster.hasLayer(m))
+      visibleParent = compMapCluster.getVisibleParent(m);
+  }catch(e){}
+  if(visibleParent !== m && compMapCluster && typeof compMapCluster.zoomToShowLayer === 'function'){
+    compMapCluster.zoomToShowLayer(m, openExact);
+    return true;
+  }
+  return openExact();
+}
 function compMapFocus(address){
   const m = (window._compMapMarkerByAddr || {})[address];
   if(!m || !compMap) return;
-  /* Detail switch: remember target across the zoomend re-render (which
-     recreates every marker and would otherwise kill the popup), and
-     close the current card first so the new house visibly replaces it. */
   window._compMapDesiredPopupAddr = address;
-  try{ compMap.closePopup(); }catch(e){}
-  const open = ()=>{ try{ m.openPopup(); }catch(e){} };
-  if(compMapCluster && typeof compMapCluster.zoomToShowLayer === 'function') compMapCluster.zoomToShowLayer(m, open);
-  else { compMap.panTo(m.getLatLng()); open(); }
+  if(compMapDetailOpenAddr() !== address){ try{ compMap.closePopup(); }catch(e){} }
+  compMapOpenDetailByAddr(address);
+}
+function compMapBindDetailTracking(m){
+  if(!m || typeof m.on !== 'function' || m._compDetailTracked) return m;
+  m._compDetailTracked = true;
+  m.on('popupopen', ()=>{
+    if(!m._compAddr) return;
+    window._compMapOpenDetailAddr = m._compAddr;
+    if(window._compMapDesiredPopupAddr === m._compAddr) window._compMapDesiredPopupAddr = null;
+  });
+  m.on('popupclose', ()=>{
+    if(window._compMapOpenDetailAddr === m._compAddr) window._compMapOpenDetailAddr = null;
+  });
+  return m;
 }
 function compMapDetailHtml(r, picked, exclReason){
   const photos = compPhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address);
@@ -9345,7 +9404,7 @@ function renderCompMap(opts){
     /* Street level reveals individual house photos: re-spread cards at
        the new zoom (preserveView — never snap Troy's view back). */
     let compMapZoomTimer = null;
-    compMap.on('zoomend', ()=>{ clearTimeout(compMapZoomTimer); compMapZoomTimer = setTimeout(()=>renderCompMap({preserveView:true}), 180); });
+    compMap.on('zoomend', ()=>{ clearTimeout(compMapZoomTimer); compMapZoomTimer = setTimeout(()=>{ if(compMapShouldRespread()) renderCompMap({preserveView:true}); }, 180); });
   }
   const popupOpts = { maxWidth:320, minWidth:220, autoPan:true, autoPanPaddingTopLeft:[24,80], autoPanPaddingBottomRight:[24,24], keepInView:true };
   /* PropertyReach-style labeled street/city map by default (Troy Dec 17):
@@ -9369,8 +9428,10 @@ function renderCompMap(opts){
   }
   /* Preserve the open detail card across re-renders (zoom re-spread,
      pick toggle): capture its house, reopen the rebuilt marker below. */
+  /* Desired (newest tap intent) wins over a still-open older card —
+     capturing the open card last reopened the WRONG comp after a switch. */
   let reopenPopupAddr = window._compMapDesiredPopupAddr || null;
-  compMapMarkers.forEach(m => { try{ if(m && m.isPopupOpen && m.isPopupOpen() && m._compAddr) reopenPopupAddr = m._compAddr; }catch(e){} });
+  if(!reopenPopupAddr) compMapMarkers.forEach(m => { try{ if(m && m.isPopupOpen && m.isPopupOpen() && m._compAddr) reopenPopupAddr = m._compAddr; }catch(e){} });
   compMapMarkers.forEach(m => compMap.removeLayer(m));
   compMapMarkers = [];
   window._compMapMarkerByAddr = {};
@@ -9405,7 +9466,7 @@ function renderCompMap(opts){
       if(!subjPhotos.some(x => x.src === p.src)) subjPhotos.push(p);
     });
     m.bindPopup('<div style="font-size:13px;line-height:1.7"><b>' + esc(addr) + '</b><div>Subject property · ' + pinned.length + ' comparable sale(s) on this map</div>' + compPhotoPopupHtml(subjPhotos, addr, null, null) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(addr, subjLat, subjLng) + lidarLinkHtml(addr, subjLat, subjLng) + truliaLinkHtml(addr) + countyGisLinkHtml(subjLat, subjLng, { address: addr }) + '</div></div>', popupOpts);
-    m._compAddr = addr; compMapMarkers.push(m); bounds.extend([subjLat, subjLng]); hasPin = true;
+    m._compAddr = addr; compMapBindDetailTracking(m); window._compMapMarkerByAddr[addr] = m; compMapMarkers.push(m); bounds.extend([subjLat, subjLng]); hasPin = true;
   }
   /* Bubble declutter — SPREAD THE WHOLE BUNDLE (Troy Dec 17 night,
      Brenda: 94 big tags heaped in the middle, only $52k/$100k/$65k +
@@ -9512,6 +9573,7 @@ function renderCompMap(opts){
     const exclRow = (typeof compExcludedRows !== 'undefined' ? compExcludedRows : []).find(x => x && x.address === r.address);
     const exclReason = (!compRows.some(x => x.address === r.address) && exclRow) ? (exclRow.reason || 'rejected by comp screen') : null;
     m._compAddr = r.address;
+    compMapBindDetailTracking(m);
     m.bindPopup(compMapDetailHtml(r, picked, exclReason), popupOpts);
     compMapMarkers.push(m); if(!useSeed || r.subjectSeed) bounds.extend([num(r.latitude), num(r.longitude)]); hasPin = true;
   });
@@ -9531,13 +9593,12 @@ function renderCompMap(opts){
     bounds.extend([subjLat + dLatB, subjLng]); bounds.extend([subjLat - dLatB, subjLng]);
     bounds.extend([subjLat, subjLng + dLngB]); bounds.extend([subjLat, subjLng - dLngB]);
   }
-  if(reopenPopupAddr && window._compMapMarkerByAddr[reopenPopupAddr]){
-    const rm = window._compMapMarkerByAddr[reopenPopupAddr];
-    window._compMapDesiredPopupAddr = null;
-    setTimeout(()=>{ try{ rm.openPopup(); }catch(e){} }, 30);
-  } else if(reopenPopupAddr && !useSeed){
-    const sm = compMapMarkers.find(m => m && m._compAddr === reopenPopupAddr);
-    if(sm){ window._compMapDesiredPopupAddr = null; setTimeout(()=>{ try{ sm.openPopup(); }catch(e){} }, 30); }
+  if(reopenPopupAddr){
+    /* Verified reopen only: clustered rebuilt markers go through
+       zoomToShowLayer; desired clears inside compMapOpenDetailByAddr
+       once that exact house's popup is actually open. */
+    window._compMapDesiredPopupAddr = reopenPopupAddr;
+    setTimeout(()=>compMapOpenDetailByAddr(reopenPopupAddr), 30);
   }
   if(typeof renderCompMapPanel === 'function') renderCompMapPanel(useSeed ? [] : allRows, useSeed);
   if(note){

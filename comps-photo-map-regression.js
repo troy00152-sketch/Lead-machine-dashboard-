@@ -75,7 +75,55 @@ check('subject rect placed with subject footprint (live + seed)',(html.match(/, 
 check('overlap penalty dominates distance',html.includes('ov * 500'));
 check('subject marker always on top',html.includes('zIndexOffset:10000')&&html.includes('r.subjectSeed ? 10000'));
 check('focus remembers desired detail + closes current card',html.includes('window._compMapDesiredPopupAddr = address')&&html.includes('compMap.closePopup()'));
-check('re-render captures open detail house',html.includes('m.isPopupOpen()')&&html.includes('reopenPopupAddr = m._compAddr'));
-check('rebuilt marker reopens detail (switch survives zoom re-spread)',html.includes('rm.openPopup()')&&html.includes('m._compAddr = r.address'));
+check('desired tap intent wins over still-open older card',html.includes('if(!reopenPopupAddr) compMapMarkers.forEach'));
+check('rebuilt marker reopens via verified exact-house path, not bare openPopup',html.includes('compMapOpenDetailByAddr(reopenPopupAddr)')&&!html.includes('rm.openPopup()'));
+check('zoom re-spread guarded while detail open/desired',html.includes('if(compMapShouldRespread()) renderCompMap({preserveView:true})'));
+// ---- BEHAVIORAL: exact comp tap (Dec 19 live fail: wrong comp / no detail).
+// Faithful Leaflet semantics: bare openPopup() on a clustered-away marker
+// (not on the map) is a NO-OP; zoomToShowLayer makes it visible, then cb.
+let compMap=null,compMapCluster=null,compMapMarkers=[];
+let timers=[];const flushTimers=()=>{const t=timers;timers=[];t.forEach(f=>f())};
+const realSetTimeout=setTimeout;global.setTimeout=(fn)=>{timers.push(fn);return timers.length};
+for(const n of ['compMapDetailOpenAddr','compMapShouldRespread','compMapOpenDetailByAddr','compMapFocus','compMapBindDetailTracking'])
+  eval(extractFn(n));
+function fakeMarker(addr,onMap,visible){
+  const m={_compAddr:addr,_onMap:!!onMap,_visible:!!visible,_open:false,_handlers:{},
+    on(ev,fn){(m._handlers[ev]=m._handlers[ev]||[]).push(fn);return m},
+    fire(ev){(m._handlers[ev]||[]).forEach(f=>f())},
+    isPopupOpen(){return m._open},
+    getLatLng(){return[39.82,-86.12]},
+    openPopup(){ if(!m._onMap) return m; /* Leaflet no-op off-map */
+      compMapMarkers.forEach(x=>{if(x!==m&&x._open){x._open=false;x.fire('popupclose')}});
+      m._open=true;m.fire('popupopen');return m }};
+  return compMapBindDetailTracking(m);
+}
+compMap={closePopup(){compMapMarkers.forEach(x=>{if(x._open){x._open=false;x.fire('popupclose')}})},panTo(){}};
+let zoomCalls=[];
+compMapCluster={hasLayer:m=>compMapMarkers.includes(m),
+  getVisibleParent:m=>m._visible?m:{cluster:true},
+  zoomToShowLayer(m,cb){zoomCalls.push(m._compAddr);m._visible=true;m._onMap=true;cb()}};
+const A=fakeMarker('10 A St',true,true),B=fakeMarker('20 B St',false,false),C=fakeMarker('30 C St',false,false);
+compMapMarkers=[A,B,C];window._compMapMarkerByAddr={'10 A St':A,'20 B St':B,'30 C St':C};
+A.openPopup();
+check('behavioral: A detail open exact',A.isPopupOpen()&&window._compMapOpenDetailAddr==='10 A St');
+check('behavioral: zoom re-spread blocked while detail open',compMapShouldRespread()===false);
+compMapFocus('20 B St'); /* panel tap clustered B while A open */
+check('behavioral: clustered B opened via zoomToShowLayer exact house',zoomCalls.join()=== '20 B St'&&B.isPopupOpen()&&!A.isPopupOpen());
+check('behavioral: desired cleared only after verified B open',window._compMapDesiredPopupAddr===null&&window._compMapOpenDetailAddr==='20 B St');
+// re-render rebuilds markers: new clustered B2 replaces B, reopen must hit B2
+const B2=fakeMarker('20 B St',false,false);
+compMapMarkers=[A,B2,C];window._compMapMarkerByAddr={'10 A St':A,'20 B St':B2,'30 C St':C};
+window._compMapDesiredPopupAddr='20 B St';zoomCalls=[];
+compMapOpenDetailByAddr('20 B St');
+check('behavioral: rebuilt clustered marker reopened exact, not stale/wrong',B2.isPopupOpen()&&!A.isPopupOpen()&&zoomCalls.join()==='20 B St');
+// bare-open no-op (off-map, unclustered): desired kept, retry opens exact C
+compMapCluster=null;window._compMapMarkerByAddr['30 C St']=C;C._onMap=false;
+compMapFocus('30 C St');
+check('behavioral: unverified open keeps desired (no silent no-detail)',!C.isPopupOpen()&&window._compMapDesiredPopupAddr==='30 C St');
+C._onMap=true;flushTimers();
+check('behavioral: retry opens exact C and clears desired',C.isPopupOpen()&&window._compMapDesiredPopupAddr===null&&window._compMapOpenDetailAddr==='30 C St');
+compMap.closePopup();
+check('behavioral: close clears tracking, zoom re-spread allowed again',window._compMapOpenDetailAddr===null&&compMapShouldRespread()===true);
+global.setTimeout=realSetTimeout;
 console.log(`comps-photo-map: ${pass}/${pass+fail} passed`);
 process.exit(fail?1:0);
