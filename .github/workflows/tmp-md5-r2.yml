@@ -1,0 +1,72 @@
+name: tmp-md5-r2
+on:
+  push:
+    branches: [tmp-final-elite-r2]
+  workflow_dispatch:
+jobs:
+  md5:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: md5sum check 58 files
+        run: |
+          md5sum -c <<'EOF'
+          791e5c365f77fd314de0a898ee0786a5  index.html
+          80f51e032485aeff3068743073f40ce5  conversations.html
+          6b37c4ad5caa492cc39e2988bfa31eae  dialer.html
+          3484f6c26f3d0fa0ce837bd4d0a848d6  cc-design.css
+          a8c5284777ba2d4a22ed4c97680374fd  cc-design.js
+          dcfcd3f6e10f8c31b344c8d227571e4d  conversation-ai.html
+          23a8ac7cb597f93d3cd06701348dcf07  backup.html
+          14e8738f5dcb1ec3f39780e044ebaa0d  assets/cc-buyer-blast-optin.js
+          3467049b3418d9298f2dbdf471fa8378  bot/src/guards.js
+          1622ab9db19c479cc76cc802b2421ece  bot/src/handler.js
+          0280a4113504c1c0d6ffe1aa8381f847  bot/src/prompt.js
+          7940af0f29318f4cfb910a2863e42e3d  bot/src/wordfilter.js
+          69fcf80b6381f53790f9bd0ea6e2498e  netlify/edge-functions/gate.ts
+          a935a42952fd227012a3198db84d3788  netlify/functions/cc-bot-runner.js
+          ac4abf6df561f3fc827e40c999ae658d  netlify/functions/cc-buyer-blast.js
+          7ba9ea579f3b8d53376413cb0082f34d  netlify/functions/cc-backup.js
+          cc95fbf1f832909e7e8363282b430e4c  netlify/functions/cc-workflow-engine.js
+          204ba4a206a85bb3df9ce2667837fb8c  netlify/functions/cc-workflows-store.js
+          3c79753612b7f77362c4fa19bb0ec9f1  netlify/functions/cc-county-import.js
+          5cf4da42f7fc064ca1f7acbba723f97f  netlify/functions/cc-data.js
+          f0a1b24606b33b229c93a30692f71a6c  netlify/functions/data-api.js
+          b0498214b3cca5d04195efc80eed6b1c  netlify/functions/data-search.js
+          d1cc0cab5f19187890caf869e431fc3e  netlify/functions/data-skiptrace.js
+          31d9cd22cfedf3785a78bdd6f16bdb45  netlify/functions/data-skiptrace-batch.js
+          ec6b5e68eaab6ff5cc1eb766eb97de9b  netlify/functions/data-skiptrace-batch-background.js
+          7c2ea3d1b3157f21404f5840ecc3c540  netlify/functions/data-suggest.js
+          9019b5b881356712a879bc6e96d7c337  netlify/functions/dealmachine-comps-benchmark.js
+          9fa6e4d0022db58917e47cb7f7b98644  netlify/functions/dealmachine-dnc.js
+          19f0040ab6abbcf56f1f55acabc8db44  netlify/functions/dealmachine-lookup.js
+          2dfa1fc26172c11db7b71f152493c738  netlify/functions/dealmachine-person.js
+          a587182356a4bb8d06d3fd8ca3eeec23  netlify/functions/dealmachine-reverse.js
+          5d772909098b40da2054edc30ed847ae  netlify/functions/dealmachine-search.js
+          d32d47edeb7eb1361f841142b30d0722  netlify/functions/gemini-comps.js
+          140cbd0c959acb74c874e6c5627b7ca7  netlify/functions/mortgage-lookup.js
+          84bb32fa96d0d6ae683db88f259dca72  netlify/functions/realie-comps.js
+          73bde48b3c0412bd893636de7d6df0b9  netlify/functions/rentcast-listing.js
+          39226a4f941598f4b85e51b5a02c0ce8  netlify/functions/resideline-comps.js
+          38c4fe3b274a80cd581dd4d1be6950b5  netlify/functions/cc-recording-proxy.js
+          e308d13a9f2e2b1ae170f789df999682  netlify/functions/bread-hl.js
+          5053c585bf62a8a6a9e87a93ccd70882  netlify/functions/buyer-match.js
+          b1d62e066d8fcb4e8065a0af17cf381d  netlify/functions/cc-heygen-avatar.js
+          d939a0a42ac97bcfc2e76d03b3dd5437  netlify/functions/cc-heygen-decision.js
+          0d85119d8a45e4ab43b42ff92033619e  netlify/functions/cc-heygen-video.js
+          67c2f897f34988cce4949a0411e7b72f  netlify/functions/cc-script-suggest.js
+          cc0988706007f621ad00554f720a5250  netlify/functions/list-import-proxy.js
+          a5c54708e3a4fb4ca53b508ead1a1cb7  netlify/functions/title-order-email.js
+          80fee8124d9ec825acadcf3fee35fcc7  netlify/functions/buyer-verify.js
+          66e19dbbd404957cc2a2a8f098b69333  netlify/functions/buyervault-jobs.js
+          8493a535f056fe692f904aef05ccdd62  netlify/functions/buyervault-sync.js
+          d1b48527ba2a726569f9e70fc8d2e02d  netlify/functions/mail-templates.js
+          26a148289122469c243ac0e5ca5c4e77  netlify/functions/tracker-api.js
+          c9cf56dd23ca49be1bc8f6cbe35c3e95  netlify/functions/cc-revival-nurture.js
+          83739dd8f306638fffd69effcab8d36e  netlify/functions/deals-api.js
+          b7af3cfb14759acc561a430202634b87  netlify/functions/cc-contract-sign.js
+          889397ee9923c7a14a28d55b9b3833e9  netlify/functions/cc-inbound-sweep.js
+          82dd309301412b1c457e335ab4d2fffc  netlify/functions/gmail-token-watch.js
+          72654dad516fee95720d65a262730257  netlify/functions/cc-backup-scheduled.js
+          daf46d27c3d0df36b6ed7af762c7adfe  netlify/functions/cc-ceo-audit-scheduled.js
+          EOF
