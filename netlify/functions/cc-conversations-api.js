@@ -220,6 +220,11 @@ function store(event) {
   } catch (e) { /* best-effort */ }
   return blobs.getStore(STORE_NAME);
 }
+function namedStore(event, name) {
+  if (!blobs) throw new Error('The @netlify/blobs module is not installed.');
+  try { if (typeof blobs.connectLambda === 'function') blobs.connectLambda(event); } catch (e) { /* best-effort */ }
+  return blobs.getStore(name);
+}
 // cc-enrollments store (engine daily counter) — same lazy pattern.
 // The stats action reads counter-<ET date> from it (§4).
 const ENROLL_STORE_NAME = 'cc-enrollments';
@@ -663,7 +668,11 @@ function etDateString(ts) {
   // missing timestamp formats as 1969-12-31 and counts as a real
   // message date. null / undefined / '' are not dates.
   if (ts === null || ts === undefined || ts === '') return '';
-  const ms = Number(ts);
+  // Dec 19, 2026 (SMS daily-count audit): some departments stamp
+  // ISO strings (contract signing), most stamp epoch ms. Number(ISO)
+  // is NaN, so ISO-stamped sends silently fell out of "today".
+  let ms = Number(ts);
+  if (!Number.isFinite(ms) && typeof ts === 'string') ms = Date.parse(ts);
   if (!Number.isFinite(ms)) return '';
   try {
     return new Intl.DateTimeFormat('en-CA', {
@@ -675,6 +684,83 @@ function etDateString(ts) {
   } catch (e) {
     return '';
   }
+}
+
+// ---- SMS daily census (Dec 19, 2026 — "63 sent today" audit) ----
+// One reconciled count of today's outbound SMS, Eastern window.
+// Departments that write into cc-conversations are classified by
+// kind/via; buyer blast + contract signing keep their own stores
+// and are folded in by the stats action as department totals.
+// Rules: accepted = Telnyx took it (status sent|delivered);
+// delivered is the confirmed subset; queued/pending/sending =
+// not yet accepted; failed/undelivered = carrier/provider failure;
+// any other outbound status is UNKNOWN — counted in
+// completeness.unknownStatus and flagged incomplete, never
+// silently dropped or guessed into sent. Duplicate message ids
+// (merge-atomic unions can carry the same record twice across
+// threads) count ONCE. Notes/suggestions/DND events are not SMS.
+const SMS_DEPT_BY_KIND = {
+  'first-text': 'workflow', 'follow-up': 'workflow',
+  manual: 'manual', 'revival-nurture': 'revival',
+  'missed-call-texter': 'missed-call',
+};
+function smsDepartmentOf(m) {
+  if (m && m.via === 'bot') return 'amber';
+  // Kindless outbound = legacy engine first text (pre-Dec 18 stamp);
+  // manual/bot/revival/missed-call all carry kind or via.
+  return SMS_DEPT_BY_KIND[(m && m.kind) || ''] || 'workflow';
+}
+function emptySmsBucket() {
+  return { sent: 0, delivered: 0, awaiting: 0, queued: 0, failed: 0, replies: 0, attempts: 0 };
+}
+function smsDailyCensus(threads, today) {
+  const perMarket = {}, perDepartment = {}, totals = emptySmsBucket(), workflowByMarket = {};
+  const completeness = { duplicatesSkipped: 0, unknownStatus: 0, missingTimestamp: 0, threadsScanned: 0 };
+  const seen = new Set();
+  const bucket = (obj, k) => obj[k] || (obj[k] = emptySmsBucket());
+  for (const thread of threads || []) {
+    if (!thread || !Array.isArray(thread.messages)) continue;
+    completeness.threadsScanned += 1;
+    for (const m of thread.messages) {
+      if (!m || m.kind === 'note' || m.kind === 'suggestion' || m.kind === 'dnd-event') continue;
+      if (m.channel && m.channel !== 'sms') continue;
+      const d = etDateString(m.at);
+      if (!d) { if (m.dir === 'out') completeness.missingTimestamp += 1; continue; }
+      if (d !== today) continue;
+      const id = m.id ? 'id:' + m.id
+        : 'fb:' + (thread.key || thread.phone || '') + '|' + m.at + '|' + (m.dir || '') + '|' + String(m.body || '').slice(0, 80);
+      if (seen.has(id)) { completeness.duplicatesSkipped += 1; continue; }
+      seen.add(id);
+      const market = bucket(perMarket, thread.market || 'unknown');
+      if (m.dir === 'in') { market.replies += 1; totals.replies += 1; continue; }
+      if (m.dir !== 'out') { completeness.unknownStatus += 1; continue; }
+      const dept = bucket(perDepartment, smsDepartmentOf(m));
+      const st = String(m.status || '').toLowerCase();
+      let field = null;
+      if (st === 'delivered') field = 'delivered';
+      else if (st === 'sent') field = 'awaiting';
+      else if (st === 'queued' || st === 'pending' || st === 'sending') field = 'queued';
+      else if (st === 'failed' || st === 'undelivered' || st === 'error') field = 'failed';
+      if (!field) { completeness.unknownStatus += 1; continue; }
+      for (const b of [market, dept, totals]) {
+        b[field] += 1;
+        if (field === 'delivered' || field === 'awaiting') b.sent += 1;
+        if (field === 'queued') b.awaiting += 1; // awaiting confirmation incl. queued (Dec 10)
+      }
+      if (smsDepartmentOf(m) === 'workflow') {
+        const w = bucket(workflowByMarket, thread.market || 'unknown');
+        w[field] += 1;
+        if (field === 'delivered' || field === 'awaiting') w.sent += 1;
+      }
+    }
+  }
+  for (const obj of [perMarket, perDepartment]) {
+    for (const b of Object.values(obj)) b.attempts = b.sent + b.failed + b.queued;
+  }
+  totals.attempts = totals.sent + totals.failed + totals.queued;
+  completeness.complete = completeness.unknownStatus === 0 && completeness.missingTimestamp === 0;
+  for (const b of Object.values(workflowByMarket)) b.attempts = b.sent + b.failed + b.queued;
+  return { perMarket, perDepartment, totals, completeness, workflowByMarket };
 }
 
 function cleanStr(v, max) {
@@ -2425,14 +2511,8 @@ exports.handler = async (event) => {
       // — a dead index must not zero the header while the records
       // are still there. The diag rides the payload.
       const { index: idx, diag } = await loadIndexWithRebuild(s);
-      const perMarket = {};
-      const totals = { sent: 0, queued: 0, failed: 0, replies: 0, attempts: 0, awaiting: 0 };
-      const bump = (market, field) => {
-        const m = market || 'unknown';
-        if (!perMarket[m]) perMarket[m] = { sent: 0, queued: 0, failed: 0, replies: 0, attempts: 0, awaiting: 0 };
-        perMarket[m][field] += 1;
-        totals[field] += 1;
-      };
+      // Counts come from smsDailyCensus over the scanned threads
+      // (below) — one deduped ET census, by market AND department.
       // Dec 1, 2026 (status truth — failure census): the counts above
       // say HOW MANY failed / await delivery, never WHY or WHICH.
       // Collect today's per-record detail in the same scan (no extra
@@ -2467,8 +2547,10 @@ exports.handler = async (event) => {
         const t = idx.threads[k] || {};
         return typeof t.lastAt !== 'number' || !t.lastAt || t.lastAt >= statsCutoff;
       });
+      let scannedThreads = [];
       const scan = (async () => {
-        const loaded = await pmap(keys, 50, (key) => loadThread(s, key));
+        const loaded = await pmap(keys, 100, (key) => loadThread(s, key));
+        scannedThreads = loaded;
         for (const thread of loaded) {
           if (!thread || !Array.isArray(thread.messages)) continue;
           // Dec 2, 2026 — R3: one corrupt thread (a message with no
@@ -2477,9 +2559,8 @@ exports.handler = async (event) => {
           try {
             for (const m of thread.messages) {
               if (etDateString(m.at) !== today) continue;
-            if (m.dir === 'in') bump(thread.market, 'replies');
+            if (m.dir === 'in') { /* census counts replies */ }
             else if (m.status === 'delivered' || m.status === 'sent') {
-              bump(thread.market, 'sent');
               // Dec 10, 2026 audit: count awaiting in the census
               // itself. The header card printed `queued` under
               // "Awaiting delivery confirmation" (1) while the
@@ -2487,7 +2568,6 @@ exports.handler = async (event) => {
               // unconfirmed message too (93) — same label, two
               // numbers. awaiting = sent-unconfirmed + queued,
               // uncapped, per market and in totals.
-              if (m.status === 'sent') bump(thread.market, 'awaiting');
               if (m.status === 'sent' && awaiting.length < 300) {
                 // 'sent' = accepted by Telnyx, delivery unconfirmed.
                 // Delivered = sent − awaiting; the awaiting list IS
@@ -2502,8 +2582,6 @@ exports.handler = async (event) => {
                 });
               }
             } else if (m.status === 'queued') {
-              bump(thread.market, 'queued');
-              bump(thread.market, 'awaiting');
               if (awaiting.length < 300) {
                 // 'queued' = not yet sent (pre-send store). Engine
                 // sends never sit here; a non-zero count is itself a
@@ -2516,7 +2594,6 @@ exports.handler = async (event) => {
                 });
               }
             } else if (m.status === 'failed') {
-              bump(thread.market, 'failed');
               if (failures.length < 300) {
                 const nm = normalizeFailedMessage(m);
                 failures.push({
@@ -2538,7 +2615,7 @@ exports.handler = async (event) => {
         const stale = await readJson(s, cacheKey).catch(() => null);
         if (stale && stale.payload) {
           console.error('[cc-conversations-api] stats scan timed out after 7s — serving stale cache');
-          return ok({ ...stale.payload, stale: true, savedAt: stale.savedAt || null });
+          return ok({ ...stale.payload, stale: true, savedAt: stale.savedAt || null, completeness: { ...((stale.payload && stale.payload.completeness) || {}), complete: false, staleCache: true } });
         }
         throw new Error('stats scan timed out after 7s with no cached stats to serve');
       }
@@ -2559,33 +2636,89 @@ exports.handler = async (event) => {
       // an unreadable enrollments store keeps the status-derived
       // count rather than failing stats. (Nov 28, 2026: 125 accepted
       // = 56 failed + 10 awaiting + 59 confirmed.)
+      // Dec 19, 2026 census: deduped, ET window, accepted vs
+      // delivered vs queued vs failed, by market and department.
+      const census = smsDailyCensus(scannedThreads, today);
+      const perMarket = census.perMarket;
+      const perDepartment = census.perDepartment;
+      const totals = census.totals;
+      const completeness = { ...census.completeness, incompleteDepartments: [] };
+      // Engine counter reconciliation: the counter counts every
+      // Telnyx-ACCEPTED workflow send, including ones later
+      // spam-blocked (status failed). The old adjustment subtracted
+      // ALL failed+queued in the market — including Amber/manual
+      // failures the counter never counted — understating sent.
+      // Subtract only workflow-department failed+queued, prorated
+      // by market share is unknowable, so apply the counter floor
+      // per market against that market's workflow share of
+      // failures only when the market is the workflow's own: use
+      // census workflow totals as the bound. If the counter says
+      // more accepted than the census can account for, flag
+      // incomplete instead of inventing the difference into sent.
       let engineCounter = {};
       try {
         const es = enrollStore(event);
         const counter = (await readJson(es, 'counter-' + today)) || null;
-        const markets = (counter && counter.markets) || {};
-        engineCounter = markets;
-        for (const [m, n] of Object.entries(markets)) {
+        engineCounter = (counter && counter.markets) || {};
+        let counterTotal = 0, unaccounted = 0;
+        for (const [mkt, n] of Object.entries(engineCounter)) {
           const count = Number(n) || 0;
-          if (!perMarket[m]) perMarket[m] = { sent: 0, queued: 0, failed: 0, replies: 0, attempts: 0, awaiting: 0 };
-          perMarket[m].sent = Math.max(perMarket[m].sent, count - perMarket[m].failed - perMarket[m].queued, 0);
+          counterTotal += count;
+          const w = census.workflowByMarket[mkt] || emptySmsBucket();
+          const missing = count - (w.sent + w.failed + w.queued);
+          if (missing > 0) {
+            // Counter is bumped only after Telnyx accepts, so these
+            // are verified accepted sends whose thread record the
+            // census cannot see (index race / lost append). Add
+            // them to accepted (awaiting confirmation) and flag
+            // incomplete — corrected total, honest provenance.
+            unaccounted += missing;
+            const pm = perMarket[mkt] || (perMarket[mkt] = emptySmsBucket());
+            const wf = perDepartment.workflow || (perDepartment.workflow = emptySmsBucket());
+            for (const b of [pm, wf, totals]) { b.sent += missing; } // delivery state unknown — not awaiting, not delivered
+          }
         }
-        let sentTotal = 0;
-        for (const m of Object.keys(perMarket)) sentTotal += perMarket[m].sent;
-        totals.sent = sentTotal;
-      } catch (e) { /* keep status-derived sent */ }
-      // Attempts identity (Nov 28, 2026): attempts = sent + failed +
-      // queued, computed AFTER the counter adjustment above so the
-      // identity holds by construction — one attempts figure, from a
-      // single message-status census. The live Nov 28 Carolina
-      // numbers (104 sent, 107 failed, 0 awaiting) implied 211
-      // attempts with no total displayed anywhere.
-      let attemptsTotal = 0;
-      for (const m of Object.keys(perMarket)) {
-        perMarket[m].attempts = perMarket[m].sent + perMarket[m].failed + perMarket[m].queued;
-        attemptsTotal += perMarket[m].attempts;
+        if (unaccounted > 0) {
+          completeness.engineCounterUnaccounted = unaccounted;
+          completeness.complete = false;
+        }
+        completeness.engineCounterTotal = counterTotal;
+      } catch (e) { completeness.incompleteDepartments.push('workflow-counter'); completeness.complete = false; }
+      // Departments outside cc-conversations: buyer blast (own
+      // daily counters per market) and contract signing (doc
+      // records). Fold their accepted/failed into department +
+      // company totals; a read failure flags incomplete — the
+      // total is then a floor, labeled as such, never exact.
+      try {
+        const bs = namedStore(event, 'cc-buyer-blast-log');
+        const dept = perDepartment['buyer-blast'] || (perDepartment['buyer-blast'] = emptySmsBucket());
+        for (const mkt of ['indianapolis', 'carolina', 'alabama', 'florida', 'kansascity', 'cleveland', 'dayton']) {
+          const c = await readJson(bs, 'counter-' + today + '-' + mkt + '.json');
+          const n = c ? (Number(c.sms) || 0) : 0;
+          if (n > 0) { dept.sent += n; dept.awaiting += n; totals.sent += n; totals.awaiting += n; }
+        }
+        dept.attempts = dept.sent + dept.failed + dept.queued;
+      } catch (e) { completeness.incompleteDepartments.push('buyer-blast'); completeness.complete = false; }
+      try {
+        const cs2 = namedStore(event, 'cc-contract-signing');
+        const dept = perDepartment.contracts || (perDepartment.contracts = emptySmsBucket());
+        const listed = await cs2.list({ prefix: 'doc-' });
+        const keys2 = ((listed && listed.blobs) || []).map((b) => b.key).filter(Boolean).slice(0, 500);
+        const docs = await pmap(keys2, 50, (k) => readJson(cs2, k));
+        for (const doc of docs) {
+          if (!doc || doc.test) continue;
+          for (const rec of [doc.sms, doc.paulaSigningSms]) {
+            if (!rec || etDateString(rec.at) !== today) continue;
+            if (rec.sent) { dept.sent += 1; dept.awaiting += 1; totals.sent += 1; totals.awaiting += 1; }
+            else if (rec.attempted || rec.reason) { dept.failed += 1; totals.failed += 1; }
+          }
+        }
+        dept.attempts = dept.sent + dept.failed + dept.queued;
+      } catch (e) { completeness.incompleteDepartments.push('contracts'); completeness.complete = false; }
+      for (const obj of [perMarket, perDepartment]) {
+        for (const b of Object.values(obj)) b.attempts = b.sent + b.failed + b.queued;
       }
-      totals.attempts = attemptsTotal;
+      totals.attempts = totals.sent + totals.failed + totals.queued;
       // Census lists, newest first (the scan visits threads in index
       // order, not time order). engineCounter is the raw per-market
       // ACCEPTED count from the enrollments store — the "312 vs 63"
@@ -2612,7 +2745,7 @@ exports.handler = async (event) => {
       }
       const failedThreads = Object.values(failedByPhone).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
       totals.failedThreads = failedThreads.length;
-      const payload = { date: today, perMarket, totals, failures, failedThreads, awaiting, engineCounter, diag };
+      const payload = { date: today, perMarket, perDepartment, totals, failures, failedThreads, awaiting, engineCounter, completeness, diag };
       const savedAt = Date.now();
       payload.savedAt = savedAt;
       statsMemCache = { date: today, savedAt, payload };
@@ -2707,6 +2840,8 @@ exports._test = {
   enrichFailureCodes,
   pmap,
   withDeadline,
+  smsDailyCensus,
+  smsDepartmentOf,
   indexEntryFor,
   rebuildIndexFromRecords,
   loadIndexWithRebuild,
