@@ -1,3 +1,4 @@
+const ccAuth = require('./cc-auth');
 // netlify/functions/cc-bot-diag.js
 //
 // Bot diagnostics (deep fix 2, Nov 30 2026): read-only runtime state
@@ -242,6 +243,7 @@ async function diagnose(event) {
 exports.handler = async (event) => {
   const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
   const method = (event && event.httpMethod) || 'GET';
+  if (!ccAuth.isAdmin(event)) return { statusCode: 401, headers, body: JSON.stringify({ error: 'Not signed in.' }) };
   try {
     if (method === 'GET') {
       return { statusCode: 200, headers, body: JSON.stringify(await diagnose(event)) };

@@ -78,20 +78,11 @@ const FULL_OPP_MAX_PAGES = 20; // hard cap: 20 search pages = 2,000 opps per cal
 // cc-pipeline-board-test.js — do not lower it to "fix" the stall;
 // the budget is the guard.
 const PHONE_ENRICH_MAX = 200;
-// Dec 10, 2026 evening (429 storm): 40-wide phone reads + parallel
-// search pages put a single cold full pull at ~220 HighLevel calls
-// (21 search + up to 200 phones) against the documented 100-per-10s
-// burst cap — the pull rate-limited its own tail, and the KPI page
-// firing overview + getOpportunities in parallel doubled it. The
-// 200-phone cap stays, but concurrency drops, search pages run at
-// most 4 wide, and the FIRST 429 stops every further HighLevel call
-// in the invocation (noteHl429) instead of hammering the window.
-const PHONE_ENRICH_CONCURRENCY = 10;
-const SEARCH_PAGE_CONCURRENCY = 4;
+const PHONE_ENRICH_CONCURRENCY = 40;
 const PHONE_ENRICH_BUDGET_MS = 8000;
 // Hot-lead enrichment bounds (see enrichHotLeads).
 const ENRICH_LEADS_MAX = 100;
-const ENRICH_CONCURRENCY = 10; // Dec 10, 2026: was 20 — see PHONE_ENRICH_CONCURRENCY note
+const ENRICH_CONCURRENCY = 20;
 // Stage-map cache: pipelines change rarely; a 10-min in-memory cache
 // (per location) saves one HL round-trip on every overview after the
 // first. No credit-spending lookup is ever cached here — HL reads only.
@@ -319,134 +310,35 @@ function filterBookedTodayEvents(raw, nowMs, calendarId) {
   return live;
 }
 
-// Dec 10, 2026 ~9:12 PM ET — Troy: "where it says book today, it
-// shows zero appointment. That is wrong." He was right about the
-// LABEL: this tile counted appointments HAPPENING today, and only on
-// the old-system (HighLevel) Seller Calls calendar. That evening the
-// Command Center calendar held three confirmed appointments for
-// Dec 11 (Richard Martin, Gutierrez Holdings, Yasmilda Ventura) and
-// the Dashboard strip read Booked 1 — because the strip counts
-// appointments CREATED today, but from the old system only, so the
-// Command-Center-only bookings whose old-system copy was rate-limited
-// (429) never reached it either. Three surfaces, three definitions,
-// two of them blind to CC-native bookings.
-//
-// One definition now, from the real records:
-//   bookedToday    = live appointments whose BOOKING timestamp is
-//                    today, America/New_York — Command Center records
-//                    (cc-appointments Blobs, createdAt stamped at
-//                    create) merged with old-system events
-//                    (dateAdded), deduped by hlEventId so a synced
-//                    booking counts once, cancelled excluded.
-//   happeningToday = live appointments STARTING today (ET), same
-//                    merged records — the old tile meaning, kept
-//                    under its own honest name; todayAppointments
-//                    stays this list (the page's "appointments
-//                    today" panel), now including CC-only bookings.
-// The CC appointments store is Troy's own store, so it is read ONLY
-// for Troy's client (ctx.isTroy) — another client gets its own
-// old-system calendar, never Troy's bookings. A failed half never
-// zeroes the other: the working source counts, bookedSource names
-// what actually answered, and errors.booked fires only when NO
-// source did. Pure merge below, tested without any store.
-function mergeBookedToday(hlRaw, ccRecords, nowMs, calendarId) {
-  const todayEt = etDateStr(nowMs);
-  const dead = (st) => ['cancelled', 'canceled', 'invalid', 'deleted'].includes(String(st || '').toLowerCase());
-  const rows = [];
-  const ccHlIds = new Set();
-  for (const r of Array.isArray(ccRecords) ? ccRecords : []) {
-    if (!r || !r.id || dead(r.status)) continue;
-    if (r.hlEventId) ccHlIds.add(String(r.hlEventId));
-    const startMs = r.startMs != null ? Number(r.startMs) : Date.parse(r.startISO || r.startTime || '');
-    const createdMs = typeof r.createdAt === 'number' ? r.createdAt : Date.parse(r.createdAt || '');
-    rows.push({
-      title: r.title || (r.name ? 'Seller call — ' + r.name : 'Appointment'),
-      startTime: r.startISO || r.startTime || (Number.isFinite(startMs) ? new Date(startMs).toISOString() : null),
-      contactName: r.name || '',
-      startMs: Number.isFinite(startMs) ? startMs : 0,
-      createdMs: Number.isFinite(createdMs) ? createdMs : 0,
-      source: 'command-center',
-    });
-  }
-  for (const e of Array.isArray(hlRaw) ? hlRaw : []) {
-    if (!e || !e.id || ccHlIds.has(String(e.id))) continue; // CC record wins its twin
-    const cal = e.calendarId || e.calendar_id;
-    if (cal && calendarId && String(cal) !== String(calendarId)) continue;
-    if (dead(e.appointmentStatus || e.status)) continue;
-    const startMs = Date.parse(e.startTime || e.start_time || '');
-    const createdMs = Date.parse(e.dateAdded || '');
-    rows.push({
-      title: e.title || 'Appointment',
-      startTime: e.startTime || e.start_time || null,
-      contactName: (e.contact && e.contact.name) || (e.contactId && e.contactId.name) || e.title || '',
-      startMs: Number.isFinite(startMs) ? startMs : 0,
-      createdMs: Number.isFinite(createdMs) ? createdMs : 0,
-      source: 'old-system',
-    });
-  }
-  const clean = (r) => ({ title: r.title, startTime: r.startTime, contactName: r.contactName, source: r.source, bookedAt: r.createdMs ? new Date(r.createdMs).toISOString() : null });
-  return {
-    // No booking timestamp = cannot prove it was booked today; it is
-    // never counted on a guess (it can still appear under happening).
-    booked: rows.filter((r) => r.createdMs && etDateStr(r.createdMs) === todayEt)
-      .sort((a, b) => a.createdMs - b.createdMs).map(clean),
-    happening: rows.filter((r) => r.startMs && etDateStr(r.startMs) === todayEt)
-      .sort((a, b) => a.startMs - b.startMs).map(clean),
-  };
-}
-
-async function getBookedToday(ctx, event) {
-  const nowMs = Date.now();
-  const { startMs } = bookedTodayWindowMs(nowMs);
-  let raw = [];
-  let hlError = null;
+async function getBookedToday(ctx) {
   try {
-    // One old-system events call, window widened past the old +48h:
-    // a booking MADE today can be FOR weeks out, and the created-
-    // today count must see it. Still one call — no per-event reads.
+    const nowMs = Date.now();
+    const { startMs, endMs } = bookedTodayWindowMs(nowMs);
     const data = await hlFetch(
-      `/calendars/events?locationId=${ctx.locationId}&calendarId=${ctx.calendarId}&startTime=${startMs}&endTime=${nowMs + 60 * 24 * 3600 * 1000}`,
+      `/calendars/events?locationId=${ctx.locationId}&calendarId=${ctx.calendarId}&startTime=${startMs}&endTime=${endMs}`,
       'GET', null, HL_VERSION_CALENDARS, ctx && ctx.token
     );
-    raw = (data && (data.events || data.appointments)) || (Array.isArray(data) ? data : []);
+    const raw = (data && (data.events || data.appointments)) || (Array.isArray(data) ? data : []);
+    const live = filterBookedTodayEvents(raw, nowMs, ctx && ctx.calendarId);
+    return {
+      count: live.length,
+      // rawCount is the monitoring hook (reliability workstream, Nov 11):
+      // events HL returned BEFORE the today/cancelled/calendar filter.
+      // When rawCount > 0 but count is 0, appointments exist that the
+      // filter dropped — the silent-wrongness class behind the Itzhak
+      // 8:00 AM miss. health-check.js flags rawCount > 0 && count === 0
+      // as SUSPECT instead of silently showing 0.
+      rawCount: raw.length,
+      appointments: live.slice(0, 10).map(e => ({
+        title: e.title || 'Appointment',
+        startTime: e.startTime || e.start_time || null,
+        contactName: (e.contact && e.contact.name) || (e.contactId && e.contactId.name) || e.title || '',
+      })),
+      error: null,
+    };
   } catch (e) {
-    hlError = String(e).slice(0, 100);
-    noteHl429(ctx, e);
+    return { count: 0, appointments: [], error: String(e).slice(0, 100) };
   }
-  // The happening-today filter of record still runs on the raw
-  // old-system page (Nov 11 Itzhak rule); the merged count below
-  // must agree with it for the old-system half.
-  const hlHappening = filterBookedTodayEvents(raw, nowMs, ctx && ctx.calendarId);
-  let ccRecords = null;
-  let ccError = null;
-  if (ctx && ctx.isTroy) {
-    try {
-      const appts = require('./cc-appointments');
-      ccRecords = await appts.listBlobsAppointments(
-        { fromMs: nowMs - 30 * 24 * 3600 * 1000, toMs: nowMs + 366 * 24 * 3600 * 1000 }, event);
-    } catch (e) {
-      ccError = String((e && e.message) || e).slice(0, 100);
-    }
-  }
-  const merged = mergeBookedToday(raw, ccRecords || [], nowMs, ctx && ctx.calendarId);
-  const sources = [];
-  if (ccRecords) sources.push('command-center');
-  if (!hlError) sources.push('old-system');
-  return {
-    count: merged.booked.length,
-    bookedAppointments: merged.booked.slice(0, 20),
-    happeningCount: merged.happening.length,
-    // rawCount keeps its Nov 11 monitoring meaning: old-system events
-    // returned BEFORE any filter.
-    rawCount: raw.length,
-    hlHappeningCount: hlHappening.length,
-    appointments: merged.happening.slice(0, 10),
-    bookedSource: sources.join('+') || 'none',
-    // Only a total outage is a feed error; one half down is named in
-    // bookedSource, not a red banner over real numbers.
-    error: sources.length ? null : (ccError || hlError || 'no appointment source answered'),
-    sourceErrors: { commandCenter: ccError, oldSystem: hlError },
-  };
 }
 
 // Stage ID -> stage name map, from the pipelines endpoint.
@@ -481,42 +373,13 @@ async function getStageMap(ctx) {
 // never retried: doubling it would blow the function budget, and
 // the caller still gets the honest null + partial flag.
 const SEARCH_RETRY_FAST_MS = 5000;
-// Dec 10, 2026 evening — the retry above swallowed the error BEFORE
-// looking at it (callers passed .catch(() => null)), so a 429 was
-// retried 600 ms later, INSIDE HighLevel's 10 s burst window — the
-// exact Dec 3 lesson withOne429Retry already documents — and every
-// remaining page / phone lookup kept firing into the same window.
-// Now the error reaches here: a 429 is a HARD STOP for this
-// invocation (ctx._hlRateLimited — no retry, no further search pages,
-// no enrichment calls; in-flight calls may finish), the Retry-After
-// HighLevel named is kept for the payload, and only a fast NON-429
-// failure gets the one 600 ms retry.
-function noteHl429(ctx, e) {
-  if (!isHl429(e)) return false;
-  if (ctx) {
-    ctx._hlRateLimited = true;
-    if (Number.isFinite(e && e.retryAfterMs)) ctx._hlRetryAfterMs = e.retryAfterMs;
-  }
-  return true;
-}
-async function searchPageWithRetry(run, ctx) {
-  if (ctx && ctx._hlRateLimited) return null;
+async function searchPageWithRetry(run) {
   const started = Date.now();
-  try {
-    const first = await run();
-    if (first) return first;
-  } catch (e) {
-    if (noteHl429(ctx, e)) return null; // never retry inside the window
-  }
+  const first = await run();
+  if (first) return first;
   if (Date.now() - started > SEARCH_RETRY_FAST_MS) return null;
   await new Promise((resolve) => setTimeout(resolve, 600));
-  if (ctx && ctx._hlRateLimited) return null;
-  try {
-    return (await run()) || null;
-  } catch (e) {
-    noteHl429(ctx, e);
-    return null;
-  }
+  return run();
 }
 
 // One page of /opportunities/search. `page` is 0-indexed (HL schema
@@ -526,7 +389,7 @@ async function searchOppsPage(ctx, page) {
     locationId: ctx.locationId,
     limit: OPP_PAGE_SIZE,
     page,
-  }, HL_VERSION_OPPORTUNITIES, ctx && ctx.token), ctx);
+  }, HL_VERSION_OPPORTUNITIES, ctx && ctx.token).catch(() => null));
 }
 
 // Get opportunities grouped by stage — PAGINATED past the 100 cap.
@@ -569,12 +432,8 @@ async function getOpportunities(ctx) {
       ? Math.min(Math.ceil(total / OPP_PAGE_SIZE), MAX_OPP_PAGES)
       : 1;
     if (pageCount > 1) {
-      // At most SEARCH_PAGE_CONCURRENCY wide (Dec 10, 2026 — 429 storm):
-      // same pages, same counts, no 9-wide burst into the 100/10s cap.
-      const rest = await mapWithConcurrency(
-        Array.from({ length: pageCount - 1 }, (_, i) => i + 1),
-        SEARCH_PAGE_CONCURRENCY,
-        (pg) => searchOppsPage(ctx, pg)
+      const rest = await Promise.all(
+        Array.from({ length: pageCount - 1 }, (_, i) => searchOppsPage(ctx, i + 1))
       );
       for (const pg of rest) {
         if (!pg) { pagesFailed += 1; continue; }
@@ -647,9 +506,9 @@ async function getOpportunities(ctx) {
       ? pagesFailed + ' opportunity page(s) failed to load — fetched count is partial'
       : null;
     const error = [stageError, pageError].filter(Boolean).join('; ') || null;
-    return { underContract, newLeads, closed, total: oppsTotal, fetched: opps.length, capped, error, lost, unclassified, pagesFailed, rateLimited: !!(ctx && ctx._hlRateLimited) };
+    return { underContract, newLeads, closed, total: oppsTotal, fetched: opps.length, capped, error, lost, unclassified, pagesFailed };
   } catch (e) {
-    return { underContract: [], newLeads: [], closed: [], total: 0, fetched: 0, capped: false, error: String(e).slice(0, 100), lost: 0, unclassified: 0, pagesFailed: 0, rateLimited: !!(ctx && ctx._hlRateLimited) };
+    return { underContract: [], newLeads: [], closed: [], total: 0, fetched: 0, capped: false, error: String(e).slice(0, 100), lost: 0, unclassified: 0, pagesFailed: 0 };
   }
 }
 
@@ -761,10 +620,8 @@ async function pageThrough(fetchPage, maxPages) {
     ? Math.min(Math.ceil(total / OPP_PAGE_SIZE), maxPages)
     : 1;
   if (pageCount > 1) {
-    const rest = await mapWithConcurrency(
-      Array.from({ length: pageCount - 1 }, (_, i) => i + 1),
-      SEARCH_PAGE_CONCURRENCY,
-      (pg) => fetchPage(pg)
+    const rest = await Promise.all(
+      Array.from({ length: pageCount - 1 }, (_, i) => fetchPage(i + 1))
     );
     for (const pg of rest) {
       rows = rows.concat((pg && (pg.opportunities || pg.data)) || []);
@@ -795,7 +652,7 @@ async function searchOppsPageFiltered(ctx, pipelineId, page) {
     limit: OPP_PAGE_SIZE,
     page,
     filters: [{ field: 'pipeline_id', operator: 'eq', value: pipelineId }],
-  }, HL_VERSION_OPPORTUNITIES, ctx && ctx.token), ctx);
+  }, HL_VERSION_OPPORTUNITIES, ctx && ctx.token).catch(() => null));
 }
 
 // Contact-read cache (Dec 3, 2026 — HL 429 fix): enrichHotLeads
@@ -815,20 +672,15 @@ async function searchOppsPageFiltered(ctx, pipelineId, page) {
 const CONTACT_READ_TTL_MS = 300000;
 const CONTACT_READ_CACHE_MAX = 2000;
 let contactReadCache = new Map(); // contactId -> { at, contact }
-async function getContactRecord(contactId, token, ctx) {
+async function getContactRecord(contactId, token) {
   if (!contactId) return null;
   const key = String(contactId);
   const hit = contactReadCache.get(key);
   if (hit && (Date.now() - hit.at) < CONTACT_READ_TTL_MS) return hit.contact;
-  // Dec 10, 2026: enrichment is the biggest call count in the pull
-  // (up to 200 phones / 100 hot leads). Once this invocation has seen
-  // a 429, no further contact reads fire — cached contacts above still
-  // serve, the rest render without a phone/score, labelled partial.
-  if (ctx && ctx._hlRateLimited) return null;
   let data = null;
   try {
-    data = await hlFetch(`/contacts/${key}`, 'GET', null, HL_VERSION_OPPORTUNITIES, token);
-  } catch (e) { noteHl429(ctx, e); data = null; }
+    data = await hlFetch(`/contacts/${key}`, 'GET', null, HL_VERSION_OPPORTUNITIES, token).catch(() => null);
+  } catch (e) { data = null; }
   const c = (data && (data.contact || data)) || null;
   if (c) {
     if (contactReadCache.size >= CONTACT_READ_CACHE_MAX) contactReadCache.clear();
@@ -841,9 +693,9 @@ async function getContactRecord(contactId, token, ctx) {
 // on any failure so the row still renders without a phone (labelled
 // on the page). The search response carries contactId only, never a
 // phone, so there is no cheaper source.
-async function getContactPhone(contactId, token, ctx) {
+async function getContactPhone(contactId, token) {
   if (!contactId) return '';
-  const c = await getContactRecord(contactId, token, ctx);
+  const c = await getContactRecord(contactId, token);
   return (c && c.phone) ? String(c.phone) : '';
 }
 
@@ -1010,13 +862,11 @@ async function getFullOpportunities(ctx, onlyPipelineId) {
       for (let i = 0; i < extra; i++) jobs.push({ item, page: nextPage + i });
       spent += extra;
     }
-    // At most SEARCH_PAGE_CONCURRENCY wide (Dec 10, 2026 — 429 storm);
-    // a 429 mid-pull turns the remaining jobs into no-call nulls via
-    // searchPageWithRetry, so the slice is honestly partial instead
-    // of the window being hammered page after page.
-    const pages = await mapWithConcurrency(jobs, SEARCH_PAGE_CONCURRENCY, ({ item, page }) =>
-      searchOppsPageFiltered(ctx, item.p.id, page).catch(() => null)
-        .then((pg) => ({ item, pg }))
+    const pages = await Promise.all(
+      jobs.map(({ item, page }) =>
+        searchOppsPageFiltered(ctx, item.p.id, page).catch(() => null)
+          .then((pg) => ({ item, pg }))
+      )
     );
     // A null phase-2 page is a FAILED page, not an empty one: the old
     // code concatenated nothing and said nothing, so a dead page
@@ -1120,7 +970,7 @@ async function getFullOpportunities(ctx, onlyPipelineId) {
       budgetTimer = setTimeout(() => resolve('budget'), PHONE_ENRICH_BUDGET_MS);
     });
     const work = mapWithConcurrency(toEnrich, PHONE_ENRICH_CONCURRENCY, async (o) => {
-      o.contactPhone = await getContactPhone(o.contactId, ctx && ctx.token, ctx);
+      o.contactPhone = await getContactPhone(o.contactId, ctx && ctx.token);
     }).then(() => 'done');
     const outcome = await Promise.race([work, budget]);
     if (outcome === 'budget') phonesPartial = true;
@@ -1139,8 +989,6 @@ async function getFullOpportunities(ctx, onlyPipelineId) {
     unmatchedFetched,
     duplicatesRemoved,
     partial,
-    rateLimited: !!(ctx && ctx._hlRateLimited),
-    retryAfterMs: (ctx && Number.isFinite(ctx._hlRetryAfterMs)) ? ctx._hlRetryAfterMs : null,
     pageFailures: phase2Failures,
     phonesEnriched,
     phonesTotal: withContact.length,
@@ -1219,16 +1067,16 @@ const HOT_TRIGGER_PATTERNS = [
 ];
 
 function isHotTrigger(tagText) {
-  if (/foreclosure/i.test(tagText) && !/pre.?foreclosure/i.test(tagText)) {
-    return 'foreclosure';
-  }
+  const tags = Array.isArray(tagText) ? liveTags(tagText) : liveTags(String(tagText || '').split('|'));
+  if (tags.some((x) => /foreclosure/i.test(x) && !/pre.?foreclosure/i.test(x))) return 'foreclosure';
   for (const [re, label] of HOT_TRIGGER_PATTERNS) {
-    if (re.test(tagText)) return label;
+    if (tags.some((x) => re.test(x))) return label;
   }
   return null;
 }
 
 function scoreLabel(score) {
+  score = Number(score); if (!Number.isFinite(score)) return 'COLD';
   return score >= 75 ? 'LAYUP' : score >= 55 ? 'HOT' : score >= 35 ? 'WARM' : score >= 15 ? 'COOL' : 'COLD';
 }
 
@@ -1280,13 +1128,13 @@ function valuesFromCustomFields(cfs) {
 
 // Best-effort contact read for one lead. Never throws — returns null on
 // any failure so the lead still scores from stage + recency alone.
-async function getContactTags(contactId, token, ctx) {
+async function getContactTags(contactId, token) {
   if (!contactId) return null;
   try {
     // Shared contact-read cache (Dec 3, 2026 — HL 429 fix): the same
     // GET /contacts/{id} getContactPhone fires, one call per contact
     // per 5 min instead of one per overview per path.
-    const c = await getContactRecord(contactId, token, ctx);
+    const c = await getContactRecord(contactId, token);
     if (!c) return null;
     const tags = Array.isArray(c.tags) ? c.tags.map((t) => String(t)) : [];
     // Custom fields carry the weekly-pull stack data when present
@@ -1305,19 +1153,24 @@ async function getContactTags(contactId, token, ctx) {
   }
 }
 
+function tagNegated(tag) {
+  return /(^|[\s_-])(no|not|never|none|removed|cleared|resolved|inactive|opt.?out|dnc|do.?not)([\s_-]|$)/i.test(String(tag || ''));
+}
+function liveTags(tags) { return (Array.isArray(tags) ? tags : []).map(String).filter((x) => !tagNegated(x)); }
 function crmScoreFor(lead, contact) {
   let distress = 0;
-  const tags = (contact && contact.tags) || [];
-  const tagText = tags.join(' ').toLowerCase();
+  const tags = liveTags(contact && contact.tags);
+  const tagText = tags.join(' | ').toLowerCase();
   let distressTagCount = 0;
   for (const [re, pts] of DISTRESS_TAG_POINTS) {
-    if (re.test(tagText)) { distress += pts; distressTagCount++; }
+    if (tags.some((x) => re.test(x))) { distress += pts; distressTagCount++; }
   }
   // Stacking: 2+ distress signals = real motivation.
   if (distressTagCount >= 2) distress += 10;
   else if (distressTagCount === 1) distress += 4;
   // Stack Count custom field, when the weekly pull set it.
-  const stackN = contact && contact.cfByName ? parseInt(String(contact.cfByName['stack count'] || '').replace(/\D/g, ''), 10) : NaN;
+  const stackRaw = contact && contact.cfByName ? String(contact.cfByName['stack count'] || '').trim() : '';
+  const stackN = /^\d{1,2}$/.test(stackRaw) ? parseInt(stackRaw, 10) : NaN; /* '2 of 5'/'-2' is not a stack count */
   if (Number.isFinite(stackN)) {
     if (stackN >= 3) distress += 12;
     else if (stackN === 2) distress += 8;
@@ -1329,25 +1182,25 @@ function crmScoreFor(lead, contact) {
   else if (stage.includes('contacted') || stage.includes('qualified')) distress += 5;
   // Recency: fresh leads are hotter.
   const createdMs = lead.createdAt ? new Date(lead.createdAt).getTime() : 0;
-  if (createdMs && Date.now() - createdMs <= 48 * 3600 * 1000) distress += 5;
+  if (createdMs && createdMs <= Date.now() && Date.now() - createdMs <= 48 * 3600 * 1000) distress += 5;
   distress = Math.min(45, distress);
   // KB-10 warning signs: small distress nudge + surfaced for the card.
   const warnings = [];
   for (const [re, label] of WARNING_SIGNS) {
-    if (re.test(tagText) && !warnings.includes(label)) warnings.push(label);
+    if (tags.some((x) => re.test(x)) && !warnings.includes(label)) warnings.push(label);
   }
   if (warnings.length) distress = Math.min(45, distress + 3 * warnings.length);
   // Equity: unmeasured from CRM alone — 0, and the card says so.
   const equity = 0;
   // Ownership: absentee tag only.
   let own = 0;
-  if (/absentee/i.test(tagText)) own += 8;
+  if (tags.some((x) => /absentee/i.test(x))) own += 8;
   own = Math.min(20, own);
   let score = Math.max(0, Math.min(100, distress + equity + own));
   // KB-10 instant-HOT: a deadline or a seller who wants out now floors
   // the score at HOT (55) — the lead's real signals can still lift it
   // higher, but it never reads below HOT.
-  const hotTrigger = isHotTrigger(tagText);
+  const hotTrigger = isHotTrigger(tags);
   const instantHot = hotTrigger !== null;
   if (instantHot) score = Math.max(score, 55);
   return {
@@ -1372,7 +1225,7 @@ function cheapScoreFor(lead) {
   if (stage.includes('appointment')) distress += 10;
   else if (stage.includes('contacted') || stage.includes('qualified')) distress += 5;
   const createdMs = lead.createdAt ? new Date(lead.createdAt).getTime() : 0;
-  if (createdMs && Date.now() - createdMs <= 48 * 3600 * 1000) distress += 5;
+  if (createdMs && createdMs <= Date.now() && Date.now() - createdMs <= 48 * 3600 * 1000) distress += 5;
   distress = Math.min(45, distress);
   return { score: distress, label: scoreLabel(distress), parts: { distress, equity: 0, own: 0 }, source: 'crm-cheap' };
 }
@@ -1434,7 +1287,7 @@ async function enrichHotLeads(newLeads, ctx) {
   ranked.sort((a, b) => (b.cheap.score || 0) - (a.cheap.score || 0));
   const toEnrich = ranked.slice(0, ENRICH_LEADS_MAX);
   await mapWithConcurrency(toEnrich, ENRICH_CONCURRENCY, async ({ lead }) => {
-    const contact = await getContactTags(lead.contactId, token, ctx);
+    const contact = await getContactTags(lead.contactId, token);
     applyCrmScore(lead, contact, crmScoreFor(lead, contact));
   });
   for (const { lead, cheap } of ranked.slice(ENRICH_LEADS_MAX)) {
@@ -1599,7 +1452,7 @@ exports._test = {
   crmScoreFor, scoreLabel, isHotTrigger, parseMoneyValue, valuesFromCustomFields,
   normalizeCustomFieldDefs, normalizeDndSettings, normalizeContactLookup,
   enrichHotLeads, cheapScoreFor, mapWithConcurrency,
-  bookedTodayWindowMs, filterBookedTodayEvents, mergeBookedToday, getBookedToday,
+  bookedTodayWindowMs, filterBookedTodayEvents,
   getStageMap, searchOppsPage, getOpportunities, getSellerReplies,
   normalizePipelineList, stageDetailMap, normalizeFullOpp,
   getPipelineList, pageThrough, searchOppsPageFiltered, getContactPhone,
@@ -1614,9 +1467,9 @@ exports._test = {
   // existing suites (cc-pipeline-board-test resetCaches) keep working.
   clearStageMapCache: () => { pipelineListCache = null; },
   clearPipelineListCache: () => { pipelineListCache = null; },
-  clearFullOppsCache: () => { fullOppsCacheMem = null; fullOppsLastGoodMem = null; fullOppsPartialCacheMem = null; fullOppsInflight.clear(); },
+  clearFullOppsCache: () => { fullOppsCacheMem = null; },
   clearContactReadCache: () => { contactReadCache.clear(); },
-  withOne429Retry, retryWaitMs, retryAfterMsFrom, searchPageWithRetry, noteHl429,
+  withOne429Retry, retryWaitMs, retryAfterMsFrom,
 };
 
 // In-memory overview cache (120s): the home page refreshes every
@@ -1638,24 +1491,7 @@ const OVERVIEW_CACHE_TTL_MS = 120000;
 // same shape as the overview cache; the full pull is the expensive
 // one (up to 20 search pages + phone lookups), so the second load
 // inside 120s must not re-hit HL.
-let fullOppsCacheMem = null;
-// Dec 10, 2026 evening — last-good + short partial cache + in-flight
-// dedupe for the full pull. The Dec 10 "never cache a partial" rule
-// stopped a flaky slice poisoning 120 s, but it also meant EVERY load
-// during a 429 window re-fired the whole ~220-call pull (KPI even
-// auto-retried 1.2 s later), keeping the window saturated. Now: a
-// partial pull serves the last GOOD slice (<=30 min old, labelled
-// stale with its real fetchedAt) when one exists on this instance;
-// with no last good, the partial itself is cached 60 s so refreshes
-// stop re-bursting; and concurrent identical pulls on one instance
-// share a single invocation. In-memory only — a cold instance has no
-// last good and pulls live, honestly labelled. A stage move clears
-// all three so a moved deal never renders from a stale slice.
-let fullOppsLastGoodMem = null; // { key, body, at }
-let fullOppsPartialCacheMem = null; // { key, body, at }
-const fullOppsInflight = new Map(); // cacheKey -> Promise<body>
-const FULL_OPPS_PARTIAL_TTL_MS = 60000;
-const FULL_OPPS_LAST_GOOD_TTL_MS = 1800000; // { key, body, at }
+let fullOppsCacheMem = null; // { key, body, at }
 // oppCounts cache (120s, keyed per client) — the totals read is cheap
 // but the overview + pipeline board + KPI snapshot all ask for it.
 let oppCountsCacheMem = null; // { key, body, at }
@@ -1692,7 +1528,7 @@ exports.handler = async (event) => {
       }
       const [replies, booked, opps, counts] = await Promise.all([
         getSellerReplies(ctx),
-        getBookedToday(ctx, event),
+        getBookedToday(ctx),
         getOpportunities(ctx),
         // ONE totals source (Nov 28, 2026): oppCounts reads the global
         // total + per-pipeline totals in ~1-2s. totalOpps below comes
@@ -1750,9 +1586,6 @@ exports.handler = async (event) => {
         sellerReplies: replies.count,
         recentReplies: replies.recent,
         bookedToday: booked.count,
-        bookedTodayAppointments: booked.bookedAppointments || [],
-        happeningToday: booked.happeningCount != null ? booked.happeningCount : (booked.appointments || []).length,
-        bookedSource: booked.bookedSource || null,
         bookedRawCount: booked.rawCount || 0,
         todayAppointments: booked.appointments,
         underContract: opps.underContract.length,
@@ -1784,9 +1617,6 @@ exports.handler = async (event) => {
         // Per-source errors (null when fine) so a silent zero is never
         // mistaken for "nothing happening" again.
         errors: { replies: replies.error || null, booked: booked.error || null, opps: opps.error || null },
-        // Dec 10, 2026: the old system rate-limited this pull — clients
-        // say so calmly and do NOT auto-retry into the same window.
-        rateLimited: !!ctx._hlRateLimited,
         // fetchedAt is built from Date.now() (not `new Date()`) so a
         // mocked clock moves it too — the health-check suite simulates
         // 9:30 PM by stubbing Date.now, and `new Date()` ignores that
@@ -1840,53 +1670,21 @@ exports.handler = async (event) => {
       if (fullOppsCacheMem && fullOppsCacheMem.key === cacheKey && (Date.now() - fullOppsCacheMem.at) < OVERVIEW_CACHE_TTL_MS) {
         return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ ...fullOppsCacheMem.body, cached: true }) };
       }
-      if (fullOppsPartialCacheMem && fullOppsPartialCacheMem.key === cacheKey && (Date.now() - fullOppsPartialCacheMem.at) < FULL_OPPS_PARTIAL_TTL_MS) {
-        return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ ...fullOppsPartialCacheMem.body, cached: true }) };
-      }
-      // One live pull per cache key per instance (Dec 10, 2026): the KPI
-      // page and the Pipeline board asking at once used to fire two
-      // full pulls into the same rate-limit window.
-      let pull = fullOppsInflight.get(cacheKey);
-      if (!pull) {
-        pull = (async () => {
-          const full = await getFullOpportunities(ctx, onlyPipeline);
-          const body = {
-            ok: true,
-            ...full,
-            fetchedAt: new Date(Date.now()).toISOString(),
-            cached: false,
-          };
-          const isPartialBody = !!(full.partial || (full.errors && (full.errors.opps || full.errors.pipelines)));
-          if (!isPartialBody) {
-            fullOppsCacheMem = { key: cacheKey, body, at: Date.now() };
-            fullOppsLastGoodMem = { key: cacheKey, body, at: Date.now() };
-            if (fullOppsPartialCacheMem && fullOppsPartialCacheMem.key === cacheKey) fullOppsPartialCacheMem = null;
-            return body;
-          }
-          // Partial / rate-limited: last good slice wins when this
-          // instance has one (labelled stale, real fetchedAt kept —
-          // never passed off as fresh); otherwise the honest partial.
-          // Either way the answer is cached 60 s (see the cache note
-          // above) so the next refresh does not re-burst the window.
-          let served = body;
-          if (fullOppsLastGoodMem && fullOppsLastGoodMem.key === cacheKey
-              && (Date.now() - fullOppsLastGoodMem.at) < FULL_OPPS_LAST_GOOD_TTL_MS) {
-            served = {
-              ...fullOppsLastGoodMem.body,
-              cached: true,
-              stale: true,
-              staleReason: full.rateLimited ? 'old-system rate limit' : 'partial old-system feed',
-              rateLimited: !!full.rateLimited,
-            };
-          }
-          fullOppsPartialCacheMem = { key: cacheKey, body: served, at: Date.now() };
-          return served;
-        })();
-        fullOppsInflight.set(cacheKey, pull);
-        const drop = () => { if (fullOppsInflight.get(cacheKey) === pull) fullOppsInflight.delete(cacheKey); };
-        pull.then(drop, drop);
-      }
-      const body = await pull;
+      const full = await getFullOpportunities(ctx, onlyPipeline);
+      const body = {
+        ok: true,
+        ...full,
+        fetchedAt: new Date(Date.now()).toISOString(),
+        cached: false,
+      };
+      // Dec 10, 2026 — never cache a partial / errored slice: the old
+      // code cached whatever came back, so one flaky HighLevel page
+      // poisoned the next 120s of loads and Troy read "couldn't load"
+      // until the cache aged out. A partial body is still returned
+      // (clients render it labelled), but the next refresh retries
+      // the live pull instead of re-serving the failed slice.
+      const isPartialBody = !!(full.partial || (full.errors && (full.errors.opps || full.errors.pipelines)));
+      if (!isPartialBody) fullOppsCacheMem = { key: cacheKey, body, at: Date.now() };
       return {
         statusCode: 200,
         headers: corsHeaders,
@@ -1929,8 +1727,6 @@ exports.handler = async (event) => {
         ctx.token
       );
       fullOppsCacheMem = null;
-      fullOppsLastGoodMem = null; // a moved deal must never render from a stale slice
-      fullOppsPartialCacheMem = null;
       return {
         statusCode: 200,
         headers: corsHeaders,

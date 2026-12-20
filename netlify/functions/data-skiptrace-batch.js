@@ -356,8 +356,12 @@ exports.handler = async (event) => {
       const body = parseBody(event);
       if (!body) return bad('Request body must be JSON.');
       const action = String(body.action || '');
-      if (action === 'start') return await actionStart(s, event, body);
-      if (action === 'resume') return await actionResume(s, event, body);
+      /* HARD-DISABLED spend (sweep E, Dec 20, 2026): banned paid-credit
+         pool. start/resume refused; GET status/results above still read
+         existing job data — nothing deleted, zero new spend. Skip
+         tracing runs through the Core 60K trace only. */
+      if (action === 'start' || action === 'resume')
+        return json(200, { ok: false, disabled: true, error: 'paid_api_disabled', message: 'Paid API batch skip trace is disconnected. Existing results remain readable.' });
       return bad("Unknown action. Use {action:'start'|'resume'}.");
     }
     return bad('Use GET for status/results, POST for start/resume.');

@@ -39,7 +39,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-20.0033-canonical-audit-r7';
+window.CC_BUILD_STAMP = '2026-12-20.final-elite';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -931,7 +931,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0033-canonical-audit-r7</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.final-elite</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -1525,8 +1525,8 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
              existing in-system endpoint serves the GIS pools to this page,
              so nothing here fakes a search over them. -->
         <div class="card" style="margin-bottom:14px;border:1px solid var(--accent)">
-          <div style="font-weight:800;font-size:15px;margin-bottom:6px">🏛️ Leads now come county-direct — no search needed here</div>
-          <p style="color:var(--muted);font-size:13px;margin:0;line-height:1.6">You don't need to search for leads here anymore. Indianapolis, Carolina, and Birmingham fill up on their own every day from county records and code-violation lists, with phone numbers already attached. The sellers land in Contacts and Conversations, screened and ready to work. The list below just shows the kinds of houses we go after.</p>
+          <div style="font-weight:800;font-size:15px;margin-bottom:6px">🏛️ Search off here — leads stocked automatically, no dead button to press</div>
+          <p style="color:var(--muted);font-size:13px;margin:0;line-height:1.6">This page's old paid search feed is disabled for good: the banned API credit pool is never used, and the 60K plan runs in-app only (it has no search button here). Indianapolis, Carolina, Birmingham, and Jacksonville fill up on their own every day from county records and code-violation lists, with phone numbers already attached. The sellers land in Contacts and Conversations, screened and ready to work. Everything below is disabled on purpose — it just shows the kinds of houses we go after; there is no fake count and nothing to click.</p>
         </div>
         <div class="card" style="margin-bottom:14px">
           <p style="color:var(--muted);font-size:13px;margin-bottom:12px">These are the kinds of houses we pull for you — code violations first, then the rest.</p>
@@ -1578,7 +1578,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
             <button class="btn primary" id="lbSearchBtn" disabled title="Leads arrive on their own — nothing to search here.">🏛️ Search retired — leads stocked automatically</button>
-            <span style="font-size:11px;color:var(--muted)">Nothing to pay for here.</span>
+            <span style="font-size:11px;color:var(--muted)">Disabled feed — banned API credits never spent; 60K in-app only. Nothing to pay for here.</span>
           </div>
           <div id="lbStatus" style="margin-top:12px;font-size:13px"></div>
         </div>
@@ -2945,7 +2945,7 @@ function lbUpdateRecipePreview(){
   if(!el) return;
   const keys = lbArmedRecipes();
   if(!keys.length){
-    el.textContent = 'No recipe armed — arm one above, or stack the manual filters below. Either way it runs as ONE search, same as a manual build.';
+    el.textContent = 'Shown so you can see what we pull — the leads arrive on their own. No search runs here.';
     return;
   }
   const names = lbRecipeSignals(keys).join(' + ');
@@ -2970,7 +2970,7 @@ document.addEventListener('click', function(e){
   const t = e.target;
   if(!t || !t.closest) return;
   const chip = t.closest('.lb-chip');
-  if(chip){ chip.classList.toggle('active'); return; }
+  if(chip){ if(!chip.disabled) chip.classList.toggle('active'); return; }
   const rb = t.closest('.lb-recipe');
   if(rb && !rb.disabled){ rb.classList.toggle('active'); lbSyncRecipeChips(); lbUpdateRecipePreview(); }
 });
@@ -3470,6 +3470,7 @@ function truliaLinkHtml(addr, lat, lng, opts){
   return '<a class="img-view-link secondary disabled" data-trulia-addr="' + esc(addr) + '" aria-disabled="true" title="No verified Trulia house page for this address yet">🏠 Trulia — no house page found</a>';
 }
 function viewLinksHtml(addr, lat, lng, opts){
+  opts = opts || {};
   return '<span class="img-view-actions" style="display:inline-flex;gap:6px;flex-wrap:wrap">'
     + flyLinkHtml(addr, lat, lng, opts)
     + aerialLinkHtml(addr, lat, lng, opts)
@@ -3952,6 +3953,14 @@ function stampLeadCompCount(){
   if(!l) return;
   const tabAddr = (document.getElementById('compListAddr')||{}).value || '';
   if(!tabAddr || compLeadFacts.address !== tabAddr) return;
+  /* Wrong-house guard (Dec 20): the lead's OWN address must be the
+     house on the tab — a restored snapshot / switched subject whose
+     compLeadId points at a different lead must never stamp this
+     house's comps (count or canonical ARV) onto that lead. */
+  var leadAddr = [l.address, l.city, l.state, l.zip].filter(Boolean).join(', ');
+  if(leadAddr && typeof bmAddrMatch === 'function' && !bmAddrMatch(leadAddr, tabAddr)) return;
+  if(typeof compLoadedAddr !== 'undefined' && compLoadedAddr
+     && typeof bmAddrMatch === 'function' && !bmAddrMatch(compLoadedAddr, tabAddr)) return;
   /* 0033-r2 B2: verifiedCompCount counts ONLY evidence-verified
      selected/picked sales (audit recount). Stampable flags, Troy
      toggling any 3 picks, and legacy counts assert nothing. */
@@ -5329,20 +5338,54 @@ function bmNormAddr(a){ return String(a || '').toLowerCase().replace(/[^a-z0-9]/
    the deal/room stores street + city/state/zip separately — full-string
    compare never matched and the composer claimed no room existed.
    Key = house number + street name/type tokens only, suffixes folded. */
-function bmStreetKey(a){
+function bmParseAddr(a){
   var t = String(a || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
-  var suf = { street:'st', avenue:'ave', boulevard:'blvd', drive:'dr', road:'rd', lane:'ln', court:'ct', place:'pl', north:'n', south:'s', east:'e', west:'w' };
-  var types = { st:1, ave:1, blvd:1, dr:1, rd:1, ln:1, ct:1, pl:1, way:1, ter:1, hwy:1, pkwy:1 };
+  var zip = '';
+  t = t.filter(function (w) { if (/^\d{5}$/.test(w) && !zip) { zip = w; return false; } return true; });
+  var full = { 'north carolina':'nc','south carolina':'sc','north dakota':'nd','south dakota':'sd','west virginia':'wv','new york':'ny','new jersey':'nj','new mexico':'nm','new hampshire':'nh','rhode island':'ri','district of columbia':'dc' };
+  var names = { alabama:'al',alaska:'ak',arizona:'az',arkansas:'ar',california:'ca',colorado:'co',connecticut:'ct',delaware:'de',florida:'fl',georgia:'ga',hawaii:'hi',idaho:'id',illinois:'il',indiana:'in',iowa:'ia',kansas:'ks',kentucky:'ky',louisiana:'la',maine:'me',maryland:'md',massachusetts:'ma',michigan:'mi',minnesota:'mn',mississippi:'ms',missouri:'mo',montana:'mt',nebraska:'ne',nevada:'nv',ohio:'oh',oklahoma:'ok',oregon:'or',pennsylvania:'pa',tennessee:'tn',texas:'tx',utah:'ut',vermont:'vt',virginia:'va',washington:'wa',wisconsin:'wi',wyoming:'wy' };
+  var abbr = { al:1,ak:1,az:1,ar:1,ca:1,co:1,ct:1,de:1,dc:1,fl:1,ga:1,hi:1,id:1,il:1,in:1,ia:1,ks:1,ky:1,la:1,me:1,md:1,ma:1,mi:1,mn:1,ms:1,mo:1,mt:1,ne:1,nv:1,nh:1,nj:1,nm:1,ny:1,nc:1,nd:1,oh:1,ok:1,or:1,pa:1,ri:1,sc:1,sd:1,tn:1,tx:1,ut:1,vt:1,va:1,wa:1,wv:1,wi:1,wy:1 };
+  var state = '';
+  /* Trailing state only (full name first, so "north carolina" never
+     folds north->n into the street core — Dec 20 buyer-text fix). */
+  for (var n = 3; n >= 2 && !state; n--) {
+    var tail = t.slice(-n).join(' ');
+    if (full[tail]) { state = full[tail]; t = t.slice(0, -n); }
+  }
+  if (!state && t.length > 2) {
+    var last = t[t.length - 1];
+    if (names[last]) { state = names[last]; t = t.slice(0, -1); }
+    else if (abbr[last]) { state = last; t = t.slice(0, -1); }
+  }
+  var suf = { street:'st', avenue:'ave', boulevard:'blvd', drive:'dr', road:'rd', lane:'ln', court:'ct', place:'pl', circle:'cir', terrace:'ter', trail:'trl', parkway:'pkwy', highway:'hwy', north:'n', south:'s', east:'e', west:'w', northeast:'ne', northwest:'nw', southeast:'se', southwest:'sw' };
+  var types = { st:1, ave:1, blvd:1, dr:1, rd:1, ln:1, ct:1, pl:1, way:1, ter:1, hwy:1, pkwy:1, cir:1, trl:1, sq:1, aly:1 };
   t = t.map(function (w) { return suf[w] || w; });
-  var out = [];
-  for (var i = 0; i < t.length; i++) { out.push(t[i]); if (types[t[i]] && out.length > 1) break; }
-  return out.join('');
+  var ti = -1;
+  for (var i = 2; i < t.length; i++) { if (types[t[i]]) { ti = i; break; } }
+  return { tokens: t, core: ti >= 0 ? t.slice(0, ti) : t, type: ti >= 0 ? t[ti] : '', state: state, zip: zip };
+}
+function bmStreetKey(a){
+  var p = bmParseAddr(a);
+  return p.core.join('') + p.type;
 }
 function bmAddrMatch(a, b){
   if (!a || !b) return false;
   if (bmNormAddr(a) === bmNormAddr(b)) return true;
-  var ka = bmStreetKey(a), kb = bmStreetKey(b);
-  return !!ka && ka === kb;
+  var pa = bmParseAddr(a), pb = bmParseAddr(b);
+  if (!pa.core.length || !pb.core.length) return false;
+  if (pa.zip && pb.zip && pa.zip !== pb.zip) return false;
+  if (pa.state && pb.state && pa.state !== pb.state) return false;
+  /* Both carry a street type: core + type must agree exactly
+     ("44th Ct" is not "44th St"). */
+  if (pa.type && pb.type) return pa.core.join('') === pb.core.join('') && pa.type === pb.type;
+  /* One side typed without a suffix ("2224 w 44th Jacksonville",
+     "123 main Greenville north carolina"): its tokens must start
+     with the other side's street core — trailing tokens are the
+     city. Direction/house/street tokens still must agree. */
+  var typed = pa.type ? pb : pa, other = pa.type ? pa : pb;
+  if (typed.core.length < other.core.length) return false;
+  for (var i = 0; i < other.core.length; i++) if (typed.core[i] !== other.core[i]) return false;
+  return true;
 }
 /* Deal for the composer, in order: the approved Buyer Blast for this
    address, the blast form's current deal, the newest matching blast in

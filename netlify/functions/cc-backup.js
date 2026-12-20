@@ -64,6 +64,13 @@ const INVENTORY=[
  ['cc-pipeline-poller','cache','Poller state — excluded'],
  ['cc-revival-nurture','important','Revival nurture state'],
  ['cc-trigger-links','important','Trigger links'],
+ ['cc-deal-stages','critical','Manual pipeline stage overrides'],
+ ['cc-calendar','important','Calendar records'],
+ ['cc-buyer-activity','important','Buyer activity log'],
+ ['cc-sop-kb','important','SOP knowledge base'],
+ ['cc-master-brain','important','Master Brain state'],
+ ['cc-market-intel','important','Market intelligence state'],
+ ['cc-dominance','important','National dominance state'],
 ];
 const PROTECTED=INVENTORY.filter(x=>x[1]!=='cache').map(x=>x[0]);
 
@@ -87,8 +94,11 @@ function decrypt(obj,key){
 const sha256=b=>crypto.createHash('sha256').update(b).digest('hex');
 
 async function readStoreRecords(store){
- const listed=await store.list();
- const blobsArr=(listed&&listed.blobs)||[];
+ // Follow list() cursors to the end (sweep E): a single list() page
+ // silently truncates large stores (cc-conversations / cc-enrollments),
+ // which would make a 'complete' backup quietly incomplete.
+ const keys=await listAllKeys(store,undefined);
+ const blobsArr=keys.map(key=>({key}));
  const records=[];
  for(let i=0;i<blobsArr.length;i+=10){
   const chunk=blobsArr.slice(i,i+10);
@@ -130,11 +140,11 @@ async function runBackup(getStore,key,opts){
  await getStore(VAULT).setJSON(manifestKey,manifest);
  // retention: drop day-folders older than RETENTION_DAYS
  try{
-  const listed=await getStore(VAULT).list({prefix:'backup/'});
+  const vaultKeys=await listAllKeys(getStore(VAULT),'backup/');
   const cutoff=new Date(Date.now()-RETENTION_DAYS*864e5).toISOString().slice(0,10);
-  for(const b of ((listed&&listed.blobs)||[])){
-   const day=(b.key.split('/')[1]||'');
-   if(day&&day<cutoff)await getStore(VAULT).delete(b.key);
+  for(const k of vaultKeys){
+   const day=(k.split('/')[1]||'');
+   if(day&&day<cutoff)await getStore(VAULT).delete(k);
   }
  }catch(e){}
  return run;
@@ -205,7 +215,8 @@ async function importChunk(getStore,body){
 async function listAllKeys(store,prefix){
  const keys=[];let cursor;
  do{
-  const res=await store.list(cursor?{prefix,cursor}:{prefix});
+  const opts={};if(prefix)opts.prefix=prefix;if(cursor)opts.cursor=cursor;
+  const res=await store.list(opts);
   for(const b of ((res&&res.blobs)||[]))keys.push(b.key);
   cursor=res&&res.cursor?res.cursor:null;
  }while(cursor);
@@ -314,8 +325,7 @@ async function restoreDrill(getStore,key,opts){
     if(offset<records.length&&over())return save();
    }
    // Verify: restored key count + payload checksum + sample content.
-   const listed=await target.list();
-   const restored=((listed&&listed.blobs)||[]).length;
+   const restored=(await listAllKeys(target,undefined)).length;
    let sampleOk=true;
    const idx=[...new Set([0,Math.floor(records.length/2),records.length-1].filter(i=>i>=0&&i<records.length))];
    for(const i of idx){

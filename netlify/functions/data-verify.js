@@ -1,3 +1,4 @@
+const ccAuth = require('./cc-auth');
 // data-verify.js — County sale cross-check for picked comps.
 // Verifies each comp's sold price/date against the county recorder's own
 // public data. Currently covers OHIO only (Cuyahoga County ArcGIS
@@ -130,6 +131,7 @@ async function verifyOne(comp, fallbackState) {
 
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 200, headers: corsHeaders, body: '' };
+  if (!ccAuth.isAdmin(event)) return { statusCode: 401, headers: corsHeaders, body: JSON.stringify({ error: 'Not signed in.' }) };
   if (event.httpMethod !== 'POST') return { statusCode: 405, headers: corsHeaders, body: JSON.stringify({ error: 'POST only' }) };
   let body = {};
   try { body = JSON.parse(event.body || '{}'); } catch (e) { body = {}; }

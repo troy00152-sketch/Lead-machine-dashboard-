@@ -195,7 +195,30 @@ function validateSigningDocument(input) {
   // included — clean paper to title, Fitness Lead Machine LLC only.
   if (/Direct Property Buyers|dpb-logo/i.test(text)) errors.push('Contracts must not carry Direct Property Buyers branding — clean paper to title.');
   if (kind && kind !== 'purchase') {
+    // Dec 20, 2026 elite sweep C: an unrecognised template name used
+    // to fall through as kind 'document' with NO legal lock, NO date
+    // rule and NO signer-shape check — renaming a purchase contract
+    // bypassed every guard. Unknown paper fails closed; a new state
+    // template must carry PURCHASE / ASSIGNMENT / ADDENDUM / NOTICE /
+    // DISCLOSURE in its name (templateKind) to inherit signing.
+    if (kind === 'document') errors.push('Unknown contract template — nothing was created. Use a recognised purchase, assignment, addendum, notice, or disclosure template.');
     if (!sellers.seller1) errors.push('Signer 1 name is required.');
+    // One-tap dates auto-fill server-side on every kind: a pre-printed
+    // calendar date on a signature Date line is the Jakob date-wall
+    // shape and blocks. Blank / (auto-filled on signing) lines pass.
+    if (/(?:^|\n)\s*Date:\s*(?:\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4})|Signature:[^\n]*\bDate:\s*(?:\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4})/im.test(text)) {
+      errors.push('Signature dates must auto-fill on signing — a pre-printed date on a Date line blocks the document.');
+    }
+    if (/565-7810|452-6497|troy00152|Burgundy Hill/i.test(text)) errors.push('Contracts must never carry Troy personal contact details.');
+    // Notice of assignment names the property to the seller: the
+    // legal-description hard lock applies exactly as purchase.
+    // (Ohio wholesaler disclosure is a standalone pre-contract
+    // disclosure with no property/legal slot by design — exempt.)
+    if (kind === 'notice') {
+      const legal = cleanStr(o.legalDescription, 1000);
+      if (!legal) errors.push('Legal description is required before a notice of assignment can be created or sent.');
+      else if (!text.includes(legal)) errors.push('Legal description is not rendered in the notice text.');
+    }
     if (text.length < 500) errors.push('The full rendered document text is required.');
     if (text.length > 120000) errors.push('The document text is too large.');
     if (/\$\$/.test(text)) errors.push('The document contains a "$$" money typo.');
@@ -240,6 +263,14 @@ function validateSigningDocument(input) {
       if (!/Paula Thomas/.test(text) || !/FITNESS LEAD MACHINE LLC/i.test(text)) errors.push('Assignor block must name Paula Thomas, Fitness Lead Machine LLC.');
       // Buyer never sees the seller contract price / fee split.
       if (/Contract Purchase Price \(Original Agreement\)|Assignment Fee Payable to Assignor/i.test(text)) errors.push('Assignment must not show the seller contract price or assignment fee split to the buyer.');
+      // Dec 20 sweep: the two exact phrases above were the whole
+      // privacy check — "Assignment fee: $3,000" / "Seller price:
+      // $37,000" sailed through to the buyer. Broader split shapes
+      // block too. Alabama assignment paper discloses its fee in
+      // its own statutory template and is exempt here by name.
+      if (!/ALABAMA/.test(templateName) && /(assignment fee|assignor'?s fee|our fee|profit)\s*[:\-]\s*\$|seller('s)? (contract )?price\s*[:\-]\s*\$|underlying contract price\s*[:\-]\s*\$/i.test(text)) {
+        errors.push('Assignment must not show the seller contract price or assignment fee split to the buyer.');
+      }
       // Dec 16, 2026 (Troy caught it on the Jakob draft): buyer
       // paper never discloses the seller name, and one-tap means
       // the assignee block is prefilled — no blank Entity/Printed
@@ -251,6 +282,8 @@ function validateSigningDocument(input) {
       if (sellers.seller1 && !text.includes(sellers.seller1)) errors.push('Assignee name is not rendered in the assignment text.');
       const sellerFull = [cleanStr(asg.first_name, 80), cleanStr(asg.last_name, 80)].filter(Boolean).join(' ');
       if (sellerFull && text.toLowerCase().includes(sellerFull.toLowerCase())) errors.push('Assignment must not disclose the seller name to the buyer.');
+      const sellerNamed = cleanStr(asg.seller_name || asg.sellerName || o.sellerNameForPrivacy, 160);
+      if (sellerNamed && text.toLowerCase().includes(sellerNamed.toLowerCase())) errors.push('Assignment must not disclose the seller name to the buyer.');
       if (/Entity \(if applicable\):\s*_+|Printed Name:\s*_+|Title:\s*_+/i.test(text)) errors.push('Assignment signature block must be prefilled for one-tap signing — no blank Entity/Printed Name/Title lines.');
       // Dec 16, 2026: an entered closing date is the assignment
       // deadline — never falsely attributed to the Original
@@ -838,8 +871,16 @@ async function createDocument(event, store, body, opts) {
   // rendered before any link can go out (hard lock, Dec 15, 2026).
   const readBack = await readDocByToken(store, token);
   if (!readBack || readBack.id !== doc.id) return { error: unavailable('Created document could not be read back — nothing was sent.') };
-  if ((doc.kind === 'assignment' || doc.kind === 'addendum') && (!doc.legalDescription || !String(readBack.contractText || '').includes(doc.legalDescription))) {
-    return { error: bad('Legal description is not rendered in the created ' + doc.kind + ' — blocked, nothing was sent.') };
+  if (doc.kind !== 'disclosure' && (!doc.legalDescription || !String(readBack.contractText || '').includes(doc.legalDescription))) {
+    // Purchase legal may render split around the APN parentheses;
+    // validation already proved every part rendered. Read-back
+    // accepts that same split shape, nothing looser.
+    const parts = String(doc.legalDescription || '').split(/[()]/).map((x) => x.trim()).filter((x) => x.length > 3);
+    const splitOk = doc.kind === 'purchase' && parts.length > 1 && parts.every((part) => String(readBack.contractText || '').includes(part));
+    if (!splitOk) {
+      try { if (store.delete) await store.delete(docKey(token)); } catch (e) { /* token never returned */ }
+      return { error: bad('Legal description is not rendered in the created ' + doc.kind + ' — blocked, nothing was sent.') };
+    }
   }
   if (doc.kind === 'addendum' && (!doc.apn || !String(readBack.contractText || '').includes(doc.apn))) {
     return { error: bad('Parcel ID / APN is not rendered in the created addendum — blocked, nothing was sent.') };
@@ -877,6 +918,10 @@ exports.handler = async (event) => {
   if (method === 'GET' && action === 'document') {
     const doc = await readDocByToken(store, qs.token || '');
     if (!doc) return json(404, { error: 'This signing link is not valid.' });
+    // Dec 20 sweep: a DRAFT is review paper, not sent paper — its
+    // token must never open or sign publicly (wrong-paper drafts
+    // awaiting delete were signable by anyone holding the link).
+    if (doc.draft === true) return json(410, { error: 'This document is a draft and has not been sent for signing.' });
     if (Date.parse(doc.expiresAt || '') < Date.now()) return json(410, { error: 'This signing link has expired. Ask for a fresh link.' });
     if (!doc.viewedAt) {
       doc.viewedAt = new Date().toISOString();
@@ -893,6 +938,7 @@ exports.handler = async (event) => {
     const token = String(body.token || '');
     const doc = await readDocByToken(store, token);
     if (!doc) return json(404, { error: 'This signing link is not valid.' });
+    if (doc.draft === true) return json(410, { error: 'This document is a draft and has not been sent for signing.' });
     if (Date.parse(doc.expiresAt || '') < Date.now()) return json(410, { error: 'This signing link has expired. Ask for a fresh link.' });
     const headers = event.headers || {};
     const result = applySignature(doc, Object.assign({}, body, {

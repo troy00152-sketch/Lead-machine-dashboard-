@@ -1,3 +1,4 @@
+const ccAuth = require('./cc-auth');
 // netlify/functions/cc-bot-alerts.js
 //
 // Shared bot-failure alerting (deep fix, Nov 30 2026): the watchdog
@@ -375,6 +376,7 @@ module.exports.handler = async (event) => {
   if (!event || event.httpMethod !== 'GET') {
     return { statusCode: 405, headers, body: JSON.stringify({ error: 'GET only' }) };
   }
+  if (!ccAuth.isAdmin(event)) return { statusCode: 401, headers, body: JSON.stringify({ error: 'Not signed in.' }) };
   let heartbeat = null;
   try {
     heartbeat = await readSweepHeartbeat(event);

@@ -67,13 +67,14 @@ function makeStore(event) {
   } catch (e) { /* best-effort */ }
   return blobs.getStore(ENROLL_STORE);
 }
+/* FAIL CLOSED (Dec 20, 2026 ELITE sweep F): a swallowed read error
+   read as "no existing record", and staging then OVERWROTE a live/
+   sealed enrollment with a staged stub — the exact resurrection the
+   dedupe rule exists to prevent. Missing key = null; error throws
+   -> 503, nothing staged. */
 async function readJson(s, key) {
-  try {
-    const v = await s.get(key, { type: 'json' });
-    return v && typeof v === 'object' ? v : null;
-  } catch (e) {
-    return null;
-  }
+  const v = await s.get(key, { type: 'json' });
+  return v && typeof v === 'object' ? v : null;
 }
 async function writeJson(s, key, obj) {
   await s.set(key, JSON.stringify(obj), { contentType: 'application/json' });

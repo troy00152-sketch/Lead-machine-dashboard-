@@ -157,6 +157,8 @@ const DAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 let workflows = [];
 let wfCounts = null; // cc-enroll-api counts byMarket, or null when the fetch fails
 let current = null; // effective definition open in the builder
+let loadListSeq = 0;
+const publishInFlight = new Set();
 
 function esc(s){
   return String(s == null ? '' : s)
@@ -332,6 +334,7 @@ function renderSkeleton(){
    counts failure alone leaves the rows unadorned (existing
    behavior) with a warning, never a blocked list. */
 async function loadList(){
+  const seq = ++loadListSeq;
   renderSkeleton();
   $('loadError').className = 'banner';
   $('loadError').textContent = '';
@@ -339,6 +342,7 @@ async function loadList(){
     api('cc-workflows-api?action=list'),
     api('cc-enroll-api?action=counts'),
   ]);
+  if (seq !== loadListSeq) return; // a newer load owns the list now
   if (settled[0].status === 'fulfilled') {
     workflows = (settled[0].value && settled[0].value.workflows) || [];
     renderList();
@@ -365,6 +369,8 @@ async function loadList(){
   }
 }
 async function togglePublish(id, to){
+  if (publishInFlight.has(id)) return; // double-tap must not flip twice
+  publishInFlight.add(id);
   try {
     const data = await post({ action: to === 'published' ? 'publish' : 'unpublish', id });
     // Dec 10, 2026 audit: the Command Center engine is the sender
@@ -379,6 +385,7 @@ async function togglePublish(id, to){
     if (current && current.id === id){ current = data.workflow; renderBuilderHead(); renderFlow(); }
     await loadList();
   } catch(e){ handleErr(e); }
+  finally { publishInFlight.delete(id); }
 }
 async function duplicateWorkflow(id){
   try {
@@ -427,6 +434,11 @@ function renderBuilderHead(){
   $('bSource').textContent = 'id: ' + current.id + (current.source === 'stored' ? ' · saved copy (overrides the built-in default)' : ' · built-in default');
   $('togglePubBtn').textContent = current.status === 'draft' ? '🚀 Publish' : '📝 Unpublish';
   $('togglePubBtn').className = current.status === 'draft' ? 'good' : 'warnb';
+  /* Saving a PUBLISHED workflow as draft unpublishes it (sends stop)
+     — the button must say so before the tap, not in a toast after. */
+  const draftLabel = current.status === 'draft' ? '💾 Save draft' : '💾 Save as draft (unpublish — sends stop)';
+  $('saveDraftBtn').textContent = draftLabel;
+  $('saveDraftBtn2').textContent = draftLabel;
 }
 function renderFlow(){
   const w = current;

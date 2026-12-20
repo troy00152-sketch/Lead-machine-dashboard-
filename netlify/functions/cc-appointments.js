@@ -160,16 +160,46 @@ function bareId(id) {
   return raw.startsWith('appt-') ? raw.slice('appt-'.length) : raw;
 }
 
+/* FAIL CLOSED (Dec 20, 2026 ELITE sweep F): readJson swallows a
+   storage error into null, and loadIndex turned that into
+   {ids:[]} — the next saveRecord then overwrote the index with ONE
+   id and every other appointment vanished from calendar/pipeline
+   (records orphaned). A missing index still reads empty; an error
+   throws. Index writes are conditional on the etag read, with
+   retry, so concurrent bookings cannot drop each other's entry. */
 async function loadIndex(s) {
-  const idx = await readJson(s, INDEX_KEY);
-  if (idx && Array.isArray(idx.ids)) return idx;
-  return { ids: [] };
+  const idx = await readIndexMeta(s);
+  return idx.value;
+}
+async function readIndexMeta(s) {
+  let value = null, etag = '';
+  if (typeof s.getWithMetadata === 'function') {
+    const r = await s.getWithMetadata(INDEX_KEY, { type: 'json' });
+    if (r) { value = r.data && typeof r.data === 'object' ? r.data : null; etag = String(r.etag || ''); }
+  } else {
+    value = await s.get(INDEX_KEY, { type: 'json' });
+    if (!value || typeof value !== 'object') value = null;
+  }
+  if (!value || !Array.isArray(value.ids)) value = { ids: [] };
+  return { value, etag };
+}
+async function mutateIndex(s, fn) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const meta = await readIndexMeta(s);
+    const idx = meta.value;
+    if (fn(idx) === false) return idx;
+    if (!meta.etag) { await writeJson(s, INDEX_KEY, idx); return idx; }
+    const r = await s.set(INDEX_KEY, JSON.stringify(idx), { contentType: 'application/json', onlyIfMatch: meta.etag });
+    if (!(r && r.modified === false)) return idx;
+  }
+  throw new Error('appointment index changed under this write — retry');
 }
 async function saveRecord(s, rec) {
   await writeJson(s, recordKey(rec.id), rec);
-  const idx = await loadIndex(s);
-  if (!idx.ids.includes(rec.id)) idx.ids.push(rec.id);
-  await writeJson(s, INDEX_KEY, idx);
+  await mutateIndex(s, (idx) => {
+    if (idx.ids.includes(rec.id)) return false;
+    idx.ids.push(rec.id);
+  });
   return rec;
 }
 async function loadAll(s) {
@@ -703,7 +733,7 @@ async function createAppointment(rec, event) {
   // HL sync — Michael's 3:30 and 1:00 picks each left a record while
   // Amber told him she "couldn't lock that one in" / said nothing.
   if (startMs != null) {
-    const existing = await loadAll(s).catch(() => []);
+    const existing = await loadAll(s); // fail closed: a read failure must never read as an empty calendar (double-book)
     const live = existing.filter((rec) => {
       const st = String(rec.status || '').trim().toLowerCase();
       if (st === 'cancelled' || st === 'canceled' || st === 'deleted') return false;
@@ -907,9 +937,11 @@ async function deleteJson(s, key) {
 
 async function deleteRecord(s, id) {
   await deleteJson(s, recordKey(id));
-  const idx = await loadIndex(s);
-  const next = (idx.ids || []).filter((x) => String(x) !== String(id));
-  if (next.length !== (idx.ids || []).length) await writeJson(s, INDEX_KEY, { ids: next });
+  await mutateIndex(s, (idx) => {
+    const next = (idx.ids || []).filter((x) => String(x) !== String(id));
+    if (next.length === (idx.ids || []).length) return false;
+    idx.ids = next;
+  });
 }
 
 // Cancel / delete are CC-authoritative (Dec 10, 2026): the CC store

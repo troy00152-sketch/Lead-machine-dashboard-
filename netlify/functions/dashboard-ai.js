@@ -1,3 +1,4 @@
+const ccAuth = require('./cc-auth');
 // netlify/functions/dashboard-ai.js
 // Dashboard AI assistant for Troy's Acquisition Command Center.
 // Models come from cc-model-router.js ('dashboard-assist') — Claude
@@ -888,6 +889,7 @@ exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') {
     return { statusCode: 204, headers: corsHeaders, body: '' };
   }
+  if (!ccAuth.isAdmin(event)) return { statusCode: 401, headers: corsHeaders, body: JSON.stringify({ error: 'Not signed in.' }) }; /* sweep E: paid AI endpoint, full tier only */
   if (event.httpMethod !== 'POST') {
     return { statusCode: 405, headers: corsHeaders, body: JSON.stringify({ error: 'Method Not Allowed' }) };
   }
@@ -897,7 +899,7 @@ exports.handler = async (event) => {
   // is set, and runChat surfaces it as err.routerStatus (mapped to 503
   // below). The old DASHBOARD_AI_API_KEY / LLM_API_KEY gate belonged to
   // the direct-OpenAI call and is gone with it.
-  const prApiKey = process.env.PROPERTYREACH_API_KEY || null;
+  const prApiKey = null; /* HARD-DISABLED (sweep E, Dec 20, 2026): banned paid-credit pool — the get_comps tool is never offered, zero API spend. Comps run in the Command Center engine only. */
 
   let body;
   try {

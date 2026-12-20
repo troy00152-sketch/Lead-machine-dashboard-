@@ -38,6 +38,7 @@ function summary(e) {
 exports.handler = async (event) => {
   try {
     if (event.httpMethod === 'OPTIONS') return lib.json(200, {});
+    if (!lib.isAdmin(event)) return lib.json(401, { error: 'Not signed in.' }); /* sweep E: buyer/entity data, full tier only (gate.ts is primary; this is defense in depth) */
     const p = event.queryStringParameters || {};
     const action = p.action || 'search';
     const limit = Math.max(1, Math.min(100, parseInt(p.limit, 10) || 25));

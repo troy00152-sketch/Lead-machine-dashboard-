@@ -104,8 +104,6 @@ a{color:var(--accent)}
 @media(max-width:760px){
   .kpi-wrap{padding:14px 12px 90px} .cc-header{padding:16px 14px 12px} .cc-nav{padding:10px 12px 0}
   .panel{padding:14px;overflow-x:auto} .kpi-table{min-width:520px} #stagePanel .kpi-table{min-width:0}
-  .kpi-wrap{padding:14px 12px 90px} .cc-header{padding:16px 14px 12px} .cc-nav{padding:10px 12px 0}
-  .panel{padding:14px;overflow-x:auto} .kpi-table{min-width:520px} #stagePanel .kpi-table{min-width:0}
   .kpi-table{font-size:12px}
   .stage-bar{grid-template-columns:108px 1fr 44px}
   /* Phone heading (Dec 10, 2026 night): the 26px spaced-out title
@@ -142,7 +140,7 @@ a{color:var(--accent)}
 <body>
 
 <div class="cc-header">
-  <img id="ccBrandLogo" src="/assets/dpb-logo.png" alt="Direct Property Buyers" style="height:52px;width:auto;display:block;margin-bottom:8px">
+  <img id="ccBrandLogo" src="/assets/dpb-logo.png" alt="Direct Property Buyers" width="156" height="52" decoding="async" style="height:52px;width:auto;display:block;margin-bottom:8px">
   <h1>📊 KPI <span>DASHBOARD</span></h1>
   <div class="sub">
     <span class="live-dot" id="liveDot" style="background:var(--muted);box-shadow:none"></span> <span id="liveLabel">Loading…</span>
@@ -154,7 +152,7 @@ a{color:var(--accent)}
     <span data-cc-account></span>
   </div>
 </div>
-<nav class="cc-nav">
+<nav class="cc-nav" aria-label="Department">
   <a href="/index.html">🏠 Dashboard</a>
   <a href="/command-center.html">🎯 Command Center</a>
   <a href="/conversations.html">📱 Conversations</a>
@@ -163,6 +161,13 @@ a{color:var(--accent)}
   <a href="/closing-tracker.html">📝 Closing Tracker</a>
   <a href="/live-call.html">📞 Live Call</a>
   <a href="/kpi.html" class="active" aria-current="page">📈 KPI Dashboard</a>
+  <a href="/commander.html">🎖️ Commander</a>
+  <a href="/master-brain.html">🧠 Master AI Brain</a>
+  <a href="/control-tower.html">🗼 Control Tower</a>
+  <a href="/market-intel.html">🗺️ Market Intel</a>
+  <a href="/dominance.html">👑 Dominance</a>
+  <a href="/learning.html">🧠 Self-Learning</a>
+  <a href="/frontier.html">🚀 Frontier</a>
 </nav>
 
 <div class="kpi-wrap">
@@ -353,7 +358,8 @@ function ccpNormalize(d) {
   var bookedAppts = (bt.appointments || d.bookedTodayAppointments || []).map(ccpAppt);
   var bookedNames = (bt.names || []).filter(Boolean);
   if (!bookedNames.length) bookedNames = bookedAppts.map(function (a) { return a.name; }).filter(Boolean);
-  var today = (d.todayAppointments || d.appointmentsToday || []).map(ccpAppt);
+  var todayRaw = d.todayAppointments || d.appointmentsToday;
+  var today = Array.isArray(todayRaw) ? todayRaw.map(ccpAppt) : null;
   var closed = d.closed || {}, uc = d.underContract || {};
   return {
     raw: d, stale: !!d.stale, updatedAt: d.updatedAt || d.fetchedAt || null,
@@ -549,8 +555,9 @@ function renderOutcomes(){
   setText('outBookedNote',booked.names.length
     ? booked.names.join(' · ')
     : ((booked.count===0)?'Nobody booked yet today (ET)':'Booked today (ET) — Command Center calendar'));
-  setText('outToday',fmtInt(b.todayAppointments.length));
-  setText('outTodayNote',b.todayAppointments.length
+  setText('outToday',b.todayAppointments?fmtInt(b.todayAppointments.length):'—');
+  setText('outTodayNote',!b.todayAppointments?'Today\'s appointments were not in the pipeline payload'
+    : b.todayAppointments.length
     ? b.todayAppointments.map(function(a){return (a.name||a.title)+(a.startTime?' '+ccpWhenEt(a.startTime):'');}).join(' · ')
     : 'Nothing happening today (ET)');
   var uc=ccpStageTotal(b,'under-contract');
@@ -581,12 +588,17 @@ async function loadKpi(){
   kpi.loading=true; renderAll();
   var pStats=(async function(){
     try{
-      var r=await fetch('/.netlify/functions/cc-conversations-api?action=stats',{credentials:'include',cache:'no-store'});
-      var d=await r.json();
+      var ctl=(typeof AbortController!=='undefined')?new AbortController():null;
+      var tm=ctl?setTimeout(function(){ctl.abort();},30000):null;
+      var r;
+      try{ r=await fetch('/.netlify/functions/cc-conversations-api?action=stats',{credentials:'include',cache:'no-store',signal:ctl?ctl.signal:undefined}); }
+      finally{ if(tm)clearTimeout(tm); }
+      var d=await r.json().catch(function(){return null;});
+      if(!r.ok) throw new Error((r.status===401||r.status===403)?'not signed in':((d&&d.error)||('HTTP '+r.status)));
       if(!d||(!d.perMarket&&!d.totals)) throw new Error('today\'s texts came back empty');
       if(gen!==kpiGen)return;
       kpi.stats=d; kpi.statsError=null;
-    }catch(e){ if(gen===kpiGen) kpi.statsError=String((e&&e.message)||e).slice(0,70); }
+    }catch(e){ if(gen===kpiGen) kpi.statsError=(e&&e.name==='AbortError')?'timed out':String((e&&e.message)||e).slice(0,70); }
   })();
   var pBoard=(async function(){
     try{

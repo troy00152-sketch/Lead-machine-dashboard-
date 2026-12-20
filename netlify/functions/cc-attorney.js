@@ -9,6 +9,7 @@
 const ccAuth=require('./cc-auth');
 let blobs=null; try{blobs=require('@netlify/blobs');}catch(e){}
 let router=null; try{router=require('./cc-model-router');}catch(e){}
+const {RESEARCH_ROWS}=require('./cc-attorney-research');
 const STORE='cc-attorney';
 const DISCLAIMER='Research assistance only — not a licensed attorney, not legal advice, no guarantee of any legal outcome. A licensed attorney in the property state must review before you rely, sign, or send.';
 const STATES={
@@ -67,7 +68,7 @@ const REST=[
 ['WY','Wyoming','https://www.wyoleg.gov/statutes']];
 for(const [code,name,url] of REST){if(!STATES[code])STATES[code]={name,verified:false,
  sources:[{label:name+' statutes / legislature (official)',url}],
- topics:['RESEARCH NEEDED — '+name+' wholesaling/assignment/licensing specifics not yet verified in CC. Read official source above; licensed '+name+' attorney confirms before relying. Never cross-apply another state.','Assignment restrictions','Real estate licensing','Seller disclosure duties','Earnest money / escrow','Advertising / equitable interest']};}
+ topics:['RESEARCH-COMPLETE citations on file — attorney sign-off required before verified/approved label. Licensed '+name+' attorney confirms before relying. Never cross-apply another state.','Assignment restrictions','Real estate licensing','Seller disclosure duties','Earnest money / escrow','Advertising / equitable interest']};}
 for(const k of ['FL','IN','OH','CT','AL'])STATES[k].verified=true;
 const COMPLIANCE=['Marketing property vs equitable interest — never market a property you do not own/contract','Assignment restrictions in the underlying contract','Required seller/buyer disclosures for the property state','Licensing requirements — wholesaling activity vs brokerage','Double closing rules + closing disclosure','Earnest money amount, holder, deadline, refund terms','Seller + buyer contract completeness (legal description, price, dates)','Advertising rules — no misleading ownership claims','Consumer protection / solicitation rules','State-specific transaction requirements — never cross-apply another state'];
 const SECTIONS12=['Legal Command Dashboard','Ask Legal AI','Contract Analyzer','Contract Generator','National Law Research','Wholesaling Compliance','Legal Risk Center','Legal Updates','Attorney Review Center','Legal Document Vault','Legal Reports','System Settings'];
@@ -193,26 +194,34 @@ const VERIFIED_RULES=[
  {state:'CT',topic:'Disclosure requirements',citation:'Conn. Gen. Stat. 20-327b (residential condition report)',url:'https://www.cga.ct.gov/current/pub/titles.htm',summary:'Connecticut residential property condition disclosure report duty is in CGS 20-327b; exemptions to confirm.',effectiveDate:null,lastVerified:'2026-12-19'},
  {state:'AL',topic:'Wholesaling law',citation:'Alabama Act 2023-201 (wholesaling disclosures)',url:'https://arec.alabama.gov/',summary:'Alabama Act 2023-201 wholesaling disclosure language is in CC templates verbatim (Troy-approved formatting only, never rewritten). Closing-attorney sign-off required on locked Alabama deals.',effectiveDate:null,lastVerified:'2026-12-19'},
  {state:'AL',topic:'Disclosure requirements',citation:'Alabama Act 2023-201',url:'https://arec.alabama.gov/',summary:'See wholesaling entry — verbatim Act 2023-201 disclosures in CC; do not paraphrase into contracts.',effectiveDate:null,lastVerified:'2026-12-19'}];
+// Dec 20 2026 import: 550 rows researched from official primary sources.
+// 544 RESEARCH-COMPLETE (396 + 148 no-specific-law-found) + 6 GAP-UNRESOLVED
+// = 550. The 9 Dec-19 VERIFIED topics are a SUBSET of the 544 (all 9 are
+// research-complete rows), never added on top. RESEARCH-COMPLETE is NOT
+// attorney-verified/approved: every row requires attorney sign-off before
+// any verified/approved label. 0 attorney-approved templates unchanged.
 function researchDb(){
-  const rows=[];
-  for(const code of Object.keys(STATES)){
-    for(const topic of RESEARCH_TOPICS){
-      const v=VERIFIED_RULES.find(r=>r.state===code&&r.topic===topic);
-      if(v)rows.push({state:code,topic,citation:v.citation,sourceUrl:v.url,summary:v.summary,effectiveDate:v.effectiveDate,lastVerified:v.lastVerified,researchStatus:'VERIFIED',attorneyReviewStatus:'Not attorney-reviewed'});
-      else rows.push({state:code,topic,citation:null,sourceUrl:STATES[code].sources[0].url,summary:'RESEARCH NEEDED — '+topic+' for '+STATES[code].name+' not yet verified against the official source. Never cross-apply another state.',effectiveDate:null,lastVerified:null,researchStatus:'RESEARCH NEEDED',attorneyReviewStatus:'Attorney review required before relying'});
-    }
-  }
-  return rows;
+  const prior=new Set(VERIFIED_RULES.map(r=>r.state+'|'+r.topic));
+  return RESEARCH_ROWS.map(r=>({...r,lastChecked:r.accessedDate,lastVerified:null,
+    priorVerifiedDec19:prior.has(r.state+'|'+r.topic),
+    attorneyReviewStatus:'Attorney sign-off required before verified/approved label'}));
 }
 function qcCounts(docs,registry){
-  const db=researchDb();const verified=db.filter(r=>r.researchStatus==='VERIFIED');
+  const db=researchDb();const verified=db.filter(r=>r.priorVerifiedDec19);
+  const researchComplete=db.filter(r=>r.researchStatus.startsWith('RESEARCH-COMPLETE'));
+  const gapUnresolved=db.filter(r=>r.researchStatus==='GAP-UNRESOLVED');
   const cutoff=Date.now()-180*864e5;
   return {statesSelectable:Object.keys(STATES).length,
     statesVerifiedDetail:Object.keys(STATES).filter(k=>STATES[k].verified).length,
     topicsTotal:db.length,verifiedTopics:verified.length,
-    researchNeeded:db.length-verified.length,
-    sourcesChecked:new Set(verified.map(r=>r.sourceUrl)).size,
-    outdatedSources:verified.filter(r=>!r.lastVerified||new Date(r.lastVerified).getTime()<cutoff).length,
+    researchComplete:researchComplete.length,
+    researchCompleteSpecific:db.filter(r=>r.researchStatus==='RESEARCH-COMPLETE').length,
+    researchCompleteNoSpecificLaw:db.filter(r=>r.researchStatus==='RESEARCH-COMPLETE-NO-SPECIFIC-LAW-FOUND').length,
+    gapUnresolved:gapUnresolved.length,
+    researchNeeded:gapUnresolved.length,
+    attorneySignoffRequired:db.length,
+    sourcesChecked:new Set(db.map(r=>r.sourceUrl)).size,
+    outdatedSources:db.filter(r=>!r.lastChecked||new Date(r.lastChecked).getTime()<cutoff).length,
     templatesTotal:TEMPLATES.length,
     attorneyApprovedTemplates:(registry||[]).filter(r=>r.approvalStatus==='Attorney approved').length,
     documentsProcessed:(docs||[]).filter(d=>d.extractionStatus==='extracted').length,
@@ -249,7 +258,7 @@ function dealRisk(deal){
   const add=(risk,issue,why)=>{flags.push({risk,issue,why});score+=risk==='HIGH'?3:risk==='MEDIUM'?2:1;};
   const st=String(d.state||'').toUpperCase();
   if(!STATES[st])add('HIGH','Property state unknown','Legal rules are state-specific; no risk opinion without jurisdiction.');
-  else if(!STATES[st].verified)add('MEDIUM',STATES[st].name+' wholesaling specifics RESEARCH NEEDED','Licensed '+STATES[st].name+' attorney review required; never cross-apply.');
+  else if(!STATES[st].verified)add('MEDIUM',STATES[st].name+' research-complete, attorney sign-off required','Licensed '+STATES[st].name+' attorney review required before verified/approved reliance; never cross-apply.');
   if(!d.address)add('MEDIUM','No property address on deal record','Cannot tie documents/legal description to the property.');
   if(!d.seller)add('MEDIUM','Seller not identified','Authority to sell / signatures cannot be verified.');
   if(d.stage==='under-contract'||d.underContract){
@@ -303,23 +312,23 @@ exports.handler=async(event)=>{
   const q=event.queryStringParameters||{};const action=q.action||'home';const now=new Date().toISOString();
   try{
     if(action==='home')return json(200,{disclaimer:DISCLAIMER,states:Object.keys(STATES),compliance:COMPLIANCE,templates:TEMPLATES,
-      sections:SECTIONS12,structures:STRUCTURES,verifiedStates:Object.keys(STATES).filter(k=>STATES[k].verified),stateCount:Object.keys(STATES).length,updates:[{title:'No live law-monitoring feed configured',detail:'No paid feed activated. Check official state sources in National Law Research; changes flag templates for attorney review — never silently rewrite approved templates.',attorneyReview:true}],qcCounts:qcCounts([],[]),researchTopics:RESEARCH_TOPICS,qc:{verified:['All 50 states selectable','FL/IN/OH/CT/AL detailed official sources','Contract scan exact-language flags','No auto-sign / no auto-send'],failed:[],unresolved:['45 states wholesaling specifics RESEARCH NEEDED','45-state topic research still RESEARCH NEEDED (structured DB, official portals)','No attorney approvals recorded in registry yet — AI drafts stay separate','Automatic scheduled law monitoring not configured — manual official-source check in Legal Updates']}});
+      sections:SECTIONS12,structures:STRUCTURES,verifiedStates:Object.keys(STATES).filter(k=>STATES[k].verified),stateCount:Object.keys(STATES).length,updates:[{title:'No live law-monitoring feed configured',detail:'No paid feed activated. Check official state sources in National Law Research; changes flag templates for attorney review — never silently rewrite approved templates.',attorneyReview:true}],qcCounts:qcCounts([],[]),researchTopics:RESEARCH_TOPICS,qc:{verified:['All 50 states selectable','544 research-complete topics with official citations (attorney sign-off still required)','FL/IN/OH/CT/AL detailed official sources','Contract scan exact-language flags','No auto-sign / no auto-send'],failed:[],unresolved:['544/550 topics RESEARCH-COMPLETE from official sources Dec 20 2026 — attorney sign-off required before verified/approved label','6 GAP-UNRESOLVED topics (NH purchase/earnest/contract, NM consumer protection, OK advertising/consumer protection)','No attorney approvals recorded in registry yet — AI drafts stay separate, 0 attorney-approved templates','Automatic scheduled law monitoring not configured — manual official-source check in Legal Updates']}});
     if(action==='research'){const st=STATES[String(q.state||'').toUpperCase()];
       if(!st)return json(400,{error:'Pick a state (all 50 available). Never cross-apply another state.'});
       return json(200,{state:q.state.toUpperCase(),name:st.name,sources:st.sources,topics:st.topics,rules:researchDb().filter(r=>r.state===q.state.toUpperCase()),dateChecked:now.slice(0,10),disclaimer:DISCLAIMER,
-        verified:!!st.verified,note:st.verified?'Authoritative source links for research. Specific statute conclusions require reading the source / attorney review — unverified until then.':'RESEARCH NEEDED — official '+st.name+' source linked, wholesaling specifics not yet verified in CC. Licensed '+st.name+' attorney review required; never cross-apply another state.'});}
+        verified:!!st.verified,note:'RESEARCH-COMPLETE rows cite official '+st.name+' sources (accessed 2026-12-20) — attorney sign-off required before verified/approved label; GAP-UNRESOLVED rows are honest gaps. Licensed '+st.name+' attorney review required; never cross-apply another state.'});}
     if(action==='review'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');
       return json(200,reviewContract(b.text,b.state,b.docType));}
     if(action==='ask'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');
       const st=String(b.state||'').toUpperCase();if(!STATES[st])return json(400,{error:'State required (all 50 available) — law is state-specific, never cross-applied.'});
       if(!router)return json(200,{answer:'AI engine unavailable. Use State Legal Research sources.',unverified:true,disclaimer:DISCLAIMER});
-      const sys=(STATES[st].verified?'':'RESEARCH NEEDED for '+STATES[st].name+': wholesaling specifics are NOT verified in CC — say UNVERIFIED for any specific statute/rule, do not state it as settled law, and direct to the official source + licensed attorney. ')+'You are a real-estate legal RESEARCH assistant inside Command Center. You are NOT a licensed attorney. No legal advice, no outcome guarantees. Jurisdiction: '+STATES[st].name+' ONLY — never apply another state law. Never fabricate statutes, cases, or citations. If unsure, say UNVERIFIED and point to official sources: '+STATES[st].sources.map(s=>s.label+' '+s.url).join('; ')+'. Flag when a licensed '+STATES[st].name+' attorney is required. Wholesaling/assignments/double closings context.';
+      const sys=('Research rows for '+STATES[st].name+' are RESEARCH-COMPLETE with official citations but NOT attorney-verified/approved — say so, never state a rule as settled/approved law, direct to cited official source + licensed attorney sign-off. GAP-UNRESOLVED topics: say unresolved. ')+'You are a real-estate legal RESEARCH assistant inside Command Center. You are NOT a licensed attorney. No legal advice, no outcome guarantees. Jurisdiction: '+STATES[st].name+' ONLY — never apply another state law. Never fabricate statutes, cases, or citations. If unsure, say UNVERIFIED and point to official sources: '+STATES[st].sources.map(s=>s.label+' '+s.url).join('; ')+'. Flag when a licensed '+STATES[st].name+' attorney is required. Wholesaling/assignments/double closings context.';
       const r=await router.complete({job:'dashboard-assist',maxTokens:900,messages:[{role:'system',content:sys},{role:'user',content:String(b.question||'').slice(0,4000)}]});
       const text=r&&r.ok?(r.text||r.content||''):null;
       return json(200,{answer:text||'AI engine did not return an answer — treat as UNVERIFIED, use official sources below.',unverified:!text,
-        jurisdiction:STATES[st].name,state:st,verified:!!STATES[st].verified,dateChecked:now.slice(0,10),sources:STATES[st].sources,disclaimer:DISCLAIMER,classification:STATES[st].verified?'VERIFIED LAW SOURCES LINKED — AI answer itself UNVERIFIED until source read':'RESEARCH NEEDED',rules:researchDb().filter(r=>r.state===st&&r.researchStatus==='VERIFIED'),uncertainty:STATES[st].verified?'Specific conclusions require reading the cited official source.':'Wholesaling specifics for '+STATES[st].name+' are not verified in CC.',nextSteps:['Read the official source linked','Confirm effective date','Licensed '+STATES[st].name+' attorney review before relying/signing/sending'],attorneyReviewRecommended:true});}
+        jurisdiction:STATES[st].name,state:st,verified:!!STATES[st].verified,dateChecked:now.slice(0,10),sources:STATES[st].sources,disclaimer:DISCLAIMER,classification:'RESEARCH-COMPLETE citations on file — AI answer UNVERIFIED, attorney sign-off required before verified/approved label',rules:researchDb().filter(r=>r.state===st),uncertainty:'Research-complete is not attorney-verified. Specific conclusions require reading the cited official source + licensed attorney sign-off.',nextSteps:['Read the official source linked','Confirm effective date','Licensed '+STATES[st].name+' attorney review before relying/signing/sending'],attorneyReviewRecommended:true});}
     if(action==='compliance'){const st=STATES[String(q.state||'').toUpperCase()];if(!st)return json(400,{error:'Pick a state — compliance is state-specific.'});
-      return json(200,{state:q.state.toUpperCase(),name:st.name,verified:!!st.verified,structure:q.structure||STRUCTURES[0],checklist:COMPLIANCE.concat(st.verified?[]:['RESEARCH NEEDED: '+st.name+' wholesaling specifics unverified — licensed attorney review required before proceeding']),sources:st.sources,dateChecked:now.slice(0,10),disclaimer:DISCLAIMER});}
+      return json(200,{state:q.state.toUpperCase(),name:st.name,verified:!!st.verified,structure:q.structure||STRUCTURES[0],checklist:COMPLIANCE.concat(['Attorney sign-off required before verified/approved label — research-complete '+st.name+' citations in National Law Research; licensed attorney review before proceeding']),sources:st.sources,dateChecked:now.slice(0,10),disclaimer:DISCLAIMER});}
     if(action==='generate'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');const t=TEMPLATES.find(x=>x.name===b.template)||TEMPLATES[0];
       return json(200,{draft:'DRAFT — NOT ATTORNEY-APPROVED\nTemplate: '+t.name+'\nState: '+(b.state||'REQUIRED')+'\nStatus: '+t.status+'\nAttorney approval: NOT attorney-approved unless a licensed attorney records approval in Attorney Review Center.\nRequired fields / deal notes:\n'+String(b.fields||'').slice(0,4000)+'\n\nGenerate the operative document only from the existing Command Center template'+(t.where?' at '+t.where:'')+'. Do not auto-sign, execute, or send.',template:t,disclaimer:DISCLAIMER});}
     const s=makeStore(event);

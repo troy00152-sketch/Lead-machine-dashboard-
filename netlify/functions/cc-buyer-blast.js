@@ -327,7 +327,7 @@ function dedupeKey({ channel, buyerKey, dealKey }) {
     .digest('hex').slice(0, 32);
 }
 function buyerTags(b) {
-  return Array.isArray(b && b.tags) ? b.map((t) => String(t).toLowerCase()) : [];
+  return Array.isArray(b && b.tags) ? b.tags.map((t) => String(t).toLowerCase()) : []; // Dec 20 sweep: was b.map — any tagged buyer crashed the blast plan
 }
 function buyerOptedOut(b) {
   if (!b) return true; // no buyer record at all: fail closed
@@ -338,7 +338,27 @@ function buyerOptedOut(b) {
 // Confirmed mobile, per the dashboard's own rule (bbMobilePhone):
 // type mobile (any case), DND flag explicitly false. A phone whose
 // dnc status is UNKNOWN is not a confirmed mobile — fail closed.
+// Dec 20, 2026 elite sweep C: NO buyer blast without opt-in (Troy
+// rule — call instead; "send me the info" permits that one-to-one
+// text via send-requested, which does not use these selectors).
+// The blast engine previously checked only DND/DNC, so flipping
+// BLAST_MODE=live would have texted the whole matched list with
+// zero opt-ins on record. Opt-in must be explicit on the buyer
+// record (smsOptIn / emailOptIn true, or an opt-in tag).
+function buyerSmsOptedIn(b) {
+  if (!b) return false;
+  if (b.smsOptIn === true || b.smsOptedIn === true) return true;
+  const tags = buyerTags(b);
+  return tags.includes('sms-opt-in') || tags.includes('buyer-opt-in') || tags.includes('opted-in');
+}
+function buyerEmailOptedIn(b) {
+  if (!b) return false;
+  if (b.emailOptIn === true || b.emailOptedIn === true) return true;
+  const tags = buyerTags(b);
+  return tags.includes('email-opt-in') || tags.includes('buyer-opt-in') || tags.includes('opted-in');
+}
 function selectSmsPhone(b) {
+  if (!buyerSmsOptedIn(b)) return null;
   if (buyerOptedOut(b)) return null;
   if (b.smsDnd === true) return null;
   const phones = Array.isArray(b.phones) ? b.phones : [];
@@ -356,6 +376,7 @@ function selectSmsPhone(b) {
 // output carries no email DND, so `emailDnd` must be exactly false.
 // Unknown email DND -> skipped (fail closed).
 function selectEmail(b) {
+  if (!buyerEmailOptedIn(b)) return null;
   if (buyerOptedOut(b)) return null;
   if (b.emailDnd !== false) return null;
   const emails = Array.isArray(b.emails) ? b.emails : [];
@@ -409,7 +430,18 @@ function normalizeTestNumber(v) {
 // assignment fee, or any phone number of Troy's. MAO / LAO are never
 // rendered. The GV number and Troy's home address are never rendered
 // — asserted in the suite.
+// Dec 20 sweep: deal.notes is free text appended verbatim to buyer
+// copy — internal economics typed there (fee, MAO/LAO, seller price,
+// Troy's numbers/home) would leak straight to buyers. Fail closed.
+function assertBuyerSafeNotes(deal) {
+  const notes = String((deal && deal.notes) || '');
+  if (!notes) return;
+  if (/assignment fee|\bmao\b|\blao\b|seller('s)? (contract )?price|our profit|565-7810|452-6497|burgundy hill/i.test(notes)) {
+    throw new Error('deal.notes contains internal economics or private contact details — never shown to buyers. Remove it and re-run.');
+  }
+}
 function renderSmsBlast(deal, opts) {
+  assertBuyerSafeNotes(deal);
   const d = deal || {};
   const address = cleanStr(d.address, 200);
   if (!address) throw new Error('Blast SMS variable missing: address');
@@ -449,6 +481,7 @@ function subjectFor(deal) {
 }
 
 function renderEmailBlast(deal, buyer) {
+  assertBuyerSafeNotes(deal);
   const d = deal || {};
   const address = cleanStr(d.address, 200);
   if (!address) throw new Error('Blast email variable missing: address');
@@ -790,7 +823,8 @@ async function handle(event, deps = {}) {
       if (!mobile) {
         let code = 'not_textable';
         let reason = 'No confirmed mobile on file (type mobile, DNC explicitly clear).';
-        if (buyerOptedOut(b)) { code = 'opted_out'; reason = 'Buyer is DND / dnc-tagged — never texted.'; }
+        if (!buyerSmsOptedIn(b)) { code = 'no_opt_in'; reason = 'No SMS opt-in on record — no blast without opt-in, call instead.'; }
+        else if (buyerOptedOut(b)) { code = 'opted_out'; reason = 'Buyer is DND / dnc-tagged — never texted.'; }
         else if (b && b.smsDnd === true) { code = 'opted_out'; reason = 'Buyer opted out of SMS.'; }
         else if (Array.isArray(b && b.phones) && b.phones.some((p) => p && /mobi/i.test(String(p.type || '')) && p.dnc === true)) {
           code = 'dnc_flagged'; reason = 'Mobile is DNC-flagged — never texted.';
@@ -814,7 +848,8 @@ async function handle(event, deps = {}) {
       if (!email) {
         let code = 'not_emailable';
         let reason = 'No valid email on file with explicitly-cleared opt-out status.';
-        if (buyerOptedOut(b)) { code = 'opted_out'; reason = 'Buyer is DND / dnc-tagged — never emailed.'; }
+        if (!buyerEmailOptedIn(b)) { code = 'no_opt_in'; reason = 'No email opt-in on record — no blast without opt-in, call instead.'; }
+        else if (buyerOptedOut(b)) { code = 'opted_out'; reason = 'Buyer is DND / dnc-tagged — never emailed.'; }
         else if (b && b.emailDnd === true) { code = 'opted_out'; reason = 'Buyer opted out of email.'; }
         else if (b && b.emailDnd !== false) { code = 'dnd_unknown'; reason = 'Email DND status is unknown (emailDnd not explicitly false) — fail closed, skipped.'; }
         pushSkip(b, 'email', '', code, reason);
@@ -1382,7 +1417,7 @@ exports.handler = async (event) => {
 exports._test = {
   handle, readEnv, windowOpen, etDateString,
   normDealKey, dedupeKey, digits10, normEmail, validEmail,
-  selectSmsPhone, selectEmail, buyerOptedOut,
+  selectSmsPhone, selectEmail, buyerOptedOut, buyerSmsOptedIn, buyerEmailOptedIn, assertBuyerSafeNotes,
   renderSmsBlast, renderEmailBlast, subjectFor, validPhotoUrl, normalizeTestNumber,
   BUYER_PHONE, SELLER_GV_PHONE, TELNYX_MARKETS, canonicalMarket,
   DEFAULT_DAILY_CAP, DEFAULT_RUN_CAP, LOG_STORE, logStoreOptions,
