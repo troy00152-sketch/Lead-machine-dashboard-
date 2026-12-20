@@ -146,7 +146,7 @@ async function home(event){const started=Date.now();
   phases:PHASES,qc:QC,stores,
   acquisitions:{opportunities:stores['cc-opportunities'].records,conversations:stores['cc-conversations'].records,
    note:'Score sellers via POST lead-score with stated signals; sealed overrides.'},
-  dispositions:buyerMatch({},{})&&{verifiedBuyerEntries:Object.keys(verifiedMap).length,
+  dispositions:buyerMatch({},[])&&{verifiedBuyerEntries:Object.keys(verifiedMap).length,
    note:Object.keys(verifiedMap).length+' entries in buyer-verified map; match via POST buyer-match.'},
   contractToClose:contractToClose(deals),
   finance:finance({leads:stores['cc-enrollments'].records,appointments:stores['cc-calendar'].records,
