@@ -51,6 +51,8 @@ const ccAuth = require('./cc-auth');
 const router = require('./cc-model-router');
 let countyLegal = null;
 try { countyLegal = require('./cc-county-legal'); } catch (e) { countyLegal = null; }
+let countyEvidence = null;
+try { countyEvidence = require('./cc-county-evidence'); } catch (e) { countyEvidence = null; }
 /* Subject legal/APN fallback (Dec 17 Kinston): when the paid feed is
    capped the subject record (specs/legal/APN) never arrives. Free
    county GIS fills legal/APN/owner exact-or-NOT-FOUND server-side so
@@ -2427,6 +2429,8 @@ function deterministicCompsInner(subject, sales, priorArv) {
     factorBreakdown: compFactorBreakdown(subject, r, ppsf || null),
     missingFactors: compMissingFactors(subject, r, ppsf || null),
     tier: t ? t.tier : null,
+    solidExact: !!(ev.verified && t && t.tier <= 1 && r.beds === subject.beds && r.baths === subject.baths),
+    accuracyScore: ev.verified ? Math.max(0, Math.min(100, 100 - (r.distance || 0) * 10 - ((t && t.tier) || 0) * 10)) : null,
     widenedArea: !!(r.widenedArea || (t && t.tier >= 2)),
     widenedTime: !!(r.widenedTime || (t && t.tier >= 3)),
     verified: ev.verified ? 'fed-sale' : 'unverified-anchor',
@@ -2805,6 +2809,9 @@ exports.handler = async (event) => {
        takes 5-6s+ live and starting it after grounding aborted it
        against the function budget (Welverly NOT FOUND). */
     const legalPromise = subjectCountyLegal(subject.address, event).catch(() => null);
+    const evidencePromise = (countyEvidence && process.env.CC_COUNTY_EVIDENCE_OFF !== '1')
+      ? Promise.race([countyEvidence.evidenceFor({ address: subject.address }).catch(() => null),
+          new Promise(r => setTimeout(() => r(null), 21000))]) : Promise.resolve(null);
     const room = await canonicalFromDealRoom(event, subject.address);
     if (room && room.address && !/\b\d{5}(?:-\d{4})?\b/.test(subject.address)) {
       const rz = String(room.address).match(/\b(\d{5})(?:-\d{4})?\b/);
@@ -2856,12 +2863,28 @@ exports.handler = async (event) => {
     const establishedEarly = troyEdit ? null : establishedFor(headlineRecEarly, opts.systemArv, room, subject, opts.systemArvProvenance, opts.systemArvAnchors);
     if (establishedEarly && establishedEarly.arv > 0 && !(opts.systemArv > 0))
       opts.systemArv = Math.round(establishedEarly.arv);
+    const countyEv = await evidencePromise.catch(() => null);
+    if (countyEv && countyEv.subjectFacts) {
+      const f = countyEv.subjectFacts;
+      if (subject.beds == null && f.beds > 0) subject.beds = f.beds;
+      if ((subject.baths == null || subject.bathsAssumed) && f.baths > 0) { subject.baths = f.baths; subject.bathsAssumed = false; }
+      if (!(subject.sqft > 0) && f.sqft > 0) subject.sqft = f.sqft;
+      if (!subject.propertyType && f.propertyType) subject.propertyType = f.propertyType;
+      if (subject.units == null && f.units > 0) subject.units = f.units;
+      if (!subject.yearBuilt && f.yearBuilt) subject.yearBuilt = f.yearBuilt;
+      if (!subject.apn && f.apn) subject.apn = normApn(f.apn) || null;
+      if (!subject.county && countyEv.county) subject.county = countyEv.county;
+      if (f._factSource) subject._factSource = f._factSource;
+    }
+    const countyAnchors = ((countyEv && countyEv.anchors) || []).filter(a => a.verified)
+      .map(a => cleanSale(a)).filter(Boolean);
     let hit = troyEdit ? null : await compsCacheGet(event, subject);
     /* Non-stampable same-day freeze must not block a surface now
        feeding >=3 exact selected anchors: recompute; a stampable
        result supersedes the cached screen read in compsCacheSet. */
     if (hit && hit.stampable !== true &&
-        sales.filter((r) => r.exactMatch && !r.excluded && !r.distressed).length >= 3) hit = null;
+        (sales.filter((r) => r.exactMatch && !r.excluded && !r.distressed).length >= 3 ||
+         countyAnchors.length >= 3)) hit = null;
     if (hit) { // same-day first read wins ONLY after headline lock + legal refresh
       let lockedHit = await lockCachedPayload(event, subject, hit, opts, room);
       try { const lc = await listingCacheGet(event, subject);
@@ -2875,7 +2898,7 @@ exports.handler = async (event) => {
     if (subject.beds != null && subject.beds > 0 && (subject.baths == null || subject.baths <= 0)) {
       subject.baths = 1; subject.bathsAssumed = true;
     }
-    let verified = sales;
+    let verified = sales.concat(countyAnchors);
     /* Persisted per-property anchor pool merges into every run:
        yesterday's verified anchors still price today, so a fresh
        partial roll cannot flip the cluster (round 3). */
@@ -3058,6 +3081,9 @@ exports.handler = async (event) => {
       stampable: !!det.stampable, headlineProvenance: det.headlineProvenance || null,
       rejectedPriorArv: opts.rejectedPriorArv || null, llmNumeric: false,
       sharedCache: true, cached: false }, det);
+    payload.countyEvidence = countyEv ? { adapter: countyEv.adapter, county: countyEv.county, source: countyEv.source,
+      verifiedAnchorCount: countyEv.verifiedAnchorCount, approvedPath: countyEv.approvedPath, status: countyEv.status,
+      subjectFacts: countyEv.subjectFacts } : null;
     payload.auditTrail = canonicalAuditTrail(subject, det, verified, groundingDropped);
     attachFactorBreakdowns(payload, subject, verified);
     payload.selectionExplanation = payload.auditTrail.selectionExplanation;

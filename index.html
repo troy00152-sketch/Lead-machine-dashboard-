@@ -40,7 +40,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-20.final-elite-r2';
+window.CC_BUILD_STAMP = '2026-12-20.final-elite-r4-50state-county-evidence';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -932,7 +932,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.final-elite-r2</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.final-elite-r4-50state-county-evidence</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -10437,7 +10437,8 @@ function mergeCanonicalAnchorsToMap(d){
       if(ex && !ex.factorBreakdown && a.factorBreakdown){ ex.factorBreakdown=a.factorBreakdown; ex.missingFactors=a.missingFactors||ex.missingFactors; ex.evidenceClass=a.evidenceClass||ex.evidenceClass; ex.evidenceLabel=a.evidenceLabel||ex.evidenceLabel; }
       return; }
     have.add(k);
-    compRows.push({address:a.address,amount:+a.amount,date:a.date||null,beds:a.beds??null,baths:a.baths??null,sqft:a.sqft||null,distance:a.distance??null,latitude:a.latitude??a.lat??null,longitude:a.longitude??a.lng??a.lon??null,exactMatch:false,starred:false,kind:'context',accuracyScore:null,solidExact:false,guardReasons:['canonical anchor — not accuracy-scored, context pin only'],reason:'canonical anchor — context only, not a selected comp',source:a.source||'canonical anchor',factorBreakdown:a.factorBreakdown||null,missingFactors:a.missingFactors||null,evidenceClass:a.evidenceClass||null,evidenceLabel:a.evidenceLabel||null,subdivision:a.subdivision||null,neighborhood:a.neighborhood||null,yearBuilt:a.yearBuilt??null,lotSizeSqft:a.lotSizeSqft??null,lotAcres:a.lotAcres??null,propertyType:a.propertyType||null,style:a.style||null,condition:a.condition||null,renovated:a.renovated??null});
+    const _solid = a.solidExact===true && a.accuracyScore!=null;
+    compRows.push({address:a.address,amount:+a.amount,date:a.date||null,beds:a.beds??null,baths:a.baths??null,sqft:a.sqft||null,distance:a.distance??null,latitude:a.latitude??a.lat??null,longitude:a.longitude??a.lng??a.lon??null,exactMatch:_solid,starred:_solid,kind:_solid?'best':'context',accuracyScore:_solid?a.accuracyScore:null,solidExact:_solid,guardReasons:_solid?[]:['canonical anchor — not accuracy-scored, context pin only'],reason:_solid?'county verified recorded sale — selected comp':'canonical anchor — context only, not a selected comp',source:a.source||'canonical anchor',sourceRef:a.sourceRef||null,soldStatus:a.soldStatus||null,factorBreakdown:a.factorBreakdown||null,missingFactors:a.missingFactors||null,evidenceClass:a.evidenceClass||null,evidenceLabel:a.evidenceLabel||null,subdivision:a.subdivision||null,neighborhood:a.neighborhood||null,yearBuilt:a.yearBuilt??null,lotSizeSqft:a.lotSizeSqft??null,lotAcres:a.lotAcres??null,propertyType:a.propertyType||null,style:a.style||null,condition:a.condition||null,renovated:a.renovated??null});
     added++; }); /* anchors pin for context; unscored rows NEVER become picks (2224 stale-unscored) */
   if(added){ renderCompList(); renderCompMap({fit:true}); geocodeMissingCompRows(); }
   return added;
@@ -12243,10 +12244,13 @@ async function runGeminiComps(){
               lotSizeSqft: (compDetailData && compDetailData.property && (compDetailData.property.lotSizeSqft != null ? compDetailData.property.lotSizeSqft : compDetailData.property.lotSqft)) || null,
               lotAcres: (compDetailData && compDetailData.property && compDetailData.property.lotAcres) || null,
               style: (compDetailData && compDetailData.property && compDetailData.property.style) || null,
+              yearBuilt: (compDetailData && compDetailData.property && compDetailData.property.yearBuilt) || null,
+              propertyType: (compDetailData && compDetailData.property && compDetailData.property.propertyType) || null,
+              units: (compDetailData && compDetailData.property && compDetailData.property.units) || null,
               conditionText: (compDetailData && compDetailData.property && (compDetailData.property.conditionText || compDetailData.property.condition)) || null },
             sales: sales, repairs: geminiRepairs, budgetMs: 14000, systemArv: arvNow, systemArvProvenance: (typeof compHeadlineAssertionProvenance === 'function') ? compHeadlineAssertionProvenance(addr, arvNow) : null, /* B2: stampable/legacy alone asserts no exact3 */
           }),
-        }, 16000).then(r => r.json().catch(() => null)); /* round4 serial budget */
+        }, 24000).then(r => r.json().catch(() => null)); /* round4 serial budget */
         /* Dec 12 Carolyn blank: retry ONCE automatically before error —
            but ONLY a fast failure. Retrying a slow/timed-out canonical
            leg doubled the hang (26s function limit x2 + Realie =
