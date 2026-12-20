@@ -135,7 +135,7 @@ if (compPhotoCellHtml) {
   check('cell: shows the photo count', cell.indexOf('2 photos') > 0);
   check('cell: tap opens the lightbox', cell.indexOf('openCompLightbox(') > 0);
   const cellEmpty = compPhotoCellHtml([]);
-  check('cell: no photos -> dash, no <img>', cellEmpty.indexOf('<img') < 0 && cellEmpty.indexOf('—') >= 0);
+  check('cell: no photos -> dash, no <img>', cellEmpty.indexOf('<img') < 0 && cellEmpty.indexOf('No photo') >= 0);
 }
 if (compPhotoFailed) {
   const img = { outerHTML: '<img src="x">' };
@@ -145,10 +145,18 @@ if (compPhotoFailed) {
 
 /* --- wiring: every surface calls the same helpers --- */
 const renderCompMap = extractFn(scripts, 'renderCompMap');
+const compMapDetailHtml = extractFn(scripts, 'compMapDetailHtml');
 check('wiring: comps map comp pin popup builds photos + popup html',
-  renderCompMap && renderCompMap.indexOf('compPhotoList(num(r.latitude)') > 0 && renderCompMap.indexOf('compPhotoPopupHtml(compPhotos, r.address)') > 0);
+  renderCompMap && renderCompMap.indexOf('compMapDetailHtml(r, picked, exclReason)') > 0
+  && compMapDetailHtml && compMapDetailHtml.indexOf('compPhotoList(r.latitude, r.longitude') > 0
+  && compMapDetailHtml.indexOf('compPhotoPopupHtml(photos, r.address, r.latitude, r.longitude)') > 0);
 check('wiring: comps map subject pin popup builds photos from subject coords',
-  renderCompMap && renderCompMap.indexOf('compPhotoList(subjLat, subjLng') > 0 && renderCompMap.indexOf('compPhotoPopupHtml(subjPhotos, addr)') > 0);
+  renderCompMap && renderCompMap.indexOf('compPhotoList(subjLat, subjLng') > 0 && renderCompMap.indexOf('compPhotoPopupHtml(subjPhotos, addr, null, null)') > 0 /* Dec 19: no Mapillary slot under subject strip */);
+check('wiring: comps map popups append the Earth backup link + county GIS link-out',
+  renderCompMap && renderCompMap.indexOf('earthLinkHtml(addr, subjLat, subjLng)') > 0
+  && compMapDetailHtml && compMapDetailHtml.indexOf('earthLinkHtml(r.address') > 0
+  && renderCompMap.indexOf('countyGisLinkHtml(subjLat, subjLng, { address: addr })') > 0
+  && compMapDetailHtml.indexOf('countyGisLinkHtml(r.latitude, r.longitude, { address: r.address') > 0);
 
 const renderCompList = extractFn(scripts, 'renderCompList');
 check('wiring: comps table has a Photo column', renderCompList && renderCompList.indexOf('<th>Photo</th>') > 0);
@@ -164,10 +172,19 @@ check('wiring: comp report row renders the first photo', downloadCompReport && d
 const renderPropMapSrc = scripts;
 check('wiring: property-search map popup builds photos',
   renderPropMapSrc.indexOf('compPhotoPopupHtml(compPhotoList(p.latitude') > 0);
+check('wiring: property-search popup passes coords (street slot) + Earth/county link-outs',
+  renderPropMapSrc.indexOf('p.latitude, p.longitude)') > 0
+  && renderPropMapSrc.indexOf('earthLinkHtml([p.addressLine1') > 0
+  && renderPropMapSrc.indexOf('countyGisLinkHtml(p.latitude, p.longitude, { address:') > 0);
 
 const mbPfPopupHtml = extractFn(scripts, 'mbPfPopupHtml');
 check('wiring: portfolio map popup gates photos on exact-address plots only',
   mbPfPopupHtml && mbPfPopupHtml.indexOf("p.plot === 'exact'") > 0 && mbPfPopupHtml.indexOf('compPhotoList(p.lat, p.lon') > 0);
+check('wiring: portfolio popup passes exact coords only + centroid-guarded Earth/county links',
+  mbPfPopupHtml && mbPfPopupHtml.indexOf("compPhotoPopupHtml(compPhotoList(p.lat, p.lon, null, (p.st || '') + (place ? ', ' + place : '')), (p.st || '') + (place ? ', ' + place : ''), p.lat, p.lon)") > 0
+  && mbPfPopupHtml.indexOf("coordsOnly: p.plot !== 'exact'") > 0
+  && mbPfPopupHtml.indexOf('earthLinkHtml((p.st') > 0
+  && mbPfPopupHtml.indexOf("countyGisLinkHtml(p.lat, p.lon, { coordsOnly: p.plot !== 'exact', address:") > 0);
 
 /* --- deliberate exclusion: buyer map pins are ZIP centroids --- */
 const buyerMap = fs.readFileSync(path.join(__dirname, 'assets', 'buyer-map.js'), 'utf8');
@@ -207,9 +224,11 @@ async function searchTests() {
   if (!allNames.every(n => sfns[n])) return;
 
   /* Wiring: Realie first, data-api fallback, ZIP gate, sane map. */
-  check('search: Realie is tried BEFORE data-api inside searchPropertyPR',
+  /* Dec 10 hard lock: data-api leg REMOVED (banned API 1,000 pool) —
+     Realie is the only search lookup; no data-api fetch may return. */
+  check('search: Realie only inside searchPropertyPR (no data-api fetch, banned pool)',
     sfns.searchPropertyPR.indexOf('realie-comps?address=') > 0
-    && sfns.searchPropertyPR.indexOf('realie-comps?address=') < sfns.searchPropertyPR.indexOf('data-api?address='));
+    && sfns.searchPropertyPR.indexOf('data-api?address=') < 0);
   check('search: ZIP gate calls addressHasZip before any fetch',
     sfns.searchPropertyPR.indexOf('addressHasZip(address)') > 0
     && sfns.searchPropertyPR.indexOf('addressHasZip(address)') < sfns.searchPropertyPR.indexOf('realie-comps?address='));
@@ -219,8 +238,11 @@ async function searchTests() {
     scripts.indexOf('if(!addressHasZip(addr)){') > 0
     && scripts.indexOf('Add the ZIP to search — comps need the full address with ZIP') > 0);
   const rcm = extractFn(scripts, 'renderCompMap');
-  check('search: comps map parks on the neutral US view when there are no pins (no blank grey map)',
-    rcm && rcm.indexOf('setView([39.8283,-98.5795],4)') > 0);
+  /* Dec 17 big-price map: no-run view is seed pins (Hillside subject
+     frame) with an Indy fallback view — never a blank grey map. */
+  check('search: comps map seed-pin/Indy view when no run pins (no blank grey map)',
+    rcm && rcm.indexOf('seedPins') > 0 && rcm.indexOf('3638 Hillside Ave') > 0
+    && rcm.indexOf('setView([39.70,-86.16],11)') > 0);
 
   /* Fixtures: Realie property blocks (mapRealieSubject keys) + a
      data-api property block (parseSubject keys). */
@@ -331,19 +353,20 @@ async function searchTests() {
       g.cache.length === 1 && g.cache[0].latitude === 39.812248
       && g.cache[0].estimatedValue === 72367, JSON.stringify(g.cache[0] || {}));
 
-    /* 303 Elizabeth St — Realie 404, data-api fallback matches. */
+    /* 303 Elizabeth St — Realie 404 clean miss. Dec 10: NO data-api
+       fallback (banned pool), so a clean miss says No property found
+       and exactly one lookup fires. */
     st = { innerHTML: '' }; re = { innerHTML: '' };
     fetchCalls = [];
+    const cacheBeforeEliz = JSON.stringify(S.__get().cache);
     await S.searchPropertyPR('303 Elizabeth St, Greenville, NC 27834', st, re);
     g = S.__get();
-    check('search: Elizabeth falls back to data-api when Realie 404s',
-      st.innerHTML.indexOf('Property found') > 0, st.innerHTML);
-    check('search: Elizabeth lead comes from the data-api record',
-      g.cache.length === 1 && g.cache[0].address === '303 Elizabeth St'
-      && g.cache[0].latitude === 35.6027 && g.cache[0].source === 'data-api-search',
-      JSON.stringify(g.cache[0] || {}));
-    check('search: Elizabeth called BOTH feeds (Realie first, then data-api)',
-      fetchCalls.length === 2 && fetchCalls[0].indexOf('realie-comps') > 0 && fetchCalls[1].indexOf('data-api') > 0,
+    check('search: Elizabeth Realie 404 is a clean miss (no banned-pool fallback)',
+      st.innerHTML.indexOf('No property found') > 0, st.innerHTML);
+    check('search: Elizabeth miss creates no lead/cache entry',
+      JSON.stringify(g.cache) === cacheBeforeEliz, JSON.stringify(g.cache));
+    check('search: Elizabeth called Realie only (one fetch, no data-api)',
+      fetchCalls.length === 1 && fetchCalls[0].indexOf('realie-comps') > 0,
       fetchCalls.join(' | '));
 
     /* 9999 Fake Street — both feeds miss: plain "No property found". */
@@ -355,11 +378,12 @@ async function searchTests() {
       st.innerHTML.indexOf('No property found') > 0, st.innerHTML);
     check('search: fake address opens no lead detail', g.opened.length === openedBefore);
 
-    /* 1 Nowhere Rd — Realie errors AND data-api upstream 403: unavailable, not "not found". */
+    /* 1 Nowhere Rd — Realie feed error (502): unavailable, not "not
+       found" (a dead feed is not a missing house). */
     st = { innerHTML: '' }; re = { innerHTML: '' };
     await S.searchPropertyPR('1 Nowhere Rd, Indianapolis, IN 46201', st, re);
-    check('search: both feeds down reports the lookup unavailable (with the 403)',
-      st.innerHTML.indexOf('unavailable right now') > 0 && st.innerHTML.indexOf('403') > 0
+    check('search: feed down reports the lookup unavailable, never not-found',
+      st.innerHTML.indexOf('unavailable right now') > 0
       && st.innerHTML.indexOf('No property found') < 0, st.innerHTML);
 
     /* ZIP-less — clear message, no lookup attempted. */
@@ -392,8 +416,132 @@ if (compPickAvg) {
   check('math untouched: no picks -> 0', compPickAvg() === 0);
 }
 
+/* --- Comps subject card: Street View restored (Dec 5, 2026 ~4 PM, Troy) ---
+ * "I need to see photo right here of the house... put back the Google
+ * Street View or the Google Photos." — REVERSES the Dec 5 11:57 AM
+ * "Street View out of the Command Center" order FOR THIS VIEW ONLY
+ * (the comps subject card, renderCompSubjectCard). The lead modal /
+ * detail view / map pins / Best House Imagery keep the fresh aerial;
+ * only this card shows Street View. The card must show the real house
+ * photo FIRST (feed photo, then Street View at 4 headings) and must
+ * NOT show the broken "Fresh aerial — full size" link, the "Google
+ * Earth 3D (backup)" link, or the county GIS button (all three came
+ * from the viewLinksHtml call — gone from this card). No aerial, no
+ * county, no Earth here. A no-coverage address swaps to the no-photo
+ * state instead of grey Street View tiles (metadata check). */
+const renderCompSubjectCardSrc = extractFn(scripts, 'renderCompSubjectCard');
+check('subject card: renderCompSubjectCard found in index.html', !!renderCompSubjectCardSrc);
+if (renderCompSubjectCardSrc) {
+  check('subject card: gallery built from Street View (compSubjectStreetView)',
+    renderCompSubjectCardSrc.indexOf('compSubjectStreetView(') > 0);
+  check('subject card: NO viewLinksHtml call (no aerial / Earth / county links in this view)',
+    renderCompSubjectCardSrc.indexOf('viewLinksHtml') < 0);
+  check('subject card: NO county aerial in the gallery',
+    renderCompSubjectCardSrc.indexOf('countyAerialUrl(') < 0);
+  check('subject card: NO fresh Esri snapshot in the gallery',
+    renderCompSubjectCardSrc.indexOf('esriSnapshotUrl(') < 0);
+  check('subject card: coverage check runs after render',
+    renderCompSubjectCardSrc.indexOf('compStreetViewCheck(') > 0);
+  check('subject card: no-photo state via compNoPhotoHtml',
+    renderCompSubjectCardSrc.indexOf('compNoPhotoHtml()') > 0);
+}
+
+async function subjectCardTests() {
+  const svNames = ['esc', 'geoHasCoords', 'geoIsUSCoords', 'compNoPhotoHtml', 'compSubjectStreetView', 'compStreetViewCheck', 'compStreetViewNoCoverage'];
+  const svSrc = {};
+  for (const n of svNames) svSrc[n] = extractFn(scripts, n);
+  check('subject card: Street View helpers found in index.html', svNames.every(n => svSrc[n]), svNames.filter(n => !svSrc[n]).join(', '));
+  if (!svNames.every(n => svSrc[n])) return;
+  const svFactory = new Function(svNames.map(n => svSrc[n]).join('\n') + '\nreturn { ' + svNames.join(', ') + ' };');
+  const SV = svFactory();
+
+  global.GOOGLE_MAPS_KEY = 'TESTKEY123';
+  // 6418 5th Ct S, Birmingham — real coords: 4 Street View angles, front first.
+  const bhm = SV.compSubjectStreetView(33.52, -86.77, '6418 5th Ct S, Birmingham, AL 35212');
+  check('street view: 4 angles for 6418 5th Ct S (front/right/back/left)',
+    bhm.photos.length === 4 && JSON.stringify(bhm.photos.map(p => p.label)) === JSON.stringify(['Street View — front', 'Street View — right', 'Street View — back', 'Street View — left']),
+    JSON.stringify(bhm.photos.map(p => p.label)));
+  check('street view: urls are the Static API at the property coords, headings 0/90/180/270',
+    bhm.photos.every((p, i) => p.src.indexOf('maps.googleapis.com/maps/api/streetview?size=800x500') > 0
+      && p.src.indexOf('location=33.52,-86.77') > 0 && p.src.indexOf('heading=' + ([0, 90, 180, 270][i])) > 0
+      && p.src.indexOf('key=TESTKEY123') > 0 && p.sv === true),
+    bhm.photos[0] && bhm.photos[0].src);
+  check('street view: metaLoc is the raw coords (for the coverage check)',
+    bhm.metaLoc === '33.52,-86.77', bhm.metaLoc);
+  // No coords: the address is the location (the API resolves it server-side).
+  const addrOnly = SV.compSubjectStreetView(null, null, '6418 5th Ct S, Birmingham, AL 35212');
+  check('street view: address-only falls back to the encoded address',
+    addrOnly.photos.length === 4 && addrOnly.photos[0].src.indexOf('location=6418%205th%20Ct%20S%2C%20Birmingham%2C%20AL%2035212') > 0,
+    addrOnly.photos[0] && addrOnly.photos[0].src);
+  // Bad (non-US) coords never used: address fallback when there is one, nothing when there is not.
+  const badCoords = SV.compSubjectStreetView(-7.15, 109.13, '6418 5th Ct S, Birmingham, AL 35212');
+  check('street view: non-US coords fall back to the address (John Smith guard)',
+    badCoords.photos.length === 4 && badCoords.photos[0].src.indexOf('location=6418%205th') > 0);
+  check('street view: non-US coords + no address -> no photos',
+    SV.compSubjectStreetView(-7.15, 109.13, '').photos.length === 0);
+  check('street view: no coords + no address -> no photos',
+    SV.compSubjectStreetView(null, null, '').photos.length === 0);
+  // No key: no Street View at all (the feed photo is the only photo then).
+  global.GOOGLE_MAPS_KEY = undefined;
+  check('street view: no Google key -> no Street View photos',
+    SV.compSubjectStreetView(33.52, -86.77, '6418 5th Ct S, Birmingham, AL 35212').photos.length === 0);
+  global.GOOGLE_MAPS_KEY = 'TESTKEY123';
+
+  // No-coverage swap: feed photo kept, Street View thumbs hidden.
+  const realFetch = global.fetch;
+  function stubDocFor(gid, gallery) {
+    global.window = global.window || {};
+    global.window._compGalleries = {};
+    global.window._compGalleries[gid] = gallery;
+    const els = {};
+    const mk = (id) => { if (!els[id]) els[id] = { src: '', alt: '', textContent: '', innerHTML: '', style: {} }; return els[id]; };
+    [gid + '_wrap', gid + '_main', gid + '_label', gid + '_thumb0', gid + '_thumb1', gid + '_thumb2', gid + '_thumb3', gid + '_thumb4'].forEach(mk);
+    global.document = { getElementById: (id) => mk(id) };
+    return els;
+  }
+  const gid = 'cpgTEST1';
+  const feedPhoto = { src: 'https://example.com/feed-photo.jpg', label: 'Property photo' };
+  const svPhotos = SV.compSubjectStreetView(33.52, -86.77, '6418 5th Ct S, Birmingham, AL 35212').photos;
+  let els = stubDocFor(gid, [feedPhoto].concat(svPhotos));
+  els[gid + '_main'].src = svPhotos[0].src;
+  SV.compStreetViewNoCoverage(gid);
+  check('no-coverage: feed photo kept as the main image, Street View thumbs hidden',
+    global.window._compGalleries[gid].length === 1 && global.window._compGalleries[gid][0].src === feedPhoto.src
+    && els[gid + '_main'].src === feedPhoto.src && els[gid + '_thumb1'].style.display === 'none'
+    && els[gid + '_thumb4'].style.display === 'none' && els[gid + '_thumb0'].style.display !== 'none',
+    JSON.stringify({ kept: global.window._compGalleries[gid].length, main: els[gid + '_main'].src }));
+  // No-coverage with no feed photo: the whole gallery becomes the no-photo state.
+  els = stubDocFor(gid, svPhotos.slice());
+  SV.compStreetViewNoCoverage(gid);
+  check('no-coverage: Street View only -> no-photo state, no grey tiles',
+    els[gid + '_wrap'].innerHTML.indexOf('No house photo available') > 0 && els[gid + '_wrap'].innerHTML.indexOf('<img') < 0,
+    els[gid + '_wrap'].innerHTML);
+  // Metadata check: ZERO_RESULTS swaps, OK leaves alone, fetch failure leaves alone.
+  global.fetch = async () => ({ json: async () => ({ status: 'ZERO_RESULTS' }) });
+  els = stubDocFor(gid, svPhotos.slice());
+  SV.compStreetViewCheck('33.52,-86.77', gid);
+  await new Promise((r) => setTimeout(r, 20));
+  check('coverage check: ZERO_RESULTS swaps the gallery to no-photo',
+    els[gid + '_wrap'].innerHTML.indexOf('No house photo available') > 0, els[gid + '_wrap'].innerHTML);
+  global.fetch = async () => ({ json: async () => ({ status: 'OK' }) });
+  els = stubDocFor(gid, svPhotos.slice());
+  SV.compStreetViewCheck('33.52,-86.77', gid);
+  await new Promise((r) => setTimeout(r, 20));
+  check('coverage check: OK leaves the gallery alone',
+    els[gid + '_wrap'].innerHTML === '' && global.window._compGalleries[gid].length === 4);
+  global.fetch = async () => { throw new Error('network down'); };
+  els = stubDocFor(gid, svPhotos.slice());
+  SV.compStreetViewCheck('33.52,-86.77', gid);
+  await new Promise((r) => setTimeout(r, 20));
+  check('coverage check: metadata failure leaves the gallery alone (fail open)',
+    els[gid + '_wrap'].innerHTML === '' && global.window._compGalleries[gid].length === 4);
+  global.fetch = realFetch;
+  delete global.document;
+}
+
 (async () => {
   await searchTests();
+  await subjectCardTests();
   console.log('\ncomp-photos: ' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })();
