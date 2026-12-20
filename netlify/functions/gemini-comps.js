@@ -1056,7 +1056,33 @@ function cachePayloadValid(v) {
       !(a.adjustedAmount >= 0.5 * a.amount && a.adjustedAmount <= 1.5 * a.amount))) return false;
   return true;
 }
+/* 0031 canonical freeze: screen canonicals (Hall withheld->$60,400,
+   Plaza $461,012->$184,500, Ruckle $134,700->$109,200 live Dec 20)
+   re-rolled every load because cachePayloadValid rejected them /
+   identity split, so anchor pool re-priced each time. First
+   deterministic arv>0 payload freezes per property (no day in key);
+   stampable exact3 supersedes; troyEdit bypasses at handler.
+   Change vs prior still disclosed client-side every render. */
+function canonicalFreezeKeys(subject) { return propertyKeys(subject, 'canonical-freeze:'); }
+function freezePayloadValid(v) {
+  return !!(v && v.status === 'ok' && v.deterministic && v.engineVersion === ENGINE_VERSION &&
+    +v.arv > 0 && !(v.mao != null && v.mao <= 0));
+}
+async function canonicalFreezeGet(event, subject) {
+  for (const k of canonicalFreezeKeys(subject)) {
+    const m = memCompsCache.get(k);
+    if (freezePayloadValid(m)) return m;
+  }
+  const store = compsCacheStore(event); if (!store) return null;
+  for (const k of canonicalFreezeKeys(subject)) {
+    try { const v = await store.get(k, { type: 'json' });
+      if (freezePayloadValid(v)) { memCompsCache.set(k, v); return v; } } catch (e) {}
+  }
+  return null;
+}
 async function compsCacheGet(event, subject) {
+  const frozen = await canonicalFreezeGet(event, subject);
+  if (frozen) return frozen;
   for (const k of compsCacheKeys(subject)) {
     const m = memCompsCache.get(k);
     if (cachePayloadValid(m)) return m;
@@ -1085,6 +1111,10 @@ async function compsCacheSet(event, subject, payload) {
     return { stored: false, existing }; /* first same-day result wins; caller MUST return it */
   let ok = false;
   const store = compsCacheStore(event);
+  for (const k of canonicalFreezeKeys(subject)) {
+    memCompsCache.set(k, payload);
+    if (store) { try { await store.setJSON(k, payload); ok = true; } catch (e) {} }
+  }
   for (const k of compsCacheKeys(subject)) {
     memCompsCache.set(k, payload);
     if (store) { try { await store.setJSON(k, payload); ok = true; } catch (e) {} }
@@ -2334,4 +2364,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
