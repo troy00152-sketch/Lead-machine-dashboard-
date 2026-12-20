@@ -209,6 +209,25 @@ function irishDeniedPage(): Response {
   });
 }
 
+// Raw API hits signed-out (Dec 20, 2026): a protected
+// /.netlify/functions/* endpoint must answer 401 JSON, never the
+// HTML login page (200/redirect shapes broke API clients and hid
+// auth state). Public funnel/webhook/token paths are exempted
+// above and never reach this. Pages keep the login page.
+function functionJsonError(status: number, error: string): Response {
+  return new Response(JSON.stringify({ error }), {
+    status,
+    headers: {
+      "content-type": "application/json",
+      "x-robots-tag": "noindex, nofollow",
+      "cache-control": "no-store",
+    },
+  });
+}
+function isFunctionPath(pathname: string): boolean {
+  return pathname.startsWith("/.netlify/functions/");
+}
+
 async function userCookie(user: string, expiry: string, secret: string): Promise<string> {
   const sig = await hmacHex(expiry + ".user." + user, secret);
   return `${USER_COOKIE_NAME}=${expiry}.${user}.${sig}; Path=/; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=None`;
@@ -477,6 +496,7 @@ export default async function handler(req: Request, context: any) {
 
   // Not configured yet — fail closed with a clear message, not an open door.
   if (!password) {
+    if (isFunctionPath(url.pathname)) return functionJsonError(503, "Dashboard lock not configured.");
     return new Response(
       "<h1 style='font-family:sans-serif'>Dashboard lock not configured — set DASHBOARD_PASSWORD.</h1>",
       { status: 503, headers: { "content-type": "text/html", "x-robots-tag": "noindex, nofollow" } }
@@ -506,8 +526,12 @@ export default async function handler(req: Request, context: any) {
       res.headers.set("x-robots-tag", "noindex, nofollow");
       return applyStaticDiet(req, res, url.pathname, false);
     }
-    return irishDeniedPage();
+    return isFunctionPath(url.pathname)
+      ? functionJsonError(403, "Calling access only — that endpoint is not part of the calling login.")
+      : irishDeniedPage();
   }
 
-  return loginPage(false);
+  return isFunctionPath(url.pathname)
+    ? functionJsonError(401, "Not signed in.")
+    : loginPage(false);
 }
