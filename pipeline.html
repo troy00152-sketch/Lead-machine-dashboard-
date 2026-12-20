@@ -9,7 +9,6 @@
 <link rel="apple-touch-icon" href="/assets/icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <script src="/assets/pwa.js" defer></script>
-<script src="/assets/esign.js" defer></script>
 <script src="/cc-account.js" defer></script>
 <style>
   :root{ --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --line:#2b3444; --text:#e8eef4; --muted:#9aa7b5; --accent:#ff6b1a; --green:#2ea043; --red:#e5534b; --amber:#e0a53a; }
@@ -135,6 +134,7 @@
     <button type="button" class="mkt-btn" data-market="indianapolis">Indianapolis</button>
     <button type="button" class="mkt-btn" data-market="carolina">Carolina</button>
     <button type="button" class="mkt-btn" data-market="alabama">Birmingham</button>
+    <button type="button" class="mkt-btn" data-market="florida">Jacksonville</button>
     <input id="pipeSearch" type="search" placeholder="Search — seller, address, phone" aria-label="Search deals">
     <button type="button" id="pipeRefresh" title="Load the board again now">↻ Refresh</button>
   </div>
@@ -170,13 +170,15 @@ var CCP_STAGES = [
 var CCP_MARKETS = [
   { id: 'indianapolis', label: 'Indianapolis' },
   { id: 'carolina', label: 'Carolina' },
-  { id: 'alabama', label: 'Birmingham' }
+  { id: 'alabama', label: 'Birmingham' },
+  { id: 'florida', label: 'Jacksonville' }
 ];
 function ccpMarketId(m) {
   var s = String(m || '').toLowerCase().replace(/[^a-z]/g, '');
   if (s === 'birmingham' || s === 'alabama' || s === 'al') return 'alabama';
-  if (s === 'indianapolis' || s === 'indy' || s === 'in') return 'indianapolis';
-  if (s === 'carolina' || s === 'charlotte' || s === 'greenville' || s === 'nc' || s === 'sc') return 'carolina';
+  if (s === 'indianapolis' || s === 'indy' || s === 'indiana' || s === 'in') return 'indianapolis';
+  if (s === 'carolina' || s === 'charlotte' || s === 'greenville' || s === 'northcarolina' || s === 'southcarolina' || s === 'nc' || s === 'sc') return 'carolina';
+  if (s === 'florida' || s === 'jacksonville' || s === 'fl') return 'florida';
   return s;
 }
 function ccpMarketLabel(m) {
@@ -563,8 +565,15 @@ document.getElementById('board').addEventListener('click', function(ev){
     ev.stopPropagation();
     var d = PIPE.board.deals.filter(function(x){ return x.id === cBtn.getAttribute('data-contract'); })[0];
     if(!d) return;
-    if(typeof window.esignOpenSheetForContact !== 'function'){ alert('Contract sheet is not loaded on this page yet.'); return; }
-    window.esignOpenSheetForContact({ contactId:null, phone:d.phone||'', name:d.name||'', state:d.state||'', contractFields:null, pricing:null });
+    /* Dec 20, 2026 elite sweep C: this button opened the old
+       HighLevel e-sign sheet with contactId:null — purchase
+       templates were blocked there and every other template
+       dead-ended on "Enter the seller contact ID". Contracts now
+       send Command Center-native from the seller thread (Send
+       contract panel, legal lock + one-tap), so route there;
+       no thread -> the Contracts page forms. */
+    var thread = ccpThreadLink(d);
+    window.location.href = thread || '/contracts.html';
     return;
   }
   var card = ev.target.closest('.card');
@@ -576,12 +585,6 @@ document.getElementById('board').addEventListener('click', function(ev){
 renderBoard();
 loadPipeline();
 </script>
-<div class="modal-overlay" id="esignModal">
-  <div class="modal" style="max-width:680px">
-    <div class="modal-head"><h3 id="esignTitle">✍️ Send for Signature</h3><button class="modal-x" onclick="esignCloseSheet()">✕</button></div>
-    <div class="modal-body" id="esignBody"></div>
-  </div>
-</div>
 <script>
 /* ==CC-BELL== Alerts bell — the dashboard's bell code, copied whole
    (index.html, Dec 10, 2026) so every main page shows the same
