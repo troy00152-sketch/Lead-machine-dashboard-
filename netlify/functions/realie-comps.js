@@ -729,6 +729,8 @@ function mapRealieSubject(p, input, fallbackAddress) {
     sqftAlternates,
     sqftDiscrepancy,
     countyBeds, countyBaths, units: unitCount || null,
+    manufactured: !!(p.propertyClassification && (p.propertyClassification.manufactured || p.propertyClassification.mobileHome)),
+    factSource: 'county building/room record via comp feed', retrievedAt: new Date().toISOString().slice(0,10),
     yearBuilt,
     propertyType: propertyType || '',
     lotSqft: numOrNull(land.totalLandArea),
@@ -1052,6 +1054,140 @@ function distressedReason(c, areaMedPpsf, isVacant) {
   return null;
 }
 
+
+/* ===== Dec 20 Phase 2 verification gate (0025, staged) =====
+   Subject facts are verified BEFORE scoring: per-field provenance
+   (verified/assumed/missing/conflicting + source + retrieval date),
+   verdict PASS/REVIEW/QUARANTINE/INSUFFICIENT. Source records are
+   never overwritten or silently corrected — conflicts are shown.
+   Thresholds/scoring/formulas unchanged; verdict only gates SOLID
+   eligibility + headline-lock stamping. */
+function classifyPropertyType(type, units, manufacturedFlag) {
+  const t = String(type || '').toLowerCase();
+  const u = units != null && units !== '' ? Number(units) : null;
+  if (manufacturedFlag === true || /manufactured|mobile home|single ?wide|double ?wide|trailer/.test(t)) return 'manufactured';
+  if (/vacant|lot|land/.test(t)) return 'vacant';
+  if (/condo|townhouse|townhome/.test(t)) return 'condo';
+  if ((u != null && u > 1) || /duplex|triplex|fourplex|multi|apartment|two.family|2.family|three.family|four.family/.test(t)) return 'multi-unit';
+  if (/single|detached|residential|sfr|house/.test(t)) return 'single-family';
+  return t ? 'other' : 'unknown';
+}
+function subjectVerificationFor(subj, today) {
+  subj = subj || {};
+  const retrievedAt = subj.retrievedAt || subj.factsRetrievedAt ||
+    (today && today.y ? today.y + '-' + String(today.m).padStart(2,'0') + '-' + String(today.d).padStart(2,'0') : new Date().toISOString().slice(0,10));
+  const src = f => subj[f + 'Source'] || subj.factSource || 'subject record (source not recorded)';
+  const cls = classifyPropertyType(subj.propertyType, subj.units, subj.manufactured);
+  const assumedBaths = !isMissingCount(subj.beds) && isMissingCount(subj.baths) && cls !== 'vacant';
+  const fields = {};
+  const conflicts = [], missing = [], assumed = [];
+  function field(name, value, status, source, note) {
+    fields[name] = { value: value != null && value !== '' ? value : null, status, source, retrievedAt, note: note || null };
+    if (status === 'conflicting') conflicts.push(name);
+    if (status === 'missing') missing.push(name);
+    if (status === 'assumed') assumed.push(name);
+  }
+  // beds
+  if (isMissingCount(subj.beds)) field('beds', null, cls === 'vacant' ? 'verified' : 'missing', src('beds'), cls === 'vacant' ? 'lot — no beds' : 'beds not on record');
+  else if (subj.countyBeds && Number(subj.countyBeds) !== Number(subj.beds)) field('beds', Number(subj.beds), 'conflicting', src('beds'), 'county beds ' + subj.countyBeds + ' vs subject ' + subj.beds + ' — shown, not corrected');
+  else field('beds', Number(subj.beds), 'verified', src('beds'));
+  // baths
+  if (assumedBaths) field('baths', 1, 'assumed', 'assumed 1 bath (Troy rule, shown assumed)', 'baths not on record — resolve via county assessor record card / verified source; seller-stated stays unverified; Troy manual confirm with source note clears');
+  else if (isMissingCount(subj.baths)) field('baths', null, cls === 'vacant' ? 'verified' : 'missing', src('baths'), cls === 'vacant' ? 'lot — no baths' : 'baths not on record');
+  else if (subj.countyBaths && Number(subj.countyBaths) !== Number(subj.baths)) field('baths', Number(subj.baths), 'conflicting', src('baths'), 'county baths ' + subj.countyBaths + ' vs subject ' + subj.baths + ' — shown, not corrected');
+  else field('baths', Number(subj.baths), 'verified', src('baths'));
+  // sqft
+  if (!subj.sqft) field('sqft', null, cls === 'vacant' ? 'verified' : 'missing', src('sqft'), cls === 'vacant' ? 'lot — acreage prices land' : 'living sqft not on record');
+  else if (subj.sqftDiscrepancy) field('sqft', Number(subj.sqft), 'conflicting', subj.sqftSource || src('sqft'), String(subj.sqftDiscrepancy));
+  else if (subj.countySqft && Math.abs(Number(subj.countySqft) - Number(subj.sqft)) / Number(subj.sqft) > 0.20) field('sqft', Number(subj.sqft), 'conflicting', subj.sqftSource || src('sqft'), 'county sqft ' + subj.countySqft + ' vs subject ' + subj.sqft + ' — shown, not corrected');
+  else field('sqft', Number(subj.sqft), 'verified', subj.sqftSource || src('sqft'),
+    (subj.sqftAlternates && subj.sqftAlternates.length > 1) ? 'buildings: ' + subj.sqftAlternates.map(a => a.sqft).join(' + ') : null);
+  // property type + manufactured classification
+  if (cls === 'unknown') field('propertyType', null, 'missing', src('propertyType'), 'property type not on record — type compatibility unverified');
+  else if (subj.countyPropertyType && classifyPropertyType(subj.countyPropertyType, subj.countyUnits, subj.countyManufactured) !== cls &&
+           classifyPropertyType(subj.countyPropertyType, subj.countyUnits, subj.countyManufactured) !== 'unknown')
+    field('propertyType', subj.propertyType, 'conflicting', src('propertyType'), 'county type ' + subj.countyPropertyType + ' vs subject ' + subj.propertyType + ' — shown, not corrected');
+  else field('propertyType', subj.propertyType || cls, 'verified', src('propertyType'), 'class: ' + cls);
+  field('manufactured', cls === 'manufactured', cls === 'unknown' ? 'missing' : 'verified', src('propertyType'),
+    cls === 'manufactured' ? 'manufactured/mobile classification on record' : 'not classified manufactured/mobile');
+  // units
+  const unitsVal = subj.units != null && subj.units !== '' ? Number(subj.units)
+    : (cls === 'single-family' || cls === 'manufactured' || cls === 'condo' ? 1 : null);
+  if (unitsVal == null) field('units', null, 'missing', src('units'), 'unit count not on record');
+  else if (subj.countyUnits && Number(subj.countyUnits) !== unitsVal) field('units', unitsVal, 'conflicting', src('units'), 'county units ' + subj.countyUnits + ' vs subject ' + unitsVal + ' — shown, not corrected');
+  else if (unitsVal > 1 && /single|detached|sfr/i.test(String(subj.propertyType || '')) && !/duplex|triplex|fourplex|multi|two.family|three.family|four.family|apartment/i.test(String(subj.propertyType || '')))
+    field('units', unitsVal, 'conflicting', src('units'), unitsVal + ' units on a single-family type record — multi-unit pricing question, shown not corrected');
+  else field('units', unitsVal, 'verified', subj.units != null ? src('units') : 'implied by verified property type (' + cls + ')');
+  let verdict, reasons = [];
+  const bothUnknown = cls !== 'vacant' && isMissingCount(subj.beds) && isMissingCount(subj.baths);
+  if (bothUnknown) { verdict = 'INSUFFICIENT'; reasons.push('subject beds + baths not on record — exact matching impossible'); }
+  else if (conflicts.length) { verdict = 'QUARANTINE'; reasons.push('conflicting subject facts: ' + conflicts.join(', ') + ' — re-pull/verify county record before underwriting'); }
+  else if (assumed.length || missing.length) {
+    verdict = 'REVIEW';
+    if (assumedBaths) reasons.push('subject baths assumed 1 — unverified; resolution: county assessor record card, then verified source, then Troy manual confirm with source note');
+    missing.forEach(m => reasons.push('subject ' + m + ' missing — unverified'));
+  } else verdict = 'PASS';
+  return { version: 'subject-verification-v1-dec20', verdict, reasons, fields, conflicts, missing, assumed,
+    assumedBaths: assumedBaths ? 1 : null, propertyClass: cls, retrievedAt,
+    solidEligible: verdict === 'PASS',
+    bathResolution: assumedBaths ? ['1) county assessor/GIS bath count on parcel-matched record', '2) verified source (listing/photos) recorded with source', '3) Troy manual confirm with source note', 'seller-stated baths stay unverified — SOLID blocked until resolved'] : null };
+}
+/* Type compatibility: known class mismatch never mixes (SFR vs
+   manufactured/duplex/multi/condo). Unknown comp type against a
+   special subject class = unverified (guard, never solid). Unknown
+   comp type against SFR keeps baseline selectable behavior, labeled. */
+function compTypeGate(subj, c) {
+  const subjClass = classifyPropertyType(subj && subj.propertyType, subj && subj.units, subj && subj.manufactured);
+  const compClass = classifyPropertyType(c && c.propertyType, c && c.units, c && c.manufactured);
+  if (subjClass === 'vacant') return { mismatch: false, unverified: false, subjClass, compClass };
+  const special = ['manufactured', 'multi-unit', 'condo'].includes(subjClass);
+  if (compClass !== 'unknown' && subjClass !== 'unknown' && compClass !== subjClass)
+    return { mismatch: true, unverified: false, subjClass, compClass,
+      reason: 'property type mismatch — comp ' + (c.propertyType || compClass) + ' (' + compClass + ') vs subject ' + ((subj && subj.propertyType) || subjClass) + ' (' + subjClass + '); same-type comps only, no mixing without verified justification' };
+  if (compClass === 'unknown' && (special || subjClass === 'unknown'))
+    return { mismatch: false, unverified: true, subjClass, compClass,
+      reason: 'property type unverified — same-type match not proven (subject class ' + subjClass + ')' };
+  if (subjClass === 'multi-unit' && compClass === 'multi-unit' &&
+      subj.units && c.units && Number(subj.units) !== Number(c.units))
+    return { mismatch: true, unverified: false, subjClass, compClass,
+      reason: 'unit-count mismatch — comp ' + c.units + ' units vs subject ' + subj.units + ' units' };
+  return { mismatch: false, unverified: false, subjClass, compClass };
+}
+function compAuditRow(c, disposition, reason, indication) {
+  const amt = c.adjustedAmount != null ? c.adjustedAmount : c.amount;
+  return { address: c.address || null, disposition,
+    amount: c.amount != null ? Math.round(c.amount) : null,
+    adjustedAmount: c.adjustedAmount != null ? Math.round(c.adjustedAmount) : null,
+    date: c.date || null,
+    distance: (c.distance != null && c.distance < 99) ? Math.round(c.distance * 100) / 100 : null,
+    distanceNote: c.distanceNote || null,
+    beds: c.beds != null && c.beds !== '' ? c.beds : null,
+    baths: c.baths != null && c.baths !== '' ? c.baths : null,
+    sqft: c.sqft || null, propertyType: c.propertyType || null,
+    propertyClass: classifyPropertyType(c.propertyType, c.units, c.manufactured),
+    units: c.units != null ? c.units : null,
+    source: c.source || c.rowSource || 'comp feed',
+    verificationStatus: c.solidExact ? 'solid-exact' : (c.exactBedBath === true ? 'exact, guard-failed' : 'not exact'),
+    accuracyScore: c.accuracyScore != null ? c.accuracyScore : null,
+    guardReasons: c.guardReasons || [], reason: reason || null,
+    effectOnArv: disposition === 'selected'
+      ? 'in best-3 set' + (indication ? ' (indication $' + fmtInt(indication) + ')' : '') + (amt ? ', price $' + fmtInt(amt) : '')
+      : 'excluded from ARV math — context/rejected only' };
+}
+function buildCompAuditTrail(result, subj) {
+  const bestSet = new Set(result.best || []);
+  const selected = (result.best || []).map(c => compAuditRow(c, 'selected',
+    c.fallbackPick ? 'appraiser fallback pick — research only, cannot lock ARV' :
+    c.solidExact ? 'solid exact — passes every guard' : 'best available exact/close sale — guard reasons named', result.indication));
+  const rejected = [];
+  for (const e of (result.excluded || [])) if (!bestSet.has(e.comp)) rejected.push(compAuditRow(e.comp, 'rejected', e.reason, result.indication));
+  for (const c of (result.candidates || [])) if (!bestSet.has(c))
+    rejected.push(compAuditRow(c, 'rejected', (c.guardReasons && c.guardReasons.length) ? 'not selected — ' + c.guardReasons.join('; ') : 'not selected — ranked below best 3', result.indication));
+  return { version: 'comp-audit-trail-v1-dec20', at: new Date().toISOString(),
+    subject: (subj && subj.address) || null, selected, rejected,
+    counts: { selected: selected.length, rejected: rejected.length } };
+}
+
 function analyzeComps(subj, comps, today, opts) {
   opts = opts || {};
   today = today || todayParts();
@@ -1060,6 +1196,7 @@ function analyzeComps(subj, comps, today, opts) {
   const priced = comps.filter(c => c.amount);
   for(const c of comps) if(!c.dateParts&&c.date)c.dateParts=isoToParts(c.date);
   const isVacant = String((subj && subj.propertyType) || '').toUpperCase().includes('VACANT');
+  const subjectVerification = subjectVerificationFor(subj, today); /* Phase 2: gate BEFORE scoring */
   // Dec 9, 2026 (pool widened to 50): the outlier median must come from
   // the EXACT bed/bath pool when the subject legs are known — with 50
   // sales the non-exact majority (bigger houses) would set the median
@@ -1088,15 +1225,10 @@ function analyzeComps(subj, comps, today, opts) {
       excluded.push({ comp: c, reason: c.distressedReason });
       continue;
     }
-    const _subjType = String((subj && subj.propertyType) || '').toLowerCase();
-    const _compType = String(c.propertyType || '').toLowerCase();
-    const _subjCondo = /condo|townhouse|townhome/.test(_subjType);
-    const _compCondo = /condo|townhouse|townhome/.test(_compType);
-    if (!isVacant && _compType && _subjCondo !== _compCondo) {
-      excluded.push({ comp: c, reason: 'property type mismatch — comp ' + c.propertyType + ' vs subject ' + subj.propertyType + ' (same-type comps only)' });
-      continue;
-    }
-    c.typeUnverified = !isVacant && /condo|townhouse|townhome/.test(_subjType) && !_compType; /* condo type is value-critical; SFR unknown-type stays selectable */
+    const _tg = compTypeGate(subj, c); /* Phase 2 multi/manufactured gate */
+    if (!isVacant && _tg.mismatch) { excluded.push({ comp: c, reason: _tg.reason }); continue; }
+    c.typeUnverified = !isVacant && _tg.unverified;
+    c.typeGateReason = _tg.reason || null;
     // LAND MODE (Dec 9, 2026 — 317 Pleasant Valley Dr): a vacant-lot
     // subject is priced ONLY off sold-lot sales. House sales are
     // context, never math. Lot sales that cannot price this lot are
@@ -1233,7 +1365,8 @@ function analyzeComps(subj, comps, today, opts) {
     else if (c.distance>2) reasons.push('distance >2 mi');
     if (exactMed && c.amount>1.7*exactMed) reasons.push('price outlier >1.7x exact median');
     if (exactMedPpsf && c.ppsf>1.5*exactMedPpsf) reasons.push('$/sqft outlier >1.5x exact median');
-    if (c.typeUnverified) reasons.push('property type unverified — same-type match not proven');
+    if (c.typeUnverified) reasons.push(c.typeGateReason || 'property type unverified — same-type match not proven');
+    if (!isVacant && subjectVerification.verdict !== 'PASS') reasons.push('subject verification ' + subjectVerification.verdict + ' — ' + subjectVerification.reasons.join('; '));
     if (subj && subj.sqftDiscrepancy) reasons.push('subject sqft source discrepancy');
     if (subj && subj.countySqft && subj.sqft && Math.abs(subj.countySqft-subj.sqft)/subj.sqft>0.20) reasons.push('county sqft mismatch ('+subj.countySqft+' county vs '+subj.sqft+' subject)');
     if (subj && subj.countyBeds && subj.beds && Number(subj.countyBeds)!==Number(subj.beds)) reasons.push('county beds mismatch');
@@ -1336,7 +1469,7 @@ function analyzeComps(subj, comps, today, opts) {
       && !(Array.isArray(c.saleFlags) && c.saleFlags.length)
       && (!bedsKnown || !isMissingCount(c.beds))
       && (!bathsKnown || !isMissingCount(c.baths))
-      && !isFactLessComp(c));
+      && !isFactLessComp(c) && !compTypeGate(subj, c).mismatch); /* Phase 2: fallback never mixes types */
     // Retail first: distressed sales enter the fallback pool only
     // when fewer than 3 retail sales exist anywhere in the pool.
     const retailEligible = eligibleAll.filter(c => !c.distressedReason);
@@ -1451,7 +1584,7 @@ function analyzeComps(subj, comps, today, opts) {
       best = picks;
       result.best = picks;
       result.appraiserFallback = {
-        fallback: true,
+        fallback: true, researchOnly: true, canLockArv: false, canEstablishArv: false,
         closeMatch: (!bedsKnown || !bathsKnown),
         subjectBedBathUnknown: (!bedsKnown || !bathsKnown),
         unknownLegs: [!bedsKnown && 'beds', !bathsKnown && 'baths'].filter(Boolean),
@@ -1639,9 +1772,12 @@ function analyzeComps(subj, comps, today, opts) {
   for(const c of best){if(!c.solidExact)solidReasons.push((c.address||'comp')+': '+(((c.guardReasons||[]).length)?c.guardReasons.join('; '):(c.exactBedBath!==true?'not exact bed/bath':'accuracy '+(c.accuracyScore!=null?c.accuracyScore:'unscored')+' below solid floor')));}
   if(result.bedBathMatch&&result.bedBathMatch.assumedBaths)solidReasons.push('subject baths assumed 1 — unverified');
   if(spreadPct>40)solidReasons.push('best-set price spread '+spreadPct+'% over 40% solid gate');
-  if(result.appraiserFallback)solidReasons.push('appraiser fallback set — not exact');
+  if(result.appraiserFallback)solidReasons.push('appraiser fallback set — research only, cannot establish/approve/lock ARV');
+  if(subjectVerification.verdict!=='PASS')solidReasons.push('subject verification '+subjectVerification.verdict+' — '+subjectVerification.reasons.join('; '));
   if(result.indicationMethod==='median-outlier-screen')solidReasons.push('outlier sale in best set — indication median-screened');
-  result.accuracy={version:'accuracy-v1-dec19',solidReasons:solidReasons,score:bestAcc,grade:bestAcc>=90?'A':bestAcc>=80?'B':bestAcc>=65?'C':'D',solid:best.length===3&&best.every(c=>c.solidExact)&&spreadPct<=40&&!(result.bedBathMatch&&result.bedBathMatch.assumedBaths),spreadPct,solidExactCount:result.solidExactCount,candidateCount:candidates.length,rejectedFromSolid:candidates.filter(c=>!c.solidExact).length,rejectionSummary,gates:{exact:best.length===3&&best.every(c=>c.exactBedBath===true),size:!best.some(c=>(c.guardReasons||[]).some(r=>/sqft/.test(r))),recency:!best.some(c=>(c.guardReasons||[]).some(r=>/12 mo|sale date/.test(r))),distance:!best.some(c=>(c.guardReasons||[]).some(r=>/distance/.test(r))),outlier:!best.some(c=>(c.guardReasons||[]).some(r=>/outlier/.test(r))),countyFacts:!best.some(c=>(c.guardReasons||[]).some(r=>/county|discrepancy/.test(r))),spread:spreadPct<=40},monitor:{alert:!(best.length===3&&best.every(c=>c.solidExact))||bestAcc<80||!!(result.bedBathMatch&&result.bedBathMatch.assumedBaths),reason:best.length<3?'fewer than 3 best':best.some(c=>!c.solidExact)?'best set not solid':bestAcc<80?'accuracy below 80':'ok'},learning:{mode:'record-only — Troy picks/outcomes recorded, formulas never auto-change',requiresApproval:true}};
+  result.accuracy={version:'accuracy-v1-dec19',verdict:(best.length===3&&best.every(c=>c.solidExact)&&spreadPct<=40&&!result.appraiserFallback&&subjectVerification.verdict==='PASS')?'SOLID':(subjectVerification.verdict==='INSUFFICIENT'?'INSUFFICIENT':'REVIEW'),subjectVerification:subjectVerification,solidReasons:solidReasons,score:bestAcc,grade:bestAcc>=90?'A':bestAcc>=80?'B':bestAcc>=65?'C':'D',solid:best.length===3&&best.every(c=>c.solidExact)&&spreadPct<=40&&!result.appraiserFallback&&subjectVerification.verdict==='PASS'&&!(result.bedBathMatch&&result.bedBathMatch.assumedBaths),spreadPct,solidExactCount:result.solidExactCount,candidateCount:candidates.length,rejectedFromSolid:candidates.filter(c=>!c.solidExact).length,rejectionSummary,gates:{exact:best.length===3&&best.every(c=>c.exactBedBath===true),size:!best.some(c=>(c.guardReasons||[]).some(r=>/sqft/.test(r))),recency:!best.some(c=>(c.guardReasons||[]).some(r=>/12 mo|sale date/.test(r))),distance:!best.some(c=>(c.guardReasons||[]).some(r=>/distance/.test(r))),outlier:!best.some(c=>(c.guardReasons||[]).some(r=>/outlier/.test(r))),countyFacts:!best.some(c=>(c.guardReasons||[]).some(r=>/county|discrepancy/.test(r))),spread:spreadPct<=40},monitor:{alert:!(best.length===3&&best.every(c=>c.solidExact))||bestAcc<80||!!(result.bedBathMatch&&result.bedBathMatch.assumedBaths),reason:best.length<3?'fewer than 3 best':best.some(c=>!c.solidExact)?'best set not solid':bestAcc<80?'accuracy below 80':'ok'},learning:{mode:'record-only — Troy picks/outcomes recorded, formulas never auto-change',requiresApproval:true}};
+  result.subjectVerification=subjectVerification;
+  result.auditTrail=buildCompAuditTrail(result, subj);
   return result;
 }
 
@@ -1676,7 +1812,8 @@ function compOut(c) {
     solidExact: !!c.solidExact,
     guardReasons: c.guardReasons || [], accuracyScore: c.accuracyScore != null ? c.accuracyScore : null, accuracyGrade: c.accuracyGrade || null,
     exactBedBath: c.exactBedBath != null ? c.exactBedBath : null,
-    propertyType: c.propertyType || null,
+    propertyType: c.propertyType || null, units: c.units != null ? c.units : null,
+    propertyClass: classifyPropertyType(c.propertyType, c.units, c.manufactured),
     source: 'Realie',
   };
 }
@@ -1701,7 +1838,7 @@ function shapeCompsResult(res, returnedCount) {
     upperPocket: screenContextRows((res.upperPocket || []).map(c => Object.assign({}, compOut(c), { starred: false, disposition: 'context' })), contextReferenceMedian(res), () => false),
     asIsAnchor: res.asIsAnchor ? Object.assign({}, compOut(res.asIsAnchor), { starred: false, disposition: 'context' }) : null,
     unverified: [],
-    bedBathMatch: res.bedBathMatch || null,
+    bedBathMatch: res.bedBathMatch || null, subjectVerification: res.subjectVerification || null, auditTrail: res.auditTrail || null,
     appraiserEstimate: res.appraiserFallback || res.appraiserEstimate || null,
     basis: res.basis || null,
     areaMedianPpsf: res.areaMedianPpsf || null,
@@ -2083,7 +2220,7 @@ exports._test = {
   isMissingCount,
   bedBathLabel,
   isLotForBedBathGate,
-  analyzeComps,
+  analyzeComps, subjectVerificationFor, classifyPropertyType, compTypeGate, buildCompAuditTrail,
   areaMedianPpsf,
   distressedReason,
   WIDEN_STEPS,
