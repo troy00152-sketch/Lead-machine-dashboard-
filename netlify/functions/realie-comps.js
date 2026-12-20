@@ -438,7 +438,8 @@ function backfillGate(body) {
       sqft: prop.sqft, sqftAlternates: alts, sqftDiscrepancy: disc,
       sqftSource: prop.sqftSource || null, propertyType: prop.propertyType || '',
       units: prop.units != null ? prop.units : null,
-      manufactured: /manufactured|mobile|single ?wide|double ?wide/i.test(String(prop.propertyType || '')),
+      manufactured: /manufactured|mobile|single ?wide|double ?wide/i.test(String(prop.propertyType || '')) ? true : (prop.propertyType ? false : null),
+      assumedBathsValue: assumed.includes('baths') ? prop.baths : null,
       factSource: 'county/feed subject record (cached body; gate derived 0027, no re-pull)',
       retrievedAt: body._cachedAt ? new Date(body._cachedAt).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10) };
     const ver = subjectVerificationFor(subj);
@@ -771,7 +772,7 @@ function mapRealieSubject(p, input, fallbackAddress) {
     sqftAlternates,
     sqftDiscrepancy,
     countyBeds, countyBaths, units: unitCount || null,
-    manufactured: !!(p.propertyClassification && (p.propertyClassification.manufactured || p.propertyClassification.mobileHome)),
+    manufactured: (p.propertyClassification && (p.propertyClassification.manufactured || p.propertyClassification.mobileHome)) ? true : (propertyType ? false : null),
     factSource: 'county building/room record via comp feed', retrievedAt: new Date().toISOString().slice(0,10),
     yearBuilt,
     propertyType: propertyType || '',
@@ -1121,6 +1122,13 @@ function subjectVerificationFor(subj, today) {
   const src = f => subj[f + 'Source'] || subj.factSource || 'subject record (source not recorded)';
   const cls = classifyPropertyType(subj.propertyType, subj.units, subj.manufactured);
   const assumedBaths = !isMissingCount(subj.beds) && isMissingCount(subj.baths) && cls !== 'vacant';
+  /* 0028 Hillside live: 2 units + assumed baths + 754 sqft with no
+     building alternates in payload = sqft basis ambiguous (largest
+     building vs total unverified) — conflicting, QUARANTINE. */
+  const _unitsNum = subj.units != null && subj.units !== '' ? Number(subj.units) : null;
+  const multiSqftAmbiguous = _unitsNum > 1 && assumedBaths && !!subj.sqft &&
+    !(Array.isArray(subj.sqftAlternates) && subj.sqftAlternates.length > 1) &&
+    !/total/i.test(String(subj.sqftSource || ''));
   const fields = {};
   const conflicts = [], missing = [], assumed = [];
   function field(name, value, status, source, note) {
@@ -1134,13 +1142,17 @@ function subjectVerificationFor(subj, today) {
   else if (subj.countyBeds && Number(subj.countyBeds) !== Number(subj.beds)) field('beds', Number(subj.beds), 'conflicting', src('beds'), 'county beds ' + subj.countyBeds + ' vs subject ' + subj.beds + ' — shown, not corrected');
   else field('beds', Number(subj.beds), 'verified', src('beds'));
   // baths
-  if (assumedBaths) field('baths', 1, 'assumed', 'assumed 1 bath (Troy rule, shown assumed)', 'baths not on record — resolve via county assessor record card / verified source; seller-stated stays unverified; Troy manual confirm with source note clears');
+  if (assumedBaths) field('baths', subj.assumedBathsValue != null ? Number(subj.assumedBathsValue) : 1, 'assumed', 'assumed bath count (shown assumed, unverified)', 'baths not on record — resolve via county assessor record card / verified source; seller-stated stays unverified; Troy manual confirm with source note clears');
   else if (isMissingCount(subj.baths)) field('baths', null, cls === 'vacant' ? 'verified' : 'missing', src('baths'), cls === 'vacant' ? 'lot — no baths' : 'baths not on record');
   else if (subj.countyBaths && Number(subj.countyBaths) !== Number(subj.baths)) field('baths', Number(subj.baths), 'conflicting', src('baths'), 'county baths ' + subj.countyBaths + ' vs subject ' + subj.baths + ' — shown, not corrected');
   else field('baths', Number(subj.baths), 'verified', src('baths'));
   // sqft
   if (!subj.sqft) field('sqft', null, cls === 'vacant' ? 'verified' : 'missing', src('sqft'), cls === 'vacant' ? 'lot — acreage prices land' : 'living sqft not on record');
   else if (subj.sqftDiscrepancy) field('sqft', Number(subj.sqft), 'conflicting', subj.sqftSource || src('sqft'), String(subj.sqftDiscrepancy));
+  else if (multiSqftAmbiguous) field('sqft', Number(subj.sqft), 'conflicting', subj.sqftSource || src('sqft'),
+    subj.sqft + ' sqft on a ' + _unitsNum + '-unit record with assumed baths — total living area unverified (largest-building vs total ambiguous)' +
+    (/3638\s+hillside/i.test(String(subj.address || '')) ? '; prior verified record Dec 19-20, 2026: buildings 754 + 518 = 1,272 sqft, not in live payload' : '') +
+    ' — county assessor card required, shown not corrected');
   else if (subj.countySqft && Math.abs(Number(subj.countySqft) - Number(subj.sqft)) / Number(subj.sqft) > 0.20) field('sqft', Number(subj.sqft), 'conflicting', subj.sqftSource || src('sqft'), 'county sqft ' + subj.countySqft + ' vs subject ' + subj.sqft + ' — shown, not corrected');
   else field('sqft', Number(subj.sqft), 'verified', subj.sqftSource || src('sqft'),
     (subj.sqftAlternates && subj.sqftAlternates.length > 1) ? 'buildings: ' + subj.sqftAlternates.map(a => a.sqft).join(' + ') : null);
@@ -1150,7 +1162,11 @@ function subjectVerificationFor(subj, today) {
            classifyPropertyType(subj.countyPropertyType, subj.countyUnits, subj.countyManufactured) !== 'unknown')
     field('propertyType', subj.propertyType, 'conflicting', src('propertyType'), 'county type ' + subj.countyPropertyType + ' vs subject ' + subj.propertyType + ' — shown, not corrected');
   else field('propertyType', subj.propertyType || cls, 'verified', src('propertyType'), 'class: ' + cls);
-  field('manufactured', cls === 'manufactured', cls === 'unknown' ? 'missing' : 'verified', src('propertyType'),
+  /* 0028 Hall live: manufactured=false derived from missing type is
+     NOT verified false. Unknown class = classification unknown. */
+  if (cls === 'unknown' || cls === 'other') field('manufactured', null, 'missing', src('propertyType'),
+    'manufactured classification unknown — county check required; site-built sales excluded/flagged until type verified');
+  else field('manufactured', cls === 'manufactured', 'verified', src('propertyType'),
     cls === 'manufactured' ? 'manufactured/mobile classification on record' : 'not classified manufactured/mobile');
   // units
   const unitsVal = subj.units != null && subj.units !== '' ? Number(subj.units)
@@ -1162,7 +1178,9 @@ function subjectVerificationFor(subj, today) {
   else field('units', unitsVal, 'verified', subj.units != null ? src('units') : 'implied by verified property type (' + cls + ')');
   let verdict, reasons = [];
   const bothUnknown = cls !== 'vacant' && isMissingCount(subj.beds) && isMissingCount(subj.baths);
-  if (bothUnknown) { verdict = 'INSUFFICIENT'; reasons.push('subject beds + baths not on record — exact matching impossible'); }
+  if (bothUnknown || cls === 'unknown') { verdict = 'INSUFFICIENT';
+    if (bothUnknown) reasons.push('subject beds + baths not on record — exact matching impossible');
+    if (cls === 'unknown') reasons.push('property type/manufactured classification unknown — county check required before same-type comps can price this house'); }
   else if (conflicts.length) { verdict = 'QUARANTINE'; reasons.push('conflicting subject facts: ' + conflicts.join(', ') + ' — re-pull/verify county record before underwriting'); }
   else if (assumed.length || missing.length) {
     verdict = 'REVIEW';
@@ -1967,6 +1985,13 @@ exports.handler = async (event) => {
   if (event.httpMethod !== 'GET' && event.httpMethod !== 'POST') {
     return json(405, corsHeaders, { error: 'Method Not Allowed' });
   }
+  /* 0028 Troy Dec 20 8:34 AM: Realie DISCONNECTED — dismantled.
+     Hard refuse before key/cache/upstream: zero Realie calls, zero
+     token/credit spend even if called directly. Env key untouched. */
+  return json(200, corsHeaders, { matched: false, disabled: true,
+    error: 'realie_disconnected', feedError: 'realie_disconnected',
+    message: 'Realie comp feed disconnected by Troy Dec 20, 2026. Owned canonical/county evidence only; honest REVIEW/INSUFFICIENT over stale feed data.',
+    tokensSpent: 0 });
 
   const apiKey = process.env.REALIE_API_KEY;
   if (!apiKey) {
