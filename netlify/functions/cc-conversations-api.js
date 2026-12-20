@@ -1307,6 +1307,52 @@ function isStaleTerminalCallFlag(f, now) {
   if (!t || isNaN(t)) return false;
   return ((now || Date.now()) - t) > 48 * 3600 * 1000;
 }
+
+// Bell all-sources (Dec 19, 2026 — Troy: bell supposed to show more
+// than 63; missed calls + conversations are alerts too). Watchdog
+// flags alone missed: (1) missed calls — kind-'call' entries are
+// excluded from the unanswered-text scan and no missed-call flag
+// type existed; (2) unread conversations — new-reply flags resolve
+// on open and the 200-flag cap drops oldest, while 262 threads sat
+// unread. Derived rows come from the conversation index (unread>0,
+// last preview 'Missed call'), merged by phone with open flag
+// groups so one conversation = one row and badge == rows always.
+function bellDerivedRows(indexThreads, representedPhones) {
+  const rows = [];
+  const seen = new Set((representedPhones || []).map((x) => String(x).replace(/\D/g, '').slice(-10)));
+  const entries = Object.entries(indexThreads || {})
+    .map(([key, t]) => ({ key, ...(t || {}) }))
+    .filter((t) => !t.archived)
+    .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+  for (const t of entries) {
+    const phone = String(t.phone || t.key || '').replace(/\D/g, '').slice(-10);
+    if (!phone || seen.has(phone)) continue;
+    const missed = /^missed call/i.test(String(t.preview || '')) && t.lastDir === 'in';
+    const unread = Number(t.unread) || 0;
+    if (!missed && unread <= 0) continue;
+    seen.add(phone);
+    rows.push({
+      id: 'derived:' + phone,
+      flagIds: [],
+      derived: true,
+      type: missed ? 'missed-call' : 'unread-conversation',
+      key: phone,
+      phone: t.phone || ('+' + phone),
+      name: t.name || '',
+      market: t.market || '',
+      preview: missed ? 'Missed call' : (t.preview || (unread + ' unread')),
+      dir: missed ? 'call' : 'in',
+      unread,
+      count: 1,
+      eventAt: t.lastAt || 0,
+      inboundAt: t.lastAt || 0,
+      flaggedAt: t.lastAt || 0,
+      status: 'open',
+    });
+  }
+  return rows;
+}
+
 function groupNotifFlags(flags) {
   const byPhone = new Map();
   for (const f of flags || []) {
@@ -2818,9 +2864,23 @@ exports.handler = async (event) => {
       // unchanged (open groups first).
       const nowMs = Date.now();
       const visible = grouped.filter((g) => !isStaleTerminalCallFlag(g, nowMs));
-      const openFlags = visible.filter((g) => g.count > 0);
+      const flagRows = visible.filter((g) => g.count > 0);
       const resolvedFlags = visible.filter((g) => g.count === 0);
+      // All alert sources: unread conversations + missed calls from
+      // the index, merged by phone with flag rows. Fail-soft: an
+      // index read failure flags incomplete, never a fake total.
+      let derived = [], bellComplete = true;
+      try {
+        const idx = await loadIndex(s);
+        const represented = flagRows.map((g) => String(g.phone || g.key || '').replace(/\D/g, '')).filter(Boolean);
+        derived = bellDerivedRows(idx.threads || {}, represented);
+      } catch (e) { bellComplete = false; }
+      const openFlags = flagRows.concat(derived)
+        .sort((a, b) => ((b.eventAt || b.inboundAt || b.flaggedAt || 0) - (a.eventAt || a.inboundAt || a.flaggedAt || 0)));
+      const byType = {};
+      for (const r of openFlags) byType[r.type || 'unanswered'] = (byType[r.type || 'unanswered'] || 0) + 1;
       return ok({ flags: openFlags, resolvedFlags, openCount: openFlags.length,
+        byType, derivedCount: derived.length, complete: bellComplete,
         hiddenStaleTerminal: grouped.length - visible.length, generatedAt: nowMs });
     }
 
@@ -2833,7 +2893,17 @@ exports.handler = async (event) => {
       }
       // A grouped row's id is comma-joined flag ids — dismiss them all.
       const ids = String(id).split(',').map((s) => s.trim()).filter(Boolean);
-      for (const one of ids) await wd.dismissFlag(one, event);
+      for (const one of ids) {
+        if (one.indexOf('derived:') === 0) {
+          // Derived unread/missed-call row: dismissing = mark read.
+          const key = one.slice('derived:'.length).replace(/\D/g, '');
+          const thread = await loadThread(s, key);
+          if (thread && (thread.unread || 0) > 0) {
+            thread.unread = 0; thread.updatedAt = Date.now();
+            await saveThread(s, thread, { markRead: true });
+          }
+        } else await wd.dismissFlag(one, event);
+      }
       return ok({ ok: true, id, dismissed: ids.length });
     }
 
@@ -2868,6 +2938,7 @@ exports._test = {
   smsDailyCensus,
   smsDepartmentOf,
   isStaleTerminalCallFlag,
+  bellDerivedRows,
   groupNotifFlags,
   indexEntryFor,
   rebuildIndexFromRecords,
