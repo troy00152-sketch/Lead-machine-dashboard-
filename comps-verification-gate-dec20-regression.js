@@ -118,7 +118,7 @@ check('audit trail persists after reload (house-keyed roundtrip + client wiring)
   assert.ok(h.includes('compSubjectVerification = s.verification'), 'snapshot restores');
   assert.ok(h.includes('RESEARCH ONLY: cannot establish, approve, or lock ARV'));
   assert.ok(h.includes('compAuditReportHtml'), 'report export carries audit trail');
-  assert.ok(h.includes('2026-12-20.0025-verification-gate'));
+  assert.ok(h.includes('2026-12-20.0026-gate-render-fix'));
 });
 check('thresholds/scoring/formulas unchanged vs 0024 baseline', () => {
   /* exact guard/scoring lines from 0024 must survive verbatim
@@ -149,5 +149,55 @@ check('golden 2224 math stands', () => {
   const mao = Math.round((110900 - 30000) * 0.70);
   assert.strictEqual(mao, 56630); assert.strictEqual(Math.round(mao * 0.70), 39641);
 });
+
+/* 0026 live FAIL: engine tests passed but panel never showed gate and
+   every house read APPROVED. Exercise actual render HTML + label. */
+check('0026 rendered gate HTML + APPROVED label rules (Hillside/Hall/Plaza/Plantation/2224)', () => {
+  const h = fs.readFileSync('index.html', 'utf8');
+  const grab = (name) => { const i = h.indexOf('function ' + name + '('); assert.ok(i >= 0, name);
+    let d = 0, j = h.indexOf('{', i); const start = j;
+    for (; j < h.length; j++) { if (h[j] === '{') d++; else if (h[j] === '}') { d--; if (!d) break; } }
+    return h.slice(i, j + 1); };
+  const stateNames = h.slice(h.indexOf('var COMP_STATE_NAMES'), h.indexOf('function compParseTypedAddress'));
+  const ctx = { esc: (x) => String(x == null ? '' : x), compLoadedAddr: 'x', compAppraiserFallback: null, compAuditTrail: null, compSubjectVerification: null };
+  const fn = new Function('ctx', 'with(ctx){' + stateNames + grab('compArvApprovalLabel') + grab('compVerificationHtml') + grab('compParseTypedAddress') +
+    '; return { label: compArvApprovalLabel, html: compVerificationHtml, parse: compParseTypedAddress }; }');
+  const R2 = fn(ctx);
+  const field = (value, status) => ({ value, status, source: 'county record', retrievedAt: '2026-12-20' });
+  const mk = (verdict, bathsStatus) => ({ verdict, reasons: ['fixture reason'], bathResolution: bathsStatus === 'assumed' ? ['county assessor card'] : null,
+    fields: { beds: field(3,'verified'), baths: field(bathsStatus==='assumed'?null:1,bathsStatus), sqft: field(1000,'verified'),
+      propertyType: field('Single Family','verified'), units: field(1,'verified'), manufactured: field(false,'verified') } });
+  for (const [name, verdict, baths] of [['Hillside','QUARANTINE','assumed'],['Hall','REVIEW','verified'],['Plaza','REVIEW','verified'],['2224','REVIEW','verified']]) {
+    ctx.compSubjectVerification = mk(verdict, baths);
+    const html = R2.html();
+    assert.ok(html.includes('Subject verification') && html.includes(verdict), name + ' verdict rendered');
+    for (const row of ['Beds:','Baths:','Sqft:','Type:','Units:','Manufactured:']) assert.ok(html.includes(row), name + ' field row ' + row);
+    assert.ok(html.includes('county record') && html.includes('2026-12-20'), name + ' source/date rendered');
+    if (baths === 'assumed') assert.ok(html.includes('Assumed-bath resolution'), name + ' bath path visible');
+    assert.ok(!/^Approved ARV$/.test(R2.label(true)), name + ' never Approved label');
+    assert.ok(R2.label(true).includes(verdict) && R2.label(true).includes('not approved'), name + ' verdict label');
+  }
+  ctx.compSubjectVerification = mk('PASS', 'verified');
+  assert.strictEqual(R2.label(true), 'Approved ARV', 'Plantation PASS+SOLID approved');
+  assert.ok(R2.label(false).includes('not approved'), 'PASS but not solid still not approved');
+  ctx.compSubjectVerification = null; ctx.compLoadedAddr = '317 Hall Ave';
+  assert.ok(R2.html().includes('INSUFFICIENT'), 'missing verification renders INSUFFICIENT, never blank');
+  /* panel wiring: sig carries gate, KPI uses label helper, no bare Approved */
+  assert.ok(h.includes('JSON.stringify(compSubjectVerification)'), 'panel sig includes gate');
+  assert.ok(h.includes('esc(arvLabel)'), 'KPI uses approval label');
+  assert.ok(!h.includes('<small>Approved ARV</small>'), 'no unconditional Approved ARV KPI');
+  /* typed parse exact live fixtures, comma + comma-less + period */
+  for (const [addr, city, st] of [['229 Plaza Avenue, Waterbury, Connecticut','Waterbury','CT'],
+      ['2224 W 44th Street, Jacksonville, Florida','Jacksonville','FL'],
+      ['825 18th Place Southwest, Birmingham, Alabama','Birmingham','AL'],
+      ['6418 5th Court South, Birmingham, Alabama','Birmingham','AL'],
+      ['2224 W 44th Street Jacksonville Florida','Jacksonville','FL'],
+      ['825 18th Place Southwest Birmingham Alabama.','Birmingham','AL']]) {
+    const p2 = R2.parse(addr);
+    assert.strictEqual(p2.city, city, addr + ' city'); assert.strictEqual(p2.state, st, addr + ' state');
+    assert.ok(/^\d+\s+\S/.test(p2.street), addr + ' street');
+  }
+});
+
 console.log('\n' + pass + ' pass / ' + fail + ' fail');
 process.exit(fail ? 1 : 0);

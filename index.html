@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-20.0025-verification-gate';
+window.CC_BUILD_STAMP = '2026-12-20.0026-gate-render-fix';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -924,7 +924,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0025-verification-gate</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0026-gate-render-fix</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -7243,9 +7243,24 @@ function compPersistAuditTrail(){
     localStorage.setItem('ccCompAuditTrailV1', JSON.stringify(store));
   }catch(e){}
 }
-function compVerificationHtml(){
+function compArvApprovalLabel(solid){
   const v = compSubjectVerification;
-  if(!v) return '';
+  if(solid && v && v.verdict === 'PASS') return 'Approved ARV';
+  const verdict = v && v.verdict && v.verdict !== 'PASS' ? v.verdict : 'REVIEW';
+  return verdict + ' — Screen ARV (not approved)';
+}
+function compVerificationHtml(){
+  let v = compSubjectVerification;
+  if(!v){
+    if(!compLoadedAddr) return '';
+    /* 0026 live FAIL: gate computed but panel showed nothing (stale
+       snapshot/cache body without verification). Never blank: a
+       loaded house with no verification record is INSUFFICIENT. */
+    v = { verdict:'INSUFFICIENT', reasons:['subject verification not returned for this load — reload comps; treated as unverified, never approved'],
+      fields:{ beds:{value:null,status:'missing',source:'not returned',retrievedAt:''}, baths:{value:null,status:'missing',source:'not returned',retrievedAt:''},
+        sqft:{value:null,status:'missing',source:'not returned',retrievedAt:''}, propertyType:{value:null,status:'missing',source:'not returned',retrievedAt:''},
+        units:{value:null,status:'missing',source:'not returned',retrievedAt:''}, manufactured:{value:null,status:'missing',source:'not returned',retrievedAt:''} } };
+  }
   const f = v.fields || {};
   const line = (label, key) => { const x = f[key]; if(!x) return '';
     return label + ': <b>' + esc(x.value != null ? String(x.value) : '—') + '</b> (' + esc(x.status) + ', ' + esc(x.source || '') + ', ' + esc(x.retrievedAt || '') + ')' + (x.note ? ' — ' + esc(x.note) : ''); };
@@ -10103,7 +10118,7 @@ function renderCompMapPanel(allRows, useSeed){
   const picked0 = compPickedRows();
   const sig = [compLoadedAddr, (typeof compCurrentHouseAddr==='function'?compCurrentHouseAddr():''), useSeed, arv, compPicks.join('|'), (typeof compConfidence !== 'undefined' ? compConfidence : '') || '', (typeof compAppraiserFallback !== 'undefined' && compAppraiserFallback) ? 'fb' : '',
     (typeof compRepairsValue==='function'?compRepairsValue():30000), picked0.map(r => [r.address, r.accuracyScore, r.solidExact ? 1 : 0, (r.guardReasons || []).join(',')].join(':')).join(';'),
-    allRows.map(r => r.address + ':' + (r.latitude != null ? 1 : 0)).join(';')].join('#');
+    allRows.map(r => r.address + ':' + (r.latitude != null ? 1 : 0)).join(';'), (typeof compSubjectVerification!=='undefined'&&compSubjectVerification)?JSON.stringify(compSubjectVerification):'nover', (typeof compAuditTrail!=='undefined'&&compAuditTrail&&compAuditTrail.counts)?compAuditTrail.counts.selected+'/'+compAuditTrail.counts.rejected:'noaudit'].join('#'); /* 0026: gate arrival must repaint panel, snapshot sig must not swallow it */
   if(sig === compMapPanelSig) return; /* geocode ticks must not flicker the panel */
   compMapPanelSig = sig;
   const money = (v)=> v > 0 ? '$' + Math.round(v).toLocaleString() : '—';
@@ -10122,6 +10137,10 @@ function renderCompMapPanel(allRows, useSeed){
   const repairs = (typeof compRepairsValue === 'function') ? compRepairsValue() : 30000;
   const solidArv = (typeof compSolidArv === 'function') ? compSolidArv() : null;
   const maoReady = arv > 0 && (picked.length >= 3 || canonical > 0) && !compPassStatus() && (typeof compLoadedIsCurrentHouse!=='function' || compLoadedIsCurrentHouse());
+  const _adjSorted = adj.slice().sort((a,b)=>a-b); const _med = _adjSorted.length ? _adjSorted[Math.floor(_adjSorted.length/2)] : 0;
+  const _spread = (_adjSorted.length>1&&_med) ? (_adjSorted[_adjSorted.length-1]-_adjSorted[0])/_med*100 : 0;
+  const panelSolid = picked.length===3 && picked.every(r=>r.solidExact) && _spread<=40 && !(typeof compAppraiserFallback!=='undefined'&&compAppraiserFallback) && !!(typeof compSubjectVerification!=='undefined'&&compSubjectVerification&&compSubjectVerification.verdict==='PASS');
+  const arvLabel = (typeof compArvApprovalLabel==='function') ? compArvApprovalLabel(panelSolid) : 'Screen ARV (not approved)';
   const mao = maoReady ? Math.round((arv - repairs) * compTier(arv)) : 0;
   const missing = [];
   if(allRows.some(r => !r.sqft)) missing.push('some comps missing sqft');
@@ -10141,10 +10160,10 @@ function renderCompMapPanel(allRows, useSeed){
     + '<div style="font-size:13px;color:#c7dcf5">Value / ARV: <b style="color:#fff">' + money(arv) + '</b>'
     + ' · ' + (sBeds != null ? sBeds : '—') + 'bd / ' + (sBaths != null ? sBaths : '—') + 'ba'
     + (sSqft ? ' · ' + Number(sSqft).toLocaleString() + ' sqft' : '')
-    + '<br>Underwriting: ' + (compPassStatus() ? '⛔ PASS — listed, reference only' : (canonical > 0 ? 'canonical ARV stands' : (picked.length >= 3 ? 'your picks drive the math' : 'need 3 selected comps or canonical ARV')))
+    + '<br>Underwriting: ' + (compPassStatus() ? '⛔ PASS — listed, reference only' : (canonical > 0 ? (panelSolid ? 'canonical ARV stands — SOLID, gate PASS' : ((typeof compSubjectVerification!=='undefined'&&compSubjectVerification&&compSubjectVerification.verdict&&compSubjectVerification.verdict!=='PASS') ? 'subject verification '+compSubjectVerification.verdict+' — screen only, not approved' : 'canonical screen ARV — REVIEW, not approved')) : (picked.length >= 3 ? 'your picks drive the math' : 'need 3 selected comps or canonical ARV')))
     + '<br>Comparable sales available: <b style="color:#fff">' + allRows.length + '</b></div>'
     + '<div class="cmp-kpis">'
-    + '<div class="cmp-kpi"><small>Approved ARV</small><b>' + money(arv) + '</b></div>'
+    + '<div class="cmp-kpi"><small>' + esc(arvLabel) + '</small><b>' + money(arv) + '</b></div>'
     + '<div class="cmp-kpi"><small>MAO · ' + money(repairs) + ' repairs · ' + (compTier(arv)*100).toFixed(1) + '% tier</small><b>' + (maoReady ? money(mao) : '—') + '</b></div>'
     + '<div class="cmp-kpi"><small>LAO</small><b>' + (maoReady ? money(mao * 0.70) : '—') + '</b></div>'
     + '<div class="cmp-kpi"><small>Comp confidence</small><b>' + esc(compConfidence || '—') + '</b></div>'
@@ -10563,7 +10582,7 @@ function compCountyCrossCheck(){
 function compAccuracyHtml(picked){
   try{
     const rows=(picked&&picked.length?picked:compRows.filter(r=>r.starred));
-    if(!rows.length) return compLoadedAddr ? '<br>Accuracy: <b style="color:#ffcc66">NOT SOLID</b><br>Why not solid: no picked/starred comps yet — need 3 solid exact' : '';
+    if(!rows.length) return compLoadedAddr ? '<br>Accuracy: <b style="color:#ffcc66">NOT SOLID</b><br>Why not solid: no picked/starred comps yet — need 3 solid exact' + (typeof compVerificationHtml==='function'?compVerificationHtml():'') : '';
     /* Dec 19 root-fix: NEVER invent a score. Unscored rows = stale
        pre-accuracy cached set — say so, reload re-pulls (cache v13). */
     const unscored=rows.filter(r=>r.accuracyScore==null);
@@ -10572,7 +10591,8 @@ function compAccuracyHtml(picked){
     if(unscored.length){
       return '<br>Accuracy: <b style="color:#ff8080">NOT SCORED — stale pre-accuracy comp set ('+unscored.length+' unscored), NOT SOLID. Reload comps to re-pull.</b>'
         +(guardReasons.length?' · Guard: '+esc(guardReasons.join('; ')):'')
-        +(county.reasons.length?' · County: '+esc(county.reasons.join('; ')):'');
+        +(county.reasons.length?' · County: '+esc(county.reasons.join('; ')):'')
+        +(typeof compVerificationHtml==='function'?compVerificationHtml():'');
     }
     const score=Math.round(rows.reduce((a,r)=>a+r.accuracyScore,0)/rows.length);
     /* Dec 19 live-15: NOT SOLID always names why — count, non-exact,
@@ -11498,7 +11518,7 @@ function compParseTypedAddress(addr){
   /* Dec 20 cert FAIL: spelled-out state ("Jacksonville, Florida",
      no ZIP) parsed city="Florida", state="" -> Add-ZIP dead end.
      State name == state code, ZIP tail optional. */
-  var parts = String(addr || '').replace(/\b\d{5}(?:-\d{4})?\s*$/,'').split(',').map(function(x){ return x.trim(); }).filter(Boolean);
+  var parts = String(addr || '').trim().replace(/\.+$/,'').replace(/\b\d{5}(?:-\d{4})?\s*$/,'').split(',').map(function(x){ return x.trim(); }).filter(Boolean);
   var out = { street: '', city: '', state: '' };
   if(!parts.length) return out;
   var last = parts[parts.length - 1];
@@ -11514,6 +11534,13 @@ function compParseTypedAddress(addr){
   }
   if(parts.length >= 2){ out.city = parts.pop(); }
   out.street = parts.join(', ');
+  if(!out.city || !out.state){
+    /* 0026: comma-less typed form ("2224 W 44th Street Jacksonville
+       Florida") must parse like the comma form — live regression. */
+    var flat = String(addr || '').trim().replace(/\.+$/,'').replace(/\b\d{5}(?:-\d{4})?\s*$/,'').trim();
+    var fm = flat.match(/^(\d+\s+.+?\b(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|boulevard|way|ter|terrace|cir|circle)(?:\s+(?:n|s|e|w|ne|nw|se|sw|north|south|east|west|northeast|northwest|southeast|southwest))?)\s+([A-Za-z][A-Za-z .'-]*?)\s+(alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|district of columbia|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming|[A-Za-z]{2})$/i);
+    if(fm){ out.street = fm[1].trim(); out.city = fm[2].trim(); out.state = COMP_STATE_NAMES[fm[3].toLowerCase()] || fm[3].toUpperCase(); }
+  }
   return out;
 }
 function compExactZip(typed, candidates){
@@ -11591,6 +11618,15 @@ async function loadCompsForAddressInner(retryAttempt){
   const msg = document.getElementById('compLoadMsg');
   let addr = addrEl ? addrEl.value.trim() : '';
   if(!addr){ if(msg) msg.textContent = 'Enter the property address first.'; return; }
+  /* 0026: autocomplete/box truncation must not dead-end a spelled-state
+     search — if the box lost city/state but the explicit subject
+     (hash/typed) parses whole and shares the street, use explicit. */
+  { const _bp = (typeof compParseTypedAddress==='function') ? compParseTypedAddress(addr) : null;
+    const _exp = window._compExplicitAddr || '';
+    if(_exp && _exp !== addr && !(_bp && _bp.city && _bp.state)){
+      const _ep = (typeof compParseTypedAddress==='function') ? compParseTypedAddress(_exp) : null;
+      if(_ep && _ep.city && _ep.state && _bp && _bp.street && _ep.street.toLowerCase().indexOf(_bp.street.toLowerCase()) === 0){ addr = _exp; if(addrEl) addrEl.value = addr; }
+    } }
   /* Dec 10, 2026: ZIP-less but resolvable (exact unique match in own
      leads / the free address-suggest) — fill the ZIP into the field
      where Troy can see it and run the normal search. Unresolvable
@@ -11963,7 +11999,7 @@ async function loadCompsForAddressInner(retryAttempt){
     compBedBathMatch = (d.comps && d.comps.bedBathMatch) || null; /* winning engine's bed/bath match block — feeds the thin gate's shortfall line (Dec 5, 2026) */
     compAppraiserFallback = (d.comps && d.comps.appraiserEstimate && d.comps.appraiserEstimate.fallback) ? d.comps.appraiserEstimate : null;
     compSubjectVerification = (d.comps && d.comps.subjectVerification) || (d.comps && d.comps.accuracy && d.comps.accuracy.subjectVerification) || null;
-    compAuditTrail = (d.comps && d.comps.auditTrail) || null;
+    compAuditTrail = (d.comps && d.comps.auditTrail) || null; if(typeof compMapPanelSig !== 'undefined') compMapPanelSig = ''; /* 0026 gate repaint */
     compSubjectIsLot = compIsLotSubject(d, d.property) || compIsLotSubject(rj, realieSubject);
     compLotMarketValue = (d.property && d.property.marketValue) ? Number(d.property.marketValue) : ((realieSubject && realieSubject.marketValue) ? Number(realieSubject.marketValue) : null);
     compLotAcres = (d.property && d.property.lotAcres) ? Number(d.property.lotAcres) : ((realieSubject && realieSubject.lotAcres) ? Number(realieSubject.lotAcres) : null);
