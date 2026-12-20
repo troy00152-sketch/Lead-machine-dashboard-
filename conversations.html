@@ -806,6 +806,29 @@
     .composer-collapsed .btn{padding:8px 12px;flex:none}
     #sendOptionsBtn{padding:8px 9px}
   }
+
+  /* Dec 20, 2026 final-elite r2 — single-line dialer Call clipped on
+     phone. Root cause: .dial-bar grid was `auto auto auto 1fr`, so
+     Call + backspace + Clear + "Hide keypad" sized to min-content
+     (~360px) inside a ~290-330px overlay inner width at 360/390px;
+     the overflow slid under the overlay scrollbar / off the right
+     edge. Fix: Call gets its own full-width row (>=52px tall),
+     backspace/Clear share the next row, Keypad its own row — every
+     column minmax(0,1fr), nothing sized by min-content. The keypad
+     drawer also goes in-flow inside the fixed overlay: absolute
+     bottom:100% (from when the pod sat inline under the composer)
+     parked it above the overlay, unreachable in its scroll area. */
+  #dialerPod.dialer-drop .dial-keypad-wrap{position:static;margin:10px 0 0}
+  @media (max-width:720px){
+    #dialerPod.dialer-drop{box-sizing:border-box;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable}
+    #dialerPod .dial-bar{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:10px;min-width:0}
+    #dialerPod .dial-bar>*{min-width:0}
+    #dialNumber{font-size:24px!important;padding:12px 8px}
+    #dialNumber::placeholder{font-size:16px}
+    #dialCallBtn{grid-column:1/-1;width:100%;min-height:52px;padding:12px 16px;white-space:nowrap}
+    #dialBackspaceBtn,#dialClearBtn{min-height:48px;padding:10px 6px;white-space:nowrap;justify-self:stretch}
+    #dialKeypadToggle{grid-column:1/-1;min-height:48px;padding:10px 6px;white-space:nowrap;justify-self:stretch}
+  }
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />
