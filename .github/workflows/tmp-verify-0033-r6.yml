@@ -1,0 +1,20 @@
+name: tmp-verify-0033-r6
+on:
+  push:
+    branches: [tmp-0033-r6-sunday-inbound]
+  workflow_dispatch:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: MD5 and size verify r6
+        run: |
+          set -e
+          wc -c index.html netlify/functions/cc-inbound-sweep.js
+          md5sum index.html netlify/functions/cc-inbound-sweep.js
+          test "$(stat -c%s index.html)" = "1078695"
+          test "$(stat -c%s netlify/functions/cc-inbound-sweep.js)" = "78541"
+          echo "14cffe5d5d49b4006ff72a73aece1c3e  index.html" | md5sum -c -
+          echo "3765bd0d8bdd69b8f5f413eeaf28f6eb  netlify/functions/cc-inbound-sweep.js" | md5sum -c -
+          grep -c "2026-12-20.0033-canonical-audit-r6" index.html || true
