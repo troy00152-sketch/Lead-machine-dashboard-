@@ -70,7 +70,7 @@ check('zoomend re-spread preserveView',html.includes("compMap.on('zoomend'"));
 check('basemap layer switcher kept',html.includes('addBasemapSwitcher(compMap'));
 check('no new paid photo API',!/photo.*api.*key|unsplash|pexels|shutterstock/i.test(html.slice(html.indexOf('Premium comps photo map'),html.indexOf('Premium comps photo map')+4000)));
 // subject overlap + comp tap detail switch (Dec 19 fix)
-check('subject footprint reserved wider/taller than comp (desktop + phone)',html.includes('subject ? (phoneCards ? 92 : 114) : (phoneCards ? 76 : 92)')&&html.includes('subject ? (phoneCards ? 92 : 104) : (phoneCards ? 82 : 94)'));
+check('subject footprint reserved wider/taller than comp (desktop + phone)',html.includes('subject ? (phoneCards ? 104 : 128) : (phoneCards ? 84 : 104)')&&html.includes('subject ? (phoneCards ? 104 : 118) : (phoneCards ? 90 : 102)'));
 check('subject rect placed with subject footprint (live + seed)',(html.match(/, 0, 0, true\)\)/g)||[]).length>=2);
 check('overlap penalty dominates distance',html.includes('ov * 500'));
 check('subject marker always on top',html.includes('zIndexOffset:10000')&&html.includes('r.subjectSeed ? 10000'));
@@ -139,12 +139,12 @@ check('kind: county aerial = aerial, never called exterior',compMapPhotoKind(aer
 check('kind: esri aerial = aerial',compMapPhotoKind({src:'x',source:'esri',label:'Fresh aerial — Esri World Imagery'})==='aerial');
 check('kind: none = unavailable',compMapPhotoKind(null)==='unavailable'&&compMapPhotoKind({})==='unavailable');
 const loadIcon=compPhotoMarkerIcon({address:'20 B St',photo:aerial,label:'$130k'});
-check('marker loading thumbnail + loading badge before load',loadIcon.html.includes('cpm-loading')&&loadIcon.html.includes('Loading photo')&&loadIcon.html.includes('⏳ Loading'));
+check('marker loading thumbnail, no badge clutter (clean redesign)',loadIcon.html.includes('cpm-loading')&&loadIcon.html.includes('Loading photo')&&!loadIcon.html.includes('cpm-badge'));
 check('marker img wired load/fail handlers',loadIcon.html.includes('onload="compMapPhotoLoaded(this)"')&&loadIcon.html.includes('onerror="compMapPhotoFailed(this)"'));
-check('unavailable marker badge + placeholder, no img',none.html.includes('🚫 Unavailable')&&none.html.includes('Photo unavailable')&&!none.html.includes('<img'));
-check('exterior marker badge after known load',(()=>{window._compMapPhotoLoadedKeys=new Set([compMapPhotoKey(r1.address,{src:r1.photoUrl})]);
+check('unavailable placeholder, no img, no badge',none.html.includes('Photo unavailable')&&!none.html.includes('<img')&&!none.html.includes('cpm-badge'));
+check('exterior marker clean after known load, source in detail',(()=>{window._compMapPhotoLoadedKeys=new Set([compMapPhotoKey(r1.address,{src:r1.photoUrl})]);
   const h=compPhotoMarkerIcon({address:r1.address,photo:{src:r1.photoUrl,source:'provider',label:'Property photo'},label:'$120k'}).html;
-  return h.includes('🏠 Exterior')&&h.includes('cpm-loaded')&&!h.includes('cpm-loading');})());
+  return !h.includes('cpm-badge')&&h.includes('cpm-loaded')&&!h.includes('cpm-loading');})());
 // coverage counts mutually exclusive, sum = total
 window._compMapPhotoLoadedKeys=new Set([compMapPhotoKey('1 A',{src:'a.jpg'}),compMapPhotoKey('2 B',aerial)]);
 window._compMapPhotoFailedKeys=new Set([compMapPhotoKey('4 D',{src:'d.jpg'})]);
@@ -177,7 +177,7 @@ check('behavioral: coverage recounts after failure',covEl.innerHTML.includes('Ph
 check('failed house stays unavailable on re-render (no broken img)',compMapPhotoThumbHtml(aerial,'2 B').includes('Photo unavailable')&&!compMapPhotoThumbHtml(aerial,'2 B').includes('<img'));
 // interaction persistence wiring
 check('coverage element + refresh on render',html.includes('id="compMapCoverage"')&&html.includes('window._compMapCoveragePhotos = coveragePhotos')&&html.includes('compMapRefreshCoverage();'));
-check('coverage counts subject + pins + unlocated comps',html.includes("coveragePhotos.push({ address: addr")&&html.includes("coveragePhotos.push({ address: r.address, photo: photo })")&&html.includes('num(r.latitude) == null'));
+check('coverage counts subject + pins + unlocated comps',html.includes("coveragePhotos.push({ address: addr")&&html.includes("coveragePhotos.push({ address: r.address, photo: photo })")&&html.includes('!coveragePhotos.some(c=>c.address===r.address)'));
 check('cluster shows own-house photo strip + count',html.includes('comp-cluster-imgs')&&html.includes('getAllChildMarkers')&&html.includes('m._compPhoto'));
 check('cluster photo set before cluster add',html.indexOf('m._compPhoto = photo;')<html.indexOf('compMapCluster.addLayer(m)'));
 check('pan never re-renders/removes markers',!html.includes("compMap.on('moveend'")&&html.includes("compMap.on('dragstart'"));
@@ -200,7 +200,7 @@ check('sparse comps: zooms out until screenful/all visible',dvSparse.zoom<15&&dv
 check('default framing is setView street-level, not whole-circle fitBounds',html.includes('compMap.setView([compMapDefault.lat, compMapDefault.lng], compMapDefault.zoom)')&&!compMapSrc.includes('compMap.fitBounds(bounds'));
 check('declutter spread uses default zoom scale',html.includes('zoom = (window._compMapDefaultView && window._compMapDefaultView.zoom) || 14'));
 check('phone photo cards shrink so many fit',html.includes('@media(max-width:600px){.comp-photo-card{width:68px}'));
-check('note says house photos shown by default + zoom out for all',html.includes('house photos around the subject by default'));
+check('note is short clean status, no instruction block',html.includes("' sold comp'")&&!html.includes('house photos around the subject by default'));
 check('bell fix preserved (alerts not SMS + SMS sent strip)',html.includes('open alerts — not SMS sent')&&html.includes('SMS sent today'));
 check('permanent photo coverage preserved',html.includes('Photo coverage — ')&&html.includes('comp-cluster-imgs'));
 
@@ -233,7 +233,7 @@ preloadImgs.find(i=>i.src===extPhoto.src).onload();
 preloadImgs.find(i=>i.src===compMapThumbUrl(aerial)).onload();
 preloadImgs.find(i=>i.src===failPhoto.src).onerror();
 check('preload resolves coverage: loading 0 without zoom',covEl2.innerHTML.includes('Photo loading: 0')&&covEl2.innerHTML.includes('Verified exterior: 2')&&covEl2.innerHTML.includes('Verified aerial: 1')&&covEl2.innerHTML.includes('Photo unavailable: 2'),covEl2.innerHTML);
-check('preloaded houses render loaded badge immediately (clustered too)',compMapPhotoThumbHtml(aerial,'2 B').includes('🛰 Aerial')&&!compMapPhotoThumbHtml(aerial,'2 B').includes('cpm-loading'));
+check('preloaded houses render loaded immediately, no badge (clustered too)',!compMapPhotoThumbHtml(aerial,'2 B').includes('cpm-badge')&&!compMapPhotoThumbHtml(aerial,'2 B').includes('cpm-loading'));
 check('preload-failed house stays unavailable placeholder',compMapPhotoThumbHtml(failPhoto,'3 Dead St').includes('Photo unavailable')&&!compMapPhotoThumbHtml(failPhoto,'3 Dead St').includes('<img'));
 // bounded concurrency: 25 pending -> 10 in flight, rest pump as they settle
 preloadImgs=[];window._compMapPhotoLoadedKeys=new Set();window._compMapPhotoFailedKeys=new Set();window._compMapPhotoPreloadingKeys=new Set();
@@ -271,7 +271,7 @@ check('preload + bell + map preserved with stamp',html.includes('compMapPreloadC
 check('streetview: every comp resolves SV, aerial is fallback only',
   html.includes('compMapSvResolve(lat, lng, address, aerial)')
   && html.includes('radius=50&source=outdoor')
-  && html.includes('photo = that house (Street View exterior, aerial only where no Street View)'));
+  && html.includes('compMapSvPhotoFromMetadata'));
 check('streetview: subject uses same verified path, no fixed north heading',
   html.includes('return compMapPhotoFor(lat, lng, null, address);')
   && !extractFn('compMapSubjectPhoto').includes('compSubjectStreetView'));
@@ -347,7 +347,7 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     compMapSvImgFallback(compMapPhotoKey('20 B St, Indianapolis, IN 46218',resolved))===true
     &&compMapPhotoKind(compMapPhotoFor(39.825,-86.126,null,'20 B St, Indianapolis, IN 46218'))==='aerial');
   check('bell + stamp preserved with streetview comps',
-    html.includes('open alerts — not SMS sent')&&html.includes('2026-12-19.2234-map-click-big-photo'));
+    html.includes('open alerts — not SMS sent')&&html.includes('2026-12-19.2240-premium-clean-comps'));
   // ---- Map house click (Dec 19 night, Troy): detail + big photo in
   // place, never zoom away into dots; list lightbox pass preserved.
   check('map click: house tap bound subject+comps, stops map zoom/pan',
@@ -367,7 +367,29 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     && detailBig.includes('🔍 Zoom big photo')&&detailBig.includes('openCompLightbox('));
   check('list lightbox pass preserved (cell tap opens same gallery)',
     listCell.includes('openCompLightbox(')&&html.includes("function openCompLightbox(gid, idx)"));
-  check('stamp bumped for map-click build',html.includes('2026-12-19.2234-map-click-big-photo'));
+  check('stamp bumped for premium clean build',html.includes('2026-12-19.2240-premium-clean-comps'));
+  // Premium clean redesign (Dec 19 night): visual only, engine preserved
+  check('clean toolbar: street/satellite/selected/all/coverage/reset/zoom',
+    ['compMapSetBase(\'street\')','compMapSetBase(\'satellite\')','compMapSetFilter(\'all\')','compMapSetFilter(\'selected\')','compMapToggleCoverage()','compMapResetView()','compMapZoomBy(1)','compMapZoomBy(-1)'].every(x=>html.includes(x)));
+  check('coverage collapsible, legend clutter removed',
+    html.includes('<details id="compMapCoverageWrap">')&&!html.includes('SUBJECT house</span>')&&!html.includes('Premium Comps Photo Map'));
+  check('larger map + panel, subtle street tiles, satellite unfiltered',
+    html.includes('#compMap{height:760px')&&html.includes('grid-template-columns:minmax(0,1fr) 400px')
+    &&html.includes('#compMap .leaflet-tile-pane{filter:saturate(.5)')&&html.includes('#compMap.satellite .leaflet-tile-pane{filter:none}'));
+  check('consistent larger cards, neutral/selected/subject outlines, clean price bar',
+    html.includes('.comp-photo-card{width:96px')&&html.includes('.comp-photo-card.subject{width:120px')
+    &&html.includes('.comp-photo-card.picked{border-color:#22d3ee')&&html.includes('.comp-photo-card .cpm-price{background:#0b1a36'));
+  check('no thumbnail badges anywhere in thumb html',!compMapPhotoThumbHtml(aerial,'2 B').includes('cpm-badge')&&html.includes('.cpm-badge{display:none!important}'));
+  check('panel KPI grid ARV/MAO/LAO/confidence + selected comparables',
+    panel.innerHTML.includes('cmp-kpis')&&panel.innerHTML.includes('Approved ARV')&&panel.innerHTML.includes('>MAO<')
+    &&panel.innerHTML.includes('>LAO<')&&panel.innerHTML.includes('Comp confidence')&&panel.innerHTML.includes('Selected comparables'));
+  check('selected filter markers-only, coverage/panel keep all comps',
+    html.includes("window._compMapFilter === 'selected'")&&html.includes('pinnedAll.filter')
+    &&html.includes('renderCompMapPanel(useSeed ? [] : allRows, useSeed)'));
+  check('mobile stack + no-overflow guards',html.includes('@media(max-width:900px){#compMapLayout{grid-template-columns:1fr}#compMap{height:560px!important}')
+    &&html.includes('min-width:0')&&html.includes('@media(max-width:600px){.comp-photo-card{width:76px}'));
+  check('80+ markers: clustering + declutter + subject on top preserved',
+    html.includes('useCluster = pinned.length > 12')&&html.includes('maxClusterRadius:42')&&html.includes('zIndexOffset:10000'));
   console.log(`comps-photo-map: ${pass}/${pass+fail} passed`);
   process.exit(fail?1:0);
 })();

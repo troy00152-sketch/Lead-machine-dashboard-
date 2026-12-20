@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-19.2234-map-click-big-photo';
+window.CC_BUILD_STAMP = '2026-12-19.2240-premium-clean-comps';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -339,6 +339,53 @@ function ccShouldReloadForBuild(current, fetched, alreadyReloadedFor){
 #compMapPanel .cmp-none{width:74px;height:54px;flex:0 0 auto;border-radius:9px;background:#10264d;color:#9fc7e8;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;text-align:center;padding:3px}
 @media(max-width:900px){#compMapLayout{grid-template-columns:1fr}#compMap{height:520px!important}#compMapPanel{max-height:none}}
 @media(max-width:600px){.comp-photo-card{width:68px}.comp-photo-card img{height:42px}.comp-photo-card .cpm-photo-wrap{height:42px}.comp-photo-card.subject{width:84px}.comp-photo-card.subject img{height:52px}.comp-photo-card.subject .cpm-photo-wrap{height:52px}.comp-photo-card .cpm-price{font-size:12px;padding:3px 1px}.comp-photo-card.subject .cpm-price{font-size:11px}}
+
+/* Premium clean comps redesign (Dec 19 night, Troy): spacious map,
+   consistent photo cards, no thumbnail badges, compact toolbar,
+   collapsible coverage, organized right panel. Visual only. */
+#compMapCard{padding:16px!important}
+#compMapLayout{grid-template-columns:minmax(0,1fr) 400px;gap:16px}
+#compMap{height:760px;border-radius:16px;border:1px solid rgba(148,197,255,.28);box-shadow:0 14px 36px rgba(2,8,23,.35)}
+#compMap .leaflet-tile-pane{filter:saturate(.5) brightness(1.03) contrast(.94)}
+#compMap.satellite .leaflet-tile-pane{filter:none}
+#compMap .leaflet-control-zoom a{background:rgba(255,255,255,.95)!important;color:#0b1a36!important;border:0!important;width:34px;height:34px;line-height:34px;font-size:18px}
+#compMap .leaflet-control-attribution{background:rgba(255,255,255,.75)!important;color:#64748b!important;font-size:9px}
+.comp-photo-card{width:96px;border:2px solid rgba(255,255,255,.92);border-radius:12px;box-shadow:0 6px 18px rgba(2,8,23,.38);background:#fff;transition:transform .18s ease,box-shadow .18s ease}
+.comp-photo-card:hover{box-shadow:0 10px 24px rgba(2,8,23,.45)}
+.comp-photo-card img,.comp-photo-card .cpm-photo-wrap{height:64px}
+.comp-photo-card .cpm-price{background:#0b1a36;color:#fff;font-weight:800;font-size:13px;letter-spacing:.02em;padding:5px 2px}
+.comp-photo-card.picked{border-color:#22d3ee;box-shadow:0 0 0 2px rgba(34,211,238,.55),0 6px 18px rgba(2,8,23,.38)}
+.comp-photo-card.pending{border-color:#e6a200}
+.comp-photo-card.subject{width:120px;border-color:#ff6b1a;box-shadow:0 0 0 2px rgba(255,107,26,.5),0 10px 26px rgba(2,8,23,.45)}
+.comp-photo-card.subject img,.comp-photo-card.subject .cpm-photo-wrap{height:80px}
+.comp-photo-card.subject .cpm-price{background:#ff6b1a;font-size:12px}
+.comp-photo-none{height:64px}
+.comp-photo-card.subject .comp-photo-none{height:80px}
+.cpm-badge{display:none!important}
+.comp-cluster{width:92px;height:70px;border-radius:14px;border:2px solid rgba(255,255,255,.92);background:rgba(11,26,54,.94);box-shadow:0 6px 18px rgba(2,8,23,.4)}
+#compMapToolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+#compMapToolbar .cmt-group{display:flex;gap:4px;background:rgba(11,26,54,.65);border:1px solid rgba(148,197,255,.28);border-radius:99px;padding:3px}
+#compMapToolbar button{border:0;background:transparent;color:#c7dcf5;font-weight:700;font-size:13px;padding:7px 14px;border-radius:99px;cursor:pointer;min-height:36px}
+#compMapToolbar button.on{background:linear-gradient(90deg,#2563eb,#0891b2);color:#fff}
+#compMapToolbar button:focus-visible{outline:2px solid #22d3ee;outline-offset:2px}
+#compMapCoverageWrap{margin-top:10px;border:1px solid rgba(148,197,255,.22);border-radius:12px;padding:8px 12px;background:rgba(11,26,54,.45)}
+#compMapCoverageWrap summary{cursor:pointer;color:#c7dcf5;font-size:13px;font-weight:700;list-style:none}
+#compMapCoverage{margin:8px 0 2px}
+.cpm-cov{font-size:12px;padding:4px 10px;border-color:rgba(148,197,255,.3)}
+#compMapNote{font-size:12px!important;margin-top:8px}
+#compMapPanel{border-radius:16px;padding:16px;max-height:860px;border-color:rgba(148,197,255,.28)}
+#compMapPanel .cmp-h{font-weight:900;font-size:15px;margin:0 0 10px;letter-spacing:.01em}
+#compMapPanel .cmp-sub{color:#9fc7e8;font-size:13px;line-height:1.55}
+#compMapPanel .cmp-kpis{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+#compMapPanel .cmp-kpi{background:rgba(255,255,255,.04);border:1px solid rgba(148,197,255,.2);border-radius:12px;padding:10px 12px}
+#compMapPanel .cmp-kpi small{display:block;color:#9fc7e8;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em}
+#compMapPanel .cmp-kpi b{font-size:17px;color:#fff}
+#compMapPanel .cmp-row{gap:12px;padding:10px;border-radius:14px;margin-bottom:10px;align-items:center}
+#compMapPanel .cpm-photo-wrap{width:88px;height:64px;border-radius:10px}
+#compMapPanel .cmp-row img{width:88px;height:64px}
+#compMapPanel .cmp-none{width:88px;height:64px}
+@media(max-width:900px){#compMapLayout{grid-template-columns:1fr}#compMap{height:560px!important}#compMapPanel{max-height:none}}
+@media(max-width:600px){.comp-photo-card{width:76px}.comp-photo-card img,.comp-photo-card .cpm-photo-wrap{height:50px}.comp-photo-card.subject{width:96px}.comp-photo-card.subject img,.comp-photo-card.subject .cpm-photo-wrap{height:64px}.comp-photo-card .cpm-price{font-size:12px;padding:4px 1px}#compMapToolbar button{padding:7px 10px;font-size:12px}}
 /* Holographic marker-cluster overrides (cyan glass, matching theme) */
 [data-theme="holographic"] .marker-cluster-small,
 [data-theme="holographic"] .marker-cluster-medium,
@@ -857,7 +904,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2234-map-click-big-photo</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2240-premium-clean-comps</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -1514,16 +1561,21 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 <!-- COMPS TAB -->
       <div class="tab-page" id="page-comps">
         <div class="sec-title">📊 Comps</div>
-        <div class="card" style="border:2px solid var(--accent);margin-bottom:16px;padding:10px">
-          <div style="font-weight:900;font-size:20px;margin:2px 2px 8px">🗺️ Premium Comps Photo Map <span style="font-size:13px;color:var(--muted);font-weight:600">— actual houses on the map · click a house photo for its detail card</span></div>
+        <div class="card" id="compMapCard" style="border:1px solid rgba(148,197,255,.3);margin-bottom:16px">
+          <div style="font-weight:900;font-size:20px;margin:2px 2px 12px">Comps Map</div>
+          <div id="compMapToolbar" role="toolbar" aria-label="Comps map controls">
+            <span class="cmt-group"><button type="button" id="cmtStreet" class="on" onclick="compMapSetBase('street')">Street</button><button type="button" id="cmtSatellite" onclick="compMapSetBase('satellite')">Satellite</button></span>
+            <span class="cmt-group"><button type="button" id="cmtAll" class="on" onclick="compMapSetFilter('all')">All comps</button><button type="button" id="cmtSelected" onclick="compMapSetFilter('selected')">Selected</button></span>
+            <span class="cmt-group"><button type="button" onclick="compMapZoomBy(1)" aria-label="Zoom in">＋</button><button type="button" onclick="compMapZoomBy(-1)" aria-label="Zoom out">－</button></span>
+            <span class="cmt-group"><button type="button" onclick="compMapToggleCoverage()">Photo coverage</button><button type="button" onclick="compMapResetView()">Reset map</button></span>
+          </div>
           <div id="compMapLayout">
-            <div>
-              <div id="compMap" style="height:720px;border-radius:14px;border:1px solid rgba(34,211,238,.4);margin-bottom:8px;z-index:0"></div>
-              <div id="compMapCoverage" aria-label="Property photo coverage"></div>
-              <div id="compMapNote" style="color:var(--muted);font-size:13px;margin-bottom:6px"></div>
-              <div style="font-size:13px;color:var(--muted)"><span style="display:inline-block;background:#ff6b1a;color:#fff;font-weight:900;padding:5px 11px;border-radius:9px">SUBJECT house</span> &nbsp;<span style="display:inline-block;background:#0e7490;color:#fff;font-weight:900;padding:5px 11px;border-radius:9px;outline:2px solid #22d3ee">⭐ selected comp</span> &nbsp;<span style="display:inline-block;background:#123a8f;color:#fff;font-weight:900;padding:5px 11px;border-radius:9px">sold comp</span> &nbsp;<span style="color:#9fc7e8">house photos shown by default · zoom out = all comps in the circle</span></div>
+            <div style="min-width:0">
+              <div id="compMap" style="z-index:0"></div>
+              <details id="compMapCoverageWrap"><summary>Photo coverage</summary><div id="compMapCoverage" aria-label="Property photo coverage"></div></details>
+              <div id="compMapNote" style="color:var(--muted)"></div>
             </div>
-            <aside id="compMapPanel" aria-label="Comparable selection panel"><div style="font-weight:900">Comparable selection</div><div style="color:#9fc7e8;font-size:13px;margin-top:6px">Run comps on a house — its subject card, ARV analysis, and every comparable with its actual photo land here. Select or exclude comps and the analysis updates through the existing underwriting engine.</div></aside>
+            <aside id="compMapPanel" aria-label="Comparable selection panel"><div class="cmp-h">Comparable selection</div><div class="cmp-sub">Run comps on a house to see the subject, ARV, MAO / LAO, and selected comparables here.</div></aside>
           </div>
         </div>
         <div class="card" style="border:2px solid var(--accent);margin-bottom:16px"><div style="font-weight:800;font-size:16px">🏠 Property Intelligence — Analyze Property</div><p style="color:var(--muted);font-size:12px">Property · legal description (NOT FOUND if missing, never invented) · sold comps only, ranked · ARV low/est/high · repairs · MAO/LAO. FL / IN / OH first.</p><div style="display:grid;grid-template-columns:2fr 1fr 70px 90px;gap:8px"><input class="field" id="piStreet" placeholder="Street address"><input class="field" id="piCity" placeholder="City"><input class="field" id="piState" placeholder="ST"><input class="field" id="piZip" placeholder="ZIP"></div><div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px"><input class="field" id="piCounty" placeholder="County / APN (optional)"><input class="field" id="piArv" type="number" placeholder="ARV $" oninput="piRecalc()"><input class="field" id="piRepairs" type="number" value="30000" oninput="piRecalc()"></div><button class="btn primary" style="margin-top:10px;font-weight:800" onclick="piAnalyze()">ANALYZE PROPERTY</button><div id="piOut" style="margin-top:12px;font-size:14px;line-height:1.5"></div></div>
@@ -9483,7 +9535,7 @@ function compMapPhotoThumbHtml(photo, address, opts){
   opts = opts || {};
   const kind = compMapPhotoKind(photo), state = compMapPhotoState(address, photo);
   const wrapCls = 'cpm-photo-wrap' + (opts.wrapClass ? ' ' + opts.wrapClass : '');
-  const badge = '<span class="cpm-badge ' + state + '">' + compMapPhotoBadge(state) + '</span>';
+  const badge = ''; /* clean redesign: no badges on thumbnails — source/status live in the detail card + coverage */
   if(state === 'unavailable')
     return '<div class="' + wrapCls + '" data-photo-kind="' + kind + '">' + badge
       + '<div class="comp-photo-none">🏠<span>Photo unavailable</span></div></div>';
@@ -9644,6 +9696,38 @@ function compMapDetailHtml(r, picked, exclReason){
     + '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(r.address || '', r.latitude, r.longitude) + lidarLinkHtml(r.address || '', r.latitude, r.longitude) + truliaLinkHtml(r.address || '') + countyGisLinkHtml(r.latitude, r.longitude, { address: r.address || '' }) + '</div>'
     + '</div>';
 }
+
+/* Premium clean toolbar: basemap, selected/all filter, zoom, coverage,
+   reset. Visual controls only — engine, picks, photos untouched. */
+function compMapSetBase(kind){
+  window._compMapBaseKind = kind;
+  const st=document.getElementById('cmtStreet'), sa=document.getElementById('cmtSatellite'), el=document.getElementById('compMap');
+  if(st) st.classList.toggle('on', kind==='street');
+  if(sa) sa.classList.toggle('on', kind==='satellite');
+  if(el) el.classList.toggle('satellite', kind==='satellite');
+  if(compMap && compMap._ccImagery && compMap._ccImagery.layers && compMap._ccImagery.layers[kind]){
+    Object.keys(compMap._ccImagery.layers).forEach(k=>{ const l=compMap._ccImagery.layers[k];
+      try{ if(k===kind){ if(!compMap.hasLayer(l)) l.addTo(compMap); } else if(compMap.hasLayer(l)) compMap.removeLayer(l); }catch(e){} });
+    compMap._ccImagery.kind = kind;
+  } else if(compMapTileLayer && typeof compMapTileLayer.setUrl==='function'){
+    compMapTileLayer.setUrl(propMapTiles(kind));
+  }
+}
+function compMapSetFilter(f){
+  window._compMapFilter = f;
+  const a=document.getElementById('cmtAll'), s2=document.getElementById('cmtSelected');
+  if(a) a.classList.toggle('on', f==='all');
+  if(s2) s2.classList.toggle('on', f==='selected');
+  renderCompMap({preserveView:true});
+}
+function compMapZoomBy(d){ if(compMap){ if(d>0) compMap.zoomIn(); else compMap.zoomOut(); } }
+function compMapToggleCoverage(){ const w=document.getElementById('compMapCoverageWrap'); if(w) w.open=!w.open; }
+function compMapResetView(){
+  compMapUserMoved=false;
+  const v=window._compMapDefaultView;
+  if(compMap && v) compMap.setView([v.lat,v.lng], v.zoom);
+  renderCompMap({preserveView:true});
+}
 let compMapPanelSig = '';
 function renderCompMapPanel(allRows, useSeed){
   const panel = document.getElementById('compMapPanel');
@@ -9683,7 +9767,7 @@ function renderCompMapPanel(allRows, useSeed){
     const pb = compPicks.indexOf(b.address) >= 0 ? 0 : (b.exactMatch ? 1 : 2);
     return (pa - pb) || ((a.distance != null ? a.distance : 99) - (b.distance != null ? b.distance : 99));
   });
-  let html = '<div style="font-weight:900;font-size:15px;margin-bottom:8px">🏠 Subject property</div>'
+  let html = '<div class="cmp-h">Subject property</div>'
     + compMapPhotoThumbHtml(sPhoto, subjAddr, { wrapClass:'cpm-subject-wrap' })
     + '<div style="font-weight:800;margin-top:8px">' + esc(subjAddr || 'No subject loaded yet') + '</div>'
     + '<div style="font-size:13px;color:#c7dcf5">Value / ARV: <b style="color:#fff">' + money(arv) + '</b>'
@@ -9691,17 +9775,17 @@ function renderCompMapPanel(allRows, useSeed){
     + (sSqft ? ' · ' + Number(sSqft).toLocaleString() + ' sqft' : '')
     + '<br>Underwriting: ' + (compPassStatus() ? '⛔ PASS — listed, reference only' : (canonical > 0 ? 'canonical ARV stands' : (picked.length >= 3 ? 'your picks drive the math' : 'need 3 selected comps or canonical ARV')))
     + '<br>Comparable sales available: <b style="color:#fff">' + allRows.length + '</b></div>'
-    + '<div style="border-top:1px solid rgba(148,197,255,.25);margin:12px 0;padding-top:10px">'
-    + '<div style="font-weight:900;font-size:15px;margin-bottom:6px">📊 ARV analysis <span style="font-size:11px;color:#9fc7e8;font-weight:600">existing engine — no second calculator</span></div>'
-    + '<div style="font-size:13px;line-height:1.65">Selected sold comps: <b>' + picked.length + '</b>'
-    + '<br>Selected average (adjusted basis, context): <b>' + money(avg) + '</b>'
-    + '<br>Supported range: <b>' + range + '</b>'
-    + '<br>Comp confidence: <b>' + esc(compConfidence || '— not recorded') + '</b>'
-    + '<br>Approved ARV: <b style="color:#7ee787">' + money(arv) + '</b>' + (canonical > 0 ? ' (canonical)' : (arvField > 0 ? ' (field)' : ''))
-    + '<br>MAO: <b style="color:#7ee787">' + (maoReady ? money(mao) + ' · LAO ' + money(mao * 0.70) : '— withheld until ARV is supported') + '</b>'
+    + '<div class="cmp-kpis">'
+    + '<div class="cmp-kpi"><small>Approved ARV</small><b>' + money(arv) + '</b></div>'
+    + '<div class="cmp-kpi"><small>MAO</small><b>' + (maoReady ? money(mao) : '—') + '</b></div>'
+    + '<div class="cmp-kpi"><small>LAO</small><b>' + (maoReady ? money(mao * 0.70) : '—') + '</b></div>'
+    + '<div class="cmp-kpi"><small>Comp confidence</small><b>' + esc(compConfidence || '—') + '</b></div>'
+    + '</div>'
+    + '<div class="cmp-sub">Selected comps: <b style="color:#fff">' + picked.length + '</b> · Average: <b style="color:#fff">' + money(avg) + '</b> · Range: <b style="color:#fff">' + range + '</b>'
+    + (maoReady ? '' : '<br>MAO / LAO withheld until ARV is supported.')
     + (missing.length ? '<br><span style="color:#ffcc66">⚠️ ' + esc(missing.join(' · ')) + '</span>' : '')
-    + '</div></div>'
-    + '<div style="font-weight:900;font-size:15px;margin-bottom:8px">Comparable selection <span style="font-size:11px;color:#9fc7e8;font-weight:600">tap a house to see it on the map</span></div>';
+    + '</div>'
+    + '<div class="cmp-h" style="margin-top:16px">Selected comparables</div>';
   if(!ordered.length) html += '<div style="color:#9fc7e8;font-size:13px">No comparable sales loaded yet.</div>';
   ordered.forEach(r=>{
     const isPicked = compPicks.indexOf(r.address) >= 0;
@@ -9803,7 +9887,8 @@ function renderCompMap(opts){
       .concat((typeof compExcludedRows!=='undefined'?compExcludedRows:[]).filter(r=>r&&r.amount>0).map(r=>({r:r, excl:true})))
   ).filter(r=>!subjKey || normAddr(r.address) !== subjKey);
   const useSeed = !compRows.length && !compLoadedAddr;
-  const pinned = useSeed ? seedPins : allRows.filter(r => num(r.latitude) != null && num(r.longitude) != null);
+  const pinnedAll = useSeed ? seedPins : allRows.filter(r => num(r.latitude) != null && num(r.longitude) != null);
+  const pinned = (window._compMapFilter === 'selected' && !useSeed) ? pinnedAll.filter(r => compPicks.indexOf(r.address) >= 0) : pinnedAll;
   const noCoords = useSeed ? 0 : allRows.length - pinned.length;
   if(!useSeed && noCoords > 0 && typeof geocodeMissingCompRows === 'function' && !compGeocodeRunning) setTimeout(geocodeMissingCompRows, 50);
   const subjLat = num(compSubjectLat) != null ? num(compSubjectLat) : (useSeed ? seedPins[0].latitude : null), subjLng = num(compSubjectLng) != null ? num(compSubjectLng) : (useSeed ? seedPins[0].longitude : null);
@@ -9857,7 +9942,7 @@ function renderCompMap(opts){
   window._compMapDefaultView = compMapDefault;
   const useCluster = pinned.length > 12 && typeof L.markerClusterGroup === 'function';
   if(useCluster){
-    compMapCluster = L.markerClusterGroup({ showCoverageOnHover:false, maxClusterRadius:34, disableClusteringAtZoom:compMapDefault.zoom, spiderfyOnMaxZoom:true, zoomToBoundsOnClick:false, animate:true,
+    compMapCluster = L.markerClusterGroup({ showCoverageOnHover:false, maxClusterRadius:42, disableClusteringAtZoom:compMapDefault.zoom, spiderfyOnMaxZoom:true, zoomToBoundsOnClick:false, animate:true,
       iconCreateFunction:(cl)=>{
         /* Clustered view stays a PHOTO map: strip of up to 3 of its own
            houses' thumbnails + count; expand reveals every photo card. */
@@ -9942,7 +10027,7 @@ function renderCompMap(opts){
          taller — reserving comp size for the subject let comps overlap
          its edges. Houses spread, never stacked, subject never covered. */
       const phoneCards = mapW < 560;
-      const w = subject ? (phoneCards ? 92 : 114) : (phoneCards ? 76 : 92), h = subject ? (phoneCards ? 92 : 104) : (phoneCards ? 82 : 94);
+      const w = subject ? (phoneCards ? 104 : 128) : (phoneCards ? 84 : 104), h = subject ? (phoneCards ? 104 : 118) : (phoneCards ? 90 : 102);
       return { x: px[0] + dx - w/2, y: px[1] + dy - h + 2, w: w, h: h };
     };
     const overlap = (a, b)=>{
@@ -10031,7 +10116,7 @@ function renderCompMap(opts){
     window._compMapDesiredPopupAddr = reopenPopupAddr;
     setTimeout(()=>compMapOpenDetailByAddr(reopenPopupAddr), 30);
   }
-  if(!useSeed) allRows.filter(r => num(r.latitude) == null || num(r.longitude) == null)
+  if(!useSeed) allRows.filter(r => !coveragePhotos.some(c=>c.address===r.address))
     .forEach(r=>coveragePhotos.push({ address: r.address, photo: compMapPhotoFor(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address) }));
   window._compMapCoveragePhotos = coveragePhotos;
   compMapRefreshCoverage();
@@ -10042,9 +10127,9 @@ function renderCompMap(opts){
   if(note){
     const parts = [];
     if(hasPin){
-      parts.push(useSeed ? '3638 Hillside Ave SUBJECT house — loading ALL its sold comps, actual house photos on the map' : (subjLat != null ? 'Subject house + ' : '') + pinned.length + ' sold comp house' + (pinned.length === 1 ? '' : 's') + ' in the circle — photo = that house (Street View exterior, aerial only where no Street View)');
-      if(pinned.length > 12) parts.push('showing ' + Math.min(pinned.length, (window._compMapDefaultView||{}).visible || pinned.length) + ' house photos around the subject by default — zoom out for all ' + pinned.length + ' in the circle');
-      if(noCoords) parts.push('locating ' + noCoords + ' more comp' + (noCoords === 1 ? '' : 's') + ' — every verified comp pins inside the circle once located');
+      parts.push(useSeed ? 'Loading sold comps…' : pinned.length + ' sold comp' + (pinned.length === 1 ? '' : 's') + (window._compMapFilter==='selected' ? ' selected' : '') + ' shown');
+      
+      if(noCoords) parts.push('locating ' + noCoords + ' more');
     }else if(compRows.length){
       parts.push('Map pins need coordinates — the comp feed does not include them yet, so no comp pins can be placed. The list below still works.');
     }else if(useSeed){
