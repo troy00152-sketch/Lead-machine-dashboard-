@@ -643,7 +643,7 @@
       .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
       .map(function (t) { var o = t.replace(/^(\d+)(?:st|nd|rd|th)$/, '$1'); return {street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',place:'pl',court:'ct',boulevard:'blvd',circle:'cir',terrace:'ter',trail:'trl',parkway:'pkwy',highway:'hwy',square:'sq',alley:'aly',crossing:'xing',freeway:'fwy',extension:'ext',point:'pt',cove:'cv',landing:'lndg',plaza:'plz',ridge:'rdg',trace:'trce',hollow:'holw',fort:'ft',saint:'st',mount:'mt',north:'n',south:'s',east:'e',west:'w',northeast:'ne',northwest:'nw',southeast:'se',southwest:'sw',first:'1',second:'2',third:'3',fourth:'4',fifth:'5',sixth:'6',seventh:'7',eighth:'8',ninth:'9',tenth:'10',eleventh:'11',twelfth:'12',thirteenth:'13',fourteenth:'14',fifteenth:'15',sixteenth:'16',seventeenth:'17',eighteenth:'18',nineteenth:'19',twentieth:'20'}[o] || o; })
       .filter(function (t) { return t && t !== 'usa'; }).join('-');
-    return 'ccGeminiCompsCacheV19shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 30000);
+    return 'ccGeminiCompsCacheV20shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 30000);
   }
   function sharedHeadline(storage, addr) {
     if (!storage) return null;
