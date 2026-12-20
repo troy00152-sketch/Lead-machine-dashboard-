@@ -1435,7 +1435,7 @@ async function loadOverview(fresh){
 }
 async function loadOverviewInner(fresh){
   var boardP = ccpFetchBoard(30000, fresh === true);
-  var statsP = fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials:'include' })
+  var statsP = fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials:'include', cache:'no-store' })
     .then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; });
   var settled = await Promise.allSettled([boardP, statsP]);
   var stats = settled[1].status === 'fulfilled' ? settled[1].value : null;

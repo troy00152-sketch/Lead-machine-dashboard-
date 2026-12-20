@@ -290,6 +290,7 @@
 #compMapPanel .cmp-row img{width:74px;height:54px;object-fit:cover;border-radius:9px;flex:0 0 auto;background:#10264d}
 #compMapPanel .cmp-none{width:74px;height:54px;flex:0 0 auto;border-radius:9px;background:#10264d;color:#9fc7e8;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;text-align:center;padding:3px}
 @media(max-width:900px){#compMapLayout{grid-template-columns:1fr}#compMap{height:520px!important}#compMapPanel{max-height:none}}
+@media(max-width:600px){.comp-photo-card{width:68px}.comp-photo-card img{height:42px}.comp-photo-card .cpm-photo-wrap{height:42px}.comp-photo-card.subject{width:84px}.comp-photo-card.subject img{height:52px}.comp-photo-card.subject .cpm-photo-wrap{height:52px}.comp-photo-card .cpm-price{font-size:12px;padding:3px 1px}.comp-photo-card.subject .cpm-price{font-size:11px}}
 /* Holographic marker-cluster overrides (cyan glass, matching theme) */
 [data-theme="holographic"] .marker-cluster-small,
 [data-theme="holographic"] .marker-cluster-medium,
@@ -1472,7 +1473,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
               <div id="compMap" style="height:720px;border-radius:14px;border:1px solid rgba(34,211,238,.4);margin-bottom:8px;z-index:0"></div>
               <div id="compMapCoverage" aria-label="Property photo coverage"></div>
               <div id="compMapNote" style="color:var(--muted);font-size:13px;margin-bottom:6px"></div>
-              <div style="font-size:13px;color:var(--muted)"><span style="display:inline-block;background:#ff6b1a;color:#fff;font-weight:900;padding:5px 11px;border-radius:9px">SUBJECT house</span> &nbsp;<span style="display:inline-block;background:#0e7490;color:#fff;font-weight:900;padding:5px 11px;border-radius:9px;outline:2px solid #22d3ee">⭐ selected comp</span> &nbsp;<span style="display:inline-block;background:#123a8f;color:#fff;font-weight:900;padding:5px 11px;border-radius:9px">sold comp</span> &nbsp;<span style="color:#9fc7e8">zoom out = clusters · zoom in = individual house photos</span></div>
+              <div style="font-size:13px;color:var(--muted)"><span style="display:inline-block;background:#ff6b1a;color:#fff;font-weight:900;padding:5px 11px;border-radius:9px">SUBJECT house</span> &nbsp;<span style="display:inline-block;background:#0e7490;color:#fff;font-weight:900;padding:5px 11px;border-radius:9px;outline:2px solid #22d3ee">⭐ selected comp</span> &nbsp;<span style="display:inline-block;background:#123a8f;color:#fff;font-weight:900;padding:5px 11px;border-radius:9px">sold comp</span> &nbsp;<span style="color:#9fc7e8">house photos shown by default · zoom out = all comps in the circle</span></div>
             </div>
             <aside id="compMapPanel" aria-label="Comparable selection panel"><div style="font-weight:900">Comparable selection</div><div style="color:#9fc7e8;font-size:13px;margin-top:6px">Run comps on a house — its subject card, ARV analysis, and every comparable with its actual photo land here. Select or exclude comps and the analysis updates through the existing underwriting engine.</div></aside>
           </div>
@@ -9439,6 +9440,33 @@ function renderCompMapPanel(allRows, useSeed){
   });
   panel.innerHTML = html;
 }
+/* Default view (Troy Dec 19 night: "map still just shows me one
+   picture"): fitting the whole comp circle landed at cluster zoom, so
+   79 houses collapsed into 3 clusters behind the subject card. Default
+   is now street level around the subject — zoom 15 down to 11 only as
+   far as needed to get a screenful of individual house-photo cards
+   (phone >=10 comps, desktop >=16, or all of them if fewer). Clustering
+   is disabled at/above this zoom, so the first thing Troy sees is many
+   actual houses, never one picture + count bubbles. Zooming out still
+   frames every comp in the circle (clusters summarize there). */
+function compMapDefaultView(centerLat, centerLng, pins, mapW, mapH){
+  const cosLat = Math.max(0.2, Math.cos((centerLat || 39.8) * Math.PI / 180));
+  const target = Math.min((pins || []).length, mapW < 560 ? 10 : 16);
+  let zoom = 11, visible = 0;
+  for(let z = 15; z >= 11; z--){
+    const mpp = 156543.03 * cosLat / Math.pow(2, z);
+    const halfW = (mapW || 1100) / 2 * mpp, halfH = (mapH || 720) / 2 * mpp;
+    visible = (pins || []).filter(r => {
+      const la = Number(r.latitude), lo = Number(r.longitude);
+      if(!isFinite(la) || !isFinite(lo)) return false;
+      return Math.abs((lo - centerLng) * 111320 * cosLat) <= halfW
+          && Math.abs((la - centerLat) * 111320) <= halfH;
+    }).length;
+    zoom = z;
+    if(visible >= target) break;
+  }
+  return { lat: centerLat, lng: centerLng, zoom: zoom, visible: visible, target: target };
+}
 function renderCompMap(opts){
   opts = opts || {};
   const el = document.getElementById('compMap');
@@ -9536,9 +9564,14 @@ function renderCompMap(opts){
   if(compMapCluster){ compMap.removeLayer(compMapCluster); compMapCluster = null; }
   /* Overlapping big price tags cluster; zoom/tap separates them
      (spiderfy at max zoom). Subject always stays unclustered on top. */
+  const compMapCenterLat = subjLat != null ? subjLat : (pinned[0] ? num(pinned[0].latitude) : 39.8227097);
+  const compMapCenterLng = subjLng != null ? subjLng : (pinned[0] ? num(pinned[0].longitude) : -86.1231010);
+  const compMapDefault = compMapDefaultView(compMapCenterLat, compMapCenterLng,
+    useSeed ? [] : pinned, el.clientWidth || 1100, el.clientHeight || 720);
+  window._compMapDefaultView = compMapDefault;
   const useCluster = pinned.length > 12 && typeof L.markerClusterGroup === 'function';
   if(useCluster){
-    compMapCluster = L.markerClusterGroup({ showCoverageOnHover:false, maxClusterRadius:46, disableClusteringAtZoom:15, spiderfyOnMaxZoom:true, zoomToBoundsOnClick:true, animate:true,
+    compMapCluster = L.markerClusterGroup({ showCoverageOnHover:false, maxClusterRadius:34, disableClusteringAtZoom:compMapDefault.zoom, spiderfyOnMaxZoom:true, zoomToBoundsOnClick:true, animate:true,
       iconCreateFunction:(cl)=>{
         /* Clustered view stays a PHOTO map: strip of up to 3 of its own
            houses' thumbnails + count; expand reveals every photo card. */
@@ -9604,14 +9637,7 @@ function renderCompMap(opts){
        the taller map. A view Troy already zoomed uses its real zoom. */
     let zoom = null;
     if(opts.preserveView && compMap && typeof compMap.getZoom === 'function'){ try{ zoom = compMap.getZoom(); }catch(e){} }
-    if(!(zoom > 0)){
-      let farM = 1609;
-      orderedPins.forEach(r=>{ if(subjLat == null) return;
-        const dLa=(num(r.latitude)-subjLat)*111320, dLo=(num(r.longitude)-subjLng)*111320*cosLat;
-        farM = Math.max(farM, Math.sqrt(dLa*dLa+dLo*dLo)*1.45 + 300); });
-      const mpp = Math.max((2*farM)/(mapH*0.92), (2*farM)/(mapW*0.96));
-      zoom = Math.max(10, Math.min(17, Math.log2(156543.03 * cosLat / mpp)));
-    }
+    if(!(zoom > 0)) zoom = (window._compMapDefaultView && window._compMapDefaultView.zoom) || 14;
     const mpp = 156543.03 * cosLat / Math.pow(2, zoom); /* metres per pixel */
     const toPx = (la, lo)=> subjLat != null
       ? [(lo - subjLng) * 111320 * cosLat / mpp, -(la - subjLat) * 111320 / mpp]
@@ -9620,7 +9646,8 @@ function renderCompMap(opts){
       /* Real card footprint + margin: comp 84 wide, subject 104 wide and
          taller — reserving comp size for the subject let comps overlap
          its edges. Houses spread, never stacked, subject never covered. */
-      const w = subject ? 114 : 92, h = subject ? 104 : 94;
+      const phoneCards = mapW < 560;
+      const w = subject ? (phoneCards ? 92 : 114) : (phoneCards ? 76 : 92), h = subject ? (phoneCards ? 92 : 104) : (phoneCards ? 82 : 94);
       return { x: px[0] + dx - w/2, y: px[1] + dy - h + 2, w: w, h: h };
     };
     const overlap = (a, b)=>{
@@ -9718,7 +9745,7 @@ function renderCompMap(opts){
     const parts = [];
     if(hasPin){
       parts.push(useSeed ? '3638 Hillside Ave SUBJECT house — loading ALL its sold comps, actual house photos on the map' : (subjLat != null ? 'Subject house + ' : '') + pinned.length + ' sold comp house' + (pinned.length === 1 ? '' : 's') + ' in the circle — photo = that house (provider exterior, else its own aerial)');
-      if(pinned.length > 12) parts.push('nearby houses cluster when zoomed out — zoom in and individual house photos reveal');
+      if(pinned.length > 12) parts.push('showing ' + Math.min(pinned.length, (window._compMapDefaultView||{}).visible || pinned.length) + ' house photos around the subject by default — zoom out for all ' + pinned.length + ' in the circle');
       if(noCoords) parts.push('locating ' + noCoords + ' more comp' + (noCoords === 1 ? '' : 's') + ' — every verified comp pins inside the circle once located');
     }else if(compRows.length){
       parts.push('Map pins need coordinates — the comp feed does not include them yet, so no comp pins can be placed. The list below still works.');
@@ -9750,8 +9777,10 @@ function renderCompMap(opts){
          NEVER fit the seed pins themselves — they span FL/AL/NC/IN and
          fitting them zooms out to New York/Toronto with no local labels.
          The other seed pins still exist; pan/zoom out to reach them. */
-      if(useSeed) compMap.fitBounds(bounds.pad(0.12), { maxZoom:14, padding:[20,20] }); /* Hillside subject + circle frame */
-      else compMap.fitBounds(bounds.pad(0.05), { maxZoom:17, padding:[16,16] }); /* circle fills the taller map — zoomed in, pins spread readable */
+      /* Street-level default: subject + a screenful of individual
+         house-photo cards (see compMapDefaultView). Whole-circle fit
+         collapsed everything into clusters — one picture. */
+      compMap.setView([compMapDefault.lat, compMapDefault.lng], compMapDefault.zoom);
       compMapFitAddr = fitKey; if(!opts.fitPending) compMapFitSig = fitSig;
     }
     compMapCentered = true;
@@ -11735,7 +11764,7 @@ function renderCcNotifPanel() {
     '<button type="button" class="ccn-btn" data-ccn-refresh="1" title="Re-fetch alerts now — no page reload"' + (busy ? ' disabled' : '') + '>' +
     (busy === 'refresh' ? '<span class="ccn-spin">↻</span> Refreshing…' : '↻ Refresh') + '</button>' +
     '<span style="flex:1"></span>' +
-    (flags.length ? '<span style="font-size:12px;color:#7a9cc6">' + flags.length + ' open</span>' : '') +
+    (flags.length ? '<span style="font-size:12px;color:#7a9cc6">' + flags.length + ' open alerts — not SMS sent</span>' : '') +
     '<button type="button" class="n-x" data-ccn-close="1" title="Close alerts">✕</button></div>';
   html += '<div class="ccn-tools">' +
     (flags.length
@@ -12912,6 +12941,9 @@ function pipelineStripRender(){
   if(b.stale) foot += ' · last good board — a fresh scan timed out';
   if(ccStrip.boardError) foot += ' · refresh failed (' + ccStrip.boardError + ') — showing the last board';
   if(ccStrip.statsError) foot += ' · replies/messages unavailable right now';
+  if(ccStrip.stats && ccStrip.stats.sent != null) foot += ' · ' + Number(ccStrip.stats.sent).toLocaleString() + ' SMS sent today';
+  if(ccStrip.stats && ccStrip.stats.stale) foot += ' · ⚠ STALE count from ' + (ccStrip.stats.savedAt ? ccpWhenEt(new Date(ccStrip.stats.savedAt).toISOString()) : 'earlier') + ' — live recount timed out';
+  else if(ccStrip.stats && ccStrip.stats.incomplete) foot += ' · ⚠ incomplete SMS reporting';
   h += '<div style="display:flex;gap:10px;align-items:center;margin:-2px 0 8px;flex-wrap:wrap"><span style="font-size:11px;color:var(--muted2)">' + esc(foot) + '</span>'
     + '<button class="btn small ghost" ' + (ccStrip.loading ? 'disabled ' : '') + 'onclick="renderPipelineStrip(true)">' + (ccStrip.loading ? '↻ Loading…' : '↻ Refresh') + '</button>'
     + '<a class="btn small ghost" href="/pipeline.html" style="text-decoration:none">📊 Open Pipeline</a></div>';
@@ -13080,15 +13112,18 @@ async function renderPipelineStrip(fresh){
       : 'the pipeline board did not answer cleanly — tap Retry in a moment';
     try{ pipelineStripRender(); }catch(e){}
   })();
-  var pStats = (typeof ccFetchTimeout === 'function' ? ccFetchTimeout('/.netlify/functions/cc-conversations-api?action=stats', { credentials:'include' }, 10000) : fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials:'include' }))
+  var pStats = (typeof ccFetchTimeout === 'function' ? ccFetchTimeout('/.netlify/functions/cc-conversations-api?action=stats', { credentials:'include', cache:'no-store' }, 10000) : fetch('/.netlify/functions/cc-conversations-api?action=stats', { credentials:'include', cache:'no-store' }))
     .then(function(r){ return r.ok ? r.json() : null; })
     .then(function(d){
       if(gen !== ccStripGen) return;
       if(!d || !d.totals) throw new Error('no census');
       ccStrip.stats = {
         replies: (typeof d.totals.replies === 'number') ? d.totals.replies : null,
+        sent: (typeof d.totals.sent === 'number') ? d.totals.sent : null,
         messages: (typeof d.totals.attempts === 'number') ? d.totals.attempts
-          : ((d.totals.sent || 0) + (d.totals.failed || 0) + (d.totals.queued || 0))
+          : ((d.totals.sent || 0) + (d.totals.failed || 0) + (d.totals.queued || 0)),
+        stale: !!d.stale, savedAt: d.savedAt || null,
+        incomplete: !!(d.completeness && d.completeness.complete === false)
       };
       ccStrip.statsError = null;
       try{ pipelineStripRender(); }catch(e){}

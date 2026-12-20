@@ -1644,7 +1644,7 @@ function hideMsgMenu() {
 }
 
 async function api(path, body) {
-  var opts = { credentials: 'include' };
+  var opts = { credentials: 'include', cache: 'no-store' }; /* Dec 19 bell-63: stats/bell must never ride browser cache */
   if (body !== undefined) {
     opts.method = 'POST';
     opts.headers = { 'Content-Type': 'application/json' };

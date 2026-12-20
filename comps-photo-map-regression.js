@@ -62,7 +62,7 @@ check('panel selected row photo+checkbox',panel.innerHTML.includes(r1.photoUrl)&
 check('panel excluded reason shown',panel.innerHTML.includes('Why: distressed sale'));
 check('panel confidence shown',panel.innerHTML.includes('HIGH'));
 // wiring in source
-check('clustering enabled >12, street-level reveal',html.includes('useCluster = pinned.length > 12')&&html.includes('disableClusteringAtZoom:15'));
+check('clustering enabled >12, off at default street-level zoom',html.includes('useCluster = pinned.length > 12')&&html.includes('disableClusteringAtZoom:compMapDefault.zoom'));
 const compMapSrc=html.slice(html.indexOf('function renderCompMap(opts)'),html.indexOf('function toggleCompPick'));check('no green bubble pin renderer for comps',!compMapSrc.includes('priceTagIcon(')&&compMapSrc.includes('compPhotoMarkerIcon({ subject: !!r.subjectSeed'));
 check('subject->selected connector',html.includes("dashArray:'6 6'"));
 check('panel + layout + mobile stack',html.includes('id="compMapPanel"')&&html.includes('@media(max-width:900px){#compMapLayout{grid-template-columns:1fr}'));
@@ -70,7 +70,7 @@ check('zoomend re-spread preserveView',html.includes("compMap.on('zoomend'"));
 check('basemap layer switcher kept',html.includes('addBasemapSwitcher(compMap'));
 check('no new paid photo API',!/photo.*api.*key|unsplash|pexels|shutterstock/i.test(html.slice(html.indexOf('Premium comps photo map'),html.indexOf('Premium comps photo map')+4000)));
 // subject overlap + comp tap detail switch (Dec 19 fix)
-check('subject footprint reserved wider/taller than comp',html.includes('const w = subject ? 114 : 92, h = subject ? 104 : 94'));
+check('subject footprint reserved wider/taller than comp (desktop + phone)',html.includes('subject ? (phoneCards ? 92 : 114) : (phoneCards ? 76 : 92)')&&html.includes('subject ? (phoneCards ? 92 : 104) : (phoneCards ? 82 : 94)'));
 check('subject rect placed with subject footprint (live + seed)',(html.match(/, 0, 0, true\)\)/g)||[]).length>=2);
 check('overlap penalty dominates distance',html.includes('ov * 500'));
 check('subject marker always on top',html.includes('zIndexOffset:10000')&&html.includes('r.subjectSeed ? 10000'));
@@ -181,6 +181,23 @@ check('select/exclude re-render preserves view + photo markers',html.includes('r
 check('panel thumbs badge/loading via same helper',html.includes('compMapPhotoThumbHtml(photo, r.address)')&&html.includes("compMapPhotoThumbHtml(sPhoto, subjAddr"));
 check('detail card names photo kind honestly',html.includes('compMapPhotoBadge(compMapPhotoKind(photo))'));
 check('no price-bubble fallback anywhere in marker path',!compMapSrc.includes('priceTagIcon(')&&!html.includes('comp-photo-card')===false);
+
+// default view: many house photos first glance, phone + desktop (Troy Dec 19 night "one picture")
+eval(extractFn('compMapDefaultView'));
+const dense=[];for(let i=0;i<79;i++){const a=i*2.39996,d=120+ (i%9)*160;dense.push({address:i+' Dense St',latitude:39.8227+Math.cos(a)*d/111320,longitude:-86.1231+Math.sin(a)*d/(111320*0.766)});}
+const dvPhone=compMapDefaultView(39.8227,-86.1231,dense,390,520);
+check('phone default: street zoom, >=10 comp photos in view',dvPhone.zoom>=14&&dvPhone.visible>=10,JSON.stringify(dvPhone));
+const dvDesk=compMapDefaultView(39.8227,-86.1231,dense,900,720);
+check('desktop default: street zoom, >=16 comp photos in view',dvDesk.zoom>=14&&dvDesk.visible>=16,JSON.stringify(dvDesk));
+const sparse=[0,1,2,3,4].map(i=>({address:i+' Far Rd',latitude:39.8227+i*0.03,longitude:-86.1231+i*0.03}));
+const dvSparse=compMapDefaultView(39.8227,-86.1231,sparse,390,520);
+check('sparse comps: zooms out until screenful/all visible',dvSparse.zoom<15&&dvSparse.visible>=Math.min(5,dvSparse.target),JSON.stringify(dvSparse));
+check('default framing is setView street-level, not whole-circle fitBounds',html.includes('compMap.setView([compMapDefault.lat, compMapDefault.lng], compMapDefault.zoom)')&&!compMapSrc.includes('compMap.fitBounds(bounds'));
+check('declutter spread uses default zoom scale',html.includes('zoom = (window._compMapDefaultView && window._compMapDefaultView.zoom) || 14'));
+check('phone photo cards shrink so many fit',html.includes('@media(max-width:600px){.comp-photo-card{width:68px}'));
+check('note says house photos shown by default + zoom out for all',html.includes('house photos around the subject by default'));
+check('bell fix preserved (alerts not SMS + SMS sent strip)',html.includes('open alerts — not SMS sent')&&html.includes('SMS sent today'));
+check('permanent photo coverage preserved',html.includes('Photo coverage — ')&&html.includes('comp-cluster-imgs'));
 
 console.log(`comps-photo-map: ${pass}/${pass+fail} passed`);
 process.exit(fail?1:0);

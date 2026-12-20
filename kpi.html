@@ -581,7 +581,7 @@ async function loadKpi(){
   kpi.loading=true; renderAll();
   var pStats=(async function(){
     try{
-      var r=await fetch('/.netlify/functions/cc-conversations-api?action=stats',{credentials:'include'});
+      var r=await fetch('/.netlify/functions/cc-conversations-api?action=stats',{credentials:'include',cache:'no-store'});
       var d=await r.json();
       if(!d||(!d.perMarket&&!d.totals)) throw new Error('today\'s texts came back empty');
       if(gen!==kpiGen)return;

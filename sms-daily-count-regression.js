@@ -60,3 +60,43 @@ ok('empty census is zero and complete', () => {
   assert.strictEqual(e.totals.sent, 0); assert.strictEqual(e.completeness.complete, true);
 });
 console.log(`sms-daily-count ${n}/${n} passed`);
+
+// Bell-63 follow-up (Dec 19, 2026): bell badge = open alerts, never
+// SMS sent; every surface must agree and never ride browser cache.
+const fs = require('fs'); const path = require('path');
+const read = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8');
+const { isStaleTerminalCallFlag, groupNotifFlags } = api._test;
+const NOW = Date.UTC(2026, 11, 19, 2, 55);
+ok('stale terminal call >48h hidden from bell', () => {
+  assert.strictEqual(isStaleTerminalCallFlag({ type: 'stuck-call', dir: 'call', preview: 'Call has not connected', flaggedAt: NOW - 49 * 3600000 }, NOW), true);
+  assert.strictEqual(isStaleTerminalCallFlag({ type: 'stuck-call', dir: 'call', preview: 'Call has not connected', flaggedAt: NOW - 3600000 }, NOW), false);
+  assert.strictEqual(isStaleTerminalCallFlag({ type: 'new-reply', dir: 'in', preview: 'yes', flaggedAt: NOW - 99 * 3600000 }, NOW), false);
+  assert.strictEqual(isStaleTerminalCallFlag({ type: 'silent-call', dir: 'call', preview: 'unbridged 516010s' }, NOW), true);
+});
+ok('grouped open count excludes dismissed', () => {
+  const g = groupNotifFlags([
+    { id: '1', phone: '3175550001', status: 'open', flaggedAt: NOW },
+    { id: '2', phone: '3175550002', status: 'dismissed', flaggedAt: NOW },
+  ]);
+  assert.strictEqual(g.filter((x) => x.count > 0).length, 1);
+});
+ok('stats/bell fetches are no-store on every surface', () => {
+  assert.ok(read('conversations.html').includes("cache: 'no-store'"));
+  assert.ok(read('kpi.html').includes("action=stats',{credentials:'include',cache:'no-store'}"));
+  assert.ok(read('command-center.html').includes("action=stats', { credentials:'include', cache:'no-store' }"));
+  const idx = read('index.html');
+  assert.ok(idx.includes("action=stats', { credentials:'include', cache:'no-store' }"));
+  assert.ok(!idx.includes("action=stats', { credentials:'include' }"));
+});
+ok('dashboard labels SMS sent + stale, bell says alerts not SMS', () => {
+  const idx = read('index.html');
+  assert.ok(idx.includes('SMS sent today'));
+  assert.ok(idx.includes('STALE count from'));
+  assert.ok(idx.includes('open alerts — not SMS sent'));
+});
+ok('permanent photo map preserved in index deploy file', () => {
+  const idx = read('index.html');
+  assert.ok(idx.includes('Photo coverage'));
+  assert.ok(idx.includes('🏠 Exterior') && idx.includes('🛰 Aerial'));
+});
+console.log(`sms-daily-count+bell ${n}/${n} passed`);
