@@ -562,6 +562,9 @@ function mapRealieSubject(p, input, fallbackAddress) {
     }
   }
   const sqft = numOrNull(building.livingArea);
+  const buildingAreas=((p.buildingInformation&&Array.isArray(p.buildingInformation.buildings))?p.buildingInformation.buildings:[]).map(b=>numOrNull(b&&b.livingArea)).filter(v=>v>0);
+  const sqftAlternates=buildingAreas.map((v,i)=>({source:'county building livingArea #'+(i+1),sqft:v}));
+  const sqftDiscrepancy=(buildingAreas.length>1&&Math.max(...buildingAreas)>1.2*Math.min(...buildingAreas))?'Subject sqft sources disagree: '+sqftAlternates.map(x=>x.source+' '+x.sqft.toLocaleString()).join(' vs ')+' — largest building used; size guard/confidence held LOW until county sqft verified':null;
   const yearBuilt = numOrNull(building.actualYearBuilt != null
     ? building.actualYearBuilt : building.effectiveYearBuilt);
   const propertyType = realiePropertyType(p);
@@ -619,6 +622,9 @@ function mapRealieSubject(p, input, fallbackAddress) {
     beds,
     baths,
     sqft,
+    sqftSource: sqft?'county building livingArea (largest building)':null,
+    sqftAlternates,
+    sqftDiscrepancy,
     yearBuilt,
     lotSqft: numOrNull(land.totalLandArea),
     lotAcres: land.acres != null ? Math.round(Number(land.acres) * 1000) / 1000 : null,
@@ -648,6 +654,9 @@ function mapRealieSubject(p, input, fallbackAddress) {
     beds,
     baths,
     sqft,
+    sqftSource: sqft?'county building livingArea (largest building)':null,
+    sqftAlternates,
+    sqftDiscrepancy,
     yearBuilt,
     propertyType: propertyType || '',
     lotSqft: numOrNull(land.totalLandArea),
@@ -933,7 +942,7 @@ function allSalesOut(res) {
       exactMatch: exact,
       starred,
       inBest: starred,
-      disposition: starred ? (c.fallbackPick ? 'fallback' : 'best') : (exact ? (candSet.has(c) ? 'exact' : 'exact-excluded') : 'context'),
+      disposition: starred ? (c.fallbackPick ? 'fallback' : 'best') : (exact ? (c.solidExact ? 'exact' : 'exact-not-solid') : 'context'),
       reason: starred ? null : (reasonByComp.get(c) || null),
     }));
   }
@@ -976,6 +985,7 @@ function analyzeComps(subj, comps, today, opts) {
   const excluded = [];
   const candidates = [];
   const priced = comps.filter(c => c.amount);
+  for(const c of comps) if(!c.dateParts&&c.date)c.dateParts=isoToParts(c.date);
   const isVacant = String((subj && subj.propertyType) || '').toUpperCase().includes('VACANT');
   // Dec 9, 2026 (pool widened to 50): the outlier median must come from
   // the EXACT bed/bath pool when the subject legs are known — with 50
@@ -1125,15 +1135,29 @@ function analyzeComps(subj, comps, today, opts) {
   // Deterministic pick: ties on score break by amount, then address.
   candidates.sort((a, b) => (a.score - b.score) || (a.amount - b.amount) || String(a.address || '').localeCompare(String(b.address || '')));
 
+  const exactPool=candidates.filter(c=>c.exactBedBath===true);
+  const exactMed=exactPool.length>=5?median(exactPool.map(c=>c.amount)):null;
+  const exactPpsfs=exactPool.filter(c=>c.ppsf>0).map(c=>c.ppsf);
+  const exactMedPpsf=exactPpsfs.length>=5?median(exactPpsfs):null;
   function hardFailReasons(c) {
     const reasons = [];
-    if (subj && subj.sqft && c.sqft && Math.abs(c.sqft - subj.sqft) / subj.sqft > 0.20) reasons.push('sqft outside ±20%');
+    if (subj && subj.sqft && !c.sqft) reasons.push('sqft missing — size unverified');
+    if (subj && subj.sqft && c.sqft && Math.abs(c.sqft - subj.sqft) / subj.sqft > 0.20) reasons.push('sqft outside ±20% ('+c.sqft+' vs subject '+subj.sqft+')');
     const cbMissing = c.beds === null || c.beds === undefined || c.beds === '' || c.beds === '0' || c.beds === 0;
     if (subj && subj.beds && !cbMissing && Math.abs(Number(c.beds) - Number(subj.beds)) > 1) reasons.push('bed count differs by >1');
+    if (!c.dateParts) reasons.push('sale date missing — recency unverified');
     if (c.dateParts && monthsBetween(c.dateParts, today) > 12) reasons.push('sold >12 mo ago');
-    if (c.distance != null && c.distance < 99 && c.distance > 2) reasons.push('distance >2 mi');
+    if (c.distance==null || c.distance>=99) reasons.push('distance unknown');
+    else if (c.distance>2) reasons.push('distance >2 mi');
+    if (exactMed && c.amount>1.7*exactMed) reasons.push('price outlier >1.7x exact median');
+    if (exactMedPpsf && c.ppsf>1.5*exactMedPpsf) reasons.push('$/sqft outlier >1.5x exact median');
+    if (subj && subj.sqftDiscrepancy) reasons.push('subject sqft source discrepancy');
+    if (subj && subj.countySqft && subj.sqft && Math.abs(subj.countySqft-subj.sqft)/subj.sqft>0.20) reasons.push('county sqft mismatch ('+subj.countySqft+' county vs '+subj.sqft+' subject)');
+    if (subj && subj.countyBeds && subj.beds && Number(subj.countyBeds)!==Number(subj.beds)) reasons.push('county beds mismatch');
+    if (subj && subj.countyBaths && subj.baths && Number(subj.countyBaths)!==Number(subj.baths)) reasons.push('county baths mismatch');
     return reasons;
   }
+  for(const c of candidates){c.guardReasons=hardFailReasons(c);let acc=100;if(c.exactBedBath!==true)acc-=25;acc-=Math.min(45,(c.guardReasons||[]).length*15);if(c.distance!=null&&c.distance<99)acc-=Math.min(8,c.distance*3);if(c.dateParts)acc-=Math.min(8,monthsBetween(c.dateParts,today)*0.5);if(c.distressedReason)acc-=30;c.accuracyScore=Math.max(0,Math.min(100,Math.round(acc)));c.accuracyGrade=c.accuracyScore>=90?'A':c.accuracyScore>=80?'B':c.accuracyScore>=65?'C':'D';c.solidExact=c.exactBedBath===true&&c.guardReasons.length===0&&c.accuracyScore>=85;}
   const hardPassing = [];
   const hardFailing = [];
   for (const c of candidates) {
@@ -1220,7 +1244,7 @@ function analyzeComps(subj, comps, today, opts) {
   // exact everywhere; exactMatch stays false on non-exact picks.
   result.appraiserFallback = null;
   const exactCandsR = candidates.filter(c => c.exactBedBath === true);
-  if (!isVacant && exactCandsR.length >= 3) { best = exactCandsR.slice(0, 3); result.best = best; }
+  if (!isVacant && exactCandsR.length >= 3) { const ranked=exactCandsR.slice().sort((a,b)=>((a.guardReasons||[]).length-(b.guardReasons||[]).length)||(a.score-b.score)||(a.amount-b.amount)); best=ranked.slice(0,3); result.best=best; result.solidExactCount=exactCandsR.filter(c=>c.solidExact).length; }
   if (opts.allowFallback && !isVacant && exactCandsR.length < 3 && (candidates.length < 3 || isMissingCount(subj && subj.beds) || isMissingCount(subj && subj.baths))) {
     const bedsKnown = !isMissingCount(subj && subj.beds);
     const bathsKnown = !isMissingCount(subj && subj.baths);
@@ -1314,11 +1338,11 @@ function analyzeComps(subj, comps, today, opts) {
          shown) anchors first, then exact-bed, then bed/bath distance
          — sqft closeness never lets a 3bd sale jump a 4bd exact-bed
          sale for a 4bd subject. Screens above may not drop exacts. */
-      for (const c of pool) if ((c.exactBedBath === true || (bedsKnown && Number(c.beds) === Number(subj.beds))) && usePool.indexOf(c) < 0) usePool.push(c);
+      for (const c of pool) if ((c.exactBedBath === true || (bedsKnown && Number(c.beds) === Number(subj.beds))) && !(c.guardReasons&&c.guardReasons.length) && usePool.indexOf(c) < 0) usePool.push(c); /* exact label never bypasses guard */
       const effBathsFb = bathsKnown ? Number(subj.baths) : 1;
       const exactRank = c => c.exactBedBath === true ? 0
         : (bedsKnown && Number(c.beds) === Number(subj.beds)) ? 1 : 2;
-      usePool.sort((a, b) => (exactRank(a) - exactRank(b))
+      usePool.sort((a, b) => (exactRank(a) - exactRank(b)) || (((a.guardReasons||[]).length)-((b.guardReasons||[]).length))
         || ((bedsKnown ? Math.abs(Number(a.beds) - Number(subj.beds)) : 0) - (bedsKnown ? Math.abs(Number(b.beds) - Number(subj.beds)) : 0))
         || (Math.abs((Number(a.baths) || effBathsFb) - effBathsFb) - Math.abs((Number(b.baths) || effBathsFb) - effBathsFb))
         || (a.fallbackScore - b.fallbackScore)
@@ -1493,6 +1517,9 @@ function analyzeComps(subj, comps, today, opts) {
       ? 'LOW — ' + result.bedBathMatch.message
       : 'LOW — no usable comps after filters';
   }
+  if(best.length===3 && best.some(c=>(c.guardReasons||[]).length)){result.confidence='LOW';result.confidenceText='LOW — exact bed/bath only, NOT solid: '+best.filter(c=>(c.guardReasons||[]).length).map(c=>c.address+' ('+c.guardReasons.join('; ')+')').join(' | ');}
+  else if(best.length===3 && result.bedBathMatch.assumedBaths && !result.appraiserFallback){result.confidence='LOW';result.confidenceText='LOW — baths assumed 1 (not on record); exact-bed set is not solid until baths/county verified';}
+  result.solidExactCount=candidates.filter(c=>c.solidExact).length;
   const upper = excluded.filter(e => e.reason.includes('upper-pocket')).map(e => e.comp);
   if (upper.length) result.upperPocket = upper;
   result.distressedContext = excluded
@@ -1509,6 +1536,11 @@ function analyzeComps(subj, comps, today, opts) {
     result.confidenceText = 'LOW — only distressed/as-is sales exist in the widened pool; '
       + 'ARV is a distressed-basis close-match, verify retail value before offering.';
   }
+  const bestAcc=best.length?Math.round(best.reduce((a,c)=>a+(c.accuracyScore||0),0)/best.length):0;
+  const bestMed=best.length?median(best.map(c=>c.amount)):0;
+  const spreadPct=best.length>1&&bestMed?Math.round((Math.max(...best.map(c=>c.amount))-Math.min(...best.map(c=>c.amount)))/bestMed*100):0;
+  const rejectionSummary={};for(const c of candidates)for(const r of (c.guardReasons||[])){const k=/sqft outside|sqft missing/.test(r)?'size':/12 mo|sale date/.test(r)?'recency':/distance/.test(r)?'distance':/outlier/.test(r)?'outlier':/county|discrepancy/.test(r)?'subject-facts':'other';rejectionSummary[k]=(rejectionSummary[k]||0)+1;}
+  result.accuracy={version:'accuracy-v1-dec19',score:bestAcc,grade:bestAcc>=90?'A':bestAcc>=80?'B':bestAcc>=65?'C':'D',solid:best.length===3&&best.every(c=>c.solidExact)&&spreadPct<=40&&!(result.bedBathMatch&&result.bedBathMatch.assumedBaths),spreadPct,solidExactCount:result.solidExactCount,candidateCount:candidates.length,rejectedFromSolid:candidates.filter(c=>!c.solidExact).length,rejectionSummary,gates:{exact:best.length===3&&best.every(c=>c.exactBedBath===true),size:!best.some(c=>(c.guardReasons||[]).some(r=>/sqft/.test(r))),recency:!best.some(c=>(c.guardReasons||[]).some(r=>/12 mo|sale date/.test(r))),distance:!best.some(c=>(c.guardReasons||[]).some(r=>/distance/.test(r))),outlier:!best.some(c=>(c.guardReasons||[]).some(r=>/outlier/.test(r))),countyFacts:!best.some(c=>(c.guardReasons||[]).some(r=>/county|discrepancy/.test(r))),spread:spreadPct<=40},monitor:{alert:!(best.length===3&&best.every(c=>c.solidExact))||bestAcc<80||!!(result.bedBathMatch&&result.bedBathMatch.assumedBaths),reason:best.length<3?'fewer than 3 best':best.some(c=>!c.solidExact)?'best set not solid':bestAcc<80?'accuracy below 80':'ok'},learning:{mode:'record-only — Troy picks/outcomes recorded, formulas never auto-change',requiresApproval:true}};
   return result;
 }
 
@@ -1540,6 +1572,8 @@ function compOut(c) {
     lotAcres: c.lotAcres != null ? Math.round(Number(c.lotAcres) * 1000) / 1000 : null,
     buildings: c.buildings != null ? c.buildings : null,
     exactMatch: c.exactBedBath === true,
+    solidExact: !!c.solidExact,
+    guardReasons: c.guardReasons || [], accuracyScore: c.accuracyScore != null ? c.accuracyScore : null, accuracyGrade: c.accuracyGrade || null,
     exactBedBath: c.exactBedBath != null ? c.exactBedBath : null,
     source: 'Realie',
   };
@@ -1555,7 +1589,7 @@ function shapeCompsResult(res, returnedCount) {
     range: res.indication != null ? { low: Math.round(res.rangeLow), high: Math.round(res.rangeHigh) } : null,
     ppsfCheck: res.ppsfCheck != null ? Math.round(res.ppsfCheck) : null,
     confidence: res.confidence,
-    confidenceText: res.confidenceText,
+    confidenceText: res.confidenceText, accuracy: res.accuracy || null, solidExactCount: res.solidExactCount || 0,
     best: res.best.map(c => Object.assign({}, compOut(c), { starred: true, inBest: true, disposition: 'best' })),
     allSales: allSalesOut(res),
     excluded: screenContextRows(res.excluded.map(e => Object.assign({}, compOut(e.comp), {
