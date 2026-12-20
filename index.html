@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-19.2303-photo-intelligence';
+window.CC_BUILD_STAMP = '2026-12-19.2318-accuracy-engine-15house';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -402,6 +402,9 @@ body.cc-comps-active #sb3Fab{display:none!important}
 .comp-detail-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
 .comp-detail-actions button{flex:1 1 150px}
 @media(max-width:600px){#compMap .leaflet-popup-content{margin:10px 12px;max-width:calc(100vw - 56px)}#compMap .leaflet-popup-close-button{width:38px!important;height:38px!important;line-height:36px!important}}
+#compMap{position:relative}
+#compMapMobileSheet{position:absolute;left:8px;right:8px;bottom:8px;max-height:calc(100% - 16px);overflow-y:auto;-webkit-overflow-scrolling:touch;z-index:1200;background:rgba(7,17,38,.98);color:#eaf2ff;border:1px solid rgba(34,211,238,.65);border-radius:16px;box-shadow:0 18px 44px rgba(0,0,0,.6);padding:14px 44px 14px 14px;box-sizing:border-box}
+#compMapMobileSheet .cpm-sheet-close{position:absolute;top:8px;right:8px;width:38px;height:38px;border-radius:50%;border:1px solid rgba(34,211,238,.7);background:rgba(11,26,54,.95);color:#fff;font-size:24px;font-weight:900;line-height:34px;cursor:pointer;z-index:2}
 @media(max-width:600px){.comp-photo-card{width:76px}.comp-photo-card img,.comp-photo-card .cpm-photo-wrap{height:50px}.comp-photo-card.subject{width:96px}.comp-photo-card.subject img,.comp-photo-card.subject .cpm-photo-wrap{height:64px}.comp-photo-card .cpm-price{font-size:12px;padding:4px 1px}#compMapToolbar button{padding:7px 10px;font-size:12px}}
 /* Holographic marker-cluster overrides (cyan glass, matching theme) */
 [data-theme="holographic"] .marker-cluster-small,
@@ -921,7 +924,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2303-photo-intelligence</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2318-accuracy-engine-15house</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -9025,14 +9028,14 @@ function renderCompList(){
   if(listed) html += '<p style="color:#ff8080;font-size:12px;font-weight:700">⛔ PASS — comps below are reference only, do not offer.</p>';
   /* ALL-SALES BANNER (Troy, Dec 8 ~9:47 PM): every comparable sale
      shows, closest first; ⭐ = exact match picked for the math. */
-  const exactCount = compRows.filter(r => r.exactMatch).length; /* Dec 19: count = exact-flagged rows on screen, always agrees */
+  const exactCount = compRows.filter(r => r.exactMatch).length; const solidCount = compRows.filter(r => r.solidExact).length;
   const starredCount = compRows.filter(r => r.starred).length;
   html += '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px;margin-bottom:10px">'
     + '<strong>All ' + compRows.length + ' comparable sale(s), closest first.</strong> '
     + (compAppraiserFallback
-      ? '⭐ ' + starredCount + ' appraiser fallback pick(s) starred — closest bed/bath, adjusted, NOT exact; the math runs off the starred three. <span style="color:var(--muted)">Verified exact: ' + exactCount + '. Unstarred sales are context until you check Pick.</span>'
+      ? '⭐ ' + starredCount + ' appraiser fallback pick(s) starred — closest bed/bath, adjusted, NOT exact; the math runs off the starred three. <span style="color:var(--muted)">Solid exact: ' + solidCount + ' · exact bed/bath only: ' + exactCount + '. Unstarred sales are context until you check Pick.</span>'
       : '⭐ ' + starredCount + ' exact match(es) starred' + (starredCount >= 3 ? ' — the math runs off the starred three.' : ' — need 3 exact matches, MAO/LAO withheld.')
-        + ' <span style="color:var(--muted)">Verified exact: ' + exactCount + ' (need 3). Unstarred sales are context until you check Pick — then your picks drive the math.</span>')
+        + ' <span style="color:var(--muted)">Solid exact: ' + solidCount + ' (need 3 solid) · exact bed/bath only: ' + exactCount + '. Unstarred sales are context until you check Pick — then your picks drive the math.</span>')
     + (compAppraiserFallback ? '<div style="margin-top:6px;color:#e6a200;font-weight:800">📐 ' + esc(compAppraiserFallback.label || 'Appraiser fallback — LOW confidence') + '. ARV/MAO/LAO shown to work off.</div>'
       : ((compBedBathMatch && compBedBathMatch.widened) ? '<div style="margin-top:6px;color:#e6a200;font-weight:800">📐 Appraiser estimate — widened search (' + compBedBathMatch.searchRadiusMi + ' mi / ' + compBedBathMatch.searchMonths + ' months), exact bed/bath only' + (starredCount >= 3 ? ', sqft-adjusted starred three drive ARV/MAO/LAO.' : ' — still under 3 exact, MAO/LAO withheld.') + '</div>' : ''))
     + '</div>';
@@ -9062,12 +9065,15 @@ function renderCompList(){
     const pickable = !listed; /* Dec 19: all rows pickable, not only starred 3 */
     const flags = [];
     if(r.starred && r.fallbackPick && !r.exactMatch) flags.push('⭐ Appraiser fallback pick — NOT exact, bed/bath + sqft adjusted, picked for ARV/MAO/LAO');
-    else if(r.starred) flags.push('⭐ Exact match — starred, picked for ARV/MAO/LAO');
-    else if(r.kind === 'exact') flags.push('Exact bed/bath match — check Pick to put it in the math');
+    else if(r.starred && r.solidExact) flags.push('⭐ Solid exact — starred, picked for ARV/MAO/LAO');
+    else if(r.starred) flags.push('⭐ Exact bed/bath only — NOT solid, starred; guard reasons below');
+    else if(r.solidExact) flags.push('✅ Solid exact — check Pick to put it in the math');
+    else if(r.kind === 'exact') flags.push('Exact bed/bath only — NOT solid; check Pick to use it anyway');
     else if(r.kind === 'upper') flags.push('Upper-pocket outlier — context; pick only if you mean it');
     else if(r.kind === 'anchor') flags.push('As-is anchor — context; pick only if you mean it');
     else if(r.kind === 'unverified') flags.push("arm's-length unverified — context; pick only if you mean it");
     else if(r.kind === 'context') flags.push(r.exactMatch ? 'Exact bed/bath but excluded — check Pick to use it anyway' : 'Not exact — check Pick to use it anyway');
+    if(r.guardReasons && r.guardReasons.length) flags.push('Guard: ' + r.guardReasons.join('; '));
     if(r.reason && !r.starred) flags.push(r.reason);
     if(r.kind === 'best' || r.starred) {
       if(r.thinLowOutlier) flags.push('possible distressed anchor — verify');
@@ -9692,7 +9698,7 @@ function compMapTogglePick(address){
    zoom re-spread never runs while a detail is open/desired. */
 function compMapDetailOpenAddr(){
   const open = (compMapMarkers || []).find(m => { try{ return m && m._compAddr && m.isPopupOpen && m.isPopupOpen(); }catch(e){ return false; } });
-  return open ? open._compAddr : (window._compMapOpenDetailAddr || null);
+  return open ? open._compAddr : (window._compMapOpenDetailAddr || null); /* mobile sheet sets open addr */
 }
 function compMapShouldRespread(){
   return !window._compMapDesiredPopupAddr && !compMapDetailOpenAddr();
@@ -9704,6 +9710,7 @@ function compMapOpenDetailByAddr(address, attempt){
   const m = (window._compMapMarkerByAddr || {})[address]
     || (compMapMarkers || []).find(x => x && x._compAddr === address);
   if(!m) return false; /* desired kept: a later render reopens it */
+  if(typeof compMapIsMobile==='function' && compMapIsMobile() && m._compPopupHtml){ try{compMap.closePopup();}catch(e){} return compMapShowMobileSheet(address,m._compPopupHtml); } /* bottom sheet inside map: close always reachable, map never moves */
   const verify = ()=>{
     const fm = (window._compMapMarkerByAddr || {})[address]
       || (compMapMarkers || []).find(x => x && x._compAddr === address);
@@ -9840,6 +9847,17 @@ function compMapClampPopup(e){
   setTimeout(apply, 320); /* async street/seller slots + image load */
   setTimeout(apply, 900); /* late photo load can grow the card upward */
 }
+function compMapIsMobile(){ const el=document.getElementById('compMap'); return (window.innerWidth&&window.innerWidth<=700)||(el&&el.clientWidth&&el.clientWidth<560); }
+function compMapCloseMobileSheet(){ const s=document.getElementById('compMapMobileSheet'); if(s)s.remove(); window._compMapOpenDetailAddr=null; window._compMapDesiredPopupAddr=null; }
+function compMapShowMobileSheet(address, html){
+  const mapEl=document.getElementById('compMap'); if(!mapEl||!html)return false;
+  let sheet=document.getElementById('compMapMobileSheet');
+  if(!sheet){ sheet=document.createElement('div'); sheet.id='compMapMobileSheet'; sheet.setAttribute('role','dialog'); sheet.setAttribute('aria-label','Property detail');
+    ['pointerdown','touchstart','wheel','dblclick'].forEach(ev=>sheet.addEventListener(ev,e=>e.stopPropagation(),{passive:true}));
+    mapEl.appendChild(sheet); }
+  sheet.innerHTML='<button type="button" class="cpm-sheet-close" aria-label="Close detail" onclick="compMapCloseMobileSheet()">×</button>'+html;
+  sheet.scrollTop=0; window._compMapOpenDetailAddr=address; window._compMapDesiredPopupAddr=null; return true;
+}
 function compMapDetailHtml(r, picked, exclReason){
   const allPhotos = compHousePhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address);
   const photos = allPhotos.filter(p => p && p.src);
@@ -9861,7 +9879,10 @@ function compMapDetailHtml(r, picked, exclReason){
     + fld('Distance', r.distance != null ? Number(r.distance).toFixed(2) + ' mi' : null)
     + fld('Status', r.status || 'Sold')
     + fld('Selection', picked ? '⭐ Selected — in analysis' : (exclReason ? 'Excluded' : 'Not selected — context'))
+    + fld('Accuracy',(r.accuracyScore!=null?r.accuracyScore+'/100 ('+(r.accuracyGrade||'')+')':'—'))
+    + fld('Exact status', r.solidExact ? '✅ Solid exact — bed/bath + size/date/distance/outlier guards pass' : (r.exactMatch ? 'Exact bed/bath only — NOT solid' : 'Not exact'))
     + '</div>'
+    + ((r.guardReasons&&r.guardReasons.length) ? '<div style="color:#ffcc66;margin-top:6px">Guard: ' + esc(r.guardReasons.join('; ')) + '</div>' : '')
     + (exclReason ? '<div style="color:#ffcc66;margin-top:6px">Why excluded: ' + esc(exclReason) + '</div>' : '')
     + (r.reason && !picked && !exclReason ? '<div style="color:#ffcc66;margin-top:6px">' + esc(r.reason) + '</div>' : '')
     + '<div style="color:#9fc7e8;font-size:11px;margin-top:6px">Source: ' + esc(r.source || 'Public Record')
@@ -9906,7 +9927,7 @@ function compMapResetView(){
   /* Reset must land and STAY: clear desired/open detail first (render
      reopen + popup autoPan was dragging the view back north), show
      all comps, render, then set the default view LAST. */
-  window._compMapDesiredPopupAddr=null; window._compMapOpenDetailAddr=null;
+  window._compMapDesiredPopupAddr=null; window._compMapOpenDetailAddr=null; if(typeof compMapCloseMobileSheet==='function')compMapCloseMobileSheet();
   if(compMap && compMap.closePopup) try{ compMap.closePopup(); }catch(e){}
   if(window._compMapFilter==='selected'){
     window._compMapFilter='all';
@@ -9971,6 +9992,7 @@ function renderCompMapPanel(allRows, useSeed){
     + '<div class="cmp-kpi"><small>Comp confidence</small><b>' + esc(compConfidence || '—') + '</b></div>'
     + '</div>'
     + '<div class="cmp-sub">Selected comps: <b style="color:#fff">' + picked.length + '</b> · Average: <b style="color:#fff">' + money(avg) + '</b> · Range: <b style="color:#fff">' + range + '</b>'
+    + (typeof compAccuracyHtml==='function'?compAccuracyHtml(picked):'')
     + (maoReady ? '' : '<br>MAO / LAO withheld until ARV is supported.')
     + (missing.length ? '<br><span style="color:#ffcc66">⚠️ ' + esc(missing.join(' · ')) + '</span>' : '')
     + '</div>'
@@ -10176,7 +10198,7 @@ function renderCompMap(opts){
     compPhotoList(subjLat, subjLng, null, addr).forEach(p => {
       if(!subjPhotos.some(x => x.src === p.src)) subjPhotos.push(p);
     });
-    m.bindPopup('<div class="comp-detail-card" style="line-height:1.7"><div class="comp-detail-title"><b>' + esc(addr) + '</b></div><div>Subject property · ' + pinned.length + ' comparable sale(s) on this map</div>' + compPhotoPopupHtml(subjPhotos, addr, null, null) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(addr, subjLat, subjLng) + lidarLinkHtml(addr, subjLat, subjLng) + truliaLinkHtml(addr) + countyGisLinkHtml(subjLat, subjLng, { address: addr }) + '</div></div>', popupOpts);
+    m._compPopupHtml=('<div class="comp-detail-card" style="line-height:1.7"><div class="comp-detail-title"><b>' + esc(addr) + '</b></div><div>Subject property · ' + pinned.length + ' comparable sale(s) on this map</div>' + compPhotoPopupHtml(subjPhotos, addr, null, null) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(addr, subjLat, subjLng) + lidarLinkHtml(addr, subjLat, subjLng) + truliaLinkHtml(addr) + countyGisLinkHtml(subjLat, subjLng, { address: addr }) + '</div></div>'); m.bindPopup(m._compPopupHtml, popupOpts);
     m._compAddr = addr; m._compPhoto = compMapSubjectPhoto(subjLat, subjLng, compLoadedAddr || '');
     coveragePhotos.push({ address: addr, photo: m._compPhoto });
     compMapBindDetailTracking(m); compMapBindHouseClick(m); window._compMapMarkerByAddr[addr] = m; compMapMarkers.push(m); bounds.extend([subjLat, subjLng]); hasPin = true;
@@ -10282,7 +10304,7 @@ function renderCompMap(opts){
     const exclRow = (typeof compExcludedRows !== 'undefined' ? compExcludedRows : []).find(x => x && x.address === r.address);
     const exclReason = (!compRows.some(x => x.address === r.address) && exclRow) ? (exclRow.reason || 'rejected by comp screen') : null;
     compMapBindDetailTracking(m);
-    m.bindPopup(compMapDetailHtml(r, picked, exclReason), popupOpts);
+    m._compPopupHtml=compMapDetailHtml(r, picked, exclReason); m.bindPopup(m._compPopupHtml, popupOpts);
     compMapBindHouseClick(m); /* after bindPopup, same order as subject */
     compMapMarkers.push(m); if(!useSeed || r.subjectSeed) bounds.extend([num(r.latitude), num(r.longitude)]); hasPin = true;
   });
@@ -10365,12 +10387,33 @@ function renderCompMap(opts){
      clearing for a new search keeps the current view, never jumps. */
   else if(!compMapCentered){ try{ compMap.setView([39.70,-86.16],11); compMapCentered = true; }catch(e){} }
 }
+
+function compAccuracyHtml(picked){
+  try{
+    const rows=(picked&&picked.length?picked:compRows.filter(r=>r.starred));
+    if(!rows.length) return '';
+    const scores=rows.map(r=>r.accuracyScore!=null?r.accuracyScore:(r.solidExact?92:(r.exactMatch?55:40)));
+    const score=Math.round(scores.reduce((a,b)=>a+b,0)/scores.length);
+    const solid=rows.length===3&&rows.every(r=>r.solidExact);
+    const gates=[['Exact',rows.every(r=>r.exactMatch)],['Size/date/dist',!rows.some(r=>(r.guardReasons||[]).length)],['Solid 3',solid]];
+    const sig=(compLoadedAddr||'')+'|'+rows.map(r=>r.address).join(',')+'|'+score;
+    if(window.__compAccSig!==sig){window.__compAccSig=sig;
+      const mon=JSON.parse(localStorage.getItem('ccCompAccuracyMonitorV1')||'[]');
+      const prev=mon.filter(m=>m.addr===compLoadedAddr).slice(-1)[0];
+      mon.push({at:new Date().toISOString(),addr:compLoadedAddr,score,solid,best:rows.map(r=>r.address),drift:prev?score-prev.score:null,bestChanged:prev?prev.best.join(',')!==rows.map(r=>r.address).join(','):false});
+      localStorage.setItem('ccCompAccuracyMonitorV1',JSON.stringify(mon.slice(-100)));
+    }
+    const learn=JSON.parse(localStorage.getItem('ccCompAccuracyLearningV1')||'[]');
+    return '<br>Accuracy: <b style="color:'+(solid?'#34d399':'#ffcc66')+'">'+score+'/100 '+(solid?'SOLID':'NOT SOLID')+'</b> · '+gates.map(g=>(g[1]?'✓ ':'✗ ')+g[0]).join(' · ')+' · Monitor on · Learning records: '+learn.length+' (record-only, formulas never auto-change)';
+  }catch(e){return '';}
+}
 function toggleCompPick(i){
   const r = compRows[i]; if(!r) return;
   /* Troy's own pick change is Troy proof for the count/field stamp. */
   /* Dec 19 sweep: any row Troy checks is his pick — no kind guard. */
   const at = compPicks.indexOf(r.address);
   if(at >= 0) compPicks.splice(at, 1); else compPicks.push(r.address);
+  try{const learn=JSON.parse(localStorage.getItem('ccCompAccuracyLearningV1')||'[]');learn.push({at:new Date().toISOString(),addr:compLoadedAddr,comp:r.address,action:at>=0?'troy-unpicked':'troy-picked',engineSolid:!!r.solidExact,accuracyScore:r.accuracyScore!=null?r.accuracyScore:null});localStorage.setItem('ccCompAccuracyLearningV1',JSON.stringify(learn.slice(-200)));}catch(e){}
   const avg = compPickAvg();
   compExact3Stampable = compPickedCount() >= 3;
   const arvEl = document.getElementById('compARV');
@@ -10682,7 +10725,8 @@ function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linked
     + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;font-size:13px">'
     + '<div><span style="color:var(--muted)">Beds:</span> <strong>' + esc(compField(prop.beds)) + '</strong></div>'
     + '<div><span style="color:var(--muted)">Baths:</span> <strong>' + esc(compField(prop.baths)) + '</strong></div>'
-    + '<div><span style="color:var(--muted)">Sq ft:</span> <strong>' + (prop.sqft ? Number(prop.sqft).toLocaleString('en-US') : '—') + '</strong></div>'
+    + '<div><span style="color:var(--muted)">Sq ft:</span> <strong>' + (prop.sqft ? Number(prop.sqft).toLocaleString('en-US') : '—') + '</strong>' + (prop.sqftSource ? ' <span style="color:var(--muted);font-size:11px">(' + esc(prop.sqftSource) + ')</span>' : '') + '</div>'
+    + (prop.sqftDiscrepancy ? '<div style="grid-column:1/-1;color:#ffcc66;font-weight:700">⚠️ ' + esc(prop.sqftDiscrepancy) + '</div>' : '')
     + '<div><span style="color:var(--muted)">Year built:</span> <strong>' + esc(compField(prop.yearBuilt)) + '</strong></div>'
     + '<div><span style="color:var(--muted)">Type:</span> <strong>' + esc(compField(prop.propertyType)) + '</strong></div>'
     + '<div><span style="color:var(--muted)">Lot size:</span> <strong>' + esc(lot) + '</strong></div>'

@@ -366,7 +366,7 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     compMapSvImgFallback(compMapPhotoKey('20 B St, Indianapolis, IN 46218',resolved))===true
     &&compMapPhotoKind(compMapPhotoFor(39.825,-86.126,null,'20 B St, Indianapolis, IN 46218'))==='aerial');
   check('bell + stamp preserved with streetview comps',
-    html.includes('open alerts — not SMS sent')&&html.includes('2026-12-19.2303-photo-intelligence'));
+    html.includes('open alerts — not SMS sent')&&html.includes('2026-12-19.2318-accuracy-engine-15house'));
   // ---- Map house click (Dec 19 night, Troy): detail + big photo in
   // place, never zoom away into dots; list lightbox pass preserved.
   check('map click: house tap bound subject+comps, stops map zoom/pan',
@@ -386,7 +386,7 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     && detailBig.includes('🔍 Zoom big photo')&&detailBig.includes('openCompLightbox('));
   check('list lightbox pass preserved (cell tap opens same gallery)',
     listCell.includes('openCompLightbox(')&&html.includes("function openCompLightbox(gid, idx)"));
-  check('stamp bumped for premium clean build',html.includes('2026-12-19.2303-photo-intelligence'));
+  check('stamp bumped for premium clean build',html.includes('2026-12-19.2318-accuracy-engine-15house'));
   // Premium clean redesign (Dec 19 night): visual only, engine preserved
   check('clean toolbar: street/satellite/selected/all/coverage/reset/zoom',
     ['compMapSetBase(\'street\')','compMapSetBase(\'satellite\')','compMapSetFilter(\'all\')','compMapSetFilter(\'selected\')','compMapToggleCoverage()','compMapResetView()','compMapZoomBy(1)','compMapZoomBy(-1)'].every(x=>html.includes(x)));
@@ -506,7 +506,7 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     compPhotoIntelHtml({src:'x',source:'kartaview',capturedAt:'2022-05-01',distanceM:40},'a')
       .includes('KartaView street-level')&&compPhotoIntelHtml({src:'x',source:'kartaview'},'a').includes('confidence 78%'));
   check('stamp bumped photo intelligence, mobile popup preserved',
-    html.includes('2026-12-19.2303-photo-intelligence')&&html.includes('compMapPopupOpts'));
+    html.includes('2026-12-19.2318-accuracy-engine-15house')&&html.includes('compMapPopupOpts'));
   console.log(`comps-photo-map: ${pass}/${pass+fail} passed`);
   process.exit(fail?1:0);
 })();
