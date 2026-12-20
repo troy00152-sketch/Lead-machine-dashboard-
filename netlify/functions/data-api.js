@@ -73,8 +73,15 @@ function parseAddress(full) {
     out.state = sz[1].toUpperCase();
     out.zip = sz[2];
     head = head.slice(0, sz.index).replace(/,\s*$/, '').trim();
+  } else if ((() => { const sm = head.match(/(?:^|,|\s)([A-Za-z]{2})\s*$/); return sm && US_STATES.has(sm[1].toUpperCase()) ? sm : null; })()) {
+    /* Dec 19 live-15: state with NO zip ("3122 Ruckle St, Indianapolis,
+       IN") must parse — old code made city="IN", state="" and the run
+       died STATE_REQUIRED / wrong-parcel. ZIP is optional identity. */
+    const sm = head.match(/(?:^|,|\s)([A-Za-z]{2})\s*$/);
+    out.state = sm[1].toUpperCase();
+    head = head.slice(0, sm.index).replace(/,\s*$/, '').trim();
   } else {
-    const z = head.match(/\s+(\d{5})(?:-\d{4})?\s*$/);
+    const z = head.match(/(?:^|,|\s)(\d{5})(?:-\d{4})?\s*$/);
     if (z) {
       out.zip = z[1];
       head = head.slice(0, z.index).replace(/,\s*$/, '').trim();
@@ -88,10 +95,16 @@ function parseAddress(full) {
   }
   const SUF = ['ave', 'avenue', 'st', 'street', 'rd', 'road', 'dr', 'drive', 'ln', 'lane', 'blvd', 'boulevard', 'ct', 'court', 'way', 'pl', 'place', 'ter', 'terrace', 'cir', 'circle', 'hwy', 'highway', 'pkwy', 'parkway', 'aly', 'alley', 'trl', 'trail', 'sq', 'square', 'xing', 'crossing', 'pt', 'point', 'cove', 'cv', 'row', 'run', 'walk', 'path', 'ext'];
   const words = head.split(/\s+/);
+  const DIRS = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
   for (let i = 1; i < words.length - 1; i++) {
     if (SUF.includes(words[i].toLowerCase().replace(/\.$/, ''))) {
-      out.street = words.slice(0, i + 1).join(' ');
-      out.city = words.slice(i + 1).join(' ');
+      /* Dec 19 live-15: post-directional (Ct S / Pl SW / St S) is part
+         of the street, never the city. */
+      let end = i;
+      if (words[end + 1] && DIRS.includes(words[end + 1].toLowerCase().replace(/\.$/, ''))) end += 1;
+      if (end + 1 >= words.length) break;
+      out.street = words.slice(0, end + 1).join(' ');
+      out.city = words.slice(end + 1).join(' ');
       return out;
     }
   }
@@ -541,9 +554,9 @@ function analyzeComps(subj, comps, today) {
   candidates.sort((a, b) => (a.score - b.score) || (a.amount - b.amount) || String(a.address || '').localeCompare(String(b.address || '')));
 
   const exactPool=candidates.filter(c=>c.exactBedBath===true);
-  const exactMed=exactPool.length>=5?median(exactPool.map(c=>c.amount)):null;
+  const exactMed=exactPool.length>=3?median(exactPool.map(c=>c.amount)):null; /* Dec19 live-15 6418: outlier guard must fire on a 3-exact pool, not only 5+ */
   const exactPpsfs=exactPool.filter(c=>c.ppsf>0).map(c=>c.ppsf);
-  const exactMedPpsf=exactPpsfs.length>=5?median(exactPpsfs):null;
+  const exactMedPpsf=exactPpsfs.length>=3?median(exactPpsfs):null;
   function hardFailReasons(c) {
     const reasons = [];
     if (subj.sqft && !c.sqft) reasons.push('sqft missing — size unverified');
@@ -768,7 +781,15 @@ function analyzeComps(subj, comps, today) {
 
   if (best.length) {
     const prices = result.appraiserFallback ? best.map(c => c.adjustedAmount) : best.map(c => c.amount);
-    result.indication = mean(prices);
+    /* Dec 19 live-15 (6418 outlier indication): a best-set sale over
+       1.7x the best-set median may not drag the indication by mean —
+       median indication, named. Normal sets keep mean (canonical
+       math untouched). */
+    const _priceMed = prices.length ? median(prices) : null;
+    const _outlierInBest = !!(_priceMed && prices.some(p => p > 1.7 * _priceMed));
+    result.indicationMethod = _outlierInBest ? 'median-outlier-screen' : 'mean';
+    result.indicationNote = _outlierInBest ? 'Indication is the MEDIAN of the best set — a sale over 1.7x the best-set median was screened out of the average (outlier may not inflate ARV)' : null;
+    result.indication = _outlierInBest ? _priceMed : mean(prices);
     result.rangeLow = Math.min(...prices);
     result.rangeHigh = Math.max(...prices);
     const ppsfs = best.filter(c => c.ppsf).map(c => c.ppsf);
@@ -816,7 +837,16 @@ function analyzeComps(subj, comps, today) {
   const bestMed=best.length?median(best.map(c=>c.amount)):0;
   const spreadPct=best.length>1&&bestMed?Math.round((Math.max(...best.map(c=>c.amount))-Math.min(...best.map(c=>c.amount)))/bestMed*100):0;
   const rejectionSummary={};for(const c of candidates)for(const r of (c.guardReasons||[])){const k=/sqft outside|sqft missing/.test(r)?'size':/12 mo|sale date/.test(r)?'recency':/distance/.test(r)?'distance':/outlier/.test(r)?'outlier':/county|discrepancy/.test(r)?'subject-facts':'other';rejectionSummary[k]=(rejectionSummary[k]||0)+1;}
-  result.accuracy={version:'accuracy-v1-dec19',score:bestAcc,grade:bestAcc>=90?'A':bestAcc>=80?'B':bestAcc>=65?'C':'D',solid:best.length===3&&best.every(c=>c.solidExact)&&spreadPct<=40&&!(result.bedBathMatch&&result.bedBathMatch.assumedBaths),spreadPct,solidExactCount:result.solidExactCount,candidateCount:candidates.length,rejectedFromSolid:candidates.filter(c=>!c.solidExact).length,rejectionSummary,gates:{exact:best.length===3&&best.every(c=>c.exactBedBath===true),size:!best.some(c=>(c.guardReasons||[]).some(r=>/sqft/.test(r))),recency:!best.some(c=>(c.guardReasons||[]).some(r=>/12 mo|sale date/.test(r))),distance:!best.some(c=>(c.guardReasons||[]).some(r=>/distance/.test(r))),outlier:!best.some(c=>(c.guardReasons||[]).some(r=>/outlier/.test(r))),countyFacts:!best.some(c=>(c.guardReasons||[]).some(r=>/county|discrepancy/.test(r))),spread:spreadPct<=40},monitor:{alert:!(best.length===3&&best.every(c=>c.solidExact))||bestAcc<80||!!(result.bedBathMatch&&result.bedBathMatch.assumedBaths),reason:best.length<3?'fewer than 3 best':best.some(c=>!c.solidExact)?'best set not solid':bestAcc<80?'accuracy below 80':'ok'},learning:{mode:'record-only — Troy picks/outcomes recorded, formulas never auto-change',requiresApproval:true}};
+  /* Dec 19 live-15: NOT SOLID must always say why — named reasons for
+     every solid gate, not just per-comp guard strings. */
+  const solidReasons=[];
+  if(best.length<3)solidReasons.push('only '+best.length+' best comp(s) — need 3 solid exact');
+  for(const c of best){if(!c.solidExact)solidReasons.push((c.address||'comp')+': '+(((c.guardReasons||[]).length)?c.guardReasons.join('; '):(c.exactBedBath!==true?'not exact bed/bath':'accuracy '+(c.accuracyScore!=null?c.accuracyScore:'unscored')+' below solid floor')));}
+  if(result.bedBathMatch&&result.bedBathMatch.assumedBaths)solidReasons.push('subject baths assumed 1 — unverified');
+  if(spreadPct>40)solidReasons.push('best-set price spread '+spreadPct+'% over 40% solid gate');
+  if(result.appraiserFallback)solidReasons.push('appraiser fallback set — not exact');
+  if(result.indicationMethod==='median-outlier-screen')solidReasons.push('outlier sale in best set — indication median-screened');
+  result.accuracy={version:'accuracy-v1-dec19',solidReasons:solidReasons,score:bestAcc,grade:bestAcc>=90?'A':bestAcc>=80?'B':bestAcc>=65?'C':'D',solid:best.length===3&&best.every(c=>c.solidExact)&&spreadPct<=40&&!(result.bedBathMatch&&result.bedBathMatch.assumedBaths),spreadPct,solidExactCount:result.solidExactCount,candidateCount:candidates.length,rejectedFromSolid:candidates.filter(c=>!c.solidExact).length,rejectionSummary,gates:{exact:best.length===3&&best.every(c=>c.exactBedBath===true),size:!best.some(c=>(c.guardReasons||[]).some(r=>/sqft/.test(r))),recency:!best.some(c=>(c.guardReasons||[]).some(r=>/12 mo|sale date/.test(r))),distance:!best.some(c=>(c.guardReasons||[]).some(r=>/distance/.test(r))),outlier:!best.some(c=>(c.guardReasons||[]).some(r=>/outlier/.test(r))),countyFacts:!best.some(c=>(c.guardReasons||[]).some(r=>/county|discrepancy/.test(r))),spread:spreadPct<=40},monitor:{alert:!(best.length===3&&best.every(c=>c.solidExact))||bestAcc<80||!!(result.bedBathMatch&&result.bedBathMatch.assumedBaths),reason:best.length<3?'fewer than 3 best':best.some(c=>!c.solidExact)?'best set not solid':bestAcc<80?'accuracy below 80':'ok'},learning:{mode:'record-only — Troy picks/outcomes recorded, formulas never auto-change',requiresApproval:true}};
   return result;
 }
 
@@ -1021,7 +1051,7 @@ exports.handler = async (event) => {
         compSource: compSourceUsed,
         returnedCount: rows.length,
         candidateCount: res.candidates.length,
-        indication: res.indication != null ? Math.round(res.indication) : null,
+        indication: res.indication != null ? Math.round(res.indication) : null, indicationMethod: res.indicationMethod || null, indicationNote: res.indicationNote || null,
         range: res.indication != null ? { low: Math.round(res.rangeLow), high: Math.round(res.rangeHigh) } : null,
         ppsfCheck: res.ppsfCheck != null ? Math.round(res.ppsfCheck) : null,
         confidence: res.confidence,

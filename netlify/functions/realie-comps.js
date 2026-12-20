@@ -212,8 +212,15 @@ function parseAddress(full) {
     out.state = sz[1].toUpperCase();
     out.zip = sz[2];
     head = head.slice(0, sz.index).replace(/,\s*$/, '').trim();
+  } else if ((() => { const sm = head.match(/(?:^|,|\s)([A-Za-z]{2})\s*$/); return sm && US_STATES.has(sm[1].toUpperCase()) ? sm : null; })()) {
+    /* Dec 19 live-15: state with NO zip ("3122 Ruckle St, Indianapolis,
+       IN") must parse — old code made city="IN", state="" and the run
+       died STATE_REQUIRED / wrong-parcel. ZIP is optional identity. */
+    const sm = head.match(/(?:^|,|\s)([A-Za-z]{2})\s*$/);
+    out.state = sm[1].toUpperCase();
+    head = head.slice(0, sm.index).replace(/,\s*$/, '').trim();
   } else {
-    const z = head.match(/\s+(\d{5})(?:-\d{4})?\s*$/);
+    const z = head.match(/(?:^|,|\s)(\d{5})(?:-\d{4})?\s*$/);
     if (z) {
       out.zip = z[1];
       head = head.slice(0, z.index).replace(/,\s*$/, '').trim();
@@ -255,10 +262,28 @@ function titleCaseToken(tok) {
 function normalizeAddress(addr) {
   if (addr === null || addr === undefined) return addr;
   const original = String(addr);
-  const trimmed = original.trim();
-  if (!trimmed || trimmed.includes(',')) return original;
-  const m = trimmed.match(/^(.*?)\s+([A-Za-z]{2})\s+(\d{5})(-\d{4})?\s*$/);
-  if (!m) return original;
+  const trimmed = original.trim().replace(/\s+/g, ' ');
+  if (!trimmed) return original;
+  /* Dec 19 live-15 address/ZIP handling: canonicalize EVERY form to
+     "Street, City, ST ZIP" (ZIP optional) so cache identity and the
+     subject-match gate see one house one way:
+       "6418 5th Ct S, Birmingham, AL, 35212" (lead-composed comma ZIP)
+       "6418 5th Ct S Birmingham AL 35212"    (post-directional!)
+       "3122 Ruckle St, Indianapolis, IN"     (no ZIP)
+       "825 18th Pl SW Birmingham AL"         (post-directional, no ZIP)
+     Old code: comma form returned raw (cache split), post-directional
+     token fell into the CITY ("S Birmingham" / "SW Birmingham") and
+     the correct parcel was rejected wrong-parcel, no-ZIP died
+     STATE_REQUIRED. */
+  if (trimmed.includes(',')) {
+    const p = parseAddress(trimmed);
+    if (p.street && p.city && p.state) {
+      return p.street + ', ' + p.city + ', ' + p.state + (p.zip ? ' ' + p.zip : '');
+    }
+    return original;
+  }
+  const m = trimmed.match(/^(.*?)\s+([A-Za-z]{2})(?:\s+(\d{5})(-\d{4})?)?\s*$/);
+  if (!m || !US_STATES.has(m[2].toUpperCase())) return original;
   const tokens = m[1].split(/\s+/).filter(Boolean);
   let suffixIdx = -1;
   for (let i = 0; i < tokens.length; i++) {
@@ -266,25 +291,30 @@ function normalizeAddress(addr) {
   }
   if (suffixIdx < 0) return original;
   let streetEnd = suffixIdx;
-  const next = tokens[suffixIdx + 1];
+  /* Post-directional belongs to the street: Ct S, Pl SW, St S. */
+  const afterSuffix = tokens[streetEnd + 1];
+  if (afterSuffix !== undefined
+    && DIRECTIONAL_TOKENS.has(afterSuffix.toLowerCase().replace(/\.$/, ''))) {
+    streetEnd += 1;
+  }
+  const next = tokens[streetEnd + 1];
   if (next !== undefined) {
     if (UNIT_DESIGNATORS.has(next.toLowerCase().replace(/\.$/, ''))
-      && tokens[suffixIdx + 2] !== undefined) {
-      streetEnd = suffixIdx + 2;
+      && tokens[streetEnd + 2] !== undefined) {
+      streetEnd += 2;
     } else if (next.charAt(0) === '#' && next.length > 1) {
-      streetEnd = suffixIdx + 1;
+      streetEnd += 1;
     }
   }
   const streetTokens = tokens.slice(0, streetEnd + 1);
   streetTokens[suffixIdx] = streetTokens[suffixIdx].replace(/\.$/, '');
   const cityTokens = tokens.slice(streetEnd + 1);
   if (!cityTokens.length) return original;
-  const zip = m[3] + (m[4] || '');
+  const zip = m[3] ? m[3] + (m[4] || '') : '';
   return streetTokens.map(titleCaseToken).join(' ')
     + ', ' + cityTokens.map(titleCaseToken).join(' ')
-    + ', ' + m[2].toUpperCase() + ' ' + zip;
+    + ', ' + m[2].toUpperCase() + (zip ? ' ' + zip : '');
 }
-
 /* ---------------- request shaping ---------------- */
 
 // Normalizes POST JSON and GET query params into one input shape.
@@ -353,7 +383,14 @@ let _storeOverride = null; // tests only (see _test)
 // entries are orphaned by the bump; every address re-pulls once
 // (~$0.15) and is re-cached under the screen-aware shape.
 function cacheKeyFor(normalizedAddress) {
-  return 'v13:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' '); /* Dec 19 accuracy root-fix: v12 bodies predate solidExact/accuracyScore/guardReasons — serving them rendered invented 55 + solid 0 live */
+  /* Dec 19 live-15: v14 — v13 bodies can hold outlier-mean indication
+     + no solidReasons; key is parcel identity street|city|state so
+     ZIP/no-ZIP/comma-ZIP forms of one house share one entry. */
+  const p = parseAddress(normalizeAddress(normalizedAddress));
+  const id = (p.street && p.city && p.state)
+    ? (p.street + '|' + p.city + '|' + p.state).toLowerCase().replace(/\s+/g, ' ')
+    : String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return 'v14:' + id;
 }
 
 function getCacheStore(event) {
@@ -1146,9 +1183,9 @@ function analyzeComps(subj, comps, today, opts) {
   candidates.sort((a, b) => (a.score - b.score) || (a.amount - b.amount) || String(a.address || '').localeCompare(String(b.address || '')));
 
   const exactPool=candidates.filter(c=>c.exactBedBath===true);
-  const exactMed=exactPool.length>=5?median(exactPool.map(c=>c.amount)):null;
+  const exactMed=exactPool.length>=3?median(exactPool.map(c=>c.amount)):null; /* Dec19 live-15 6418: outlier guard must fire on a 3-exact pool, not only 5+ */
   const exactPpsfs=exactPool.filter(c=>c.ppsf>0).map(c=>c.ppsf);
-  const exactMedPpsf=exactPpsfs.length>=5?median(exactPpsfs):null;
+  const exactMedPpsf=exactPpsfs.length>=3?median(exactPpsfs):null;
   function hardFailReasons(c) {
     const reasons = [];
     if (subj && subj.sqft && !c.sqft) reasons.push('sqft missing — size unverified');
@@ -1474,7 +1511,15 @@ function analyzeComps(subj, comps, today, opts) {
     const prices = (result.appraiserEstimate || result.appraiserFallback)
       ? best.map(c => c.adjustedAmount)
       : (isVacant ? best.map(c => c.adjustedAmount) : best.map(c => c.amount));
-    result.indication = mean(prices);
+    /* Dec 19 live-15 (6418 outlier indication): a best-set sale over
+       1.7x the best-set median may not drag the indication by mean —
+       median indication, named. Normal sets keep mean (canonical
+       math untouched). */
+    const _priceMed = prices.length ? median(prices) : null;
+    const _outlierInBest = !!(_priceMed && prices.some(p => p > 1.7 * _priceMed));
+    result.indicationMethod = _outlierInBest ? 'median-outlier-screen' : 'mean';
+    result.indicationNote = _outlierInBest ? 'Indication is the MEDIAN of the best set — a sale over 1.7x the best-set median was screened out of the average (outlier may not inflate ARV)' : null;
+    result.indication = _outlierInBest ? _priceMed : mean(prices);
     result.rangeLow = Math.min(...prices);
     result.rangeHigh = Math.max(...prices);
     const ppsfs = best.filter(c => c.ppsf).map(c => c.ppsf);
@@ -1551,7 +1596,16 @@ function analyzeComps(subj, comps, today, opts) {
   const bestMed=best.length?median(best.map(c=>c.amount)):0;
   const spreadPct=best.length>1&&bestMed?Math.round((Math.max(...best.map(c=>c.amount))-Math.min(...best.map(c=>c.amount)))/bestMed*100):0;
   const rejectionSummary={};for(const c of candidates)for(const r of (c.guardReasons||[])){const k=/sqft outside|sqft missing/.test(r)?'size':/12 mo|sale date/.test(r)?'recency':/distance/.test(r)?'distance':/outlier/.test(r)?'outlier':/county|discrepancy/.test(r)?'subject-facts':'other';rejectionSummary[k]=(rejectionSummary[k]||0)+1;}
-  result.accuracy={version:'accuracy-v1-dec19',score:bestAcc,grade:bestAcc>=90?'A':bestAcc>=80?'B':bestAcc>=65?'C':'D',solid:best.length===3&&best.every(c=>c.solidExact)&&spreadPct<=40&&!(result.bedBathMatch&&result.bedBathMatch.assumedBaths),spreadPct,solidExactCount:result.solidExactCount,candidateCount:candidates.length,rejectedFromSolid:candidates.filter(c=>!c.solidExact).length,rejectionSummary,gates:{exact:best.length===3&&best.every(c=>c.exactBedBath===true),size:!best.some(c=>(c.guardReasons||[]).some(r=>/sqft/.test(r))),recency:!best.some(c=>(c.guardReasons||[]).some(r=>/12 mo|sale date/.test(r))),distance:!best.some(c=>(c.guardReasons||[]).some(r=>/distance/.test(r))),outlier:!best.some(c=>(c.guardReasons||[]).some(r=>/outlier/.test(r))),countyFacts:!best.some(c=>(c.guardReasons||[]).some(r=>/county|discrepancy/.test(r))),spread:spreadPct<=40},monitor:{alert:!(best.length===3&&best.every(c=>c.solidExact))||bestAcc<80||!!(result.bedBathMatch&&result.bedBathMatch.assumedBaths),reason:best.length<3?'fewer than 3 best':best.some(c=>!c.solidExact)?'best set not solid':bestAcc<80?'accuracy below 80':'ok'},learning:{mode:'record-only — Troy picks/outcomes recorded, formulas never auto-change',requiresApproval:true}};
+  /* Dec 19 live-15: NOT SOLID must always say why — named reasons for
+     every solid gate, not just per-comp guard strings. */
+  const solidReasons=[];
+  if(best.length<3)solidReasons.push('only '+best.length+' best comp(s) — need 3 solid exact');
+  for(const c of best){if(!c.solidExact)solidReasons.push((c.address||'comp')+': '+(((c.guardReasons||[]).length)?c.guardReasons.join('; '):(c.exactBedBath!==true?'not exact bed/bath':'accuracy '+(c.accuracyScore!=null?c.accuracyScore:'unscored')+' below solid floor')));}
+  if(result.bedBathMatch&&result.bedBathMatch.assumedBaths)solidReasons.push('subject baths assumed 1 — unverified');
+  if(spreadPct>40)solidReasons.push('best-set price spread '+spreadPct+'% over 40% solid gate');
+  if(result.appraiserFallback)solidReasons.push('appraiser fallback set — not exact');
+  if(result.indicationMethod==='median-outlier-screen')solidReasons.push('outlier sale in best set — indication median-screened');
+  result.accuracy={version:'accuracy-v1-dec19',solidReasons:solidReasons,score:bestAcc,grade:bestAcc>=90?'A':bestAcc>=80?'B':bestAcc>=65?'C':'D',solid:best.length===3&&best.every(c=>c.solidExact)&&spreadPct<=40&&!(result.bedBathMatch&&result.bedBathMatch.assumedBaths),spreadPct,solidExactCount:result.solidExactCount,candidateCount:candidates.length,rejectedFromSolid:candidates.filter(c=>!c.solidExact).length,rejectionSummary,gates:{exact:best.length===3&&best.every(c=>c.exactBedBath===true),size:!best.some(c=>(c.guardReasons||[]).some(r=>/sqft/.test(r))),recency:!best.some(c=>(c.guardReasons||[]).some(r=>/12 mo|sale date/.test(r))),distance:!best.some(c=>(c.guardReasons||[]).some(r=>/distance/.test(r))),outlier:!best.some(c=>(c.guardReasons||[]).some(r=>/outlier/.test(r))),countyFacts:!best.some(c=>(c.guardReasons||[]).some(r=>/county|discrepancy/.test(r))),spread:spreadPct<=40},monitor:{alert:!(best.length===3&&best.every(c=>c.solidExact))||bestAcc<80||!!(result.bedBathMatch&&result.bedBathMatch.assumedBaths),reason:best.length<3?'fewer than 3 best':best.some(c=>!c.solidExact)?'best set not solid':bestAcc<80?'accuracy below 80':'ok'},learning:{mode:'record-only — Troy picks/outcomes recorded, formulas never auto-change',requiresApproval:true}};
   return result;
 }
 
@@ -1596,7 +1650,7 @@ function shapeCompsResult(res, returnedCount) {
     searchCriteria: null,
     returnedCount,
     candidateCount: res.candidates.length,
-    indication: res.indication != null ? Math.round(res.indication) : null,
+    indication: res.indication != null ? Math.round(res.indication) : null, indicationMethod: res.indicationMethod || null, indicationNote: res.indicationNote || null,
     range: res.indication != null ? { low: Math.round(res.rangeLow), high: Math.round(res.rangeHigh) } : null,
     ppsfCheck: res.ppsfCheck != null ? Math.round(res.ppsfCheck) : null,
     confidence: res.confidence,
@@ -1629,31 +1683,54 @@ function shapeCompsResult(res, returnedCount) {
    never priced, never cached. */
 function canonAddrToks(x) {
   const M = { west: 'w', east: 'e', north: 'n', south: 's', street: 'st', avenue: 'ave',
-    road: 'rd', drive: 'dr', lane: 'ln', place: 'pl', court: 'ct', boulevard: 'blvd' };
-  return String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
+    road: 'rd', drive: 'dr', lane: 'ln', place: 'pl', court: 'ct', boulevard: 'blvd',
+    terrace: 'ter', circle: 'cir', trail: 'trl', alley: 'aly', parkway: 'pkwy',
+    highway: 'hwy', square: 'sq', crossing: 'xing', point: 'pt', cove: 'cv',
+    extension: 'ext', first: '1st', second: '2nd', third: '3rd', fourth: '4th',
+    fifth: '5th', sixth: '6th', seventh: '7th', eighth: '8th', ninth: '9th', tenth: '10th' };
+  let toks = String(x || '').split('#')[0].toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
     .filter(Boolean).map(t => M[t] || t);
+  /* Unit designator + unit number are not parcel identity (2105 N
+     Meridian St #100 vs record without unit = same building parcel). */
+  const ui = toks.findIndex(t => ['apt', 'unit', 'ste', 'suite'].includes(t));
+  if (ui >= 0) toks = toks.slice(0, ui);
+  return toks;
 }
-function subjectMatchesInput(property, parsed) {
-  if (!property || !parsed) return false;
+/* Dec 19 live-15 wrong-parcel x4: identity = house number + street
+   tokens + city + state. ZIP mismatch alone NEVER rejects a street+
+   city+state-exact record (lead ZIP vs county/mailing ZIP differ at
+   boundaries) — it is flagged zipMismatch for disclosure. Directional
+   OMISSION in the record is tolerated; directional CONFLICT rejects
+   (5th Ct S is not 5th Ct N). City/state/number/street conflict still
+   rejects — that is a different parcel, never priced. */
+function subjectMatchDetail(property, parsed) {
+  const out = { ok: false, zipMismatch: false, reasons: [] };
+  if (!property || !parsed) { out.reasons.push('no property/parsed address'); return out; }
   const norm = x => String(x || '').toUpperCase().replace(/[^A-Z ]/g, '').trim();
-  if (parsed.state && property.state && norm(parsed.state) !== norm(property.state)) return false;
+  if (parsed.state && property.state && norm(parsed.state) !== norm(property.state)) out.reasons.push('state ' + property.state + ' vs input ' + parsed.state);
   const pz = String(parsed.zip || '').replace(/\D/g, '').slice(0, 5);
   const rz = String(property.zipCode || '').replace(/\D/g, '').slice(0, 5);
-  if (pz && rz && pz !== rz) return false;
-  if (parsed.city && property.city && norm(parsed.city) !== norm(property.city)) return false;
+  if (pz && rz && pz !== rz) out.zipMismatch = true;
+  if (parsed.city && property.city && norm(parsed.city) !== norm(property.city)) out.reasons.push('city ' + property.city + ' vs input ' + parsed.city);
   const want = canonAddrToks(parsed.street);
   const got = canonAddrToks(String(property.address || '').split(',')[0]);
   if (want.length && got.length) {
-    if (want[0] !== got[0]) return false;
-    if (!want.every(t => got.includes(t))) return false;
+    if (want[0] !== got[0]) out.reasons.push('house number ' + got[0] + ' vs input ' + want[0]);
     const dirs = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
-    const wd = want.find(t => dirs.includes(t)), gd = got.find(t => dirs.includes(t));
-    if (wd && gd && wd !== gd) return false;
-    if (wd && !gd) return false;
+    const wd = want.filter(t => dirs.includes(t)), gd = got.filter(t => dirs.includes(t));
+    if (wd.length && gd.length && wd.join(' ') !== gd.join(' ')) out.reasons.push('directional ' + gd.join(' ') + ' vs input ' + wd.join(' '));
+    const core = want.filter(t => !dirs.includes(t));
+    const missing = core.filter(t => !got.includes(t));
+    if (missing.length) out.reasons.push('street tokens missing: ' + missing.join(' '));
+  } else if (want.length && !got.length) {
+    out.reasons.push('record carries no street address');
   }
-  return true;
+  out.ok = out.reasons.length === 0;
+  return out;
 }
-
+function subjectMatchesInput(property, parsed) {
+  return subjectMatchDetail(property, parsed).ok;
+}
 /* ---------------- handler ---------------- */
 
 function json(statusCode, headers, obj) {
@@ -1725,16 +1802,40 @@ exports.handler = async (event) => {
       const mapped = mapUpstreamError(s.status, s.data);
       return json(mapped.statusCode, corsHeaders, Object.assign({ source: 'realie' }, mapped.body));
     }
-    const prop = s.data && s.data.property;
+    let prop = s.data && s.data.property;
     if (!prop) {
       return json(404, corsHeaders, { source: 'realie', error: 'not_found' });
     }
-    const mapped = mapRealieSubject(prop, input, input.address);
-    if (!subjectMatchesInput(mapped.property, parsed)) {
-      console.log('[realie-comps] subject REJECTED wrong-parcel input=' + input.address +
-        ' returned=' + (mapped.property.address || '?') + ' ' + (mapped.property.city || '') + ' ' + (mapped.property.zipCode || ''));
-      return json(404, corsHeaders, { source: 'realie', error: 'not_found', code: 'wrong_parcel_rejected' });
+    let mapped = mapRealieSubject(prop, input, input.address);
+    let matchDetail = subjectMatchDetail(mapped.property, parsed);
+    if (!matchDetail.ok) {
+      /* Dec 19 live-15 wrong-parcel x4: upstream lookup is street+state
+         only, so a same-street house in another city can answer first.
+         Before rejecting, retry city-qualified (then full-address)
+         forms — a retry can only rescue a dead end, never replace a
+         matched record. Max 2 extra subject calls, mismatch path only. */
+      const variants = [];
+      if (parsed.city) variants.push(parsed.street + ', ' + parsed.city);
+      if (parsed.city && parsed.zip) variants.push(parsed.street + ', ' + parsed.city + ', ' + parsed.state + ' ' + parsed.zip);
+      for (const v of variants) {
+        try {
+          const r2 = await callUpstream(buildSubjectUrl(v, parsed.state), apiKey);
+          const p2 = r2.ok && r2.data && r2.data.property;
+          if (!p2) continue;
+          const m2 = mapRealieSubject(p2, input, input.address);
+          const d2 = subjectMatchDetail(m2.property, parsed);
+          console.log('[realie-comps] subject retry variant=' + v + ' ok=' + d2.ok);
+          if (d2.ok) { prop = p2; mapped = m2; matchDetail = d2; break; }
+        } catch (e) { /* retry is best-effort; original rejection stands */ }
+      }
     }
+    if (!matchDetail.ok) {
+      console.log('[realie-comps] subject REJECTED wrong-parcel input=' + input.address +
+        ' returned=' + (mapped.property.address || '?') + ' ' + (mapped.property.city || '') + ' ' + (mapped.property.zipCode || '') +
+        ' reasons=' + matchDetail.reasons.join('; '));
+      return json(404, corsHeaders, { source: 'realie', error: 'not_found', code: 'wrong_parcel_rejected', reasons: matchDetail.reasons });
+    }
+    if (matchDetail.zipMismatch) mapped.property.zipMismatch = true;
     const { property, subject } = mapped;
     const { audit, missingFields } = buildFieldAudit(property, mapped.bathsFromExisting, mapped.bedsFromExisting);
     const vendorVal = (prop.realieValuation && prop.realieValuation.comp) || {};
@@ -1926,6 +2027,7 @@ exports._test = {
   screenContextRows,
   screenCachedComps,
   subjectMatchesInput,
+  subjectMatchDetail,
   contextReferenceMedian,
   mapUpstreamError,
   _setStore(store) { _storeOverride = store; },
