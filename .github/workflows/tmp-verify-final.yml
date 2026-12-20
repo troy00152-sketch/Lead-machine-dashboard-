@@ -64,7 +64,7 @@ jobs:
           6fd88ccd7f8d1d2e59b7e15e54ec19f2  netlify/functions/data-search.js
           c890a50e91c8f6485097a4bb272c8346  netlify/functions/data-skiptrace-batch-background.js
           db3cf370379a68bb9bc3701a3cbb99d6  netlify/functions/data-skiptrace-batch.js
-          266ba70b2d5fe9890cb1d2b91cad4ca  netlify/functions/data-skiptrace.js
+          266ba70b2d5cfe9890cb1d2b91cad4ca  netlify/functions/data-skiptrace.js
           e1a53a99279ee5effef7828ccecbbf25  netlify/functions/data-suggest.js
           36e29bd946a9014f1b0187541fa46e08  netlify/functions/data-verify.js
           e89e7625e30b5f05c04dcf15655dc82c  netlify/functions/dealmachine-comps-benchmark.js
