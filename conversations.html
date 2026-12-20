@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="color-scheme" content="dark">
 <title>Conversations — Direct Property Buyers</title>
 <style>
@@ -766,7 +766,11 @@
      one slim top row, tabs hidden, one action row, one composer row,
      messages flex to fill so both directions read clean. */
   @media (max-width:720px){
-    .wrap.thread-open{height:calc(100dvh - 64px)}
+    /* Dec 20 Troy screenshot: composer clipped behind bottom nav.
+       Nav is 72px+safe-area (cc-design.css), not 64px, and the
+       messages 42dvh floor forced the composer below the wrap.
+       Composer wins: messages shrink to 0, sendbox never clips. */
+    .wrap.thread-open{height:calc(100dvh - 72px - env(safe-area-inset-bottom));padding-bottom:6px}
     .wrap.thread-open .topbar{flex-wrap:nowrap;gap:6px;margin-bottom:6px;overflow:hidden}
     .wrap.thread-open .topbar h1{font-size:16px;white-space:nowrap}
     .wrap.thread-open #pushBtn,.wrap.thread-open .topbar .back{display:none}
@@ -783,7 +787,16 @@
     #threadPane .pane-head>div[style]{flex-wrap:wrap!important;overflow-x:visible!important;margin-top:4px!important;gap:5px!important}
     #threadPane .pane-head>div[style] .btn{padding:6px 8px;font-size:12px;white-space:nowrap;flex:1 1 auto;min-width:0}
     #threadPane .pane-head>div[style] #threadDndBtn{flex:1 1 84px;font-weight:800}
-    .panes.thread-open #threadPane .messages{flex:1 1 auto;min-height:42dvh;padding:10px}
+    .panes.thread-open #threadPane .messages{flex:1 1 auto;min-height:0;padding:10px}
+    #threadPane{min-height:0}
+    #threadPane .pane-head{flex:0 1 auto;min-height:0;overflow-y:auto}
+    #threadPane:focus-within .pane-head{max-height:96px}
+    #threadPane .sendbox{flex:none;position:relative;z-index:2;background:var(--panel)}
+    #threadPane #segCount{display:none}
+    .composer-expanded{max-height:42dvh;overflow-y:auto}
+    .composer-textslot textarea{min-height:72px}
+    .composer-sendrow{position:sticky;bottom:0;background:var(--panel);padding:6px 0}
+    .composer-collapsed textarea,.composer-collapsed .composer-channel,.composer-collapsed .btn{min-height:44px}
     #messages .msg{padding:9px 12px}
     #messages .msg .m-body{font-size:15px;line-height:1.45}
     #threadPane .sendbox{padding:6px 8px}
