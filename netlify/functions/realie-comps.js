@@ -414,9 +414,51 @@ function cacheKeyFor(normalizedAddress) {
   const id = (p.street && p.city && p.state)
     ? (canonAddrToks(p.street).join(' ') + '|' + p.city + '|' + p.state).toLowerCase().replace(/\s+/g, ' ')
     : String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  return 'v15:' + id;
+  return 'v16:' + id; /* 0027: v15 bodies predate subjectVerification/auditTrail */
 }
 
+function legacyCacheKeyFor(normalizedAddress) { return cacheKeyFor(normalizedAddress).replace(/^v16:/, 'v15:'); }
+/* 0027: pre-0025 cached bodies carry no subjectVerification/auditTrail
+   and served verbatim 30d — gate collapsed INSUFFICIENT live for every
+   house. Derive gate from the cached subject record itself (0 tokens,
+   no re-pull): statuses honest from evidence, conflicts shown. */
+function backfillGate(body) {
+  try {
+    if (!body || !body.comps || body.comps.subjectVerification) return body;
+    const prop = body.property || {};
+    const alts = Array.isArray(prop.sqftAlternates) ? prop.sqftAlternates : [];
+    const altSum = alts.reduce((a, x) => a + (Number(x && x.sqft) || 0), 0);
+    let disc = prop.sqftDiscrepancy || null;
+    if (!disc && prop.sqft && alts.length > 1 && altSum > 0 && Math.abs(altSum - Number(prop.sqft)) / Number(prop.sqft) > 0.20)
+      disc = 'largest building ' + prop.sqft + ' sqft vs buildings total ' + altSum + ' sqft (' + alts.map(x => x.sqft).join(' + ') + ') — shown, not corrected';
+    const assumed = Array.isArray(body.assumedFacts) ? body.assumedFacts : [];
+    const subj = { address: prop.address || body.address || null,
+      beds: assumed.includes('beds') ? null : prop.beds,
+      baths: assumed.includes('baths') ? null : prop.baths,
+      sqft: prop.sqft, sqftAlternates: alts, sqftDiscrepancy: disc,
+      sqftSource: prop.sqftSource || null, propertyType: prop.propertyType || '',
+      units: prop.units != null ? prop.units : null,
+      manufactured: /manufactured|mobile|single ?wide|double ?wide/i.test(String(prop.propertyType || '')),
+      factSource: 'county/feed subject record (cached body; gate derived 0027, no re-pull)',
+      retrievedAt: body._cachedAt ? new Date(body._cachedAt).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10) };
+    const ver = subjectVerificationFor(subj);
+    const out = Object.assign({}, body, { comps: Object.assign({}, body.comps, { subjectVerification: ver }) });
+    if (out.comps.accuracy) out.comps.accuracy = Object.assign({}, out.comps.accuracy, { subjectVerification: ver });
+    if (!out.comps.auditTrail) {
+      const row = (c, d, r) => ({ disposition: d, address: c.address || null, amount: c.amount != null ? c.amount : null,
+        date: c.date || null, distance: c.distance != null ? c.distance : null, beds: c.beds != null ? c.beds : null,
+        baths: c.baths != null ? c.baths : null, sqft: c.sqft || null, propertyType: c.propertyType || null,
+        units: c.units != null ? c.units : null, source: c.source || 'Realie (cached)',
+        verificationStatus: c.solidExact ? 'solid-exact' : (c.exactMatch ? 'exact, guard-failed' : 'not exact'),
+        reason: r, effectOnArv: d === 'selected' ? 'in best set — drives indication' : 'excluded — no ARV effect' });
+      const sel = (out.comps.best || []).map(c => row(c, 'selected', (c.guardReasons && c.guardReasons.length) ? 'best available — ' + c.guardReasons.join('; ') : 'solid exact — passes every guard'));
+      const rej = (out.comps.excluded || []).map(c => row(c, 'rejected', c.reason || 'excluded — see guard reasons'));
+      out.comps.auditTrail = { version: 'comp-audit-trail-v1-dec20', at: new Date().toISOString(),
+        subject: subj.address, selected: sel, rejected: rej, counts: { selected: sel.length, rejected: rej.length } };
+    }
+    return out;
+  } catch (e) { return body; }
+}
 function getCacheStore(event) {
   if (_storeOverride) return _storeOverride;
   if (!_blobs) return null;
@@ -1961,10 +2003,12 @@ exports.handler = async (event) => {
   const key = cacheKeyFor(input.address) +
     (input.beds != null ? '|beds' + input.beds : '') +
     (input.baths != null ? '|baths' + input.baths : '');
-  const cached = await cacheRead(event, key);
+  let cached = await cacheRead(event, key);
+  if (!cached) cached = await cacheRead(event, legacyCacheKeyFor(input.address)); /* 0027 migrate v15, backfill gate, 0 tokens */
   if (cached && subjectMatchesInput(cached.property, parsed)) {
     console.log('[realie-comps] cache hit address=' + input.address);
-    if (!cached._cachedAt) await cacheWrite(event, key, cached);
+    cached = backfillGate(cached);
+    await cacheWrite(event, key, cached);
     return json(200, corsHeaders, Object.assign({}, screenCachedComps(cached), { cached: true, tokensSpent: 0 }));
   }
   if (cached) console.log('[realie-comps] cache REJECTED wrong-parcel address=' + input.address);
@@ -2228,7 +2272,7 @@ exports._test = {
   exactBedBathFor,
   allSalesOut,
   screenContextRows,
-  screenCachedComps,
+  screenCachedComps, backfillGate, legacyCacheKeyFor,
   subjectMatchesInput,
   subjectMatchDetail,
   contextReferenceMedian,
