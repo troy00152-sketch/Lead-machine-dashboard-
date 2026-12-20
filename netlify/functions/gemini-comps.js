@@ -338,7 +338,11 @@ function parseListing(l) {
   };
 }
 const DIR = { west: 'w', east: 'e', north: 'n', south: 's', northwest: 'nw', northeast: 'ne', southwest: 'sw', southeast: 'se' };
-const SUFFIX = { street: 'st', st: 'st', avenue: 'ave', ave: 'ave', place: 'pl', pl: 'pl', road: 'rd', rd: 'rd', drive: 'dr', dr: 'dr', lane: 'ln', ln: 'ln', court: 'ct', ct: 'ct', boulevard: 'blvd', blvd: 'blvd', circle: 'cir', cir: 'cir', trail: 'trl', parkway: 'pkwy', highway: 'hwy', terrace: 'ter', way: 'way' };
+const SUFFIX = { street: 'st', st: 'st', avenue: 'ave', ave: 'ave', place: 'pl', pl: 'pl', road: 'rd', rd: 'rd', drive: 'dr', dr: 'dr', lane: 'ln', ln: 'ln', court: 'ct', ct: 'ct', boulevard: 'blvd', blvd: 'blvd', circle: 'cir', cir: 'cir', trail: 'trl', trl: 'trl', parkway: 'pkwy', pkwy: 'pkwy', highway: 'hwy', hwy: 'hwy', terrace: 'ter', ter: 'ter', way: 'way', square: 'sq', sq: 'sq', alley: 'aly', aly: 'aly', crossing: 'xing', xing: 'xing', freeway: 'fwy', fwy: 'fwy', extension: 'ext', ext: 'ext', point: 'pt', pt: 'pt', cove: 'cv', cv: 'cv', landing: 'lndg', lndg: 'lndg', plaza: 'plz', plz: 'plz', ridge: 'rdg', rdg: 'rdg', trace: 'trce', trce: 'trce', hollow: 'holw', holw: 'holw', fort: 'ft', ft: 'ft', saint: 'st', mount: 'mt', mt: 'mt', first:'1',second:'2',third:'3',fourth:'4',fifth:'5',sixth:'6',seventh:'7',eighth:'8',ninth:'9',tenth:'10',eleventh:'11',twelfth:'12',thirteenth:'13',fourteenth:'14',fifteenth:'15',sixteenth:'16',seventeenth:'17',eighteenth:'18',nineteenth:'19',twentieth:'20' };
+const STATE_ABBR_ALL = { alabama:'al',alaska:'ak',arizona:'az',arkansas:'ar',california:'ca',colorado:'co',connecticut:'ct',delaware:'de','district of columbia':'dc',florida:'fl',georgia:'ga',hawaii:'hi',idaho:'id',illinois:'il',indiana:'in',iowa:'ia',kansas:'ks',kentucky:'ky',louisiana:'la',maine:'me',maryland:'md',massachusetts:'ma',michigan:'mi',minnesota:'mn',mississippi:'ms',missouri:'mo',montana:'mt',nebraska:'ne',nevada:'nv','new hampshire':'nh','new jersey':'nj','new mexico':'nm','new york':'ny','north carolina':'nc','north dakota':'nd',ohio:'oh',oklahoma:'ok',oregon:'or',pennsylvania:'pa','rhode island':'ri','south carolina':'sc','south dakota':'sd',tennessee:'tn',texas:'tx',utah:'ut',vermont:'vt',virginia:'va',washington:'wa','west virginia':'wv',wisconsin:'wi',wyoming:'wy' };
+const STATE_CODES = new Set(Object.values(STATE_ABBR_ALL));
+function normAddrTok(t){ const o=String(t||'').replace(/^(\d+)(?:st|nd|rd|th)$/,'$1'); return SUFFIX[o] || DIR[o] || o; }
+function stripUnitStreet(x){ return String(x||'').replace(/#.*$/,' ').replace(/\b(?:apt|unit|ste|suite)\b.*$/i,' '); }
 function parseCityState(addr) {
   /* City/state from comma OR comma-less form. Post-directional
      streets ('825 18th Pl SW Birmingham AL') must not fold the
@@ -346,20 +350,21 @@ function parseCityState(addr) {
      identity pooled/priced canonical fallback off another market. */
   const raw = String(addr || '').toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g, ' ');
   const parts = raw.split(',').map((x) => x.trim()).filter(Boolean);
-  const clean = (x) => String(x || '').replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean).join('-');
+  const clean = (x) => String(x || '').replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean).map(normAddrTok).join('-');
   if (parts.length >= 2) {
-    const st = (parts.slice(2).join(' ').match(/\b([a-z]{2})\b/) || [])[1] || '';
-    return { city: clean(parts[1]), state: st };
+    const tail = parts.slice(2).join(' ').trim();
+    const st = STATE_ABBR_ALL[tail] || ((tail.match(/\b([a-z]{2})\b/) || [])[1] || '');
+    return { city: clean(parts[1]), state: STATE_CODES.has(st) ? st : '' };
   }
-  const m = parts[0] && parts[0].match(/^.+?\b(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|way|ter|cir)(?:\s+(?:n|s|e|w|ne|nw|se|sw))?\s+([a-z ]+?)\s+([a-z]{2})$/);
-  return m ? { city: clean(m[1]), state: m[2] } : { city: '', state: '' };
+  const m = parts[0] && parts[0].match(/^.+?\b(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|boulevard|way|ter|terrace|cir|circle|trl|trail|pkwy|parkway|hwy|highway|sq|square|aly|alley|xing|crossing|fwy|freeway|ext|extension|pt|point|cv|cove)(?:\s+(?:n|s|e|w|ne|nw|se|sw|north|south|east|west|northeast|northwest|southeast|southwest))?\s+([a-z ]+?)\s+([a-z]{2}|connecticut|indiana|florida|alabama|ohio|georgia|kentucky|tennessee|virginia|texas)$/);
+  return m ? { city: clean(m[1]), state: STATE_ABBR_ALL[m[2]] || m[2] } : { city: '', state: '' };
 }
 function normAddress(addr) {
   const raw = String(addr || '').toLowerCase();
   const zipM = raw.match(/\b(\d{5})(?:-\d{4})?\b/);
-  const streetPart = raw.split(',')[0];
+  const streetPart = stripUnitStreet(raw.split(',')[0]);
   const toks = streetPart.replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
-    .map((t) => SUFFIX[t] || DIR[t] || t);
+    .map(normAddrTok);
   const cs = parseCityState(addr);
   return { key: toks.join(' '), number: toks[0] || '', zip: zipM ? zipM[1] : '', city: cs.city, state: cs.state };
 }
@@ -898,7 +903,12 @@ function normApn(v) {
 }
 const ENGINE_VERSION = 'p0-5'; /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
 const COUNTY_BY_CITY = { 'birmingham-al':'jefferson','jacksonville-fl':'duval','indianapolis-in':'marion',
-  'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort','waterbury-ct':'new-haven','aurora-nc':'beaufort','plantation-fl':'broward' };
+  'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort','waterbury-ct':'new-haven','aurora-nc':'beaufort','plantation-fl':'broward',
+  'cleveland-oh':'cuyahoga','kansas-city-mo':'jackson','middletown-ct':'middlesex','fort-lauderdale-fl':'broward','ft-lauderdale-fl':'broward',
+  'charlotte-nc':'mecklenburg','raleigh-nc':'wake','durham-nc':'durham','greensboro-nc':'guilford','winston-salem-nc':'forsyth',
+  'dayton-oh':'montgomery','columbus-oh':'franklin','cincinnati-oh':'hamilton','akron-oh':'summit','toledo-oh':'lucas',
+  'orlando-fl':'orange','tampa-fl':'hillsborough','miami-fl':'miami-dade','atlanta-ga':'fulton','memphis-tn':'shelby','nashville-tn':'davidson',
+  'louisville-ky':'jefferson','lexington-ky':'fayette','richmond-va':'richmond-city','norfolk-va':'norfolk-city','houston-tx':'harris','dallas-tx':'dallas' };
 function canonicalIdentity(subject) {
   /* P0: identity = street+city+state+ZIP+county (+APN alias),
      subject facts, engine version, effective date (in cache key).
@@ -906,28 +916,26 @@ function canonicalIdentity(subject) {
      street name different house/pool); no ZIP-less alias when ZIP
      known. Facts in identity: different bed/bath/sqft = different
      read, never another surface's numbers. */
-  const STATE_ABBR = { 'north carolina':'nc','south carolina':'sc','florida':'fl','alabama':'al','indiana':'in','georgia':'ga','ohio':'oh','kentucky':'ky','tennessee':'tn','virginia':'va','texas':'tx' };
+  const STATE_ABBR = STATE_ABBR_ALL; /* abbreviated vs full state = same canonical house (Waterbury CT vs Connecticut split) */
   const rawAddr = String((subject && subject.address) || '');
   const zip = (rawAddr.match(/\b(\d{5})(?:-\d{4})?\b/) || [])[1] || String((subject && subject.zip) || '').slice(0,5);
   const raw = rawAddr.toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g, ' ');
   let parts = raw.split(',').map((x) => x.trim()).filter(Boolean)
     .filter((x) => !/^(usa|united states|united states of america)$/.test(x));
   if (parts.length === 1) { /* no-comma surface form joins comma form */
-    const m = parts[0].match(/^(.+?\b(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|way|ter|cir)(?:\s+(?:n|s|e|w|ne|nw|se|sw))?)\s+([a-z ]+?)\s+(nc|sc|fl|al|in|ga|oh|ky|tn|va|tx|ct)$/i); /* post-directional stays street, never city */
+    const m = parts[0].match(/^(.+?\b(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|boulevard|way|ter|terrace|cir|circle|trl|trail|pkwy|parkway|hwy|highway|sq|square|aly|alley|xing|crossing|fwy|freeway|ext|extension|pt|point|cv|cove)(?:\s+(?:n|s|e|w|ne|nw|se|sw|north|south|east|west|northeast|northwest|southeast|southwest))?)\s+([a-z ]+?)\s+([a-z]{2}|connecticut|indiana|florida|alabama|ohio|georgia|kentucky|tennessee|virginia|texas)$/i); /* post-directional stays street, never city */
     if (m) parts = [m[1], m[2], m[3]];
   }
   const normPart = (x) => String(x||'').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
-    .map((t) => SUFFIX[t] || DIR[t] || t).join('-');
+    .map(normAddrTok).join('-');
   /* Dec 18 Hillside canonical split: PI sent county 'Marion County, IN'
      and normPart (no lowercase) mangled it to 'arion-ounty', while
      Quick Offer sent no county and derived 'marion' — headline/cache/
      anchor-pool split by surface, so the established $131,100 never
      joined the Quick Offer read. County identity is the bare county
      name; legacy mangled/county-suffixed forms stay as read aliases. */
-  const normCounty = (x) => normPart(x).split('-').filter((t) => t &&
-    ['county','parish','borough','nc','sc','fl','al','in','ga','oh','ky','tn','va','tx',
-     'north','carolina','south','florida','alabama','indiana','georgia','ohio','kentucky',
-     'tennessee','virginia','texas'].indexOf(t) < 0).join('-');
+  const normCounty = (x) => normPart(x).split('-').filter((t) => t && t !== 'county' && t !== 'parish' && t !== 'borough' &&
+    !STATE_CODES.has(t) && !Object.prototype.hasOwnProperty.call(STATE_ABBR_ALL, t)).join('-'); /* New Haven County, CT = new-haven, never new-haven-ct */
   const legacyCountyForms = (county, state) => {
     if (!county || county === 'nocounty') return [];
     const cap = county.charAt(0).toUpperCase() + county.slice(1);
@@ -936,11 +944,11 @@ function canonicalIdentity(subject) {
     return [...new Set([oldNorm(cap + ' County, ' + String(state || '').toUpperCase()),
       county + '-county', state ? county + '-county-' + state : ''].filter((x) => x && x !== county))];
   };
-  const street = normPart(parts[0] || '');
+  const street = normPart(stripUnitStreet(parts[0] || '')); /* #100 / Apt 4 never split canonical identity */
   const city = normPart(parts[1] || '');
   let state = '';
   const tail = parts.slice(2).join(' ').trim();
-  if (tail) state = STATE_ABBR[tail] || normPart(tail).split('-')[0] || '';
+  if (tail) { const t0 = STATE_ABBR[tail] || normPart(tail).split('-')[0] || ''; state = STATE_CODES.has(t0) ? t0 : ''; }
   const county = normCounty((subject && subject.county) || '') ||
     COUNTY_BY_CITY[city + '-' + state] || 'nocounty';
   const facts = [subject && subject.beds != null ? subject.beds : '?',
@@ -951,18 +959,18 @@ function canonicalIdentity(subject) {
   const baseOf = (c) => [street, city, state, zip || 'nozip', c].filter(Boolean).join('-');
   return { street, city, state, zip: zip || 'nozip', county, facts, apn,
     base: baseOf(county),
-    baseAliases: legacyCountyForms(county, state).map(baseOf),
+    baseAliases: legacyCountyForms(county, state).map(baseOf).concat(county !== 'nocounty' ? [baseOf('nocounty')] : []), /* surface without county joins known-county canonical */
     countyAliases: legacyCountyForms(county, state) };
 }
 function compsCacheKeys(subject, now) {
   const id = canonicalIdentity(subject || {});
   const day = etDay(now);
   const keys = [];
-  if (id.street && id.city) { keys.push('v13:' + ENGINE_VERSION + ':' + day + ':' + id.base); /* ONE canonical result: surface facts never split identity (Garrie Run vs Analyze) */
-    (id.baseAliases || []).forEach((b) => keys.push('v13:' + ENGINE_VERSION + ':' + day + ':' + b)); }
-  else if (id.street) keys.push('v13:' + ENGINE_VERSION + ':' + day + ':' + id.street + '-' + id.zip + '-' + id.county);
-  if (id.apn) { keys.push('v13:' + ENGINE_VERSION + ':' + day + ':apn-' + id.apn + '-' + id.county); /* parcel alias joins surfaces; Elizabeth APNs differ */
-    (id.countyAliases || []).forEach((c) => keys.push('v13:' + ENGINE_VERSION + ':' + day + ':apn-' + id.apn + '-' + c)); }
+  if (id.street && id.city) { keys.push('v14:' + ENGINE_VERSION + ':' + day + ':' + id.base); /* ONE canonical result: surface facts never split identity (Garrie Run vs Analyze) */
+    (id.baseAliases || []).forEach((b) => keys.push('v14:' + ENGINE_VERSION + ':' + day + ':' + b)); }
+  else if (id.street) keys.push('v14:' + ENGINE_VERSION + ':' + day + ':' + id.street + '-' + id.zip + '-' + id.county);
+  if (id.apn) { keys.push('v14:' + ENGINE_VERSION + ':' + day + ':apn-' + id.apn + '-' + id.county); /* parcel alias joins surfaces; Elizabeth APNs differ */
+    (id.countyAliases || []).forEach((c) => keys.push('v14:' + ENGINE_VERSION + ':' + day + ':apn-' + id.apn + '-' + c)); }
   return keys;
 }
 const memCompsCache = new Map(); /* warm-lambda first-result hold: Blobs lag must not flip a repeat */

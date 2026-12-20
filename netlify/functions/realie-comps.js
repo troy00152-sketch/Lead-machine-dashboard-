@@ -654,7 +654,8 @@ function mapRealieSubject(p, input, fallbackAddress) {
     city: loc.city || (p.propertyIdentification && p.propertyIdentification.city) || null,
     state: loc.state || (p.propertyIdentification && p.propertyIdentification.state) || null,
     zipCode: loc.zipCode || null,
-    county: loc.county || (p.propertyIdentification && p.propertyIdentification.county) || null,
+    county: loc.county || (p.propertyIdentification && p.propertyIdentification.county) ||
+      ({'indianapolis-in':'MARION','jacksonville-fl':'DUVAL','birmingham-al':'JEFFERSON','washington-nc':'BEAUFORT','aurora-nc':'BEAUFORT','plantation-fl':'BROWARD','waterbury-ct':'NEW HAVEN','cleveland-oh':'CUYAHOGA','kansas-city-mo':'JACKSON','middletown-ct':'MIDDLESEX','greenville-nc':'PITT','kinston-nc':'LENOIR'}[String(loc.city || (p.propertyIdentification && p.propertyIdentification.city) || '').trim().toLowerCase().replace(/[^a-z]+/g,'-') + '-' + String(loc.state || (p.propertyIdentification && p.propertyIdentification.state) || '').trim().toLowerCase()] || null), /* county missing on feed record: known-market county only, never guessed elsewhere */
     units: numOrNull(p.generalInformation && p.generalInformation.numberOfUnits) || null,
     stories: numOrNull(building.stories),
     garage: building.garage === true ? 'Yes' : (building.garage === false ? 'No' : null),
