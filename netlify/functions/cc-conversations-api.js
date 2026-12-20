@@ -1285,6 +1285,28 @@ async function enrichFailureCodes(messages) {
 // grouped row keeps the newest open flag's fields, carries `count` (open
 // flags in the group) and `flagIds`, and its `id` is the comma-joined flag
 // ids so one X dismiss clears the whole group.
+// Bell truth (Dec 19, 2026 — Troy: bell still 63): dashboard bells
+// hid terminal call flags older than 48h client-side, but the
+// Conversations bell trusted server openCount, so the same bell
+// showed different numbers per page and old finished calls kept it
+// lit. One server rule now: stale terminal calls are not open
+// alerts on ANY surface (counted in hiddenStaleTerminal, never
+// silently dropped from the payload accounting).
+function isStaleTerminalCallFlag(f, now) {
+  if (!f) return false;
+  const dir = String(f.dir || f.direction || '').toLowerCase();
+  const type = String(f.type || '').toLowerCase();
+  const isCall = dir === 'call' || /call/.test(type) || !!f.callId;
+  if (!isCall) return false;
+  const s = (type + ' ' + String(f.preview || '') + ' ' + String(f.lastEvent || '') + ' ' + String(f.lastError || '')).toLowerCase();
+  if (!/stuck-call|silent-call|unbridged|hangup|hung.?up|ended|failed|completed|missed/.test(s)) return false;
+  const secs = String(f.preview || '').match(/(\d+)\s*s\b/);
+  if (secs && Number(secs[1]) >= 86400) return true;
+  const ts = f.startedAt || f.endedAt || f.flaggedAt || f.at || f.createdAt || 0;
+  const t = typeof ts === 'number' ? ts : (Number(ts) || Date.parse(ts));
+  if (!t || isNaN(t)) return false;
+  return ((now || Date.now()) - t) > 48 * 3600 * 1000;
+}
 function groupNotifFlags(flags) {
   const byPhone = new Map();
   for (const f of flags || []) {
@@ -2794,9 +2816,12 @@ exports.handler = async (event) => {
       // separately in `resolvedFlags` (panel history). openCount is
       // flags.length by construction. groupNotifFlags() itself is
       // unchanged (open groups first).
-      const openFlags = grouped.filter((g) => g.count > 0);
-      const resolvedFlags = grouped.filter((g) => g.count === 0);
-      return ok({ flags: openFlags, resolvedFlags, openCount: openFlags.length });
+      const nowMs = Date.now();
+      const visible = grouped.filter((g) => !isStaleTerminalCallFlag(g, nowMs));
+      const openFlags = visible.filter((g) => g.count > 0);
+      const resolvedFlags = visible.filter((g) => g.count === 0);
+      return ok({ flags: openFlags, resolvedFlags, openCount: openFlags.length,
+        hiddenStaleTerminal: grouped.length - visible.length, generatedAt: nowMs });
     }
 
     if (action === 'notification-dismiss') {
@@ -2842,6 +2867,8 @@ exports._test = {
   withDeadline,
   smsDailyCensus,
   smsDepartmentOf,
+  isStaleTerminalCallFlag,
+  groupNotifFlags,
   indexEntryFor,
   rebuildIndexFromRecords,
   loadIndexWithRebuild,
