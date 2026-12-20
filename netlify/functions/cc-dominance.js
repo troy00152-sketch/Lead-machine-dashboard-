@@ -16,7 +16,8 @@ const STORE='cc-dominance';
 function roleAccess(tier){return tier==='full'?{access:true,controls:true,reason:'full admin'}
  :tier==='irish'?{access:false,controls:false,reason:'Irish dialer-only tier — Dominance restricted'}
  :{access:false,controls:false,reason:'not signed in'};}
-const num=v=>{const n=Number(v);return Number.isFinite(n)?n:null;};
+// Missing stays missing: Number(null)/Number('')===0 would fake $0 cost/net.
+const num=v=>{if(v==null||v===''||typeof v==='boolean')return null;const n=Number(v);return Number.isFinite(n)?n:null;};
 // Phase5 Acquisitions: explainable score from seller-stated signals only.
 function leadScore(l){l=l||{};let s=0;const why=[];
  const add=(p,c,w)=>{if(c){s+=p;why.push(w+' +'+p);}};
@@ -91,11 +92,12 @@ function compAudit(c){c=c||{};const flags=[];
 function compareDeals(deals){return (deals||[]).map(d=>({address:d.address||null,market:d.market||null,...offerSummary(d)}))
  .sort((a,b)=>(b.projectedProfit??-1e18)-(a.projectedProfit??-1e18));}
 // Phase9 Finance: actual vs forecast, missing stays null
-function finance(d){d=d||{};const div=(a,b)=>num(a)!=null&&num(b)?Math.round(100*num(a)/num(b))/100:null;
- return{leads:d.leads??null,marketingCost:d.marketingCost??null,costPerLead:div(d.marketingCost,d.leads),
-  qualified:d.qualified??null,appointments:d.appointments??null,offers:d.offers??null,
-  contracts:d.contracts??null,closed:d.closed??null,assignmentCollected:d.assignmentCollected??null,
-  expenses:d.expenses??null,netProfit:(num(d.assignmentCollected)!=null&&num(d.expenses)!=null)?d.assignmentCollected-d.expenses:null,
+function finance(d){d=d||{};const div=(a,b)=>num(a)!=null&&num(b)>0?Math.round(100*num(a)/num(b))/100:null;
+ const collected=num(d.assignmentCollected),expenses=num(d.expenses);
+ return{leads:num(d.leads),marketingCost:num(d.marketingCost),costPerLead:div(d.marketingCost,d.leads),
+  qualified:num(d.qualified),appointments:num(d.appointments),offers:num(d.offers),
+  contracts:num(d.contracts),closed:num(d.closed),assignmentCollected:collected,
+  expenses,netProfit:(collected!=null&&expenses!=null)?collected-expenses:null,
   conversion:{leadToAppt:div(d.appointments,d.leads),apptToContract:div(d.contracts,d.appointments),contractToClose:div(d.closed,d.contracts)},
   forecast:d.forecast??null,note:'Actual = recorded only. Forecast/expected separate, never collected cash. Missing marketing/expense inputs stay missing.'};}
 // Phase10 workflow health from Control Tower forecast logic
@@ -155,7 +157,7 @@ async function home(event){const started=Date.now();
   contractToClose:contractToClose(deals),
   finance:finance({leads:stores['cc-enrollments'].records,appointments:stores['cc-calendar'].records,
    contracts:stores['cc-contract-signing'].records,closed:closed.length,
-   assignmentCollected:closed.length?closed.reduce((s,o)=>s+(Number(o.assignmentFee)||0),0):null,marketingCost:ledger.marketingCost,expenses:ledger.expenses}),financeLedger:ledger,
+   assignmentCollected:(()=>{const fees=closed.map(o=>num(o.assignmentFee)).filter(v=>v!=null);return fees.length?fees.reduce((s,v)=>s+v,0):null;})(),marketingCost:ledger.marketingCost,expenses:ledger.expenses}),financeLedger:ledger,
   workflows:workflowHealth(markets),
   unavailable:['External foreclosure/vacancy/population/competition feeds','Paid skip-trace/data (not approved)','Buyer purchase history beyond recorded deals'],
   security:{role:roleAccess(ccAuth.authTier?ccAuth.authTier(event):'full'),
