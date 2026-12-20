@@ -659,7 +659,22 @@ function makeCaptureAppointmentsApi(memAppointments) {
     return Number.isFinite(ms) ? ms : null;
   }
   return {
-    listAppointments: (range, event) => real.listAppointments(range, event),
+    // Dec 20, 2026 (AI dry-run phantom bookings): capture reads must
+    // NEVER trigger the legacy-calendar import. listAppointments
+    // runs importLegacyAppointmentsOnce when the event carries the
+    // signed-in dashboard cookie — and a dry-run/Suggest capture
+    // carries exactly that event, against the MEM store (factory
+    // injected), whose legacy-import flag is always missing. The
+    // import then wrote real legacy records into the mem store and
+    // the bookedAttempted diff counted them: "Booking attempted:
+    // 5 appointment(s)" on a plain "Who is this?". Strip the
+    // cookie for capture reads; the mem store answers alone.
+    listAppointments: (range, event) => {
+      const headers = { ...((event && event.headers) || {}) };
+      delete headers.cookie;
+      delete headers.Cookie;
+      return real.listAppointments(range, event ? { ...event, headers } : event);
+    },
     getAppointment: (id, event) => real.getAppointment(id, event),
     createAppointment: async (rec) => {
       const r = rec || {};
@@ -804,10 +819,16 @@ async function runCaptured(seed, payload, logger, lambdaEvent, botConfig) {
     if (replyAction) replyText = String(replyAction.body);
     else if (typeof result.reply === 'string') replyText = result.reply;
     else if (sendsAttempted.length) replyText = sendsAttempted[0].body;
+    // Only a booking THIS capture created counts as attempted:
+    // records the capture createAppointment wrote carry its
+    // hlSync marker. Anything else that appears in the mem store
+    // during the run (seeded rows, an import/sync write from a
+    // read path) is not a booking attempt and must never be
+    // logged or counted as one (Dec 20, 2026 phantom-5 defect).
     const bookedAttempted = [...appointments._data.entries()]
       .filter(([k]) => !apptKeysBefore.has(k))
       .map(([, v]) => { try { return JSON.parse(v); } catch (e) { return { raw: String(v) }; } })
-      .filter((r) => r && r.id && r.startISO);
+      .filter((r) => r && r.id && r.startISO && r.hlSync === 'skipped-suggest-capture');
     return {
       ...result,
       replyText,
