@@ -1,0 +1,12 @@
+name: tmp-verify-0033-r5
+on: workflow_dispatch
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: sizes and md5
+        run: |
+          wc -c index.html conversations.html command-center.html netlify/functions/gemini-comps.js assets/property-intelligence.js assets/comps-self-audit.js
+          md5sum index.html conversations.html command-center.html netlify/functions/gemini-comps.js assets/property-intelligence.js assets/comps-self-audit.js
+          git rev-parse HEAD
