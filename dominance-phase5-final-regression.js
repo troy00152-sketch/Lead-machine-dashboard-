@@ -24,7 +24,8 @@ t('compare sorts',d.compareDeals([{address:'a',arv:100000,mao:50000,sellerPrice:
 t('finance actual vs missing',d.finance({assignmentCollected:3749}).netProfit===null&&d.finance({assignmentCollected:3749,expenses:749}).netProfit===3000);
 t('workflow dry alert',/DRY/.test(d.workflowHealth([{market:'indy',queued:0,sent:10,windowOpen:true}])[0].alert||''));
 t('phases 5-12',d.PHASES.length===8&&d.PHASES[0].phase===5);
-t('qc unverified labeled',d.QC.some(q=>/UNVERIFIED/.test(q.status)));
+t('qc limits labeled',d.QC.some(q=>/research-needed|synthetic/.test(q.status)));
+t('finance ledger actuals',d.financeLedger([{type:'marketing',amount:100},{type:'expense',amount:40}]).expenses===40&&d.finance({assignmentCollected:3749,expenses:40}).netProfit===3709);
 const html=fs.readFileSync(path.join(__dirname,'dominance.html'),'utf8');
 t('page lockout+mobile',html.includes('lockOut')&&html.includes('tblwrap')&&html.includes('@media(max-width:640px)'));
 try{new Function(html.match(/<script>([\s\S]*)<\/script>/)[1]);t('page script parses',true);}catch(e){t('page script parses',false);}

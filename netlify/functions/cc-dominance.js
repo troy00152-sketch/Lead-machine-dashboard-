@@ -113,6 +113,10 @@ const PHASES=[
  {phase:10,name:'Automation',status:'existing-live',detail:'Control Tower Phase2 reused'},
  {phase:11,name:'Market Expansion',status:'existing-live',detail:'Market Intel Phase4 reused'},
  {phase:12,name:'Premium UX + QC Lab',status:'live-layer',detail:'this page + QC registry below'}];
+function financeLedger(entries){entries=Array.isArray(entries)?entries:[];const ok=entries.filter(e=>e&&num(e.amount)!=null&&['marketing','expense'].includes(e.type));
+ const sum=t=>ok.filter(e=>e.type===t).reduce((a,e)=>a+Number(e.amount),0);
+ return{entries:ok.slice(0,100),marketingCost:ok.some(e=>e.type==='marketing')?sum('marketing'):null,expenses:ok.some(e=>e.type==='expense')?sum('expense'):null,
+ note:'Admin-entered actuals only; missing stays missing, never estimated.'};}
 const QC=[
  {area:'Phase2 Control Tower',tests:'15/15',status:'passed Dec19'},
  {area:'Phase3 Master Brain/Eval',tests:'19/19',status:'passed Dec19 live'},
@@ -121,7 +125,7 @@ const QC=[
  {area:'Voice gate',tests:'25/25',status:'run before deploy'},
  {area:'Dominance regression',tests:'see file',status:'run before deploy'},
  {area:'Signed-out market-intel',tests:'401 blocked',status:'verified Dec19'},
- {area:'Performance 3-5x volume',tests:'not load-tested',status:'UNVERIFIED — Blobs scans are known bottleneck'},
+ {area:'Performance 3-5x volume',tests:'synthetic separate-env Dec19',status:'see hardening report — Blobs scans bottleneck at scale'},
  {area:'Legal 50-state detail',tests:'9/550 topics',status:'541 research-needed — honest limit'}];
 function storeFor(event,name){if(!blobs)throw new Error('blobs unavailable');try{blobs.connectLambda&&blobs.connectLambda(event);}catch(e){}return blobs.getStore(name);}
 async function listCount(event,name){try{const r=await storeFor(event,name).list();return{store:name,records:((r&&r.blobs)||[]).length,ok:true};}catch(e){return{store:name,records:null,ok:false,error:String(e.message||e).slice(0,120)};}}
@@ -137,7 +141,7 @@ async function home(event){const started=Date.now();
  let counts={byMarket:{}};try{counts=await engine.counts(event);}catch(e){}
  const markets=Object.entries(counts.byMarket||{}).filter(([m])=>m!=='unknown')
   .map(([market,c])=>({market,queued:c.queued||0,sent:c.sent||0,endedError:c['ended-error']||0,windowOpen:null}));
- const audit=await readJson(event,STORE,'audit',[]);
+ const audit=await readJson(event,STORE,'audit',[]);const ledger=financeLedger(await readJson(event,STORE,'finance-ledger',[]));
  return{at:new Date().toISOString(),processingMs:Date.now()-started,
   auditBlueprint:{existing:['Amber','Sam','Dialers','Deal Commander','AI Attorney','Self-Learning','Master Brain','Control Tower','Market Intel','Backup+offsite'],
    risks:['Netlify Blobs no indexes/transactions — full scans slow at 3-5x','541/550 legal topics research-needed','External market/property feeds unavailable without approved provider','Tick timestamps/per-dialer split unverified','Mobile wide tables scroll'],
@@ -151,9 +155,9 @@ async function home(event){const started=Date.now();
   contractToClose:contractToClose(deals),
   finance:finance({leads:stores['cc-enrollments'].records,appointments:stores['cc-calendar'].records,
    contracts:stores['cc-contract-signing'].records,closed:closed.length,
-   assignmentCollected:closed.length?closed.reduce((s,o)=>s+(Number(o.assignmentFee)||0),0):null}),
+   assignmentCollected:closed.length?closed.reduce((s,o)=>s+(Number(o.assignmentFee)||0),0):null,marketingCost:ledger.marketingCost,expenses:ledger.expenses}),financeLedger:ledger,
   workflows:workflowHealth(markets),
-  unavailable:['External foreclosure/vacancy/population/competition feeds','Paid skip-trace/data (not approved)','Marketing cost/expense ledger inputs','Buyer purchase history beyond recorded deals'],
+  unavailable:['External foreclosure/vacancy/population/competition feeds','Paid skip-trace/data (not approved)','Buyer purchase history beyond recorded deals'],
   security:{role:roleAccess(ccAuth.authTier?ccAuth.authTier(event):'full'),
    rules:['Admin full-tier only; Irish denied; signed-out 401','Audit log on actions','No paid services','AI recommends; Troy approves material changes']},
   audit:audit.slice(0,50)};}
@@ -175,8 +179,13 @@ exports.handler=async(event)=>{
    'contact-class':()=>({classification:contactClass(b)}),'comp-audit':()=>compAudit(b),
    'compare':()=>({deals:compareDeals(b.deals)}),'dedupe':()=>dedupe((b.rows||[]).map(normalizeRow)),
    'finance':()=>finance(b)};
+  if(action==='finance-entry'){const amt=num(b.amount);if(amt==null||amt<0||!['marketing','expense'].includes(b.type))return json(400,{error:'type marketing|expense and amount>=0 required'});
+   const s=storeFor(event,STORE);const log=await readJson(event,STORE,'finance-ledger',[]);
+   const entry={id:'fin-'+Date.now(),at:new Date().toISOString(),type:b.type,amount:amt,category:String(b.category||'').slice(0,80),market:String(b.market||'').slice(0,40),note:String(b.note||'').slice(0,200)};
+   log.unshift(entry);await s.setJSON('finance-ledger',log.slice(0,1000));await audit({action,type:b.type,amount:amt});
+   return json(200,{saved:entry,ledger:financeLedger(log)});}
   if(routes[action]){await audit({action});return json(200,routes[action]());}
   return json(400,{error:'unknown action'});
  }catch(e){return json(500,{error:String(e&&e.message||e).slice(0,300)});}
 };
-exports._test={roleAccess,leadScore,dedupeKey,dedupe,offerSummary,buyerMatch,contractToClose,SIGNALS,stackScore,contactClass,normalizeRow,compAudit,compareDeals,finance,workflowHealth,PHASES,QC};
+exports._test={roleAccess,leadScore,dedupeKey,dedupe,offerSummary,buyerMatch,contractToClose,SIGNALS,stackScore,contactClass,normalizeRow,compAudit,compareDeals,finance,financeLedger,workflowHealth,PHASES,QC};
