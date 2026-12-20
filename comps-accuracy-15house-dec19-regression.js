@@ -76,7 +76,7 @@ for (const [name, analyze] of [['data-api', dataApi.analyzeComps], ['realie', re
 }
 check('index accuracy panel + monitor + learning + stamp', () => {
   const h = fs.readFileSync('index.html', 'utf8');
-  assert.ok(h.includes('2026-12-20.0022-searched-abbr-feed-county'));
+  assert.ok(h.includes('2026-12-20.0023-nozip-lockfix'));
   assert.ok(h.includes('compAccuracyHtml') && h.includes('ccCompAccuracyMonitorV1') && h.includes('ccCompAccuracyLearningV1'));
   assert.ok(h.includes('formulas never auto-change'));
   assert.ok(h.includes('compMapShowMobileSheet'));
@@ -319,7 +319,7 @@ check('dec20: county row + derive + county-only merge + no-ZIP fetch', () => {
   assert.ok(h.includes('compCountyForCard') && h.includes('County:</span>'));
   assert.ok(h.includes('county missing fetches too'));
   assert.ok(h.includes('county-only answer still fills county'));
-  assert.ok(h.includes('exact street+city+state, ZIP optional'));
+  assert.ok(h.includes('exact street+city+state (spelled ok), ZIP optional'));
   const r=fs.readFileSync('netlify/functions/realie-comps.js','utf8');
   assert.ok(r.includes("'waterbury-ct':'NEW HAVEN'") && r.includes('county missing on feed record'));
 });

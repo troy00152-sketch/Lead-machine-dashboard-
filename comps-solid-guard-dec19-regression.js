@@ -34,7 +34,7 @@ check('data-api sqft source discrepancy named',()=>{
 });
 check('index mobile bottom sheet + solid labels + stamp',()=>{
  const h=fs.readFileSync('index.html','utf8');
- assert.ok(h.includes('2026-12-20.0022-searched-abbr-feed-county'));
+ assert.ok(h.includes('2026-12-20.0023-nozip-lockfix'));
  assert.ok(h.includes('compMapShowMobileSheet')&&h.includes('cpm-sheet-close')&&h.includes('max-height:calc(100% - 16px)'));
  assert.ok(h.includes('Exact bed/bath only — NOT solid')&&h.includes('Solid exact:'));
  assert.ok(h.includes('sqftDiscrepancy'));

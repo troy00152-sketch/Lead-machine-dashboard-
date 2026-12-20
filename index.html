@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-20.0022-searched-abbr-feed-county';
+window.CC_BUILD_STAMP = '2026-12-20.0023-nozip-lockfix';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -924,7 +924,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0022-searched-abbr-feed-county</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0023-nozip-lockfix</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -7486,6 +7486,16 @@ function compHashFor(addr){ return '#comps/' + encodeURIComponent(addr || ''); }
 function compExplicitSubject(addr){
   addr = String(addr || '').trim(); if(!addr) return addr;
   window._compExplicitAddr = addr;
+  /* Dec 20 cert FAIL: after a dead-end search compLoadedAddr='' so
+     this different-house clear never fired and Plaza's headline/
+     field ARV rode into Hillside. Lock is keyed to the loaded
+     house: any explicit subject that is not that house (loaded
+     blank included) resets headline/canonical/field first. */
+  if(!(compLoadedAddr && typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr))){
+    compHeadlineArv = 0; compCanonicalArv = 0;
+    const arvLock = document.getElementById('compARV'); if(arvLock) arvLock.value = '';
+    if(typeof clearQuickOfferResult === 'function') clearQuickOfferResult();
+  }
   if(compLoadedAddr && !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr))){
     if(typeof clearPiUnderwritingFor === 'function') clearPiUnderwritingFor(addr);
     if(typeof resetCompListingGate === 'function') resetCompListingGate(); /* sqft/listing belong to old house */
@@ -10034,7 +10044,7 @@ function renderCompMapPanel(allRows, useSeed){
   if(!panel) return;
   const arvField = parseFloat((document.getElementById('compARV') || {}).value) || 0;
   const canonical = (typeof compCanonicalArvValue === 'function') ? compCanonicalArvValue() : 0;
-  const arv = canonical || arvField;
+  const arv = canonical || ((typeof compLoadedIsCurrentHouse==='function' && compLoadedIsCurrentHouse()) ? arvField : 0); /* stale field never prices a seed/other house */
   const picked0 = compPickedRows();
   const sig = [compLoadedAddr, (typeof compCurrentHouseAddr==='function'?compCurrentHouseAddr():''), useSeed, arv, compPicks.join('|'), (typeof compConfidence !== 'undefined' ? compConfidence : '') || '', (typeof compAppraiserFallback !== 'undefined' && compAppraiserFallback) ? 'fb' : '',
     picked0.map(r => [r.address, r.accuracyScore, r.solidExact ? 1 : 0, (r.guardReasons || []).join(',')].join(':')).join(';'),
@@ -10190,7 +10200,7 @@ function renderCompMap(opts){
     compRows.map(r=>({r:r, excl:false}))
       .concat((typeof compExcludedRows!=='undefined'?compExcludedRows:[]).filter(r=>r&&r.amount>0).map(r=>({r:r, excl:true})))
   ).filter(r=>!subjKey || normAddr(r.address) !== subjKey);
-  const useSeed = !compRows.length && !compLoadedAddr;
+  const useSeed = !compRows.length && !compLoadedAddr && !(window._compExplicitAddr || ((document.getElementById('compListAddr')||{}).value||'').trim()); /* explicit/blocked search never seeds Hillside panel */
   const pinnedAll = useSeed ? seedPins : allRows.filter(r => num(r.latitude) != null && num(r.longitude) != null);
   const pinned = (window._compMapFilter === 'selected' && !useSeed) ? pinnedAll.filter(r => compPicks.indexOf(r.address) >= 0) : pinnedAll;
   const noCoords = useSeed ? 0 : allRows.length - pinned.length;
@@ -10747,7 +10757,7 @@ function compMergeCountyLegal(addr, cl){
   return changed;
 }
 function compFetchCountyLegal(addr){
-  if(!addr || !(compZipOf(addr) || /,\s*[^,]+,\s*[A-Za-z]{2}\b/.test(addr))) return; /* exact street+city+state, ZIP optional */
+  if(!addr || !(compZipOf(addr) || /,\s*[^,]+,\s*[A-Za-z]{2}\b/.test(addr) || (typeof compParseTypedAddress==='function' && compParseTypedAddress(addr).state))) return; /* exact street+city+state (spelled ok), ZIP optional */
   const key=compCountyLegalKey(addr);
   window._compCountyLegal=window._compCountyLegal||{};
   window._compCountyLegalPending=window._compCountyLegalPending||{};
@@ -10780,8 +10790,10 @@ function compFetchCountyLegal(addr){
 function compCountyForCard(prop, addr){
   if(prop && prop.county) return String(prop.county);
   const m = String(addr||'').match(/,\s*([^,]+),\s*([A-Za-z]{2})\b/);
-  if(!m) return '';
-  const key = m[1].trim().toLowerCase().replace(/[^a-z]+/g,'-') + '-' + m[2].toLowerCase();
+  const _pc = (!m && typeof compParseTypedAddress==='function') ? compParseTypedAddress(addr) : null;
+  if(!m && !(_pc && _pc.city && _pc.state)) return '';
+  const key = m ? (m[1].trim().toLowerCase().replace(/[^a-z]+/g,'-') + '-' + m[2].toLowerCase())
+                : (_pc.city.trim().toLowerCase().replace(/[^a-z]+/g,'-') + '-' + _pc.state.toLowerCase());
   const known = {'indianapolis-in':'Marion County, IN','jacksonville-fl':'Duval County, FL','birmingham-al':'Jefferson County, AL','washington-nc':'Beaufort County, NC','aurora-nc':'Beaufort County, NC','plantation-fl':'Broward County, FL','waterbury-ct':'New Haven County, CT','cleveland-oh':'Cuyahoga County, OH','kansas-city-mo':'Jackson County, MO','middletown-ct':'Middlesex County, CT','greenville-nc':'Pitt County, NC','kinston-nc':'Lenoir County, NC'};
   return known[key] || '';
 }
@@ -10801,8 +10813,9 @@ function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linked
        so "No property record found" was false — say what is actually
        missing. The red no-record line is only for a full address
        (ZIP included) that the feeds genuinely missed. */
-    if(typedAddr && !compZipOf(typedAddr)){
-      el.innerHTML = '<div style="font-weight:800;font-size:14px;margin-bottom:4px">🏠 This is the property you searched</div><p style="color:var(--muted);font-size:13px;margin:0">Add the ZIP to run comps — ' + esc(typedAddr) + ' has no ZIP, and the property feeds need one. Pick the address from the dropdown as you type, or add the ZIP and search again. Nothing was looked up yet.</p>';
+    const _pCard = (typedAddr && typeof compParseTypedAddress==='function') ? compParseTypedAddress(typedAddr) : null;
+    if(typedAddr && !compZipOf(typedAddr) && !(_pCard && _pCard.city && /^[A-Z]{2}$/.test(_pCard.state||''))){
+      el.innerHTML = '<div style="font-weight:800;font-size:14px;margin-bottom:4px">🏠 This is the property you searched</div><p style="color:var(--muted);font-size:13px;margin:0">Add city and state to run comps (ZIP optional) — ' + esc(typedAddr) + '. Pick the address from the dropdown as you type, or add city and state and search again. Nothing was looked up yet.</p>';
       return;
     }
     el.innerHTML = '<div style="font-weight:800;font-size:14px;margin-bottom:4px">🏠 This is the property you searched</div><p style="color:var(--red);font-size:13px;margin:0">No property record found for this address' + (typedAddr ? ' — ' + esc(typedAddr) : '') + '. Check the address and ZIP, then search again.</p>';
@@ -11414,20 +11427,28 @@ function compThinSubjectMessage(resp, property, refBeds, refBaths){
    never guess a house. Pure matcher first (regression-extractable),
    then the thin fetch wrapper. */
 function compNormStreet(s){
-  var SUF = { street:'st', avenue:'ave', road:'rd', drive:'dr', lane:'ln', boulevard:'blvd', court:'ct', place:'pl', terrace:'ter', circle:'cir', highway:'hwy', parkway:'pkwy', trail:'trl', square:'sq', alley:'aly', north:'n', south:'s', east:'e', west:'w', northeast:'ne', northwest:'nw', southeast:'se', southwest:'sw' };
+  var SUF = { street:'st', avenue:'ave', road:'rd', drive:'dr', lane:'ln', boulevard:'blvd', court:'ct', place:'pl', terrace:'ter', circle:'cir', highway:'hwy', parkway:'pkwy', trail:'trl', square:'sq', alley:'aly', north:'n', south:'s', east:'e', west:'w', northeast:'ne', northwest:'nw', southeast:'se', southwest:'sw', first:'1', second:'2', third:'3', fourth:'4', fifth:'5', sixth:'6', seventh:'7', eighth:'8', ninth:'9', tenth:'10', eleventh:'11', twelfth:'12', thirteenth:'13', fourteenth:'14', fifteenth:'15', sixteenth:'16', seventeenth:'17', eighteenth:'18', nineteenth:'19', twentieth:'20' };
   return String(s || '').toLowerCase().replace(/[.,#]/g, ' ').split(/\s+/).filter(Boolean)
-    .map(function(w){ return SUF[w] || w; }).join(' ');
+    .map(function(w){ var o=w.replace(/^(\d+)(?:st|nd|rd|th)$/,'$1'); return SUF[o] || o; }).join(' ');
 }
+var COMP_STATE_NAMES = { alabama:'AL',alaska:'AK',arizona:'AZ',arkansas:'AR',california:'CA',colorado:'CO',connecticut:'CT',delaware:'DE','district of columbia':'DC',florida:'FL',georgia:'GA',hawaii:'HI',idaho:'ID',illinois:'IL',indiana:'IN',iowa:'IA',kansas:'KS',kentucky:'KY',louisiana:'LA',maine:'ME',maryland:'MD',massachusetts:'MA',michigan:'MI',minnesota:'MN',mississippi:'MS',missouri:'MO',montana:'MT',nebraska:'NE',nevada:'NV','new hampshire':'NH','new jersey':'NJ','new mexico':'NM','new york':'NY','north carolina':'NC','north dakota':'ND',ohio:'OH',oklahoma:'OK',oregon:'OR',pennsylvania:'PA','rhode island':'RI','south carolina':'SC','south dakota':'SD',tennessee:'TN',texas:'TX',utah:'UT',vermont:'VT',virginia:'VA',washington:'WA','west virginia':'WV',wisconsin:'WI',wyoming:'WY' };
 function compParseTypedAddress(addr){
-  var parts = String(addr || '').split(',').map(function(x){ return x.trim(); }).filter(Boolean);
+  /* Dec 20 cert FAIL: spelled-out state ("Jacksonville, Florida",
+     no ZIP) parsed city="Florida", state="" -> Add-ZIP dead end.
+     State name == state code, ZIP tail optional. */
+  var parts = String(addr || '').replace(/\b\d{5}(?:-\d{4})?\s*$/,'').split(',').map(function(x){ return x.trim(); }).filter(Boolean);
   var out = { street: '', city: '', state: '' };
   if(!parts.length) return out;
   var last = parts[parts.length - 1];
+  var named = COMP_STATE_NAMES[last.toLowerCase()];
   var m = last.match(/^([A-Za-z]{2})$/);
-  if(m && parts.length >= 2){ out.state = m[1].toUpperCase(); parts.pop(); }
+  if(named && parts.length >= 2){ out.state = named; parts.pop(); }
+  else if(m && parts.length >= 2){ out.state = m[1].toUpperCase(); parts.pop(); }
   else {
     var m2 = last.match(/^(.*?)\s+([A-Za-z]{2})$/);
-    if(m2 && parts.length >= 2){ out.state = m2[2].toUpperCase(); parts[parts.length - 1] = m2[1].trim(); }
+    var namedTail = last.match(/^(.*?)\s+(alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|district of columbia|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming)$/i);
+    if(namedTail && parts.length >= 2){ out.state = COMP_STATE_NAMES[namedTail[2].toLowerCase()]; parts[parts.length - 1] = namedTail[1].trim(); }
+    else if(m2 && parts.length >= 2){ out.state = m2[2].toUpperCase(); parts[parts.length - 1] = m2[1].trim(); }
   }
   if(parts.length >= 2){ out.city = parts.pop(); }
   out.street = parts.join(', ');
@@ -11534,8 +11555,29 @@ async function loadCompsForAddressInner(retryAttempt){
      its "check the ZIP" line, and the map renders at the neutral US
      view (renderCompMap's no-pin default) — never a blank grey map. */
   if(!addressHasZip(addr)){
-    const _pNoZip=(typeof compParseTypedAddress==='function')?compParseTypedAddress(addr):null; const _hasCS=!!(_pNoZip&&/^\d+\s+\S/.test(_pNoZip.street||'')&&_pNoZip.city&&/^[A-Z]{2}$/.test(_pNoZip.state||'')); if(_hasCS){ if(msg) msg.textContent='No ZIP - loading by exact street + city + state; parcel identity gate still applies'; } else { if(msg) msg.textContent='Add city and state to search (ZIP optional).';
-    compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compSubjectBaths = null; compDetailData = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); renderCompSubjectCard(null, addr, ''); renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); renderCompInsights();
+    const _pNoZip=(typeof compParseTypedAddress==='function')?compParseTypedAddress(addr):null; const _hasCS=!!(_pNoZip&&/^\d+\s+\S/.test(_pNoZip.street||'')&&_pNoZip.city&&/^[A-Z]{2}$/.test(_pNoZip.state||'')); if(_hasCS){ if(msg) msg.textContent='No ZIP - loading by exact street + city + state; parcel identity gate still applies';
+      /* Canonical ST form to every feed: spelled state ("Florida")
+         died STATE_REQUIRED server-side. Same house, one identity. */
+      addr = _pNoZip.street + ', ' + _pNoZip.city + ', ' + _pNoZip.state;
+      if(addrEl) addrEl.value = addr;
+      window._compExplicitAddr = addr;
+      const _qoNz=document.getElementById('qoAddr'); if(_qoNz) _qoNz.value = addr;
+    } else { if(msg) msg.textContent='Add city and state to search (ZIP optional).';
+    /* Blocked search clears EVERYTHING prior-house: rows, subject
+       panel, headline/canonical lock, ARV field, Gemini, county,
+       snapshot. Dec 20 cert: dead end left Plaza $461,012 on a
+       Hillside-seed panel, then Hillside inherited the lock. */
+    compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compSubjectBaths = null; compDetailData = null; compStabilityWarns = [];
+    compHeadlineArv = 0; compCanonicalArv = 0; compExact3Stampable = false; compAppraiserFallback = null; geminiListingState = null;
+    const _arvDead=document.getElementById('compARV'); if(_arvDead) _arvDead.value='';
+    const _gbDead=document.getElementById('geminiCompsBox'); if(_gbDead) _gbDead.innerHTML='';
+    const _cvDead=document.getElementById('countyVerifyBox'); if(_cvDead) _cvDead.innerHTML='';
+    const _panelDead=document.getElementById('compMapPanel'); if(_panelDead) _panelDead.innerHTML='<div class="cmp-h">Subject property</div><div style="color:#9fc7e8;font-size:13px">No subject loaded yet — add city and state to search (ZIP optional).</div>';
+    if(typeof compMapPanelSig !== 'undefined') compMapPanelSig = '';
+    if(typeof clearQuickOfferResult === 'function') clearQuickOfferResult();
+    if(typeof clearPiUnderwritingFor === 'function') clearPiUnderwritingFor(addr);
+    try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){}
+    resetCompFilters(); resetCompMortgage(); renderCompSubjectCard(null, addr, ''); renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); renderCompInsights();
     return; }
   }
   if(!retryAttempt && msg) msg.textContent = 'Loading verified comps…';
