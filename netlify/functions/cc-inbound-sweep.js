@@ -307,6 +307,33 @@ async function sweepBotRetries(event, opts) {
 // unevaluated, it never decides anything.
 const UNEVALUATED_MIN_AGE_MS = 2 * 60 * 1000;
 const UNEVALUATED_MAX_AGE_MS = 15 * 60 * 1000;
+// Sunday inbound (Troy, Dec 20, 2026): inbound replies ARE answered
+// Sunday 8 AM-9 PM ET; Sunday COLD/workflow sends stay OFF
+// (cc-workflows-config days Mon-Sat). The reply handler's hours gate
+// (bot/src/guards withinHours) is day-blind 8-21, so an in-hours
+// Sunday inbound already replies. The gap was PRE-hours inbound
+// (Charlie Owens, Sun Dec 20 6:56 AM ET "Open"): after-hours at
+// arrival, then invisible to this 2-15 min scan once 8 AM opened.
+// Extended rescue: same ET day, arrived before 8 AM, latest inbound,
+// no outbound after it, no non-after-hours bot decision — enqueue
+// once the 8-21 window is open (any day, Sunday included). The hook
+// still enforces seals/hours/guards on the retry.
+function etParts(ms) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ms));
+  const get = (t) => { const x = parts.find((y) => y.type === t); return x ? x.value : ''; };
+  return { weekday: get('weekday'), date: get('year') + '-' + get('month') + '-' + get('day'), hour: parseInt(get('hour'), 10) % 24 };
+}
+function preHoursRescueEligible(thread, m, now) {
+  const np = etParts(now); const mp = etParts(m.at || 0);
+  if (!(np.hour >= 8 && np.hour < 21)) return false; // reply window, Sunday included
+  if (mp.date !== np.date || mp.hour >= 8) return false; // same ET day, arrived pre-hours
+  const msgs = Array.isArray(thread.messages) ? thread.messages : [];
+  if (msgs.some((x) => x && x.dir === 'out' && (x.at || 0) > (m.at || 0))) return false;
+  if (msgs.some((x) => x && x.dir === 'in' && (x.at || 0) > (m.at || 0))) return false; // latest inbound only
+  const log = Array.isArray(thread.botLog) ? thread.botLog : [];
+  const decisions = log.filter((e) => e && e.messageId && String(e.messageId) === String(m.id));
+  return decisions.every((e) => /after-hours/i.test(String(e.decision || '')));
+}
 const UNEVALUATED_MAX_THREADS = 50;
 const UNEVALUATED_MAX_ENQUEUE = 2;
 
@@ -337,7 +364,7 @@ async function sweepUnevaluatedInbounds(event, opts) {
   }
   const threads = (idx && idx.threads && typeof idx.threads === 'object') ? idx.threads : {};
   const keys = Object.keys(threads)
-    .filter((k) => ((threads[k] || {}).lastAt || 0) > now - UNEVALUATED_MAX_AGE_MS)
+    .filter((k) => ((threads[k] || {}).lastAt || 0) > now - ((etParts(now).hour >= 8 && etParts(now).hour < 21) ? 14 * 60 * 60 * 1000 : UNEVALUATED_MAX_AGE_MS))
     .sort((a, b) => (((threads[b] || {}).lastAt || 0) - ((threads[a] || {}).lastAt || 0)))
     .slice(0, UNEVALUATED_MAX_THREADS);
   for (const key of keys) {
@@ -350,9 +377,11 @@ async function sweepUnevaluatedInbounds(event, opts) {
         if (summary.enqueued >= UNEVALUATED_MAX_ENQUEUE) break;
         if (!m || m.dir !== 'in' || !m.id) continue;
         const at = m.at || 0;
-        if (!at || now - at < UNEVALUATED_MIN_AGE_MS || now - at > UNEVALUATED_MAX_AGE_MS) continue;
+        if (!at || now - at < UNEVALUATED_MIN_AGE_MS) continue;
+        const extended = now - at > UNEVALUATED_MAX_AGE_MS;
+        if (extended && !preHoursRescueEligible(thread, m, now)) continue;
         if (queueKeys.has(String(m.id))) continue;
-        if (botHook.hasBotDecisionFor(thread, m)) continue;
+        if (!extended && botHook.hasBotDecisionFor(thread, m)) continue;
         const entry = {
           key,
           messageId: String(m.id),
@@ -1541,6 +1570,8 @@ exports._test = {
   sweep,
   sweepBotRetries,
   sweepUnevaluatedInbounds,
+  preHoursRescueEligible,
+  etParts,
   sweepOptOuts,
   repairConversationIndex,
   convPreviewText,
