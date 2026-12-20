@@ -366,7 +366,7 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     compMapSvImgFallback(compMapPhotoKey('20 B St, Indianapolis, IN 46218',resolved))===true
     &&compMapPhotoKind(compMapPhotoFor(39.825,-86.126,null,'20 B St, Indianapolis, IN 46218'))==='aerial');
   check('bell + stamp preserved with streetview comps',
-    html.includes('open alerts — not SMS sent')&&html.includes('2026-12-19.2249-comp-tap-reset-fab'));
+    html.includes('open alerts — not SMS sent')&&html.includes('2026-12-19.2257-mobile-popup-fit'));
   // ---- Map house click (Dec 19 night, Troy): detail + big photo in
   // place, never zoom away into dots; list lightbox pass preserved.
   check('map click: house tap bound subject+comps, stops map zoom/pan',
@@ -382,11 +382,11 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     html.includes("compMapCluster.on('clusterclick'")&&html.includes('layer.spiderfy()'));
   const detailBig=compMapDetailHtml(r2,false,null);
   check('detail card big photo + explicit zoom button to lightbox',
-    detailBig.includes('max-width:300px')&&detailBig.includes('aspect-ratio:4/3')
+    detailBig.includes('max-width:100%')&&detailBig.includes('aspect-ratio:4/3')
     && detailBig.includes('🔍 Zoom big photo')&&detailBig.includes('openCompLightbox('));
   check('list lightbox pass preserved (cell tap opens same gallery)',
     listCell.includes('openCompLightbox(')&&html.includes("function openCompLightbox(gid, idx)"));
-  check('stamp bumped for premium clean build',html.includes('2026-12-19.2249-comp-tap-reset-fab'));
+  check('stamp bumped for premium clean build',html.includes('2026-12-19.2257-mobile-popup-fit'));
   // Premium clean redesign (Dec 19 night): visual only, engine preserved
   check('clean toolbar: street/satellite/selected/all/coverage/reset/zoom',
     ['compMapSetBase(\'street\')','compMapSetBase(\'satellite\')','compMapSetFilter(\'all\')','compMapSetFilter(\'selected\')','compMapToggleCoverage()','compMapResetView()','compMapZoomBy(1)','compMapZoomBy(-1)'].every(x=>html.includes(x)));
@@ -408,11 +408,53 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
   check('mobile stack + no-overflow guards',html.includes('@media(max-width:900px){#compMapLayout{grid-template-columns:1fr}#compMap{height:560px!important}')
     &&html.includes('min-width:0')&&html.includes('@media(max-width:600px){.comp-photo-card{width:76px}'));
   check('comp bindPopup before house-click (subject order) + deferred verified open',html.indexOf('m.bindPopup(compMapDetailHtml')<html.indexOf('compMapBindHouseClick(m); /* after bindPopup')&&html.includes('Defer our verified open'));
-  check('popup scrolls capped, no keepInView autoPan march',html.includes('maxHeight:440')&&html.includes('keepInView:false'));
+  check('popup responsive cap, scrolls, autoPan off (tap never pans)',html.includes('compMapPopupOpts(el.clientWidth, el.clientHeight, window.innerHeight)')&&html.includes('autoPan: false')&&html.includes('keepInView: false')&&!html.includes('autoPan:true'));
   check('map tap cannot close just-opened detail',html.includes('closePopupOnClick: false'));
   check('floating SOP/CEO pills hidden on comps page',html.includes('body.cc-comps-active #sb3Fab{display:none!important}')&&html.includes("classList.toggle('cc-comps-active', name==='comps')"));
   check('80+ markers: clustering + declutter + subject on top preserved',
     html.includes('useCluster = pinned.length > 12')&&html.includes('maxClusterRadius:42')&&html.includes('zIndexOffset:10000'));
+  // Mobile popup fit (Dec 19 night, Troy: clipped right, close cut off)
+  eval(extractFn('compMapPopupOpts'));eval(extractFn('compMapClampPopup'));
+  const poPhone=compMapPopupOpts(340,560,700);
+  check('phone popup width capped inside map, height scroll-capped, no autoPan',
+    poPhone.maxWidth===284&&poPhone.minWidth===220&&poPhone.maxHeight===440&&poPhone.autoPan===false&&poPhone.closeButton===true,JSON.stringify(poPhone));
+  const poNarrow=compMapPopupOpts(280,560,700);
+  check('narrow phone popup still fits with close inside',poNarrow.maxWidth===224&&poNarrow.minWidth===220,JSON.stringify(poNarrow));
+  const poShort=compMapPopupOpts(390,560,390);
+  check('short viewport popup height capped to viewport',poShort.maxHeight===304,JSON.stringify(poShort));
+  const poDesk=compMapPopupOpts(900,760,900);
+  check('desktop popup keeps 320x440 premium card',poDesk.maxWidth===320&&poDesk.maxHeight===440,JSON.stringify(poDesk));
+  check('close button big, inside card, above content',
+    html.includes('#compMap .leaflet-popup-close-button{top:6px!important;right:6px!important;width:36px!important;height:36px!important')
+    &&html.includes('z-index:20')&&html.includes('@media(max-width:600px){#compMap .leaflet-popup-content{margin:10px 12px'));
+  check('popup wrapper/content cannot overflow map or viewport',
+    html.includes('#compMap .leaflet-popup{max-width:calc(100% - 16px)}')
+    &&html.includes('#compMap .leaflet-popup-content-wrapper{box-sizing:border-box;max-width:100%;overflow:hidden}')
+    &&html.includes('max-width:calc(100vw - 56px)')&&html.includes('overflow-x:hidden'));
+  check('detail card fluid: no 240px min, grid/buttons wrap inside',
+    detailBig.includes('class="comp-detail-card"')&&!detailBig.includes('min-width:240px')
+    &&html.includes('.comp-detail-card{box-sizing:border-box;width:100%;min-width:0;max-width:100%')
+    &&html.includes('grid-template-columns:minmax(0,1fr) minmax(0,1fr)')
+    &&html.includes('.comp-detail-actions button{flex:1 1 150px}'));
+  check('title clears close button, scrolled content touch-scrolls',
+    html.includes('.comp-detail-title{padding-right:38px')
+    &&html.includes('#compMap .leaflet-popup-scrolled .leaflet-popup-content{overflow-y:auto;-webkit-overflow-scrolling:touch}'));
+  check('clamp registered on popupopen + resize, tap path unchanged',
+    html.includes("compMap.on('popupopen', compMapClampPopup)")
+    &&html.includes("compMap.on('resize'")&&html.includes('Defer our verified open'));
+  // behavioral clamp: card clipped right+top shifts inside, map unmoved
+  const popStyle={setProperty(k,v){this[k]=v}};
+  const popEl={style:popStyle,getBoundingClientRect:()=>({left:180,right:372,top:-30,bottom:410,width:192,height:440})};
+  compMap={getContainer:()=>({getBoundingClientRect:()=>({left:10,right:350,top:100,bottom:660,width:340,height:560})})};
+  compMapClampPopup({popup:{isOpen:()=>true,getElement:()=>popEl}});
+  check('behavioral: clipped popup shifted inside map (right+top), tip re-aimed',
+    popStyle.marginLeft==='-30px'&&popStyle.marginTop==='138px'&&popStyle['--cpm-tip-x']==='30px',
+    JSON.stringify(popStyle));
+  const popStyle2={setProperty(k,v){this[k]=v}};
+  const popEl2={style:popStyle2,getBoundingClientRect:()=>({left:-40,right:240,top:200,bottom:640,width:280,height:440})};
+  compMapClampPopup({popup:{isOpen:()=>true,getElement:()=>popEl2}});
+  check('behavioral: left-clipped popup shifted right inside map',
+    popStyle2.marginLeft==='58px'&&popStyle2.marginTop==='0px',JSON.stringify(popStyle2));
   console.log(`comps-photo-map: ${pass}/${pass+fail} passed`);
   process.exit(fail?1:0);
 })();

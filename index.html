@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-19.2249-comp-tap-reset-fab';
+window.CC_BUILD_STAMP = '2026-12-19.2257-mobile-popup-fit';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -386,6 +386,22 @@ function ccShouldReloadForBuild(current, fetched, alreadyReloadedFor){
 #compMapPanel .cmp-none{width:88px;height:64px}
 @media(max-width:900px){#compMapLayout{grid-template-columns:1fr}#compMap{height:560px!important}#compMapPanel{max-height:none}}
 body.cc-comps-active #sb3Fab{display:none!important}
+/* Mobile popup fit (Dec 19 night, Troy): detail card was clipped on
+   the right with close/controls cut off. Popup is capped to the map,
+   content scrolls, close sits INSIDE the card, big and visible. */
+#compMap .leaflet-popup{max-width:calc(100% - 16px)}
+#compMap .leaflet-popup-content-wrapper{box-sizing:border-box;max-width:100%;overflow:hidden}
+#compMap .leaflet-popup-content{box-sizing:border-box;max-width:calc(100vw - 64px);overflow-x:hidden;overflow-wrap:anywhere}
+#compMap .leaflet-popup-scrolled .leaflet-popup-content{overflow-y:auto;-webkit-overflow-scrolling:touch}
+#compMap .leaflet-popup-close-button{top:6px!important;right:6px!important;width:36px!important;height:36px!important;line-height:34px!important;font-size:24px!important;font-weight:900;color:#fff!important;background:rgba(11,26,54,.92);border:1px solid rgba(34,211,238,.7);border-radius:50%;z-index:20;text-align:center}
+#compMap .leaflet-popup-tip-container{transform:translateX(var(--cpm-tip-x,0px))}
+.comp-detail-card{box-sizing:border-box;width:100%;min-width:0;max-width:100%;font-size:13px;line-height:1.55}
+.comp-detail-title{padding-right:38px;overflow-wrap:anywhere}
+.comp-detail-card img{max-width:100%!important}
+.comp-detail-card button,.comp-detail-card a{max-width:100%;box-sizing:border-box;white-space:normal}
+.comp-detail-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.comp-detail-actions button{flex:1 1 150px}
+@media(max-width:600px){#compMap .leaflet-popup-content{margin:10px 12px;max-width:calc(100vw - 56px)}#compMap .leaflet-popup-close-button{width:38px!important;height:38px!important;line-height:36px!important}}
 @media(max-width:600px){.comp-photo-card{width:76px}.comp-photo-card img,.comp-photo-card .cpm-photo-wrap{height:50px}.comp-photo-card.subject{width:96px}.comp-photo-card.subject img,.comp-photo-card.subject .cpm-photo-wrap{height:64px}.comp-photo-card .cpm-price{font-size:12px;padding:4px 1px}#compMapToolbar button{padding:7px 10px;font-size:12px}}
 /* Holographic marker-cluster overrides (cyan glass, matching theme) */
 [data-theme="holographic"] .marker-cluster-small,
@@ -905,7 +921,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2249-comp-tap-reset-fab</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2257-mobile-popup-fit</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -3624,7 +3640,7 @@ function compStreetViewNoCoverage(gid){
 function compPhotoPopupHtml(photos, address, lat, lng){
   var labelHtml = (typeof ccImagery !== 'undefined' && ccImagery.addressLabelHtml && address)
     ? ccImagery.addressLabelHtml(address)
-    : (address ? '<div style="display:inline-block;max-width:260px;background:rgba(0,212,255,.12);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:12px;font-weight:700;margin-bottom:6px">📍 ' + esc(address) + '</div>' : '');
+    : (address ? '<div style="display:inline-block;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;background:rgba(0,212,255,.12);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:12px;font-weight:700;margin-bottom:6px">📍 ' + esc(address) + '</div>' : '');
   var streetSlotFor = function(gid){
     return (typeof ccImagery !== 'undefined' && ccImagery.streetPhotosSlotHtml && lat != null && lng != null && lat !== '' && lng !== '')
       ? ccImagery.streetPhotosSlotHtml(address, lat, lng, gid) : '';
@@ -3655,11 +3671,11 @@ function compPhotoPopupHtml(photos, address, lat, lng){
   return labelHtml
     + '<img data-cc-main-photo src="' + esc(main.src) + '" alt="' + esc(main.label || 'Property photo') + '" '
     + 'onclick="openCompLightbox(\'' + gid + '\',0)" title="Tap to view all photos" '
-    + 'style="width:100%;max-width:300px;aspect-ratio:4/3;object-fit:cover;border-radius:10px;border:1px solid var(--line);display:block;cursor:zoom-in;margin-top:6px" '
+    + 'style="width:100%;max-width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:10px;border:1px solid var(--line);display:block;cursor:zoom-in;margin-top:6px" '
     + 'onerror="compPhotoFailed(this)">'
     + '<div data-cc-photo-caption style="font-size:11px;color:var(--muted);margin-top:2px">' + esc(main.label || 'Property photo') + ' · ' + photos.length + ' photo' + (photos.length === 1 ? '' : 's') + ' — tap to view 🔍</div>'
     + chipHtml
-    + '<button onclick="openCompLightbox(\'' + gid + '\',0)" style="background:#0e7490;color:#fff;border:0;border-radius:9px;padding:10px 14px;font-size:14px;font-weight:900;cursor:pointer;margin-top:8px">🔍 Zoom big photo</button>'
+    + '<button onclick="openCompLightbox(\'' + gid + '\',0)" style="background:#0e7490;color:#fff;border:0;border-radius:9px;padding:10px 14px;font-size:14px;font-weight:900;cursor:pointer;margin-top:8px;max-width:100%;white-space:normal">🔍 Zoom big photo</button>'
     + streetSlotFor(gid)
     + slotFor(gid);
 }
@@ -9672,6 +9688,45 @@ function compMapBindDetailTracking(m){
   });
   return m;
 }
+/* Responsive popup sizing (Dec 19 night, Troy mobile clipped card):
+   width/height derive from the actual map + viewport, never fixed
+   320x440 on a phone. autoPan OFF — tap must never move the map;
+   compMapClampPopup shifts the CARD inside the map instead. */
+function compMapPopupOpts(mapW, mapH, viewportH){
+  const w = mapW > 0 ? mapW : 360, h = mapH > 0 ? mapH : 560;
+  const maxWidth = Math.max(200, Math.min(320, w - 56));
+  const heightCap = Math.min(440, h - 120, viewportH > 0 ? viewportH * 0.78 : 440);
+  return { maxWidth: maxWidth, minWidth: Math.min(220, maxWidth),
+    maxHeight: Math.max(240, Math.floor(heightCap)),
+    autoPan: false, keepInView: false, closeButton: true, offset: [0, -6] };
+}
+function compMapClampPopup(e){
+  const popup = e && e.popup;
+  if(!popup || !compMap || typeof compMap.getContainer !== 'function') return;
+  const popupEl = (typeof popup.getElement === 'function') ? popup.getElement() : null;
+  const mapEl = compMap.getContainer();
+  if(!popupEl || !mapEl || !popupEl.style) return;
+  const apply = ()=>{
+    if(typeof popup.isOpen === 'function' && !popup.isOpen()) return;
+    popupEl.style.marginLeft = '0px'; popupEl.style.marginTop = '0px';
+    const mr = mapEl.getBoundingClientRect(), pr = popupEl.getBoundingClientRect();
+    if(!mr.width || !pr.width) return;
+    const pad = 8; let dx = 0, dy = 0;
+    if(pr.left < mr.left + pad) dx = mr.left + pad - pr.left;
+    else if(pr.right > mr.right - pad) dx = mr.right - pad - pr.right;
+    if(pr.top < mr.top + pad) dy = mr.top + pad - pr.top;
+    else if(pr.bottom > mr.bottom - pad) dy = mr.bottom - pad - pr.bottom;
+    popupEl.style.marginLeft = Math.round(dx) + 'px';
+    popupEl.style.marginTop = Math.round(dy) + 'px';
+    /* Tip keeps pointing at the house when the card shifts sideways. */
+    const tipMax = Math.max(0, pr.width / 2 - 28);
+    if(popupEl.style.setProperty) popupEl.style.setProperty('--cpm-tip-x',
+      Math.round(Math.max(-tipMax, Math.min(tipMax, -dx))) + 'px');
+  };
+  if(typeof window !== 'undefined' && window.requestAnimationFrame) window.requestAnimationFrame(apply);
+  else apply();
+  setTimeout(apply, 320); /* async street/seller slots + image load */
+}
 function compMapDetailHtml(r, picked, exclReason){
   const allPhotos = compHousePhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address);
   const photos = allPhotos.filter(p => p && p.src);
@@ -9679,10 +9734,10 @@ function compMapDetailHtml(r, picked, exclReason){
   const ppsf = r.ppsf || (r.amount && r.sqft ? Math.round(r.amount / r.sqft) : null);
   const fld = (k, v)=> '<div><span style="color:#9fc7e8">' + k + ':</span> <b>' + esc(v == null || v === '' ? '—' : v) + '</b></div>';
   const inRows = compRows.some(x => x.address === r.address);
-  return '<div style="font-size:13px;line-height:1.55;min-width:240px;max-width:300px">'
-    + '<div style="font-weight:900;font-size:15px">' + esc(r.address || '') + '</div>'
+  return '<div class="comp-detail-card">'
+    + '<div class="comp-detail-title" style="font-weight:900;font-size:15px">' + esc(r.address || '') + '</div>'
     + compPhotoPopupHtml(photos, r.address, r.latitude, r.longitude)
-    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;margin-top:8px">'
+    + '<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:2px 12px;margin-top:8px">'
     + fld('Sold price', r.amount != null ? '$' + Number(r.amount).toLocaleString() : null)
     + fld('Sold date', r.date ? fmtDate(r.date) : null)
     + fld('Sqft', r.sqft ? Number(r.sqft).toLocaleString() : null)
@@ -9699,7 +9754,7 @@ function compMapDetailHtml(r, picked, exclReason){
     + '<div style="color:#9fc7e8;font-size:11px;margin-top:6px">Source: ' + esc(r.source || 'Public Record')
     + (photo ? ' · Photo: ' + compMapPhotoBadge(compMapPhotoKind(photo)) + ' — ' + esc(photo.label || 'property photo') + (photo.capturedAt ? ' (' + esc(photo.capturedAt) + ')' : '') : ' · Photo: 🚫 Unavailable — no verified image for this house')
     + '</div>'
-    + '<div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap">'
+    + '<div class="comp-detail-actions">'
     + (inRows ? '<button onclick="compMapTogglePick(this.dataset.addr)" data-addr="' + esc(r.address || '') + '" style="background:' + (picked ? '#7f1d1d' : '#0e7490') + ';color:#fff;border:0;border-radius:9px;padding:10px 14px;font-size:14px;font-weight:900;cursor:pointer">' + (picked ? 'Exclude comp' : 'Select comp') + '</button>' : '')
     + '<button onclick="compMapRunHouse(this.dataset.addr)" data-addr="' + esc(r.address || '') + '" style="background:#123a8f;color:#fff;border:0;border-radius:9px;padding:10px 14px;font-size:14px;font-weight:900;cursor:pointer">🏠 Full property details</button>'
     + '</div>'
@@ -9918,12 +9973,14 @@ function renderCompMap(opts){
     compMap.on('focus', ()=> compMap.scrollWheelZoom.enable());
     compMap.on('blur', ()=> compMap.scrollWheelZoom.disable());
     compMap.on('dragstart', ()=>{ compMapUserMoved = true; });
+    compMap.on('popupopen', compMapClampPopup); /* card shifts inside map, map never pans on tap */
+    compMap.on('resize', ()=>{ if(compMap._popup) compMapClampPopup({popup: compMap._popup}); });
     /* Street level reveals individual house photos: re-spread cards at
        the new zoom (preserveView — never snap Troy's view back). */
     let compMapZoomTimer = null;
     compMap.on('zoomend', ()=>{ clearTimeout(compMapZoomTimer); compMapZoomTimer = setTimeout(()=>{ if(compMapShouldRespread()) renderCompMap({preserveView:true}); }, 180); });
   }
-  const popupOpts = { maxWidth:320, minWidth:220, maxHeight:440, autoPan:true, autoPanPaddingTopLeft:[16,16], autoPanPaddingBottomRight:[16,16], keepInView:false }; /* tall detail scrolls in popup; no autoPan march north */
+  const popupOpts = compMapPopupOpts(el.clientWidth, el.clientHeight, window.innerHeight); /* responsive cap + scroll; autoPan off, card clamps inside map */
   /* PropertyReach-style labeled street/city map by default (Troy Dec 17):
      place names (Greenwood, Center Grove, surrounding towns), streets and
      neighborhoods labeled inside the map, big price pins on top.
@@ -10005,7 +10062,7 @@ function renderCompMap(opts){
     compPhotoList(subjLat, subjLng, null, addr).forEach(p => {
       if(!subjPhotos.some(x => x.src === p.src)) subjPhotos.push(p);
     });
-    m.bindPopup('<div style="font-size:13px;line-height:1.7"><b>' + esc(addr) + '</b><div>Subject property · ' + pinned.length + ' comparable sale(s) on this map</div>' + compPhotoPopupHtml(subjPhotos, addr, null, null) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(addr, subjLat, subjLng) + lidarLinkHtml(addr, subjLat, subjLng) + truliaLinkHtml(addr) + countyGisLinkHtml(subjLat, subjLng, { address: addr }) + '</div></div>', popupOpts);
+    m.bindPopup('<div class="comp-detail-card" style="line-height:1.7"><div class="comp-detail-title"><b>' + esc(addr) + '</b></div><div>Subject property · ' + pinned.length + ' comparable sale(s) on this map</div>' + compPhotoPopupHtml(subjPhotos, addr, null, null) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(addr, subjLat, subjLng) + lidarLinkHtml(addr, subjLat, subjLng) + truliaLinkHtml(addr) + countyGisLinkHtml(subjLat, subjLng, { address: addr }) + '</div></div>', popupOpts);
     m._compAddr = addr; m._compPhoto = compMapSubjectPhoto(subjLat, subjLng, compLoadedAddr || '');
     coveragePhotos.push({ address: addr, photo: m._compPhoto });
     compMapBindDetailTracking(m); compMapBindHouseClick(m); window._compMapMarkerByAddr[addr] = m; compMapMarkers.push(m); bounds.extend([subjLat, subjLng]); hasPin = true;
