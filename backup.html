@@ -46,9 +46,43 @@ async function load(){$('stores').innerHTML='Loading…';
  $('hist').innerHTML='<p>'+esc(d.storageNote)+'</p><p><b>RPO:</b> '+esc(d.rpo)+'<br><b>RTO:</b> '+esc(d.rto)+'</p>'+
   (d.history||[]).map(h=>'<div>'+new Date(h.at).toLocaleString()+' — '+h.done+'/'+h.total+(h.complete?' complete':' partial')+'</div>').join('');
  }catch(e){renderError(e.message);}}
-async function act(a,extra){$('out').textContent='Working…';
- // Backup + drill are resumable/timeboxed server-side: keep calling
- // until complete so one click finishes the cycle (progress is saved
+async function runBackupBackground(){$('out').textContent='Starting background backup…';
+ // Dec 20, 2026: the sync run endpoint is killed at 26s and one huge
+ // store (conversations/enrollments, ~16-17k records) cannot finish
+ // inside it — Run-now timed out 4x with the cycle stuck. The full
+ // cycle now runs in a 15-minute background function; this page
+ // triggers it (202) and polls status, so progress is visible and a
+ // closed tab loses nothing (manifest + cycle save after every store).
+ try{
+  const c=new AbortController();const t=setTimeout(()=>c.abort(),15000);
+  let r;try{r=await fetch('/.netlify/functions/cc-backup-run-background',{method:'POST',credentials:'include',
+   headers:{'Content-Type':'application/json'},body:JSON.stringify({source:'backup-center'}),signal:c.signal});}
+  finally{clearTimeout(t);}
+  if(r.status!==202&&!r.ok)throw new Error('Background backup trigger got HTTP '+r.status);
+  $('out').textContent='Background backup running — polling progress…';
+  const started=Date.now();let lastDone=-1,stallSince=Date.now();
+  for(let i=0;i<180;i++){ // ~15 min of 5s polls, matching the worker budget
+   await new Promise(res=>setTimeout(res,5000));
+   let d;try{d=await fetchJSON('/.netlify/functions/cc-backup?action=status',{},15000);}catch(e){continue;}
+   const cyc=d.backupCycle;
+   $('out').textContent='Background backup running…\nProtected stores: '+d.protectedStores+' / '+d.totalProtected+
+    (d.needsFirstBackup?' ('+d.needsFirstBackup+' pending first backup)':'')+
+    '\nCycle: '+(cyc?cyc.done+' / '+cyc.total+(cyc.complete?' complete':' — pending: '+(cyc.pending||[]).join(', ')):'starting…');
+   if(cyc&&cyc.done!==lastDone){lastDone=cyc.done;stallSince=Date.now();}
+   if(cyc&&cyc.complete&&!d.needsFirstBackup){
+    $('out').textContent='Backup complete: '+d.protectedStores+' / '+d.totalProtected+' protected stores, cycle '+cyc.done+' / '+cyc.total+' complete.';
+    break;}
+   if(Date.now()-stallSince>180000&&Date.now()-started>180000){
+    $('out').textContent+='\nNo progress for 3 minutes — the worker may still be on one huge store, or it stopped. Progress above is saved; Run backup now resumes the cycle.';
+    break;}
+  }
+ }catch(e){$('out').textContent='Failed: '+e.message+' (progress saved — run again to resume)';}
+ load();}
+async function act(a,extra){
+ if(a==='run')return runBackupBackground();
+ $('out').textContent='Working…';
+ // Drill is resumable/timeboxed server-side: keep calling
+ // until complete so one click finishes it (progress is saved
  // in the vault each round, so even a closed tab loses nothing).
  try{let d=null;
   for(let round=1;round<=40;round++){
