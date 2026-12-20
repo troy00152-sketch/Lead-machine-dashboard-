@@ -1,0 +1,16 @@
+name: tmp-verify-r7
+on:
+  push:
+    branches: [tmp-r7-phone-composer]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          md5sum conversations.html index.html
+          wc -c conversations.html index.html
+          echo "eee2e6e7706a38254f6f1ee9493622eb  conversations.html" | md5sum -c -
+          echo "990bc8a5257326a56a0b9028b37dd97a  index.html" | md5sum -c -
+          test "$(wc -c < conversations.html)" = "601734"
+          test "$(wc -c < index.html)" = "1078695"
