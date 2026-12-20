@@ -1,0 +1,19 @@
+name: tmp-md5-backup
+on:
+  push:
+    branches: [tmp-backup-fix]
+  workflow_dispatch:
+jobs:
+  md5:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: md5sum check 5 files
+        run: |
+          md5sum -c <<'EOF'
+          1b8622f8c4dbd056b02bfcc6036afa00  netlify/functions/cc-backup.js
+          f8c0971b613c3c568c0db7bd1025d5b6  netlify/functions/cc-backup-run-background.js
+          43db757f843a01ffe629332fc2c44d14  netlify/functions/cc-backup-scheduled.js
+          08ec7fba476d874c3d4f4ac4dee7ca7c  netlify/edge-functions/gate.ts
+          7d4ff7cfdf3d1331498d9aaf60e72660  backup.html
+          EOF
