@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-20.0032-evidence-readiness';
+window.CC_BUILD_STAMP = '2026-12-20.0031-disclosure-deterministic';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -924,7 +924,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0032-evidence-readiness</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0031-disclosure-deterministic</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -1677,7 +1677,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
           <p style="color:var(--muted);font-size:12px;margin:0 0 10px">As-is screen only — NOT a renovated ARV. Real offers still get the airtight comp flow.</p>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
             <div><label class="lbl">ARV ($)</label><input class="field" id="compARV" type="number" placeholder="Auto from comps" oninput="calcComp()" /></div>
-            <div><label class="lbl">Repairs ($)</label><input class="field" id="compRepairs" type="number" value="30000" placeholder="Enter repairs" oninput="this.dataset.conditionSet='1';calcComp()" /></div>
+            <div><label class="lbl">Repairs ($)</label><input class="field" id="compRepairs" type="number" value="30000" placeholder="Enter repairs" oninput="calcComp()" /></div>
           </div>
           <div id="compResult" style="margin-top:14px"></div>
           <div id="geminiCompsBox" style="margin-top:14px"></div>
@@ -7331,115 +7331,13 @@ function compCanonChangeNote(addr, nowArv){
     return 'Canonical ARV changed $' + prior.arv.toLocaleString() + ' (' + prior.at + ') \u2192 $' + nowArv.toLocaleString() + ' \u2014 anchor pool refreshed; screen only until reviewed, prior number not silently replaced.';
   }catch(e){ return ''; }
 }
-/* 0032 EVIDENCE RELIABILITY & UNDERWRITING READINESS (staged, not
-   deployed): feed-failure safety + readiness gate on top of the
-   0025 verification gate. Formulas/thresholds untouched; Realie
-   stays disconnected. Pure evaluators first (regression-tested),
-   browser wrappers gather live state. */
-var COMP_EVIDENCE_STALE_DAYS = { county: 30, listing: 7, owned: 30 };
-function compEvidenceEvaluate(sources, nowIso){
-  sources = sources || {};
-  const now = nowIso ? Date.parse(nowIso) : Date.now();
-  const out = {}; let allCurrent = true;
-  ['county','listing','owned'].forEach(k => {
-    const src = sources[k] || {};
-    const retrieved = src.retrievedAt ? Date.parse(src.retrievedAt) : NaN;
-    const ageDays = isNaN(retrieved) ? null : Math.floor((now - retrieved) / 864e5);
-    let state;
-    if(src.status === 'unavailable') state = 'unavailable';
-    else if(src.status !== 'ok' || isNaN(retrieved)) state = 'unchecked';
-    else if(ageDays > COMP_EVIDENCE_STALE_DAYS[k]) state = 'stale';
-    else state = 'current';
-    if(state !== 'current') allCurrent = false;
-    out[k] = { state, lastSuccessAt: src.lastSuccessAt || (state === 'current' || state === 'stale' ? src.retrievedAt : null) || null,
-      retrievedAt: src.retrievedAt || null, ageDays, stale: state === 'stale',
-      detail: src.detail || null };
-  });
-  out.allCurrent = allCurrent;
-  return out;
-}
-function compReadinessEvaluate(inp){
-  inp = inp || {};
-  const f = inp.fields || {}, checks = [], missing = [];
-  const chk = (name, ok, detail) => { checks.push({ name, ok: !!ok, detail: detail || '' }); if(!ok) missing.push(name + (detail ? ' — ' + detail : '')); };
-  chk('property identity/address', !!inp.identity, inp.identity ? '' : 'subject address not confirmed');
-  ['beds','baths','sqft'].forEach(k => chk(k + ' verified', f[k] && f[k].status === 'verified', f[k] ? f[k].status : 'missing'));
-  chk('property type verified', f.propertyType && f.propertyType.status === 'verified', f.propertyType ? f.propertyType.status : 'missing');
-  chk('unit count verified', f.units && f.units.status === 'verified', f.units ? f.units.status : 'missing');
-  chk('manufactured classification verified', f.manufactured && f.manufactured.status === 'verified', f.manufactured ? f.manufactured.status : 'missing');
-  chk('comparable sales quality SOLID', !!inp.solid && !inp.fallback, inp.fallback ? 'appraiser fallback is research-only' : (inp.solid ? '' : 'comp set not SOLID'));
-  chk('selected+rejected audit trail', !!(inp.audit && inp.audit.selected >= 3 && inp.audit.rejected >= 0 && inp.audit.complete), inp.audit ? inp.audit.selected + ' selected / ' + inp.audit.rejected + ' rejected' : 'no audit trail');
-  chk('listing status checked, not listed', !!(inp.listing && inp.listing.checked && !inp.listing.listed), inp.listing && inp.listing.listed ? 'LISTED — PASS, no offer' : 'listing not checked');
-  chk('condition evidence', !!(inp.condition && inp.condition.known), 'condition/repairs not confirmed — $30k standard is an assumption, not evidence');
-  const ev = inp.evidence || {};
-  ['county','listing','owned'].forEach(k => chk(k + ' source current', ev[k] && ev[k].state === 'current',
-    ev[k] ? ev[k].state + (ev[k].lastSuccessAt ? ', last success ' + ev[k].lastSuccessAt : ', no successful retrieval on record') : 'unchecked'));
-  const conflict = ['beds','baths','sqft','propertyType','units','manufactured'].some(k => f[k] && f[k].status === 'conflicting');
-  const ready = missing.length === 0;
-  return { ready, verdict: ready ? 'APPROVED-READY' : (conflict ? 'QUARANTINE' : (inp.gateVerdict === 'INSUFFICIENT' ? 'INSUFFICIENT' : 'REVIEW')),
-    missing, checks };
-}
-function compEvidenceState(){
-  /* Gather live source state; persist last-success per source so an
-     unavailable source shows when it last worked. Stale evidence is
-     labeled stale, never silently reused as current. */
-  let stored = {};
-  try{ stored = JSON.parse(localStorage.getItem('ccEvidenceSourcesV1') || '{}'); }catch(e){}
-  const v = compSubjectVerification;
-  const countyDate = v && v.retrievedAt ? v.retrievedAt : null;
-  const listingChecked = (typeof compStatus === 'function' && compStatus() !== '');
-  const today = new Date().toISOString().slice(0,10);
-  const sources = {
-    county: v ? { status:'ok', retrievedAt: countyDate, detail:'county/feed subject record' }
-              : { status:'unavailable', retrievedAt: null, detail:'subject verification not returned' },
-    listing: listingChecked ? { status:'ok', retrievedAt: today, detail:'listing check on Comps tab' }
-              : { status:'unchecked', retrievedAt: null, detail:'listing check not run for this house' },
-    owned: (compAuditTrail && compAuditTrail.counts) ? { status:'ok', retrievedAt: today, detail:'owned canonical anchors + audit trail' }
-              : { status:'unchecked', retrievedAt: null, detail:'no owned audit trail this load' }
-  };
-  ['county','listing','owned'].forEach(k => {
-    if(sources[k].status === 'ok') stored[k] = { lastSuccessAt: sources[k].retrievedAt };
-    else if(stored[k] && stored[k].lastSuccessAt) sources[k].lastSuccessAt = stored[k].lastSuccessAt;
-  });
-  try{ localStorage.setItem('ccEvidenceSourcesV1', JSON.stringify(stored)); }catch(e){}
-  return compEvidenceEvaluate(sources);
-}
-function compUnderwritingReadiness(solid){
-  const v = compSubjectVerification;
-  const repEl = document.getElementById('compRepairs');
-  return compReadinessEvaluate({
-    identity: !!compLoadedAddr,
-    fields: v ? v.fields : {},
-    gateVerdict: v ? v.verdict : 'INSUFFICIENT',
-    solid: !!solid,
-    fallback: !!compAppraiserFallback,
-    audit: compAuditTrail && compAuditTrail.counts ? { selected: compAuditTrail.counts.selected, rejected: compAuditTrail.counts.rejected, complete: true } : null,
-    listing: { checked: (typeof compStatus === 'function' && compStatus() !== ''), listed: (typeof compPassStatus === 'function' && compPassStatus()) },
-    condition: { known: !!(repEl && repEl.dataset && repEl.dataset.conditionSet === '1') },
-    evidence: compEvidenceState()
-  });
-}
-function compEvidenceHtml(solid){
-  if(!compLoadedAddr) return '';
-  const ev = compEvidenceState(), r = compUnderwritingReadiness(solid);
-  const srcLine = k => { const x = ev[k];
-    return k + ': <b>' + esc(x.state.toUpperCase()) + '</b>' + (x.state === 'current' ? ' (' + esc(x.retrievedAt || '') + ')'
-      : ' — last successful retrieval: ' + esc(x.lastSuccessAt || 'none on record') + (x.stale ? ' · STALE evidence, not current' : '')); };
-  return '<br><span style="color:var(--muted);font-size:12px">Evidence sources — ' + ['county','listing','owned'].map(srcLine).join(' · ') + '</span>'
-    + '<br>Underwriting readiness: <b style="color:' + (r.ready ? '#34d399' : '#ffcc66') + '">' + esc(r.verdict) + '</b>'
-    + (r.ready ? ' — all evidence checks pass' : ' — missing: ' + esc(r.missing.join('; ')));
-}
 function compArvApprovalLabel(solid){
   const v = compSubjectVerification;
-  if(solid && v && v.verdict === 'PASS' && compUnderwritingReadiness(solid).ready) return 'Approved ARV';
+  if(solid && v && v.verdict === 'PASS') return 'Approved ARV';
   const verdict = v && v.verdict && v.verdict !== 'PASS' ? v.verdict : 'REVIEW';
   return verdict + ' — Screen ARV (not approved)';
 }
-function compMaoApprovalLabel(solid){
-  const v = compSubjectVerification;
-  return (solid && v && v.verdict === 'PASS' && compUnderwritingReadiness(solid).ready) ? 'Approved MAO' : 'Screen MAO (not approved)';
-}
-function compVerificationHtml(solid){
+function compVerificationHtml(){
   let v = compSubjectVerification;
   if(!v){
     if(!compLoadedAddr) return '';
@@ -7461,7 +7359,6 @@ function compVerificationHtml(solid){
     + '</span>';
   if(v.bathResolution) h += '<br><span style="color:#ffcc66;font-size:12px">Assumed-bath resolution: ' + esc(v.bathResolution.join(' · ')) + '</span>';
   if(compAppraiserFallback) h += '<br><span style="color:#e6a200;font-weight:800">Appraiser fallback — RESEARCH ONLY: cannot establish, approve, or lock ARV. Verdict REVIEW/INSUFFICIENT until verified exact comps exist.</span>';
-  if(typeof compEvidenceHtml === 'function') h += compEvidenceHtml(!!solid);
   if(compAuditTrail && compAuditTrail.counts) h += '<br><span style="color:var(--muted);font-size:12px">Comp audit trail saved: ' + compAuditTrail.counts.selected + ' selected · ' + compAuditTrail.counts.rejected + ' rejected, each with reason (survives reload, in comp report).</span>';
   return h;
 }
@@ -10358,8 +10255,8 @@ function renderCompMapPanel(allRows, useSeed){
     + '<br>Comparable sales available: <b style="color:#fff">' + allRows.length + '</b></div>'
     + '<div class="cmp-kpis">'
     + '<div class="cmp-kpi"><small>' + esc(arvLabel) + '</small><b>' + money(arv) + '</b></div>'
-    + '<div class="cmp-kpi"><small>' + esc(typeof compMaoApprovalLabel==='function' ? compMaoApprovalLabel(panelSolid) : 'Screen MAO (not approved)') + ' · ' + money(repairs) + ' repairs · ' + (compTier(arv)*100).toFixed(1) + '% tier</small><b>' + (maoReady ? money(mao) : '—') + '</b></div>'
-    + '<div class="cmp-kpi"><small>' + (arvLabel === 'Approved ARV' ? 'Approved LAO' : 'Screen LAO (not approved)') + '</small><b>' + (maoReady ? money(mao * 0.70) : '—') + '</b></div>'
+    + '<div class="cmp-kpi"><small>MAO · ' + money(repairs) + ' repairs · ' + (compTier(arv)*100).toFixed(1) + '% tier</small><b>' + (maoReady ? money(mao) : '—') + '</b></div>'
+    + '<div class="cmp-kpi"><small>LAO</small><b>' + (maoReady ? money(mao * 0.70) : '—') + '</b></div>'
     + '<div class="cmp-kpi"><small>Comp confidence</small><b>' + esc(compConfidence || '—') + '</b></div>'
     + '</div>'
     + (canonNotePanel ? '<div style="color:#ffcc66;font-size:13px;margin-top:8px;font-weight:800">⚠️ ' + esc(canonNotePanel) + '</div>' : '')
@@ -10819,7 +10716,7 @@ function compAccuracyHtml(picked){
     return '<br>Accuracy: <b style="color:'+(solid?'#34d399':'#ffcc66')+'">'+score+'/100 '+(solid?'SOLID':'NOT SOLID')+'</b> · '+gates.map(g=>(g[1]?'✓ ':'✗ ')+g[0]).join(' · ')
       +(!solid&&whyNotSolid.length?'<br>Why not solid: '+esc([...new Set(whyNotSolid)].join('; ')):'')
       +(county.reasons.length?'<br>County cross-check: '+esc(county.reasons.join('; ')):'')
-      +(typeof compVerificationHtml==='function'?compVerificationHtml(solid):'')
+      +(typeof compVerificationHtml==='function'?compVerificationHtml():'')
       +' · Monitor on · Learning records: '+learnCount+' (record-only, formulas never auto-change)';
   }catch(e){return '<br>Accuracy: <b style="color:#ffcc66">NOT SOLID</b><br>Why not solid: accuracy check failed to render for this set — reload comps';}
 }
