@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-20.0023-nozip-lockfix';
+window.CC_BUILD_STAMP = '2026-12-20.0024-heading-825fix';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -924,7 +924,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0023-nozip-lockfix</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0024-heading-825fix</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -7486,6 +7486,12 @@ function compHashFor(addr){ return '#comps/' + encodeURIComponent(addr || ''); }
 function compExplicitSubject(addr){
   addr = String(addr || '').trim(); if(!addr) return addr;
   window._compExplicitAddr = addr;
+  /* Dec 20 cert 0023: heading lagged one search (123 Main over
+     Hillside, 6418 over Plantation/2224) — explicit subject sets
+     the searched-address heading NOW, every path (hash/typed/
+     programmatic), never waiting on updateCompLinks/input event. */
+  const headNow = document.getElementById('compSubjectHead');
+  if(headNow) headNow.textContent = '📍 ' + addr;
   /* Dec 20 cert FAIL: after a dead-end search compLoadedAddr='' so
      this different-house clear never fired and Plaza's headline/
      field ARV rode into Hillside. Lock is keyed to the loaded
@@ -7541,7 +7547,7 @@ function compPersistState(){
     if(!compLoadedAddr || !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr))) html.compSubjectCard = '';
     const head = document.getElementById('compSubjectHead');
     const snap = { v:6, addr:addr, /* v6: v5 could restore a stale searched card under a new house */ ts:Date.now(), fields:fields, html:html,
-      subjectHead: head ? head.textContent : '',
+      subjectHead: '📍 ' + addr, /* derived from snapshot house, never a lagging heading */
       subjectCardShown: !!(document.getElementById('compSubjectCard') && document.getElementById('compSubjectCard').style.display !== 'none'),
       loadMsg: ((document.getElementById('compLoadMsg')||{}).textContent || ''),
       mortMsg: ((document.getElementById('compMortMsg')||{}).textContent || ''),
@@ -7611,7 +7617,7 @@ function compRestoreState(){
     const arvEl = document.getElementById('compARV');
     if(canon > 0 && arvEl) arvEl.value = String(canon);
     const head = document.getElementById('compSubjectHead');
-    if(head) head.textContent = s.subjectHead || ('📍 ' + s.addr);
+    if(head) head.textContent = '📍 ' + s.addr; /* stored heading could lag one house (0023 cert) */
     Object.keys(s.html || {}).forEach(id => { const el = document.getElementById(id); if(el && s.html[id]) el.innerHTML = s.html[id]; });
     const sc = document.getElementById('compSubjectCard');
     if(sc && s.subjectCardShown) sc.style.display = 'block';
@@ -8974,6 +8980,9 @@ function calcComp(){
   </div>`;
   renderCompOfferLine(arv, mao, lao);
   renderCompPayoff(mao, lao);
+  if(window._compPanelRepairs !== rep){ window._compPanelRepairs = rep;
+    if(typeof compMapPanelSig !== 'undefined') compMapPanelSig = '';
+    if(compLoadedAddr && typeof renderCompMap === 'function') renderCompMap({ preserveView:true }); }
   renderCompTierTable();
   renderCompWarnBar();
   // ⚡ Quick Offer: refresh the summary card live
@@ -10047,7 +10056,7 @@ function renderCompMapPanel(allRows, useSeed){
   const arv = canonical || ((typeof compLoadedIsCurrentHouse==='function' && compLoadedIsCurrentHouse()) ? arvField : 0); /* stale field never prices a seed/other house */
   const picked0 = compPickedRows();
   const sig = [compLoadedAddr, (typeof compCurrentHouseAddr==='function'?compCurrentHouseAddr():''), useSeed, arv, compPicks.join('|'), (typeof compConfidence !== 'undefined' ? compConfidence : '') || '', (typeof compAppraiserFallback !== 'undefined' && compAppraiserFallback) ? 'fb' : '',
-    picked0.map(r => [r.address, r.accuracyScore, r.solidExact ? 1 : 0, (r.guardReasons || []).join(',')].join(':')).join(';'),
+    (typeof compRepairsValue==='function'?compRepairsValue():30000), picked0.map(r => [r.address, r.accuracyScore, r.solidExact ? 1 : 0, (r.guardReasons || []).join(',')].join(':')).join(';'),
     allRows.map(r => r.address + ':' + (r.latitude != null ? 1 : 0)).join(';')].join('#');
   if(sig === compMapPanelSig) return; /* geocode ticks must not flicker the panel */
   compMapPanelSig = sig;
@@ -10090,7 +10099,7 @@ function renderCompMapPanel(allRows, useSeed){
     + '<br>Comparable sales available: <b style="color:#fff">' + allRows.length + '</b></div>'
     + '<div class="cmp-kpis">'
     + '<div class="cmp-kpi"><small>Approved ARV</small><b>' + money(arv) + '</b></div>'
-    + '<div class="cmp-kpi"><small>MAO</small><b>' + (maoReady ? money(mao) : '—') + '</b></div>'
+    + '<div class="cmp-kpi"><small>MAO · ' + money(repairs) + ' repairs · ' + (compTier(arv)*100).toFixed(1) + '% tier</small><b>' + (maoReady ? money(mao) : '—') + '</b></div>'
     + '<div class="cmp-kpi"><small>LAO</small><b>' + (maoReady ? money(mao * 0.70) : '—') + '</b></div>'
     + '<div class="cmp-kpi"><small>Comp confidence</small><b>' + esc(compConfidence || '—') + '</b></div>'
     + '</div>'
@@ -10803,6 +10812,8 @@ function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linked
      never renders under the current explicit/typed search. */
   const curSearch = window._compExplicitAddr || ((document.getElementById('compListAddr')||{}).value || '').trim();
   if(curSearch && typedAddr && typeof compAddrSameHouse === 'function' && !compAddrSameHouse(curSearch, typedAddr)) return;
+  const headCard = document.getElementById('compSubjectHead');
+  if(headCard && (matchedAddr || typedAddr)) headCard.textContent = '📍 ' + (matchedAddr || typedAddr);
   el.style.display = 'block';
   if(unavailable){
     el.innerHTML = '<div style="font-weight:800;font-size:14px;margin-bottom:4px">🏠 This is the property you searched</div><p style="color:var(--muted);font-size:13px;margin:0">Property record unavailable right now' + (typedAddr ? ' for ' + esc(typedAddr) : '') + ' — canonical fallback below; hit Search again to retry the verified feed.</p>';
@@ -11155,14 +11166,17 @@ async function runGeminiComps(){
         + d.excluded.map(x => esc(x.address) + ' (' + esc(x.reason) + ')').join(' · ') + '</div>' : '';
     const verify = (d.verify || []).length
       ? '<div style="color:var(--muted);font-size:12px;margin-top:6px">Verify: ' + d.verify.map(esc).join(' · ') + '</div>' : '';
+    const dispArv = (typeof compCanonicalArvValue === 'function' && compCanonicalArvValue()) || d.arv;
+    const dispMao = (d.mao != null && dispArv > geminiRepairs) ? Math.round((dispArv - geminiRepairs) * compTier(dispArv)) : d.mao;
+    const dispLao = (dispMao != null) ? Math.round(dispMao * 0.70) : d.lao;
     box.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px">'
       + '<div style="font-weight:800;font-size:13px">✨ ' + (geminiFallback ? 'Gemini live-search fallback — verified feed returned no sales, LOW confidence, numbers to work off (not exact matches)' : 'Gemini second read') + ' <span style="color:var(--muted);font-weight:400">· ' + esc(d.modeLabel || d.mode) + ' · ' + esc(d.model || '') + '</span></div>'
-      + '<div style="font-size:15px;margin-top:6px">Canonical ARV <b>' + money((typeof compCanonicalArvValue === 'function' && compCanonicalArvValue()) || d.arv) + '</b>'
+      + '<div style="font-size:15px;margin-top:6px">Canonical ARV <b>' + money(dispArv) + '</b>'
       + ((d.arvLow && d.arvHigh) ? ' <span style="color:var(--muted);font-size:12px">range ' + money(d.arvLow) + '–' + money(d.arvHigh) + '</span>' : '')
       + ' <span style="color:var(--muted);font-size:12px">· ' + esc(geminiFallback ? 'low' : d.confidence) + ' confidence · one reconciled read (same numbers every button today)</span></div>'
-      + '<div style="font-size:13px;margin-top:2px">MAO ceiling <b>' + money(d.mao) + '</b> · LAO opening <b style="color:var(--green)">' + money(d.lao) + '</b>'
-      + ' <span style="color:var(--muted);font-size:12px">· ' + money(d.repairs) + ' repairs</span></div>'
-      + '<div style="font-size:13px;margin-top:2px;color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money((d.mao != null && d.lao != null) ? d.mao - d.lao : null) + '</b> <span style="font-size:12px">lowball opening, never over the ceiling — hefty assignment</span></div>'
+      + '<div style="font-size:13px;margin-top:2px">MAO ceiling <b>' + money(dispMao) + '</b> · LAO opening <b style="color:var(--green)">' + money(dispLao) + '</b>'
+      + ' <span style="color:var(--muted);font-size:12px">· ' + money(geminiRepairs) + ' repairs · ' + (compTier(dispArv)*100).toFixed(1) + '% tier on displayed ARV</span></div>'
+      + '<div style="font-size:13px;margin-top:2px;color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money((dispMao != null && dispLao != null) ? dispMao - dispLao : null) + '</b> <span style="font-size:12px">lowball opening, never over the ceiling — hefty assignment</span></div>'
       + listingLine
       + (d.subject ? '<div style="color:var(--muted);font-size:12px;margin-top:4px">🏠 APN ' + esc(d.subject.apn || 'NOT FOUND') + ' · Legal: ' + esc(d.subject.legal || 'NOT FOUND') + (d.subject.legalStatus ? '<br>' + esc(d.subject.legalStatus) : '') + '</div>' : '')
       + (d.basis ? '<div style="color:var(--muted);font-size:12px;margin-top:4px">Basis: ' + esc(d.basis) + ' — ARV is after-repair value; distressed sales shown separately, never blended in.</div>' : '')
@@ -11560,6 +11574,7 @@ async function loadCompsForAddressInner(retryAttempt){
          died STATE_REQUIRED server-side. Same house, one identity. */
       addr = _pNoZip.street + ', ' + _pNoZip.city + ', ' + _pNoZip.state;
       if(addrEl) addrEl.value = addr;
+      const _headNz=document.getElementById('compSubjectHead'); if(_headNz) _headNz.textContent='📍 ' + addr;
       window._compExplicitAddr = addr;
       const _qoNz=document.getElementById('qoAddr'); if(_qoNz) _qoNz.value = addr;
     } else { if(msg) msg.textContent='Add city and state to search (ZIP optional).';
@@ -11572,6 +11587,7 @@ async function loadCompsForAddressInner(retryAttempt){
     const _arvDead=document.getElementById('compARV'); if(_arvDead) _arvDead.value='';
     const _gbDead=document.getElementById('geminiCompsBox'); if(_gbDead) _gbDead.innerHTML='';
     const _cvDead=document.getElementById('countyVerifyBox'); if(_cvDead) _cvDead.innerHTML='';
+    const _headDead=document.getElementById('compSubjectHead'); if(_headDead) _headDead.textContent='📍 ' + addr;
     const _panelDead=document.getElementById('compMapPanel'); if(_panelDead) _panelDead.innerHTML='<div class="cmp-h">Subject property</div><div style="color:#9fc7e8;font-size:13px">No subject loaded yet — add city and state to search (ZIP optional).</div>';
     if(typeof compMapPanelSig !== 'undefined') compMapPanelSig = '';
     if(typeof clearQuickOfferResult === 'function') clearQuickOfferResult();

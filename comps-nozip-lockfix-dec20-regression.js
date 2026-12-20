@@ -20,7 +20,7 @@ function extractFn(name) {
 }
 const els = {};
 const mkEl = () => ({ value:'', textContent:'', innerHTML:'', style:{}, classList:{add(){},remove(){}} });
-['compListAddr','qoAddr','compARV','compSubjectCard','geminiCompsBox','countyVerifyBox','compMapPanel']
+['compListAddr','qoAddr','compARV','compSubjectCard','geminiCompsBox','countyVerifyBox','compMapPanel','compSubjectHead']
   .forEach(id => els[id] = mkEl());
 const store = {};
 const ctx = { console, location:{ hash:'' },
@@ -97,17 +97,63 @@ check('dead-end branch clears lock/panel/snapshot in source; seed panel gated on
   assert.ok(idx.includes("sessionStorage.removeItem('ccCompsStateV1')"));
   assert.ok(idx.includes('explicit/blocked search never seeds Hillside panel'));
   assert.ok(idx.includes('stale field never prices a seed/other house'));
-  assert.ok(idx.includes('2026-12-20.0023-nozip-lockfix'));
+  assert.ok(idx.includes('2026-12-20.0024-heading-825fix'));
 });
 check('realie server parse: spelled state, no ZIP, ordinal street', () => {
   const r = require('./netlify/functions/realie-comps.js')._test;
   assert.deepStrictEqual(r.parseAddress(r.normalizeAddress(JAX_ABBR)),
-    { street:'2224 W 44th Street', city:'Jacksonville', state:'FL', zip:'' });
-  assert.strictEqual(r.normalizeAddress(JAX_ABBR), '2224 W 44th Street, Jacksonville, FL');
+    { street:'2224 W 44th St', city:'Jacksonville', state:'FL', zip:'' });
+  assert.strictEqual(r.normalizeAddress(JAX_ABBR), '2224 W 44th St, Jacksonville, FL');
   assert.strictEqual(r.normalizeAddress('825 18th Place Southwest Birmingham Alabama'),
     '825 18th Place SW, Birmingham, AL');
   assert.strictEqual(r.parseAddress('6418 5th Court South, Birmingham, Alabama 35212').state, 'AL');
   assert.strictEqual(r.parseAddress(JAX).zip, '32209');
 });
+
+check('0024 heading names current house immediately (blocked->Hillside, 6418->Plantation->2224)', () => {
+  els.compSubjectHead.textContent = '📍 123 Main';
+  ctx.compLoadedAddr = ''; ctx.compExplicitSubject(HILL);
+  assert.strictEqual(els.compSubjectHead.textContent, '📍 ' + HILL);
+  ctx.compLoadedAddr = '6418 5th Ct S, Birmingham, AL 35212';
+  els.compSubjectHead.textContent = '📍 6418 5th Court South, Birmingham, Alabama';
+  ctx.compExplicitSubject('4841 NW 7th Dr, Plantation, FL 33317');
+  assert.strictEqual(els.compSubjectHead.textContent, '📍 4841 NW 7th Dr, Plantation, FL 33317');
+  ctx.compLoadedAddr = '4841 NW 7th Dr, Plantation, FL 33317';
+  ctx.compExplicitSubject(JAX);
+  assert.strictEqual(els.compSubjectHead.textContent, '📍 ' + JAX);
+  assert.ok(idx.includes("head.textContent = '📍 ' + s.addr"), 'restore derives heading');
+  assert.ok(!idx.includes('s.subjectHead ||'), 'stored lagging heading never restored');
+});
+check('0024 825 spelled Place Southwest = full form identity/county/feed-key', () => {
+  const r = require('./netlify/functions/realie-comps.js')._test;
+  const spelled = '825 18th Place Southwest, Birmingham, Alabama';
+  const full = '825 18th Pl SW, Birmingham, AL 35211';
+  assert.strictEqual(r.normalizeAddress(spelled), '825 18th Pl SW, Birmingham, AL');
+  assert.strictEqual(r.cacheKeyFor(spelled), r.cacheKeyFor(full), 'same feed cache key');
+  const m = r.subjectMatchDetail(
+    { address:'825 18th Pl SW', city:'Birmingham', state:'AL', zipCode:'35211' },
+    r.parseAddress(r.normalizeAddress(spelled)));
+  assert.ok(m.ok, 'identity gate accepts spelled: ' + m.reasons.join(';'));
+  const mRaw = r.subjectMatchDetail(
+    { address:'825 18th Pl SW', city:'Birmingham', state:'AL', zipCode:'35211' },
+    r.parseAddress(spelled));
+  assert.ok(mRaw.ok, 'raw spelled parse also matches (compound directional mapped)');
+  assert.strictEqual(ctx.compCountyForCard(null, spelled), 'Jefferson County, AL');
+  assert.ok(ctx.compAddrSameHouse(spelled, full));
+});
+check('0024 MAO basis: tier x (displayed ARV - $30k repairs), labeled', () => {
+  const tierSrc = idx.slice(idx.indexOf('function compTier('), idx.indexOf('function compTierLabel('));
+  const tctx = {}; vm.createContext(tctx); vm.runInContext(tierSrc, tctx);
+  const mao = (arv, rep) => Math.round((arv - rep) * tctx.compTier(arv));
+  assert.strictEqual(mao(138187, 30000), 86550, 'Hillside canonical MAO');
+  assert.strictEqual(Math.round(mao(138187, 30000) * .7), 60585, 'Hillside LAO');
+  assert.strictEqual(mao(487500, 30000), 388418, 'Plantation tier MAO at 30k');
+  assert.strictEqual(mao(461012, 30000), 365929, 'Plaza tier MAO at 30k');
+  assert.strictEqual(mao(110900, 30000), 56630, '2224 golden MAO stands');
+  assert.ok(idx.includes('const dispMao = (d.mao != null && dispArv > geminiRepairs)'), 'Gemini MAO recomputed on displayed ARV');
+  assert.ok(idx.includes("'% tier on displayed ARV"), 'repairs/tier basis labeled');
+  assert.ok(idx.includes('compRepairsValue():30000), picked0.map'), 'panel sig includes repairs');
+});
+
 console.log(pass + '/' + (pass + fail) + ' passed');
 process.exit(fail ? 1 : 0);
