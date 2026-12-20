@@ -1,3 +1,4 @@
+const ccAuth = require('./cc-auth');
 // netlify/functions/buyer-match.js
 // Buyer Match Ai — XLeads-style investor matching for the dashboard.
 // Ranks the national buyer database (buyers-data.js) against a subject
@@ -222,6 +223,7 @@ exports.handler = async (event) => {
   if (event.httpMethod !== 'POST') {
     return { statusCode: 405, headers, body: JSON.stringify({ error: 'Method Not Allowed' }) };
   }
+  if (!ccAuth.isAdmin(event)) return { statusCode: 401, headers: headers, body: JSON.stringify({ error: 'Not signed in.' }) };
   let req;
   try { req = JSON.parse(event.body || '{}'); } catch { req = {}; }
   // DNC lookup (Dec 14, 2026): the Text buyer composer asks here for

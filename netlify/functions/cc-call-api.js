@@ -1306,7 +1306,15 @@ exports.handler = async (event) => {
       } catch (e) { return bad('Invalid phone number.'); }
       const s = dialerStore(event);
       const box = (await readJson(s, DISPOSITIONS_KEY)) || { byPhone: {}, list: [] };
-      const entry = { phone: phoneE164, disposition: disp, callId: body.callId || params.callId || null, at: Date.now() };
+      // Dec 20, 2026 elite sweep B: same call + same outcome filed
+      // twice (double tap / retry) is one outcome — no duplicate
+      // list entry, no second appointment push. A different outcome
+      // for the same call still records (agent correcting the pick).
+      const reqCallId = body.callId || params.callId || null;
+      if (reqCallId && Array.isArray(box.list) && box.list.some((e) => e && e.callId === reqCallId && e.disposition === disp)) {
+        return ok({ ok: true, disposition: disp, alreadyFiled: true });
+      }
+      const entry = { phone: phoneE164, disposition: disp, callId: reqCallId, at: Date.now() };
       box.byPhone = box.byPhone || {};
       box.byPhone[key] = entry;
       box.list = box.list || [];

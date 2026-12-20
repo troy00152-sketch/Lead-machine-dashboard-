@@ -1,3 +1,4 @@
+const ccAuth = require('./cc-auth');
 // netlify/functions/address-suggest.js
 // FREE address type-ahead for the Command Center (Troy, Nov 22, 2026):
 // "from the time I start to type like the first couple digits it
@@ -150,6 +151,7 @@ const corsHeaders = {
 
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 200, headers: corsHeaders, body: '' };
+  if (!ccAuth.isAdmin(event)) return { statusCode: 401, headers: corsHeaders, body: JSON.stringify({ error: 'Not signed in.' }) };
   const q = ((event.queryStringParameters && event.queryStringParameters.q) || '').trim();
   if (q.length < 3) return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ suggestions: [] }) };
 

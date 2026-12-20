@@ -392,6 +392,31 @@ function lastManualAtOf(messages) {
   }
   return at;
 }
+
+// Wrong-house stamp guard (Dec 20, 2026): when the caller asserts
+// which property the comps priced (pricing.address /
+// opts.propertyAddress), refuse to stamp if the enrollment record
+// is for a different house. No asserted address = legacy behavior;
+// record with no address on file = stamp + remember the address.
+function pricingAddressMatches(rec, asserted) {
+  const want = String(asserted || '').trim();
+  if (!want) return true;
+  const have = [rec && (rec.address1 || rec.address), rec && rec.city, rec && rec.state, rec && (rec.postalCode || rec.zip)].filter(Boolean).join(' ');
+  if (!String((rec && (rec.address1 || rec.address)) || '').trim()) return true;
+  const core = (a) => {
+    const suf = { street:'st', avenue:'ave', boulevard:'blvd', drive:'dr', road:'rd', lane:'ln', court:'ct', place:'pl', north:'n', south:'s', east:'e', west:'w' };
+    const types = { st:1, ave:1, blvd:1, dr:1, rd:1, ln:1, ct:1, pl:1, way:1, ter:1, hwy:1, pkwy:1, cir:1, trl:1 };
+    let t = String(a || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
+      .filter((w) => !/^\d{5}$/.test(w)).map((w) => suf[w] || w);
+    const ti = t.findIndex((w, i) => i >= 2 && types[w]);
+    return ti >= 0 ? t.slice(0, ti) : t; /* type dropped: no-suffix typed address prefix-matches */
+  };
+  const a = core(want), b = core(have);
+  if (!a.length || !b.length || a[0] !== b[0]) return false;
+  const short = a.length <= b.length ? a : b, long = a.length <= b.length ? b : a;
+  return short.every((w, i) => long[i] === w);
+}
+
 class CcClient {
   constructor(opts) {
     const o = opts || {};
@@ -689,6 +714,11 @@ class CcClient {
   async stampPricing(contactId, pricing, event) {
     const key = keyOf(contactId);
     const { es, rec } = await this._ensureEnrollment(key, event);
+    const assertedAddr = (pricing && (pricing.address || pricing.propertyAddress)) || '';
+    if (!pricingAddressMatches(rec, assertedAddr)) {
+      return { id: key, pricing: rec.pricing || null, refused: 'property-mismatch' };
+    }
+    if (assertedAddr) rec.pricingAddress = String(assertedAddr).slice(0, 200);
     const cur = (rec.pricing && typeof rec.pricing === 'object') ? rec.pricing : {};
     const next = { ...cur };
     for (const k of ['arv', 'mao', 'lao']) {

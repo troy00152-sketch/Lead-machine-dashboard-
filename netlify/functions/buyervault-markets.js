@@ -78,6 +78,7 @@ function marketCandidates(market, limit) {
 exports.handler = async (event) => {
   try {
     if (event.httpMethod === 'OPTIONS') return lib.json(200, {});
+    if (!lib.isAdmin(event)) return lib.json(401, { error: 'Not signed in.' }); /* sweep E: buyer/entity data, full tier only (gate.ts is primary; this is defense in depth) */
     const p = event.queryStringParameters || {};
     const action = p.action || 'resolve';
     const limit = Math.max(1, Math.min(250, parseInt(p.limit, 10) || 100));
