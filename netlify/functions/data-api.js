@@ -266,7 +266,11 @@ function parseCompRow(r, sourceLabel) {
     // NOTE: the comparables endpoint returns no per-row distance and no
     // per-row coordinates — every row passed the distanceFromSubject filter.
     distance: null,
-    distanceNote: 'within search radius',
+    /* Dec 19 root-fix: feed gives no per-row distance/coords, but every
+       row passed distanceFromSubject:2 — distance is verified <=2mi by
+       the search filter, not unknown. Guard must not fail every comp. */
+    distanceVerifiedRadiusMi: 2,
+    distanceNote: 'within 2 mi search radius (exact distance not in feed)',
     amount,
     date: r.lastSaleDate ? String(r.lastSaleDate).slice(0, 10) : null,
     dateParts: parseDateParts(r.lastSaleDate ? String(r.lastSaleDate).slice(0, 10) : null),
@@ -548,8 +552,9 @@ function analyzeComps(subj, comps, today) {
     if (subj.beds && !cbMissing && Math.abs(Number(c.beds) - Number(subj.beds)) > 1) reasons.push('bed count differs by >1');
     if (!c.dateParts) reasons.push('sale date missing — recency unverified');
     if (c.dateParts && monthsBetween(c.dateParts, today) > 12) reasons.push('sold >12 mo ago');
-    if (c.distance==null || c.distance>=99) reasons.push('distance unknown');
-    else if (c.distance>2) reasons.push('distance >2 mi');
+    if ((c.distance==null || c.distance>=99) && !(c.distanceVerifiedRadiusMi>0 && c.distanceVerifiedRadiusMi<=2)) reasons.push('distance unknown');
+    else if (c.distance!=null && c.distance<99 && c.distance>2) reasons.push('distance >2 mi');
+    if (!isVacant && !isMissingCount(subj.beds) && isMissingCount(subj.baths)) reasons.push('subject baths assumed 1 — unverified');
     if (exactMed && c.amount>1.7*exactMed) reasons.push('price outlier >1.7x exact median');
     if (exactMedPpsf && c.ppsf>1.5*exactMedPpsf) reasons.push('$/sqft outlier >1.5x exact median');
     if (subj.sqftDiscrepancy) reasons.push('subject sqft source discrepancy');
@@ -558,7 +563,9 @@ function analyzeComps(subj, comps, today) {
     if (subj.countyBaths && subj.baths && Number(subj.countyBaths)!==Number(subj.baths)) reasons.push('county baths mismatch');
     return reasons;
   }
-  for(const c of candidates){c.guardReasons=hardFailReasons(c);let acc=100;if(c.exactBedBath!==true)acc-=25;acc-=Math.min(45,(c.guardReasons||[]).length*15);if(c.distance!=null&&c.distance<99)acc-=Math.min(8,c.distance*3);if(c.dateParts)acc-=Math.min(8,monthsBetween(c.dateParts,today)*0.5);if(c.distressedReason)acc-=30;c.accuracyScore=Math.max(0,Math.min(100,Math.round(acc)));c.accuracyGrade=c.accuracyScore>=90?'A':c.accuracyScore>=80?'B':c.accuracyScore>=65?'C':'D';c.solidExact=c.exactBedBath===true&&c.guardReasons.length===0&&c.accuracyScore>=85;}
+  /* Dec 19 root-fix: score EVERY comp (candidates + excluded + fallback
+     pool) — unscored picks rendered as invented client-side 55. */
+  for(const c of comps){if(c.exactBedBath===undefined)c.exactBedBath=exactBedBathFor(subj,c,isVacant);c.guardReasons=hardFailReasons(c);let acc=100;if(c.exactBedBath!==true)acc-=25;acc-=Math.min(45,(c.guardReasons||[]).length*15);if(c.distance!=null&&c.distance<99)acc-=Math.min(8,c.distance*3);else if(c.distanceVerifiedRadiusMi)acc-=3;if(c.dateParts)acc-=Math.min(8,monthsBetween(c.dateParts,today)*0.5);if(c.distressedReason)acc-=30;c.accuracyScore=Math.max(0,Math.min(100,Math.round(acc)));c.accuracyGrade=c.accuracyScore>=90?'A':c.accuracyScore>=80?'B':c.accuracyScore>=65?'C':'D';c.solidExact=c.exactBedBath===true&&c.guardReasons.length===0&&c.accuracyScore>=85;}
   const hardPassing = [];
   const hardFailing = [];
   for (const c of candidates) {
@@ -1091,6 +1098,9 @@ exports.handler = async (event) => {
           beds: subject.beds,
           baths: subject.baths,
           sqft: subject.sqft,
+          sqftSource: subject.sqftSource || null,
+          sqftAlternates: subject.sqftAlternates || [],
+          sqftDiscrepancy: subject.sqftDiscrepancy || null,
           yearBuilt: subject.yearBuilt,
           lotSqft: subject.lotSqft,
           lotAcres: subject.lotAcres,

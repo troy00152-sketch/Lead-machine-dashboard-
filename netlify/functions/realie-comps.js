@@ -353,7 +353,7 @@ let _storeOverride = null; // tests only (see _test)
 // entries are orphaned by the bump; every address re-pulls once
 // (~$0.15) and is re-cached under the screen-aware shape.
 function cacheKeyFor(normalizedAddress) {
-  return 'v12:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' '); /* Dec 19 exact-first: v11 bodies hold 3bd-fallback starred sets */
+  return 'v13:' + String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' '); /* Dec 19 accuracy root-fix: v12 bodies predate solidExact/accuracyScore/guardReasons — serving them rendered invented 55 + solid 0 live */
 }
 
 function getCacheStore(event) {
@@ -561,10 +561,19 @@ function mapRealieSubject(p, input, fallbackAddress) {
       bedsFromExisting = true;
     }
   }
-  const sqft = numOrNull(building.livingArea);
   const buildingAreas=((p.buildingInformation&&Array.isArray(p.buildingInformation.buildings))?p.buildingInformation.buildings:[]).map(b=>numOrNull(b&&b.livingArea)).filter(v=>v>0);
+  const unitCount=numOrNull(p.generalInformation&&p.generalInformation.numberOfUnits);
+  /* Dec 19 root-fix (Hillside 754 vs 1,272): multiple buildings are
+     units/outbuildings, NOT disagreeing sources. Multi-unit subject
+     sqft = TOTAL living area (comp sqft is total); single-family =
+     largest building (outbuilding excluded). No false discrepancy. */
+  const sqft=(unitCount>1&&buildingAreas.length>1)?buildingAreas.reduce((a,b)=>a+b,0):numOrNull(building.livingArea);
   const sqftAlternates=buildingAreas.map((v,i)=>({source:'county building livingArea #'+(i+1),sqft:v}));
-  const sqftDiscrepancy=(buildingAreas.length>1&&Math.max(...buildingAreas)>1.2*Math.min(...buildingAreas))?'Subject sqft sources disagree: '+sqftAlternates.map(x=>x.source+' '+x.sqft.toLocaleString()).join(' vs ')+' — largest building used; size guard/confidence held LOW until county sqft verified':null;
+  const sqftDiscrepancy=null;
+  /* County cross-check, real sub-sources: roomInformation vs building
+     totals. Both present + disagree = county mismatch guard fires. */
+  const countyBeds=(rooms.bedCount!=null&&building.totalBedrooms!=null)?numOrNull(building.totalBedrooms):null;
+  const countyBaths=(rooms.fullBathCount!=null&&building.fullBathrooms!=null)?((numOrNull(building.fullBathrooms)||0)+0.5*(numOrNull(building.halfBathrooms)||0))||null:null;
   const yearBuilt = numOrNull(building.actualYearBuilt != null
     ? building.actualYearBuilt : building.effectiveYearBuilt);
   const propertyType = realiePropertyType(p);
@@ -654,9 +663,10 @@ function mapRealieSubject(p, input, fallbackAddress) {
     beds,
     baths,
     sqft,
-    sqftSource: sqft?'county building livingArea (largest building)':null,
+    sqftSource: sqft?((unitCount>1&&buildingAreas.length>1)?'county buildings total living area ('+unitCount+' units)':'county building livingArea (largest building)'):null,
     sqftAlternates,
     sqftDiscrepancy,
+    countyBeds, countyBaths, units: unitCount || null,
     yearBuilt,
     propertyType: propertyType || '',
     lotSqft: numOrNull(land.totalLandArea),
@@ -1155,9 +1165,10 @@ function analyzeComps(subj, comps, today, opts) {
     if (subj && subj.countySqft && subj.sqft && Math.abs(subj.countySqft-subj.sqft)/subj.sqft>0.20) reasons.push('county sqft mismatch ('+subj.countySqft+' county vs '+subj.sqft+' subject)');
     if (subj && subj.countyBeds && subj.beds && Number(subj.countyBeds)!==Number(subj.beds)) reasons.push('county beds mismatch');
     if (subj && subj.countyBaths && subj.baths && Number(subj.countyBaths)!==Number(subj.baths)) reasons.push('county baths mismatch');
+    if (!isVacant && subj && !isMissingCount(subj.beds) && isMissingCount(subj.baths)) reasons.push('subject baths assumed 1 — unverified');
     return reasons;
   }
-  for(const c of candidates){c.guardReasons=hardFailReasons(c);let acc=100;if(c.exactBedBath!==true)acc-=25;acc-=Math.min(45,(c.guardReasons||[]).length*15);if(c.distance!=null&&c.distance<99)acc-=Math.min(8,c.distance*3);if(c.dateParts)acc-=Math.min(8,monthsBetween(c.dateParts,today)*0.5);if(c.distressedReason)acc-=30;c.accuracyScore=Math.max(0,Math.min(100,Math.round(acc)));c.accuracyGrade=c.accuracyScore>=90?'A':c.accuracyScore>=80?'B':c.accuracyScore>=65?'C':'D';c.solidExact=c.exactBedBath===true&&c.guardReasons.length===0&&c.accuracyScore>=85;}
+  for(const c of comps){if(c.exactBedBath===undefined)c.exactBedBath=exactBedBathFor(subj,c,isVacant);c.guardReasons=hardFailReasons(c);let acc=100;if(c.exactBedBath!==true)acc-=25;acc-=Math.min(45,(c.guardReasons||[]).length*15);if(c.distance!=null&&c.distance<99)acc-=Math.min(8,c.distance*3);if(c.dateParts)acc-=Math.min(8,monthsBetween(c.dateParts,today)*0.5);if(c.distressedReason)acc-=30;c.accuracyScore=Math.max(0,Math.min(100,Math.round(acc)));c.accuracyGrade=c.accuracyScore>=90?'A':c.accuracyScore>=80?'B':c.accuracyScore>=65?'C':'D';c.solidExact=c.exactBedBath===true&&c.guardReasons.length===0&&c.accuracyScore>=85;}
   const hardPassing = [];
   const hardFailing = [];
   for (const c of candidates) {
@@ -1778,7 +1789,8 @@ exports.handler = async (event) => {
         comps: null,
         tokensSpent: 1,
       });
-      await cacheWrite(event, key, body);
+      /* Dec 19 root-fix: never cache thin/no-coords verdicts 30d —
+         Hillside 2-comp set must re-pull, not freeze. */
       return json(200, corsHeaders, body);
     }
 
@@ -1820,7 +1832,17 @@ exports.handler = async (event) => {
       analyzed = analyzeComps(subject, rows, todayParts(),
         { widened: i > 0, radiusMi: step.radius, months: step.timeFrame });
       if (isVacantSubject && analyzed.candidates.length >= 3) break;
-      if (analyzed.candidates.length >= 3) break;
+      /* Dec 19 accuracy: candidates>=3 is not enough — keep widening
+         inside solid-capable range (<=2mi) until 3 SOLID exact, or
+         3 exact when baths assumed (solid impossible until verified).
+         Beyond 2mi no comp can be solid, so stop with exact set. */
+      const solidN=analyzed.solidExactCount||0;
+      const exactN=(analyzed.bedBathMatch&&analyzed.bedBathMatch.matched)||0;
+      const assumed=!!(analyzed.bedBathMatch&&analyzed.bedBathMatch.assumedBaths);
+      if (solidN>=3) break;
+      if (assumed && exactN>=3) break;
+      if (exactN>=3 && step.radius>=2) break;
+      if (!legsKnown && analyzed.candidates.length>=3 && step.radius>=2) break;
       console.log('[realie-comps] exact candidates=' + analyzed.candidates.length
         + ' at ' + step.radius + 'mi/' + step.timeFrame + 'mo — widening address=' + input.address);
     }
@@ -1850,8 +1872,7 @@ exports.handler = async (event) => {
           excluded: rows.map(c => ({ comp: c, reason: 'fewer than 3 verified sales returned — context only, not used in math' })) }),
         tokensSpent,
       });
-      await cacheWrite(event, key, body);
-      return json(200, corsHeaders, body);
+      return json(200, corsHeaders, body); /* thin set: no 30d cache */
     }
 
     const comps = shapeCompsResult(analyzed, rows.length);
