@@ -239,10 +239,35 @@ function cleanSale(r) {
     widenedArea: r.widenedArea === true, widenedTime: r.widenedTime === true,
     source: r.source ? String(r.source).slice(0, 80) : null,
     sourceUrl: /^https?:\/\//.test(String(r.sourceUrl || '')) ? String(r.sourceUrl).slice(0, 400) : '',
+    /* 0033: sale-evidence fields survive ingest or verified can
+       never be earned through the handler. Bounded, never invented. */
+    soldStatus: r.soldStatus || r.saleStatus || r.status ? String(r.soldStatus || r.saleStatus || r.status).slice(0, 40) : null,
+    sold: r.sold === true,
+    sourceRef: r.sourceRef || r.sourceRecordId || r.recordId || r.parcel || r.apn || r.mlsId || r.mlsNumber || r.deedRef
+      ? String(r.sourceRef || r.sourceRecordId || r.recordId || r.parcel || r.apn || r.mlsId || r.mlsNumber || r.deedRef).slice(0, 160) : null,
     distressed: r.distressed === true ||
       (Array.isArray(r.saleFlags) && r.saleFlags.length > 0) ||
       /distress|giveaway|low outlier|flagged transfer|non-arm|arm's-length unverified|fixer|as[- ]is|fire[- ]damag|foreclos|auction|teardown|nominal/i.test(String(r.reason || '')),
     note: r.reason ? String(r.reason).slice(0, 160) : null,
+    /* Dec 20 national-selection transparency: factor fields survive
+       ingest for the audit explanation ONLY. None of these feed
+       tierAnchors/anchorWeight/weightedP40 (formulas, thresholds,
+       selection outcome and goldens locked). condition is stored as
+       conditionText on purpose: r.condition is a tierAnchors
+       distress-screen input, so renaming keeps handler selection
+       byte-identical to before this change. Bounded, never invented. */
+    subdivision: r.subdivision ? String(r.subdivision).slice(0, 80) : null,
+    neighborhood: r.neighborhood ? String(r.neighborhood).slice(0, 80) : null,
+    yearBuilt: num(r.yearBuilt != null ? r.yearBuilt : r.year_built),
+    lotSizeSqft: num(r.lotSizeSqft != null ? r.lotSizeSqft : (r.lotSqft != null ? r.lotSqft : r.lotSize)),
+    lotAcres: num(r.lotAcres != null ? r.lotAcres : r.acres),
+    propertyType: r.propertyType ? String(r.propertyType).slice(0, 60) : null,
+    style: r.style ? String(r.style).slice(0, 60) : null,
+    conditionText: (r.conditionText || r.condition) ? String(r.conditionText || r.condition).slice(0, 80) : null,
+    renovated: r.renovated === true ? true : (r.renovated === false ? false : null),
+    units: num(r.units),
+    valueKind: (r.valueKind || r.recordType || r.amountKind)
+      ? String(r.valueKind || r.recordType || r.amountKind).slice(0, 40) : null,
   };
 }
 
@@ -520,10 +545,15 @@ function guardRead(read, subjectAddress, sales, opts){
     if(hit&&hit.sqft>0&&areaPpsf>0&&(hit.amount/hit.sqft)<0.5*areaPpsf){dropped.push(b.address+' (fixer/distressed outlier vs area — cannot anchor)');return;}
     if(read.arv>0&&amt>0&&amt<0.55*read.arv){dropped.push(b.address+' (fixer/distressed outlier vs ARV — cannot anchor)');return;}
     if(/fixer|unrenovated|as[- ]is|fire[- ]damag|distressed|needs (full|major) (rehab|work)|teardown/i.test(String(b.why||''))){dropped.push(b.address+' (not renovated retail — context only, cannot anchor)');return;}
-    if(hit){ // fed verified sale (Realie/county): enrich from feed
+    if(hit){ // fed row: enrich from feed; verified ONLY if the hit
+      // itself carries sold status + identifiable source record (0033)
       b.date=b.date||hit.date||null; b.beds=b.beds!=null?b.beds:hit.beds;
       b.baths=b.baths!=null?b.baths:hit.baths; b.sqft=b.sqft||hit.sqft||null;
-      b.amount=hit.amount; b.verified='fed-sale';
+      b.amount=hit.amount;
+      b.soldStatus=b.soldStatus||hit.soldStatus||hit.saleStatus||hit.status||null;
+      b.source=b.source||hit.source||null; b.sourceUrl=b.sourceUrl||hit.sourceUrl||'';
+      b.sourceRef=b.sourceRef||hit.sourceRef||hit.sourceRecordId||hit.recordId||hit.parcel||hit.apn||hit.mlsId||hit.deedRef||null;
+      b.verified=auditSaleEvidence(b).verified?'fed-sale':'unverified-anchor';
     } else if(opts.requireVerified){
       // Grounding anchor: unverifiable = invented until proven.
       const miss=[];
@@ -687,8 +717,11 @@ function mergeAnchorPool(reads) {
     if (!b || !b.address) return;
     const k = streetKey(b.address);
     const prev = seen.get(k);
-    /* Keep the most complete copy of the same house. */
-    const score = x => ['date','beds','baths','sqft','sourceUrl'].filter(f => x[f] != null && x[f] !== '').length;
+    /* Keep the most complete copy of the same house. B2 pools:
+       sale-evidence fields count double — a bare copy of a sale
+       must never replace the evidence-carrying copy in any pool. */
+    const score = x => ['date','beds','baths','sqft','sourceUrl'].filter(f => x[f] != null && x[f] !== '').length +
+      2 * ['soldStatus','source','sourceRef'].filter(f => x[f] != null && x[f] !== '').length;
     if (!prev || score(b) > score(prev)) seen.set(k, b);
   }));
   return [...seen.values()].sort((a, b) =>
@@ -1065,8 +1098,25 @@ function cachePayloadValid(v) {
    Change vs prior still disclosed client-side every render. */
 function canonicalFreezeKeys(subject) { return propertyKeys(subject, 'canonical-freeze:'); }
 function freezePayloadValid(v) {
-  return !!(v && v.status === 'ok' && v.deterministic && v.engineVersion === ENGINE_VERSION &&
-    +v.arv > 0 && !(v.mao != null && v.mao <= 0));
+  /* 0033 B1 freeze-poison: the freeze validator used to check only
+     version+ARV, so an inconsistent $22,075 payload (ARV below its
+     own $138,548-$185,830 range / anchor median) froze a house and
+     first-wins blocked the retail read. Reject the same poison
+     shapes cachePayloadValid rejects — ARV outside its own
+     arvLow/arvHigh (each bound when present), ARV below half the
+     anchor-sale median, adjustedAmount outside 0.5-1.5x its sale —
+     WITHOUT blanket cachePayloadValid: screen canonicals
+     (Hall/Plaza/Ruckle) that fail other cache checks (exhausted
+     credit state, wide-spread low-tail) must still freeze. */
+  if (!(v && v.status === 'ok' && v.deterministic && v.engineVersion === ENGINE_VERSION &&
+    +v.arv > 0 && !(v.mao != null && v.mao <= 0))) return false;
+  if (+v.arvLow > 0 && +v.arv < +v.arvLow) return false;
+  if (+v.arvHigh > 0 && +v.arv > +v.arvHigh) return false;
+  const amts = (v.best3 || []).map(a => +a.amount).filter(x => x > 0);
+  if (amts.length && +v.arv < 0.5 * medianNum(amts)) return false;
+  if ((v.best3 || []).some(a => a.adjustedAmount != null && +a.amount > 0 &&
+      !(a.adjustedAmount >= 0.5 * a.amount && a.adjustedAmount <= 1.5 * a.amount))) return false;
+  return true;
 }
 async function canonicalFreezeGet(event, subject) {
   for (const k of canonicalFreezeKeys(subject)) {
@@ -1104,6 +1154,12 @@ async function compsCacheSet(event, subject, payload) {
   if (!payload || payload.status !== 'ok' || !(+payload.arv > 0) || (payload.mao != null && payload.mao <= 0)) return { stored: false, existing: null };
   if (!payload.deterministic) return { stored: false, existing: null };
   const existing = await compsCacheGet(event, subject);
+  /* 0033 B1: an invalid freeze payload is NEVER written (freeze or
+     same-day keys), and an invalid existing freeze never first-wins
+     blocks — compsCacheGet/canonicalFreezeGet already refuse to
+     serve it, so `existing` here is valid-or-null. A valid existing
+     freeze still wins over a poison fresh payload: caller serves it. */
+  if (!freezePayloadValid(payload)) return { stored: false, existing: existing || null };
   /* Dec 18 Hillside: a non-stampable screen-only first read ($22,075
      LOW) froze the house all day; a later exact3 stampable read must
      supersede it. Stampable-vs-stampable still first-wins. */
@@ -1170,8 +1226,15 @@ async function anchorPoolSet(event, subject, anchors) {
      anchors — pooled poison re-anchored later runs flag-free. */
   anchors = anchors.filter(a => a && !a.excluded && !a.distressed);
   if (!anchors.length) return false;
+  /* B2 pools: evidence status is recomputed server-side on every
+     pooled anchor — a carried/client-asserted verified flag is
+     overwritten, never trusted. Unverified pool anchors remain
+     screen context; they cannot mint a trusted headline. */
+  anchors = anchors.map(a => Object.assign({}, a,
+    { evidenceVerified: auditSaleEvidence(a).verified }));
   const prior = await anchorPoolGet(event, subject);
-  const merged = mergeAnchorPool([{ best3: prior }, { best3: anchors }]);
+  const merged = mergeAnchorPool([{ best3: prior }, { best3: anchors }])
+    .map(a => Object.assign({}, a, { evidenceVerified: auditSaleEvidence(a).verified }));
   let ok = false;
   for (const k of anchorPoolKeys(subject)) {
     try { await store.setJSON(k, { anchors: merged, cachedAt: Date.now() }); ok = true; } catch (e) {}
@@ -1209,7 +1272,8 @@ async function marketPoolWrite(event, anchors) {
   for (const [k, list] of byKey) {
     try {
       const prior = await store.get(k, { type: 'json' }).catch(() => null);
-      const merged = mergeAnchorPool([{ best3: (prior && prior.anchors) || [] }, { best3: list }]).slice(-120);
+      const merged = mergeAnchorPool([{ best3: (prior && prior.anchors) || [] }, { best3: list }]).slice(-120)
+        .map(a => Object.assign({}, a, { evidenceVerified: auditSaleEvidence(a).verified }));
       await store.setJSON(k, { anchors: merged, cachedAt: Date.now() });
     } catch (e) {}
   }
@@ -1262,7 +1326,7 @@ function adjustPoolRead(subject, det, appraisedValue, county) {
   let arv = rawArv; const notes = [];
   if (adj0.some(x => x.r.amount !== x.a.amount)) notes.push('sqft/bed/bath-adjusted to this house');
   /* Round4 Hillside live $22,075: county appraised ~$3.1k (land/
-     partial record) geometric-reconciled $156k verified sales to
+     partial record) geometric-reconciled $156k selected anchors to
      distressed money and manufactured adjustedAmount at 0.15x
      AFTER the round3 ingest discard. County appraised is not
      market value: it may only nudge inside a sane band vs the
@@ -1274,7 +1338,7 @@ function adjustPoolRead(subject, det, appraisedValue, county) {
     appraised >= 0.25 * rawArv && appraised <= 1.5 * rawArv;
   if (appraised > 0 && !appraisedSane)
     notes.push('county appraised $' + Math.round(appraised).toLocaleString() +
-      ' outside sane band vs verified sales — not used, sale prices stand');
+      ' outside sane band vs selected anchors — not used, reported amounts stand');
   if (appraisedSane && appraised < arv) {
     arv = Math.max(Math.round(Math.sqrt(arv * appraised)), Math.round(rawArv * 0.65));
     notes.push('reconciled toward county appraised $' + Math.round(appraised).toLocaleString());
@@ -1282,7 +1346,7 @@ function adjustPoolRead(subject, det, appraisedValue, county) {
     arv = Math.min(Math.round(Math.sqrt(arv * appraised)), Math.round(rawArv * 1.15));
     notes.push('specs unavailable — reconciled toward county appraised $' + Math.round(appraised).toLocaleString() + ' (geometric, capped)');
   }
-  if (!notes.length) notes.push('IDENTICAL-POOL RISK — no differentiation input (subject specs/county appraised unavailable); raw verified pool anchor, may match other houses in this ZIP');
+  if (!notes.length) notes.push('IDENTICAL-POOL RISK — no differentiation input (subject specs/county appraised unavailable); raw pool anchor (sale unverified unless source record shown), may match other houses in this ZIP');
   const scale = rawArv > 0 ? arv / rawArv : 1;
   const adj = adj0.map(({a, r}) => {
     /* Round4: adjustedAmount manufactured here must obey the same
@@ -1293,7 +1357,7 @@ function adjustPoolRead(subject, det, appraisedValue, county) {
     const adjNotes = r.notes.concat(scale !== 1 ? ['county-appraised reconciliation'] : [])
       .concat(!specsKnown && !(appraised > 0) ? ['IDENTICAL-POOL RISK: no differentiation input'] : []);
     return Object.assign({}, a, { adjustedAmount, adjustmentNotes: adjNotes,
-      why: (a.why || 'verified sold comp') + ' \u2014 pool-adjusted to subject (' +
+      why: (a.why || 'selected anchor — reported amount, sale unverified unless source record shown') + ' \u2014 pool-adjusted to subject (' +
         (adjNotes.length ? adjNotes.join(', ') : notes.join('; ')) + ')' });
   });
   const amts = adj.map(a => a.adjustedAmount).sort((x, y) => x - y);
@@ -1303,7 +1367,7 @@ function adjustPoolRead(subject, det, appraisedValue, county) {
   return Object.assign({}, det, { arv, arvLow: amts[0], identicalPoolRisk: !specsKnown && !(appraised > 0), differentiationInput: specsKnown ? 'subject specs' : (appraisedSane ? 'county appraised' : null),
     arvHigh: amts[amts.length - 1], best3: adj, poolAdjusted: true,
     countyAppraisedValue: appraised || null,
-    basis: (det.basis || 'verified market pool') + ' \u2014 ' + notes.join('; ') +
+    basis: (det.basis || 'market pool anchors') + ' \u2014 ' + notes.join('; ') +
       ', LOW close-match, NOT stamped',
     verify: (det.verify || []).concat(['Pool read adjusted to this subject (' +
       notes.join('; ') + ') \u2014 not the raw ZIP anchor; LOW, NOT stamped, hand-check.']) });
@@ -1367,6 +1431,10 @@ async function headlineGet(event, subject) {
   return null;
 }
 async function headlineSet(event, subject, rec) {
+  /* B2 defense in depth: only a record that would pass
+     headlineTrusted on read-back (Troy edit, or exact3 claim with
+     evidence-complete anchors) is ever written as a headline. */
+  if (!headlineTrusted(rec)) return false;
   const store = compsCacheStore(event); if (!store || !rec || !(rec.arv > 0)) return false;
   let ok = false;
   for (const k of headlineKeys(subject)) {
@@ -1391,15 +1459,17 @@ function anchorSetQuality(subject, det) {
    non-rounded deterministic headline outranks a rounded
    marketing/prior number; a non-rounded prior still corrects a
    poisoned rounded headline ($80K). One headline, every surface. */
-/* Round6 verified deterministic seed: Brenda exact anchors verified
-   live Dec16-17 (2245 W43 $110,900 etc). Marketing/deal-room/saved-edit
+/* Round6 deterministic seed: Brenda anchors noted live Dec16-17
+   (2245 W43 $110,900 etc) — NO source sale records on file, so the
+   anchors are unverified context and the ARV is Screen, not
+   approved (0033 provenance audit). Marketing/deal-room/saved-edit
    rounded $110,000 poisoned every surface; seed outranks rounded
    headline/prior/room. Troy explicit edit still supersedes (caller). */
 const SEED_HEADLINES=[{match:/2224\s+(w|west)\s+44th/,city:/jacksonville/,arv:110900,range:{low:110900,est:110900,high:125000},
  anchors:[{address:'2245 W 43rd St, Jacksonville, FL 32209',amount:110900,date:'2026-05-15',beds:2,baths:1,sqft:868},
  {address:'3316 Marlo St, Jacksonville, FL 32209',amount:125000,date:'2026-09-16',beds:2,baths:1,sqft:854},
  {address:'1559 W 31st St, Jacksonville, FL 32209',amount:113000,date:'2026-02-11',beds:2,baths:1,sqft:759}],
- source:'verified deterministic exact headline (seeded exact anchors)'}];
+ source:'seeded headline — Dec 16-17 anchors, source sale records not on file (unverified); Screen ARV — Not Approved — supporting sale evidence unverified'}];
 function seedHeadline(subject){const a=String((subject&&subject.address)||subject||'').toLowerCase();
  const s=SEED_HEADLINES.find(x=>x.match.test(a)&&x.city.test(a));return s?Object.assign({},s,{seeded:true}):null;}
 /* Round11: pool-derived headlines (owned market-pool / widened
@@ -1411,14 +1481,81 @@ function seedHeadline(subject){const a=String((subject&&subject.address)||subjec
    adjusted every run; exact3/Troy-edit/deal-room headlines stand. */
 const TRUSTED_PROVENANCE = ['exact3','troy-edit','seed-exact3','documented-exact-supersede'];
 function trustedProvenance(p) { return TRUSTED_PROVENANCE.indexOf(String(p || '')) >= 0; }
+/* 0033 B2 legacy trust: pre-0033 'exact3' meant anchor QUALITY only
+   (exact bed/bath/sqft), never sale-evidence. A stored label —
+   provenance exact3/seed-exact3/documented-exact-supersede, the
+   exact3:true flag, or seeded-exact/documented source text — is
+   NEVER trusted alone anymore: the stored anchors are re-audited
+   and verified exact3 stands only when all 3 pass
+   auditSaleEvidence. Troy explicit edit is distinguishable
+   (provenance 'troy-edit' or its source stamp) and stands.
+   Untrusted legacy records are retained in the store untouched —
+   historical/unverified, they simply stop locking new results. */
+/* Distinct verified-selected recount: duplicates of one sale, the
+   subject itself, and any unverified selected row never count toward
+   a verified exact set (slice(0,3) used to hide a 4th unverified row
+   and 3 copies of one verified sale passed as an exact set). */
+function verifiedSelectedDistinct(anchors, subjectAddr) {
+  if (!Array.isArray(anchors)) return 0;
+  const subjKey = subjectAddr ? auditAddrKey(subjectAddr) : '';
+  const seen = new Set(); let n = 0;
+  anchors.forEach(a => {
+    if (!a || !a.address || !auditSaleEvidence(a).verified) return;
+    const k = auditAddrKey(a.address);
+    if (!k || k === subjKey || seen.has(k)) return;
+    seen.add(k); n++;
+  });
+  return n;
+}
+function distinctAnchors(anchors, subjectAddr) {
+  const subjKey = subjectAddr ? auditAddrKey(subjectAddr) : '';
+  const seen = new Set(), out = [];
+  (anchors || []).forEach(a => {
+    if (!a || !a.address) return;
+    const k = auditAddrKey(a.address);
+    if (!k || k === subjKey || seen.has(k)) return;
+    seen.add(k); out.push(a);
+  });
+  return out;
+}
+function exact3EvidenceComplete(anchors, subjectAddr) {
+  return Array.isArray(anchors) && anchors.length >= 3 &&
+    anchors.every(a => a && auditSaleEvidence(a).verified) &&
+    verifiedSelectedDistinct(anchors, subjectAddr) >= 3;
+}
+function isTroyEditRecord(rec) {
+  return !!rec && (rec.provenance === 'troy-edit' ||
+    /troy explicit edit/i.test(String(rec.source || '')));
+}
 function headlineTrusted(rec) {
-  /* P0: headline ONLY >=3 exact anchors or Troy explicit edit.
+  /* P0+B2: headline ONLY Troy explicit edit, or an exact3 claim
+     whose stored anchors re-pass the sale-evidence audit.
      Thin/pool/close-match/appraised/prior records never headline,
      whatever source text they carry. */
   if (!rec || !(rec.arv > 0)) return false;
-  if (rec.provenance) return trustedProvenance(rec.provenance);
-  if (rec.exact3 === true) return true;
-  return /troy explicit edit|seeded exact|documented exact supersede/i.test(String(rec.source || ''));
+  if (isTroyEditRecord(rec)) return true;
+  const claimsExact = trustedProvenance(rec.provenance) || rec.exact3 === true ||
+    /seeded exact|documented exact supersede/i.test(String(rec.source || ''));
+  if (!claimsExact) return false;
+  return exact3EvidenceComplete(rec.anchors, rec.subjectAddress || rec.subject || null);
+}
+/* A client/room provenance CLAIM is trusted only as Troy edit, or
+   exact3/documented-supersede WITH anchors that re-pass the audit
+   server-side. seed-exact3 is never a client claim — the 2224 seed
+   stands only via the server seedHeadline path, Screen-labeled. */
+function provenanceClaimTrusted(provenance, anchors, subjectAddr) {
+  if (provenance === 'troy-edit') return true;
+  if (provenance === 'exact3' || provenance === 'documented-exact-supersede')
+    return exact3EvidenceComplete(anchors, subjectAddr);
+  return false;
+}
+function historicalHeadline(rec) {
+  if (!rec || !(rec.arv > 0) || headlineTrusted(rec)) return null;
+  return { arv: Math.round(rec.arv), provenance: rec.provenance || null,
+    exact3: rec.exact3 === true, historical: true, unverified: true, trusted: false,
+    label: 'historical/unverified headline — retained for record, does not lock the current result',
+    source: rec.source || null, establishedAt: rec.establishedAt || null,
+    updatedAt: rec.updatedAt || null };
 }
 function isPoolDerivedHeadline(rec) {
   if (!rec || !(rec.arv > 0) || rec.exact3) return false;
@@ -1426,31 +1563,66 @@ function isPoolDerivedHeadline(rec) {
   const src = String(rec.source || rec.basis || '');
   return /market pool|owned fallback|pool-adjusted|widened close-match|county appraised value close-match/i.test(src);
 }
-function establishedFor(headlineRec, systemArv, room, subject, provenance) {
-  /* P0 provenance: systemArv/room prior trusted ONLY with exact3/
-     troy-edit provenance. Browser/contact/localStorage/pool/thin
-     priors are untrusted re-entry and are REJECTED here. */
+function establishedFor(headlineRec, systemArv, room, subject, provenance, systemAnchors) {
+  /* P0+B2 provenance: a stored headline locks only when
+     headlineTrusted re-audits its anchors (or Troy edit). A
+     client-asserted systemArvProvenance NEVER independently earns
+     server trust — exact3/documented claims must carry anchors
+     that re-pass auditSaleEvidence here, seed-exact3 claims are
+     dropped (seed stands only via seedHeadline, Screen-labeled),
+     troy-edit stands distinguishable. Browser/contact/
+     localStorage/pool/thin priors are untrusted re-entry. */
   const seed = seedHeadline(subject);
   if (seed && !(headlineRec && headlineTrusted(headlineRec) &&
-      /troy explicit edit/i.test(String(headlineRec.source || '')) &&
+      isTroyEditRecord(headlineRec) &&
       Math.round(headlineRec.arv) !== seed.arv)) return seed;
   if (headlineRec && headlineTrusted(headlineRec)) return headlineRec;
-  if (systemArv > 0 && trustedProvenance(provenance))
-    return { arv: Math.round(systemArv), provenance, source: 'provenance-tagged prior (' + provenance + ')' };
-  if (room && num(room.arv) > 0 && trustedProvenance(room.arvProvenance))
-    return { arv: Math.round(num(room.arv)), provenance: room.arvProvenance, source: 'deal-room provenance-tagged ARV' };
+  if (systemArv > 0 && provenanceClaimTrusted(provenance, systemAnchors, subject && subject.address))
+    return { arv: Math.round(systemArv), provenance,
+      anchors: provenance === 'troy-edit' ? (systemAnchors || []) : distinctAnchors(systemAnchors, subject && subject.address).slice(0, 3),
+      source: provenance === 'troy-edit' ? 'Troy explicit edit'
+        : 'evidence-verified exact3 prior (anchors re-audited server-side)' };
+  if (room && num(room.arv) > 0 &&
+      provenanceClaimTrusted(room.arvProvenance, room.anchors || room.best3, subject && subject.address))
+    return { arv: Math.round(num(room.arv)), provenance: room.arvProvenance,
+      anchors: distinctAnchors(room.anchors || room.best3 || [], subject && subject.address).slice(0, 3),
+      source: room.arvProvenance === 'troy-edit' ? 'Troy explicit edit'
+        : 'deal-room evidence-verified exact3 ARV (anchors re-audited server-side)' };
   return null;
 }
 function applyHeadlineLock(subject, det, established) {
   if (!det || !(det.arv > 0)) return det;
   const q = anchorSetQuality(subject, det);
   det.widened = q.widened; det.exactSet = q.exact3;
+  /* LEGACY-LOCK RELEASE (defense in depth at the lock itself, not
+     only in establishedFor): an established record locks ONLY as a
+     Troy explicit edit, the 2224 seed on its own subject (Screen),
+     or an exact3 claim whose anchors re-pass the sale-evidence audit
+     as >=3 distinct non-subject sales. A legacy/provenance-only/
+     historical record is retained marked historical/unverified and
+     RELEASED — it never holds the fresh result. */
+  const seedEst = seedHeadline(subject);
+  const seedEstablished = !!(established && seedEst &&
+    Math.round(established.arv) === seedEst.arv);
+  if (established && established.arv > 0 && !seedEstablished &&
+      !isTroyEditRecord(established) &&
+      !exact3EvidenceComplete(established.anchors, subject && subject.address)) {
+    det.historicalHeadline = historicalHeadline(established) || {
+      arv: Math.round(established.arv), provenance: established.provenance || null,
+      historical: true, unverified: true, trusted: false,
+      label: 'historical/unverified headline — retained for record, does not lock the current result',
+      source: established.source || null };
+    det.verify = (det.verify || []).concat(['Legacy headline $' +
+      Math.round(established.arv).toLocaleString() +
+      ' released: no Troy edit and its anchors do not re-pass the sale-evidence audit — historical/unverified, does not lock the current result.']);
+    established = null;
+  }
   if (!established || !(established.arv > 0)) {
     /* No headline yet: only a proven exact 3-anchor set stamps.
        Widened/thin/spec-unproven = screen-only, labeled. */
     if (!q.exact3 && !det.doNotStamp) {
       det.doNotStamp = true;
-      det.basis = (det.basis || 'verified anchors') + ' — screen-only (' +
+      det.basis = (det.basis || 'selected anchors') + ' — screen-only (' +
         (q.widened ? 'widened set' : !q.specsKnown ? 'subject bed/bath/sqft not proven exact' : 'not an exact close set') +
         '), NOT stamped; money stamps only on an exact 3-anchor close set';
       det.verify = (det.verify || []).concat(['Screen-only read — NOT stamped. Money stamps only on an exact 3-anchor close set (exact bed/bath, sqft ±20%, not widened).']);
@@ -1463,7 +1635,12 @@ function applyHeadlineLock(subject, det, established) {
   const estAddrs = new Set((established.anchors || []).map(a => streetKey(a.address)));
   const sameEvidence = estAddrs.size >= 3 && (det.best3 || []).length >= 3 &&
     det.best3.every(a => estAddrs.has(streetKey(a.address)));
-  if (q.exact3 && !det.thin && !det.doNotStamp && !sameEvidence) { /* P0: fresh exact3 is headline-grade; documented supersede, >2% move explained in verify */
+  /* Exact-spec quality alone never supersedes: the fresh set must
+     also be >=3 distinct evidence-verified non-subject sales. The
+     2224 seed (Screen) is never superseded by a comp set — only a
+     Troy explicit edit moves it (establishedFor). */
+  if (q.exact3 && !seedEstablished && !det.thin && !det.doNotStamp && !sameEvidence &&
+      exact3EvidenceComplete(det.best3, subject && subject.address)) { /* P0: fresh verified exact3 is headline-grade; documented supersede, >2% move explained in verify */
     det.supersededHeadline = { from: est, to: Math.round(det.arv),
       reason: 'fresh exact 3-anchor set supersedes established headline' + (change > 0.02 ? ' (move >2% — exact set documented)' : '') };
     det.verify = (det.verify || []).concat(['Headline superseded $' + est.toLocaleString() + ' -> $' +
@@ -1482,7 +1659,7 @@ function applyHeadlineLock(subject, det, established) {
   det.verify = (det.verify || []).concat(['Headline lock: established ARV $' + est.toLocaleString() +
     ' stands — fresh $' + det.freshArv.toLocaleString() + ' read did NOT supersede/stamp. Hand-check before offering; Troy edit or fresh exact 3-anchor set required to move the headline.']);
   det.best3 = (det.best3 || []).map(a => Object.assign({}, a,
-    { why: (a.why || 'verified sold comp') + ' — fresh set, did not supersede headline' }));
+    { why: (a.why || 'selected anchor — reported amount, sale unverified unless source record shown') + ' — fresh set, did not supersede headline' }));
   return det;
 }
 /* LISTING CACHE (Dec 15): listing line varied run to run (521
@@ -1609,7 +1786,561 @@ function anchorVerifyLine(best3) {
   return 'Anchors: ' + (best3 || []).map(a =>
     a.address + ' $' + Math.round(a.amount).toLocaleString()).join('; ') + '.';
 }
-function deterministicComps(subject, sales, priorArv) {
+/* 0033 CANONICAL AUDIT TRAIL: the live canonical path (this file)
+   never built selected/rejected evidence — only the disconnected
+   feed engines did, so Hillside/2224 showed "no audit trail" and
+   Expand All had no rejected section. Build it here from the exact
+   anchors/pool/dropped rows this response used. Honest only:
+   missing date/distance/similarity stays null (client labels it
+   unavailable); an anchor without verified sold-comp evidence in
+   this response is context-only rejected, NEVER a fake verified
+   selected sale. No ARV/MAO/LAO math reads this — display/audit
+   only, formulas and stamp gates untouched. */
+function auditAddrKey(addr) {
+  const n = normAddress(addr || '');
+  return [n.key, n.city, n.state, n.zip].filter(Boolean).join('|')
+    || String(addr || '').toLowerCase().trim();
+}
+function auditSimilarity(subject, r) {
+  if (!subject || !r) return null;
+  const bits = [];
+  if (subject.beds != null && r.beds != null)
+    bits.push(Number(r.beds) === Number(subject.beds) ? 'exact beds' : 'beds ' + r.beds + ' vs subject ' + subject.beds);
+  if (subject.baths != null && r.baths != null)
+    bits.push(Number(r.baths) === Number(subject.baths) ? 'exact baths' : 'baths ' + r.baths + ' vs subject ' + subject.baths);
+  if (subject.sqft > 0 && r.sqft > 0)
+    bits.push('sqft ' + Number(r.sqft).toLocaleString() + ' vs subject ' + Number(subject.sqft).toLocaleString()
+      + ' (' + Math.round(Math.abs(r.sqft - subject.sqft) / subject.sqft * 100) + '% diff)');
+  if (r.distance != null) bits.push(Number(r.distance).toFixed(2) + ' mi');
+  return bits.length ? bits.join(' · ') : null;
+}
+/* EVIDENCE INTEGRITY (0033 review): a date, a source NAME, beds,
+   baths and sqft do NOT prove a verified sale. Verified selected
+   requires ALL of: property identity (address), actual sold status
+   on the record, actual reported sale price > 0, and an identifiable
+   source record (named non-generic source PLUS a record reference —
+   sourceUrl / sourceRecordId / recordId / parcel / APN / MLS id /
+   deed ref). Sale date is shown when available and must not be in
+   the future; missing date is labeled unavailable, never invented.
+   A 'fed-sale' flag or 'verified sold comp' why-text alone is NOT
+   evidence (toBest stamps both on any pool row, seed anchors
+   included). Anything short of the rule is Unverified / Context
+   only / Needs verification and never counts verified selected. */
+const AUDIT_GENERIC_SOURCES = /^(verified feed|gemini live search|canonical.*|seed.*|feed|source|source not recorded|not recorded|unavailable|missing|unknown|n\/a)$/i;
+function auditSaleEvidence(r) {
+  r = r || {};
+  const missing = [];
+  if (!r.address) missing.push('property identity');
+  if (!(num(r.amount) > 0)) missing.push('reported sale price');
+  const status = String(r.soldStatus || r.saleStatus || r.listingStatus || r.status || '').toLowerCase();
+  const sold = r.sold === true || /^(sold|closed|sale closed|recorded sale)$/.test(status);
+  if (!sold) missing.push('actual sold status');
+  const sourceName = r.source && !AUDIT_GENERIC_SOURCES.test(String(r.source).trim())
+    ? String(r.source).trim() : null;
+  const sourceRef = r.sourceRef || r.sourceRecordId || r.recordId || r.parcel || r.apn
+    || r.mlsId || r.mlsNumber || r.deedRef || r.sourceUrl || null;
+  if (!sourceName) missing.push('identifiable source name');
+  if (!sourceRef) missing.push('source record/reference');
+  let date = r.date ? String(r.date).slice(0, 10) : null;
+  if (date && !(Date.parse(date + 'T12:00:00Z') <= Date.now() + 864e5)) {
+    missing.push('valid sale date (record date is future/invalid)'); date = null;
+  }
+  return { verified: missing.length === 0, missing, soldStatus: sold ? 'sold' : (status || null),
+    sourceName, sourceRef: sourceRef ? String(sourceRef) : null, date };
+}
+
+/* Dec 20 NATIONAL SELECTION TRANSPARENCY (explanation only).
+   Audit finding: canonical selection scores distance, recency,
+   living area and bed/bath (COMP_TIERS + anchorWeight), screens
+   distressed condition text and a low-$/sqft tail, and exact
+   bed/bath ranks first. Subdivision/neighborhood, year built, lot,
+   property type/style and renovation condition are NOT scored by
+   this engine, and cleanSale used to drop them at ingest, so the
+   audit trail could not even show them. The helpers below surface
+   every factor per comp (match/differs/missing + whether selection
+   actually scored it), classify evidence so listings / estimates /
+   seeds / unverified rows can never read as verified SOLD, and
+   explain insufficiency + market context nationally (city/state/ZIP
+   from the address itself; rural/urban is never inferred from ZIP;
+   no Jacksonville or any-market assumption). NOTHING here feeds
+   ARV/MAO/LAO, tiers, weights, thresholds or selection order. */
+function compEvidenceClass(r) {
+  r = r || {};
+  if (auditSaleEvidence(r).verified) return 'verified-sold';
+  const status = String(r.soldStatus || r.saleStatus || r.listingStatus || r.status || '').toLowerCase();
+  const kind = String(r.valueKind || r.recordType || r.amountKind || r.kind || '').toLowerCase();
+  const src = String(r.source || '').toLowerCase();
+  if (/^(active|pending|listed|for sale|forsale|coming soon)$/.test(status) || /listing|for-sale|active-listing/.test(kind))
+    return 'listing';
+  if (/estimate|zestimate|appraised|avm|valuation/.test(kind) || /estimate|zestimate|appraised/.test(status)
+      || /zestimate|automated valuation/.test(src)) return 'estimate';
+  if (/seed/.test(kind) || /seed/.test(src)) return 'seed';
+  return 'unverified';
+}
+const COMP_EVIDENCE_LABEL = {
+  'verified-sold': 'Verified SOLD comp',
+  listing: 'Listing — not a sold comp, never a verified-sale substitute',
+  estimate: 'Estimate/appraised value — not a sale, never a verified-sale substitute',
+  seed: 'Seed/headline anchor — source sale record not on file, never a verified-sale substitute',
+  unverified: 'Unverified — needs verification, never a verified-sale substitute',
+};
+function compFactorBreakdown(subject, r, poolMedianPpsf) {
+  subject = subject || {}; r = r || {};
+  const F = [];
+  const add = (factor, status, subj, comp, detail, scored, scoringNote) =>
+    F.push({ factor, status, subject: subj != null ? subj : null, comp: comp != null ? comp : null,
+      detail, scoredInSelection: !!scored, scoringNote });
+  const txt = (v) => (v != null && String(v).trim() !== '') ? String(v).trim() : null;
+  const sameTxt = (a, b) => a && b && a.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    === b.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  /* subdivision / neighborhood — shown, NOT scored (gap, labeled) */
+  const sSub = txt(subject.subdivision) || txt(subject.neighborhood);
+  const cSub = txt(r.subdivision) || txt(r.neighborhood);
+  add('subdivision/neighborhood',
+    !sSub || !cSub ? 'missing' : (sameTxt(sSub, cSub) ? 'match' : 'differs'), sSub, cSub,
+    !cSub ? 'missing — subdivision/neighborhood not on comp record'
+      : !sSub ? 'missing — subdivision/neighborhood not on subject record'
+      : sameTxt(sSub, cSub) ? 'same subdivision/neighborhood as subject'
+      : 'different subdivision/neighborhood (' + cSub + ' vs subject ' + sSub + ')',
+    false, 'not scored by canonical selection — distance/ZIP tiers are the location screen; shown so a cross-neighborhood comp is visible');
+  /* distance — scored (tier cap + weight) */
+  const dist = num(r.distance);
+  add('distance', dist == null ? 'missing' : (dist <= 0.5 ? 'close' : dist <= 1 ? 'close' : dist <= 3 ? 'differs' : 'differs'),
+    null, dist,
+    dist == null ? 'missing — distance not on comp record (tier screen cannot verify proximity)'
+      : dist.toFixed(2) + ' mi from subject' + (dist <= 0.5 ? ' (inside T0 0.5mi)' : dist <= 1 ? ' (inside T1 1mi)'
+        : dist <= 3 ? ' (widened-tier distance)' : ' (outside T3 3mi — widened/context only)'),
+    true, 'scored: COMP_TIERS distance caps + anchorWeight 1/(1+mi)');
+  /* recency — scored (tier months + weight) */
+  const tm = r.date ? Date.parse(r.date) : NaN;
+  const months = isFinite(tm) ? Math.max(0, (Date.now() - tm) / (30.44 * 864e5)) : null;
+  add('recency', months == null ? 'missing' : (months <= 6 ? 'close' : months <= 12 ? 'close' : 'differs'),
+    null, r.date ? String(r.date).slice(0, 10) : null,
+    months == null ? 'missing — sold date not on comp record (recency unverified)'
+      : 'sold ' + String(r.date).slice(0, 10) + ' (~' + (Math.round(months * 10) / 10) + ' mo ago)'
+        + (months <= 6 ? ' (inside T0 6mo)' : months <= 12 ? ' (inside T1/T2 12mo)' : ' (widened-time tier)'),
+    true, 'scored: COMP_TIERS month caps + anchorWeight age decay');
+  /* living area — scored (GLA tolerance + weight) */
+  const sSf = num(subject.sqft), cSf = num(r.sqft);
+  const sfPct = (sSf > 0 && cSf > 0) ? Math.round(Math.abs(cSf - sSf) / sSf * 100) : null;
+  add('living area (sqft)', sfPct == null ? 'missing' : (sfPct <= 15 ? 'close' : sfPct <= 20 ? 'close' : 'differs'),
+    sSf, cSf,
+    cSf == null ? 'missing — living sqft not on comp record'
+      : sSf == null ? 'missing — living sqft not on subject record'
+      : cSf.toLocaleString() + ' vs subject ' + sSf.toLocaleString() + ' sqft (' + sfPct + '% diff'
+        + (sfPct <= 15 ? ', inside T0 GLA ±15%' : sfPct <= 20 ? ', inside T1 GLA ±20%' : ', outside T1 GLA ±20%') + ')',
+    true, 'scored: COMP_TIERS GLA tolerance + anchorWeight GLA closeness');
+  /* beds / baths — scored (exact-first + tier tolerance + weight) */
+  for (const leg of ['beds', 'baths']) {
+    const sv = num(subject[leg]), cv = num(r[leg]);
+    add(leg, (sv == null || cv == null) ? 'missing' : (Number(cv) === Number(sv) ? 'match' : 'differs'), sv, cv,
+      cv == null ? 'missing — ' + leg + ' not on comp record'
+        : sv == null ? 'missing — ' + leg + ' not on subject record'
+        : Number(cv) === Number(sv) ? 'exact ' + leg + ' match (' + cv + ')'
+        : leg + ' ' + cv + ' vs subject ' + sv,
+      true, 'scored: exact bed/bath ranks first, COMP_TIERS bed/bath tolerance, anchorWeight');
+  }
+  /* year built — shown, NOT scored */
+  const sYr = num(subject.yearBuilt), cYr = num(r.yearBuilt != null ? r.yearBuilt : r.year_built);
+  add('year built', (sYr == null || cYr == null) ? 'missing' : (sYr === cYr ? 'match' : 'reported'), sYr, cYr,
+    cYr == null ? 'missing — year built not on comp record'
+      : sYr == null ? 'missing — year built not on subject record (comp built ' + cYr + ')'
+      : 'built ' + cYr + ' vs subject ' + sYr + ' (' + Math.abs(cYr - sYr) + ' yr difference)',
+    false, 'not scored by canonical selection — shown for age/era compatibility review');
+  /* lot — shown, NOT scored */
+  const lotOf = (x) => num(x.lotSizeSqft != null ? x.lotSizeSqft : (x.lotSqft != null ? x.lotSqft : x.lotSize))
+    || (num(x.lotAcres != null ? x.lotAcres : x.acres) != null
+      ? Math.round(num(x.lotAcres != null ? x.lotAcres : x.acres) * 43560) : null);
+  const sLot = lotOf(subject), cLot = lotOf(r);
+  add('lot size', (sLot == null || cLot == null) ? 'missing' : (sLot === cLot ? 'match' : 'reported'), sLot, cLot,
+    cLot == null ? 'missing — lot size not on comp record'
+      : sLot == null ? 'missing — lot size not on subject record (comp lot ' + cLot.toLocaleString() + ' sqft)'
+      : 'lot ' + cLot.toLocaleString() + ' vs subject ' + sLot.toLocaleString() + ' sqft ('
+        + Math.round(Math.abs(cLot - sLot) / sLot * 100) + '% diff)',
+    false, 'not scored by canonical selection — shown for lot compatibility review (condo/small-lot vs acreage visible)');
+  /* property type / style — shown, NOT scored here (subject gate labels type) */
+  const sType = txt(subject.propertyType), cType = txt(r.propertyType);
+  const sStyle = txt(subject.style), cStyle = txt(r.style);
+  add('property type/style',
+    (!sType || !cType) ? 'missing' : (sameTxt(sType, cType) ? 'match' : 'differs'),
+    sType ? sType + (sStyle ? ' / ' + sStyle : '') : null,
+    cType ? cType + (cStyle ? ' / ' + cStyle : '') : null,
+    !cType ? 'missing — property type not on comp record (type compatibility unverified)'
+      : !sType ? 'missing — property type not on subject record (comp: ' + cType + ')'
+      : sameTxt(sType, cType) ? 'same property type (' + cType + ')' + (cStyle ? ', style ' + cStyle : ', style not on record')
+      : 'different property type (' + cType + ' vs subject ' + sType + ') — verify same-type pricing',
+    false, 'not scored by canonical selection — subject-verification gate labels subject type; shown so condo/multi/manufactured mismatches are visible');
+  /* condition / renovation — distress text screened, reno level not scored */
+  const cCond = txt(r.conditionText) || txt(r.condition)
+    || (r.renovated === true ? 'renovated' : r.renovated === false ? 'not renovated' : null);
+  const sCond = txt(subject.conditionText) || txt(subject.condition);
+  add('condition/renovation', !cCond ? 'missing' : 'reported', sCond, cCond,
+    !cCond ? 'missing — condition/renovation not on comp record (renovated-retail status unverified from this record)'
+      : 'comp condition: ' + cCond + (sCond ? ' vs subject condition: ' + sCond : ' (subject condition not on record)'),
+    false, 'renovation level not scored; distressed/fixer/as-is condition text is screened out of anchors by tierAnchors');
+  /* price / $sqft — low-tail screen only, not a weight */
+  const amt = num(r.amount), ppsf = (amt > 0 && cSf > 0) ? Math.round(amt / cSf * 100) / 100 : null;
+  const med = num(poolMedianPpsf);
+  add('price/$sqft', ppsf == null ? 'missing' : 'reported', med, ppsf,
+    ppsf == null ? 'missing — $/sqft cannot be computed (amount or living sqft not on record)'
+      : '$' + ppsf.toLocaleString() + '/sqft' + (med > 0
+        ? ' vs evaluated-pool median $' + Math.round(med).toLocaleString() + '/sqft ('
+          + Math.round(ppsf / med * 100) + '% of median' + (ppsf < 0.5 * med ? ' — below the 0.5x low-outlier screen' : '') + ')'
+        : ' (pool median $/sqft unavailable)'),
+    false, 'not a similarity weight; only the existing low-outlier screen (<0.5x pool median $/sqft) and retail-cluster guard use price level');
+  /* evidence — genuine SOLD priority, stated per comp */
+  const cls = compEvidenceClass(r), ev = auditSaleEvidence(r);
+  add('evidence (sold status)', cls === 'verified-sold' ? 'match' : 'differs', 'verified SOLD', cls,
+    COMP_EVIDENCE_LABEL[cls] + (ev.verified ? '' : ' — missing: ' + ev.missing.join(', ')),
+    false, 'evidence gate: only verified-sold counts as a verified selected comp; listings/estimates/seeds/unverified never substitute');
+  return F;
+}
+function compMissingFactors(subject, r, poolMedianPpsf) {
+  return compFactorBreakdown(subject, r, poolMedianPpsf)
+    .filter(f => f.status === 'missing').map(f => f.factor + ' — missing');
+}
+function compMarketContext(subject, pool, det) {
+  subject = subject || {}; pool = Array.isArray(pool) ? pool : []; det = det || {};
+  const n = normAddress(subject.address || '');
+  const byClass = { 'verified-sold': 0, listing: 0, estimate: 0, seed: 0, unverified: 0 };
+  const distBand = { within05mi: 0, within1mi: 0, within3mi: 0, over3mi: 0, unknown: 0 };
+  const recBand = { within6mo: 0, within12mo: 0, within24mo: 0, over24mo: 0, unknown: 0 };
+  const factorPresent = {};
+  pool.forEach(r => {
+    if (!r) return;
+    byClass[compEvidenceClass(r)]++;
+    const d = num(r.distance);
+    if (d == null) distBand.unknown++; else if (d <= 0.5) distBand.within05mi++;
+    else if (d <= 1) distBand.within1mi++; else if (d <= 3) distBand.within3mi++; else distBand.over3mi++;
+    const tm = r.date ? Date.parse(r.date) : NaN;
+    if (!isFinite(tm)) recBand.unknown++;
+    else { const mo = (Date.now() - tm) / (30.44 * 864e5);
+      if (mo <= 6) recBand.within6mo++; else if (mo <= 12) recBand.within12mo++;
+      else if (mo <= 24) recBand.within24mo++; else recBand.over24mo++; }
+    compFactorBreakdown(subject, r).forEach(f => {
+      if (f.status !== 'missing') factorPresent[f.factor] = (factorPresent[f.factor] || 0) + 1; });
+  });
+  const factorCoverage = {};
+  compFactorBreakdown(subject, {}).forEach(f => {
+    factorCoverage[f.factor] = { presentInPool: factorPresent[f.factor] || 0, poolSize: pool.length,
+      scoredInSelection: f.scoredInSelection }; });
+  const cleanPpsf = pool.filter(r => r && !r.excluded && !r.distressed && num(r.sqft) > 0 && num(r.amount) > 0)
+    .map(r => r.amount / r.sqft);
+  const density = txtDensity(subject);
+  function txtDensity(x) { const v = x.marketDensity || x.density || x.ruralUrban;
+    return (v != null && String(v).trim() !== '') ? String(v).trim().slice(0, 40) : null; }
+  return {
+    version: 'comp-market-context-v1-dec20',
+    city: n.city || null, state: n.state ? n.state.toUpperCase() : null, zip: n.zip || null,
+    county: subject.county || null,
+    marketNote: 'national engine — city/state/ZIP read from this address; locked tiers are the same in every market, widening is labeled, no single-market (e.g. Jacksonville) assumption',
+    density: density || 'unknown — rural/urban density not on record and never inferred from ZIP; distance/recency bands below are the spacing evidence',
+    poolSize: pool.length,
+    evidenceCounts: byClass,
+    distressedOrExcludedInPool: pool.filter(r => r && (r.distressed || r.excluded)).length,
+    distanceBands: distBand, recencyBands: recBand,
+    medianPpsfCleanPool: cleanPpsf.length ? Math.round(medianNum(cleanPpsf)) : null,
+    factorCoverage,
+    dataAvailability: byClass['verified-sold'] >= 3
+      ? 'verified-sold evidence present in evaluated pool (>=3)'
+      : 'insufficient verified-sold evidence in evaluated pool (' + byClass['verified-sold']
+        + ' verified-sold of ' + pool.length + ' evaluated) — listings/estimates/seeds/unverified do not fill this gap',
+    tierLabel: det.tierLabel || null,
+  };
+}
+function compSelectionExplanation(subject, det, pool, verifiedSelectedCount) {
+  det = det || {};
+  const anchors = Array.isArray(det.best3) ? det.best3 : [];
+  const verified = verifiedSelectedCount != null ? verifiedSelectedCount
+    : verifiedSelectedDistinct(anchors, subject && subject.address);
+  const ctx = compMarketContext(subject, pool && pool.length ? pool : anchors, det);
+  const reasons = [];
+  if (verified < 3) reasons.push('only ' + verified + ' verified SOLD selected comp(s) — 3 verified-sold anchors are required for a verified exact set; listings/estimates/seeds/unverified never substitute');
+  if (anchors.length < 3) reasons.push('only ' + anchors.length + ' selected anchor(s) in the evaluated pool — thin data for this market/property type');
+  if (det.thin) reasons.push('read is thin/close-match (widened or fewer than 3 exact anchors) — LOW confidence, not stamped');
+  if (det.doNotStamp) reasons.push('not stampable under the locked gates — screen read only');
+  if (ctx.evidenceCounts.listing > 0) reasons.push(ctx.evidenceCounts.listing + ' listing record(s) in evaluated pool — context only, not sold evidence');
+  if (ctx.evidenceCounts.estimate > 0) reasons.push(ctx.evidenceCounts.estimate + ' estimate/appraised record(s) in evaluated pool — context only, not sold evidence');
+  if (ctx.evidenceCounts.seed > 0) reasons.push(ctx.evidenceCounts.seed + ' seed/headline anchor(s) in evaluated pool — source sale record not on file, not verified');
+  const sparseFactors = Object.keys(ctx.factorCoverage)
+    .filter(k => ctx.poolSize > 0 && ctx.factorCoverage[k].presentInPool === 0);
+  if (sparseFactors.length) reasons.push('factor data unavailable in evaluated pool: ' + sparseFactors.join(', ')
+    + ' — labeled missing per comp, never invented');
+  return {
+    version: 'comp-selection-explanation-v1-dec20',
+    evidencePriority: 'genuine verified SOLD first — only a record with sold status + reported price + identifiable source record counts as verified selected; listings, estimates/appraised values, seeds and unverified rows are context only and never substitute for verified sold evidence',
+    selectedAnchorCount: anchors.length,
+    verifiedSelectedCount: verified,
+    insufficient: verified < 3 || anchors.length < 3 || !!det.thin,
+    insufficientReasons: reasons,
+    scoredFactors: ['distance', 'recency', 'living area (sqft)', 'beds', 'baths'],
+    screenedFactors: ['condition/renovation (distressed/fixer text screened out)', 'price/$sqft (low-outlier + retail-cluster screens only)'],
+    unscoredFactorsShownForReview: ['subdivision/neighborhood', 'year built', 'lot size', 'property type/style', 'condition/renovation level'],
+    marketContext: ctx,
+    note: 'explanation only — formulas, tier thresholds, weights, selection outcome and goldens unchanged',
+  };
+}
+function auditRow(subject, r, disposition, reason, effect, classification, evaluated, poolMedianPpsf) {
+  r = r || {};
+  const ev = auditSaleEvidence(r);
+  return { id: auditAddrKey(r.address), address: r.address || null, disposition, classification,
+    amount: num(r.amount) != null ? Math.round(num(r.amount)) : null,
+    adjustedAmount: num(r.adjustedAmount) != null ? Math.round(num(r.adjustedAmount)) : null,
+    date: ev.date,
+    distance: num(r.distance) != null ? Math.round(num(r.distance) * 100) / 100 : null,
+    beds: num(r.beds), baths: num(r.baths), sqft: num(r.sqft),
+    propertyType: r.propertyType || null, units: num(r.units),
+    subdivision: r.subdivision || null, neighborhood: r.neighborhood || null,
+    yearBuilt: num(r.yearBuilt != null ? r.yearBuilt : r.year_built),
+    lotSizeSqft: num(r.lotSizeSqft != null ? r.lotSizeSqft : (r.lotSqft != null ? r.lotSqft : r.lotSize)),
+    lotAcres: num(r.lotAcres != null ? r.lotAcres : r.acres),
+    style: r.style || null,
+    condition: r.conditionText || r.condition || null,
+    renovated: r.renovated === true ? true : (r.renovated === false ? false : null),
+    pricePerSqft: (num(r.amount) > 0 && num(r.sqft) > 0) ? Math.round(num(r.amount) / num(r.sqft) * 100) / 100 : null,
+    evidenceClass: compEvidenceClass(r),
+    evidenceLabel: COMP_EVIDENCE_LABEL[compEvidenceClass(r)],
+    factorBreakdown: compFactorBreakdown(subject, r, poolMedianPpsf),
+    missingFactors: compMissingFactors(subject, r, poolMedianPpsf),
+    source: ev.sourceName, sourceUrl: r.sourceUrl || '', sourceRef: ev.sourceRef,
+    soldStatus: ev.soldStatus,
+    verificationStatus: ev.verified ? 'Verified sold comp' : 'Unverified — needs verification',
+    verificationMissing: ev.missing,
+    evaluated: evaluated !== false,
+    evidenceBasis: ev.verified ? 'verified evidence' : 'incomplete record',
+    similarity: auditSimilarity(subject, r),
+    reason: reason || null, effectOnArv: effect || null };
+}
+function canonicalAuditTrail(subject, det, pool, dropped) {
+  subject = subject || {}; det = det || {};
+  const anchors = Array.isArray(det.best3) ? det.best3 : [];
+  const arv = num(det.arv);
+  const anchorKeys = new Set(anchors.map(a => auditAddrKey(a && a.address)));
+  const selected = [], rejected = [], seenSel = new Set(), seenRej = new Set();
+  /* Dec 20 transparency: evaluated pool = fed pool + anchors not in
+     it (seed/headline anchors), for market context / $/sqft median. */
+  const evaluatedPool = (pool || []).filter(r => r && r.address).slice();
+  const poolKeys = new Set(evaluatedPool.map(r => auditAddrKey(r.address)));
+  anchors.forEach(a => { if (a && a.address && !poolKeys.has(auditAddrKey(a.address))) evaluatedPool.push(a); });
+  const poolMedianPpsf = medianNum(evaluatedPool
+    .filter(r => !r.excluded && !r.distressed && num(r.sqft) > 0 && num(r.amount) > 0)
+    .map(r => r.amount / r.sqft)) || null;
+  const pushRej = (row) => {
+    if (!row.address || seenRej.has(row.id) || seenSel.has(row.id)) return;
+    seenRej.add(row.id); rejected.push(row);
+  };
+  anchors.forEach(a => {
+    if (!a || !a.address) return;
+    const k = auditAddrKey(a.address);
+    if (seenSel.has(k) || seenRej.has(k)) return;
+    const why = String(a.why || '');
+    const ev = auditSaleEvidence(a);
+    const isSubject = !!(subject.address && auditAddrKey(a.address) === auditAddrKey(subject.address));
+    const contextOnly = isSubject || !ev.verified || /context only/i.test(why);
+    if (contextOnly) {
+      pushRej(auditRow(subject, a, 'rejected',
+        isSubject ? 'subject itself — cannot anchor or count as a verified selected comp'
+        : 'Unverified — context only, needs verification: missing ' + ev.missing.join(', ')
+          + '. Date/source-name/beds/baths/sqft alone do not prove a verified sale'
+          + (why ? ' (engine note: ' + why + ')' : ''),
+        'not counted as a verified selected sold comp; this label does not change canonical screen ARV math'
+          + (arv ? ' (screen ARV $' + Math.round(arv).toLocaleString() + ' unchanged, not approved by this audit)' : ''),
+        COMP_EVIDENCE_LABEL[compEvidenceClass(a)] + ' — context only / needs verification (not a verified selected sale)', true, poolMedianPpsf));
+      return;
+    }
+    seenSel.add(k);
+    selected.push(auditRow(subject, a, 'selected',
+      why || 'selected — verified sold status, reported price and source record on file',
+      (/did not supersede/i.test(why)
+        ? 'verified anchor in the fresh set; headline ARV' + (arv ? ' $' + Math.round(arv).toLocaleString() : '')
+          + ' stands — fresh reconciliation did not supersede, no change to headline math'
+        : 'in the canonical anchor set pricing ARV' + (arv ? ' $' + Math.round(arv).toLocaleString() : '')
+          + ' via weighted-p40 reconciliation')
+        + (a.adjustedAmount != null ? '; adjusted $' + Math.round(a.adjustedAmount).toLocaleString() : ''),
+      det.stampable ? 'Verified sold comp — selected' : 'Verified sold comp — screen-only read (not approved)', true, poolMedianPpsf));
+  });
+  (pool || []).forEach(r => {
+    if (!r || !r.address || anchorKeys.has(auditAddrKey(r.address))) return;
+    let reason;
+    if (subject.address && exactAddressMatch(r.address, subject.address))
+      reason = 'subject itself — cannot anchor';
+    else if (r.distressed)
+      reason = 'distressed/context sale — never anchors ARV' + (r.note ? ': ' + r.note : '');
+    else if (r.excluded)
+      reason = 'adjudicated excluded/context — cannot anchor' + (r.note ? ': ' + r.note : '');
+    else if (r.note || r.reason)
+      reason = 'not selected — ' + (r.note || r.reason);
+    else {
+      const bits = [];
+      if (subject.beds != null && r.beds != null && Number(r.beds) !== Number(subject.beds))
+        bits.push('beds ' + r.beds + ' vs subject ' + subject.beds);
+      if (subject.baths != null && r.baths != null && Number(r.baths) !== Number(subject.baths))
+        bits.push('baths ' + r.baths + ' vs subject ' + subject.baths);
+      if (subject.sqft > 0 && r.sqft > 0 && Math.abs(r.sqft - subject.sqft) > 0.2 * subject.sqft)
+        bits.push('sqft ' + Number(r.sqft).toLocaleString() + ' vs subject ' + Number(subject.sqft).toLocaleString() + ' (outside ±20%)');
+      if (!r.date) bits.push('sold date unavailable — recency unverified');
+      else if (Date.now() - Date.parse(r.date) > 24 * 30.44 * 864e5) bits.push('sold ' + String(r.date).slice(0, 10) + ' — stale for the locked tier');
+      if (r.distance != null && Number(r.distance) > 5) bits.push(Number(r.distance).toFixed(2) + ' mi — outside the locked tier');
+      reason = 'not selected — ' + (bits.length ? bits.join('; ')
+        : 'ranked below the selected canonical anchors / outside the locked tier for this read');
+    }
+    const evCls = compEvidenceClass(r);
+    if (evCls === 'listing' || evCls === 'estimate' || evCls === 'seed')
+      reason = COMP_EVIDENCE_LABEL[evCls] + ' — ' + reason;
+    pushRej(auditRow(subject, r, 'rejected', reason,
+      'excluded from ARV math — context/rejected only',
+      evCls === 'verified-sold' ? 'rejected/excluded — verified sold, not selected'
+        : COMP_EVIDENCE_LABEL[evCls] + ' (rejected/excluded)', true, poolMedianPpsf));
+  });
+  (det.excluded || []).forEach(x => {
+    if (x && x.address) pushRej(auditRow(subject, x, 'rejected',
+      x.reason || 'excluded by the canonical read',
+      'excluded from ARV math — context/rejected only',
+      compEvidenceClass(x) === 'verified-sold' ? 'rejected/excluded — verified sold, not selected'
+        : COMP_EVIDENCE_LABEL[compEvidenceClass(x)] + ' (rejected/excluded)', true, poolMedianPpsf));
+  });
+  (dropped || []).forEach(dstr => {
+    const s = String(dstr || '');
+    const m = s.match(/^(.*?)\s*\((.*)\)\s*$/);
+    const addr = m ? m[1] : s, rsn = m ? m[2] : s;
+    if (addr) pushRej(auditRow(subject, { address: addr }, 'rejected',
+      'anchor rejected: ' + rsn,
+      'excluded from ARV math — context/rejected only', 'rejected/excluded', true, poolMedianPpsf));
+  });
+  const selectionExplanation = compSelectionExplanation(subject, det, evaluatedPool, selected.length);
+  return { version: 'comp-audit-trail-v2-canonical-0033', at: new Date().toISOString(),
+    subject: subject.address || null, propertyId: auditAddrKey(subject.address),
+    source: 'canonical gemini-comps (no Realie/data-api)',
+    arv: arv ? Math.round(arv) : null, selected, rejected,
+    marketContext: selectionExplanation.marketContext,
+    selectionExplanation,
+    insufficient: selectionExplanation.insufficient,
+    insufficientReasons: selectionExplanation.insufficientReasons,
+    counts: { selected: selected.length, verifiedSelected: selected.length, rejected: rejected.length } };
+}
+
+/* Task B factor transparency plumbing: cached / headline / seed /
+   pool / Gemini-read payloads can carry best3 or audit rows built
+   before factorBreakdown existed (or by a path that never attached
+   it). Backfill the 12-factor explanation on serve from the row's
+   own fields — explanation only, selection/math/goldens untouched.
+   Rows already carrying a full breakdown are left byte-identical. */
+function attachFactorBreakdowns(payload, subject, pool) {
+  if (!payload || typeof payload !== 'object') return payload;
+  const subj = {};
+  [payload.subject || {}, subject || {}].forEach(src => {
+    Object.keys(src).forEach(k => { if (src[k] != null && src[k] !== '') subj[k] = src[k]; });
+  });
+  if (!subj.address && payload.auditTrail && payload.auditTrail.subject)
+    subj.address = payload.auditTrail.subject;
+  const poolRows = (Array.isArray(pool) && pool.length) ? pool
+    : [].concat(payload.anchorPool || [], payload.best3 || [],
+        (payload.auditTrail && payload.auditTrail.selected) || [],
+        (payload.auditTrail && payload.auditTrail.rejected) || []);
+  const poolMedianPpsf = medianNum(poolRows
+    .filter(r => r && !r.excluded && !r.distressed && num(r.sqft) > 0 && num(r.amount) > 0)
+    .map(r => r.amount / r.sqft)) || null;
+  const fill = (r) => {
+    if (!r || typeof r !== 'object' || !r.address) return;
+    if (!Array.isArray(r.factorBreakdown) || r.factorBreakdown.length < 12)
+      r.factorBreakdown = compFactorBreakdown(subj, r, poolMedianPpsf);
+    if (!Array.isArray(r.missingFactors))
+      r.missingFactors = r.factorBreakdown.filter(f => f.status === 'missing')
+        .map(f => f.factor + ' — missing');
+    if (!r.evidenceClass) r.evidenceClass = compEvidenceClass(r);
+    if (!r.evidenceLabel) r.evidenceLabel = COMP_EVIDENCE_LABEL[r.evidenceClass];
+  };
+  (payload.best3 || []).forEach(fill);
+  (payload.anchorPool || []).forEach(fill);
+  if (payload.auditTrail) {
+    (payload.auditTrail.selected || []).forEach(fill);
+    (payload.auditTrail.rejected || []).forEach(fill);
+  }
+  return payload;
+}
+function ensureCanonicalAudit(payload, subject, pool, dropped) {
+  if (!payload || payload.status !== 'ok') return payload;
+  const a = payload.auditTrail;
+  const subjAddr = (subject && subject.address) || (payload.subject && payload.subject.address) || '';
+  /* Saved/cached trail for a DIFFERENT house never serves as this
+     house's current audit — rebuild honestly from this payload. */
+  const trailSubjectMismatch = !!(a && a.subject && subjAddr &&
+    auditAddrKey(a.subject) !== auditAddrKey(subjAddr));
+  if (a && !trailSubjectMismatch && Array.isArray(a.selected) && Array.isArray(a.rejected)) {
+    /* Re-verify saved trails under the strict rule: a pre-review
+       selected row without sold-status/source-record evidence is
+       downgraded, never carried as verified. */
+    const stillVerified = [], downgraded = [], seenSelKeys = new Set();
+    const subjKey = subjAddr ? auditAddrKey(subjAddr) : '';
+    a.selected.forEach(r => {
+      const k = r && r.address ? auditAddrKey(r.address) : '';
+      const keep = !!(r && auditSaleEvidence(r).verified && k && k !== subjKey && !seenSelKeys.has(k));
+      if (keep) seenSelKeys.add(k);
+      (keep ? stillVerified : downgraded).push(r);
+    });
+    if (downgraded.length) {
+      a.selected = stillVerified;
+      downgraded.forEach(r => { const ev = auditSaleEvidence(r);
+        a.rejected.push(Object.assign({}, r, { disposition: 'rejected',
+          classification: 'Unverified — context only / needs verification (not a verified selected sale)',
+          verificationStatus: 'Unverified — needs verification', verificationMissing: ev.missing,
+          evidenceBasis: 'incomplete record',
+          reason: (subjAddr && r.address && auditAddrKey(r.address) === auditAddrKey(subjAddr))
+            ? 'subject itself — cannot anchor or count as a verified selected comp'
+            : ev.missing.length ? 'downgraded on evidence review: missing ' + ev.missing.join(', ')
+            : 'duplicate selected sale — one property counts once toward verified selected' })); });
+    }
+    a.counts = { selected: a.selected.length, verifiedSelected: a.selected.length, rejected: a.rejected.length };
+    if (!a.propertyId) a.propertyId = auditAddrKey((subject && subject.address) || a.subject);
+    /* Dec 20: saved pre-transparency trails gain explanation fields
+       on serve (rows/counts/math untouched, trail object kept). */
+    if (!a.selectionExplanation) {
+      const subjE = subject || { address: (payload.subject && payload.subject.address) || a.subject || '' };
+      a.selectionExplanation = compSelectionExplanation(subjE, payload,
+        pool || payload.anchorPool || payload.best3 || [], a.selected.length);
+      a.marketContext = a.selectionExplanation.marketContext;
+      a.insufficient = a.selectionExplanation.insufficient;
+      a.insufficientReasons = a.selectionExplanation.insufficientReasons;
+    }
+    if (!payload.selectionExplanation) payload.selectionExplanation = a.selectionExplanation;
+    attachFactorBreakdowns(payload, subject, pool);
+    return downgradeServedProvenance(payload);
+  }
+  /* Pre-0033 cached payload: rebuild from what the payload itself
+     carries (anchors/excluded/dropped) — never reconnect a feed. */
+  payload.auditTrail = canonicalAuditTrail(
+    subject || { address: (payload.subject && payload.subject.address) || '' },
+    payload, pool || payload.anchorPool || [], dropped || payload.droppedInvented || []);
+  if (!payload.selectionExplanation) payload.selectionExplanation = payload.auditTrail.selectionExplanation;
+  attachFactorBreakdowns(payload, subject, pool);
+  return downgradeServedProvenance(payload);
+}
+/* B2 served payload: a legacy exact3/seed-exact3/documented label
+   on a served payload whose anchors do not re-pass the evidence
+   audit is downgraded before it leaves — stampable math unchanged,
+   but no surface can consume it as trusted exact3 provenance.
+   Troy-edit stands distinguishable. */
+function downgradeServedProvenance(payload) {
+  if (!payload || payload.headlineProvenance === 'troy-edit') return payload;
+  /* 2224 seed Screen preserved: seed-exact3 on the actual seed
+     subject at the golden ARV stands as a Screen label (evidence
+     still incomplete, never verified/Approved). Any other house or
+     amount claiming seed-exact3 downgrades like legacy exact3. */
+  const seed = seedHeadline(payload.subject && payload.subject.address);
+  if (payload.headlineProvenance === 'seed-exact3' && seed &&
+      Math.round(payload.arv || 0) === seed.arv) {
+    payload.exact3EvidenceComplete = false;
+    return payload;
+  }
+  if (['exact3', 'seed-exact3', 'documented-exact-supersede'].indexOf(payload.headlineProvenance) >= 0 &&
+      !exact3EvidenceComplete(payload.best3, payload.subject && payload.subject.address)) {
+    payload.headlineProvenance = 'exact3-unverified-anchors';
+    payload.exact3EvidenceComplete = false;
+    payload.headlineProvenanceDowngraded = true;
+  }
+  return payload;
+}
+function deterministicCompsInner(subject, sales, priorArv) {
   /* Deep audit Dec 16: subject itself (any address form), duplicate
      house, missing bed/bath legs, missing/future/stale dates and
      far sales used to anchor. Exact verified only, deterministic
@@ -1667,21 +2398,40 @@ function deterministicComps(subject, sales, priorArv) {
       - (subject.beds != null && b.beds != null ? Math.abs(Number(b.beds) - Number(subject.beds)) : 0)) ||
     (anchorWeight(subject, b) - anchorWeight(subject, a)) ||
     (a.amount - b.amount) || String(a.address).localeCompare(String(b.address)));
-  const toBest = (rows, t) => sortAnchors(rows).slice(0, 3).map(r => ({
+  /* 0033: pool entry never manufactures verification — fed-sale /
+     verified wording ONLY when auditSaleEvidence passes on the row
+     itself (sold status + price + identifiable source record). */
+  const toBest = (rows, t) => sortAnchors(rows).slice(0, 3).map(r => {
+    const ev = auditSaleEvidence(r);
+    return {
     address: r.address, amount: Math.round(r.amount),
     adjustedAmount: Math.round(r.adjustedAmount != null ? r.adjustedAmount : r.amount),
-    adjustmentNotes: r.adjustmentNotes || ['no adjustment — verified sold price'],
+    adjustmentNotes: r.adjustmentNotes || [ev.verified ? 'no adjustment — verified sold price' : 'no adjustment — reported amount, sale unverified'],
     date: r.date || null, beds: r.beds != null ? r.beds : null,
     baths: r.baths != null ? r.baths : null, sqft: r.sqft || null,
     distance: r.distance != null ? r.distance : null,
-    source: r.source || 'verified feed', sourceUrl: r.sourceUrl || '',
+    source: (r.source && !AUDIT_GENERIC_SOURCES.test(String(r.source).trim())) ? r.source : 'source not recorded', sourceUrl: r.sourceUrl || '',
+    sourceRef: r.sourceRef || r.sourceRecordId || r.recordId || r.parcel || r.apn || r.mlsId || r.deedRef || null,
+    soldStatus: r.soldStatus || r.saleStatus || r.status || null,
+    subdivision: r.subdivision || null, neighborhood: r.neighborhood || null,
+    yearBuilt: num(r.yearBuilt != null ? r.yearBuilt : r.year_built),
+    lotSizeSqft: num(r.lotSizeSqft != null ? r.lotSizeSqft : (r.lotSqft != null ? r.lotSqft : r.lotSize)),
+    lotAcres: num(r.lotAcres != null ? r.lotAcres : r.acres),
+    propertyType: r.propertyType || null, style: r.style || null,
+    condition: r.conditionText || r.condition || null,
+    renovated: r.renovated === true ? true : (r.renovated === false ? false : null),
+    units: num(r.units), valueKind: r.valueKind || r.recordType || r.amountKind || null,
+    pricePerSqft: (num(r.amount) > 0 && num(r.sqft) > 0) ? Math.round(num(r.amount) / num(r.sqft) * 100) / 100 : null,
+    evidenceClass: compEvidenceClass(r), evidenceLabel: COMP_EVIDENCE_LABEL[compEvidenceClass(r)],
+    factorBreakdown: compFactorBreakdown(subject, r, ppsf || null),
+    missingFactors: compMissingFactors(subject, r, ppsf || null),
     tier: t ? t.tier : null,
     widenedArea: !!(r.widenedArea || (t && t.tier >= 2)),
     widenedTime: !!(r.widenedTime || (t && t.tier >= 3)),
-    verified: 'fed-sale',
-    why: 'verified sold comp' + (t ? ' — ' + t.label : '') +
+    verified: ev.verified ? 'fed-sale' : 'unverified-anchor',
+    why: (ev.verified ? 'verified sold comp' : 'selected anchor — reported amount, sale unverified') + (t ? ' — ' + t.label : '') +
       ((r.widenedArea || (t && t.tier >= 2)) ? ' — WIDENED area' : '') +
-      ((r.widenedTime || (t && t.tier >= 3)) ? ' — widened time' : '') }));
+      ((r.widenedTime || (t && t.tier >= 3)) ? ' — widened time' : '') }; });
   let lockedTier = null, lockedRows = [];
   for (const t of COMP_TIERS) {
     const rows = clusterRetail(dropLowOutliers(clusterOf(tierAnchors(subject, fed, t, ppsf, now))));
@@ -1714,7 +2464,7 @@ function deterministicComps(subject, sales, priorArv) {
       doNotStamp: !exactTier, tier: lockedTier.tier, tierLabel: lockedTier.label,
       arv, arvLow: amts[0], arvHigh: amts[amts.length - 1], best3, anchorCount: 3,
       confidence: exactTier ? 'medium' : 'low',
-      basis: 'verified sold comps — ' + lockedTier.label + ', weighted p40 reconciliation' +
+      basis: 'selected anchors — ' + lockedTier.label + ', weighted p40 reconciliation (sale verification per audit trail)' +
         (exactTier ? '' : ', widened tier LOW close-match, NOT stamped'),
       priorArv: priorArv || null,
       verify: [anchorVerifyLine(best3)].concat(exactTier ? [] : ['Widened tier ' + lockedTier.label + ' — LOW close-match, NOT stamped; headline needs exact T0/T1 set or Troy edit.']) };
@@ -1761,17 +2511,32 @@ function deterministicComps(subject, sales, priorArv) {
     const wCluster = clusterRetail(dropLowOutliers(clusterPool))
       .slice().sort((a, b) => a.amount - b.amount);
     if (wCluster.length) {
-      const wBest = wCluster.slice(0, 3).map(r => ({ address: r.address, amount: Math.round(r.amount),
+      const wBest = wCluster.slice(0, 3).map(r => { const ev = auditSaleEvidence(r); return { address: r.address, amount: Math.round(r.amount),
         date: r.date || null, beds: r.beds != null ? r.beds : null, baths: r.baths != null ? r.baths : null,
-        sqft: r.sqft || null, source: r.source || 'verified feed', sourceUrl: r.sourceUrl || '',
-        adjustedAmount: Math.round(r.amount), adjustmentNotes: ['widened close-match — raw verified price'], widenedTime: true, verified: 'fed-sale',
-        why: 'verified sold comp — WIDENED close-match (' + (widenedPool.length ? '36mo/sqft ±50%' : '60mo/any sqft/25mi') + '), LOW, hand-check' }));
+        sqft: r.sqft || null, source: (r.source && !AUDIT_GENERIC_SOURCES.test(String(r.source).trim())) ? r.source : 'source not recorded', sourceUrl: r.sourceUrl || '',
+        sourceRef: r.sourceRef || r.sourceRecordId || r.recordId || r.parcel || r.apn || r.mlsId || r.deedRef || null,
+        soldStatus: r.soldStatus || r.saleStatus || r.status || null,
+        subdivision: r.subdivision || null, neighborhood: r.neighborhood || null,
+        yearBuilt: num(r.yearBuilt != null ? r.yearBuilt : r.year_built),
+        lotSizeSqft: num(r.lotSizeSqft != null ? r.lotSizeSqft : (r.lotSqft != null ? r.lotSqft : r.lotSize)),
+        lotAcres: num(r.lotAcres != null ? r.lotAcres : r.acres),
+        propertyType: r.propertyType || null, style: r.style || null,
+        condition: r.conditionText || r.condition || null,
+        renovated: r.renovated === true ? true : (r.renovated === false ? false : null),
+        units: num(r.units), valueKind: r.valueKind || r.recordType || r.amountKind || null,
+        distance: r.distance != null ? r.distance : null,
+        pricePerSqft: (num(r.amount) > 0 && num(r.sqft) > 0) ? Math.round(num(r.amount) / num(r.sqft) * 100) / 100 : null,
+        evidenceClass: compEvidenceClass(r), evidenceLabel: COMP_EVIDENCE_LABEL[compEvidenceClass(r)],
+        factorBreakdown: compFactorBreakdown(subject, r, ppsf || null),
+        missingFactors: compMissingFactors(subject, r, ppsf || null),
+        adjustedAmount: Math.round(r.amount), adjustmentNotes: [ev.verified ? 'widened close-match — raw verified price' : 'widened close-match — reported amount, sale unverified'], widenedTime: true, verified: ev.verified ? 'fed-sale' : 'unverified-anchor',
+        why: (ev.verified ? 'verified sold comp' : 'selected anchor — reported amount, sale unverified') + ' — WIDENED close-match (' + (widenedPool.length ? '36mo/sqft ±50%' : '60mo/any sqft/25mi') + '), LOW, hand-check' }; });
       const amts = wBest.map(r => r.amount).sort((a, b) => a - b);
       return { deterministic: true, thin: true, closeMatchThin: true, widenedCloseMatch: true,
         noAnchor: false, doNotStamp: true, arv: weightedP40(wBest, subject), arvLow: amts[0],
         arvHigh: amts[amts.length - 1], best3: wBest, anchorCount: wBest.length,
         confidence: 'low', priorArv: null,
-        basis: 'widened close-match (' + (widenedPool.length ? '36mo/sqft ±50%' : '60mo/any sqft/25mi') + ') — ' + wBest.length + ' verified sold anchor(s), LOW confidence, NOT stamped',
+        basis: 'widened close-match (' + (widenedPool.length ? '36mo/sqft ±50%' : '60mo/any sqft/25mi') + ') — ' + wBest.length + ' selected anchor(s) (sale verification per audit trail), LOW confidence, NOT stamped',
         verify: [anchorVerifyLine(wBest), 'Widened close-match (' + (widenedPool.length ? '36mo, sqft ±50%' : '60mo, any sqft, 25mi') + ', bed/bath cluster) — LOW, NOT stamped; hand-check before offering. Legal/APN from free county GIS or honest NOT FOUND.'] };
     }
   }
@@ -1783,15 +2548,29 @@ function deterministicComps(subject, sales, priorArv) {
     const amts = best3.map(r => r.amount).sort((a, b) => a - b);
     return { deterministic: true, thin: true, closeMatchThin: true, noAnchor: false, doNotStamp: true,
       arv: weightedP40(best3, subject), arvLow: amts[0], arvHigh: amts[amts.length - 1], best3, anchorCount: best3.length,
-      confidence: 'low', basis: 'close-match thin \u2014 ' + best3.length + ' verified sold anchor(s), LOW confidence, NOT stamped',
+      confidence: 'low', basis: 'close-match thin \u2014 ' + best3.length + ' selected anchor(s) (sale verification per audit trail), LOW confidence, NOT stamped',
       priorArv: null,
-      verify: [anchorVerifyLine(best3), 'Only ' + best3.length + ' verified sold anchor(s) even widened \u2014 close-match LOW read (weighted p40 of adjusted anchors), NOT saved/stamped; hand-check before offering.'] };
+      verify: [anchorVerifyLine(best3), 'Only ' + best3.length + ' selected anchor(s) even widened \u2014 close-match LOW read (weighted p40 of adjusted anchors), NOT saved/stamped; hand-check before offering.'] };
   }
   return { deterministic: true, thin: true, noAnchor: best3.length === 0, doNotStamp: true, arv: priorArv > 0 ? Math.round(priorArv) : null, arvLow: priorArv || null, arvHigh: priorArv || null, best3, anchorCount: best3.length, confidence: 'low',
-    basis: best3.length ? 'thin \u2014 ' + best3.length + ' verified sold anchor(s), headline prior/deal-room ARV stands' : 'thin \u2014 verified comps unavailable', priorArv: priorArv || null,
+    basis: best3.length ? 'thin \u2014 ' + best3.length + ' selected anchor(s), headline prior/deal-room ARV stands' : 'thin \u2014 selected anchors unavailable', priorArv: priorArv || null,
     verify: [best3.length
-      ? 'Only ' + best3.length + ' verified sold anchor(s) \u2014 deterministic anchors shown, headline is prior/deal-room ARV, NOT a new stamped read. Nothing stamped.'
+      ? 'Only ' + best3.length + ' selected anchor(s) \u2014 deterministic anchors shown, headline is prior/deal-room ARV, NOT a new stamped read. Nothing stamped.'
       : 'Paid comp feed disconnected (Troy, Dec 20) — owned canonical/county evidence only; headline is prior/deal-room ARV, NOT a new comp read. Nothing stamped.'] };
+}
+/* Dec 20 wrapper: attaches selectionExplanation to every
+   deterministic read (all branches incl. thin/no-anchor) without
+   touching inner selection/math. Explanation pool = fed rows as
+   handed in; subject copy mirrors the inner assumed-1-bath rule so
+   missing-factor labels match the screen that ran. */
+function deterministicComps(subject, sales, priorArv) {
+  const det = deterministicCompsInner(subject, sales, priorArv);
+  let subjE = subject || {};
+  if (subjE.beds != null && subjE.beds > 0 && (subjE.baths == null || subjE.baths <= 0))
+    subjE = Object.assign({}, subjE, { baths: 1, bathsAssumed: true });
+  const poolE = (sales || []).filter(r => r && r.address && num(r.amount) > 0);
+  det.selectionExplanation = compSelectionExplanation(subjE, det, poolE.length ? poolE : (det.best3 || []));
+  return det;
 }
 async function canonicalFromDealRoom(event, address) {
   try {
@@ -1837,7 +2616,30 @@ async function lockCachedPayload(event, subject, payload, opts, room) {
        persisted headline: a poisoned first read can persist itself
        as the headline ($80K Brenda), and the established prior is
        the correction. */
-    let established = establishedFor(headlineRec, opts && opts.systemArv, room, subject, opts && opts.systemArvProvenance);
+    let established = establishedFor(headlineRec, opts && opts.systemArv, room, subject, opts && opts.systemArvProvenance, opts && opts.systemArvAnchors);
+    /* B2: a legacy unverified headline is preserved in the store
+       and surfaced marked historical/unverified — it never locks
+       the served payload. */
+    const hist = historicalHeadline(headlineRec);
+    if (hist && !established) out = Object.assign({}, out, { historicalHeadline: hist });
+    /* Cached legacy headlineHeld with no trusted established record
+       RELEASES on serve: value preserved as historical/screen, lock
+       + stamp removed. Troy-edit, true 2224 seed, and evidence-
+       complete exact3 cached reads still hold. Fresh verified
+       anchors alone never validate a legacy held number. */
+    if (!established && out.headlineHeld) {
+      const seedC = seedHeadline(subject);
+      const holdTrusted = out.headlineProvenance === 'troy-edit' ||
+        !!(seedC && Math.round(out.arv || 0) === seedC.arv) ||
+        ((out.headlineProvenance === 'exact3' || out.headlineProvenance === 'documented-exact-supersede') &&
+          exact3EvidenceComplete(out.best3, subject && subject.address));
+      if (!holdTrusted) out = Object.assign({}, out, { headlineHeld: false,
+        stampable: false, doNotStamp: true,
+        historicalHeadline: out.historicalHeadline || hist || {
+          arv: Math.round(out.arv), provenance: out.headlineProvenance || null,
+          historical: true, unverified: true, trusted: false,
+          label: 'historical/unverified headline — retained for record, does not lock the current result' } });
+    }
     if (established && !(+out.arv > 0)) {
       /* Round7 Loviette/Terry Analyze withheld: in-thread headline
          exists (persisted/contact/deal-room) — Analyze NEVER
@@ -1895,7 +2697,7 @@ async function lockCachedPayload(event, subject, payload, opts, room) {
       }
     }
   } catch (e) {}
-  return out;
+  return ensureCanonicalAudit(out, subject);
 }
 
 exports.handler = async (event) => {
@@ -1917,6 +2719,18 @@ exports.handler = async (event) => {
   if (!subject.address) return json(400, corsHeaders, { status: 'error', error: 'Body needs subject.address' });
   subject.beds = num(subject.beds); subject.baths = num(subject.baths);
   subject.sqft = num(subject.sqft); subject.yearBuilt = num(subject.yearBuilt);
+  /* Dec 20 transparency-only subject factors (never scored here) */
+  subject.subdivision = subject.subdivision ? String(subject.subdivision).slice(0, 80) : null;
+  subject.neighborhood = subject.neighborhood ? String(subject.neighborhood).slice(0, 80) : null;
+  subject.lotSizeSqft = num(subject.lotSizeSqft != null ? subject.lotSizeSqft : (subject.lotSqft != null ? subject.lotSqft : subject.lotSize));
+  subject.lotAcres = num(subject.lotAcres != null ? subject.lotAcres : subject.acres);
+  subject.propertyType = subject.propertyType ? String(subject.propertyType).slice(0, 60) : '';
+  subject.style = subject.style ? String(subject.style).slice(0, 60) : null;
+  subject.conditionText = (subject.conditionText || subject.condition) ? String(subject.conditionText || subject.condition).slice(0, 80) : null;
+  subject.units = num(subject.units);
+  subject.county = subject.county ? String(subject.county).slice(0, 60) : null;
+  subject.marketDensity = (subject.marketDensity || subject.density || subject.ruralUrban)
+    ? String(subject.marketDensity || subject.density || subject.ruralUrban).slice(0, 40) : null;
   subject.isLot = subject.isLot === true;
   subject.appraisedValue = num(subject.appraisedValue); /* round10 known county appraised rides subject */
   subject.apn = normApn(subject.apn || subject.parcelNumber || subject.parcel_number || body.apn) || null;
@@ -1927,16 +2741,24 @@ exports.handler = async (event) => {
   // TOTAL_BUDGET_MS the pages already run on.
   const budgetMs = Math.max(5000, Math.min(TOTAL_BUDGET_MS, num(body.budgetMs) || TOTAL_BUDGET_MS));
   const repairs = subject.isLot ? 0 : (num(body.repairs) != null ? Math.max(0, num(body.repairs)) : 30000);
+  /* B2: client-asserted systemArvProvenance never independently
+     earns server trust. exact3/documented claims must carry
+     systemArvAnchors that re-pass auditSaleEvidence here;
+     seed-exact3 claims are dropped (2224 seed stands only via the
+     server seedHeadline path); troyEdit stands distinguishable.
+     Browser/contact/localStorage/pool/thin re-entry blocked here,
+     before any pricing/headline. */
+  const clientAnchors = (Array.isArray(body.systemArvAnchors) ? body.systemArvAnchors.slice(0, 6) : [])
+    .map(cleanSale).filter(Boolean);
+  const clientClaimTrusted = body.troyEdit === true ||
+    provenanceClaimTrusted(body.systemArvProvenance, clientAnchors, subject && subject.address);
   const opts = {
     repairs,
     askingPrice: num(body.askingPrice),
-    /* P0: prior numeric value carries NO trust without provenance
-       exact3/troy-edit/seed. Browser/contact/localStorage/pool/
-       thin re-entry blocked here, before any pricing/headline. */
-    systemArv: (body.troyEdit === true || trustedProvenance(body.systemArvProvenance))
-      ? num(body.systemArv) : null,
+    systemArv: clientClaimTrusted ? num(body.systemArv) : null,
     systemArvProvenance: body.troyEdit === true ? 'troy-edit' : (body.systemArvProvenance || null),
-    rejectedPriorArv: (num(body.systemArv) > 0 && !(body.troyEdit === true || trustedProvenance(body.systemArvProvenance)))
+    systemArvAnchors: clientAnchors,
+    rejectedPriorArv: (num(body.systemArv) > 0 && !clientClaimTrusted)
       ? Math.round(num(body.systemArv)) : null,
   };
 
@@ -1992,9 +2814,11 @@ exports.handler = async (event) => {
       if (num(room.sqft) != null) subject.sqft = num(room.sqft);
       const _seed=seedHeadline(subject);
       if (_seed) { opts.systemArv = _seed.arv; opts.systemArvProvenance = 'seed-exact3'; }
-      else if (num(room.arv) > 0 && trustedProvenance(room.arvProvenance) && !(opts.systemArv > 0)) {
+      else if (num(room.arv) > 0 && !(opts.systemArv > 0) &&
+          provenanceClaimTrusted(room.arvProvenance, room.anchors || room.best3, subject && subject.address)) {
         opts.systemArv = num(room.arv); opts.systemArvProvenance = room.arvProvenance;
-      } /* unprovenanced deal-room/marketing ARV never prices/headlines (P0) */
+        opts.systemArvAnchors = distinctAnchors(room.anchors || room.best3 || [], subject.address).slice(0, 3);
+      } /* B2: deal-room exact3 label without evidence anchors never prices/headlines */
     }
     /* Round7: persisted headline resolved BEFORE pricing/cache.
        It used to be read after deterministicComps, so a no-anchor
@@ -2027,12 +2851,12 @@ exports.handler = async (event) => {
       }
     }
     const headlineRecEarly = troyEdit ? null : await headlineGet(event, subject).catch(() => null);
-    const establishedEarly = troyEdit ? null : establishedFor(headlineRecEarly, opts.systemArv, room, subject, opts.systemArvProvenance);
+    const establishedEarly = troyEdit ? null : establishedFor(headlineRecEarly, opts.systemArv, room, subject, opts.systemArvProvenance, opts.systemArvAnchors);
     if (establishedEarly && establishedEarly.arv > 0 && !(opts.systemArv > 0))
       opts.systemArv = Math.round(establishedEarly.arv);
     let hit = troyEdit ? null : await compsCacheGet(event, subject);
     /* Non-stampable same-day freeze must not block a surface now
-       feeding >=3 exact verified sales: recompute; a stampable
+       feeding >=3 exact selected anchors: recompute; a stampable
        result supersedes the cached screen read in compsCacheSet. */
     if (hit && hit.stampable !== true &&
         sales.filter((r) => r.exactMatch && !r.excluded && !r.distressed).length >= 3) hit = null;
@@ -2103,7 +2927,7 @@ exports.handler = async (event) => {
              thin-prior headline line when screen-only numbers exist. */
           const priorVerify = (det.verify || []).filter(v => !(detG.closeMatchThin && /prior\/deal-room ARV|Nothing stamped/i.test(v)));
           det = detG; det.verify = priorVerify.concat(detG.verify || []);
-          if (!detG.thin) det.basis = (g.model ? 'Gemini-found verified sold anchors, owned deterministic weighted-p40 ARV' : 'Owned deterministic verified anchors, weighted-p40 ARV') + (anchors.some(a => a.widenedArea) ? ' — WIDENED same-city area, labeled' : '');
+          if (!detG.thin) det.basis = (g.model ? 'Gemini-found anchors, owned deterministic weighted-p40 ARV (sale verification per audit trail)' : 'Owned deterministic anchors, weighted-p40 ARV (sale verification per audit trail)') + (anchors.some(a => a.widenedArea) ? ' — WIDENED same-city area, labeled' : '');
           groundingModel = g.model; groundingSources = g.sources || [];
         }
       }
@@ -2112,9 +2936,9 @@ exports.handler = async (event) => {
     if (cl && cl.apn && !subject.apn) subject.apn = normApn(cl.apn) || null; /* APN alias keys written below */
     /* ROUND8 OWNED FALLBACK — Gemini credits exhausted / feed capped
        must NEVER blank a found house (fresh Ya Chen + Pauline
-       withheld live). Order: same-ZIP verified market pool ->
+       withheld live). Order: same-ZIP market pool anchors ->
        county APPRAISED value (free GIS, conservative) -> same-city
-       verified market pool. All labeled LOW close-match, NOT
+       market pool anchors. All labeled LOW close-match, NOT
        stamped, hand-check. No paid pull, no credits bought. */
     const creditState = geminiCreditState(groundingAttemptsAll);
     if (creditState === 'exhausted')
@@ -2135,7 +2959,7 @@ exports.handler = async (event) => {
       };
       let owned = await tryPool('zip');
       if (owned) owned = adjustPoolRead(subject, owned, (cl && cl.appraisedValue) || subject.appraisedValue, cl);
-      let ownedKind = owned ? 'same-ZIP verified market pool' : null;
+      let ownedKind = owned ? 'same-ZIP market pool anchors' : null;
       if (!owned && cl && cl.appraisedValue > 0) {
         const arvC = Math.round(cl.appraisedValue);
         owned = { deterministic: true, thin: true, closeMatchThin: true, countyAppraised: true,
@@ -2143,10 +2967,10 @@ exports.handler = async (event) => {
           best3: [], anchorCount: 0, confidence: 'low', priorArv: null,
           basis: 'county appraised value close-match — ' + (cl.county || 'county') +
             ' GIS appraised $' + arvC.toLocaleString() + ', LOW confidence, NOT stamped',
-          verify: ['No verified sold anchor in owned evidence (paid comp feed disconnected, Troy Dec 20) — numbers off the free county appraised value, LOW, NOT stamped; hand-check comps before offering.'] };
+          verify: ['No evidence-verified sold anchor in owned evidence (paid comp feed disconnected, Troy Dec 20) — numbers off the free county appraised value, LOW, NOT stamped; hand-check comps before offering.'] };
         ownedKind = 'county appraised value';
       }
-      if (!owned) { owned = await tryPool('city'); if (owned) owned = adjustPoolRead(subject, owned, (cl && cl.appraisedValue) || subject.appraisedValue, cl); ownedKind = owned ? 'same-city verified market pool (WIDENED area)' : null; }
+      if (!owned) { owned = await tryPool('city'); if (owned) owned = adjustPoolRead(subject, owned, (cl && cl.appraisedValue) || subject.appraisedValue, cl); ownedKind = 'same-city market pool anchors (WIDENED area)'; }
       if (owned) {
         owned.closeMatchThin = true; owned.thin = true; owned.doNotStamp = true; owned.poolDerived = true;
         owned.confidence = 'low'; owned.ownedFallback = ownedKind;
@@ -2165,7 +2989,7 @@ exports.handler = async (event) => {
        stamped ARV seeds it. Troy explicit edit is the only manual
        supersede. Fresh widened/thin/material sets never flip it. */
     const headlineRec = await headlineGet(event, subject);
-    let established = troyEdit ? null : establishedFor(headlineRec, opts.systemArv, room, subject, opts.systemArvProvenance);
+    let established = troyEdit ? null : establishedFor(headlineRec, opts.systemArv, room, subject, opts.systemArvProvenance, opts.systemArvAnchors);
     det = applyHeadlineLock(subject, det, established);
     if (!(det.arv > 0) && established && established.arv > 0) {
       const pool0 = await anchorPoolGet(event, subject).catch(() => []);
@@ -2189,41 +3013,56 @@ exports.handler = async (event) => {
     const stampable = !!(det.arv > 0 && (troyEdit || (qHead.exact3 && !det.thin && !det.doNotStamp &&
       !det.ownedFallback && !det.poolDerived && !det.poolAdjusted && !det.closeMatchThin)));
     det.stampable = stampable;
-    det.headlineProvenance = troyEdit ? 'troy-edit' : stampable ? 'exact3' : null;
+    /* 0033: trusted exact3 headline provenance ONLY when all three
+       selected anchors pass auditSaleEvidence. Stampable math/gates
+       unchanged; unverified exact3 stays screen-labeled and never
+       overwrites an existing headline (no mass downgrade). */
+    const evidenceComplete = exact3EvidenceComplete(det.best3, subject && subject.address);
+    det.exact3EvidenceComplete = evidenceComplete;
+    det.headlineProvenance = troyEdit ? 'troy-edit'
+      : stampable && evidenceComplete ? 'exact3'
+      : stampable ? 'exact3-unverified-anchors' : null;
     if (!stampable) det.doNotStamp = true;
-    if (stampable) {
+    if (stampable && (troyEdit || evidenceComplete)) {
       await headlineSet(event, subject, { arv: Math.round(det.arv), anchors: det.best3 || [],
         anchorCount: det.anchorCount != null ? det.anchorCount : (det.best3 || []).length,
-        exact3: qHead.exact3, widened: qHead.widened, stamped: true,
+        exact3: qHead.exact3 && evidenceComplete, widened: qHead.widened, stamped: true,
         provenance: det.headlineProvenance,
-        source: troyEdit ? 'Troy explicit edit' : det.supersededHeadline ? 'documented exact supersede' : 'exact3 deterministic verified comps',
+        source: troyEdit ? 'Troy explicit edit' : det.supersededHeadline ? 'documented exact supersede' : 'exact3 deterministic anchors — verified sold evidence on file',
         establishedAt: (headlineRec && headlineTrusted(headlineRec) && headlineRec.establishedAt) || Date.now(), updatedAt: Date.now() });
     }
-    det.best3 = (det.best3 || []).map(a => Object.assign({}, a, { adjustedAmount: Math.round(a.adjustedAmount != null ? a.adjustedAmount : a.amount), adjustmentNotes: a.adjustmentNotes || ['verified sold price'] }));
+    det.best3 = (det.best3 || []).map(a => Object.assign({}, a, { adjustedAmount: Math.round(a.adjustedAmount != null ? a.adjustedAmount : a.amount), adjustmentNotes: a.adjustmentNotes || [auditSaleEvidence(a).verified ? 'verified sold price' : 'reported amount — sale unverified'] }));
     const isLot = subject.isLot === true;
     const repairsEff = isLot ? 0 : repairs;
     const math = offerMath(det.arv, repairsEff);
-    const payload = Object.assign({ status: 'ok', mode: det.thin ? 'deterministic-thin' : 'deterministic-verified',
+    const payload = Object.assign({ status: 'ok', mode: det.thin ? 'deterministic-thin' : 'deterministic-anchors',
       modeLabel: det.headlineHeld ? 'Headline lock — established ARV stands, fresh set screen-only, nothing stamped'
-        : det.closeMatchThin ? 'Close-match thin — LOW confidence, verified anchor(s) only, nothing stamped'
-        : det.doNotStamp && det.anchorCount >= 3 ? 'Widened/spec-unproven verified anchors — LOW confidence, screen-only, nothing stamped'
-        : det.thin ? ((det.anchorCount > 0) ? 'Deterministic verified anchor(s) — headline prior ARV stands, nothing stamped' : 'Verified comps unavailable — prior/deal-room ARV headline, nothing stamped') : 'Verified sold comps (deterministic)',
+         : det.closeMatchThin ? 'Close-match thin — LOW confidence, selected anchor(s) only (sale verification per audit trail), nothing stamped'
+         : det.doNotStamp && det.anchorCount >= 3 ? 'Widened/spec-unproven selected anchors — LOW confidence, screen-only, nothing stamped'
+         : det.thin ? ((det.anchorCount > 0) ? 'Deterministic selected anchor(s) — headline prior ARV stands, nothing stamped' : 'Selected anchors unavailable — prior/deal-room ARV headline, nothing stamped') : 'Deterministic anchor read — see audit trail for sale verification',
       model: groundingModel, sources: groundingSources, salesFed: verified.length, droppedInvented: groundingDropped,
       subjectVerification: subjectVerificationFor(subject),
-      subject: { address: subject.address, beds: subject.beds, baths: subject.baths, bathsAssumed: !!subject.bathsAssumed, sqft: subject.sqft, units: subject.units != null ? subject.units : null, propertyType: subject.propertyType || '', isLot,
+      subject: { address: subject.address, beds: subject.beds, baths: subject.baths, bathsAssumed: !!subject.bathsAssumed, sqft: subject.sqft, units: subject.units != null ? subject.units : null, propertyType: subject.propertyType || '', yearBuilt: subject.yearBuilt != null ? subject.yearBuilt : null, subdivision: subject.subdivision || null, neighborhood: subject.neighborhood || null, lotSizeSqft: subject.lotSizeSqft != null ? subject.lotSizeSqft : null, lotAcres: subject.lotAcres != null ? subject.lotAcres : null, style: subject.style || null, condition: subject.conditionText || null, isLot,
         legal: (cl && cl.found) ? cl.legal : 'NOT FOUND', apn: (cl && cl.apn) || null,
         county: (cl && cl.county) || null, owner: (cl && cl.owner) || null,
         legalStatus: (cl && cl.status) || 'NOT FOUND — never invented; pull county assessor/recorder before contract',
         appraisedValue: (cl && cl.appraisedValue) || null },
-      isLot, repairs: repairsEff, excluded: [], distressedRead: '', unsafe: '', read: det.headlineHeld ? 'Headline lock: established ARV stands; fresh set shown as screen-only context, nothing stamped.' : det.closeMatchThin ? 'Close-match thin: ' + det.anchorCount + ' verified anchor(s), LOW — numbers to work off, hand-check before offering.' : det.thin ? 'Thin: fewer than 3 exact verified sold anchors — prior ARV stands.' : 'Verified sold anchors, weighted p40 ARV of adjusted verified anchors.',
+      isLot, repairs: repairsEff, excluded: [], distressedRead: '', unsafe: '', read: det.headlineHeld ? 'Headline lock: established ARV stands; fresh set shown as screen-only context, nothing stamped.' : det.closeMatchThin ? 'Close-match thin: ' + det.anchorCount + ' selected anchor(s), LOW — numbers to work off, hand-check before offering.' : det.thin ? 'Thin: fewer than 3 exact selected anchors — prior ARV stands.' : 'Selected anchors, weighted p40 ARV of adjusted anchors (sale verification per audit trail).',
       listing: { status: 'checking', listed: false, label: 'Checking listing…' },
       mao: math.mao, lao: math.lao, spread: math.spread, tier: math.tier, tierLabel: math.tierLabel,
-      note: det.thin ? 'Thin read — do not stamp new ARV/MAO.' : 'Deterministic verified comps.',
+      note: det.thin ? 'Thin read — do not stamp new ARV/MAO.' : 'Deterministic anchor read — sale verification per audit trail.',
       geminiCreditState: creditState, geminiUsed: !!groundingModel, arvSource: groundingModel ? 'gemini-anchors-owned-math' : (det.ownedFallback ? 'owned-fallback' : 'owned-deterministic'), countyAppraisedValue: (cl && cl.appraisedValue) || null,
       engineVersion: ENGINE_VERSION, canonicalKey: compsCacheKeys(subject)[0] || null,
       stampable: !!det.stampable, headlineProvenance: det.headlineProvenance || null,
       rejectedPriorArv: opts.rejectedPriorArv || null, llmNumeric: false,
       sharedCache: true, cached: false }, det);
+    payload.auditTrail = canonicalAuditTrail(subject, det, verified, groundingDropped);
+    attachFactorBreakdowns(payload, subject, verified);
+    payload.selectionExplanation = payload.auditTrail.selectionExplanation;
+    payload.marketContext = payload.auditTrail.marketContext;
+    /* B2: legacy unverified headline retained + marked, never locks. */
+    const histHeadline = historicalHeadline(headlineRec);
+    if (histHeadline && !established) payload.historicalHeadline = histHeadline;
     try { const lc = await listingCacheGet(event, subject); if (lc && lc.listing) payload.listing = lc.listing; } catch (e) {}
     payload.cachedAt = Date.now();
     payload.anchorPool = det.best3 || [];
@@ -2348,7 +3187,7 @@ exports.handler = async (event) => {
     groundingAttempts, diag: diagLine(groundingAttempts, fedAttempts),
     droppedInvented: dropped,
     subjectVerification: subjectVerificationFor(subject),
-    subject: { address: subject.address, beds: subject.beds, baths: subject.baths, bathsAssumed: !!subject.bathsAssumed, sqft: subject.sqft, units: subject.units != null ? subject.units : null, propertyType: subject.propertyType || '', isLot },
+    subject: { address: subject.address, beds: subject.beds, baths: subject.baths, bathsAssumed: !!subject.bathsAssumed, sqft: subject.sqft, units: subject.units != null ? subject.units : null, propertyType: subject.propertyType || '', yearBuilt: subject.yearBuilt != null ? subject.yearBuilt : null, subdivision: subject.subdivision || null, neighborhood: subject.neighborhood || null, lotSizeSqft: subject.lotSizeSqft != null ? subject.lotSizeSqft : null, lotAcres: subject.lotAcres != null ? subject.lotAcres : null, style: subject.style || null, condition: subject.conditionText || null, isLot },
     isLot,
     repairs: repairsEff,
     arv: read.arv, arvLow: read.arvLow, arvHigh: read.arvHigh,
@@ -2360,8 +3199,12 @@ exports.handler = async (event) => {
     note: 'Gemini second read — shown alongside Troy\'s stamped tier MAO/LAO, which stays the system of record. Nothing here overwrites stamped numbers.',
     doNotStamp: noAnchor, noAnchor, sharedCache: true, cached: false,
   };
+  payload.auditTrail = canonicalAuditTrail(subject, read, sales, dropped);
+  attachFactorBreakdowns(payload, subject, sales);
+  payload.selectionExplanation = payload.auditTrail.selectionExplanation;
+  payload.marketContext = payload.auditTrail.marketContext;
   if (!noAnchor) await compsCacheSet(event, subject, payload); /* first same-day wins */
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

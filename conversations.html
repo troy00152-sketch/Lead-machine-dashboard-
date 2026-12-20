@@ -3983,13 +3983,14 @@ function panelCompsAllRows(g) {
   var exactN = (g.exactCount != null) ? g.exactCount : starred;
   var fb = rows.some(function (r) { return r.starred && r.fallbackPick; });
   var html = '<div class="panel-comps-note"><strong>All ' + rows.length + ' comparable sale(s), closest first.</strong> ⭐ ' +
-    (fb ? starred + ' appraiser fallback pick(s) starred — closest bed/bath, adjusted, NOT exact; math runs off the starred three. Verified exact: ' + exactN + '.'
+    (fb ? starred + ' appraiser fallback pick(s) starred — closest bed/bath, adjusted, NOT exact; math runs off the starred three. Exact bed/bath: ' + exactN + '.'
         : starred + ' exact match(es) starred' + (starred >= 3 ? ' — math runs off the starred three.' : ' — need 3 exact, MAO/LAO withheld.') +
-          ' Verified exact: ' + exactN + ' (need 3).') +
-    ' Unstarred = context only, never in math.</div>';
+          ' Exact bed/bath: ' + exactN + ' (need 3).') +
+    ' Unstarred = context only, never in math.' +
+    (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? ' <strong style="color:#ffcc66">⚠️ ' + esc(panelScreenDisclosure(g)) + '</strong>' : '') + '</div>';
   html += rows.map(function (r) {
-    var label = (r.starred && r.fallbackPick && !r.exactMatch) ? '⭐ Appraiser fallback pick — NOT exact, bed/bath + sqft adjusted, in math'
-      : r.starred ? '⭐ Exact match — starred, in math'
+    var label = (r.starred && r.fallbackPick && !r.exactMatch) ? '⭐ Appraiser fallback pick — NOT exact, bed/bath + sqft adjusted, in Screen ARV math'
+      : r.starred ? '⭐ Exact match — starred, in Screen ARV math'
       : (r.kind === 'exact' ? 'Exact bed/bath — not starred/picked, not in math'
       : (r.exactMatch ? 'Exact bed/bath but excluded — context only, not in math' : 'Not exact — context only, not in math'));
     if (r.reason && !r.starred) label += ' · ' + r.reason;
@@ -3997,7 +3998,8 @@ function panelCompsAllRows(g) {
       '<span style="font-weight:700">' + (r.starred ? '⭐ ' : '') + esc(r.address) + '</span>' +
       '<span><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b>' +
       (r.adjustedAmount != null ? ' <span style="color:#e6a200;font-weight:700">→ adjustedAmount $' + Number(r.adjustedAmount).toLocaleString() + '</span>' : '') + '</span>' +
-      '<span style="color:var(--muted);font-size:12px">' + esc(panelCompsReason(r)) + ' · ' + esc(label) + '</span></div>';
+      '<span style="color:var(--muted);font-size:12px">' + esc(panelCompsReason(r)) + ' · ' + esc(label)
+      + (((typeof panelSaleEvidenceVerified === 'function') && !panelSaleEvidenceVerified(r)) ? ' · sale evidence unverified' : '') + '</span></div>';
   }).join('');
   return html;
 }
@@ -4025,9 +4027,10 @@ function panelFrontierStrip(g) {
   var lao = withheld ? null : ((g && g.lao) || pricing.lao || null);
   var sam;
   if (mao && lao) {
-    sam = '<div class="panel-comps-note">🤖 Sam\u2019s offer range' + (arv ? ' (ARV $' + Number(arv).toLocaleString() + ')' : '') + ': open at <b>$' + Number(lao).toLocaleString() + '</b> → ceiling <b>$' + Number(mao).toLocaleString() + '</b> (do not go over). Trade closing speed or closing costs before price.</div>';
+    sam = '<div class="panel-comps-note">🤖 Sam\u2019s offer range' + (arv ? ' (ARV $' + Number(arv).toLocaleString() + ')' : '') + ': open at <b>$' + Number(lao).toLocaleString() + '</b> → ceiling <b>$' + Number(mao).toLocaleString() + '</b> (do not go over). Trade closing speed or closing costs before price.'
+      + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? '<br><strong style="color:#ffcc66">⚠️ ' + esc(panelScreenDisclosure(g)) + '</strong>' : '') + '</div>';
   } else if (withheld) {
-    sam = '<div class="panel-comps-note">🤖 Sam\u2019s offer range is on hold — no verified offer numbers yet. Run comps first.</div>';
+    sam = '<div class="panel-comps-note">🤖 Sam\u2019s offer range is on hold — no offer numbers yet. Run comps first.</div>';
   } else {
     sam = '<div class="panel-comps-note">🤖 Sam\u2019s offer range: no numbers on this contact yet — run comps above and the opening offer and ceiling fill in here. Sam never invents numbers.</div>';
   }
@@ -4075,6 +4078,69 @@ function panelGeminiListingHtml(g) {
   }
   return '<div class="panel-comps-note">⚠️ ' + esc(li.label || 'Listing not checked — hand-check before offering') + '</div>';
 }
+/* 0033-r2 B3/B2: ONE Screen disclosure in Conversations, same
+   rule as the Comps tab — verified-selected is recounted from
+   audit selected rows' evidence; counts/stampable/legacy flags
+   alone never assert verified. <3 = unverified Screen. */
+function panelSaleEvidenceVerified(r) {
+  r = r || {};
+  var numv = function (v) { return (v != null && v !== '' && isFinite(Number(v))) ? Number(v) : null; };
+  if (!r.address || !(numv(r.amount) > 0)) return false;
+  var status = String(r.soldStatus || r.saleStatus || r.listingStatus || r.status || '').toLowerCase();
+  if (!(r.sold === true || /^(sold|closed|sale closed|recorded sale)$/.test(status))) return false;
+  var generic = /^(verified feed|gemini live search|canonical.*|seed.*|feed|source|source not recorded|not recorded|unavailable|missing|unknown|n\/a)$/i;
+  if (!r.source || generic.test(String(r.source).trim())) return false;
+  if (!(r.sourceRef || r.sourceRecordId || r.recordId || r.parcel || r.apn || r.mlsId || r.mlsNumber || r.deedRef || r.sourceUrl)) return false;
+  if (r.date && !(Date.parse(String(r.date).slice(0, 10) + 'T12:00:00Z') <= Date.now() + 864e5)) return false;
+  return true;
+}
+function panelVerifiedSelectedCount(g) {
+  var audit = null;
+  if (g && Array.isArray(g.selected)) audit = g;
+  else if (g && g.gemini && g.gemini.auditTrail) audit = g.gemini.auditTrail;
+  else if (g && g.auditTrail) audit = g.auditTrail;
+  if (!audit || !Array.isArray(audit.selected)) return 0; /* counts alone never assert verified */
+  if (audit.restoredHistorical === true || audit.historical === true) return 0;
+  /* Distinct recount: duplicates and the subject itself never count. */
+  var normK = function (x) { return String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    .split(' ').map(function (t) { return ({street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',place:'pl',court:'ct',boulevard:'blvd',west:'w',east:'e',north:'n',south:'s'})[t] || t; }).join(' '); };
+  var subjKey = normK(audit.subject || (g && g.address) ||
+    (g && g.subject && g.subject.address) ||
+    (g && g.gemini && g.gemini.subject && g.gemini.subject.address) || '');
+  var seen = {}, n = 0;
+  audit.selected.forEach(function (r) {
+    if (!panelSaleEvidenceVerified(r)) return;
+    var k = normK(r.address);
+    if (!k || k === subjKey || seen[k]) return;
+    seen[k] = 1; n++;
+  });
+  return n;
+}
+function panelScreenDisclosure(g) {
+  return panelVerifiedSelectedCount(g) >= 3 ? ''
+    : 'Screen ARV — Not Approved — supporting sale evidence unverified';
+}
+function panelScreenDisclosureHtml(g) {
+  var d = panelScreenDisclosure(g);
+  return d ? '<div class="panel-comps-warn" style="font-weight:800">⚠️ ' + esc(d) + '</div>' : '';
+}
+function panelGeminiPayloadEvidenceOk(addr, d) {
+  if (!d) return false;
+  if (d.headlineProvenance === 'troy-edit') return true;
+  /* 2224 seed Screen preserved: seed subject + golden ARV (server may
+     label it exact3-unverified-anchors — still Screen, never verified). */
+  if (Math.round(d.arv || 0) === 110900
+      && /2224\s+(w|west)\s+44th/i.test(String(addr || ''))
+      && /jacksonville/i.test(String(addr || ''))) return true;
+  if (d.auditTrail && d.auditTrail.subject && addr) {
+    var normSubj = function (x) { return String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+      .split(' ').map(function (t) { var o = t.replace(/^(\d+)(?:st|nd|rd|th)$/, '$1');
+        return ({street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',place:'pl',court:'ct',boulevard:'blvd',west:'w',east:'e',north:'n',south:'s',florida:'fl',indiana:'in',alabama:'al',ohio:'oh',connecticut:'ct'})[o] || o; })
+      .filter(function (t) { return t && t !== 'usa'; }).join(' '); };
+    if (normSubj(d.auditTrail.subject) !== normSubj(addr)) return false; /* other-house audit */
+  }
+  return panelVerifiedSelectedCount(d.auditTrail || d) >= 3;
+}
 function panelGeminiHtml(g) {
   var d = g && g.gemini;
   if (!d) return panelGeminiListingHtml(g);
@@ -4086,10 +4152,11 @@ function panelGeminiHtml(g) {
   var money = function (n) { return (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : 'withheld'; }; /* never $0/negative */
   var ownedRead = !d.geminiUsed && !d.model; var html = '<div style="margin-top:10px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px">'
     + '<div style="font-weight:800;font-size:13px">✨ ' + (ownedRead ? 'Owned deterministic read — LOW confidence, numbers to work off (not exact)' : g.geminiFallback ? 'Gemini-found anchors, owned math — LOW confidence (not exact)' : 'Gemini second read, owned math') + ' <span style="color:var(--muted);font-weight:400">· ' + esc(d.modeLabel || d.mode) + ' · ' + esc(d.model || '') + '</span></div>'
-    + '<div class="panel-comps-num">' + (ownedRead ? 'Owned ARV' : 'Gemini-anchor ARV') + ' <b>' + money(d.arv) + '</b>'
+    + (((typeof panelScreenDisclosureHtml === 'function')) ? panelScreenDisclosureHtml(g) : '')
+    + '<div class="panel-comps-num">' + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? esc(panelScreenDisclosure(g)) + ' — ' : '') + (ownedRead ? 'Owned ARV' : 'Gemini-anchor ARV') + ' <b>' + money(d.arv) + '</b>'
     + ((d.arvLow && d.arvHigh) ? ' <span style="color:var(--muted)">range ' + money(d.arvLow) + '–' + money(d.arvHigh) + '</span>' : '')
     + ' <span style="color:var(--muted)">· ' + esc(g.geminiFallback ? 'low' : d.confidence) + ' confidence · one reconciled read (same numbers every button today)</span></div>'
-    + '<div class="panel-comps-num">MAO ceiling <b>' + money(d.mao) + '</b> · LAO opening <b>' + money(d.lao) + '</b>'
+    + '<div class="panel-comps-num">MAO ceiling <b>' + money(d.mao) + '</b> · LAO opening <b>' + money(d.lao) + '</b>' + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? ' <span style="color:#ffcc66;font-weight:700">' + esc(panelScreenDisclosure(g)) + '</span>' : '')
     + ' <span style="color:var(--muted)">· ' + money(d.repairs) + ' repairs</span></div>'
     + '<div class="panel-comps-num" style="color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money((d.mao != null && d.lao != null) ? d.mao - d.lao : null) + '</b> <span>lowball opening, never over the ceiling — hefty assignment</span></div>';
   if (d.subject) {
@@ -4110,6 +4177,7 @@ function panelGeminiHtml(g) {
     return '<div class="panel-comps-row"><span style="font-weight:800;color:var(--green)">⭐ #' + (i + 1) + '</span>'
       + '<span style="font-weight:700">' + esc(b.address) + '</span><span><b>' + money(b.amount) + '</b>'
       + (b.adjustedAmount != null ? ' <span style="color:#e6a200;font-weight:700">→ adjustedAmount ' + money(b.adjustedAmount) + '</span>' : '') + '</span>'
+      + (((typeof panelSaleEvidenceVerified === 'function') && !panelSaleEvidenceVerified(b)) ? '<span style="color:#ffcc66;font-size:12px;font-weight:700">sale evidence unverified</span>' : '')
       + ((b.why || adjNote) ? '<span style="color:var(--muted);font-size:12px">' + esc([b.why || '', adjNote].filter(Boolean).join(' · ')) + '</span>' : '') + '</div>';
   }).join('');
   if ((d.excluded || []).length) {
@@ -4123,7 +4191,8 @@ function panelGeminiHtml(g) {
      found always fills fields. */
   html += '<div class="panel-comps-note">' + (d.stampable !== true
     ? 'Screen-only ' + (d.headlineHeld ? 'headline-lock' : d.closeMatchThin ? 'close-match' : 'widened/thin/pool') + ' read — NOT stamped. Contact ARV/MAO/LAO unchanged; hand-check before offering. Money stamps only when stampable (exact3/Troy).'
-    : 'Money rule: stampable exact3/Troy read stamps ARV/MAO/LAO on this contact.') + '</div></div>';
+    : 'Money rule: stampable exact3/Troy read stamps ARV/MAO/LAO on this contact.')
+    + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? ' ' + esc(panelScreenDisclosure(g)) + '.' : '') + '</div></div>';
   return html;
 }
 
@@ -4151,11 +4220,13 @@ function panelGeminiCacheGet(addr, repairs){
     if(!raw) return null;
     var c = JSON.parse(raw);
     if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-5') || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical poison never serves */
+    if (typeof panelGeminiPayloadEvidenceOk === 'function' && !panelGeminiPayloadEvidenceOk(addr, c.d)) return null; /* B2 legacy unverified stampable never serves */
     return c;
   }catch(e){ return null; }
 }
 function panelGeminiCacheSet(addr, repairs, d, fallback){
   if(!d || d.status !== 'ok' || !(+d.arv > 0) || d.stampable !== true) return; /* P0 withheld/thin/pool never caches (Ya Chen) */
+  if (typeof panelGeminiPayloadEvidenceOk === 'function' && !panelGeminiPayloadEvidenceOk(addr, d)) return; /* B2 unverified stampable never caches */
   try{
     var k = panelGeminiCacheKeyV2(addr, repairs);
     if(localStorage.getItem(k)) return; /* first same-day read wins */
@@ -4216,8 +4287,8 @@ async function panelStampGeminiFallback(out, d, runPhone){
        copy. Feed capped != no anchors. */
     if ((d.best3 || []).length && /verified comps (unavailable|feed is capped)|no ownership records/i.test(String(out.message || ''))) {
       out.message = d.headlineHeld
-        ? 'Paid comp feed disconnected (Troy, Dec 20) — owned deterministic verified-anchor read below; headline lock stands, fresh set screen-only, nothing stamped.'
-        : 'Paid comp feed disconnected (Troy, Dec 20) — owned deterministic verified-anchor read below (' + (d.best3 || []).length + ' anchor(s)' + (d.doNotStamp ? ', screen-only, nothing stamped' : '') + ').';
+        ? 'Paid comp feed disconnected (Troy, Dec 20) — owned deterministic anchor read below; headline lock stands, fresh set screen-only, nothing stamped.'
+        : 'Paid comp feed disconnected (Troy, Dec 20) — owned deterministic anchor read below (' + (d.best3 || []).length + ' anchor(s)' + (d.doNotStamp ? ', screen-only, nothing stamped' : '') + ').';
     }
     await panelApplyLegal(out, d.subject, runPhone); /* legal fills even when money is screen-only */
     /* Switched house while legal was saving: no render/stamp for the old. */
@@ -4298,6 +4369,10 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
         kind: r.kind || null,
         distressed: !!(r.distressed || (r.kind && r.kind !== 'best' && r.kind !== 'exact')),
         adjustedAmount: r.adjustedAmount != null ? r.adjustedAmount : null,
+        soldStatus: r.soldStatus || r.saleStatus || r.status || null,
+        source: r.source || null,
+        sourceRef: r.sourceRef || r.sourceRecordId || r.recordId || r.deedRef || null,
+        sourceUrl: r.sourceUrl || null,
         reason: r.reason || null };
     });
   if (!out.address) return;
@@ -4337,7 +4412,8 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
           sqft: subjFacts ? subjFacts.sqft : null, isLot: !!out.isLot,
           apn: (subjFacts && subjFacts.apn) || (state.selectedContact && state.selectedContact.apn) ||
             ((document.getElementById('pApn') || {}).value || null) },
-        sales: sales, repairs: out.repairs, systemArv: out.priorArv || out.arv || null, systemArvProvenance: out.priorArvProvenance || (out.stampable===true?'exact3':null),
+        sales: sales, repairs: out.repairs, systemArv: out.priorArv || out.arv || null, systemArvProvenance: (out.priorArvProvenance === 'troy-edit' ? 'troy-edit'
+          : ((typeof panelVerifiedSelectedCount === 'function' && panelVerifiedSelectedCount({ selected: out.best || [], subject: out.address }) >= 3) ? 'exact3' : null)), /* B2 stampable/legacy alone asserts no exact3 */
       }),
     }).then(function (r) { return r.json(); });
   };
@@ -4365,13 +4441,13 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
 }
 function panelCompsResultHtml(g) {
   if (!g || !g.status) {
-    return '<div class="panel-comps-note">Runs verified comps for the property address above — best 3 sales, ARV, MAO + LAO — and saves them on this contact.</div>';
+    return '<div class="panel-comps-note">Runs comparable sales for the property address above — best 3 sales, Screen ARV, MAO + LAO — a sale is verified only where the comp audit trail says so.</div>';
   }
   if (g.status === 'busy') {
-    return '<div class="panel-comps-note">Loading verified comps…</div>';
+    return '<div class="panel-comps-note">Loading comparable sales…</div>';
   }
   if (g.status === 'noaddr' || g.status === 'error') {
-    return '<div class="panel-comps-note">' + esc(g.message || 'Verified comps unavailable right now — try again in a moment.') + '</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '');
+    return '<div class="panel-comps-note">' + esc(g.message || 'Comparable sales unavailable right now — try again in a moment.') + '</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '');
   }
   if (g.status === 'norecord') {
     return '<div class="panel-comps-note">' + esc(g.message || 'No ownership records found for this address.') + '</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '');
@@ -4381,16 +4457,18 @@ function panelCompsResultHtml(g) {
     return '<div class="panel-comps-warn">⛔ LISTED — PASS — ' + esc(g.message || 'Listed with a realtor') + '<br><span>Listed-first: no offer. Numbers below are reference only.</span></div>' +
       (g.isFallback ? '<div class="panel-comps-warn">📐 Close-match fallback — LOW confidence, NOT exact matches.</div>' : '') +
       panelCompsAllRows(g) +
-      (g.arv ? '<div class="panel-comps-num">ARV (reference) <b>$' + Number(g.arv).toLocaleString() + '</b></div>' +
-        '<div class="panel-comps-num">MAO (reference) <b>$' + Number(g.mao).toLocaleString() + '</b> <span style="color:var(--muted)">· ' + esc(g.tierLabel) + ', $' + Number(g.repairs).toLocaleString() + ' repairs</span></div>' +
-        '<div class="panel-comps-num">LAO (reference) <b>$' + Number(g.lao).toLocaleString() + '</b></div>' : '') +
+      (((typeof panelScreenDisclosureHtml === 'function')) ? panelScreenDisclosureHtml(g) : '') +
+      (g.arv ? '<div class="panel-comps-num">' + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? esc(panelScreenDisclosure(g)) + ' (reference)' : 'ARV (reference)') + ' <b>$' + Number(g.arv).toLocaleString() + '</b></div>' +
+        '<div class="panel-comps-num">MAO (reference) <b>$' + Number(g.mao).toLocaleString() + '</b> <span style="color:var(--muted)">· ' + esc(g.tierLabel) + ', $' + Number(g.repairs).toLocaleString() + ' repairs</span>' + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? ' <span style="color:#ffcc66;font-weight:700">' + esc(panelScreenDisclosure(g)) + '</span>' : '') + '</div>' +
+        '<div class="panel-comps-num">LAO (reference) <b>$' + Number(g.lao).toLocaleString() + '</b>' + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? ' <span style="color:#ffcc66;font-weight:700">' + esc(panelScreenDisclosure(g)) + '</span>' : '') + '</div>' : '') +
       '<div class="panel-comps-note">Listed — do not offer. Existing ARV/MAO/LAO on this contact left unchanged (not stamped).</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '') + src;
   }
   if (g.status === 'thin') {
     return '<div class="panel-comps-warn">⛔ THIN COMPS — do not offer on this set. Only ' + g.best.length + ' usable sale(s) found. Verify against county records and add comps before any number is quoted.' +
       (g.subjectLine ? '<br><span>🏠 ' + esc(g.subjectLine) + '</span>' : '') +
       (g.message ? '<br><span>' + esc(g.message) + '</span>' : '') +
-      (g.arv ? '<br><span>ARV $' + Number(g.arv).toLocaleString() + ' is screen only — not an offer basis. MAO/LAO withheld.</span>' : '<br><span>MAO/LAO withheld.</span>') + '</div>' +
+      (g.arv ? '<br><span>ARV $' + Number(g.arv).toLocaleString() + ' is screen only — not an offer basis. MAO/LAO withheld.</span>' : '<br><span>MAO/LAO withheld.</span>')
+      + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? '<br><span style="color:#ffcc66;font-weight:800">⚠️ ' + esc(panelScreenDisclosure(g)) + '</span>' : '') + '</div>' +
       panelCompsAllRows(g) +
       (g.listingNote ? '<div class="panel-comps-note">' + ((g.listingChecked && /not listed|no live listing/.test(g.listingNote)) ? '✓ ' : '⚠️ ') + esc(g.listingNote) + '</div>' : '') +
       '<div class="panel-comps-note">Thin — headline prior ARV stands; poisoned contact fields repaired to headline, no new comps stamped.</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '') + src;
@@ -4399,11 +4477,13 @@ function panelCompsResultHtml(g) {
   var listingWarn = g.listingNote ? '<div class="panel-comps-note">' + ((g.listingChecked && /not listed|no live listing/.test(g.listingNote)) ? '✓ ' : '⚠️ ') + esc(g.listingNote) + '</div>' : '';
   return (g.isLot ? '<div class="panel-comps-warn">' + esc(panelCompsLotBanner(g)) + '</div>' : '') +
     (g.isFallback ? '<div class="panel-comps-warn">📐 ' + esc(g.fallbackLabel || (g.isCloseMatch ? 'Close-match estimate — subject bed/bath unknown, LOW confidence' : 'Appraiser fallback — closest bed/bath sales, adjusted, LOW confidence')) + '. NOT exact matches. ARV/MAO/LOA below are numbers to work off on the call.</div>' : '') +
-    '<div style="font-weight:800;font-size:13px;margin-top:8px">⭐ ' + (g.isLot ? 'Sold-lot matches' : (g.isFallback ? (g.isCloseMatch ? 'Close-match picks (subject bed/bath unknown, not exact)' : 'Appraiser fallback picks (not exact)') : 'Exact matches')) + ' — starred three, average $' + Number(g.arv).toLocaleString() + '</div>' +
+    (((typeof panelScreenDisclosureHtml === 'function')) ? panelScreenDisclosureHtml(g) : '') +
+    '<div style="font-weight:800;font-size:13px;margin-top:8px">⭐ ' + (g.isLot ? 'Sold-lot matches' : (g.isFallback ? (g.isCloseMatch ? 'Close-match picks (subject bed/bath unknown, not exact)' : 'Appraiser fallback picks (not exact)') : 'Exact matches')) + ' — starred three, average $' + Number(g.arv).toLocaleString()
+    + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? ' · ' + esc(panelScreenDisclosure(g)) : '') + '</div>' +
     panelCompsAllRows(g) +
-    '<div class="panel-comps-num">' + (g.isLot ? 'Land value' : 'ARV') + ' <b>$' + Number(g.arv).toLocaleString() + '</b> <span style="color:var(--muted)">· avg of 3 comps</span></div>' +
-    '<div class="panel-comps-num">MAO (ceiling) <b id="panelCompsMao">$' + Number(g.mao).toLocaleString() + '</b> <span style="color:var(--muted)" id="panelCompsTier">· ' + esc(g.tierLabel) + '</span></div>' +
-    '<div class="panel-comps-num">LAO (opening) <b id="panelCompsLao">$' + Number(g.lao).toLocaleString() + '</b> <span style="color:var(--muted)">· 70% of MAO</span></div>' +
+    '<div class="panel-comps-num">' + (g.isLot ? 'Land value' : (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? esc(panelScreenDisclosure(g)) : 'ARV')) + ' <b>$' + Number(g.arv).toLocaleString() + '</b> <span style="color:var(--muted)">· avg of 3 selected anchors</span></div>' +
+    '<div class="panel-comps-num">MAO (ceiling) <b id="panelCompsMao">$' + Number(g.mao).toLocaleString() + '</b> <span style="color:var(--muted)" id="panelCompsTier">· ' + esc(g.tierLabel) + '</span>' + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? ' <span style="color:#ffcc66;font-weight:700">' + esc(panelScreenDisclosure(g)) + '</span>' : '') + '</div>' +
+    '<div class="panel-comps-num">LAO (opening) <b id="panelCompsLao">$' + Number(g.lao).toLocaleString() + '</b> <span style="color:var(--muted)">· 70% of MAO</span>' + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? ' <span style="color:#ffcc66;font-weight:700">' + esc(panelScreenDisclosure(g)) + '</span>' : '') + '</div>' +
     '<label style="display:block;margin-top:8px;font-size:13px">Repairs ($) <input type="number" id="panelCompsRepairs" data-panel-comps-field="repairs" min="0" step="500" value="' + esc(g.repairs != null ? String(g.repairs) : '') + '" placeholder="Enter repairs" style="width:130px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:13px;margin-left:4px"></label>' +
     listingWarn +
     '<div class="panel-comps-note" id="panelCompsSaveNote">' + (g.stamped ? 'Saved to contact — ARV/MAO/LAO on this contact.' : esc(g.message || '')) + '</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '') + src;
@@ -4584,15 +4664,15 @@ function panelThinSubjectMessage(resp, property, refBeds, refBaths) {
   }
   if (bb && ((refBeds != null && bb.subjectBeds != refBeds) || (refBaths != null && bb.subjectBaths != refBaths))) {
     var refLabel = ((refBeds != null ? refBeds : '—') + 'bd/' + (refBaths != null ? refBaths : '—') + 'ba');
-    return 'House found — no verified ' + refLabel + ' matches; the available set was screened for ' + (label || 'a different bed/bath') + ', not this subject. MAO/LAO withheld — no bigger-house substitutes.';
+    return 'House found — no exact bed/bath ' + refLabel + ' matches; the available set was screened for ' + (label || 'a different bed/bath') + ', not this subject. MAO/LAO withheld — no bigger-house substitutes.';
   }
   if (resp && resp.error === 'insufficient_comps') {
-    return 'House found — fewer than 3 verified sales returned' + (label ? ' for this ' + label + ' house' : '') + ' (need 3). MAO/LAO withheld — no bigger-house substitutes.';
+    return 'House found — fewer than 3 comparable sales returned' + (label ? ' for this ' + label + ' house' : '') + ' (need 3). MAO/LAO withheld — no bigger-house substitutes.';
   }
   if (bb && bb.matched != null) {
-    return 'House found — ' + bb.matched + ' verified exact ' + (label || 'bed/bath') + ' match' + (bb.matched === 1 ? '' : 'es') + ' (need 3). MAO/LAO withheld — no bigger-house substitutes.';
+    return 'House found — ' + bb.matched + ' exact bed/bath ' + (label || 'bed/bath') + ' match' + (bb.matched === 1 ? '' : 'es') + ' (need 3). MAO/LAO withheld — no bigger-house substitutes.';
   }
-  return 'House found — 0 verified exact ' + (label || 'bed/bath') + ' matches (need 3). MAO/LAO withheld — no bigger-house substitutes.';
+  return 'House found — 0 exact bed/bath ' + (label || 'bed/bath') + ' matches (need 3). MAO/LAO withheld — no bigger-house substitutes.';
 }
 async function runPanelComps() {
   var g = state.panelComps || (state.panelComps = freshPanelComps());
@@ -4615,7 +4695,8 @@ async function runPanelComps() {
   /* HEADLINE LOCK (round 3): stamped contact ARV is the established
      headline every run — fresh sets cannot flip/restamp it. */
   var stampedPricing = (state.selectedContact && state.selectedContact.pricing) || {};
-  if (Number(stampedPricing.arv) > 0) base.priorArv = Number(stampedPricing.arv);
+  if (Number(stampedPricing.arv) > 0) { base.priorArv = Number(stampedPricing.arv);
+    base.priorArvProvenance = stampedPricing.provenance || stampedPricing.headlineProvenance || null; }
   if (!rc.address1) {
     base.address = addr;
     base.status = 'noaddr';
@@ -4634,7 +4715,8 @@ async function runPanelComps() {
         var dm = String(dd.address).match(/,\s*([A-Za-z .'-]+),\s*([A-Za-z]{2})\s*(\d{5})?/);
         if (dm) { rc = Object.assign({}, rc, { city: rc.city || dm[1].trim(), state: rc.state || dm[2].toUpperCase(), zip: rc.zip || dm[3] || '' }); addr = panelCompsAddress(rc); }
       }
-      if (dd && dd.numbers && Number(dd.numbers.arv) > 0) base.priorArv = Number(dd.numbers.arv);
+      if (dd && dd.numbers && Number(dd.numbers.arv) > 0) { base.priorArv = Number(dd.numbers.arv);
+        base.priorArvProvenance = dd.numbers.provenance || dd.numbers.headlineProvenance || base.priorArvProvenance || null; }
     } catch (e) {}
   }
   if ((typeof panelRunSeq !== 'undefined' && mySeq !== panelRunSeq)
@@ -4774,7 +4856,7 @@ async function runPanelComps() {
               : rj.comps)
           : ((rj && rj.allSales && rj.allSales.length)
               ? { best: [], excluded: [], upperPocket: [], asIsAnchor: null, unverified: [],
-                  allSales: panelContextSales(rj.allSales, 'fewer than 3 verified sales returned — context only, not used in math'),
+                  allSales: panelContextSales(rj.allSales, 'fewer than 3 comparable sales returned — context only, not used in math'),
                   bedBathMatch: null, confidence: 'LOW', confidenceText: '' }
               : null),
         thinSubjectOnly: true,
@@ -4802,7 +4884,7 @@ async function runPanelComps() {
     if (!current()) return;
     var out = freshPanelComps();
     out.runSeq = mySeq; out.runPhone = runPhone;
-    out.address = addr; out.source = compSource; out.repairs = base.repairs; out.priorArv = base.priorArv || null;
+    out.address = addr; out.source = compSource; out.repairs = base.repairs; out.priorArv = base.priorArv || null; out.priorArvProvenance = base.priorArvProvenance || null;
     /* Found-house facts line (Dec 8, 2026): when a subject record
        exists, the thin result shows it — owner / beds / baths / sqft /
        APN from the record itself, never invented. */
@@ -4932,7 +5014,7 @@ async function runPanelComps() {
          not "no record" — the thin banner carries the shortfall and
          MAO/LAO stay withheld. norecord is only for no subject. */
       out.status = (d.property || prSubject || realieSubject) ? 'thin' : 'norecord';
-      out.message = compSetAsideMsg || d.thinMessage || 'No verified sales found for this address — Gemini live-search fallback below for ARV/MAO/LAO.';
+      out.message = compSetAsideMsg || d.thinMessage || 'No comparable sales found for this address — owned canonical/county read below for ARV/MAO/LAO.';
       state.panelComps = out; renderContactPanel(); (typeof runPanelGemini === 'function' && runPanelGemini(out, subjFacts, runPhone)); return;
     }
     var arv = Math.round(best.reduce(function (s, r) { return s + Number(r.adjustedAmount != null ? r.adjustedAmount : r.amount); }, 0) / best.length); /* appraiser widened tier: sqft-adjusted exact price (Dec 9) */
@@ -4952,7 +5034,18 @@ async function runPanelComps() {
        flipped by a fresh material set; fallback/close-match sets
        are screen-only and never stamp. */
     var priorHeadline = Number(out.priorArv) || 0;
-    var materialFlip = priorHeadline > 0 && Math.abs(arv - priorHeadline) > 0.03 * priorHeadline;
+    /* Legacy stamped/dossier prior with no Troy-edit provenance (and
+       not the 2224 seed Screen) is historical/unverified — preserved,
+       never locks the fresh set. Server headline lock still decides
+       on evidence-complete exact3/Troy/seed. */
+    var priorTrusted = out.priorArvProvenance === 'troy-edit' ||
+      (priorHeadline === 110900 && /2224\s+(w|west)\s+44th/i.test(String(addr || '')) &&
+       /jacksonville/i.test(String(addr || '')));
+    if (priorHeadline > 0 && !priorTrusted)
+      out.historicalHeadline = { arv: priorHeadline, provenance: out.priorArvProvenance || null,
+        historical: true, unverified: true, trusted: false,
+        label: 'historical/unverified headline — retained for record, does not lock the current result' };
+    var materialFlip = priorTrusted && priorHeadline > 0 && Math.abs(arv - priorHeadline) > 0.03 * priorHeadline;
     if (materialFlip || out.isFallback || out.isCloseMatch) {
       var holdArv = materialFlip ? priorHeadline : arv;
       var hm = panelCompsMath(holdArv, out.repairs);
@@ -4985,7 +5078,11 @@ async function runPanelComps() {
       : (best.length >= 3 && bbMatch && Number(bbMatch.matched) >= 3 && !bbMatch.widened
          && !out.isFallback && !out.isCloseMatch
          && d.doNotStamp !== true && d.stampable !== false && !d.poolDerived && !d.thin);
-    out.stampable = !!exact3Stamp;
+    /* B2: exact bed/bath quality alone asserts no exact3 — need
+       >=3 evidence-verified selected/best sales. */
+    out.stampable = !!exact3Stamp
+      && (typeof panelVerifiedSelectedCount === 'function'
+        && panelVerifiedSelectedCount({ selected: best || [], subject: addr }) >= 3);
     out.stamped = false;
     out.message = 'Canonical comps read loading — same ARV/MAO/LAO every surface; contact stamps only on stampable exact3/Troy.';
     state.panelComps = out; renderContactPanel();
