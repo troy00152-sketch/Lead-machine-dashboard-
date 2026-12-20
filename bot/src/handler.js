@@ -1978,7 +1978,7 @@ function createHandler(deps) {
         // same numbers the LOI used. Best-effort: the send stands.
         try {
           if (typeof hl.stampPricing === 'function') {
-            await hl.stampPricing(evt.contactId, { arv: numbers.arv, mao: numbers.mao, lao: numbers.lao });
+            await hl.stampPricing(evt.contactId, { arv: numbers.arv, mao: numbers.mao, lao: numbers.lao, address: fullPropertyAddress });
           }
         } catch (e) { log(`pricing stamp failed (LOI stands): ${e.message}`); }
         try { await hl.addTags(evt.contactId, ['loi-sent']); } catch (e) { log(`loi-sent tag failed: ${e.message}`); }
