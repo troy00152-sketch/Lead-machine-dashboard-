@@ -1775,7 +1775,11 @@ function renderStats() {
   // note now lives in #statsUpdated below the grid, written once.
   // textContent, not innerHTML: no escaping needed by construction.
   var upd = document.getElementById('statsUpdated');
-  if (upd) upd.textContent = state.statsAt ? ('Updated ' + fmtTime(state.statsAt)) : '';
+  var comp = state.stats.completeness || {};
+  var incomplete = state.stats.stale || comp.complete === false;
+  if (upd) upd.textContent = (state.statsAt ? ('Updated ' + fmtTime(state.statsAt)) : '')
+    + (state.stats.stale ? ' \u00b7 STALE \u2014 live recount timed out, showing last computed numbers' : '')
+    + (!state.stats.stale && comp.complete === false ? ' \u00b7 INCOMPLETE reporting \u2014 see Analytics' : '');
   // Dec 2, 2026 — messages-room round 2: the slim summary bar —
   // today's totals + per-market sent + Updated time — replaces
   // the six-card strip on the Conversations tab (desktop). The
@@ -1787,7 +1791,10 @@ function renderStats() {
     var sentBits = ACTIVE_MARKETS.map(function (m) {
       return (MARKET_LABELS[m] || m) + ' ' + ((pp[m] && pp[m].sent) || 0);
     }).join(' \u00b7 ');
-    slim.textContent = 'Today \u2014 Sent ' + (tt.sent || 0) + ' \u00b7 Replies ' + (tt.replies || 0) + ' \u00b7 Failed ' + (tt.failed || 0) + ' \u00b7 Attempts ' + (tt.attempts || 0) + ' \u00b7 Awaiting ' + (tt.awaiting != null ? tt.awaiting : (tt.queued || 0)) + '  |  ' + sentBits + ' sent' + (state.statsAt ? '  \u00b7  Updated ' + fmtTime(state.statsAt) : '');
+    var deptBits = Object.keys(state.stats.perDepartment || {}).map(function (d) {
+      return d + ' ' + ((state.stats.perDepartment[d] || {}).sent || 0);
+    }).join(' \u00b7 ');
+    slim.textContent = 'Today \u2014 Sent ' + (tt.sent || 0) + ' \u00b7 Replies ' + (tt.replies || 0) + ' \u00b7 Failed ' + (tt.failed || 0) + ' \u00b7 Attempts ' + (tt.attempts || 0) + ' \u00b7 Awaiting ' + (tt.awaiting != null ? tt.awaiting : (tt.queued || 0)) + '  |  ' + sentBits + ' sent' + (deptBits ? '  |  ' + deptBits : '') + (state.statsAt ? '  \u00b7  Updated ' + fmtTime(state.statsAt) : '') + (incomplete ? '  \u00b7  \u26a0 incomplete' : '');
   }
   // Dec 1, 2026 — one-clean-fix: the Analytics tab reads the same
   // stats, so it refreshes with the header instead of going stale.

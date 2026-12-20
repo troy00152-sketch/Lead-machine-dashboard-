@@ -498,6 +498,13 @@ function renderToday(){
       num(r.sent)+num(r.replies)+num(r.failed)+num(r.queued)+num(r.attempts)+rate(r.replyRate)+rate(r.failRate)+'</tr>';
   }).join(''));
   var t=res.totals;
+  var comp=(kpi.stats&&kpi.stats.completeness)||{};
+  var depts=(kpi.stats&&kpi.stats.perDepartment)||{};
+  var deptBits=Object.keys(depts).map(function(d){return d+' '+fmtInt((depts[d]||{}).sent||0)+' sent / '+fmtInt((depts[d]||{}).failed||0)+' failed / '+fmtInt((depts[d]||{}).queued||0)+' queued';}).join(' \u00b7 ');
+  setText('srcToday','Source: verified outbound records today (Eastern), deduped by message id. Company total includes workflow, Amber, manual, revival, missed-call, buyer blast and contract texts.'
+    +(deptBits?' Departments: '+deptBits+'.':'')
+    +(kpi.stats.stale?' \u26a0 STALE \u2014 live recount timed out; numbers are from the last successful count.':'')
+    +(!kpi.stats.stale&&comp.complete===false?' \u26a0 INCOMPLETE reporting'+(comp.incompleteDepartments&&comp.incompleteDepartments.length?' ('+comp.incompleteDepartments.join(', ')+')':'')+(comp.engineCounterUnaccounted?' \u2014 engine counter has '+fmtInt(comp.engineCounterUnaccounted)+' accepted sends with no matching thread record':'')+(comp.unknownStatus?' \u2014 '+fmtInt(comp.unknownStatus)+' outbound with unknown status':'')+'.':''));
   setHtml('todayTotals','<tr class="total"><td>All markets — today'+(t.partial?' *':'')+'</td>'+
     num(t.sent)+num(t.replies)+num(t.failed)+num(t.queued)+num(t.attempts)+rate(t.replyRate)+rate(t.failRate)+'</tr>');
 }
@@ -562,10 +569,10 @@ function renderAll(){
   if(btn){btn.disabled=kpi.loading;btn.textContent=kpi.loading?'↻ Loading…':'↻ Refresh';}
   if(kpi.loading && !kpi.loadedAt){ if(label)label.textContent='Loading…'; }
   else if(kpi.board||kpi.stats){
-    if(label)label.textContent=(kpi.boardError||kpi.statsError)?'PARTIAL':'LIVE';
+    if(label)label.textContent=(kpi.boardError||kpi.statsError||(kpi.stats&&(kpi.stats.stale||(kpi.stats.completeness&&kpi.stats.completeness.complete===false))))?'PARTIAL':'LIVE';
     if(dot){dot.style.background='';dot.style.boxShadow='';}
   } else if(label) label.textContent='COULD NOT LOAD';
-  setText('kpiUpdated',kpi.loadedAt?ccpWhenEt(kpi.loadedAt):'…');
+  setText('kpiUpdated',(kpi.stats&&kpi.stats.savedAt)?ccpWhenEt(new Date(kpi.stats.savedAt).toISOString())+(kpi.stats.stale?' (stale)':''):(kpi.loadedAt?ccpWhenEt(kpi.loadedAt):'…'));
 }
 
 var kpiGen=0;
