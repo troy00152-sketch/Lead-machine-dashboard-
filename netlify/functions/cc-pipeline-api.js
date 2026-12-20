@@ -52,8 +52,13 @@ const ACTIVE_MARKETS = [
   { id: 'indianapolis', label: 'Indianapolis' },
   { id: 'carolina', label: 'Carolina' },
   { id: 'alabama', label: 'Birmingham' },
+  // Jacksonville/Florida reopened Dec 18-19, 2026 (workflows-config
+  // ACTIVE_MARKETS + contacts REAL_MARKETS already carry it). The
+  // board still filtered florida replied/new-lead rows out, so a
+  // Jacksonville seller was invisible until appointment/offer.
+  { id: 'florida', label: 'Jacksonville' },
 ];
-const INACTIVE = new Set(['kansascity', 'cleveland', 'florida', 'dayton', 'charlotte', 'jacksonville']);
+const INACTIVE = new Set(['kansascity', 'cleveland', 'dayton']);
 const NEW_LEAD_CAP = 200; // cards only — counts are never capped
 // Credit diet (Dec 10, 2026): 60s meant the dashboard's 60s poll
 // re-ran the snapshot scan (9 listings + 2 snapshot docs + small
@@ -72,6 +77,7 @@ const SCAN_CONCURRENCY = 60;
 let scanInFlight = null;
 let storeFactory = null;
 let memCache = null; // {at, payload}
+let boardGen = 0; // bumped by move/record-offer; a scan that started before a write must not re-cache its pre-write board over the invalidation
 let nowFn = () => Date.now();
 
 function makeStore(name, event) {
@@ -117,11 +123,11 @@ function addrKey(v) {
 function normalizeMarket(m) {
   const s = str(m).toLowerCase().replace(/[^a-z]/g, '');
   if (!s) return '';
-  if (['alabama', 'birmingham'].includes(s)) return 'alabama';
-  if (['carolina', 'greenville', 'northcarolina', 'nc'].includes(s)) return 'carolina';
+  if (['alabama', 'birmingham', 'al'].includes(s)) return 'alabama';
+  if (['carolina', 'greenville', 'charlotte', 'northcarolina', 'southcarolina', 'nc', 'sc'].includes(s)) return 'carolina';
   if (['indianapolis', 'indy', 'indiana', 'in'].includes(s)) return 'indianapolis';
   if (s === 'kansascity' || s === 'kc') return 'kansascity';
-  if (s === 'jacksonville') return 'florida';
+  if (['jacksonville', 'florida', 'fl'].includes(s)) return 'florida';
   return s;
 }
 function etDate(ms) {
@@ -252,7 +258,7 @@ function publicAppt(r) {
 //     will not parse at all is the one exception: it can never
 //     succeed on retry, so it is left out and reported in
 //     `truncated`, which keeps the plain warning on screen.
-const SNAPSHOT_V = 1;
+const SNAPSHOT_V = 2; // v2: thread summaries carry address1/address
 async function listEntries(s, prefix) {
   const r = prefix ? await s.list({ prefix }) : await s.list();
   return ((r && (r.blobs || r.keys)) || [])
@@ -315,7 +321,7 @@ function summarizeEnrollment(r, key) {
   return out;
 }
 function summarizeThread(t, key) {
-  const out = pickKeys(t, ['key', 'phone', 'name', 'market', 'city', 'state', 'postalCode', 'zip',
+  const out = pickKeys(t, ['key', 'phone', 'name', 'market', 'address1', 'address', 'city', 'state', 'postalCode', 'zip',
     'archived', 'dnd', 'updatedAt', ...FACT_KEYS]);
   const p = trimPricing(t.pricing); if (p && Object.keys(p).length) out.pricing = p;
   if (!out.key) out.key = key;
@@ -572,7 +578,7 @@ function buildBoardFrom(data, nowMs) {
     const k = phoneKey(t.phone) || str(t.key);
     const rec = enrollByKey.get(k) || null;
     if (isSealed(rec, t)) continue;
-    const address = str(rec && (rec.address1 || rec.address));
+    const address = str(rec && (rec.address1 || rec.address)) || str(t.address1 || t.address);
     const name = str(rec && rec.name) || str(t.name);
     if (isJunk(name, address, t.phone)) continue;
     const market = normalizeMarket((rec && rec.market) || t.market);
@@ -598,11 +604,25 @@ function buildBoardFrom(data, nowMs) {
     raise(d, 'new-lead', stage === 'queued' ? 'enrolled' : 'texted',
       parseMs(r.sentAt) || parseMs(r.updatedAt) || parseMs(r.enrolledAt) || parseMs(r.createdAt));
   }
+  // Sealed sellers (opted out / listed / sold / DND) never resurrect
+  // through a later pass: a booking made before the seal must not
+  // reappear as Appointment Set (Troy would call an opted-out seller),
+  // same rule the offer pass already applied. Signed-contract and
+  // closed passes below still show — that deal exists whatever the
+  // marketing seal says.
+  const sealedPhones = new Set(), sealedAddrs = new Set();
+  for (const r of data.enrollments) if (isSealed(r, threadByKey.get(phoneKey(r.phone) || str(r.key)))) {
+    if (phoneKey(r.phone)) sealedPhones.add(phoneKey(r.phone));
+    if (addrKey(r.address1 || r.address)) sealedAddrs.add(addrKey(r.address1 || r.address));
+  }
+  for (const t of data.threads) if (t.dnd === true && phoneKey(t.phone)) sealedPhones.add(phoneKey(t.phone));
   // Appointments (CC store only). Missing endMs never drops a call.
   const liveAppts = data.appointments.filter((r) => r && !deadAppt(r) && apptStart(r) != null && !isJunk(r.name, r.address1 || r.address, r.phone));
   for (const r of liveAppts) {
     const start = apptStart(r);
     if (etDate(start) < today) continue; // past calls keep their derived stage
+    if ((phoneKey(r.phone) && sealedPhones.has(phoneKey(r.phone))) ||
+        (addrKey(r.address1 || r.address) && sealedAddrs.has(addrKey(r.address1 || r.address)))) continue;
     const rec = enrollByKey.get(phoneKey(r.phone)) || null;
     const seed = seedFrom(rec, threadByKey.get(phoneKey(r.phone)));
     const d = ensure(r.phone, r.address1 || r.address || (rec && (rec.address1 || rec.address)),
@@ -613,13 +633,8 @@ function buildBoardFrom(data, nowMs) {
   // Proven offer sends only — structured records, never message text.
   // A seller sealed since (opted out / listed / sold) does not come
   // back as Offer Made; Troy's manual move is applied last and wins
-  // for any deal still on the board.
-  const sealedPhones = new Set(), sealedAddrs = new Set();
-  for (const r of data.enrollments) if (isSealed(r, threadByKey.get(phoneKey(r.phone) || str(r.key)))) {
-    if (phoneKey(r.phone)) sealedPhones.add(phoneKey(r.phone));
-    if (addrKey(r.address1 || r.address)) sealedAddrs.add(addrKey(r.address1 || r.address));
-  }
-  for (const t of data.threads) if (t.dnd === true && phoneKey(t.phone)) sealedPhones.add(phoneKey(t.phone));
+  // for any deal still on the board. (sealedPhones/sealedAddrs are
+  // computed above the appointments pass.)
   const offers = [
     // cc-offers stamps: the bot's priced-offer text (exact verified
     // amount, written after the send) and Command Center offer sends
@@ -732,6 +747,7 @@ async function buildBoard(event, opts) {
     try { await require('./cc-appointments').importLegacyAppointmentsOnce(event); } catch (e) {}
   }
   let payload;
+  const genAtStart = boardGen;
   try {
     // One scan per warm instance: the Dashboard strip, Pipeline and
     // KPI asking at once share it instead of tripling the read load.
@@ -747,6 +763,12 @@ async function buildBoard(event, opts) {
     const c = memCache || await readJson(stageS, 'board-cache');
     if (c && c.payload) return { ...c.payload, stale: true, staleReason: String(e.message || e).slice(0, 120) };
     throw e;
+  }
+  if (boardGen !== genAtStart) {
+    // A move/offer landed while this scan ran: this payload predates
+    // it. Never cache it as fresh (reload would show the old stage
+    // for up to CACHE_MS after a confirmed move) — rebuild once.
+    return buildBoard(event, { fresh: true });
   }
   memCache = { at: nowMs, payload };
   try { await writeJson(stageS, 'board-cache', memCache); } catch (e) { console.warn('[cc-pipeline] board-cache write failed', e && e.message); }
@@ -825,6 +847,7 @@ exports.handler = async (event) => {
       /* Round4: never null the stale board — a write invalidates
          freshness (at:0) but the last good payload must survive
          to serve stale when the next scan cannot finish. */
+      boardGen++;
       if (memCache && memCache.payload) memCache = { at: 0, payload: memCache.payload };
       try { const bs = makeStore('cc-deal-stages', event); const old = await readJson(bs, 'board-cache');
         await writeJson(bs, 'board-cache', { at: 0, payload: (old && old.payload) || (memCache && memCache.payload) || null }); } catch (e) { console.warn('[cc-pipeline] board-cache invalidate failed', e && e.message); }
@@ -836,12 +859,26 @@ exports.handler = async (event) => {
       if (!key) return json(400, { error: 'dealId or phone is required.' });
       if (stageId !== 'auto' && RANK[stageId] == null) return json(400, { error: 'Unknown stageId: ' + stageId });
       const s = makeStore('cc-deal-stages', event);
-      const doc = (await readJson(s, 'overrides')) || { overrides: {} };
-      if (!doc.overrides || typeof doc.overrides !== 'object') doc.overrides = {};
-      if (stageId === 'auto') delete doc.overrides[key];
-      else doc.overrides[key] = { stageId, at: nowFn(), by: ccAuth.userId ? ccAuth.userId(event) : 'troy' };
-      doc.updatedAt = nowFn();
-      await writeJson(s, 'overrides', doc);
+      /* Strict + conditional: readJson swallowing a storage error
+         into null here overwrote EVERY manual move with a one-entry
+         doc; a blind RMW race did the same to a concurrent move.
+         Re-read on a lost CAS race instead. */
+      let wrote = false;
+      for (let attempt = 0; attempt < 4 && !wrote; attempt++) {
+        const meta = await readRecord(s, 'overrides');
+        const doc = meta.value || { overrides: {} };
+        if (!doc.overrides || typeof doc.overrides !== 'object') doc.overrides = {};
+        if (stageId === 'auto') delete doc.overrides[key];
+        else doc.overrides[key] = { stageId, at: nowFn(), by: ccAuth.userId ? ccAuth.userId(event) : 'troy' };
+        doc.updatedAt = nowFn();
+        if (!meta.etag) { await writeJson(s, 'overrides', doc); wrote = true; }
+        else {
+          const r = await s.set('overrides', JSON.stringify(doc), { contentType: 'application/json', onlyIfMatch: meta.etag });
+          wrote = !(r && r.modified === false);
+        }
+      }
+      if (!wrote) return json(503, { error: 'Pipeline stages changed under this move — try again.' });
+      boardGen++;
       if (memCache && memCache.payload) memCache = { at: 0, payload: memCache.payload };
       try { const old = await readJson(s, 'board-cache');
         await writeJson(s, 'board-cache', { at: 0, payload: (old && old.payload) || (memCache && memCache.payload) || null }); } catch (e) { console.warn('[cc-pipeline] board-cache invalidate failed', e && e.message); }

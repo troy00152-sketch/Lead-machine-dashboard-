@@ -2226,6 +2226,13 @@ exports.handler = async (event) => {
       } catch (e) {
         return bad('Invalid phone number.');
       }
+      // Dec 20, 2026 elite sweep B: same existence guard as
+      // mark-read/archive/note — loadThread fabricates an empty
+      // shell for a missing key, so an unguarded mark-unread on a
+      // deleted/nonexistent phone resurrected a phantom unread
+      // thread + index row. Never create a thread here.
+      const existing = await readJson(s, key);
+      if (!existing || !Array.isArray(existing.messages)) return bad('No conversation for this phone.');
       const thread = await loadThread(s, key);
       thread.unread = Math.max(thread.unread || 0, 1);
       thread.updatedAt = Date.now();
@@ -2977,6 +2984,7 @@ exports._test = {
   setMessageLookup(fn) {
     messageLookupOverride = fn || null;
   },
+  clearStatsCache() { statsMemCache = null; },
   setLinksFetch(fn) {
     linksFetchImpl = fn || null;
   },

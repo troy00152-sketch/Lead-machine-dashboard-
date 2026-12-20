@@ -57,21 +57,35 @@ function enrollmentsStore(event) {
   return blobs.getStore('cc-enrollments');
 }
 
+/* FAIL CLOSED (Dec 20, 2026 ELITE sweep F): a swallowed read error
+   read as "new lead" and the write below overwrote a live (possibly
+   sealed/queued) enrollment with a bare web-lead record. Missing
+   key = null; error = throw -> 503, nothing written. */
 async function readJson(store, key) {
-  try {
-    const v = await store.get(key, { type: 'json' });
-    return v && typeof v === 'object' ? v : null;
-  } catch (e) {
-    return null;
-  }
+  const v = await store.get(key, { type: 'json' });
+  return v && typeof v === 'object' ? v : null;
 }
 
 async function writeJson(store, key, obj) {
   await store.set(key, JSON.stringify(obj), { contentType: 'application/json' });
 }
 
-function str(v) {
-  return String(v == null ? '' : v).trim();
+function str(v, max) {
+  // Length-capped (sweep E): a public form must not store unbounded
+  // strings into the contact record / consent history.
+  return String(v == null ? '' : v).trim().slice(0, max || 200);
+}
+const _funnelHits = new Map();
+function funnelRateOk(event) {
+  const h = (event && event.headers) || {};
+  const ip = String(h['x-nf-client-connection-ip'] || h['x-forwarded-for'] || 'unknown').split(',')[0].trim();
+  const now = Date.now();
+  const arr = (_funnelHits.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
+  if (arr.length >= 10) { _funnelHits.set(ip, arr); return false; }
+  arr.push(now);
+  if (_funnelHits.size > 5000) _funnelHits.clear();
+  _funnelHits.set(ip, arr);
+  return true;
 }
 
 function emailKey(email) {
@@ -109,6 +123,8 @@ exports.handler = async function handler(event) {
     return json(405, { ok: false, error: 'POST only' });
   }
 
+  if (!funnelRateOk(event)) return json(429, { ok: false, error: 'Too many submissions — try again later.' });
+  if (event.body && event.body.length > 20000) return json(413, { ok: false, error: 'Submission too large' });
   let body;
   try {
     body = JSON.parse(event.body || '{}');
@@ -129,7 +145,7 @@ exports.handler = async function handler(event) {
   const city = str(body.city);
   const state = str(body.state);
   const postalCode = str(body.postalCode);
-  const sourceUrl = str(body.sourceUrl) || 'https://directpropertybuyersllc.com/cash-offer';
+  const sourceUrl = str(body.sourceUrl, 500) || 'https://directpropertybuyersllc.com/cash-offer';
 
   // Required fields — exactly the ones the HL form marks with *.
   const missing = [];
@@ -171,7 +187,12 @@ exports.handler = async function handler(event) {
     body.consentMarketing === true || body.consentMarketing === 'true' || body.consentMarketing === 'on';
 
   const store = enrollmentsStore(event);
-  const existing = await readJson(store, key);
+  let existing;
+  try {
+    existing = await readJson(store, key);
+  } catch (e) {
+    return json(503, { ok: false, error: 'Lead storage is not ready yet — please retry.' });
+  }
   const now = new Date().toISOString();
   const duplicate = !!existing;
 
@@ -182,9 +203,11 @@ exports.handler = async function handler(event) {
   const effMarketing = !!(prevConsent.marketing || consentMarketing);
 
   const consentEntry = { sms: consentSms, marketing: consentMarketing, at: now, sourceUrl };
+  // Capped history (sweep E): repeat public submissions must not grow
+  // the record without bound. Latest 20 entries kept.
   const consentHistory = (existing && Array.isArray(existing.consentHistory) ? existing.consentHistory : []).concat([
     consentEntry,
-  ]);
+  ]).slice(-20);
 
   const tags = new Set(existing && Array.isArray(existing.tags) ? existing.tags : []);
   tags.add(TAG_WEB_LEAD);
@@ -194,22 +217,58 @@ exports.handler = async function handler(event) {
 
   const textable = !!(effSms && phoneDigits);
 
+  // Preserve-data guard (sweep E, Dec 20, 2026): this endpoint is
+  // public — anyone who knows a phone number could otherwise overwrite
+  // that contact's name/address and downgrade an enrolled/active lead
+  // to stage/status 'web-lead'. When the existing record came from
+  // anywhere other than this funnel, the submission only appends its
+  // consent entry + submission count; identity, stage, status, source
+  // and tags stay exactly as they were. A pure web-lead record still
+  // updates in place on resubmission (the original duplicate rule).
+  const existingIsWebLead = !existing || existing.source === 'website' || existing.status === 'web-lead';
+  if (!existingIsWebLead) {
+    const preserved = Object.assign({}, existing, {
+      consent: {
+        sms: effSms,
+        marketing: effMarketing,
+        at: now,
+        firstAt: prevConsent.firstAt || (consentSms || consentMarketing ? now : null),
+        sourceUrl,
+      },
+      consentHistory,
+      submissions: ((existing && existing.submissions) || 0) + 1,
+      updatedAt: now,
+    });
+    await writeJson(store, key, preserved);
+    return json(200, { ok: true, duplicate: true, textable: !!existing.textable });
+  }
+
+  /* An already-enrolled seller who submits the web form must not be
+     demoted: overwriting stage 'queued'/'sent'/ended-* with
+     'web-lead' stopped the tick (queued-only), dropped them off the
+     pipeline New Lead column, and swapped the enrolled property for
+     the form's. Enrollment facts win; the form submission is kept
+     verbatim in lastWebSubmission + consent history. A repeat web
+     lead (stage 'web-lead' or none) updates as before. */
+  const enrolledStage = existing && existing.stage && existing.stage !== 'web-lead'
+    ? String(existing.stage) : null;
   const record = Object.assign({}, existing || {}, {
     key,
-    phone,
-    phoneDigits,
-    name: (firstName + ' ' + lastName).trim(),
-    firstName,
-    lastName,
+    phone: phone || (existing && existing.phone) || '',
+    phoneDigits: phoneDigits || (existing && existing.phoneDigits) || '',
+    name: enrolledStage && existing.name ? existing.name : (firstName + ' ' + lastName).trim(),
+    firstName: enrolledStage && existing.firstName ? existing.firstName : firstName,
+    lastName: enrolledStage && existing.lastName ? existing.lastName : lastName,
     email: email || (existing && existing.email) || '',
-    address1,
-    city,
-    state,
-    postalCode,
+    address1: enrolledStage && existing.address1 ? existing.address1 : address1,
+    city: enrolledStage && existing.city ? existing.city : city,
+    state: enrolledStage && existing.state ? existing.state : state,
+    postalCode: enrolledStage && existing.postalCode ? existing.postalCode : postalCode,
     tags: Array.from(tags),
-    source: 'website',
-    stage: 'web-lead',
-    status: 'web-lead',
+    source: enrolledStage && existing.source ? existing.source : 'website',
+    stage: enrolledStage || 'web-lead',
+    status: enrolledStage ? (existing.status || enrolledStage) : 'web-lead',
+    lastWebSubmission: { firstName, lastName, email, phone, address1, city, state, postalCode, at: now, sourceUrl },
     customFields: mergeConsentFields(existing && existing.customFields, effSms, effMarketing),
     consent: {
       sms: effSms,

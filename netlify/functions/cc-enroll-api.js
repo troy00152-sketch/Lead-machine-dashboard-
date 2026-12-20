@@ -201,6 +201,15 @@ async function loadRecord(s, key) {
   const rec = await readJson(s, key);
   return rec && typeof rec === 'object' ? rec : null;
 }
+/* FAIL CLOSED for mutations (Dec 20, 2026 ELITE sweep F): readJson
+   swallows a storage error into null, which the tag/note/update/
+   delete path read as "no record" — update then UPSERTED an inert
+   stub over a live enrollment (stage/market/tags/seal wiped), and
+   tag/note reported not-found. Missing key = null; error = throw. */
+async function loadRecordStrict(s, key) {
+  const rec = await s.get(key, { type: 'json' });
+  return rec && typeof rec === 'object' ? rec : null;
+}
 
 // Append a note to the contact's conversation thread as
 // {kind:'note', body, at, via:'note'} — the write side of the
@@ -242,7 +251,11 @@ async function appendNoteToThread(event, rec, text) {
   try {
     const key = phoneKeyOf(rec.phone);
     const cs = makeConvStore(event);
-    let thread = await readJson(cs, key);
+    /* Strict read: a swallowed error here rebuilt the thread from
+       scratch and overwrote the seller's whole message history with
+       one note. Throw -> caught below -> threadNote:false, history
+       intact. */
+    let thread = await loadRecordStrict(cs, key);
     if (!thread || !Array.isArray(thread.messages)) {
       let phone = String(rec.phone || '');
       try { phone = lib.toE164(rec.phone); } catch (e) { /* keep raw phone */ }
@@ -263,9 +276,12 @@ async function appendNoteToThread(event, rec, text) {
     }
     thread.updatedAt = Date.now();
     await writeJson(cs, key, thread);
-    const idx = (await readJson(cs, THREAD_INDEX_KEY)) || { updatedAt: 0, threads: {} };
+    const idx = (await loadRecordStrict(cs, THREAD_INDEX_KEY)) || { updatedAt: 0, threads: {} };
     if (!idx.threads || typeof idx.threads !== 'object') idx.threads = {};
-    idx.threads[key] = {
+    /* Preserve the existing index entry's fields (address1/city/
+       archived/dnd ride it for other surfaces) — a note must not
+       strip them. */
+    idx.threads[key] = Object.assign({}, idx.threads[key] || {}, {
       phone: thread.phone,
       name: thread.name || '',
       market: thread.market || '',
@@ -280,7 +296,7 @@ async function appendNoteToThread(event, rec, text) {
       // shape as the other writers.)
       lastManualAt: lastManualAtOf(thread.messages),
       unread: thread.unread || 0,
-    };
+    });
     idx.updatedAt = Date.now();
     await writeJson(cs, THREAD_INDEX_KEY, idx);
     return true;
@@ -665,7 +681,7 @@ exports.handler = async (event) => {
         return bad('Invalid phone number.');
       }
       const s = makeStore(event);
-      let rec = await loadRecord(s, key);
+      let rec = await loadRecordStrict(s, key);
       let created = false;
       if (!rec) {
         // UPSERT (Dec 3, 2026 — Command Center self-sufficiency): a
@@ -802,7 +818,7 @@ exports.handler = async (event) => {
         phone,
         (body && body.pricing) || {},
         event,
-        { listingVerified: !!(body && body.listingVerified) }
+        { listingVerified: !!(body && body.listingVerified), propertyAddress: (body && (body.propertyAddress || body.address)) || '' }
       );
       if (!r.ok) return bad(r.reason);
       return ok(r);

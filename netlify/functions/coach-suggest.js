@@ -23,6 +23,25 @@ const router = require('./cc-model-router');
 const COACH_JOB = 'coach-suggest';
 const TIMEOUT_MS = 10000;
 const MAX_TOKENS = 300;
+/* Abuse cap (sweep E, Dec 20, 2026): this endpoint is public by design
+   (Irish's off-site coach page carries no dashboard cookie) but every
+   call spends paid AI credits on an arbitrary caller-supplied prompt.
+   Per-IP + global in-memory windows bound the burn per warm instance;
+   legit coach use (a suggestion per seller utterance) sits far under
+   both caps. 429 = honest refusal, no model call made. */
+const _coachHits = new Map();
+function coachRateOk(event) {
+  const h = (event && event.headers) || {};
+  const ip = String(h['x-nf-client-connection-ip'] || h['x-forwarded-for'] || 'unknown').split(',')[0].trim();
+  const now = Date.now();
+  const win = (key, limit, ms) => {
+    const arr = (_coachHits.get(key) || []).filter((t) => now - t < ms);
+    if (arr.length >= limit) { _coachHits.set(key, arr); return false; }
+    arr.push(now); _coachHits.set(key, arr); return true;
+  };
+  if (_coachHits.size > 5000) _coachHits.clear(); // bound memory
+  return win('ip:' + ip, 30, 60 * 1000) && win('global', 600, 60 * 60 * 1000);
+}
 
 exports.handler = async (event) => {
   const corsHeaders = {
@@ -36,6 +55,9 @@ exports.handler = async (event) => {
   }
   if (event.httpMethod !== 'POST') {
     return { statusCode: 405, headers: corsHeaders, body: JSON.stringify({ error: 'Method Not Allowed' }) };
+  }
+  if (!coachRateOk(event)) {
+    return { statusCode: 429, headers: corsHeaders, body: JSON.stringify({ error: 'Too many coach requests — wait a minute and try again.' }) };
   }
 
   // No API-key gate here any more: the router reports 'not_configured'
@@ -73,7 +95,6 @@ exports.handler = async (event) => {
           headers: corsHeaders,
           body: JSON.stringify({
             error: 'AI not wired yet',
-            setup: 'Add OPENROUTER_API_KEY, XAI_API_KEY or GEMINI_API_KEY to this Netlify site\u2019s environment variables (Functions scope), then redeploy.',
           }),
         };
       }
@@ -107,7 +128,7 @@ exports.handler = async (event) => {
     return {
       statusCode: 502,
       headers: corsHeaders,
-      body: JSON.stringify({ error: 'AI request failed', detail: String(err.message || err).slice(0, 200) }),
+      body: JSON.stringify({ error: 'AI request failed' }),
     };
   }
 };

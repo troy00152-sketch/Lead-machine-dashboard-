@@ -42,6 +42,11 @@ function bodyOk(r) {
 
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 200, headers: corsHeaders, body: '' };
+  /* HARD-DISABLED (sweep E, Dec 20, 2026): banned paid-credit pool —
+     Troy: never use the API 1,000 at all, Core 60K in-app only.
+     Refuse before key/cache/upstream: zero calls, zero spend even if
+     called directly. Env key untouched. */
+  return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ matched: false, disabled: true, error: 'paid_api_disabled', properties: [], message: 'Paid API search is disconnected. Use the Core 60K in-app list tools / county sources.' }) };
   const apiKey = process.env.PROPERTYREACH_API_KEY;
   if (!apiKey) return { statusCode: 500, headers: corsHeaders, body: JSON.stringify({ error: 'PROPERTYREACH_API_KEY not set' }) };
 

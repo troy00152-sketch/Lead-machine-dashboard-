@@ -246,6 +246,10 @@ function parseBody(event) {
 }
 
 exports.handler = async (event) => {
+  /* HARD-DISABLED (sweep E, Dec 20, 2026): banned paid-credit pool —
+     refuse before any upstream call; the job record is left untouched
+     (not marked complete/failed) so existing data is preserved. */
+  return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ done: false, disabled: true, error: 'paid_api_disabled' }) };
   const t0 = Date.now();
   const body = parseBody(event);
   const jobId = body && typeof body.jobId === 'string' ? body.jobId.trim() : '';

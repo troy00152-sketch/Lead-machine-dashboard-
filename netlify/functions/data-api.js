@@ -806,10 +806,32 @@ function analyzeComps(subj, comps, today) {
   // exact/thin behavior is untouched.
   result.appraiserFallback = null;
   /* Exact set in hand (incl. assumed-bath exact) = NO fallback:
-     best is the exact three, labeled assumed where it applies. */
+     best is the exact three, labeled assumed where it applies —
+     UNLESS an assumed-bath pick trips the outlier screen below. */
   const exactCands = candidates.filter(c => c.exactBedBath === true);
-  if (!isVacant && exactCands.length >= 3) { const ranked=exactCands.slice().sort((a,b)=>((a.guardReasons||[]).length-(b.guardReasons||[]).length)||(a.score-b.score)||(a.amount-b.amount)); best=ranked.slice(0,3); result.best=best; result.solidExactCount=exactCands.filter(c=>c.solidExact).length; }
-  if (!isVacant && bbUnknownLegs.length && exactCands.length < 3) {
+  const exactRanked = exactCands.slice().sort((a,b)=>((a.guardReasons||[]).length-(b.guardReasons||[]).length)||(a.score-b.score)||(a.amount-b.amount));
+  /* Dec 20, 2026 (3122 Ruckle St REAL pool, mirrors realie-comps):
+     the assumed-1-bath exact set was exactly 3 — $410K flip at
+     $305/sqft, $380K at $172/sqft, $166K at $96/sqft — so the
+     exact>=3 shortcut priced it ($318,750 vs the ~$167K
+     benchmark) and the fallback $/sqft outlier screen (1.5x the
+     sqft-similar median, ~$145/sqft) never ran. An assumed bath
+     is unverified, so its exact picks get the SAME outlier
+     screen as the fallback path: a would-be pick carrying an
+     existing outlier guard, or over 1.5x the sqft-similar median
+     $/sqft, routes the set through the screened fallback instead
+     of the shortcut. Clean assumed-exact sets keep the shortcut
+     (no fallback, no number move). Thresholds unchanged. */
+  const assumedSimPpsfs = comps.filter(c => c.amount >= 5000 && c.ppsf > 0 && subj && subj.sqft && c.sqft
+    && Math.abs(c.sqft - subj.sqft) / subj.sqft <= 0.4
+    && c.arms !== 'N' && !c.distressedReason
+    && !isMissingCount(c.beds) && !compTypeGate(subj, c).mismatch).map(c => c.ppsf);
+  const assumedPpsfMed = assumedSimPpsfs.length >= 5 ? median(assumedSimPpsfs) : null;
+  const assumedBathOutlier = !!(result.bedBathMatch.assumedBaths && exactCands.length >= 3
+    && exactRanked.slice(0, 3).some(c => (c.guardReasons || []).some(r => /outlier/.test(r))
+      || (assumedPpsfMed && c.ppsf > 1.5 * assumedPpsfMed)));
+  if (!isVacant && exactCands.length >= 3) { best=exactRanked.slice(0,3); result.best=best; result.solidExactCount=exactCands.filter(c=>c.solidExact).length; }
+  if (!isVacant && bbUnknownLegs.length && (exactCands.length < 3 || assumedBathOutlier)) {
     const bedsKnown = !isMissingCount(subj && subj.beds);
     const bathsKnown = !isMissingCount(subj && subj.baths);
     const eligible = comps.filter(c => c.amount && c.amount >= 5000 && c.arms !== 'N'
@@ -893,11 +915,18 @@ function analyzeComps(subj, comps, today) {
       /* EXACT-FIRST (Dec 19 Hillside): exact bed/bath (assumed bath
          shown) anchors first, then exact-bed, then bed/bath distance
          — sqft closeness never lets a 3bd sale jump a 4bd exact-bed
-         sale for a 4bd subject. Screens above may not drop exacts. */
+         sale for a 4bd subject. Screens above may not drop exacts.
+         Dec 20 Ruckle exception, outlier-routed assumed-bath sets
+         only (mirrors realie-comps): surviving exact sales still
+         anchor first, but the fill pick is the closest screened
+         sale — exact-bed rank there forced a 2,128-sqft 4/2 fill
+         (bath mismatch vs the assumed 1, ~2x subject size) over
+         close 3/1 sales and the median indication landed
+         $129,038, below the benchmark range the screen protects. */
       for (const c of pool) if ((c.exactBedBath === true || (bedsKnown && Number(c.beds) === Number(subj.beds))) && !(c.guardReasons&&c.guardReasons.length) && usePool.indexOf(c) < 0) usePool.push(c); /* exact label never bypasses size/outlier/old/distance guard */
       const effBathsFb = bathsKnown ? Number(subj.baths) : 1;
       const exactRank = c => c.exactBedBath === true ? 0
-        : (bedsKnown && Number(c.beds) === Number(subj.beds)) ? 1 : 2;
+        : (!assumedBathOutlier && bedsKnown && Number(c.beds) === Number(subj.beds)) ? 1 : 2;
       usePool.sort((a, b) => (exactRank(a) - exactRank(b)) || (((a.guardReasons||[]).length)-((b.guardReasons||[]).length))
         || ((bedsKnown ? Math.abs(Number(a.beds) - Number(subj.beds)) : 0) - (bedsKnown ? Math.abs(Number(b.beds) - Number(subj.beds)) : 0))
         || (Math.abs((Number(a.baths) || effBathsFb) - effBathsFb) - Math.abs((Number(b.baths) || effBathsFb) - effBathsFb))
@@ -926,7 +955,7 @@ function analyzeComps(subj, comps, today) {
       result.appraiserFallback = {
         fallback: true, researchOnly: true, canLockArv: false, canEstablishArv: false, closeMatch: true, subjectBedBathUnknown: true,
         unknownLegs: bbUnknownLegs.slice(),
-        exactMatched: 0, exactLabel: bbLabel,
+        exactMatched: exactCands.length, exactLabel: bbLabel,
         tierBedDiff: tierUsed[0] >= 99 ? null : tierUsed[0],
         tierBathDiff: tierUsed[1] >= 99 ? null : tierUsed[1],
         adjustmentRatePerSqft: sqftRate ? Math.round(sqftRate * 100) / 100 : null,
@@ -1058,7 +1087,7 @@ function compOut(c) {
 
 /* ---------------- handler ---------------- */
 
-exports.handler = async (event) => {
+async function handlerFixture(event) {
   const corsHeaders = {
     'Content-Type': 'application/json',
     'Access-Control-Allow-Origin': '*',
@@ -1365,3 +1394,15 @@ exports.handler = async (event) => {
 };
 
 exports._test = { parseAddress, parseSubject, parseCompRow, analyzeComps, subjectVerificationFor, classifyPropertyType, compTypeGate, buildCompAuditTrail, exactBedBathFor, allSalesOut, armsFromSituation, bodyOk, isMissingCount, bedBathLabel, isLotSubjectForComps, applyCallerFacts };
+
+/* HARD-DISABLED public handler (sweep E, Dec 20, 2026): banned
+   paid-credit pool — never use the API 1,000 at all. Refuse before
+   key/cache/upstream. handlerFixture above is retained ONLY so the
+   offline MLS-filter regression can exercise the engine with a
+   stubbed fetch; it is not reachable over HTTP. */
+exports.handler = async (event) => {
+  const corsHeaders = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' };
+  if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: corsHeaders, body: '' };
+  return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ matched: false, disabled: true, error: 'paid_api_disabled', message: 'Paid API property lookup is disconnected. Owned canonical/county evidence only.' }) };
+};
+exports._test = Object.assign({}, exports._test || {}, { handlerFixture });

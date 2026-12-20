@@ -117,16 +117,37 @@ function makeStore(event) {
   } catch (e) { /* best-effort */ }
   return blobs.getStore(STORE_NAME);
 }
+/* FAIL CLOSED (Dec 20, 2026 ELITE sweep F): a storage read error is
+   NOT an empty document. The old swallow-to-null meant one failed
+   read resolved every seed as 'published' — resurrecting workflows
+   Troy had drafted (e.g. the Dec 21 birthday draft) in the engine —
+   and the next save overwrote the whole definitions doc from that
+   empty base, losing every stored draft/customization. A missing
+   key still reads null (Blobs get returns null); an error throws,
+   so list/enroll/tick fail closed and nothing sends. */
 async function readJson(s, key) {
-  try {
-    const v = await s.get(key, { type: 'json' });
-    return v && typeof v === 'object' ? v : null;
-  } catch (e) {
-    return null;
+  const v = await s.get(key, { type: 'json' });
+  return v && typeof v === 'object' ? v : null;
+}
+async function readJsonMeta(s, key) {
+  if (typeof s.getWithMetadata === 'function') {
+    const r = await s.getWithMetadata(key, { type: 'json' });
+    if (!r) return { value: null, etag: '' };
+    return { value: r.data && typeof r.data === 'object' ? r.data : null, etag: String(r.etag || '') };
   }
+  return { value: await readJson(s, key), etag: '' };
 }
 async function writeJson(s, key, obj) {
   await s.set(key, JSON.stringify(obj), { contentType: 'application/json' });
+}
+/* Conditional write when the store gave us an etag: returns false on
+   a lost race (modified:false) so the caller re-reads and retries
+   instead of clobbering a concurrent save/publish/unpublish. Stores
+   without etags (test fakes) keep the plain write. */
+async function writeJsonCas(s, key, obj, etag) {
+  if (!etag) { await writeJson(s, key, obj); return true; }
+  const r = await s.set(key, JSON.stringify(obj), { contentType: 'application/json', onlyIfMatch: etag });
+  return !(r && r.modified === false);
 }
 
 // ---- pure helpers ----
@@ -265,10 +286,28 @@ function resolveWorkflows(doc) {
 function workflowByTagFrom(map, tag) {
   const t = String(tag || '').trim().toLowerCase();
   if (!t) return null;
+  const hits = Object.values(map).filter((w) => String(w.tag || '').trim().toLowerCase() === t);
+  if (!hits.length) return null;
+  /* A drafted seed must not shadow a published workflow carrying the
+     same trigger tag (duplicate-then-publish): routing prefers the
+     published one; with none published the first hit still answers,
+     so the draft refusal reason names a real workflow. */
+  return hits.find((w) => w.status !== 'draft') || hits[0];
+}
+/* Two PUBLISHED workflows may not share a trigger tag: enroll routing
+   can only pick one, so the other would publish clean and silently
+   never enroll (or steal the first's leads). Drafts may share a tag
+   (duplicate starts as a draft copy); publishing is the gate. */
+function assertNoPublishedTagClash(map, selfId, tag, status) {
+  if (status !== 'published') return;
+  const t = String(tag || '').trim().toLowerCase();
+  if (!t) return;
   for (const w of Object.values(map)) {
-    if (String(w.tag || '').toLowerCase() === t) return w;
+    if (w.id !== selfId && w.status === 'published' && String(w.tag || '').trim().toLowerCase() === t) {
+      throw new Error('Trigger tag "' + tag + '" is already published on workflow "' + (w.name || w.id) +
+        '" — change this workflow\'s trigger tag (or unpublish the other) before publishing.');
+    }
   }
-  return null;
 }
 
 // Same placeholder fill as cc-workflows-config.renderFirstText, but
@@ -297,19 +336,37 @@ function renderFollowUpFrom(workflow, day, contact) {
 }
 
 // ---- persistence ----
-async function loadDefinitions(event) {
-  const s = makeStore(event);
-  const doc = await readJson(s, DOC_KEY);
+function normalizeDoc(doc) {
   if (!doc || typeof doc !== 'object' || !doc.workflows || typeof doc.workflows !== 'object') {
     return { updatedAt: 0, workflows: {} };
   }
   return doc;
+}
+async function loadDefinitions(event) {
+  const s = makeStore(event);
+  return normalizeDoc(await readJson(s, DOC_KEY));
 }
 async function saveDefinitions(event, doc) {
   const s = makeStore(event);
   doc.updatedAt = Date.now();
   await writeJson(s, DOC_KEY, doc);
   return doc;
+}
+/* Every definitions mutation runs through here: re-read, apply,
+   conditional-write on the etag actually read, retry on a lost race.
+   Concurrent builder saves / publish flips used to read-modify-write
+   the whole doc blind — the later writer silently reverted the
+   earlier one's status (a birthday unpublish could come back). */
+async function mutateDefinitions(event, fn) {
+  const s = makeStore(event);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const meta = await readJsonMeta(s, DOC_KEY);
+    const doc = normalizeDoc(meta.value);
+    const result = fn(doc);
+    doc.updatedAt = Date.now();
+    if (await writeJsonCas(s, DOC_KEY, doc, meta.etag)) return { doc, result };
+  }
+  throw new Error('Workflow definitions changed under this save — reload and try again.');
 }
 async function loadEffective(event) {
   return resolveWorkflows(await loadDefinitions(event));
@@ -333,14 +390,15 @@ async function upsertWorkflow(event, input) {
   const id = String(inp.id || '').trim();
   if (!ID_RE.test(id)) throw new Error('Invalid workflow id.');
   if (!cleanStr(inp.tag, 80, '')) throw new Error('A trigger tag is required.');
-  const doc = await loadDefinitions(event);
   const seed = cfg.getWorkflow(id);
-  const base = seed || blankBase(id, doc.workflows[id] || inp);
-  const def = sanitizeWorkflow(inp, base, seed ? 'published' : 'draft');
-  const storedDef = clone(def);
-  delete storedDef.source;
-  doc.workflows[id] = storedDef;
-  await saveDefinitions(event, doc);
+  const { doc } = await mutateDefinitions(event, (doc) => {
+    const base = seed || blankBase(id, doc.workflows[id] || inp);
+    const def = sanitizeWorkflow(inp, base, seed ? 'published' : 'draft');
+    assertNoPublishedTagClash(resolveWorkflows(doc).map, id, def.tag, def.status);
+    const storedDef = clone(def);
+    delete storedDef.source;
+    doc.workflows[id] = storedDef;
+  });
   return resolveWorkflows(doc).map[id];
 }
 
@@ -351,33 +409,35 @@ async function createWorkflow(event, input) {
   const tag = cleanStr(inp.tag, 80, '');
   if (!name) throw new Error('A workflow name is required.');
   if (!tag) throw new Error('A trigger tag is required.');
-  const doc = await loadDefinitions(event);
-  const taken = Object.assign({}, cfg.WORKFLOWS, doc.workflows);
-  const id = uniqueId(slugify(name), taken);
-  const def = sanitizeWorkflow({ name, tag, status: 'draft' }, blankBase(id, { name, tag }), 'draft');
-  const storedDef = clone(def);
-  delete storedDef.source;
-  doc.workflows[id] = storedDef;
-  await saveDefinitions(event, doc);
+  let id = '';
+  const { doc } = await mutateDefinitions(event, (doc) => {
+    const taken = Object.assign({}, cfg.WORKFLOWS, doc.workflows);
+    id = uniqueId(slugify(name), taken);
+    const def = sanitizeWorkflow({ name, tag, status: 'draft' }, blankBase(id, { name, tag }), 'draft');
+    const storedDef = clone(def);
+    delete storedDef.source;
+    doc.workflows[id] = storedDef;
+  });
   return resolveWorkflows(doc).map[id];
 }
 
 // Duplicate an existing (effective) workflow under a fresh id.
 // The copy starts as Draft and keeps the source's sender pool.
 async function duplicateWorkflow(event, id, name) {
-  const doc = await loadDefinitions(event);
-  const eff = resolveWorkflows(doc);
-  const src = eff.map[id];
-  if (!src) throw new Error('Unknown workflow: ' + id);
-  const taken = Object.assign({}, cfg.WORKFLOWS, doc.workflows);
-  const newName = cleanStr(name, 120, (src.name || id) + ' (copy)');
-  const newId = uniqueId(slugify(newName), taken);
-  const base = blankBase(newId, { name: newName, tag: src.tag, telnyxMarket: src.telnyxMarket });
-  const def = sanitizeWorkflow(Object.assign(clone(src), { name: newName, status: 'draft' }), base, 'draft');
-  const storedDef = clone(def);
-  delete storedDef.source;
-  doc.workflows[newId] = storedDef;
-  await saveDefinitions(event, doc);
+  let newId = '';
+  const { doc } = await mutateDefinitions(event, (doc) => {
+    const eff = resolveWorkflows(doc);
+    const src = eff.map[id];
+    if (!src) throw new Error('Unknown workflow: ' + id);
+    const taken = Object.assign({}, cfg.WORKFLOWS, doc.workflows);
+    const newName = cleanStr(name, 120, (src.name || id) + ' (copy)');
+    newId = uniqueId(slugify(newName), taken);
+    const base = blankBase(newId, { name: newName, tag: src.tag, telnyxMarket: src.telnyxMarket });
+    const def = sanitizeWorkflow(Object.assign(clone(src), { name: newName, status: 'draft' }), base, 'draft');
+    const storedDef = clone(def);
+    delete storedDef.source;
+    doc.workflows[newId] = storedDef;
+  });
   return resolveWorkflows(doc).map[newId];
 }
 
@@ -386,16 +446,19 @@ async function duplicateWorkflow(event, id, name) {
 // seed market actually stops it). Returns the effective def or null.
 async function setStatus(event, id, status) {
   if (!ID_RE.test(String(id || ''))) throw new Error('Invalid workflow id.');
-  const doc = await loadDefinitions(event);
-  const eff = resolveWorkflows(doc);
-  const cur = eff.map[id];
-  if (!cur) return null;
-  const storedDef = clone(cur);
-  delete storedDef.source;
-  storedDef.status = status;
-  doc.workflows[id] = storedDef;
-  await saveDefinitions(event, doc);
-  return resolveWorkflows(doc).map[id];
+  let found = false;
+  const { doc } = await mutateDefinitions(event, (doc) => {
+    const eff = resolveWorkflows(doc);
+    const cur = eff.map[id];
+    found = !!cur;
+    if (!cur) return;
+    assertNoPublishedTagClash(eff.map, id, cur.tag, status);
+    const storedDef = clone(cur);
+    delete storedDef.source;
+    storedDef.status = status;
+    doc.workflows[id] = storedDef;
+  });
+  return found ? resolveWorkflows(doc).map[id] : null;
 }
 
 module.exports = {

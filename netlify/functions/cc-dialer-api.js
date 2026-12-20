@@ -968,6 +968,15 @@ async function applyDisposition(session, leadKey, disposition, notes, event, ext
   }
   const lead = findLead(session, leadKey);
   if (!lead) return { ok: false, reason: 'lead not in session: ' + leadKey };
+  // Dec 20, 2026 elite sweep B: idempotent re-file guard. A double
+  // tap / retry after a manual disposition used to re-run every
+  // side effect — duplicate calendar appointment, duplicate hot-lead
+  // deal + bell, inflated stats. An auto-disposition (Machine /
+  // Callback Later from the voice webhook) may still be overridden
+  // by the agent's manual pick, exactly once.
+  if (lead.disposition && !lead.autoDisposition) {
+    return { ok: true, alreadyFiled: true, lead };
+  }
   // 'Appointment Set' is fail-closed: the calendar event must exist
   // BEFORE the disposition is filed — otherwise the agreed time is
   // lost and the lead is done. A failure leaves the lead
