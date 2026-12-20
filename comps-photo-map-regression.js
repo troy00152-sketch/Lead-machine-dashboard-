@@ -366,7 +366,7 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     compMapSvImgFallback(compMapPhotoKey('20 B St, Indianapolis, IN 46218',resolved))===true
     &&compMapPhotoKind(compMapPhotoFor(39.825,-86.126,null,'20 B St, Indianapolis, IN 46218'))==='aerial');
   check('bell + stamp preserved with streetview comps',
-    html.includes('open alerts — not SMS sent')&&html.includes('2026-12-20.0031-disclosure-deterministic'));
+    html.includes('open alerts — not SMS sent')&&html.includes('2026-12-20.0032-evidence-readiness'));
   // ---- Map house click (Dec 19 night, Troy): detail + big photo in
   // place, never zoom away into dots; list lightbox pass preserved.
   check('map click: house tap bound subject+comps, stops map zoom/pan',
@@ -386,7 +386,7 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     && detailBig.includes('🔍 Zoom big photo')&&detailBig.includes('openCompLightbox('));
   check('list lightbox pass preserved (cell tap opens same gallery)',
     listCell.includes('openCompLightbox(')&&html.includes("function openCompLightbox(gid, idx)"));
-  check('stamp bumped for premium clean build',html.includes('2026-12-20.0031-disclosure-deterministic'));
+  check('stamp bumped for premium clean build',html.includes('2026-12-20.0032-evidence-readiness'));
   // Premium clean redesign (Dec 19 night): visual only, engine preserved
   check('clean toolbar: street/satellite/selected/all/coverage/reset/zoom',
     ['compMapSetBase(\'street\')','compMapSetBase(\'satellite\')','compMapSetFilter(\'all\')','compMapSetFilter(\'selected\')','compMapToggleCoverage()','compMapResetView()','compMapZoomBy(1)','compMapZoomBy(-1)'].every(x=>html.includes(x)));
@@ -400,8 +400,8 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     &&html.includes('.comp-photo-card.picked{border-color:#22d3ee')&&html.includes('.comp-photo-card .cpm-price{background:#0b1a36'));
   check('no thumbnail badges anywhere in thumb html',!compMapPhotoThumbHtml(aerial,'2 B').includes('cpm-badge')&&html.includes('.cpm-badge{display:none!important}'));
   check('panel KPI grid ARV/MAO/LAO/confidence + selected comparables',
-    panel.innerHTML.includes('cmp-kpis')&&panel.innerHTML.includes('Screen ARV (not approved)')&&!panel.innerHTML.includes('>Approved ARV<')&&panel.innerHTML.includes('MAO · ')&&panel.innerHTML.includes('repairs')
-    &&panel.innerHTML.includes('>LAO<')&&panel.innerHTML.includes('Comp confidence')&&panel.innerHTML.includes('Selected comparables'));
+    panel.innerHTML.includes('cmp-kpis')&&panel.innerHTML.includes('Screen ARV (not approved)')&&!panel.innerHTML.includes('>Approved ARV<')&&panel.innerHTML.includes('Screen MAO (not approved) · ')&&panel.innerHTML.includes('repairs')
+    &&panel.innerHTML.includes('Screen LAO (not approved)')&&panel.innerHTML.includes('Comp confidence')&&panel.innerHTML.includes('Selected comparables'));
   check('selected filter markers-only, coverage/panel keep all comps',
     html.includes("window._compMapFilter === 'selected'")&&html.includes('pinnedAll.filter')
     &&html.includes('renderCompMapPanel(useSeed ? [] : allRows, useSeed)'));
@@ -506,7 +506,7 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     compPhotoIntelHtml({src:'x',source:'kartaview',capturedAt:'2022-05-01',distanceM:40},'a')
       .includes('KartaView street-level')&&compPhotoIntelHtml({src:'x',source:'kartaview'},'a').includes('confidence 78%'));
   check('stamp bumped photo intelligence, mobile popup preserved',
-    html.includes('2026-12-20.0031-disclosure-deterministic')&&html.includes('compMapPopupOpts'));
+    html.includes('2026-12-20.0032-evidence-readiness')&&html.includes('compMapPopupOpts'));
   console.log(`comps-photo-map: ${pass}/${pass+fail} passed`);
   process.exit(fail?1:0);
 })();

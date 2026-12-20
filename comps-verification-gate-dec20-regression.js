@@ -121,7 +121,7 @@ check('audit trail persists after reload (house-keyed roundtrip + client wiring)
   assert.ok(h.includes('compSubjectVerification = s.verification'), 'snapshot restores');
   assert.ok(h.includes('RESEARCH ONLY: cannot establish, approve, or lock ARV'));
   assert.ok(h.includes('compAuditReportHtml'), 'report export carries audit trail');
-  assert.ok(h.includes('2026-12-20.0031-disclosure-deterministic'));
+  assert.ok(h.includes('2026-12-20.0032-evidence-readiness'));
 });
 check('thresholds/scoring/formulas unchanged vs 0024 baseline', () => {
   /* exact guard/scoring lines from 0024 must survive verbatim
@@ -162,12 +162,17 @@ check('0026 rendered gate HTML + APPROVED label rules (Hillside/Hall/Plaza/Plant
     for (; j < h.length; j++) { if (h[j] === '{') d++; else if (h[j] === '}') { d--; if (!d) break; } }
     return h.slice(i, j + 1); };
   const stateNames = h.slice(h.indexOf('var COMP_STATE_NAMES'), h.indexOf('function compParseTypedAddress'));
-  const ctx = { esc: (x) => String(x == null ? '' : x), compLoadedAddr: 'x', compAppraiserFallback: null, compAuditTrail: null, compSubjectVerification: null };
-  const fn = new Function('ctx', 'with(ctx){' + stateNames + grab('compArvApprovalLabel') + grab('compVerificationHtml') + grab('compParseTypedAddress') +
+  const ctx = { esc: (x) => String(x == null ? '' : x), compLoadedAddr: 'x', compAppraiserFallback: null,
+    compAuditTrail: { counts: { selected: 3, rejected: 2 } }, compSubjectVerification: null,
+    compStatus: () => 'not-listed', compPassStatus: () => false,
+    document: { getElementById: () => ({ dataset: { conditionSet: '1' } }) },
+    localStorage: { getItem: () => '{}', setItem: () => {} } };
+  const readiness = h.slice(h.indexOf('var COMP_EVIDENCE_STALE_DAYS'), h.indexOf('function compVerificationHtml'));
+  const fn = new Function('ctx', 'with(ctx){' + stateNames + readiness + grab('compVerificationHtml') + grab('compParseTypedAddress') +
     '; return { label: compArvApprovalLabel, html: compVerificationHtml, parse: compParseTypedAddress }; }');
   const R2 = fn(ctx);
   const field = (value, status) => ({ value, status, source: 'county record', retrievedAt: '2026-12-20' });
-  const mk = (verdict, bathsStatus) => ({ verdict, reasons: ['fixture reason'], bathResolution: bathsStatus === 'assumed' ? ['county assessor card'] : null,
+  const mk = (verdict, bathsStatus) => ({ verdict, retrievedAt: '2026-12-20', reasons: ['fixture reason'], bathResolution: bathsStatus === 'assumed' ? ['county assessor card'] : null,
     fields: { beds: field(3,'verified'), baths: field(bathsStatus==='assumed'?null:1,bathsStatus), sqft: field(1000,'verified'),
       propertyType: field('Single Family','verified'), units: field(1,'verified'), manufactured: field(false,'verified') } });
   for (const [name, verdict, baths] of [['Hillside','QUARANTINE','assumed'],['Hall','REVIEW','verified'],['Plaza','REVIEW','verified'],['2224','REVIEW','verified']]) {
@@ -214,8 +219,11 @@ check('0027 cached-body e2e: Plantation PASS/Approved, Hillside QUARANTINE, Hall
     return html.slice(i, j + 1); };
   let compSubjectVerification = null;
   const esc = x => String(x == null ? '' : x);
-  let compAppraiserFallback = null, compAuditTrail = null, compLoadedAddr = 'x';
-  let _derive, _label, _html; eval(grab('compDeriveVerification') + ';' + grab('compArvApprovalLabel') + ';' + grab('compVerificationHtml') + ';_derive=compDeriveVerification;_label=compArvApprovalLabel;_html=compVerificationHtml;');
+  let compAppraiserFallback = null, compAuditTrail = { counts: { selected: 3, rejected: 2 } }, compLoadedAddr = 'x';
+  const compStatus = () => 'not-listed', compPassStatus = () => false;
+  const document = { getElementById: () => ({ dataset: { conditionSet: '1' } }) };
+  const localStorage = { getItem: () => '{}', setItem: () => {} };
+  let _derive, _label, _html; eval(grab('compDeriveVerification') + ';' + html.slice(html.indexOf('var COMP_EVIDENCE_STALE_DAYS'), html.indexOf('function compVerificationHtml')) + ';' + grab('compVerificationHtml') + ';_derive=compDeriveVerification;_label=compArvApprovalLabel;_html=compVerificationHtml;');
   const cachedBody = prop => JSON.parse(JSON.stringify({ matched: true, property: prop, assumedFacts: /3638 Hillside/.test(prop.address || '') ? ['baths'] : [], _cachedAt: Date.now(),
     comps: { best: [{ address: 'c1', amount: 100000, date: recent, distance: 0.3, beds: prop.beds, baths: prop.baths, sqft: prop.sqft, propertyType: 'Single Family', source: 'Realie' }],
       excluded: [{ address: 'c2', amount: 90000, reason: 'guard: sqft outside band', source: 'Realie' }],
@@ -285,9 +293,12 @@ check('0029 canonical-only payload render: Hillside QUARANTINE, Hall manufacture
     let d = 0, j = html.indexOf('{', i); for (; j < html.length; j++) { if (html[j] === '{') d++; else if (html[j] === '}' && --d === 0) break; }
     return html.slice(i, j + 1); };
   let compSubjectVerification = null, compAppraiserFallback = null, compAuditTrail = null, compLoadedAddr = '3638 Hillside Ave, Indianapolis, IN 46218';
+  const compStatus = () => '', compPassStatus = () => false;
+  const document = { getElementById: () => ({ dataset: {} }) };
+  const localStorage = { getItem: () => '{}', setItem: () => {} };
   const esc = x => String(x == null ? '' : x);
   let _prior, _rec, _derive, _html, _label;
-  eval(grab('compPriorVerifiedFacts') + ';' + grab('compSubjectRecordForGate') + ';' + grab('compDeriveVerification') + ';' + grab('compVerificationHtml') + ';' + grab('compArvApprovalLabel') +
+  eval(grab('compPriorVerifiedFacts') + ';' + grab('compSubjectRecordForGate') + ';' + grab('compDeriveVerification') + ';' + html.slice(html.indexOf('var COMP_EVIDENCE_STALE_DAYS'), html.indexOf('function compVerificationHtml')) + ';' + grab('compVerificationHtml') +
     ';_prior=compPriorVerifiedFacts;_rec=compSubjectRecordForGate;_derive=compDeriveVerification;_html=compVerificationHtml;_label=compArvApprovalLabel;');
   const canonSubject = { address: '3638 Hillside Ave, Indianapolis, IN 46218', beds: null, baths: 1, bathsAssumed: true, sqft: null };
   const rec = _rec(canonSubject.address, null, canonSubject);
