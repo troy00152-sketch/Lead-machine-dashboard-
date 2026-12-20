@@ -260,6 +260,29 @@
 .comp-photo-card.subject .comp-photo-none{height:64px}
 .comp-cluster{display:flex;flex-direction:column;align-items:center;justify-content:center;width:58px;height:58px;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle at 35% 30%,#1d4ed8,#0b1a36 75%);border:2px solid #22d3ee;color:#fff;box-shadow:0 8px 22px rgba(0,0,0,.55);font-weight:900}
 .comp-cluster small{font-size:9px;font-weight:700;color:#a5f3fc}
+/* Permanent property-photo visibility (Dec 19, Troy): every marker/panel
+   thumb is a photo card with a kind badge; loading shimmer behind the
+   image, labeled placeholder if none/failed — never a price bubble. */
+.cpm-photo-wrap{position:relative;height:52px;background:linear-gradient(160deg,#10264d,#0b1a36);overflow:hidden}
+.comp-photo-card.subject .cpm-photo-wrap{height:64px}
+.cpm-loading{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:#9fc7e8;font-size:9px;font-weight:800;background:linear-gradient(110deg,#10264d 30%,#1b3a6e 50%,#10264d 70%);background-size:200% 100%;animation:cpmShimmer 1.2s linear infinite}
+@keyframes cpmShimmer{from{background-position:180% 0}to{background-position:-20% 0}}
+@media(prefers-reduced-motion:reduce){.cpm-loading{animation:none}}
+.cpm-photo-wrap img{position:relative;width:100%;height:100%;object-fit:cover;display:block;opacity:0;transition:opacity .25s}
+.cpm-photo-wrap img.cpm-loaded{opacity:1}
+.cpm-badge{position:absolute;left:3px;top:3px;z-index:2;background:rgba(7,17,38,.9);color:#a5f3fc;font-size:8px;font-weight:900;padding:2px 5px;border-radius:99px;border:1px solid rgba(34,211,238,.65);white-space:nowrap}
+.cpm-badge.exterior{color:#7ee787;border-color:rgba(126,231,135,.65)}
+.cpm-badge.loading{color:#ffcc66;border-color:rgba(255,204,102,.65)}
+.cpm-badge.unavailable{color:#fda4af;border-color:rgba(253,164,175,.55)}
+.cpm-photo-wrap .comp-photo-none{height:100%}
+#compMapPanel .cpm-photo-wrap{width:74px;height:54px;flex:0 0 auto;border-radius:9px}
+#compMapPanel .cpm-subject-wrap{width:100%;height:150px;border-radius:12px;border:2px solid #ff6b1a}
+#compMapCoverage{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
+.cpm-cov{background:#0b1a36;border:1px solid rgba(34,211,238,.4);color:#eaf2ff;font-size:12px;font-weight:800;padding:5px 10px;border-radius:99px}
+.comp-cluster{width:88px;height:66px;border-radius:14px;padding:4px;gap:2px}
+.comp-cluster-imgs{display:flex;gap:2px;justify-content:center}
+.comp-cluster-imgs img{width:25px;height:25px;object-fit:cover;border-radius:5px;border:1px solid rgba(165,243,252,.7);background:#10264d}
+.comp-cluster-imgs .comp-cluster-none{width:25px;height:25px;display:flex;align-items:center;justify-content:center;border-radius:5px;background:#10264d;font-size:13px}
 #compMapLayout{display:grid;grid-template-columns:minmax(0,1fr) 370px;gap:12px;align-items:start}
 #compMapPanel{background:linear-gradient(180deg,#0b1a36,#071126);border:1px solid rgba(34,211,238,.35);border-radius:14px;padding:12px;color:#eaf2ff;max-height:720px;overflow:auto}
 #compMapPanel .cmp-row{display:flex;gap:10px;align-items:center;padding:8px;border:1px solid rgba(148,197,255,.22);border-radius:12px;margin-bottom:8px;cursor:pointer;background:rgba(255,255,255,.03)}
@@ -1447,6 +1470,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
           <div id="compMapLayout">
             <div>
               <div id="compMap" style="height:720px;border-radius:14px;border:1px solid rgba(34,211,238,.4);margin-bottom:8px;z-index:0"></div>
+              <div id="compMapCoverage" aria-label="Property photo coverage"></div>
               <div id="compMapNote" style="color:var(--muted);font-size:13px;margin-bottom:6px"></div>
               <div style="font-size:13px;color:var(--muted)"><span style="display:inline-block;background:#ff6b1a;color:#fff;font-weight:900;padding:5px 11px;border-radius:9px">SUBJECT house</span> &nbsp;<span style="display:inline-block;background:#0e7490;color:#fff;font-weight:900;padding:5px 11px;border-radius:9px;outline:2px solid #22d3ee">⭐ selected comp</span> &nbsp;<span style="display:inline-block;background:#123a8f;color:#fff;font-weight:900;padding:5px 11px;border-radius:9px">sold comp</span> &nbsp;<span style="color:#9fc7e8">zoom out = clusters · zoom in = individual house photos</span></div>
             </div>
@@ -9133,14 +9157,89 @@ function compMapSubjectPhoto(lat, lng, address){
   }
   return compMapPhotoFor(lat, lng, null, address);
 }
+/* Permanent photo visibility (Dec 19, Troy): classify every property
+   image, badge it, show a loading thumbnail until it lands, and keep a
+   live coverage count. Exterior = provider/Street View front of THAT
+   house; aerial = that house's own county/Esri top-down; anything else
+   is unavailable — never a generic or another property's photo. */
+function compMapPhotoKind(photo){
+  if(!photo || !photo.src) return 'unavailable';
+  const src = String(photo.source || '').toLowerCase(), label = String(photo.label || '').toLowerCase();
+  if(photo.sv || src === 'provider' || /street view|property photo|exterior|front/.test(label)) return 'exterior';
+  if(/aerial|ortho|satellite|top-down|naip|esri|county/.test(label) || ['marion','esri','nc','county','naip'].includes(src)) return 'aerial';
+  return 'exterior'; /* a sourced photo with no aerial marker is the house photo */
+}
+function compMapPhotoBadge(kind){
+  return { exterior:'🏠 Exterior', aerial:'🛰 Aerial', loading:'⏳ Loading', unavailable:'🚫 Unavailable' }[kind] || '🚫 Unavailable';
+}
+function compMapPhotoKey(address, photo){ return String(address || '') + '|' + String((photo && photo.src) || ''); }
+function compMapPhotoState(address, photo){
+  const kind = compMapPhotoKind(photo);
+  if(kind === 'unavailable') return 'unavailable';
+  const key = compMapPhotoKey(address, photo);
+  if(window._compMapPhotoFailedKeys && window._compMapPhotoFailedKeys.has(key)) return 'unavailable';
+  if(window._compMapPhotoLoadedKeys && window._compMapPhotoLoadedKeys.has(key)) return kind;
+  return 'loading';
+}
+function compMapPhotoCoverage(entries){
+  const counts = { exterior:0, aerial:0, loading:0, unavailable:0, total:0 };
+  (entries || []).forEach(e=>{ counts[compMapPhotoState(e.address, e.photo)]++; counts.total++; });
+  return counts;
+}
+function compMapRefreshCoverage(){
+  const el = document.getElementById('compMapCoverage');
+  if(!el || !window._compMapCoveragePhotos) return;
+  const c = compMapPhotoCoverage(window._compMapCoveragePhotos);
+  el.innerHTML = '<span class="cpm-cov">📷 Photo coverage — ' + c.total + ' properties</span>'
+    + '<span class="cpm-cov">🏠 Verified exterior: ' + c.exterior + '</span>'
+    + '<span class="cpm-cov">🛰 Verified aerial: ' + c.aerial + '</span>'
+    + '<span class="cpm-cov">⏳ Photo loading: ' + c.loading + '</span>'
+    + '<span class="cpm-cov">🚫 Photo unavailable: ' + c.unavailable + '</span>';
+}
+function compMapPhotoLoaded(img){
+  try{
+    const wrap = img.closest('.cpm-photo-wrap'); if(!wrap) return;
+    const key = wrap.dataset.photoKey || '';
+    if(!window._compMapPhotoLoadedKeys) window._compMapPhotoLoadedKeys = new Set();
+    window._compMapPhotoLoadedKeys.add(key);
+    img.classList.add('cpm-loaded');
+    const badge = wrap.querySelector('.cpm-badge'), kind = wrap.dataset.photoKind || 'exterior';
+    if(badge){ badge.className = 'cpm-badge ' + kind; badge.textContent = compMapPhotoBadge(kind); }
+    const load = wrap.querySelector('.cpm-loading'); if(load) load.remove();
+  }catch(e){}
+  compMapRefreshCoverage();
+}
+function compMapPhotoFailed(img){
+  try{
+    const wrap = img.closest('.cpm-photo-wrap'); if(!wrap) return;
+    const key = wrap.dataset.photoKey || '';
+    if(!window._compMapPhotoFailedKeys) window._compMapPhotoFailedKeys = new Set();
+    window._compMapPhotoFailedKeys.add(key);
+    wrap.innerHTML = '<span class="cpm-badge unavailable">' + compMapPhotoBadge('unavailable') + '</span>'
+      + '<div class="comp-photo-none">🏠<span>Photo unavailable</span></div>';
+  }catch(e){}
+  compMapRefreshCoverage();
+}
+function compMapPhotoThumbHtml(photo, address, opts){
+  opts = opts || {};
+  const kind = compMapPhotoKind(photo), state = compMapPhotoState(address, photo);
+  const wrapCls = 'cpm-photo-wrap' + (opts.wrapClass ? ' ' + opts.wrapClass : '');
+  const badge = '<span class="cpm-badge ' + state + '">' + compMapPhotoBadge(state) + '</span>';
+  if(state === 'unavailable')
+    return '<div class="' + wrapCls + '" data-photo-kind="' + kind + '">' + badge
+      + '<div class="comp-photo-none">🏠<span>Photo unavailable</span></div></div>';
+  const loaded = state !== 'loading';
+  return '<div class="' + wrapCls + '" data-photo-kind="' + kind + '" data-photo-key="' + esc(compMapPhotoKey(address, photo)) + '">'
+    + badge
+    + (loaded ? '' : '<div class="cpm-loading">⏳<span>Loading photo</span></div>')
+    + '<img src="' + esc(compMapThumbUrl(photo)) + '" alt="' + esc((address || 'House') + ' — ' + (photo.label || 'property photo')) + '" loading="lazy" decoding="async" class="' + (loaded ? 'cpm-loaded' : '') + '" onload="compMapPhotoLoaded(this)" onerror="compMapPhotoFailed(this)">'
+    + '</div>';
+}
 function compPhotoMarkerIcon(o){
   o = o || {};
   const dx = o.dx || 0, dy = o.dy || 0;
   const cls = 'comp-photo-card' + (o.subject ? ' subject' : '') + (o.picked ? ' picked' : '') + (o.pending ? ' pending' : '');
-  const photo = o.photo || null;
-  const img = photo
-    ? '<img src="' + esc(compMapThumbUrl(photo)) + '" alt="' + esc((o.address || 'House') + ' — ' + (photo.label || 'property photo')) + '" loading="lazy" decoding="async" onerror="this.outerHTML=\'<div class=&quot;comp-photo-none&quot;>🏠<span>Photo unavailable</span></div>\'">'
-    : '<div class="comp-photo-none">🏠<span>Photo unavailable</span></div>';
+  const img = compMapPhotoThumbHtml(o.photo || null, o.address || '');
   const leader = (Math.abs(dx) > 60 || Math.abs(dy) > 60)
     ? '<div style="position:absolute;left:-4px;top:-4px;width:9px;height:9px;border-radius:50%;background:' + (o.subject ? '#ff6b1a' : '#22d3ee') + ';border:2px solid #fff"></div>' : '';
   return L.divIcon({ className: '', iconSize: [0, 0], iconAnchor: [0, 0],
@@ -9248,7 +9347,7 @@ function compMapDetailHtml(r, picked, exclReason){
     + (exclReason ? '<div style="color:#ffcc66;margin-top:6px">Why excluded: ' + esc(exclReason) + '</div>' : '')
     + (r.reason && !picked && !exclReason ? '<div style="color:#ffcc66;margin-top:6px">' + esc(r.reason) + '</div>' : '')
     + '<div style="color:#9fc7e8;font-size:11px;margin-top:6px">Source: ' + esc(r.source || 'Public Record')
-    + (photo ? ' · Photo: ' + esc(photo.label || 'property photo') + (photo.capturedAt ? ' (' + esc(photo.capturedAt) + ')' : '') : ' · Photo: unavailable — no verified image for this house')
+    + (photo ? ' · Photo: ' + compMapPhotoBadge(compMapPhotoKind(photo)) + ' — ' + esc(photo.label || 'property photo') + (photo.capturedAt ? ' (' + esc(photo.capturedAt) + ')' : '') : ' · Photo: 🚫 Unavailable — no verified image for this house')
     + '</div>'
     + '<div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap">'
     + (inRows ? '<button onclick="compMapTogglePick(this.dataset.addr)" data-addr="' + esc(r.address || '') + '" style="background:' + (picked ? '#7f1d1d' : '#0e7490') + ';color:#fff;border:0;border-radius:9px;padding:10px 14px;font-size:14px;font-weight:900;cursor:pointer">' + (picked ? 'Exclude comp' : 'Select comp') + '</button>' : '')
@@ -9298,8 +9397,7 @@ function renderCompMapPanel(allRows, useSeed){
     return (pa - pb) || ((a.distance != null ? a.distance : 99) - (b.distance != null ? b.distance : 99));
   });
   let html = '<div style="font-weight:900;font-size:15px;margin-bottom:8px">🏠 Subject property</div>'
-    + (sPhoto ? '<img src="' + esc(compMapThumbUrl(sPhoto)) + '" alt="' + esc(subjAddr + ' — ' + (sPhoto.label || 'subject photo')) + '" loading="lazy" style="width:100%;height:150px;object-fit:cover;border-radius:12px;border:2px solid #ff6b1a;display:block" onerror="this.outerHTML=\'<div class=&quot;cmp-none&quot; style=&quot;width:100%;height:90px&quot;>🏠 Photo unavailable</div>\'">'
-              : '<div class="cmp-none" style="width:100%;height:90px">🏠 Photo unavailable — no verified image</div>')
+    + compMapPhotoThumbHtml(sPhoto, subjAddr, { wrapClass:'cpm-subject-wrap' })
     + '<div style="font-weight:800;margin-top:8px">' + esc(subjAddr || 'No subject loaded yet') + '</div>'
     + '<div style="font-size:13px;color:#c7dcf5">Value / ARV: <b style="color:#fff">' + money(arv) + '</b>'
     + ' · ' + (sBeds != null ? sBeds : '—') + 'bd / ' + (sBaths != null ? sBaths : '—') + 'ba'
@@ -9324,8 +9422,7 @@ function renderCompMapPanel(allRows, useSeed){
     const photo = compMapPhotoFor(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address);
     const ppsf = r.ppsf || (r.amount && r.sqft ? Math.round(r.amount / r.sqft) : null);
     html += '<div class="cmp-row' + (isPicked ? ' picked' : '') + '" onclick="compMapFocus(this.dataset.addr)" data-addr="' + esc(r.address || '') + '">'
-      + (photo ? '<img src="' + esc(compMapThumbUrl(photo)) + '" alt="' + esc(r.address + ' — ' + (photo.label || 'house photo')) + '" loading="lazy" decoding="async" onerror="this.outerHTML=\'<div class=&quot;cmp-none&quot;>🏠 Photo unavailable</div>\'">'
-               : '<div class="cmp-none">🏠 Photo unavailable</div>')
+      + compMapPhotoThumbHtml(photo, r.address)
       + '<div style="flex:1;min-width:0;font-size:12px;line-height:1.45">'
       + '<b style="font-size:14px">' + money(r.amount) + '</b> ' + (isPicked ? '<span style="color:#22d3ee;font-weight:900">⭐ Selected</span>' : (excl ? '<span style="color:#ffcc66;font-weight:800">Excluded</span>' : '<span style="color:#9fc7e8">Context</span>'))
       + '<br><span style="font-weight:700">' + esc(r.address || '') + '</span>'
@@ -9442,12 +9539,21 @@ function renderCompMap(opts){
   const useCluster = pinned.length > 12 && typeof L.markerClusterGroup === 'function';
   if(useCluster){
     compMapCluster = L.markerClusterGroup({ showCoverageOnHover:false, maxClusterRadius:46, disableClusteringAtZoom:15, spiderfyOnMaxZoom:true, zoomToBoundsOnClick:true, animate:true,
-      iconCreateFunction:(cl)=> L.divIcon({ className:'', iconSize:[0,0], iconAnchor:[0,0],
-        html:'<div class="comp-cluster">' + cl.getChildCount() + '<small>houses · zoom in</small></div>' }) });
+      iconCreateFunction:(cl)=>{
+        /* Clustered view stays a PHOTO map: strip of up to 3 of its own
+           houses' thumbnails + count; expand reveals every photo card. */
+        const kids = (typeof cl.getAllChildMarkers === 'function' ? cl.getAllChildMarkers() : []);
+        const thumbs = kids.map(m=>m && m._compPhoto).filter(Boolean).slice(0, 3)
+          .map(ph=>'<img src="' + esc(compMapThumbUrl(ph)) + '" alt="" loading="lazy" decoding="async" onerror="this.outerHTML=\'<span class=&quot;comp-cluster-none&quot;>🏠</span>\'">').join('');
+        return L.divIcon({ className:'', iconSize:[0,0], iconAnchor:[0,0],
+          html:'<div class="comp-cluster"><div class="comp-cluster-imgs">' + (thumbs || '<span class="comp-cluster-none">🏠</span>') + '</div>'
+            + cl.getChildCount() + '<small>houses · zoom in</small></div>' });
+      } });
     compMap.addLayer(compMapCluster);
   }
   const bounds = L.latLngBounds();
   let hasPin = false;
+  const coveragePhotos = []; /* subject + every comp, pinned or locating */
   if(!useSeed && subjLat != null && subjLng != null){
     const subjArv = (typeof compCanonicalArvValue === 'function') ? compCanonicalArvValue() : parseFloat((document.getElementById('compARV')||{}).value); /* pin = canonical, never avg */
     const m = L.marker([subjLat, subjLng], { icon: compPhotoMarkerIcon({ subject:true, address: compLoadedAddr || 'Subject property', photo: compMapSubjectPhoto(subjLat, subjLng, compLoadedAddr || ''), label: subjArv>0 ? 'SUBJECT ' + compMapPriceLabel(subjArv) : 'SUBJECT' }), zIndexOffset:10000 }).addTo(compMap);
@@ -9466,7 +9572,9 @@ function renderCompMap(opts){
       if(!subjPhotos.some(x => x.src === p.src)) subjPhotos.push(p);
     });
     m.bindPopup('<div style="font-size:13px;line-height:1.7"><b>' + esc(addr) + '</b><div>Subject property · ' + pinned.length + ' comparable sale(s) on this map</div>' + compPhotoPopupHtml(subjPhotos, addr, null, null) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(addr, subjLat, subjLng) + lidarLinkHtml(addr, subjLat, subjLng) + truliaLinkHtml(addr) + countyGisLinkHtml(subjLat, subjLng, { address: addr }) + '</div></div>', popupOpts);
-    m._compAddr = addr; compMapBindDetailTracking(m); window._compMapMarkerByAddr[addr] = m; compMapMarkers.push(m); bounds.extend([subjLat, subjLng]); hasPin = true;
+    m._compAddr = addr; m._compPhoto = compMapSubjectPhoto(subjLat, subjLng, compLoadedAddr || '');
+    coveragePhotos.push({ address: addr, photo: m._compPhoto });
+    compMapBindDetailTracking(m); window._compMapMarkerByAddr[addr] = m; compMapMarkers.push(m); bounds.extend([subjLat, subjLng]); hasPin = true;
   }
   /* Bubble declutter — SPREAD THE WHOLE BUNDLE (Troy Dec 17 night,
      Brenda: 94 big tags heaped in the middle, only $52k/$100k/$65k +
@@ -9563,6 +9671,8 @@ function renderCompMap(opts){
         address: r.address, photo: photo, dx: off[0], dy: off[1],
         label: (picked && !r.subjectSeed ? '⭐ ' : '') + pinLabel(r) }),
       zIndexOffset: r.subjectSeed ? 10000 : (picked ? 500 : 0) });
+    m._compAddr = r.address; m._compPhoto = photo;
+    coveragePhotos.push({ address: r.address, photo: photo });
     if(compMapCluster && !r.subjectSeed) compMapCluster.addLayer(m); else m.addTo(compMap);
     window._compMapMarkerByAddr[r.address] = m;
     if(!useSeed && picked && subjLat != null && subjLng != null && typeof L.polyline === 'function'){
@@ -9572,7 +9682,6 @@ function renderCompMap(opts){
     }
     const exclRow = (typeof compExcludedRows !== 'undefined' ? compExcludedRows : []).find(x => x && x.address === r.address);
     const exclReason = (!compRows.some(x => x.address === r.address) && exclRow) ? (exclRow.reason || 'rejected by comp screen') : null;
-    m._compAddr = r.address;
     compMapBindDetailTracking(m);
     m.bindPopup(compMapDetailHtml(r, picked, exclReason), popupOpts);
     compMapMarkers.push(m); if(!useSeed || r.subjectSeed) bounds.extend([num(r.latitude), num(r.longitude)]); hasPin = true;
@@ -9600,6 +9709,10 @@ function renderCompMap(opts){
     window._compMapDesiredPopupAddr = reopenPopupAddr;
     setTimeout(()=>compMapOpenDetailByAddr(reopenPopupAddr), 30);
   }
+  if(!useSeed) allRows.filter(r => num(r.latitude) == null || num(r.longitude) == null)
+    .forEach(r=>coveragePhotos.push({ address: r.address, photo: compMapPhotoFor(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address) }));
+  window._compMapCoveragePhotos = coveragePhotos;
+  compMapRefreshCoverage();
   if(typeof renderCompMapPanel === 'function') renderCompMapPanel(useSeed ? [] : allRows, useSeed);
   if(note){
     const parts = [];

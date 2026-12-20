@@ -21,7 +21,7 @@ const compPickedRows=()=>compRows.filter(r=>compPicks.includes(r.address));
 const compPickAvg=()=>{const p=compPickedRows();return p.length?Math.round(p.reduce((s,r)=>s+r.amount,0)/p.length):0};
 const aerialLinkHtml=()=>'<a>aerial</a>',earthLinkHtml=()=>'',lidarLinkHtml=()=>'',truliaLinkHtml=()=>'',countyGisLinkHtml=()=>'';
 let compMapPanelSig='';let toggled=null;const toggleCompPick=i=>{toggled=i};
-for(const n of ['geoHasCoords','geoIsUSCoords','countyAerialUrl','esriSnapshotUrl','compPhotoList','compPhotoRegister','compPhotoPopupHtml','compMapThumbUrl','compMapSubjectPhoto','compMapPhotoFor','compPhotoMarkerIcon','compMapTogglePick','compMapDetailHtml','renderCompMapPanel'])
+for(const n of ['geoHasCoords','geoIsUSCoords','countyAerialUrl','esriSnapshotUrl','compPhotoList','compPhotoRegister','compPhotoPopupHtml','compMapThumbUrl','compMapSubjectPhoto','compMapPhotoFor','compMapPhotoKind','compMapPhotoBadge','compMapPhotoKey','compMapPhotoState','compMapPhotoCoverage','compMapRefreshCoverage','compMapPhotoLoaded','compMapPhotoFailed','compMapPhotoThumbHtml','compPhotoMarkerIcon','compMapTogglePick','compMapDetailHtml','renderCompMapPanel'])
   eval(extractFn(n));
 // photo-to-property matching: provider first, own coords aerial, no generic
 const r1={address:'10 A St, Indianapolis, IN 46218',amount:120000,date:'2026-10-01',beds:4,baths:1,sqft:1200,distance:.4,latitude:39.823,longitude:-86.124,photoUrl:'https://cdn.example/10a.jpg',ppsf:100};
@@ -125,5 +125,62 @@ check('behavioral: retry opens exact C and clears desired',C.isPopupOpen()&&wind
 compMap.closePopup();
 check('behavioral: close clears tracking, zoom re-spread allowed again',window._compMapOpenDetailAddr===null&&compMapShouldRespread()===true);
 global.setTimeout=realSetTimeout;
+
+// ---- Permanent photo visibility (Dec 19, Troy): badges, loading,
+// coverage counts, photos survive every interaction, never bubbles.
+check('kind: provider = exterior',compMapPhotoKind({src:'x.jpg',source:'provider',label:'Property photo'})==='exterior');
+check('kind: street view = exterior',compMapPhotoKind({src:'x.jpg',sv:true,label:'Street View — front'})==='exterior');
+check('kind: county aerial = aerial, never called exterior',compMapPhotoKind(aerial)==='aerial');
+check('kind: esri aerial = aerial',compMapPhotoKind({src:'x',source:'esri',label:'Fresh aerial — Esri World Imagery'})==='aerial');
+check('kind: none = unavailable',compMapPhotoKind(null)==='unavailable'&&compMapPhotoKind({})==='unavailable');
+const loadIcon=compPhotoMarkerIcon({address:'20 B St',photo:aerial,label:'$130k'});
+check('marker loading thumbnail + loading badge before load',loadIcon.html.includes('cpm-loading')&&loadIcon.html.includes('Loading photo')&&loadIcon.html.includes('⏳ Loading'));
+check('marker img wired load/fail handlers',loadIcon.html.includes('onload="compMapPhotoLoaded(this)"')&&loadIcon.html.includes('onerror="compMapPhotoFailed(this)"'));
+check('unavailable marker badge + placeholder, no img',none.html.includes('🚫 Unavailable')&&none.html.includes('Photo unavailable')&&!none.html.includes('<img'));
+check('exterior marker badge after known load',(()=>{window._compMapPhotoLoadedKeys=new Set([compMapPhotoKey(r1.address,{src:r1.photoUrl})]);
+  const h=compPhotoMarkerIcon({address:r1.address,photo:{src:r1.photoUrl,source:'provider',label:'Property photo'},label:'$120k'}).html;
+  return h.includes('🏠 Exterior')&&h.includes('cpm-loaded')&&!h.includes('cpm-loading');})());
+// coverage counts mutually exclusive, sum = total
+window._compMapPhotoLoadedKeys=new Set([compMapPhotoKey('1 A',{src:'a.jpg'}),compMapPhotoKey('2 B',aerial)]);
+window._compMapPhotoFailedKeys=new Set([compMapPhotoKey('4 D',{src:'d.jpg'})]);
+const cov=compMapPhotoCoverage([
+  {address:'1 A',photo:{src:'a.jpg',source:'provider',label:'Property photo'}},
+  {address:'2 B',photo:aerial},
+  {address:'3 C',photo:{src:'c.jpg',source:'provider',label:'Property photo'}},
+  {address:'4 D',photo:{src:'d.jpg',source:'provider',label:'Property photo'}},
+  {address:'5 E',photo:null}]);
+check('coverage exterior/aerial/loading/unavailable/total',cov.exterior===1&&cov.aerial===1&&cov.loading===1&&cov.unavailable===2&&cov.total===5);
+check('coverage categories sum to total',cov.exterior+cov.aerial+cov.loading+cov.unavailable===cov.total);
+// behavioral load -> badge flips to kind, coverage recounts; fail -> placeholder
+let covEl={innerHTML:''};global.document={getElementById:id=>id==='compMapCoverage'?covEl:null};
+window._compMapCoveragePhotos=[{address:'3 C',photo:{src:'c.jpg',source:'provider',label:'Property photo'}},{address:'2 B',photo:aerial}];
+window._compMapPhotoLoadedKeys=new Set([compMapPhotoKey('2 B',aerial)]);window._compMapPhotoFailedKeys=new Set();
+compMapRefreshCoverage();
+check('coverage bar shows all four states + total',covEl.innerHTML.includes('Photo coverage — 2 properties')&&covEl.innerHTML.includes('Verified exterior: 0')&&covEl.innerHTML.includes('Verified aerial: 1')&&covEl.innerHTML.includes('Photo loading: 1')&&covEl.innerHTML.includes('Photo unavailable: 0'));
+function fakeWrap(addr,photo){const badge={className:'cpm-badge loading',textContent:'⏳ Loading'};
+  const load={remove(){this.removed=true}};
+  const wrap={dataset:{photoKey:compMapPhotoKey(addr,photo),photoKind:compMapPhotoKind(photo)},innerHTML:'',
+    querySelector:sel=>sel==='.cpm-badge'?badge:load,_badge:badge,_load:load};
+  return {wrap,img:{classList:{add(c){this.added=c}},closest:()=>wrap}};}
+const f1=fakeWrap('3 C',{src:'c.jpg',source:'provider',label:'Property photo'});
+compMapPhotoLoaded(f1.img);
+check('behavioral: load flips badge loading->exterior, shimmer removed',f1.wrap._badge.textContent==='🏠 Exterior'&&f1.wrap._load.removed===true&&f1.img.classList.added==='cpm-loaded');
+check('behavioral: coverage recounts after load',covEl.innerHTML.includes('Verified exterior: 1')&&covEl.innerHTML.includes('Photo loading: 0'));
+const f2=fakeWrap('2 B',aerial);compMapPhotoFailed(f2.img);
+check('behavioral: failed image -> labeled unavailable placeholder',f2.wrap.innerHTML.includes('Photo unavailable')&&f2.wrap.innerHTML.includes('🚫 Unavailable'));
+check('behavioral: coverage recounts after failure',covEl.innerHTML.includes('Photo unavailable: 1')&&covEl.innerHTML.includes('Verified aerial: 0'));
+check('failed house stays unavailable on re-render (no broken img)',compMapPhotoThumbHtml(aerial,'2 B').includes('Photo unavailable')&&!compMapPhotoThumbHtml(aerial,'2 B').includes('<img'));
+// interaction persistence wiring
+check('coverage element + refresh on render',html.includes('id="compMapCoverage"')&&html.includes('window._compMapCoveragePhotos = coveragePhotos')&&html.includes('compMapRefreshCoverage();'));
+check('coverage counts subject + pins + unlocated comps',html.includes("coveragePhotos.push({ address: addr")&&html.includes("coveragePhotos.push({ address: r.address, photo: photo })")&&html.includes('num(r.latitude) == null'));
+check('cluster shows own-house photo strip + count',html.includes('comp-cluster-imgs')&&html.includes('getAllChildMarkers')&&html.includes('m._compPhoto'));
+check('cluster photo set before cluster add',html.indexOf('m._compPhoto = photo;')<html.indexOf('compMapCluster.addLayer(m)'));
+check('pan never re-renders/removes markers',!html.includes("compMap.on('moveend'")&&html.includes("compMap.on('dragstart'"));
+check('layer switch touches tile layer only, markers stay',html.includes('applyBaseKind(compMap, compMapTileLayer')&&html.includes('addBasemapSwitcher(compMap'));
+check('select/exclude re-render preserves view + photo markers',html.includes('renderCompMap({preserveView:true});\n  stampLeadCompCount()'));
+check('panel thumbs badge/loading via same helper',html.includes('compMapPhotoThumbHtml(photo, r.address)')&&html.includes("compMapPhotoThumbHtml(sPhoto, subjAddr"));
+check('detail card names photo kind honestly',html.includes('compMapPhotoBadge(compMapPhotoKind(photo))'));
+check('no price-bubble fallback anywhere in marker path',!compMapSrc.includes('priceTagIcon(')&&!html.includes('comp-photo-card')===false);
+
 console.log(`comps-photo-map: ${pass}/${pass+fail} passed`);
 process.exit(fail?1:0);
