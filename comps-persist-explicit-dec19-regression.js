@@ -45,7 +45,8 @@ const ctx = {
   esc:s=>String(s), compPhotoRegister:()=>'g1',
 };
 ctx.window = ctx; vm.createContext(ctx);
-vm.runInContext(['compHashFor','compExplicitSubject','compRestoreState','compAddrSameHouse','syncQuickOfferAddr','compPhotoCellHtml']
+ctx.localStorage={getItem:()=>{throw new Error('storage blocked');},setItem:()=>{throw new Error('storage blocked');}};
+vm.runInContext(['compHashFor','compExplicitSubject','compRestoreState','compAddrSameHouse','syncQuickOfferAddr','compPhotoCellHtml','compCountyCrossCheck','compAccuracyHtml']
   .map(extractFn).join('\n'), ctx);
 
 const snap = (addr, arv) => JSON.stringify({ v:3, addr, fields:{compListAddr:addr, qoAddr:addr, compARV:String(arv)},
@@ -97,6 +98,34 @@ check('entry paths explicit: lead modal before showPage, map, one-page, load fun
   assert.ok(lead.indexOf('compExplicitSubject(addr)') < lead.indexOf("showPage('comps')"), 'explicit before restore');
   assert.ok(idx.includes("if(addr && typeof compExplicitSubject === 'function') compExplicitSubject(addr);"), 'load funnel');
   assert.ok((idx.match(/compExplicitSubject\(addr\)/g) || []).length >= 4, 'all entries');
+});
+check('quick offer typed house never reverts to loaded Hillside; hash explicit before showPage; Hillside timer re-checks', () => {
+  const B6418 = '6418 5th Ct S, Birmingham, AL 35212';
+  els.compListAddr.value = HILL; els.qoAddr.value = B6418; ctx.compLoadedAddr = HILL;
+  ctx.compExplicitSubject(els.qoAddr.value.trim()); /* runQuickOffer entry */
+  ctx.syncQuickOfferAddr();
+  assert.strictEqual(els.compListAddr.value, B6418);
+  assert.strictEqual(els.qoAddr.value, B6418, 'typed qoAddr not overwritten by loaded Hillside');
+  assert.strictEqual(ctx.location.hash, '#comps/' + encodeURIComponent(B6418));
+  const qo = idx.slice(idx.indexOf('async function runQuickOffer'));
+  assert.ok(qo.indexOf('compExplicitSubject(addr)') < qo.indexOf('syncQuickOfferAddr()'), 'explicit before sync in runQuickOffer');
+  const hashBoot = idx.slice(idx.indexOf("const hashAddr = decodeURIComponent((location.hash || '').slice(7) || '');"));
+  assert.ok(hashBoot.indexOf('compExplicitSubject(hashAddr)') < hashBoot.indexOf("showPage('comps')"), 'hash explicit before showPage/Hillside timer');
+  assert.ok(idx.includes('explicit hash / Quick Offer house may land inside the 250ms'), 'Hillside timer re-checks');
+  assert.ok(idx.includes('onSelect: function(item, input)'), 'qo autocomplete pick explicit');
+});
+check('6418 why never blank: guard reasons named, empty picks named, storage failure cannot blank', () => {
+  ctx.compLoadedAddr = '6418 5th Ct S, Birmingham, AL 35212';
+  ctx.compDetailData = null; ctx.compLeadFacts = null; ctx.compAppraiserFallback = null;
+  const row = (a, amt) => ({ address:a, amount:amt, adjustedAmount:amt, exactMatch:true, solidExact:false,
+    accuracyScore:85, guardReasons:['price outlier vs exact-set median'], starred:true });
+  ctx.compRows = [row('1 A', 180000), row('2 B', 190000), row('3 C', 333600)];
+  const html = ctx.compAccuracyHtml(ctx.compRows);
+  assert.ok(html.includes('NOT SOLID') && html.includes('Why not solid:') && html.includes('price outlier'), html);
+  const empty = ctx.compAccuracyHtml([]);
+  ctx.compRows = [];
+  assert.ok(ctx.compAccuracyHtml([]).includes('Why not solid: no picked/starred comps'), 'empty picks why');
+  assert.ok(idx.includes('picked0.map(r => [r.address, r.accuracyScore'), 'panel sig tracks accuracy enrichment');
 });
 console.log(pass + '/' + (pass + fail) + ' pass');
 process.exit(fail ? 1 : 0);

@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-19.2340-live15-fix';
+window.CC_BUILD_STAMP = '2026-12-19.2348-hash-qo-why';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -924,7 +924,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2340-live15-fix</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2348-hash-qo-why</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -2089,9 +2089,13 @@ function showPage(name){
        sold comps pinned in the circle around it — never one lone pin.
        Auto-load Hillside once per session; engine returns every sold
        row (picked + context + excluded) and they all pin big. */
-    if(!window._compHillsideAutoLoaded && !window._compExplicitAddr && !compLoadedAddr && !(typeof compRows!=='undefined' && compRows.length)){
+    const _hashHouse = (location.hash || '').indexOf('#comps/') === 0 ? decodeURIComponent((location.hash || '').slice(7) || '') : '';
+    if(!window._compHillsideAutoLoaded && !window._compExplicitAddr && !_hashHouse && !compLoadedAddr && !(typeof compRows!=='undefined' && compRows.length)){
       window._compHillsideAutoLoaded = true;
-      setTimeout(()=>{ if(typeof compMapRunHouse==='function') compMapRunHouse('3638 Hillside Ave, Indianapolis, IN 46218'); }, 250);
+      setTimeout(()=>{ /* explicit hash / Quick Offer house may land inside the 250ms — never revert it to Hillside */
+        const hh = (location.hash || '').indexOf('#comps/') === 0 ? decodeURIComponent((location.hash || '').slice(7) || '') : '';
+        if(window._compExplicitAddr || hh || compLoadedAddr || (typeof compRows!=='undefined' && compRows.length)) return;
+        if(typeof compMapRunHouse==='function') compMapRunHouse('3638 Hillside Ave, Indianapolis, IN 46218'); }, 250);
     } }
   if(name === 'masterbuyers'){
     if(typeof syncMbView === 'function'){ setTimeout(()=>{ if(mbMap){ mbMap.invalidateSize(); if(mbView === 'map') renderBuyerMap(); } }, 150); }
@@ -7534,7 +7538,7 @@ function compRestoreState(){
     }
     const hashAddr = (location.hash || '').indexOf('#comps/') === 0
       ? decodeURIComponent(location.hash.slice(7)) : '';
-    if(hashAddr && hashAddr !== s.addr) return false; /* hash names another house */
+    if(hashAddr && hashAddr !== s.addr && !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(hashAddr, s.addr))) return false; /* hash names another house */
     compRestoring = true;
     compRows = s.rows || []; compPicks = s.picks || []; compExcludedRows = s.excluded || [];
     compLoadedAddr = s.addr; compLastAddr = s.addr; compGateAddr = s.addr; compListingAddr = s.addr;
@@ -7594,21 +7598,27 @@ document.addEventListener('click', function(ev){
 }, true);
 window.addEventListener('pagehide', function(){ compPersistState(); });
 window.addEventListener('popstate', function(){
-  if((location.hash || '').indexOf('#comps') === 0){ showPage('comps'); }
+  if((location.hash || '').indexOf('#comps') === 0){
+    const hashAddr = decodeURIComponent((location.hash || '').slice(7) || '');
+    if(hashAddr && /\d/.test(hashAddr) && typeof compExplicitSubject === 'function') compExplicitSubject(hashAddr);
+    showPage('comps');
+    if(hashAddr && /\d/.test(hashAddr) && !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, hashAddr))
+       && typeof loadCompsForAddress === 'function') loadCompsForAddress();
+  }
 });
 document.addEventListener('DOMContentLoaded', function(){
   try{
     if((location.hash || '').indexOf('#comps') === 0){
-      const restored = compRestoreState() || (compRows && compRows.length > 0);
+      const hashAddr = decodeURIComponent((location.hash || '').slice(7) || '');
+      /* Explicit hash house is an explicit subject BEFORE restore /
+         showPage — otherwise showPage's Hillside auto-load timer
+         (250ms) reverted the hash house back to Hillside live. */
+      if(hashAddr && /\d/.test(hashAddr) && typeof compExplicitSubject === 'function') compExplicitSubject(hashAddr);
+      const restored = compRestoreState() || (compRows && compRows.length > 0 && (!hashAddr || (typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, hashAddr))));
       showPage('comps');
-      if(!restored){
-        const hashAddr = decodeURIComponent((location.hash || '').slice(7) || '');
-        if(hashAddr && /\d/.test(hashAddr)){
-          const a = document.getElementById('compListAddr'); if(a) a.value = hashAddr;
-          const q = document.getElementById('qoAddr'); if(q) q.value = hashAddr;
-          compLastAddr = hashAddr;
-          if(typeof loadCompsForAddress === 'function') loadCompsForAddress();
-        }
+      if(!restored && hashAddr && /\d/.test(hashAddr)){
+        compLastAddr = hashAddr;
+        if(typeof loadCompsForAddress === 'function') loadCompsForAddress();
       }
     }
   }catch(e){}
@@ -8304,7 +8314,7 @@ window.ccLocalAddressCandidates = function(q){
 };
 if(window.attachAddressAutocomplete){
   window.attachAddressAutocomplete(document.getElementById('qoAddr'), {
-    onSelect: function(){ if(typeof syncQuickOfferAddr === 'function') syncQuickOfferAddr(); }
+    onSelect: function(item, input){ const v = input && input.value ? input.value.trim() : ''; if(v && typeof compExplicitSubject === 'function') compExplicitSubject(v); if(typeof syncQuickOfferAddr === 'function') syncQuickOfferAddr(); }
   });
   /* Dec 10, 2026: the type-ahead was only on Quick Offer — the main
      Comps field Troy actually searches from had none, so a typed
@@ -8520,6 +8530,9 @@ async function runQuickOffer(){
   // sync throw must never kill the load before the watchdog arms
   // (round5 — the timer now lives in loadCompsForAddress, the funnel
   // every entry shares, not only here).
+  /* Typed Quick Offer house is explicit — without this, sync let the
+     loaded Hillside main address overwrite the typed qoAddr. */
+  try{ if(typeof compExplicitSubject === 'function') compExplicitSubject(addr); }catch(e){}
   try{ syncQuickOfferAddr(); }catch(e){ if(typeof console !== 'undefined' && console.warn) console.warn('Quick Offer sync failed:', e); }
   if(status) status.textContent = '⚡ Loading property, comps, and offer math…';
   // Default listing status to not-listed if not set (user can override)
@@ -9945,7 +9958,9 @@ function renderCompMapPanel(allRows, useSeed){
   const arvField = parseFloat((document.getElementById('compARV') || {}).value) || 0;
   const canonical = (typeof compCanonicalArvValue === 'function') ? compCanonicalArvValue() : 0;
   const arv = canonical || arvField;
-  const sig = [compLoadedAddr, useSeed, arv, compPicks.join('|'),
+  const picked0 = compPickedRows();
+  const sig = [compLoadedAddr, useSeed, arv, compPicks.join('|'), (typeof compConfidence !== 'undefined' ? compConfidence : '') || '', (typeof compAppraiserFallback !== 'undefined' && compAppraiserFallback) ? 'fb' : '',
+    picked0.map(r => [r.address, r.accuracyScore, r.solidExact ? 1 : 0, (r.guardReasons || []).join(',')].join(':')).join(';'),
     allRows.map(r => r.address + ':' + (r.latitude != null ? 1 : 0)).join(';')].join('#');
   if(sig === compMapPanelSig) return; /* geocode ticks must not flicker the panel */
   compMapPanelSig = sig;
@@ -10405,7 +10420,7 @@ function compCountyCrossCheck(){
 function compAccuracyHtml(picked){
   try{
     const rows=(picked&&picked.length?picked:compRows.filter(r=>r.starred));
-    if(!rows.length) return '';
+    if(!rows.length) return compLoadedAddr ? '<br>Accuracy: <b style="color:#ffcc66">NOT SOLID</b><br>Why not solid: no picked/starred comps yet — need 3 solid exact' : '';
     /* Dec 19 root-fix: NEVER invent a score. Unscored rows = stale
        pre-accuracy cached set — say so, reload re-pulls (cache v13). */
     const unscored=rows.filter(r=>r.accuracyScore==null);
@@ -10429,20 +10444,24 @@ function compAccuracyHtml(picked){
     if(spreadPct>40)whyNotSolid.push('picked price spread '+spreadPct+'% over 40% solid gate');
     if(compAppraiserFallback)whyNotSolid.push('appraiser fallback set — not exact');
     county.reasons.forEach(r=>whyNotSolid.push('county: '+r));
+    if(!solid&&!whyNotSolid.length)whyNotSolid.push('solid gate not met: '+rows.length+' picked, '+rows.filter(r=>r.solidExact).length+' solid exact, spread '+spreadPct+'%');
     const gates=[['Exact',rows.every(r=>r.exactMatch)],['Size/date/dist',!guardReasons.length],['County',county.ok],['Solid 3',solid]];
     const sig=(compLoadedAddr||'')+'|'+rows.map(r=>r.address).join(',')+'|'+score;
-    if(window.__compAccSig!==sig){window.__compAccSig=sig;
-      const mon=JSON.parse(localStorage.getItem('ccCompAccuracyMonitorV1')||'[]');
-      const prev=mon.filter(m=>m.addr===compLoadedAddr).slice(-1)[0];
-      mon.push({at:new Date().toISOString(),addr:compLoadedAddr,score,solid,best:rows.map(r=>r.address),guardReasons:guardReasons,solidReasons:whyNotSolid,countyReasons:county.reasons,drift:prev?score-prev.score:null,bestChanged:prev?prev.best.join(',')!==rows.map(r=>r.address).join(','):false});
-      localStorage.setItem('ccCompAccuracyMonitorV1',JSON.stringify(mon.slice(-100)));
-    }
-    const learn=JSON.parse(localStorage.getItem('ccCompAccuracyLearningV1')||'[]');
+    let learnCount=0;
+    try{ /* monitor/learning storage must never blank the why (6418) */
+      if(window.__compAccSig!==sig){window.__compAccSig=sig;
+        const mon=JSON.parse(localStorage.getItem('ccCompAccuracyMonitorV1')||'[]');
+        const prev=mon.filter(m=>m.addr===compLoadedAddr).slice(-1)[0];
+        mon.push({at:new Date().toISOString(),addr:compLoadedAddr,score,solid,best:rows.map(r=>r.address),guardReasons:guardReasons,solidReasons:whyNotSolid,countyReasons:county.reasons,drift:prev?score-prev.score:null,bestChanged:prev?prev.best.join(',')!==rows.map(r=>r.address).join(','):false});
+        localStorage.setItem('ccCompAccuracyMonitorV1',JSON.stringify(mon.slice(-100)));
+      }
+      learnCount=JSON.parse(localStorage.getItem('ccCompAccuracyLearningV1')||'[]').length;
+    }catch(e2){}
     return '<br>Accuracy: <b style="color:'+(solid?'#34d399':'#ffcc66')+'">'+score+'/100 '+(solid?'SOLID':'NOT SOLID')+'</b> · '+gates.map(g=>(g[1]?'✓ ':'✗ ')+g[0]).join(' · ')
       +(!solid&&whyNotSolid.length?'<br>Why not solid: '+esc([...new Set(whyNotSolid)].join('; ')):'')
       +(county.reasons.length?'<br>County cross-check: '+esc(county.reasons.join('; ')):'')
-      +' · Monitor on · Learning records: '+learn.length+' (record-only, formulas never auto-change)';
-  }catch(e){return '';}
+      +' · Monitor on · Learning records: '+learnCount+' (record-only, formulas never auto-change)';
+  }catch(e){return '<br>Accuracy: <b style="color:#ffcc66">NOT SOLID</b><br>Why not solid: accuracy check failed to render for this set — reload comps';}
 }
 function toggleCompPick(i){
   const r = compRows[i]; if(!r) return;
