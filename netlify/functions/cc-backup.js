@@ -93,26 +93,51 @@ function decrypt(obj,key){
 }
 const sha256=b=>crypto.createHash('sha256').update(b).digest('hex');
 
-async function readStoreRecords(store){
+// Dec 20, 2026 live bug (r2 Run-now timeout x4, cycle stuck 7/42):
+// the 20s budget was checked ONLY between stores, so one huge store
+// (cc-conversations ~15.9k records / cc-enrollments ~17.1k, read 10 at
+// a time = ~1,600 sequential Blobs batches) started inside the budget
+// and ran straight past Netlify's 26s synchronous kill and the page's
+// 30s abort. The kill landed before the end-of-run manifest write, so
+// even the 7 new stores that DID back up never counted as protected,
+// and every retry hit the same stalest huge store first — permanent
+// head-of-line blocking, zero advance. Fix: (a) reads run 50-wide,
+// (b) every store gets a cooperative deadline checked between read
+// chunks — a store that cannot finish in time is DEFERRED (recorded,
+// not marked done) and smaller stores behind it still run, (c) the
+// manifest + cycle persist after EVERY store, so a platform kill can
+// never again erase progress already made, and (d) the full cycle
+// runs in cc-backup-run-background.js (15-min background budget)
+// where a huge store simply finishes. Sync rounds stay honest partials.
+class StoreDeferredError extends Error{
+ constructor(name){super('store '+name+' deferred: exceeds this round\'s time budget');this.deferred=true;this.store=name;}
+}
+async function readStoreRecords(store,deadlineAt,parallelism){
  // Follow list() cursors to the end (sweep E): a single list() page
  // silently truncates large stores (cc-conversations / cc-enrollments),
  // which would make a 'complete' backup quietly incomplete.
+ const width=Math.max(1,parallelism||50);
  const keys=await listAllKeys(store,undefined);
- const blobsArr=keys.map(key=>({key}));
  const records=[];
- for(let i=0;i<blobsArr.length;i+=10){
-  const chunk=blobsArr.slice(i,i+10);
-  const got=await Promise.all(chunk.map(async b=>{
-   const v=await store.get(b.key,{type:'arrayBuffer'});
-   return {key:b.key,value:v?Buffer.from(v).toString('base64'):null};
+ for(let i=0;i<keys.length;i+=width){
+  if(deadlineAt&&Date.now()>deadlineAt)throw new StoreDeferredError('(read)');
+  const chunk=keys.slice(i,i+width);
+  const got=await Promise.all(chunk.map(async k=>{
+   const v=await store.get(k,{type:'arrayBuffer'});
+   return {key:k,value:v?Buffer.from(v).toString('base64'):null};
   }));
   records.push(...got.filter(r=>r.value!==null));
  }
  return records;
 }
 
-async function backupStore(getStore,name,key,stamp){
- const records=await readStoreRecords(getStore(name));
+async function backupStore(getStore,name,key,stamp,deadlineAt,parallelism){
+ let records;
+ try{records=await readStoreRecords(getStore(name),deadlineAt,parallelism);}
+ catch(e){if(e&&e.deferred)throw new StoreDeferredError(name);throw e;}
+ // Encrypt + vault write of a huge payload is not free either: if the
+ // read consumed the budget, defer instead of dying mid-write.
+ if(deadlineAt&&Date.now()>deadlineAt)throw new StoreDeferredError(name);
  const plain=Buffer.from(JSON.stringify({store:name,at:stamp,records}),'utf8');
  const enc=encrypt(plain,key);
  const entry={store:name,at:stamp,records:records.length,plainBytes:plain.length,
@@ -122,7 +147,14 @@ async function backupStore(getStore,name,key,stamp){
 }
 
 async function runBackup(getStore,key,opts){
- opts=opts||{};const budgetMs=opts.budgetMs||20000;const start=Date.now();
+ opts=opts||{};
+ // Sync default returns well inside the 26s platform kill (manifest +
+ // retention writes still need room); the background worker passes a
+ // 12-minute budget + per-store budget where huge stores finish whole.
+ const budgetMs=opts.budgetMs||18000;
+ const storeBudgetMs=opts.storeBudgetMs||12000;
+ const parallelism=opts.parallelism||50;
+ const start=Date.now();
  const stamp=new Date().toISOString();
  const manifestKey='manifest';
  const targets=[...new Set((opts.stores&&opts.stores.length?opts.stores:PROTECTED)
@@ -152,36 +184,64 @@ async function runBackup(getStore,key,opts){
   return String(lastOk[a]||'').localeCompare(String(lastOk[b]||''));
  });
  const entries=[];
- for(const name of order){
-  if(Date.now()-start>budgetMs&&entries.length)break;
-  try{const e=await backupStore(getStore,name,key,stamp);entries.push(e);
-   cycle.done[name]=e.at;lastOk[name]=e.at;
-   try{await getStore(VAULT).setJSON(cycleKey,cycle);}catch(e2){}}
-  catch(e){entries.push({store:name,at:stamp,status:'failed',error:String(e&&e.message||e).slice(0,200)});}
- }
- const doneCount=targets.filter(n=>cycle.done[n]).length;
- cycle.complete=doneCount>=targets.length;
- if(cycle.complete&&!cycle.completedAt)cycle.completedAt=new Date().toISOString();
- const pending=targets.filter(n=>!cycle.done[n]);
- const firstBackupPending=targets.filter(n=>!lastOk[n]);
- const run={at:stamp,entries,complete:cycle.complete,
-  done:doneCount,total:targets.length,
-  roundDone:entries.filter(e=>e.status==='ok').length,
-  pending,firstBackupPending,
+ // The run entry lives in the manifest from the start and is
+ // re-persisted after EVERY store (with the cycle): progress already
+ // made survives a platform kill mid-next-store, and protectedStores
+ // (derived from manifest ok-entries) advances immediately instead of
+ // only when a whole round returns.
+ const run={at:stamp,entries,complete:false,done:0,total:targets.length,
+  roundDone:0,pending:pendingBefore.slice(),deferred:[],
+  firstBackupPending:targets.filter(n=>!lastOk[n]),
   protectedStores:targets.filter(n=>lastOk[n]).length,
   cycleStartedAt:cycle.startedAt};
  manifest.unshift(run);manifest=manifest.slice(0,60);
- await getStore(VAULT).setJSON(manifestKey,manifest);
- try{await getStore(VAULT).setJSON(cycleKey,cycle);}catch(e){}
- // retention: drop day-folders older than RETENTION_DAYS
- try{
-  const vaultKeys=await listAllKeys(getStore(VAULT),'backup/');
-  const cutoff=new Date(Date.now()-RETENTION_DAYS*864e5).toISOString().slice(0,10);
-  for(const k of vaultKeys){
-   const day=(k.split('/')[1]||'');
-   if(day&&day<cutoff)await getStore(VAULT).delete(k);
+ const refreshRun=()=>{
+  const doneCount=targets.filter(n=>cycle.done[n]).length;
+  cycle.complete=doneCount>=targets.length;
+  if(cycle.complete&&!cycle.completedAt)cycle.completedAt=new Date().toISOString();
+  run.complete=cycle.complete;run.done=doneCount;
+  run.roundDone=entries.filter(e=>e.status==='ok').length;
+  run.pending=targets.filter(n=>!cycle.done[n]);
+  run.deferred=entries.filter(e=>e.status==='deferred').map(e=>e.store);
+  run.firstBackupPending=targets.filter(n=>!lastOk[n]);
+  run.protectedStores=targets.filter(n=>lastOk[n]).length;
+ };
+ const saveProgress=async()=>{
+  refreshRun();
+  try{await getStore(VAULT).setJSON(manifestKey,manifest);}catch(e){}
+  try{await getStore(VAULT).setJSON(cycleKey,cycle);}catch(e){}
+ };
+ for(const name of order){
+  // Budget gate before EVERY store — including the first. The old
+  // `&&entries.length` exemption is what let a huge head store run
+  // unbounded; deferral below is what keeps it from blocking others.
+  if(Date.now()-start>budgetMs)break;
+  const deadlineAt=Math.min(Date.now()+storeBudgetMs,start+budgetMs);
+  try{const e=await backupStore(getStore,name,key,stamp,deadlineAt,parallelism);
+   entries.push(e);cycle.done[name]=e.at;lastOk[name]=e.at;}
+  catch(e){
+   if(e&&e.deferred)entries.push({store:name,at:stamp,status:'deferred',
+    error:'Too large for this round\'s time budget — finishes in the background backup run.'});
+   else entries.push({store:name,at:stamp,status:'failed',error:String(e&&e.message||e).slice(0,200)});
   }
- }catch(e){}
+  await saveProgress();
+ }
+ refreshRun();
+ await saveProgress();
+ // Retention only with time to spare: listing/deleting vault keys
+ // after the budget is spent is how a finished round used to die
+ // before answering. Skipped retention is picked up next run.
+ if(Date.now()-start<=budgetMs){
+  try{
+   const vaultKeys=await listAllKeys(getStore(VAULT),'backup/');
+   const cutoff=new Date(Date.now()-RETENTION_DAYS*864e5).toISOString().slice(0,10);
+   for(const k of vaultKeys){
+    if(Date.now()-start>budgetMs)break;
+    const day=(k.split('/')[1]||'');
+    if(day&&day<cutoff)await getStore(VAULT).delete(k);
+   }
+  }catch(e){}
+ }
  return run;
 }
 
@@ -478,7 +538,7 @@ exports.handler=async(event)=>{
   if(!key)return json(200,{error:'BACKUP_ENCRYPTION_KEY not set in Netlify env — backup cannot run. Troy: add a 32-byte key (64 hex chars) in Netlify env vars; never share it in chat.',keyConfigured:false});
   if(action==='run'){
    const run=await runBackup(getStore,key,{});
-   return json(200,{run,note:run.complete?('All '+run.total+' protected stores backed up in this cycle and verified by checksum manifest ('+run.done+'/'+run.total+').'):('Partial run (time budget) — '+run.done+'/'+run.total+' done in this cycle, pending: '+(run.pending||[]).join(', ')+'. Run again to continue; progress is saved.')});
+   return json(200,{run,note:run.complete?('All '+run.total+' protected stores backed up in this cycle and verified by checksum manifest ('+run.done+'/'+run.total+').'):('Partial run (time budget) — '+run.done+'/'+run.total+' done in this cycle, pending: '+(run.pending||[]).join(', ')+((run.deferred||[]).length?'. Deferred (too large for a sync round, finishes in the background run): '+run.deferred.join(', '):'')+'. Progress is saved after every store.')});
   }
   if(action==='drill'){
    const drill=await restoreDrill(getStore,key,{});
@@ -528,4 +588,4 @@ async function runNightlyBackup(event){
  const run=await runBackup(getStoreFor(event),key,{});
  return {ok:true,run};
 }
-module.exports={INVENTORY,PROTECTED,VAULT,encrypt,decrypt,sha256,keyFromEnv,runBackup,restoreDrill,statusSummary,safeStatus,withTimeout,runNightlyBackup,connectBlobs,getStoreFor,latestEntries,exportMeta,exportChunk,importChunk,assembleImport,discoverImportEntries,listAllKeys,handler:exports.handler};
+module.exports={INVENTORY,PROTECTED,VAULT,encrypt,decrypt,sha256,keyFromEnv,runBackup,restoreDrill,statusSummary,safeStatus,withTimeout,runNightlyBackup,connectBlobs,getStoreFor,latestEntries,exportMeta,exportChunk,importChunk,assembleImport,discoverImportEntries,listAllKeys,readStoreRecords,backupStore,StoreDeferredError,handler:exports.handler};
