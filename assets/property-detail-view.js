@@ -231,7 +231,7 @@
     if (v.beds != null && v.beds !== '') facts.push(v.beds + ' bed');
     if (v.baths != null && v.baths !== '') facts.push(v.baths + ' bath');
     if (v.sqft) facts.push(Number(v.sqft).toLocaleString('en-US') + ' sqft');
-    facts.push((v.units || 1) + ' unit');
+    if (v.units != null && v.units !== '') facts.push(v.units + ' unit'); /* 0030: unknown units never default 1 */
     if (v.type) facts.push(v.type);
     var phones = '';
     (v.ownerPhones || []).forEach(function (p) {
@@ -280,7 +280,7 @@
       + chip('Beds', dash(v.beds)) + chip('Baths', dash(v.baths))
       + chip('Sq Ft', v.sqft ? Number(v.sqft).toLocaleString('en-US') : '—')
       + chip('Year Built', dash(v.yearBuilt)) + chip('Type', dash(v.type))
-      + chip('Units', dash(v.units || 1)) + chip('Lot Size', lot)
+      + chip('Units', dash(v.units != null && v.units !== '' ? v.units : null)) + chip('Lot Size', lot)
       + chip('Owner', dash(v.owner)) + chip('Last Sale', v.lastSale && v.lastSale.amount != null ? money(v.lastSale.amount) + (v.lastSale.date ? ' · ' + fmtDate(String(v.lastSale.date).slice(0, 10)) : '') : '—')
       + chip('APN', dash(v.apn))
       + chip('Assessor Market Value', v.countyValue != null ? money(v.countyValue) + (v.assessedYear ? ' (' + esc(String(v.assessedYear)) + ')' : '') : '—')
@@ -342,7 +342,7 @@
       + chip('Lot Size', v.lotSqft ? Number(v.lotSqft).toLocaleString('en-US') + ' sq ft' : (v.lotAcres ? v.lotAcres + ' acres' : '—'))
       + chip('Condition', dash(v.condition)) + chip('Stories', dash(v.stories))
       + chip('Basement', dash(v.basement)) + chip('Garage', dash(v.garage))
-      + chip('Pool', dash(v.pool)) + chip('Units', dash(v.units || 1))
+      + chip('Pool', dash(v.pool)) + chip('Units', dash(v.units != null && v.units !== '' ? v.units : null))
       + '</div>';
   }
   function financialInsightsHtml(v) {

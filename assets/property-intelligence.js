@@ -882,7 +882,7 @@
         '<br>' + esc(p.beds == null ? '—' : p.beds) + 'bd/' + esc(p.baths == null ? '—' : p.baths) + 'ba' +
         (p.bathsAssumed ? ' (baths assumed 1 — missing on record)' : '') + ' · ' +
         esc(p.sqft || '—') + ' sqft · lot ' + esc(p.lotSqft || '—') + ' · built ' + esc(p.yearBuilt || '—') +
-        ' · ' + esc(p.propertyType || '—') + '<br>Assessed: ' + money(p.assessedValue) +
+        ' · ' + esc(p.propertyType || '—') + ' · Units: ' + esc(p.units != null && p.units !== '' ? p.units : '—') + '<br>Assessed: ' + money(p.assessedValue) +
         ' · Last sale: ' + money(p.lastSaleAmount) + ' ' + esc(p.lastSaleDate || '') + ' · Tax: ' + money(p.taxAmount) + '</p>' +
         '<h3>Legal Description</h3><p><b>' + esc(lg.text) + '</b><br><small>' + esc(lg.status) +
         ' · APN ' + esc(p.apn || 'NOT FOUND') + '</small></p>' +
