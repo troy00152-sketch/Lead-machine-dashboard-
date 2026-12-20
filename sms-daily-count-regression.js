@@ -65,7 +65,7 @@ console.log(`sms-daily-count ${n}/${n} passed`);
 // SMS sent; every surface must agree and never ride browser cache.
 const fs = require('fs'); const path = require('path');
 const read = (f) => fs.readFileSync(path.join(__dirname, f), 'utf8');
-const { isStaleTerminalCallFlag, groupNotifFlags } = api._test;
+const { isStaleTerminalCallFlag, groupNotifFlags, bellDerivedRows } = api._test;
 const NOW = Date.UTC(2026, 11, 19, 2, 55);
 ok('stale terminal call >48h hidden from bell', () => {
   assert.strictEqual(isStaleTerminalCallFlag({ type: 'stuck-call', dir: 'call', preview: 'Call has not connected', flaggedAt: NOW - 49 * 3600000 }, NOW), true);
@@ -98,5 +98,28 @@ ok('permanent photo map preserved in index deploy file', () => {
   const idx = read('index.html');
   assert.ok(idx.includes('Photo coverage'));
   assert.ok(idx.includes('🏠 Exterior') && idx.includes('🛰 Aerial'));
+});
+
+ok('bell all-sources: unread + missed-call rows, merged by phone', () => {
+  const idx = {
+    '3175550001': { phone: '+13175550001', unread: 3, preview: 'yes interested', lastDir: 'in', lastAt: NOW },
+    '3175550002': { phone: '+13175550002', unread: 1, preview: 'Missed call', lastDir: 'in', lastAt: NOW - 1000 },
+    '3175550003': { phone: '+13175550003', unread: 0, preview: 'ok', lastDir: 'out', lastAt: NOW },
+    '3175550004': { phone: '+13175550004', unread: 5, preview: 'hi', lastDir: 'in', lastAt: NOW, archived: true },
+    '3175550005': { phone: '+13175550005', unread: 2, preview: 'already flagged', lastDir: 'in', lastAt: NOW },
+  };
+  const rows = bellDerivedRows(idx, ['3175550005']);
+  assert.strictEqual(rows.length, 2);
+  assert.strictEqual(rows[0].type, 'unread-conversation');
+  assert.strictEqual(rows[1].type, 'missed-call');
+  assert.strictEqual(rows[1].dir, 'call');
+  assert.ok(rows.every((r) => r.count === 1 && r.status === 'open'));
+});
+ok('bell count equals rows incl derived (63 flags + unread/missed > 63)', () => {
+  const flags = Array.from({ length: 63 }, (_, i) => ({ id: String(i), phone: '3175551' + String(i).padStart(3, '0'), status: 'open', flaggedAt: NOW }));
+  const groups = groupNotifFlags(flags).filter((g) => g.count > 0);
+  const derived = bellDerivedRows({ '9045550001': { phone: '+19045550001', unread: 1, preview: 'Missed call', lastDir: 'in', lastAt: NOW } },
+    groups.map((g) => g.phone));
+  assert.strictEqual(groups.length + derived.length, 64);
 });
 console.log(`sms-daily-count+bell ${n}/${n} passed`);
