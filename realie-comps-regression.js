@@ -205,7 +205,7 @@ const KC = '1619 E 33rd St, Kansas City, MO 64109';
   check('engine (Eastern): indication + confidence', eShaped.indication === 72367 && eShaped.indication >= 72000 && eShaped.indication <= 77000 && eShaped.confidence === 'LOW' /* Dec19 accuracy: baths assumed in fixture = NOT solid LOW */, eShaped.indication + ' ' + eShaped.confidence);
   check('engine (Eastern): $250K excluded as above-pocket outlier', eShaped.excluded.some((c) => c.amount === 250000 && /outlier above pocket/.test(c.reason)), JSON.stringify(eShaped.excluded));
   check('engine (Eastern): Keystone $96,143 excluded — Realie flags its sale distressedSale: true (county Valid=N)', eShaped.excluded.some((c) => c.amount === 96143 && /distressedSale: true/.test(c.reason)) && !eShaped.best.some((c) => c.amount === 96143), JSON.stringify(eShaped.excluded));
-  check('engine (Eastern): fact-less E 31st $62,000 is excluded as beds-unverified — the bed/bath screen runs before the fact-less rule', !eShaped.best.some((c) => c.amount === 62000) && eShaped.candidateCount === 4 && eShaped.excluded.some((c) => c.amount === 62000 && /beds unverified/.test(c.reason)), 'candidates=' + eShaped.candidateCount);
+  check('engine (Eastern): fact-less E 31st $62,000 excluded (Phase 2 type gate: Vacant Land comp vs SFR subject; was beds-unverified pre-0025)', !eShaped.best.some((c) => c.amount === 62000) && eShaped.candidateCount === 4 && eShaped.excluded.some((c) => c.amount === 62000 && /type mismatch/.test(c.reason)), 'candidates=' + eShaped.candidateCount);
   check('engine (Eastern): best comps carry APN + legal through shaping', eShaped.best.every((c) => !!c.apn && !!c.legalDescription));
   const kRows = kcCompsBody.comparables.map((c) => T.mapRealieComp(c, km.lat, km.lon));
   const kShaped = T.shapeCompsResult(T.analyzeComps(km.subject, kRows), kRows.length);
@@ -228,9 +228,9 @@ const KC = '1619 E 33rd St, Kansas City, MO 64109';
   const fillSubj = { address: 'S', beds: null, baths: null, sqft: null, yearBuilt: null, propertyType: '' };
   const fillFactless = mkRow(101000, 0, 0, 0.4);
   const fillRes = T.analyzeComps(fillSubj, [mkRow(100000, 1000, 2, 0.5), mkRow(102000, 1100, 2, 0.6), fillFactless], FT);
-  check('fact-less rule: fills a thin set (<3 factual) and caps confidence at MEDIUM', fillRes.best.length === 3 && fillRes.best.includes(fillFactless) && fillRes.confidence === 'MEDIUM' && /fact-less/.test(fillRes.confidenceText), fillRes.confidence + ' ' + fillRes.confidenceText);
+  check('fact-less rule: fills a thin set (<3 factual); Phase 2 unknown subject = INSUFFICIENT, confidence LOW (was MEDIUM pre-0025)', fillRes.best.length === 3 && fillRes.best.includes(fillFactless) && fillRes.confidence === 'LOW' && fillRes.subjectVerification.verdict === 'INSUFFICIENT', fillRes.confidence + ' ' + fillRes.confidenceText);
   const ctrlRes = T.analyzeComps(fillSubj, [mkRow(100000, 1000, 2, 0.5), mkRow(102000, 1100, 2, 0.6), mkRow(101000, 1050, 2, 0.4)], FT);
-  check('fact-less rule: control set (3 factual, clean) still earns HIGH', ctrlRes.confidence === 'HIGH', ctrlRes.confidence);
+  check('fact-less rule: control set, unknown subject facts — Phase 2 INSUFFICIENT caps LOW, never HIGH (was HIGH pre-0025)', ctrlRes.confidence === 'LOW' && ctrlRes.subjectVerification.verdict === 'INSUFFICIENT' && ctrlRes.accuracy.solid === false, ctrlRes.confidence);
 
   // ---- 5c. bed/bath exact match (Dec 5, 2026, Troy's hard lock — 6418 5th Ct S, Birmingham) ----
   const bbSubj = { address: 'S', beds: 2, baths: 1, sqft: 1000, yearBuilt: 1950, propertyType: 'Single Family' };

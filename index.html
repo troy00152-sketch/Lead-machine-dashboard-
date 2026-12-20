@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-20.0024-heading-825fix';
+window.CC_BUILD_STAMP = '2026-12-20.0025-verification-gate';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -924,7 +924,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0024-heading-825fix</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0025-verification-gate</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -7230,6 +7230,35 @@ let compConfidence = '';
 let compConfidenceText = '';
 let compBedBathMatch = null;
 let compAppraiserFallback = null; /* Dec 9 evening: closest bed/bath fallback set (NOT exact) — banners label it */
+let compSubjectVerification = null; /* Dec 20 Phase 2: subject verification gate verdict + per-field provenance */
+let compAuditTrail = null; /* Dec 20 Phase 2: selected+rejected comp evidence, persisted per house */
+function compPersistAuditTrail(){
+  try{
+    if(!compLoadedAddr || !compAuditTrail) return;
+    const store = JSON.parse(localStorage.getItem('ccCompAuditTrailV1') || '{}');
+    store[compLoadedAddr.toLowerCase()] = { addr: compLoadedAddr, at: new Date().toISOString(),
+      verification: compSubjectVerification, auditTrail: compAuditTrail };
+    const keys = Object.keys(store);
+    keys.slice(0, Math.max(0, keys.length - 50)).forEach(k => delete store[k]); /* cap 50 houses */
+    localStorage.setItem('ccCompAuditTrailV1', JSON.stringify(store));
+  }catch(e){}
+}
+function compVerificationHtml(){
+  const v = compSubjectVerification;
+  if(!v) return '';
+  const f = v.fields || {};
+  const line = (label, key) => { const x = f[key]; if(!x) return '';
+    return label + ': <b>' + esc(x.value != null ? String(x.value) : '—') + '</b> (' + esc(x.status) + ', ' + esc(x.source || '') + ', ' + esc(x.retrievedAt || '') + ')' + (x.note ? ' — ' + esc(x.note) : ''); };
+  let h = '<br>Subject verification: <b style="color:' + (v.verdict === 'PASS' ? '#34d399' : '#ffcc66') + '">' + esc(v.verdict) + '</b>'
+    + (v.reasons && v.reasons.length ? ' — ' + esc(v.reasons.join('; ')) : '')
+    + '<br><span style="color:var(--muted);font-size:12px">'
+    + [line('Beds','beds'), line('Baths','baths'), line('Sqft','sqft'), line('Type','propertyType'), line('Units','units'), line('Manufactured','manufactured')].filter(Boolean).join('<br>')
+    + '</span>';
+  if(v.bathResolution) h += '<br><span style="color:#ffcc66;font-size:12px">Assumed-bath resolution: ' + esc(v.bathResolution.join(' · ')) + '</span>';
+  if(compAppraiserFallback) h += '<br><span style="color:#e6a200;font-weight:800">Appraiser fallback — RESEARCH ONLY: cannot establish, approve, or lock ARV. Verdict REVIEW/INSUFFICIENT until verified exact comps exist.</span>';
+  if(compAuditTrail && compAuditTrail.counts) h += '<br><span style="color:var(--muted);font-size:12px">Comp audit trail saved: ' + compAuditTrail.counts.selected + ' selected · ' + compAuditTrail.counts.rejected + ' rejected, each with reason (survives reload, in comp report).</span>';
+  return h;
+}
 let compSubjectIsLot = false; /* vacant-lot auto-detect (Dec 9, 2026 — Michael Sosebee): lot repairs $0 automatically, $30K standard is houses only */
 let compLotMarketValue = null;
 let compLotAcres = null; /* bed/bath match block of the WINNING engine's set (Dec 5, 2026 — 303 Elizabeth St): stashed at load so calcComp's thin gate can show the engine's shortfall message ("Only 1 verified 3bd/1ba match — need 3") instead of the generic thin text. Cleared with everything else on address change. */
@@ -7429,7 +7458,7 @@ function resetCompListingGate(){
 function resetCompsPage(){
   try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){}
   if(typeof compPanelSeq !== 'undefined'){ compPanelSeq++; geminiPanelSeq++; } /* in-flight answers die with the page */
-  geminiListingState = null; compHeadlineArv = 0; compCanonicalArv = 0; compExcludedRows = []; compAppraiserFallback = null; compExact3Stampable = false;
+  geminiListingState = null; compHeadlineArv = 0; compCanonicalArv = 0; compExcludedRows = []; compAppraiserFallback = null; compSubjectVerification = null; compAuditTrail = null; compExact3Stampable = false;
   const cvEl = document.getElementById('countyVerifyBox'); if(cvEl) cvEl.innerHTML = '';
   const a = document.getElementById('compListAddr'); if(a) a.value = '';
   const qoEl = document.getElementById('qoAddr'); if(qoEl) qoEl.value = '';
@@ -7555,6 +7584,7 @@ function compPersistState(){
       headlineArv: compHeadlineArv, canonicalArv: compCanonicalArv,
       exact3: compExact3Stampable, confidence: compConfidence, confidenceText: compConfidenceText,
       bedBath: compBedBathMatch, fallback: compAppraiserFallback,
+      verification: compSubjectVerification, auditTrail: compAuditTrail,
       isLot: compSubjectIsLot, lotValue: compLotMarketValue, lotAcres: compLotAcres,
       sqft: compSubjectSqft, avm: compSubjectAvm, beds: compSubjectBeds, baths: compSubjectBaths,
       detail: (typeof compDetailData !== 'undefined') ? compDetailData : null,
@@ -7595,7 +7625,7 @@ function compRestoreState(){
     compHeadlineArv = s.headlineArv || 0; compCanonicalArv = s.canonicalArv || 0;
     compExact3Stampable = !!s.exact3; compConfidence = s.confidence || '';
     compConfidenceText = s.confidenceText || ''; compBedBathMatch = s.bedBath || null;
-    compAppraiserFallback = s.fallback || null; compSubjectIsLot = !!s.isLot;
+    compAppraiserFallback = s.fallback || null; compSubjectVerification = s.verification || null; compAuditTrail = s.auditTrail || null; compSubjectIsLot = !!s.isLot;
     compLotMarketValue = s.lotValue != null ? s.lotValue : null;
     compLotAcres = s.lotAcres != null ? s.lotAcres : null;
     compSubjectSqft = s.sqft != null ? s.sqft : null; compSubjectAvm = s.avm != null ? s.avm : null;
@@ -7746,7 +7776,7 @@ function updateCompLinks(){
        houses have no rows, so the rows branch below never cleared it). */
     const gbStale = document.getElementById('geminiCompsBox'); if(gbStale) gbStale.innerHTML = '';
     const cvStale = document.getElementById('countyVerifyBox'); if(cvStale) cvStale.innerHTML = '';
-    geminiListingState = null; compHeadlineArv = 0; compCanonicalArv = 0; compExcludedRows = []; compAppraiserFallback = null; compExact3Stampable = false;
+    geminiListingState = null; compHeadlineArv = 0; compCanonicalArv = 0; compExcludedRows = []; compAppraiserFallback = null; compSubjectVerification = null; compAuditTrail = null; compExact3Stampable = false;
     if(typeof clearPiUnderwritingFor === 'function') clearPiUnderwritingFor(v);
     /* Stale offer math belongs to the old address: clear the ARV field and
        the MAO/LAO/spread display, plus the "Loaded N verified sale(s)"
@@ -8195,6 +8225,20 @@ function renderCompTierTable(){
    current picks, ARV, offer math, listing state, and mortgage. No sample
    data, no vendor names, no new libraries: a clean document in a new window
    with a Print / Save as PDF button. ---- */
+function compAuditReportHtml(){
+  const v = compSubjectVerification, a = compAuditTrail;
+  if(!v && !a) return '<p>No verification/audit trail loaded for this house yet — load verified comps first.</p>';
+  let h = '';
+  if(v){ h += kv('Subject verification', esc(v.verdict) + (v.reasons && v.reasons.length ? ' — ' + esc(v.reasons.join('; ')) : ''));
+    Object.keys(v.fields || {}).forEach(k => { const x = v.fields[k];
+      h += kv(k, esc(x.value != null ? String(x.value) : '—') + ' (' + esc(x.status) + ', ' + esc(x.source || '') + ', ' + esc(x.retrievedAt || '') + ')' + (x.note ? ' — ' + esc(x.note) : '')); });
+    if(v.bathResolution) h += kv('Assumed-bath resolution', esc(v.bathResolution.join(' · '))); }
+  if(compAppraiserFallback) h += '<p><b>Appraiser fallback — RESEARCH ONLY: cannot establish, approve, or lock ARV.</b></p>';
+  if(a){ const row = r => '<tr><td>' + esc(r.disposition) + '</td><td>' + esc(r.address || '') + '</td><td>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</td><td>' + esc(r.date || '—') + '</td><td>' + (r.distance != null ? r.distance + ' mi' : '—') + '</td><td>' + (r.beds != null ? r.beds : '—') + '/' + (r.baths != null ? r.baths : '—') + '</td><td>' + (r.sqft ? Number(r.sqft).toLocaleString() : '—') + '</td><td>' + esc(r.propertyType || r.propertyClass || '—') + (r.units != null ? ' · ' + r.units + 'u' : '') + '</td><td>' + esc(r.source || '') + ' · ' + esc(r.verificationStatus || '') + '</td><td>' + esc(r.reason || '') + '<br>' + esc(r.effectOnArv || '') + '</td></tr>';
+    h += '<table><thead><tr><th>Disposition</th><th>Address</th><th>Price</th><th>Sold</th><th>Dist</th><th>Bd/Ba</th><th>Sq Ft</th><th>Type/Units</th><th>Source/Verification</th><th>Reason + ARV effect</th></tr></thead><tbody>'
+      + (a.selected || []).map(row).join('') + (a.rejected || []).map(row).join('') + '</tbody></table>'; }
+  return h;
+}
 function downloadCompReport(){
   const addr = compLoadedAddr || (document.getElementById('compListAddr')||{}).value || 'Subject property';
   const st = compStatus();
@@ -8318,6 +8362,7 @@ function downloadCompReport(){
     + '<h2>Listing Check</h2>' + listingHtml
     + '<h2>Mortgage</h2>' + mortHtml
     + '<h2>Comparable Sales' + (compPicks.length ? ' — ' + compPicks.length + ' picked for ARV' : '') + '</h2>' + compRowsHtml
+    + '<h2>Subject Verification + Comp Audit Trail</h2>' + compAuditReportHtml()
     + '<h2>Offer Math</h2>' + mathHtml
     + '<button onclick="window.print()" style="margin-top:24px;padding:10px 18px;font-size:15px">Print / Save as PDF</button>'
     + '</body></html>';
@@ -9070,7 +9115,8 @@ function compPickAvg(){
 }
 function compSolidArv(){
   const picked = compPickedRows();
-  if(picked.length !== 3 || compAppraiserFallback) return null;
+  if(picked.length !== 3 || compAppraiserFallback) return null; /* fallback research-only, never locks */
+  if(compSubjectVerification && compSubjectVerification.verdict !== 'PASS') return null; /* Phase 2 gate */
   if(!picked.every(r => r.solidExact && r.accuracyScore != null)) return null;
   const county = (typeof compCountyCrossCheck === 'function') ? compCountyCrossCheck() : { ok:true };
   if(!county.ok) return null;
@@ -10534,15 +10580,16 @@ function compAccuracyHtml(picked){
     const amounts=rows.map(r=>Number(r.adjustedAmount||r.amount)||0).filter(Boolean).sort((a,b)=>a-b);
     const medAmt=amounts.length?amounts[Math.floor(amounts.length/2)]:0;
     const spreadPct=(amounts.length>1&&medAmt)?Math.round((amounts[amounts.length-1]-amounts[0])/medAmt*100):0;
-    const solid=rows.length===3&&rows.every(r=>r.solidExact)&&county.ok&&spreadPct<=40&&!compAppraiserFallback;
+    const solid=rows.length===3&&rows.every(r=>r.solidExact)&&county.ok&&spreadPct<=40&&!compAppraiserFallback&&(!compSubjectVerification||compSubjectVerification.verdict==='PASS');
     const whyNotSolid=[];
     if(rows.length!==3)whyNotSolid.push('only '+rows.length+' picked comp(s) — need 3 solid exact');
     rows.forEach(r=>{if(!r.solidExact)whyNotSolid.push((r.address||'comp')+': '+(((r.guardReasons||[]).length)?r.guardReasons.join('; '):(!r.exactMatch?'not exact bed/bath':'accuracy '+(r.accuracyScore!=null?r.accuracyScore:'unscored')+' below solid floor')));});
     if(spreadPct>40)whyNotSolid.push('picked price spread '+spreadPct+'% over 40% solid gate');
-    if(compAppraiserFallback)whyNotSolid.push('appraiser fallback set — not exact');
+    if(compAppraiserFallback)whyNotSolid.push('appraiser fallback set — not exact, research only, cannot establish/approve/lock ARV');
+    if(compSubjectVerification&&compSubjectVerification.verdict!=='PASS')whyNotSolid.push('subject verification '+compSubjectVerification.verdict+' — '+(compSubjectVerification.reasons||[]).join('; '));
     county.reasons.forEach(r=>whyNotSolid.push('county: '+r));
     if(!solid&&!whyNotSolid.length)whyNotSolid.push('solid gate not met: '+rows.length+' picked, '+rows.filter(r=>r.solidExact).length+' solid exact, spread '+spreadPct+'%');
-    const gates=[['Exact',rows.every(r=>r.exactMatch)],['Size/date/dist',!guardReasons.length],['County',county.ok],['Solid 3',solid]];
+    const gates=[['Subject',!compSubjectVerification||compSubjectVerification.verdict==='PASS'],['Exact',rows.every(r=>r.exactMatch)],['Size/date/dist',!guardReasons.length],['County',county.ok],['Solid 3',solid]];
     const sig=(compLoadedAddr||'')+'|'+rows.map(r=>r.address).join(',')+'|'+score;
     let learnCount=0;
     try{ /* monitor/learning storage must never blank the why (6418) */
@@ -10557,6 +10604,7 @@ function compAccuracyHtml(picked){
     return '<br>Accuracy: <b style="color:'+(solid?'#34d399':'#ffcc66')+'">'+score+'/100 '+(solid?'SOLID':'NOT SOLID')+'</b> · '+gates.map(g=>(g[1]?'✓ ':'✗ ')+g[0]).join(' · ')
       +(!solid&&whyNotSolid.length?'<br>Why not solid: '+esc([...new Set(whyNotSolid)].join('; ')):'')
       +(county.reasons.length?'<br>County cross-check: '+esc(county.reasons.join('; ')):'')
+      +(typeof compVerificationHtml==='function'?compVerificationHtml():'')
       +' · Monitor on · Learning records: '+learnCount+' (record-only, formulas never auto-change)';
   }catch(e){return '<br>Accuracy: <b style="color:#ffcc66">NOT SOLID</b><br>Why not solid: accuracy check failed to render for this set — reload comps';}
 }
@@ -11130,7 +11178,7 @@ async function runGeminiComps(){
       compCanonicalArv = _solidGem.arv; arvField.value = String(_solidGem.arv); if(typeof calcComp === 'function') calcComp();
     } else if(arvField && d.arv > 0){
       compCanonicalArv = Math.round(d.arv);
-      if(d.stampable === true){
+      if(d.stampable === true && !compAppraiserFallback){ /* Phase 2: fallback never stamps a lock */
         compHeadlineArv = Math.round(d.headlineArv || d.arv);
         compSaveHeadline(addr, compHeadlineArv, d.headlineProvenance || 'exact3');
       } else if(d.headlineHeld){
@@ -11914,6 +11962,8 @@ async function loadCompsForAddressInner(retryAttempt){
     compConfidenceText = (d.comps && d.comps.confidenceText) || '';
     compBedBathMatch = (d.comps && d.comps.bedBathMatch) || null; /* winning engine's bed/bath match block — feeds the thin gate's shortfall line (Dec 5, 2026) */
     compAppraiserFallback = (d.comps && d.comps.appraiserEstimate && d.comps.appraiserEstimate.fallback) ? d.comps.appraiserEstimate : null;
+    compSubjectVerification = (d.comps && d.comps.subjectVerification) || (d.comps && d.comps.accuracy && d.comps.accuracy.subjectVerification) || null;
+    compAuditTrail = (d.comps && d.comps.auditTrail) || null;
     compSubjectIsLot = compIsLotSubject(d, d.property) || compIsLotSubject(rj, realieSubject);
     compLotMarketValue = (d.property && d.property.marketValue) ? Number(d.property.marketValue) : ((realieSubject && realieSubject.marketValue) ? Number(realieSubject.marketValue) : null);
     compLotAcres = (d.property && d.property.lotAcres) ? Number(d.property.lotAcres) : ((realieSubject && realieSubject.lotAcres) ? Number(realieSubject.lotAcres) : null);
@@ -11949,6 +11999,7 @@ async function loadCompsForAddressInner(retryAttempt){
     compPicks = (c.best || []).map(x => x.address).filter(a => seen[a]);
     compLoadedAddr = addr;
     compLastAddr = addr;
+    if(typeof compPersistAuditTrail === 'function') compPersistAuditTrail();
     if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); }
     { const sqEl = document.getElementById('compListSqft');
       if(sqEl) sqEl.value = (d.property && d.property.sqft) ? d.property.sqft : ''; /* this house sqft or blank, never stale */ }

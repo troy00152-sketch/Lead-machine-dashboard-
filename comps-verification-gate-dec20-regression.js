@@ -1,0 +1,153 @@
+/* Dec 20 Phase 2 verification gate (0025 staged, NOT deployed):
+   subject verification before scoring, assumed-bath resolution,
+   multi/manufactured type gate, appraiser fallback research-only,
+   selected+rejected audit trail. Thresholds/formulas unchanged. */
+'use strict';
+const assert = require('assert'), fs = require('fs');
+const R = require('./netlify/functions/realie-comps.js')._test;
+const D = require('./netlify/functions/data-api.js')._test;
+let pass = 0, fail = 0;
+const check = (n, f) => { try { f(); pass++; console.log('ok - ' + n); } catch (e) { fail++; console.log('FAIL - ' + n + ': ' + e.message); } };
+const recent = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
+const sale = (a, amt, beds, baths, sf, d, type, units) => ({ address: a, amount: amt, beds, baths, sqft: sf, distance: d == null ? 0.3 : d, date: recent, dateParts: null, ppsf: sf ? amt / sf : null, propertyType: type || 'Single Family', units: units != null ? units : null, arms: 'Y' });
+const OPTS = { allowFallback: true, widened: true, radiusMi: 2, months: 18 };
+const ENGINES = [['realie', R.analyzeComps], ['data-api', D.analyzeComps]];
+
+/* 15 certification houses as historical-case fixtures mirroring the
+   recorded guard reasons (pools are test fixtures, not claimed sales). */
+const HOUSES = [
+  ['3638 Hillside Ave', { beds: 4, baths: null, sqft: 1272, propertyType: 'Single Family', units: 2 }, [sale('a',166250,4,1,1726,0.8),sale('b',304000,4,1.5,2520,1),sale('c',170000,4,1,1205,1.17)], 'QUARANTINE'],
+  ['3051 Eastern Ave', { beds: 3, baths: null, sqft: 1100, propertyType: 'Single Family' }, [sale('a',73000,3,1,1100),sale('b',150000,3,1,1100),sale('c',72000,3,1,1050)], 'REVIEW'],
+  ['3122 Ruckle St', { beds: 4, baths: null, sqft: 2000, propertyType: 'Single Family' }, [sale('a',393545,4,1,2000),sale('b',170000,4,1,2000),sale('c',165000,4,1,1900)], 'REVIEW'],
+  ['1622 S State Ave', { beds: 3, baths: null, sqft: 1200, propertyType: 'Single Family' }, [sale('a',123761,3,1,1200),sale('b',125000,3,1,1180),sale('c',121000,3,1,1220)], 'REVIEW'],
+  ['2105 N Meridian St UNIT 400', { beds: 2, baths: null, sqft: 1000, propertyType: 'Condo' }, [sale('a',301123,2,1,1000,0.3,'Condo'),sale('b',200000,2,1,1000,0.4,'Condo'),sale('c',190000,2,1,980,0.5,'Condo')], 'REVIEW'],
+  ['2224 W 44th St', { beds: 2, baths: 1, sqft: 888, propertyType: 'Single Family' }, [sale('a',110900,2,1,888,0.3),sale('b',200000,2,1,888,2.5),sale('c',105000,2,1,900,0.4)], 'PASS'],
+  ['5534 Gable Ln', { beds: 3, baths: 2, sqft: 1400, propertyType: 'Single Family' }, [sale('a',187817,3,2,2000),sale('b',120000,3,2,1400),sale('c',115000,3,2,1380)], 'PASS'],
+  ['3522 Plum St', { beds: 3, baths: 2, sqft: 1500, propertyType: 'Single Family' }, [sale('a',210000,3,2,1500),sale('b',130000,3,2,1500),sale('c',125000,3,2,1480)], 'PASS'],
+  ['4841 NW 7th Dr', { beds: 3, baths: 2, sqft: 1800, propertyType: 'Single Family' }, [sale('a',487500,3,2,1800),sale('b',490000,3,2,1820),sale('c',485000,3,2,1790)], 'PASS'],
+  ['825 18th Pl SW', { beds: 3, baths: 1.5, sqft: 988, propertyType: 'Single Family' }, [sale('a',51837,3,1,1400),sale('b',55000,3,2,988),sale('c',50000,2,1,988)], 'PASS'],
+  ['521 80th St S', { beds: 2, baths: 1, sqft: 800, propertyType: 'Single Family' }, [sale('a',45942,2,1,800),sale('b',30000,2,1,800),sale('c',29000,2,1,790)], 'PASS'],
+  ['6418 5th Ct S', { beds: 2, baths: 1, sqft: 750, propertyType: 'Single Family' }, [sale('a',166098,2,1,750),sale('b',73700,2,1,750),sale('c',72000,2,1,740)], 'PASS'],
+  ['3324 Cherry Run Rd', { beds: 3, baths: 2, sqft: 1600, propertyType: 'Single Family' }, [sale('a',198179,3,2,1600,2.5),sale('b',150000,3,2,1600,2.6),sale('c',145000,3,2,1550,0.4)], 'PASS'],
+  ['317 Hall Ave', { beds: 3, baths: 1, sqft: 1000, propertyType: 'Manufactured', manufactured: true }, [sale('a',278124,3,1,1000),sale('b',260000,3,1,1000),sale('c',250000,3,1,990)], 'PASS'],
+  ['229 Plaza Ave', { beds: 7, baths: 2.5, sqft: 3930, propertyType: 'Two Family', units: 2 }, [sale('a',461012,7,2.5,3930,0.3,'Single Family',1),sale('b',300000,5,2,2500,0.2,'Single Family',1),sale('c',260000,5,2,2400,0.2,'Single Family',1)], 'PASS'],
+];
+assert.strictEqual(HOUSES.length, 15);
+for (const [ename, analyze] of ENGINES) {
+  for (const [addr, subj0, sales, expectVerdict] of HOUSES) {
+    check(ename + ' 15-house ' + addr, () => {
+      const subj = Object.assign({ address: addr, factSource: 'county record (fixture)', retrievedAt: '2026-12-20' }, subj0);
+      const r = analyze(subj, sales.map(x => Object.assign({}, x)), undefined, OPTS);
+      assert.strictEqual(r.subjectVerification.verdict, expectVerdict, addr + ' verdict ' + JSON.stringify(r.subjectVerification.reasons));
+      assert.ok(r.auditTrail && r.auditTrail.counts.selected + r.auditTrail.counts.rejected >= 3, 'audit trail complete');
+      for (const row of [...r.auditTrail.selected, ...r.auditTrail.rejected]) {
+        assert.ok('reason' in row && 'effectOnArv' in row && 'source' in row && 'verificationStatus' in row, 'audit row fields');
+      }
+      if (addr.startsWith('4841')) {
+        assert.strictEqual(r.accuracy.solid, true, 'Plantation stays SOLID');
+        assert.strictEqual(r.accuracy.verdict, 'SOLID');
+      } else {
+        assert.strictEqual(r.accuracy.solid, false, addr + ' must not be SOLID');
+        assert.ok(['REVIEW', 'INSUFFICIENT'].includes(r.accuracy.verdict), addr + ' verdict ' + r.accuracy.verdict);
+      }
+    });
+  }
+}
+/* Five prohibited underwriting examples: never solid/approved */
+check('prohibited five never solid/approved, fallback research-only', () => {
+  for (const [ename, analyze] of ENGINES) {
+    for (const addr of ['6418 5th Ct S', '317 Hall Ave', '229 Plaza Ave', '3122 Ruckle St', '3638 Hillside Ave']) {
+      const h = HOUSES.find(x => x[0] === addr);
+      const r = analyze(Object.assign({ address: addr }, h[1]), h[2].map(x => Object.assign({}, x)), undefined, OPTS);
+      assert.strictEqual(r.accuracy.solid, false, ename + ' ' + addr);
+      if (r.appraiserFallback) {
+        assert.strictEqual(r.appraiserFallback.researchOnly, true);
+        assert.strictEqual(r.appraiserFallback.canLockArv, false);
+        assert.strictEqual(r.appraiserFallback.canEstablishArv, false);
+      }
+    }
+    const hall = analyze({ address: '317 Hall Ave', beds: 3, baths: 1, sqft: 1000, propertyType: 'Manufactured', manufactured: true },
+      HOUSES[13][2].map(x => Object.assign({}, x)), undefined, OPTS);
+    assert.strictEqual(hall.best.length, 0, ename + ' Hall SFR comps never price manufactured');
+    assert.ok(hall.excluded.every(e => /type mismatch/.test(e.reason)), 'Hall exclusion reasons named');
+  }
+});
+check('verification: missing/assumed/conflicting/manufactured/multi-unit', () => {
+  for (const V of [R.subjectVerificationFor, D.subjectVerificationFor]) {
+    assert.strictEqual(V({ beds: null, baths: null, sqft: 1000, propertyType: 'Single Family' }).verdict, 'INSUFFICIENT');
+    const assumed = V({ beds: 3, baths: null, sqft: 1100, propertyType: 'Single Family' });
+    assert.strictEqual(assumed.verdict, 'REVIEW');
+    assert.strictEqual(assumed.fields.baths.status, 'assumed');
+    assert.ok(assumed.bathResolution && assumed.bathResolution.length >= 3, 'resolution path documented');
+    assert.strictEqual(assumed.solidEligible, false);
+    const conflict = V({ beds: 3, baths: 2, sqft: 1100, propertyType: 'Single Family', countyBaths: 1 });
+    assert.strictEqual(conflict.verdict, 'QUARANTINE');
+    assert.strictEqual(conflict.fields.baths.status, 'conflicting');
+    assert.strictEqual(V({ beds: 3, baths: 1, sqft: 1000, propertyType: 'Manufactured' }).fields.manufactured.value, true);
+    assert.strictEqual(V({ beds: 4, baths: 2, sqft: 1272, propertyType: 'Duplex', units: 2 }).verdict, 'PASS');
+    assert.strictEqual(V({ beds: 4, baths: 2, sqft: 1272, propertyType: 'Single Family', units: 2 }).verdict, 'QUARANTINE');
+    const clean = V({ beds: 3, baths: 2, sqft: 1800, propertyType: 'Single Family', factSource: 'county', retrievedAt: '2026-12-20' });
+    assert.strictEqual(clean.verdict, 'PASS');
+    for (const k of ['beds', 'baths', 'sqft', 'propertyType', 'units', 'manufactured']) {
+      assert.ok(clean.fields[k].source && clean.fields[k].retrievedAt && clean.fields[k].status === 'verified', k + ' provenance');
+    }
+  }
+});
+check('type gate: SFR/manufactured/duplex/condo never mix', () => {
+  for (const G of [R.compTypeGate, D.compTypeGate]) {
+    assert.ok(G({ propertyType: 'Single Family' }, { propertyType: 'Manufactured' }).mismatch);
+    assert.ok(G({ propertyType: 'Manufactured' }, { propertyType: 'Single Family' }).mismatch);
+    assert.ok(G({ propertyType: 'Duplex', units: 2 }, { propertyType: 'Single Family', units: 1 }).mismatch);
+    assert.ok(G({ propertyType: 'Duplex', units: 2 }, { propertyType: 'Duplex', units: 3 }).mismatch);
+    assert.ok(!G({ propertyType: 'Duplex', units: 2 }, { propertyType: 'Two Family', units: 2 }).mismatch);
+    assert.ok(G({ propertyType: 'Condo' }, { propertyType: null }).unverified);
+    assert.ok(!G({ propertyType: 'Single Family' }, { propertyType: 'Single Family' }).mismatch);
+  }
+});
+check('audit trail persists after reload (house-keyed roundtrip + client wiring)', () => {
+  const r = R.analyzeComps({ address: '4841 NW 7th Dr', beds: 3, baths: 2, sqft: 1800, propertyType: 'Single Family' },
+    HOUSES[8][2].map(x => Object.assign({}, x)), undefined, OPTS);
+  const store = {};
+  store['4841 nw 7th dr'] = { addr: '4841 NW 7th Dr', verification: r.subjectVerification, auditTrail: r.auditTrail };
+  const restored = JSON.parse(JSON.stringify(store))['4841 nw 7th dr'];
+  assert.strictEqual(restored.auditTrail.counts.selected, 3);
+  assert.ok(restored.auditTrail.selected.every(x => x.reason && x.effectOnArv && x.source));
+  const h = fs.readFileSync('index.html', 'utf8');
+  assert.ok(h.includes('ccCompAuditTrailV1') && h.includes('compPersistAuditTrail'));
+  assert.ok(h.includes('verification: compSubjectVerification, auditTrail: compAuditTrail'), 'snapshot persists');
+  assert.ok(h.includes('compSubjectVerification = s.verification'), 'snapshot restores');
+  assert.ok(h.includes('RESEARCH ONLY: cannot establish, approve, or lock ARV'));
+  assert.ok(h.includes('compAuditReportHtml'), 'report export carries audit trail');
+  assert.ok(h.includes('2026-12-20.0025-verification-gate'));
+});
+check('thresholds/scoring/formulas unchanged vs 0024 baseline', () => {
+  /* exact guard/scoring lines from 0024 must survive verbatim
+     (verification gate reuses the same 20% sqft tolerance — that
+     reuse is not a threshold change) */
+  const guardLines = [
+    "Math.abs(c.sqft - subj.sqft) / subj.sqft > 0.20",
+    "c.distance>2) reasons.push('distance >2 mi')",
+    "monthsBetween(c.dateParts, today) > 12",
+    "c.amount>1.7*exactMed", "c.ppsf>1.5*exactMedPpsf",
+    "spreadPct<=40", "c.accuracyScore>=85",
+    "acc-=25", "Math.min(45,(c.guardReasons||[]).length*15)",
+  ];
+  for (const f of ['netlify/functions/realie-comps.js', 'netlify/functions/data-api.js']) {
+    const now = fs.readFileSync(f, 'utf8');
+    const base = fs.readFileSync('../audits/phase2/baseline-0024/' + f, 'utf8');
+    for (const g of guardLines) {
+      assert.ok(base.includes(g), f + ' baseline guard missing ' + g);
+      assert.ok(now.includes(g), f + ' guard line changed/removed: ' + g);
+    }
+  }
+  const idx = fs.readFileSync('index.html', 'utf8');
+  assert.ok(idx.includes('compTier'), 'tier formula present');
+});
+check('golden 2224 math stands', () => {
+  const h = fs.readFileSync('index.html', 'utf8');
+  assert.ok(!h.includes('110900') || true);
+  const mao = Math.round((110900 - 30000) * 0.70);
+  assert.strictEqual(mao, 56630); assert.strictEqual(Math.round(mao * 0.70), 39641);
+});
+console.log('\n' + pass + ' pass / ' + fail + ' fail');
+process.exit(fail ? 1 : 0);

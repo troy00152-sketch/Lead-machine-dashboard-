@@ -97,7 +97,7 @@ check('dead-end branch clears lock/panel/snapshot in source; seed panel gated on
   assert.ok(idx.includes("sessionStorage.removeItem('ccCompsStateV1')"));
   assert.ok(idx.includes('explicit/blocked search never seeds Hillside panel'));
   assert.ok(idx.includes('stale field never prices a seed/other house'));
-  assert.ok(idx.includes('2026-12-20.0024-heading-825fix'));
+  assert.ok(idx.includes('2026-12-20.0025-verification-gate'));
 });
 check('realie server parse: spelled state, no ZIP, ordinal street', () => {
   const r = require('./netlify/functions/realie-comps.js')._test;
