@@ -1,3 +1,4 @@
+const ccAuth = require('./cc-auth');
 /* pr-search.js — data provider /v1/search wrapper for the dashboard List Builder.
    Replaces dealmachine-search.js (DealMachine canceled Nov 19).
    POST /.netlify/functions/data-search
@@ -41,6 +42,7 @@ function bodyOk(r) {
 }
 
 exports.handler = async (event) => {
+  if (event.httpMethod !== 'OPTIONS' && !ccAuth.isAdmin(event)) return { statusCode: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'Not signed in.' }) }; /* raw-401 Dec 20: protected/PII endpoint — 401 JSON signed-out, defense in depth behind gate.ts; signed-in behavior unchanged */
   if (event.httpMethod === 'OPTIONS') return { statusCode: 200, headers: corsHeaders, body: '' };
   /* HARD-DISABLED (sweep E, Dec 20, 2026): banned paid-credit pool —
      Troy: never use the API 1,000 at all, Core 60K in-app only.

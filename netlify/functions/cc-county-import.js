@@ -117,6 +117,7 @@ const crypto = require('crypto');
 
 const lib = require('./telnyx-lib');
 const cfg = require('./cc-workflows-config');
+const wfStore = require('./cc-workflows-store');
 
 let blobs = null;
 try {
@@ -694,6 +695,19 @@ async function handlePromote(event, deps) {
 
   const s = makeStore(event, deps);
   const cs = makeConvStore(event, deps);
+  // Draft freeze (Dec 20, 2026): promotion writes queued records
+  // directly, bypassing engine.enroll's draft refusal — a DRAFT
+  // workflow's queue must not grow while frozen (birthday draft:
+  // Carolina/Alabama queued actives stay exactly as they are).
+  // Definitions unreadable = fail closed, nothing promoted.
+  // (deps.store is _test-only injection; production passes no deps
+  // and always reads the stored definitions.)
+  let effWorkflows;
+  try { effWorkflows = (deps && deps.effectiveWorkflows)
+    || (deps && deps.store ? wfStore.resolveWorkflows(null) : await wfStore.loadEffective(event)); }
+  catch (e) { return json(503, { error: 'Workflow definitions unreadable — promote refused, nothing written.' }); }
+  const draftMarkets = new Set(Object.values(effWorkflows.map || {})
+    .filter((w) => w.status !== 'published').map((w) => w.id));
 
   // ---- selection ----
   // keys mode: load exactly the named records. market/pullTag mode:
@@ -776,6 +790,7 @@ async function handlePromote(event, deps) {
     // (Florida/KC/Cleveland) must never queue, or its active count
     // promises sends the tick now refuses.
     if (cfg.isInactiveMarket && cfg.isInactiveMarket(recMarketId)) { done('skipped', 'inactive-market'); continue; }
+    if (draftMarkets.has(recMarketId)) { done('skipped', 'workflow-draft'); continue; }
     // No phone: an address-only record cannot be texted.
     if (!rec.phone) { done('skipped', 'no phone'); continue; }
     // DND on the record itself — fail closed.

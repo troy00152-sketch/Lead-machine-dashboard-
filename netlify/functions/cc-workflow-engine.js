@@ -849,7 +849,7 @@ async function enroll(contact, event) {
 
   // Draft safety: a draft workflow never enrolls (HL fires nothing
   // for a draft workflow either).
-  if (workflow.status === 'draft') {
+  if (workflow.status !== 'published') {
     return { ok: false, reason: 'workflow "' + workflow.id + '" is a draft (not published)' };
   }
 
@@ -1570,8 +1570,15 @@ async function tick(now, event) {
 
     // Draft safety: a draft workflow never sends, even for contacts
     // enrolled before it was unpublished — they stay queued.
-    if (workflow.status === 'draft') {
+    if (workflow.status !== 'published') {
+      // Frozen proof: report the queued actives held by the draft
+      // (e.g. Carolina/Alabama birthday draft) — counted, never sent,
+      // never re-queued/ended by this tick.
       res.action = 'draft';
+      res.frozen = true;
+      res.queued = Object.keys(idx.enrollments).filter(
+        (k) => idx.enrollments[k].market === market && idx.enrollments[k].stage === 'queued'
+      ).length;
       results.push(res);
       continue;
     }
@@ -2209,6 +2216,14 @@ async function retryFailedSends(market, event, opts) {
   // cannot happen.
   if (cfg.isInactiveMarket(market)) {
     return { market, dryRun, requeued: [], skipped: [{ key: '', phone: '', reason: 'inactive-market' }], indexRecovered: 0, inactive: true, at: Date.now() };
+  }
+  // Draft freeze (Dec 20, 2026): re-queueing into a DRAFT workflow
+  // mutates its frozen queue — refuse, fail closed if definitions
+  // cannot be read (loadEffective throws, nothing is re-queued).
+  const effRetry = await wfStore.loadEffective(event);
+  const retryWf = effRetry.map[String(market || '').toLowerCase()];
+  if (retryWf && retryWf.status !== 'published') {
+    return { market, dryRun, requeued: [], skipped: [{ key: '', phone: '', reason: 'workflow-draft' }], indexRecovered: 0, draft: true, frozen: true, at: Date.now() };
   }
   const ts = Date.now();
   const es = enrollStore(event);

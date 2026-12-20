@@ -125,19 +125,54 @@ async function runBackup(getStore,key,opts){
  opts=opts||{};const budgetMs=opts.budgetMs||20000;const start=Date.now();
  const stamp=new Date().toISOString();
  const manifestKey='manifest';
+ const targets=[...new Set((opts.stores&&opts.stores.length?opts.stores:PROTECTED)
+  .filter(n=>PROTECTED.includes(n)))];
  let manifest=[];try{manifest=(await getStore(VAULT).get(manifestKey,{type:'json'}))||[];}catch(e){}
- const lastOk={};for(const m of manifest)for(const e of (m.entries||[]))if(e.status==='ok')lastOk[e.store]=e.at;
- const order=(opts.stores||PROTECTED).slice().sort((a,b)=>String(lastOk[a]||'').localeCompare(String(lastOk[b]||'')));
+ const lastOk={};for(const m of manifest)for(const e of (m.entries||[]))if(e.status==='ok'&&!lastOk[e.store])lastOk[e.store]=e.at;
+ /* Cumulative cycle (Dec 20, 2026 — 35/42, 7 new stores pending first
+    backup): completion used to require ALL stores inside ONE 20s
+    round, so once the inventory outgrew the budget a run could never
+    read complete and the page looped re-backing the stalest stores
+    while the 7 never-backed-up stores waited behind them. Now a
+    cycle persists in the vault: each round backs up stores not yet
+    done IN THIS CYCLE — never-backed-up first, then stalest — and
+    done/total/complete are cumulative over the cycle, so repeated
+    rounds (page auto-continue or nightly) provably reach 42/42.
+    A completed cycle is kept for status; the next run starts fresh. */
+ const cycleKey='backup-cycle';
+ let cycle=null;try{cycle=await getStore(VAULT).get(cycleKey,{type:'json'});}catch(e){}
+ const sameTargets=cycle&&Array.isArray(cycle.targets)&&cycle.targets.length===targets.length
+  &&targets.every(t=>cycle.targets.includes(t));
+ if(!sameTargets||cycle.complete||!cycle.done||typeof cycle.done!=='object')
+  cycle={startedAt:stamp,targets,done:{},complete:false,completedAt:null};
+ const pendingBefore=targets.filter(n=>!cycle.done[n]);
+ const order=pendingBefore.slice().sort((a,b)=>{
+  const an=lastOk[a]?1:0,bn=lastOk[b]?1:0;
+  if(an!==bn)return an-bn; // never-backed-up (first backup) first
+  return String(lastOk[a]||'').localeCompare(String(lastOk[b]||''));
+ });
  const entries=[];
  for(const name of order){
   if(Date.now()-start>budgetMs&&entries.length)break;
-  try{entries.push(await backupStore(getStore,name,key,stamp));}
+  try{const e=await backupStore(getStore,name,key,stamp);entries.push(e);
+   cycle.done[name]=e.at;lastOk[name]=e.at;
+   try{await getStore(VAULT).setJSON(cycleKey,cycle);}catch(e2){}}
   catch(e){entries.push({store:name,at:stamp,status:'failed',error:String(e&&e.message||e).slice(0,200)});}
  }
- const run={at:stamp,entries,complete:entries.length>=order.length&&entries.every(e=>e.status==='ok'),
-  done:entries.filter(e=>e.status==='ok').length,total:order.length};
+ const doneCount=targets.filter(n=>cycle.done[n]).length;
+ cycle.complete=doneCount>=targets.length;
+ if(cycle.complete&&!cycle.completedAt)cycle.completedAt=new Date().toISOString();
+ const pending=targets.filter(n=>!cycle.done[n]);
+ const firstBackupPending=targets.filter(n=>!lastOk[n]);
+ const run={at:stamp,entries,complete:cycle.complete,
+  done:doneCount,total:targets.length,
+  roundDone:entries.filter(e=>e.status==='ok').length,
+  pending,firstBackupPending,
+  protectedStores:targets.filter(n=>lastOk[n]).length,
+  cycleStartedAt:cycle.startedAt};
  manifest.unshift(run);manifest=manifest.slice(0,60);
  await getStore(VAULT).setJSON(manifestKey,manifest);
+ try{await getStore(VAULT).setJSON(cycleKey,cycle);}catch(e){}
  // retention: drop day-folders older than RETENTION_DAYS
  try{
   const vaultKeys=await listAllKeys(getStore(VAULT),'backup/');
@@ -176,8 +211,10 @@ async function exportMeta(getStore){
  const manifest=(await getStore(VAULT).get('manifest',{type:'json'}))||[];
  const latest=latestEntries(manifest);
  const stores=PROTECTED.filter(n=>latest[n]).map(n=>({store:n,entry:latest[n]}));
+ const pending=PROTECTED.filter(n=>!latest[n]);
  return {format:'cc-encrypted-backup-archive',version:1,exportedAt:new Date().toISOString(),
-  stores,totalStores:stores.length,
+  stores,totalStores:stores.length,totalProtected:PROTECTED.length,
+  pending,firstBackupPending:pending,complete:pending.length===0,
   totalRecords:stores.reduce((a,x)=>a+(x.entry.records||0),0)};
 }
 async function exportChunk(getStore,store,offset,length){
@@ -213,12 +250,22 @@ async function importChunk(getStore,body){
  return {ok:true,store,offset,bytes:data.length};
 }
 async function listAllKeys(store,prefix){
- const keys=[];let cursor;
+ // Follow cursors to the end; dedupe overlapping pages; a repeating
+ // cursor is an error, never an infinite loop or a silent truncation
+ // (a truncated listing would make a backup/drill falsely complete).
+ const keys=[];const seen=new Set();const seenCursors=new Set();let cursor;
  do{
   const opts={};if(prefix)opts.prefix=prefix;if(cursor)opts.cursor=cursor;
   const res=await store.list(opts);
-  for(const b of ((res&&res.blobs)||[]))keys.push(b.key);
+  for(const b of ((res&&res.blobs)||[])){
+   const k=typeof b==='string'?b:b&&b.key;
+   if(k&&!seen.has(k)){seen.add(k);keys.push(k);}
+  }
   cursor=res&&res.cursor?res.cursor:null;
+  if(cursor){
+   if(seenCursors.has(cursor))throw new Error('Blobs list cursor repeated — refusing a possibly truncated listing.');
+   seenCursors.add(cursor);
+  }
  }while(cursor);
  return keys;
 }
@@ -274,7 +321,7 @@ async function restoreDrill(getStore,key,opts){
  // not complete (Dec 19 bug #6: 17/17 false-complete on a 35 archive).
  const expected=Array.isArray(opts.stores)&&opts.stores.length
   ?[...new Set(opts.stores.filter(s=>PROTECTED.includes(s)))]
-  :(offsite?PROTECTED.slice():PROTECTED.filter(s=>latest[s]));
+  :PROTECTED.slice(); // ALL 42: a store with no backup is missing/no-backup and blocks complete — never a 35/35 false-complete
  const names=expected.slice(0,opts.limit||50);
  let state=null;try{state=await getStore(VAULT).get(progressKey,{type:'json'});}catch(e){}
  if(!state||typeof state!=='object'||!state.results)state={startedAt:new Date().toISOString(),results:{},partial:null};
@@ -284,7 +331,8 @@ async function restoreDrill(getStore,key,opts){
   const drill={at:new Date().toISOString(),startedAt:state.startedAt,results,
    passed:results.filter(r=>r.status==='ok').length,total:names.length,
    missing:results.filter(r=>r.status==='no-backup'||r.status==='pending').length,
-   complete:names.length>0&&results.every(r=>r.status==='ok'),
+   complete:names.length>0&&names.length===expected.length&&results.every(r=>r.status==='ok'),
+   expectedTotal:expected.length,
    partial:state.partial?{store:state.partial.store,written:state.partial.offset,records:state.partial.total}:null};
   await getStore(VAULT).setJSON(progressKey,state);
   let drills=[];try{drills=(await getStore(VAULT).get(drillsKey,{type:'json'}))||[];}catch(e){}
@@ -347,13 +395,22 @@ async function restoreDrill(getStore,key,opts){
  return save();
 }
 
-function statusSummary(manifest,drills,keyPresent,offsite){
+function statusSummary(manifest,drills,keyPresent,offsite,cycle){
  const lastOk={};let lastRun=null;
  for(const m of manifest||[]){if(!lastRun)lastRun=m;for(const e of (m.entries||[]))if(e.status==='ok'&&!lastOk[e.store])lastOk[e.store]=e;}
  const protectedCount=PROTECTED.filter(s=>lastOk[s]).length;
+ const firstBackupPending=PROTECTED.filter(s=>!lastOk[s]);
+ const cycleTargets=cycle&&Array.isArray(cycle.targets)?cycle.targets:null;
+ const cycleDone=cycleTargets&&cycle.done?cycleTargets.filter(s=>cycle.done[s]).length:null;
  return {keyConfigured:!!keyPresent,vault:VAULT,retentionDays:RETENTION_DAYS,
-  inventory:INVENTORY.map(([store,tier,desc])=>({store,tier,desc,lastBackup:lastOk[store]?lastOk[store].at:null,records:lastOk[store]?lastOk[store].records:null})),
+  inventory:INVENTORY.map(([store,tier,desc])=>({store,tier,desc,lastBackup:lastOk[store]?lastOk[store].at:null,records:lastOk[store]?lastOk[store].records:null,firstBackupPending:tier!=='cache'&&!lastOk[store]})),
   protectedStores:protectedCount,totalProtected:PROTECTED.length,
+  firstBackupPending,needsFirstBackup:firstBackupPending.length,
+  firstBackupComplete:firstBackupPending.length===0,
+  backupCycle:cycle?{startedAt:cycle.startedAt||null,done:cycleDone,
+   total:cycleTargets?cycleTargets.length:null,complete:!!cycle.complete,
+   completedAt:cycle.completedAt||null,
+   pending:cycleTargets?cycleTargets.filter(s=>!(cycle.done&&cycle.done[s])):[]}:null,
   lastRun:lastRun?{at:lastRun.at,done:lastRun.done,total:lastRun.total,complete:lastRun.complete,
    failed:(lastRun.entries||[]).filter(e=>e.status!=='ok')}:null,
   history:(manifest||[]).slice(0,14).map(m=>({at:m.at,done:m.done,total:m.total,complete:m.complete})),
@@ -374,9 +431,10 @@ async function safeStatus(getStore,keyPresent,timeoutMs){
  const ms=timeoutMs||8000;let warning=null;
  const read=async k=>{try{return (await withTimeout(getStore(VAULT).get(k,{type:'json'}),ms,'vault '+k+' read'))||[];}
   catch(e){warning='Vault read failed ('+String(e&&e.message||e).slice(0,160)+') — showing inventory with no backup history yet.';return[];}};
- const [manifest,drills,offsite]=await Promise.all([read('manifest'),read('drills'),read('offsite-status')]);
+ const [manifest,drills,offsite,cycle]=await Promise.all([read('manifest'),read('drills'),read('offsite-status'),read('backup-cycle')]);
  const out=statusSummary(Array.isArray(manifest)?manifest:[],Array.isArray(drills)?drills:[],keyPresent,
-  offsite&&!Array.isArray(offsite)?offsite:null);
+  offsite&&!Array.isArray(offsite)?offsite:null,
+  cycle&&!Array.isArray(cycle)?cycle:null);
  if(warning)out.warning=warning;
  return out;
 }
@@ -420,7 +478,7 @@ exports.handler=async(event)=>{
   if(!key)return json(200,{error:'BACKUP_ENCRYPTION_KEY not set in Netlify env — backup cannot run. Troy: add a 32-byte key (64 hex chars) in Netlify env vars; never share it in chat.',keyConfigured:false});
   if(action==='run'){
    const run=await runBackup(getStore,key,{});
-   return json(200,{run,note:run.complete?'All protected stores backed up and verified by checksum manifest.':'Partial run (time budget) — stalest stores done first; run again to continue.'});
+   return json(200,{run,note:run.complete?('All '+run.total+' protected stores backed up in this cycle and verified by checksum manifest ('+run.done+'/'+run.total+').'):('Partial run (time budget) — '+run.done+'/'+run.total+' done in this cycle, pending: '+(run.pending||[]).join(', ')+'. Run again to continue; progress is saved.')});
   }
   if(action==='drill'){
    const drill=await restoreDrill(getStore,key,{});

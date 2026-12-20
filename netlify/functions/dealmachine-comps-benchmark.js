@@ -1,3 +1,4 @@
+const ccAuth = require('./cc-auth');
 // netlify/functions/dealmachine-comps-benchmark.js
 // BENCHMARK ONLY — not linked from any dashboard UI.
 // Tests whether DealMachine's own sale-history fields can feed a comp engine:
@@ -89,6 +90,7 @@ async function runSearch(apiKey, estimate) {
 }
 
 exports.handler = async (event) => {
+  if (event.httpMethod !== 'OPTIONS' && !ccAuth.isAdmin(event)) return { statusCode: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'Not signed in.' }) }; /* raw-401 Dec 20: protected/PII endpoint — 401 JSON signed-out, defense in depth behind gate.ts; signed-in behavior unchanged */
   /* HARD-DISABLED (sweep E, Dec 20, 2026): vendor not in use —
      refuse before key/upstream, zero credit spend. */
   return { statusCode: 200, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify({ matched: false, disabled: true, error: 'paid_api_disabled' }) };
