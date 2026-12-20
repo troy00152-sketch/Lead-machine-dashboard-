@@ -149,7 +149,8 @@
 
 const SUBJECT_URL = 'https://app.realie.ai/api/public/property/address';
 const COMPS_URL = 'https://app.realie.ai/api/public/premium/comparables/';
-const TIMEOUT_MS = 12000;
+const TIMEOUT_MS = 7000; /* Dec 19 live-15: 8/15 feed-unavailable — 12s/call x up to 9 serial calls blew the 12s client bound. Per-call 7s + handler deadline below; widening stops with the set in hand. */
+const HANDLER_BUDGET_MS = 18000;
 const CACHE_STORE = 'realie-cache';
 
 /* ---------------- small numeric / date helpers ---------------- */
@@ -461,9 +462,9 @@ function buildCompsUrl(lat, lon, step) {
 // One upstream GET with its own timeout. Returns { status, ok, data };
 // data is the parsed JSON body or null. Throws only on network /
 // timeout failure (the handler maps that to upstream_failed).
-async function callUpstream(url, apiKey) {
+async function callUpstream(url, apiKey, budgetMs) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), Math.max(1500, Math.min(TIMEOUT_MS, budgetMs == null ? TIMEOUT_MS : budgetMs)));
   try {
     const res = await fetch(url, {
       method: 'GET',
@@ -1807,9 +1808,11 @@ exports.handler = async (event) => {
   }
   if (cached) console.log('[realie-comps] cache REJECTED wrong-parcel address=' + input.address);
 
+  const handlerDeadline = Date.now() + HANDLER_BUDGET_MS;
+  const budgetLeft = () => handlerDeadline - Date.now();
   try {
     // ---- Step 1: subject record (1 token on success).
-    const s = await callUpstream(buildSubjectUrl(parsed.street, parsed.state), apiKey);
+    const s = await callUpstream(buildSubjectUrl(parsed.street, parsed.state), apiKey, budgetLeft());
     if (!s.ok) {
       const mapped = mapUpstreamError(s.status, s.data);
       return json(mapped.statusCode, corsHeaders, Object.assign({ source: 'realie' }, mapped.body));
@@ -1831,7 +1834,8 @@ exports.handler = async (event) => {
       if (parsed.city && parsed.zip) variants.push(parsed.street + ', ' + parsed.city + ', ' + parsed.state + ' ' + parsed.zip);
       for (const v of variants) {
         try {
-          const r2 = await callUpstream(buildSubjectUrl(v, parsed.state), apiKey);
+          if (budgetLeft() < 4000) break; /* deadline: rejection stands, never hang */
+          const r2 = await callUpstream(buildSubjectUrl(v, parsed.state), apiKey, budgetLeft());
           const p2 = r2.ok && r2.data && r2.data.property;
           if (!p2) continue;
           const m2 = mapRealieSubject(p2, input, input.address);
@@ -1922,11 +1926,37 @@ exports.handler = async (event) => {
     const seenComp = new Set();
     for (let i = 0; i < WIDEN_STEPS.length; i++) {
       const step = WIDEN_STEPS[i];
-      const c = await callUpstream(buildCompsUrl(mapped.lat, mapped.lon, step), apiKey);
+      /* Deadline gate: with a usable set in hand, stop widening and
+         return it — a slow widen step must never turn a loaded house
+         into feed-unavailable (8/15 live). Thin set: one more step
+         only while real budget remains. */
+      if (i > 0 && budgetLeft() < (rows.length >= 3 ? 6000 : 3000)) {
+        console.log('[realie-comps] widening stopped on budget rows=' + rows.length + ' address=' + input.address);
+        break;
+      }
+      let c;
+      try { c = await callUpstream(buildCompsUrl(mapped.lat, mapped.lon, step), apiKey, budgetLeft()); }
+      catch (e) {
+        if (i === 0) {
+          /* First comps call timed out: subject record still lands
+             (APN/legal/facts) + named feed error — never a bare 502
+             that discards a found house. Client retries once. */
+          return json(200, corsHeaders, Object.assign({}, base, {
+            matched: false, error: 'insufficient_comps', feedError: 'timeout',
+            compsReturned: 0, comps: null, allSales: [], tokensSpent }));
+        }
+        console.log('[realie-comps] widen step ' + i + ' timeout — keeping prior set');
+        break;
+      }
       if (!c.ok) {
         if (i === 0) {
           const mappedErr = mapUpstreamError(c.status, c.data);
-          return json(mappedErr.statusCode, corsHeaders, Object.assign({ source: 'realie' }, mappedErr.body));
+          /* Subject-preserving feed error (cap/key/upstream): the
+             house was found; say feed down, keep its record. */
+          return json(200, corsHeaders, Object.assign({}, base, {
+            matched: false, error: 'insufficient_comps',
+            feedError: mappedErr.body.error || 'upstream_error',
+            compsReturned: 0, comps: null, allSales: [], tokensSpent }));
         }
         console.log('[realie-comps] widen step ' + i + ' upstream status=' + c.status + ' — keeping prior set');
         break;

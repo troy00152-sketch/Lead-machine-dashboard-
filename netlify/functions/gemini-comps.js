@@ -339,19 +339,39 @@ function parseListing(l) {
 }
 const DIR = { west: 'w', east: 'e', north: 'n', south: 's', northwest: 'nw', northeast: 'ne', southwest: 'sw', southeast: 'se' };
 const SUFFIX = { street: 'st', st: 'st', avenue: 'ave', ave: 'ave', place: 'pl', pl: 'pl', road: 'rd', rd: 'rd', drive: 'dr', dr: 'dr', lane: 'ln', ln: 'ln', court: 'ct', ct: 'ct', boulevard: 'blvd', blvd: 'blvd', circle: 'cir', cir: 'cir', trail: 'trl', parkway: 'pkwy', highway: 'hwy', terrace: 'ter', way: 'way' };
+function parseCityState(addr) {
+  /* City/state from comma OR comma-less form. Post-directional
+     streets ('825 18th Pl SW Birmingham AL') must not fold the
+     directional into the city ('sw birmingham') — that wrong-city
+     identity pooled/priced canonical fallback off another market. */
+  const raw = String(addr || '').toLowerCase().replace(/\b\d{5}(?:-\d{4})?\b/g, ' ');
+  const parts = raw.split(',').map((x) => x.trim()).filter(Boolean);
+  const clean = (x) => String(x || '').replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean).join('-');
+  if (parts.length >= 2) {
+    const st = (parts.slice(2).join(' ').match(/\b([a-z]{2})\b/) || [])[1] || '';
+    return { city: clean(parts[1]), state: st };
+  }
+  const m = parts[0] && parts[0].match(/^.+?\b(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|way|ter|cir)(?:\s+(?:n|s|e|w|ne|nw|se|sw))?\s+([a-z ]+?)\s+([a-z]{2})$/);
+  return m ? { city: clean(m[1]), state: m[2] } : { city: '', state: '' };
+}
 function normAddress(addr) {
   const raw = String(addr || '').toLowerCase();
   const zipM = raw.match(/\b(\d{5})(?:-\d{4})?\b/);
   const streetPart = raw.split(',')[0];
   const toks = streetPart.replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
     .map((t) => SUFFIX[t] || DIR[t] || t);
-  return { key: toks.join(' '), number: toks[0] || '', zip: zipM ? zipM[1] : '' };
+  const cs = parseCityState(addr);
+  return { key: toks.join(' '), number: toks[0] || '', zip: zipM ? zipM[1] : '', city: cs.city, state: cs.state };
 }
 function exactAddressMatch(a, b) {
   const x = normAddress(a), y = normAddress(b);
   if (!x.key || !y.key || !/^\d+$/.test(x.number)) return false;
   if (x.key !== y.key) return false;
   if (x.zip && y.zip && x.zip !== y.zip) return false;
+  /* Same street, different city = different house (canonical
+     fallback wrong-city guard). Unknown city never blocks. */
+  if (x.city && y.city && x.city !== y.city) return false;
+  if (x.state && y.state && x.state !== y.state) return false;
   return true;
 }
 function gateListing(listing, subjectAddress, mode) {
@@ -878,7 +898,7 @@ function normApn(v) {
 }
 const ENGINE_VERSION = 'p0-5'; /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
 const COUNTY_BY_CITY = { 'birmingham-al':'jefferson','jacksonville-fl':'duval','indianapolis-in':'marion',
-  'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort' };
+  'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort','waterbury-ct':'new-haven','aurora-nc':'beaufort','plantation-fl':'broward' };
 function canonicalIdentity(subject) {
   /* P0: identity = street+city+state+ZIP+county (+APN alias),
      subject facts, engine version, effective date (in cache key).
@@ -893,7 +913,7 @@ function canonicalIdentity(subject) {
   let parts = raw.split(',').map((x) => x.trim()).filter(Boolean)
     .filter((x) => !/^(usa|united states|united states of america)$/.test(x));
   if (parts.length === 1) { /* no-comma surface form joins comma form */
-    const m = parts[0].match(/^(.+?\b(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|way|ter|cir))\s+([a-z ]+?)\s+(nc|sc|fl|al|in|ga|oh|ky|tn|va|tx)$/i);
+    const m = parts[0].match(/^(.+?\b(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|way|ter|cir)(?:\s+(?:n|s|e|w|ne|nw|se|sw))?)\s+([a-z ]+?)\s+(nc|sc|fl|al|in|ga|oh|ky|tn|va|tx|ct)$/i); /* post-directional stays street, never city */
     if (m) parts = [m[1], m[2], m[3]];
   }
   const normPart = (x) => String(x||'').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
@@ -938,11 +958,11 @@ function compsCacheKeys(subject, now) {
   const id = canonicalIdentity(subject || {});
   const day = etDay(now);
   const keys = [];
-  if (id.street && id.city) { keys.push('v12:' + ENGINE_VERSION + ':' + day + ':' + id.base); /* ONE canonical result: surface facts never split identity (Garrie Run vs Analyze) */
-    (id.baseAliases || []).forEach((b) => keys.push('v12:' + ENGINE_VERSION + ':' + day + ':' + b)); }
-  else if (id.street) keys.push('v12:' + ENGINE_VERSION + ':' + day + ':' + id.street + '-' + id.zip + '-' + id.county);
-  if (id.apn) { keys.push('v12:' + ENGINE_VERSION + ':' + day + ':apn-' + id.apn + '-' + id.county); /* parcel alias joins surfaces; Elizabeth APNs differ */
-    (id.countyAliases || []).forEach((c) => keys.push('v12:' + ENGINE_VERSION + ':' + day + ':apn-' + id.apn + '-' + c)); }
+  if (id.street && id.city) { keys.push('v13:' + ENGINE_VERSION + ':' + day + ':' + id.base); /* ONE canonical result: surface facts never split identity (Garrie Run vs Analyze) */
+    (id.baseAliases || []).forEach((b) => keys.push('v13:' + ENGINE_VERSION + ':' + day + ':' + b)); }
+  else if (id.street) keys.push('v13:' + ENGINE_VERSION + ':' + day + ':' + id.street + '-' + id.zip + '-' + id.county);
+  if (id.apn) { keys.push('v13:' + ENGINE_VERSION + ':' + day + ':apn-' + id.apn + '-' + id.county); /* parcel alias joins surfaces; Elizabeth APNs differ */
+    (id.countyAliases || []).forEach((c) => keys.push('v13:' + ENGINE_VERSION + ':' + day + ':apn-' + id.apn + '-' + c)); }
   return keys;
 }
 const memCompsCache = new Map(); /* warm-lambda first-result hold: Blobs lag must not flip a repeat */
@@ -1070,12 +1090,12 @@ async function anchorPoolSet(event, subject, anchors) {
 function anchorMarketKeys(a) {
   const addr = String((a && a.address) || '');
   const zip = (addr.match(/\b(\d{5})(?:-\d{4})?\b/) || [])[1];
-  const parts = addr.split(',').map(x => x.trim()).filter(Boolean);
-  const city = (parts[1] || '').toLowerCase().replace(/[^a-z ]/g, '').trim().replace(/\s+/g, '-');
-  const st = ((parts[2] || '').match(/\b([A-Za-z]{2})\b/) || [])[1];
+  const cs = parseCityState(addr);
+  const city = cs.city;
+  const st = cs.state;
   const keys = [];
   if (zip) keys.push('market:zip:' + zip);
-  if (city && st) keys.push('market:city:' + city + '-' + st.toLowerCase());
+  if (city && st) keys.push('market:city:' + city + '-' + st);
   return keys;
 }
 function subjectMarketKeys(subject) {
@@ -1198,6 +1218,12 @@ async function marketPoolGet(event, subject, scope) {
     try { const v = await store.get(k, { type: 'json' });
       if (v && Array.isArray(v.anchors)) pooled = mergeAnchorPool([{ best3: pooled }, { best3: v.anchors }]); } catch (e) {}
   }
+  /* ZIP can span cities: a same-ZIP anchor from another city never
+     prices this house. City/state must match when both known. */
+  const subjCs = parseCityState(subject && subject.address);
+  const cityOk = (a) => { const c = parseCityState(a && a.address);
+    return !(subjCs.city && c.city && subjCs.city !== c.city) && !(subjCs.state && c.state && subjCs.state !== c.state); };
+  pooled = pooled.filter(cityOk);
   if (pooled.length || typeof store.list !== 'function') return pooled;
   /* Backfill: anchors verified before round8 live only in
      per-property pools/headlines. Bounded scan, matching scope
@@ -1216,7 +1242,7 @@ async function marketPoolGet(event, subject, scope) {
         for (const a of anchors) {
           const mk = anchorMarketKeys(a);
           if ((wantZip && mk.includes('market:zip:' + wantZip)) || (wantCity && mk.includes(wantCity)))
-            pooled = mergeAnchorPool([{ best3: pooled }, { best3: [a] }]);
+            if (cityOk(a)) pooled = mergeAnchorPool([{ best3: pooled }, { best3: [a] }]);
         }
       } catch (e) {}
     }
@@ -2242,4 +2268,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { ENGINE_VERSION, cachePayloadValid, canonicalIdentity, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { ENGINE_VERSION, cachePayloadValid, canonicalIdentity, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
