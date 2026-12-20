@@ -630,11 +630,12 @@
     var day = '';
     try { day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
     catch (e) { day = new Date().toISOString().slice(0, 10); }
-    var norm = String(addr || '').toLowerCase() /* P0 ZIP kept in identity */
+    var norm = String(addr || '').toLowerCase().replace(/#\S+/g, ' ').replace(/\b(?:apt|unit|ste|suite)\s+\S+/g, ' ')
+      .replace(/\b(?:al|ak|az|ar|ca|co|ct|de|dc|fl|ga|hi|id|il|in|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|nj|nm|ny|nc|nd|oh|ok|or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy|alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|district of columbia|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming)(?=\s+\d{5}(?:-\d{4})?\s*$|\s*$)/, ' ')
       .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
-      .map(function (t) { return ({ street:'st', avenue:'ave', road:'rd', drive:'dr', lane:'ln', place:'pl', court:'ct', north:'n', south:'s', east:'e', west:'w' })[t] || t; })
-      .filter(function (t) { return ['usa','nc','sc','fl','al','in','ga','oh','ky','tn','va','tx','north','carolina','south','florida','alabama','indiana','georgia','ohio','kentucky','tennessee','virginia','texas'].indexOf(t) < 0; }).join('-');
-    return 'ccGeminiCompsCacheV18shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 30000);
+      .map(function (t) { var o = t.replace(/^(\d+)(?:st|nd|rd|th)$/, '$1'); return {street:'st',avenue:'ave',road:'rd',drive:'dr',lane:'ln',place:'pl',court:'ct',boulevard:'blvd',circle:'cir',terrace:'ter',trail:'trl',parkway:'pkwy',highway:'hwy',square:'sq',alley:'aly',crossing:'xing',freeway:'fwy',extension:'ext',point:'pt',cove:'cv',landing:'lndg',plaza:'plz',ridge:'rdg',trace:'trce',hollow:'holw',fort:'ft',saint:'st',mount:'mt',north:'n',south:'s',east:'e',west:'w',northeast:'ne',northwest:'nw',southeast:'se',southwest:'sw',first:'1',second:'2',third:'3',fourth:'4',fifth:'5',sixth:'6',seventh:'7',eighth:'8',ninth:'9',tenth:'10',eleventh:'11',twelfth:'12',thirteenth:'13',fourteenth:'14',fifteenth:'15',sixteenth:'16',seventeenth:'17',eighteenth:'18',nineteenth:'19',twentieth:'20'}[o] || o; })
+      .filter(function (t) { return t && t !== 'usa'; }).join('-');
+    return 'ccGeminiCompsCacheV19shared:' + day + ':' + norm + '|' + Math.round(Number(repairs) || 30000);
   }
   function sharedHeadline(storage, addr) {
     if (!storage) return null;
@@ -736,10 +737,21 @@
     try {
       var _ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
       var _timer = _ctrl ? setTimeout(function () { _ctrl.abort(); }, 20000) : null;
-      var r = await fetch('/.netlify/functions/realie-comps?address=' + encodeURIComponent(addr), _ctrl ? { signal: _ctrl.signal } : undefined)
-        .finally(function () { if (_timer) clearTimeout(_timer); });
-      var d = await r.json().catch(function () { return {}; });
-      if (d && d.feedError && !d.comps) { if (runId === piRunSeq) out.innerHTML = 'Verified comps feed unavailable (' + esc(d.feedError) + ') — subject record ' + (d.property ? 'found' : 'not returned') + ', nothing invented. Tap ANALYZE PROPERTY to retry.'; return; }
+      var d = {};
+      try {
+        var r = await fetch('/.netlify/functions/realie-comps?address=' + encodeURIComponent(addr), _ctrl ? { signal: _ctrl.signal } : undefined)
+          .finally(function () { if (_timer) clearTimeout(_timer); });
+        d = await r.json().catch(function () { return {}; });
+        if (d && !d.feedError && d.error && !d.comps && !d.property && d.error !== 'not_found') d.feedError = d.error;
+      } catch (eFeed) {
+        /* Feed timeout/unavailable is a fallback trigger, never a dead
+           end: canonical live-search leg below still prices the house,
+           labeled, with the subject record kept when it landed. */
+        d = { feedError: 'timeout', property: null, comps: null };
+      }
+      var feedNote = (d && d.feedError && !d.comps)
+        ? 'Verified comps feed unavailable (' + esc(d.feedError) + ') — canonical fallback below, LOW confidence, nothing invented. Subject record ' + (d.property ? 'found.' : 'not returned.')
+        : '';
       if (runId !== piRunSeq) return;
       var p = d.property || {}, c = d.comps || {};
       var ev = evaluate(d);
@@ -865,9 +877,9 @@
       var droppedHtml = ev.dropped.length
         ? '<p><small>Excluded from ARV: ' + ev.dropped.slice(0, 8).map(function (x) {
             return esc(x.address) + ' ' + money(x.amount) + ' (' + esc(x.reason) + ')'; }).join(' · ') + (ev.dropped.length > 8 ? ' · +' + (ev.dropped.length - 8) + ' more excluded' : '') + '</small></p>' : '';
-      out.innerHTML = '<h3>Property Overview</h3><p>' + esc(p.address || addr) + '<br>Owner: ' +
+      out.innerHTML = (feedNote ? '<p style="color:#e6a200;font-weight:700">' + feedNote + '</p>' : '') + '<h3>Property Overview</h3><p>' + esc(p.address || addr) + '<br>Owner: ' +
         esc(p.owner1 || 'NOT FOUND') + ' · Mailing: ' + esc(p.mailingAddress || 'NOT FOUND') +
-        ' · APN: ' + esc(p.apn || 'NOT FOUND') + ' · County: ' + esc(p.county || '—') +
+        ' · APN: ' + esc(p.apn || 'NOT FOUND') + ' · County: ' + esc(p.county || ({'indianapolis-in':'Marion County, IN','jacksonville-fl':'Duval County, FL','birmingham-al':'Jefferson County, AL','washington-nc':'Beaufort County, NC','aurora-nc':'Beaufort County, NC','plantation-fl':'Broward County, FL','waterbury-ct':'New Haven County, CT','cleveland-oh':'Cuyahoga County, OH','kansas-city-mo':'Jackson County, MO','middletown-ct':'Middlesex County, CT','greenville-nc':'Pitt County, NC','kinston-nc':'Lenoir County, NC'}[String(fields.city||'').trim().toLowerCase().replace(/[^a-z]+/g,'-') + '-' + String(fields.state||'').trim().toLowerCase()] || '—')) +
         '<br>' + esc(p.beds == null ? '—' : p.beds) + 'bd/' + esc(p.baths == null ? '—' : p.baths) + 'ba' +
         (p.bathsAssumed ? ' (baths assumed 1 — missing on record)' : '') + ' · ' +
         esc(p.sqft || '—') + ' sqft · lot ' + esc(p.lotSqft || '—') + ' · built ' + esc(p.yearBuilt || '—') +
