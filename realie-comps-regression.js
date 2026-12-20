@@ -116,7 +116,7 @@ const KC = '1619 E 33rd St, Kansas City, MO 64109';
   check('normalizeAddress: comma form untouched', T.normalizeAddress(EAST) === EAST);
   check('cacheKeyFor: case/space-insensitive', T.cacheKeyFor('  3051  Eastern Ave, Indianapolis, IN 46218 ') === T.cacheKeyFor(EAST.toLowerCase()));
   check('cacheKeyFor: version is v14 (Dec 19 live-15 fix; v13 outlier-indication bodies orphaned)',
-    T.cacheKeyFor(EAST).indexOf('v14:') === 0, T.cacheKeyFor(EAST));
+    T.cacheKeyFor(EAST).indexOf('v15:') === 0, T.cacheKeyFor(EAST));
   check('comps pool: maxResults=50 (exact matches beyond closest 10)',
     T.buildCompsUrl(33.5, -86.85).indexOf('maxResults=50') > 0, T.buildCompsUrl(33.5, -86.85));
   const su = T.buildSubjectUrl('3051 Eastern Ave', 'IN');

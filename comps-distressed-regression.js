@@ -102,8 +102,8 @@ check('generic: ARV ~$202K retail, HIGH/MEDIUM, no distressed flags',
   && r4.distressedContext.length === 0, String(Math.round(r4.indication)));
 
 // --- Cache orphaned ---
-check('cache v13 orphans pre-accuracy v12 bodies',
-  R.cacheKeyFor('2224 W 44th St, Jacksonville, FL 32209').indexOf('v13:') === 0);
+check('cache v15 orphans pre-live15-fix v14 bodies',
+  R.cacheKeyFor('2224 W 44th St, Jacksonville, FL 32209').indexOf('v15:') === 0);
 
 // --- Gemini guard: distressed fed sale cannot be best-3 anchor ---
 const read = { confidence: 'high', best3: [

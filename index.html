@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-19.2348-hash-qo-why';
+window.CC_BUILD_STAMP = '2026-12-19.2358-live15-accuracy2';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -924,7 +924,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2348-hash-qo-why</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2358-live15-accuracy2</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -2294,10 +2294,7 @@ async function searchPropertyPR(address, statusEl, resultsEl){
   /* Dec 5, 2026 (item 12): no ZIP, no lookup — neither feed can match
      a ZIP-less address (see addressHasZip). Say so up front instead of
      burning a call and showing "No property found". */
-  if(!addressHasZip(address)){
-    statusEl.innerHTML = '<span style="color:var(--red)">Add the ZIP to search — the lookup needs the full address with ZIP, e.g. "5121 Bertha St, Indianapolis, IN 46241".</span>';
-    return;
-  }
+  if(!addressHasZip(address)){ const _pp=(typeof compParseTypedAddress==='function')?compParseTypedAddress(address):null; if(!(_pp&&/^\d+\s+\S/.test(_pp.street||'')&&_pp.city&&/^[A-Z]{2}$/.test(_pp.state||''))){ statusEl.innerHTML='<span style="color:var(--red)">Add city and state to search (ZIP optional).</span>'; return; } }
   try{
     /* Dec 5, 2026 (item 14 — REGRESSION DIAGNOSIS): this search ran
        ONLY on data-api, whose upstream is the PropertyReach API pool
@@ -7146,8 +7143,21 @@ let compCanonicalArv = 0; /* Dec18 round2: ONE canonical server ARV this load �
    else canonical server read else Troy's hand-typed field. Picks
    average / $/sqft method / tax-assessed value are NEVER the ARV;
    they render labeled as average/method/tax context only. */
+function compCurrentHouseAddr(){
+  return window._compExplicitAddr || ((document.getElementById('compListAddr')||{}).value || '').trim() || compLoadedAddr || '';
+}
+function compLoadedIsCurrentHouse(){
+  const cur = compCurrentHouseAddr();
+  if(!compLoadedAddr || !cur) return false;
+  return compLoadedAddr === cur || (typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, cur));
+}
 function compCanonicalArvValue(){
+  /* Cross-house stale guard: headline/canonical/field ARV belongs to
+     compLoadedAddr only. A new explicit/typed house never inherits it. */
+  if(!compLoadedIsCurrentHouse()) return 0;
   if(compHeadlineArv > 0) return compHeadlineArv;
+  const solid = (typeof compSolidArv === 'function') ? compSolidArv() : null;
+  if(solid && solid.arv > 0) return solid.arv; /* solid selected set reconciles ARV to its own average/median */
   if(compCanonicalArv > 0) return compCanonicalArv;
   const f = parseFloat((document.getElementById('compARV')||{}).value) || 0;
   return f > 0 ? Math.round(f) : 0;
@@ -7475,6 +7485,11 @@ function compHashFor(addr){ return '#comps/' + encodeURIComponent(addr || ''); }
 function compExplicitSubject(addr){
   addr = String(addr || '').trim(); if(!addr) return addr;
   window._compExplicitAddr = addr;
+  if(compLoadedAddr && !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr))){
+    const panel = document.getElementById('compMapPanel');
+    if(panel) panel.innerHTML = '<div class="cmp-h">Subject property</div><div style="color:#9fc7e8;font-size:13px">Loading ' + esc(addr) + ' — previous house numbers cleared.</div>';
+    if(typeof compMapPanelSig !== 'undefined') compMapPanelSig = '';
+  }
   const a = document.getElementById('compListAddr'); if(a) a.value = addr;
   const q = document.getElementById('qoAddr'); if(q) q.value = addr;
   try{
@@ -7498,7 +7513,7 @@ function compPersistState(){
     const html = {};
     ['compSubjectCard','geminiCompsBox','countyVerifyBox'].forEach(id => { const el = document.getElementById(id); if(el) html[id] = el.innerHTML; });
     const head = document.getElementById('compSubjectHead');
-    const snap = { v:3, addr:addr, /* v3: v2 rows predate live-15 fixes (wrong-parcel/outlier indication/no solid reasons) */ ts:Date.now(), fields:fields, html:html,
+    const snap = { v:4, addr:addr, /* v4: v3 could restore unscored canonical anchors as picks (2224) */ ts:Date.now(), fields:fields, html:html,
       subjectHead: head ? head.textContent : '',
       subjectCardShown: !!(document.getElementById('compSubjectCard') && document.getElementById('compSubjectCard').style.display !== 'none'),
       loadMsg: ((document.getElementById('compLoadMsg')||{}).textContent || ''),
@@ -7530,7 +7545,9 @@ function compRestoreState(){
     const raw = sessionStorage.getItem('ccCompsStateV1');
     if(!raw) return false;
     const s = JSON.parse(raw);
-    if(!s || !s.addr || s.v !== 3) return false; /* stale pre-live15-fix snapshot: re-pull */
+    if(!s || !s.addr || s.v !== 4){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* stale snapshot: re-pull */
+    const _snapPicked = (s.rows || []).filter(r => (s.picks || []).indexOf(r.address) >= 0 || r.starred);
+    if(_snapPicked.some(r => r.accuracyScore == null)){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* unscored picks never restore */
     /* Explicit new subject wins: a different-house snapshot is dead. */
     if(window._compExplicitAddr && typeof compAddrSameHouse === 'function' && !compAddrSameHouse(window._compExplicitAddr, s.addr)){
       try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){}
@@ -7714,6 +7731,9 @@ function updateCompLinks(){
     const sc = document.getElementById('compSubjectCard'); if(sc){ sc.innerHTML = ''; sc.style.display = 'none'; }
     compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compSubjectBaths = null; compDetailData = null; resetCompFilters(); compStabilityWarns = [];
     const wb = document.getElementById('compWarnBar'); if(wb) wb.innerHTML = '';
+    const panel = document.getElementById('compMapPanel');
+    if(panel) panel.innerHTML = '<div class="cmp-h">Subject property</div><div style="color:#9fc7e8;font-size:13px">' + (v ? 'Loading ' + esc(v) + ' — previous house numbers cleared.' : 'No subject loaded yet') + '</div>';
+    if(typeof compMapPanelSig !== 'undefined') compMapPanelSig = '';
   }
   compLastAddr = v;
   if(!compListingGroupSet()) compGateAddr = '';
@@ -8802,7 +8822,7 @@ function calcComp(){
   const _arvGate = parseFloat((arvEl||{}).value) || 0;
   const headlineMathStands = _arvGate > 0 && compLoadForAddr()
     && ((compHeadlineArv > 0 && Math.round(_arvGate) === compHeadlineArv)
-     || (compCanonicalArv > 0 && Math.round(_arvGate) === compCanonicalArv));
+     || (compCanonicalArv > 0 && Math.round(_arvGate) === compCanonicalArv) || ((typeof compSolidArv === 'function' && compSolidArv()) && Math.round(_arvGate) === compSolidArv().arv));
   if(compStatus() === '' && !headlineMathStands){
     if(el) el.innerHTML = '';
     const tt = document.getElementById('compTierTable'); if(tt) tt.innerHTML = '';
@@ -8983,6 +9003,18 @@ function compPickAvg(){
   const picked = compPickedRows();
   if(!picked.length) return 0;
   return Math.round(picked.reduce((s,r)=>s+((r.adjustedAmount != null && r.adjustedAmount >= 0.5*r.amount && r.adjustedAmount <= 1.5*r.amount) ? r.adjustedAmount : r.amount),0)/picked.length); /* round4 poisoned adjusted never prices */ /* appraiser widened tier: sqft-adjusted exact price (Dec 9) */
+}
+function compSolidArv(){
+  const picked = compPickedRows();
+  if(picked.length !== 3 || compAppraiserFallback) return null;
+  if(!picked.every(r => r.solidExact && r.accuracyScore != null)) return null;
+  const county = (typeof compCountyCrossCheck === 'function') ? compCountyCrossCheck() : { ok:true };
+  if(!county.ok) return null;
+  const vals = picked.map(r => (r.adjustedAmount != null && r.adjustedAmount >= 0.5*r.amount && r.adjustedAmount <= 1.5*r.amount) ? r.adjustedAmount : r.amount).sort((a,b)=>a-b);
+  const med = vals[1];
+  if(!med || (vals[2]-vals[0])/med > 0.40) return null;
+  const outlier = vals[2] > 1.7 * med;
+  return { arv: Math.round(outlier ? med : vals.reduce((a,b)=>a+b,0)/3), method: outlier ? 'solid selected-set median (outlier-screened)' : 'solid selected-set average', average: Math.round(vals.reduce((a,b)=>a+b,0)/3) };
 }
 /* Best-3 card (approved demo look, Oct 29): the system's top 3 filter-best
    rows with a one-line reason each, composed from REAL row data only — never
@@ -9221,8 +9253,8 @@ function mergeCanonicalAnchorsToMap(d){
   let added=0;
   anchors.forEach(a=>{ if(!a||!a.address||!(+a.amount>0))return;
     const k=String(a.address).toLowerCase(); if(have.has(k))return; have.add(k);
-    compRows.push({address:a.address,amount:+a.amount,date:a.date||null,beds:a.beds??null,baths:a.baths??null,sqft:a.sqft||null,distance:a.distance??null,latitude:a.latitude??a.lat??null,longitude:a.longitude??a.lng??a.lon??null,exactMatch:true,kind:'best',source:a.source||'canonical anchor'});
-    if(compPicks.indexOf(a.address)<0) compPicks.push(a.address); added++; });
+    compRows.push({address:a.address,amount:+a.amount,date:a.date||null,beds:a.beds??null,baths:a.baths??null,sqft:a.sqft||null,distance:a.distance??null,latitude:a.latitude??a.lat??null,longitude:a.longitude??a.lng??a.lon??null,exactMatch:false,starred:false,kind:'context',accuracyScore:null,solidExact:false,guardReasons:['canonical anchor — not accuracy-scored, context pin only'],reason:'canonical anchor — context only, not a selected comp',source:a.source||'canonical anchor'});
+    added++; }); /* anchors pin for context; unscored rows NEVER become picks (2224 stale-unscored) */
   if(added){ renderCompList(); renderCompMap({fit:true}); geocodeMissingCompRows(); }
   return added;
 }
@@ -9959,7 +9991,7 @@ function renderCompMapPanel(allRows, useSeed){
   const canonical = (typeof compCanonicalArvValue === 'function') ? compCanonicalArvValue() : 0;
   const arv = canonical || arvField;
   const picked0 = compPickedRows();
-  const sig = [compLoadedAddr, useSeed, arv, compPicks.join('|'), (typeof compConfidence !== 'undefined' ? compConfidence : '') || '', (typeof compAppraiserFallback !== 'undefined' && compAppraiserFallback) ? 'fb' : '',
+  const sig = [compLoadedAddr, (typeof compCurrentHouseAddr==='function'?compCurrentHouseAddr():''), useSeed, arv, compPicks.join('|'), (typeof compConfidence !== 'undefined' ? compConfidence : '') || '', (typeof compAppraiserFallback !== 'undefined' && compAppraiserFallback) ? 'fb' : '',
     picked0.map(r => [r.address, r.accuracyScore, r.solidExact ? 1 : 0, (r.guardReasons || []).join(',')].join(':')).join(';'),
     allRows.map(r => r.address + ':' + (r.latitude != null ? 1 : 0)).join(';')].join('#');
   if(sig === compMapPanelSig) return; /* geocode ticks must not flicker the panel */
@@ -9978,7 +10010,8 @@ function renderCompMapPanel(allRows, useSeed){
   const adj = picked.map(r => (r.adjustedAmount != null && r.adjustedAmount >= 0.5 * r.amount && r.adjustedAmount <= 1.5 * r.amount) ? r.adjustedAmount : r.amount);
   const range = adj.length ? money(Math.min.apply(null, adj)) + ' – ' + money(Math.max.apply(null, adj)) : '—';
   const repairs = (typeof compRepairsValue === 'function') ? compRepairsValue() : 30000;
-  const maoReady = arv > 0 && (picked.length >= 3 || canonical > 0) && !compPassStatus();
+  const solidArv = (typeof compSolidArv === 'function') ? compSolidArv() : null;
+  const maoReady = arv > 0 && (picked.length >= 3 || canonical > 0) && !compPassStatus() && (typeof compLoadedIsCurrentHouse!=='function' || compLoadedIsCurrentHouse());
   const mao = maoReady ? Math.round((arv - repairs) * compTier(arv)) : 0;
   const missing = [];
   if(allRows.some(r => !r.sqft)) missing.push('some comps missing sqft');
@@ -10006,7 +10039,7 @@ function renderCompMapPanel(allRows, useSeed){
     + '<div class="cmp-kpi"><small>LAO</small><b>' + (maoReady ? money(mao * 0.70) : '—') + '</b></div>'
     + '<div class="cmp-kpi"><small>Comp confidence</small><b>' + esc(compConfidence || '—') + '</b></div>'
     + '</div>'
-    + '<div class="cmp-sub">Selected comps: <b style="color:#fff">' + picked.length + '</b> · Average: <b style="color:#fff">' + money(avg) + '</b> · Range: <b style="color:#fff">' + range + '</b>'
+    + '<div class="cmp-sub">Selected comps: <b style="color:#fff">' + picked.length + '</b> · Selected adjusted average: <b style="color:#fff">' + money(avg) + '</b> · Range: <b style="color:#fff">' + range + '</b>' + (arv > 0 ? '<br>ARV basis: ' + esc((typeof compHeadlineArv!=='undefined' && compHeadlineArv > 0) ? 'established headline lock (selected average is context)' : (solidArv ? solidArv.method + ' — ARV reconciles to selected comps' : 'canonical weighted-p40 reconciliation (selected average is context, not ARV)')) : '')
     + (typeof compAccuracyHtml==='function'?compAccuracyHtml(picked):'')
     + (maoReady ? '' : '<br>MAO / LAO withheld until ARV is supported.')
     + (missing.length ? '<br><span style="color:#ffcc66">⚠️ ' + esc(missing.join(' · ')) + '</span>' : '')
@@ -11005,7 +11038,10 @@ async function runGeminiComps(){
        was the live failure. Headline save + stamp remain stampable
        exact3/Troy only. A hand-typed different ARV is Troy's edit
        and is never overwritten by a screen-only canonical read. */
-    if(arvField && d.arv > 0){
+    const _solidGem = (typeof compSolidArv === 'function') ? compSolidArv() : null;
+    if(arvField && _solidGem && !(compHeadlineArv > 0) && d.stampable !== true){
+      compCanonicalArv = _solidGem.arv; arvField.value = String(_solidGem.arv); if(typeof calcComp === 'function') calcComp();
+    } else if(arvField && d.arv > 0){
       compCanonicalArv = Math.round(d.arv);
       if(d.stampable === true){
         compHeadlineArv = Math.round(d.headlineArv || d.arv);
@@ -11435,9 +11471,9 @@ async function loadCompsForAddressInner(retryAttempt){
      its "check the ZIP" line, and the map renders at the neutral US
      view (renderCompMap's no-pin default) — never a blank grey map. */
   if(!addressHasZip(addr)){
-    if(msg) msg.textContent = 'Add the ZIP to search — comps need the full address with ZIP, e.g. "5121 Bertha St, Indianapolis, IN 46241".';
+    const _pNoZip=(typeof compParseTypedAddress==='function')?compParseTypedAddress(addr):null; const _hasCS=!!(_pNoZip&&/^\d+\s+\S/.test(_pNoZip.street||'')&&_pNoZip.city&&/^[A-Z]{2}$/.test(_pNoZip.state||'')); if(_hasCS){ if(msg) msg.textContent='No ZIP - loading by exact street + city + state; parcel identity gate still applies'; } else { if(msg) msg.textContent='Add city and state to search (ZIP optional).';
     compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compSubjectBaths = null; compDetailData = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); renderCompSubjectCard(null, addr, ''); renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); renderCompInsights();
-    return;
+    return; }
   }
   if(!retryAttempt && msg) msg.textContent = 'Loading verified comps…';
   /* Token for this load: any address change / reset / newer load bumps
@@ -11875,6 +11911,8 @@ async function loadCompsForAddressInner(retryAttempt){
         ' stands on every surface; fresh $' + Math.round(avg).toLocaleString() + ' starred average is screen-only context, NOT stamped.';
     } /* exact3 avg never fills ARV — canonical server weighted-p40 fills via runGeminiComps */
     else if(arvEl && !compExact3Stampable && !(headlineArv > 0)) arvEl.value = ''; /* screen-only set never leaves a stamped-looking ARV in the field */
+    const _solidLoad = (typeof compSolidArv === 'function') ? compSolidArv() : null;
+    if(_solidLoad && !(headlineArv > 0)){ compCanonicalArv = _solidLoad.arv; if(arvEl) arvEl.value = String(_solidLoad.arv); } /* solid set never withheld (Plantation) */
     renderCompList();
     calcComp();
     stampLeadCompCount(); /* the load's picked count backs the lead's ARV */

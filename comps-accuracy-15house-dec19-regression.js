@@ -76,16 +76,16 @@ for (const [name, analyze] of [['data-api', dataApi.analyzeComps], ['realie', re
 }
 check('index accuracy panel + monitor + learning + stamp', () => {
   const h = fs.readFileSync('index.html', 'utf8');
-  assert.ok(h.includes('2026-12-19.2348-hash-qo-why'));
+  assert.ok(h.includes('2026-12-19.2358-live15-accuracy2'));
   assert.ok(h.includes('compAccuracyHtml') && h.includes('ccCompAccuracyMonitorV1') && h.includes('ccCompAccuracyLearningV1'));
   assert.ok(h.includes('formulas never auto-change'));
   assert.ok(h.includes('compMapShowMobileSheet'));
 });
 
 /* Dec 19 live root-fix: accuracy 55 both houses + solid 0 */
-check('live15: realie cache v14 orphans pre-fix v13 bodies', () => {
+check('live15: realie cache v15 orphans pre-fix v14 bodies', () => {
   const r = require('./netlify/functions/realie-comps.js')._test;
-  assert.ok(r.cacheKeyFor('3638 Hillside Ave, Indianapolis, IN 46218').startsWith('v14:'));
+  assert.ok(r.cacheKeyFor('3638 Hillside Ave, Indianapolis, IN 46218').startsWith('v15:'));
   const src = fs.readFileSync('netlify/functions/realie-comps.js', 'utf8');
   assert.ok(!/thin set: no 30d cache[\s\S]{0,80}cacheWrite/.test(src));
 });
@@ -123,7 +123,7 @@ check('rootfix: index never invents 55/92/40 scores; unscored = stale label', ()
   assert.ok(!h.includes('r.exactMatch?55:40'));
   assert.ok(h.includes('NOT SCORED — stale pre-accuracy comp set'));
   assert.ok(h.includes('compCountyCrossCheck') && h.includes('Why not solid:'));
-  assert.ok(h.includes('s.v !== 3'));
+  assert.ok(h.includes('s.v !== 4'));
 });
 
 /* Dec 19 live-15 failures: wrong parcel x4, 6418 outlier indication,
@@ -191,6 +191,41 @@ check('live15: NOT SOLID always carries solidReasons (thin + fallback + spread)'
     assert.ok(thin.accuracy.solidReasons.some(x=>/only 1|need 3/.test(x)),JSON.stringify(thin.accuracy.solidReasons));
     const h=fs.readFileSync('index.html','utf8');
     assert.ok(h.includes('whyNotSolid') && h.includes('picked price spread') && h.includes('appraiser fallback set — not exact'));
+  }
+});
+
+check('live15-2: stale panel cross-house ARV cleared; canonical same-house only', () => {
+  const h=fs.readFileSync('index.html','utf8');
+  assert.ok(h.includes('compLoadedIsCurrentHouse') && h.includes('previous house numbers cleared'));
+  assert.ok(/function compCanonicalArvValue\(\)\{[\s\S]{0,300}if\(!compLoadedIsCurrentHouse\(\)\) return 0;/.test(h));
+});
+check('live15-2: no-ZIP street+city+state loads; ZIP optional', () => {
+  const h=fs.readFileSync('index.html','utf8');
+  assert.ok(h.includes('_hasCS') && h.includes('ZIP optional') && h.includes('parcel identity gate still applies'));
+  assert.ok(!h.includes('Add the ZIP to search'));
+});
+check('live15-2: 2224 stale unscored — anchors never picks, snapshot v4 rejects unscored', () => {
+  const h=fs.readFileSync('index.html','utf8');
+  assert.ok(h.includes('unscored rows NEVER become picks') && h.includes('s.v !== 4') && h.includes('unscored picks never restore'));
+  assert.ok(!/mergeCanonicalAnchorsToMap[\s\S]{0,900}compPicks\.push/.test(h));
+});
+check('live15-2: solid ARV reconciles to selected average/median, never withheld (521/Plum/Plantation)', () => {
+  const h=fs.readFileSync('index.html','utf8');
+  assert.ok(h.includes('function compSolidArv()') && h.includes('solid selected-set average') && h.includes('ARV basis:'));
+  assert.ok(h.includes('solid set never withheld (Plantation)'));
+  assert.ok(h.includes('Selected adjusted average'));
+});
+check('live15-2: condo sel0 — unit sqft not building sum, same-type screen both engines', () => {
+  const m=realie.mapRealieSubject({propertyClassification:{condo:true},buildingInformation:{buildings:[{livingArea:900},{livingArea:900},{livingArea:900}]},roomInformation:{bedCount:2,fullBathCount:2},generalInformation:{numberOfUnits:24},propertyLocation:{addressFull:'1 Condo Way, Plantation, FL'}},{},'1 Condo Way');
+  assert.strictEqual(m.subject.sqft,900,'condo unit sqft, not 2700 building sum');
+  assert.strictEqual(m.subject.propertyType,'Condo');
+  for(const analyze of [dataApi.analyzeComps,realie.analyzeComps]){
+    const subj={address:'condo',beds:2,baths:2,sqft:900,propertyType:'Condo'};
+    const sale=(a,amt,type)=>({address:a,amount:amt,beds:2,baths:2,sqft:900,distance:0.2,date:recent,dateParts:null,ppsf:amt/900,arms:'Y',propertyType:type,distanceVerifiedRadiusMi:2});
+    const r=analyze(subj,[sale('1 C',150000,'Condo'),sale('2 C',152000,'Condo'),sale('3 C',148000,'Condo'),sale('4 House',300000,'Single Family')],undefined,{allowFallback:true,widened:true,radiusMi:2,months:18});
+    assert.strictEqual(r.best.length,3,'condo best selected, not sel0');
+    assert.ok(r.best.every(c=>c.propertyType==='Condo'&&c.solidExact),JSON.stringify(r.best.map(c=>[c.address,c.guardReasons])));
+    assert.ok(r.excluded.some(e=>/property type mismatch/.test(e.reason)),'SFR excluded named');
   }
 });
 
