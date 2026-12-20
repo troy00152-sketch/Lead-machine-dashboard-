@@ -260,122 +260,13 @@ const KC = '1619 E 33rd St, Kansas City, MO 64109';
   const unkRes = T.analyzeComps({ address: 'S', beds: null, baths: null, sqft: 1000, yearBuilt: 1950, propertyType: 'Single Family' }, [mkRow(150000, 1000, 3, 0.5), mkRow(100000, 1000, 2, 0.4), mkRow(120000, 1050, 3, 0.6)], FT, { widened: true, radiusMi: 1, months: 18, allowFallback: true });
   check('bed/bath: unknown subject bed/bath -> close-match fallback prices LOW, never withheld', unkRes.best.length === 3 && unkRes.indication > 0 && unkRes.confidence === 'LOW' && unkRes.bedBathMatch.matched === 0 && unkRes.bedBathMatch.subjectBedBathUnknown === true && /close-match/.test(unkRes.bedBathMatch.message) && /Close-match estimate/.test(unkRes.appraiserFallback.label) && unkRes.appraiserFallback && unkRes.appraiserFallback.closeMatch === true, JSON.stringify(unkRes.bedBathMatch));
 
-  // ---- 6. handler end-to-end + cache ----
-  process.env.REALIE_API_KEY = FAKE_KEY;
-  T._setStore(memStore()); T._clearMemCache();
-  stubFetch({
-    subject: async (url) => fakeRes(200, /state=MO/.test(url) ? kcPropBody : easternPropBody),
-    comps: async (url) => fakeRes(200, /latitude=39\.0/.test(url) ? kcCompsBody : easternCompsBody),
-  });
+  // ---- 6. handler DISCONNECTED (0028, Troy Dec 20) ----
+  stubFetch({ subject: async () => fakeRes(200, easternPropBody), comps: async () => fakeRes(200, easternCompsBody) });
   let r = await fn.handler(get({ address: EAST, baths: '1' }));
   let b = JSON.parse(r.body);
-  check('handler: Eastern matched end-to-end', r.statusCode === 200 && b.matched === true && b.source === 'realie', r.statusCode + ' ' + (b.error || ''));
-  check('handler: subject carries APN + legal', b.property.apn === '49-07-20-115-077.000-101' && b.property.legalDescription === 'TACOMA VILLAGE L140');
-  check('handler: caller baths rescue surfaced', b.bathsFromExisting === true && b.property.baths === 1 && b.fieldAudit.baths === 'from-existing-record', JSON.stringify({ f: b.bathsFromExisting, fa: b.fieldAudit && b.fieldAudit.baths }));
-  check('handler: vendor valuation reference-only (vendorArv/avm, indication differs)', b.vendorArv === 98920 && b.avm && b.avm.value === 98920 && b.comps.indication === 65164 /* Dec19 live-15: fallback best contained a >1.7x-median outlier — indication is median-screened, not outlier-dragged mean 83101 */, JSON.stringify({ v: b.vendorArv, ind: b.comps && b.comps.indication }));
-  check('handler: Eastern 2 verified exact -> always-LOA fallback prices LOW (never withheld)', b.comps.bedBathMatch && b.comps.bedBathMatch.subjectBeds === 2 && b.comps.bedBathMatch.subjectBaths === 1 && b.comps.bedBathMatch.matched === 2 && b.comps.best.length === 3 && b.comps.confidence === 'LOW' && b.comps.appraiserEstimate && b.comps.appraiserEstimate.fallback === true, JSON.stringify(b.comps.bedBathMatch));
-  check('handler: tokens spent = 7 (subject + 6 widening comps calls to 15mi/60mo; Eastern exact=2 <3)', b.tokensSpent === 7 && fetchCalls.length === 7, 'calls=' + fetchCalls.length);
-  check('handler: auth header is the raw env key', fetchCalls[0].opts.headers.Authorization === FAKE_KEY);
-  check('handler: comps URL used subject lat/lon + full=true', fetchCalls[1].url.includes('latitude=39.81224175') && fetchCalls[1].url.includes('full=true'), fetchCalls[1].url);
-  r = await fn.handler(get({ address: EAST, baths: '1' }));
-  b = JSON.parse(r.body);
-  check('cache: repeat view served from cache, 0 new upstream calls', b.cached === true && b.tokensSpent === 0 && fetchCalls.length === 7, 'calls=' + fetchCalls.length);
-  r = await fn.handler(post({ address: KC, baths: '1' }));
-  check('handler: a different address is a cache miss (7 more calls incl. widening)', fetchCalls.length === 14, 'calls=' + fetchCalls.length);
-  // Beds rescue end-to-end (Dec 5, 2026 — 303 Elizabeth St): a subject
-  // record with no beds, caller supplies beds=3 — the gate must NOT fire
-  // and the rescued count surfaces flagged. (Placed after the cache-miss
-  // check: this block re-stubs the subject route, which the KC check above
-  // depends on for its gate-pass + 2-call count.)
-  const noBedsBody = JSON.parse(JSON.stringify(easternPropBody));
-  noBedsBody.property.roomInformation.bedCount = null;
-  noBedsBody.property.buildingInformation.buildings[0].totalBedrooms = null;
-  T._setStore(memStore()); T._clearMemCache();
-  stubFetch({
-    subject: async () => fakeRes(200, noBedsBody),
-    comps: async () => fakeRes(200, easternCompsBody),
-  });
-  r = await fn.handler(get({ address: EAST, beds: '3', baths: '1' }));
-  b = JSON.parse(r.body);
-  check('handler: caller beds rescue surfaced (beds=3, flagged, audit from-existing-record)',
-    b.bedsFromExisting === true && b.property.beds === 3 && b.fieldAudit.beds === 'from-existing-record',
-    JSON.stringify({ f: b.bedsFromExisting, beds: b.property && b.property.beds, fa: b.fieldAudit && b.fieldAudit.beds }));
-  check('handler: beds rescue keeps the gate from firing (no bed_bath_unknown)',
-    b.error !== 'bed_bath_unknown' && b.bedBathUnknown !== true,
-    JSON.stringify({ e: b.error, u: b.bedBathUnknown }));
-
-  // Dec 10 (3122 Ruckle St): unknown baths leg never dead-ends — the
-  // ladder runs; with only 2 sales returned it is insufficient_comps
-  // (no usable set to price), subject record still lands.
-  T._setStore(memStore()); T._clearMemCache();
-  stubFetch({
-    subject: async () => fakeRes(200, easternPropBody),
-    comps: async () => fakeRes(200, { comparables: easternCompsBody.comparables.slice(0, 2) }),
-  });
-  r = await fn.handler(get({ address: EAST }));
-  b = JSON.parse(r.body);
-  check('handler: unknown baths leg -> ladder runs, thin set is insufficient_comps WITH subject (no bed_bath_unknown dead-end)', r.statusCode === 200 && b.matched === false && b.error === 'insufficient_comps' && b.bedBathUnknown !== true && JSON.stringify(b.unknownBedBathLegs) === '["baths"]' && b.comps === null && b.tokensSpent === 7 && fetchCalls.length === 7 && b.property && b.property.apn === '49-07-20-115-077.000-101' && b.property.legalDescription === 'TACOMA VILLAGE L140', r.statusCode + ' ' + JSON.stringify({ e: b.error, calls: fetchCalls.length, t: b.tokensSpent }));
-  r = await fn.handler(get({ address: EAST, baths: '1' }));
-  b = JSON.parse(r.body);
-  check('handler: thin comps -> 200 insufficient_comps WITH subject (APN/legal land)', r.statusCode === 200 && b.matched === false && b.error === 'insufficient_comps' && b.comps === null && b.tokensSpent === 7 && fetchCalls.length === 14 && b.property && b.property.apn === '49-07-20-115-077.000-101' && b.property.legalDescription === 'TACOMA VILLAGE L140', r.statusCode + ' ' + JSON.stringify({ e: b.error, calls: fetchCalls.length }));
-
-  // Lot subject end-to-end: no beds/baths/sqft on record, land only —
-  // the gate sees the lot and the sold-lot comps flow, unfiltered by
-  // bed/bath. Built from the Eastern fixtures (same coords/APN/legal).
-  const lotProp = JSON.parse(JSON.stringify(easternPropBody.property));
-  lotProp.propertyClassification = {};
-  lotProp.roomInformation = {};
-  lotProp.buildingInformation = { buildings: [{}] };
-  lotProp.landInformation = { totalLandArea: 8000, acres: 0.18 };
-  const lotCompBase = easternCompsBody.comparables[0];
-  function lotComp(price, addr) {
-    const c = JSON.parse(JSON.stringify(lotCompBase));
-    c.transferPrice = price;
-    c.transferDateObject = '2026-09-15T00:00:00.000Z';
-    c.totalBedrooms = 0;
-    c.totalBathrooms = 0;
-    c.realieSquareFootage = null;
-    c.address = addr;
-    c.property.propertyLocation.address = addr;
-    c.property.propertyLocation.addressFull = addr + ', INDIANAPOLIS, IN 46218';
-    c.property.roomInformation = {};
-    c.property.buildingInformation = { buildings: [{}] };
-    return c;
-  }
-  T._setStore(memStore()); T._clearMemCache();
-  stubFetch({
-    subject: async () => fakeRes(200, { property: lotProp }),
-    comps: async () => fakeRes(200, { comparables: [lotComp(15000, '100 LOT ST'), lotComp(18000, '200 LOT ST'), lotComp(20000, '300 LOT ST')] }),
-  });
-  r = await fn.handler(get({ address: EAST }));
-  b = JSON.parse(r.body);
-  check('handler: lot subject skips the bed/bath gate and gets sold-lot comps (best-3, indication = mean)', r.statusCode === 200 && b.matched === true && b.comps && JSON.stringify(b.comps.best.map((c) => c.amount).sort((a, b) => a - b)) === JSON.stringify([15000, 18000, 20000]) && b.comps.indication === 17667 && !b.bedBathUnknown, r.statusCode + ' ' + JSON.stringify(b.comps && b.comps.best.map((c) => c.amount)));
-  check('handler: lot gate helper sees the lot (no building facts + lotSqft)', T.isLotForBedBathGate(lotProp, b.property, {}) === true && T.isLotForBedBathGate(easternPropBody.property, em.property, {}) === false);
-
-  // ---- 7. error mapping ----
-  T._setStore(memStore()); T._clearMemCache();
-  stubFetch({ subject: async () => fakeRes(404, { error: 'Property not found' }) });
-  r = await fn.handler(get({ address: '1 Missing St, Indianapolis, IN 46218' }));
-  b = JSON.parse(r.body);
-  check('error: subject 404 -> 404 not_found', r.statusCode === 404 && b.error === 'not_found', r.statusCode + ' ' + b.error);
-  stubFetch({ subject: async () => fakeRes(402, { error: 'Payment Required' }) });
-  r = await fn.handler(get({ address: '2 Broke St, Indianapolis, IN 46218' }));
-  b = JSON.parse(r.body);
-  check('error: 402 -> 402 credits_exhausted', r.statusCode === 402 && b.error === 'credits_exhausted', r.statusCode + ' ' + b.error);
-  stubFetch({ subject: async () => fakeRes(401, { error: 'Unauthorized' }) });
-  r = await fn.handler(get({ address: '3 Badkey St, Indianapolis, IN 46218' }));
-  b = JSON.parse(r.body);
-  check('error: 401 -> 403 invalid_key', r.statusCode === 403 && b.error === 'invalid_key', r.statusCode + ' ' + b.error);
-  r = await fn.handler(get({ address: '3051 Eastern Ave, Indianapolis' }));
-  b = JSON.parse(r.body);
-  check('error: address without state -> 400 STATE_REQUIRED', r.statusCode === 400 && b.code === 'STATE_REQUIRED', r.statusCode + ' ' + (b.code || b.error));
-  r = await fn.handler(get({}));
-  check('error: missing address -> 400', r.statusCode === 400);
-  delete process.env.REALIE_API_KEY;
-  r = await fn.handler(get({ address: EAST }));
-  b = JSON.parse(r.body);
-  check('error: no env key -> 503 not_configured', r.statusCode === 503 && b.error === 'not_configured', r.statusCode + ' ' + b.error);
-  process.env.REALIE_API_KEY = FAKE_KEY;
+  check('handler: disconnected named state, zero upstream calls/tokens', r.statusCode === 200 && b.disabled === true && b.error === 'realie_disconnected' && b.tokensSpent === 0 && fetchCalls.length === 0, r.statusCode + ' ' + b.error + ' calls=' + fetchCalls.length);
+  r = await fn.handler(post({ address: KC })); b = JSON.parse(r.body);
+  check('handler: POST also hard-refused, still zero upstream', b.disabled === true && fetchCalls.length === 0);
 
   // ---- 11. ALL comparable sales + starred exact (Dec 8, 2026 ~9:47 PM) ----
   const b825Prop = JSON.parse(fs.readFileSync(path.join(FIX, '825-18th-pl-sw-property.json'), 'utf8')).data;
@@ -433,8 +324,8 @@ const KC = '1619 E 33rd St, Kansas City, MO 64109';
   const fnStart = html.indexOf('async function loadCompsForAddress');
   const fnEnd = html.indexOf('function openLiveCallForLead', fnStart);
   const seg = html.slice(fnStart, fnEnd > fnStart ? fnEnd : undefined);
-  check('wiring: loadCompsForAddress calls realie-comps', seg.includes("/.netlify/functions/realie-comps?address="));
-  check('wiring: Realie subject captured even on thin comps', seg.includes('realieSubject = rj.property'));
+  check('wiring: loadCompsForAddress zero Realie calls (0028 disconnected)', !seg.includes('realie-comps?address=') && seg.includes('realie_disconnected'));
+  check('wiring: no Realie subject capture (disconnected)', !seg.includes('realieSubject = rj.property'));
   check('wiring: provider-path blanks filled from Realie', seg.includes('Object.assign({}, realieSubject, d.property)'));
   check('wiring: baths note text present (white-labeled)', html.includes('Baths not on the property record — showing the count from the existing property record.'));
   check('wiring: subject card renders APN row', html.includes('APN:</span>') && html.includes('prop.apn'));

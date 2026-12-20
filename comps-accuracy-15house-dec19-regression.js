@@ -76,7 +76,7 @@ for (const [name, analyze] of [['data-api', dataApi.analyzeComps], ['realie', re
 }
 check('index accuracy panel + monitor + learning + stamp', () => {
   const h = fs.readFileSync('index.html', 'utf8');
-  assert.ok(h.includes('2026-12-20.0027-gate-data'));
+  assert.ok(h.includes('2026-12-20.0028-realie-disconnect'));
   assert.ok(h.includes('compAccuracyHtml') && h.includes('ccCompAccuracyMonitorV1') && h.includes('ccCompAccuracyLearningV1'));
   assert.ok(h.includes('formulas never auto-change'));
   assert.ok(h.includes('compMapShowMobileSheet'));
@@ -123,7 +123,7 @@ check('rootfix: index never invents 55/92/40 scores; unscored = stale label', ()
   assert.ok(!h.includes('r.exactMatch?55:40'));
   assert.ok(h.includes('NOT SCORED — stale pre-accuracy comp set'));
   assert.ok(h.includes('compCountyCrossCheck') && h.includes('Why not solid:'));
-  assert.ok(h.includes('s.v !== 7'));
+  assert.ok(h.includes('s.v !== 8'));
 });
 
 /* Dec 19 live-15 failures: wrong parcel x4, 6418 outlier indication,
@@ -204,9 +204,9 @@ check('live15-2: no-ZIP street+city+state loads; ZIP optional', () => {
   assert.ok(h.includes('_hasCS') && h.includes('ZIP optional') && h.includes('parcel identity gate still applies'));
   assert.ok(!h.includes('Add the ZIP to search'));
 });
-check('live15-2: 2224 stale unscored — anchors never picks, snapshot v7 rejects unscored/cross-house fields', () => {
+check('live15-2: 2224 stale unscored — anchors never picks, snapshot v8 rejects unscored/cross-house fields', () => {
   const h=fs.readFileSync('index.html','utf8');
-  assert.ok(h.includes('unscored rows NEVER become picks') && h.includes('s.v !== 7') && h.includes('unscored picks never restore'));
+  assert.ok(h.includes('unscored rows NEVER become picks') && h.includes('s.v !== 8') && h.includes('unscored picks never restore'));
   assert.ok(!/mergeCanonicalAnchorsToMap[\s\S]{0,900}compPicks\.push/.test(h));
 });
 check('live15-2: solid ARV reconciles to selected average/median, never withheld (521/Plum/Plantation)', () => {
@@ -234,8 +234,8 @@ check('live15-3: feed-unavailable budget — per-call 7s, handler deadline, subj
   const h=fs.readFileSync('index.html','utf8');
   assert.ok(r.includes('const TIMEOUT_MS = 7000') && r.includes('HANDLER_BUDGET_MS = 18000'));
   assert.ok(r.includes("feedError: 'timeout'") && r.includes('widening stopped on budget'));
-  assert.ok(h.includes('ccFetchTimeout(reUrl, {}, 20000)') && h.includes('rj.feedError'));
-  assert.ok(h.includes("realieFeedError === 'timeout'") && h.includes('retrying once'));
+  assert.ok(!h.includes('realie-comps?address=') && h.includes("realieFeedError = 'realie_disconnected'"), '0028 zero Realie fetch');
+  assert.ok(h.includes('Paid comp feed disconnected'));
 });
 check('live15-3: cross-house PI/sqft stale cleared; PI in-flight killed; sqft overwritten', () => {
   const h=fs.readFileSync('index.html','utf8');
@@ -299,20 +299,20 @@ check('dec20: abbreviated=full canonical identity + cache key + same-house', () 
   for(const src of [h,cv,pi]) assert.ok(src.includes('ccGeminiCompsCacheV20shared:'),'shared cache V20 all surfaces');
   assert.ok(!h.includes('ccGeminiCompsCacheV18shared:') && !cv.includes('ccGeminiCompsCacheV18shared:') && !pi.includes('ccGeminiCompsCacheV18shared:'),'V18 orphaned');
 });
-check('dec20: stale searched card cleared on explicit + render guard + snapshot v7', () => {
+check('dec20: stale searched card cleared on explicit + render guard + snapshot v8', () => {
   const h=fs.readFileSync('index.html','utf8');
   assert.ok(h.includes('Stale searched card: explicit new house replaces the searched'));
   assert.ok(h.includes('Stale searched card guard: a slow answer for the previous house'));
-  assert.ok(h.includes('v:7,') && h.includes('s.v !== 7'));
+  assert.ok(h.includes('v:8,') && h.includes('s.v !== 8'));
   assert.ok(h.includes("if(!compLoadedAddr || !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr))) html.compSubjectCard = '';"));
 });
 check('dec20: feed unavailable fallback PI canonical, never dead-end', () => {
   const pi=fs.readFileSync('assets/property-intelligence.js','utf8');
   assert.ok(pi.includes('canonical fallback below, LOW confidence'));
-  assert.ok(pi.includes("d = { feedError: 'timeout', property: null, comps: null }"));
+  assert.ok(pi.includes("feedError: 'realie_disconnected'"));
   assert.ok(!pi.includes('Tap ANALYZE PROPERTY to retry'),'no feed dead-end');
   const h=fs.readFileSync('index.html','utf8');
-  assert.ok(h.includes('canonical fallback below; hit Search again to retry the verified feed'));
+  assert.ok(h.includes('owned canonical/county evidence below'));
 });
 check('dec20: county row + derive + county-only merge + no-ZIP fetch', () => {
   const h=fs.readFileSync('index.html','utf8');

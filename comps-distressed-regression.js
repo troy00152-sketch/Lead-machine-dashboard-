@@ -135,8 +135,8 @@ check('Deal Sheet: MAO no-room label, never $0',
   cc.includes('— no room at these repairs'));
 check('Comps tab: basis + distressed context rendered',
   idx.includes('distressed sales never anchor ARV') && idx.includes('Distressed/as-is context (excluded from ARV)'));
-check('Conversations Run Comps: same realie engine + basis/distressed rendered',
-  conv.includes('/.netlify/functions/realie-comps?address=')
+check('Conversations Run Comps: Realie disconnected, canonical basis/distressed rendered',
+  !conv.includes('realie-comps?address=')
   && conv.includes('distressed sales never anchor ARV')
   && conv.includes('out.distressedContext'));
 const dossier = readFile('netlify/functions/cc-dossier-api.js');

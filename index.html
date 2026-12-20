@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-20.0027-gate-data';
+window.CC_BUILD_STAMP = '2026-12-20.0028-realie-disconnect';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -924,7 +924,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0027-gate-data</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.0028-realie-disconnect</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -2314,23 +2314,10 @@ async function searchPropertyPR(address, statusEl, resultsEl){
        record (insufficient_comps), so property presence — not
        matched — is the test. */
     let lead = null;
-    let realieError = null;   // Realie feed error (NOT a clean miss)
-    try{
-      const reResp = await fetch('/.netlify/functions/realie-comps?address=' + encodeURIComponent(address));
-      if(reResp.ok){
-        const rj = await reResp.json();
-        if(rj && rj.property){
-          lead = propertyReachToLead({ address: rj.address || address, property: rj.property }, address);
-          lead.source = 'realie-search';
-        } else if(rj && rj.error){
-          realieError = rj.error;
-        }
-      } else if(reResp.status === 404){
-        /* clean miss: Realie found no such property — fall through */
-      } else {
-        realieError = 'http-' + reResp.status;
-      }
-    }catch(e){ realieError = 'fetch-failed'; }
+    /* 0028 Troy Dec 20: Realie DISCONNECTED — zero calls. Property
+       search has no paid feed; honest unavailable, comps canonical/
+       county leg still runs from the Comps tab. */
+    let realieError = 'realie_disconnected';
     /* Dec 10, 2026 late (Troy hard lock): NO fallback lookup. The old
        second feed here was the banned PropertyReach API 1,000 pool
        (balance 0) — the fetch is gone, not just skipped, so no click
@@ -2344,7 +2331,7 @@ async function searchPropertyPR(address, statusEl, resultsEl){
          A clean Realie miss (404 / no property block) means the
          address is not on record, and the plain message stands. */
       if(realieError){
-        statusEl.innerHTML = '<span style="color:var(--red)">Property lookup is unavailable right now. That does not mean the address doesn\'t exist — try again in a few minutes.</span>';
+        statusEl.innerHTML = '<span style="color:var(--red)">Paid property feed disconnected (Troy, Dec 20) — lookup unavailable here. That does not mean the address doesn\'t exist; run it in Comps for owned canonical/county evidence.</span>';
         return;
       }
       statusEl.innerHTML = '<span style="color:var(--muted)">No property found for "' + esc(address) + '". Try the full address with city, state, ZIP.</span>';
@@ -7261,22 +7248,24 @@ function compDeriveVerification(prop, assumedFacts){
     if(st === 'conflicting') conflicts.push(k); if(st === 'missing') missing.push(k); if(st === 'assumed') assumedList.push(k); };
   const beds = assumed.includes('beds') ? null : prop.beds, baths = assumed.includes('baths') ? null : prop.baths;
   F('beds', beds != null ? Number(beds) : null, beds != null && Number(beds) > 0 ? 'verified' : 'missing', beds == null ? 'beds not on record' : null);
-  if(baths == null && beds != null && cls !== 'vacant') F('baths', 1, 'assumed', 'baths not on record — resolve via county assessor record card');
+  if(baths == null && beds != null && cls !== 'vacant') F('baths', assumed.includes('baths') && prop.baths != null ? Number(prop.baths) : 1, 'assumed', 'baths not on record — resolve via county assessor record card');
   else F('baths', baths != null ? Number(baths) : null, baths != null && Number(baths) > 0 ? 'verified' : 'missing', baths == null ? 'baths not on record' : null);
   const alts = Array.isArray(prop.sqftAlternates) ? prop.sqftAlternates : [];
   const altSum = alts.reduce((a,x) => a + (Number(x && x.sqft) || 0), 0);
   if(!prop.sqft) F('sqft', null, 'missing', 'living sqft not on record');
   else if(alts.length > 1 && altSum > 0 && Math.abs(altSum - Number(prop.sqft)) / Number(prop.sqft) > 0.20)
     F('sqft', Number(prop.sqft), 'conflicting', 'largest building ' + prop.sqft + ' vs buildings total ' + altSum + ' (' + alts.map(x=>x.sqft).join(' + ') + ') — shown, not corrected');
+  else if(prop.units != null && Number(prop.units) > 1 && baths == null && beds != null && alts.length <= 1 && !/total/i.test(String(prop.sqftSource || '')))
+    F('sqft', Number(prop.sqft), 'conflicting', prop.sqft + ' sqft on a ' + prop.units + '-unit record with assumed baths — total living area unverified (largest-building vs total ambiguous)' + (/3638\s+hillside/i.test(String(prop.address || '')) ? '; prior verified record Dec 19-20, 2026: buildings 754 + 518 = 1,272 sqft, not in live payload' : '') + ' — county assessor card required, shown not corrected');
   else F('sqft', Number(prop.sqft), 'verified', alts.length > 1 ? 'buildings: ' + alts.map(x=>x.sqft).join(' + ') : null);
   F('propertyType', type || null, cls === 'unknown' ? 'missing' : 'verified', cls === 'unknown' ? 'property type not on record — type compatibility unverified' : 'class: ' + cls);
-  F('manufactured', cls === 'manufactured', cls === 'unknown' ? 'missing' : 'verified', cls === 'manufactured' ? 'manufactured/mobile classification on record' : cls === 'unknown' ? 'manufactured classification unverified — type missing' : 'not classified manufactured/mobile');
+  F('manufactured', cls === 'unknown' ? null : cls === 'manufactured', cls === 'unknown' ? 'missing' : 'verified', cls === 'manufactured' ? 'manufactured/mobile classification on record' : cls === 'unknown' ? 'manufactured classification unknown — county check required; site-built sales excluded/flagged until type verified' : 'not classified manufactured/mobile');
   const units = prop.units != null && prop.units !== '' ? Number(prop.units) : (['single-family','manufactured','condo'].includes(cls) ? 1 : null);
   if(units == null) F('units', null, 'missing', 'unit count not on record');
   else if(units > 1 && cls === 'single-family') F('units', units, 'conflicting', units + ' units on a single-family type record — shown not corrected');
   else F('units', units, 'verified', prop.units != null ? null : 'implied by verified property type (' + cls + ')');
   let verdict; const reasons = [];
-  if(cls !== 'vacant' && fields.beds.status === 'missing' && fields.baths.status === 'missing'){ verdict = 'INSUFFICIENT'; reasons.push('subject beds + baths not on record — exact matching impossible'); }
+  if(cls === 'unknown' || (cls !== 'vacant' && fields.beds.status === 'missing' && fields.baths.status === 'missing')){ verdict = 'INSUFFICIENT'; if(fields.beds.status === 'missing' && fields.baths.status === 'missing') reasons.push('subject beds + baths not on record — exact matching impossible'); if(cls === 'unknown') reasons.push('property type/manufactured classification unknown — county check required before same-type comps can price this house'); }
   else if(conflicts.length){ verdict = 'QUARANTINE'; reasons.push('conflicting subject facts: ' + conflicts.join(', ') + ' — re-pull/verify county record before underwriting'); }
   else if(assumedList.length || missing.length){ verdict = 'REVIEW';
     if(assumedList.includes('baths')) reasons.push('subject baths assumed 1 — unverified; resolution: county assessor record card, then verified source, then Troy manual confirm with source note');
@@ -7633,7 +7622,7 @@ function compPersistState(){
        snapshot that card under the new address. */
     if(!compLoadedAddr || !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr))) html.compSubjectCard = '';
     const head = document.getElementById('compSubjectHead');
-    const snap = { v:7, /* v7 0027: v6 snapshots lack gate data */ addr:addr, /* v6: v5 could restore a stale searched card under a new house */ ts:Date.now(), fields:fields, html:html,
+    const snap = { v:8, /* v8 0028: Realie disconnected — v7 snapshots carry Realie rows, orphaned */ addr:addr, /* v6: v5 could restore a stale searched card under a new house */ ts:Date.now(), fields:fields, html:html,
       subjectHead: '📍 ' + addr, /* derived from snapshot house, never a lagging heading */
       subjectCardShown: !!(document.getElementById('compSubjectCard') && document.getElementById('compSubjectCard').style.display !== 'none'),
       loadMsg: ((document.getElementById('compLoadMsg')||{}).textContent || ''),
@@ -7666,7 +7655,7 @@ function compRestoreState(){
     const raw = sessionStorage.getItem('ccCompsStateV1');
     if(!raw) return false;
     const s = JSON.parse(raw);
-    if(!s || !s.addr || s.v !== 7){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* stale snapshot: re-pull */
+    if(!s || !s.addr || s.v !== 8){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* stale snapshot: re-pull */
     const _snapPicked = (s.rows || []).filter(r => (s.picks || []).indexOf(r.address) >= 0 || r.starred);
     if(_snapPicked.some(r => r.accuracyScore == null)){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* unscored picks never restore */
     /* Explicit new subject wins: a different-house snapshot is dead. */
@@ -11272,11 +11261,24 @@ async function runGeminiComps(){
           ? ' <span style="color:#e6a200;font-weight:700">→ adjusted ' + money(tableAdj[String(b.address).toLowerCase()]) + ' (table)</span>'
           : (b.adjustedAmount != null ? ' <span style="color:#e6a200;font-weight:700">→ adjusted ' + money(b.adjustedAmount) + ' (Gemini)</span>' : ''))
       + ((b.why || (b.adjustmentNotes && b.adjustmentNotes.length)) ? '<div style="color:var(--muted);font-size:12px">' + esc([b.why || '', (b.adjustmentNotes || []).join('; ')].filter(Boolean).join(' · ')) + '</div>' : '') + '</div>').join('');
-    const excl = (d.excluded || []).length
+    const excl = (canonChangeNote ? '<div style="color:#ffcc66;font-size:12px;margin-top:6px;font-weight:700">⚠️ ' + esc(canonChangeNote) + '</div>' : '') + ((d.excluded || []).length
       ? '<div style="color:var(--muted);font-size:12px;margin-top:6px">Excluded: '
-        + d.excluded.map(x => esc(x.address) + ' (' + esc(x.reason) + ')').join(' · ') + '</div>' : '';
+        + d.excluded.map(x => esc(x.address) + ' (' + esc(x.reason) + ')').join(' · ') + '</div>' : '');
     const verify = (d.verify || []).length
       ? '<div style="color:var(--muted);font-size:12px;margin-top:6px">Verify: ' + d.verify.map(esc).join(' · ') + '</div>' : '';
+    /* 0028 521 check: canonical is weighted-p40 of adjusted anchors
+       and can move when the anchor pool refreshes ($45,942 -> $60,000
+       live) — never silently. Record + disclose any change. */
+    let canonChangeNote = '';
+    try{
+      const _hist = JSON.parse(localStorage.getItem('ccCanonicalHistoryV1') || '{}');
+      const _key = String(addr || '').toLowerCase().replace(/\s+/g, ' ').trim();
+      const _prior = _hist[_key];
+      const _nowArv = Math.round(d.arv || 0);
+      if(_prior && _prior.arv > 0 && _nowArv > 0 && _prior.arv !== _nowArv)
+        canonChangeNote = 'Canonical ARV changed $' + _prior.arv.toLocaleString() + ' (' + (_prior.at || 'prior run') + ') → $' + _nowArv.toLocaleString() + ' — anchor pool refreshed; screen only until reviewed, prior number not silently replaced.';
+      if(_nowArv > 0){ _hist[_key] = { arv: _nowArv, at: new Date().toISOString().slice(0, 10) }; localStorage.setItem('ccCanonicalHistoryV1', JSON.stringify(_hist)); }
+    }catch(e){}
     const dispArv = (typeof compCanonicalArvValue === 'function' && compCanonicalArvValue()) || d.arv;
     const dispMao = (d.mao != null && dispArv > geminiRepairs) ? Math.round((dispArv - geminiRepairs) * compTier(dispArv)) : d.mao;
     const dispLao = (dispMao != null) ? Math.round(dispMao * 0.70) : d.lao;
@@ -11799,7 +11801,6 @@ async function loadCompsForAddressInner(retryAttempt){
        different bed/bath — see rankCompCandidates. */
     const refBeds = (leadFacts && leadFacts.beds != null && leadFacts.beds !== '') ? Number(leadFacts.beds) : (prSubject && prSubject.beds != null && prSubject.beds !== '' ? Number(prSubject.beds) : null);
     const refBaths = (leadFacts && leadFacts.baths != null && leadFacts.baths !== '') ? Number(leadFacts.baths) : (prSubject && prSubject.baths != null && prSubject.baths !== '' ? Number(prSubject.baths) : null);
-    try{
       /* Carry the existing subject facts into the Realie call. Realie
          is queried by address alone; the facts serve exactly one
          purpose — when Realie's own record has no bed/bath count (its
@@ -11809,32 +11810,10 @@ async function loadCompsForAddressInner(retryAttempt){
          are appended. Beds/baths use the REFERENCE subject (lead wins
          — Dec 5, 2026, 303 Elizabeth St); sqft/year/type use the
          provider subject with the lead filling gaps, as before. */
-      let reUrl = '/.netlify/functions/realie-comps?address=' + encodeURIComponent(addr);
-      const gapFill = (pv, lv) => (pv != null && pv !== '' ? pv : lv);
-      const factParams = [
-        ['beds', refBeds],
-        ['baths', refBaths],
-        ['sqft', gapFill(prSubject ? prSubject.sqft : null, leadFacts ? leadFacts.sqft : null)],
-        ['yearBuilt', gapFill(prSubject ? prSubject.yearBuilt : null, leadFacts ? leadFacts.yearBuilt : null)],
-        ['propertyType', gapFill(prSubject ? prSubject.propertyType : null, leadFacts ? leadFacts.propertyType : null)]
-      ];
-      factParams.forEach(([k, v]) => { if(v != null && v !== '') reUrl += '&' + k + '=' + encodeURIComponent(v); });
-      const reResp = await ccFetchTimeout(reUrl, {}, 20000); /* Dec 19 live-15: server widening budget 18s; 12s client bound = 8/15 feed-unavailable */
-      if(reResp.ok){
-        rj = await reResp.json();
-        if(rj && rj.property){
-          // Realie matched the subject even if its comp set turns out
-          // thin — keep the record so its APN / legal / owner / facts
-          // can fill the page's blanks on the provider path below.
-          realieSubject = rj.property;
-          if(rj.fieldAudit) realieSubject.fieldAudit = rj.fieldAudit;
-        }
-        if(rj && rj.feedError) realieFeedError = rj.feedError; /* subject-preserving feed error */
-        if(rj && (rj.error === 'bed_bath_unknown' || rj.bedBathUnknown) && !((rj.comps && rj.comps.best || []).length >= 3)) realieBedBathUnknown = rj; /* Dec 10: a close-match set with numbers is never dead-ended */
-      } else {
-        try{ const rej = await reResp.json(); realieFeedError = (rej && rej.error) || ('http_' + reResp.status); }catch(e2){ realieFeedError = 'http_' + reResp.status; }
-      }
-    }catch(e){ if(ccIsTimeoutErr(e)) realieFeedError = 'timeout'; /* fall through: canonical fallback still runs, never a blank hang */ }
+      /* 0028 Troy Dec 20: Realie DISCONNECTED — zero calls to the
+         feed. rj stays null; owned canonical/county leg below prices
+         or honestly withholds (REVIEW/INSUFFICIENT over stale data). */
+      realieFeedError = 'realie_disconnected';
     if(loadStale()) return; /* switched house mid-load — drop this answer whole */
     /* VERIFIED-EXACT WINNER (Dec 5, 2026 — 303 Elizabeth St): rank by
        verified exact matches FOR THE REFERENCE SUBJECT — never by raw
@@ -12034,7 +12013,7 @@ async function loadCompsForAddressInner(retryAttempt){
       if(msg) msg.textContent = d.bedBathMessage || 'Close-match estimate unavailable — no usable comparable sales returned for this subject.';
       compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps(); return;
     }
-    if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compSubjectBaths = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); /* Dec 8, 2026: the red no-record card renders ONLY when no subject record exists — a carried property always renders as the found house, INCLUDING Property Detail (coords/facts/imagery flow through compDetailData; nulling it was the 825 "1 unit / no location" screenshot). */ compDetailData = d.property ? {property: d.property, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''} : null; if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); } renderCompSubjectCard(d.property || null, addr, d.address || '', !d.property && !!realieFeedError); if(msg) msg.textContent = d.property ? compThinSubjectMessage(d, d.property, refBeds, refBaths) : (realieFeedError === 'credits_exhausted' ? 'Verified comps feed is capped right now (Realie spending cap) — NOT a missing house. Gemini live-search fallback below for ARV/MAO/LAO.' : realieFeedError ? 'Verified comps feed unavailable right now — Gemini live-search fallback below for ARV/MAO/LAO.' : 'No ownership records found for this address — Gemini live-search fallback below for ARV/MAO/LAO.'); compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps(); return; }
+    if(!d.matched){ compRows = []; compPicks = []; compExcludedRows = []; compLoadedAddr = ''; compSubjectLat = null; compSubjectLng = null; compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null; compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null; compSubjectSqft = null; compSubjectAvm = null; compSubjectBeds = null; compSubjectBaths = null; compStabilityWarns = []; resetCompFilters(); resetCompMortgage(); /* Dec 8, 2026: the red no-record card renders ONLY when no subject record exists — a carried property always renders as the found house, INCLUDING Property Detail (coords/facts/imagery flow through compDetailData; nulling it was the 825 "1 unit / no location" screenshot). */ compDetailData = d.property ? {property: d.property, avm: d.avm || null, linkedProperties: d.linkedProperties || [], address: addr, matchedAddress: d.address || ''} : null; if(d.property && d.property.latitude != null && d.property.longitude != null){ compSubjectLat = Number(d.property.latitude); compSubjectLng = Number(d.property.longitude); } renderCompSubjectCard(d.property || null, addr, d.address || '', !d.property && !!realieFeedError); if(msg) msg.textContent = d.property ? compThinSubjectMessage(d, d.property, refBeds, refBaths) : 'Paid comp feed disconnected (Troy, Dec 20) — owned canonical/county evidence below for ARV/MAO/LAO, honest REVIEW/INSUFFICIENT if evidence is thin. That does not mean the house does not exist.'; compLoadedAddr = addr; renderCompList(); renderCompMortgage(); calcComp(); renderCompMap(); if(typeof runGeminiComps === 'function') await runGeminiComps(); return; }
     renderCompSubjectCard(d.property || null, addr, d.address || '', null, d.linkedProperties || []);
     applyCompMortgageFromRecords(d.property || null, addr);
     compConfidence = (d.comps && d.comps.confidence) || '';

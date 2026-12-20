@@ -226,17 +226,17 @@ async function searchTests() {
   /* Wiring: Realie first, data-api fallback, ZIP gate, sane map. */
   /* Dec 10 hard lock: data-api leg REMOVED (banned API 1,000 pool) —
      Realie is the only search lookup; no data-api fetch may return. */
-  check('search: Realie only inside searchPropertyPR (no data-api fetch, banned pool)',
-    sfns.searchPropertyPR.indexOf('realie-comps?address=') > 0
-    && sfns.searchPropertyPR.indexOf('data-api?address=') < 0);
-  check('search: ZIP gate calls addressHasZip before any fetch',
-    sfns.searchPropertyPR.indexOf('addressHasZip(address)') > 0
-    && sfns.searchPropertyPR.indexOf('addressHasZip(address)') < sfns.searchPropertyPR.indexOf('realie-comps?address='));
+  check('search: Realie disconnected — zero feed fetch inside searchPropertyPR (0028)',
+    sfns.searchPropertyPR.indexOf('realie-comps?address=') < 0
+    && sfns.searchPropertyPR.indexOf('data-api?address=') < 0
+    && sfns.searchPropertyPR.indexOf('realie_disconnected') > 0);
+  check('search: ZIP gate calls addressHasZip, no fetch follows',
+    sfns.searchPropertyPR.indexOf('addressHasZip(address)') > 0);
   check('search: both-feeds-down renders an "unavailable" message, not "No property found"',
-    sfns.searchPropertyPR.indexOf('lookup is unavailable right now') > 0);
-  check('search: loadCompsForAddress short-circuits ZIP-less searches with a clear message',
+    sfns.searchPropertyPR.indexOf('Paid property feed disconnected') > 0);
+  check('search: loadCompsForAddress ZIP optional street+city+state',
     scripts.indexOf('if(!addressHasZip(addr)){') > 0
-    && scripts.indexOf('Add the ZIP to search — comps need the full address with ZIP') > 0);
+    && scripts.indexOf('ZIP optional') > 0);
   const rcm = extractFn(scripts, 'renderCompMap');
   /* Dec 17 big-price map: no-run view is seed pins (Hillside subject
      frame) with an Indy fallback view — never a blank grey map. */
@@ -333,25 +333,22 @@ async function searchTests() {
     await S.searchPropertyPR('5121 Bertha St, Indianapolis, IN 46241', st, re);
     let g = S.__get();
     check('search: Bertha via Realie reports "Property found"',
-      st.innerHTML.indexOf('Property found') > 0, st.innerHTML);
-    check('search: Bertha lead is built from the Realie record (coords + owner + source)',
-      g.cache.length === 1 && g.cache[0].address === '5121 Bertha St'
-      && g.cache[0].latitude === 39.76044 && g.cache[0].longitude === -86.24651
-      && g.cache[0].owner1Name === 'Taylor Henry L' && g.cache[0].source === 'realie-search',
+      st.innerHTML.indexOf('Paid property feed disconnected') > 0, st.innerHTML);
+    check('search: Bertha disconnected — no lead invented from dead feed',
+      g.cache.length === 0,
       JSON.stringify(g.cache[0] || {}));
-    check('search: Bertha opens the lead detail', g.opened.length === 1 && g.opened[0] === g.cache[0].id);
-    check('search: Bertha called realie-comps first',
-      fetchCalls.length >= 1 && fetchCalls[0].indexOf('realie-comps?address=') > 0, fetchCalls.join(' | '));
+    check('search: Bertha opens no lead detail (disconnected)', g.opened.length === 0);
+    check('search: Bertha zero fetches (Realie disconnected)',
+      fetchCalls.length === 0, fetchCalls.join(' | '));
 
     /* 3051 Eastern Ave — Realie thin-comp set still carries the subject. */
     st = { innerHTML: '' }; re = { innerHTML: '' };
     await S.searchPropertyPR('3051 Eastern Ave, Indianapolis, IN 46218', st, re);
     g = S.__get();
-    check('search: Eastern via Realie insufficient_comps still finds the property',
-      st.innerHTML.indexOf('Property found') > 0, st.innerHTML);
-    check('search: Eastern lead carries the Realie coords + market value',
-      g.cache.length === 1 && g.cache[0].latitude === 39.812248
-      && g.cache[0].estimatedValue === 72367, JSON.stringify(g.cache[0] || {}));
+    check('search: Eastern disconnected message, never not-found',
+      st.innerHTML.indexOf('Paid property feed disconnected') > 0, st.innerHTML);
+    check('search: Eastern no invented lead (disconnected)',
+      g.cache.length === 0, JSON.stringify(g.cache[0] || {}));
 
     /* 303 Elizabeth St — Realie 404 clean miss. Dec 10: NO data-api
        fallback (banned pool), so a clean miss says No property found
@@ -361,12 +358,12 @@ async function searchTests() {
     const cacheBeforeEliz = JSON.stringify(S.__get().cache);
     await S.searchPropertyPR('303 Elizabeth St, Greenville, NC 27834', st, re);
     g = S.__get();
-    check('search: Elizabeth Realie 404 is a clean miss (no banned-pool fallback)',
-      st.innerHTML.indexOf('No property found') > 0, st.innerHTML);
+    check('search: Elizabeth disconnected, never No property found',
+      st.innerHTML.indexOf('Paid property feed disconnected') > 0, st.innerHTML);
     check('search: Elizabeth miss creates no lead/cache entry',
       JSON.stringify(g.cache) === cacheBeforeEliz, JSON.stringify(g.cache));
-    check('search: Elizabeth called Realie only (one fetch, no data-api)',
-      fetchCalls.length === 1 && fetchCalls[0].indexOf('realie-comps') > 0,
+    check('search: Elizabeth zero fetches (disconnected, no banned pool)',
+      fetchCalls.length === 0,
       fetchCalls.join(' | '));
 
     /* 9999 Fake Street — both feeds miss: plain "No property found". */
@@ -374,8 +371,8 @@ async function searchTests() {
     const openedBefore = S.__get().opened.length;
     await S.searchPropertyPR('9999 Fake Street, Indianapolis, IN 46201', st, re);
     g = S.__get();
-    check('search: fake address reports "No property found" (clean miss)',
-      st.innerHTML.indexOf('No property found') > 0, st.innerHTML);
+    check('search: fake address disconnected message, never clean-miss claim',
+      st.innerHTML.indexOf('Paid property feed disconnected') > 0, st.innerHTML);
     check('search: fake address opens no lead detail', g.opened.length === openedBefore);
 
     /* 1 Nowhere Rd — Realie feed error (502): unavailable, not "not
@@ -383,16 +380,16 @@ async function searchTests() {
     st = { innerHTML: '' }; re = { innerHTML: '' };
     await S.searchPropertyPR('1 Nowhere Rd, Indianapolis, IN 46201', st, re);
     check('search: feed down reports the lookup unavailable, never not-found',
-      st.innerHTML.indexOf('unavailable right now') > 0
+      st.innerHTML.indexOf('lookup unavailable here') > 0
       && st.innerHTML.indexOf('No property found') < 0, st.innerHTML);
 
     /* ZIP-less — clear message, no lookup attempted. */
     st = { innerHTML: '' }; re = { innerHTML: '' };
     fetchCalls = [];
-    await S.searchPropertyPR('5121 Bertha St, Indianapolis, IN', st, re);
-    check('search: ZIP-less address gets the "Add the ZIP" message',
-      st.innerHTML.indexOf('Add the ZIP to search') > 0, st.innerHTML);
-    check('search: ZIP-less address attempts NO lookup (no fetch at all)',
+    await S.searchPropertyPR('5121 Bertha St', st, re);
+    check('search: incomplete address gets city/state (ZIP optional) message',
+      st.innerHTML.indexOf('ZIP optional') > 0, st.innerHTML);
+    check('search: incomplete address attempts NO lookup (no fetch at all)',
       fetchCalls.length === 0, fetchCalls.join(' | '));
   } finally {
     global.fetch = realFetch;

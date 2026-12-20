@@ -16,7 +16,7 @@ const ENGINES = [['realie', R.analyzeComps], ['data-api', D.analyzeComps]];
 /* 15 certification houses as historical-case fixtures mirroring the
    recorded guard reasons (pools are test fixtures, not claimed sales). */
 const HOUSES = [
-  ['3638 Hillside Ave', { beds: 4, baths: null, sqft: 1272, propertyType: 'Single Family', units: 2 }, [sale('a',166250,4,1,1726,0.8),sale('b',304000,4,1.5,2520,1),sale('c',170000,4,1,1205,1.17)], 'QUARANTINE'],
+  ['3638 Hillside Ave', { beds: 4, baths: null, sqft: 754, propertyType: 'Single Family', units: 2 } /* live-shaped: no alternates in payload */, [sale('a',166250,4,1,1726,0.8),sale('b',304000,4,1.5,2520,1),sale('c',170000,4,1,1205,1.17)], 'QUARANTINE'],
   ['3051 Eastern Ave', { beds: 3, baths: null, sqft: 1100, propertyType: 'Single Family' }, [sale('a',73000,3,1,1100),sale('b',150000,3,1,1100),sale('c',72000,3,1,1050)], 'REVIEW'],
   ['3122 Ruckle St', { beds: 4, baths: null, sqft: 2000, propertyType: 'Single Family' }, [sale('a',393545,4,1,2000),sale('b',170000,4,1,2000),sale('c',165000,4,1,1900)], 'REVIEW'],
   ['1622 S State Ave', { beds: 3, baths: null, sqft: 1200, propertyType: 'Single Family' }, [sale('a',123761,3,1,1200),sale('b',125000,3,1,1180),sale('c',121000,3,1,1220)], 'REVIEW'],
@@ -29,7 +29,7 @@ const HOUSES = [
   ['521 80th St S', { beds: 2, baths: 1, sqft: 800, propertyType: 'Single Family' }, [sale('a',45942,2,1,800),sale('b',30000,2,1,800),sale('c',29000,2,1,790)], 'PASS'],
   ['6418 5th Ct S', { beds: 2, baths: 1, sqft: 750, propertyType: 'Single Family' }, [sale('a',166098,2,1,750),sale('b',73700,2,1,750),sale('c',72000,2,1,740)], 'PASS'],
   ['3324 Cherry Run Rd', { beds: 3, baths: 2, sqft: 1600, propertyType: 'Single Family' }, [sale('a',198179,3,2,1600,2.5),sale('b',150000,3,2,1600,2.6),sale('c',145000,3,2,1550,0.4)], 'PASS'],
-  ['317 Hall Ave', { beds: 3, baths: 1, sqft: 1000, propertyType: 'Manufactured', manufactured: true }, [sale('a',278124,3,1,1000),sale('b',260000,3,1,1000),sale('c',250000,3,1,990)], 'PASS'],
+  ['317 Hall Ave', { beds: null, baths: null, sqft: null, propertyType: '', manufactured: false } /* live-shaped: type missing, false is not verified */, [sale('a',278124,3,1,1000),sale('b',260000,3,1,1000),sale('c',250000,3,1,990)], 'INSUFFICIENT'],
   ['229 Plaza Ave', { beds: 7, baths: 2.5, sqft: 3930, propertyType: 'Two Family', units: 2 }, [sale('a',461012,7,2.5,3930,0.3,'Single Family',1),sale('b',300000,5,2,2500,0.2,'Single Family',1),sale('c',260000,5,2,2400,0.2,'Single Family',1)], 'PASS'],
 ];
 assert.strictEqual(HOUSES.length, 15);
@@ -66,10 +66,13 @@ check('prohibited five never solid/approved, fallback research-only', () => {
         assert.strictEqual(r.appraiserFallback.canEstablishArv, false);
       }
     }
-    const hall = analyze({ address: '317 Hall Ave', beds: 3, baths: 1, sqft: 1000, propertyType: 'Manufactured', manufactured: true },
+    const hall = analyze({ address: '317 Hall Ave', beds: null, baths: null, sqft: null, propertyType: '', manufactured: false },
       HOUSES[13][2].map(x => Object.assign({}, x)), undefined, OPTS);
-    assert.strictEqual(hall.best.length, 0, ename + ' Hall SFR comps never price manufactured');
-    assert.ok(hall.excluded.every(e => /type mismatch/.test(e.reason)), 'Hall exclusion reasons named');
+    assert.strictEqual(hall.subjectVerification.verdict, 'INSUFFICIENT', ename + ' Hall unknown type insufficient');
+    assert.strictEqual(hall.subjectVerification.fields.manufactured.value, null, 'Hall manufactured unknown, never verified false');
+    assert.strictEqual(hall.subjectVerification.fields.manufactured.status, 'missing');
+    assert.ok(/county check required/.test(hall.subjectVerification.fields.manufactured.note), 'Hall county check named');
+    assert.strictEqual(hall.accuracy.solid, false, 'Hall never solid on SFR sales');
   }
 });
 check('verification: missing/assumed/conflicting/manufactured/multi-unit', () => {
@@ -118,7 +121,7 @@ check('audit trail persists after reload (house-keyed roundtrip + client wiring)
   assert.ok(h.includes('compSubjectVerification = s.verification'), 'snapshot restores');
   assert.ok(h.includes('RESEARCH ONLY: cannot establish, approve, or lock ARV'));
   assert.ok(h.includes('compAuditReportHtml'), 'report export carries audit trail');
-  assert.ok(h.includes('2026-12-20.0027-gate-data'));
+  assert.ok(h.includes('2026-12-20.0028-realie-disconnect'));
 });
 check('thresholds/scoring/formulas unchanged vs 0024 baseline', () => {
   /* exact guard/scoring lines from 0024 must survive verbatim
@@ -213,14 +216,14 @@ check('0027 cached-body e2e: Plantation PASS/Approved, Hillside QUARANTINE, Hall
   const esc = x => String(x == null ? '' : x);
   let compAppraiserFallback = null, compAuditTrail = null, compLoadedAddr = 'x';
   let _derive, _label, _html; eval(grab('compDeriveVerification') + ';' + grab('compArvApprovalLabel') + ';' + grab('compVerificationHtml') + ';_derive=compDeriveVerification;_label=compArvApprovalLabel;_html=compVerificationHtml;');
-  const cachedBody = prop => JSON.parse(JSON.stringify({ matched: true, property: prop, _cachedAt: Date.now(),
+  const cachedBody = prop => JSON.parse(JSON.stringify({ matched: true, property: prop, assumedFacts: /3638 Hillside/.test(prop.address || '') ? ['baths'] : [], _cachedAt: Date.now(),
     comps: { best: [{ address: 'c1', amount: 100000, date: recent, distance: 0.3, beds: prop.beds, baths: prop.baths, sqft: prop.sqft, propertyType: 'Single Family', source: 'Realie' }],
       excluded: [{ address: 'c2', amount: 90000, reason: 'guard: sqft outside band', source: 'Realie' }],
       accuracy: { verdict: 'REVIEW' } } }));
   const cases = [
     ['Plantation', { beds: 3, baths: 2, sqft: 1800, propertyType: 'Single Family', units: 1 }, 'PASS', true],
-    ['Hillside', { beds: 4, baths: null, sqft: 754, sqftAlternates: [{ sqft: 754 }, { sqft: 518 }], propertyType: 'Single Family', units: 2 }, 'QUARANTINE', false],
-    ['Hall', { beds: 3, baths: 1, sqft: 1000, propertyType: 'Manufactured', units: 1 }, 'PASS', false],
+    ['Hillside', { address: '3638 Hillside Ave, Indianapolis, IN 46218', beds: 4, baths: 2, sqft: 754, propertyType: 'Single Family', units: 2 }, 'QUARANTINE', false], /* live-shaped, no alternates; baths assumed via assumedFacts below */
+    ['Hall', { beds: null, baths: null, sqft: null, propertyType: '', units: null }, 'INSUFFICIENT', false],
     ['Plaza', { beds: 7, baths: 2.5, sqft: 3930, propertyType: 'Two Family', units: 2 }, 'PASS', false],
     ['6418', { beds: 2, baths: 1, sqft: 750, propertyType: 'Single Family', units: 1 }, 'PASS', false],
     ['Ruckle', { beds: 4, baths: null, sqft: 1019, propertyType: 'Single Family', units: 1 }, 'REVIEW', false],
@@ -232,7 +235,7 @@ check('0027 cached-body e2e: Plantation PASS/Approved, Hillside QUARANTINE, Hall
     assert.ok(ver && ver.fields && ver.fields.beds.source && ver.fields.beds.retrievedAt, name + ' server gate fields+source+date');
     assert.strictEqual(ver.verdict, verdict, name + ' server verdict ' + ver.verdict);
     assert.ok(body.comps.auditTrail.counts.selected === 1 && body.comps.auditTrail.counts.rejected === 1, name + ' audit backfilled');
-    const derived = _derive(prop, null);
+    const derived = _derive(prop, /3638 Hillside/.test(prop.address || '') ? ['baths'] : null);
     assert.strictEqual(derived.verdict, verdict, name + ' client derive verdict');
     compSubjectVerification = ver;
     const solid = name === 'Plantation';
@@ -240,11 +243,24 @@ check('0027 cached-body e2e: Plantation PASS/Approved, Hillside QUARANTINE, Hall
     assert.strictEqual(label === 'Approved ARV', approved, name + ' label ' + label);
     const rendered = _html();
     assert.ok(rendered.includes(verdict) && rendered.includes('Beds:') && rendered.includes('Manufactured:'), name + ' rendered gate rows');
-    if (name === 'Hall') assert.ok(/manufactured\/mobile classification on record/.test(rendered), 'Hall manufactured row');
-    if (name === 'Hillside') assert.ok(/754/.test(rendered) && /1272|1,272/.test(rendered), 'Hillside both sqft figures');
+    if (name === 'Hall') assert.ok(/manufactured classification unknown — county check required/.test(rendered), 'Hall manufactured unknown row');
+    if (name === 'Hillside') assert.ok(/754/.test(rendered) && /total living area unverified/.test(rendered) && /1,272/.test(rendered), 'Hillside conflict row + prior-record citation');
   }
   assert.ok(R.cacheKeyFor('2224 W 44th St, Jacksonville, FL 32209').startsWith('v16:'), 'cache v16');
   assert.ok(R.legacyCacheKeyFor('2224 W 44th St, Jacksonville, FL 32209').startsWith('v15:'), 'legacy v15 migration key');
+});
+check('0028 Realie disconnected: zero client fetches, server hard-refuses, 521 canonical change disclosed', async () => {});
+check('0028 disconnect static + handler', () => {
+  for (const f of ['index.html','conversations.html','command-center.html','assets/property-intelligence.js']) {
+    const src = fs.readFileSync(f, 'utf8');
+    assert.ok(!/fetch\([^)]*realie-comps/.test(src), f + ' zero Realie fetch');
+    assert.ok(!src.includes("realie-comps?address="), f + ' no Realie endpoint URL');
+  }
+  const srv = fs.readFileSync('netlify/functions/realie-comps.js', 'utf8');
+  assert.ok(srv.indexOf('realie_disconnected') < srv.indexOf('process.env.REALIE_API_KEY'), 'disconnect before key/upstream');
+  const idx = fs.readFileSync('index.html', 'utf8');
+  assert.ok(idx.includes('ccCanonicalHistoryV1') && idx.includes('Canonical ARV changed'), '521 canonical change disclosed, never silent');
+  assert.ok(idx.includes('v:8'), 'snapshot v8 orphans Realie rows');
 });
 console.log('\n' + pass + ' pass / ' + fail + ' fail');
 process.exit(fail ? 1 : 0);

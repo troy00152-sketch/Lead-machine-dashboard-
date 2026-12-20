@@ -49,7 +49,7 @@ ctx.localStorage={getItem:()=>{throw new Error('storage blocked');},setItem:()=>
 vm.runInContext(['compHashFor','compExplicitSubject','compRestoreState','compAddrSameHouse','syncQuickOfferAddr','compPhotoCellHtml','compCountyCrossCheck','compAccuracyHtml','compDeriveVerification','compVerificationHtml','compArvApprovalLabel']
   .map(extractFn).join('\n'), ctx);
 
-const snap = (addr, arv) => JSON.stringify({ v:7, addr, fields:{compListAddr:addr, qoAddr:addr, compARV:String(arv)},
+const snap = (addr, arv) => JSON.stringify({ v:8, addr, fields:{compListAddr:addr, qoAddr:addr, compARV:String(arv)},
   html:{}, subjectHead:'📍 '+addr, subjectCardShown:true, rows:[{address:'x',amount:arv}], picks:[],
   headlineArv:arv, canonicalArv:arv, filters:{radius:0,recency:0,beds:'any',sqft:'any'}, propType:'house' });
 

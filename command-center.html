@@ -2624,8 +2624,9 @@ async function analyzeSubject(){
     }
   }catch(e){ listingPromise=Promise.resolve(null); }
   try{
-    const r=await fetch('/.netlify/functions/realie-comps?address='+encodeURIComponent(addr));
-    const d=await r.json().catch(function(){return null;});
+    /* 0028 Troy Dec 20: Realie DISCONNECTED — zero calls; owned canonical/county fallback. */
+    const r={ok:false,status:410};
+    const d={error:'realie_disconnected',feedError:'realie_disconnected',property:null};
     if(!r.ok||!d||!d.property){
       if(r.status===400){
         out.innerHTML='<div class="err">That address needs its city and 2-letter state (ZIP helps) — for example "123 Main St, Birmingham, AL 35211".</div>';

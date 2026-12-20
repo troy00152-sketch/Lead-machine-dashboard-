@@ -4692,43 +4692,12 @@ async function runPanelComps() {
        rankCompCandidates. */
     var refBeds = (prSubject && prSubject.beds != null && prSubject.beds !== '') ? Number(prSubject.beds) : null;
     var refBaths = (prSubject && prSubject.baths != null && prSubject.baths !== '') ? Number(prSubject.baths) : null;
-    try {
       /* Carry the provider subject facts into the Realie call —
          same param names as realie-comps parseInput, only non-null
          facts appended (provider wins per-field; the panel has no
          stashed lead facts to fill gaps). */
-      var reUrl = '/.netlify/functions/realie-comps?address=' + encodeURIComponent(addr);
-      var factParams = [
-        ['beds', prSubject ? prSubject.beds : null],
-        ['baths', prSubject ? prSubject.baths : null],
-        ['sqft', prSubject ? prSubject.sqft : null],
-        ['yearBuilt', prSubject ? prSubject.yearBuilt : null],
-        ['propertyType', prSubject ? prSubject.propertyType : null]
-      ];
-      factParams.forEach(function (kv) { if (kv[1] != null && kv[1] !== '') reUrl += '&' + kv[0] + '=' + encodeURIComponent(kv[1]); });
-      var reResp = await fetch(reUrl);
-      if (reResp.ok) {
-        realieAnswered = true;
-        rj = await reResp.json();
-        if (rj && rj.property) realieSubject = rj.property;
-        /* Bed/bath unknown (Dec 5, 2026): Realie returns matched:false
-           with bedBathUnknown + bedBathMessage when the subject record
-           carries no beds/baths — keep the signal so the run below
-           can say so instead of "No ownership records found". */
-        if (rj && rj.bedBathUnknown && !((rj.comps && rj.comps.best || []).length >= 3)) realieBedBath = rj; /* Dec 10: close-match numbers never dead-end */
-      } else {
-        /* A deterministic bad-input 400 (no state/ZIP the server can
-           parse) is an address problem, not a thin feed — capture it
-           so the run below says so instead of "No verified sales
-           found". Any other non-ok stays a plain service failure. */
-        try {
-          var rej = await reResp.json();
-          var reCode = (rej && (rej.code || rej.error)) || '';
-          if (reResp.status === 400 && (reCode === 'bad_input' || reCode === 'STATE_REQUIRED' || reCode === 'missing_address')) realieBadInput = rej;
-          else realieFeedError = reCode || ('http_' + reResp.status); /* Dec 12, 2026: cap/key/upstream = feed down, never no-record */
-        } catch (e) { /* non-JSON error body — service failure, not bad input */ }
-      }
-    } catch (e) { /* fall through to data provider */ }
+      /* 0028 Troy Dec 20: Realie DISCONNECTED — zero calls; canonical/county leg below. */
+      realieFeedError = 'realie_disconnected';
     /* VERIFIED-EXACT WINNER (Dec 5, 2026 — 303 Elizabeth St): rank by
        verified exact matches FOR THE REFERENCE SUBJECT — never by raw
        best length, never displacing a screened set with one screened
@@ -4884,8 +4853,8 @@ async function runPanelComps() {
          missing record. Say so plainly instead of blaming the address. */
       out.status = 'error';
       out.message = realieFeedError === 'credits_exhausted'
-        ? 'Verified comps feed is capped right now (Realie spending cap) — NOT a missing house. Gemini live-search fallback below.'
-        : 'Verified comps unavailable right now — Gemini live-search fallback below.';
+        ? 'Paid comp feed disconnected (Troy, Dec 20) — NOT a missing house. Owned canonical/county evidence below.'
+        : 'Paid comp feed disconnected (Troy, Dec 20) — owned canonical/county evidence below.';
       state.panelComps = out; renderContactPanel(); (typeof runPanelGemini === 'function' && runPanelGemini(out, subjFacts, runPhone)); return;
     }
     if (!d.matched) {
@@ -4905,8 +4874,8 @@ async function runPanelComps() {
       }
       out.status = 'norecord';
       out.message = realieFeedError === 'credits_exhausted'
-        ? 'Verified comps feed is capped right now (Realie spending cap) — NOT a missing house. Gemini live-search fallback below for ARV/MAO/LAO.'
-        : 'No ownership records found for this address — Gemini live-search fallback below for ARV/MAO/LAO.';
+        ? 'Paid comp feed disconnected (Troy, Dec 20) — NOT a missing house. Owned canonical/county evidence below for ARV/MAO/LAO.'
+        : 'No subject record from owned sources for this address — canonical/county evidence below for ARV/MAO/LAO, honest REVIEW/INSUFFICIENT if thin.';
       state.panelComps = out; renderContactPanel(); (typeof runPanelGemini === 'function' && runPanelGemini(out, subjFacts, runPhone)); return;
     }
     /* lg (merged listing gate) computed above, before the
@@ -5026,7 +4995,7 @@ async function runPanelComps() {
     var err = freshPanelComps();
     err.runSeq = mySeq; err.runPhone = runPhone;
     err.address = addr; err.repairs = base.repairs; err.status = 'error';
-    err.message = 'Verified comps unavailable right now — Gemini live-search fallback below.';
+    err.message = 'Paid comp feed disconnected (Troy, Dec 20) — owned canonical/county evidence below.';
     state.panelComps = err; renderContactPanel(); (typeof runPanelGemini === 'function' && runPanelGemini(err, null, runPhone));
   }
 }
