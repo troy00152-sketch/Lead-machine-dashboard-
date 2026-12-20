@@ -290,7 +290,15 @@ function normalizeAddress(addr) {
   if (trimmed.includes(',')) {
     const p = parseAddress(trimmed);
     if (p.street && p.city && p.state) {
-      return p.street + ', ' + p.city + ', ' + p.state + (p.zip ? ' ' + p.zip : '');
+      /* Dec 20 cert 0023: "825 18th Place Southwest, Birmingham, AL"
+         must be the SAME house/feed/cache as "825 18th Pl SW,
+         Birmingham, AL 35211" — spelled suffix/post-directional
+         abbreviate to canonical street form before upstream/cache/
+         identity. 6418 Court South worked only because south->s
+         was mapped in the identity gate; southwest was not. */
+      const ABBR = { street:'St', avenue:'Ave', road:'Rd', drive:'Dr', lane:'Ln', boulevard:'Blvd', court:'Ct', place:'Pl', terrace:'Ter', circle:'Cir', trail:'Trl', parkway:'Pkwy', highway:'Hwy', square:'Sq', alley:'Aly', crossing:'Xing', point:'Pt', cove:'Cv', north:'N', south:'S', east:'E', west:'W', northeast:'NE', northwest:'NW', southeast:'SE', southwest:'SW' };
+      const street = p.street.split(/\s+/).map(t => ABBR[t.toLowerCase().replace(/\.$/, '')] || t).join(' ');
+      return street + ', ' + p.city + ', ' + p.state + (p.zip ? ' ' + p.zip : '');
     }
     return original;
   }
@@ -404,7 +412,7 @@ function cacheKeyFor(normalizedAddress) {
      ZIP/no-ZIP/comma-ZIP forms of one house share one entry. */
   const p = parseAddress(normalizeAddress(normalizedAddress));
   const id = (p.street && p.city && p.state)
-    ? (p.street + '|' + p.city + '|' + p.state).toLowerCase().replace(/\s+/g, ' ')
+    ? (canonAddrToks(p.street).join(' ') + '|' + p.city + '|' + p.state).toLowerCase().replace(/\s+/g, ' ')
     : String(normalizedAddress || '').trim().toLowerCase().replace(/\s+/g, ' ');
   return 'v15:' + id;
 }
@@ -1711,7 +1719,7 @@ function shapeCompsResult(res, returnedCount) {
    state and ZIP (each when both known) or it is NOT the house:
    never priced, never cached. */
 function canonAddrToks(x) {
-  const M = { west: 'w', east: 'e', north: 'n', south: 's', street: 'st', avenue: 'ave',
+  const M = { west: 'w', east: 'e', north: 'n', south: 's', northwest: 'nw', northeast: 'ne', southwest: 'sw', southeast: 'se', street: 'st', avenue: 'ave',
     road: 'rd', drive: 'dr', lane: 'ln', place: 'pl', court: 'ct', boulevard: 'blvd',
     terrace: 'ter', circle: 'cir', trail: 'trl', alley: 'aly', parkway: 'pkwy',
     highway: 'hwy', square: 'sq', crossing: 'xing', point: 'pt', cove: 'cv',
