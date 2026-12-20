@@ -106,6 +106,7 @@ function cleanStr(v, max) {
 exports.handler = async (event) => {
   try {
     if (event.httpMethod === 'OPTIONS') return json(200, {});
+    if (!isAdmin(event)) return unauth(); /* raw-401: verified-buyer list is PII, reads are admin too */
     const params = event.queryStringParameters || {};
     let body = {};
     if (event.body) {

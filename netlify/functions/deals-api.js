@@ -980,13 +980,6 @@ exports.handler = async (event) => {
     return { statusCode: 204, headers: JSON_HEADERS, body: '' };
   }
 
-  let s;
-  try {
-    s = store(event);
-  } catch (e) {
-    return serverError(e.message);
-  }
-
   const qs = event.queryStringParameters || {};
   let action = qs.action || '';
   let body = {};
@@ -999,6 +992,16 @@ exports.handler = async (event) => {
     action = body.action || action;
   }
   action = String(action);
+  // Raw-401: only the token actions are public; admin/unknown
+  // actions answer 401 signed-out before storage is touched.
+  const PUBLIC_ACTIONS = ['room', 'submitOffer', 'submitWalkthrough', 'photo'];
+  if (!PUBLIC_ACTIONS.includes(action) && !isAdmin(event)) return unauth();
+  let s;
+  try {
+    s = store(event);
+  } catch (e) {
+    return serverError(e.message);
+  }
 
   const ip = clientIp(event);
 

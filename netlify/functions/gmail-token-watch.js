@@ -109,6 +109,21 @@ function buildStatus({ env, refreshOk, refreshError, checkedAt, nowMs }) {
 }
 
 exports.handler = async (event) => {
+  // Raw-401 (Dec 20): scheduled function — direct HTTP must carry
+  // the scheduler shape, the tick secret, or an admin cookie.
+  // The schedule itself is unchanged (passes with or without secret).
+  {
+    const h = (event && event.headers) || {};
+    const hdr = (n) => h[n] || h[n.toLowerCase()] || '';
+    let scheduled = String(hdr('x-nf-event')).toLowerCase() === 'schedule';
+    if (scheduled) { try { scheduled = !!(JSON.parse(event.body || '{}').next_run); } catch (e) { scheduled = false; } }
+    const secret = process.env.CC_TICK_SECRET || '';
+    const secretOk = !!secret && hdr('x-cc-tick-secret') === secret;
+    let adminOk = false;
+    try { adminOk = require('./cc-auth').isAdmin(event); } catch (e) {}
+    if (!scheduled && !secretOk && !adminOk)
+      return { statusCode: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'Not signed in.' }) };
+  }
   const nowMs = Date.now();
   const checkedAt = new Date(nowMs).toISOString();
   const env = readEnv();

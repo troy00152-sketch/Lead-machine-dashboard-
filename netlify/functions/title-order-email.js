@@ -238,10 +238,9 @@ function cleanStr(v, max) {
 exports.handler = async (event) => {
   try {
     if (event.httpMethod === 'OPTIONS') return json(200, {});
-    if (event.httpMethod !== 'POST') return bad('POST only.');
-
     // Admin only — before anything else (do not leak config state).
-    if (!isAdmin(event)) return unauth();
+    if (!isAdmin(event)) return unauth(); /* raw-401 before method */
+    if (event.httpMethod !== 'POST') return bad('POST only.');
 
     let body = {};
     if (event.body) {
