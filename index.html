@@ -38,7 +38,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-19.2222-streetview-every-comp';
+window.CC_BUILD_STAMP = '2026-12-19.2234-map-click-big-photo';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -857,7 +857,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2222-streetview-every-comp</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-19.2234-map-click-big-photo</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -3601,10 +3601,11 @@ function compPhotoPopupHtml(photos, address, lat, lng){
   return labelHtml
     + '<img data-cc-main-photo src="' + esc(main.src) + '" alt="' + esc(main.label || 'Property photo') + '" '
     + 'onclick="openCompLightbox(\'' + gid + '\',0)" title="Tap to view all photos" '
-    + 'style="width:100%;max-width:240px;border-radius:8px;border:1px solid var(--line);display:block;cursor:zoom-in;margin-top:6px" '
+    + 'style="width:100%;max-width:300px;aspect-ratio:4/3;object-fit:cover;border-radius:10px;border:1px solid var(--line);display:block;cursor:zoom-in;margin-top:6px" '
     + 'onerror="compPhotoFailed(this)">'
     + '<div data-cc-photo-caption style="font-size:11px;color:var(--muted);margin-top:2px">' + esc(main.label || 'Property photo') + ' · ' + photos.length + ' photo' + (photos.length === 1 ? '' : 's') + ' — tap to view 🔍</div>'
     + chipHtml
+    + '<button onclick="openCompLightbox(\'' + gid + '\',0)" style="background:#0e7490;color:#fff;border:0;border-radius:9px;padding:10px 14px;font-size:14px;font-weight:900;cursor:pointer;margin-top:8px">🔍 Zoom big photo</button>'
     + streetSlotFor(gid)
     + slotFor(gid);
 }
@@ -9558,9 +9559,24 @@ function compMapOpenDetailByAddr(address, attempt){
        && typeof compMapCluster.hasLayer === 'function' && compMapCluster.hasLayer(m))
       visibleParent = compMapCluster.getVisibleParent(m);
   }catch(e){}
-  if(visibleParent !== m && compMapCluster && typeof compMapCluster.zoomToShowLayer === 'function'){
-    compMapCluster.zoomToShowLayer(m, openExact);
-    return true;
+  if(visibleParent !== m){
+    /* Troy Dec 19 night: clicking a house must never zoom AWAY into
+       dots/clusters. zoomToShowLayer fit the cluster bounds and could
+       zoom out. Zoom IN only (to the uncluster zoom or closer),
+       centered on that exact house, then open its detail in place. */
+    const curZoom = (typeof compMap.getZoom === 'function') ? compMap.getZoom() : 0;
+    const unclusterZoom = (window._compMapDefaultView && window._compMapDefaultView.zoom) || curZoom;
+    const targetZoom = Math.max(curZoom, unclusterZoom);
+    if(targetZoom > curZoom && typeof compMap.setView === 'function' && typeof m.getLatLng === 'function'){
+      compMap.setView(m.getLatLng(), targetZoom);
+      setTimeout(openExact, 380);
+      return true;
+    }
+    if(visibleParent && typeof visibleParent.spiderfy === 'function'){
+      try{ visibleParent.spiderfy(); }catch(e){}
+      setTimeout(openExact, 380);
+      return true;
+    }
   }
   return openExact();
 }
@@ -9570,6 +9586,15 @@ function compMapFocus(address){
   window._compMapDesiredPopupAddr = address;
   if(compMapDetailOpenAddr() !== address){ try{ compMap.closePopup(); }catch(e){} }
   compMapOpenDetailByAddr(address);
+}
+function compMapBindHouseClick(m){
+  if(!m || typeof m.on !== 'function' || m._compHouseClickBound) return m;
+  m._compHouseClickBound = true;
+  m.on('click', (e)=>{
+    if(e && e.originalEvent && typeof L !== 'undefined' && L.DomEvent) L.DomEvent.stopPropagation(e.originalEvent);
+    if(m._compAddr) compMapOpenDetailByAddr(m._compAddr);
+  });
+  return m;
 }
 function compMapBindDetailTracking(m){
   if(!m || typeof m.on !== 'function' || m._compDetailTracked) return m;
@@ -9783,7 +9808,7 @@ function renderCompMap(opts){
   if(!useSeed && noCoords > 0 && typeof geocodeMissingCompRows === 'function' && !compGeocodeRunning) setTimeout(geocodeMissingCompRows, 50);
   const subjLat = num(compSubjectLat) != null ? num(compSubjectLat) : (useSeed ? seedPins[0].latitude : null), subjLng = num(compSubjectLng) != null ? num(compSubjectLng) : (useSeed ? seedPins[0].longitude : null);
   if(!compMap){
-    compMap = L.map('compMap', { scrollWheelZoom: false });
+    compMap = L.map('compMap', { scrollWheelZoom: false, doubleClickZoom: false });
     compMap.on('focus', ()=> compMap.scrollWheelZoom.enable());
     compMap.on('blur', ()=> compMap.scrollWheelZoom.disable());
     compMap.on('dragstart', ()=>{ compMapUserMoved = true; });
@@ -9832,7 +9857,7 @@ function renderCompMap(opts){
   window._compMapDefaultView = compMapDefault;
   const useCluster = pinned.length > 12 && typeof L.markerClusterGroup === 'function';
   if(useCluster){
-    compMapCluster = L.markerClusterGroup({ showCoverageOnHover:false, maxClusterRadius:34, disableClusteringAtZoom:compMapDefault.zoom, spiderfyOnMaxZoom:true, zoomToBoundsOnClick:true, animate:true,
+    compMapCluster = L.markerClusterGroup({ showCoverageOnHover:false, maxClusterRadius:34, disableClusteringAtZoom:compMapDefault.zoom, spiderfyOnMaxZoom:true, zoomToBoundsOnClick:false, animate:true,
       iconCreateFunction:(cl)=>{
         /* Clustered view stays a PHOTO map: strip of up to 3 of its own
            houses' thumbnails + count; expand reveals every photo card. */
@@ -9844,6 +9869,15 @@ function renderCompMap(opts){
             + cl.getChildCount() + '<small>houses · zoom in</small></div>' });
       } });
     compMap.addLayer(compMapCluster);
+    if(typeof compMapCluster.on === 'function') compMapCluster.on('clusterclick', (e)=>{
+      if(e && e.originalEvent && typeof L !== 'undefined' && L.DomEvent) L.DomEvent.stopPropagation(e.originalEvent);
+      const layer = e && e.layer;
+      const curZoom = (typeof compMap.getZoom === 'function') ? compMap.getZoom() : 0;
+      const unclusterZoom = (window._compMapDefaultView && window._compMapDefaultView.zoom) || curZoom;
+      if(layer && typeof layer.getLatLng === 'function' && curZoom < unclusterZoom && typeof compMap.setView === 'function')
+        compMap.setView(layer.getLatLng(), unclusterZoom);
+      else if(layer && typeof layer.spiderfy === 'function'){ try{ layer.spiderfy(); }catch(err){} }
+    });
   }
   const bounds = L.latLngBounds();
   let hasPin = false;
@@ -9868,7 +9902,7 @@ function renderCompMap(opts){
     m.bindPopup('<div style="font-size:13px;line-height:1.7"><b>' + esc(addr) + '</b><div>Subject property · ' + pinned.length + ' comparable sale(s) on this map</div>' + compPhotoPopupHtml(subjPhotos, addr, null, null) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(addr, subjLat, subjLng) + lidarLinkHtml(addr, subjLat, subjLng) + truliaLinkHtml(addr) + countyGisLinkHtml(subjLat, subjLng, { address: addr }) + '</div></div>', popupOpts);
     m._compAddr = addr; m._compPhoto = compMapSubjectPhoto(subjLat, subjLng, compLoadedAddr || '');
     coveragePhotos.push({ address: addr, photo: m._compPhoto });
-    compMapBindDetailTracking(m); window._compMapMarkerByAddr[addr] = m; compMapMarkers.push(m); bounds.extend([subjLat, subjLng]); hasPin = true;
+    compMapBindDetailTracking(m); compMapBindHouseClick(m); window._compMapMarkerByAddr[addr] = m; compMapMarkers.push(m); bounds.extend([subjLat, subjLng]); hasPin = true;
   }
   /* Bubble declutter — SPREAD THE WHOLE BUNDLE (Troy Dec 17 night,
      Brenda: 94 big tags heaped in the middle, only $52k/$100k/$65k +
@@ -9970,7 +10004,7 @@ function renderCompMap(opts){
     }
     const exclRow = (typeof compExcludedRows !== 'undefined' ? compExcludedRows : []).find(x => x && x.address === r.address);
     const exclReason = (!compRows.some(x => x.address === r.address) && exclRow) ? (exclRow.reason || 'rejected by comp screen') : null;
-    compMapBindDetailTracking(m);
+    compMapBindDetailTracking(m); compMapBindHouseClick(m);
     m.bindPopup(compMapDetailHtml(r, picked, exclReason), popupOpts);
     compMapMarkers.push(m); if(!useSeed || r.subjectSeed) bounds.extend([num(r.latitude), num(r.longitude)]); hasPin = true;
   });

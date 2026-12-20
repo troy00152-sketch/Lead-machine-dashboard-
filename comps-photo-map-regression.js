@@ -84,7 +84,7 @@ check('zoom re-spread guarded while detail open/desired',html.includes('if(compM
 let compMap=null,compMapCluster=null,compMapMarkers=[];
 let timers=[];const flushTimers=()=>{const t=timers;timers=[];t.forEach(f=>f())};
 const realSetTimeout=setTimeout;global.setTimeout=(fn)=>{timers.push(fn);return timers.length};
-for(const n of ['compMapDetailOpenAddr','compMapShouldRespread','compMapOpenDetailByAddr','compMapFocus','compMapBindDetailTracking'])
+for(const n of ['compMapDetailOpenAddr','compMapShouldRespread','compMapOpenDetailByAddr','compMapFocus','compMapBindHouseClick','compMapBindDetailTracking'])
   eval(extractFn(n));
 function fakeMarker(addr,onMap,visible){
   const m={_compAddr:addr,_onMap:!!onMap,_visible:!!visible,_open:false,_handlers:{},
@@ -97,10 +97,14 @@ function fakeMarker(addr,onMap,visible){
       m._open=true;m.fire('popupopen');return m }};
   return compMapBindDetailTracking(m);
 }
-compMap={closePopup(){compMapMarkers.forEach(x=>{if(x._open){x._open=false;x.fire('popupclose')}})},panTo(){}};
+let mapZoom=12;const setViewCalls=[];
+compMap={closePopup(){compMapMarkers.forEach(x=>{if(x._open){x._open=false;x.fire('popupclose')}})},panTo(){},
+  getZoom(){return mapZoom},
+  setView(ll,z){setViewCalls.push(z);mapZoom=z;compMapMarkers.forEach(x=>{x._visible=true;x._onMap=true})}};
+window._compMapDefaultView={zoom:15};
 let zoomCalls=[];
 compMapCluster={hasLayer:m=>compMapMarkers.includes(m),
-  getVisibleParent:m=>m._visible?m:{cluster:true},
+  getVisibleParent:m=>m._visible?m:{cluster:true,spiderfy(){m._visible=true;m._onMap=true}},
   zoomToShowLayer(m,cb){zoomCalls.push(m._compAddr);m._visible=true;m._onMap=true;cb()}};
 const A=fakeMarker('10 A St',true,true),B=fakeMarker('20 B St',false,false),C=fakeMarker('30 C St',false,false);
 compMapMarkers=[A,B,C];window._compMapMarkerByAddr={'10 A St':A,'20 B St':B,'30 C St':C};
@@ -108,14 +112,15 @@ A.openPopup();
 check('behavioral: A detail open exact',A.isPopupOpen()&&window._compMapOpenDetailAddr==='10 A St');
 check('behavioral: zoom re-spread blocked while detail open',compMapShouldRespread()===false);
 compMapFocus('20 B St'); /* panel tap clustered B while A open */
-check('behavioral: clustered B opened via zoomToShowLayer exact house',zoomCalls.join()=== '20 B St'&&B.isPopupOpen()&&!A.isPopupOpen());
+flushTimers();
+check('behavioral: clustered B opened zoom-IN only exact house, never zoomToShowLayer away',zoomCalls.length===0&&setViewCalls.join()==='15'&&mapZoom===15&&B.isPopupOpen()&&!A.isPopupOpen());
 check('behavioral: desired cleared only after verified B open',window._compMapDesiredPopupAddr===null&&window._compMapOpenDetailAddr==='20 B St');
 // re-render rebuilds markers: new clustered B2 replaces B, reopen must hit B2
 const B2=fakeMarker('20 B St',false,false);
 compMapMarkers=[A,B2,C];window._compMapMarkerByAddr={'10 A St':A,'20 B St':B2,'30 C St':C};
-window._compMapDesiredPopupAddr='20 B St';zoomCalls=[];
-compMapOpenDetailByAddr('20 B St');
-check('behavioral: rebuilt clustered marker reopened exact, not stale/wrong',B2.isPopupOpen()&&!A.isPopupOpen()&&zoomCalls.join()==='20 B St');
+window._compMapDesiredPopupAddr='20 B St';zoomCalls=[];mapZoom=12;setViewCalls.length=0;
+compMapOpenDetailByAddr('20 B St');flushTimers();
+check('behavioral: rebuilt clustered marker reopened exact zoom-in, not stale/wrong',B2.isPopupOpen()&&!A.isPopupOpen()&&zoomCalls.length===0&&setViewCalls.join()==='15');
 // bare-open no-op (off-map, unclustered): desired kept, retry opens exact C
 compMapCluster=null;window._compMapMarkerByAddr['30 C St']=C;C._onMap=false;
 compMapFocus('30 C St');
@@ -342,7 +347,27 @@ check('metadata checks use free metadata endpoint, bounded queue',fetchUrls.leng
     compMapSvImgFallback(compMapPhotoKey('20 B St, Indianapolis, IN 46218',resolved))===true
     &&compMapPhotoKind(compMapPhotoFor(39.825,-86.126,null,'20 B St, Indianapolis, IN 46218'))==='aerial');
   check('bell + stamp preserved with streetview comps',
-    html.includes('open alerts — not SMS sent')&&html.includes('2026-12-19.2222-streetview-every-comp'));
+    html.includes('open alerts — not SMS sent')&&html.includes('2026-12-19.2234-map-click-big-photo'));
+  // ---- Map house click (Dec 19 night, Troy): detail + big photo in
+  // place, never zoom away into dots; list lightbox pass preserved.
+  check('map click: house tap bound subject+comps, stops map zoom/pan',
+    html.includes('function compMapBindHouseClick(m)')
+    && (html.match(/compMapBindHouseClick\(m\);/g)||[]).length===2
+    && html.includes('L.DomEvent.stopPropagation(e.originalEvent)')
+    && html.includes('doubleClickZoom: false'));
+  check('map click: no zoom-away paths left (cluster fit / zoomToShowLayer)',
+    html.includes('zoomToBoundsOnClick:false')
+    && !html.includes('compMapCluster.zoomToShowLayer(m, openExact)')
+    && html.includes('const targetZoom = Math.max(curZoom, unclusterZoom)'));
+  check('cluster tap zooms in to uncluster zoom or spiderfies in place',
+    html.includes("compMapCluster.on('clusterclick'")&&html.includes('layer.spiderfy()'));
+  const detailBig=compMapDetailHtml(r2,false,null);
+  check('detail card big photo + explicit zoom button to lightbox',
+    detailBig.includes('max-width:300px')&&detailBig.includes('aspect-ratio:4/3')
+    && detailBig.includes('🔍 Zoom big photo')&&detailBig.includes('openCompLightbox('));
+  check('list lightbox pass preserved (cell tap opens same gallery)',
+    listCell.includes('openCompLightbox(')&&html.includes("function openCompLightbox(gid, idx)"));
+  check('stamp bumped for map-click build',html.includes('2026-12-19.2234-map-click-big-photo'));
   console.log(`comps-photo-map: ${pass}/${pass+fail} passed`);
   process.exit(fail?1:0);
 })();
