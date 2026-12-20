@@ -146,6 +146,7 @@
 // best-3 while 3+ factual candidates survive, and caps the
 // confidence at MEDIUM when it has to fill a thin set.
 'use strict';
+const ccAuth = require('./cc-auth');
 
 const SUBJECT_URL = 'https://app.realie.ai/api/public/property/address';
 const COMPS_URL = 'https://app.realie.ai/api/public/premium/comparables/';
@@ -2000,6 +2001,7 @@ function json(statusCode, headers, obj) {
 }
 
 exports.handler = async (event) => {
+  if (event.httpMethod !== 'OPTIONS' && !ccAuth.isAdmin(event)) return { statusCode: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'Not signed in.' }) }; /* raw-401 Dec 20: protected/PII endpoint — 401 JSON signed-out, defense in depth behind gate.ts; signed-in behavior unchanged */
   const corsHeaders = {
     'Content-Type': 'application/json',
     'Access-Control-Allow-Origin': '*',

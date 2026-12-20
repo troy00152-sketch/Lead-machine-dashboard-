@@ -920,10 +920,10 @@ exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') {
     return { statusCode: 204, headers: corsHeaders, body: '' };
   }
+  if (!ccAuth.isAdmin(event)) return { statusCode: 401, headers: corsHeaders, body: JSON.stringify({ error: 'Not signed in.' }) }; /* raw-401 before method check */
   if (event.httpMethod !== 'POST') {
     return { statusCode: 405, headers: corsHeaders, body: JSON.stringify({ error: 'Method Not Allowed' }) };
   }
-  if (!ccAuth.isAdmin(event)) return { statusCode: 401, headers: corsHeaders, body: JSON.stringify({ error: 'Not signed in.' }) };
 
   // No LLM API-key gate here any more: the router reports
   // 'not_configured' itself when none of OPENROUTER_API_KEY /

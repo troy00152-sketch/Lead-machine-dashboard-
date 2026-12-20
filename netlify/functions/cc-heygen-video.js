@@ -559,6 +559,7 @@ exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') {
     return { statusCode: 204, headers: JSON_HEADERS, body: '' };
   }
+  if (!isAdmin(event)) return unauth(); /* raw-401: auth before selftest/method */
   // Self-test: GET ?selftest=1 checks the key + wiring only — it
   // makes NO model call, so verification costs $0. The live proof
   // is the probe run (~/workspace/heygen-dec2/).

@@ -46,6 +46,7 @@
 // before offering". Never fake-clear, never a lookalike. Grounding
 // free to 5,000/mo inside Troy's approved $5 prepaid / $20 cap.
 'use strict';
+const ccAuth = require('./cc-auth');
 
 const router = require('./cc-model-router');
 let countyLegal = null;
@@ -2701,6 +2702,7 @@ async function lockCachedPayload(event, subject, payload, opts, room) {
 }
 
 exports.handler = async (event) => {
+  if (event.httpMethod !== 'OPTIONS' && !ccAuth.isAdmin(event)) return { statusCode: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'Not signed in.' }) }; /* raw-401 Dec 20: protected/PII endpoint — 401 JSON signed-out, defense in depth behind gate.ts; signed-in behavior unchanged */
   const corsHeaders = {
     'Content-Type': 'application/json',
     'Access-Control-Allow-Origin': '*',

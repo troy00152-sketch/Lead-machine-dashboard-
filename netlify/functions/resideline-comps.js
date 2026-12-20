@@ -88,6 +88,7 @@
 // 3-COMP MINIMUM: fewer than 3 sold comps after every step returns
 // { error: 'insufficient_comps' } with no comp set and no price verdict.
 'use strict';
+const ccAuth = require('./cc-auth');
 
 const DETAILS_URL = 'https://api.resideline.com/v1/api/property_details';
 const API_URL = 'https://api.resideline.com/v2/api/property_value?enrich_if_missing=true';
@@ -1203,6 +1204,7 @@ exports._test = {
    key/cache/upstream. handlerFixture retained ONLY for the offline
    regression (stubbed fetch); not reachable over HTTP. */
 exports.handler = async (event) => {
+  if (event.httpMethod !== 'OPTIONS' && !ccAuth.isAdmin(event)) return { statusCode: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'Not signed in.' }) }; /* raw-401 Dec 20: protected/PII endpoint — 401 JSON signed-out, defense in depth behind gate.ts; signed-in behavior unchanged */
   const corsHeaders = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' };
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: corsHeaders, body: '' };
   return json(200, corsHeaders, { matched: false, disabled: true, error: 'paid_api_disabled', feedError: 'paid_api_disabled', message: 'Cancelled paid comp feed is disconnected. Owned canonical/county evidence only.' });

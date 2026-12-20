@@ -1,9 +1,11 @@
+const ccAuth = require('./cc-auth');
 // netlify/functions/mortgage-lookup.js
 // Homesage.ai mortgage/lien/foreclosure lookup via Netlify serverless function.
 // Keeps the HOMESAGE_API_KEY server-side (set in Netlify env vars).
 // Dashboard calls: GET /.netlify/functions/mortgage-lookup?address=<url-encoded full address>
 
 exports.handler = async (event) => {
+  if (event.httpMethod !== 'OPTIONS' && !ccAuth.isAdmin(event)) return { statusCode: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'Not signed in.' }) }; /* raw-401 Dec 20: protected/PII endpoint — 401 JSON signed-out, defense in depth behind gate.ts; signed-in behavior unchanged */
   const corsHeaders = {
     'Content-Type': 'application/json',
     'Access-Control-Allow-Origin': '*',

@@ -1,3 +1,4 @@
+const ccAuth = require('./cc-auth');
 // netlify/functions/rentcast-listing.js
 // Listing lookup proxy — DISABLED (Troy, Dec 11, 2026, 11:33 PM ET:
 // "turn RentCast OFF completely" after RentCast emailed 100% of the
@@ -11,7 +12,8 @@
 // or exposed here. Re-enabling requires a deliberate code change and
 // Troy's approval — there is no upstream call path left in this file.
 
-exports.handler = async () => {
+exports.handler = async (event) => {
+  if (event.httpMethod !== 'OPTIONS' && !ccAuth.isAdmin(event)) return { statusCode: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'Not signed in.' }) }; /* raw-401 Dec 20: protected/PII endpoint — 401 JSON signed-out, defense in depth behind gate.ts; signed-in behavior unchanged */
   return {
     statusCode: 503,
     headers: { 'content-type': 'application/json' },
