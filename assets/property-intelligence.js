@@ -105,7 +105,7 @@
     (best || []).forEach(function (c) {
       var amt = priceOf(c);
       var why = null;
-      if (!c || !(amt >= 5000) || !c.date) why = 'no verified sold price/date';
+      if (!c || !(amt >= 5000) || !c.date) why = 'no reported sale price/date on record';
       else if (isDistressed(c)) why = 'distressed/non-arm\u2019s-length \u2014 never anchors ARV';
       else if (!bedsKnown || !bathsKnown) why = 'subject bed/bath unknown \u2014 exact match unverifiable';
       else if (c.propertyClass && subj.propertyClass && c.propertyClass !== 'unknown' && subj.propertyClass !== 'unknown' && c.propertyClass !== subj.propertyClass)
@@ -283,8 +283,25 @@
     if (amts.length) { low = Math.min(low, amts[0]); high = Math.max(high, amts[amts.length - 1]); }
     return { low: Math.min(low, est), est: est, high: Math.max(high, est) };
   }
+  /* B2 served payload: exact3/seed-exact3/documented label whose
+     anchors do not re-pass the evidence audit downgrades to
+     exact3-unverified-anchors — screen math unchanged, never a
+     trusted guard/headline. Troy-edit stands. */
+  function servedProvenance(gd) {
+    var p = (gd && gd.headlineProvenance) || null;
+    if (p === 'troy-edit') return p;
+    /* 2224 seed Screen preserved on its own subject at golden ARV. */
+    var seedP = (p === 'seed-exact3')
+      ? seedHeadline((gd.subject && gd.subject.address) || '') : null;
+    if (seedP && Math.round(+gd.arv || 0) === seedP.arv) return p;
+    if (['exact3', 'seed-exact3', 'documented-exact-supersede'].indexOf(p) >= 0 &&
+        !anchorsEvidenceComplete(gd.best3, gd.subject && gd.subject.address))
+      return 'exact3-unverified-anchors';
+    return p;
+  }
   function evaluateGemini(gd, subj) {
     if (!gd || gd.status !== 'ok') return null;
+    var prov = servedProvenance(gd);
     /* HEADLINE-HELD (round 4 Brenda Analyze flip): server lock marks
        the held read thin/doNotStamp, and this function used to
        discard it — so the fresh $80K exact-engine read priced
@@ -294,15 +311,36 @@
       var hAnchors = (gd.best3 || []).map(function (b) {
         return Object.assign({}, b, { piPrice: priceOf(b) || +b.piPrice || null });
       }).filter(function (b) { return b.piPrice > 0; });
+      /* B2: a legacy served headlineHeld whose exact3 claim does not
+         re-pass the evidence audit does not lock over a fresh read —
+         canonical screen number only, marked historical/unverified.
+         Troy-edit, evidence-complete exact3, and the 2224 seed
+         (Screen-labeled) still hold. */
+      var seedMatch = seedHeadline((subj && subj.address) || (gd.subject && gd.subject.address) || '');
+      /* Fresh verified anchors never validate a legacy held number:
+         the held claim itself must be Troy-edit, evidence-complete
+         exact3/documented provenance (servedProvenance downgrades
+         incomplete claims), or the true 2224 seed. */
+      var holdOk = prov === 'troy-edit' || prov === 'exact3' ||
+        prov === 'documented-exact-supersede' ||
+        !!(seedMatch && Math.round(+gd.arv) === seedMatch.arv);
       return { anchors: hAnchors, dropped: gd.excluded || [],
                range: saneRange(gd, hAnchors),
-               confidence: 'LOW', headlineHeld: true, canonicalServer: true,
+               confidence: 'LOW', headlineHeld: holdOk, canonicalServer: true,
+               headlineProvenance: prov,
+               historicalHeadline: gd.historicalHeadline || (holdOk ? null
+                 : { arv: Math.round(+gd.arv), provenance: gd.headlineProvenance || null,
+                     historical: true, unverified: true, trusted: false,
+                     label: 'historical/unverified headline — retained for record, does not lock the current result' }),
                subject: normalizeSubject(subj && subj.beds != null ? subj : (gd.subject || subj)),
-               confidenceText: 'LOW \u2014 headline lock: established ARV $' +
-                 Math.round(+gd.arv).toLocaleString() + ' stands; fresh $' +
-                 (gd.freshArv ? Math.round(+gd.freshArv).toLocaleString() : '?') +
-                 ' set is screen-only context, NOT stamped',
-               source: 'deterministic verified comps (headline lock)' };
+               confidenceText: holdOk
+                 ? 'LOW \u2014 headline lock: established ARV $' +
+                   Math.round(+gd.arv).toLocaleString() + ' stands; fresh $' +
+                   (gd.freshArv ? Math.round(+gd.freshArv).toLocaleString() : '?') +
+                   ' set is screen-only context, NOT stamped'
+                 : 'LOW \u2014 canonical server screen read; legacy headline claim unverified (historical/unverified, does not lock), NOT stamped; hand-check before offering',
+               source: holdOk ? 'deterministic anchors (headline lock) — sale verification per audit trail'
+                 : 'canonical server comps (screen-only; legacy headline unverified)' };
     }
     /* FRESH CLOSE-MATCH (round 5 Donald withheld): 1-3 widened/thin
        verified anchors price LOW labeled, never blank Analyze. */
@@ -313,10 +351,11 @@
       return { anchors: cAnchors, dropped: gd.excluded || [],
         range: saneRange(gd, cAnchors),
         confidence: 'LOW', closeMatchThin: true, doNotStamp: true, canonicalServer: true,
+        headlineProvenance: prov, historicalHeadline: gd.historicalHeadline || null,
         subject: normalizeSubject(subj && subj.beds != null ? subj : (gd.subject || subj)),
         confidenceText: 'LOW \u2014 close-match/headline (same read as in-thread Run Comps), ' + cAnchors.length +
-          ' verified anchor(s), NOT stamped; hand-check before offering',
-        source: 'deterministic verified comps (widened close-match)' };
+          ' selected anchor(s) (sale verification per audit trail), NOT stamped; hand-check before offering',
+        source: 'deterministic anchors (widened close-match)' };
     }
     /* CANONICAL (Dec 18 round2): a server arv>0 is the ONE result
        every surface shows — thin/close-match/pool included, labeled
@@ -331,10 +370,10 @@
       return { anchors: tAnchors, dropped: gd.excluded || [], canonicalServer: true,
         range: saneRange(gd, tAnchors),
         confidence: 'LOW', closeMatchThin: !!gd.closeMatchThin, doNotStamp: true,
-        stampable: false, headlineProvenance: gd.headlineProvenance || null,
+        stampable: false, headlineProvenance: prov, historicalHeadline: gd.historicalHeadline || null,
         subject: normalizeSubject(subj && subj.beds != null ? subj : (gd.subject || subj)),
         confidenceText: 'LOW \u2014 canonical server read (same ARV/MAO/LAO every surface), ' +
-          tAnchors.length + ' verified anchor(s), screen-only, NOT stamped; hand-check before offering',
+          tAnchors.length + ' selected anchor(s) (sale verification per audit trail), screen-only, NOT stamped; hand-check before offering',
         source: 'canonical server comps (screen-only)' };
     }
     if (gd.thin || gd.doNotStamp || (gd.anchorCount != null && gd.anchorCount < 3))
@@ -358,10 +397,10 @@
     return { anchors: anchors.slice(0, 3), dropped: sel.dropped,
              range: { low: prices[0], est: est, high: prices[prices.length - 1] },
              confidence: 'LOW', subject: nsubj,
-             confidenceText: 'LOW — deterministic verified anchors, weighted p40 ARV (server result)' +
+             confidenceText: 'LOW — deterministic selected anchors, weighted p40 ARV (server result; sale verification per audit trail)' +
                (nsubj.bathsAssumed ? '; subject baths ASSUMED 1 (missing on record), verify before offering' : ''),
              source: 'canonical server comps', canonicalServer: true, stampable: gd.stampable === true,
-             headlineProvenance: gd.headlineProvenance || null };
+             headlineProvenance: prov, historicalHeadline: gd.historicalHeadline || null };
   }
   /* Source precedence (Dec 15 widened regression: Brenda jumped
      $103k -> $128,184 widened-thin because a widened ARV short-
@@ -400,7 +439,7 @@
        TIGHT cluster: a low anchor far below its own cluster median
        (84/114 = 0.74) with wide spread (125/84 = 1.49) is a
        distressed/as-is low-tail sale until proven retail, and must
-       never set ARV when a verified deterministic cluster exists
+       never set ARV when a deterministic anchor cluster exists
        materially above it (84/103 = 0.82). Tight conservative reads
        (Carolina 198 vs 200, Indy 145 vs 150) are untouched. */
     var evPrices = (ev.anchors || []).map(function (x) { return x.piPrice; })
@@ -419,15 +458,15 @@
         amount: evPrices[0],
         reason: 'distressed/low-tail anchor ($' + Math.round(evPrices[0]).toLocaleString() +
           ' vs cluster median $' + Math.round(evMed).toLocaleString() +
-          ') — never anchors ARV over the verified deterministic set' }]);
+          ') — never anchors ARV over the deterministic anchor set' }]);
       gev.confidenceText += '; superseded exact read $' +
         Math.round(ev.range.est).toLocaleString() +
-        ' anchored on a distressed/low-tail sale — verified deterministic set stands';
+        ' anchored on a distressed/low-tail sale — deterministic anchor set stands';
       return gev;
     }
     /* Wide-cluster tier-0 priced off its LOWEST anchor (live
        Brenda $95k/$110k/$125k -> $95k) is a low-tail read, not a
-       tight closest cluster: a verified deterministic read inside
+       tight closest cluster: a deterministic anchor read inside
        that cluster ($103k) stands. Indication-priced tier-0
        (Birmingham $67,367, est != low anchor) is untouched. */
     if (isWideLow(ev) && gev.range.est > ev.range.est &&
@@ -435,10 +474,10 @@
       gev.dropped = dropped.concat([{ address: (ev.anchors.filter(function (x) {
           return x.piPrice === evPrices[0]; })[0] || {}).address || 'low anchor',
         amount: evPrices[0],
-        reason: 'wide-cluster low anchor — never anchors ARV over the verified deterministic set inside the cluster' }]);
+        reason: 'wide-cluster low anchor — never anchors ARV over the deterministic anchor set inside the cluster' }]);
       gev.confidenceText += '; superseded wide-cluster low-anchor read $' +
         Math.round(ev.range.est).toLocaleString() +
-        ' \u2014 verified deterministic set stands';
+        ' \u2014 deterministic anchor set stands';
       return gev;
     }
     if (ev.expansion && ev.expansion.tier === 0 && ev.anchors && ev.anchors.length >= 3)
@@ -504,30 +543,130 @@
      fresh reconciled ARV now wins on ANALYZE (saved edits still
      restore on reload only); (2) when the deterministic read is
      unavailable on a given run (thin/fetch fail), widened/thin
-     exact priced alone ($128,184). The verified deterministic read
+     exact priced alone ($128,184). The deterministic anchor read
      (or a tight tier-0 exact set) is now cached per address and
      guards later widened/thin higher reads. Widened reads are
      NEVER cached as the guard, so a genuine improvement like
      Birmingham $67,367 is never reverted by an old widened $60k.
      Tight tier-0 fresh always wins and refreshes the cache. */
   function cacheKey(addr) { return 'ccPropertyIntelligenceReconciledV1:' + normAddr(addr); }
-  function isGuardRead(ev) {
-    /* P0: guard/headline only exact3/troy-edit provenance. Thin/
-       pool/close-match deterministic reads never guard. */
+  /* 0033 B2 legacy trust (PI mirror of server policy): an exact3
+     label — guard cache, localStorage saved range, shared cache,
+     served payload — is NEVER trusted alone. Stored anchors are
+     re-audited; verified exact3 locks only when all 3 pass the
+     sale-evidence rule. Troy-edit stands distinguishable; the
+     2224 seed stands only via seedHeadline, Screen-labeled.
+     Legacy unverified records are preserved and marked
+     historical/unverified — they never lock a new result. */
+  var AUDIT_GENERIC_SOURCES = /^(verified feed|gemini live search|canonical.*|seed.*|feed|source|source not recorded|not recorded|unavailable|missing|unknown|n\/a)$/i;
+  function auditSaleEvidence(r) {
+    r = r || {};
+    var missing = [];
+    if (!r.address) missing.push('property identity');
+    if (!(+(r.amount != null ? r.amount : r.piPrice) > 0)) missing.push('reported sale price');
+    var status = String(r.soldStatus || r.saleStatus || r.listingStatus || r.status || '').toLowerCase();
+    var sold = r.sold === true || /^(sold|closed|sale closed|recorded sale)$/.test(status);
+    if (!sold) missing.push('actual sold status');
+    var sourceName = r.source && !AUDIT_GENERIC_SOURCES.test(String(r.source).trim())
+      ? String(r.source).trim() : null;
+    var sourceRef = r.sourceRef || r.sourceRecordId || r.recordId || r.parcel || r.apn
+      || r.mlsId || r.mlsNumber || r.deedRef || r.sourceUrl || null;
+    if (!sourceName) missing.push('identifiable source name');
+    if (!sourceRef) missing.push('source record/reference');
+    var date = r.date ? String(r.date).slice(0, 10) : null;
+    if (date && !(Date.parse(date + 'T12:00:00Z') <= Date.now() + 864e5)) {
+      missing.push('valid sale date (record date is future/invalid)'); date = null;
+    }
+    return { verified: missing.length === 0, missing: missing };
+  }
+  /* Distinct verified recount: duplicates, the subject itself, and
+     any unverified selected row never make a verified exact set. */
+  function verifiedSelectedDistinct(anchors, subjectAddr) {
+    if (!Array.isArray(anchors)) return 0;
+    var subjKey = subjectAddr ? normAddr(subjectAddr) : '';
+    var seen = {}, n = 0;
+    anchors.forEach(function (a) {
+      if (!a || !a.address || !auditSaleEvidence(a).verified) return;
+      var k = normAddr(a.address);
+      if (!k || k === subjKey || seen[k]) return;
+      seen[k] = 1; n++;
+    });
+    return n;
+  }
+  function anchorsEvidenceComplete(anchors, subjectAddr) {
+    return Array.isArray(anchors) && anchors.length >= 3 &&
+      anchors.every(function (a) { return a && auditSaleEvidence(a).verified; }) &&
+      verifiedSelectedDistinct(anchors, subjectAddr) >= 3;
+  }
+  function claimLockEligible(provenance, anchors, subjectAddr) {
+    if (provenance === 'troy-edit') return true;
+    if (provenance === 'exact3' || provenance === 'documented-exact-supersede')
+      return anchorsEvidenceComplete(anchors, subjectAddr);
+    return false;
+  }
+  function recordLockEligible(rec, subjectAddr) {
+    if (!rec) return false;
+    /* seeded:true alone is a spoofable stored flag — seed lock only
+       for the actual seed provenance at the seed ARV (2224 Screen),
+       on the seed subject when an address is known. */
+    if (rec.seeded === true && rec.provenance === 'seed-exact3') {
+      var arv = Math.round(+(rec.arv || (rec.range && rec.range.est)) || 0);
+      var seed = subjectAddr ? seedHeadline(subjectAddr)
+        : SEED_HEADLINES.filter(function (x) { return x.arv === arv; })[0];
+      if (seed && arv === seed.arv) return true;
+    }
+    return claimLockEligible(rec.provenance, rec.anchors,
+      subjectAddr || rec.subjectAddress || rec.subject || null);
+  }
+  function markHistorical(rec, subjectAddr) {
+    if (!rec) return rec;
+    rec.lockEligible = recordLockEligible(rec, subjectAddr);
+    if (!rec.lockEligible) {
+      rec.historical = true; rec.unverified = true; rec.trusted = false;
+      rec.label = 'historical/unverified headline — retained for record, does not lock the current result';
+    }
+    return rec;
+  }
+  function isGuardShaped(ev) {
     return !!(ev && ev.range && ev.range.est && ev.anchors && ev.anchors.length >= 3 &&
       (ev.stampable === true || ev.headlineProvenance === 'exact3' ||
        ev.headlineProvenance === 'troy-edit' ||
        (ev.expansion && ev.expansion.tier === 0 && !ev.thin && !ev.doNotStamp)));
   }
+  function isGuardRead(ev) {
+    /* Lock-grade guard only: Troy-edit, or exact3/tier-0 whose
+       anchors re-pass the evidence audit. A tier-0 local read
+       without sale evidence is screen context, never a guard —
+       saveReconciled no longer mints 'exact3' for it. */
+    return !!(isGuardShaped(ev) &&
+      (ev.headlineProvenance === 'troy-edit' ||
+        anchorsEvidenceComplete(ev.anchors, ev.subject && ev.subject.address)));
+  }
   function saveReconciled(storage, addr, ev) {
-    if (!storage || !isGuardRead(ev)) return false;
+    if (!storage || !isGuardShaped(ev)) return false;
     try {
+      var evidenceComplete = anchorsEvidenceComplete(ev.anchors, addr);
+      var provenance = ev.headlineProvenance === 'troy-edit' ? 'troy-edit'
+        : evidenceComplete ? 'exact3'
+        : (ev.expansion && ev.expansion.tier === 0 && !ev.headlineProvenance)
+          ? 'tier0-local-unverified' : 'exact3-unverified-anchors';
       storage.setItem(cacheKey(addr), JSON.stringify({ ts: Date.now(),
         range: ev.range, confidence: ev.confidence, confidenceText: ev.confidenceText,
-        source: ev.source, expansion: ev.expansion || null, provenance: ev.headlineProvenance || 'exact3', stampable: true, engineVersion: 'p0-5',
-        anchors: ev.anchors.map(function (x) { return { address: x.address, amount: x.piPrice,
+        source: ev.source, expansion: ev.expansion || null, provenance: provenance,
+        lockEligible: provenance === 'troy-edit' || evidenceComplete,
+        unverified: !(provenance === 'troy-edit' || evidenceComplete),
+        stampable: ev.stampable === true, engineVersion: 'p0-5',
+        /* Evidence fields preserved or verified can never be
+           re-earned on reload (legacy records stripped them). */
+        anchors: ev.anchors.map(function (x) { return { address: x.address,
+          amount: x.amount != null ? x.amount : x.piPrice,
           piPrice: x.piPrice, date: x.date, beds: x.beds, baths: x.baths, sqft: x.sqft,
-          distance: x.distance, piWhy: x.piWhy }; }),
+          distance: x.distance, piWhy: x.piWhy,
+          soldStatus: x.soldStatus || x.saleStatus || x.status || null,
+          sold: x.sold === true, source: x.source || null,
+          sourceUrl: x.sourceUrl || '',
+          sourceRef: x.sourceRef || x.sourceRecordId || x.recordId || x.parcel || x.apn || x.mlsId || x.mlsNumber || x.deedRef || null,
+          evidenceVerified: auditSaleEvidence(x).verified }; }),
         dropped: (ev.dropped || []).slice(0, 8) }));
       return true;
     } catch (e) { return false; }
@@ -536,10 +675,13 @@
     try {
       var v = JSON.parse(storage.getItem(cacheKey(addr)) || 'null');
       if (!v || !v.range || !v.range.est || !v.anchors || v.anchors.length < 3) return null;
-      if (v.provenance !== 'exact3' && v.provenance !== 'troy-edit') return null; /* P0 unprovenanced guard rejected */
+      if (['exact3', 'troy-edit', 'exact3-unverified-anchors', 'tier0-local-unverified']
+          .indexOf(v.provenance) < 0) return null; /* unprovenanced guard rejected */
       if (v.engineVersion !== 'p0-5') return null; /* Dec18 round2: pre-canonical guard poison orphaned */
       if (Date.now() - (v.ts || 0) > 30 * 24 * 3600 * 1000) return null; /* 30d */
-      return v;
+      /* Legacy exact3 guard whose stored anchors lack sale evidence
+         loads marked historical/unverified — preserved, never locks. */
+      return markHistorical(v, addr);
     } catch (e) { return null; }
   }
   function isLowTail(ev, refEst) {
@@ -552,11 +694,13 @@
   }
   function applyCached(ev, cached) {
     if (!cached || !cached.range || !cached.range.est) return ev;
+    /* B2: legacy unverified guard cache never locks a new result. */
+    if (!recordLockEligible(cached)) return ev;
     var held = Object.assign({}, cached, { _fromCache: true,
       confidenceText: cached.confidenceText || '' });
     var hold = function (why) {
       held.dropped = ((ev && ev.dropped) || []).concat(cached.dropped || []);
-      held.confidenceText += '; ' + why + ' \u2014 cached verified read stands (saved ' +
+      held.confidenceText += '; ' + why + ' \u2014 cached headline read stands (saved ' +
         new Date(cached.ts).toLocaleDateString() + ')';
       return held;
     };
@@ -607,7 +751,7 @@
      $125,000 priced nothing, fresh $80K flipped her). Saved edited
      ARV alone is NOT a headline (stale bad-run resurrection). */
   var SEED_HEADLINES=[{match:/2224\s+(w|west)\s+44th/,city:/jacksonville/,arv:110900,
-    range:{low:110900,est:110900,high:125000},source:'verified deterministic exact headline (seeded exact anchors)',
+    range:{low:110900,est:110900,high:125000},source:'seeded headline — Dec 16-17 anchors, source sale records not on file (unverified); Screen ARV — Not Approved — supporting sale evidence unverified',
     anchors:[{address:'2245 W 43rd St, Jacksonville, FL 32209',amount:110900,piPrice:110900,date:'2026-05-15',beds:2,baths:1,sqft:868},
     {address:'3316 Marlo St, Jacksonville, FL 32209',amount:125000,piPrice:125000,date:'2026-09-16',beds:2,baths:1,sqft:854},
     {address:'1559 W 31st St, Jacksonville, FL 32209',amount:113000,piPrice:113000,date:'2026-02-11',beds:2,baths:1,sqft:759}]}];
@@ -619,7 +763,7 @@
   function purgePoisonedEdit(storage, addr){
     if(!storage) return false;
     var seed=seedHeadline(addr), guard=loadReconciled(storage,addr);
-    var det=seed?seed.arv:(guard&&guard.range&&Math.round(guard.range.est)%1000!==0?Math.round(guard.range.est):0);
+    var det=seed?seed.arv:(guard&&guard.lockEligible&&guard.range&&Math.round(guard.range.est)%1000!==0?Math.round(guard.range.est):0);
     if(!det) return false;
     var saved=loadEdit(storage,addr); if(!saved) return false;
     var vals=[saved.arv,saved.range&&saved.range.est].map(function(v){return Math.round(+v||0);});
@@ -653,26 +797,42 @@
       var d = c && c.d;
       if (!d || d.status !== 'ok' || !(+d.arv > 0)) return null;
       if (!(d.stampable === true || d.headlineProvenance === 'exact3' || d.headlineProvenance === 'troy-edit')) return null; /* P0 browser cache thin/pool never headline */
+      /* Cached payload for a different house never headlines this one
+         (switching / poisoned shared key). */
+      if (d.subject && d.subject.address && normAddr(d.subject.address) !== normAddr(addr)) return null;
       if (d.engineVersion && d.engineVersion !== 'p0-5') return null; /* Dec18 round2: p0-3 surface-local poison never headlines */
-      return { arv: Math.round(+d.arv),
+      /* B2: stampable/exact3 label alone never locks — anchors are
+         re-audited; legacy shared cache loads marked
+         historical/unverified (provenance preserved, never upgraded). */
+      return markHistorical({ arv: Math.round(+d.arv),
         range: { low: +d.arvLow || +d.arv, est: Math.round(+d.arv), high: +d.arvHigh || +d.arv },
-        anchors: d.best3 || [], provenance: d.headlineProvenance || 'exact3', source: 'in-thread exact3 read (shared cache)' };
+        anchors: d.best3 || [], provenance: d.headlineProvenance || null, subjectAddress: addr, source: 'in-thread stampable read (shared cache; sale verification per audit trail)' }, addr);
     } catch (e) { return null; }
   }
   function priorHeadline(storage, addr) {
-    var seed=seedHeadline(addr); if(seed) return seed;
-    var shared = sharedHeadline(storage, addr); if (shared) return shared;
+    /* B2: only lock-eligible priors return — seed (Screen), Troy
+       edit, or exact3 whose stored anchors re-pass the evidence
+       audit. Legacy unverified shared/guard/saved records are
+       preserved in storage, marked historical/unverified on read,
+       and never lock or assert to the server. */
+    var seed=seedHeadline(addr); if(seed) return markHistorical(seed, addr);
+    var shared = sharedHeadline(storage, addr);
+    if (shared && recordLockEligible(shared, addr)) return shared;
     if(storage) purgePoisonedEdit(storage,addr);
     var guard = storage ? loadReconciled(storage, addr) : null;
-    if (guard && guard.range && guard.range.est)
-      return { arv: Math.round(guard.range.est), range: guard.range, provenance: guard.provenance, source: 'verified exact3 guard cache' };
+    if (guard && recordLockEligible(guard, addr) && guard.range && guard.range.est)
+      return { arv: Math.round(guard.range.est), range: guard.range, anchors: guard.anchors,
+               provenance: guard.provenance, lockEligible: true,
+               source: 'evidence-verified exact3 guard cache (anchors re-audited)' };
     var saved = storage ? loadEdit(storage, addr) : null;
-    var r = saved && (saved.provenance === 'exact3' || saved.provenance === 'troy-edit') ? saved.range : null; /* P0 saved/localStorage prior untrusted */
+    /* Saved exact3 range carries no anchors to re-audit — unverified,
+       never locks. Saved Troy edit stands distinguishable. */
+    var r = saved && saved.provenance === 'troy-edit' ? saved.range : null;
     if (r && Math.round(+r.est||0)%1000===0 && +r.est>0 && !(+r.low>0&&Math.round(+r.low)%1000!==0)) r=null; /* rounded saved edit never headline */
     if (r && (+r.est > 0 || +r.low > 0))
-      return { arv: Math.round(+r.est || +r.low),
+      return { arv: Math.round(+r.est || +r.low), provenance: 'troy-edit', lockEligible: true,
                range: { low: +r.low || +r.est, est: Math.round(+r.est || +r.low), high: +r.high || +r.est || +r.low },
-               source: +r.est > 0 ? 'restored Estimated' : 'restored Low (Estimated withheld)' };
+               source: 'Troy explicit edit (saved)' };
     return null;
   }
   /* Hold a prior headline over a material fresh flip when no guard
@@ -680,6 +840,8 @@
      anchors stay as context; money is the headline. */
   function holdPrior(ev, prior) {
     if (!prior || !(prior.arv > 0) || !ev || !ev.range || !ev.range.est) return ev;
+    /* B2 defense in depth: legacy unverified prior never holds. */
+    if (!recordLockEligible(prior)) return ev;
     if (Math.round(ev.range.est) === prior.arv) return ev;
     if (Math.abs(ev.range.est - prior.arv) <= 0.03 * prior.arv &&
         !(prior.arv % 1000 !== 0 && Math.round(ev.range.est) % 1000 === 0) &&
@@ -693,7 +855,7 @@
                prior.arv.toLocaleString() + ' stands; fresh $' +
                Math.round(ev.range.est).toLocaleString() +
                ' read is screen-only context, NOT stamped',
-             source: 'deterministic verified comps (headline lock)' };
+             source: 'deterministic anchors (headline lock) — sale verification per audit trail' };
   }
   var TRACE_ROUTE = 'Trace route: PropertyReach Core 60K free trace only \u2014 no other skip-trace source.';
   var PI = { tier: tier, TRACE_ROUTE: TRACE_ROUTE, EXPANSION_TIERS: EXPANSION_TIERS, math: math, legal: legal, rank: rank, arvRange: arvRange,
@@ -703,6 +865,8 @@
              cacheKey: cacheKey, saveReconciled: saveReconciled,
              loadReconciled: loadReconciled, applyCached: applyCached,
              priorHeadline: priorHeadline, sharedHeadline: sharedHeadline, sharedCacheKey: sharedCacheKey, holdPrior: holdPrior, seedHeadline: seedHeadline, purgePoisonedEdit: purgePoisonedEdit,
+             auditSaleEvidence: auditSaleEvidence, anchorsEvidenceComplete: anchorsEvidenceComplete, verifiedSelectedDistinct: verifiedSelectedDistinct,
+             recordLockEligible: recordLockEligible, servedProvenance: servedProvenance,
              isDistressed: isDistressed, normAddr: normAddr, editKey: editKey,
              saveEdit: saveEdit, loadEdit: loadEdit };
   g.PropertyIntelligence = PI;
@@ -784,6 +948,12 @@
                  saleFlags, so encode them in reason for the server
                  cleanSale/deterministic screen. */
               distressed: isDistressed(x),
+              /* B2: sale-evidence fields survive the Analyze feed or
+                 verified can never be earned server-side. */
+              soldStatus: x.soldStatus || x.saleStatus || x.status || null,
+              sold: x.sold === true, source: x.source || null,
+              sourceUrl: x.sourceUrl || '',
+              sourceRef: x.sourceRef || x.sourceRecordId || x.recordId || x.parcel || x.apn || x.mlsId || x.mlsNumber || x.deedRef || null,
               reason: x.reason || x.distressedReason ||
                 (isDistressed(x) ? 'distressed/non-arm\u2019s-length sale — context only' : null) });
           });
@@ -801,7 +971,10 @@
                  run. A saved edited ARV is NOT trusted as Troy edit
                  here (stale bad-run edits resurrected before). */
               systemArv: (guardPrior && guardPrior.arv) || null,
-              systemArvProvenance: (guardPrior && guardPrior.provenance) || null }) });
+              systemArvProvenance: (guardPrior && guardPrior.provenance) || null,
+              /* B2: exact3 claim rides with its anchors for server
+                 re-audit; assertion alone earns no trust. */
+              systemArvAnchors: (guardPrior && guardPrior.anchors) || null }) });
           var gdRaw = await gr.json().catch(function () { return null; });
           if (gdRaw && gdRaw.subject) { /* server legal/APN fills Analyze overview */
             if (!p.apn && gdRaw.subject.apn) p.apn = gdRaw.subject.apn;
@@ -966,7 +1139,7 @@
          headline anywhere = no restored panel (never withheld). */
       var _seed=seedHeadline(addr);
       var _prior=_seed || priorHeadline(s, addr);
-      var _range=(saved.range && (saved.provenance==='exact3'||saved.provenance==='troy-edit') && (+saved.range.est>0||+saved.range.low>0)) ? saved.range : null;
+      var _range=(saved.range && saved.provenance==='troy-edit' && (+saved.range.est>0||+saved.range.low>0)) ? saved.range : null; /* B2: saved exact3 range has no anchors to re-audit — historical/unverified, never restored headline */
       var _arv=_prior ? _prior.arv
         : _range ? Math.round(+_range.est||+_range.low) : 0; /* P0 saved edit alone never restored headline */
       if (!_arv) return; /* nothing established — blank panel, not withheld */
