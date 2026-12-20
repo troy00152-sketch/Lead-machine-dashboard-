@@ -76,10 +76,55 @@ for (const [name, analyze] of [['data-api', dataApi.analyzeComps], ['realie', re
 }
 check('index accuracy panel + monitor + learning + stamp', () => {
   const h = fs.readFileSync('index.html', 'utf8');
-  assert.ok(h.includes('2026-12-19.2318-accuracy-engine-15house'));
+  assert.ok(h.includes('2026-12-19.2324-accuracy-rootfix'));
   assert.ok(h.includes('compAccuracyHtml') && h.includes('ccCompAccuracyMonitorV1') && h.includes('ccCompAccuracyLearningV1'));
   assert.ok(h.includes('formulas never auto-change'));
   assert.ok(h.includes('compMapShowMobileSheet'));
 });
+
+/* Dec 19 live root-fix: accuracy 55 both houses + solid 0 */
+check('rootfix: realie cache v13 orphans pre-accuracy v12 bodies', () => {
+  const r = require('./netlify/functions/realie-comps.js')._test;
+  assert.ok(r.cacheKeyFor('3638 Hillside Ave').startsWith('v13:'));
+  const src = fs.readFileSync('netlify/functions/realie-comps.js', 'utf8');
+  assert.ok(!/thin set: no 30d cache[\s\S]{0,80}cacheWrite/.test(src));
+});
+check('rootfix: data-api radius-verified distance can be solid (no false distance-unknown)', () => {
+  const subj = { address: 'x', beds: 3, baths: 1, sqft: 1000, propertyType: 'Single Family' };
+  const mk = a => ({ address: a, amount: 100000, beds: 3, baths: 1, sqft: 1000, distance: null, distanceVerifiedRadiusMi: 2, date: recent, dateParts: null, ppsf: 100, arms: 'Y' });
+  const r = dataApi.analyzeComps(subj, [mk('1 A'), mk('2 B'), mk('3 C')], undefined);
+  assert.ok(r.best.every(c => c.solidExact), JSON.stringify(r.best.map(c => c.guardReasons)));
+  assert.ok(r.accuracy.score >= 85 && r.accuracy.solid);
+});
+check('rootfix: excluded/fallback comps are scored, never null (no invented 55)', () => {
+  for (const analyze of [dataApi.analyzeComps, realie.analyzeComps]) {
+    const subj = { address: 'x', beds: 4, baths: null, sqft: 754, propertyType: 'Single Family' };
+    const sales = [1,2,3].map(i => ({ address: i + ' Big', amount: 150000, beds: 4, baths: 2, sqft: 1700, distance: 0.5, date: recent, dateParts: null, ppsf: 88, arms: 'Y' }));
+    const r = analyze(subj, sales, undefined, { allowFallback: true, widened: true, radiusMi: 2, months: 18 });
+    const all = [...r.candidates, ...r.excluded.map(e => e.comp), ...r.best];
+    assert.ok(all.length && all.every(c => c.accuracyScore != null && Array.isArray(c.guardReasons)), 'unscored comp');
+    assert.ok(r.best.every(c => c.guardReasons.some(g => /assumed 1/.test(g))), 'assumed baths named');
+    assert.strictEqual(r.accuracy.solid, false);
+  }
+});
+check('rootfix: realie multi-unit sqft = total living area, no false discrepancy (Hillside 754+518=1272)', () => {
+  const r = require('./netlify/functions/realie-comps.js')._test;
+  const m = r.mapRealieSubject({
+    buildingInformation: { buildings: [{ livingArea: 754 }, { livingArea: 518 }] },
+    roomInformation: { bedCount: 4 }, generalInformation: { numberOfUnits: 2 },
+    propertyLocation: { addressFull: '3638 Hillside Ave, Indianapolis, IN 46218' },
+  }, {}, '3638 Hillside Ave');
+  assert.strictEqual(m.subject.sqft, 1272);
+  assert.strictEqual(m.subject.sqftDiscrepancy, null);
+  assert.strictEqual(m.subject.units, 2);
+});
+check('rootfix: index never invents 55/92/40 scores; unscored = stale label', () => {
+  const h = fs.readFileSync('index.html', 'utf8');
+  assert.ok(!h.includes('r.exactMatch?55:40'));
+  assert.ok(h.includes('NOT SCORED — stale pre-accuracy comp set'));
+  assert.ok(h.includes('compCountyCrossCheck') && h.includes('Why not solid:'));
+  assert.ok(h.includes('s.v !== 2'));
+});
+
 console.log(pass + ' pass, ' + fail + ' fail');
 process.exit(fail ? 1 : 0);
