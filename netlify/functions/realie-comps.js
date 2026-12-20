@@ -202,6 +202,7 @@ function haversineMiles(lat1, lon1, lat2, lon2) {
 
 /* ---------------- address parsing (mirrors data-api) ---------------- */
 
+const STATE_NAMES = { alabama:'AL',alaska:'AK',arizona:'AZ',arkansas:'AR',california:'CA',colorado:'CO',connecticut:'CT',delaware:'DE','district of columbia':'DC',florida:'FL',georgia:'GA',hawaii:'HI',idaho:'ID',illinois:'IL',indiana:'IN',iowa:'IA',kansas:'KS',kentucky:'KY',louisiana:'LA',maine:'ME',maryland:'MD',massachusetts:'MA',michigan:'MI',minnesota:'MN',mississippi:'MS',missouri:'MO',montana:'MT',nebraska:'NE',nevada:'NV','new hampshire':'NH','new jersey':'NJ','new mexico':'NM','new york':'NY','north carolina':'NC','north dakota':'ND',ohio:'OH',oklahoma:'OK',oregon:'OR',pennsylvania:'PA','rhode island':'RI','south carolina':'SC','south dakota':'SD',tennessee:'TN',texas:'TX',utah:'UT',vermont:'VT',virginia:'VA',washington:'WA','west virginia':'WV',wisconsin:'WI',wyoming:'WY' };
 const US_STATES = new Set(['AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'DC', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ', 'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY']);
 
 function parseAddress(full) {
@@ -220,6 +221,14 @@ function parseAddress(full) {
     const sm = head.match(/(?:^|,|\s)([A-Za-z]{2})\s*$/);
     out.state = sm[1].toUpperCase();
     head = head.slice(0, sm.index).replace(/,\s*$/, '').trim();
+  } else if (head.match(/(?:^|,|\s)(alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|district of columbia|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming)(?:\s*,?\s*(\d{5})(?:-\d{4})?)?\s*$/i)) {
+    /* Dec 20 cert: "2224 W 44th Street, Jacksonville, Florida" (no
+       ZIP) parsed city="Florida", state="" -> STATE_REQUIRED dead
+       end. Spelled state == code, ZIP optional. */
+    const nm = head.match(/(?:^|,|\s)(alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|district of columbia|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming)(?:\s*,?\s*(\d{5})(?:-\d{4})?)?\s*$/i);
+    out.state = STATE_NAMES[nm[1].toLowerCase()];
+    out.zip = nm[2] || '';
+    head = head.slice(0, nm.index).replace(/,\s*$/, '').trim();
   } else {
     const z = head.match(/(?:^|,|\s)(\d{5})(?:-\d{4})?\s*$/);
     if (z) {
@@ -252,10 +261,12 @@ const STREET_SUFFIXES = new Set([
   'loop', 'run', 'row', 'pass', 'pt', 'point', 'xing', 'crossing',
 ]);
 const UNIT_DESIGNATORS = new Set(['apt', 'unit', 'ste', 'suite', '#']);
-const DIRECTIONAL_TOKENS = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']);
+const DIRECTIONAL_TOKENS = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw', 'north', 'south', 'east', 'west', 'northeast', 'northwest', 'southeast', 'southwest']);
 
 function titleCaseToken(tok) {
   const lower = tok.toLowerCase();
+  const DIR_ABBR = { north:'N', south:'S', east:'E', west:'W', northeast:'NE', northwest:'NW', southeast:'SE', southwest:'SW' };
+  if (DIR_ABBR[lower]) return DIR_ABBR[lower];
   if (DIRECTIONAL_TOKENS.has(lower)) return lower.toUpperCase();
   return lower.charAt(0).toUpperCase() + lower.slice(1);
 }
@@ -283,8 +294,12 @@ function normalizeAddress(addr) {
     }
     return original;
   }
-  const m = trimmed.match(/^(.*?)\s+([A-Za-z]{2})(?:\s+(\d{5})(-\d{4})?)?\s*$/);
-  if (!m || !US_STATES.has(m[2].toUpperCase())) return original;
+  let m = trimmed.match(/^(.*?)\s+([A-Za-z]{2})(?:\s+(\d{5})(-\d{4})?)?\s*$/);
+  if (!m || !US_STATES.has(m[2].toUpperCase())) {
+    const nm = trimmed.match(/^(.*?)\s+(alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|district of columbia|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming)(?:\s+(\d{5})(-\d{4})?)?\s*$/i);
+    if (!nm) return original;
+    m = [nm[0], nm[1], STATE_NAMES[nm[2].toLowerCase()], nm[3], nm[4]];
+  }
   const tokens = m[1].split(/\s+/).filter(Boolean);
   let suffixIdx = -1;
   for (let i = 0; i < tokens.length; i++) {
