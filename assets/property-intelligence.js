@@ -746,17 +746,8 @@
       var _ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
       var _timer = _ctrl ? setTimeout(function () { _ctrl.abort(); }, 20000) : null;
       var d = {};
-      try {
-        var r = await fetch('/.netlify/functions/realie-comps?address=' + encodeURIComponent(addr), _ctrl ? { signal: _ctrl.signal } : undefined)
-          .finally(function () { if (_timer) clearTimeout(_timer); });
-        d = await r.json().catch(function () { return {}; });
-        if (d && !d.feedError && d.error && !d.comps && !d.property && d.error !== 'not_found') d.feedError = d.error;
-      } catch (eFeed) {
-        /* Feed timeout/unavailable is a fallback trigger, never a dead
-           end: canonical live-search leg below still prices the house,
-           labeled, with the subject record kept when it landed. */
-        d = { feedError: 'timeout', property: null, comps: null };
-      }
+      /* 0028 Troy Dec 20: Realie DISCONNECTED — zero calls; canonical/county leg below. */
+      d = { feedError: 'realie_disconnected', property: null, comps: null };
       var feedNote = (d && d.feedError && !d.comps)
         ? 'Verified comps feed unavailable (' + esc(d.feedError) + ') — canonical fallback below, LOW confidence, nothing invented. Subject record ' + (d.property ? 'found.' : 'not returned.')
         : '';
