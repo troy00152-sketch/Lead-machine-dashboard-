@@ -93,7 +93,7 @@
       '<p class="es-say-line">“' + esc(sayLine) + '”</p>' +
       '<p class="es-note">Opening → Motivation → Condition → Timeline → Price → Next step. Objections: “think about it” → process, paperwork, or price? · “too low” → as-is and close fast, that\'s where we have to be. Seller facts beside the keypad below.</p></section>' +
       '<div class="es-seller-strip"><strong>' + esc(seller || 'Seller') + '</strong><span>' + esc(fmtNum(number) || 'Number not on record') + '</span><span>' + esc(manual ? 'Manual number' : (txt('#threadAddress') || txt('.t-address') || 'Property not on record')) + '</span></div>' +
-      '<div class="es-gate ' + (g.ok ? 'ok' : 'blocked') + '">' + (g.ok ? '✓ ' : '⛔ ') + esc(g.reason) + '</div>' +
+      '<div class="es-scroll"><div class="es-gate ' + (g.ok ? 'ok' : 'blocked') + '">' + (g.ok ? '✓ ' : '⛔ ') + esc(g.reason) + '</div>' +
       '<div class="es-avatar"><span class="orb" aria-hidden="true">⚡</span><span><strong>Allister · Single-Line</strong><small>Live Telnyx · seller beside the keypad</small></span></div>' +
       '<div class="es-kpis">' +
       '<div class="es-kpi"><strong>' + esc(elite.calls) + '</strong><span>Calls started · real</span></div>' +
@@ -114,7 +114,7 @@
       '<section><h4>Session analytics (real)</h4>' +
       fact('Calls started', String(elite.calls)) + fact('Connected', String(elite.connects)) +
       fact('Dispositions filed', String(Object.keys(elite.dispositions).reduce(function (a, k) { return a + elite.dispositions[k]; }, 0))) +
-      '<p class="es-note">Counts only real call events on this page this session. No simulated analytics.</p></section></div>';
+      '<p class="es-note">Counts only real call events on this page this session. No simulated analytics.</p></section></div></div>';
     if (pod && keepScroll) pod.scrollTop = keepScroll;
   }
   elite.render = render;

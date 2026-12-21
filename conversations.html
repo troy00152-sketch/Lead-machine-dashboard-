@@ -858,6 +858,71 @@
   #dialerPod #dialerDropClose:hover,#dialerPod #dialerDropClose:focus-visible{background:rgba(244,63,94,.55);outline:2px solid #fff;outline-offset:2px}
   #dialerPod .es-saythis{top:60px}
   @media (max-width:720px){#dialerPod #dialerDropClose{min-width:96px;min-height:48px;font-size:15px}}
+
+  /* Dec 20, 2026 r18 — Troy live: r17 SAY THIS pinned but Call button
+     not visible, panel only top third. Root cause: older
+     #threadPane #dialerPod{max-height:36vh/32dvh} (2 IDs) outranked
+     #dialerPod.dialer-drop max-height, and sticky SAY THIS covered
+     controls below it in that short panel. Fix: pod is a full-height
+     flex column (higher-specificity selector), head/SAY THIS/seller/
+     dial-bar/audio are in-flow flex:none (nothing sticky, nothing
+     covers anything), keypad + details are the only scroll regions.
+     Call, full SAY THIS, seller, Close visible with zero scroll. */
+  /* r18 double-check (Dec 20): z130 sat UNDER cc-design bottom nav
+     (99989), install bar + sb3Fab pills (99990) — on phone they
+     covered the pod bottom/keypad. Open dialer is the top task:
+     99991 covers nav/fab/install while open, Close stays obvious. */
+  #threadPane #dialerPod.dialer-drop{position:fixed;top:8px;right:12px;bottom:8px;width:min(560px,96vw);height:auto;max-height:none;display:flex;flex-direction:column;overflow:hidden;padding:10px 12px;box-sizing:border-box;z-index:99991}
+  #threadPane #dialerPod.dialer-drop.hidden{display:none}
+  #dialerPod .dialer-drop-head{position:static;flex:none;order:0;margin:0 0 6px;padding:2px}
+  #dialerPod .es-head{order:1;flex:none;margin:0 0 6px}
+  #dialerPod .es-saythis{position:static;order:2;flex:none;margin:0 0 6px;padding:10px 12px}
+  #dialerPod .es-saythis h4{margin-bottom:5px;font-size:13px}
+  #dialerPod .es-say-line{font-size:18px;line-height:1.35;margin:6px 0}
+  #dialerPod .es-saythis .es-note{font-size:11.5px;line-height:1.35;margin:4px 0 0}
+  #dialerPod .es-seller-strip{order:3;flex:none;margin:0 0 6px;padding:7px 10px}
+  #dialerPod .dial-bar{order:4;flex:none;padding:10px;gap:7px}
+  #dialerPod .dial-bar .lbl[for=dialNumber]{font-size:15px}
+  #dialerPod #dialNumber{font-size:26px!important;padding:9px 10px}
+  #dialerPod #dialCallBtn{min-height:52px;min-width:120px}
+  #dialerPod #dialBackspaceBtn,#dialerPod #dialClearBtn,#dialerPod #dialKeypadToggle{min-height:48px}
+  #dialerPod .dial-audio-row{order:5;flex:none}
+  #dialerPod #dialFromNote{order:5;flex:none}
+  #dialerPod #dialKeypadWrap{order:6;flex:none;max-height:40dvh;overflow-y:auto;margin-top:8px}
+  #dialerPod.es-call-live #dialKeypadWrap{max-height:none;overflow:visible}
+  #dialerPod.es-call-live.es-keypad-open #dialKeypadWrap{max-height:46dvh;overflow-y:auto}
+  #dialerPod.es-call-live.es-keypad-open #dialKeypadWrap .keypad .btn{min-height:40px;padding:8px 0}
+  #dialerPod .es-scroll{order:7;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-right:2px}
+  @media (max-width:720px){
+    #threadPane #dialerPod.dialer-drop{top:8px;right:8px;bottom:8px;left:8px;width:auto;padding:8px 10px}
+    #dialerPod .es-say-line{font-size:16px}
+    #dialerPod .es-saythis{padding:9px 10px}
+    #dialerPod .dial-bar{grid-template-columns:repeat(3,minmax(0,1fr));padding:9px;gap:7px}
+    #dialerPod .dial-bar .lbl[for=dialNumber]{display:none}
+    #dialerPod #dialNumber{grid-column:1/-1;font-size:22px!important;padding:8px}
+    #dialerPod #dialFromRow{grid-column:1/-1}
+    #dialerPod #dialCallBtn{grid-column:span 2;width:auto;min-height:52px}
+    #dialerPod #dialBackspaceBtn{min-height:52px}
+    #dialerPod #dialClearBtn{min-height:44px}
+    #dialerPod #dialKeypadToggle{grid-column:span 2;min-height:44px;justify-self:stretch}
+  }
+  @media (max-height:760px){
+    #dialerPod .es-saythis .es-note{display:none}
+    #dialerPod .es-say-line{font-size:16px}
+  }
+  /* r18 double-check: keypad auto-opens on dialer open; flex:none +
+     40dvh cap made its box taller than the space left on phone, so
+     pod overflow:hidden clipped it to a sliver. Pre-call it shrinks
+     to the remaining space and scrolls inside; live call keeps the
+     call box/End/Mute/Hold unclipped (max-height:none above). */
+  #dialerPod:not(.es-call-live) #dialKeypadWrap{flex:0 1 auto;min-height:0}
+  /* r18 double-check: short screens (landscape phone, short laptop)
+     fixed regions exceed panel height and overflow:hidden made Call
+     unreachable with no scroll. Safety: pod itself scrolls there. */
+  @media (max-height:620px){
+    #threadPane #dialerPod.dialer-drop{overflow-y:auto}
+    #dialerPod .es-scroll{flex:none;max-height:40dvh}
+  }
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />
@@ -1112,7 +1177,7 @@
              the pod; both are gone, one pair in the pod, so the head's
              action row fits one line and the messages gain ~26px. -->
         <div class="note" id="dialFromNote" hidden></div>
-        <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+        <div class="dial-audio-row" style="display:flex;gap:8px;align-items:center;margin-top:6px">
           <button class="btn small" id="audioBtn" type="button">🎧 Connect audio</button>
           <span class="note" id="audioStatus">Audio not connected yet.</span>
         </div>
