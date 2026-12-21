@@ -923,6 +923,99 @@
     #threadPane #dialerPod.dialer-drop{overflow-y:auto}
     #dialerPod .es-scroll{flex:none;max-height:40dvh}
   }
+
+  /* Dec 21, 2026 — DESKTOP single-line: Troy, mute/speaker at the
+     bottom, hard to operate. Root causes: (1) call box sat AFTER
+     the 12-key grid inside #dialKeypadWrap, so opening DTMF pushed
+     End/Mute/Hold/Speaker below the grid into a scroll region;
+     (2) cc-script-panel.js pins .call-box to flex:0 0 340px beside
+     the script mount, cramming icon+title+timer+4 buttons into
+     340px with no wrap inside a 560px pod; (3) tall fixed SAY THIS
+     + dial-bar left the controls at/clipped past the bottom of the
+     overflow:hidden pod on shorter laptop viewports (621-900px had
+     no pod scroll). Desktop-only fix, scoped to #dialerPod so the
+     triple-line dialer/script panel are untouched: call box +
+     disposition FIRST in the wrap (keypad below them), call row
+     stacks full-width, big wrapped control buttons, compact live
+     header, pod scrolls as a safety net instead of clipping. */
+  @media (min-width:721px){
+    #threadPane #dialerPod.dialer-drop{overflow-y:auto}
+    #dialerPod #dialKeypadWrap{display:flex;flex-direction:column}
+    #dialerPod #dialKeypadWrap[hidden]{display:none}
+    #dialerPod #callRow{order:-2}
+    #dialerPod #dispRow{order:-1}
+    #dialerPod .call-row{flex-direction:column;gap:8px}
+    #dialerPod .call-row .call-box{flex:none;width:100%;box-sizing:border-box}
+    #dialerPod .call-row .script-panel-mount{width:100%}
+    #dialerPod .call-box{flex-wrap:wrap;margin-top:0}
+    #dialerPod .call-box .cb-main{flex:1 1 180px}
+    #dialerPod #callBoxEndBtn,#dialerPod #callBoxMuteBtn,#dialerPod #callBoxHoldBtn,#dialerPod #callBoxSpeakerBtn{flex:1 1 104px;min-height:48px;font-size:15px;font-weight:800;white-space:nowrap;cursor:pointer}
+    #dialerPod.es-call-live .es-saythis .es-note{display:none}
+    #dialerPod.es-call-live .es-say-line{font-size:16px;margin:4px 0}
+    #dialerPod.es-call-live .dial-bar .lbl[for=dialNumber]{display:none}
+    #dialerPod.es-call-live #dialNumber{font-size:20px!important;padding:6px 10px}
+    #dialerPod.es-call-live #dialCallBtn,#dialerPod.es-call-live #dialBackspaceBtn,#dialerPod.es-call-live #dialClearBtn,#dialerPod.es-call-live #dialKeypadToggle{min-height:44px}
+  }
+
+  /* Dec 21, 2026 — MOBILE (<=720px) single-line, mirroring the
+     desktop fix above. Same root causes on phone, worse: call box
+     sat AFTER the 12-key grid, so DTMF pushed End/Mute/Hold/Speaker
+     below it; the 4 controls crammed one unwrapped row; the
+     overflow:hidden pod clipped instead of scrolling; #toast (z60)
+     and .modal-ov (z90) rendered UNDER the pod (z99991), so call
+     toasts + the quiet-hours/call-details modals were invisible
+     while the dialer was open. Scoped to #dialerPod (toast/modal
+     are this page's own) — triple-line dialer untouched. */
+  @media (max-width:720px){
+    #threadPane #dialerPod.dialer-drop{overflow-y:auto;padding-bottom:calc(8px + env(safe-area-inset-bottom))}
+    #dialerPod #dialKeypadWrap{display:flex;flex-direction:column}
+    #dialerPod #dialKeypadWrap[hidden]{display:none}
+    #dialerPod #callRow{order:-2}
+    #dialerPod #dispRow{order:-1}
+    #dialerPod .call-row{flex-direction:column;gap:8px}
+    #dialerPod .call-row .call-box{flex:none;width:100%;box-sizing:border-box}
+    #dialerPod .call-row .script-panel-mount{width:100%}
+    #dialerPod .call-box{flex-wrap:wrap;margin-top:0}
+    #dialerPod .call-box .cb-main{flex:1 1 140px;min-width:0}
+    #dialerPod #callBoxEndBtn,#dialerPod #callBoxMuteBtn,#dialerPod #callBoxHoldBtn,#dialerPod #callBoxSpeakerBtn{flex:1 1 40%;box-sizing:border-box;min-height:52px;padding:10px 6px;font-size:15px;font-weight:800;white-space:nowrap;cursor:pointer}
+    #dialerPod.es-call-live .es-saythis .es-note{display:none}
+    #toast{z-index:99992}
+    .modal-ov{z-index:99993}
+  }
+
+  /* Dec 21, 2026 — PRIMARY CALL CONTROL BAR (Troy: MUTE buried in
+     seller-info, far from dialing controls). ONE bar, always in the
+     pod flow right under the number/From row, sticky while the pod
+     scrolls, never inside seller details, never below the keypad:
+     [ CALL ] [ MUTE ] [ HOLD ] [ HANG UP ]. Same bar desktop+mobile;
+     ids unchanged so all existing wiring (dial, muteAudio, hold,
+     endCurrentCall) is untouched. Speaker lives in the audio row. */
+  #dialerPod #callControlBar{order:5;flex:none;position:sticky;top:0;z-index:7;margin:8px 0 0;padding:8px;border:2px solid rgba(214,173,96,.65);border-radius:16px;background:linear-gradient(160deg,rgba(6,32,24,.99),rgba(4,18,12,.99));box-shadow:0 6px 18px rgba(0,0,0,.45)}
+  #dialerPod #callControlStatus{font-size:14px;font-weight:900;letter-spacing:.02em;color:#a7f3d0;margin:0 2px 7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #dialerPod #callControlBar.ccb-live #callControlStatus{color:#fde68a}
+  #dialerPod #callControlBar.ccb-muted #callControlStatus{color:#fda4af}
+  #dialerPod .ccb-btns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+  #dialerPod .ccb-btns .btn{min-height:56px;padding:10px 4px;font-size:15px;font-weight:900;letter-spacing:.03em;white-space:nowrap;cursor:pointer;border-radius:13px;border:2px solid transparent;color:#fff}
+  #dialerPod #dialCallBtn.ccb-call{background:linear-gradient(135deg,#16c784,#65a30d);border-color:#4ade80}
+  #dialerPod #callBoxMuteBtn{background:linear-gradient(135deg,#2563eb,#1d4ed8);border-color:#60a5fa}
+  #dialerPod #callBoxMuteBtn.muted-on{background:linear-gradient(135deg,#f59e0b,#dc2626);border-color:#fbbf24;box-shadow:0 0 16px rgba(245,158,11,.75)}
+  #dialerPod #callBoxHoldBtn{background:linear-gradient(135deg,#7c3aed,#6d28d9);border-color:#a78bfa}
+  #dialerPod #callBoxHoldBtn.held-on{background:linear-gradient(135deg,#c026d3,#7c3aed);border-color:#e879f9;box-shadow:0 0 16px rgba(192,38,211,.7)}
+  #dialerPod #callBoxEndBtn{background:linear-gradient(135deg,#e11d48,#991b1b);border-color:#fb7185}
+  #dialerPod #callControlBar:not(.ccb-live) #callBoxMuteBtn,
+  #dialerPod #callControlBar:not(.ccb-live) #callBoxHoldBtn,
+  #dialerPod #callControlBar:not(.ccb-live) #callBoxEndBtn{opacity:.45;filter:grayscale(.55)}
+  #dialerPod .dial-audio-row{order:6}
+  #dialerPod #dialKeypadWrap{order:7}
+  #dialerPod .es-scroll{order:8}
+  #dialerPod #callBoxSpeakerBtn{min-height:44px;font-weight:800}
+  #dialerPod #callBoxSpeakerBtn.spk-on{background:rgba(22,199,132,.35);border-color:#4ade80;color:#ecfdf5}
+  @media (max-width:720px){
+    #dialerPod #callControlBar{padding:7px;margin-top:7px}
+    #dialerPod .ccb-btns{gap:6px}
+    #dialerPod .ccb-btns .btn{min-height:60px;font-size:13px;padding:10px 2px}
+    #dialerPod #callControlStatus{font-size:13px}
+  }
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />
@@ -1165,10 +1258,23 @@
           <input class="field" id="dialNumber" type="tel" inputmode="tel" placeholder="Type number here — (555) 123-4567" autocomplete="off" aria-label="Type number to call">
           <span id="dialFromRow"><label class="lbl" for="dialFrom" style="margin-bottom:0">From</label>
           <select class="field" id="dialFrom" aria-label="Call from"></select></span>
-          <button class="btn small primary" id="dialCallBtn" type="button" disabled>📞 Call</button>
           <button class="btn small" id="dialBackspaceBtn" type="button" title="Delete last digit" aria-label="Delete last digit">⌫</button>
           <button class="btn small" id="dialClearBtn" type="button" title="Clear number">Clear</button>
           <button class="btn small" id="dialKeypadToggle" type="button" title="Show keypad" aria-expanded="false">⌨️ Keypad</button>
+        </div>
+        <!-- Dec 21, 2026 — PRIMARY CALL CONTROL BAR (Troy): CALL /
+             MUTE / HOLD / HANG UP together, always visible in the pod,
+             sticky on scroll, never in seller info, never below the
+             keypad. Mute/Hold/Hang Up dim until a call is live but stay
+             tappable (toast, never a dead button). -->
+        <div id="callControlBar" role="group" aria-label="Call controls">
+          <div id="callControlStatus" aria-live="polite">● Ready — no call</div>
+          <div class="ccb-btns">
+            <button class="btn ccb-call" id="dialCallBtn" type="button" disabled>📞 CALL</button>
+            <button class="btn" id="callBoxMuteBtn" type="button" title="Mute your microphone" aria-pressed="false">🎙 MUTE</button>
+            <button class="btn" id="callBoxHoldBtn" type="button" title="Hold the call" aria-pressed="false">⏸ HOLD</button>
+            <button class="btn" id="callBoxEndBtn" type="button" title="Hang up — ends both legs">📵 HANG UP</button>
+          </div>
         </div>
         <!-- Dec 2, 2026 — messages-room round 2: the ONE audio pair
              lives here in the pod, below the dial bar and above the
@@ -1180,6 +1286,7 @@
         <div class="dial-audio-row" style="display:flex;gap:8px;align-items:center;margin-top:6px">
           <button class="btn small" id="audioBtn" type="button">🎧 Connect audio</button>
           <span class="note" id="audioStatus">Audio not connected yet.</span>
+          <button class="btn small" id="callBoxSpeakerBtn" type="button" title="Speaker" aria-pressed="false">🔊 Speaker</button>
         </div>
         <div class="dial-keypad-wrap" id="dialKeypadWrap" hidden>
           <div class="keypad" id="dialKeypad">
@@ -1211,24 +1318,7 @@
               <div class="cb-sub" id="callBoxSub"></div>
             </div>
             <div class="cb-dur" id="callBoxDur"></div>
-            <!-- End call, right here in the call card (Nov 26, 2026 —
-                 Troy: HighLevel's call feature has it here; the Call
-                 button flipping its label is not the same thing). -->
-            <button class="btn small danger" id="callBoxEndBtn" type="button">End call</button>
-            <!-- Speaker output (Dec 2, 2026 — Troy, live: no speaker
-                 option when calling a seller back). Same toggle as the
-                 inbound banner — routes the seller's voice to the
-                 device's built-in speaker. -->
-            <!-- Mute + Hold (Dec 4, 2026 — Troy, live: "We supposed to
-               have a mute button" / "We supposed to have a pause
-               button everything. This is a real dialer."). Mute cuts
-               Troy's mic (SDK muteAudio); Hold pauses the call
-               (SDK hold — the seller hears silence). Both sit next
-               to Speaker, never disabled — with no live call they
-               toast instead of doing nothing. -->
-          <button class="btn small" id="callBoxMuteBtn" type="button" title="Mute your microphone">🎙 Mute</button>
-          <button class="btn small" id="callBoxHoldBtn" type="button" title="Hold the call">⏸ Hold</button>
-          <button class="btn small" id="callBoxSpeakerBtn" type="button" title="Speaker">🔊 Speaker</button>
+            <!-- Dec 21, 2026: End/Mute/Hold moved to #callControlBar above; Speaker to the audio row. This card is status only. -->
           </div>
           <!-- Live script panel (Dec 5, 2026 — Troy: line-for-line on every call):
                mounts beside the call box in this row, never over it. The panel
@@ -2847,6 +2937,19 @@ function syncDialerDropBtn() {
   var b = document.getElementById('dialerDropBtn');
   if (b) { b.setAttribute('aria-expanded', state.dialerDropOpen ? 'true' : 'false'); b.textContent = state.dialerDropOpen ? '📞 Dialer ▴' : '📞 Dialer ▾'; }
 }
+/* Dec 21, 2026 — mobile single-line: opening the dialer autofocused
+   #dialNumber, so the phone keyboard popped over the pod (SAY THIS /
+   Call / keypad) before Troy tapped anything. Touch (coarse) pointers
+   get no autofocus — tapping the field still focuses it normally.
+   Fine pointers keep the desktop autofocus. Elite helper wins when
+   loaded; inline matchMedia is the fallback; any failure = autofocus
+   as before, never a broken dialer open. */
+function dialerAutofocusOk() {
+  try {
+    if (typeof window !== 'undefined' && window.__eliteSingle && typeof window.__eliteSingle.autofocusOk === 'function') return window.__eliteSingle.autofocusOk();
+    return !(typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+  } catch (e) { return true; }
+}
 function toggleDialerDrop(open) {
   state.dialerDropOpen = (typeof open === 'boolean') ? open : !state.dialerDropOpen;
   if (state.dialerDropOpen && !state.selectedThread) state.dialPodStandalone = true;
@@ -2856,7 +2959,7 @@ function toggleDialerDrop(open) {
   if (state.dialerDropOpen) {
     var input = document.getElementById('dialNumber');
     if (input && state.selectedThread && !input.value.trim()) input.value = fmtPhone(state.selectedThread.phone) || state.selectedThread.phone;
-    if (input) input.focus();
+    if (input && dialerAutofocusOk()) input.focus();
   }
 }
 function scrollThreadIntoView() {
@@ -6531,8 +6634,7 @@ function showCallBox(title) {
   document.getElementById('callBoxSub').textContent = callBoxSub();
   // The End call button only shows while a call is live — after the
   // call ends the box stays up with the final result and no button.
-  var eb = document.getElementById('callBoxEndBtn');
-  if (eb) eb.style.display = callState.active ? '' : 'none';
+  __syncCallControlBar(title);
 }
 function setCallBoxDur(txt) {
   var d = document.getElementById('callBoxDur');
@@ -6542,6 +6644,28 @@ function hideCallBox() {
   var box = document.getElementById('callBox');
   if (box) box.hidden = true;
   setCallBoxDur('');
+  __syncCallControlBar('');
+}
+/* Dec 21, 2026 — control-bar status: one obvious line synced from the
+   same callState the buttons act on. Live = callState.active or the
+   call box showing a live title; muted/held suffixes come from the
+   verified flags, never from button labels. */
+function __syncCallControlBar(title) {
+  var bar = document.getElementById('callControlBar');
+  var st = document.getElementById('callControlStatus');
+  if (!bar || !st) return;
+  var box = document.getElementById('callBox');
+  var t = title || (box && !box.hidden ? (document.getElementById('callBoxTitle') || {}).textContent : '') || '';
+  var live = !!(typeof callState !== 'undefined' && callState && (callState.active || callState.dialing || callState.outgoingPending));
+  if (!live && t && !/ended|missed|voicemail|failed/i.test(t)) live = true;
+  if (bar.classList && bar.classList.toggle) {
+    bar.classList.toggle('ccb-live', live);
+    bar.classList.toggle('ccb-muted', !!(live && callState.muted));
+  }
+  var dur = (document.getElementById('callBoxDur') || {}).textContent || '';
+  st.textContent = live
+    ? ('● ' + (t || 'On call') + (dur ? ' · ' + dur : '') + (callState.muted ? ' · 🔇 MUTED' : '') + (callState.held ? ' · ⏸ ON HOLD' : ''))
+    : (t ? ('○ ' + t) : '● Ready — no call');
 }
 function startCallDurTimer() {
   stopCallDurTimer();
@@ -7154,6 +7278,7 @@ function __spkRefreshButtons() {
     b.disabled = false;
     if (b.classList && b.classList.toggle) b.classList.toggle('spk-on', usable && __spk.on);
     b.textContent = (usable && __spk.on) ? '🔊 Speaker on' : '🔊 Speaker';
+    if (b.setAttribute) b.setAttribute('aria-pressed', (usable && __spk.on) ? 'true' : 'false');
     b.title = !__spk.supported ? 'Safari cannot switch speaker output — tap to re-check audio (unmute, full volume, re-attach the call). If you still hear nothing, check System Settings → Sound → Output on the Mac.'
       : (!__spk.deviceId ? 'No separate speaker output found — tap to re-check audio (unmute, full volume, re-attach the call)'
       : ('Speaker output' + (__spk.deviceLabel ? ': ' + __spk.deviceLabel : '') + (__spk.on ? ' (on)' : ' (off — tap to switch)')));
@@ -7272,7 +7397,8 @@ function __muteRefreshButtons() {
     if (!b) continue;
     b.disabled = false;
     if (b.classList && b.classList.toggle) b.classList.toggle('muted-on', !!callState.muted);
-    b.textContent = callState.muted ? '🔇 Muted' : '🎙 Mute';
+    b.textContent = callState.muted ? '🔇 MUTED' : '🎙 MUTE';
+    if (b.setAttribute) b.setAttribute('aria-pressed', callState.muted ? 'true' : 'false');
     b.title = callState.muted ? 'Your microphone is muted — tap to unmute' : 'Mute your microphone';
   }
 }
@@ -7282,43 +7408,53 @@ function __holdRefreshButtons() {
     if (!b) continue;
     b.disabled = false;
     if (b.classList && b.classList.toggle) b.classList.toggle('held-on', !!callState.held);
-    b.textContent = callState.held ? '▶ Resume' : '⏸ Hold';
+    b.textContent = callState.held ? '▶ RESUME' : '⏸ HOLD';
+    if (b.setAttribute) b.setAttribute('aria-pressed', callState.held ? 'true' : 'false');
     b.title = callState.held ? 'Call is on hold — tap to resume' : 'Hold the call';
   }
 }
 function toggleMute() {
   var leg = __liveCallLeg();
   if (!leg) { if (typeof toast === 'function') toast('No live call to mute.'); return; }
-  try {
-    if (callState.muted) {
-      if (typeof leg.unmuteAudio === 'function') leg.unmuteAudio();
-      callState.muted = false;
-    } else {
-      if (typeof leg.muteAudio === 'function') leg.muteAudio();
-      callState.muted = true;
-    }
-  } catch (e) {
+  var wantMuted = !callState.muted;
+  var fn = wantMuted ? leg.muteAudio : leg.unmuteAudio;
+  if (typeof fn !== 'function') {
+    if (typeof toast === 'function') toast('Mute unavailable on this call leg — microphone state unchanged.');
+    return;
+  }
+  try { fn.call(leg); } catch (e) {
     if (typeof toast === 'function') toast('Mute failed: ' + (e && e.message ? e.message : e));
     return;
   }
+  /* Sync to the leg, not the tap: when the SDK exposes audioMuted,
+     the flag/label follow IT. A mismatch means the mic did not
+     actually change — say so instead of showing MUTED. */
+  if (typeof leg.audioMuted === 'boolean' && leg.audioMuted !== wantMuted) {
+    callState.muted = leg.audioMuted;
+    __muteRefreshButtons();
+    if (typeof toast === 'function') toast(wantMuted ? 'Mute did not take — microphone is still live.' : 'Unmute did not take — microphone is still muted.');
+    return;
+  }
+  callState.muted = wantMuted;
   __muteRefreshButtons();
+  if (typeof __syncCallControlBar === 'function') __syncCallControlBar('');
 }
 function toggleHold() {
   var leg = __liveCallLeg();
   if (!leg) { if (typeof toast === 'function') toast('No live call to hold.'); return; }
-  try {
-    if (callState.held) {
-      if (typeof leg.unhold === 'function') leg.unhold();
-      callState.held = false;
-    } else {
-      if (typeof leg.hold === 'function') leg.hold();
-      callState.held = true;
-    }
-  } catch (e) {
+  var wantHeld = !callState.held;
+  var hfn = wantHeld ? leg.hold : leg.unhold;
+  if (typeof hfn !== 'function') {
+    if (typeof toast === 'function') toast('Hold unavailable on this call leg — call state unchanged.');
+    return;
+  }
+  try { hfn.call(leg); } catch (e) {
     if (typeof toast === 'function') toast('Hold failed: ' + (e && e.message ? e.message : e));
     return;
   }
+  callState.held = wantHeld;
   __holdRefreshButtons();
+  if (typeof __syncCallControlBar === 'function') __syncCallControlBar('');
 }
 function initMuteHoldToggle() {
   __muteRefreshButtons();
@@ -8208,15 +8344,19 @@ function stopCallPolling() {
    thread's Call button opens the dialer pod pre-filled (HighLevel);
    the pod's Call button is what places the call. */
 function setCallButtons(disabled, active) {
-  [['callBtn', '📞 Call', false], ['dialCallBtn', '📞 Call', true]].forEach(function (triple) {
+  /* Dec 21, 2026 — control bar: the pod CALL button stays CALL.
+     HANG UP beside it is the one hang-up in the bar; flipping CALL
+     to a second red End call was the confusing duplicate. The
+     thread-head callBtn still flips (it is the only hang-up there
+     when the pod is closed). refreshDialButtons owns dialCallBtn
+     disabled state (off while a call is live/dialing). */
+  [['callBtn', '📞 Call', false], ['dialCallBtn', '📞 CALL', true]].forEach(function (triple) {
     var b = document.getElementById(triple[0]);
     if (!b) return;
     b.disabled = disabled;
-    b.textContent = active ? 'End call' : triple[1];
-    // An active call's buttons are hang-ups: red, like HighLevel.
-    // (dialCallBtn starts primary; callBtn never was.)
-    if (active) { b.classList.add('danger'); if (triple[2]) b.classList.remove('primary'); }
-    else { b.classList.remove('danger'); if (triple[2]) b.classList.add('primary'); }
+    b.textContent = (active && !triple[2]) ? 'End call' : triple[1];
+    if (active && !triple[2]) b.classList.add('danger');
+    else b.classList.remove('danger');
   });
   // Dec 4, 2026 — standalone dialer: the `disabled` param no longer
   // owns the final disabled state. refreshDialButtons() recomputes
@@ -8283,15 +8423,15 @@ function refreshDialButtons() {
   }
   if (db) {
     var ready = !active && !dialing && validTarget && hasFrom && !targetSealed;
-    db.disabled = active ? false : !ready;
+    db.disabled = active || dialing ? true : !ready;
     if (db.classList && db.classList.toggle) {
       db.classList.toggle('dnd-call-off', targetSealed);
       db.classList.toggle('dial-ready', ready);
-      db.classList.toggle('dial-dim', !ready && !active);
+      db.classList.toggle('dial-dim', !ready);
     }
     if (targetSealed) { if (db.setAttribute) db.setAttribute('aria-disabled', 'true'); }
     else if (db.removeAttribute) db.removeAttribute('aria-disabled');
-    db.title = active ? 'End call'
+    db.title = active ? 'Call in progress — use HANG UP to end it'
       : targetSealed ? 'DND is enabled for Calls & Voicemails for this number'
       : !validTarget ? 'Type a 10-digit number to call'
       : !hasFrom ? 'Pick a Calling-From number first'
@@ -8754,8 +8894,11 @@ async function onCallClick() {
     renderDialPod();
     var input = document.getElementById('dialNumber');
     if (input) {
-      if (t && !input.value.trim()) { input.value = fmtPhone(t.phone) || t.phone; input.focus(); input.select(); }
-      else { input.focus(); }
+      var prefilled = false;
+      if (t && !input.value.trim()) { input.value = fmtPhone(t.phone) || t.phone; prefilled = true; }
+      /* No autofocus on touch pointers (keyboard over the pod);
+         prefill above still lands, tap-to-type still works. */
+      if (dialerAutofocusOk()) { input.focus(); if (prefilled) input.select(); }
       refreshDialButtons();
     }
     setDialKeypad(true);
