@@ -15,6 +15,16 @@
   function fmtNum(p) { var d = digits(p); return d.length === 10 ? '(' + d.slice(0,3) + ') ' + d.slice(3,6) + '-' + d.slice(6) : String(p || ''); }
   function callLive() { var b = document.getElementById('callBox'); return !!(b && !b.hidden); }
   elite.callLive = callLive; elite.fmtNum = fmtNum;
+  /* Dec 21, 2026 — mobile single-line: no autofocus on touch
+     (coarse) pointers, so opening the dialer does not pop the phone
+     keyboard over SAY THIS / Call / keypad. Fine pointers keep
+     desktop autofocus; tapping the number field still focuses it.
+     Any matchMedia failure defaults to autofocus (old behavior). */
+  function autofocusOk() {
+    try { return !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); }
+    catch (e) { return true; }
+  }
+  elite.autofocusOk = autofocusOk;
 
   function recommend(notes) {
     var t = String(notes || '').toLowerCase();
@@ -85,6 +95,11 @@
     if (host.classList && host.classList.toggle) host.classList.toggle('es-collapsed', !elite.expanded);
     var pod = document.getElementById('dialerPod');
     var keepScroll = pod ? pod.scrollTop : 0;
+    /* Dec 21, 2026: the 4s re-render replaced innerHTML and reset
+       .es-scroll to the top — anything Troy scrolled to in the
+       details jumped away under his cursor. Preserve it. */
+    var oldScroll = host.querySelector ? host.querySelector('.es-scroll') : null;
+    var keepEsScroll = oldScroll ? oldScroll.scrollTop : 0;
     host.innerHTML =
       '<div class="es-head"><strong>⚡ Elite Single-Line</strong><span class="es-status">' + esc(status) + (dur ? ' · ' + esc(dur) : '') + '</span>' +
       '<button type="button" class="es-toggle" data-es="toggle" aria-expanded="' + (elite.expanded ? 'true' : 'false') + '">' + (elite.expanded ? 'Hide details ▴' : 'Seller details ▾') + '</button></div>' +
@@ -107,15 +122,14 @@
       (rec ? '<div class="es-rec">AI recommends <strong>' + esc(rec) + '</strong> from your notes — you file it below.</div>'
            : '<p class="es-note">Disposition recommendation appears from call notes — no notes, no guess.</p>') +
       '<div class="es-btns">' +
-      '<button type="button" data-es="prev">⏮ Prev lead</button><button type="button" data-es="next">Next lead ⏭</button>' +
-      '<button type="button" data-es="mute">' + (elite.muted ? '🔇 Unmute' : '🎙 Mute') + '</button>' +
-      '<button type="button" data-es="hold">' + (elite.held ? '▶ Unhold' : '⏸ Hold') + '</button>' +
-      '<button type="button" data-es="speaker">' + (elite.speaker ? '🔊 Speaker on' : '🔊 Speaker') + '</button></div></section>' +
+      '<button type="button" data-es="prev">⏮ Prev lead</button><button type="button" data-es="next">Next lead ⏭</button></div>' +
+      '<p class="es-note">CALL / MUTE / HOLD / HANG UP: the one control bar under the number — always visible, never in these details. Speaker is in the audio row (Dec 21, 2026).</p></section>' +
       '<section><h4>Session analytics (real)</h4>' +
       fact('Calls started', String(elite.calls)) + fact('Connected', String(elite.connects)) +
       fact('Dispositions filed', String(Object.keys(elite.dispositions).reduce(function (a, k) { return a + elite.dispositions[k]; }, 0))) +
       '<p class="es-note">Counts only real call events on this page this session. No simulated analytics.</p></section></div></div>';
     if (pod && keepScroll) pod.scrollTop = keepScroll;
+    if (keepEsScroll && host.querySelector) { var ns = host.querySelector('.es-scroll'); if (ns) ns.scrollTop = keepEsScroll; }
   }
   elite.render = render;
 
@@ -128,8 +142,8 @@
       if (act === 'toggle') elite.expanded = !elite.expanded;
       else if (act === 'prev') stepLead(-1);
       else if (act === 'next') stepLead(1);
-      else if (act === 'mute') { if (callLive()) { clickId('callBoxMuteBtn'); var mb = document.getElementById('callBoxMuteBtn'); elite.muted = !!(mb && /Muted/.test(mb.textContent || '')); } }
-      else if (act === 'hold') { if (callLive()) { clickId('callBoxHoldBtn'); var hb = document.getElementById('callBoxHoldBtn'); elite.held = !!(hb && /Resume/.test(hb.textContent || '')); } }
+      else if (act === 'mute') { if (callLive()) { clickId('callBoxMuteBtn'); var mb = document.getElementById('callBoxMuteBtn'); elite.muted = !!(mb && /MUTED|Muted/.test(mb.textContent || '')); } }
+      else if (act === 'hold') { if (callLive()) { clickId('callBoxHoldBtn'); var hb = document.getElementById('callBoxHoldBtn'); elite.held = !!(hb && /RESUME|Resume/.test(hb.textContent || '')); } }
       else if (act === 'speaker') { if (callLive()) { clickId('callBoxSpeakerBtn'); var sb2 = document.getElementById('callBoxSpeakerBtn'); elite.speaker = !!(sb2 && /Speaker on/.test(sb2.textContent || '')); } }
       render(); return;
     }
@@ -181,6 +195,7 @@
       var live = !!(box && !box.hidden);
       var pd = document.getElementById('dialerPod');
       if (pd) pd.classList.toggle('es-call-live', live);
+      if (typeof window.__syncCallControlBar === 'function') window.__syncCallControlBar('');
       if (live && !elite._wasConnected) { elite._wasConnected = true; elite.connects++; pinTop(); return; }
       if (!live && elite._wasConnected) { elite._wasConnected = false; elite.muted = false; elite.held = false; if (pd) pd.classList.remove('es-keypad-open'); }
       if (tick % 4 !== 0) return;
