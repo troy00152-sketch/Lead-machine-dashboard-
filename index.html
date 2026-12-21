@@ -40,7 +40,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-21.final-elite-r20-hangup-wrap';
+window.CC_BUILD_STAMP = '2026-12-21.final-elite-r21-hangup-wrap';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -932,7 +932,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-21.final-elite-r20-hangup-wrap</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-21.final-elite-r21-hangup-wrap</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -6600,8 +6600,10 @@ function bbPrefillFromLead(l){
   if(l.city) document.getElementById('bbCity').value = l.city;
   if(l.state) document.getElementById('bbState').value = l.state;
   if(l.zip) document.getElementById('bbZip').value = l.zip;
-  document.getElementById('bbPrice').value = l.askingPrice || l.mao || l.value || l.estimatedValue || '';
-  document.getElementById('bbArv').value = l.estimatedValue || l.value || '';
+  /* Containment (Area2): MAO/estimate/value never prefill asking or
+     ARV — asking is Troy's price, ARV only when server-approved. */
+  document.getElementById('bbPrice').value = l.askingPrice || '';
+  document.getElementById('bbArv').value = (l.arv != null && typeof leadValuationApproved === 'function' && leadValuationApproved(l, l.arv)) ? l.arv : '';
   document.getElementById('bbFee').value = '';
   document.getElementById('bbBeds').value = l.bedrooms || '';
   document.getElementById('bbBaths').value = l.bathrooms || '';
@@ -15462,7 +15464,10 @@ function printDealSheet(){
     ['Status', l.status || '—'],
     ['Distress Signal', l.distressSignal || '—'],
     ['Motivation Score', ws.score + ' · ' + ws.label],
-    [ccIsLotLead(l) ? 'Lot value' : 'Property Value (est.)', (l.lotValue || l.value || l.arv || l.estimatedValue) ? fmtMoney(Number(l.lotValue || l.value || l.arv || l.estimatedValue)) : '—'],
+    /* Containment (Area2): unapproved arv/value never relabelled as
+       property value on the printed sheet; estimate stays estimate,
+       arv prints only when server-approved for this lead. */
+    [ccIsLotLead(l) ? 'Lot value' : 'Property Value (est.)', (ccIsLotLead(l) ? l.lotValue : (l.estimatedValue != null ? l.estimatedValue : ((l.arv != null && typeof leadValuationApproved === 'function' && leadValuationApproved(l, l.arv)) ? l.arv : null))) ? fmtMoney(Number(ccIsLotLead(l) ? l.lotValue : (l.estimatedValue != null ? l.estimatedValue : l.arv))) : '—'],
     ['Repairs', ccIsLotLead(l) ? fmtMoney(0) : fmtMoney(Number(l.repairs) || 0)],
     ['MAO (ceiling)', ml.mao ? fmtMoney(ml.mao) : '—'],
     ['LAO (opening offer)', ml.lao ? fmtMoney(ml.lao) : '—']

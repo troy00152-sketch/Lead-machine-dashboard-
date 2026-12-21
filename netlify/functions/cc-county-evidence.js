@@ -72,7 +72,7 @@ function evidenceCacheKey(query) {
   const city = norm(q.city), state = String(q.state || '').toLowerCase().trim();
   const zip = String(q.zip || '').replace(/\D/g, '').slice(0, 5);
   const county = norm(String(q.county || '').replace(/\bcounty\b/i, ''));
-  return 'ev5-county11:' + [street, city, state, zip || 'nozip', county || 'nocounty'].join('-');
+  return 'ev6-enrich-priority:' + [street, city, state, zip || 'nozip', county || 'nocounty'].join('-'); /* Dec21: orphan sets enriched under arbitrary cap order */
 }
 async function fetchJson(url, opts, fetchFn, timeoutMs) {
   const f = fetchFn || fetch;
@@ -886,6 +886,27 @@ function stampSameRecord(records, source) {
    are never inferred from sqft/rooms/fixtures; lot area is never
    living area; zero-coded baths on a dwelling = missing + conflict. */
 function stripTags(h) { return String(h || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' '); }
+/* Dec21 Area1: CAMA fetch caps (Duval/Jefferson 16, Marion 10) were
+   spent in distance-only or arbitrary record order, so recent sales
+   that could meet exact3 (<=12mo, <=1mi) stayed spec-less/screen-only
+   while old sales got beds/baths. Spend the same cap on the sales
+   most likely to qualify first. Ordering only — no gate, formula,
+   threshold, or fact changes; unenriched sales remain Screen. */
+function enrichPriority(a, nowMs) {
+  const now = nowMs || Date.now();
+  const t = a && a.date ? Date.parse(a.date) : NaN;
+  const ageMo = isFinite(t) ? (now - t) / (30.44 * 864e5) : 999;
+  const d = a && a.distance != null && isFinite(Number(a.distance)) ? Number(a.distance) : 99;
+  return [ageMo <= 12 ? 0 : ageMo <= 24 ? 1 : 2, d <= 1 ? 0 : d <= 2 ? 1 : 2,
+    isFinite(t) ? -t : 0, d];
+}
+function prioritizeEnrichCandidates(pairs, cap, nowMs) {
+  return pairs.slice().sort((x, y) => {
+    const px = enrichPriority(x[0], nowMs), py = enrichPriority(y[0], nowMs);
+    for (let i = 0; i < px.length; i++) if (px[i] !== py[i]) return px[i] - py[i];
+    return anchorTie(x[0], y[0]);
+  }).slice(0, cap);
+}
 /* Duval PAO detail by RE#: beds/baths/heated sqft/year/type/subdiv.
    Daily-updated official record; server-rendered HTML, no auth. */
 function parseDuvalPao(html, apn) {
@@ -904,8 +925,8 @@ function parseDuvalPao(html, apn) {
 }
 async function duvalPaoEnrich(records, fetchFn) {
   const out = records.slice();
-  const idx = out.map((r, i) => [r, i]).filter(([r]) => String(r.apn || '').replace(/[^0-9]/g, '').length >= 6)
-    .sort((a, b) => ((a[0].distance == null ? 99 : a[0].distance) - (b[0].distance == null ? 99 : b[0].distance)) || anchorTie(a[0], b[0])).slice(0, 16);
+  const idx = prioritizeEnrichCandidates(out.map((r, i) => [r, i])
+    .filter(([r]) => String(r.apn || '').replace(/[^0-9]/g, '').length >= 6), 16);
   for (let i = 0; i < idx.length; i += 16) {
     await Promise.all(idx.slice(i, i + 16).map(async ([r, j]) => {
       const re = String(r.apn).replace(/[^0-9]/g, '');
@@ -921,7 +942,7 @@ async function duvalPaoEnrich(records, fetchFn) {
    CAMA (2026 current); GIS layer itself has no bed/bath. */
 async function jeffersonCaptureEnrich(records, fetchFn) {
   const out = records.slice();
-  const idx = out.map((r, i) => [r, i]).filter(([r]) => r.apn).slice(0, 16);
+  const idx = prioritizeEnrichCandidates(out.map((r, i) => [r, i]).filter(([r]) => r.apn), 16);
   await Promise.all(idx.map(async ([r, j]) => {
     const d = await fetchJson('https://jeffersonexpress.capturecama.com/GetBldgDetail',
       { method: 'POST', headers: { 'Content-Type': 'application/json', 'Referring-Page': 'https://eringcapture.jccal.org/propsearch' },
@@ -982,8 +1003,9 @@ async function marionPrcEnrich(records, q, fetchFn) {
     const m = enrich.matchParcel(r, parcels, { state: 'IN', county: 'Marion', city: q.city, zip: q.zip });
     if (m.parcel && m.parcel.parcel7 && !/vacant/i.test(String(m.parcel.propertyType || r.propertyType || ''))) jobs.push([r, j, m]);
   });
-  for (let i = 0; i < Math.min(jobs.length, 10); i += 10) {
-    await Promise.all(jobs.slice(i, i + 10).map(async ([r, j, m]) => {
+  const prioritizedJobs = prioritizeEnrichCandidates(jobs, 10);
+  for (let i = 0; i < prioritizedJobs.length; i += 10) {
+    await Promise.all(prioritizedJobs.slice(i, i + 10).map(async ([r, j, m]) => {
       const buf = await fetchBuffer('https://maps.indy.gov/AssessorPropertyCards.Reports.Service/Service.svc/PropertyCard/' + m.parcel.parcel7, fetchFn, 9000);
       const prc = buf ? parseMarionPrc(buf, r.apn, m.parcel.parcel7) : null;
       const parcel = Object.assign({}, m.parcel, prc || {});
@@ -1104,8 +1126,8 @@ async function evidenceForUncached(query, fetchFn) {
   else if (st === 'AL') r = await alEvidence(q, fetchFn);
   else if (st === 'OH' && /columbus|franklin/i.test(String(q.city || '') + ' ' + String(q.county || ''))) r = await franklinOhEvidence(q, fetchFn);
   else if (st === 'TN' && /nashville|davidson/i.test(String(q.city||'')+' '+String(q.county||''))) r = await stateGisEvidence(st, q, fetchFn, COUNTY_GIS['tn-davidson']);
-  else if (st === 'OH' && /cleveland|cuyahoga|garfield heights|lakewood|euclid|parma/i.test(String(q.city||'')+' '+String(q.county||'')) || /^441/.test(String(q.zip||''))) r = await stateGisEvidence(st, q, fetchFn, COUNTY_GIS['oh-cuyahoga']);
-  else if (st === 'OH' && /cincinnati|hamilton/i.test(String(q.city||'')+' '+String(q.county||'')) || /^452/.test(String(q.zip||''))) r = await stateGisEvidence(st, q, fetchFn, COUNTY_GIS['oh-hamilton']);
+  else if (st === 'OH' && (/cleveland|cuyahoga|garfield heights|lakewood|euclid|parma/i.test(String(q.city||'')+' '+String(q.county||'')) || /^441/.test(String(q.zip||'')))) r = await stateGisEvidence(st, q, fetchFn, COUNTY_GIS['oh-cuyahoga']); /* Dec21: ZIP alone hijacked non-OH addresses (precedence) */
+  else if (st === 'OH' && (/cincinnati|hamilton/i.test(String(q.city||'')+' '+String(q.county||'')) || /^452/.test(String(q.zip||'')))) r = await stateGisEvidence(st, q, fetchFn, COUNTY_GIS['oh-hamilton']);
   else if (st === 'CA' && /los angeles|pasadena|long beach|glendale|burbank|inglewood|torrance|pomona|palmdale|lancaster/i.test(String(q.city||'')+' '+String(q.county||''))) r = await stateGisEvidence(st, q, fetchFn, COUNTY_GIS['ca-losangeles']);
   else if (st === 'GA' && /decatur|dekalb|stone mountain|lithonia|doraville|chamblee/i.test(String(q.city||'')+' '+String(q.county||''))) r = await stateGisEvidence(st, q, fetchFn, COUNTY_GIS['ga-dekalb']);
   else if (st === 'GA' && /atlanta|fulton|sandy springs|roswell|alpharetta|college park|east point/i.test(String(q.city||'')+' '+String(q.county||''))) r = await stateGisEvidence(st, q, fetchFn, COUNTY_GIS['ga-fulton']);
@@ -1136,4 +1158,4 @@ exports.handler = async (event) => {
   catch (e) { return json(200, { found: false, adapter: 'screen', anchors: [], verifiedAnchorCount: 0,
     status: 'Screen — county evidence lookup failed (' + e.message + '), nothing invented' }); }
 };
-module.exports = { evidenceFor, evidenceCacheKey, anchorTie, verifyAnchor, finalizeAnchors, parseAddress, ADAPTERS, STATES, STATE_GIS, STATE_SCREEN, NON_DISCLOSURE, parseSaleDate, enrichEvidence, flEnrich, inEnrich, pittEnrich, stampSameRecord, parseDuvalPao, duvalPaoEnrich, jeffersonCaptureEnrich, parseMarionPrc, marionPrcEnrich, franklinOhEvidence, COUNTY_GIS, stateGisEvidence, handler: exports.handler };
+module.exports = { evidenceFor, evidenceCacheKey, anchorTie, verifyAnchor, finalizeAnchors, parseAddress, ADAPTERS, STATES, STATE_GIS, STATE_SCREEN, NON_DISCLOSURE, parseSaleDate, enrichEvidence, flEnrich, inEnrich, pittEnrich, stampSameRecord, parseDuvalPao, duvalPaoEnrich, jeffersonCaptureEnrich, parseMarionPrc, marionPrcEnrich, franklinOhEvidence, COUNTY_GIS, stateGisEvidence, prioritizeEnrichCandidates, handler: exports.handler };

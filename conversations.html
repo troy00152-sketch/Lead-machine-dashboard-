@@ -994,9 +994,22 @@
   #dialerPod #callControlStatus{font-size:14px;font-weight:900;letter-spacing:.02em;color:#a7f3d0;margin:0 2px 7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #dialerPod #callControlBar.ccb-live #callControlStatus{color:#fde68a}
   #dialerPod #callControlBar.ccb-muted #callControlStatus{color:#fda4af}
+  /* r21 HANG UP wrap root cause (r20 min-width:0 could not fix it):
+     legacy dial-bar rules from when CALL lived in the dial-bar grid
+     still match it inside this bar — mobile
+     #dialerPod #dialCallBtn{grid-column:span 2} made CALL span
+     cols 1-2 of this 4-col grid, pushing HANG UP to row 2; and the
+     legacy 2-ID #dialerPod #callBox{End,Mute,Hold}Btn rules
+     (flex:1 1 40%,font-size:15px,padding:10px 6px,min-height:52px)
+     outranked .ccb-btns .btn (1 ID + 2 classes), so the mobile
+     13px/12px label + 60px touch rules never computed. Bar-scoped
+     selector below is 2 IDs + 2 classes: it beats both legacy
+     rules and resets grid-column/flex; the mobile variants carry
+     the same specificity so they win in turn. Speaker (audio row,
+     outside the bar) keeps the legacy rules untouched. */
   #dialerPod .ccb-btns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-  #dialerPod .ccb-btns .btn{min-height:56px;min-width:0;width:100%;box-sizing:border-box;overflow:hidden;padding:10px 4px;font-size:15px;font-weight:900;letter-spacing:.03em;white-space:nowrap;cursor:pointer;border-radius:13px;border:2px solid transparent;color:#fff}
-  #dialerPod #callControlBar #dialCallBtn{min-width:0}
+  #dialerPod #callControlBar .ccb-btns .btn{grid-column:auto;flex:none;min-height:56px;min-width:0;width:100%;max-width:100%;box-sizing:border-box;overflow:hidden;padding:10px 4px;font-size:15px;font-weight:900;letter-spacing:.03em;line-height:1.15;white-space:nowrap;cursor:pointer;border-radius:13px;border:2px solid transparent;color:#fff}
+  #dialerPod #callControlBar #dialCallBtn{grid-column:auto;min-width:0}
   #dialerPod #dialCallBtn.ccb-call{background:linear-gradient(135deg,#16c784,#65a30d);border-color:#4ade80}
   #dialerPod #callBoxMuteBtn{background:linear-gradient(135deg,#2563eb,#1d4ed8);border-color:#60a5fa}
   #dialerPod #callBoxMuteBtn.muted-on{background:linear-gradient(135deg,#f59e0b,#dc2626);border-color:#fbbf24;box-shadow:0 0 16px rgba(245,158,11,.75)}
@@ -1012,14 +1025,18 @@
   #dialerPod #callBoxSpeakerBtn{min-height:44px;font-weight:800}
   #dialerPod #callBoxSpeakerBtn.spk-on{background:rgba(22,199,132,.35);border-color:#4ade80;color:#ecfdf5}
   @media (max-width:720px){
-    #dialerPod #callControlBar{padding:7px;margin-top:7px}
-    #dialerPod .ccb-btns{gap:6px}
-    #dialerPod .ccb-btns .btn{min-height:60px;font-size:13px;padding:10px 2px}
+    #dialerPod #callControlBar{padding:6px;margin-top:7px}
+    /* HANG UP (icon + 7 glyphs) and RESUME are the long labels:
+       their tracks get the extra width, CALL the least, so every
+       label fits its track at 360-430px with no clip (see
+       cc-call-control-bar-r19-test.js width model). */
+    #dialerPod .ccb-btns{grid-template-columns:minmax(0,.92fr) minmax(0,1fr) minmax(0,1.08fr) minmax(0,1.24fr);gap:6px}
+    #dialerPod #callControlBar .ccb-btns .btn{min-height:60px;font-size:13px;padding:10px 2px}
     #dialerPod #callControlStatus{font-size:13px}
   }
   @media (max-width:430px){
-    #dialerPod .ccb-btns{gap:5px}
-    #dialerPod .ccb-btns .btn{font-size:12px;letter-spacing:0;padding:10px 1px}
+    #dialerPod .ccb-btns{gap:4px}
+    #dialerPod #callControlBar .ccb-btns .btn{font-size:11px;letter-spacing:0;padding:10px 1px}
   }
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
@@ -6639,7 +6656,13 @@ function showCallBox(title) {
   document.getElementById('callBoxSub').textContent = callBoxSub();
   // The End call button only shows while a call is live — after the
   // call ends the box stays up with the final result and no button.
-  __syncCallControlBar(title);
+  // Dec 21, 2026 — status sync must NEVER throw into a call path:
+  // showCallBox('Dialing…') runs inside the dial try/catch before
+  // ringback/poll, and showCallBox(finalText) runs in finishCallUI
+  // before dispositions/reload, so a sync throw would report a
+  // placed call as failed / skip post-call filing. Guarded exactly
+  // like refreshDialButtons (the other callers already guard).
+  if (typeof __syncCallControlBar === 'function') { try { __syncCallControlBar(title); } catch (e) {} }
 }
 function setCallBoxDur(txt) {
   var d = document.getElementById('callBoxDur');
@@ -6649,7 +6672,8 @@ function hideCallBox() {
   var box = document.getElementById('callBox');
   if (box) box.hidden = true;
   setCallBoxDur('');
-  __syncCallControlBar('');
+  // Same never-throw-into-a-call-path guard as showCallBox above.
+  if (typeof __syncCallControlBar === 'function') { try { __syncCallControlBar(''); } catch (e) {} }
 }
 /* Dec 21, 2026 — control-bar status: one obvious line synced from the
    same callState the buttons act on. Live = callState.active or the
@@ -6661,15 +6685,20 @@ function __syncCallControlBar(title) {
   if (!bar || !st) return;
   var box = document.getElementById('callBox');
   var t = title || (box && !box.hidden ? (document.getElementById('callBoxTitle') || {}).textContent : '') || '';
-  var live = !!(typeof callState !== 'undefined' && callState && (callState.active || callState.dialing || callState.outgoingPending));
+  // One typeof-safe snapshot: the muted/held reads below must not
+  // dereference an undefined callState after the live check guarded
+  // it (a live title alone sets live=true). Elite tick calls this
+  // every second; a throw there would block its render tick.
+  var cs = (typeof callState !== 'undefined' && callState) ? callState : {};
+  var live = !!(cs.active || cs.dialing || cs.outgoingPending);
   if (!live && t && !/ended|missed|voicemail|failed/i.test(t)) live = true;
   if (bar.classList && bar.classList.toggle) {
     bar.classList.toggle('ccb-live', live);
-    bar.classList.toggle('ccb-muted', !!(live && callState.muted));
+    bar.classList.toggle('ccb-muted', !!(live && cs.muted));
   }
   var dur = (document.getElementById('callBoxDur') || {}).textContent || '';
   st.textContent = live
-    ? ('● ' + (t || 'On call') + (dur ? ' · ' + dur : '') + (callState.muted ? ' · 🔇 MUTED' : '') + (callState.held ? ' · ⏸ ON HOLD' : ''))
+    ? ('● ' + (t || 'On call') + (dur ? ' · ' + dur : '') + (cs.muted ? ' · 🔇 MUTED' : '') + (cs.held ? ' · ⏸ ON HOLD' : ''))
     : (t ? ('○ ' + t) : '● Ready — no call');
 }
 function startCallDurTimer() {
@@ -8375,7 +8404,8 @@ function setCallButtons(disabled, active) {
    whatever is typed. Neither button is thread-gated anymore. The pod
    Call enables when the box holds a dialable number (7+ digits);
    while a dial is in flight both stay off so a double-tap cannot
-   double-dial; while a call is live both read End call and stay on. */
+   double-dial; while a call is live the header reads End call and
+   stays on, pod CALL stays CALL (off), HANG UP ends it (Dec 21). */
 function dialDigits() {
   var el = document.getElementById('dialNumber');
   return el ? String(el.value || '').replace(/\D/g, '') : '';
@@ -8398,6 +8428,37 @@ function dialFromDigits() {
   var sel = document.getElementById('dialFrom');
   return dialTargetDigitsOf(sel && sel.value);
 }
+/* Dec 21, 2026 — DND End-call trap fix: CALL and HANG UP are
+   different controls. The DND/seal blocks placing a CALL; it must
+   never disable ending a call that is already live (active,
+   dialing, outgoing-pending, or an inbound/agent leg ringing).
+   Live is read from callState alone — DND, mute, and hold state
+   are never consulted here. */
+function __callIsLive() {
+  return !!(typeof callState !== 'undefined' && callState &&
+    (callState.active || callState.dialing || callState.outgoingPending ||
+     callState.inboundCall || callState.agentCall));
+}
+/* Force every End/Hang-Up (and mute/hold) surface enabled while a
+   call is live, whatever any DND/seal render did to it. The pod
+   CALL button is deliberately NOT in this list: it stays CALL,
+   disabled live so a second call cannot be placed; HANG UP beside
+   it is the pod hang-up. */
+function __refreshHangupButtons(live) {
+  if (!live) return;
+  ['callBoxEndBtn', 'inboundEndBtn', 'callBoxMuteBtn', 'inboundMuteBtn',
+   'callBoxHoldBtn', 'inboundHoldBtn'].forEach(function (id) {
+    var b = document.getElementById(id);
+    if (!b) return;
+    b.disabled = false;
+    if (b.removeAttribute) b.removeAttribute('aria-disabled');
+    if (b.classList && b.classList.toggle) {
+      b.classList.toggle('dnd-call-off', false);
+      b.classList.toggle('dial-dim', false);
+    }
+    if (id === 'inboundEndBtn' && b.classList && b.classList.remove) b.classList.remove('hidden');
+  });
+}
 /* Dec 19, 2026 — Troy: manual number not in the system, Call greyed
    out, could not see where to type. The open thread's DND seal only
    seals THAT contact's number: a different typed/keypad number must
@@ -8408,27 +8469,42 @@ function refreshDialButtons() {
   var db = document.getElementById('dialCallBtn');
   var dialing = !!callState.dialing;
   var active = !!callState.active;
-  var sealed = callDndOn() && !active;
+  var live = __callIsLive();
+  /* Seal blocks CALL only when no call is live. The moment a call
+     is live the header button IS End call, so the seal must not
+     disable/grey it — even if DND is switched on mid-call. */
+  var sealed = callDndOn() && !live;
   var target = dialTargetDigits();
   var targetSealed = sealed && !!target && target === dialTargetDigitsOf(state.selectedThread && state.selectedThread.phone);
   var validTarget = target.length === 10;
   var hasFrom = dialFromDigits().length === 10;
   var note = document.getElementById('dialFromNote');
   if (note) {
-    var showNote = !active && !hasFrom;
+    var showNote = !live && !hasFrom;
     note.hidden = !showNote;
     if (showNote) note.textContent = '⚠️ Calling-From number required — pick one above before calling.';
   }
   if (cb) {
-    if (cb.classList && cb.classList.toggle) cb.classList.toggle('dnd-call-off', sealed);
+    if (cb.classList && cb.classList.toggle) {
+      cb.classList.toggle('dnd-call-off', sealed);
+      cb.classList.toggle('danger', live);
+    }
     if (sealed) { if (cb.setAttribute) cb.setAttribute('aria-disabled', 'true'); cb.title = 'DND is enabled for Calls & Voicemails'; }
     else if (cb.removeAttribute) cb.removeAttribute('aria-disabled');
-    cb.disabled = dialing || sealed;
-    if (!sealed && state.selectedThread) cb.title = 'Call ' + fmtPhone(state.selectedThread.phone);
+    /* Live: End call, always enabled (dialing included — cancelling
+       a dial must work). Idle + sealed: CALL blocked. */
+    cb.disabled = sealed;
+    if (live) { cb.textContent = 'End call'; cb.title = 'End call — hang up both legs'; }
+    else {
+      if (cb.textContent === 'End call') cb.textContent = '📞 Call';
+      if (!sealed && state.selectedThread) cb.title = 'Call ' + fmtPhone(state.selectedThread.phone);
+    }
   }
   if (db) {
-    var ready = !active && !dialing && validTarget && hasFrom && !targetSealed;
-    db.disabled = active || dialing ? true : !ready;
+    var ready = !live && validTarget && hasFrom && !targetSealed;
+    /* Pod CALL never places a second call while one is live; the
+       HANG UP button beside it (forced on below) ends the call. */
+    db.disabled = live ? true : !ready;
     if (db.classList && db.classList.toggle) {
       db.classList.toggle('dnd-call-off', targetSealed);
       db.classList.toggle('dial-ready', ready);
@@ -8436,12 +8512,17 @@ function refreshDialButtons() {
     }
     if (targetSealed) { if (db.setAttribute) db.setAttribute('aria-disabled', 'true'); }
     else if (db.removeAttribute) db.removeAttribute('aria-disabled');
-    db.title = active ? 'Call in progress — use HANG UP to end it'
+    db.title = live ? 'Call in progress — use HANG UP to end it'
       : targetSealed ? 'DND is enabled for Calls & Voicemails for this number'
       : !validTarget ? 'Type a 10-digit number to call'
       : !hasFrom ? 'Pick a Calling-From number first'
       : 'Call ' + fmtPhone(target);
   }
+  /* Every refresh re-asserts the hang-up surfaces, so a DND/seal
+     render mid-call (setDnd, thread switch, header re-render) can
+     never leave Troy without a working End/Hang Up. */
+  __refreshHangupButtons(live);
+  if (typeof __syncCallControlBar === 'function') { try { __syncCallControlBar(''); } catch (e) {} }
 }
 function finishCallUI(kind) {
   try { if (typeof clearInterval === 'function' && __reattachTimer) { clearInterval(__reattachTimer); __reattachTimer = null; } } catch (e) {}
@@ -8656,7 +8737,21 @@ function pollCallStatus() {
     } finally { inFlight = false; }
   }, delay);
 }
+/* Dec 21, 2026 — double-click / multi-surface End: header End,
+   pod HANG UP, and banner End all funnel here. The first tap wins;
+   repeats while a hang-up is in flight are no-ops (one leg hangup,
+   one server hangup, one finishCallUI). The epoch also tells a
+   startCall still in its setup awaits that Troy cancelled, so it
+   must not resurrect the call when its POST returns. The guard
+   always releases in finally — it can never become a hang-up trap
+   for the NEXT call. */
+var __endCallInFlight = false;
+var __endCallEpoch = 0;
 async function endCurrentCall() {
+  if (__endCallInFlight) return;
+  __endCallInFlight = true;
+  __endCallEpoch++;
+  try {
   // Kill the answer watch FIRST: a pending 2.5s check must not
   // re-dial a call Troy just ended.
   __inboundAnswerWatch = null;
@@ -8700,6 +8795,7 @@ async function endCurrentCall() {
     } catch (e) { /* label falls back to Missed call */ }
   }
   finishCallUI('ended');
+  } finally { __endCallInFlight = false; }
 }
 /* ---------- live script panel (Dec 5, 2026 — Troy: line-for-line) ----
    Same panel as the triple-line dialer (cc-script-panel.js). Mounts
@@ -8820,6 +8916,8 @@ async function startCall(phone, from) {
   var qhOk = await quietHoursCheck(t.market || state.market || 'carolina', (t.name ? t.name + ' · ' : '') + (fmtPhone(phone) || phone));
   if (!qhOk) { if (btn) btn.dataset.state = 'on'; return; }
   callState.dialing = true;
+  var __dialEpoch = __endCallEpoch;
+  var __dialCancelled = function () { return __endCallEpoch !== __dialEpoch; };
   setCallButtons(true, false);
   setCallStatus('Calling…');
   try {
@@ -8830,8 +8928,10 @@ async function startCall(phone, from) {
     // before the seller is dialed.
     delete __ringbackDone['__pending__'];
     await __requireMic();
+    if (__dialCancelled()) return; /* Troy hit End during setup */
     setCallStatus('Connecting audio…');
     await __freshRtcForDial(cfg);
+    if (__dialCancelled()) return;
     try { await Promise.race([sendPresenceHeartbeat(), new Promise(function (r) { setTimeout(r, 1500); })]); } catch (e) {}
     setAudioStatus('🟢 Audio connected — answered sellers will ring in here.', true);
     // Flag BEFORE the start call: the server creates the agent leg
@@ -8857,6 +8957,15 @@ async function startCall(phone, from) {
     } catch (e) { /* identity hint only — never blocks a dial */ }
     __callStartedAt = Date.now();
     var data = await callApi('', body);
+    if (__dialCancelled()) {
+      /* End was hit while the start POST was in flight: hang the
+         just-created leg up server-side, never go live. */
+      callState.outgoingPending = false;
+      callState.dialing = false;
+      if (data && data.callId) { try { await callApi('', { action: 'hangup', callId: data.callId }); } catch (e) {} }
+      setCallButtons(false, false);
+      return;
+    }
     callState.callId = data.callId;
     __bindRingbackCallId(data.callId);
     callState.active = true;
@@ -8873,11 +8982,11 @@ async function startCall(phone, from) {
     __callStartedAt = 0;
     setCallButtons(false, false);
     setCallStatus('');
-    toast('Call failed: ' + (e && e.message ? e.message : e));
+    if (!__dialCancelled()) toast('Call failed: ' + (e && e.message ? e.message : e));
   }
 }
 async function onCallClick() {
-  if (callState.active) { await endCurrentCall(); return; }
+  if (__callIsLive()) { await endCurrentCall(); return; } /* End first — DND never blocks hanging up */
   if (callDndOn()) { toast('DND is enabled for Calls & Voicemails — this contact is sealed. Unblock to call.'); return; }
   var t = state.selectedThread;
   // Like GoHighLevel, the thread's Call button does NOT dial. It
@@ -8915,7 +9024,7 @@ async function onCallClick() {
    thread's number) from whichever of our numbers is picked. */
 async function onDialCallClick() {
   __primeRemoteAudio(); /* Dec 15: unlock playout inside the tap gesture, before any await */
-  if (callState.active) { await endCurrentCall(); return; }
+  if (__callIsLive()) { await endCurrentCall(); return; } /* End first — DND never blocks hanging up */
   // Dec 4, 2026 — standalone dialer: no selectedThread gate. The pod
   // dials whatever is typed (startCall falls back to state.market).
   // Dec 19, 2026 — thread DND blocks only that contact's own number;

@@ -18,8 +18,17 @@
 // user_id is the thread key — the post-call webhook (cc-sam-webhook)
 // matches the transcript back to the same thread with it.
 //
-// NEVER fail the call start: any lookup error returns empty
-// variables with 200 — Sam still talks, he just asks for the address.
+// Lookup errors return empty variables with 200 — Sam still talks,
+// he just asks for the address. AUTH is the one exception (Dec 21,
+// 2026 fail-safe): SAM_INIT_SECRET unset or a wrong header fails
+// CLOSED with no seller data at all, same posture as cc-sam-tools /
+// cc-sam-number-import. The old pilot posture (secret unset =
+// unauthenticated name/address lookup for any caller_id posted)
+// leaked seller context to anyone who found the URL. DEPLOY GATE:
+// SAM_INIT_SECRET must be set in Netlify AND the same value in the
+// ElevenLabs initiation-webhook header before this ships, or Sam
+// starts every call with no context (ElevenLabs' handling of the
+// 503 is external and unverified locally — no live call was made).
 'use strict';
 
 const store = require('./cc-sam-store');
@@ -62,6 +71,15 @@ function marketOf(thread, enr) {
   return 'carolina';
 }
 
+function isSealed(thread, enr) {
+  const recs = [thread, enr].filter(Boolean);
+  return recs.some((r) =>
+    r.dnd === true ||
+    !!r.sealedAt ||
+    (Array.isArray(r.tags) && r.tags.includes('dnc')) ||
+    !!(r.dndChannels && r.dndChannels.call));
+}
+
 function respond(statusCode, obj) {
   return {
     statusCode,
@@ -72,18 +90,13 @@ function respond(statusCode, obj) {
 
 exports.handler = async (event) => {
   try {
-    // Optional shared-secret check (dashboard step: set the
-    // x-sam-init-secret header on the initiation webhook + the
-    // SAM_INIT_SECRET Netlify env). When the env is unset the check
-    // is skipped (warn once) — the endpoint only returns the caller's
-    // own thread info, and the pilot runs before the secret lands.
     const secret = String(process.env.SAM_INIT_SECRET || '');
-    if (secret) {
-      const got = String((event.headers && (event.headers['x-sam-init-secret'] || event.headers['X-Sam-Init-Secret'])) || '');
-      if (got !== secret) return respond(401, { error: 'unauthorized' });
-    } else {
-      console.warn('[cc-sam-init] SAM_INIT_SECRET unset — initiation lookups are unauthenticated (pilot posture)');
+    if (!secret) {
+      console.error('[cc-sam-init] SAM_INIT_SECRET unset — refusing initiation lookup (fail closed)');
+      return respond(503, { error: 'Sam initiation is not configured (SAM_INIT_SECRET missing)' });
     }
+    const got = String((event.headers && (event.headers['x-sam-init-secret'] || event.headers['X-Sam-Init-Secret'])) || '');
+    if (got !== secret) return respond(401, { error: 'unauthorized' });
     let body = {};
     try {
       body = event.body ? JSON.parse(event.body) : {};
@@ -99,12 +112,26 @@ exports.handler = async (event) => {
       market: 'carolina',
       seller_phone: callerId || '',
       dialed_number: calledNumber || '',
+      do_not_contact: '',
     };
     let userId = key || callerId || '';
     if (key) {
       try {
         const thread = await store.loadThread(key, event);
         const enr = await store.loadEnrollment(key, event);
+        if (isSealed(thread, enr)) {
+          // STOP/DND preserved into the voice surface: a sealed
+          // caller is never greeted by name/address, and the agent
+          // gets an explicit do_not_contact flag (prompt-side use
+          // is external — see deploy gate in the header).
+          vars.do_not_contact = 'true';
+          vars.seller_phone = '';
+          return respond(200, {
+            type: 'conversation_initiation_client_data',
+            user_id: (thread && thread.key) || userId,
+            dynamic_variables: vars,
+          });
+        }
         if (thread && thread.name) vars.seller_name = String(thread.name);
         if (!vars.seller_name && enr && (enr.name || enr.firstName)) {
           vars.seller_name = String(enr.name || enr.firstName);
@@ -137,4 +164,5 @@ exports._test = {
   callerKey,
   fullAddress,
   marketOf,
+  isSealed,
 };

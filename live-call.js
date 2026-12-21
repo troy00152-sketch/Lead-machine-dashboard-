@@ -280,10 +280,13 @@
   }
 
   // Dashboard lead (acc_leads shape) -> deal fields for the form.
-  // ARV resolution matches the dashboard: estimatedValue, then arv, then value.
+  // Containment (Area2): estimatedValue/value are estimates, never
+  // ARV; stored arv fills only with an explicit server approval flag
+  // and no listed status. Otherwise ARV stays blank for comps/manual.
   function leadToAutoFill(lead) {
     if (!lead) return null;
-    var arv = toNumOrNull(lead.estimatedValue != null ? lead.estimatedValue : (lead.arv != null ? lead.arv : lead.value));
+    var arv = (lead.valuationApproved === true && lead.listingStatus !== 'listed' && lead.onMarket !== true)
+      ? toNumOrNull(lead.arv) : null;
     var repairs = toNumOrNull(lead.repairs);
     var mobiles = (lead.phones || []).filter(function (p) { return p && (p.type === 'Mobile' || p.type === 'mobile'); });
     var phone = mobiles.length && mobiles[0].number ? mobiles[0].number : '';
@@ -680,6 +683,7 @@
     isNonDealDraftKey: isNonDealDraftKey, normalizeAddress: normalizeAddress,
     isSameAddress: isSameAddress, shouldClearDraftForDeal: shouldClearDraftForDeal,
     shouldApplyServerDraft: shouldApplyServerDraft,
+    draftApplyForForm: draftApplyForForm,
     cleanDraftForNewDeal: cleanDraftForNewDeal, blankDealFields: blankDealFields,
     ADDRESS_FIELD_IDS: ADDRESS_FIELD_IDS, blankAddressFields: blankAddressFields,
     resolveLookupArv: resolveLookupArv, lookupSourceLabel: lookupSourceLabel,
@@ -926,6 +930,9 @@
     var address = $('address') ? $('address').value.trim() : '';
     var listSource = $('listSource') ? $('listSource').value : 'other';
     var arv = num('arv'), repairs = num('repairs');
+    // Dec 10, 2026 audit: blank repairs ran the offer math at $0.
+    // Troy's standard is $30,000 on every house; a typed 0 stays 0
+    // (vacant lot) — see (repairs == null ? 30000 : repairs) below.
     var listed = $('listed') ? $('listed').checked : false;
     var out = $('prepOut');
     if (!out) return;
@@ -1206,6 +1213,31 @@
     if (!sa || !fa) return true;
     return isSameAddress(sa, fa);
   }
+  // Pure: the server draft as it may be applied over a form an auto-fill
+  // just filled. Deal fields come from the fill (URL / lead store) — the
+  // draft's copies are snapshots of an older call and must never overwrite
+  // them. (L15 round 3: a same-address Waterbury-era draft for 705
+  // McDowell St re-applied ZIP 06710 over a freshly-filled Greenville
+  // 27834 card — the same-address guard correctly let it through, so the
+  // apply itself has to be deal-blind. The lookup path and the guard were
+  // the round-2 fixes; the same-address apply was the hole they missed.)
+  // Non-deal keys (caller, MCTP, scorecard, notes) still apply — they are
+  // the draft's value. 'address' is kept when it matches (a no-op
+  // restore) but never when blank, so a blank draft address cannot clear
+  // the filled form. Manual opens (no auto-fill) apply the draft
+  // wholesale: there the draft IS the restore.
+  function draftApplyForForm(draft, autoFilled) {
+    if (!draft || typeof draft !== 'object' || !autoFilled) return draft;
+    var out = {};
+    Object.keys(draft).forEach(function (k) {
+      if (k === 'address') {
+        if (String(draft[k] || '').trim()) out[k] = draft[k];
+        return;
+      }
+      if (isNonDealDraftKey(k)) out[k] = draft[k];
+    });
+    return out;
+  }
   function loadDraftFromServer(autoFillSource) {
     if (typeof fetch === 'undefined' || draftServerLoadDone) return;
     draftServerLoadDone = true;
@@ -1224,12 +1256,19 @@
       var formAddress = $('address') ? $('address').value.trim() : '';
       if (!shouldApplyServerDraft(server.address, formAddress)) return; // other call — do not clobber
       if (serverAt > localAt) {
-        applyDraftData(server);
+        // Deal-blind apply over an auto-filled form (see draftApplyForForm):
+        // the draft's non-deal keys land, its stale deal facts never do.
+        var appliedDraft = draftApplyForForm(server, !!autoFillSource);
+        applyDraftData(appliedDraft);
         // Seed the lookup's "current address" from the applied draft: the
         // next typed address must register as a change, or the draft's
         // stale facts survive the first lookup (L15, Nov 28).
         if (server.address) lookupState.lastAddress = String(server.address).trim();
-        try { localStorage.setItem('liveCallDraft.v1', JSON.stringify(server)); } catch (e) {}
+        // Persist the APPLIED copy locally, not the raw server draft: the
+        // raw copy still carries the stale deal facts, and the next
+        // restoreDraft would re-apply them. buildPrep below re-saves the
+        // full clean form state right after, so both stores heal.
+        try { localStorage.setItem('liveCallDraft.v1', JSON.stringify(appliedDraft)); } catch (e) {}
         draftLastServerJson = draftStableJson(server);
         if (server.address) buildPrep();
       } else if (localData && serverAt < localAt) {
@@ -1304,7 +1343,7 @@
     box.scrollTop = box.scrollHeight;
   }
 
-  function renderCoachSuggestions(suggestions, matched, latencyMs, source) {
+  function renderCoachSuggestions(suggestions, matched, latencyMs, source, model) {
     var box = $('coachSuggestions');
     if (!box) return;
     var cards = [];
@@ -1314,10 +1353,16 @@
       box.innerHTML = '<p class="muted">No line matched — tap a chip in section 3.</p>';
       return;
     }
+    // Model tag (L15 round 3 — same rule as coach.html formatCoachFooter):
+    // an AI round shows "· <model>" from the coach-suggest response; the
+    // bare source ("· AI") is not a model label and never renders alone.
+    var foot = 'Tap a reply to mark it used.';
+    if (source === 'AI') { if (model) foot += ' · ' + model; }
+    else if (source) foot += ' · ' + source;
     box.innerHTML = cards.slice(0, 3).map(function (c, i) {
       return '<div class="obj coach-sug" data-i="' + i + '"><div class="obj-t">' +
         (c.vetted ? 'Vetted line' : 'Coach suggestion') + '</div><div class="obj-r">' + esc(c.text) + '</div></div>';
-    }).join('') + '<div class="muted">Tap a reply to mark it used.' + (source ? ' · ' + esc(source) : '') + '</div>';
+    }).join('') + '<div class="muted">' + esc(foot) + '</div>';
     coachSetLatency(latencyMs);
     box.querySelectorAll('.coach-sug').forEach(function (el) {
       el.addEventListener('click', function () {
@@ -1356,7 +1401,7 @@
       // The matched vetted line is rendered first by renderCoachSuggestions;
       // drop any AI suggestion that duplicates it.
       if (used) suggestions = suggestions.filter(function (s) { return s !== used; });
-      renderCoachSuggestions(suggestions, matched, Date.now() - t0, 'AI');
+      renderCoachSuggestions(suggestions, matched, Date.now() - t0, 'AI', body.model || null);
       coach.lastSuggestedAt = Date.now();
     } catch (e) {
       renderCoachSuggestions([], matched, null, 'vetted line only — AI unreachable');
